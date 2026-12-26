@@ -9,6 +9,15 @@ Like a Google Drive, Meshery Workspaces serve as a virtual space for your team-b
 
 You may create Workspaces to organize project-based work or to create domains of responsibility for your teams or segregate Designs and Environments and track team activity.
 
+## Creating Workspaces
+
+To create a Workspace:
+
+1. Access the Workspace creation interface in the Meshery UI or via `mesheryctl`
+2. **Name** (required): Give your Workspace a meaningful name. The name must be non-empty.
+3. **Description** (optional): Add a description for better clarity
+4. After creation, begin adding Environments and Designs to your Workspace
+
 {{% alert color="dark" title="Your team collaboration point" %}}
 Workspaces facilitate collaboration between you and your teams, allow you to control access to resources, and track activity and report on related events.
 {{% /alert %}}

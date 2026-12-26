@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"strings"
 
 	"github.com/gofrs/uuid"
 
@@ -153,6 +154,13 @@ func (h *Handler) SaveEnvironment(w http.ResponseWriter, req *http.Request, _ *m
 	}
 
 	environment := wire.EnvironmentPayload
+	environment.Name = strings.TrimSpace(environment.Name)
+	if environment.Name == "" {
+		invalid := ErrInvalidRequestObject("environment name is required")
+		h.log.Error(invalid)
+		writeMeshkitError(w, invalid, http.StatusBadRequest)
+		return
+	}
 	resp, err := provider.SaveEnvironment(req, &environment, "", false)
 	if err != nil {
 		handlerErr := ErrSaveEnvironment(err)
@@ -224,6 +232,8 @@ func (h *Handler) UpdateEnvironmentHandler(w http.ResponseWriter, req *http.Requ
 	}
 
 	environment := wire.EnvironmentPayload
+	// A blank name is treated as omitted, so it cannot overwrite the stored one.
+	environment.Name = strings.TrimSpace(environment.Name)
 	resp, err := provider.UpdateEnvironment(req, &environment, environmentID)
 	if err != nil {
 		handlerErr := ErrUpdateEnvironment(err)

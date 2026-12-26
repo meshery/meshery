@@ -46,9 +46,10 @@ Environments in Meshery follow a defined lifecycle that helps maintain organizat
 ### Creating Environments
 
 1. Create environments through Meshery UI or via `mesheryctl`
-2. Give your environment a meaningful name and description
-3. Optionally add tags for better organization
-4. Start assigning connections and credentials
+2. **Name** (required): Give your environment a meaningful name. The name must be non-empty.
+3. **Description** (optional): Add a description for better clarity
+4. **Tags** (optional): Add tags for better organization
+5. Start assigning connections and credentials
 
 ### Managing Environments 
 
