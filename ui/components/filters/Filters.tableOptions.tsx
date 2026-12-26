@@ -79,7 +79,11 @@ export function buildFiltersTableOptions({
     onTableChange: (action, tableState) => {
       const sortInfo = tableState.announceText ? tableState.announceText.split(' : ') : [];
       let order = '';
-      if (tableState.activeColumn) {
+      if (
+        tableState.activeColumn !== undefined &&
+        tableState.activeColumn !== null &&
+        columns[tableState.activeColumn]
+      ) {
         order = `${columns[tableState.activeColumn].name} desc`;
       }
 

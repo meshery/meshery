@@ -134,6 +134,12 @@ describe('buildFiltersTableOptions', () => {
     expect(setSortOrder).toHaveBeenCalledWith('name asc');
   });
 
+  it('onTableChange "sort" falls back to desc for column index 0 when announceText lacks direction', () => {
+    const options = build({ sortOrder: 'updated_at desc' });
+    options.onTableChange('sort', { activeColumn: 0, announceText: '' });
+    expect(setSortOrder).toHaveBeenCalledWith('name desc');
+  });
+
   it('onTableChange "sort" is a no-op when the computed order matches current sortOrder', () => {
     const options = build({ sortOrder: 'updated_at desc' });
     options.onTableChange('sort', { activeColumn: 2, announceText: 'col : descending' });
