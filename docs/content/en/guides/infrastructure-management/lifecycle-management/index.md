@@ -179,6 +179,15 @@ Open the Connection's **Actions** menu:
 - **Configure Controllers** (Kubernetes only) tunes the Operator, MeshSync, and Broker for that cluster. See [Configuring Meshery Operator, MeshSync, and Broker]({{< ref "guides/infrastructure-management/configuring-operator-meshsync-broker.md" >}}).
 - **Copy link** copies a direct link to the Connection.
 
+### Save over an existing Connection
+
+On the local provider, sending `POST /api/integrations/connections` with the ID of a stored Connection updates that Connection:
+
+- **Every kind except Kubernetes:** a supplied credential ID, name, type, or subtype replaces the stored one, and an omitted one is kept. Metadata is always replaced, even when the request has none, so send all of it.
+- **Kubernetes:** a supplied credential ID replaces the linked one. Other stored details, including the MeshSync deployment mode, are kept, and only empty ones are filled in.
+- **Status** is not changed by a save, unless the stored Connection has none.
+- **Kind** cannot be changed. A request with a different kind fails and leaves the stored Connection as it was.
+
 ## Group Connections into Environments
 
 Use the **Environments** column to assign a Connection to one or more [Environments]({{< ref "concepts/logical/environments.md" >}}). With permission to assign Connections to Environments, select an existing Environment. If you also have permission to create Environments, you can type a new name to create and assign one. The creation hint stays visible even when the field has focus or the Connection already has assigned Environments. Environments are how you target a deployment at a set of clusters and how you share Connections with your team through [Workspaces]({{< ref "concepts/logical/workspaces.md" >}}).

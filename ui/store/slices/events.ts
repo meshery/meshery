@@ -376,11 +376,11 @@ export const updateEventStatus =
     );
   };
 
-// does a soft deletion on ui
+// does a soft deletion on ui, and unchecks the event so bulk actions skip it
 export const deleteEvent =
   ({ id }) =>
   (dispatch) => {
-    dispatch(updateEvent({ id, changes: { is_deleted: true } }));
+    dispatch(updateEvent({ id, changes: { is_deleted: true, checked: false } }));
     //mutator({ id });
   };
 
@@ -393,6 +393,7 @@ export const deleteEvents =
           id,
           changes: {
             is_deleted: true,
+            checked: false,
           },
         })),
       ),

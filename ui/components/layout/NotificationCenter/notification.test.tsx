@@ -90,8 +90,14 @@ vi.mock('@sistent/sistent', () => {
       </button>
     ),
     MoreVertIcon: () => <svg data-testid="more-vert" />,
-    Popover: ({ open, children }: any) =>
-      open ? <div data-testid="popover">{children}</div> : null,
+    // The real Popover puts its id on the root element, so the mock keeps it
+    // for aria-controls to resolve against.
+    Popover: ({ open, children, id }: any) =>
+      open ? (
+        <div data-testid="popover" id={id}>
+          {children}
+        </div>
+      ) : null,
     Slide: ({ children, in: isIn }: any) =>
       isIn !== false ? <div data-testid="slide">{children}</div> : null,
     Typography: ({ children, ...props }: any) => <span {...props}>{children}</span>,
@@ -334,6 +340,30 @@ describe('Notification component', () => {
     expect(screen.getByTestId('notification-summary')).toBeInTheDocument();
     expect(screen.getByText('Short description')).toBeInTheDocument();
     expect(screen.getByTestId('formatted-time')).toHaveTextContent('2024-01-01T00:00:00.000Z');
+  });
+
+  it('names the actions button so assistive technology can announce it', () => {
+    render(<Notification event_id="evt-1" />);
+    expect(screen.getByRole('button', { name: 'Notification actions' })).toBeInTheDocument();
+  });
+
+  it('gives each notification its own actions button id and points aria-controls at its open menu', () => {
+    render(
+      <>
+        <Notification event_id="evt-1" />
+        <Notification event_id="evt-1" />
+      </>,
+    );
+    const buttons = screen.getAllByRole('button', { name: 'Notification actions' });
+    expect(buttons).toHaveLength(2);
+    expect(buttons[0].id).toBeTruthy();
+    expect(buttons[0].id).not.toBe(buttons[1].id);
+
+    expect(buttons[0]).not.toHaveAttribute('aria-controls');
+    fireEvent.click(buttons[0]);
+    const menuId = buttons[0].getAttribute('aria-controls');
+    expect(menuId).toBeTruthy();
+    expect(document.getElementById(menuId as string)).toBe(screen.getByTestId('popover'));
   });
 
   it('toggles expanded detail panel on summary click', () => {

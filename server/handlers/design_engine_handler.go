@@ -26,6 +26,7 @@ import (
 	patternutils "github.com/meshery/meshery/server/models/pattern/utils"
 
 	"github.com/meshery/meshery/server/models/pattern/stages"
+	meshkiterrors "github.com/meshery/meshkit/errors"
 	"github.com/meshery/meshkit/logger"
 	events "github.com/meshery/meshkit/models/events"
 	meshmodel "github.com/meshery/meshkit/models/meshmodel/registry"
@@ -110,7 +111,7 @@ func (h *Handler) PatternFileHandler(
 		event := events.NewEvent().ActedUpon(payload.PatternID).FromSystem(*h.SystemID).FromOwner(userID).WithCategory("pattern").WithAction("view").WithDescription("Failed to parse design").WithMetadata(patternErrorEventMetadata(r, payload.PatternID, "", "", err)).Build()
 		h.persistAndPublish(provider, token, userID, event)
 		h.log.Error(err)
-		writeMeshkitError(rw, err, http.StatusInternalServerError)
+		writeMeshkitError(rw, err, http.StatusBadRequest)
 		return
 	}
 
@@ -127,7 +128,12 @@ func (h *Handler) PatternFileHandler(
 
 		if err != nil {
 			h.log.Error(err)
-			writeMeshkitError(rw, err, http.StatusInternalServerError)
+			status := http.StatusInternalServerError
+			switch meshkiterrors.GetCode(err) {
+			case ErrParsePatternCode, ErrConvertPatternCode:
+				status = http.StatusBadRequest
+			}
+			writeMeshkitError(rw, err, status)
 			return
 		}
 		patternFileByte = []byte(patternFileStr)

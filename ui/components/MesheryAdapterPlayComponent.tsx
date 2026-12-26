@@ -557,7 +557,7 @@ const MesheryAdapterPlayComponent: React.FC<MesheryAdapterPlayComponentProps> = 
 
   const handleAddonSwitchChange = (name, checked, ops) => {
     setAddonSwitchGroup({ ...addonSwitchGroup, [name]: checked });
-    submitOp(ops.category, ops.key, !addonSwitchGroup[ops.key]);
+    submitOp(ops.category, ops.key, !checked);
   };
 
   // Render component

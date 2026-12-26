@@ -292,6 +292,254 @@ describe('label_replace in Grafana dashboards', () => {
   const query = (arg: string, pattern = '"(?P<app>.+)"') =>
     `label_replace(up, "service", ${arg}, "job", ${pattern})`;
 
+  it('resolves aliases with quoted identifiers before escaping replacement data', () => {
+    const vars = { 'a"b': 'ok', outer: '[[a"b]]' };
+    expect(resolveExpr('label_replace(up, "service", "$outer", "job", ".*")', vars, win)).toBe(
+      'label_replace(up, "service", "ok", "job", ".*")',
+    );
+  });
+
+  it.each(['[[a"b]]', '${a"b}'])('diagnoses quoted alias syntax %s', (alias) => {
+    const vars = { 'a"b': 'ok', outer: alias };
+    expect(resolveExpr('label_replace(up, "service", "$outer", "job", ".*")', vars, win)).toBe(
+      'label_replace(up, "service", "ok", "job", ".*")',
+    );
+  });
+
+  it('escapes delimiters and newlines in cyclic references inside label_replace', () => {
+    expect(
+      resolveExpr(
+        'label_replace(up, "service", "$outer", "job", ".*")',
+        { 'a"b': '[[a"b]]', outer: '[[a"b]]' },
+        win,
+      ),
+    ).toBe(String.raw`label_replace(up, "service", "[[a\"b]]", "job", ".*")`);
+    expect(
+      resolveExpr('label_replace(up, "service", "$a", "job", ".*")', { a: '${a:x"y}' }, win),
+    ).toBe('label_replace(up, "service", "${a:x\\"y}", "job", ".*")');
+    expect(
+      resolveExpr('label_replace(up, "service", "$a", "job", ".*")', { a: '${a:x\ny}' }, win),
+    ).toBe('label_replace(up, "service", "${a:x\\ny}", "job", ".*")');
+  });
+
+  it('escapes delimiters in cyclic custom All references inside label_replace', () => {
+    const vars = buildVarValues([
+      { name: 'a"b', type: 'query', current: ['[[a"b]]'] },
+      { name: 'scope', type: 'query', current: ['$__all'], allValue: '[[a"b]]' },
+    ]);
+    expect(resolveExpr('label_replace(up, "service", "$scope", "job", ".*")', vars, win)).toBe(
+      String.raw`label_replace(up, "service", "[[a\"b]]", "job", ".*")`,
+    );
+  });
+
+  it('escapes line feeds in quoted ordinary and pre-escaped replacements', () => {
+    const ordinary = { value: 'first\nsecond' };
+    expect(resolveExpr('label_replace(up, "service", "$value", "job", ".*")', ordinary, win)).toBe(
+      String.raw`label_replace(up, "service", "first\nsecond", "job", ".*")`,
+    );
+
+    const multi = buildVarValues([
+      { name: 'scope', type: 'query', current: ['first\nsecond', 'third\nfourth'] },
+    ]);
+    expect(resolveExpr('label_replace(up, "service", "$scope", "job", ".*")', multi, win)).toBe(
+      String.raw`label_replace(up, "service", "first\nsecond|third\nfourth", "job", ".*")`,
+    );
+  });
+
+  it('preserves literal line feeds in backtick replacements', () => {
+    const vars = { value: 'first\nsecond' };
+    expect(resolveExpr('label_replace(up, "service", `$value`, "job", ".*")', vars, win)).toBe(
+      'label_replace(up, "service", `first\nsecond`, "job", ".*")',
+    );
+  });
+
+  it.each([
+    ['a"b', String.raw`a\"b`],
+    [String.raw`a\b`, String.raw`a\\b`],
+  ])('keeps a literal custom-All selection %s as an exact matcher', (selection, escaped) => {
+    const vars = buildVarValues([
+      { name: 'inner', type: 'query', current: [selection] },
+      { name: 'scope', type: 'query', current: ['$__all'], allValue: '$inner' },
+    ]);
+    expect(resolveExpr('up{pod="$scope"}', vars, win)).toBe(`up{pod="${escaped}"}`);
+  });
+
+  it('escapes single selections returned by custom All in replacements and matchers', () => {
+    const vars = buildVarValues([
+      { name: 'inner', type: 'query', current: ['a"b\\c'] },
+      { name: 'scope', type: 'query', current: ['$__all'], allValue: '$inner' },
+    ]);
+    expect(resolveExpr('label_replace(up, "service", "$scope", "job", ".*")', vars, win)).toBe(
+      String.raw`label_replace(up, "service", "a\"b\\c", "job", ".*")`,
+    );
+    expect(resolveExpr('up{pod="$scope"}', vars, win)).toBe(String.raw`up{pod="a\"b\\c"}`);
+  });
+
+  it('preserves outer delimiters supplied by inner and split custom All values', () => {
+    const cases: [Parameters<typeof buildVarValues>[0], string][] = [
+      [
+        [
+          { name: 'inner', type: 'query', current: ['"ok"'] },
+          { name: 'scope', type: 'query', current: ['$__all'], allValue: '$inner' },
+        ],
+        '"ok"',
+      ],
+      [
+        [
+          { name: 'inner', type: 'query', current: ["'ok'"] },
+          { name: 'scope', type: 'query', current: ['$__all'], allValue: '$inner' },
+        ],
+        "'ok'",
+      ],
+      [
+        [
+          { name: 'x', type: 'query', current: ['ok'] },
+          { name: 'inner', type: 'query', current: ['"$x"'] },
+          { name: 'scope', type: 'query', current: ['$__all'], allValue: '$inner' },
+        ],
+        '"ok"',
+      ],
+      [
+        [
+          { name: 'x', type: 'query', current: ['ok'] },
+          { name: 'inner', type: 'query', current: ['`$x`'] },
+          { name: 'scope', type: 'query', current: ['$__all'], allValue: '$inner' },
+        ],
+        '`ok`',
+      ],
+      [
+        [
+          { name: 'inner', type: 'query', current: ['"ok'] },
+          { name: 'scope', type: 'query', current: ['$__all'], allValue: '$inner"' },
+        ],
+        '"ok"',
+      ],
+      [
+        [
+          { name: 'inner', type: 'query', current: ['`ok'] },
+          { name: 'scope', type: 'query', current: ['$__all'], allValue: '$inner`' },
+        ],
+        '`ok`',
+      ],
+    ];
+    for (const [vars, expected] of cases) {
+      expect(resolveExpr(query('$scope'), buildVarValues(vars), win)).toBe(query(expected));
+    }
+  });
+
+  it('rejects embedded backticks in raw replacement strings', () => {
+    expect(() => resolveExpr(query('`$q`'), { q: 'a`b' }, win)).toThrow(
+      'PromQL raw string replacement cannot contain a backtick',
+    );
+  });
+
+  it('rejects embedded backticks in nested custom All values', () => {
+    const vars = buildVarValues([
+      { name: 'scope', type: 'query', current: ['$__all'], allValue: 'a`b' },
+    ]);
+
+    expect(() => resolveExpr(query('`$scope`'), vars, win)).toThrow(
+      'PromQL raw string replacement cannot contain a backtick',
+    );
+  });
+
+  it('allows valid whole backtick custom All values and rejects embedded backticks', () => {
+    const validNested = buildVarValues([
+      { name: 'inner', type: 'query', current: ['ok'] },
+      { name: 'scope', type: 'query', current: ['$__all'], allValue: '`$inner`' },
+    ]);
+    const validFixed = buildVarValues([
+      { name: 'scope', type: 'query', current: ['$__all'], allValue: '`fixed`' },
+    ]);
+    const validEmpty = buildVarValues([
+      { name: 'scope', type: 'query', current: ['$__all'], allValue: '``' },
+    ]);
+    const validInnerQuoted = buildVarValues([
+      { name: 'inner', type: 'query', current: ['`ok`'] },
+      { name: 'scope', type: 'query', current: ['$__all'], allValue: '$inner' },
+    ]);
+    const invalidEmbedded = buildVarValues([
+      { name: 'inner', type: 'query', current: ['a`b'] },
+      { name: 'scope', type: 'query', current: ['$__all'], allValue: '`$inner`' },
+    ]);
+    const invalidDoubleWrapped = buildVarValues([
+      { name: 'inner', type: 'query', current: ['`ok`'] },
+      { name: 'scope', type: 'query', current: ['$__all'], allValue: '`$inner`' },
+    ]);
+    const invalidLiteralAll = buildVarValues([
+      { name: 'scope', type: 'query', current: ['$__all'], allValue: '`a`b`' },
+    ]);
+    const invalidInnerLiteral = buildVarValues([
+      { name: 'inner', type: 'query', current: ['`a`b`'] },
+      { name: 'scope', type: 'query', current: ['$__all'], allValue: '$inner' },
+    ]);
+    const invalidCommentedLiteral = buildVarValues([
+      { name: 'scope', type: 'query', current: ['$__all'], allValue: '`a`b` # comment' },
+    ]);
+
+    expect(resolveExpr(query('$scope'), validNested, win)).toBe(query('`ok`'));
+    expect(resolveExpr(query('$scope'), validFixed, win)).toBe(query('`fixed`'));
+    expect(resolveExpr(query('$scope'), validEmpty, win)).toBe(query('``'));
+    expect(resolveExpr(query('$scope'), validInnerQuoted, win)).toBe(query('`ok`'));
+    expect(resolveExpr(query('"$scope"'), invalidLiteralAll, win)).toBe(query('"`a`b`"'));
+    expect(resolveExpr(query('`a`b`'), {}, win)).toBe(query('`a`b`'));
+    expect(() => resolveExpr(query('$scope'), invalidEmbedded, win)).toThrow(
+      'PromQL raw string replacement cannot contain a backtick',
+    );
+    expect(() => resolveExpr(query('$scope'), invalidDoubleWrapped, win)).toThrow(
+      'PromQL raw string replacement cannot contain a backtick',
+    );
+    expect(() => resolveExpr(query('$scope'), invalidLiteralAll, win)).toThrow(
+      'PromQL raw string replacement cannot contain a backtick',
+    );
+    expect(() => resolveExpr(query('$scope'), invalidInnerLiteral, win)).toThrow(
+      'PromQL raw string replacement cannot contain a backtick',
+    );
+    expect(() => resolveExpr(query('$scope'), invalidCommentedLiteral, win)).toThrow(
+      'PromQL raw string replacement cannot contain a backtick',
+    );
+    expect(() => resolveExpr(query('$q'), { q: '`a`b`' }, win)).toThrow(
+      'PromQL raw string replacement cannot contain a backtick',
+    );
+  });
+
+  it.each([
+    { quote: '"', value: '"', expected: String.raw`\"` },
+    { quote: '"', value: 'a"b', expected: String.raw`a\"b` },
+    { quote: "'", value: "'", expected: String.raw`\'` },
+    { quote: "'", value: "a'b", expected: String.raw`a\'b` },
+    { quote: '"', value: "'", expected: "'" },
+    { quote: "'", value: '"', expected: '"' },
+    { quote: '"', value: String.raw`a\"b`, expected: String.raw`a\\\"b` },
+    { quote: '"', value: String.raw`a\\"b`, expected: String.raw`a\\\\\"b` },
+    { quote: '"', value: String.raw`\n`, expected: String.raw`\\n` },
+    { quote: '"', value: String.raw`\t`, expected: String.raw`\\t` },
+    { quote: '"', value: String.raw`\z`, expected: String.raw`\\z` },
+    { quote: '"', value: String.raw`\\x24`, expected: String.raw`\\\\x24` },
+    { quote: '"', value: String.raw`\\x24app`, expected: String.raw`\\\\x24app` },
+    { quote: '"', value: String.raw`\\x22`, expected: String.raw`\\\\x22` },
+    { quote: '"', value: String.raw`\\u0041`, expected: String.raw`\\\\u0041` },
+    { quote: '"', value: String.raw`\\U00000041`, expected: String.raw`\\\\U00000041` },
+    { quote: '"', value: String.raw`\\044`, expected: String.raw`\\\\044` },
+    { quote: '"', value: String.raw`\\\\x24`, expected: String.raw`\\\\\\\\x24` },
+    { quote: '"', value: String.raw`\\\x24`, expected: String.raw`\\\\\x24$` },
+    { quote: "'", value: String.raw`\\x24`, expected: String.raw`\\\\x24` },
+    { quote: '`', value: '"', expected: '"' },
+  ])(
+    'preserves string delimiter semantics for $value inside $quote strings',
+    ({ quote, value, expected }) => {
+      const vars = { q: value };
+      expect(resolveExpr(query(`${quote}$q$1${quote}`), vars, win)).toBe(
+        query(`${quote}${expected}$1${quote}`),
+      );
+    },
+  );
+
+  it('escapes nested ordinary aliases once and preserves named and numbered captures', () => {
+    const vars = { inner: 'a"b', middle: '$inner', outer: '$middle' };
+    expect(resolveExpr(query('"$outer$1$app"'), vars, win)).toBe(query(String.raw`"a\"b$1$app"`));
+  });
+
   it('matches dashboard names at source boundaries around native references', () => {
     const vars = { '.alias': 'worker', 'region-name': 'east', env: 'prod' };
     expect(

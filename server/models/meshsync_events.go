@@ -102,9 +102,11 @@ func (mh *MeshsyncDataHandler) IsConnected() bool {
 	return mh != nil && mh.broker != nil && mh.broker.IsConnected()
 }
 
+// Run subscribes to both MeshSync subjects and asks MeshSync for its data. If any
+// of that fails, it stops the handler and returns the error.
 func (mh *MeshsyncDataHandler) Run() error {
-	storeSubscriptionStatusChan := make(chan bool)
-	eventsSubscribed := make(chan struct{})
+	storeSubscribed := make(chan error)
+	eventsSubscribed := make(chan error)
 	if mh.listenerWg == nil {
 		mh.listenerWg = &sync.WaitGroup{}
 	}
@@ -113,41 +115,43 @@ func (mh *MeshsyncDataHandler) Run() error {
 	go mh.subscribeToMeshsyncEvents(eventsSubscribed)
 
 	mh.listenerWg.Add(1)
-	go mh.subsribeToStoreUpdates(storeSubscriptionStatusChan)
+	go mh.subsribeToStoreUpdates(storeSubscribed)
 	// Do not return before the events listener has subscribed: the supervisor
 	// may pause this handler right after it attaches, and an events
 	// subscription that lands after that pause keeps the paused handler
 	// receiving, and the resume then subscribes it a second time.
-	<-eventsSubscribed
+	err := <-eventsSubscribed
 	// to make sure that we don't ask for data before we start listening
-	if <-storeSubscriptionStatusChan {
+	if storeErr := <-storeSubscribed; err == nil {
+		err = storeErr
+	}
+	if err == nil {
 		// err := mh.removeStaleObjects()
 		// if err != nil {
 		//  return err
 		// }
-		err := mh.requestMeshsyncStore()
-		if err != nil {
-			// Run releases the listeners and subscriptions it started, whatever the
-			// caller does. addMeshsyncDataHandlersLocked also calls Stop on a failed
-			// Run; Stop is sync.Once-guarded, so that second call is a no-op.
-			mh.Stop()
-			return err
-		}
+		err = mh.requestMeshsyncStore()
+	}
+	if err != nil {
+		// Run releases the listeners and subscriptions it started, whatever the
+		// caller does. addMeshsyncDataHandlersLocked also calls Stop on a failed
+		// Run; Stop is sync.Once-guarded, so that second call is a no-op.
+		mh.Stop()
+		return err
 	}
 
 	return nil
 }
 
-// subscribeToMeshsyncEvents closes subscribed once its subscribe attempt is
-// over, whether or not it succeeded, so Run can wait for it.
-func (mh *MeshsyncDataHandler) subscribeToMeshsyncEvents(subscribed chan<- struct{}) {
+// subscribeToMeshsyncEvents sends the result of its subscribe attempt on
+// subscribed, so Run can wait for it and report a failure.
+func (mh *MeshsyncDataHandler) subscribeToMeshsyncEvents(subscribed chan<- error) {
 	defer mh.listenerWg.Done()
 
 	eventsChan := make(chan *broker.Message, 1)
 	err := mh.ListenToMeshSyncEvents(eventsChan)
 	if err != nil {
-		close(subscribed)
-		mh.log.Error(ErrBrokerSubscription(err))
+		subscribed <- ErrBrokerSubscription(err)
 		return
 	}
 	// The channel lives on the handler so ResumeSubscriptions can
@@ -155,7 +159,7 @@ func (mh *MeshsyncDataHandler) subscribeToMeshsyncEvents(subscribed chan<- struc
 	// subscription has no listener, and resuming it would point the broker at
 	// a channel nobody reads.
 	mh.eventsChan = eventsChan
-	close(subscribed)
+	subscribed <- nil
 	mh.log.Info("subscribed to meshery broker for meshsync events")
 
 	for {
@@ -193,15 +197,16 @@ func (mh *MeshsyncDataHandler) ListenToMeshSyncEvents(out chan *broker.Message) 
 	return nil
 }
 
-func (mh *MeshsyncDataHandler) subsribeToStoreUpdates(statusChan chan bool) {
+// subsribeToStoreUpdates sends the result of its subscribe attempt on subscribed,
+// like subscribeToMeshsyncEvents.
+func (mh *MeshsyncDataHandler) subsribeToStoreUpdates(subscribed chan<- error) {
 	defer mh.listenerWg.Done()
 
 	storeChan := make(chan *broker.Message, 1)
 	mh.log.Info("subscribing to store updates from meshsync on NATS subject: ", MeshsyncStoreUpdatesSubject)
 	err := mh.broker.SubscribeWithChannel(MeshsyncStoreUpdatesSubject, "", storeChan)
 	if err != nil {
-		mh.log.Error(ErrBrokerSubscription(err))
-		statusChan <- false
+		subscribed <- ErrBrokerSubscription(err)
 		return
 	}
 	// The channel lives on the handler so ResumeSubscriptions can
@@ -209,7 +214,7 @@ func (mh *MeshsyncDataHandler) subsribeToStoreUpdates(statusChan chan bool) {
 	// the events channel.
 	mh.storeChan = storeChan
 
-	statusChan <- true
+	subscribed <- nil
 
 	for {
 		select {

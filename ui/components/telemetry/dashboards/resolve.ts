@@ -1,5 +1,9 @@
 import {
+  escapeStringDelimiter,
+  escapeStringDelimiterPreservingReferences,
   interpolate,
+  LITERAL_TEXTBOX_VARS,
+  PRE_ESCAPED_VARS,
   quotedRegexValue,
   variableReferences,
   type RenderCustomAll,
@@ -13,7 +17,7 @@ export { resolveExpr } from '../common/promql';
 // Grafana's "all" sentinel for template variables.
 const ALL_VALUE = '$__all';
 
-type CustomAllPart = string | { glob: string };
+type CustomAllPart = string | { glob: string } | { literal: string };
 
 // Escapes regex metacharacters so multi-value selections match literally inside
 // PromQL regex matchers (`=~` / `!~`). Character classes (`[.]`, `[$]`, ...)
@@ -41,17 +45,33 @@ export function buildVarValues(templateVars: TemplateVar[] = []): VariableValues
       .filter((v) => v.type !== 'datasource')
       .map((v) => {
         const custom = v.current?.[0] === ALL_VALUE ? v.allValue : undefined;
-        const current = (v.current ?? []).filter((value) => value && value !== ALL_VALUE);
-        return [v.name, { current, custom }] as const;
+        const current = (v.current ?? []).filter(
+          (value) => value !== ALL_VALUE && (value !== '' || v.type === 'textbox'),
+        );
+        return [v.name, { current, custom, type: v.type }] as const;
       }),
   );
   const references = variableReferences([...variables.keys()], true);
   const renderCustom =
     (root: string, allValue: string): RenderCustomAll =>
-    (quote, withWindow, replacement) => {
+    (quote, withWindow, charge, replacement) => {
+      const generated = (text: string) => {
+        charge(0, text.length, 0);
+        return text;
+      };
       const textOf = (parts: CustomAllPart[]) =>
-        parts.map((part) => (typeof part === 'string' ? part : part.glob)).join('');
-      const expand = (source: string, parents: string[], deferGlob = false): CustomAllPart[] => {
+        parts
+          .map((part) =>
+            typeof part === 'string' ? part : 'literal' in part ? part.literal : part.glob,
+          )
+          .join('');
+      const expand = (
+        source: string,
+        parents: string[],
+        deferGlob = false,
+        escapeLiteral = false,
+      ): CustomAllPart[] => {
+        charge(parents.length, source.length);
         const render = ([
           ref,
           braced,
@@ -60,55 +80,98 @@ export function buildVarValues(templateVars: TemplateVar[] = []): VariableValues
           bracketFormat,
           bare,
         ]: RegExpExecArray): CustomAllPart[] => {
+          charge(parents.length);
           const name = (braced ?? bracketed ?? bare)!;
           const { current, custom } = variables.get(name)!;
-          if (parents.includes(name)) return [ref];
+          if (parents.includes(name))
+            return [replacement && !deferGlob ? escapeStringDelimiter(ref, quote) : ref];
           const path = [...parents, name];
-          if (custom) return expand(custom, path, deferGlob);
+          if (custom) return expand(custom, path, deferGlob, false);
           if (!current.length) return ['.*'];
           const regex = (format ?? bracketFormat) === 'regex';
           const defer = deferGlob || regex || current.length > 1;
-          const values = current.map((value) => expand(value, path, defer));
+          const values = current.map((value) => expand(value, path, defer, !defer));
           if (values.length === 1) {
-            return regex ? [quotedRegexValue(textOf(values[0]!), quote)] : values[0]!;
+            return regex ? [generated(quotedRegexValue(textOf(values[0]!), quote))] : values[0]!;
           }
-          if (!regex) return [{ glob: `{${values.map(textOf).join(',')}}` }];
-          const patterns = values.map((parts) => quotedRegexValue(textOf(parts), quote));
+          if (!regex) return [{ glob: generated(`{${values.map(textOf).join(',')}}`) }];
+          const patterns = values.map((parts) => generated(quotedRegexValue(textOf(parts), quote)));
+          charge(0, patterns.length + 1, 0);
           return ['(' + patterns.join('|') + ')'];
         };
         const format = deferGlob ? textOf : formatParts;
-        return replacement
-          ? [replacement(source, references, (match) => format(render(match)))]
-          : interpolate(withWindow(source), references, render);
+        if (replacement) {
+          const input = escapeLiteral
+            ? escapeStringDelimiterPreservingReferences(source, quote, references)
+            : source;
+          return [replacement(input, references, (match) => format(render(match)))];
+        }
+        const expanded = withWindow(source);
+        charge(0, Math.max(0, expanded.length - source.length), 0);
+        if (!escapeLiteral) return interpolate(expanded, references, render);
+        const parts: CustomAllPart[] = [];
+        let offset = 0;
+        for (const match of expanded.matchAll(references)) {
+          if (match.index > offset) parts.push({ literal: expanded.slice(offset, match.index) });
+          parts.push(...render(match));
+          offset = match.index + match[0].length;
+        }
+        if (offset < expanded.length) parts.push({ literal: expanded.slice(offset) });
+        return parts;
       };
       const formatParts = (parts: CustomAllPart[]) =>
         parts
           .map((part) => {
             if (typeof part === 'string') return part;
-            if (quote !== '"' && quote !== "'") return part.glob;
-            const escaped = JSON.stringify(part.glob).slice(1, -1);
+            const text = 'literal' in part ? part.literal : part.glob;
+            if (quote !== '"' && quote !== "'") return text;
+            const escaped = JSON.stringify(text).slice(1, -1);
             return quote === '"' ? escaped : escaped.replaceAll('\\"', '"').replaceAll("'", "\\'");
           })
           .join('');
       const parts = expand(allValue, [root]);
-      const value = formatParts(parts);
-      const regex = parts
-        .map((part) => (typeof part === 'string' ? part : quotedRegexValue(part.glob, quote)))
-        .join('');
+      const value = generated(formatParts(parts));
       const pattern = parts.some(
         (part) => typeof part === 'string' && /[\\^$*+?()[\]{}|]/.test(part),
       );
-      return { value, regex, pattern };
+      return {
+        value,
+        pattern,
+        get regex() {
+          return parts
+            .map((part) => {
+              if (typeof part === 'string') return part;
+              const text = 'literal' in part ? part.literal : part.glob;
+              const escaped = quotedRegexValue(text, quote);
+              charge(0, Math.max(0, escaped.length - text.length), 0);
+              return escaped;
+            })
+            .join('');
+        },
+      };
     };
 
-  return Object.fromEntries(
-    Array.from(variables, ([name, { current, custom }]) => {
+  const preEscaped = new Map<string, string>();
+  const literalTextboxes = new Set<string>();
+  const result: VariableValues = Object.fromEntries(
+    Array.from(variables, ([name, { current, custom, type }]) => {
       if (custom) return [name, renderCustom(name, custom)];
-      const value =
-        current.length > 1 ? current.map(escapePromqlRegexLiteral).join('|') : current[0];
-      return [name, value ?? '.*'];
+      if (current.length > 1) {
+        const value = current.map(escapePromqlRegexLiteral).join('|');
+        preEscaped.set(name, value);
+        return [name, value];
+      }
+      if (type === 'textbox' && current.length === 1) literalTextboxes.add(name);
+      return [name, current[0] ?? '.*'];
     }),
   );
+  if (preEscaped.size > 0) {
+    Object.defineProperty(result, PRE_ESCAPED_VARS, { value: preEscaped });
+  }
+  if (literalTextboxes.size > 0) {
+    Object.defineProperty(result, LITERAL_TEXTBOX_VARS, { value: literalTextboxes });
+  }
+  return result;
 }
 
 const varName = (ref?: string): string | null => {
