@@ -196,11 +196,32 @@ func TestComponentViewSaveDoesNotOverwriteDifferentVersions(t *testing.T) {
 			expectedFile: "component_Deployment_22222222.yaml",
 		},
 		{
-			id:           "33333333-3333-3333-3333-333333333333",
+			id:           "11111111-1111-4111-8111-111111111111",
 			displayName:  "",
 			version:      "v1.0.0",
 			compVersion:  "apps/v1",
-			expectedFile: "component_33333333.yaml",
+			expectedFile: "component_11111111-1111-4111-8111-111111111111.yaml",
+		},
+		{
+			id:           "11111111-2222-4222-8222-222222222222",
+			displayName:  "   ",
+			version:      "v2.0.0",
+			compVersion:  "apps/v2",
+			expectedFile: "component_11111111-2222-4222-8222-222222222222.yaml",
+		},
+		{
+			id:           "00000000-0000-0000-0000-000000000000",
+			displayName:  "Deployment",
+			version:      "v1.0.0",
+			compVersion:  "apps/v1",
+			expectedFile: "component_Deployment_unknown.yaml",
+		},
+		{
+			id:           "00000000-0000-0000-0000-000000000000",
+			displayName:  "",
+			version:      "v1.0.0",
+			compVersion:  "apps/v1",
+			expectedFile: "component_unknown.yaml",
 		},
 	}
 
@@ -234,16 +255,12 @@ func TestComponentViewSaveDoesNotOverwriteDifferentVersions(t *testing.T) {
 		}
 	}
 
-	entries, err := os.ReadDir(mesheryDir)
+	matches, err := filepath.Glob(filepath.Join(mesheryDir, "component_*.yaml"))
 	if err != nil {
-		t.Fatalf("failed to read %s: %v", mesheryDir, err)
+		t.Fatalf("failed to glob %s: %v", mesheryDir, err)
 	}
-	if len(entries) != len(cases) {
-		var names []string
-		for _, e := range entries {
-			names = append(names, e.Name())
-		}
-		t.Fatalf("want %d saved files, got %d (%v)", len(cases), len(entries), names)
+	if len(matches) != len(cases) {
+		t.Fatalf("want %d saved component files, got %d (%v)", len(cases), len(matches), matches)
 	}
 
 	for _, tc := range cases {
