@@ -289,7 +289,9 @@ func isRunningInContainer() bool {
 
 // SanitizeFileName strips any directory components and inserts a "-*"
 // temp-file wildcard before the final file extension (or appends "-*" when no
-// extension is present) for use as an os.CreateTemp pattern.
+// extension is present) for use as an os.CreateTemp pattern. Supported
+// compound archive extensions such as ".tar.gz" and ".tar.tgz" are kept
+// intact so the temporary file still ends with the original extension.
 func SanitizeFileName(fileName string) string {
 	fileName = filepath.Base(fileName)
 	if fileName == "." || fileName == ".." || fileName == string(filepath.Separator) {
@@ -297,11 +299,17 @@ func SanitizeFileName(fileName string) string {
 	}
 
 	extensionIndex := strings.LastIndex(fileName, ".")
+	for _, compoundExt := range []string{".tar.gz", ".tar.tgz"} {
+		if len(fileName) >= len(compoundExt) && strings.EqualFold(fileName[len(fileName)-len(compoundExt):], compoundExt) {
+			extensionIndex = len(fileName) - len(compoundExt)
+			break
+		}
+	}
 	if extensionIndex < 0 {
 		return fileName + "-*"
 	}
 
-	return fileName[:extensionIndex] + "-*." + fileName[extensionIndex+1:]
+	return fileName[:extensionIndex] + "-*" + fileName[extensionIndex:]
 }
 
 func GetComponentFieldPathFromK8sFieldPath(path string) (newpath string) {
