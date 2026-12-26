@@ -287,8 +287,8 @@ kubectl -n meshery get brokers,meshsyncs
 kubectl -n meshery get statefulset/meshery-nats deployment/meshery-meshsync
 ```
 
-In Meshery UI, confirm the cluster connection shows the Operator, MeshSync,
-and Broker as connected under **Settings → Environment**.
+In Meshery UI, open **Lifecycle → Connections** and expand the Kubernetes
+connection's row to confirm the Operator, MeshSync, and Broker show as connected.
 
 ## Rolling back
 
