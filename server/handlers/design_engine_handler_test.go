@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -848,6 +849,173 @@ func TestPatternFileHandler_RejectsInvalidBoolQueryParams(t *testing.T) {
 			}
 			if resp.Code != ErrInvalidBoolQueryParamCode {
 				t.Errorf("error code = %q, want %q", resp.Code, ErrInvalidBoolQueryParamCode)
+			}
+		})
+	}
+}
+
+// TestPatternFileHandler_RejectsOversizedPayload verifies that requests
+// exceeding the configured payload limit are rejected with HTTP 413.
+func TestPatternFileHandler_RejectsOversizedPayload(t *testing.T) {
+	log, err := logger.New("design-engine-size-limit-test", logger.Options{})
+	if err != nil {
+		t.Fatalf("failed to build a logger: %v", err)
+	}
+
+	h := &Handler{log: log}
+
+	oversizedBody := strings.NewReader(
+		strings.Repeat("a", (4*1024*1024)+1),
+	)
+
+	req := httptest.NewRequest(
+		http.MethodPost,
+		"/api/pattern/deploy",
+		oversizedBody,
+	)
+	req = req.WithContext(context.WithValue(req.Context(), models.TokenCtxKey, "test-token"))
+
+	rw := httptest.NewRecorder()
+
+	h.PatternFileHandler(rw, req, &models.Preference{}, &models.User{}, nil)
+
+	if rw.Code != http.StatusRequestEntityTooLarge {
+		t.Fatalf(
+			"status = %d, want %d; body: %s",
+			rw.Code,
+			http.StatusRequestEntityTooLarge,
+			rw.Body.String(),
+		)
+	}
+}
+
+// TestPatternFileHandler_AcceptsPayloadAtLimit verifies that a request
+// exactly at the configured payload limit is not rejected with HTTP 413.
+func TestPatternFileHandler_AcceptsPayloadAtLimit(t *testing.T) {
+	log, err := logger.New("design-engine-size-limit-test", logger.Options{})
+	if err != nil {
+		t.Fatalf("failed to build a logger: %v", err)
+	}
+
+	h := &Handler{log: log}
+
+	// Exactly 4 MiB, but intentionally invalid JSON.
+	body := strings.Repeat(" ", (4*1024*1024)-1) + "{"
+
+	req := httptest.NewRequest(
+		http.MethodPost,
+		"/api/pattern/deploy",
+		strings.NewReader(body),
+	)
+	req = req.WithContext(context.WithValue(req.Context(), models.TokenCtxKey, "test-token"))
+
+	rw := httptest.NewRecorder()
+
+	h.PatternFileHandler(rw, req, &models.Preference{}, &models.User{}, nil)
+
+	// The body should pass the size check, then fail JSON decoding with 400.
+	if rw.Code != http.StatusBadRequest {
+		t.Fatalf(
+			"status = %d, want %d; body: %s",
+			rw.Code,
+			http.StatusBadRequest,
+			rw.Body.String(),
+		)
+	}
+}
+
+type failingPatternBody struct{}
+
+func (failingPatternBody) Read([]byte) (int, error) {
+	return 0, errors.New("simulated body read failure")
+}
+
+func (failingPatternBody) Close() error {
+	return nil
+}
+
+func TestPatternFileHandler_BodyReadFailureReturnsBadRequest(t *testing.T) {
+	log, err := logger.New("design-engine-body-read-test", logger.Options{})
+	if err != nil {
+		t.Fatalf("failed to build a logger: %v", err)
+	}
+
+	h := &Handler{log: log}
+	req := httptest.NewRequest(http.MethodPost, "/api/pattern/deploy", nil)
+	req.Body = failingPatternBody{}
+	req = req.WithContext(context.WithValue(req.Context(), models.TokenCtxKey, "test-token"))
+
+	rw := httptest.NewRecorder()
+	h.PatternFileHandler(rw, req, &models.Preference{}, &models.User{}, nil)
+
+	if rw.Code != http.StatusBadRequest {
+		t.Fatalf("status = %d, want %d; body: %s", rw.Code, http.StatusBadRequest, rw.Body.String())
+	}
+}
+
+func TestPatternFileHandler_HTTPPayloadLimit(t *testing.T) {
+	log, err := logger.New("design-engine-http-size-limit-test", logger.Options{})
+	if err != nil {
+		t.Fatalf("failed to build a logger: %v", err)
+	}
+
+	h := &Handler{log: log}
+	server := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, req *http.Request) {
+		req = req.WithContext(context.WithValue(req.Context(), models.TokenCtxKey, "test-token"))
+		h.PatternFileHandler(rw, req, &models.Preference{}, &models.User{}, nil)
+	}))
+	t.Cleanup(server.Close)
+
+	tests := []struct {
+		name       string
+		method     string
+		body       string
+		wantStatus int
+	}{
+		{
+			name:       "POST at exactly 4 MiB",
+			method:     http.MethodPost,
+			body:       strings.Repeat(" ", (4*1024*1024)-1) + "{",
+			wantStatus: http.StatusBadRequest,
+		},
+		{
+			name:       "DELETE at exactly 4 MiB",
+			method:     http.MethodDelete,
+			body:       strings.Repeat(" ", (4*1024*1024)-1) + "{",
+			wantStatus: http.StatusBadRequest,
+		},
+		{
+			name:       "POST above 4 MiB",
+			method:     http.MethodPost,
+			body:       strings.Repeat("a", (4*1024*1024)+1),
+			wantStatus: http.StatusRequestEntityTooLarge,
+		},
+		{
+			name:       "DELETE above 4 MiB",
+			method:     http.MethodDelete,
+			body:       strings.Repeat("a", (4*1024*1024)+1),
+			wantStatus: http.StatusRequestEntityTooLarge,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			req, err := http.NewRequest(tt.method, server.URL+"/api/pattern/deploy", strings.NewReader(tt.body))
+			if err != nil {
+				t.Fatalf("create request: %v", err)
+			}
+			resp, err := http.DefaultClient.Do(req)
+			if err != nil {
+				t.Fatalf("send request: %v", err)
+			}
+			defer func() { _ = resp.Body.Close() }()
+			body, err := io.ReadAll(resp.Body)
+			if err != nil {
+				t.Fatalf("read response: %v", err)
+			}
+			t.Logf("status=%d body=%s", resp.StatusCode, body)
+			if resp.StatusCode != tt.wantStatus {
+				t.Fatalf("status = %d, want %d; body: %s", resp.StatusCode, tt.wantStatus, body)
 			}
 		})
 	}

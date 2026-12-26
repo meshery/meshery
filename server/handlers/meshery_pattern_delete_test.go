@@ -62,8 +62,8 @@ func TestDeleteMultiMesheryPatternsHandler_PayloadTooLarge(t *testing.T) {
 	if rec.Code != http.StatusRequestEntityTooLarge {
 		t.Fatalf("expected status 413 Request Entity Too Large, got %d (body: %s)", rec.Code, rec.Body.String())
 	}
-	if !strings.Contains(rec.Body.String(), ErrRequestBodyCode) {
-		t.Errorf("expected response to contain %s, got: %s", ErrRequestBodyCode, rec.Body.String())
+	if !strings.Contains(rec.Body.String(), ErrRequestTooLargeCode) {
+		t.Errorf("expected response to contain %s, got: %s", ErrRequestTooLargeCode, rec.Body.String())
 	}
 }
 
@@ -81,8 +81,8 @@ func TestDeleteMultiMesheryPatternsHandler_ExceedBoundaryByOneByte(t *testing.T)
 	if rec.Code != http.StatusRequestEntityTooLarge {
 		t.Fatalf("expected status 413 Request Entity Too Large at limit+1, got %d (body: %s)", rec.Code, rec.Body.String())
 	}
-	if !strings.Contains(rec.Body.String(), ErrRequestBodyCode) {
-		t.Errorf("expected response to contain %s, got: %s", ErrRequestBodyCode, rec.Body.String())
+	if !strings.Contains(rec.Body.String(), ErrRequestTooLargeCode) {
+		t.Errorf("expected response to contain %s, got: %s", ErrRequestTooLargeCode, rec.Body.String())
 	}
 }
 
