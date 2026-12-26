@@ -2,6 +2,7 @@ package helpers
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"time"
 
@@ -9,6 +10,7 @@ import (
 	"github.com/meshery/meshkit/logger"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/version"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/rest"
 	"k8s.io/client-go/tools/clientcmd"
@@ -52,6 +54,11 @@ func kubeProxyVersionOf(info corev1.NodeSystemInfo) string {
 
 // FetchKubernetesNodes - function used to fetch nodes metadata
 func FetchKubernetesNodes(kubeconfig []byte, contextName string, log logger.Handler) ([]*models.K8SNode, error) {
+	return FetchKubernetesNodesContext(context.Background(), kubeconfig, contextName, log)
+}
+
+// FetchKubernetesNodesContext fetches nodes metadata respecting ctx cancellation.
+func FetchKubernetesNodesContext(ctx context.Context, kubeconfig []byte, contextName string, log logger.Handler) ([]*models.K8SNode, error) {
 	clientset, err := getK8SClientSet(kubeconfig, contextName)
 	if err != nil {
 		return nil, ErrFetchKubernetesNodes(err)
@@ -61,7 +68,7 @@ func FetchKubernetesNodes(kubeconfig []byte, contextName string, log logger.Hand
 	// nodes
 	nodesClient := clientset.CoreV1().Nodes()
 	log.Debug("Listing nodes")
-	nodelist, err := nodesClient.List(context.Background(), metav1.ListOptions{})
+	nodelist, err := nodesClient.List(ctx, metav1.ListOptions{})
 	if err != nil {
 		return nil, ErrFetchNodes(err)
 	}
@@ -111,13 +118,22 @@ func FetchKubernetesNodes(kubeconfig []byte, contextName string, log logger.Hand
 
 // FetchKubernetesVersion - function used to fetch kubernetes server version
 func FetchKubernetesVersion(kubeconfig []byte, contextName string, log logger.Handler) (string, error) {
+	return FetchKubernetesVersionContext(context.Background(), kubeconfig, contextName, log)
+}
+
+// FetchKubernetesVersionContext fetches the Kubernetes server version respecting ctx cancellation.
+func FetchKubernetesVersionContext(ctx context.Context, kubeconfig []byte, contextName string, log logger.Handler) (string, error) {
 	clientset, err := getK8SClientSet(kubeconfig, contextName)
 	if err != nil {
 		return "", ErrFetchKubernetesVersion(err)
 	}
 
-	serverVersion, err := clientset.ServerVersion()
+	body, err := clientset.Discovery().RESTClient().Get().AbsPath("/version").Do(ctx).Raw()
 	if err != nil {
+		return "", ErrFetchKubernetesVersion(err)
+	}
+	var serverVersion version.Info
+	if err := json.Unmarshal(body, &serverVersion); err != nil {
 		return "", ErrFetchKubernetesVersion(err)
 	}
 	log.Debug("Kubernetes API Server version: ", serverVersion.String())

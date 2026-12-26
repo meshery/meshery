@@ -623,7 +623,7 @@ func (h *Handler) loadTestHelperHandler(
 				}
 			}
 		}()
-		ctx := context.Background()
+		ctx := notify
 		h.executeLoadTest(ctx, req, profileID, testName, meshName, testUUID, prefObj, provider, targets, respChan)
 	}()
 	select {
@@ -643,10 +643,19 @@ func (h *Handler) loadTestHelperHandler(
 }
 
 func (h *Handler) executeLoadTest(ctx context.Context, req *http.Request, profileID, testName, meshName, testUUID string, prefObj *models.Preference, provider models.Provider, targets []loadTestTarget, respChan chan *models.LoadTestResponse) {
+	if ctx.Err() != nil {
+		return
+	}
 	respChan <- &models.LoadTestResponse{Status: models.LoadTestInfo, Message: "Initiating load test . . . "}
 	for _, target := range targets {
+		if ctx.Err() != nil {
+			return
+		}
 		options := target.options
-		resultsMap, resultInst, err := helpers.FortioLoadTest(options, h.getLogger())
+		resultsMap, resultInst, err := helpers.FortioLoadTestContext(ctx, options, h.getLogger())
+		if ctx.Err() != nil {
+			return
+		}
 		if err != nil {
 			if h != nil && h.log != nil {
 				h.log.Error(ErrLoadTest(err, "unable to perform"))
@@ -677,19 +686,25 @@ func (h *Handler) executeLoadTest(ctx context.Context, req *http.Request, profil
 
 		var wg sync.WaitGroup
 		for _, k8sContext := range k8sContexts {
+			if ctx.Err() != nil {
+				break
+			}
 			wg.Add(1)
 			go func(k8sContext models.K8sContext) {
 				defer wg.Done()
+				if ctx.Err() != nil {
+					return
+				}
 				var serverVersion string
 				var nodes []*models.K8SNode
 				var installedMeshes map[string][]corev1.Pod
 				k8sConfig, err := k8sContext.GenerateKubeConfig()
 				if err == nil {
-					nodesChan := make(chan []*models.K8SNode)
-					versionChan := make(chan string)
-					meshesChan := make(chan map[string][]corev1.Pod)
+					nodesChan := make(chan []*models.K8SNode, 1)
+					versionChan := make(chan string, 1)
+					meshesChan := make(chan map[string][]corev1.Pod, 1)
 					go func() {
-						value, fetchErr := helpers.FetchKubernetesNodes(k8sConfig, k8sContext.Name, h.getLogger())
+						value, fetchErr := helpers.FetchKubernetesNodesContext(ctx, k8sConfig, k8sContext.Name, h.getLogger())
 						if fetchErr != nil {
 							if h != nil && h.log != nil {
 								h.log.Warn(ErrFetchKubernetes(pkgerrors.Wrap(fetchErr, "unable to ping kubernetes for context: "+k8sContext.ID)))
@@ -698,7 +713,7 @@ func (h *Handler) executeLoadTest(ctx context.Context, req *http.Request, profil
 						nodesChan <- value
 					}()
 					go func() {
-						value, fetchErr := helpers.FetchKubernetesVersion(k8sConfig, k8sContext.Name, h.getLogger())
+						value, fetchErr := helpers.FetchKubernetesVersionContext(ctx, k8sConfig, k8sContext.Name, h.getLogger())
 						if fetchErr != nil {
 							if h != nil && h.log != nil {
 								h.log.Error(ErrFetchKubernetes(fetchErr))
@@ -707,7 +722,7 @@ func (h *Handler) executeLoadTest(ctx context.Context, req *http.Request, profil
 						versionChan <- value
 					}()
 					go func() {
-						value, fetchErr := helpers.ScanKubernetes(k8sConfig, k8sContext.Name, h.getLogger())
+						value, fetchErr := helpers.ScanKubernetesContext(ctx, k8sConfig, k8sContext.Name, h.getLogger())
 						if fetchErr != nil {
 							if h != nil && h.log != nil {
 								h.log.Warn(ErrFetchKubernetes(fetchErr))
@@ -715,7 +730,26 @@ func (h *Handler) executeLoadTest(ctx context.Context, req *http.Request, profil
 						}
 						meshesChan <- value
 					}()
-					serverVersion, nodes, installedMeshes = <-versionChan, <-nodesChan, <-meshesChan
+					var gotNodes, gotVersion, gotMeshes bool
+					for !(gotNodes && gotVersion && gotMeshes) {
+						select {
+						case <-ctx.Done():
+							return
+						case value := <-nodesChan:
+							nodes = value
+							gotNodes = true
+						case value := <-versionChan:
+							serverVersion = value
+							gotVersion = true
+						case value := <-meshesChan:
+							installedMeshes = value
+							gotMeshes = true
+						}
+					}
+				}
+
+				if ctx.Err() != nil {
+					return
 				}
 
 				// Each cluster's result is streamed and persisted concurrently, so it needs its own map.
@@ -743,6 +777,9 @@ func (h *Handler) executeLoadTest(ctx context.Context, req *http.Request, profil
 
 // persistPerformanceTestResult takes the test result and saves it on the provider
 func (h *Handler) persistPerformanceTestResult(ctx context.Context, req *http.Request, result *models.MesheryResult, testUUID, profileID string, resultInst *periodic.RunnerResults, prefObj *models.Preference, provider models.Provider, respChan chan *models.LoadTestResponse) {
+	if ctx.Err() != nil {
+		return
+	}
 	resultID, err := provider.PublishResults(req, result, profileID)
 	if err != nil {
 		if h != nil && h.log != nil {
