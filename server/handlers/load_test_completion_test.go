@@ -90,7 +90,7 @@ func TestLoadTestStreamEmitsCompleteAfterAllTargetsAndContextsIncludingFailures(
 	recorder := httptest.NewRecorder()
 	h := &Handler{log: newTestLogger(t)}
 
-	h.loadTestHelperHandler(recorder, req, "", "completion-test", "", "", &models.Preference{}, targets, &completionTestProvider{failURL: failedTarget.URL}, nil)
+	h.loadTestHelperHandler(recorder, req, "", "completion-test", "", "", &models.Preference{}, targets, &completionTestProvider{failURL: failedTarget.URL})
 
 	require.Equal(t, "text/event-stream", recorder.Header().Get("Content-Type"))
 	responses := decodeLoadTestSSE(t, recorder.Body.String())
