@@ -390,13 +390,16 @@ func storedConnection(provider models.Provider, token string, id core.Uuid) (*co
 	return stored, secret, nil
 }
 
-// keepStoredMetadata adds stored's metadata to payload's, so that saving a
-// discovered connection again updates its name and URL and keeps every other
-// key, such as pinned Grafana dashboards.
+// keepStoredMetadata puts stored's metadata over payload's, so that saving a
+// discovered connection again keeps every stored key, such as pinned Grafana
+// dashboards, and adds only keys the stored connection lacks. The discovered
+// name and URL make up the connection's ID, so a stored value differs from
+// them only when the user changed it, and the user's value is kept. The
+// reachability check then runs against the URL that will be saved.
 func keepStoredMetadata(stored *connections.Connection, payload *connections.ConnectionPayload) {
 	metadata := make(map[string]interface{}, len(stored.Metadata)+len(payload.MetaData))
-	maps.Copy(metadata, stored.Metadata)
 	maps.Copy(metadata, payload.MetaData)
+	maps.Copy(metadata, stored.Metadata)
 	payload.MetaData = metadata
 }
 

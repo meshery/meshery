@@ -353,3 +353,37 @@ func TestRegisterLinksAnExistingCredential(t *testing.T) {
 		t.Fatalf("stored %d credentials, want 1", got)
 	}
 }
+
+// A connection whose linked credential was deleted must not be checked without
+// it: the server here accepts anonymous checks, so a check without the
+// credential would pass and report a connection the stored row does not
+// describe.
+func TestConnectFailsWhenTheLinkedCredentialIsGone(t *testing.T) {
+	f := newRegistrationFlow(t)
+	srv := newTelemetryServer(t, "")
+	id := core.Uuid(uuid.Must(uuid.NewV4()))
+	event := telemetryEvent(id, "grafana", srv.URL, "token")
+
+	if code := f.register(event); code != http.StatusOK {
+		t.Fatalf("register status = %d, want %d", code, http.StatusOK)
+	}
+	credentialID := f.stored(id).CredentialID
+	if credentialID == nil {
+		t.Fatal("register linked no credential")
+	}
+	ctx := context.WithValue(context.Background(), models.UserCtxKey, f.user)
+	req := httptest.NewRequest(http.MethodDelete, "/api/integrations/credentials", nil).WithContext(ctx)
+	if _, err := f.provider.DeleteUserCredential(req, *credentialID); err != nil {
+		t.Fatalf("delete credential: %v", err)
+	}
+
+	if code := f.connect(event); code == http.StatusOK {
+		t.Fatal("connect without the linked credential succeeded, want an error")
+	}
+	if got := srv.checkCount(); got != 0 {
+		t.Fatalf("connect made %d requests, want 0", got)
+	}
+	if got := f.stored(id).Status; got != connections.REGISTERED {
+		t.Fatalf("status = %q, want %q", got, connections.REGISTERED)
+	}
+}
