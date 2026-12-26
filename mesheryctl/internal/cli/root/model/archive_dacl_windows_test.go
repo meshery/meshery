@@ -1,0 +1,73 @@
+package model
+
+import (
+	"fmt"
+	"net/http"
+	"os"
+	"path/filepath"
+	"testing"
+
+	"github.com/jarcoal/httpmock"
+	mesheryctlflags "github.com/meshery/meshery/mesheryctl/internal/cli/pkg/flags"
+	"github.com/meshery/meshery/mesheryctl/pkg/utils"
+	"github.com/stretchr/testify/require"
+	"golang.org/x/sys/windows"
+)
+
+func setArchiveTestDACL(t *testing.T, path string) string {
+	t.Helper()
+	sd, err := windows.SecurityDescriptorFromString("D:P(A;;FA;;;WD)(A;;FR;;;AU)")
+	require.NoError(t, err)
+	acl, _, err := sd.DACL()
+	require.NoError(t, err)
+	require.NoError(t, windows.SetNamedSecurityInfo(path, windows.SE_FILE_OBJECT, windows.DACL_SECURITY_INFORMATION|windows.PROTECTED_DACL_SECURITY_INFORMATION, nil, nil, acl, nil))
+	expected := sd.String()
+	require.Equal(t, expected, archiveTestDACL(t, path))
+	return expected
+}
+
+func archiveTestDACL(t *testing.T, path string) string {
+	t.Helper()
+	sd, err := windows.GetNamedSecurityInfo(path, windows.SE_FILE_OBJECT, windows.DACL_SECURITY_INFORMATION)
+	require.NoError(t, err)
+	return sd.String()
+}
+
+func TestArchiveReplacementWindowsDACL(t *testing.T) {
+	t.Run("build", func(t *testing.T) {
+		modelsDir, workDir := setupModelBuildSaveTest(t)
+		path := filepath.Join(workDir, saveTestArchiveName)
+		require.NoError(t, os.WriteFile(path, []byte("original"), 0600))
+		expected := setArchiveTestDACL(t, path)
+		for i := 0; i < 2; i++ {
+			require.NoError(t, runModelBuildSave(t, modelsDir))
+			require.Equal(t, expected, archiveTestDACL(t, path))
+			requireValidArchive(t, path)
+		}
+	})
+	t.Run("export", func(t *testing.T) {
+		ctx := utils.InitTestEnvironment(t)
+		defer utils.StopMockery(t)
+		oldToken := utils.TokenFlag
+		defer func() { utils.TokenFlag = oldToken }()
+		utils.TokenFlag = utils.GetToken(t)
+		mesheryctlflags.InitValidators(ModelCmd)
+		defer utils.ResetCommandFlags(ModelCmd, t)
+		httpmock.RegisterResponder("GET", fmt.Sprintf("%s/api/registry/export", ctx.BaseURL), func(*http.Request) (*http.Response, error) {
+			return httpmock.NewStringResponse(200, "exported archive"), nil
+		})
+		dir := t.TempDir()
+		path := filepath.Join(dir, "test-model.tar")
+		require.NoError(t, os.WriteFile(path, []byte("original"), 0600))
+		expected := setArchiveTestDACL(t, path)
+		ModelCmd.SetOut(utils.SetupMeshkitLoggerTesting(t, false))
+		for i := 0; i < 2; i++ {
+			ModelCmd.SetArgs([]string{"export", "test-model", "--output-location", dir})
+			require.NoError(t, ModelCmd.Execute())
+			require.Equal(t, expected, archiveTestDACL(t, path))
+			data, err := os.ReadFile(path)
+			require.NoError(t, err)
+			require.Equal(t, "exported archive", string(data))
+		}
+	})
+}
