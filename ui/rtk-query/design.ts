@@ -80,27 +80,19 @@ export const designsApi = api
             return newItems;
           }
           const previous = currentCache?.patterns || [];
-          const pageSize = newItems?.pageSize ?? arg.pagesize;
-          const pageStart = arg.page * pageSize;
-          const pageEnd = pageStart + pageSize;
-          const prefix = pageSize > 0 ? previous.slice(0, pageStart) : previous;
-          const pagePatterns = newItems?.patterns || [];
-          const seenIds = new Set(
-            [...prefix, ...pagePatterns].map((pattern) => pattern.id).filter((id) => id != null),
-          );
-          const tail =
-            pageSize > 0
-              ? previous.slice(pageEnd).filter((pattern) => {
-                  if (pattern.id == null || !seenIds.has(pattern.id)) {
-                    if (pattern.id != null) {
-                      seenIds.add(pattern.id);
-                    }
-                    return true;
-                  }
-                  return false;
-                })
-              : [];
-          const patterns = [...prefix, ...pagePatterns, ...tail];
+          const pageSize = newItems?.pageSize > 0 ? newItems.pageSize : arg.pagesize;
+          const pageStart = pageSize > 0 ? arg.page * pageSize : previous.length;
+          const prefix = previous.slice(0, pageStart);
+          const tail = pageSize > 0 ? previous.slice(pageStart + pageSize) : [];
+          // A design can cross either page boundary between requests. Keep its
+          // first occurrence without conflating rows that have no ID.
+          const seenIds = new Set();
+          const patterns = [...prefix, ...(newItems?.patterns || []), ...tail].filter((pattern) => {
+            if (pattern.id == null) return true;
+            if (seenIds.has(pattern.id)) return false;
+            seenIds.add(pattern.id);
+            return true;
+          });
           const highestLoadedPage = Math.max(currentCache?.page ?? arg.page, arg.page);
           const lastPage =
             typeof newItems?.totalCount === 'number' && pageSize > 0
@@ -109,6 +101,7 @@ export const designsApi = api
           return {
             ...(currentCache || {}),
             ...(newItems || {}),
+            pageSize,
             page: Math.min(highestLoadedPage, lastPage),
             patterns:
               typeof newItems?.totalCount === 'number'
@@ -207,6 +200,33 @@ export const designsApi = api
           url: mesheryApiPath(`pattern/${queryArg.id}`),
           method: 'DELETE',
         }),
+        // The editor and Patterns table can delete without resetting the switcher.
+        // Patch only paged entries containing the ID. Page zero refetches via LIST.
+        async onQueryStarted({ id }, { dispatch, getState, queryFulfilled }): Promise<void> {
+          try {
+            await queryFulfilled;
+          } catch {
+            return;
+          }
+          const { selectCachedArgsForQuery, updateQueryData } = designsApi.util;
+          for (const args of selectCachedArgsForQuery(getState(), 'getUserDesigns')) {
+            if (!(args.page > 0)) continue;
+            dispatch(
+              updateQueryData('getUserDesigns', args, (draft) => {
+                const index = draft.patterns?.findIndex((pattern) => pattern.id === id) ?? -1;
+                if (index < 0) return;
+                draft.patterns.splice(index, 1);
+                if (typeof draft.totalCount === 'number') {
+                  draft.totalCount = Math.max(0, draft.totalCount - 1);
+                  if (draft.pageSize > 0) {
+                    const lastPage = Math.max(0, Math.ceil(draft.totalCount / draft.pageSize) - 1);
+                    draft.page = Math.min(draft.page, lastPage);
+                  }
+                }
+              }),
+            );
+          }
+        },
         invalidatesTags: (_result, error, { id }) =>
           error ? [] : [DESIGN_LIST, { type: TAGS.DESIGNS, id }],
       }),

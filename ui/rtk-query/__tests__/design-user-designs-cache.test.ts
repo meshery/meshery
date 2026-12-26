@@ -182,7 +182,7 @@ describe('getUserDesigns cache key', () => {
               ['a', 'b'],
               ['c', 'd'],
               ['e', 'f'],
-            ][page];
+            ][page]!;
       return Response.json({
         patterns: ids.map((id) => ({ id })),
         page,
@@ -192,20 +192,95 @@ describe('getUserDesigns cache key', () => {
     });
 
     const list = designsApi.endpoints.getUserDesigns;
-    const requests = [];
+    const subscribe = (page: typeof args) => store.dispatch(list.initiate(page));
+    const requests: ReturnType<typeof subscribe>[] = [];
     for (const page of pages) {
-      const request = store.dispatch(list.initiate(page));
+      const request = subscribe(page);
       await request;
       requests.push(request);
     }
     expect(idsFor(store, args)).toEqual(['a', 'b', 'c', 'd', 'e', 'f']);
 
     refetchPageOne = true;
-    await requests[1].refetch().unwrap();
+    await requests[1]!.refetch().unwrap();
     expect(idsFor(store, args)).toEqual(['a', 'b', 'x', 'y', 'e', 'f']);
 
     requests.forEach((request) => request.unsubscribe());
   });
+
+  it.each([
+    {
+      name: 'overlapping prefix',
+      size: 2,
+      incoming: ['b', 'c'],
+      expected: ['a', 'b', 'c', 'e', 'f'],
+    },
+    {
+      name: 'zero response page size',
+      size: 0,
+      incoming: ['x', 'y'],
+      expected: ['a', 'b', 'x', 'y', 'e', 'f'],
+    },
+  ])('merges an intermediate refetch with $name', async ({ size, incoming, expected }) => {
+    const { store } = setup();
+    const args = { ...widgetArgs, pagesize: 2 };
+    const list = designsApi.endpoints.getUserDesigns;
+    const rows = [
+      ['a', 'b'],
+      ['c', 'd'],
+      ['e', 'f'],
+    ];
+    let replay = false;
+    vi.stubGlobal('fetch', async (request: Request) => {
+      const page = Number(new URL(request.url).searchParams.get('page'));
+      const ids = replay && page === 1 ? incoming : rows[page]!;
+      return Response.json({
+        patterns: ids.map((id) => ({ id })),
+        page,
+        pageSize: replay ? size : 2,
+        totalCount: 6,
+      });
+    });
+    for (const page of [0, 1, 2]) {
+      await store.dispatch(list.initiate({ ...args, page }, { subscribe: false })).unwrap();
+    }
+    replay = true;
+    await store
+      .dispatch(list.initiate({ ...args, page: 1 }, { subscribe: false, forceRefetch: true }))
+      .unwrap();
+    expect(idsFor(store, args)).toEqual(expected);
+    expect(list.select(args)(store.getState()).data).toMatchObject({ page: 2, pageSize: 2 });
+  });
+
+  it.each([
+    { status: 200, expected: ['a', 'c', 'd'] },
+    { status: 403, expected: ['a', 'b', 'c', 'd'] },
+  ])(
+    'updates a paged subscriber without a page reset after DELETE returns $status',
+    async ({ status, expected }) => {
+      const { store } = setup();
+      const args = { ...widgetArgs, pagesize: 2 };
+      const list = designsApi.endpoints.getUserDesigns;
+      vi.stubGlobal('fetch', async (request: Request) => {
+        if (request.method === 'DELETE') return Response.json({}, { status });
+        const page = Number(new URL(request.url).searchParams.get('page'));
+        const ids = page === 0 ? ['a', 'b'] : ['c', 'd'];
+        return Response.json({
+          patterns: ids.map((id) => ({ id })),
+          page,
+          pageSize: 2,
+          totalCount: 4,
+        });
+      });
+      await store.dispatch(list.initiate(args, { subscribe: false })).unwrap();
+      const active = store.dispatch(list.initiate({ ...args, page: 1 }));
+      await active.unwrap();
+      await store.dispatch(designsApi.endpoints.deletePatternFile.initiate({ id: 'b' }));
+      expect(idsFor(store, args)).toEqual(expected);
+      expect(list.select(args)(store.getState()).data?.totalCount).toBe(expected.length);
+      active.unsubscribe();
+    },
+  );
 
   it('drops overlapping stale tail rows and trims the cache to the new total', async () => {
     const { store } = setup();
@@ -223,7 +298,7 @@ describe('getUserDesigns cache key', () => {
               ['a', 'b'],
               ['c', 'd'],
               ['e', 'f'],
-            ][page];
+            ][page]!;
       return Response.json({
         patterns: ids.map((id) => ({ id })),
         page,
@@ -233,15 +308,16 @@ describe('getUserDesigns cache key', () => {
     });
 
     const list = designsApi.endpoints.getUserDesigns;
-    const requests = [];
+    const subscribe = (page: typeof args) => store.dispatch(list.initiate(page));
+    const requests: ReturnType<typeof subscribe>[] = [];
     for (const page of pages) {
-      const request = store.dispatch(list.initiate(page));
+      const request = subscribe(page);
       await request;
       requests.push(request);
     }
     refetchPageOne = true;
 
-    await requests[1].refetch().unwrap();
+    await requests[1]!.refetch().unwrap();
     expect(idsFor(store, args)).toEqual(['a', 'b', 'd', 'e', 'f']);
     expect(list.select(args)(store.getState()).data?.totalCount).toBe(5);
 
@@ -270,20 +346,21 @@ describe('getUserDesigns cache key', () => {
     });
 
     const list = designsApi.endpoints.getUserDesigns;
-    const requests = [];
+    const subscribe = (page: typeof args) => store.dispatch(list.initiate(page));
+    const requests: ReturnType<typeof subscribe>[] = [];
     for (const page of pages) {
-      const request = store.dispatch(list.initiate(page));
+      const request = subscribe(page);
       await request;
       requests.push(request);
     }
 
-    await requests[1].refetch().unwrap();
+    await requests[1]!.refetch().unwrap();
     const afterRefetch = list.select(args)(store.getState()).data;
     expect(afterRefetch?.page).toBe(2);
     expect(afterRefetch?.totalCount! > args.pagesize * (afterRefetch!.page + 1)).toBe(false);
 
     totalCount = 15;
-    await requests[1].refetch().unwrap();
+    await requests[1]!.refetch().unwrap();
     const afterShrink = list.select(args)(store.getState()).data;
     expect(afterShrink?.page).toBe(1);
     expect(afterShrink?.patterns).toHaveLength(15);
