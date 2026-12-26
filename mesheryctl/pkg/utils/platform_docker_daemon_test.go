@@ -15,6 +15,7 @@
 package utils
 
 import (
+	"context"
 	"errors"
 	"os"
 	"path/filepath"
@@ -48,6 +49,32 @@ func setupWindowsLocalAppDataDockerDesktopFixture(t *testing.T) string {
 	localAppData := t.TempDir()
 	t.Setenv("LocalAppData", localAppData)
 	return writeDockerDesktopExecutable(t, filepath.Join(localAppData, "Programs", "DockerDesktop", "Docker Desktop.exe"))
+}
+
+type fakeDockerDaemonClock struct {
+	now   time.Time
+	waits []time.Duration
+}
+
+func newFakeDockerDaemonClock() *fakeDockerDaemonClock {
+	return &fakeDockerDaemonClock{now: time.Unix(0, 0)}
+}
+
+func (c *fakeDockerDaemonClock) dependencies(run dockerDaemonRunner) dockerDaemonDependencies {
+	return dockerDaemonDependencies{
+		run:   run,
+		sleep: c.sleep,
+		now:   c.nowFunc,
+	}
+}
+
+func (c *fakeDockerDaemonClock) nowFunc() time.Time {
+	return c.now
+}
+
+func (c *fakeDockerDaemonClock) sleep(d time.Duration) {
+	c.waits = append(c.waits, d)
+	c.now = c.now.Add(d)
 }
 
 func TestStartDockerDaemonDispatchesByOS(t *testing.T) {
@@ -100,15 +127,16 @@ func TestStartDockerDaemonDispatchesByOS(t *testing.T) {
 			}
 
 			var commands [][]string
-			run := func(name string, args ...string) error {
+			var hasDeadlines []bool
+			run := func(ctx context.Context, name string, args ...string) error {
 				commands = append(commands, append([]string{name}, args...))
+				_, hasDeadline := ctx.Deadline()
+				hasDeadlines = append(hasDeadlines, hasDeadline)
 				return nil
 			}
-			sleep := func(time.Duration) {
-				t.Fatal("startDockerDaemonWith waited even though docker ps succeeded immediately")
-			}
+			clock := newFakeDockerDaemonClock()
 
-			err := startDockerDaemonWith(tt.goos, "start", run, sleep)
+			err := startDockerDaemonWith(tt.goos, "start", clock.dependencies(run))
 			if tt.wantErr != "" {
 				if err == nil {
 					t.Fatalf("startDockerDaemonWith(%q) returned nil error, want %q", tt.goos, tt.wantErr)
@@ -124,8 +152,17 @@ func TestStartDockerDaemonDispatchesByOS(t *testing.T) {
 			if err != nil {
 				t.Fatalf("startDockerDaemonWith(%q) returned unexpected error: %v", tt.goos, err)
 			}
+			if len(clock.waits) != 0 {
+				t.Fatalf("startDockerDaemonWith(%q) waited %v even though docker ps succeeded immediately", tt.goos, clock.waits)
+			}
 			if !reflect.DeepEqual(commands, wantCommands) {
 				t.Fatalf("startDockerDaemonWith(%q) commands = %v, want %v", tt.goos, commands, wantCommands)
+			}
+			for i, command := range commands {
+				wantDeadline := command[0] == "docker"
+				if hasDeadlines[i] != wantDeadline {
+					t.Fatalf("startDockerDaemonWith(%q) command %v had context deadline = %v, want %v", tt.goos, command, hasDeadlines[i], wantDeadline)
+				}
 			}
 			if tt.goos != "darwin" {
 				for _, command := range commands {
@@ -170,16 +207,18 @@ func TestStartDockerDaemonWindowsFindsLocalAppDataInstall(t *testing.T) {
 			path := tt.setup(t)
 
 			var commands [][]string
-			run := func(name string, args ...string) error {
+			run := func(_ context.Context, name string, args ...string) error {
 				commands = append(commands, append([]string{name}, args...))
 				return nil
 			}
+			clock := newFakeDockerDaemonClock()
 
-			err := startDockerDaemonWith("windows", "start", run, func(time.Duration) {
-				t.Fatal("startDockerDaemonWith waited even though docker ps succeeded immediately")
-			})
+			err := startDockerDaemonWith("windows", "start", clock.dependencies(run))
 			if err != nil {
 				t.Fatalf("startDockerDaemonWith(windows) returned unexpected error: %v", err)
+			}
+			if len(clock.waits) != 0 {
+				t.Fatalf("startDockerDaemonWith(windows) waited %v even though docker ps succeeded immediately", clock.waits)
 			}
 			want := [][]string{
 				{"cmd", "/C", "start", "", path},
@@ -218,16 +257,13 @@ func TestStartDockerDaemonWindowsMissingExecutable(t *testing.T) {
 			tt.setup(t)
 
 			var commands [][]string
-			run := func(name string, args ...string) error {
+			run := func(_ context.Context, name string, args ...string) error {
 				commands = append(commands, append([]string{name}, args...))
 				return nil
 			}
-			slept := false
-			sleep := func(time.Duration) {
-				slept = true
-			}
+			clock := newFakeDockerDaemonClock()
 
-			err := startDockerDaemonWith("windows", "start", run, sleep)
+			err := startDockerDaemonWith("windows", "start", clock.dependencies(run))
 			if err == nil {
 				t.Fatal("startDockerDaemonWith(windows) returned nil error, want missing executable error")
 			}
@@ -237,8 +273,8 @@ func TestStartDockerDaemonWindowsMissingExecutable(t *testing.T) {
 			if len(commands) != 0 {
 				t.Fatalf("startDockerDaemonWith(windows) ran commands %v, want none when executable is missing", commands)
 			}
-			if slept {
-				t.Fatal("startDockerDaemonWith(windows) waited even though Docker Desktop executable was missing")
+			if len(clock.waits) != 0 {
+				t.Fatalf("startDockerDaemonWith(windows) waited %v even though Docker Desktop executable was missing", clock.waits)
 			}
 		})
 	}
@@ -324,7 +360,7 @@ func TestStartDockerDaemonPollsUntilReady(t *testing.T) {
 			launchCommands := tt.setup(t)
 			var commands [][]string
 			psCalls := 0
-			run := func(name string, args ...string) error {
+			run := func(_ context.Context, name string, args ...string) error {
 				command := append([]string{name}, args...)
 				commands = append(commands, command)
 				if name == "docker" && len(args) == 1 && args[0] == "ps" {
@@ -335,12 +371,9 @@ func TestStartDockerDaemonPollsUntilReady(t *testing.T) {
 				}
 				return nil
 			}
-			var waits []time.Duration
-			sleep := func(d time.Duration) {
-				waits = append(waits, d)
-			}
+			clock := newFakeDockerDaemonClock()
 
-			err := startDockerDaemonWith(tt.goos, "start", run, sleep)
+			err := startDockerDaemonWith(tt.goos, "start", clock.dependencies(run))
 			if err != nil {
 				t.Fatalf("startDockerDaemonWith(%q) returned unexpected error: %v", tt.goos, err)
 			}
@@ -353,8 +386,8 @@ func TestStartDockerDaemonPollsUntilReady(t *testing.T) {
 				t.Fatalf("startDockerDaemonWith(%q) commands = %v, want %v", tt.goos, commands, wantCommands)
 			}
 			wantWaits := []time.Duration{dockerDaemonReadyPollInterval, dockerDaemonReadyPollInterval}
-			if !reflect.DeepEqual(waits, wantWaits) {
-				t.Fatalf("startDockerDaemonWith(%q) waits = %v, want %v", tt.goos, waits, wantWaits)
+			if !reflect.DeepEqual(clock.waits, wantWaits) {
+				t.Fatalf("startDockerDaemonWith(%q) waits = %v, want %v", tt.goos, clock.waits, wantWaits)
 			}
 		})
 	}
@@ -364,7 +397,7 @@ func TestStartDockerDaemonTimesOutWaitingForReady(t *testing.T) {
 	psErr := errors.New("daemon never became ready")
 	var commands [][]string
 	psCalls := 0
-	run := func(name string, args ...string) error {
+	run := func(_ context.Context, name string, args ...string) error {
 		commands = append(commands, append([]string{name}, args...))
 		if name == "docker" && len(args) == 1 && args[0] == "ps" {
 			psCalls++
@@ -372,14 +405,9 @@ func TestStartDockerDaemonTimesOutWaitingForReady(t *testing.T) {
 		}
 		return nil
 	}
-	var waits []time.Duration
-	var waited time.Duration
-	sleep := func(d time.Duration) {
-		waits = append(waits, d)
-		waited += d
-	}
+	clock := newFakeDockerDaemonClock()
 
-	err := startDockerDaemonWith("linux", "start", run, sleep)
+	err := startDockerDaemonWith("linux", "start", clock.dependencies(run))
 	if err == nil {
 		t.Fatal("startDockerDaemonWith(linux) returned nil error, want readiness timeout")
 	}
@@ -389,17 +417,19 @@ func TestStartDockerDaemonTimesOutWaitingForReady(t *testing.T) {
 	if !strings.Contains(err.Error(), "mesheryctl system start") {
 		t.Fatalf("startDockerDaemonWith(linux) error = %q, want remediation for system start", err)
 	}
-	wantChecks := int(dockerDaemonReadyTimeout/dockerDaemonReadyPollInterval) + 1
+	wantChecks := int(dockerDaemonReadyTimeout / dockerDaemonReadyPollInterval)
 	if psCalls != wantChecks {
 		t.Fatalf("startDockerDaemonWith(linux) ran docker ps %d times, want %d", psCalls, wantChecks)
 	}
-	if waited != dockerDaemonReadyTimeout {
-		t.Fatalf("startDockerDaemonWith(linux) waited %v, want %v", waited, dockerDaemonReadyTimeout)
-	}
-	for _, d := range waits {
+	var waited time.Duration
+	for _, d := range clock.waits {
+		waited += d
 		if d > dockerDaemonReadyPollInterval {
 			t.Fatalf("startDockerDaemonWith(linux) slept %v, want polls no longer than %v", d, dockerDaemonReadyPollInterval)
 		}
+	}
+	if waited != dockerDaemonReadyTimeout {
+		t.Fatalf("startDockerDaemonWith(linux) waited %v, want %v", waited, dockerDaemonReadyTimeout)
 	}
 	if len(commands) != wantChecks+1 {
 		t.Fatalf("startDockerDaemonWith(linux) ran %d commands, want %d", len(commands), wantChecks+1)
@@ -411,16 +441,13 @@ func TestStartDockerDaemonPropagatesCommandErrors(t *testing.T) {
 	launchErr := errors.New("docker desktop failed to launch")
 
 	var commands [][]string
-	run := func(name string, args ...string) error {
+	run := func(_ context.Context, name string, args ...string) error {
 		commands = append(commands, append([]string{name}, args...))
 		return launchErr
 	}
-	slept := false
-	sleep := func(time.Duration) {
-		slept = true
-	}
+	clock := newFakeDockerDaemonClock()
 
-	err := startDockerDaemonWith("windows", "start", run, sleep)
+	err := startDockerDaemonWith("windows", "start", clock.dependencies(run))
 	if err == nil {
 		t.Fatal("startDockerDaemonWith(windows) returned nil error, want launch failure")
 	}
@@ -433,7 +460,59 @@ func TestStartDockerDaemonPropagatesCommandErrors(t *testing.T) {
 	if !reflect.DeepEqual(commands, [][]string{{"cmd", "/C", "start", "", dockerDesktopPath}}) {
 		t.Fatalf("startDockerDaemonWith(windows) commands = %v, want only the Docker Desktop launch attempt", commands)
 	}
-	if slept {
-		t.Fatal("startDockerDaemonWith(windows) waited even though launching Docker Desktop failed")
+	if len(clock.waits) != 0 {
+		t.Fatalf("startDockerDaemonWith(windows) waited %v even though launching Docker Desktop failed", clock.waits)
+	}
+}
+
+func TestWaitForDockerDaemonStopsStalledProbeAtDeadline(t *testing.T) {
+	base := time.Unix(0, 0)
+	nowCalls := 0
+	now := func() time.Time {
+		nowCalls++
+		switch nowCalls {
+		case 1:
+			return base
+		case 2:
+			return base.Add(dockerDaemonReadyTimeout - 50*time.Millisecond)
+		default:
+			return base.Add(dockerDaemonReadyTimeout)
+		}
+	}
+
+	var slept []time.Duration
+	run := func(ctx context.Context, name string, args ...string) error {
+		if name != "docker" || !reflect.DeepEqual(args, []string{"ps"}) {
+			t.Fatalf("waitForDockerDaemon ran unexpected command %s %v", name, args)
+		}
+		deadline, ok := ctx.Deadline()
+		if !ok {
+			t.Fatal("readiness probe context has no deadline")
+		}
+		if remaining := time.Until(deadline); remaining <= 0 || remaining > time.Second {
+			t.Fatalf("readiness probe deadline was %v away, want it bounded by the remaining readiness time", remaining)
+		}
+		<-ctx.Done()
+		return ctx.Err()
+	}
+
+	started := time.Now()
+	err := waitForDockerDaemon(dockerDaemonDependencies{
+		run: run,
+		sleep: func(d time.Duration) {
+			slept = append(slept, d)
+		},
+		now: now,
+	})
+	elapsed := time.Since(started)
+
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("waitForDockerDaemon error = %v, want context deadline exceeded", err)
+	}
+	if elapsed > time.Second {
+		t.Fatalf("waitForDockerDaemon returned after %v, want stalled probe bounded by its remaining deadline", elapsed)
+	}
+	if len(slept) != 0 {
+		t.Fatalf("waitForDockerDaemon slept %v after the readiness deadline expired", slept)
 	}
 }

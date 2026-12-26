@@ -799,31 +799,41 @@ const (
 	dockerDaemonReadyPollInterval = 2 * time.Second
 )
 
-func startDockerDaemon(goos, subcommand string) error {
-	return startDockerDaemonWith(
-		goos,
-		subcommand,
-		func(name string, args ...string) error {
-			return exec.Command(name, args...).Run()
-		},
-		time.Sleep,
-	)
+type dockerDaemonRunner func(ctx context.Context, name string, args ...string) error
+
+type dockerDaemonDependencies struct {
+	run   dockerDaemonRunner
+	sleep func(time.Duration)
+	now   func() time.Time
 }
 
-func startDockerDaemonWith(goos, subcommand string, run func(name string, args ...string) error, sleep func(time.Duration)) error {
+func startDockerDaemon(goos, subcommand string) error {
+	return startDockerDaemonWith(goos, subcommand, dockerDaemonDependencies{
+		run: func(ctx context.Context, name string, args ...string) error {
+			return exec.CommandContext(ctx, name, args...).Run()
+		},
+		sleep: time.Sleep,
+		now:   time.Now,
+	})
+}
+
+func startDockerDaemonWith(goos, subcommand string, deps dockerDaemonDependencies) error {
+	run := func(name string, args ...string) error {
+		return deps.run(context.Background(), name, args...)
+	}
 	switch goos {
 	case "linux":
 		if err := run("sudo", "service", "docker", "start"); err != nil {
 			return errors.Wrapf(err, "please start Docker then run the command `mesheryctl system %s`", subcommand)
 		}
-		if err := waitForDockerDaemon(run, sleep); err != nil {
+		if err := waitForDockerDaemon(deps); err != nil {
 			return errors.Wrapf(err, "please start Docker then run the command `mesheryctl system %s`", subcommand)
 		}
 	case "darwin":
 		if err := run("open", "-a", "Docker"); err != nil {
 			return errors.Wrapf(err, "please start Docker then run the command `mesheryctl system %s`", subcommand)
 		}
-		if err := waitForDockerDaemon(run, sleep); err != nil {
+		if err := waitForDockerDaemon(deps); err != nil {
 			return errors.Wrapf(err, "please start Docker then run the command `mesheryctl system %s`", subcommand)
 		}
 	case "windows":
@@ -834,7 +844,7 @@ func startDockerDaemonWith(goos, subcommand string, run func(name string, args .
 		if err := run("cmd", "/C", "start", "", dockerDesktopPath); err != nil {
 			return errors.Wrapf(err, "please start Docker Desktop then run the command `mesheryctl system %s`", subcommand)
 		}
-		if err := waitForDockerDaemon(run, sleep); err != nil {
+		if err := waitForDockerDaemon(deps); err != nil {
 			return errors.Wrapf(err, "please start Docker Desktop then run the command `mesheryctl system %s`", subcommand)
 		}
 	default:
@@ -844,21 +854,39 @@ func startDockerDaemonWith(goos, subcommand string, run func(name string, args .
 	return nil
 }
 
-func waitForDockerDaemon(run func(name string, args ...string) error, sleep func(time.Duration)) error {
-	for elapsed := time.Duration(0); ; {
-		err := run("docker", "ps")
+func waitForDockerDaemon(deps dockerDaemonDependencies) error {
+	deadline := deps.now().Add(dockerDaemonReadyTimeout)
+	var lastErr error
+	for {
+		remaining := deadline.Sub(deps.now())
+		if remaining <= 0 {
+			if lastErr != nil {
+				return lastErr
+			}
+			return errors.Errorf("timed out waiting %s for Docker daemon to become ready", dockerDaemonReadyTimeout)
+		}
+
+		ctx, cancel := context.WithTimeout(context.Background(), remaining)
+		err := deps.run(ctx, "docker", "ps")
+		ctxErr := ctx.Err()
+		cancel()
 		if err == nil {
 			return nil
 		}
-		if elapsed >= dockerDaemonReadyTimeout {
-			return err
+		lastErr = err
+		if ctxErr != nil {
+			lastErr = ctxErr
+		}
+
+		remaining = deadline.Sub(deps.now())
+		if remaining <= 0 {
+			return lastErr
 		}
 		wait := dockerDaemonReadyPollInterval
-		if remaining := dockerDaemonReadyTimeout - elapsed; remaining < wait {
+		if remaining < wait {
 			wait = remaining
 		}
-		sleep(wait)
-		elapsed += wait
+		deps.sleep(wait)
 	}
 }
 
