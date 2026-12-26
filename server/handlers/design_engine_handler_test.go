@@ -587,7 +587,7 @@ func TestDryRunComponent_PreservesComponentOnDelete(t *testing.T) {
 }
 
 // postDryRun sends a design to PatternFileHandler as a dry-run and returns the recorded response. The
-// registry holds the Namespace and EnvoyFilter kinds of the kubernetes model. A nil cluster means that no
+// registry holds the Namespace, EnvoyFilter and HelmRelease kinds of the kubernetes model. A nil cluster means that no
 // Kubernetes cluster is connected.
 func postDryRun(t *testing.T, cluster *fakeCluster, components []interface{}) *httptest.ResponseRecorder {
 	t.Helper()
@@ -595,6 +595,7 @@ func postDryRun(t *testing.T, cluster *fakeCluster, components []interface{}) *h
 	rm, db := newTestRegistryDB(t)
 	seedNamespaceComponent(t, rm)
 	seedKubernetesComponent(t, rm, "EnvoyFilter")
+	seedKubernetesComponentWithSchema(t, rm, "HelmRelease", helmReleaseSchema)
 	if err := db.AutoMigrate(events.Event{}); err != nil {
 		t.Fatalf("failed to migrate events: %v", err)
 	}
@@ -1118,6 +1119,56 @@ func TestPatternFileHandler_RejectsMalformedPatternFile(t *testing.T) {
 			}
 			if tc.wantRemedies && len(resp.SuggestedRemediation) == 0 {
 				t.Errorf("expected suggestedRemediation to be populated, got %+v", resp)
+			}
+		})
+	}
+}
+
+// helmReleaseSchema has a free-form field the way MeshKit generates one: as a string with a text box.
+const helmReleaseSchema = `{"type": "object", "properties": {"spec": {"type": "object", "properties": {
+	"interval": {"type": "string"},
+	"values": {"type": "string", "format": "textarea"}
+}}}}`
+
+// The text of a free-form field is an object to Kubernetes, which rejects a string there.
+func TestPatternFileHandlerSendsFreeFormFieldAsObject(t *testing.T) {
+	const text = "replicaCount: 2\nresources:\n  limits:\n    memory: 256Mi\n"
+	object := map[string]interface{}{
+		"replicaCount": float64(2),
+		"resources":    map[string]interface{}{"limits": map[string]interface{}{"memory": "256Mi"}},
+	}
+	envoyFilterSpec := func(value interface{}) map[string]interface{} {
+		return map[string]interface{}{"configPatches": []interface{}{
+			map[string]interface{}{"patch": map[string]interface{}{"operation": "MERGE", "value": value}},
+		}}
+	}
+
+	tests := []struct {
+		kind       string
+		spec, want map[string]interface{}
+	}{
+		{"HelmRelease", map[string]interface{}{"interval": "5m", "values": text}, map[string]interface{}{"interval": "5m", "values": object}},
+		{"EnvoyFilter", envoyFilterSpec(text), envoyFilterSpec(object)},
+	}
+	for _, tt := range tests {
+		t.Run(tt.kind, func(t *testing.T) {
+			var sent map[string]interface{}
+			cluster := newFakeCluster(t, false, func(path string, body []byte) (int, interface{}) {
+				if err := json.Unmarshal(body, &sent); err != nil {
+					t.Errorf("the request body is not JSON: %v", err)
+				}
+				return echoDryRun(path, body)
+			})
+			comp := designComponent("free-form", tt.kind, "v1")
+			comp["configuration"] = map[string]interface{}{"spec": tt.spec}
+
+			rec := postDryRun(t, cluster, []interface{}{comp})
+
+			if rec.Code != http.StatusOK {
+				t.Fatalf("got status %d, want 200: %s", rec.Code, rec.Body.String())
+			}
+			if diff := cmp.Diff(tt.want, sent["spec"]); diff != "" {
+				t.Errorf("the cluster received a different spec (-want +got):\n%s", diff)
 			}
 		})
 	}

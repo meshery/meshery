@@ -5,13 +5,18 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
+	"strings"
 
 	"github.com/meshery/meshery/server/models/pattern/core"
 	"github.com/meshery/meshery/server/models/pattern/jsonschema"
 	"github.com/meshery/meshery/server/models/pattern/resource/selector"
+	mutils "github.com/meshery/meshkit/utils"
 	"github.com/meshery/schemas/models/v1beta2/component"
 
 	"gopkg.in/yaml.v2"
+	k8sjson "k8s.io/apimachinery/pkg/util/json"
+	k8syaml "sigs.k8s.io/yaml"
 )
 
 var specialComps = map[string][]string{
@@ -66,8 +71,89 @@ func formatValue(path string, val map[string]interface{}) error {
 	if err := yaml.Unmarshal([]byte(byt), &updatedValue); err != nil {
 		return ErrYAMLUnmarshal(err)
 	}
-	val[path] = updatedValue
+	val[path] = mutils.ConvertToJSONCompatible(updatedValue)
 	return nil
+}
+
+// freeFormFormat is the format MeshKit gives a field that accepts any content
+// (x-kubernetes-preserve-unknown-fields), so that the UI shows it as a text box.
+const freeFormFormat = "textarea"
+
+// hydrateFreeFormFields replaces the text of the free-form fields in the
+// configuration with the object it describes, because Kubernetes expects an
+// object there. Text that does not describe an object is kept as it is.
+//
+// It changes the configuration in place, for the stages that send it to the
+// cluster; the text is not available to them anymore.
+func hydrateFreeFormFields(schema string, configuration map[string]interface{}) {
+	if !strings.Contains(schema, freeFormFormat) {
+		return
+	}
+	var parsed map[string]interface{}
+	// Reporting a broken schema is up to validateWorkload.
+	if err := json.Unmarshal([]byte(schema), &parsed); err != nil {
+		return
+	}
+	hydrateFreeFormValue(parsed, configuration)
+}
+
+// hydrateFreeFormValue follows properties, additionalProperties and items only.
+// Kubernetes does not accept a CRD that has $ref, patternProperties or
+// definitions, or x-kubernetes-preserve-unknown-fields inside allOf, anyOf,
+// oneOf or not, so a free-form field cannot be behind any of these.
+func hydrateFreeFormValue(schema map[string]interface{}, value interface{}) interface{} {
+	switch v := value.(type) {
+	case string:
+		if schema["type"] != "string" || schema["format"] != freeFormFormat {
+			return v
+		}
+		if object := parseFreeFormObject(v); object != nil {
+			return object
+		}
+		return v
+	case map[string]interface{}:
+		properties, _ := schema["properties"].(map[string]interface{})
+		additional, _ := schema["additionalProperties"].(map[string]interface{})
+		for key, item := range v {
+			itemSchema, ok := properties[key].(map[string]interface{})
+			if !ok {
+				itemSchema = additional
+			}
+			v[key] = hydrateFreeFormValue(itemSchema, item)
+		}
+	case []interface{}:
+		itemSchema, _ := schema["items"].(map[string]interface{})
+		for i, item := range v {
+			v[i] = hydrateFreeFormValue(itemSchema, item)
+		}
+	}
+	return value
+}
+
+// parseFreeFormObject returns the object that the text describes, or nil if the
+// text is not exactly one YAML or JSON object. It reads the text as kubectl reads
+// a manifest, so that a value means the same in both. A duplicate key is an
+// error, because one of its values would be lost.
+func parseFreeFormObject(text string) map[string]interface{} {
+	documents := yaml.NewDecoder(strings.NewReader(text))
+	var document interface{}
+	if err := documents.Decode(&document); err != nil {
+		return nil
+	}
+	if err := documents.Decode(&document); err != io.EOF {
+		return nil
+	}
+
+	encoded, err := k8syaml.YAMLToJSONStrict([]byte(text))
+	if err != nil {
+		return nil
+	}
+	var object map[string]interface{}
+	// Unlike encoding/json, this keeps integers exact.
+	if err := k8sjson.Unmarshal(encoded, &object); err != nil {
+		return nil
+	}
+	return object
 }
 
 func Validator(prov ServiceInfoProvider, act ServiceActionProvider, validate bool) ChainStageFunction {
@@ -118,6 +204,11 @@ func Validator(prov ServiceInfoProvider, act ServiceActionProvider, validate boo
 					return
 				}
 			}
+
+			// This also runs when the design is not validated: "validate" only decides
+			// about the check above, and the cluster needs the object either way. It has
+			// to come after the check, because the schema says the field is a string.
+			hydrateFreeFormFields(wc.Component.Schema, component.Configuration)
 
 			// Store the corresponding definition
 			data.DeclartionToDefinitionMapping[component.ID] = wc
