@@ -1437,6 +1437,20 @@ func TestWaitUntilServedReportsAKindThatIsNeverServed(t *testing.T) {
 	}
 }
 
+// The answer of the cluster is what tells the user why the kind is missing, for example a connection without access.
+func TestWaitUntilServedPassesOnTheAnswerOfTheCluster(t *testing.T) {
+	cluster := discoveryOf(t, func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusForbidden)
+		_, _ = w.Write([]byte("discovery is not allowed for this user"))
+	})
+	comp := widgetDefinition()
+
+	err := waitUntilServed(context.Background(), cluster, comp.Configuration, 50*time.Millisecond)
+	if long := meshkiterrors.GetLDescription(err); !strings.Contains(long, "discovery is not allowed for this user") {
+		t.Errorf("the error does not carry the answer of the cluster: %s", long)
+	}
+}
+
 // The group can be served already, through another definition, before this kind is.
 func TestWaitUntilServedLooksForTheKindAndNotOnlyItsGroup(t *testing.T) {
 	cluster := (&crdCluster{applied: true}).client(t).KubeClient.Discovery().RESTClient()
