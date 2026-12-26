@@ -1,0 +1,20 @@
+{
+  "findings": [],
+  "summary": "Validated the server-local provider HTTP timeout fix and associated telemetry client improvements via targeted unit tests and end-to-end client timeout verification.",
+  "tested": [
+    "cd server && go test -count=1 ./models/...",
+    "cd server && go test -count=1 -run TestDefaultLocalProvider_BoundedHTTPClient ./models"
+  ],
+  "testing_summary": "Successfully executed package unit tests for server models including the newly added TestDefaultLocalProvider_BoundedHTTPClient which confirms that local provider result shipment and metrics publishing correctly enforce configurable HTTP timeouts and reject stalled upstream connections.",
+  "artifacts": [],
+  "scenarios": [
+    {
+      "name": "Local provider HTTP calls respect timeout bounds",
+      "result": "pass",
+      "live": true,
+      "evidence": "cd server && go test -count=1 -run TestDefaultLocalProvider_BoundedHTTPClient ./models",
+      "reason": ""
+    }
+  ],
+  "verdict": "go"
+}
