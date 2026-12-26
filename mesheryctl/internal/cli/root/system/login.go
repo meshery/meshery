@@ -15,9 +15,12 @@
 package system
 
 import (
+	"crypto/tls"
 	stderrors "errors"
 	"fmt"
+	"io"
 	"net"
+	"net/http"
 	"net/url"
 
 	mesheryctlflags "github.com/meshery/meshery/mesheryctl/internal/cli/pkg/flags"
@@ -99,11 +102,10 @@ mesheryctl system login -p Meshery
 				if transportErr.Op == "parse" {
 					return utils.ErrParsingUrl(transportErr.Err)
 				}
-				// Only a network failure means the server could not be reached.
+				// Only a failed connection means the server could not be reached.
 				// Other request errors, such as a malformed redirect from a
 				// reachable server, are returned as they are.
-				var netErr net.Error
-				if stderrors.As(transportErr.Err, &netErr) {
+				if isConnectionFailure(transportErr.Err) {
 					return ErrLoginEndpoint(err, currCtx.GetEndpoint())
 				}
 			}
@@ -122,6 +124,21 @@ mesheryctl system login -p Meshery
 		utils.Log.Info("authenticated")
 		return nil
 	},
+}
+
+// isConnectionFailure reports whether a request error means no answer came back
+// from the server: a network failure, a connection closed before the response,
+// a failed TLS handshake, or an https endpoint served over plain HTTP.
+func isConnectionFailure(err error) bool {
+	var netErr net.Error
+	var certErr *tls.CertificateVerificationError
+	var recordErr tls.RecordHeaderError
+	return stderrors.As(err, &netErr) ||
+		stderrors.Is(err, io.EOF) ||
+		stderrors.Is(err, io.ErrUnexpectedEOF) ||
+		stderrors.Is(err, http.ErrSchemeMismatch) ||
+		stderrors.As(err, &certErr) ||
+		stderrors.As(err, &recordErr)
 }
 
 func init() {

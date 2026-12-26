@@ -4756,7 +4756,7 @@
       "severity": "alert",
       "shortDescription": "Unable to reach Meshery Server",
       "probableCause": [
-        "Meshery Server is not running or the endpoint in the selected context is incorrect"
+        "Meshery Server is not running, the endpoint in the selected context is incorrect, or the TLS connection to it failed"
       ],
       "suggestedRemediation": [
         "If the server is stopped, run `mesheryctl system start`. Verify the endpoint in the selected context and run `mesheryctl system check`"

@@ -19,6 +19,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -202,10 +203,69 @@ func TestLoginEndpointErrorHidesCredentials(t *testing.T) {
 	}
 }
 
+// TestLoginReportsFailedConnectionsAsUnreachable checks that connection
+// failures that are not a net.Error are still reported as an unreachable
+// endpoint: an untrusted certificate, an https endpoint served over plain HTTP,
+// and a server that closes the connection without answering.
+func TestLoginReportsFailedConnectionsAsUnreachable(t *testing.T) {
+	cases := []struct {
+		name     string
+		endpoint func(t *testing.T) string
+	}{
+		{"untrusted certificate", func(t *testing.T) string {
+			srv := httptest.NewTLSServer(http.NotFoundHandler())
+			t.Cleanup(srv.Close)
+			return srv.URL
+		}},
+		{"https endpoint on a plain HTTP server", func(t *testing.T) string {
+			srv := httptest.NewServer(http.NotFoundHandler())
+			t.Cleanup(srv.Close)
+			return strings.Replace(srv.URL, "http://", "https://", 1)
+		}},
+		{"connection closed without an answer", func(t *testing.T) string {
+			ln, err := net.Listen("tcp", "127.0.0.1:0")
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = ln.Close() })
+			go func() {
+				for {
+					conn, err := ln.Accept()
+					if err != nil {
+						return
+					}
+					_ = conn.Close()
+				}
+			}()
+			return "http://" + ln.Addr().String()
+		}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			setupContextTestEnv(t)
+			utils.SetupMeshkitLoggerTesting(t, false)
+			endpoint := tc.endpoint(t)
+			viper.Set("contexts.local.endpoint", endpoint)
+
+			err := runLogin(t)
+			if code := meshkiterrors.GetCode(err); code != ErrLoginEndpointCode {
+				t.Fatalf("error code = %q, want %q (error: %v)", code, ErrLoginEndpointCode, err)
+			}
+			if !strings.Contains(err.Error(), endpoint) {
+				t.Errorf("error %q does not identify the Meshery endpoint %s", err, endpoint)
+			}
+			if remedy := meshkiterrors.GetRemedy(err); !strings.Contains(remedy, "mesheryctl system check") {
+				t.Errorf("remediation %q should include system check", remedy)
+			}
+		})
+	}
+}
+
 // TestLoginKeepsErrorsThatAreNotConnectionFailures checks that only a failed
 // connection to Meshery Server is reported as an unreachable endpoint: a
 // structured MeshKit error from the login flow keeps its own code, and an
-// unreadable provider list is not reported as an unreachable server.
+// unreadable provider list or an error page is not reported as an
+// unreachable server.
 func TestLoginKeepsErrorsThatAreNotConnectionFailures(t *testing.T) {
 	t.Run("invalid token response", func(t *testing.T) {
 		authPath, logs, redirectHits := setupLoginEnv(t, redirectTo(http.StatusFound), existingAuth, 0o600)
@@ -241,6 +301,23 @@ func TestLoginKeepsErrorsThatAreNotConnectionFailures(t *testing.T) {
 		}
 		if got := meshkiterrors.GetCode(err); got == ErrLoginEndpointCode {
 			t.Errorf("a malformed provider list was reported as an unreachable endpoint: %v", err)
+		}
+	})
+
+	t.Run("error page instead of the provider list", func(t *testing.T) {
+		setupContextTestEnv(t)
+		utils.SetupMeshkitLoggerTesting(t, false)
+		srv := httptest.NewServer(respond(http.StatusServiceUnavailable, "text/html",
+			"<html><body>503 Service Temporarily Unavailable</body></html>"))
+		t.Cleanup(srv.Close)
+		viper.Set("contexts.local.endpoint", srv.URL)
+
+		err := runLogin(t)
+		if got := meshkiterrors.GetCode(err); got != utils.ErrFailReqStatusCode {
+			t.Fatalf("error code = %q, want %q (%v)", got, utils.ErrFailReqStatusCode, err)
+		}
+		if !strings.Contains(err.Error(), "503") {
+			t.Errorf("error %q does not report the response status", err)
 		}
 	})
 

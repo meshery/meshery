@@ -581,7 +581,7 @@ func ErrLoginEndpoint(err error, endpoint string) error {
 		errors.Alert,
 		[]string{"Unable to reach Meshery Server"},
 		[]string{fmt.Sprintf("Unable to reach Meshery Server at %s: %v", redactEndpoint(endpoint), err)},
-		[]string{"Meshery Server is not running or the endpoint in the selected context is incorrect"},
+		[]string{"Meshery Server is not running, the endpoint in the selected context is incorrect, or the TLS connection to it failed"},
 		[]string{"If the server is stopped, run `mesheryctl system start`. Verify the endpoint in the selected context and run `mesheryctl system check`"},
 	), err)
 }

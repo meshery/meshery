@@ -640,6 +640,18 @@ func GetProviderInfoContext(ctx context.Context, mctCfg *config.MesheryCtlConfig
 	}
 	defer SafeClose(resp.Body)
 
+	// A proxy or ingress in front of a stopped server can answer with an HTML
+	// error page, which would otherwise fail below as invalid JSON.
+	if resp.StatusCode != http.StatusOK {
+		body, err := io.ReadAll(io.LimitReader(resp.Body, maxServerErrorBytes))
+		if err != nil {
+			return nil, ErrReadResponseBody(err)
+		}
+		return nil, errFromServer(body, func(message string) error {
+			return ErrFailReqStatus(resp.StatusCode, message)
+		})
+	}
+
 	if err := json.NewDecoder(resp.Body).Decode(&res); err != nil {
 		return nil, err
 	}
