@@ -11,6 +11,8 @@ import (
 )
 
 var replaceFileW = windows.NewLazySystemDLL("kernel32.dll").NewProc("ReplaceFileW").Call
+var setArchiveInheritance = inheritArchiveDACL
+var setArchiveDisposition = windows.SetFileInformationByHandle
 
 func replaceArchive(staged, destination string, existing bool) error {
 	if !existing {
@@ -19,7 +21,7 @@ func replaceArchive(staged, destination string, existing bool) error {
 			return err
 		}
 		// Keep DELETE access acquired before the final DACL can deny reopening.
-		h, err := windows.CreateFile(path, windows.DELETE|windows.WRITE_DAC, windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE|windows.FILE_SHARE_DELETE, nil, windows.OPEN_EXISTING, 0, 0)
+		h, err := windows.CreateFile(path, windows.DELETE|windows.WRITE_DAC, 0, nil, windows.OPEN_EXISTING, 0, 0)
 		if err != nil {
 			return err
 		}
@@ -27,10 +29,13 @@ func replaceArchive(staged, destination string, existing bool) error {
 		if err := renameArchiveHandle(h, destination); err != nil {
 			return err
 		}
-		if err := inheritArchiveDACL(h, destination); err != nil {
+		if err := setArchiveInheritance(h, destination); err != nil {
 			remove := byte(1)
-			if removeErr := windows.SetFileInformationByHandle(h, windows.FileDispositionInfo, &remove, 1); removeErr != nil {
-				return fmt.Errorf("setting archive DACL: %w; removing archive: %v", err, removeErr)
+			if removeErr := setArchiveDisposition(h, windows.FileDispositionInfo, &remove, 1); removeErr != nil {
+				if moveErr := renameArchiveHandle(h, staged); moveErr != nil {
+					return fmt.Errorf("setting archive DACL: %w; removing archive: %v; moving archive back to %s: %v", err, removeErr, staged, moveErr)
+				}
+				return fmt.Errorf("setting archive DACL: %w; removing archive: %v; archive moved to %s", err, removeErr, staged)
 			}
 			return err
 		}
