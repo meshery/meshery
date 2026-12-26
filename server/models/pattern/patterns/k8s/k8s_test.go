@@ -1429,8 +1429,8 @@ func TestWaitUntilServedReportsAKindThatIsNeverServed(t *testing.T) {
 	comp := widgetDefinition()
 
 	err := waitUntilServed(context.Background(), cluster, comp.Configuration, 50*time.Millisecond)
-	if meshkiterrors.GetCode(err) != ErrCRDNotServedCode {
-		t.Fatalf("got %v, want the error %s", err, ErrCRDNotServedCode)
+	if meshkiterrors.GetCode(err) != ErrWaitForReadyCode {
+		t.Fatalf("got %v, want the error %s", err, ErrWaitForReadyCode)
 	}
 	if long := meshkiterrors.GetLDescription(err); !strings.Contains(long, "widgets.example.com") || !strings.Contains(long, "example.com/v1") {
 		t.Errorf("the error does not name the definition and its version: %s", long)
@@ -1485,8 +1485,8 @@ func TestWaitUntilServedSharesOneTimeLimitBetweenVersions(t *testing.T) {
 	if took := time.Since(start); took > timeout*3/2 {
 		t.Errorf("waited %s, want about %s for both versions together", took, timeout)
 	}
-	if meshkiterrors.GetCode(err) != ErrCRDNotServedCode || !strings.Contains(meshkiterrors.GetLDescription(err), "example.com/v2") {
-		t.Errorf("got %v, want the error %s for example.com/v2", err, ErrCRDNotServedCode)
+	if meshkiterrors.GetCode(err) != ErrWaitForReadyCode || !strings.Contains(meshkiterrors.GetLDescription(err), "example.com/v2") {
+		t.Errorf("got %v, want the error %s for example.com/v2", err, ErrWaitForReadyCode)
 	}
 }
 
@@ -1505,8 +1505,8 @@ func TestWaitUntilServedStopsARequestThatHangs(t *testing.T) {
 	if took := time.Since(start); took > 3*time.Second {
 		t.Errorf("waited %s, want about 100ms", took)
 	}
-	if meshkiterrors.GetCode(err) != ErrCRDNotServedCode {
-		t.Errorf("got %v, want the error %s", err, ErrCRDNotServedCode)
+	if meshkiterrors.GetCode(err) != ErrWaitForReadyCode {
+		t.Errorf("got %v, want the error %s", err, ErrWaitForReadyCode)
 	}
 }
 

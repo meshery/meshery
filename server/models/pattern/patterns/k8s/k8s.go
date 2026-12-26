@@ -111,7 +111,11 @@ func waitUntilServed(ctx context.Context, cluster rest.Interface, crd map[string
 			return ctx.Err()
 		}
 		if err != nil {
-			return ErrCRDNotServed(plural+"."+group, groupVersion, lastErr)
+			notServed := fmt.Errorf("the cluster does not serve %s in version %q after %s: the definition was applied and stays in the cluster, but its custom resources were not deployed", plural+"."+group, groupVersion, timeout)
+			if lastErr != nil {
+				notServed = fmt.Errorf("%w: %w", notServed, lastErr)
+			}
+			return ErrWaitForReady(notServed, fmt.Sprintf("CustomResourceDefinition %q", plural+"."+group))
 		}
 	}
 	return nil
