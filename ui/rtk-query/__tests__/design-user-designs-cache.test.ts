@@ -252,6 +252,45 @@ describe('getUserDesigns cache key', () => {
     expect(list.select(args)(store.getState()).data).toMatchObject({ page: 2, pageSize: 2 });
   });
 
+  it.each([4, 1])(
+    'stops rebuilding pages when a later response reduces the total to %i',
+    async (total) => {
+      const { store } = setup();
+      const args = { ...widgetArgs, pagesize: 2 };
+      const list = designsApi.endpoints.getUserDesigns;
+      const ids = ['a', 'b', 'c', 'd', 'e', 'f', 'g'];
+      const refreshed: number[] = [];
+      let deleted = false;
+      vi.stubGlobal('fetch', async (request: Request) => {
+        if (request.method === 'DELETE') {
+          deleted = true;
+          return Response.json({});
+        }
+        const page = Number(new URL(request.url).searchParams.get('page'));
+        // After deleting g, another client removes rows before page 1 returns.
+        if (deleted) refreshed.push(page);
+        const totalCount = deleted ? (page === 0 ? 6 : total) : ids.length;
+        const start = page * args.pagesize;
+        const patterns = ids
+          .slice(0, totalCount)
+          .slice(start, start + args.pagesize)
+          .map((id) => ({ id }));
+        return Response.json({ patterns, page, pageSize: args.pagesize, totalCount });
+      });
+      for (const page of [0, 1, 2]) {
+        await store.dispatch(list.initiate({ ...args, page }, { subscribe: false })).unwrap();
+      }
+
+      await store.dispatch(designsApi.endpoints.deletePatternFile.initiate({ id: 'g' })).unwrap();
+      expect(refreshed).toEqual([0, 1]);
+      expect(idsFor(store, args)).toEqual(ids.slice(0, total));
+      expect(list.select(args)(store.getState()).data).toMatchObject({
+        page: total === 4 ? 1 : 0,
+        totalCount: total,
+      });
+    },
+  );
+
   it.each([
     { status: 200, expected: ['a', 'c', 'd'] },
     { status: 403, expected: ['a', 'b', 'c', 'd'] },
@@ -423,4 +462,193 @@ describe('getUserDesigns cache key', () => {
       widget.unsubscribe();
     },
   );
+});
+
+describe('deletePatternFile pagination reconciliation', () => {
+  const args = { ...widgetArgs, pagesize: 2 };
+  const list = designsApi.endpoints.getUserDesigns;
+  const remove = designsApi.endpoints.deletePatternFile;
+
+  const setupLists = () => {
+    const { store } = setup();
+    let ids = ['a', 'b', 'c', 'd', 'e', 'f', 'g'];
+    const unrelated = ['w', 'x', 'y', 'z', 'zz'];
+    const fetchPage = (request: Request) => {
+      const url = new URL(request.url);
+      const page = Number(url.searchParams.get('page'));
+      const pageSize = Number(url.searchParams.get('pagesize'));
+      const rows = url.searchParams.get('search') ? unrelated : ids;
+      return Response.json({
+        patterns: rows.slice(page * pageSize, (page + 1) * pageSize).map((id) => ({ id })),
+        page,
+        pageSize,
+        totalCount: rows.length,
+      });
+    };
+    const fetchDesigns = async (request: Request) => {
+      if (request.method === 'DELETE') {
+        ids = ids.filter((id) => !request.url.endsWith('/' + id));
+        return Response.json({});
+      }
+      return fetchPage(request);
+    };
+    vi.stubGlobal('fetch', fetchDesigns);
+
+    const load = (page: number, filters = args) =>
+      store.dispatch(list.initiate({ ...filters, page }));
+    const data = (filters = args) => list.select(filters)(store.getState()).data;
+    const deleteDesign = (id: string) => store.dispatch(remove.initiate({ id })).unwrap();
+    const settle = async () => {
+      await Promise.all(store.dispatch(designsApi.util.getRunningQueriesThunk()));
+    };
+
+    return { store, load, data, deleteDesign, settle, fetchPage, fetchDesigns };
+  };
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it('refreshes the total for a deleted design outside the loaded range without changing an unrelated total', async () => {
+    const { load, data, deleteDesign, settle } = setupLists();
+    const otherFilter = { ...args, search: 'unrelated' };
+    const first = load(0);
+    await first.unwrap();
+    first.unsubscribe();
+    const active = load(1);
+    await active.unwrap();
+    const otherFirst = load(0, otherFilter);
+    await otherFirst.unwrap();
+    otherFirst.unsubscribe();
+    const otherActive = load(1, otherFilter);
+    await otherActive.unwrap();
+
+    await deleteDesign('f');
+    await settle();
+
+    expect(data()?.totalCount).toBe(6);
+    expect(data(otherFilter)?.totalCount).toBe(5);
+    active.unsubscribe();
+    otherActive.unsubscribe();
+  });
+
+  it.each(['b', 'd'])('fills the loaded boundary after deleting %s without a reset', async (id) => {
+    const { store, load, data, deleteDesign, settle } = setupLists();
+    const first = load(0);
+    await first.unwrap();
+    first.unsubscribe();
+    const active = load(1);
+    await active.unwrap();
+
+    await deleteDesign(id);
+    await settle();
+    const next = load(2);
+    await next.unwrap();
+
+    expect(idsFor(store, args)).toEqual(
+      ['a', 'b', 'c', 'd', 'e', 'f', 'g'].filter((key) => key !== id),
+    );
+    expect(data()).toMatchObject({ page: 2, pageSize: 2, totalCount: 6 });
+    active.unsubscribe();
+    next.unsubscribe();
+  });
+
+  it('discards a pre-delete page response even when it arrives after the delete succeeds', async () => {
+    const { store, load, data, deleteDesign, settle, fetchPage, fetchDesigns } = setupLists();
+    const first = load(0);
+    await first.unwrap();
+    first.unsubscribe();
+    const second = load(1);
+    await second.unwrap();
+    second.unsubscribe();
+    const active = load(2);
+    await active.unwrap();
+
+    const requested = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    let held = false;
+    vi.stubGlobal('fetch', async (request: Request) => {
+      if (request.method === 'GET' && !held) {
+        held = true;
+        const stale = fetchPage(request);
+        requested.resolve();
+        await release.promise;
+        return stale;
+      }
+      return fetchDesigns(request);
+    });
+
+    const preDelete = active.refetch();
+    await requested.promise;
+    try {
+      await deleteDesign('e');
+    } finally {
+      release.resolve();
+    }
+    const snapshots: { ids?: string[]; total?: number }[] = [];
+    const unsubscribe = store.subscribe(() => {
+      snapshots.push({ ids: idsFor(store, args), total: data()?.totalCount });
+    });
+    await preDelete;
+    await settle();
+    unsubscribe();
+
+    expect(idsFor(store, args)).toEqual(['a', 'b', 'c', 'd', 'f', 'g']);
+    expect(data()).toMatchObject({ page: 2, pageSize: 2, totalCount: 6 });
+    expect(snapshots.every(({ ids, total }) => !ids?.includes('e') && total === 6)).toBe(true);
+    active.unsubscribe();
+  });
+
+  it('allows a page-zero reset immediately after repairing a partial list', async () => {
+    const { store, load, data, deleteDesign } = setupLists();
+    const first = load(0);
+    await first.unwrap();
+    first.unsubscribe();
+    const active = load(1);
+    await active.unwrap();
+
+    await deleteDesign('b');
+    active.unsubscribe();
+    const reset = load(0);
+    await reset.unwrap();
+
+    expect(idsFor(store, args)).toEqual(['a', 'c']);
+    expect(data()).toMatchObject({ page: 0, totalCount: 6 });
+    reset.unsubscribe();
+  });
+
+  it('restarts a repair when another delete succeeds during the first repair', async () => {
+    const { store, load, data, deleteDesign, fetchPage, fetchDesigns } = setupLists();
+    const first = load(0);
+    await first.unwrap();
+    first.unsubscribe();
+    const active = load(1);
+    await active.unwrap();
+
+    const requested = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    let held = false;
+    vi.stubGlobal('fetch', async (request: Request) => {
+      if (request.method === 'GET' && !held) {
+        held = true;
+        const stale = fetchPage(request);
+        requested.resolve();
+        await release.promise;
+        return stale;
+      }
+      return fetchDesigns(request);
+    });
+
+    const firstDelete = deleteDesign('a');
+    try {
+      await requested.promise;
+      await Promise.all([firstDelete, deleteDesign('e')]);
+    } finally {
+      release.resolve();
+    }
+
+    expect(idsFor(store, args)).toEqual(['b', 'c', 'd', 'f']);
+    expect(data()).toMatchObject({ page: 1, totalCount: 5 });
+    active.unsubscribe();
+  });
 });
