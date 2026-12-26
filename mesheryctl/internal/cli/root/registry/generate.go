@@ -93,9 +93,8 @@ mesheryctl registry generate --spreadsheet-id "1DZHnzxYWOlJ69Oguz4LkRVTFM79kC2tu
 		return nil
 	},
 	PreRunE: func(cmd *cobra.Command, args []string) error {
-		registrantDefFlag, _ := cmd.Flags().GetString("registrant-def")
-		if registrantDefFlag != "" {
-			return utils.ErrInvalidArgument(fmt.Errorf("model generation from registrant definitions (--registrant-def) is not yet supported; use --spreadsheet-id, --directory or the --model-csv and --component-csv flags"))
+		if cmd.Flags().Changed("registrant-def") || cmd.Flags().Changed("registrant-cred") {
+			return utils.ErrInvalidArgument(fmt.Errorf("model generation from registrant definitions (--registrant-def, --registrant-cred) is not yet supported; use --spreadsheet-id, --directory or the --model-csv and --component-csv flags"))
 		}
 
 		if err := verifyRegistryPrerequisites(); err != nil {
