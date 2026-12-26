@@ -78,13 +78,10 @@ export function buildFiltersTableOptions({
 
     onTableChange: (action, tableState) => {
       const sortInfo = tableState.announceText ? tableState.announceText.split(' : ') : [];
+      const column = tableState.activeColumn != null ? columns[tableState.activeColumn] : undefined;
       let order = '';
-      if (
-        tableState.activeColumn !== undefined &&
-        tableState.activeColumn !== null &&
-        columns[tableState.activeColumn]
-      ) {
-        order = `${columns[tableState.activeColumn].name} desc`;
+      if (column) {
+        order = `${column.name} desc`;
       }
 
       switch (action) {
@@ -105,14 +102,14 @@ export function buildFiltersTableOptions({
           }, 500);
           break;
         case 'sort':
-          if (sortInfo.length === 2) {
+          if (sortInfo.length === 2 && column) {
             if (sortInfo[1] === 'ascending') {
-              order = `${columns[tableState.activeColumn].name} asc`;
+              order = `${column.name} asc`;
             } else {
-              order = `${columns[tableState.activeColumn].name} desc`;
+              order = `${column.name} desc`;
             }
           }
-          if (order !== sortOrder) {
+          if (order && order !== sortOrder) {
             setSortOrder(order);
           }
           break;

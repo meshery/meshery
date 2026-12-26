@@ -140,6 +140,20 @@ describe('buildFiltersTableOptions', () => {
     expect(setSortOrder).toHaveBeenCalledWith('name desc');
   });
 
+  it('onTableChange "sort" ignores out-of-range activeColumn when announceText has direction', () => {
+    const options = build({ sortOrder: 'updated_at desc' });
+    expect(() =>
+      options.onTableChange('sort', { activeColumn: 99, announceText: 'col : ascending' }),
+    ).not.toThrow();
+    expect(setSortOrder).not.toHaveBeenCalled();
+  });
+
+  it('onTableChange "sort" ignores out-of-range activeColumn when announceText lacks direction', () => {
+    const options = build({ sortOrder: 'updated_at desc' });
+    options.onTableChange('sort', { activeColumn: 99, announceText: '' });
+    expect(setSortOrder).not.toHaveBeenCalled();
+  });
+
   it('onTableChange "sort" is a no-op when the computed order matches current sortOrder', () => {
     const options = build({ sortOrder: 'updated_at desc' });
     options.onTableChange('sort', { activeColumn: 2, announceText: 'col : descending' });
