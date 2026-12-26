@@ -216,7 +216,8 @@ func TestMesheryK8sContextPersister_GuardsNilDB(t *testing.T) {
 }
 
 // TestGetMesheryK8sContexts_SingleTokenOrder verifies that a bare column name
-// such as "name" sorts ascending rather than falling back to updated_at desc.
+// such as "name" sorts ascending and two-token order values with extra whitespace
+// are normalized, rather than falling back to updated_at desc.
 func TestGetMesheryK8sContexts_SingleTokenOrder(t *testing.T) {
 	persister := newK8sContextPersister(t, true)
 	older := time.Date(2025, 1, 1, 0, 0, 0, 0, time.UTC)
