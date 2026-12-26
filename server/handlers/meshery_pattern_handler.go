@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"archive/tar"
 	"bytes"
 	"context"
 	"database/sql"
@@ -11,12 +12,14 @@ import (
 	"mime"
 	"net/http"
 	"os"
+	"path"
 	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
 
 	"github.com/gofrs/uuid"
+	"github.com/google/go-containerregistry/pkg/v1/tarball"
 	"github.com/gorilla/mux"
 	helpers "github.com/meshery/meshery/server/helpers/utils"
 	"github.com/meshery/meshery/server/meshes"
@@ -2383,6 +2386,88 @@ func (h *Handler) GetMesheryDesignTypesHandler(
 	}
 }
 
+func isDesignImageArchive(data []byte) bool {
+	reader := tar.NewReader(bytes.NewReader(data))
+	members := make(map[string]*tar.Header)
+	for {
+		header, err := reader.Next()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return false
+		}
+		if _, ok := members[header.Name]; !ok {
+			var firstByte [1]byte
+			n, err := reader.Read(firstByte[:])
+			if err != nil && err != io.EOF {
+				return false
+			}
+			members[header.Name] = nil
+			if n > 0 || header.Typeflag == tar.TypeLink || header.Typeflag == tar.TypeSymlink {
+				members[header.Name] = header
+			}
+		}
+	}
+
+	manifestName := resolveImageArchiveMember(members, "manifest.json")
+	if manifestName == "" {
+		return false
+	}
+	reader = tar.NewReader(bytes.NewReader(data))
+	var manifest tarball.Manifest
+	for {
+		header, err := reader.Next()
+		if err != nil {
+			return false
+		}
+		if header.Name == manifestName {
+			if json.NewDecoder(reader).Decode(&manifest) != nil {
+				return false
+			}
+			break
+		}
+	}
+	if len(manifest) != 1 || len(manifest[0].Layers) == 0 || resolveImageArchiveMember(members, manifest[0].Config) == "" {
+		return false
+	}
+	for _, layer := range manifest[0].Layers {
+		if resolveImageArchiveMember(members, layer) == "" {
+			return false
+		}
+	}
+	return true
+}
+
+func resolveImageArchiveMember(members map[string]*tar.Header, name string) string {
+	seen := make(map[string]struct{})
+	for {
+		header := members[name]
+		if _, repeated := seen[name]; header == nil || repeated {
+			return ""
+		}
+		switch header.Typeflag {
+		case tar.TypeLink, tar.TypeSymlink:
+			seen[name] = struct{}{}
+			if header.Typeflag == tar.TypeLink {
+				// A tar hard link stores its target as an archive-root-relative
+				// path, so resolve it from the root. Joining it with the link's
+				// own directory would double the prefix for a link nested in a
+				// subdirectory (e.g. the OCI blobs/sha256/ layout) and lose it.
+				name = path.Clean(header.Linkname)
+			} else {
+				// A symlink's target is relative to the link's own directory.
+				name = path.Join(filepath.Dir(name), path.Clean(header.Linkname))
+			}
+		default:
+			for link := range seen {
+				members[link] = header
+			}
+			return header.Name
+		}
+	}
+}
+
 // GetMesheryPatternSourceHandler fetches the design using the given id and sourcetype
 func (h *Handler) GetMesheryPatternSourceHandler(
 	rw http.ResponseWriter,
@@ -2430,23 +2515,24 @@ func (h *Handler) GetMesheryPatternSourceHandler(
 		return
 	}
 
-	var mimeType string
+	mimeType := "application/x-yaml"
 	sourcetype := mux.Vars(r)["sourcetype"]
 
 	switch models.DesignType(sourcetype) {
 	case models.HelmChart, "helmchart", "helm-chart":
 		mimeType = "application/x-tar"
-	default: // docker-compose, k8smanifest
-		mimeType = "application/x-yaml"
+	case models.Design, models.DesignType(core.MesheryDesign):
+		if isDesignImageArchive(resp) {
+			mimeType = "application/tar"
+			rw.Header().Set("Content-Disposition", attachmentDisposition(designID+".tar"))
+		}
 	}
 
 	reader := bytes.NewReader(resp)
 	rw.Header().Set("Content-Type", mimeType)
 	_, err = io.Copy(rw, reader)
 	if err != nil {
-		// Headers were committed above (Content-Type: application/x-tar or
-		// application/x-yaml), so a fresh JSON error response cannot be
-		// sent. Log only.
+		// The download may have already committed the response headers.
 		if h.log != nil {
 			h.log.Error(ErrApplicationSourceContent(err, "download"))
 		}

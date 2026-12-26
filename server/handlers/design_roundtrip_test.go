@@ -8,9 +8,11 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"mime"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/gofrs/uuid"
@@ -413,4 +415,149 @@ func TestPackagedDesignYAMLCollectionAliases(t *testing.T) {
 			require.True(t, bytes.HasPrefix(out, []byte("version: ")), "scalar identity fields should still move first")
 		})
 	}
+}
+
+// TestOriginalOCIExportImportRoundtrip covers importing an OCI image tarball,
+// downloading its original source, and reimporting the unchanged archive.
+// The CLI's file extension and byte preservation are tested separately in
+// TestExportDesignFileExtension.
+func TestOriginalOCIExportImportRoundtrip(t *testing.T) {
+	archive := legacyOCIExport(t)
+	t.Run("regular archive members", func(t *testing.T) {
+		checkOriginalOCIExportImportRoundtrip(t, archive)
+	})
+	t.Run("linked archive members", func(t *testing.T) {
+		checkOriginalOCIExportImportRoundtrip(t, linkedOCIArchive(t, archive))
+	})
+	t.Run("GNU sparse archive members", func(t *testing.T) {
+		checkOriginalOCIExportImportRoundtrip(t, sparseOCIArchive(t, archive))
+	})
+}
+
+func checkOriginalOCIExportImportRoundtrip(t *testing.T, archive []byte) {
+	t.Helper()
+	fixture := newPatternPOSTFixture(t)
+	user := &models.User{ID: uuid.Must(uuid.NewV4())}
+	provider := &identityImportProvider{fixture.provider}
+
+	importArchive := func(name, filename string, content []byte) uuid.UUID {
+		t.Helper()
+		var body pattern.MesheryPatternImportRequestBody
+		require.NoError(t, body.FromMesheryPatternImportFilePayload(pattern.MesheryPatternImportFilePayload{
+			Name: &name, FileName: filename, File: content,
+		}))
+		data, err := json.Marshal(body)
+		require.NoError(t, err)
+		req := httptest.NewRequest(http.MethodPost, "/api/pattern/import", bytes.NewReader(data))
+		rec := httptest.NewRecorder()
+		fixture.h.DesignFileImportHandler(rec, req, nil, user, provider)
+		require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+		var imported []models.MesheryPattern
+		require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &imported))
+		require.Len(t, imported, 1)
+		require.NotNil(t, imported[0].ID)
+		return *imported[0].ID
+	}
+
+	originalID := importArchive("original-oci", "source.tar", archive)
+	saved := fixture.load(t, originalID)
+	require.Equal(t, archive, saved.SourceContent)
+	require.True(t, saved.Type.Valid)
+	id := originalID.String()
+
+	req := httptest.NewRequest(http.MethodGet, "/api/pattern/download/"+id+"/"+saved.Type.String, nil)
+	req = mux.SetURLVars(req, map[string]string{"id": id, "sourcetype": saved.Type.String})
+	rec := httptest.NewRecorder()
+	fixture.h.GetMesheryPatternSourceHandler(rec, req, nil, user, provider)
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	require.Equal(t, "application/tar", rec.Header().Get("Content-Type"))
+	require.Equal(t, archive, rec.Body.Bytes())
+
+	kind, params, err := mime.ParseMediaType(rec.Header().Get("Content-Disposition"))
+	require.NoError(t, err)
+	require.Equal(t, "attachment", kind)
+	require.Equal(t, id+".tar", params["filename"])
+
+	reimportedID := importArchive("reimported-oci", params["filename"], rec.Body.Bytes())
+	require.NotEqual(t, originalID, reimportedID)
+	original := fixture.load(t, originalID)
+	reimported := fixture.load(t, reimportedID)
+	require.Equal(t, "original-oci", original.Name)
+	require.Equal(t, "reimported-oci", reimported.Name)
+	require.Equal(t, archive, original.SourceContent)
+	require.Equal(t, archive, reimported.SourceContent)
+}
+
+func linkedOCIArchive(t *testing.T, archive []byte) []byte {
+	t.Helper()
+	reader := tar.NewReader(bytes.NewReader(archive))
+	var linked bytes.Buffer
+	writer := tar.NewWriter(&linked)
+	for {
+		header, err := reader.Next()
+		if err == io.EOF {
+			break
+		}
+		require.NoError(t, err)
+		require.Equal(t, byte(tar.TypeReg), header.Typeflag)
+		require.Equal(t, filepath.Base(header.Name), header.Name)
+		name := header.Name
+		require.NoError(t, writer.WriteHeader(&tar.Header{
+			Name: name, Typeflag: tar.TypeLink, Linkname: "links/" + name, Mode: 0o644,
+		}))
+		require.NoError(t, writer.WriteHeader(&tar.Header{
+			Name: "links/" + name, Typeflag: tar.TypeSymlink, Linkname: "../members/" + name, Mode: 0o644,
+		}))
+		header.Name = "members/" + name
+		require.NoError(t, writer.WriteHeader(header))
+		_, err = io.Copy(writer, reader)
+		require.NoError(t, err)
+	}
+	require.NoError(t, writer.Close())
+	return linked.Bytes()
+}
+
+func sparseOCIArchive(t *testing.T, archive []byte) []byte {
+	t.Helper()
+	reader := tar.NewReader(bytes.NewReader(archive))
+	var sparse bytes.Buffer
+	writer := tar.NewWriter(&sparse)
+	for {
+		header, err := reader.Next()
+		if err == io.EOF {
+			break
+		}
+		require.NoError(t, err)
+		payload, err := io.ReadAll(reader)
+		require.NoError(t, err)
+		require.NotEmpty(t, payload)
+		logicalSize := len(payload)
+		if strings.HasSuffix(header.Name, ".tar.gz") {
+			require.Zero(t, payload[logicalSize-1])
+			payload = payload[:logicalSize-1]
+		}
+		header.Format = tar.FormatGNU
+		header.Size = int64(len(payload))
+		require.NoError(t, writer.WriteHeader(header))
+
+		const tarBlockSize = 512
+		block := sparse.Bytes()[sparse.Len()-tarBlockSize:]
+		checksumField := block[148:156]
+		sparseOffset, sparseLength, realSize := block[386:398], block[398:410], block[483:495]
+		block[156] = tar.TypeGNUSparse
+		copy(sparseOffset, "00000000000\x00")
+		copy(sparseLength, fmt.Sprintf("%011o\x00", len(payload)))
+		copy(realSize, fmt.Sprintf("%011o\x00", logicalSize))
+		copy(checksumField, "        ")
+		var checksum int
+		for _, b := range block {
+			checksum += int(b)
+		}
+		copy(checksumField, fmt.Sprintf("%06o\x00 ", checksum))
+
+		_, err = writer.Write(payload)
+		require.NoError(t, err)
+	}
+	require.NoError(t, writer.Close())
+	return sparse.Bytes()
 }
