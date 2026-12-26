@@ -10,8 +10,9 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
-// meshPodNames lists, in the order they are tried, the pod name segments that
-// identify each service mesh. NOT TO BE UPDATED at runtime.
+// meshPodNames lists, in precedence order, the pod name segments that
+// identify each service mesh. A pod matching several meshes is reported as
+// the first one listed here. NOT TO BE UPDATED at runtime.
 var meshPodNames = []struct {
 	mesh     string
 	segments []string

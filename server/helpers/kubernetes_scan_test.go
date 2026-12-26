@@ -15,6 +15,7 @@ func TestMeshForPod(t *testing.T) {
 		{"release prefixed", "mesh-consul-connect-injector-6b5d", "Consul"},
 		{"nsm manager", "nsmgr-xyz12", "Network Service Mesh"},
 		{"nsm registry", "nsm-registry-k8s-abcde", "Network Service Mesh"},
+		{"dot separated", "istiod.mesh-system", "Istio"},
 		{"nsm inside another word", "transmission-7d9c5b6f4-x2k8p", ""},
 		{"consul inside another word", "consultation-api-0", ""},
 		{"istio inside another word", "feistiod-0", ""},
