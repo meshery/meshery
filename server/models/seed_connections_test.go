@@ -194,14 +194,14 @@ func TestSeedConnectionsMaterializesDefinitionBackedConnections(t *testing.T) {
 	// Registration alone leaves the registrant rows disagreeing with the
 	// definitions; assert that starting point so the test proves seeding did
 	// the work rather than the registrant blobs happening to be right. The
-	// registrant is written through the v1beta1 model, so the canonical
-	// `connection_type` column is not populated at all.
+	// registrant is written through the v1beta1 model, which stores the
+	// registrant's own type ("registry") in the shared `type` column.
 	before := connectionsByKind(t, db)
 	if got := soleConnection(t, before, "github").Name; got != "Github" {
 		t.Fatalf("precondition: expected registrant name %q, got %q", "Github", got)
 	}
-	if got := soleConnection(t, before, "artifacthub").ConnectionType; got != "" {
-		t.Fatalf("precondition: expected an unset canonical connection type, got %q", got)
+	if got := soleConnection(t, before, "artifacthub").ConnectionType; got != "registry" {
+		t.Fatalf("precondition: expected the registrant type %q, got %q", "registry", got)
 	}
 	if got := legacyConnection(t, db, soleConnection(t, before, "artifacthub").ID).Type; got != "registry" {
 		t.Fatalf("precondition: expected legacy registrant type %q, got %q", "registry", got)
@@ -379,7 +379,7 @@ func TestSeedConnectionsStampsOneCanonicalRegistrantPerKind(t *testing.T) {
 			continue
 		}
 		// The sibling is left exactly as registration wrote it.
-		if conn.ConnectionType != "" || conn.SubType != "" {
+		if conn.ConnectionType != "registry" || conn.SubType != "" {
 			t.Errorf("sibling registrant %s was rewritten: type=%q subType=%q", conn.ID, conn.ConnectionType, conn.SubType)
 		}
 		if legacy.Type != "registry" {
@@ -550,7 +550,7 @@ func TestSeedConnectionsSkipsKubernetesRegistrant(t *testing.T) {
 	k8s := soleConnection(t, after, "kubernetes")
 	// Untouched: still the registrant identity, not the definition's
 	// platform/orchestration identity.
-	if k8s.ConnectionType != "" || k8s.SubType != "" {
+	if k8s.ConnectionType != "registry" || k8s.SubType != "" {
 		t.Errorf("kubernetes registrant was seeded: connection_type=%q subType=%q", k8s.ConnectionType, k8s.SubType)
 	}
 	if got := legacyConnection(t, db, k8s.ID).Type; got != "registry" {
@@ -588,7 +588,7 @@ func TestSeedConnectionsIgnoresConnectionDefinitionOnlyRegistrant(t *testing.T) 
 	SeedConnections(newSeedTestLogger(t), db, regm)
 
 	grafana := soleConnection(t, connectionsByKind(t, db), "grafana")
-	if grafana.ConnectionType != "" || grafana.SubType != "" {
+	if grafana.ConnectionType != "registry" || grafana.SubType != "" {
 		t.Errorf("grafana was seeded from an externally created registrant: connection_type=%q subType=%q", grafana.ConnectionType, grafana.SubType)
 	}
 	if got := legacyConnection(t, db, grafana.ID).Type; got != "registry" {
@@ -702,39 +702,24 @@ func TestSeedUpdatesForLeavesStatusAlone(t *testing.T) {
 	}
 }
 
-// TestSeedUpdatesForWritesBothSchemaHalves covers the split-column invariant: the
-// legacy v1beta1 columns and the canonical v1beta3 columns describe the same
-// field, so seeding writes them together and treats either half disagreeing as
-// stale. Without this, `type` (what GetConnections filters on) and
-// `connection_type` (what the API renders) drift apart.
-func TestSeedUpdatesForWritesBothSchemaHalves(t *testing.T) {
+// TestSeedUpdatesForWritesTheSharedTypeColumn covers the schemas v1.3.152
+// contract that the v1beta1 and v1beta3 Connection share one `type` column: a
+// stale type is repaired with a single write, and no write targets the retired
+// `connection_type` column.
+func TestSeedUpdatesForWritesTheSharedTypeColumn(t *testing.T) {
 	def := &connectionv1beta3.ConnectionDefinition{
 		Kind: "artifacthub", Name: "Artifact Hub", ConnectionType: "source", SubType: "registry",
 	}
-
-	t.Run("canonical column already correct but legacy one stale", func(t *testing.T) {
-		conn := connectionv1beta3.Connection{
-			Kind: "artifacthub", Name: "Artifact Hub", ConnectionType: "source", SubType: "registry",
-		}
-		legacy := connectionv1beta1.Connection{Kind: "artifacthub", Type: "registry"}
-
-		updates := seedUpdatesFor(conn, legacy, def)
-		if updates["type"] != "source" || updates["connection_type"] != "source" {
-			t.Errorf("both halves must be rewritten, got %v", updates)
-		}
-	})
-
-	t.Run("legacy column already correct but canonical one unset", func(t *testing.T) {
-		conn := connectionv1beta3.Connection{
-			Kind: "artifacthub", Name: "Artifact Hub", SubType: "registry",
-		}
-		legacy := connectionv1beta1.Connection{Kind: "artifacthub", Type: "source"}
-
-		updates := seedUpdatesFor(conn, legacy, def)
-		if updates["type"] != "source" || updates["connection_type"] != "source" {
-			t.Errorf("both halves must be rewritten, got %v", updates)
-		}
-	})
+	conn := connectionv1beta3.Connection{
+		Kind: "artifacthub", Name: "Artifact Hub", ConnectionType: "registry", SubType: "registry",
+	}
+	updates := seedUpdatesFor(conn, connectionv1beta1.Connection{Kind: "artifacthub", Type: "registry"}, def)
+	if updates["type"] != "source" {
+		t.Errorf("stale type must be rewritten to %q, got %v", "source", updates)
+	}
+	if _, ok := updates["connection_type"]; ok {
+		t.Errorf("the retired connection_type column must not be written, got %v", updates)
+	}
 }
 
 // TestSeedUpdatesForClearsOwnerButKeepsCredential covers the two halves of the

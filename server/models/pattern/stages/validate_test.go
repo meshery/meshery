@@ -1,6 +1,7 @@
 package stages
 
 import (
+	"strings"
 	"sync"
 	"testing"
 
@@ -112,5 +113,83 @@ func TestValidateWorkloadConcurrent(t *testing.T) {
 	}
 	if failures > 0 {
 		t.Errorf("%d of %d concurrent validations used the wrong schema", failures, workers*iterations)
+	}
+}
+
+func definitionWithSchema(schema string) component.ComponentDefinition {
+	return component.ComponentDefinition{Component: component.Component{Kind: "Test", Version: "v1", Schema: schema}}
+}
+
+// validateWorkload keeps the error prefixes it had with qri-io/jsonschema.
+func TestValidateWorkloadErrorPrefixes(t *testing.T) {
+	tests := []struct {
+		name       string
+		def        component.ComponentDefinition
+		config     map[string]interface{}
+		wantPrefix string
+		wantIn     string
+	}{
+		{
+			name:       "configuration that doesn't match",
+			def:        componentWithSchema("IntegerKind", "integer"),
+			config:     map[string]interface{}{"replicas": "three"},
+			wantPrefix: "invalid settings: ",
+			wantIn:     "/replicas",
+		},
+		{
+			name:       "schema that isn't JSON",
+			def:        definitionWithSchema("{not json"),
+			config:     map[string]interface{}{},
+			wantPrefix: "failed to create schema: ",
+		},
+		{
+			name:       "schema with an unresolved $ref",
+			def:        definitionWithSchema(`{"type": "object", "properties": {"a": {"$ref": "string"}}}`),
+			config:     map[string]interface{}{"a": "x"},
+			wantPrefix: "failed to create schema: ",
+			wantIn:     `unresolved $ref "string"`,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			err := validateWorkload(tt.config, tt.def)
+			if err == nil {
+				t.Fatal("expected an error, got nil")
+			}
+			if !strings.HasPrefix(err.Error(), tt.wantPrefix) {
+				t.Errorf("expected prefix %q, got %q", tt.wantPrefix, err.Error())
+			}
+			if tt.wantIn != "" && !strings.Contains(err.Error(), tt.wantIn) {
+				t.Errorf("expected %q in %q", tt.wantIn, err.Error())
+			}
+		})
+	}
+}
+
+// Component schemas are OpenAPI 3.0 Schema Objects. These configurations were
+// rejected with qri-io/jsonschema and are valid for their schemas.
+func TestValidateWorkloadOpenAPISchemas(t *testing.T) {
+	tests := []struct {
+		name   string
+		schema string
+		config map[string]interface{}
+	}{
+		{
+			name:   "null on a nullable field",
+			schema: `{"type": "object", "properties": {"replicas": {"type": "integer", "nullable": true}}}`,
+			config: map[string]interface{}{"replicas": nil},
+		},
+		{
+			name:   "boolean exclusiveMinimum (chaos components)",
+			schema: `{"type": "object", "properties": {"duration": {"type": "integer", "minimum": 0, "exclusiveMinimum": true}}}`,
+			config: map[string]interface{}{"duration": 5},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if err := validateWorkload(tt.config, definitionWithSchema(tt.schema)); err != nil {
+				t.Fatalf("expected the configuration to be valid, got %v", err)
+			}
+		})
 	}
 }

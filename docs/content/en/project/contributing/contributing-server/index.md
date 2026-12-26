@@ -12,18 +12,17 @@ Once an issue has been addressed, you’ll need to test it as well. Ideally, the
 
 To build and run Meshery server from source:
 
-1. First, build the static assets for the UI by running
+1. First, build the static assets for the UI by running (`ui-build` runs `ui-setup` and builds `policy-engine`, `ui`, and `provider-ui`):
 
-{{< code code=`make ui-setup
-make ui-build` >}}
+{{< code code=`make ui-build` >}}
 
 2. Next, build & run the server code by running
 
 {{< code code=`make server` >}}
 
 Any time changes are made to the Go code, you will have to stop the server and run the above command again.
-Once the Meshery server is up and running, you should be able to access Meshery on your `localhost` on port `9081` at `http://localhost:9081`. One thing to note, you might NOT see the [Meshery UI]({{< ref "project/contributing/ui/ui#contributing-ui" >}}) until the UI code is built as well.
-After running Meshery server, you will need to select your **Cloud Provider** by navigating to `localhost:9081`. Only then you will be able to use the Meshery UI on port `3000`.
+Once Meshery Server is up and running, open `http://localhost:9081` and select your **Cloud Provider** to use the built [Meshery UI]({{< ref "project/contributing/ui/ui#contributing-ui" >}}) served directly by Meshery Server. You might not see the UI until its static assets are built with `make ui-build`.
+If you also run the Next.js UI development server separately (`make ui` in a separate terminal, with Meshery Server still running), select your **Cloud Provider** at `http://localhost:9081` before opening the UI development server on port `3000`.
 
 **Please note**: If you get error while starting the server as **"Meshery Development Incompatible"** then follow the below guideline 👇
 
@@ -71,7 +70,9 @@ The server log levels can be configured at runtime by changing the env variable 
 
 **_Should there be any alterations to the location or name of the environment file, it will result in the inability to configure log levels during runtime. In the event of such modifications, it is essential to update the server to preserve proper functionality._**
 
-```Available Meshery Server log levels are:
+Available Meshery Server log levels are:
+
+```text
  - Panic - 0
  - Fatal - 1
  - Error - 2

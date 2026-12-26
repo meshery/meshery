@@ -16,6 +16,7 @@ package workspaces
 import (
 	"fmt"
 	"net/url"
+	"strings"
 
 	"github.com/meshery/meshery/mesheryctl/internal/cli/pkg/display"
 	mesheryctlflags "github.com/meshery/meshery/mesheryctl/internal/cli/pkg/flags"
@@ -58,6 +59,9 @@ mesheryctl workspace list --orgId [orgId] --count
 		return nil
 	},
 	PreRunE: func(cmd *cobra.Command, args []string) error {
+		// Accept an organization ID padded with surrounding whitespace by
+		// trimming it before validation and before it reaches the query.
+		workspaceListFlags.OrgId = strings.TrimSpace(workspaceListFlags.OrgId)
 		return mesheryctlflags.ValidateCmdFlags(cmd, &workspaceListFlags)
 	},
 	RunE: func(cmd *cobra.Command, args []string) error {
@@ -111,7 +115,7 @@ func processDataToDisplay(workspaceResponse *workspace.WorkspacePage) ([][]strin
 		rows = append(rows, []string{
 			workspace.ID.String(),
 			workspace.Name,
-			workspace.OrganizationID.String(),
+			utils.FormatUUID(workspace.OrganizationID, "N/A"),
 			description,
 			utils.FormatTime(&workspace.CreatedAt, "2006-01-02 15:04:05", "N/A"),
 			utils.FormatTime(&workspace.UpdatedAt, "2006-01-02 15:04:05", "N/A"),

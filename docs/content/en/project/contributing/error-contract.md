@@ -53,7 +53,7 @@ into a single string; the UI renders each entry as its own bullet.
 
 | Field | Required | Notes |
 |-------|----------|-------|
-| `error` | yes | User-facing message. For MeshKit errors, this is the ShortDescription. |
+| `error` | yes | User-facing message. For MeshKit errors, this is the ShortDescription when available; otherwise it is a non-sensitive fallback supplied by the handler. |
 | `code` | when available | MeshKit error code (e.g. `meshery-server-1448`). Stable across releases. Use for telemetry, i18n lookup, and programmatic handling. |
 | `severity` | when available | One of `EMERGENCY`, `ALERT`, `CRITICAL`, `FATAL`, `ERROR`. |
 | `probableCause` | optional | Array of strings, one per cause. |
@@ -63,13 +63,22 @@ into a single string; the UI renders each entry as its own bullet.
 Fields marked "when available" are omitted (via `omitempty`) for errors that
 originated outside the MeshKit error catalog.
 
+When sanitizing a provider error, preserve its provider code and validation
+HTTP status independently of the diagnostic text. If the response has no
+non-blank ShortDescription, do not expose LongDescription, probable cause,
+or remediation fields; use a non-sensitive operation-specific fallback
+message instead.
+
 ## Client contract
 
 - Do not rely on plain-text error bodies — they are always JSON.
 - When `code` is present, prefer it over string matching on `error`.
 - When `suggestedRemediation` is non-empty, surface every entry alongside `error`.
 - When the body is not valid JSON, treat the response as a bug and report
-  the offending endpoint; do not attempt a text fallback.
+  the offending endpoint; do not attempt a text fallback. `mesheryctl` is the
+  exception: it shows such a body as text, because a proxy in front of the
+  server may have written it. See
+  [Reporting errors from Meshery Server]({{< ref "project/contributing/cli/cli.md#reporting-errors-from-meshery-server" >}}).
 
 ## Producing errors in handlers
 

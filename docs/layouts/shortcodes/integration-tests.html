@@ -25,6 +25,11 @@
     display: table-row !important;
     visibility: visible !important;
   }
+  /* Keep expanded details with their run when filtering channels. */
+  #test-table .edge:not(.edge_visible) + .hidden-details,
+  #test-table .stable:not(.stable_visible) + .hidden-details {
+    display: none !important;
+  }
   .checkbox{
     display: flex;
     justify-content: flex-end;
@@ -32,8 +37,7 @@
     text-align: left;
   }
   td.details {
-    background-color: #fafafa;
-    cursor:text;
+    cursor: text;
   }
   .edge_test_text{
     margin-right: 20px;
@@ -54,12 +58,27 @@
     background-color: #6c757d !important;
     color: white !important;
   }
-  #test-table tbody tr {
+  #test-table .status-passing,
+  #test-table .status-partial {
+    color: #212529 !important;
+  }
+  body:not(.dark-mode) #test-table tbody tr {
+    background-color: var(--color-primary-light) !important;
+    color: var(--color-secondary-dark);
+    cursor: pointer;
+  }
+  body:not(.dark-mode) #test-table tbody tr.test-details {
+    background-color: var(--color-primary-medium) !important;
+  }
+  body:not(.dark-mode) #test-table .hidden-details table tr {
+    background-color: transparent !important;
+  }
+  body.dark-mode #test-table tbody tr {
     background-color: #3a3f47 !important;
     color: #ccc;
     cursor: pointer;
   }
-  #test-table tbody tr:hover {
+  body.dark-mode #test-table tbody tr:hover {
     background-color: #3a3f47 !important;
     color: #ccc;
   }
@@ -79,12 +98,12 @@
 <table id="test-table" style="text-align: center;">
   <thead>
     <tr>
-      <th style="text-align: center;">Status</th>
-      <th style="text-align: center;">Meshery Component</th>
-      <th style="text-align: center;">Meshery Component Version</th>
-      <th style="text-align: center;">Meshery Server Version</th>
-      <th style="text-align: center;">Infrastructure</th>
-      <th style="text-align: center;">Infrastructure Version</th>
+      <th scope="col" style="text-align: center;">Status</th>
+      <th scope="col" style="text-align: center;">Meshery Component</th>
+      <th scope="col" style="text-align: center;">Meshery Component Version</th>
+      <th scope="col" style="text-align: center;">Meshery Server Version</th>
+      <th scope="col" style="text-align: center;">Infrastructure</th>
+      <th scope="col" style="text-align: center;">Infrastructure Version</th>
     </tr>
   </thead>
   <tbody>
@@ -103,7 +122,7 @@
           {{- else if eq $status "failing" -}}
             {{- $status_class = "status-failing" -}}
           {{- end -}}
-          <tr style="visibility: hidden; display: none;" class="test-details edge edge_visible" onclick="toggle_visibility('{{ $comp }}-edge');">
+          <tr style="visibility: hidden; display: none;" class="test-details edge edge_visible" onclick="toggle_visibility(this);">
             <td class="{{ $status_class }}">{{ index .Params "timestamp" }}</td>
             <td style="white-space:nowrap;"><a href="https://github.com/meshery/meshery-{{ index .Params "service-mesh" | lower }}">{{ $comp }}</a></td>
             <td><a href="https://github.com/meshery/meshery-{{ index .Params "service-mesh" | lower }}/releases">{{ $version }}</a></td>
@@ -113,7 +132,7 @@
             <td style="white-space: nowrap;"><img style="height: 2rem; vertical-align: text-bottom; margin-right: 8px;" src="{{ printf "project/compatibility-matrix/images/service-meshes/%s.svg" $service_mesh | relURL }}" alt="" />{{ if $adapter_page }}<a href="{{ $adapter_page.RelPermalink }}">{{ index .Params "service-mesh" }}</a>{{ else }}{{ index .Params "service-mesh" }}{{ end }}</td>
             <td>{{ index .Params "service-mesh-version" }}</td>
           </tr>
-          <tr class="hidden-details" id="{{ $comp }}-edge" style="visibility:hidden; display:none;">
+          <tr class="hidden-details" style="visibility:hidden; display:none;">
             <td colspan="2" class="details">
               <i>Platform:</i>
               <ul style="margin: 5px 0;">
@@ -126,13 +145,16 @@
                 {{- if index .Params "tests" -}}
                   {{- range $pod, $status := index .Params "tests" -}}
                     {{- $test_icon := "project/compatibility-matrix/images/service-meshes/passing.svg" -}}
+                    {{- $test_alt := "Passing" -}}
                     {{- if eq (trim $status " ") "Running" -}}
                       {{- $test_icon = "project/compatibility-matrix/images/service-meshes/passing.svg" -}}
+                      {{- $test_alt = "Passing" -}}
                     {{- else -}}
                       {{- $test_icon = "project/compatibility-matrix/images/service-meshes/failing.svg" -}}
+                      {{- $test_alt = "Failing" -}}
                     {{- end -}}
                     <tr style="background-color: transparent;">
-                      <td><img style="height: 24px; width: 24px; margin-right: 8px;" src="{{ $test_icon | relURL }}" alt="Test Status" /></td>
+                      <td><img style="height: 24px; width: 24px; margin-right: 8px;" src="{{ $test_icon | relURL }}" alt="{{ $test_alt }}" /></td>
                       <td>{{ $pod }}</td>
                     </tr>
                   {{- end -}}
@@ -167,7 +189,7 @@
         {{- else if eq $status "failing" -}}
           {{- $status_class = "status-failing" -}}
         {{- end -}}
-        <tr style="visibility: hidden; display: none;" class="test-details stable stable_visible" onclick="toggle_visibility('{{ $comp }}-stable');">
+        <tr style="visibility: hidden; display: none;" class="test-details stable stable_visible" onclick="toggle_visibility(this);">
           <td class="{{ $status_class }}">{{ index .Params "timestamp" }}</td>
           <td style="white-space:nowrap;"><a href="https://github.com/meshery/meshery-{{ index .Params "service-mesh" | lower }}">{{ $comp }}</a></td>
           <td><a href="https://github.com/meshery/meshery-{{ index .Params "service-mesh" | lower }}/releases/tag/{{ index .Params "meshery-component-version" }}">{{ index .Params "meshery-component-version" }}</a></td>
@@ -177,7 +199,7 @@
           <td style="white-space:nowrap;"><img style="height: 2rem; vertical-align: text-bottom; margin-right: 8px;" src="{{ printf "project/compatibility-matrix/images/service-meshes/%s.svg" $service_mesh | relURL }}" alt="" />{{ if $adapter_page }}<a href="{{ $adapter_page.RelPermalink }}">{{ index .Params "service-mesh" }}</a>{{ else }}{{ index .Params "service-mesh" }}{{ end }}</td>
           <td>{{ index .Params "service-mesh-version" }}</td>
         </tr>
-        <tr class="hidden-details" id="{{ $comp }}-stable" style="visibility:hidden; display:none;">
+        <tr class="hidden-details" style="visibility:hidden; display:none;">
           <td colspan="2" class="details">
             <i>Platform:</i>
             <ul style="margin: 5px 0;">
@@ -190,13 +212,16 @@
               {{- if index .Params "tests" -}}
                 {{- range $pod, $status := index .Params "tests" -}}
                   {{- $test_icon := "project/compatibility-matrix/images/service-meshes/passing.svg" -}}
+                  {{- $test_alt := "Passing" -}}
                   {{- if eq (trim $status " ") "Running" -}}
                     {{- $test_icon = "project/compatibility-matrix/images/service-meshes/passing.svg" -}}
+                    {{- $test_alt = "Passing" -}}
                   {{- else -}}
                     {{- $test_icon = "project/compatibility-matrix/images/service-meshes/failing.svg" -}}
+                    {{- $test_alt = "Failing" -}}
                   {{- end -}}
                   <tr style="background-color: transparent;">
-                    <td><img style="height: 24px; width: 24px; margin-right: 8px;" src="{{ $test_icon | relURL }}" alt="Test Status" /></td>
+                    <td><img style="height: 24px; width: 24px; margin-right: 8px;" src="{{ $test_icon | relURL }}" alt="{{ $test_alt }}" /></td>
                     <td>{{ $pod }}</td>
                   </tr>
                 {{- end -}}
@@ -212,8 +237,9 @@
 </table>
 
 <script>
-  function toggle_visibility(id) {
-    var e = document.getElementById(id);
+  function toggle_visibility(row) {
+    var e = row.nextElementSibling;
+    if (!e || !e.classList.contains("hidden-details")) return;
     if (e.style.visibility == "visible") {
       e.style.display = "none";
       e.style.visibility = "hidden";

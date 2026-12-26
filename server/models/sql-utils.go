@@ -2,12 +2,15 @@ package models
 
 import (
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"unicode"
 
 	"github.com/meshery/meshkit/database"
 	"github.com/meshery/meshkit/logger"
+	"github.com/meshery/meshkit/utils"
 	"github.com/spf13/viper"
 )
 
@@ -80,6 +83,19 @@ var (
 	dbHandler database.Handler
 	mx        sync.Mutex
 )
+
+// UserDataFolder returns the directory containing mesherydb.sql, matching
+// USER_DATA_FOLDER when configured and otherwise falling back to ~/.meshery/config
+// via os.UserHomeDir (or utils.GetHome if os.UserHomeDir fails).
+func UserDataFolder() string {
+	if dir := viper.GetString("USER_DATA_FOLDER"); dir != "" {
+		return dir
+	}
+	if home, err := os.UserHomeDir(); err == nil && home != "" {
+		return filepath.Join(home, ".meshery", "config")
+	}
+	return filepath.Join(utils.GetHome(), ".meshery", "config")
+}
 
 // setNewDBInstance opens the database and, only if that works, makes it the package's
 // handler. A failure leaves any handler that is already in place untouched.

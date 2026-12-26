@@ -1,12 +1,8 @@
 import { useGetProviderCapabilitiesQuery, useGetUserByIdQuery } from '@/rtk-query/user';
 import { isRemoteProvider } from '@/utils/provider';
+import type { OwnerProfile } from '../../types/patterns';
 
-export type OwnerProfile = {
-  id?: string;
-  firstName?: string;
-  lastName?: string;
-  avatarUrl?: string;
-};
+export type { OwnerProfile };
 
 type UseResourceOwnerResult = {
   /** The resolved owner profile, or undefined while unresolvable. */
@@ -39,13 +35,14 @@ export const useResourceOwner = (
   ownerId?: string,
   embeddedOwner?: OwnerProfile | null,
 ): UseResourceOwnerResult => {
+  const isOwnerIdValid = typeof ownerId === 'string' && ownerId.trim().length > 0;
   const { data: fetchedOwner } = useGetUserByIdQuery(ownerId, {
-    skip: Boolean(embeddedOwner),
+    skip: Boolean(embeddedOwner) || !isOwnerIdValid,
   });
   const { data: providerCapabilities } = useGetProviderCapabilitiesQuery();
 
   return {
-    owner: embeddedOwner ?? fetchedOwner,
+    owner: embeddedOwner ?? (isOwnerIdValid ? fetchedOwner : undefined),
     hasCloudProfile: isRemoteProvider(providerCapabilities),
   };
 };

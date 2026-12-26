@@ -156,10 +156,53 @@ describe('WorkspaceActionList', () => {
     const user = userEvent.setup();
     renderComponent();
 
+    const trigger = screen.getByRole('button', { name: 'Actions for workspace devspace' });
+    expect(trigger).toHaveAttribute('aria-haspopup', 'menu');
+    expect(trigger).toHaveAttribute('aria-expanded', 'false');
     expect(screen.queryByTestId('menu')).not.toBeInTheDocument();
-    await user.click(screen.getByRole('button', { name: /more/i }));
+
+    await user.click(trigger);
+    expect(trigger).toHaveAttribute('aria-expanded', 'true');
     expect(screen.getByTestId('menu')).toBeInTheDocument();
     // Each of the 4 actions should be rendered as a menu item
     expect(screen.getAllByTestId('menu-item')).toHaveLength(4);
+  });
+
+  it('uses a fallback aria-label on the mobile menu trigger when workspaceName is omitted', () => {
+    width = 800;
+    render(
+      <WorkspaceActionList
+        handleTeamsModalOpen={handleTeamsModalOpen}
+        handleActivityModalOpen={handleActivityModalOpen}
+        handleWorkspaceModalOpen={handleWorkspaceModalOpen}
+        handleDeleteWorkspaceConfirm={handleDeleteWorkspaceConfirm}
+        workspaceId={workspace.id}
+        workspaceName={undefined}
+        selectedWorkspace={workspace}
+      />,
+    );
+
+    const trigger = screen.getByRole('button', { name: 'Workspace actions' });
+    expect(trigger).toHaveAttribute('aria-haspopup', 'menu');
+    expect(trigger).toHaveAttribute('aria-expanded', 'false');
+  });
+
+  it('uses the fallback aria-label when workspaceName is whitespace-only', () => {
+    width = 800;
+    render(
+      <WorkspaceActionList
+        handleTeamsModalOpen={handleTeamsModalOpen}
+        handleActivityModalOpen={handleActivityModalOpen}
+        handleWorkspaceModalOpen={handleWorkspaceModalOpen}
+        handleDeleteWorkspaceConfirm={handleDeleteWorkspaceConfirm}
+        workspaceId={workspace.id}
+        workspaceName="   "
+        selectedWorkspace={workspace}
+      />,
+    );
+
+    const trigger = screen.getByRole('button', { name: 'Workspace actions' });
+    expect(trigger).toHaveAttribute('aria-haspopup', 'menu');
+    expect(trigger).toHaveAttribute('aria-expanded', 'false');
   });
 });
