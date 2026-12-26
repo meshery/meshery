@@ -19,9 +19,8 @@ func ReadBody(body io.Reader) ([]byte, error) {
 }
 
 // ReadBodyLimit returns the complete body, or ErrResponseTooLarge if it exceeds
-// limit bytes. A negative limit is treated as zero.
+// the nonnegative limit in bytes.
 func ReadBodyLimit(body io.Reader, limit int) ([]byte, error) {
-	limit = max(0, limit)
 	data, err := io.ReadAll(io.LimitReader(body, int64(limit)+1))
 	if err != nil {
 		return nil, err
