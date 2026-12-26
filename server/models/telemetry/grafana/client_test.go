@@ -216,7 +216,8 @@ func TestSearchBoardsResponseBudget(t *testing.T) {
 		{"empty page fits exactly", 2, emptyPage, http.StatusOK, false},
 		{"empty page exceeds budget", 0, emptyPage, http.StatusOK, true},
 		{"oversized body rejected before decoding", 2, "[invalid", http.StatusOK, true},
-		{"oversized error retains status", 0, "unavailable", http.StatusServiceUnavailable, true},
+		{"short error retains diagnostic", 0, "unavailable", http.StatusServiceUnavailable, false},
+		{"oversized diagnostic retains status", 0, strings.Repeat("x", budget+1), http.StatusServiceUnavailable, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -234,6 +235,13 @@ func TestSearchBoardsResponseBudget(t *testing.T) {
 			defer srv.Close()
 
 			boards, err := New(srv.URL, "", nil).SearchBoards(context.Background(), "")
+			if tc.status != http.StatusOK && !tc.oversized {
+				var upstream *apiError
+				if boards != nil || !errors.As(err, &upstream) || upstream.StatusCode != tc.status || upstream.Body != tc.secondPage || errors.Is(err, ErrResponseTooLarge) {
+					t.Fatalf("got %d boards and %v, want HTTP %d with diagnostic %q", len(boards), err, tc.status, tc.secondPage)
+				}
+				return
+			}
 			if !tc.oversized {
 				if err != nil || len(boards) != 5000 {
 					t.Fatalf("got %d boards and %v, want 5000 boards", len(boards), err)

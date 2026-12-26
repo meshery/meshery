@@ -147,9 +147,14 @@ func (c *Client) do(ctx context.Context, method, path string, query url.Values, 
 	}
 	defer func() { _ = resp.Body.Close() }()
 
+	failed := resp.StatusCode < 200 || resp.StatusCode >= 300
+	if failed {
+		// An upstream diagnostic is separate from the successful search pages.
+		responseLimit = telemetry.MaxResponseSize
+	}
 	body, err := telemetry.ReadBodyLimit(resp.Body, responseLimit)
 	if errors.Is(err, ErrResponseTooLarge) {
-		if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		if failed {
 			return nil, &apiError{StatusCode: resp.StatusCode, Method: method, Path: path, Body: ErrResponseTooLarge.Error(), Cause: ErrResponseTooLarge}
 		}
 		return nil, fmt.Errorf("grafana: %w from %s; reduce the query time range or number of series", ErrResponseTooLarge, path)
@@ -157,7 +162,7 @@ func (c *Client) do(ctx context.Context, method, path string, query url.Values, 
 	if err != nil {
 		return nil, fmt.Errorf("grafana: read response from %s: %w", path, err)
 	}
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+	if failed {
 		return nil, &apiError{
 			StatusCode: resp.StatusCode,
 			Method:     method,
