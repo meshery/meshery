@@ -302,6 +302,26 @@ func TestModelBuildArgumentForms(t *testing.T) {
 			Arg:           "demo/v1.0.0/components",
 			ExpectedError: ErrModelBuildFromStrings(errBuildUsage),
 		},
+		{
+			Name:          "given current directory when model build then throw error",
+			Arg:           ".",
+			ExpectedError: ErrModelBuildFromStrings(errBuildUsage),
+		},
+		{
+			Name:          "given name with parent reference when model build then throw error",
+			Arg:           "demo/..",
+			ExpectedError: ErrModelBuildFromStrings(errBuildUsage),
+		},
+		{
+			Name:          "given name and version with parent reference when model build then throw error",
+			Arg:           "demo/v1.0.0/..",
+			ExpectedError: ErrModelBuildFromStrings(errBuildUsage),
+		},
+		{
+			Name:          "given path in the parent directory when model build then throw error",
+			Arg:           "../demo",
+			ExpectedError: ErrModelBuildFromStrings(errBuildUsage),
+		},
 	}
 
 	for _, tc := range tests {
