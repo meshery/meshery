@@ -97,8 +97,8 @@
             const highlightedTitle = getSafeHighlightedText(doc.title, query);
 
             const $item      = $('<div class="search-result-item">');
-            const $titleElem = $('<h3 class="search-result-title">');
-            const $bullet    = $('<span class="search-result-bullet">&bull;</span>');
+            const $titleElem = $('<h2 class="search-result-title">');
+            const $bullet    = $('<span class="search-result-bullet" aria-hidden="true">&bull;</span>');
             const $link      = $('<a class="search-result-link">').attr('href', resolveSitePath(doc.ref)).html(highlightedTitle);
             const $snippet   = $('<p class="search-result-snippet">').text(snippetRaw);
 
