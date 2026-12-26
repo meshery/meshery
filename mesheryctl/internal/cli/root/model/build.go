@@ -50,7 +50,9 @@ mesheryctl model build [model-name]/[model-version]
 		if len(args) != 1 || strings.TrimSpace(args[0]) == "" {
 			return ErrModelBuildFromStrings(errBuildUsage)
 		}
-		args[0] = strings.TrimSpace(args[0])
+		// the rest of the command splits the argument on "/", so drop a leading "./" and a trailing
+		// separator, as added by shell completion, and turn Windows separators into "/"
+		args[0] = filepath.ToSlash(filepath.Clean(strings.TrimSpace(args[0])))
 		return nil
 	},
 	PreRunE: func(cmd *cobra.Command, args []string) error {
