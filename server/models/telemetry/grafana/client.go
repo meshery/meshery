@@ -23,6 +23,8 @@ import (
 // instance can never hang a Meshery request indefinitely.
 const defaultTimeout = 30 * time.Second
 
+const boardSearchPath = "/api/search"
+
 // ErrResponseTooLarge identifies an upstream response that cannot be returned intact.
 var ErrResponseTooLarge = telemetry.ErrResponseTooLarge
 
@@ -157,6 +159,9 @@ func (c *Client) do(ctx context.Context, method, path string, query url.Values, 
 		if failed {
 			return nil, &apiError{StatusCode: resp.StatusCode, Method: method, Path: path, Body: ErrResponseTooLarge.Error(), Cause: ErrResponseTooLarge}
 		}
+		if path == boardSearchPath {
+			return nil, fmt.Errorf("grafana: %w from %s; narrow the dashboard name filter", ErrResponseTooLarge, path)
+		}
 		return nil, fmt.Errorf("grafana: %w from %s; reduce the query time range or number of series", ErrResponseTooLarge, path)
 	}
 	if err != nil {
@@ -206,7 +211,7 @@ func (c *Client) SearchBoards(ctx context.Context, query string) ([]BoardSummary
 	seen := make(map[string]struct{})
 	for page := 1; ; page++ {
 		q.Set("page", strconv.Itoa(page))
-		body, err := c.do(ctx, http.MethodGet, "/api/search", q, remaining)
+		body, err := c.do(ctx, http.MethodGet, boardSearchPath, q, remaining)
 		if err != nil {
 			return nil, err
 		}

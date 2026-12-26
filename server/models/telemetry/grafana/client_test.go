@@ -263,6 +263,9 @@ func TestSearchBoardsResponseBudget(t *testing.T) {
 			if boards != nil || !errors.Is(err, ErrResponseTooLarge) || StatusCode(err) != wantStatus {
 				t.Fatalf("got %d boards, status %d and %v, want no boards, status %d and size error", len(boards), StatusCode(err), err, wantStatus)
 			}
+			if tc.status == http.StatusOK && !strings.Contains(err.Error(), "narrow the dashboard name filter") {
+				t.Errorf("search size error should explain how to narrow the search: %v", err)
+			}
 		})
 	}
 }

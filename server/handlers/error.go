@@ -1028,14 +1028,20 @@ func ErrUpdateConnection(err error) error {
 	return errors.New(ErrUpdateConnectionCode, errors.Alert, []string{"Could not update the connection"}, []string{err.Error()}, []string{"Remote provider is unreachable.", "Connection has been deleted since it was loaded.", "Persisted metadata is corrupt."}, []string{"Verify provider connectivity and that the connection still exists, then retry."})
 }
 
+const grafanaBoardSearchOp = "board search"
+
 // ErrTelemetryGrafana wraps failures talking to a Grafana telemetry connection
 // (health, board search/fetch, datasource listing, or datasource query proxy).
 // The op string identifies the operation that failed. Emitted with HTTP 502.
 func ErrTelemetryGrafana(err error, op string) error {
-	if status := grafana.StatusCode(err); status == http.StatusUnauthorized || status == http.StatusForbidden {
+	status := grafana.StatusCode(err)
+	if status == http.StatusUnauthorized || status == http.StatusForbidden {
 		return ErrTelemetryGrafanaAuth(err)
 	}
 	if stderrors.Is(err, grafana.ErrResponseTooLarge) {
+		if op == grafanaBoardSearchOp && status == 0 {
+			return telemetrySizeError(err, "Narrow the dashboard name filter, then retry.")
+		}
 		return ErrTelemetrySize(err)
 	}
 	return errors.New(ErrTelemetryGrafanaCode, errors.Alert, []string{fmt.Sprintf("Grafana telemetry request failed during %s", op)}, []string{err.Error()}, []string{"The Grafana instance is unreachable or returned an error.", "The stored credential (API key / basic auth) is missing, expired, or lacks permission.", "The connection's URL is incorrect."}, []string{"Verify the Grafana URL is reachable from the Meshery server and that the connection's credential is valid, then retry."})
@@ -1074,11 +1080,15 @@ func ErrTelemetryPrometheus(err error, op string) error {
 
 // ErrTelemetrySize gives users a useful error when an upstream telemetry response exceeds the limit.
 func ErrTelemetrySize(err error) error {
+	return telemetrySizeError(err, "Reduce the response size, then retry.", "For panel queries, shorten the time range or use more selective label matchers.")
+}
+
+func telemetrySizeError(err error, remediation ...string) error {
 	return errors.New(ErrTelemetrySizeCode, errors.Alert,
 		[]string{"Telemetry response exceeds Meshery's 16 MiB limit"},
 		[]string{err.Error()},
 		[]string{"The upstream response contains more data than Meshery can return."},
-		[]string{"Reduce the response size, then retry.", "For panel queries, shorten the time range or use more selective label matchers."})
+		remediation)
 }
 
 // ErrTelemetryPrometheusAuth reports that Prometheus rejected the connection's

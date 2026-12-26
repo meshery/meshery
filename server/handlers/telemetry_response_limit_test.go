@@ -18,15 +18,19 @@ import (
 
 func TestTelemetryResponseSizeErrorIsUserFacing(t *testing.T) {
 	for _, tc := range []struct {
-		name string
-		err  error
-		wrap func(error, string) error
+		name        string
+		err         error
+		wrap        func(error, string) error
+		op          string
+		wantRemedy  string
+		remedyCount int
 	}{
-		{"grafana", grafana.ErrResponseTooLarge, ErrTelemetryGrafana},
-		{"prometheus", prometheus.ErrResponseTooLarge, ErrTelemetryPrometheus},
+		{"grafana", grafana.ErrResponseTooLarge, ErrTelemetryGrafana, "datasource query", "shorten the time range", 2},
+		{"grafana search", grafana.ErrResponseTooLarge, ErrTelemetryGrafana, "board search", "Narrow the dashboard name filter", 1},
+		{"prometheus", prometheus.ErrResponseTooLarge, ErrTelemetryPrometheus, "datasource query", "shorten the time range", 2},
 	} {
 		response := httptest.NewRecorder()
-		writeMeshkitError(response, tc.wrap(fmt.Errorf("upstream: %w", tc.err), "datasource query"), http.StatusBadGateway)
+		writeMeshkitError(response, tc.wrap(fmt.Errorf("upstream: %w", tc.err), tc.op), http.StatusBadGateway)
 		var body struct {
 			Error                string   `json:"error"`
 			Code                 string   `json:"code"`
@@ -36,7 +40,7 @@ func TestTelemetryResponseSizeErrorIsUserFacing(t *testing.T) {
 			t.Fatal(err)
 		}
 		if response.Code != http.StatusBadGateway || body.Code != ErrTelemetrySizeCode || !strings.Contains(body.Error, "16 MiB") ||
-			len(body.SuggestedRemediation) != 2 || !strings.Contains(body.SuggestedRemediation[1], "shorten the time range") {
+			len(body.SuggestedRemediation) != tc.remedyCount || !strings.Contains(body.SuggestedRemediation[tc.remedyCount-1], tc.wantRemedy) {
 			t.Fatalf("%s missing size diagnosis or remedy: status %d, body %+v", tc.name, response.Code, body)
 		}
 	}
