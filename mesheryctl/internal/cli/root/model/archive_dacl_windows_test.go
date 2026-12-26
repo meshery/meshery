@@ -71,3 +71,43 @@ func TestArchiveReplacementWindowsDACL(t *testing.T) {
 		}
 	})
 }
+
+func TestArchiveReplacementWindowsNewFileInheritance(t *testing.T) {
+	setup := func(t *testing.T, dir string) string {
+		t.Helper()
+		sd, err := windows.SecurityDescriptorFromString("D:P(D;OINP;GW;;;AU)(A;OICI;FA;;;WD)")
+		require.NoError(t, err)
+		acl, _, err := sd.DACL()
+		require.NoError(t, err)
+		require.NoError(t, windows.SetNamedSecurityInfo(dir, windows.SE_FILE_OBJECT, windows.DACL_SECURITY_INFORMATION|windows.PROTECTED_DACL_SECURITY_INFORMATION, nil, nil, acl, nil))
+		probe := filepath.Join(dir, "direct")
+		require.NoError(t, os.WriteFile(probe, nil, 0600))
+		expected := archiveTestDACL(t, probe)
+		require.Contains(t, expected, "AU")
+		return expected
+	}
+	t.Run("build", func(t *testing.T) {
+		modelsDir, dir := setupModelBuildSaveTest(t)
+		expected := setup(t, dir)
+		require.NoError(t, runModelBuildSave(t, modelsDir))
+		require.Equal(t, expected, archiveTestDACL(t, filepath.Join(dir, saveTestArchiveName)))
+	})
+	t.Run("export", func(t *testing.T) {
+		ctx := utils.InitTestEnvironment(t)
+		defer utils.StopMockery(t)
+		oldToken := utils.TokenFlag
+		defer func() { utils.TokenFlag = oldToken }()
+		utils.TokenFlag = utils.GetToken(t)
+		mesheryctlflags.InitValidators(ModelCmd)
+		defer utils.ResetCommandFlags(ModelCmd, t)
+		httpmock.RegisterResponder("GET", fmt.Sprintf("%s/api/registry/export", ctx.BaseURL), func(*http.Request) (*http.Response, error) {
+			return httpmock.NewStringResponse(200, "exported archive"), nil
+		})
+		dir := t.TempDir()
+		expected := setup(t, dir)
+		ModelCmd.SetOut(utils.SetupMeshkitLoggerTesting(t, false))
+		ModelCmd.SetArgs([]string{"export", "test-model", "--output-location", dir})
+		require.NoError(t, ModelCmd.Execute())
+		require.Equal(t, expected, archiveTestDACL(t, filepath.Join(dir, "test-model.tar")))
+	})
+}

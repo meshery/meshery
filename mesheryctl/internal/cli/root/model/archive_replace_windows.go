@@ -14,6 +14,9 @@ var replaceFileW = windows.NewLazySystemDLL("kernel32.dll").NewProc("ReplaceFile
 
 func replaceArchive(staged, destination string, existing bool) error {
 	if !existing {
+		if err := inheritArchiveDACL(staged, destination); err != nil {
+			return err
+		}
 		return os.Rename(staged, destination)
 	}
 	backup := filepath.Join(filepath.Dir(staged), "backup")
@@ -42,4 +45,25 @@ func replaceArchive(staged, destination string, existing bool) error {
 		}
 	}
 	return callErr
+}
+
+func inheritArchiveDACL(staged, destination string) error {
+	probe, err := os.CreateTemp(filepath.Dir(destination), ".meshery-acl-*")
+	if err != nil {
+		return err
+	}
+	probePath := probe.Name()
+	defer os.Remove(probePath)
+	if err := probe.Close(); err != nil {
+		return err
+	}
+	sd, err := windows.GetNamedSecurityInfo(probePath, windows.SE_FILE_OBJECT, windows.DACL_SECURITY_INFORMATION)
+	if err != nil {
+		return err
+	}
+	acl, _, err := sd.DACL()
+	if err != nil {
+		return err
+	}
+	return windows.SetNamedSecurityInfo(staged, windows.SE_FILE_OBJECT, windows.DACL_SECURITY_INFORMATION, nil, nil, acl, nil)
 }
