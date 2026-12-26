@@ -16,8 +16,8 @@
       visibility: visible !important;
     }
     /* Keep expanded details with their run when filtering channels. */
-    #test-table .edge:not(.edge_visible) + .hidden-details,
-    #test-table .stable:not(.stable_visible) + .hidden-details {
+    .channel-test-table .edge:not(.edge_visible) + .hidden-details,
+    .channel-test-table .stable:not(.stable_visible) + .hidden-details {
       display: none !important;
     }
     .checkbox{
@@ -48,44 +48,45 @@
       background-color: #6c757d !important;
       color: white !important;
     }
-    #test-table .status-passing,
-    #test-table .status-partial {
+    .channel-test-table .status-passing,
+    .channel-test-table .status-partial {
       color: #212529 !important;
     }
-    body:not(.dark-mode) #test-table tbody tr {
+    body:not(.dark-mode) .channel-test-table tbody tr {
       background-color: var(--color-primary-light) !important;
       color: var(--color-secondary-dark);
       cursor: pointer;
     }
-    body:not(.dark-mode) #test-table tbody tr.test-details {
+    body:not(.dark-mode) .channel-test-table tbody tr.test-details {
       background-color: var(--color-primary-medium) !important;
     }
-    body:not(.dark-mode) #test-table .hidden-details table tr {
+    body:not(.dark-mode) .channel-test-table .hidden-details table tr {
       background-color: transparent !important;
     }
-    body.dark-mode #test-table tbody tr {
+    body.dark-mode .channel-test-table tbody tr {
       background-color: #3a3f47 !important;
       color: #ccc;
       cursor: pointer;
     }
-    body.dark-mode #test-table tbody tr:hover {
+    body.dark-mode .channel-test-table tbody tr:hover {
       background-color: #3a3f47 !important;
       color: #ccc;
     }
   </style>
 
+  <div data-channel-matrix>
   <div class="checkbox">
     <div>
-      <input type="checkbox" id="checkbox_edge" value="Edge Tests" checked />
+      <input type="checkbox" data-channel="edge" id="checkbox_edge" value="Edge Tests" checked />
       <label for="checkbox_edge" class="edge_test_text">Edge Channel</label>
     </div>
     <div>
-      <input type="checkbox" id="checkbox_stable" value="Stable Tests" checked />
+      <input type="checkbox" data-channel="stable" id="checkbox_stable" value="Stable Tests" checked />
       <label for="checkbox_stable">Stable Channel</label>
     </div>
   </div>
 
-  <table id="test-table" style="text-align: center;">
+  <table id="test-table" class="channel-test-table" style="text-align: center;">
     <thead>
       <tr>
         <th scope="col" style="text-align: center;">Status</th>
@@ -225,6 +226,7 @@
     }
   </script>
   {{ partial "channel-filters.html" . }}
+  </div>
 
   {{ .Content }}
 </div>
