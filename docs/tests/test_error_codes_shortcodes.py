@@ -88,6 +88,10 @@ class ErrorCodesShortcodesTests(unittest.TestCase):
         self.assertIn('{{ $legacyCodeID := "" }}', detail_src)
         self.assertIn('<span id="{{ $legacyCodeID }}"></span>', detail_src)
         self.assertIn('<td id="{{ $componentCodeID }}"', detail_src)
+        self.assertIn('<button type="button" class="error-details-toggle"', detail_src)
+        self.assertIn('aria-expanded="false"', detail_src)
+        self.assertIn('aria-controls="{{ $detailsID }}"', detail_src)
+        self.assertIn('aria-label="Details for {{ $err_code.name }}-{{ $err_code.code }}"', detail_src)
         self.assertIn('{{ $detailsID := printf "%s-%s-%v-more-info" ($component.component_name | urlize) $err_code.name $err_code.code }}', detail_src)
 
     def test_all_errorref_exports_have_unique_headings_anchors_and_ids(self) -> None:
@@ -168,6 +172,17 @@ function makeDom(hashValue) {
   const trSync = { id: "ErrInitConfigCode-1000", dataset: { detailsId: hiddenSync.id }, closest: (s) => (s === "tr" ? trSync : null) };
   const trCilium = { id: "ErrInstallCiliumCode-1000", dataset: { detailsId: hiddenCilium.id }, closest: (s) => (s === "tr" ? trCilium : null) };
 
+  for (const row of [tr1, tr2, trOp, trSync, trCilium]) {
+    const toggle = {
+      expanded: "false",
+      setAttribute(name, value) {
+        assert.strictEqual(name, "aria-expanded");
+        this.expanded = value;
+      },
+    };
+    row.querySelector = (selector) => selector === ".error-details-toggle" ? toggle : null;
+  }
+
   const td1 = { id: "mesheryctl-1001", closest: (s) => (s === "tr" ? tr1 : null) };
   const td2 = { id: "mesheryctl-1155", closest: (s) => (s === "tr" ? tr2 : null) };
   const tdOp = { id: "meshery-operator-1001", closest: (s) => (s === "tr" ? trOp : null) };
@@ -207,12 +222,39 @@ function makeDom(hashValue) {
   };
   vm.runInNewContext(handlerCode, sandbox);
   listeners["doc:DOMContentLoaded"]();
-  return { hiddenRow1, hiddenRow2, hiddenOp, hiddenSync, hiddenCilium };
+  return {
+    hiddenRow1, hiddenRow2, hiddenOp, hiddenSync, hiddenCilium,
+    button: tr2.querySelector(".error-details-toggle"),
+    click: ({ inRow = true, link = false } = {}) => listeners["doc:click"]({
+      target: {
+        closest(selector) {
+          if (selector === "tr[data-details-id]") return inRow ? tr2 : null;
+          if (selector === "a") return link ? {} : null;
+          return null;
+        },
+      },
+    }),
+    hashChange: listeners["win:hashchange"],
+  };
 }
 
 let res = makeDom("#mesheryctl-1155");
 assert.strictEqual(res.hiddenRow2.style.visibility, "visible");
 assert.strictEqual(res.hiddenRow1.style.visibility, "hidden");
+assert.strictEqual(res.button.expanded, "true");
+res.hashChange();
+assert.strictEqual(res.button.expanded, "true");
+res.click({ inRow: false });
+assert.strictEqual(res.button.expanded, "true");
+res.click({ link: true });
+assert.strictEqual(res.hiddenRow2.style.display, "table-row");
+assert.strictEqual(res.button.expanded, "true");
+res.click();
+assert.strictEqual(res.hiddenRow2.style.display, "none");
+assert.strictEqual(res.button.expanded, "false");
+res.click();
+assert.strictEqual(res.hiddenRow2.style.display, "table-row");
+assert.strictEqual(res.button.expanded, "true");
 
 res = makeDom("#meshery-operator-1001");
 assert.strictEqual(res.hiddenOp.style.visibility, "visible");
