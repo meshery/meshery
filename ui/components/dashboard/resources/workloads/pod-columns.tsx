@@ -9,6 +9,7 @@ import { DefaultTableCell, SortableTableCell } from '../sortable-table-cell';
 import { CoreConnectionKinds } from '../../../../utils/Enum';
 import { getPodRestarts } from './pod-restarts';
 import { FormatId } from '@/components/data-formatter';
+import { formatDualStackAddresses, parseResourceAttribute } from '../ip-utils';
 import ConsoleActionsCell from '@/components/console/ConsoleActionsCell';
 
 export const buildPodColumns = ({
@@ -79,9 +80,8 @@ export const buildPodColumns = ({
           return <DefaultTableCell columnData={column} />;
         },
         customBodyRender: function CustomBody(val) {
-          let attribute = JSON.parse(val);
-          let hostIP = attribute?.hostIP;
-          return <>{hostIP}</>;
+          const attribute = parseResourceAttribute(val);
+          return <>{formatDualStackAddresses(attribute?.hostIP, attribute?.hostIPs)}</>;
         },
       },
     },
@@ -94,9 +94,8 @@ export const buildPodColumns = ({
           return <DefaultTableCell columnData={column} />;
         },
         customBodyRender: function CustomBody(val) {
-          let attribute = JSON.parse(val);
-          let podIP = attribute?.podIP;
-          return <>{podIP}</>;
+          const attribute = parseResourceAttribute(val);
+          return <>{formatDualStackAddresses(attribute?.podIP, attribute?.podIPs)}</>;
         },
       },
     },

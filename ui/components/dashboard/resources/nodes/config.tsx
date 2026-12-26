@@ -10,6 +10,7 @@ import useKubernetesHook from '@/utils/hooks/useKubernetesHook';
 import { DefaultTableCell, SortableTableCell } from '../sortable-table-cell';
 import { CoreConnectionKinds } from '../../../../utils/Enum';
 import { FormatId } from '@/components/data-formatter';
+import { formatNodeAddresses } from '../ip-utils';
 import { safeJsonParse } from '../../../../utils/json-utils';
 
 export const useNodeTableConfig = (
@@ -161,10 +162,8 @@ export const useNodeTableConfig = (
             return <DefaultTableCell columnData={column} />;
           },
           customBodyRender: function CustomBody(val) {
-            let attribute = safeJsonParse(val);
-            let addresses = attribute?.addresses || [];
-            let internalIP =
-              addresses?.find((address) => address.type === 'InternalIP')?.address || '';
+            const attribute = safeJsonParse(val);
+            const internalIP = formatNodeAddresses(attribute?.addresses, 'InternalIP');
             return <>{internalIP}</>;
           },
         },
@@ -178,10 +177,10 @@ export const useNodeTableConfig = (
             return <DefaultTableCell columnData={column} />;
           },
           customBodyRender: function CustomBody(val) {
-            let attribute = safeJsonParse(val);
-            let addresses = attribute?.addresses || [];
-            let externalIP = addresses?.find((address) => address.type === 'ExternalIP')
-              ?.address || <span style={{ display: 'flex', justifyContent: 'center' }}>-</span>;
+            const attribute = safeJsonParse(val);
+            const externalIP = formatNodeAddresses(attribute?.addresses, 'ExternalIP') || (
+              <span style={{ display: 'flex', justifyContent: 'center' }}>-</span>
+            );
             return <>{externalIP}</>;
           },
         },

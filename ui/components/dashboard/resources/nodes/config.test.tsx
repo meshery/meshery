@@ -95,6 +95,18 @@ describe('useNodeTableConfig', () => {
       ),
     );
     expect(extCtr.textContent).toBe('34.1.2.3');
+
+    const { container: dualIntCtr } = render(
+      internalIpCol.options.customBodyRender(
+        JSON.stringify({
+          addresses: [
+            { type: 'InternalIP', address: '10.0.0.1' },
+            { type: 'InternalIP', address: '2001:db8::1' },
+          ],
+        }),
+      ),
+    );
+    expect(dualIntCtr.textContent).toBe('10.0.0.1, 2001:db8::1');
   });
 
   it('renders a dash for missing External IP', () => {
