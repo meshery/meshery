@@ -466,7 +466,7 @@ export const MultiContentSelectToolbar = ({
           }}
         >
           <Box sx={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-            <IconButton onClick={() => setMultiSelectedContent([])}>
+            <IconButton aria-label="Clear selection" onClick={() => setMultiSelectedContent([])}>
               <CloseIcon />
             </IconButton>
             <Typography>
@@ -476,6 +476,7 @@ export const MultiContentSelectToolbar = ({
           <Box style={{ display: 'flex', gap: '0.5rem' }}>
             {handleContentMove && (
               <StyledResponsiveButton
+                aria-label="Move"
                 variant="contained"
                 startIcon={<MoveFileIcon style={iconMedium} fill={theme.palette.common.white} />}
                 onClick={() => {
@@ -492,6 +493,7 @@ export const MultiContentSelectToolbar = ({
               </StyledResponsiveButton>
             )}
             <StyledResponsiveButton
+              aria-label="Download"
               variant="contained"
               startIcon={<ExportIcon style={iconMedium} fill={theme.palette.common.white} />}
               onClick={() => {
@@ -509,6 +511,7 @@ export const MultiContentSelectToolbar = ({
             </StyledResponsiveButton>{' '}
             {handleShare && (
               <StyledResponsiveButton
+                aria-label="Share"
                 variant="contained"
                 startIcon={<ShareIcon style={iconMedium} fill={theme.palette.common.white} />}
                 onClick={() => {
@@ -524,6 +527,7 @@ export const MultiContentSelectToolbar = ({
               </StyledResponsiveButton>
             )}
             <StyledResponsiveButton
+              aria-label="Delete"
               color="error"
               variant="contained"
               onClick={() => {
