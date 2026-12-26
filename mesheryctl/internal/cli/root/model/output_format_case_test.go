@@ -67,6 +67,31 @@ func TestModelExportOutputFormatIsCaseInsensitive(t *testing.T) {
 	}
 }
 
+func TestModelExportOutputTypeIsCaseInsensitive(t *testing.T) {
+	// PreRunE may change other fields too, so the whole flag struct is restored.
+	prev := exportModelFlagsProvided
+	t.Cleanup(func() { exportModelFlagsProvided = prev })
+	exportModelFlagsProvided.OutputLocation = t.TempDir()
+	exportModelFlagsProvided.OutputFormat = "yaml"
+	set := func(v string) { exportModelFlagsProvided.OutputType = v }
+	get := func() string { return exportModelFlagsProvided.OutputType }
+
+	for _, in := range []string{"OCI", "Oci", " TAR "} {
+		got, err := runOutputFormatPreRun(t, exportModelCmd, set, get, in, nil)
+		if err != nil {
+			t.Fatalf("--output-type %q: PreRunE failed: %v", in, err)
+		}
+		if want := strings.ToLower(strings.TrimSpace(in)); got != want {
+			t.Errorf("--output-type %q normalized to %q, want %q", in, got, want)
+		}
+	}
+
+	// Control: an unsupported output type must still be rejected.
+	if _, err := runOutputFormatPreRun(t, exportModelCmd, set, get, "zip", nil); err == nil || !strings.Contains(err.Error(), "--output-type") {
+		t.Fatalf("--output-type zip should be rejected as an invalid --output-type, got %v", err)
+	}
+}
+
 func TestModelViewOutputFormatIsCaseInsensitive(t *testing.T) {
 	// PreRunE may change other fields too, so the whole flag struct is restored.
 	prev := modelViewFlags
