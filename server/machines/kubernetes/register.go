@@ -33,6 +33,10 @@ func (ra *RegisterAction) Execute(ctx context.Context, machineCtx interface{}, d
 		return machines.NoOp, eventBuilder.Build(), err
 	}
 
+	// Reopen the lifecycle on explicit user registration so a ping failure
+	// (transitioning IGNORED -> NOTFOUND) remains eligible for background recovery.
+	machinectx.SetDisconnected(false)
+
 	k8sContext := machinectx.K8sContextSnapshot()
 
 	if machinectx.log != nil {

@@ -1593,3 +1593,47 @@ func TestReportBackgroundDiscovery_ReportsStatusUpdateFailureEvent(t *testing.T)
 	}
 	_ = connID
 }
+
+func TestK8sFSMMiddlewareIgnoredThenRegisterNotFoundRecovers(t *testing.T) {
+	srv := newProbeBarrierK8sServer(t, false, 0)
+	h, provider, inst, connID, user := newRaceProbeFixture(t, connections.CONNECTED, machines.CONNECTED, srv.server.URL)
+
+	evCtx := context.WithValue(context.Background(), models.TokenCtxKey, "")
+	if _, err := inst.SendEvent(evCtx, machines.Ignore, nil); err != nil {
+		t.Fatalf("Ignore failed: %v", err)
+	}
+
+	// Explicit user Register while cluster is unreachable moves IGNORED -> NOTFOUND
+	// and must reopen the lifecycle so background recovery can succeed later.
+	if _, err := inst.SendEvent(evCtx, machines.Register, nil); err == nil {
+		t.Fatal("expected Register while cluster is unreachable to return ping error")
+	}
+	if got := inst.GetCurrentState(); got != machines.NOTFOUND {
+		t.Fatalf("FSM CurrentState = %q, want %q", got, machines.NOTFOUND)
+	}
+	mCtx := inst.GetContext().(*kubernetes.MachineCtx)
+	if mCtx.IsDisconnected() {
+		t.Fatal("expected Register to clear disconnected flag even when ping fails")
+	}
+
+	srv.reachable.Store(true)
+	provider.setStatus(connections.NOTFOUND)
+	probeDone := make(chan struct{})
+	k8sCtx := makeTestK8sContextForURL(connID, "race-ctx", srv.server.URL)
+	h.discoverK8sContext(evCtx, provider, "", user.ID, k8sCtx, func(_ *events.Event, _ error) {
+		close(probeDone)
+	}, true)
+
+	select {
+	case <-probeDone:
+	case <-time.After(3 * time.Second):
+		t.Fatal("timed out waiting for recovery probe after Ignore->Register")
+	}
+
+	if got := provider.status(); got != connections.CONNECTED {
+		t.Errorf("DB status = %q, want %q", got, connections.CONNECTED)
+	}
+	if got := inst.GetCurrentState(); got != machines.CONNECTED {
+		t.Errorf("FSM CurrentState = %q, want %q", got, machines.CONNECTED)
+	}
+}

@@ -264,7 +264,8 @@ func (m *MachineCtx) ProbeReachability(
 		return nil, nil
 	}
 
-	if isUserStoppedState(inst.GetCurrentState()) {
+	preProbeFSMState := inst.GetCurrentState()
+	if isUserStoppedState(preProbeFSMState) {
 		return nil, nil
 	}
 
@@ -275,10 +276,9 @@ func (m *MachineCtx) ProbeReachability(
 		targetFSMState = machines.NOTFOUND
 	}
 
-	// Hold probeCommitLock across snapshot revalidation and the conditional
-	// status write so a concurrent credential rotation cannot land between the
-	// check and UpdateConnectionStatusIf. Bound the status write with ctx so a
-	// slow remote provider cannot hold probeCommitLock indefinitely.
+	// Hold probeCommitLock across snapshot revalidation, conditional status
+	// write, and metadata persistence so a concurrent RefreshK8sContext cannot
+	// land between the check and either write. Bound I/O with ctx.Err().
 	m.probeCommitLock.Lock()
 	m.setupLock.Lock()
 	current := m.isProbeSnapshotCurrentLocked(epoch, handler, snapshot)
@@ -296,8 +296,8 @@ func (m *MachineCtx) ProbeReachability(
 			applied, updateErr = true, nil
 		}
 	}
-	m.probeCommitLock.Unlock()
 	if updateErr != nil {
+		m.probeCommitLock.Unlock()
 		return events.NewEvent().
 			WithDescription(fmt.Sprintf("Operation succeeded but failed to update the status of the connection to %s.", targetStatus)).
 			WithSeverity(events.Error).
@@ -313,22 +313,46 @@ func (m *MachineCtx) ProbeReachability(
 			Build(), updateErr
 	}
 	if !applied {
+		m.probeCommitLock.Unlock()
 		return nil, nil
 	}
 
-	var prevState machines.StateType
+	var stopConnID string
+	var setupPending bool
+	if res.err == nil {
+		m.setupLock.Lock()
+		prev := m.K8sContext
+		if res.context.KubernetesServerID != nil && (prev.KubernetesServerID == nil || *prev.KubernetesServerID != *res.context.KubernetesServerID) {
+			m.K8sContext.KubernetesServerID = res.context.KubernetesServerID
+		}
+		if res.context.Version != "" {
+			m.K8sContext.Version = res.context.Version
+		}
+		stopConnID = m.applyClusterMoveLocked(prev, m.K8sContext)
+		m.OperatorTracker.ReleaseOperatorClaimOnRefresh(prev, m.K8sContext)
+		if observedPreStatus == connections.NOTFOUND || (preProbeFSMState != machines.CONNECTED && m.probeSetupStatus == "") {
+			m.probeSetupStatus = observedPreStatus
+		}
+		setupPending = m.probeSetupStatus != ""
+		m.setupLock.Unlock()
+
+		if err := models.UpdateK8sContextMetadataIfManaged(provider, token, res.context); err != nil && m.log != nil {
+			m.log.Warn(err)
+		}
+	}
+	m.probeCommitLock.Unlock()
+
+	if stopConnID != "" {
+		m.stopMeshSyncHandler(stopConnID)
+	}
+
 	synced := inst.SyncStateIfIn([]machines.StateType{
 		machines.InitialState, machines.DISCOVERED, machines.REGISTERED, machines.NOTFOUND, machines.CONNECTED,
-	}, targetFSMState, func(state machines.StateType) bool {
-		prevState = state
+	}, targetFSMState, func(_ machines.StateType) bool {
 		return true
 	})
-	if !synced {
-		return nil, nil
-	}
-
-	if res.err == nil && !m.applyReachableProbe(ctx, provider, token, connectionID, userUUID, systemID, res.context, observedPreStatus, prevState, epoch, handler, snapshot) {
-		return nil, nil
+	if synced && res.err == nil && ctx.Err() == nil {
+		m.runReachableProbeSideEffects(ctx, provider, token, connectionID, userUUID, systemID, res.context, setupPending, epoch, handler, snapshot)
 	}
 
 	condKey := UnreachableConditionKey(connectionID)
@@ -397,49 +421,29 @@ func (m *MachineCtx) isProbeSnapshotCurrentLocked(epoch uint64, handler *mkkube.
 		k8sContextCredentialsEqual(m.K8sContext, snapshot)
 }
 
-func (m *MachineCtx) applyReachableProbe(ctx context.Context, provider models.Provider, token string, connectionID, userUUID, systemID core.Uuid, observed models.K8sContext, prior connections.ConnectionStatus, state machines.StateType, epoch uint64, handler *mkkube.Client, snapshot models.K8sContext) bool {
-	m.probeCommitLock.Lock()
-	m.setupLock.Lock()
-	if !m.isProbeSnapshotCurrentLocked(epoch, handler, snapshot) || ctx.Err() != nil {
-		m.setupLock.Unlock()
-		m.probeCommitLock.Unlock()
-		return false
-	}
-	prev := m.K8sContext
-	if observed.KubernetesServerID != nil && (prev.KubernetesServerID == nil || *prev.KubernetesServerID != *observed.KubernetesServerID) {
-		m.K8sContext.KubernetesServerID = observed.KubernetesServerID
-	}
-	if observed.Version != "" {
-		m.K8sContext.Version = observed.Version
-	}
-	stopConnID := m.applyClusterMoveLocked(prev, m.K8sContext)
-	m.OperatorTracker.ReleaseOperatorClaimOnRefresh(prev, m.K8sContext)
-	if prior == connections.NOTFOUND || (state != machines.CONNECTED && m.probeSetupStatus == "") {
-		m.probeSetupStatus = prior
-	}
-	setupPending := m.probeSetupStatus != ""
-	m.setupLock.Unlock()
-	m.probeCommitLock.Unlock()
-
-	if stopConnID != "" {
-		m.stopMeshSyncHandler(stopConnID)
-	}
-
-	if err := models.UpdateK8sContextMetadataIfManaged(provider, token, observed); err != nil && m.log != nil {
-		m.log.Warn(err)
-	}
+func (m *MachineCtx) runReachableProbeSideEffects(ctx context.Context, provider models.Provider, token string, connectionID, userUUID, systemID core.Uuid, observed models.K8sContext, setupPending bool, epoch uint64, handler *mkkube.Client, snapshot models.K8sContext) {
 	if !setupPending && m.K8sCompRegHelper == nil {
-		return true
+		return
+	}
+	m.setupLock.Lock()
+	stillCurrent := !m.disconnected &&
+		m.lifecycleEpoch == epoch &&
+		m.clientset == handler &&
+		m.K8sContext.ConnectionID == snapshot.ConnectionID &&
+		k8sContextCredentialsEqual(m.K8sContext, snapshot)
+	m.setupLock.Unlock()
+	if !stillCurrent || ctx.Err() != nil {
+		return
 	}
 	connection, _, err := provider.GetConnectionByID(token, connectionID)
 	if err != nil {
 		if m.log != nil {
 			m.log.Warn(err)
 		}
-		return true
+		return
 	}
 	if connection == nil || connection.Status != connections.CONNECTED || connection.Kind != "kubernetes" {
-		return false
+		return
 	}
 	registerK8sComponents(m, observed, provider, userUUID)
 	if setupPending {
@@ -447,5 +451,4 @@ func (m *MachineCtx) applyReachableProbe(ctx context.Context, provider models.Pr
 		ctx = context.WithValue(ctx, models.ProviderCtxKey, provider)
 		startConnectSetup(ctx, m, provider, token, connectionID, connection, userUUID, systemID, false)
 	}
-	return true
 }
