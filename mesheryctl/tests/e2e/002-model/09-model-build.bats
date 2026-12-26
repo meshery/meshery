@@ -162,9 +162,9 @@ assert_model_archive() {
     run $MESHERYCTL_BIN model build "$MODEL_NAME/$MODEL_VERSION"
 
     assert_success
-    assert_output --partial "Saving OCI artifact as $MODEL_NAME-v0-1-0.tar"
+    assert_output --partial "Saving OCI artifact as $MODEL_NAME-v0.1.0.tar"
 
-    assert_model_archive "$MODEL_NAME-v0-1-0.tar" "$MODEL_LAYER_ARCHIVE"
+    assert_model_archive "$MODEL_NAME-v0.1.0.tar" "$MODEL_LAYER_ARCHIVE"
 }
 
 @test "[cut=Model][tg=Model Build] given a custom source path when running model build then the archive is created in the working directory" {
@@ -212,7 +212,7 @@ assert_model_archive() {
 
     assert_success
 
-    assert_model_archive "$MODEL_NAME-v0-1-0.tar" "$MODEL_LAYER_ARCHIVE"
+    assert_model_archive "$MODEL_NAME-v0.1.0.tar" "$MODEL_LAYER_ARCHIVE"
 
     run tar -tzf "$MODEL_LAYER_ARCHIVE"
     assert_success
@@ -226,7 +226,7 @@ assert_model_archive() {
     assert_failure 1
 
     assert_file_not_exist "$MODEL_NAME.tar"
-    assert_file_not_exist "$MODEL_NAME-v0-2-0.tar"
+    assert_file_not_exist "$MODEL_NAME-v0.2.0.tar"
 }
 
 @test "[cut=Model][tg=Model Build] given root-level documentation files when building by name then a model archive is created" {

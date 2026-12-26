@@ -639,11 +639,27 @@ func (l *DefaultLocalProvider) UpdateEnvironment(_ *http.Request, environmentPay
 		return nil, err
 	}
 	orgId := core.Uuid(environmentPayload.OrgID)
+	if orgId == uuid.Nil {
+		orgId = existingEnv.OrganizationID
+	}
+	name := environmentPayload.Name
+	if name == "" {
+		name = existingEnv.Name
+	}
+	description := environmentPayload.Description
+	if description == "" {
+		description = existingEnv.Description
+	}
+	metadata := environmentPayload.Metadata
+	if len(metadata) == 0 {
+		metadata = existingEnv.Metadata
+	}
 	env := &environment.Environment{
 		ID:             id,
 		CreatedAt:      existingEnv.CreatedAt,
-		Description:    environmentPayload.Description,
-		Name:           environmentPayload.Name,
+		Description:    description,
+		Metadata:       metadata,
+		Name:           name,
 		OrganizationID: orgId,
 		Owner:          existingEnv.Owner,
 		Purpose:        existingEnv.Purpose,
@@ -1268,9 +1284,35 @@ func (l *DefaultLocalProvider) DeleteMesheryPatternResource(_, resourceID string
 	return l.MesheryPatternResourcePersister.DeletePatternResource(id)
 }
 
-// SaveMesheryPattern saves given pattern with the provider
+// SaveMesheryPattern saves given pattern with the provider.
+//
+// Published is reserved for catalog designs, which SeedContent writes through
+// MesheryPatternPersister.ReplaceSeededPatterns directly. User saves that set
+// Published are rejected here so a catalog refresh cannot delete a user design.
+// Normalize first: a client can send "Published" or padded variants, and the
+// exact-value check on the raw string would be bypassable.
 func (l *DefaultLocalProvider) SaveMesheryPattern(_ string, pattern *MesheryPattern) ([]byte, error) {
+	if pattern == nil {
+		err := ErrNilPattern()
+		return marshalSaveError(err), err
+	}
+	pattern.Visibility = normalizeVisibility(pattern.Visibility)
+	if pattern.Visibility == Published {
+		err := ErrPublishedVisibility()
+		return marshalSaveError(err), err
+	}
 	return l.MesheryPatternPersister.SaveMesheryPattern(pattern)
+}
+
+// SaveConvertedMesheryPattern persists a design file rewritten by an internal
+// format conversion, such as a view/download or clone of a legacy design. It
+// allows Published catalog designs to be upgraded in place and is deliberately
+// not part of the Provider interface, so user save paths keep using
+// SaveMesheryPattern and its Published guard. Visibility is persisted exactly
+// as supplied: normalizing a stored legacy value such as "Published" would make
+// the row match the catalog deletion predicate on the next refresh.
+func (l *DefaultLocalProvider) SaveConvertedMesheryPattern(pattern *MesheryPattern) ([]byte, error) {
+	return l.MesheryPatternPersister.SaveConvertedMesheryPattern(pattern)
 }
 
 // GetMesheryPatterns gives the patterns stored with the provider
@@ -1356,7 +1398,8 @@ func (l *DefaultLocalProvider) RemotePatternFile(_ *http.Request, resourceURL, p
 
 		owner := parsedPath[1]
 		repo := parsedPath[2]
-		branch := "master"
+		// Left empty when the link names no branch: the walker then clones the default branch of the repo.
+		branch := ""
 
 		if len(parsedPath) >= 4 && parsedPath[3] != "" {
 			branch = parsedPath[3]
@@ -1473,7 +1516,8 @@ func (l *DefaultLocalProvider) RemoteFilterFile(_ *http.Request, resourceURL, pa
 
 		owner := parsedPath[1]
 		repo := parsedPath[2]
-		branch := "master"
+		// Left empty when the link names no branch: the walker then clones the default branch of the repo.
+		branch := ""
 
 		if len(parsedPath) >= 4 && parsedPath[3] != "" {
 			branch = parsedPath[3]
@@ -1588,7 +1632,7 @@ func (l *DefaultLocalProvider) SavePerformanceProfile(_ string, performanceProfi
 }
 
 // GetPerformanceProfiles gives the performance profiles stored with the provider
-func (l *DefaultLocalProvider) GetPerformanceProfiles(_, page, pageSize, _, _ string) ([]byte, error) {
+func (l *DefaultLocalProvider) GetPerformanceProfiles(_, page, pageSize, search, order string) ([]byte, error) {
 	if page == "" {
 		page = "0"
 	}
@@ -1606,7 +1650,7 @@ func (l *DefaultLocalProvider) GetPerformanceProfiles(_, page, pageSize, _, _ st
 		return nil, ErrPageSize(err)
 	}
 
-	return l.PerformanceProfilesPersister.GetPerformanceProfiles("", "", "", pg, pgs)
+	return l.PerformanceProfilesPersister.GetPerformanceProfiles("", search, order, pg, pgs)
 }
 
 // GetPerformanceProfile gets performance profile for the given performance profileID
@@ -2354,6 +2398,10 @@ func (l *DefaultLocalProvider) SaveOrganization(_ string, organization *organiza
 	return l.OrganizationPersister.SaveOrganization(organization)
 }
 
+// githubBaseURL is where GitHub repos are cloned from. Only tests change it, to point it at a local server, so a test
+// that can reach the GitHub imports must not call t.Parallel().
+var githubBaseURL = "https://github.com"
+
 // githubRepoPatternScan & githubRepoFilterScan takes in github repo owner, repo name, path from where the file/files are needed
 // to be imported
 //
@@ -2369,7 +2417,8 @@ func githubRepoPatternScan(
 	var mu sync.Mutex
 	ghWalker := walker.NewGit()
 	result := make([]MesheryPattern, 0)
-	err := ghWalker.Owner(owner).
+	err := ghWalker.BaseURL(githubBaseURL).
+		Owner(owner).
 		Repo(repo).
 		Branch(branch).
 		Root(path).
@@ -2415,6 +2464,7 @@ func githubRepoFilterScan(
 	result := make([]MesheryFilter, 0)
 
 	err := ghWalker.
+		BaseURL(githubBaseURL).
 		Owner(owner).
 		Repo(repo).
 		Branch(branch).

@@ -3,13 +3,15 @@ package kubernetes
 import (
 	"context"
 	"fmt"
-	"time"
+	"reflect"
 
 	"github.com/gofrs/uuid"
 	"github.com/meshery/meshery/server/machines"
 	"github.com/meshery/meshery/server/models"
 	"github.com/meshery/meshery/server/models/connections"
 	"github.com/meshery/meshkit/models/events"
+	mesherykube "github.com/meshery/meshkit/utils/kubernetes"
+	controllersconfig "github.com/meshery/schemas/models/v1alpha1/controllers_config"
 	"github.com/spf13/viper"
 )
 
@@ -22,19 +24,28 @@ func (ca *ConnectAction) ExecuteOnEntry(ctx context.Context, machineCtx interfac
 	return machines.NoOp, nil, nil
 }
 
-// isConnectionMeantToBeConnected reports whether the connection is in a state
-// intended to be active and connected. If the connection transitioned to
-// disconnected, deleted, or ignored, queued retries must not execute.
-func isConnectionMeantToBeConnected(conn *connections.Connection) bool {
+// isConnectionDisabled reports whether a connection is in a non-manageable
+// lifecycle state (disconnected, deleted, ignored, or maintenance), so a stale
+// or racing connect transition must not clear its disconnected state or attach
+// cluster controllers.
+func isConnectionDisabled(conn *connections.Connection) bool {
 	if conn == nil {
-		return false
-	}
-	switch conn.Status {
-	case connections.DISCONNECTED, connections.DELETED, connections.NOTFOUND, connections.IGNORED:
-		return false
-	default:
 		return true
 	}
+	switch conn.Status {
+	case connections.DISCONNECTED, connections.DELETED, connections.IGNORED, connections.MAINTENANCE:
+		return true
+	default:
+		return false
+	}
+}
+
+// isConnectionMeantToBeConnected reports whether the connection is in a state
+// intended to be active and connected. If the connection transitioned to
+// disconnected, deleted, ignored, maintenance, or not found, queued retries
+// must not execute.
+func isConnectionMeantToBeConnected(conn *connections.Connection) bool {
+	return !isConnectionDisabled(conn) && conn.Status != connections.NOTFOUND
 }
 
 // Execute establishes connection to the Kubernetes cluster and registers MeshSync data handlers.
@@ -77,12 +88,22 @@ func (ca *ConnectAction) Execute(ctx context.Context, machineCtx interface{}, da
 		return machines.NoOp, eventBuilder.Build(), errConnection
 
 	}
+	if connection == nil {
+		errConnection := ErrConnectAction(fmt.Errorf("connection %s not found", connectionID))
+		eventBuilder.WithMetadata(map[string]interface{}{"error": errConnection})
+		return machines.NoOp, eventBuilder.Build(), errConnection
+	}
 	if connection.Kind != "kubernetes" {
 		errConnection := ErrConnectAction(fmt.Errorf("connection is not of kind kubernetes"))
 		eventBuilder.WithMetadata(map[string]interface{}{"error": errConnection})
 		return machines.NoOp, eventBuilder.Build(), errConnection
 	}
-
+	if machines.IsBackgroundDiscovery(ctx) && isConnectionDisabled(connection) {
+		if machinectx.log != nil {
+			machinectx.log.Infof("Skipping Kubernetes connection setup for %s: connection status is %s", machinectx.K8sContextSnapshot().Name, connection.Status)
+		}
+		return machines.Halt, nil, nil
+	}
 	// Resolve the layered controllers configuration for this connection:
 	// per-connection override -> server-wide defaults (Settings) -> built-in
 	// defaults. The merged document is stashed on the controllers helper so
@@ -119,7 +140,31 @@ func (ca *ConnectAction) Execute(ctx context.Context, machineCtx interface{}, da
 	}
 
 	machinectx.lifecycleLock.Lock()
+	if machines.IsBackgroundDiscovery(ctx) && provider.GetProviderType() == models.LocalProviderType {
+		applied, _, err := provider.UpdateConnectionStatusIf(token, connectionID, []connections.ConnectionStatus{connection.Status}, connection.Status)
+		if err != nil {
+			machinectx.lifecycleLock.Unlock()
+			errStatus := ErrConnectAction(err)
+			eventBuilder.WithMetadata(map[string]interface{}{"error": errStatus})
+			return machines.NoOp, eventBuilder.Build(), errStatus
+		}
+		if !applied {
+			machinectx.lifecycleLock.Unlock()
+			if machinectx.log != nil {
+				machinectx.log.Infof("Skipping Kubernetes connection setup for %s: connection status changed during discovery", machinectx.K8sContextSnapshot().Name)
+			}
+			return machines.Halt, nil, nil
+		}
+	}
 	machinectx.setupLock.Lock()
+	if machines.IsBackgroundDiscovery(ctx) && machinectx.disconnected && connection.Status != connections.NOTFOUND {
+		machinectx.setupLock.Unlock()
+		machinectx.lifecycleLock.Unlock()
+		if machinectx.log != nil {
+			machinectx.log.Infof("Skipping Kubernetes connection setup for %s: Kubernetes connection lifecycle is disconnected", machinectx.K8sContextSnapshot().Name)
+		}
+		return machines.Halt, nil, nil
+	}
 	prevLifecycleEpoch := machinectx.lifecycleEpoch
 	machinectx.setDisconnectedLocked(false)
 	lifecycleBumped := prevLifecycleEpoch != machinectx.lifecycleEpoch
@@ -205,20 +250,21 @@ func (ca *ConnectAction) Execute(ctx context.Context, machineCtx interface{}, da
 			// and the MeshSync deployment. An empty resolved configuration is
 			// applied too: it withdraws previously-applied fields (cleared
 			// while the connection was down) and heals drift. Targets that do
-			// not exist yet (the operator is still coming up) are skipped and
-			// re-applied on the next connect or configuration change.
+			// not exist yet (the operator is still coming up) are skipped, and
+			// the settings waiting for them are retried in the background.
 			if meshsyncDeploymentMode == connections.MeshsyncDeploymentModeOperator && controllersConfigResolved && lifecycleCtx.Err() == nil {
 				kubeClient, errClient := k8sCtx.GenerateKubeHandler()
 				if errClient != nil {
 					machinectx.log.Error(ErrConnectAction(errClient))
 				} else if lifecycleCtx.Err() == nil {
+					prepare := controllersConfigPrepare(machinectx, lifecycleCtx, k8sCtx, mergedControllersConfig, kubeClient)
 					// Derive from the connection's lifecycle context so Disconnect/Delete
 					// cancels in-flight cluster applies without tying them to the HTTP request.
-					applyCtx, cancelApply := context.WithTimeout(lifecycleCtx, 2*time.Minute)
-					if _, errApply := models.ApplyControllersConfigToCluster(applyCtx, machinectx.log, kubeClient, mergedControllersConfig); errApply != nil {
+					// The settings may have been saved again since they were resolved above.
+					readSaved := SavedControllersConfig(provider, token, connectionID, machinectx.MesheryCtrlsHelper)
+					if _, errApply := machinectx.ApplyControllersConfig(lifecycleCtx, lifecycleCtx, prepare, readSaved, nil); errApply != nil {
 						machinectx.log.Error(errApply)
 					}
-					cancelApply()
 				}
 			}
 
@@ -284,4 +330,28 @@ func (ca *ConnectAction) Execute(ctx context.Context, machineCtx interface{}, da
 
 func (ca *ConnectAction) ExecuteOnExit(ctx context.Context, machineCtx interface{}, data interface{}) (machines.EventType, *events.Event, error) {
 	return machines.NoOp, nil, nil
+}
+
+// controllersConfigPrepare returns the prepare step of a connect apply. When the
+// settings the apply reads differ from the attached ones, it reconciles the
+// operator chart version from them, unless the lifecycle has ended. It uses the
+// k8sCtx that kubeClient was made from, so the chart and the other settings go to
+// the same cluster even if the connection's context was replaced meanwhile.
+func controllersConfigPrepare(machinectx *MachineCtx, lifecycleCtx context.Context, k8sCtx models.K8sContext, attached *controllersconfig.MesheryControllersConfig, kubeClient *mesherykube.Client) ControllersConfigPrepareFunc {
+	return func(saved *controllersconfig.MesheryControllersConfig) (*mesherykube.Client, error) {
+		if reflect.DeepEqual(saved, attached) {
+			return kubeClient, nil
+		}
+		_, _ = machinectx.WithConnectedK8sContext(func(models.K8sContext) error {
+			if lifecycleCtx.Err() != nil {
+				return nil
+			}
+			machinectx.MesheryCtrlsHelper.SetControllersConfig(saved)
+			if _, _, err := machinectx.MesheryCtrlsHelper.ReconcileOperatorChartVersion(k8sCtx, machinectx.OperatorTracker); err != nil {
+				machinectx.log.Error(err)
+			}
+			return nil
+		})
+		return kubeClient, nil
+	}
 }

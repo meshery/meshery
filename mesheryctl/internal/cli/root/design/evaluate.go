@@ -65,6 +65,9 @@ mesheryctl design evaluate -f design.yaml --output-format json -o evaluated-desi
 	`,
 	Args: cobra.MaximumNArgs(1),
 	PreRunE: func(cmd *cobra.Command, args []string) error {
+		// The output format is case-insensitive, as in the rest of the CLI;
+		// the oneof tag below is not, so normalize the value first.
+		evaluateFlags.OutputFormat = strings.ToLower(strings.TrimSpace(evaluateFlags.OutputFormat))
 		if err := mesheryctlflags.ValidateCmdFlags(cmd, evaluateFlags); err != nil {
 			return err
 		}
@@ -292,12 +295,16 @@ func printActionGroup(label, op string, actions []pattern.Action) {
 	fmt.Println()
 }
 
+// printAddComponentAction prints an added component, leaving out a display
+// name the server did not send.
 func printAddComponentAction(action pattern.Action) {
-	item := action.Value["item"]
-	kind, displayName := extractComponentInfo(item)
-	if kind != "" {
+	kind, displayName := extractComponentInfo(action.Value["item"])
+	switch {
+	case kind != "" && displayName != "":
 		fmt.Printf("  + %s %q\n", kind, displayName)
-	} else {
+	case kind != "":
+		fmt.Printf("  + %s\n", kind)
+	default:
 		fmt.Printf("  + component (id: %s)\n", extractID(action.Value))
 	}
 }
@@ -330,13 +337,21 @@ func printUpdateComponentAction(action pattern.Action) {
 }
 
 func printAddRelationshipAction(action pattern.Action) {
-	item := action.Value["item"]
-	kind, subType, from, to := extractRelationshipInfo(item)
-	if kind != "" {
-		fmt.Printf("  + %s-%s relationship from %s to %s\n", kind, subType, from, to)
-	} else {
+	kind, subType, from, to := extractRelationshipInfo(action.Value["item"])
+	if kind == "" {
 		fmt.Printf("  + relationship (id: %s)\n", extractID(action.Value))
+		return
 	}
+	fmt.Printf("  + %s relationship from %s to %s\n", relationshipType(kind, subType), from, to)
+}
+
+// relationshipType joins kind and subType, as in hierarchical-alias, or
+// returns kind alone when the server sent no subType.
+func relationshipType(kind, subType string) string {
+	if subType == "" {
+		return kind
+	}
+	return kind + "-" + subType
 }
 
 // printDeleteRelationshipAction prints a removed relationship. The server sends
@@ -348,11 +363,7 @@ func printDeleteRelationshipAction(action pattern.Action) {
 		fmt.Printf("  - relationship (id: %s)\n", id)
 		return
 	}
-	relType := kind
-	if subType != "" {
-		relType = kind + "-" + subType
-	}
-	fmt.Printf("  - %s relationship from %s to %s (id: %s)\n", relType, from, to, id)
+	fmt.Printf("  - %s relationship from %s to %s (id: %s)\n", relationshipType(kind, subType), from, to, id)
 }
 
 func printUpdateRelationshipAction(action pattern.Action) {

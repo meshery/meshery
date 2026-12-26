@@ -1467,6 +1467,12 @@ func parseOptionalBoolQueryParam(r *http.Request, key string, defaultVal bool) (
 	return parsed, nil
 }
 
+// readExportFile reads a generated export archive from disk. It is a variable
+// so tests can simulate read failures. It is package-level state: a test that
+// replaces it must not call t.Parallel and must restore the original with
+// t.Cleanup.
+var readExportFile = os.ReadFile
+
 func (h *Handler) ExportModel(rw http.ResponseWriter, r *http.Request) {
 	modelId := r.URL.Query().Get("id")
 	name := r.URL.Query().Get("name")
@@ -1536,7 +1542,13 @@ func (h *Handler) ExportModel(rw http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	model := e[0].(*_model.ModelDefinition)
+	model, ok := e[0].(*_model.ModelDefinition)
+	if !ok || model == nil {
+		err = ErrExportModelEntityType("model", e[0])
+		h.log.Error(err)
+		writeMeshkitError(rw, err, http.StatusInternalServerError)
+		return
+	}
 	//This path is used to so that the function can be aware of where the svg file is
 	//This is for relative path as we are inside meshery/server/cmd/main.go
 	//File is stored in Ui folder so we need to move 2 directories back
@@ -1613,13 +1625,25 @@ func (h *Handler) ExportModel(rw http.ResponseWriter, r *http.Request) {
 	components := []component.ComponentDefinition{}
 	// Components can be nil if hasComponents is false
 	if model.Components != nil {
-		components = model.Components.([]component.ComponentDefinition)
+		components, ok = model.Components.([]component.ComponentDefinition)
+		if !ok {
+			err = ErrExportModelEntityType("components", model.Components)
+			h.log.Error(err)
+			writeMeshkitError(rw, err, http.StatusInternalServerError)
+			return
+		}
 	}
 
 	relationships := []relationship.RelationshipDefinition{}
 	// Relationships can be nil if hasRelationships is false
 	if model.Relationships != nil {
-		relationships = model.Relationships.([]relationship.RelationshipDefinition)
+		relationships, ok = model.Relationships.([]relationship.RelationshipDefinition)
+		if !ok {
+			err = ErrExportModelEntityType("relationships", model.Relationships)
+			h.log.Error(err)
+			writeMeshkitError(rw, err, http.StatusInternalServerError)
+			return
+		}
 	}
 
 	model.Relationships = nil
@@ -1639,7 +1663,10 @@ func (h *Handler) ExportModel(rw http.ResponseWriter, r *http.Request) {
 		comp.Model = patternutils.ModelV1beta1ToV1beta2(model)
 		_, err := comp.WriteComponentDefinition(componentsDir, outputFormat)
 		if err != nil {
-			h.log.Error(err)
+			exportErr := ErrExportModel(err, "component definition write")
+			h.log.Error(exportErr)
+			writeMeshkitError(rw, exportErr, http.StatusInternalServerError)
+			return
 		}
 
 	}
@@ -1647,7 +1674,10 @@ func (h *Handler) ExportModel(rw http.ResponseWriter, r *http.Request) {
 		rel.Model = model.ToReference()
 		err := rel.WriteRelationshipDefinition(relationshipsDir, outputFormat)
 		if err != nil {
-			h.log.Error(err)
+			exportErr := ErrExportModel(err, "relationship definition write")
+			h.log.Error(exportErr)
+			writeMeshkitError(rw, exportErr, http.StatusInternalServerError)
+			return
 		}
 
 	}
@@ -1660,7 +1690,6 @@ func (h *Handler) ExportModel(rw http.ResponseWriter, r *http.Request) {
 	// {modelname}/v1.0.0/1.0.0/relationships/*.json
 
 	// Build OCI image for the model from the modelDir
-	var tarfileName string
 	var byt []byte
 	if fileTypes == "oci" {
 		img, err := meshkitOci.BuildImage(modelDir)
@@ -1680,10 +1709,14 @@ func (h *Handler) ExportModel(rw http.ResponseWriter, r *http.Request) {
 		}
 
 		// 3. Send response
-		byt, _ = os.ReadFile(tarfileName)
+		byt, err = readExportFile(tarfileName)
+		if err != nil {
+			h.log.Error(err)
+			writeMeshkitError(rw, ErrExportModel(err, "OCI artifact read"), http.StatusInternalServerError)
+			return
+		}
 		rw.Header().Add("Content-Type", "application/x-tar")
 		rw.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=\"%s.tar\"", model.Name))
-		rw.Header().Set("Content-Length", fmt.Sprintf("%d", len(byt)))
 	} else {
 		var tarData bytes.Buffer
 		err := meshkitutils.Compress(modelDir, &tarData)
@@ -1692,17 +1725,9 @@ func (h *Handler) ExportModel(rw http.ResponseWriter, r *http.Request) {
 			writeMeshkitError(rw, ErrExportModel(err, "tar.gz compress"), http.StatusInternalServerError)
 			return
 		}
-		tarfileName = filepath.Join(modelDir, "model.tar.gz")
-		err = os.WriteFile(tarfileName, tarData.Bytes(), 0644)
-		if err != nil {
-			h.log.Error(err)
-			writeMeshkitError(rw, ErrExportModel(err, "tar.gz write"), http.StatusInternalServerError)
-			return
-		}
-		byt, _ = os.ReadFile(tarfileName)
+		byt = tarData.Bytes()
 		rw.Header().Add("Content-Type", "application/gzip")
 		rw.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=\"%s.tar.gz\"", model.Name))
-
 	}
 
 	// 3. Send response

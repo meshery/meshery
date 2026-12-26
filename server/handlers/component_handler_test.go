@@ -458,6 +458,126 @@ func TestExportModel_Concurrent(t *testing.T) {
 	}
 }
 
+func TestExportModel_OCIReadError(t *testing.T) {
+	rm, _ := newTestRegistryDB(t)
+	modelName := "oci-read-error-model"
+	seedTestExportModel(t, rm, modelName)
+
+	log, err := logger.New("component_handler_test", logger.Options{})
+	require.NoError(t, err)
+
+	origReadExportFile := readExportFile
+	readExportFile = func(string) ([]byte, error) {
+		return nil, os.ErrPermission
+	}
+	t.Cleanup(func() {
+		readExportFile = origReadExportFile
+	})
+
+	h := &Handler{
+		registryManager: rm,
+		log:             log,
+	}
+
+	req := httptest.NewRequest(http.MethodGet, "/api/meshmodels/models/export?fileType=oci&name="+url.QueryEscape(modelName), nil)
+	rw := httptest.NewRecorder()
+
+	h.ExportModel(rw, req)
+
+	resp := rw.Result()
+	defer func() {
+		_ = resp.Body.Close()
+	}()
+	assert.Equal(t, http.StatusInternalServerError, resp.StatusCode)
+	assert.Empty(t, resp.Header.Get("Content-Disposition"))
+	assert.NotEqual(t, "application/x-tar", resp.Header.Get("Content-Type"))
+	assert.Empty(t, resp.Header.Get("Content-Length"))
+	body := rw.Body.String()
+	assert.Contains(t, body, ErrExportModelCode)
+	assert.Contains(t, body, "OCI artifact read")
+}
+
+func TestExportModel_DefinitionWriteErrors(t *testing.T) {
+	t.Run("component write error", func(t *testing.T) {
+		rm, db := newTestRegistryDB(t)
+		modelName := "comp-write-err-model"
+		seedTestExportModel(t, rm, modelName)
+		var storedModelID string
+		require.NoError(t, db.Raw("SELECT id FROM model_dbs WHERE name = ?", modelName).Scan(&storedModelID).Error)
+
+		require.NoError(t, db.Exec("INSERT INTO component_definition_dbs (id, model_id, component, display_name, schema_version, version, metadata, styles) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+			uuid.Must(uuid.NewV4()).String(), storedModelID, `{"version":"v1","kind":"missing-dir/broken","schema":""}`, "Broken Component", "components.meshery.io/v1beta3", "v1.0.0", `{}`, `{}`,
+		).Error)
+
+		h := &Handler{registryManager: rm, log: newTestLogger(t)}
+		req := httptest.NewRequest(http.MethodGet, "/api/meshmodels/models/export?fileType=tar&name="+url.QueryEscape(modelName), nil)
+		rw := httptest.NewRecorder()
+		h.ExportModel(rw, req)
+
+		resp := rw.Result()
+		defer func() {
+			_ = resp.Body.Close()
+		}()
+		assert.Equal(t, http.StatusInternalServerError, resp.StatusCode)
+		assert.Empty(t, resp.Header.Get("Content-Disposition"))
+		assert.NotEqual(t, "application/gzip", resp.Header.Get("Content-Type"))
+		assert.Empty(t, resp.Header.Get("Content-Length"))
+		var errResp struct {
+			Error string `json:"error"`
+			Code  string `json:"code"`
+		}
+		dec := json.NewDecoder(rw.Body)
+		require.NoError(t, dec.Decode(&errResp))
+		assert.Equal(t, ErrExportModelCode, errResp.Code)
+		assert.Contains(t, errResp.Error, "component definition write")
+		var trailing any
+		assert.ErrorIs(t, dec.Decode(&trailing), io.EOF)
+	})
+
+	t.Run("relationship write error", func(t *testing.T) {
+		rm, db := newTestRegistryDB(t)
+		modelName := "rel-write-err-model"
+		seedTestExportModel(t, rm, modelName)
+		var storedModelID string
+		require.NoError(t, db.Raw("SELECT id FROM model_dbs WHERE name = ?", modelName).Scan(&storedModelID).Error)
+
+		rel := &relationship.RelationshipDefinition{
+			ID:               uuid.Must(uuid.NewV4()),
+			SchemaVersion:    "relationships.meshery.io/v1alpha3",
+			Version:          "v1.0.0",
+			Kind:             relationship.RelationshipDefinitionKind("missing-dir/broken"),
+			RelationshipType: "binding",
+			SubType:          "permission",
+		}
+		require.NoError(t, db.Create(rel).Error)
+		require.NoError(t, db.Exec("UPDATE relationship_definition_dbs SET model_id = ? WHERE id = ?", storedModelID, rel.ID.String()).Error)
+
+		h := &Handler{registryManager: rm, log: newTestLogger(t)}
+		req := httptest.NewRequest(http.MethodGet, "/api/meshmodels/models/export?fileType=tar&name="+url.QueryEscape(modelName), nil)
+		rw := httptest.NewRecorder()
+		h.ExportModel(rw, req)
+
+		resp := rw.Result()
+		defer func() {
+			_ = resp.Body.Close()
+		}()
+		assert.Equal(t, http.StatusInternalServerError, resp.StatusCode)
+		assert.Empty(t, resp.Header.Get("Content-Disposition"))
+		assert.NotEqual(t, "application/gzip", resp.Header.Get("Content-Type"))
+		assert.Empty(t, resp.Header.Get("Content-Length"))
+		var errResp struct {
+			Error string `json:"error"`
+			Code  string `json:"code"`
+		}
+		dec := json.NewDecoder(rw.Body)
+		require.NoError(t, dec.Decode(&errResp))
+		assert.Equal(t, ErrExportModelCode, errResp.Code)
+		assert.Contains(t, errResp.Error, "relationship definition write")
+		var trailing any
+		assert.ErrorIs(t, dec.Decode(&trailing), io.EOF)
+	})
+}
+
 func newComponentModelTestDB(t *testing.T) *database.Handler {
 	t.Helper()
 	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})

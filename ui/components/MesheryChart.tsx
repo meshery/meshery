@@ -16,6 +16,7 @@ import {
   makeChart,
   makeOverlayChart,
   makeMultiChart,
+  myRound,
 } from '../lib/chartjs-formatter';
 import bb, { areaStep, line } from 'billboard.js';
 import {
@@ -97,18 +98,22 @@ function MesheryChart(props) {
   const [anchorEl, setAnchorEl] = useState(null);
   const [socialMessage, setSocialMessage] = useState('');
 
-  const getSocialMessageForPerformanceTest = (rps, percentile) => {
-    return `I achieved ${rps.trim()} RPS running my service at a P99.9 of ${percentile} ms using @mesheryio with @smp_spec! Find out how fast your service is with`;
+  const getSocialMessageForPerformanceTest = (chartData) => {
+    // Overlay (2 results) and multi (3+) charts carry metadata as an array or
+    // not at all, and have no top-level percentiles, so only a single-result
+    // chart can produce the RPS/P99.9 message.
+    const qpsValue = chartData?.options?.metadata?.qps?.display?.value;
+    const rps = typeof qpsValue === 'string' ? qpsValue.split(' ')[1]?.trim() : undefined;
+    const percentile = chartData?.percentiles?.[4]?.Value;
+    if (!rps || percentile === undefined) {
+      return 'I ran a performance test on my service using @mesheryio with @smp_spec! Find out how fast your service is with';
+    }
+    return `I achieved ${rps} RPS running my service at a P99.9 of ${myRound(1000 * percentile, 2)} ms using @mesheryio with @smp_spec! Find out how fast your service is with`;
   };
 
   const handleSocialExpandClick = (e, chartData) => {
     setAnchorEl(e.currentTarget);
-    setSocialMessage(
-      getSocialMessageForPerformanceTest(
-        chartData.options.metadata.qps.display.value.split(' ')[1],
-        chartData.percentiles[4].Value,
-      ),
-    );
+    setSocialMessage(getSocialMessageForPerformanceTest(chartData));
     e.stopPropagation();
     setSocialExpand((prevState) => !prevState);
   };
@@ -314,6 +319,7 @@ function MesheryChart(props) {
       if (chartRef.current && chartRef.current !== null) {
         const chartConfig = {
           bindto: chartRef.current,
+          type: line(),
           data: {
             columns: [...xAxes, ...yAxes],
             colors,
@@ -355,6 +361,14 @@ function MesheryChart(props) {
 
     return computedChartData;
   }, [props.data, props.rawdata]);
+
+  // Overlay and multi charts carry one metadata object per result; a single
+  // chart carries one object. Overlay sections are lettered to match the
+  // chart's "A:" and "B:" series, multi sections are numbered.
+  const metadata = chartData?.options?.metadata;
+  const metadataSections = Array.isArray(metadata) ? metadata : [metadata];
+  const getSectionLabel = (section) =>
+    metadataSections.length === 2 ? 'AB'[section] : String(section + 1);
 
   const handleChartPercentilesRef = useCallback(
     (ch) => {
@@ -412,13 +426,22 @@ function MesheryChart(props) {
       </SocialPopper>
       <div>
         <ChartTitle ref={titleRef} style={{ display: 'none' }} />
-        <Grid2 container justifyContent="center" style={{ padding: '0.5rem' }} size="grow">
-          {NonRecursiveConstructDisplayCells(chartData?.options?.metadata || {})?.map((el, i) => (
-            <Grid2 key={`nri-${i}`} size={{ xs: 4 }}>
-              {el}
+        {metadataSections.map((metadata, section) => (
+          <React.Fragment key={`metadata-${section}`}>
+            {metadataSections.length > 1 && (
+              <Typography variant="subtitle1" align="center">
+                {`Result ${getSectionLabel(section)}`}
+              </Typography>
+            )}
+            <Grid2 container justifyContent="center" style={{ padding: '0.5rem' }} size="grow">
+              {NonRecursiveConstructDisplayCells(metadata || {}).map((el, i) => (
+                <Grid2 key={`nri-${i}`} size={{ xs: 4 }}>
+                  {el}
+                </Grid2>
+              ))}
             </Grid2>
-          ))}
-        </Grid2>
+          </React.Fragment>
+        ))}
         <ChartWrapper>
           <ChartContainer ref={chartRef}></ChartContainer>
           <ChartPercentiles ref={handleChartPercentilesRef}>
