@@ -384,6 +384,7 @@ func (hc *HealthChecker) runDockerHealthChecks() error {
 		defer cancel()
 		_, err = dockerCli.Ping(ctx)
 		if err != nil {
+			dockerStarted := false
 			connFailed := dockerclient.IsErrConnectionFailed(err)
 			// Docker answered with an error, timed out or refused access, so starting it won't help
 			startWontHelp := !connFailed || isDockerAccessError(err)
@@ -399,6 +400,7 @@ func (hc *HealthChecker) runDockerHealthChecks() error {
 				if err != nil {
 					return wrapDockerStartError(err)
 				}
+				dockerStarted = true
 			} else if hc.Options.PrintLogs { // warn incase of printing logs
 				if startWontHelp {
 					utils.Log.Warn(fmt.Errorf("!! Docker is not reachable: %w", err))
@@ -408,7 +410,7 @@ func (hc *HealthChecker) runDockerHealthChecks() error {
 			} else { // else we're supposed to grab errors
 				return ErrDockerUnknown(err)
 			}
-			if hc.context.Platform == platformDocker {
+			if hc.context.Platform == platformDocker && !dockerStarted {
 				failure++
 			}
 		} else { // if not error we check if we are supposed to print logs

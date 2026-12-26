@@ -19,6 +19,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"reflect"
 	"strings"
@@ -531,5 +532,49 @@ func TestRunCommandWithStderrIncludesProbeDiagnostics(t *testing.T) {
 	}
 	if !strings.Contains(err.Error(), "permission denied while trying to connect to the Docker daemon socket") {
 		t.Fatalf("runCommandWithStderr error = %q, want Docker stderr diagnostics", err)
+	}
+}
+
+func TestRunCommandWithStderrBoundsPipeCleanupAtDeadline(t *testing.T) {
+	const helperEnv = "MESHERYCTL_DOCKER_PROBE_PIPE_HELPER"
+	switch os.Getenv(helperEnv) {
+	case "parent":
+		descendant := exec.Command(os.Args[0], "-test.run=^TestRunCommandWithStderrBoundsPipeCleanupAtDeadline$")
+		env := make([]string, 0, len(os.Environ())+1)
+		for _, entry := range os.Environ() {
+			if !strings.HasPrefix(entry, helperEnv+"=") {
+				env = append(env, entry)
+			}
+		}
+		descendant.Env = append(env, helperEnv+"=descendant")
+		descendant.Stderr = os.Stderr
+		if err := descendant.Start(); err != nil {
+			fmt.Fprintln(os.Stderr, "failed to start descendant:", err)
+			os.Exit(2)
+		}
+		fmt.Fprintln(os.Stderr, "permission denied while trying to connect to the Docker daemon socket")
+		time.Sleep(30 * time.Second)
+		os.Exit(0)
+	case "descendant":
+		time.Sleep(3 * time.Second)
+		os.Exit(0)
+	}
+
+	t.Setenv(helperEnv, "parent")
+	ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
+	defer cancel()
+
+	started := time.Now()
+	err := runCommandWithStderr(ctx, os.Args[0], "-test.run=^TestRunCommandWithStderrBoundsPipeCleanupAtDeadline$")
+	elapsed := time.Since(started)
+
+	if err == nil {
+		t.Fatal("runCommandWithStderr returned nil error, want timeout error")
+	}
+	if !strings.Contains(err.Error(), "permission denied while trying to connect to the Docker daemon socket") {
+		t.Fatalf("runCommandWithStderr error = %q, want Docker stderr diagnostics", err)
+	}
+	if elapsed > 1500*time.Millisecond {
+		t.Fatalf("runCommandWithStderr returned after %v, want descendant stderr cleanup bounded", elapsed)
 	}
 }

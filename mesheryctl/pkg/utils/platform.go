@@ -797,6 +797,7 @@ func Startdockerdaemon(subcommand string) error {
 const (
 	dockerDaemonReadyTimeout      = 60 * time.Second
 	dockerDaemonReadyPollInterval = 2 * time.Second
+	dockerDaemonProbeWaitDelay    = 100 * time.Millisecond
 )
 
 type dockerDaemonRunner func(ctx context.Context, name string, args ...string) error
@@ -812,6 +813,7 @@ func runCommandWithStderr(ctx context.Context, name string, args ...string) erro
 	var stderr strings.Builder
 	cmd := exec.CommandContext(ctx, name, args...)
 	cmd.Stderr = &stderr
+	cmd.WaitDelay = dockerDaemonProbeWaitDelay
 	if err := cmd.Run(); err != nil {
 		output := strings.TrimSpace(stderr.String())
 		if output == "" {

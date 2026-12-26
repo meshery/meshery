@@ -347,6 +347,7 @@ func TestPreRunDockerCheckCallsStartDockerDaemon(t *testing.T) {
 	assert.NoError(t, err)
 	assert.Equal(t, 1, called)
 	assert.Equal(t, "start", gotSubcommand)
+	assert.Zero(t, failure)
 }
 
 // runPreRunDockerCheck runs the Docker check that comes before a command and reports
