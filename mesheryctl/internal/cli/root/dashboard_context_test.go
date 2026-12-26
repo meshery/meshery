@@ -31,26 +31,7 @@ func setupRootDashboardK8sEnv(t *testing.T, handler http.HandlerFunc) string {
 	})
 
 	dir := t.TempDir()
-	kubeconfig := filepath.Join(dir, "kubeconfig")
-	if err := os.WriteFile(kubeconfig, []byte(fmt.Sprintf(`apiVersion: v1
-kind: Config
-clusters:
-- cluster:
-    server: %s
-  name: test
-contexts:
-- context:
-    cluster: test
-    user: test
-  name: test
-current-context: test
-users:
-- name: test
-  user: {}
-`, srv.URL)), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("KUBECONFIG", kubeconfig)
+	utils.UseFakeKubeconfig(t, srv.URL)
 
 	meshconfig := filepath.Join(dir, "config.yaml")
 	if err := os.WriteFile(meshconfig, []byte(`contexts:
