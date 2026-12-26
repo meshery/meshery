@@ -9,6 +9,7 @@ import (
 	"github.com/meshery/meshery/server/models"
 	"github.com/meshery/meshery/server/models/connections"
 	"github.com/meshery/meshkit/database"
+	"github.com/meshery/meshkit/errors"
 	"github.com/meshery/schemas/models/core"
 )
 
@@ -79,5 +80,28 @@ func TestDefaultRegisterActionRegisteredAgainWithoutSecretKeepsTheCredential(t *
 				t.Fatalf("connection credential_id = %v, want %s", stored.CredentialID, credentials[0].ID)
 			}
 		})
+	}
+}
+
+// nilCredentialProvider answers a credential read with neither a credential
+// nor an error.
+type nilCredentialProvider struct{ models.Provider }
+
+func (nilCredentialProvider) GetCredentialByID(string, core.Uuid) (*models.Credential, int, error) {
+	return nil, 0, nil
+}
+
+// A provider that returns no credential for a linked credential ID, and no
+// error, must not let the check run without it.
+func TestLinkedSecretRejectsALinkedCredentialThatComesBackEmpty(t *testing.T) {
+	credentialID := core.Uuid(uuid.Must(uuid.NewV4()))
+	connection := &connections.Connection{ID: core.Uuid(uuid.Must(uuid.NewV4())), CredentialID: &credentialID}
+
+	secret, err := LinkedSecret(nilCredentialProvider{}, "", connection)
+	if err == nil {
+		t.Fatalf("LinkedSecret() = %v, nil; want ErrReadStoredConnection", secret)
+	}
+	if got := errors.GetCode(err); got != ErrReadStoredConnectionCode {
+		t.Fatalf("error code = %q, want %q", got, ErrReadStoredConnectionCode)
 	}
 }

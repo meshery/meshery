@@ -171,7 +171,9 @@ func LinkedSecret(provider models.Provider, token string, connection *connection
 		return nil, ErrReadStoredConnection(connection.ID.String(), err)
 	}
 	if credential == nil {
-		return nil, nil
+		// Checking without the linked credential would test something the
+		// stored connection does not describe.
+		return nil, ErrReadStoredConnection(connection.ID.String(), fmt.Errorf("the provider returned no credential %s", *connection.CredentialID))
 	}
 	return credential.Secret, nil
 }

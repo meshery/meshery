@@ -5,6 +5,7 @@ import (
 	"net/http/httptest"
 	"path/filepath"
 	"reflect"
+	"sync/atomic"
 	"testing"
 
 	"github.com/gofrs/uuid"
@@ -225,5 +226,47 @@ func TestHandleRegistrationKeepsAStatusTheUserSet(t *testing.T) {
 				t.Fatalf("stored %d events, want %d", got, eventsBefore)
 			}
 		})
+	}
+}
+
+// The discovered URL is part of the connection's ID, so a stored URL differs
+// from it only when the user changed it. Discovery again must keep the user's
+// URL and check that URL, never the discovered one.
+func TestHandleRegistrationKeepsAURLTheUserChanged(t *testing.T) {
+	f := newDiscoveryFlow(t)
+	f.discover()
+	stored := f.connected()
+
+	var movedChecks, discoveredChecks atomic.Int32
+	f.grafana.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		discoveredChecks.Add(1)
+		_, _ = w.Write([]byte(`{"database":"ok","version":"10.4.2"}`))
+	})
+	moved := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		movedChecks.Add(1)
+		_, _ = w.Write([]byte(`{"database":"ok","version":"10.4.2"}`))
+	}))
+	t.Cleanup(moved.Close)
+
+	stored.Metadata["url"] = moved.URL
+	if _, err := f.provider.UpdateConnectionById("", &connections.ConnectionPayload{
+		ID:       stored.ID,
+		Kind:     stored.Kind,
+		SubType:  stored.SubType,
+		Type:     stored.ConnectionType,
+		Name:     stored.Name,
+		Status:   stored.Status,
+		MetaData: stored.Metadata,
+	}, stored.ID.String()); err != nil {
+		t.Fatalf("change url: %v", err)
+	}
+
+	f.discover()
+
+	if got := f.connected().Metadata["url"]; got != moved.URL {
+		t.Fatalf("url = %v, want the user's %s", got, moved.URL)
+	}
+	if movedChecks.Load() == 0 || discoveredChecks.Load() != 0 {
+		t.Fatalf("checks: user's URL %d, discovered URL %d; want the user's URL only", movedChecks.Load(), discoveredChecks.Load())
 	}
 }
