@@ -27,9 +27,9 @@ func (h *Handler) GetSMPServiceMeshes(w http.ResponseWriter, req *http.Request, 
 		return
 	}
 
-	if h.registryManager == nil {
+	if h == nil || h.registryManager == nil {
 		err := fmt.Errorf("registry manager not initialized")
-		if h.log != nil {
+		if h != nil && h.log != nil {
 			h.log.Error(ErrRetrieveData(err))
 		}
 		writeMeshkitError(w, ErrRetrieveData(err), http.StatusInternalServerError)
@@ -38,7 +38,7 @@ func (h *Handler) GetSMPServiceMeshes(w http.ResponseWriter, req *http.Request, 
 
 	entities, _, _, err := h.registryManager.GetEntities(&regv1beta1.ModelFilter{})
 	if err != nil {
-		if h.log != nil {
+		if h != nil && h.log != nil {
 			h.log.Error(ErrRetrieveData(err))
 		}
 		writeMeshkitError(w, ErrRetrieveData(err), http.StatusInternalServerError)
@@ -75,7 +75,7 @@ func (h *Handler) GetSMPServiceMeshes(w http.ResponseWriter, req *http.Request, 
 		// a partial JSON envelope is on the wire and a fresh error
 		// response would corrupt it, so log only.
 		obj := "meshlist object"
-		if h.log != nil {
+		if h != nil && h.log != nil {
 			h.log.Error(models.ErrEncoding(err, obj))
 		}
 		return

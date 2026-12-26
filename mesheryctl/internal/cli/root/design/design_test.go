@@ -3,9 +3,8 @@ package design
 import "flag"
 
 var (
-	update                 = flag.Bool("update", false, "update golden files")
-	invalidFilePath        = "/invalid/path/design.yaml"
-	validDesignSourceTypes = []string{"Helm Chart", "Kubernetes Manifest", "Docker Compose", "Meshery Design"}
+	update          = flag.Bool("update", false, "update golden files")
+	invalidFilePath = "/invalid/path/design.yaml"
 )
 
 // validationErrorDetail is the longDescription Meshery Server sends in the 500
@@ -21,4 +20,5 @@ func resetVariables() {
 	designViewFlagsProvided = designViewFlags{
 		OutputFormat: "yaml",
 	}
+	sourceType = ""
 }

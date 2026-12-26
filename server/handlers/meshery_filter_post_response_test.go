@@ -88,6 +88,45 @@ func TestFilterPOSTResponseCarriesSavedFilter(t *testing.T) {
 	assert.Equal(t, int64(1), eventCount, "saving a filter must persist an event in the events table")
 }
 
+// TestFilterPOSTPreservesSuppliedVisibility pins the handler side of the
+// visibility fix: POST /api/filter must forward the visibility the caller
+// sent. Before the fix, handleFilterPOST rebuilt the filter field by
+// field and never copied Visibility, so even an explicitly sent value
+// was dropped to "". The "public" case is the regression: without the
+// fix it comes back "private" because the local persister defaults an
+// empty visibility to Private on insert. The "private" case passes
+// either way (the persister default masks the drop locally) and is kept
+// as a guard that an explicit private value survives the round trip.
+func TestFilterPOSTPreservesSuppliedVisibility(t *testing.T) {
+	for _, visibility := range []string{models.Public, models.Private} {
+		t.Run(visibility, func(t *testing.T) {
+			h, provider, db := newFilterPOSTFixture(t)
+
+			rec := postFilter(t, h, provider, models.MesheryFilterRequestBody{
+				Save: true,
+				FilterData: &models.MesheryFilterPayload{
+					Name:       "visibility-check",
+					FilterFile: []byte("wasm-bytes"),
+					Visibility: visibility,
+				},
+			})
+			require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+
+			var saved []models.MesheryFilter
+			require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &saved))
+			require.Len(t, saved, 1, "the response must carry the saved filter, got %s", rec.Body.String())
+			assert.Equal(t, visibility, saved[0].Visibility,
+				"the response must carry the visibility the caller sent, not the persister default")
+
+			var stored models.MesheryFilter
+			require.NoError(t, db.Where("id = ?", *saved[0].ID).First(&stored).Error,
+				"the returned id must be the stored row's id")
+			assert.Equal(t, visibility, stored.Visibility,
+				"the stored row must carry the visibility the caller sent")
+		})
+	}
+}
+
 // TestFilterPOSTResponseCarriesURLImportedFilter pins the body of an import
 // from a URL: it must carry the imported filter as stored.
 func TestFilterPOSTResponseCarriesURLImportedFilter(t *testing.T) {

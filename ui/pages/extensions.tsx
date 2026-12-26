@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import Head from 'next/head';
 import {
   Button,
@@ -10,7 +10,12 @@ import {
   Box,
   useHasPermission,
 } from '@sistent/sistent';
-import { useGetUserPrefQuery, useUpdateUserPrefMutation } from '@/rtk-query/user';
+import {
+  isPreferenceSavedLocallyError,
+  useGetUserPrefQuery,
+  useUpdateUserPrefMutation,
+} from '@/rtk-query/user';
+import { PREFERENCE_SAVED_LOCALLY_WARNING } from '@/rtk-query/preferenceSyncError';
 import { Adapters, VisualDesignerExtension } from '../components/extensions';
 import DefaultError from '@/components/general/error-404';
 import { EVENT_TYPES } from '../lib/event-types';
@@ -20,6 +25,7 @@ import { Keys } from '@meshery/schemas/permissions';
 import { CardContainer, FrontSideDescription } from '../css/icons.styles';
 import { useDispatch } from 'react-redux';
 import { toggleCatalogContent } from '@/store/slices/mesheryUi';
+import { CATALOG_CONTENT_PREFERENCE_KEY } from '@/utils/hooks/useSyncCatalogContentPreference';
 
 type ChildrenProps = {
   children: React.ReactNode;
@@ -517,10 +523,16 @@ const KubectlMeshSyncExtension = () => (
 type CatalogCardProps = {
   catalogContent: boolean;
   handleToggle: () => void;
+  isSaving?: boolean;
   theme: { palette: { text: { brand: string } } };
 };
 
-const CatalogCard = ({ catalogContent, handleToggle, theme }: CatalogCardProps) => (
+const CatalogCard = ({
+  catalogContent,
+  handleToggle,
+  isSaving = false,
+  theme,
+}: CatalogCardProps) => (
   <Grid2 size={GRID_SIZE}>
     <UnifiedCardContainer>
       <Typography data-testid="catalog-section-heading" variant="h5" component="div">
@@ -567,6 +579,7 @@ const CatalogCard = ({ catalogContent, handleToggle, theme }: CatalogCardProps) 
         <Switch
           checked={catalogContent}
           onChange={handleToggle}
+          disabled={isSaving}
           name="OperatorSwitch"
           color="primary"
         />
@@ -591,24 +604,37 @@ const Extensions = () => {
   usePageTitle('Extensions');
   const { notify } = useNotification();
   const hasPermission = useHasPermission(Keys.ExtensibilityViewExtensions);
-  const [updateUserPref] = useUpdateUserPrefMutation();
+  const [updateUserPref, { isLoading: isSaving }] = useUpdateUserPrefMutation({
+    fixedCacheKey: CATALOG_CONTENT_PREFERENCE_KEY,
+  });
   const dispatch = useDispatch();
   const theme = useTheme();
-  const { data: userData } = useGetUserPrefQuery(undefined, {
+  const { data: userData, isFetching: isPrefFetching } = useGetUserPrefQuery(undefined, {
     skip: !hasPermission,
   });
 
   const serverCatalogContent = userData?.usersExtensionPreferences?.catalogContent;
   const [catalogContentOverride, setCatalogContentOverride] = useState<boolean | null>(null);
   const catalogContent = catalogContentOverride ?? serverCatalogContent ?? true;
+  // The value of the last save that went through (or was kept locally). A failed
+  // save restores it, so a refetch that has not arrived yet cannot bring back an
+  // older value.
+  const lastSavedCatalogContent = useRef<boolean | null>(null);
 
   // Reset local override when fresh server data arrives so the UI stays in
   // sync with whatever the server confirms.
   useEffect(() => {
     setCatalogContentOverride(null);
+    lastSavedCatalogContent.current = null;
   }, [serverCatalogContent]);
 
   const handleToggle = () => {
+    // A toggle before the saved preference is known would capture the default as the
+    // rollback value, and a second one during a save would rebase on an unconfirmed value.
+    if (isSaving || isPrefFetching) {
+      return;
+    }
+    const savedCatalogContent = lastSavedCatalogContent.current ?? serverCatalogContent ?? true;
     const next = !catalogContent;
     setCatalogContentOverride(next);
     dispatch(toggleCatalogContent({ catalogVisibility: next }));
@@ -620,13 +646,29 @@ const Extensions = () => {
     })
       .unwrap()
       .then(() => {
+        lastSavedCatalogContent.current = next;
         notify({
           message: `Catalog Content was ${next ? 'enabled' : 'disabled'}`,
           event_type: EVENT_TYPES.SUCCESS,
         });
       })
       .catch((error) => {
+        if (isPreferenceSavedLocallyError(error)) {
+          lastSavedCatalogContent.current = next;
+          notify({
+            message: PREFERENCE_SAVED_LOCALLY_WARNING,
+            event_type: EVENT_TYPES.WARNING,
+          });
+          return;
+        }
         console.log(error);
+        // The save failed, so show and publish the last saved value again.
+        setCatalogContentOverride(savedCatalogContent);
+        dispatch(toggleCatalogContent({ catalogVisibility: savedCatalogContent }));
+        notify({
+          message: 'There was an error sending your preference',
+          event_type: EVENT_TYPES.ERROR,
+        });
       });
   };
 
@@ -649,7 +691,12 @@ const Extensions = () => {
           <WrappedMesheryAcademyExtension />
           <WrappedDigitalOceanAcademyExtension />
           <WrappedShapeBuilderExtension />
-          <CatalogCard catalogContent={catalogContent} handleToggle={handleToggle} theme={theme} />
+          <CatalogCard
+            catalogContent={catalogContent}
+            handleToggle={handleToggle}
+            isSaving={isSaving || !!isPrefFetching}
+            theme={theme}
+          />
           <Adapters />
         </Grid2>
       ) : (

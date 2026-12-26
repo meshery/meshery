@@ -18,8 +18,6 @@ import (
 
 var ModelsPath = "../../models"
 
-const PoliciesPath = "../../models/meshery-core/0.7.2/v1.0.0/policies"
-
 // versionInfo holds information about a version directory
 type versionInfo struct {
 	dirName string

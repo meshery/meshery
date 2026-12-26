@@ -95,8 +95,11 @@ func TestStampLocalProviderOwner(t *testing.T) {
 	if p.User.ID != LocalProviderUserID {
 		t.Errorf("User.ID = %v, want %v", p.User.ID, LocalProviderUserID)
 	}
-	if p.User.FirstName != "Meshery" || p.User.LastName != "Meshery" {
-		t.Errorf("User name = %q %q, want %q %q", p.User.FirstName, p.User.LastName, "Meshery", "Meshery")
+	if p.User.LastName == nil {
+		t.Fatal("User.LastName is nil, want the local user's last name")
+	}
+	if p.User.FirstName != "Meshery" || *p.User.LastName != "Meshery" {
+		t.Errorf("User name = %q %q, want %q %q", p.User.FirstName, *p.User.LastName, "Meshery", "Meshery")
 	}
 
 	// A nil receiver must be a safe no-op, not a panic.
@@ -193,8 +196,11 @@ func TestLocalProviderUserIdentityIsSingleSourced(t *testing.T) {
 	if u.ID != c.ID {
 		t.Errorf("id: /api/user = %v, content owner = %v", u.ID, c.ID)
 	}
-	if u.FirstName != c.FirstName || u.LastName != c.LastName {
-		t.Errorf("name: /api/user = %q %q, content owner = %q %q", u.FirstName, u.LastName, c.FirstName, c.LastName)
+	if c.LastName == nil {
+		t.Fatal("content owner has no last name, want the same one /api/user reports")
+	}
+	if u.FirstName != c.FirstName || u.LastName != *c.LastName {
+		t.Errorf("name: /api/user = %q %q, content owner = %q %q", u.FirstName, u.LastName, c.FirstName, *c.LastName)
 	}
 	if u.Email != c.Email {
 		t.Errorf("email: /api/user = %q, content owner = %q", u.Email, c.Email)

@@ -15,7 +15,6 @@
 package design
 
 import (
-	"encoding/json"
 	stderrors "errors"
 	"fmt"
 	"strings"
@@ -26,7 +25,6 @@ import (
 
 const (
 	ErrImportDesignCode               = "mesheryctl-1001"
-	ErrInValidSourceCode              = "mesheryctl-1002"
 	ErrDeployDesignCode               = "mesheryctl-1003"
 	ErrUndeployDesignCode             = "mesheryctl-1005"
 	ErrDesignFlagCode                 = "mesheryctl-1006"
@@ -34,7 +32,6 @@ const (
 	ErrDesignFileNotProvidedCode      = "mesheryctl-1140"
 	ErrDesignsNotFoundCode            = "mesheryctl-1037"
 	ErrInvalidDesignFileCode          = "mesheryctl-1038"
-	ErrPatternSourceTypeCode          = "mesheryctl-1121"
 	ErrParseDesignFileCode            = "mesheryctl-1163"
 	ErrDeleteDesignCode               = "mesheryctl-1164"
 	ErrInvalidCommandCode             = "mesheryctl-1191"
@@ -42,11 +39,13 @@ const (
 	ErrDesignInvalidApiResponseCode   = "mesheryctl-1199"
 	ErrEvaluateDesignCode             = "mesheryctl-1247"
 	ErrEvaluateDesignResponseCode     = "mesheryctl-1248"
-	ErrDesignValidationFailedCode     = "mesheryctl-1280"
+	ErrDesignInvalidSelectionCode     = "mesheryctl-1282"
+	ErrCloneDesignCode                = "mesheryctl-1297"
+	ErrDesignValidationFailedCode     = "mesheryctl-1302"
 )
 
 const (
-	errUndeployMsg = `Usage: mesheryctl design undeploy -f [filepath]
+	errUndeployMsg = `Usage: mesheryctl design undeploy -f [file | URL]
 Example: mesheryctl design undeploy -f ./pattern.yml
 Description: Undeploy design`
 	errInvalidPathMsg = "file path %s is invalid. Enter a valid path"
@@ -70,21 +69,13 @@ func ErrImportDesign(err error) error {
 		[]string{"Check your design URL/file path"})
 }
 
-func ErrInValidSource(invalidSourceType string, validSourceTypes []string) error {
-	return errors.New(ErrInValidSourceCode, errors.Fatal,
-		[]string{fmt.Sprintf("Invalid design source type: `%s`", invalidSourceType)},
-		[]string{"Invalid design source type was provided"},
-		[]string{"Provided design source type (-s) is invalid"},
-		[]string{"Ensure you pass a valid source type", fmt.Sprintf("\nAllowed source types: %s", strings.Join(validSourceTypes, ", "))})
-}
-
 func ErrDesignManifest() error {
 	return errors.New(ErrDesignManifestCode, errors.Alert,
 		[]string{"No file path detected"},
 		[]string{"No manifest file path detected"},
 		[]string{"Manifest path not provided"},
-		[]string{"Provide the path to the design manifest.", `Usage: mesheryctl design import -f [file/url] -s [source-type]
-Example: mesheryctl design import -f ./pattern.yml -s "Kubernetes Manifest"`})
+		[]string{"Provide the path to the design manifest.", `Usage: mesheryctl design import -f [file/url]
+Example: mesheryctl design import -f ./pattern.yml`})
 }
 
 func ErrDesignFileNotProvided() error {
@@ -92,8 +83,8 @@ func ErrDesignFileNotProvided() error {
 		[]string{"Design file path not provided"},
 		[]string{"Design [File | File Path | URL] isn't specified"},
 		[]string{"[File | File Path | URL] not detected. The '-f' flag is missing or empty in the 'mesheryctl design import' command"},
-		[]string{"Provide the path to the design file using the '-f' flag. Ensure that the file path or URL is correctly specified and accessible.", `Usage: mesheryctl design import -f [file/url] -s [source-type]
-Example: mesheryctl design import -f ./pattern.yml -s "Kubernetes Manifest"`})
+		[]string{"Provide the path to the design file using the '-f' flag. Ensure that the file path or URL is correctly specified and accessible.", `Usage: mesheryctl design import -f [file/url]
+Example: mesheryctl design import -f ./pattern.yml`})
 }
 
 func ErrDeployDesign() error {
@@ -103,15 +94,6 @@ func ErrDeployDesign() error {
 		[]string{"File path or design name not provided. ", "Meshery server failed to interact with the Kubernetes cluster. ",
 			"There was an error connecting to the selected target platform (i.e. Kubernetes cluster(s))..This connection might not be assigned to the selected environment."},
 		[]string{"Provide a valid file path/design name. ", "Ensure the Meshery server can interact with the Kubernetes cluster. ", "Check if the selected target platform is assigned to the current environment.\n"})
-}
-
-func ErrDesignSourceType() error {
-	return errors.New(ErrPatternSourceTypeCode, errors.Alert,
-		[]string{"Source type for the design to import not specified"},
-		[]string{"Empty  source type detected"},
-		[]string{"Design source type not provided"},
-		[]string{"Provide one of the supported source type for the design to import.", `Usage: mesheryctl design import -f [file/url] -s [source-type]
-Example: mesheryctl design import -f ./pattern.yml -s "Kubernetes Manifest"`})
 }
 
 func ErrViewDesignFlag() error {
@@ -128,7 +110,7 @@ func ErrUndeployDesign(err error) error {
 		[]string{"Undeploying design failed"},
 		[]string{"Unable to undeploy design due to empty path"},
 		[]string{"File path or design name not provided."},
-		[]string{"Provide a file path/design name.", `Usage: mesheryctl design undeploy -f [filepath]
+		[]string{"Provide a file path/design name.", `Usage: mesheryctl design undeploy -f [file | URL]
 Example: mesheryctl design undeploy -f ./pattern.yml
 Description: Undeploy design`})
 
@@ -179,6 +161,17 @@ func ErrDesignNameOrIDNotSpecified() error {
 		[]string{"Provide a design name or ID, or use '-a' flag to view all designs.\nRun 'mesheryctl design view --help' for usage details"})
 }
 
+// ErrDesignInvalidSelection reports a selection outside the designs that were
+// offered. The prompt keeps its index within range, so this guards a prompt
+// implementation that does not.
+func ErrDesignInvalidSelection(index, offered int) error {
+	return errors.New(ErrDesignInvalidSelectionCode, errors.Alert,
+		[]string{"Invalid design selection"},
+		[]string{fmt.Sprintf("Selection index %d is outside the %d designs offered", index, offered)},
+		[]string{"The selection prompt returned a design that was not offered"},
+		[]string{"Please run the command again and select one of the listed designs"})
+}
+
 func ErrDesignInvalidApiResponse(message string) error {
 	return errors.New(ErrDesignInvalidApiResponseCode, errors.Alert,
 		[]string{"Invalid API response"},
@@ -203,49 +196,48 @@ func ErrEvaluateDesignResponse(err error) error {
 		[]string{"Ensure the design file is valid", "Check that the Meshery server is running and accessible", "Verify that the server has the required policies loaded"})
 }
 
-// ErrDesignValidationFailed reports a failed deploy request; serverRemedies are
-// the suggestedRemediation entries from the server's error body.
-func ErrDesignValidationFailed(err error, serverRemedies ...string) error {
+// ErrCloneDesign keeps the message the server or the request sent back
+// (carried by cause), such as a missing design.
+func ErrCloneDesign(cause error, design string) error {
+	// MeshKit joins the parts of each list with "." and no space, so the
+	// later parts start with a space and the details go into the first part.
+	e := errors.New(ErrCloneDesignCode, errors.Alert,
+		[]string{"Failed to clone design"},
+		[]string{"Meshery Server could not clone design"},
+		[]string{"The design does not exist or is not visible to you", " Meshery Server is not running or not reachable"},
+		[]string{"Check the design name or ID with `mesheryctl design list`", " Start Meshery Server and try again"},
+	)
+	e.LongDescription[0] += " " + design
+	if description := errors.GetLDescription(cause); description != "" {
+		e.LongDescription[0] += ": " + description
+	} else if cause != nil {
+		e.LongDescription[0] += ": " + cause.Error()
+	}
+	return utils.WithServerAdvice(e, cause)
+}
+
+// ErrDesignValidationFailed reports a failed deploy request and keeps the
+// remediation Meshery Server sent for it.
+func ErrDesignValidationFailed(cause error) error {
 	// The literal slices keep the remediation visible to the error-docs generator.
 	e := errors.New(ErrDesignValidationFailedCode, errors.Alert,
 		[]string{"Meshery Server could not deploy the design"},
-		[]string{err.Error()},
+		[]string{errors.GetLDescription(cause)},
 		[]string{"Meshery Server rejected the design during validation, or hit an internal error while deploying it"},
 		[]string{"Fix the reported component configuration, or rerun with --skip-validation to deploy without server-side validation", "Check `mesheryctl system logs` if the design configuration is valid, since the server may have failed while deploying it"})
-	e.SuggestedRemediation = append(e.SuggestedRemediation, serverRemedies...)
-	return e
-}
-
-// mesheryServerError is the wire shape Meshery Server uses for non-2xx
-// responses written through WriteMeshkitError.
-type mesheryServerError struct {
-	Error                string   `json:"error"`
-	SuggestedRemediation []string `json:"suggestedRemediation"`
-	LongDescription      []string `json:"longDescription"`
-}
-
-// serverErrorCause extracts the actionable detail and the server's suggested
-// remediation from a server error body. A body that is not JSON is returned
-// as the cause, since a proxy in front of the server can answer a 500 with HTML.
-func serverErrorCause(body string) (string, []string) {
-	var resp mesheryServerError
-	if err := json.Unmarshal([]byte(body), &resp); err != nil {
-		return body, nil
+	hint := e.SuggestedRemediation[0]
+	err := utils.WithServerAdvice(e, cause)
+	// The server's advice replaces the remediation of e; the hint must survive.
+	var meshkitErr *errors.Error
+	if stderrors.As(err, &meshkitErr) && len(meshkitErr.SuggestedRemediation) == 1 {
+		meshkitErr.SuggestedRemediation[0] += " " + hint
 	}
-
-	if detail := strings.TrimSpace(strings.Join(resp.LongDescription, "\n")); detail != "" {
-		return detail, resp.SuggestedRemediation
-	}
-	if short := strings.TrimSpace(resp.Error); short != "" {
-		return short, resp.SuggestedRemediation
-	}
-	return body, resp.SuggestedRemediation
+	return err
 }
 
 func designDeployRequestError(err error, skipValidation bool) error {
 	if !skipValidation && errors.GetCode(err) == utils.ErrMesheryServerInternalErrorCode {
-		cause, serverRemedies := serverErrorCause(errors.GetLDescription(err))
-		return ErrDesignValidationFailed(stderrors.New(cause), serverRemedies...)
+		return ErrDesignValidationFailed(err)
 	}
 	return err
 }

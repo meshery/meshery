@@ -1,5 +1,20 @@
-import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest';
+import { describe, expect, it, vi, beforeEach, afterEach, afterAll } from 'vitest';
+import { configureStore } from '@reduxjs/toolkit';
 import { mesheryApiPath } from '../index';
+
+const { previousEndpointPrefix } = vi.hoisted(() => {
+  const previous = process.env.RTK_MESHERY_ENDPOINT_PREFIX;
+  process.env.RTK_MESHERY_ENDPOINT_PREFIX = 'http://localhost';
+  return { previousEndpointPrefix: previous };
+});
+
+afterAll(() => {
+  if (previousEndpointPrefix === undefined) {
+    delete process.env.RTK_MESHERY_ENDPOINT_PREFIX;
+  } else {
+    process.env.RTK_MESHERY_ENDPOINT_PREFIX = previousEndpointPrefix;
+  }
+});
 
 // ---------------------------------------------------------------------------
 // rtk-query/connection.ts exposes a large set of integration endpoints plus
@@ -378,5 +393,78 @@ describe('connection module surface', () => {
     expect(typeof mod.useConfigureConnectionMutation).toBe('function');
     expect(typeof mod.useUpdateConnectionByIdMutation).toBe('function');
     expect(typeof mod.useUpdateConnectionStatusMutation).toBe('function');
+    expect(typeof mod.usePerformConnectionActionMutation).toBe('function');
+  });
+});
+
+describe('performConnectionAction cache tag invalidation', () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  });
+
+  it('preserves existing generated tags and invalidates Connection_API_Connections via appendInvalidatesTags', async () => {
+    const { api } = await import('../index');
+    await import('../connection');
+
+    const connectionsConsumerApi = api.injectEndpoints({
+      endpoints: (builder) => ({
+        testConnectionsConsumer: builder.query({
+          query: () => '/api/test/connections-consumer',
+          providesTags: ['Connection_API_Connections'],
+        }),
+      }),
+    });
+
+    const fetchMock = vi.fn((input: RequestInfo | URL) => {
+      const url = typeof input === 'string' ? input : (input as Request).url;
+      if (url.includes('/actions')) {
+        return Promise.resolve(
+          new Response(JSON.stringify({ id: 'conn-1' }), {
+            status: 200,
+            headers: { 'content-type': 'application/json' },
+          }),
+        );
+      }
+      return Promise.resolve(
+        new Response(JSON.stringify({ connections: [] }), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        }),
+      );
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const store = configureStore({
+      reducer: { [api.reducerPath]: api.reducer },
+      middleware: (getDefault) => getDefault().concat(api.middleware),
+    });
+
+    const sub = store.dispatch(
+      connectionsConsumerApi.endpoints.testConnectionsConsumer.initiate(undefined),
+    );
+    await sub;
+    const callsBeforeAction = fetchMock.mock.calls.length;
+
+    await store
+      .dispatch(
+        api.endpoints.performConnectionAction.initiate({
+          connectionId: 'conn-1',
+          body: { action: 'restart' },
+        }),
+      )
+      .unwrap();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    const refetches = fetchMock.mock.calls
+      .slice(callsBeforeAction)
+      .filter(([req]) =>
+        (typeof req === 'string' ? req : (req as Request).url).includes(
+          '/api/test/connections-consumer',
+        ),
+      );
+    expect(refetches.length).toBeGreaterThan(0);
+
+    sub.unsubscribe();
   });
 });

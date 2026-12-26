@@ -43,9 +43,14 @@ func (h *Handler) SessionSyncHandler(w http.ResponseWriter, req *http.Request, p
 	}
 	h.log.Debug("final list of active adapters: ", meshAdapters)
 	prefObj.MeshAdapters = meshAdapters
+	respPref := prefObj
 	err := provider.RecordPreferences(req, user.ID.String(), prefObj)
 	if err != nil { // ignoring errors in this context
 		h.log.Error(ErrSaveSession(err))
+	} else {
+		updated := *prefObj
+		updated.UpdatedAt = time.Now()
+		respPref = &updated
 	}
 	s := []SessionSyncDataK8sConfig{}
 	k8scontexts, ok := req.Context().Value(models.AllKubeClusterKey).([]*models.K8sContext)
@@ -70,10 +75,11 @@ func (h *Handler) SessionSyncHandler(w http.ResponseWriter, req *http.Request, p
 		}
 	}
 	data := SessionSyncData{
-		Preference: prefObj,
+		Preference: respPref,
 		K8sConfigs: s,
 	}
 
+	w.Header().Set("Content-Type", "application/json")
 	err = json.NewEncoder(w).Encode(data)
 	if err != nil {
 		obj := "user config data"

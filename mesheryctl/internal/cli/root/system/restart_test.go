@@ -39,13 +39,13 @@ func TestRestartCmdArgs(t *testing.T) {
 			Name:          "invalid with unexpected positional argument",
 			Args:          []string{"unexpected-arg"},
 			ExpectError:   true,
-			ExpectedError: utils.ErrInvalidArgument(fmt.Errorf("restart does not accept positional arguments\n\n%s", restartUsageMsg)),
+			ExpectedError: utils.ErrInvalidArgument(fmt.Errorf("too many arguments specified\n\n%s", restartUsageMsg)),
 		},
 		{
 			Name:          "invalid with multiple unexpected positional arguments",
 			Args:          []string{"arg1", "arg2"},
 			ExpectError:   true,
-			ExpectedError: utils.ErrInvalidArgument(fmt.Errorf("restart does not accept positional arguments\n\n%s", restartUsageMsg)),
+			ExpectedError: utils.ErrInvalidArgument(fmt.Errorf("too many arguments specified\n\n%s", restartUsageMsg)),
 		},
 	}
 
@@ -79,4 +79,39 @@ func TestErrRestartMeshery(t *testing.T) {
 	assert.Equal(t, ErrRestartMesheryCode, errors.GetCode(err))
 	assert.ErrorContains(t, err, cause.Error())
 	assert.Contains(t, err.Error(), "Error restarting Meshery")
+}
+
+func TestRestartScopesStartFlags(t *testing.T) {
+	previousSystemStart, previousRestartFlags := systemStart, systemRestartFlags
+	t.Cleanup(func() {
+		systemStart, systemRestartFlags = previousSystemStart, previousRestartFlags
+	})
+
+	tests := []struct {
+		name   string
+		runErr error
+	}{
+		{name: "restores flags after start succeeds"},
+		{name: "restores flags after start fails", runErr: fmt.Errorf("start failed")},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			systemStart.SkipUpdate, systemStart.Provider = false, "saved-provider"
+			systemRestartFlags.SkipUpdate, systemRestartFlags.Provider = true, "restart-provider"
+
+			var startedWithSkipUpdate bool
+			var startedWithProvider string
+			err := withRestartStartFlags(func() error {
+				startedWithSkipUpdate = systemStart.SkipUpdate
+				startedWithProvider = systemStart.Provider
+				return tt.runErr
+			})
+			assert.Equal(t, tt.runErr, err)
+			assert.True(t, startedWithSkipUpdate)
+			assert.Equal(t, "restart-provider", startedWithProvider)
+			assert.False(t, systemStart.SkipUpdate)
+			assert.Equal(t, "saved-provider", systemStart.Provider)
+		})
+	}
 }

@@ -114,7 +114,7 @@ mesheryctl filter list 'Test Filter'
 			utils.PrintToTable(header, data, footer)
 			return nil
 		}
-		err = utils.HandlePagination(filterListFlagsProvided.PageSize, "filter files", data, header, footer)
+		err = utils.HandlePagination(filterListFlagsProvided.PageSize, "filter", int64(response.TotalCount), data, header, footer)
 		if err != nil {
 			return utils.ErrHandlePagination(err)
 		}
@@ -181,10 +181,11 @@ func processFilterData(response *models.FiltersAPIResponse, isVerbose, isLocal b
 	var data [][]string
 	for _, v := range response.Filters {
 		filterID := utils.FormatUUID(v.ID, "N/A")
-		if !isVerbose || !isLocal {
+		if !isVerbose {
 			filterID = utils.TruncateID(filterID)
 		}
-		filterName := utils.TrimFileExtension(v.Name)
+		// Hide only a filter-file suffix; other dots belong to the name.
+		filterName := utils.TrimKnownExtension(v.Name, ".wasm", ".yaml", ".yml", ".json")
 		createdAt := formatFilterTime(v.CreatedAt, isVerbose)
 		updatedAt := formatFilterTime(v.UpdatedAt, isVerbose)
 
@@ -214,12 +215,12 @@ func processFilterData(response *models.FiltersAPIResponse, isVerbose, isLocal b
 	return header, data, footer
 }
 
+// formatFilterTime uses the same zero-padded layouts as design list, so a time
+// such as 10:05:03 is not shown as 10:5:3.
 func formatFilterTime(t *time.Time, isVerbose bool) string {
-	if t == nil {
-		return "N/A"
-	}
+	layout := "01-02-2006"
 	if isVerbose {
-		return fmt.Sprintf("%d-%d-%d %d:%d:%d", int(t.Month()), t.Day(), t.Year(), t.Hour(), t.Minute(), t.Second())
+		layout = "01-02-2006 15:04:05"
 	}
-	return fmt.Sprintf("%d-%d-%d", int(t.Month()), t.Day(), t.Year())
+	return utils.FormatTime(t, layout, "N/A")
 }

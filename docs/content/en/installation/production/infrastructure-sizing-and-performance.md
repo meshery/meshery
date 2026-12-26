@@ -134,8 +134,7 @@ data and events between each cluster and the Server. Production guidance:
   larger registries increase baseline memory.
 - **Relationship/policy evaluation** is CPU-bound and time-boxed by
   `POLICY_EVAL_TIMEOUT` (default `3m`). If you see evaluations timing out on
-  large designs, raise the timeout or allocate more CPU. The engine selection
-  (`USE_GO_POLICY_ENGINE`) also affects evaluation characteristics. See the
+  large designs, raise the timeout or allocate more CPU. See the
   [environment variables reference]({{< ref "installation/advanced/environment-variables.md" >}}).
 
 ## Scalability levers, at a glance

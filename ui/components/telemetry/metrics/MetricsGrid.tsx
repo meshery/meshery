@@ -1,9 +1,12 @@
 import React, { useMemo } from 'react';
 import { Box, DeleteIcon, IconButton, Tooltip, styled } from '@sistent/sistent';
-import { useQueryPrometheusRangeBatchQuery } from '@/rtk-query/telemetryPrometheus';
+import {
+  useQueryPrometheusRangeBatchQuery,
+  type PrometheusBatchResult,
+} from '@/rtk-query/telemetryPrometheus';
 import Panel from '../common/Panel';
 import { parsePromMatrix } from '../common/time';
-import { resolveExpr } from '../common/promql';
+import { expandTimeMacros } from '../common/promql';
 import type { ChartSeries, TimeWindow } from '../common/types';
 import type { MetricPanel } from './types';
 
@@ -11,7 +14,7 @@ interface MetricsGridProps {
   connectionID: string;
   panels: MetricPanel[];
   timeWindow: TimeWindow;
-  onRemove: (panel: MetricPanel) => void;
+  onRemove: ((panel: MetricPanel) => void) | undefined;
 }
 
 interface PanelState {
@@ -47,8 +50,10 @@ const Actions = styled(Box)(({ theme }) => ({
 
 /**
  * MetricsGrid lays saved Prometheus panels out on a 24-column grid and fetches
- * all of their queries in a SINGLE batched request (the backend fans out to
- * Prometheus concurrently), distributing results to presentational panels.
+ * their queries through queryPrometheusRangeBatch, which chunks requests
+ * within the backend's per-request batch limit (the backend fans each chunk
+ * out to Prometheus concurrently), distributing results to presentational
+ * panels.
  */
 const MetricsGrid: React.FC<MetricsGridProps> = ({
   connectionID,
@@ -59,7 +64,7 @@ const MetricsGrid: React.FC<MetricsGridProps> = ({
   // Resolve PromQL macros ($__rate_interval etc.) once per window. No template
   // variables — Prometheus panels are hand-written queries.
   const queries = useMemo(
-    () => panels.map((p) => ({ id: p.id, query: resolveExpr(p.expr, {}, timeWindow) })),
+    () => panels.map((p) => ({ id: p.id, query: expandTimeMacros(p.expr, timeWindow) })),
     [panels, timeWindow],
   );
 
@@ -81,8 +86,8 @@ const MetricsGrid: React.FC<MetricsGridProps> = ({
   } = useQueryPrometheusRangeBatchQuery(batchArg, { skip: panels.length === 0 });
 
   const resultsById = useMemo(() => {
-    const map = new Map<string, { response?: any; error?: string }>();
-    for (const r of (batchData as any)?.results ?? []) map.set(r.id, r);
+    const map = new Map<string, PrometheusBatchResult>();
+    for (const r of batchData?.results ?? []) map.set(r.id, r);
     return map;
   }, [batchData]);
 
@@ -128,7 +133,12 @@ const MetricsGrid: React.FC<MetricsGridProps> = ({
           >
             <Actions className="panel-actions">
               <Tooltip title="Remove panel">
-                <IconButton size="small" onClick={() => onRemove(panel)} aria-label="Remove panel">
+                <IconButton
+                  size="small"
+                  disabled={!onRemove}
+                  onClick={() => onRemove?.(panel)}
+                  aria-label="Remove panel"
+                >
                   <DeleteIcon fontSize="small" />
                 </IconButton>
               </Tooltip>

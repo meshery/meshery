@@ -128,8 +128,67 @@ function jsonSchemaBuilder(schema, uiSchema) {
     uiSchema['items'] = {
       'ui:label': false,
     };
+
+    // Clearing a scalar array item emits `undefined`, and ArrayField keeps that
+    // empty slot: serialising the design then writes `null`, which is not a
+    // valid `string` item. An empty string is, so emit '' instead.
+    //
+    // Only plain string items are handled here. Enum items (including an empty
+    // `enum: []`) resolve their own empty value (see CustomSelectWidget), object
+    // items have no scalar empty value, and a tuple schema (`items` is an array)
+    // has no single item type to describe here, so all three are deliberately
+    // left alone. Number and integer items share the empty-slot problem but are
+    // not covered yet (tracked in #26131).
+    //
+    // This matches the shapes the schema generator emits. Across the generated
+    // component schemas, an array's `items` never uses a type array
+    // (`type: ['string', 'null']`) and never an empty enum; nullability is
+    // spelled `nullable: true` alongside `type: 'string'`, and scalar unions
+    // (e.g. `oneOf` of formats) still carry `type: 'string'`, so both are
+    // covered here. Items whose only shape is `oneOf`/`anyOf` without `type`
+    // also carry `properties` (object unions) and have no scalar empty value.
+    //
+    // A string item constrained by `const` is left alone as well: `''` would
+    // not satisfy the const, so its cleared slot must keep the empty sentinel
+    // instead of becoming an invalid value.
+    if (
+      schema.items?.type === 'string' &&
+      schema.items.const === undefined &&
+      !Array.isArray(schema.items.enum)
+    ) {
+      uiSchema['items']['ui:emptyValue'] = '';
+    }
+
     jsonSchemaBuilder(schema.items, uiSchema['items']);
     return;
+  }
+
+  // A field carrying a schema `default` cannot be cleared: on empty input RJSF
+  // unsets the key and then re-applies the default, so the old value comes back
+  // before the user can type a replacement. Emitting '' instead of undefined
+  // keeps the cleared value. Only fields that actually have a non-empty default
+  // need this; the rest already clear correctly, and changing them would turn an
+  // omitted key into `field: ""` in the design. Select widgets resolve their own
+  // empty value (see CustomSelectWidget), so leave enums alone.
+  //
+  // Numbers need this too, but `ui:emptyValue` alone is not enough: RJSF's stock
+  // NumberField maps '' to undefined via `asNumber`, which unsets the key so the
+  // schema default is re-applied. CustomNumberField keeps '' in form state so the
+  // cleared value reaches the saved settings (see RJSFCustomComponents).
+  if (
+    (schema.type === 'string' || schema.type === 'number' || schema.type === 'integer') &&
+    schema.default !== undefined &&
+    schema.default !== '' &&
+    !schema.enum
+  ) {
+    uiSchema['ui:emptyValue'] = '';
+  }
+
+  // Schema-level hint for the empty input, translated to the RJSF ui option.
+  // Follows the `x-rjsf-grid-area` convention: an annotation on the schema that
+  // the form layer reads, rather than a value the user would have to delete.
+  if (schema['x-rjsf-placeholder']) {
+    uiSchema['ui:placeholder'] = schema['x-rjsf-placeholder'];
   }
 
   if (uiSchema['ui:widget']) {
