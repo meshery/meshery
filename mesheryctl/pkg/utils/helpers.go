@@ -1290,7 +1290,8 @@ func GetSessionDataWithContext(ctx context.Context, mctlCfg *config.MesheryCtlCo
 	path := mctlCfg.GetBaseMesheryURL() + "/api/system/sync"
 	req, err := NewRequest("GET", path, nil)
 	if err != nil {
-		return nil, ErrCreatingRequest(err)
+		// NewRequest already returns coded errors (auth vs. request creation); preserve them.
+		return nil, err
 	}
 
 	res, err := MakeRequest(req.WithContext(ctx))
