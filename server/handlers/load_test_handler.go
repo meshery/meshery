@@ -640,6 +640,9 @@ func (h *Handler) loadTestHelperHandler(
 	k8sContexts, hasK8sContexts := req.Context().Value(models.KubeClustersKey).([]models.K8sContext)
 	k8sContextsSnapshot := slices.Clone(k8sContexts)
 	reqSnapshot := cloneLoadTestRequest(req)
+	if hasK8sContexts {
+		reqSnapshot = reqSnapshot.WithContext(context.WithValue(reqSnapshot.Context(), models.KubeClustersKey, k8sContextsSnapshot))
+	}
 	cleanupFilesSnapshot := slices.Clone(cleanUpFiles)
 
 	go func() {

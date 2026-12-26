@@ -13,6 +13,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -1262,12 +1263,14 @@ func TestLoadTestHandler_ClientDisconnect_IsolatesRequestForPublishResults(t *te
 		publishedBody      io.ReadCloser
 		publishedGetBody   func() (io.ReadCloser, error)
 		publishedMultipart *multipart.Form
+		publishedK8sCtxs   []models.K8sContext
 		capturedResult     *models.MesheryResult
 	)
 
 	provider := &blockingPublishProvider{
 		savedProfileProvider: savedProfileProvider{profile: profile},
 		onPublish: func(req *http.Request, result *models.MesheryResult) {
+			ctxs, _ := req.Context().Value(models.KubeClustersKey).([]models.K8sContext)
 			mu.Lock()
 			publishedReq = req
 			publishedCtxEr = req.Context().Err()
@@ -1275,6 +1278,7 @@ func TestLoadTestHandler_ClientDisconnect_IsolatesRequestForPublishResults(t *te
 			publishedBody = req.Body
 			publishedGetBody = req.GetBody
 			publishedMultipart = req.MultipartForm
+			publishedK8sCtxs = slices.Clone(ctxs)
 			capturedResult = result
 			mu.Unlock()
 			select {
@@ -1336,6 +1340,8 @@ func TestLoadTestHandler_ClientDisconnect_IsolatesRequestForPublishResults(t *te
 	assert.Nil(t, publishedMultipart, "cloned request must clear req.MultipartForm")
 	assert.NoError(t, publishedCtxEr, "cloned request context must be detached from client cancellation")
 	assert.Equal(t, "token=original-token", publishedCook, "cloned request headers must remain isolated after return")
+	require.Len(t, publishedK8sCtxs, 1, "cloned request context must retain KubeClustersKey")
+	assert.Equal(t, "original-ctx", publishedK8sCtxs[0].Name, "cloned request context must hold an isolated KubeClustersKey snapshot")
 	require.NotNil(t, capturedResult)
 	assert.Equal(t, "disconnect-req-isolation-test", capturedResult.Name)
 }
