@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"slices"
 
 	"strconv"
 	"strings"
@@ -152,7 +153,7 @@ func (h *Handler) LoadTestUsingSMPHandler(w http.ResponseWriter, req *http.Reque
 		writeMeshkitError(w, models.ErrUnmarshal(err, "performance test config"), http.StatusBadRequest)
 		return
 	}
-	h.loadTestHelperHandler(w, req, profileID, testName, meshName, "", prefObj, targets, provider)
+	h.loadTestHelperHandler(w, req, profileID, testName, meshName, "", prefObj, targets, provider, nil)
 }
 
 type invalidLoadTestEndpointError struct {
@@ -226,20 +227,15 @@ func (h *Handler) parseLoadTestIntParam(w http.ResponseWriter, q url.Values, nam
 
 // LoadTestHandler executes a performance load test with the provided parameters.
 // It parses and validates query parameters and performance profile metadata, safely writes
-// temporary CA certificate files when cert=true, ensures their file descriptors are closed
-// and unlinked upon exit, and invokes the underlying load generator.
+// temporary CA certificate files when cert=true, closes their file descriptors before
+// dispatch (keeping a guarded deferred close for earlier returns), unlinks them on early
+// exit, and transfers unlink ownership to the background worker once loadTestHelperHandler
+// hands off execution of the underlying load generator.
 func (h *Handler) LoadTestHandler(w http.ResponseWriter, req *http.Request, prefObj *models.Preference, user *models.User, provider models.Provider) {
 	cleanUpFiles := make([]string, 0)
 
 	defer func() {
-		for _, file := range cleanUpFiles {
-			err := os.Remove(file)
-			if err != nil {
-				if h != nil && h.log != nil {
-					h.log.Error(ErrCleanupCertificate(err, file))
-				}
-			}
-		}
+		h.cleanupCertificateFiles(cleanUpFiles)
 	}()
 	body, err := io.ReadAll(req.Body)
 	if err != nil {
@@ -338,14 +334,26 @@ func (h *Handler) LoadTestHandler(w http.ResponseWriter, req *http.Request, pref
 					writeMeshkitError(w, ErrCreateFile(err, certificateName), http.StatusInternalServerError)
 					return
 				}
+				certPath := file.Name()
+				closeCertFile := func() error {
+					if file == nil {
+						return nil
+					}
+					closeErr := file.Close()
+					file = nil
+					if closeErr != nil && !errors.Is(closeErr, os.ErrClosed) {
+						return closeErr
+					}
+					return nil
+				}
 				defer func() {
-					if err := file.Close(); err != nil && err != os.ErrClosed {
+					if closeErr := closeCertFile(); closeErr != nil {
 						if h != nil && h.log != nil {
-							h.log.Error(fmt.Errorf("failed to close temp certificate file %s: %w", file.Name(), err))
+							h.log.Error(fmt.Errorf("failed to close temp certificate file %s: %w", certPath, closeErr))
 						}
 					}
 				}()
-				cleanUpFiles = append(cleanUpFiles, file.Name())
+				cleanUpFiles = append(cleanUpFiles, certPath)
 
 				certificateData, ok := caCertificate["file"].(string)
 				if !ok {
@@ -365,7 +373,16 @@ func (h *Handler) LoadTestHandler(w http.ResponseWriter, req *http.Request, pref
 					writeMeshkitError(w, ErrCreateFile(err, certificateName), http.StatusInternalServerError)
 					return
 				}
-				assignCertificatePath("ca_certificate", file.Name(), loadTestOptions)
+				// Close the temp certificate before launching Fortio so readers see flushed content.
+				if err := closeCertFile(); err != nil {
+					createErr := ErrCreateFile(err, certificateName)
+					if h != nil && h.log != nil {
+						h.log.Error(fmt.Errorf("failed to close temp certificate file %s: %w", certPath, err))
+					}
+					writeMeshkitError(w, createErr, http.StatusInternalServerError)
+					return
+				}
+				assignCertificatePath("ca_certificate", certPath, loadTestOptions)
 			} else {
 				isErrLoadingCertificate = true
 			}
@@ -499,7 +516,9 @@ func (h *Handler) LoadTestHandler(w http.ResponseWriter, req *http.Request, pref
 	if h != nil && h.log != nil {
 		h.log.Info("perf test with config: ", loadTestOptions)
 	}
-	h.loadTestHelperHandler(w, req, profileID, testName, meshName, testUUID, prefObj, []loadTestTarget{{options: loadTestOptions}}, provider)
+	if h.loadTestHelperHandler(w, req, profileID, testName, meshName, testUUID, prefObj, []loadTestTarget{{options: loadTestOptions}}, provider, cleanUpFiles) {
+		cleanUpFiles = nil
+	}
 }
 
 func (h *Handler) loadTestHelperHandler(
@@ -509,7 +528,8 @@ func (h *Handler) loadTestHelperHandler(
 	prefObj *models.Preference,
 	targets []loadTestTarget,
 	provider models.Provider,
-) {
+	cleanUpFiles []string,
+) bool {
 
 	flusher, ok := w.(http.Flusher)
 	if !ok {
@@ -517,7 +537,7 @@ func (h *Handler) loadTestHelperHandler(
 			h.log.Error(ErrEventStreamingNotSupported)
 		}
 		writeMeshkitError(w, ErrEventStreamingNotSupported, http.StatusInternalServerError)
-		return
+		return false
 	}
 	w.Header().Set("Content-Type", "text/event-stream")
 	w.Header().Set("Cache-Control", "no-cache")
@@ -614,8 +634,20 @@ func (h *Handler) loadTestHelperHandler(
 			h.log.Debug("response channel closed")
 		}
 	}()
+	// Snapshot request-scoped state and transfer temp certificate cleanup to the
+	// worker goroutine so client disconnect cannot delete files mid-run or expose
+	// the live server *http.Request after this handler returns.
+	k8sContexts, hasK8sContexts := req.Context().Value(models.KubeClustersKey).([]models.K8sContext)
+	k8sContextsSnapshot := slices.Clone(k8sContexts)
+	reqSnapshot := cloneLoadTestRequest(req)
+	if hasK8sContexts {
+		reqSnapshot = reqSnapshot.WithContext(context.WithValue(reqSnapshot.Context(), models.KubeClustersKey, k8sContextsSnapshot))
+	}
+	cleanupFilesSnapshot := slices.Clone(cleanUpFiles)
+
 	go func() {
 		defer close(respChan)
+		defer h.cleanupCertificateFiles(cleanupFilesSnapshot)
 		defer func() {
 			if r := recover(); r != nil {
 				if h != nil && h.log != nil {
@@ -624,7 +656,7 @@ func (h *Handler) loadTestHelperHandler(
 			}
 		}()
 		ctx := context.Background()
-		h.executeLoadTest(ctx, req, profileID, testName, meshName, testUUID, prefObj, provider, targets, respChan)
+		h.executeLoadTest(ctx, reqSnapshot, k8sContextsSnapshot, hasK8sContexts, profileID, testName, meshName, testUUID, prefObj, provider, targets, respChan)
 	}()
 	select {
 	case <-notify.Done():
@@ -640,9 +672,10 @@ func (h *Handler) loadTestHelperHandler(
 		}
 	}
 	_ = req.Body.Close()
+	return true
 }
 
-func (h *Handler) executeLoadTest(ctx context.Context, req *http.Request, profileID, testName, meshName, testUUID string, prefObj *models.Preference, provider models.Provider, targets []loadTestTarget, respChan chan *models.LoadTestResponse) {
+func (h *Handler) executeLoadTest(ctx context.Context, req *http.Request, k8sContexts []models.K8sContext, hasK8sContexts bool, profileID, testName, meshName, testUUID string, prefObj *models.Preference, provider models.Provider, targets []loadTestTarget, respChan chan *models.LoadTestResponse) {
 	respChan <- &models.LoadTestResponse{Status: models.LoadTestInfo, Message: "Initiating load test . . . "}
 	for _, target := range targets {
 		options := target.options
@@ -663,8 +696,7 @@ func (h *Handler) executeLoadTest(ctx context.Context, req *http.Request, profil
 		resultsMap["client-index"] = target.clientIndex + 1
 		resultsMap["load-generator"] = options.LoadGenerator
 
-		k8sContexts, ok := req.Context().Value(models.KubeClustersKey).([]models.K8sContext)
-		if !ok {
+		if !hasK8sContexts {
 			if h != nil && h.log != nil {
 				h.log.Warn(ErrInvalidK8SConfigNil)
 			}
@@ -790,4 +822,22 @@ func savedAdditionalOptions(metadata map[string]interface{}) string {
 
 func assignCertificatePath(key, path string, loadTestOptions *models.LoadTestOptions) {
 	loadTestOptions.CACert = path
+}
+
+func (h *Handler) cleanupCertificateFiles(files []string) {
+	for _, file := range files {
+		if err := os.Remove(file); err != nil {
+			if h != nil && h.log != nil {
+				h.log.Error(ErrCleanupCertificate(err, file))
+			}
+		}
+	}
+}
+
+func cloneLoadTestRequest(req *http.Request) *http.Request {
+	cloned := req.Clone(context.WithoutCancel(req.Context()))
+	cloned.Body = http.NoBody
+	cloned.GetBody = nil
+	cloned.MultipartForm = nil
+	return cloned
 }
