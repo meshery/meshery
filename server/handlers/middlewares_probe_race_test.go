@@ -1267,7 +1267,6 @@ func TestUpdateK8sContextMetadataIfManaged_LocalSQLitePreservesControllersConfig
 	}
 }
 
-
 type blockingStatusProvider struct {
 	*raceProbeProvider
 	inWrite      chan struct{}
