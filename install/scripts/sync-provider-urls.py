@@ -166,6 +166,12 @@ def render_go_server(full: str, primary: str) -> str:
     )
 
 
+def add_output(out: dict[str, str], rel: str, content: str) -> None:
+    if rel in out:
+        die(f"managed file listed more than once in the plan: {rel}")
+    out[rel] = content
+
+
 def desired_contents() -> "dict[str, str]":
     active = load_active()
     full = ",".join(url for _, url in active)
@@ -177,9 +183,7 @@ def desired_contents() -> "dict[str, str]":
          lambda t, p: replace_kv(t, "PROVIDER_BASE_URLS", full, p)),
         ("install/mesheryapp.dockerapp/docker-compose.yml",
          lambda t, p: replace_kv(t, "PROVIDER_BASE_URLS", full, p)),
-         ("install/deployment_yamls/k8s/meshery-deployment.yaml",
-         lambda t, p: replace_k8s(t, "PROVIDER_BASE_URLS", full, p)),
-         ("install/deployment_yamls/k8s/meshery-deployment.yaml",
+        ("install/deployment_yamls/k8s/meshery-deployment.yaml",
          lambda t, p: replace_k8s(t, "PROVIDER_BASE_URLS", full, p)),
         ("install/kubernetes/helm/meshery/values.yaml",
          lambda t, p: replace_helm(t, "PROVIDER_BASE_URLS", full, p)),
@@ -207,9 +211,9 @@ def desired_contents() -> "dict[str, str]":
         path = ROOT / rel
         if not path.is_file():
             die(f"managed file not found: {path}")
-        out[rel] = builder(path.read_text(), path)
-    out["mesheryctl/pkg/utils/providers_gen.go"] = render_go_mesheryctl(full)
-    out["server/models/default_remote_providers.go"] = render_go_server(full, primary)
+        add_output(out, rel, builder(path.read_text(), path))
+    add_output(out, "mesheryctl/pkg/utils/providers_gen.go", render_go_mesheryctl(full))
+    add_output(out, "server/models/default_remote_providers.go", render_go_server(full, primary))
     return out
 
 
