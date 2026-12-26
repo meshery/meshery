@@ -5281,6 +5281,37 @@ func (l *RemoteProvider) SMPTestConfigDelete(req *http.Request, testUUID string)
 	return ErrDelete(fmt.Errorf("could not delete the test profile: %d", resp.StatusCode), "Perf Test Config :"+testUUID, resp.StatusCode)
 }
 
+// maxReplayableExtensionBody is the largest extension request body held in memory so that
+// DoRequest can send it again after a token refresh.
+const maxReplayableExtensionBody = 16 << 20
+
+// replayableExtensionBody returns the body to send to the remote provider. DoRequest replays a
+// request once after a 401 and a token refresh, which needs a body it can read again, and the
+// incoming body is a one-shot stream. A body up to maxReplayableExtensionBody is read whole,
+// the incoming body is closed, and the bytes go out in a bytes.Reader, which makes
+// http.NewRequest set GetBody. A larger body keeps streaming, so a retry after a token refresh
+// is not possible for it, but it is never held in memory whole; the incoming body is closed
+// when the transport closes the outgoing one.
+func replayableExtensionBody(body io.ReadCloser) (io.Reader, error) {
+	buffered, err := io.ReadAll(io.LimitReader(body, maxReplayableExtensionBody+1))
+	if err != nil {
+		_ = body.Close()
+		return nil, err
+	}
+	if len(buffered) > maxReplayableExtensionBody {
+		return streamingExtensionBody{Reader: io.MultiReader(bytes.NewReader(buffered), body), Closer: body}, nil
+	}
+	_ = body.Close()
+	return bytes.NewReader(buffered), nil
+}
+
+// streamingExtensionBody forwards an extension request body too large to buffer. Closing it
+// closes the incoming request body.
+type streamingExtensionBody struct {
+	io.Reader
+	io.Closer
+}
+
 // ExtensionProxy - proxy requests to the remote provider which are specific to user_account extension
 func (l *RemoteProvider) ExtensionProxy(req *http.Request) (*ExtensionProxyResponse, error) {
 	l.Log.Info("attempting to request remote provider")
@@ -5301,10 +5332,24 @@ func (l *RemoteProvider) ExtensionProxy(req *http.Request) (*ExtensionProxyRespo
 	remoteProviderURL.RawQuery = req.URL.RawQuery
 	l.Log.Debug("constructed url: ", remoteProviderURL.String())
 
+	var reqBody io.Reader
+	if req.Body != nil && req.Body != http.NoBody {
+		reqBody, err = replayableExtensionBody(req.Body)
+		if err != nil {
+			return nil, ErrDataRead(err, "extension proxy request body")
+		}
+	}
+
 	// make http.Request type variable with the constructed URL
-	cReq, err := http.NewRequest(req.Method, remoteProviderURL.String(), req.Body)
+	cReq, err := http.NewRequest(req.Method, remoteProviderURL.String(), reqBody)
 	if err != nil {
 		return nil, err
+	}
+	// A streamed body would otherwise go out chunked, so send the client's length when it is
+	// known. The Content-Length header copied from req below is not sent: net/http writes the
+	// length from cReq.ContentLength.
+	if _, streaming := reqBody.(streamingExtensionBody); streaming && req.ContentLength > 0 {
+		cReq.ContentLength = req.ContentLength
 	}
 
 	tokenString, err := l.GetToken(req)
