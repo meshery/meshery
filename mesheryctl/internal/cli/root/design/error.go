@@ -15,6 +15,7 @@
 package design
 
 import (
+	stderrors "errors"
 	"fmt"
 	"strings"
 
@@ -40,6 +41,7 @@ const (
 	ErrEvaluateDesignResponseCode     = "mesheryctl-1248"
 	ErrDesignInvalidSelectionCode     = "mesheryctl-1282"
 	ErrCloneDesignCode                = "mesheryctl-1297"
+	ErrDesignValidationFailedCode     = "mesheryctl-1302"
 )
 
 const (
@@ -211,5 +213,31 @@ func ErrCloneDesign(cause error, design string) error {
 	} else if cause != nil {
 		e.LongDescription[0] += ": " + cause.Error()
 	}
-	return e
+	return utils.WithServerAdvice(e, cause)
+}
+
+// ErrDesignValidationFailed reports a failed deploy request and keeps the
+// remediation Meshery Server sent for it.
+func ErrDesignValidationFailed(cause error) error {
+	// The literal slices keep the remediation visible to the error-docs generator.
+	e := errors.New(ErrDesignValidationFailedCode, errors.Alert,
+		[]string{"Meshery Server could not deploy the design"},
+		[]string{errors.GetLDescription(cause)},
+		[]string{"Meshery Server rejected the design during validation, or hit an internal error while deploying it"},
+		[]string{"Fix the reported component configuration, or rerun with --skip-validation to deploy without server-side validation", "Check `mesheryctl system logs` if the design configuration is valid, since the server may have failed while deploying it"})
+	hint := e.SuggestedRemediation[0]
+	err := utils.WithServerAdvice(e, cause)
+	// The server's advice replaces the remediation of e; the hint must survive.
+	var meshkitErr *errors.Error
+	if stderrors.As(err, &meshkitErr) && len(meshkitErr.SuggestedRemediation) == 1 {
+		meshkitErr.SuggestedRemediation[0] += " " + hint
+	}
+	return err
+}
+
+func designDeployRequestError(err error, skipValidation bool) error {
+	if !skipValidation && errors.GetCode(err) == utils.ErrMesheryServerInternalErrorCode {
+		return ErrDesignValidationFailed(err)
+	}
+	return err
 }

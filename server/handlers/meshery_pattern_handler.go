@@ -397,7 +397,7 @@ func (h *Handler) handlePatternPOST(
 		writeJSONError(rw, "user unauthorized", http.StatusUnauthorized)
 		return
 	}
-	if provider == nil {
+	if isNilProvider(provider) {
 		if h.log != nil {
 			h.log.Error(ErrNilProvider())
 		}
@@ -545,7 +545,7 @@ func (h *Handler) VerifyAndConvertToDesign(
 		}
 
 		// Opening or downloading a legacy chart shouldn't wait for an import's optional renders.
-		design, sourceType, err := convertFileToDesign(ctx, fileToImport, h.registryManager, h.log, helmDefaultsOnly)
+		design, sourceType, _, err := convertFileToDesign(ctx, fileToImport, h.registryManager, h.log, helmDefaultsOnly)
 		if err != nil {
 			// ConvertFileToDesign returns a mix of bare and MeshKit-wrapped
 			// errors depending on which import-pipeline stage failed. Wrap
@@ -1108,6 +1108,21 @@ func (h *Handler) DownloadMesheryPatternHandler(
 
 		writeMeshkitError(rw, models.ErrUnmarshal(err, obj), http.StatusInternalServerError)
 		return
+	}
+
+	// json.Unmarshal succeeds with nil when the provider returns JSON "null".
+	if pattern == nil {
+		err := ErrGetPattern(fmt.Errorf("design not found"))
+		if h.log != nil {
+			h.log.Error(err)
+		}
+		writeMeshkitError(rw, err, http.StatusNotFound)
+		return
+	}
+	// Fall back to the validated path UUID so downstream event builders never dereference a nil ID.
+	if pattern.ID == nil {
+		patternUUID := uuid.FromStringOrNil(patternID)
+		pattern.ID = &patternUUID
 	}
 
 	// publish a download event
@@ -2021,6 +2036,20 @@ func (h *Handler) GetMesheryPatternHandler(
 		h.log.Error(ErrGetPattern(err))
 		writeMeshkitError(rw, ErrGetPattern(err), http.StatusInternalServerError)
 		return
+	}
+
+	// json.Unmarshal succeeds with nil when the provider returns JSON "null".
+	if pattern == nil {
+		err := ErrGetPattern(fmt.Errorf("design not found"))
+		if h.log != nil {
+			h.log.Error(err)
+		}
+		writeMeshkitError(rw, err, http.StatusNotFound)
+		return
+	}
+	// Fall back to the validated path UUID so downstream event builders never dereference a nil ID.
+	if pattern.ID == nil {
+		pattern.ID = &patternUUID
 	}
 
 	err = h.VerifyAndConvertToDesign(r.Context(), pattern, provider)

@@ -56,9 +56,10 @@ mesheryctl design deploy [design-name]
 
 <pre class='codeblock-pre'>
 <div class='codeblock'>
-  -f, --file string   Path to design file
-  -h, --help          help for deploy
-      --skip-save     Skip saving a design
+  -f, --file string       Path to design file
+  -h, --help              help for deploy
+      --skip-save         Skip saving a design
+      --skip-validation   Skip server-side validation of the design before deploying
 
 </div>
 </pre>

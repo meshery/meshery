@@ -761,7 +761,7 @@ func TestCanceledLegacyHelmRead(t *testing.T) {
 	})}
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	_, _, err := convertFileToDesign(ctx, file, nil, nil, helmDefaultsOnly)
+	_, _, _, err := convertFileToDesign(ctx, file, nil, nil, helmDefaultsOnly)
 	require.ErrorIs(t, err, context.Canceled)
 }
 
@@ -777,7 +777,7 @@ func TestLegacyHelmChartWithoutDefaultResources(t *testing.T) {
 				"values.yaml":         "worker:\n  enabled: false\n",
 				"templates/shop.yaml": template,
 			})}
-			design, _, err := convertFileToDesign(t.Context(), file, rm, nil, helmDefaultsOnly)
+			design, _, _, err := convertFileToDesign(t.Context(), file, rm, nil, helmDefaultsOnly)
 			require.NoError(t, err)
 			assert.NotEmpty(t, design.SchemaVersion)
 			assert.Equal(t, "shop", design.Name)
@@ -812,7 +812,7 @@ metadata: {name: worker}
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 	for _, mode := range []helmConversionMode{helmDefaultsOnly, helmDiscoverDisabled} {
-		design, _, err = convertFileToDesign(ctx, file, rm, nil, mode)
+		design, _, _, err = convertFileToDesign(ctx, file, rm, nil, mode)
 		require.ErrorIs(t, err, context.Canceled)
 		assert.Empty(t, design.Components)
 	}
@@ -842,9 +842,47 @@ func TestHelmIncompleteComparison(t *testing.T) {
 			}
 			disabled, err := searchHelmResources(t.Context(), api("random"), nil, settings, render)
 			assert.ErrorIs(t, err, tc.want)
+			if tc.err != nil {
+				assert.ErrorIs(t, err, tc.err)
+			}
 			assert.Empty(t, disabled)
 		})
 	}
+}
+
+func TestHelmRejectedSettingsPreserveCauses(t *testing.T) {
+	firstErr := fmt.Errorf("missing log path")
+	secondErr := fmt.Errorf("missing credentials")
+	api := deploymentTemplate("api", "api:1")
+	worker := deploymentTemplate("worker", "worker:1")
+	settings := func(yield func(map[string]any) bool) {
+		for _, name := range []string{"logging", "audit", "auth", "worker"} {
+			if !yield(map[string]any{"setting": name}) {
+				return
+			}
+		}
+	}
+	render := func(override map[string]any, _ string) (string, error) {
+		switch override["setting"] {
+		case "logging":
+			return "", firstErr
+		case "audit":
+			return "", fmt.Errorf("missing log path")
+		case "auth":
+			return "", secondErr
+		case "worker":
+			return api + worker, nil
+		default:
+			return api, nil
+		}
+	}
+	disabled, err := searchHelmResources(t.Context(), api, nil, settings, render)
+	require.ErrorIs(t, err, errHelmSettingRejected)
+	assert.ErrorIs(t, err, firstErr)
+	assert.ErrorIs(t, err, secondErr)
+	assert.Equal(t, 1, strings.Count(err.Error(), "missing log path"), "the same cause is reported once")
+	assert.Contains(t, disabled, "name: worker")
+	assert.NotContains(t, disabled, "name: api")
 }
 
 func TestHelmDefaultChangesDuringSearch(t *testing.T) {

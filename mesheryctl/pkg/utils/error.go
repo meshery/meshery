@@ -97,7 +97,7 @@ var (
 	ErrAcquireTokenFileLockCode       = "mesheryctl-1266"
 	ErrReplaceTokenFileCode           = "mesheryctl-1267"
 	ErrVerifyTokenFileACLCode         = "mesheryctl-1283"
-	ErrGenerateModelDocsCode          = "mesheryctl-1299"
+	ErrGenerateModelDocsCode          = "mesheryctl-1303"
 )
 
 // RootError returns a formatted error message with a link to 'root' command usage page at

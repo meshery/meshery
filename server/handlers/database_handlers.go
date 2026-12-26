@@ -73,8 +73,10 @@ func (h *Handler) GetSystemDatabase(w http.ResponseWriter, r *http.Request, _ *m
 	}
 
 	databaseSummary := &system.SystemDatabaseSummary{
-		Page:        page,
-		PageSize:    limit,
+		Page: page,
+		// Report the tables actually returned, not the requested limit:
+		// limit is 0 for pageSize=all and overstates a partial last page.
+		PageSize:    len(tables),
 		TotalTables: int(totalTables),
 		RecordCount: recordCount,
 		Tables:      tables,

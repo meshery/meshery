@@ -29,18 +29,17 @@ vi.mock('@sistent/sistent', () => ({
 }));
 
 const { chartPropsHistory } = vi.hoisted(() => ({
-  chartPropsHistory: [] as Array<{ rawdata: any[]; data: unknown[] }>,
+  chartPropsHistory: [] as Array<{ rawdata?: any[]; data: unknown[] }>,
 }));
 
 vi.mock('../MesheryChart', () => ({
-  default: ({ rawdata, data }: { rawdata: any[]; data: unknown[] }) => {
+  default: ({ rawdata, data }: { rawdata?: any[]; data: unknown[] }) => {
     chartPropsHistory.push({ rawdata, data });
     return (
       <div
         data-testid="meshery-chart"
-        data-count={String(rawdata.length)}
         data-series={String(data.length)}
-        data-primary-id={rawdata[0]?.mesheryId ?? rawdata[0]?.meshery_id ?? ''}
+        data-primary-id={rawdata?.[0]?.mesheryId ?? rawdata?.[0]?.meshery_id ?? ''}
       />
     );
   },
@@ -101,7 +100,7 @@ describe('PerformanceTestResults', () => {
 
     const downloadLink = screen.getByRole('link', { name: 'download' });
     expect(downloadLink.getAttribute('href')).toBe('/api/perf/profile/result/res-1');
-    expect(screen.getByTestId('meshery-chart').getAttribute('data-count')).toBe('1');
+    expect(screen.getByTestId('meshery-chart').getAttribute('data-primary-id')).toBe('res-1');
   });
 
   it('renders a download menu with one link per result for 2 results', () => {
@@ -135,10 +134,10 @@ describe('PerformanceTestResults', () => {
     expect(links[1].textContent).toContain('https://b.example');
     expect(links[1].textContent).toContain('checkout-b');
     expect(links[1].textContent).toContain('2026-01-02T00:00:00Z');
-    const chart = screen.getByTestId('meshery-chart');
-    expect(chart.getAttribute('data-count')).toBe('1');
-    expect(chart.getAttribute('data-series')).toBe('1');
-    expect(chart.getAttribute('data-primary-id')).toBe('res-1');
+    // Raw metadata describes a single result, so it must not label both series.
+    const chartProps = chartPropsHistory[chartPropsHistory.length - 1];
+    expect(chartProps.data).toEqual(results.map((result) => result.runnerResults));
+    expect(chartProps.rawdata).toBeUndefined();
   });
 
   it('renders all 3+ download links when testResult is an array of 3 results', () => {
@@ -257,30 +256,15 @@ describe('PerformanceTestResults', () => {
     );
   });
 
-  it('keeps chart props stable when later results are appended', () => {
-    const first = makeResult('res-1');
-    const second = makeResult('res-2');
+  it('keeps chart props stable across re-renders of the same results', () => {
+    const results = [makeResult('res-1'), makeResult('res-2')];
     const { rerender } = render(
-      <PerformanceTestResults testResult={[first]} chartStyle={{}} onBack={vi.fn()} />,
+      <PerformanceTestResults testResult={results} chartStyle={{}} onBack={vi.fn()} />,
     );
-    const initialChartProps = chartPropsHistory[chartPropsHistory.length - 1];
+    const initialData = chartPropsHistory[chartPropsHistory.length - 1].data;
 
-    rerender(
-      <PerformanceTestResults testResult={[first, second]} chartStyle={{}} onBack={vi.fn()} />,
-    );
-    const appendedChartProps = chartPropsHistory[chartPropsHistory.length - 1];
+    rerender(<PerformanceTestResults testResult={results} chartStyle={{}} onBack={vi.fn()} />);
 
-    expect(appendedChartProps.rawdata).toBe(initialChartProps.rawdata);
-    expect(appendedChartProps.data).toBe(initialChartProps.data);
-    expect(appendedChartProps.rawdata[0]).toBe(first);
-
-    rerender(
-      <PerformanceTestResults testResult={[second, first]} chartStyle={{}} onBack={vi.fn()} />,
-    );
-    const newPrimaryChartProps = chartPropsHistory[chartPropsHistory.length - 1];
-
-    expect(newPrimaryChartProps.rawdata).not.toBe(initialChartProps.rawdata);
-    expect(newPrimaryChartProps.data).not.toBe(initialChartProps.data);
-    expect(newPrimaryChartProps.rawdata[0]).toBe(second);
+    expect(chartPropsHistory[chartPropsHistory.length - 1].data).toBe(initialData);
   });
 });

@@ -592,3 +592,487 @@ func TestUnholdableEnvelopeMutatedRefIsNotReported(t *testing.T) {
 		t.Error("the dropped write must be reported as a patch error")
 	}
 }
+
+// TestDeleteRelationshipPreservesMetadataName verifies that deleting a
+// relationship whose mutatedRef targets configuration.metadata.name does not
+// remove the referenced component's own name (issue #26818).
+func TestDeleteRelationshipPreservesMetadataName(t *testing.T) {
+	log, _ := logger.New("metadata-name-cleanup", logger.Options{Format: logger.SyslogLogFormat})
+	engine := NewGoEngine(log)
+
+	design, _, targetID, relID := buildMutationDesign(
+		[]string{"configuration", "spec", "serviceAccountName"},
+		[]string{"configuration", "metadata", "name"},
+		"prometheus-sa",
+	)
+
+	// Set matching names on both sides, matching how reference/binding
+	// relationships link existing components.
+	design.Components[0].Configuration = map[string]interface{}{
+		"spec": map[string]interface{}{
+			"serviceAccountName": "prometheus-sa",
+		},
+	}
+	design.Components[1].Configuration = map[string]interface{}{
+		"metadata": map[string]interface{}{
+			"name": "prometheus-sa",
+		},
+	}
+
+	// Evaluate the active link first.
+	linked, err := engine.EvaluateDesign(context.Background(), *design, nil)
+	if err != nil {
+		t.Fatalf("link evaluation failed: %v", err)
+	}
+	linkedTarget := componentByID(&linked.Design, targetID)
+	if linkedTarget == nil {
+		t.Fatal("target component missing after link evaluation")
+	}
+	if got := objectGetNested(linkedTarget.Configuration, []string{"metadata", "name"}, nil); got != "prometheus-sa" {
+		t.Fatalf("linked target metadata.name = %#v, want %q", got, "prometheus-sa")
+	}
+
+	// Delete the relationship and verify configuration.metadata.name is preserved.
+	deleted := roundTrip(t, linked.Design)
+	var targetRel *relationship.RelationshipDefinition
+	for _, r := range deleted.Relationships {
+		if r.ID == relID {
+			targetRel = r
+		}
+	}
+	if targetRel == nil {
+		t.Fatal("relationship missing before deletion step")
+	}
+	setRelStatus(targetRel, StatusDeleted)
+
+	final, err := engine.EvaluateDesign(context.Background(), deleted, nil)
+	if err != nil {
+		t.Fatalf("deletion evaluation failed: %v", err)
+	}
+	for _, r := range final.Design.Relationships {
+		if r.ID == relID {
+			t.Fatalf("expected deleted relationship %s to be removed from final.Design.Relationships", relID)
+		}
+	}
+	if got := countCleanupActions(final.Actions, targetID.String()); got != 0 {
+		t.Fatalf("expected 0 cleanup actions for configuration.metadata.name, got %d (actions=%v)", got, final.Actions)
+	}
+	targetAfter := componentByID(&final.Design, targetID)
+	if targetAfter == nil {
+		t.Fatal("target component missing after deletion evaluation")
+	}
+	if got := objectGetNested(targetAfter.Configuration, []string{"metadata", "name"}, nil); got != "prometheus-sa" {
+		t.Errorf("after deletion: target metadata.name = %#v, want %q", got, "prometheus-sa")
+	}
+}
+
+// TestDeleteRelationshipPreservesMetadataNameAndCleansOtherFields verifies that
+// skipping configuration.metadata.name on delete does not suppress cleanup for
+// other mutated fields on the same relationship.
+func TestDeleteRelationshipPreservesMetadataNameAndCleansOtherFields(t *testing.T) {
+	log, _ := logger.New("metadata-name-mixed-cleanup", logger.Options{Format: logger.SyslogLogFormat})
+	engine := NewGoEngine(log)
+
+	design, _, targetID, relID := buildMutationDesign(
+		[]string{"configuration", "spec", "serviceAccountName"},
+		[]string{"configuration", "metadata", "name"},
+		"prometheus-sa",
+	)
+	// Add a second mutator/mutated ref pair on the same selector.
+	rel := design.Relationships[0]
+	sel := &(*rel.Selectors)[0]
+	fromPatch := sel.Allow.From[0].RelationshipDefinitionSelectorsPatch
+	toPatch := sel.Allow.To[0].RelationshipDefinitionSelectorsPatch
+	mutatorRefs := append(*fromPatch.MutatorRef, []string{"configuration", "spec", "serviceAccountName"})
+	mutatedRefs := append(*toPatch.MutatedRef, []string{"configuration", "spec", "ref"})
+	fromPatch.MutatorRef = &mutatorRefs
+	toPatch.MutatedRef = &mutatedRefs
+
+	design.Components[0].Configuration = map[string]interface{}{
+		"spec": map[string]interface{}{
+			"serviceAccountName": "prometheus-sa",
+		},
+	}
+	design.Components[1].Configuration = map[string]interface{}{
+		"metadata": map[string]interface{}{
+			"name": "prometheus-sa",
+		},
+	}
+
+	// Active evaluation populates configuration.spec.ref while keeping metadata.name.
+	linked, err := engine.EvaluateDesign(context.Background(), *design, nil)
+	if err != nil {
+		t.Fatalf("link evaluation failed: %v", err)
+	}
+	linkedTarget := componentByID(&linked.Design, targetID)
+	if linkedTarget == nil {
+		t.Fatal("target component missing after link evaluation")
+	}
+	if got := objectGetNested(linkedTarget.Configuration, []string{"spec", "ref"}, nil); got != "prometheus-sa" {
+		t.Fatalf("linked target spec.ref = %#v, want %q", got, "prometheus-sa")
+	}
+
+	// Delete the relationship: spec.ref must be cleaned up while metadata.name stays intact.
+	deleted := roundTrip(t, linked.Design)
+	var targetRel *relationship.RelationshipDefinition
+	for _, r := range deleted.Relationships {
+		if r.ID == relID {
+			targetRel = r
+		}
+	}
+	if targetRel == nil {
+		t.Fatal("relationship missing before deletion step")
+	}
+	setRelStatus(targetRel, StatusDeleted)
+
+	final, err := engine.EvaluateDesign(context.Background(), deleted, nil)
+	if err != nil {
+		t.Fatalf("deletion evaluation failed: %v", err)
+	}
+	for _, r := range final.Design.Relationships {
+		if r.ID == relID {
+			t.Fatalf("expected deleted relationship %s to be removed from final.Design.Relationships", relID)
+		}
+	}
+	if got := countCleanupActions(final.Actions, targetID.String()); got != 1 {
+		t.Fatalf("expected 1 cleanup action (for spec.ref only), got %d (actions=%v)", got, final.Actions)
+	}
+	targetAfter := componentByID(&final.Design, targetID)
+	if targetAfter == nil {
+		t.Fatal("target component missing after deletion evaluation")
+	}
+	if got := objectGetNested(targetAfter.Configuration, []string{"metadata", "name"}, nil); got != "prometheus-sa" {
+		t.Errorf("after deletion: target metadata.name = %#v, want %q", got, "prometheus-sa")
+	}
+	if got := objectGetNested(targetAfter.Configuration, []string{"spec", "ref"}, nil); got != nil {
+		t.Errorf("after deletion: target spec.ref = %#v, want nil (cleaned up)", got)
+	}
+}
+
+func TestDeleteBindingRelationshipPreservesMetadataName(t *testing.T) {
+	log, _ := logger.New("binding-metadata-name-cleanup", logger.Options{Format: logger.SyslogLogFormat})
+	engine := NewGoEngine(log)
+
+	roleID, _ := uuid.FromString("00000000-0000-0000-0000-0000000000b1")
+	saID, _ := uuid.FromString("00000000-0000-0000-0000-0000000000b2")
+	rbID, _ := uuid.FromString("00000000-0000-0000-0000-0000000000b3")
+	relID, _ := uuid.FromString("00000000-0000-0000-0000-0000000000b4")
+
+	role := &component.ComponentDefinition{
+		Component:      component.Component{Kind: "ClusterRole"},
+		ModelReference: modelv1beta1.ModelReference{Name: "kubernetes"},
+		Configuration: map[string]interface{}{
+			"metadata": map[string]interface{}{"name": "admin-role"},
+		},
+	}
+	role.ID = roleID
+
+	sa := &component.ComponentDefinition{
+		Component:      component.Component{Kind: "ServiceAccount"},
+		ModelReference: modelv1beta1.ModelReference{Name: "kubernetes"},
+		Configuration: map[string]interface{}{
+			"metadata": map[string]interface{}{"name": "my-service-account"},
+		},
+	}
+	sa.ID = saID
+
+	rb := &component.ComponentDefinition{
+		Component:      component.Component{Kind: "ClusterRoleBinding"},
+		ModelReference: modelv1beta1.ModelReference{Name: "kubernetes"},
+		Configuration: map[string]interface{}{
+			"metadata": map[string]interface{}{"name": "admin-role"},
+		},
+	}
+	rb.ID = rbID
+
+	roleMutatorRef := relationship.MutatorRef{
+		[]string{"configuration", "metadata", "name"},
+		[]string{"configuration", "metadata", "name"},
+	}
+	rbMutatedRef := relationship.MutatedRef{
+		[]string{"configuration", "metadata", "name"},
+		[]string{"configuration", "roleRef", "name"},
+	}
+	fromMatchFrom := []relationship.MatchSelectorItem{
+		{Kind: "ClusterRole", MutatorRef: &roleMutatorRef, ID: &roleID},
+	}
+	fromMatchTo := []relationship.MatchSelectorItem{
+		{Kind: "ClusterRoleBinding", MutatedRef: &rbMutatedRef, ID: &rbID},
+	}
+
+	status := relationship.RelationshipDefinitionStatus(StatusApproved)
+	selectorSet := relationship.SelectorSet{
+		relationship.SelectorSetItem{
+			Allow: relationship.Selector{
+				From: []relationship.SelectorItem{
+					{
+						ID:   &roleID,
+						Kind: strPtr("ClusterRole"),
+						Match: &relationship.MatchSelector{
+							From: &fromMatchFrom,
+							To:   &fromMatchTo,
+						},
+					},
+				},
+				To: []relationship.SelectorItem{
+					{
+						ID:   &saID,
+						Kind: strPtr("ServiceAccount"),
+					},
+				},
+			},
+		},
+	}
+
+	rel := &relationship.RelationshipDefinition{
+		Kind:             relationship.Edge,
+		RelationshipType: "binding",
+		SubType:          "permission",
+		Status:           &status,
+		Model:            modelv1beta1.ModelReference{Name: "kubernetes"},
+		Selectors:        &selectorSet,
+	}
+	rel.ID = relID
+
+	design := makePatternFile([]*component.ComponentDefinition{role, sa, rb}, []*relationship.RelationshipDefinition{rel})
+
+	linked, err := engine.EvaluateDesign(context.Background(), *design, nil)
+	if err != nil {
+		t.Fatalf("link evaluation failed: %v", err)
+	}
+	linkedRB := componentByID(&linked.Design, rbID)
+	if linkedRB == nil {
+		t.Fatal("binding component missing after link evaluation")
+	}
+	if got := objectGetNested(linkedRB.Configuration, []string{"metadata", "name"}, nil); got != "admin-role" {
+		t.Fatalf("linked binding metadata.name = %#v, want %q", got, "admin-role")
+	}
+	if got := objectGetNested(linkedRB.Configuration, []string{"roleRef", "name"}, nil); got != "admin-role" {
+		t.Fatalf("linked binding roleRef.name = %#v, want %q", got, "admin-role")
+	}
+
+	deleted := roundTrip(t, linked.Design)
+	var targetRel *relationship.RelationshipDefinition
+	for _, r := range deleted.Relationships {
+		if r.ID == relID {
+			targetRel = r
+		}
+	}
+	if targetRel == nil {
+		t.Fatal("relationship missing before deletion step")
+	}
+	setRelStatus(targetRel, StatusDeleted)
+
+	final, err := engine.EvaluateDesign(context.Background(), deleted, nil)
+	if err != nil {
+		t.Fatalf("deletion evaluation failed: %v", err)
+	}
+	for _, r := range final.Design.Relationships {
+		if r.ID == relID {
+			t.Fatalf("expected deleted relationship %s to be removed from final.Design.Relationships", relID)
+		}
+	}
+	if got := countCleanupActions(final.Actions, rbID.String()); got != 1 {
+		t.Fatalf("expected 1 cleanup action (for roleRef.name only), got %d (actions=%v)", got, final.Actions)
+	}
+	rbAfter := componentByID(&final.Design, rbID)
+	if rbAfter == nil {
+		t.Fatal("binding component missing after deletion evaluation")
+	}
+	if got := objectGetNested(rbAfter.Configuration, []string{"metadata", "name"}, nil); got != "admin-role" {
+		t.Errorf("after deletion: binding metadata.name = %#v, want %q", got, "admin-role")
+	}
+	if got := objectGetNested(rbAfter.Configuration, []string{"roleRef", "name"}, nil); got != nil {
+		t.Errorf("after deletion: binding roleRef.name = %#v, want nil (cleaned up)", got)
+	}
+}
+
+// TestDeleteHybridBindingSkipsMatchFallbackAfterNameSkip verifies that when a
+// hybrid binding relationship's patch path rewrites configuration.metadata.name
+// on forward evaluation, skipping cleanup of that name on delete still counts as
+// handled by the patch path so EdgeBindingPolicy.SideEffects does not fall back
+// to patchBindingMatchFields and delete an unrelated match field (like roleRef.name)
+// whose value happens to equal a mutator value.
+func TestDeleteHybridBindingSkipsMatchFallbackAfterNameSkip(t *testing.T) {
+	buildHybridDesign := func(targetInitialName string) (*pattern.PatternFile, uuid.UUID, uuid.UUID, uuid.UUID, uuid.UUID) {
+		roleID, _ := uuid.FromString("00000000-0000-0000-0000-0000000000c1")
+		saID, _ := uuid.FromString("00000000-0000-0000-0000-0000000000c2")
+		rbID, _ := uuid.FromString("00000000-0000-0000-0000-0000000000c3")
+		relID, _ := uuid.FromString("00000000-0000-0000-0000-0000000000c4")
+
+		role := &component.ComponentDefinition{
+			Component:      component.Component{Kind: "ClusterRole"},
+			ModelReference: modelv1beta1.ModelReference{Name: "kubernetes"},
+			Configuration: map[string]interface{}{
+				"metadata": map[string]interface{}{"name": "admin-role"},
+			},
+		}
+		role.ID = roleID
+
+		sa := &component.ComponentDefinition{
+			Component:      component.Component{Kind: "ServiceAccount"},
+			ModelReference: modelv1beta1.ModelReference{Name: "kubernetes"},
+			Configuration: map[string]interface{}{
+				"metadata": map[string]interface{}{"name": targetInitialName},
+			},
+		}
+		sa.ID = saID
+
+		rb := &component.ComponentDefinition{
+			Component:      component.Component{Kind: "ClusterRoleBinding"},
+			ModelReference: modelv1beta1.ModelReference{Name: "kubernetes"},
+			Configuration: map[string]interface{}{
+				"roleRef": map[string]interface{}{"name": "admin-role"},
+			},
+		}
+		rb.ID = rbID
+
+		patchMutatorRef := relationship.MutatorRef{{"configuration", "metadata", "name"}}
+		patchMutatedRef := relationship.MutatedRef{{"configuration", "metadata", "name"}}
+
+		matchMutatorRef := relationship.MutatorRef{{"configuration", "metadata", "name"}}
+		matchMutatedRef := relationship.MutatedRef{{"configuration", "roleRef", "name"}}
+		fromMatchFrom := []relationship.MatchSelectorItem{
+			{Kind: "ClusterRole", MutatorRef: &matchMutatorRef, ID: &roleID},
+		}
+		fromMatchTo := []relationship.MatchSelectorItem{
+			{Kind: "ClusterRoleBinding", MutatedRef: &matchMutatedRef, ID: &rbID},
+		}
+
+		status := relationship.RelationshipDefinitionStatus(StatusApproved)
+		selectorSet := relationship.SelectorSet{
+			relationship.SelectorSetItem{
+				Allow: relationship.Selector{
+					From: []relationship.SelectorItem{
+						{
+							ID:   &roleID,
+							Kind: strPtr("ClusterRole"),
+							RelationshipDefinitionSelectorsPatch: &relationship.RelationshipDefinitionSelectorsPatch{
+								MutatorRef: &patchMutatorRef,
+							},
+							Match: &relationship.MatchSelector{
+								From: &fromMatchFrom,
+								To:   &fromMatchTo,
+							},
+						},
+					},
+					To: []relationship.SelectorItem{
+						{
+							ID:   &saID,
+							Kind: strPtr("ServiceAccount"),
+							RelationshipDefinitionSelectorsPatch: &relationship.RelationshipDefinitionSelectorsPatch{
+								MutatedRef: &patchMutatedRef,
+							},
+						},
+					},
+				},
+			},
+		}
+
+		rel := &relationship.RelationshipDefinition{
+			Kind:             relationship.Edge,
+			RelationshipType: "binding",
+			SubType:          "permission",
+			Status:           &status,
+			Model:            modelv1beta1.ModelReference{Name: "kubernetes"},
+			Selectors:        &selectorSet,
+		}
+		rel.ID = relID
+
+		return makePatternFile([]*component.ComponentDefinition{role, sa, rb}, []*relationship.RelationshipDefinition{rel}), roleID, saID, rbID, relID
+	}
+
+	t.Run("rewritten_name_keeps_fallback_skipped", func(t *testing.T) {
+		log, _ := logger.New("hybrid-binding-name-skip", logger.Options{Format: logger.SyslogLogFormat})
+		engine := NewGoEngine(log)
+
+		design, _, saID, rbID, relID := buildHybridDesign("original-sa")
+
+		// Forward evaluation takes the patch path and rewrites sa.metadata.name to "admin-role".
+		linked, err := engine.EvaluateDesign(context.Background(), *design, nil)
+		if err != nil {
+			t.Fatalf("link evaluation failed: %v", err)
+		}
+		linkedSA := componentByID(&linked.Design, saID)
+		if linkedSA == nil {
+			t.Fatal("target component missing after link evaluation")
+		}
+		if got := objectGetNested(linkedSA.Configuration, []string{"metadata", "name"}, nil); got != "admin-role" {
+			t.Fatalf("linked target metadata.name = %#v, want %q", got, "admin-role")
+		}
+		linkedRB := componentByID(&linked.Design, rbID)
+		if linkedRB == nil {
+			t.Fatal("binding component missing after link evaluation")
+		}
+		if got := objectGetNested(linkedRB.Configuration, []string{"roleRef", "name"}, nil); got != "admin-role" {
+			t.Fatalf("linked binding roleRef.name = %#v, want %q", got, "admin-role")
+		}
+
+		// Deleting the relationship must keep both metadata.name and the match field unchanged.
+		deleted := roundTrip(t, linked.Design)
+		var targetRel *relationship.RelationshipDefinition
+		for _, r := range deleted.Relationships {
+			if r.ID == relID {
+				targetRel = r
+			}
+		}
+		if targetRel == nil {
+			t.Fatal("relationship missing before deletion step")
+		}
+		setRelStatus(targetRel, StatusDeleted)
+
+		final, err := engine.EvaluateDesign(context.Background(), deleted, nil)
+		if err != nil {
+			t.Fatalf("deletion evaluation failed: %v", err)
+		}
+		for _, r := range final.Design.Relationships {
+			if r.ID == relID {
+				t.Fatalf("expected deleted relationship %s to be removed from final.Design.Relationships", relID)
+			}
+		}
+		if got := countCleanupActions(final.Actions, saID.String()); got != 0 {
+			t.Fatalf("expected 0 cleanup actions for target metadata.name, got %d (actions=%v)", got, final.Actions)
+		}
+		if got := countCleanupActions(final.Actions, rbID.String()); got != 0 {
+			t.Fatalf("expected 0 cleanup actions for binding match field roleRef.name, got %d (actions=%v)", got, final.Actions)
+		}
+		saAfter := componentByID(&final.Design, saID)
+		if saAfter == nil {
+			t.Fatal("target component missing after deletion evaluation")
+		}
+		if got := objectGetNested(saAfter.Configuration, []string{"metadata", "name"}, nil); got != "admin-role" {
+			t.Errorf("after deletion: target metadata.name = %#v, want %q", got, "admin-role")
+		}
+		rbAfter := componentByID(&final.Design, rbID)
+		if rbAfter == nil {
+			t.Fatal("binding component missing after deletion evaluation")
+		}
+		if got := objectGetNested(rbAfter.Configuration, []string{"roleRef", "name"}, nil); got != "admin-role" {
+			t.Errorf("after deletion: binding roleRef.name = %#v, want %q", got, "admin-role")
+		}
+	})
+
+	t.Run("unmatched_name_still_allows_fallback", func(t *testing.T) {
+		design, _, _, rbID, _ := buildHybridDesign("different-sa")
+		setRelStatus(design.Relationships[0], StatusDeleted)
+
+		actions, handledByPatch := patchMutatorsActionWithHandled(design.Relationships[0], design)
+		if len(actions) != 0 {
+			t.Fatalf("expected 0 patch actions, got %d (actions=%v)", len(actions), actions)
+		}
+		if handledByPatch {
+			t.Fatal("expected handledByPatch=false when metadata.name does not match any mutator value")
+		}
+
+		sideEffects := (&EdgeBindingPolicy{}).SideEffects(design.Relationships[0], design)
+		fallbackCleanups := 0
+		for _, a := range sideEffects {
+			if a.ID == rbID.String() && a.Op == RemoveComponentConfigurationOp {
+				fallbackCleanups++
+			}
+		}
+		if fallbackCleanups != 1 {
+			t.Fatalf("expected 1 fallback cleanup action for roleRef.name when name did not match, got %d (actions=%+v)", fallbackCleanups, sideEffects)
+		}
+	})
+}
