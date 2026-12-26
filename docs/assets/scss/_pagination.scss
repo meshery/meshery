@@ -1,3 +1,11 @@
+:root {
+  --toc-title-hover-color: var(--sidebar-active-link-color, #00483f);
+}
+
+.dark-mode {
+  --toc-title-hover-color: var(--color-white);
+}
+
 .toc-pagination-wrapper {
   display: grid;
   grid-template-columns: 1fr 1fr;
@@ -51,32 +59,19 @@
   }
   &:hover {
     .fa-chevron-right::before, .fa-chevron-left::before {
-      color: var(--sidebar-active-link-color, #00483f);
+      color: var(--toc-title-hover-color);
     }
-    color: var(--sidebar-active-link-color, #00483f);
+    color: var(--toc-title-hover-color);
   }
 }
 
 .toc-card:hover .toc-title,
 .toc-card:focus-visible .toc-title {
-  color: var(--sidebar-active-link-color, #00483f);
+  color: var(--toc-title-hover-color);
 
   .fa-chevron-right::before,
   .fa-chevron-left::before {
-    color: var(--sidebar-active-link-color, #00483f);
-  }
-}
-
-.dark-mode {
-  .toc-title:hover,
-  .toc-card:hover .toc-title,
-  .toc-card:focus-visible .toc-title {
-    color: var(--color-white);
-
-    .fa-chevron-right::before,
-    .fa-chevron-left::before {
-      color: var(--color-white);
-    }
+    color: var(--toc-title-hover-color);
   }
 }
 
