@@ -171,6 +171,7 @@ func TestValidateBytes_UnicodePatternEscapes(t *testing.T) {
 	}{
 		{"lowercase hex", `^\\u00e9$`, `"é"`, `"e"`},
 		{"uppercase hex", `^\\u0041$`, `"A"`, `"B"`},
+		{"escaped backslash", `^\\\\u00e9$`, `"\\u00e9"`, `"é"`},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

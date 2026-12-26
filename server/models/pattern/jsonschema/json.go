@@ -175,7 +175,14 @@ func conciseError(err *openapi3.SchemaError) string {
 }
 
 // patternCodepoint matches the \uXXXX escapes used by JSON Schema patterns.
-var patternCodepoint = regexp.MustCompile(`\\u([0-9A-Fa-f]{4})`)
+var patternCodepoint = regexp.MustCompile(`(^|[^\\])((?:\\\\)*)\\u([0-9A-Fa-f]{4})`)
+
+func convertPatternCodepoints(pattern string) string {
+	return patternCodepoint.ReplaceAllStringFunc(pattern, func(match string) string {
+		parts := patternCodepoint.FindStringSubmatch(match)
+		return parts[1] + parts[2] + `\x{` + parts[3] + `}`
+	})
+}
 
 // checkLoadable reports the first $ref in s that was not resolved, or the
 // first pattern that Go's regexp can't compile. Component schemas are loaded
@@ -209,7 +216,7 @@ func checkLoadable(s *openapi3.Schema) error {
 			return
 		}
 		if s.Pattern != "" {
-			pattern := patternCodepoint.ReplaceAllString(s.Pattern, `\x{$1}`)
+			pattern := convertPatternCodepoints(s.Pattern)
 			if _, err := regexp.Compile(pattern); err != nil {
 				firstErr = fmt.Errorf("cannot compile pattern %q: %w", s.Pattern, err)
 				return
