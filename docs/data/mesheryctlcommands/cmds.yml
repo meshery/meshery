@@ -1504,7 +1504,7 @@ event:
           description: (optional) Page number of paginated results (default 1)
         pagesize:
           name: --pagesize
-          description: (optional) Number of events per page (max 100) (default 10)
+          description: (optional) Number of events per page (default 10)
         output-format:
           name: --output-format, -o
           description: (optional) format to display in [table|json|yaml] (default table)

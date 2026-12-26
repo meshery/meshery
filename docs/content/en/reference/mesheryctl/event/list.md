@@ -107,7 +107,7 @@ mesheryctl event list --output-format json
   -h, --help                   help for list
   -o, --output-format string   (optional) format to display in [table|json|yaml] (default "table")
   -p, --page int               (optional) Page number of paginated results (default 1)
-      --pagesize int           (optional) Number of events per page (max 100) (default 10)
+      --pagesize int           (optional) Number of events per page (default 10)
       --search string          (optional) Only events that match this text
       --severity strings       (optional) Only events with these severities, comma-separated [emergency|alert|critical|error|warning|informational|debug|success]
       --status string          (optional) Only events with this status [read|unread]

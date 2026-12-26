@@ -47,7 +47,7 @@ type cmdEventListFlags struct {
 	Search       string   `json:"search"`
 	Count        bool     `json:"count" validate:"boolean"`
 	Page         int      `json:"page" validate:"min=1"`
-	PageSize     int      `json:"pagesize" validate:"min=1,max=100"`
+	PageSize     int      `json:"pagesize" validate:"min=1"`
 	OutputFormat string   `json:"output-format" validate:"oneof=table json yaml"`
 }
 
@@ -100,6 +100,11 @@ mesheryctl event list --output-format json
 				return utils.ErrFlagsInvalid(fmt.Errorf("Invalid value for --severity '%s': valid values are %s", severity, strings.Join(eventSeverities, " ")))
 			}
 			eventListFlags.Severity[i] = severity
+		}
+		for _, values := range [][]string{eventListFlags.Category, eventListFlags.Action} {
+			for i, value := range values {
+				values[i] = strings.TrimSpace(value)
+			}
 		}
 		return nil
 	},
@@ -198,6 +203,6 @@ func init() {
 	flags.StringVarP(&eventListFlags.Search, "search", "", "", "(optional) Only events that match this text")
 	flags.BoolVarP(&eventListFlags.Count, "count", "c", false, "(optional) Display count only")
 	flags.IntVarP(&eventListFlags.Page, "page", "p", 1, "(optional) Page number of paginated results")
-	flags.IntVarP(&eventListFlags.PageSize, "pagesize", "", 10, "(optional) Number of events per page (max 100)")
+	flags.IntVarP(&eventListFlags.PageSize, "pagesize", "", 10, "(optional) Number of events per page")
 	flags.StringVarP(&eventListFlags.OutputFormat, "output-format", "o", "table", "(optional) format to display in [table|json|yaml]")
 }

@@ -81,8 +81,8 @@ func TestEventList(t *testing.T) {
 		},
 		{
 			Name: "every filter reaches the server",
-			Args: []string{"list", "--severity", "error, Critical", "--category", "connection", "--action", "update,create", "--status", "Unread", "--search", "prod & dev"},
-			URL: eventsURL(0, 10, "severity", `["error","critical"]`, "category", `["connection"]`,
+			Args: []string{"list", "--severity", "error, Critical", "--category", "connection, Pattern", "--action", "update, create", "--status", "Unread", "--search", "prod & dev"},
+			URL: eventsURL(0, 10, "severity", `["error","critical"]`, "category", `["connection","Pattern"]`,
 				"action", `["update","create"]`, "status", "unread", "search", "prod & dev"),
 			Fixture:          response,
 			ExpectedResponse: "list.event.golden",
@@ -144,7 +144,7 @@ func TestEventRejectsInvalidInput(t *testing.T) {
 		"unknown severity":   {[]string{"list", "--severity", "error,eror"}, utils.ErrFlagsInvalid(errors.New("Invalid value for --severity 'eror': valid values are " + severities))},
 		"unknown status":     {[]string{"list", "--status", "new"}, utils.ErrFlagsInvalid(errors.New("Invalid value for --status 'new': valid values are read unread"))},
 		"page 0":             {[]string{"list", "--page", "0"}, utils.ErrFlagsInvalid(errors.New("Invalid value for --page '0'"))},
-		"page size 101":      {[]string{"list", "--pagesize", "101"}, utils.ErrFlagsInvalid(errors.New("Invalid value for --pagesize '101'"))},
+		"page size 0":        {[]string{"list", "--pagesize", "0"}, utils.ErrFlagsInvalid(errors.New("Invalid value for --pagesize '0'"))},
 		"output format":      {[]string{"list", "--output-format", "xml"}, utils.ErrFlagsInvalid(errors.New("Invalid value for --output-format 'xml': valid values are table json yaml"))},
 	} {
 		t.Run(name, func(t *testing.T) {
