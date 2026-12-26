@@ -161,12 +161,12 @@ The dashboard library remains available for browsing while pin edits are disable
   error when available, or “Failed to load panel data” otherwise. This error takes
   precedence over the calculation message in that state.
 
-Grafana responses are limited to 16 MiB. Dashboard searches fetch additional
-pages as needed and share that limit across all pages, including the final page.
-If any page fails or the search exceeds the limit, Meshery returns an error
-without partial results. For datasource queries, the limit applies to each
-response. If a panel's query exceeds the limit, shorten the time range or use
-more selective label matchers to return fewer series.
+Successful dashboard search pages share a 16 MiB limit, including any final
+empty page. A failed search response has its own 16 MiB limit. If any page fails
+or the search exceeds its limit, Meshery returns an error without partial
+results. Other Grafana requests, including datasource queries, have a 16 MiB
+limit per response. If a panel's query exceeds the limit, shorten the time range
+or use more selective label matchers to return fewer series.
 
 {{% alert title="Rendering model" color="info" %}}
 Meshery renders panels by querying Grafana's datasource proxy server-side and
