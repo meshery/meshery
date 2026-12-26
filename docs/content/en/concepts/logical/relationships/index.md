@@ -208,7 +208,7 @@ See the [relationship selector example]({{< ref "project/contributing/models/rel
 - Example 1) Any namespaced Kubernetes component --> Kubernetes Namespace
 
 <details close><summary>Visual Representation of Hierarchical-Parent Relationship</summary>
-           <figure><br><figcaption>1. Hierarchical - Parent: Namespace (Parent) and ConfigMap (child), Role (Child) <a target="_blank" href="https://playground.meshery.io/extension/meshmap?mode=design&design=ccf38fba-6ada-4332-8ee7-033ee2c21f91"> (open in playground)</a></figcaption>
+           <figure><br><figcaption>1. Hierarchical - Parent: Namespace (Parent) and ConfigMap (child), Role (Child) <a target="_blank" href="https://playground.meshery.io/extension/meshmap?mode=design&amp;type=catalog&amp;id=3255f170-e2b1-48e8-bbed-40d4e0198a90&amp;name=Hierarchical-Parent-Inventory-Relationship"> (open in playground)</a></figcaption>
            </figure>
 <div id="embedded-design-ccf38fba-6ada-4332-8ee7-033ee2c21f91" style="height:30rem;width:100%;"></div>
 <script src="./images/embedded-design-hierarchical-parent-inventory-relationship.js" type="module" ></script>
