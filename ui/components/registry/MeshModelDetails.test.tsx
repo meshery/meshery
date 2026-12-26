@@ -25,7 +25,9 @@ vi.mock('../../constants/navigator', () => ({
 }));
 
 vi.mock('@/components/data-formatter', () => ({
-  FormatStructuredData: () => <div data-testid="format-data" />,
+  FormatStructuredData: ({ data }: any) => (
+    <div data-testid="format-data">{JSON.stringify(data)}</div>
+  ),
   reorderObjectProperties: (o: any) => o,
 }));
 
@@ -109,6 +111,52 @@ describe('MeshModelDetails', () => {
     );
     expect(screen.getByText('No Relationships selected')).toBeInTheDocument();
   });
+
+  it.each([
+    ['a single model', { componentsCount: 7, relationshipsCount: 5 }],
+    [
+      'the versions of a model',
+      {
+        versionBasedData: [
+          { componentsCount: 3, relationshipsCount: 4 },
+          { componentsCount: 4, relationshipsCount: 1 },
+        ],
+      },
+    ],
+    [
+      'a single model from a server that sends only snake_case',
+      { components_count: 7, relationships_count: 5 },
+    ],
+    [
+      'model versions from a server that sends only snake_case',
+      {
+        versionBasedData: [
+          { components_count: 3, relationships_count: 4 },
+          { components_count: 4, relationships_count: 1 },
+        ],
+      },
+    ],
+    ['a single model without counts', {}, '0', '0'],
+    ['model versions without counts', { versionBasedData: [{}, {}] }, '0', '0'],
+  ])(
+    'shows component and relationship counts for %s',
+    (_, counts, components = '7', relationships = '5') => {
+      render(
+        <MeshModelDetails
+          view="Models"
+          showDetailsData={{
+            type: 'Models',
+            data: { id: 'm1', displayName: 'Kubernetes', model: { version: 'v1' }, ...counts },
+          }}
+        />,
+      );
+      const [left, right] = screen
+        .getAllByTestId('format-data')
+        .map((el) => JSON.parse(el.textContent || '{}'));
+      expect(left.components).toBe(components);
+      expect(right.relationships).toBe(relationships);
+    },
+  );
 
   it('renders null content for unknown type with non-empty data', () => {
     render(

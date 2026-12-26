@@ -4,10 +4,12 @@ import (
 	"encoding/json"
 	"fmt"
 	"testing"
+	"time"
 
-	"github.com/meshery/schemas/models/v1beta1/model"
-	modelv1beta2 "github.com/meshery/schemas/models/v1beta2/model"
+	"github.com/gofrs/uuid"
+	"github.com/meshery/schemas/models/v1beta2/model"
 	"github.com/meshery/schemas/models/v1beta3/component"
+	connectionv1beta3 "github.com/meshery/schemas/models/v1beta3/connection"
 )
 
 // TestMeshmodelsAPIResponse_MarshalEmitsBothKeyFlavors locks in the
@@ -110,6 +112,66 @@ func TestMeshmodelsDuplicateAPIResponse_MarshalEmitsBothKeyFlavors(t *testing.T)
 	}
 }
 
+// TestDuplicateResponseModels_WireFormat pins the model entries of the registry
+// models endpoints: camelCase keys, the legacy v1beta1 keys with equal values
+// for the deprecation window, and a registrant that is camelCase only.
+func TestDuplicateResponseModels_WireFormat(t *testing.T) {
+	registrantID := uuid.Must(uuid.FromString("cf1d6acd-4509-e589-1c1e-3f20f8aaf715"))
+	createdAt := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+	in := DuplicateResponseModels{
+		ModelDefinition: model.ModelDefinition{
+			Name:               "kubernetes",
+			RegistrantId:       registrantID,
+			Registrant:         connectionv1beta3.Connection{ID: registrantID, Kind: "github", CreatedAt: createdAt},
+			ComponentsCount:    7,
+			RelationshipsCount: 5,
+			CreatedAt:          createdAt,
+			UpdatedAt:          createdAt.Add(time.Hour),
+		},
+		Duplicates: 2,
+	}
+
+	b, err := json.Marshal(in)
+	if err != nil {
+		t.Fatalf("marshal: %v", err)
+	}
+	var top map[string]json.RawMessage
+	if err := json.Unmarshal(b, &top); err != nil {
+		t.Fatalf("re-decode: %v", err)
+	}
+	for current, legacy := range map[string]string{
+		"registrantId":       "connection_id",
+		"componentsCount":    "components_count",
+		"relationshipsCount": "relationships_count",
+		"createdAt":          "created_at",
+		"updatedAt":          "updated_at",
+	} {
+		if top[current] == nil || string(top[current]) != string(top[legacy]) {
+			t.Errorf("%s = %s, %s = %s; want both present and equal", current, top[current], legacy, top[legacy])
+		}
+	}
+
+	var registrant map[string]json.RawMessage
+	if err := json.Unmarshal(top["registrant"], &registrant); err != nil {
+		t.Fatalf("decode registrant: %v", err)
+	}
+	if _, ok := registrant["createdAt"]; !ok {
+		t.Errorf("registrant is missing createdAt; got %v", topLevelKeysMeshmodels(registrant))
+	}
+	if _, ok := registrant["created_at"]; ok {
+		t.Error("registrant still emits created_at")
+	}
+
+	// The embedded model has its own UnmarshalJSON; duplicates must survive it.
+	var out DuplicateResponseModels
+	if err := json.Unmarshal(b, &out); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+	if out.Duplicates != 2 || out.Name != "kubernetes" || out.ComponentsCount != 7 || out.RegistrantId != registrantID {
+		t.Errorf("round trip lost values: %+v", out)
+	}
+}
+
 func topLevelKeysMeshmodels(m map[string]json.RawMessage) []string {
 	keys := make([]string, 0, len(m))
 	for k := range m {
@@ -168,7 +230,7 @@ func TestFindDuplicateComponents_NilModelSafe(t *testing.T) {
 				Kind:    "CustomWorkload",
 				Version: "v1",
 			},
-			Model: &modelv1beta2.ModelDefinition{
+			Model: &model.ModelDefinition{
 				Name: "", // Non-nil model with empty name -> NOT duplicate of missing model
 			},
 		},
@@ -177,7 +239,7 @@ func TestFindDuplicateComponents_NilModelSafe(t *testing.T) {
 				Kind:    "Pod",
 				Version: "v1",
 			},
-			Model: &modelv1beta2.ModelDefinition{
+			Model: &model.ModelDefinition{
 				Name: "kubernetes",
 			},
 		},
@@ -203,7 +265,7 @@ func TestFindDuplicateComponents_NilModelSafe(t *testing.T) {
 }
 
 func TestFindDuplicateComponents_Counts(t *testing.T) {
-	modelDef := &modelv1beta2.ModelDefinition{Name: "istio"}
+	modelDef := &model.ModelDefinition{Name: "istio"}
 	comps := []component.ComponentDefinition{
 		{
 			Component: component.Component{Kind: "VirtualService", Version: "v1beta1"},
@@ -289,7 +351,7 @@ func TestMeshmodelsDuplicateAPIResponse_MarshalEmptyModelsEmitsEmptyArray(t *tes
 }
 
 func BenchmarkFindDuplicateComponents(b *testing.B) {
-	modelDef := &modelv1beta2.ModelDefinition{Name: "benchmark-model"}
+	modelDef := &model.ModelDefinition{Name: "benchmark-model"}
 	comps := make([]component.ComponentDefinition, 60)
 	for i := 0; i < 60; i++ {
 		comps[i] = component.ComponentDefinition{

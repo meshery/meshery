@@ -295,6 +295,69 @@ func TestExportModel_OCI(t *testing.T) {
 	assert.NotEmpty(t, rw.Body.Bytes())
 }
 
+// TestGetMeshmodelModels_CamelCaseWire checks a stored v1beta1 model is served
+// as the v1beta2 model the registry API contract declares.
+func TestGetMeshmodelModels_CamelCaseWire(t *testing.T) {
+	rm, _ := newTestRegistryDB(t)
+	seedTestExportModel(t, rm, "wire-model")
+	log, err := logger.New("component_handler_test", logger.Options{})
+	require.NoError(t, err)
+	h := &Handler{registryManager: rm, log: log}
+
+	rw := httptest.NewRecorder()
+	h.GetMeshmodelModels(rw, httptest.NewRequest(http.MethodGet, "/api/registry/models", nil))
+	require.Equal(t, http.StatusOK, rw.Code)
+
+	var page struct {
+		Models []map[string]any `json:"models"`
+	}
+	require.NoError(t, json.Unmarshal(rw.Body.Bytes(), &page))
+	require.Len(t, page.Models, 1)
+	got := page.Models[0]
+	assert.Equal(t, "models.meshery.io/v1beta2", got["schemaVersion"])
+	for _, key := range []string{"registrantId", "componentsCount", "relationshipsCount", "createdAt", "updatedAt", "duplicates"} {
+		assert.Contains(t, got, key)
+	}
+	registrant, ok := got["registrant"].(map[string]any)
+	require.True(t, ok)
+	assert.Equal(t, "wire-model", registrant["kind"])
+	assert.Contains(t, registrant, "createdAt")
+	assert.NotContains(t, registrant, "created_at")
+}
+
+// TestExportModel_ModelFileMatchesItsSchemaVersion checks the exported model
+// file is labelled v1beta2 and carries that version's camelCase keys.
+func TestExportModel_ModelFileMatchesItsSchemaVersion(t *testing.T) {
+	rm, _ := newTestRegistryDB(t)
+	seedTestExportModel(t, rm, "wire-model")
+	log, err := logger.New("component_handler_test", logger.Options{})
+	require.NoError(t, err)
+	h := &Handler{registryManager: rm, log: log}
+
+	rw := httptest.NewRecorder()
+	h.ExportModel(rw, httptest.NewRequest(http.MethodGet, "/api/registry/export?name=wire-model&fileType=tar&outputFormat=json", nil))
+	require.Equal(t, http.StatusOK, rw.Code)
+
+	gz, err := gzip.NewReader(rw.Body)
+	require.NoError(t, err)
+	archive := tar.NewReader(gz)
+	for {
+		header, err := archive.Next()
+		require.NoError(t, err, "model.json not found in the export")
+		if filepath.Base(header.Name) == "model.json" {
+			break
+		}
+	}
+	var got map[string]any
+	require.NoError(t, json.NewDecoder(archive).Decode(&got))
+	assert.Equal(t, "models.meshery.io/v1beta2", got["schemaVersion"])
+	assert.Contains(t, got, "registrantId")
+	assert.Contains(t, got, "componentsCount")
+	assert.NotContains(t, got, "components_count")
+	assert.Contains(t, got["registrant"], "createdAt")
+	assert.NotContains(t, got["registrant"], "created_at")
+}
+
 func TestOCIRepositoryName(t *testing.T) {
 	tests := []struct {
 		name     string
