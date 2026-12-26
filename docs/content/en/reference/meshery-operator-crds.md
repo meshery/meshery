@@ -162,6 +162,7 @@ The following section outlines the fields and their descriptions
       ```yaml
       '["namespaces.v1.","configmaps.v1."]'
       ```
+    - **tier-config**: `spec.watch-list.data.tier-config` is an optional string containing a JSON object. Its `depth` field makes MeshSync fetch only the metadata of selected whitelisted types. See [Choosing discovery depth]({{< relref "guides/infrastructure-management/configuring-operator-meshsync-broker.md#choosing-discovery-depth" >}}) for the format, the types it supports, and the MeshSync version it requires.
 
 ### Usage
 

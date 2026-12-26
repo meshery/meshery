@@ -91,6 +91,7 @@ MeshSync's configuration spans three mechanisms: fields on the `MeshSync` custom
 | Setting | Mechanism | Default | Takes effect |
 | --- | --- | --- | --- |
 | Watched resource types and event types | `MeshSync` CR `spec.watch-list` (`whitelist` or `blacklist`) | Built-in watch list of common resource types | After a MeshSync pod restart |
+| [Discovery depth](#choosing-discovery-depth) per resource type (requires a release newer than v1.0.3) | `MeshSync` CR `spec.watch-list.data.tier-config` (`depth`) | `full` | Live, without a restart |
 | Namespaces included in output | `--outputNamespaces` CLI flag | All namespaces | Rollout (args change restarts pods) |
 | Resource types included in output | `--outputResources` CLI flag | All watched types | Rollout (args change restarts pods) |
 | Secret value redaction | `MESHSYNC_REDACT_SECRETS` env var | Off | Rollout (env change restarts pods) |
@@ -159,6 +160,49 @@ Behavioral details worth knowing:
 {{% alert color="info" title="Watch-list in embedded mode" %}}
 In embedded mode against a cluster that has never run Meshery Operator, the MeshSync custom resource and its CRD are absent, so MeshSync uses its built-in default watch list. To customize discovery scope for an embedded-mode connection, install the MeshSync CRD in the target cluster and create the <code>meshery-meshsync</code> resource in that cluster's <code>meshery</code> namespace.
 {{% /alert %}}
+
+### Choosing discovery depth
+
+By default, MeshSync fetches whole objects. For a resource type set to `shallow`, it asks the Kubernetes API server for metadata only: name, namespace, labels, annotations, and owner references. The `spec`, `status`, and `data` of those objects never reach MeshSync or Meshery. Use it for types with many or large objects, such as ConfigMaps, or to keep Secret values out of Meshery while still discovering that the Secrets exist.
+
+{{% alert color="info" title="Requires a MeshSync release newer than v1.0.3" %}}
+MeshSync v1.0.3 and earlier ignore <code>tier-config</code> and fetch every watched type in full. In embedded mode, the MeshSync version is the one built into Meshery Server.
+{{% /alert %}}
+
+Set `depth` in the `tier-config` key, next to the whitelist. Like the whitelist, its value is a string that holds JSON:
+
+```yaml
+spec:
+  watch-list:
+    data:
+      whitelist: '[{"Resource":"configmaps.v1.","Events":["ADDED","MODIFIED","DELETED"]},{"Resource":"secrets.v1.","Events":["ADDED","MODIFIED","DELETED"]},{"Resource":"deployments.v1.apps","Events":["ADDED","MODIFIED","DELETED"]}]'
+      tier-config: '{"mode":"whitelist-blacklist","depth":{"configmaps.v1.":"shallow","secrets.v1.":"shallow"}}'
+```
+
+Here, ConfigMaps and Secrets are discovered as metadata only, and Deployments are still fetched in full.
+
+- **Include `mode`.** `whitelist-blacklist` leaves the rest of discovery as it is. Without `mode`, MeshSync uses `tiered`, which also changes how it discovers the custom resources of known infrastructure, such as Istio.
+- **Each value is `full` or `shallow`.** Types you don't list stay `full`.
+- **Some types must stay `full`:** `pods.v1.`, `services.v1.`, `customresourcedefinitions.v1.apiextensions.k8s.io`, and all custom resources. Setting one of them to `shallow` is an error.
+- **`shallow` needs a whitelist.** It has no effect on a type that isn't in the whitelist, or when you use a blacklist. MeshSync logs a warning and ignores the entry.
+- **Annotations are kept,** except `kubectl.kubernetes.io/last-applied-configuration`, which can contain a copy of the whole object.
+- **Data that Meshery already stored is not removed** when you change a type from `full` to `shallow`.
+- **Meshery UI doesn't show this setting.** Saving a watch-list there leaves `tier-config` in place, but `shallow` still applies only to types in the saved whitelist.
+
+Changes to `depth` apply without a restart. If a `tier-config` that sets `depth` has an error, the result depends on when MeshSync reads it:
+
+| When | What MeshSync does |
+| --- | --- |
+| While running | Logs an error and keeps the configuration already in use |
+| At startup | Logs an error, keeps the whitelist or blacklist, and ignores `tier-config`, so **every watched type is fetched in full** |
+
+In both cases, MeshSync applies the corrected configuration as soon as you save it. After a change, check the log for errors:
+
+```bash
+kubectl -n meshery logs deploy/meshery-meshsync | grep -iE 'depth|tier-config'
+```
+
+If Secret values must never reach Meshery, even after a configuration mistake, [exclude Secrets from discovery](#redacting-secret-contents) instead of making them `shallow`.
 
 ### Filtering output by namespace or resource type
 
@@ -382,7 +426,7 @@ The `kubectl` mechanisms in this guide still work, but Meshery writes the settin
 
 On large or busy clusters, tune in this order:
 
-1. **Narrow the watch-list.** This is the biggest lever: it reduces informer count, API server watch load, MeshSync memory, Broker traffic, and database size all at once. Blacklist high-churn types you do not need (`events.v1.` is a common first cut), or invert to a whitelist of exactly what you care about.
+1. **Narrow the watch-list.** This is the biggest lever: it reduces informer count, API server watch load, MeshSync memory, Broker traffic, and database size all at once. Blacklist high-churn types you do not need (`events.v1.` is a common first cut), or invert to a whitelist of exactly what you care about. For types whose metadata is enough, set their [discovery depth](#choosing-discovery-depth) to `shallow`.
 2. **Mind CRD churn.** MeshSync rebuilds its discovery pipeline when a CRD is added or removed - not on every CRD modification - so ordinary controllers that update CRD metadata (for example, cert-manager's CA injector refreshing `caBundle`) do not trigger re-discovery. Installing or uninstalling many CRDs at once, however, causes repeated rebuilds; schedule bulk CRD changes accordingly.
 3. **Use the output flags where the watch-list is not available.** `--outputResources` skips informer registration for excluded types entirely, making it a watch-side lever like a whitelist; `--outputNamespaces` trims publish volume (Broker traffic, database size) for namespaced objects while informers keep watching cluster-wide. Both shine in snapshot and standalone runs.
 4. **Enable content deduplication** (`MESHSYNC_BROKER_CONTENT_DEDUP=true`) on clusters where controllers rewrite objects without content changes, once you have weighed the [resync trade-off](#deduplicating-broker-traffic).
@@ -398,6 +442,7 @@ On large or busy clusters, tune in this order:
 | `Broker` `spec.size`, `spec.version` | Operator-driven StatefulSet rollout |
 | `MeshSync` `spec.version`, `spec.size`, `spec.broker` | Operator-driven Deployment update/rollout |
 | `MeshSync` `spec.watch-list` | Edit the [resource the agent reads](#scoping-discovery-with-the-watch-list), then restart the running MeshSync Deployment by name and namespace |
+| `MeshSync` [discovery depth](#choosing-discovery-depth) (`tier-config`, releases newer than v1.0.3) | Live; MeshSync rebuilds its pipeline automatically |
 | Env vars (`DEBUG`, `MESHSYNC_REDACT_SECRETS`, `MESHSYNC_BROKER_CONTENT_DEDUP`) | Setting them on the Deployment triggers an automatic rollout |
 | CRDs added/removed in the cluster | Live; MeshSync rebuilds its pipeline automatically |
 | Deployment mode (operator/embedded) | Meshery Server tears down and re-establishes MeshSync for that connection; the cluster's shared Operator stays installed |
@@ -427,7 +472,7 @@ In Meshery UI, the connection's MeshSync state should read **CONNECTED**; the me
 
 Several discovery and delivery controls are designed but not yet shipped. They are listed here so you can plan; none of the knobs below exist in current releases.
 
-- **Tiered, user-configurable discovery** ([meshery/meshsync#577](https://github.com/meshery/meshsync/issues/577)) - replaces flat discovery with a funnel: a cheap broad first pass, deeper inspection of what was found, and infrastructure-specific tiers activated only when the relevant platform is detected. Discovery depth becomes a per-resource setting, and watch-list changes are picked up live rather than on restart.
+- **Tiered, user-configurable discovery** ([meshery/meshsync#577](https://github.com/meshery/meshsync/issues/577)) - replaces flat discovery with a funnel: a cheap broad first pass, deeper inspection of what was found, and infrastructure-specific tiers activated only when the relevant platform is detected. The first part, a per-resource [discovery depth](#choosing-discovery-depth), is available in MeshSync releases newer than v1.0.3, which also pick up watch-list changes live rather than on restart.
 - **Rate-limited work queue** ([meshery/meshsync#578](https://github.com/meshery/meshsync/issues/578)) - a bounded queue between informers and the output path, decoupling a slow Broker from event ingestion, coalescing rapid successive updates, and introducing worker-count and queue-size knobs.
 - **Durable delivery via NATS JetStream** ([meshery/meshsync#580](https://github.com/meshery/meshsync/issues/580)) - at-least-once, replayable event delivery with configurable stream retention on the `Broker` resource, closing the gap described in [delivery semantics](#broker-sizing-and-delivery-semantics).
 - **Periodic reconciliation** ([meshery/meshsync#581](https://github.com/meshery/meshsync/issues/581)) - an optional timer-driven re-list that detects and publishes only genuine drift (including missed deletes), off by default with an enforced minimum interval.
