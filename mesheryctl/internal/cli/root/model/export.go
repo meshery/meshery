@@ -41,11 +41,11 @@ var exportModelCmd = &cobra.Command{
 	Long: `Export the registered model to the specified output type
 Find more information at: https://docs.meshery.io/reference/mesheryctl/model/export`,
 	Example: `
-// Export a model by name 
-mesheryctl model export [model-name] -o [oci|tar]  (default is oci)
+// Export a model by name (default output type is oci)
+mesheryctl model export [model-name] -o [oci|tar]
 
-// Export a model by name in JSON type
-mesheryctl model export [model-name] -t [yaml|json] (default is YAML)
+// Export a model by name in JSON type (default is YAML)
+mesheryctl model export [model-name] -t [yaml|json]
 
 // Export a model by name in YAML type in a specific location
 mesheryctl model export [model-name] -l [path-to-location]
