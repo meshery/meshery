@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/gofrs/uuid"
+	googleuuid "github.com/google/uuid"
 	meshkitBroker "github.com/meshery/meshkit/broker"
 	channelBroker "github.com/meshery/meshkit/broker/channel"
 	"github.com/meshery/meshkit/database"
@@ -853,38 +854,27 @@ func TestMeshsyncDataHandlerRunWaitsForTheEventsSubscription(t *testing.T) {
 	})
 }
 
-// subscriptionFailureBroker fails the subscription on one subject once, like a
-// transient broker error. It closes attempted when that happens, so a test can
-// act on the handler without racing the listener goroutine.
+// subscriptionFailureBroker fails every subscription on one subject, like a
+// connection that NATS has already closed.
 type subscriptionFailureBroker struct {
 	testMeshsyncBroker
 	failSubject string
-	attempted   chan struct{}
-	failed      bool
 }
 
 func (b *subscriptionFailureBroker) SubscribeWithChannel(subject, queue string, subscription chan *meshkitBroker.Message) error {
 	if subject == b.failSubject {
-		b.mu.Lock()
-		fail := !b.failed
-		b.failed = true
-		b.mu.Unlock()
-		if fail {
-			close(b.attempted)
-			return fmt.Errorf("nats: connection closed")
-		}
+		return fmt.Errorf("nats: connection closed")
 	}
 	return b.testMeshsyncBroker.SubscribeWithChannel(subject, queue, subscription)
 }
 
-// TestMeshsyncDataHandlerResumeSkipsAFailedSubscription: when a subscription
-// fails, its listener exits, so a resume must not subscribe its channel:
-// nothing reads it, and the broker would block on it once it fills.
-func TestMeshsyncDataHandlerResumeSkipsAFailedSubscription(t *testing.T) {
-	subjects := []string{meshsyncEventsSubject, MeshsyncStoreUpdatesSubject}
-	for _, failSubject := range subjects {
+// TestMeshsyncDataHandlerRunReportsAFailedSubscription: a handler that listens
+// to only one of its subjects misses data, so Run has to fail and stop it
+// instead of leaving it attached.
+func TestMeshsyncDataHandlerRunReportsAFailedSubscription(t *testing.T) {
+	for _, failSubject := range []string{meshsyncEventsSubject, MeshsyncStoreUpdatesSubject} {
 		t.Run(failSubject, func(t *testing.T) {
-			broker := &subscriptionFailureBroker{failSubject: failSubject, attempted: make(chan struct{})}
+			broker := &subscriptionFailureBroker{failSubject: failSubject}
 			handler := &MeshsyncDataHandler{
 				broker:     broker,
 				log:        &fakeMeshsyncLogger{},
@@ -892,24 +882,17 @@ func TestMeshsyncDataHandlerResumeSkipsAFailedSubscription(t *testing.T) {
 				stopOnce:   &sync.Once{},
 				listenerWg: &sync.WaitGroup{},
 			}
-			if err := handler.Run(); err != nil {
-				t.Fatalf("Run() returned error: %v", err)
+			err := handler.Run()
+			if err == nil || meshkitErrors.GetCode(err) != ErrBrokerSubscriptionCode {
+				t.Fatalf("Run() = %v, want the failed subscription", err)
 			}
-			defer handler.Stop()
-			// Wait for the failed attempt, so the listener is not still starting
-			// when the subscriptions are paused and resumed.
-			<-broker.attempted
-
-			handler.PauseSubscriptions()
-			handler.ResumeSubscriptions()
-			for _, subject := range subjects {
-				want := 1
-				if subject == failSubject {
-					want = 0
-				}
-				if n := broker.subscriptionCount(subject); n != want {
-					t.Fatalf("%d subscriptions on %s after a resume, want %d", n, subject, want)
-				}
+			if !broker.isClosed() {
+				t.Fatal("the broker connection was left open")
+			}
+			broker.mu.Lock()
+			defer broker.mu.Unlock()
+			if broker.published != 0 {
+				t.Fatal("asked MeshSync for data without both subscriptions")
 			}
 		})
 	}
@@ -949,9 +932,11 @@ func TestMeshsyncEventErrorWrappedWithMeshKit(t *testing.T) {
 	handler.listenerWg = &sync.WaitGroup{}
 	handler.listenerWg.Add(1)
 
-	subscribed := make(chan struct{})
+	subscribed := make(chan error)
 	go handler.subscribeToMeshsyncEvents(subscribed)
-	<-subscribed
+	if err := <-subscribed; err != nil {
+		t.Fatalf("subscribe: %v", err)
+	}
 
 	broker.mu.Lock()
 	if len(broker.subscriptions) == 0 {
@@ -996,11 +981,13 @@ func TestMeshsyncStoreUpdatesErrorWrappedWithMeshKit(t *testing.T) {
 	handler.listenerWg = &sync.WaitGroup{}
 	handler.listenerWg.Add(1)
 
-	statusChan := make(chan bool)
+	statusChan := make(chan error)
 	go handler.subsribeToStoreUpdates(statusChan)
 
 	// Wait for subscription to establish
-	<-statusChan
+	if err := <-statusChan; err != nil {
+		t.Fatalf("subscribe: %v", err)
+	}
 
 	broker.mu.Lock()
 	if len(broker.subscriptions) == 0 {
@@ -1044,11 +1031,13 @@ func TestMeshsyncStoreUpdatesNonErrorObjectWrapped(t *testing.T) {
 	handler.listenerWg = &sync.WaitGroup{}
 	handler.listenerWg.Add(1)
 
-	statusChan := make(chan bool)
+	statusChan := make(chan error)
 	go handler.subsribeToStoreUpdates(statusChan)
 
 	// Wait for subscription to establish
-	<-statusChan
+	if err := <-statusChan; err != nil {
+		t.Fatalf("subscribe: %v", err)
+	}
 
 	broker.mu.Lock()
 	if len(broker.subscriptions) == 0 {
@@ -1142,6 +1131,157 @@ func TestReplaceMeshsyncResourceConfigMapContent(t *testing.T) {
 	}
 }
 
+func TestReplaceMeshsyncResourceClearsRemovedValues(t *testing.T) {
+	designID := googleuuid.New()
+	newResource := func(kind, version string) *meshsyncmodel.KubernetesResource {
+		return &meshsyncmodel.KubernetesResource{
+			APIVersion: "v1", Kind: kind, ClusterID: "cluster",
+			KubernetesResourceMeta: &meshsyncmodel.KubernetesResourceObjectMeta{
+				Name: "app", Namespace: "default", UID: "uid", ResourceVersion: version,
+			},
+		}
+	}
+	send := func(t *testing.T, handler *MeshsyncDataHandler, event meshkitBroker.EventType, obj *meshsyncmodel.KubernetesResource) {
+		t.Helper()
+		require.NoError(t, handler.meshsyncEventsAccumulator(&meshkitBroker.Message{EventType: event, Object: obj}))
+	}
+
+	for _, tt := range []struct {
+		name, kind string
+		snapshot   bool
+	}{
+		{name: "Secret event", kind: "Secret"},
+		{name: "Secret snapshot", kind: "Secret", snapshot: true},
+		{name: "Service event", kind: "Service"},
+		{name: "Service snapshot", kind: "Service", snapshot: true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			db := newMeshSyncTestDB(t)
+			handler := newTestMeshsyncHandler(t, nil, nil)
+			handler.dbHandler = *db
+
+			obj := newResource(tt.kind, "1")
+			obj.PatternResource = &designID
+			if tt.kind == "Secret" {
+				obj.Data = `{"password":"b2xk"}`
+			}
+			send(t, handler, meshkitBroker.Add, obj)
+
+			var stored meshsyncmodel.KubernetesResource
+			require.NoError(t, db.First(&stored).Error)
+			require.Equal(t, obj.Data, stored.Data)
+			require.NotNil(t, stored.PatternResource)
+
+			if tt.snapshot {
+				require.NoError(t, handler.persistStoreUpdate(newResource(tt.kind, "2")))
+			} else {
+				send(t, handler, meshkitBroker.Update, newResource(tt.kind, "2"))
+			}
+
+			stored = meshsyncmodel.KubernetesResource{}
+			require.NoError(t, db.Preload("KubernetesResourceMeta").First(&stored).Error)
+			require.NotNil(t, stored.KubernetesResourceMeta)
+			assert.Equal(t, "2", stored.KubernetesResourceMeta.ResourceVersion)
+			assert.Empty(t, stored.Data, "old data should be cleared")
+			assert.Nil(t, stored.PatternResource, "old design link should be cleared")
+		})
+	}
+}
+
+func TestStaleLiveEventKeepsNewerSnapshot(t *testing.T) {
+	designID := googleuuid.New()
+	newSecret := func(uid, version string) *meshsyncmodel.KubernetesResource {
+		return &meshsyncmodel.KubernetesResource{
+			APIVersion: "v1", Kind: "Secret", ClusterID: "cluster",
+			KubernetesResourceMeta: &meshsyncmodel.KubernetesResourceObjectMeta{
+				Name: "app", Namespace: "default", UID: uid, ResourceVersion: version,
+			},
+		}
+	}
+
+	for _, tt := range []struct {
+		name, uid, version, data string
+		event                    meshkitBroker.EventType
+		wantKept                 bool
+	}{
+		{name: "older update", event: meshkitBroker.Update, uid: "uid", version: "101", wantKept: true},
+		{name: "older add", event: meshkitBroker.Add, uid: "uid", version: "101", wantKept: true},
+		{name: "newer update", event: meshkitBroker.Update, uid: "uid", version: "103"},
+		{name: "newer add", event: meshkitBroker.Add, uid: "uid", version: "103"},
+		{name: "version that cannot be compared", event: meshkitBroker.Update, uid: "uid", version: "opaque"},
+		{name: "older update with another UID", event: meshkitBroker.Update, uid: "new-uid", version: "101", data: `{"password":"b3RoZXI="}`},
+		{name: "older add with another UID", event: meshkitBroker.Add, uid: "new-uid", version: "101", data: `{"password":"b3RoZXI="}`},
+		{name: "older update without a UID", event: meshkitBroker.Update, version: "101"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			db := newMeshSyncTestDB(t)
+			handler := newTestMeshsyncHandler(t, nil, nil)
+			handler.dbHandler = *db
+
+			snapshot := newSecret("uid", "102")
+			snapshot.Data = `{"password":"bmV3"}`
+			snapshot.PatternResource = &designID
+			require.NoError(t, handler.persistStoreUpdate(snapshot))
+
+			event := newSecret(tt.uid, tt.version)
+			event.Data = tt.data
+			require.NoError(t, handler.meshsyncEventsAccumulator(&meshkitBroker.Message{EventType: tt.event, Object: event}))
+
+			var stored meshsyncmodel.KubernetesResource
+			require.NoError(t, db.Preload("KubernetesResourceMeta").First(&stored).Error)
+			require.NotNil(t, stored.KubernetesResourceMeta)
+			if tt.wantKept {
+				assert.Equal(t, "102", stored.KubernetesResourceMeta.ResourceVersion)
+				assert.Equal(t, `{"password":"bmV3"}`, stored.Data)
+				require.NotNil(t, stored.PatternResource)
+				assert.Equal(t, designID, *stored.PatternResource)
+				return
+			}
+			assert.Equal(t, tt.version, stored.KubernetesResourceMeta.ResourceVersion)
+			if tt.uid != "" {
+				assert.Equal(t, tt.uid, stored.KubernetesResourceMeta.UID)
+			}
+			assert.Equal(t, tt.data, stored.Data)
+			assert.Nil(t, stored.PatternResource)
+		})
+	}
+}
+
+func TestStaleAddIsNotRegistered(t *testing.T) {
+	db := newMeshSyncTestDB(t)
+	handler := newTestMeshsyncHandler(t, nil, nil)
+	handler.dbHandler = *db
+
+	original := GetMeshSyncRegistrationQueue()
+	t.Cleanup(func() { registrationQueue = original })
+
+	synctest.Test(t, func(t *testing.T) {
+		queue := NewMeshSyncRegistrationQueue(3)
+		registrationQueue = queue
+
+		// Create the row, then send an older and a newer Add for it.
+		for _, version := range []string{"102", "101", "103"} {
+			require.NoError(t, handler.meshsyncEventsAccumulator(&meshkitBroker.Message{
+				EventType: meshkitBroker.Add,
+				Object: &meshsyncmodel.KubernetesResource{
+					APIVersion: "v1", Kind: "Service", ClusterID: "cluster",
+					KubernetesResourceMeta: &meshsyncmodel.KubernetesResourceObjectMeta{
+						Name: "app", Namespace: "default", UID: "uid", ResourceVersion: version,
+					},
+				},
+			}))
+		}
+		synctest.Wait()
+		queue.Close()
+
+		var registered []string
+		for data := range queue.RegChan {
+			registered = append(registered, data.Obj.KubernetesResourceMeta.ResourceVersion)
+		}
+		assert.ElementsMatch(t, []string{"102", "103"}, registered)
+	})
+}
+
 func TestReplaceMeshsyncResourceRejectsMissingIdentity(t *testing.T) {
 	handler := &MeshsyncDataHandler{}
 	for _, obj := range []*meshsyncmodel.KubernetesResource{
@@ -1231,7 +1371,7 @@ func TestPersistStoreUpdateFreshness(t *testing.T) {
 			}
 			var cachedID string
 			if !tt.missingRow {
-				cached := resource(tt.snapshotVersion, "cached", blob)
+				cached := resource(tt.liveVersion, "cached", blob)
 				require.NoError(t, db.Create(cached).Error)
 				cachedID = cached.ID
 				live := resource(tt.liveVersion, "live", "")

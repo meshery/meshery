@@ -3,13 +3,15 @@ package kubernetes
 import (
 	"context"
 	"fmt"
-	"time"
+	"reflect"
 
 	"github.com/gofrs/uuid"
 	"github.com/meshery/meshery/server/machines"
 	"github.com/meshery/meshery/server/models"
 	"github.com/meshery/meshery/server/models/connections"
 	"github.com/meshery/meshkit/models/events"
+	mesherykube "github.com/meshery/meshkit/utils/kubernetes"
+	controllersconfig "github.com/meshery/schemas/models/v1alpha1/controllers_config"
 	"github.com/spf13/viper"
 )
 
@@ -205,20 +207,21 @@ func (ca *ConnectAction) Execute(ctx context.Context, machineCtx interface{}, da
 			// and the MeshSync deployment. An empty resolved configuration is
 			// applied too: it withdraws previously-applied fields (cleared
 			// while the connection was down) and heals drift. Targets that do
-			// not exist yet (the operator is still coming up) are skipped and
-			// re-applied on the next connect or configuration change.
+			// not exist yet (the operator is still coming up) are skipped, and
+			// the settings waiting for them are retried in the background.
 			if meshsyncDeploymentMode == connections.MeshsyncDeploymentModeOperator && controllersConfigResolved && lifecycleCtx.Err() == nil {
 				kubeClient, errClient := k8sCtx.GenerateKubeHandler()
 				if errClient != nil {
 					machinectx.log.Error(ErrConnectAction(errClient))
 				} else if lifecycleCtx.Err() == nil {
+					prepare := controllersConfigPrepare(machinectx, lifecycleCtx, k8sCtx, mergedControllersConfig, kubeClient)
 					// Derive from the connection's lifecycle context so Disconnect/Delete
 					// cancels in-flight cluster applies without tying them to the HTTP request.
-					applyCtx, cancelApply := context.WithTimeout(lifecycleCtx, 2*time.Minute)
-					if _, errApply := models.ApplyControllersConfigToCluster(applyCtx, machinectx.log, kubeClient, mergedControllersConfig); errApply != nil {
+					// The settings may have been saved again since they were resolved above.
+					readSaved := SavedControllersConfig(provider, token, connectionID, machinectx.MesheryCtrlsHelper)
+					if _, errApply := machinectx.ApplyControllersConfig(lifecycleCtx, lifecycleCtx, prepare, readSaved, nil); errApply != nil {
 						machinectx.log.Error(errApply)
 					}
-					cancelApply()
 				}
 			}
 
@@ -284,4 +287,28 @@ func (ca *ConnectAction) Execute(ctx context.Context, machineCtx interface{}, da
 
 func (ca *ConnectAction) ExecuteOnExit(ctx context.Context, machineCtx interface{}, data interface{}) (machines.EventType, *events.Event, error) {
 	return machines.NoOp, nil, nil
+}
+
+// controllersConfigPrepare returns the prepare step of a connect apply. When the
+// settings the apply reads differ from the attached ones, it reconciles the
+// operator chart version from them, unless the lifecycle has ended. It uses the
+// k8sCtx that kubeClient was made from, so the chart and the other settings go to
+// the same cluster even if the connection's context was replaced meanwhile.
+func controllersConfigPrepare(machinectx *MachineCtx, lifecycleCtx context.Context, k8sCtx models.K8sContext, attached *controllersconfig.MesheryControllersConfig, kubeClient *mesherykube.Client) ControllersConfigPrepareFunc {
+	return func(saved *controllersconfig.MesheryControllersConfig) (*mesherykube.Client, error) {
+		if reflect.DeepEqual(saved, attached) {
+			return kubeClient, nil
+		}
+		_, _ = machinectx.WithConnectedK8sContext(func(models.K8sContext) error {
+			if lifecycleCtx.Err() != nil {
+				return nil
+			}
+			machinectx.MesheryCtrlsHelper.SetControllersConfig(saved)
+			if _, _, err := machinectx.MesheryCtrlsHelper.ReconcileOperatorChartVersion(k8sCtx, machinectx.OperatorTracker); err != nil {
+				machinectx.log.Error(err)
+			}
+			return nil
+		})
+		return kubeClient, nil
+	}
 }

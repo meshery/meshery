@@ -1663,7 +1663,10 @@ func (h *Handler) ExportModel(rw http.ResponseWriter, r *http.Request) {
 		comp.Model = patternutils.ModelV1beta1ToV1beta2(model)
 		_, err := comp.WriteComponentDefinition(componentsDir, outputFormat)
 		if err != nil {
-			h.log.Error(err)
+			exportErr := ErrExportModel(err, "component definition write")
+			h.log.Error(exportErr)
+			writeMeshkitError(rw, exportErr, http.StatusInternalServerError)
+			return
 		}
 
 	}
@@ -1671,7 +1674,10 @@ func (h *Handler) ExportModel(rw http.ResponseWriter, r *http.Request) {
 		rel.Model = model.ToReference()
 		err := rel.WriteRelationshipDefinition(relationshipsDir, outputFormat)
 		if err != nil {
-			h.log.Error(err)
+			exportErr := ErrExportModel(err, "relationship definition write")
+			h.log.Error(exportErr)
+			writeMeshkitError(rw, exportErr, http.StatusInternalServerError)
+			return
 		}
 
 	}

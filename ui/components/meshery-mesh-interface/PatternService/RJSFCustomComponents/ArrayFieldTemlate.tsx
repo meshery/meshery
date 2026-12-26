@@ -241,6 +241,7 @@ const DefaultNormalArrayFieldTemplate = (props: ArrayFieldTemplateProps) => {
                   <Box mt={2}>
                     <IconButton
                       className="array-item-add"
+                      aria-label="Add item"
                       onClick={
                         typeof props.onAddClick === 'function' ? props.onAddClick : undefined
                       }

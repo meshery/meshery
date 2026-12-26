@@ -8314,6 +8314,23 @@
       "suggestedRemediation": [
         "Pass a pattern to the save"
       ]
+    },
+    {
+      "code": "meshery-server-1539",
+      "moniker": "ErrConnectionKindConflictCode",
+      "component": {
+        "name": "meshery-server",
+        "type": "component"
+      },
+      "numericCode": "1539",
+      "severity": "alert",
+      "shortDescription": "A connection cannot be saved under the ID of a connection of another kind",
+      "probableCause": [
+        "The connection ID is already used by a connection of another kind"
+      ],
+      "suggestedRemediation": [
+        "Register the connection under a new ID, or delete the existing connection first"
+      ]
     }
   ],
   "schemaVersion": 2

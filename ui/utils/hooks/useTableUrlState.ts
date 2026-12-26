@@ -222,5 +222,10 @@ export function useTableUrlState<F extends Record<string, string> = Record<strin
     [buildRowDeepLink, notify],
   );
 
-  return { tableState, updateTableState, copyRowDeepLink, buildRowDeepLink };
+  const setPageSize = useCallback(
+    (pageSize: number) => updateTableState({ pageSize, page: 0 }),
+    [updateTableState],
+  );
+
+  return { tableState, updateTableState, setPageSize, copyRowDeepLink, buildRowDeepLink };
 }

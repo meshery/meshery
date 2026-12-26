@@ -562,6 +562,7 @@ func TestFormatTime(t *testing.T) {
 		want     string
 	}{
 		{name: "nil timestamp returns fallback", ts: nil, layout: "01-02-2006", fallback: "N/A", want: "N/A"},
+		{name: "zero timestamp returns fallback", ts: &time.Time{}, layout: "2006-01-02 15:04:05", fallback: "N/A", want: "N/A"},
 		{name: "non-nil date formatted", ts: &ts, layout: "01-02-2006", fallback: "N/A", want: "01-02-2025"},
 		{name: "non-nil datetime formatted", ts: &ts, layout: "01-02-2006 15:04:05", fallback: "N/A", want: "01-02-2025 03:04:05"},
 	}

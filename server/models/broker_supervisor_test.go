@@ -14,6 +14,7 @@ import (
 	"github.com/meshery/meshkit/broker/nats"
 	"github.com/meshery/meshkit/database"
 	"github.com/meshery/meshkit/models/controllers"
+	"github.com/meshery/meshkit/models/events"
 	mesherykube "github.com/meshery/meshkit/utils/kubernetes"
 	"github.com/meshery/schemas/models/core"
 	"gorm.io/driver/sqlite"
@@ -39,6 +40,7 @@ type liveBroker struct {
 	// A test uses it to change the world while the supervisor is
 	// re-resolving, between its stale check and its rebuild.
 	onResolve func()
+	onToken   func()
 }
 
 // accepts reports whether the broker accepts a token for a new connection.
@@ -82,8 +84,12 @@ func (b *liveBroker) GetPublicEndpoint() (string, error) {
 
 func (b *liveBroker) GetToken() (string, error) {
 	b.mu.Lock()
-	defer b.mu.Unlock()
-	return b.token, nil
+	token, onToken := b.token, b.onToken
+	b.mu.Unlock()
+	if onToken != nil {
+		onToken()
+	}
+	return token, nil
 }
 
 func (b *liveBroker) recreate(endpoint, token string) {
@@ -101,6 +107,15 @@ type natsConn struct {
 	mu         sync.Mutex
 	connected  bool
 	publishErr error
+	// subscribeErr fails every subscription, like a connection that NATS closed.
+	subscribeErr error
+}
+
+func (c *natsConn) SubscribeWithChannel(subject, queue string, subscription chan *meshkitBroker.Message) error {
+	if c.subscribeErr != nil {
+		return c.subscribeErr
+	}
+	return c.testMeshsyncBroker.SubscribeWithChannel(subject, queue, subscription)
 }
 
 func (c *natsConn) IsConnected() bool {
@@ -123,6 +138,8 @@ type brokerDialer struct {
 	mu         sync.Mutex
 	conns      []*natsConn
 	publishErr error
+	// subscribeErr fails the subscriptions of every new connection.
+	subscribeErr error
 	// acceptToken reports whether the broker accepts a token for a new
 	// connection. A nil func accepts every token. A connection dialed with an
 	// accepted token reports connected, standing in for the NATS client
@@ -133,7 +150,7 @@ type brokerDialer struct {
 func (d *brokerDialer) dial(opts nats.Options) (meshkitBroker.Handler, error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	c := &natsConn{testMeshsyncBroker: &testMeshsyncBroker{}, opts: opts, publishErr: d.publishErr}
+	c := &natsConn{testMeshsyncBroker: &testMeshsyncBroker{}, opts: opts, publishErr: d.publishErr, subscribeErr: d.subscribeErr}
 	if d.acceptToken == nil || d.acceptToken(opts.Token) {
 		c.connected = true
 	}
@@ -197,6 +214,404 @@ func stopped(target *brokerTarget) bool {
 		return true
 	default:
 		return false
+	}
+}
+
+func TestBrokerStartupRetriesWhenTokenAppears(t *testing.T) {
+	mch, broker, dialer := supervisedConnection(t)
+	mch.brokerRecheckInterval = 10 * time.Millisecond
+	broker.recreate(oldBrokerEndpoint, "")
+
+	lifecycle, stopLifecycle := context.WithCancel(context.Background())
+	defer stopLifecycle()
+	ctx := WithLifecycleContext(context.Background(), lifecycle)
+	request, finishRequest := context.WithCancel(context.WithValue(ctx, TokenCtxKey, "first-provider-token"))
+	k8sContext := K8sContext{ID: "ctx-1", Name: "remote"}
+	mch.AddMeshsyncDataHandlers(request, k8sContext, uuid.Nil, uuid.Nil, nil)
+	finishRequest()
+	latest, finishLatest := context.WithCancel(context.WithValue(ctx, TokenCtxKey, "latest-provider-token"))
+	mch.AddMeshsyncDataHandlers(latest, k8sContext, uuid.Nil, uuid.Nil, nil)
+	finishLatest()
+	if opened := dialer.opened(); len(opened) != 0 {
+		t.Fatalf("opened %d connections before the broker token was ready", len(opened))
+	}
+
+	broker.recreate(oldBrokerEndpoint, "ready-token")
+	deadline := time.After(2 * time.Second)
+	ticker := time.NewTicker(10 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-deadline:
+			t.Fatal("MeshSync did not attach after the broker token became available")
+		case <-ticker.C:
+			mch.meshsyncMutex.Lock()
+			handler := mch.ctxMeshsyncDataHandler
+			connected := handler != nil && handler.IsConnected()
+			mch.meshsyncMutex.Unlock()
+			if connected {
+				if handler.Token != "latest-provider-token" {
+					t.Fatal("MeshSync did not use the latest inputs from the same session")
+				}
+				opened := dialer.opened()
+				if len(opened) != 1 || opened[0].opts.Token != "ready-token" {
+					t.Fatalf("expected one connection with the new broker token, opened %d connections", len(opened))
+				}
+				return
+			}
+		}
+	}
+}
+
+func TestBrokerStartupRetryReplacesLifecycle(t *testing.T) {
+	mch, broker, dialer := supervisedConnection(t)
+	mch.brokerRecheckInterval = 10 * time.Millisecond
+	broker.recreate(oldBrokerEndpoint, "")
+
+	k8sContext := K8sContext{ID: "ctx-1", Name: "remote"}
+	first, stopFirst := context.WithCancel(context.Background())
+	defer stopFirst()
+	firstRequest := WithLifecycleContext(context.WithValue(context.Background(), TokenCtxKey, "first-provider-token"), first)
+	mch.AddMeshsyncDataHandlers(firstRequest, k8sContext, uuid.Nil, uuid.Nil, nil)
+
+	second, stopSecond := context.WithCancel(context.Background())
+	defer stopSecond()
+	secondRequest := WithLifecycleContext(context.WithValue(context.Background(), TokenCtxKey, "second-provider-token"), second)
+	mch.AddMeshsyncDataHandlers(secondRequest, k8sContext, uuid.Nil, uuid.Nil, nil)
+
+	stopFirst()
+	broker.recreate(oldBrokerEndpoint, "ready-token")
+	deadline := time.After(2 * time.Second)
+	ticker := time.NewTicker(10 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-deadline:
+			t.Fatal("MeshSync did not attach after the startup lifecycle was replaced")
+		case <-ticker.C:
+			mch.meshsyncMutex.Lock()
+			handler := mch.ctxMeshsyncDataHandler
+			connected := handler != nil && handler.IsConnected()
+			mch.meshsyncMutex.Unlock()
+			if !connected {
+				continue
+			}
+			if handler.Token != "second-provider-token" {
+				t.Fatal("MeshSync did not use the replacement lifecycle's inputs")
+			}
+			opened := dialer.opened()
+			if len(opened) != 1 || opened[0].opts.Token != "ready-token" {
+				t.Fatalf("expected one connection with the ready broker token, opened %d connections", len(opened))
+			}
+			return
+		}
+	}
+}
+
+func TestBrokerStartupRetryStopsWhenConnectionChanges(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		cancel func(*MesheryControllersHelper, context.CancelFunc)
+	}{
+		{"remove", func(mch *MesheryControllersHelper, _ context.CancelFunc) {
+			mch.RemoveMeshSyncDataHandler(context.Background(), "ctx-1")
+		}},
+		{"embedded", func(mch *MesheryControllersHelper, _ context.CancelFunc) {
+			mch.SetMeshsyncDeploymentMode(connections.MeshsyncDeploymentModeEmbedded)
+		}},
+		{"new session", func(mch *MesheryControllersHelper, _ context.CancelFunc) {
+			mch.SetMeshsyncSessionEpoch(1)
+		}},
+		{"lifecycle canceled", func(_ *MesheryControllersHelper, stop context.CancelFunc) { stop() }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			mch, broker, dialer := supervisedConnection(t)
+			mch.brokerRecheckInterval = 10 * time.Millisecond
+			broker.recreate(oldBrokerEndpoint, "")
+			lifecycle, stop := context.WithCancel(context.Background())
+			defer stop()
+			ctx := WithLifecycleContext(context.Background(), lifecycle)
+			mch.AddMeshsyncDataHandlers(ctx, K8sContext{ID: "ctx-1", Name: "remote"}, uuid.Nil, uuid.Nil, nil)
+			mch.meshsyncMutex.Lock()
+			pending := mch.brokerStartupRetry
+			mch.meshsyncMutex.Unlock()
+			if pending == nil {
+				t.Fatal("expected a pending startup retry")
+			}
+
+			tc.cancel(mch, stop)
+			broker.recreate(oldBrokerEndpoint, "ready-token")
+			select {
+			case <-pending.ctx.Done():
+			case <-time.After(2 * time.Second):
+				t.Fatal("startup retry did not stop after the connection changed")
+			}
+			// A retry that survived the change would reattach within this window:
+			// the recheck interval is 10ms, so it gets about 20 chances.
+			time.Sleep(200 * time.Millisecond)
+			if mch.retryBrokerStartup(pending) {
+				t.Fatal("a stale startup retry was accepted")
+			}
+			mch.meshsyncMutex.Lock()
+			hasHandler := mch.ctxMeshsyncDataHandler != nil
+			mch.meshsyncMutex.Unlock()
+			if hasHandler {
+				t.Fatal("the canceled startup retry attached a data handler")
+			}
+			if opened := dialer.opened(); len(opened) != 0 {
+				t.Fatalf("opened %d connections after the initial attach was canceled", len(opened))
+			}
+		})
+	}
+}
+
+func TestBrokerStartupRetryDoesNotBlockModeChange(t *testing.T) {
+	for _, read := range []string{"token", "endpoint"} {
+		t.Run(read, func(t *testing.T) {
+			testBrokerStartupBlockedRead(t, read)
+		})
+	}
+}
+
+func testBrokerStartupBlockedRead(t *testing.T, read string) {
+	t.Helper()
+	mch, broker, dialer := supervisedConnection(t)
+	mch.brokerRecheckInterval = 10 * time.Millisecond
+	broker.recreate(oldBrokerEndpoint, "")
+	ctx := context.Background()
+	mch.AddMeshsyncDataHandlers(ctx, K8sContext{ID: "ctx-1", Name: "remote"}, uuid.Nil, uuid.Nil, nil)
+	mch.meshsyncMutex.Lock()
+	pending := mch.brokerStartupRetry
+	mch.meshsyncMutex.Unlock()
+	if pending == nil {
+		t.Fatal("expected a pending startup retry")
+	}
+
+	reading, release := make(chan struct{}), make(chan struct{})
+	var releaseOnce sync.Once
+	releaseRead := func() { releaseOnce.Do(func() { close(release) }) }
+	defer releaseRead()
+	var started sync.Once
+	broker.mu.Lock()
+	broker.token, broker.acceptedToken = "ready-token", "ready-token"
+	blockRead := func() {
+		started.Do(func() { close(reading) })
+		<-release
+	}
+	if read == "token" {
+		broker.onToken = blockRead
+	} else {
+		broker.onResolve = blockRead
+	}
+	broker.mu.Unlock()
+	select {
+	case <-reading:
+	case <-time.After(2 * time.Second):
+		t.Fatalf("the retry did not reach the broker %s read", read)
+	}
+
+	changed := make(chan struct{})
+	go func() {
+		mch.SetMeshsyncDeploymentMode(connections.MeshsyncDeploymentModeEmbedded)
+		mch.RemoveMeshSyncDataHandler(ctx, "ctx-1")
+		close(changed)
+	}()
+	select {
+	case <-changed:
+	case <-time.After(2 * time.Second):
+		t.Fatal("the blocked broker read prevented the mode change and removal")
+	}
+	releaseRead()
+	if mch.retryBrokerStartup(pending) {
+		t.Fatal("the stale token read could still attach")
+	}
+	mch.meshsyncMutex.Lock()
+	hasHandler := mch.ctxMeshsyncDataHandler != nil
+	mch.meshsyncMutex.Unlock()
+	if hasHandler || len(dialer.opened()) != 0 {
+		t.Fatal("the stale token read established a connection after the mode change")
+	}
+}
+
+func pendingBrokerStartup(t *testing.T, mch *MesheryControllersHelper, ctx context.Context) *brokerStartupRetry {
+	t.Helper()
+	mch.AddMeshsyncDataHandlers(ctx, K8sContext{ID: "ctx-1", Name: "remote"}, uuid.Nil, uuid.Nil, nil)
+	mch.meshsyncMutex.Lock()
+	defer mch.meshsyncMutex.Unlock()
+	if mch.brokerStartupRetry == nil {
+		t.Fatal("expected a pending startup retry")
+	}
+	return mch.brokerStartupRetry
+}
+
+func TestBrokerStartupRetryWaitsForEndpoint(t *testing.T) {
+	t.Setenv("MESHERY_MANAGED_BROKER_PORTFORWARD", "false")
+	mch, broker, dialer := supervisedConnection(t)
+	broker.recreate(oldBrokerEndpoint, "")
+	pending := pendingBrokerStartup(t, mch, context.Background())
+
+	broker.recreate("", "ready-token")
+	if !mch.retryBrokerStartup(pending) || len(dialer.opened()) != 0 {
+		t.Fatal("startup retry should keep waiting for an endpoint without opening a connection")
+	}
+	broker.recreate(newBrokerEndpoint, "ready-token")
+	tokenReads := 0
+	broker.onToken = func() { tokenReads++ }
+	if mch.retryBrokerStartup(pending) {
+		t.Fatal("startup retry should end once the endpoint is usable")
+	}
+	opened := dialer.opened()
+	if len(opened) != 1 || tokenReads != 1 || opened[0].opts.Token != "ready-token" ||
+		!slices.Contains(opened[0].opts.URLS, newBrokerEndpoint) {
+		t.Fatalf("expected one token read and one connection to the restored endpoint, got %d reads and %d connections", tokenReads, len(opened))
+	}
+}
+
+// The first attempt can run after the token exists but before the broker has an
+// endpoint. Nothing else looks for the endpoint later, so the retry has to.
+func TestBrokerStartupRetryStartsWithoutAnEndpoint(t *testing.T) {
+	t.Setenv("MESHERY_MANAGED_BROKER_PORTFORWARD", "false")
+	mch, broker, dialer := supervisedConnection(t)
+	broker.recreate("", "ready-token")
+	published := subscribeSystemEvents(t, mch)
+	pending := pendingBrokerStartup(t, mch, context.Background())
+	for i := 0; i < 2; i++ {
+		if !mch.retryBrokerStartup(pending) {
+			t.Fatal("startup retry should keep waiting for an endpoint")
+		}
+	}
+	if got := eventDescriptions(t, published); !slices.Equal(got, []string{"Meshery Broker unreachable"}) {
+		t.Fatalf("events = %q, want one warning", got)
+	}
+
+	broker.recreate(oldBrokerEndpoint, "ready-token")
+	if mch.retryBrokerStartup(pending) {
+		t.Fatal("startup retry should end once the endpoint is usable")
+	}
+	if len(dialer.opened()) != 1 || mch.brokerTarget == nil {
+		t.Fatal("expected one supervised connection to the new endpoint")
+	}
+}
+
+// A handler that fails to start is closed and tried again. It is reported once,
+// not on every attempt.
+func TestBrokerStartupRetryContinuesAfterFailedStart(t *testing.T) {
+	t.Run("data request fails", func(t *testing.T) {
+		testBrokerStartupRetryAfterFailedStart(t, func(d *brokerDialer, err error) { d.publishErr = err })
+	})
+	t.Run("subscription fails", func(t *testing.T) {
+		testBrokerStartupRetryAfterFailedStart(t, func(d *brokerDialer, err error) { d.subscribeErr = err })
+	})
+}
+
+func testBrokerStartupRetryAfterFailedStart(t *testing.T, failStartsWith func(*brokerDialer, error)) {
+	t.Helper()
+	mch, _, dialer := supervisedConnection(t)
+	failStartsWith(dialer, errors.New("connection closed"))
+	published := subscribeSystemEvents(t, mch)
+	pending := pendingBrokerStartup(t, mch, context.Background())
+	for i := 0; i < 2; i++ {
+		if !mch.retryBrokerStartup(pending) {
+			t.Fatal("startup retry should continue after a failed start")
+		}
+	}
+	if got := eventDescriptions(t, published); !slices.Equal(got, []string{"Unable to connect MeshSync"}) {
+		t.Fatalf("events = %q, want the failure once", got)
+	}
+	for _, conn := range dialer.opened() {
+		if !conn.isClosed() {
+			t.Fatal("the connection of a failed start was left open")
+		}
+	}
+
+	dialer.mu.Lock()
+	failStartsWith(dialer, nil)
+	dialer.mu.Unlock()
+	if mch.retryBrokerStartup(pending) {
+		t.Fatal("startup retry should end once the handler has started")
+	}
+	opened := dialer.opened()
+	if len(opened) != 4 || opened[3].isClosed() || mch.brokerTarget == nil || mch.brokerStartupRetry != nil {
+		t.Fatal("expected the fourth connection to be attached and supervised")
+	}
+}
+
+// eventDescriptions drains the events published so far.
+func eventDescriptions(t *testing.T, published <-chan any) []string {
+	t.Helper()
+	var got []string
+	for {
+		select {
+		case msg := <-published:
+			event, ok := msg.(*events.Event)
+			if !ok {
+				t.Fatalf("published %T, want an event", msg)
+			}
+			got = append(got, event.Description)
+		case <-time.After(100 * time.Millisecond):
+			return got
+		}
+	}
+}
+
+func TestBrokerStartupRetryEmitsConnectedEventWhenBrokerConnectsLater(t *testing.T) {
+	mch, broker, dialer := supervisedConnection(t)
+	broker.recreate(oldBrokerEndpoint, "")
+	pending := pendingBrokerStartup(t, mch, context.Background())
+	broker.recreate(oldBrokerEndpoint, "ready-token")
+	broker.setAcceptedToken("will-connect-later")
+	if mch.retryBrokerStartup(pending) {
+		t.Fatal("a started handler should be owned by the broker supervisor")
+	}
+	target := mch.brokerTarget
+	opened := dialer.opened()
+	if target == nil || len(opened) != 1 || opened[0].IsConnected() {
+		t.Fatal("expected one attached handler still waiting for NATS")
+	}
+	published := subscribeSystemEvents(t, mch)
+	opened[0].setConnected(true)
+	now := time.Now()
+	var disconnectedSince time.Time
+	mch.recheckBroker(target, now, &disconnectedSince)
+	mch.recheckBroker(target, now.Add(time.Second), &disconnectedSince)
+	select {
+	case msg := <-published:
+		event, ok := msg.(*events.Event)
+		if !ok || event.Description != "MeshSync connected in operator mode" {
+			t.Fatalf("unexpected broker event: %v", msg)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("the handler connected without publishing a MeshSync connected event")
+	}
+	select {
+	case msg := <-published:
+		t.Fatalf("duplicate broker event: %v", msg)
+	default:
+	}
+}
+
+func TestBrokerStartupRetrySkipsSubscriptionsAfterLifecycleEndsDuringDial(t *testing.T) {
+	mch, broker, dialer := supervisedConnection(t)
+	broker.recreate(oldBrokerEndpoint, "")
+	lifecycle, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	pending := pendingBrokerStartup(t, mch, WithLifecycleContext(context.Background(), lifecycle))
+	broker.recreate(oldBrokerEndpoint, "ready-token")
+	mch.newBrokerConnection = func(opts nats.Options) (meshkitBroker.Handler, error) {
+		conn, err := dialer.dial(opts)
+		cancel()
+		return conn, err
+	}
+	if mch.retryBrokerStartup(pending) {
+		t.Fatal("a canceled startup must stop retrying")
+	}
+	opened := dialer.opened()
+	if len(opened) != 1 || !opened[0].isClosed() || mch.ctxMeshsyncDataHandler != nil {
+		t.Fatal("the canceled startup left its broker connection open")
+	}
+	if opened[0].subscriptionCount(MeshsyncStoreUpdatesSubject) != 0 ||
+		opened[0].subscriptionCount(meshsyncEventsSubject) != 0 {
+		t.Fatal("a canceled startup subscribed before its connection was closed")
 	}
 }
 

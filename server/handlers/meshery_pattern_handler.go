@@ -545,7 +545,7 @@ func (h *Handler) VerifyAndConvertToDesign(
 		}
 
 		// Opening or downloading a legacy chart shouldn't wait for an import's optional renders.
-		design, sourceType, err := convertFileToDesign(ctx, fileToImport, h.registryManager, h.log, helmDefaultsOnly)
+		design, sourceType, _, err := convertFileToDesign(ctx, fileToImport, h.registryManager, h.log, helmDefaultsOnly)
 		if err != nil {
 			// ConvertFileToDesign returns a mix of bare and MeshKit-wrapped
 			// errors depending on which import-pipeline stage failed. Wrap

@@ -142,13 +142,24 @@ const BoardView: React.FC<BoardViewProps> = ({ connectionID, board, timeWindow, 
           datasources,
           { typed: datasourcesReady },
         );
+        let query = '';
+        let queryError = error;
+        if (!queryError) {
+          try {
+            query = resolveExpr(t.expr, varValues, timeWindow);
+          } catch (err) {
+            queryError =
+              (err instanceof Error ? err.message : String(err)) ||
+              'Failed to resolve query expression.';
+          }
+        }
         out.push({
           id: `${panel.id}:${t.refId || idx}`,
           panelId: panel.id,
           legendFormat: t.legendFormat,
           ds: uid,
-          query: resolveExpr(t.expr, varValues, timeWindow),
-          error,
+          query,
+          error: queryError,
         });
       });
     }

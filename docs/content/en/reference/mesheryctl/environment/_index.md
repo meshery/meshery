@@ -14,7 +14,7 @@ Manage environments
 
 ## Synopsis
 
-Create, delete, list of view details of environment(s) of a specific organization
+Create, update, delete, list or view details of environment(s) of a specific organization
 
 <pre class='codeblock-pre'>
 <div class='codeblock'>
@@ -62,6 +62,26 @@ View a particular environment
 <div class='codeblock'>
 <div class='clipboardjs'>
 mesheryctl environment view --orgId [orgId]
+
+</div>
+</div>
+</pre> 
+
+List, add or remove the connections of an environment
+<pre class='codeblock-pre'>
+<div class='codeblock'>
+<div class='clipboardjs'>
+mesheryctl environment connection list [environmentId]
+
+</div>
+</div>
+</pre> 
+
+Rename an environment or change its description
+<pre class='codeblock-pre'>
+<div class='codeblock'>
+<div class='clipboardjs'>
+mesheryctl environment update [environmentId] --orgId [orgId] --name [name] --description [description]
 
 </div>
 </div>

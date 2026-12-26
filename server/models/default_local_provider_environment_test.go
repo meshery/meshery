@@ -2,6 +2,7 @@ package models
 
 import (
 	"encoding/json"
+	"reflect"
 	"testing"
 	"time"
 
@@ -238,5 +239,53 @@ func TestDefaultLocalProvider_UpdateEnvironmentPreservesOmittedFields(t *testing
 	}
 	if reloaded.Name != "dev-env" || reloaded.OrganizationID != core.Uuid(orgID) {
 		t.Fatalf("stored name/org blanked: name=%q org=%s", reloaded.Name, reloaded.OrganizationID)
+	}
+}
+
+// TestDefaultLocalProvider_UpdateEnvironmentMetadata asserts that an update
+// keeps the stored metadata when the payload carries none, and stores the
+// payload's metadata when it does.
+func TestDefaultLocalProvider_UpdateEnvironmentMetadata(t *testing.T) {
+	tests := []struct {
+		name     string
+		metadata core.Map
+		want     core.Map
+	}{
+		{"nil metadata keeps the stored one", nil, core.Map{"team": "platform"}},
+		{"empty metadata keeps the stored one", core.Map{}, core.Map{"team": "platform"}},
+		{"new metadata is stored", core.Map{"region": "eu"}, core.Map{"region": "eu"}},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			provider := newTestLocalProviderWithEnvironmentDB(t)
+			envID := uuid.Must(uuid.NewV4())
+			env := &environment.Environment{
+				ID:             envID,
+				Name:           "dev-env",
+				OrganizationID: core.Uuid(uuid.Must(uuid.NewV4())),
+				Metadata:       core.Map{"team": "platform"},
+				CreatedAt:      time.Now(),
+				UpdatedAt:      time.Now(),
+			}
+			if err := provider.EnvironmentPersister.DB.Create(env).Error; err != nil {
+				t.Fatalf("seed environment: %v", err)
+			}
+
+			payload := &environment.EnvironmentPayload{Name: "renamed", Metadata: tc.metadata}
+			if _, err := provider.UpdateEnvironment(nil, payload, envID.String()); err != nil {
+				t.Fatalf("UpdateEnvironment failed: %v", err)
+			}
+
+			reloaded, err := provider.EnvironmentPersister.GetEnvironment(core.Uuid(envID))
+			if err != nil {
+				t.Fatalf("GetEnvironment: %v", err)
+			}
+			if reloaded.Name != "renamed" {
+				t.Errorf("stored name = %q, want %q", reloaded.Name, "renamed")
+			}
+			if !reflect.DeepEqual(reloaded.Metadata, tc.want) {
+				t.Errorf("stored metadata = %v, want %v", reloaded.Metadata, tc.want)
+			}
+		})
 	}
 }
