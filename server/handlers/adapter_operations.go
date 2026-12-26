@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/meshery/meshery/server/meshes"
+	"github.com/meshery/meshery/server/models"
 )
 
 // adapterOperationOwnerTTL is how long the owner of an adapter operation is
@@ -22,8 +23,15 @@ type adapterOperationOwners struct {
 }
 
 type adapterOperationOwner struct {
-	userID  string
-	started time.Time
+	userID string
+	// location is the adapter address the operation was sent to.
+	location string
+	// provider and token save the operation's events for the user.
+	provider models.Provider
+	token    string
+	started  time.Time
+	// reported is set once the adapter sent a result.
+	reported bool
 }
 
 func newAdapterOperationOwners() *adapterOperationOwners {
@@ -33,8 +41,8 @@ func newAdapterOperationOwners() *adapterOperationOwners {
 	}
 }
 
-// record notes that userID started the operation, and drops expired entries.
-func (o *adapterOperationOwners) record(operationID, userID string) {
+// record notes who started the operation, and drops expired entries.
+func (o *adapterOperationOwners) record(operationID string, owner adapterOperationOwner) {
 	if o == nil {
 		return
 	}
@@ -42,15 +50,18 @@ func (o *adapterOperationOwners) record(operationID, userID string) {
 	defer o.mu.Unlock()
 
 	now := o.now()
-	for id, owner := range o.owners {
-		if now.Sub(owner.started) > adapterOperationOwnerTTL {
+	for id, other := range o.owners {
+		if now.Sub(other.started) > adapterOperationOwnerTTL {
 			delete(o.owners, id)
 		}
 	}
-	o.owners[operationID] = adapterOperationOwner{userID: userID, started: now}
+	owner.started = now
+	o.owners[operationID] = owner
+	// The entry holds the user's token, so don't keep it until the next operation.
+	time.AfterFunc(adapterOperationOwnerTTL, func() { o.forget(operationID) })
 }
 
-// forget drops an operation that never started.
+// forget drops an operation that expired or never started.
 func (o *adapterOperationOwners) forget(operationID string) {
 	if o == nil {
 		return
@@ -60,20 +71,54 @@ func (o *adapterOperationOwners) forget(operationID string) {
 	delete(o.owners, operationID)
 }
 
-// ownedBy reports whether userID started the operation. An unknown or expired
-// operation belongs to nobody.
-func (o *adapterOperationOwners) ownedBy(operationID, userID string) bool {
+// owner returns who started the operation. An unknown or expired operation
+// belongs to nobody.
+func (o *adapterOperationOwners) owner(operationID string) (adapterOperationOwner, bool) {
 	if o == nil {
-		return false
+		return adapterOperationOwner{}, false
 	}
 	o.mu.Lock()
 	defer o.mu.Unlock()
 
 	owner, ok := o.owners[operationID]
 	if !ok || o.now().Sub(owner.started) > adapterOperationOwnerTTL {
+		return adapterOperationOwner{}, false
+	}
+	return owner, true
+}
+
+// ownedBy reports whether userID started the operation.
+func (o *adapterOperationOwners) ownedBy(operationID, userID string) bool {
+	owner, ok := o.owner(operationID)
+	return ok && owner.userID == userID
+}
+
+// markReported notes that the adapter sent a result for the operation.
+func (o *adapterOperationOwners) markReported(operationID string) {
+	if o == nil {
+		return
+	}
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	if owner, ok := o.owners[operationID]; ok {
+		owner.reported = true
+		o.owners[operationID] = owner
+	}
+}
+
+// awaitingResult reports whether an operation sent to location has no result.
+func (o *adapterOperationOwners) awaitingResult(location string) bool {
+	if o == nil {
 		return false
 	}
-	return owner.userID == userID
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	for _, owner := range o.owners {
+		if owner.location == location && !owner.reported && o.now().Sub(owner.started) <= adapterOperationOwnerTTL {
+			return true
+		}
+	}
+	return false
 }
 
 // forwardAdapterEvent reports whether an adapter event may go to userID. An
