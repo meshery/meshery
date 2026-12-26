@@ -89,14 +89,17 @@ vi.mock('@sistent/sistent', () => ({
   ArrowUpwardIcon: () => <svg data-testid="arrow-up" />,
   CustomTooltip: ({ children }: { children?: React.ReactNode }) => <>{children}</>,
   ErrorBoundary: ({ children }: { children?: React.ReactNode }) => <>{children}</>,
+  // Forwards aria-label to the DOM button, as the real IconButton does.
   IconButton: ({
     children,
     onClick,
+    'aria-label': ariaLabel,
   }: {
     children?: React.ReactNode;
     onClick?: React.MouseEventHandler;
+    'aria-label'?: string;
   }) => (
-    <button data-testid="icon-button" type="button" onClick={onClick}>
+    <button data-testid="icon-button" type="button" onClick={onClick} aria-label={ariaLabel}>
       {children}
     </button>
   ),
@@ -175,6 +178,13 @@ describe('HoneycombComponent', () => {
 
     await userEvent.click(screen.getByTestId('icon-button'));
     expect(screen.getByTestId('arrow-up')).toBeInTheDocument();
+  });
+
+  it('names the sort button after its current direction', async () => {
+    render(<HoneycombComponent kinds={[{ kind: 'Pod', count: 5 }]} />);
+    await userEvent.click(screen.getByRole('button', { name: 'Sort by count' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Sort by count, ascending' }));
+    expect(screen.getByRole('button', { name: 'Sort by count, descending' })).toBeInTheDocument();
   });
 
   it('renders the group-by select with the documented options', () => {
