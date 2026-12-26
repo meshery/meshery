@@ -3,8 +3,8 @@ export function getPodRestarts(
   specAttribute?: string | null,
 ): number {
   const status = JSON.parse(statusAttribute ?? 'null');
-  const apps: { restartCount: number }[] = status?.containerStatuses ?? [];
-  const appRestarts = apps.reduce((sum, container) => sum + container.restartCount, 0);
+  const apps: { restartCount?: number }[] = status?.containerStatuses ?? [];
+  const appRestarts = apps.reduce((sum, container) => sum + (container.restartCount ?? 0), 0);
   const initStatuses = status?.initContainerStatuses ?? [];
   if (initStatuses.length === 0) return appRestarts;
 
@@ -22,9 +22,10 @@ export function getPodRestarts(
   let initRestarts = 0;
   let sidecarRestarts = 0;
   for (const container of initStatuses) {
-    initRestarts += container.restartCount;
+    const restarts = container.restartCount ?? 0;
+    initRestarts += restarts;
     const sidecar = sidecars.has(container.name);
-    if (sidecar) sidecarRestarts += container.restartCount;
+    if (sidecar) sidecarRestarts += restarts;
     if (container.state?.terminated?.exitCode === 0 || (sidecar && container.started === true))
       continue;
     // Kubernetes' Pod printer stops at the first init container blocking startup.
