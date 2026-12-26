@@ -4744,6 +4744,23 @@
         "Fix the reported component configuration, or rerun with --skip-validation to deploy without server-side validation",
         "Check `mesheryctl system logs` if the design configuration is valid, since the server may have failed while deploying it"
       ]
+    },
+    {
+      "code": "mesheryctl-1303",
+      "moniker": "ErrLoginEndpointCode",
+      "component": {
+        "name": "mesheryctl",
+        "type": "client"
+      },
+      "numericCode": "1303",
+      "severity": "alert",
+      "shortDescription": "Unable to reach Meshery Server",
+      "probableCause": [
+        "Meshery Server is not running, the endpoint in the selected context is incorrect, or the TLS connection to it failed"
+      ],
+      "suggestedRemediation": [
+        "If the server is stopped, run `mesheryctl system start`. Verify the endpoint in the selected context and run `mesheryctl system check`"
+      ]
     }
   ],
   "schemaVersion": 2
