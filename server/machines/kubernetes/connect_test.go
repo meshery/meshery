@@ -1733,10 +1733,14 @@ func (a *nextEventAction) ExecuteOnExit(context.Context, interface{}, interface{
 type mockConnectStatusProvider struct {
 	*mockConnectProvider
 	updateIfFromStatuses [][]connections.ConnectionStatus
+	beforeUpdateIf       func()
 }
 
 func (m *mockConnectStatusProvider) UpdateConnectionStatusIf(_ string, _ core.Uuid, fromStatuses []connections.ConnectionStatus, newStatus connections.ConnectionStatus) (bool, *connections.Connection, error) {
 	m.updateIfFromStatuses = append(m.updateIfFromStatuses, append([]connections.ConnectionStatus(nil), fromStatuses...))
+	if m.beforeUpdateIf != nil && len(m.updateIfFromStatuses) == 2 {
+		m.beforeUpdateIf()
+	}
 	if m.connection == nil {
 		return false, nil, nil
 	}
@@ -1877,6 +1881,120 @@ func TestConnectAction_DiscoveryPreflightCASIsLocalOnly(t *testing.T) {
 			}
 			machinectx.detachWG.Wait()
 		})
+	}
+}
+
+func TestConnectAction_DiscoveryDisconnectInterleavingPreservesDisconnectedState(t *testing.T) {
+	log, err := logger.New("test", logger.Options{})
+	if err != nil {
+		t.Fatalf("failed to create test logger: %v", err)
+	}
+
+	connID := uuid.Must(uuid.NewV4())
+	userUUID := core.Uuid(uuid.Must(uuid.NewV4()))
+	casStarted := make(chan struct{})
+	releaseCAS := make(chan struct{})
+	provider := &mockConnectStatusProvider{
+		mockConnectProvider: &mockConnectProvider{
+			connection: &connections.Connection{
+				ID:     connID,
+				Kind:   "kubernetes",
+				Status: connections.CONNECTED,
+			},
+		},
+	}
+	provider.beforeUpdateIf = func() {
+		close(casStarted)
+		<-releaseCAS
+	}
+
+	mch := models.NewMesheryControllersHelper(
+		log,
+		controllers.OperatorDeploymentConfig{},
+		nil,
+		nil,
+		provider,
+		nil,
+	)
+	mch.SetLibMeshsyncRunner(func(ctx context.Context, _ logger.Handler, _ ...libmeshsync.OptionsSetter) error {
+		<-ctx.Done()
+		return nil
+	})
+
+	machinectx := &MachineCtx{
+		K8sContext: models.K8sContext{
+			ID:           "test-ctx-discovery-disconnect-race",
+			Name:         "test-cluster",
+			ConnectionID: connID.String(),
+		},
+		MesheryCtrlsHelper: mch,
+		log:                log,
+		OperatorTracker:    models.NewOperatorTracker(true),
+	}
+
+	inst := &machines.StateMachine{
+		ID:           connID,
+		UserID:       userUUID,
+		Name:         "kubernetes",
+		InitialState: machines.InitialState,
+		CurrentState: machines.InitialState,
+		Context:      machinectx,
+		Log:          log,
+		Provider:     provider,
+		States: machines.States{
+			machines.InitialState: {
+				Events: machines.Events{machines.Discovery: machines.DISCOVERED},
+			},
+			machines.DISCOVERED: {
+				Events: machines.Events{machines.Connect: machines.CONNECTED},
+				Action: &nextEventAction{next: machines.Connect},
+			},
+			machines.CONNECTED: {
+				Action: &ConnectAction{},
+			},
+		},
+	}
+
+	ctx := context.Background()
+	ctx = context.WithValue(ctx, models.ProviderCtxKey, models.Provider(provider))
+	ctx = context.WithValue(ctx, models.TokenCtxKey, "test-token")
+	ctx = context.WithValue(ctx, models.UserCtxKey, &models.User{ID: userUUID})
+
+	sendDone := make(chan error, 1)
+	go func() {
+		_, err := inst.SendEvent(ctx, machines.Discovery, nil)
+		sendDone <- err
+	}()
+
+	select {
+	case <-casStarted:
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for Discovery CAS")
+	}
+
+	disconnectDone := make(chan struct{})
+	go func() {
+		_, _, _ = (&DisconnectAction{}).Execute(ctx, machinectx, nil)
+		close(disconnectDone)
+	}()
+	close(releaseCAS)
+
+	select {
+	case err := <-sendDone:
+		if err != nil {
+			t.Fatalf("Discovery returned error: %v", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for Discovery to finish")
+	}
+	select {
+	case <-disconnectDone:
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for DisconnectAction")
+	}
+
+	if !machinectx.IsDisconnected() {
+		t.Fatal("expected disconnect to remain effective")
 	}
 }
 
