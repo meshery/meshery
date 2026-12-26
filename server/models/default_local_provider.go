@@ -1398,7 +1398,8 @@ func (l *DefaultLocalProvider) RemotePatternFile(_ *http.Request, resourceURL, p
 
 		owner := parsedPath[1]
 		repo := parsedPath[2]
-		branch := "master"
+		// Left empty when the link names no branch: the walker then clones the default branch of the repo.
+		branch := ""
 
 		if len(parsedPath) >= 4 && parsedPath[3] != "" {
 			branch = parsedPath[3]
@@ -1515,7 +1516,8 @@ func (l *DefaultLocalProvider) RemoteFilterFile(_ *http.Request, resourceURL, pa
 
 		owner := parsedPath[1]
 		repo := parsedPath[2]
-		branch := "master"
+		// Left empty when the link names no branch: the walker then clones the default branch of the repo.
+		branch := ""
 
 		if len(parsedPath) >= 4 && parsedPath[3] != "" {
 			branch = parsedPath[3]
@@ -2396,6 +2398,10 @@ func (l *DefaultLocalProvider) SaveOrganization(_ string, organization *organiza
 	return l.OrganizationPersister.SaveOrganization(organization)
 }
 
+// githubBaseURL is where GitHub repos are cloned from. Only tests change it, to point it at a local server, so a test
+// that can reach the GitHub imports must not call t.Parallel().
+var githubBaseURL = "https://github.com"
+
 // githubRepoPatternScan & githubRepoFilterScan takes in github repo owner, repo name, path from where the file/files are needed
 // to be imported
 //
@@ -2411,7 +2417,8 @@ func githubRepoPatternScan(
 	var mu sync.Mutex
 	ghWalker := walker.NewGit()
 	result := make([]MesheryPattern, 0)
-	err := ghWalker.Owner(owner).
+	err := ghWalker.BaseURL(githubBaseURL).
+		Owner(owner).
 		Repo(repo).
 		Branch(branch).
 		Root(path).
@@ -2457,6 +2464,7 @@ func githubRepoFilterScan(
 	result := make([]MesheryFilter, 0)
 
 	err := ghWalker.
+		BaseURL(githubBaseURL).
 		Owner(owner).
 		Repo(repo).
 		Branch(branch).

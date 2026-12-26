@@ -4,6 +4,7 @@ on:
     paths:
       - 'ui/**'
       - 'provider-ui/**'
+      - '.github/workflows/eslint-gh.yml'
 
 permissions:
   contents: read
@@ -21,6 +22,10 @@ jobs:
         uses: actions/setup-node@v6
         with:
           node-version: '22'
+          cache: 'npm'
+          cache-dependency-path: |
+            ui/package-lock.json
+            provider-ui/package-lock.json
       - name: Install dependencies in Meshery UI and Provider UI
         run: |
           cd ui && npm ci && cd ..
