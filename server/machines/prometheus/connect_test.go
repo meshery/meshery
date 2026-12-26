@@ -76,8 +76,8 @@ func TestCheckHealth_ResolvesAllCredentialShapes(t *testing.T) {
 			}))
 			defer srv.Close()
 
-			if err := checkHealth(context.Background(), map[string]interface{}{"url": srv.URL}, tc.credSecret); err != nil {
-				t.Fatalf("checkHealth failed: %v", err)
+			if err := CheckHealth(context.Background(), map[string]interface{}{"url": srv.URL}, tc.credSecret); err != nil {
+				t.Fatalf("CheckHealth failed: %v", err)
 			}
 			if gotAuth != tc.wantAuth {
 				t.Errorf("Authorization header = %q, want %q", gotAuth, tc.wantAuth)
@@ -93,7 +93,7 @@ func TestCheckHealth_RejectsUnauthorizedCredential(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	err := checkHealth(context.Background(), map[string]interface{}{"url": srv.URL}, map[string]interface{}{"secret": "bad-token"})
+	err := CheckHealth(context.Background(), map[string]interface{}{"url": srv.URL}, map[string]interface{}{"secret": "bad-token"})
 	if err == nil {
 		t.Fatal("expected error for 401 health response, got nil")
 	}

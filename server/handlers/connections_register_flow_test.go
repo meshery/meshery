@@ -98,6 +98,16 @@ func (f *registrationFlow) stored(id core.Uuid) *connections.Connection {
 	return connection
 }
 
+// hasCredential reports whether the user still has the credential.
+func (f *registrationFlow) hasCredential(id core.Uuid) bool {
+	f.t.Helper()
+	_, status, err := f.provider.GetCredentialByID("", id)
+	if err != nil && status != http.StatusNotFound {
+		f.t.Fatalf("read credential: %v", err)
+	}
+	return err == nil
+}
+
 func (f *registrationFlow) credentials() []models.Credential {
 	f.t.Helper()
 	var credentials []models.Credential
@@ -249,7 +259,8 @@ func TestConnectChecksTheStoredConnection(t *testing.T) {
 
 // A failed check leaves the connection registered. The wizard keeps the
 // connection ID, so the user corrects the details and registers again, which
-// saves them over the stored connection, and connect then succeeds.
+// saves them over the stored connection and deletes the credential they
+// replace, and connect then succeeds.
 func TestConnectFailureLeavesRegisteredUntilRegisteredAgain(t *testing.T) {
 	f := newRegistrationFlow(t)
 	srv := newTelemetryServer(t, "Bearer second-token")
@@ -265,6 +276,8 @@ func TestConnectFailureLeavesRegisteredUntilRegisteredAgain(t *testing.T) {
 		t.Fatalf("status after a failed connect = %q, want %q", got, connections.REGISTERED)
 	}
 
+	replaced := *f.stored(id).CredentialID
+
 	corrected := telemetryEvent(id, "grafana", srv.URL, "second-token")
 	if code := f.register(corrected); code != http.StatusOK {
 		t.Fatalf("register again status = %d, want %d", code, http.StatusOK)
@@ -272,6 +285,22 @@ func TestConnectFailureLeavesRegisteredUntilRegisteredAgain(t *testing.T) {
 	stored := f.stored(id)
 	if stored.Status != connections.REGISTERED || stored.Metadata["url"] != srv.URL {
 		t.Fatalf("after registering again: status %q, url %v; want %q, %s", stored.Status, stored.Metadata["url"], connections.REGISTERED, srv.URL)
+	}
+	if f.hasCredential(replaced) {
+		t.Fatal("the replaced credential is still stored, want it deleted")
+	}
+	if !f.hasCredential(*stored.CredentialID) {
+		t.Fatal("the credential registered again is not stored")
+	}
+
+	// Registering the same linked credential again replaces nothing.
+	linked := corrected
+	linked.CredentialSecret = core.Map{"id": stored.CredentialID.String()}
+	if code := f.register(linked); code != http.StatusOK {
+		t.Fatalf("register with the linked credential status = %d, want %d", code, http.StatusOK)
+	}
+	if !f.hasCredential(*stored.CredentialID) {
+		t.Fatal("registering again with the linked credential deleted it")
 	}
 
 	if code := f.connect(corrected); code != http.StatusOK {
@@ -332,5 +361,33 @@ func TestRegisterLinksAnExistingCredential(t *testing.T) {
 	}
 	if got := len(f.credentials()); got != 1 {
 		t.Fatalf("stored %d credentials, want 1", got)
+	}
+}
+
+// The wizard can link one credential to several connections. Replacing it on
+// one of them keeps it for the others; replacing it on the last one deletes it.
+func TestRegisterAgainKeepsACredentialAnotherConnectionUses(t *testing.T) {
+	f := newRegistrationFlow(t)
+	first, second := core.Uuid(uuid.Must(uuid.NewV4())), core.Uuid(uuid.Must(uuid.NewV4()))
+	register := func(id core.Uuid, secret core.Map) {
+		t.Helper()
+		event := telemetryEvent(id, "grafana", "http://grafana:3000", "")
+		event.CredentialSecret = secret
+		if code := f.register(event); code != http.StatusOK {
+			t.Fatalf("register status = %d, want %d", code, http.StatusOK)
+		}
+	}
+
+	register(first, core.Map{"name": "shared", "secret": "shared-token"})
+	shared := *f.stored(first).CredentialID
+	register(second, core.Map{"id": shared.String()})
+
+	register(first, core.Map{"name": "own", "secret": "own-token"})
+	if !f.hasCredential(shared) {
+		t.Fatal("a credential another connection uses was deleted")
+	}
+	register(second, core.Map{"name": "own", "secret": "own-token"})
+	if f.hasCredential(shared) {
+		t.Fatal("the credential no connection uses any more is still stored")
 	}
 }
