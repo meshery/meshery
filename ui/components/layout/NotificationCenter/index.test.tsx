@@ -595,6 +595,62 @@ describe('NotificationDrawerButton', () => {
     render(<NotificationDrawerButton />);
     expect(screen.getByTestId('bell-icon')).toBeInTheDocument();
   });
+
+  it('logs once per error state via console.error even after re-rendering', () => {
+    const logSpy = vi.spyOn(console, 'log').mockImplementation(() => {});
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      const fetchError = new Error('summary failed');
+      summaryQuery.data = undefined;
+      summaryQuery.error = fetchError;
+      summaryQuery.isLoading = false;
+
+      const { rerender } = render(<NotificationDrawerButton />);
+      expect(errorSpy).toHaveBeenCalledTimes(1);
+      expect(errorSpy).toHaveBeenCalledWith(
+        '[NavbarNotificationIcon] Error fetching notification summary for NotificationIconCount',
+        fetchError,
+      );
+      expect(logSpy).not.toHaveBeenCalled();
+
+      rerender(<NotificationDrawerButton />);
+      expect(errorSpy).toHaveBeenCalledTimes(1);
+
+      // A new data identity while the same error persists should not log again.
+      summaryQuery.data = { countBySeverityLevel: [], readCount: 1 };
+      rerender(<NotificationDrawerButton />);
+      expect(errorSpy).toHaveBeenCalledTimes(1);
+
+      const nextError = new Error('still failing');
+      summaryQuery.error = nextError;
+      rerender(<NotificationDrawerButton />);
+      expect(errorSpy).toHaveBeenCalledTimes(2);
+      expect(errorSpy).toHaveBeenLastCalledWith(
+        '[NavbarNotificationIcon] Error fetching notification summary for NotificationIconCount',
+        nextError,
+      );
+    } finally {
+      logSpy.mockRestore();
+      errorSpy.mockRestore();
+    }
+  });
+
+  it('does not log missing summary data while loading', () => {
+    const logSpy = vi.spyOn(console, 'log').mockImplementation(() => {});
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      summaryQuery.data = undefined;
+      summaryQuery.error = null;
+      summaryQuery.isLoading = true;
+
+      render(<NotificationDrawerButton />);
+      expect(errorSpy).not.toHaveBeenCalled();
+      expect(logSpy).not.toHaveBeenCalled();
+    } finally {
+      logSpy.mockRestore();
+      errorSpy.mockRestore();
+    }
+  });
 });
 
 describe('NotificationCenterProvider', () => {
