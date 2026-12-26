@@ -783,9 +783,10 @@ func TestContainsStringPrefix(t *testing.T) {
 
 func TestValidId(t *testing.T) {
 	const (
-		idA = "dc76a1b2-0000-4000-8000-000000000001"
-		idB = "d4e5f6a7-0000-4000-8000-000000000002"
-		idC = "1a2b3c4d-0000-4000-8000-000000000003"
+		idA     = "dc76a1b2-0000-4000-8000-000000000001"
+		idB     = "d4e5f6a7-0000-4000-8000-000000000002"
+		idC     = "1a2b3c4d-0000-4000-8000-000000000003"
+		idNonV4 = "6ba7b810-9dad-11d1-80b4-00c04fd430c8"
 	)
 	manyIDs := make([]string, 12)
 	for i := range manyIDs {
@@ -807,6 +808,30 @@ func TestValidId(t *testing.T) {
 			input:        idB,
 			wantID:       idB,
 			wantIsID:     true,
+			wantRequests: 1,
+		},
+		{
+			name:         "given an exact non-v4 ID when ValidId then it resolves as an ID",
+			ids:          []string{idNonV4, idA},
+			input:        idNonV4,
+			wantID:       idNonV4,
+			wantIsID:     true,
+			wantRequests: 1,
+		},
+		{
+			name:         "given a unique prefix of a non-v4 ID when ValidId then it resolves as an ID",
+			ids:          []string{idNonV4, idA},
+			input:        "6ba7b810",
+			wantID:       idNonV4,
+			wantIsID:     true,
+			wantRequests: 1,
+		},
+		{
+			name:         "given a v4-shaped ID matching no saved ID when ValidId then it is left for name lookup",
+			ids:          []string{idA, idB, idC},
+			input:        "99999999-9999-4999-8999-999999999999",
+			wantID:       "99999999-9999-4999-8999-999999999999",
+			wantIsID:     false,
 			wantRequests: 1,
 		},
 		{
