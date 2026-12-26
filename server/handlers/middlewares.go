@@ -623,12 +623,13 @@ func discoveryConnectionHasStatus(provider models.Provider, token string, connec
 	return stored.Status == want
 }
 
-// reportMachineOutcome reports what a connection's StateMachine.SendEvent
-// returned: nothing for no event, a Recurrence counted on its open condition
-// without a broadcast, and anything else persisted and broadcast. A Recurrence
-// is sent only to a provider that correlates conditions
-// (Provider.CorrelatesConditions); any other would record it as a new event,
-// so it is dropped, as before condition correlation.
+// reportMachineOutcome reports what a connection's StateMachine.SendEvent or
+// ProbeReachability returned: nothing for no event, a Recurrence counted on
+// its open condition without a broadcast (unless persisting it created a
+// missing condition, in which case it is broadcast), and anything else
+// persisted and broadcast. A Recurrence is sent only to a provider that
+// correlates conditions (Provider.CorrelatesConditions); any other would record
+// it as a new event, so it is dropped, as before condition correlation.
 func (h *Handler) reportMachineOutcome(provider models.Provider, token string, userID core.Uuid, event *events.Event, err error) {
 	if provider == nil || event == nil {
 		return
