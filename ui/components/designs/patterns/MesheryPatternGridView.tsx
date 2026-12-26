@@ -241,7 +241,7 @@ function MesheryPatternGrid({
           </GridNoContainerStyles>
         </GridNoPapperStyles>
       )}
-      {patterns.length ? (
+      {patterns.length || selectedPage > 0 ? (
         <GridPaginationStyles>
           <Pagination
             count={pages}
