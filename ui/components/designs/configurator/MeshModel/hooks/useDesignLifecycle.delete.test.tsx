@@ -78,10 +78,39 @@ function startSave(result: { current: Lifecycle }, name = 'Saved copy') {
   return { pending, reject, resolve };
 }
 
+function startLoad(result: { current: Lifecycle }, id: string) {
+  let resolve!: (value: { patternFile: string }) => void;
+  let reject!: (reason: Error) => void;
+  const pending = new Promise<{ patternFile: string }>((done, fail) => {
+    resolve = done;
+    reject = fail;
+  });
+  fetchDesign.mockReturnValueOnce({ unwrap: () => pending });
+  let loading!: Promise<void>;
+  act(() => {
+    loading = result.current.loadDesign(id);
+  });
+  return { id, loading, pending, reject, resolve };
+}
+
 async function resolveSave(saving: ReturnType<typeof startSave>) {
   await act(async () => {
     saving.resolve([{ id: 'copy' }]);
     await saving.pending;
+  });
+}
+
+async function resolveLoad(loading: ReturnType<typeof startLoad>, name = loading.id) {
+  await act(async () => {
+    loading.resolve({ patternFile: `id: ${loading.id}\nname: ${name}\ncomponents: []` });
+    await loading.loading;
+  });
+}
+
+async function rejectLoad(loading: ReturnType<typeof startLoad>) {
+  await act(async () => {
+    loading.reject(new Error('load failed'));
+    await loading.loading;
   });
 }
 
@@ -190,6 +219,31 @@ describe('Design Configurator deletion', () => {
     expect(result.current.designJson).toEqual({ id: 'bravo', ...expectedDesign('Bravo') });
   });
 
+  it('does not bind a Save As response while a later load fails', async () => {
+    const { load, result } = await renderLifecycle();
+    await load('alpha', 'Alpha');
+    const saving = startSave(result, 'Saved copy');
+    const loading = startLoad(result, 'bravo');
+
+    await resolveSave(saving);
+    await rejectLoad(loading);
+
+    expect(result.current.designId).toBe('alpha');
+    expect(result.current.designJson).toEqual({ id: 'alpha', ...expectedDesign('Saved copy') });
+  });
+
+  it('keeps the most recently requested design when loads complete out of order', async () => {
+    const { result } = await renderLifecycle();
+    const bravo = startLoad(result, 'bravo');
+    const charlie = startLoad(result, 'charlie');
+
+    await resolveLoad(charlie, 'Charlie');
+    await resolveLoad(bravo, 'Bravo');
+
+    expect(result.current.designId).toBe('charlie');
+    expect(result.current.designJson).toEqual({ id: 'charlie', ...expectedDesign('Charlie') });
+  });
+
   it('preserves a same-ID reopen while detaching the deleted identity', async () => {
     const { load, result } = await renderLifecycle();
     await load('alpha', 'Alpha');
@@ -247,6 +301,21 @@ describe('Additional overlap scenarios', () => {
         design_file: expectedDesign('Reopened Alpha'),
       },
     });
+  });
+
+  it('preserves another loaded design and its unfinished YAML after deletion', async () => {
+    const { load, result } = await renderLifecycle();
+    await load('alpha', 'Alpha');
+    const deletion = startDelete(result);
+    await load('bravo', 'Bravo');
+    const yamlData = 'id: bravo\nname: Bravo\n# work in progress\ncomponents: [';
+    act(() => result.current.updateDesignData({ yamlData }));
+
+    await deletion.finish();
+
+    expect(result.current.designId).toBe('bravo');
+    expect(result.current.designJson).toEqual({ id: 'bravo', ...expectedDesign('Bravo') });
+    expect(result.current.designYaml).toBe(yamlData);
   });
 
   it('retains unsaved content and detaches identity if delete succeeds before Save As rejects', async () => {

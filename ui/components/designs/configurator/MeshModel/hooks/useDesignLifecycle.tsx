@@ -248,9 +248,12 @@ export default function useDesignLifecycle() {
   };
 
   const loadDesign = async (design_id) => {
+    const loadedSession = ++editingSession.current;
     try {
       const data = await fetchDesign({ design_id }).unwrap();
       const loadedDesign = jsYaml.load(data.patternFile);
+      if (editingSession.current !== loadedSession) return;
+
       editingSession.current += 1;
       setPersistedDesignId(design_id);
       replaceDocument(loadedDesign);
