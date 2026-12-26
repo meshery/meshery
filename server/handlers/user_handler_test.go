@@ -593,3 +593,119 @@ func TestUserPrefsHandlerReturnsFreshUpdatedAtWithoutMutatingInput(t *testing.T)
 		})
 	}
 }
+
+func TestUserHandlers_NilAndTypedNilProvider(t *testing.T) {
+	const testUserID = "00000000-0000-0000-0000-000000000001"
+	var localNil *models.DefaultLocalProvider
+	var remoteNil *models.RemoteProvider
+
+	providers := []struct {
+		name     string
+		provider models.Provider
+	}{
+		{name: "untyped nil", provider: nil},
+		{name: "typed-nil DefaultLocalProvider", provider: localNil},
+		{name: "typed-nil RemoteProvider", provider: remoteNil},
+	}
+
+	handlers := []struct {
+		name string
+		make func(t *testing.T) *Handler
+	}{
+		{name: "initialized handler", make: func(t *testing.T) *Handler { return newTestHandler(t, map[string]models.Provider{}, "") }},
+		{name: "nil logger", make: func(*testing.T) *Handler { return &Handler{config: &models.HandlerConfig{}} }},
+		{name: "nil handler", make: func(*testing.T) *Handler { return nil }},
+	}
+
+	userCalls := []struct {
+		name string
+		call func(h *Handler, w http.ResponseWriter, r *http.Request, p models.Provider)
+		req  func() *http.Request
+	}{
+		{
+			name: "GetUserByIDHandler",
+			req: func() *http.Request {
+				r := httptest.NewRequest(http.MethodGet, "/api/user/profile/"+testUserID, nil)
+				return mux.SetURLVars(r, map[string]string{"id": testUserID})
+			},
+			call: func(h *Handler, w http.ResponseWriter, r *http.Request, p models.Provider) {
+				h.GetUserByIDHandler(w, r, nil, nil, p)
+			},
+		},
+		{
+			name: "GetUsers",
+			req: func() *http.Request {
+				r := httptest.NewRequest(http.MethodGet, "/api/user", nil)
+				return r.WithContext(context.WithValue(r.Context(), models.TokenCtxKey, "test-token"))
+			},
+			call: func(h *Handler, w http.ResponseWriter, r *http.Request, p models.Provider) {
+				h.GetUsers(w, r, nil, nil, p)
+			},
+		},
+		{
+			name: "UserPrefsHandler POST",
+			req: func() *http.Request {
+				return httptest.NewRequest(http.MethodPost, "/api/user/prefs", strings.NewReader(`{}`))
+			},
+			call: func(h *Handler, w http.ResponseWriter, r *http.Request, p models.Provider) {
+				h.UserPrefsHandler(w, r, nil, nil, p)
+			},
+		},
+		{
+			name: "ShareDesignHandler",
+			req: func() *http.Request {
+				return httptest.NewRequest(http.MethodPost, "/api/user/design/share", nil)
+			},
+			call: func(h *Handler, w http.ResponseWriter, r *http.Request, p models.Provider) {
+				h.ShareDesignHandler(w, r, nil, nil, p)
+			},
+		},
+		{
+			name: "ShareFilterHandler",
+			req: func() *http.Request {
+				return httptest.NewRequest(http.MethodPost, "/api/user/filter/share", nil)
+			},
+			call: func(h *Handler, w http.ResponseWriter, r *http.Request, p models.Provider) {
+				h.ShareFilterHandler(w, r, nil, nil, p)
+			},
+		},
+	}
+
+	for _, tc := range userCalls {
+		for _, p := range providers {
+			for _, hc := range handlers {
+				t.Run(tc.name+"/"+p.name+"/"+hc.name, func(t *testing.T) {
+					h := hc.make(t)
+					rec := httptest.NewRecorder()
+					func() {
+						defer func() {
+							if r := recover(); r != nil {
+								t.Fatalf("handler panicked: %v", r)
+							}
+						}()
+						tc.call(h, rec, tc.req(), p.provider)
+					}()
+					if rec.Code != http.StatusInternalServerError {
+						t.Fatalf("status = %d, want %d (body=%q)", rec.Code, http.StatusInternalServerError, rec.Body.String())
+					}
+					if !strings.Contains(rec.Body.String(), ErrNilProviderCode) {
+						t.Fatalf("body = %q, want it to contain %s", rec.Body.String(), ErrNilProviderCode)
+					}
+				})
+			}
+		}
+	}
+
+	// UserPrefsHandler GET returns cached preferences without invoking the provider.
+	for _, p := range providers {
+		t.Run("UserPrefsHandler GET/"+p.name, func(t *testing.T) {
+			h := newTestHandler(t, map[string]models.Provider{}, "")
+			rec := httptest.NewRecorder()
+			req := httptest.NewRequest(http.MethodGet, "/api/user/prefs", nil)
+			h.UserPrefsHandler(rec, req, &models.Preference{AnonymousUsageStats: true}, nil, p.provider)
+			if rec.Code != http.StatusOK {
+				t.Fatalf("status = %d, want %d (body=%q)", rec.Code, http.StatusOK, rec.Body.String())
+			}
+		})
+	}
+}

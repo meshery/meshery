@@ -621,3 +621,138 @@ func TestEnvironmentHandlers_MalformedBody_ReturnsBadRequest(t *testing.T) {
 		}
 	}
 }
+
+func TestEnvironmentHandlers_NilAndTypedNilProvider(t *testing.T) {
+	const testEnvID = "22222222-2222-2222-2222-222222222222"
+	var localNil *models.DefaultLocalProvider
+	var remoteNil *models.RemoteProvider
+
+	providers := []struct {
+		name     string
+		provider models.Provider
+	}{
+		{name: "untyped nil", provider: nil},
+		{name: "typed-nil DefaultLocalProvider", provider: localNil},
+		{name: "typed-nil RemoteProvider", provider: remoteNil},
+	}
+
+	handlers := []struct {
+		name string
+		make func(t *testing.T) *Handler
+	}{
+		{name: "initialized handler", make: func(t *testing.T) *Handler { return newTestHandler(t, map[string]models.Provider{}, "") }},
+		{name: "nil logger", make: func(*testing.T) *Handler { return &Handler{config: &models.HandlerConfig{}} }},
+		{name: "nil handler", make: func(*testing.T) *Handler { return nil }},
+	}
+
+	envCalls := []struct {
+		name   string
+		method string
+		body   string
+		call   func(h *Handler, w http.ResponseWriter, r *http.Request, p models.Provider)
+	}{
+		{"GetEnvironments", http.MethodGet, "", func(h *Handler, w http.ResponseWriter, r *http.Request, p models.Provider) {
+			h.GetEnvironments(w, r, nil, nil, p)
+		}},
+		{"GetEnvironmentByID", http.MethodGet, "", func(h *Handler, w http.ResponseWriter, r *http.Request, p models.Provider) {
+			h.GetEnvironmentByIDHandler(w, r, nil, nil, p)
+		}},
+		{"SaveEnvironment", http.MethodPost, `{"name":"prod"}`, func(h *Handler, w http.ResponseWriter, r *http.Request, p models.Provider) {
+			h.SaveEnvironment(w, r, nil, nil, p)
+		}},
+		{"DeleteEnvironment", http.MethodDelete, "", func(h *Handler, w http.ResponseWriter, r *http.Request, p models.Provider) {
+			h.DeleteEnvironmentHandler(w, r, nil, nil, p)
+		}},
+		{"UpdateEnvironment", http.MethodPut, `{"name":"prod"}`, func(h *Handler, w http.ResponseWriter, r *http.Request, p models.Provider) {
+			h.UpdateEnvironmentHandler(w, r, nil, nil, p)
+		}},
+		{"AddConnectionToEnvironment", http.MethodPost, "", func(h *Handler, w http.ResponseWriter, r *http.Request, p models.Provider) {
+			h.AddConnectionToEnvironmentHandler(w, r, nil, nil, p)
+		}},
+		{"RemoveConnectionFromEnvironment", http.MethodDelete, "", func(h *Handler, w http.ResponseWriter, r *http.Request, p models.Provider) {
+			h.RemoveConnectionFromEnvironmentHandler(w, r, nil, nil, p)
+		}},
+		{"GetConnectionsOfEnvironment", http.MethodGet, "", func(h *Handler, w http.ResponseWriter, r *http.Request, p models.Provider) {
+			h.GetConnectionsOfEnvironmentHandler(w, r, nil, nil, p)
+		}},
+	}
+
+	newEnvReq := func(method, body string) *http.Request {
+		req := httptest.NewRequest(method, "/api/environments/"+testEnvID+"?orgId="+testEnvID, strings.NewReader(body))
+		req = req.WithContext(context.WithValue(req.Context(), models.TokenCtxKey, "test-token"))
+		return mux.SetURLVars(req, map[string]string{
+			"id":            testEnvID,
+			"environmentID": testEnvID,
+			"connectionID":  testEnvID,
+		})
+	}
+
+	for _, tc := range envCalls {
+		for _, p := range providers {
+			for _, hc := range handlers {
+				t.Run(tc.name+"/"+p.name+"/"+hc.name, func(t *testing.T) {
+					h := hc.make(t)
+					rec := httptest.NewRecorder()
+					func() {
+						defer func() {
+							if r := recover(); r != nil {
+								t.Fatalf("handler panicked: %v", r)
+							}
+						}()
+						tc.call(h, rec, newEnvReq(tc.method, tc.body), p.provider)
+					}()
+					if rec.Code != http.StatusInternalServerError {
+						t.Fatalf("status = %d, want %d (body=%q)", rec.Code, http.StatusInternalServerError, rec.Body.String())
+					}
+					if !strings.Contains(rec.Body.String(), ErrNilProviderCode) {
+						t.Fatalf("body = %q, want it to contain %s", rec.Body.String(), ErrNilProviderCode)
+					}
+				})
+			}
+		}
+	}
+}
+
+func TestEnvironmentHandlers_NilLogger_Safe(t *testing.T) {
+	const testEnvID = "22222222-2222-2222-2222-222222222222"
+	h := &Handler{config: &models.HandlerConfig{}}
+	failingProvider := newEnvironmentFailingProvider(errors.New("provider failure"))
+
+	t.Run("GetEnvironments missing orgId", func(t *testing.T) {
+		req := httptest.NewRequest(http.MethodGet, "/api/environments", nil)
+		req = req.WithContext(context.WithValue(req.Context(), models.TokenCtxKey, "test-token"))
+		rec := httptest.NewRecorder()
+		h.GetEnvironments(rec, req, nil, nil, failingProvider)
+		if rec.Code != http.StatusBadRequest {
+			t.Fatalf("status = %d, want %d", rec.Code, http.StatusBadRequest)
+		}
+	})
+
+	t.Run("SaveEnvironment invalid JSON", func(t *testing.T) {
+		req := httptest.NewRequest(http.MethodPost, "/api/environments", strings.NewReader("{bad"))
+		rec := httptest.NewRecorder()
+		h.SaveEnvironment(rec, req, nil, nil, failingProvider)
+		if rec.Code != http.StatusBadRequest {
+			t.Fatalf("status = %d, want %d", rec.Code, http.StatusBadRequest)
+		}
+	})
+
+	t.Run("SaveEnvironment provider error", func(t *testing.T) {
+		req := httptest.NewRequest(http.MethodPost, "/api/environments", strings.NewReader(`{"name":"prod"}`))
+		rec := httptest.NewRecorder()
+		h.SaveEnvironment(rec, req, nil, nil, failingProvider)
+		if rec.Code < http.StatusBadRequest {
+			t.Fatalf("status = %d, want error status", rec.Code)
+		}
+	})
+
+	t.Run("UpdateEnvironment provider error", func(t *testing.T) {
+		req := httptest.NewRequest(http.MethodPut, "/api/environments/"+testEnvID, strings.NewReader(`{"name":"prod"}`))
+		req = mux.SetURLVars(req, map[string]string{"id": testEnvID})
+		rec := httptest.NewRecorder()
+		h.UpdateEnvironmentHandler(rec, req, nil, nil, failingProvider)
+		if rec.Code < http.StatusBadRequest {
+			t.Fatalf("status = %d, want error status", rec.Code)
+		}
+	})
+}
