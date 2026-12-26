@@ -24,7 +24,10 @@ function pressSlash(tagName, options = {}) {
 test('slash leaves native select typeahead and composition alone', () => {
     assert.deepEqual(pressSlash('SELECT'), { focused: false, prevented: false });
     assert.deepEqual(pressSlash('BODY', { composing: true }), { focused: false, prevented: false });
-});
+    assert.deepEqual(pressSlash('SELECT'), { focused: false, prevented: false });
+    assert.deepEqual(pressSlash('INPUT'), { focused: false, prevented: false });
+    assert.deepEqual(pressSlash('TEXTAREA'), { focused: false, prevented: false });
+    assert.deepEqual(pressSlash('BODY', { composing: true }), { focused: false, prevented: false });
 
 test('slash focuses search only for an unhandled shortcut', () => {
     assert.equal(pressSlash('BODY', { handled: true }).focused, false);
