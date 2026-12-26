@@ -90,9 +90,8 @@ func (e *apiError) Unwrap() error { return e.Cause }
 // provisioned dashboard, or a datasource the credential is not allowed to see.
 // It is distinct from a generic API error so callers can explain it precisely.
 //
-// Available lists the datasources Grafana actually returned ("name (uid=...)"),
-// so the user can immediately see whether Ref is missing entirely (dangling
-// reference) or the list came back empty (credential can't read datasources).
+// Available lists the datasources Grafana returned ("name (uid=...)").
+// An empty list means the lookup succeeded but returned no visible datasources.
 type DatasourceNotFoundError struct {
 	Ref       string
 	Available []string
@@ -292,7 +291,10 @@ func (c *Client) retryResolvedQueryRange(ctx context.Context, dsRef string, para
 	if ctxErr := ctx.Err(); ctxErr != nil {
 		return nil, ctxErr
 	}
-	if errors.Is(listErr, ErrResponseTooLarge) {
+	if listErr != nil {
+		// The datasource list could not be read, so a name (or stale uid) cannot
+		// be resolved. Report the upstream failure (including
+		// ErrResponseTooLarge) instead of claiming the datasource does not exist.
 		return nil, listErr
 	}
 	if uid := datasourceUIDByName(sources, dsRef); uid != "" && uid != dsRef {
