@@ -8,6 +8,7 @@ import (
 	stderrors "errors"
 	"fmt"
 	"io"
+	"math"
 	"mime"
 	"net/http"
 	"os"
@@ -981,6 +982,516 @@ func designOCIRepositoryName(designName string) string {
 	return ociRepositoryNameOr(strings.ToLower(strings.ReplaceAll(designName, " ", "")), "design")
 }
 
+// designFileAsYAML encodes a stored design as the YAML an OCI image carries.
+// The design is decoded into design.PatternFile, which renames legacy keys, but
+// that type's YAML encoding drops the metadata keys its schema does not name,
+// and holds JSON numbers as float64, which rounds an integer above 2^53. So the
+// metadata of the design, its components, their models and its relationships,
+// and the component configurations and styles, are restored from the stored
+// design.
+func designFileAsYAML(designFile string) ([]byte, error) {
+	// Decoding the design expands every alias in it, and reads each expansion
+	// of a long string in full. So before the design is decoded the whole of
+	// it is copied within the budgets, to refuse one whose aliases expand too
+	// far in any value, restored or not. The stored values to restore are then
+	// copied within budgets of their own. A design that does not parse is left
+	// to the decoder to report.
+	byteBudget := designYAMLByteBudget(len(designFile))
+	var stored *yaml.Node
+	parsed, parseErr := designFileAsYAMLNode(designFile)
+	if parseErr == nil {
+		preflight := yamlNodeCopier{budget: len(designFile) + yamlAliasAllowance, bytes: byteBudget, expanding: make(map[*yaml.Node]bool), skipCycles: true}
+		if _, err := preflight.copy(parsed, nil, 0); err != nil {
+			return nil, err
+		}
+		copier := yamlNodeCopier{budget: len(designFile) + yamlAliasAllowance, bytes: byteBudget, expanding: make(map[*yaml.Node]bool)}
+		var err error
+		if stored, err = copier.copy(parsed, designRestoredValues, 0); err != nil {
+			return nil, err
+		}
+		if stored.Kind == yaml.DocumentNode && len(stored.Content) > 0 {
+			stored = stored.Content[0]
+		}
+	}
+	var designPattern design.PatternFile
+	if err := encoding.Unmarshal([]byte(designFile), &designPattern); err != nil {
+		return nil, err
+	}
+	if parseErr != nil {
+		return nil, parseErr
+	}
+	var doc yaml.Node
+	if err := doc.Encode(struct {
+		Design design.PatternFile `yaml:"design,flow"`
+	}{designPattern}); err != nil {
+		return nil, err
+	}
+
+	root := yamlValue(&doc, "design")
+	restoreKey(root, stored, "metadata")
+	for list, keys := range map[string][]string{
+		"components":    {"metadata", "configuration", "model", "styles"},
+		"relationships": {"metadata"},
+	} {
+		encodedList, storedList := yamlValue(root, list), yamlValue(stored, list)
+		if encodedList == nil || storedList == nil || len(encodedList.Content) != len(storedList.Content) {
+			continue
+		}
+		for i, item := range encodedList.Content {
+			for _, key := range keys {
+				restoreKey(item, storedList.Content[i], key)
+			}
+		}
+	}
+	setBlockStyle(root)
+	return marshalYAMLWithin(root, byteBudget)
+}
+
+// marshalYAMLWithin encodes node as yaml.Marshal does, but stops with
+// errDesignYAMLTooLarge once the YAML is longer than limit bytes. The copier
+// estimates the size of the values it restores; this is the exact limit, and it
+// also covers the values the design type encodes, which hold their aliases
+// already expanded.
+func marshalYAMLWithin(node *yaml.Node, limit int64) ([]byte, error) {
+	out := &cappedYAMLBuffer{left: limit}
+	encoder := yaml.NewEncoder(out)
+	err := encoder.Encode(node)
+	if err == nil {
+		err = encoder.Close()
+	}
+	if out.left < 0 {
+		// The encoder reports a failed write as its own error.
+		return nil, errDesignYAMLTooLarge
+	}
+	if err != nil {
+		return nil, err
+	}
+	return out.Bytes(), nil
+}
+
+// cappedYAMLBuffer is a buffer that refuses to grow past left more bytes.
+type cappedYAMLBuffer struct {
+	bytes.Buffer
+	left int64
+}
+
+func (b *cappedYAMLBuffer) Write(p []byte) (int, error) {
+	if b.left < 0 || int64(len(p)) > b.left {
+		b.left = -1
+		return 0, errDesignYAMLTooLarge
+	}
+	b.left -= int64(len(p))
+	return b.Buffer.Write(p)
+}
+
+// setBlockStyle lays out in block style a tree parsed from flow style. A
+// multi-line string is written as a literal block, except one that starts with
+// a tab, which a literal block cannot hold.
+func setBlockStyle(node *yaml.Node) {
+	switch {
+	case node.Kind != yaml.ScalarNode:
+		node.Style = 0
+	case strings.Contains(node.Value, "\n"):
+		node.Style = 0
+		if strings.HasPrefix(node.Value, "\t") {
+			node.Style = yaml.DoubleQuotedStyle
+		}
+	}
+	for _, child := range node.Content {
+		setBlockStyle(child)
+	}
+}
+
+// yamlValue returns the value stored under key in a mapping node, or nil.
+func yamlValue(mapping *yaml.Node, key string) *yaml.Node {
+	if mapping.Kind != yaml.MappingNode {
+		return nil
+	}
+	for i := 0; i+1 < len(mapping.Content); i += 2 {
+		if mapping.Content[i].Value == key {
+			return mapping.Content[i+1]
+		}
+	}
+	return nil
+}
+
+// restoreKey restores the value under key in encoded from the one in stored.
+func restoreKey(encoded, stored *yaml.Node, key string) {
+	to, from := yamlValue(encoded, key), yamlValue(stored, key)
+	if to != nil && from != nil {
+		restoreYAML(to, from)
+	}
+}
+
+// restoreYAML puts back into encoded what encoding lost of stored: the mapping
+// keys it left out and the text of its numbers.
+func restoreYAML(encoded, stored *yaml.Node) {
+	isNumber := func(n *yaml.Node) bool {
+		return n.Kind == yaml.ScalarNode && (n.ShortTag() == "!!int" || n.ShortTag() == "!!float")
+	}
+	switch {
+	case encoded.Kind == yaml.MappingNode && stored.Kind == yaml.MappingNode:
+		// Index encoded values by key so mappings with many keys are not
+		// repeatedly scanned. For duplicate keys, keep the first value,
+		// matching yamlValue.
+		values := make(map[string]*yaml.Node, len(encoded.Content)/2)
+		for i := 0; i+1 < len(encoded.Content); i += 2 {
+			if _, seen := values[encoded.Content[i].Value]; !seen {
+				values[encoded.Content[i].Value] = encoded.Content[i+1]
+			}
+		}
+		for i := 0; i+1 < len(stored.Content); i += 2 {
+			key, value := stored.Content[i], stored.Content[i+1]
+			if existing, found := values[key.Value]; found {
+				restoreYAML(existing, value)
+				continue
+			}
+			encoded.Content = append(encoded.Content, key, value)
+			values[key.Value] = value
+		}
+	case encoded.Kind == yaml.SequenceNode && stored.Kind == yaml.SequenceNode && len(encoded.Content) == len(stored.Content):
+		for i := range encoded.Content {
+			restoreYAML(encoded.Content[i], stored.Content[i])
+		}
+	case isNumber(encoded) && isNumber(stored):
+		*encoded = *stored
+	}
+}
+
+// designFileAsYAMLNode parses a stored design, JSON or YAML, into a YAML node
+// tree. JSON is read with a JSON decoder: the YAML parser rejects valid JSON
+// strings, such as one with an escaped slash or an escaped surrogate pair.
+func designFileAsYAMLNode(designFile string) (*yaml.Node, error) {
+	if json.Valid([]byte(designFile)) {
+		decoder := json.NewDecoder(strings.NewReader(designFile))
+		decoder.UseNumber()
+		return jsonAsYAMLNode(decoder)
+	}
+	var doc yaml.Node
+	if err := yaml.Unmarshal([]byte(designFile), &doc); err != nil {
+		return nil, err
+	}
+	return &doc, nil
+}
+
+// jsonAsYAMLNode reads the next JSON value from decoder as a YAML node. An
+// object's keys and values arrive as alternating tokens, which is the order a
+// mapping node holds them in. A number keeps the text the JSON had.
+func jsonAsYAMLNode(decoder *json.Decoder) (*yaml.Node, error) {
+	token, err := decoder.Token()
+	if err != nil {
+		return nil, err
+	}
+	switch token := token.(type) {
+	case json.Delim:
+		node := &yaml.Node{Kind: yaml.SequenceNode, Tag: "!!seq"}
+		if token == '{' {
+			node.Kind, node.Tag = yaml.MappingNode, "!!map"
+		}
+		for decoder.More() {
+			child, err := jsonAsYAMLNode(decoder)
+			if err != nil {
+				return nil, err
+			}
+			node.Content = append(node.Content, child)
+		}
+		// The closing delimiter.
+		_, err := decoder.Token()
+		return node, err
+	case string:
+		return &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: token}, nil
+	case json.Number:
+		// Without a tag the text is written as it is, and read as a number.
+		return &yaml.Node{Kind: yaml.ScalarNode, Value: token.String()}, nil
+	case bool:
+		return &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!bool", Value: strconv.FormatBool(token)}, nil
+	default:
+		return &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!null", Value: "null"}, nil
+	}
+}
+
+// yamlAliasAllowance is the number of nodes aliases may add to a design when
+// it is copied. It matches the alias-driven decodes the YAML decoder itself
+// accepts from a small document.
+const yamlAliasAllowance = 400_000
+
+const (
+	// yamlAliasByteAllowance is the number of bytes aliases may add to a
+	// design when it is written out, the limit the Helm import sets on the
+	// aliases of a List (helmAliasBudget).
+	yamlAliasByteAllowance = 10 << 20
+	// yamlBytesPerDesignByte is how much longer than the stored design its
+	// YAML may be before aliases are counted. Block style indents every line
+	// by its depth, so a deeply nested design grows several times over when
+	// it is written out, and a string of control characters is escaped to
+	// four times its length.
+	yamlBytesPerDesignByte = 16
+	// yamlIndent is the indentation yaml.Marshal adds per level.
+	yamlIndent = 4
+	// yamlNodeBytes is the least a node adds to a document besides its
+	// value: a separator and a line end.
+	yamlNodeBytes = 2
+)
+
+var (
+	errDesignAliasExpansion = stderrors.New("design: aliases expand to more than the design holds")
+	errDesignYAMLTooLarge   = stderrors.New("design: YAML is larger than an export may be")
+)
+
+// designYAMLByteBudget is the number of bytes of YAML a stored design of
+// designBytes bytes may be exported as.
+func designYAMLByteBudget(designBytes int) int64 {
+	if int64(designBytes) > (math.MaxInt64-yamlAliasByteAllowance)/yamlBytesPerDesignByte {
+		return math.MaxInt64
+	}
+	return int64(designBytes)*yamlBytesPerDesignByte + yamlAliasByteAllowance
+}
+
+// yamlNodeCopier copies parsed YAML nodes for use in another document. An
+// alias becomes a copy of the value it names, as its anchor may not be in that
+// document, and a mapping holds each key once, with merge keys resolved.
+// Anchors, comments and the source's flow and quoting styles are
+// dropped; tags and values are kept, so every scalar keeps its type and text.
+//
+// budget is the number of nodes that may still be copied. Aliases can make a
+// small design expand without bound, so the caller limits it to the size of the
+// design plus yamlAliasAllowance.
+//
+// bytes is the number of bytes of YAML the copy may still take when it is
+// written out. The node budget alone does not bound that: a few aliases to one
+// long string, or a long list under many levels of indentation, are few nodes
+// and many bytes. Every node is charged before it is copied, a node reached
+// through an alias like any other, so an oversized copy is refused before it is
+// built or encoded. Both budgets must hold.
+type yamlNodeCopier struct {
+	budget int
+	bytes  int64
+	// expanding holds the alias targets being copied, to catch an anchor
+	// whose value contains an alias to itself.
+	expanding map[*yaml.Node]bool
+	// skipCycles leaves out an alias to an anchor that contains it instead of
+	// failing. It is for a copy made only to measure a whole design: such an
+	// alias expands to nothing, the decoder refuses it where it reads it, and
+	// a design may hold one in a value that is never read.
+	skipCycles bool
+}
+
+// yamlPick names the part of a value to copy. A nil *yamlPick is all of it.
+// Otherwise only the keys named are copied of a mapping, each as its own pick
+// says, and of a sequence every item is copied as items says, or none when
+// items is nil. A value left out is not read at all, so an alias in it that
+// cannot be copied does not fail the copy.
+type yamlPick struct {
+	keys  map[string]*yamlPick
+	items *yamlPick
+}
+
+// designRestoredValues is the part of a stored design that designFileAsYAML
+// restores.
+var designRestoredValues = &yamlPick{keys: map[string]*yamlPick{
+	"metadata": nil,
+	"components": {items: &yamlPick{keys: map[string]*yamlPick{
+		"metadata":      nil,
+		"configuration": nil,
+		"model":         {keys: map[string]*yamlPick{"metadata": nil}},
+		"styles":        nil,
+	}}},
+	"relationships": {items: &yamlPick{keys: map[string]*yamlPick{"metadata": nil}}},
+}}
+
+// take removes count*size bytes from the byte budget and reports whether it
+// held them. It divides so that the product cannot overflow.
+func (c *yamlNodeCopier) take(count, size int) bool {
+	if size > 0 && int64(count) > c.bytes/int64(size) {
+		c.bytes = 0
+		return false
+	}
+	c.bytes -= int64(count) * int64(size)
+	return true
+}
+
+// copy copies node as pick says. indent is the column the entries of node
+// start at in block style, when node is a mapping or a sequence.
+func (c *yamlNodeCopier) copy(node *yaml.Node, pick *yamlPick, indent int) (*yaml.Node, error) {
+	if node.Kind == yaml.AliasNode {
+		target := node.Alias
+		if target == nil || c.expanding[target] {
+			if c.skipCycles {
+				return &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!null"}, nil
+			}
+			return nil, fmt.Errorf("design: anchor %q contains itself", node.Value)
+		}
+		c.expanding[target] = true
+		defer delete(c.expanding, target)
+		return c.copy(target, pick, indent)
+	}
+	if c.budget--; c.budget < 0 {
+		return nil, errDesignAliasExpansion
+	}
+	// What the node takes when written: its text, a tag the design spelled
+	// out, and the indentation of the line each of its entries starts.
+	tag, lines, childIndent := 0, 0, indent
+	if node.Style&yaml.TaggedStyle != 0 {
+		tag = len(node.Tag)
+	}
+	switch node.Kind {
+	case yaml.MappingNode:
+		lines, childIndent = len(node.Content)/2, indent+yamlIndent
+	case yaml.SequenceNode:
+		lines, childIndent = len(node.Content), indent+yamlIndent
+	}
+	if !c.take(1, len(node.Value)) || !c.take(1, tag) || !c.take(1, yamlNodeBytes) || !c.take(lines, indent) {
+		if len(c.expanding) > 0 {
+			return nil, errDesignAliasExpansion
+		}
+		return nil, errDesignYAMLTooLarge
+	}
+	out := &yaml.Node{Kind: node.Kind, Tag: node.Tag, Value: node.Value}
+	add := func(child *yaml.Node, childPick *yamlPick) error {
+		childCopy, err := c.copy(child, childPick, childIndent)
+		if err == nil {
+			out.Content = append(out.Content, childCopy)
+		}
+		return err
+	}
+	switch {
+	case pick == nil || node.Kind == yaml.DocumentNode:
+		for _, child := range node.Content {
+			if err := add(child, pick); err != nil {
+				return nil, err
+			}
+		}
+	case node.Kind == yaml.MappingNode:
+		for i := 0; i+1 < len(node.Content); i += 2 {
+			key, value := node.Content[i], node.Content[i+1]
+			name := key.Value
+			if key.Kind == yaml.AliasNode && key.Alias != nil {
+				name = key.Alias.Value
+			}
+			valuePick, wanted := pick.keys[name]
+			if key.ShortTag() == "!!merge" {
+				// The entries a merge key names become entries of this
+				// mapping, so the same keys are picked from them. It names
+				// one mapping or a sequence of them.
+				valuePick, wanted = pick, true
+				merged := value
+				if merged.Kind == yaml.AliasNode && merged.Alias != nil {
+					merged = merged.Alias
+				}
+				if merged.Kind == yaml.SequenceNode {
+					valuePick = &yamlPick{items: pick}
+				}
+			}
+			if !wanted {
+				continue
+			}
+			if err := add(key, nil); err != nil {
+				return nil, err
+			}
+			if err := add(value, valuePick); err != nil {
+				return nil, err
+			}
+		}
+	case node.Kind == yaml.SequenceNode && pick.items != nil:
+		for _, child := range node.Content {
+			if err := add(child, pick.items); err != nil {
+				return nil, err
+			}
+		}
+	}
+	if out.Kind == yaml.MappingNode {
+		out.Content = flattenYAMLMapping(out.Content)
+	}
+	return out, nil
+}
+
+// flattenYAMLMapping returns the key and value nodes of a mapping with each key
+// once. Of a repeated key the last value is kept, as JSON decoding keeps it. A
+// merge key is replaced by the entries it names that the mapping lacks; of a
+// sequence of mappings the earlier one wins.
+//
+// Two scalar keys are the same key when their tag and their text are: the
+// integer 1 and the string "1" are different keys. Two keys that are mappings
+// or sequences are the same key when yamlKeyID gives them the same text; one
+// too long for it to compare is never taken for another key, so it is kept.
+func flattenYAMLMapping(content []*yaml.Node) []*yaml.Node {
+	type keyID struct {
+		kind       yaml.Kind
+		tag, value string
+	}
+	var out, merged []*yaml.Node
+	position := make(map[keyID]int)
+	// add appends an entry, or, for a key the mapping already has, replaces
+	// its value when replace is set.
+	add := func(key, value *yaml.Node, replace bool) {
+		id := keyID{key.Kind, key.ShortTag(), key.Value}
+		if key.Kind != yaml.ScalarNode {
+			var comparable bool
+			if id.value, comparable = yamlKeyID(key); !comparable {
+				out = append(out, key, value)
+				return
+			}
+		}
+		if at, seen := position[id]; seen {
+			if replace {
+				out[at] = value
+			}
+			return
+		}
+		position[id] = len(out) + 1
+		out = append(out, key, value)
+	}
+	for i := 0; i+1 < len(content); i += 2 {
+		key, value := content[i], content[i+1]
+		if key.ShortTag() == "!!merge" {
+			merged = append(merged, value)
+			continue
+		}
+		add(key, value, true)
+	}
+	for _, value := range merged {
+		sources := []*yaml.Node{value}
+		if value.Kind == yaml.SequenceNode {
+			sources = value.Content
+		}
+		for _, source := range sources {
+			for i := 0; i+1 < len(source.Content); i += 2 {
+				add(source.Content[i], source.Content[i+1], false)
+			}
+		}
+	}
+	return out
+}
+
+// yamlKeyIDLimit is the longest text yamlKeyID writes. A mapping holds a key
+// inside a key inside a key, and each level compares the keys below it again,
+// so the limit keeps that work in proportion to the design.
+const yamlKeyIDLimit = 256
+
+// yamlKeyID returns a text that two keys share only when they hold the same
+// values in the same order: the same kinds, tags, texts and items. Every part
+// is written with its length, so different keys cannot give the same text. It
+// reports false for a key whose text would pass yamlKeyIDLimit.
+func yamlKeyID(key *yaml.Node) (string, bool) {
+	var id strings.Builder
+	var write func(*yaml.Node) bool
+	write = func(node *yaml.Node) bool {
+		if id.Len()+len(node.Tag)+len(node.Value) > yamlKeyIDLimit {
+			return false
+		}
+		tag := node.ShortTag()
+		fmt.Fprintf(&id, "%d %d:%s %d:%s %d[", node.Kind, len(tag), tag, len(node.Value), node.Value, len(node.Content))
+		for _, item := range node.Content {
+			if !write(item) {
+				return false
+			}
+		}
+		return id.Len() <= yamlKeyIDLimit
+	}
+	comparable := write(key)
+	return id.String(), comparable
+}
+
 // attachmentDisposition returns a Content-Disposition value that carries
 // filename as a valid parameter. A design name with a space or a quote is
 // quoted, so mime.ParseMediaType reads the whole name back. A name with
@@ -1236,24 +1747,7 @@ func (h *Handler) DownloadMesheryPatternHandler(
 			}
 		}()
 
-		var designPattern design.PatternFile
-
-		err = encoding.Unmarshal([]byte(pattern.PatternFile), &designPattern)
-
-		if err != nil {
-
-			err = ErrEncodePattern(err)
-			h.log.Error(err)
-			event := newDownloadEvent().WithSeverity(events.Error).WithMetadata(map[string]interface{}{
-				"error": err,
-			}).WithDescription(fmt.Sprintf("Failed to export design \"%s\" as OCI image.", pattern.Name)).Build()
-			h.persistAndPublish(provider, token, userID, event)
-
-			writeMeshkitError(rw, err, http.StatusInternalServerError)
-			return
-		}
-
-		ymlDesign, err := yaml.Marshal(designPattern)
+		ymlDesign, err := designFileAsYAML(pattern.PatternFile)
 
 		if err != nil {
 			err = ErrEncodePattern(err)
