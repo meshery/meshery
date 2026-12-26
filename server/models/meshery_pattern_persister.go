@@ -568,6 +568,8 @@ func (mpp *MesheryPatternPersister) updateSavedColumns(db *gorm.DB, pattern *Mes
 		omit = append(omit, "pattern_file")
 	}
 	res := db.Model(pattern).Omit(omit...).Updates(pattern)
+	// updated_at always changes, so no affected row means the design was
+	// deleted after the existence check.
 	if res.Error == nil && res.RowsAffected == 0 {
 		res.Error = fmt.Errorf("design %s was deleted while saving", pattern.ID)
 	}
