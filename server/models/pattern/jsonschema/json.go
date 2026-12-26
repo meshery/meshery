@@ -174,9 +174,8 @@ func conciseError(err *openapi3.SchemaError) string {
 	return sb.String()
 }
 
-// patternCodepoint matches the \uXXXX escapes that kin-openapi rewrites to Go
-// syntax before compiling a pattern.
-var patternCodepoint = regexp.MustCompile(`\\u([0-9A-F]{4})`)
+// patternCodepoint matches the \uXXXX escapes used by JSON Schema patterns.
+var patternCodepoint = regexp.MustCompile(`\\u([0-9A-Fa-f]{4})`)
 
 // checkLoadable reports the first $ref in s that was not resolved, or the
 // first pattern that Go's regexp can't compile. Component schemas are loaded
@@ -210,10 +209,12 @@ func checkLoadable(s *openapi3.Schema) error {
 			return
 		}
 		if s.Pattern != "" {
-			if _, err := regexp.Compile(patternCodepoint.ReplaceAllString(s.Pattern, `\x{$1}`)); err != nil {
+			pattern := patternCodepoint.ReplaceAllString(s.Pattern, `\x{$1}`)
+			if _, err := regexp.Compile(pattern); err != nil {
 				firstErr = fmt.Errorf("cannot compile pattern %q: %w", s.Pattern, err)
 				return
 			}
+			s.Pattern = pattern
 		}
 		for _, rs := range []openapi3.SchemaRefs{s.OneOf, s.AnyOf, s.AllOf, s.PrefixItems} {
 			for _, r := range rs {
