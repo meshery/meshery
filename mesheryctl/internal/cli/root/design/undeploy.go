@@ -33,11 +33,14 @@ import (
 )
 
 var designUndeployCmd = &cobra.Command{
-	Use:   "undeploy",
+	Use:   "undeploy [design-id]",
 	Short: "Undeploy design",
-	Long: `Undeploy design will trigger undeploy of design.
+	Long: `Undeploy design will trigger undeploy of design by ID or from a file or URL.
 	Find more information at: https://docs.meshery.io/reference/mesheryctl/design/undeploy`,
 	Example: `
+// Undeploy design by providing its ID (or unique ID prefix)
+mesheryctl design undeploy [design-id]
+
 // Undeploy design by providing file path or URL
 mesheryctl design undeploy -f [file | URL]
 	`,
