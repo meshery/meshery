@@ -57,9 +57,11 @@ func (o *adapterOperationOwners) record(operationID string, owner adapterOperati
 	}
 	owner.started = now
 	o.owners[operationID] = owner
+	// The entry holds the user's token, so don't keep it until the next operation.
+	time.AfterFunc(adapterOperationOwnerTTL, func() { o.forget(operationID) })
 }
 
-// forget drops an operation that never started.
+// forget drops an operation that expired or never started.
 func (o *adapterOperationOwners) forget(operationID string) {
 	if o == nil {
 		return
