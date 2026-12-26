@@ -16,16 +16,34 @@ package utils
 
 import (
 	"errors"
+	"os"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
 	"time"
 )
 
+func setupWindowsDockerDesktopFixture(t *testing.T) string {
+	t.Helper()
+	programFiles := t.TempDir()
+	t.Setenv("ProgramFiles", programFiles)
+
+	dockerDesktopPath := filepath.Join(programFiles, "Docker", "Docker", "Docker Desktop.exe")
+	if err := os.MkdirAll(filepath.Dir(dockerDesktopPath), 0o755); err != nil {
+		t.Fatalf("failed to create Docker Desktop fixture directory: %v", err)
+	}
+	if err := os.WriteFile(dockerDesktopPath, []byte{}, 0o600); err != nil {
+		t.Fatalf("failed to create Docker Desktop fixture executable: %v", err)
+	}
+	return dockerDesktopPath
+}
+
 func TestStartDockerDaemonDispatchesByOS(t *testing.T) {
 	tests := []struct {
 		name         string
 		goos         string
+		setup        func(t *testing.T) [][]string
 		wantCommands [][]string
 		wantWait     []time.Duration
 		wantErr      string
@@ -47,11 +65,14 @@ func TestStartDockerDaemonDispatchesByOS(t *testing.T) {
 			wantWait: []time.Duration{dockerDaemonStartWait},
 		},
 		{
-			name: "windows launches Docker Desktop instead of the macOS open command",
+			name: "windows launches Docker Desktop from ProgramFiles instead of searching PATH",
 			goos: "windows",
-			wantCommands: [][]string{
-				{"cmd", "/C", "start", "", "Docker Desktop"},
-				{"docker", "ps"},
+			setup: func(t *testing.T) [][]string {
+				dockerDesktopPath := setupWindowsDockerDesktopFixture(t)
+				return [][]string{
+					{"cmd", "/C", "start", "", dockerDesktopPath},
+					{"docker", "ps"},
+				}
 			},
 			wantWait: []time.Duration{dockerDaemonStartWait},
 		},
@@ -64,6 +85,11 @@ func TestStartDockerDaemonDispatchesByOS(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			wantCommands := tt.wantCommands
+			if tt.setup != nil {
+				wantCommands = tt.setup(t)
+			}
+
 			var commands [][]string
 			run := func(name string, args ...string) error {
 				commands = append(commands, append([]string{name}, args...))
@@ -90,8 +116,8 @@ func TestStartDockerDaemonDispatchesByOS(t *testing.T) {
 			if err != nil {
 				t.Fatalf("startDockerDaemonWith(%q) returned unexpected error: %v", tt.goos, err)
 			}
-			if !reflect.DeepEqual(commands, tt.wantCommands) {
-				t.Fatalf("startDockerDaemonWith(%q) commands = %v, want %v", tt.goos, commands, tt.wantCommands)
+			if !reflect.DeepEqual(commands, wantCommands) {
+				t.Fatalf("startDockerDaemonWith(%q) commands = %v, want %v", tt.goos, commands, wantCommands)
 			}
 			if !reflect.DeepEqual(waits, tt.wantWait) {
 				t.Fatalf("startDockerDaemonWith(%q) waits = %v, want %v", tt.goos, waits, tt.wantWait)
@@ -107,8 +133,59 @@ func TestStartDockerDaemonDispatchesByOS(t *testing.T) {
 	}
 }
 
+func TestStartDockerDaemonWindowsMissingExecutable(t *testing.T) {
+	tests := []struct {
+		name  string
+		setup func(t *testing.T)
+	}{
+		{
+			name: "ProgramFiles is unset",
+			setup: func(t *testing.T) {
+				t.Setenv("ProgramFiles", "")
+			},
+		},
+		{
+			name: "Docker Desktop executable does not exist in ProgramFiles",
+			setup: func(t *testing.T) {
+				t.Setenv("ProgramFiles", t.TempDir())
+			},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			tt.setup(t)
+
+			var commands [][]string
+			run := func(name string, args ...string) error {
+				commands = append(commands, append([]string{name}, args...))
+				return nil
+			}
+			slept := false
+			sleep := func(time.Duration) {
+				slept = true
+			}
+
+			err := startDockerDaemonWith("windows", "start", run, sleep)
+			if err == nil {
+				t.Fatal("startDockerDaemonWith(windows) returned nil error, want missing executable error")
+			}
+			if !strings.Contains(err.Error(), "Docker Desktop") || !strings.Contains(err.Error(), "mesheryctl system start") {
+				t.Fatalf("startDockerDaemonWith(windows) error = %q, want Windows manual-start remediation", err)
+			}
+			if len(commands) != 0 {
+				t.Fatalf("startDockerDaemonWith(windows) ran commands %v, want none when executable is missing", commands)
+			}
+			if slept {
+				t.Fatal("startDockerDaemonWith(windows) waited even though Docker Desktop executable was missing")
+			}
+		})
+	}
+}
+
 func TestStartDockerDaemonPropagatesCommandErrors(t *testing.T) {
-	launchErr := errors.New("docker desktop is not installed")
+	dockerDesktopPath := setupWindowsDockerDesktopFixture(t)
+	launchErr := errors.New("docker desktop failed to launch")
 
 	var commands [][]string
 	run := func(name string, args ...string) error {
@@ -130,7 +207,7 @@ func TestStartDockerDaemonPropagatesCommandErrors(t *testing.T) {
 	if !strings.Contains(err.Error(), "mesheryctl system start") {
 		t.Fatalf("startDockerDaemonWith(windows) error = %q, want remediation for system start", err)
 	}
-	if !reflect.DeepEqual(commands, [][]string{{"cmd", "/C", "start", "", "Docker Desktop"}}) {
+	if !reflect.DeepEqual(commands, [][]string{{"cmd", "/C", "start", "", dockerDesktopPath}}) {
 		t.Fatalf("startDockerDaemonWith(windows) commands = %v, want only the Docker Desktop launch attempt", commands)
 	}
 	if slept {

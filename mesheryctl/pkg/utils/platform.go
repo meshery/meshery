@@ -822,7 +822,19 @@ func startDockerDaemonWith(goos, subcommand string, run func(name string, args .
 			return errors.Wrapf(err, "please start Docker then run the command `mesheryctl system %s`", subcommand)
 		}
 	case "windows":
-		if err := run("cmd", "/C", "start", "", "Docker Desktop"); err != nil {
+		programFiles := os.Getenv("ProgramFiles")
+		if programFiles == "" {
+			return errors.Errorf("Docker Desktop executable not found (ProgramFiles is not set); please start Docker Desktop then run the command `mesheryctl system %s`", subcommand)
+		}
+		dockerDesktopPath := filepath.Join(programFiles, "Docker", "Docker", "Docker Desktop.exe")
+		info, err := os.Stat(dockerDesktopPath)
+		if err != nil {
+			return errors.Wrapf(err, "Docker Desktop executable not found at %s; please start Docker Desktop then run the command `mesheryctl system %s`", dockerDesktopPath, subcommand)
+		}
+		if info.IsDir() {
+			return errors.Errorf("Docker Desktop executable not found at %s; please start Docker Desktop then run the command `mesheryctl system %s`", dockerDesktopPath, subcommand)
+		}
+		if err := run("cmd", "/C", "start", "", dockerDesktopPath); err != nil {
 			return errors.Wrapf(err, "please start Docker Desktop then run the command `mesheryctl system %s`", subcommand)
 		}
 		sleep(dockerDaemonStartWait)
