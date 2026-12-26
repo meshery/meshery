@@ -1559,3 +1559,23 @@ func TestWaitUntilServedDoesNotReportTheRateLimiterAsTheAnswerOfTheCluster(t *te
 		t.Errorf("the error reports the client-side rate limiter as the answer of the cluster: %s", long)
 	}
 }
+
+// A connection that fails is not the client's own refusal: the user needs to see it.
+func TestWaitUntilServedPassesOnAConnectionThatFails(t *testing.T) {
+	server := httptest.NewServer(http.NotFoundHandler())
+	address := server.Listener.Addr().String()
+	client, err := discovery.NewDiscoveryClientForConfig(&rest.Config{Host: server.URL})
+	if err != nil {
+		t.Fatalf("no client for the stand-in cluster: %v", err)
+	}
+	server.Close()
+	comp := widgetDefinition()
+
+	err = waitUntilServed(context.Background(), client.RESTClient(), comp.Configuration, 50*time.Millisecond)
+	if meshkiterrors.GetCode(err) != ErrWaitForReadyCode {
+		t.Fatalf("got %v, want the error %s", err, ErrWaitForReadyCode)
+	}
+	if long := meshkiterrors.GetLDescription(err); !strings.Contains(long, address) {
+		t.Errorf("the error does not name the address that could not be reached, %s: %s", address, long)
+	}
+}
