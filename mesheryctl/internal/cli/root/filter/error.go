@@ -17,6 +17,7 @@ package filter
 import (
 	"fmt"
 
+	"github.com/meshery/meshery/mesheryctl/pkg/utils"
 	"github.com/meshery/meshkit/errors"
 )
 
@@ -172,5 +173,5 @@ func ErrCloneFilter(cause error, filterNameOrID string, subCmdUsed string) error
 	} else if cause != nil {
 		e.LongDescription[0] += ": " + cause.Error()
 	}
-	return e
+	return utils.WithServerAdvice(e, cause)
 }
