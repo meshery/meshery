@@ -165,9 +165,10 @@ get_secret_name_from_service_account() {
 }
 
 extract_ca_crt_from_secret() {
-    if CA_CRT_B64=$(kubectl get secret --namespace "${NAMESPACE}" "${SECRET_NAME}" -o jsonpath='{.data.ca\.crt}') && [ -n "${CA_CRT_B64}" ] && printf '%s' "${CA_CRT_B64}" | base64 --decode > "${TARGET_FOLDER}/ca.crt"; then
+    if CA_CRT_B64=$(kubectl get secret --namespace "${NAMESPACE}" "${SECRET_NAME}" -o jsonpath='{.data.ca\.crt}') && [ -n "${CA_CRT_B64}" ] && printf '%s' "${CA_CRT_B64}" | base64 --decode > "${TARGET_FOLDER}/ca.crt.tmp" && mv "${TARGET_FOLDER}/ca.crt.tmp" "${TARGET_FOLDER}/ca.crt"; then
         echo "✓ Extracted ca.crt from secret"
     else
+        rm -f "${TARGET_FOLDER}/ca.crt.tmp"
         echo "!! Failed to extract ca.crt"
         exit 1
     fi

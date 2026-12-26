@@ -93,7 +93,8 @@ func TestFullConfiguration(t *testing.T) {
 
 // fakeKubectlScript stands in for kubectl so the generated GKE script can run
 // end to end without a cluster. FAKE_KUBECTL_FAIL=ca|token makes the matching
-// secret lookup fail, which the generated script must surface as an error
+// secret lookup fail, which the generated script must surface as an error.
+// FAKE_KUBECTL_FAIL=ca-invalid returns non-base64 ca data instead.
 // under every shell, including a POSIX sh without pipefail (dash).
 const fakeKubectlScript = `#!/bin/sh
 case "$*" in
@@ -108,6 +109,10 @@ case "$*" in
     if [ "$FAKE_KUBECTL_FAIL" = "ca" ]; then
       echo "fake kubectl: ca lookup failed" >&2
       exit 1
+    fi
+    if [ "$FAKE_KUBECTL_FAIL" = "ca-invalid" ]; then
+      printf '%s' '!!!not-base64!!!'
+      exit 0
     fi
     printf '%s' 'ZmFrZS1jYQ=='
     ;;
@@ -240,5 +245,24 @@ func TestGeneratedGKEScriptSurfacesKubectlFailure(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+// Invalid base64 must fail without leaving a partial ca.crt (or its temp
+// file) behind: decoding goes to ca.crt.tmp and is moved into place only
+// on success.
+func TestGeneratedGKEScriptInvalidBase64LeavesNoCACert(t *testing.T) {
+	for _, shell := range gkeTestShells(t) {
+		t.Run(filepath.Base(shell), func(t *testing.T) {
+			dir, out, err := runGeneratedGKEScript(t, shell, "ca-invalid")
+			if err == nil {
+				t.Fatalf("generated script succeeded under %s despite invalid base64 ca data:\n%s", shell, out)
+			}
+			for _, name := range []string{"ca.crt", "ca.crt.tmp"} {
+				if _, statErr := os.Stat(filepath.Join(dir, name)); !os.IsNotExist(statErr) {
+					t.Errorf("%s exists after invalid base64 failure (stat err: %v)\n%s", name, statErr, out)
+				}
+			}
+		})
 	}
 }
