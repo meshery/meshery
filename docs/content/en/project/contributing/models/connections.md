@@ -142,7 +142,7 @@ What must stay in step between the two files is the **resolution rules**, not th
 The helpers resolve the wrapper, not the field names inside it. A Kubernetes credential created through the credential form describes its cluster with `clusterName`/`clusterServerURL` rather than the kubeconfig-style `cluster` block `K8sContextFromConnection` reads, so it yields an auth block but no cluster; which side moves is tracked in [meshery/meshery#21336](https://github.com/meshery/meshery/issues/21336).
 
 {{% alert color="info" title="What registration does with `credentialSecret`" %}}
-When `credentialSecret` carries an `id`, `register` links that existing credential and ignores the other fields; otherwise it stores a non-empty `credentialSecret` as a new credential. With neither, a connection registered again keeps the credential already linked. `connect` checks the stored credential, read through `models.CredentialAuthSecret`, not the one in the request.
+When `credentialSecret` carries an `id`, `register` links that existing credential and ignores the other fields; otherwise it stores a non-empty `credentialSecret` as a new credential. With neither, a connection registered again keeps the credential already linked. `connect` checks the stored credential, read through `models.CredentialAuthSecret`, not the one in the request. If a linked credential cannot be read, for example because it was deleted, the check fails and the connection stays **Registered**; Meshery does not check without it.
 {{% /alert %}}
 
 ### Visual identity: `styles`
