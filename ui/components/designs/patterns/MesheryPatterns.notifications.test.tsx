@@ -9,6 +9,7 @@ const { notify, getMeshModels, actionDeps, PATTERNS_QUERY_RESULT, query, REDUX_S
     notify: vi.fn(),
     getMeshModels: vi.fn(),
     actionDeps: vi.fn(),
+    toolbarProps: vi.fn(),
     PATTERNS_QUERY_RESULT: {
       data: {
         patterns: [
@@ -85,7 +86,12 @@ vi.mock('./MesheryPatternGridView', () => ({
   default: ({ patterns }: { patterns: { name: string }[] }) =>
     patterns.map(({ name }) => <article key={name}>{name}</article>),
 }));
-vi.mock('./MesheryPatternsToolbar', () => ({ default: () => null }));
+vi.mock('./MesheryPatternsToolbar', () => ({
+  default: (props: Record<string, unknown>) => {
+    toolbarProps(props);
+    return null;
+  },
+}));
 vi.mock('./YAMLEditor', () => ({ default: () => null }));
 vi.mock('../../general/PromptComponent', () => ({ default: React.forwardRef(() => null) }));
 vi.mock('../../shared/LoadingState/LoadingComponent', () => ({ default: () => null }));
@@ -180,4 +186,32 @@ describe('MesheryPatterns visibility', () => {
       expect(cards.map((card) => card.textContent)).toEqual(visible);
     },
   );
+  it('syncs selectedFilters.visibility with des_vis on initial load and Back/Forward navigation', async () => {
+  getMeshModels.mockResolvedValue({ models: [] });
+  toolbarProps.mockClear();
+
+  query.des_vis = 'private';
+  const { rerender } = render(<MesheryPatterns />);
+  await waitFor(() =>
+    expect(toolbarProps).toHaveBeenLastCalledWith(
+      expect.objectContaining({ selectedFilters: { visibility: 'private' } }),
+    ),
+  );
+
+  delete query.des_vis;
+  rerender(<MesheryPatterns />);
+  await waitFor(() =>
+    expect(toolbarProps).toHaveBeenLastCalledWith(
+      expect.objectContaining({ selectedFilters: { visibility: 'All' } }),
+    ),
+  );
+
+  query.des_vis = 'private';
+  rerender(<MesheryPatterns />);
+  await waitFor(() =>
+    expect(toolbarProps).toHaveBeenLastCalledWith(
+      expect.objectContaining({ selectedFilters: { visibility: 'private' } }),
+    ),
+  );
 });
+
