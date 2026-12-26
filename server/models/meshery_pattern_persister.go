@@ -622,13 +622,15 @@ func publishedDesignID(pattern *MesheryPattern) (uuid.UUID, bool) {
 // A supplied design reuses an existing published design's row ID when their
 // catalog design IDs parsed from PatternFile match, so workspace mappings
 // keyed by design_id keep resolving to the reseeded design after a catalog
-// reload. An ID-bearing design may fall back to a same-name legacy row without
-// a design ID; content without a design ID matches only legacy rows by name so
-// it cannot claim an ID-bearing row's ID and workspace mappings. If duplicate
-// published rows share a name, each supplied design reuses at most one of their
-// IDs; remaining IDs are dropped and mappings to them are remapped only when
-// they belong to the same catalog design (or to legacy content without a
-// design ID), and removed otherwise.
+// reload. Exact catalog design IDs and legacy content without a design ID
+// claim their matching rows first; only then may an unmatched ID-bearing design
+// fall back to a same-name legacy row without a design ID. Content without a
+// design ID matches only legacy rows by name so it cannot claim an ID-bearing
+// row's ID and workspace mappings. If duplicate published rows share a name,
+// each supplied design reuses at most one of their IDs; remaining IDs are
+// dropped and mappings to them are remapped only when they belong to the same
+// catalog design (or to legacy content without a design ID), and removed
+// otherwise.
 // Replacement still drops designs whose catalog file has since been removed
 // upstream, which an upsert would leave orphaned; delete and inserts share one
 // transaction so a failure part-way through rolls back, rather than committing
@@ -686,27 +688,53 @@ func (mpp *MesheryPatternPersister) ReplaceSeededPatterns(seeded []*MesheryPatte
 			}
 			return uuid.Nil, ids, false
 		}
-		for _, pattern := range seeded {
+		assignedIDs := make([]uuid.UUID, len(seeded))
+		hasAssignedID := make([]bool, len(seeded))
+		// Match exact catalog design IDs and legacy seeds before applying the
+		// ID-bearing fallback, so a legacy seed keeps its same-name row even
+		// when an ID-bearing seed appears earlier in the catalog.
+		for i, pattern := range seeded {
 			if pattern == nil {
 				continue
 			}
 			designID, hasDesignID := publishedDesignID(pattern)
-			var id uuid.UUID
-			var ok bool
 			if hasDesignID {
-				var rest []uuid.UUID
-				id, rest, ok = takeExistingID(existingByDesignID[designID])
-				existingByDesignID[designID] = rest
-				if !ok {
-					id, rest, ok = takeExistingID(existingNoIDByName[pattern.Name])
-					existingNoIDByName[pattern.Name] = rest
+				id, remaining, ok := takeExistingID(existingByDesignID[designID])
+				existingByDesignID[designID] = remaining
+				if ok {
+					assignedIDs[i] = id
+					hasAssignedID[i] = true
 				}
-			} else {
-				var rest []uuid.UUID
-				id, rest, ok = takeExistingID(existingNoIDByName[pattern.Name])
-				existingNoIDByName[pattern.Name] = rest
+				continue
 			}
+			id, remaining, ok := takeExistingID(existingNoIDByName[pattern.Name])
+			existingNoIDByName[pattern.Name] = remaining
 			if ok {
+				assignedIDs[i] = id
+				hasAssignedID[i] = true
+			}
+		}
+		for i, pattern := range seeded {
+			if pattern == nil || hasAssignedID[i] {
+				continue
+			}
+			if _, hasDesignID := publishedDesignID(pattern); !hasDesignID {
+				continue
+			}
+			id, remaining, ok := takeExistingID(existingNoIDByName[pattern.Name])
+			existingNoIDByName[pattern.Name] = remaining
+			if ok {
+				assignedIDs[i] = id
+				hasAssignedID[i] = true
+			}
+		}
+		for i, pattern := range seeded {
+			if pattern == nil {
+				continue
+			}
+			designID, hasDesignID := publishedDesignID(pattern)
+			if hasAssignedID[i] {
+				id := assignedIDs[i]
 				pattern.ID = &id
 				reusedIDs[id] = struct{}{}
 				if hasDesignID {
