@@ -163,9 +163,7 @@ func (h *Handler) SaveEnvironment(w http.ResponseWriter, req *http.Request, _ *m
 
 	description := fmt.Sprintf("Environment %s created.", environment.Name)
 
-	if h != nil && h.log != nil {
-		h.log.Info(description)
-	}
+	h.logInfo(description)
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusCreated)
 	if _, err := fmt.Fprint(w, string(resp)); err != nil {
@@ -247,9 +245,7 @@ func (h *Handler) UpdateEnvironmentHandler(w http.ResponseWriter, req *http.Requ
 		return
 	}
 	description := fmt.Sprintf("Environment %s updated.", environment.Name)
-	if h != nil && h.log != nil {
-		h.log.Info(description)
-	}
+	h.logInfo(description)
 
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusOK)

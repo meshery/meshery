@@ -704,11 +704,79 @@ func TestEnvironmentHandlers_NilAndTypedNilProvider(t *testing.T) {
 					if rec.Code != http.StatusInternalServerError {
 						t.Fatalf("status = %d, want %d (body=%q)", rec.Code, http.StatusInternalServerError, rec.Body.String())
 					}
-					if !strings.Contains(rec.Body.String(), ErrNilProviderCode) {
-						t.Fatalf("body = %q, want it to contain %s", rec.Body.String(), ErrNilProviderCode)
+					decoded := decodeErrorBody(t, rec.Body.Bytes())
+					if decoded.Code != ErrNilProviderCode {
+						t.Fatalf("code = %q, want %q (body=%q)", decoded.Code, ErrNilProviderCode, rec.Body.String())
 					}
 				})
 			}
+		}
+	}
+}
+
+func TestEnvironmentHandlers_TypedNilProviderPrecedence(t *testing.T) {
+	var localNil *models.DefaultLocalProvider
+	var remoteNil *models.RemoteProvider
+
+	providers := []struct {
+		name     string
+		provider models.Provider
+	}{
+		{name: "untyped nil", provider: nil},
+		{name: "typed-nil DefaultLocalProvider", provider: localNil},
+		{name: "typed-nil RemoteProvider", provider: remoteNil},
+	}
+
+	cases := []struct {
+		name string
+		call func(h *Handler, w http.ResponseWriter, p models.Provider)
+	}{
+		{
+			name: "GetEnvironments without token or orgId",
+			call: func(h *Handler, w http.ResponseWriter, p models.Provider) {
+				req := httptest.NewRequest(http.MethodGet, "/api/environments", nil)
+				h.GetEnvironments(w, req, nil, nil, p)
+			},
+		},
+		{
+			name: "GetEnvironmentByID invalid UUID",
+			call: func(h *Handler, w http.ResponseWriter, p models.Provider) {
+				req := httptest.NewRequest(http.MethodGet, "/api/environments/not-a-uuid", nil)
+				req = mux.SetURLVars(req, map[string]string{"id": "not-a-uuid"})
+				h.GetEnvironmentByIDHandler(w, req, nil, nil, p)
+			},
+		},
+		{
+			name: "SaveEnvironment malformed body",
+			call: func(h *Handler, w http.ResponseWriter, p models.Provider) {
+				req := httptest.NewRequest(http.MethodPost, "/api/environments", strings.NewReader("{bad"))
+				h.SaveEnvironment(w, req, nil, nil, p)
+			},
+		},
+		{
+			name: "UpdateEnvironment invalid UUID and malformed body",
+			call: func(h *Handler, w http.ResponseWriter, p models.Provider) {
+				req := httptest.NewRequest(http.MethodPut, "/api/environments/not-a-uuid", strings.NewReader("{bad"))
+				req = mux.SetURLVars(req, map[string]string{"id": "not-a-uuid"})
+				h.UpdateEnvironmentHandler(w, req, nil, nil, p)
+			},
+		},
+	}
+
+	for _, p := range providers {
+		for _, tc := range cases {
+			t.Run(tc.name+"/"+p.name, func(t *testing.T) {
+				h := newTestHandler(t, map[string]models.Provider{}, "")
+				rec := httptest.NewRecorder()
+				tc.call(h, rec, p.provider)
+				if rec.Code != http.StatusInternalServerError {
+					t.Fatalf("status = %d, want %d (body=%q)", rec.Code, http.StatusInternalServerError, rec.Body.String())
+				}
+				decoded := decodeErrorBody(t, rec.Body.Bytes())
+				if decoded.Code != ErrNilProviderCode {
+					t.Fatalf("code = %q, want %q (body=%q)", decoded.Code, ErrNilProviderCode, rec.Body.String())
+				}
+			})
 		}
 	}
 }
@@ -741,8 +809,8 @@ func TestEnvironmentHandlers_NilLogger_Safe(t *testing.T) {
 		req := httptest.NewRequest(http.MethodPost, "/api/environments", strings.NewReader(`{"name":"prod"}`))
 		rec := httptest.NewRecorder()
 		h.SaveEnvironment(rec, req, nil, nil, failingProvider)
-		if rec.Code < http.StatusBadRequest {
-			t.Fatalf("status = %d, want error status", rec.Code)
+		if rec.Code != http.StatusBadGateway {
+			t.Fatalf("status = %d, want %d (body=%q)", rec.Code, http.StatusBadGateway, rec.Body.String())
 		}
 	})
 
@@ -751,8 +819,8 @@ func TestEnvironmentHandlers_NilLogger_Safe(t *testing.T) {
 		req = mux.SetURLVars(req, map[string]string{"id": testEnvID})
 		rec := httptest.NewRecorder()
 		h.UpdateEnvironmentHandler(rec, req, nil, nil, failingProvider)
-		if rec.Code < http.StatusBadRequest {
-			t.Fatalf("status = %d, want error status", rec.Code)
+		if rec.Code != http.StatusBadGateway {
+			t.Fatalf("status = %d, want %d (body=%q)", rec.Code, http.StatusBadGateway, rec.Body.String())
 		}
 	})
 }

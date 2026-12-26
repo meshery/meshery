@@ -688,8 +688,9 @@ func TestUserHandlers_NilAndTypedNilProvider(t *testing.T) {
 					if rec.Code != http.StatusInternalServerError {
 						t.Fatalf("status = %d, want %d (body=%q)", rec.Code, http.StatusInternalServerError, rec.Body.String())
 					}
-					if !strings.Contains(rec.Body.String(), ErrNilProviderCode) {
-						t.Fatalf("body = %q, want it to contain %s", rec.Body.String(), ErrNilProviderCode)
+					decoded := decodeErrorBody(t, rec.Body.Bytes())
+					if decoded.Code != ErrNilProviderCode {
+						t.Fatalf("code = %q, want %q (body=%q)", decoded.Code, ErrNilProviderCode, rec.Body.String())
 					}
 				})
 			}
@@ -706,6 +707,80 @@ func TestUserHandlers_NilAndTypedNilProvider(t *testing.T) {
 			if rec.Code != http.StatusOK {
 				t.Fatalf("status = %d, want %d (body=%q)", rec.Code, http.StatusOK, rec.Body.String())
 			}
+			var got models.Preference
+			if err := json.NewDecoder(rec.Body).Decode(&got); err != nil {
+				t.Fatalf("decode response: %v", err)
+			}
+			if !got.AnonymousUsageStats {
+				t.Error("expected cached anonymousUsageStats to be true")
+			}
 		})
 	}
+}
+
+func TestUserHandlers_NilLogger_Safe(t *testing.T) {
+	const testUserID = "00000000-0000-0000-0000-000000000001"
+	h := &Handler{config: &models.HandlerConfig{}}
+	failingProvider := &userSpyProvider{
+		DefaultLocalProvider: &models.DefaultLocalProvider{},
+		err:                  fmt.Errorf("upstream failed"),
+		recordPreferencesErr: fmt.Errorf("persist failed"),
+	}
+	failingProvider.Initialize()
+
+	t.Run("GetUserByIDHandler invalid UUID", func(t *testing.T) {
+		req := httptest.NewRequest(http.MethodGet, "/api/user/profile/bad-uuid", nil)
+		req = mux.SetURLVars(req, map[string]string{"id": "bad-uuid"})
+		rec := httptest.NewRecorder()
+		h.GetUserByIDHandler(rec, req, nil, nil, failingProvider)
+		if rec.Code != http.StatusBadRequest {
+			t.Fatalf("status = %d, want %d", rec.Code, http.StatusBadRequest)
+		}
+	})
+
+	t.Run("GetUserByIDHandler provider error", func(t *testing.T) {
+		req := httptest.NewRequest(http.MethodGet, "/api/user/profile/"+testUserID, nil)
+		req = mux.SetURLVars(req, map[string]string{"id": testUserID})
+		rec := httptest.NewRecorder()
+		h.GetUserByIDHandler(rec, req, nil, nil, failingProvider)
+		if rec.Code != http.StatusBadGateway {
+			t.Fatalf("status = %d, want %d", rec.Code, http.StatusBadGateway)
+		}
+	})
+
+	t.Run("GetUsers missing token", func(t *testing.T) {
+		req := httptest.NewRequest(http.MethodGet, "/api/user", nil)
+		rec := httptest.NewRecorder()
+		h.GetUsers(rec, req, nil, nil, failingProvider)
+		if rec.Code != http.StatusInternalServerError {
+			t.Fatalf("status = %d, want %d", rec.Code, http.StatusInternalServerError)
+		}
+	})
+
+	t.Run("UserPrefsHandler POST provider error", func(t *testing.T) {
+		req := httptest.NewRequest(http.MethodPost, "/api/user/prefs", strings.NewReader(`{"anonymousUsageStats":false}`))
+		rec := httptest.NewRecorder()
+		h.UserPrefsHandler(rec, req, nil, &models.User{ID: uuid.Must(uuid.NewV4())}, failingProvider)
+		if rec.Code != http.StatusInternalServerError {
+			t.Fatalf("status = %d, want %d", rec.Code, http.StatusInternalServerError)
+		}
+	})
+
+	t.Run("ShareDesignHandler invalid provider request", func(t *testing.T) {
+		req := httptest.NewRequest(http.MethodPost, "/api/user/design/share", nil)
+		rec := httptest.NewRecorder()
+		h.ShareDesignHandler(rec, req, nil, nil, failingProvider)
+		if rec.Code < http.StatusBadRequest {
+			t.Fatalf("status = %d, want error status", rec.Code)
+		}
+	})
+
+	t.Run("ShareFilterHandler invalid provider request", func(t *testing.T) {
+		req := httptest.NewRequest(http.MethodPost, "/api/user/filter/share", nil)
+		rec := httptest.NewRecorder()
+		h.ShareFilterHandler(rec, req, nil, nil, failingProvider)
+		if rec.Code < http.StatusBadRequest {
+			t.Fatalf("status = %d, want error status", rec.Code)
+		}
+	})
 }
