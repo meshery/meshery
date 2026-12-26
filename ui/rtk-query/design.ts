@@ -81,13 +81,35 @@ export const designsApi = api
           }
           const previous = currentCache?.patterns || [];
           const pageSize = newItems?.pageSize ?? arg.pagesize;
+          const pageStart = arg.page * pageSize;
+          const pageEnd = pageStart + pageSize;
+          const prefix = pageSize > 0 ? previous.slice(0, pageStart) : previous;
+          const pagePatterns = newItems?.patterns || [];
+          const seenIds = new Set(
+            [...prefix, ...pagePatterns]
+              .map((pattern) => pattern.id)
+              .filter((id) => id != null),
+          );
+          const tail =
+            pageSize > 0
+              ? previous.slice(pageEnd).filter((pattern) => {
+                  if (pattern.id == null || !seenIds.has(pattern.id)) {
+                    if (pattern.id != null) {
+                      seenIds.add(pattern.id);
+                    }
+                    return true;
+                  }
+                  return false;
+                })
+              : [];
+          const patterns = [...prefix, ...pagePatterns, ...tail];
           return {
             ...(currentCache || {}),
             ...(newItems || {}),
-            patterns: [
-              ...(pageSize > 0 ? previous.slice(0, arg.page * pageSize) : previous),
-              ...(newItems?.patterns || []),
-            ],
+            patterns:
+              typeof newItems?.totalCount === 'number'
+                ? patterns.slice(0, newItems.totalCount)
+                : patterns,
           };
         },
 

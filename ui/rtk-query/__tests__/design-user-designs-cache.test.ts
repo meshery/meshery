@@ -166,6 +166,88 @@ describe('getUserDesigns cache key', () => {
     second.unsubscribe();
   });
 
+  it('preserves loaded later pages when an intermediate page is refetched', async () => {
+    const { store } = setup();
+    const args = { ...widgetArgs, pagesize: 2 };
+    const pages = [0, 1, 2].map((page) => ({ ...args, page }));
+    let refetchPageOne = false;
+    vi.stubGlobal('fetch', async (request: Request) => {
+      const url = new URL(request.url);
+      const page = Number(url.searchParams.get('page'));
+      const size = Number(url.searchParams.get('pagesize'));
+      const ids =
+        page === 1 && refetchPageOne
+          ? ['x', 'y']
+          : [
+              ['a', 'b'],
+              ['c', 'd'],
+              ['e', 'f'],
+            ][page];
+      return Response.json({
+        patterns: ids.map((id) => ({ id })),
+        page,
+        pageSize: size,
+        totalCount: 6,
+      });
+    });
+
+    const list = designsApi.endpoints.getUserDesigns;
+    const requests = [];
+    for (const page of pages) {
+      const request = store.dispatch(list.initiate(page));
+      await request;
+      requests.push(request);
+    }
+    expect(idsFor(store, args)).toEqual(['a', 'b', 'c', 'd', 'e', 'f']);
+
+    refetchPageOne = true;
+    await requests[1].refetch().unwrap();
+    expect(idsFor(store, args)).toEqual(['a', 'b', 'x', 'y', 'e', 'f']);
+
+    requests.forEach((request) => request.unsubscribe());
+  });
+
+  it('drops overlapping stale tail rows and trims the cache to the new total', async () => {
+    const { store } = setup();
+    const args = { ...widgetArgs, pagesize: 2 };
+    const pages = [0, 1, 2].map((page) => ({ ...args, page }));
+    let refetchPageOne = false;
+    vi.stubGlobal('fetch', async (request: Request) => {
+      const url = new URL(request.url);
+      const page = Number(url.searchParams.get('page'));
+      const size = Number(url.searchParams.get('pagesize'));
+      const ids =
+        page === 1 && refetchPageOne
+          ? ['d', 'e']
+          : [
+              ['a', 'b'],
+              ['c', 'd'],
+              ['e', 'f'],
+            ][page];
+      return Response.json({
+        patterns: ids.map((id) => ({ id })),
+        page,
+        pageSize: size,
+        totalCount: refetchPageOne ? 5 : 6,
+      });
+    });
+
+    const list = designsApi.endpoints.getUserDesigns;
+    const requests = [];
+    for (const page of pages) {
+      const request = store.dispatch(list.initiate(page));
+      await request;
+      requests.push(request);
+    }
+    refetchPageOne = true;
+
+    await requests[1].refetch().unwrap();
+    expect(idsFor(store, args)).toEqual(['a', 'b', 'd', 'e', 'f']);
+    expect(list.select(args)(store.getState()).data?.totalCount).toBe(5);
+
+    requests.forEach((request) => request.unsubscribe());
+  });
+
   it.each(['a', 'c'])(
     'refreshes from page zero after deleting %s with two pages loaded',
     async (id) => {
