@@ -169,7 +169,7 @@ func existsMatchingMutatorComponent(
 		if comp == nil {
 			continue
 		}
-		if !selectorAndComponentKindMatches(mutatorSel, comp) {
+		if !anySelectorMatches(comp, mutatorSel) {
 			continue
 		}
 		existing, ok := extractValuesAtPaths(comp, mutatorRefs, design)
