@@ -1,0 +1,25 @@
+<script>
+  (() => {
+    const edge = document.getElementById("checkbox_edge");
+    const stable = document.getElementById("checkbox_stable");
+
+    function syncChannels(event) {
+      if (!edge.checked && !stable.checked) {
+        // Keep the other channel selected even when the changed channel has no rows.
+        const other = event.target === edge ? stable : edge;
+        other.checked = true;
+      }
+
+      document.querySelectorAll("#test-table .test-details.edge").forEach(row => {
+        row.classList.toggle("edge_visible", edge.checked);
+      });
+      document.querySelectorAll("#test-table .test-details.stable").forEach(row => {
+        row.classList.toggle("stable_visible", stable.checked);
+      });
+    }
+
+    edge.addEventListener("change", syncChannels);
+    stable.addEventListener("change", syncChannels);
+    window.addEventListener("pageshow", syncChannels);
+  })();
+</script>
