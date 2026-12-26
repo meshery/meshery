@@ -10,6 +10,7 @@ import (
 	"github.com/gofrs/uuid"
 	"github.com/meshery/meshery/server/machines"
 	"github.com/meshery/meshery/server/models"
+	"github.com/meshery/meshery/server/models/connections"
 	"github.com/meshery/meshkit/logger"
 	"github.com/meshery/meshkit/models/events"
 	meshmodel "github.com/meshery/meshkit/models/meshmodel/registry"
@@ -47,6 +48,7 @@ func Registered() machines.State {
 func Connected() machines.State {
 	return machines.State{
 		Events: machines.Events{
+			machines.Connect:    machines.CONNECTED,
 			machines.Disconnect: machines.DISCONNECTED,
 			machines.Delete:     machines.DELETED,
 			machines.NotFound:   machines.NOTFOUND,
@@ -79,8 +81,11 @@ func Disconnected() machines.State {
 func NotFound() machines.State {
 	return machines.State{
 		Events: machines.Events{
-			machines.Discovery: machines.DISCOVERED,
-			machines.Delete:    machines.DELETED,
+			machines.Discovery:  machines.DISCOVERED,
+			machines.Connect:    machines.CONNECTED,
+			machines.Disconnect: machines.DISCONNECTED,
+			machines.Ignore:     machines.IGNORED,
+			machines.Delete:     machines.DELETED,
 		},
 		Action: &NotFoundAction{},
 	}
@@ -126,10 +131,12 @@ type MachineCtx struct {
 	// and controllerLock -> MesheryControllersHelper.lifecycleMu.
 	controllerLock   sync.Mutex
 	lifecycleLock    sync.Mutex
+	probeCommitLock  sync.Mutex
 	setupInProgress  bool
 	setupBumpedEpoch bool
 	retryPending     bool
 	disconnected     bool
+	probeSetupStatus connections.ConnectionStatus
 	// lifecycleEpoch increments when a new lifecycle context begins after
 	// disconnect/init so a queued detachFromClusterAsyncForEpoch skips teardown
 	// if a newer connected epoch has already started.
@@ -254,6 +261,8 @@ func (m *MachineCtx) IsDisconnected() bool {
 func (m *MachineCtx) setDisconnectedLocked(disconnected bool) {
 	m.disconnected = disconnected
 	if disconnected {
+		m.lifecycleEpoch++
+		m.probeSetupStatus = ""
 		m.retryPending = false
 		m.setupBumpedEpoch = false
 		if m.lifecycleCancel != nil {
@@ -274,6 +283,9 @@ func (m *MachineCtx) setDisconnectedLocked(disconnected bool) {
 }
 
 func (m *MachineCtx) disconnectForDetach() (models.K8sContext, uint64) {
+	m.probeCommitLock.Lock()
+	defer m.probeCommitLock.Unlock()
+
 	m.lifecycleLock.Lock()
 	defer m.lifecycleLock.Unlock()
 
@@ -288,6 +300,9 @@ func (m *MachineCtx) disconnectForDetach() (models.K8sContext, uint64) {
 // SetDisconnected updates the connection lifecycle state while serializing
 // against cache flushes. Always acquire lifecycleLock before setupLock.
 func (m *MachineCtx) SetDisconnected(disconnected bool) {
+	m.probeCommitLock.Lock()
+	defer m.probeCommitLock.Unlock()
+
 	m.lifecycleLock.Lock()
 	defer m.lifecycleLock.Unlock()
 

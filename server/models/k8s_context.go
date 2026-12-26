@@ -780,6 +780,96 @@ func ReconcileK8sContextServerID(provider Provider, token string, k8sContext K8s
 	return nil
 }
 
+// UpdateK8sContextMetadataIfManaged persists observed kubernetesServerId and
+// version onto an existing CONNECTED kubernetes connection (and local
+// k8s_contexts row when backed by a local DB) without creating a new
+// connection or overwriting status.
+func UpdateK8sContextMetadataIfManaged(provider Provider, token string, k8sContext K8sContext) error {
+	if provider == nil {
+		return nil
+	}
+	connectionID := uuid.FromStringOrNil(k8sContext.ConnectionID)
+	if connectionID == uuid.Nil {
+		return nil
+	}
+	var serverID string
+	if k8sContext.KubernetesServerID != nil && *k8sContext.KubernetesServerID != uuid.Nil {
+		serverID = k8sContext.KubernetesServerID.String()
+	}
+	version := k8sContext.Version
+	if serverID == "" && version == "" {
+		return nil
+	}
+
+	if provider.GetProviderType() == LocalProviderType {
+		db := provider.GetGenericPersister()
+		if db == nil || db.DB == nil {
+			return ErrReconcileServerID(ErrDBConnection)
+		}
+
+		var exprParts []string
+		var exprArgs []interface{}
+		k8sUpdates := map[string]interface{}{}
+		if serverID != "" {
+			exprParts = append(exprParts, "'$.kubernetesServerId', ?")
+			exprArgs = append(exprArgs, serverID)
+			k8sUpdates["kubernetes_server_id"] = k8sContext.KubernetesServerID
+		}
+		if version != "" {
+			exprParts = append(exprParts, "'$.version', ?")
+			exprArgs = append(exprArgs, version)
+			k8sUpdates["version"] = version
+		}
+		jsonSetSQL := fmt.Sprintf(
+			"json_set(CASE WHEN metadata IS NULL OR metadata = '' OR metadata = 'null' THEN '{}' ELSE metadata END, %s)",
+			strings.Join(exprParts, ", "),
+		)
+		if err := db.DB.Transaction(func(tx *gorm.DB) error {
+			patch := tx.Model(&connections.Connection{}).
+				Where("id = ? AND kind = ? AND deleted_at IS NULL AND status = ?", connectionID, "kubernetes", connections.CONNECTED).
+				UpdateColumn("metadata", gorm.Expr(jsonSetSQL, exprArgs...))
+			if patch.Error != nil || patch.RowsAffected == 0 {
+				return patch.Error
+			}
+			return tx.Model(&K8sContext{}).
+				Where("connection_id = ?", connectionID.String()).
+				UpdateColumns(k8sUpdates).Error
+		}); err != nil {
+			return ErrReconcileServerID(err)
+		}
+		return nil
+	}
+
+	if serverID == "" {
+		return nil
+	}
+	connection, _, err := provider.GetConnectionByID(token, connectionID)
+	if err != nil {
+		return ErrReconcileServerID(err)
+	}
+	if connection == nil || connection.Kind != "kubernetes" || connection.Status != connections.CONNECTED {
+		return nil
+	}
+	metadata := connection.Metadata
+	if metadata == nil {
+		metadata = map[string]interface{}{}
+	}
+	if persisted, _ := metadata["kubernetesServerId"].(string); persisted == serverID {
+		return nil
+	}
+	metadata["kubernetesServerId"] = serverID
+	payload := &connections.ConnectionPayload{
+		ID:       connectionID,
+		Kind:     connection.Kind,
+		MetaData: metadata,
+		Status:   connection.Status,
+	}
+	if _, err := provider.UpdateConnectionById(token, payload, connectionID.String()); err != nil {
+		return ErrReconcileServerID(err)
+	}
+	return nil
+}
+
 // FlushMeshSyncData will flush the meshsync data for the passed kubernetes contextID.
 // Resource deletion proceeds even when no active user ID is present in context,
 // preventing stale cluster resources from leaking on background or unauthenticated deletions.

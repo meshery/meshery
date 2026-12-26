@@ -159,8 +159,8 @@ done:
 	if nextEvt != machines.Connect {
 		t.Fatalf("next event = %v, want %v", nextEvt, machines.Connect)
 	}
-	if status, ok := regHelper.GetContextRegistrationStatus(initialCtx.ID); !ok || status != models.NotRegistered {
-		t.Fatalf("registration status = (%v, %v), want (%v, true)", status, ok, models.NotRegistered)
+	if status, ok := regHelper.GetContextRegistrationStatus(initialCtx.ID); ok && status != models.NotRegistered {
+		t.Fatalf("registration status = (%v, %v), want (%v, true) or removed (false)", status, ok, models.NotRegistered)
 	}
 }
 

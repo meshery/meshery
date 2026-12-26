@@ -9,6 +9,7 @@ import (
 	"github.com/meshery/meshery/server/models"
 	meshmodelcore "github.com/meshery/meshery/server/models/meshmodel/core"
 	"github.com/meshery/meshkit/models/events"
+	"github.com/meshery/schemas/models/core"
 )
 
 type RegisterAction struct{}
@@ -51,12 +52,16 @@ func (ra *RegisterAction) Execute(ctx context.Context, machineCtx interface{}, d
 		return machines.NotFound, eventBuilder.Build(), err
 	}
 
+	registerK8sComponents(machinectx, k8sContext, provider, userUUID)
+
+	return machines.Connect, nil, nil
+}
+
+func registerK8sComponents(machinectx *MachineCtx, k8sContext models.K8sContext, provider models.Provider, userUUID core.Uuid) {
 	if helper := machinectx.K8sCompRegHelper; helper != nil {
 		contexts := []*models.K8sContext{&k8sContext}
 		helper.UpdateContexts(contexts).RegisterComponents(contexts, []models.K8sRegistrationFunction{meshmodelcore.RegisterK8sMeshModelComponents}, machinectx.RegistryManager, machinectx.EventBroadcaster, provider, userUUID.String(), true)
 	}
-
-	return machines.Connect, nil, nil
 }
 
 func (ra *RegisterAction) ExecuteOnExit(ctx context.Context, machineCtx interface{}, data interface{}) (machines.EventType, *events.Event, error) {

@@ -163,6 +163,38 @@ func (sm *StateMachine) ResetState() {
 	sm.CurrentState = InitialState
 }
 
+// GetCurrentState returns the machine's current state under the read lock.
+func (sm *StateMachine) GetCurrentState() StateType {
+	sm.mx.RLock()
+	defer sm.mx.RUnlock()
+
+	return sm.CurrentState
+}
+
+// SyncStateIfIn transitions CurrentState to target only when CurrentState is
+// currently one of fromStates, without running state actions or clobbering
+// user-driven states such as DISCONNECTED, IGNORED, or DELETED.
+func (sm *StateMachine) SyncStateIfIn(fromStates []StateType, target StateType, admit ...func(StateType) bool) bool {
+	sm.mx.Lock()
+	defer sm.mx.Unlock()
+
+	for _, s := range fromStates {
+		if sm.CurrentState == s {
+			for _, check := range admit {
+				if !check(sm.CurrentState) {
+					return false
+				}
+			}
+			if sm.CurrentState != target {
+				sm.PreviousState = sm.CurrentState
+				sm.CurrentState = target
+			}
+			return true
+		}
+	}
+	return false
+}
+
 // UpdateContext atomically replaces the machine's stored context. It runs
 // update under the machine lock, so no transition in flight can observe a
 // half-updated context; returning the current context leaves it unchanged.
@@ -217,19 +249,29 @@ func ResolveUserAndSystemID(ctx context.Context) (core.Uuid, core.Uuid) {
 	return userUUID, systemID
 }
 
-// discoveryManagedStatuses are the stored statuses a background Discovery
-// may move a connection out of. They are the statuses
+// DiscoveryManagedStatuses are the stored statuses a background probe or
+// Discovery may move a connection out of. They are the statuses
 // connections.ShouldConnectionBeManaged lists (discovered, registered,
 // connected, not found): the statuses a background process is allowed to
 // manage. A connection the user has moved to disconnected, deleted or
-// ignored — or put in maintenance — is not one of them, so a Discovery
-// that completes after such a move must not write its state back over
+// ignored — or put in maintenance — is not one of them, so a background
+// probe that completes after such a move must not write its state back over
 // the user's change (issue #23248).
-var discoveryManagedStatuses = []connections.ConnectionStatus{
+var DiscoveryManagedStatuses = []connections.ConnectionStatus{
 	connections.DISCOVERED,
 	connections.REGISTERED,
 	connections.CONNECTED,
 	connections.NOTFOUND,
+}
+
+// IsDiscoveryManagedStatus reports whether status is in DiscoveryManagedStatuses.
+func IsDiscoveryManagedStatus(status connections.ConnectionStatus) bool {
+	for _, s := range DiscoveryManagedStatuses {
+		if status == s {
+			return true
+		}
+	}
+	return false
 }
 
 // SendEvent returns events.Event and error. The func invoking SendEvent should handle the error and publish the event.
@@ -498,7 +540,7 @@ func (sm *StateMachine) SendEvent(ctx context.Context, eventType EventType, payl
 		// write: a user-initiated action must always be able to move the
 		// connection it was asked to move.
 		if originalEventType == Discovery {
-			applied, updated, uerr := sm.Provider.UpdateConnectionStatusIf(token, sm.ID, discoveryManagedStatuses, connections.ConnectionStatus(targetState))
+			applied, updated, uerr := sm.Provider.UpdateConnectionStatusIf(token, sm.ID, DiscoveryManagedStatuses, connections.ConnectionStatus(targetState))
 			if uerr != nil {
 				// An update error can be an ambiguous write (e.g. the
 				// database write succeeded, but a post-write read-back or

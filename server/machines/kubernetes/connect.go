@@ -3,6 +3,7 @@ package kubernetes
 import (
 	"context"
 	"fmt"
+	"net/http"
 	"reflect"
 
 	"github.com/gofrs/uuid"
@@ -11,6 +12,7 @@ import (
 	"github.com/meshery/meshery/server/models/connections"
 	"github.com/meshery/meshkit/models/events"
 	mesherykube "github.com/meshery/meshkit/utils/kubernetes"
+	"github.com/meshery/schemas/models/core"
 	controllersconfig "github.com/meshery/schemas/models/v1alpha1/controllers_config"
 	"github.com/spf13/viper"
 )
@@ -51,7 +53,6 @@ func (ca *ConnectAction) Execute(ctx context.Context, machineCtx interface{}, da
 		eventBuilder.WithMetadata(map[string]interface{}{"error": err})
 		return machines.NoOp, eventBuilder.Build(), err
 	}
-
 	if provider == nil {
 		errProvider := ErrConnectAction(fmt.Errorf("failed to retrieve provider from context"))
 		eventBuilder.WithMetadata(map[string]interface{}{"error": errProvider})
@@ -79,12 +80,17 @@ func (ca *ConnectAction) Execute(ctx context.Context, machineCtx interface{}, da
 		return machines.NoOp, eventBuilder.Build(), errConnection
 
 	}
-	if connection.Kind != "kubernetes" {
+	if connection == nil || connection.Kind != "kubernetes" {
 		errConnection := ErrConnectAction(fmt.Errorf("connection is not of kind kubernetes"))
 		eventBuilder.WithMetadata(map[string]interface{}{"error": errConnection})
 		return machines.NoOp, eventBuilder.Build(), errConnection
 	}
 
+	startConnectSetup(ctx, machinectx, provider, token, connectionID, connection, userUUID, systemID, true)
+	return machines.NoOp, nil, nil
+}
+
+func startConnectSetup(ctx context.Context, machinectx *MachineCtx, provider models.Provider, token string, connectionID core.Uuid, connection *connections.Connection, userUUID, systemID core.Uuid, clearDisconnected bool) {
 	// Resolve the layered controllers configuration for this connection:
 	// per-connection override -> server-wide defaults (Settings) -> built-in
 	// defaults. The merged document is stashed on the controllers helper so
@@ -122,8 +128,24 @@ func (ca *ConnectAction) Execute(ctx context.Context, machineCtx interface{}, da
 
 	machinectx.lifecycleLock.Lock()
 	machinectx.setupLock.Lock()
+	if !clearDisconnected {
+		if machinectx.disconnected {
+			machinectx.setupLock.Unlock()
+			machinectx.lifecycleLock.Unlock()
+			return
+		}
+		if machinectx.probeSetupStatus != "" {
+			preConnectStatus = machinectx.probeSetupStatus
+		}
+	}
 	prevLifecycleEpoch := machinectx.lifecycleEpoch
-	machinectx.setDisconnectedLocked(false)
+	if clearDisconnected {
+		machinectx.setDisconnectedLocked(false)
+	} else if machinectx.lifecycleCtx == nil || machinectx.lifecycleCtx.Err() != nil {
+		machinectx.lifecycleEpoch++
+		machinectx.sessionEpoch++
+		machinectx.resetLifecycleLocked()
+	}
 	lifecycleBumped := prevLifecycleEpoch != machinectx.lifecycleEpoch
 	needsReconnectEpoch := lifecycleBumped || preConnectStatus != connections.CONNECTED
 	if !lifecycleBumped && needsReconnectEpoch && !machinectx.setupBumpedEpoch {
@@ -140,8 +162,9 @@ func (ca *ConnectAction) Execute(ctx context.Context, machineCtx interface{}, da
 		if machinectx.log != nil {
 			machinectx.log.Infof("Kubernetes connection setup already in progress for %s, queued retry after current setup finishes", ctxName)
 		}
-		return machines.NoOp, nil, nil
+		return
 	}
+	machinectx.probeSetupStatus = ""
 	machinectx.setupInProgress = true
 	machinectx.setupLock.Unlock()
 	machinectx.lifecycleLock.Unlock()
@@ -186,6 +209,7 @@ func (ca *ConnectAction) Execute(ctx context.Context, machineCtx interface{}, da
 				lifecycleCtx = machinectx.lifecycleContextLocked()
 				sessionEpoch = machinectx.sessionEpoch
 				machinectx.setupBumpedEpoch = false
+				machinectx.probeSetupStatus = ""
 				ctrlsHelper := machinectx.MesheryCtrlsHelper
 				operatorTracker := machinectx.OperatorTracker
 				machinectx.setupLock.Unlock()
@@ -244,16 +268,24 @@ func (ca *ConnectAction) Execute(ctx context.Context, machineCtx interface{}, da
 			// new retry was queued while GetConnectionByID was in flight.
 			var latestConn *connections.Connection
 			for {
-				var errConn error
-				latestConn, _, errConn = provider.GetConnectionByID(token, connectionID)
+				var (
+					statusCode int
+					errConn    error
+				)
+				latestConn, statusCode, errConn = provider.GetConnectionByID(token, connectionID)
 				if errConn == nil && isConnectionMeantToBeConnected(latestConn) {
 					break
 				}
+				confirmedStop := (errConn == nil && !isConnectionMeantToBeConnected(latestConn)) || statusCode == http.StatusNotFound
 				machinectx.setupLock.Lock()
 				if !machinectx.disconnected && machinectx.retryPending {
 					machinectx.retryPending = false
 					machinectx.setupLock.Unlock()
 					continue
+				}
+				if !confirmedStop && !machinectx.disconnected {
+					machinectx.setupLock.Unlock()
+					break
 				}
 				machinectx.retryPending = false
 				machinectx.setupInProgress = false
@@ -282,7 +314,6 @@ func (ca *ConnectAction) Execute(ctx context.Context, machineCtx interface{}, da
 			).Mode
 		}
 	}()
-	return machines.NoOp, nil, nil
 }
 
 func (ca *ConnectAction) ExecuteOnExit(ctx context.Context, machineCtx interface{}, data interface{}) (machines.EventType, *events.Event, error) {
