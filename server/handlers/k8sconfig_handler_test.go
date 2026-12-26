@@ -22,6 +22,7 @@ import (
 	"github.com/meshery/meshery/server/machines/kubernetes"
 	"github.com/meshery/meshery/server/models"
 	"github.com/meshery/meshery/server/models/connections"
+	"github.com/meshery/meshkit/database"
 	meshkiterrors "github.com/meshery/meshkit/errors"
 	"github.com/meshery/meshkit/models/events"
 	"github.com/meshery/schemas/models/core"
@@ -741,14 +742,44 @@ type mockReimportProvider struct {
 	sync.Mutex
 	persistedEvents []events.Event
 	connectionID    core.Uuid
+	status          connections.ConnectionStatus
+}
+
+// GetGenericPersister returns no database handle: these tests exercise the
+// import response, not persistence, and the embedded Provider interface would
+// otherwise be nil and panic when the handler initializes a state machine.
+func (m *mockReimportProvider) GetGenericPersister() *database.Handler {
+	return nil
 }
 
 func (m *mockReimportProvider) SaveK8sContext(token string, k8sContext models.K8sContext, metadata map[string]any) (connections.Connection, error) {
-	return connections.Connection{ID: m.connectionID, Status: connections.DISCOVERED}, nil
+	status := m.status
+	if status == "" {
+		status = connections.DISCOVERED
+	}
+	return connections.Connection{ID: m.connectionID, Status: status}, nil
 }
 
 func (m *mockReimportProvider) GetConnectionByID(token string, connectionID core.Uuid) (*connections.Connection, int, error) {
 	return &connections.Connection{ID: m.connectionID, Status: connections.DISCOVERED}, 0, nil
+}
+
+func (m *mockReimportProvider) GetK8sContext(string, string) (models.K8sContext, error) {
+	return models.K8sContext{}, nil
+}
+
+func (m *mockReimportProvider) LoadAllK8sContext(token string) ([]*models.K8sContext, error) {
+	return nil, nil
+}
+
+func (m *mockReimportProvider) UpdateConnectionById(token string, conn *connections.ConnectionPayload, connID string) (*connections.Connection, error) {
+	m.Lock()
+	defer m.Unlock()
+	status := m.status
+	if conn != nil && conn.Status != "" {
+		status = conn.Status
+	}
+	return &connections.Connection{ID: m.connectionID, Status: status}, nil
 }
 
 func (m *mockReimportProvider) UpdateConnectionStatusByID(token string, connectionID core.Uuid, connectionStatus connections.ConnectionStatus) (*connections.Connection, int, error) {
@@ -757,6 +788,10 @@ func (m *mockReimportProvider) UpdateConnectionStatusByID(token string, connecti
 
 func (m *mockReimportProvider) UpdateConnectionStatusIf(token string, connectionID core.Uuid, fromStatuses []connections.ConnectionStatus, newStatus connections.ConnectionStatus) (bool, *connections.Connection, error) {
 	return true, &connections.Connection{ID: m.connectionID, Status: newStatus}, nil
+}
+
+func (m *mockReimportProvider) PersistSystemEvent(event events.Event) (models.PersistedEvent, error) {
+	return m.PersistEvent(event, "")
 }
 
 func (m *mockReimportProvider) PersistEvent(event events.Event, _ string) (models.PersistedEvent, error) {
@@ -872,4 +907,83 @@ users:
 			t.Fatalf("expected server https://127.0.0.1:6443, got %s", initializedCtx.K8sContext.Server)
 		}
 	})
+}
+
+func TestK8SConfigHandler_ReimportReportsStoredConnectionStatus(t *testing.T) {
+	authUser := &models.User{ID: uuid.Must(uuid.NewV4())}
+	connID := core.Uuid(uuid.Must(uuid.NewV4()))
+
+	kubeconfig := []byte(`apiVersion: v1
+kind: Config
+current-context: existing
+clusters:
+- cluster:
+    server: https://127.0.0.1:6443
+  name: existing
+contexts:
+- context:
+    cluster: existing
+    user: existing-user
+  name: existing
+users:
+- name: existing-user
+  user:
+    token: token-existing
+`)
+
+	for _, tc := range []struct {
+		status     connections.ConnectionStatus
+		registered int
+	}{
+		{connections.DISCOVERED, 1},
+		{connections.REGISTERED, 1},
+		{connections.DISCONNECTED, 1},
+		{connections.NOTFOUND, 1},
+		{connections.MAINTENANCE, 1},
+		{connections.DELETED, 0},
+		{connections.ConnectionStatus("unknown"), 1},
+	} {
+		status := tc.status
+		t.Run(string(status), func(t *testing.T) {
+			if got := k8sImportReportsAsRegistered(status); got != (tc.registered == 1) {
+				t.Fatalf("registered classification for %s: got %v", status, got)
+			}
+			h := newTestHandler(t, map[string]models.Provider{}, "")
+			h.config.K8scontextChannel = &models.K8scontextChan{}
+			h.ConnectionToStateMachineInstanceTracker = &machines.ConnectionToStateMachineInstanceTracker{
+				ConnectToInstanceMap: make(map[core.Uuid]*machines.StateMachine),
+			}
+			provider := &mockReimportProvider{connectionID: connID, status: status}
+
+			req := uploadKubeconfigRequest(t, "/api/system/kubernetes", kubeconfig)
+			req = req.WithContext(context.WithValue(req.Context(), models.TokenCtxKey, "test-token"))
+			rec := httptest.NewRecorder()
+
+			h.K8SConfigHandler(rec, req, nil, authUser, provider)
+			if rec.Code != http.StatusOK {
+				t.Fatalf("expected 200 OK, got %d: %s", rec.Code, rec.Body.String())
+			}
+
+			var resp SaveK8sContextResponse
+			if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+				t.Fatalf("decode response: %v", err)
+			}
+			if len(resp.ErroredContexts) != 0 {
+				t.Fatalf("expected no errored contexts, got %d: %+v", len(resp.ErroredContexts), resp.ErroredContexts)
+			}
+			if len(resp.ConnectedContexts) != 0 || len(resp.IgnoredContexts) != 0 {
+				t.Fatalf("expected no connected or ignored contexts, got connected=%d ignored=%d", len(resp.ConnectedContexts), len(resp.IgnoredContexts))
+			}
+			if len(resp.RegisteredContexts) != tc.registered {
+				t.Fatalf("expected the re-imported context to be reported as registered, got registered=%d connected=%d ignored=%d errored=%d",
+					len(resp.RegisteredContexts), len(resp.ConnectedContexts), len(resp.IgnoredContexts), len(resp.ErroredContexts))
+			}
+			if tc.registered == 0 {
+				return
+			}
+			if got := resp.RegisteredContexts[0].ConnectionID; got != connID.String() {
+				t.Fatalf("expected connection ID %s on the reported context, got %q", connID.String(), got)
+			}
+		})
+	}
 }

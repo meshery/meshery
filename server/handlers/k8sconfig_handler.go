@@ -343,6 +343,13 @@ func (h *Handler) addK8SConfig(user *models.User, _ *models.Preference, w http.R
 			case connections.DISCOVERED:
 				saveK8sContextResponse.RegisteredContexts = append(saveK8sContextResponse.RegisteredContexts, *ctx)
 				metadata["description"] = fmt.Sprintf("Connection registered with kubernetes context \"%s\" at %s.", ctx.Name, ctx.Server)
+
+			case connections.DELETED:
+				// Deleted connections are deliberately excluded from import results.
+
+			default:
+				saveK8sContextResponse.RegisteredContexts = append(saveK8sContextResponse.RegisteredContexts, *ctx)
+				metadata["description"] = fmt.Sprintf("Connection with kubernetes context \"%s\" at %s already exists with status \"%s\".", ctx.Name, ctx.Server, status)
 			}
 
 			// A context flagged unreachable during discovery still registers as a
@@ -416,7 +423,7 @@ func (h *Handler) addK8SConfig(user *models.User, _ *models.Preference, w http.R
 			if refreshErr != nil {
 				ctx.ImportError = fmt.Sprintf("Failed to refresh Kubernetes context \"%s\": %v", ctx.Name, refreshErr)
 				metadata["error"] = refreshErr
-				if status == connections.DISCOVERED && len(saveK8sContextResponse.RegisteredContexts) > 0 {
+				if k8sImportReportsAsRegistered(status) && len(saveK8sContextResponse.RegisteredContexts) > 0 {
 					saveK8sContextResponse.RegisteredContexts[len(saveK8sContextResponse.RegisteredContexts)-1].ImportError = ctx.ImportError
 				} else if status == connections.CONNECTED && len(saveK8sContextResponse.ConnectedContexts) > 0 {
 					saveK8sContextResponse.ConnectedContexts[len(saveK8sContextResponse.ConnectedContexts)-1].ImportError = ctx.ImportError
@@ -495,6 +502,15 @@ func retainSelectedContextMetadata(eventMetadata map[string]interface{}, context
 		if _, ok := keep[name]; !ok {
 			delete(eventMetadata, name)
 		}
+	}
+}
+
+func k8sImportReportsAsRegistered(status connections.ConnectionStatus) bool {
+	switch status {
+	case connections.CONNECTED, connections.IGNORED, connections.DELETED:
+		return false
+	default:
+		return true
 	}
 }
 
