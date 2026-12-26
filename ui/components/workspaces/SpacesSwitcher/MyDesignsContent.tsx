@@ -66,6 +66,7 @@ const MyDesignsContent = () => {
     data: designsData,
     isLoading,
     isFetching,
+    isError,
     refetch: refetchDesigns,
   } = useGetUserDesignsQuery(
     {
@@ -161,10 +162,12 @@ const MyDesignsContent = () => {
         page={filters.page}
         designs={designsData?.patterns}
         isFetching={isFetching}
+        isError={isError}
         isLoading={isLoading}
         setPage={setPage}
         hasMore={hasMore}
         refetch={refetch}
+        onRetry={refetchDesigns}
         isMultiSelectMode={true}
         totalCount={totalCount}
       />

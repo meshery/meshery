@@ -111,6 +111,7 @@ const WorkspaceContent = ({ workspace }) => {
     data: designsData,
     isLoading,
     isFetching,
+    isError,
     refetch: refetchDesigns,
   } = useGetDesignsOfWorkspaceQuery(
     {
@@ -131,6 +132,7 @@ const WorkspaceContent = ({ workspace }) => {
     data: viewsData,
     isLoading: isViewLoading,
     isFetching: isViewFetching,
+    isError: isViewError,
     refetch: refetchViews,
   } = useGetViewsOfWorkspaceQuery(
     {
@@ -301,11 +303,13 @@ const WorkspaceContent = ({ workspace }) => {
               setPage={setDesignsPage}
               isLoading={isLoading}
               isFetching={isFetching}
+              isError={isError}
               designs={designsData?.designs}
               hasMore={designsData?.totalCount > designsData?.pageSize * (designsData?.page + 1)}
               totalCount={designsData?.totalCount}
               workspace={workspace}
               refetch={refetch}
+              onRetry={refetchDesigns}
               isMultiSelectMode={true}
             />
           )}
@@ -317,11 +321,13 @@ const WorkspaceContent = ({ workspace }) => {
               setPage={setViewsPage}
               isLoading={isViewLoading}
               isFetching={isViewFetching}
+              isError={isViewError}
               views={viewsData?.views}
               hasMore={viewsData?.totalCount > viewsData?.pageSize * (viewsData?.page + 1)}
               totalCount={viewsData?.totalCount}
               workspace={workspace}
               refetch={refetch}
+              onRetry={refetchViews}
               isMultiSelectMode={true}
             />
           )}

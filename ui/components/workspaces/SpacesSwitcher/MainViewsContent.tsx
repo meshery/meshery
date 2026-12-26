@@ -15,6 +15,7 @@ import {
 } from '@sistent/sistent';
 import React, { useCallback, useContext, useRef, useState } from 'react';
 import DesignViewListItem, { DesignViewListItemSkeleton } from './DesignViewListItem';
+import ListLoadError from './ListLoadError';
 import useInfiniteScroll, {
   handleUpdateViewVisibility,
   useContentDelete,
@@ -45,11 +46,13 @@ const MainViewsContent = ({
   setPage,
   isLoading,
   isFetching,
+  isError,
   views,
   hasMore,
   totalCount,
   workspace,
   refetch,
+  onRetry,
   isMultiSelectMode,
   showWorkspaceName = true,
   showOrganizationName = true,
@@ -95,7 +98,8 @@ const MainViewsContent = ({
 
   const { loadingRef } = useInfiniteScroll({
     isLoading: isLoading || isFetching,
-    hasMore,
+    // A failed page must be retried, not skipped by loading the next one.
+    hasMore: hasMore && !isError,
     onLoadMore: loadNextPage,
   });
 
@@ -205,6 +209,7 @@ const MainViewsContent = ({
   const isInitialFetch = isFetching && page === 0;
   const isEmpty = totalCount === 0;
   const shouldRenderDesigns = !isEmpty && !isInitialFetch;
+  const hasLoadError = isError && !isLoading && !isFetching;
   const { providerCapabilities } = useSelector((state) => state.ui);
   const { organization: currentOrganization } = useSelector((state) => state.ui);
   const providerUrl = providerCapabilities?.providerUrl;
@@ -276,12 +281,14 @@ const MainViewsContent = ({
           ) : (
             <></>
           )}
-          {!hasMore && !isLoading && !isFetching && views?.length > 0 && !isEmpty && (
+          {!hasMore && !isError && !isLoading && !isFetching && views?.length > 0 && !isEmpty && (
             <ListItemText secondary={`No more views to load`} style={{ padding: '1rem' }} />
           )}
         </LoadingContainer>
 
-        {!isLoading && isEmpty && (
+        {hasLoadError && <ListLoadError message="Unable to load views." onRetry={onRetry} />}
+
+        {!isLoading && !isFetching && !isError && isEmpty && (
           <ListItem>
             <ListItemText primary={`No Views found`} style={{ textAlign: 'center' }} />
           </ListItem>
