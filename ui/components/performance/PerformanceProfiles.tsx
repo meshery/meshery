@@ -114,15 +114,16 @@ function PerformanceProfile() {
   useEffect(() => {
     if (!performanceProfilesData) return;
 
-    const total = performanceProfilesData.totalCount || 0;
+    const { totalCount } = performanceProfilesData;
     const size = performanceProfilesData.pageSize || pageSize;
-    setCount(total);
+    if (typeof totalCount === 'number') {
+      setCount(totalCount);
+      // Deleting the last profile on the last page makes that page vanish;
+      // step back to the last valid page instead of showing an empty state.
+      setPage((current) => clampPageToTotal(current, totalCount, size));
+    }
     setPageSize(size);
     setTestProfiles(performanceProfilesData.profiles || []);
-    // Deleting the last profile on the last page makes that page vanish;
-    // step back to the last valid page instead of showing an empty state.
-    const clamped = clampPageToTotal(page, total, size);
-    if (clamped !== page) setPage(clamped);
   }, [performanceProfilesData]);
 
   useEffect(() => {
@@ -580,7 +581,7 @@ function PerformanceProfile() {
             columnVisibility={columnVisibility}
           />
         )}
-        {testProfiles.length === 0 && viewType === 'grid' && (
+        {count === 0 && testProfiles.length === 0 && viewType === 'grid' && (
           <Paper sx={{ padding: '0.5rem' }}>
             <ProfileContainer>
               <Typography sx={{ fontSize: '1.5rem', marginBottom: '2rem' }} align="center">

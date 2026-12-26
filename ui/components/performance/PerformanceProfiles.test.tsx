@@ -27,7 +27,7 @@ const {
   const populatedResult = {
     data: {
       profiles: [{ id: 'p1', name: 'profile-1' }],
-      totalCount: 40,
+      totalCount: 40 as number | undefined,
       pageSize: 10,
     },
     isFetching: false,
@@ -165,6 +165,41 @@ describe('PerformanceProfiles', () => {
     queryState.current = PROFILES_QUERY_RESULT;
     getProfilesQuery.mockClear();
     dataTableToolbarSpy.mockClear();
+  });
+
+  it.each([
+    { totalCount: undefined, expectedPage: 2 },
+    { totalCount: 20, expectedPage: 1 },
+    { totalCount: 10, expectedPage: 0 },
+    { totalCount: 0, expectedPage: 0 },
+  ])('refetches page 3 with totalCount=$totalCount', async ({ totalCount, expectedPage }) => {
+    const user = userEvent.setup();
+    queryState.current = {
+      ...PROFILES_QUERY_RESULT,
+      data: { ...PROFILES_QUERY_RESULT.data, totalCount: 21 },
+    };
+    const { rerender } = renderProfiles();
+
+    await user.click(screen.getByTestId('go-to-page-3'));
+    expect(lastQueryArgs()).toMatchObject({ page: 2 });
+
+    queryState.current = {
+      ...PROFILES_QUERY_RESULT,
+      data: {
+        profiles: totalCount === undefined ? PROFILES_QUERY_RESULT.data.profiles : [],
+        totalCount,
+        pageSize: 10,
+      },
+    };
+    rerender(
+      <SistentThemeProvider initialMode="light">
+        <PerformanceProfiles />
+      </SistentThemeProvider>,
+    );
+
+    expect(lastQueryArgs()).toMatchObject({ page: expectedPage });
+    expect(screen.getByTestId('grid-page')).toHaveTextContent(String(expectedPage));
+    expect(Boolean(screen.queryByText('No Performance Profiles Found'))).toBe(totalCount === 0);
   });
 
   it('goes back to the first page when the search changes', async () => {
