@@ -137,7 +137,9 @@ const HoneycombComponent = ({
                 </MenuItem>
               ))}
             </Select>
-            <IconButton size="small" onClick={handleSortChange}>
+            {/* The tooltip only names its child while it is open, so the
+                icon-only button needs its own label. */}
+            <IconButton size="small" onClick={handleSortChange} aria-label="Sort by Count">
               <CustomTooltip title="Sort by Count">
                 {/*
                  * Sistent's typed-SVG icons are functional components without
