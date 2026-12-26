@@ -182,7 +182,8 @@ const ModelContents = ({ modelDef }: { modelDef: any }) => {
         components =
           components + (modelDefVersion?.componentsCount ?? modelDefVersion?.components_count ?? 0);
         relationships =
-          relationships + (modelDefVersion?.relationshipsCount ?? modelDefVersion?.relationships_count ?? 0);
+          relationships +
+          (modelDefVersion?.relationshipsCount ?? modelDefVersion?.relationships_count ?? 0);
       });
     } else {
       components = modelDef?.componentsCount ?? modelDef?.components_count ?? 0;
