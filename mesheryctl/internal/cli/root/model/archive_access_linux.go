@@ -45,7 +45,7 @@ func archiveAttributes(f *os.File) (map[string][]byte, error) {
 	}
 	attrs := make(map[string][]byte)
 	for _, name := range strings.Split(strings.TrimRight(string(buf), "\x00"), "\x00") {
-		if name == "" || strings.HasPrefix(name, "security.") {
+		if name == "" {
 			continue
 		}
 		size, err := unix.Fgetxattr(int(f.Fd()), name, nil)
@@ -100,14 +100,14 @@ func preserveArchiveAccess(src, dst *os.File) error {
 	}
 	for name := range inherited {
 		if _, ok := attrs[name]; !ok {
-			if err := unix.Fremovexattr(int(dst.Fd()), name); err != nil && !errors.Is(err, unix.ENODATA) && !errors.Is(err, unix.ENOTSUP) {
+			if err := unix.Fremovexattr(int(dst.Fd()), name); err != nil && !errors.Is(err, unix.ENODATA) && !errors.Is(err, unix.ENOTSUP) && !strings.HasPrefix(name, "security.") {
 				return fmt.Errorf("remove attribute %s: %w", name, err)
 			}
 		}
 	}
 	for name, value := range attrs {
 		if err := unix.Fsetxattr(int(dst.Fd()), name, value, 0); err != nil {
-			if errors.Is(err, unix.ENOTSUP) || errors.Is(err, unix.ENODATA) {
+			if errors.Is(err, unix.ENOTSUP) || errors.Is(err, unix.ENODATA) || strings.HasPrefix(name, "security.") {
 				continue
 			}
 			return fmt.Errorf("preserve attribute %s: %w", name, err)

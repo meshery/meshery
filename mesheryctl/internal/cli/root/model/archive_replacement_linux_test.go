@@ -1,6 +1,7 @@
 package model
 
 import (
+	"encoding/binary"
 	"os"
 	"path/filepath"
 	"syscall"
@@ -9,6 +10,25 @@ import (
 	"github.com/stretchr/testify/require"
 	"golang.org/x/sys/unix"
 )
+
+func TestArchiveReplacementPreservesSecurityCapability(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "archive.tar")
+	require.NoError(t, os.WriteFile(path, []byte("old"), 0o600))
+	capability := make([]byte, 20)
+	binary.LittleEndian.PutUint32(capability, 0x02000001)
+	binary.LittleEndian.PutUint32(capability[4:], 1<<10)
+	if err := unix.Setxattr(path, "security.capability", capability, 0); err != nil {
+		t.Skipf("cannot set security capability: %v", err)
+	}
+	require.NoError(t, saveArchiveFile(path, 0o600, func(f *os.File) error {
+		_, err := f.WriteString("new")
+		return err
+	}))
+	got := make([]byte, 64)
+	n, err := unix.Getxattr(path, "security.capability", got)
+	require.NoError(t, err)
+	require.Equal(t, capability, got[:n])
+}
 
 func TestArchiveReplacementRejectsFIFO(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "archive.tar")
