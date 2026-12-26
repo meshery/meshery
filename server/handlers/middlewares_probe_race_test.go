@@ -23,6 +23,8 @@ import (
 	"github.com/meshery/meshkit/models/events"
 	"github.com/meshery/schemas/models/core"
 	"github.com/spf13/viper"
+	"gorm.io/driver/sqlite"
+	"gorm.io/gorm"
 )
 
 // probeBarrierK8sServer builds an httptest.Server mimicking a Kubernetes API
@@ -831,5 +833,103 @@ func TestUpdateK8sContextMetadataIfManaged_RemoteProviderWithGenericPersister(t 
 	}
 	if got := base.serverIDMetadata(); got != serverUID.String() {
 		t.Errorf("persisted kubernetesServerId = %q, want %q", got, serverUID.String())
+	}
+}
+
+func TestUpdateK8sContextMetadataIfManaged_RemoteSkipsPutWhenOnlyVersionChanged(t *testing.T) {
+	connID := uuid.Must(uuid.NewV4())
+	serverUID := uuid.Must(uuid.NewV4())
+	base := &raceProbeProvider{
+		connection: &connections.Connection{
+			ID:     connID,
+			Kind:   "kubernetes",
+			Status: connections.CONNECTED,
+			Metadata: map[string]interface{}{
+				"kubernetesServerId": serverUID.String(),
+				"version":            "v1.30.0",
+			},
+		},
+	}
+	prov := &remoteWithPersisterProvider{
+		raceProbeProvider: base,
+		db:                &database.Handler{},
+	}
+	k8sCtx := models.K8sContext{
+		ConnectionID:       connID.String(),
+		KubernetesServerID: &serverUID,
+		Version:            "v1.31.0",
+	}
+	if err := models.UpdateK8sContextMetadataIfManaged(prov, "tok", k8sCtx, machines.DiscoveryManagedStatuses); err != nil {
+		t.Fatalf("UpdateK8sContextMetadataIfManaged: %v", err)
+	}
+	if got := prov.updateCalls.Load(); got != 0 {
+		t.Errorf("RemoteProvider UpdateConnectionById calls = %d, want 0 when only version changed", got)
+	}
+}
+
+type localWithPersisterProvider struct {
+	*raceProbeProvider
+	db *database.Handler
+}
+
+func (p *localWithPersisterProvider) GetProviderType() models.ProviderType {
+	return models.LocalProviderType
+}
+
+func (p *localWithPersisterProvider) GetGenericPersister() *database.Handler {
+	return p.db
+}
+
+func TestUpdateK8sContextMetadataIfManaged_LocalSQLitePreservesControllersConfig(t *testing.T) {
+	gdb, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+	if err != nil {
+		t.Fatalf("open sqlite: %v", err)
+	}
+	if err := gdb.AutoMigrate(&connections.Connection{}); err != nil {
+		t.Fatalf("automigrate connections: %v", err)
+	}
+
+	connID := uuid.Must(uuid.NewV4())
+	serverUID := uuid.Must(uuid.NewV4())
+	initial := connections.Connection{
+		ID:     connID,
+		Name:   "local-cluster",
+		Kind:   "kubernetes",
+		Status: connections.CONNECTED,
+		Metadata: map[string]interface{}{
+			"controllers_config": map[string]interface{}{
+				"meshsync": map[string]interface{}{"enabled": true},
+			},
+		},
+	}
+	if err := gdb.Create(&initial).Error; err != nil {
+		t.Fatalf("create connection: %v", err)
+	}
+
+	prov := &localWithPersisterProvider{
+		raceProbeProvider: &raceProbeProvider{},
+		db:                &database.Handler{DB: gdb},
+	}
+	k8sCtx := models.K8sContext{
+		ConnectionID:       connID.String(),
+		KubernetesServerID: &serverUID,
+		Version:            "v1.31.0",
+	}
+	if err := models.UpdateK8sContextMetadataIfManaged(prov, "", k8sCtx, machines.DiscoveryManagedStatuses); err != nil {
+		t.Fatalf("UpdateK8sContextMetadataIfManaged: %v", err)
+	}
+
+	var stored connections.Connection
+	if err := gdb.Where("id = ?", connID).First(&stored).Error; err != nil {
+		t.Fatalf("read connection: %v", err)
+	}
+	if got, _ := stored.Metadata["kubernetesServerId"].(string); got != serverUID.String() {
+		t.Errorf("kubernetesServerId = %q, want %q", got, serverUID.String())
+	}
+	if got, _ := stored.Metadata["version"].(string); got != "v1.31.0" {
+		t.Errorf("version = %q, want %q", got, "v1.31.0")
+	}
+	if _, ok := stored.Metadata["controllers_config"]; !ok {
+		t.Errorf("controllers_config was erased from metadata: %+v", stored.Metadata)
 	}
 }
