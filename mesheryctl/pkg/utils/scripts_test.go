@@ -95,6 +95,8 @@ func TestFullConfiguration(t *testing.T) {
 // end to end without a cluster. FAKE_KUBECTL_FAIL=ca|token makes the matching
 // secret lookup fail, which the generated script must surface as an error.
 // FAKE_KUBECTL_FAIL=ca-invalid returns non-base64 ca data instead.
+// FAKE_KUBECTL_FAIL=set-cluster|set-credentials|set-context|use-context makes
+// that kubeconfig setter fail, which must also fail the script.
 // under every shell, including a POSIX sh without pipefail (dash).
 const fakeKubectlScript = `#!/bin/sh
 case "$*" in
@@ -133,8 +135,30 @@ case "$*" in
   "config view "*)
     printf '%s' 'https://fake.example.invalid'
     ;;
+  "config set-cluster "*)
+    if [ "$FAKE_KUBECTL_FAIL" = "set-cluster" ]; then
+      echo "fake kubectl: set-cluster failed" >&2
+      exit 1
+    fi
+    ;;
   "config set-credentials "*)
+    if [ "$FAKE_KUBECTL_FAIL" = "set-credentials" ]; then
+      echo "fake kubectl: set-credentials failed" >&2
+      exit 1
+    fi
     printf '%s\n' "$*" >> "$FAKE_KUBECTL_LOG"
+    ;;
+  "config set-context "*)
+    if [ "$FAKE_KUBECTL_FAIL" = "set-context" ]; then
+      echo "fake kubectl: set-context failed" >&2
+      exit 1
+    fi
+    ;;
+  "config use-context "*)
+    if [ "$FAKE_KUBECTL_FAIL" = "use-context" ]; then
+      echo "fake kubectl: use-context failed" >&2
+      exit 1
+    fi
     ;;
   "config "*)
     exit 0
@@ -163,9 +187,24 @@ func gkeTestShells(t *testing.T) []string {
 	return shells
 }
 
+// fakeJQScript stands in for the one jq call in the generated script
+// (jq -r '.data["token"]') so the success path does not depend on jq being
+// installed on the machine running the tests. It extracts the token value
+// from the JSON on stdin, like the real jq invocation does.
+const fakeJQScript = `#!/bin/sh
+sed -n 's/.*"token":"\([^"]*\)".*/\1/p'
+`
+
 // runGeneratedGKEScript runs the full generated script under shell with a fake
 // kubectl first on PATH and returns its combined output and error.
 func runGeneratedGKEScript(t *testing.T, shell, fail string) (string, string, error) {
+	t.Helper()
+	return runGeneratedGKEScriptWithSetup(t, shell, fail, nil)
+}
+
+// runGeneratedGKEScriptWithSetup is runGeneratedGKEScript with a hook to seed
+// the target folder before the script runs.
+func runGeneratedGKEScriptWithSetup(t *testing.T, shell, fail string, setup func(dir string)) (string, string, error) {
 	t.Helper()
 
 	dir := t.TempDir()
@@ -176,9 +215,15 @@ func runGeneratedGKEScript(t *testing.T, shell, fail string) (string, string, er
 	if err := os.WriteFile(filepath.Join(binDir, "kubectl"), []byte(fakeKubectlScript), 0o755); err != nil {
 		t.Fatal(err)
 	}
+	if err := os.WriteFile(filepath.Join(binDir, "jq"), []byte(fakeJQScript), 0o755); err != nil {
+		t.Fatal(err)
+	}
 	// The generated script sleeps while the token secret is populated.
 	if err := os.WriteFile(filepath.Join(binDir, "sleep"), []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
 		t.Fatal(err)
+	}
+	if setup != nil {
+		setup(dir)
 	}
 
 	cfg := &GKEConfig{
@@ -249,8 +294,8 @@ func TestGeneratedGKEScriptSurfacesKubectlFailure(t *testing.T) {
 }
 
 // Invalid base64 must fail without leaving a partial ca.crt (or its temp
-// file) behind: decoding goes to ca.crt.tmp and is moved into place only
-// on success.
+// file) behind: decoding goes to a per-run temp file and is moved into place
+// only on success.
 func TestGeneratedGKEScriptInvalidBase64LeavesNoCACert(t *testing.T) {
 	for _, shell := range gkeTestShells(t) {
 		t.Run(filepath.Base(shell), func(t *testing.T) {
@@ -258,10 +303,73 @@ func TestGeneratedGKEScriptInvalidBase64LeavesNoCACert(t *testing.T) {
 			if err == nil {
 				t.Fatalf("generated script succeeded under %s despite invalid base64 ca data:\n%s", shell, out)
 			}
-			for _, name := range []string{"ca.crt", "ca.crt.tmp"} {
-				if _, statErr := os.Stat(filepath.Join(dir, name)); !os.IsNotExist(statErr) {
-					t.Errorf("%s exists after invalid base64 failure (stat err: %v)\n%s", name, statErr, out)
+			if _, statErr := os.Stat(filepath.Join(dir, "ca.crt")); !os.IsNotExist(statErr) {
+				t.Errorf("ca.crt exists after invalid base64 failure (stat err: %v)\n%s", statErr, out)
+			}
+			leftovers, globErr := filepath.Glob(filepath.Join(dir, "ca.crt.tmp*"))
+			if globErr != nil {
+				t.Fatal(globErr)
+			}
+			if len(leftovers) != 0 {
+				t.Errorf("temp files %v left after invalid base64 failure\n%s", leftovers, out)
+			}
+		})
+	}
+}
+
+// A failed kubeconfig setter must fail the script, including a non-final one.
+// Written as `kubectl ... && echo ...`, the setter is exempt from set -e, so
+// the script used to carry on and still report "Setup Complete".
+func TestGeneratedGKEScriptSurfacesKubeconfigSetterFailure(t *testing.T) {
+	for _, shell := range gkeTestShells(t) {
+		for _, fail := range []string{"set-cluster", "set-credentials", "set-context", "use-context"} {
+			t.Run(filepath.Base(shell)+"/"+fail, func(t *testing.T) {
+				_, out, err := runGeneratedGKEScript(t, shell, fail)
+				if err == nil {
+					t.Fatalf("generated script succeeded under %s despite %s failure:\n%s", shell, fail, out)
 				}
+				if strings.Contains(out, "Setup Complete") {
+					t.Errorf("generated script reported completion under %s despite %s failure:\n%s", shell, fail, out)
+				}
+			})
+		}
+	}
+}
+
+// Concurrent runs targeting the same folder must not collide on the ca.crt
+// temp file: each run decodes into its own mktemp file, so a ca.crt.tmp left
+// by another run is neither overwritten nor removed.
+func TestGeneratedGKEScriptDoesNotClobberExistingTempFile(t *testing.T) {
+	for _, shell := range gkeTestShells(t) {
+		t.Run(filepath.Base(shell), func(t *testing.T) {
+			dir, out, err := runGeneratedGKEScriptWithSetup(t, shell, "", func(dir string) {
+				if err := os.WriteFile(filepath.Join(dir, "ca.crt.tmp"), []byte("other-run"), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			})
+			if err != nil {
+				t.Fatalf("generated script failed under %s: %v\n%s", shell, err, out)
+			}
+			ca, err := os.ReadFile(filepath.Join(dir, "ca.crt"))
+			if err != nil {
+				t.Fatalf("reading generated ca.crt: %v\n%s", err, out)
+			}
+			if string(ca) != "fake-ca" {
+				t.Errorf("ca.crt = %q, want %q", ca, "fake-ca")
+			}
+			sentinel, err := os.ReadFile(filepath.Join(dir, "ca.crt.tmp"))
+			if err != nil {
+				t.Fatalf("pre-existing ca.crt.tmp was removed: %v\n%s", err, out)
+			}
+			if string(sentinel) != "other-run" {
+				t.Errorf("pre-existing ca.crt.tmp = %q, want %q (another run's temp file was clobbered)", sentinel, "other-run")
+			}
+			leftovers, globErr := filepath.Glob(filepath.Join(dir, "ca.crt.tmp.*"))
+			if globErr != nil {
+				t.Fatal(globErr)
+			}
+			if len(leftovers) != 0 {
+				t.Errorf("temp files %v left after successful run\n%s", leftovers, out)
 			}
 		})
 	}
