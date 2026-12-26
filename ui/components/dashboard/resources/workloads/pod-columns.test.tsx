@@ -28,6 +28,7 @@ vi.mock('../../../../utils/utils', () => ({
 }));
 
 import { buildPodColumns } from './pod-columns';
+import { getPodRestarts } from './pod-restarts';
 
 describe('buildPodColumns', () => {
   const cfg = buildPodColumns({
@@ -234,6 +235,21 @@ describe('buildPodColumns', () => {
         { initContainers: [{ name: 'init' }] },
       ),
     ).toBe('0');
+    expect(
+      getPodRestarts('{"containerStatuses":[{"name":"overflow","restartCount":1e309}]}'),
+    ).toBe(0);
+    expect(
+      getPodRestarts(
+        '{"conditions":[{"type":"Initialized","status":"False"}],"initContainerStatuses":[{"name":"init","restartCount":1e309,"state":{"waiting":{"reason":"CrashLoopBackOff"}}}]}',
+        '{"initContainers":[{"name":"init"}]}',
+      ),
+    ).toBe(0);
+    expect(
+      getPodRestarts(
+        '{"conditions":[{"type":"Initialized","status":"True"}],"initContainerStatuses":[{"name":"logs","restartCount":1e309,"started":true}],"containerStatuses":[{"name":"app","restartCount":1}]}',
+        '{"initContainers":[{"name":"logs","restartPolicy":"Always"}]}',
+      ),
+    ).toBe(1);
   });
 
   it('uses the current Pod spec and status when table columns are reused', () => {
