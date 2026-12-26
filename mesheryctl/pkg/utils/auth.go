@@ -246,6 +246,9 @@ func GetCurrentAuthToken() (string, error) {
 func AddAuthDetails(req *http.Request, filepath string) error {
 	file, err := os.ReadFile(filepath)
 	if err != nil {
+		if os.IsNotExist(err) {
+			return ErrUnauthenticated()
+		}
 		err = errors.Wrap(err, "could not read token: ")
 		return err
 	}
@@ -321,6 +324,9 @@ func UpdateAuthDetails(filepath string) error {
 func ReadToken(filepath string) (map[string]string, error) {
 	file, err := os.ReadFile(filepath)
 	if err != nil {
+		if os.IsNotExist(err) {
+			return nil, ErrUnauthenticated()
+		}
 		err = errors.Wrap(err, "could not read token: ")
 		return nil, ErrFileRead(err)
 	}
