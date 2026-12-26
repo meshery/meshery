@@ -40,7 +40,9 @@ func (h *Handler) GetAllContexts(w http.ResponseWriter, req *http.Request, _ *mo
 
 	if isNilProvider(provider) {
 		err := ErrGetK8sContexts(fmt.Errorf("provider not initialized"))
-		h.log.Error(err)
+		if h.log != nil {
+			h.log.Error(err)
+		}
 		writeMeshkitError(w, err, http.StatusInternalServerError)
 		return
 	}
