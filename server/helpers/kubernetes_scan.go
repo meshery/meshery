@@ -26,7 +26,7 @@ var meshPodNames = []struct {
 // meshForPod returns the service mesh a pod belongs to, or "" when its name
 // does not identify one.
 //
-// A pod name is split on "-" and "." and each segment has to equal a known
+// A pod name is split on "-" and "." and a segment has to equal a known
 // name. Matching a substring instead reports unrelated pods (the "nsm" in
 // "transmission", the "consul" in "consultation"). The meshes are tried in a
 // fixed order so a pod matching several of them always gets the same answer.
