@@ -20,6 +20,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -80,34 +81,39 @@ mesheryctl version --output-format yaml
 			if !strings.EqualFold(versionOutputFormat, "table") {
 				return ErrProcessingConfig(err)
 			}
+			// Recover the config file that failed to load: the one given with
+			// --config, not always the default one. Other commands that write
+			// the config (system reset, system token, login) use the same path.
+			cfgPath := utils.GetActiveConfigPath()
+			// The config types have YAML field names only, so only a YAML file
+			// can be regenerated. Leave any other file as it is, unasked.
+			if ext := filepath.Ext(cfgPath); ext != ".yaml" && ext != ".yml" {
+				return ErrProcessingConfig(fmt.Errorf("%s is not a YAML file, so it cannot be regenerated; fix it by hand, or pass a YAML file with --config: %v", cfgPath, err))
+			}
 			utils.Log.Error(ErrProcessingConfig(err))
 			userResponse, promptErr := utils.AskForConfirmation("Looks like you are using an outdated config file. Do you want to generate a new config file?")
 			if promptErr != nil {
 				return promptErr
 			}
 			if userResponse {
-				utils.BackupConfigFile(utils.DefaultConfigPath)
-				// Create config file if not present in meshery folder
-				err = utils.CreateConfigFile()
-				if err != nil {
-					return ErrCreatingConfigFile
-				}
+				// This also leaves a new empty file at cfgPath.
+				utils.BackupConfigFile(cfgPath)
 
 				// Add Token to context file
-				err = config.AddTokenToConfig(utils.TemplateToken, utils.DefaultConfigPath)
+				err = config.AddTokenToConfig(utils.TemplateToken, cfgPath)
 				if err != nil {
 					return ErrAddingTokenToConfig
 				}
 
 				// Add Context to context file
-				err = config.AddContextToConfig("local", utils.TemplateContext, utils.DefaultConfigPath, true, false)
+				err = config.AddContextToConfig("local", utils.TemplateContext, cfgPath, true, false)
 				if err != nil {
 					return ErrAddingContextToConfig
 				}
 
 				utils.Log.Info(
-					fmt.Sprintf("Default config file created at %s",
-						utils.DefaultConfigPath,
+					fmt.Sprintf("Config file created at %s",
+						cfgPath,
 					))
 
 				mctlCfg, err = config.GetMesheryCtl(viper.GetViper())

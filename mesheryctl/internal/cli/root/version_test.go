@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/ghodss/yaml"
@@ -277,4 +278,184 @@ func TestVersionStructuredOutputRejectsInvalidConfigWithoutPrompt(t *testing.T) 
 	require.Equal(t, ErrProcessingConfigCode, meshkiterrors.GetCode(preRunErr))
 	require.NotContains(t, stdout, "[y/n]", "structured output must not prompt for input")
 	require.Zero(t, httpmock.GetTotalCallCount())
+}
+
+// TestVersionRecoversTheConfigFileInUse pins that answering "y" to the
+// "generate a new config file" prompt resets the file that failed to load:
+// the one given with --config, the default one without it, and the default
+// one when no file is in use at all. A file that is not the target, such as
+// the default config next to a --config file, is left alone.
+func TestVersionRecoversTheConfigFileInUse(t *testing.T) {
+	const broken = "contexts: not-a-map\n"
+	// loadFile loads path the way initConfig does for --config <path>.
+	loadFile := func(t *testing.T, path string) {
+		t.Helper()
+		require.NoError(t, os.WriteFile(path, []byte(broken), 0o600))
+		utils.CfgFile = path
+		viper.SetConfigFile(path)
+		require.NoError(t, viper.ReadInConfig())
+	}
+	tests := []struct {
+		name string
+		// load makes viper hold a config that config.GetMesheryCtl cannot
+		// unmarshal, and returns the path the recovery must reset.
+		load func(t *testing.T, defaultPath string) string
+	}{
+		{
+			name: "--config file",
+			load: func(t *testing.T, _ string) string {
+				path := filepath.Join(t.TempDir(), "old-format.yaml")
+				loadFile(t, path)
+				return path
+			},
+		},
+		{
+			name: "--config file ending in .yml",
+			load: func(t *testing.T, _ string) string {
+				path := filepath.Join(t.TempDir(), "old-format.yml")
+				loadFile(t, path)
+				return path
+			},
+		},
+		{
+			name: "default config file",
+			load: func(t *testing.T, defaultPath string) string {
+				loadFile(t, defaultPath)
+				return defaultPath
+			},
+		},
+		{
+			name: "no config file in use falls back to the default path",
+			load: func(t *testing.T, defaultPath string) string {
+				utils.CfgFile = ""
+				viper.Reset()
+				viper.SetConfigType("yaml")
+				require.NoError(t, viper.ReadConfig(strings.NewReader(broken)))
+				require.Empty(t, viper.ConfigFileUsed())
+				return defaultPath
+			},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			setupVersionTest(t)
+			defer utils.ResetCommandFlags(versionCmd, t)
+
+			defaultPath := utils.DefaultConfigPath
+			defaultBefore, err := os.ReadFile(defaultPath)
+			require.NoError(t, err)
+			target := tt.load(t, defaultPath)
+			targetBefore, err := os.ReadFile(target)
+			require.NoError(t, err)
+
+			stdout, preRunErr := runVersionPreRunAnswering(t, "y")
+			require.NoError(t, preRunErr)
+			require.Contains(t, stdout, "[y/n]")
+
+			// The target was backed up and regenerated into a usable config.
+			backup, err := os.ReadFile(backupPathOf(target))
+			require.NoError(t, err)
+			require.Equal(t, string(targetBefore), string(backup))
+			assertRecoveredConfig(t, target)
+
+			// Any other default config is untouched and got no backup file.
+			if target != defaultPath {
+				defaultAfter, err := os.ReadFile(defaultPath)
+				require.NoError(t, err)
+				require.Equal(t, string(defaultBefore), string(defaultAfter))
+				require.NoFileExists(t, backupPathOf(defaultPath))
+			}
+		})
+	}
+}
+
+// TestVersionLeavesANonYAMLConfigFileAlone pins that a --config file in
+// another format is refused before the prompt and before anything is
+// changed, because the regenerated config can only be written as YAML.
+func TestVersionLeavesANonYAMLConfigFileAlone(t *testing.T) {
+	logs := setupVersionTest(t)
+	defer utils.ResetCommandFlags(versionCmd, t)
+
+	defaultPath := utils.DefaultConfigPath
+	defaultBefore, err := os.ReadFile(defaultPath)
+	require.NoError(t, err)
+
+	custom := filepath.Join(t.TempDir(), "old-format.json")
+	oldContent := `{"contexts": "not-a-map"}`
+	require.NoError(t, os.WriteFile(custom, []byte(oldContent), 0o600))
+	utils.CfgFile = custom
+	viper.SetConfigFile(custom)
+	require.NoError(t, viper.ReadInConfig())
+
+	stdout, preRunErr := runVersionPreRunAnswering(t, "y")
+	require.Error(t, preRunErr)
+	require.Equal(t, ErrProcessingConfigCode, meshkiterrors.GetCode(preRunErr))
+	description := meshkiterrors.GetLDescription(preRunErr)
+	require.Contains(t, description, custom+" is not a YAML file")
+	require.Contains(t, description, "contexts", "the parse error is part of the message")
+	require.NotContains(t, stdout, "[y/n]", "a file that cannot be regenerated must not prompt")
+	require.NotContains(t, logs.String(), "Error processing config", "the refusal is the only error")
+
+	// Neither file was changed, and no backup was made.
+	got, err := os.ReadFile(custom)
+	require.NoError(t, err)
+	require.Equal(t, oldContent, string(got))
+	require.NoFileExists(t, backupPathOf(custom))
+	defaultAfter, err := os.ReadFile(defaultPath)
+	require.NoError(t, err)
+	require.Equal(t, string(defaultBefore), string(defaultAfter))
+}
+
+// runVersionPreRunAnswering runs the version command's PreRunE with answer
+// on stdin and returns what it printed and returned.
+func runVersionPreRunAnswering(t *testing.T, answer string) (string, error) {
+	t.Helper()
+
+	origStdin := os.Stdin
+	stdinReader, stdinWriter, err := os.Pipe()
+	require.NoError(t, err)
+	_, err = stdinWriter.WriteString(answer + "\n")
+	require.NoError(t, err)
+	require.NoError(t, stdinWriter.Close())
+	os.Stdin = stdinReader
+	t.Cleanup(func() {
+		os.Stdin = origStdin
+		_ = stdinReader.Close()
+	})
+
+	var preRunErr error
+	stdout := captureVersionStdout(t, func() {
+		preRunErr = versionCmd.PreRunE(versionCmd, nil)
+	})
+	return stdout, preRunErr
+}
+
+// backupPathOf is where utils.BackupConfigFile moves path.
+func backupPathOf(path string) string {
+	return strings.TrimSuffix(path, filepath.Ext(path)) + ".bak.yaml"
+}
+
+// assertRecoveredConfig loads path the way mesheryctl does on its next run
+// and checks that the template token and the "local" context are in it and
+// that "local" is the current context.
+func assertRecoveredConfig(t *testing.T, path string) {
+	t.Helper()
+
+	v := viper.New()
+	v.SetConfigFile(path)
+	require.NoError(t, v.ReadInConfig())
+	cfg, err := config.GetMesheryCtl(v)
+	require.NoError(t, err)
+
+	require.Equal(t, "local", cfg.CurrentContext)
+	local, ok := cfg.Contexts["local"]
+	require.True(t, ok, "the regenerated config has no local context")
+	require.Equal(t, utils.TemplateContext.Endpoint, local.Endpoint)
+	require.Equal(t, utils.TemplateContext.Platform, local.Platform)
+	require.Equal(t, utils.TemplateContext.Token, local.Token)
+	require.Contains(t, cfg.Tokens, utils.TemplateToken)
+
+	current, err := cfg.GetCurrentContext()
+	require.NoError(t, err)
+	require.Equal(t, local.Endpoint, current.Endpoint)
 }
