@@ -13,6 +13,7 @@ import (
 	"regexp"
 	"runtime"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/meshery/meshery/mesheryctl/internal/cli/root/config"
@@ -809,8 +810,25 @@ type dockerDaemonDependencies struct {
 	now   func() time.Time
 }
 
+type syncBuffer struct {
+	mu  sync.Mutex
+	buf strings.Builder
+}
+
+func (b *syncBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *syncBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
+}
+
 func runCommandWithStderr(ctx context.Context, name string, args ...string) error {
-	var stderr strings.Builder
+	var stderr syncBuffer
 	cmd := exec.CommandContext(ctx, name, args...)
 	cmd.Stderr = &stderr
 	cmd.WaitDelay = dockerDaemonProbeWaitDelay
@@ -897,7 +915,11 @@ func waitForDockerDaemon(deps dockerDaemonDependencies) error {
 		}
 		lastErr = err
 		if ctxErr != nil {
-			lastErr = ctxErr
+			if err == ctxErr {
+				lastErr = ctxErr
+			} else {
+				lastErr = fmt.Errorf("%w: %w", ctxErr, err)
+			}
 		}
 
 		remaining = deadline.Sub(deps.now())

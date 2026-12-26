@@ -519,6 +519,40 @@ func TestWaitForDockerDaemonStopsStalledProbeAtDeadline(t *testing.T) {
 	}
 }
 
+func TestWaitForDockerDaemonPreservesProbeDiagnosticsAtDeadline(t *testing.T) {
+	base := time.Unix(0, 0)
+	nowCalls := 0
+	now := func() time.Time {
+		nowCalls++
+		switch nowCalls {
+		case 1:
+			return base
+		case 2:
+			return base.Add(dockerDaemonReadyTimeout - 50*time.Millisecond)
+		default:
+			return base.Add(dockerDaemonReadyTimeout)
+		}
+	}
+
+	probe := func(ctx context.Context, _ string, _ ...string) error {
+		<-ctx.Done()
+		return errors.New("docker ps failed: permission denied while trying to connect to the Docker daemon socket")
+	}
+
+	err := waitForDockerDaemon(dockerDaemonDependencies{
+		probe: probe,
+		sleep: func(time.Duration) {},
+		now:   now,
+	})
+
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("waitForDockerDaemon error = %v, want context deadline exceeded", err)
+	}
+	if !strings.Contains(err.Error(), "permission denied while trying to connect to the Docker daemon socket") {
+		t.Fatalf("waitForDockerDaemon error = %q, want probe stderr diagnostics preserved", err)
+	}
+}
+
 func TestRunCommandWithStderrIncludesProbeDiagnostics(t *testing.T) {
 	if os.Getenv("MESHERYCTL_DOCKER_PROBE_STDERR_HELPER") == "1" {
 		fmt.Fprintln(os.Stderr, "permission denied while trying to connect to the Docker daemon socket")
