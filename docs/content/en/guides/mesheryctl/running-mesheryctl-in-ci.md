@@ -82,7 +82,8 @@ mesheryctl connection list
 
 ## Run commands without prompts
 
-- Pass `--yes` (`-y`) to commands that ask for confirmation, such as `system` subcommands and `perf apply`.
+- Pass `--yes` (`-y`) to commands that ask for confirmation, such as `system` subcommands, `perf apply`, `adapter remove`, `design undeploy`, and `design delete`. `design undeploy` and `design delete` take a design ID, a local file, or a URL, so a pipeline can refer to the design it just imported instead of checking it out.
+- Pass `--contexts` to `design deploy`, `design apply`, `design undeploy`, `design delete` with a file or URL, and `adapter deploy`, `adapter validate`, and `adapter remove`. It takes comma-separated connection IDs from `mesheryctl connection list --kind kubernetes` or Kubernetes context IDs, or `all` for every cluster connected to the server.
 - Refer to designs, profiles, and other resources by ID, or by a name that matches only one of them. Some commands prompt you to choose when a name matches more than one resource, and a prompt stalls the job.
 - Use `--output-format json` (`-o json`) on `view` commands, and parse the result with `jq`, instead of scraping table output.
 - Add `--verbose` when a step fails, to see the requests `mesheryctl` makes. When `--output-format` is `json` or `yaml`, diagnostics go to stderr, so stdout stays parseable.
@@ -100,12 +101,15 @@ mesheryctl model import -f my-model-v1.0.0.tar
 # Run a saved performance profile and fail the job if mesheryctl fails
 mesheryctl perf apply "checkout latency" -y
 
+# Deploy the imported design to the clusters the job targets
+mesheryctl design deploy "my-app" --contexts "$CONNECTION_IDS"
+
 # Export the current design for an artifact
 mesheryctl design export "my-app" --type oci
 ```
 
 {{% alert color="info" title="Deploying designs from CI" %}}
-`mesheryctl design deploy` and `mesheryctl design apply` do not currently tell Meshery Server which clusters to target, so Meshery Server rejects them. To deploy a design, use Meshery UI as described in [Deploying a Design]({{< ref "guides/infrastructure-management/deploying-a-design.md" >}}).
+`mesheryctl design deploy` and `mesheryctl design apply` act only on the clusters named by `--contexts`, so a pipeline step reaches exactly the clusters you choose and stops when the flag is missing. List the connection IDs once in the job and reuse them, or pass `--contexts all` when the step really means every cluster. [Deploying a Design]({{< ref "guides/infrastructure-management/deploying-a-design.md" >}}) covers which clusters a deployment reaches.
 {{% /alert %}}
 
 ## A complete GitHub Actions job

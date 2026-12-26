@@ -26,6 +26,7 @@ import (
 	"strings"
 
 	"github.com/meshery/meshery/mesheryctl/internal/cli/pkg/api"
+	"github.com/meshery/meshery/mesheryctl/internal/cli/pkg/clusters"
 	mesheryctlflags "github.com/meshery/meshery/mesheryctl/internal/cli/pkg/flags"
 	"github.com/meshery/meshery/mesheryctl/internal/cli/root/config"
 	"github.com/meshery/meshery/mesheryctl/pkg/utils"
@@ -54,7 +55,7 @@ var linkDocDesignDeploy = map[string]string{
 var deployDesignCmd = &cobra.Command{
 	Use:   "deploy",
 	Short: "Deploy design",
-	Long: `Command will trigger deploy of design.
+	Long: `Command will trigger deploy of design to the Kubernetes clusters selected with --contexts.
 
 The --source-type (-s) flag is deprecated and accepted only for backward compatibility:
 its value is ignored and the source type is detected automatically. It will be removed in
@@ -63,10 +64,13 @@ a future release.
 Find more information at: https://docs.meshery.io/reference/mesheryctl/design/deploy`,
 	Example: `
 // Deploy design by providing file path
-mesheryctl design deploy -f [filepath]
+mesheryctl design deploy -f [filepath] --contexts [connection-id]
 
 // Deploy a saved design by name
-mesheryctl design deploy [design-name]
+mesheryctl design deploy [design-name] --contexts [connection-id]
+
+// Deploy design to every cluster connected to Meshery Server
+mesheryctl design deploy -f [filepath] --contexts all
 	`,
 	Annotations: linkDocDesignDeploy,
 	PreRunE: func(cmd *cobra.Command, args []string) error {
@@ -89,10 +93,14 @@ mesheryctl design deploy [design-name]
 		return nil
 	},
 	RunE: func(cmd *cobra.Command, args []string) error {
-		var err error
 		var patternFile *pattern.PatternFile
 
-		deployURLPath := "api/pattern/deploy"
+		targets, err := clusters.Select(cmd)
+		if err != nil {
+			return err
+		}
+
+		deployURLPath := "api/pattern/deploy?" + clusters.Query(targets)
 		patternURLPath := "api/pattern"
 
 		// pattern name has been passed
@@ -218,5 +226,6 @@ func init() {
 	deployDesignCmd.Flags().StringVarP(&designDeployFlags.File, "file", "f", "", "Path to design file")
 	deployDesignCmd.Flags().BoolVarP(&designDeployFlags.SkipSave, "skip-save", "", false, "Skip saving a design")
 	deployDesignCmd.Flags().StringVarP(&designDeployFlags.SourceType, "source-type", "s", "", "Type of source file")
+	clusters.AddFlag(deployDesignCmd)
 	_ = deployDesignCmd.Flags().MarkDeprecated("source-type", "the source type is now detected automatically; this flag is ignored and will be removed in a future release")
 }

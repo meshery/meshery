@@ -112,10 +112,11 @@ Meshery converts the manifest and saves the design without deploying it. The vie
 
 ### Optional: Deploy the saved design
 
-Before deploying, connect a Kubernetes cluster to Meshery, confirm the target context and namespace, and make sure you have permission to deploy there. Use the saved design name from the import step:
+Before deploying, connect a Kubernetes cluster to Meshery and make sure you have permission to deploy there. Name the cluster to deploy to with `--contexts`, using a connection ID from `mesheryctl connection list --kind kubernetes`, and use the saved design name from the import step:
 
 ```bash
-mesheryctl design deploy web-stack-your-handle
+mesheryctl connection list --kind kubernetes
+mesheryctl design deploy web-stack-your-handle --contexts <connection-id>
 ```
 
 ### List saved designs

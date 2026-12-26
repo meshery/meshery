@@ -67,8 +67,12 @@ func mockDesignServer(t *testing.T, baseURL string, content []byte) *designReque
 
 	httpmock.RegisterResponder("POST", baseURL+"/api/pattern", record("save", http.StatusOK, `[{"name":""}]`))
 	httpmock.RegisterResponder("POST", baseURL+"/api/pattern/import", record("import", http.StatusOK, `[{"name":"saved"}]`))
-	httpmock.RegisterResponder("POST", baseURL+"/api/pattern/deploy", record("deploy", http.StatusOK, `{}`))
-	httpmock.RegisterResponder("DELETE", baseURL+"/api/pattern/deploy", record("undeploy", http.StatusOK, `{}`))
+	httpmock.RegisterResponder("POST", baseURL+"/api/pattern/deploy?"+clustersQuery, record("deploy", http.StatusOK, `{}`))
+	httpmock.RegisterResponder("DELETE", baseURL+"/api/pattern/deploy?"+clustersQuery, record("undeploy", http.StatusOK, `{}`))
+	httpmock.RegisterResponder("GET", baseURL+"/"+clustersConnectionsPath, record("clusters", http.StatusOK,
+		utils.NewGoldenFile(t, "removal.connections.response.golden", "fixtures").Load()))
+	httpmock.RegisterResponder("GET", baseURL+"/"+clustersContextsPath, record("contexts", http.StatusOK,
+		utils.NewGoldenFile(t, "removal.contexts.response.golden", "fixtures").Load()))
 	httpmock.RegisterResponder("GET", githubRawURL, record("github", http.StatusOK, string(content)))
 	return requests
 }
@@ -87,10 +91,10 @@ func TestApplyRunsAgainstTheServer(t *testing.T) {
 		calls     []string
 		savedName string
 	}{
-		{name: "local file is saved then deployed", file: localFile, calls: []string{"import", "deploy"}, savedName: "sampleDesign.golden"},
-		{name: "local file with --skip-save is only deployed", file: localFile, skipSave: true, calls: []string{"deploy"}},
-		{name: "github url is downloaded, saved then deployed", file: githubBlobURL, calls: []string{"github", "import", "deploy"}, savedName: "sample.yaml"},
-		{name: "github url with --skip-save is downloaded and deployed", file: githubBlobURL, skipSave: true, calls: []string{"github", "deploy"}},
+		{name: "local file is saved then deployed", file: localFile, calls: []string{"contexts", "clusters", "import", "deploy"}, savedName: "sampleDesign.golden"},
+		{name: "local file with --skip-save is only deployed", file: localFile, skipSave: true, calls: []string{"contexts", "clusters", "deploy"}},
+		{name: "github url is downloaded, saved then deployed", file: githubBlobURL, calls: []string{"contexts", "clusters", "github", "import", "deploy"}, savedName: "sample.yaml"},
+		{name: "github url with --skip-save is downloaded and deployed", file: githubBlobURL, skipSave: true, calls: []string{"contexts", "clusters", "github", "deploy"}},
 	}
 
 	for _, tt := range tests {
@@ -104,6 +108,8 @@ func TestApplyRunsAgainstTheServer(t *testing.T) {
 			originalFile, originalSkipSave := file, skipSave
 			defer func() { file, skipSave = originalFile, originalSkipSave }()
 			file, skipSave = tt.file, tt.skipSave
+			require.NoError(t, applyCmd.Flags().Set("contexts", "all"))
+			defer func() { _ = applyCmd.Flags().Set("contexts", "") }()
 
 			require.NoError(t, applyCmd.RunE(applyCmd, nil))
 
@@ -134,13 +140,11 @@ func TestDeleteWithGithubURLUndeploysTheDownloadedDesign(t *testing.T) {
 	content := sampleDesign(t)
 	requests := mockDesignServer(t, testContext.BaseURL, content)
 
-	originalFile := file
-	defer func() { file = originalFile }()
-	file = githubBlobURL
+	defer utils.ResetCommandFlags(DesignCmd, t)
+	DesignCmd.SetArgs([]string{"delete", "--yes", "-f", githubBlobURL, "--contexts", "all"})
+	require.NoError(t, DesignCmd.Execute())
 
-	require.NoError(t, deleteCmd.RunE(deleteCmd, nil))
-
-	assert.Equal(t, []string{"github", "undeploy"}, requests.calls)
+	assert.Equal(t, []string{"contexts", "clusters", "github", "undeploy"}, requests.calls)
 	assertUndeployPayload(t, requests.deployBody, content)
 }
 
@@ -153,10 +157,9 @@ func TestDeleteWithLocalFileUndeploysWithDeployPayload(t *testing.T) {
 
 	tests := []struct {
 		name string
-		file string
 		args []string
 	}{
-		{name: "file flag", file: localFile},
+		{name: "file flag", args: []string{"-f", localFile}},
 		{name: "positional file argument", args: []string{localFile}},
 	}
 
@@ -170,13 +173,11 @@ func TestDeleteWithLocalFileUndeploysWithDeployPayload(t *testing.T) {
 			content := sampleDesign(t)
 			requests := mockDesignServer(t, testContext.BaseURL, content)
 
-			originalFile := file
-			defer func() { file = originalFile }()
-			file = tt.file
+			defer utils.ResetCommandFlags(DesignCmd, t)
+			DesignCmd.SetArgs(append([]string{"delete", "--yes", "--contexts", "all"}, tt.args...))
+			require.NoError(t, DesignCmd.Execute())
 
-			require.NoError(t, deleteCmd.RunE(deleteCmd, tt.args))
-
-			assert.Equal(t, []string{"undeploy"}, requests.calls)
+			assert.Equal(t, []string{"contexts", "clusters", "undeploy"}, requests.calls)
 			assertUndeployPayload(t, requests.deployBody, content)
 		})
 	}

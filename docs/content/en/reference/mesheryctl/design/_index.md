@@ -31,7 +31,7 @@ Apply design file:
 <pre class='codeblock-pre'>
 <div class='codeblock'>
 <div class='clipboardjs'>
-mesheryctl design apply --file [path to design file | URL of the file]
+mesheryctl design apply --file [path to design file | URL of the file] --contexts [connection-id]
 
 </div>
 </div>
@@ -41,7 +41,7 @@ Delete design file:
 <pre class='codeblock-pre'>
 <div class='codeblock'>
 <div class='clipboardjs'>
-mesheryctl design delete --file [path to design file]
+mesheryctl design delete --file [path to design file] --contexts [connection-id]
 
 </div>
 </div>

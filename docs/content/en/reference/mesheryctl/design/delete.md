@@ -14,7 +14,7 @@ Delete design file
 
 ## Synopsis
 
-delete design file will trigger deletion of the design file.
+delete design file will trigger deletion of the design file from the Kubernetes clusters selected with --contexts.
 	When a positional target is passed, it is resolved with the following precedence:
 	1. Existing local file path
 	2. Remote URL
@@ -35,7 +35,7 @@ delete a design file
 <pre class='codeblock-pre'>
 <div class='codeblock'>
 <div class='clipboardjs'>
-mesheryctl design delete [file | URL]
+mesheryctl design delete [file | URL] --contexts [connection-id]
 
 </div>
 </div>
@@ -55,7 +55,17 @@ delete a design using --file
 <pre class='codeblock-pre'>
 <div class='codeblock'>
 <div class='clipboardjs'>
-mesheryctl design delete -f [file | URL]
+mesheryctl design delete -f [file | URL] --contexts [connection-id]
+
+</div>
+</div>
+</pre> 
+
+delete a design file without an interactive prompt
+<pre class='codeblock-pre'>
+<div class='codeblock'>
+<div class='clipboardjs'>
+mesheryctl design delete -f [file | URL] --contexts [connection-id] --yes
 
 </div>
 </div>
@@ -65,8 +75,10 @@ mesheryctl design delete -f [file | URL]
 
 <pre class='codeblock-pre'>
 <div class='codeblock'>
-  -f, --file string   Path to design file
-  -h, --help          help for delete
+      --contexts string   Kubernetes clusters to target: comma-separated connection IDs (see 'mesheryctl connection list --kind kubernetes') or Kubernetes context IDs, or 'all' for every cluster connected to this Meshery Server
+  -f, --file string       Path to design file
+  -h, --help              help for delete
+  -y, --yes               (optional) assume yes for user interactive prompts.
 
 </div>
 </pre>

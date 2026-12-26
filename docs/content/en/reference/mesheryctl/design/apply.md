@@ -14,7 +14,7 @@ Apply design file
 
 ## Synopsis
 
-Apply design will trigger deploy of the design file.
+Apply design will trigger deploy of the design file to the Kubernetes clusters selected with --contexts.
 	
 <pre class='codeblock-pre'>
 <div class='codeblock'>
@@ -31,7 +31,7 @@ apply a design file
 <pre class='codeblock-pre'>
 <div class='codeblock'>
 <div class='clipboardjs'>
-mesheryctl design apply -f [file | URL]
+mesheryctl design apply -f [file | URL] --contexts [connection-id]
 
 </div>
 </div>
@@ -41,7 +41,17 @@ deploy a saved design
 <pre class='codeblock-pre'>
 <div class='codeblock'>
 <div class='clipboardjs'>
-mesheryctl design apply [design-name]
+mesheryctl design apply [design-name] --contexts [connection-id]
+
+</div>
+</div>
+</pre> 
+
+apply a design file to every cluster connected to Meshery Server
+<pre class='codeblock-pre'>
+<div class='codeblock'>
+<div class='clipboardjs'>
+mesheryctl design apply -f [file | URL] --contexts all
 
 </div>
 </div>
@@ -51,9 +61,10 @@ mesheryctl design apply [design-name]
 
 <pre class='codeblock-pre'>
 <div class='codeblock'>
-  -f, --file string   Path to design file
-  -h, --help          help for apply
-      --skip-save     Skip saving a design
+      --contexts string   Kubernetes clusters to target: comma-separated connection IDs (see 'mesheryctl connection list --kind kubernetes') or Kubernetes context IDs, or 'all' for every cluster connected to this Meshery Server
+  -f, --file string       Path to design file
+  -h, --help              help for apply
+      --skip-save         Skip saving a design
 
 </div>
 </pre>

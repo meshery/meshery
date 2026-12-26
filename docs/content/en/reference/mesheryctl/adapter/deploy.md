@@ -10,11 +10,11 @@ aliases:
 
 # mesheryctl adapter deploy
 
-Deploy infrastructure to the Kubernetes cluster
+Deploy infrastructure to the selected Kubernetes clusters
 
 ## Synopsis
 
-Deploy infrastructure to the connected Kubernetes cluster
+Deploy infrastructure to the Kubernetes clusters selected with --contexts
 <pre class='codeblock-pre'>
 <div class='codeblock'>
 <div class='clipboardjs'>
@@ -30,7 +30,7 @@ Deploy infrastructure interactively in the default namespace
 <pre class='codeblock-pre'>
 <div class='codeblock'>
 <div class='clipboardjs'>
-mesheryctl adapter deploy
+mesheryctl adapter deploy --contexts [connection-id]
 
 </div>
 </div>
@@ -40,7 +40,7 @@ Deploy infrastructure
 <pre class='codeblock-pre'>
 <div class='codeblock'>
 <div class='clipboardjs'>
-mesheryctl adapter deploy linkerd
+mesheryctl adapter deploy linkerd --contexts [connection-id]
 
 </div>
 </div>
@@ -50,17 +50,17 @@ Deploy Linkerd mesh on a specific namespace
 <pre class='codeblock-pre'>
 <div class='codeblock'>
 <div class='clipboardjs'>
-mesheryctl adapter deploy linkerd --namespace linkerd-ns
+mesheryctl adapter deploy linkerd --namespace linkerd-ns --contexts [connection-id]
 
 </div>
 </div>
 </pre> 
 
-Deploy Linkerd mesh and wait for it to be deployed
+Deploy Linkerd mesh on every cluster connected to Meshery Server and wait for it to be deployed
 <pre class='codeblock-pre'>
 <div class='codeblock'>
 <div class='clipboardjs'>
-mesheryctl adapter deploy linkerd --watch
+mesheryctl adapter deploy linkerd --contexts all --watch
 
 </div>
 </div>
@@ -70,6 +70,7 @@ mesheryctl adapter deploy linkerd --watch
 
 <pre class='codeblock-pre'>
 <div class='codeblock'>
+      --contexts string    Kubernetes clusters to target: comma-separated connection IDs (see 'mesheryctl connection list --kind kubernetes') or Kubernetes context IDs, or 'all' for every cluster connected to this Meshery Server
   -h, --help               help for deploy
   -n, --namespace string   Kubernetes namespace to be used for deploying the validation tests and sample workload (default "default")
   -t, --token string       Path to token for authenticating to Meshery API

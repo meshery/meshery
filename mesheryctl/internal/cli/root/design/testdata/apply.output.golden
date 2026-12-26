@@ -1,2 +1,5 @@
+Target clusters:
+  east (https://east.example.com:6443)
+  west (https://west.example.com:6443)
 design applied
 deployed application myapp

@@ -18,6 +18,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/meshery/meshery/mesheryctl/internal/cli/pkg/clusters"
 	"github.com/meshery/meshery/mesheryctl/internal/cli/root/config"
 	"github.com/meshery/meshery/mesheryctl/pkg/utils"
 	"github.com/spf13/cobra"
@@ -28,13 +29,16 @@ var (
 	removeCmd = &cobra.Command{
 		Use:   "remove",
 		Short: "Remove cloud and cloud native infrastructure",
-		Long:  `Remove cloud and cloud native infrastructure`,
+		Long:  `Remove cloud and cloud native infrastructure from the Kubernetes clusters selected with --contexts.`,
 		Example: `
 // Remove Linkerd deployment
-mesheryctl adapter remove linkerd
+mesheryctl adapter remove linkerd --contexts [connection-id]
+
+// Remove Linkerd without an interactive prompt
+mesheryctl adapter remove linkerd --contexts [connection-id] --yes
 
 // Remove a Linkerd control plane found under a specific namespace (linkerd-ns)
-mesheryctl adapter remove linkerd --namespace linkerd-ns
+mesheryctl adapter remove linkerd --contexts [connection-id] --namespace linkerd-ns
 		`,
 		PreRunE: func(cmd *cobra.Command, args []string) error {
 			utils.Log.Info("Verifying prerequisites...")
@@ -49,6 +53,19 @@ mesheryctl adapter remove linkerd --namespace linkerd-ns
 			return nil
 		},
 		RunE: func(cmd *cobra.Command, args []string) error {
+			targets, err := clusters.Select(cmd)
+			if err != nil {
+				return err
+			}
+			confirmed, err := clusters.ConfirmRemoval(fmt.Sprintf("Adapter '%s' will be removed", strings.ToLower(meshName)), targets)
+			if err != nil {
+				return err
+			}
+			if !confirmed {
+				utils.Log.Info("Remove cancelled")
+				return nil
+			}
+
 			s := utils.CreateDefaultSpinner(fmt.Sprintf("Removing %s", meshName), fmt.Sprintf("\n%s infrastructure removed", meshName))
 			mctlCfg, err := config.GetMesheryCtl(viper.GetViper())
 			if err != nil {
@@ -56,7 +73,7 @@ mesheryctl adapter remove linkerd --namespace linkerd-ns
 			}
 
 			s.Start()
-			_, err = sendOperationRequest(mctlCfg, strings.ToLower(meshName), true, "null")
+			_, err = sendOperationRequest(mctlCfg, strings.ToLower(meshName), true, "null", targets)
 			if err != nil {
 				s.Stop()
 				return ErrSendOperation(err)
@@ -69,8 +86,10 @@ mesheryctl adapter remove linkerd --namespace linkerd-ns
 )
 
 func init() {
+	removeCmd.Flags().BoolVarP(&utils.SilentFlag, "yes", "y", false, "(optional) assume yes for user interactive prompts.")
 	removeCmd.Flags().StringVarP(
 		&namespace, "namespace", "n", "default",
 		"Kubernetes namespace where the mesh is deployed",
 	)
+	clusters.AddFlag(removeCmd)
 }

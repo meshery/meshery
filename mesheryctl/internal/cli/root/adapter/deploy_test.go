@@ -39,7 +39,7 @@ func TestDeployMesh(t *testing.T) {
 	}{
 		{
 			Name: "Test Deploy Istio",
-			Args: []string{"deploy", "istio"},
+			Args: []string{"deploy", "istio", "--contexts", "all"},
 			URLs: []utils.MockURL{
 				{
 					Method:       "GET",
@@ -49,7 +49,7 @@ func TestDeployMesh(t *testing.T) {
 				},
 				{
 					Method:       "POST",
-					URL:          testContext.BaseURL + "/api/system/adapter/operation",
+					URL:          testContext.BaseURL + "/api/system/adapter/operation?" + clustersQuery,
 					Response:     "deploy.golden",
 					ResponseCode: 200,
 				},
@@ -60,7 +60,7 @@ func TestDeployMesh(t *testing.T) {
 		},
 		{
 			Name: "Test Deploy Cilium Service Mesh with a hyphenated name",
-			Args: []string{"deploy", "cilium-service-mesh"},
+			Args: []string{"deploy", "cilium-service-mesh", "--contexts", "all"},
 			URLs: []utils.MockURL{
 				{
 					Method:       "GET",
@@ -70,7 +70,7 @@ func TestDeployMesh(t *testing.T) {
 				},
 				{
 					Method:       "POST",
-					URL:          testContext.BaseURL + "/api/system/adapter/operation",
+					URL:          testContext.BaseURL + "/api/system/adapter/operation?" + clustersQuery,
 					Response:     "deploy.golden",
 					ResponseCode: 200,
 				},
@@ -81,7 +81,7 @@ func TestDeployMesh(t *testing.T) {
 		},
 		{
 			Name: "Test Deploy Cilium Service Mesh",
-			Args: []string{"deploy", "cilium", "service", "mesh"},
+			Args: []string{"deploy", "cilium", "service", "mesh", "--contexts", "all"},
 			URLs: []utils.MockURL{
 				{
 					Method:       "GET",
@@ -91,7 +91,7 @@ func TestDeployMesh(t *testing.T) {
 				},
 				{
 					Method:       "POST",
-					URL:          testContext.BaseURL + "/api/system/adapter/operation",
+					URL:          testContext.BaseURL + "/api/system/adapter/operation?" + clustersQuery,
 					Response:     "deploy.golden",
 					ResponseCode: 200,
 				},
@@ -102,7 +102,7 @@ func TestDeployMesh(t *testing.T) {
 		},
 		{
 			Name: "Test Deploy Linkerd with namespace",
-			Args: []string{"deploy", "linkerd", "--namespace", "linkerd-ns"},
+			Args: []string{"deploy", "linkerd", "--namespace", "linkerd-ns", "--contexts", "all"},
 			URLs: []utils.MockURL{
 				{
 					Method:       "GET",
@@ -112,7 +112,7 @@ func TestDeployMesh(t *testing.T) {
 				},
 				{
 					Method:       "POST",
-					URL:          testContext.BaseURL + "/api/system/adapter/operation",
+					URL:          testContext.BaseURL + "/api/system/adapter/operation?" + clustersQuery,
 					Response:     "deploy.golden",
 					ResponseCode: 200,
 				},
@@ -124,6 +124,7 @@ func TestDeployMesh(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.Name, func(t *testing.T) {
+			mockClusters(t, testContext.BaseURL)
 			for _, url := range tc.URLs {
 				apiResponse := utils.NewGoldenFile(t, url.Response, fixturesDir).Load()
 				// mock response

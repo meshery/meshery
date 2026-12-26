@@ -18,6 +18,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/meshery/meshery/mesheryctl/internal/cli/pkg/clusters"
 	"github.com/meshery/meshery/mesheryctl/internal/cli/root/config"
 	"github.com/meshery/meshery/mesheryctl/pkg/utils"
 	"github.com/pkg/errors"
@@ -47,13 +48,13 @@ var validateCmd = &cobra.Command{
 	Short: "Validate conformance to predefined standards",
 	Example: `
 // Validate conformance to predefined standards
-mesheryctl adapter validate [mesh name] --adapter [name of the adapter] --token [path to token for authentication] --spec [specification to be used for conformance test]
+mesheryctl adapter validate [mesh name] --adapter [name of the adapter] --token [path to token for authentication] --spec [specification to be used for conformance test] --contexts [connection-id]
 
 // Validate Istio to predefined standards
-mesheryctl adapter validate istio --adapter meshery-istio --spec smi
+mesheryctl adapter validate istio --adapter meshery-istio --spec smi --contexts [connection-id]
 	`,
 	Annotations: linkDocMeshValidate,
-	Long:        `Validate predefined conformance to different standard specifications`,
+	Long:        `Validate predefined conformance to different standard specifications on the Kubernetes clusters selected with --contexts`,
 	PreRunE: func(cmd *cobra.Command, args []string) error {
 		utils.Log.Info("Verifying prerequisites...")
 
@@ -96,9 +97,14 @@ mesheryctl adapter validate istio --adapter meshery-istio --spec smi
 		if err != nil {
 			return err
 		}
+		targets, err := clusters.Select(cmd)
+		if err != nil {
+			return err
+		}
+
 		s := utils.CreateDefaultSpinner(fmt.Sprintf("Validating %s", meshName), fmt.Sprintf("\n%s validation successful", meshName))
 		s.Start()
-		response, err := sendOperationRequest(mctlCfg, meshName, false, spec)
+		response, err := sendOperationRequest(mctlCfg, meshName, false, spec, targets)
 		if err != nil {
 			s.Stop()
 			return err
@@ -124,4 +130,5 @@ func init() {
 	_ = validateCmd.MarkFlagRequired("adapter")
 	validateCmd.Flags().StringVarP(&utils.TokenFlag, "token", "t", "", "Path to token for authenticating to Meshery API")
 	validateCmd.Flags().BoolVarP(&watch, "watch", "w", false, "Watch for events and verify operation (in beta testing)")
+	clusters.AddFlag(validateCmd)
 }

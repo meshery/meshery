@@ -79,7 +79,7 @@ func TestValidateMesh(t *testing.T) {
 	composeIstioAdapter := adapterLocationFromFixture(t, filepath.Join(fixturesDir, "sync.compose.golden"), "ISTIO")
 
 	syncURL := testContext.BaseURL + "/api/system/sync"
-	operationURL := testContext.BaseURL + "/api/system/adapter/operation"
+	operationURL := testContext.BaseURL + "/api/system/adapter/operation?" + clustersQuery
 
 	tests := []struct {
 		Name             string
@@ -99,7 +99,7 @@ func TestValidateMesh(t *testing.T) {
 	}{
 		{
 			Name: "Validate Istio with the smi spec",
-			Args: []string{"validate", "istio", "--adapter", "meshery-istio", "--spec", "smi"},
+			Args: []string{"validate", "istio", "--adapter", "meshery-istio", "--spec", "smi", "--contexts", "all"},
 			URLs: []utils.MockURL{
 				{
 					Method:       "GET",
@@ -120,7 +120,7 @@ func TestValidateMesh(t *testing.T) {
 		},
 		{
 			Name: "Validate without the required spec flag",
-			Args: []string{"validate", "istio", "--adapter", "meshery-istio"},
+			Args: []string{"validate", "istio", "--adapter", "meshery-istio", "--contexts", "all"},
 			// Cobra checks required flags after PreRunE, so the adapter sync
 			// still runs; the validation request itself must never be sent.
 			// The operation responder is registered anyway so that an
@@ -145,7 +145,7 @@ func TestValidateMesh(t *testing.T) {
 		},
 		{
 			Name: "Validate when the adapter operation endpoint returns an error",
-			Args: []string{"validate", "istio", "--adapter", "meshery-istio", "--spec", "smi"},
+			Args: []string{"validate", "istio", "--adapter", "meshery-istio", "--spec", "smi", "--contexts", "all"},
 			URLs: []utils.MockURL{
 				{
 					Method:       "GET",
@@ -170,7 +170,7 @@ func TestValidateMesh(t *testing.T) {
 			// Docker Compose hostname meshery-istio:10000, so this guards against
 			// istio-vet being tied to one deployment's adapter location.
 			Name: "Validate Istio with the istio-vet spec at a non-default location",
-			Args: []string{"validate", "istio", "--adapter", "meshery-istio", "--spec", "istio-vet"},
+			Args: []string{"validate", "istio", "--adapter", "meshery-istio", "--spec", "istio-vet", "--contexts", "all"},
 			URLs: []utils.MockURL{
 				{
 					Method:       "GET",
@@ -191,7 +191,7 @@ func TestValidateMesh(t *testing.T) {
 		},
 		{
 			Name: "Reject the istio-vet spec for a mesh other than Istio",
-			Args: []string{"validate", "linkerd", "--adapter", "meshery-linkerd", "--spec", "istio-vet"},
+			Args: []string{"validate", "linkerd", "--adapter", "meshery-linkerd", "--spec", "istio-vet", "--contexts", "all"},
 			// The operation responder is registered so that a request that
 			// should have been rejected would be counted.
 			URLs: []utils.MockURL{
@@ -218,7 +218,7 @@ func TestValidateMesh(t *testing.T) {
 			// that path too. This path reads the session data twice: once to
 			// resolve --adapter and once more in validateAdapter.
 			Name: "Validate with the istio-vet spec when the mesh comes from --adapter",
-			Args: []string{"validate", "--adapter", "meshery-istio", "--spec", "istio-vet"},
+			Args: []string{"validate", "--adapter", "meshery-istio", "--spec", "istio-vet", "--contexts", "all"},
 			URLs: []utils.MockURL{
 				{
 					Method:       "GET",
@@ -257,6 +257,7 @@ func TestValidateMesh(t *testing.T) {
 				wantSyncCalls = tc.ExpectedSyncCalls
 			}
 			httpmock.Reset()
+			mockClusters(t, testContext.BaseURL)
 
 			for _, mock := range tc.URLs {
 				apiResponse := utils.NewGoldenFile(t, mock.Response, fixturesDir).Load()

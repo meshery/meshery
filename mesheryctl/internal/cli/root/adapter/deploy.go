@@ -18,6 +18,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/meshery/meshery/mesheryctl/internal/cli/pkg/clusters"
 	"github.com/meshery/meshery/mesheryctl/internal/cli/root/config"
 	"github.com/meshery/meshery/mesheryctl/pkg/utils"
 	"github.com/spf13/cobra"
@@ -33,20 +34,20 @@ var (
 	meshName  string
 	deployCmd = &cobra.Command{
 		Use:   "deploy",
-		Short: "Deploy infrastructure to the Kubernetes cluster",
-		Long:  `Deploy infrastructure to the connected Kubernetes cluster`,
+		Short: "Deploy infrastructure to the selected Kubernetes clusters",
+		Long:  `Deploy infrastructure to the Kubernetes clusters selected with --contexts`,
 		Example: `
 // Deploy infrastructure interactively in the default namespace
-mesheryctl adapter deploy
+mesheryctl adapter deploy --contexts [connection-id]
 
 // Deploy infrastructure
-mesheryctl adapter deploy linkerd
+mesheryctl adapter deploy linkerd --contexts [connection-id]
 
 // Deploy Linkerd mesh on a specific namespace
-mesheryctl adapter deploy linkerd --namespace linkerd-ns
+mesheryctl adapter deploy linkerd --namespace linkerd-ns --contexts [connection-id]
 
-// Deploy Linkerd mesh and wait for it to be deployed
-mesheryctl adapter deploy linkerd --watch
+// Deploy Linkerd mesh on every cluster connected to Meshery Server and wait for it to be deployed
+mesheryctl adapter deploy linkerd --contexts all --watch
 		`,
 		Annotations: linkDocMeshDeploy,
 		PreRunE: func(cmd *cobra.Command, args []string) error {
@@ -66,9 +67,14 @@ mesheryctl adapter deploy linkerd --watch
 			if err != nil {
 				return err
 			}
+			targets, err := clusters.Select(cmd)
+			if err != nil {
+				return err
+			}
+
 			s := utils.CreateDefaultSpinner(fmt.Sprintf("Deploying %s", meshName), fmt.Sprintf("\n%s infrastructure deployed", meshName))
 			s.Start()
-			response, err := sendOperationRequest(mctlCfg, strings.ToLower(meshName), false, "null")
+			response, err := sendOperationRequest(mctlCfg, strings.ToLower(meshName), false, "null", targets)
 			if err != nil {
 				s.Stop()
 				return err
@@ -92,4 +98,5 @@ func init() {
 	deployCmd.Flags().StringVarP(&namespace, "namespace", "n", "default", "Kubernetes namespace to be used for deploying the validation tests and sample workload")
 	deployCmd.Flags().StringVarP(&utils.TokenFlag, "token", "t", "", "Path to token for authenticating to Meshery API")
 	deployCmd.Flags().BoolVarP(&watch, "watch", "w", false, "Watch for events and verify operation (in beta testing)")
+	clusters.AddFlag(deployCmd)
 }

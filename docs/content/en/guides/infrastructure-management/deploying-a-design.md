@@ -51,8 +51,8 @@ From the design's actions, click **Validate Design** to run only the schema chec
 
 Undeploying deletes the resources that the design describes from the selected clusters, removing dependents before what they depend on. If a component can't be removed, Meshery leaves what it depends on in place, so part of the design can keep running. Check the summary on the last step for failed and withheld components before you assume the cluster is clean. The design itself stays in Meshery, so you can deploy it again later.
 
-{{% alert color="warning" title="Deploying from mesheryctl" %}}
-`mesheryctl design deploy`, `mesheryctl design apply`, and `mesheryctl design undeploy` do not currently tell Meshery Server which clusters to target, and Meshery Server rejects a deployment that names no cluster. Deploy and undeploy designs from Meshery UI.
+{{% alert color="info" title="Deploying from mesheryctl" %}}
+`mesheryctl design deploy`, `mesheryctl design apply`, `mesheryctl design undeploy`, and `mesheryctl design delete` with a file or URL act only on the clusters named by `--contexts`, which takes comma-separated connection IDs from `mesheryctl connection list --kind kubernetes` or Kubernetes context IDs, or `all` to target every cluster connected to Meshery Server. Without it the command lists the clusters it could target and stops. `undeploy <ID>` undeploys the design the server stores, from the same named clusters, while `delete <ID>` removes the design from Meshery without contacting a cluster and rejects `--contexts`. Removal asks first: `undeploy` in either form, and `delete` from a file or URL, print the target clusters and ask for confirmation; use `--yes` to skip the prompt in scripts.
 {{% /alert %}}
 
 ## Related
