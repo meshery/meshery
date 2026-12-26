@@ -38,7 +38,9 @@ func TestViewSaveKeepsBothVersions(t *testing.T) {
 	}
 
 	files, _ := filepath.Glob(filepath.Join(utils.MesheryFolder, "model_*"))
-	if len(files) != 2 {
-		t.Fatalf("want 2 saved files, got %d: %v", len(files), files)
+	if len(files) != 2 ||
+		filepath.Base(files[0]) != "model_Demo_v1.0.0.yaml" ||
+		filepath.Base(files[1]) != "model_Demo_v2.0.0.yaml" {
+		t.Fatalf("want model_Demo_v1.0.0.yaml and model_Demo_v2.0.0.yaml, got %v", files)
 	}
 }

@@ -86,9 +86,14 @@ mesheryctl model view [model-name] --output-format [json|yaml] --save
 				modelString = "unknown"
 			}
 
+			version := utils.SanitizeFileName(selectedModel.Version)
+			if version != "" {
+				modelString = modelString + "_" + version
+			}
+
 			savePath = filepath.Join(
 				utils.MesheryFolder,
-				fmt.Sprintf("model_%s_%s.%s", modelString, utils.SanitizeFileName(selectedModel.Version), modelViewFlags.OutputFormat),
+				fmt.Sprintf("model_%s.%s", modelString, modelViewFlags.OutputFormat),
 			)
 		}
 
