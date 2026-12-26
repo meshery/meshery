@@ -149,19 +149,20 @@ clipboard.on("success", (e) => {
         }
     }, 2000);
 });
+
 const toggleBtnSidebarNav = document.querySelector(".nav-toggle-btn--document");
+const docsSidebar = document.querySelector(".left-container");
 
-if (toggleBtnSidebarNav) {
+if (toggleBtnSidebarNav && docsSidebar) {
+    // baseof.html has already applied the saved state or viewport default.
+    const isOpen = docsSidebar.classList.contains('left-container--active');
+    toggleBtnSidebarNav.setAttribute('aria-expanded', String(isOpen));
+
     toggleBtnSidebarNav.addEventListener("click", () => {
-        const leftContainer = document.querySelector(".left-container");
-
-        if (leftContainer) {
-            const isActive = leftContainer.classList.toggle('left-container--active');
-
-            const newState = isActive ? 'active' : 'inactive';
-            localStorage.setItem('leftContainer-state', newState);
-        }
-    })
+        const isActive = docsSidebar.classList.toggle('left-container--active');
+        toggleBtnSidebarNav.setAttribute('aria-expanded', String(isActive));
+        localStorage.setItem('leftContainer-state', isActive ? 'active' : 'inactive');
+    });
 }
 
 const toggleBtnMainNav = document.querySelector(".nav-toggle-btn--main");

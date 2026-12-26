@@ -28,7 +28,9 @@ import (
 	"github.com/meshery/meshery/mesheryctl/internal/cli/root/config"
 	"github.com/meshery/meshery/mesheryctl/internal/cli/root/connections"
 	"github.com/meshery/meshery/mesheryctl/internal/cli/root/design"
+	"github.com/meshery/meshery/mesheryctl/internal/cli/root/dev"
 	"github.com/meshery/meshery/mesheryctl/internal/cli/root/environments"
+	"github.com/meshery/meshery/mesheryctl/internal/cli/root/events"
 	"github.com/meshery/meshery/mesheryctl/internal/cli/root/experimental"
 	"github.com/meshery/meshery/mesheryctl/internal/cli/root/filter"
 	"github.com/meshery/meshery/mesheryctl/internal/cli/root/model"
@@ -147,6 +149,7 @@ func init() {
 		versionCmd,
 		system.SystemCmd,
 		design.DesignCmd,
+		dev.DevCmd,
 		perf.PerfCmd,
 		adapter.AdapterCmd,
 		experimental.ExpCmd,
@@ -155,6 +158,7 @@ func init() {
 		components.ComponentCmd,
 		model.ModelCmd,
 		environments.EnvironmentCmd,
+		events.EventCmd,
 		connections.ConnectionsCmd,
 		organizations.OrgCmd,
 		relationships.RelationshipCmd,

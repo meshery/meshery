@@ -38,6 +38,7 @@ export default function SimpleAccordion(props) {
 
           {props.childProps.hasRemove && (
             <IconButton
+              aria-label="Remove item"
               style={{ padding: '0', ...iconSmall }}
               disabled={props.childProps.disabled || props.childProps.readonly}
               onClick={props.childProps.onRemoveItem}

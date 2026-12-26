@@ -558,7 +558,7 @@ func TestProcessFilterData(t *testing.T) {
 			isLocal:    false,
 			filter:     models.MesheryFilter{ID: &filterID, Owner: &shortOwner, Name: "short-owner.wasm", CreatedAt: &ts, UpdatedAt: &ts},
 			wantHeader: []string{"FILTER ID", "OWNER", "NAME", "CREATED", "UPDATED"},
-			wantRow:    []string{"12345678", "usr", "short-owner", "1-2-2025", "1-2-2025"},
+			wantRow:    []string{"12345678", "usr", "short-owner", "01-02-2025", "01-02-2025"},
 		},
 		{
 			name:       "remote non-verbose truncates id, owner, and timestamp",
@@ -566,7 +566,7 @@ func TestProcessFilterData(t *testing.T) {
 			isLocal:    false,
 			filter:     models.MesheryFilter{ID: &filterID, Owner: &longOwner, Name: "short-filter.wasm", CreatedAt: &ts, UpdatedAt: &ts},
 			wantHeader: []string{"FILTER ID", "OWNER", "NAME", "CREATED", "UPDATED"},
-			wantRow:    []string{"12345678", "user1234", "short-filter", "1-2-2025", "1-2-2025"},
+			wantRow:    []string{"12345678", "user1234", "short-filter", "01-02-2025", "01-02-2025"},
 		},
 		{
 			name:       "remote verbose formats full owner and timestamp",
@@ -574,7 +574,31 @@ func TestProcessFilterData(t *testing.T) {
 			isLocal:    false,
 			filter:     models.MesheryFilter{ID: &filterID, Owner: &longOwner, Name: "full-filter.wasm", CreatedAt: &ts, UpdatedAt: &ts},
 			wantHeader: []string{"FILTER ID", "OWNER", "NAME", "CREATED", "UPDATED"},
-			wantRow:    []string{"12345678-90ab-cdef-1234-567890abcdef", longOwner, "full-filter", "1-2-2025 3:4:5", "1-2-2025 3:4:5"},
+			wantRow:    []string{"12345678-90ab-cdef-1234-567890abcdef", longOwner, "full-filter", "01-02-2025 03:04:05", "01-02-2025 03:04:05"},
+		},
+		{
+			name:       "a dot that is not a file suffix stays in the filter name",
+			isVerbose:  true,
+			isLocal:    true,
+			filter:     models.MesheryFilter{ID: &filterID, Name: "app.v2", CreatedAt: &ts, UpdatedAt: &ts},
+			wantHeader: []string{"FILTER ID", "NAME", "CREATED", "UPDATED"},
+			wantRow:    []string{"12345678-90ab-cdef-1234-567890abcdef", "app.v2", "01-02-2025 03:04:05", "01-02-2025 03:04:05"},
+		},
+		{
+			name:       "a .wasm suffix is removed from the filter name",
+			isVerbose:  true,
+			isLocal:    true,
+			filter:     models.MesheryFilter{ID: &filterID, Name: "rate-limit.wasm", CreatedAt: &ts, UpdatedAt: &ts},
+			wantHeader: []string{"FILTER ID", "NAME", "CREATED", "UPDATED"},
+			wantRow:    []string{"12345678-90ab-cdef-1234-567890abcdef", "rate-limit", "01-02-2025 03:04:05", "01-02-2025 03:04:05"},
+		},
+		{
+			name:       "an upper-case .WASM suffix is removed too",
+			isVerbose:  true,
+			isLocal:    true,
+			filter:     models.MesheryFilter{ID: &filterID, Name: "Rate-Limit.WASM", CreatedAt: &ts, UpdatedAt: &ts},
+			wantHeader: []string{"FILTER ID", "NAME", "CREATED", "UPDATED"},
+			wantRow:    []string{"12345678-90ab-cdef-1234-567890abcdef", "Rate-Limit", "01-02-2025 03:04:05", "01-02-2025 03:04:05"},
 		},
 		{
 			name:       "local verbose keeps full id and timestamp",
@@ -582,7 +606,7 @@ func TestProcessFilterData(t *testing.T) {
 			isLocal:    true,
 			filter:     models.MesheryFilter{ID: &filterID, Name: "full-local.wasm", CreatedAt: &ts, UpdatedAt: &ts},
 			wantHeader: []string{"FILTER ID", "NAME", "CREATED", "UPDATED"},
-			wantRow:    []string{"12345678-90ab-cdef-1234-567890abcdef", "full-local", "1-2-2025 3:4:5", "1-2-2025 3:4:5"},
+			wantRow:    []string{"12345678-90ab-cdef-1234-567890abcdef", "full-local", "01-02-2025 03:04:05", "01-02-2025 03:04:05"},
 		},
 	}
 
@@ -601,6 +625,30 @@ func TestProcessFilterData(t *testing.T) {
 			}
 			if gotTotal != 5 {
 				t.Errorf("gotTotal = %d, want 5", gotTotal)
+			}
+		})
+	}
+}
+
+// TestFormatFilterTime pins the filter list timestamp format at the function
+// itself: zero-padded like design list, and N/A for a nil timestamp in both modes.
+func TestFormatFilterTime(t *testing.T) {
+	ts := time.Date(2025, time.January, 2, 10, 5, 3, 0, time.UTC)
+	tests := []struct {
+		name    string
+		t       *time.Time
+		verbose bool
+		want    string
+	}{
+		{name: "nil timestamp is N/A", t: nil, verbose: false, want: "N/A"},
+		{name: "nil timestamp is N/A in verbose mode", t: nil, verbose: true, want: "N/A"},
+		{name: "date is zero-padded", t: &ts, verbose: false, want: "01-02-2025"},
+		{name: "time is zero-padded in verbose mode", t: &ts, verbose: true, want: "01-02-2025 10:05:03"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := formatFilterTime(tt.t, tt.verbose); got != tt.want {
+				t.Errorf("formatFilterTime() = %q, want %q", got, tt.want)
 			}
 		})
 	}

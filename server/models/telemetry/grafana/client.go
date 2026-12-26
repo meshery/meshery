@@ -1,6 +1,7 @@
 package grafana
 
 import (
+	"cmp"
 	"context"
 	"encoding/base64"
 	"encoding/json"
@@ -8,6 +9,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -485,10 +487,21 @@ func normalizeBoard(d rawDashboard) *Board {
 			Multi:      rv.Multi,
 			IncludeAll: rv.IncludeAll,
 			AllValue:   rv.AllValue,
-			Current:    currentValues(rv.Current.Value),
+			Current:    currentValues(rv.Current.Value, rv.Type),
 		})
 	}
 	return board
+}
+
+// defaultPanelHeight matches the gridRow span fallback in the Meshery renderer,
+// ui/components/telemetry/dashboards/BoardView.tsx.
+const defaultPanelHeight = 8
+
+func renderedPanelHeight(p rawPanel) int {
+	if p.Type != "row" && p.GridPos.H == 0 {
+		return defaultPanelHeight
+	}
+	return p.GridPos.H
 }
 
 // flattenPanels drops row separators while recovering panels nested inside a
@@ -497,11 +510,83 @@ func normalizeBoard(d rawDashboard) *Board {
 // without descending, panels under a collapsed row would be silently lost.
 func flattenPanels(panels []rawPanel) []rawPanel {
 	out := make([]rawPanel, 0, len(panels))
-	for _, p := range panels {
+	if !slices.ContainsFunc(panels, func(p rawPanel) bool {
+		return p.Type == "row" && len(p.Panels) > 0
+	}) {
+		for _, p := range panels {
+			if p.Type != "row" {
+				out = append(out, p)
+			}
+		}
+		return out
+	}
+
+	placements := make([]struct {
+		offset   int
+		children []rawPanel
+	}, len(panels))
+	order := make([]int, len(panels))
+	bySavedY := func(i, j int) int {
+		return cmp.Compare(panels[i].GridPos.Y, panels[j].GridPos.Y)
+	}
+	start := 0
+	for i, p := range panels {
+		order[i] = i
 		if p.Type == "row" {
-			out = append(out, flattenPanels(p.Panels)...)
+			placements[i].children = flattenPanels(p.Panels)
+			if len(placements[i].children) > 0 && p.GridPos == (GridPos{}) {
+				slices.SortStableFunc(order[start:i], bySavedY)
+				start = i + 1
+			}
+		}
+	}
+	slices.SortStableFunc(order[start:], bySavedY)
+
+	offset := 0
+	groupBottom := 0
+	previousBottom := 0
+	for _, i := range order {
+		p := panels[i]
+		if p.Type != "row" {
+			offset = max(offset, groupBottom-p.GridPos.Y)
+			placements[i].offset = offset
+			previousBottom = max(previousBottom, p.GridPos.Y+offset+renderedPanelHeight(p))
 			continue
 		}
+		children := placements[i].children
+		if len(children) == 0 {
+			continue
+		}
+		// A collapsed row can retain stale absolute Y coordinates from its
+		// expanded layout. Measure the group from its earliest child so that
+		// translating it to the new anchor preserves the spacing within it.
+		top := children[0].GridPos.Y
+		bottom := top
+		for _, child := range children {
+			top = min(top, child.GridPos.Y)
+			bottom = max(bottom, child.GridPos.Y+renderedPanelHeight(child))
+		}
+		anchor := max(previousBottom, groupBottom)
+		if p.GridPos == (GridPos{}) {
+			anchor++
+			offset = 0
+		} else {
+			headerBottom := p.GridPos.Y + renderedPanelHeight(p) + offset
+			anchor = max(anchor, headerBottom)
+			offset += anchor + bottom - top - headerBottom
+		}
+		for j := range children {
+			children[j].GridPos.Y += anchor - top
+		}
+		groupBottom = anchor + bottom - top
+	}
+
+	for i, p := range panels {
+		if p.Type == "row" {
+			out = append(out, placements[i].children...)
+			continue
+		}
+		p.GridPos.Y += placements[i].offset
 		out = append(out, p)
 	}
 	return out
@@ -509,19 +594,29 @@ func flattenPanels(panels []rawPanel) []rawPanel {
 
 // currentValues flattens a template variable's "current.value", which may be a
 // single string or an array of strings, into a string slice.
-func currentValues(raw json.RawMessage) []string {
+func currentValues(raw json.RawMessage, variableType string) []string {
 	if len(raw) == 0 {
 		return nil
 	}
-	var s string
+	var s *string
 	if err := json.Unmarshal(raw, &s); err == nil {
-		if s == "" {
+		if s == nil || (*s == "" && variableType != "textbox") {
 			return nil
 		}
-		return []string{s}
+		return []string{*s}
 	}
 	var arr []string
 	if err := json.Unmarshal(raw, &arr); err == nil {
+		if variableType != "textbox" && len(arr) > 0 {
+			const allSelection = "$__all"
+			allSelected := arr[0] == allSelection
+			arr = slices.DeleteFunc(arr, func(value string) bool {
+				return value == "" || (value == allSelection && !allSelected)
+			})
+			if len(arr) == 0 {
+				return nil
+			}
+		}
 		return arr
 	}
 	return nil

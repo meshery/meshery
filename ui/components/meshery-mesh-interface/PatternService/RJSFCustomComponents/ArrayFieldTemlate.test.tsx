@@ -11,8 +11,21 @@ vi.mock('@sistent/sistent', () => ({
       {children}
     </button>
   ),
-  IconButton: ({ children, onClick, disabled, className }: any) => (
-    <button data-testid={className || 'icon-button'} onClick={onClick} disabled={!!disabled}>
+  IconButton: ({
+    children,
+    onClick,
+    disabled,
+    className,
+    'aria-label': ariaLabel,
+    'aria-expanded': ariaExpanded,
+  }: any) => (
+    <button
+      aria-label={ariaLabel}
+      aria-expanded={ariaExpanded}
+      data-testid={className || 'icon-button'}
+      onClick={onClick}
+      disabled={!!disabled}
+    >
       {children}
     </button>
   ),
@@ -153,6 +166,11 @@ describe('ArrayFieldTemplate', () => {
   it('renders an Add icon button when canAdd is true', () => {
     render(<ArrayFieldTemplate {...(baseProps as any)} />);
     expect(screen.getByTestId('array-item-add')).toBeInTheDocument();
+  });
+
+  it('names the add button so assistive technology can announce it', () => {
+    render(<ArrayFieldTemplate {...(baseProps as any)} />);
+    expect(screen.getByRole('button', { name: 'Add item' })).toBeInTheDocument();
   });
 
   it('invokes onAddClick when the add button is clicked', () => {

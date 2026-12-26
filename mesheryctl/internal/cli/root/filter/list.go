@@ -199,7 +199,8 @@ func processFilterData(response *models.FiltersAPIResponse, isVerbose, isLocal b
 		if !isVerbose {
 			filterID = utils.TruncateID(filterID)
 		}
-		filterName := utils.TrimFileExtension(v.Name)
+		// Hide only a filter-file suffix; other dots belong to the name.
+		filterName := utils.TrimKnownExtension(v.Name, ".wasm", ".yaml", ".yml", ".json")
 		createdAt := formatFilterTime(v.CreatedAt, isVerbose)
 		updatedAt := formatFilterTime(v.UpdatedAt, isVerbose)
 
@@ -221,12 +222,12 @@ func processFilterData(response *models.FiltersAPIResponse, isVerbose, isLocal b
 	return data, int64(response.TotalCount)
 }
 
+// formatFilterTime uses the same zero-padded layouts as design list, so a time
+// such as 10:05:03 is not shown as 10:5:3.
 func formatFilterTime(t *time.Time, isVerbose bool) string {
-	if t == nil {
-		return "N/A"
-	}
+	layout := "01-02-2006"
 	if isVerbose {
-		return fmt.Sprintf("%d-%d-%d %d:%d:%d", int(t.Month()), t.Day(), t.Year(), t.Hour(), t.Minute(), t.Second())
+		layout = "01-02-2006 15:04:05"
 	}
-	return fmt.Sprintf("%d-%d-%d", int(t.Month()), t.Day(), t.Year())
+	return utils.FormatTime(t, layout, "N/A")
 }

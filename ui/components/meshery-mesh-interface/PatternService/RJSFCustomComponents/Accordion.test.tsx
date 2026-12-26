@@ -3,8 +3,20 @@ import { render, screen, fireEvent } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 
 vi.mock('@sistent/sistent', () => ({
-  IconButton: ({ children, onClick, disabled }: any) => (
-    <button data-testid="icon-button" onClick={onClick} disabled={!!disabled}>
+  IconButton: ({
+    children,
+    onClick,
+    disabled,
+    'aria-label': ariaLabel,
+    'aria-expanded': ariaExpanded,
+  }: any) => (
+    <button
+      aria-label={ariaLabel}
+      aria-expanded={ariaExpanded}
+      data-testid="icon-button"
+      onClick={onClick}
+      disabled={!!disabled}
+    >
       {children}
     </button>
   ),
@@ -64,6 +76,7 @@ describe('SimpleAccordion', () => {
       </SimpleAccordion>,
     );
     expect(screen.getByTestId('delete-icon')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Remove item' })).toBeInTheDocument();
     // The old contract called onDropIndexClick(index) during render; the v6
     // contract passes onRemoveItem (already bound to this item's index by
     // RJSF) as the click handler, so it must fire only on click.

@@ -100,6 +100,9 @@ const AvatarStack = ({ avatars, direction }) => {
 const BasicMenu = ({ event }) => {
   const [anchorEl, setAnchorEl] = React.useState(null);
   const open = Boolean(anchorEl);
+  // Every notification renders its own menu, so the ids must be unique per instance.
+  const menuId = React.useId();
+  const buttonId = `${menuId}-button`;
 
   const handleClick = (event) => {
     event.stopPropagation();
@@ -123,8 +126,9 @@ const BasicMenu = ({ event }) => {
   return (
     <div className="mui-fixed" onClick={(e) => e.stopPropagation()}>
       <IconButton
-        id="basic-button"
-        aria-controls={open ? 'basic-menu' : undefined}
+        id={buttonId}
+        aria-label="Notification actions"
+        aria-controls={open ? menuId : undefined}
         aria-haspopup="true"
         aria-expanded={open ? 'true' : undefined}
         onClick={handleClick}
@@ -132,6 +136,7 @@ const BasicMenu = ({ event }) => {
         <MoreVertIcon />
       </IconButton>
       <Popover
+        id={menuId}
         open={open}
         anchorEl={anchorEl}
         onClose={handleClose}
