@@ -9,6 +9,8 @@ const TAGS = {
   DESIGNS: 'designs',
 } as const;
 
+const DESIGN_LIST = { type: TAGS.DESIGNS, id: 'LIST' } as const;
+
 export const designsApi = api
   .enhanceEndpoints({
     addTagTypes: [TAGS.DESIGNS],
@@ -35,14 +37,14 @@ export const designsApi = api
           });
           return mesheryApiPath(`pattern?${params}`);
         },
-        providesTags: () => [{ type: TAGS.DESIGNS }],
+        providesTags: [DESIGN_LIST],
       }),
       getDesign: builder.query({
         query: ({ design_id }) => ({
           url: mesheryApiPath(`pattern/${design_id}`),
           method: 'GET',
         }),
-        providesTags: () => [{ type: TAGS.DESIGNS }],
+        providesTags: (_result, _error, { design_id }) => [{ type: TAGS.DESIGNS, id: design_id }],
       }),
       getUserDesigns: builder.query({
         query: (queryArg) => {
@@ -72,15 +74,20 @@ export const designsApi = api
             endpointDefinition,
           }),
 
-        // Always merge incoming data to the cache entry
+        // Replace a refetched page instead of appending its rows twice.
         merge: (currentCache, newItems, { arg }) => {
           if (arg.page === 0) {
             return newItems;
           }
+          const previous = currentCache?.patterns || [];
+          const pageSize = newItems?.pageSize ?? arg.pagesize;
           return {
             ...(currentCache || {}),
             ...(newItems || {}),
-            patterns: [...(currentCache?.patterns || []), ...(newItems?.patterns || [])],
+            patterns: [
+              ...(pageSize > 0 ? previous.slice(0, arg.page * pageSize) : previous),
+              ...(newItems?.patterns || []),
+            ],
           };
         },
 
@@ -88,7 +95,11 @@ export const designsApi = api
         forceRefetch({ currentArg, previousArg }) {
           return !_.isEqual(currentArg, previousArg);
         },
-        providesTags: () => [{ type: TAGS.DESIGNS }],
+        // After a delete the switcher resets to page zero. An automatic refetch
+        // of the last page would block that request under the shared cache key.
+        // Keep page-zero consumers such as the dashboard widget up to date.
+        providesTags: (_result, _error, arg) =>
+          arg.page > 0 ? [{ type: TAGS.DESIGNS }] : [DESIGN_LIST],
       }),
       deployPattern: builder.mutation({
         query: ({
@@ -170,7 +181,8 @@ export const designsApi = api
           url: mesheryApiPath(`pattern/${queryArg.id}`),
           method: 'DELETE',
         }),
-        invalidatesTags: [{ type: TAGS.DESIGNS }],
+        invalidatesTags: (_result, error, { id }) =>
+          error ? [] : [DESIGN_LIST, { type: TAGS.DESIGNS, id }],
       }),
       updatePatternFile: builder.mutation({
         query: (queryArg) => ({

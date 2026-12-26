@@ -165,4 +165,59 @@ describe('getUserDesigns cache key', () => {
     first.unsubscribe();
     second.unsubscribe();
   });
+
+  it.each(['a', 'c'])(
+    'refreshes from page zero after deleting %s with two pages loaded',
+    async (id) => {
+      const { store } = setup();
+      const args = { ...widgetArgs, pagesize: 2 };
+      const next = { ...args, page: 1 };
+      const pages: number[] = [];
+      let ids = ['a', 'b', 'c', 'd'];
+      vi.stubGlobal('fetch', async (request: Request) => {
+        const url = new URL(request.url);
+        if (request.method === 'DELETE') {
+          ids = ids.filter((key) => url.pathname !== `/api/pattern/${key}`);
+          return Response.json({});
+        }
+        const page = Number(url.searchParams.get('page'));
+        const size = Number(url.searchParams.get('pagesize'));
+        if (size === args.pagesize) pages.push(page);
+        const patterns = ids.slice(page * size, (page + 1) * size).map((key) => ({ id: key }));
+        return Response.json({ patterns, page, pageSize: size, totalCount: ids.length });
+      });
+
+      const list = designsApi.endpoints.getUserDesigns;
+      const widget = store.dispatch(list.initiate(widgetArgs));
+      await widget;
+      const first = store.dispatch(list.initiate(args));
+      await first;
+      first.unsubscribe();
+      const second = store.dispatch(list.initiate(next));
+      await second;
+      expect(idsFor(store, args)).toEqual(['a', 'b', 'c', 'd']);
+
+      await store.dispatch(designsApi.endpoints.deletePatternFile.initiate({ id })).unwrap();
+      // The switcher resets its page after the mutation resolves.
+      second.unsubscribe();
+      const reset = store.dispatch(list.initiate(args));
+      await reset;
+      await Promise.all(store.dispatch(designsApi.util.getRunningQueriesThunk()));
+      expect(pages).toEqual([0, 1, 0]);
+      expect(idsFor(store, args)).toEqual(ids.slice(0, 2));
+      expect(idsFor(store, widgetArgs)).toEqual(ids);
+      reset.unsubscribe();
+
+      const more = store.dispatch(list.initiate(next));
+      await more;
+      expect(idsFor(store, args)).toEqual(ids);
+      expect(list.select(args)(store.getState()).data?.totalCount).toBe(3);
+
+      // Replaying the last page must replace the existing rows at its offset.
+      await more.refetch().unwrap();
+      expect(idsFor(store, args)).toEqual(ids);
+      more.unsubscribe();
+      widget.unsubscribe();
+    },
+  );
 });
