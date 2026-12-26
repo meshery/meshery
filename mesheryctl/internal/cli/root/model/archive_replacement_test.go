@@ -13,7 +13,7 @@ import (
 
 func refusesArchiveReplacement() bool {
 	switch runtime.GOOS {
-	case "darwin", "freebsd", "openbsd", "netbsd", "dragonfly", "aix", "solaris":
+	case "freebsd", "openbsd", "netbsd", "dragonfly", "aix", "solaris":
 		return true
 	}
 	return false

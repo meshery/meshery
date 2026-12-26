@@ -23,7 +23,11 @@ func checkArchiveReplacement(info os.FileInfo) error {
 }
 
 func preserveArchiveAccess(src, dst *os.File) error {
-	return errors.New("cannot guarantee native ACL preservation on this platform")
+	info, err := src.Stat()
+	if err != nil {
+		return err
+	}
+	return dst.Chmod(info.Mode() & (os.ModePerm | os.ModeSetuid | os.ModeSetgid | os.ModeSticky))
 }
 
 func openArchiveForWrite(path string) (*os.File, error) {
