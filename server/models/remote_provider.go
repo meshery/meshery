@@ -6442,6 +6442,13 @@ func (l *RemoteProvider) DeleteUserCredential(req *http.Request, credentialID co
 	return nil, err
 }
 
+// DeleteCredentialIfUnused keeps the credential: the remote provider lists only
+// the connections visible to the user, so Meshery cannot tell whether another
+// connection references it.
+func (l *RemoteProvider) DeleteCredentialIfUnused(_, credentialID core.Uuid) {
+	l.Log.Debugf("keeping replaced credential %s: the remote provider cannot tell whether another connection uses it", credentialID)
+}
+
 func (l *RemoteProvider) ShareFilter(req *http.Request) (int, error) {
 	ep, hasCapability := l.endpointForFeature(ShareFilters)
 	if !hasCapability {

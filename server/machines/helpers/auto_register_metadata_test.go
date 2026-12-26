@@ -6,7 +6,6 @@ import (
 	"path/filepath"
 	"reflect"
 	"testing"
-	"time"
 
 	"github.com/gofrs/uuid"
 	"github.com/meshery/meshery/server/machines"
@@ -20,12 +19,22 @@ import (
 	"github.com/meshery/schemas/models/v1beta3/component"
 )
 
-// A reachable Grafana that MeshSync discovers is registered and connected.
-// When it is discovered again, after a restart, every metadata key the user
-// added since, such as pinned dashboards, must survive. The test drives the
-// real registration flow and state machine against the local provider on
-// SQLite; no connection is stored by hand.
-func TestHandleRegistrationKeepsStoredMetadata(t *testing.T) {
+// discoveryFlow replays MeshSync's discovery of one Grafana service against the
+// local provider on SQLite, through the real registration flow and state
+// machine. No connection is stored by hand.
+type discoveryFlow struct {
+	t        *testing.T
+	log      logger.Handler
+	db       *database.Handler
+	provider *models.DefaultLocalProvider
+	def      *component.ComponentDefinition
+	grafana  *httptest.Server
+	id       core.Uuid
+	data     models.MeshSyncRegistrationData
+}
+
+func newDiscoveryFlow(t *testing.T) *discoveryFlow {
+	t.Helper()
 	log, err := logger.New("test", logger.Options{})
 	if err != nil {
 		t.Fatalf("logger: %v", err)
@@ -57,51 +66,83 @@ func TestHandleRegistrationKeepsStoredMetadata(t *testing.T) {
 	userID := core.Uuid(uuid.Must(uuid.NewV4()))
 	def := connectionDef("grafana")
 	_, id := getConnectionPayload("grafana", objName, "obj-1", grafana.URL, userID, def, nil)
-	data := models.MeshSyncRegistrationData{
-		MeshsyncDataHandler: models.MeshsyncDataHandler{Provider: provider, UserID: userID},
-		Obj: meshsyncmodel.KubernetesResource{
-			ID:                     "obj-1",
-			Kind:                   "Service",
-			KubernetesResourceMeta: &meshsyncmodel.KubernetesResourceObjectMeta{Name: objName},
-			ComponentMetadata: map[string]interface{}{
-				"capabilities": map[string]interface{}{
-					"connection": true,
-					"urls":       []interface{}{grafana.URL},
+	return &discoveryFlow{
+		t:        t,
+		log:      log,
+		db:       &db,
+		provider: provider,
+		def:      def,
+		grafana:  grafana,
+		id:       id,
+		data: models.MeshSyncRegistrationData{
+			MeshsyncDataHandler: models.MeshsyncDataHandler{Provider: provider, UserID: userID},
+			Obj: meshsyncmodel.KubernetesResource{
+				ID:                     "obj-1",
+				Kind:                   "Service",
+				KubernetesResourceMeta: &meshsyncmodel.KubernetesResourceObjectMeta{Name: objName},
+				ComponentMetadata: map[string]interface{}{
+					"capabilities": map[string]interface{}{
+						"connection": true,
+						"urls":       []interface{}{grafana.URL},
+					},
 				},
 			},
 		},
 	}
-	// discover runs the registration with a new machine tracker, as after a
-	// server start, and waits for the connection to be connected.
-	discover := func() *connections.Connection {
-		t.Helper()
-		arh := NewAutoRegistrationHelper(nil, log, &machines.ConnectionToStateMachineInstanceTracker{
-			ConnectToInstanceMap: make(map[core.Uuid]*machines.StateMachine),
-		}, nil)
-		arh.fetchDefs = func(string) []component.ComponentDefinition {
-			return []component.ComponentDefinition{*def}
-		}
-		arh.handleRegistration(nil, data)
+}
 
-		deadline := time.Now().Add(2 * time.Second)
-		for {
-			stored, _, err := provider.GetConnectionByID("", id)
-			if err == nil && stored.Status == connections.CONNECTED {
-				return stored
-			}
-			if time.Now().After(deadline) {
-				t.Fatalf("connection = %+v (err %v), want it connected", stored, err)
-			}
-			time.Sleep(10 * time.Millisecond)
-		}
+// discover runs the registration with a new machine tracker, as after a server
+// start.
+func (f *discoveryFlow) discover() {
+	f.t.Helper()
+	arh := NewAutoRegistrationHelper(nil, f.log, &machines.ConnectionToStateMachineInstanceTracker{
+		ConnectToInstanceMap: make(map[core.Uuid]*machines.StateMachine),
+	}, nil)
+	arh.fetchDefs = func(string) []component.ComponentDefinition {
+		return []component.ComponentDefinition{*f.def}
 	}
+	arh.handleRegistration(nil, f.data)
+}
 
-	stored := discover()
+func (f *discoveryFlow) stored() *connections.Connection {
+	f.t.Helper()
+	stored, _, err := f.provider.GetConnectionByID("", f.id)
+	if err != nil {
+		f.t.Fatalf("read connection: %v", err)
+	}
+	return stored
+}
+
+func (f *discoveryFlow) connected() *connections.Connection {
+	f.t.Helper()
+	stored := f.stored()
+	if stored.Status != connections.CONNECTED {
+		f.t.Fatalf("status = %q, want %q", stored.Status, connections.CONNECTED)
+	}
+	return stored
+}
+
+func (f *discoveryFlow) count(model interface{}) int64 {
+	f.t.Helper()
+	var n int64
+	if err := f.db.Model(model).Count(&n).Error; err != nil {
+		f.t.Fatalf("count %T: %v", model, err)
+	}
+	return n
+}
+
+// A reachable Grafana that MeshSync discovers is registered and connected.
+// When it is discovered again, after a restart, every metadata key the user
+// added since, such as pinned dashboards, must survive.
+func TestHandleRegistrationKeepsStoredMetadata(t *testing.T) {
+	f := newDiscoveryFlow(t)
+	f.discover()
+	stored := f.connected()
 
 	// Pin a dashboard the way the pinned boards handler does.
 	pinned := []interface{}{map[string]interface{}{"uid": "board-1"}}
 	stored.Metadata["telemetryPinnedBoards"] = pinned
-	if _, err := provider.UpdateConnectionById("", &connections.ConnectionPayload{
+	if _, err := f.provider.UpdateConnectionById("", &connections.ConnectionPayload{
 		ID:       stored.ID,
 		Kind:     stored.Kind,
 		SubType:  stored.SubType,
@@ -113,11 +154,76 @@ func TestHandleRegistrationKeepsStoredMetadata(t *testing.T) {
 		t.Fatalf("pin dashboard: %v", err)
 	}
 
-	stored = discover()
-	if stored.Metadata["url"] != grafana.URL {
-		t.Fatalf("url = %v, want %s", stored.Metadata["url"], grafana.URL)
+	f.discover()
+	stored = f.connected()
+	if stored.Metadata["url"] != f.grafana.URL {
+		t.Fatalf("url = %v, want %s", stored.Metadata["url"], f.grafana.URL)
 	}
 	if got := stored.Metadata["telemetryPinnedBoards"]; !reflect.DeepEqual(got, pinned) {
 		t.Fatalf("pinned boards = %#v, want %#v", got, pinned)
+	}
+}
+
+// Every sync discovers an unreachable service again, so anything stored for it
+// would pile up.
+func TestHandleRegistrationStoresNothingForAnUnreachableService(t *testing.T) {
+	f := newDiscoveryFlow(t)
+	f.grafana.Close()
+
+	f.discover()
+	f.discover()
+
+	if got := f.count(&connections.Connection{}); got != 0 {
+		t.Fatalf("stored %d connections, want 0", got)
+	}
+	if got := f.count(&events.Event{}); got != 0 {
+		t.Fatalf("stored %d events, want 0", got)
+	}
+}
+
+func TestHandleRegistrationLeavesAConnectionThatBecameUnreachable(t *testing.T) {
+	f := newDiscoveryFlow(t)
+	f.discover()
+	before, eventsBefore := f.connected(), f.count(&events.Event{})
+
+	f.grafana.Close()
+	f.discover()
+
+	if after := f.stored(); !reflect.DeepEqual(after, before) {
+		t.Fatalf("connection = %+v, want it unchanged: %+v", after, before)
+	}
+	if got := f.count(&events.Event{}); got != eventsBefore {
+		t.Fatalf("stored %d events, want %d", got, eventsBefore)
+	}
+}
+
+// Changing the status in the UI, delete included, saves only the status. A
+// reachable service discovered again must not undo it.
+func TestHandleRegistrationKeepsAStatusTheUserSet(t *testing.T) {
+	for _, status := range []connections.ConnectionStatus{
+		connections.IGNORED, connections.DELETED, connections.DISCONNECTED, connections.MAINTENANCE,
+	} {
+		t.Run(string(status), func(t *testing.T) {
+			f := newDiscoveryFlow(t)
+			f.discover()
+			f.connected()
+			if _, err := f.provider.UpdateConnectionById("", &connections.ConnectionPayload{Status: status}, f.id.String()); err != nil {
+				t.Fatalf("set status: %v", err)
+			}
+			before, eventsBefore := f.stored(), f.count(&events.Event{})
+
+			f.discover()
+
+			after := f.stored()
+			if after.Status != status {
+				t.Fatalf("status = %q, want %q", after.Status, status)
+			}
+			if !reflect.DeepEqual(after, before) {
+				t.Fatalf("connection = %+v, want it unchanged: %+v", after, before)
+			}
+			if got := f.count(&events.Event{}); got != eventsBefore {
+				t.Fatalf("stored %d events, want %d", got, eventsBefore)
+			}
+		})
 	}
 }

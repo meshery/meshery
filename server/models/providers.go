@@ -900,6 +900,12 @@ type Provider interface {
 	UpdateUserCredential(req *http.Request, credential *Credential) (*Credential, error)
 	DeleteUserCredential(req *http.Request, credentialID core.Uuid) (*Credential, error)
 
+	// DeleteCredentialIfUnused deletes the user's credential when no
+	// connection references it. A provider that cannot tell whether one does
+	// keeps the credential. It is a cleanup after the caller's own work has
+	// succeeded, so a failure is logged and not returned.
+	DeleteCredentialIfUnused(userID, credentialID core.Uuid)
+
 	GetEnvironments(token, page, pageSize, search, order, filter, orgID string) ([]byte, error)
 	GetEnvironmentByID(req *http.Request, environmentID, orgID string) ([]byte, error)
 	SaveEnvironment(req *http.Request, env *environment.EnvironmentPayload, token string, skipTokenCheck bool) ([]byte, error)

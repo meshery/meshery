@@ -44,7 +44,7 @@ func (ca *ConnectAction) Execute(ctx context.Context, machineCtx interface{}, da
 		return machines.NoOp, eventBuilder.WithMetadata(map[string]interface{}{"error": err}).Build(), err
 	}
 
-	if err := checkHealth(ctx, connection.Metadata, secret); err != nil {
+	if err := CheckHealth(ctx, connection.Metadata, secret); err != nil {
 		return machines.NoOp, eventBuilder.WithMetadata(map[string]interface{}{"error": err}).Build(), err
 	}
 	return machines.NoOp, nil, nil
@@ -54,9 +54,9 @@ func (ca *ConnectAction) ExecuteOnExit(ctx context.Context, machineCtx interface
 	return machines.NoOp, nil, nil
 }
 
-// checkHealth calls the health endpoint of the Grafana at the metadata's url,
+// CheckHealth calls the health endpoint of the Grafana at the metadata's url,
 // authenticated with the credential secret.
-func checkHealth(ctx context.Context, metadata map[string]interface{}, secret map[string]interface{}) error {
+func CheckHealth(ctx context.Context, metadata map[string]interface{}, secret map[string]interface{}) error {
 	logLevel := viper.GetInt("LOG_LEVEL")
 	if viper.GetBool("DEBUG") {
 		logLevel = int(logrus.DebugLevel)

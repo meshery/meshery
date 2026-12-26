@@ -89,6 +89,18 @@ func connectActionForKind(mtype string) machines.Action {
 	return &machines.DefaultAction{}
 }
 
+// checkReachable runs the check that connecting a connection of the kind runs,
+// on the given metadata and credential secret. A kind without a check passes.
+func checkReachable(ctx context.Context, mtype string, metadata, secret map[string]interface{}) error {
+	switch mtype {
+	case "grafana":
+		return grafana.CheckHealth(ctx, metadata, secret)
+	case "prometheus":
+		return prometheus.CheckHealth(ctx, metadata, secret)
+	}
+	return nil
+}
+
 // HasMachineContext reports whether a state machine instance exists and carries
 // an assigned Context. Callers that must resolve that Context - anything doing
 // utils.Cast[*kubernetes.MachineCtx](inst.Context), or driving an action that

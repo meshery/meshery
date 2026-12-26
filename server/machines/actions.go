@@ -53,7 +53,8 @@ func (da *DefaultRegisterAction) ExecuteOnEntry(ctx context.Context, machineCtx 
 // Execute stores the credential and the connection with status registered.
 //
 // credentialSecret.id links an existing credential; a secret without an id
-// creates one; no secret keeps the credential already linked.
+// creates one; no secret keeps the credential already linked. A credential that
+// registering again replaces is deleted, unless another connection uses it.
 func (da *DefaultRegisterAction) Execute(ctx context.Context, machineCtx interface{}, data interface{}) (EventType, *events.Event, error) {
 
 	userUUID, systemID := ResolveUserAndSystemID(ctx)
@@ -114,6 +115,13 @@ func (da *DefaultRegisterAction) Execute(ctx context.Context, machineCtx interfa
 		credentialID = &credential.ID
 	}
 
+	var replacedCredentialID *core.Uuid
+	if credentialID != nil {
+		if stored, _, err := provider.GetConnectionByID(token, payload.ID); err == nil && stored != nil {
+			replacedCredentialID = stored.CredentialID
+		}
+	}
+
 	_, err = provider.SaveConnection(&connections.ConnectionPayload{
 		ID:           payload.ID,
 		Kind:         payload.Kind,
@@ -127,6 +135,9 @@ func (da *DefaultRegisterAction) Execute(ctx context.Context, machineCtx interfa
 	if err != nil {
 		_err := models.ErrPersistConnection(err)
 		return NoOp, eventBuilder.WithDescription(fmt.Sprintf("Unable to persist the \"%s\" connection details", payload.Name)).WithSeverity(events.Error).WithMetadata(map[string]interface{}{"error": _err}).Build(), _err
+	}
+	if replacedCredentialID != nil && *replacedCredentialID != uuid.Nil && *replacedCredentialID != *credentialID {
+		provider.DeleteCredentialIfUnused(userUUID, *replacedCredentialID)
 	}
 	return NoOp, nil, nil
 }
@@ -153,16 +164,25 @@ func StoredConnection(ctx context.Context, id core.Uuid) (*connections.Connectio
 	if connection == nil {
 		return nil, nil, ErrReadStoredConnection(id.String(), fmt.Errorf("the provider returned no connection"))
 	}
-	if connection.CredentialID == nil || *connection.CredentialID == uuid.Nil {
-		return connection, nil, nil
+	secret, err := LinkedSecret(provider, token, connection)
+	if err != nil {
+		return nil, nil, err
 	}
+	return connection, secret, nil
+}
 
+// LinkedSecret returns the secret of the credential linked to connection, or
+// nil when none is linked.
+func LinkedSecret(provider models.Provider, token string, connection *connections.Connection) (map[string]interface{}, error) {
+	if connection.CredentialID == nil || *connection.CredentialID == uuid.Nil {
+		return nil, nil
+	}
 	credential, _, err := provider.GetCredentialByID(token, *connection.CredentialID)
 	if err != nil {
-		return nil, nil, ErrReadStoredConnection(id.String(), err)
+		return nil, ErrReadStoredConnection(connection.ID.String(), err)
 	}
 	if credential == nil {
-		return connection, nil, nil
+		return nil, nil
 	}
-	return connection, credential.Secret, nil
+	return credential.Secret, nil
 }
