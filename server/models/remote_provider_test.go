@@ -13,6 +13,7 @@ import (
 
 	"github.com/gofrs/uuid"
 	"github.com/meshery/meshery/server/models/httputil"
+	meshkiterrors "github.com/meshery/meshkit/errors"
 	"github.com/spf13/viper"
 	"golang.org/x/oauth2"
 )
@@ -675,5 +676,212 @@ func TestRemoteProvider_GetUserByID_SystemInstanceReturnsSentinel(t *testing.T) 
 	}
 	if !stderrors.Is(err, ErrUserIsSystemInstance) {
 		t.Errorf("expected err to match ErrUserIsSystemInstance via errors.Is, got %v", err)
+	}
+}
+
+type failingShareBodyReader struct{}
+
+func (failingShareBodyReader) Read([]byte) (int, error) {
+	return 0, stderrors.New("simulated request body read failure")
+}
+
+func TestRemoteProviderShareMethodsReturnBadRequestOnBodyReadError(t *testing.T) {
+	tests := []struct {
+		name    string
+		feature Feature
+		share   func(*RemoteProvider, *http.Request) (int, error)
+	}{
+		{
+			name:    "ShareDesign",
+			feature: ShareDesigns,
+			share:   (*RemoteProvider).ShareDesign,
+		},
+		{
+			name:    "ShareFilter",
+			feature: ShareFilters,
+			share:   (*RemoteProvider).ShareFilter,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			var forwardedRequests atomic.Int32
+
+			server := httptest.NewServer(http.HandlerFunc(
+				func(w http.ResponseWriter, r *http.Request) {
+					forwardedRequests.Add(1)
+					w.WriteHeader(http.StatusOK)
+				},
+			))
+			defer server.Close()
+
+			provider := newTestRemoteProvider(t, server.URL)
+			provider.Capabilities = Capabilities{
+				{
+					Feature:  tc.feature,
+					Endpoint: "/share",
+				},
+			}
+
+			req := httptest.NewRequest(http.MethodPost, "/share", nil)
+			req.AddCookie(&http.Cookie{
+				Name:  TokenCookieName,
+				Value: "test-token",
+			})
+
+			req.Body = io.NopCloser(failingShareBodyReader{})
+
+			status, err := tc.share(provider, req)
+
+			if err == nil {
+				t.Fatal("expected an error when request body reading fails")
+			}
+
+			if status != http.StatusBadRequest {
+				t.Errorf("status = %d, want %d",
+					status, http.StatusBadRequest)
+			}
+
+			if forwardedRequests.Load() != 0 {
+				t.Error("request was forwarded despite body read failure")
+			}
+		})
+	}
+}
+
+func TestRemoteProviderShareMethodsRejectURLWithoutHostname(t *testing.T) {
+	tests := []struct {
+		name    string
+		feature Feature
+		share   func(*RemoteProvider, *http.Request) (int, error)
+	}{
+		{
+			name:    "ShareDesign",
+			feature: ShareDesigns,
+			share:   (*RemoteProvider).ShareDesign,
+		},
+		{
+			name:    "ShareFilter",
+			feature: ShareFilters,
+			share:   (*RemoteProvider).ShareFilter,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			provider := newTestRemoteProvider(t, "http://:8080")
+			provider.Capabilities = Capabilities{{Feature: tc.feature, Endpoint: "/share"}}
+
+			status, err := tc.share(provider, httptest.NewRequest(http.MethodPost, "/share", nil))
+			if status != http.StatusInternalServerError {
+				t.Errorf("status = %d, want %d", status, http.StatusInternalServerError)
+			}
+			if err == nil {
+				t.Fatal("expected an error for a URL without a hostname")
+			}
+			if code := meshkiterrors.GetCode(err); code != ErrUrlParseCode {
+				t.Errorf("error code = %q, want %q: %v", code, ErrUrlParseCode, err)
+			}
+		})
+	}
+}
+
+func TestRemoteProviderShareMethodsBoundRequestBodies(t *testing.T) {
+	const testMaxShareRequestBodySize = 4 << 20
+
+	tests := []struct {
+		name     string
+		feature  Feature
+		share    func(*RemoteProvider, *http.Request) (int, error)
+		wantCode string
+	}{
+		{
+			name:     "ShareDesign",
+			feature:  ShareDesigns,
+			share:    (*RemoteProvider).ShareDesign,
+			wantCode: ErrShareDesignCode,
+		},
+		{
+			name:     "ShareFilter",
+			feature:  ShareFilters,
+			share:    (*RemoteProvider).ShareFilter,
+			wantCode: ErrShareFilterCode,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name+"/rejects over limit", func(t *testing.T) {
+			var forwardedRequests atomic.Int32
+
+			server := httptest.NewServer(http.HandlerFunc(
+				func(w http.ResponseWriter, r *http.Request) {
+					forwardedRequests.Add(1)
+					w.WriteHeader(http.StatusOK)
+				},
+			))
+			defer server.Close()
+
+			provider := newTestRemoteProvider(t, server.URL)
+			provider.Capabilities = Capabilities{{Feature: tc.feature, Endpoint: "/share"}}
+
+			req := httptest.NewRequest(
+				http.MethodPost,
+				"/share",
+				strings.NewReader(strings.Repeat("x", testMaxShareRequestBodySize+1)),
+			)
+			req.AddCookie(&http.Cookie{Name: TokenCookieName, Value: "test-token"})
+
+			status, err := tc.share(provider, req)
+			if status != http.StatusRequestEntityTooLarge {
+				t.Errorf("status = %d, want %d", status, http.StatusRequestEntityTooLarge)
+			}
+			if err == nil {
+				t.Fatal("expected an error for an over-limit request body")
+			}
+			if code := meshkiterrors.GetCode(err); code != tc.wantCode {
+				t.Errorf("error code = %q, want %q: %v", code, tc.wantCode, err)
+			}
+			if forwardedRequests.Load() != 0 {
+				t.Error("over-limit request was forwarded")
+			}
+		})
+
+		t.Run(tc.name+"/accepts exact limit", func(t *testing.T) {
+			var receivedBodyBytes atomic.Int64
+
+			server := httptest.NewServer(http.HandlerFunc(
+				func(w http.ResponseWriter, r *http.Request) {
+					body, err := io.ReadAll(r.Body)
+					if err != nil {
+						t.Errorf("reading forwarded body: %v", err)
+					}
+					receivedBodyBytes.Store(int64(len(body)))
+					w.WriteHeader(http.StatusOK)
+				},
+			))
+			defer server.Close()
+
+			provider := newTestRemoteProvider(t, server.URL)
+			provider.Capabilities = Capabilities{{Feature: tc.feature, Endpoint: "/share"}}
+
+			req := httptest.NewRequest(
+				http.MethodPost,
+				"/share",
+				strings.NewReader(strings.Repeat("x", testMaxShareRequestBodySize)),
+			)
+			req.AddCookie(&http.Cookie{Name: TokenCookieName, Value: "test-token"})
+
+			status, err := tc.share(provider, req)
+			if err != nil {
+				t.Fatalf("exact-limit share returned error: %v", err)
+			}
+			if status != http.StatusOK {
+				t.Errorf("status = %d, want %d", status, http.StatusOK)
+			}
+			if receivedBodyBytes.Load() != testMaxShareRequestBodySize {
+				t.Errorf("forwarded body bytes = %d, want %d",
+					receivedBodyBytes.Load(), testMaxShareRequestBodySize)
+			}
+		})
 	}
 }
