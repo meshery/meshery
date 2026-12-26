@@ -153,6 +153,54 @@ describe('VersionedModelComponentTree', () => {
     expect(notify).toHaveBeenCalledWith(expect.objectContaining({ event_type: 'error' }));
   });
 
+  it('renders an empty tree and notifies when the initial request fails without cached data', () => {
+    queryReturn = {
+      data: undefined,
+      isLoading: false,
+      isError: true,
+      error: { data: 'boom' },
+    };
+
+    render(<VersionedModelComponentTree {...baseProps} />);
+
+    expect(screen.getByRole('button', { name: 'Components (0)' })).toBeInTheDocument();
+    expect(screen.getAllByRole('button')).toHaveLength(1);
+    expect(notify).toHaveBeenCalledTimes(1);
+    expect(notify).toHaveBeenCalledWith({
+      message: expect.stringContaining('boom'),
+      event_type: 'error',
+    });
+    expect(baseProps.setShowDetailsData).not.toHaveBeenCalled();
+  });
+
+  it('renders selectable components after a failed initial request succeeds', async () => {
+    queryReturn = {
+      data: undefined,
+      isLoading: false,
+      isError: true,
+      error: { data: 'boom' },
+    };
+    const user = userEvent.setup();
+    const { rerender } = render(<VersionedModelComponentTree {...baseProps} />);
+    const component = { id: 'c1', displayName: 'Comp One' };
+    queryReturn = {
+      data: { components: [component] },
+      isLoading: false,
+      isError: false,
+      error: null,
+    };
+
+    rerender(<VersionedModelComponentTree {...baseProps} />);
+
+    expect(screen.getByRole('button', { name: 'Components (1)' })).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Comp One' }));
+    expect(baseProps.setShowDetailsData).toHaveBeenCalledWith({
+      type: 'Components',
+      data: component,
+    });
+    expect(notify).toHaveBeenCalledTimes(1);
+  });
+
   it('syncs showDetailsData when route UUID matches model.version path', () => {
     queryReturn = {
       data: { components: [{ id: 'c1', displayName: 'X' }] },
