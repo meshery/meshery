@@ -803,8 +803,23 @@ type dockerDaemonRunner func(ctx context.Context, name string, args ...string) e
 
 type dockerDaemonDependencies struct {
 	run   dockerDaemonRunner
+	probe dockerDaemonRunner
 	sleep func(time.Duration)
 	now   func() time.Time
+}
+
+func runCommandWithStderr(ctx context.Context, name string, args ...string) error {
+	var stderr strings.Builder
+	cmd := exec.CommandContext(ctx, name, args...)
+	cmd.Stderr = &stderr
+	if err := cmd.Run(); err != nil {
+		output := strings.TrimSpace(stderr.String())
+		if output == "" {
+			return err
+		}
+		return errors.Wrapf(err, "%s failed: %s", strings.Join(append([]string{name}, args...), " "), output)
+	}
+	return nil
 }
 
 func startDockerDaemon(goos, subcommand string) error {
@@ -812,6 +827,7 @@ func startDockerDaemon(goos, subcommand string) error {
 		run: func(ctx context.Context, name string, args ...string) error {
 			return exec.CommandContext(ctx, name, args...).Run()
 		},
+		probe: runCommandWithStderr,
 		sleep: time.Sleep,
 		now:   time.Now,
 	})
@@ -855,6 +871,10 @@ func startDockerDaemonWith(goos, subcommand string, deps dockerDaemonDependencie
 }
 
 func waitForDockerDaemon(deps dockerDaemonDependencies) error {
+	probe := deps.probe
+	if probe == nil {
+		probe = deps.run
+	}
 	deadline := deps.now().Add(dockerDaemonReadyTimeout)
 	var lastErr error
 	for {
@@ -867,7 +887,7 @@ func waitForDockerDaemon(deps dockerDaemonDependencies) error {
 		}
 
 		ctx, cancel := context.WithTimeout(context.Background(), remaining)
-		err := deps.run(ctx, "docker", "ps")
+		err := probe(ctx, "docker", "ps")
 		ctxErr := ctx.Err()
 		cancel()
 		if err == nil {

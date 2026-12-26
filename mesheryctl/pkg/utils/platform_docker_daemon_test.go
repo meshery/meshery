@@ -17,6 +17,7 @@ package utils
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -514,5 +515,21 @@ func TestWaitForDockerDaemonStopsStalledProbeAtDeadline(t *testing.T) {
 	}
 	if len(slept) != 0 {
 		t.Fatalf("waitForDockerDaemon slept %v after the readiness deadline expired", slept)
+	}
+}
+
+func TestRunCommandWithStderrIncludesProbeDiagnostics(t *testing.T) {
+	if os.Getenv("MESHERYCTL_DOCKER_PROBE_STDERR_HELPER") == "1" {
+		fmt.Fprintln(os.Stderr, "permission denied while trying to connect to the Docker daemon socket")
+		os.Exit(1)
+	}
+	t.Setenv("MESHERYCTL_DOCKER_PROBE_STDERR_HELPER", "1")
+
+	err := runCommandWithStderr(context.Background(), os.Args[0], "-test.run=^TestRunCommandWithStderrIncludesProbeDiagnostics$")
+	if err == nil {
+		t.Fatal("runCommandWithStderr returned nil error, want probe failure")
+	}
+	if !strings.Contains(err.Error(), "permission denied while trying to connect to the Docker daemon socket") {
+		t.Fatalf("runCommandWithStderr error = %q, want Docker stderr diagnostics", err)
 	}
 }
