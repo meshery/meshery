@@ -397,8 +397,23 @@ const MesheryApp = ({ Component, pageProps, relayEnvironment, emotionCache }) =>
   const loadAbility = useCallback(
     async (orgID, reFetchKeys) => {
       const storedKeys = sessionStorage.getItem('keys');
-      if (storedKeys !== null && !reFetchKeys && storedKeys !== 'undefined') {
-        setState((prevState) => ({ ...prevState, keys: JSON.parse(storedKeys) }));
+      let parsedKeys = null;
+      if (storedKeys && storedKeys.trim() !== '' && storedKeys !== 'undefined' && !reFetchKeys) {
+        try {
+          const candidateKeys = JSON.parse(storedKeys);
+          if (Array.isArray(candidateKeys)) {
+            parsedKeys = candidateKeys;
+          } else {
+            sessionStorage.removeItem('keys');
+          }
+        } catch (err) {
+          console.warn('Invalid keys in sessionStorage, refetching:', err);
+          sessionStorage.removeItem('keys');
+        }
+      }
+
+      if (parsedKeys) {
+        setState((prevState) => ({ ...prevState, keys: parsedKeys }));
         updateAbility();
       } else {
         try {
@@ -419,11 +434,25 @@ const MesheryApp = ({ Component, pageProps, relayEnvironment, emotionCache }) =>
   const loadOrg = useCallback(async () => {
     const currentOrg = sessionStorage.getItem('currentOrg');
     let reFetchKeys = false;
+    let sessionOrg = null;
 
-    if (currentOrg && currentOrg !== 'undefined') {
-      let org = JSON.parse(currentOrg);
-      await loadAbility(org.id, reFetchKeys);
-      setCurrentOrganization(org);
+    if (currentOrg && currentOrg.trim() !== '' && currentOrg !== 'undefined') {
+      try {
+        const parsedOrg = JSON.parse(currentOrg);
+        if (parsedOrg && typeof parsedOrg === 'object' && parsedOrg.id) {
+          sessionOrg = parsedOrg;
+        } else {
+          sessionStorage.removeItem('currentOrg');
+        }
+      } catch (err) {
+        console.warn('Invalid currentOrg in sessionStorage, ignoring:', err);
+        sessionStorage.removeItem('currentOrg');
+      }
+    }
+
+    if (sessionOrg) {
+      await loadAbility(sessionOrg.id, reFetchKeys);
+      setCurrentOrganization(sessionOrg);
     }
 
     try {
@@ -432,9 +461,8 @@ const MesheryApp = ({ Component, pageProps, relayEnvironment, emotionCache }) =>
       // generated endpoint, so the key is camelCase pageSize.
       const result = await fetchOrganizations({ pageSize: 'all' }).unwrap();
       let organizationToSet;
-      const sessionOrg = currentOrg ? JSON.parse(currentOrg) : null;
 
-      if (currentOrg) {
+      if (sessionOrg) {
         const indx = result.organizations.findIndex((org) => org.id === sessionOrg.id);
         if (indx === -1) {
           organizationToSet = result.organizations[0];
