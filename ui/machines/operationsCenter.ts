@@ -233,8 +233,7 @@ export function shouldNotifyEvent(
     // for them would drop their only live notification of a status change.
     // These events remain fully preserved in Redux store and Notification Center history.
     const connectionKind = extractConnectionKind(event);
-    const isNonKubernetesConnection =
-      connectionKind !== null && connectionKind !== 'kubernetes';
+    const isNonKubernetesConnection = connectionKind !== null && connectionKind !== 'kubernetes';
     if (
       event.action === 'update' &&
       severity === 'informational' &&
