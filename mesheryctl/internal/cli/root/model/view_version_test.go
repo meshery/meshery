@@ -2,6 +2,7 @@ package model
 
 import (
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"github.com/jarcoal/httpmock"
@@ -12,35 +13,54 @@ import (
 func TestViewSaveKeepsBothVersions(t *testing.T) {
 	testContext := utils.InitTestEnvironment(t)
 	defer utils.StopMockery(t)
+	oldToken := utils.TokenFlag
+	defer func() { utils.TokenFlag = oldToken }()
 	utils.TokenFlag = utils.GetToken(t)
 	utils.SetupMeshkitLoggerTesting(t, false)
 	mesheryctlflags.InitValidators(ModelCmd)
+	defer utils.ResetCommandFlags(ModelCmd, t)
 
 	oldFolder := utils.MesheryFolder
 	utils.MesheryFolder = t.TempDir() // save into a throwaway folder
 	defer func() { utils.MesheryFolder = oldFolder }()
 
-	// two versions of one model
-	models := map[string]string{
-		"11111111-1111-4111-8111-111111111111": "v1.0.0",
-		"22222222-2222-4222-8222-222222222222": "v2.0.0",
+	cases := []struct {
+		id      string
+		display string
+		version string
+	}{
+		{"11111111-1111-4111-8111-111111111111", "Demo", "v1.0.0"},
+		{"22222222-2222-4222-8222-222222222222", "Demo", "v2.0.0"},
+		{"33333333-3333-4333-8333-333333333333", "Demo", ""},
+		{"44444444-4444-4444-8444-444444444444", "Blank", "   "},
 	}
-	for id, version := range models {
-		body := `{"total_count":1,"models":[{"id":"` + id + `","version":"` + version + `","name":"demo","displayName":"Demo"}]}`
+	for _, tc := range cases {
+		body := `{"total_count":1,"models":[{"id":"` + tc.id + `","version":"` + tc.version + `","name":"demo","displayName":"` + tc.display + `"}]}`
 		httpmock.RegisterResponder("GET",
-			testContext.BaseURL+"/api/registry/models?id="+id+"&page=0&pagesize=10",
+			testContext.BaseURL+"/api/registry/models?id="+tc.id+"&page=0&pagesize=10",
 			httpmock.NewStringResponder(200, body))
 
-		ModelCmd.SetArgs([]string{"view", id, "--save"})
+		ModelCmd.SetArgs([]string{"view", tc.id, "--save"})
 		if err := ModelCmd.Execute(); err != nil {
 			t.Fatal(err)
 		}
 	}
 
-	files, _ := filepath.Glob(filepath.Join(utils.MesheryFolder, "model_*"))
-	if len(files) != 2 ||
-		filepath.Base(files[0]) != "model_Demo_v1.0.0.yaml" ||
-		filepath.Base(files[1]) != "model_Demo_v2.0.0.yaml" {
-		t.Fatalf("want model_Demo_v1.0.0.yaml and model_Demo_v2.0.0.yaml, got %v", files)
+	files, err := filepath.Glob(filepath.Join(utils.MesheryFolder, "model_*"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := make([]string, len(files))
+	for i, f := range files {
+		got[i] = filepath.Base(f)
+	}
+	want := []string{
+		"model_Blank.yaml",
+		"model_Demo.yaml",
+		"model_Demo_v1.0.0.yaml",
+		"model_Demo_v2.0.0.yaml",
+	}
+	if !slices.Equal(got, want) {
+		t.Fatalf("want %v, got %v", want, got)
 	}
 }
