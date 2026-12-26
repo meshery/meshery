@@ -1,8 +1,9 @@
 """Unit tests for install/scripts/sync-provider-urls.py.
 
 The script's file name contains hyphens, so it is loaded with importlib rather
-than a normal import. Every test works on in-memory text or a temporary
-providers.env, so the repository's install artifacts are never modified.
+than a normal import. Tests work on in-memory text, a temporary providers.env,
+or read-only `--check` runs against the repository, so install artifacts are
+never modified.
 """
 
 import contextlib
