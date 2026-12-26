@@ -1764,7 +1764,7 @@ func (m *mockConnectStatusProvider) UpdateConnectionStatusIf(_ string, _ core.Uu
 	return false, nil, nil
 }
 
-func TestConnectAction_DiscoveryPreflightCASIsLocalOnly(t *testing.T) {
+func TestConnectAction_DiscoverySetupCASIsLocalOnly(t *testing.T) {
 	providerTypes := []models.ProviderType{models.LocalProviderType, models.RemoteProviderType}
 	for _, providerType := range providerTypes {
 		t.Run(string(providerType), func(t *testing.T) {
@@ -1877,7 +1877,7 @@ func TestConnectAction_DiscoveryPreflightCASIsLocalOnly(t *testing.T) {
 				t.Fatalf("expected %d conditional status checks, got %d", expectedCalls, got)
 			}
 			if providerType == models.LocalProviderType && len(provider.updateIfFromStatuses[0]) != 1 {
-				t.Fatalf("expected local preflight check to compare the observed status, got %v", provider.updateIfFromStatuses[0])
+				t.Fatalf("expected local setup check to compare the observed status, got %v", provider.updateIfFromStatuses[0])
 			}
 
 			da := &DisconnectAction{}
@@ -1891,6 +1891,121 @@ func TestConnectAction_DiscoveryPreflightCASIsLocalOnly(t *testing.T) {
 			}
 			machinectx.detachWG.Wait()
 		})
+	}
+}
+
+func TestConnectAction_DiscoveryRejectsStatusChangedDuringConfigResolution(t *testing.T) {
+	log, err := logger.New("test", logger.Options{})
+	if err != nil {
+		t.Fatalf("failed to create test logger: %v", err)
+	}
+
+	db, err := database.New(database.Options{Engine: database.SQLITE, Filename: ":memory:"})
+	if err != nil {
+		t.Fatalf("open database: %v", err)
+	}
+	t.Cleanup(func() { _ = db.DBClose() })
+	if err := db.AutoMigrate(&models.SystemSetting{}); err != nil {
+		t.Fatalf("create system settings table: %v", err)
+	}
+
+	connID := uuid.Must(uuid.NewV4())
+	userUUID := core.Uuid(uuid.Must(uuid.NewV4()))
+	provider := &mockConnectStatusProvider{
+		mockConnectProvider: &mockConnectProvider{
+			connection: &connections.Connection{
+				ID:     connID,
+				Kind:   "kubernetes",
+				Status: connections.CONNECTED,
+			},
+		},
+	}
+	provider.lookup = func() (*connections.Connection, error) {
+		connection := *provider.connection
+		return &connection, nil
+	}
+	var disconnectPersisted atomic.Bool
+	if err := db.Callback().Query().After("gorm:query").Register("test:disconnect_after_config_read", func(tx *gorm.DB) {
+		if tx.Statement != nil && tx.Statement.Table == "system_settings" {
+			provider.connection.Status = connections.DISCONNECTED
+			disconnectPersisted.Store(true)
+		}
+	}); err != nil {
+		t.Fatalf("register settings query callback: %v", err)
+	}
+
+	mch := models.NewMesheryControllersHelper(
+		log,
+		controllers.OperatorDeploymentConfig{},
+		&db,
+		nil,
+		provider,
+		nil,
+	)
+	var libRuns atomic.Int32
+	mch.SetLibMeshsyncRunner(func(ctx context.Context, _ logger.Handler, _ ...libmeshsync.OptionsSetter) error {
+		libRuns.Add(1)
+		<-ctx.Done()
+		return nil
+	})
+	machinectx := &MachineCtx{
+		K8sContext: models.K8sContext{
+			ID:           "test-ctx-discovery-status-change",
+			Name:         "test-cluster",
+			ConnectionID: connID.String(),
+		},
+		MesheryCtrlsHelper: mch,
+		log:                log,
+		OperatorTracker:    models.NewOperatorTracker(true),
+	}
+	inst := &machines.StateMachine{
+		ID:           connID,
+		UserID:       userUUID,
+		Name:         "kubernetes",
+		InitialState: machines.InitialState,
+		CurrentState: machines.InitialState,
+		Context:      machinectx,
+		Log:          log,
+		Provider:     provider,
+		States: machines.States{
+			machines.InitialState: {
+				Events: machines.Events{machines.Discovery: machines.DISCOVERED},
+			},
+			machines.DISCOVERED: {
+				Events: machines.Events{machines.Connect: machines.CONNECTED},
+				Action: &nextEventAction{next: machines.Connect},
+			},
+			machines.CONNECTED: {
+				Action: &ConnectAction{},
+			},
+		},
+	}
+	ctx := context.Background()
+	ctx = context.WithValue(ctx, models.ProviderCtxKey, models.Provider(provider))
+	ctx = context.WithValue(ctx, models.TokenCtxKey, "test-token")
+	ctx = context.WithValue(ctx, models.UserCtxKey, &models.User{ID: userUUID})
+
+	event, err := inst.SendEvent(ctx, machines.Discovery, nil)
+	if err != nil {
+		t.Fatalf("Discovery returned error: %v", err)
+	}
+	if event != nil {
+		t.Fatalf("expected nil event after rejected Discovery, got %+v", event)
+	}
+	if !disconnectPersisted.Load() {
+		t.Fatal("expected config resolution to persist a disconnect")
+	}
+	if provider.connection.Status != connections.DISCONNECTED {
+		t.Fatalf("connection status = %s, want %s", provider.connection.Status, connections.DISCONNECTED)
+	}
+	if inst.CurrentState != machines.InitialState {
+		t.Fatalf("machine state = %s, want rollback to %s", inst.CurrentState, machines.InitialState)
+	}
+	if machinectx.IsSetupInProgress() {
+		t.Fatal("expected Discovery not to mark setup in progress")
+	}
+	if got := libRuns.Load(); got != 0 {
+		t.Fatalf("embedded attach runs = %d, want 0", got)
 	}
 }
 

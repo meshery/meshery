@@ -104,34 +104,6 @@ func (ca *ConnectAction) Execute(ctx context.Context, machineCtx interface{}, da
 		}
 		return machines.NoOp, nil, nil
 	}
-	if machines.IsBackgroundDiscovery(ctx) && provider.GetProviderType() == models.LocalProviderType {
-		machinectx.lifecycleLock.Lock()
-		applied, _, err := provider.UpdateConnectionStatusIf(token, connectionID, []connections.ConnectionStatus{connection.Status}, connection.Status)
-		if err != nil {
-			machinectx.lifecycleLock.Unlock()
-			errStatus := ErrConnectAction(err)
-			eventBuilder.WithMetadata(map[string]interface{}{"error": errStatus})
-			return machines.NoOp, eventBuilder.Build(), errStatus
-		}
-		if !applied {
-			machinectx.lifecycleLock.Unlock()
-			if machinectx.log != nil {
-				machinectx.log.Infof("Skipping Kubernetes connection setup for %s: connection status changed during discovery", machinectx.K8sContextSnapshot().Name)
-			}
-			return machines.NoOp, nil, nil
-		}
-		machinectx.setupLock.Lock()
-		disconnectedBeforeSetup := machinectx.disconnected && connection.Status != connections.NOTFOUND
-		machinectx.setupLock.Unlock()
-		machinectx.lifecycleLock.Unlock()
-		if disconnectedBeforeSetup {
-			if machinectx.log != nil {
-				machinectx.log.Infof("Skipping Kubernetes connection setup for %s: Kubernetes connection lifecycle is disconnected", machinectx.K8sContextSnapshot().Name)
-			}
-			return machines.NoOp, nil, nil
-		}
-	}
-
 	// Resolve the layered controllers configuration for this connection:
 	// per-connection override -> server-wide defaults (Settings) -> built-in
 	// defaults. The merged document is stashed on the controllers helper so
@@ -168,6 +140,22 @@ func (ca *ConnectAction) Execute(ctx context.Context, machineCtx interface{}, da
 	}
 
 	machinectx.lifecycleLock.Lock()
+	if machines.IsBackgroundDiscovery(ctx) && provider.GetProviderType() == models.LocalProviderType {
+		applied, _, err := provider.UpdateConnectionStatusIf(token, connectionID, []connections.ConnectionStatus{connection.Status}, connection.Status)
+		if err != nil {
+			machinectx.lifecycleLock.Unlock()
+			errStatus := ErrConnectAction(err)
+			eventBuilder.WithMetadata(map[string]interface{}{"error": errStatus})
+			return machines.NoOp, eventBuilder.Build(), errStatus
+		}
+		if !applied {
+			machinectx.lifecycleLock.Unlock()
+			if machinectx.log != nil {
+				machinectx.log.Infof("Skipping Kubernetes connection setup for %s: connection status changed during discovery", machinectx.K8sContextSnapshot().Name)
+			}
+			return machines.NoOp, nil, nil
+		}
+	}
 	machinectx.setupLock.Lock()
 	if machines.IsBackgroundDiscovery(ctx) && machinectx.disconnected && connection.Status != connections.NOTFOUND {
 		machinectx.setupLock.Unlock()
