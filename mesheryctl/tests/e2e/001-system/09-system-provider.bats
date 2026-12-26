@@ -6,37 +6,65 @@ setup() {
 
     export HOME="$BATS_TEST_TMPDIR"
     config="$BATS_TEST_TMPDIR/config.yaml"
+    config_snapshot="$BATS_TEST_TMPDIR/config.snapshot.yaml"
     cat > "$config" <<'EOF'
 contexts:
   local:
     endpoint: http://localhost:9081
     platform: docker
     provider: Meshery
+  alpha:
+    endpoint: http://localhost:9082
+    platform: kubernetes
+    provider: Local
 current-context: local
 EOF
+    cp "$config" "$config_snapshot"
 }
 
-assert_provider_set_error() {
+assert_config_unchanged() {
+    assert_files_equal "$config" "$config_snapshot"
+}
+
+assert_provider_error() {
     assert_failure 1
     assert_output --partial "$1"
-    assert_output --partial "Usage: mesheryctl system provider set [provider]"
-    assert_file_contains "$config" '^[[:space:]]*provider: Meshery$'
+    if [[ -n "${2:-}" ]]; then
+        assert_output --partial "$2"
+    fi
+    assert_config_unchanged
+}
+
+# bats test_tags=system:provider
+@test "[cut=System][tg=Provider Management] mesheryctl system provider fails without a subcommand" {
+    run "$MESHERYCTL_BIN" --config "$config" system provider
+    assert_provider_error \
+        "please specify a flag or subcommand" \
+        "Use 'mesheryctl system provider --help' to display user guide."
+}
+
+# bats test_tags=system:provider
+@test "[cut=System][tg=Provider Management] mesheryctl system provider rejects an unknown subcommand" {
+    run "$MESHERYCTL_BIN" --config "$config" system provider unknown
+    assert_provider_error \
+        "'unknown' is an invalid subcommand" \
+        "Use 'mesheryctl system provider --help' to display usage guide."
 }
 
 # bats test_tags=system:provider
 @test "[cut=System][tg=Provider Management] mesheryctl system provider set rejects a missing provider" {
     run "$MESHERYCTL_BIN" --config "$config" system provider set
-    assert_provider_set_error "provider not specified"
+    assert_provider_error "provider not specified" "Usage: mesheryctl system provider set [provider]"
 }
 
 # bats test_tags=system:provider
 @test "[cut=System][tg=Provider Management] mesheryctl system provider set rejects a whitespace-only provider" {
     run "$MESHERYCTL_BIN" --config "$config" system provider set "   "
-    assert_provider_set_error "provider not specified"
+    assert_provider_error "provider not specified" "Usage: mesheryctl system provider set [provider]"
 }
 
 # bats test_tags=system:provider
 @test "[cut=System][tg=Provider Management] mesheryctl system provider set rejects extra providers" {
     run "$MESHERYCTL_BIN" --config "$config" system provider set first second
-    assert_provider_set_error "too many arguments"
+    assert_provider_error "too many arguments" "Usage: mesheryctl system provider set [provider]"
 }
