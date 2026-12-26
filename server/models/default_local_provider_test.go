@@ -543,7 +543,7 @@ func TestSeedContentSeedsDefaultOrganizationOnCatalogFailures(t *testing.T) {
 				t.Fatalf("failed to migrate organization schema: %v", err)
 			}
 			if tc.migratePattern {
-				if err := db.AutoMigrate(&MesheryPattern{}); err != nil {
+				if err := db.AutoMigrate(&MesheryPattern{}, &MesheryPatternVersion{}); err != nil {
 					t.Fatalf("failed to migrate pattern schema: %v", err)
 				}
 			}
