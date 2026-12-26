@@ -1210,3 +1210,39 @@ func TestSendEvent_DirectExitEvent(t *testing.T) {
 		t.Fatalf("expected no status write for a direct Exit event, got updateCalls=%d conditionalCalls=%d", provider.updateCalls, provider.conditionalCalls)
 	}
 }
+
+// TestSendEvent_MultiHopNoOpHaltRollsBackToInitialState verifies that when a
+// multi-hop transition (InitialState -> DISCOVERED -> REGISTERED) halts on a
+// NoOp+error in a later action, SendEvent rolls back CurrentState and
+// PreviousState to the pre-send values instead of stranding the machine in an
+// intermediate state.
+func TestSendEvent_MultiHopNoOpHaltRollsBackToInitialState(t *testing.T) {
+	provider := &fakeProvider{status: connections.CONNECTED}
+	failErr := errors.New("precheck store error")
+	failEvent := events.NewEvent().WithSeverity(events.Error).WithDescription("precheck failed").Build()
+
+	sm := newTestMachine(t, provider, &stubAction{execNext: Register})
+	sm.States[InitialState] = State{
+		Events: Events{Discovery: DISCOVERED, Disconnect: DISCONNECTED},
+	}
+	sm.States[DISCOVERED] = State{
+		Events: Events{Register: REGISTERED},
+		Action: &stubAction{execNext: Register},
+	}
+	sm.States[REGISTERED] = State{
+		Events: Events{Connect: CONNECTED},
+		Action: &stubAction{execNext: Connect},
+	}
+	sm.States[CONNECTED] = State{
+		Action: &stubAction{execNext: NoOp, execEvent: failEvent, execErr: failErr},
+	}
+
+	ctx := newTestContext(t)
+	initialPrev := sm.PreviousState
+	if _, err := sm.SendEvent(ctx, Discovery, nil); err != nil {
+		t.Fatalf("expected deduplicated nil error on halted background discovery, got %v", err)
+	}
+	if sm.CurrentState != InitialState || sm.PreviousState != initialPrev {
+		t.Fatalf("expected rollback to (%q, %q), got (%q, %q)", InitialState, initialPrev, sm.CurrentState, sm.PreviousState)
+	}
+}

@@ -1735,6 +1735,7 @@ type mockConnectStatusProvider struct {
 	updateIfFromStatuses [][]connections.ConnectionStatus
 	beforeUpdateIf       func()
 	beforeUpdate         func()
+	updateIfErr          error
 }
 
 func (m *mockConnectStatusProvider) UpdateConnectionById(_ string, payload *connections.ConnectionPayload, _ string) (*connections.Connection, error) {
@@ -1750,6 +1751,9 @@ func (m *mockConnectStatusProvider) UpdateConnectionStatusIf(_ string, _ core.Uu
 	m.updateIfFromStatuses = append(m.updateIfFromStatuses, append([]connections.ConnectionStatus(nil), fromStatuses...))
 	if m.beforeUpdateIf != nil && len(m.updateIfFromStatuses) == 2 {
 		m.beforeUpdateIf()
+	}
+	if m.updateIfErr != nil {
+		return false, nil, m.updateIfErr
 	}
 	if m.connection == nil {
 		return false, nil, nil
@@ -2382,13 +2386,15 @@ func TestConnectAction_NotFoundRecoveryStillStartsSetup(t *testing.T) {
 	connID := uuid.Must(uuid.NewV4())
 	userUUID := core.Uuid(uuid.Must(uuid.NewV4()))
 	systemID := core.Uuid(uuid.Must(uuid.NewV4()))
-	provider := &mockConnectProvider{
-		connection: &connections.Connection{
-			ID:     connID,
-			Kind:   "kubernetes",
-			Status: connections.NOTFOUND,
-			Metadata: core.Map{
-				connections.MeshsyncDeploymentModeMetadataKey: string(connections.MeshsyncDeploymentModeEmbedded),
+	provider := &mockConnectStatusProvider{
+		mockConnectProvider: &mockConnectProvider{
+			connection: &connections.Connection{
+				ID:     connID,
+				Kind:   "kubernetes",
+				Status: connections.NOTFOUND,
+				Metadata: core.Map{
+					connections.MeshsyncDeploymentModeMetadataKey: string(connections.MeshsyncDeploymentModeEmbedded),
+				},
 			},
 		},
 	}
@@ -2435,21 +2441,53 @@ func TestConnectAction_NotFoundRecoveryStillStartsSetup(t *testing.T) {
 		log:                log,
 		OperatorTracker:    models.NewOperatorTracker(true),
 	}
+	machinectx.SetDisconnected(true)
+
+	inst := &machines.StateMachine{
+		ID:           connID,
+		UserID:       userUUID,
+		Name:         "kubernetes",
+		InitialState: machines.InitialState,
+		CurrentState: machines.InitialState,
+		Context:      machinectx,
+		Log:          log,
+		Provider:     provider,
+		States: machines.States{
+			machines.InitialState: {
+				Events: machines.Events{machines.Discovery: machines.DISCOVERED},
+			},
+			machines.DISCOVERED: {
+				Events: machines.Events{machines.Connect: machines.CONNECTED},
+				Action: &nextEventAction{next: machines.Connect},
+			},
+			machines.CONNECTED: {
+				Action: &ConnectAction{},
+			},
+		},
+	}
 
 	ctx := context.Background()
 	ctx = context.WithValue(ctx, models.ProviderCtxKey, models.Provider(provider))
 	ctx = context.WithValue(ctx, models.TokenCtxKey, "test-token")
 	ctx = context.WithValue(ctx, models.UserCtxKey, &models.User{ID: userUUID})
 
-	ca := &ConnectAction{}
 	da := &DisconnectAction{}
-	if _, _, err := ca.Execute(ctx, machinectx, nil); err != nil {
-		t.Fatalf("expected NOTFOUND recovery connect to succeed, got: %v", err)
+	if _, err := inst.SendEvent(ctx, machines.Discovery, nil); err != nil {
+		t.Fatalf("expected NOTFOUND recovery Discovery to succeed, got: %v", err)
 	}
 	select {
 	case <-started:
 	case <-time.After(2 * time.Second):
 		t.Fatal("timed out waiting for NOTFOUND recovery attach to start")
+	}
+	if machinectx.IsDisconnected() {
+		t.Fatal("expected NOTFOUND recovery Discovery to clear disconnected flag")
+	}
+	if machinectx.LifecycleContext().Err() != nil {
+		t.Fatal("expected NOTFOUND recovery Discovery to activate lifecycle context")
+	}
+	if provider.connection.Status != connections.CONNECTED {
+		t.Fatalf("expected NOTFOUND recovery Discovery to persist %s, got %s", connections.CONNECTED, provider.connection.Status)
 	}
 
 	if _, _, err := da.Execute(ctx, machinectx, nil); err != nil {
@@ -2604,4 +2642,110 @@ func TestSendEvent_DiscoveryAfterDisconnectPreservesDisconnectedStateAndSkipsAtt
 	if got := libRuns.Load(); got != 0 {
 		t.Fatalf("expected 0 embedded attaches, got %d", got)
 	}
+}
+
+func TestSendEvent_DiscoveryPrecheckErrorPreservesDisconnectTransition(t *testing.T) {
+	log, err := logger.New("test", logger.Options{})
+	if err != nil {
+		t.Fatalf("failed to create test logger: %v", err)
+	}
+
+	connID := uuid.Must(uuid.NewV4())
+	userUUID := core.Uuid(uuid.Must(uuid.NewV4()))
+	provider := &mockConnectStatusProvider{
+		mockConnectProvider: &mockConnectProvider{
+			connection: &connections.Connection{
+				ID:     connID,
+				Kind:   "kubernetes",
+				Status: connections.CONNECTED,
+			},
+		},
+		updateIfErr: errors.New("sqlite busy during precheck"),
+	}
+
+	mch := models.NewMesheryControllersHelper(
+		log,
+		controllers.OperatorDeploymentConfig{},
+		nil,
+		nil,
+		provider,
+		nil,
+	)
+
+	detached := make(chan struct{}, 1)
+	machinectx := &MachineCtx{
+		K8sContext: models.K8sContext{
+			ID:           "test-ctx-precheck-error-disconnect",
+			Name:         "test-cluster",
+			ConnectionID: connID.String(),
+		},
+		MesheryCtrlsHelper: mch,
+		log:                log,
+		OperatorTracker:    models.NewOperatorTracker(true),
+		detachFromClusterFn: func(_ context.Context, _ models.K8sContext) {
+			select {
+			case detached <- struct{}{}:
+			default:
+			}
+		},
+	}
+	machinectx.SetDisconnected(false)
+
+	initialState := Initial()
+	registeredState := Registered()
+	registeredState.Action = &nextEventAction{next: machines.Connect}
+
+	inst := &machines.StateMachine{
+		ID:           connID,
+		UserID:       userUUID,
+		Name:         "kubernetes",
+		InitialState: machines.InitialState,
+		CurrentState: machines.InitialState,
+		Context:      machinectx,
+		Log:          log,
+		Provider:     provider,
+		States: machines.States{
+			machines.InitialState: initialState,
+			machines.DISCOVERED: {
+				Events: machines.Events{machines.Register: machines.REGISTERED},
+				Action: &nextEventAction{next: machines.Register},
+			},
+			machines.REGISTERED:   registeredState,
+			machines.CONNECTED:    Connected(),
+			machines.DISCONNECTED: Disconnected(),
+		},
+	}
+
+	ctx := context.Background()
+	ctx = context.WithValue(ctx, models.ProviderCtxKey, models.Provider(provider))
+	ctx = context.WithValue(ctx, models.TokenCtxKey, "test-token")
+	ctx = context.WithValue(ctx, models.UserCtxKey, &models.User{ID: userUUID})
+
+	if _, sendErr := inst.SendEvent(ctx, machines.Discovery, nil); sendErr != nil {
+		t.Fatalf("expected deduplicated nil error on halted background discovery, got: %v", sendErr)
+	}
+	if inst.CurrentState != machines.InitialState {
+		t.Fatalf("expected CurrentState to roll back to %s so Disconnect remains reachable, got %s", machines.InitialState, inst.CurrentState)
+	}
+
+	provider.updateIfErr = nil
+	provider.connection.Status = connections.DISCONNECTED
+	if _, discErr := inst.SendEvent(ctx, machines.Disconnect, nil); discErr != nil {
+		t.Fatalf("expected queued Disconnect to succeed after precheck error, got: %v", discErr)
+	}
+	if inst.CurrentState != machines.DISCONNECTED {
+		t.Fatalf("expected CurrentState %s after Disconnect, got %s", machines.DISCONNECTED, inst.CurrentState)
+	}
+	if !machinectx.IsDisconnected() {
+		t.Fatal("expected machine context disconnected flag to be true after Disconnect")
+	}
+	if machinectx.LifecycleContext().Err() == nil {
+		t.Fatal("expected machine context lifecycle context to be canceled after Disconnect")
+	}
+	select {
+	case <-detached:
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for DisconnectAction detach callback")
+	}
+	machinectx.detachWG.Wait()
 }

@@ -424,6 +424,16 @@ func (sm *StateMachine) SendEvent(ctx context.Context, eventType EventType, payl
 		sm.CurrentState = nextState
 	}
 
+	// When an action halts with NoOp+err (or ExecuteOnExit fails) after earlier
+	// hops in the same send already moved CurrentState (for example
+	// InitialState -> DISCOVERED -> REGISTERED before ConnectAction fails its
+	// precheck), roll back to initialState/initialPreviousState so the machine is
+	// not stranded in an intermediate state lacking follow-up edges like Disconnect.
+	if haltedWithoutTransition {
+		sm.CurrentState = initialState
+		sm.PreviousState = initialPreviousState
+	}
+
 	// statusChanged tracks whether this send actually moves the persisted
 	// connection status. K8sFSMMiddleware re-runs discovery on EVERY request for
 	// each connected context, so once failures propagate to callers a cluster
