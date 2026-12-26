@@ -214,16 +214,21 @@ func TestListEnvironmentStructuredResponse(t *testing.T) {
 
 	configPath := utils.CopyMeshconfigFixture(t, utils.SharedTestConfigPath(t))
 	emptyPage := utils.NewGoldenFile(t, "list.environment.empty.response.golden", filepath.Join(utils.CallerDir(t), "fixtures")).Load()
+	const largePage = `{"page":0,"pageSize":1,"totalCount":1,"environments":[{"metadata":{"build":9007199254740993}}]}`
 	for _, format := range []string{"json", "yaml"} {
 		for _, tc := range []struct {
-			name     string
-			body     string
-			wantErr  bool
-			nextArgs []string
+			name          string
+			body          string
+			wantNullError bool
+			trailing      bool
+			nextArgs      []string
 		}{
-			{name: "null", body: "null", wantErr: true},
+			{name: "null", body: "null", wantNullError: true},
 			{name: "empty page", body: emptyPage},
-			{name: "unknown flag after null", body: "null", wantErr: true, nextArgs: []string{"list", "--unknown-flag"}},
+			{name: "large integer", body: largePage},
+			{name: "trailing junk", body: largePage + "garbage", trailing: true},
+			{name: "second object", body: largePage + " {}", trailing: true},
+			{name: "unknown flag after null", body: "null", wantNullError: true, nextArgs: []string{"list", "--unknown-flag"}},
 		} {
 			t.Run(format+"/"+tc.name, func(t *testing.T) {
 				cmd := exec.Command(os.Args[0], "-test.run=^TestListEnvironmentStructuredResponse$", "--", "environment-list", configPath, format, tc.body)
@@ -231,10 +236,15 @@ func TestListEnvironmentStructuredResponse(t *testing.T) {
 				var stderr bytes.Buffer
 				cmd.Stderr = &stderr
 				output, err := cmd.Output()
-				if tc.wantErr {
+				if tc.wantNullError || tc.trailing {
 					var exitErr *exec.ExitError
 					require.ErrorAs(t, err, &exitErr)
 					require.Equal(t, 1, exitErr.ExitCode())
+					require.Empty(t, output)
+					if tc.trailing {
+						require.Contains(t, stderr.String(), "unexpected data after the environments page object")
+						return
+					}
 					lines := strings.Split(strings.TrimSuffix(stderr.String(), "\n"), "\n")
 					if len(tc.nextArgs) > 0 {
 						require.Len(t, lines, 3)
@@ -247,12 +257,17 @@ func TestListEnvironmentStructuredResponse(t *testing.T) {
 					require.Contains(t, lines[0], "expected an environments page object, got null")
 					require.Contains(t, lines[0], "Probable Cause: Error occurred while generating a response body")
 					require.Contains(t, lines[0], "Suggested Remediation: Check your network connection and the status of Meshery Server via `mesheryctl system status`.")
-					require.Empty(t, output)
 					return
 				}
 				require.NoError(t, err, stderr.String())
 				require.Empty(t, stderr.String())
-				if format == "json" {
+				if tc.body == largePage {
+					if format == "json" {
+						require.Regexp(t, `"build"\s*:\s*9007199254740993\s*}`, output)
+					} else {
+						require.Regexp(t, `(?m)^\s*build: 9007199254740993\s*$`, output)
+					}
+				} else if format == "json" {
 					require.JSONEq(t, emptyPage, string(output))
 				} else {
 					require.YAMLEq(t, emptyPage, string(output))
@@ -339,60 +354,4 @@ func TestProcessEnvironmentData_UnsetTimestampShowsNA(t *testing.T) {
 	if got := rows[1][5]; got != "N/A" {
 		t.Errorf("updated column for an unset timestamp = %q, want %q", got, "N/A")
 	}
-}
-
-// TestListEnvironmentPreservesLargeIntegers pins that structured output keeps
-// JSON numbers intact. Decoding the page into map[string]any turned every
-// number into float64, so a metadata value such as 9007199254740993 was
-// printed as 9007199254740992 without any error.
-func TestListEnvironmentPreservesLargeIntegers(t *testing.T) {
-	if args := flag.Args(); len(args) >= 4 && args[0] == "environment-list-bigint" {
-		configPath, body, format := args[1], args[2], args[3]
-		utils.SetupCustomContextEnv(t, configPath)
-		utils.StartMockery(t)
-		utils.TokenFlag = utils.GetToken(t)
-		utils.Log = mesheryctllogger.GetMeshkitLogger(logrus.InfoLevel)
-		orgID := testConstants["orgId"]
-		url := fmt.Sprintf("%s/%s?orgId=%s&page=0&pagesize=10", utils.MesheryEndpoint, environmentApiPath, orgID)
-		httpmock.RegisterResponder(http.MethodGet, url, httpmock.NewStringResponder(http.StatusOK, body))
-		mesheryctlflags.InitValidators(EnvironmentCmd)
-		EnvironmentCmd.SilenceUsage = true
-		EnvironmentCmd.SetArgs([]string{"list", "--orgId", orgID, "-o", format})
-		if err := EnvironmentCmd.Execute(); err != nil {
-			os.Exit(1)
-		}
-		os.Exit(0)
-	}
-
-	configPath := utils.CopyMeshconfigFixture(t, utils.SharedTestConfigPath(t))
-	body := `{"page":0,"pageSize":1,"totalCount":1,"environments":[{"id":"0dd47d1a-d1c9-47dc-897c-40bf4a71d96b","name":"example","organizationId":"da154170-4582-46d7-8c0f-ea5f1964776d","createdAt":"2025-01-02T03:04:05Z","updatedAt":"2025-01-02T03:04:05Z","metadata":{"build":9007199254740993}}]}`
-
-	run := func(t *testing.T, format, responseBody string) ([]byte, string, error) {
-		t.Helper()
-		cmd := exec.Command(os.Args[0], "-test.run=^TestListEnvironmentPreservesLargeIntegers$", "--", "environment-list-bigint", configPath, responseBody, format)
-		var stderr bytes.Buffer
-		cmd.Stderr = &stderr
-		output, err := cmd.Output()
-		return output, stderr.String(), err
-	}
-
-	t.Run("json keeps the number as a JSON number", func(t *testing.T) {
-		output, stderr, err := run(t, "json", body)
-		require.NoError(t, err, stderr)
-		require.Contains(t, string(output), `"build": 9007199254740993`)
-		require.NotContains(t, string(output), "9007199254740992")
-	})
-
-	t.Run("yaml keeps the number exact", func(t *testing.T) {
-		output, stderr, err := run(t, "yaml", body)
-		require.NoError(t, err, stderr)
-		require.Contains(t, string(output), "build: 9007199254740993")
-		require.NotContains(t, string(output), "9007199254740992")
-	})
-
-	t.Run("trailing data after the page object is rejected", func(t *testing.T) {
-		_, stderr, err := run(t, "json", body+"garbage")
-		require.Error(t, err)
-		require.Contains(t, stderr, "unexpected data after the environments page object")
-	})
 }
