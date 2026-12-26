@@ -228,6 +228,7 @@ func TestListAsyncPaginationNavigation(t *testing.T) {
 	tests := []struct {
 		name      string
 		afterTab  keyboard.Key
+		afterRune rune
 		readErr   error
 		wantPages []string
 	}{
@@ -239,6 +240,16 @@ func TestListAsyncPaginationNavigation(t *testing.T) {
 		{
 			name:      "Tab_then_Esc_stops",
 			afterTab:  keyboard.KeyEsc,
+			wantPages: []string{"0"},
+		},
+		{
+			name:      "Tab_then_q_stops",
+			afterRune: 'q',
+			wantPages: []string{"0"},
+		},
+		{
+			name:      "Tab_then_Q_stops",
+			afterRune: 'Q',
 			wantPages: []string{"0"},
 		},
 		{
@@ -260,7 +271,7 @@ func TestListAsyncPaginationNavigation(t *testing.T) {
 				}
 				events := make(chan keyboard.KeyEvent, 2)
 				events <- keyboard.KeyEvent{Key: keyboard.KeyTab}
-				events <- keyboard.KeyEvent{Key: tt.afterTab, Err: tt.readErr}
+				events <- keyboard.KeyEvent{Key: tt.afterTab, Rune: tt.afterRune, Err: tt.readErr}
 				close(events)
 				return events, func() {
 					assert.Empty(t, events, "keyboard closed before consuming the queued event")

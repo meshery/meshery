@@ -89,7 +89,7 @@ func listPageHandler[T any](displayData DisplayDataAsync, processDataFunc listRo
 				return false, event.Err
 			}
 
-			if slices.Contains(escapeKeyboardKeys, event.Key) {
+			if slices.Contains(escapeKeyboardKeys, event.Key) || event.Rune == 'q' || event.Rune == 'Q' {
 				return false, nil
 			}
 
