@@ -100,8 +100,11 @@ func isCoreVersionOutdated(serverVersion, latestVersion string) bool {
 }
 
 const (
-	latestReleaseTTL  = 10 * time.Minute
-	latestReleaseWait = 2 * time.Second
+	latestReleaseTTL = 10 * time.Minute
+	// latestReleaseRetry is how long a failed lookup is remembered while no
+	// release is known, so an unreachable GitHub does not slow every request.
+	latestReleaseRetry = 5 * time.Minute
+	latestReleaseWait  = 2 * time.Second
 )
 
 var (
@@ -129,6 +132,11 @@ func cachedLatestRelease(ctx context.Context) (string, error) {
 		latest := state.latest
 		latestReleaseMu.Unlock()
 		return latest, nil
+	}
+	if !state.refreshing && state.latest == "" && state.err != nil && time.Since(state.at) < latestReleaseRetry {
+		err := state.err
+		latestReleaseMu.Unlock()
+		return "", err
 	}
 	if !state.refreshing {
 		state.refreshing = true
@@ -167,15 +175,7 @@ func cachedLatestRelease(ctx context.Context) (string, error) {
 func refreshLatestRelease(done chan struct{}) {
 	defer close(done)
 
-	tags, err := latestReleaseLookup(constants.GetMesheryGitHubOrg(), constants.GetMesheryGitHubRepo())
-	latest := ""
-	if err == nil {
-		if len(tags) == 0 {
-			err = fmt.Errorf("no versions found")
-		} else {
-			latest = tags[len(tags)-1]
-		}
-	}
+	latest, err := lookupLatestRelease()
 
 	latestReleaseMu.Lock()
 	// Keep the last known release when a refresh fails or returns no tags so
@@ -187,4 +187,23 @@ func refreshLatestRelease(done chan struct{}) {
 	latestReleaseCache.at = time.Now()
 	latestReleaseCache.refreshing = false
 	latestReleaseMu.Unlock()
+}
+
+// lookupLatestRelease runs outside the request goroutine, where net/http would
+// recover a panic, so it turns one into an error instead of ending the server.
+func lookupLatestRelease() (latest string, err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			latest, err = "", ErrGetLatestVersion(fmt.Errorf("latest release lookup panicked: %v", r))
+		}
+	}()
+
+	tags, err := latestReleaseLookup(constants.GetMesheryGitHubOrg(), constants.GetMesheryGitHubRepo())
+	if err != nil {
+		return "", err
+	}
+	if len(tags) == 0 {
+		return "", ErrGetLatestVersion(fmt.Errorf("no versions found"))
+	}
+	return tags[len(tags)-1], nil
 }
