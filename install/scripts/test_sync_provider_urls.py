@@ -5,7 +5,9 @@ than a normal import. Every test works on in-memory text or a temporary
 providers.env, so the repository's install artifacts are never modified.
 """
 
+import contextlib
 import importlib.util
+import io
 import tempfile
 import unittest
 from pathlib import Path
@@ -90,27 +92,19 @@ class ReplacerTest(unittest.TestCase):
         self.assertNotIn('"Old"', out)
 
 
+class AddOutputTest(unittest.TestCase):
+    def test_rejects_duplicate_path_and_keeps_first_content(self):
+        out = {}
+        sync.add_output(out, "a/b.yaml", "first")
+        stderr = io.StringIO()
+        with contextlib.redirect_stderr(stderr), self.assertRaises(SystemExit) as ctx:
+            sync.add_output(out, "a/b.yaml", "second")
+        self.assertEqual(ctx.exception.code, 2)
+        self.assertIn("managed file listed more than once in the plan: a/b.yaml", stderr.getvalue())
+        self.assertEqual(out, {"a/b.yaml": "first"})
+
+
 class RepositoryStateTest(unittest.TestCase):
-    def test_artifacts_match_providers_env(self):
-        desired = sync.desired_contents()
-        drifted = [rel for rel, content in desired.items()
-                   if (sync.ROOT / rel).read_text() != content]
-        self.assertEqual(drifted, [], "run `make providers-propagate`")
-
-    def test_each_managed_path_appears_once_in_the_plan(self):
-        original = Path.read_text
-        reads = []
-
-        def counting_read_text(path, *args, **kwargs):
-            reads.append(path)
-            return original(path, *args, **kwargs)
-
-        with mock.patch.object(Path, "read_text", counting_read_text):
-            sync.desired_contents()
-        managed = [p for p in reads if p != sync.PROVIDERS_ENV]
-        repeated = sorted({str(p.relative_to(sync.ROOT)) for p in managed if managed.count(p) > 1})
-        self.assertEqual(repeated, [], "managed file listed more than once in the plan")
-
     def test_check_mode_passes_when_in_sync(self):
         with mock.patch("sys.argv", ["sync-provider-urls.py", "--check"]):
             self.assertEqual(sync.main(), 0)
