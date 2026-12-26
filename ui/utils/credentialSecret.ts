@@ -91,12 +91,8 @@ export const resolveCredentialPayload = (secret?: unknown): unknown => {
  * service-account token, or `username:password` for basic auth - tolerating
  * every persisted shape.
  *
- * This is what the connection registration payload's `credentialSecret.secret`
- * must be: the server rehydrates it into `PromCred`/`GrafanaCred`, whose
- * `secret` field is a plain string, so handing it an object fails the register
- * step outright. `undefined` is the correct answer for credentials with no auth
- * material (an anonymous Prometheus, a Kubernetes credential) and is read
- * server-side as "no auth".
+ * `undefined` is the correct answer for credentials with no auth material (an
+ * anonymous Prometheus, a Kubernetes credential).
  */
 export const resolveCredentialAuthSecret = (secret?: unknown): string | undefined => {
   const payload = resolveCredentialPayload(secret);
