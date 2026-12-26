@@ -161,9 +161,10 @@ The dashboard library remains available for browsing while pin edits are disable
   error when available, or “Failed to load panel data” otherwise. This error takes
   precedence over the calculation message in that state.
 
-Grafana searches a live catalog. Meshery displays each dashboard UID once, but
-a dashboard can move past the current page and be missed if the catalog changes
-during the search.
+Meshery keeps the first result for each dashboard UID in the order Grafana
+returns them. Grafana paginates a live catalog, so changes between page requests
+can shift a matching dashboard into an already-read page and leave it out of
+the results.
 
 Successful dashboard search pages share a 16 MiB limit, including any final
 empty page. A failed search response has its own 16 MiB limit. If any page fails
