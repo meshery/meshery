@@ -1,8 +1,13 @@
 import React from 'react';
 import { render, screen } from '@testing-library/react';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 const useStateCBMock = vi.fn();
+const { notify } = vi.hoisted(() => ({ notify: vi.fn() }));
+
+vi.mock('../../utils/hooks/useNotification', () => ({
+  useNotification: () => ({ notify }),
+}));
 
 vi.mock('../../utils/hooks/useStateCB', () => ({
   default: (...args: any[]) => useStateCBMock(...args),
@@ -36,6 +41,11 @@ describe('PatternServiceFormCore', () => {
     useStateCBMock.mockReset();
     // useStateCB returns [state, setState, getValueRef]
     useStateCBMock.mockReturnValue([{}, vi.fn(), vi.fn(() => ({}))]);
+  });
+
+  afterEach(() => {
+    notify.mockClear();
+    vi.restoreAllMocks();
   });
 
   it('caches the rendered child for workload types', () => {
@@ -115,5 +125,32 @@ describe('PatternServiceFormCore', () => {
     expect(onDelete).toHaveBeenCalled();
 
     expect(reference.current.getSettings()).toEqual({ foo: 'bar' });
+  });
+
+  it('logs and notifies when submitting throws', () => {
+    const failure = new Error('boom');
+    const onSubmit = vi.fn(() => {
+      throw failure;
+    });
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const reference: any = { current: null };
+
+    render(
+      <PatternServiceFormCore
+        schemaSet={{ workload: { properties: {} }, type: 'workload' }}
+        onSubmit={onSubmit}
+        onDelete={vi.fn()}
+        namespace="ns"
+        reference={reference}
+      >
+        {() => <div />}
+      </PatternServiceFormCore>,
+    );
+
+    expect(() => reference.current.submit((settings: any) => ({ settings }))).not.toThrow();
+    expect(consoleError).toHaveBeenCalledWith('error while submitting form-data', failure);
+    expect(notify).toHaveBeenCalledWith(
+      expect.objectContaining({ message: 'Failed to submit the form' }),
+    );
   });
 });
