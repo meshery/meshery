@@ -32,6 +32,8 @@ test('docs search announces the displayed results without moving focus', async t
 
     for (const [query, expected, links] of [
         ['meshery', '2 results found.', 2],
+        ['mesh inst', '2 results found.', 2],
+        ['inst mesh', '2 results found.', 2],
         ['guide', '1 result found.', 1],
         ['cert-manager', '1 result found.', 1],
         ['--', 'No results found.', 0],
