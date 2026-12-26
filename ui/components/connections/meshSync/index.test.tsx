@@ -109,7 +109,8 @@ vi.mock('../common', () => ({
 
 vi.mock('../../../utils/utils', () => ({
   JsonParse: (item) => (typeof item === 'string' ? JSON.parse(item || '{}') : item),
-  camelcaseToSnakecase: (value) => value,
+  camelcaseToSnakecase: (value) =>
+    typeof value === 'string' ? value.replace(/([A-Z])/g, '_$1').toLowerCase() : value,
   getColumnValue: (...args) => getColumnValue(...args),
   getVisibilityColums: (columns) => columns.filter((col) => col.options?.display !== false),
 }));
@@ -527,6 +528,7 @@ describe('MeshSyncTable', () => {
         columnName: 'metadata.creationTimestamp',
         apiKey: 'creation_timestamp',
       },
+      { label: 'API version', columnName: 'apiVersion', apiKey: 'api_version' },
     ];
 
     for (const { label, columnName, apiKey } of cases) {

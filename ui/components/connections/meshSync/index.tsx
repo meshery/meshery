@@ -486,6 +486,11 @@ export default function MeshSyncTable(props) {
   ];
 
   const [sortField, sortDirection] = sortOrder ? sortOrder.split(' ') : [];
+  // Map backend API sort keys back to the datatable column `name` via:
+  // 1) explicit `sortName` (required for nested columns like `metadata.creationTimestamp`,
+  //    since snake_casing the path would yield `metadata.creation_timestamp` and fail to match),
+  // 2) exact `name` (e.g. `kind`, `model`, `pattern_resource`), or
+  // 3) snake_cased `name` (e.g. `apiVersion` -> `api_version`).
   const activeSortColumn = sortField
     ? columns.find(
         (col) =>
