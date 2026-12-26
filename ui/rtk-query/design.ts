@@ -103,9 +103,15 @@ export const designsApi = api
                 })
               : [];
           const patterns = [...prefix, ...pagePatterns, ...tail];
+          const highestLoadedPage = Math.max(currentCache?.page ?? arg.page, arg.page);
+          const lastPage =
+            typeof newItems?.totalCount === 'number' && pageSize > 0
+              ? Math.max(0, Math.ceil(newItems.totalCount / pageSize) - 1)
+              : highestLoadedPage;
           return {
             ...(currentCache || {}),
             ...(newItems || {}),
+            page: Math.min(highestLoadedPage, lastPage),
             patterns:
               typeof newItems?.totalCount === 'number'
                 ? patterns.slice(0, newItems.totalCount)

@@ -248,6 +248,50 @@ describe('getUserDesigns cache key', () => {
     requests.forEach((request) => request.unsubscribe());
   });
 
+  it('preserves the highest loaded page on refetch and clamps it when totals shrink', async () => {
+    const { store } = setup();
+    const args = { ...widgetArgs, pagesize: 10 };
+    const pages = [0, 1, 2].map((page) => ({ ...args, page }));
+    let totalCount = 25;
+    vi.stubGlobal('fetch', async (request: Request) => {
+      const url = new URL(request.url);
+      const page = Number(url.searchParams.get('page'));
+      const size = Number(url.searchParams.get('pagesize'));
+      const ids = Array.from({ length: totalCount }, (_, index) => `design-${index}`).slice(
+        page * size,
+        (page + 1) * size,
+      );
+      return Response.json({
+        patterns: ids.map((id) => ({ id })),
+        page,
+        pageSize: size,
+        totalCount,
+      });
+    });
+
+    const list = designsApi.endpoints.getUserDesigns;
+    const requests = [];
+    for (const page of pages) {
+      const request = store.dispatch(list.initiate(page));
+      await request;
+      requests.push(request);
+    }
+
+    await requests[1].refetch().unwrap();
+    const afterRefetch = list.select(args)(store.getState()).data;
+    expect(afterRefetch?.page).toBe(2);
+    expect(afterRefetch?.totalCount! > args.pagesize * (afterRefetch!.page + 1)).toBe(false);
+
+    totalCount = 15;
+    await requests[1].refetch().unwrap();
+    const afterShrink = list.select(args)(store.getState()).data;
+    expect(afterShrink?.page).toBe(1);
+    expect(afterShrink?.patterns).toHaveLength(15);
+    expect(afterShrink?.totalCount! > args.pagesize * (afterShrink!.page + 1)).toBe(false);
+
+    requests.forEach((request) => request.unsubscribe());
+  });
+
   it.each(['a', 'c'])(
     'refreshes from page zero after deleting %s with two pages loaded',
     async (id) => {
