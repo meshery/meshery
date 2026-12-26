@@ -19,7 +19,7 @@ aliases:
 
 - **Greenfield and Brownfield Support**: MeshSync discovers infrastructure whether you're starting from scratch (greenfield) with Meshery performing the initial deployment of your infrastructure or bringing in Meshery to manage your existing infrastructure (brownfield).
 - **Real-time / Event-driven Status**: MeshSync uses Kubernetes [shared informers](https://pkg.go.dev/k8s.io/client-go/informers) to subscribe for updates from the cluster and listen for state changes, understanding that changes to managed infrastructure may be done out of band of Meshery.
-- **Configurable resource scope**: MeshSync watches a default set of resource types across all namespaces. You can narrow this set with a whitelist or blacklist (see [FAQs](#meshsync-faqs)) so that uninteresting resource types are not discovered.
+- **Configurable resource scope**: MeshSync watches a default set of resource types across all namespaces. You can narrow this set with a whitelist or blacklist (see [FAQs](#meshsync-faqs)) so that uninteresting resource types are not discovered, and fetch only the metadata of selected types with a [discovery depth]({{< ref "guides/infrastructure-management/configuring-operator-meshsync-broker.md#choosing-discovery-depth" >}}).
 - **Working cluster snapshot**: MeshSync's working snapshot of the state of each cluster under management is held in-memory (Kubernetes informer caches) and streamed to Meshery Server, whose local database persists it as a continuously refreshed cache.
 
 {{% alert color="warning" title="Roadmap features" %}}
@@ -49,7 +49,7 @@ Three limits apply today:
 
 ## Identifying Infrastructure under Management
 
-MeshSync publishes each discovered Kubernetes resource largely as-is (its metadata, labels, annotations, spec, and status) to Meshery Server. The work of classifying a resource against Meshery's object model, and of positively identifying higher-level infrastructure, is performed by **Meshery Server** using its [model registry]({{< ref "concepts/logical/registry.md" >}}), not by MeshSync itself. The one enrichment MeshSync performs inline is on `Service` resources, where it computes reachable endpoint URLs and flags whether the Service is a candidate to be promoted to a [Meshery Connection]({{< ref "concepts/logical/connections/index.md" >}}).
+MeshSync publishes each discovered Kubernetes resource largely as-is (its metadata, labels, annotations, spec, and status) to Meshery Server. Resource types with a `shallow` [discovery depth]({{< ref "guides/infrastructure-management/configuring-operator-meshsync-broker.md#choosing-discovery-depth" >}}) are published as metadata only. The work of classifying a resource against Meshery's object model, and of positively identifying higher-level infrastructure, is performed by **Meshery Server** using its [model registry]({{< ref "concepts/logical/registry.md" >}}), not by MeshSync itself. The one enrichment MeshSync performs inline is on `Service` resources, where it computes reachable endpoint URLs and flags whether the Service is a candidate to be promoted to a [Meshery Connection]({{< ref "concepts/logical/connections/index.md" >}}).
 
 ### Composite Fingerprints (roadmap)
 
@@ -91,12 +91,12 @@ When it starts, MeshSync serves two HTTP endpoints on port `11000`:
 
 # Scalability and Performance
 
-One Meshery Operator and one MeshSync are deployed to each Kubernetes cluster under management. MeshSync uses a single [`DynamicSharedInformerFactory`](https://pkg.go.dev/k8s.io/client-go/dynamic/dynamicinformer) scoped to all namespaces, registering one informer per watched resource type. Discovery is watch-driven with no periodic resync; MeshSync re-lists a resource type only on start, on an explicit resync request, or when a CRD change triggers a rebuild.
+One Meshery Operator and one MeshSync are deployed to each Kubernetes cluster under management. MeshSync uses a single [`DynamicSharedInformerFactory`](https://pkg.go.dev/k8s.io/client-go/dynamic/dynamicinformer) scoped to all namespaces, registering one informer per watched resource type. Types with a `shallow` [discovery depth]({{< ref "guides/infrastructure-management/configuring-operator-meshsync-broker.md#choosing-discovery-depth" >}}) use a metadata-only informer instead, which lowers memory use and API traffic. Discovery is watch-driven with no periodic resync; MeshSync re-lists a resource type only on start, on an explicit resync request, or when a CRD change triggers a rebuild. Releases newer than v1.0.3 can also rebuild when the watch-list changes; see [when watch-list changes apply]({{< ref "guides/infrastructure-management/configuring-operator-meshsync-broker.md#when-watch-list-changes-apply" >}}).
 
 ## Tiered Discovery (roadmap)
 
 {{% alert color="warning" title="Not yet implemented" %}}
-Tiered discovery is a design goal, not current behavior. MeshSync today performs <strong>flat</strong> discovery: it watches its configured set of resource types across all namespaces at full fidelity. The whitelist/blacklist described in the <a href="#meshsync-faqs">FAQs</a> is the current mechanism for controlling discovery scope; it is a coarse include/exclude of resource types, not a tunable depth.
+Full tiered discovery is a design goal, not current behavior. MeshSync today performs <strong>flat</strong> discovery: it watches its configured set of resource types across all namespaces in a single pass. Two settings control it: the whitelist/blacklist described in the <a href="#meshsync-faqs">FAQs</a> chooses which resource types to watch, and <a href="{{< ref "guides/infrastructure-management/configuring-operator-meshsync-broker.md#choosing-discovery-depth" >}}">discovery depth</a> chooses whether MeshSync fetches whole objects or only their metadata (requires a MeshSync release newer than v1.0.3). Releases newer than v1.0.3 include a first part of tiered discovery: a <code>tiered</code> mode that changes how MeshSync discovers the custom resources of known infrastructure.
 {{% /alert %}}
 
 Kubernetes clusters may grow very large with numerous objects within them. The intent of tiered discovery is to successively refine infrastructure identification - a cheap first pass to detect what is present, followed by progressively deeper passes only against what was found - so that discovery of large clusters stays fast and cheap. Until then, operators on large or busy clusters should scope discovery with a whitelist and be aware that CRD churn triggers a full re-discovery (see [Troubleshooting]({{< ref "guides/troubleshooting/meshery-operator-meshsync.md" >}})).
@@ -216,8 +216,8 @@ spec:
       whitelist: '[{"Resource":"namespaces.v1.","Events":["ADDED","MODIFIED","DELETED"]},{"Resource":"pods.v1.","Events":["MODIFIED"]}]'
 ```
 
-Restart MeshSync (`kubectl -n meshery rollout restart deploy/meshery-meshsync`)
-for the new filter to take effect.
+Depending on the MeshSync version and setup, the new filter may need a restart
+to take effect. See [when watch-list changes apply]({{< ref "guides/infrastructure-management/configuring-operator-meshsync-broker.md#when-watch-list-changes-apply" >}}).
 
 
 {{% alert color="info" title="Still seeing issues?" %}}
