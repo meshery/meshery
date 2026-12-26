@@ -100,8 +100,10 @@ mesheryctl registry publish website "$CRED" 1DZHnzxYWOlJ69Oguz4LkRVTFM79kC2tuvdw
 
 <pre class='codeblock-pre'>
 <div class='codeblock'>
+      --dry-run                preview models to add, update, and remove without writing or deleting files
   -h, --help                   help for publish
   -o, --output-format string   output format [md | mdx | js]
+      --prune                  delete previously published model pages and icons that are no longer in the source data
 
 </div>
 </pre>

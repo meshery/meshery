@@ -189,8 +189,8 @@ func GenerateMDStyleDocs(model meshkitRegistryUtils.ModelCSV, components []meshk
 	relationshipsCount := len(relationships)
 	// dir for markdown
 	modelsOutputPath, _ := filepath.Abs(filepath.Join("../", modelPath))
-	mdDir := filepath.Join(modelsOutputPath) // path, "extensions", "models"
-	err := os.MkdirAll(mdDir, 0777)
+	mdDir := filepath.Join(modelsOutputPath, modelName) // path, "extensions", "models", <model>
+	err := os.MkdirAll(mdDir, 0755)
 	if err != nil {
 		return err
 	}
@@ -241,7 +241,7 @@ func GenerateMDStyleDocs(model meshkitRegistryUtils.ModelCSV, components []meshk
 
 	// generate markdown file
 	md := model.CreateMarkDownForMDStyle(componentMetadata, relationshipMetadata, componentsCount, relationshipsCount, "mesherydocs")
-	file, err := os.Create(filepath.Join(mdDir, modelName, "index.md"))
+	file, err := os.Create(filepath.Join(mdDir, "index.md"))
 	if err != nil {
 		return err
 	}
