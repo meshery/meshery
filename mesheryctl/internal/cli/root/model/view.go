@@ -88,7 +88,7 @@ mesheryctl model view [model-name] --output-format [json|yaml] --save
 
 			savePath = filepath.Join(
 				utils.MesheryFolder,
-				fmt.Sprintf("model_%s.%s", modelString, modelViewFlags.OutputFormat),
+				fmt.Sprintf("model_%s_%s.%s", modelString, utils.SanitizeFileName(selectedModel.Version), modelViewFlags.OutputFormat),
 			)
 		}
 
