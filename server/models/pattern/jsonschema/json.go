@@ -141,9 +141,14 @@ func collectProblems(err error, out *[]string) bool {
 //     rejecting a configuration
 //   - string formats that the previous validator (qri-io/jsonschema) checked,
 //     and that component schemas use, keep being checked; see formats.go
+//   - JSON Schema Unicode escapes are translated only for regex compilation,
+//     preserving the original pattern in the schema and validation errors
 var validationOptions = []openapi3.SchemaValidationOption{
 	openapi3.MultiErrors(),
 	openapi3.SetSchemaErrorMessageCustomizer(conciseError),
+	openapi3.SetSchemaRegexCompiler(func(pattern string) (openapi3.RegexMatcher, error) {
+		return regexp.Compile(convertPatternCodepoints(pattern))
+	}),
 	openapi3.WithStringFormatValidators(formatValidators),
 }
 
@@ -205,7 +210,7 @@ func convertPatternCodepoints(pattern string) string {
 func isHex4(s string) bool {
 	for i := 0; i < len(s); i++ {
 		c := s[i]
-		if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')) {
+		if !strings.ContainsRune("0123456789abcdefABCDEF", rune(c)) {
 			return false
 		}
 	}
@@ -249,7 +254,6 @@ func checkLoadable(s *openapi3.Schema) error {
 				firstErr = fmt.Errorf("cannot compile pattern %q: %w", s.Pattern, err)
 				return
 			}
-			s.Pattern = pattern
 		}
 		for _, rs := range []openapi3.SchemaRefs{s.OneOf, s.AnyOf, s.AllOf, s.PrefixItems} {
 			for _, r := range rs {

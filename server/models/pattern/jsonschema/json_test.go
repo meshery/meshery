@@ -171,7 +171,7 @@ func TestValidateBytes_UnicodePatternEscapes(t *testing.T) {
 	}{
 		{"lowercase hex", `^\\u00e9$`, `"é"`, `"e"`},
 		{"uppercase hex", `^\\u0041$`, `"A"`, `"B"`},
-		{"escaped backslash", `^\\\\u00e9$`, `"\\u00e9"`, `"é"`},
+		{"escaped backslash", `^\\\\u1234$`, `"\\u1234"`, `"1234"`},
 		{"consecutive escapes", `^\\u0041\\u0042$`, `"AB"`, `"A"`},
 	}
 	for _, tc := range cases {
@@ -182,6 +182,17 @@ func TestValidateBytes_UnicodePatternEscapes(t *testing.T) {
 			}
 			assertInvalid(t, validate(t, schema, tc.invalid))
 		})
+	}
+}
+
+func TestValidateBytes_UnicodePatternErrorPreservesOriginalPattern(t *testing.T) {
+	schema := `{"type": "string", "pattern": "^\\u00e9$"}`
+	err := requireInvalid(t, validate(t, schema, `"e"`))
+	if !strings.Contains(err.Error(), `^\u00e9$`) {
+		t.Fatalf("validation error should report the original pattern, got: %v", err)
+	}
+	if strings.Contains(err.Error(), `\x{00e9}`) {
+		t.Fatalf("validation error unexpectedly exposed the converted Go pattern: %v", err)
 	}
 }
 
