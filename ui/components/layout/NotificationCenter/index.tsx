@@ -121,12 +121,15 @@ const NavbarNotificationIcon = () => {
   const { data, error, isLoading } = useGetEventsSummaryQuery({
     status: STATUS.UNREAD,
   });
-  if (error || (!data && !isLoading)) {
-    console.log(
-      '[NavbarNotificationIcon] Error fetching notification summary for NotificationIconCount',
-      error,
-    );
-  }
+  const hasSummaryError = Boolean(error) || (!data && !isLoading);
+  useEffect(() => {
+    if (hasSummaryError) {
+      console.error(
+        '[NavbarNotificationIcon] Error fetching notification summary for NotificationIconCount',
+        error,
+      );
+    }
+  }, [hasSummaryError, error]);
 
   const countBySeverityLevel = data?.countBySeverityLevel || [];
 
