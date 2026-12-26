@@ -21,7 +21,7 @@ func replaceArchive(staged, destination string, existing bool) error {
 			return err
 		}
 		// Keep DELETE access acquired before the final DACL can deny reopening.
-		h, err := windows.CreateFile(path, windows.DELETE|windows.WRITE_DAC, 0, nil, windows.OPEN_EXISTING, 0, 0)
+		h, err := windows.CreateFile(path, windows.DELETE|windows.READ_CONTROL|windows.WRITE_DAC, 0, nil, windows.OPEN_EXISTING, 0, 0)
 		if err != nil {
 			return fmt.Errorf("opening staged archive for publication: %w", err)
 		}
@@ -78,7 +78,6 @@ func renameArchiveHandle(h windows.Handle, destination string) error {
 	if err != nil {
 		return err
 	}
-	name = name[:len(name)-1]
 	// FILE_RENAME_INFO uses a variable-length UTF-16 filename and native alignment.
 	type renameInfo struct {
 		ReplaceIfExists byte
@@ -91,7 +90,7 @@ func renameArchiveHandle(h windows.Handle, destination string) error {
 	size := offset + len(name)*2
 	buffer := make([]uintptr, (size+int(unsafe.Sizeof(uintptr(0)))-1)/int(unsafe.Sizeof(uintptr(0))))
 	info := (*renameInfo)(unsafe.Pointer(&buffer[0]))
-	info.FileNameLength = uint32(len(name) * 2)
+	info.FileNameLength = uint32((len(name) - 1) * 2)
 	copy(unsafe.Slice((*uint16)(unsafe.Add(unsafe.Pointer(info), offset)), len(name)), name)
 	return windows.SetFileInformationByHandle(h, windows.FileRenameInfo, (*byte)(unsafe.Pointer(info)), uint32(size))
 }

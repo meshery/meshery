@@ -144,3 +144,24 @@ func TestReplaceArchiveNewInheritanceFailure(t *testing.T) {
 		})
 	}
 }
+
+func TestReplaceArchiveHandleRoundTrip(t *testing.T) {
+	dir := t.TempDir()
+	stageDir := filepath.Join(dir, "private")
+	require.NoError(t, os.Mkdir(stageDir, 0700))
+	staged := filepath.Join(stageDir, "staged")
+	destination := filepath.Join(dir, "archive-模型.tar")
+	require.NoError(t, os.WriteFile(staged, []byte("archive"), 0600))
+	path, err := windows.UTF16PtrFromString(staged)
+	require.NoError(t, err)
+	h, err := windows.CreateFile(path, windows.DELETE|windows.READ_CONTROL|windows.WRITE_DAC, 0, nil, windows.OPEN_EXISTING, 0, 0)
+	require.NoError(t, err)
+	require.NoError(t, renameArchiveHandle(h, destination))
+	require.NoError(t, renameArchiveHandle(h, staged))
+	require.NoError(t, windows.CloseHandle(h))
+	data, err := os.ReadFile(staged)
+	require.NoError(t, err)
+	require.Equal(t, "archive", string(data))
+	_, err = os.Lstat(destination)
+	require.True(t, os.IsNotExist(err))
+}
