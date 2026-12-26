@@ -39,9 +39,36 @@ func TestDeployCmd(t *testing.T) {
 				},
 				{
 					Method:       "POST",
+					URL:          testContext.BaseURL + "/api/pattern/deploy?verify=true",
+					Response:     "deploy.designdeploy.response.golden",
+					ResponseCode: 200,
+				},
+			},
+			ExpectError: false,
+		},
+		{
+			Name:             "given valid file when design deploy uses --skip-validation then design is deployed",
+			Args:             []string{"deploy", "-f", filepath.Join(fixturesDir, "sampleDesign.golden"), "--skip-validation"},
+			ExpectedResponse: "deploy.output.golden",
+			URLs: []utils.MockURL{
+				{
+					Method:       "POST",
+					URL:          testContext.BaseURL + "/api/pattern/import",
+					Response:     "apply.designSave.response.golden",
+					ResponseCode: 200,
+				},
+				{
+					Method:       "POST",
 					URL:          testContext.BaseURL + "/api/pattern/deploy",
 					Response:     "deploy.designdeploy.response.golden",
 					ResponseCode: 200,
+				},
+				// Override the responder from the default cases to catch an unexpected query.
+				{
+					Method:       "POST",
+					URL:          testContext.BaseURL + "/api/pattern/deploy?verify=true",
+					Response:     "deploy.designdeploy.response.golden",
+					ResponseCode: 400,
 				},
 			},
 			ExpectError: false,
@@ -53,7 +80,7 @@ func TestDeployCmd(t *testing.T) {
 			URLs: []utils.MockURL{
 				{
 					Method:       "POST",
-					URL:          testContext.BaseURL + "/api/pattern/deploy",
+					URL:          testContext.BaseURL + "/api/pattern/deploy?verify=true",
 					Response:     "deploy.designdeploy.response.golden",
 					ResponseCode: 200,
 				},
