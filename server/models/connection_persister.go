@@ -26,6 +26,19 @@ type ConnectionPersister struct {
 	DB *database.Handler
 }
 
+// userFacingConnections narrows a `connections` query to the rows a user would
+// recognise as a Connection.
+//
+// Registering a Model creates a registrant row in the same table (for example
+// the `kubernetes` host that RegisterK8sMeshModelComponents registers components
+// under). Such a row carries no name, sub type or status, so listed beside the
+// real connection it reads as a second copy of the same cluster. Its `type` is
+// set ("registry"), so it cannot be told apart by type. A connection a user can
+// act on always has at least one of the three.
+func userFacingConnections(db *gorm.DB) *gorm.DB {
+	return db.Where("NOT (COALESCE(sub_type, '') = '' AND COALESCE(name, '') = '' AND COALESCE(status, '') = '')")
+}
+
 // GetConnections returns all of the connections
 func (cp *ConnectionPersister) GetConnections(search, order string, page, pageSize int, filter string, status []string, kind []string, connType []string, name string) (*connections.ConnectionPage, error) {
 	order = SanitizeOrderInput(order, []string{"created_at", "updated_at", "name"})
@@ -34,7 +47,7 @@ func (cp *ConnectionPersister) GetConnections(search, order string, page, pageSi
 		order = defaultOrderUpdatedAtDesc
 	}
 
-	query := cp.DB.Model(&connections.Connection{})
+	query := cp.DB.Model(&connections.Connection{}).Scopes(userFacingConnections)
 
 	if search != "" {
 		like := "%" + strings.ToLower(search) + "%"
@@ -156,6 +169,7 @@ func (cp *ConnectionPersister) getConnectionsStatusSummary() (*map[schemasConnec
 	}
 
 	err := cp.DB.Model(&connections.Connection{}).
+		Scopes(userFacingConnections).
 		Select("status, COUNT(*) as count").
 		Group("status").
 		Scan(&statusCounts).Error
