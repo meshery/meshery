@@ -261,6 +261,7 @@ func (m *MachineCtx) IsDisconnected() bool {
 func (m *MachineCtx) setDisconnectedLocked(disconnected bool) {
 	m.disconnected = disconnected
 	if disconnected {
+		m.lifecycleEpoch++
 		m.probeSetupStatus = ""
 		m.retryPending = false
 		m.setupBumpedEpoch = false

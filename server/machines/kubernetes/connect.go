@@ -3,6 +3,7 @@ package kubernetes
 import (
 	"context"
 	"fmt"
+	"net/http"
 	"reflect"
 
 	"github.com/gofrs/uuid"
@@ -133,9 +134,10 @@ func startConnectSetup(ctx context.Context, machinectx *MachineCtx, provider mod
 			machinectx.lifecycleLock.Unlock()
 			return
 		}
-		preConnectStatus = machinectx.probeSetupStatus
+		if machinectx.probeSetupStatus != "" {
+			preConnectStatus = machinectx.probeSetupStatus
+		}
 	}
-	machinectx.probeSetupStatus = ""
 	prevLifecycleEpoch := machinectx.lifecycleEpoch
 	if clearDisconnected {
 		machinectx.setDisconnectedLocked(false)
@@ -162,6 +164,7 @@ func startConnectSetup(ctx context.Context, machinectx *MachineCtx, provider mod
 		}
 		return
 	}
+	machinectx.probeSetupStatus = ""
 	machinectx.setupInProgress = true
 	machinectx.setupLock.Unlock()
 	machinectx.lifecycleLock.Unlock()
@@ -206,6 +209,7 @@ func startConnectSetup(ctx context.Context, machinectx *MachineCtx, provider mod
 				lifecycleCtx = machinectx.lifecycleContextLocked()
 				sessionEpoch = machinectx.sessionEpoch
 				machinectx.setupBumpedEpoch = false
+				machinectx.probeSetupStatus = ""
 				ctrlsHelper := machinectx.MesheryCtrlsHelper
 				operatorTracker := machinectx.OperatorTracker
 				machinectx.setupLock.Unlock()
@@ -264,16 +268,24 @@ func startConnectSetup(ctx context.Context, machinectx *MachineCtx, provider mod
 			// new retry was queued while GetConnectionByID was in flight.
 			var latestConn *connections.Connection
 			for {
-				var errConn error
-				latestConn, _, errConn = provider.GetConnectionByID(token, connectionID)
+				var (
+					statusCode int
+					errConn    error
+				)
+				latestConn, statusCode, errConn = provider.GetConnectionByID(token, connectionID)
 				if errConn == nil && isConnectionMeantToBeConnected(latestConn) {
 					break
 				}
+				confirmedStop := (errConn == nil && !isConnectionMeantToBeConnected(latestConn)) || statusCode == http.StatusNotFound
 				machinectx.setupLock.Lock()
 				if !machinectx.disconnected && machinectx.retryPending {
 					machinectx.retryPending = false
 					machinectx.setupLock.Unlock()
 					continue
+				}
+				if !confirmedStop && !machinectx.disconnected {
+					machinectx.setupLock.Unlock()
+					break
 				}
 				machinectx.retryPending = false
 				machinectx.setupInProgress = false

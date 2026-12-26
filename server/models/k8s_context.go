@@ -11,7 +11,6 @@ import (
 	"fmt"
 	"net"
 	"os"
-	"slices"
 	"strings"
 	"time"
 
@@ -782,9 +781,10 @@ func ReconcileK8sContextServerID(provider Provider, token string, k8sContext K8s
 }
 
 // UpdateK8sContextMetadataIfManaged persists observed kubernetesServerId and
-// version onto an existing connection (and local k8s_contexts row when backed
-// by a local DB) without creating a new connection or overwriting status.
-func UpdateK8sContextMetadataIfManaged(provider Provider, token string, k8sContext K8sContext, managedStatuses []connections.ConnectionStatus) error {
+// version onto an existing CONNECTED kubernetes connection (and local
+// k8s_contexts row when backed by a local DB) without creating a new
+// connection or overwriting status.
+func UpdateK8sContextMetadataIfManaged(provider Provider, token string, k8sContext K8sContext) error {
 	if provider == nil {
 		return nil
 	}
@@ -826,14 +826,14 @@ func UpdateK8sContextMetadataIfManaged(provider Provider, token string, k8sConte
 		)
 		if err := db.DB.Transaction(func(tx *gorm.DB) error {
 			patch := tx.Model(&connections.Connection{}).
-				Where("id = ? AND deleted_at IS NULL AND status IN ?", connectionID, managedStatuses).
+				Where("id = ? AND kind = ? AND deleted_at IS NULL AND status = ?", connectionID, "kubernetes", connections.CONNECTED).
 				UpdateColumn("metadata", gorm.Expr(jsonSetSQL, exprArgs...))
 			if patch.Error != nil || patch.RowsAffected == 0 {
 				return patch.Error
 			}
 			return tx.Model(&K8sContext{}).
 				Where("connection_id = ?", connectionID.String()).
-				Updates(k8sUpdates).Error
+				UpdateColumns(k8sUpdates).Error
 		}); err != nil {
 			return ErrReconcileServerID(err)
 		}
@@ -847,7 +847,7 @@ func UpdateK8sContextMetadataIfManaged(provider Provider, token string, k8sConte
 	if err != nil {
 		return ErrReconcileServerID(err)
 	}
-	if connection == nil || !slices.Contains(managedStatuses, connection.Status) {
+	if connection == nil || connection.Kind != "kubernetes" || connection.Status != connections.CONNECTED {
 		return nil
 	}
 	metadata := connection.Metadata

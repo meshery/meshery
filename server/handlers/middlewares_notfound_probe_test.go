@@ -88,6 +88,10 @@ func (p *notFoundProbeTestProvider) GetGenericPersister() *database.Handler {
 func (p *notFoundProbeTestProvider) PersistEvent(event events.Event, token string) (models.PersistedEvent, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	if p.stored == nil && p.err == nil && event.CorrelationKey != nil && *event.CorrelationKey != "" && event.ResolvedAt == nil {
+		p.persisted = append(p.persisted, event)
+		return models.PersistedEvent{Event: &event, Disposition: models.EventIncremented}, nil
+	}
 	return p.recordingEventsProvider.PersistEvent(event, token)
 }
 
@@ -200,61 +204,15 @@ func (p *notFoundProbeTestProvider) persistedEvent(i int) events.Event {
 	return p.persisted[i]
 }
 
-// resolvingProbeAction simulates a cluster that came back: Discovery
-// succeeds, so the machine walks DISCOVERED -> REGISTERED -> CONNECTED and
-// the probe resolves the connection's unreachable condition.
-type resolvingProbeAction struct {
-	probed chan struct{}
-}
-
-func (a *resolvingProbeAction) ExecuteOnEntry(context.Context, interface{}, interface{}) (machines.EventType, *events.Event, error) {
-	return machines.NoOp, nil, nil
-}
-
-func (a *resolvingProbeAction) Execute(context.Context, interface{}, interface{}) (machines.EventType, *events.Event, error) {
-	select {
-	case a.probed <- struct{}{}:
-	default:
-	}
-	return machines.Register, nil, nil
-}
-
-func (a *resolvingProbeAction) ExecuteOnExit(context.Context, interface{}, interface{}) (machines.EventType, *events.Event, error) {
-	return machines.NoOp, nil, nil
-}
-
 // newNotFoundProbeFixture builds a Handler with a fake clock, a tracker
-// pre-seeded with a hand-built machine for one NOTFOUND connection, and a
-// fake provider whose NOTFOUND page holds that connection's context. The
-// machine mirrors the real kubernetes machine's shape (NOTFOUND has an
-// action, ConditionComponent is "k8s-connection") with the cluster probe
-// stubbed: probeAction runs in place of DiscoverAction.
+// pre-seeded with a real kubernetes machine for one NOTFOUND connection, and a
+// fake provider whose NOTFOUND page holds that connection's context.
 //
 // It also subscribes the user to the Handler's event broadcaster, so tests
 // can assert what a probe notifies (a Recurrence must not broadcast; a
 // resolution must).
-func newNotFoundProbeFixture(t *testing.T, probeAction machines.Action) (*Handler, *notFoundProbeTestProvider, *fakeClock, core.Uuid, *models.User, chan interface{}) {
+func newNotFoundProbeFixture(t *testing.T, reachable bool, probed chan struct{}, seen chan string) (*Handler, *notFoundProbeTestProvider, *fakeClock, core.Uuid, *models.User, chan interface{}) {
 	t.Helper()
-
-	var (
-		reachable bool
-		probed    chan struct{}
-		seen      chan string
-	)
-	switch a := probeAction.(type) {
-	case *resolvingProbeAction:
-		reachable = true
-		probed = a.probed
-	case *probeCountingAction:
-		reachable = false
-		probed = a.probed
-	case *contextCapturingAction:
-		reachable = true
-		probed = a.probed
-		seen = a.seen
-	default:
-		t.Fatalf("unsupported probeAction type %T", probeAction)
-	}
 
 	clusterUID := uuid.Must(uuid.NewV4()).String()
 	var srv *httptest.Server
@@ -493,8 +451,7 @@ func runFSMWithConnected(t *testing.T, h *Handler, provider models.Provider, use
 // (a Recurrence) instead of notifying again.
 func TestK8sFSMMiddlewareProbesNotFoundConnections(t *testing.T) {
 	probed := make(chan struct{}, 16)
-	action := &probeCountingAction{probed: probed}
-	h, provider, clock, _, user, broadcastCh := newNotFoundProbeFixture(t, action)
+	h, provider, clock, _, user, broadcastCh := newNotFoundProbeFixture(t, false, probed, nil)
 
 	// First pass: the NOTFOUND list is loaded once, with status "not found",
 	// and the connection is probed.
@@ -557,8 +514,7 @@ func TestK8sFSMMiddlewareProbesNotFoundConnections(t *testing.T) {
 // interval.
 func TestK8sFSMMiddlewareForgetsResolvedNotFoundConnection(t *testing.T) {
 	probed := make(chan struct{}, 16)
-	action := &resolvingProbeAction{probed: probed}
-	h, provider, clock, connectionID, user, broadcastCh := newNotFoundProbeFixture(t, action)
+	h, provider, clock, connectionID, user, broadcastCh := newNotFoundProbeFixture(t, true, probed, nil)
 
 	runFSM(t, h, provider, user)
 	waitForProbes(t, probed, 1)
@@ -705,8 +661,7 @@ func TestNotFoundProbeThrottle(t *testing.T) {
 // second pass still does not re-probe the connection.
 func TestK8sFSMMiddlewareProbeLoadIsScopedPerUser(t *testing.T) {
 	probed := make(chan struct{}, 16)
-	action := &probeCountingAction{probed: probed}
-	h, provider, _, _, user, _ := newNotFoundProbeFixture(t, action)
+	h, provider, _, _, user, _ := newNotFoundProbeFixture(t, false, probed, nil)
 	otherUser := &models.User{ID: uuid.Must(uuid.NewV4())}
 
 	runFSM(t, h, provider, user)
@@ -745,8 +700,7 @@ func TestK8sFSMMiddlewareProbeLoadIsScopedPerUser(t *testing.T) {
 // not move a disconnected connection to CONNECTED without a user reconnect.
 func TestK8sFSMMiddlewareSkipsDisconnectedConnection(t *testing.T) {
 	probed := make(chan struct{}, 16)
-	action := &probeCountingAction{probed: probed}
-	h, provider, _, _, user, _ := newNotFoundProbeFixture(t, action)
+	h, provider, _, _, user, _ := newNotFoundProbeFixture(t, false, probed, nil)
 
 	// Model the local provider's unfiltered load: the page is returned
 	// whatever the connection's status is, and the connection is
@@ -766,36 +720,6 @@ func TestK8sFSMMiddlewareSkipsDisconnectedConnection(t *testing.T) {
 	if got := provider.persistedCount(); got != 0 {
 		t.Errorf("persisted events = %d, want 0 (no probe ran)", got)
 	}
-}
-
-// contextCapturingAction records the Server of the machine context the probe
-// runs with, then behaves like resolvingProbeAction: the cluster came back,
-// so Discovery succeeds and the machine walks to CONNECTED.
-type contextCapturingAction struct {
-	probed chan struct{}
-	seen   chan string
-}
-
-func (a *contextCapturingAction) ExecuteOnEntry(context.Context, interface{}, interface{}) (machines.EventType, *events.Event, error) {
-	return machines.NoOp, nil, nil
-}
-
-func (a *contextCapturingAction) Execute(_ context.Context, machineCtx interface{}, _ interface{}) (machines.EventType, *events.Event, error) {
-	if ctx, ok := machineCtx.(*kubernetes.MachineCtx); ok {
-		select {
-		case a.seen <- ctx.K8sContext.Server:
-		default:
-		}
-	}
-	select {
-	case a.probed <- struct{}{}:
-	default:
-	}
-	return machines.Register, nil, nil
-}
-
-func (a *contextCapturingAction) ExecuteOnExit(context.Context, interface{}, interface{}) (machines.EventType, *events.Event, error) {
-	return machines.NoOp, nil, nil
 }
 
 // setNotFoundPage replaces the fake provider's NOTFOUND page with one holding
@@ -824,8 +748,7 @@ func setNotFoundPage(t *testing.T, p *notFoundProbeTestProvider, contexts ...*mo
 func TestK8sFSMMiddlewareProbeRefreshesChangedCredentials(t *testing.T) {
 	probed := make(chan struct{}, 16)
 	seen := make(chan string, 1)
-	action := &contextCapturingAction{probed: probed, seen: seen}
-	h, provider, _, connectionID, user, _ := newNotFoundProbeFixture(t, action)
+	h, provider, _, connectionID, user, _ := newNotFoundProbeFixture(t, true, probed, seen)
 
 	var newSrv *httptest.Server
 	newClusterUID := uuid.Must(uuid.NewV4()).String()
@@ -911,8 +834,7 @@ func TestK8sFSMMiddlewareProbeRefreshesChangedCredentials(t *testing.T) {
 // which the stored credentials can no longer achieve.
 func TestK8sFSMMiddlewareProbeSkipsRefreshFailure(t *testing.T) {
 	probed := make(chan struct{}, 16)
-	action := &probeCountingAction{probed: probed}
-	h, provider, _, connectionID, user, _ := newNotFoundProbeFixture(t, action)
+	h, provider, _, connectionID, user, _ := newNotFoundProbeFixture(t, false, probed, nil)
 
 	// The new credentials carry CA data that is not valid base64, so no
 	// clientset can be built from them.
@@ -972,8 +894,7 @@ func TestK8sFSMMiddlewareProbeSkipsRefreshFailure(t *testing.T) {
 // not zero.
 func TestK8sFSMMiddlewareSkipsConnectedNotFoundContext(t *testing.T) {
 	probed := make(chan struct{}, 16)
-	action := &probeCountingAction{probed: probed}
-	h, provider, _, _, user, _ := newNotFoundProbeFixture(t, action)
+	h, provider, _, _, user, _ := newNotFoundProbeFixture(t, false, probed, nil)
 
 	var page models.MesheryK8sContextPage
 	if err := json.Unmarshal(provider.notFoundPage, &page); err != nil {
@@ -1006,8 +927,7 @@ func TestK8sFSMMiddlewareSkipsConnectedNotFoundContext(t *testing.T) {
 // the expired entries would stay in the maps.
 func TestK8sFSMMiddlewarePrunesExpiredEntriesBeforeLoad(t *testing.T) {
 	probed := make(chan struct{}, 16)
-	action := &probeCountingAction{probed: probed}
-	h, provider, clock, connectionID, user, _ := newNotFoundProbeFixture(t, action)
+	h, provider, clock, connectionID, user, _ := newNotFoundProbeFixture(t, false, probed, nil)
 
 	// First pass probes the connection and stamps the throttle entries.
 	runFSM(t, h, provider, user)
@@ -1065,8 +985,7 @@ func TestK8sFSMMiddlewarePrunesExpiredEntriesBeforeLoad(t *testing.T) {
 // refuses and SendEvent reports nothing.
 func TestK8sFSMMiddlewareProbeDoesNotResolveDisconnectedConnection(t *testing.T) {
 	probed := make(chan struct{}, 16)
-	action := &resolvingProbeAction{probed: probed}
-	h, provider, _, _, user, broadcastCh := newNotFoundProbeFixture(t, action)
+	h, provider, _, _, user, broadcastCh := newNotFoundProbeFixture(t, true, probed, nil)
 
 	provider.mu.Lock()
 	provider.flipStatusOnStatusWrite = connections.DISCONNECTED
@@ -1124,7 +1043,7 @@ func TestReportBackgroundDiscoveryDropsStaleResolution(t *testing.T) {
 		{"status read fails once, then stored disconnected, settled connected", connections.DISCONNECTED, machines.CONNECTED, false, 1},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			h, provider, _, connectionID, user, broadcastCh := newNotFoundProbeFixture(t, &resolvingProbeAction{probed: make(chan struct{}, 1)})
+			h, provider, _, connectionID, user, broadcastCh := newNotFoundProbeFixture(t, true, make(chan struct{}, 1), nil)
 			provider.setConnectionStatus(c.storedStatus)
 			if c.failReads > 0 {
 				provider.connectionErr = errors.New("provider unavailable")
