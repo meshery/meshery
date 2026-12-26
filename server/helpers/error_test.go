@@ -33,3 +33,12 @@ func TestErrGetNamespaceDeploymentsMessage(t *testing.T) {
 		})
 	}
 }
+
+func TestErrDetectServiceWithNameMessage(t *testing.T) {
+	err := ErrDetectServiceWithName(errors.New("request failed"))
+	const want = "Requested resource might not be reachable from Meshery server"
+
+	if got := err.Error(); !strings.Contains(got, want) {
+		t.Fatalf("error message = %q, want it to contain %q", got, want)
+	}
+}

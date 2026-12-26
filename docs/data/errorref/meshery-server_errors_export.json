@@ -1323,7 +1323,7 @@
         "severity": "Alert",
         "long_description": "",
         "short_description": "Unable to get services from the cluster with the name given in names parameter",
-        "probable_cause": "Kubernetes API server might not be reachable from the Meshery server\nRequested resource might not reachable from Meshery server",
+        "probable_cause": "Kubernetes API server might not be reachable from the Meshery server\nRequested resource might not be reachable from Meshery server",
         "suggested_remediation": "Make sure kubernetes API server is reachable from meshery server\nMake sure the network connectivity is up between meshery server and the service endpoint"
       },
       "1150": {

@@ -2470,7 +2470,7 @@
       "shortDescription": "Unable to get services from the cluster with the name given in names parameter",
       "probableCause": [
         "Kubernetes API server might not be reachable from the Meshery server",
-        "Requested resource might not reachable from Meshery server"
+        "Requested resource might not be reachable from Meshery server"
       ],
       "suggestedRemediation": [
         "Make sure kubernetes API server is reachable from meshery server",
