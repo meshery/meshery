@@ -166,6 +166,12 @@ def render_go_server(full: str, primary: str) -> str:
     )
 
 
+def add_output(out: dict[str, str], rel: str, content: str) -> None:
+    if rel in out:
+        die(f"managed file listed more than once in the plan: {rel}")
+    out[rel] = content
+
+
 def desired_contents() -> "dict[str, str]":
     active = load_active()
     full = ",".join(url for _, url in active)
@@ -202,14 +208,12 @@ def desired_contents() -> "dict[str, str]":
 
     out: dict[str, str] = {}
     for rel, builder in plan:
-        if rel in out:
-            die(f"managed file listed more than once in the plan: {rel}")
         path = ROOT / rel
         if not path.is_file():
             die(f"managed file not found: {path}")
-        out[rel] = builder(path.read_text(), path)
-    out["mesheryctl/pkg/utils/providers_gen.go"] = render_go_mesheryctl(full)
-    out["server/models/default_remote_providers.go"] = render_go_server(full, primary)
+        add_output(out, rel, builder(path.read_text(), path))
+    add_output(out, "mesheryctl/pkg/utils/providers_gen.go", render_go_mesheryctl(full))
+    add_output(out, "server/models/default_remote_providers.go", render_go_server(full, primary))
     return out
 
 
