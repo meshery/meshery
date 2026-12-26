@@ -183,4 +183,79 @@ describe('LatestBlogs', () => {
     });
     expect(screen.queryByTestId('widget-error-fallback')).not.toBeInTheDocument();
   });
+  describe('article links', () => {
+    const feed = (entry: string) =>
+      `<?xml version="1.0"?><feed xmlns="http://www.w3.org/2005/Atom"><entry><title>T</title>${entry}</entry></feed>`;
+
+    const linkFor = async (entry: string) => {
+      global.fetch = vi.fn().mockResolvedValue({
+        ok: true,
+        text: () => Promise.resolve(feed(entry)),
+      }) as never;
+      render(<LatestBlogs />);
+      await waitFor(() => expect(screen.getByText('T')).toBeInTheDocument());
+      const call = plainCardSpy.mock.calls.at(-1)?.[0] as { resources: Array<{ link: string }> };
+      return call.resources[0].link;
+    };
+
+    // Oracle: RFC 4287 section 4.2.7.2, rel defaults to "alternate".
+    it('uses the rel="alternate" link of an Atom entry', async () => {
+      expect(await linkFor('<link rel="alternate" href="https://meshery.io/blog/post"/>')).toBe(
+        'https://meshery.io/blog/post',
+      );
+    });
+
+    it('treats a link without rel as alternate', async () => {
+      expect(await linkFor('<link href="https://meshery.io/blog/no-rel"/>')).toBe(
+        'https://meshery.io/blog/no-rel',
+      );
+    });
+
+    it('ignores non-alternate links and prefers alternate over content xml:base', async () => {
+      expect(
+        await linkFor(
+          '<link rel="self" href="https://meshery.io/feed/self"/>' +
+            '<link rel="alternate" href="https://meshery.io/blog/real"/>' +
+            '<content xml:base="https://meshery.io/blog/base"/>',
+        ),
+      ).toBe('https://meshery.io/blog/real');
+    });
+
+    it('accepts the registered IANA IRI for alternate', async () => {
+      expect(
+        await linkFor(
+          '<link rel="http://www.iana.org/assignments/relation/alternate" href="https://meshery.io/blog/iri"/>',
+        ),
+      ).toBe('https://meshery.io/blog/iri');
+    });
+
+    it('ignores links nested inside entry content', async () => {
+      expect(
+        await linkFor(
+          '<content type="xhtml"><div xmlns="http://www.w3.org/1999/xhtml"><link href="https://evil.example/x"/></div></content>' +
+            '<link rel="alternate" href="https://meshery.io/blog/direct"/>',
+        ),
+      ).toBe('https://meshery.io/blog/direct');
+    });
+
+    it('resolves a relative href against the entry xml:base', async () => {
+      expect(
+        await linkFor('<link rel="alternate" href="/blog/post" xml:base="https://meshery.io/"/>'),
+      ).toBe('https://meshery.io/blog/post');
+    });
+
+    it('resolves a relative href against the feed URL when no xml:base is set', async () => {
+      expect(await linkFor('<link rel="alternate" href="/blog/post"/>')).toBe(
+        'https://meshery.io/blog/post',
+      );
+    });
+
+    it('falls back to content xml:base when no alternate link exists', async () => {
+      expect(
+        await linkFor(
+          '<link rel="self" href="https://meshery.io/feed/self"/><content xml:base="https://meshery.io/blog/base"/>',
+        ),
+      ).toBe('https://meshery.io/blog/base');
+    });
+  });
 });
