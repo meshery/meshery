@@ -21,8 +21,11 @@ func setArchiveTestDACL(t *testing.T, path string) string {
 	acl, _, err := sd.DACL()
 	require.NoError(t, err)
 	require.NoError(t, windows.SetNamedSecurityInfo(path, windows.SE_FILE_OBJECT, windows.DACL_SECURITY_INFORMATION|windows.PROTECTED_DACL_SECURITY_INFORMATION, nil, nil, acl, nil))
-	expected := sd.String()
-	require.Equal(t, expected, archiveTestDACL(t, path))
+	// Windows can add control flags when applying a DACL; compare the actual
+	// descriptor before and after replacement while checking its distinctive ACEs.
+	expected := archiveTestDACL(t, path)
+	require.Contains(t, expected, "(A;;FA;;;WD)")
+	require.Contains(t, expected, "(A;;FR;;;AU)")
 	return expected
 }
 
@@ -75,7 +78,7 @@ func TestArchiveReplacementWindowsDACL(t *testing.T) {
 func TestArchiveReplacementWindowsNewFileInheritance(t *testing.T) {
 	setup := func(t *testing.T, dir string) string {
 		t.Helper()
-		sd, err := windows.SecurityDescriptorFromString("D:P(D;OINP;GW;;;AU)(A;OICI;FA;;;WD)")
+		sd, err := windows.SecurityDescriptorFromString("D:P(D;OINPIO;GX;;;AU)(A;OICI;FA;;;WD)")
 		require.NoError(t, err)
 		acl, _, err := sd.DACL()
 		require.NoError(t, err)
