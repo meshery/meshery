@@ -72,9 +72,9 @@ const HoneycombComponent = ({
 
   const sortLabel =
     sortDirection === SORT_DIRECTIONS.ASC
-      ? 'Sort by count, ascending'
+      ? 'Sort by count, currently ascending'
       : sortDirection === SORT_DIRECTIONS.DESC
-        ? 'Sort by count, descending'
+        ? 'Sort by count, currently descending'
         : 'Sort by count';
 
   const handleSortChange = useCallback(() => {

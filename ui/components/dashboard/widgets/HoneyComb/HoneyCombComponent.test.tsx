@@ -183,8 +183,12 @@ describe('HoneycombComponent', () => {
   it('names the sort button after its current direction', async () => {
     render(<HoneycombComponent kinds={[{ kind: 'Pod', count: 5 }]} />);
     await userEvent.click(screen.getByRole('button', { name: 'Sort by count' }));
-    await userEvent.click(screen.getByRole('button', { name: 'Sort by count, ascending' }));
-    expect(screen.getByRole('button', { name: 'Sort by count, descending' })).toBeInTheDocument();
+    await userEvent.click(
+      screen.getByRole('button', { name: 'Sort by count, currently ascending' }),
+    );
+    expect(
+      screen.getByRole('button', { name: 'Sort by count, currently descending' }),
+    ).toBeInTheDocument();
   });
 
   it('renders the group-by select with the documented options', () => {
