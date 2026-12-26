@@ -354,6 +354,21 @@ describe('ArrayFieldTemplate', () => {
     expect(screen.getByRole('button', { name: 'Validation errors for field' })).toBeInTheDocument();
   });
 
+  it('respects an explicit empty ui:title override over props.title', () => {
+    render(
+      <ArrayFieldTemplate
+        {...(baseProps as any)}
+        title="Items"
+        uiSchema={{ 'ui:title': '', 'ui:description': 'array desc' }}
+        rawErrors={['oops']}
+      />,
+    );
+
+    expect(screen.getByRole('button', { name: 'Add item' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Help for field' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Validation errors for field' })).toBeInTheDocument();
+  });
+
   it('uses fallback aria-label for the fixed template error button when untitled', () => {
     render(
       <ArrayFieldTemplate

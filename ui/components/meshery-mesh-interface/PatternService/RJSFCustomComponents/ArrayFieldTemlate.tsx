@@ -19,7 +19,7 @@ function getTitle(props: ArrayFieldTemplateProps): string {
 }
 
 function getLabelTitle(props: ArrayFieldTemplateProps): string {
-  return safeStringTitle(props.uiSchema?.['ui:title'] || props.title);
+  return safeStringTitle(props.uiSchema?.['ui:title'] ?? props.title);
 }
 
 function getAddButtonLabel(props: ArrayFieldTemplateProps): string {
