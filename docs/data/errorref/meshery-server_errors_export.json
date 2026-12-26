@@ -4705,6 +4705,15 @@
         "short_description": "A connection cannot be saved under the ID of a connection of another kind",
         "probable_cause": "The connection ID is already used by a connection of another kind",
         "suggested_remediation": "Register the connection under a new ID, or delete the existing connection first"
+      },
+      "1540": {
+        "name": "ErrReadStoredConnectionCode",
+        "code": "1540",
+        "severity": "Alert",
+        "long_description": "",
+        "short_description": "Unable to read the stored connection to check it before connecting",
+        "probable_cause": "The connection was not registered, was deleted, or its credential could not be read",
+        "suggested_remediation": "Register the connection again, then connect it"
       }
     }
   }

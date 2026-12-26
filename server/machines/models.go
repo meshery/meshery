@@ -291,15 +291,16 @@ func (sm *StateMachine) SendEvent(ctx context.Context, eventType EventType, payl
 	var failureErr error
 	var failureEvent *events.Event
 
-	// haltedWithoutTransition records that the machine aborted before advancing:
-	// it errored but never reached a new state, so there is no transition and
-	// nothing to persist. Two paths set it — an action failing while reporting
-	// NoOp (an error with no recovery event), and an exit action failing before
-	// entry. Unlike a recovery-event failure (which converges on a persisted
-	// state, e.g. NOTFOUND, that the de-dup below keys off), neither path ever
-	// reaches a persisted status. Both used to return inline, bypassing that
-	// de-dup, so a permanently broken connection — e.g. one whose machine context
-	// never initialized, failing GetMachineCtx on every Discovery — re-persisted
+	// haltedWithoutTransition records that the machine stopped before advancing:
+	// it never reached a new state, so there is no transition and nothing to
+	// persist. An action returning Exit or Halt sets it, and so do the failures:
+	// an action failing while reporting NoOp, Exit or Halt (an error with no recovery
+	// event), and an exit action failing before entry. Unlike a recovery-event
+	// failure (which converges on a persisted state, e.g. NOTFOUND, that the
+	// de-dup below keys off), these failures never reach a persisted status.
+	// They used to return inline, bypassing that de-dup, so a permanently
+	// broken connection — e.g. one whose machine context never initialized,
+	// failing GetMachineCtx on every Discovery — re-persisted
 	// and re-broadcast a fresh Error event to the user on every single background
 	// re-drive (issue #20818). Route them through the same de-dup instead: skip
 	// the status write (there is no new state, and writing the un-advanced
@@ -397,11 +398,11 @@ func (sm *StateMachine) SendEvent(ctx context.Context, eventType EventType, payl
 					failureErr = err
 					failureEvent = event
 				}
-				if eventType == NoOp || eventType == Halt {
+				if eventType == NoOp || eventType == Exit || eventType == Halt {
 					haltedWithoutTransition = true
 					break
 				}
-			} else if eventType == Halt {
+			} else if eventType == Exit || eventType == Halt {
 				haltedWithoutTransition = true
 				break
 			} else {
@@ -415,12 +416,11 @@ func (sm *StateMachine) SendEvent(ctx context.Context, eventType EventType, payl
 						failureErr = err
 						failureEvent = event
 					}
-					if eventType == NoOp || eventType == Halt {
+					if eventType == NoOp || eventType == Exit || eventType == Halt {
 						haltedWithoutTransition = true
 						break
 					}
-
-				} else if eventType == Halt {
+				} else if eventType == Exit || eventType == Halt {
 					haltedWithoutTransition = true
 					break
 				}
@@ -461,11 +461,9 @@ func (sm *StateMachine) SendEvent(ctx context.Context, eventType EventType, payl
 	var persistedStatus connections.ConnectionStatus
 	persistedStatusKnown := false
 
-	// A direct Exit skips the loop and has no status to write. When an action
-	// ends the loop with Exit, the transition it just completed stays eligible
-	// for the status write below, even if the action also returned an error.
-	// A halt without transition skips this block too: nothing advanced, so
-	// nothing to persist.
+	// A direct Exit skips the loop and has no status to write. An action that
+	// returns Exit or Halt stops without a transition, as does any halt without
+	// transition: nothing advanced, so nothing to persist.
 	if sm.Provider != nil && originalEventType != Exit && !haltedWithoutTransition {
 		// Roll back in-memory state to the pre-transition state so the machine
 		// does not claim a state that failed to persist to the database. Rollback
@@ -635,7 +633,7 @@ func (sm *StateMachine) SendEvent(ctx context.Context, eventType EventType, payl
 		return failureEvent, failureErr
 	}
 
-	// A clean Halt returned by an action aborted the transition before
+	// A clean Exit or Halt returned by an action aborted the transition before
 	// advancing, so return nothing rather than synthesizing a state-change
 	// confirmation event.
 	if haltedWithoutTransition {

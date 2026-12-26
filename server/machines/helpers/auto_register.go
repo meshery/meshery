@@ -300,7 +300,6 @@ func (arh *AutoRegistrationHelper) handleRegistration(sysID *core.Uuid, data mod
 			}
 
 			_, err = machineInst.SendEvent(ctx, machines.Register, connectionPayload)
-			// If connection does not exist, transition to next states because in the "connect" event the connection will get created.
 			if err != nil && !IsConnectionUpdateErr(err) {
 				continue
 			}

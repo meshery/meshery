@@ -7,22 +7,11 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"github.com/gofrs/uuid"
-	"github.com/meshery/meshery/server/machines"
 	"github.com/meshery/meshery/server/models"
-	"github.com/meshery/meshery/server/models/connections"
 	"github.com/meshery/meshkit/errors"
-	"github.com/meshery/schemas/models/core"
 )
 
-func registerTestContext() context.Context {
-	userID := uuid.Must(uuid.NewV4())
-	sysID := uuid.Must(uuid.NewV4())
-	ctx := context.WithValue(context.Background(), models.UserCtxKey, &models.User{ID: userID})
-	return context.WithValue(ctx, models.SystemIDKey, &sysID)
-}
-
-func TestRegisterAction_ResolvesAllCredentialShapes(t *testing.T) {
+func TestCheckHealth_ResolvesAllCredentialShapes(t *testing.T) {
 	basicHeader := "Basic " + base64.StdEncoding.EncodeToString([]byte("admin:secret"))
 
 	cases := []struct {
@@ -97,20 +86,8 @@ func TestRegisterAction_ResolvesAllCredentialShapes(t *testing.T) {
 			}))
 			defer srv.Close()
 
-			payload := connections.ConnectionPayload{
-				Kind:             "grafana",
-				Name:             "test-grafana",
-				MetaData:         core.Map{"url": srv.URL},
-				CredentialSecret: tc.credSecret,
-			}
-
-			action := &RegisterAction{}
-			eventType, event, err := action.Execute(registerTestContext(), nil, payload)
-			if err != nil {
-				t.Fatalf("Execute failed: %v (event=%+v)", err, event)
-			}
-			if eventType != machines.Exit {
-				t.Errorf("eventType = %q, want %q", eventType, machines.Exit)
+			if err := checkHealth(context.Background(), map[string]interface{}{"url": srv.URL}, tc.credSecret); err != nil {
+				t.Fatalf("checkHealth failed: %v", err)
 			}
 			if gotAuth != tc.wantAuth {
 				t.Errorf("Authorization header = %q, want %q", gotAuth, tc.wantAuth)
@@ -119,32 +96,18 @@ func TestRegisterAction_ResolvesAllCredentialShapes(t *testing.T) {
 	}
 }
 
-func TestRegisterAction_RejectsUnauthorizedCredential(t *testing.T) {
+func TestCheckHealth_RejectsUnauthorizedCredential(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusUnauthorized)
 		_, _ = w.Write([]byte(`{"message":"invalid api key"}`))
 	}))
 	defer srv.Close()
 
-	payload := connections.ConnectionPayload{
-		Kind:             "grafana",
-		Name:             "test-grafana",
-		MetaData:         core.Map{"url": srv.URL},
-		CredentialSecret: map[string]interface{}{"grafanaAPIKey": "bad-token"},
-	}
-
-	action := &RegisterAction{}
-	eventType, event, err := action.Execute(registerTestContext(), nil, payload)
+	err := checkHealth(context.Background(), map[string]interface{}{"url": srv.URL}, map[string]interface{}{"grafanaAPIKey": "bad-token"})
 	if err == nil {
 		t.Fatal("expected error for 401 health response, got nil")
 	}
 	if code := errors.GetCode(err); code != models.ErrGrafanaScanCode {
 		t.Errorf("error code = %q, want %q", code, models.ErrGrafanaScanCode)
-	}
-	if eventType != machines.NoOp {
-		t.Errorf("eventType = %q, want %q", eventType, machines.NoOp)
-	}
-	if event == nil {
-		t.Error("expected error event to be returned")
 	}
 }
