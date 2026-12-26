@@ -1609,7 +1609,7 @@ workspace-environment:
           example: mesheryctl workspace environment list 3f6b1c2d-8e4a-4b5c-9d7e-1a2b3c4d5e6f --page 2
         pagesize:
           name: --pagesize
-          description: Number of environments per page (default 10)
+          description: Number of environments per page (max 100) (default 10)
           usage: mesheryctl workspace environment list [workspaceId] --pagesize [number]
           example: mesheryctl workspace environment list 3f6b1c2d-8e4a-4b5c-9d7e-1a2b3c4d5e6f --pagesize 5
     add:

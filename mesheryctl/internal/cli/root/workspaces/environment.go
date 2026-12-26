@@ -17,19 +17,23 @@ package workspaces
 import (
 	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/meshery/meshery/mesheryctl/internal/cli/pkg/api"
 	"github.com/meshery/meshery/mesheryctl/internal/cli/pkg/display"
+	mesheryctlflags "github.com/meshery/meshery/mesheryctl/internal/cli/pkg/flags"
 	"github.com/meshery/meshery/mesheryctl/pkg/utils"
 	meshkiterrors "github.com/meshery/meshkit/errors"
 	"github.com/meshery/schemas/models/v1beta3/environment"
 	"github.com/spf13/cobra"
 )
 
-var workspaceEnvironmentListFlags struct {
-	Page     int
-	PageSize int
+type cmdWorkspaceEnvironmentListFlags struct {
+	Page     int `json:"page" validate:"min=1"`
+	PageSize int `json:"pagesize" validate:"min=1,max=100"`
 }
+
+var workspaceEnvironmentListFlags cmdWorkspaceEnvironmentListFlags
 
 var workspaceEnvironmentCmd = &cobra.Command{
 	Use:   "environment",
@@ -48,7 +52,7 @@ mesheryctl workspace environment remove [workspaceId] [environmentId]
 `,
 	Args: func(cmd *cobra.Command, args []string) error {
 		if len(args) == 0 {
-			return nil
+			return utils.ErrInvalidArgument(errors.New("no subcommand specified. Usage: mesheryctl workspace environment [subcommand]\nRun 'mesheryctl workspace environment --help' to see detailed help message"))
 		}
 		return utils.ErrInvalidArgument(fmt.Errorf("'%s' is an invalid subcommand. Use 'mesheryctl workspace environment --help' to display usage guide", args[0]))
 	},
@@ -71,13 +75,10 @@ mesheryctl workspace environment list [workspaceId] --page 2 --pagesize 5
 `,
 	Args: func(cmd *cobra.Command, args []string) error {
 		usage := "Usage: mesheryctl workspace environment list [workspaceId]\nRun 'mesheryctl workspace environment list --help' to see detailed help message"
-		if err := workspaceEnvironmentArgs(args, 1, usage); err != nil {
-			return err
-		}
-		if workspaceEnvironmentListFlags.Page < 1 || workspaceEnvironmentListFlags.PageSize < 1 {
-			return utils.ErrInvalidArgument(fmt.Errorf("--page and --pagesize must be at least 1\n\n%s", usage))
-		}
-		return nil
+		return workspaceEnvironmentArgs(args, 1, usage)
+	},
+	PreRunE: func(cmd *cobra.Command, args []string) error {
+		return mesheryctlflags.ValidateCmdFlags(cmd, &workspaceEnvironmentListFlags)
 	},
 	RunE: func(cmd *cobra.Command, args []string) error {
 		data := display.DisplayDataAsync{
@@ -192,7 +193,7 @@ func workspaceEnvironmentsPath(workspaceID string) string {
 func workspaceEnvironmentRows(page *environment.EnvironmentPage) ([][]string, int64) {
 	rows := make([][]string, 0, len(page.Environments))
 	for _, e := range page.Environments {
-		description := e.Description
+		description := strings.TrimSpace(e.Description)
 		if description == "" {
 			description = "N/A"
 		}
@@ -203,6 +204,6 @@ func workspaceEnvironmentRows(page *environment.EnvironmentPage) ([][]string, in
 
 func init() {
 	workspaceEnvironmentListCmd.Flags().IntVarP(&workspaceEnvironmentListFlags.Page, "page", "p", 1, "Page number")
-	workspaceEnvironmentListCmd.Flags().IntVarP(&workspaceEnvironmentListFlags.PageSize, "pagesize", "", 10, "Number of environments per page")
+	workspaceEnvironmentListCmd.Flags().IntVarP(&workspaceEnvironmentListFlags.PageSize, "pagesize", "", 10, "Number of environments per page (max 100)")
 	workspaceEnvironmentCmd.AddCommand(workspaceEnvironmentListCmd, workspaceEnvironmentAddCmd, workspaceEnvironmentRemoveCmd)
 }

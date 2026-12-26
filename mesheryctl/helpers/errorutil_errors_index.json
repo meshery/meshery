@@ -4698,6 +4698,8 @@
       },
       "numericCode": "1300",
       "severity": "alert",
+      "shortDescription": "Failed to list or change the environments of a workspace",
+      "longDescription": "Meshery Server refused to list, add or remove an environment of a workspace",
       "probableCause": [
         "The workspace or environment does not exist or is not visible to you",
         "Meshery Server refused the request; its message is shown above"

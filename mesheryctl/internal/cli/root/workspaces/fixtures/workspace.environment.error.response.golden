@@ -1,1 +1,1 @@
-environment not found
+{"error": "Unable to remove an environment from workspace", "code": "meshery-server-1457", "severity": "ALERT", "probableCause": ["The workspace or the resource being associated has been deleted, or they belong to different organizations."], "suggestedRemediation": ["Confirm both the workspace and the resource still exist in the same organization and that your role grants write access to the workspace."], "longDescription": ["environment not found"]}

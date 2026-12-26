@@ -17,13 +17,14 @@ package workspaces
 import (
 	"errors"
 	"fmt"
-	"github.com/jarcoal/httpmock"
 	"net/http"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
 
+	"github.com/jarcoal/httpmock"
+	mesheryctlflags "github.com/meshery/meshery/mesheryctl/internal/cli/pkg/flags"
 	"github.com/meshery/meshery/mesheryctl/pkg/utils"
 	meshkiterrors "github.com/meshery/meshkit/errors"
 )
@@ -45,7 +46,15 @@ func TestWorkspaceEnvironment(t *testing.T) {
 	removeUsage := "Usage: mesheryctl workspace environment remove [workspaceId] [environmentId]\nRun 'mesheryctl workspace environment remove --help' to see detailed help message"
 	pairPath := fmt.Sprintf("/api/workspaces/%s/environments/%s", workspaceTestID, workspaceTestEnvID)
 
+	errorBody := utils.NewGoldenFile(t, "workspace.environment.error.response.golden", filepath.Join(currDir, "fixtures")).Load()
+
 	tests := []utils.MesheryCommandTest{
+		{
+			Name:          "no subcommand is an error",
+			Args:          []string{"environment"},
+			ExpectError:   true,
+			ExpectedError: utils.ErrInvalidArgument(errors.New("no subcommand specified. Usage: mesheryctl workspace environment [subcommand]\nRun 'mesheryctl workspace environment --help' to see detailed help message")),
+		},
 		{
 			Name:          "list without a workspace ID",
 			Args:          []string{"environment", "list"},
@@ -62,7 +71,19 @@ func TestWorkspaceEnvironment(t *testing.T) {
 			Name:          "list with a page below 1",
 			Args:          []string{"environment", "list", workspaceTestID, "--page", "0"},
 			ExpectError:   true,
-			ExpectedError: utils.ErrInvalidArgument(fmt.Errorf("--page and --pagesize must be at least 1\n\n%s", listUsage)),
+			ExpectedError: utils.ErrFlagsInvalid(errors.New("Invalid value for --page '0'")),
+		},
+		{
+			Name:          "list with a page size below 1",
+			Args:          []string{"environment", "list", workspaceTestID, "--pagesize", "0"},
+			ExpectError:   true,
+			ExpectedError: utils.ErrFlagsInvalid(errors.New("Invalid value for --pagesize '0'")),
+		},
+		{
+			Name:          "list with a page size above 100",
+			Args:          []string{"environment", "list", workspaceTestID, "--pagesize", "101"},
+			ExpectError:   true,
+			ExpectedError: utils.ErrFlagsInvalid(errors.New("Invalid value for --pagesize '101'")),
 		},
 		{
 			Name:             "add sends POST for the pair",
@@ -119,7 +140,7 @@ func TestWorkspaceEnvironment(t *testing.T) {
 			URL:            pairPath,
 			Fixture:        "workspace.environment.error.response.golden",
 			ExpectError:    true,
-			ExpectedError:  utils.ErrMesheryServerInternalError(errors.New("environment not found")),
+			ExpectedError:  utils.ErrMesheryServerInternalError(errors.New(errorBody)),
 		},
 		{
 			Name:          "remove without IDs",
@@ -141,6 +162,7 @@ func TestWorkspaceEnvironment(t *testing.T) {
 		},
 	}
 
+	mesheryctlflags.InitValidators(WorkSpaceCmd)
 	utils.InvokeMesheryctlTestCommand(t, update, WorkSpaceCmd, tests, currDir, "workspace")
 }
 
@@ -168,7 +190,12 @@ func TestWorkspaceEnvironmentList(t *testing.T) {
 		},
 	}
 
-	utils.InvokeMesheryctlTestListCommand(t, update, WorkSpaceCmd, tests, currDir, "workspace")
+	mesheryctlflags.InitValidators(WorkSpaceCmd)
+	// Each call starts with no responders, so a case fails when it requests
+	// the previous case's page.
+	for _, tt := range tests {
+		utils.InvokeMesheryctlTestListCommand(t, update, WorkSpaceCmd, []utils.MesheryListCommandTest{tt}, currDir, "workspace")
+	}
 }
 
 func TestErrWorkspaceEnvironmentNamesBothIDs(t *testing.T) {
@@ -182,9 +209,27 @@ func TestErrWorkspaceEnvironmentNamesBothIDs(t *testing.T) {
 	}
 }
 
+func TestServerMessage(t *testing.T) {
+	for name, tt := range map[string]struct{ text, want string }{
+		"long description wins":    {`{"error":"Unable to list","longDescription":["not found"]}`, "not found"},
+		"error alone":              {`{"error":"workspace not found"}`, "workspace not found"},
+		"text before the body":     {`Status 403: {"error":"denied"}`, "Status 403: denied"},
+		"plain text":               {"workspace not found", "workspace not found"},
+		"JSON without a message":   {`{"status":"denied"}`, `{"status":"denied"}`},
+		"braces that are not JSON": {"bad value {id}", "bad value {id}"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if got := serverMessage(tt.text); got != tt.want {
+				t.Errorf("serverMessage(%q) = %q, want %q", tt.text, got, tt.want)
+			}
+		})
+	}
+}
+
 // A 400, 403 or 404 on a list page is a refusal and names the workspace; a 500
 // keeps the internal server error code.
 func TestWorkspaceEnvironmentListFailureKeepsItsError(t *testing.T) {
+	mesheryctlflags.InitValidators(WorkSpaceCmd)
 	for status, want := range map[int]string{
 		400: ErrWorkspaceEnvironmentCode,
 		403: ErrWorkspaceEnvironmentCode,
@@ -195,7 +240,7 @@ func TestWorkspaceEnvironmentListFailureKeepsItsError(t *testing.T) {
 		utils.TokenFlag = utils.GetToken(t)
 		_ = utils.SetupMeshkitLoggerTesting(t, false)
 		httpmock.RegisterResponder(http.MethodGet, testContext.BaseURL+"/api/workspaces/"+workspaceTestID+"/environments?page=0&pagesize=10",
-			httpmock.NewStringResponder(status, "failed"))
+			httpmock.NewStringResponder(status, `{"error":"Unable to list the environments of workspace","longDescription":["workspace is not visible"]}`))
 		WorkSpaceCmd.SetArgs([]string{"environment", "list", workspaceTestID})
 		err := WorkSpaceCmd.Execute()
 		utils.ResetCommandFlags(WorkSpaceCmd, t)
@@ -206,8 +251,14 @@ func TestWorkspaceEnvironmentListFailureKeepsItsError(t *testing.T) {
 		if got := meshkiterrors.GetCode(err); got != want {
 			t.Errorf("status %d: code = %s, want %s (%v)", status, got, want, err)
 		}
-		if want == ErrWorkspaceEnvironmentCode && !strings.Contains(meshkiterrors.GetLDescription(err), workspaceTestID) {
-			t.Errorf("status %d: error does not name the workspace: %v", status, err)
+		if want == ErrWorkspaceEnvironmentCode {
+			description := meshkiterrors.GetLDescription(err)
+			if !strings.Contains(description, workspaceTestID) {
+				t.Errorf("status %d: error does not name the workspace: %v", status, err)
+			}
+			if !strings.HasSuffix(description, "workspace is not visible") || strings.Contains(description, "{") {
+				t.Errorf("status %d: error does not end with the server's message alone: %v", status, err)
+			}
 		}
 	}
 }

@@ -2491,8 +2491,8 @@
         "name": "ErrWorkspaceEnvironmentCode",
         "code": "1300",
         "severity": "Alert",
-        "long_description": "",
-        "short_description": "",
+        "long_description": "Meshery Server refused to list, add or remove an environment of a workspace",
+        "short_description": "Failed to list or change the environments of a workspace",
         "probable_cause": "The workspace or environment does not exist or is not visible to you\n Meshery Server refused the request; its message is shown above",
         "suggested_remediation": "Check the IDs with `mesheryctl workspace list --orgId [orgId]` and `mesheryctl environment list --orgId [orgId]`\n Act on the server's message and try again"
       },

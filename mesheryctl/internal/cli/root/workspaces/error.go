@@ -15,6 +15,9 @@
 package workspaces
 
 import (
+	"encoding/json"
+	"strings"
+
 	"github.com/meshery/meshkit/errors"
 )
 
@@ -24,23 +27,50 @@ var ErrWorkspaceEnvironmentCode = "mesheryctl-1300"
 // cause), such as an unknown workspace or environment. action reads like
 // "add environment to"; environmentID is empty for list.
 func errWorkspaceEnvironment(action, workspaceID, environmentID string, cause error) error {
+	// The error reference is generated from the literals below, so the action
+	// and the IDs replace them afterwards.
 	e := errors.New(ErrWorkspaceEnvironmentCode, errors.Alert,
-		[]string{"Failed to " + action + " workspace"},
-		[]string{"Meshery Server could not " + action + " workspace"},
+		[]string{"Failed to list or change the environments of a workspace"},
+		[]string{"Meshery Server refused to list, add or remove an environment of a workspace"},
 		[]string{"The workspace or environment does not exist or is not visible to you", " Meshery Server refused the request; its message is shown above"},
 		[]string{"Check the IDs with `mesheryctl workspace list --orgId [orgId]` and `mesheryctl environment list --orgId [orgId]`", " Act on the server's message and try again"},
 	)
-	// MeshKit joins the parts of each list with "." and no space, so the
-	// details go into the first part.
-	e.LongDescription[0] += " " + workspaceID
+	e.ShortDescription = []string{"Failed to " + action + " workspace"}
+
+	description := "Meshery Server could not " + action + " workspace " + workspaceID
 	if environmentID != "" {
-		e.LongDescription[0] += " (environment " + environmentID + ")"
+		description += " (environment " + environmentID + ")"
 	}
 	// GetLDescription answers "None" for an error that is not a MeshKit one.
-	if description := errors.GetLDescription(cause); description != "" && description != "None" {
-		e.LongDescription[0] += ": " + description
+	if message := errors.GetLDescription(cause); message != "" && message != "None" {
+		description += ": " + serverMessage(message)
 	} else if cause != nil {
-		e.LongDescription[0] += ": " + cause.Error()
+		description += ": " + serverMessage(cause.Error())
 	}
+	e.LongDescription = []string{description}
 	return e
+}
+
+// serverMessage replaces the JSON error body at the end of a request error's
+// text with the message inside it. Meshery Server answers a refused request
+// with {"error": ..., "longDescription": [...]}. Any other text is kept as is.
+func serverMessage(text string) string {
+	start := strings.Index(text, "{")
+	if start < 0 {
+		return text
+	}
+	var body struct {
+		Error           string   `json:"error"`
+		LongDescription []string `json:"longDescription"`
+	}
+	if err := json.Unmarshal([]byte(text[start:]), &body); err != nil {
+		return text
+	}
+	if len(body.LongDescription) > 0 {
+		return text[:start] + strings.Join(body.LongDescription, " ")
+	}
+	if body.Error != "" {
+		return text[:start] + body.Error
+	}
+	return text
 }

@@ -53,7 +53,7 @@ mesheryctl workspace environment list [workspaceId] --page 2 --pagesize 5
 <div class='codeblock'>
   -h, --help           help for list
   -p, --page int       Page number (default 1)
-      --pagesize int   Number of environments per page (default 10)
+      --pagesize int   Number of environments per page (max 100) (default 10)
 
 </div>
 </pre>
