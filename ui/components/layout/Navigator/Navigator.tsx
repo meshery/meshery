@@ -887,7 +887,9 @@ const NavigatorContent = () => {
     </ListItem>
   );
 
-  const isTogglerEnabled = providerUiAccessControl?.isNavigatorComponentEnabled?.([TOGGLER]);
+  const isTogglerEnabled = providerUiAccessControl
+    ? providerUiAccessControl.isNavigatorComponentEnabled([TOGGLER])
+    : true;
 
   const Chevron = (
     <ChevronButtonWrapper

@@ -340,6 +340,23 @@ describe('Navigator', () => {
     });
   });
 
+  it('expands the collapsed sidebar via the chevron before capabilities resolve (#17898)', () => {
+    stateContainer.isDrawerCollapsed = true;
+    render(<Navigator />);
+    dispatchMock.mockClear();
+
+    // Provider capabilities have not resolved yet on this first render, so
+    // access control is still null; the toggle must not be disabled.
+    const chevron = screen.getByTestId('chevron-wrapper');
+    expect(chevron).not.toHaveAttribute('disabled');
+    fireEvent.click(chevron);
+
+    expect(dispatchMock).toHaveBeenCalledWith({
+      type: 'ui/toggleDrawer',
+      payload: { isDrawerCollapsed: false },
+    });
+  });
+
   it('renders the chevron and version footer area', () => {
     render(<Navigator />);
     expect(screen.getByTestId('sidebar-footer')).toBeInTheDocument();
