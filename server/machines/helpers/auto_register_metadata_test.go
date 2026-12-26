@@ -1,6 +1,8 @@
 package helpers
 
 import (
+	"net/http"
+	"net/http/httptest"
 	"path/filepath"
 	"reflect"
 	"testing"
@@ -18,10 +20,11 @@ import (
 	"github.com/meshery/schemas/models/v1beta3/component"
 )
 
-// A discovered connection that is already stored is saved again with its
-// discovered name and URL; every other metadata key, such as pinned Grafana
-// dashboards, must survive. The test drives the real registration flow and the
-// real connect action against the local provider on SQLite.
+// A reachable Grafana that MeshSync discovers is registered and connected.
+// When it is discovered again, after a restart, every metadata key the user
+// added since, such as pinned dashboards, must survive. The test drives the
+// real registration flow and state machine against the local provider on
+// SQLite; no connection is stored by hand.
 func TestHandleRegistrationKeepsStoredMetadata(t *testing.T) {
 	log, err := logger.New("test", logger.Options{})
 	if err != nil {
@@ -41,48 +44,20 @@ func TestHandleRegistrationKeepsStoredMetadata(t *testing.T) {
 		EventsPersister:     &models.EventsPersister{DB: &db},
 	}
 
-	const (
-		objName = "grafana"
-		oldURL  = "http://grafana-old:3000"
-		newURL  = "http://grafana-new:3000"
-	)
+	grafana := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api/health" {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		_, _ = w.Write([]byte(`{"database":"ok","version":"10.4.2"}`))
+	}))
+	t.Cleanup(grafana.Close)
+
+	const objName = "grafana"
 	userID := core.Uuid(uuid.Must(uuid.NewV4()))
 	def := connectionDef("grafana")
-	payload, id := getConnectionPayload("grafana", objName, "obj-1", newURL, userID, def, nil)
-	pinned := []interface{}{map[string]interface{}{"uid": "board-1"}}
-	if _, err := provider.SaveConnection(&connections.ConnectionPayload{
-		ID:       id,
-		Kind:     "grafana",
-		Name:     objName,
-		Type:     payload.Type,
-		SubType:  payload.SubType,
-		Status:   connections.ConnectionStatus(machines.DISCOVERED),
-		MetaData: map[string]interface{}{"name": objName, "url": oldURL, "telemetryPinnedBoards": pinned},
-	}, "", false); err != nil {
-		t.Fatalf("store connection: %v", err)
-	}
-
-	tracker := &machines.ConnectionToStateMachineInstanceTracker{
-		ConnectToInstanceMap: make(map[core.Uuid]*machines.StateMachine),
-	}
-	tracker.Add(id, &machines.StateMachine{
-		ID:           id,
-		Name:         "grafana",
-		CurrentState: machines.DISCOVERED,
-		Log:          log,
-		Provider:     provider,
-		States: machines.States{
-			machines.DISCOVERED: {Events: machines.Events{machines.Register: machines.REGISTERED}},
-			machines.REGISTERED: {Action: &machines.DefaultAction{}, Events: machines.Events{machines.Connect: machines.CONNECTED}},
-			machines.CONNECTED:  {Action: &machines.DefaultConnectAction{}},
-		},
-	})
-	arh := NewAutoRegistrationHelper(nil, log, tracker, nil)
-	arh.fetchDefs = func(string) []component.ComponentDefinition {
-		return []component.ComponentDefinition{*def}
-	}
-
-	arh.handleRegistration(nil, models.MeshSyncRegistrationData{
+	_, id := getConnectionPayload("grafana", objName, "obj-1", grafana.URL, userID, def, nil)
+	data := models.MeshSyncRegistrationData{
 		MeshsyncDataHandler: models.MeshsyncDataHandler{Provider: provider, UserID: userID},
 		Obj: meshsyncmodel.KubernetesResource{
 			ID:                     "obj-1",
@@ -91,30 +66,58 @@ func TestHandleRegistrationKeepsStoredMetadata(t *testing.T) {
 			ComponentMetadata: map[string]interface{}{
 				"capabilities": map[string]interface{}{
 					"connection": true,
-					"urls":       []interface{}{newURL},
+					"urls":       []interface{}{grafana.URL},
 				},
 			},
 		},
-	})
+	}
+	// discover runs the registration with a new machine tracker, as after a
+	// server start, and waits for the connection to be connected.
+	discover := func() *connections.Connection {
+		t.Helper()
+		arh := NewAutoRegistrationHelper(nil, log, &machines.ConnectionToStateMachineInstanceTracker{
+			ConnectToInstanceMap: make(map[core.Uuid]*machines.StateMachine),
+		}, nil)
+		arh.fetchDefs = func(string) []component.ComponentDefinition {
+			return []component.ComponentDefinition{*def}
+		}
+		arh.handleRegistration(nil, data)
 
-	deadline := time.Now().Add(2 * time.Second)
-	for {
-		stored, _, err := provider.GetConnectionByID("", id)
-		if err != nil {
-			t.Fatalf("read connection: %v", err)
-		}
-		if stored.Status == connections.ConnectionStatus(machines.CONNECTED) {
-			if stored.Metadata["url"] != newURL {
-				t.Fatalf("url = %v, want %s", stored.Metadata["url"], newURL)
+		deadline := time.Now().Add(2 * time.Second)
+		for {
+			stored, _, err := provider.GetConnectionByID("", id)
+			if err == nil && stored.Status == connections.CONNECTED {
+				return stored
 			}
-			if got := stored.Metadata["telemetryPinnedBoards"]; !reflect.DeepEqual(got, pinned) {
-				t.Fatalf("pinned boards = %#v, want %#v", got, pinned)
+			if time.Now().After(deadline) {
+				t.Fatalf("connection = %+v (err %v), want it connected", stored, err)
 			}
-			return
+			time.Sleep(10 * time.Millisecond)
 		}
-		if time.Now().After(deadline) {
-			t.Fatalf("connection status = %q, want %q", stored.Status, machines.CONNECTED)
-		}
-		time.Sleep(10 * time.Millisecond)
+	}
+
+	stored := discover()
+
+	// Pin a dashboard the way the pinned boards handler does.
+	pinned := []interface{}{map[string]interface{}{"uid": "board-1"}}
+	stored.Metadata["telemetryPinnedBoards"] = pinned
+	if _, err := provider.UpdateConnectionById("", &connections.ConnectionPayload{
+		ID:       stored.ID,
+		Kind:     stored.Kind,
+		SubType:  stored.SubType,
+		Type:     stored.ConnectionType,
+		Name:     stored.Name,
+		Status:   stored.Status,
+		MetaData: stored.Metadata,
+	}, stored.ID.String()); err != nil {
+		t.Fatalf("pin dashboard: %v", err)
+	}
+
+	stored = discover()
+	if stored.Metadata["url"] != grafana.URL {
+		t.Fatalf("url = %v, want %s", stored.Metadata["url"], grafana.URL)
+	}
+	if got := stored.Metadata["telemetryPinnedBoards"]; !reflect.DeepEqual(got, pinned) {
+		t.Fatalf("pinned boards = %#v, want %#v", got, pinned)
 	}
 }

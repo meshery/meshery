@@ -22,6 +22,7 @@ func Registered() State {
 		Action: &DefaultAction{},
 	}
 	return *state.
+		RegisterEvent(Register, REGISTERED).
 		RegisterEvent(Connect, CONNECTED).
 		RegisterEvent(Ignore, IGNORED)
 }
