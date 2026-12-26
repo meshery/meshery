@@ -460,6 +460,20 @@ rules govern it:
   resource and the Secret: it needs no watch RBAC, holds no watch stream per
   remote cluster, and costs API calls only while the connection is already
   broken.
+- **A broker that is not ready is waited for within the connection.** When the
+  first attach finds the `meshery-nats-auth` token missing, finds neither a
+  published broker endpoint nor a managed port-forward, or sees its data handler
+  fail to start (which closes that broker connection), it keeps one startup retry
+  (`brokerStartupRetry`, `server/models/broker_supervisor.go`) that rereads the
+  token and endpoint outside the connection locks on each recheck. The problem
+  is reported once per retry, not on every recheck. It attaches
+  once both the token and a route to the broker are available, using the latest
+  inputs of the same live session. The retry stops when its lifecycle ends, a new
+  session starts, the deployment mode changes, the connection is removed, or an
+  attachment fails with a terminal error. A new lifecycle that arrives while the
+  token is still missing stops the pending retry and starts its own, so MeshSync
+  attaches once under that lifecycle with its own provider token. A stale token
+  read that finishes after teardown is discarded.
 
 ## What each deployment mode can apply
 
@@ -663,8 +677,11 @@ Unit coverage that exists today:
   the outage clock resetting on reconnect, a removed handler ending its
   supervisor, the real ticker driving a rebuild, a failed rebuild keeping the
   old handler and retrying, the live `IsConnected()` check deciding whether to
-  accept or roll back a replacement after re-acquiring `meshsyncMutex`, and a
-  handler that fails to start closing its broker connection.
+  accept or roll back a replacement after re-acquiring `meshsyncMutex`, a
+  handler that fails to start closing its broker connection, and the startup
+  token wait (`TestBrokerStartup*`): attaching once the token appears,
+  a replacement lifecycle taking over, the stop conditions, and a mode change
+  not blocked by a pending token or endpoint read.
 - `server/models/operator_chart_version_test.go` - `operator.version` selecting
   the operator Helm chart version, the layering it resolves through, and the
   cases where a chart-version reconcile must not touch the cluster.
