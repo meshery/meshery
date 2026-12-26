@@ -788,19 +788,22 @@ func TestRemoteProviderShareMethodsRejectURLWithoutHostname(t *testing.T) {
 
 func TestRemoteProviderShareMethodsBoundRequestBodies(t *testing.T) {
 	tests := []struct {
-		name    string
-		feature Feature
-		share   func(*RemoteProvider, *http.Request) (int, error)
+		name     string
+		feature  Feature
+		share    func(*RemoteProvider, *http.Request) (int, error)
+		wantCode string
 	}{
 		{
-			name:    "ShareDesign",
-			feature: ShareDesigns,
-			share:   (*RemoteProvider).ShareDesign,
+			name:     "ShareDesign",
+			feature:  ShareDesigns,
+			share:    (*RemoteProvider).ShareDesign,
+			wantCode: ErrShareDesignCode,
 		},
 		{
-			name:    "ShareFilter",
-			feature: ShareFilters,
-			share:   (*RemoteProvider).ShareFilter,
+			name:     "ShareFilter",
+			feature:  ShareFilters,
+			share:    (*RemoteProvider).ShareFilter,
+			wantCode: ErrShareFilterCode,
 		},
 	}
 
@@ -832,6 +835,9 @@ func TestRemoteProviderShareMethodsBoundRequestBodies(t *testing.T) {
 			}
 			if err == nil {
 				t.Fatal("expected an error for an over-limit request body")
+			}
+			if code := meshkiterrors.GetCode(err); code != tc.wantCode {
+				t.Errorf("error code = %q, want %q: %v", code, tc.wantCode, err)
 			}
 			if forwardedRequests.Load() != 0 {
 				t.Error("over-limit request was forwarded")

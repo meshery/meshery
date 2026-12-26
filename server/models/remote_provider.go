@@ -49,8 +49,12 @@ const (
 	SKIP_DOWNLOAD_EXTENSIONS_ENV       = "SKIP_DOWNLOAD_EXTENSIONS"
 )
 
-// maxShareRequestBodySize defines the maximum request body size for sharing designs and filters.
+// maxShareRequestBodySize is a provisional server-side safeguard for #26699,
+// not a confirmed remote-provider payload limit. No published provider cap
+// was verified; raising this limit requires provider-side validation.
 const maxShareRequestBodySize = 4 << 20
+
+const shareRequestTimeout = 30 * time.Second
 
 // statusOf reports the HTTP status carried by resp, or 0 when there is no
 // response to read one from.
@@ -4437,12 +4441,15 @@ func (l *RemoteProvider) ShareDesign(req *http.Request) (int, error) {
 
 	if len(bd) > maxShareRequestBodySize {
 		return http.StatusRequestEntityTooLarge,
-			fmt.Errorf("share design request body exceeds maximum allowed size of %d bytes", maxShareRequestBodySize)
+			ErrShareDesign(fmt.Errorf("share design request body exceeds maximum allowed size of %d bytes", maxShareRequestBodySize))
 	}
 
 	bf := bytes.NewReader(bd)
+	outboundCtx, cancel := context.WithTimeout(req.Context(), shareRequestTimeout)
+	defer cancel()
 
-	cReq, err := http.NewRequest(
+	cReq, err := http.NewRequestWithContext(
+		outboundCtx,
 		http.MethodPost,
 		remoteProviderURL.String(),
 		bf,
@@ -6483,6 +6490,7 @@ func (l *RemoteProvider) DeleteUserCredential(req *http.Request, credentialID co
 	l.Log.Error(err)
 	return nil, err
 }
+
 func (l *RemoteProvider) ShareFilter(req *http.Request) (int, error) {
 	ep, hasCapability := l.endpointForFeature(ShareFilters)
 	if !hasCapability {
@@ -6509,12 +6517,15 @@ func (l *RemoteProvider) ShareFilter(req *http.Request) (int, error) {
 
 	if len(bd) > maxShareRequestBodySize {
 		return http.StatusRequestEntityTooLarge,
-			fmt.Errorf("share filter request body exceeds maximum allowed size of %d bytes", maxShareRequestBodySize)
+			ErrShareFilter(fmt.Errorf("share filter request body exceeds maximum allowed size of %d bytes", maxShareRequestBodySize))
 	}
 
 	bf := bytes.NewReader(bd)
+	outboundCtx, cancel := context.WithTimeout(req.Context(), shareRequestTimeout)
+	defer cancel()
 
-	cReq, err := http.NewRequest(
+	cReq, err := http.NewRequestWithContext(
+		outboundCtx,
 		http.MethodPost,
 		remoteProviderURL.String(),
 		bf,
