@@ -108,8 +108,9 @@
   </thead>
   <tbody>
     {{- range $comp, $items := $grouped -}}
-      {{- /* Sort by timestamp descending for edge tests */ -}}
-      {{- $edge_sorted := sort $items "Params.timestamp" "desc" -}}
+      {{- /* Select the newest Edge run even when a Stable run is newer. */ -}}
+      {{- $edge_items := where $items "Params.meshery-component-version" "edge" -}}
+      {{- $edge_sorted := sort $edge_items "Params.timestamp" "desc" -}}
       {{- range first 1 $edge_sorted -}}
         {{- $version := index .Params "meshery-component-version" -}}
         {{- if eq $version "edge" -}}
