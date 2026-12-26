@@ -21,6 +21,7 @@ func TestCredentialsContextsEventsHandlers_TypedNilProvider(t *testing.T) {
 	providers := map[string]models.Provider{
 		"DefaultLocalProvider": (*models.DefaultLocalProvider)(nil),
 		"RemoteProvider":       (*models.RemoteProvider)(nil),
+		"nil":                  nil,
 	}
 	handlers := []struct {
 		name     string
