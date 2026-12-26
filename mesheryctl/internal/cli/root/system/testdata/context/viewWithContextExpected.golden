@@ -1,5 +1,5 @@
 
-Current Context: local2
+Context: local2
 
 endpoint: http://localhost:32242
 token: default2
