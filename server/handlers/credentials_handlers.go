@@ -97,6 +97,13 @@ func (h *Handler) GetUserCredentialByID(w http.ResponseWriter, req *http.Request
 	token, _ := req.Context().Value(models.TokenCtxKey).(string)
 	credential, statusCode, err := provider.GetCredentialByID(token, credentialID)
 	if err != nil {
+		// Enforce ownership before surfacing decryption errors so a non-owner
+		// cannot distinguish an undecryptable row from a missing/foreign row.
+		if statusCode == http.StatusNotFound || (credential != nil && (user == nil || user.ID == uuid.Nil || credential.UserId == uuid.Nil || credential.UserId != user.ID)) {
+			notOwned := models.ErrResultNotFound(fmt.Errorf("credential with id %s not found", credentialID))
+			writeMeshkitError(w, notOwned, http.StatusNotFound)
+			return
+		}
 		if h.log != nil {
 			h.log.Error(ErrGetUserCredential(err))
 		}

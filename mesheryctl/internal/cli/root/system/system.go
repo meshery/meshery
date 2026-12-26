@@ -131,6 +131,7 @@ func init() {
 		signupCmd,
 		logoutCmd,
 		tokenCmd,
+		encryptDatastoreCmd,
 		dashboardCmd,
 		deleteCmd,
 		uninstallCmd,

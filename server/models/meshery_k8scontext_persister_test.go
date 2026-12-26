@@ -6,6 +6,8 @@ import (
 	"testing"
 
 	"github.com/gofrs/uuid"
+	serverutils "github.com/meshery/meshery/server/helpers/utils"
+	"github.com/meshery/meshery/server/internal/sql"
 	"github.com/meshery/meshery/server/models/connections"
 	"github.com/meshery/meshkit/database"
 	meshkiterrors "github.com/meshery/meshkit/errors"
@@ -62,6 +64,70 @@ func TestGetMesheryK8sContexts_ReturnsPage(t *testing.T) {
 	}
 	if len(page.Contexts) != 1 || page.Contexts[0].Name != "alpha" {
 		t.Fatalf("expected only context alpha on the page, got %+v", page.Contexts)
+	}
+}
+
+func TestMesheryK8sContextPersister_AtRestEncryption(t *testing.T) {
+	t.Setenv(serverutils.EnvDatastoreEncryptionKey, "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=")
+	t.Setenv(serverutils.EnvDatastoreEncryptionKeyFile, "")
+
+	persister := newK8sContextPersister(t, true)
+	input := K8sContext{
+		ID:      "encrypted-context",
+		Name:    "cluster",
+		Auth:    sql.Map{"token": "auth-token-secret"},
+		Cluster: sql.Map{"certificate-authority-data": "cluster-cert-secret"},
+	}
+	if _, err := persister.SaveMesheryK8sContext(input); err != nil {
+		t.Fatalf("SaveMesheryK8sContext: %v", err)
+	}
+	if input.Auth["token"] != "auth-token-secret" || input.Cluster["certificate-authority-data"] != "cluster-cert-secret" {
+		t.Fatalf("save mutated caller context: %#v", input)
+	}
+
+	var stored K8sContext
+	if err := persister.DB.Where("id = ?", input.ID).First(&stored).Error; err != nil {
+		t.Fatalf("read stored context: %v", err)
+	}
+	storedAuth := map[string]interface{}(stored.Auth)
+	storedCluster := map[string]interface{}(stored.Cluster)
+	authEnvelope, authOK := stored.Auth["__enc_v1"].(string)
+	clusterEnvelope, clusterOK := stored.Cluster["__enc_v1"].(string)
+	if !authOK || !clusterOK || !serverutils.IsEncryptedMapAtRest(storedAuth) ||
+		!serverutils.IsEncryptedMapAtRest(storedCluster) {
+		t.Fatalf("expected auth and cluster envelopes in datastore: auth=%#v cluster=%#v", stored.Auth, stored.Cluster)
+	}
+	if strings.Contains(authEnvelope, "auth-token-secret") || strings.Contains(clusterEnvelope, "cluster-cert-secret") {
+		t.Fatal("datastore contains plaintext Kubernetes credentials")
+	}
+
+	got, err := persister.GetMesheryK8sContext(input.ID)
+	if err != nil {
+		t.Fatalf("GetMesheryK8sContext: %v", err)
+	}
+	if got.Auth["token"] != "auth-token-secret" || got.Cluster["certificate-authority-data"] != "cluster-cert-secret" {
+		t.Fatalf("unexpected decrypted context: auth=%#v cluster=%#v", got.Auth, got.Cluster)
+	}
+
+	response, err := persister.GetMesheryK8sContexts("", "", 0, 10)
+	if err != nil {
+		t.Fatalf("GetMesheryK8sContexts: %v", err)
+	}
+	var page MesheryK8sContextPage
+	if err := json.Unmarshal(response, &page); err != nil {
+		t.Fatalf("decode context page: %v", err)
+	}
+	if len(page.Contexts) != 1 || page.Contexts[0].Auth["token"] != "auth-token-secret" ||
+		page.Contexts[0].Cluster["certificate-authority-data"] != "cluster-cert-secret" {
+		t.Fatalf("unexpected context page: %#v", page.Contexts)
+	}
+
+	t.Setenv(serverutils.EnvDatastoreEncryptionKey, "")
+	if _, err := persister.GetMesheryK8sContext(input.ID); err == nil {
+		t.Fatal("expected encrypted context read to fail without the key")
+	}
+	if response, err := persister.GetMesheryK8sContexts("", "", 0, 10); err == nil || response != nil {
+		t.Fatalf("expected encrypted context page read to fail without the key, got (%s, %v)", response, err)
 	}
 }
 

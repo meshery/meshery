@@ -2,8 +2,11 @@ package models
 
 import (
 	"encoding/json"
+	"fmt"
 	"strings"
 
+	"github.com/meshery/meshery/server/helpers/utils"
+	"github.com/meshery/meshery/server/internal/sql"
 	"github.com/meshery/meshery/server/models/connections"
 	"github.com/meshery/meshkit/database"
 	"gorm.io/gorm"
@@ -72,6 +75,12 @@ func (mkcp *MesheryK8sContextPersister) GetMesheryK8sContextsWithStatus(search, 
 		return nil, ErrDBRead(err)
 	}
 
+	for _, ctx := range contexts {
+		if err := decryptK8sContext(ctx); err != nil {
+			return nil, ErrDBRead(err)
+		}
+	}
+
 	mesheryK8sContextPage := MesheryK8sContextPage{
 		Page:       page,
 		PageSize:   pageSize,
@@ -99,6 +108,10 @@ func (mkcp *MesheryK8sContextPersister) SaveMesheryK8sContext(mkc K8sContext) (c
 		mkc.ID = id
 	}
 
+	if err := encryptK8sContext(&mkc); err != nil {
+		return conn, err
+	}
+
 	// Perform the operation in a transaction
 	err := mkcp.DB.Transaction(func(tx *gorm.DB) error {
 		var mesheryK8sContext K8sContext
@@ -121,8 +134,47 @@ func (mkcp *MesheryK8sContextPersister) GetMesheryK8sContext(id string) (K8sCont
 
 	err := mkcp.DB.Where("id = ?", id).First(&mesheryK8sContext).Error
 	if err == nil {
-		return mesheryK8sContext, nil
+		return mesheryK8sContext, decryptK8sContext(&mesheryK8sContext)
 	}
 	err = mkcp.DB.Where("connection_id = ?", id).First(&mesheryK8sContext).Error
-	return mesheryK8sContext, err
+	if err != nil {
+		return mesheryK8sContext, err
+	}
+	return mesheryK8sContext, decryptK8sContext(&mesheryK8sContext)
+}
+
+func encryptK8sContext(ctx *K8sContext) error {
+	if ctx.Auth != nil {
+		encrypted, err := utils.EncryptMapAtRest(map[string]interface{}(ctx.Auth))
+		if err != nil {
+			return fmt.Errorf("encrypt Kubernetes context auth: %w", err)
+		}
+		ctx.Auth = sql.Map(encrypted)
+	}
+	if ctx.Cluster != nil {
+		encrypted, err := utils.EncryptMapAtRest(map[string]interface{}(ctx.Cluster))
+		if err != nil {
+			return fmt.Errorf("encrypt Kubernetes context cluster: %w", err)
+		}
+		ctx.Cluster = sql.Map(encrypted)
+	}
+	return nil
+}
+
+func decryptK8sContext(ctx *K8sContext) error {
+	if ctx.Auth != nil {
+		decrypted, err := utils.DecryptMapAtRest(map[string]interface{}(ctx.Auth))
+		if err != nil {
+			return fmt.Errorf("decrypt Kubernetes context %s auth: %w", ctx.ID, err)
+		}
+		ctx.Auth = sql.Map(decrypted)
+	}
+	if ctx.Cluster != nil {
+		decrypted, err := utils.DecryptMapAtRest(map[string]interface{}(ctx.Cluster))
+		if err != nil {
+			return fmt.Errorf("decrypt Kubernetes context %s cluster: %w", ctx.ID, err)
+		}
+		ctx.Cluster = sql.Map(decrypted)
+	}
+	return nil
 }

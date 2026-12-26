@@ -34,10 +34,13 @@ Credentials can be:
 
 Meshery takes several measures to protect your credentials:
 
-- Credentials are encrypted at rest
 - Access is controlled through fine-grained permissions
-- Credentials are never exposed in logs or API responses
+- Credential reads can return secrets to the owning user; Meshery does not log credential secrets
 - Support for secret management integration
+
+Optional at-rest encryption for local-provider credential secrets and
+Kubernetes context auth/cluster data is described in
+[Security Hardening]({{< ref "installation/production/security-hardening.md" >}}).
 
 ### Using Credentials with Connections
 

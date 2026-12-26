@@ -121,6 +121,11 @@ func run() int {
 		return 1
 	}
 
+	if err := utils.ValidateAtRestEncryptionConfig(); err != nil {
+		log.Error(fmt.Errorf("invalid datastore encryption configuration: %w", err))
+		return 1
+	}
+
 	// operatingSystem, err := exec.Command("uname", "-s").Output()
 	// if err != nil {
 	// 	logrus.Error(err)
