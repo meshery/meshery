@@ -7,18 +7,19 @@ import (
 	"io"
 )
 
-const maxResponseSize = 16 << 20 // 16 MiB
+// MaxResponseSize bounds the upstream data accepted for one telemetry result.
+const MaxResponseSize = 16 << 20 // 16 MiB
 
 // ErrResponseTooLarge identifies an upstream response that cannot be returned intact.
 var ErrResponseTooLarge = errors.New("response exceeds 16 MiB limit")
 
 // ReadBody reads one extra byte so an oversized response cannot look successful.
 func ReadBody(body io.Reader) ([]byte, error) {
-	data, err := io.ReadAll(io.LimitReader(body, maxResponseSize+1))
+	data, err := io.ReadAll(io.LimitReader(body, MaxResponseSize+1))
 	if err != nil {
 		return nil, err
 	}
-	if len(data) > maxResponseSize {
+	if len(data) > MaxResponseSize {
 		return nil, ErrResponseTooLarge
 	}
 	return data, nil

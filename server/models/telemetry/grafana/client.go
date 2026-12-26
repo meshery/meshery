@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/url"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -187,31 +188,47 @@ func (c *Client) Health(ctx context.Context) (*HealthInfo, error) {
 func (c *Client) SearchBoards(ctx context.Context, query string) ([]BoardSummary, error) {
 	q := url.Values{}
 	q.Set("type", "dash-db")
-	q.Set("limit", "5000")
+	const pageSize = 5000
+	q.Set("limit", strconv.Itoa(pageSize))
 	if strings.TrimSpace(query) != "" {
 		q.Set("query", query)
 	}
-	body, err := c.do(ctx, http.MethodGet, "/api/search", q)
-	if err != nil {
-		return nil, err
-	}
-	var hits []rawSearchHit
-	if err := json.Unmarshal(body, &hits); err != nil {
-		return nil, fmt.Errorf("grafana: decode search response: %w", err)
-	}
-	boards := make([]BoardSummary, 0, len(hits))
-	for _, h := range hits {
-		if h.Type != "" && h.Type != "dash-db" {
-			continue
+	// Keep the original request deadline and response budget across pages.
+	ctx, cancel := context.WithTimeout(ctx, defaultTimeout)
+	defer cancel()
+	remaining := telemetry.MaxResponseSize
+	boards := make([]BoardSummary, 0)
+	for page := 1; ; page++ {
+		q.Set("page", strconv.Itoa(page))
+		body, err := c.do(ctx, http.MethodGet, "/api/search", q)
+		if err != nil {
+			return nil, err
 		}
-		boards = append(boards, BoardSummary{
-			UID:   h.UID,
-			Title: h.Title,
-			URL:   h.URL,
-			Tags:  h.Tags,
-		})
+		var hits []rawSearchHit
+		if err := json.Unmarshal(body, &hits); err != nil {
+			return nil, fmt.Errorf("grafana: decode search response: %w", err)
+		}
+		if len(hits) != 0 {
+			remaining -= len(body)
+			if remaining < 0 {
+				return nil, fmt.Errorf("grafana: board search: %w; narrow the search", ErrResponseTooLarge)
+			}
+		}
+		for _, h := range hits {
+			if h.Type != "" && h.Type != "dash-db" {
+				continue
+			}
+			boards = append(boards, BoardSummary{
+				UID:   h.UID,
+				Title: h.Title,
+				URL:   h.URL,
+				Tags:  h.Tags,
+			})
+		}
+		if len(hits) < pageSize {
+			return boards, nil
+		}
 	}
-	return boards, nil
 }
 
 // GetBoard fetches a single dashboard by UID and normalizes it to a Board.

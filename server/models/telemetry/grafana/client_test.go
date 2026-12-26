@@ -136,6 +136,68 @@ func TestSearchBoards(t *testing.T) {
 	}
 }
 
+func TestSearchBoardsPagination(t *testing.T) {
+	for _, tc := range []struct {
+		name         string
+		count, pages int
+		failSecond   bool
+	}{
+		{"short page", 4999, 1, false},
+		{"full page then empty", 5000, 2, false},
+		{"full page then one", 5001, 2, false},
+		{"second page fails", 5001, 2, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			calls := 0
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				calls++
+				q := r.URL.Query()
+				page := q.Get("page")
+				if page == "" {
+					page = "1"
+				} // Grafana defaults to the first page.
+				if calls > tc.pages || q.Get("query") != "Operations" || q.Get("type") != "dash-db" || q.Get("limit") != "5000" || page != strconv.Itoa(calls) {
+					t.Errorf("unexpected request %d: %s", calls, r.URL)
+					http.Error(w, "unexpected request", http.StatusBadRequest)
+					return
+				}
+				if tc.failSecond && calls == 2 {
+					http.Error(w, "unavailable", http.StatusServiceUnavailable)
+					return
+				}
+				hits := make([]rawSearchHit, 0)
+				for i := (calls - 1) * 5000; i < min(calls*5000, tc.count); i++ {
+					hits = append(hits, rawSearchHit{UID: strconv.Itoa(i), Type: "dash-db"})
+				}
+				// The upstream page length includes filtered rows.
+				if calls == 1 {
+					hits[0].Type = "dash-folder"
+				}
+				_ = json.NewEncoder(w).Encode(hits)
+			}))
+			defer srv.Close()
+			boards, err := New(srv.URL, "", nil).SearchBoards(context.Background(), "Operations")
+			if calls != tc.pages {
+				t.Errorf("requests = %d, want %d", calls, tc.pages)
+			}
+			if tc.failSecond {
+				if StatusCode(err) != http.StatusServiceUnavailable || boards != nil {
+					t.Fatalf("wanted page-2 error and no partial result, got %v and %d boards", err, len(boards))
+				}
+				return
+			}
+			if err != nil || len(boards) != tc.count-1 {
+				t.Fatalf("got %d boards, err %v", len(boards), err)
+			}
+			for i, board := range boards {
+				if board.UID != strconv.Itoa(i+1) {
+					t.Fatalf("board %d has UID %q", i, board.UID)
+				}
+			}
+		})
+	}
+}
+
 func TestGetBoardNormalizesPanelsAndDatasources(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write([]byte(`{"dashboard":{
