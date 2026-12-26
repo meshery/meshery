@@ -82,9 +82,7 @@ func RegisterK8sMeshModelComponents(provider *models.Provider, _ context.Context
 		var isRegistranError bool
 		var isModelError bool
 		writeK8sMetadata(&c, reg)
-		if models.K8sMeshModelMetadata.Capabilities != nil {
-			c.Capabilities = models.K8sMeshModelMetadata.Capabilities
-		}
+		applyTemplateCapabilities(&c)
 		isRegistranError, isModelError, err = reg.RegisterEntity(registry.RegistrantHostToV1beta3(connection.Connection{
 			Kind:     "kubernetes",
 			Type:     "registry",
@@ -123,6 +121,16 @@ func RegisterK8sMeshModelComponents(provider *models.Provider, _ context.Context
 		return models.NewErrPartialRegistration(genErr)
 	}
 	return nil
+}
+
+// applyTemplateCapabilities gives a component the template's capabilities when it
+// belongs to the Kubernetes model. writeK8sMetadata may take the model of a registry
+// definition for another model, so the check is made on the component's final model.
+func applyTemplateCapabilities(comp *component.ComponentDefinition) {
+	if models.K8sMeshModelMetadata.Capabilities == nil || comp.Model == nil || comp.Model.Name != models.K8sMeshModelMetadata.ModelName {
+		return
+	}
+	comp.Capabilities = models.K8sMeshModelMetadata.Capabilities
 }
 
 func writeK8sMetadata(comp *component.ComponentDefinition, reg *registry.RegistryManager) {
