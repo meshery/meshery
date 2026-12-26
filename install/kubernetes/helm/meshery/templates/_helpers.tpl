@@ -47,7 +47,7 @@ app.kubernetes.io/managed-by: {{ .Release.Service }}
 Selector labels
 */}}
 {{- define "meshery.selectorLabels" -}}
-app.kubernetes.io/name: {{ include "meshery.name" . }}
+app.kubernetes.io/name: {{ include "meshery.name" . | quote }}
 app.kubernetes.io/instance: {{ .Release.Name | quote }}
 {{- end -}}
 
