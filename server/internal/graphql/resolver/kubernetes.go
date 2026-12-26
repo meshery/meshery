@@ -2,11 +2,12 @@ package resolver
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"strings"
 
 	"github.com/meshery/meshery/server/internal/graphql/model"
 	"github.com/meshery/meshery/server/models"
-	meshkitKube "github.com/meshery/meshkit/utils/kubernetes"
 	"github.com/meshery/meshkit/utils/kubernetes/describe"
 )
 
@@ -35,7 +36,52 @@ func (r *Resolver) getAvailableNamespaces(ctx context.Context, provider models.P
 	return modelnamespaces, nil
 }
 
-func (r *Resolver) getKubectlDescribe(_ context.Context, name, kind, namespace string) (*model.KctlDescribeDetails, error) {
+// errMultipleK8sContexts is returned when no k8scontextID is given and more than
+// one Kubernetes context is available, so the target cluster is ambiguous.
+var errMultipleK8sContexts = errors.New("multiple Kubernetes contexts are available, k8scontextID must be specified")
+
+func resolveKubectlDescribeContext(ctx context.Context, k8scontextID *string) (models.K8sContext, error) {
+	var ctxID string
+	if k8scontextID != nil {
+		ctxID = strings.TrimSpace(*k8scontextID)
+	}
+
+	if ctxID != "" {
+		allContexts, _ := ctx.Value(models.AllKubeClusterKey).([]*models.K8sContext)
+		for _, kctx := range allContexts {
+			if kctx != nil && kctx.ID == ctxID {
+				return *kctx, nil
+			}
+		}
+		return models.K8sContext{}, fmt.Errorf("kubernetes context %q not found", ctxID)
+	}
+
+	if selected, ok := ctx.Value(models.KubeClustersKey).([]models.K8sContext); ok && len(selected) > 0 {
+		if len(selected) > 1 {
+			return models.K8sContext{}, errMultipleK8sContexts
+		}
+		return selected[0], nil
+	}
+
+	var available []models.K8sContext
+	if allContexts, ok := ctx.Value(models.AllKubeClusterKey).([]*models.K8sContext); ok {
+		for _, kctx := range allContexts {
+			if kctx != nil {
+				available = append(available, *kctx)
+			}
+		}
+	}
+	switch len(available) {
+	case 0:
+		return models.K8sContext{}, ErrEmptyCurrentK8sContext
+	case 1:
+		return available[0], nil
+	default:
+		return models.K8sContext{}, errMultipleK8sContexts
+	}
+}
+
+func (r *Resolver) getKubectlDescribe(ctx context.Context, name, kind, namespace string, k8scontextID *string) (*model.KctlDescribeDetails, error) {
 	var ResourceMap = map[string]describe.DescribeType{
 		"pod":                       describe.Pod,
 		"deployment":                describe.Deployment,
@@ -73,15 +119,33 @@ func (r *Resolver) getKubectlDescribe(_ context.Context, name, kind, namespace s
 		Type:      ResourceMap[strings.ToLower(kind)],
 	}
 
-	client, err := meshkitKube.New([]byte(""))
+	k8scontext, err := resolveKubectlDescribeContext(ctx, k8scontextID)
 	if err != nil {
-		r.Log.Error(model.ErrMesheryClient(err))
+		if r.Log != nil {
+			r.Log.Error(err)
+		}
 		return nil, err
+	}
+
+	client, err := k8scontext.GenerateKubeHandler()
+	if err != nil {
+		if r.Log != nil {
+			r.Log.Error(model.ErrMesheryClient(err))
+		}
+		return nil, err
+	}
+	if client == nil || client.KubeClient == nil {
+		if r.Log != nil {
+			r.Log.Error(ErrNilClient)
+		}
+		return nil, ErrNilClient
 	}
 
 	details, err := describe.Describe(client, options)
 	if err != nil {
-		r.Log.Error(ErrKubectlDescribe(err))
+		if r.Log != nil {
+			r.Log.Error(ErrKubectlDescribe(err))
+		}
 		return nil, err
 	}
 

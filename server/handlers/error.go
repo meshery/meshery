@@ -703,11 +703,12 @@ func ErrParsePattern(err error) error {
 	return errors.New(ErrParsePatternCode, errors.Alert, []string{"Error failed to parse pattern file"}, []string{err.Error()}, []string{}, []string{})
 }
 
-// ErrConvertPattern wraps failures in the in-place schema migration that
-// converts a stored design from an older schema version (e.g. v1alpha2)
-// to the current v1beta3 PatternFile shape. Emitted with HTTP 500
-// because the failure originates server-side during a download/view of
-// an already-persisted design, not from caller input.
+// ErrConvertPattern wraps failures converting a design from an older
+// schema version (e.g. v1alpha2) to the current v1beta3 PatternFile
+// shape. The HTTP status returned for this error is determined by the
+// calling handler: 400 when PatternFileHandler converts client-supplied
+// patternFile input, and 500 when migrating an already-persisted design
+// server-side during download, clone, or view.
 func ErrConvertPattern(err error) error {
 	return errors.New(ErrConvertPatternCode, errors.Alert, []string{"Failed to migrate design to current schema version"}, []string{err.Error()}, []string{"The persisted design is in an older schema version (e.g. v1alpha2) whose ConvertFrom path rejected one of its fields.", "A field present in the older schema has no clean mapping to the current v1beta3 PatternFile shape."}, []string{"Inspect server logs for the underlying conversion error. If the design is irrecoverable, re-import its source content via the design import endpoint, which re-runs the full conversion pipeline."})
 }

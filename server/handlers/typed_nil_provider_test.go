@@ -2,15 +2,19 @@ package handlers
 
 import (
 	"bytes"
+	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/gofrs/uuid"
 	"github.com/gorilla/mux"
 	"github.com/meshery/meshery/server/models"
 	"github.com/meshery/meshkit/logger"
+	"github.com/meshery/meshkit/models/events"
 )
 
 func TestHandlers_NilAndTypedNilProvider(t *testing.T) {
@@ -163,6 +167,14 @@ func TestHandlers_NilAndTypedNilProvider(t *testing.T) {
 						h.K8sRegistrationHandler(w, req, nil, &models.User{}, p)
 					},
 				},
+				{
+					name:     "handlePatternPOST",
+					req:      newReq(http.MethodPost, "/api/pattern", []byte(`{invalid-json`), nil),
+					wantBody: ErrNilProviderCode,
+					invoke: func(w http.ResponseWriter, req *http.Request, p models.Provider) {
+						h.handlePatternPOST(w, req, nil, &models.User{}, p)
+					},
+				},
 			}
 
 			for _, cc := range cases {
@@ -220,6 +232,136 @@ func TestHandlers_TypedNilProviderPrecedence(t *testing.T) {
 				h.addK8SConfig(nil, nil, rr, req, tc.provider)
 				if rr.Code != http.StatusUnauthorized {
 					t.Fatalf("expected status %d, got %d (body: %s)", http.StatusUnauthorized, rr.Code, rr.Body.String())
+				}
+			})
+
+			t.Run("handlePatternPOST nil user before provider", func(t *testing.T) {
+				rr := httptest.NewRecorder()
+				req := httptest.NewRequest(http.MethodPost, "/api/pattern", nil)
+				h.handlePatternPOST(rr, req, nil, nil, tc.provider)
+				if rr.Code != http.StatusUnauthorized {
+					t.Fatalf("expected status %d, got %d (body: %s)", http.StatusUnauthorized, rr.Code, rr.Body.String())
+				}
+			})
+
+			t.Run("handlePatternPOST nil logger with typed-nil provider", func(t *testing.T) {
+				rr := httptest.NewRecorder()
+				req := httptest.NewRequest(http.MethodPost, "/api/pattern", bytes.NewReader([]byte(`{invalid-json`)))
+				h.handlePatternPOST(rr, req, nil, &models.User{}, tc.provider)
+				if rr.Code != http.StatusInternalServerError {
+					t.Fatalf("expected status %d, got %d (body: %s)", http.StatusInternalServerError, rr.Code, rr.Body.String())
+				}
+				if !strings.Contains(rr.Body.String(), ErrNilProviderCode) {
+					t.Fatalf("expected body to contain %q, got %s", ErrNilProviderCode, rr.Body.String())
+				}
+			})
+		})
+	}
+}
+
+var typedNilPersistEventCalls atomic.Int64
+
+type typedNilPersistEventSpy struct {
+	models.Provider
+}
+
+func (p *typedNilPersistEventSpy) PersistEvent(_ events.Event, _ string) (models.PersistedEvent, error) {
+	typedNilPersistEventCalls.Add(1)
+	return models.PersistedEvent{}, errors.New("PersistEvent must not be called on typed-nil provider")
+}
+
+func snapshotEvent(t *testing.T, event *events.Event) []byte {
+	t.Helper()
+	data, err := json.Marshal(event)
+	if err != nil {
+		t.Fatalf("failed to marshal event snapshot: %v", err)
+	}
+	return data
+}
+
+func TestEventHelpers_NilAndTypedNilProvider(t *testing.T) {
+	log, err := logger.New("typed-nil-event-helpers-test", logger.Options{})
+	if err != nil {
+		t.Fatalf("failed to create logger: %v", err)
+	}
+	h := &Handler{log: log}
+	userID := uuid.Must(uuid.NewV4())
+	systemID := uuid.Must(uuid.NewV4())
+	eventBuilder := events.NewEvent().FromOwner(userID).FromSystem(systemID).WithCategory("pattern").WithAction("create")
+	event := eventBuilder.WithSeverity(events.Error).WithDescription("test event").Build()
+	event.Metadata = map[string]interface{}{
+		"key":    "value",
+		"nested": map[string]interface{}{"inner": "value"},
+	}
+	sampleErr := errors.New("boom")
+
+	var localNil *models.DefaultLocalProvider
+	var remoteNil *models.RemoteProvider
+	var spyNil *typedNilPersistEventSpy
+
+	providerClasses := []struct {
+		name     string
+		provider models.Provider
+	}{
+		{name: "untyped nil", provider: nil},
+		{name: "typed-nil DefaultLocalProvider", provider: localNil},
+		{name: "typed-nil RemoteProvider", provider: remoteNil},
+		{name: "typed-nil PersistEvent spy", provider: spyNil},
+	}
+
+	for _, tc := range providerClasses {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Run("logErrorGettingUserToken", func(t *testing.T) {
+				beforeCalls := typedNilPersistEventCalls.Load()
+				rr := httptest.NewRecorder()
+				h.logErrorGettingUserToken(rr, tc.provider, sampleErr, userID, eventBuilder)
+				if rr.Code != http.StatusInternalServerError {
+					t.Fatalf("expected status %d, got %d (body: %s)", http.StatusInternalServerError, rr.Code, rr.Body.String())
+				}
+				if !strings.Contains(rr.Body.String(), ErrRetrieveUserTokenCode) {
+					t.Fatalf("expected body to contain %q, got %s", ErrRetrieveUserTokenCode, rr.Body.String())
+				}
+				if got := typedNilPersistEventCalls.Load(); got != beforeCalls {
+					t.Fatalf("expected PersistEvent not to be called, got %d call(s)", got-beforeCalls)
+				}
+			})
+
+			t.Run("logErrorParsingRequestBody", func(t *testing.T) {
+				beforeCalls := typedNilPersistEventCalls.Load()
+				rr := httptest.NewRecorder()
+				h.logErrorParsingRequestBody(rr, tc.provider, sampleErr, userID, eventBuilder)
+				if rr.Code != http.StatusBadRequest {
+					t.Fatalf("expected status %d, got %d (body: %s)", http.StatusBadRequest, rr.Code, rr.Body.String())
+				}
+				if !strings.Contains(rr.Body.String(), ErrRequestBodyCode) {
+					t.Fatalf("expected body to contain %q, got %s", ErrRequestBodyCode, rr.Body.String())
+				}
+				if got := typedNilPersistEventCalls.Load(); got != beforeCalls {
+					t.Fatalf("expected PersistEvent not to be called, got %d call(s)", got-beforeCalls)
+				}
+			})
+
+			t.Run("persistAndPublish", func(t *testing.T) {
+				beforeCalls := typedNilPersistEventCalls.Load()
+				before := snapshotEvent(t, event)
+				h.persistAndPublish(tc.provider, "", userID, event)
+				if got := typedNilPersistEventCalls.Load(); got != beforeCalls {
+					t.Fatalf("expected PersistEvent not to be called, got %d call(s)", got-beforeCalls)
+				}
+				if after := snapshotEvent(t, event); !bytes.Equal(before, after) {
+					t.Fatalf("expected event to remain unchanged, got %s (want %s)", after, before)
+				}
+			})
+
+			t.Run("persistAndPublishEvent", func(t *testing.T) {
+				beforeCalls := typedNilPersistEventCalls.Load()
+				before := snapshotEvent(t, event)
+				persistAndPublishEvent(log, tc.provider, "", nil, userID, event)
+				if got := typedNilPersistEventCalls.Load(); got != beforeCalls {
+					t.Fatalf("expected PersistEvent not to be called, got %d call(s)", got-beforeCalls)
+				}
+				if after := snapshotEvent(t, event); !bytes.Equal(before, after) {
+					t.Fatalf("expected event to remain unchanged, got %s (want %s)", after, before)
 				}
 			})
 		})

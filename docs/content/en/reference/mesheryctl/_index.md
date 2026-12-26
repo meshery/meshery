@@ -22,6 +22,7 @@ Meshery CLI commands are categorized by function, which are:
 - [`mesheryctl component`](#meshery-components) - Fundamental building block used to represent and define the infrastructure under management
 - [`mesheryctl registry`](#meshery-registry-management) - Model Database: Manage the state and contents of Meshery's internal registry of capabilities.
 - [`mesheryctl environment`](#meshery-environment) - Logical group of connections and their associated credentials.
+- [`mesheryctl event`](#meshery-events) - View the events recorded by Meshery, as shown in the notification center.
 - [`mesheryctl connection`](#meshery-connection) - Managed or unmanaged resources that either through discovery or manual entry are tracked by Meshery.
 - [`mesheryctl organization`](#meshery-organization) - Manage and interact with registered organizations.
 - [`mesheryctl relationship`](#meshery-relationship) - View and manage relationships registered in Meshery.
@@ -90,6 +91,10 @@ Installation, troubleshooting and debugging of Meshery and its adapters
 ### Environment Connections
 
 {{< mesheryctl-command-table command="environment-connection" >}}
+
+## Meshery Events
+
+{{< mesheryctl-command-table command="event" >}}
 
 ## Meshery Connection
 

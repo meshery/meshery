@@ -55,7 +55,7 @@
       ],
       "suggestedRemediation": [
         "Provide a file path/design name.",
-        "Usage: mesheryctl design undeploy -f [filepath]\nExample: mesheryctl design undeploy -f ./pattern.yml\nDescription: Undeploy design"
+        "Usage: mesheryctl design undeploy -f [file | URL]\nExample: mesheryctl design undeploy -f ./pattern.yml\nDescription: Undeploy design"
       ]
     },
     {
@@ -223,7 +223,7 @@
       "numericCode": "1017",
       "severity": "fatal",
       "shortDescription": "Unable to communicate with Meshery server",
-      "longDescription": "Unable to communicate with Meshery server. See https://docs.meshery.io for help getting started with Meshery",
+      "longDescription": "Unable to communicate with Meshery server",
       "suggestedRemediation": [
         "See https://docs.meshery.io for help getting started with Meshery"
       ]
@@ -691,7 +691,7 @@
         "The JSON format from the response body is not valid."
       ],
       "suggestedRemediation": [
-        "Ensure a valid JSON is provided for processing."
+        "Ensure a valid JSON is provided for processing"
       ]
     },
     {
@@ -1191,7 +1191,7 @@
         "Unable to provide a free port to connect to a kubernetes cluster"
       ],
       "suggestedRemediation": [
-        "Ensure your Meshery Server is running,",
+        "Ensure your Meshery Server is running",
         "Ensure mesheryctl is connected to kubernetes cluster with `mesheryctl system check`"
       ]
     },
@@ -1884,6 +1884,7 @@
       "numericCode": "1123",
       "severity": "alert",
       "shortDescription": "Error creating file",
+      "longDescription": "Failed to create the file at path",
       "probableCause": [
         "Insufficient disk space",
         "Filepath could be invalid",
@@ -1905,7 +1906,7 @@
       "numericCode": "1124",
       "severity": "alert",
       "shortDescription": "Error retrieving user home/root directory",
-      "longDescription": "Failed to retrieve the home/root directory,",
+      "longDescription": "Failed to retrieve the home/root directory",
       "probableCause": [
         "Operating system environment issue or insufficient permissions."
       ],
@@ -3483,13 +3484,13 @@
       "severity": "alert",
       "shortDescription": "Failed to check if Meshery is running",
       "probableCause": [
-        "You are not on correct context.",
-        "Meshery is not reachable.",
-        "There might be some issue with your Docker or Kubernetes environment."
+        "You are not on correct context",
+        "Meshery is not reachable",
+        "There might be some issue with your Docker or Kubernetes environment"
       ],
       "suggestedRemediation": [
-        "Please ensure Meshery is installed.",
-        "Validate that you are in the correct context."
+        "Please ensure Meshery is installed",
+        "Validate that you are in the correct context"
       ]
     },
     {
@@ -3961,7 +3962,7 @@
         "The token or the target context may not exist in meshconfig, or meshconfig could not be read or written."
       ],
       "suggestedRemediation": [
-        "Verify the token exists with `mesheryctl system token list` (create it with `mesheryctl system token create \u003ctoken-name\u003e`), verify the target context exists with `mesheryctl system context view`, and ensure your meshconfig file is accessible."
+        "Verify the token exists with `mesheryctl system token list` (create it with `mesheryctl system token create <token-name>`), verify the target context exists with `mesheryctl system context view`, and ensure your meshconfig file is accessible."
       ]
     },
     {
@@ -3978,7 +3979,7 @@
         "Assigning the token to the target context failed, and deleting the newly created token during rollback also failed."
       ],
       "suggestedRemediation": [
-        "Remove the orphaned token from meshconfig or run `mesheryctl system token delete \u003ctoken-name\u003e`, and verify the target context exists with `mesheryctl system context view`."
+        "Remove the orphaned token from meshconfig or run `mesheryctl system token delete <token-name>`, and verify the target context exists with `mesheryctl system context view`."
       ]
     },
     {
@@ -4540,7 +4541,7 @@
         "The decoded service account key is not valid JSON or is missing fields"
       ],
       "suggestedRemediation": [
-        "Pass the service account key JSON base64-encoded, for example \"$(base64 \u003c service-account.json)\"",
+        "Pass the service account key JSON base64-encoded, for example \"$(base64 < service-account.json)\"",
         "Download a fresh key for the service account from the Google Cloud console"
       ]
     },
@@ -4560,6 +4561,23 @@
       ],
       "suggestedRemediation": [
         "Run `mesheryctl system dashboard --port-forward` to access Meshery UI via port-forwarding"
+      ]
+    },
+    {
+      "code": "mesheryctl-1292",
+      "moniker": "ErrSignupPromptCode",
+      "component": {
+        "name": "mesheryctl",
+        "type": "client"
+      },
+      "numericCode": "1292",
+      "severity": "alert",
+      "shortDescription": "Could not read sign-up input",
+      "probableCause": [
+        "The terminal input closed or could not be read, for example because it is not an interactive terminal"
+      ],
+      "suggestedRemediation": [
+        "Run `mesheryctl system signup` from an interactive terminal, or use `mesheryctl system signup start` with flags in scripts"
       ]
     },
     {
@@ -4707,6 +4725,24 @@
       "suggestedRemediation": [
         "Act on the server's message and try again",
         "If the environment is missing, check its ID with `mesheryctl environment list --orgId [orgId]`"
+      ]
+    },
+    {
+      "code": "mesheryctl-1302",
+      "moniker": "ErrDesignValidationFailedCode",
+      "component": {
+        "name": "mesheryctl",
+        "type": "client"
+      },
+      "numericCode": "1302",
+      "severity": "alert",
+      "shortDescription": "Meshery Server could not deploy the design",
+      "probableCause": [
+        "Meshery Server rejected the design during validation, or hit an internal error while deploying it"
+      ],
+      "suggestedRemediation": [
+        "Fix the reported component configuration, or rerun with --skip-validation to deploy without server-side validation",
+        "Check `mesheryctl system logs` if the design configuration is valid, since the server may have failed while deploying it"
       ]
     }
   ],
