@@ -113,6 +113,8 @@ func TestExportModelToFile(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			defer utils.ResetCommandFlags(ModelCmd, t)
 			outputDir := t.TempDir()
+			// Exporting the same model again replaces its previous archive.
+			require.NoError(t, os.WriteFile(filepath.Join(outputDir, tc.file), []byte("old archive"), 0o600))
 			args := []string{"export", modelName, "--output-location", outputDir}
 
 			// Must match the URL export.go requests: httpmock answers only an exact match.
@@ -134,10 +136,24 @@ func TestExportModelToFile(t *testing.T) {
 			buf := utils.SetupMeshkitLoggerTesting(t, false)
 			ModelCmd.SetArgs(args)
 			ModelCmd.SetOut(buf)
-			require.NoError(t, ModelCmd.Execute())
+			err := ModelCmd.Execute()
+
+			if refusesArchiveReplacement() {
+				require.ErrorContains(t, err, "cannot guarantee native ACL preservation")
+				got, readErr := os.ReadFile(filepath.Join(outputDir, tc.file))
+				require.NoError(t, readErr)
+				assert.Equal(t, "old archive", string(got))
+				return
+			}
+			require.NoError(t, err)
 			got, err := os.ReadFile(filepath.Join(outputDir, tc.file))
 			require.NoError(t, err)
 			assert.Equal(t, exportedContent, got)
+			if runtime.GOOS != "windows" {
+				info, err := os.Stat(filepath.Join(outputDir, tc.file))
+				require.NoError(t, err)
+				assert.Equal(t, os.FileMode(0o600), info.Mode().Perm())
+			}
 			assert.Contains(t, buf.String(), "Exported model to")
 		})
 	}
