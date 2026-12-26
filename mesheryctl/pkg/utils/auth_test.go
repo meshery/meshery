@@ -1508,3 +1508,46 @@ func TestReadTokenFileErrors(t *testing.T) {
 		})
 	}
 }
+
+func TestAddAuthDetailsFileErrors(t *testing.T) {
+	tmpDir := t.TempDir()
+
+	tests := []struct {
+		name         string
+		path         string
+		expectUnauth bool
+	}{
+		{
+			name:         "missing auth file maps to unauthenticated",
+			path:         filepath.Join(tmpDir, "auth.json"), // never created
+			expectUnauth: true,
+		},
+		{
+			name:         "unreadable path is not reported as unauthenticated",
+			path:         tmpDir, // a directory, so ReadFile fails but not with "not exist"
+			expectUnauth: false,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			req, reqErr := http.NewRequest("GET", "http://localhost:9081/api/test", nil)
+			if reqErr != nil {
+				t.Fatalf("could not build request: %v", reqErr)
+			}
+
+			err := AddAuthDetails(req, tt.path)
+			if err == nil {
+				t.Fatal("expected an error, got nil")
+			}
+
+			isUnauth := errors.GetCode(err) == ErrUnauthenticatedCode
+			if isUnauth != tt.expectUnauth {
+				t.Errorf("expected unauthenticated=%v, got code %q", tt.expectUnauth, errors.GetCode(err))
+			}
+			if len(req.Cookies()) != 0 {
+				t.Errorf("expected no cookies on the request, got %d", len(req.Cookies()))
+			}
+		})
+	}
+}
