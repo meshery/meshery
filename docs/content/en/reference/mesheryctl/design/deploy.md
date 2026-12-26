@@ -36,7 +36,7 @@ Deploy design by providing file path
 <pre class='codeblock-pre'>
 <div class='codeblock'>
 <div class='clipboardjs'>
-mesheryctl design deploy -f [filepath]
+mesheryctl design deploy -f [filepath] --contexts [connection-id]
 
 </div>
 </div>
@@ -46,7 +46,17 @@ Deploy a saved design by name
 <pre class='codeblock-pre'>
 <div class='codeblock'>
 <div class='clipboardjs'>
-mesheryctl design deploy [design-name]
+mesheryctl design deploy [design-name] --contexts [connection-id]
+
+</div>
+</div>
+</pre> 
+
+Deploy design to every cluster connected to Meshery Server
+<pre class='codeblock-pre'>
+<div class='codeblock'>
+<div class='clipboardjs'>
+mesheryctl design deploy -f [filepath] --contexts all
 
 </div>
 </div>
@@ -56,9 +66,10 @@ mesheryctl design deploy [design-name]
 
 <pre class='codeblock-pre'>
 <div class='codeblock'>
-  -f, --file string   Path to design file
-  -h, --help          help for deploy
-      --skip-save     Skip saving a design
+      --contexts string   Kubernetes clusters to target: comma-separated connection IDs (see 'mesheryctl connection list --kind kubernetes'), or 'all' for every cluster connected to this Meshery Server
+  -f, --file string       Path to design file
+  -h, --help              help for deploy
+      --skip-save         Skip saving a design
 
 </div>
 </pre>

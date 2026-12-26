@@ -55,7 +55,7 @@
       ],
       "suggestedRemediation": [
         "Provide a file path/design name.",
-        "Usage: mesheryctl design undeploy -f [filepath]\nExample: mesheryctl design undeploy -f ./pattern.yml\nDescription: Undeploy design"
+        "Usage: mesheryctl design undeploy -f [file | URL]\nExample: mesheryctl design undeploy -f ./pattern.yml\nDescription: Undeploy design"
       ]
     },
     {
@@ -223,7 +223,7 @@
       "numericCode": "1017",
       "severity": "fatal",
       "shortDescription": "Unable to communicate with Meshery server",
-      "longDescription": "Unable to communicate with Meshery server. See https://docs.meshery.io for help getting started with Meshery",
+      "longDescription": "Unable to communicate with Meshery server",
       "suggestedRemediation": [
         "See https://docs.meshery.io for help getting started with Meshery"
       ]
@@ -691,7 +691,7 @@
         "The JSON format from the response body is not valid."
       ],
       "suggestedRemediation": [
-        "Ensure a valid JSON is provided for processing."
+        "Ensure a valid JSON is provided for processing"
       ]
     },
     {
@@ -1191,7 +1191,7 @@
         "Unable to provide a free port to connect to a kubernetes cluster"
       ],
       "suggestedRemediation": [
-        "Ensure your Meshery Server is running,",
+        "Ensure your Meshery Server is running",
         "Ensure mesheryctl is connected to kubernetes cluster with `mesheryctl system check`"
       ]
     },
@@ -1884,6 +1884,7 @@
       "numericCode": "1123",
       "severity": "alert",
       "shortDescription": "Error creating file",
+      "longDescription": "Failed to create the file at path",
       "probableCause": [
         "Insufficient disk space",
         "Filepath could be invalid",
@@ -1905,7 +1906,7 @@
       "numericCode": "1124",
       "severity": "alert",
       "shortDescription": "Error retrieving user home/root directory",
-      "longDescription": "Failed to retrieve the home/root directory,",
+      "longDescription": "Failed to retrieve the home/root directory",
       "probableCause": [
         "Operating system environment issue or insufficient permissions."
       ],
@@ -3483,13 +3484,13 @@
       "severity": "alert",
       "shortDescription": "Failed to check if Meshery is running",
       "probableCause": [
-        "You are not on correct context.",
-        "Meshery is not reachable.",
-        "There might be some issue with your Docker or Kubernetes environment."
+        "You are not on correct context",
+        "Meshery is not reachable",
+        "There might be some issue with your Docker or Kubernetes environment"
       ],
       "suggestedRemediation": [
-        "Please ensure Meshery is installed.",
-        "Validate that you are in the correct context."
+        "Please ensure Meshery is installed",
+        "Validate that you are in the correct context"
       ]
     },
     {
@@ -4563,6 +4564,23 @@
       ]
     },
     {
+      "code": "mesheryctl-1292",
+      "moniker": "ErrSignupPromptCode",
+      "component": {
+        "name": "mesheryctl",
+        "type": "client"
+      },
+      "numericCode": "1292",
+      "severity": "alert",
+      "shortDescription": "Could not read sign-up input",
+      "probableCause": [
+        "The terminal input closed or could not be read, for example because it is not an interactive terminal"
+      ],
+      "suggestedRemediation": [
+        "Run `mesheryctl system signup` from an interactive terminal, or use `mesheryctl system signup start` with flags in scripts"
+      ]
+    },
+    {
       "code": "mesheryctl-1293",
       "moniker": "ErrExportFilterCode",
       "component": {
@@ -4707,6 +4725,58 @@
       "suggestedRemediation": [
         "Act on the server's message and try again",
         "If the environment is missing, check its ID with `mesheryctl environment list --orgId [orgId]`"
+      ]
+    },
+    {
+      "code": "mesheryctl-1303",
+      "moniker": "ErrConfirmClusterRemovalCode",
+      "component": {
+        "name": "mesheryctl",
+        "type": "client"
+      },
+      "numericCode": "1303",
+      "severity": "alert",
+      "shortDescription": "Unable to read cluster removal confirmation. Pass --yes for non-interactive use",
+      "probableCause": [
+        "Interactive confirmation could not be read"
+      ],
+      "suggestedRemediation": [
+        "Pass --yes for non-interactive use"
+      ]
+    },
+    {
+      "code": "mesheryctl-1304",
+      "moniker": "ErrNoConnectedClustersCode",
+      "component": {
+        "name": "mesheryctl",
+        "type": "client"
+      },
+      "numericCode": "1304",
+      "severity": "alert",
+      "shortDescription": "No Kubernetes cluster is connected, so there is nothing to act on",
+      "longDescription": "The command acts on the Kubernetes clusters connected to this Meshery Server, and none are connected",
+      "probableCause": [
+        "Meshery has no connected Kubernetes clusters"
+      ],
+      "suggestedRemediation": [
+        "Connect a Kubernetes cluster using mesheryctl connection create --type \u003caks|eks|gke|minikube\u003e or the Meshery UI and retry"
+      ]
+    },
+    {
+      "code": "mesheryctl-1305",
+      "moniker": "ErrClusterSelectionCode",
+      "component": {
+        "name": "mesheryctl",
+        "type": "client"
+      },
+      "numericCode": "1305",
+      "severity": "alert",
+      "shortDescription": "No Kubernetes cluster was selected to act on",
+      "probableCause": [
+        "No cluster was named with --contexts, or a named cluster is not connected to this Meshery Server"
+      ],
+      "suggestedRemediation": [
+        "Pass --contexts with one or more connection IDs from 'mesheryctl connection list --kind kubernetes', or 'all' for every connected cluster"
       ]
     }
   ],

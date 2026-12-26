@@ -60,6 +60,7 @@ mesheryctl adapter remove linkerd --namespace linkerd-ns
 
 <pre class='codeblock-pre'>
 <div class='codeblock'>
+      --contexts string    Kubernetes clusters to target: comma-separated connection IDs (see 'mesheryctl connection list --kind kubernetes'), or 'all' for every cluster connected to this Meshery Server
   -h, --help               help for remove
   -n, --namespace string   Kubernetes namespace where the mesh is deployed (default "default")
   -y, --yes                (optional) assume yes for user interactive prompts.

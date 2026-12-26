@@ -31,7 +31,7 @@ Undeploy design by providing its ID (or unique ID prefix)
 <pre class='codeblock-pre'>
 <div class='codeblock'>
 <div class='clipboardjs'>
-mesheryctl design undeploy [design-id]
+mesheryctl design undeploy [design-id] --contexts [connection-id]
 
 </div>
 </div>
@@ -41,7 +41,17 @@ Undeploy design by providing file path or URL
 <pre class='codeblock-pre'>
 <div class='codeblock'>
 <div class='clipboardjs'>
-mesheryctl design undeploy -f [file | URL]
+mesheryctl design undeploy -f [file | URL] --contexts [connection-id]
+
+</div>
+</div>
+</pre> 
+
+Undeploy design from every cluster connected to Meshery Server without a prompt
+<pre class='codeblock-pre'>
+<div class='codeblock'>
+<div class='clipboardjs'>
+mesheryctl design undeploy -f [file | URL] --contexts all --yes
 
 </div>
 </div>
@@ -51,8 +61,10 @@ mesheryctl design undeploy -f [file | URL]
 
 <pre class='codeblock-pre'>
 <div class='codeblock'>
-  -f, --file string   Path to design file or URL
-  -h, --help          help for undeploy
+      --contexts string   Kubernetes clusters to target: comma-separated connection IDs (see 'mesheryctl connection list --kind kubernetes'), or 'all' for every cluster connected to this Meshery Server
+  -f, --file string       Path to design file or URL
+  -h, --help              help for undeploy
+  -y, --yes               (optional) assume yes for user interactive prompts.
 
 </div>
 </pre>
