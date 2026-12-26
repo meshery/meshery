@@ -8,6 +8,10 @@ import (
 	meshsyncmodel "github.com/meshery/meshsync/pkg/model"
 )
 
+type registrationTestProvider struct {
+	Provider
+}
+
 // TestGetMeshSyncRegistrationQueueLazyInit tests that GetMeshSyncRegistrationQueue
 // initializes the queue lazily even if InitMeshSyncRegistrationQueue wasn't called.
 func TestGetMeshSyncRegistrationQueueLazyInit(t *testing.T) {
@@ -311,5 +315,51 @@ func TestMeshSyncRegistrationQueueConcurrentSendAndClose(t *testing.T) {
 		case <-deadline:
 			t.Fatal("timed out waiting for RegChan to close after concurrent Send and Close")
 		}
+	}
+}
+
+// TestNewMeshSyncRegistrationData verifies that handler fields
+// are copied into an isolated registration snapshot.
+func TestNewMeshSyncRegistrationData(t *testing.T) {
+	originalUserID := mustUUID(t)
+	originalConnectionID := mustUUID(t)
+	updatedUserID := mustUUID(t)
+	updatedConnectionID := mustUUID(t)
+
+	originalProvider := &registrationTestProvider{}
+	updatedProvider := &registrationTestProvider{}
+
+	handler := &MeshsyncDataHandler{
+		Provider:     originalProvider,
+		UserID:       originalUserID,
+		ConnectionID: originalConnectionID,
+		Token:        "original-token",
+	}
+
+	obj := meshsyncmodel.KubernetesResource{Kind: "Pod"}
+
+	data := NewMeshSyncRegistrationData(handler, obj)
+
+	// Change the original handler after creating the snapshot.
+	handler.Provider = updatedProvider
+	handler.UserID = updatedUserID
+	handler.ConnectionID = updatedConnectionID
+	handler.Token = "updated-token"
+
+	// The snapshot must retain the original values.
+	if data.Handler.Provider != originalProvider {
+		t.Fatal("expected original provider in snapshot")
+	}
+	if data.Handler.UserID != originalUserID {
+		t.Fatalf("expected original user ID %v, got %v", originalUserID, data.Handler.UserID)
+	}
+	if data.Handler.ConnectionID != originalConnectionID {
+		t.Fatalf("expected original connection ID %v, got %v", originalConnectionID, data.Handler.ConnectionID)
+	}
+	if data.Handler.Token != "original-token" {
+		t.Fatalf("expected original token, got %q", data.Handler.Token)
+	}
+	if data.Obj.Kind != "Pod" {
+		t.Fatalf("expected resource kind Pod, got %q", data.Obj.Kind)
 	}
 }
