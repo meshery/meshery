@@ -48,7 +48,7 @@ Selector labels
 */}}
 {{- define "meshery.selectorLabels" -}}
 app.kubernetes.io/name: {{ include "meshery.name" . }}
-app.kubernetes.io/instance: {{ .Release.Name }}
+app.kubernetes.io/instance: {{ .Release.Name | quote }}
 {{- end -}}
 
 {{/*
