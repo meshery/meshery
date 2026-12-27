@@ -186,3 +186,21 @@ func TestMatchValuesTreatsJSONEquivalentValuesAsEqual(t *testing.T) {
 		t.Fatal("expected subset matching to accept a nested typed struct with its JSON representation")
 	}
 }
+
+func TestDeepEqualTreatsJSONEquivalentValuesAsEqual(t *testing.T) {
+	type typedConfiguration struct {
+		Values []string `json:"values"`
+	}
+
+	typed := typedConfiguration{Values: []string{"a", "b"}}
+	decoded := map[string]interface{}{"values": []interface{}{"a", "b"}}
+	if !deepEqual(typed, decoded) {
+		t.Fatal("expected typed configuration and JSON-decoded map to compare equal")
+	}
+	if deepEqual(typed, map[string]interface{}{"values": []interface{}{"a", "c"}}) {
+		t.Fatal("expected configurations with different values not to compare equal")
+	}
+	if !deepEqual([]string{"a", "b"}, []interface{}{"a", "b"}) {
+		t.Fatal("expected typed and JSON-decoded slices to compare equal")
+	}
+}

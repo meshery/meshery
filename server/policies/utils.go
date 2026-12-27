@@ -240,7 +240,7 @@ func resolvePaths(path []string, obj map[string]interface{}) [][]string {
 
 // deepEqual does a deep comparison of two interface{} values.
 func deepEqual(a, b interface{}) bool {
-	return reflect.DeepEqual(a, b)
+	return jsonEquivalent(a, b)
 }
 
 func jsonEquivalent(a, b interface{}) bool {
