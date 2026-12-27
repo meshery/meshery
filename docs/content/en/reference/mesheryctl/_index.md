@@ -56,6 +56,10 @@ Installation, troubleshooting and debugging of Meshery and its adapters
 
 {{< mesheryctl-command-table command="system-token" >}}
 
+### Account Sign-up
+
+{{< mesheryctl-command-table command="system-signup" >}}
+
 ## Service Performance Management
 
 {{< mesheryctl-command-table command="perf" >}}
