@@ -124,6 +124,12 @@ func TestObjectSubsetPreservesTypedMaps(t *testing.T) {
 	if objectSubset(subset, superset) {
 		t.Fatal("expected typed string map superset not to match smaller map")
 	}
+
+	typedNested := map[string][]string{"labels": {"app", "web"}}
+	decodedNested := map[string]interface{}{"labels": []interface{}{"app", "web"}}
+	if !objectSubset(typedNested, decodedNested) || !objectSubset(decodedNested, typedNested) {
+		t.Fatal("expected nested typed maps and slices to match their JSON-decoded representation")
+	}
 }
 
 func TestToContainsFromMatchesEquivalentTypedSlices(t *testing.T) {
