@@ -524,6 +524,9 @@ func saveArchiveFile(archivePath string, mode os.FileMode, write func(*os.File) 
 		if err = checkArchiveReplacement(info); err != nil {
 			return archiveSaveStep("checking the existing archive", err)
 		}
+		if err = checkExistingArchiveBeforeStaging(f); err != nil {
+			return archiveSaveStep("checking the existing archive", err)
+		}
 	}
 
 	// A new archive gets the mode os.Create gives it. On Unix, the replacement temp file for an

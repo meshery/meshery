@@ -24,6 +24,9 @@ func checkArchiveReplacement(info os.FileInfo) error {
 }
 
 func preserveArchiveAccess(src, dst *os.File) error {
+	if err := checkArchiveACL(dst); err != nil {
+		return err
+	}
 	if err := checkArchiveACL(src); err != nil {
 		return err
 	}

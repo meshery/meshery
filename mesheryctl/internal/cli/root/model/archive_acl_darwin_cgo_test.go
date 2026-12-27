@@ -30,3 +30,33 @@ func TestArchiveDarwinACL(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, "replacement", string(data))
 }
+
+func TestArchiveDarwinInheritedStagingACL(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "archive.tar")
+	require.NoError(t, os.WriteFile(path, []byte("original"), 0600))
+	u, err := user.Current()
+	require.NoError(t, err)
+	output, err := exec.Command("chmod", "+a", u.Username+" allow read,execute,file_inherit,directory_inherit", dir).CombinedOutput()
+	require.NoError(t, err, string(output))
+	err = saveArchiveFile(path, 0600, func(f *os.File) error {
+		staging, err := os.Open(filepath.Dir(f.Name()))
+		if err != nil {
+			return err
+		}
+		defer staging.Close()
+		if err := checkArchiveACL(staging); err != nil {
+			return err
+		}
+		if err := checkArchiveACL(f); err != nil {
+			return err
+		}
+		_, err = f.WriteString("replacement")
+		return err
+	})
+	require.NoError(t, err)
+	f, err := os.Open(path)
+	require.NoError(t, err)
+	defer f.Close()
+	require.NoError(t, checkArchiveACL(f))
+}
