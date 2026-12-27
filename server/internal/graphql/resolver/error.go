@@ -34,7 +34,7 @@ const (
 	ErrResyncClusterCode                  = "meshery-server-1369"
 	ErrOperatorControllersHelperCode      = "meshery-server-1474"
 	ErrUnsupportedDescribeKindCode        = "meshery-server-1540"
-	ErrUnsupportedTargetStatusCode        = "meshery-server-1542"
+	ErrUnsupportedTargetStatusCode        = "meshery-server-1545"
 
 	// Retired with the removal of every GraphQL subscription (subscribeConfiguration,
 	// subscribeClusterResources, subscribeMeshModelSummary, subscribePerfProfiles,

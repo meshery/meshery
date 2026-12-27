@@ -10,14 +10,11 @@
 
  'use strict';
 
-// Array of terminal count
-
-const animatedTerminal = [];
+const animatedTerminals = new WeakSet();
 
 // Function to check if element is in view
 
-function inView(containerName) {
-    var element = document.getElementById(containerName);
+function inView(element) {
     if (!element) {
         return false;
     }
@@ -95,23 +92,23 @@ function inView(containerName) {
          this.container.style.minHeight = containerStyle.height !== '0px' ? 
              containerStyle.height : undefined;
  
+         if (animatedTerminals.has(this.container)) return;
          this.container.setAttribute('data-termynal', '');
          this.container.innerHTML = '';
-         const divIndex = this.container.id;
-         if (inView(divIndex)) {
-             animatedTerminal.push(divIndex);
+         if (inView(this.container)) {
+             animatedTerminals.add(this.container);
              this.start();
              return;
          }
 
          const startWhenVisible = () => {
-             const started = animatedTerminal.includes(divIndex);
-             if (!started && !inView(divIndex)) return;
+             const started = animatedTerminals.has(this.container);
+             if (!started && !inView(this.container)) return;
 
              document.removeEventListener('scroll', startWhenVisible);
              document.body.removeEventListener('touchmove', startWhenVisible);
              if (started) return;
-             animatedTerminal.push(divIndex);
+             animatedTerminals.add(this.container);
              this.start();
          };
 
@@ -216,32 +213,18 @@ function inView(containerName) {
       */
      lineDataToElements(lineData) {
          return lineData.map(line => {
-             let div = document.createElement('div');
-             div.innerHTML = `<span ${this._attributes(line)}>${line.value || ''}</span>`;
- 
-             return div.firstElementChild;
-         });
-     }
- 
-     /**
-      * Helper function for generating attributes string.
-      * 
-      * @param {Object} line - Line data object.
-      * @returns {string} - String of attributes.
-      */
-     _attributes(line) {
-         let attrs = '';
-         for (let prop in line) {
-             attrs += this.pfx;
- 
-             if (prop === 'type') {
-                 attrs += `="${line[prop]}" `
-             } else if (prop !== 'value') {
-                 attrs += `-${prop}="${line[prop]}" `
+             const span = document.createElement('span');
+             for (const prop of Object.keys(line)) {
+                 if (prop === 'type') {
+                     span.setAttribute(this.pfx, String(line[prop]));
+                 } else if (prop !== 'value') {
+                     span.setAttribute(`${this.pfx}-${prop}`, String(line[prop]));
+                 }
              }
-         }
+             span.textContent = line.value == null ? '' : String(line.value);
  
-         return attrs;
+             return span;
+         });
      }
  }
 

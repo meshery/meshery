@@ -13,7 +13,6 @@ import (
 	"github.com/meshery/meshery/server/helpers"
 	"github.com/meshery/meshery/server/meshes"
 	"github.com/meshery/meshery/server/models"
-	"github.com/spf13/viper"
 )
 
 func init() {
@@ -332,14 +331,6 @@ func (h *Handler) MeshOpsHandler(w http.ResponseWriter, req *http.Request, prefO
 	// 	w.WriteHeader(http.StatusNotFound)
 	// 	return
 	// }
-
-	if provider.GetProviderType() == models.RemoteProviderType {
-		token, err := provider.GetProviderToken(req)
-
-		if err == nil {
-			viper.SetDefault("opt-token", token)
-		}
-	}
 
 	meshAdapters := prefObj.MeshAdapters
 	if meshAdapters == nil {

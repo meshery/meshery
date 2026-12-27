@@ -98,7 +98,14 @@ func (da *DiscoverAction) Execute(ctx context.Context, machineCtx interface{}, d
 	// server ID and version assigned above) only after the guard verified the
 	// snapshot is still current, so a stale discovery never writes to the
 	// connection.
-	_, err = provider.SaveK8sContext(token, k8sContext, nil)
+	// Automatic discovery carries no user intent to recreate: a context the
+	// user deleted stays deleted when discovery finds it again. Only an
+	// explicit re-import resurrects it.
+	_, skippedDeleted, err := models.SaveK8sContextUnlessDeleted(provider, token, k8sContext, nil)
+	if skippedDeleted {
+		machinectx.log.Info(fmt.Sprintf("context %q was deleted; leaving it deleted on rediscovery", k8sContext.Name))
+		return machines.NoOp, nil, nil
+	}
 	if errors.Is(err, models.ErrContextAlreadyPersisted) {
 		machinectx.log.Info(fmt.Sprintf("context already persisted (\"%s\" at %s)", k8sContext.Name, k8sContext.Server))
 		// The connection already exists, but its persisted kubernetesServerId can

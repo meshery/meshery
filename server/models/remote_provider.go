@@ -50,6 +50,13 @@ const (
 	SKIP_DOWNLOAD_EXTENSIONS_ENV       = "SKIP_DOWNLOAD_EXTENSIONS"
 )
 
+// maxShareRequestBodySize is a provisional server-side safeguard for #26699,
+// not a confirmed remote-provider payload limit. No published provider cap
+// was verified; raising this limit requires provider-side validation.
+const maxShareRequestBodySize = 4 << 20
+
+const shareRequestTimeout = 30 * time.Second
+
 // statusOf reports the HTTP status carried by resp, or 0 when there is no
 // response to read one from.
 //
@@ -2247,54 +2254,22 @@ func (l *RemoteProvider) PublishResults(req *http.Request, result *MesheryResult
 	return "", err
 }
 
-// PublishSmiResults - publishes results to the provider backend synchronously
-func (l *RemoteProvider) PublishSmiResults(result *SmiResult) (string, error) {
-	ep, hasCapability := l.endpointForFeature(PersistSMIResults)
+// PublishSmiResults returns ErrInvalidCapability when PersistSMIResults is not
+// configured and otherwise returns ErrGetToken, because the Provider interface
+// has no request-scoped token parameter and this method no longer reads the
+// removed process-global viper "opt-token".
+//
+// TODO(#27198): Before re-enabling remote SMI result publishing (currently has no
+// callers in this repository), extend models.Provider.PublishSmiResults to
+// accept a request-scoped token (or *http.Request) instead of using global state.
+func (l *RemoteProvider) PublishSmiResults(_ *SmiResult) (string, error) {
+	_, hasCapability := l.endpointForFeature(PersistSMIResults)
 	if !hasCapability {
 		l.Log.Error(ErrOperationNotAvailable)
 		return "", ErrInvalidCapability("PersistSMIResults", l.Name())
 	}
 
-	data, err := json.Marshal(result)
-	if err != nil {
-		return "", ErrMarshal(err, "meshery metrics for shipping")
-	}
-
-	l.Log.Debug(fmt.Sprintf("Result: %s, size: %d", data, len(data)))
-	l.Log.Info("attempting to publish results to remote provider")
-	bf := bytes.NewBuffer(data)
-
-	remoteProviderURL, _ := url.Parse(l.RemoteProviderURL + ep)
-	cReq, _ := http.NewRequest(http.MethodPost, remoteProviderURL.String(), bf)
-	tokenString := viper.GetString("opt-token")
-	resp, err := l.DoRequest(cReq, tokenString)
-	if err != nil {
-		if resp == nil {
-			return "", ErrUnreachableRemoteProvider(err)
-		}
-		return "", ErrPost(err, "SMI Result", resp.StatusCode)
-	}
-	defer func() {
-		_ = resp.Body.Close()
-	}()
-
-	bdr, err := io.ReadAll(resp.Body)
-	if err != nil {
-		return "", ErrDataRead(err, "SMI Result")
-	}
-	if resp.StatusCode == http.StatusCreated {
-		l.Log.Info("results published to remote provider")
-		idMap := map[string]string{}
-		if err = json.Unmarshal(bdr, &idMap); err != nil {
-			return "", ErrUnmarshal(err, "idMap")
-		}
-		resultID, ok := idMap["id"]
-		if ok {
-			return resultID, nil
-		}
-		return "", nil
-	}
-	return "", ErrPost(err, string(bdr), resp.StatusCode)
+	return "", ErrGetToken(fmt.Errorf("PublishSmiResults requires a per-request token; global opt-token is no longer supported"))
 }
 
 // PersistEvent persists a user-initiated event to the remote provider.
@@ -4530,13 +4505,43 @@ func (l *RemoteProvider) ShareDesign(req *http.Request) (int, error) {
 		return http.StatusForbidden, ErrInvalidCapability("ShareDesigns", l.Name())
 	}
 
-	remoteProviderURL, _ := url.Parse(fmt.Sprintf("%s%s", l.RemoteProviderURL, ep))
-	bd, _ := io.ReadAll(req.Body)
 	defer func() {
 		_ = req.Body.Close()
 	}()
-	bf := bytes.NewBuffer(bd)
-	cReq, _ := http.NewRequest(http.MethodPost, remoteProviderURL.String(), bf)
+
+	rawURL := fmt.Sprintf("%s%s", l.RemoteProviderURL, ep)
+	remoteProviderURL, err := parseAbsoluteHTTPURL(rawURL)
+	if err != nil {
+		return http.StatusInternalServerError, ErrUrlParse(err)
+	}
+
+	bd, err := io.ReadAll(
+		io.LimitReader(req.Body, maxShareRequestBodySize+1),
+	)
+	if err != nil {
+		return http.StatusBadRequest, ErrDataRead(err, "Share Design Request Body")
+	}
+
+	if len(bd) > maxShareRequestBodySize {
+		return http.StatusRequestEntityTooLarge,
+			ErrShareDesign(fmt.Errorf("share design request body exceeds maximum allowed size of %d bytes", maxShareRequestBodySize))
+	}
+
+	bf := bytes.NewReader(bd)
+	outboundCtx, cancel := context.WithTimeout(req.Context(), shareRequestTimeout)
+	defer cancel()
+
+	cReq, err := http.NewRequestWithContext(
+		outboundCtx,
+		http.MethodPost,
+		remoteProviderURL.String(),
+		bf,
+	)
+	if err != nil {
+		return http.StatusInternalServerError,
+			ErrDoRequest(err, http.MethodPost, remoteProviderURL.String())
+	}
+
 	tokenString, err := l.GetToken(req)
 	if err != nil {
 		return http.StatusInternalServerError, err
@@ -4550,9 +4555,21 @@ func (l *RemoteProvider) ShareDesign(req *http.Request) (int, error) {
 		return http.StatusInternalServerError, ErrShareDesign(err)
 	}
 
+	if resp == nil {
+		return http.StatusInternalServerError,
+			ErrShareDesign(fmt.Errorf("remote provider returned an empty response"))
+	}
+
+	if resp.Body != nil {
+		defer func() {
+			_ = resp.Body.Close()
+		}()
+	}
+
 	if resp.StatusCode != http.StatusOK {
 		return resp.StatusCode, ErrShareDesign(fmt.Errorf("unable to share design"))
 	}
+
 	return resp.StatusCode, nil
 }
 
@@ -6564,13 +6581,43 @@ func (l *RemoteProvider) ShareFilter(req *http.Request) (int, error) {
 		return http.StatusForbidden, ErrInvalidCapability("ShareFilters", l.Name())
 	}
 
-	remoteProviderURL, _ := url.Parse(fmt.Sprintf("%s%s", l.RemoteProviderURL, ep))
-	bd, _ := io.ReadAll(req.Body)
 	defer func() {
 		_ = req.Body.Close()
 	}()
-	bf := bytes.NewBuffer(bd)
-	cReq, _ := http.NewRequest(http.MethodPost, remoteProviderURL.String(), bf)
+
+	rawURL := fmt.Sprintf("%s%s", l.RemoteProviderURL, ep)
+	remoteProviderURL, err := parseAbsoluteHTTPURL(rawURL)
+	if err != nil {
+		return http.StatusInternalServerError, ErrUrlParse(err)
+	}
+
+	bd, err := io.ReadAll(
+		io.LimitReader(req.Body, maxShareRequestBodySize+1),
+	)
+	if err != nil {
+		return http.StatusBadRequest, ErrDataRead(err, "Share Filter Request Body")
+	}
+
+	if len(bd) > maxShareRequestBodySize {
+		return http.StatusRequestEntityTooLarge,
+			ErrShareFilter(fmt.Errorf("share filter request body exceeds maximum allowed size of %d bytes", maxShareRequestBodySize))
+	}
+
+	bf := bytes.NewReader(bd)
+	outboundCtx, cancel := context.WithTimeout(req.Context(), shareRequestTimeout)
+	defer cancel()
+
+	cReq, err := http.NewRequestWithContext(
+		outboundCtx,
+		http.MethodPost,
+		remoteProviderURL.String(),
+		bf,
+	)
+	if err != nil {
+		return http.StatusInternalServerError,
+			ErrDoRequest(err, http.MethodPost, remoteProviderURL.String())
+	}
+
 	tokenString, err := l.GetToken(req)
 	if err != nil {
 		return http.StatusInternalServerError, err
@@ -6578,12 +6625,27 @@ func (l *RemoteProvider) ShareFilter(req *http.Request) (int, error) {
 
 	resp, err := l.DoRequest(cReq, tokenString)
 	if err != nil {
+		if resp == nil {
+			return http.StatusInternalServerError, ErrUnreachableRemoteProvider(err)
+		}
 		return http.StatusInternalServerError, ErrShareFilter(err)
+	}
+
+	if resp == nil {
+		return http.StatusInternalServerError,
+			ErrShareFilter(fmt.Errorf("remote provider returned an empty response"))
+	}
+
+	if resp.Body != nil {
+		defer func() {
+			_ = resp.Body.Close()
+		}()
 	}
 
 	if resp.StatusCode != http.StatusOK {
 		return resp.StatusCode, ErrShareFilter(fmt.Errorf("unable to share filter"))
 	}
+
 	return resp.StatusCode, nil
 }
 

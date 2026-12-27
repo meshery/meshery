@@ -261,6 +261,8 @@ mesheryctl design export <design-name-or-ID> [--type <type>] [-o <directory>]
     - `oci`: the design as an OCI image.
 - `-o` is the directory to save the file in. The default is the current directory.
 
+If your design name matches multiple results, `mesheryctl` prompts you to choose a design. The **Owner** column shows the owner's name when available and `N/A` when the name is missing or the owner profile lookup fails.
+
 For `--type original`, `mesheryctl` saves the original OCI archive bytes as a `.tar` file when Meshery Server responds with `application/tar` or `application/x-tar`. Both `--type original` and `--type oci` use numbered `.tar` filenames such as `my-app_ef1234567890(1).tar` when a name is already taken. Long design names may be shortened in the filename so you can reimport the archive directly.
 
 If an older Meshery Server reports the archive as YAML, `mesheryctl` saves the same bytes with a `.yaml` extension. Rename the file to a short `.tar` filename such as `source.tar` before reimporting it.

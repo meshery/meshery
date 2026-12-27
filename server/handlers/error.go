@@ -221,6 +221,7 @@ const (
 	ErrUnsafeFilePathCode                  = "meshery-server-1443"
 	ErrModelNotFoundCode                   = "meshery-server-1485"
 	ErrTelemetrySizeCode                   = "meshery-server-1493"
+	ErrTelemetryPrometheusQueryCode        = "meshery-server-1544"
 	// Environment, workspace, organization, user and key operations previously
 	// reported every failure as ErrGetResult ("unable to get result", probable
 	// cause "Result Identifier provided is not valid") - a performance-results
@@ -1098,6 +1099,16 @@ func telemetrySizeError(err error) *errors.Error {
 // credential (HTTP 401/403). Emitted with HTTP 502.
 func ErrTelemetryPrometheusAuth(err error) error {
 	return errors.New(ErrTelemetryPrometheusAuthCode, errors.Alert, []string{"Prometheus rejected the connection's credential"}, []string{err.Error()}, []string{"The API key / token is missing, expired, or invalid.", "The credential lacks permission for this operation."}, []string{"Update the connection with a valid Prometheus credential that has the required permissions, then retry."})
+}
+
+// ErrTelemetryPrometheusQuery reports that Prometheus rejected the query itself.
+// The UI renders the short description, so it carries Prometheus' message.
+// Emitted with HTTP 400.
+func ErrTelemetryPrometheusQuery(err error) error {
+	queryErr := errors.New(ErrTelemetryPrometheusQueryCode, errors.Alert, []string{"Prometheus rejected the query"}, []string{"Prometheus rejected the query"}, []string{"The PromQL expression is invalid.", "Prometheus cannot run the query for the requested time range and step."}, []string{"Correct the query, time range, or step that the message describes, then retry."})
+	queryErr.ShortDescription = []string{fmt.Sprintf("Prometheus rejected the query: %s", err)}
+	queryErr.LongDescription = []string{fmt.Sprintf("Prometheus rejected the query: %s", err)}
+	return queryErr
 }
 
 // ErrExportModel wraps failures in the ExportModel pipeline — building the
