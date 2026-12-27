@@ -11,6 +11,7 @@ on:
       - "docs/tests/test_section_pages.py"
       - "docs/layouts/partials/section-children.html"
       - "docs/layouts/partials/section-index.html"
+      - "docs/layouts/partials/sidebar.html"
       - "docs/layouts/partials/sidebar-nav-tree.html"
       - "docs/layouts/partials/sidebar-tree.html"
       - "docs/layouts/shortcodes/section-pages.html"
@@ -22,7 +23,10 @@ on:
       - "docs/layouts/releases/list.html"
       - "docs/assets/scss/_table.scss"
       - "docs/tests/reference-tables.test.js"
+      - "docs/layouts/partials/head.html"
+      - "docs/tests/head-anchor-click.test.js"
       - "docs/tests/sidebar-landmarks.test.js"
+      - "docs/tests/sidebar-section-toggle.test.js"
       - "docs/tests/sidebar-toggle.test.js"
       - "docs/tests/theme-toggle.test.js"
       - "docs/static/js/main.js"
@@ -36,6 +40,7 @@ on:
       - "docs/layouts/shortcodes/error-codes-*.html"
       - "docs/static/js/error-code-handler.js"
       - "docs/assets/scss/_layout.scss"
+      - "docs/assets/scss/_sidebar.scss"
       - ".github/workflows/docs-regression-tests.yml"
   push:
     branches:
@@ -47,6 +52,7 @@ on:
       - "docs/tests/test_section_pages.py"
       - "docs/layouts/partials/section-children.html"
       - "docs/layouts/partials/section-index.html"
+      - "docs/layouts/partials/sidebar.html"
       - "docs/layouts/partials/sidebar-nav-tree.html"
       - "docs/layouts/partials/sidebar-tree.html"
       - "docs/layouts/shortcodes/section-pages.html"
@@ -58,7 +64,10 @@ on:
       - "docs/layouts/releases/list.html"
       - "docs/assets/scss/_table.scss"
       - "docs/tests/reference-tables.test.js"
+      - "docs/layouts/partials/head.html"
+      - "docs/tests/head-anchor-click.test.js"
       - "docs/tests/sidebar-landmarks.test.js"
+      - "docs/tests/sidebar-section-toggle.test.js"
       - "docs/tests/sidebar-toggle.test.js"
       - "docs/tests/theme-toggle.test.js"
       - "docs/static/js/main.js"
@@ -72,6 +81,7 @@ on:
       - "docs/layouts/shortcodes/error-codes-*.html"
       - "docs/static/js/error-code-handler.js"
       - "docs/assets/scss/_layout.scss"
+      - "docs/assets/scss/_sidebar.scss"
       - ".github/workflows/docs-regression-tests.yml"
 
 permissions:
@@ -120,6 +130,9 @@ jobs:
       - name: Test the docs sidebar toggle
         run: node --test docs/tests/sidebar-toggle.test.js
 
+      - name: Test docs sidebar section toggles
+        run: node --test docs/tests/sidebar-section-toggle.test.js
+
       - name: Test the docs theme toggle
         run: node --test docs/tests/theme-toggle.test.js
 
@@ -131,6 +144,8 @@ jobs:
 
       - name: Test reference table accessibility
         run: node --test docs/tests/reference-tables.test.js
+      - name: Test head anchor click handling
+        run: node --test docs/tests/head-anchor-click.test.js
 
       - name: Install Hugo Extended
         uses: peaceiris/actions-hugo@d1c81a15d4e6dca7086a17b9c2565cb70fd576bf # v3

@@ -397,7 +397,7 @@ func (h *Handler) handlePatternPOST(
 		writeJSONError(rw, "user unauthorized", http.StatusUnauthorized)
 		return
 	}
-	if provider == nil {
+	if isNilProvider(provider) {
 		if h.log != nil {
 			h.log.Error(ErrNilProvider())
 		}
@@ -545,7 +545,7 @@ func (h *Handler) VerifyAndConvertToDesign(
 		}
 
 		// Opening or downloading a legacy chart shouldn't wait for an import's optional renders.
-		design, sourceType, err := convertFileToDesign(ctx, fileToImport, h.registryManager, h.log, helmDefaultsOnly)
+		design, sourceType, _, err := convertFileToDesign(ctx, fileToImport, h.registryManager, h.log, helmDefaultsOnly)
 		if err != nil {
 			// ConvertFileToDesign returns a mix of bare and MeshKit-wrapped
 			// errors depending on which import-pipeline stage failed. Wrap
@@ -801,8 +801,10 @@ func (h *Handler) GetMesheryPatternsHandler(
 	includeMetrics := q.Get("metrics")
 	err := r.ParseForm() // necessary to get r.Form["visibility"], i.e, ?visibility=public&visbility=private
 	if err != nil {
-		h.log.Error(ErrFetchPattern(err))
-		writeMeshkitError(rw, ErrFetchPattern(err), http.StatusInternalServerError)
+		if h.log != nil {
+			h.log.Error(ErrParseForm(err))
+		}
+		writeMeshkitError(rw, ErrParseForm(err), http.StatusBadRequest)
 		return
 	}
 	filter := struct {
@@ -814,7 +816,9 @@ func (h *Handler) GetMesheryPatternsHandler(
 	if visibility != "" {
 		err := json.Unmarshal([]byte(visibility), &filter.Visibility)
 		if err != nil {
-			h.log.Error(ErrFetchPattern(err))
+			if h.log != nil {
+				h.log.Error(ErrFetchPattern(err))
+			}
 			// The visibility JSON comes from the query string — a client-side
 			// input, so a parse failure is a 400, not a 500.
 			writeMeshkitError(rw, ErrFetchPattern(err), http.StatusBadRequest)
@@ -829,7 +833,9 @@ func (h *Handler) GetMesheryPatternsHandler(
 			writeMeshkitError(rw, err, http.StatusBadRequest)
 			return
 		}
-		h.log.Error(ErrFetchPattern(err))
+		if h.log != nil {
+			h.log.Error(ErrFetchPattern(err))
+		}
 		writeMeshkitError(rw, ErrFetchPattern(err), http.StatusInternalServerError)
 		return
 	}
@@ -842,7 +848,9 @@ func (h *Handler) GetMesheryPatternsHandler(
 	// }
 	rw.Header().Set("Content-Type", "application/json")
 	if _, err := fmt.Fprint(rw, string(resp)); err != nil {
-		h.log.Error(err)
+		if h.log != nil {
+			h.log.Error(err)
+		}
 	}
 }
 
@@ -1108,6 +1116,21 @@ func (h *Handler) DownloadMesheryPatternHandler(
 
 		writeMeshkitError(rw, models.ErrUnmarshal(err, obj), http.StatusInternalServerError)
 		return
+	}
+
+	// json.Unmarshal succeeds with nil when the provider returns JSON "null".
+	if pattern == nil {
+		err := ErrGetPattern(fmt.Errorf("design not found"))
+		if h.log != nil {
+			h.log.Error(err)
+		}
+		writeMeshkitError(rw, err, http.StatusNotFound)
+		return
+	}
+	// Fall back to the validated path UUID so downstream event builders never dereference a nil ID.
+	if pattern.ID == nil {
+		patternUUID := uuid.FromStringOrNil(patternID)
+		pattern.ID = &patternUUID
 	}
 
 	// publish a download event
@@ -2021,6 +2044,20 @@ func (h *Handler) GetMesheryPatternHandler(
 		h.log.Error(ErrGetPattern(err))
 		writeMeshkitError(rw, ErrGetPattern(err), http.StatusInternalServerError)
 		return
+	}
+
+	// json.Unmarshal succeeds with nil when the provider returns JSON "null".
+	if pattern == nil {
+		err := ErrGetPattern(fmt.Errorf("design not found"))
+		if h.log != nil {
+			h.log.Error(err)
+		}
+		writeMeshkitError(rw, err, http.StatusNotFound)
+		return
+	}
+	// Fall back to the validated path UUID so downstream event builders never dereference a nil ID.
+	if pattern.ID == nil {
+		pattern.ID = &patternUUID
 	}
 
 	err = h.VerifyAndConvertToDesign(r.Context(), pattern, provider)

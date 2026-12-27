@@ -72,6 +72,9 @@ type HealthCheckOptions struct {
 
 	// the command under which the healthchecks are being triggered
 	Subcommand string
+	// Platform overrides the current context platform for preflight checks when set.
+	// When empty, NewHealthChecker falls back to utils.PlatformFlag.
+	Platform string
 	// if RunDockerChecks is true we run docker checks
 	RunDockerChecks bool
 	// if RunKubernetesChecks is true we run k8s checks
@@ -117,11 +120,15 @@ func NewHealthChecker(options *HealthCheckOptions) (*HealthChecker, error) {
 	if err != nil {
 		return nil, ErrGetCurrentContext(err)
 	}
-	if utils.PlatformFlag != "" {
-		if utils.PlatformFlag == platformDocker || utils.PlatformFlag == platformKubernetes {
-			currCtx.SetPlatform(utils.PlatformFlag)
+	platform := utils.PlatformFlag
+	if options != nil && options.Platform != "" {
+		platform = options.Platform
+	}
+	if platform != "" {
+		if platform == platformDocker || platform == platformKubernetes {
+			currCtx.SetPlatform(platform)
 		} else {
-			return nil, ErrUnsupportedPlatform(utils.PlatformFlag, utils.CfgFile)
+			return nil, ErrUnsupportedPlatform(platform, utils.CfgFile)
 		}
 	}
 

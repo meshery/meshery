@@ -55,7 +55,7 @@
       ],
       "suggestedRemediation": [
         "Provide a file path/design name.",
-        "Usage: mesheryctl design undeploy -f [filepath]\nExample: mesheryctl design undeploy -f ./pattern.yml\nDescription: Undeploy design"
+        "Usage: mesheryctl design undeploy -f [file | URL]\nExample: mesheryctl design undeploy -f ./pattern.yml\nDescription: Undeploy design"
       ]
     },
     {
@@ -223,7 +223,7 @@
       "numericCode": "1017",
       "severity": "fatal",
       "shortDescription": "Unable to communicate with Meshery server",
-      "longDescription": "Unable to communicate with Meshery server. See https://docs.meshery.io for help getting started with Meshery",
+      "longDescription": "Unable to communicate with Meshery server",
       "suggestedRemediation": [
         "See https://docs.meshery.io for help getting started with Meshery"
       ]
@@ -691,7 +691,7 @@
         "The JSON format from the response body is not valid."
       ],
       "suggestedRemediation": [
-        "Ensure a valid JSON is provided for processing."
+        "Ensure a valid JSON is provided for processing"
       ]
     },
     {
@@ -1191,7 +1191,7 @@
         "Unable to provide a free port to connect to a kubernetes cluster"
       ],
       "suggestedRemediation": [
-        "Ensure your Meshery Server is running,",
+        "Ensure your Meshery Server is running",
         "Ensure mesheryctl is connected to kubernetes cluster with `mesheryctl system check`"
       ]
     },
@@ -1884,6 +1884,7 @@
       "numericCode": "1123",
       "severity": "alert",
       "shortDescription": "Error creating file",
+      "longDescription": "Failed to create the file at path",
       "probableCause": [
         "Insufficient disk space",
         "Filepath could be invalid",
@@ -1905,7 +1906,7 @@
       "numericCode": "1124",
       "severity": "alert",
       "shortDescription": "Error retrieving user home/root directory",
-      "longDescription": "Failed to retrieve the home/root directory,",
+      "longDescription": "Failed to retrieve the home/root directory",
       "probableCause": [
         "Operating system environment issue or insufficient permissions."
       ],
@@ -3483,13 +3484,13 @@
       "severity": "alert",
       "shortDescription": "Failed to check if Meshery is running",
       "probableCause": [
-        "You are not on correct context.",
-        "Meshery is not reachable.",
-        "There might be some issue with your Docker or Kubernetes environment."
+        "You are not on correct context",
+        "Meshery is not reachable",
+        "There might be some issue with your Docker or Kubernetes environment"
       ],
       "suggestedRemediation": [
-        "Please ensure Meshery is installed.",
-        "Validate that you are in the correct context."
+        "Please ensure Meshery is installed",
+        "Validate that you are in the correct context"
       ]
     },
     {
@@ -4563,6 +4564,23 @@
       ]
     },
     {
+      "code": "mesheryctl-1292",
+      "moniker": "ErrSignupPromptCode",
+      "component": {
+        "name": "mesheryctl",
+        "type": "client"
+      },
+      "numericCode": "1292",
+      "severity": "alert",
+      "shortDescription": "Could not read sign-up input",
+      "probableCause": [
+        "The terminal input closed or could not be read, for example because it is not an interactive terminal"
+      ],
+      "suggestedRemediation": [
+        "Run `mesheryctl system signup` from an interactive terminal, or use `mesheryctl system signup start` with flags in scripts"
+      ]
+    },
+    {
       "code": "mesheryctl-1293",
       "moniker": "ErrExportFilterCode",
       "component": {
@@ -4614,6 +4632,117 @@
       ],
       "suggestedRemediation": [
         "Pass --force to overwrite it, or choose another path with --output-file"
+      ]
+    },
+    {
+      "code": "mesheryctl-1296",
+      "moniker": "ErrNoMoreItemsCode",
+      "component": {
+        "name": "mesheryctl",
+        "type": "client"
+      },
+      "numericCode": "1296",
+      "severity": "alert",
+      "shortDescription": "No more items available",
+      "longDescription": "No more items are available to display for interactive selection.",
+      "probableCause": [
+        "The final page has been reached, or the server returned an empty page after the first page because the result set changed during pagination."
+      ],
+      "suggestedRemediation": [
+        "Re-run the command to refresh the list, or narrow your search criteria."
+      ]
+    },
+    {
+      "code": "mesheryctl-1297",
+      "moniker": "ErrCloneDesignCode",
+      "component": {
+        "name": "mesheryctl",
+        "type": "client"
+      },
+      "numericCode": "1297",
+      "severity": "alert",
+      "shortDescription": "Failed to clone design",
+      "longDescription": "Meshery Server could not clone design",
+      "probableCause": [
+        "The design does not exist or is not visible to you",
+        "Meshery Server is not running or not reachable"
+      ],
+      "suggestedRemediation": [
+        "Check the design name or ID with `mesheryctl design list`",
+        "Start Meshery Server and try again"
+      ]
+    },
+    {
+      "code": "mesheryctl-1298",
+      "moniker": "ErrCloneFilterCode",
+      "component": {
+        "name": "mesheryctl",
+        "type": "client"
+      },
+      "numericCode": "1298",
+      "severity": "alert",
+      "shortDescription": "Failed to clone filter",
+      "longDescription": "Meshery Server could not clone filter",
+      "probableCause": [
+        "The filter does not exist or is not visible to you, or Meshery Server could not be reached"
+      ],
+      "suggestedRemediation": [
+        "Verify the filter exists using `mesheryctl filter list` and that Meshery Server is running with `mesheryctl system status`"
+      ]
+    },
+    {
+      "code": "mesheryctl-1299",
+      "moniker": "ErrEnvironmentConnectionCode",
+      "component": {
+        "name": "mesheryctl",
+        "type": "client"
+      },
+      "numericCode": "1299",
+      "severity": "alert",
+      "probableCause": [
+        "Meshery Server refused the request, and its message shown above says why",
+        "The environment or connection may not exist or may not be visible to you"
+      ],
+      "suggestedRemediation": [
+        "Check the IDs with `mesheryctl environment list --orgId [orgId]` and `mesheryctl connection list`"
+      ]
+    },
+    {
+      "code": "mesheryctl-1301",
+      "moniker": "ErrUpdateEnvironmentCode",
+      "component": {
+        "name": "mesheryctl",
+        "type": "client"
+      },
+      "numericCode": "1301",
+      "severity": "alert",
+      "shortDescription": "Failed to update environment",
+      "longDescription": "There was an error while updating the environment",
+      "probableCause": [
+        "Meshery Server refused or failed the update; its message is shown above",
+        "The environment does not exist or is not visible to you"
+      ],
+      "suggestedRemediation": [
+        "Act on the server's message and try again",
+        "If the environment is missing, check its ID with `mesheryctl environment list --orgId [orgId]`"
+      ]
+    },
+    {
+      "code": "mesheryctl-1302",
+      "moniker": "ErrDesignValidationFailedCode",
+      "component": {
+        "name": "mesheryctl",
+        "type": "client"
+      },
+      "numericCode": "1302",
+      "severity": "alert",
+      "shortDescription": "Meshery Server could not deploy the design",
+      "probableCause": [
+        "Meshery Server rejected the design during validation, or hit an internal error while deploying it"
+      ],
+      "suggestedRemediation": [
+        "Fix the reported component configuration, or rerun with --skip-validation to deploy without server-side validation",
+        "Check `mesheryctl system logs` if the design configuration is valid, since the server may have failed while deploying it"
       ]
     }
   ],

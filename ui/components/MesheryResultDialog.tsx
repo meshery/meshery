@@ -71,7 +71,9 @@ function MesheryResultDialog(props) {
                 {createTableRow('OS Image', node.osImage)}
                 {createTableRow('Container runtime version', node.containerRuntimeVersion)}
                 {createTableRow('Kubelet version', node.kubeletVersion)}
-                {createTableRow('Kubeproxy version', node.kubeproxyVersion)}
+                {node.kubeproxyVersion
+                  ? createTableRow('Kubeproxy version', node.kubeproxyVersion)
+                  : null}
               </NoSsr>
             ))}
           </TableBody>

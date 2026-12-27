@@ -30,6 +30,7 @@ import (
 	"github.com/meshery/meshery/mesheryctl/internal/cli/root/design"
 	"github.com/meshery/meshery/mesheryctl/internal/cli/root/dev"
 	"github.com/meshery/meshery/mesheryctl/internal/cli/root/environments"
+	"github.com/meshery/meshery/mesheryctl/internal/cli/root/events"
 	"github.com/meshery/meshery/mesheryctl/internal/cli/root/experimental"
 	"github.com/meshery/meshery/mesheryctl/internal/cli/root/filter"
 	"github.com/meshery/meshery/mesheryctl/internal/cli/root/model"
@@ -157,6 +158,7 @@ func init() {
 		components.ComponentCmd,
 		model.ModelCmd,
 		environments.EnvironmentCmd,
+		events.EventCmd,
 		connections.ConnectionsCmd,
 		organizations.OrgCmd,
 		relationships.RelationshipCmd,

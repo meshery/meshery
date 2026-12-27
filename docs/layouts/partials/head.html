@@ -166,10 +166,26 @@
     // Function to handle anchor links
     document.addEventListener("click", function (event) {
       if (
-        event.target.tagName === "A" &&
-        event.target.getAttribute("href").startsWith("#")
+        event.defaultPrevented ||
+        event.button !== 0 ||
+        event.metaKey ||
+        event.ctrlKey ||
+        event.shiftKey ||
+        event.altKey
       ) {
-        window.location.hash = event.target.getAttribute("href");
+        return;
+      }
+      var target = event.target;
+      var link =
+        target && typeof target.closest === "function"
+          ? target.closest("a[href]")
+          : null;
+      if (!link) {
+        return;
+      }
+      var href = link.getAttribute("href");
+      if (href && href.startsWith("#")) {
+        window.location.hash = href;
       }
     });
   </script>

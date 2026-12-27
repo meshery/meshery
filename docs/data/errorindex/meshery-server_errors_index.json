@@ -2470,7 +2470,7 @@
       "shortDescription": "Unable to get services from the cluster with the name given in names parameter",
       "probableCause": [
         "Kubernetes API server might not be reachable from the Meshery server",
-        "Requested resource might not reachable from Meshery server"
+        "Requested resource might not be reachable from Meshery server"
       ],
       "suggestedRemediation": [
         "Make sure kubernetes API server is reachable from meshery server",
@@ -3624,7 +3624,7 @@
       },
       "numericCode": "1244",
       "severity": "alert",
-      "shortDescription": "Unable to obtain read lock from bitcask store"
+      "shortDescription": "Unable to obtain read lock from the database"
     },
     {
       "code": "meshery-server-1245",
@@ -3635,7 +3635,7 @@
       },
       "numericCode": "1245",
       "severity": "alert",
-      "shortDescription": "Unable to obtain write lock from bitcask store"
+      "shortDescription": "Unable to obtain write lock from the database"
     },
     {
       "code": "meshery-server-1246",
@@ -3646,7 +3646,7 @@
       },
       "numericCode": "1246",
       "severity": "alert",
-      "shortDescription": "Unable to read data from bitcast store"
+      "shortDescription": "Unable to read data from the database"
     },
     {
       "code": "meshery-server-1247",
@@ -8313,6 +8313,23 @@
       ],
       "suggestedRemediation": [
         "Pass a pattern to the save"
+      ]
+    },
+    {
+      "code": "meshery-server-1539",
+      "moniker": "ErrConnectionKindConflictCode",
+      "component": {
+        "name": "meshery-server",
+        "type": "component"
+      },
+      "numericCode": "1539",
+      "severity": "alert",
+      "shortDescription": "A connection cannot be saved under the ID of a connection of another kind",
+      "probableCause": [
+        "The connection ID is already used by a connection of another kind"
+      ],
+      "suggestedRemediation": [
+        "Register the connection under a new ID, or delete the existing connection first"
       ]
     }
   ],

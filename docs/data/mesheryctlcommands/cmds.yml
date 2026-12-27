@@ -760,6 +760,17 @@ design:
   usage: mesheryctl design [flags] or mesheryctl design [command] [flags]
   example: mesheryctl design --help
   subcommands:
+    clone:
+      name: clone
+      description: Make a private copy of a saved design
+      usage: mesheryctl design clone [design-name | ID] [flags]
+      example: mesheryctl design clone nginx-demo
+      flags:
+        name:
+          name: -n, --name
+          description: (optional) name of the copy (default "[design-name] (Copy)")
+          usage: mesheryctl design clone [design-name | ID] --name [new-name]
+          example: mesheryctl design clone nginx-demo --name nginx-staging
     apply:
       name: apply
       description: apply design file will trigger deploy of the design file
@@ -897,6 +908,17 @@ filter:
   usage: mesheryctl filter [command] or
   example: mesheryctl filter list
   subcommands:
+    clone:
+      name: clone
+      description: Make a private copy of a filter stored in Meshery
+      usage: mesheryctl filter clone [filter-name | ID] [flags]
+      example: mesheryctl filter clone RolloutAndIstio
+      flags:
+        name:
+          name: -n, --name
+          description: (optional) name of the copy (default "[filter-name] (Copy)")
+          usage: mesheryctl filter clone [filter-name | ID] --name [new-name]
+          example: mesheryctl filter clone RolloutAndIstio --name rollout-staging
     import:
       name: import
       description: Upload WASM filter file to Meshery Server
@@ -1034,7 +1056,7 @@ registry:
           example: mesheryctl registry purge --retain 3
         exclude:
           name: --exclude
-          description: Comma-delimited list of additional model names to exclude from purging
+          description: Comma-delimited list of model names to exclude; names other than the always-excluded models must match a folder under ./models
           usage: mesheryctl registry purge --exclude [model-name,...]
           example: mesheryctl registry purge --exclude aws-ec2-controller,cilium
         dry-run:
@@ -1323,6 +1345,58 @@ environment:
           description: (optional) save output as a JSON/YAML file
           usage: mesheryctl environment view --output-format [json|yaml] --save [filepath]
           example: mesheryctl environment view --save "bookInfo.yaml" --output-format yaml
+    update:
+      name: update
+      description: Rename an environment or change its description; fields not passed keep their current values
+      usage: mesheryctl environment update [environmentId] --orgId [orgId] --name [name] --description [description]
+      example: mesheryctl environment update [environmentId] --orgId [orgId] --name production
+      flags:
+        org:
+          name: --orgId
+          description: (required) organization id
+          usage: mesheryctl environment update [environmentId] --orgId [orgId] --name [name]
+        name:
+          name: -n, --name
+          description: (optional) new name of the environment
+          usage: mesheryctl environment update [environmentId] --orgId [orgId] --name [name]
+          example: mesheryctl environment update [environmentId] --orgId [orgId] --name production
+        description:
+          name: -d, --description
+          description: (optional) new description of the environment
+          usage: mesheryctl environment update [environmentId] --orgId [orgId] --description [description]
+          example: mesheryctl environment update [environmentId] --orgId [orgId] --description "shared staging clusters"
+
+environment-connection:
+  name: environment connection
+  description: List the connections of an environment, assign a connection to it, or remove one from it
+  usage: mesheryctl environment connection [command]
+  subcommands:
+    list:
+      name: list
+      description: List the connections assigned to an environment
+      usage: mesheryctl environment connection list [environmentId] [flags]
+      example: mesheryctl environment connection list d56fb25b-f92c-4cd6-821b-2cfd6bb87259
+      flags:
+        page:
+          name: -p, --page
+          description: Page number (default 1)
+          usage: mesheryctl environment connection list [environmentId] --page [page-number]
+          example: mesheryctl environment connection list d56fb25b-f92c-4cd6-821b-2cfd6bb87259 --page 2
+        pagesize:
+          name: --pagesize
+          description: Number of connections per page (default 10)
+          usage: mesheryctl environment connection list [environmentId] --pagesize [number]
+          example: mesheryctl environment connection list d56fb25b-f92c-4cd6-821b-2cfd6bb87259 --pagesize 5
+    add:
+      name: add
+      description: Assign a connection to an environment
+      usage: mesheryctl environment connection add [environmentId] [connectionId]
+      example: mesheryctl environment connection add d56fb25b-f92c-4cd6-821b-2cfd6bb87259 8f1c2b3a-4d5e-4f60-8a7b-9c0d1e2f3a4b
+    remove:
+      name: remove
+      description: Remove a connection from an environment; the connection itself is not deleted
+      usage: mesheryctl environment connection remove [environmentId] [connectionId]
+      example: mesheryctl environment connection remove d56fb25b-f92c-4cd6-821b-2cfd6bb87259 8f1c2b3a-4d5e-4f60-8a7b-9c0d1e2f3a4b
 
 connection:
   name: connection
@@ -1378,7 +1452,7 @@ connection:
           usage: mesheryctl connection list --page [page number]
         pagesize:
           name: --pagesize
-          description: "(optional) Number of connections per page (default=10)."
+          description: "(optional) Number of connections per page (max 100, default=10)."
           usage: mesheryctl connection list --pagesize [page size]
         status:
           name: -s, --status
@@ -1397,6 +1471,44 @@ connection:
           name: -s, --save
           description: (optional) save output as a JSON/YAML file
           usage: mesheryctl connection view --output-format [json|yaml] --save
+event:
+  name: event
+  description: View the events recorded by Meshery
+  usage: mesheryctl event [command]
+  subcommands:
+    list:
+      name: list
+      description: List events, newest first
+      usage: mesheryctl event list [flags]
+      flags:
+        severity:
+          name: --severity
+          description: (optional) Only events with these severities, comma-separated [emergency|alert|critical|error|warning|informational|debug|success]
+        category:
+          name: --category
+          description: (optional) Only events in these categories, comma-separated (for example connection)
+        action:
+          name: --action
+          description: (optional) Only events for these actions, comma-separated (for example deploy)
+        status:
+          name: --status
+          description: (optional) Only events with this status [read|unread]
+        search:
+          name: --search
+          description: (optional) Only events that match this text
+        count:
+          name: --count, -c
+          description: (optional) Display count only
+        page:
+          name: --page, -p
+          description: (optional) Page number of paginated results (default 1)
+        pagesize:
+          name: --pagesize
+          description: (optional) Number of events per page (default 10)
+        output-format:
+          name: --output-format, -o
+          description: (optional) format to display in [table|json|yaml] (default table)
+
 organization:
   name: organization
   description: Interact with existing organizations

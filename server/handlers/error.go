@@ -255,6 +255,7 @@ const (
 
 	ErrRelationshipModelNotRegisteredCode = "meshery-server-1536"
 	ErrRegisterRelationshipCode           = "meshery-server-1537"
+	ErrExportModelEntityTypeCode          = "meshery-server-1538"
 )
 
 var (
@@ -702,11 +703,12 @@ func ErrParsePattern(err error) error {
 	return errors.New(ErrParsePatternCode, errors.Alert, []string{"Error failed to parse pattern file"}, []string{err.Error()}, []string{}, []string{})
 }
 
-// ErrConvertPattern wraps failures in the in-place schema migration that
-// converts a stored design from an older schema version (e.g. v1alpha2)
-// to the current v1beta3 PatternFile shape. Emitted with HTTP 500
-// because the failure originates server-side during a download/view of
-// an already-persisted design, not from caller input.
+// ErrConvertPattern wraps failures converting a design from an older
+// schema version (e.g. v1alpha2) to the current v1beta3 PatternFile
+// shape. The HTTP status returned for this error is determined by the
+// calling handler: 400 when PatternFileHandler converts client-supplied
+// patternFile input, and 500 when migrating an already-persisted design
+// server-side during download, clone, or view.
 func ErrConvertPattern(err error) error {
 	return errors.New(ErrConvertPatternCode, errors.Alert, []string{"Failed to migrate design to current schema version"}, []string{err.Error()}, []string{"The persisted design is in an older schema version (e.g. v1alpha2) whose ConvertFrom path rejected one of its fields.", "A field present in the older schema has no clean mapping to the current v1beta3 PatternFile shape."}, []string{"Inspect server logs for the underlying conversion error. If the design is irrecoverable, re-import its source content via the design import endpoint, which re-runs the full conversion pipeline."})
 }
@@ -1026,14 +1028,22 @@ func ErrUpdateConnection(err error) error {
 	return errors.New(ErrUpdateConnectionCode, errors.Alert, []string{"Could not update the connection"}, []string{err.Error()}, []string{"Remote provider is unreachable.", "Connection has been deleted since it was loaded.", "Persisted metadata is corrupt."}, []string{"Verify provider connectivity and that the connection still exists, then retry."})
 }
 
+const grafanaBoardSearchOp = "board search"
+
 // ErrTelemetryGrafana wraps failures talking to a Grafana telemetry connection
 // (health, board search/fetch, datasource listing, or datasource query proxy).
 // The op string identifies the operation that failed. Emitted with HTTP 502.
 func ErrTelemetryGrafana(err error, op string) error {
-	if status := grafana.StatusCode(err); status == http.StatusUnauthorized || status == http.StatusForbidden {
+	status := grafana.StatusCode(err)
+	if status == http.StatusUnauthorized || status == http.StatusForbidden {
 		return ErrTelemetryGrafanaAuth(err)
 	}
 	if stderrors.Is(err, grafana.ErrResponseTooLarge) {
+		if op == grafanaBoardSearchOp && status == 0 {
+			sizeErr := telemetrySizeError(err)
+			sizeErr.SuggestedRemediation = []string{"Narrow the dashboard name filter, then retry."}
+			return sizeErr
+		}
 		return ErrTelemetrySize(err)
 	}
 	return errors.New(ErrTelemetryGrafanaCode, errors.Alert, []string{fmt.Sprintf("Grafana telemetry request failed during %s", op)}, []string{err.Error()}, []string{"The Grafana instance is unreachable or returned an error.", "The stored credential (API key / basic auth) is missing, expired, or lacks permission.", "The connection's URL is incorrect."}, []string{"Verify the Grafana URL is reachable from the Meshery server and that the connection's credential is valid, then retry."})
@@ -1072,6 +1082,10 @@ func ErrTelemetryPrometheus(err error, op string) error {
 
 // ErrTelemetrySize gives users a useful error when an upstream telemetry response exceeds the limit.
 func ErrTelemetrySize(err error) error {
+	return telemetrySizeError(err)
+}
+
+func telemetrySizeError(err error) *errors.Error {
 	return errors.New(ErrTelemetrySizeCode, errors.Alert,
 		[]string{"Telemetry response exceeds Meshery's 16 MiB limit"},
 		[]string{err.Error()},
@@ -1410,6 +1424,22 @@ func ErrRelationshipModelNotRegistered(name, version string) error {
 		[]string{"The model has not been registered with this Meshery Server", "The model reference has neither the ID of a registered model nor both a name and a model version", "The model is registered under a different version or by a different kind of registrant", "The model is registered but ignored"},
 		[]string{"Register the model before registering its relationships", "Set the relationship's model to the id, or the name and model.version, of a model listed by GET /api/registry/models", "If the model is ignored, enable it in the registry"},
 	)
+}
+
+// ErrExportModelEntityType is returned when ExportModel receives an unexpected
+// runtime type from the registry for a model, its components, or its relationships.
+func ErrExportModelEntityType(entityName string, got interface{}) error {
+	e := errors.New(
+		ErrExportModelEntityTypeCode,
+		errors.Alert,
+		[]string{"Failed to export model due to an unexpected registry entity type"},
+		[]string{"Unexpected entity value type returned by registry"},
+		[]string{"The registry returned an unexpected entity type for the requested model."},
+		[]string{"Check the Meshery server logs and verify the model record in the registry datastore."},
+	)
+	// The descriptions stay literals for errorutil; the entity and type are appended after.
+	e.LongDescription = append(e.LongDescription, fmt.Sprintf("Unexpected %s value type %T returned by registry", entityName, got))
+	return e
 }
 
 // ErrRegisterRelationship is returned when a relationship could not be written

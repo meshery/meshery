@@ -26,6 +26,7 @@ import (
 	patternutils "github.com/meshery/meshery/server/models/pattern/utils"
 
 	"github.com/meshery/meshery/server/models/pattern/stages"
+	meshkiterrors "github.com/meshery/meshkit/errors"
 	"github.com/meshery/meshkit/logger"
 	events "github.com/meshery/meshkit/models/events"
 	meshmodel "github.com/meshery/meshkit/models/meshmodel/registry"
@@ -110,7 +111,7 @@ func (h *Handler) PatternFileHandler(
 		event := events.NewEvent().ActedUpon(payload.PatternID).FromSystem(*h.SystemID).FromOwner(userID).WithCategory("pattern").WithAction("view").WithDescription("Failed to parse design").WithMetadata(patternErrorEventMetadata(r, payload.PatternID, "", "", err)).Build()
 		h.persistAndPublish(provider, token, userID, event)
 		h.log.Error(err)
-		writeMeshkitError(rw, err, http.StatusInternalServerError)
+		writeMeshkitError(rw, err, http.StatusBadRequest)
 		return
 	}
 
@@ -127,7 +128,12 @@ func (h *Handler) PatternFileHandler(
 
 		if err != nil {
 			h.log.Error(err)
-			writeMeshkitError(rw, err, http.StatusInternalServerError)
+			status := http.StatusInternalServerError
+			switch meshkiterrors.GetCode(err) {
+			case ErrParsePatternCode, ErrConvertPatternCode:
+				status = http.StatusBadRequest
+			}
+			writeMeshkitError(rw, err, status)
 			return
 		}
 		patternFileByte = []byte(patternFileStr)
@@ -186,6 +192,10 @@ func (h *Handler) PatternFileHandler(
 
 	if err != nil {
 		err := ErrPatternDeploy(err, patternFile.Name)
+		// No outcome counts here: the response that comes with an error can
+		// omit targets (a cluster whose client could not be created is skipped
+		// without an outcome), so counts could report a component as succeeded
+		// that never reached every target.
 		metadata := patternErrorEventMetadata(r, patternID, patternFile.Name, string(patternFile.Version), err)
 
 		event := eventBuilder.WithSeverity(events.Error).WithDescription(fmt.Sprintf("Failed to %s design '%s'.", action, patternFile.Name)).WithMetadata(metadata).Build()
@@ -198,18 +208,20 @@ func (h *Handler) PatternFileHandler(
 
 	// The raw response embeds every component, so the event carries only its
 	// status and per-component errors.
-	metadata := buildPatternProcessEventMetadata(response, models.ServerURLFromRequest(r), patternID, patternFile.Name, string(patternFile.Version))
+	summary := summarizePatternProcessResponse(response)
+	metadata := buildPatternProcessEventMetadata(summary, models.ServerURLFromRequest(r), patternID, patternFile.Name, string(patternFile.Version))
 	description = fmt.Sprintf("%s.", description)
 	if isDelete {
 		description += ignoredUndeployNotice(patternFile.Components, metadata)
 	}
 
-	var event *events.Event
-	if action == "deploy" || action == "dry-run" {
-		event = eventBuilder.WithSeverity(events.Informational).WithDescription(description).WithMetadata(metadata).Build()
-	} else {
-		event = eventBuilder.WithSeverity(events.Success).WithDescription(description).WithMetadata(metadata).Build()
+	// action is deploy, undeploy or dry-run; a dry-run event stays Informational.
+	severity := events.Informational
+	if action == "deploy" || action == "undeploy" {
+		addOutcomeCounts(metadata, summary)
+		severity, description = deploymentOutcomeEvent(action, summary, patternFile.Name, description)
 	}
+	event := eventBuilder.WithSeverity(severity).WithDescription(description).WithMetadata(metadata).Build()
 
 	h.persistAndPublish(provider, token, userID, event)
 

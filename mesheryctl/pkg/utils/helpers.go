@@ -381,10 +381,22 @@ var TemplateToken = config.Token{
 	Location: AuthConfigFile,
 }
 
+// BackupConfigFile moves cfgFile to <name>.bak.yaml next to it and leaves an
+// empty config at cfgFile to fill in: an empty file, or {} for a .json file,
+// which viper can't read when empty. An existing backup is never replaced:
+// the next free <name>.bak.<n>.yaml is used instead.
 func BackupConfigFile(cfgFile string) {
 	dir, file := filepath.Split(cfgFile)
 	extension := filepath.Ext(file)
-	bakLocation := filepath.Join(dir, file[:len(file)-len(extension)]+".bak.yaml")
+	stem := file[:len(file)-len(extension)]
+	bakLocation := filepath.Join(dir, stem+".bak.yaml")
+	for n := 1; ; n++ {
+		// Stop at the first free name. Any other error is reported by Rename below.
+		if _, err := os.Lstat(bakLocation); err != nil {
+			break
+		}
+		bakLocation = filepath.Join(dir, fmt.Sprintf("%s.bak.%d.yaml", stem, n))
+	}
 	err := os.Rename(cfgFile, bakLocation)
 	if err != nil {
 		Log.Fatal(err)
@@ -392,6 +404,12 @@ func BackupConfigFile(cfgFile string) {
 	f, err := os.Create(cfgFile)
 	if err != nil {
 		Log.Fatal(err)
+	}
+	if strings.EqualFold(extension, ".json") {
+		if _, err := f.WriteString("{}\n"); err != nil {
+			_ = f.Close()
+			Log.Fatal(err)
+		}
 	}
 	if err := f.Close(); err != nil {
 		Log.Fatal(err)
@@ -679,9 +697,11 @@ func TruncateID(id string) string {
 	return id[:8]
 }
 
-// FormatTime formats a nullable timestamp with layout, returning fallback when t is nil.
+// FormatTime formats a nullable timestamp with layout, returning fallback when t is nil or zero.
 func FormatTime(t *time.Time, layout, fallback string) string {
-	if t == nil {
+	// A zero time is an unset timestamp (a non-pointer field the server left
+	// empty), so it is missing just like a nil one, not 0001-01-01 00:00:00.
+	if t == nil || t.IsZero() {
 		return fallback
 	}
 	return t.Format(layout)
@@ -1288,7 +1308,8 @@ func GetSessionDataWithContext(ctx context.Context, mctlCfg *config.MesheryCtlCo
 	path := mctlCfg.GetBaseMesheryURL() + "/api/system/sync"
 	req, err := NewRequest("GET", path, nil)
 	if err != nil {
-		return nil, ErrCreatingRequest(err)
+		// NewRequest already returns coded errors (auth vs. request creation); preserve them.
+		return nil, err
 	}
 
 	res, err := MakeRequest(req.WithContext(ctx))

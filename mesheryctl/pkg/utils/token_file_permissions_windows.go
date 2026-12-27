@@ -205,6 +205,47 @@ func createPrivateTokenFile(path string) (*os.File, error) {
 	return os.NewFile(uintptr(handle), path), nil
 }
 
+func createPrivateKubeconfigFile(dir string) (*os.File, error) {
+	user, err := windows.GetCurrentProcessToken().GetTokenUser()
+	if err != nil {
+		return nil, fmt.Errorf("get current user SID: %w", err)
+	}
+
+	const fileReadWriteAccess = "FRFWSD"
+	sid := user.User.Sid.String()
+	sd, err := windows.SecurityDescriptorFromString(
+		"O:" + sid +
+			"D:P(A;;" + fileReadWriteAccess + ";;;" + sid + ")" +
+			"(A;;" + fileReadWriteAccess + ";;;SY)" +
+			"(A;;" + fileReadWriteAccess + ";;;BA)",
+	)
+	if err != nil {
+		return nil, fmt.Errorf("create kubeconfig file security descriptor: %w", err)
+	}
+
+	var random [16]byte
+	if _, err := rand.Read(random[:]); err != nil {
+		return nil, fmt.Errorf("generate temporary kubeconfig filename: %w", err)
+	}
+	tempPath := filepath.Join(dir, ".kubeconfig-"+hex.EncodeToString(random[:])+".tmp")
+	longPath, err := tokenFileWin32Path(tempPath)
+	if err != nil {
+		return nil, err
+	}
+	name, err := windows.UTF16PtrFromString(longPath)
+	if err != nil {
+		return nil, err
+	}
+	sa := windows.SecurityAttributes{Length: uint32(unsafe.Sizeof(windows.SecurityAttributes{})), SecurityDescriptor: sd}
+	handle, err := windows.CreateFile(name,
+		windows.GENERIC_READ|windows.GENERIC_WRITE|windows.READ_CONTROL|windows.DELETE,
+		0, &sa, windows.CREATE_NEW, windows.FILE_ATTRIBUTE_NORMAL, 0)
+	if err != nil {
+		return nil, err
+	}
+	return os.NewFile(uintptr(handle), tempPath), nil
+}
+
 // writeTokenFile writes a newly created private file and atomically replaces
 // the destination. Existing handles retain access only to the old file.
 //
@@ -701,5 +742,10 @@ func verifyTokenFileACL(file *os.File, sid *windows.SID, displayPath string) err
 			),
 		)
 	}
+	return nil
+}
+
+// preserveKubeconfigGroup is a no-op on Windows.
+func preserveKubeconfigGroup(_ os.FileInfo, _ string) error {
 	return nil
 }

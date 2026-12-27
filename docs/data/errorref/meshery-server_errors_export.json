@@ -1323,7 +1323,7 @@
         "severity": "Alert",
         "long_description": "",
         "short_description": "Unable to get services from the cluster with the name given in names parameter",
-        "probable_cause": "Kubernetes API server might not be reachable from the Meshery server\nRequested resource might not reachable from Meshery server",
+        "probable_cause": "Kubernetes API server might not be reachable from the Meshery server\nRequested resource might not be reachable from Meshery server",
         "suggested_remediation": "Make sure kubernetes API server is reachable from meshery server\nMake sure the network connectivity is up between meshery server and the service endpoint"
       },
       "1150": {
@@ -2051,7 +2051,7 @@
         "code": "1244",
         "severity": "Alert",
         "long_description": "",
-        "short_description": "Unable to obtain read lock from bitcask store",
+        "short_description": "Unable to obtain read lock from the database",
         "probable_cause": "",
         "suggested_remediation": ""
       },
@@ -2060,7 +2060,7 @@
         "code": "1245",
         "severity": "Alert",
         "long_description": "",
-        "short_description": "Unable to obtain write lock from bitcask store",
+        "short_description": "Unable to obtain write lock from the database",
         "probable_cause": "",
         "suggested_remediation": ""
       },
@@ -2069,7 +2069,7 @@
         "code": "1246",
         "severity": "Alert",
         "long_description": "",
-        "short_description": "Unable to read data from bitcast store",
+        "short_description": "Unable to read data from the database",
         "probable_cause": "",
         "suggested_remediation": ""
       },
@@ -4696,6 +4696,15 @@
         "short_description": "The pattern passed to the save is nil",
         "probable_cause": "The save was called with a nil pattern",
         "suggested_remediation": "Pass a pattern to the save"
+      },
+      "1539": {
+        "name": "ErrConnectionKindConflictCode",
+        "code": "1539",
+        "severity": "Alert",
+        "long_description": "",
+        "short_description": "A connection cannot be saved under the ID of a connection of another kind",
+        "probable_cause": "The connection ID is already used by a connection of another kind",
+        "suggested_remediation": "Register the connection under a new ID, or delete the existing connection first"
       }
     }
   }

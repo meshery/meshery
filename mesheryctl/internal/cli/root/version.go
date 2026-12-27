@@ -54,7 +54,11 @@ var versionUsageMsg = "Usage: mesheryctl version [flags]\nRun 'mesheryctl versio
 var versionCmd = &cobra.Command{
 	Use:   "version",
 	Short: "Show Meshery CLI and Server versions",
-	Long:  `Version of Meshery command line client - mesheryctl.`,
+	Long: `Version of Meshery command line client - mesheryctl.
+
+If the loaded config is invalid, table output prompts to regenerate it.
+Accepting backs up and regenerates the active config file: the path passed
+with --config, or ~/.meshery/config.yaml by default.`,
 	Example: `
 // To view the current version and SHA of release binary of mesheryctl client 
 mesheryctl version
@@ -86,28 +90,27 @@ mesheryctl version --output-format yaml
 				return promptErr
 			}
 			if userResponse {
-				utils.BackupConfigFile(utils.DefaultConfigPath)
-				// Create config file if not present in meshery folder
-				err = utils.CreateConfigFile()
-				if err != nil {
-					return ErrCreatingConfigFile
-				}
+				// Regenerate the config file this command loaded, which is the
+				// --config file when one is given, so another config is never replaced.
+				// BackupConfigFile leaves an empty file at that path to fill in.
+				configPath := utils.GetActiveConfigPath()
+				utils.BackupConfigFile(configPath)
 
 				// Add Token to context file
-				err = config.AddTokenToConfig(utils.TemplateToken, utils.DefaultConfigPath)
+				err = config.AddTokenToConfig(utils.TemplateToken, configPath)
 				if err != nil {
 					return ErrAddingTokenToConfig
 				}
 
 				// Add Context to context file
-				err = config.AddContextToConfig("local", utils.TemplateContext, utils.DefaultConfigPath, true, false)
+				err = config.AddContextToConfig("local", utils.TemplateContext, configPath, true, false)
 				if err != nil {
 					return ErrAddingContextToConfig
 				}
 
 				utils.Log.Info(
 					fmt.Sprintf("Default config file created at %s",
-						utils.DefaultConfigPath,
+						configPath,
 					))
 
 				mctlCfg, err = config.GetMesheryCtl(viper.GetViper())

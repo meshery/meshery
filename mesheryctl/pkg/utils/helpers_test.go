@@ -209,6 +209,57 @@ func TestBackupConfigFile(t *testing.T) {
 		defer func() { _ = os.Remove(backupFilePath) }()
 	}
 }
+
+func TestBackupConfigFileKeepsExistingBackups(t *testing.T) {
+	dir := t.TempDir()
+	cfgFile := filepath.Join(dir, "config.yaml")
+	writeFile := func(name, content string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	readFile := func(name string) string {
+		t.Helper()
+		data, err := os.ReadFile(filepath.Join(dir, name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(data)
+	}
+
+	writeFile("config.bak.yaml", "first backup\n")
+	writeFile("config.yaml", "second config\n")
+	BackupConfigFile(cfgFile)
+
+	writeFile("config.yaml", "third config\n")
+	BackupConfigFile(cfgFile)
+
+	assert.Equal(t, "first backup\n", readFile("config.bak.yaml"), "an existing backup must not be replaced")
+	assert.Equal(t, "second config\n", readFile("config.bak.1.yaml"))
+	assert.Equal(t, "third config\n", readFile("config.bak.2.yaml"))
+	assert.Empty(t, readFile("config.yaml"), "the config file is left empty to fill in")
+}
+
+func TestBackupConfigFileLeavesReadableJSON(t *testing.T) {
+	dir := t.TempDir()
+	cfgFile := filepath.Join(dir, "config.json")
+	if err := os.WriteFile(cfgFile, []byte(`{"contexts":[]}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	BackupConfigFile(cfgFile)
+
+	backup, err := os.ReadFile(filepath.Join(dir, "config.bak.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	assert.Equal(t, `{"contexts":[]}`, string(backup))
+
+	v := viper.New()
+	v.SetConfigFile(cfgFile)
+	assert.NoError(t, v.ReadInConfig(), "the emptied JSON config must still be readable")
+}
 func TestStringWithCharset(t *testing.T) {
 	// checking the length, since this function returns random strings everytime
 	strLength := 10
@@ -562,6 +613,7 @@ func TestFormatTime(t *testing.T) {
 		want     string
 	}{
 		{name: "nil timestamp returns fallback", ts: nil, layout: "01-02-2006", fallback: "N/A", want: "N/A"},
+		{name: "zero timestamp returns fallback", ts: &time.Time{}, layout: "2006-01-02 15:04:05", fallback: "N/A", want: "N/A"},
 		{name: "non-nil date formatted", ts: &ts, layout: "01-02-2006", fallback: "N/A", want: "01-02-2025"},
 		{name: "non-nil datetime formatted", ts: &ts, layout: "01-02-2006 15:04:05", fallback: "N/A", want: "01-02-2025 03:04:05"},
 	}

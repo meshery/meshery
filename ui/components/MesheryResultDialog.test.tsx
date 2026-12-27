@@ -57,4 +57,24 @@ describe('MesheryResultDialog', () => {
     render(<MesheryResultDialog rowData={rowData} close={() => {}} />);
     expect(screen.queryByText('Service Mesh 1')).toBeNull();
   });
+
+  it('shows the kubeproxy version row only when the node reports one', () => {
+    const rowData = {
+      name: 'test',
+      runner_results: {
+        DurationHistogram: { Avg: 1, Max: 2 },
+        kubernetes: {
+          server_version: 'v1',
+          nodes: [
+            { uniqueID: 'a', kubeletVersion: 'v1.31.2', kubeproxyVersion: 'v1.30.9' },
+            { uniqueID: 'b', kubeletVersion: 'v1.34.0' },
+          ],
+        },
+      },
+    };
+    render(<MesheryResultDialog rowData={rowData} close={() => {}} />);
+    expect(screen.getAllByText('Kubelet version:')).toHaveLength(2);
+    expect(screen.getAllByText('Kubeproxy version:')).toHaveLength(1);
+    expect(screen.getByText('v1.30.9')).toBeTruthy();
+  });
 });

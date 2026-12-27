@@ -41,11 +41,11 @@ var exportModelCmd = &cobra.Command{
 	Long: `Export the registered model to the specified output type
 Find more information at: https://docs.meshery.io/reference/mesheryctl/model/export`,
 	Example: `
-// Export a model by name 
-mesheryctl model export [model-name] -o [oci|tar]  (default is oci)
+// Export a model by name (default output type is oci)
+mesheryctl model export [model-name] -o [oci|tar]
 
-// Export a model by name in JSON type
-mesheryctl model export [model-name] -t [yaml|json] (default is YAML)
+// Export a model by name in JSON type (default is YAML)
+mesheryctl model export [model-name] -t [yaml|json]
 
 // Export a model by name in YAML type in a specific location
 mesheryctl model export [model-name] -l [path-to-location]
@@ -57,9 +57,10 @@ mesheryctl model export [model-name] --discard-components --discard-relationship
 mesheryctl model export meshery-core --version 0.7.2
 `,
 	PreRunE: func(cmd *cobra.Command, args []string) error {
-		// The output format is case-insensitive, as in the rest of the CLI;
-		// the oneof tag below is not, so normalize the value first.
+		// Output format and output type are case-insensitive, as in the rest of
+		// the CLI; the oneof tags above are not, so normalize both values first.
 		exportModelFlagsProvided.OutputFormat = strings.ToLower(strings.TrimSpace(exportModelFlagsProvided.OutputFormat))
+		exportModelFlagsProvided.OutputType = strings.ToLower(strings.TrimSpace(exportModelFlagsProvided.OutputType))
 		return mesheryctlflags.ValidateCmdFlags(cmd, &exportModelFlagsProvided)
 	},
 	Args: func(_ *cobra.Command, args []string) error {

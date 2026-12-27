@@ -36,10 +36,11 @@ mesheryctl system token create my-token -f [token-path]
 </div>
 </pre> 
 
+Create a token using the default path, auth.json
 <pre class='codeblock-pre'>
 <div class='codeblock'>
 <div class='clipboardjs'>
-mesheryctl system token create my-token (default path is auth.json)
+mesheryctl system token create my-token
 
 </div>
 </div>
