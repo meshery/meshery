@@ -25,7 +25,6 @@ import (
 	"strings"
 
 	mesheryctlflags "github.com/meshery/meshery/mesheryctl/internal/cli/pkg/flags"
-	mutils "github.com/meshery/meshkit/utils"
 )
 
 // modelVersionChannelPrefixes are release-channel prefixes that are part of an
@@ -45,24 +44,19 @@ type modelVersion struct {
 // untouched.
 type modelVersionSnapshot map[modelVersion]string
 
-// IsModelVersion reports whether version can name a model version. The value
-// must carry a semantic version, optionally prefixed with a release channel
+// IsModelVersion reports whether version can name a model version. The whole
+// value must be a semantic version, optionally prefixed with a release channel
 // ("edge-", "stable-") and optionally prefixed with "v" or suffixed with
 // prerelease or build metadata ("v1.2.3-rc.1+build.5").
-//
-// Registrants derive a model version from release tags, chart names and
-// release asset names, so a value such as a repository name ("metrics-server")
-// can reach this point unchanged. NormalizeVersion extracts the version such a
-// name carries; when it extracts nothing the name is not a version.
 func IsModelVersion(version string) bool {
-	normalized := mutils.NormalizeVersion(strings.TrimSpace(version))
-	if normalized == "" {
-		return false
-	}
+	version = strings.TrimSpace(version)
 	for _, prefix := range modelVersionChannelPrefixes {
-		normalized = strings.TrimPrefix(normalized, prefix)
+		if strings.HasPrefix(version, prefix) {
+			version = strings.TrimPrefix(version, prefix)
+			break
+		}
 	}
-	return mesheryctlflags.IsSemver("v" + strings.TrimPrefix(normalized, "v"))
+	return mesheryctlflags.IsSemver("v" + strings.TrimPrefix(version, "v"))
 }
 
 // snapshotModelVersionDirs returns every "<model>/<version>" directory below
@@ -171,7 +165,7 @@ func invalidGeneratedModelVersions(before, after modelVersionSnapshot) []modelVe
 // MeshKit rewrites an existing model in place (or skips it under
 // LatestVersionOnly) without creating a directory, and a failed regeneration is
 // reported only through its logger, so the directory snapshot cannot tell the
-// outcomes apart. See modelsWithExistingVersions.
+// outcomes apart.
 func modelsWithoutVersionDirs(versions modelVersionSnapshot, attempted map[string]struct{}) []string {
 	generated := make(map[string]struct{}, len(versions))
 	for mv := range versions {
@@ -187,33 +181,13 @@ func modelsWithoutVersionDirs(versions modelVersionSnapshot, attempted map[strin
 	return missing
 }
 
-// modelsWithExistingVersions returns the attempted models that already had a
-// version directory before generation, sorted. Their outcome cannot be verified
-// from the filesystem: MeshKit rewrites an existing model in place or skips it
-// under LatestVersionOnly without creating a directory, and reports a failed
-// regeneration only through its logger and with a nil overall error. Reporting
-// those outcomes needs per-model results from MeshKit.
-func modelsWithExistingVersions(before modelVersionSnapshot, attempted map[string]struct{}) []string {
-	existed := make(map[string]struct{}, len(before))
-	for mv := range before {
-		existed[mv.Model] = struct{}{}
-	}
-	var unverified []string
-	for model := range attempted {
-		if _, ok := existed[model]; ok {
-			unverified = append(unverified, model)
-		}
-	}
-	sort.Strings(unverified)
-	return unverified
-}
-
 // validateGeneratedModelVersions compares the model versions below root with
 // the snapshot taken before generation and returns a structured error when a
 // version this run wrote is not a semantic version, or when a model this run
 // attempted left no version directory behind. A version counts as written when
-// its directory is new or its contents changed, so a retry that rewrites an
-// invalid directory left by an earlier failed run is reported again.
+// its directory is new or its contents changed. Invalid directories written by
+// this run are removed before returning, so a retry recreates and rejects them
+// instead of treating them as untouched legacy directories.
 //
 // The second check covers models MeshKit rejects before writing anything (for
 // example a source that resolves to zero components): the outer generation call
@@ -222,14 +196,22 @@ func modelsWithExistingVersions(before modelVersionSnapshot, attempted map[strin
 //
 // A failed regeneration of a model that already had a version directory is not
 // detected: the directory is still there, and MeshKit reports the failure only
-// in its logs. modelsWithExistingVersions identifies those models so the caller
-// can qualify its success message.
+// in its logs.
 func validateGeneratedModelVersions(root string, before modelVersionSnapshot, attempted map[string]struct{}) error {
 	after, err := snapshotModelVersionDirs(root)
 	if err != nil {
 		return ErrGenerateModelVersionSnapshot(err)
 	}
 	if invalid := invalidGeneratedModelVersions(before, after); len(invalid) > 0 {
+		var removeErr error
+		for _, mv := range invalid {
+			if err := os.RemoveAll(filepath.Join(root, mv.Model, mv.Version)); err != nil && removeErr == nil {
+				removeErr = err
+			}
+		}
+		if removeErr != nil {
+			return ErrGenerateModelVersionSnapshot(removeErr)
+		}
 		return ErrGenerateInvalidModelVersions(invalid)
 	}
 	if missing := modelsWithoutVersionDirs(after, attempted); len(missing) > 0 {

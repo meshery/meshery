@@ -47,19 +47,24 @@ func TestIsModelVersion(t *testing.T) {
 			want:    true,
 		},
 		{
-			name:    "release prefix is normalized away",
+			name:    "release prefix is rejected",
 			version: "release-v1.7.6-rc1",
-			want:    true,
+			want:    false,
 		},
 		{
-			name:    "release asset name",
+			name:    "release asset name is rejected",
 			version: "azureserviceoperator_customresourcedefinitions_v2.14.0.yaml",
-			want:    true,
+			want:    false,
 		},
 		{
-			name:    "chart name prefix is normalized away",
+			name:    "chart name prefix is rejected",
 			version: "datadog-7.0.0",
-			want:    true,
+			want:    false,
+		},
+		{
+			name:    "stacked channel prefixes are rejected",
+			version: "edge-stable-v1.2.3",
+			want:    false,
 		},
 		{
 			name:    "empty version",
@@ -235,22 +240,6 @@ func TestModelsWithoutVersionDirs(t *testing.T) {
 	assert.Empty(t, modelsWithoutVersionDirs(versions, nil))
 }
 
-func TestModelsWithExistingVersions(t *testing.T) {
-	before := modelVersionSnapshot{
-		{Model: "model-a", Version: "v1.0.0"}:       "fp",
-		{Model: "model-b", Version: "edge-26.11.1"}: "fp",
-	}
-	attempted := map[string]struct{}{
-		"model-a": {},
-		"model-b": {},
-		"model-c": {},
-	}
-
-	assert.Equal(t, []string{"model-a", "model-b"}, modelsWithExistingVersions(before, attempted))
-	assert.Empty(t, modelsWithExistingVersions(nil, attempted))
-	assert.Empty(t, modelsWithExistingVersions(before, nil))
-}
-
 func TestValidateGeneratedModelVersions(t *testing.T) {
 	t.Run("new valid version", func(t *testing.T) {
 		root := t.TempDir()
@@ -265,7 +254,9 @@ func TestValidateGeneratedModelVersions(t *testing.T) {
 		root := t.TempDir()
 		before, err := snapshotModelVersionDirs(root)
 		require.NoError(t, err)
-		require.NoError(t, os.MkdirAll(filepath.Join(root, "metrics-server", "metrics-server"), 0o755))
+		invalidDir := filepath.Join(root, "metrics-server", "metrics-server")
+		require.NoError(t, os.MkdirAll(invalidDir, 0o755))
+		require.NoError(t, os.WriteFile(filepath.Join(invalidDir, "model.json"), []byte("{}"), 0o644))
 
 		err = validateGeneratedModelVersions(root, before, map[string]struct{}{"metrics-server": {}})
 		require.Error(t, err)
@@ -273,6 +264,33 @@ func TestValidateGeneratedModelVersions(t *testing.T) {
 		assert.Contains(t, meshkiterrors.GetSDescription(err), "Invalid model version generated")
 		assert.Contains(t, meshkiterrors.GetCause(err), `"metrics-server" (model "metrics-server")`)
 		assert.NotEmpty(t, meshkiterrors.GetRemedy(err))
+		_, statErr := os.Stat(invalidDir)
+		assert.ErrorIs(t, statErr, os.ErrNotExist, "the invalid directory is removed before returning")
+	})
+
+	t.Run("retry after invalid version is rejected again", func(t *testing.T) {
+		root := t.TempDir()
+		invalidDir := filepath.Join(root, "metrics-server", "metrics-server")
+		write := func() {
+			require.NoError(t, os.MkdirAll(invalidDir, 0o755))
+			require.NoError(t, os.WriteFile(filepath.Join(invalidDir, "model.json"), []byte("{}"), 0o644))
+		}
+
+		before, err := snapshotModelVersionDirs(root)
+		require.NoError(t, err)
+		write()
+		err = validateGeneratedModelVersions(root, before, map[string]struct{}{"metrics-server": {}})
+		require.Error(t, err)
+		assert.Equal(t, ErrGenerateInvalidModelVersionsCode, meshkiterrors.GetCode(err))
+
+		// A retry writes the same directory and contents again; it must still
+		// be rejected instead of passing as an untouched legacy directory.
+		before, err = snapshotModelVersionDirs(root)
+		require.NoError(t, err)
+		write()
+		err = validateGeneratedModelVersions(root, before, map[string]struct{}{"metrics-server": {}})
+		require.Error(t, err)
+		assert.Equal(t, ErrGenerateInvalidModelVersionsCode, meshkiterrors.GetCode(err))
 	})
 
 	t.Run("attempted model wrote no version directory", func(t *testing.T) {
@@ -316,6 +334,8 @@ func TestValidateGeneratedModelVersions(t *testing.T) {
 		err = validateGeneratedModelVersions(root, before, map[string]struct{}{"metrics-server": {}})
 		require.Error(t, err)
 		assert.Equal(t, ErrGenerateInvalidModelVersionsCode, meshkiterrors.GetCode(err))
+		_, statErr := os.Stat(filepath.Join(root, "metrics-server", "metrics-server"))
+		assert.ErrorIs(t, statErr, os.ErrNotExist, "the rewritten invalid directory is removed")
 	})
 
 	t.Run("untouched invalid legacy version", func(t *testing.T) {

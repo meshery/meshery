@@ -267,12 +267,6 @@ mesheryctl registry generate --spreadsheet-id "1DZHnzxYWOlJ69Oguz4LkRVTFM79kC2tu
 		if err != nil {
 			fmt.Printf("❌ Model generation completed with errors after %v\n", elapsed)
 			fmt.Printf("   Check error logs at: %s\n", filepath.Join(logDirPath, "registry-errors.log"))
-		} else if unverified := modelsWithExistingVersions(versionDirsBefore, attemptedModels); len(unverified) > 0 {
-			// MeshKit reports a failed regeneration of an already existing model
-			// only in its logs and returns nil, so these models cannot be
-			// verified from the filesystem.
-			fmt.Printf("✅ Model generation completed in %v\n", elapsed)
-			fmt.Printf("   %d already existing model(s) could not be verified; MeshKit records their regeneration failures only in %s\n", len(unverified), filepath.Join(logDirPath, "registry-errors.log"))
 		} else {
 			fmt.Printf("✅ Model generation completed successfully in %v\n", elapsed)
 		}
