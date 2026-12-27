@@ -83,7 +83,7 @@ mesheryctl design undeploy -f [file | URL]
 			if designArg == "" {
 				return ErrDesignNotFound(designArg)
 			}
-			design, isID, err := utils.ValidId(mctlCfg.GetBaseMesheryURL(), designArg, "pattern")
+			design, isID, err := resolveDesignTarget(mctlCfg.GetBaseMesheryURL(), designArg)
 			if err != nil {
 				if errors.GetCode(err) == utils.ErrNotFoundCode {
 					return ErrDesignNotFound(designArg)

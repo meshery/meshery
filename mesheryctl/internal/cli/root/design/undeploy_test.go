@@ -630,3 +630,63 @@ func TestUndeployByID(t *testing.T) {
 		assert.Zero(t, httpmock.GetTotalCallCount())
 	})
 }
+
+func TestUndeployExactNameBeatsIDPrefix(t *testing.T) {
+	testContext := utils.InitTestEnvironment(t)
+	t.Cleanup(func() {
+		utils.StopMockery(t)
+		utils.ResetCommandFlags(DesignCmd, t)
+		resetVariables()
+	})
+	_ = utils.SetupMeshkitLoggerTesting(t, false)
+	utils.TokenFlag = utils.GetToken(t)
+
+	const designID = "cafe0001-0000-4000-8000-000000000001"
+	idListURL := testContext.BaseURL + "/api/pattern?populate=pattern_file&pagesize=10000"
+	nameListURL := testContext.BaseURL + "/api/pattern?pagesize=10000"
+	searchListURL := testContext.BaseURL + "/api/pattern?pagesize=10000&search=cafe"
+	patternURL := testContext.BaseURL + "/api/pattern/" + designID
+	deployURL := testContext.BaseURL + "/api/pattern/deploy"
+
+	t.Run("unique exact name undeploys resolved ID", func(t *testing.T) {
+		httpmock.Reset()
+		body := fmt.Sprintf(`{"patterns":[{"id":%q,"name":"cafe"}],"totalCount":1}`, designID)
+		httpmock.RegisterResponder(http.MethodGet, idListURL,
+			httpmock.NewStringResponder(http.StatusOK, body))
+		httpmock.RegisterResponder(http.MethodGet, nameListURL,
+			httpmock.NewStringResponder(http.StatusOK, body))
+		httpmock.RegisterResponder(http.MethodGet, searchListURL,
+			httpmock.NewStringResponder(http.StatusOK, body))
+		httpmock.RegisterResponder(http.MethodGet, patternURL,
+			httpmock.NewBytesResponder(http.StatusOK, []byte(fmt.Sprintf(`{"id":%q,"name":"cafe","patternFile":"name: cafe\n"}`, designID))))
+		var undeployCalled bool
+		httpmock.RegisterResponder(http.MethodDelete, deployURL,
+			func(_ *http.Request) (*http.Response, error) {
+				undeployCalled = true
+				return httpmock.NewStringResponse(http.StatusOK, "undeployed"), nil
+			})
+
+		DesignCmd.SetArgs([]string{"undeploy", "cafe"})
+		require.NoError(t, DesignCmd.Execute())
+		assert.True(t, undeployCalled)
+		assert.Equal(t, 1, httpmock.GetCallCountInfo()["GET "+patternURL])
+		assert.Equal(t, 1, httpmock.GetCallCountInfo()["DELETE "+deployURL])
+	})
+
+	t.Run("duplicate exact name makes no change", func(t *testing.T) {
+		httpmock.Reset()
+		secondID := "cafe0002-0000-4000-8000-000000000002"
+		body := fmt.Sprintf(`{"patterns":[{"id":%q,"name":"cafe"},{"id":%q,"name":"cafe"}],"totalCount":2}`, designID, secondID)
+		httpmock.RegisterResponder(http.MethodGet, idListURL,
+			httpmock.NewStringResponder(http.StatusOK, body))
+		httpmock.RegisterResponder(http.MethodGet, nameListURL,
+			httpmock.NewStringResponder(http.StatusOK, body))
+
+		DesignCmd.SetArgs([]string{"undeploy", "cafe"})
+		err := DesignCmd.Execute()
+		require.Error(t, err)
+		utils.AssertMeshkitErrorsEqual(t, err, utils.ErrDuplicateName("cafe", []string{designID, secondID}))
+		assert.Zero(t, httpmock.GetCallCountInfo()["GET "+patternURL])
+		assert.Zero(t, httpmock.GetCallCountInfo()["DELETE "+deployURL])
+	})
+}

@@ -88,12 +88,15 @@ mesheryctl design delete -f [file | URL]
 			} else if utils.IsValidUrl(target) {
 				targetFile = target
 			} else {
-				pattern, isID, err = utils.ValidId(mctlCfg.GetBaseMesheryURL(), target, "pattern")
+				pattern, isID, err = resolveDesignTarget(mctlCfg.GetBaseMesheryURL(), target)
 				if err != nil {
 					if errors.GetCode(err) == utils.ErrNotFoundCode {
 						return ErrDesignNotFound(target)
 					}
-					if errors.GetCode(err) == utils.ErrAmbiguousIDCode {
+					if errors.GetCode(err) == utils.ErrAmbiguousIDCode ||
+						errors.GetCode(err) == utils.ErrAmbiguousNameCode ||
+						errors.GetCode(err) == utils.ErrDuplicateNameCode ||
+						errors.GetCode(err) == utils.ErrIDLookupUnstableCode {
 						return err
 					}
 					// If the server is unreachable or another network error occurs,
@@ -167,6 +170,22 @@ mesheryctl design delete -f [file | URL]
 
 		return nil
 	},
+}
+
+func resolveDesignTarget(baseURL, target string) (string, bool, error) {
+	resolved, isID, err := utils.ValidId(baseURL, target, "pattern")
+	if err != nil || isID {
+		return resolved, isID, err
+	}
+
+	_, id, found, err := utils.ValidName(baseURL, target, "pattern")
+	if err != nil {
+		return "", false, err
+	}
+	if found {
+		return id, true, nil
+	}
+	return target, false, nil
 }
 
 func init() {
