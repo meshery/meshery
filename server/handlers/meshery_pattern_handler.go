@@ -462,6 +462,25 @@ func (h *Handler) handlePatternPOST(
 		PatternFileOmitted: !requestPayload.designFilePresent,
 	}
 
+	// Whether this save updates an existing design is a fact about stored
+	// state, not about the request: a create may supply an as-yet-unknown ID,
+	// and the persister treats a save as an update only when a row with that ID
+	// already exists (#25967). The built-in local provider answers this from
+	// its own database, so the check is cheap; a remote provider would need a
+	// network round-trip on the save path, so we skip it there and fall back to
+	// the request's ID. A transient read error must never downgrade an existing
+	// design to a create, so only a definitive not-found clears the flag the
+	// request's ID sets.
+	existingDesign := requestPayload.ID != nil
+	if _, isRemote := provider.(*models.RemoteProvider); !isRemote && requestPayload.ID != nil {
+		switch _, getErr := provider.GetMesheryPattern(r, requestPayload.ID.String(), "false"); {
+		case getErr == nil:
+			existingDesign = true
+		case errors.GetCode(getErr) == models.ErrResultNotFoundCode:
+			existingDesign = false
+		}
+	}
+
 	savedDesignByt, err := provider.SaveMesheryPattern(token, &mesheryPatternRecord)
 
 	if err != nil {
@@ -469,20 +488,65 @@ func (h *Handler) handlePatternPOST(
 		return
 	}
 
-	if requestPayload.DesignFile.ID != uuid.Nil {
-		eventBuilder = eventBuilder.WithAction(models.Update)
-	} else {
-		eventBuilder = eventBuilder.WithAction(models.Create)
+	// Build the saved-design event from the persisted design, not the request
+	// payload. The save assigns a new ID on create and a bumped version on
+	// update, and a rename carries no design file at all; reading the request
+	// would link the event to the zero UUID on create and report the previous
+	// version on update (#25967). persistedDesign falls back to the request
+	// payload only when the response carries no usable design.
+	savedDesign := requestPayload.DesignFile
+	if parsed, ok := persistedDesign(savedDesignByt); ok {
+		savedDesign = parsed
 	}
-	description := fmt.Sprintf("Design %s saved at version %s", requestPayload.DesignFile.Name, requestPayload.DesignFile.Version)
+	action := models.Create
+	if existingDesign {
+		action = models.Update
+	}
 	event := eventBuilder.
-		WithDescription(description).
-		WithMetadata(buildDesignSavedEventMetadata(requestPayload.DesignFile, models.ServerURLFromRequest(r))).
+		WithAction(action).
+		ActedUpon(savedDesign.ID).
+		WithDescription(fmt.Sprintf("Design %s saved at version %s", savedDesign.Name, savedDesign.Version)).
+		WithMetadata(buildDesignSavedEventMetadata(savedDesign, models.ServerURLFromRequest(r))).
 		Build()
 	_, _ = provider.PersistEvent(*event, token)
 
 	_, _ = rw.Write(savedDesignByt)
 
+}
+
+// persistedDesign extracts the design the save persisted from the provider's
+// response, a JSON array holding the stored MesheryPattern. It returns the
+// stored design file - carrying the persisted ID and the version the save
+// assigned - with its name taken from the stored row, so a rename-only save
+// (which omits the design file) reports the renamed design. ok is false when
+// the response holds no usable design, so the caller keeps the request payload.
+//
+// The JSON-array shape is the built-in local provider's save-response contract
+// (models.marshalMesheryPatterns). A remote provider returns meshery-cloud's
+// body verbatim; if that is not this shape, ok is false and the event falls
+// back to the request payload. The fix is verified for the local provider;
+// remote-provider coverage is not claimed here.
+func persistedDesign(savedDesignByt []byte) (design.PatternFile, bool) {
+	var saved []models.MesheryPattern
+	if err := json.Unmarshal(savedDesignByt, &saved); err != nil || len(saved) == 0 {
+		return design.PatternFile{}, false
+	}
+	row := saved[0]
+	var file design.PatternFile
+	if err := encoding.Unmarshal([]byte(row.PatternFile), &file); err != nil {
+		return design.PatternFile{}, false
+	}
+	// The stored row is authoritative for the design's identity. Its ID is the
+	// persisted design ID even when the stored file carries none (a rename-only
+	// save keeps a design file that predates ID embedding), and its name
+	// reflects a rename the design file does not.
+	if row.ID != nil {
+		file.ID = *row.ID
+	}
+	if row.Name != "" {
+		file.Name = row.Name
+	}
+	return file, true
 }
 
 type convertedDesignSaver interface {
