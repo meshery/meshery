@@ -21,7 +21,7 @@ const (
 	SeverityCritical Severity = "critical"
 	SeverityHigh     Severity = "high"
 	// RuleRBACWildcard flags Roles and ClusterRoles with exact "*" in verbs or apiGroups,
-	// "*" or "/*" suffix in resources, or (on ClusterRole) nonResourceURLs.
+	// "*", "/*", or "*/" in resources, or (on ClusterRole) "*" or "/*" in nonResourceURLs.
 	RuleRBACWildcard = "SEC-RBAC-001"
 )
 
@@ -112,10 +112,10 @@ func buildRBACFinding(role *component.ComponentDefinition, reason string, comps 
 		}
 	}
 
-	bestPath := []string{compLabel(role)}
-	pick := func(cand []string) {
-		if len(cand) > len(bestPath) {
-			bestPath = cand
+	bestPath, bestIDs := []string{compLabel(role)}, []string{roleID}
+	pick := func(path, ids []string) {
+		if len(path) > len(bestPath) || (len(path) == len(bestPath) && slices.Compare(ids, bestIDs) < 0) {
+			bestPath, bestIDs = path, ids
 		}
 	}
 	compIDs, blast := []string{roleID}, 1
@@ -130,22 +130,29 @@ func buildRBACFinding(role *component.ComponentDefinition, reason string, comps 
 		if !slices.Contains(compIDs, bid) {
 			compIDs = append(compIDs, bid)
 		}
-		pick([]string{compLabel(role), compLabel(b)})
+		pick([]string{compLabel(role), compLabel(b)}, []string{roleID, bid})
 		for _, sa := range comps {
-			if sa.Component.Kind != "ServiceAccount" || (!bindingMatchesSA(b, sa) && !slices.Contains(adj[bid], sa.ID.String())) {
+			saID := sa.ID.String()
+			if sa.Component.Kind != "ServiceAccount" || (!bindingMatchesSA(b, sa) && !slices.Contains(adj[bid], saID)) {
 				continue
 			}
-			addBlast(sa.ID.String())
-			pick([]string{compLabel(role), compLabel(b), compLabel(sa)})
+			addBlast(saID)
+			pick([]string{compLabel(role), compLabel(b), compLabel(sa)}, []string{roleID, bid, saID})
 			for _, w := range comps {
 				if !isWorkload(w) || compNamespace(w) != compNamespace(sa) {
 					continue
 				}
-				if podServiceAccount(w) != compName(sa) && !slices.Contains(adj[sa.ID.String()], w.ID.String()) {
+				saName, explicit := podServiceAccount(w)
+				if explicit {
+					if saName != compName(sa) {
+						continue
+					}
+				} else if saName != compName(sa) && !slices.Contains(adj[saID], w.ID.String()) {
 					continue
 				}
-				addBlast(w.ID.String())
-				pick([]string{compLabel(role), compLabel(b), compLabel(sa), compLabel(w)})
+				wID := w.ID.String()
+				addBlast(wID)
+				pick([]string{compLabel(role), compLabel(b), compLabel(sa), compLabel(w)}, []string{roleID, bid, saID, wID})
 			}
 		}
 	}
@@ -212,16 +219,18 @@ func wildcardRuleReason(role *component.ComponentDefinition) string {
 		rule := asMap(item)
 		fields := []struct {
 			name        string
+			allowSuffix bool
 			allowPrefix bool
-		}{{"verbs", false}, {"resources", true}, {"apiGroups", false}}
+		}{{"verbs", false, false}, {"resources", true, true}, {"apiGroups", false, false}}
 		if role.Component.Kind == "ClusterRole" {
 			fields = append(fields, struct {
 				name        string
+				allowSuffix bool
 				allowPrefix bool
-			}{"nonResourceURLs", true})
+			}{"nonResourceURLs", true, false})
 		}
 		for _, f := range fields {
-			if hasWildcard(asStringSlice(rule[f.name]), f.allowPrefix) {
+			if hasWildcard(asStringSlice(rule[f.name]), f.allowSuffix, f.allowPrefix) {
 				return fmt.Sprintf("wildcard %s '*'", f.name)
 			}
 		}
@@ -229,9 +238,9 @@ func wildcardRuleReason(role *component.ComponentDefinition) string {
 	return ""
 }
 
-func hasWildcard(values []string, allowPrefix bool) bool {
+func hasWildcard(values []string, allowSuffix, allowPrefix bool) bool {
 	for _, v := range values {
-		if v == "*" || (allowPrefix && strings.HasSuffix(v, "/*")) {
+		if v == "*" || (allowSuffix && strings.HasSuffix(v, "/*")) || (allowPrefix && strings.HasPrefix(v, "*/")) {
 			return true
 		}
 	}
@@ -241,7 +250,7 @@ func hasWildcard(values []string, allowPrefix bool) bool {
 func buildAdjacency(rels []*relationship.RelationshipDefinition, byID map[string]*component.ComponentDefinition) map[string][]string {
 	seen := map[string]map[string]bool{}
 	for _, rel := range rels {
-		if rel == nil || rel.Selectors == nil || (rel.RelationshipMetadata != nil && rel.RelationshipMetadata.IsAnnotation != nil && *rel.RelationshipMetadata.IsAnnotation) {
+		if rel == nil || rel.Selectors == nil || rel.Status == nil || *rel.Status != relationship.Approved || (rel.RelationshipMetadata != nil && rel.RelationshipMetadata.IsAnnotation != nil && *rel.RelationshipMetadata.IsAnnotation) {
 			continue
 		}
 		for _, sel := range *rel.Selectors {
@@ -276,7 +285,7 @@ func isWorkload(c *component.ComponentDefinition) bool {
 	return slices.Contains([]string{"Pod", "Deployment", "StatefulSet", "DaemonSet", "ReplicaSet", "Job", "CronJob"}, c.Component.Kind)
 }
 
-func podServiceAccount(w *component.ComponentDefinition) string {
+func podServiceAccount(w *component.ComponentDefinition) (string, bool) {
 	spec := asMap(w.Configuration["spec"])
 	if w.Component.Kind == "CronJob" {
 		spec = asMap(asMap(asMap(asMap(spec["jobTemplate"])["spec"])["template"])["spec"])
@@ -284,12 +293,12 @@ func podServiceAccount(w *component.ComponentDefinition) string {
 		spec = asMap(asMap(spec["template"])["spec"])
 	}
 	if sa := asString(spec["serviceAccountName"]); sa != "" {
-		return sa
+		return sa, true
 	}
 	if sa := asString(spec["serviceAccount"]); sa != "" {
-		return sa
+		return sa, true
 	}
-	return "default"
+	return "default", false
 }
 
 func compName(c *component.ComponentDefinition) string {

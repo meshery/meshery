@@ -102,6 +102,7 @@ func TestAnalyze_GuardsWildcardsAndSerialization(t *testing.T) {
 		{"Role", "resources", "*", "wildcard resources '*'"},
 		{"Role", "apiGroups", "*", "wildcard apiGroups '*'"},
 		{"Role", "resources", "pods/*", "wildcard resources '*'"},
+		{"Role", "resources", "*/scale", "wildcard resources '*'"},
 		{"ClusterRole", "nonResourceURLs", "*", "wildcard nonResourceURLs '*'"},
 	}
 	for _, tc := range cases {
@@ -165,6 +166,31 @@ func TestAnalyze_GuardsWildcardsAndSerialization(t *testing.T) {
 	wantPath := []string{"Role/w", "RoleBinding/rb", "ServiceAccount/default", "Pod/api"}
 	if !reflect.DeepEqual(branch.Findings[0].Path, wantPath) || branch.Findings[0].BlastRadius != 4 {
 		t.Fatalf("got path=%v blast=%d, want path=%v blast=4", branch.Findings[0].Path, branch.Findings[0].BlastRadius, wantPath)
+	}
+
+	// Regression: stable path tie-breaker, explicit serviceAccountName overriding approved edges, and pending edge ignored.
+	approved, pending := relationship.Approved, relationship.Pending
+	podPID, podQID := uuid.FromStringOrNil("00000000-0000-4000-8000-000000000051"), uuid.FromStringOrNil("00000000-0000-4000-8000-000000000052")
+	saExplicitID, podExplicitID, podPendingID := uuid.FromStringOrNil("00000000-0000-4000-8000-000000000053"), uuid.FromStringOrNil("00000000-0000-4000-8000-000000000054"), uuid.FromStringOrNil("00000000-0000-4000-8000-000000000055")
+	roleTie := makeComp(crID.String(), "Role", "w", map[string]interface{}{"metadata": map[string]interface{}{"name": "w", "namespace": "prod"}, "rules": wildcardRules()}, false)
+	rbTie := makeComp(rbID.String(), "RoleBinding", "rb", map[string]interface{}{
+		"metadata": map[string]interface{}{"name": "rb", "namespace": "prod"},
+		"roleRef":  map[string]interface{}{"kind": "Role", "name": "w"},
+		"subjects": []interface{}{map[string]interface{}{"kind": "ServiceAccount", "name": "sa-a"}},
+	}, false)
+	saTie := makeComp(saExplicitID.String(), "ServiceAccount", "sa-a", map[string]interface{}{"metadata": map[string]interface{}{"name": "sa-a", "namespace": "prod"}}, false)
+	podP := makeComp(podPID.String(), "Pod", "p", map[string]interface{}{"metadata": map[string]interface{}{"name": "p", "namespace": "prod"}, "spec": map[string]interface{}{"serviceAccountName": "sa-a"}}, false)
+	podQ := makeComp(podQID.String(), "Pod", "q", map[string]interface{}{"metadata": map[string]interface{}{"name": "q", "namespace": "prod"}, "spec": map[string]interface{}{"serviceAccountName": "sa-a"}}, false)
+	podOther := makeComp(podExplicitID.String(), "Pod", "other", map[string]interface{}{"metadata": map[string]interface{}{"name": "other", "namespace": "prod"}, "spec": map[string]interface{}{"serviceAccountName": "sa-b"}}, false)
+	podPend := makeComp(podPendingID.String(), "Pod", "pend", map[string]interface{}{"metadata": map[string]interface{}{"name": "pend", "namespace": "prod"}, "spec": map[string]interface{}{}}, false)
+	rels := []*relationship.RelationshipDefinition{
+		{Status: &approved, Selectors: &relationship.SelectorSet{{Allow: relationship.Selector{From: []relationship.SelectorItem{{ID: &saExplicitID}}, To: []relationship.SelectorItem{{ID: &podExplicitID}}}}}},
+		{Status: &pending, Selectors: &relationship.SelectorSet{{Allow: relationship.Selector{From: []relationship.SelectorItem{{ID: &saExplicitID}}, To: []relationship.SelectorItem{{ID: &podPendingID}}}}}},
+	}
+	r1 := Analyze(design.PatternFile{Components: []*component.ComponentDefinition{roleTie, rbTie, saTie, podP, podQ, podOther, podPend}, Relationships: rels})
+	r2 := Analyze(design.PatternFile{Components: []*component.ComponentDefinition{roleTie, rbTie, saTie, podQ, podP, podOther, podPend}, Relationships: rels})
+	if !reflect.DeepEqual(r1.Findings[0].Path, r2.Findings[0].Path) || r1.Findings[0].BlastRadius != 4 {
+		t.Fatalf("tie/override/pending failed: r1=%+v r2=%+v", r1.Findings[0], r2.Findings[0])
 	}
 }
 
