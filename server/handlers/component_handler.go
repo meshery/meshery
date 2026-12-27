@@ -1032,13 +1032,13 @@ func (h *Handler) UpdateEntityStatus(rw http.ResponseWriter, r *http.Request, _ 
 	// The registry only updates model status; for anything else it does
 	// nothing and returns nil, so reject it here instead of reporting success.
 	if entityType != "models" {
-		writeMeshkitError(rw, ErrUpdateEntityStatus(fmt.Errorf("status updates are supported only for models, not %q", entityType)), http.StatusBadRequest)
+		writeMeshkitError(rw, ErrInvalidRequestObject(fmt.Sprintf("status updates are supported only for models, not %q", entityType)), http.StatusBadRequest)
 		return
 	}
 	switch entity.EntityStatus(updateData.Status) {
 	case entity.Enabled, entity.Ignored, entity.Duplicate:
 	default:
-		writeMeshkitError(rw, ErrUpdateEntityStatus(fmt.Errorf("unsupported status %q", updateData.Status)), http.StatusBadRequest)
+		writeMeshkitError(rw, ErrInvalidRequestObject(fmt.Sprintf("unsupported status %q", updateData.Status)), http.StatusBadRequest)
 		return
 	}
 	modelUUID, err := uuid.FromString(updateData.ID)
