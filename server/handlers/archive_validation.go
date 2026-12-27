@@ -16,7 +16,11 @@ import (
 
 // archiveSniffLen is the number of leading bytes used to detect the archive
 // type, matching how meshkit's extraction decides between zip and tar.gz.
-const archiveSniffLen = 512
+const (
+	archiveSniffLen        = 512
+	maxArchiveNestingDepth = 5
+	maxNestedArchiveBytes  = 32 << 20
+)
 
 // validateArchiveEntries inspects the archive at path before it is handed to
 // registration.Dir.PkgUnit. PkgUnit extracts archive entries with
@@ -45,7 +49,7 @@ func validateArchiveEntries(path string) error {
 
 	switch contentType := http.DetectContentType(header); {
 	case contentType == "application/zip":
-		return validateZipEntries(path)
+		return validateZipFile(path, 0)
 	case contentType == "application/x-gzip":
 		if _, err := file.Seek(0, io.SeekStart); err != nil {
 			return fmt.Errorf("rewind archive: %w", err)
@@ -57,12 +61,12 @@ func validateArchiveEntries(path string) error {
 		defer func() {
 			_ = gzipReader.Close()
 		}()
-		return validateTarEntries(gzipReader)
+		return validateTarEntries(gzipReader, 0)
 	case isTarHeader(header):
 		if _, err := file.Seek(0, io.SeekStart); err != nil {
 			return fmt.Errorf("rewind archive: %w", err)
 		}
-		return validateTarEntries(file)
+		return validateTarEntries(file, 0)
 	default:
 		return nil
 	}
@@ -78,7 +82,12 @@ func isTarHeader(header []byte) bool {
 	return bytes.HasPrefix(header[magicOffset:], []byte("ustar"))
 }
 
-func validateZipEntries(path string) error {
+func isArchiveHeader(header []byte) bool {
+	contentType := http.DetectContentType(header)
+	return contentType == "application/zip" || contentType == "application/x-gzip" || isTarHeader(header)
+}
+
+func validateZipFile(path string, depth int) error {
 	reader, err := zip.OpenReader(path)
 	if err != nil {
 		return fmt.Errorf("read zip archive: %w", err)
@@ -87,20 +96,37 @@ func validateZipEntries(path string) error {
 		_ = reader.Close()
 	}()
 
-	for _, entry := range reader.File {
+	return validateZipEntries(reader.File, depth)
+}
+
+func validateZipEntries(entries []*zip.File, depth int) error {
+	for _, entry := range entries {
+		isDir := entry.FileInfo().IsDir()
 		if err := validateArchiveEntryPath(entry.Name); err != nil {
-			if !entry.FileInfo().IsDir() || !isArchiveRootPath(entry.Name, err) {
+			if !isDir || !isArchiveRootPath(entry.Name, err) {
 				return err
 			}
 		}
 		if entry.Mode()&os.ModeSymlink != 0 {
 			return fmt.Errorf("archive entry %q is a symbolic link", entry.Name)
 		}
+		if isDir {
+			continue
+		}
+		entryReader, err := entry.Open()
+		if err != nil {
+			return fmt.Errorf("read archive entry %q: %w", entry.Name, err)
+		}
+		err = validateNestedArchive(entryReader, depth+1, entry.Name)
+		_ = entryReader.Close()
+		if err != nil {
+			return err
+		}
 	}
 	return nil
 }
 
-func validateTarEntries(r io.Reader) error {
+func validateTarEntries(r io.Reader, depth int) error {
 	reader := tar.NewReader(r)
 	for {
 		header, err := reader.Next()
@@ -118,7 +144,69 @@ func validateTarEntries(r io.Reader) error {
 		switch header.Typeflag {
 		case tar.TypeSymlink, tar.TypeLink:
 			return fmt.Errorf("archive entry %q is a link", header.Name)
+		case tar.TypeReg, tar.TypeRegA:
+			if err := validateNestedArchive(reader, depth+1, header.Name); err != nil {
+				return err
+			}
 		}
+	}
+}
+
+func validateNestedArchive(r io.Reader, depth int, name string) error {
+	header := make([]byte, archiveSniffLen)
+	n, err := io.ReadFull(r, header)
+	if err != nil && !errors.Is(err, io.ErrUnexpectedEOF) && !errors.Is(err, io.EOF) {
+		return fmt.Errorf("read archive entry %q: %w", name, err)
+	}
+	header = header[:n]
+
+	if !isArchiveHeader(header) {
+		return nil
+	}
+	if depth > maxArchiveNestingDepth {
+		return fmt.Errorf("archive entry %q exceeds the maximum archive nesting depth of %d", name, maxArchiveNestingDepth)
+	}
+
+	remaining := int64(maxNestedArchiveBytes) - int64(len(header))
+	rest, err := io.ReadAll(io.LimitReader(r, remaining+1))
+	if err != nil {
+		return fmt.Errorf("read archive entry %q: %w", name, err)
+	}
+	if int64(len(rest)) > remaining {
+		return fmt.Errorf("archive entry %q exceeds the maximum nested archive size of %d bytes", name, maxNestedArchiveBytes)
+	}
+	data := make([]byte, 0, len(header)+len(rest))
+	data = append(data, header...)
+	data = append(data, rest...)
+
+	return validateArchiveBytes(data, depth)
+}
+
+func validateArchiveBytes(data []byte, depth int) error {
+	header := data
+	if len(header) > archiveSniffLen {
+		header = header[:archiveSniffLen]
+	}
+	switch contentType := http.DetectContentType(header); {
+	case contentType == "application/zip":
+		reader, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
+		if err != nil {
+			return fmt.Errorf("read zip archive: %w", err)
+		}
+		return validateZipEntries(reader.File, depth)
+	case contentType == "application/x-gzip":
+		gzipReader, err := gzip.NewReader(bytes.NewReader(data))
+		if err != nil {
+			return fmt.Errorf("read gzip archive: %w", err)
+		}
+		defer func() {
+			_ = gzipReader.Close()
+		}()
+		return validateTarEntries(gzipReader, depth)
+	case isTarHeader(header):
+		return validateTarEntries(bytes.NewReader(data), depth)
+	default:
+		return nil
 	}
 }
 

@@ -156,6 +156,69 @@ func TestValidateArchiveEntries(t *testing.T) {
 
 // A file that is not an archive must be accepted so its existing parse
 // behavior is unchanged.
+func writeTestFile(t *testing.T, name string, data []byte) string {
+	t.Helper()
+
+	path := filepath.Join(t.TempDir(), name)
+	if err := os.WriteFile(path, data, 0644); err != nil {
+		t.Fatalf("write file: %v", err)
+	}
+	return path
+}
+
+// PkgUnit recursively extracts nested archives, so a traversal entry hidden in
+// a nested archive must be rejected just like one at the top level.
+func TestValidateArchiveEntries_RejectsNestedUnsafeArchive(t *testing.T) {
+	for _, outer := range []string{"zip", "tar", "tar.gz"} {
+		for _, inner := range []string{"zip", "tar.gz"} {
+			t.Run(outer+"/"+inner, func(t *testing.T) {
+				innerArchive := buildTestArchive(t, inner, []archiveTestEntry{
+					{name: "../../evil.txt", body: []byte("escaped")},
+				})
+				outerArchive := buildTestArchive(t, outer, []archiveTestEntry{
+					{name: "model.json", body: []byte(`{}`)},
+					{name: "inner." + inner, body: innerArchive},
+				})
+				if err := validateArchiveEntries(writeTestFile(t, "archive."+outer, outerArchive)); err == nil {
+					t.Fatal("expected the nested traversal entry to be rejected, got no error")
+				}
+			})
+		}
+	}
+}
+
+func TestValidateArchiveEntries_AcceptsSafeNestedArchive(t *testing.T) {
+	innerArchive := buildTestArchive(t, "tar.gz", []archiveTestEntry{
+		{name: "model.json", body: []byte(`{}`)},
+	})
+	for _, outer := range []string{"zip", "tar", "tar.gz"} {
+		t.Run(outer, func(t *testing.T) {
+			outerArchive := buildTestArchive(t, outer, []archiveTestEntry{
+				{name: "nested.tar.gz", body: innerArchive},
+			})
+			if err := validateArchiveEntries(writeTestFile(t, "archive."+outer, outerArchive)); err != nil {
+				t.Fatalf("validate safe nested archive: %v", err)
+			}
+		})
+	}
+}
+
+func TestValidateArchiveEntries_RejectsExcessiveNesting(t *testing.T) {
+	data := buildTestArchive(t, "zip", []archiveTestEntry{
+		{name: "model.json", body: []byte(`{}`)},
+	})
+	for range maxArchiveNestingDepth + 1 {
+		data = buildTestArchive(t, "zip", []archiveTestEntry{
+			{name: "nested.zip", body: data},
+		})
+	}
+	if err := validateArchiveEntries(writeTestFile(t, "nested.zip", data)); err == nil {
+		t.Fatal("expected excessive archive nesting to be rejected, got no error")
+	}
+}
+
+// A file that is not an archive must be accepted so its existing parse
+// behavior is unchanged.
 func TestValidateArchiveEntries_AcceptsNonArchive(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "model.json")
 	if err := os.WriteFile(path, []byte(`{"schemaVersion":"models.meshery.io/v1beta1"}`), 0644); err != nil {

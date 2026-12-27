@@ -490,6 +490,45 @@ func TestRegisterMeshmodels_RejectsUnsafeArchiveWhenRegistering(t *testing.T) {
 	}
 }
 
+// A nested archive is extracted by PkgUnit too, so traversal inside it must
+// be rejected before extraction.
+func TestRegisterMeshmodels_RejectsNestedUnsafeArchive(t *testing.T) {
+	for _, register := range []bool{false, true} {
+		name := "generate"
+		if register {
+			name = "register"
+		}
+		t.Run(name, func(t *testing.T) {
+			home := t.TempDir()
+			t.Setenv("HOME", home)
+			tmpRoot := t.TempDir()
+			t.Setenv("TMPDIR", tmpRoot)
+
+			h, provider := newDeleteConnectionFixture(t)
+
+			innerArchive := zipFiles(t, map[string][]byte{
+				"../../evil.txt": []byte("escaped"),
+			})
+			archive := zipFiles(t, map[string][]byte{
+				"model.json": []byte(`{"schemaVersion":"models.meshery.io/v1beta1","name":"nested-unsafe-model","version":"1.0.0"}`),
+				"nested.zip": innerArchive,
+			})
+
+			rec := registerMeshmodelsUpload(t, h, provider, "model.zip", archive, register)
+			if rec.Code != http.StatusBadRequest {
+				t.Fatalf("status = %d, want %d; body: %s", rec.Code, http.StatusBadRequest, rec.Body.String())
+			}
+			if body := rec.Body.String(); !strings.Contains(body, "Unsafe archive") {
+				t.Errorf("expected the response to report the unsafe archive, got: %s", body)
+			}
+			escaped := filepath.Join(filepath.Dir(tmpRoot), "evil.txt")
+			if _, err := os.Stat(escaped); !os.IsNotExist(err) {
+				t.Fatalf("nested archive entry was written outside the temporary directory: %s", escaped)
+			}
+		})
+	}
+}
+
 // A model definition with no name and no entities has nothing to retain, so
 // generation must fail instead of creating an empty directory and returning
 // success.

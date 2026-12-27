@@ -315,7 +315,6 @@ const (
 	modelSourceUnknown modelSourceKind = iota
 	modelSourceManifest
 	modelSourceDefinition
-	modelSourceArchive
 )
 
 // classifyModelSource identifies downloaded content. A Meshery definition is
@@ -328,8 +327,6 @@ func classifyModelSource(data []byte) modelSourceKind {
 		return modelSourceDefinition
 	case isKubernetesManifest(data):
 		return modelSourceManifest
-	case isArchive(data):
-		return modelSourceArchive
 	default:
 		return modelSourceUnknown
 	}
@@ -364,26 +361,6 @@ func hasSchemaVersion(document interface{}) bool {
 				return true
 			}
 		}
-	}
-	return false
-}
-
-// isArchive reports whether data starts with the magic bytes of an archive
-// format the server can unpack. Helm charts (.tgz) and model archives (.tar,
-// .tar.gz, .zip) all match; a template keeps driving server-side generation
-// for them.
-func isArchive(data []byte) bool {
-	switch {
-	case bytes.HasPrefix(data, []byte{0x1f, 0x8b}): // gzip
-		return true
-	case bytes.HasPrefix(data, []byte("PK\x03\x04")): // zip
-		return true
-	case bytes.HasPrefix(data, []byte("BZh")): // bzip2
-		return true
-	case bytes.HasPrefix(data, []byte{0xfd, '7', 'z', 'X', 'Z', 0x00}): // xz
-		return true
-	case len(data) > 262 && string(data[257:262]) == "ustar": // tar
-		return true
 	}
 	return false
 }
