@@ -35,12 +35,12 @@ See [Importing Designs]({{< ref "guides/configuration-management/import-export-d
 <strong>Meshery Internals Provisioning Process</strong>
 </summary>
 <p>When a request is made to provision a design, it undergoes the following stages:</p>
-<h4>1. Identification</h4>
+<p><b>1. Identification</b></p>
 <p>Meshery relies on components registered in its <a href="{{< ref "concepts/logical/registry.md" >}}">Registry</a>. Only registered models and components can be managed with Meshery. Every registered model records the <b>registrant</b> that registered it - a connected Kubernetes cluster, Artifact Hub, GitHub, Meshery itself, or a deployed Meshery Adapter.</p>
-<h4>2. Validation</h4>
+<p><b>2. Validation</b></p>
 <p>Components in the design are validated against the schema, ensuring consistency, similar to Kubernetes object validation but tailored for Designs.</p>
 
-<h4>3. Dependency Detection and Resolution</h4>
+<p><b>3. Dependency Detection and Resolution</b></p>
 <p>Deployment order comes from what the design declares. A component's <code>dependsOn</code> entries name other components of the same design, and each entry becomes an edge of the graph provisioning walks. Before anything is deployed, Meshery rejects a design whose dependencies name a component the design does not contain, name a component whose name is shared by more than one component, or form a cycle. The registrant plays no part in this: it decides who fulfills a component and what can be installed on the component's behalf, not what a component depends on.</p>
 
 <p>Installing what a component needs before applying it - its Operators and CRDs - is a separate, registrant-specific behavior. Meshery Server does it unless the deploy request sets <code>skipCRD=true</code>, and what it can install depends on the source of the model. In Meshery UI, the <b>Include Dependencies</b> option in the deploy dialog currently applies only to the dry run; the deployment itself always installs dependencies:</p>
@@ -52,7 +52,7 @@ See [Importing Designs]({{< ref "guides/configuration-management/import-export-d
 
 <p>Installing dependencies is best-effort: the component is applied whether or not the install succeeded, and any failure is reported next to the component in the deployment summary.</p>
 
-<h4>4. Provisioning</h4>
+<p><b>4. Provisioning</b></p>
 <p>A Directed Acyclic Graph (DAG) generated in the previous step is processed. Dependent components are processed sequentially, while others are processed in parallel. Meshery intelligently handles the deployment order to ensure successful deployment.</p>
 
 <p>A component is deployed only once every component it declares a dependency on has been deployed successfully. If one of those fails to apply, the component that depends on it is withheld rather than deployed, and is reported as such along with the dependency that failed; components that declared no dependency on the failed one are unaffected.</p>
