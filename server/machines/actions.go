@@ -104,7 +104,12 @@ func (da *DefaultConnectAction) Execute(ctx context.Context, machineCtx interfac
 		credentialID = &credential.ID
 	}
 
-	connection, err := provider.SaveConnection(&connections.ConnectionPayload{
+	// Background auto-registration Connect carries no user intent to
+	// recreate: when the provider supports it, save conditionally so a
+	// delete that committed after registration is not silently undone here.
+	// An explicit user Connect keeps the ordinary save, so reactivation
+	// still works.
+	connectPayload := &connections.ConnectionPayload{
 		ID:           payload.ID,
 		Kind:         payload.Kind,
 		Type:         payload.Type,
@@ -113,7 +118,15 @@ func (da *DefaultConnectAction) Execute(ctx context.Context, machineCtx interfac
 		Name:         payload.Name,
 		MetaData:     payload.MetaData,
 		CredentialID: credentialID,
-	}, token, false)
+	}
+	var connection *connections.Connection
+	if p, ok := provider.(interface {
+		SaveConnectionUnlessDeleted(*connections.ConnectionPayload, string) (*connections.Connection, error)
+	}); ok && isAutoRegistration(ctx) {
+		connection, err = p.SaveConnectionUnlessDeleted(connectPayload, token)
+	} else {
+		connection, err = provider.SaveConnection(connectPayload, token, false)
+	}
 	if err != nil {
 		_err := models.ErrPersistConnection(err)
 		return NoOp, eventBuilder.WithDescription(fmt.Sprintf("Unable to perisit the \"%s\" connection details", payload.Name)).WithMetadata(map[string]interface{}{"error": _err}).Build(), _err
