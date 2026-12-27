@@ -287,8 +287,24 @@ kubectl -n meshery get brokers,meshsyncs
 kubectl -n meshery get statefulset/meshery-nats deployment/meshery-meshsync
 ```
 
-In Meshery UI, confirm the cluster connection shows the Operator, MeshSync,
-and Broker as connected under **Settings → Environment**.
+In Meshery UI, open **Lifecycle → Connections**, check that the Kubernetes
+connection's **Status** column is **Connected**, and expand its row. In
+**operator mode**, confirm **Operator State** shows **Deployed**,
+**MeshSync State** shows **Connected**, and **Broker State** shows
+**Connected**. In **embedded mode** (the default), those three fields are hidden when the mode
+is recorded on the connection (confirm **Deployment Mode** shows **Embedded**);
+if unset on an older connection, they remain visible and **Deployment Mode**
+shows **N/a**. Because
+controller attachment is asynchronous in both modes, verify a recent cluster
+change appears in MeshSync (for example via an authenticated
+`GET /api/system/meshsync/resources` request with `pageSize=all` and a
+URL-encoded `clusterIds=["<kubernetesServerId>"]` query parameter (the
+`kubernetesServerId` from an authenticated
+`GET /api/system/kubernetes/contexts` request, not the connection ID), checking
+`resourceVersion` or a newly created object since cached rows carry no sync
+timestamp). If startup
+fails, check the **Notification Center** for events (the **Diagnostics**
+section only covers operator mode).
 
 ## Rolling back
 
