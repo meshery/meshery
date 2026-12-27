@@ -18,12 +18,14 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/gofrs/uuid"
 	"github.com/jarcoal/httpmock"
 	mesheryctlflags "github.com/meshery/meshery/mesheryctl/internal/cli/pkg/flags"
 	"github.com/meshery/meshery/mesheryctl/pkg/utils"
@@ -283,4 +285,59 @@ func TestDesignDiffOutputFormatIsCaseInsensitive(t *testing.T) {
 	if _, err := runOutputFormatPreRun(t, diffCmd, set, get, "xml", []string{"a.yaml", "b.yaml"}); !isOutputFormatError(err) {
 		t.Fatalf("xml should be rejected as invalid --output-format, got %v", err)
 	}
+}
+
+type failingWriter struct{ err error }
+
+func (f failingWriter) Write(_ []byte) (int, error) { return 0, f.err }
+
+func TestWriteDiffOutput_PropagatesTextWriteError(t *testing.T) {
+	want := errors.New("disk full")
+	err := writeDiffOutput(failingWriter{err: want}, &DesignDiff{LeftSource: "a", RightSource: "b"}, "text")
+	assert.ErrorIs(t, err, want)
+}
+
+func TestDesignDiff_AmbiguousNameFailsCleanlyForStructuredOutput(t *testing.T) {
+	dir := t.TempDir()
+	v1 := writeTempDesign(t, dir, "v1.yaml", testDesignV1)
+
+	base := utils.NewTestHelper(t).BaseURL
+	_ = utils.InitTestEnvironment(t)
+	defer utils.StopMockery(t)
+
+	resetDiffFlags(t)
+	_ = utils.SetupMeshkitLoggerTesting(t, false)
+	defer utils.ResetCommandFlags(DesignCmd, t)
+	utils.TokenFlag = utils.GetToken(t)
+	httpmock.Reset()
+
+	id1 := uuid.FromStringOrNil("11111111-1111-4111-8111-111111111111")
+	id2 := uuid.FromStringOrNil("22222222-2222-4222-8222-222222222222")
+	listBody, err := json.Marshal(models.PatternsAPIResponse{
+		Page:       0,
+		PageSize:   10,
+		TotalCount: 2,
+		Patterns: []models.MesheryPattern{
+			{ID: &id1, Name: "web-app", PatternFile: testDesignV1},
+			{ID: &id2, Name: "web-app", PatternFile: testDesignV2},
+		},
+	})
+	require.NoError(t, err)
+	httpmock.RegisterResponder(
+		http.MethodGet,
+		base+"/api/pattern?populate=pattern_file&search=web-app",
+		httpmock.NewBytesResponder(http.StatusOK, listBody),
+	)
+
+	var out bytes.Buffer
+	prevSilence := DesignCmd.SilenceUsage
+	DesignCmd.SilenceUsage = true
+	t.Cleanup(func() { DesignCmd.SilenceUsage = prevSilence })
+	DesignCmd.SetOut(&out)
+	DesignCmd.SetArgs([]string{"diff", "-f", v1, "--against", "web-app", "--output-format", "json"})
+	err = DesignCmd.Execute()
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), id1.String())
+	assert.Contains(t, err.Error(), id2.String())
+	assert.Empty(t, out.String(), "stdout must stay clean on structured-output ambiguity error")
 }

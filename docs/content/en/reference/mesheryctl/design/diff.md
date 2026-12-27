@@ -89,7 +89,7 @@ mesheryctl design diff v1.yaml v2.yaml --output-format json --exit-code
 <div class='codeblock'>
       --against string         Saved design ID or name on Meshery Server to compare against
       --evaluated              Compare the local design against its policy-evaluated result
-      --exit-code              Exit with status 1 if differences are found
+      --exit-code              Exit with status 1 if differences are found (command errors also exit 1; inspect output or hasChanges in JSON/YAML to distinguish)
   -f, --file string            Path to local design file (used with --against or --evaluated)
   -h, --help                   help for diff
       --ignore-ids             Ignore generated UUIDs on designs, components, relationships, and models

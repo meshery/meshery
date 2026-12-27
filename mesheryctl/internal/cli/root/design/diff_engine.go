@@ -1,6 +1,21 @@
+// Copyright Meshery Authors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
 package design
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -88,6 +103,7 @@ type DesignDiff struct {
 // indexedEntity is an internal helper holding one normalized component or relationship.
 type indexedEntity struct {
 	key        string
+	sourceID   string
 	data       map[string]any
 	model      string
 	kind       string
@@ -116,6 +132,10 @@ func toGenericMap(v any) (map[string]any, error) {
 	return m, nil
 }
 
+// canonicalizeValue recursively rebuilds maps and slices while preserving
+// slice order so order-sensitive fields (e.g., command, args, initContainers)
+// are never masked. Unordered collections (components, relationships, selector
+// endpoints) are sorted explicitly at their own indexing boundaries.
 func canonicalizeValue(v any) any {
 	switch x := v.(type) {
 	case map[string]any:
@@ -130,20 +150,13 @@ func canonicalizeValue(v any) any {
 		for i, elem := range x {
 			out[i] = canonicalizeValue(elem)
 		}
-
-		sort.SliceStable(out, func(i, j int) bool {
-			bi, _ := json.Marshal(out[i])
-			bj, _ := json.Marshal(out[j])
-			return string(bi) < string(bj)
-		})
-
 		return out
 	default:
 		return v
 	}
 }
 
-func normalizeDesignMetadata(pf pattern.PatternFile, opts DiffOptions) (map[string]any, error) {
+func normalizeDesignMetadata(pf pattern.PatternFile, compIDToKey, relIDToKey map[string]string, opts DiffOptions) (map[string]any, error) {
 	m, err := toGenericMap(pf)
 	if err != nil {
 		return nil, err
@@ -154,9 +167,61 @@ func normalizeDesignMetadata(pf pattern.PatternFile, opts DiffOptions) (map[stri
 
 	if opts.IgnoreIDs {
 		delete(m, "id")
+		normalizeResolvedAliases(m, compIDToKey, relIDToKey)
 	}
 
 	return canonicalizeValue(m).(map[string]any), nil
+}
+
+// normalizeResolvedAliases remaps UUID keys and references in metadata.resolvedAliases
+// to stable logical identities so regenerated UUIDs do not create spurious diffs
+// while real target changes remain visible.
+func normalizeResolvedAliases(designMap map[string]any, compIDToKey, relIDToKey map[string]string) {
+	meta, ok := designMap["metadata"].(map[string]any)
+	if !ok {
+		return
+	}
+	aliases, ok := meta["resolvedAliases"].(map[string]any)
+	if !ok {
+		return
+	}
+
+	remapped := make(map[string]any, len(aliases))
+	for rawKey, rawVal := range aliases {
+		newKey := remapID(rawKey, compIDToKey, relIDToKey)
+		if entry, ok := rawVal.(map[string]any); ok {
+			out := make(map[string]any, len(entry))
+			for k, v := range entry {
+				out[k] = v
+			}
+			for _, field := range []string{"alias_component_id", "immediate_parent_id", "resolved_parent_id"} {
+				if idStr, ok := out[field].(string); ok {
+					out[field] = remapID(idStr, compIDToKey, nil)
+				}
+			}
+			if idStr, ok := out["relationship_id"].(string); ok {
+				out["relationship_id"] = remapID(idStr, nil, relIDToKey)
+			}
+			remapped[newKey] = out
+		} else {
+			remapped[newKey] = rawVal
+		}
+	}
+	meta["resolvedAliases"] = remapped
+}
+
+func remapID(id string, compIDToKey, relIDToKey map[string]string) string {
+	if compIDToKey != nil {
+		if k, ok := compIDToKey[id]; ok {
+			return k
+		}
+	}
+	if relIDToKey != nil {
+		if k, ok := relIDToKey[id]; ok {
+			return k
+		}
+	}
+	return id
 }
 
 func stripComponentLayout(m map[string]any) {
@@ -193,7 +258,7 @@ func stripComponentIDs(m map[string]any) {
 	}
 }
 
-func stripRelationshipIDs(m map[string]any) {
+func normalizeRelationshipIDs(m map[string]any, compIDToKey map[string]string) {
 	delete(m, "id")
 	if model, ok := m["model"].(map[string]any); ok {
 		delete(model, "id")
@@ -215,8 +280,16 @@ func stripRelationshipIDs(m map[string]any) {
 						continue
 					}
 					for _, rawItem := range items {
-						if itemMap, ok := rawItem.(map[string]any); ok {
-							delete(itemMap, "id")
+						itemMap, ok := rawItem.(map[string]any)
+						if !ok {
+							continue
+						}
+						if idStr, ok := itemMap["id"].(string); ok {
+							if logicalKey, mapped := compIDToKey[idStr]; mapped {
+								itemMap["id"] = logicalKey
+							} else {
+								delete(itemMap, "id")
+							}
 						}
 					}
 				}
@@ -253,19 +326,22 @@ func componentNamespace(c *component.ComponentDefinition) string {
 }
 
 func componentDisplayName(c *component.ComponentDefinition) string {
-	if c.DisplayName != "" {
+	// core.NewPatternFile fills an omitted displayName with the component UUID.
+	// Prefer a stable configuration.metadata.name over that generated UUID.
+	isGeneratedName := c.ID != uuid.Nil && c.DisplayName == c.ID.String()
+	if c.DisplayName != "" && !isGeneratedName {
 		return c.DisplayName
 	}
 
 	if c.Configuration != nil {
 		if meta, ok := c.Configuration["metadata"].(map[string]any); ok {
-			if name, ok := meta["name"].(string); ok {
+			if name, ok := meta["name"].(string); ok && name != "" {
 				return name
 			}
 		}
 	}
 
-	return ""
+	return c.DisplayName
 }
 
 func buildComponentBaseKey(c *component.ComponentDefinition, model, kind, namespace, name string) string {
@@ -288,9 +364,15 @@ func buildRelationshipBaseKey(r *relationship.RelationshipDefinition, compIDToKe
 	var endpoints []string
 	if r.Selectors != nil {
 		for _, sel := range *r.Selectors {
-			from := selectorTokens(sel.Allow.From, compIDToKey)
-			to := selectorTokens(sel.Allow.To, compIDToKey)
-			endpoints = append(endpoints, fmt.Sprintf("[%s]->[%s]", strings.Join(from, ","), strings.Join(to, ",")))
+			allowFrom := selectorTokens(sel.Allow.From, compIDToKey)
+			allowTo := selectorTokens(sel.Allow.To, compIDToKey)
+			entry := fmt.Sprintf("allow:[%s]->[%s]", strings.Join(allowFrom, ","), strings.Join(allowTo, ","))
+			if sel.Deny != nil {
+				denyFrom := selectorTokens(sel.Deny.From, compIDToKey)
+				denyTo := selectorTokens(sel.Deny.To, compIDToKey)
+				entry += fmt.Sprintf(";deny:[%s]->[%s]", strings.Join(denyFrom, ","), strings.Join(denyTo, ","))
+			}
+			endpoints = append(endpoints, entry)
 		}
 	}
 	sort.Strings(endpoints)
@@ -327,37 +409,57 @@ func selectorTokens(items []relationship.SelectorItem, compIDToKey map[string]st
 	return tokens
 }
 
-// disambiguateEntities sorts items by (baseKey, canonicalJSON) and appends #2, #3...
-// only when two items in the same design share the exact same base key.
+// disambiguateEntities sorts items by (baseKey, canonicalJSON) and assigns
+// collision-free keys (#2, #3, ...) when multiple items share a base key.
+// Generated suffixed keys never overwrite real base keys (e.g. a real "worker#2").
+// It also returns a per-entity sourceID -> finalKey map.
 func disambiguateEntities(items []indexedEntity) (map[string]indexedEntity, map[string]string) {
 	sort.Slice(items, func(i, j int) bool {
 		if items[i].key != items[j].key {
 			return items[i].key < items[j].key
 		}
-		return items[i].canonicalS < items[j].canonicalS
+		if items[i].canonicalS != items[j].canonicalS {
+			return items[i].canonicalS < items[j].canonicalS
+		}
+		return items[i].sourceID < items[j].sourceID
 	})
 
+	reserved := make(map[string]bool, len(items))
+	for _, item := range items {
+		reserved[item.key] = true
+	}
+
+	used := make(map[string]bool, len(items))
 	counts := make(map[string]int, len(items))
 	result := make(map[string]indexedEntity, len(items))
-	firstKey := make(map[string]string, len(items))
+	idToFinalKey := make(map[string]string, len(items))
 
 	for _, item := range items {
 		counts[item.key]++
 		finalKey := item.key
 		if counts[item.key] > 1 {
-			finalKey = fmt.Sprintf("%s#%d", item.key, counts[item.key])
-		} else {
-			firstKey[item.key] = finalKey
+			suffix := counts[item.key]
+			for {
+				candidate := fmt.Sprintf("%s#%d", item.key, suffix)
+				if !reserved[candidate] && !used[candidate] {
+					finalKey = candidate
+					break
+				}
+				suffix++
+			}
 		}
+		used[finalKey] = true
 		item.key = finalKey
 		result[finalKey] = item
+		if item.sourceID != "" {
+			idToFinalKey[item.sourceID] = finalKey
+		}
 	}
-	return result, firstKey
+	return result, idToFinalKey
 }
 
 func indexComponents(comps []*component.ComponentDefinition, opts DiffOptions) (map[string]indexedEntity, map[string]string, error) {
 	items := make([]indexedEntity, 0, len(comps))
-	idToBaseKey := make(map[string]string, len(comps))
 
 	for _, c := range comps {
 		if c == nil {
@@ -379,17 +481,22 @@ func indexComponents(comps []*component.ComponentDefinition, opts DiffOptions) (
 		}
 		if opts.IgnoreIDs {
 			stripComponentIDs(m)
+			if c.ID != uuid.Nil && c.DisplayName == c.ID.String() {
+				delete(m, "displayName")
+			}
 		}
 
 		canonMap := canonicalizeValue(m).(map[string]any)
 		canonBytes, _ := json.Marshal(canonMap)
 
+		sourceID := ""
 		if c.ID != uuid.Nil {
-			idToBaseKey[c.ID.String()] = baseKey
+			sourceID = c.ID.String()
 		}
 
 		items = append(items, indexedEntity{
 			key:        baseKey,
+			sourceID:   sourceID,
 			data:       canonMap,
 			model:      modelName,
 			kind:       kind,
@@ -399,21 +506,11 @@ func indexComponents(comps []*component.ComponentDefinition, opts DiffOptions) (
 		})
 	}
 
-	// Sort deterministically before disambiguating duplicate logical keys so
-	// reordering alone never swaps #1 and #2.
-	indexed, reassigned := disambiguateEntities(items)
-	idToFinalKey := make(map[string]string, len(idToBaseKey))
-	for id, baseKey := range idToBaseKey {
-		if finalKey, ok := reassigned[baseKey]; ok {
-			idToFinalKey[id] = finalKey
-		} else {
-			idToFinalKey[id] = baseKey
-		}
-	}
+	indexed, idToFinalKey := disambiguateEntities(items)
 	return indexed, idToFinalKey, nil
 }
 
-func indexRelationships(rels []*relationship.RelationshipDefinition, compIDToKey map[string]string, opts DiffOptions) (map[string]indexedEntity, error) {
+func indexRelationships(rels []*relationship.RelationshipDefinition, compIDToKey map[string]string, opts DiffOptions) (map[string]indexedEntity, map[string]string, error) {
 	items := make([]indexedEntity, 0, len(rels))
 
 	for _, r := range rels {
@@ -422,20 +519,26 @@ func indexRelationships(rels []*relationship.RelationshipDefinition, compIDToKey
 		}
 		m, err := toGenericMap(r)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 
 		baseKey := buildRelationshipBaseKey(r, compIDToKey)
 
 		if opts.IgnoreIDs {
-			stripRelationshipIDs(m)
+			normalizeRelationshipIDs(m, compIDToKey)
 		}
 
 		canonMap := canonicalizeValue(m).(map[string]any)
 		canonBytes, _ := json.Marshal(canonMap)
 
+		sourceID := ""
+		if r.ID != uuid.Nil {
+			sourceID = r.ID.String()
+		}
+
 		items = append(items, indexedEntity{
 			key:        baseKey,
+			sourceID:   sourceID,
 			data:       canonMap,
 			kind:       string(r.Kind),
 			relType:    r.RelationshipType,
@@ -444,8 +547,8 @@ func indexRelationships(rels []*relationship.RelationshipDefinition, compIDToKey
 		})
 	}
 
-	indexed, _ := disambiguateEntities(items)
-	return indexed, nil
+	indexed, idToFinalKey := disambiguateEntities(items)
+	return indexed, idToFinalKey, nil
 }
 
 func sortedUnionKeys(left, right map[string]indexedEntity) []string {
@@ -595,18 +698,6 @@ func diffRelationships(left, right map[string]indexedEntity) EntityDiff[Relation
 
 // diffDesigns semantically compares left and right PatternFiles using opts.
 func diffDesigns(leftSource string, left pattern.PatternFile, rightSource string, right pattern.PatternFile, opts DiffOptions) (*DesignDiff, error) {
-	leftMeta, err := normalizeDesignMetadata(left, opts)
-	if err != nil {
-		return nil, err
-	}
-	rightMeta, err := normalizeDesignMetadata(right, opts)
-	if err != nil {
-		return nil, err
-	}
-
-	designChanges := make([]FieldDiff, 0)
-	diffMaps("", leftMeta, rightMeta, &designChanges)
-
 	leftComps, leftIDToKey, err := indexComponents(left.Components, opts)
 	if err != nil {
 		return nil, err
@@ -616,14 +707,26 @@ func diffDesigns(leftSource string, left pattern.PatternFile, rightSource string
 		return nil, err
 	}
 
-	leftRels, err := indexRelationships(left.Relationships, leftIDToKey, opts)
+	leftRels, leftRelIDToKey, err := indexRelationships(left.Relationships, leftIDToKey, opts)
 	if err != nil {
 		return nil, err
 	}
-	rightRels, err := indexRelationships(right.Relationships, rightIDToKey, opts)
+	rightRels, rightRelIDToKey, err := indexRelationships(right.Relationships, rightIDToKey, opts)
 	if err != nil {
 		return nil, err
 	}
+
+	leftMeta, err := normalizeDesignMetadata(left, leftIDToKey, leftRelIDToKey, opts)
+	if err != nil {
+		return nil, err
+	}
+	rightMeta, err := normalizeDesignMetadata(right, rightIDToKey, rightRelIDToKey, opts)
+	if err != nil {
+		return nil, err
+	}
+
+	designChanges := make([]FieldDiff, 0)
+	diffMaps("", leftMeta, rightMeta, &designChanges)
 
 	compDiff := diffComponents(leftComps, rightComps)
 	relDiff := diffRelationships(leftRels, rightRels)
@@ -657,71 +760,104 @@ func diffDesigns(leftSource string, left pattern.PatternFile, rightSource string
 	}, nil
 }
 
-// writeDiffText prints a human-readable summary and field-level diff.
-func writeDiffText(w io.Writer, d *DesignDiff) {
-	_, _ = fmt.Fprintf(w, "Diff: %s -> %s\n", d.LeftSource, d.RightSource)
+// escapeControlChars escapes ASCII/C1 control characters and line breaks in
+// untrusted design-derived labels, keys, and field paths so they cannot spoof
+// terminal output. Normal printable text is returned unchanged.
+func escapeControlChars(s string) string {
+	hasControl := false
+	for _, r := range s {
+		if r < 0x20 || (r >= 0x7f && r <= 0x9f) {
+			hasControl = true
+			break
+		}
+	}
+	if !hasControl {
+		return s
+	}
+	var b strings.Builder
+	b.Grow(len(s))
+	for _, r := range s {
+		if r < 0x20 || (r >= 0x7f && r <= 0x9f) {
+			fmt.Fprintf(&b, `\u%04x`, r)
+		} else {
+			b.WriteRune(r)
+		}
+	}
+	return b.String()
+}
+
+// writeDiffText prints a human-readable summary and field-level diff, returning
+// any error from writing to w.
+func writeDiffText(w io.Writer, d *DesignDiff) error {
+	var buf bytes.Buffer
+	_, _ = fmt.Fprintf(&buf, "Diff: %s -> %s\n", escapeControlChars(d.LeftSource), escapeControlChars(d.RightSource))
 	if !d.HasChanges {
-		_, _ = fmt.Fprintln(w, "No differences found.")
-		return
+		_, _ = fmt.Fprintln(&buf, "No differences found.")
+		_, err := w.Write(buf.Bytes())
+		return err
 	}
 
 	s := d.Summary
-	_, _ = fmt.Fprintf(w, "Summary: components (+%d -%d ~%d), relationships (+%d -%d ~%d), design fields (~%d)\n\n",
+	_, _ = fmt.Fprintf(&buf, "Summary: components (+%d -%d ~%d), relationships (+%d -%d ~%d), design fields (~%d)\n\n",
 		s.ComponentsAdded, s.ComponentsRemoved, s.ComponentsModified,
 		s.RelationshipsAdded, s.RelationshipsRemoved, s.RelationshipsModified,
 		s.DesignFieldsModified,
 	)
 
 	if len(d.DesignChanges) > 0 {
-		_, _ = fmt.Fprintln(w, "Design:")
+		_, _ = fmt.Fprintln(&buf, "Design:")
 		for _, fd := range d.DesignChanges {
-			writeFieldDiff(w, fd, "  ")
+			writeFieldDiff(&buf, fd, "  ")
 		}
-		_, _ = fmt.Fprintln(w)
+		_, _ = fmt.Fprintln(&buf)
 	}
 
 	if s.ComponentsAdded+s.ComponentsRemoved+s.ComponentsModified > 0 {
-		_, _ = fmt.Fprintln(w, "Components:")
+		_, _ = fmt.Fprintln(&buf, "Components:")
 		for _, c := range d.Components.Added {
-			_, _ = fmt.Fprintf(w, "  + %s\n", c.Key)
+			_, _ = fmt.Fprintf(&buf, "  + %s\n", escapeControlChars(c.Key))
 		}
 		for _, c := range d.Components.Removed {
-			_, _ = fmt.Fprintf(w, "  - %s\n", c.Key)
+			_, _ = fmt.Fprintf(&buf, "  - %s\n", escapeControlChars(c.Key))
 		}
 		for _, c := range d.Components.Modified {
-			_, _ = fmt.Fprintf(w, "  ~ %s\n", c.Key)
+			_, _ = fmt.Fprintf(&buf, "  ~ %s\n", escapeControlChars(c.Key))
 			for _, fd := range c.FieldDiffs {
-				writeFieldDiff(w, fd, "      ")
+				writeFieldDiff(&buf, fd, "      ")
 			}
 		}
-		_, _ = fmt.Fprintln(w)
+		_, _ = fmt.Fprintln(&buf)
 	}
 
 	if s.RelationshipsAdded+s.RelationshipsRemoved+s.RelationshipsModified > 0 {
-		_, _ = fmt.Fprintln(w, "Relationships:")
+		_, _ = fmt.Fprintln(&buf, "Relationships:")
 		for _, r := range d.Relationships.Added {
-			_, _ = fmt.Fprintf(w, "  + %s\n", r.Key)
+			_, _ = fmt.Fprintf(&buf, "  + %s\n", escapeControlChars(r.Key))
 		}
 		for _, r := range d.Relationships.Removed {
-			_, _ = fmt.Fprintf(w, "  - %s\n", r.Key)
+			_, _ = fmt.Fprintf(&buf, "  - %s\n", escapeControlChars(r.Key))
 		}
 		for _, r := range d.Relationships.Modified {
-			_, _ = fmt.Fprintf(w, "  ~ %s\n", r.Key)
+			_, _ = fmt.Fprintf(&buf, "  ~ %s\n", escapeControlChars(r.Key))
 			for _, fd := range r.FieldDiffs {
-				writeFieldDiff(w, fd, "      ")
+				writeFieldDiff(&buf, fd, "      ")
 			}
 		}
 	}
+
+	_, err := w.Write(buf.Bytes())
+	return err
 }
 
 func writeFieldDiff(w io.Writer, fd FieldDiff, indent string) {
+	path := escapeControlChars(fd.Path)
 	switch fd.Change {
 	case ChangeAdded:
-		_, _ = fmt.Fprintf(w, "%s+ %s: %s\n", indent, fd.Path, formatDiffValue(fd.After))
+		_, _ = fmt.Fprintf(w, "%s+ %s: %s\n", indent, path, formatDiffValue(fd.After))
 	case ChangeRemoved:
-		_, _ = fmt.Fprintf(w, "%s- %s: %s\n", indent, fd.Path, formatDiffValue(fd.Before))
+		_, _ = fmt.Fprintf(w, "%s- %s: %s\n", indent, path, formatDiffValue(fd.Before))
 	default:
-		_, _ = fmt.Fprintf(w, "%s~ %s: %s -> %s\n", indent, fd.Path, formatDiffValue(fd.Before), formatDiffValue(fd.After))
+		_, _ = fmt.Fprintf(w, "%s~ %s: %s -> %s\n", indent, path, formatDiffValue(fd.Before), formatDiffValue(fd.After))
 	}
 }
 

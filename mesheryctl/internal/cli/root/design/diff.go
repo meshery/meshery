@@ -78,7 +78,7 @@ mesheryctl design diff v1.yaml v2.yaml --ignore-layout --ignore-ids
 
 // Compare a local file against a saved design by name or ID
 mesheryctl design diff -f design.yaml --against my-design
-mesheryctl design diff -f design.yaml --against 12345678-abcd-efgh-ijkl-123456789012
+mesheryctl design diff -f design.yaml --against 12345678-abcd-4ef0-8123-123456789012
 
 // Preview what Meshery's policy engine will change during evaluation
 mesheryctl design diff -f design.yaml --evaluated
@@ -149,7 +149,7 @@ func runDiff(cmd *cobra.Command, args []string) error {
 
 	switch {
 	case !diffFlags.Evaluated && strings.TrimSpace(diffFlags.Against) == "":
-		// Mode 1: local vs local — fully offline, never loads meshconfig.
+		// Mode 1: local vs local - fully offline, never loads meshconfig.
 		leftSource, rightSource = args[0], args[1]
 		leftDesign, err = readDesignFromFile(leftSource)
 		if err != nil {
@@ -267,6 +267,16 @@ func fetchDesignByIDOrName(baseURL, target string) (pattern.PatternFile, string,
 
 	selected := matches[0]
 	if len(matches) > 1 {
+		if diffFlags.OutputFormat == "json" || diffFlags.OutputFormat == "yaml" {
+			ids := make([]string, 0, len(matches))
+			for _, m := range matches {
+				ids = append(ids, utils.FormatUUID(m.ID, "unknown"))
+			}
+			return pattern.PatternFile{}, "", utils.ErrInvalidArgument(fmt.Errorf(
+				"multiple designs found with name %q (IDs: %s); pass a design ID to --against when using --output-format %s",
+				target, strings.Join(ids, ", "), diffFlags.OutputFormat,
+			))
+		}
 		idx, err := multiplePatternsConfirmation(matches)
 		if err != nil {
 			return pattern.PatternFile{}, "", utils.ErrInvalidArgument(fmt.Errorf("no design selected: %w", err))
@@ -313,8 +323,7 @@ func writeDiffOutput(w io.Writer, d *DesignDiff, format string) error {
 		_, err = w.Write(b)
 		return err
 	default:
-		writeDiffText(w, d)
-		return nil
+		return writeDiffText(w, d)
 	}
 }
 
@@ -329,5 +338,5 @@ func init() {
 	diffCmd.Flags().BoolVar(&diffFlags.IgnoreLayout, "ignore-layout", false, "Ignore UI layout fields such as styles.position, x, y, and whiteboardData")
 	diffCmd.Flags().BoolVar(&diffFlags.IgnoreIDs, "ignore-ids", false, "Ignore generated UUIDs on designs, components, relationships, and models")
 	diffCmd.Flags().StringVar(&diffFlags.OutputFormat, "output-format", "text", "Output format [text|json|yaml]")
-	diffCmd.Flags().BoolVar(&diffFlags.ExitCode, "exit-code", false, "Exit with status 1 if differences are found")
+	diffCmd.Flags().BoolVar(&diffFlags.ExitCode, "exit-code", false, "Exit with status 1 if differences are found (command errors also exit 1; inspect output or hasChanges in JSON/YAML to distinguish)")
 }

@@ -73,12 +73,6 @@ func TestDiffDesigns_IdenticalAndReordered(t *testing.T) {
 
 	c1 := makeTestComp(id1, "kubernetes", "Deployment", "default", "web", 2, 10, 20)
 	c2 := makeTestComp(id2, "kubernetes", "Service", "default", "web-svc", 1, 30, 40)
-	c1Copy := *c1
-	c1Copy.Configuration = map[string]any{
-		"metadata": map[string]any{"namespace": "default"},
-		"spec":     map[string]any{"replicas": float64(2), "tags": []any{"b", "a"}},
-	}
-	c1.Configuration["spec"].(map[string]any)["tags"] = []any{"a", "b"}
 
 	left := pattern.PatternFile{
 		Name:          "demo",
@@ -89,7 +83,7 @@ func TestDiffDesigns_IdenticalAndReordered(t *testing.T) {
 	right := pattern.PatternFile{
 		Name:          "demo",
 		Version:       "0.1.0",
-		Components:    []*component.ComponentDefinition{c2, &c1Copy},
+		Components:    []*component.ComponentDefinition{c2, c1},
 		Relationships: []*relationship.RelationshipDefinition{makeTestRel(relID, "edge", "binding", "network", id2, id1)},
 	}
 
@@ -172,7 +166,7 @@ func TestDiffDesigns_AddedRemovedModified(t *testing.T) {
 	assert.Equal(t, float64(5), mod.FieldDiffs[0].After)
 
 	var buf bytes.Buffer
-	writeDiffText(&buf, diff)
+	require.NoError(t, writeDiffText(&buf, diff))
 	assert.Contains(t, buf.String(), "configuration.spec.replicas: 2 -> 5")
 }
 
@@ -244,4 +238,190 @@ func TestDiffDesigns_NestedConfigPatchesAndMetadata(t *testing.T) {
 	assert.Contains(t, paths, "configuration.metadata.labels.tier")
 	assert.Contains(t, paths, "configuration.spec.ports[1]")
 	assert.NotContains(t, paths, "metadata.whiteboardData.style.z-index")
+}
+
+func TestDiffDesigns_OrderedSlicesArePreserved(t *testing.T) {
+	id := uuid.FromStringOrNil("11111111-1111-4111-8111-111111111111")
+	left := pattern.PatternFile{
+		Components: []*component.ComponentDefinition{{
+			ID:             id,
+			DisplayName:    "app",
+			ModelReference: model.ModelReference{Name: "kubernetes"},
+			Component:      component.Component{Kind: "Deployment"},
+			Configuration: map[string]any{
+				"spec": map[string]any{
+					"containers": []any{map[string]any{"command": []any{"echo", "hello"}}},
+				},
+			},
+		}},
+	}
+	right := pattern.PatternFile{
+		Components: []*component.ComponentDefinition{{
+			ID:             id,
+			DisplayName:    "app",
+			ModelReference: model.ModelReference{Name: "kubernetes"},
+			Component:      component.Component{Kind: "Deployment"},
+			Configuration: map[string]any{
+				"spec": map[string]any{
+					"containers": []any{map[string]any{"command": []any{"hello", "echo"}}},
+				},
+			},
+		}},
+	}
+
+	diff, err := diffDesigns("l", left, "r", right, DiffOptions{})
+	require.NoError(t, err)
+	assert.True(t, diff.HasChanges, "reordered command slice must report a diff")
+	require.Len(t, diff.Components.Modified, 1)
+}
+
+func TestDiffDesigns_DuplicateComponentRetargetWithIgnoreIDs(t *testing.T) {
+	w1 := uuid.FromStringOrNil("11111111-1111-4111-8111-111111111111")
+	w2 := uuid.FromStringOrNil("22222222-2222-4222-8222-222222222222")
+	svc := uuid.FromStringOrNil("33333333-3333-4333-8333-333333333333")
+	relID := uuid.FromStringOrNil("44444444-4444-4444-8444-444444444444")
+
+	c1 := makeTestComp(w1, "kubernetes", "Deployment", "default", "worker", 1, 0, 0)
+	c2 := makeTestComp(w2, "kubernetes", "Deployment", "default", "worker", 3, 0, 0)
+	s := makeTestComp(svc, "kubernetes", "Service", "default", "svc", 1, 0, 0)
+
+	left := pattern.PatternFile{
+		Components:    []*component.ComponentDefinition{c1, c2, s},
+		Relationships: []*relationship.RelationshipDefinition{makeTestRel(relID, "edge", "binding", "network", svc, w1)},
+	}
+	right := pattern.PatternFile{
+		Components:    []*component.ComponentDefinition{c1, c2, s},
+		Relationships: []*relationship.RelationshipDefinition{makeTestRel(relID, "edge", "binding", "network", svc, w2)},
+	}
+
+	diff, err := diffDesigns("l", left, "r", right, DiffOptions{IgnoreIDs: true})
+	require.NoError(t, err)
+	assert.True(t, diff.HasChanges, "retargeting relationship from worker to worker#2 must be detected")
+	assert.Equal(t, 1, diff.Summary.RelationshipsAdded)
+	assert.Equal(t, 1, diff.Summary.RelationshipsRemoved)
+}
+
+func TestDiffDesigns_SuffixKeyDoesNotCollideWithLiteralKey(t *testing.T) {
+	w1 := makeTestComp(uuid.FromStringOrNil("11111111-1111-4111-8111-111111111111"), "kubernetes", "Deployment", "default", "worker", 1, 0, 0)
+	w2 := makeTestComp(uuid.FromStringOrNil("22222222-2222-4222-8222-222222222222"), "kubernetes", "Deployment", "default", "worker", 2, 0, 0)
+	wHash2 := makeTestComp(uuid.FromStringOrNil("33333333-3333-4333-8333-333333333333"), "kubernetes", "Deployment", "default", "worker#2", 5, 0, 0)
+
+	left := pattern.PatternFile{Components: []*component.ComponentDefinition{w1, w2, wHash2}}
+	right := pattern.PatternFile{Components: []*component.ComponentDefinition{w1, wHash2}}
+
+	diff, err := diffDesigns("l", left, "r", right, DiffOptions{})
+	require.NoError(t, err)
+	assert.True(t, diff.HasChanges)
+	assert.Equal(t, 1, diff.Summary.ComponentsRemoved)
+}
+
+func TestDiffDesigns_GeneratedUUIDDisplayNameUsesMetadataName(t *testing.T) {
+	idL := uuid.FromStringOrNil("11111111-1111-4111-8111-111111111111")
+	idR := uuid.FromStringOrNil("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa")
+
+	left := pattern.PatternFile{Components: []*component.ComponentDefinition{{
+		ID:             idL,
+		DisplayName:    idL.String(),
+		ModelReference: model.ModelReference{Name: "kubernetes"},
+		Component:      component.Component{Kind: "Deployment"},
+		Configuration:  map[string]any{"metadata": map[string]any{"name": "web", "namespace": "default"}},
+	}}}
+	right := pattern.PatternFile{Components: []*component.ComponentDefinition{{
+		ID:             idR,
+		DisplayName:    idR.String(),
+		ModelReference: model.ModelReference{Name: "kubernetes"},
+		Component:      component.Component{Kind: "Deployment"},
+		Configuration:  map[string]any{"metadata": map[string]any{"name": "web", "namespace": "default"}},
+	}}}
+
+	diff, err := diffDesigns("l", left, "r", right, DiffOptions{IgnoreIDs: true})
+	require.NoError(t, err)
+	assert.False(t, diff.HasChanges, "generated UUID displayName should fall back to metadata.name, got %+v", diff)
+}
+
+func TestDiffDesigns_DenySelectorRetargetWithIgnoreIDs(t *testing.T) {
+	c1 := uuid.FromStringOrNil("11111111-1111-4111-8111-111111111111")
+	c2 := uuid.FromStringOrNil("22222222-2222-4222-8222-222222222222")
+	src := uuid.FromStringOrNil("33333333-3333-4333-8333-333333333333")
+	relID := uuid.FromStringOrNil("44444444-4444-4444-8444-444444444444")
+
+	makeDenyRel := func(denyTo uuid.UUID) *relationship.RelationshipDefinition {
+		sels := relationship.SelectorSet{{
+			Allow: relationship.Selector{From: []relationship.SelectorItem{{ID: &src}}},
+			Deny:  &relationship.Selector{To: []relationship.SelectorItem{{ID: &denyTo}}},
+		}}
+		return &relationship.RelationshipDefinition{
+			ID:               relID,
+			Kind:             relationship.RelationshipDefinitionKind("edge"),
+			RelationshipType: "binding",
+			SubType:          "network",
+			Selectors:        &sels,
+		}
+	}
+
+	comps := []*component.ComponentDefinition{
+		makeTestComp(src, "kubernetes", "Service", "default", "svc", 1, 0, 0),
+		makeTestComp(c1, "kubernetes", "Deployment", "default", "a", 1, 0, 0),
+		makeTestComp(c2, "kubernetes", "Deployment", "default", "b", 1, 0, 0),
+	}
+	left := pattern.PatternFile{Components: comps, Relationships: []*relationship.RelationshipDefinition{makeDenyRel(c1)}}
+	right := pattern.PatternFile{Components: comps, Relationships: []*relationship.RelationshipDefinition{makeDenyRel(c2)}}
+
+	diff, err := diffDesigns("l", left, "r", right, DiffOptions{IgnoreIDs: true})
+	require.NoError(t, err)
+	assert.True(t, diff.HasChanges, "retargeting deny selector must be detected even with --ignore-ids")
+}
+
+func TestDiffDesigns_ResolvedAliasesNormalizedWithIgnoreIDs(t *testing.T) {
+	idL := uuid.FromStringOrNil("11111111-1111-4111-8111-111111111111")
+	idLP := uuid.FromStringOrNil("22222222-2222-4222-8222-222222222222")
+	relL := uuid.FromStringOrNil("33333333-3333-4333-8333-333333333333")
+
+	idR := uuid.FromStringOrNil("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa")
+	idRP := uuid.FromStringOrNil("bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb")
+	relR := uuid.FromStringOrNil("cccccccc-cccc-4ccc-8ccc-cccccccccccc")
+
+	makeDesign := func(aliasID, parentID, relID uuid.UUID) pattern.PatternFile {
+		aliases := map[string]core.ResolvedAlias{
+			aliasID.String(): {
+				AliasComponentId:  aliasID,
+				ImmediateParentId: parentID,
+				ResolvedParentId:  parentID,
+				RelationshipId:    relID,
+			},
+		}
+		return pattern.PatternFile{
+			Metadata: &pattern.PatternFile_Metadata{ResolvedAliases: &aliases},
+			Components: []*component.ComponentDefinition{
+				makeTestComp(aliasID, "kubernetes", "Container", "default", "c", 1, 0, 0),
+				makeTestComp(parentID, "kubernetes", "Deployment", "default", "d", 1, 0, 0),
+			},
+			Relationships: []*relationship.RelationshipDefinition{
+				makeTestRel(relID, "hierarchical", "parent", "alias", aliasID, parentID),
+			},
+		}
+	}
+
+	diff, err := diffDesigns("l", makeDesign(idL, idLP, relL), "r", makeDesign(idR, idRP, relR), DiffOptions{IgnoreIDs: true})
+	require.NoError(t, err)
+	assert.False(t, diff.HasChanges, "regenerated alias UUIDs should normalize cleanly, got %+v", diff)
+}
+
+func TestWriteDiffText_EscapesControlChars(t *testing.T) {
+	d := &DesignDiff{
+		LeftSource:  "left\x1b[31m.yaml",
+		RightSource: "right\nspoofed.yaml",
+		HasChanges:  true,
+		Summary:     DiffSummary{ComponentsAdded: 1},
+		Components: EntityDiff[ComponentDiffEntry]{
+			Added: []ComponentDiffEntry{{Key: "k8s/Deploy/ns/bad\n+ fake"}},
+		},
+	}
+	var buf bytes.Buffer
+	require.NoError(t, writeDiffText(&buf, d))
+	out := buf.String()
+	assert.NotContains(t, out, "\x1b[31m")
+	assert.NotContains(t, out, "right\nspoofed")
+	assert.Contains(t, out, `\u001b[31m`)
+	assert.Contains(t, out, `bad\u000a+ fake`)
 }
