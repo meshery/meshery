@@ -119,7 +119,7 @@ mesheryctl registry update --spreadsheet-id 1DZHnzxYWOlJ69Oguz4LkRVTFM79kC2tuvdw
 		if syncRelationships && !updateDryRun && !hasSpreadsheet {
 			return ErrUpdateRegistry(fmt.Errorf("--spreadsheet-id and --spreadsheet-cred are required when --sync-relationships is set; pass --dry-run or omit --sync-relationships when exporting CSV offline"), modelLocation)
 		}
-		if hasRelCSV && !hasExportCSV && !(syncRelationships && updateDryRun) {
+		if hasRelCSV && !hasExportCSV && (!syncRelationships || !updateDryRun) {
 			return utils.ErrInvalidArgument(fmt.Errorf("--relationships-csv requires --export-relationships-csv or --sync-relationships --dry-run"))
 		}
 
