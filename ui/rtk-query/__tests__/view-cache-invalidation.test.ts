@@ -67,7 +67,12 @@ const setup = () => {
       return server[match[1]] ? json(server[match[1]]) : json({ error: 'not found' }, 404);
     }
     const page = Number(url.searchParams.get('page'));
-    const all = Object.values(server);
+    let all = Object.values(server);
+    if (url.searchParams.get('userId') === 'user-1') {
+      all = [{ id: 'my-view', name: 'My View' }];
+    } else if (url.searchParams.get('shared') === 'true') {
+      all = [{ id: 'shared-view', name: 'Shared View' }];
+    }
     return json({
       page,
       pageSize: PAGE_SIZE,
@@ -197,7 +202,8 @@ describe('view mutations keep the cached views fresh', () => {
     await settle();
 
     const views = (
-      viewsApi.endpoints.fetchViews.select({})(store.getState()).data as {
+      viewsApi.endpoints.fetchViews.select({ page: 0, pagesize: PAGE_SIZE })(store.getState())
+        .data as {
         views: { id: string }[];
       }
     ).views;
@@ -206,5 +212,78 @@ describe('view mutations keep the cached views fresh', () => {
 
     list.unsubscribe();
     nextPage.unsubscribe();
+  });
+
+  it('keeps MyViewsContent and SharedContent in separate cache entries', async () => {
+    const { store } = setup();
+    const myViews = store.dispatch(
+      viewsApi.endpoints.fetchViews.initiate({
+        page: 0,
+        pagesize: PAGE_SIZE,
+        userId: 'user-1',
+      }),
+    );
+    await myViews;
+    const shared = store.dispatch(
+      viewsApi.endpoints.fetchViews.initiate({
+        page: 0,
+        pagesize: PAGE_SIZE,
+        shared: true,
+      }),
+    );
+    await shared;
+
+    const queries = store.getState()[api.reducerPath].queries;
+    const cacheKeys = Object.keys(queries).filter((k) => k.startsWith('fetchViews'));
+    expect(cacheKeys.length).toBe(2);
+
+    const myViewData = viewsApi.endpoints.fetchViews.select({
+      page: 0,
+      pagesize: PAGE_SIZE,
+      userId: 'user-1',
+    })(store.getState()).data as { views: { id: string }[] };
+    const sharedViewData = viewsApi.endpoints.fetchViews.select({
+      page: 0,
+      pagesize: PAGE_SIZE,
+      shared: true,
+    })(store.getState()).data as { views: { id: string }[] };
+    expect(myViewData.views.map((view) => view.id)).toEqual(['my-view']);
+    expect(sharedViewData.views.map((view) => view.id)).toEqual(['shared-view']);
+
+    myViews.unsubscribe();
+    shared.unsubscribe();
+  });
+
+  it('merges pages within the same filter query', async () => {
+    const { store } = setup();
+    const page0 = store.dispatch(
+      viewsApi.endpoints.fetchViews.initiate({ page: 0, pagesize: PAGE_SIZE }),
+    );
+    await page0;
+    const page1 = store.dispatch(
+      viewsApi.endpoints.fetchViews.initiate({ page: 1, pagesize: PAGE_SIZE }),
+    );
+    await page1;
+
+    const queries = store.getState()[api.reducerPath].queries;
+    const cacheKeys = Object.keys(queries).filter((k) => k.startsWith('fetchViews'));
+    // Both pages share one cache entry since only page differs
+    expect(cacheKeys.length).toBe(1);
+
+    const data = viewsApi.endpoints.fetchViews.select({
+      page: 0,
+      pagesize: PAGE_SIZE,
+    })(store.getState()).data as { views: { id: string }[] };
+    expect(data.views.map((v) => v.id)).toEqual(['v-1', 'v-2', 'v-3', 'v-4']);
+
+    await page1.refetch();
+    const refetchedData = viewsApi.endpoints.fetchViews.select({
+      page: 0,
+      pagesize: PAGE_SIZE,
+    })(store.getState()).data as { views: { id: string }[] };
+    expect(refetchedData.views.map((view) => view.id)).toEqual(['v-1', 'v-2', 'v-3', 'v-4']);
+
+    page0.unsubscribe();
+    page1.unsubscribe();
   });
 });
