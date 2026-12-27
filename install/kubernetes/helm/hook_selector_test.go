@@ -15,6 +15,7 @@
 package helm
 
 import (
+	"encoding/json"
 	"testing"
 
 	"helm.sh/helm/v3/pkg/chart/loader"
@@ -27,15 +28,30 @@ import (
 )
 
 func TestMesheryServiceExcludesConnectionTestPod(t *testing.T) {
+	for _, release := range []string{"meshery", "2026", "true", "null"} {
+		t.Run(release, func(t *testing.T) { checkMesheryServiceSelector(t, release, "") })
+	}
+	for _, name := range []string{"true", "null"} {
+		t.Run("nameOverride-"+name, func(t *testing.T) { checkMesheryServiceSelector(t, "staging", name) })
+	}
+}
+
+func checkMesheryServiceSelector(t *testing.T, release, nameOverride string) {
+	t.Helper()
 	chart, err := loader.LoadDir("meshery")
 	if err != nil {
 		t.Fatal(err)
 	}
 	values := map[string]any{"testCase": map[string]any{"enabled": true}}
+	wantName := chart.Name()
+	if nameOverride != "" {
+		values["nameOverride"] = nameOverride
+		wantName = nameOverride
+	}
 	if err := chartutil.ProcessDependencies(chart, values); err != nil {
 		t.Fatal(err)
 	}
-	renderValues, err := chartutil.ToRenderValues(chart, values, chartutil.ReleaseOptions{Name: "meshery", Namespace: "meshery"}, nil)
+	renderValues, err := chartutil.ToRenderValues(chart, values, chartutil.ReleaseOptions{Name: release, Namespace: "meshery"}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -54,12 +70,32 @@ func TestMesheryServiceExcludesConnectionTestPod(t *testing.T) {
 		if manifest == "" {
 			t.Fatalf("missing %s", name)
 		}
-		if err := yaml.Unmarshal([]byte(manifest), obj); err != nil {
+		// Preserve YAML scalar types during decoding, as the API server expects string labels.
+		data, err := yaml.YAMLToJSON([]byte(manifest))
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if err := json.Unmarshal(data, obj); err != nil {
 			t.Fatalf("%s: %v", name, err)
 		}
 	}
-	if got := hook.Labels["app.kubernetes.io/instance"]; got != "meshery" {
-		t.Fatalf("hook release label = %q, want meshery", got)
+	for source, fields := range map[string]map[string]string{
+		"Service labels": svc.Labels, "Service selector": svc.Spec.Selector,
+		"Deployment labels": deploy.Labels, "Pod labels": deploy.Spec.Template.Labels,
+		"Deployment selector": deploy.Spec.Selector.MatchLabels,
+	} {
+		if got := fields["app.kubernetes.io/name"]; got != wantName {
+			t.Errorf("%s: name label = %q, want %q", source, got, wantName)
+		}
+		if got := fields["app.kubernetes.io/instance"]; got != release {
+			t.Errorf("%s: release label = %q, want %q", source, got, release)
+		}
+	}
+	if got := hook.Labels["app.kubernetes.io/instance"]; got != release {
+		t.Errorf("hook release label = %q, want %q", got, release)
+	}
+	if svc.Name != wantName || deploy.Name != wantName {
+		t.Errorf("Service and Deployment names = %q and %q, want %q", svc.Name, deploy.Name, wantName)
 	}
 	selector := labels.SelectorFromSet(svc.Spec.Selector)
 	if selector.Empty() || !selector.Matches(labels.Set(deploy.Spec.Template.Labels)) {

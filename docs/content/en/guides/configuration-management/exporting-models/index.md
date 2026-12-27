@@ -6,6 +6,8 @@ categories: [configuration]
 
 Export a registered [Model]({{< ref "concepts/logical/models/index.md" >}}) to back it up, inspect its definitions, or move it to another Meshery Server. The export contains the model definition and, unless you leave them out, its [components]({{< ref "concepts/logical/components.md" >}}) and [relationships]({{< ref "concepts/logical/relationships/index.md" >}}).
 
+If Meshery Server cannot write the model, component, or relationship definitions, the export fails with an HTTP 500 error instead of returning an incomplete archive.
+
 ## Export a model with Meshery CLI
 
 You need [`mesheryctl` installed]({{< ref "installation/mesheryctl/_index.md" >}}) and logged in to your Meshery Server.

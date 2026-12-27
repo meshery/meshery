@@ -15,7 +15,7 @@ when the cluster serves it but not v1. Set ingress.apiVersion to override.
 apiVersion: {{ $apiVersion }}
 kind: Ingress
 metadata:
-  name: {{ $fullName }}
+  name: {{ $fullName | quote }}
   namespace: {{ .Release.Namespace }}
   labels:
     {{- include "meshery.labels" . | nindent 4 }}
@@ -51,11 +51,11 @@ spec:
             backend:
             {{- if eq $apiVersion "networking.k8s.io/v1" }}
               service:
-                name: {{ $fullName }}
+                name: {{ $fullName | quote }}
                 port:
                   number: {{ $svcPort }}
             {{- else }}
-              serviceName: {{ $fullName }}
+              serviceName: {{ $fullName | quote }}
               servicePort: {{ $svcPort }}
             {{- end }}
           {{- end }}
