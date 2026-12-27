@@ -26,19 +26,28 @@ func (ca *ConnectAction) ExecuteOnEntry(ctx context.Context, machineCtx interfac
 	return machines.NoOp, nil, nil
 }
 
-// isConnectionMeantToBeConnected reports whether the connection is in a state
-// intended to be active and connected. If the connection transitioned to
-// disconnected, deleted, or ignored, queued retries must not execute.
-func isConnectionMeantToBeConnected(conn *connections.Connection) bool {
+// isConnectionDisabled reports whether a connection is in a non-manageable
+// lifecycle state (disconnected, deleted, ignored, or maintenance), so a stale
+// or racing connect transition must not clear its disconnected state or attach
+// cluster controllers.
+func isConnectionDisabled(conn *connections.Connection) bool {
 	if conn == nil {
-		return false
-	}
-	switch conn.Status {
-	case connections.DISCONNECTED, connections.DELETED, connections.NOTFOUND, connections.IGNORED:
-		return false
-	default:
 		return true
 	}
+	switch conn.Status {
+	case connections.DISCONNECTED, connections.DELETED, connections.IGNORED, connections.MAINTENANCE:
+		return true
+	default:
+		return false
+	}
+}
+
+// isConnectionMeantToBeConnected reports whether the connection is in a state
+// intended to be active and connected. If the connection transitioned to
+// disconnected, deleted, ignored, maintenance, or not found, queued retries
+// must not execute.
+func isConnectionMeantToBeConnected(conn *connections.Connection) bool {
+	return !isConnectionDisabled(conn) && conn.Status != connections.NOTFOUND
 }
 
 // Execute establishes connection to the Kubernetes cluster and registers MeshSync data handlers.
@@ -80,17 +89,28 @@ func (ca *ConnectAction) Execute(ctx context.Context, machineCtx interface{}, da
 		return machines.NoOp, eventBuilder.Build(), errConnection
 
 	}
-	if connection == nil || connection.Kind != "kubernetes" {
+	if connection == nil {
+		errConnection := ErrConnectAction(fmt.Errorf("connection %s not found", connectionID))
+		eventBuilder.WithMetadata(map[string]interface{}{"error": errConnection})
+		return machines.NoOp, eventBuilder.Build(), errConnection
+	}
+	if connection.Kind != "kubernetes" {
 		errConnection := ErrConnectAction(fmt.Errorf("connection is not of kind kubernetes"))
 		eventBuilder.WithMetadata(map[string]interface{}{"error": errConnection})
 		return machines.NoOp, eventBuilder.Build(), errConnection
 	}
+	if machines.IsBackgroundDiscovery(ctx) && isConnectionDisabled(connection) {
+		if machinectx.log != nil {
+			machinectx.log.Infof("Skipping Kubernetes connection setup for %s: connection status is %s", machinectx.K8sContextSnapshot().Name, connection.Status)
+		}
+		return machines.Halt, nil, nil
+	}
 
-	startConnectSetup(ctx, machinectx, provider, token, connectionID, connection, userUUID, systemID, true)
-	return machines.NoOp, nil, nil
+	return startConnectSetup(ctx, machinectx, provider, token, connectionID, connection, userUUID, systemID, true)
 }
 
-func startConnectSetup(ctx context.Context, machinectx *MachineCtx, provider models.Provider, token string, connectionID core.Uuid, connection *connections.Connection, userUUID, systemID core.Uuid, clearDisconnected bool) {
+func startConnectSetup(ctx context.Context, machinectx *MachineCtx, provider models.Provider, token string, connectionID core.Uuid, connection *connections.Connection, userUUID, systemID core.Uuid, clearDisconnected bool) (machines.EventType, *events.Event, error) {
+	eventBuilder := events.NewEvent().ActedUpon(userUUID).WithCategory("connection").WithAction("update").FromSystem(systemID).FromOwner(userUUID).WithDescription("Failed to interact with the connection.").WithSeverity(events.Error)
 	// Resolve the layered controllers configuration for this connection:
 	// per-connection override -> server-wide defaults (Settings) -> built-in
 	// defaults. The merged document is stashed on the controllers helper so
@@ -127,16 +147,39 @@ func startConnectSetup(ctx context.Context, machinectx *MachineCtx, provider mod
 	}
 
 	machinectx.lifecycleLock.Lock()
+	if machines.IsBackgroundDiscovery(ctx) && provider.GetProviderType() == models.LocalProviderType {
+		applied, _, err := provider.UpdateConnectionStatusIf(token, connectionID, []connections.ConnectionStatus{connection.Status}, connection.Status)
+		if err != nil {
+			machinectx.lifecycleLock.Unlock()
+			errStatus := ErrConnectAction(err)
+			eventBuilder.WithMetadata(map[string]interface{}{"error": errStatus})
+			return machines.NoOp, eventBuilder.Build(), errStatus
+		}
+		if !applied {
+			machinectx.lifecycleLock.Unlock()
+			if machinectx.log != nil {
+				machinectx.log.Infof("Skipping Kubernetes connection setup for %s: connection status changed during discovery", machinectx.K8sContextSnapshot().Name)
+			}
+			return machines.Halt, nil, nil
+		}
+	}
 	machinectx.setupLock.Lock()
 	if !clearDisconnected {
 		if machinectx.disconnected {
 			machinectx.setupLock.Unlock()
 			machinectx.lifecycleLock.Unlock()
-			return
+			return machines.NoOp, nil, nil
 		}
 		if machinectx.probeSetupStatus != "" {
 			preConnectStatus = machinectx.probeSetupStatus
 		}
+	} else if machines.IsBackgroundDiscovery(ctx) && machinectx.disconnected && connection.Status != connections.NOTFOUND {
+		machinectx.setupLock.Unlock()
+		machinectx.lifecycleLock.Unlock()
+		if machinectx.log != nil {
+			machinectx.log.Infof("Skipping Kubernetes connection setup for %s: Kubernetes connection lifecycle is disconnected", machinectx.K8sContextSnapshot().Name)
+		}
+		return machines.Halt, nil, nil
 	}
 	prevLifecycleEpoch := machinectx.lifecycleEpoch
 	if clearDisconnected {
@@ -162,7 +205,7 @@ func startConnectSetup(ctx context.Context, machinectx *MachineCtx, provider mod
 		if machinectx.log != nil {
 			machinectx.log.Infof("Kubernetes connection setup already in progress for %s, queued retry after current setup finishes", ctxName)
 		}
-		return
+		return machines.NoOp, nil, nil
 	}
 	machinectx.probeSetupStatus = ""
 	machinectx.setupInProgress = true
@@ -314,6 +357,7 @@ func startConnectSetup(ctx context.Context, machinectx *MachineCtx, provider mod
 			).Mode
 		}
 	}()
+	return machines.NoOp, nil, nil
 }
 
 func (ca *ConnectAction) ExecuteOnExit(ctx context.Context, machineCtx interface{}, data interface{}) (machines.EventType, *events.Event, error) {
