@@ -647,7 +647,7 @@ func TestRegistryUpdate_SyncRelationshipsEndToEndAndDryRun(t *testing.T) {
 	t.Run("relationships-csv with dry-run sync works offline", func(t *testing.T) {
 		saveAndResetUpdateGlobals(t)
 		root, modelsDir := setupRepo(t)
-		utils.SetupMeshkitLoggerTesting(t, false)
+		logBuf := utils.SetupMeshkitLoggerTesting(t, false)
 		relCSV := filepath.Join(root, "existing.csv")
 		require.NoError(t, os.WriteFile(relCSV, []byte("notes\nModel,Version,filename\nalpha,v1.0.0,existing.json\nbeta,*,wildcard.json\n"), 0o600))
 
@@ -661,5 +661,6 @@ func TestRegistryUpdate_SyncRelationshipsEndToEndAndDryRun(t *testing.T) {
 		t.Cleanup(func() { RegistryCmd.SetArgs(nil) })
 
 		require.NoError(t, RegistryCmd.Execute())
+		assert.Contains(t, logBuf.String(), "Dry-run: 3 committed relationships scanned, 2 already present, 1 missing would be synced")
 	})
 }
