@@ -19,6 +19,7 @@ import (
 	"github.com/meshery/meshkit/files"
 	"github.com/meshery/meshkit/models/oci"
 	"github.com/meshery/schemas/models/core"
+	"github.com/meshery/schemas/models/v1beta2/user"
 	"github.com/stretchr/testify/require"
 	"helm.sh/helm/v3/pkg/chart"
 	"helm.sh/helm/v3/pkg/chartutil"
@@ -656,5 +657,31 @@ func TestExportCmdRejectsUnknownType(t *testing.T) {
 	}
 	if n := httpmock.GetTotalCallCount(); n != 0 {
 		t.Fatalf("expected no requests before rejecting --type, got %d", n)
+	}
+}
+
+func TestExportOwnerNames(t *testing.T) {
+	ctx := utils.InitTestEnvironment(t)
+	_ = utils.SetupMeshkitLoggerTesting(t, false)
+	defer utils.StopMockery(t)
+	utils.TokenFlag = utils.GetToken(t)
+
+	joinedID, fallbackID, failedID := uuid.Must(uuid.NewV4()), uuid.Must(uuid.NewV4()), uuid.Must(uuid.NewV4())
+	lastName := "Example"
+	joined := &user.User{FirstName: "Avery", LastName: &lastName}
+	for id, status := range map[uuid.UUID]int{fallbackID: http.StatusOK, failedID: http.StatusServiceUnavailable} {
+		httpmock.RegisterResponder("GET", ctx.BaseURL+"/api/user/profile/"+id.String(),
+			httpmock.NewStringResponder(status, `{"firstName":"Casey","lastName":"Example"}`))
+	}
+
+	rows := []models.MesheryPattern{
+		{UserID: &joinedID}, {UserID: &fallbackID, User: &user.User{}}, {UserID: &failedID},
+		{UserID: &joinedID, User: joined}, {UserID: &fallbackID}, {UserID: &failedID},
+		{}, {User: &user.User{FirstName: "Avery"}},
+	}
+	require.Equal(t, []string{"Avery Example", "Casey Example", "N/A", "Avery Example", "Casey Example", "N/A", "N/A", "Avery"}, exportOwnerNames(rows, ctx.BaseURL))
+	counts := httpmock.GetCallCountInfo()
+	for id, want := range map[uuid.UUID]int{joinedID: 0, fallbackID: 1, failedID: 1} {
+		require.Equal(t, want, counts["GET "+ctx.BaseURL+"/api/user/profile/"+id.String()])
 	}
 }
