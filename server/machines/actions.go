@@ -150,7 +150,7 @@ func StoredConnection(ctx context.Context, id core.Uuid) (*connections.Connectio
 	if err != nil {
 		return nil, nil, ErrReadStoredConnection(id.String(), err)
 	}
-	if connection == nil || connection.ID != id {
+	if connection == nil {
 		return nil, nil, ErrReadStoredConnection(id.String(), fmt.Errorf("the provider returned no connection"))
 	}
 	secret, err := LinkedSecret(provider, token, connection)

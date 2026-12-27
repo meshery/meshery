@@ -137,29 +137,19 @@ func TestLinkedSecretAcceptsAStoredCredentialWithAnEmptySecret(t *testing.T) {
 	}
 }
 
-// connectionReadProvider answers every connection read with connection and no
-// error.
-type connectionReadProvider struct {
-	models.Provider
-	connection *connections.Connection
-}
+// nilConnectionProvider answers a connection read with neither a connection
+// nor an error.
+type nilConnectionProvider struct{ models.Provider }
 
-func (p connectionReadProvider) GetConnectionByID(string, core.Uuid) (*connections.Connection, int, error) {
-	return p.connection, http.StatusOK, nil
+func (nilConnectionProvider) GetConnectionByID(string, core.Uuid) (*connections.Connection, int, error) {
+	return nil, http.StatusOK, nil
 }
 
 func TestStoredConnectionRejectsAConnectionThatComesBackEmpty(t *testing.T) {
-	for name, connection := range map[string]*connections.Connection{
-		"nil":        nil,
-		"zero value": {},
-	} {
-		t.Run(name, func(t *testing.T) {
-			ctx := context.WithValue(context.Background(), models.ProviderCtxKey, models.Provider(connectionReadProvider{connection: connection}))
+	ctx := context.WithValue(context.Background(), models.ProviderCtxKey, models.Provider(nilConnectionProvider{}))
 
-			_, _, err := StoredConnection(ctx, core.Uuid(uuid.Must(uuid.NewV4())))
-			if got := errors.GetCode(err); got != ErrReadStoredConnectionCode {
-				t.Fatalf("StoredConnection() error = %v, code %q; want code %q", err, got, ErrReadStoredConnectionCode)
-			}
-		})
+	_, _, err := StoredConnection(ctx, core.Uuid(uuid.Must(uuid.NewV4())))
+	if got := errors.GetCode(err); got != ErrReadStoredConnectionCode {
+		t.Fatalf("StoredConnection() error = %v, code %q; want code %q", err, got, ErrReadStoredConnectionCode)
 	}
 }

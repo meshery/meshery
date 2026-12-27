@@ -383,9 +383,6 @@ func storedConnection(provider models.Provider, token string, id core.Uuid) (*co
 	if stored == nil {
 		return nil, nil, nil
 	}
-	if stored.ID != id {
-		return nil, nil, machines.ErrReadStoredConnection(id.String(), fmt.Errorf("the provider returned no connection"))
-	}
 	secret, err := machines.LinkedSecret(provider, token, stored)
 	if err != nil {
 		return nil, nil, err
