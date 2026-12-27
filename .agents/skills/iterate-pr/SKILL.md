@@ -4,11 +4,14 @@ description: Iterate on a PR until CI passes. Optionally merge or merge and publ
 argument-hint: "[--merge] [--release]"
 metadata:
   author: leecalcote
-  version: "2.4.0"
+  version: "2.4.1"
 ---
 
 # Iterate on PR Until CI Passes
 
+> **2.4.1** - step 6 publishes through no-mistakes instead of a plain `git push`, which
+> left the PR without an attestation for its new head.
+>
 > **2.4.0** - `fetch_pr_feedback.py` no longer reports an empty result as a successful
 > fetch. Every path where a feedback channel could come back empty because the request
 > did not actually deliver now fails loudly, and a server-side count probe backstops any
@@ -342,8 +345,14 @@ If local verification fails, fix before proceeding — do not push known-broken 
 git add <files>
 gh auth status -a
 git commit --signoff -m "fix: <descriptive message>"
-git push
 ```
+
+Then publish the commit. A plain `git push` moves the head past the no-mistakes attestation, so the required `PR must be raised via no-mistakes` check fails:
+
+- **The PR changes any path that is not exempt** (see "Worktrees and landing a change" in `AGENTS.md`): run `no-mistakes axi run --intent "<goal of the PR>"`. It pushes the commit and refreshes the attestation. Drive it with `.agents/skills/no-mistakes/SKILL.md`, and wherever this skill says "push", do this.
+- **Every changed path is exempt** (documentation, the docs website, or CI other than the gate's own files): `git push`.
+
+Never write or edit the attestation in the PR description yourself. If no-mistakes cannot run here, stop and report what is missing.
 
 Always add exactly one sign-off to each commit for the active authenticated GitHub user. Check `gh auth status -a` before committing to confirm the active account, use `git commit --signoff`, and do not add any other trailers, signatures, or tool attribution to commits or PR comments.
 

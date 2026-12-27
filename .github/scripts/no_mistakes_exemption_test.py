@@ -71,12 +71,11 @@ class IsExemptTests(unittest.TestCase):
 
     def test_ci_workflows_actions_scripts_and_root_config(self):
         for path in (
-            ".github/workflows/no-mistakes-required.yml",
+            ".github/workflows/build-and-test.yml",
             ".github/workflows/shared/docs-server-lifecycle.md",
             ".github/actions/comment-preview-on-pr/action.yml",
             ".github/actions/comment-preview-on-pr/app/main.py",
-            ".github/scripts/no_mistakes_exemption.py",
-            ".github/scripts/no_mistakes_exemption_test.py",
+            ".github/scripts/supply_chain_guard.py",
             ".github/dependabot.yml",
             ".github/.golangci.yml",
             ".github/.goreleaser.yml",
@@ -123,9 +122,9 @@ class ClassifyTests(unittest.TestCase):
     def test_ci_only_pr_is_exempt(self):
         exempt, outside = exemption.classify(
             records(
-                ".github/workflows/no-mistakes-required.yml",
+                ".github/workflows/build-and-test.yml",
                 ".github/actions/upload-test-artifacts/action.yml",
-                ".github/scripts/no_mistakes_exemption.py",
+                ".github/scripts/supply_chain_guard.py",
                 ".github/dependabot.yml",
             ),
             4,
@@ -134,12 +133,11 @@ class ClassifyTests(unittest.TestCase):
         self.assertEqual(outside, [])
 
     def test_root_markdown_plus_docs_and_ci_is_exempt(self):
-        # This pull request's own shape: CI + agent/docs markdown + contributing docs.
         exempt, outside = exemption.classify(
             records(
-                ".github/workflows/no-mistakes-required.yml",
-                ".github/scripts/no_mistakes_exemption.py",
-                ".github/scripts/no_mistakes_exemption_test.py",
+                ".github/workflows/build-and-test.yml",
+                ".github/scripts/supply_chain_guard.py",
+                ".github/scripts/supply_chain_guard_test.py",
                 ".github/copilot-instructions.md",
                 "AGENTS.md",
                 "CONTRIBUTING.md",
@@ -151,6 +149,29 @@ class ClassifyTests(unittest.TestCase):
         )
         self.assertTrue(exempt)
         self.assertEqual(outside, [])
+
+    def test_gate_files_are_never_exempt(self):
+        gate_files = [
+            ".github/scripts/no_mistakes_exemption.py",
+            ".github/scripts/no_mistakes_exemption_test.py",
+            ".github/workflows/no-mistakes-failure-help.yml",
+            ".github/workflows/no-mistakes-required.yml",
+        ]
+        for path in gate_files:
+            with self.subTest(path=path):
+                exempt, outside = exemption.classify(
+                    records("docs/README.md", path, ".github/dependabot.yml"), 3
+                )
+                self.assertFalse(exempt)
+                self.assertEqual(outside, [path])
+
+    def test_renaming_a_gate_file_away_is_not_exempt(self):
+        gate = ".github/workflows/no-mistakes-required.yml"
+        exempt, outside = exemption.classify(
+            records(renames=[(gate, ".github/workflows/other.yml")]), 1
+        )
+        self.assertFalse(exempt)
+        self.assertEqual(outside, [gate])
 
     def test_any_non_exempt_path_blocks_exemption(self):
         exempt, outside = exemption.classify(
