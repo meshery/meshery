@@ -23,7 +23,7 @@ type cmdRelationshipGenerateFlag struct {
 }
 
 // minRelationshipCSVColumns defines the minimum number of columns required in a CSV row
-// to be considered a valid relationship entry.
+// when falling back to positional parsing (no recognizable relationship header row).
 // Refer to the Meshery relationship CSV template:
 // https://github.com/meshery/meshery/blob/master/mesheryctl/templates/template-csvs/Relationships.csv
 const minRelationshipCSVColumns = 15
