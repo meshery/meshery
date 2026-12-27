@@ -77,6 +77,7 @@ vi.mock('./Filters.fileActions', () => {
 });
 
 import MesheryFilters from './Filters';
+import { EVENT_TYPES } from '../../lib/event-types';
 
 describe('MesheryFilters catalog fetch', () => {
   afterEach(() => {
@@ -94,9 +95,10 @@ describe('MesheryFilters catalog fetch', () => {
     subscribe.mock.calls[0][0].error(failure);
 
     expect(error).toHaveBeenCalledWith('There was an error fetching Catalog Filter: ', failure);
-    expect(notify).toHaveBeenCalledWith(
-      expect.objectContaining({ message: 'Failed to fetch catalog filters' }),
-    );
+    expect(notify).toHaveBeenCalledWith({
+      message: 'Failed to fetch catalog filters',
+      event_type: EVENT_TYPES.ERROR,
+    });
     expect(log).not.toHaveBeenCalled();
 
     unmount();
