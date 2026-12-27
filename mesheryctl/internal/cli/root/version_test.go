@@ -218,6 +218,8 @@ func TestVersionWithoutEndpointStillShowsClientVersion(t *testing.T) {
 	assert.Equal(t, 0, httpmock.GetCallCountInfo()["GET "+versionTestServerURL],
 		"version must not call the server without an endpoint")
 	assert.NotContains(t, logs.String(), "Unable to communicate with Meshery server")
+	assert.Equal(t, 0, httpmock.GetCallCountInfo()["GET "+versionTestLatestReleaseURL],
+		"a broken context must not trigger the new-release check")
 }
 
 func TestVersionStructuredOutput(t *testing.T) {

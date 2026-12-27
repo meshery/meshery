@@ -156,7 +156,12 @@ mesheryctl version --output-format yaml
 			header := []string{"", "Version", "GitSHA"}
 			rows := [][]string{{"Client", build, commit}, {"Server", server.GetBuild(), server.GetCommitSHA()}}
 			utils.PrintToTable(header, rows, nil)
-			utils.CheckMesheryctlClientVersion(build)
+			// An endpoint-less context cannot reach the server anyway, and the upgrade
+			// notice on a broken context is one of the symptoms this check exists to
+			// stop, so only look for a newer client when the endpoint is usable.
+			if endpointErr == nil {
+				utils.CheckMesheryctlClientVersion(build)
+			}
 			return endpointErr
 		}
 
