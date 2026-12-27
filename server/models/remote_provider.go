@@ -2254,9 +2254,10 @@ func (l *RemoteProvider) PublishResults(req *http.Request, result *MesheryResult
 	return "", err
 }
 
-// PublishSmiResults - publishes results to the provider backend synchronously.
-// Note: this method has no request-scoped token parameter in the Provider
-// interface and no longer reads the removed process-global viper "opt-token".
+// PublishSmiResults returns ErrInvalidCapability when PersistSMIResults is not
+// configured and otherwise returns ErrGetToken, because the Provider interface
+// has no request-scoped token parameter and this method no longer reads the
+// removed process-global viper "opt-token".
 func (l *RemoteProvider) PublishSmiResults(_ *SmiResult) (string, error) {
 	_, hasCapability := l.endpointForFeature(PersistSMIResults)
 	if !hasCapability {
