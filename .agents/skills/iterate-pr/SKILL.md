@@ -10,7 +10,8 @@ metadata:
 # Iterate on PR Until CI Passes
 
 > **2.4.1** - step 6 publishes through no-mistakes instead of a plain `git push`, which
-> left the PR without an attestation for its new head.
+> left the PR without an attestation for its new head. Merge modes merge normally and
+> wait for required approvals instead of merging with `--admin`.
 >
 > **2.4.0** - `fetch_pr_feedback.py` no longer reports an empty result as a successful
 > fetch. Every path where a feedback channel could come back empty because the request
@@ -119,7 +120,7 @@ Do not fail because hints are missing or unrecognized; default safely.
 | Mode | Behavior |
 |---|---|
 | Default (`/iterate-pr`) | Iterates on CI + high/medium feedback, asks user about low-priority items, then exits without merging. |
-| `--merge` / `full` | Fully autonomous: handles every new feedback item and replies to each one once, re-requests review (Gemini or Copilot) after each push, iterates until no new feedback and CI is green, then administratively merges the PR without waiting for a required-approval status. |
+| `--merge` / `full` | Fully autonomous: handles every new feedback item and replies to each one once, re-requests review (Gemini or Copilot) after each push, iterates until no new feedback and CI is green, then merges the PR normally, once required approvals are in. |
 | `--release` / `full-release` | Does everything in `--merge`, then cuts/publishes a release for the repository. |
 
 ## Bundled Scripts
@@ -391,19 +392,19 @@ In merge modes, continue looping until both conditions are true:
 ### 9. Finish by Mode
 
 - Default mode: stop after success conditions are met (do not merge automatically)
-- `--merge`: once CI is green and no new feedback remains, merge administratively - do not wait for a required-approval status to clear:
+- `--merge`: once CI is green, no new feedback remains, and the required approvals are
+  in, merge normally:
 
 ```bash
-gh pr merge <PR_NUMBER> --admin --delete-branch
+gh pr merge <PR_NUMBER> --merge --delete-branch
 ```
 
-`--admin` uses the authenticated account's admin/maintainer permissions to bypass the
-required-approving-review branch-protection rule; it does not bypass or skip the CI-green
-and feedback-resolved checks this skill already enforces in steps 4-7, and it never fabricates
-or requests an approving review from another account. If the command fails (e.g. the
-authenticated account lacks admin/maintainer rights on the repo, or a check can't be
-bypassed), stop and surface the `gh` error to the user - do not retry under a different
-identity and do not fall back silently.
+Never merge with `--admin`: it bypasses branch protection, including the
+required-approving-review rule, and `AGENTS.md` prohibits it. If a required approval is
+still missing, the PR is not ready to merge - report whose approval is outstanding and
+stop, rather than bypassing the rule or fabricating or requesting an approving review
+from another account. If the merge command fails, stop and surface the `gh` error to
+the user - do not retry under a different identity and do not fall back silently.
 
 - `--release`: complete `--merge` mode merge, then cut a release.
 
@@ -438,11 +439,11 @@ identity and do not fall back silently.
 
 **Success (default):** All checks pass, post-CI feedback re-check is clean (no new unaddressed high/medium feedback including review bot findings), user has decided on low-priority items.
 
-**Success (`--merge`):** All checks pass, no new feedback remains after the latest review request (step 8's definition - not an empty fetcher result), every new feedback item has a reply (one per item per session, not one per poll), and the PR is administratively merged (no wait on a required-approval status).
+**Success (`--merge`):** All checks pass, no new feedback remains after the latest review request (step 8's definition - not an empty fetcher result), every new feedback item has a reply (one per item per session, not one per poll), the required approvals are in, and the PR is merged normally (never with `--admin`).
 
 **Success (`--release`):** `--merge` success criteria are met and the draft GitHub release has been published.
 
-**Ask for help:** Same failure after 2 attempts, feedback needs clarification, infrastructure issues, or `gh pr merge --admin` fails (insufficient permissions or an unbypassable check) - surface the error rather than retrying under a different identity or falling back silently.
+**Ask for help:** Same failure after 2 attempts, feedback needs clarification, infrastructure issues, or the normal `gh pr merge` fails, or a required approval is still outstanding - surface the error rather than retrying under a different identity or falling back silently.
 
 **Stop:** No PR exists, branch needs rebase, or either fetch script returned `status: "error"`.
 A `status: "error"` is never a success condition and never a reason to merge.
