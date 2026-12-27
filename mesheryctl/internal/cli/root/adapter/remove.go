@@ -57,11 +57,10 @@ mesheryctl adapter remove linkerd --namespace linkerd-ns
 
 			s.Start()
 			_, err = sendOperationRequest(mctlCfg, strings.ToLower(meshName), true, "null")
+			stopOperationSpinner(s, err)
 			if err != nil {
-				stopOperationSpinner(s, err)
 				return ErrSendOperation(err)
 			}
-			stopOperationSpinner(s, nil)
 
 			return nil
 		},
