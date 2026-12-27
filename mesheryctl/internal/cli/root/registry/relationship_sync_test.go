@@ -844,37 +844,56 @@ func TestRegistryUpdate_SyncRelationshipsEndToEndAndDryRun(t *testing.T) {
   "status": "enabled", "model": {"name": "alpha", "model": {"version": "v1.0.0"}}
 }`)
 
-		httpmock.Activate()
-		t.Cleanup(httpmock.DeactivateAndReset)
-		httpmock.RegisterResponder(http.MethodPost, tokenURL, httpmock.NewJsonResponderOrPanic(200, map[string]string{
-			"access_token": "test-token", "token_type": "Bearer",
-		}))
-		httpmock.RegisterResponder(http.MethodGet, relationshipsGetURL, httpmock.NewJsonResponderOrPanic(200, &sheets.ValueRange{
-			Values: [][]interface{}{
-				{"Notes"},
-				{"Model", "Version"},
+		cases := []struct {
+			name    string
+			headers []interface{}
+		}{
+			{
+				name:    "missing filename and selector",
+				headers: []interface{}{"Model", "Version"},
 			},
-		}))
-		appendCalled := false
-		httpmock.RegisterResponder(http.MethodPost, relationshipsAppendURL, func(req *http.Request) (*http.Response, error) {
-			appendCalled = true
-			return httpmock.NewStringResponse(500, "should not append"), nil
-		})
+			{
+				name:    "missing version",
+				headers: []interface{}{"Model", "filename", "selector"},
+			},
+		}
 
-		srv, err := mutils.NewSheetSRV(cred)
-		require.NoError(t, err)
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				httpmock.Activate()
+				t.Cleanup(httpmock.DeactivateAndReset)
+				httpmock.RegisterResponder(http.MethodPost, tokenURL, httpmock.NewJsonResponderOrPanic(200, map[string]string{
+					"access_token": "test-token", "token_type": "Bearer",
+				}))
+				httpmock.RegisterResponder(http.MethodGet, relationshipsGetURL, httpmock.NewJsonResponderOrPanic(200, &sheets.ValueRange{
+					Values: [][]interface{}{
+						{"Notes"},
+						tc.headers,
+					},
+				}))
+				appendCalled := false
+				httpmock.RegisterResponder(http.MethodPost, relationshipsAppendURL, func(req *http.Request) (*http.Response, error) {
+					appendCalled = true
+					return httpmock.NewStringResponse(500, "should not append"), nil
+				})
 
-		_, err = SyncCommittedRelationships(context.Background(), relationshipSyncOptions{
-			ModelsDir:     modelsDir,
-			SpreadsheetID: sheetID,
-			SyncToSheet:   true,
-			SheetsService: srv,
-		})
-		require.Error(t, err)
-		assert.False(t, appendCalled)
-		assert.Equal(t, utils.ErrInvalidArgumentCode, meshkiterrors.GetCode(err))
-		assert.Contains(t, err.Error(), "filename")
-		assert.Contains(t, err.Error(), "selector")
+				srv, err := mutils.NewSheetSRV(cred)
+				require.NoError(t, err)
+
+				_, err = SyncCommittedRelationships(context.Background(), relationshipSyncOptions{
+					ModelsDir:     modelsDir,
+					SpreadsheetID: sheetID,
+					SyncToSheet:   true,
+					SheetsService: srv,
+				})
+				require.Error(t, err)
+				assert.False(t, appendCalled)
+				assert.Equal(t, utils.ErrInvalidArgumentCode, meshkiterrors.GetCode(err))
+				assert.Contains(t, err.Error(), "version")
+				assert.Contains(t, err.Error(), "filename")
+				assert.Contains(t, err.Error(), "selector")
+			})
+		}
 	})
 
 	t.Run("rejects export-relationships-csv aliasing relationships-csv", func(t *testing.T) {

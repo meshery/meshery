@@ -233,7 +233,7 @@ func SyncCommittedRelationships(ctx context.Context, opts relationshipSyncOption
 			return nil, ErrUpdateRegistry(fmt.Errorf("Relationships sheet header row is missing or unreadable"), opts.ModelsDir)
 		}
 		if !hasRelationshipIdentityHeader(index.headers) {
-			return nil, utils.ErrInvalidArgument(fmt.Errorf("Relationships sheet header row must include %q and %q so synced rows can be deduplicated", "filename", "selector"))
+			return nil, utils.ErrInvalidArgument(fmt.Errorf("Relationships sheet header row must include %q, %q, and %q so synced rows can be deduplicated", "version", "filename", "selector"))
 		}
 
 		dataStartRow := index.headerRowIdx + 2 // 1-based row immediately after header row
@@ -775,17 +775,20 @@ func validateDistinctRelationshipCSVPaths(relCSVPath, exportCSVPath string) erro
 }
 
 func hasRelationshipIdentityHeader(headers []string) bool {
+	hasVersion := false
 	hasFilename := false
 	hasSelector := false
 	for _, h := range headers {
 		switch normalizeRelationshipHeader(h) {
+		case "version":
+			hasVersion = true
 		case "filename":
 			hasFilename = true
 		case "selector":
 			hasSelector = true
 		}
 	}
-	return hasFilename && hasSelector
+	return hasVersion && hasFilename && hasSelector
 }
 
 func normalizeRelationshipFilename(filename string) string {
