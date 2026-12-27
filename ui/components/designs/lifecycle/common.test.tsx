@@ -142,7 +142,13 @@ describe('CheckBoxField', () => {
 
   it('renders helpText tooltip when supplied', () => {
     render(<CheckBoxField label="opt" checked={false} onChange={vi.fn()} helpText="more info" />);
-    expect(screen.getByTestId('checkbox-field-help-icon')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Help for opt' })).toBeInTheDocument();
+    expect(screen.getByTestId('tooltip')).toHaveAttribute('data-title', 'more info');
+  });
+
+  it('provides a fallback accessible help name when no label is supplied', () => {
+    render(<CheckBoxField label="" checked={false} onChange={vi.fn()} helpText="more info" />);
+    expect(screen.getByRole('button', { name: 'Help' })).toBeInTheDocument();
   });
 
   it('disables the checkbox when disabled is true', () => {

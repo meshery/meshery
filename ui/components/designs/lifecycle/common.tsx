@@ -107,7 +107,10 @@ export const CheckBoxField = ({
       </Stack>
       {helpText && (
         <CustomTooltip title={helpText} placement="top">
-          <IconButton data-testid={`${testId}-help-icon`}>
+          <IconButton
+            aria-label={typeof label === 'string' && label.trim() ? `Help for ${label}` : 'Help'}
+            data-testid={`${testId}-help-icon`}
+          >
             <InfoCircleIcon fill={color} />
           </IconButton>
         </CustomTooltip>
