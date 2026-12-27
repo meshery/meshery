@@ -197,6 +197,7 @@ const MesheryAdapterPlayComponent: React.FC<MesheryAdapterPlayComponentProps> = 
     if (k8sClusterIDs.length === 0) {
       setNamespaceList([{ value: 'default', label: 'default' }]);
       setNamespace({ value: 'default', label: 'default' });
+      setModalOpen(false);
       return;
     }
 
