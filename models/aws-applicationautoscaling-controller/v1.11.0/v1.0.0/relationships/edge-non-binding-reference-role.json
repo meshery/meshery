@@ -1,0 +1,91 @@
+{
+  "id": "00000000-0000-0000-0000-000000000000",
+  "evaluationQuery": "",
+  "kind": "edge",
+  "metadata": {
+    "description": "Sets spec.roleRef.from.name on a ScalableTarget to the connected IAM Role's name.",
+    "isAnnotation": false,
+    "styles": {
+      "primaryColor": "",
+      "svgColor": "",
+      "svgWhite": ""
+    }
+  },
+  "model": {
+    "id": "00000000-0000-0000-0000-000000000000",
+    "name": "aws-applicationautoscaling-controller",
+    "version": "v1.0.0",
+    "model": {
+      "version": "v1.11.0"
+    },
+    "displayName": "AWS Application Auto Scaling",
+    "registrant": {
+      "kind": "github"
+    }
+  },
+  "schemaVersion": "relationships.meshery.io/v1beta2",
+  "selectors": [
+    {
+      "allow": {
+        "from": [
+          {
+            "kind": "Role",
+            "model": {
+              "id": "00000000-0000-0000-0000-000000000000",
+              "name": "aws-iam-controller",
+              "version": "v1.0.0",
+              "model": {
+                "version": "v1.14.0"
+              },
+              "displayName": "AWS Identity and Access Management",
+              "registrant": {
+                "kind": "github"
+              }
+            },
+            "patch": {
+              "mutatorRef": [
+                [
+                  "displayName"
+                ]
+              ],
+              "patchStrategy": "replace"
+            }
+          }
+        ],
+        "to": [
+          {
+            "kind": "ScalableTarget",
+            "model": {
+              "id": "00000000-0000-0000-0000-000000000000",
+              "name": "aws-applicationautoscaling-controller",
+              "version": "v1.0.0",
+              "model": {
+                "version": "v1.11.0"
+              },
+              "displayName": "AWS Application Auto Scaling",
+              "registrant": {
+                "kind": "github"
+              }
+            },
+            "patch": {
+              "mutatedRef": [
+                [
+                  "configuration",
+                  "spec",
+                  "roleRef",
+                  "from",
+                  "name"
+                ]
+              ],
+              "patchStrategy": "replace"
+            }
+          }
+        ]
+      }
+    }
+  ],
+  "subType": "reference",
+  "status": "enabled",
+  "type": "non-binding",
+  "version": "v1.0.0"
+}
