@@ -72,10 +72,12 @@ func TestProfileCmd(t *testing.T) {
 		},
 		{
 			// Oracle: the table path hands the search term to the pagination helper,
-			// which encodes it; the mocked URL only exists with that exact query.
+			// which encodes it; only that exact query returns the test 3 profiles, and
+			// a request without it falls back to an empty list.
 			Name: "given a multi-word search when profile then send the encoded search query",
 			Args: []string{"profile", "test", "3"},
 			URLs: []utils.MockURL{
+				{Method: "GET", URL: profileURL, Response: "profile.empty.response.golden", ResponseCode: 200},
 				{Method: "GET", URL: profileURL + "?page=0&pagesize=25&search=test+3", Response: "profile.searchTest3.response.golden", ResponseCode: 200},
 			},
 			ExpectedResponse: "profile.searchTest3.output.golden",
