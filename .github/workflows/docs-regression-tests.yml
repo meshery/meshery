@@ -9,6 +9,8 @@ on:
       - "docs/tests/test_version_navigation.py"
       - "docs/tests/test_pagination.py"
       - "docs/tests/test_section_pages.py"
+      - "docs/tests/test_integration_channels.py"
+      - "docs/layouts/partials/channel-filters.html"
       - "docs/layouts/partials/section-children.html"
       - "docs/layouts/partials/section-index.html"
       - "docs/layouts/partials/sidebar.html"
@@ -45,6 +47,8 @@ on:
       - "docs/tests/test_version_navigation.py"
       - "docs/tests/test_pagination.py"
       - "docs/tests/test_section_pages.py"
+      - "docs/tests/test_integration_channels.py"
+      - "docs/layouts/partials/channel-filters.html"
       - "docs/layouts/partials/section-children.html"
       - "docs/layouts/partials/section-index.html"
       - "docs/layouts/partials/sidebar.html"
@@ -139,6 +143,9 @@ jobs:
         with:
           hugo-version: "0.158.0"
           extended: true
+
+      - name: Test integration channel selection
+        run: python3 -m unittest docs/tests/test_integration_channels.py -v
 
       - name: Run pagination tests
         run: python3 docs/tests/test_pagination.py

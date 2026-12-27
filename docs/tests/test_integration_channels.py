@@ -4,7 +4,19 @@ import shutil
 import subprocess
 import tempfile
 import unittest
+from html.parser import HTMLParser
 from pathlib import Path
+
+
+class ChannelRows(HTMLParser):
+    def __init__(self):
+        super().__init__()
+        self.rows = []
+
+    def handle_starttag(self, tag, attrs):
+        classes = dict(attrs).get("class", "").split()
+        if tag == "tr" and "test-details" in classes:
+            self.rows.append([name for name in classes if name in ("edge", "stable")])
 
 
 @unittest.skipUnless(shutil.which("hugo"), "requires Hugo")
@@ -15,9 +27,11 @@ class IntegrationChannelsTest(unittest.TestCase):
             runs = root / "content/project/compatibility"
             runs.mkdir(parents=True)
             layouts = root / "layouts"
-            (layouts / "shortcodes").mkdir(parents=True)
-            shortcode = Path(__file__).resolve().parents[1] / "layouts/shortcodes/integration-tests.html"
-            shutil.copy(shortcode, layouts / "shortcodes")
+            source = Path(__file__).resolve().parents[1] / "layouts"
+            for template in ("shortcodes/integration-tests.html", "partials/channel-filters.html"):
+                target = layouts / template
+                target.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy(source / template, target)
             (root / "hugo.toml").write_text('baseURL = "https://example.org/"')
             (layouts / "index.html").write_text("{{ .Content }}")
             (root / "content/_index.md").write_text("---\ntitle: Results\n---\n{{< integration-tests >}}")
@@ -30,6 +44,9 @@ class IntegrationChannelsTest(unittest.TestCase):
             subprocess.run(["hugo", "--cacheDir", str(root / "cache")],
                            cwd=root, check=True)
             html = (root / "public/index.html").read_text()
+            parser = ChannelRows()
+            parser.feed(html)
+            self.assertCountEqual(parser.rows, [["edge"], ["stable"]])
             self.assertIn("2026-01-03", html)
             self.assertIn("2026-01-02", html)
             self.assertNotIn("2026-01-01", html)
