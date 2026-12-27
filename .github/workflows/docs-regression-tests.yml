@@ -5,6 +5,8 @@ on:
     branches:
       - "master"
     paths:
+      - "docs/tests/terminal.test.js"
+      - "docs/static/js/terminal.js"
       - "docs/layouts/shortcodes/adapters-table.html"
       - "docs/layouts/shortcodes/network-ports.html"
       - "docs/tests/adapter-tables.test.js"
@@ -53,6 +55,8 @@ on:
     branches:
       - "master"
     paths:
+      - "docs/tests/terminal.test.js"
+      - "docs/static/js/terminal.js"
       - "docs/layouts/shortcodes/adapters-table.html"
       - "docs/layouts/shortcodes/network-ports.html"
       - "docs/tests/adapter-tables.test.js"
@@ -140,6 +144,9 @@ jobs:
 
       - name: Run version navigation and layout tests
         run: python3 docs/tests/test_version_navigation.py
+
+      - name: Test Termynal line element construction
+        run: node --test docs/tests/terminal.test.js
 
       - name: Test adapter table accessibility
         run: node --test docs/tests/adapter-tables.test.js
