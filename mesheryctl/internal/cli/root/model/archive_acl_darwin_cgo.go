@@ -5,6 +5,8 @@ package model
 /*
 #include <sys/types.h>
 #include <sys/acl.h>
+#include <sys/stat.h>
+#include <fcntl.h>
 #include <errno.h>
 #include <string.h>
 
@@ -32,7 +34,12 @@ static int archive_acl_copy(int src, int dst) {
     return ok ? 0 : -1;
 }
 static int archive_acl_delete(int fd) {
-    return acl_delete_fd_np(fd, ACL_TYPE_EXTENDED);
+    filesec_t sec = filesec_init();
+    if (sec == NULL) return -1;
+    int result = filesec_set_property(sec, FILESEC_ACL, FILESEC_REMOVE_ACL);
+    if (result == 0) result = fchmodx_np(fd, sec);
+    filesec_free(sec);
+    return result;
 }
 */
 import "C"
