@@ -283,7 +283,7 @@ function groupModelsByVersion(models: unknown): Array<any> {
     return [];
   }
 
-  let modelMap: Record<string, any> = {};
+  const modelMap: Record<string, any> = Object.create(null);
   models.forEach((model) => {
     if (!model || typeof model !== 'object' || !('name' in model)) return;
     const modelName = (model as any).name;
