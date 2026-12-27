@@ -41,8 +41,10 @@ vi.mock('@/graphql/mutations/AdapterStatusMutation', () => ({
   default: (...args: any[]) => changeAdapterStateMock(...args),
 }));
 
+const notificationState = { notify: notifyMock };
+
 vi.mock('../../../utils/hooks/useNotification', () => ({
-  useNotification: () => ({ notify: notifyMock }),
+  useNotification: () => ({ notify: notificationState.notify }),
 }));
 
 vi.mock('../../../lib/event-types', () => ({
@@ -64,6 +66,7 @@ describe('Adapters component', () => {
     fetchSystemSyncMock.mockReset();
     unwrapMock.mockReset();
     notifyMock.mockReset();
+    notificationState.notify = notifyMock;
     changeAdapterStateMock.mockReset();
     updateProgressMock.mockReset();
 
@@ -280,6 +283,7 @@ describe('Adapters component', () => {
     });
     expect(fetchSystemSyncMock).toHaveBeenCalledTimes(1);
 
+    notificationState.notify = vi.fn();
     await act(async () => {
       rerender(<Adapters />);
     });

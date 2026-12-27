@@ -38,9 +38,11 @@ describe('WizardStepper', () => {
 
   it('remounts and re-applies activeIndex when steps.length changes', () => {
     const { rerender } = render(<WizardStepper steps={makeSteps(3)} activeIndex={1} />);
+    expect(setActiveStepMock).toHaveBeenCalledTimes(1);
     expect(setActiveStepMock).toHaveBeenLastCalledWith(1);
 
-    rerender(<WizardStepper steps={makeSteps(2)} activeIndex={0} />);
-    expect(setActiveStepMock).toHaveBeenLastCalledWith(0);
+    rerender(<WizardStepper steps={makeSteps(2)} activeIndex={1} />);
+    expect(setActiveStepMock).toHaveBeenCalledTimes(2);
+    expect(setActiveStepMock).toHaveBeenLastCalledWith(1);
   });
 });

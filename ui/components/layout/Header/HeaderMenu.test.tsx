@@ -260,6 +260,7 @@ describe('HeaderMenu', () => {
     });
 
     // Re-rendering with the same error reference must not re-notify.
+    getLoggedInUserState.data = { firstName: 'Alice', status: 'active' };
     rerender(<HeaderMenu />);
     expect(notifyMock).toHaveBeenCalledTimes(1);
 
