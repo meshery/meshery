@@ -157,6 +157,22 @@ type MachineCtx struct {
 	controllersConfigRetryLimit    time.Duration // tests shorten it, zero means the default
 }
 
+// Clientset returns the Kubernetes client associated with this machine context, or nil if unset.
+func (m *MachineCtx) Clientset() *kubernetes.Client {
+	if m == nil {
+		return nil
+	}
+	return m.clientset
+}
+
+// SetClientset sets the Kubernetes client on this machine context.
+func (m *MachineCtx) SetClientset(c *kubernetes.Client) {
+	if m == nil {
+		return
+	}
+	m.clientset = c
+}
+
 // resetLifecycleLocked initializes a fresh cancellable lifecycle context under setupLock.
 func (m *MachineCtx) resetLifecycleLocked() {
 	if m.lifecycleCancel != nil {
