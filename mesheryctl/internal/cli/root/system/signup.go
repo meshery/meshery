@@ -891,14 +891,18 @@ func retirePendingStateIfTerminal(statePath string, code signupmodel.AccountSign
 
 func wrapVerifyTokenSaveError(tokenLocation string, err error) error {
 	code := strings.TrimSpace(meshkitErrors.GetCode(err))
-	if code == "" {
+	if code == "" || code == "None" {
 		code = utils.ErrCreateFileCode
+	}
+	detail := strings.TrimSpace(meshkitErrors.GetLDescription(err))
+	if detail == "" || detail == "None" {
+		detail = err.Error()
 	}
 	return wrapMeshkitError(meshkitErrors.New(
 		code,
 		meshkitErrors.Alert,
 		[]string{"Your account was created and verified, but the token could not be saved"},
-		[]string{fmt.Sprintf("Saving the token to %s failed: %v", tokenLocation, err)},
+		[]string{fmt.Sprintf("Saving the token to %s failed: %s", tokenLocation, detail)},
 		[]string{"The token file path could not be created or written locally"},
 		[]string{"Sign in with `mesheryctl system login`."},
 	), err)
@@ -947,6 +951,9 @@ func writeSignupToken(location, provider, accessToken string) error {
 		return err
 	}
 	if err := utils.WriteTokenFile(location, data); err != nil {
+		if code := strings.TrimSpace(meshkitErrors.GetCode(err)); code != "" && code != "None" {
+			return err
+		}
 		return utils.ErrCreateFile(location, err)
 	}
 	return nil

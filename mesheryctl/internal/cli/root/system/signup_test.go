@@ -2934,6 +2934,58 @@ func TestSignupVerifyRemovesPendingStateOnTokenWriteFailure(t *testing.T) {
 	}
 }
 
+func TestWrapVerifyTokenSaveErrorDoesNotDuplicateSignInGuidance(t *testing.T) {
+	baseErr := stderrors.New("access denied")
+
+	cases := []struct {
+		name     string
+		err      error
+		wantCode string
+		wantIs   error
+	}{
+		{
+			name:     "ErrReplaceTokenFile",
+			err:      utils.ErrReplaceTokenFile(baseErr),
+			wantCode: utils.ErrReplaceTokenFileCode,
+			wantIs:   baseErr,
+		},
+		{
+			name:     "ErrAcquireTokenFileLock",
+			err:      utils.ErrAcquireTokenFileLock(baseErr),
+			wantCode: utils.ErrAcquireTokenFileLockCode,
+			wantIs:   baseErr,
+		},
+		{
+			name:     "plain_os_error",
+			err:      baseErr,
+			wantCode: utils.ErrCreateFileCode,
+			wantIs:   baseErr,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			wrapped := wrapVerifyTokenSaveError("/tmp/auth.json", tc.err)
+			if wrapped == nil {
+				t.Fatal("expected non-nil wrapped error")
+			}
+			msg := wrapped.Error()
+			if n := strings.Count(msg, "system login"); n != 1 {
+				t.Errorf("wrapped error has %q %d times, want 1: %v", "system login", n, wrapped)
+			}
+			if !strings.Contains(msg, baseErr.Error()) {
+				t.Errorf("wrapped error lost underlying cause %q: %v", baseErr.Error(), wrapped)
+			}
+			if gotCode := meshkitErrors.GetCode(wrapped); gotCode != tc.wantCode {
+				t.Errorf("error code = %q, want %q", gotCode, tc.wantCode)
+			}
+			if !stderrors.Is(wrapped, tc.wantIs) {
+				t.Errorf("errors.Is(wrapped, baseErr) = false, want true")
+			}
+		})
+	}
+}
+
 func TestSignupResolvePendingStateValidationAndAutoResolve(t *testing.T) {
 	t.Run("auto_resolve_ignores_non_uuid_json_files", func(t *testing.T) {
 		cloud := newMockCloud(t)
