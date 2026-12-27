@@ -483,4 +483,51 @@ describe('Additional overlap scenarios', () => {
     });
     expect(result.current.designYaml).toContain('name: Unsaved changes');
   });
+
+  it.each([
+    ['deleting a saved copy', 'copy'],
+    ['renaming the retained draft', 'alpha'],
+  ])('keeps restored YAML unbound after %s', async (_, id) => {
+    const { load, result } = await renderLifecycle();
+    await load('alpha');
+    if (id === 'copy') await resolveSave(startSave(result));
+    const deletion = startDelete(result);
+    expect(remove).toHaveBeenLastCalledWith({ id });
+    const yamlData = `id: ${id}\nname: Draft\ncomponents: [`;
+    act(() => result.current.updateDesignData({ yamlData }));
+    await deletion.finish();
+    expect(result.current.designYaml).toBe(yamlData);
+    if (id === 'alpha') act(() => result.current.updateDesignName('Renamed'));
+    act(() => result.current.updateDesignData({ yamlData: yamlData + ']' }));
+    expect(result.current.designId).toBeUndefined();
+    expect(result.current.designJson).toStrictEqual(expectedDesign('Draft'));
+    save.mockReturnValue({ unwrap: async () => [{ id: 'fresh' }] });
+    await act(async () => {
+      await result.current.designSave();
+    });
+    expect(save).toHaveBeenLastCalledWith({
+      updateBody: { id: undefined, name: 'Draft', design_file: expectedDesign('Draft') },
+    });
+    expect(result.current.designId).toBe('fresh');
+  });
+
+  it('remaps earlier IDs across successive copies only until another document opens', async () => {
+    const { load, result } = await renderLifecycle();
+    await load('alpha');
+    await resolveSave(startSave(result));
+    const saving = startSave(result, 'Second copy');
+    await act(async () => {
+      saving.resolve([{ id: 'second' }]);
+      await saving.pending;
+    });
+    for (const id of ['alpha', 'copy']) {
+      const yamlData = `id: ${id}\nname: Draft\ncomponents: []`;
+      act(() => result.current.updateDesignData({ yamlData }));
+      expect(result.current.designJson).toEqual({ ...expectedDesign('Draft'), id: 'second' });
+      expect(result.current.designYaml).toBe(yamlData);
+    }
+    await load('bravo');
+    act(() => result.current.updateDesignData({ yamlData: 'id: alpha\nname: Imported' }));
+    expect(result.current.designJson).toEqual({ id: 'alpha', name: 'Imported' });
+  });
 });

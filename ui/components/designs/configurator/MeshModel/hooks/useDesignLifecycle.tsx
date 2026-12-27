@@ -18,8 +18,9 @@ function untitledDesign() {
 
 export default function useDesignLifecycle() {
   // A successful load opens a new document, even when reopening the same ID.
-  const openDesign = useRef<{ revision: number; id?: string; previousId?: string }>({
+  const openDesign = useRef<{ revision: number; id?: string; detachedIds: Set<string> }>({
     revision: 0,
+    detachedIds: new Set(),
   });
   const latestLoad = useRef<{ id: string } | null>(null);
   const mutationLock = useRef(false);
@@ -35,13 +36,12 @@ export default function useDesignLifecycle() {
 
   function updateDocument(update) {
     openDesign.current.revision++;
-    delete openDesign.current.previousId;
     setRawYaml(undefined);
     setDesignJson(update);
   }
 
   function openDocument(id, document) {
-    openDesign.current = { id, revision: 0 };
+    openDesign.current = { id, revision: 0, detachedIds: new Set() };
     setDesignId(id);
     setDesignJson(document);
     setRawYaml(undefined);
@@ -144,7 +144,7 @@ export default function useDesignLifecycle() {
         }).unwrap();
         if (asCopy && openDesign.current === opened) {
           const savedId = data[0].id;
-          if (designId && designId !== savedId) opened.previousId ??= designId;
+          if (designId && designId !== savedId) opened.detachedIds.add(designId);
           opened.id = savedId;
           setDesignId(savedId);
           setDesignJson((draft) => (draft.id ? { ...draft, id: savedId } : draft));
@@ -177,7 +177,7 @@ export default function useDesignLifecycle() {
         }
         // Keep edits and same-ID reopens as drafts. Leave another design alone.
         if (!designId || openDesign.current.id !== designId) return;
-        openDesign.current.previousId ??= designId;
+        openDesign.current.detachedIds.add(designId);
         delete openDesign.current.id;
         setDesignId(undefined);
         setDesignJson((draft) => {
@@ -236,7 +236,7 @@ export default function useDesignLifecycle() {
     if (!isPlainObject(designData)) return;
     // An in-progress YAML buffer can still contain an old persisted ID.
     // The open document owns the binding, even after Save As or deletion.
-    if (designData.id && designData.id === openDesign.current.previousId) {
+    if (typeof designData.id === 'string' && openDesign.current.detachedIds.has(designData.id)) {
       if (designId) designData.id = designId;
       else delete designData.id;
     }
