@@ -27,7 +27,7 @@ mesheryctl connection list --count
 mesheryctl connection view <connection-name|connection-id> --output-format json
 ```
 
-`list` shows 10 Connections per page. Use `--page` and `--pagesize` to see more. Repeat `--kind` or `--status` to match several values.
+`list` shows 10 Connections per page. Use `--page` and `--pagesize` (maximum 100) to see more. Repeat `--kind` or `--status` to match several values.
 {{% /tab %}}
 {{< /tabpane >}}
 
