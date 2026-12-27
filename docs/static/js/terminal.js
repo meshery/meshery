@@ -70,7 +70,8 @@ function inView(containerName) {
          this.progressChar = options.progressChar
              || this.container.getAttribute(`${this.pfx}-progressChar`) || '█';
          const configuredPercent = parseFloat(this.container.getAttribute(`${this.pfx}-progressPercent`));
-         this.progressPercent = options.progressPercent ?? (Number.isFinite(configuredPercent) ? configuredPercent : 100);
+         this.progressPercent = Number.isFinite(options.progressPercent) ? options.progressPercent
+             : (Number.isFinite(configuredPercent) ? configuredPercent : 100);
          this.cursor = options.cursor
              || this.container.getAttribute(`${this.pfx}-cursor`) || '▋';
          this.lineData = this.lineDataToElements(options.lineData || []);
@@ -169,8 +170,9 @@ function inView(containerName) {
       * @param {Node} line - The line element to render.
       */
      async progress(line) {
-         const progressLength = line.getAttribute(`${this.pfx}-progressLength`)
-             || this.progressLength;
+         const length = Number(line.getAttribute(`${this.pfx}-progressLength`)
+             || this.progressLength);
+         const progressLength = Number.isFinite(length) ? Math.max(1, Math.floor(length)) : 40;
          const progressChar = line.getAttribute(`${this.pfx}-progressChar`)
              || this.progressChar;
 
@@ -188,7 +190,7 @@ function inView(containerName) {
              const percent = Math.min(limit, Math.round(i / progressLength * 100));
              const filled = Math.min(i, Math.floor(limit * progressLength / 100));
              line.textContent = `${progressChar.repeat(filled)} ${percent}%`;
-             if (percent >= limit) {
+             if (i * 100 >= limit * progressLength) {
                  break;
              }
          }

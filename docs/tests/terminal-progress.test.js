@@ -9,6 +9,9 @@ const Termynal = vm.runInNewContext(source + '\nTermynal', { document: {} });
 
 for (const [name, options, override, expected] of [
     ['default', {}, null, [25, 50, 75, 100]],
+    ['fractional length', { progressLength: 4.9 }, null, [25, 50, 75, 100]],
+    ['invalid percentage', { progressPercent: NaN }, null, [25, 50, 75, 100]],
+    ['rounded display', { progressLength: 200 }, null, Array.from({ length: 200 }, (_, i) => Math.round((i + 1) / 200 * 100))],
     ['exact boundary', { progressPercent: 50 }, null, [25, 50]],
     ['partial step', { progressPercent: 60 }, null, [25, 50, 60]],
     ['zero', { progressPercent: 0 }, null, [0]],
@@ -28,6 +31,6 @@ for (const [name, options, override, expected] of [
             },
         });
         assert.deepEqual(frames, expected);
-        assert.equal(lastFrame.split('█').length - 1, Math.floor(expected.at(-1) * 4 / 100));
+        assert.equal(lastFrame.split('█').length - 1, Math.floor(expected.at(-1) * Math.floor(options.progressLength ?? 4) / 100));
     });
 }
