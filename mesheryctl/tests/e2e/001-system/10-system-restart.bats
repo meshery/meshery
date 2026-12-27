@@ -49,6 +49,17 @@ require_live_k8s_meshery() {
     deployment_uid="$(meshery_deployment_uid 2>/dev/null)" \
         || skip "Meshery deployment is unavailable in the meshery namespace"
     [[ -n "$deployment_uid" ]] || skip "Meshery deployment UID is unavailable"
+
+    # kubectl merges path lists, but mesheryctl opens KUBECONFIG as one file.
+    if [[ "$KUBECONFIG" == *:* ]]; then
+        local merged_config="$BATS_TEST_TMPDIR/active-kubeconfig"
+        (umask 077 && kubectl config view --minify --flatten > "$merged_config") || return 1
+        export KUBECONFIG="$merged_config"
+    fi
+}
+
+teardown() {
+    rm -f "$BATS_TEST_TMPDIR/active-kubeconfig"
 }
 
 meshery_deployment_uid() {
