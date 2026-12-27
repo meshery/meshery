@@ -695,6 +695,12 @@ users:
 	inst.CurrentState = machines.CONNECTED
 	tracker.Add(realConnID, inst)
 
+	probeDone := make(chan struct{})
+	var probeDoneOnce sync.Once
+	h.onBackgroundProbeDone = func() {
+		probeDoneOnce.Do(func() { close(probeDone) })
+	}
+
 	// Force fallback by returning empty LoadAllK8sContext when status != CONNECTED?
 	// Here LoadAllK8sContext returns empty if connection status is DISCONNECTED, or we can
 	// test with a provider whose LoadAllK8sContext returns empty while connection is CONNECTED.
@@ -722,18 +728,16 @@ users:
 	})
 	srv.release()
 
-	// Wait for the background probe (call 2) to finish without fixed sleeps.
+	// Wait for the background probe (call 2) to finish deterministically.
 	// Call 2 sees disconnected == true right after probeK8sReachability and exits
 	// without overwriting status.
-	deadline := time.Now().Add(2 * time.Second)
-	for time.Now().Before(deadline) {
-		if provider.status() != connections.DISCONNECTED {
-			t.Fatalf("fallback probe overwrote DISCONNECTED status to %q", provider.status())
-		}
-		if srv.probeCount.Load() >= 2 {
-			break
-		}
-		runtime.Gosched()
+	select {
+	case <-probeDone:
+	case <-time.After(3 * time.Second):
+		t.Fatal("timed out waiting for fallback probe to complete")
+	}
+	if got := provider.status(); got != connections.DISCONNECTED {
+		t.Fatalf("fallback probe overwrote DISCONNECTED status to %q", got)
 	}
 	if srv.probeCount.Load() < 2 {
 		t.Errorf("probeCount = %d, want >= 2 (import + background probe)", srv.probeCount.Load())

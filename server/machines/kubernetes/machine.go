@@ -3,6 +3,7 @@ package kubernetes
 import (
 	"context"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/meshery/schemas/models/core"
@@ -142,6 +143,8 @@ type MachineCtx struct {
 	// if a newer connected epoch has already started.
 	lifecycleEpoch      uint64
 	sessionEpoch        uint64
+	explicitConnectGen  uint64
+	probeCommitGen      atomic.Uint64
 	lifecycleCtx        context.Context
 	lifecycleCancel     context.CancelFunc
 	detachFromClusterFn func(context.Context, models.K8sContext)

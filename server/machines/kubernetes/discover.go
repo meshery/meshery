@@ -230,7 +230,7 @@ func (m *MachineCtx) ProbeReachability(
 	}
 
 	m.setupLock.Lock()
-	snapshot, handler, epoch := m.K8sContext, m.clientset, m.lifecycleEpoch
+	snapshot, handler, epoch, connectGen := m.K8sContext, m.clientset, m.lifecycleEpoch, m.explicitConnectGen
 	disconnected := m.disconnected
 	m.setupLock.Unlock()
 	connectionID := uuid.FromStringOrNil(snapshot.ConnectionID)
@@ -281,7 +281,7 @@ func (m *MachineCtx) ProbeReachability(
 	// land between the check and either write. Bound I/O with ctx.Err().
 	m.probeCommitLock.Lock()
 	m.setupLock.Lock()
-	current := m.isProbeSnapshotCurrentLocked(epoch, handler, snapshot)
+	current := m.isProbeSnapshotCurrentLocked(epoch, connectGen, handler, snapshot)
 	m.setupLock.Unlock()
 	if !current || ctx.Err() != nil {
 		m.probeCommitLock.Unlock()
@@ -316,6 +316,7 @@ func (m *MachineCtx) ProbeReachability(
 		m.probeCommitLock.Unlock()
 		return nil, nil
 	}
+	commitGen := m.probeCommitGen.Add(1)
 
 	var stopConnID string
 	var setupPending bool
@@ -340,19 +341,18 @@ func (m *MachineCtx) ProbeReachability(
 			m.log.Warn(err)
 		}
 	}
-	m.probeCommitLock.Unlock()
-
 	if stopConnID != "" {
 		m.stopMeshSyncHandler(stopConnID)
 	}
+	m.probeCommitLock.Unlock()
 
 	synced := inst.SyncStateIfIn([]machines.StateType{
 		machines.InitialState, machines.DISCOVERED, machines.REGISTERED, machines.NOTFOUND, machines.CONNECTED,
 	}, targetFSMState, func(_ machines.StateType) bool {
-		return true
+		return m.probeCommitGen.Load() == commitGen
 	})
 	if synced && res.err == nil && ctx.Err() == nil {
-		m.runReachableProbeSideEffects(ctx, provider, token, connectionID, userUUID, systemID, res.context, setupPending, epoch, handler, snapshot)
+		m.runReachableProbeSideEffects(ctx, provider, token, connectionID, userUUID, systemID, res.context, setupPending, epoch, connectGen, handler, snapshot)
 	}
 
 	condKey := UnreachableConditionKey(connectionID)
@@ -411,9 +411,10 @@ func (m *MachineCtx) ProbeReachability(
 	return ev, nil
 }
 
-func (m *MachineCtx) isProbeSnapshotCurrentLocked(epoch uint64, handler *mkkube.Client, snapshot models.K8sContext) bool {
+func (m *MachineCtx) isProbeSnapshotCurrentLocked(epoch, connectGen uint64, handler *mkkube.Client, snapshot models.K8sContext) bool {
 	return !m.disconnected &&
 		m.lifecycleEpoch == epoch &&
+		m.explicitConnectGen == connectGen &&
 		m.clientset == handler &&
 		m.K8sContext.ConnectionID == snapshot.ConnectionID &&
 		m.K8sContext.KubernetesServerID == snapshot.KubernetesServerID &&
@@ -421,13 +422,14 @@ func (m *MachineCtx) isProbeSnapshotCurrentLocked(epoch uint64, handler *mkkube.
 		k8sContextCredentialsEqual(m.K8sContext, snapshot)
 }
 
-func (m *MachineCtx) runReachableProbeSideEffects(ctx context.Context, provider models.Provider, token string, connectionID, userUUID, systemID core.Uuid, observed models.K8sContext, setupPending bool, epoch uint64, handler *mkkube.Client, snapshot models.K8sContext) {
+func (m *MachineCtx) runReachableProbeSideEffects(ctx context.Context, provider models.Provider, token string, connectionID, userUUID, systemID core.Uuid, observed models.K8sContext, setupPending bool, epoch, connectGen uint64, handler *mkkube.Client, snapshot models.K8sContext) {
 	if !setupPending && m.K8sCompRegHelper == nil {
 		return
 	}
 	m.setupLock.Lock()
 	stillCurrent := !m.disconnected &&
 		m.lifecycleEpoch == epoch &&
+		m.explicitConnectGen == connectGen &&
 		m.clientset == handler &&
 		m.K8sContext.ConnectionID == snapshot.ConnectionID &&
 		k8sContextCredentialsEqual(m.K8sContext, snapshot)
@@ -445,7 +447,21 @@ func (m *MachineCtx) runReachableProbeSideEffects(ctx context.Context, provider 
 	if connection == nil || connection.Status != connections.CONNECTED || connection.Kind != "kubernetes" {
 		return
 	}
+	m.probeCommitLock.Lock()
+	m.setupLock.Lock()
+	stillCurrent = !m.disconnected &&
+		m.lifecycleEpoch == epoch &&
+		m.explicitConnectGen == connectGen &&
+		m.clientset == handler &&
+		m.K8sContext.ConnectionID == snapshot.ConnectionID &&
+		k8sContextCredentialsEqual(m.K8sContext, snapshot)
+	m.setupLock.Unlock()
+	if !stillCurrent || ctx.Err() != nil {
+		m.probeCommitLock.Unlock()
+		return
+	}
 	registerK8sComponents(m, observed, provider, userUUID)
+	m.probeCommitLock.Unlock()
 	if setupPending {
 		ctx = context.WithValue(ctx, models.TokenCtxKey, token)
 		ctx = context.WithValue(ctx, models.ProviderCtxKey, provider)

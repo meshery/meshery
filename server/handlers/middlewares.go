@@ -933,6 +933,9 @@ func (h *Handler) discoverK8sContext(ctx context.Context, provider models.Provid
 		if afterProbe != nil {
 			afterProbe(event, err)
 		}
+		if h.onBackgroundProbeDone != nil {
+			h.onBackgroundProbeDone()
+		}
 	}(inst, storedMachineCtx)
 	return inst
 }

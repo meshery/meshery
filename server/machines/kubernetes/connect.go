@@ -183,6 +183,7 @@ func startConnectSetup(ctx context.Context, machinectx *MachineCtx, provider mod
 	}
 	prevLifecycleEpoch := machinectx.lifecycleEpoch
 	if clearDisconnected {
+		machinectx.explicitConnectGen++
 		machinectx.setDisconnectedLocked(false)
 	} else if machinectx.lifecycleCtx == nil || machinectx.lifecycleCtx.Err() != nil {
 		machinectx.lifecycleEpoch++
