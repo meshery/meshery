@@ -18,7 +18,7 @@ The built-in local provider was previously named **"None"** and is now named **"
 
 ### What functionality do Providers offer?
 
-The functionalities offerred by a _Remote Provider_ may vary broadly between providers. Meshery offers extension points that Remote Providers are able to use to inject various functionalities, functionalities that are specific to that provider.
+The functionalities offered by a _Remote Provider_ may vary broadly between providers. Meshery offers extension points that Remote Providers are able to use to inject various functionalities that are specific to that provider.
 Some examples include:
 
 - **Authentication and Authorization**
@@ -47,7 +47,7 @@ Some examples include:
 
 There are two types of providers defined in Meshery, `local` and `remote`.
 
-- The **Local** provider is built-into Meshery.
+- The **Local** provider is built into Meshery.
 - **Remote providers** can be implemented by anyone or an organization that wishes to integrate with Meshery. Any number of Remote providers may be available in your Meshery deployment.
 
 ### Identity and Multi-Tenancy
@@ -106,7 +106,7 @@ A specific provider can be enforced in a Meshery instance by passing the name of
 Name: **"Meshery"** (default), URL: `https://cloud.meshery.io`
 
 - Enforces user authentication.
-- Long-term term persistence.
+- Long-term persistence.
 - Save environment setup.
 - Retrieve performance test results.
 - Events are stored locally and can be published to remote provider. [Read more about server events]({{< ref "project/contributing/contributing-server-events/index.md" >}})
@@ -121,7 +121,7 @@ Name: **"Digital Ocean"**, URL: `https://meshery.digitalocean.com`
 Name: **"Acme"**
 
 - Enforces user authentication.
-- Long-term term persistence.
+- Long-term persistence.
 - Save environment setup.
 - Retrieve performance test results.
 - Events are stored locally and can be published to remote provider. [Read more about server events]({{< ref "project/contributing/contributing-server-events/index.md" >}})
@@ -129,14 +129,16 @@ Name: **"Acme"**
 
 ### Local Provider
 
-The use of the Local Provider, **"Local"**, puts Meshery into a single-user mode and does not require authentication. Use the Local provider when your use of Meshery is intended to be shortlived.
+The use of the Local Provider, **"Local"**, puts Meshery into a single-user mode and does not require authentication. Use the Local provider when your use of Meshery is intended to be short-lived.
 
 Name: **"Local"** (legacy alias: **"None"**)
 
 - No user authentication.
 - Immediate login - users are redirected directly to the dashboard without authentication prompts.
 - Performance results are stored in the container-local database, including when
-  remote shipping cannot proceed; local storage is ephemeral.
+  remote shipping cannot proceed; local storage is ephemeral by default. See
+  [Meshery Database]({{< ref "concepts/architecture/database/index.md" >}}) for
+  the deployments that keep it.
 - Locally installed navigator and account extensions are restored at startup
   from the local capabilities database. Install and removal operations retry
   restoration before changing extension state and fail if persisted capabilities
@@ -204,11 +206,13 @@ When the `PROVIDER` environment variable is set (e.g., `PROVIDER=Local` or `PROV
 6. The pinned provider is the deployment's only identity system. If it is a remote that is unavailable when users sign in, they cannot sign in until it is back; Meshery offers no other provider in its place. `PROVIDER=Local` likewise unregisters every remote, so no Remote Provider is offered or can be selected. A base URL or host never resolves to Local, even though Local keeps the primary remote's URL to build its package paths.
 7. Changing `PROVIDER` on an existing deployment requires a restart. It is not a build-time flag. Re-login is required; data does not migrate between providers.
 
-Boot-time work is unaffected by the pin. Model seeding, connection seeding, and
-key seeding all run before any user request and are provider-independent, so a
-pinned deployment seeds exactly what an unpinned one does, and the system events
-raised while seeding (the `For registrant ... imported ...` summaries and any
-registration failures) are persisted to the same `events` table either way.
+Provider enforcement is resolved before boot-time seeding. Model seeding,
+connection seeding, and key seeding are provider-independent and run before any
+user request when startup reaches those stages. A valid pin seeds the same
+content as an unpinned startup; an invalid pin fails before seeding begins.
+System events raised while seeding (the `For registrant ... imported ...`
+summaries and any registration failures) are persisted to the same `events`
+table.
 
 {{% alert color="warning" title="Contributing: do not look a provider up by name at boot" %}}
 Because enforcement empties the registration map of everything but the pinned
@@ -423,7 +427,7 @@ Meshery Server will proxy all requests to remote provider endpoints. Endpoints a
 {{< code code=`{
   "providerType": "remote",
   "packageVersion": "v0.1.0",
-  "packageURL": "https://<hostname>>/meshery-extensions-packages/provider.tar.gz",
+  "packageURL": "https://<hostname>/meshery-extensions-packages/provider.tar.gz",
   "providerName": "Meshery",
   "providerDescription": [
     "Persistent sessions",
@@ -441,7 +445,7 @@ Meshery Server will proxy all requests to remote provider endpoints. Endpoints a
         },
         "component": "/provider/navigator/meshmap/index.js",
         "icon": "/provider/navigator/img/meshmap-icon.svg",
-        "link:": true,
+        "link": true,
         "show": true,
         "children": [
           {
@@ -613,7 +617,7 @@ Let's understand this through an example deployment scenario below.
 
 ### Example Deployment Scenario: Meshery Cloud, Istio, and Azure Kubernetes Service
 
-User has deployed the Meshery behind a Istio Ingress Gateway and the Istio is also behind an Application Gateway (e.g. AKS Application Gateway). Generally, when you use a GitHub Remote Provider for authentication, it redirect the request to the Istio Ingress Gateway FQDN. In this setup, redirection won't be successful because the Ingress Gateway is behind an additional Application Gateway. In this case, you have to define where the request should be redirected once it is authenticated from GitHub.
+A user has deployed Meshery behind an Istio Ingress Gateway, and Istio is also behind an Application Gateway (e.g. AKS Application Gateway). Generally, when you use a GitHub Remote Provider for authentication, it redirects the request to the Istio Ingress Gateway FQDN. In this setup, redirection won't be successful because the Ingress Gateway is behind an additional Application Gateway. In this case, you have to define where the request should be redirected once it is authenticated from GitHub.
 
 **_SOLUTION_**
 
@@ -625,7 +629,7 @@ First, construct the URL in the format
 ```https://[CUSTOM_URL]/api/user/token```
 
 - Where `[CUSTOM_URL]` is the URL where **Meshery server** will be or is installed. For example, `https://k8s-staging.test.io/`.
-- And `api/user/token` is the **Auth Endpoint** and is append at the end of your custom URL.
+- And `api/user/token` is the **Auth Endpoint** and is appended at the end of your custom URL.
 
 So, the final URL would look similar to
 ```https://k8s-staging.test.io/api/user/token```

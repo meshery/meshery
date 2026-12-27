@@ -276,7 +276,6 @@ const MesheryTreeView = React.memo(
                         checked={checked}
                         onChange={handleChecked}
                         disabled={!hasRecords && !checked}
-                        inputProps={{ 'aria-label': 'controlled' }}
                         size="small"
                       />
                     }

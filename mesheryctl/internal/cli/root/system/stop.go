@@ -291,7 +291,7 @@ func resetMeshconfigIfRequested() error {
 	if !utils.ResetFlag {
 		return nil
 	}
-	if err := resetMesheryConfig(); err != nil {
+	if err := resetMesheryConfig(""); err != nil {
 		return ErrResetMeshconfig(err)
 	}
 	return nil

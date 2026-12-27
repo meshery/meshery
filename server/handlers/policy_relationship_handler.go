@@ -493,7 +493,7 @@ func (h *Handler) EvaluateDesign(
 
 		graphBefore, graphBeforeErr := designGraphJSON(lastEvaluationResponse.Design)
 
-		evaluationResponse, err := h.GoEngine.EvaluateDesign(lastEvaluationResponse.Design, convertedRels)
+		evaluationResponse, err := h.GoEngine.EvaluateDesign(ctx, lastEvaluationResponse.Design, convertedRels)
 		if err != nil {
 			if h.log != nil {
 				h.log.Debug(err)
@@ -573,6 +573,10 @@ func (h *Handler) EvaluateDesign(
 		if h.log != nil {
 			h.log.Warnf("failed to bridge pattern for dehydration: %v", bridgeErr)
 		}
+	}
+
+	if err := ctx.Err(); err != nil {
+		return pattern.EvaluationResponse{}, err
 	}
 
 	return lastEvaluationResponse, nil
@@ -1239,7 +1243,7 @@ func (h *Handler) GetAllMeshmodelPoliciesByName(rw http.ResponseWriter, r *http.
 		greedy = true
 	}
 
-	entities, totalCount, _, _ := h.registryManager.GetEntities(&regv1beta1.PolicyFilter{
+	entities, totalCount, _, err := h.registryManager.GetEntities(&regv1beta1.PolicyFilter{
 		Kind:      name,
 		ModelName: typ,
 		Greedy:    greedy,
@@ -1248,6 +1252,12 @@ func (h *Handler) GetAllMeshmodelPoliciesByName(rw http.ResponseWriter, r *http.
 		OrderOn:   order,
 		Sort:      sort,
 	})
+	if err != nil {
+		wrappedErr := ErrGetMeshModels(err)
+		h.log.Error(wrappedErr)
+		writeMeshkitError(rw, wrappedErr, http.StatusInternalServerError)
+		return
+	}
 
 	var pgSize int64
 	if limit == 0 {
@@ -1283,7 +1293,7 @@ func (h *Handler) GetAllMeshmodelPolicies(rw http.ResponseWriter, r *http.Reques
 		greedy = true
 	}
 
-	entities, totalCount, _, _ := h.registryManager.GetEntities(&regv1beta1.PolicyFilter{
+	entities, totalCount, _, err := h.registryManager.GetEntities(&regv1beta1.PolicyFilter{
 		ModelName: typ,
 		Greedy:    greedy,
 		Limit:     limit,
@@ -1291,6 +1301,12 @@ func (h *Handler) GetAllMeshmodelPolicies(rw http.ResponseWriter, r *http.Reques
 		OrderOn:   order,
 		Sort:      sort,
 	})
+	if err != nil {
+		wrappedErr := ErrGetMeshModels(err)
+		h.log.Error(wrappedErr)
+		writeMeshkitError(rw, wrappedErr, http.StatusInternalServerError)
+		return
+	}
 
 	var pgSize int64
 

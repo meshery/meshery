@@ -607,6 +607,29 @@ describe('user endpoints', () => {
     expect(JSON.parse(await req.text())).toEqual(userInvite);
   });
 
+  it('org users refetch after invite and team removal', async () => {
+    fetchMock.mockResolvedValue(okResponse({ users: [] }));
+    const { api, store } = await setupStore();
+    const sub = store.dispatch(
+      api.endpoints.getUsersForOrg.initiate({ orgId: 'org-1', page: 0, pagesize: 10 }),
+    );
+    await sub;
+    const orgCalls = () =>
+      fetchMock.mock.calls.filter(([req]) =>
+        /\/orgs\/org-1\/users(\?|$)/.test((req as Request).url),
+      ).length;
+    expect(orgCalls()).toBe(1);
+    await store.dispatch(
+      api.endpoints.handleUserInvite.initiate({ orgId: 'org-1', userInvite: { emails: ['a@b'] } }),
+    );
+    await vi.waitFor(() => expect(orgCalls()).toBe(2));
+    await store.dispatch(
+      api.endpoints.removeUserFromTeam.initiate({ orgId: 'org-1', teamId: 't', userId: 'u' }),
+    );
+    await vi.waitFor(() => expect(orgCalls()).toBe(3));
+    sub.unsubscribe();
+  });
+
   it('getAccessToken GETs /api/token and returns just the token string', async () => {
     fetchMock.mockResolvedValue(okResponse({ token: 'tok-123' }));
     const { api, store } = await setupStore();

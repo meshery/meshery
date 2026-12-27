@@ -463,7 +463,7 @@ func parseLoadTestEvents(data []byte) (hasSuccess bool, errMsgs []string) {
 }
 
 func init() {
-	applyCmd.Flags().StringVar(&testURL, "url", "", "(optional) Endpoint URL to test (required when creating a new profile)")
+	applyCmd.Flags().StringVar(&testURL, "url", "", "(optional) Endpoint URL to test (required when creating a new profile, unless the --file configuration sets one)")
 	applyCmd.Flags().StringVar(&testName, "name", "", "(optional) Name of the Test")
 	applyCmd.Flags().StringVar(&testMesh, "mesh", "", "(optional) Name of the infrastructure")
 	applyCmd.Flags().StringVar(&qps, "qps", "", "(optional) Queries per second")

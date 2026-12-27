@@ -159,6 +159,7 @@ Query for getting kubectl describe details with meshkit.
 
 | Name | Type | Description |
 | ---- | ---- | ----------- |
+| <a id="querygetkubectldescribek8scontextid"></a>`k8scontextID` | [`String`](#string) |  |
 | <a id="querygetkubectldescribekind"></a>`kind` | [`String!`](#string) |  |
 | <a id="querygetkubectldescribename"></a>`name` | [`String!`](#string) |  |
 | <a id="querygetkubectldescribenamespace"></a>`namespace` | [`String!`](#string) |  |

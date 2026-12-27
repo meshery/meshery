@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useSelector, useStore } from 'react-redux';
 import type { RootState } from '../../../store';
 import {
@@ -89,8 +89,7 @@ type PanelEditor = { id: string; saving: boolean; error?: unknown };
 /**
  * TelemetryMetrics is the root of the Prometheus-native telemetry experience. A
  * user picks a Prometheus connection, explores its metrics, writes PromQL, and
- * saves panels that render live on a shared time range — all backed by a single
- * batched query per refresh.
+ * saves panels that render live on a shared time range via MetricsGrid.
  */
 const TelemetryMetrics: React.FC = () => {
   const theme = useTheme();
@@ -118,15 +117,24 @@ const TelemetryMetrics: React.FC = () => {
   );
 
   const [connectionID, setActiveConnection] = useState('');
+  const activeConnectionID = useRef(connectionID);
   const [durationSec, setDurationSec] = useState(DEFAULT_RANGE.durationSec);
   const [refreshMs, setRefreshMs] = useState(0);
   const [refreshSignal, setRefreshSignal] = useState(0);
   const [editor, setEditor] = useState<PanelEditor | null>(null);
+  const [updatePanels] = useUpdatePrometheusPanelsMutation();
+  const [removePanels, { error: removeError, reset: resetRemoval }] =
+    useUpdatePrometheusPanelsMutation();
 
-  const setConnectionID = useCallback((id: string) => {
-    setActiveConnection(id);
-    setEditor(null);
-  }, []);
+  const setConnectionID = useCallback(
+    (id: string) => {
+      setActiveConnection(id);
+      activeConnectionID.current = id;
+      setEditor(null);
+      resetRemoval();
+    },
+    [resetRemoval],
+  );
 
   useEffect(() => {
     if (connections.length === 0) {
@@ -145,7 +153,6 @@ const TelemetryMetrics: React.FC = () => {
     { skip: !canViewMetrics || !connectionID, refetchOnMountOrArgChange: true },
   );
   const panels = read.isFetching || read.error ? undefined : read.currentData;
-  const [updatePanels] = useUpdatePrometheusPanelsMutation();
 
   // Fresh absolute window whenever range or refresh signal changes.
   const timeWindow = useMemo(() => resolveWindow(durationSec), [durationSec, refreshSignal]);
@@ -158,11 +165,11 @@ const TelemetryMetrics: React.FC = () => {
     if (selectPanels(store.getState()).isSuccess) setEditor({ id: newId(), saving: false });
   };
 
-  const persist = (edit: (current: MetricPanel[]) => MetricPanel[]) => {
+  const persist = (edit: (current: MetricPanel[]) => MetricPanel[], save = updatePanels) => {
     const state = store.getState();
     const current = selectPanels(state);
     if (!current.isSuccess || state.panelWrites[connectionID]) return;
-    return updatePanels({ connectionID, panels: edit(current.data) });
+    return save({ connectionID, panels: edit(current.data) });
   };
 
   const handleAdd = async (draft: Omit<MetricPanel, 'id' | 'gridPos'>) => {
@@ -178,6 +185,8 @@ const TelemetryMetrics: React.FC = () => {
     const pending = { id, saving: true };
     setEditor(pending);
     const result = await request;
+    // The connection may have changed while this save was pending.
+    if (!('error' in result) && activeConnectionID.current === connectionID) resetRemoval();
     setEditor((active) => {
       if (active !== pending) return active;
       return 'error' in result ? { ...editor, error: result.error } : null;
@@ -185,7 +194,7 @@ const TelemetryMetrics: React.FC = () => {
   };
 
   const handleRemove = (panel: MetricPanel) =>
-    persist((list) => list.filter((p) => p.id !== panel.id));
+    persist((list) => list.filter((p) => p.id !== panel.id), removePanels);
 
   if (!canViewMetrics) {
     return <DefaultError permissionKey={Keys.MesherySystemViewMetrics} />;
@@ -243,6 +252,14 @@ const TelemetryMetrics: React.FC = () => {
       </>
     );
 
+  const removalAlert = removeError !== undefined && (
+    <TelemetryError
+      error={removeError}
+      title="Could not save panel removal"
+      fallback="Try the Remove panel action again after the saved panels reload."
+    />
+  );
+
   return (
     <Box sx={{ display: 'flex', flexDirection: 'column', height: '100%' }}>
       <Toolbar data-testid="telemetry-prometheus-toolbar">
@@ -276,6 +293,7 @@ const TelemetryMetrics: React.FC = () => {
         />
       </Toolbar>
 
+      {!editor && removalAlert && <Box sx={{ px: 2, py: 1 }}>{removalAlert}</Box>}
       {!editor && panelListRetry && <Centered>{panelListRetry}</Centered>}
       {!panels ? (
         !panelListRetry && (
@@ -319,6 +337,7 @@ const TelemetryMetrics: React.FC = () => {
               : 'Browse and add metrics'}
           </Typography>
           {editor && panelListRetry}
+          {editor && removalAlert}
           {editor?.error != null && (
             <TelemetryError error={editor.error} fallback="Could not save panel" />
           )}

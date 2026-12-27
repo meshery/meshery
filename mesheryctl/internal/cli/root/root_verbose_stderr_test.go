@@ -46,6 +46,9 @@ func TestStructuredOutputRequested(t *testing.T) {
 		args       []string
 		wantStderr bool
 	}{
+		{"version JSON", []string{"version", "-ojson"}, true},
+		{"version YAML", []string{"version", "--output-format=yaml"}, true},
+		{"version table", []string{"version", "-o", "table"}, false},
 		{"no output flag", []string{"environment", "list"}, false},
 		{"json format", []string{"perf", "profile", "-o", "json"}, true},
 		{"yaml format", []string{"environment", "list", "--output-format", "yaml"}, true},

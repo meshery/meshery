@@ -73,7 +73,7 @@ function MesheryFilters() {
   const canPublishWasmFilter = useHasPermission(Keys.CatalogManagementPublishWasmFilter);
   const canImportFilter = useHasPermission(Keys.CatalogManagementImportFilter);
   const canViewFilterDetails = useHasPermission(Keys.CatalogManagementDetailsOfWasmFilter);
-  const { tableState, updateTableState } = useTableUrlState({
+  const { tableState, updateTableState, setPageSize } = useTableUrlState({
     tableKey: 'fil',
     defaults: {
       page: 0,
@@ -86,7 +86,6 @@ function MesheryFilters() {
 
   const { page, pageSize, sortOrder, search } = tableState;
   const setPage = useCallback((p) => updateTableState({ page: p }), [updateTableState]);
-  const setPageSize = useCallback((ps) => updateTableState({ pageSize: ps }), [updateTableState]);
   const setSortOrder = useCallback((so) => updateTableState({ sortOrder: so }), [updateTableState]);
   const setSearch = useCallback(
     (s) => updateTableState({ search: s, page: 0 }),

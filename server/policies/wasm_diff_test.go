@@ -2,6 +2,7 @@ package policies
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"os"
 	"os/exec"
@@ -141,7 +142,7 @@ func TestWasmEngineMatchesNativeOnFixture(t *testing.T) {
 	if err != nil {
 		t.Fatalf("logger: %v", err)
 	}
-	respNative, err := NewGoEngine(log).EvaluateDesign(design, rels)
+	respNative, err := NewGoEngine(log).EvaluateDesign(context.Background(), design, rels)
 	if err != nil {
 		t.Fatalf("native eval: %v", err)
 	}
@@ -209,7 +210,7 @@ func TestWasmEngineMatchesNative(t *testing.T) {
 	if err != nil {
 		t.Fatalf("logger: %v", err)
 	}
-	respNative, err := NewGoEngine(log).EvaluateDesign(design, rels)
+	respNative, err := NewGoEngine(log).EvaluateDesign(context.Background(), design, rels)
 	if err != nil {
 		t.Fatalf("native eval: %v", err)
 	}

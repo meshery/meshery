@@ -61,9 +61,7 @@ Semantic relationships are those that are meaningful in the context of the appli
 
 Non-semantic relationships are those that are meaningful to you as a user and your mental representation of your infrastructure and applications, but are not meaningful in terms of how Meshery evaluates the design or manages these relationships and their associated components. Non-semantic relationships are ignored by Meshery's lifecycle management engine. For example, a `Rectangle` shape that encloses other components (has a parent relationship with other child components) is not semantically meaningful to the way in which Meshery manages these resources. While the `Rectangle` shape might have a parent-child relationship with any number of Meshery-managed components, such a relationship does not implicate any management that Meshery might perform; they are not managed by Meshery.
 
-<!-- @iArchitSharma, help, if you would please.
-
-_[TODO: a visual example is needed here]_ -->
+![Non-semantic relationship example: an annotation Rectangle (isAnnotation: true) enclosing Service and Pod components](images/non-semantic-relationship.svg)
 
 #### Identifying Non-Semantic Relationships
 

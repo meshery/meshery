@@ -245,6 +245,7 @@ func TestProviderUIHandler_LoopGuards(t *testing.T) {
 	local := &models.DefaultLocalProvider{}
 	local.Initialize()
 	registered := map[string]models.Provider{local.Name(): local} // local.Name() == "Local"
+	var typedNilRemote *models.RemoteProvider
 
 	tests := []struct {
 		name             string
@@ -299,6 +300,14 @@ func TestProviderUIHandler_LoopGuards(t *testing.T) {
 			playgroundBuild:  true,
 			providerOverride: "Meshery",
 			providers:        registered, // does not contain "Meshery"
+			wantRedirect:     false,
+			wantCookieValue:  "",
+		},
+		{
+			name:             "typed-nil enforced provider → serve chooser without panic or redirect",
+			playgroundBuild:  false,
+			providerOverride: "Meshery",
+			providers:        map[string]models.Provider{"Meshery": typedNilRemote},
 			wantRedirect:     false,
 			wantCookieValue:  "",
 		},
@@ -824,4 +833,31 @@ func keysOfProps(m map[string]models.ProviderProperties) []string {
 		out = append(out, k)
 	}
 	return out
+}
+
+func TestProvidersHandler_SkipsTypedNilProvider(t *testing.T) {
+	local := &models.DefaultLocalProvider{}
+	local.Initialize()
+	var typedNilRemote *models.RemoteProvider
+
+	providers := map[string]models.Provider{
+		local.Name(): local,
+		"Meshery":    typedNilRemote,
+	}
+	h := newTestHandler(t, providers, "")
+
+	req := httptest.NewRequest(http.MethodGet, "/api/providers", nil)
+	rec := httptest.NewRecorder()
+	h.ProvidersHandler(rec, req)
+
+	var got map[string]models.ProviderProperties
+	if err := json.NewDecoder(rec.Body).Decode(&got); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	if _, ok := got[models.LocalProviderName]; !ok {
+		t.Fatalf("expected Local in /api/providers, got keys %v", keysOfProps(got))
+	}
+	if _, ok := got["Meshery"]; ok {
+		t.Fatal("typed-nil provider must not appear in /api/providers")
+	}
 }

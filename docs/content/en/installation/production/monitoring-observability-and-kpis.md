@@ -99,6 +99,10 @@ infrastructure's performance and for observing Meshery itself:
 
 - Scrape Kubernetes workload metrics (CPU, memory, restarts) for the Meshery
   namespace to drive the Server/Operator/MeshSync/Broker KPIs above.
+- Set `METRICS_PORT` (for example `METRICS_PORT=9090`) to enable Meshery
+  Server's opt-in Prometheus listener, which exposes HTTP request counters,
+  non-streaming latency histograms, in-flight request gauges, build metadata,
+  and Go runtime/process metrics on `/metrics` alongside `/healthz`.
 - The Broker exposes an **HTTP monitoring endpoint on `8222/tcp`** (NATS
   monitoring) for Broker-level visibility.
 - Connect Prometheus and Grafana to Meshery to correlate management-plane health

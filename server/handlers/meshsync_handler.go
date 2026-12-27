@@ -113,11 +113,24 @@ func KubernetesResourceToComponentDef(resource model.KubernetesResource, stripSc
 		metadata["namespace"] = resource.KubernetesResourceMeta.Namespace
 	}
 
-	componentDef.Configuration = map[string]interface{}{
+	configuration := map[string]interface{}{
 		"metadata": metadata,
 		"spec":     spec,
 		"data":     JsonParse(&resource.Data, true, map[string]interface{}{}),
 	}
+	if resource.APIVersion == "v1" && resource.Kind == "ConfigMap" && resource.BinaryData != "" {
+		binaryData, _ := JsonParse(&resource.BinaryData, false, nil).(map[string]interface{})
+		for _, value := range binaryData {
+			if _, ok := value.(string); !ok {
+				binaryData = nil
+				break
+			}
+		}
+		if len(binaryData) > 0 {
+			configuration["binaryData"] = binaryData
+		}
+	}
+	componentDef.Configuration = configuration
 
 	if componentDef.Metadata.AdditionalProperties == nil {
 		componentDef.Metadata.AdditionalProperties = make(map[string]interface{})

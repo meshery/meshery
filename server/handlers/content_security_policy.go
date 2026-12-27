@@ -206,14 +206,14 @@ func (h *Handler) cspProviderOrigins(r *http.Request) []string {
 	}
 	if name, _ := resolveProviderName(r, h.config.ProviderCookieName, h.Provider); name != "" {
 		if key, ok := models.ResolveProviderKey(name, h.config.Providers); ok {
-			if p := h.config.Providers[key]; p != nil {
+			if p := h.config.Providers[key]; !isNilProvider(p) {
 				return []string{providerOrigin(p.GetProviderURL())}
 			}
 		}
 	}
 	origins := make([]string, 0, len(h.config.Providers))
 	for _, p := range h.config.Providers {
-		if p != nil {
+		if !isNilProvider(p) {
 			origins = append(origins, providerOrigin(p.GetProviderURL()))
 		}
 	}

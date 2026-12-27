@@ -105,6 +105,9 @@ func (h *Handler) ProvidersHandler(w http.ResponseWriter, r *http.Request) {
 		// since GetProviderProperties no longer blocks on HTTP, this
 		// is still bounded.
 		for key, p := range h.config.Providers {
+			if isNilProvider(p) {
+				continue
+			}
 			providers[key] = p.GetProviderProperties()
 		}
 	}

@@ -117,6 +117,28 @@ describe('Design Configurator code editor input', () => {
     expect(editor).toHaveValue(text);
   });
 
+  // A `services` entry is null while its key is typed (`web:` before its body),
+  // and for `web: ~`, an empty list item or `{web}`. The service avatars must
+  // skip it rather than read `.traits` of null. Scalar entries have no traits
+  // either and must be skipped the same way.
+  it.each([
+    ['an entry key typed one character at a time', 'name: demo\nservices:\n  web:', true],
+    ['an entry set to ~', 'name: demo\nservices:\n  web: ~\n', false],
+    ['an empty list item', 'name: demo\nservices:\n  -\n', false],
+    ['a flow entry with no value', 'name: demo\nservices: {web}\n', false],
+    ['a string entry typed one character at a time', 'name: demo\nservices:\n  web: hello\n', true],
+    ['a number entry', 'name: demo\nservices:\n  web: 123\n', false],
+  ])('keeps the page when a services map holds %s', (_label, text, typed) => {
+    render(<DesignConfigurator />);
+    const editor = screen.getByLabelText('design yaml');
+    const prefixes = typed ? [...text].map((_c, i) => text.slice(0, i + 1)) : [text];
+
+    for (const value of prefixes) {
+      expect(() => fireEvent.change(editor, { target: { value } })).not.toThrow();
+    }
+    expect(screen.getByLabelText('Design Name')).toHaveValue('demo');
+  });
+
   // #25360: the code editor marks parse errors inline (see
   // CodeEditor.cursor.test.tsx), so typing half-finished YAML raises no
   // notifications. `components: [a, b]` is invalid from the `[` until the `]`.

@@ -133,6 +133,24 @@ func TestProcessDesignDataNilFields(t *testing.T) {
 			wantRow:   []string{"12345678-90ab-cdef-1234-567890abcdef", "local-design", "N/A", "N/A"},
 		},
 		{
+			name:     "a dot that is not a file extension stays in the name",
+			provider: "None",
+			pattern:  models.MesheryPattern{ID: &designID, Name: "istio-1.20"},
+			wantRow:  []string{"12345678-90ab-cdef-1234-567890abcdef", "istio-1.20", "N/A", "N/A"},
+		},
+		{
+			name:     "a version suffix stays in the name",
+			provider: "None",
+			pattern:  models.MesheryPattern{ID: &designID, Name: "app.v2"},
+			wantRow:  []string{"12345678-90ab-cdef-1234-567890abcdef", "app.v2", "N/A", "N/A"},
+		},
+		{
+			name:     "a design file suffix is removed regardless of case",
+			provider: "None",
+			pattern:  models.MesheryPattern{ID: &designID, Name: "My-Design.YAML"},
+			wantRow:  []string{"12345678-90ab-cdef-1234-567890abcdef", "My-Design", "N/A", "N/A"},
+		},
+		{
 			name:      "remote provider verbose formats non-nil fields",
 			provider:  "Meshery",
 			isVerbose: true,
