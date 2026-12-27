@@ -347,6 +347,11 @@ func TestCellToString(t *testing.T) {
 			expected: "1.5",
 		},
 		{
+			name:     "large float64 formatted without exponent notation",
+			input:    float64(12345678),
+			expected: "12345678",
+		},
+		{
 			name:     "int formatted as string",
 			input:    int(42),
 			expected: "42",
@@ -541,6 +546,30 @@ func TestProcessSheetData_MixedTypesAndEmpty(t *testing.T) {
 		assert.Equal(t, ErrEmptySheetDataCode, meshkiterrors.GetCode(err))
 		assert.Contains(t, err.Error(), "no valid relationship rows found in sheet")
 	})
+}
+
+func TestProcessSheetData_NilOrShortSheet(t *testing.T) {
+	tests := []struct {
+		name string
+		resp *sheets.ValueRange
+	}{
+		{name: "nil value range", resp: nil},
+		{name: "no rows", resp: &sheets.ValueRange{}},
+		{name: "one header row", resp: &sheets.ValueRange{Values: [][]interface{}{{"header1"}}}},
+		{name: "only header rows", resp: &sheets.ValueRange{Values: [][]interface{}{{"header1"}, {"header2"}}}},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			outputPath := filepath.Join(t.TempDir(), "relationships.json")
+
+			err := processSheetData(tt.resp, outputPath)
+			require.Error(t, err)
+			assert.Equal(t, ErrEmptySheetDataCode, meshkiterrors.GetCode(err))
+			assert.Contains(t, err.Error(), "no relationship data found in sheet")
+			assert.NoFileExists(t, outputPath)
+		})
+	}
 }
 
 func TestRelationshipsErrors_NilErrorPanicGuards(t *testing.T) {

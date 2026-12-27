@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 
 	"github.com/meshery/meshery/mesheryctl/internal/cli/pkg/display"
 	mesheryctlflags "github.com/meshery/meshery/mesheryctl/internal/cli/pkg/flags"
@@ -120,10 +121,6 @@ mesheryctl relationship generate --spreadsheet-id [Spreadsheet ID] --spreadsheet
 			return ErrEmptySheetData(fmt.Errorf("request to Google Spreadsheet returned HTTP status %d", resp.HTTPStatusCode))
 		}
 
-		if len(resp.Values) <= 2 {
-			return ErrEmptySheetData(fmt.Errorf("no relationship data found in sheet"))
-		}
-
 		return processSheetData(resp, outputPath)
 	},
 }
@@ -197,6 +194,10 @@ func cellToString(val interface{}) string {
 	switch v := val.(type) {
 	case string:
 		return v
+	case float64:
+		// The Sheets API returns numbers as float64, and %v would print large
+		// ones in exponent notation.
+		return strconv.FormatFloat(v, 'f', -1, 64)
 	case fmt.Stringer:
 		return v.String()
 	default:
@@ -205,6 +206,11 @@ func cellToString(val interface{}) string {
 }
 
 func processSheetData(resp *sheets.ValueRange, jsonFilePath string) error {
+	// First two rows are headers, data starts at row 3
+	if resp == nil || len(resp.Values) <= 2 {
+		return ErrEmptySheetData(fmt.Errorf("no relationship data found in sheet"))
+	}
+
 	var customResp []CustomValueRange
 
 	for _, row := range resp.Values[2:] {
