@@ -684,7 +684,7 @@ func relationshipAlreadyExists(design *pattern.PatternFile, rel *relationship.Re
 func matchValues(fromValue, toValue interface{}, strategy string) bool {
 	switch strategy {
 	case "equal":
-		return deepEqual(fromValue, toValue)
+		return jsonEquivalent(fromValue, toValue)
 	case "equal_as_strings":
 		return fmt.Sprintf("%v", fromValue) == fmt.Sprintf("%v", toValue)
 	case "to_contains_from":
@@ -692,7 +692,7 @@ func matchValues(fromValue, toValue interface{}, strategy string) bool {
 	case "not_null":
 		return fromValue != nil && toValue != nil
 	default:
-		return deepEqual(fromValue, toValue)
+		return jsonEquivalent(fromValue, toValue)
 	}
 }
 
@@ -738,7 +738,7 @@ func objectSubset(toValue, fromValue interface{}) bool {
 		}
 		return true
 	}
-	return deepEqual(fromValue, toValue)
+	return jsonEquivalent(fromValue, toValue)
 }
 
 // buildIdentifiedRelationship builds an identified relationship declaration
