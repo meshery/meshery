@@ -214,7 +214,7 @@ func TestListEnvironmentStructuredResponse(t *testing.T) {
 
 	configPath := utils.CopyMeshconfigFixture(t, utils.SharedTestConfigPath(t))
 	emptyPage := utils.NewGoldenFile(t, "list.environment.empty.response.golden", filepath.Join(utils.CallerDir(t), "fixtures")).Load()
-	const largePage = `{"page":0,"pageSize":1,"totalCount":1,"environments":[{"metadata":{"build":9007199254740993}}]}`
+	const largePage = `{"page":0,"pageSize":1,"totalCount":1,"environments":[{"metadata":{"build":9007199254740993,"beyondInt64":-9223372036854775809,"beyondUint64":18446744073709551617}}]}`
 	for _, format := range []string{"json", "yaml"} {
 		for _, tc := range []struct {
 			name          string
@@ -263,9 +263,13 @@ func TestListEnvironmentStructuredResponse(t *testing.T) {
 				require.Empty(t, stderr.String())
 				if tc.body == largePage {
 					if format == "json" {
-						require.Regexp(t, `"build"\s*:\s*9007199254740993\s*}`, output)
+						require.Regexp(t, `"build"\s*:\s*9007199254740993\s*[,}]`, output)
+						require.Regexp(t, `"beyondInt64"\s*:\s*-9223372036854775809\s*[,}]`, output)
+						require.Regexp(t, `"beyondUint64"\s*:\s*18446744073709551617\s*[,}]`, output)
 					} else {
 						require.Regexp(t, `(?m)^\s*build: 9007199254740993\s*$`, output)
+						require.Regexp(t, `(?m)^\s*beyondInt64: -9223372036854775809\s*$`, output)
+						require.Regexp(t, `(?m)^\s*beyondUint64: 18446744073709551617\s*$`, output)
 					}
 				} else if format == "json" {
 					require.JSONEq(t, emptyPage, string(output))

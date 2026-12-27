@@ -7,11 +7,14 @@ import (
 	"io"
 	"os"
 	"slices"
+	"sort"
+	"strconv"
 	"strings"
 	"unicode/utf8"
 
 	"github.com/ghodss/yaml"
 	"github.com/pkg/errors"
+	yamlv3 "go.yaml.in/yaml/v3"
 
 	"github.com/meshery/meshery/mesheryctl/pkg/utils"
 )
@@ -246,6 +249,12 @@ func (y *YAMLOutputFormatter[T]) Display() error {
 // Going through JSON keeps both formats identical.
 //
 // Keys come out sorted, and fields follow their json tags and omission rules.
+//
+// ghodss/yaml resolves JSON numbers through yaml.v2, which turns integers
+// outside the signed and unsigned 64-bit ranges into float64 and prints them
+// rounded (18446744073709551617 becomes 1.8446744073709552e+19). Documents
+// containing such an integer are encoded from a YAML node tree instead, which
+// keeps the number tokens exactly as JSON printed them.
 func marshalYAML(data any) ([]byte, error) {
 	var buf bytes.Buffer
 	encoder := json.NewEncoder(&buf)
@@ -254,7 +263,107 @@ func marshalYAML(data any) ([]byte, error) {
 		return nil, err
 	}
 
-	return yaml.JSONToYAML(escapeYAMLUnsafeRunes(buf.Bytes()))
+	payload := escapeYAMLUnsafeRunes(buf.Bytes())
+
+	largeInteger, err := containsIntegerBeyond64Bits(payload)
+	if err != nil {
+		return nil, err
+	}
+	if !largeInteger {
+		return yaml.JSONToYAML(payload)
+	}
+
+	return jsonToExactYAML(payload)
+}
+
+// containsIntegerBeyond64Bits reports whether the JSON document has an
+// integer token that fits neither int64 nor uint64.
+func containsIntegerBeyond64Bits(payload []byte) (bool, error) {
+	decoder := json.NewDecoder(bytes.NewReader(payload))
+	decoder.UseNumber()
+
+	var document any
+	if err := decoder.Decode(&document); err != nil {
+		return false, err
+	}
+
+	return hasIntegerBeyond64Bits(document), nil
+}
+
+func hasIntegerBeyond64Bits(value any) bool {
+	switch typed := value.(type) {
+	case json.Number:
+		token := typed.String()
+		if strings.ContainsAny(token, ".eE") {
+			return false
+		}
+		if _, err := strconv.ParseInt(token, 10, 64); err == nil {
+			return false
+		}
+		_, err := strconv.ParseUint(token, 10, 64)
+		return err != nil
+	case []any:
+		for _, item := range typed {
+			if hasIntegerBeyond64Bits(item) {
+				return true
+			}
+		}
+	case map[string]any:
+		for _, item := range typed {
+			if hasIntegerBeyond64Bits(item) {
+				return true
+			}
+		}
+	}
+
+	return false
+}
+
+// jsonToExactYAML renders JSON as YAML without resolving numbers into Go
+// values, so integers beyond 64 bits keep their digits. JSON is valid YAML,
+// so the payload is parsed straight into a node tree and emitted in block
+// style. It is only used when the document has an integer beyond 64 bits.
+func jsonToExactYAML(payload []byte) ([]byte, error) {
+	var document yamlv3.Node
+	if err := yamlv3.Unmarshal(payload, &document); err != nil {
+		return nil, err
+	}
+
+	normalizeYAMLNode(&document)
+
+	var out bytes.Buffer
+	encoder := yamlv3.NewEncoder(&out)
+	encoder.SetIndent(2)
+	encoder.CompactSeqIndent()
+	if err := encoder.Encode(&document); err != nil {
+		return nil, err
+	}
+	if err := encoder.Close(); err != nil {
+		return nil, err
+	}
+
+	return out.Bytes(), nil
+}
+
+// normalizeYAMLNode switches the flow-style JSON tree to block style and
+// sorts mapping keys, matching the yaml.v2 output used for other documents.
+func normalizeYAMLNode(node *yamlv3.Node) {
+	node.Style = 0
+	if node.Kind == yamlv3.MappingNode {
+		type pair struct{ key, value *yamlv3.Node }
+		pairs := make([]pair, 0, len(node.Content)/2)
+		for i := 0; i+1 < len(node.Content); i += 2 {
+			pairs = append(pairs, pair{node.Content[i], node.Content[i+1]})
+		}
+		sort.SliceStable(pairs, func(i, j int) bool { return pairs[i].key.Value < pairs[j].key.Value })
+		node.Content = node.Content[:0]
+		for _, item := range pairs {
+			node.Content = append(node.Content, item.key, item.value)
+		}
+	}
+	for _, child := range node.Content {
+		normalizeYAMLNode(child)
+	}
 }
 
 // escapeYAMLUnsafeRunes rewrites raw runes that a YAML reader would fold into
