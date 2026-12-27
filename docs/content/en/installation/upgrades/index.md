@@ -288,7 +288,11 @@ kubectl -n meshery get statefulset/meshery-nats deployment/meshery-meshsync
 ```
 
 In Meshery UI, open **Lifecycle → Connections** and expand the Kubernetes
-connection's row to confirm the Operator, MeshSync, and Broker show as connected.
+connection's row. In **operator mode**, confirm **Operator State** shows
+**Deployed**, **MeshSync State** shows **Connected** (or **Running**), and
+**Broker State** shows **Connected**. In **embedded mode** (the default),
+those three fields are hidden; confirm the connection's **Status** is
+**Connected** and **Deployment Mode** shows **Embedded**.
 
 ## Rolling back
 
