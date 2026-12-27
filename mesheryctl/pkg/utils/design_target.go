@@ -16,7 +16,7 @@ func ResolveDesignTarget(baseURL, target string) (string, bool, error) {
 	}
 	for _, ids := range names {
 		for _, id := range ids {
-			if id == trimmed {
+			if strings.EqualFold(id, trimmed) {
 				return id, true, nil
 			}
 		}

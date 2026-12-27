@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 
 	"github.com/jarcoal/httpmock"
@@ -398,9 +399,15 @@ func TestDeleteExactNameBeatsIDPrefix(t *testing.T) {
 		httpmock.RegisterResponder(http.MethodGet, searchListURL,
 			httpmock.NewStringResponder(http.StatusOK, body))
 
+		prefixURL := strings.Replace(deleteURL, designID, prefixID, 1)
+		require.NotEqual(t, deleteURL, prefixURL)
+		httpmock.RegisterResponder(http.MethodDelete, prefixURL,
+			httpmock.NewStringResponder(http.StatusOK, "{}"))
+
 		DesignCmd.SetArgs([]string{"delete", "cafe"})
 		err := DesignCmd.Execute()
 		require.Error(t, err)
+		assert.Zero(t, httpmock.GetCallCountInfo()["DELETE "+prefixURL])
 		assert.Zero(t, httpmock.GetCallCountInfo()["DELETE "+deleteURL])
 		assert.Zero(t, httpmock.GetCallCountInfo()["DELETE "+testContext.BaseURL+"/api/pattern/deploy"])
 	})

@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 )
 
@@ -16,18 +17,19 @@ func TestResolveDesignTarget(t *testing.T) {
 		uuidName  = "dc76a1b2-0000-4000-8000-000000000001"
 	)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		_, _ = fmt.Fprintf(w, `{"patterns":[{"id":%q,"name":"cafe"},{"id":%q,"name":"logger"},{"id":%q,"name":" cafe "},{"id":%q,"name":%q}]}`,
-			cafe, logger, spaced, uuidNamed, uuidName)
+		_, _ = fmt.Fprintf(w, `{"patterns":[{"id":%q,"name":"cafe"},{"id":%q,"name":"logger"},{"id":%q,"name":" cafe "},{"id":%q,"name":%q},{"id":"9c000000-0000-4000-8000-000000000005","name":%q}]}`,
+			cafe, logger, spaced, uuidNamed, uuidName, strings.ToUpper(logger))
 	}))
 	defer server.Close()
 	setupAuthenticatedContext(t, server.URL)
 
 	for input, want := range map[string]string{
-		"cafe":   cafe,
-		" cafe ": spaced,
-		"cafe12": logger,
-		logger:   logger,
-		uuidName: uuidNamed,
+		"cafe":                  cafe,
+		" cafe ":                spaced,
+		"cafe12":                logger,
+		logger:                  logger,
+		strings.ToUpper(logger): logger,
+		uuidName:                uuidNamed,
 	} {
 		got, isID, err := ResolveDesignTarget(server.URL, input)
 		if err != nil || !isID || got != want {

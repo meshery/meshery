@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 
 	"github.com/jarcoal/httpmock"
@@ -703,9 +704,15 @@ func TestUndeployExactNameBeatsIDPrefix(t *testing.T) {
 		httpmock.RegisterResponder(http.MethodGet, searchListURL,
 			httpmock.NewStringResponder(http.StatusOK, body))
 
+		prefixURL := strings.Replace(patternURL, designID, prefixID, 1)
+		require.NotEqual(t, patternURL, prefixURL)
+		httpmock.RegisterResponder(http.MethodGet, prefixURL,
+			httpmock.NewStringResponder(http.StatusOK, "{}"))
+
 		DesignCmd.SetArgs([]string{"undeploy", "cafe"})
 		err := DesignCmd.Execute()
 		require.Error(t, err)
+		assert.Zero(t, httpmock.GetCallCountInfo()["GET "+prefixURL])
 		assert.Zero(t, httpmock.GetCallCountInfo()["GET "+patternURL])
 		assert.Zero(t, httpmock.GetCallCountInfo()["DELETE "+deployURL])
 	})
