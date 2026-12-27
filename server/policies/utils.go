@@ -24,31 +24,34 @@ func objectGetNested(obj interface{}, path []string, defaultValue interface{}) i
 
 	current := obj
 	for _, key := range path {
-		switch m := current.(type) {
-		case map[string]interface{}:
-			val, ok := m[key]
-			if !ok {
+		value := reflect.ValueOf(current)
+		for value.IsValid() && (value.Kind() == reflect.Interface || value.Kind() == reflect.Pointer) {
+			if value.IsNil() {
 				return defaultValue
 			}
-			current = val
-		case map[string]string:
-			val, ok := m[key]
-			if !ok {
+			value = value.Elem()
+		}
+		if !value.IsValid() {
+			return defaultValue
+		}
+		switch value.Kind() {
+		case reflect.Map:
+			if value.Type().Key().Kind() != reflect.String {
 				return defaultValue
 			}
-			current = val
-		case []interface{}:
+			mapKey := reflect.New(value.Type().Key()).Elem()
+			mapKey.SetString(key)
+			mapValue := value.MapIndex(mapKey)
+			if !mapValue.IsValid() {
+				return defaultValue
+			}
+			current = mapValue.Interface()
+		case reflect.Slice, reflect.Array:
 			idx, err := strconv.Atoi(key)
-			if err != nil || idx < 0 || idx >= len(m) {
+			if err != nil || idx < 0 || idx >= value.Len() {
 				return defaultValue
 			}
-			current = m[idx]
-		case []string:
-			idx, err := strconv.Atoi(key)
-			if err != nil || idx < 0 || idx >= len(m) {
-				return defaultValue
-			}
-			current = m[idx]
+			current = value.Index(idx).Interface()
 		default:
 			return defaultValue
 		}
@@ -249,7 +252,7 @@ func resolvePaths(path []string, obj map[string]interface{}) [][]string {
 	suffix := path[wildcardIdx+1:]
 
 	val := objectGetNested(obj, prefix, nil)
-	arr, ok := val.([]interface{})
+	arr, ok := asInterfaceSlice(val)
 
 	if !ok || len(arr) == 0 {
 		concretePath := make([]string, 0, len(path))
