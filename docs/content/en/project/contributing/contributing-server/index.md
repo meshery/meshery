@@ -40,13 +40,13 @@ Potential Solution:
 - Restart the meshery server
 - Additionally, before restarting the server, if you like to pull the latest changes, you can do: `git pull upstream master`
 
-#### Building Docker image
+### Building Docker image
 
 To build a Docker image of Meshery, please ensure you have `Docker` installed to be able to build the image. Now, run the following command to build the Docker image:
 
 {{< code code=`make docker-build` >}}
 
-#### Define and validate errors
+### Define and validate errors
 
 Every Golang-based component within the Meshery ecosystem incorporates a utility to define and manage error messages for every error instance. This is internally done with several make commands, but one can explicitly validate with the help of the following make command. This checks and validates the errors that are present in the particular project.
 
@@ -54,7 +54,7 @@ Every Golang-based component within the Meshery ecosystem incorporates a utility
 
 For more details, <a href="{{< ref "project/contributing/contributing-error.md" >}}">Error Utility</a>
 
-#### Lint the server
+### Lint the server
 
 {{< code code=`make golangci` >}}
 
