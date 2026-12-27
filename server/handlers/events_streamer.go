@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"strings"
 	"sync"
 	"time"
 
@@ -15,7 +14,6 @@ import (
 	"github.com/meshery/meshery/server/meshes"
 	"github.com/meshery/meshery/server/models"
 	"github.com/meshery/meshery/server/models/httputil"
-	"github.com/meshery/meshkit/errors"
 	"github.com/meshery/meshkit/logger"
 	"github.com/meshery/meshkit/models/events"
 	_events "github.com/meshery/meshkit/utils/events"
@@ -642,22 +640,10 @@ func listenForAdapterEvents(ctx context.Context, mClient *meshes.MeshClient, res
 			continue
 		}
 		log.Debug("Received an event.")
-		eventType := event.EventType.String()
-		eventBuilder := events.NewEvent().FromSystem(uuid.FromStringOrNil(event.Component)).
-			WithSeverity(events.Informational).WithDescription(event.Summary).WithCategory(event.ComponentName).WithAction("deploy").FromOwner(userUUID)
-		if strings.Contains(event.Summary, "removed") {
-			eventBuilder.WithAction("undeploy")
+		// The results of operations are saved by listenForAdapterResults.
+		if event.GetOperationId() == "" {
+			persistAndPublishEvent(log, p, token, ec, userUUID, buildAdapterEvent(event, userUUID))
 		}
-
-		if eventType == "ERROR" {
-			err := errors.New(event.ErrorCode, errors.Alert, []string{event.Summary}, []string{event.Details}, []string{event.ProbableCause}, []string{event.SuggestedRemediation})
-			eventBuilder.WithMetadata(map[string]interface{}{
-				"error": err,
-			})
-		}
-
-		_event := eventBuilder.Build()
-		persistAndPublishEvent(log, p, token, ec, userUUID, _event)
 
 		data, err := json.Marshal(event)
 		if err != nil {
