@@ -1,6 +1,7 @@
 package design
 
 import (
+	"encoding/json"
 	"fmt"
 	"path/filepath"
 	"reflect"
@@ -10,8 +11,8 @@ import (
 
 	mesheryctlflags "github.com/meshery/meshery/mesheryctl/internal/cli/pkg/flags"
 	"github.com/meshery/meshery/mesheryctl/pkg/utils"
-	"github.com/meshery/meshery/server/models"
 	"github.com/meshery/schemas/models/core"
+	pattern "github.com/meshery/schemas/models/v1beta3/design"
 )
 
 func TestDesignListCmd(t *testing.T) {
@@ -108,53 +109,53 @@ func TestProcessDesignDataNilFields(t *testing.T) {
 		name      string
 		provider  string
 		isVerbose bool
-		pattern   models.MesheryPattern
+		pattern   pattern.MesheryPattern
 		wantRow   []string
 	}{
 		{
-			name:      "remote provider handles nil id, userId, and timestamps",
+			name:      "remote provider handles missing id, userId, and timestamps",
 			provider:  "Meshery",
 			isVerbose: false,
-			pattern:   models.MesheryPattern{Name: "my-design.yaml"},
+			pattern:   pattern.MesheryPattern{Name: "my-design.yaml"},
 			wantRow:   []string{"N/A", "null", "my-design", "N/A", "N/A"},
 		},
 		{
-			name:      "remote provider verbose handles nil id, userId, and timestamps",
+			name:      "remote provider verbose handles missing id, userId, and timestamps",
 			provider:  "Meshery",
 			isVerbose: true,
-			pattern:   models.MesheryPattern{Name: "my-design.yaml"},
+			pattern:   pattern.MesheryPattern{Name: "my-design.yaml"},
 			wantRow:   []string{"N/A", "null", "my-design", "N/A", "N/A"},
 		},
 		{
-			name:      "local provider handles nil timestamps with valid id",
+			name:      "local provider handles missing timestamps with valid id",
 			provider:  "None",
 			isVerbose: false,
-			pattern:   models.MesheryPattern{ID: &designID, Name: "local-design.yml"},
+			pattern:   pattern.MesheryPattern{ID: designID, Name: "local-design.yml"},
 			wantRow:   []string{"12345678-90ab-cdef-1234-567890abcdef", "local-design", "N/A", "N/A"},
 		},
 		{
 			name:     "a dot that is not a file extension stays in the name",
 			provider: "None",
-			pattern:  models.MesheryPattern{ID: &designID, Name: "istio-1.20"},
+			pattern:  pattern.MesheryPattern{ID: designID, Name: "istio-1.20"},
 			wantRow:  []string{"12345678-90ab-cdef-1234-567890abcdef", "istio-1.20", "N/A", "N/A"},
 		},
 		{
 			name:     "a version suffix stays in the name",
 			provider: "None",
-			pattern:  models.MesheryPattern{ID: &designID, Name: "app.v2"},
+			pattern:  pattern.MesheryPattern{ID: designID, Name: "app.v2"},
 			wantRow:  []string{"12345678-90ab-cdef-1234-567890abcdef", "app.v2", "N/A", "N/A"},
 		},
 		{
 			name:     "a design file suffix is removed regardless of case",
 			provider: "None",
-			pattern:  models.MesheryPattern{ID: &designID, Name: "My-Design.YAML"},
+			pattern:  pattern.MesheryPattern{ID: designID, Name: "My-Design.YAML"},
 			wantRow:  []string{"12345678-90ab-cdef-1234-567890abcdef", "My-Design", "N/A", "N/A"},
 		},
 		{
-			name:      "remote provider verbose formats non-nil fields",
+			name:      "remote provider verbose formats populated fields",
 			provider:  "Meshery",
 			isVerbose: true,
-			pattern:   models.MesheryPattern{ID: &designID, UserID: &userID, Name: "full-design.yaml", CreatedAt: &ts, UpdatedAt: &ts},
+			pattern:   pattern.MesheryPattern{ID: designID, UserId: userID, Name: "full-design.yaml", CreatedAt: ts, UpdatedAt: ts},
 			wantRow:   []string{"12345678-90ab-cdef-1234-567890abcdef", "aabbccdd-eeff-0011-2233-445566778899", "full-design", "01-02-2025 03:04:05", "01-02-2025 03:04:05"},
 		},
 	}
@@ -163,16 +164,58 @@ func TestProcessDesignDataNilFields(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			provider = tt.provider
 			verbose = tt.isVerbose
-			gotRows, gotCount := processDesignData(&models.PatternsAPIResponse{
-				Patterns:   []models.MesheryPattern{tt.pattern},
-				TotalCount: 1,
+			total := 343
+			gotRows, gotCount := processDesignData(&pattern.MesheryPatternPage{
+				Patterns:   &[]pattern.MesheryPattern{tt.pattern},
+				TotalCount: &total,
 			})
-			if gotCount != 1 {
-				t.Fatalf("gotCount = %d, want 1", gotCount)
+			if gotCount != int64(total) {
+				t.Fatalf("gotCount = %d, want %d", gotCount, total)
 			}
 			want := [][]string{tt.wantRow}
 			if !reflect.DeepEqual(gotRows, want) {
 				t.Errorf("gotRows = %#v, want %#v", gotRows, want)
+			}
+		})
+	}
+}
+
+func TestProcessDesignDataOptionalFields(t *testing.T) {
+	originalProvider := provider
+	provider = "Meshery"
+	t.Cleanup(func() { provider = originalProvider })
+
+	tests := []struct {
+		name      string
+		response  string
+		wantRows  [][]string
+		wantCount int64
+	}{
+		{
+			name:      "count without patterns",
+			response:  `{"totalCount":343}`,
+			wantCount: 343,
+		},
+		{
+			name:     "null patterns and total",
+			response: `{"patterns":null,"totalCount":null}`,
+		},
+		{
+			name:     "null identifiers and timestamps without a total",
+			response: `{"patterns":[{"id":null,"userId":null,"name":"example.yaml","createdAt":null,"updatedAt":null}]}`,
+			wantRows: [][]string{{"N/A", "null", "example", "N/A", "N/A"}},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var page pattern.MesheryPatternPage
+			if err := json.Unmarshal([]byte(tt.response), &page); err != nil {
+				t.Fatal(err)
+			}
+			rows, count := processDesignData(&page)
+			if count != tt.wantCount || !reflect.DeepEqual(rows, tt.wantRows) {
+				t.Errorf("got (%v, %d), want (%v, %d)", rows, count, tt.wantRows, tt.wantCount)
 			}
 		})
 	}
