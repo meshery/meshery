@@ -284,12 +284,37 @@ func (arh *AutoRegistrationHelper) handleRegistration(sysID *core.Uuid, data mod
 			}
 
 			connectionPayload, id := getConnectionPayload(connType, data.Obj.KubernetesResourceMeta.Name, data.Obj.ID, url, userID, &connectionDef, connMetadata)
-			if err := keepStoredMetadata(data.MeshsyncDataHandler.Provider, data.MeshsyncDataHandler.Token, &connectionPayload); err != nil {
+			stored, secret, err := storedConnection(data.MeshsyncDataHandler.Provider, data.MeshsyncDataHandler.Token, id)
+			if err != nil {
 				if arh.log != nil {
 					arh.log.Error(ErrAutoRegister(err, connType))
 				}
 				continue
 			}
+			if stored != nil {
+				// The user ignored, deleted, disconnected or put this
+				// connection in maintenance: discovery must not undo that.
+				if stored.DeletedAt.Valid || !connections.ShouldConnectionBeManaged(*stored) {
+					continue
+				}
+				keepStoredMetadata(stored, &connectionPayload)
+			}
+
+			// The cluster is managed outside Meshery, so a service Meshery
+			// cannot reach is not an error to report: nothing is stored,
+			// changed or published for it. Discovery tries it again.
+			if err := checkReachable(ctx, connType, connectionPayload.MetaData, secret); err != nil {
+				if arh.log != nil {
+					arh.log.Infof("not registering discovered %s connection at %v: %v", connType, url, err)
+				}
+				continue
+			}
+			if arh.isStopping() {
+				return
+			}
+			// Connecting must not repeat the check: a failure there would
+			// leave the connection registered and report an error.
+			connectionPayload.SkipCredentialVerification = true
 
 			machineInst, err := InitializeMachineWithContext(connectionPayload, ctx, id, data.MeshsyncDataHandler.UserID, arh.smInstanceTracker, arh.log, data.MeshsyncDataHandler.Provider, machines.DISCOVERED, connType, nil)
 			if err != nil {
@@ -300,7 +325,6 @@ func (arh *AutoRegistrationHelper) handleRegistration(sysID *core.Uuid, data mod
 			}
 
 			_, err = machineInst.SendEvent(ctx, machines.Register, connectionPayload)
-			// If connection does not exist, transition to next states because in the "connect" event the connection will get created.
 			if err != nil && !IsConnectionUpdateErr(err) {
 				continue
 			}
@@ -341,31 +365,42 @@ func (arh *AutoRegistrationHelper) handleRegistration(sysID *core.Uuid, data mod
 	}
 }
 
-// keepStoredMetadata adds the metadata of the stored connection with
-// payload's ID to payload's metadata, so that saving a discovered connection
-// again updates its name and URL and keeps every other key, such as pinned
-// Grafana dashboards. A connection that is not stored yet keeps payload's
-// metadata. Any other read failure is returned: saving without the stored
-// metadata would erase it.
-func keepStoredMetadata(provider models.Provider, token string, payload *connections.ConnectionPayload) error {
+// storedConnection returns the stored connection with the given id and the
+// secret of its credential, or nil when no such connection is stored. Any other
+// read failure is returned: registering without knowing what is stored could
+// overwrite the user's changes.
+func storedConnection(provider models.Provider, token string, id core.Uuid) (*connections.Connection, map[string]interface{}, error) {
 	if provider == nil {
-		return nil
+		return nil, nil, nil
 	}
-	stored, status, err := provider.GetConnectionByID(token, payload.ID)
+	stored, status, err := provider.GetConnectionByID(token, id)
 	if err != nil {
 		if status == http.StatusNotFound {
-			return nil
+			return nil, nil, nil
 		}
-		return err
+		return nil, nil, err
 	}
-	if stored == nil || len(stored.Metadata) == 0 {
-		return nil
+	if stored == nil {
+		return nil, nil, nil
 	}
+	secret, err := machines.LinkedSecret(provider, token, stored)
+	if err != nil {
+		return nil, nil, err
+	}
+	return stored, secret, nil
+}
+
+// keepStoredMetadata puts stored's metadata over payload's, so that saving a
+// discovered connection again keeps every stored key, such as pinned Grafana
+// dashboards, and adds only keys the stored connection lacks. The discovered
+// name and URL make up the connection's ID, so a stored value differs from
+// them only when the user changed it, and the user's value is kept. The
+// reachability check then runs against the URL that will be saved.
+func keepStoredMetadata(stored *connections.Connection, payload *connections.ConnectionPayload) {
 	metadata := make(map[string]interface{}, len(stored.Metadata)+len(payload.MetaData))
-	maps.Copy(metadata, stored.Metadata)
 	maps.Copy(metadata, payload.MetaData)
+	maps.Copy(metadata, stored.Metadata)
 	payload.MetaData = metadata
-	return nil
 }
 
 func getConnectionPayload(connType, objName, objID string, identifier interface{}, userID core.Uuid, connectionDef *component.ComponentDefinition, connMetadata map[string]interface{}) (connections.ConnectionPayload, core.Uuid) {

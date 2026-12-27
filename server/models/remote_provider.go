@@ -6312,7 +6312,12 @@ func (l *RemoteProvider) GetCredentialByID(token string, credentialID core.Uuid)
 	if err != nil {
 		return nil, http.StatusInternalServerError, ErrUrlParse(err)
 	}
-	cReq, err := http.NewRequest(http.MethodGet, remoteProviderURL.String(), nil)
+	// Connect and auto-registration read the linked credential while they
+	// hold the connection's machine, so a stalled provider must not hold it
+	// forever. The deadline stays active until the body has been read.
+	reqCtx, cancelReq := l.connectionRequestContext()
+	defer cancelReq()
+	cReq, err := http.NewRequestWithContext(reqCtx, http.MethodGet, remoteProviderURL.String(), nil)
 	if err != nil {
 		return nil, http.StatusInternalServerError, ErrFetch(err, "Credential", http.StatusInternalServerError)
 	}

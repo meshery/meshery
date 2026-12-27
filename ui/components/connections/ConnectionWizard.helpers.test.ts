@@ -56,8 +56,7 @@ describe('ConnectionWizard.helpers', () => {
   });
 
   // Persisted credential `secret` shapes, all of which exist in production and
-  // all of which have to keep resolving to the string auth material PromCred /
-  // GrafanaCred rehydrate from `credentialSecret.secret`. See
+  // all of which have to keep resolving to the string auth material. See
   // ui/utils/credentialSecret.ts for the shape catalogue.
   it('resolves the canonical secret shape where the secret object is the payload', () => {
     expect(

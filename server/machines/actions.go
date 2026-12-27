@@ -11,7 +11,6 @@ import (
 	"github.com/meshery/meshery/server/models/connections"
 	"github.com/meshery/meshkit/models/events"
 	"github.com/meshery/meshkit/utils"
-	"github.com/sirupsen/logrus"
 )
 
 // Action to be executed in a given state.
@@ -41,14 +40,21 @@ func (da *DefaultAction) ExecuteOnExit(ctx context.Context, machineCtx interface
 	return NoOp, nil, nil
 }
 
-type DefaultConnectAction struct{}
+// DefaultRegisterAction stores a connection with the details and credential
+// it was registered with. It runs on entry to REGISTERED for every kind except
+// Kubernetes, including when a registered connection is registered again with
+// new details. Checking that the connection works is left to connect.
+type DefaultRegisterAction struct{}
 
-func (da *DefaultConnectAction) ExecuteOnEntry(ctx context.Context, machineCtx interface{}, data interface{}) (EventType, *events.Event, error) {
+func (da *DefaultRegisterAction) ExecuteOnEntry(ctx context.Context, machineCtx interface{}, data interface{}) (EventType, *events.Event, error) {
 	return NoOp, nil, nil
 }
 
-// Execute persists the connection and user credential for the default connect state transition.
-func (da *DefaultConnectAction) Execute(ctx context.Context, machineCtx interface{}, data interface{}) (EventType, *events.Event, error) {
+// Execute stores the credential and the connection with status registered.
+//
+// credentialSecret.id links an existing credential; a secret without an id
+// creates one; no secret keeps the credential already linked.
+func (da *DefaultRegisterAction) Execute(ctx context.Context, machineCtx interface{}, data interface{}) (EventType, *events.Event, error) {
 
 	userUUID, systemID := ResolveUserAndSystemID(ctx)
 
@@ -56,11 +62,15 @@ func (da *DefaultConnectAction) Execute(ctx context.Context, machineCtx interfac
 
 	eventBuilder := events.NewEvent().ActedUpon(userUUID).WithCategory("connection").WithAction("update").FromSystem(systemID).FromOwner(userUUID).WithDescription("Failed to interact with the connection.")
 
-	provider, _ := ctx.Value(models.ProviderCtxKey).(models.Provider)
-
 	payload, err := utils.Cast[connections.ConnectionPayload](data)
 	if err != nil {
 		return NoOp, eventBuilder.WithSeverity(events.Error).WithMetadata(map[string]interface{}{"error": err}).Build(), err
+	}
+
+	provider, _ := ctx.Value(models.ProviderCtxKey).(models.Provider)
+	if provider == nil {
+		_err := models.ErrPersistConnection(fmt.Errorf("no provider to store the connection %s", payload.Name))
+		return NoOp, eventBuilder.WithSeverity(events.Error).WithMetadata(map[string]interface{}{"error": _err}).Build(), _err
 	}
 
 	var credentialID *core.Uuid
@@ -104,24 +114,66 @@ func (da *DefaultConnectAction) Execute(ctx context.Context, machineCtx interfac
 		credentialID = &credential.ID
 	}
 
-	connection, err := provider.SaveConnection(&connections.ConnectionPayload{
+	_, err = provider.SaveConnection(&connections.ConnectionPayload{
 		ID:           payload.ID,
 		Kind:         payload.Kind,
 		Type:         payload.Type,
 		SubType:      payload.SubType,
-		Status:       connections.CONNECTED,
+		Status:       connections.REGISTERED,
 		Name:         payload.Name,
 		MetaData:     payload.MetaData,
 		CredentialID: credentialID,
 	}, token, false)
 	if err != nil {
 		_err := models.ErrPersistConnection(err)
-		return NoOp, eventBuilder.WithDescription(fmt.Sprintf("Unable to perisit the \"%s\" connection details", payload.Name)).WithMetadata(map[string]interface{}{"error": _err}).Build(), _err
+		return NoOp, eventBuilder.WithDescription(fmt.Sprintf("Unable to persist the \"%s\" connection details", payload.Name)).WithSeverity(events.Error).WithMetadata(map[string]interface{}{"error": _err}).Build(), _err
 	}
-	logrus.Debug(connection, "grafana connected connection")
 	return NoOp, nil, nil
 }
 
-func (da *DefaultConnectAction) ExecuteOnExit(ctx context.Context, machineCtx interface{}, data interface{}) (EventType, *events.Event, error) {
+func (da *DefaultRegisterAction) ExecuteOnExit(ctx context.Context, machineCtx interface{}, data interface{}) (EventType, *events.Event, error) {
 	return NoOp, nil, nil
+}
+
+// StoredConnection returns the stored connection with the given id and the
+// secret of its credential, for a connect action to check what was registered
+// rather than what the connect request carries. The secret is nil when no
+// credential is linked.
+func StoredConnection(ctx context.Context, id core.Uuid) (*connections.Connection, map[string]interface{}, error) {
+	token, _ := ctx.Value(models.TokenCtxKey).(string)
+	provider, _ := ctx.Value(models.ProviderCtxKey).(models.Provider)
+	if provider == nil {
+		return nil, nil, ErrReadStoredConnection(id.String(), fmt.Errorf("no provider to read it from"))
+	}
+
+	connection, _, err := provider.GetConnectionByID(token, id)
+	if err != nil {
+		return nil, nil, ErrReadStoredConnection(id.String(), err)
+	}
+	if connection == nil {
+		return nil, nil, ErrReadStoredConnection(id.String(), fmt.Errorf("the provider returned no connection"))
+	}
+	secret, err := LinkedSecret(provider, token, connection)
+	if err != nil {
+		return nil, nil, err
+	}
+	return connection, secret, nil
+}
+
+// LinkedSecret returns the secret of the credential linked to connection, or
+// nil when none is linked.
+func LinkedSecret(provider models.Provider, token string, connection *connections.Connection) (map[string]interface{}, error) {
+	if connection.CredentialID == nil || *connection.CredentialID == uuid.Nil {
+		return nil, nil
+	}
+	credential, _, err := provider.GetCredentialByID(token, *connection.CredentialID)
+	if err != nil {
+		return nil, ErrReadStoredConnection(connection.ID.String(), err)
+	}
+	if credential == nil || credential.ID != *connection.CredentialID {
+		// Checking without the linked credential would test something the
+		// stored connection does not describe.
+		return nil, ErrReadStoredConnection(connection.ID.String(), fmt.Errorf("the provider returned no credential %s", *connection.CredentialID))
+	}
+	return credential.Secret, nil
 }

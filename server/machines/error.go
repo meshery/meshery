@@ -13,6 +13,7 @@ const (
 	ErrAssetMachineCtxCode        = "meshery-server-1217"
 	ErrInvalidTypeCode            = "meshery-server-1218"
 	ErrConnectionNotFoundCode     = "meshery-server-1444"
+	ErrReadStoredConnectionCode   = "meshery-server-1540"
 )
 
 func ErrInvalidTransition(from, to StateType) error {
@@ -37,4 +38,8 @@ func ErrInvalidType(err error) error {
 
 func ErrConnectionNotFound(id string) error {
 	return errors.New(ErrConnectionNotFoundCode, errors.Alert, []string{fmt.Sprintf("No connection found with id \"%s\" while updating its status.", id)}, []string{"The provider returned no connection for the given id without reporting an error."}, []string{"The connection may have been deleted, or the persisted record is missing."}, []string{"Reinitialise the connection, or verify the connection id exists in the provider."})
+}
+
+func ErrReadStoredConnection(id string, err error) error {
+	return errors.New(ErrReadStoredConnectionCode, errors.Alert, []string{"Unable to read the stored connection to check it before connecting"}, []string{fmt.Sprintf("Connection %s: %v", id, err)}, []string{"The connection was not registered, was deleted, or its credential could not be read"}, []string{"Register the connection again, then connect it"})
 }
