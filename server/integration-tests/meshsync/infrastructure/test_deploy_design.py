@@ -31,6 +31,16 @@ class DeployDesignScriptTest(unittest.TestCase):
             "requests": [],
             "registry_calls": 0,
             "deploy_status": 200,
+            "deploy_body": {
+                "6f1f3f0e-6c43-4d0e-9a57-0d6a1c1b0002": [
+                    {
+                        "Summary": [
+                            {"IsPrerequisite": True, "Success": False},
+                            {"IsPrerequisite": False, "Success": True},
+                        ]
+                    }
+                ]
+            },
             "undeploy_status": 200,
             "delay_registry": 0,
         }
@@ -51,12 +61,12 @@ class DeployDesignScriptTest(unittest.TestCase):
                 self._reply(404, {"error": "not found"})
 
             def do_POST(self):
-                self._handle_pattern("POST", state["deploy_status"])
+                self._handle_pattern("POST", state["deploy_status"], state["deploy_body"])
 
             def do_DELETE(self):
-                self._handle_pattern("DELETE", state["undeploy_status"])
+                self._handle_pattern("DELETE", state["undeploy_status"], {"ok": state["undeploy_status"] == 200})
 
-            def _handle_pattern(self, method, status):
+            def _handle_pattern(self, method, status, body):
                 length = int(self.headers.get("Content-Length", "0"))
                 raw = self.rfile.read(length)
                 state["requests"].append(
@@ -67,7 +77,7 @@ class DeployDesignScriptTest(unittest.TestCase):
                         "body": json.loads(raw.decode("utf-8")),
                     }
                 )
-                self._reply(status, {"ok": status == 200})
+                self._reply(status, body)
 
             def _reply(self, status, body):
                 data = json.dumps(body).encode("utf-8")
@@ -84,10 +94,12 @@ class DeployDesignScriptTest(unittest.TestCase):
         self.addCleanup(self.server.shutdown)
 
         self.pid_file = self.work / "pf.pid"
+        self.kubectl_log = self.work / "kubectl.log"
         kubectl = self.work / "kubectl"
         kubectl.write_text(
             f"""#!/bin/sh
 set -eu
+echo "$*" >> "{self.kubectl_log}"
 if [ "$1" = "--namespace" ] && [ "$3" = "port-forward" ]; then
     if [ "${{FAKE_PF_EXIT:-0}}" = "1" ]; then
         exit 1
@@ -128,9 +140,13 @@ if [ "$1" = "--namespace" ] && [ "$3" = "get" ]; then
             exit 0
             ;;
         configmap,deployment)
+            echo "DIAG: configmap/settings deployment/web"
             exit 0
             ;;
     esac
+fi
+if [ "$1" = "delete" ] && [ "$2" = "namespace" ]; then
+    exit 0
 fi
 if [ "$1" = "--namespace" ] && [ "$3" = "wait" ]; then
     [ "${{FAKE_WAIT_FAIL:-0}}" = "1" ] && exit 1
@@ -190,6 +206,26 @@ exit 2
         result = self.run_script(FAKE_GREETING="")
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("the ConfigMap's data is '' in the cluster, the design says 'hello'", result.stderr)
+        self.assertIn("DIAG: configmap/settings deployment/web", result.stderr)
+        self.assertNotIn("DIAG: configmap/settings deployment/web", result.stdout)
+        self.assertIn(
+            "delete namespace design-deploy-test --ignore-not-found --wait=false",
+            self.kubectl_log.read_text(),
+        )
+
+    def test_fails_when_deploy_reports_failed_component_outcome(self):
+        self.state["deploy_body"] = {
+            "6f1f3f0e-6c43-4d0e-9a57-0d6a1c1b0002": [
+                {"Summary": [{"IsPrerequisite": False, "Success": False}]}
+            ]
+        }
+        result = self.run_script()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("deploy reported failed component outcomes", result.stderr)
+        self.assertIn(
+            "delete namespace design-deploy-test --ignore-not-found --wait=false",
+            self.kubectl_log.read_text(),
+        )
 
     def test_fails_when_deployment_image_differs(self):
         result = self.run_script(FAKE_IMAGE="nginx:latest")
