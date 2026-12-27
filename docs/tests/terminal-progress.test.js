@@ -47,3 +47,9 @@ test('terminal progress displays the exact fractional limit', async () => {
     assert.equal(frames.length, 76);
     assert.equal(frames.at(-1), '█'.repeat(75) + ' 25.1%');
 });
+
+test('an exact fractional boundary fills the last cell without an extra frame', async () => {
+    const frames = await renderFrames({ progressLength: 250, progressPercent: 64.4 });
+    assert.equal(frames.length, 161);
+    assert.equal(frames.at(-1), '█'.repeat(161) + ' 64.4%');
+});

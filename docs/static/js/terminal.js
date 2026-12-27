@@ -185,11 +185,13 @@ function inView(containerName) {
              line.textContent = '0%';
              return;
          }
+         // Compare cell percentages directly so rounding the display cannot stop the bar early.
          for (let i = 1; i <= progressLength; i++) {
              await this._wait(this.typeDelay);
-             const reachedLimit = i * 100 >= limit * progressLength;
-             const percent = reachedLimit ? limit : Math.min(limit, Math.round(i / progressLength * 100));
-             const filled = Math.min(i, Math.floor(limit * progressLength / 100));
+             const cellPercent = i * 100 / progressLength;
+             const reachedLimit = cellPercent >= limit;
+             const percent = reachedLimit ? limit : Math.min(limit, Math.round(cellPercent));
+             const filled = cellPercent > limit ? i - 1 : i;
              line.textContent = `${progressChar.repeat(filled)} ${percent}%`;
              if (reachedLimit) {
                  break;
