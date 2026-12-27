@@ -148,8 +148,21 @@ const DryRunDesignActor = fromPromise(async ({ input: { validationPayload } }) =
         },
       ]
     : [];
+  const resourceCapacityEntry = dryRunResults.data?.resourceCapacity
+    ? [
+        {
+          type: 'ResourceCapacity',
+          resourceCapacity: dryRunResults.data?.resourceCapacity,
+        },
+      ]
+    : [];
   return {
-    validationResults: [...validationResults, ...matrixEntry, ...requestErrors],
+    validationResults: [
+      ...validationResults,
+      ...matrixEntry,
+      ...resourceCapacityEntry,
+      ...requestErrors,
+    ],
   };
 });
 
@@ -407,4 +420,11 @@ export const useDryRunRawResponse = (validationMachine) => {
   if (!Array.isArray(results)) return null;
   const matrixEntry = results.find((r) => r?.type === 'CompatibilityMatrix');
   return matrixEntry?.rawDryRunResponse || null;
+};
+
+export const useDryRunResourceCapacity = (validationMachine) => {
+  const results = useDryRunValidationResults(validationMachine);
+  if (!Array.isArray(results)) return null;
+  const capacityEntry = results.find((r) => r?.type === 'ResourceCapacity');
+  return capacityEntry?.resourceCapacity || null;
 };
