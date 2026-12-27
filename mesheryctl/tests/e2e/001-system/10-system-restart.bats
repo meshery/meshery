@@ -44,7 +44,6 @@ require_live_k8s_meshery() {
         skip "system restart confirmation abort test is Kubernetes-specific (platform: $platform)"
     fi
     type -P kubectl >/dev/null || skip "kubectl is required for this test"
-    [[ -r "$REAL_KUBECONFIG" ]] || skip "readable kubeconfig is required for this test"
 
     export KUBECONFIG="$REAL_KUBECONFIG"
     deployment_uid="$(meshery_deployment_uid 2>/dev/null)" \
@@ -58,9 +57,9 @@ meshery_deployment_uid() {
 
 assert_restart_unchanged() {
     assert_config_unchanged
-    run meshery_deployment_uid
-    assert_success
-    assert_output "$deployment_uid"
+    local current_uid
+    current_uid="$(meshery_deployment_uid)" || return 1
+    assert_equal "$current_uid" "$deployment_uid"
 }
 
 run_restart_with_stdin() {
