@@ -762,6 +762,20 @@ func TestUpdateEntityStatus_NilProvider_ReturnsInternalServerError(t *testing.T)
 	assert.NotEmpty(t, decoded.Error)
 }
 
+func TestUpdateEntityStatus_TypedNilProvider_ReturnsInternalServerError(t *testing.T) {
+	h := &Handler{}
+	req := httptest.NewRequest(http.MethodPost, "/api/meshmodels/status", strings.NewReader(`{}`))
+	rec := httptest.NewRecorder()
+
+	user := &models.User{ID: uuid.Must(uuid.NewV4())}
+	var provider *models.DefaultLocalProvider
+	h.UpdateEntityStatus(rec, req, nil, user, provider)
+
+	require.Equal(t, http.StatusInternalServerError, rec.Code)
+	decoded := decodeErrorBody(t, rec.Body.Bytes())
+	assert.Equal(t, ErrNilProviderCode, decoded.Code)
+}
+
 func TestRegisterMeshmodels_NilUser_ReturnsUnauthorized(t *testing.T) {
 	h := &Handler{}
 	req := httptest.NewRequest(http.MethodPost, "/api/meshmodels/register", strings.NewReader(`{}`))

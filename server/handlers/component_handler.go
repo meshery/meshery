@@ -969,11 +969,7 @@ func (h *Handler) UpdateEntityStatus(rw http.ResponseWriter, r *http.Request, _ 
 		writeJSONError(rw, "user unauthorized", http.StatusUnauthorized)
 		return
 	}
-	if provider == nil {
-		if h.log != nil {
-			h.log.Error(ErrNilProvider())
-		}
-		writeMeshkitError(rw, ErrNilProvider(), http.StatusInternalServerError)
+	if !h.requireProvider(rw, provider) {
 		return
 	}
 	dec := json.NewDecoder(r.Body)
@@ -1065,11 +1061,7 @@ func (h *Handler) RegisterMeshmodels(rw http.ResponseWriter, r *http.Request, _ 
 		writeJSONError(rw, "user unauthorized", http.StatusUnauthorized)
 		return
 	}
-	if provider == nil {
-		if h.log != nil {
-			h.log.Error(ErrNilProvider())
-		}
-		writeMeshkitError(rw, ErrNilProvider(), http.StatusInternalServerError)
+	if !h.requireProvider(rw, provider) {
 		return
 	}
 	var response models.RegistryAPIResponse
