@@ -40,32 +40,27 @@ assert_restart_error() {
 
 require_live_k8s_meshery() {
     local platform="${MESHERY_PLATFORM:-kubernetes}"
-    local deployments
     if [[ "$platform" != "kubernetes" ]]; then
         skip "system restart confirmation abort test is Kubernetes-specific (platform: $platform)"
     fi
     type -P kubectl >/dev/null || skip "kubectl is required for this test"
     [[ -r "$REAL_KUBECONFIG" ]] || skip "readable kubeconfig is required for this test"
 
-    deployments="$(command kubectl --kubeconfig "$REAL_KUBECONFIG" --request-timeout=15s -n meshery get deployments -o go-template='{{range .items}}{{.metadata.name}}{{"\n"}}{{end}}' 2>/dev/null)" \
-        || skip "Kubernetes cluster is not reachable"
-    grep -q 'meshery' <<<"$deployments" \
-        || skip "no Meshery deployment found in the meshery namespace"
+    export KUBECONFIG="$REAL_KUBECONFIG"
+    deployment_uid="$(meshery_deployment_uid 2>/dev/null)" \
+        || skip "Meshery deployment is unavailable in the meshery namespace"
+    [[ -n "$deployment_uid" ]] || skip "Meshery deployment UID is unavailable"
 }
 
-setup_live_k8s_config() {
-    live_config="$BATS_TEST_TMPDIR/live-config.yaml"
-    live_config_snapshot="$BATS_TEST_TMPDIR/live-config.snapshot.yaml"
-    cat > "$live_config" <<'EOF'
-contexts:
-  local:
-    endpoint: http://localhost:9081
-    platform: kubernetes
-    provider: Meshery
-current-context: local
-EOF
-    cp "$live_config" "$live_config_snapshot"
-    export KUBECONFIG="$REAL_KUBECONFIG"
+meshery_deployment_uid() {
+    command kubectl --request-timeout=15s -n meshery get deployment/meshery -o jsonpath='{.metadata.uid}'
+}
+
+assert_restart_unchanged() {
+    assert_config_unchanged
+    run meshery_deployment_uid
+    assert_success
+    assert_output "$deployment_uid"
 }
 
 run_restart_with_stdin() {
@@ -155,32 +150,22 @@ EOF
 # bats test_tags=system:restart
 @test "[cut=System][tg=System Management] mesheryctl system restart aborts on Kubernetes when confirmation is declined" {
     require_live_k8s_meshery
-    setup_live_k8s_config
 
-    run run_restart_with_stdin "n" --config "$live_config" system restart
+    run run_restart_with_stdin "n" --config "$config" system restart -c k8s
     assert_success
     assert_output --partial "Meshery deployments will be deleted from your cluster. Are you sure you want to continue"
     assert_output --partial "Restart aborted."
     refute_output --partial "Restarting Meshery..."
-    assert_files_equal "$live_config" "$live_config_snapshot"
-
-    run command kubectl --kubeconfig "$REAL_KUBECONFIG" --request-timeout=15s -n meshery get deployments -o go-template='{{range .items}}{{.metadata.name}}{{"\n"}}{{end}}'
-    assert_success
-    assert_output --partial "meshery"
+    assert_restart_unchanged
 }
 
 # bats test_tags=system:restart
 @test "[cut=System][tg=System Management] mesheryctl system restart fails without restarting on non-interactive confirmation EOF" {
     require_live_k8s_meshery
-    setup_live_k8s_config
 
-    run run_restart_with_stdin "" --config "$live_config" system restart
+    run run_restart_with_stdin "" --config "$config" system restart -c k8s
     assert_failure 1
     assert_output --partial "Meshery deployments will be deleted from your cluster. Are you sure you want to continue"
     refute_output --partial "Restarting Meshery..."
-    assert_files_equal "$live_config" "$live_config_snapshot"
-
-    run command kubectl --kubeconfig "$REAL_KUBECONFIG" --request-timeout=15s -n meshery get deployments -o go-template='{{range .items}}{{.metadata.name}}{{"\n"}}{{end}}'
-    assert_success
-    assert_output --partial "meshery"
+    assert_restart_unchanged
 }
