@@ -78,6 +78,9 @@ jobs:
                 process.exit(1);
               });
 
+      - name: Test permission key validation
+        run: python3 -B .github/scripts/validate_permission_keys_test.py
+
       - name: Validate downloaded permission keys
         run: python3 .github/scripts/validate_permission_keys.py keys.csv
 
