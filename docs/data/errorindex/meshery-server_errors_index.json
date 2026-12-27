@@ -1410,11 +1410,11 @@
       "probableCause": [
         "The design ID in the URL is malformed or does not exist.",
         "The design has been deleted by its owner.",
-        "Your account does not have permission to view this design — it may belong to another organization or be set to private.",
+        "Your account does not have permission to view this design \u2014 it may belong to another organization or be set to private.",
         "Your session has expired or the remote provider is currently unreachable."
       ],
       "suggestedRemediation": [
-        "Verify the design link — confirm the full design ID is intact, with no missing or extra characters.",
+        "Verify the design link \u2014 confirm the full design ID is intact, with no missing or extra characters.",
         "Open My Designs and confirm the design still exists; if it was shared with you, ask the owner to re-share or grant access.",
         "Sign out and sign back in to refresh your session, then retry."
       ]
@@ -1430,8 +1430,8 @@
       "severity": "alert",
       "shortDescription": "Unable to delete this design",
       "probableCause": [
-        "The design ID is malformed or no longer exists — it may already have been deleted.",
-        "Your account does not have permission to delete this design — only authorized users (such as the owner) can delete it.",
+        "The design ID is malformed or no longer exists \u2014 it may already have been deleted.",
+        "Your account does not have permission to delete this design \u2014 only authorized users (such as the owner) can delete it.",
         "Your session has expired or the remote provider is currently unreachable."
       ],
       "suggestedRemediation": [
@@ -5986,7 +5986,7 @@
       "severity": "alert",
       "shortDescription": "Cannot drop table from database",
       "probableCause": [
-        "Migrator could not drop an existing table — schema or connection issue"
+        "Migrator could not drop an existing table \u2014 schema or connection issue"
       ],
       "suggestedRemediation": [
         "Check server logs for details and verify database integrity"
@@ -6309,7 +6309,7 @@
       "severity": "alert",
       "shortDescription": "Invalid design import request",
       "probableCause": [
-        "The request body did not match exactly one variant of the import oneOf — the File variant requires `file` and `fileName`, the URL variant requires `url`.",
+        "The request body did not match exactly one variant of the import oneOf \u2014 the File variant requires `file` and `fileName`, the URL variant requires `url`.",
         "Both variants were provided, or neither was."
       ],
       "suggestedRemediation": [
@@ -6384,7 +6384,7 @@
       "shortDescription": "Failed to update entity status",
       "probableCause": [
         "The entity ID does not exist in the registry.",
-        "The registry's persistence layer rejected the status update — typically a database connection or transaction failure."
+        "The registry's persistence layer rejected the status update \u2014 typically a database connection or transaction failure."
       ],
       "suggestedRemediation": [
         "Verify the entity ID exists by listing the entities of the same type. If it does, retry the request and inspect server logs for the underlying registry error."
@@ -8431,20 +8431,19 @@
     },
     {
       "code": "meshery-server-1542",
-      "moniker": "ErrGuestNotAllowedCode",
+      "moniker": "ErrInvalidComponentIDCode",
       "component": {
         "name": "meshery-server",
         "type": "component"
       },
       "numericCode": "1542",
       "severity": "alert",
-      "shortDescription": "This action needs you to sign in",
-      "longDescription": "Guest mode only permits a fixed set of requests, and this one is not among them",
+      "shortDescription": "A design contains nil component entries or components with missing or duplicate identifiers",
       "probableCause": [
-        "The request was made without signing in"
+        "The design contains a nil component entry, was hand-edited without component ids, or had a component block copied without assigning a fresh UUID"
       ],
       "suggestedRemediation": [
-        "Sign in to use this feature"
+        "Remove any nil component entries, ensure every component in the design has a unique non-empty id, and try again"
       ]
     },
     {
@@ -8501,6 +8500,24 @@
       "suggestedRemediation": [
         "Set GUEST_COOKIE_SECRET to a random value of at least 32 bytes, or leave it unset to use a key generated at start (guest sessions then end when the server restarts and are not shared between replicas)",
         "A malformed allowlist rule is a defect in the server build: report it, and turn GUEST_MODE off until a fixed build is available"
+      ]
+    },
+    {
+      "code": "meshery-server-1546",
+      "moniker": "ErrGuestNotAllowedCode",
+      "component": {
+        "name": "meshery-server",
+        "type": "component"
+      },
+      "numericCode": "1546",
+      "severity": "alert",
+      "shortDescription": "This action needs you to sign in",
+      "longDescription": "Guest mode only permits a fixed set of requests, and this one is not among them",
+      "probableCause": [
+        "The request was made without signing in"
+      ],
+      "suggestedRemediation": [
+        "Sign in to use this feature"
       ]
     }
   ],

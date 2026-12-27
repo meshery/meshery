@@ -257,7 +257,7 @@ const (
 	ErrRelationshipModelNotRegisteredCode = "meshery-server-1536"
 	ErrRegisterRelationshipCode           = "meshery-server-1537"
 	ErrExportModelEntityTypeCode          = "meshery-server-1538"
-	ErrGuestNotAllowedCode                = "meshery-server-1542"
+	ErrGuestNotAllowedCode                = "meshery-server-1546"
 	ErrGuestSessionCode                   = "meshery-server-1543"
 )
 
