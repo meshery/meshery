@@ -147,6 +147,32 @@ func TestUpdateConnectionByIDExistingIsUpdated(t *testing.T) {
 	assert.Equal(t, int64(1), countConnections(t, provider), "an update must not create a connection")
 }
 
+// TestUpdateConnectionByIDRenameTrimsAndRefusesBlankNames checks that a rename
+// is stored without its surrounding whitespace, and that a name made only of
+// whitespace is refused and leaves the stored name as it was.
+func TestUpdateConnectionByIDRenameTrimsAndRefusesBlankNames(t *testing.T) {
+	for body, want := range map[string]struct {
+		code int
+		name string
+	}{
+		`{"name":"  prod metrics  "}`: {http.StatusOK, "prod metrics"},
+		`{"name":" \t "}`:             {http.StatusBadRequest, "original"},
+	} {
+		h, provider := newDeleteConnectionFixture(t)
+		saved, err := provider.ConnectionPersister.SaveConnection(&connections.Connection{
+			Name: "original", Kind: "prometheus", ConnectionType: "observability",
+		})
+		require.NoError(t, err)
+
+		rec := putConnectionBody(h, provider, saved.ID.String(), body)
+
+		assert.Equal(t, want.code, rec.Code, rec.Body.String())
+		got, err := provider.ConnectionPersister.GetConnection(saved.ID, "")
+		require.NoError(t, err)
+		assert.Equal(t, want.name, got.Name, body)
+	}
+}
+
 // TestUpdateConnectionByIDBodyIDDoesNotRedirect checks that the URL id is the
 // authority for the update: a body carrying a different non-nil id must not
 // redirect the update onto that other connection.

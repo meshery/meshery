@@ -144,6 +144,7 @@ const ConnectionTable = ({
     removeConnectionFromEnvironment,
     saveEnvironment,
     updateConnectionStatus,
+    renameConnection,
   } = useConnectionActions({ organizationId: organization?.id });
   const [anchorEl, setAnchorEl] = useState<HTMLElement | null>(null);
   const [configureConnection, setConfigureConnection] = useState<ConfigurableConnection | null>(
@@ -361,6 +362,14 @@ const ConnectionTable = ({
       }
     },
     [filteredConnections, updateConnectionStatus],
+  );
+
+  const handleRenameConnection = useCallback(
+    async (connectionId: string, newName: string) => {
+      const connection = filteredConnections.find((conn) => conn.id === connectionId);
+      return connection ? renameConnection(connection, newName) : false;
+    },
+    [filteredConnections, renameConnection],
   );
 
   const handleDeleteConnections = useCallback(
@@ -624,6 +633,7 @@ const ConnectionTable = ({
     isEnvironmentsSuccess,
     updatingConnection,
     handleDeleteConnection,
+    handleRenameConnection,
     handleEnvironmentSelect,
     handleStatusChange,
     handleActionMenuOpen,

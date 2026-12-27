@@ -8,6 +8,8 @@ import { useUpdateConnectionByIdMutation } from '@/rtk-query/connection';
 import { useNotification } from '../../utils/hooks/useNotification';
 import { EVENT_TYPES } from '../../lib/event-types';
 import { ACTION_TYPES, getErrorMessage } from './ConnectionTable.constants';
+import type { ConnectionRow } from './ConnectionTable.types';
+import { CoreConnectionKinds } from '../../utils/Enum';
 
 type UseConnectionActionsArgs = {
   organizationId?: string;
@@ -118,6 +120,35 @@ export const useConnectionActions = ({ organizationId }: UseConnectionActionsArg
     [notify, updateConnectionByIdMutator],
   );
 
+  // Resolves to whether the rename saved. A Kubernetes connection's name lives on metadata.name,
+  // as in its Configure dialog (kubernetesSettings.tsx). No status is sent: the server keeps the
+  // stored one, and a status in the body would run the connection's state machine again.
+  const renameConnection = useCallback(
+    async (connection: ConnectionRow, newName: string): Promise<boolean> => {
+      const name = newName.trim();
+      const body =
+        connection.kind === CoreConnectionKinds.kubernetes
+          ? { metadata: { ...connection.metadata, name } }
+          : { name };
+      try {
+        await updateConnectionByIdMutator({ connectionId: connection.id, body }).unwrap();
+        notify({
+          message: `Connection renamed to "${name}"`,
+          event_type: EVENT_TYPES.SUCCESS,
+        });
+        return true;
+      } catch (error) {
+        notify({
+          message: `${ACTION_TYPES.UPDATE_CONNECTION.error_msg}: ${getErrorMessage(error)}`,
+          event_type: EVENT_TYPES.ERROR,
+          details: String(error),
+        });
+        return false;
+      }
+    },
+    [notify, updateConnectionByIdMutator],
+  );
+
   return {
     notify,
     updateConnectionByIdMutator,
@@ -125,5 +156,6 @@ export const useConnectionActions = ({ organizationId }: UseConnectionActionsArg
     removeConnectionFromEnvironment,
     saveEnvironment,
     updateConnectionStatus,
+    renameConnection,
   };
 };

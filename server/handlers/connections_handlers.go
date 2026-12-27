@@ -870,6 +870,20 @@ func (h *Handler) UpdateConnectionById(w http.ResponseWriter, req *http.Request,
 		return
 	}
 
+	// An omitted or empty name keeps the stored one (a partial update). A name
+	// made only of whitespace is refused, and surrounding whitespace is trimmed.
+	if connection.Name != "" {
+		connection.Name = strings.TrimSpace(connection.Name)
+		if connection.Name == "" {
+			invalid := ErrInvalidRequestObject("connection name cannot be blank")
+			if h.log != nil {
+				h.log.Error(invalid)
+			}
+			writeMeshkitError(w, invalid, http.StatusBadRequest)
+			return
+		}
+	}
+
 	// MeshSync deployment-mode changes are handled by the dedicated
 	// POST /api/integrations/connections/{connectionId}/actions endpoint
 	// (PerformConnectionAction), which owns the metadata merge and cluster-side
