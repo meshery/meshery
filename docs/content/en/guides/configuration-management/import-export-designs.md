@@ -95,7 +95,8 @@ the design again?**
 
 No. Did the import end with a warning that some disabled resources
 may be missing? Open the notification to see why. `mesheryctl design
-import` prints the same warning. You can also look
+import`, `design apply -f` and `design deploy -f` print the same
+warning. You can also look
 for `metadata.helmDiscoveryIncomplete` in the design.
 Did you get `true` there? See how far you get with `helm template`
 and the same settings in the values file. Say you can turn on

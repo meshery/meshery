@@ -220,7 +220,7 @@ func postImportWithHeader(t *testing.T, f patternPOSTFixture, body design.Mesher
 	var saved []models.MesheryPattern
 	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &saved))
 	require.Len(t, saved, 1)
-	return saved[0], rec.Header()
+	return saved[0], rec.Result().Header
 }
 
 func TestSetWarningHeaderKeepsTextOnOneLine(t *testing.T) {
@@ -235,7 +235,7 @@ func TestSetWarningHeaderKeepsTextOnOneLine(t *testing.T) {
 func TestSetWarningHeaderIsShort(t *testing.T) {
 	header := http.Header{}
 	setWarningHeader(header, strings.Repeat(`"é`, 2000))
-	assert.Less(t, len(header.Get("Warning")), 2*1024+16)
+	assert.Less(t, len(header.Get("Warning")), 1024+16)
 	warnings, errs := utilnet.ParseWarningHeaders(header.Values("Warning"))
 	require.Empty(t, errs)
 	require.Len(t, warnings, 1)

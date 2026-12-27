@@ -534,13 +534,14 @@ const helmIncompleteMessage = "Some of the chart's disabled resources may be mis
 
 // setWarningHeader adds text as a standard HTTP Warning header, the way the
 // Kubernetes API server sends warnings to kubectl. A header value is one line,
-// so line breaks and other control characters become spaces. It is kept short
-// because proxies limit the size of the response headers.
+// so line breaks and other control characters become spaces. Proxies limit the
+// size of the response headers, so the text is cut at 512 bytes. Escaping quotes
+// and backslashes can double that, which keeps the header at about 1 KB.
 func setWarningHeader(header http.Header, text string) {
 	text = strings.Join(strings.FieldsFunc(strings.ToValidUTF8(text, ""), func(r rune) bool {
 		return unicode.IsSpace(r) || unicode.IsControl(r)
 	}), " ")
-	if value, err := utilnet.NewWarningHeader(299, "-", truncateText(text, 1024)); err == nil {
+	if value, err := utilnet.NewWarningHeader(299, "-", truncateText(text, 512)); err == nil {
 		header.Add("Warning", value)
 	}
 }

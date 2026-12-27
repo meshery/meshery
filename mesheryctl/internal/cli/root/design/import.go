@@ -275,13 +275,6 @@ func postDesignImport(patternURL string, jsonValues []byte) (*models.MesheryPatt
 	}
 	defer func() { _ = resp.Body.Close() }()
 
-	// The server saved the design but may have something to say about it, for
-	// example that a Helm chart was only partly read.
-	warnings, _ := utilnet.ParseWarningHeaders(resp.Header.Values("Warning"))
-	for _, warning := range warnings {
-		utils.Log.Warnf("%s", warning.Text)
-	}
-
 	body, err := io.ReadAll(resp.Body)
 	if err != nil {
 		utils.Log.Debug("failed to read response body")
@@ -299,6 +292,16 @@ func postDesignImport(patternURL string, jsonValues []byte) (*models.MesheryPatt
 	// of panicking with an out-of-range index.
 	if len(response) == 0 || response[0] == nil {
 		return nil, ErrDesignInvalidApiResponse("design import returned no design")
+	}
+
+	// The server saved the design but may have something to say about it, for
+	// example that a Helm chart was only partly read.
+	warnings, errs := utilnet.ParseWarningHeaders(resp.Header.Values("Warning"))
+	for _, err := range errs {
+		utils.Log.Debugf("ignoring a malformed Warning header: %v", err)
+	}
+	for _, warning := range warnings {
+		utils.Log.Warnf("%s", warning.Text)
 	}
 
 	return response[0], nil
