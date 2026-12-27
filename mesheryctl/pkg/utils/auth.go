@@ -197,7 +197,7 @@ func MakeRequest(req *http.Request) (*http.Response, error) {
 // Limits for the server explanation quoted in an error. The body is only
 // supporting detail, so it is read and shown in a bounded amount.
 const (
-	maxErrorDetailBytes = 4 << 10
+	maxErrorDetailBytes = 64 << 10
 	maxErrorDetailRunes = 200
 )
 
@@ -224,34 +224,70 @@ func responseErrorDetail(resp *http.Response) string {
 		return ""
 	}
 
-	// Decode the fields independently: a server may send a numeric "error"
-	// (an HTTP-like status) beside a string "message", and decoding both into
-	// one struct would fail on the first type mismatch and discard the other.
-	var payload map[string]json.RawMessage
-	if json.Unmarshal(trimmed, &payload) == nil {
-		for _, key := range []string{"error", "message"} {
-			raw, ok := payload[key]
-			if !ok {
-				continue
-			}
-			var detail string
-			if json.Unmarshal(raw, &detail) != nil {
-				continue
-			}
-			if detail = boundedErrorDetail(detail); detail != "" {
-				return detail
-			}
-		}
+	if trimmed[0] == '{' {
+		return jsonErrorDetail(trimmed)
+	}
+	if trimmed[0] == '[' {
 		return ""
 	}
 
-	// Valid JSON that is not a message object (an array, a number, ...) says
+	// Valid JSON that is not a message object (a string, a number, ...) says
 	// nothing about the failure.
 	if json.Valid(trimmed) {
 		return ""
 	}
 
 	return boundedErrorDetail(string(trimmed))
+}
+
+// jsonErrorDetail decodes the fields independently: a server may send a
+// numeric "error" (an HTTP-like status) beside a string "message", and
+// decoding both into one struct would fail on the first type mismatch and
+// discard the other. It tolerates a body truncated by the read limit by
+// returning a field decoded before the truncation.
+func jsonErrorDetail(trimmed []byte) string {
+	dec := json.NewDecoder(bytes.NewReader(trimmed))
+	tok, err := dec.Token()
+	if err != nil {
+		return ""
+	}
+	if delim, ok := tok.(json.Delim); !ok || delim != '{' {
+		return ""
+	}
+
+	var message string
+	for dec.More() {
+		keyTok, err := dec.Token()
+		if err != nil {
+			return message
+		}
+		key, ok := keyTok.(string)
+		if !ok {
+			return message
+		}
+		var value json.RawMessage
+		if err := dec.Decode(&value); err != nil {
+			return message
+		}
+		if key != "error" && key != "message" {
+			continue
+		}
+		var text string
+		if json.Unmarshal(value, &text) != nil {
+			continue
+		}
+		detail := boundedErrorDetail(text)
+		if detail == "" {
+			continue
+		}
+		if key == "error" {
+			return detail
+		}
+		if message == "" {
+			message = detail
+		}
+	}
+	return message
 }
 
 func boundedErrorDetail(text string) string {

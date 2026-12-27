@@ -4,9 +4,21 @@ import (
 	"fmt"
 	"testing"
 
+	"github.com/meshery/meshery/mesheryctl/pkg/utils"
 	"github.com/meshery/meshkit/errors"
 	"github.com/stretchr/testify/assert"
 )
+
+func TestContextErrorWrappersPreserveInactiveToken(t *testing.T) {
+	cause := utils.ErrInactiveToken("remote", "token expired")
+	for name, got := range map[string]error{
+		"ErrGetCurrentContext": ErrGetCurrentContext(cause),
+		"ErrSetCurrentContext": ErrSetCurrentContext(cause),
+	} {
+		assert.Equal(t, utils.ErrInactiveTokenCode, errors.GetCode(got), name)
+		assert.Equal(t, cause, got, name)
+	}
+}
 
 func TestErrHealthCheckFailedSeparatesCause(t *testing.T) {
 	err := ErrHealthCheckFailed(fmt.Errorf("valid context is not available in meshconfig"))

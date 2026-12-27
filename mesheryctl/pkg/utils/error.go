@@ -515,6 +515,9 @@ func ErrInvalidFile(err error) error {
 }
 
 func ErrInvalidNameOrID(err error) error {
+	if errors.GetCode(err) == ErrInactiveTokenCode {
+		return err
+	}
 	return errors.New(ErrInvalidNameOrIDCode, errors.Fatal,
 		[]string{"Invalid Name or ID Provided"},
 		[]string{err.Error()},
@@ -903,6 +906,9 @@ func ErrReadFromBody(err error) error {
 }
 
 func ErrGetKubernetesContexts(err error) error {
+	if errors.GetCode(err) == ErrInactiveTokenCode {
+		return err
+	}
 	return errors.New(
 		ErrGetKubernetesContextsCode,
 		errors.Fatal,
@@ -913,6 +919,9 @@ func ErrGetKubernetesContexts(err error) error {
 }
 
 func ErrSetKubernetesContext(err error) error {
+	if errors.GetCode(err) == ErrInactiveTokenCode {
+		return err
+	}
 	return errors.New(
 		ErrSetKubernetesContextCode,
 		errors.Fatal,

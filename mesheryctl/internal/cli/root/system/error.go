@@ -20,6 +20,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/meshery/meshery/mesheryctl/pkg/utils"
 	"github.com/meshery/meshkit/errors"
 )
 
@@ -378,6 +379,9 @@ func ErrSwitchChannelResponse() error {
 }
 
 func ErrGetCurrentContext(err error) error {
+	if errors.GetCode(err) == utils.ErrInactiveTokenCode {
+		return err
+	}
 	return errors.New(
 		ErrGetCurrentContextCode,
 		errors.Fatal,
@@ -388,6 +392,9 @@ func ErrGetCurrentContext(err error) error {
 }
 
 func ErrSetCurrentContext(err error) error {
+	if errors.GetCode(err) == utils.ErrInactiveTokenCode {
+		return err
+	}
 	return errors.New(
 		ErrSetCurrentContextCode,
 		errors.Fatal,

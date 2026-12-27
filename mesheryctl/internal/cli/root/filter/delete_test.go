@@ -153,3 +153,11 @@ func TestErrDeleteFilterSeparatesCause(t *testing.T) {
 
 	assert.Equal(t, "failed to delete filter RolloutAndIstio: Response Status Code 500", meshkiterrors.GetLDescription(err))
 }
+
+func TestErrDeleteFilterPreservesInactiveToken(t *testing.T) {
+	cause := utils.ErrInactiveToken("remote", "token expired")
+	err := ErrDeleteFilter(cause, "RolloutAndIstio", "delete")
+
+	assert.Equal(t, utils.ErrInactiveTokenCode, meshkiterrors.GetCode(err))
+	assert.Equal(t, cause, err)
+}

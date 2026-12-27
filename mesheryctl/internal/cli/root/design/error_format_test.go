@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/meshery/meshery/mesheryctl/pkg/utils"
 	meshkiterrors "github.com/meshery/meshkit/errors"
 )
 
@@ -39,6 +40,17 @@ func TestDesignRemediationFormat(t *testing.T) {
 				t.Errorf("suggested remediation %q still contains a literal format verb", remedy)
 			}
 		})
+	}
+}
+
+func TestDeleteDesignPreservesInactiveToken(t *testing.T) {
+	cause := utils.ErrInactiveToken("remote", "token expired")
+	got := ErrDeleteDesign(cause, "my-design")
+	if meshkiterrors.GetCode(got) != utils.ErrInactiveTokenCode {
+		t.Fatalf("code = %q, want %q", meshkiterrors.GetCode(got), utils.ErrInactiveTokenCode)
+	}
+	if got != cause {
+		t.Fatalf("got %v, want the inactive token error", got)
 	}
 }
 

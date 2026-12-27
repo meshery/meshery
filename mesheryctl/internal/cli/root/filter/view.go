@@ -30,6 +30,7 @@ import (
 	"github.com/meshery/meshery/mesheryctl/internal/cli/pkg/viewoutput"
 	"github.com/meshery/meshery/mesheryctl/internal/cli/root/config"
 	"github.com/meshery/meshery/mesheryctl/pkg/utils"
+	meshkiterrors "github.com/meshery/meshkit/errors"
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
 )
@@ -194,6 +195,9 @@ func fetchFilterPages(searchTerm string, viewAll bool, fetch func(string) (*mode
 
 		page, err := fetch(query)
 		if err != nil {
+			if meshkiterrors.GetCode(err) == utils.ErrInactiveTokenCode {
+				return nil, err
+			}
 			return nil, display.ErrPagination(err, pageNum)
 		}
 		if page == nil {

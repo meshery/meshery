@@ -2,8 +2,15 @@ package connections
 
 import (
 	"encoding/json"
+	"net/http"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/jarcoal/httpmock"
+	"github.com/meshery/meshery/mesheryctl/pkg/utils"
+	meshkiterrors "github.com/meshery/meshkit/errors"
 )
 
 // TestConnectionIDForContext exercises the connection-id resolution that backs
@@ -13,6 +20,31 @@ import (
 // a different context's id than the one the user selected (the "arbitrary
 // conn-id" review fix). When the server does not echo the requested context the
 // function must return "" rather than guess.
+func TestGetContextsPreservesInactiveToken(t *testing.T) {
+	utils.SetupContextEnv(t)
+	utils.StartMockery(t)
+	defer utils.StopMockery(t)
+	testContext := utils.NewTestHelper(t)
+	originalToken := utils.TokenFlag
+	defer func() { utils.TokenFlag = originalToken }()
+	utils.TokenFlag = utils.GetToken(t)
+
+	configFile := filepath.Join(t.TempDir(), "kubeconfig")
+	if err := os.WriteFile(configFile, []byte("apiVersion: v1"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	httpmock.RegisterResponder(http.MethodPost, testContext.BaseURL+"/api/system/kubernetes/contexts",
+		httpmock.NewStringResponder(http.StatusUnauthorized, `{"error":"token expired"}`))
+
+	_, err := getContexts(configFile)
+	if err == nil {
+		t.Fatal("expected an error, got nil")
+	}
+	if got := meshkiterrors.GetCode(err); got != utils.ErrInactiveTokenCode {
+		t.Fatalf("code = %q (err: %v), want %q", got, err, utils.ErrInactiveTokenCode)
+	}
+}
+
 func TestConnectionIDForContext(t *testing.T) {
 	const (
 		minikubeID = "aaaaaaaa-1111-1111-1111-111111111111"

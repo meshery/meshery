@@ -132,6 +132,9 @@ func ErrParseDesignFile(err error) error {
 }
 
 func ErrDeleteDesign(err error, designName string) error {
+	if errors.GetCode(err) == utils.ErrInactiveTokenCode {
+		return err
+	}
 	return errors.New(ErrDeleteDesignCode, errors.Alert,
 		[]string{"Unable to delete design"},
 		[]string{fmt.Sprintf("%s: %s", utils.DesignError(fmt.Sprintf("failed to delete design %s", designName)), err.Error())},

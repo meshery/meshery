@@ -76,6 +76,9 @@ func ErrFetchFilter(err error) error {
 }
 
 func ErrDeleteFilter(err error, filterName string, subCmdUsed string) error {
+	if errors.GetCode(err) == utils.ErrInactiveTokenCode {
+		return err
+	}
 	e := errors.New(ErrDeleteFilterCode, errors.Alert,
 		[]string{"Failed to delete filter"},
 		[]string{fmt.Sprintf("failed to delete filter %s", filterName)},

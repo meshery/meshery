@@ -17,6 +17,7 @@ package adapter
 import (
 	"fmt"
 
+	"github.com/meshery/meshery/mesheryctl/pkg/utils"
 	"github.com/meshery/meshkit/errors"
 )
 
@@ -74,6 +75,9 @@ var (
 
 // ErrGettingSessionData is returned when the CLI is unable to fetch session data from the Meshery server.
 func ErrGettingSessionData(err error) error {
+	if errors.GetCode(err) == utils.ErrInactiveTokenCode {
+		return err
+	}
 	return errors.New(ErrGettingSessionDataCode, errors.Fatal,
 		[]string{"Unable to fetch session data"},
 		[]string{err.Error()},
@@ -140,6 +144,9 @@ func ErrCreatingValidateResponseStream(err error) error {
 }
 
 func ErrValidatingAdapters(err error) error {
+	if errors.GetCode(err) == utils.ErrInactiveTokenCode {
+		return err
+	}
 	return errors.New(ErrValidateAdapterCode, errors.Fatal,
 		[]string{"Unable to validate adapter"},
 		[]string{err.Error()},
