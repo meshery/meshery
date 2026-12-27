@@ -15,22 +15,23 @@
 package connections
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
-	"io"
-	"net/http"
-	"os"
-	"os/exec"
-	"slices"
-	"strings"
-
 	"github.com/meshery/meshery/mesheryctl/internal/cli/root/config"
 	"github.com/meshery/meshery/mesheryctl/pkg/utils"
 	"github.com/pkg/errors"
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
+	"io"
 	"k8s.io/client-go/tools/clientcmd"
 	clientcmdapi "k8s.io/client-go/tools/clientcmd/api"
+	"net/http"
+	"os"
+	"os/exec"
+	"slices"
+	"strings"
+	"time"
 )
 
 var (
@@ -46,7 +47,8 @@ type userPrompt struct {
 var createConnectionCmd = &cobra.Command{
 	Use:   "create",
 	Short: "Create a new connection",
-	Long:  `Create a new connection to a Kubernetes cluster or other supported platform`,
+	Long: `Create a new connection to a Kubernetes cluster or other supported platform.
+	Find more information at: https://docs.meshery.io/reference/mesheryctl/connection/create`,
 	Example: `
 // Create a new Kubernetes connection using a specific type
 mesheryctl connection create --type aks
@@ -58,6 +60,10 @@ mesheryctl connection create --type minikube
 mesheryctl connection create --type gke --token auth.json
 	`,
 	Args: func(_ *cobra.Command, args []string) error {
+		errMsg := "Usage: mesheryctl connection create --type [" + strings.Join(supportedConnectionTypes, "|") + "]\nRun 'mesheryctl connection create --help' to see detailed help message"
+		if len(args) > 0 {
+			return utils.ErrInvalidArgument(errors.New(errMsg))
+		}
 		if connectionType == "" {
 			return utils.ErrInvalidArgument(fmt.Errorf("connection type is required. Use --type flag to specify the type (%s)", strings.Join(supportedConnectionTypes, "|")))
 		}
@@ -71,7 +77,7 @@ mesheryctl connection create --type gke --token auth.json
 		case "aks":
 			return createAKSConnection()
 		case "eks":
-			return createEKSConnection()
+			return createEKSConnection(cmd.Context())
 		case "gke":
 			return createGKEConnection()
 		case "minikube":
@@ -140,48 +146,97 @@ func createAKSConnection() error {
 	return nil
 }
 
-func createEKSConnection() error {
-	eksCheck := exec.Command("aws", "--version")
-	eksCheck.Stdout = os.Stdout
-	eksCheck.Stderr = os.Stderr
-	err := eksCheck.Run()
-	if err != nil {
-		return errAwsCliNotFound(err)
-
-	}
-
+func createEKSConnection(ctx context.Context) error {
 	utils.Log.Info("Configuring Meshery to access EKS...")
-	var regionName, clusterName string
 
-	regionName, err = getUserPrompt(userPrompt{request: "Please enter the AWS region name:", errorReadingResourceMsg: "AWS region name"})
+	regionName, err := getUserPrompt(userPrompt{
+		request:                 "Please enter the AWS region name:",
+		errorReadingResourceMsg: "AWS region name",
+	})
 	if err != nil {
 		return err
 	}
 
-	clusterName, err = getUserPrompt(userPrompt{request: "Please enter the EKS cluster name:", errorReadingResourceMsg: "EKS cluster name"})
+	clusterName, err := getUserPrompt(userPrompt{
+		request:                 "Please enter the EKS cluster name:",
+		errorReadingResourceMsg: "EKS cluster name",
+	})
 	if err != nil {
 		return err
 	}
 
-	// Build the aws CLI syntax to fetch cluster config in kubeconfig.yaml file
-	eksCmd := exec.Command("aws", "eks", "--region", regionName, "update-kubeconfig", "--name", clusterName, "--kubeconfig", utils.ConfigPath)
-	eksCmd.Stdout = os.Stdout
-	eksCmd.Stderr = os.Stderr
-	// Write EKS compatible config to the filesystem
-	err = eksCmd.Run()
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	requestedContext, err := utils.ProvisionEKSCluster(
+		ctx,
+		regionName,
+		clusterName,
+		utils.ConfigPath,
+	)
 	if err != nil {
+		if errors.Is(err, exec.ErrNotFound) {
+			return errAwsCliNotFound(err)
+		}
 		return errAwsEksGetCredentials(err)
 	}
+
 	utils.Log.Debugf("EKS configuration is written to: %s", utils.ConfigPath)
 
-	// set the token in the chosen context
-	err = setToken()
+	connectionID, err := RegisterEKSContext(utils.ConfigPath, requestedContext)
 	if err != nil {
 		return err
 	}
+
+	utils.Log.Infof("Token set in context %s", requestedContext)
+	utils.Log.Infof("connection_id: %s", connectionID)
 
 	utils.Log.Infof("EKS connection on cluster %s created.", clusterName)
 	return nil
+}
+
+// RegisterEKSContext registers only the requested EKS context.
+func RegisterEKSContext(configFile, requestedContext string) (string, error) {
+	return registerEKSContext(configFile, requestedContext, getContexts, setContext)
+}
+
+// registerEKSContext verifies registration of the requested EKS context
+// without falling back to unrelated contexts. Server-side support for
+// uploaded exec-auth contexts is outside this provisioning workflow.
+func registerEKSContext(
+	configFile, requestedContext string,
+	discover func(string) ([]string, error),
+	register func(string, string) (string, error),
+) (string, error) {
+	if requestedContext == "" {
+		return "", fmt.Errorf("provisioned EKS kubeconfig has no current context")
+	}
+
+	contexts, err := discover(configFile)
+	if err != nil {
+		return "", utils.ErrGetKubernetesContexts(err)
+	}
+
+	if !slices.Contains(contexts, requestedContext) {
+		return "", fmt.Errorf(
+			"local EKS kubeconfig was provisioned, but context %q is not available "+
+				"for registration on Meshery Server; uploaded exec-auth contexts may be skipped",
+			requestedContext,
+		)
+	}
+
+	connectionID, err := register(configFile, requestedContext)
+	if err != nil {
+		return "", utils.ErrSetKubernetesContext(err)
+	}
+
+	if connectionID == "" {
+		return "", fmt.Errorf(
+			"Meshery Server did not confirm registration of EKS context %q",
+			requestedContext,
+		)
+	}
+
+	return connectionID, nil
 }
 
 func createGKEConnection() error {
@@ -292,13 +347,29 @@ func getContexts(configFile string) ([]string, error) {
 	return contextNames, nil
 }
 
-func setContext(configFile, cname string) error {
+// registeredK8sContext is the subset of the server's per-context registration
+// response that the CLI needs. The `/api/system/kubernetes` response
+// (server SaveK8sContextResponse) has no schemas-generated equivalent, so this
+// is a parse-only DTO — not a duplicate of a schemas type.
+type registeredK8sContext struct {
+	Name         string `json:"name"`
+	ConnectionID string `json:"connectionId"`
+}
+
+type saveK8sContextResponse struct {
+	RegisteredContexts []registeredK8sContext `json:"registeredContexts"`
+	ConnectedContexts  []registeredK8sContext `json:"connectedContexts"`
+}
+
+// setContext registers the chosen kubeconfig context with Meshery and returns
+// the id of the connection created (or reused) for that context.
+func setContext(configFile, cname string) (string, error) {
 	contextParams := map[string]string{
 		"contextName": cname,
 	}
 	mctlCfg, err := config.GetMesheryCtl(viper.GetViper())
 	if err != nil {
-		return err
+		return "", err
 	}
 
 	// setContextURL endpoint points to set context
@@ -306,20 +377,44 @@ func setContext(configFile, cname string) error {
 	req, err := utils.UploadFileWithParams(setContextURL, contextParams, utils.ParamName, configFile)
 
 	if err != nil {
-		return utils.ErrUploadFileWithParams(err, configFile)
+		return "", utils.ErrUploadFileWithParams(err, configFile)
 	}
 	res, err := utils.MakeRequest(req)
 	if err != nil {
-		return err
+		return "", err
 	}
 	defer func() { _ = res.Body.Close() }()
 
 	body, err := io.ReadAll(res.Body)
 	if err != nil {
-		return utils.ErrReadResponseBody(err)
+		return "", utils.ErrReadResponseBody(err)
 	}
 	utils.Log.Debugf("Set context API response: %s", string(body))
-	return nil
+
+	var response saveK8sContextResponse
+	if err := json.Unmarshal(body, &response); err != nil {
+		// The context was still registered; only id resolution is best-effort.
+		utils.Log.Debugf("Unable to parse set context response for connection id: %s", err.Error())
+		return "", nil
+	}
+
+	return connectionIDForContext(response, cname), nil
+}
+
+// connectionIDForContext resolves the connection id for the given context name.
+// It returns the id only on an exact name match; when the server does not echo
+// the requested context name it returns "" rather than guessing. A
+// multi-context kubeconfig registers every context, so an arbitrary fallback
+// could surface a different context's id than the one the user selected and
+// mis-target `connection view`/`connection delete`.
+func connectionIDForContext(response saveK8sContextResponse, cname string) string {
+	all := append(append([]registeredK8sContext{}, response.ConnectedContexts...), response.RegisteredContexts...)
+	for _, ctx := range all {
+		if ctx.Name == cname && ctx.ConnectionID != "" {
+			return ctx.ConnectionID
+		}
+	}
+	return ""
 }
 
 // Given the token path, get the context and set the token in the chosen context
@@ -345,12 +440,18 @@ func setToken() error {
 	}
 	utils.Log.Debugf("Chosen context : %s out of the %d available contexts", chosenCtx, len(contexts))
 
-	err = setContext(utils.ConfigPath, chosenCtx)
+	connectionID, err := setContext(utils.ConfigPath, chosenCtx)
 	if err != nil {
 		return utils.ErrSetKubernetesContext(err)
 	}
 
 	utils.Log.Infof("Token set in context %s", chosenCtx)
+	// Emit the created/reused connection id in a stable, parseable form so it
+	// can be fed to `connection view`/`connection delete` (and captured by e2e
+	// tests). The prefix is a documented contract — do not reformat casually.
+	if connectionID != "" {
+		utils.Log.Infof("connection_id: %s", connectionID)
+	}
 	return nil
 }
 

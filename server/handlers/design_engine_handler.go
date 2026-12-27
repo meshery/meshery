@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -20,9 +22,11 @@ import (
 	"github.com/spf13/viper"
 
 	"github.com/meshery/meshery/server/models/pattern/patterns/k8s"
+	"github.com/meshery/meshery/server/models/pattern/planner"
 	patternutils "github.com/meshery/meshery/server/models/pattern/utils"
 
 	"github.com/meshery/meshery/server/models/pattern/stages"
+	meshkiterrors "github.com/meshery/meshkit/errors"
 	"github.com/meshery/meshkit/logger"
 	events "github.com/meshery/meshkit/models/events"
 	meshmodel "github.com/meshery/meshkit/models/meshmodel/registry"
@@ -32,7 +36,9 @@ import (
 	pattern "github.com/meshery/schemas/models/v1beta3/design"
 	"github.com/pkg/errors"
 	kubeerror "k8s.io/apimachinery/pkg/api/errors"
+	meta "k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/client-go/restmapper"
 
 	patternHelpers "github.com/meshery/meshkit/models/patterns"
 )
@@ -72,11 +78,25 @@ func (h *Handler) PatternFileHandler(
 
 	patternFileByte = []byte(payload.PatternFile)
 
-	queryParams, _ := extractBoolQueryParams(r, "dryRun", "skipCRD", "verify", "upgrade")
+	queryParams, err := extractBoolQueryParams(r, "dryRun", "skipCRD", "verify", "upgrade", "wait")
+	if err != nil {
+		h.log.Error(err)
+		writeMeshkitError(rw, err, http.StatusBadRequest)
+		return
+	}
 	isDryRun := queryParams["dryRun"]
 	skipCRDAndOperator := queryParams["skipCRD"]
 	validate := queryParams["verify"]
 	upgradeExistingRelease := queryParams["upgrade"]
+	// wait is opt-in and off by default: without it deploy/undeploy succeed
+	// when the API server accepts each component, as before.
+	waitForReady := queryParams["wait"]
+	waitTimeout, err := extractWaitTimeout(r, waitForReady)
+	if err != nil {
+		h.log.Error(err)
+		writeMeshkitError(rw, err, http.StatusBadRequest)
+		return
+	}
 
 	isDelete := r.Method == http.MethodDelete
 	action := "deploy"
@@ -88,16 +108,15 @@ func (h *Handler) PatternFileHandler(
 	isDesignInAlpha2Format, err := patternutils.IsDesignInAlpha2Format(payload.PatternFile)
 	if err != nil {
 		err = ErrPatternFile(err)
-		event := events.NewEvent().ActedUpon(payload.PatternID).FromSystem(*h.SystemID).FromUser(userID).WithCategory("pattern").WithAction("view").WithDescription("Failed to parse design").WithMetadata(map[string]interface{}{"error": err, "id": payload.PatternID}).Build()
-		_ = provider.PersistEvent(*event, token)
-		go h.config.EventBroadcaster.Publish(userID, event)
+		event := events.NewEvent().ActedUpon(payload.PatternID).FromSystem(*h.SystemID).FromOwner(userID).WithCategory("pattern").WithAction("view").WithDescription("Failed to parse design").WithMetadata(patternErrorEventMetadata(r, payload.PatternID, "", "", err)).Build()
+		h.persistAndPublish(provider, token, userID, event)
 		h.log.Error(err)
-		writeMeshkitError(rw, err, http.StatusInternalServerError)
+		writeMeshkitError(rw, err, http.StatusBadRequest)
 		return
 	}
 
 	if isDesignInAlpha2Format {
-		eventBuilder := events.NewEvent().ActedUpon(patternID).FromSystem(*h.SystemID).FromUser(userID).WithCategory("pattern").WithAction("convert")
+		eventBuilder := events.NewEvent().ActedUpon(patternID).FromSystem(*h.SystemID).FromOwner(userID).WithCategory("pattern").WithAction("convert")
 
 		_, patternFileStr, err := h.convertV1alpha2ToV1beta3(&models.MesheryPattern{
 			ID:          &patternID,
@@ -105,12 +124,16 @@ func (h *Handler) PatternFileHandler(
 		}, eventBuilder)
 
 		event := eventBuilder.Build()
-		_ = provider.PersistEvent(*event, token)
-		go h.config.EventBroadcaster.Publish(userID, event)
+		h.persistAndPublish(provider, token, userID, event)
 
 		if err != nil {
 			h.log.Error(err)
-			writeMeshkitError(rw, err, http.StatusInternalServerError)
+			status := http.StatusInternalServerError
+			switch meshkiterrors.GetCode(err) {
+			case ErrParsePatternCode, ErrConvertPatternCode:
+				status = http.StatusBadRequest
+			}
+			writeMeshkitError(rw, err, status)
 			return
 		}
 		patternFileByte = []byte(patternFileStr)
@@ -156,6 +179,8 @@ func (h *Handler) PatternFileHandler(
 		DryRun:                 isDryRun,
 		SkipCRDAndOperator:     skipCRDAndOperator,
 		UpgradeExistingRelease: upgradeExistingRelease,
+		WaitForReady:           waitForReady,
+		WaitTimeout:            waitTimeout,
 		SkipPrintLogs:          viper.GetBool("DEBUG"),
 		Registry:               h.registryManager,
 		EventBroadcaster:       h.config.EventBroadcaster,
@@ -163,55 +188,54 @@ func (h *Handler) PatternFileHandler(
 	}
 	response, err := _processPattern(opts)
 
-	eventBuilder := events.NewEvent().ActedUpon(patternID).FromUser(userID).FromSystem(*h.SystemID).WithCategory("pattern").WithAction(action)
+	eventBuilder := events.NewEvent().ActedUpon(patternID).FromOwner(userID).FromSystem(*h.SystemID).WithCategory("pattern").WithAction(action)
 
 	if err != nil {
 		err := ErrPatternDeploy(err, patternFile.Name)
-		metadata := map[string]interface{}{
-			"error": err,
-		}
+		// No outcome counts here: the response that comes with an error can
+		// omit targets (a cluster whose client could not be created is skipped
+		// without an outcome), so counts could report a component as succeeded
+		// that never reached every target.
+		metadata := patternErrorEventMetadata(r, patternID, patternFile.Name, string(patternFile.Version), err)
 
 		event := eventBuilder.WithSeverity(events.Error).WithDescription(fmt.Sprintf("Failed to %s design '%s'.", action, patternFile.Name)).WithMetadata(metadata).Build()
-		_ = provider.PersistEvent(*event, token)
-		go h.config.EventBroadcaster.Publish(userID, event)
+		h.persistAndPublish(provider, token, userID, event)
 
 		h.log.Error(err)
 		writeMeshkitError(rw, err, http.StatusInternalServerError)
 		return
 	}
 
-	metadata := map[string]interface{}{
-		"summary": response,
-	}
-
-	serverURL, _ := r.Context().Value(models.MesheryServerURL).(string)
-
-	// NOTE: design_id (snake_case) in this URL is the meshmap extension's URL
-	// query-param contract; flipping it requires a coordinated meshmap-side
-	// change. The metadata map keys below are flipped to canonical camelCase
-	// (event_trackers.metadata wire) but the URL is left as-is until the
-	// extension contract is migrated.
-	viewLink := fmt.Sprintf("%s/extension/meshmap?mode=operator&type=view&design_id=%s", serverURL, patternID)
+	// The raw response embeds every component, so the event carries only its
+	// status and per-component errors.
+	summary := summarizePatternProcessResponse(response)
+	metadata := buildPatternProcessEventMetadata(summary, models.ServerURLFromRequest(r), patternID, patternFile.Name, string(patternFile.Version))
 	description = fmt.Sprintf("%s.", description)
-	metadata["viewLink"] = viewLink
-	metadata["designName"] = patternFile.Name
-	metadata["designId"] = patternID
-
-	var event *events.Event
-	if action == "deploy" || action == "dry-run" {
-		event = eventBuilder.WithSeverity(events.Informational).WithDescription(description).WithMetadata(metadata).Build()
-	} else {
-		event = eventBuilder.WithSeverity(events.Success).WithDescription(description).WithMetadata(metadata).Build()
+	if isDelete {
+		description += ignoredUndeployNotice(patternFile.Components, metadata)
 	}
 
-	_ = provider.PersistEvent(*event, token)
-	go func() {
-		h.config.EventBroadcaster.Publish(userID, event)
+	// action is deploy, undeploy or dry-run; a dry-run event stays Informational.
+	severity := events.Informational
+	if action == "deploy" || action == "undeploy" {
+		addOutcomeCounts(metadata, summary)
+		severity, description = deploymentOutcomeEvent(action, summary, patternFile.Name, description)
+	}
+	event := eventBuilder.WithSeverity(severity).WithDescription(description).WithMetadata(metadata).Build()
 
-	}()
+	h.persistAndPublish(provider, token, userID, event)
 
 	ec := json.NewEncoder(rw)
 	_ = ec.Encode(response)
+}
+
+// patternErrorEventMetadata builds the metadata of a failed pattern event:
+// the design's identity and the MeshKit error, never the design or the
+// request payload.
+func patternErrorEventMetadata(r *http.Request, designID core.Uuid, name, version string, err error) map[string]interface{} {
+	metadata := models.DesignEventIdentity(models.ServerURLFromRequest(r), designID, name, version)
+	metadata["error"] = err
+	return metadata
 }
 
 func _processPattern(opts *patterncore.ProcessPatternOptions) (map[string]interface{}, error) {
@@ -254,6 +278,8 @@ func _processPattern(opts *patterncore.ProcessPatternOptions) (map[string]interf
 			skipPrintLogs:          opts.SkipPrintLogs,
 			skipCrdAndOperator:     opts.SkipCRDAndOperator,
 			upgradeExistingRelease: opts.UpgradeExistingRelease,
+			waitForReady:           opts.WaitForReady,
+			waitTimeout:            opts.WaitTimeout,
 			ctxTokubeconfig:        ctxToconfig,
 			accumulatedMsgs:        []string{},
 			err:                    nil,
@@ -267,7 +293,7 @@ func _processPattern(opts *patterncore.ProcessPatternOptions) (map[string]interf
 			// Add(stages.Import(sip, sap)).
 			Add(stages.Format()).
 			// Add(stages.ServiceIdentifierAndMutator(sip, sap)).
-			Add(stages.Filler(opts.SkipPrintLogs)).
+			Add(stages.FillerFor(sip, opts.SkipPrintLogs)).
 			// Calling this stage `The Validation stage` is a bit deceiving considering
 			// that the validation stage also formats the `data` (chain function parameter) that the
 			// subsequent stages depend on.
@@ -277,6 +303,12 @@ func _processPattern(opts *patterncore.ProcessPatternOptions) (map[string]interf
 			chain.Add(stages.DryRun(sip, sap))
 		}
 		if !opts.DryRun {
+			if opts.WaitForReady {
+				// Reject adapter-provisioned components before anything
+				// is provisioned, not when the plan reaches them after
+				// earlier components have already been applied.
+				chain.Add(sap.rejectAdapterComponentsForWaitStage())
+			}
 			chain.
 				Add(stages.Provision(sip, sap, sap.log))
 			// Removed Persist stage
@@ -299,6 +331,7 @@ func _processPattern(opts *patterncore.ProcessPatternOptions) (map[string]interf
 				sap.err = err
 			}).
 			Process(&stages.Data{
+				Ctx:                           opts.Context,
 				Pattern:                       &opts.Pattern,
 				Other:                         map[string]interface{}{},
 				DeclartionToDefinitionMapping: make(map[core.Uuid]component.ComponentDefinition),
@@ -317,12 +350,12 @@ type serviceInfoProvider struct {
 func (sip *serviceInfoProvider) GetMesheryPatternResource(name, namespace, typ, oamType string) (*core.Uuid, error) {
 	const page = "0"
 	const pageSize = "1"
-	res, err := sip.provider.GetMesheryPatternResources(sip.token, pageSize, page, "", "", name, namespace, typ, oamType)
+	res, err := sip.provider.GetMesheryPatternResources(sip.token, page, pageSize, "", "", name, namespace, typ, oamType)
 	if err != nil {
 		return nil, err
 	}
 
-	if len(res.Resources) > 0 {
+	if res != nil && len(res.Resources) > 0 && res.Resources[0] != nil && res.Resources[0].ID != nil {
 		return res.Resources[0].ID, nil
 	}
 
@@ -346,6 +379,8 @@ type serviceActionProvider struct {
 	// kubecontext     *models.K8sContext
 	skipCrdAndOperator     bool
 	upgradeExistingRelease bool
+	waitForReady           bool
+	waitTimeout            time.Duration
 	skipPrintLogs          bool
 	accumulatedMsgs        []string
 	err                    error
@@ -372,35 +407,75 @@ func (sap *serviceActionProvider) Terminate(err error) {
 func (sap *serviceActionProvider) Mutate(p *pattern.PatternFile) {
 	//TODO: externalize these mutation rules with policies.
 	//1. Enforce the deployment of CRDs before other resources
-	for _, component := range p.Components {
-		if component.Component.Kind == "CustomResourceDefinition" {
-			for _, comp := range p.Components {
-				if comp.Component.Kind != "CustomResourceDefinition" {
-					dependsOnSlice, err := utils.Cast[[]string](comp.Metadata.AdditionalProperties["dependsOn"])
-					if err != nil {
-						err = errors.Wrapf(err, "Failed to cast 'dependsOn' to []string for component %s", comp.DisplayName)
-						sap.log.Error(err)
-						sap.Terminate(err)
-					}
-					dependsOnSlice = append(dependsOnSlice, comp.ID.String())
-					comp.Metadata.AdditionalProperties["dependsOn"] = dependsOnSlice
-				}
+	//
+	// A dependency names another component of the same design by its name, so
+	// each non-CRD component is made to depend on the CRD's name. A component
+	// never depends on itself.
+	for _, crd := range p.Components {
+		if crd.Component.Kind != "CustomResourceDefinition" {
+			continue
+		}
+
+		for _, comp := range p.Components {
+			if comp.Component.Kind == "CustomResourceDefinition" {
+				continue
 			}
+
+			dependsOn, err := planner.DeclaredDependencies(p.Name, comp)
+			if err != nil {
+				sap.log.Error(err)
+				sap.Terminate(err)
+				return
+			}
+
+			if slices.Contains(dependsOn, crd.DisplayName) {
+				continue
+			}
+
+			if comp.Metadata.AdditionalProperties == nil {
+				comp.Metadata.AdditionalProperties = map[string]interface{}{}
+			}
+
+			comp.Metadata.AdditionalProperties["dependsOn"] = append(dependsOn, crd.DisplayName)
 		}
 	}
 }
 
-// v1.StatusApplyConfiguration has deprecated, needed to find a different option to do this
-// NOTE: Currently tied to kubernetes
-// Returns ComponentName->ContextID->Response
+// DryRun executes server-side dry-run validation of the specified components across all target Kubernetes contexts.
+// It pre-scans declared namespaces in the design to handle dependencies and initializes discovery RESTMappers per cluster.
+// Returns ComponentName -> ContextID -> Response.
 func (sap *serviceActionProvider) DryRun(comps []*component.ComponentDefinition) (resp map[string]map[string]patterncore.DryRunResponseWrapper, err error) {
-	for _, cmp := range comps {
-		for ctxID, kc := range sap.ctxTokubeconfig {
-			cl, err := meshkube.New([]byte(kc))
-			if err != nil {
-				return resp, err
+	// 1. Scan all components in the design/pattern and collect declared namespaces
+	declaredNamespaces := collectDeclaredNamespaces(comps)
+
+	// 2. Initialize meshkube.Client and DiscoveryRESTMapper ONCE per target cluster before looping over components
+	type clusterContext struct {
+		client *meshkube.Client
+		mapper meta.RESTMapper
+	}
+	clusters := make(map[string]clusterContext, len(sap.ctxTokubeconfig))
+	for ctxID, kc := range sap.ctxTokubeconfig {
+		cl, err := meshkube.New([]byte(kc))
+		if err != nil {
+			return resp, err
+		}
+		var mapper meta.RESTMapper
+		if cl.KubeClient != nil {
+			gr, err := restmapper.GetAPIGroupResources(cl.KubeClient.Discovery())
+			if len(gr) > 0 {
+				mapper = restmapper.NewDiscoveryRESTMapper(gr)
 			}
-			dResp, err := dryRunComponent(cl, cmp, sap.opIsDelete)
+			if err != nil && sap.log != nil {
+				sap.log.Warn(fmt.Errorf("discovery RESTMapper failed on context %s, falling back to default mapping: %w", ctxID, err))
+			}
+		}
+		clusters[ctxID] = clusterContext{client: cl, mapper: mapper}
+	}
+
+	// 3. Loop over components and dry-run them across initialized clusters
+	for _, cmp := range comps {
+		for ctxID, cluster := range clusters {
+			dResp, err := dryRunComponent(cluster.client, cmp, sap.opIsDelete, cluster.mapper, declaredNamespaces)
 			if err != nil {
 				return resp, err
 			}
@@ -416,12 +491,44 @@ func (sap *serviceActionProvider) DryRun(comps []*component.ComponentDefinition)
 	return
 }
 
-func dryRunComponent(cl *meshkube.Client, cmd *component.ComponentDefinition, isDelete bool) (patterncore.DryRunResponseWrapper, error) {
-	st, ok, err := k8s.DryRunHelper(cl, *cmd, isDelete)
-	dResp := patterncore.DryRunResponseWrapper{Success: ok, Component: cmd}
+// collectDeclaredNamespaces returns the names of the Namespace components declared in the design.
+func collectDeclaredNamespaces(comps []*component.ComponentDefinition) map[string]bool {
+	declaredNamespaces := make(map[string]bool)
+	for _, cmp := range comps {
+		if cmp == nil || !strings.EqualFold(cmp.Component.Kind, "Namespace") {
+			continue
+		}
+		if nsName := getNamespaceNameFromComponent(cmp); nsName != "" {
+			declaredNamespaces[nsName] = true
+		}
+	}
+	return declaredNamespaces
+}
+
+// getNamespaceNameFromComponent returns the name a Namespace component is created with on deploy.
+// meshkit's converter.CreateK8sResourceStructure sets metadata.name to the component's DisplayName and
+// ignores metadata.name in the configuration, so DisplayName is the only name dry-run may register.
+func getNamespaceNameFromComponent(cmp *component.ComponentDefinition) string {
+	if cmp == nil {
+		return ""
+	}
+	return cmp.DisplayName
+}
+
+// dryRunComponent executes dry-run validation for a single component against a Kubernetes cluster client,
+// applying discovery REST mapping and in-design declared namespace suppression options.
+func dryRunComponent(cl *meshkube.Client, cmd *component.ComponentDefinition, isDelete bool, mapper meta.RESTMapper, declaredNamespaces map[string]bool) (patterncore.DryRunResponseWrapper, error) {
+	st, ok, err := k8s.DryRunHelper(cl, *cmd, isDelete, k8s.DryRunOptions{
+		RESTMapper:         mapper,
+		DeclaredNamespaces: declaredNamespaces,
+	})
+	cmpCopy := *cmd
+	dResp := patterncore.DryRunResponseWrapper{Success: ok, Component: &cmpCopy}
 	if ok {
-		dResp.Component.Configuration = filterConfiguration(st)
-	} else if err != nil {
+		if !isDelete {
+			dResp.Component.Configuration = filterConfiguration(st)
+		}
+	} else if err != nil && (len(st) == 0 || st["status"] != "Failure") {
 		dResp.Error = &patterncore.DryRunResponse{Status: err.Error()}
 	} else {
 		dResp.Error = parseDryRunFailure(st, cmd.DisplayName)
@@ -461,7 +568,14 @@ func parseDryRunFailure(settings map[string]interface{}, name string) *patternco
 	dResp.Causes = make([]patterncore.DryRunFailureCause, 0)
 	if kubeStatus.Details != nil && len(kubeStatus.Details.Causes) > 0 {
 		for i, c := range kubeStatus.Details.Causes {
-			msg := longDescription[i+1]
+			var msg string
+			if i+1 < len(longDescription) && longDescription[i+1] != "" {
+				msg = longDescription[i+1]
+			} else if c.Message != "" {
+				msg = c.Message
+			} else {
+				msg = kubeStatus.Message
+			}
 			field := "unknown"
 			typ := "Failure"
 
@@ -503,6 +617,58 @@ func getComponentFieldPathFromK8sFieldPath(path string) (newpath string) {
 	return fmt.Sprintf("%s.%s", "settings", path)
 }
 
+// rejectAdapterComponentsForWaitStage is the chain stage between validation
+// and provisioning that rejects a wait-for-ready design containing
+// adapter-provisioned components. It runs after the Validator stage, which
+// resolves every component's definition, and before the Provision stage, so
+// no component of the design has been applied yet when it fails.
+func (sap *serviceActionProvider) rejectAdapterComponentsForWaitStage() stages.ChainStageFunction {
+	return func(data *stages.Data, err error, next stages.ChainStageNextFunction) {
+		if err != nil {
+			sap.Terminate(err)
+			return
+		}
+		if err := sap.rejectAdapterComponentsForWait(data); err != nil {
+			sap.Terminate(err)
+			return
+		}
+		if next != nil {
+			next(data, nil)
+		}
+	}
+}
+
+// rejectAdapterComponentsForWait names every component of the design that
+// would be provisioned through an adapter, which cannot report readiness.
+// A component is adapter-provisioned exactly when the host the Provision
+// stage would dispatch it to carries a port, mirroring how Provision itself
+// tells the two fulfillment paths apart.
+func (sap *serviceActionProvider) rejectAdapterComponentsForWait(data *stages.Data) error {
+	if sap.registry == nil {
+		return fmt.Errorf("wait-for-ready cannot be checked for adapter-provisioned components without the registry")
+	}
+	var adapterComponents []string
+	for _, comp := range data.Pattern.Components {
+		if comp == nil {
+			continue
+		}
+		definition, ok := data.DeclartionToDefinitionMapping[comp.ID]
+		if !ok {
+			definition = *comp
+		}
+		for _, host := range stages.GenerateHosts(definition, sap.registry) {
+			if _, isAdapter := host.Metadata["port"]; isAdapter {
+				adapterComponents = append(adapterComponents, comp.DisplayName)
+				break
+			}
+		}
+	}
+	if len(adapterComponents) > 0 {
+		return fmt.Errorf("wait-for-ready is not supported for adapter-provisioned components: %s", strings.Join(adapterComponents, ", "))
+	}
+	return nil
+}
+
 func (sap *serviceActionProvider) Provision(ccp stages.CompConfigPair) ([]patterns.DeploymentMessagePerContext, error) { // Marshal the component
 	// jsonComp, err := json.Marshal(ccp.Component)
 	// if err != nil {
@@ -516,10 +682,25 @@ func (sap *serviceActionProvider) Provision(ccp stages.CompConfigPair) ([]patter
 	// 	return nil, fmt.Errorf("failed to serialize the data: %s", err)
 	// }
 
+	if sap.waitForReady {
+		// Adapters apply through gRPC and cannot report readiness, so
+		// waiting there would silently not wait. Fail explicitly instead,
+		// checking every host before provisioning on any of them: a local
+		// host listed first must not apply the component (and return)
+		// before an adapter host is seen. The design-wide check in
+		// rejectAdapterComponentsForWaitStage normally catches this
+		// before provisioning starts; this keeps direct callers honest.
+		for _, host := range ccp.Hosts {
+			if _, isAdapter := host.Metadata["port"]; isAdapter {
+				return nil, fmt.Errorf("wait-for-ready is not supported for adapter-provisioned component %s", ccp.Component.DisplayName)
+			}
+		}
+	}
+
 	msgs := []patterns.DeploymentMessagePerContext{}
 	for _, host := range ccp.Hosts {
 		// Hack until adapters fix the concurrent client
-		// creation issue: https://github.com/layer5io/meshery-adapter-library/issues/32
+		// creation issue: https://github.com/meshery/meshery-adapter-library/issues/32
 		time.Sleep(50 * time.Microsecond)
 		sap.log.Debug("Execute operations on: ", host.Kind)
 
@@ -531,7 +712,12 @@ func (sap *serviceActionProvider) Provision(ccp stages.CompConfigPair) ([]patter
 			for _, v := range sap.ctxTokubeconfig {
 				kconfigs = append(kconfigs, v)
 			}
-			resp, err := patterns.Process(
+			ctx := ccp.Context
+			if ctx == nil {
+				ctx = context.TODO()
+			}
+			resp, err := patterns.ProcessWithOptions(
+				ctx,
 				kconfigs,
 				[]component.ComponentDefinition{ccp.Component},
 				sap.opIsDelete,
@@ -542,6 +728,7 @@ func (sap *serviceActionProvider) Provision(ccp stages.CompConfigPair) ([]patter
 				host,
 				sap.skipCrdAndOperator,
 				sap.upgradeExistingRelease,
+				k8s.DeployOptions{WaitForReady: sap.waitForReady, WaitTimeout: sap.waitTimeout},
 			)
 			return resp, err
 		}
@@ -556,58 +743,75 @@ func (sap *serviceActionProvider) Provision(ccp stages.CompConfigPair) ([]patter
 			return nil, fmt.Errorf("error execute operation on %v: %v", host, err)
 		}
 
-		addr := hostName
-		if hostPort != 0 {
-			addr += ":" + strconv.Itoa(hostPort)
+		ctx := ccp.Context
+		if ctx == nil {
+			ctx = context.TODO()
 		}
-		// Create mesh client
-		mClient, err := meshes.CreateClient(
-			context.TODO(),
-			addr,
-		)
+		msg, err := sap.provisionOnAdapter(ctx, hostName, hostPort, ccp.Component)
 		if err != nil {
-			return nil, fmt.Errorf("error creating a mesh client: %v", err)
-		}
-		defer func() {
-			_ = mClient.Close()
-		}()
-
-		// Else it is an  adapter call
-		//TODO: Accommodate gRPC calls to use context mapping with kubeconfig
-		var kconfigs []string
-		for _, v := range sap.ctxTokubeconfig {
-			kconfigs = append(kconfigs, v)
-		}
-		compStr, err := utils.Marshal(ccp.Component)
-		if err != nil {
-			err = errors.Wrapf(err, "error marshalling component \"%s\" of type : %s", ccp.Component.DisplayName, ccp.Component.Component.Kind)
 			return nil, err
 		}
-		resp, err := mClient.MClient.Provision(context.TODO(), &meshes.ProvisionRequest{
-			Username:     sap.userID,
-			DeleteOp:     sap.opIsDelete,
-			KubeConfigs:  kconfigs,
-			Declarations: []string{compStr},
-		})
-		sucess := err == nil
-		msgs = append(msgs, patterns.DeploymentMessagePerContext{
-			SystemName: hostName,
-			Location:   fmt.Sprintf("%s:%s", hostName, strconv.Itoa(hostPort)),
-			Summary: []patterns.DeploymentMessagePerComp{
-				{
-					Kind:       ccp.Component.Component.Kind,
-					Model:      ccp.Component.Model.Name,
-					CompName:   ccp.Component.DisplayName,
-					DesignName: sap.patternName,
-					Success:    sucess,
-					Message:    resp.GetMessage(),
-					Error:      err,
-				},
-			},
-		})
+		msgs = append(msgs, msg)
 	}
 
 	return msgs, nil
+}
+
+// provisionOnAdapter provisions comp through one gRPC adapter, closing its client
+// on return so hosts do not hold connections open until Provision ends.
+func (sap *serviceActionProvider) provisionOnAdapter(ctx context.Context, hostName string, hostPort int, comp component.ComponentDefinition) (patterns.DeploymentMessagePerContext, error) {
+	if ctx == nil {
+		ctx = context.TODO()
+	}
+	addr := hostName
+	if hostPort != 0 {
+		addr += ":" + strconv.Itoa(hostPort)
+	}
+	// Create mesh client
+	mClient, err := meshes.CreateClient(
+		ctx,
+		addr,
+	)
+	if err != nil {
+		return patterns.DeploymentMessagePerContext{}, fmt.Errorf("error creating a mesh client: %v", err)
+	}
+	defer func() {
+		_ = mClient.Close()
+	}()
+
+	// Else it is an  adapter call
+	//TODO: Accommodate gRPC calls to use context mapping with kubeconfig
+	var kconfigs []string
+	for _, v := range sap.ctxTokubeconfig {
+		kconfigs = append(kconfigs, v)
+	}
+	compStr, err := utils.Marshal(comp)
+	if err != nil {
+		err = errors.Wrapf(err, "error marshalling component \"%s\" of type : %s", comp.DisplayName, comp.Component.Kind)
+		return patterns.DeploymentMessagePerContext{}, err
+	}
+	resp, err := mClient.MClient.Provision(ctx, &meshes.ProvisionRequest{
+		Username:     sap.userID,
+		DeleteOp:     sap.opIsDelete,
+		KubeConfigs:  kconfigs,
+		Declarations: []string{compStr},
+	})
+	success := err == nil
+	return patterns.DeploymentMessagePerContext{
+		SystemName: hostName,
+		Location:   fmt.Sprintf("%s:%s", hostName, strconv.Itoa(hostPort)),
+		Summary: []patterns.DeploymentMessagePerComp{
+			{
+				Kind:       comp.Component.Kind,
+				Model:      comp.Model.Name,
+				CompName:   comp.DisplayName,
+				DesignName: sap.patternName,
+				Success:    success,
+				Message:    resp.GetMessage(),
+				Error:      err,
+			},
+		},
+	}, nil
 }
 
 // func (sap *serviceActionProvider) Persist(name string, svc patterncore.Service, isUpdate bool) error {
@@ -636,3 +840,44 @@ func (sap *serviceActionProvider) Provision(ccp stages.CompConfigPair) ([]patter
 // 		svc.ID.String(),
 // 	)
 // }
+
+// maxWaitTimeout caps a caller-supplied waitTimeout. The wait holds the
+// deploy request open, so an unbounded value (waitTimeout=24h) would pin
+// it far past any rollout worth waiting for.
+const maxWaitTimeout = 30 * time.Minute
+
+// extractWaitTimeout reads the optional waitTimeout query parameter (a Go
+// duration such as "90s" or "2m") bounding a wait-for-ready deploy. Absent
+// means the deploy default. It is only meaningful together with wait=true,
+// so without wait the parameter is ignored entirely rather than validated:
+// a stray or stale waitTimeout must not fail a deploy that is not waiting.
+func extractWaitTimeout(r *http.Request, waitForReady bool) (time.Duration, error) {
+	if !waitForReady {
+		return 0, nil
+	}
+	// Parse the pair directly: URL.Query() silently drops a pair whose
+	// percent-encoding is malformed (waitTimeout=%zz), which would fall
+	// back to the default timeout instead of rejecting the invalid value.
+	raw := ""
+	for _, pair := range strings.Split(r.URL.RawQuery, "&") {
+		rawName, rawValue, _ := strings.Cut(pair, "=")
+		name, err := url.QueryUnescape(rawName)
+		if err != nil || name != "waitTimeout" {
+			continue
+		}
+		value, err := url.QueryUnescape(rawValue)
+		if err != nil {
+			return 0, ErrInvalidWaitTimeout(rawValue)
+		}
+		raw = value
+		break
+	}
+	if raw == "" {
+		return 0, nil
+	}
+	timeout, err := time.ParseDuration(raw)
+	if err != nil || timeout <= 0 || timeout > maxWaitTimeout {
+		return 0, ErrInvalidWaitTimeout(raw)
+	}
+	return timeout, nil
+}

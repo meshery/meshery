@@ -72,7 +72,7 @@ You are an **Expert-Level Software Engineer** specializing in DevOps, CI/CD, and
 When generating or modifying GitHub Actions workflows (YAML), you must adhere to the following strict standards:
 
 ### 1. Triggers and Inputs
-* **Manual Dispatch:** Every workflow **must** include the `workflow_dispatch:` trigger to facilitate manual testing and operations.
+* **Manual Dispatch:** Every workflow **must** include the `workflow_dispatch:` trigger to facilitate manual testing and operations, **except** a workflow that runs with privileged credentials or secrets on an untrusted event such as `pull_request_target`. `workflow_dispatch` accepts a `ref`, so on such a workflow a dispatcher could run a non-default branch's workflow definition with the base repository's token and secrets. Gate those workflows on trusted events only and do not add `workflow_dispatch`.
 * **Input Introspection:** The first step of every job must be a debugging step that prints all inputs and relevant context variables to the logs for introspection.
     * *Note:* Ensure secrets are masked, but print non-sensitive inputs clearly.
 
@@ -80,23 +80,7 @@ When generating or modifying GitHub Actions workflows (YAML), you must adhere to
 * **Email Notifications:** You must implement a mechanism to send email alerts upon workflow `failure`. Do not rely solely on GitHub's default notifications. Use a standard SMTP action or a script to trigger this.
 * **Status Commenting:** You must liberally utilize comments on the associated PR or Issue to communicate workflow status.
 
-### 3. The "Cloud Comment" Standard
-You are required to use the specific custom action `layer5labs/meshery-extensions-packages/.github/actions/cloud-comment` for automated commenting within workflows.
-* **Usage:** Use this action to post results, welcome messages, or error logs back to the user.
-* **Syntax:**
-    ```yaml
-    - name: Post Workflow Status
-      uses: layer5labs/meshery-extensions-packages/.github/actions/cloud-comment@master
-      with:
-        # Define necessary inputs based on the specific context (e.g., token, pr_number, body)
-        github-token: ${{ secrets.GITHUB_TOKEN }}
-        body: |
-          ### Workflow Update 🚀
-          Status: ${{ job.status }}
-          Job: ${{ github.job }}
-    ```
-
-### 4. Infrastructure & Network Awareness
+### 3. Infrastructure & Network Awareness
 * **Environment Setup:** Before writing workflow logic, analyze if the task requires access to internal resources. If so, verify and suggest the setup of:
     * IP Allow-listing on firewalls.
     * OIDC configuration for cloud providers (AWS/GCP/Azure).
@@ -163,13 +147,6 @@ jobs:
 
       - name: [Core Logic]
         # Implementation...
-
-      - name: 📢 Report Status
-        if: always()
-        uses: layer5labs/meshery-extensions-packages/.github/actions/cloud-comment@master
-        with:
-          github-token: ${{ secrets.GH_ACCESS_TOKEN }}
-          body: "Job finished with status: ${{ job.status }}"
 
       - name: 🚨 Email Alert on Failure
         if: failure()

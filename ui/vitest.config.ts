@@ -11,22 +11,77 @@ export default defineConfig({
     include: ['**/__tests__/**/*.test.{ts,tsx}', '**/*.test.{ts,tsx}'],
     exclude: ['node_modules', '.next', 'out', 'tests/e2e'],
     css: false,
+    typecheck: {
+      enabled: true,
+      tsconfig: './tsconfig.typecheck.json',
+      include: ['types/patterns.test.ts'],
+    },
+    // @mui/x-internals ships ESM that imports a directory path from
+    // core-js-pure, which Node's ESM resolver rejects. Inlining these lets
+    // Vite transform them instead. Needed by any test that mounts a real
+    // MUI-backed form.
+    server: {
+      deps: {
+        inline: [/@mui\//, /@sistent\//, /@rjsf\//, /core-js-pure/],
+      },
+    },
+    coverage: {
+      provider: 'v8',
+      reporter: ['text', 'html', 'json-summary', 'json'],
+      reportsDirectory: './coverage',
+      exclude: [
+        'node_modules/**',
+        '.next/**',
+        'out/**',
+        'tests/e2e/**',
+        '**/*.config.{js,ts}',
+        '**/*.d.ts',
+        '**/__tests__/**',
+        '**/*.test.{ts,tsx}',
+        'scripts/**',
+        'public/**',
+        'docs/**',
+        'assets/icons/**',
+        'graphql/**/*.{ts,tsx}',
+        '**/*.stories.{ts,tsx}',
+        'next-env.d.ts',
+        'ui_dev_server.js',
+        'tsconfig.tsbuildinfo',
+      ],
+      include: [
+        'components/**/*.{ts,tsx}',
+        'utils/**/*.{ts,tsx}',
+        'lib/**/*.{ts,tsx}',
+        'rtk-query/**/*.{ts,tsx}',
+        'store/**/*.{ts,tsx}',
+        'machines/**/*.{ts,tsx}',
+        'pages/**/*.{ts,tsx}',
+        'api/**/*.{ts,tsx}',
+      ],
+    },
   },
   resolve: {
     alias: {
       '@/components': path.resolve(__dirname, './components'),
+      '@/graphql': path.resolve(__dirname, './graphql'),
       '@/utils': path.resolve(__dirname, './utils'),
       '@/rtk-query': path.resolve(__dirname, './rtk-query'),
       '@/constants': path.resolve(__dirname, './constants'),
       '@/api': path.resolve(__dirname, './api'),
       '@/assets': path.resolve(__dirname, './assets'),
-      '@/themes': path.resolve(__dirname, './themes'),
       '@/theme': path.resolve(__dirname, './theme'),
       '@/store': path.resolve(__dirname, './store'),
       // Non-@ aliases used by the codebase
       lib: path.resolve(__dirname, './lib'),
       css: path.resolve(__dirname, './css'),
       machines: path.resolve(__dirname, './machines'),
+      // Bare specifiers the codebase imports directly (e.g.
+      // `utils/hooks/useNotification`). tsconfig.json resolves them through
+      // `baseUrl: "."`; without these aliases any test that mounts such a
+      // component fails to resolve.
+      utils: path.resolve(__dirname, './utils'),
+      assets: path.resolve(__dirname, './assets'),
+      'rtk-query': path.resolve(__dirname, './rtk-query'),
     },
   },
 });

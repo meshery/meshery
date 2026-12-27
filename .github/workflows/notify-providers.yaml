@@ -9,29 +9,50 @@ on:
       - 'docs/**'
       - 'mesheryctl/**'
 
+permissions:
+  contents: read
+
 jobs:
   notify-remote-provider-build:
     name: Notify Remote Providers of Release
     if: github.repository == 'meshery/meshery'
     runs-on: ubuntu-24.04
+    timeout-minutes: 10
     steps:
-    - name: trigger plugins for edge
-      if: startsWith(github.ref, 'refs/tags/') != true && success()
-      uses: layer5io/trigger-remote-provider-action@master
+    - name: Trigger extensions build for edge
+      if: github.event_name != 'pull_request' && startsWith(github.ref, 'refs/tags/') != true && success()
+      uses: benc-uk/workflow-dispatch@31e2b3319479a63f0ab15bf800eff9e913504e26 # v1.3.2
       with:
-        name: "Build and Publish"
-        repo: layer5labs/meshery-extensions
+        workflow: Build and Release Extensions
+        repo: meshery-extensions/meshery-extensions-packages
         token: ${{ secrets.GH_ACCESS_TOKEN }}
-        version: master
-    - name: set env
+        ref: master
+        inputs: '{"version": "master"}'
+    - name: Set release tag
       if: github.event_name != 'pull_request' && startsWith(github.ref, 'refs/tags/') && success()
       id: vars
-      run: echo "tag=${GITHUB_REF#refs/*/}" >> $GITHUB_OUTPUT
-    - name: trigger plugins for release
+      run: |
+        set -euo pipefail
+        tag="${GITHUB_REF_NAME:-${GITHUB_REF#refs/tags/}}"
+        if [ -z "$tag" ] || ! [[ "$tag" =~ ^v[A-Za-z0-9._-]+$ ]] || [[ "$tag" == *".."* ]]; then
+          echo "::error::Invalid release tag for provider notification: ${tag}"
+          exit 1
+        fi
+        inputs_json="$(jq -nc --arg version "$tag" '{version: $version}')"
+        {
+          echo "tag<<EOF_TAG"
+          printf '%s\n' "$tag"
+          echo "EOF_TAG"
+          echo "inputs_json<<EOF_INPUTS_JSON"
+          printf '%s\n' "$inputs_json"
+          echo "EOF_INPUTS_JSON"
+        } >> "$GITHUB_OUTPUT"
+    - name: Trigger extensions build for release
       if: github.event_name != 'pull_request' && startsWith(github.ref, 'refs/tags/') && success()
-      uses: layer5io/trigger-remote-provider-action@master
+      uses: benc-uk/workflow-dispatch@31e2b3319479a63f0ab15bf800eff9e913504e26 # v1.3.2
       with:
-        name: "Build and Publish"
-        repo: layer5labs/meshery-extensions
+        workflow: Build and Release Extensions
+        repo: meshery-extensions/meshery-extensions-packages
         token: ${{ secrets.GH_ACCESS_TOKEN }}
-        version: ${{ steps.vars.outputs.tag }}
+        ref: master
+        inputs: ${{ steps.vars.outputs.inputs_json }}

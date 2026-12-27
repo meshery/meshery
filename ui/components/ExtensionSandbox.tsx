@@ -1,8 +1,8 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { useDispatch, useSelector } from 'react-redux';
 import normalizeURI from '../utils/normalizeURI';
 import ExtensionPointSchemaValidator from '../utils/ExtensionPointSchemaValidator';
-import LoadingScreen from './LoadingComponents/LoadingComponent';
+import LoadingScreen from './shared/LoadingState/LoadingComponent';
 import { toggleDrawer } from '@/store/slices/mesheryUi';
 import type {
   NavigatorSchema,
@@ -11,7 +11,7 @@ import type {
   CollaboratorSchema,
   FullPageExtensionSchema,
 } from '../utils/ExtensionPointSchemaValidator';
-import type { RootState } from '@/store/store';
+import type { RootState } from '../store';
 
 /**
  * getPath returns the current pathname
@@ -224,24 +224,28 @@ const ExtensionSandbox = React.memo<ExtensionSandboxProps>(
       NavigatorSchema[] | UserPrefSchema[] | AccountSchema[] | CollaboratorSchema[]
     >([]);
     const [isLoading, setIsLoading] = useState<boolean>(true);
-    const { capabilitiesRegistry, isDrawerCollapsed } = useSelector((state: RootState) => state.ui);
+    const { providerCapabilities, isDrawerCollapsed } = useSelector((state: RootState) => state.ui);
     const dispatch = useDispatch();
 
+    // First-commit-only guard (matching the original mount-only effect) so manual
+    // drawer expansion is never overridden on subsequent renders.
+    const hasCheckedInitialDrawerCollapseRef = useRef(false);
+
     // close the drawer when extension is loaded/mounted
-    useEffect(
-      () => {
-        if (type === 'navigator' && !isDrawerCollapsed) {
-          dispatch(toggleDrawer({ isDrawerCollapsed: true }));
-        }
-      },
-      // no dependencies  is intentional as this needs to only run on component mount .
-      [],
-    );
+    useEffect(() => {
+      if (hasCheckedInitialDrawerCollapseRef.current) {
+        return;
+      }
+      hasCheckedInitialDrawerCollapseRef.current = true;
+      if (type === 'navigator' && !isDrawerCollapsed) {
+        dispatch(toggleDrawer({ isDrawerCollapsed: true }));
+      }
+    }, [dispatch, isDrawerCollapsed, type]);
 
     useEffect(() => {
-      if (capabilitiesRegistry && capabilitiesRegistry.extensions) {
+      if (providerCapabilities && providerCapabilities.extensions) {
         try {
-          const extensionData = capabilitiesRegistry.extensions[type];
+          const extensionData = providerCapabilities.extensions[type];
           const processedData = ExtensionPointSchemaValidator(type)(extensionData);
           setExtension(processedData);
           setIsLoading(false);
@@ -258,7 +262,7 @@ const ExtensionSandbox = React.memo<ExtensionSandboxProps>(
         setExtension([]);
         setIsLoading(true);
       };
-    }, [type, capabilitiesRegistry]);
+    }, [type, providerCapabilities]);
 
     const renderContent = (): React.ReactNode => {
       if (isLoading) {

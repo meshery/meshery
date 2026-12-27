@@ -13,7 +13,7 @@ import (
 	"github.com/spf13/viper"
 )
 
-// Generic function to fetch data from Mesehry server needs to be type of meshery data ApiResponse
+// Fetch sends a GET request to the given URL and unmarshals the JSON response body into T.
 func Fetch[T any](url string) (*T, error) {
 	resp, err := makeRequest(url, http.MethodGet, nil, nil)
 	if err != nil {
@@ -45,6 +45,12 @@ func Delete(url string) (*http.Response, error) {
 // headers may be nil. Header keys/values will be added to the http.Request before dispatch.
 func Add(url string, body io.Reader, headers map[string]string) (*http.Response, error) {
 	return makeRequest(url, http.MethodPost, body, headers)
+}
+
+// Update sends a PUT request to the given URL path with the provided body and optional headers.
+// headers may be nil. Header keys/values will be added to the http.Request before dispatch.
+func Update(url string, body io.Reader, headers map[string]string) (*http.Response, error) {
+	return makeRequest(url, http.MethodPut, body, headers)
 }
 
 func GenerateDataFromBodyResponse[T any](response *http.Response) (*T, error) {
@@ -100,7 +106,8 @@ func makeRequest(urlPath string, httpMethod string, body io.Reader, headers map[
 	resp, err := utils.MakeRequest(req)
 	if err != nil {
 		if errors.GetCode(err) == utils.ErrFailRequestCode {
-			endpoint := mctlCfg.Contexts[mctlCfg.CurrentContext].Endpoint
+			currentContext := mctlCfg.Contexts[mctlCfg.CurrentContext]
+			endpoint := currentContext.GetEndpoint()
 			errCtx := fmt.Sprintf("Unable to connect to Meshery server at %s (current context).", endpoint)
 			failedReqErr := utils.ErrFailRequest(fmt.Errorf("%s", errCtx))
 			errRemediation := errors.GetRemedy(failedReqErr)
@@ -114,6 +121,14 @@ func makeRequest(urlPath string, httpMethod string, body io.Reader, headers map[
 }
 
 func generateErrorReferenceDetails(referenceCodeName, code string) string {
-	codeNumber := strings.Split(code, "-")[1]
+	codeNumber := code
+	if idx := strings.LastIndex(code, "-"); idx != -1 {
+		if suffix := code[idx+1:]; suffix != "" {
+			codeNumber = suffix
+		}
+	}
+	if codeNumber == "" {
+		return fmt.Sprintf("\nFor additional details see https://docs.meshery.io/reference/error-codes#%s", referenceCodeName)
+	}
 	return fmt.Sprintf("\nFor additional details see https://docs.meshery.io/reference/error-codes#%s-%s", referenceCodeName, codeNumber)
 }

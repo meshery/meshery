@@ -1,8 +1,11 @@
 package models
 
 import (
+	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/meshery/schemas/models/core"
 
@@ -11,7 +14,9 @@ import (
 	"github.com/meshery/meshery/server/models/connections"
 	"github.com/meshery/meshery/server/models/environments"
 	"github.com/meshery/meshkit/database"
+	mkerrors "github.com/meshery/meshkit/errors"
 	schemasConnection "github.com/meshery/schemas/models/v1beta3/connection"
+	schemasEnv "github.com/meshery/schemas/models/v1beta3/environment"
 	"gorm.io/gorm"
 )
 
@@ -53,34 +58,82 @@ func (cp *ConnectionPersister) GetConnections(search, order string, page, pageSi
 		query = query.Where("type IN (?)", connType)
 	}
 
-	dynamicKeys := []string{"type", "sub_type"}
+	// Accept the connection_type alias while querying the persisted `type` column
+	// (schemas v1.3.152 maps ConnectionType onto `type`).
+	// The existing filter syntax is "key value"; JSON objects are also accepted.
+	var jsonFilter map[string]string
+	if json.Unmarshal([]byte(filter), &jsonFilter) == nil && jsonFilter != nil {
+		for _, key := range []string{"type", "connection_type", "sub_type"} {
+			if value, ok := jsonFilter[key]; ok {
+				column := key
+				if key == "connection_type" {
+					column = "type"
+				}
+				query = query.Where(column+" = ?", value)
+			}
+		}
+	} else {
+		if filter == "connection_type" || strings.HasPrefix(filter, "connection_type ") {
+			filter = "type" + strings.TrimPrefix(filter, "connection_type")
+		}
+		query = utils.ApplyFilters(query, filter, []string{"type", "sub_type"})
+	}
 
-	// Apply filters using the utility function
-	query = utils.ApplyFilters(query, filter, dynamicKeys)
-
-	query = query.Order(order)
+	// id breaks ties in the requested column so offset pages never overlap or skip rows.
+	query = query.Order(order).Order("id asc")
 	count := int64(0)
 
 	connectionsFetched := []*connections.Connection{}
-	query.Table("connections").Count(&count)
-	Paginate(uint(page), uint(pageSize))(query).Find(&connectionsFetched)
+	if err := query.Table("connections").Count(&count).Error; err != nil {
+		return nil, ErrDBRead(err)
+	}
+	if err := Paginate(uint(page), uint(pageSize))(query).Find(&connectionsFetched).Error; err != nil {
+		return nil, ErrDBRead(err)
+	}
 
-	for _, connectionFetched := range connectionsFetched {
-		// Declare a fresh slice per iteration so GORM's Find(&slice)
-		// populates a distinct underlying array for each connection. If
-		// the slice were hoisted out of the loop, all connections would
-		// end up sharing the same header and subsequent iterations would
-		// clobber earlier results.
-		environmentsFetched := []*environments.EnvironmentData{}
-		cp.DB.Table("environment_connection_mappings").Joins("LEFT JOIN environments ON environments.id = environment_connection_mappings.environment_id").Select("environments.*").
-			Where("connection_id = ?", connectionFetched.ID).
-			Find(&environmentsFetched)
+	// Batch-load environments for all connections on the page in a single
+	// query rather than issuing one query per connection (N+1 problem).
+	if len(connectionsFetched) > 0 {
+		connectionIDs := make([]core.Uuid, len(connectionsFetched))
+		for i, conn := range connectionsFetched {
+			connectionIDs[i] = conn.ID
+		}
 
-		connectionFetched.Environments = environmentsFetched
+		// envWithConnID augments EnvironmentData with the join-table's
+		// connection_id so we can group results after scanning.
+		type envWithConnID struct {
+			environments.EnvironmentData
+			ConnectionID core.Uuid `gorm:"column:connection_id"`
+		}
+
+		var envMappings []envWithConnID
+		if err := cp.DB.Table("environment_connection_mappings").
+			Joins("LEFT JOIN environments ON environments.id = environment_connection_mappings.environment_id").
+			Select("environments.*, environment_connection_mappings.connection_id").
+			Where("environment_connection_mappings.connection_id IN ?", connectionIDs).
+			Find(&envMappings).Error; err != nil {
+			return nil, fmt.Errorf("error fetching environments for connections: %v", err)
+		}
+
+		envsByConnID := make(map[core.Uuid][]*environments.EnvironmentData)
+		for i := range envMappings {
+			connID := envMappings[i].ConnectionID
+			envsByConnID[connID] = append(envsByConnID[connID], &envMappings[i].EnvironmentData)
+		}
+
+		for _, conn := range connectionsFetched {
+			conn.Environments = envsByConnID[conn.ID]
+			if conn.Environments == nil {
+				conn.Environments = []*environments.EnvironmentData{}
+			}
+		}
 	}
 	statusSummary, err := cp.getConnectionsStatusSummary()
 	if err != nil {
-		return nil, err
+		if code := mkerrors.GetCode(err); code != "" && code != "None" {
+			return nil, err
+		}
+		return nil, ErrDBRead(err)
 	}
 
 	connectionsPage := &connections.ConnectionPage{
@@ -123,6 +176,23 @@ func (cp *ConnectionPersister) getConnectionsStatusSummary() (*map[schemasConnec
 	return &summary, nil
 }
 
+// SaveConnection inserts a connection, or updates the stored one when its ID
+// already exists.
+//
+// An existing connection of any kind but Kubernetes is updated, as Meshery
+// Cloud's POST /integrations/connections does: a supplied credential replaces
+// the linked one (a nil or zero one keeps it), a supplied name, type or subtype
+// replaces the stored one, and the metadata is always replaced. A Kubernetes
+// connection's ID is derived from its cluster, so the same cluster is saved
+// again on every kubeconfig import and context refresh: it keeps its stored
+// details (per-cluster settings such as the MeshSync deployment mode live in
+// its metadata), takes a supplied credential, and has empty details filled in.
+// A row stored without a kind takes the incoming kind and follows that kind's
+// rules; when the incoming kind is omitted too, it only has empty details
+// filled in.
+// Saving never changes a stored status, which is the state machine's to
+// change; a row stored without one has it filled in. An ID stored as another
+// kind is refused with ErrConnectionKindConflict.
 func (cp *ConnectionPersister) SaveConnection(connection *connections.Connection) (*connections.Connection, error) {
 	if connection.ID == uuid.Nil {
 		id, err := uuid.NewV4()
@@ -133,42 +203,243 @@ func (cp *ConnectionPersister) SaveConnection(connection *connections.Connection
 	}
 
 	err := cp.DB.Transaction(func(tx *gorm.DB) error {
-		existingConnection := connections.Connection{}
-
-		// Check if there is already an entry for this context
-		if err := tx.First(&existingConnection, "id = ?", connection.ID).Error; err == nil {
+		// The first statement is a write, so the transaction holds SQLite's
+		// write lock from here on, even when it matches no row. Everything
+		// after it reads current data: under WAL, a transaction that reads
+		// first and then writes fails with SQLITE_BUSY_SNAPSHOT when another
+		// writer commits in between.
+		updated, err := updateExistingConnection(tx, connection)
+		if err != nil {
 			return err
 		}
+		if updated {
+			if err := fillInMissingStatus(tx, connection); err != nil {
+				return err
+			}
+			return reloadConnection(tx, connection)
+		}
 
-		return tx.Save(&connection).Error
+		existingConnection := connections.Connection{}
+		if err := tx.First(&existingConnection, "id = ?", connection.ID).Error; err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				if err := tx.Create(connection).Error; err != nil {
+					return ErrDBCreate(err)
+				}
+				return nil
+			}
+			// Only a missing row may lead to an insert: going ahead on any
+			// other failure would overwrite the stored row with the payload.
+			return ErrDBRead(err)
+		}
+		if kindsConflict(existingConnection.Kind, connection.Kind) {
+			return ErrConnectionKindConflict(connection.ID, existingConnection.Kind, connection.Kind)
+		}
+		// updateExistingConnection updates every row whose details a save
+		// replaces. Reaching here with one means that update missed it;
+		// completing the row instead would report success without replacing
+		// the stored details.
+		if replacesDetails(existingConnection.Kind, connection.Kind) {
+			return ErrDBPut(fmt.Errorf("connection %s of kind %q was not updated", connection.ID, existingConnection.Kind))
+		}
+
+		// A Kubernetes connection, or a row stored without a kind and saved
+		// with an omitted kind or as Kubernetes.
+		completed, columns := completeStoredConnection(existingConnection, *connection)
+		if len(columns) > 0 {
+			completed.UpdatedAt = time.Now()
+			columns = append(columns, "UpdatedAt")
+			if err := tx.Model(&completed).Select(columns).Updates(&completed).Error; err != nil {
+				return ErrDBPut(err)
+			}
+		}
+		if existingConnection.Status == "" && connection.Status != "" {
+			if err := fillInMissingStatus(tx, connection); err != nil {
+				return err
+			}
+			completed.Status = connection.Status
+		}
+		*connection = completed
+		return nil
 	})
 
 	return connection, err
 }
 
+// updateExistingConnection overwrites the stored connection with connection's
+// ID with connection's details in one statement, when that row is of
+// connection's kind and is not Kubernetes (an omitted kind matches any such
+// row). A row stored without a kind is also overwritten, and given
+// connection's kind, when that kind is set and not Kubernetes. It reports
+// whether a row was updated.
+func updateExistingConnection(tx *gorm.DB, connection *connections.Connection) (bool, error) {
+	var credentialID any // NULL keeps the linked credential
+	if connection.CredentialID != nil && *connection.CredentialID != uuid.Nil {
+		credentialID = *connection.CredentialID
+	}
+	res := tx.Model(&connections.Connection{}).
+		Where("id = ? AND lower(COALESCE(kind, '')) <> ?", connection.ID, kubernetesKind).
+		Where("(kind <> '' AND (? = '' OR lower(kind) = lower(?))) OR (COALESCE(kind, '') = '' AND ?)",
+			connection.Kind, connection.Kind, replacesDetails("", connection.Kind)).
+		UpdateColumns(map[string]any{
+			"kind":          gorm.Expr("COALESCE(NULLIF(kind, ''), ?)", connection.Kind),
+			"credential_id": gorm.Expr("COALESCE(?, credential_id)", credentialID),
+			"name":          gorm.Expr("COALESCE(NULLIF(?, ''), name)", connection.Name),
+			"type":          gorm.Expr("COALESCE(NULLIF(?, ''), type)", connection.ConnectionType),
+			"sub_type":      gorm.Expr("COALESCE(NULLIF(?, ''), sub_type)", connection.SubType),
+			"metadata":      connection.Metadata,
+			"updated_at":    time.Now(),
+		})
+	if res.Error != nil {
+		return false, ErrDBPut(res.Error)
+	}
+	return res.RowsAffected > 0, nil
+}
+
+const kubernetesKind = "kubernetes"
+
+// replacesDetails reports whether saving a connection of incomingKind replaces
+// the details of a row stored as storedKind, given that the kinds do not
+// conflict. The stored kind decides, or the incoming one when the row has none;
+// Kubernetes connections and rows left without any kind keep their details.
+func replacesDetails(storedKind, incomingKind string) bool {
+	kind := storedKind
+	if kind == "" {
+		kind = incomingKind
+	}
+	return kind != "" && !sameKind(kind, kubernetesKind)
+}
+
+// sameKind reports whether two kinds are equal ignoring ASCII case. It folds
+// only ASCII letters, as SQLite's lower() does, so it classifies a kind
+// exactly as the SQL in updateExistingConnection does. strings.EqualFold also
+// folds non-ASCII letters (U+212A KELVIN SIGN matches "k"), which would let Go
+// and SQL disagree on whether a row is Kubernetes.
+func sameKind(a, b string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := 0; i < len(a); i++ {
+		x, y := a[i], b[i]
+		if 'A' <= x && x <= 'Z' {
+			x += 'a' - 'A'
+		}
+		if 'A' <= y && y <= 'Z' {
+			y += 'a' - 'A'
+		}
+		if x != y {
+			return false
+		}
+	}
+	return true
+}
+
+// kindsConflict reports whether a connection stored as storedKind cannot be
+// saved as incomingKind. A missing kind on either side is no conflict: an
+// omitted kind keeps the stored one, and an empty stored kind is filled in.
+func kindsConflict(storedKind, incomingKind string) bool {
+	return storedKind != "" && incomingKind != "" && !sameKind(storedKind, incomingKind)
+}
+
+// completeStoredConnection returns stored with the empty kind, name, type,
+// subtype and metadata filled in from incoming and a supplied credential
+// linked, and the struct fields it changed. Set details are kept. It applies
+// to the connections updateExistingConnection leaves alone: Kubernetes ones,
+// and rows stored without a kind and saved with an omitted kind or as
+// Kubernetes.
+func completeStoredConnection(stored, incoming connections.Connection) (connections.Connection, []string) {
+	var columns []string
+	fill := func(field *string, value, column string) {
+		if *field == "" && value != "" {
+			*field = value
+			columns = append(columns, column)
+		}
+	}
+	fill(&stored.Kind, incoming.Kind, "Kind")
+	fill(&stored.Name, incoming.Name, "Name")
+	fill(&stored.ConnectionType, incoming.ConnectionType, "ConnectionType")
+	fill(&stored.SubType, incoming.SubType, "SubType")
+	if stored.Metadata == nil && incoming.Metadata != nil {
+		stored.Metadata = incoming.Metadata
+		columns = append(columns, "Metadata")
+	}
+	if incoming.CredentialID != nil && *incoming.CredentialID != uuid.Nil &&
+		(stored.CredentialID == nil || *stored.CredentialID != *incoming.CredentialID) {
+		credentialID := *incoming.CredentialID
+		stored.CredentialID = &credentialID
+		columns = append(columns, "CredentialID")
+	}
+	return stored, columns
+}
+
+// fillInMissingStatus sets connection's status on its stored row only when that
+// row has none. The condition is part of the statement, so a status set by any
+// other writer is never overwritten.
+func fillInMissingStatus(tx *gorm.DB, connection *connections.Connection) error {
+	if connection.Status == "" {
+		return nil
+	}
+	err := tx.Model(&connections.Connection{}).
+		Where("id = ? AND (status = '' OR status IS NULL)", connection.ID).
+		UpdateColumn("status", connection.Status).Error
+	if err != nil {
+		return ErrDBPut(err)
+	}
+	return nil
+}
+
+// reloadConnection replaces connection with its stored row.
+func reloadConnection(tx *gorm.DB, connection *connections.Connection) error {
+	stored := connections.Connection{}
+	if err := tx.First(&stored, "id = ?", connection.ID).Error; err != nil {
+		return ErrDBRead(err)
+	}
+	*connection = stored
+	return nil
+}
+
+// DeleteConnectionById deletes a connection by its ID.
+// Any related Kubernetes context and environment connection mappings are also removed.
 func (cp *ConnectionPersister) DeleteConnectionById(connectionID core.Uuid) (*connections.Connection, error) {
 	connection := connections.Connection{}
 	err := cp.DB.Where("id = ?", connectionID).First(&connection).Error
 	if err != nil {
-		if err == gorm.ErrRecordNotFound {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return nil, ErrResultNotFound(err)
 		}
+		// Any other read failure left `connection` zero-valued and fell through
+		// to Delete, which then issued an unscoped DELETE against a struct with
+		// no primary key. Report the read failure instead of acting on a row we
+		// never loaded.
+		return nil, ErrDBRead(err)
 	}
-	err = cp.DB.Delete(connection).Error
+	// A Kubernetes connection's context row lives in its own table, and
+	// LoadAllK8sContext lists every row of it. Left behind, the context keeps
+	// being probed by the Kubernetes middlewares after its connection is gone,
+	// and every probe records a "Failed to retrieve the connection" event. The
+	// connection and its context therefore go together or not at all.
+	err = cp.DB.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Delete(connection).Error; err != nil {
+			return err
+		}
+		if tx.Migrator().HasTable(&schemasEnv.EnvironmentConnectionMapping{}) {
+			if err := tx.Where("connection_id = ?", connection.ID.String()).Delete(&schemasEnv.EnvironmentConnectionMapping{}).Error; err != nil {
+				return err
+			}
+		}
+		if connection.Kind != "kubernetes" {
+			return nil
+		}
+		return tx.Where("connection_id = ?", connection.ID.String()).Delete(&K8sContext{}).Error
+	})
 	if err != nil {
-		return nil, ErrDBDelete(err, cp.fetchUserDetails().UserId)
+		return nil, ErrDBDelete(err, cp.fetchUserDetails().ID.String())
 	}
 
 	return &connection, nil
 }
 
 func (cp *ConnectionPersister) fetchUserDetails() *User {
-
-	return &User{
-		UserId:    "meshery",
-		FirstName: "Meshery",
-		LastName:  "Meshery",
-	}
+	return LocalProviderUser()
 }
 
 func (cp *ConnectionPersister) UpdateConnectionStatusByID(connectionID core.Uuid, connectionStatus connections.ConnectionStatus) (*connections.Connection, error) {
@@ -186,22 +457,80 @@ func (cp *ConnectionPersister) UpdateConnectionStatusByID(connectionID core.Uuid
 	return &updatedConnection, nil
 }
 
-func (cp *ConnectionPersister) UpdateConnectionByID(connection *connections.Connection) (*connections.Connection, error) {
-	err := cp.DB.Save(connection).Error
-	if err != nil {
-		return nil, ErrDBPut(err)
+// UpdateConnectionStatusIf updates a connection's status to newStatus only
+// when its stored status is one of fromStatuses, and reports whether the
+// write applied. The condition and the write are a single UPDATE ... WHERE
+// status IN (...) statement, so no concurrent status change can slip
+// between the check and the write: a background Discovery uses it to
+// refuse to move a connection the user has since disconnected, deleted or
+// ignored back to connected (issue #23248). Zero rows affected means the
+// stored status had already left the expected set, and nothing was
+// written.
+func (cp *ConnectionPersister) UpdateConnectionStatusIf(connectionID core.Uuid, fromStatuses []connections.ConnectionStatus, newStatus connections.ConnectionStatus) (bool, *connections.Connection, error) {
+	res := cp.DB.Model(&connections.Connection{}).Where("id = ? AND status IN ?", connectionID, fromStatuses).UpdateColumn("status", newStatus)
+	if res.Error != nil {
+		return false, nil, ErrDBPut(res.Error)
+	}
+	if res.RowsAffected == 0 {
+		return false, nil, nil
 	}
 
 	updatedConnection := connections.Connection{}
-	err = cp.DB.Model(&updatedConnection).Where("id = ?", connection.ID).First(&updatedConnection).Error
+	err := cp.DB.Model(&updatedConnection).Where("id = ?", connectionID).First(&updatedConnection).Error
 	if err != nil {
+		return false, nil, ErrDBRead(err)
+	}
+
+	return true, &updatedConnection, nil
+}
+
+// UpdateConnectionByID persists updates to an existing connection while
+// preserving its original created_at timestamp (and stored owner when omitted),
+// returning ErrResultNotFound if no matching row exists.
+func (cp *ConnectionPersister) UpdateConnectionByID(connection *connections.Connection) (*connections.Connection, error) {
+	if cp == nil || cp.DB == nil {
+		return nil, ErrDBConnection
+	}
+	if connection == nil {
+		return nil, ErrDBPut(errors.New("connection cannot be nil"))
+	}
+	if connection.ID == uuid.Nil {
+		return nil, ErrResultNotFound(gorm.ErrRecordNotFound)
+	}
+
+	updatedConnection := connections.Connection{}
+	err := cp.DB.Transaction(func(tx *gorm.DB) error {
+		// Issue the UPDATE first so SQLite WAL takes a write lock immediately
+		// without upgrading an earlier read snapshot, reject soft-deleted rows,
+		// and omit owner when nil so direct callers cannot clear stored ownership.
+		omitCols := []string{"created_at", "deleted_at"}
+		if connection.Owner == nil {
+			omitCols = append(omitCols, "owner")
+		}
+		if err := tx.Model(connection).Where("id = ? AND deleted_at IS NULL", connection.ID).Select("*").Omit(omitCols...).Updates(connection).Error; err != nil {
+			return ErrDBPut(err)
+		}
+
+		if err := tx.Model(&updatedConnection).Where("id = ? AND deleted_at IS NULL", connection.ID).First(&updatedConnection).Error; err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				return ErrResultNotFound(err)
+			}
+			return ErrDBRead(err)
+		}
+		return nil
+	})
+	if err != nil {
+		if code := mkerrors.GetCode(err); code != "" && code != "None" {
+			return nil, err
+		}
 		return nil, ErrDBRead(err)
 	}
+
+	*connection = updatedConnection
 	return connection, nil
 }
 
-// Get connection by ID
-// If kind is provided filter with kind too
+// GetConnection gets a connection by ID. If kind is provided, it also filters by kind.
 func (cp *ConnectionPersister) GetConnection(id core.Uuid, kind string) (*connections.Connection, error) {
 	connection := connections.Connection{}
 	query := cp.DB.Where("id = ?", id)

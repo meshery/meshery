@@ -18,6 +18,9 @@ const animatedTerminal = [];
 
 function inView(containerName) {
     var element = document.getElementById(containerName);
+    if (!element) {
+        return false;
+    }
 
     var elementHeight = element.clientHeight;
 
@@ -93,33 +96,26 @@ function inView(containerName) {
  
          this.container.setAttribute('data-termynal', '');
          this.container.innerHTML = '';
-         var divIndex = this.container.id;
-         var self = this;
-
-         if(inView(divIndex)){
-            animatedTerminal.push(divIndex);
-            self.start();
+         const divIndex = this.container.id;
+         if (inView(divIndex)) {
+             animatedTerminal.push(divIndex);
+             this.start();
+             return;
          }
-         // scroll eventlistiner for mobile view
-         $(document.body).on('touchmove', mobilescroll);
-         // mobile view function
-         function mobilescroll(){ 
-            
-            if (inView(divIndex) && !animatedTerminal.includes(divIndex)) {
-                animatedTerminal.push(divIndex);
-                self.start();    
-                }
-        } 
 
-         // scroll eventlistiner function for window view
-         document.addEventListener('scroll',function(){
-            
-            if (inView(divIndex) && !animatedTerminal.includes(divIndex)) {
-                animatedTerminal.push(divIndex);
-                self.start();    
-                }
-         });
+         const startWhenVisible = () => {
+             const started = animatedTerminal.includes(divIndex);
+             if (!started && !inView(divIndex)) return;
 
+             document.removeEventListener('scroll', startWhenVisible);
+             document.body.removeEventListener('touchmove', startWhenVisible);
+             if (started) return;
+             animatedTerminal.push(divIndex);
+             this.start();
+         };
+
+         document.addEventListener('scroll', startWhenVisible);
+         document.body.addEventListener('touchmove', startWhenVisible, { passive: true });
      }
  
      /**
@@ -242,10 +238,12 @@ function inView(containerName) {
 /**
  * HTML API: If current script has container(s) specified, initialise Termynal.
  */
- if (document.currentScript.hasAttribute('data-termynal-container')) {
+ if (document.currentScript && document.currentScript.hasAttribute('data-termynal-container')) {
     const containers = document.currentScript.getAttribute('data-termynal-container');
-    containers.split('|')
-        .forEach(container => new Termynal(container))
+    if (containers) {
+        containers.split('|')
+            .forEach(container => new Termynal(container))
+    }
 }
      
  

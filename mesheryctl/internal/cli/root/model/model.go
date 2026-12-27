@@ -6,7 +6,7 @@
 //
 //     http://www.apache.org/licenses/LICENSE-2.0
 //
-// Unless required by a, filepath.Dir(${1:}modelDefPathpplicable law or agreed to in writing, software
+// Unless required by applicable law or agreed to in writing, software
 // distributed under the License is distributed on an "AS IS" BASIS,
 // WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 // See the License for the specific language governing permissions and
@@ -21,8 +21,8 @@ import (
 	mesheryctlflags "github.com/meshery/meshery/mesheryctl/internal/cli/pkg/flags"
 	"github.com/meshery/meshery/mesheryctl/internal/cli/root/config"
 	"github.com/meshery/meshery/mesheryctl/pkg/utils"
+	"github.com/meshery/schemas/models/v1beta1/model"
 
-	"github.com/meshery/meshery/server/models"
 	"github.com/pkg/errors"
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
@@ -42,8 +42,8 @@ var (
 // ModelCmd represents the mesheryctl model command
 var ModelCmd = &cobra.Command{
 	Use:   "model",
-	Short: "Manage models in the registery",
-	Long: `Export, generate, import, list, search and view model(s) and detailed informations
+	Short: "Manage models in the registry",
+	Long: `Export, generate, import, list, search and view model(s) and detailed information
 Find more information at: https://docs.meshery.io/reference/mesheryctl/model`,
 	Example: `
 // Display number of available models in Meshery
@@ -96,19 +96,22 @@ mesheryctl model build [model-name]/[model-version]
 	RunE: func(cmd *cobra.Command, args []string) error {
 		countFlag, _ := cmd.Flags().GetBool("count")
 		if countFlag {
-			models, err := api.Fetch[models.MeshmodelsAPIResponse](fmt.Sprintf("%s?page=1", modelsApiPath))
-
+			models, err := api.Fetch[model.MeshModelModelsPage](fmt.Sprintf("%s?page=0&pageSize=1", modelsApiPath))
 			if err != nil {
 				return err
 			}
 
-			utils.DisplayCount("models", models.TotalCount)
+			count := int64(0)
+			if models != nil && models.TotalCount != nil {
+				count = int64(*models.TotalCount)
+			}
+			utils.DisplayCount("models", count)
 
 			return nil
 		}
 
 		if ok := utils.IsValidSubcommand(availableSubcommands, args[0]); !ok {
-			return errors.New(utils.SystemModelSubError(fmt.Sprintf("'%s' is an invalid subcommand. Use 'mesheryctl model --help' to display usage guide.\n", args[0]), "model"))
+			return utils.ErrInvalidArgument(errors.New(utils.SystemModelSubError(fmt.Sprintf("'%s' is an invalid subcommand. Use 'mesheryctl model --help' to display usage guide.", args[0]), "model")))
 		}
 		_, err := config.GetMesheryCtl(viper.GetViper())
 		if err != nil {
@@ -128,10 +131,28 @@ func init() {
 	ModelCmd.Flags().BoolVarP(&modelFlags.Count, "count", "", false, "(optional) Get the number of models in total")
 }
 
-func generateModelDataToDisplay(modelsResponse *models.MeshmodelsAPIResponse) ([][]string, int64) {
+func generateModelDataToDisplay(modelsResponse *model.MeshModelModelsPage) ([][]string, int64) {
+	if modelsResponse == nil {
+		return [][]string{}, 0
+	}
+
 	rows := [][]string{}
 
-	for _, model := range modelsResponse.Models {
+	count := int64(0)
+
+	if modelsResponse.TotalCount != nil {
+		count = int64(*modelsResponse.TotalCount)
+	}
+
+	if modelsResponse.Models == nil {
+		return rows, count
+	}
+
+	var models []model.ModelDefinition
+	if modelsResponse.Models != nil {
+		models = *modelsResponse.Models
+	}
+	for _, model := range models {
 		modelName := model.Name
 		if modelName == "" {
 			modelName = "N/A"
@@ -139,5 +160,8 @@ func generateModelDataToDisplay(modelsResponse *models.MeshmodelsAPIResponse) ([
 		rows = append(rows, []string{model.ID.String(), modelName, string(model.Category.Name), model.Version})
 	}
 
-	return rows, modelsResponse.TotalCount
+	if modelsResponse.TotalCount != nil {
+		count = int64(*modelsResponse.TotalCount)
+	}
+	return rows, count
 }

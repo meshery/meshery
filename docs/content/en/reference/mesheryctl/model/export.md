@@ -3,6 +3,9 @@ title: mesheryctl-model-export
 display_title: false
 command: model
 subcommand: export
+categories: [mesheryctl-model]
+aliases:
+- /reference/references/mesheryctl/model/export/
 ---
 
 # mesheryctl model export
@@ -15,50 +18,62 @@ Export the registered model to the specified output type
 
 <pre class='codeblock-pre'>
 <div class='codeblock'>
-mesheryctl model export [flags]
+<div class='clipboardjs'>
+mesheryctl model export [model-name] [flags]
 
+</div>
 </div>
 </pre> 
 
 ## Examples
 
-Export a model by name 
+Export a model by name (default output type is oci)
 <pre class='codeblock-pre'>
 <div class='codeblock'>
-mesheryctl model export [model-name] -o [oci|tar]  (default is oci)
+<div class='clipboardjs'>
+mesheryctl model export [model-name] -o [oci|tar]
 
+</div>
 </div>
 </pre> 
 
-Export a model by name in JSON type
+Export a model by name in JSON type (default is YAML)
 <pre class='codeblock-pre'>
 <div class='codeblock'>
-mesheryctl model export [model-name] -t [yaml|json] (default is YAML)
+<div class='clipboardjs'>
+mesheryctl model export [model-name] -t [yaml|json]
 
+</div>
 </div>
 </pre> 
 
 Export a model by name in YAML type in a specific location
 <pre class='codeblock-pre'>
 <div class='codeblock'>
+<div class='clipboardjs'>
 mesheryctl model export [model-name] -l [path-to-location]
 
+</div>
 </div>
 </pre> 
 
 Export a model by name in YAML type discarding components and relationships
 <pre class='codeblock-pre'>
 <div class='codeblock'>
+<div class='clipboardjs'>
 mesheryctl model export [model-name] --discard-components --discard-relationships
 
+</div>
 </div>
 </pre> 
 
 Export a model version by name in YAML type
 <pre class='codeblock-pre'>
 <div class='codeblock'>
-mesheryctl model export [model-name] --version [version (ex: v0.7.3)]
+<div class='clipboardjs'>
+mesheryctl model export meshery-core --version 0.7.2
 
+</div>
 </div>
 </pre> 
 
@@ -72,8 +87,7 @@ mesheryctl model export [model-name] --version [version (ex: v0.7.3)]
   -t, --output-format string     (optional) format to display in [json|yaml] (default = yaml) (default "yaml")
   -l, --output-location string   (optional) output location (default = current directory) (default "./")
   -o, --output-type string       (optional) format to display in [oci|tar] (default = oci) (default "oci")
-  -p, --page int                 (optional) page number for paginated results (default = 1) (default 1)
-      --version string           (optional) model version to export (default = "", format: vX.X.X)
+      --version string           (optional) exact registered model version (e.g. 0.7.2 or v0.7.2)
 
 </div>
 </pre>
@@ -82,7 +96,7 @@ mesheryctl model export [model-name] --version [version (ex: v0.7.3)]
 
 <pre class='codeblock-pre'>
 <div class='codeblock'>
-      --config string   path to config file (default "/home/runner/.meshery/config.yaml")
+      --config string   path to config file (default "~/.meshery/config.yaml")
   -v, --verbose         verbose output
 
 </div>
@@ -90,4 +104,4 @@ mesheryctl model export [model-name] --version [version (ex: v0.7.3)]
 
 ## See Also
 
-Go back to [command reference index](/reference/mesheryctl/), if you want to add content manually to the CLI documentation, please refer to the [instruction](/project/contributing/contributing-cli#preserving-manually-added-documentation) for guidance.
+Go back to [command reference index]({{< ref "reference/mesheryctl/_index.md" >}}), if you want to add content manually to the CLI documentation, please refer to the [instruction]({{< ref "project/contributing/cli/cli.md#documenting" >}}) for guidance.

@@ -2,17 +2,17 @@ package model
 
 import (
 	"fmt"
+	"slices"
 
 	"github.com/meshery/meshery/mesheryctl/internal/cli/pkg/display"
 	"github.com/meshery/meshery/mesheryctl/pkg/utils"
-	"github.com/meshery/meshery/server/models"
 	meshkiterrors "github.com/meshery/meshkit/errors"
 	"github.com/meshery/schemas/models/v1beta1/model"
 )
 
-var modelsApiPath = "api/meshmodels/models"
+var modelsApiPath = "api/registry/models"
 
-func promptModelSelection(modelSearchTerm string, apiPath string) (*model.ModelDefinition, error) {
+func promptModelSelection(modelSearchTerm string, apiPath string, exactName *string) (*model.ModelDefinition, error) {
 	selectedModel := new(model.ModelDefinition)
 	err := display.PromptAsyncPagination(
 		display.DisplayDataAsync{
@@ -20,8 +20,21 @@ func promptModelSelection(modelSearchTerm string, apiPath string) (*model.ModelD
 			SearchTerm: modelSearchTerm,
 		},
 		formatLabel,
-		func(data *models.MeshmodelsAPIResponse) ([]model.ModelDefinition, int64) {
-			return data.Models, data.TotalCount
+		func(data *model.MeshModelModelsPage) ([]model.ModelDefinition, int64) {
+			if data == nil || data.Models == nil {
+				return nil, 0
+			}
+			total := int64(0)
+			if data.TotalCount != nil {
+				total = int64(*data.TotalCount)
+			}
+			rows := *data.Models
+			if exactName != nil {
+				rows = slices.DeleteFunc(rows, func(row model.ModelDefinition) bool {
+					return row.Name == "" || row.Name != *exactName
+				})
+			}
+			return rows, total
 		},
 		selectedModel,
 	)

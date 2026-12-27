@@ -99,6 +99,10 @@ setup_cluster() {
   docker image inspect --format '{{.RepoTags}}' $DOCKER_IMAGE:latest
   echo ""
 
+  echo "Building the integration image with the SQLite CLI..."
+  docker build -t "$DOCKER_IMAGE:$DOCKER_IMAGE_TAG" "$SCRIPT_DIR"
+  echo ""
+
   echo "Creating KinD cluster..."
   kind create cluster --name $CLUSTER_NAME
   echo ""
@@ -113,10 +117,6 @@ setup_cluster() {
 
   echo "Applying $CUSTOM_K8S_NAMESPACE resources..."
   kubectl --namespace $CUSTOM_K8S_NAMESPACE apply -f $SCRIPT_DIR/test-deployment.yaml
-  echo ""
-
-  echo "Taging image with custom tag..."
-  docker tag $DOCKER_IMAGE:latest $DOCKER_IMAGE:$DOCKER_IMAGE_TAG
   echo ""
 
   echo "Uploading image to kind..."
@@ -139,7 +139,7 @@ setup_cluster() {
   helm install meshery-operator $PATH_TO_MESHERY_OPERATOR_CHART --namespace $MESHERY_K8S_NAMESPACE --dependency-update
   echo ""
 
-  echo "Outputing cluster resources..."
+  echo "Outputting cluster resources..."
   kubectl --namespace $MESHERY_K8S_NAMESPACE get po
   echo ""
 
@@ -150,23 +150,28 @@ setup_cluster() {
   # broker is important to be present before submitting k8s context,
   # as server will attempt to connect
   echo "Waiting for broker to be ready..."
-  kubectl --namespace $MESHERY_K8S_NAMESPACE rollout status --watch statefulset/meshery-broker --timeout "$MESHERY_BROKER_WAIT_TIMEOUT"
-  kubectl --namespace $MESHERY_K8S_NAMESPACE wait --for=condition=ready pod --selector=app=meshery,component=broker --timeout="$MESHERY_BROKER_WAIT_TIMEOUT"
+  # Operator >= 1.0.0 renders the broker from the official NATS chart: the
+  # StatefulSet is meshery-nats with app.kubernetes.io/* labels (previously
+  # statefulset/meshery-broker with app=meshery,component=broker).
+  kubectl --namespace $MESHERY_K8S_NAMESPACE rollout status --watch statefulset/meshery-nats --timeout "$MESHERY_BROKER_WAIT_TIMEOUT"
+  kubectl --namespace $MESHERY_K8S_NAMESPACE wait --for=condition=ready pod --selector=app.kubernetes.io/instance=meshery-nats --timeout="$MESHERY_BROKER_WAIT_TIMEOUT"
   echo ""
 
-  echo "Outputing cluster resources..."
+  echo "Outputting cluster resources..."
   kubectl --namespace $MESHERY_K8S_NAMESPACE get po
   echo ""
 }
 
 setup_connection() {
+  rm -f -- "$LOCAL_SQLITE_PATH"
+
   # right now flush meshsync functionality is not working
   # to ensure meshsync will post messages to nats after server subscribe to subject
   # the flow is as follow: scale meshsync to 0, submit kube config, scale meshsync back to 1
   echo "Scaling down meshsync to 0 replicas..."
   kubectl --namespace $MESHERY_K8S_NAMESPACE scale deployment meshery-meshsync --replicas=0
 
-  echo "Outputing cluster resources..."
+  echo "Outputting cluster resources..."
   kubectl --namespace $MESHERY_K8S_NAMESPACE get po
   echo ""
 
@@ -203,7 +208,7 @@ setup_connection() {
   echo "Scaling up meshsync to 1 replicas..."
   kubectl --namespace $MESHERY_K8S_NAMESPACE scale deployment meshery-meshsync --replicas=1
 
-  echo "Outputing cluster resources..."
+  echo "Outputting cluster resources..."
   kubectl --namespace $MESHERY_K8S_NAMESPACE get po
   echo ""
 
@@ -211,7 +216,7 @@ setup_connection() {
   kubectl --namespace $MESHERY_K8S_NAMESPACE wait --for=condition=available deployment/meshery-meshsync --timeout="$MESHERY_MESHSYNC_WAIT_TIMEOUT"
   echo ""
 
-  echo "Outputing cluster resources..."
+  echo "Outputting cluster resources..."
   kubectl --namespace $MESHERY_K8S_NAMESPACE get po
   echo ""
 
@@ -227,21 +232,42 @@ setup_connection() {
   echo ""
   echo ""
 
-  echo "Printing meshsync logs..." 
-  # Get the pod name for the deployment
-  MESHSYNC_DEPLOYMENT_POD_NAME=$(kubectl get pods --namespace "$MESHERY_K8S_NAMESPACE" --selector=app=meshery,component=meshsync -o jsonpath='{.items[0].metadata.name}')
-  # Output logs from the pod
-  kubectl --namespace $MESHERY_K8S_NAMESPACE logs $MESHSYNC_DEPLOYMENT_POD_NAME
+  echo "Printing meshsync workload state..."
+  # The meshsync Deployment intermittently carries a second, broken
+  # ReplicaSet (its pod sits in InvalidImageName; observed on green master
+  # runs too, e.g. run 28722881637). Dump the rollout state so the
+  # underlying bug is diagnosable from any run.
+  kubectl --namespace $MESHERY_K8S_NAMESPACE get deployment meshery-meshsync \
+    -o custom-columns='NAME:.metadata.name,IMAGE:.spec.template.spec.containers[*].image,GEN:.metadata.generation' || true
+  kubectl --namespace $MESHERY_K8S_NAMESPACE get replicasets \
+    --selector=app=meshery,component=meshsync \
+    -o custom-columns='NAME:.metadata.name,IMAGE:.spec.template.spec.containers[*].image,DESIRED:.spec.replicas,REVISION:.metadata.annotations.deployment\.kubernetes\.io/revision' || true
+  kubectl --namespace $MESHERY_K8S_NAMESPACE get meshsyncs.meshery.io meshery-meshsync \
+    -o yaml --show-managed-fields || true
+  kubectl --namespace $MESHERY_K8S_NAMESPACE get events \
+    --field-selector involvedObject.kind=Pod --sort-by='.lastTimestamp' | tail -20 || true
+  echo ""
+
+  echo "Printing meshsync logs..."
+  # Log every meshsync pod rather than items[0]: pod names sort by random
+  # hash, so with a broken second ReplicaSet present the single-pod variant
+  # fails or succeeds by alphabetical accident. A pod whose container never
+  # started cannot serve logs; report and continue.
+  for MESHSYNC_POD_NAME in $(kubectl get pods --namespace "$MESHERY_K8S_NAMESPACE" --selector=app=meshery,component=meshsync -o jsonpath='{.items[*].metadata.name}'); do
+    echo "--- logs: $MESHSYNC_POD_NAME ---"
+    kubectl --namespace $MESHERY_K8S_NAMESPACE logs "$MESHSYNC_POD_NAME" \
+      || echo "logs unavailable for $MESHSYNC_POD_NAME (container not started)"
+  done
   echo ""
   echo ""
 
-  echo "Copying sqlite database file from pod..."
-    NAMESPACE=$MESHERY_K8S_NAMESPACE \
+  echo "Exporting a SQLite snapshot from the Meshery pod..."
+  NAMESPACE="$MESHERY_K8S_NAMESPACE" \
     DEPLOYMENT="meshery" \
     REMOTE_PATH="/home/appuser/.meshery/config/mesherydb.sql" \
-    LOCAL_PATH=$LOCAL_SQLITE_PATH \
-  $SCRIPT_DIR/copy-file-from-deployment.sh
-  ls -la | grep "$LOCAL_SQLITE_PATH"
+    LOCAL_PATH="$LOCAL_SQLITE_PATH" \
+    "$SCRIPT_DIR/copy-file-from-deployment.sh"
+  ls -l -- "$LOCAL_SQLITE_PATH"
   echo ""
 }
 
