@@ -2752,13 +2752,20 @@ func (l *DefaultLocalProvider) UpdateEventStatus(token string, eventID core.Uuid
 }
 
 func (l *DefaultLocalProvider) BulkUpdateEventStatus(token string, eventIDs []*core.Uuid, status string) error {
+	if len(eventIDs) == 0 {
+		return ErrInvalidEventData()
+	}
 
-	err := l.EventsPersister.DB.Model(&events.Event{Status: events.EventStatus(status)}).Where("id IN ?", eventIDs).Update("status", status).Error
-	if err != nil {
-		return err
+	result := l.EventsPersister.DB.Model(&events.Event{Status: events.EventStatus(status)}).Where("id IN ?", eventIDs).Update("status", status)
+	if result.Error != nil {
+		return result.Error
+	}
+	// Bulk updates are best-effort for partly stale lists: existing events are
+	// updated even when some requested IDs no longer exist.
+	if result.RowsAffected == 0 {
+		return ErrResultNotFound(fmt.Errorf("no events found for requested IDs"))
 	}
 	return nil
-
 }
 
 func (l *DefaultLocalProvider) MarkAllEventsRead(ctx context.Context, _ string, userID core.Uuid) error {

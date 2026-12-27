@@ -279,9 +279,9 @@ func (h *Handler) BulkUpdateEventStatus(w http.ResponseWriter, req *http.Request
 	}
 	err = provider.BulkUpdateEventStatus(token, reqBody.StatusIDs, reqBody.Status)
 	if err != nil {
-		_err := ErrBulkUpdateEvent(err)
+		_err := httputil.PreserveProviderResponseMetadata(ErrBulkUpdateEvent(err), err)
 		h.log.Error(_err)
-		writeMeshkitError(w, _err, http.StatusInternalServerError)
+		writeMeshkitError(w, _err, providerStatusOrInternal(err))
 		return
 	}
 

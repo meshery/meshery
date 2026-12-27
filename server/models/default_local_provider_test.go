@@ -14,10 +14,12 @@ import (
 
 	"github.com/gofrs/uuid"
 	"github.com/meshery/meshery/server/models/connections"
+	"github.com/meshery/meshery/server/models/httputil"
 	"github.com/meshery/meshkit/database"
 	meshkiterrors "github.com/meshery/meshkit/errors"
 	"github.com/meshery/meshkit/logger"
 	"github.com/meshery/meshkit/models/events"
+	"github.com/meshery/schemas/models/core"
 	"github.com/meshery/schemas/models/v1beta2/organization"
 	"github.com/sirupsen/logrus"
 	"github.com/spf13/viper"
@@ -56,6 +58,67 @@ func newTestProviderWithEventDB(t *testing.T) (*DefaultLocalProvider, *gorm.DB) 
 	return &DefaultLocalProvider{
 		EventsPersister: &EventsPersister{DB: &database.Handler{DB: db}},
 	}, db
+}
+
+func TestBulkUpdateEventStatusContract(t *testing.T) {
+	for _, tc := range []struct {
+		name                  string
+		ids                   func(uuid.UUID, uuid.UUID, uuid.UUID) []*core.Uuid
+		wantError             bool
+		wantNotFound          bool
+		wantFirst, wantSecond events.EventStatus
+	}{
+		{"unknown", func(_, _, missing uuid.UUID) []*core.Uuid { return []*core.Uuid{&missing} }, true, true, events.Unread, events.Unread},
+		{"mixed", func(first, _, missing uuid.UUID) []*core.Uuid { return []*core.Uuid{&first, &missing} }, false, false, events.Read, events.Unread},
+		{"empty", func(_, _, _ uuid.UUID) []*core.Uuid { return []*core.Uuid{} }, true, false, events.Unread, events.Unread},
+		{"nil", func(_, _, _ uuid.UUID) []*core.Uuid { return nil }, true, false, events.Unread, events.Unread},
+		{"all existing", func(first, second, _ uuid.UUID) []*core.Uuid { return []*core.Uuid{&first, &second} }, false, false, events.Read, events.Read},
+		{"idempotent", func(first, _, _ uuid.UUID) []*core.Uuid { return []*core.Uuid{&first} }, false, false, events.Read, events.Unread},
+		{"duplicate", func(first, _, _ uuid.UUID) []*core.Uuid { return []*core.Uuid{&first, &first} }, false, false, events.Read, events.Unread},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			provider, db := newTestProviderWithEventDB(t)
+			first := events.Event{ID: uuid.Must(uuid.NewV4()), Status: events.Unread}
+			second := events.Event{ID: uuid.Must(uuid.NewV4()), Status: events.Unread}
+			if tc.name == "idempotent" {
+				first.Status = events.Read
+			}
+			if err := db.Create(&[]events.Event{first, second}).Error; err != nil {
+				t.Fatal(err)
+			}
+			missing := uuid.Must(uuid.NewV4())
+			err := provider.BulkUpdateEventStatus("", tc.ids(first.ID, second.ID, missing), string(events.Read))
+			if (err != nil) != tc.wantError {
+				t.Fatalf("error = %v, want error %v", err, tc.wantError)
+			}
+			if tc.wantNotFound && httputil.StatusForProviderError(err, 0) != http.StatusNotFound {
+				t.Fatalf("error = %v, want not found", err)
+			}
+			for _, expected := range []struct {
+				id     uuid.UUID
+				status events.EventStatus
+			}{{first.ID, tc.wantFirst}, {second.ID, tc.wantSecond}} {
+				var stored events.Event
+				if err := db.First(&stored, "id = ?", expected.id).Error; err != nil {
+					t.Fatal(err)
+				}
+				if stored.Status != expected.status {
+					t.Errorf("event %s status = %q, want %q", expected.id, stored.Status, expected.status)
+				}
+			}
+		})
+	}
+	t.Run("database failure", func(t *testing.T) {
+		provider, db := newTestProviderWithEventDB(t)
+		if err := db.Migrator().DropTable(&events.Event{}); err != nil {
+			t.Fatal(err)
+		}
+		id := uuid.Must(uuid.NewV4())
+		err := provider.BulkUpdateEventStatus("", []*core.Uuid{&id}, string(events.Read))
+		if err == nil || httputil.StatusForProviderError(err, 0) == http.StatusNotFound {
+			t.Fatalf("database failure = %v", err)
+		}
+	})
 }
 
 // TestSaveUserCredentialReturnsPopulatedCredential verifies that SaveUserCredential

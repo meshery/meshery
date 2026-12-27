@@ -1054,6 +1054,108 @@ func TestBulkUpdateEventStatus_NilProvider(t *testing.T) {
 	}
 }
 
+func TestBulkUpdateEventStatusHTTPContract(t *testing.T) {
+	for _, tc := range []struct {
+		name                  string
+		ids                   func(string, string, string) string
+		wantStatus            int
+		wantFirst, wantSecond events.EventStatus
+	}{
+		{"unknown", func(_, _, missing string) string { return fmt.Sprintf(`[%q]`, missing) }, http.StatusNotFound, events.Unread, events.Unread},
+		{"mixed", func(first, _, missing string) string { return fmt.Sprintf(`[%q,%q]`, first, missing) }, http.StatusOK, events.Read, events.Unread},
+		{"all existing", func(first, second, _ string) string { return fmt.Sprintf(`[%q,%q]`, first, second) }, http.StatusOK, events.Read, events.Read},
+		{"idempotent", func(first, _, _ string) string { return fmt.Sprintf(`[%q]`, first) }, http.StatusOK, events.Read, events.Unread},
+		{"duplicate", func(first, _, _ string) string { return fmt.Sprintf(`[%q,%q]`, first, first) }, http.StatusOK, events.Read, events.Unread},
+		{"empty", func(_, _, _ string) string { return `[]` }, http.StatusBadRequest, events.Unread, events.Unread},
+		{"nil", func(_, _, _ string) string { return `null` }, http.StatusBadRequest, events.Unread, events.Unread},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := db.AutoMigrate(&events.Event{}); err != nil {
+				t.Fatal(err)
+			}
+			first := events.Event{ID: uuid.Must(uuid.NewV4()), Status: events.Unread}
+			second := events.Event{ID: uuid.Must(uuid.NewV4()), Status: events.Unread}
+			if tc.name == "idempotent" {
+				first.Status = events.Read
+			}
+			if err := db.Create(&[]events.Event{first, second}).Error; err != nil {
+				t.Fatal(err)
+			}
+			provider := &models.DefaultLocalProvider{EventsPersister: &models.EventsPersister{DB: &database.Handler{DB: db}}}
+			missing := uuid.Must(uuid.NewV4()).String()
+			body := fmt.Sprintf(`{"status":"read","ids":%s}`, tc.ids(first.ID.String(), second.ID.String(), missing))
+			req := httptest.NewRequest(http.MethodPut, "/api/system/events/status/bulk", strings.NewReader(body))
+			rec := httptest.NewRecorder()
+			(&Handler{log: newTestLogger(t)}).BulkUpdateEventStatus(rec, req, nil, nil, provider)
+			if rec.Code != tc.wantStatus {
+				t.Fatalf("status = %d, want %d; body=%s", rec.Code, tc.wantStatus, rec.Body.String())
+			}
+			for _, expected := range []struct {
+				id     uuid.UUID
+				status events.EventStatus
+			}{{first.ID, tc.wantFirst}, {second.ID, tc.wantSecond}} {
+				var stored events.Event
+				if err := db.First(&stored, "id = ?", expected.id).Error; err != nil {
+					t.Fatal(err)
+				}
+				if stored.Status != expected.status {
+					t.Errorf("event %s status = %q, want %q", expected.id, stored.Status, expected.status)
+				}
+			}
+		})
+	}
+}
+
+type bulkStatusErrorProvider struct {
+	*models.DefaultLocalProvider
+	err error
+}
+
+func (p *bulkStatusErrorProvider) BulkUpdateEventStatus(string, []*core.Uuid, string) error {
+	return p.err
+}
+
+func TestBulkUpdateEventStatusUnrelatedProviderError(t *testing.T) {
+	id := uuid.Must(uuid.NewV4())
+	for _, tc := range []struct {
+		name string
+		err  error
+		want int
+	}{
+		{"untagged database error", stderrors.New("database unavailable"), http.StatusInternalServerError},
+		{"remote unauthorized", models.ErrPost(stderrors.New("unauthorized"), "bulk event status", http.StatusUnauthorized), http.StatusUnauthorized},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			provider := &bulkStatusErrorProvider{DefaultLocalProvider: &models.DefaultLocalProvider{}, err: tc.err}
+			req := httptest.NewRequest(http.MethodPut, "/api/system/events/status/bulk", strings.NewReader(fmt.Sprintf(`{"status":"read","ids":[%q]}`, id.String())))
+			rec := httptest.NewRecorder()
+			(&Handler{log: newTestLogger(t)}).BulkUpdateEventStatus(rec, req, nil, nil, provider)
+			if rec.Code != tc.want {
+				t.Fatalf("status = %d, want %d; body=%s", rec.Code, tc.want, rec.Body.String())
+			}
+		})
+	}
+}
+
+func TestBulkUpdateEventStatusDatabaseFailure(t *testing.T) {
+	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	provider := &models.DefaultLocalProvider{EventsPersister: &models.EventsPersister{DB: &database.Handler{DB: db}}}
+	id := uuid.Must(uuid.NewV4())
+	req := httptest.NewRequest(http.MethodPut, "/api/system/events/status/bulk", strings.NewReader(fmt.Sprintf(`{"status":"read","ids":[%q]}`, id.String())))
+	rec := httptest.NewRecorder()
+	(&Handler{log: newTestLogger(t)}).BulkUpdateEventStatus(rec, req, nil, nil, provider)
+	if rec.Code != http.StatusInternalServerError {
+		t.Fatalf("database failure status = %d, want 500; body=%s", rec.Code, rec.Body.String())
+	}
+}
+
 // TestBulkUpdateEventStatus_EmptyOrMalformed verifies that BulkUpdateEventStatus returns 400 on malformed or empty payloads.
 func TestBulkUpdateEventStatus_EmptyOrMalformed(t *testing.T) {
 	h := &Handler{log: newTestLogger(t)}
