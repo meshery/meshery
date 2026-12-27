@@ -501,7 +501,7 @@ func (l *RemoteProvider) DecodeTokenData(tokenStringB64 string) (*oauth2.Token, 
 
 // UpdateJWKs - Updates Keys to the JWKS
 func (l *RemoteProvider) UpdateJWKs() error {
-	resp, err := http.Get(l.RemoteProviderURL + "/keys")
+	resp, err := l.authHTTPClient().Get(l.RemoteProviderURL + "/keys")
 	if err != nil {
 		return ErrJWKsKeys(err)
 	}
@@ -683,7 +683,7 @@ func (l *RemoteProvider) revokeToken(tokenString string) error {
 		l.Log.Error(ErrUrlParse(err))
 		return err
 	}
-	r, err := http.Post(remoteURL.String(), "application/json", bytes.NewReader(body))
+	r, err := l.authHTTPClient().Post(remoteURL.String(), "application/json", bytes.NewReader(body))
 
 	if err != nil {
 		err = ErrTokenRevoke(err)
@@ -704,6 +704,13 @@ func (l *RemoteProvider) revokeToken(tokenString string) error {
 // the handler goroutine indefinitely. It sits between the 3s capabilities
 // fetch and the 30s token refresh budgets used elsewhere in this package.
 const defaultTokenIntrospectTimeout = 10 * time.Second
+
+func (l *RemoteProvider) authHTTPClient() *http.Client {
+	if l != nil && l.requestHTTPClient != nil {
+		return l.requestHTTPClient
+	}
+	return &http.Client{Timeout: defaultTokenIntrospectTimeout}
+}
 
 func (l *RemoteProvider) introspectToken(ctx context.Context, tokenString string) error {
 	if ctx == nil {

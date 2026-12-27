@@ -25,7 +25,7 @@ Meshery UI and Provider UI use [Next.js](https://nextjs.org/) with [SWC](https:/
 
 ### Catalog Content preference saves
 
-If a Catalog Content preference save fails, the switch and catalog visibility return to the last successfully saved value. The switch is disabled while its save or a preference refetch is active, preventing overlapping choices from being rolled back out of order.
+The Catalog Content switch appears on both the User Preferences page and the Extensions page. If a save fails, the switch and catalog visibility return to the last successfully saved value. If the server reports that the preference was saved locally but remote synchronization was not queued, the choice is kept and a warning is shown instead. Both switches are disabled while a save is pending; the User Preferences switch is also disabled during a preference refetch. This prevents overlapping choices from being rolled back out of order.
 
 Catalog-only saves use the shared `CATALOG_CONTENT_PREFERENCE_KEY` mutation cache key. The application shell syncs changed saved catalog values through `useSyncCatalogContentPreference`, separately from asynchronous bootstrap work. It skips values received during an active save, and ending a save does not replay an older cached value over the page's optimistic choice or explicit rollback. Keep this coordination when changing either preference controls or shell initialization.
 

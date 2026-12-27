@@ -96,6 +96,10 @@ spec:
       labels:
         {{- include "meshery-operator.hookPodLabels" (dict "context" . "component" "crd-update") | nindent 8 }}
     spec:
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
       serviceAccountName: {{ $fullname }}-crd-update
       restartPolicy: Never
       securityContext:

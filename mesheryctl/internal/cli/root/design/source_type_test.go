@@ -54,7 +54,7 @@ func Test_SourceTypeFlagDeprecatedNoOp(t *testing.T) {
 				resp := fmt.Sprintf(`[{"id":"3817ec9a-1d83-4f6f-9154-0fd4408ba9f0","name":"SampleApp","patternFile":%q,"pattern_file":%q}]`, patternContent, patternContent)
 				return httpmock.NewStringResponse(200, resp), nil
 			})
-			httpmock.RegisterResponder("POST", testContext.BaseURL+"/api/pattern/deploy", func(req *http.Request) (*http.Response, error) {
+			httpmock.RegisterResponder("POST", testContext.BaseURL+"/api/pattern/deploy?verify=true", func(req *http.Request) (*http.Response, error) {
 				return httpmock.NewStringResponse(200, "design deployed"), nil
 			})
 

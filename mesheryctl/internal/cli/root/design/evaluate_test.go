@@ -135,6 +135,61 @@ func TestPrintDeleteActionsShowWhatWasRemoved(t *testing.T) {
 	}
 }
 
+func TestPrintAddActionsLeaveOutMissingFields(t *testing.T) {
+	_ = utils.SetupMeshkitLoggerTesting(t, false)
+
+	tests := []struct {
+		name  string
+		print func(pattern.Action)
+		value string
+		want  string
+	}{
+		{
+			name:  "component with kind and name",
+			print: printAddComponentAction,
+			value: `{"id":"7c2d4e11-2b3a-4c5d-8e9f-a0b1c2d3e4f5","item":{"displayName":"nginx-container","component":{"kind":"Container"}}}`,
+			want:  "  + Container \"nginx-container\"\n",
+		},
+		{
+			name:  "component with kind and no name",
+			print: printAddComponentAction,
+			value: `{"id":"7c2d4e11-2b3a-4c5d-8e9f-a0b1c2d3e4f5","item":{"component":{"kind":"Container"}}}`,
+			want:  "  + Container\n",
+		},
+		{
+			name:  "component without details",
+			print: printAddComponentAction,
+			value: `{"id":"7c2d4e11-2b3a-4c5d-8e9f-a0b1c2d3e4f5"}`,
+			want:  "  + component (id: 7c2d4e11-2b3a-4c5d-8e9f-a0b1c2d3e4f5)\n",
+		},
+		{
+			name:  "relationship with kind and subType",
+			print: printAddRelationshipAction,
+			value: `{"item":{"kind":"hierarchical","subType":"alias","selectors":[{"allow":{"from":[{"kind":"Container"}],"to":[{"kind":"Deployment"}]}}]}}`,
+			want:  "  + hierarchical-alias relationship from Container to Deployment\n",
+		},
+		{
+			name:  "relationship with kind and no subType",
+			print: printAddRelationshipAction,
+			value: `{"item":{"kind":"edge","selectors":[{"allow":{"from":[{"kind":"Service"}],"to":[{"kind":"Deployment"}]}}]}}`,
+			want:  "  + edge relationship from Service to Deployment\n",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var value map[string]interface{}
+			if err := json.Unmarshal([]byte(tt.value), &value); err != nil {
+				t.Fatal(err)
+			}
+			got := captureStdout(t, func() { tt.print(pattern.Action{Value: value}) })
+			if got != tt.want {
+				t.Errorf("got  %q\nwant %q", got, tt.want)
+			}
+		})
+	}
+}
+
 // captureStdout returns what fn writes to os.Stdout.
 func captureStdout(t *testing.T, fn func()) string {
 	t.Helper()

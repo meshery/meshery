@@ -68,7 +68,10 @@ const (
 	signupMaxRetryAfterSeconds = 9_000_000_000
 	signupInProgressWait       = 2 * time.Second // contract: retry signup_in_progress after 2 s
 	signupUpstreamRetries      = 3
-	signupMaxCreateTries       = 3
+	// signupMaxCreateTries bounds create attempts lost to an unusable
+	// proof-of-work challenge. A rejected password is the user correcting
+	// input, not a retry, so it does not count toward this limit.
+	signupMaxCreateTries = 3
 
 	// The contract allows difficulty 8..32; anything else is not a challenge
 	// this client will grind on.
@@ -812,7 +815,8 @@ func (f *signupFlow) run(ctx context.Context, in signupInput) (string, error) {
 }
 
 func (f *signupFlow) create(ctx context.Context, in *signupInput, codeChallenge string) (signupmodel.AccountSignup, time.Time, error) {
-	for attempt := 1; ; attempt++ {
+	retries := 0
+	for {
 		pow, err := f.solve(ctx, in.Email)
 		if err != nil {
 			return signupmodel.AccountSignup{}, time.Time{}, err
@@ -831,12 +835,13 @@ func (f *signupFlow) create(ctx context.Context, in *signupInput, codeChallenge 
 			return su, serverNow, nil
 		}
 		var apiErr *signupAPIError
-		// Only start another attempt when one is left; otherwise report the refusal.
-		if !errors.As(err, &apiErr) || attempt >= signupMaxCreateTries {
+		if !errors.As(err, &apiErr) {
 			return signupmodel.AccountSignup{}, time.Time{}, err
 		}
 		switch apiErr.Code {
 		case signupmodel.AccountSignupErrorCodePasswordRejected:
+			// Ask only for a new password, keeping the email and name already
+			// entered, until one is accepted or the prompt ends the run.
 			if f.prompt == nil {
 				return signupmodel.AccountSignup{}, time.Time{}, err
 			}
@@ -852,6 +857,10 @@ func (f *signupFlow) create(ctx context.Context, in *signupInput, codeChallenge 
 			}
 			in.Password = pw
 		case signupmodel.AccountSignupErrorCodeProofOfWorkExpired, signupmodel.AccountSignupErrorCodeProofOfWorkReused:
+			// Only start another attempt when one is left; otherwise report the refusal.
+			if retries++; retries >= signupMaxCreateTries {
+				return signupmodel.AccountSignup{}, time.Time{}, err
+			}
 			f.say("The proof-of-work challenge can no longer be used; requesting a new one.")
 		default:
 			return signupmodel.AccountSignup{}, time.Time{}, err

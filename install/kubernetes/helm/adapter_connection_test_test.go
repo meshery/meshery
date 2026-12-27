@@ -100,3 +100,60 @@ func TestAdapterConnectionTestChecksServiceWithoutJoiningIt(t *testing.T) {
 		}
 	}
 }
+
+func TestAdapterDeploymentProbes(t *testing.T) {
+	for _, tc := range []struct {
+		name                string
+		liveness, readiness bool
+	}{
+		{name: "defaults"},
+		{name: "liveness", liveness: true},
+		{name: "readiness", readiness: true},
+		{name: "both", liveness: true, readiness: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			values := map[string]any{}
+			for _, adapter := range adapterCharts {
+				settings := map[string]any{"enabled": true}
+				if tc.liveness || tc.readiness {
+					settings["probe"] = map[string]any{
+						"livenessProbe":  map[string]any{"enabled": tc.liveness},
+						"readinessProbe": map[string]any{"enabled": tc.readiness},
+					}
+				}
+				values[adapter] = settings
+			}
+			rendered, err := renderAdapterAccountChart(t, values)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, adapter := range adapterCharts {
+				t.Run(adapter, func(t *testing.T) {
+					var deploy appsv1.Deployment
+					if err := yaml.Unmarshal([]byte(rendered["meshery/charts/"+adapter+"/templates/deployment.yaml"]), &deploy); err != nil {
+						t.Fatal(err)
+					}
+					containers := deploy.Spec.Template.Spec.Containers
+					if len(containers) != 1 || len(containers[0].Ports) != 1 {
+						t.Fatalf("expected one adapter container with one listener, got %+v", containers)
+					}
+					container := containers[0]
+					check := func(name string, probe *corev1.Probe, enabled bool) {
+						t.Helper()
+						if !enabled {
+							if probe != nil {
+								t.Errorf("%s unexpectedly enabled", name)
+							}
+							return
+						}
+						if probe == nil || probe.TCPSocket == nil || probe.TCPSocket.Port.StrVal != container.Ports[0].Name || probe.HTTPGet != nil {
+							t.Errorf("%s = %+v, want a TCP probe on listener %q", name, probe, container.Ports[0].Name)
+						}
+					}
+					check("liveness", container.LivenessProbe, tc.liveness)
+					check("readiness", container.ReadinessProbe, tc.readiness)
+				})
+			}
+		})
+	}
+}

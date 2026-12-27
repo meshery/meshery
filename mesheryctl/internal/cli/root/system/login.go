@@ -95,9 +95,9 @@ mesheryctl system login -p Meshery
 			// A structured MeshKit error (for example an unknown --provider or
 			// an invalid /api/token response) already names its cause and
 			// remediation; wrapping it as a connectivity failure would mislabel it.
+			// It is returned without logging: the root command prints it once.
 			var structured *meshkitErrors.Error
 			if stderrors.As(err, &structured) {
-				utils.Log.Error(err)
 				return err
 			}
 			return errors.Wrap(err, "authentication failed: Unable to reach Meshery Server. Verify system readiness with `mesheryctl system check`.")

@@ -41,11 +41,13 @@ neither, so a local build prints `meshsync version=unknown commit=unknown`.
 
 **NATS mode** (default) connects to a NATS server and publishes Kubernetes resource updates
 to a subject that the Meshery Broker forwards to Meshery Server - how MeshSync runs when
-deployed alongside Meshery Operator and Broker. For local development, start a NATS server
-and run MeshSync against it:
+deployed alongside Meshery Operator and Broker. For local development, `make run` starts NATS
+before running MeshSync.
 
-{{< code code=`make nats-run
-make run` >}}
+**Note:** `make run` removes any existing Docker container named `nats` before starting
+a new one. Check that you do not need that container before running the command.
+
+{{< code code=`make run` >}}
 
 **File mode** runs MeshSync with no NATS or CRD dependency, writing Kubernetes resource
 updates to disk as manifest-style YAML: an `-extended` snapshot of every event, and a

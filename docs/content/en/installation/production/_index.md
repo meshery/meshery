@@ -75,8 +75,8 @@ A few principles recur throughout this set. Keep them in mind as you make
 deployment decisions:
 
 1. **Treat the Meshery database as a cache, not a system of record.** Meshery's
-   on-disk database is ephemeral and tied to the lifetime of its Server
-   instance. Durable, long-term state lives with a
+   on-disk database is, by default, ephemeral and tied to the lifetime of its
+   Server instance. Durable, long-term state lives with a
    [Remote Provider]({{< ref "reference/extensibility/providers/index.md" >}}). Design accordingly.
 2. **Prefer a preselected Remote Provider in production.** Pinning a Remote
    Provider avoids unauthenticated Local Provider sessions and lets you control

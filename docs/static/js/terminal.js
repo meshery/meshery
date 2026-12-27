@@ -69,8 +69,9 @@ function inView(containerName) {
              || parseFloat(this.container.getAttribute(`${this.pfx}-progressLength`)) || 40;
          this.progressChar = options.progressChar
              || this.container.getAttribute(`${this.pfx}-progressChar`) || '█';
-         this.progressPercent = options.progressPercent
-             || parseFloat(this.container.getAttribute(`${this.pfx}-progressPercent`)) || 100;
+         const configuredPercent = parseFloat(this.container.getAttribute(`${this.pfx}-progressPercent`));
+         this.progressPercent = Number.isFinite(options.progressPercent) ? options.progressPercent
+             : (Number.isFinite(configuredPercent) ? configuredPercent : 100);
          this.cursor = options.cursor
              || this.container.getAttribute(`${this.pfx}-cursor`) || '▋';
          this.lineData = this.lineDataToElements(options.lineData || []);
@@ -96,33 +97,26 @@ function inView(containerName) {
  
          this.container.setAttribute('data-termynal', '');
          this.container.innerHTML = '';
-         var divIndex = this.container.id;
-         var self = this;
-
-         if(inView(divIndex)){
-            animatedTerminal.push(divIndex);
-            self.start();
+         const divIndex = this.container.id;
+         if (inView(divIndex)) {
+             animatedTerminal.push(divIndex);
+             this.start();
+             return;
          }
-         // scroll eventlistiner for mobile view
-         $(document.body).on('touchmove', mobilescroll);
-         // mobile view function
-         function mobilescroll(){ 
-            
-            if (inView(divIndex) && !animatedTerminal.includes(divIndex)) {
-                animatedTerminal.push(divIndex);
-                self.start();    
-                }
-        } 
 
-         // scroll eventlistiner function for window view
-         document.addEventListener('scroll',function(){
-            
-            if (inView(divIndex) && !animatedTerminal.includes(divIndex)) {
-                animatedTerminal.push(divIndex);
-                self.start();    
-                }
-         });
+         const startWhenVisible = () => {
+             const started = animatedTerminal.includes(divIndex);
+             if (!started && !inView(divIndex)) return;
 
+             document.removeEventListener('scroll', startWhenVisible);
+             document.body.removeEventListener('touchmove', startWhenVisible);
+             if (started) return;
+             animatedTerminal.push(divIndex);
+             this.start();
+         };
+
+         document.addEventListener('scroll', startWhenVisible);
+         document.body.addEventListener('touchmove', startWhenVisible, { passive: true });
      }
  
      /**
@@ -176,21 +170,30 @@ function inView(containerName) {
       * @param {Node} line - The line element to render.
       */
      async progress(line) {
-         const progressLength = line.getAttribute(`${this.pfx}-progressLength`)
-             || this.progressLength;
+         const length = Number(line.getAttribute(`${this.pfx}-progressLength`)
+             || this.progressLength);
+         const progressLength = Number.isFinite(length) ? Math.max(1, Math.floor(length)) : 40;
          const progressChar = line.getAttribute(`${this.pfx}-progressChar`)
              || this.progressChar;
-         const chars = progressChar.repeat(progressLength);
-         const progressPercent = line.getAttribute(`${this.pfx}-progressPercent`)
-             || this.progressPercent;
+
+         const override = parseFloat(line.getAttribute(`${this.pfx}-progressPercent`));
+         const limit = Math.max(0, Math.min(100, Number.isFinite(override) ? override : this.progressPercent));
          line.textContent = '';
          this.container.appendChild(line);
  
-         for (let i = 1; i < chars.length + 1; i++) {
+         if (limit === 0) {
+             line.textContent = '0%';
+             return;
+         }
+         // Compare cell percentages directly so rounding the display cannot stop the bar early.
+         for (let i = 1; i <= progressLength; i++) {
              await this._wait(this.typeDelay);
-             const percent = Math.round(i / chars.length * 100);
-             line.textContent = `${chars.slice(0, i)} ${percent}%`;
-             if (percent>progressPercent) {
+             const cellPercent = i * 100 / progressLength;
+             const reachedLimit = cellPercent >= limit;
+             const percent = reachedLimit ? limit : Math.min(limit, Math.round(cellPercent));
+             const filled = cellPercent > limit ? i - 1 : i;
+             line.textContent = `${progressChar.repeat(filled)} ${percent}%`;
+             if (reachedLimit) {
                  break;
              }
          }
@@ -213,32 +216,18 @@ function inView(containerName) {
       */
      lineDataToElements(lineData) {
          return lineData.map(line => {
-             let div = document.createElement('div');
-             div.innerHTML = `<span ${this._attributes(line)}>${line.value || ''}</span>`;
- 
-             return div.firstElementChild;
-         });
-     }
- 
-     /**
-      * Helper function for generating attributes string.
-      * 
-      * @param {Object} line - Line data object.
-      * @returns {string} - String of attributes.
-      */
-     _attributes(line) {
-         let attrs = '';
-         for (let prop in line) {
-             attrs += this.pfx;
- 
-             if (prop === 'type') {
-                 attrs += `="${line[prop]}" `
-             } else if (prop !== 'value') {
-                 attrs += `-${prop}="${line[prop]}" `
+             const span = document.createElement('span');
+             for (const prop of Object.keys(line)) {
+                 if (prop === 'type') {
+                     span.setAttribute(this.pfx, String(line[prop]));
+                 } else if (prop !== 'value') {
+                     span.setAttribute(`${this.pfx}-${prop}`, String(line[prop]));
+                 }
              }
-         }
+             span.textContent = line.value == null ? '' : String(line.value);
  
-         return attrs;
+             return span;
+         });
      }
  }
 

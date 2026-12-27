@@ -2,19 +2,39 @@ import React from 'react';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-const { getUserPrefQuerySpy, getMeshQuerySpy, canSpy, notifySpy, USER_PREF_RESULT, MESH_RESULT } =
-  vi.hoisted(() => ({
-    getUserPrefQuerySpy: vi.fn(),
-    getMeshQuerySpy: vi.fn(),
-    canSpy: vi.fn(() => true),
-    notifySpy: vi.fn(),
-    USER_PREF_RESULT: { data: {}, isSuccess: true },
-    MESH_RESULT: { data: [], isSuccess: true, isError: false, error: undefined },
-  }));
+type K8sContextFixture = {
+  id: string;
+  name: string;
+  kubernetesServerId?: string;
+  connectionId?: string;
+};
+
+const {
+  getUserPrefQuerySpy,
+  canSpy,
+  notifySpy,
+  fetchControlPlanesSpy,
+  performanceFormSpy,
+  USER_PREF_RESULT,
+  REDUX_STATE,
+} = vi.hoisted(() => ({
+  getUserPrefQuerySpy: vi.fn(),
+  canSpy: vi.fn(() => true),
+  notifySpy: vi.fn(),
+  fetchControlPlanesSpy: vi.fn(() => ({ subscribe: vi.fn() })),
+  performanceFormSpy: vi.fn(),
+  USER_PREF_RESULT: { data: {}, isSuccess: true },
+  REDUX_STATE: {
+    ui: {
+      selectedK8sContexts: ['all'] as string[],
+      k8sConfig: [] as K8sContextFixture[],
+    },
+  },
+}));
 
 vi.mock('react-redux', () => ({
   useDispatch: () => vi.fn(),
-  useSelector: (fn: any) => fn({ ui: { selectedK8sContexts: [], k8sConfig: {} } }),
+  useSelector: (fn: any) => fn(REDUX_STATE),
 }));
 
 vi.mock('@/store/slices/mesheryUi', () => ({ updateProgress: vi.fn() }));
@@ -22,6 +42,10 @@ vi.mock('@/store/slices/prefTest', () => ({ updateLoadTest: vi.fn() }));
 
 vi.mock('../../utils/hooks/useNotification', () => ({
   useNotification: () => ({ notify: notifySpy }),
+}));
+
+vi.mock('@/graphql/queries/ControlPlanesQuery', () => ({
+  default: fetchControlPlanesSpy,
 }));
 
 vi.mock('@/rtk-query/user', () => ({
@@ -33,13 +57,6 @@ vi.mock('@/rtk-query/user', () => ({
 
 vi.mock('@/rtk-query/performance-profile', () => ({
   useSavePerformanceProfileMutation: () => [vi.fn()],
-}));
-
-vi.mock('@/rtk-query/mesh', () => ({
-  useGetMeshQuery: (args: unknown, options: unknown) => {
-    getMeshQuerySpy(args, options);
-    return MESH_RESULT;
-  },
 }));
 
 vi.mock('@/api/meshmodel', () => ({
@@ -62,7 +79,12 @@ vi.mock('@sistent/sistent', () => ({
   NoSsr: ({ children }: any) => <>{children}</>,
 }));
 
-vi.mock('./PerformanceForm', () => ({ default: () => null }));
+vi.mock('./PerformanceForm', () => ({
+  default: (props: any) => {
+    performanceFormSpy(props);
+    return null;
+  },
+}));
 vi.mock('./PerformanceFormActions', () => ({
   default: (props: any) => (
     <>
@@ -125,10 +147,15 @@ class FakeEventSource {
 describe('MesheryPerformanceComponent permission and query skipping', () => {
   beforeEach(() => {
     canSpy.mockReturnValue(true);
+    REDUX_STATE.ui.k8sConfig = [];
+    REDUX_STATE.ui.selectedK8sContexts = ['all'];
     getUserPrefQuerySpy.mockClear();
-    getMeshQuerySpy.mockClear();
     notifySpy.mockClear();
+    fetchControlPlanesSpy.mockReset();
+    fetchControlPlanesSpy.mockReturnValue({ subscribe: vi.fn() });
+    performanceFormSpy.mockClear();
     vi.mocked(getMeshModels).mockClear();
+    vi.mocked(getMeshModels).mockResolvedValue({ models: [] });
     eventSources.length = 0;
     (globalThis as any).EventSource = FakeEventSource;
   });
@@ -142,29 +169,26 @@ describe('MesheryPerformanceComponent permission and query skipping', () => {
       expect.anything(),
       expect.objectContaining({ skip: true }),
     );
-    expect(getMeshQuerySpy).toHaveBeenCalledWith(
-      undefined,
-      expect.objectContaining({ skip: true }),
-    );
     expect(getMeshModels).not.toHaveBeenCalled();
   });
 
-  it('executes queries without skip when permission is granted', () => {
+  it('executes queries without skip when permission is granted', async () => {
     canSpy.mockReturnValue(true);
     render(<MesheryPerformanceComponent />);
+
+    await act(async () => {
+      await Promise.resolve();
+    });
 
     expect(getUserPrefQuerySpy).toHaveBeenCalledWith(
       expect.anything(),
       expect.objectContaining({ skip: false }),
     );
-    expect(getMeshQuerySpy).toHaveBeenCalledWith(
-      undefined,
-      expect.objectContaining({ skip: false }),
-    );
     expect(getMeshModels).toHaveBeenCalled();
+    expect(fetchControlPlanesSpy).not.toHaveBeenCalled();
   });
 
-  it('accumulates every success event from a run and finalizes silently when the stream ends', async () => {
+  it('accumulates every success event from a run and opens them together on complete', async () => {
     render(
       <MesheryPerformanceComponent
         url="https://example.com"
@@ -188,7 +212,7 @@ describe('MesheryPerformanceComponent permission and query skipping', () => {
         }),
       );
     });
-    expect(screen.getByTestId('performance-results').getAttribute('data-result-ids')).toBe('res-1');
+    expect(screen.queryByTestId('performance-results')).toBeNull();
     expect(stream.close).not.toHaveBeenCalled();
 
     act(() => {
@@ -200,20 +224,21 @@ describe('MesheryPerformanceComponent permission and query skipping', () => {
         }),
       );
     });
-    expect(screen.getByTestId('performance-results').getAttribute('data-result-ids')).toBe(
-      'res-1,res-2',
-    );
+    expect(screen.queryByTestId('performance-results')).toBeNull();
     expect(stream.close).not.toHaveBeenCalled();
 
     act(() => {
-      stream.onerror?.(new Event('error'));
+      stream.onmessage?.({ data: JSON.stringify({ status: 'complete' }) });
     });
     expect(stream.close).toHaveBeenCalled();
+    expect(screen.getByTestId('performance-results').getAttribute('data-result-ids')).toBe(
+      'res-1,res-2',
+    );
     const notifiedTypes = notifySpy.mock.calls.map(([arg]: any[]) => arg?.event_type?.type);
     expect(notifiedTypes).not.toContain('error');
   });
 
-  it('keeps stream open on post-success error, preserves Back navigation, and resets results on a second run', async () => {
+  it('keeps stream open on post-success error, announces results once, and resets them on a second run', async () => {
     render(
       <MesheryPerformanceComponent
         url="https://example.com"
@@ -238,9 +263,7 @@ describe('MesheryPerformanceComponent permission and query skipping', () => {
     act(() => {
       streamA.onmessage?.(makeSuccess('res-a1'));
     });
-    expect(screen.getByTestId('performance-results').getAttribute('data-result-ids')).toBe(
-      'res-a1',
-    );
+    expect(screen.queryByTestId('performance-results')).toBeNull();
 
     // In-band error after first success should notify error but keep stream open
     act(() => {
@@ -253,9 +276,6 @@ describe('MesheryPerformanceComponent permission and query skipping', () => {
       expect.objectContaining({ message: 'Load test did not run with msg: context B failed' }),
     );
 
-    // Clicking Back should keep user on the form even when context C succeeds
-    fireEvent.click(screen.getByTestId('results-back-btn'));
-    expect(screen.queryByTestId('performance-results')).toBeNull();
     expect(screen.getByTestId('run-test-btn').getAttribute('data-blocked')).toBe('true');
 
     const fetchNotifyCountBefore = notifySpy.mock.calls.filter(
@@ -273,9 +293,13 @@ describe('MesheryPerformanceComponent permission and query skipping', () => {
     expect(screen.getByTestId('run-test-btn').getAttribute('data-blocked')).toBe('true');
 
     act(() => {
-      streamA.onerror?.(new Event('error'));
+      streamA.onmessage?.({ data: JSON.stringify({ status: 'complete' }) });
     });
     expect(streamA.close).toHaveBeenCalled();
+    expect(screen.getByTestId('performance-results').getAttribute('data-result-ids')).toBe(
+      'res-a1,res-a3',
+    );
+    fireEvent.click(screen.getByTestId('results-back-btn'));
     expect(screen.getByTestId('run-test-btn').getAttribute('data-blocked')).toBe('false');
 
     // Starting run B without remounting should replace run A's results instead of appending
@@ -285,6 +309,7 @@ describe('MesheryPerformanceComponent permission and query skipping', () => {
 
     act(() => {
       streamB.onmessage?.(makeSuccess('res-b1'));
+      streamB.onmessage?.({ data: JSON.stringify({ status: 'complete' }) });
     });
     expect(screen.getByTestId('performance-results').getAttribute('data-result-ids')).toBe(
       'res-b1',
@@ -314,15 +339,13 @@ describe('MesheryPerformanceComponent permission and query skipping', () => {
           },
         }),
       });
+      streamA.onmessage?.({ data: JSON.stringify({ status: 'complete' }) });
     });
     expect(screen.getByTestId('performance-results').getAttribute('data-result-ids')).toBe(
       'res-a1',
     );
 
     fireEvent.click(screen.getByTestId('results-back-btn'));
-    act(() => {
-      streamA.onerror?.(new Event('error'));
-    });
     expect(screen.getByTestId('show-results-btn')).toBeInTheDocument();
 
     fireEvent.click(screen.getByTestId('run-test-btn'));
@@ -336,7 +359,7 @@ describe('MesheryPerformanceComponent permission and query skipping', () => {
       streamB.onmessage?.({
         data: JSON.stringify({ status: 'error', message: 'context A failed' }),
       });
-      streamB.onerror?.(new Event('error'));
+      streamB.onmessage?.({ data: JSON.stringify({ status: 'complete' }) });
     });
 
     expect(screen.queryByTestId('show-results-btn')).toBeNull();
@@ -377,6 +400,7 @@ describe('MesheryPerformanceComponent permission and query skipping', () => {
           },
         }),
       });
+      stream.onmessage?.({ data: JSON.stringify({ status: 'complete' }) });
     });
     expect(screen.getByTestId('performance-results').getAttribute('data-result-ids')).toBe('res-b');
   });
@@ -404,7 +428,7 @@ describe('MesheryPerformanceComponent permission and query skipping', () => {
     expect(screen.getByTestId('timer-dialog').getAttribute('data-open')).toBe('true');
 
     act(() => {
-      stream.onerror?.(new Event('error'));
+      stream.onmessage?.({ data: JSON.stringify({ status: 'complete' }) });
     });
 
     expect(stream.close).toHaveBeenCalled();
@@ -414,5 +438,134 @@ describe('MesheryPerformanceComponent permission and query skipping', () => {
       .filter(([arg]: any[]) => arg?.event_type?.type === 'error')
       .map(([arg]: any[]) => arg?.message);
     expect(errorMessages).toEqual(['Load test did not run with msg: context A failed']);
+  });
+
+  it('reports a disconnect before complete even after a result arrived', async () => {
+    render(
+      <MesheryPerformanceComponent
+        url="https://example.com"
+        performanceProfileID="profile-1"
+        runTestOnMount
+      />,
+    );
+
+    await waitFor(() => expect(eventSources).toHaveLength(1));
+    const stream = eventSources[0];
+
+    act(() => {
+      stream.onmessage?.({
+        data: JSON.stringify({
+          status: 'success',
+          result: { mesheryId: 'res-1', runnerResults: { URL: 'https://example.com' } },
+        }),
+      });
+      stream.onerror?.(new Event('error'));
+    });
+
+    expect(stream.close).toHaveBeenCalled();
+    expect(notifySpy).toHaveBeenCalledWith(
+      expect.objectContaining({
+        message: expect.stringContaining('Connection to the server got disconnected'),
+      }),
+    );
+    expect(screen.getByTestId('run-test-btn').getAttribute('data-blocked')).toBe('false');
+    expect(screen.getByTestId('show-results-btn')).toBeInTheDocument();
+  });
+
+  it('populates selectedMesh from control planes and meshModels from meshmodel API', async () => {
+    REDUX_STATE.ui.k8sConfig = [
+      { id: 'ctx-1', name: 'kind-cluster', kubernetesServerId: 'srv-1', connectionId: 'conn-1' },
+    ];
+    fetchControlPlanesSpy.mockReturnValueOnce({
+      subscribe: ({ next }: { next: (res: any) => void }) => {
+        next({
+          controlPlanesState: [{ name: 'istio', members: [{ name: 'istiod' }] }],
+        });
+      },
+    });
+    vi.mocked(getMeshModels).mockResolvedValueOnce({
+      models: [{ displayName: 'Istio' }, { displayName: 'Linkerd' }],
+    });
+
+    render(<MesheryPerformanceComponent />);
+
+    await waitFor(() => {
+      expect(fetchControlPlanesSpy).toHaveBeenCalledWith({
+        type: 'ALL_MESH',
+        k8sClusterIDs: ['srv-1'],
+      });
+      expect(performanceFormSpy).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          selectedMesh: 'istio',
+          meshModels: ['Istio', 'Linkerd'],
+        }),
+      );
+    });
+  });
+
+  it('re-scans for meshes when k8sConfig becomes configured after mount', async () => {
+    const unsubscribeSpy = vi.fn();
+    const { rerender, unmount } = render(<MesheryPerformanceComponent />);
+
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(fetchControlPlanesSpy).not.toHaveBeenCalled();
+
+    REDUX_STATE.ui.k8sConfig = [
+      { id: 'ctx-2', name: 'prod-cluster', kubernetesServerId: 'srv-2', connectionId: 'conn-2' },
+    ];
+    fetchControlPlanesSpy.mockReturnValueOnce({
+      subscribe: ({ next }: { next: (res: any) => void }) => {
+        next({
+          controlPlanesState: [{ name: 'linkerd', members: [{ name: 'linkerd-controller' }] }],
+        });
+        return { unsubscribe: unsubscribeSpy };
+      },
+    });
+
+    rerender(<MesheryPerformanceComponent />);
+
+    await waitFor(() => {
+      expect(fetchControlPlanesSpy).toHaveBeenCalledTimes(1);
+      expect(fetchControlPlanesSpy).toHaveBeenCalledWith({
+        type: 'ALL_MESH',
+        k8sClusterIDs: ['srv-2'],
+      });
+      expect(performanceFormSpy).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          selectedMesh: 'linkerd',
+        }),
+      );
+    });
+
+    unmount();
+    expect(unsubscribeSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it('respects selectedK8sContexts when resolving cluster IDs for scanForMeshes', async () => {
+    REDUX_STATE.ui.k8sConfig = [
+      { id: 'ctx-1', name: 'kind-cluster', kubernetesServerId: 'srv-1', connectionId: 'conn-1' },
+      { id: 'ctx-2', name: 'prod-cluster', kubernetesServerId: 'srv-2', connectionId: 'conn-2' },
+    ];
+    REDUX_STATE.ui.selectedK8sContexts = [];
+
+    const { rerender } = render(<MesheryPerformanceComponent />);
+
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(fetchControlPlanesSpy).not.toHaveBeenCalled();
+
+    REDUX_STATE.ui.selectedK8sContexts = ['ctx-2'];
+    rerender(<MesheryPerformanceComponent />);
+
+    await waitFor(() => {
+      expect(fetchControlPlanesSpy).toHaveBeenCalledTimes(1);
+      expect(fetchControlPlanesSpy).toHaveBeenCalledWith({
+        type: 'ALL_MESH',
+        k8sClusterIDs: ['srv-2'],
+      });
+    });
   });
 });

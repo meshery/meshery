@@ -356,12 +356,12 @@ Confirm `mesheryctl system context view` shows the Playground endpoint before yo
    mesheryctl model build kubecon-<your-handle>-logo/v0.1.0
    ```
 
-   This writes `kubecon-<your-handle>-logo-v0-1-0.tar` in your current directory.
+   This writes `kubecon-<your-handle>-logo-v0.1.0.tar` in your current directory.
 
 5. **Import it into the Playground:**
 
    ```sh
-   mesheryctl model import -f kubecon-<your-handle>-logo-v0-1-0.tar
+   mesheryctl model import -f kubecon-<your-handle>-logo-v0.1.0.tar
    mesheryctl model view kubecon-<your-handle>-logo
    ```
 

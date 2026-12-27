@@ -2448,7 +2448,7 @@
       },
       "numericCode": "1148",
       "severity": "alert",
-      "shortDescription": "Unable to get deployments in the. namespace",
+      "shortDescription": "Unable to get deployments in the namespace",
       "probableCause": [
         "Kubernetes API server might not be reachable from the Meshery server",
         "Requested resource might not be available"
@@ -2470,7 +2470,7 @@
       "shortDescription": "Unable to get services from the cluster with the name given in names parameter",
       "probableCause": [
         "Kubernetes API server might not be reachable from the Meshery server",
-        "Requested resource might not reachable from Meshery server"
+        "Requested resource might not be reachable from Meshery server"
       ],
       "suggestedRemediation": [
         "Make sure kubernetes API server is reachable from meshery server",
@@ -2641,7 +2641,7 @@
       },
       "numericCode": "1165",
       "severity": "critical",
-      "shortDescription": "Unable to deploy adapter in k8s env",
+      "shortDescription": "Unable to deploy adapter in Docker environment",
       "probableCause": [
         "Possible issues with Docker configuration, container networking, or resource availability."
       ],
@@ -2658,7 +2658,7 @@
       },
       "numericCode": "1166",
       "severity": "critical",
-      "shortDescription": "Unable to undeploy Meshery Adapter in Kubernetes environment",
+      "shortDescription": "Unable to undeploy Meshery Adapter in Docker environment",
       "probableCause": [
         "Possible issues with Docker configuration, container networking, or resource availability."
       ],
@@ -3624,7 +3624,7 @@
       },
       "numericCode": "1244",
       "severity": "alert",
-      "shortDescription": "Unable to obtain read lock from bitcask store"
+      "shortDescription": "Unable to obtain read lock from the database"
     },
     {
       "code": "meshery-server-1245",
@@ -3635,7 +3635,7 @@
       },
       "numericCode": "1245",
       "severity": "alert",
-      "shortDescription": "Unable to obtain write lock from bitcask store"
+      "shortDescription": "Unable to obtain write lock from the database"
     },
     {
       "code": "meshery-server-1246",
@@ -3646,7 +3646,7 @@
       },
       "numericCode": "1246",
       "severity": "alert",
-      "shortDescription": "Unable to read data from bitcast store"
+      "shortDescription": "Unable to read data from the database"
     },
     {
       "code": "meshery-server-1247",
@@ -8191,10 +8191,12 @@
       "severity": "alert",
       "shortDescription": "An ignored component depends on a component being removed",
       "probableCause": [
-        "The component you are removing is still in the dependsOn list of the ignored component"
+        "The component you are removing is still in the dependsOn list of the ignored component",
+        "The component you are removing is the CustomResourceDefinition of the ignored component"
       ],
       "suggestedRemediation": [
-        "If you want to remove both components, enable the ignored one before you undeploy. Only remove the dependency if the ignored component can run on its own."
+        "If you want to remove both components, enable the ignored one before you undeploy. Only remove the dependency if the ignored component can run on its own.",
+        "If you want to keep an ignored custom resource, ignore its CustomResourceDefinition too."
       ]
     },
     {
@@ -8250,50 +8252,191 @@
     },
     {
       "code": "meshery-server-1532",
-      "moniker": "ErrGuestModeWithLocalProviderCode",
+      "moniker": "ErrWaitForReadyCode",
       "component": {
         "name": "meshery-server",
         "type": "component"
       },
       "numericCode": "1532",
-      "severity": "fatal",
-      "shortDescription": "Guest mode cannot run with the Local provider",
-      "longDescription": "GUEST_MODE is on and the Local provider is registered",
-      "probableCause": [
-        "The Local provider never gives a visitor a session token, so guest mode would treat every visitor as a guest and refuse everything a Local deployment serves without sign-in"
-      ],
+      "severity": "alert",
+      "shortDescription": "error waiting for the design component to become ready",
       "suggestedRemediation": [
-        "Set PROVIDER to a remote provider so Local is not registered, or turn GUEST_MODE off"
+        "Check the component's status and events in the cluster, or retry without wait to deploy without waiting for readiness",
+        "For a custom resource definition, run `kubectl describe crd` and check that its names are accepted. Meshery always waits until the cluster serves its kind, so deploy the design again once it does."
       ]
     },
     {
       "code": "meshery-server-1533",
-      "moniker": "ErrInvalidGuestModeConfigCode",
+      "moniker": "ErrInvalidWaitTimeoutCode",
       "component": {
         "name": "meshery-server",
         "type": "component"
       },
       "numericCode": "1533",
-      "severity": "fatal",
-      "shortDescription": "Guest mode is configured incorrectly",
-      "longDescription": "Meshery Server could not set up guest mode, so it stopped at start",
+      "severity": "alert",
+      "shortDescription": "Invalid waitTimeout query parameter",
       "probableCause": [
-        "GUEST_MODE is on and GUEST_COOKIE_SECRET is set to a value shorter than 32 bytes",
-        "A rule in the guest allowlist built into the server is malformed"
+        "The value is not a recognized positive duration within the maximum wait"
       ],
       "suggestedRemediation": [
-        "Set GUEST_COOKIE_SECRET to a random value of at least 32 bytes, or leave it unset to use a key generated at start (guest sessions then end when the server restarts and are not shared between replicas)",
-        "A malformed allowlist rule is a defect in the server build: report it, and turn GUEST_MODE off until a fixed build is available"
+        "Use a duration such as 90s or 2m, up to 30m, or omit the parameter"
       ]
     },
     {
       "code": "meshery-server-1534",
-      "moniker": "ErrGuestNotAllowedCode",
+      "moniker": "ErrPublishedVisibilityCode",
       "component": {
         "name": "meshery-server",
         "type": "component"
       },
       "numericCode": "1534",
+      "severity": "alert",
+      "shortDescription": "The published visibility is reserved for catalog designs",
+      "longDescription": "Local provider user saves can only use the private or public visibility",
+      "probableCause": [
+        "The request set visibility to published (or a case or whitespace variant) on a design saved through the local provider"
+      ],
+      "suggestedRemediation": [
+        "Save the design as private or public instead of published"
+      ]
+    },
+    {
+      "code": "meshery-server-1535",
+      "moniker": "ErrNilPatternCode",
+      "component": {
+        "name": "meshery-server",
+        "type": "component"
+      },
+      "numericCode": "1535",
+      "severity": "alert",
+      "shortDescription": "The pattern passed to the save is nil",
+      "longDescription": "A pattern save requires a pattern",
+      "probableCause": [
+        "The save was called with a nil pattern"
+      ],
+      "suggestedRemediation": [
+        "Pass a pattern to the save"
+      ]
+    },
+    {
+      "code": "meshery-server-1536",
+      "moniker": "ErrRelationshipModelNotRegisteredCode",
+      "component": {
+        "name": "meshery-server",
+        "type": "component"
+      },
+      "numericCode": "1536",
+      "severity": "alert",
+      "shortDescription": "The relationship's model is not registered",
+      "probableCause": [
+        "The model has not been registered with this Meshery Server",
+        "The model reference has neither the ID of a registered model nor both a name and a model version",
+        "The model is registered under a different version or by a different kind of registrant",
+        "The model is registered but ignored"
+      ],
+      "suggestedRemediation": [
+        "Register the model before registering its relationships",
+        "Set the relationship's model to the id, or the name and model.version, of a model listed by GET /api/registry/models",
+        "If the model is ignored, enable it in the registry"
+      ]
+    },
+    {
+      "code": "meshery-server-1537",
+      "moniker": "ErrRegisterRelationshipCode",
+      "component": {
+        "name": "meshery-server",
+        "type": "component"
+      },
+      "numericCode": "1537",
+      "severity": "alert",
+      "shortDescription": "Could not register the relationship",
+      "longDescription": "The relationship could not be written to the registry",
+      "probableCause": [
+        "The registry datastore could not be written"
+      ],
+      "suggestedRemediation": [
+        "Check that the Meshery datastore is reachable and not locked, then retry",
+        "If the failure persists, check the Meshery server logs for the underlying database error"
+      ]
+    },
+    {
+      "code": "meshery-server-1538",
+      "moniker": "ErrExportModelEntityTypeCode",
+      "component": {
+        "name": "meshery-server",
+        "type": "component"
+      },
+      "numericCode": "1538",
+      "severity": "alert",
+      "shortDescription": "Failed to export model due to an unexpected registry entity type",
+      "longDescription": "Unexpected entity value type returned by registry",
+      "probableCause": [
+        "The registry returned an unexpected entity type for the requested model."
+      ],
+      "suggestedRemediation": [
+        "Check the Meshery server logs and verify the model record in the registry datastore."
+      ]
+    },
+    {
+      "code": "meshery-server-1539",
+      "moniker": "ErrConnectionKindConflictCode",
+      "component": {
+        "name": "meshery-server",
+        "type": "component"
+      },
+      "numericCode": "1539",
+      "severity": "alert",
+      "shortDescription": "A connection cannot be saved under the ID of a connection of another kind",
+      "probableCause": [
+        "The connection ID is already used by a connection of another kind"
+      ],
+      "suggestedRemediation": [
+        "Register the connection under a new ID, or delete the existing connection first"
+      ]
+    },
+    {
+      "code": "meshery-server-1540",
+      "moniker": "ErrUnsupportedDescribeKindCode",
+      "component": {
+        "name": "meshery-server",
+        "type": "component"
+      },
+      "numericCode": "1540",
+      "severity": "alert",
+      "shortDescription": "Unsupported resource kind for Meshery's describe",
+      "longDescription": "Meshery's describe query only supports built-in Kubernetes kinds",
+      "probableCause": [
+        "The kind is a custom resource or another kind that Meshery has no describer for."
+      ],
+      "suggestedRemediation": [
+        "Describe a built-in Kubernetes kind such as Pod, Deployment or Service. For a custom resource, run kubectl describe directly."
+      ]
+    },
+    {
+      "code": "meshery-server-1541",
+      "moniker": "ErrInvalidPagingParamCode",
+      "component": {
+        "name": "meshery-server",
+        "type": "component"
+      },
+      "numericCode": "1541",
+      "severity": "alert",
+      "shortDescription": "Invalid paging query parameter",
+      "probableCause": [
+        "The value is not a base-10 integer"
+      ],
+      "suggestedRemediation": [
+        "Omit the parameter to use its default, or pass a non-negative whole number"
+      ]
+    },
+    {
+      "code": "meshery-server-1542",
+      "moniker": "ErrGuestNotAllowedCode",
+      "component": {
+        "name": "meshery-server",
+        "type": "component"
+      },
+      "numericCode": "1542",
       "severity": "alert",
       "shortDescription": "This action needs you to sign in",
       "longDescription": "Guest mode only permits a fixed set of requests, and this one is not among them",
@@ -8305,13 +8448,13 @@
       ]
     },
     {
-      "code": "meshery-server-1535",
+      "code": "meshery-server-1543",
       "moniker": "ErrGuestSessionCode",
       "component": {
         "name": "meshery-server",
         "type": "component"
       },
-      "numericCode": "1535",
+      "numericCode": "1543",
       "severity": "alert",
       "shortDescription": "Could not start a guest session",
       "longDescription": "Meshery Server could not create a signed guest session for this request",
@@ -8320,6 +8463,44 @@
       ],
       "suggestedRemediation": [
         "Retry the request; if it keeps failing, check the host's entropy source"
+      ]
+    },
+    {
+      "code": "meshery-server-1544",
+      "moniker": "ErrGuestModeWithLocalProviderCode",
+      "component": {
+        "name": "meshery-server",
+        "type": "component"
+      },
+      "numericCode": "1544",
+      "severity": "fatal",
+      "shortDescription": "Guest mode cannot run with the Local provider",
+      "longDescription": "GUEST_MODE is on and the Local provider is registered",
+      "probableCause": [
+        "The Local provider never gives a visitor a session token, so guest mode would treat every visitor as a guest and refuse everything a Local deployment serves without sign-in"
+      ],
+      "suggestedRemediation": [
+        "Set PROVIDER to a remote provider so Local is not registered, or turn GUEST_MODE off"
+      ]
+    },
+    {
+      "code": "meshery-server-1545",
+      "moniker": "ErrInvalidGuestModeConfigCode",
+      "component": {
+        "name": "meshery-server",
+        "type": "component"
+      },
+      "numericCode": "1545",
+      "severity": "fatal",
+      "shortDescription": "Guest mode is configured incorrectly",
+      "longDescription": "Meshery Server could not set up guest mode, so it stopped at start",
+      "probableCause": [
+        "GUEST_MODE is on and GUEST_COOKIE_SECRET is set to a value shorter than 32 bytes",
+        "A rule in the guest allowlist built into the server is malformed"
+      ],
+      "suggestedRemediation": [
+        "Set GUEST_COOKIE_SECRET to a random value of at least 32 bytes, or leave it unset to use a key generated at start (guest sessions then end when the server restarts and are not shared between replicas)",
+        "A malformed allowlist rule is a defect in the server build: report it, and turn GUEST_MODE off until a fixed build is available"
       ]
     }
   ],
