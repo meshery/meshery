@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"maps"
 	"net/http"
+	neturl "net/url"
 	"slices"
 	"strings"
 	"sync"
@@ -315,7 +316,7 @@ func (arh *AutoRegistrationHelper) handleRegistration(sysID *core.Uuid, data mod
 			// changed or published for it. Discovery tries it again.
 			if err := checkReachable(ctx, connType, connectionPayload.MetaData, secret); err != nil {
 				if arh.log != nil {
-					arh.log.Infof("not registering discovered %s connection at %v: %v", connType, url, err)
+					arh.log.Infof("not registering discovered %s connection at %s: its health check failed", connType, urlOrigin(url))
 				}
 				continue
 			}
@@ -357,7 +358,7 @@ func (arh *AutoRegistrationHelper) handleRegistration(sysID *core.Uuid, data mod
 					return
 				}
 				if event != nil {
-					event.Description = fmt.Sprintf("Failed to auto register \"%s\" connection at %s", connectionName, url)
+					event.Description = fmt.Sprintf("Failed to auto register \"%s\" connection at %s", connectionName, urlOrigin(url))
 					// Do not publish the event if auto registration fails.
 					if data.MeshsyncDataHandler.Provider != nil {
 						_, _ = data.MeshsyncDataHandler.Provider.PersistSystemEvent(*event)
@@ -371,7 +372,7 @@ func (arh *AutoRegistrationHelper) handleRegistration(sysID *core.Uuid, data mod
 				_ = arh.dbHandler.Model(&meshsyncmodel.KubernetesResource{}).Delete(&meshsyncmodel.KubernetesResource{ID: data.Obj.ID})
 			}
 
-			event = events.NewEvent().WithCategory("connection").WithAction("register").FromOwner(data.MeshsyncDataHandler.UserID).ActedUpon(data.MeshsyncDataHandler.ConnectionID).WithDescription(fmt.Sprintf("Auto Registered connection of type \"%s\" at %s", connectionName, url)).Build()
+			event = events.NewEvent().WithCategory("connection").WithAction("register").FromOwner(data.MeshsyncDataHandler.UserID).ActedUpon(data.MeshsyncDataHandler.ConnectionID).WithDescription(fmt.Sprintf("Auto Registered connection of type \"%s\" at %s", connectionName, urlOrigin(url))).Build()
 
 			var persister models.SystemEventPersister
 			if data.MeshsyncDataHandler.Provider != nil {
@@ -412,6 +413,19 @@ func storedConnection(provider models.Provider, token string, id core.Uuid) (*co
 		return nil, err
 	}
 	return stored, nil
+}
+
+// urlOrigin returns the scheme and host of rawURL for a message. A URL the
+// user edited can carry credentials in its user info, path or query, and none
+// of those may reach a log or an event; neither may a health check error,
+// which can quote the URL.
+func urlOrigin(rawURL interface{}) string {
+	s, _ := rawURL.(string)
+	u, err := neturl.Parse(s)
+	if err != nil || u.Host == "" {
+		return "a URL that could not be read"
+	}
+	return u.Scheme + "://" + u.Host
 }
 
 // discoveryLeavesAlone reports whether discovery must leave stored as the

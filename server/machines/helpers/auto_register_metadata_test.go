@@ -3,6 +3,7 @@ package helpers
 import (
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"path/filepath"
 	"reflect"
 	"sync/atomic"
@@ -232,7 +233,8 @@ func TestHandleRegistrationKeepsAStatusTheUserSet(t *testing.T) {
 
 // The discovered URL is part of the connection's ID, so a stored URL differs
 // from it only when the user changed it. Discovery again must keep the user's
-// URL and check that URL, never the discovered one.
+// URL and check that URL, never the discovered one. The user's URL can carry
+// credentials, and the event names only its scheme and host.
 func TestHandleRegistrationKeepsAURLTheUserChanged(t *testing.T) {
 	f := newDiscoveryFlow(t)
 	f.discover()
@@ -249,7 +251,14 @@ func TestHandleRegistrationKeepsAURLTheUserChanged(t *testing.T) {
 	}))
 	t.Cleanup(moved.Close)
 
-	stored.Metadata["url"] = moved.URL
+	movedURL, err := url.Parse(moved.URL)
+	if err != nil {
+		t.Fatalf("parse url: %v", err)
+	}
+	movedURL.User = url.UserPassword("admin", "user-secret")
+	movedURL.RawQuery = "token=query-secret"
+	usersURL := movedURL.String()
+	stored.Metadata["url"] = usersURL
 	if _, err := f.provider.UpdateConnectionById("", &connections.ConnectionPayload{
 		ID:       stored.ID,
 		Kind:     stored.Kind,
@@ -264,18 +273,24 @@ func TestHandleRegistrationKeepsAURLTheUserChanged(t *testing.T) {
 
 	f.discover()
 
-	if got := f.connected().Metadata["url"]; got != moved.URL {
-		t.Fatalf("url = %v, want the user's %s", got, moved.URL)
+	if got := f.connected().Metadata["url"]; got != usersURL {
+		t.Fatalf("url = %v, want the user's %s", got, usersURL)
 	}
 	if movedChecks.Load() == 0 || discoveredChecks.Load() != 0 {
 		t.Fatalf("checks: user's URL %d, discovered URL %d; want the user's URL only", movedChecks.Load(), discoveredChecks.Load())
 	}
-	var reported int64
-	if err := f.db.Model(&events.Event{}).Where("description LIKE ?", "Auto Registered%"+moved.URL).Count(&reported).Error; err != nil {
+	var reported, leaked int64
+	if err := f.db.Model(&events.Event{}).Where("description LIKE ?", "Auto Registered% at "+moved.URL).Count(&reported).Error; err != nil {
 		t.Fatalf("count events: %v", err)
 	}
 	if reported != 1 {
-		t.Fatalf("%d auto-registration events name the user's URL, want 1", reported)
+		t.Fatalf("%d auto-registration events name the user's host, want 1", reported)
+	}
+	if err := f.db.Model(&events.Event{}).Where("description LIKE ? OR description LIKE ?", "%user-secret%", "%query-secret%").Count(&leaked).Error; err != nil {
+		t.Fatalf("count events: %v", err)
+	}
+	if leaked != 0 {
+		t.Fatalf("%d events carry the credentials in the user's URL, want 0", leaked)
 	}
 }
 

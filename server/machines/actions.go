@@ -147,6 +147,46 @@ func (da *DefaultRegisterAction) ExecuteOnExit(ctx context.Context, machineCtx i
 	return NoOp, nil, nil
 }
 
+// HealthCheckedConnectAction moves a connection to connected only after Check
+// passes against the stored connection and its linked credential. Only
+// skipCredentialVerification is read from the connect request; when it is
+// set, the connection moves to connected without a check.
+type HealthCheckedConnectAction struct {
+	Check func(ctx context.Context, metadata, secret map[string]interface{}) error
+}
+
+func (ca *HealthCheckedConnectAction) ExecuteOnEntry(ctx context.Context, machineCtx interface{}, data interface{}) (EventType, *events.Event, error) {
+	return NoOp, nil, nil
+}
+
+func (ca *HealthCheckedConnectAction) Execute(ctx context.Context, machineCtx interface{}, data interface{}) (EventType, *events.Event, error) {
+	userUUID, systemID := ResolveUserAndSystemID(ctx)
+
+	eventBuilder := events.NewEvent().ActedUpon(userUUID).WithCategory("connection").WithAction("update").FromSystem(systemID).FromOwner(userUUID).WithDescription("Failed to interact with the connection.").WithSeverity(events.Error)
+
+	connPayload, err := utils.Cast[connections.ConnectionPayload](data)
+	if err != nil {
+		return NoOp, eventBuilder.WithMetadata(map[string]interface{}{"error": err}).Build(), err
+	}
+	if connPayload.SkipCredentialVerification {
+		return NoOp, nil, nil
+	}
+
+	connection, secret, err := StoredConnection(ctx, connPayload.ID)
+	if err != nil {
+		return NoOp, eventBuilder.WithMetadata(map[string]interface{}{"error": err}).Build(), err
+	}
+
+	if err := ca.Check(ctx, connection.Metadata, secret); err != nil {
+		return NoOp, eventBuilder.WithMetadata(map[string]interface{}{"error": err}).Build(), err
+	}
+	return NoOp, nil, nil
+}
+
+func (ca *HealthCheckedConnectAction) ExecuteOnExit(ctx context.Context, machineCtx interface{}, data interface{}) (EventType, *events.Event, error) {
+	return NoOp, nil, nil
+}
+
 // StoredConnection returns the stored connection with the given id and the
 // secret of its credential, for a connect action to check what was registered
 // rather than what the connect request carries. The secret is nil when no

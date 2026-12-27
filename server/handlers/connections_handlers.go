@@ -228,8 +228,8 @@ func (h *Handler) ProcessConnectionRegistration(w http.ResponseWriter, req *http
 
 // registrationEventToConnectionPayload converts the schemas wire event into the
 // internal payload the connection state machines consume
-// (machines.DefaultRegisterAction and the ConnectAction of machines/grafana and
-// machines/prometheus cast the event data to connections.ConnectionPayload).
+// (machines.DefaultRegisterAction and machines.HealthCheckedConnectAction cast
+// the event data to connections.ConnectionPayload).
 // The two shapes share the same wire fields; only the Go types differ.
 func registrationEventToConnectionPayload(event *connectionv1beta3.ConnectionRegistrationEvent) connections.ConnectionPayload {
 	payload := connections.ConnectionPayload{
@@ -272,7 +272,8 @@ func (h *Handler) handleProcessTermination(w http.ResponseWriter, req *http.Requ
 // CancelConnectionRegister discards the in-progress registration state machine
 // tracked by the {registrationId} path parameter
 // (DELETE /api/integrations/connections/register/{registrationId}). Idempotent:
-// unknown ids are ignored. Nothing is persisted for the abandoned process.
+// unknown ids are ignored. It only ends the in-memory process: a connection
+// already registered stays stored, as after a register without connect.
 func (h *Handler) CancelConnectionRegister(w http.ResponseWriter, req *http.Request, _ *models.Preference, _ *models.User, _ models.Provider) {
 	rawID, ok := h.requirePathUUID(w, req, "registrationId")
 	if !ok {

@@ -82,9 +82,9 @@ func getMachine(initialState machines.StateType, mtype, id string, userID core.U
 func connectActionForKind(mtype string) machines.Action {
 	switch mtype {
 	case "grafana":
-		return &grafana.ConnectAction{}
+		return &machines.HealthCheckedConnectAction{Check: grafana.CheckHealth}
 	case "prometheus":
-		return &prometheus.ConnectAction{}
+		return &machines.HealthCheckedConnectAction{Check: prometheus.CheckHealth}
 	}
 	return &machines.DefaultAction{}
 }
