@@ -11,11 +11,12 @@ import (
 )
 
 // TestRunComponentsHealthChecksAdapterOptional verifies that the component
-// health check reports the status of whatever adapters are deployed without
-// requiring one: no adapters is a passing case, a deployed adapter is checked,
-// and an adapter that cannot be discovered or reached is only a warning. The
-// explicit `system check --adapters`/`--adapter` paths stay strict and are
-// covered by TestRunAdapterHealthChecksUnknownAdapter.
+// health check run by the full system check and by doctor reports the status
+// of whatever adapters are deployed without requiring one: no adapters is a
+// passing case, a deployed adapter is checked, and an adapter that cannot be
+// discovered or reached is only a warning. The explicit `system check
+// --components`/`--adapters`/`--adapter` paths stay strict and are covered by
+// TestRunAdapterHealthChecksUnknownAdapter.
 func TestRunComponentsHealthChecksAdapterOptional(t *testing.T) {
 	setupContextTestEnv(t)
 	t.Cleanup(BreakupFunc)

@@ -215,7 +215,10 @@ mesheryctl system check --operator
 		}
 
 		if systemCheckFlags.ComponentsFlag {
-			if err := hc.runComponentsHealthChecks(); err != nil {
+			// --components is an explicit request to check the adapters, so it
+			// keeps the strict adapter check. Only the full check treats an
+			// absent or unreachable adapter as a warning.
+			if err := hc.runAdapterHealthChecks(""); err != nil {
 				return err
 			}
 		}
@@ -688,8 +691,9 @@ func (hc *HealthChecker) runComponentsHealthChecks() error {
 		utils.Log.Info("\nMeshery Components \n--------------")
 	}
 	// Adapters are optional components: Meshery is healthy without any, so
-	// their status is reported without failing the system check. The explicit
-	// --adapters and --adapter flags keep the strict checks below.
+	// their status is reported without failing the full system check or
+	// doctor. Explicitly requested checks (--components, --adapters, --adapter)
+	// go through runAdapterHealthChecks and stay strict.
 	hc.runAdapterStatusChecks()
 	return nil
 }
