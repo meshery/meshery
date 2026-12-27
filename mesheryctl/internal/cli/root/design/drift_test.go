@@ -159,6 +159,35 @@ func TestCompareComponent(t *testing.T) {
 			wantFields: []fieldDrift{{"spec.pluginConfig.b", "x", "z"}},
 		},
 		{
+			name: "metadata that Meshery does not deploy is unknown",
+			kind: "ConfigMap", version: "v1", configuration: `{metadata: {finalizers: [example.com/hold], generateName: web-, uid: x, creationTimestamp: null, ownerReferences: []}, data: {a: "1"}}`,
+			live: `{apiVersion: v1, kind: ConfigMap, metadata: {name: web}, data: {a: "1"}}`,
+			want: driftUnknown, wantReason: "metadata.finalizers (not deployed by Meshery), metadata.generateName (not deployed by Meshery)",
+		},
+		{
+			name: "a spec MeshSync did not record is unknown",
+			kind: "Deployment", version: "apps/v1", configuration: deployment,
+			live: `{apiVersion: apps/v1, kind: Deployment, metadata: {name: web}}`,
+			want: driftUnknown, wantReason: "spec (not recorded by MeshSync)",
+		},
+		{
+			name: "a spec recorded as empty is drift",
+			kind: "Widget", version: "example.com/v1", configuration: `{spec: {size: 1}}`,
+			live:       `{apiVersion: example.com/v1, kind: Widget, metadata: {name: web}, spec: {}}`,
+			want:       driftDrifted,
+			wantFields: []fieldDrift{{"spec.size", float64(1), nil}},
+		},
+		{
+			name: "init containers and variables that refer to others are ordered",
+			kind: "Pod", version: "v1", configuration: `{spec: {initContainers: [{name: a}, {name: b}], containers: [{name: x, env: [{name: A, value: "1"}, {name: B, value: $(A)}]}, {name: z, env: [{name: A, value: "1"}, {name: B, value: "2"}]}]}}`,
+			live: `{apiVersion: v1, kind: Pod, metadata: {name: web}, spec: {initContainers: [{name: injected}, {name: b}, {name: a}], containers: [{name: z, env: [{name: B, value: "2"}, {name: A, value: "1"}]}, {name: x, env: [{name: B, value: $(A)}, {name: A, value: "1"}]}]}}`,
+			want: driftDrifted,
+			wantFields: []fieldDrift{
+				{"spec.containers[x].env (order)", []string{"A", "B"}, []string{"B", "A"}},
+				{"spec.initContainers (order)", []string{"a", "b"}, []string{"b", "a"}},
+			},
+		},
+		{
 			name: "a redacted Secret is unknown",
 			kind: "Secret", version: "v1", configuration: `{stringData: {key: hello}}`,
 			live: `{apiVersion: v1, kind: Secret, metadata: {name: web}, data: {key: "[REDACTED]"}}`,
@@ -326,6 +355,43 @@ func TestCompareComponent(t *testing.T) {
 	}
 }
 
+// mockDriftServer answers the requests of the drift command. It lists one
+// context for each of clusterIDs, and the manifests MeshSync recorded.
+func mockDriftServer(t *testing.T, base, patternFile string, clusterIDs []string, manifests func(clusterID string, query url.Values) []string) {
+	t.Helper()
+	respond := func(path string, handler func(url.Values) any) {
+		httpmock.RegisterResponder(http.MethodGet, base+path, func(req *http.Request) (*http.Response, error) {
+			return httpmock.NewJsonResponse(http.StatusOK, handler(req.URL.Query()))
+		})
+	}
+	saved := map[string]any{"id": driftDesignID, "name": "web", "patternFile": patternFile}
+	respond("/api/pattern", func(url.Values) any {
+		return map[string]any{"totalCount": 1, "patterns": []any{saved}}
+	})
+	respond("/api/pattern/"+driftDesignID, func(url.Values) any { return saved })
+	respond("/api/system/kubernetes/contexts", func(url.Values) any {
+		contexts := []any{}
+		for _, id := range clusterIDs {
+			contexts = append(contexts, map[string]any{"name": "kind-" + id[:1], "kubernetesServerId": id})
+		}
+		return map[string]any{"totalCount": len(contexts), "contexts": contexts}
+	})
+	respond("/api/system/meshsync/resources", func(query url.Values) any {
+		var ids []string
+		require.NoError(t, json.Unmarshal([]byte(query.Get("clusterIds")), &ids))
+		require.Len(t, ids, 1)
+		if label := query.Get("label"); label != "" {
+			assert.Equal(t, "design.meshery.io/id="+driftDesignID, label)
+		}
+		response := models.MeshSyncResourcesAPIResponse{}
+		for _, manifest := range manifests(ids[0], query) {
+			response.Resources = append(response.Resources, liveResource(t, manifest))
+		}
+		response.TotalCount = int64(len(response.Resources))
+		return response
+	})
+}
+
 func TestDesignDrift(t *testing.T) {
 	const (
 		stamped   = `metadata: {name: web, namespace: default, labels: {design.meshery.io/id: ` + driftDesignID + `}, annotations: {component.meshery.io/id: ` + driftComponentID + `}}`
@@ -333,12 +399,14 @@ func TestDesignDrift(t *testing.T) {
 		changed   = `{apiVersion: v1, kind: ConfigMap, ` + stamped + `, data: {a: "2"}}`
 		unlabeled = `{apiVersion: v1, kind: ConfigMap, metadata: {name: web, namespace: default}, data: {a: "1"}}`
 		// Another resource of the design, so that the cluster counts as deployed to.
-		other         = `{apiVersion: v1, kind: Service, metadata: {name: other, namespace: default}}`
-		otherGroup    = `{apiVersion: example.com/v1, kind: ConfigMap, metadata: {name: web, namespace: default}, data: {a: "2"}}`
-		otherVersion  = `{apiVersion: v2, kind: ConfigMap, metadata: {name: web, namespace: default}, data: {a: "1"}}`
-		wrongPlace    = `{apiVersion: v1, kind: ConfigMap, metadata: {name: web, namespace: staging, annotations: {component.meshery.io/id: ` + driftComponentID + `}}, data: {a: "1"}}`
-		sameKind      = `{apiVersion: v1, kind: ConfigMap, metadata: {name: another, namespace: default}}`
-		withReference = `
+		other           = `{apiVersion: v1, kind: Service, metadata: {name: other, namespace: default}}`
+		otherGroup      = `{apiVersion: example.com/v1, kind: ConfigMap, metadata: {name: web, namespace: default}, data: {a: "2"}}`
+		otherVersion    = `{apiVersion: v2, kind: ConfigMap, metadata: {name: web, namespace: default}, data: {a: "1"}}`
+		wrongPlace      = `{apiVersion: v1, kind: ConfigMap, metadata: {name: web, namespace: staging, annotations: {component.meshery.io/id: ` + driftComponentID + `}}, data: {a: "1"}}`
+		sameKind        = `{apiVersion: v1, kind: ConfigMap, metadata: {name: another, namespace: default}}`
+		namespaceItself = `{apiVersion: v1, kind: Namespace, metadata: {name: default}}`
+		otherDesign     = `{apiVersion: v1, kind: ConfigMap, metadata: {name: web, namespace: default, labels: {design.meshery.io/id: other}}, data: {a: "1"}}`
+		withReference   = `
 - displayName: ignored
   status: ignored
   component: {kind: Service, version: v1}
@@ -359,6 +427,7 @@ func TestDesignDrift(t *testing.T) {
 		labeled     []string // returned for the design's label
 		named       []string // returned for the name search
 		sameKind    []string // resources of the kind in the cluster
+		inNamespace []string // resources of any kind in the namespace
 		wantStatus  driftStatus
 		wantErrCode string
 		wantErrText string
@@ -371,7 +440,10 @@ func TestDesignDrift(t *testing.T) {
 		{name: "references are resolved", components: withReference, labeled: []string{inSync}, wantStatus: driftInSync},
 		{name: "unresolvable reference", components: strings.Replace(withReference, "components.1", "components.9", 1), wantErrCode: ErrParseDesignFileCode, wantErrText: "components.9"},
 		{name: "deleted", labeled: []string{other}, sameKind: []string{sameKind}, wantStatus: driftMissing, wantErrCode: ErrDesignDriftCode, wantErrText: "0 drifted, 1 missing"},
-		{name: "only in another namespace", labeled: []string{wrongPlace}, sameKind: []string{wrongPlace}, wantStatus: driftMissing, wantErrCode: ErrDesignDriftCode, wantErrText: "1 missing"},
+		{name: "only in another namespace", labeled: []string{wrongPlace}, sameKind: []string{wrongPlace}, inNamespace: []string{other}, wantStatus: driftMissing, wantErrCode: ErrDesignDriftCode, wantErrText: "1 missing"},
+		{name: "namespace never seen", labeled: []string{wrongPlace}, sameKind: []string{wrongPlace}, inNamespace: []string{namespaceItself}, wantStatus: driftUnknown, wantErrCode: ErrDesignDriftCode, wantErrText: "1 unknown"},
+		{name: "replaced by another design", labeled: []string{other}, named: []string{otherDesign}, wantStatus: driftMissing, wantErrCode: ErrDesignDriftCode, wantErrText: "1 missing"},
+		{name: "format in another case", args: []string{"drift", "web", "-o", "JSON"}, labeled: []string{inSync}, wantStatus: driftInSync},
 		{name: "kind never seen", labeled: []string{other}, sameKind: []string{otherGroup}, wantStatus: driftUnknown, wantErrCode: ErrDesignDriftCode, wantErrText: "1 unknown"},
 		{name: "not deployed", wantErrCode: ErrDesignNotDeployedCode, wantErrText: "any connected cluster: web"},
 		{name: "no argument", args: []string{"drift"}, wantErrCode: utils.ErrInvalidArgumentCode, wantErrText: "exactly one design"},
@@ -392,36 +464,16 @@ func TestDesignDrift(t *testing.T) {
 			if tt.components != "" {
 				patternFile = "name: web\nschemaVersion: designs.meshery.io/v1beta3\ncomponents:" + tt.components
 			}
-			saved := map[string]any{"id": driftDesignID, "name": "web", "patternFile": patternFile}
-			respond := func(path string, handler func(url.Values) any) {
-				httpmock.RegisterResponder(http.MethodGet, base+path, func(req *http.Request) (*http.Response, error) {
-					return httpmock.NewJsonResponse(http.StatusOK, handler(req.URL.Query()))
-				})
-			}
-			respond("/api/pattern", func(url.Values) any {
-				return map[string]any{"totalCount": 1, "patterns": []any{saved}}
-			})
-			respond("/api/pattern/"+driftDesignID, func(url.Values) any { return saved })
-			respond("/api/system/kubernetes/contexts", func(url.Values) any {
-				// Two contexts of one cluster are checked once.
-				entry := map[string]any{"name": "kind", "kubernetesServerId": driftClusterID}
-				return map[string]any{"totalCount": 2, "contexts": []any{entry, entry}}
-			})
-			respond("/api/system/meshsync/resources", func(query url.Values) any {
-				assert.Equal(t, `["`+driftClusterID+`"]`, query.Get("clusterIds"))
-				manifests := tt.sameKind
+			mockDriftServer(t, base, patternFile, []string{driftClusterID, driftClusterID}, func(_ string, query url.Values) []string {
 				switch {
 				case query.Get("label") != "":
-					assert.Equal(t, "design.meshery.io/id="+driftDesignID, query.Get("label"))
-					manifests = tt.labeled
+					return tt.labeled
 				case query.Get("search") != "":
-					manifests = tt.named
+					return tt.named
+				case query.Get("namespace") != "":
+					return tt.inNamespace
 				}
-				response := models.MeshSyncResourcesAPIResponse{TotalCount: int64(len(manifests))}
-				for _, manifest := range manifests {
-					response.Resources = append(response.Resources, liveResource(t, manifest))
-				}
-				return response
+				return tt.sameKind
 			})
 
 			args := tt.args
@@ -450,6 +502,92 @@ func TestDesignDrift(t *testing.T) {
 			require.Len(t, report.Clusters[0].Components, 1)
 			assert.Equal(t, tt.wantStatus, report.Clusters[0].Components[0].Status)
 			assert.NotEmpty(t, driftRows(report))
+		})
+	}
+}
+
+func TestDesignDriftAcrossClusters(t *testing.T) {
+	const (
+		otherCluster = "77777777-8888-4777-8666-555555555555"
+		emptyCluster = "55555555-8888-4777-8666-555555555555"
+		changed      = `{apiVersion: v1, kind: ConfigMap, metadata: {name: web, namespace: default}, data: {a: "2"}}`
+		service      = `{apiVersion: v1, kind: Service, metadata: {name: svc, namespace: default}}`
+		sameKind     = `{apiVersion: v1, kind: ConfigMap, metadata: {name: another, namespace: default}}`
+		components   = `
+- displayName: web
+  component: {kind: ConfigMap, version: v1}
+  metadata: {isAnnotation: false}
+  configuration: {data: {a: "1"}}
+- displayName: gone
+  component: {kind: ConfigMap, version: v1}
+  metadata: {isAnnotation: false}
+  configuration: {data: {a: "1"}}`
+	)
+	_ = utils.InitTestEnvironment(t)
+	defer utils.StopMockery(t)
+	base := utils.NewTestHelper(t).BaseURL
+
+	// The root command turns the usage text off too.
+	silenceUsage := driftCmd.SilenceUsage
+	driftCmd.SilenceUsage = true
+	defer func() { driftCmd.SilenceUsage = silenceUsage }()
+
+	// The first cluster has a changed and a missing component. In the second one
+	// MeshSync has no ConfigMap at all, and the third has nothing of the design.
+	want := [][]string{
+		{"kind-9", "ConfigMap/web (default)", "drifted", "data.a", "1", "2"},
+		{"kind-9", "ConfigMap/gone (default)", "missing", "", "", ""},
+		{"kind-7", "ConfigMap/web (default)", "unknown", "MeshSync has no v1 ConfigMap in this cluster: it was deleted, or MeshSync does not watch this kind", "", ""},
+		{"kind-7", "ConfigMap/gone (default)", "unknown", "MeshSync has no v1 ConfigMap in this cluster: it was deleted, or MeshSync does not watch this kind", "", ""},
+	}
+	for _, format := range []string{"json", "yaml", "Table"} {
+		t.Run(format, func(t *testing.T) {
+			defer utils.ResetCommandFlags(DesignCmd, t)
+			utils.TokenFlag = utils.GetToken(t)
+			httpmock.Reset()
+
+			kindQueries := map[string]int{}
+			mockDriftServer(t, base, "name: web\nschemaVersion: designs.meshery.io/v1beta3\ncomponents:"+components,
+				[]string{driftClusterID, otherCluster, emptyCluster}, func(clusterID string, query url.Values) []string {
+					switch {
+					case clusterID == emptyCluster:
+						assert.NotEmpty(t, query.Get("label"), "a cluster without the design is skipped")
+						return nil
+					case query.Get("label") != "" && clusterID == driftClusterID:
+						return []string{changed}
+					case query.Get("label") != "":
+						return []string{service}
+					case query.Get("search") != "":
+						return nil
+					}
+					kindQueries[clusterID]++
+					assert.Empty(t, query.Get("spec"), "only the existence of the kind matters")
+					if clusterID == driftClusterID {
+						return []string{changed, sameKind}
+					}
+					return nil
+				})
+
+			buf := utils.SetupMeshkitLoggerTesting(t, false)
+			DesignCmd.SetArgs([]string{"drift", "web", "-o", format})
+			DesignCmd.SetOut(buf)
+			var err error
+			printed := captureStdout(t, func() { err = DesignCmd.Execute() })
+
+			require.ErrorContains(t, err, "1 drifted, 1 missing, 2 unknown")
+			assert.Equal(t, map[string]int{driftClusterID: 1, otherCluster: 1}, kindQueries, "each kind is listed once for each cluster")
+			if format == "Table" {
+				for _, row := range want {
+					for _, cell := range row[:3] {
+						assert.Contains(t, printed, cell)
+					}
+				}
+				return
+			}
+			var report designDrift
+			require.NoError(t, yaml.Unmarshal(buf.Bytes(), &report))
+			assert.Equal(t, driftDrifted, report.Status, "drifted outranks unknown")
+			assert.Equal(t, want, driftRows(report))
 		})
 	}
 }

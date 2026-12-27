@@ -71,6 +71,13 @@ var ignoredMetadata = []string{
 	"deployment.kubernetes.io/revision",
 }
 
+// serverMetadata holds the metadata fields the API server sets. A design
+// imported from a cluster can carry them.
+var serverMetadata = []string{
+	"uid", "resourceVersion", "generation", "creationTimestamp", "deletionTimestamp", "deletionGracePeriodSeconds",
+	"managedFields", "selfLink", "clusterName",
+}
+
 // builtInGroups holds the API groups with a dot in their name that Kubernetes
 // itself serves. A custom resource can use another group that ends in .k8s.io.
 var builtInGroups = []string{
@@ -182,7 +189,7 @@ func compareComponent(comp *component.ComponentDefinition, live *model.Kubernete
 	c := &driftComparer{builtIn: builtIn, admitted: builtIn && live.Kind == "Pod"}
 	c.compareMetadata(desired, live.KubernetesResourceMeta)
 
-	var unchecked []string
+	unchecked := undeployedMetadata(comp)
 	secret := live.APIVersion == "v1" && live.Kind == "Secret"
 	configMap := live.APIVersion == "v1" && live.Kind == "ConfigMap"
 	mergeStringData(desired, secret)
@@ -203,11 +210,16 @@ func compareComponent(comp *component.ComponentDefinition, live *model.Kubernete
 			if builtIn && live.Kind == "Namespace" && isEmptyValue(want) {
 				continue
 			}
-			attribute := ""
+			// MeshSync records an empty spec as {}, and nothing when it saw none.
+			var got any
 			if live.Spec != nil {
-				attribute = live.Spec.Attribute
+				got = parseJSON(live.Spec.Attribute)
 			}
-			c.compareField(fieldPath{text: key, name: key}, want, parseJSON(attribute))
+			if want != nil && got == nil && (!builtIn || !isEmptyValue(want)) {
+				unchecked = append(unchecked, "spec (not recorded by MeshSync)")
+				continue
+			}
+			c.compareField(fieldPath{text: key, name: key}, want, got)
 		case "data", "binaryData":
 			text := live.Data
 			if key == "binaryData" {
@@ -244,6 +256,21 @@ func compareComponent(comp *component.ComponentDefinition, live *model.Kubernete
 		return driftUnknown, reason, nil, nil
 	}
 	return driftInSync, "", nil, nil
+}
+
+// undeployedMetadata names the metadata fields the design sets that Meshery
+// leaves out when it deploys a component, so that nothing can be compared.
+func undeployedMetadata(comp *component.ComponentDefinition) []string {
+	var fields []string
+	metadata, _ := comp.Configuration["metadata"].(map[string]any)
+	for _, key := range sortedKeys(metadata) {
+		if slices.Contains([]string{"name", "namespace", "labels", "annotations"}, key) ||
+			slices.Contains(serverMetadata, key) || isEmptyValue(metadata[key]) {
+			continue
+		}
+		fields = append(fields, "metadata."+key+" (not deployed by Meshery)")
+	}
+	return fields
 }
 
 func (c *driftComparer) compareMetadata(desired map[string]any, live *model.KubernetesResourceObjectMeta) {
@@ -399,6 +426,12 @@ func (c *driftComparer) compareList(path fieldPath, want, live []any) {
 				c.add(path.item(name).text, nil, liveByName[name])
 			}
 		}
+		if orderMatters(path, want, live) {
+			wantOrder, liveOrder := sharedNames(want, liveByName), sharedNames(live, wantByName)
+			if !slices.Equal(wantOrder, liveOrder) {
+				c.add(path.text+" (order)", wantOrder, liveOrder)
+			}
+		}
 		return
 	}
 	for i := range max(len(want), len(live)) {
@@ -412,6 +445,36 @@ func (c *driftComparer) compareList(path fieldPath, want, live []any) {
 			c.add(itemPath.text, nil, live[i])
 		}
 	}
+}
+
+// orderMatters reports whether the order of named items changes behavior. Init
+// containers run in order, and $(NAME) refers to an earlier variable.
+func orderMatters(path fieldPath, lists ...[]any) bool {
+	if path.name != "env" {
+		return path.name == "initContainers"
+	}
+	for _, list := range lists {
+		for _, item := range list {
+			value, _ := item.(map[string]any)["value"].(string)
+			if strings.Contains(value, "$(") {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// sharedNames returns, in order, the names of the items that are also in other.
+// All items have a name.
+func sharedNames(items []any, other map[string]any) []string {
+	names := []string{}
+	for _, item := range items {
+		name, _ := item.(map[string]any)["name"].(string)
+		if _, ok := other[name]; ok {
+			names = append(names, name)
+		}
+	}
+	return names
 }
 
 func itemsByName(items []any) map[string]any {

@@ -91,6 +91,7 @@ mesheryctl design drift [design-name | ID] --output-format json
 		return nil
 	},
 	PreRunE: func(_ *cobra.Command, _ []string) error {
+		designDriftFlags.OutputFormat = strings.ToLower(designDriftFlags.OutputFormat)
 		if designDriftFlags.OutputFormat == "table" {
 			return nil
 		}
@@ -193,17 +194,21 @@ func detectDrift(saved *design.PatternFile) (designDrift, error) {
 		deployed, err := fetchLiveResources(clusterID, url.Values{
 			"label":    {orchestration.ResourceSourceDesignIdLabelKey + "=" + report.DesignID},
 			"pageSize": {"all"},
-		})
+		}, true)
 		if err != nil {
 			return report, err
 		}
 		if len(deployed.Resources) == 0 {
 			continue
 		}
+		inventory := &clusterInventory{
+			clusterID: clusterID, designID: report.DesignID, deployed: deployed.Resources,
+			kinds: map[string][]model.KubernetesResource{}, namespaces: map[string]bool{},
+		}
 
 		cluster := clusterDrift{ID: clusterID, Name: context.Name, Components: []componentDrift{}}
 		for _, comp := range saved.Components {
-			result, err := checkComponent(clusterID, comp, deployed.Resources)
+			result, err := inventory.checkComponent(comp)
 			if err != nil {
 				return report, err
 			}
@@ -225,7 +230,19 @@ func detectDrift(saved *design.PatternFile) (designDrift, error) {
 	return report, nil
 }
 
-func checkComponent(clusterID string, comp *component.ComponentDefinition, deployed []model.KubernetesResource) (componentDrift, error) {
+// clusterInventory reads what MeshSync recorded for one cluster. It keeps the
+// answers that several components of a design need.
+type clusterInventory struct {
+	clusterID, designID string
+	// deployed holds the resources labeled with the design.
+	deployed []model.KubernetesResource
+	// kinds holds the resources of a kind, without their contents.
+	kinds map[string][]model.KubernetesResource
+	// namespaces tells whether MeshSync recorded any resource in a namespace.
+	namespaces map[string]bool
+}
+
+func (i *clusterInventory) checkComponent(comp *component.ComponentDefinition) (componentDrift, error) {
 	metadata, _ := comp.Configuration["metadata"].(map[string]any)
 	namespace, _ := metadata["namespace"].(string)
 	if namespace == "" {
@@ -233,9 +250,14 @@ func checkComponent(clusterID string, comp *component.ComponentDefinition, deplo
 	}
 	result := componentDrift{ID: comp.ID.String(), Kind: comp.Component.Kind, Name: comp.DisplayName, Namespace: namespace}
 
-	live, err := findLiveResource(clusterID, comp, namespace, deployed)
+	live, err := i.findLiveResource(comp, namespace)
 	if err != nil {
 		return result, err
+	}
+	if owner := designLabel(live); owner != "" && owner != i.designID {
+		result.Status = driftMissing
+		result.Reason = "the resource with this name belongs to design " + owner
+		return result, nil
 	}
 	if live != nil {
 		result.Namespace = live.KubernetesResourceMeta.Namespace
@@ -246,32 +268,88 @@ func checkComponent(clusterID string, comp *component.ComponentDefinition, deplo
 		return result, nil
 	}
 
-	// MeshSync watches a configurable set of kinds. Without any resource of
-	// this kind, a deleted one cannot be told apart from one it never saw.
-	sameKind, err := fetchLiveResources(clusterID, url.Values{"kind": {comp.Component.Kind}, "pageSize": {"all"}})
+	result.Reason, err = i.unwatchedReason(comp, namespace)
 	if err != nil {
 		return result, err
 	}
 	result.Status = driftMissing
-	if !slices.ContainsFunc(sameKind.Resources, func(r model.KubernetesResource) bool {
-		return apiGroup(r.APIVersion) == apiGroup(comp.Component.Version)
-	}) {
+	if result.Reason != "" {
 		result.Status = driftUnknown
-		result.Reason = fmt.Sprintf("MeshSync has no %s %s in this cluster: it was deleted, or MeshSync does not watch this kind", comp.Component.Version, comp.Component.Kind)
 	}
 	return result, nil
+}
+
+// unwatchedReason tells why a component that was not found may still exist.
+// MeshSync watches a configurable set of kinds and namespaces. Without any
+// resource of the same kind or namespace, a deleted resource cannot be told
+// apart from one MeshSync never saw.
+func (i *clusterInventory) unwatchedReason(comp *component.ComponentDefinition, namespace string) (string, error) {
+	kind := comp.Component.Kind
+	if _, ok := i.kinds[kind]; !ok {
+		response, err := fetchLiveResources(i.clusterID, url.Values{"kind": {kind}, "pageSize": {"all"}}, false)
+		if err != nil {
+			return "", err
+		}
+		i.kinds[kind] = response.Resources
+	}
+	kindSeen := false
+	for _, r := range i.kinds[kind] {
+		if r.KubernetesResourceMeta == nil || apiGroup(r.APIVersion) != apiGroup(comp.Component.Version) {
+			continue
+		}
+		// A kind without namespaces needs no check of the namespace.
+		if r.KubernetesResourceMeta.Namespace == "" || r.KubernetesResourceMeta.Namespace == namespace {
+			return "", nil
+		}
+		kindSeen = true
+	}
+	if !kindSeen {
+		return fmt.Sprintf("MeshSync has no %s %s in this cluster: it was deleted, or MeshSync does not watch this kind", comp.Component.Version, kind), nil
+	}
+
+	if _, ok := i.namespaces[namespace]; !ok {
+		inNamespace := func(r model.KubernetesResource) bool {
+			return r.KubernetesResourceMeta != nil && r.KubernetesResourceMeta.Namespace == namespace
+		}
+		i.namespaces[namespace] = slices.ContainsFunc(i.deployed, inNamespace)
+		if !i.namespaces[namespace] {
+			// The filter also returns the Namespace itself, so one more is needed.
+			response, err := fetchLiveResources(i.clusterID, url.Values{"namespace": {namespace}, "pageSize": {"2"}}, false)
+			if err != nil {
+				return "", err
+			}
+			i.namespaces[namespace] = slices.ContainsFunc(response.Resources, inNamespace)
+		}
+	}
+	if !i.namespaces[namespace] {
+		return fmt.Sprintf("MeshSync has no resources in namespace %s: they were deleted, or MeshSync does not watch this namespace", namespace), nil
+	}
+	return "", nil
+}
+
+// designLabel returns the ID of the design a resource is labeled with.
+func designLabel(r *model.KubernetesResource) string {
+	if r == nil {
+		return ""
+	}
+	for _, label := range r.KubernetesResourceMeta.Labels {
+		if label.Key == orchestration.ResourceSourceDesignIdLabelKey {
+			return label.Value
+		}
+	}
+	return ""
 }
 
 // findLiveResource looks the component up by kind, name and namespace, first
 // among the resources labeled with the design and then among all others, for
 // one whose Meshery labels were removed.
-func findLiveResource(clusterID string, comp *component.ComponentDefinition, namespace string, deployed []model.KubernetesResource) (*model.KubernetesResource, error) {
-	if live := matchResource(comp, namespace, deployed); live != nil {
+func (i *clusterInventory) findLiveResource(comp *component.ComponentDefinition, namespace string) (*model.KubernetesResource, error) {
+	if live := matchResource(comp, namespace, i.deployed); live != nil {
 		return live, nil
 	}
-	candidates, err := fetchLiveResources(clusterID, url.Values{
+	candidates, err := fetchLiveResources(i.clusterID, url.Values{
 		"kind": {comp.Component.Kind}, "search": {comp.DisplayName}, "pageSize": {"all"},
-	})
+	}, true)
 	if err != nil {
 		return nil, err
 	}
@@ -310,14 +388,18 @@ func apiGroup(apiVersion string) string {
 	return group
 }
 
-func fetchLiveResources(clusterID string, query url.Values) (*models.MeshSyncResourcesAPIResponse, error) {
+// fetchLiveResources lists the resources MeshSync recorded for a cluster. Their
+// spec, labels and annotations are included only withContents.
+func fetchLiveResources(clusterID string, query url.Values, withContents bool) (*models.MeshSyncResourcesAPIResponse, error) {
 	clusterIDs, err := json.Marshal([]string{clusterID})
 	if err != nil {
 		return nil, utils.ErrMarshal(err)
 	}
 	query.Set("clusterIds", string(clusterIDs))
-	for _, field := range []string{"spec", "labels", "annotations"} {
-		query.Set(field, "true")
+	if withContents {
+		for _, field := range []string{"spec", "labels", "annotations"} {
+			query.Set(field, "true")
+		}
 	}
 	return api.Fetch[models.MeshSyncResourcesAPIResponse]("api/system/meshsync/resources?" + query.Encode())
 }
