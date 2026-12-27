@@ -1114,8 +1114,10 @@ func TestBulkUpdateEventStatusHTTPContract(t *testing.T) {
 	}
 }
 
-// assertBulkStatusErrorBody pins the MeshKit code in the error body, so dropping
-// the code or remediation fields fails here instead of passing a status-only check.
+// assertBulkStatusErrorBody pins the MeshKit code, message and remediation in the
+// error body, so dropping any of them fails here instead of passing a status-only
+// check. Every error these tests exercise carries remediation, so an empty list
+// means the handler stopped propagating MeshKit metadata.
 func assertBulkStatusErrorBody(t *testing.T, body []byte, wantCode string) {
 	t.Helper()
 	var got struct {
@@ -1131,6 +1133,9 @@ func assertBulkStatusErrorBody(t *testing.T, body []byte, wantCode string) {
 	}
 	if got.Error == "" {
 		t.Errorf("error body has no error message (body=%s)", body)
+	}
+	if len(got.SuggestedRemediation) == 0 {
+		t.Errorf("error body has no suggestedRemediation (body=%s)", body)
 	}
 }
 
