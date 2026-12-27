@@ -1256,7 +1256,7 @@ func ParseURLGithub(URL string) (string, string, error) {
 	if port := parsedURL.Port(); port != "" && (port != "443" || scheme != "https") {
 		return URL, "", ErrParsingUrl(errors.New("only github urls are supported"))
 	}
-	path := parsedURL.Path
+	path := parsedURL.EscapedPath()
 	paths := strings.Split(path, "/") // "", owner, repo, ...
 	switch host {
 	case "github.com":

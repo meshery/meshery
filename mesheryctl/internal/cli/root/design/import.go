@@ -137,9 +137,12 @@ func marshalDesignImportBody(variant func(*pattern.MesheryPatternImportRequestBo
 // importPattern saves a design from a local file or a URL through
 // `POST /api/pattern/import`, named after the --name flag or else the file.
 func importPattern(file string, patternURL string) (*models.MesheryPattern, error) {
+	return importPatternWithName(file, patternURL, name)
+}
+
+func importPatternWithName(file string, patternURL string, patternName string) (*models.MesheryPattern, error) {
 	// If design name is not provided
 	// use file name as default
-	var patternName string
 	fileName := filepath.Base(file)
 	if utils.IsValidUrl(file) {
 		parsed, err := url.Parse(file)
@@ -147,14 +150,12 @@ func importPattern(file string, patternURL string) (*models.MesheryPattern, erro
 			return nil, utils.ErrParsingUrl(err)
 		}
 		fileName = path.Base(parsed.Path)
-		if name == "" && (fileName == "." || fileName == "/") {
+		if patternName == "" && (fileName == "." || fileName == "/") {
 			return nil, utils.ErrParsingUrl(fmt.Errorf("URL %q has no file name in its path; pass --name to set the design name", file))
 		}
 	}
-	if name == "" {
+	if patternName == "" {
 		patternName = fileName
-	} else {
-		patternName = name
 	}
 
 	// Check if the design is a file or a URL and build the matching oneOf arm.

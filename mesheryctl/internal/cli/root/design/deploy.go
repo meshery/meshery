@@ -79,7 +79,7 @@ mesheryctl design deploy [design-name]
 			if u, err := url.Parse(file); err == nil {
 				scheme = u.Scheme
 			}
-			return utils.ErrFlagsInvalid(fmt.Errorf("Invalid value for --file '%s': unsupported URL scheme %q (only http and https are supported)", file, scheme))
+			return utils.ErrFlagsInvalid(fmt.Errorf("Invalid value for --file: unsupported URL scheme %q (only http and https are supported)", scheme))
 		}
 		return mesheryctlflags.GetFlagValidator().Validate(&flagsToValidate)
 	},
@@ -165,7 +165,7 @@ mesheryctl design deploy [design-name]
 				return err
 			}
 			patternImportURL := fmt.Sprintf("%s/%s/import", mctlCfg.GetBaseMesheryURL(), patternURLPath)
-			pattern, err := importPattern(designDeployFlags.File, patternImportURL)
+			pattern, err := importPatternWithName(designDeployFlags.File, patternImportURL, designFileName(designDeployFlags.File))
 			if err != nil {
 				return err
 			}

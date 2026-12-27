@@ -26,6 +26,7 @@ import (
 	"time"
 
 	"github.com/meshery/meshery/mesheryctl/pkg/utils"
+	serverutils "github.com/meshery/meshery/server/helpers/utils"
 	"github.com/meshery/meshery/server/models/pattern/core"
 	patternutils "github.com/meshery/meshery/server/models/pattern/utils"
 	"github.com/meshery/schemas/models/v1beta1/pattern"
@@ -34,6 +35,10 @@ import (
 
 // githubDownloadTimeout bounds the download of a design file from GitHub.
 const githubDownloadTimeout = 30 * time.Second
+
+// maxRemoteDesignFileSize caps remote design downloads at 10 MiB to prevent
+// unbounded memory allocation on oversized responses before YAML/JSON parsing.
+const maxRemoteDesignFileSize int64 = 10 * 1024 * 1024
 
 var (
 	availableSubcommands []*cobra.Command
@@ -137,22 +142,11 @@ func fetchDesignFromGithub(fileURL string) ([]byte, error) {
 		rawURL = fileURL
 	}
 
-	client := &http.Client{Timeout: githubDownloadTimeout}
-	resp, err := client.Get(rawURL)
-	if err != nil {
-		return nil, utils.ErrFailRequest(err)
-	}
-	defer func() { _ = resp.Body.Close() }()
-
-	if resp.StatusCode != http.StatusOK {
-		return nil, utils.ErrResponseStatus(resp.StatusCode)
+	if _, err := serverutils.ValidateSafeURL(rawURL); err != nil {
+		return nil, ErrInvalidDesignFile(err)
 	}
 
-	content, err := io.ReadAll(resp.Body)
-	if err != nil {
-		return nil, utils.ErrReadFromBody(err)
-	}
-	return content, nil
+	return fetchDesignURL(newDesignHTTPClient(), rawURL, maxRemoteDesignFileSize)
 }
 
 func isGithubURL(fileURL string) bool {
@@ -215,13 +209,40 @@ func fetchDesignFile(fileURL string) ([]byte, error) {
 	if scheme != "http" && scheme != "https" {
 		return nil, ErrInvalidDesignFile(fmt.Errorf("unsupported URL scheme %q: only http and https are supported", u.Scheme))
 	}
+	if _, err := serverutils.ValidateSafeURL(fileURL); err != nil {
+		return nil, ErrInvalidDesignFile(err)
+	}
 
 	if isGithubURL(fileURL) && !isGithubReleaseAssetURL(fileURL) {
 		return fetchDesignFromGithub(fileURL)
 	}
 
-	client := &http.Client{Timeout: githubDownloadTimeout}
-	resp, err := client.Get(fileURL)
+	return fetchDesignURL(newDesignHTTPClient(), fileURL, maxRemoteDesignFileSize)
+}
+
+// newDesignHTTPClient builds an HTTP client for remote design downloads. When
+// http.DefaultTransport is the standard *http.Transport, it uses
+// serverutils.NewSafeHTTPClient to block private/loopback/link-local IPs, DNS
+// rebinding, proxy bypasses, and unsafe redirects. When tests install a mock
+// RoundTripper (e.g. httpmock) on http.DefaultTransport, that transport is used
+// while preserving the timeout and redirect safety check.
+func newDesignHTTPClient() *http.Client {
+	if _, ok := http.DefaultTransport.(*http.Transport); !ok {
+		return &http.Client{
+			Transport:     http.DefaultTransport,
+			Timeout:       githubDownloadTimeout,
+			CheckRedirect: serverutils.SafeCheckRedirect,
+		}
+	}
+	return serverutils.NewSafeHTTPClient(githubDownloadTimeout)
+}
+
+func fetchDesignURL(client *http.Client, targetURL string, maxBytes int64) ([]byte, error) {
+	if maxBytes <= 0 {
+		maxBytes = maxRemoteDesignFileSize
+	}
+
+	resp, err := client.Get(targetURL)
 	if err != nil {
 		return nil, utils.ErrFailRequest(err)
 	}
@@ -231,9 +252,16 @@ func fetchDesignFile(fileURL string) ([]byte, error) {
 		return nil, utils.ErrResponseStatus(resp.StatusCode)
 	}
 
-	content, err := io.ReadAll(resp.Body)
+	if resp.ContentLength > maxBytes {
+		return nil, ErrInvalidDesignFile(fmt.Errorf("design file size %d bytes exceeds maximum allowed size of %d bytes", resp.ContentLength, maxBytes))
+	}
+
+	content, err := io.ReadAll(io.LimitReader(resp.Body, maxBytes+1))
 	if err != nil {
 		return nil, utils.ErrReadFromBody(err)
+	}
+	if int64(len(content)) > maxBytes {
+		return nil, ErrInvalidDesignFile(fmt.Errorf("design file exceeds maximum allowed size of %d bytes", maxBytes))
 	}
 	return content, nil
 }
