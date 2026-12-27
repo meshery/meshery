@@ -690,7 +690,7 @@ func TestExportOwnerNames(t *testing.T) {
 		{}, {User: &user.User{FirstName: "Avery"}},
 	}
 	require.Equal(t, []string{
-		"Avery Example", "Casey Example", "N/A", "Avery Example", "Casey Example", "N/A", " ", " ", "N/A", "Avery",
+		"Avery Example", "Casey Example", "N/A", "Avery Example", "Casey Example", "N/A", "N/A", "N/A", "N/A", "Avery",
 	}, exportOwnerNames(rows, ctx.BaseURL))
 	counts := httpmock.GetCallCountInfo()
 	for id, want := range map[uuid.UUID]int{joinedID: 0, fallbackID: 1, failedID: 1, blankID: 1} {

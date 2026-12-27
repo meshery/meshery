@@ -317,7 +317,8 @@ func exportOwnerNames(patterns []models.MesheryPattern, baseURL string) []string
 		if !ok {
 			var err error
 			name, err = getOwnerName(id, baseURL)
-			if err != nil {
+			name = strings.TrimSpace(name)
+			if err != nil || name == "" {
 				name = "N/A"
 			}
 			byID[id] = name
