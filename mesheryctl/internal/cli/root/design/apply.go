@@ -30,6 +30,7 @@ import (
 	"github.com/meshery/meshery/mesheryctl/pkg/utils"
 	"github.com/meshery/meshery/server/models"
 	"github.com/meshery/meshery/server/models/pattern/core"
+	schemasCore "github.com/meshery/schemas/models/core"
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
 )
@@ -86,6 +87,7 @@ type applySpinner interface {
 func runApply(newSpinner func(string) applySpinner) func(*cobra.Command, []string) error {
 	return func(cmd *cobra.Command, args []string) error {
 		var req *http.Request
+		var deployPatternID schemasCore.Uuid
 		mctlCfg, err := config.GetMesheryCtl(viper.GetViper())
 		if err != nil {
 			return err
@@ -172,17 +174,26 @@ func runApply(newSpinner func(string) applySpinner) func(*cobra.Command, []strin
 			// if --skip-save is not passed we save the pattern first
 			if !skipSave {
 				fileName := designFileName(file)
-				if _, err := importDesignFile(patternURL+"/import", fileName, fileName, content); err != nil {
+				imported, err := importDesignFile(patternURL+"/import", fileName, fileName, content)
+				if err != nil {
 					return err
 				}
-			}
+				if imported == nil || imported.ID == nil || strings.TrimSpace(imported.PatternFile) == "" {
+					return ErrDesignInvalidApiResponse("design import returned no saved design ID or design file")
+				}
 
-			// setup pattern file
-			designFile = string(content)
+				// Deploy the copy the server created, not the original input file.
+				deployPatternID = *imported.ID
+				designFile = imported.PatternFile
+			} else {
+				// setup pattern file
+				designFile = string(content)
+			}
 		}
 
 		payload := models.MesheryPatternFileDeployPayload{
 			PatternFile: designFile,
+			PatternID:   deployPatternID,
 		}
 
 		payloadBytes, err := json.Marshal(payload)
