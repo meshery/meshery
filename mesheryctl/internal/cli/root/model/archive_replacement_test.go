@@ -107,7 +107,9 @@ func TestArchiveReplacementDetectsChangedDestination(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "archive.tar")
 	require.NoError(t, os.WriteFile(path, []byte("original"), 0o600))
+	writerCalled := false
 	err := saveArchiveFile(path, 0o600, func(f *os.File) error {
+		writerCalled = true
 		if _, err := f.WriteString("replacement"); err != nil {
 			return err
 		}
@@ -118,6 +120,7 @@ func TestArchiveReplacementDetectsChangedDestination(t *testing.T) {
 	})
 	if refusesArchiveReplacement() {
 		require.ErrorContains(t, err, archiveRefusalMessage())
+		require.False(t, writerCalled)
 	} else {
 		require.ErrorContains(t, err, "archive changed")
 	}
@@ -139,7 +142,9 @@ func TestArchiveReplacementDetectsChangedSymlink(t *testing.T) {
 	if err := os.Symlink(first, link); err != nil {
 		t.Skipf("symlinks unavailable: %v", err)
 	}
+	writerCalled := false
 	err := saveArchiveFile(link, 0o600, func(f *os.File) error {
+		writerCalled = true
 		if _, err := f.WriteString("replacement"); err != nil {
 			return err
 		}
@@ -150,6 +155,7 @@ func TestArchiveReplacementDetectsChangedSymlink(t *testing.T) {
 	})
 	if refusesArchiveReplacement() {
 		require.ErrorContains(t, err, archiveRefusalMessage())
+		require.False(t, writerCalled)
 	} else {
 		require.ErrorContains(t, err, "archive path changed")
 	}

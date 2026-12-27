@@ -24,12 +24,16 @@ func checkArchiveReplacement(info os.FileInfo) error {
 	return nil
 }
 
+func checkExistingArchiveBeforeStaging(_ *os.File) error {
+	return errors.New("cannot guarantee native ACL preservation on this platform")
+}
+
 func preserveArchiveAccess(src, dst *os.File) error {
 	// The native ACL APIs differ across these operating systems and are not
 	// exposed by x/sys/unix. Replacing an archive without copying its ACL could
 	// silently broaden access, so leave the original intact when ACL preservation
 	// cannot be guaranteed.
-	return errors.New("cannot guarantee native ACL preservation on this platform")
+	return checkExistingArchiveBeforeStaging(src)
 }
 
 func openArchiveForWrite(path string) (*os.File, error) {
