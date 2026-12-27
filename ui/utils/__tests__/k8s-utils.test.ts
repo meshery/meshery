@@ -175,8 +175,26 @@ describe('normalizeUnit', () => {
     expect(normalizeUnit('memory', '1E')).toBe('1 EB');
   });
 
+  it('preserves fractional values before converting memory units', () => {
+    expect(normalizeUnit('memory', '1.5Gi')).toBe('1.61 GB');
+    expect(normalizeUnit('memory', '0.5G')).toBe('500 MB');
+  });
+
   it('handles sub-byte memory suffixes', () => {
+    expect(normalizeUnit('memory', '1u')).toBe('0 Bytes');
+    expect(normalizeUnit('memory', '500m')).toBe('0.5 Bytes');
     expect(normalizeUnit('memory', '1000m')).toBe('1 Bytes');
+  });
+
+  it('keeps quantities above the largest display unit in YB', () => {
+    expect(normalizeUnit('memory', '1e27')).toBe('1000 YB');
+  });
+
+  it('returns 0 Bytes for invalid or non-finite memory quantities', () => {
+    expect(normalizeUnit('memory', '1.5oopsGi')).toBe('0 Bytes');
+    expect(normalizeUnit('memory', undefined)).toBe('0 Bytes');
+    expect(normalizeUnit('memory', 'invalid')).toBe('0 Bytes');
+    expect(normalizeUnit('memory', '1e400')).toBe('0 Bytes');
   });
 
   it('returns 0 Bytes for empty/zero memory', () => {
