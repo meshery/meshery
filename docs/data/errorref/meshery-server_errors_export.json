@@ -4777,6 +4777,15 @@
         "short_description": "Prometheus rejected the query",
         "probable_cause": "The PromQL expression is invalid.\nPrometheus cannot run the query for the requested time range and step.",
         "suggested_remediation": "Correct the query, time range, or step that the message describes, then retry."
+      },
+      "1545": {
+        "name": "ErrUnsupportedTargetStatusCode",
+        "code": "1545",
+        "severity": "Alert",
+        "long_description": "A status change can only ask for ENABLED or DISABLED",
+        "short_description": "Unsupported target status",
+        "probable_cause": "The request asked for a status that is reported by Meshery, not one that can be set.",
+        "suggested_remediation": "Send targetStatus ENABLED to install or DISABLED to remove."
       }
     }
   }

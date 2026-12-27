@@ -8481,6 +8481,24 @@
       "suggestedRemediation": [
         "Correct the query, time range, or step that the message describes, then retry."
       ]
+    },
+    {
+      "code": "meshery-server-1545",
+      "moniker": "ErrUnsupportedTargetStatusCode",
+      "component": {
+        "name": "meshery-server",
+        "type": "component"
+      },
+      "numericCode": "1545",
+      "severity": "alert",
+      "shortDescription": "Unsupported target status",
+      "longDescription": "A status change can only ask for ENABLED or DISABLED",
+      "probableCause": [
+        "The request asked for a status that is reported by Meshery, not one that can be set."
+      ],
+      "suggestedRemediation": [
+        "Send targetStatus ENABLED to install or DISABLED to remove."
+      ]
     }
   ],
   "schemaVersion": 2
