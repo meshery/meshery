@@ -52,7 +52,10 @@ function startDelete(result: { current: Lifecycle }) {
     resolve = done;
   });
   remove.mockReturnValue({ unwrap: () => pending });
-  const deletion = result.current.designDelete();
+  let deletion!: Promise<void>;
+  act(() => {
+    deletion = result.current.designDelete();
+  });
   const finish = () =>
     act(async () => {
       resolve();
@@ -131,80 +134,135 @@ describe('Design Configurator deletion', () => {
     expect(result.current.designJson).toEqual(untitledDesign);
   });
 
-  it('preserves a pending replacement when the original delete completes first', async () => {
+  it.each(['designSave', 'designDelete', 'designUpdate'] as const)(
+    'locks all mutations synchronously during %s, even before a render',
+    async (first) => {
+      const { load, result } = await renderLifecycle();
+      await load('alpha');
+      let finish!: () => void;
+      const pending = new Promise<{ id: string }[]>((resolve) => {
+        finish = () => resolve([{ id: 'alpha' }]);
+      });
+      const trigger = { unwrap: () => pending };
+      save.mockReturnValue(trigger);
+      remove.mockReturnValue(trigger);
+      act(() => {
+        void result.current[first]();
+        void result.current.designSave();
+        void result.current.designUpdate();
+        void result.current.designDelete();
+      });
+      expect(save).toHaveBeenCalledTimes(first === 'designDelete' ? 0 : 1);
+      expect(remove).toHaveBeenCalledTimes(first === 'designDelete' ? 1 : 0);
+      expect(result.current.isMutating).toBe(true);
+      await act(async () => {
+        finish();
+        await pending;
+      });
+      expect(result.current.isMutating).toBe(false);
+      if (first === 'designDelete') {
+        expect(result.current.designId).toBeUndefined();
+      } else {
+        expect(result.current.designId).toBe('alpha');
+      }
+    },
+  );
+
+  it('blocks Save As during deletion, then allows saving the edited draft without the deleted ID', async () => {
     const { load, result } = await renderLifecycle();
-    await load('alpha', 'Alpha');
+    await load('alpha');
     const deletion = startDelete(result);
-    const saving = startSave(result);
-
-    await deletion.finish();
-
-    expect(result.current.designId).toBeUndefined();
-    expect(result.current.designJson).toEqual(expectedDesign('Saved copy'));
-
-    await resolveSave(saving);
-
-    expect(result.current.designId).toBe('copy');
-    expect(result.current.designJson).toEqual(expectedDesign('Saved copy'));
-  });
-
-  it('preserves a saved replacement when the original delete completes last', async () => {
-    const { load, result } = await renderLifecycle();
-    await load('alpha', 'Alpha');
-    const deletion = startDelete(result);
-    const saving = startSave(result);
-
-    await resolveSave(saving);
-    await deletion.finish();
-
-    expect(result.current.designId).toBe('copy');
-    expect(result.current.designJson).toEqual(expectedDesign('Saved copy'));
-  });
-
-  it('preserves a saved replacement when deletion starts after Save As', async () => {
-    const { load, result } = await renderLifecycle();
-    await load('alpha', 'Alpha');
-    const saving = startSave(result);
-    const deletion = startDelete(result);
-
-    await resolveSave(saving);
-    await deletion.finish();
-
-    expect(result.current.designId).toBe('copy');
-    expect(result.current.designJson).toEqual(expectedDesign('Saved copy'));
-  });
-
-  it('preserves a pending replacement when deletion completes before Save As', async () => {
-    const { load, result } = await renderLifecycle();
-    await load('alpha', 'Alpha');
-    const saving = startSave(result);
-    const deletion = startDelete(result);
-
-    await deletion.finish();
-
-    expect(result.current.designId).toBeUndefined();
-    expect(result.current.designJson).toEqual(expectedDesign('Saved copy'));
-
-    await resolveSave(saving);
-
-    expect(result.current.designId).toBe('copy');
-    expect(result.current.designJson).toEqual(expectedDesign('Saved copy'));
-  });
-
-  it('keeps replacement content after its save fails', async () => {
-    const { load, result } = await renderLifecycle();
-    await load('alpha', 'Alpha');
-    const saving = startSave(result, 'Unsaved copy');
-    const deletion = startDelete(result);
-
+    act(() => result.current.updateDesignName('New draft'));
     await act(async () => {
-      saving.reject(new Error('save failed'));
-      await saving.pending.catch(() => undefined);
+      await result.current.designSave();
     });
+    expect(save).not.toHaveBeenCalled();
     await deletion.finish();
+    expect(result.current.designJson).toEqual(expectedDesign('New draft'));
+    const saving = startSave(result, 'New draft');
+    expect(save.mock.calls[0][0].updateBody.id).toBeUndefined();
+    await resolveSave(saving);
+    expect(result.current.designId).toBe('copy');
+  });
 
+  it('blocks deletion until a same-ID Save As finishes, then permits deletion', async () => {
+    const { load, result } = await renderLifecycle();
+    await load('alpha');
+    const saving = startSave(result);
+    expect(save.mock.lastCall?.[0].updateBody.id).toBe('alpha');
+    await act(async () => {
+      await result.current.designDelete();
+    });
+    expect(remove).not.toHaveBeenCalled();
+    await act(async () => {
+      saving.resolve([{ id: 'alpha' }]);
+      await saving.pending;
+    });
+    expect(result.current.designId).toBe('alpha');
+    const deletion = startDelete(result);
+    expect(remove).toHaveBeenCalledWith({ id: 'alpha' });
+    await deletion.finish();
     expect(result.current.designId).toBeUndefined();
-    expect(result.current.designJson).toEqual(expectedDesign('Unsaved copy'));
+    expect(result.current.designJson).toEqual(untitledDesign);
+  });
+
+  it('ignores a same-ID load received after a successful delete', async () => {
+    const { load, result } = await renderLifecycle();
+    await load('alpha');
+    const deletion = startDelete(result);
+    const loading = startLoad(result, 'alpha');
+    await deletion.finish();
+    await resolveLoad(loading);
+    expect(result.current.designId).toBeUndefined();
+    expect(result.current.designJson).toEqual(untitledDesign);
+  });
+
+  it('allows a different pending load to finish after delete', async () => {
+    const { load, result } = await renderLifecycle();
+    await load('alpha');
+    const deletion = startDelete(result);
+    const loading = startLoad(result, 'bravo');
+    await deletion.finish();
+    await resolveLoad(loading);
+    expect(result.current.designId).toBe('bravo');
+    expect(result.current.designJson.name).toBe('bravo');
+  });
+
+  it.each(['succeeds', 'fails'])(
+    'keeps navigation current when Save As %s during loading',
+    async (outcome) => {
+      const { load, result } = await renderLifecycle();
+      await load('alpha');
+      const loading = startLoad(result, 'bravo');
+      const saving = startSave(result);
+      if (outcome === 'succeeds') await resolveSave(saving);
+      else
+        await act(async () => {
+          saving.reject(new Error('save failed'));
+          await saving.pending.catch(() => undefined);
+        });
+      expect(result.current.isMutating).toBe(false);
+      await resolveLoad(loading);
+      expect(result.current.designId).toBe('bravo');
+      expect(result.current.designJson.name).toBe('bravo');
+    },
+  );
+
+  it('keeps the current design and unlocks after a failed delete', async () => {
+    const { load, result } = await renderLifecycle();
+    await load('alpha');
+    remove.mockReturnValue({
+      unwrap: async () => {
+        throw new Error('failed');
+      },
+    });
+    await act(async () => {
+      await result.current.designDelete();
+    });
+    expect(result.current.designId).toBe('alpha');
+    expect(result.current.isMutating).toBe(false);
+    await resolveSave(startSave(result));
+    expect(result.current.designId).toBe('copy');
   });
 
   it('does not bind a stale Save As response to a later loaded design', async () => {
@@ -214,12 +272,16 @@ describe('Design Configurator deletion', () => {
 
     await load('bravo', 'Bravo');
     await resolveSave(saving);
+    expect(notify).toHaveBeenCalledWith({
+      message: '"Saved copy" saved',
+      event_type: EVENT_TYPES.SUCCESS,
+    });
 
     expect(result.current.designId).toBe('bravo');
     expect(result.current.designJson).toEqual({ id: 'bravo', ...expectedDesign('Bravo') });
   });
 
-  it('does not bind a Save As response while a later load fails', async () => {
+  it('targets the saved copy on Update when navigation fails', async () => {
     const { load, result } = await renderLifecycle();
     await load('alpha', 'Alpha');
     const saving = startSave(result, 'Saved copy');
@@ -228,8 +290,13 @@ describe('Design Configurator deletion', () => {
     await resolveSave(saving);
     await rejectLoad(loading);
 
-    expect(result.current.designId).toBe('alpha');
-    expect(result.current.designJson).toEqual({ id: 'alpha', ...expectedDesign('Saved copy') });
+    expect(result.current.designId).toBe('copy');
+    expect(result.current.designJson.name).toBe('Saved copy');
+    await act(async () => {
+      await result.current.designUpdate();
+    });
+    expect(save.mock.lastCall?.[0].updateBody.id).toBe('copy');
+    expect(save.mock.lastCall?.[0].updateBody.design_file.id).not.toBe('alpha');
   });
 
   it('keeps the most recently requested design when loads complete out of order', async () => {
@@ -402,17 +469,18 @@ describe('Additional overlap scenarios', () => {
     expect(result.current.designYaml).toBe(yamlData);
   });
 
-  it('retains unsaved content and detaches identity if delete succeeds before Save As rejects', async () => {
+  it('keeps a replacement and its name edit while the earlier delete completes', async () => {
     const { load, result } = await renderLifecycle();
-    await load('alpha', 'Alpha');
+    await load('alpha');
     const deletion = startDelete(result);
-    const saving = startSave(result, 'Unsaved copy');
+    await load('bravo');
+    act(() => result.current.updateDesignName('Unsaved changes'));
     await deletion.finish();
-    await act(async () => {
-      saving.reject(new Error('save failed'));
-      await saving.pending.catch(() => undefined);
+    expect(result.current.designId).toBe('bravo');
+    expect(result.current.designJson).toEqual({
+      id: 'bravo',
+      ...expectedDesign('Unsaved changes'),
     });
-    expect(result.current.designId).toBeUndefined();
-    expect(result.current.designJson).toEqual(expectedDesign('Unsaved copy'));
+    expect(result.current.designYaml).toContain('name: Unsaved changes');
   });
 });

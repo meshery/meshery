@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import * as jsYaml from 'js-yaml';
 import { useNotification } from '../../../../../utils/hooks/useNotification';
 import { EVENT_TYPES } from '../../../../../lib/event-types';
@@ -12,77 +12,52 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
+function untitledDesign() {
+  return { name: 'Untitled Design', components: [], schemaVersion: 'designs.meshery.io/v1beta1' };
+}
+
 export default function useDesignLifecycle() {
-  // A design can be reopened with the same ID while a previous delete is pending.
-  const editingSession = useRef(0);
-  const documentRevision = useRef(0);
-  const pendingSaveSession = useRef();
-  const persistedDesignId = useRef();
-  const [designId, setDesignId] = useState();
-  const [editorState, setEditorState] = useState({
-    document: {
-      name: 'Untitled Design',
-      components: [],
-      schemaVersion: 'designs.meshery.io/v1beta1',
-    },
-    editorOwnsYaml: false,
-    detachedIds: new Set<string>(),
+  // A successful load opens a new document, even when reopening the same ID.
+  const openDesign = useRef<{ revision: number; id?: string; previousId?: string }>({
+    revision: 0,
   });
-  const designJson = editorState.document;
-  const [designYaml, setDesignyaml] = useState('');
+  const latestLoad = useRef<{ id: string } | null>(null);
+  const mutationLock = useRef(false);
+  const [isMutating, setIsMutating] = useState(false);
+  const [designId, setDesignId] = useState<string>();
+  const [designJson, setDesignJson] = useState<Record<string, any>>(untitledDesign);
+  const [rawYaml, setRawYaml] = useState<string>();
+  const designYaml = useMemo(() => rawYaml ?? jsYaml.dump(designJson), [rawYaml, designJson]);
   const { notify } = useNotification();
   const [updatePatternFile] = useUpdatePatternFileMutation();
   const [deletePatternFile] = useDeletePatternFileMutation();
   const [fetchDesign] = useLazyGetDesignQuery();
-  useEffect(
-    function updateDesignYamlFromJson() {
-      // Metadata cleanup must not replace raw text the user is editing, including
-      // incomplete YAML. Form changes and new loads still regenerate the document.
-      if (editorState.editorOwnsYaml) return;
-      setDesignyaml(jsYaml.dump(editorState.document));
-    },
-    [editorState],
-  );
 
   function updateDocument(update) {
-    documentRevision.current += 1;
-    setEditorState((previous) => ({
-      ...previous,
-      document: update(previous.document),
-      editorOwnsYaml: false,
-    }));
+    openDesign.current.revision++;
+    delete openDesign.current.previousId;
+    setRawYaml(undefined);
+    setDesignJson(update);
   }
 
-  function replaceDocument(document) {
-    setEditorState({
-      document,
-      editorOwnsYaml: false,
-      detachedIds: new Set<string>(),
-    });
-  }
-
-  function withoutDesignId(document) {
-    const { id: _id, ...detachedDocument } = document;
-    return detachedDocument;
-  }
-
-  function setPersistedDesignId(id) {
-    persistedDesignId.current = id;
+  function openDocument(id, document) {
+    openDesign.current = { id, revision: 0 };
     setDesignId(id);
+    setDesignJson(document);
+    setRawYaml(undefined);
   }
 
-  function detachDeletedDesign(deletedDesignId) {
-    const wasBound = persistedDesignId.current === deletedDesignId;
-    if (wasBound) setPersistedDesignId(undefined);
-    setEditorState((previous) => {
-      const hasDeletedId = previous.document.id === deletedDesignId;
-      if (!wasBound && !hasDeletedId) return previous;
-      return {
-        ...previous,
-        document: hasDeletedId ? withoutDesignId(previous.document) : previous.document,
-        detachedIds: new Set([...previous.detachedIds, deletedDesignId]),
-      };
-    });
+  // The ref closes the gap before React renders the disabled toolbar.
+  async function mutate(operation: () => Promise<void>) {
+    if (mutationLock.current) return;
+    mutationLock.current = true;
+    setIsMutating(true);
+    try {
+      await operation();
+    } finally {
+      mutationLock.current = false;
+      setIsMutating(false);
+    }
   }
 
   /**
@@ -159,92 +134,65 @@ export default function useDesignLifecycle() {
 
   function onDelete() {}
 
-  function designSave() {
-    const savedSession = ++editingSession.current;
-    pendingSaveSession.current = savedSession;
-    updatePatternFile({
-      updateBody: {
-        id: designJson.id,
-        name: designJson.name,
-        design_file: designJson,
-      },
-    })
-      .unwrap()
-      .then((data) => {
-        if (pendingSaveSession.current === savedSession) pendingSaveSession.current = undefined;
-        if (editingSession.current !== savedSession) return;
-
-        editingSession.current += 1;
-        setPersistedDesignId(data[0].id);
+  function saveDesign(asCopy: boolean) {
+    const opened = openDesign.current;
+    const id = asCopy ? designJson.id : designId;
+    return mutate(async () => {
+      try {
+        const data = await updatePatternFile({
+          updateBody: { id, name: designJson.name, design_file: designJson },
+        }).unwrap();
+        if (asCopy && openDesign.current === opened) {
+          const savedId = data[0].id;
+          if (designId && designId !== savedId) opened.previousId ??= designId;
+          opened.id = savedId;
+          setDesignId(savedId);
+          setDesignJson((draft) => (draft.id ? { ...draft, id: savedId } : draft));
+        }
         notify({
-          message: `"${designJson.name}" saved`,
+          message: `"${designJson.name}" ${asCopy ? 'saved' : 'updated'}`,
           event_type: EVENT_TYPES.SUCCESS,
         });
-      })
-      .catch((err) => {
-        if (pendingSaveSession.current === savedSession) pendingSaveSession.current = undefined;
-        if (editingSession.current === savedSession) editingSession.current += 1;
+      } catch (err) {
         notify({
-          message: `failed to save design file`,
+          message: `failed to ${asCopy ? 'save' : 'update'} design file`,
           event_type: EVENT_TYPES.ERROR,
           details: err.toString(),
         });
-      });
-  }
-
-  async function designUpdate() {
-    try {
-      await updatePatternFile({
-        updateBody: {
-          name: designJson.name,
-          design_file: designJson,
-          id: designId,
-        },
-      }).unwrap();
-      notify({
-        message: `"${designJson.name}" updated`,
-        event_type: EVENT_TYPES.SUCCESS,
-      });
-    } catch (err) {
-      notify({
-        message: `failed to update design file`,
-        event_type: EVENT_TYPES.ERROR,
-        details: err.toString(),
-      });
-    }
-  }
-
-  async function designDelete() {
-    const deletedDesignId = persistedDesignId.current;
-    const deletedDesignName = designJson.name;
-    const deletedSession = editingSession.current;
-    const deletedDocumentRevision = documentRevision.current;
-    try {
-      await deletePatternFile({ id: deletedDesignId }).unwrap();
-      notify({ message: `Design "${deletedDesignName}" Deleted`, event_type: EVENT_TYPES.SUCCESS });
-      if (
-        editingSession.current !== deletedSession ||
-        documentRevision.current !== deletedDocumentRevision ||
-        pendingSaveSession.current === deletedSession
-      ) {
-        detachDeletedDesign(deletedDesignId);
-        return;
       }
+    });
+  }
 
-      editingSession.current += 1;
-      setPersistedDesignId(undefined);
-      replaceDocument({
-        name: 'Untitled Design',
-        components: [],
-        schemaVersion: 'designs.meshery.io/v1beta1',
-      });
-    } catch (err) {
-      return notify({
-        message: `failed to delete design file`,
-        event_type: EVENT_TYPES.ERROR,
-        details: err.toString(),
-      });
-    }
+  function designDelete() {
+    const opened = openDesign.current;
+    const revision = opened.revision;
+    return mutate(async () => {
+      try {
+        await deletePatternFile({ id: designId }).unwrap();
+        notify({ message: `Design "${designJson.name}" Deleted`, event_type: EVENT_TYPES.SUCCESS });
+        if (latestLoad.current?.id === designId) latestLoad.current = null;
+        if (opened === openDesign.current && opened.revision === revision) {
+          openDocument(undefined, untitledDesign());
+          return;
+        }
+        // Keep edits and same-ID reopens as drafts. Leave another design alone.
+        if (!designId || openDesign.current.id !== designId) return;
+        openDesign.current.previousId ??= designId;
+        delete openDesign.current.id;
+        setDesignId(undefined);
+        setDesignJson((draft) => {
+          if (draft.id !== designId) return draft;
+          const { id: _id, ...rest } = draft;
+          return rest;
+        });
+      } catch (err) {
+        notify({
+          message: 'failed to delete design file',
+          event_type: EVENT_TYPES.ERROR,
+          details: err.toString(),
+        });
+      }
+    });
   }
 
   const updateDesignName = (name) => {
@@ -252,16 +200,15 @@ export default function useDesignLifecycle() {
   };
 
   const loadDesign = async (design_id) => {
-    const loadedSession = ++editingSession.current;
+    // Only a newer navigation or deletion of this target invalidates a load.
+    const request = { id: design_id };
+    latestLoad.current = request;
     try {
       const data = await fetchDesign({ design_id }).unwrap();
-      const loadedDesign = jsYaml.load(data.patternFile);
-      if (editingSession.current !== loadedSession) return;
-
-      editingSession.current += 1;
-      setPersistedDesignId(design_id);
-      replaceDocument(loadedDesign);
+      if (latestLoad.current !== request) return;
+      openDocument(design_id, jsYaml.load(data.patternFile));
     } catch (err) {
+      if (latestLoad.current !== request) return;
       notify({
         message: `failed to load design file`,
         event_type: EVENT_TYPES.ERROR,
@@ -271,9 +218,9 @@ export default function useDesignLifecycle() {
   };
 
   const updateDesignData = ({ yamlData }) => {
-    documentRevision.current += 1;
+    openDesign.current.revision++;
     // Keep the editor's text as typed, even while it does not parse yet.
-    setDesignyaml(yamlData);
+    setRawYaml(yamlData);
     // YAML is invalid for most of the time it is being typed. The code editor
     // marks parse errors inline at the line they occur, so they are not raised
     // as notifications here (#25360); the last valid design is kept instead.
@@ -286,16 +233,14 @@ export default function useDesignLifecycle() {
     // A design is a mapping. `---`, `~` and `null` parse to null, and the page
     // reads designJson.name, so anything else also keeps the last valid design
     // (#25359).
-    setEditorState((previous) => {
-      if (!isPlainObject(designData))
-        return previous.editorOwnsYaml ? previous : { ...previous, editorOwnsYaml: true };
-      // Raw YAML may still show a detached ID. Never reattach that deleted
-      // record to the structured draft merely because the user continues typing.
-      const document = previous.detachedIds.has(designData.id)
-        ? withoutDesignId(designData)
-        : designData;
-      return { ...previous, document, editorOwnsYaml: true };
-    });
+    if (!isPlainObject(designData)) return;
+    // An in-progress YAML buffer can still contain an old persisted ID.
+    // The open document owns the binding, even after Save As or deletion.
+    if (designData.id && designData.id === openDesign.current.previousId) {
+      if (designId) designData.id = designId;
+      else delete designData.id;
+    }
+    setDesignJson(designData);
   };
   return {
     designJson,
@@ -303,8 +248,9 @@ export default function useDesignLifecycle() {
     onSubmit,
     onDelete,
     designYaml,
-    designSave,
-    designUpdate,
+    isMutating,
+    designSave: () => saveDesign(true),
+    designUpdate: () => saveDesign(false),
     designId,
     designDelete,
     updateDesignName,

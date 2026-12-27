@@ -46,6 +46,7 @@ export default function DesignConfigurator() {
 
   const {
     onSettingsChange,
+    isMutating,
     designSave,
     designUpdate,
     designYaml,
@@ -189,6 +190,7 @@ export default function DesignConfigurator() {
               <IconButton
                 aria-label="Save"
                 data-testid="design-configurator-save-design-btn"
+                disabled={isMutating}
                 onClick={designSave}
                 permissionKey={Keys.CatalogManagementCreateNewDesign}
               >
@@ -203,6 +205,7 @@ export default function DesignConfigurator() {
                   <IconButton
                     aria-label="Update"
                     data-testid="design-configurator-update-design-btn"
+                    disabled={isMutating}
                     onClick={designUpdate}
                     permissionKey={Keys.CatalogManagementEditDesign}
                   >
@@ -215,6 +218,7 @@ export default function DesignConfigurator() {
                   <IconButton
                     aria-label="Delete"
                     data-testid="design-configurator-delete-design-btn"
+                    disabled={isMutating}
                     onClick={designDelete}
                     permissionKey={Keys.CatalogManagementDeleteADesign}
                   >

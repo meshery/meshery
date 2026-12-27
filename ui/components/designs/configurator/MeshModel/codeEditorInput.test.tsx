@@ -3,6 +3,8 @@ import { act, fireEvent, render, renderHook, screen } from '@testing-library/rea
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const notify = vi.fn();
+const save = vi.fn();
+const remove = vi.fn();
 
 vi.mock('@sistent/sistent', () => {
   const Pass = ({ children }: any) => <div>{children}</div>;
@@ -12,8 +14,8 @@ vi.mock('@sistent/sistent', () => {
     CircularProgress: () => <span />,
     FormControl: Pass,
     Grid2: Pass,
-    IconButton: ({ children, onClick, 'aria-label': ariaLabel }: any) => (
-      <button type="button" onClick={onClick} aria-label={ariaLabel}>
+    IconButton: ({ children, onClick, disabled, 'aria-label': ariaLabel }: any) => (
+      <button type="button" disabled={disabled} onClick={onClick} aria-label={ariaLabel}>
         {children}
       </button>
     ),
@@ -68,8 +70,8 @@ vi.mock('../CodeEditor', () => ({
 vi.mock('next/router', () => ({ useRouter: () => ({ query: {}, back: vi.fn() }) }));
 
 vi.mock('@/rtk-query/design', () => ({
-  useUpdatePatternFileMutation: () => [vi.fn()],
-  useDeletePatternFileMutation: () => [vi.fn()],
+  useUpdatePatternFileMutation: () => [save],
+  useDeletePatternFileMutation: () => [remove],
   useLazyGetDesignQuery: () => [vi.fn()],
 }));
 
@@ -176,4 +178,31 @@ describe('Design Configurator code editor input', () => {
     expect(notify).not.toHaveBeenCalled();
     expect(result.current.designJson).toEqual({ components: ['a', 'b'] });
   });
+});
+
+describe('Design Configurator mutation buttons', () => {
+  it.each(['Save', 'Update', 'Delete'])(
+    'disables all three actions while %s runs',
+    async (action) => {
+      save.mockReturnValueOnce({ unwrap: async () => [{ id: 'alpha' }] });
+      render(<DesignConfigurator />);
+      const button = (name: string) => screen.getByRole('button', { name });
+      await act(async () => {
+        fireEvent.click(button('Save'));
+      });
+      let reject!: (error: Error) => void;
+      const pending = new Promise((_, fail) => {
+        reject = fail;
+      });
+      const trigger = action === 'Delete' ? remove : save;
+      trigger.mockReturnValueOnce({ unwrap: () => pending });
+      fireEvent.click(button(action));
+      for (const name of ['Save', 'Update', 'Delete']) expect(button(name)).toBeDisabled();
+      await act(async () => {
+        reject(new Error('request failed'));
+        await pending.catch(() => undefined);
+      });
+      for (const name of ['Save', 'Update', 'Delete']) expect(button(name)).toBeEnabled();
+    },
+  );
 });
