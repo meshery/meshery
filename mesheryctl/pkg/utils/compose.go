@@ -292,8 +292,8 @@ func (c *ComposeClient) IsMesheryRunning(ctx context.Context, composefile string
 	}
 
 	for _, container := range containers {
-		if container.Name == "meshery" || container.Service == "meshery" {
-			return container.State == "running", nil
+		if (container.Name == "meshery" || container.Service == "meshery") && container.State == "running" {
+			return true, nil
 		}
 	}
 
