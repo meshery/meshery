@@ -2,6 +2,7 @@ package machines
 
 import (
 	"context"
+	"net/http"
 	"path/filepath"
 	"testing"
 
@@ -9,12 +10,13 @@ import (
 	"github.com/meshery/meshery/server/models"
 	"github.com/meshery/meshery/server/models/connections"
 	"github.com/meshery/meshkit/database"
+	"github.com/meshery/meshkit/errors"
 	"github.com/meshery/schemas/models/core"
 )
 
-// connectActionContext returns a fresh SQLite database and a context that runs
-// the connect action against the local provider on it.
-func connectActionContext(t *testing.T) (*database.Handler, context.Context) {
+// registerActionContext returns a fresh SQLite database and a context that runs
+// the register action against the local provider on it.
+func registerActionContext(t *testing.T) (*database.Handler, context.Context) {
 	t.Helper()
 	db, err := database.New(database.Options{Engine: database.SQLITE, Filename: filepath.Join(t.TempDir(), "meshery.db")})
 	if err != nil {
@@ -35,68 +37,13 @@ func connectActionContext(t *testing.T) (*database.Handler, context.Context) {
 	return &db, ctx
 }
 
-// Running the connect action again for the same connection with a new secret,
-// as the wizard does on a retry, must leave the connection linked to the new
-// credential and carrying the new details. The test runs the real connect action against the
-// local provider on a fresh SQLite database; no row is stored by hand.
-func TestDefaultConnectActionRunAgainLinksTheNewCredential(t *testing.T) {
-	db, ctx := connectActionContext(t)
-	connectionID := core.Uuid(uuid.Must(uuid.NewV4()))
-	register := func(secret, url string) {
-		t.Helper()
-		payload := connections.ConnectionPayload{
-			ID:               connectionID,
-			Kind:             "grafana",
-			Type:             "telemetry",
-			SubType:          "monitoring",
-			Name:             "grafana",
-			MetaData:         map[string]any{"url": url},
-			CredentialSecret: map[string]any{"name": "grafana-key", "secret": secret},
-		}
-		if _, _, err := (&DefaultConnectAction{}).Execute(ctx, nil, payload); err != nil {
-			t.Fatalf("connect action: %v", err)
-		}
-	}
-
-	register("first-secret", "http://grafana-a:3000")
-	register("second-secret", "http://grafana-b:3000")
-
-	var credentials []models.Credential
-	if err := db.Table("credentials").Order("created_at").Find(&credentials).Error; err != nil {
-		t.Fatalf("list credentials: %v", err)
-	}
-	if len(credentials) != 2 {
-		t.Fatalf("stored %d credentials, want 2", len(credentials))
-	}
-	var second *models.Credential
-	for i := range credentials {
-		if models.CredentialAuthSecret(credentials[i].Secret) == "second-secret" {
-			second = &credentials[i]
-		}
-	}
-	if second == nil {
-		t.Fatalf("no stored credential holds the second secret: %+v", credentials)
-	}
-
-	stored := connections.Connection{}
-	if err := db.First(&stored, "id = ?", connectionID).Error; err != nil {
-		t.Fatalf("read connection: %v", err)
-	}
-	if stored.CredentialID == nil || *stored.CredentialID != second.ID {
-		t.Fatalf("connection credential_id = %v, want the second credential %s", stored.CredentialID, second.ID)
-	}
-	if stored.Metadata["url"] != "http://grafana-b:3000" {
-		t.Fatalf("connection url = %v, want http://grafana-b:3000", stored.Metadata["url"])
-	}
-}
-
-// Auto-registration connects a known connection again without a secret.
-func TestDefaultConnectActionRunAgainWithoutSecretKeepsTheCredential(t *testing.T) {
+// Auto-registration registers a known connection again without a secret.
+func TestDefaultRegisterActionRegisteredAgainWithoutSecretKeepsTheCredential(t *testing.T) {
 	for name, noSecret := range map[string]map[string]any{"nil": nil, "empty": {}} {
 		t.Run(name, func(t *testing.T) {
-			db, ctx := connectActionContext(t)
+			db, ctx := registerActionContext(t)
 			connectionID := core.Uuid(uuid.Must(uuid.NewV4()))
-			connect := func(secret map[string]any) {
+			register := func(secret map[string]any) {
 				t.Helper()
 				payload := connections.ConnectionPayload{
 					ID:               connectionID,
@@ -107,13 +54,13 @@ func TestDefaultConnectActionRunAgainWithoutSecretKeepsTheCredential(t *testing.
 					MetaData:         map[string]any{"url": "http://grafana:3000"},
 					CredentialSecret: secret,
 				}
-				if _, _, err := (&DefaultConnectAction{}).Execute(ctx, nil, payload); err != nil {
-					t.Fatalf("connect action: %v", err)
+				if _, _, err := (&DefaultRegisterAction{}).Execute(ctx, nil, payload); err != nil {
+					t.Fatalf("register action: %v", err)
 				}
 			}
 
-			connect(map[string]any{"name": "grafana-key", "secret": "first-secret"})
-			connect(noSecret)
+			register(map[string]any{"name": "grafana-key", "secret": "first-secret"})
+			register(noSecret)
 
 			var credentials []models.Credential
 			if err := db.Table("credentials").Find(&credentials).Error; err != nil {
@@ -134,5 +81,75 @@ func TestDefaultConnectActionRunAgainWithoutSecretKeepsTheCredential(t *testing.
 				t.Fatalf("connection credential_id = %v, want %s", stored.CredentialID, credentials[0].ID)
 			}
 		})
+	}
+}
+
+// credentialReadProvider answers every credential read with credential and no
+// error.
+type credentialReadProvider struct {
+	models.Provider
+	credential *models.Credential
+}
+
+func (p credentialReadProvider) GetCredentialByID(string, core.Uuid) (*models.Credential, int, error) {
+	return p.credential, http.StatusOK, nil
+}
+
+// A provider that returns no credential for a linked credential ID, and no
+// error, must not let the check run without it. The remote provider decodes a
+// 200 with null or {} into a zero-value credential.
+func TestLinkedSecretRejectsALinkedCredentialThatComesBackEmpty(t *testing.T) {
+	for name, credential := range map[string]*models.Credential{
+		"nil":        nil,
+		"zero value": {},
+	} {
+		t.Run(name, func(t *testing.T) {
+			credentialID := core.Uuid(uuid.Must(uuid.NewV4()))
+			connection := &connections.Connection{ID: core.Uuid(uuid.Must(uuid.NewV4())), CredentialID: &credentialID}
+
+			secret, err := LinkedSecret(credentialReadProvider{credential: credential}, "", connection)
+			if err == nil {
+				t.Fatalf("LinkedSecret() = %v, nil; want ErrReadStoredConnection", secret)
+			}
+			if got := errors.GetCode(err); got != ErrReadStoredConnectionCode {
+				t.Fatalf("error code = %q, want %q", got, ErrReadStoredConnectionCode)
+			}
+		})
+	}
+}
+
+// A stored credential without auth material behaves like no credential.
+func TestLinkedSecretAcceptsAStoredCredentialWithAnEmptySecret(t *testing.T) {
+	for name, stored := range map[string]map[string]any{"nil": nil, "empty": {}} {
+		t.Run(name, func(t *testing.T) {
+			credentialID := core.Uuid(uuid.Must(uuid.NewV4()))
+			connection := &connections.Connection{ID: core.Uuid(uuid.Must(uuid.NewV4())), CredentialID: &credentialID}
+			provider := credentialReadProvider{credential: &models.Credential{ID: credentialID, Secret: stored}}
+
+			secret, err := LinkedSecret(provider, "", connection)
+			if err != nil {
+				t.Fatalf("LinkedSecret() error = %v, want nil", err)
+			}
+			if len(secret) != 0 {
+				t.Fatalf("LinkedSecret() = %v, want an empty secret", secret)
+			}
+		})
+	}
+}
+
+// nilConnectionProvider answers a connection read with neither a connection
+// nor an error.
+type nilConnectionProvider struct{ models.Provider }
+
+func (nilConnectionProvider) GetConnectionByID(string, core.Uuid) (*connections.Connection, int, error) {
+	return nil, http.StatusOK, nil
+}
+
+func TestStoredConnectionRejectsAConnectionThatComesBackEmpty(t *testing.T) {
+	ctx := context.WithValue(context.Background(), models.ProviderCtxKey, models.Provider(nilConnectionProvider{}))
+
+	_, _, err := StoredConnection(ctx, core.Uuid(uuid.Must(uuid.NewV4())))
+	if got := errors.GetCode(err); got != ErrReadStoredConnectionCode {
+		t.Fatalf("StoredConnection() error = %v, code %q; want code %q", err, got, ErrReadStoredConnectionCode)
 	}
 }

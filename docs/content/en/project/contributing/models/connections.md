@@ -141,8 +141,8 @@ What must stay in step between the two files is the **resolution rules**, not th
 
 The helpers resolve the wrapper, not the field names inside it. A Kubernetes credential created through the credential form describes its cluster with `clusterName`/`clusterServerURL` rather than the kubeconfig-style `cluster` block `K8sContextFromConnection` reads, so it yields an auth block but no cluster; which side moves is tracked in [meshery/meshery#21336](https://github.com/meshery/meshery/issues/21336).
 
-{{% alert color="warning" title="The registration payload's `secret` is a string" %}}
-The server rehydrates `credentialSecret.secret` into `PromCred`/`GrafanaCred`, whose `secret` field is a plain string. Handing it an object fails the `register` (verify) step outright, which is why the wizard sends `resolveCredentialAuthSecret(...)` rather than the payload object.
+{{% alert color="info" title="What registration does with `credentialSecret`" %}}
+When `credentialSecret` carries an `id`, `register` links that existing credential and ignores the other fields; otherwise it stores a non-empty `credentialSecret` as a new credential. With neither, a connection registered again keeps the credential already linked. `connect` checks the stored credential, read through `models.CredentialAuthSecret`, not the one in the request. If a linked credential cannot be read, for example because it was deleted, the check fails and the connection stays **Registered**; Meshery does not check without it.
 {{% /alert %}}
 
 ### Visual identity: `styles`
@@ -180,7 +180,7 @@ For example, the shipped definitions live under [`models/meshery-core/.../connec
 
 2. **Consumption.** The [Connection Wizard]({{< ref "guides/infrastructure-management/registering-a-connection.md" >}}) lists every registered definition as a creatable kind and renders its `connectionSchema` and `credentialSchema` as wizard steps. **Register your definition and it appears in the wizard automatically** - no UI changes required.
 
-3. **Lifecycle.** Registration drives the default connection state machine, which implements these transitions: `discovered → registered | ignored`, `registered → connected | ignored`, `connected → disconnected | deleted`, and `disconnected → connected | deleted`. Connecting persists the Connection and its credential. **No server code is required** - add a kind-specific action only when the kind needs a reachability probe before it may advance to `connected` (Grafana and Prometheus verify their endpoint; Kubernetes has a bespoke machine altogether). Keep the [`transitionMap`](#lifecycle-status-and-transitionmap) you author in step with this machine: it is the copy the UI shows for each transition.
+3. **Lifecycle.** Registration drives the default connection state machine, which implements these transitions: `discovered → registered | ignored`, `registered → connected | ignored`, `connected → disconnected | deleted`, and `disconnected → connected | deleted`. Registering stores the Connection and its credential, and registering a **Registered** Connection again saves new details over it. Connecting checks the stored Connection where its kind has a check, and a failed check leaves it **Registered**. **No server code is required** - add a kind-specific connect action only when the kind needs a reachability probe before it may advance to `connected` (Grafana and Prometheus verify their stored endpoint with the stored credential; Kubernetes has a bespoke machine altogether). Keep the [`transitionMap`](#lifecycle-status-and-transitionmap) you author in step with this machine: it is the copy the UI shows for each transition.
 
 4. **Seeding.** Most Connections are created by a user through the wizard. A few, though, describe something Meshery itself uses, and Meshery seeds those for itself at boot so they are present out of the box - see [System-owned Connections](#system-owned-connections) below.
 

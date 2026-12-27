@@ -3,6 +3,8 @@ package helpers
 import (
 	"context"
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -476,11 +478,15 @@ func TestAutoRegistrationHelperStopHaltsRemainingURLs(t *testing.T) {
 		return []component.ComponentDefinition{*def}
 	}
 
-	const (
-		objName = "prometheus-server"
-		url1    = "http://prom-1:9090"
-		url2    = "http://prom-2:9090"
-	)
+	const objName = "prometheus-server"
+	prometheusURL := func() string {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			_, _ = w.Write([]byte(`{"status":"success","data":{"version":"2.50.0"}}`))
+		}))
+		t.Cleanup(srv.Close)
+		return srv.URL
+	}
+	url1, url2 := prometheusURL(), prometheusURL()
 	var userID core.Uuid
 
 	_, id1 := getConnectionPayload("prometheus", objName, "obj-1", url1, userID, def, map[string]interface{}{"name": objName, "url": url1})
