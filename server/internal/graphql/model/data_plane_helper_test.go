@@ -395,6 +395,79 @@ func TestGetDataPlaneState_MultipleMeshesIsolated(t *testing.T) {
 	})
 }
 
+func TestDataPlaneState_IncludesIstioWorkloadProxiesWithoutCrossContamination(t *testing.T) {
+	db := setupTestDB(t)
+	t.Cleanup(func() {
+		_ = db.DBClose()
+	})
+
+	istioSpec := corev1.PodSpec{
+		Containers: []corev1.Container{
+			{Name: "istio-proxy", Image: "docker.io/istio/proxyv2:1.20.0"},
+		},
+	}
+	istioStatus := corev1.PodStatus{
+		ContainerStatuses: []corev1.ContainerStatus{
+			{Name: "istio-proxy", Image: "docker.io/istio/proxyv2:1.20.0", Started: boolPtr(true), Ready: true},
+		},
+	}
+	linkerdSpec := corev1.PodSpec{
+		Containers: []corev1.Container{
+			{Name: "linkerd-proxy", Image: "cr.l5d.io/linkerd/proxy:stable-2.14"},
+		},
+	}
+	linkerdStatus := corev1.PodStatus{
+		ContainerStatuses: []corev1.ContainerStatus{
+			{Name: "linkerd-proxy", Image: "cr.l5d.io/linkerd/proxy:stable-2.14", Started: boolPtr(true), Ready: true},
+		},
+	}
+
+	seedDataPlanePod(t, db, "istio-pod-control-plane", "cluster-1", "istio-control-plane", "istio-system", istioSpec, istioStatus)
+	seedDataPlanePod(t, db, "istio-pod-bookinfo", "cluster-1", "istio-bookinfo", "bookinfo", istioSpec, istioStatus)
+	seedDataPlanePod(t, db, "linkerd-pod-bookinfo", "cluster-1", "linkerd-bookinfo", "bookinfo", linkerdSpec, linkerdStatus)
+	seedDataPlanePod(t, db, "linkerd-pod-control-plane", "cluster-1", "linkerd-control-plane", "linkerd-system", linkerdSpec, linkerdStatus)
+	// A matching proxy in another cluster must stay out of the requested cluster's result.
+	seedDataPlanePod(t, db, "istio-pod-other-cluster", "cluster-2", "istio-other-cluster", "bookinfo", istioSpec, istioStatus)
+
+	provider := &mockPersister{dbHandler: db}
+	selectors := []model.MeshType{model.MeshTypeIstio, model.MeshTypeLinkerd, model.MeshTypeAllMesh}
+	want := map[string][]string{
+		"istio":    {"istio-control-plane", "istio-bookinfo"},
+		"linkerd":  {"linkerd-control-plane"},
+		"all_mesh": {"istio-control-plane", "istio-bookinfo", "linkerd-control-plane"},
+	}
+	assertPlanes := func(t *testing.T, planes []*model.DataPlane) {
+		t.Helper()
+		got := make(map[string][]string, len(planes))
+		for _, plane := range planes {
+			require.NotNil(t, plane)
+			podNames := make([]string, 0, len(plane.Proxies))
+			for _, proxy := range plane.Proxies {
+				require.NotNil(t, proxy)
+				podNames = append(podNames, proxy.ControlPlaneMemberName)
+			}
+			got[plane.Name] = podNames
+		}
+		require.Len(t, got, len(want))
+		for mesh, wantPods := range want {
+			assert.ElementsMatch(t, wantPods, got[mesh], "unexpected proxies for %s", mesh)
+		}
+	}
+
+	direct, err := model.GetDataPlaneState(context.Background(), selectors, provider, []string{"cluster-1"})
+	require.NoError(t, err)
+	t.Run("direct", func(t *testing.T) {
+		assertPlanes(t, direct)
+	})
+
+	batched, err := model.BatchGetDataPlaneStateDetailed(context.Background(), selectors, provider, []string{"cluster-1"})
+	require.NoError(t, err)
+	require.Contains(t, batched, "cluster-1")
+	t.Run("batched", func(t *testing.T) {
+		assertPlanes(t, batched["cluster-1"].Data)
+	})
+}
+
 func TestGetDataPlaneState_MatchedPodsWithNoExtractedProxiesEmitSingleEmptyEntry(t *testing.T) {
 	t.Run("multiple matched pods with mismatched container and status lengths", func(t *testing.T) {
 		db := setupTestDB(t)
@@ -499,13 +572,16 @@ func TestGetDataPlaneState_BatchedSingleQueryAndSQLPushdown(t *testing.T) {
 	seedDataPlanePod(t, db, "pod-istio-c1", "cluster-1", "app-istio", "istio-system", istioSpec, istioStatus)
 	seedDataPlanePod(t, db, "pod-linkerd-c1", "cluster-1", "app-linkerd", "linkerd-system", linkerdSpec, linkerdStatus)
 	seedDataPlanePod(t, db, "pod-default-c1", "cluster-1", "app-default", "default", istioSpec, istioStatus)
+	seedDataPlanePod(t, db, "pod-linkerd-default-c1", "cluster-1", "app-linkerd-default", "default", linkerdSpec, linkerdStatus)
 	seedDataPlanePod(t, db, "pod-istio-c2", "cluster-2", "app-other", "istio-system", istioSpec, istioStatus)
 
-	var expectedIstioID, expectedLinkerdID string
+	var expectedIstioID, expectedLinkerdID, expectedDefaultID string
 	require.NoError(t, db.Table("kubernetes_resource_object_meta").Select("id").Where("name = ?", "app-istio").Scan(&expectedIstioID).Error)
 	require.NoError(t, db.Table("kubernetes_resource_object_meta").Select("id").Where("name = ?", "app-linkerd").Scan(&expectedLinkerdID).Error)
+	require.NoError(t, db.Table("kubernetes_resource_object_meta").Select("id").Where("name = ?", "app-default").Scan(&expectedDefaultID).Error)
 	require.NotEmpty(t, expectedIstioID)
 	require.NotEmpty(t, expectedLinkerdID)
+	require.NotEmpty(t, expectedDefaultID)
 
 	var outerQueries int
 	var sqlFetchedIDs []string
@@ -524,7 +600,7 @@ func TestGetDataPlaneState_BatchedSingleQueryAndSQLPushdown(t *testing.T) {
 	res, err := model.GetDataPlaneState(context.Background(), model.AllMeshType, provider, []string{"cluster-1"})
 	require.NoError(t, err)
 	assert.Equal(t, 1, outerQueries, "GetDataPlaneState must issue a single batched outer Pod query across all selectors")
-	assert.ElementsMatch(t, []string{expectedIstioID, expectedLinkerdID}, sqlFetchedIDs, "SQL cluster_id and namespace pushdown must exclude non-matching pods")
+	assert.ElementsMatch(t, []string{expectedIstioID, expectedLinkerdID, expectedDefaultID}, sqlFetchedIDs, "SQL cluster_id and proxy-attribute pushdown must include Istio workload namespaces and exclude other clusters")
 
 	names := make([]string, 0, len(res))
 	for _, dp := range res {
