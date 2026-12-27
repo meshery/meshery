@@ -1062,7 +1062,7 @@ func TestUpdateEntityStatus_RejectsWhatItCannotUpdate(t *testing.T) {
 		dbHandler: newComponentModelTestDB(t),
 	}
 	modelID := uuid.Must(uuid.NewV4())
-	require.NoError(t, h.dbHandler.Create(&model.ModelDefinition{ID: modelID, Name: "test-model"}).Error)
+	require.NoError(t, h.dbHandler.Create(&model.ModelDefinition{ID: modelID, Name: "test-model", Status: model.Ignored}).Error)
 
 	for _, tc := range []struct {
 		name, entityType, id, status string
@@ -1071,6 +1071,7 @@ func TestUpdateEntityStatus_RejectsWhatItCannotUpdate(t *testing.T) {
 		{"unsupported entity type", "widgets", modelID.String(), "enabled", http.StatusBadRequest},
 		{"unsupported status", "models", modelID.String(), "banana", http.StatusBadRequest},
 		{"unknown model", "models", uuid.Must(uuid.NewV4()).String(), "enabled", http.StatusNotFound},
+		{"invalid model id", "models", "not-a-uuid", "enabled", http.StatusBadRequest},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			body := fmt.Sprintf(`{"id":%q,"status":%q,"displayName":"test-model"}`, tc.id, tc.status)
@@ -1083,7 +1084,7 @@ func TestUpdateEntityStatus_RejectsWhatItCannotUpdate(t *testing.T) {
 			assert.Equal(t, tc.want, rw.Code, rw.Body.String())
 			var got model.ModelDefinition
 			require.NoError(t, h.dbHandler.First(&got, "id = ?", modelID).Error)
-			assert.NotEqual(t, "banana", string(got.Status))
+			assert.Equal(t, model.Ignored, got.Status)
 		})
 	}
 }
