@@ -49,7 +49,7 @@ func objectGetNested(obj interface{}, path []string, defaultValue interface{}) i
 			}
 			current = mapValue.Interface()
 		case reflect.Slice, reflect.Array:
-			if value.Type().Elem().Kind() == reflect.Uint8 {
+			if value.Kind() == reflect.Slice && value.Type().Elem().Kind() == reflect.Uint8 {
 				return defaultValue
 			}
 			idx, err := strconv.Atoi(key)
@@ -134,7 +134,7 @@ func asInterfaceSlice(v interface{}) ([]interface{}, bool) {
 	if !value.IsValid() || (value.Kind() != reflect.Slice && value.Kind() != reflect.Array) {
 		return nil, false
 	}
-	if value.Type().Elem().Kind() == reflect.Uint8 {
+	if value.Kind() == reflect.Slice && value.Type().Elem().Kind() == reflect.Uint8 {
 		return nil, false
 	}
 	if value.Kind() == reflect.Slice && value.IsNil() {
