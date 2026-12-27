@@ -11,6 +11,11 @@ export default defineConfig({
     include: ['**/__tests__/**/*.test.{ts,tsx}', '**/*.test.{ts,tsx}'],
     exclude: ['node_modules', '.next', 'out', 'tests/e2e'],
     css: false,
+    typecheck: {
+      enabled: true,
+      tsconfig: './tsconfig.typecheck.json',
+      include: ['types/patterns.test.ts'],
+    },
     // @mui/x-internals ships ESM that imports a directory path from
     // core-js-pure, which Node's ESM resolver rejects. Inlining these lets
     // Vite transform them instead. Needed by any test that mounts a real

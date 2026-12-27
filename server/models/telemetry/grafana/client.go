@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/url"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -21,6 +22,8 @@ import (
 // defaultTimeout bounds every outbound call to Grafana so a slow or unreachable
 // instance can never hang a Meshery request indefinitely.
 const defaultTimeout = 30 * time.Second
+
+const boardSearchPath = "/api/search"
 
 // ErrResponseTooLarge identifies an upstream response that cannot be returned intact.
 var ErrResponseTooLarge = telemetry.ErrResponseTooLarge
@@ -115,7 +118,7 @@ func StatusCode(err error) int {
 
 // do issues a request against the Grafana API and returns the response body.
 // Non-2xx responses are surfaced as *apiError carrying the status and a trimmed body.
-func (c *Client) do(ctx context.Context, method, path string, query url.Values) ([]byte, error) {
+func (c *Client) do(ctx context.Context, method, path string, query url.Values, responseLimit int) ([]byte, error) {
 	if c.baseURL == "" {
 		return nil, fmt.Errorf("grafana: empty base URL")
 	}
@@ -146,17 +149,25 @@ func (c *Client) do(ctx context.Context, method, path string, query url.Values) 
 	}
 	defer func() { _ = resp.Body.Close() }()
 
-	body, err := telemetry.ReadBody(resp.Body)
+	failed := resp.StatusCode < 200 || resp.StatusCode >= 300
+	if failed {
+		// An upstream diagnostic is separate from the successful search pages.
+		responseLimit = telemetry.MaxResponseSize
+	}
+	body, err := telemetry.ReadBodyLimit(resp.Body, responseLimit)
 	if errors.Is(err, ErrResponseTooLarge) {
-		if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		if failed {
 			return nil, &apiError{StatusCode: resp.StatusCode, Method: method, Path: path, Body: ErrResponseTooLarge.Error(), Cause: ErrResponseTooLarge}
+		}
+		if path == boardSearchPath {
+			return nil, fmt.Errorf("grafana: %w from %s; narrow the dashboard name filter", ErrResponseTooLarge, path)
 		}
 		return nil, fmt.Errorf("grafana: %w from %s; reduce the query time range or number of series", ErrResponseTooLarge, path)
 	}
 	if err != nil {
 		return nil, fmt.Errorf("grafana: read response from %s: %w", path, err)
 	}
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+	if failed {
 		return nil, &apiError{
 			StatusCode: resp.StatusCode,
 			Method:     method,
@@ -170,7 +181,7 @@ func (c *Client) do(ctx context.Context, method, path string, query url.Values) 
 // Health verifies the instance is reachable and returns its reported version
 // and database status. A nil error means the instance answered successfully.
 func (c *Client) Health(ctx context.Context) (*HealthInfo, error) {
-	body, err := c.do(ctx, http.MethodGet, "/api/health", nil)
+	body, err := c.do(ctx, http.MethodGet, "/api/health", nil, telemetry.MaxResponseSize)
 	if err != nil {
 		return nil, err
 	}
@@ -187,31 +198,47 @@ func (c *Client) Health(ctx context.Context) (*HealthInfo, error) {
 func (c *Client) SearchBoards(ctx context.Context, query string) ([]BoardSummary, error) {
 	q := url.Values{}
 	q.Set("type", "dash-db")
-	q.Set("limit", "5000")
+	const pageSize = 5000
+	q.Set("limit", strconv.Itoa(pageSize))
 	if strings.TrimSpace(query) != "" {
 		q.Set("query", query)
 	}
-	body, err := c.do(ctx, http.MethodGet, "/api/search", q)
-	if err != nil {
-		return nil, err
-	}
-	var hits []rawSearchHit
-	if err := json.Unmarshal(body, &hits); err != nil {
-		return nil, fmt.Errorf("grafana: decode search response: %w", err)
-	}
-	boards := make([]BoardSummary, 0, len(hits))
-	for _, h := range hits {
-		if h.Type != "" && h.Type != "dash-db" {
-			continue
+	// Keep the original request deadline and response budget across pages.
+	ctx, cancel := context.WithTimeout(ctx, defaultTimeout)
+	defer cancel()
+	remaining := telemetry.MaxResponseSize
+	boards := make([]BoardSummary, 0)
+	seen := make(map[string]struct{})
+	for page := 1; ; page++ {
+		q.Set("page", strconv.Itoa(page))
+		body, err := c.do(ctx, http.MethodGet, boardSearchPath, q, remaining)
+		if err != nil {
+			return nil, err
 		}
-		boards = append(boards, BoardSummary{
-			UID:   h.UID,
-			Title: h.Title,
-			URL:   h.URL,
-			Tags:  h.Tags,
-		})
+		remaining -= len(body)
+		var hits []rawSearchHit
+		if err := json.Unmarshal(body, &hits); err != nil {
+			return nil, fmt.Errorf("grafana: decode search response: %w", err)
+		}
+		for _, h := range hits {
+			if h.Type != "" && h.Type != "dash-db" {
+				continue
+			}
+			if _, exists := seen[h.UID]; exists {
+				continue
+			}
+			seen[h.UID] = struct{}{}
+			boards = append(boards, BoardSummary{
+				UID:   h.UID,
+				Title: h.Title,
+				URL:   h.URL,
+				Tags:  h.Tags,
+			})
+		}
+		if len(hits) < pageSize {
+			return boards, nil
+		}
 	}
-	return boards, nil
 }
 
 // GetBoard fetches a single dashboard by UID and normalizes it to a Board.
@@ -219,7 +246,7 @@ func (c *Client) GetBoard(ctx context.Context, uid string) (*Board, error) {
 	if strings.TrimSpace(uid) == "" {
 		return nil, fmt.Errorf("grafana: empty board uid")
 	}
-	body, err := c.do(ctx, http.MethodGet, "/api/dashboards/uid/"+url.PathEscape(uid), nil)
+	body, err := c.do(ctx, http.MethodGet, "/api/dashboards/uid/"+url.PathEscape(uid), nil, telemetry.MaxResponseSize)
 	if err != nil {
 		return nil, err
 	}
@@ -232,7 +259,7 @@ func (c *Client) GetBoard(ctx context.Context, uid string) (*Board, error) {
 
 // ListDatasources returns the datasources configured in the Grafana instance.
 func (c *Client) ListDatasources(ctx context.Context) ([]Datasource, error) {
-	body, err := c.do(ctx, http.MethodGet, "/api/datasources", nil)
+	body, err := c.do(ctx, http.MethodGet, "/api/datasources", nil, telemetry.MaxResponseSize)
 	if err != nil {
 		return nil, err
 	}
@@ -281,7 +308,7 @@ func (c *Client) retryResolvedQueryRange(ctx context.Context, dsRef string, para
 
 func (c *Client) queryRangeByUID(ctx context.Context, uid string, params url.Values) ([]byte, error) {
 	path := "/api/datasources/proxy/uid/" + url.PathEscape(uid) + "/api/v1/query_range"
-	return c.do(ctx, http.MethodGet, path, params)
+	return c.do(ctx, http.MethodGet, path, params, telemetry.MaxResponseSize)
 }
 
 // batchConcurrency limits concurrent requests to Grafana per batch, including
@@ -487,7 +514,7 @@ func normalizeBoard(d rawDashboard) *Board {
 			Multi:      rv.Multi,
 			IncludeAll: rv.IncludeAll,
 			AllValue:   rv.AllValue,
-			Current:    currentValues(rv.Current.Value),
+			Current:    currentValues(rv.Current.Value, rv.Type),
 		})
 	}
 	return board
@@ -594,19 +621,29 @@ func flattenPanels(panels []rawPanel) []rawPanel {
 
 // currentValues flattens a template variable's "current.value", which may be a
 // single string or an array of strings, into a string slice.
-func currentValues(raw json.RawMessage) []string {
+func currentValues(raw json.RawMessage, variableType string) []string {
 	if len(raw) == 0 {
 		return nil
 	}
-	var s string
+	var s *string
 	if err := json.Unmarshal(raw, &s); err == nil {
-		if s == "" {
+		if s == nil || (*s == "" && variableType != "textbox") {
 			return nil
 		}
-		return []string{s}
+		return []string{*s}
 	}
 	var arr []string
 	if err := json.Unmarshal(raw, &arr); err == nil {
+		if variableType != "textbox" && len(arr) > 0 {
+			const allSelection = "$__all"
+			allSelected := arr[0] == allSelection
+			arr = slices.DeleteFunc(arr, func(value string) bool {
+				return value == "" || (value == allSelection && !allSelected)
+			})
+			if len(arr) == 0 {
+				return nil
+			}
+		}
 		return arr
 	}
 	return nil
