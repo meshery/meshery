@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/meshery/meshery/mesheryctl/internal/cli/pkg/display"
 	mesheryctlflags "github.com/meshery/meshery/mesheryctl/internal/cli/pkg/flags"
@@ -160,7 +161,61 @@ func generateRelationshipsFromCSV(filePath string) ([]CustomValueRange, error) {
 		return nil, ErrEmptyCSVData(fmt.Errorf("no relationship data found in CSV file: %s. CSV must contain two header rows followed by at least one data row with a minimum of 15 columns", filePath))
 	}
 
+	customResp := parseCustomValueRanges(records)
+
+	if len(customResp) == 0 {
+		return nil, ErrEmptyCSVData(fmt.Errorf("no valid relationship rows found in CSV file: %s", filePath))
+	}
+
+	return customResp, nil
+}
+
+func parseCustomValueRanges(records [][]string) []CustomValueRange {
+	if len(records) <= 2 {
+		return nil
+	}
+
+	// Resolve by header name when row 1 is a recognizable relationship header row
+	// so CSVs with extra columns (such as schemaVersion, allow.from.kind, selector,
+	// filename) map accurately without shifting fixed positional indices.
+	colIndex := buildRelationshipGeneratorColIndex(records[1])
+
 	var customResp []CustomValueRange
+	if len(colIndex) > 0 {
+		getCell := func(row []string, keys ...string) string {
+			for _, key := range keys {
+				if idx, ok := colIndex[key]; ok && idx < len(row) {
+					return row[idx]
+				}
+			}
+			return ""
+		}
+		for _, row := range records[2:] {
+			model := getCell(row, "model")
+			if strings.TrimSpace(model) == "" {
+				continue
+			}
+			customResp = append(customResp, CustomValueRange{
+				Model:                model,
+				Version:              getCell(row, "version"),
+				Kind:                 getCell(row, "kind"),
+				Type:                 getCell(row, "type"),
+				SubType:              getCell(row, "subtype"),
+				MetadataDescription:  getCell(row, "metadata.description", "metadatadescription"),
+				Docs:                 getCell(row, "docs"),
+				MetadataStyles:       getCell(row, "metadata.styles", "metadatastyles"),
+				EvalPolicy:           getCell(row, "evalpolicy"),
+				SelectorsDenyFrom:    getCell(row, "selectors.deny.from"),
+				SelectorsDenyTo:      getCell(row, "selectors.deny.to"),
+				SelectorsAllowFrom:   getCell(row, "selectors.allow.from"),
+				SelectorsAllowTo:     getCell(row, "selectors.allow.to"),
+				CompleteDefinition:   getCell(row, "complete definition", "completedefinition"),
+				VisualizationExample: getCell(row, "visualization example", "visualizationexample"),
+			})
+		}
+		return customResp
+	}
+
 	for _, row := range records[2:] {
 		if len(row) >= minRelationshipCSVColumns && row[0] != "" {
 			customResp = append(customResp, CustomValueRange{
@@ -182,12 +237,32 @@ func generateRelationshipsFromCSV(filePath string) ([]CustomValueRange, error) {
 			})
 		}
 	}
+	return customResp
+}
 
-	if len(customResp) == 0 {
-		return nil, ErrEmptyCSVData(fmt.Errorf("no valid relationship rows found in CSV file: %s", filePath))
+func buildRelationshipGeneratorColIndex(headerRow []string) map[string]int {
+	hasModel := false
+	hasSecondary := false
+	colIndex := make(map[string]int, len(headerRow))
+	for i, cell := range headerRow {
+		norm := strings.ToLower(strings.TrimSpace(cell))
+		if norm == "" {
+			continue
+		}
+		if _, exists := colIndex[norm]; !exists {
+			colIndex[norm] = i
+		}
+		switch norm {
+		case "model":
+			hasModel = true
+		case "version", "kind", "type", "subtype", "metadata.description", "complete definition", "completedefinition":
+			hasSecondary = true
+		}
 	}
-
-	return customResp, nil
+	if !hasModel || !hasSecondary {
+		return nil
+	}
+	return colIndex
 }
 
 func cellToString(val interface{}) string {
@@ -205,34 +280,21 @@ func cellToString(val interface{}) string {
 }
 
 func processSheetData(resp *sheets.ValueRange, jsonFilePath string) error {
-	var customResp []CustomValueRange
-
-	for _, row := range resp.Values[2:] {
+	rows := make([][]string, len(resp.Values))
+	for i, rawRow := range resp.Values {
+		strRow := make([]string, len(rawRow))
+		for j, cell := range rawRow {
+			strRow[j] = cellToString(cell)
+		}
 		// The Sheets API leaves out trailing empty cells, so a row with an empty
-		// VisualizationExample arrives one cell short.
-		if len(row) == minRelationshipCSVColumns-1 {
-			row = append(row, "")
+		// VisualizationExample arrives one cell short in positional mode.
+		if i >= 2 && len(strRow) == minRelationshipCSVColumns-1 {
+			strRow = append(strRow, "")
 		}
-		if len(row) >= minRelationshipCSVColumns && cellToString(row[0]) != "" {
-			customResp = append(customResp, CustomValueRange{
-				Model:                cellToString(row[0]),
-				Version:              cellToString(row[1]),
-				Kind:                 cellToString(row[2]),
-				Type:                 cellToString(row[3]),
-				SubType:              cellToString(row[4]),
-				MetadataDescription:  cellToString(row[5]),
-				Docs:                 cellToString(row[6]),
-				MetadataStyles:       cellToString(row[7]),
-				EvalPolicy:           cellToString(row[8]),
-				SelectorsDenyFrom:    cellToString(row[9]),
-				SelectorsDenyTo:      cellToString(row[10]),
-				SelectorsAllowFrom:   cellToString(row[11]),
-				SelectorsAllowTo:     cellToString(row[12]),
-				CompleteDefinition:   cellToString(row[13]),
-				VisualizationExample: cellToString(row[14]),
-			})
-		}
+		rows[i] = strRow
 	}
+
+	customResp := parseCustomValueRanges(rows)
 
 	if len(customResp) == 0 {
 		return ErrEmptySheetData(fmt.Errorf("no valid relationship rows found in sheet"))

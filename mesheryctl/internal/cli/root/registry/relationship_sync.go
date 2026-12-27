@@ -230,12 +230,13 @@ func SyncCommittedRelationships(ctx context.Context, opts relationshipSyncOption
 
 		dataStartRow := index.headerRowIdx + 2 // 1-based row immediately after header row
 		appended, oversized, err := AppendRelationshipsToSheet(ctx, opts.SheetsService, opts.SpreadsheetID, index.headers, dataStartRow, toSync)
-		if err != nil {
-			return nil, err
-		}
 		summary.Appended = appended
 		summary.OversizedFiles = oversized
 		summary.SkippedOversized = len(oversized)
+		if err != nil {
+			logSyncWarn("Relationship sync failed after appended=%d, skipped_oversized=%d: %v", appended, len(oversized), err)
+			return summary, ErrUpdateRegistry(fmt.Errorf("appended %d rows and skipped %d oversized rows before failure: %v", appended, len(oversized), err), opts.ModelsDir)
+		}
 		logSyncInfo(fmt.Sprintf("Relationship sync complete: scanned=%d, already_present=%d, missing=%d, appended=%d, skipped_oversized=%d",
 			summary.Scanned, summary.ExistingMatched, summary.Missing, summary.Appended, summary.SkippedOversized))
 	}
@@ -709,16 +710,28 @@ func buildRelationshipSheetIndex(rows [][]string, modelFilter string) (*relation
 		kind := getCell(row, "kind")
 		relType := getCell(row, "type")
 		subType := getCell(row, "subtype")
-		idx.fallbackKeys[fallbackRelationshipKey(model, version, kind, relType, subType, rawSelector)] = struct{}{}
+		evalPolicy := getCell(row, "evalpolicy")
+		idx.fallbackKeys[fallbackRelationshipKey(model, version, kind, relType, subType, evalPolicy, rawSelector)] = struct{}{}
 	}
 
 	return idx, nil
 }
 
 func detectRelationshipHeaderRow(rows [][]string) (int, []string, bool) {
-	hasModelHeader := func(row []string) bool {
+	isHeaderRow := func(row []string) bool {
+		hasModel := false
+		hasSecondary := false
 		for _, cell := range row {
-			if normalizeRelationshipHeader(cell) == "model" {
+			switch normalizeRelationshipHeader(cell) {
+			case "model":
+				hasModel = true
+			case "version", "kind", "type", "subtype", "schemaversion",
+				"allow.from.kind", "allow.to.kind", "metadata.description",
+				"evalpolicy", "selector", "filename", "complete definition",
+				"publishtoregistry":
+				hasSecondary = true
+			}
+			if hasModel && hasSecondary {
 				return true
 			}
 		}
@@ -726,10 +739,10 @@ func detectRelationshipHeaderRow(rows [][]string) (int, []string, bool) {
 	}
 
 	// Standard Meshery spreadsheets have notes on row 0 and headers on row 1.
-	if len(rows) > 1 && hasModelHeader(rows[1]) {
+	if len(rows) > 1 && isHeaderRow(rows[1]) {
 		return 1, rows[1], true
 	}
-	if len(rows) > 0 && hasModelHeader(rows[0]) {
+	if len(rows) > 0 && isHeaderRow(rows[0]) {
 		return 0, rows[0], true
 	}
 	return -1, nil, false
@@ -776,13 +789,14 @@ func canonicalizeSelectorJSON(raw string) string {
 	return string(canonical)
 }
 
-func fallbackRelationshipKey(model, version, kind, relType, subType, selector string) string {
+func fallbackRelationshipKey(model, version, kind, relType, subType, evalPolicy, selector string) string {
 	return strings.Join([]string{
 		strings.ToLower(strings.TrimSpace(model)),
 		strings.TrimSpace(version),
 		strings.ToLower(strings.TrimSpace(kind)),
 		strings.ToLower(strings.TrimSpace(relType)),
 		strings.ToLower(strings.TrimSpace(subType)),
+		strings.TrimSpace(evalPolicy),
 		canonicalizeSelectorJSON(selector),
 	}, "\x00")
 }
@@ -807,13 +821,24 @@ func FilterMissingRelationships(scanned []RelationshipSyncRecord, idx *relations
 				continue
 			}
 			if isNonNullJSON([]byte(rec.Selector)) {
-				fbExact := fallbackRelationshipKey(rec.Model, rec.Version, rec.Kind, rec.Type, rec.SubType, rec.Selector)
-				fbWildcard := fallbackRelationshipKey(rec.Model, "*", rec.Kind, rec.Type, rec.SubType, rec.Selector)
-				if _, ok := idx.fallbackKeys[fbExact]; ok {
-					matched++
-					continue
+				versions := []string{rec.Version, "*"}
+				policies := []string{""}
+				if trimmedPolicy := strings.TrimSpace(rec.EvalPolicy); trimmedPolicy != "" {
+					policies = []string{trimmedPolicy, ""}
 				}
-				if _, ok := idx.fallbackKeys[fbWildcard]; ok {
+				matchedFallback := false
+				for _, v := range versions {
+					for _, p := range policies {
+						if _, ok := idx.fallbackKeys[fallbackRelationshipKey(rec.Model, v, rec.Kind, rec.Type, rec.SubType, p, rec.Selector)]; ok {
+							matchedFallback = true
+							break
+						}
+					}
+					if matchedFallback {
+						break
+					}
+				}
+				if matchedFallback {
 					matched++
 					continue
 				}

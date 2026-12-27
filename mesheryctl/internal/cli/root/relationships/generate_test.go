@@ -560,3 +560,25 @@ func TestRelationshipsErrors_NilErrorPanicGuards(t *testing.T) {
 		})
 	})
 }
+
+func TestGenerateRelationshipsFromCSV_ResolvesExtraColumnsByHeaderName(t *testing.T) {
+	csvPath := filepath.Join(t.TempDir(), "exported-relationships.csv")
+	csvContent := strings.Join([]string{
+		"Meshery Relationship Definitions,Notes,,,,,,,,,,,,,,,,,,,,",
+		"Model,Version,kind,type,subType,schemaVersion,allow.from.kind,allow.to.kind,metadata.description,docs,metadata.styles,evalPolicy,selectors.deny.from,selectors.deny.to,selectors.allow.from,selectors.allow.to,selector,filename,Complete Definition,metadata.isAnnotation,status,PublishToRegistry",
+		`kubernetes,v1.31.0,edge,binding,mount,relationships.meshery.io/v1beta2,Pod,PersistentVolumeClaim,Pod mounts PVC,,"{""lineColor"":""#00D3A9""}",mount_eval,,,podAllow,pvcAllow,selectorsJSON,edge-binding-mount-pvc.json,fullDefJSON,false,enabled,true`,
+	}, "\n") + "\n"
+	require.NoError(t, os.WriteFile(csvPath, []byte(csvContent), 0o600))
+
+	got, err := generateRelationshipsFromCSV(csvPath)
+	require.NoError(t, err)
+	require.Len(t, got, 1)
+	assert.Equal(t, "kubernetes", got[0].Model)
+	assert.Equal(t, "v1.31.0", got[0].Version)
+	assert.Equal(t, "Pod mounts PVC", got[0].MetadataDescription)
+	assert.Equal(t, `{"lineColor":"#00D3A9"}`, got[0].MetadataStyles)
+	assert.Equal(t, "mount_eval", got[0].EvalPolicy)
+	assert.Equal(t, "podAllow", got[0].SelectorsAllowFrom)
+	assert.Equal(t, "pvcAllow", got[0].SelectorsAllowTo)
+	assert.Equal(t, "fullDefJSON", got[0].CompleteDefinition)
+}

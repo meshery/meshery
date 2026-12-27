@@ -321,6 +321,46 @@ func TestFilterMissingRelationships_VersionAndWildcardDeduplication(t *testing.T
 
 	// Verify selector JSON key order is preserved verbatim on records written out.
 	assert.Equal(t, `[{"allow":{"from":[{"kind":"Role"}],"to":[{"kind":"Bus"}]}}]`, missing[0].Selector)
+
+	t.Run("distinguishes header row from a model named model", func(t *testing.T) {
+		singleHeaderRows := [][]string{
+			{"Model", "Version", "filename"},
+			{"model", "v1.0.0", "existing.json"},
+		}
+		headerIdx, err := buildRelationshipSheetIndex(singleHeaderRows, "")
+		require.NoError(t, err)
+		assert.Equal(t, 0, headerIdx.headerRowIdx)
+
+		missingRows, matchedCount := FilterMissingRelationships([]RelationshipSyncRecord{
+			{Model: "model", Version: "v1.0.0", Filename: "existing.json"},
+			{Model: "model", Version: "v2.0.0", Filename: "missing.json"},
+		}, headerIdx)
+		assert.Equal(t, 1, matchedCount)
+		require.Len(t, missingRows, 1)
+		assert.Equal(t, "missing.json", missingRows[0].Filename)
+	})
+
+	t.Run("includes populated evalPolicy in filename-less fallback matching", func(t *testing.T) {
+		rows := [][]string{
+			{"Notes"},
+			{"Model", "Version", "kind", "type", "subType", "evalPolicy", "selector", "filename"},
+			{"istio", "v1.22.0", "edge", "network", "firewall", "EvalPolicyAlpha", `[{"allow":{"from":[{"kind":"Pod"}]}}]`, ""},
+			{"envoy", "v1.29.0", "edge", "network", "firewall", "", `[{"allow":{"from":[{"kind":"Proxy"}]}}]`, ""},
+		}
+		fbIdx, err := buildRelationshipSheetIndex(rows, "")
+		require.NoError(t, err)
+
+		missingRows, matchedCount := FilterMissingRelationships([]RelationshipSyncRecord{
+			{Model: "istio", Version: "v1.22.0", Kind: "edge", Type: "network", SubType: "firewall", EvalPolicy: "EvalPolicyAlpha", Filename: "a.json", Selector: `[{"allow":{"from":[{"kind":"Pod"}]}}]`},
+			{Model: "istio", Version: "v1.22.0", Kind: "edge", Type: "network", SubType: "firewall", EvalPolicy: "EvalPolicyBeta", Filename: "b.json", Selector: `[{"allow":{"from":[{"kind":"Pod"}]}}]`},
+			{Model: "istio", Version: "v1.22.0", Kind: "edge", Type: "network", SubType: "firewall", EvalPolicy: "evalpolicyalpha", Filename: "c.json", Selector: `[{"allow":{"from":[{"kind":"Pod"}]}}]`},
+			{Model: "envoy", Version: "v1.29.0", Kind: "edge", Type: "network", SubType: "firewall", EvalPolicy: "AnyPolicy", Filename: "d.json", Selector: `[{"allow":{"from":[{"kind":"Proxy"}]}}]`},
+		}, fbIdx)
+		assert.Equal(t, 2, matchedCount)
+		require.Len(t, missingRows, 2)
+		assert.Equal(t, "b.json", missingRows[0].Filename)
+		assert.Equal(t, "c.json", missingRows[1].Filename)
+	})
 }
 
 func TestExportRelationshipsCSV_CompatibleWithMeshkitParser(t *testing.T) {
@@ -735,5 +775,64 @@ func TestRegistryUpdate_SyncRelationshipsEndToEndAndDryRun(t *testing.T) {
 
 		require.NoError(t, RegistryCmd.Execute())
 		assert.Contains(t, logBuf.String(), "Dry-run: 3 committed relationships scanned, 2 already present, 1 missing would be synced")
+	})
+
+	t.Run("batch failure reports already appended and oversized counts", func(t *testing.T) {
+		root := t.TempDir()
+		modelsDir := filepath.Join(root, "models")
+		for i := 0; i < relationshipAppendBatchSize+5; i++ {
+			writeRelationshipJSONFixture(t, modelsDir, "batch-model", fmt.Sprintf("v1.%03d.0", i), fmt.Sprintf("rel-%03d.json", i), `{
+  "kind": "edge", "type": "binding", "subType": "mount", "schemaVersion": "relationships.meshery.io/v1beta2",
+  "status": "enabled", "model": {"name": "batch-model", "model": {"version": "v1.0.0"}}
+}`)
+		}
+		hugeDesc := strings.Repeat("x", maxSheetCellLength+1)
+		writeRelationshipJSONFixture(t, modelsDir, "batch-model", "v9.9.9", "oversized.json", fmt.Sprintf(`{
+  "kind": "edge", "type": "binding", "subType": "mount", "schemaVersion": "relationships.meshery.io/v1beta2",
+  "status": "enabled", "metadata": {"description": %q},
+  "model": {"name": "batch-model", "model": {"version": "v9.9.9"}}
+}`, hugeDesc))
+
+		logBuf := utils.SetupMeshkitLoggerTesting(t, false)
+		httpmock.Activate()
+		t.Cleanup(httpmock.DeactivateAndReset)
+		httpmock.RegisterResponder(http.MethodPost, tokenURL, httpmock.NewJsonResponderOrPanic(200, map[string]string{
+			"access_token": "test-token", "token_type": "Bearer",
+		}))
+		httpmock.RegisterResponder(http.MethodGet, relationshipsGetURL, httpmock.NewJsonResponderOrPanic(200, &sheets.ValueRange{
+			Values: [][]interface{}{
+				{"Notes"},
+				{"Model", "Version", "metadata.description", "filename"},
+			},
+		}))
+		callCount := 0
+		httpmock.RegisterResponder(http.MethodPost, relationshipsAppendURL, func(req *http.Request) (*http.Response, error) {
+			callCount++
+			if callCount == 1 {
+				var vr sheets.ValueRange
+				require.NoError(t, json.NewDecoder(req.Body).Decode(&vr))
+				return httpmock.NewJsonResponse(200, &sheets.AppendValuesResponse{
+					SpreadsheetId: sheetID,
+					Updates:       &sheets.UpdateValuesResponse{UpdatedRows: int64(len(vr.Values))},
+				})
+			}
+			return httpmock.NewStringResponse(500, "append error"), nil
+		})
+
+		srv, err := mutils.NewSheetSRV(cred)
+		require.NoError(t, err)
+
+		summary, err := SyncCommittedRelationships(context.Background(), relationshipSyncOptions{
+			ModelsDir:     modelsDir,
+			SpreadsheetID: sheetID,
+			SyncToSheet:   true,
+			SheetsService: srv,
+		})
+		require.Error(t, err)
+		require.NotNil(t, summary)
+		assert.Equal(t, 100, summary.Appended)
+		assert.Equal(t, 1, summary.SkippedOversized)
+		assert.Contains(t, err.Error(), "appended 100 rows and skipped 1 oversized rows")
+		assert.Contains(t, logBuf.String(), "appended=100, skipped_oversized=1")
 	})
 }
