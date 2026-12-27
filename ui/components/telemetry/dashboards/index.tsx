@@ -95,7 +95,7 @@ const TelemetryDashboards: React.FC = () => {
   const {
     data: connectionsData,
     isFetching: connectionsFetching,
-    error: connectionsError,
+    isError: connectionsError,
     refetch: retryConnections,
   } = useGetConnectionsQuery(
     {
@@ -260,7 +260,9 @@ const TelemetryDashboards: React.FC = () => {
   if (connectionsError && connections.length === 0) {
     return (
       <Centered>
-        <TelemetryError error={connectionsError} fallback="Could not load Grafana connections" />
+        <Typography role="alert" variant="body2" color="error">
+          Could not load Grafana connections
+        </Typography>
         <Button onClick={() => retryConnections()}>Retry</Button>
       </Centered>
     );

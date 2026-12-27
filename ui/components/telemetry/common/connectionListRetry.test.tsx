@@ -29,14 +29,20 @@ afterEach(() => {
 });
 
 it.each([
-  ['grafana', Dashboards],
-  ['prometheus', Metrics],
+  ['grafana', Dashboards, 'Could not load Grafana connections'],
+  ['prometheus', Metrics, 'Could not load Prometheus connections'],
 ] as const)(
   'retries a failed %s connection list and selects the returned connection',
-  async (kind, Page) => {
+  async (kind, Page, message) => {
+    const remediation = 'Make sure to pass the query parameter in the request';
     const list = vi
       .fn()
-      .mockResolvedValueOnce(Response.json({ error: 'Provider unavailable' }, { status: 503 }))
+      .mockResolvedValueOnce(
+        Response.json(
+          { error: 'unable to get: connections', suggestedRemediation: [remediation] },
+          { status: 503 },
+        ),
+      )
       .mockResolvedValueOnce(
         Response.json({ connections: [{ id: 'prod', name: 'Production', kind }] }),
       );
@@ -56,7 +62,8 @@ it.each([
         </SistentThemeProvider>
       </Provider>,
     );
-    expect(await screen.findByRole('alert')).toHaveTextContent('Provider unavailable');
+    expect(await screen.findByRole('alert')).toHaveTextContent(message);
+    expect(screen.queryByText(remediation)).not.toBeInTheDocument();
     expect(screen.queryByTestId(`telemetry-${kind}-empty`)).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
     expect(await screen.findByText('Production')).toBeVisible();
