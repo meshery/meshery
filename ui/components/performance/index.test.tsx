@@ -188,6 +188,40 @@ describe('MesheryPerformanceComponent permission and query skipping', () => {
     expect(fetchControlPlanesSpy).not.toHaveBeenCalled();
   });
 
+  it.each(['abcm', 'xs', '1.5m', '0s', '30'])(
+    'refuses to start a run for the duration %s',
+    async (duration) => {
+      render(
+        <MesheryPerformanceComponent
+          url="https://example.com"
+          performanceProfileID="profile-1"
+          t={duration}
+          runTestOnMount
+        />,
+      );
+
+      await waitFor(() =>
+        expect(performanceFormSpy).toHaveBeenLastCalledWith(
+          expect.objectContaining({ tError: 'error-autocomplete-value' }),
+        ),
+      );
+      expect(eventSources).toHaveLength(0);
+    },
+  );
+
+  it.each(['90s', '5m', '2H'])('starts a run for the duration %s', async (duration) => {
+    render(
+      <MesheryPerformanceComponent
+        url="https://example.com"
+        performanceProfileID="profile-1"
+        t={duration}
+        runTestOnMount
+      />,
+    );
+
+    await waitFor(() => expect(eventSources).toHaveLength(1));
+  });
+
   it('accumulates every success event from a run and opens them together on complete', async () => {
     render(
       <MesheryPerformanceComponent

@@ -36,3 +36,9 @@ export function buildPerformanceRunUrl(
   const queryString = queryParts.join('&');
   return `${baseURL}${baseURL.includes('?') ? '&' : '?'}${queryString}`;
 }
+
+// A load test duration is a whole number above zero followed by h, m or s. The
+// run endpoint parses everything before the unit as an integer, so "1.5m" or
+// "abcm" cannot run, and a profile saved with one fails on every later run.
+export const isValidLoadTestDuration = (duration: string | null | undefined): boolean =>
+  typeof duration === 'string' && /^0*[1-9]\d*[hms]$/i.test(duration);
