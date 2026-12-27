@@ -150,8 +150,72 @@ func TestOrganizationsPageUnmarshal(t *testing.T) {
 	if got := page.Organizations[0].ID.String(); got != legacyID {
 		t.Errorf("legacy ID = %q, want %q", got, legacyID)
 	}
+	if _, ok := page.Organizations[0].ID.UUID(); ok {
+		t.Errorf("legacy ID %q was parsed as a UUID", legacyID)
+	}
 	if got := page.Organizations[1].ID.String(); got != uuidID {
 		t.Errorf("UUID ID = %q, want %q", got, uuidID)
+	}
+	parsed, ok := page.Organizations[1].ID.UUID()
+	if !ok {
+		t.Fatalf("UUID ID %q was not parsed as a UUID", uuidID)
+	}
+	if parsed.String() != uuidID {
+		t.Errorf("parsed UUID = %q, want %q", parsed, uuidID)
+	}
+}
+
+func TestOrganizationIDUnmarshal(t *testing.T) {
+	tests := []struct {
+		name       string
+		input      string
+		wantString string
+		wantUUID   string
+		wantParsed bool
+	}{
+		{
+			name:       "legacy opaque ID",
+			input:      "1a2B3c4D5e6F7g8H9i0J",
+			wantString: "1a2B3c4D5e6F7g8H9i0J",
+		},
+		{
+			name:       "canonical UUID",
+			input:      "D475EB6C-E26C-4EB6-B110-22653DE9B2FD",
+			wantString: "d475eb6c-e26c-4eb6-b110-22653de9b2fd",
+			wantUUID:   "d475eb6c-e26c-4eb6-b110-22653de9b2fd",
+			wantParsed: true,
+		},
+		{
+			name:       "non-hyphenated UUID",
+			input:      "d475eb6ce26c4eb6b11022653de9b2fd",
+			wantString: "d475eb6c-e26c-4eb6-b110-22653de9b2fd",
+			wantUUID:   "d475eb6c-e26c-4eb6-b110-22653de9b2fd",
+			wantParsed: true,
+		},
+		{
+			name:       "malformed UUID stays opaque",
+			input:      "d475eb6c-e26c-4eb6-b110-22653de9b2f",
+			wantString: "d475eb6c-e26c-4eb6-b110-22653de9b2f",
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			var id organizationID
+			if err := json.Unmarshal([]byte(fmt.Sprintf("%q", tc.input)), &id); err != nil {
+				t.Fatalf("unmarshal organization ID: %v", err)
+			}
+			if got := id.String(); got != tc.wantString {
+				t.Errorf("String() = %q, want %q", got, tc.wantString)
+			}
+			parsed, ok := id.UUID()
+			if ok != tc.wantParsed {
+				t.Errorf("UUID() parsed = %t, want %t", ok, tc.wantParsed)
+			}
+			if tc.wantParsed && parsed.String() != tc.wantUUID {
+				t.Errorf("UUID() = %q, want %q", parsed, tc.wantUUID)
+			}
+		})
 	}
 }
 
@@ -172,8 +236,8 @@ func TestProcessOrgData(t *testing.T) {
 	createdAt := time.Date(2024, 3, 16, 1, 39, 35, 0, time.UTC)
 	page := &organizationsPage{
 		Organizations: []organizationListItem{
-			{ID: organizationID("1a2B3c4D5e6F7g8H9i0J"), Name: "legacy", CreatedAt: createdAt},
-			{ID: organizationID("d475eb6c-e26c-4eb6-b110-22653de9b2fd"), Name: "modern", CreatedAt: createdAt},
+			{ID: parseOrganizationID("1a2B3c4D5e6F7g8H9i0J"), Name: "legacy", CreatedAt: createdAt},
+			{ID: parseOrganizationID("d475eb6c-e26c-4eb6-b110-22653de9b2fd"), Name: "modern", CreatedAt: createdAt},
 		},
 		TotalCount: 2,
 	}

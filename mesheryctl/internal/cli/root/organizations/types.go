@@ -17,16 +17,45 @@ package organizations
 import (
 	"encoding/json"
 	"time"
+
+	"github.com/gofrs/uuid"
 )
 
 // organizationID is an organization identifier exactly as the provider
 // returns it. Current providers issue UUIDs, but older deployments still hold
-// opaque legacy IDs (a 20 character string in issue #15302), so the CLI keeps
-// the value as a string instead of decoding it into a uuid.UUID.
-type organizationID string
+// opaque legacy IDs (a 20 character string in issue #15302), so the CLI parses
+// UUID values and keeps any other value verbatim as an opaque string.
+type organizationID struct {
+	uuid   uuid.UUID
+	raw    string
+	parsed bool
+}
+
+func parseOrganizationID(value string) organizationID {
+	if parsed, err := uuid.FromString(value); err == nil {
+		return organizationID{uuid: parsed, parsed: true}
+	}
+	return organizationID{raw: value}
+}
 
 func (id organizationID) String() string {
-	return string(id)
+	if id.parsed {
+		return id.uuid.String()
+	}
+	return id.raw
+}
+
+func (id organizationID) UUID() (uuid.UUID, bool) {
+	return id.uuid, id.parsed
+}
+
+func (id *organizationID) UnmarshalJSON(data []byte) error {
+	var value string
+	if err := json.Unmarshal(data, &value); err != nil {
+		return err
+	}
+	*id = parseOrganizationID(value)
+	return nil
 }
 
 // organizationListItem is the part of an organization that the CLI displays.
@@ -40,8 +69,8 @@ type organizationListItem struct {
 }
 
 // organizationsPage is a provider page of organizations. It mirrors
-// models.OrganizationsPage but holds IDs as opaque strings and accepts the
-// same camelCase and legacy snake_case count keys.
+// models.OrganizationsPage but holds UUID IDs as UUIDs, legacy IDs as opaque
+// strings, and accepts the same camelCase and legacy snake_case count keys.
 type organizationsPage struct {
 	Organizations []organizationListItem
 	TotalCount    int
