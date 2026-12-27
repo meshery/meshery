@@ -182,12 +182,12 @@ func TestRedactURLErrors(t *testing.T) {
 
 	t.Run("empty url uses placeholder safely", func(t *testing.T) {
 		err := &url.Error{
-			Op:  http.MethodPost,
+			Op:  http.MethodGet,
 			URL: "",
-			Err: errors.New("boom"),
+			Err: errors.New(`missing header ""`),
 		}
 		got := redactURLErrors(err).Error()
-		want := `POST "<redacted-url>": boom`
+		want := `GET "<redacted-url>": missing header ""`
 		if got != want {
 			t.Fatalf("expected %q, got %q", want, got)
 		}

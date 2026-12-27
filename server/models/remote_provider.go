@@ -883,10 +883,6 @@ func (l *RemoteProvider) executePrefSync(ctx context.Context, tokenString string
 	return true
 }
 
-// resolveProviderURL parses the configured provider URL and rejects values
-// that cannot address a remote endpoint. url.Parse accepts empty and relative
-// strings, which would otherwise only fail later in client.Do and be
-// misreported as an unreachable provider.
 const redactedProviderURLPlaceholder = "<redacted-url>"
 
 func safeProviderOrigin(u *url.URL) string {
@@ -917,9 +913,11 @@ func collectRedactedURLs(err error, replacements *[]string) {
 		redacted := redactedProviderOrigin(orig)
 		if redacted != orig {
 			urlErr.URL = redacted
-			*replacements = append(*replacements, strconv.Quote(orig), strconv.Quote(redacted))
 			if orig != "" {
-				*replacements = append(*replacements, orig, redacted)
+				*replacements = append(*replacements,
+					strconv.Quote(orig), strconv.Quote(redacted),
+					orig, redacted,
+				)
 			}
 		}
 	}
@@ -954,6 +952,10 @@ func isLoopbackProviderHost(host string) bool {
 	return ip != nil && ip.IsLoopback()
 }
 
+// resolveProviderURL parses the configured provider URL and rejects values
+// that cannot address a remote endpoint. url.Parse accepts empty and relative
+// strings, which would otherwise only fail later in client.Do and be
+// misreported as an unreachable provider.
 func resolveProviderURL(raw string) (*url.URL, error) {
 	providerURL, err := url.Parse(raw)
 	if err != nil {
