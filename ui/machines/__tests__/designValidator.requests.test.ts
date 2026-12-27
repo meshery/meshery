@@ -522,6 +522,96 @@ describe('designValidationMachine overlapping requests', () => {
     TEST_TIMEOUT,
   );
 
+  const holdFirstDryRun = async () => {
+    const gate = deferred();
+    const first = sender();
+    vi.mocked(initiateQuery).mockImplementationOnce(async () => {
+      await gate.promise;
+      return { data: { dryRunResponse: {} } } as any;
+    });
+    vi.mocked(initiateQuery).mockResolvedValue({ data: { dryRunResponse: {} } } as any);
+    validator.send(
+      designValidatorCommands.dryRunDesignDeployment({
+        design: design('d-first', [deployment('c1', 1)]),
+        k8sContexts: ['ctx-A'],
+        includeDependencies: false,
+        returnAddress: first.actor,
+      }),
+    );
+    await until(() => vi.mocked(initiateQuery).mock.calls.length === 1);
+    return { first, release: () => gate.resolve(undefined) };
+  };
+
+  it(
+    'runs both queued dry runs that differ only in includeDependencies',
+    async () => {
+      const { first, release } = await holdFirstDryRun();
+      const without = sender();
+      const withDependencies = sender();
+      const queued = design('d-queued', [deployment('c1', 2)]);
+      validator.send(
+        designValidatorCommands.dryRunDesignDeployment({
+          design: queued,
+          k8sContexts: ['ctx-A'],
+          includeDependencies: false,
+          returnAddress: without.actor,
+        }),
+      );
+      validator.send(
+        designValidatorCommands.dryRunDesignDeployment({
+          design: queued,
+          k8sContexts: ['ctx-A'],
+          includeDependencies: true,
+          returnAddress: withDependencies.actor,
+        }),
+      );
+      release();
+
+      await until(() => without.replies.length > 0 && withDependencies.replies.length > 0);
+      await sleep(500);
+      const queuedCalls = vi.mocked(initiateQuery).mock.calls.slice(1);
+      expect(queuedCalls.map(([, args]) => (args as any).skipCRD)).toEqual([true, false]);
+      expect(first.replies).toHaveLength(1);
+      expect(without.replies).toHaveLength(1);
+      expect(withDependencies.replies).toHaveLength(1);
+      expect(payloadOf(without.replies[0]).includeDependencies).toBe(false);
+      expect(payloadOf(withDependencies.replies[0]).includeDependencies).toBe(true);
+    },
+    TEST_TIMEOUT,
+  );
+
+  it(
+    'runs identical queued dry runs once and answers both senders',
+    async () => {
+      const { first, release } = await holdFirstDryRun();
+      const older = sender();
+      const newer = sender();
+      const queued = design('d-queued', [deployment('c1', 2)]);
+      for (const { actor } of [older, newer]) {
+        validator.send(
+          designValidatorCommands.dryRunDesignDeployment({
+            design: queued,
+            k8sContexts: ['ctx-A'],
+            includeDependencies: true,
+            returnAddress: actor,
+          }),
+        );
+      }
+      release();
+
+      await until(() => older.replies.length > 0 && newer.replies.length > 0);
+      await sleep(500);
+      const queuedCalls = vi.mocked(initiateQuery).mock.calls.slice(1);
+      expect(queuedCalls.map(([, args]) => (args as any).skipCRD)).toEqual([false]);
+      expect(first.replies).toHaveLength(1);
+      expect(older.replies).toHaveLength(1);
+      expect(newer.replies).toHaveLength(1);
+      expect(payloadOf(older.replies[0]).design).toBe(queued);
+      expect(payloadOf(newer.replies[0]).design).toBe(queued);
+    },
+    TEST_TIMEOUT,
+  );
+
   it(
     'removes the definition resolver from its children once the request settles',
     async () => {

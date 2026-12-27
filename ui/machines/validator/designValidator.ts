@@ -230,10 +230,13 @@ const supersedeKeyFor = (kind, data) => {
     return `${REQUEST_KIND.COMPONENT}:${data?.component?.id}`;
   }
   if (kind === REQUEST_KIND.DRY_RUN) {
-    // Include sorted contexts so dry runs for different k8s context sets
-    // don't supersede each other (they target different clusters).
+    // Dry runs that differ in k8sContexts (they target different clusters) or in
+    // includeDependencies (it sets skipCRD on the request) must not supersede each
+    // other. Contexts are sorted because their order is irrelevant, and an unset
+    // includeDependencies means the same as false.
     const contexts = [...(data?.k8sContexts ?? [])].sort().join(',');
-    return `${REQUEST_KIND.DRY_RUN}:${data?.dryRunType}:${contexts}`;
+    const includeDependencies = Boolean(data?.includeDependencies);
+    return `${REQUEST_KIND.DRY_RUN}:${data?.dryRunType}:${includeDependencies}:${contexts}`;
   }
   return REQUEST_KIND.DESIGN;
 };
