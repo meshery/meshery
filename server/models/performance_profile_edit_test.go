@@ -68,3 +68,70 @@ func TestSavePerformanceProfileEditKeepsCreatedAt(t *testing.T) {
 		t.Errorf("response createdAt = %v, want %v", saved.CreatedAt, created)
 	}
 }
+
+func TestSavePerformanceProfileEditPreservesCACertificateFileWhenOmitted(t *testing.T) {
+	db := newMigratedDB(t)
+	provider := &DefaultLocalProvider{PerformanceProfilesPersister: &PerformanceProfilePersister{DB: db}}
+
+	id := mustUUID(t)
+	stored := PerformanceProfile{
+		ID:                id,
+		Name:              "tls-profile",
+		LoadGenerators:    []string{"fortio"},
+		Endpoints:         []string{"https://meshery.io"},
+		ConcurrentRequest: 1,
+		QPS:               5,
+		Duration:          "30s",
+		Metadata: core.Map{
+			"ca_certificate": map[string]interface{}{
+				"name": "ca.crt",
+				"file": "STORED-CERT-PEM",
+			},
+		},
+	}
+	if err := db.Create(&stored).Error; err != nil {
+		t.Fatalf("seed profile: %v", err)
+	}
+
+	// Edit without re-uploading certificate (carries name only, matching redacted GET output).
+	editKeepName := PerformanceProfile{
+		ID:                id,
+		Name:              "tls-profile-edited",
+		LoadGenerators:    []string{"fortio"},
+		Endpoints:         []string{"https://meshery.io"},
+		ConcurrentRequest: 2,
+		QPS:               10,
+		Duration:          "30s",
+		Metadata: core.Map{
+			"ca_certificate": map[string]interface{}{
+				"name": "ca.crt",
+			},
+		},
+	}
+	if _, err := provider.SavePerformanceProfile("", &editKeepName); err != nil {
+		t.Fatalf("save editKeepName: %v", err)
+	}
+	got, err := provider.PerformanceProfilesPersister.GetPerformanceProfile(id)
+	if err != nil {
+		t.Fatalf("read back: %v", err)
+	}
+	caCert, _ := got.Metadata["ca_certificate"].(map[string]interface{})
+	if caCert["file"] != "STORED-CERT-PEM" {
+		t.Fatalf("expected stored ca_certificate.file preserved on edit, got %+v", caCert)
+	}
+
+	// Clearing ca_certificate removes the old certificate file instead of restoring it.
+	editCleared := editKeepName
+	editCleared.Metadata = core.Map{"ca_certificate": map[string]interface{}{}}
+	if _, err := provider.SavePerformanceProfile("", &editCleared); err != nil {
+		t.Fatalf("save editCleared: %v", err)
+	}
+	gotCleared, err := provider.PerformanceProfilesPersister.GetPerformanceProfile(id)
+	if err != nil {
+		t.Fatalf("read back cleared: %v", err)
+	}
+	clearedCert, _ := gotCleared.Metadata["ca_certificate"].(map[string]interface{})
+	if _, exists := clearedCert["file"]; exists {
+		t.Fatalf("expected cleared ca_certificate not to keep old file, got %+v", clearedCert)
+	}
+}
