@@ -199,9 +199,11 @@ Understanding how provider selection leads to authentication and dashboard acces
 When a Remote Provider offers the `PersistAnonymousUser` capability, Meshery
 builds a request to that endpoint from the configured provider base URL. The
 base URL must be absolute, use the HTTP or HTTPS scheme, and include a host;
-the scheme is normalized to lowercase before the request. If it is invalid,
-Meshery logs the URL parse error and redirects the user to `/error` without
-contacting the provider.
+the scheme is normalized to lowercase before the request. Use HTTPS for remote
+providers: plain HTTP sends the anonymous `X-API-Key` header unencrypted and is
+only appropriate for local development. If the URL is invalid, Meshery logs a
+parse error with any userinfo credentials redacted and redirects the user to
+`/error` without contacting the provider.
 
 ### Enforced Provider Flow
 

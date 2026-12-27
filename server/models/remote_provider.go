@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"maps"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -886,17 +887,42 @@ func (l *RemoteProvider) executePrefSync(ctx context.Context, tokenString string
 // that cannot address a remote endpoint. url.Parse accepts empty and relative
 // strings, which would otherwise only fail later in client.Do and be
 // misreported as an unreachable provider.
+func redactedProviderURL(raw string) string {
+	providerURL, err := url.Parse(raw)
+	if err == nil {
+		providerURL.User = nil
+		return providerURL.String()
+	}
+	if scheme, rest, ok := strings.Cut(raw, "://"); ok {
+		if at := strings.Index(rest, "@"); at >= 0 {
+			if end := strings.IndexAny(rest, "/?#"); end < 0 || at < end {
+				return scheme + "://" + rest[at+1:]
+			}
+		}
+	}
+	return raw
+}
+
+func isLoopbackProviderHost(host string) bool {
+	host = strings.TrimSuffix(strings.ToLower(host), ".")
+	if host == "localhost" {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
+}
+
 func resolveProviderURL(raw string) (*url.URL, error) {
 	providerURL, err := url.Parse(raw)
 	if err != nil {
-		return nil, ErrUrlParse(err)
+		return nil, ErrUrlParse(fmt.Errorf("provider URL %q cannot be parsed", redactedProviderURL(raw)))
 	}
 	providerURL.Scheme = strings.ToLower(providerURL.Scheme)
 	if providerURL.Scheme != "http" && providerURL.Scheme != "https" {
-		return nil, ErrUrlParse(fmt.Errorf("provider URL %q has unsupported scheme %q", raw, providerURL.Scheme))
+		return nil, ErrUrlParse(fmt.Errorf("provider URL %q has unsupported scheme %q", redactedProviderURL(raw), providerURL.Scheme))
 	}
 	if providerURL.Hostname() == "" {
-		return nil, ErrUrlParse(fmt.Errorf("provider URL %q has no scheme or host", raw))
+		return nil, ErrUrlParse(fmt.Errorf("provider URL %q has no scheme or host", redactedProviderURL(raw)))
 	}
 	return providerURL, nil
 }
@@ -909,6 +935,9 @@ func (l *RemoteProvider) InterceptLoginAndInitiateAnonymousUserSession(req *http
 		l.Log.Error(err)
 		http.Redirect(res, req, errorUI, http.StatusFound)
 		return
+	}
+	if providerURL.Scheme == "http" && !isLoopbackProviderHost(providerURL.Hostname()) {
+		l.Log.Warnf("anonymous login provider %q uses plaintext HTTP; the X-API-Key header is sent unencrypted. Use HTTPS for non-local providers.", redactedProviderURL(providerURL.String()))
 	}
 	ep, exists := providerProperties.Capabilities.GetEndpointForFeature(PersistAnonymousUser)
 
@@ -942,7 +971,7 @@ func (l *RemoteProvider) InterceptLoginAndInitiateAnonymousUserSession(req *http
 	client := &http.Client{}
 	newReq, err := http.NewRequest("POST", anonnymouseUserEp.String(), data)
 	if err != nil {
-		err = ErrDoRequest(err, http.MethodPost, anonnymouseUserEp.String())
+		err = ErrDoRequest(err, http.MethodPost, redactedProviderURL(anonnymouseUserEp.String()))
 		l.Log.Error(err)
 		http.Redirect(res, req, errorUI, http.StatusFound)
 		return
@@ -952,6 +981,10 @@ func (l *RemoteProvider) InterceptLoginAndInitiateAnonymousUserSession(req *http
 
 	resp, err := client.Do(newReq)
 	if err != nil {
+		var urlErr *url.Error
+		if errors.As(err, &urlErr) {
+			urlErr.URL = redactedProviderURL(urlErr.URL)
+		}
 		err = ErrUnreachableRemoteProvider(err)
 		l.Log.Error(err)
 		http.Redirect(res, req, errorUI, http.StatusFound)

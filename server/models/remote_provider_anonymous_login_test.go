@@ -2,11 +2,15 @@ package models
 
 import (
 	"context"
+	"fmt"
+	"net"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	mkerrors "github.com/meshery/meshkit/errors"
+	"github.com/meshery/meshkit/logger"
 )
 
 // resolveProviderURL is the configuration boundary for the anonymous login
@@ -64,6 +68,34 @@ func TestResolveProviderURL(t *testing.T) {
 	}
 }
 
+func TestResolveProviderURLRedactsUserinfoFromErrors(t *testing.T) {
+	for _, tc := range []struct {
+		name         string
+		url          string
+		wantFragment string
+	}{
+		{name: "unsupported scheme", url: "ftp://alice:s3cret@cloud.meshery.io", wantFragment: "cloud.meshery.io"},
+		{name: "missing host", url: "https://alice:s3cret@"},
+		{name: "unparseable", url: "https://alice:s3cret@cloud.meshery.io/\x7f", wantFragment: "cloud.meshery.io"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := resolveProviderURL(tc.url)
+			if err == nil {
+				t.Fatalf("expected %q to be rejected", tc.url)
+			}
+			message := err.Error()
+			for _, secret := range []string{"alice", "s3cret"} {
+				if strings.Contains(message, secret) {
+					t.Fatalf("error message %q leaked userinfo %q", message, secret)
+				}
+			}
+			if tc.wantFragment != "" && !strings.Contains(message, tc.wantFragment) {
+				t.Fatalf("error message %q should retain the non-secret host", message)
+			}
+		})
+	}
+}
+
 // The rejected provider URL must fail closed with the error redirect and, for
 // values url.Parse rejects outright, must not panic the handler.
 func TestInterceptLoginAndInitiateAnonymousUserSessionUnusableProviderURL(t *testing.T) {
@@ -96,5 +128,103 @@ func TestInterceptLoginAndInitiateAnonymousUserSessionUnusableProviderURL(t *tes
 				t.Fatalf("expected redirect to /error, got %q", location)
 			}
 		})
+	}
+}
+
+type anonymousLoginCaptureLogger struct {
+	logger.Handler
+	warnings []string
+	errors   []error
+}
+
+func (l *anonymousLoginCaptureLogger) Warnf(format string, args ...interface{}) {
+	l.warnings = append(l.warnings, fmt.Sprintf(format, args...))
+}
+
+func (l *anonymousLoginCaptureLogger) Error(err error) {
+	l.errors = append(l.errors, err)
+}
+
+func TestInterceptLoginWarnsForPlaintextNonLoopbackProvider(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		providerURL string
+		wantWarning bool
+	}{
+		{name: "remote http", providerURL: "http://provider.example.com", wantWarning: true},
+		{name: "remote http with userinfo", providerURL: "http://alice:s3cret@provider.example.com", wantWarning: true},
+		{name: "https remote", providerURL: "https://provider.example.com"},
+		{name: "localhost", providerURL: "http://localhost:9081"},
+		{name: "ipv4 loopback", providerURL: "http://127.0.0.1:9081"},
+		{name: "ipv6 loopback", providerURL: "http://[::1]:9081"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			log := &anonymousLoginCaptureLogger{}
+			provider := newTestRemoteProvider(t, tc.providerURL)
+			provider.Log = log
+			provider.ProviderProperties = ProviderProperties{ProviderURL: tc.providerURL}
+
+			req := httptest.NewRequest(http.MethodGet, "/login", nil)
+			req = req.WithContext(context.WithValue(context.Background(), MesheryServerURL, "http://meshery.test"))
+			res := httptest.NewRecorder()
+
+			provider.InterceptLoginAndInitiateAnonymousUserSession(req, res)
+
+			if got := len(log.warnings) > 0; got != tc.wantWarning {
+				t.Fatalf("expected warning=%v, got warnings %v", tc.wantWarning, log.warnings)
+			}
+			for _, warning := range log.warnings {
+				if !strings.Contains(warning, "HTTPS") {
+					t.Fatalf("warning %q should recommend HTTPS", warning)
+				}
+				for _, secret := range []string{"alice", "s3cret"} {
+					if strings.Contains(warning, secret) {
+						t.Fatalf("warning %q leaked userinfo %q", warning, secret)
+					}
+				}
+			}
+		})
+	}
+}
+
+func TestInterceptLoginRedactsUserinfoFromConnectionErrors(t *testing.T) {
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("failed to allocate a port: %v", err)
+	}
+	addr := listener.Addr().String()
+	if err := listener.Close(); err != nil {
+		t.Fatalf("failed to close listener: %v", err)
+	}
+
+	log := &anonymousLoginCaptureLogger{}
+	provider := newTestRemoteProvider(t, "http://alice:s3cret@"+addr)
+	provider.Log = log
+	provider.ProviderProperties = ProviderProperties{
+		ProviderURL: provider.RemoteProviderURL,
+		Capabilities: Capabilities{
+			{Feature: PersistAnonymousUser, Endpoint: "/api/user"},
+		},
+	}
+
+	req := httptest.NewRequest(http.MethodGet, "/login", nil)
+	req = req.WithContext(context.WithValue(context.Background(), MesheryServerURL, "http://meshery.test"))
+	res := httptest.NewRecorder()
+
+	provider.InterceptLoginAndInitiateAnonymousUserSession(req, res)
+
+	if res.Code != http.StatusFound {
+		t.Fatalf("expected redirect status %d, got %d", http.StatusFound, res.Code)
+	}
+	if len(log.errors) == 0 {
+		t.Fatal("expected the connection failure to be logged")
+	}
+	for _, loggedErr := range log.errors {
+		message := loggedErr.Error()
+		for _, secret := range []string{"alice", "s3cret"} {
+			if strings.Contains(message, secret) {
+				t.Fatalf("logged error %q leaked userinfo %q", message, secret)
+			}
+		}
 	}
 }
