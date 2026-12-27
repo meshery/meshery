@@ -297,9 +297,12 @@ if unset on an older connection, they remain visible and **Deployment Mode**
 shows **N/a**. Because
 controller attachment is asynchronous in both modes, verify a recent cluster
 change appears in MeshSync (for example via an authenticated
-`GET /api/system/meshsync/resources` request with a URL-encoded
-`clusterIds=["<cluster-id>"]` query parameter, checking `resourceVersion` or a
-newly created object since cached rows carry no sync timestamp). If startup
+`GET /api/system/meshsync/resources` request with `pageSize=all` and a
+URL-encoded `clusterIds=["<kubernetesServerId>"]` query parameter (the
+`kubernetesServerId` from an authenticated
+`GET /api/system/kubernetes/contexts` request, not the connection ID), checking
+`resourceVersion` or a newly created object since cached rows carry no sync
+timestamp). If startup
 fails, check the **Notification Center** for events (the **Diagnostics**
 section only covers operator mode).
 
