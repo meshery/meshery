@@ -85,6 +85,10 @@ func executeConnectionCountCommand(t *testing.T, args []string) (string, error) 
 	_ = utils.SetupMeshkitLoggerTesting(t, false)
 	ConnectionsCmd.SetOut(w)
 	ConnectionsCmd.SetArgs(args)
+	defer func() {
+		ConnectionsCmd.SetOut(nil)
+		ConnectionsCmd.SetArgs(nil)
+	}()
 	execErr := ConnectionsCmd.Execute()
 
 	_ = w.Close()
@@ -128,6 +132,9 @@ func TestConnectionCount(t *testing.T) {
 
 	t.Run("displays total connection count from HTTP response", func(t *testing.T) {
 		testContext := utils.InitTestEnvironment(t)
+		t.Cleanup(func() { utils.StopMockery(t) })
+		origTokenFlag := utils.TokenFlag
+		t.Cleanup(func() { utils.TokenFlag = origTokenFlag })
 		utils.TokenFlag = utils.GetToken(t)
 
 		_, filename, _, ok := runtime.Caller(0)
