@@ -467,6 +467,7 @@ func TestIsMesheryRunningChecksDockerContainerState(t *testing.T) {
 		want       bool
 	}{
 		{name: "running", containers: []api.ContainerSummary{watchtower("running"), meshery("running")}, want: true},
+		{name: "running next to a stopped one-off container", containers: []api.ContainerSummary{meshery("exited"), meshery("running")}, want: true},
 		{name: "stopped", containers: []api.ContainerSummary{meshery("exited"), watchtower("exited")}},
 		{name: "only another service is running", containers: []api.ContainerSummary{meshery("exited"), watchtower("running")}},
 		{name: "no containers"},
