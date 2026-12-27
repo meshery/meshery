@@ -667,21 +667,33 @@ func TestExportOwnerNames(t *testing.T) {
 	utils.TokenFlag = utils.GetToken(t)
 
 	joinedID, fallbackID, failedID := uuid.Must(uuid.NewV4()), uuid.Must(uuid.NewV4()), uuid.Must(uuid.NewV4())
+	blankID := uuid.Must(uuid.NewV4())
 	lastName := "Example"
 	joined := &user.User{FirstName: "Avery", LastName: &lastName}
-	for id, status := range map[uuid.UUID]int{fallbackID: http.StatusOK, failedID: http.StatusServiceUnavailable} {
+	for id, profile := range map[uuid.UUID]struct {
+		status int
+		body   string
+	}{
+		joinedID:   {http.StatusOK, `{"firstName":"Unexpected","lastName":"Profile"}`},
+		fallbackID: {http.StatusOK, `{"firstName":"Casey","lastName":"Example"}`},
+		failedID:   {http.StatusServiceUnavailable, `{}`},
+		blankID:    {http.StatusOK, `{"firstName":"","lastName":""}`},
+	} {
 		httpmock.RegisterResponder("GET", ctx.BaseURL+"/api/user/profile/"+id.String(),
-			httpmock.NewStringResponder(status, `{"firstName":"Casey","lastName":"Example"}`))
+			httpmock.NewStringResponder(profile.status, profile.body))
 	}
 
 	rows := []models.MesheryPattern{
 		{UserID: &joinedID}, {UserID: &fallbackID, User: &user.User{}}, {UserID: &failedID},
 		{UserID: &joinedID, User: joined}, {UserID: &fallbackID}, {UserID: &failedID},
+		{UserID: &blankID}, {UserID: &blankID},
 		{}, {User: &user.User{FirstName: "Avery"}},
 	}
-	require.Equal(t, []string{"Avery Example", "Casey Example", "N/A", "Avery Example", "Casey Example", "N/A", "N/A", "Avery"}, exportOwnerNames(rows, ctx.BaseURL))
+	require.Equal(t, []string{
+		"Avery Example", "Casey Example", "N/A", "Avery Example", "Casey Example", "N/A", " ", " ", "N/A", "Avery",
+	}, exportOwnerNames(rows, ctx.BaseURL))
 	counts := httpmock.GetCallCountInfo()
-	for id, want := range map[uuid.UUID]int{joinedID: 0, fallbackID: 1, failedID: 1} {
+	for id, want := range map[uuid.UUID]int{joinedID: 0, fallbackID: 1, failedID: 1, blankID: 1} {
 		require.Equal(t, want, counts["GET "+ctx.BaseURL+"/api/user/profile/"+id.String()])
 	}
 }

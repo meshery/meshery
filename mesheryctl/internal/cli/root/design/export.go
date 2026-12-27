@@ -308,20 +308,21 @@ func exportOwnerNames(patterns []models.MesheryPattern, baseURL string) []string
 		if names[i] != "" {
 			continue
 		}
-		names[i] = "N/A"
 		if pattern.UserID == nil {
+			names[i] = "N/A"
 			continue
 		}
 		id := pattern.UserID.String()
 		name, ok := byID[id]
 		if !ok {
-			name, _ = getOwnerName(id, baseURL)
-			name = strings.TrimSpace(name)
+			var err error
+			name, err = getOwnerName(id, baseURL)
+			if err != nil {
+				name = "N/A"
+			}
 			byID[id] = name
 		}
-		if name != "" {
-			names[i] = name
-		}
+		names[i] = name
 	}
 	return names
 }
