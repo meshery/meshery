@@ -558,7 +558,21 @@ func TestRegistryUpdate_SyncRelationshipsEndToEndAndDryRun(t *testing.T) {
 
 		require.NoError(t, RegistryCmd.Execute())
 		assert.Empty(t, *appended, "dry-run must not call Google Sheets Append")
-		assert.FileExists(t, exportCSV)
+
+		f, err := os.Open(exportCSV)
+		require.NoError(t, err)
+		defer func() { _ = f.Close() }()
+		rows, err := csv.NewReader(f).ReadAll()
+		require.NoError(t, err)
+		require.Len(t, rows, 3)
+
+		colIdx := make(map[string]int, len(rows[1]))
+		for i, name := range rows[1] {
+			colIdx[name] = i
+		}
+		assert.Equal(t, "alpha", rows[2][colIdx["Model"]])
+		assert.Equal(t, "v2.0.0", rows[2][colIdx["Version"]])
+		assert.Equal(t, "existing.json", rows[2][colIdx["filename"]])
 	})
 
 	t.Run("missing Relationships tab returns invalid argument error", func(t *testing.T) {
