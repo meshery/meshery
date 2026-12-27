@@ -802,7 +802,7 @@ func TestRegistryUpdate_SyncRelationshipsEndToEndAndDryRun(t *testing.T) {
 		httpmock.RegisterResponder(http.MethodGet, relationshipsGetURL, httpmock.NewJsonResponderOrPanic(200, &sheets.ValueRange{
 			Values: [][]interface{}{
 				{"Notes"},
-				{"Model", "Version", "metadata.description", "filename"},
+				{"Model", "Version", "metadata.description", "selector", "filename"},
 			},
 		}))
 		callCount := 0
@@ -834,5 +834,74 @@ func TestRegistryUpdate_SyncRelationshipsEndToEndAndDryRun(t *testing.T) {
 		assert.Equal(t, 1, summary.SkippedOversized)
 		assert.Contains(t, err.Error(), "appended 100 rows and skipped 1 oversized rows")
 		assert.Contains(t, logBuf.String(), "appended=100, skipped_oversized=1")
+	})
+
+	t.Run("insufficient identity headers reject append without writing", func(t *testing.T) {
+		root := t.TempDir()
+		modelsDir := filepath.Join(root, "models")
+		writeRelationshipJSONFixture(t, modelsDir, "alpha", "v1.0.0", "existing.json", `{
+  "kind": "edge", "type": "binding", "subType": "mount", "schemaVersion": "relationships.meshery.io/v1beta2",
+  "status": "enabled", "model": {"name": "alpha", "model": {"version": "v1.0.0"}}
+}`)
+
+		httpmock.Activate()
+		t.Cleanup(httpmock.DeactivateAndReset)
+		httpmock.RegisterResponder(http.MethodPost, tokenURL, httpmock.NewJsonResponderOrPanic(200, map[string]string{
+			"access_token": "test-token", "token_type": "Bearer",
+		}))
+		httpmock.RegisterResponder(http.MethodGet, relationshipsGetURL, httpmock.NewJsonResponderOrPanic(200, &sheets.ValueRange{
+			Values: [][]interface{}{
+				{"Notes"},
+				{"Model", "Version"},
+			},
+		}))
+		appendCalled := false
+		httpmock.RegisterResponder(http.MethodPost, relationshipsAppendURL, func(req *http.Request) (*http.Response, error) {
+			appendCalled = true
+			return httpmock.NewStringResponse(500, "should not append"), nil
+		})
+
+		srv, err := mutils.NewSheetSRV(cred)
+		require.NoError(t, err)
+
+		_, err = SyncCommittedRelationships(context.Background(), relationshipSyncOptions{
+			ModelsDir:     modelsDir,
+			SpreadsheetID: sheetID,
+			SyncToSheet:   true,
+			SheetsService: srv,
+		})
+		require.Error(t, err)
+		assert.False(t, appendCalled)
+		assert.Equal(t, utils.ErrInvalidArgumentCode, meshkiterrors.GetCode(err))
+		assert.Contains(t, err.Error(), "filename")
+		assert.Contains(t, err.Error(), "selector")
+	})
+
+	t.Run("rejects export-relationships-csv aliasing relationships-csv", func(t *testing.T) {
+		saveAndResetUpdateGlobals(t)
+		root, modelsDir := setupRepo(t)
+		utils.SetupMeshkitLoggerTesting(t, false)
+		relCSV := filepath.Join(root, "existing.csv")
+		originalContent := "notes\nModel,Version,filename\nalpha,v1.0.0,existing.json\n"
+		require.NoError(t, os.WriteFile(relCSV, []byte(originalContent), 0o600))
+
+		symlinkCSV := filepath.Join(root, "alias.csv")
+		require.NoError(t, os.Symlink(relCSV, symlinkCSV))
+
+		RegistryCmd.SetArgs([]string{
+			"update",
+			"--input", modelsDir,
+			"--relationships-csv", relCSV,
+			"--export-relationships-csv", symlinkCSV,
+		})
+		t.Cleanup(func() { RegistryCmd.SetArgs(nil) })
+
+		err := RegistryCmd.Execute()
+		require.Error(t, err)
+		assert.Equal(t, utils.ErrInvalidArgumentCode, meshkiterrors.GetCode(err))
+
+		gotBytes, readErr := os.ReadFile(relCSV)
+		require.NoError(t, readErr)
+		assert.Equal(t, originalContent, string(gotBytes))
 	})
 }

@@ -123,6 +123,11 @@ mesheryctl registry update --spreadsheet-id 1DZHnzxYWOlJ69Oguz4LkRVTFM79kC2tuvdw
 		if hasRelCSV && !hasExportCSV && (!syncRelationships || !updateDryRun) {
 			return utils.ErrInvalidArgument(fmt.Errorf("--relationships-csv requires --export-relationships-csv or --sync-relationships --dry-run"))
 		}
+		if hasRelCSV && hasExportCSV {
+			if err := validateDistinctRelationshipCSVPaths(relationshipsCSVPath, exportRelationshipsCSV); err != nil {
+				return err
+			}
+		}
 
 		if !hasSpreadsheet && (hasExportCSV || (syncRelationships && updateDryRun)) {
 			_, err := SyncCommittedRelationships(ctx, relationshipSyncOptions{

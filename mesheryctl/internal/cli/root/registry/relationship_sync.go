@@ -188,6 +188,11 @@ func SyncCommittedRelationships(ctx context.Context, opts relationshipSyncOption
 	if opts.SheetsService != nil && opts.SpreadsheetID != "" && strings.TrimSpace(opts.RelationshipsCSVPath) != "" {
 		return nil, utils.ErrInvalidArgument(fmt.Errorf("cannot specify both Google Sheets and a local --relationships-csv path"))
 	}
+	if strings.TrimSpace(opts.RelationshipsCSVPath) != "" && strings.TrimSpace(opts.ExportRelationshipsCSV) != "" {
+		if err := validateDistinctRelationshipCSVPaths(opts.RelationshipsCSVPath, opts.ExportRelationshipsCSV); err != nil {
+			return nil, err
+		}
+	}
 	if opts.SheetsService != nil && opts.SpreadsheetID != "" {
 		index, err = loadExistingRelationshipsFromSheet(ctx, opts.SheetsService, opts.SpreadsheetID, opts.ModelFilter)
 		if err != nil {
@@ -226,6 +231,9 @@ func SyncCommittedRelationships(ctx context.Context, opts relationshipSyncOption
 		}
 		if index == nil || len(index.headers) == 0 {
 			return nil, ErrUpdateRegistry(fmt.Errorf("Relationships sheet header row is missing or unreadable"), opts.ModelsDir)
+		}
+		if !hasRelationshipIdentityHeader(index.headers) {
+			return nil, utils.ErrInvalidArgument(fmt.Errorf("Relationships sheet header row must include %q and %q so synced rows can be deduplicated", "filename", "selector"))
 		}
 
 		dataStartRow := index.headerRowIdx + 2 // 1-based row immediately after header row
@@ -750,6 +758,34 @@ func detectRelationshipHeaderRow(rows [][]string) (int, []string, bool) {
 
 func normalizeRelationshipHeader(header string) string {
 	return strings.ToLower(strings.TrimSpace(header))
+}
+
+func validateDistinctRelationshipCSVPaths(relCSVPath, exportCSVPath string) error {
+	relInfo, relErr := os.Stat(relCSVPath)
+	exportInfo, exportErr := os.Stat(exportCSVPath)
+	if relErr == nil && exportErr == nil && os.SameFile(relInfo, exportInfo) {
+		return utils.ErrInvalidArgument(fmt.Errorf("--export-relationships-csv (%s) cannot point to the same file as --relationships-csv (%s)", exportCSVPath, relCSVPath))
+	}
+	relAbs, relAbsErr := filepath.Abs(relCSVPath)
+	exportAbs, exportAbsErr := filepath.Abs(exportCSVPath)
+	if relAbsErr == nil && exportAbsErr == nil && filepath.Clean(relAbs) == filepath.Clean(exportAbs) {
+		return utils.ErrInvalidArgument(fmt.Errorf("--export-relationships-csv (%s) cannot point to the same file as --relationships-csv (%s)", exportCSVPath, relCSVPath))
+	}
+	return nil
+}
+
+func hasRelationshipIdentityHeader(headers []string) bool {
+	hasFilename := false
+	hasSelector := false
+	for _, h := range headers {
+		switch normalizeRelationshipHeader(h) {
+		case "filename":
+			hasFilename = true
+		case "selector":
+			hasSelector = true
+		}
+	}
+	return hasFilename && hasSelector
 }
 
 func normalizeRelationshipFilename(filename string) string {
