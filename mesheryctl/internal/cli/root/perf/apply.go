@@ -467,7 +467,10 @@ func parseLoadTestEvents(data []byte) (hasSuccess bool, retCodes map[string]int6
 		switch event.Status {
 		case servermodels.LoadTestSuccess:
 			hasSuccess = true
-			retCodes = event.Result.RunnerResults.RetCodes
+			// A later success event without counts must not hide the ones already seen.
+			if codes := event.Result.RunnerResults.RetCodes; len(codes) > 0 {
+				retCodes = codes
+			}
 		case servermodels.LoadTestError:
 			msg := strings.TrimSpace(event.Message)
 			if msg == "" {

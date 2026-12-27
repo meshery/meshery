@@ -21,6 +21,8 @@ func countFailedRequests(codes map[string]int64) (failed, total int64) {
 	return failed, total
 }
 
+// isSuccessCode treats every 1xx code as a failure, also 101. Fortio does not
+// count them as OK either, and a load test does not use an upgraded connection.
 func isSuccessCode(code string) bool {
 	if n, err := strconv.Atoi(code); err == nil {
 		return n >= 200 && n < 400

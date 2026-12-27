@@ -1366,6 +1366,13 @@ func TestApplyRunStreamStatus(t *testing.T) {
 			wantWarning:      "5689 of 5689 requests failed (no response: 5689)",
 		},
 		{
+			name: "counts survive a second success event without results",
+			streamBody: `data: {"status":"success","result":{"testId":"1","runnerResults":{"RetCodes":{"200":5,"503":2}}}}` + "\n\n" +
+				`data: {"status":"success"}` + "\n\n",
+			wantCompletedLog: true,
+			wantWarning:      "2 of 7 requests failed (200: 5, 503: 2)",
+		},
+		{
 			name:             "every request succeeded",
 			streamBody:       `data: {"status":"success","result":{"testId":"1","runnerResults":{"RetCodes":{"200":10}}}}` + "\n\n",
 			wantCompletedLog: true,
