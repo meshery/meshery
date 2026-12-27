@@ -31,26 +31,44 @@ func (h *Handler) SessionSyncHandler(w http.ResponseWriter, req *http.Request, p
 	// 	return
 	// }
 
+	if user == nil {
+		writeJSONError(w, "user unauthorized", http.StatusUnauthorized)
+		return
+	}
+	if !h.requireProvider(w, provider) {
+		return
+	}
+	// prefObj may be persisted below; saving a synthesized one would
+	// overwrite the user's stored preferences.
+	if prefObj == nil {
+		writeJSONError(w, "preferences unavailable", http.StatusInternalServerError)
+		return
+	}
+
 	// To get fresh copy of User
 	_, _ = provider.GetUserDetails(req)
 
-	meshAdapters := []*models.Adapter{}
-
-	adapters := h.config.AdapterTracker.GetAdapters(req.Context())
-
-	for _, adapter := range adapters {
-		meshAdapters, _ = h.addAdapter(req.Context(), meshAdapters, prefObj, adapter.Location, provider)
-	}
-	h.log.Debug("final list of active adapters: ", meshAdapters)
-	prefObj.MeshAdapters = meshAdapters
 	respPref := prefObj
-	err := provider.RecordPreferences(req, user.ID.String(), prefObj)
-	if err != nil { // ignoring errors in this context
-		h.log.Error(ErrSaveSession(err))
-	} else {
-		updated := *prefObj
-		updated.UpdatedAt = time.Now()
-		respPref = &updated
+	// Without an adapter tracker there is no live adapter list to sync, so the
+	// stored adapters are kept rather than replaced with an empty list.
+	if h.config != nil && h.config.AdapterTracker != nil {
+		meshAdapters := []*models.Adapter{}
+
+		adapters := h.config.AdapterTracker.GetAdapters(req.Context())
+
+		for _, adapter := range adapters {
+			meshAdapters, _ = h.addAdapter(req.Context(), meshAdapters, prefObj, adapter.Location, provider)
+		}
+		h.log.Debug("final list of active adapters: ", meshAdapters)
+		prefObj.MeshAdapters = meshAdapters
+		err := provider.RecordPreferences(req, user.ID.String(), prefObj)
+		if err != nil { // ignoring errors in this context
+			h.log.Error(ErrSaveSession(err))
+		} else {
+			updated := *prefObj
+			updated.UpdatedAt = time.Now()
+			respPref = &updated
+		}
 	}
 	s := []SessionSyncDataK8sConfig{}
 	k8scontexts, ok := req.Context().Value(models.AllKubeClusterKey).([]*models.K8sContext)
@@ -80,7 +98,7 @@ func (h *Handler) SessionSyncHandler(w http.ResponseWriter, req *http.Request, p
 	}
 
 	w.Header().Set("Content-Type", "application/json")
-	err = json.NewEncoder(w).Encode(data)
+	err := json.NewEncoder(w).Encode(data)
 	if err != nil {
 		obj := "user config data"
 		h.log.Error(models.ErrMarshal(err, obj))

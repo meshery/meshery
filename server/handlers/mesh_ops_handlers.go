@@ -51,7 +51,11 @@ func (h *Handler) AdaptersHandler(w http.ResponseWriter, req *http.Request, pref
 		return
 	}
 
-	err := json.NewEncoder(w).Encode(h.config.AdapterTracker.GetAdapters(req.Context()))
+	adapters := []models.Adapter{}
+	if h.config != nil && h.config.AdapterTracker != nil {
+		adapters = h.config.AdapterTracker.GetAdapters(req.Context())
+	}
+	err := json.NewEncoder(w).Encode(adapters)
 	if err != nil {
 		obj := "data"
 		// Streaming encode failure — log only.
@@ -71,9 +75,9 @@ func (h *Handler) AdapterPingHandler(w http.ResponseWriter, req *http.Request, p
 	// 	return
 	// }
 
-	meshAdapters := prefObj.MeshAdapters
-	if meshAdapters == nil {
-		meshAdapters = []*models.Adapter{}
+	meshAdapters := []*models.Adapter{}
+	if prefObj != nil && prefObj.MeshAdapters != nil {
+		meshAdapters = prefObj.MeshAdapters
 	}
 
 	// adapterLoc := req.PostFormValue("adapter")
@@ -114,6 +118,19 @@ func (h *Handler) AdapterPingHandler(w http.ResponseWriter, req *http.Request, p
 
 // MeshAdapterConfigHandler is used to persist adapter config
 func (h *Handler) MeshAdapterConfigHandler(w http.ResponseWriter, req *http.Request, prefObj *models.Preference, user *models.User, provider models.Provider) {
+	if user == nil {
+		writeJSONError(w, "user unauthorized", http.StatusUnauthorized)
+		return
+	}
+	if !h.requireProvider(w, provider) {
+		return
+	}
+	// prefObj is persisted below; saving a synthesized one would overwrite
+	// the user's stored preferences.
+	if prefObj == nil {
+		writeJSONError(w, "preferences unavailable", http.StatusInternalServerError)
+		return
+	}
 	originalMeshAdapters := prefObj.MeshAdapters
 	meshAdapters := originalMeshAdapters
 	var adapterToAdd *models.Adapter
@@ -333,6 +350,14 @@ func (h *Handler) MeshOpsHandler(w http.ResponseWriter, req *http.Request, prefO
 	// 	return
 	// }
 
+	if user == nil {
+		writeJSONError(w, "user unauthorized", http.StatusUnauthorized)
+		return
+	}
+	if !h.requireProvider(w, provider) {
+		return
+	}
+
 	if provider.GetProviderType() == models.RemoteProviderType {
 		token, err := provider.GetProviderToken(req)
 
@@ -341,9 +366,9 @@ func (h *Handler) MeshOpsHandler(w http.ResponseWriter, req *http.Request, prefO
 		}
 	}
 
-	meshAdapters := prefObj.MeshAdapters
-	if meshAdapters == nil {
-		meshAdapters = []*models.Adapter{}
+	meshAdapters := []*models.Adapter{}
+	if prefObj != nil && prefObj.MeshAdapters != nil {
+		meshAdapters = prefObj.MeshAdapters
 	}
 
 	adapterLoc := req.PostFormValue("adapter")
