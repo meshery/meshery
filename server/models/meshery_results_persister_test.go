@@ -236,6 +236,8 @@ func TestMesheryResultsPersisterGetResults_SearchAndOrder(t *testing.T) {
 		{"", "name asc", []string{"alpha-run", "beta-run", "delta", "gamma-test"}},
 		{"", "name desc", []string{"gamma-test", "delta", "beta-run", "alpha-run"}},
 		{"", "mesh asc", []string{"delta", "alpha-run", "gamma-test", "beta-run"}},
+		{"", "mesh desc", []string{"beta-run", "alpha-run", "gamma-test", "delta"}},
+		{"", "bogus desc", []string{"gamma-test", "beta-run", "alpha-run", "delta"}},
 		{"", "testStartTime asc", []string{"alpha-run", "beta-run", "gamma-test", "delta"}},
 		{"", "testStartTime desc", []string{"gamma-test", "beta-run", "alpha-run", "delta"}},
 		{"RUN", "", []string{"beta-run", "alpha-run"}},
@@ -264,4 +266,32 @@ func TestMesheryResultsPersisterGetResults_SearchAndOrder(t *testing.T) {
 
 func timePtr(t time.Time) *time.Time {
 	return &t
+}
+
+func TestMesheryResultsPersisterGetResults_SearchEscapesWildcards(t *testing.T) {
+	persister := newMesheryResultsPersisterForTest(t)
+	log, err := logger.New("test", logger.Options{})
+	require.NoError(t, err)
+	profileID := uuid.Must(uuid.NewV4())
+	for i, name := range []string{"my_run", "myXrun", "Zebra-run", "alpha-run"} {
+		err := persister.DB.DB.Exec(
+			"INSERT INTO meshery_results (id, name, mesh, performance_profile, result) VALUES (?, ?, ?, ?, ?)",
+			uuid.Must(uuid.NewV4()).String(), name, "istio", profileID.String(), "{}",
+		).Error
+		require.NoError(t, err, "seed %d", i)
+	}
+	namesFor := func(search, order string) []string {
+		got, err := persister.GetResults(0, 10, search, order, profileID.String(), log)
+		require.NoError(t, err)
+		var page MesheryResultPage
+		require.NoError(t, json.Unmarshal(got, &page))
+		names := make([]string, 0, len(page.Results))
+		for _, result := range page.Results {
+			names = append(names, result.Name)
+		}
+		return names
+	}
+	require.Equal(t, []string{"my_run"}, namesFor("my_run", ""))
+	require.Empty(t, namesFor("%", ""))
+	require.Equal(t, []string{"alpha-run", "my_run", "myXrun", "Zebra-run"}, namesFor("", "name asc"))
 }

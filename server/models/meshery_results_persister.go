@@ -44,7 +44,8 @@ func (mrp *MesheryResultsPersister) GetResults(page, pageSize uint64, search, or
 	buildQuery := func() *gorm.DB {
 		query := mrp.DB.Table("meshery_results").Where("performance_profile = ?", profileID)
 		if search != "" {
-			query = query.Where("lower(name) like ?", "%"+strings.ToLower(search)+"%")
+			escaped := strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`).Replace(strings.ToLower(search))
+			query = query.Where(`lower(name) like ? escape '\'`, "%"+escaped+"%")
 		}
 		return query
 	}
@@ -57,13 +58,13 @@ func (mrp *MesheryResultsPersister) GetResults(page, pageSize uint64, search, or
 	query := buildQuery()
 	switch SanitizeOrderInput(order, []string{"name", "mesh", "test_start_time"}) {
 	case "name asc":
-		query = query.Order("name asc")
+		query = query.Order("lower(name) asc")
 	case "name desc":
-		query = query.Order("name desc")
+		query = query.Order("lower(name) desc")
 	case "mesh asc":
-		query = query.Order("mesh asc")
+		query = query.Order("lower(mesh) asc")
 	case "mesh desc":
-		query = query.Order("mesh desc")
+		query = query.Order("lower(mesh) desc")
 	case "test_start_time asc":
 		query = query.Order("test_start_time asc nulls last")
 	case "test_start_time desc":
