@@ -44,7 +44,7 @@ mesheryctl system check
 - **Kubernetes platform:** the Kubernetes API and version checks, plus the Meshery Operator checks. Meshery Operator, MeshSync, and Meshery Broker each need at least one pod in the `Running` phase with `Ready=True`. The `meshery-broker` custom resource must also report both internal and external addresses under `status.endpoint`.
 - **Both platforms:**
   - **Meshery version:** Meshery Server and `mesheryctl` are on the latest release.
-  - **Meshery components:** each Meshery Adapter that is registered with Meshery Server is running and reachable.
+  - **Meshery components:** Meshery reports the status of each Meshery Adapter that is registered with Meshery Server. Adapters are optional, so an unavailable adapter list or an unreachable adapter is reported as a warning and does not fail the check.
 
 ## Diagnose a running deployment
 
@@ -56,7 +56,7 @@ mesheryctl system doctor
 
 Both `system check` and `system doctor` allow 10 seconds per request for the server version, GitHub release tags, session data, and each adapter probe.
 
-If Meshery Server returns malformed version data, `mesheryctl system check` without flags exits with a non-zero status. `mesheryctl system doctor` counts the error in its verdict and continues with the CLI version check.
+If Meshery Server returns malformed version data, `mesheryctl system check` without flags exits with a non-zero status. `mesheryctl system doctor` counts the error in its verdict and continues with the CLI version check. Like the full check, doctor reports an unavailable adapter list or an unreachable adapter as a warning, not a failure.
 
 Use `--platform docker` or `--platform kubernetes` to override the active
 context's platform for this run. See the
@@ -107,7 +107,7 @@ After the Operator passes, the check counts a failure for each dependency with
 no ready pods. A ready Broker pod also triggers a check of the Broker custom
 resource's advertised endpoints.
 
-The adapter checks ask Meshery Server for your session, so log in with `mesheryctl system login` first. If the session request times out, the adapter check fails.
+The adapter checks ask Meshery Server for your session, so log in with `mesheryctl system login` first. If the session request times out, `--components`, `--adapters`, and `--adapter` fail, while the full check and doctor report a warning. Unlike the full check and doctor, these explicit adapter checks are strict: an unreachable adapter counts as a failure.
 
 ## FAQ
 
