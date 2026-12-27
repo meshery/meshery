@@ -318,6 +318,29 @@ func TestWorkspaceEnvironmentMappingIndexQueryPlan(t *testing.T) {
 	}
 }
 
+func TestWorkspaceEnvironmentMappingIndexStillCreatedWhenDesignIndexFails(t *testing.T) {
+	db := newWorkspaceEnvironmentIndexTestDB(t)
+	if err := AutoMigrateSystemTables(db); err != nil {
+		t.Fatal(err)
+	}
+	const designIndex = "idx_workspaces_designs_mappings_workspace_design"
+	for _, stmt := range []string{
+		"DROP INDEX " + workspaceEnvironmentMappingIndex,
+		"DROP INDEX " + designIndex,
+		"CREATE TABLE " + designIndex + " (x INTEGER)",
+	} {
+		if err := db.Exec(stmt).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	err := AutoMigrateSystemTables(db)
+	if err == nil || mkerrors.GetCode(err) != ErrWorkspaceDesignMappingIndexCode {
+		t.Fatalf("AutoMigrateSystemTables must return ErrWorkspaceDesignMappingIndex, got %v", err)
+	}
+	assertWorkspaceEnvironmentMappingIndex(t, db)
+}
+
 func TestWorkspaceEnvironmentMappingIndexReportsFailure(t *testing.T) {
 	db := newWorkspaceEnvironmentIndexTestDB(t)
 	if err := migrateWorkspaceEnvironmentMappingIndex(db); err == nil || mkerrors.GetCode(err) != ErrWorkspaceEnvironmentMappingIndexCode {

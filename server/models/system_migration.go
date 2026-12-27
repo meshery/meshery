@@ -88,10 +88,12 @@ func AutoMigrateSystemTables(db *database.Handler) error {
 	if err := migrateMeshSyncIndexes(db); err != nil {
 		return err
 	}
-	if err := migrateWorkspaceDesignMappingIndex(db); err != nil {
-		return err
+	designErr := migrateWorkspaceDesignMappingIndex(db)
+	environmentErr := migrateWorkspaceEnvironmentMappingIndex(db)
+	if designErr != nil {
+		return designErr
 	}
-	return migrateWorkspaceEnvironmentMappingIndex(db)
+	return environmentErr
 }
 
 // migrateWorkspaceEnvironmentMappingIndex backs the correlated EXISTS and NOT
