@@ -1048,57 +1048,138 @@ func TestSendEvent_AmbiguousUpdateSucceededDoesNotRollback(t *testing.T) {
 	}
 }
 
-// TestSendEvent_ActionExitLeavesWithoutChangingState pins what Exit means when
-// an action returns it: the action leaves without changing state. The machine
-// stays where it was and no status is written, whether or not the action also
-// failed; a failure is still returned with the action's own Error event. An
-// action that completes its work returns NoOp instead.
+// TestSendEvent_ExitEventHaltsWithoutInvalidTransition covers the bug fixed by
+// treating Exit as loop-terminal: an action (like the real Prometheus/Grafana
+// RegisterAction.Execute) that reports success by emitting Exit must not be
+// treated as an ordinary event needing its own transition. Before the fix,
+// Exit was passed into getNextState() and, since REGISTERED (like the real
+// state machines) registers no Exit transition, this failed with an
+// "unsupported transition event" error even though the action itself
+// succeeded.
+func TestSendEvent_ExitEventHaltsWithoutInvalidTransition(t *testing.T) {
+	provider := &fakeProvider{status: connections.DISCOVERED}
+	sm := newTestMachine(t, provider, &stubAction{execNext: NoOp})
+	// REGISTERED's action reports success via Exit, exactly like the real
+	// Prometheus/Grafana RegisterAction.Execute on a successful health check.
+	// Like the real machines, no Exit transition is registered anywhere.
+	sm.States[REGISTERED] = State{
+		Events: Events{Connect: CONNECTED, Ignore: IGNORED},
+		Action: &stubAction{execNext: Exit},
+	}
+	ctx := newTestContext(t)
+
+	// Reach DISCOVERED first (Register is only valid from there).
+	if _, err := sm.SendEvent(ctx, Discovery, nil); err != nil {
+		t.Fatalf("setup: unexpected error reaching DISCOVERED: %v", err)
+	}
+
+	event, err := sm.SendEvent(ctx, Register, nil)
+	if err != nil {
+		t.Fatalf("expected Exit to halt the loop without an invalid-transition error, got %v", err)
+	}
+	if event == nil {
+		t.Fatal("expected a confirmation event when the machine settles in REGISTERED, got nil")
+	}
+	if event.Severity != events.Informational {
+		t.Fatalf("expected Informational severity on success, got %q", event.Severity)
+	}
+	if sm.CurrentState != REGISTERED {
+		t.Fatalf("expected machine to settle in %q after Exit, got %q", REGISTERED, sm.CurrentState)
+	}
+	if provider.lastUpdateTo != connections.ConnectionStatus(REGISTERED) {
+		t.Fatalf("expected connection status persisted as %q, got %q", REGISTERED, provider.lastUpdateTo)
+	}
+}
+
+// TestSendEvent_ExitWithError pins the edge that came up in review: an action
+// that reports Exit together with a failure, from Execute and from
+// ExecuteOnEntry. Exit means "stop here, there is no follow-up transition"; it
+// does not undo the transition the loop has already made. The state the action
+// ran in is persisted, and the action's own Error event and error are returned.
 //
-// The Exit transition registered on DISCOVERED is deliberate: the loop must not
-// follow it. Without that edge the test would pass whether or not Exit stops
-// the loop.
-func TestSendEvent_ActionExitLeavesWithoutChangingState(t *testing.T) {
+// The Exit transition registered on DISCOVERED is deliberate: Exit is terminal
+// even when a state declares one, so the loop must not follow it. Without that
+// edge the test would pass whether or not the loop stops on Exit.
+func TestSendEvent_ExitWithError(t *testing.T) {
 	actionErr := errors.New("health check failed")
-	failure := events.NewEvent().WithDescription("register failed").WithSeverity(events.Error).Build()
 
 	for _, tc := range []struct {
-		name    string
-		action  *stubAction
-		wantErr error
+		name   string
+		action *stubAction
 	}{
-		{"Execute returns Exit", &stubAction{execNext: Exit}, nil},
-		{"Execute returns Exit with an error", &stubAction{execNext: Exit, execEvent: failure, execErr: actionErr}, actionErr},
-		{"ExecuteOnEntry returns Exit", &stubAction{entryNext: Exit}, nil},
-		{"ExecuteOnEntry returns Exit with an error", &stubAction{entryNext: Exit, entryEvent: failure, entryErr: actionErr}, actionErr},
+		{"Execute returns Exit with an error", &stubAction{execNext: Exit, execErr: actionErr}},
+		{"ExecuteOnEntry returns Exit with an error", &stubAction{entryNext: Exit, entryErr: actionErr}},
 	} {
+		action := tc.action
 		t.Run(tc.name, func(t *testing.T) {
-			provider := &fakeProvider{status: connections.ConnectionStatus(DISCOVERED)}
-			sm := newTestMachine(t, provider, &stubAction{execNext: NoOp})
+			// A distinctive event, so the test proves the action's own failure
+			// is what comes back and not a generic fallback built later.
+			failure := events.NewEvent().WithDescription("register failed").WithSeverity(events.Error).Build()
+			if action.execErr != nil {
+				action.execEvent = failure
+			} else {
+				action.entryEvent = failure
+			}
+
+			provider := &fakeProvider{status: connections.CONNECTED}
+			sm := newTestMachine(t, provider, action)
 			sm.States[DISCOVERED] = State{
-				Events: Events{Register: REGISTERED, Exit: REGISTERED},
-				Action: &stubAction{execNext: NoOp},
+				Events: Events{NotFound: NOTFOUND, Register: REGISTERED, Exit: REGISTERED},
+				Action: action,
 			}
 			sm.States[REGISTERED] = State{
 				Events: Events{Connect: CONNECTED, Ignore: IGNORED},
-				Action: tc.action,
+				Action: &stubAction{execNext: NoOp},
 			}
-			sm.PreviousState = InitialState
-			sm.CurrentState = DISCOVERED
 
-			event, err := sm.SendEvent(newTestContext(t), Register, nil)
-			if !errors.Is(err, tc.wantErr) {
-				t.Fatalf("SendEvent error = %v, want %v", err, tc.wantErr)
+			event, err := sm.SendEvent(newTestContext(t), Discovery, nil)
+			if !errors.Is(err, actionErr) {
+				t.Fatalf("expected the action's error to be returned, got %v", err)
 			}
-			if tc.wantErr != nil && event != failure {
+			if event != failure {
 				t.Fatalf("expected the action's own Error event back, got %v", event)
 			}
-			if sm.CurrentState != DISCOVERED || sm.PreviousState != InitialState {
-				t.Fatalf("state = (%q, %q), want (%q, %q)", sm.CurrentState, sm.PreviousState, DISCOVERED, InitialState)
+			if sm.CurrentState != DISCOVERED {
+				t.Fatalf("expected machine to stay in the entered state %q, got %q", DISCOVERED, sm.CurrentState)
 			}
-			if provider.updateCalls != 0 || provider.conditionalCalls != 0 {
-				t.Fatalf("expected no status write, got updateCalls=%d conditionalCalls=%d", provider.updateCalls, provider.conditionalCalls)
+			if provider.lastUpdateTo != connections.ConnectionStatus(DISCOVERED) {
+				t.Fatalf("expected the entered state persisted as %q, got %q", DISCOVERED, provider.lastUpdateTo)
 			}
 		})
+	}
+}
+
+// TestSendEvent_RegisterExitWithError covers the user-initiated path named in
+// review: Register, whose entered state's action reports Exit together with a
+// failure. The transition is made and persisted, and the failure is returned to
+// the caller, so a failed Register is not reported as a success.
+func TestSendEvent_RegisterExitWithError(t *testing.T) {
+	actionErr := errors.New("health check failed")
+	failure := events.NewEvent().WithDescription("register failed").WithSeverity(events.Error).Build()
+
+	provider := &fakeProvider{status: connections.ConnectionStatus(DISCOVERED)}
+	sm := newTestMachine(t, provider, &stubAction{execNext: NoOp})
+	// Register is only valid from DISCOVERED, and the action that runs is the
+	// entered state's, so the Exit-with-error stub belongs on REGISTERED.
+	sm.States[REGISTERED] = State{
+		Events: Events{Connect: CONNECTED, Ignore: IGNORED},
+		Action: &stubAction{execNext: Exit, execEvent: failure, execErr: actionErr},
+	}
+	sm.PreviousState = InitialState
+	sm.CurrentState = DISCOVERED
+
+	event, err := sm.SendEvent(newTestContext(t), Register, nil)
+	if !errors.Is(err, actionErr) {
+		t.Fatalf("expected the action's error to be returned, got %v", err)
+	}
+	if event != failure {
+		t.Fatalf("expected the action's own Error event back, got %v", event)
+	}
+	if sm.CurrentState != REGISTERED {
+		t.Fatalf("expected machine to settle in %q, got %q", REGISTERED, sm.CurrentState)
+	}
+	if provider.lastUpdateTo != connections.ConnectionStatus(REGISTERED) {
+		t.Fatalf("expected the entered state persisted as %q, got %q", REGISTERED, provider.lastUpdateTo)
 	}
 }
 
