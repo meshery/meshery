@@ -60,7 +60,7 @@ expect() { # what, expected, actual
 }
 
 is_not_found() {
-  printf '%s\n' "$1" | grep -qiE 'not[ -]?found'
+  printf '%s\n' "$1" | grep -qF '(NotFound)'
 }
 
 wait_present() { # resource description [kubectl scope args...]
@@ -147,7 +147,8 @@ deployed=1
 code=$(request POST "/api/pattern/deploy?contexts=all" -H 'Content-Type: application/json' --data-binary "@$payload")
 echo "server answered $code"
 [ "$code" = 200 ] || fail "deploy answered $code"
-jq -e '[.. | objects | select(has("IsPrerequisite") and has("Success")) | select((.IsPrerequisite | not) and (.Success | not))] | length == 0' "$response" > /dev/null || fail "deploy reported failed component outcomes"
+jq -e '[.. | objects | select(has("IsPrerequisite") and has("Success") and .IsPrerequisite == false)] | length > 0' "$response" > /dev/null || fail "deploy response contained no non-prerequisite component outcomes"
+jq -e '[.. | objects | select(has("IsPrerequisite") and has("Success") and .IsPrerequisite == false) | select(.Success != true)] | length == 0' "$response" > /dev/null || fail "deploy reported failed component outcomes"
 
 wait_present "namespace/$NS" "namespace $NS"
 wait_present "configmap/settings" "configmap settings" --namespace "$NS"

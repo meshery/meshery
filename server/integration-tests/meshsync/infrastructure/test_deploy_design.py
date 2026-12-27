@@ -61,13 +61,16 @@ class DeployDesignScriptTest(unittest.TestCase):
 
             def do_POST(self):
                 self._handle_pattern("POST", state["deploy_status"], state["deploy_body"])
-                (self.server.work_dir / "ns.created").write_text("1")
 
             def do_DELETE(self):
-                self._handle_pattern("DELETE", state["undeploy_status"], {"ok": state["undeploy_status"] == 200})
-                (self.server.work_dir / "undeployed").write_text("1")
+                self._handle_pattern(
+                    "DELETE",
+                    state["undeploy_status"],
+                    {"ok": state["undeploy_status"] == 200},
+                    on_ok=lambda: (self.server.work_dir / "undeployed").write_text("1"),
+                )
 
-            def _handle_pattern(self, method, status, body):
+            def _handle_pattern(self, method, status, body, on_ok=None):
                 length = int(self.headers.get("Content-Length", "0"))
                 raw = self.rfile.read(length)
                 state["requests"].append(
@@ -78,6 +81,8 @@ class DeployDesignScriptTest(unittest.TestCase):
                         "body": json.loads(raw.decode("utf-8")),
                     }
                 )
+                if status == 200 and on_ok is not None:
+                    on_ok()
                 self._reply(status, body)
 
             def _reply(self, status, body):
@@ -113,11 +118,11 @@ if [ "$1" = "--namespace" ] && [ "$3" = "port-forward" ]; then
     while :; do sleep 0.2; done
 fi
 if [ "$1" = "get" ] && [ "$2" = "namespace" ]; then
-    if [ "${{FAKE_NS_LOOKUP_ERROR:-0}}" = "1" ]; then
-        echo 'Error from server (Forbidden): namespaces "design-deploy-test" is forbidden' >&2
+    if [ -n "${{FAKE_NS_LOOKUP_ERROR:-}}" ]; then
+        printf '%s\n' "$FAKE_NS_LOOKUP_ERROR" >&2
         exit 1
     fi
-    if [ "${{FAKE_NS_EXISTS:-0}}" = "1" ] || [ -f "{self.work}/ns.created" ]; then
+    if [ "${{FAKE_NS_EXISTS:-0}}" = "1" ]; then
         printf 'NAME STATUS AGE\\ndesign-deploy-test Active 0s\\n'
         exit 0
     fi
@@ -129,16 +134,16 @@ if [ "$1" = "get" ] && [ "$2" = "namespace/design-deploy-test" ]; then
         echo 'Error from server (NotFound): namespaces "design-deploy-test" not found' >&2
         exit 1
     fi
-    if [ "${{FAKE_MISSING_NS:-0}}" = "1" ]; then
-        echo 'Error from server (NotFound): namespaces "design-deploy-test" not found' >&2
-        exit 1
-    fi
     printf 'NAME STATUS AGE\\ndesign-deploy-test Active 0s\\n'
     exit 0
 fi
 if [ "$1" = "--namespace" ] && [ "$3" = "get" ]; then
     case "$4" in
         configmap/settings)
+            if [ -f "{self.work}/undeployed" ] && [ -n "${{FAKE_GET_ERROR:-}}" ]; then
+                printf '%s\n' "$FAKE_GET_ERROR" >&2
+                exit 1
+            fi
             if [ -f "{self.work}/undeployed" ] && [ "${{FAKE_ALREADY_DELETED:-0}}" = "1" ]; then
                 echo 'Error from server (NotFound): configmaps "settings" not found' >&2
                 exit 1
@@ -193,16 +198,14 @@ if [ "$1" = "delete" ] && [ "$2" = "namespace" ]; then
     exit 0
 fi
 if [ "$1" = "--namespace" ] && [ "$3" = "wait" ]; then
-    if [ "${{FAKE_WAIT_NOT_FOUND:-0}}" = "1" ]; then
-        echo 'Error from server (NotFound): configmaps "settings" not found' >&2
+    if [ -n "${{FAKE_WAIT_ERROR:-}}" ]; then
+        printf '%s\n' "$FAKE_WAIT_ERROR" >&2
         exit 1
     fi
-    [ "${{FAKE_WAIT_FAIL:-0}}" = "1" ] && exit 1
     echo "$5 condition met"
     exit 0
 fi
 if [ "$1" = "wait" ]; then
-    [ "${{FAKE_NS_WAIT_FAIL:-0}}" = "1" ] && exit 1
     echo "$3 condition met"
     exit 0
 fi
@@ -295,8 +298,41 @@ exit 2
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("deploy answered 500", result.stderr)
 
+    def test_fails_when_deploy_reports_missing_outcomes(self):
+        for body in (
+            {},
+            [],
+            None,
+            {"6f1f3f0e-6c43-4d0e-9a57-0d6a1c1b0002": [{"Summary": []}]},
+            {
+                "6f1f3f0e-6c43-4d0e-9a57-0d6a1c1b0002": [
+                    {"Summary": [{"IsPrerequisite": True, "Success": False}]}
+                ]
+            },
+            {
+                "6f1f3f0e-6c43-4d0e-9a57-0d6a1c1b0002": [
+                    {"Summary": [{"IsPrerequisite": False, "Success": "true"}]}
+                ]
+            },
+        ):
+            with self.subTest(body=body):
+                self.state["deploy_body"] = body
+                self.kubectl_log.unlink(missing_ok=True)
+                result = self.run_script()
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(
+                    "deploy response contained no non-prerequisite component outcomes"
+                    if body != {"6f1f3f0e-6c43-4d0e-9a57-0d6a1c1b0002": [{"Summary": [{"IsPrerequisite": False, "Success": "true"}]}]}
+                    else "deploy reported failed component outcomes",
+                    result.stderr,
+                )
+                self.assertIn(
+                    "delete namespace design-deploy-test --ignore-not-found --wait=false",
+                    self.kubectl_log.read_text(),
+                )
+
     def test_fails_when_undeploy_leaves_object(self):
-        result = self.run_script(FAKE_WAIT_FAIL="1")
+        result = self.run_script(FAKE_WAIT_ERROR="timed out waiting for the condition")
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("configmap/settings is still in the cluster", result.stderr)
 
@@ -308,11 +344,43 @@ exit 2
         self.assertNotIn("delete namespace", self.kubectl_log.read_text())
 
     def test_fails_on_namespace_lookup_error_without_deploy_or_delete(self):
-        result = self.run_script(FAKE_NS_LOOKUP_ERROR="1")
+        result = self.run_script(
+            FAKE_NS_LOOKUP_ERROR='Error from server (Forbidden): namespaces "design-deploy-test" is forbidden'
+        )
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("failed to check whether namespace design-deploy-test exists", result.stderr)
         self.assertEqual(self.state["requests"], [])
         self.assertNotIn("delete namespace", self.kubectl_log.read_text())
+
+    def test_fails_on_non_api_not_found_errors(self):
+        cases = [
+            (
+                {"FAKE_NS_LOOKUP_ERROR": 'context "kind-missing" not found'},
+                "failed to check whether namespace design-deploy-test exists",
+                False,
+            ),
+            (
+                {"FAKE_GET_ERROR": "executable file not found in $PATH"},
+                "failed to check deletion of configmap/settings",
+                True,
+            ),
+            (
+                {"FAKE_WAIT_ERROR": 'context "kind-missing" not found'},
+                "configmap/settings is still in the cluster",
+                True,
+            ),
+        ]
+        for overrides, expected_stderr, expects_deploy in cases:
+            with self.subTest(overrides=overrides):
+                self.state["requests"].clear()
+                (self.work / "undeployed").unlink(missing_ok=True)
+                self.kubectl_log.unlink(missing_ok=True)
+                result = self.run_script(**overrides)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(expected_stderr, result.stderr)
+                if not expects_deploy:
+                    self.assertEqual(self.state["requests"], [])
+                    self.assertNotIn("delete namespace", self.kubectl_log.read_text())
 
     def test_polls_until_deployed_objects_appear(self):
         result = self.run_script(FAKE_DELAY_OBJECTS="1")
@@ -326,7 +394,9 @@ exit 2
         self.assertIn("ok: namespace/design-deploy-test is already deleted", result.stdout)
 
     def test_treats_wait_not_found_as_removed(self):
-        result = self.run_script(FAKE_WAIT_NOT_FOUND="1")
+        result = self.run_script(
+            FAKE_WAIT_ERROR='Error from server (NotFound): configmaps "settings" not found'
+        )
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn("ok: configmap/settings is already deleted", result.stdout)
 
