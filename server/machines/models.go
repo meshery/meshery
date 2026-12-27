@@ -233,6 +233,39 @@ var discoveryManagedStatuses = []connections.ConnectionStatus{
 	connections.NOTFOUND,
 }
 
+// autoRegisterManagedStatuses are the stored statuses a background
+// auto-registration Register/Connect may move a connection out of: every
+// status except deleted. Rediscovery reconnecting a disconnected or
+// ignored connection keeps working as before, but a delete landing
+// between the auto-registration precheck and this write-back (status
+// "deleted" from the Connections table, deleted_at unset) must not be
+// overwritten back to registered/connected.
+var autoRegisterManagedStatuses = []connections.ConnectionStatus{
+	connections.DISCOVERED,
+	connections.REGISTERED,
+	connections.CONNECTED,
+	connections.IGNORED,
+	connections.MAINTENANCE,
+	connections.DISCONNECTED,
+	connections.NOTFOUND,
+}
+
+type autoRegistrationCtxKey struct{}
+
+// WithAutoRegistration marks ctx as background auto-registration
+// (rediscovery), so its Register/Connect write-back is conditional on
+// the stored status not having become deleted in the meantime. A
+// user-initiated Connect carries no mark and keeps the unconditional
+// write, so explicit reactivation still works.
+func WithAutoRegistration(ctx context.Context) context.Context {
+	return context.WithValue(ctx, autoRegistrationCtxKey{}, true)
+}
+
+func isAutoRegistration(ctx context.Context) bool {
+	marked, _ := ctx.Value(autoRegistrationCtxKey{}).(bool)
+	return marked
+}
+
 type backgroundDiscoveryCtxKey struct{}
 
 func IsBackgroundDiscovery(ctx context.Context) bool {
@@ -522,8 +555,12 @@ func (sm *StateMachine) SendEvent(ctx context.Context, eventType EventType, payl
 		// (issue #23248). Other events keep the existing unconditional
 		// write: a user-initiated action must always be able to move the
 		// connection it was asked to move.
-		if originalEventType == Discovery {
-			applied, updated, uerr := sm.Provider.UpdateConnectionStatusIf(token, sm.ID, discoveryManagedStatuses, connections.ConnectionStatus(targetState))
+		if originalEventType == Discovery || (isAutoRegistration(ctx) && (originalEventType == Register || originalEventType == Connect)) {
+			managedStatuses := discoveryManagedStatuses
+			if originalEventType != Discovery {
+				managedStatuses = autoRegisterManagedStatuses
+			}
+			applied, updated, uerr := sm.Provider.UpdateConnectionStatusIf(token, sm.ID, managedStatuses, connections.ConnectionStatus(targetState))
 			if uerr != nil {
 				// An update error can be an ambiguous write (e.g. the
 				// database write succeeded, but a post-write read-back or

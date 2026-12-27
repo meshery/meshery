@@ -257,8 +257,10 @@ func (cp *ConnectionPersister) saveConnection(connection *connections.Connection
 				return ErrDBPut(err)
 			}
 			var deletedCount int64
+			// Both deletion records count: API delete sets deleted_at,
+			// Connections-table delete sets only status "deleted".
 			if err := tx.Model(&connections.Connection{}).
-				Where("id = ? AND deleted_at IS NOT NULL", connection.ID).
+				Where("id = ? AND (deleted_at IS NOT NULL OR status = ?)", connection.ID, connections.DELETED).
 				Count(&deletedCount).Error; err != nil {
 				return ErrDBRead(err)
 			}
@@ -535,13 +537,24 @@ func (cp *ConnectionPersister) fetchUserDetails() *User {
 }
 
 func (cp *ConnectionPersister) UpdateConnectionStatusByID(connectionID core.Uuid, connectionStatus connections.ConnectionStatus) (*connections.Connection, error) {
-	err := cp.DB.Model(&connections.Connection{}).Where("id = ? AND deleted_at IS NULL", connectionID).UpdateColumn("status", connectionStatus).Error
-	if err != nil {
-		return nil, fmt.Errorf("error updating connection status: %v", err)
+	// A deletion record (deleted_at set, or status "deleted" from the
+	// Connections table) must not be moved back to a live status here;
+	// explicit re-creation goes through SaveConnection. Writing "deleted"
+	// itself stays allowed.
+	query := cp.DB.Model(&connections.Connection{}).Where("id = ? AND deleted_at IS NULL", connectionID)
+	if connectionStatus != connections.DELETED {
+		query = query.Where("status <> ?", connections.DELETED)
+	}
+	res := query.UpdateColumn("status", connectionStatus)
+	if res.Error != nil {
+		return nil, fmt.Errorf("error updating connection status: %v", res.Error)
+	}
+	if res.RowsAffected == 0 {
+		return nil, ErrResultNotFound(gorm.ErrRecordNotFound)
 	}
 
 	updatedConnection := connections.Connection{}
-	err = cp.DB.Model(&updatedConnection).Where("id = ?", connectionID).First(&updatedConnection).Error
+	err := cp.DB.Model(&updatedConnection).Where("id = ?", connectionID).First(&updatedConnection).Error
 	if err != nil {
 		return nil, fmt.Errorf("error retrieving updated connection: %v", err)
 	}

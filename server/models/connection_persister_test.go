@@ -536,3 +536,63 @@ func TestDeletedConnectionHiddenFromOperationalLookupAndBackgroundSave(t *testin
 		t.Fatalf("GetConnection after explicit re-save: %v", err)
 	}
 }
+
+// Connections-table deletion sets only status "deleted" (deleted_at stays
+// unset). Background writes must respect that record too, and a status
+// update the deletion guard rejects must error, not report success.
+func TestStatusOnlyDeletedConnectionBlocksBackgroundWrites(t *testing.T) {
+	db := newMigratedDB(t)
+	cp := &ConnectionPersister{DB: db}
+	credID := mustUUID(t)
+	saved, err := cp.SaveConnection(&connections.Connection{
+		ID:             mustUUID(t),
+		Name:           "prometheus",
+		Kind:           "prometheus",
+		ConnectionType: "observability",
+		Status:         connections.CONNECTED,
+		CredentialID:   &credID,
+		Metadata:       map[string]interface{}{"url": "http://prometheus:9090", "pinned": []interface{}{"board-1"}},
+	})
+	if err != nil {
+		t.Fatalf("save connection: %v", err)
+	}
+	if _, err := cp.UpdateConnectionStatusByID(saved.ID, connections.DELETED); err != nil {
+		t.Fatalf("status-only delete: %v", err)
+	}
+
+	if _, err := cp.SaveConnectionUnlessDeleted(&connections.Connection{
+		ID:             saved.ID,
+		Name:           "prometheus",
+		Kind:           "prometheus",
+		ConnectionType: "observability",
+		Status:         connections.CONNECTED,
+		Metadata:       map[string]interface{}{"url": "http://prometheus:9090"},
+	}); mkerrors.GetCode(err) != ErrResultNotFoundCode {
+		t.Fatalf("background save after status-only delete: code = %q, want %q (err: %v)", mkerrors.GetCode(err), ErrResultNotFoundCode, err)
+	}
+	if _, err := cp.UpdateConnectionStatusByID(saved.ID, connections.CONNECTED); mkerrors.GetCode(err) != ErrResultNotFoundCode {
+		t.Fatalf("status update after status-only delete: code = %q, want %q (err: %v)", mkerrors.GetCode(err), ErrResultNotFoundCode, err)
+	}
+
+	stored, err := cp.GetConnectionIncludingDeleted(saved.ID, "")
+	if err != nil {
+		t.Fatalf("read deletion record: %v", err)
+	}
+	if stored.Status != connections.DELETED || stored.DeletedAt.Valid {
+		t.Fatalf("stored status/deleted_at = %q/%v, want %q/unset", stored.Status, stored.DeletedAt, connections.DELETED)
+	}
+	if stored.CredentialID == nil || *stored.CredentialID != credID {
+		t.Fatalf("credential link = %v, want %v untouched", stored.CredentialID, credID)
+	}
+	if _, ok := stored.Metadata["pinned"]; !ok {
+		t.Fatalf("metadata = %v, want pinned untouched", stored.Metadata)
+	}
+
+	// API-delete record: rejected status update errors too.
+	if _, err := cp.DeleteConnectionById(saved.ID); err != nil {
+		t.Fatalf("api delete: %v", err)
+	}
+	if _, err := cp.UpdateConnectionStatusByID(saved.ID, connections.CONNECTED); mkerrors.GetCode(err) != ErrResultNotFoundCode {
+		t.Fatalf("status update after api delete: code = %q, want %q (err: %v)", mkerrors.GetCode(err), ErrResultNotFoundCode, err)
+	}
+}

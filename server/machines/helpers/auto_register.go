@@ -270,7 +270,7 @@ func (arh *AutoRegistrationHelper) handleRegistration(sysID *core.Uuid, data mod
 			return
 		}
 
-		ctx := context.WithValue(baseCtx, models.UserCtxKey, &models.User{ID: userID})
+		ctx := machines.WithAutoRegistration(context.WithValue(baseCtx, models.UserCtxKey, &models.User{ID: userID}))
 		ctx = context.WithValue(ctx, models.SystemIDKey, sysID)
 		ctx = context.WithValue(ctx, models.TokenCtxKey, data.MeshsyncDataHandler.Token)
 
