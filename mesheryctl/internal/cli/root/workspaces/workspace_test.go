@@ -44,7 +44,7 @@ func TestWorkspaces(t *testing.T) {
 			ExpectedResponse: "",
 			ExpectError:      true,
 			IsOutputGolden:   false,
-			ExpectedError:    utils.ErrInvalidArgument(fmt.Errorf("'%s' is an invalid subcommand. Please provide required options from [create, list, view]. Use 'mesheryctl workspace --help' to display usage guide", "invalidCommand")),
+			ExpectedError:    utils.ErrInvalidArgument(fmt.Errorf("'%s' is an invalid subcommand. Please provide required options from [create, environment, list, view]. Use 'mesheryctl workspace --help' to display usage guide", "invalidCommand")),
 		},
 		{
 			Name:             "Given invalid subcommand name with extra arguments trigger an invalid subcommand error",
@@ -54,7 +54,7 @@ func TestWorkspaces(t *testing.T) {
 			ExpectedResponse: "",
 			ExpectError:      true,
 			IsOutputGolden:   false,
-			ExpectedError:    utils.ErrInvalidArgument(fmt.Errorf("'%s' is an invalid subcommand. Please provide required options from [create, list, view]. Use 'mesheryctl workspace --help' to display usage guide", "invalidCommand")),
+			ExpectedError:    utils.ErrInvalidArgument(fmt.Errorf("'%s' is an invalid subcommand. Please provide required options from [create, environment, list, view]. Use 'mesheryctl workspace --help' to display usage guide", "invalidCommand")),
 		},
 		{
 			Name:             "Given a valid subcommand with extra arguments the subcommand reports them",
