@@ -1,0 +1,222 @@
+"""Exercise deploy-design.sh against a local HTTP server and kubectl stand-in."""
+
+import http.server
+import json
+import os
+from pathlib import Path
+import socket
+import subprocess
+import tempfile
+import threading
+import unittest
+
+
+SCRIPT = Path(__file__).with_name("deploy-design.sh").resolve()
+DESIGN = Path(__file__).with_name("deploy-design.yaml").resolve()
+
+
+def free_port():
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+        sock.bind(("127.0.0.1", 0))
+        return sock.getsockname()[1]
+
+
+class DeployDesignScriptTest(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.work = Path(directory.name)
+        self.port = free_port()
+        self.state = {
+            "requests": [],
+            "registry_calls": 0,
+            "deploy_status": 200,
+            "undeploy_status": 200,
+            "delay_registry": 0,
+        }
+        state = self.state
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def log_message(self, format, *args):
+                pass
+
+            def do_GET(self):
+                if self.path.startswith("/api/registry/models/kubernetes/components/"):
+                    kind = self.path.split("/components/")[1].split("?")[0]
+                    state["registry_calls"] += 1
+                    ready = state["registry_calls"] > state["delay_registry"]
+                    body = {"components": [{"component": {"kind": kind}}] if ready else []}
+                    self._reply(200, body)
+                    return
+                self._reply(404, {"error": "not found"})
+
+            def do_POST(self):
+                self._handle_pattern("POST", state["deploy_status"])
+
+            def do_DELETE(self):
+                self._handle_pattern("DELETE", state["undeploy_status"])
+
+            def _handle_pattern(self, method, status):
+                length = int(self.headers.get("Content-Length", "0"))
+                raw = self.rfile.read(length)
+                state["requests"].append(
+                    {
+                        "method": method,
+                        "path": self.path,
+                        "cookie": self.headers.get("Cookie"),
+                        "body": json.loads(raw.decode("utf-8")),
+                    }
+                )
+                self._reply(status, {"ok": status == 200})
+
+            def _reply(self, status, body):
+                data = json.dumps(body).encode("utf-8")
+                self.send_response(status)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+
+        self.server = http.server.ThreadingHTTPServer(("127.0.0.1", self.port), Handler)
+        self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
+        self.thread.start()
+        self.addCleanup(self.server.server_close)
+        self.addCleanup(self.server.shutdown)
+
+        self.pid_file = self.work / "pf.pid"
+        kubectl = self.work / "kubectl"
+        kubectl.write_text(
+            f"""#!/bin/sh
+set -eu
+if [ "$1" = "--namespace" ] && [ "$3" = "port-forward" ]; then
+    if [ "${{FAKE_PF_EXIT:-0}}" = "1" ]; then
+        exit 1
+    fi
+    echo $$ > "{self.pid_file}"
+    trap 'exit 0' TERM INT
+    while :; do sleep 0.2; done
+fi
+if [ "$1" = "get" ] && [ "$2" = "namespace" ]; then
+    [ "${{FAKE_MISSING_NS:-0}}" = "1" ] && exit 1
+    printf 'NAME STATUS AGE\\ndesign-deploy-test Active 0s\\n'
+    exit 0
+fi
+if [ "$1" = "--namespace" ] && [ "$3" = "get" ]; then
+    case "$4" in
+        configmap)
+            if [ "${{5:-}}" = "settings" ] && [ "${{6:-}}" = "-o" ]; then
+                printf '%s' "${{FAKE_GREETING-hello}}"
+                exit 0
+            fi
+            printf 'NAME DATA AGE\\nsettings 1 0s\\n'
+            exit 0
+            ;;
+        deployment)
+            if [ "${{5:-}}" = "web" ] && [ "${{6:-}}" = "-o" ]; then
+                case "$7" in
+                    "jsonpath={{.spec.template.spec.containers[0].image}}")
+                        printf '%s' "${{FAKE_IMAGE-nginx:1.14.2}}"
+                        ;;
+                    "jsonpath={{.spec.replicas}}")
+                        printf '%s' "${{FAKE_REPLICAS-2}}"
+                        ;;
+                    *) exit 2 ;;
+                esac
+                exit 0
+            fi
+            printf 'NAME READY UP-TO-DATE AVAILABLE AGE\\nweb 0/2 2 0 0s\\n'
+            exit 0
+            ;;
+        configmap,deployment)
+            exit 0
+            ;;
+    esac
+fi
+if [ "$1" = "--namespace" ] && [ "$3" = "wait" ]; then
+    [ "${{FAKE_WAIT_FAIL:-0}}" = "1" ] && exit 1
+    exit 0
+fi
+if [ "$1" = "wait" ]; then
+    [ "${{FAKE_NS_WAIT_FAIL:-0}}" = "1" ] && exit 1
+    exit 0
+fi
+echo "unexpected kubectl args: $*" >&2
+exit 2
+"""
+        )
+        kubectl.chmod(0o755)
+        self.env = dict(
+            os.environ,
+            PATH=f"{self.work}:{os.environ['PATH']}",
+            PORT=str(self.port),
+            PORT_FORWARD_TRIES="10",
+            PORT_FORWARD_INTERVAL="0.05",
+            REGISTRY_TRIES="3",
+            REGISTRY_INTERVAL="0.05",
+        )
+
+    def run_script(self, **overrides):
+        return subprocess.run(
+            [str(SCRIPT)],
+            env={**self.env, **overrides},
+            capture_output=True,
+            text=True,
+            timeout=15,
+        )
+
+    def test_deploy_verify_undeploy_happy_path(self):
+        self.state["delay_registry"] = 1
+        result = self.run_script()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("ok: the design was deployed, matched and removed", result.stdout)
+        self.assertNotIn("Failed to connect", result.stderr)
+
+        expected_design = DESIGN.read_text()
+        self.assertEqual(len(self.state["requests"]), 2)
+        post, delete = self.state["requests"]
+        self.assertEqual(post["method"], "POST")
+        self.assertEqual(post["path"], "/api/pattern/deploy?contexts=all")
+        self.assertEqual(post["cookie"], "meshery-provider=Local;")
+        self.assertEqual(post["body"], {"patternFile": expected_design})
+        self.assertEqual(delete["method"], "DELETE")
+        self.assertEqual(delete["path"], "/api/pattern/deploy?contexts=all")
+        self.assertEqual(delete["body"], {"patternFile": expected_design})
+
+        pf_pid = int(self.pid_file.read_text().strip())
+        with self.assertRaises(ProcessLookupError):
+            os.kill(pf_pid, 0)
+
+    def test_fails_when_configmap_data_differs(self):
+        result = self.run_script(FAKE_GREETING="")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("the ConfigMap's data is '' in the cluster, the design says 'hello'", result.stderr)
+
+    def test_fails_when_deployment_image_differs(self):
+        result = self.run_script(FAKE_IMAGE="nginx:latest")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("the image is 'nginx:latest' in the cluster, the design says 'nginx:1.14.2'", result.stderr)
+
+    def test_fails_when_replicas_differ(self):
+        result = self.run_script(FAKE_REPLICAS="1")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("the number of replicas is '1' in the cluster, the design says '2'", result.stderr)
+
+    def test_fails_when_deploy_returns_non_200(self):
+        self.state["deploy_status"] = 500
+        result = self.run_script()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("deploy answered 500", result.stderr)
+
+    def test_fails_when_undeploy_leaves_object(self):
+        result = self.run_script(FAKE_WAIT_FAIL="1")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("configmap/settings is still in the cluster", result.stderr)
+
+    def test_fails_fast_when_port_forward_exits(self):
+        result = self.run_script(FAKE_PF_EXIT="1", PORT=str(free_port()))
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("kubectl port-forward exited before becoming ready", result.stderr)
+
+
+if __name__ == "__main__":
+    unittest.main()
