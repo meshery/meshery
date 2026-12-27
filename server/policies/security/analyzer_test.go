@@ -117,6 +117,7 @@ func TestAnalyze_GuardsWildcardsAndSerialization(t *testing.T) {
 
 	// Unpatched graph edge must not bind a mismatched RoleBinding; witness path stays on one branch;
 	// explicit empty subjects blocks spec.subjects fallback; cross-ns workload edge is ignored; omitted SA defaults to "default".
+	approved, pending := relationship.Approved, relationship.Pending
 	crID, rbID := uuid.FromStringOrNil("00000000-0000-4000-8000-000000000041"), uuid.FromStringOrNil("00000000-0000-4000-8000-000000000042")
 	saAID, saBID := uuid.FromStringOrNil("00000000-0000-4000-8000-000000000043"), uuid.FromStringOrNil("00000000-0000-4000-8000-000000000044")
 	devPodID := uuid.FromStringOrNil("00000000-0000-4000-8000-000000000045")
@@ -127,13 +128,17 @@ func TestAnalyze_GuardsWildcardsAndSerialization(t *testing.T) {
 				"metadata": map[string]interface{}{"name": "other-rb", "namespace": "prod"},
 				"roleRef":  map[string]interface{}{"kind": "Role", "name": "different"},
 			}, false),
+			makeComp("00000000-0000-4000-8000-000000000049", "RoleBinding", "bad-group-rb", map[string]interface{}{
+				"metadata": map[string]interface{}{"name": "bad-group-rb", "namespace": "prod"},
+				"roleRef":  map[string]interface{}{"apiGroup": "apps", "kind": "ClusterRole", "name": "unbound"},
+			}, false),
 		},
-		Relationships: []*relationship.RelationshipDefinition{{Selectors: &relationship.SelectorSet{{Allow: relationship.Selector{
+		Relationships: []*relationship.RelationshipDefinition{{Status: &approved, Selectors: &relationship.SelectorSet{{Allow: relationship.Selector{
 			From: []relationship.SelectorItem{{ID: &crID}}, To: []relationship.SelectorItem{{ID: &rbID}},
 		}}}}},
 	})
 	if crb.Findings[0].Severity != SeverityCritical || crb.Findings[0].Scope != "cluster" {
-		t.Fatalf("unpatched edge downgraded ClusterRole: %+v", crb.Findings[0])
+		t.Fatalf("unpatched edge or incompatible apiGroup downgraded ClusterRole: %+v", crb.Findings[0])
 	}
 
 	branch := Analyze(design.PatternFile{
@@ -159,7 +164,7 @@ func TestAnalyze_GuardsWildcardsAndSerialization(t *testing.T) {
 			makeComp("00000000-0000-4000-8000-000000000048", "Pod", "api", map[string]interface{}{"metadata": map[string]interface{}{"name": "api", "namespace": "prod"}, "spec": map[string]interface{}{}}, false),
 			makeComp(devPodID.String(), "Pod", "dev-api", map[string]interface{}{"metadata": map[string]interface{}{"name": "dev-api", "namespace": "dev"}, "spec": map[string]interface{}{}}, false),
 		},
-		Relationships: []*relationship.RelationshipDefinition{{Selectors: &relationship.SelectorSet{{Allow: relationship.Selector{
+		Relationships: []*relationship.RelationshipDefinition{{Status: &approved, Selectors: &relationship.SelectorSet{{Allow: relationship.Selector{
 			From: []relationship.SelectorItem{{ID: &saAID}}, To: []relationship.SelectorItem{{ID: &devPodID}},
 		}}}}},
 	})
@@ -169,7 +174,6 @@ func TestAnalyze_GuardsWildcardsAndSerialization(t *testing.T) {
 	}
 
 	// Regression: stable path tie-breaker, explicit serviceAccountName overriding approved edges, and pending edge ignored.
-	approved, pending := relationship.Approved, relationship.Pending
 	podPID, podQID := uuid.FromStringOrNil("00000000-0000-4000-8000-000000000051"), uuid.FromStringOrNil("00000000-0000-4000-8000-000000000052")
 	saExplicitID, podExplicitID, podPendingID := uuid.FromStringOrNil("00000000-0000-4000-8000-000000000053"), uuid.FromStringOrNil("00000000-0000-4000-8000-000000000054"), uuid.FromStringOrNil("00000000-0000-4000-8000-000000000055")
 	roleTie := makeComp(crID.String(), "Role", "w", map[string]interface{}{"metadata": map[string]interface{}{"name": "w", "namespace": "prod"}, "rules": wildcardRules()}, false)

@@ -195,7 +195,9 @@ func bindingMatchesRole(b, role *component.ComponentDefinition) bool {
 		raw = asMap(b.Configuration["spec"])["roleRef"]
 	}
 	ref := asMap(raw)
-	return asString(ref["kind"]) == role.Component.Kind && asString(ref["name"]) == compName(role)
+	group, hasGroup := ref["apiGroup"]
+	groupOK := !hasGroup || asString(group) == "rbac.authorization.k8s.io"
+	return groupOK && asString(ref["kind"]) == role.Component.Kind && asString(ref["name"]) == compName(role)
 }
 
 func bindingMatchesSA(b, sa *component.ComponentDefinition) (bool, bool) {
