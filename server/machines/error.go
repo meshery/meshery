@@ -16,25 +16,75 @@ const (
 )
 
 func ErrInvalidTransition(from, to StateType) error {
-	return errors.New(ErrInvalidTransitionCode, errors.Alert, []string{fmt.Sprintf("transition restricted from \"%s\" to \"%s\"", from, to)}, []string{}, []string{}, []string{})
+	return errors.New(
+		ErrInvalidTransitionCode,
+		errors.Alert,
+		[]string{fmt.Sprintf("transition restricted from \"%s\" to \"%s\"", from, to)},
+		[]string{},
+		[]string{},
+		[]string{},
+	)
 }
 
 func ErrInvalidTransitionEvent(from StateType, event EventType) error {
-	return errors.New(ErrInvalidTransitionEventCode, errors.Alert, []string{fmt.Sprintf("unsupported transition event received \"%s\" for the state \"%s\"", event, from)}, []string{}, []string{}, []string{})
+	return errors.New(
+		ErrInvalidTransitionEventCode,
+		errors.Alert,
+		[]string{fmt.Sprintf("unsupported transition event received \"%s\" for the state \"%s\"", event, from)},
+		[]string{},
+		[]string{},
+		[]string{},
+	)
 }
 
 func ErrInititalizeK8sMachine(err error) error {
-	return errors.New(ErrInititalizeK8sMachineCode, errors.Alert, []string{"Provided connection id is invalid"}, []string{err.Error()}, []string{"Provided ID is not a valid uuid."}, []string{"Hard delete and reinitialise the connection process."})
+	return errors.New(
+		ErrInititalizeK8sMachineCode,
+		errors.Alert,
+		[]string{"Provided connection id is invalid"},
+		[]string{errorMessage(err)},
+		[]string{"Provided ID is not a valid uuid."},
+		[]string{"Hard delete and reinitialise the connection process."},
+	)
 }
 
 func ErrAssertMachineCtx(err error) error {
-	return errors.New(ErrAssetMachineCtxCode, errors.Alert, []string{"type assertion of context to *kubernetes.MachineCtx failed"}, []string{err.Error()}, []string{"The machine context has become invalid."}, []string{"Retry the operation or try archiving and reinitializing the connection"})
+	return errors.New(
+		ErrAssetMachineCtxCode,
+		errors.Alert,
+		[]string{"type assertion of context to *kubernetes.MachineCtx failed"},
+		[]string{errorMessage(err)},
+		[]string{"The machine context has become invalid."},
+		[]string{"Retry the operation or try archiving and reinitializing the connection"},
+	)
 }
 
 func ErrInvalidType(err error) error {
-	return errors.New(ErrInvalidTypeCode, errors.Alert, []string{"Provided connection id is invalid"}, []string{err.Error()}, []string{"Provided ID is not a valid uuid."}, []string{"Hard delete and reinitialise the connection process."})
+	return errors.New(
+		ErrInvalidTypeCode,
+		errors.Alert,
+		[]string{"Provided value type is invalid"},
+		[]string{errorMessage(err)},
+		[]string{"The provided value does not have the expected type."},
+		[]string{"Provide a value with the expected type and retry the operation."},
+	)
 }
 
 func ErrConnectionNotFound(id string) error {
-	return errors.New(ErrConnectionNotFoundCode, errors.Alert, []string{fmt.Sprintf("No connection found with id \"%s\" while updating its status.", id)}, []string{"The provider returned no connection for the given id without reporting an error."}, []string{"The connection may have been deleted, or the persisted record is missing."}, []string{"Reinitialise the connection, or verify the connection id exists in the provider."})
+	return errors.New(
+		ErrConnectionNotFoundCode,
+		errors.Alert,
+		[]string{fmt.Sprintf("No connection found with id \"%s\" while updating its status.", id)},
+		[]string{"The provider returned no connection for the given id without reporting an error."},
+		[]string{"The connection may have been deleted, or the persisted record is missing."},
+		[]string{"Reinitialise the connection, or verify the connection id exists in the provider."},
+	)
+}
+
+func errorMessage(err error) string {
+	if err == nil {
+		return ""
+	}
+
+	return err.Error()
 }
