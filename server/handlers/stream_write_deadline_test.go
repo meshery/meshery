@@ -15,6 +15,8 @@ import (
 	"github.com/gofrs/uuid"
 	"github.com/gorilla/mux"
 	"github.com/meshery/meshery/server/models"
+	_events "github.com/meshery/meshkit/utils/events"
+	"github.com/meshery/schemas/models/core"
 )
 
 // The server sets no WriteTimeout, so every long-lived SSE stream must bound
@@ -175,7 +177,7 @@ func TestWriteEventStream_BoundsEveryWrite(t *testing.T) {
 	rec := newDeadlineRecorder()
 	done := make(chan struct{})
 	go func() {
-		writeEventStream(ctx, rec, respChan, newTestLogger(t), rec)
+		writeEventStream(ctx, rec, respChan, newTestLogger(t), rec, nil)
 		close(done)
 	}()
 
@@ -192,6 +194,52 @@ func TestWriteEventStream_BoundsEveryWrite(t *testing.T) {
 
 	_, ops := rec.snapshot()
 	requireDeadlineBeforeEveryWrite(t, ops, eventStreamWriteTimeout)
+}
+
+func TestEventStreamHandlers_BoundHeaderFlush(t *testing.T) {
+	systemID := core.Uuid(uuid.Must(uuid.NewV4()))
+	tests := []struct {
+		name string
+		run  func(*deadlineRecorder)
+	}{
+		{
+			name: "legacy adapter stream",
+			run: func(rec *deadlineRecorder) {
+				ctx, cancel := context.WithCancel(context.Background())
+				cancel()
+				h := &Handler{
+					config:       &models.HandlerConfig{},
+					log:          newTestLogger(t),
+					SystemID:     &systemID,
+					EventsBuffer: _events.NewEventStreamer(),
+				}
+				req := httptest.NewRequest(http.MethodGet, "/api/system/adapter/events", nil).WithContext(ctx)
+				h.EventStreamHandler(rec, req, &models.Preference{}, &models.User{ID: uuid.Must(uuid.NewV4())}, nil)
+			},
+		},
+		{
+			name: "per-user event stream",
+			run: func(rec *deadlineRecorder) {
+				ctx, cancel := context.WithCancel(context.Background())
+				cancel()
+				h := &Handler{
+					config: &models.HandlerConfig{EventBroadcaster: models.NewBroadcaster("Events")},
+					log:    newTestLogger(t),
+				}
+				req := httptest.NewRequest(http.MethodGet, "/api/system/events/subscribe", nil).WithContext(ctx)
+				h.SubscribeEventsHandler(rec, req, nil, &models.User{ID: uuid.Must(uuid.NewV4())}, nil)
+			},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			rec := newDeadlineRecorder()
+			tt.run(rec)
+			_, ops := rec.snapshot()
+			requireDeadlineBeforeEveryWrite(t, ops, eventStreamWriteTimeout)
+		})
+	}
 }
 
 // TestLoadTestHandler_BoundsEveryWrite runs a one-second load test through

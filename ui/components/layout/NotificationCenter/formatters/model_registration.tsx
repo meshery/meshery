@@ -248,7 +248,7 @@ export const ModelImportedSection = ({
               </Typography>
               {!isEntityFile && (
                 <TitleLink
-                  href={`settings?settingsCategory=Registry&tab=Models&searchText=${modelName}`}
+                  href={`/settings?settingsCategory=Registry&tab=Models&searchText=${encodeURIComponent(modelName)}`}
                   target="_self"
                 >
                   Registry

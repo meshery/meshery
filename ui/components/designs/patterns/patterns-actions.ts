@@ -225,13 +225,13 @@ export function createPatternsActions(deps) {
   }
 
   async function handleSubmit({ data, id, name, type, metadata, catalogData }) {
-    updateProgress({ showProgress: true });
     if (type === FILE_OPS.DELETE) {
       const response = await showModal(1, name);
-      if (response == 'CANCEL') {
+      if (!response || response === 'CANCEL') {
         updateProgress({ showProgress: false });
         return;
       }
+      updateProgress({ showProgress: true });
       deletePatternFile({
         id: id,
       })
@@ -249,6 +249,7 @@ export function createPatternsActions(deps) {
     }
 
     if (type === FILE_OPS.UPDATE) {
+      updateProgress({ showProgress: true });
       const design = yaml.load(data);
 
       updatePattern({
@@ -271,6 +272,7 @@ export function createPatternsActions(deps) {
     }
 
     if (type === FILE_OPS.FILE_UPLOAD || type === FILE_OPS.URL_UPLOAD) {
+      updateProgress({ showProgress: true });
       let body;
       if (type === FILE_OPS.FILE_UPLOAD) {
         body = JSON.stringify({
@@ -341,7 +343,7 @@ export function createPatternsActions(deps) {
     const jsonPatterns = JSON.stringify(patterns);
 
     updateProgress({ showProgress: true });
-    deletePattern({
+    return deletePattern({
       deleteBody: jsonPatterns,
     })
       .unwrap()
@@ -355,14 +357,16 @@ export function createPatternsActions(deps) {
           getPatterns();
           resetSelectedRowData()();
         }, 1200);
+        return true;
       })
       .catch((error) => {
         updateProgress({ showProgress: false });
         handleError(ACTION_TYPES.DELETE_PATTERN)(error);
+        return false;
       });
   }
 
-  const handleDownload = (e, design, source_type, params) => {
+  const handleDownload = async (e, design, source_type, params) => {
     e.stopPropagation();
     updateProgress({ showProgress: true });
     try {
@@ -371,7 +375,7 @@ export function createPatternsActions(deps) {
       }
       let id = design.id;
       let name = design.name;
-      downloadContent({ id, name, type: 'pattern', source_type, params });
+      await downloadContent({ id, name, type: 'pattern', source_type, params });
       notify({ message: `"${name}" design downloaded`, event_type: EVENT_TYPES.INFO });
     } catch (error) {
       const errorMessage = error instanceof Error ? error.message : String(error);

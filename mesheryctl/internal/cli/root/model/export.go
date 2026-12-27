@@ -21,7 +21,7 @@ type exportModelFlags struct {
 	OutputLocation       string `json:"output-location" validate:"required,dirpath"`
 	OutputType           string `json:"output-type" validate:"required,oneof=oci tar"`
 	Page                 int    `json:"page" validate:"omitempty,min=1"`
-	Version              string `json:"version" validate:"omitempty,semver"`
+	Version              string `json:"version" validate:"omitempty,registrysemver"`
 }
 
 type outputDetail struct {
@@ -34,18 +34,18 @@ var (
 	exportModelFlagsProvided exportModelFlags
 )
 
-// mesheryctl model export <designname>
+// mesheryctl model export [model-name]
 var exportModelCmd = &cobra.Command{
-	Use:   "export",
+	Use:   "export [model-name]",
 	Short: "Export registered models",
 	Long: `Export the registered model to the specified output type
 Find more information at: https://docs.meshery.io/reference/mesheryctl/model/export`,
 	Example: `
-// Export a model by name 
-mesheryctl model export [model-name] -o [oci|tar]  (default is oci)
+// Export a model by name (default output type is oci)
+mesheryctl model export [model-name] -o [oci|tar]
 
-// Export a model by name in JSON type
-mesheryctl model export [model-name] -t [yaml|json] (default is YAML)
+// Export a model by name in JSON type (default is YAML)
+mesheryctl model export [model-name] -t [yaml|json]
 
 // Export a model by name in YAML type in a specific location
 mesheryctl model export [model-name] -l [path-to-location]
@@ -54,9 +54,13 @@ mesheryctl model export [model-name] -l [path-to-location]
 mesheryctl model export [model-name] --discard-components --discard-relationships
 
 // Export a model version by name in YAML type
-mesheryctl model export [model-name] --version [version (ex: v0.7.3)]
+mesheryctl model export meshery-core --version 0.7.2
 `,
 	PreRunE: func(cmd *cobra.Command, args []string) error {
+		// Output format and output type are case-insensitive, as in the rest of
+		// the CLI; the oneof tags above are not, so normalize both values first.
+		exportModelFlagsProvided.OutputFormat = strings.ToLower(strings.TrimSpace(exportModelFlagsProvided.OutputFormat))
+		exportModelFlagsProvided.OutputType = strings.ToLower(strings.TrimSpace(exportModelFlagsProvided.OutputType))
 		return mesheryctlflags.ValidateCmdFlags(cmd, &exportModelFlagsProvided)
 	},
 	Args: func(_ *cobra.Command, args []string) error {
@@ -101,7 +105,7 @@ mesheryctl model export [model-name] --version [version (ex: v0.7.3)]
 			extension = "tar.gz"
 		}
 
-		exportedModelPath = filepath.Join(output.Path, fmt.Sprintf("%s.%s", modelName, extension))
+		exportedModelPath = filepath.Join(output.Path, buildModelCompileImageName(modelName, exportModelFlagsProvided.Version, extension))
 
 		err = os.WriteFile(exportedModelPath, exportedModelData, 0o644)
 		if err != nil {
@@ -124,5 +128,5 @@ func init() {
 	// The export API does not paginate: it always exports a single model, so
 	// --page never had an effect. Keep it, deprecated, so existing scripts keep working.
 	_ = exportModelCmd.Flags().MarkDeprecated("page", "it has no effect, because model export always exports a single model; it will be removed in a future release")
-	exportModelCmd.Flags().StringVarP(&exportModelFlagsProvided.Version, "version", "", "", "(optional) model version to export (default = \"\", format: vX.X.X)")
+	exportModelCmd.Flags().StringVarP(&exportModelFlagsProvided.Version, "version", "", "", "(optional) exact registered model version (e.g. 0.7.2 or v0.7.2)")
 }

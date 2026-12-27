@@ -64,6 +64,7 @@ Type in **Filter Notifications** to search, or filter by **severity**, **status*
 
 - **Mark as read or unread:** select notifications and click **Mark selected notifications as read** or **Mark selected notifications as unread**.
 - **Delete:** select notifications and click **Delete selected notifications**, or delete a single one from its own menu.
+- **Clear all notifications:** delete every notification, including read notifications and those hidden by filters or not loaded yet. If deletion fails, use **Retry** to continue.
 - **Share:** open a notification's share menu to send it to teammates or post it.
 
 <a href="./images/notification-share.png">
@@ -113,10 +114,24 @@ Meshery shows the user's avatar when the event carries a user ID and Meshery can
 
 </details>
 
+## Read events from the command line
+
+`mesheryctl event list` shows the same events in a terminal, newest first. It takes the severity, status, category and action filters described above:
+
+```bash
+# Failures only
+mesheryctl event list --severity error,critical
+
+# Unread events about connections
+mesheryctl event list --category connection --status unread
+```
+
+Add `--output-format json` for the full events, including the details of an error. See the [command reference]({{< ref "reference/mesheryctl/event/list.md" >}}) for all options.
+
 ## How long Meshery keeps notifications
 
 Your provider decides how long notifications are retained. To clear notifications sooner, delete them.
 
-For how the Notification Center is built, see the [contributor guide]({{< ref "project/contributing/ui/notification-center.md" >}}).
+For how the Notification Center is built, see the [contributor guide]({{< ref "project/contributing/ui/notification-center/index.md" >}}).
 
 {{< related-discussions tag="meshery" >}}

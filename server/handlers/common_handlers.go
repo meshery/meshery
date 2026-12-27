@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"net/url"
 	"path/filepath"
 
 	"github.com/meshery/meshery/server/core"
@@ -88,11 +87,7 @@ func (h *Handler) DownloadHandler(responseWriter http.ResponseWriter, request *h
 // asAttachment is true it sets a Content-Disposition header so browsers download
 // the file instead of rendering it inline.
 func (h *Handler) serveFile(responseWriter http.ResponseWriter, request *http.Request, asAttachment bool) {
-	filePath, err := url.QueryUnescape(request.URL.Query().Get("file"))
-	if err != nil {
-		writeMeshkitError(responseWriter, ErrInvalidFileRequest(err), http.StatusBadRequest)
-		return
-	}
+	filePath := request.URL.Query().Get("file")
 
 	// SafeOpenFile validates and opens in one step, so there is no window in
 	// which a validated path could be swapped for a symlink before opening.

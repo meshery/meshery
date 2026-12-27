@@ -53,6 +53,7 @@ type stubActionProvider struct {
 
 	mx         sync.Mutex
 	dispatched []string
+	dryRun     []string
 	terminated error
 }
 
@@ -67,7 +68,11 @@ func (s *stubActionProvider) Log(_ string) {}
 
 func (s *stubActionProvider) GetRegistry() *registry.RegistryManager { return s.registry }
 
-func (s *stubActionProvider) DryRun(_ []*component.ComponentDefinition) (map[string]map[string]patterncore.DryRunResponseWrapper, error) {
+func (s *stubActionProvider) DryRun(comps []*component.ComponentDefinition) (map[string]map[string]patterncore.DryRunResponseWrapper, error) {
+	for _, comp := range comps {
+		s.dryRun = append(s.dryRun, comp.DisplayName)
+	}
+
 	return nil, nil
 }
 

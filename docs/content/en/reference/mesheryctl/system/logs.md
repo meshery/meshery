@@ -14,13 +14,14 @@ Print logs
 
 ## Synopsis
 
-Print history of Meshery's logs and begin tailing them.
+Print existing Meshery logs. Use --follow to continue streaming new log entries.
 
-It also shows the logs of a specific component.
+Pass a component name to print only that component's logs.
+If a component name matches multiple Kubernetes pods, use the full pod name.
 <pre class='codeblock-pre'>
 <div class='codeblock'>
 <div class='clipboardjs'>
-mesheryctl system logs [flags]
+mesheryctl system logs [component...] [flags]
 
 </div>
 </div>
@@ -28,7 +29,7 @@ mesheryctl system logs [flags]
 
 ## Examples
 
-Show logs (without tailing)
+Print existing Meshery logs
 <pre class='codeblock-pre'>
 <div class='codeblock'>
 <div class='clipboardjs'>
@@ -38,7 +39,7 @@ mesheryctl system logs
 </div>
 </pre> 
 
-Starts tailing Meshery server debug logs (works with components also)
+Continue streaming new log entries (works with components also)
 <pre class='codeblock-pre'>
 <div class='codeblock'>
 <div class='clipboardjs'>
@@ -48,10 +49,11 @@ mesheryctl system logs --follow
 </div>
 </pre> 
 
+Print existing logs for the named component, for example on a default Docker installation
 <pre class='codeblock-pre'>
 <div class='codeblock'>
 <div class='clipboardjs'>
-mesheryctl system logs meshery-istio
+mesheryctl system logs meshery
 
 </div>
 </div>

@@ -74,12 +74,15 @@ mesheryctl organization list --count
 }
 
 func processOrgData(orgs *models.OrganizationsPage) ([][]string, int64) {
-	var rows [][]string
+	if orgs == nil {
+		return [][]string{}, 0
+	}
+	rows := [][]string{}
 	for _, org := range orgs.Organizations {
 		rows = append(rows, []string{
 			org.ID.String(),
 			org.Name,
-			org.CreatedAt.Format("01-02-2006"),
+			utils.FormatTime(&org.CreatedAt, "2006-01-02 15:04:05", "N/A"),
 		})
 
 	}

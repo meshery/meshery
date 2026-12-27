@@ -23,6 +23,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"strings"
 
 	"github.com/meshery/meshery/mesheryctl/internal/cli/root/config"
 	"github.com/meshery/meshery/mesheryctl/pkg/utils"
@@ -30,7 +31,6 @@ import (
 	"github.com/meshery/meshkit/models/patterns"
 	pattern "github.com/meshery/schemas/models/v1beta3/design"
 
-	"github.com/meshery/schemas/models/core"
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
 )
@@ -43,23 +43,44 @@ var importCmd = &cobra.Command{
 	Short: "Import a Meshery design",
 	Long: `
 		Import Helm Charts, Kubernetes Manifest, Docker Compose or Meshery designs by passing
-		remote URL or local file system path to the file. Providing source type is optional.
+		remote URL or local file system path to the file.
+		When the server returns the saved design, component and relationship counts are printed to stderr.
 
-		YAML and TGZ (with helm only) format of file is accepted, if you are importing Meshery Design OCI file format is also supported
+		The --source-type (-s) flag is deprecated and accepted only for backward compatibility:
+		its value is ignored and the source type is detected automatically. It will be removed in
+		a future release.
+
+		YAML files and Meshery Design JSON files are accepted. Helm charts are
+		accepted as TGZ archives, and Meshery Design OCI images as TAR archives.
+		A gzip-compressed design archive (.tar.gz) is not supported; export it as
+		a plain TAR with 'mesheryctl design export --type oci'. ZIP archives are
+		supported for Kustomize packages.
+
+		The legacy 'mesheryctl app import' command is no longer available. Use this command to
+		import a Docker Compose application as a design.
 
 		If you are providing remote URL, it should be a direct URL to a downloadable file.
 		For example, if the file is stored on GitHub, the URL should be 'https://raw.githubusercontent.com/path-to-file'.
 	`,
 	Example: `
 // Import design manifest
-mesheryctl design import -f [file/URL] -s [source-type] -n [name]
+mesheryctl design import -f [file/URL] -n [name]
+
+// Import a Docker Compose application
+mesheryctl design import -f docker-compose.yaml -n my-app
+
+// Import a Kubernetes manifest
+mesheryctl design import -f deployment.yaml -n my-app
 
 mesheryctl design import -f design.tar
 mesheryctl design import -f design.yml -n design-name
-mesheryctl design import -f design.yml -s "Kubernetes Manifest" -n design-name
 	`,
 	Args: func(_ *cobra.Command, args []string) error {
-		const errMsg = "Usage: mesheryctl design import -f [file/URL] -s [source-type] -n [name]\n"
+		const errMsg = "Usage: mesheryctl design import -f [file/URL] -n [name]\n"
+		if len(args) != 0 {
+			return utils.ErrInvalidArgument(fmt.Errorf("design import does not accept positional arguments\n\n%s", errMsg))
+		}
+		file = strings.TrimSpace(file)
 		if file == "" {
 			utils.Log.Debug("File path not provided\n" + errMsg)
 			return ErrDesignFileNotProvided()
@@ -76,34 +97,15 @@ mesheryctl design import -f design.yml -s "Kubernetes Manifest" -n design-name
 
 		patternURL := mctlCfg.GetBaseMesheryURL() + "/api/pattern/import"
 
-		// If pattern file is passed via flags
-		if sourceType != "" {
-			validSourceTypes, err := getDesignSourceTypes()
-			if err != nil {
-				return err
-			}
-			if sourceType, err = retrieveProvidedSourceType(sourceType, validSourceTypes); err != nil {
-				return err
-			}
-		}
-
-		switch sourceType {
-		case "Helm Chart":
-			sourceType = string(core.HelmChart)
-		case "Kubernetes Manifest":
-			sourceType = string(core.K8sManifest)
-		case "Meshery Design":
-			sourceType = string(core.MesheryDesign)
-		case "Docker Compose":
-			sourceType = string(core.DockerCompose)
-		}
-
-		pattern, err := importPattern(sourceType, file, patternURL)
+		pattern, err := importPattern(file, patternURL)
 		if err != nil {
 			return err
 		}
 
 		utils.Log.Infof("The design file '%s' has been imported. Design ID: %s", pattern.Name, utils.TruncateID(utils.FormatUUID(pattern.ID, "N/A")))
+		if summary := designSummary(pattern.PatternFile); summary != "" {
+			cmd.PrintErrln(summary)
+		}
 
 		return nil
 	},
@@ -134,7 +136,7 @@ func marshalDesignImportBody(variant func(*pattern.MesheryPatternImportRequestBo
 
 // importPattern saves a design from a local file or a URL through
 // `POST /api/pattern/import`, named after the --name flag or else the file.
-func importPattern(sourceType string, file string, patternURL string) (*models.MesheryPattern, error) {
+func importPattern(file string, patternURL string) (*models.MesheryPattern, error) {
 	// If design name is not provided
 	// use file name as default
 	var patternName string
@@ -245,7 +247,8 @@ func postDesignImport(patternURL string, jsonValues []byte) (*models.MesheryPatt
 
 func init() {
 	importCmd.Flags().StringVarP(&file, "file", "f", "", "Path/URL to design file")
-	importCmd.Flags().StringVarP(&sourceType, "source-type", "s", "", "Type of source file (ex. manifest / compose / helm / design)")
+	importCmd.Flags().StringVarP(&sourceType, "source-type", "s", "", "Deprecated and ignored; the source type is detected automatically")
+	_ = importCmd.Flags().MarkDeprecated("source-type", "the source type is now detected automatically; this flag is ignored and will be removed in a future release")
 	importCmd.Flags().StringVarP(&name, "name", "n", "", "Name for the design file")
 }
 

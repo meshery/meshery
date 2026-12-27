@@ -1,9 +1,14 @@
 import { describe, it, expect, vi } from 'vitest';
 import eventsReducer, {
+  clearCurrentView,
+  clearEvents,
   pushEvent,
   pushEvents,
   setEvents,
   setLoadError,
+  selectEvents,
+  selectIsEventChecked,
+  selectIsEventVisible,
   toggleNotificationCenter,
   closeNotificationCenter,
   openNotificationCenter,
@@ -250,6 +255,45 @@ describe('events slice', () => {
     expect(state.current_view.load_error).toBe(true);
     state = eventsReducer(state, pushEvents([makeEvent()]));
     expect(state.current_view.load_error).toBe(false);
+  });
+
+  it('clearEvents empties normalized ids and entities', () => {
+    let state = eventsReducer(undefined, { type: 'unknown' });
+    state = eventsReducer(
+      state,
+      setEvents([makeEvent({ id: 'evt-1' }), makeEvent({ id: 'evt-2' })]),
+    );
+    expect(state.ids).toEqual(['evt-1', 'evt-2']);
+
+    state = eventsReducer(state, clearEvents());
+    expect(state.ids).toEqual([]);
+    expect(state.entities).toEqual({});
+    expect(selectEvents({ events: state })).toEqual([]);
+  });
+
+  it('clearCurrentView resets view metadata and empties normalized events', () => {
+    let state = eventsReducer(undefined, { type: 'unknown' });
+    state = eventsReducer(state, setEvents([makeEvent({ id: 'evt-1' })]));
+    state = eventsReducer(state, clearCurrentView());
+    expect(state.current_view.page).toBe(0);
+    expect(state.current_view.filters).toEqual({ initial: true });
+    expect(state.ids).toEqual([]);
+    expect(state.entities).toEqual({});
+    expect(selectEvents({ events: state })).toEqual([]);
+  });
+
+  it('selectIsEventChecked returns false safely for missing event ids and true when checked', () => {
+    let state = eventsReducer(undefined, { type: 'unknown' });
+    state = eventsReducer(state, pushEvent(makeEvent({ id: 'evt-1', checked: true })));
+    expect(selectIsEventChecked({ events: state }, 'missing-id')).toBe(false);
+    expect(selectIsEventChecked({ events: state }, 'evt-1')).toBe(true);
+  });
+
+  it('selectIsEventVisible returns false safely for missing event ids', () => {
+    let state = eventsReducer(undefined, { type: 'unknown' });
+    state = eventsReducer(state, pushEvent(makeEvent({ id: 'evt-1', status: 'unread' })));
+    expect(selectIsEventVisible({ events: state }, 'missing-id')).toBe(false);
+    expect(selectIsEventVisible({ events: state }, 'evt-1')).toBe(true);
   });
 });
 

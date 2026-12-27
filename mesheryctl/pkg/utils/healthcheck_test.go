@@ -1,13 +1,21 @@
 package utils
 
 import (
+	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"testing"
 
+	"github.com/docker/compose/v2/pkg/api"
+	"github.com/meshery/meshery/mesheryctl/internal/cli/root/config"
+	meshkitkube "github.com/meshery/meshkit/utils/kubernetes"
 	"github.com/spf13/viper"
 	"k8s.io/apimachinery/pkg/version"
+	"k8s.io/client-go/kubernetes"
+	"k8s.io/client-go/rest"
 )
 
 var versionCheck = []struct {
@@ -276,19 +284,12 @@ func TestIsMesheryRunning(t *testing.T) {
 		}))
 		defer server.Close()
 
-		tempConfig := filepath.Join(t.TempDir(), "config.yaml")
-		viper.Reset()
-		t.Cleanup(func() { viper.Reset() })
-		viper.SetConfigFile(tempConfig)
-		viper.Set("contexts.local.endpoint", server.URL)
-		viper.Set("current-context", "local")
-
 		transport := &trackingTransport{base: http.DefaultTransport}
 		previousTransport := http.DefaultClient.Transport
 		http.DefaultClient.Transport = transport
 		t.Cleanup(func() { http.DefaultClient.Transport = previousTransport })
 
-		running, err := IsMesheryRunning("docker")
+		running, err := IsMesheryRunning(&config.Context{Endpoint: server.URL, Platform: "docker"})
 		if err != nil {
 			t.Fatalf("unexpected error from IsMesheryRunning: %v", err)
 		}
@@ -306,22 +307,168 @@ func TestIsMesheryRunning(t *testing.T) {
 		}))
 		defer server.Close()
 
-		tempConfig := filepath.Join(t.TempDir(), "config.yaml")
-		viper.Reset()
-		t.Cleanup(func() { viper.Reset() })
-		viper.SetConfigFile(tempConfig)
-		viper.Set("contexts.local.endpoint", server.URL)
-		viper.Set("current-context", "local")
-
 		transport := &trackingTransport{base: http.DefaultTransport}
 		previousTransport := http.DefaultClient.Transport
 		http.DefaultClient.Transport = transport
 		t.Cleanup(func() { http.DefaultClient.Transport = previousTransport })
 
-		_, _ = IsMesheryRunning("invalid-platform")
+		_, _ = IsMesheryRunning(&config.Context{Endpoint: server.URL, Platform: "invalid-platform"})
 
 		if transport.body == nil || !transport.body.closed {
 			t.Fatal("expected the health-check response body to be closed on non-200 response")
 		}
 	})
+	t.Run("Checks the given context, not the saved current-context", func(t *testing.T) {
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.WriteHeader(http.StatusOK)
+		}))
+		defer server.Close()
+
+		viper.Reset()
+		t.Cleanup(func() { viper.Reset() })
+		viper.Set("contexts.local.endpoint", "http://127.0.0.1:1")
+		viper.Set("current-context", "local")
+
+		running, err := IsMesheryRunning(&config.Context{Endpoint: server.URL, Platform: "invalid-platform"})
+		if err != nil {
+			t.Fatalf("unexpected error from IsMesheryRunning: %v", err)
+		}
+		if !running {
+			t.Error("expected the given context's endpoint to be checked")
+		}
+	})
+}
+
+func TestIsMesheryRunningContextRespectsCancelledContext(t *testing.T) {
+	_ = SetupMeshkitLoggerTesting(t, false)
+	called := false
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		called = true
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer server.Close()
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	running, err := IsMesheryRunningContext(ctx, &config.Context{Endpoint: server.URL, Platform: "invalid-platform"})
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if running {
+		t.Fatal("expected running=false when context is cancelled")
+	}
+	if called {
+		t.Fatal("cancelled context still reached server endpoint")
+	}
+}
+
+type cancelCheckingCompose struct {
+	api.Compose
+	endpoint string
+}
+
+func (c cancelCheckingCompose) Ps(ctx context.Context, _ string, _ api.PsOptions) ([]api.ContainerSummary, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.endpoint+"/containers/json", nil)
+	if err != nil {
+		return nil, err
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	SafeClose(resp.Body)
+	return nil, nil
+}
+
+func TestIsMesheryRunningContextRespectsCancelledContextDocker(t *testing.T) {
+	_ = SetupMeshkitLoggerTesting(t, false)
+	endpointCalled := false
+	endpointSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		endpointCalled = true
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer endpointSrv.Close()
+
+	dockerCalled := false
+	dockerSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		dockerCalled = true
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer dockerSrv.Close()
+
+	composePath := filepath.Join(t.TempDir(), "docker-compose.yaml")
+	if err := os.WriteFile(composePath, []byte("services:\n  meshery:\n    image: meshery/meshery:latest\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	origComposeFile := DockerComposeFile
+	DockerComposeFile = composePath
+	t.Cleanup(func() { DockerComposeFile = origComposeFile })
+
+	origNewCompose := newComposeClientFunc
+	newComposeClientFunc = func() (*ComposeClient, error) {
+		return &ComposeClient{service: cancelCheckingCompose{endpoint: dockerSrv.URL}}, nil
+	}
+	t.Cleanup(func() { newComposeClientFunc = origNewCompose })
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	running, err := IsMesheryRunningContext(ctx, &config.Context{Endpoint: endpointSrv.URL, Platform: "docker"})
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("err = %v, want context.Canceled", err)
+	}
+	if running {
+		t.Fatal("expected running=false when context is cancelled")
+	}
+	if endpointCalled {
+		t.Fatal("cancelled context reached Meshery endpoint")
+	}
+	if dockerCalled {
+		t.Fatal("cancelled context reached Docker fallback endpoint")
+	}
+}
+
+func TestIsMesheryRunningContextRespectsCancelledContextKubernetes(t *testing.T) {
+	_ = SetupMeshkitLoggerTesting(t, false)
+	endpointCalled := false
+	endpointSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		endpointCalled = true
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer endpointSrv.Close()
+
+	kubeCalled := false
+	kubeSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		kubeCalled = true
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer kubeSrv.Close()
+
+	origNewKube := newKubeClientFunc
+	newKubeClientFunc = func() (*meshkitkube.Client, error) {
+		cs, err := kubernetes.NewForConfig(&rest.Config{Host: kubeSrv.URL})
+		if err != nil {
+			return nil, err
+		}
+		return &meshkitkube.Client{KubeClient: cs}, nil
+	}
+	t.Cleanup(func() { newKubeClientFunc = origNewKube })
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	running, err := IsMesheryRunningContext(ctx, &config.Context{Endpoint: endpointSrv.URL, Platform: "kubernetes"})
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("err = %v, want context.Canceled", err)
+	}
+	if running {
+		t.Fatal("expected running=false when context is cancelled")
+	}
+	if endpointCalled {
+		t.Fatal("cancelled context reached Meshery endpoint")
+	}
+	if kubeCalled {
+		t.Fatal("cancelled context reached Kubernetes fallback endpoint")
+	}
 }

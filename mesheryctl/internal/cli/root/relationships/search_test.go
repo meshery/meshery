@@ -2,12 +2,16 @@ package relationships
 
 import (
 	"fmt"
+	"net/http"
+	"net/url"
 	"path/filepath"
 	"runtime"
 	"testing"
 
+	"github.com/jarcoal/httpmock"
 	mesheryctlflags "github.com/meshery/meshery/mesheryctl/internal/cli/pkg/flags"
 	"github.com/meshery/meshery/mesheryctl/pkg/utils"
+	"github.com/stretchr/testify/require"
 )
 
 func expectedSearchMissingFlagsError() error {
@@ -34,6 +38,12 @@ func TestSearch_WithoutFlags(t *testing.T) {
 		{
 			Name:          "Search with missing arguments",
 			Args:          []string{"search"},
+			ExpectError:   true,
+			ExpectedError: expectedSearchMissingFlagsError(),
+		},
+		{
+			Name:          "Search with only blank filters",
+			Args:          []string{"search", "--kind", "   ", "--model", " "},
 			ExpectError:   true,
 			ExpectedError: expectedSearchMissingFlagsError(),
 		},
@@ -95,6 +105,15 @@ func TestSearch_WithFlags(t *testing.T) {
 			IsOutputGolden:   true,
 		},
 		{
+			Name:             "Search registered relationships with a padded --model",
+			Args:             []string{"search", "--model", " kubernetes "},
+			URL:              "/api/registry/models/kubernetes/relationships",
+			Fixture:          "search.relationship.api.response.matching.result.golden",
+			ExpectedResponse: "search.relationship.output.matching.result.golden",
+			ExpectError:      false,
+			IsOutputGolden:   true,
+		},
+		{
 			Name:             "Search registered relationships with --page 0",
 			Args:             []string{"search", "--model", "kubernetes", "--page", "0"},
 			Fixture:          "search.relationship.api.response.matching.result.golden",
@@ -116,4 +135,29 @@ func TestSearch_WithFlags(t *testing.T) {
 
 	mesheryctlflags.InitValidators(RelationshipCmd)
 	utils.InvokeMesheryctlTestListCommand(t, update, RelationshipCmd, tests, currDir, "relationships")
+}
+
+// TestSearch_TrimsPaddedQueryFilters checks that --kind, --type and --subtype,
+// which are sent as query parameters rather than in the path, reach the server
+// trimmed.
+func TestSearch_TrimsPaddedQueryFilters(t *testing.T) {
+	testContext := utils.InitTestEnvironment(t)
+	_ = utils.SetupMeshkitLoggerTesting(t, false)
+	defer utils.StopMockery(t)
+	defer utils.ResetCommandFlags(RelationshipCmd, t)
+	mesheryctlflags.InitValidators(RelationshipCmd)
+	utils.TokenFlag = utils.GetToken(t)
+
+	var query url.Values
+	httpmock.RegisterResponder("GET", testContext.BaseURL+"/api/registry/relationships", func(req *http.Request) (*http.Response, error) {
+		query = req.URL.Query()
+		return httpmock.NewStringResponse(200, `{"page":0,"page_size":10,"total_count":0,"relationships":[]}`), nil
+	})
+
+	RelationshipCmd.SetArgs([]string{"search", "--kind", " edge ", "--type", " parent ", "--subtype", " alias "})
+	require.NoError(t, RelationshipCmd.Execute())
+
+	require.Equal(t, "edge", query.Get("kind"))
+	require.Equal(t, "parent", query.Get("type"))
+	require.Equal(t, "alias", query.Get("subType"))
 }

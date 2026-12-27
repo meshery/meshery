@@ -43,5 +43,3 @@ Both Telemetry modes share a common set of controls:
 - **Connection status** - a live indicator pings the connection and shows whether it is reachable, along with the detected server version.
 - **Time range** - a relative time-range selector (from the last 5 minutes up to the last 7 days) applied to every panel.
 - **Refresh** - refresh on demand, or set an auto-refresh interval.
-
-All panels on a board or grid are loaded in a single batched request per refresh, keeping the view responsive even with many panels.

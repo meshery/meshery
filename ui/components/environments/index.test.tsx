@@ -665,6 +665,19 @@ describe('Environments destructive confirmation scope', () => {
     return (value: string) => act(async () => resolveConfirmation(value));
   };
 
+  it('names the environment in the delete prompt without stray backticks', async () => {
+    showPrompt.mockResolvedValue('CANCEL');
+    const user = userEvent.setup();
+    render(<Environments />);
+
+    await user.click(screen.getByTestId('delete-btn-env-org-1'));
+
+    const { subtitle } = showPrompt.mock.calls[0][0];
+    const { container } = render(<>{subtitle}</>);
+    expect(container.textContent).toContain('Environment Name: Org 1 environment');
+    expect(container.textContent).not.toContain('`');
+  });
+
   it('does not run an individual delete after an organization round trip', async () => {
     const confirm = deferConfirmation();
     const user = userEvent.setup();
