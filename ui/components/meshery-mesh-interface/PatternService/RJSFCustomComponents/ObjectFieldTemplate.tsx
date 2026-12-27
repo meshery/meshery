@@ -79,6 +79,7 @@ const ObjectFieldTemplate = ({
 
   const CustomTitleField = ({ title: titleProp, id, description: descProp, properties }) => {
     const titleStr = safeStringTitle(titleProp ?? safeTitleStr);
+    const labelTitle = titleStr.trim();
     return (
       <Box sx={{ mb: 1, mt: 1 }} id={id}>
         <CssBaseline />
@@ -91,7 +92,7 @@ const ObjectFieldTemplate = ({
             >
               <IconButton
                 className="object-property-expand"
-                aria-label={`Add ${titleStr || 'property'}`}
+                aria-label={`Add ${labelTitle || 'property'}`}
                 onClick={typeof onAddProperty === 'function' ? onAddProperty : undefined}
                 disabled={disabled || readonly}
               >
@@ -111,7 +112,7 @@ const ObjectFieldTemplate = ({
               <Grid2>
                 <IconButton
                   className="object-property-expand"
-                  aria-label={`${show ? 'Collapse' : 'Expand'} ${titleStr || 'section'}`}
+                  aria-label={`${show ? 'Collapse' : 'Expand'} ${labelTitle || 'section'}`}
                   aria-expanded={show}
                   onClick={() => setShow(!show)}
                 >

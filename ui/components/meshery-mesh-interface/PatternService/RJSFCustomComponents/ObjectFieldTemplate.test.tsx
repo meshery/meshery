@@ -130,14 +130,31 @@ describe('ObjectFieldTemplate', () => {
   });
 
   it('names the add button after the field title', () => {
+    const onAddProperty = vi.fn();
     render(
       <ObjectFieldTemplate
         {...(baseProps as any)}
         schema={{ canExpand: true, properties: { name: { type: 'string' } } }}
-        onAddProperty={vi.fn(() => vi.fn())}
+        onAddProperty={onAddProperty}
       />,
     );
-    expect(screen.getByRole('button', { name: 'Add Settings' })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Add Settings' }));
+    expect(onAddProperty).toHaveBeenCalledTimes(1);
+  });
+
+  it('uses generic button names when the title is blank', () => {
+    const { unmount } = render(<ObjectFieldTemplate {...(baseProps as any)} title="   " />);
+    expect(screen.getByRole('button', { name: 'Expand section' })).toBeInTheDocument();
+    unmount();
+    render(
+      <ObjectFieldTemplate
+        {...(baseProps as any)}
+        title="   "
+        schema={{ canExpand: true, properties: { name: { type: 'string' } } }}
+        onAddProperty={vi.fn()}
+      />,
+    );
+    expect(screen.getByRole('button', { name: 'Add property' })).toBeInTheDocument();
   });
 
   it('names the expand toggle after its state and title and reports aria-expanded', () => {
