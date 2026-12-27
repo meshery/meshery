@@ -2254,54 +2254,22 @@ func (l *RemoteProvider) PublishResults(req *http.Request, result *MesheryResult
 	return "", err
 }
 
-// PublishSmiResults - publishes results to the provider backend synchronously
-func (l *RemoteProvider) PublishSmiResults(result *SmiResult) (string, error) {
-	ep, hasCapability := l.endpointForFeature(PersistSMIResults)
+// PublishSmiResults returns ErrInvalidCapability when PersistSMIResults is not
+// configured and otherwise returns ErrGetToken, because the Provider interface
+// has no request-scoped token parameter and this method no longer reads the
+// removed process-global viper "opt-token".
+//
+// TODO(#27198): Before re-enabling remote SMI result publishing (currently has no
+// callers in this repository), extend models.Provider.PublishSmiResults to
+// accept a request-scoped token (or *http.Request) instead of using global state.
+func (l *RemoteProvider) PublishSmiResults(_ *SmiResult) (string, error) {
+	_, hasCapability := l.endpointForFeature(PersistSMIResults)
 	if !hasCapability {
 		l.Log.Error(ErrOperationNotAvailable)
 		return "", ErrInvalidCapability("PersistSMIResults", l.Name())
 	}
 
-	data, err := json.Marshal(result)
-	if err != nil {
-		return "", ErrMarshal(err, "meshery metrics for shipping")
-	}
-
-	l.Log.Debug(fmt.Sprintf("Result: %s, size: %d", data, len(data)))
-	l.Log.Info("attempting to publish results to remote provider")
-	bf := bytes.NewBuffer(data)
-
-	remoteProviderURL, _ := url.Parse(l.RemoteProviderURL + ep)
-	cReq, _ := http.NewRequest(http.MethodPost, remoteProviderURL.String(), bf)
-	tokenString := viper.GetString("opt-token")
-	resp, err := l.DoRequest(cReq, tokenString)
-	if err != nil {
-		if resp == nil {
-			return "", ErrUnreachableRemoteProvider(err)
-		}
-		return "", ErrPost(err, "SMI Result", resp.StatusCode)
-	}
-	defer func() {
-		_ = resp.Body.Close()
-	}()
-
-	bdr, err := io.ReadAll(resp.Body)
-	if err != nil {
-		return "", ErrDataRead(err, "SMI Result")
-	}
-	if resp.StatusCode == http.StatusCreated {
-		l.Log.Info("results published to remote provider")
-		idMap := map[string]string{}
-		if err = json.Unmarshal(bdr, &idMap); err != nil {
-			return "", ErrUnmarshal(err, "idMap")
-		}
-		resultID, ok := idMap["id"]
-		if ok {
-			return resultID, nil
-		}
-		return "", nil
-	}
-	return "", ErrPost(err, string(bdr), resp.StatusCode)
+	return "", ErrGetToken(fmt.Errorf("PublishSmiResults requires a per-request token; global opt-token is no longer supported"))
 }
 
 // PersistEvent persists a user-initiated event to the remote provider.
