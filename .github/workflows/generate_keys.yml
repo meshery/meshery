@@ -58,7 +58,7 @@ jobs:
             }
             const filePath = path.resolve(process.cwd(), './keys.csv');
 
-            fetch(url)
+            await fetch(url)
               .then(response => {
                 if (!response.ok) {
                   if (response.status === 404) {
@@ -77,6 +77,9 @@ jobs:
                 console.error('Error fetching CSV:', error.message);
                 process.exit(1);
               });
+
+      - name: Validate downloaded permission keys
+        run: python3 .github/scripts/validate_permission_keys.py keys.csv
 
       - name: Create permissions folder
         run: |
