@@ -2228,6 +2228,7 @@ func (l *DefaultLocalProvider) SaveWorkspace(_ *http.Request, workspacePayload *
 	ws := &workspace.Workspace{
 		CreatedAt:      time.Now(),
 		Description:    workspacePayload.Description,
+		Metadata:       workspacePayload.Metadata,
 		Name:           workspacePayload.Name,
 		OrganizationID: orgID,
 		UpdatedAt:      time.Now(),
