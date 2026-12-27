@@ -1,0 +1,438 @@
+package system
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/briandowns/spinner"
+	"github.com/docker/compose/v2/pkg/api"
+	"github.com/meshery/meshery/mesheryctl/internal/cli/root/config"
+	"github.com/meshery/meshery/mesheryctl/pkg/utils"
+	meshkitutils "github.com/meshery/meshkit/utils"
+	meshkitkube "github.com/meshery/meshkit/utils/kubernetes"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"golang.org/x/sys/unix"
+)
+
+// syncBuffer is a bytes.Buffer that the spinner goroutine and the test can share.
+type syncBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *syncBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *syncBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
+}
+
+// openPtyTerminal returns the terminal end of a new pseudo-terminal. The spinner
+// only runs, and so only prints its final message, when it writes to a terminal.
+func openPtyTerminal(t *testing.T) *os.File {
+	t.Helper()
+	ptmx, err := os.OpenFile("/dev/ptmx", os.O_RDWR, 0)
+	if err != nil {
+		t.Skipf("no pseudo-terminal available: %v", err)
+	}
+	t.Cleanup(func() { _ = ptmx.Close() })
+	require.NoError(t, unix.IoctlSetPointerInt(int(ptmx.Fd()), unix.TIOCSPTLCK, 0))
+	n, err := unix.IoctlGetInt(int(ptmx.Fd()), unix.TIOCGPTN)
+	require.NoError(t, err)
+	tty, err := os.OpenFile(fmt.Sprintf("/dev/pts/%d", n), os.O_RDWR|unix.O_NOCTTY, 0)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = tty.Close() })
+	return tty
+}
+
+type spinnerCapture struct {
+	out      *syncBuffer
+	spinners []*spinner.Spinner
+}
+
+// captureSystemSpinners replaces the spinner factory with one that writes to a
+// pseudo-terminal and captures output in the returned buffer.
+func captureSystemSpinners(t *testing.T) *spinnerCapture {
+	t.Helper()
+	tty := openPtyTerminal(t)
+	capture := &spinnerCapture{out: &syncBuffer{}}
+	original := newSystemSpinner
+	newSystemSpinner = func(suffix, finalMsg string) *spinner.Spinner {
+		s := original(suffix, finalMsg)
+		s.WriterFile = tty
+		s.Writer = capture.out
+		capture.spinners = append(capture.spinners, s)
+		return s
+	}
+	t.Cleanup(func() { newSystemSpinner = original })
+	return capture
+}
+
+func assertAllSpinnersStopped(t *testing.T, capture *spinnerCapture) {
+	t.Helper()
+	for i, s := range capture.spinners {
+		assert.False(t, s.Active(), "spinner %d is still active", i)
+	}
+}
+
+type sleepRecorder struct {
+	durations []time.Duration
+}
+
+func stubSleep(t *testing.T) *sleepRecorder {
+	t.Helper()
+	original := sleepFn
+	rec := &sleepRecorder{}
+	sleepFn = func(d time.Duration) {
+		rec.durations = append(rec.durations, d)
+	}
+	t.Cleanup(func() { sleepFn = original })
+	return rec
+}
+
+type fakeComposeClient struct {
+	upErr     error
+	psFn      func(call int) ([]api.ContainerSummary, error)
+	logsErr   error
+	upCalls   int
+	psCalls   int
+	logsCalls int
+}
+
+func (f *fakeComposeClient) Up(_ context.Context, _ string) error {
+	f.upCalls++
+	return f.upErr
+}
+
+func (f *fakeComposeClient) Ps(_ context.Context, _ string) ([]api.ContainerSummary, error) {
+	call := f.psCalls
+	f.psCalls++
+	if f.psFn != nil {
+		return f.psFn(call)
+	}
+	return nil, nil
+}
+
+func (f *fakeComposeClient) Logs(_ context.Context, _ string, _ bool, _ io.Writer, _ ...string) error {
+	f.logsCalls++
+	return f.logsErr
+}
+
+func TestStartDockerComposeSpinnerReportsSuccessOnlyOnSuccess(t *testing.T) {
+	const successMsg = "Meshery containers started."
+
+	t.Run("succeeds", func(t *testing.T) {
+		capture := captureSystemSpinners(t)
+		client := &fakeComposeClient{}
+
+		err := startDockerCompose(client)
+		require.NoError(t, err)
+		assert.Equal(t, 1, client.upCalls)
+		assert.Equal(t, 1, strings.Count(capture.out.String(), successMsg))
+		assertAllSpinnersStopped(t, capture)
+	})
+
+	t.Run("fails", func(t *testing.T) {
+		capture := captureSystemSpinners(t)
+		upErr := errors.New("compose up failed")
+		client := &fakeComposeClient{upErr: upErr}
+
+		err := startDockerCompose(client)
+		require.Error(t, err)
+		assert.ErrorIs(t, err, upErr)
+		assert.NotContains(t, capture.out.String(), successMsg)
+		assertAllSpinnersStopped(t, capture)
+	})
+}
+
+func TestWaitForMesheryContainerSpinnerReportsSuccessOnlyOnSuccess(t *testing.T) {
+	const successMsg = "Meshery containers are ready."
+
+	t.Run("ready on first poll", func(t *testing.T) {
+		sleeps := stubSleep(t)
+		capture := captureSystemSpinners(t)
+		client := &fakeComposeClient{
+			psFn: func(int) ([]api.ContainerSummary, error) {
+				return []api.ContainerSummary{{Service: "meshery", State: "running"}}, nil
+			},
+		}
+
+		err := waitForMesheryContainer(client)
+		require.NoError(t, err)
+		assert.Equal(t, 1, client.psCalls)
+		assert.Equal(t, []time.Duration{5 * time.Second}, sleeps.durations)
+		assert.Equal(t, 1, strings.Count(capture.out.String(), successMsg))
+		assertAllSpinnersStopped(t, capture)
+	})
+
+	t.Run("ps fails", func(t *testing.T) {
+		sleeps := stubSleep(t)
+		capture := captureSystemSpinners(t)
+		psErr := errors.New("docker ps failed")
+		client := &fakeComposeClient{
+			psFn: func(int) ([]api.ContainerSummary, error) {
+				return nil, psErr
+			},
+		}
+
+		err := waitForMesheryContainer(client)
+		require.Error(t, err)
+		assert.ErrorIs(t, err, psErr)
+		assert.Equal(t, 1, client.psCalls)
+		assert.Equal(t, []time.Duration{5 * time.Second}, sleeps.durations)
+		assert.NotContains(t, capture.out.String(), successMsg)
+		assertAllSpinnersStopped(t, capture)
+	})
+
+	t.Run("times out", func(t *testing.T) {
+		sleeps := stubSleep(t)
+		capture := captureSystemSpinners(t)
+		logBuf := utils.SetupMeshkitLoggerTesting(t, false)
+		client := &fakeComposeClient{
+			psFn: func(int) ([]api.ContainerSummary, error) {
+				return []api.ContainerSummary{{Service: "meshery", State: "created"}}, nil
+			},
+		}
+
+		err := waitForMesheryContainer(client)
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "timeout: Meshery container did not start")
+		assert.Equal(t, 61, client.psCalls)
+		assert.Equal(t, 1, client.logsCalls)
+		assert.Len(t, sleeps.durations, 60)
+		for _, d := range sleeps.durations {
+			assert.Equal(t, 5*time.Second, d)
+		}
+		assert.NotContains(t, capture.out.String(), successMsg)
+		assert.Contains(t, logBuf.String(), "Timeout waiting for Meshery container to start")
+		assert.Contains(t, logBuf.String(), "Container status:")
+		assertAllSpinnersStopped(t, capture)
+	})
+
+	t.Run("multiple polling iterations", func(t *testing.T) {
+		sleeps := stubSleep(t)
+		capture := captureSystemSpinners(t)
+		logBuf := utils.SetupMeshkitLoggerTesting(t, false)
+		prematureSuccess := false
+		client := &fakeComposeClient{
+			psFn: func(call int) ([]api.ContainerSummary, error) {
+				if call < 7 {
+					return []api.ContainerSummary{{Service: "meshery", State: "created"}}, nil
+				}
+				if strings.Contains(capture.out.String(), successMsg) {
+					prematureSuccess = true
+				}
+				return []api.ContainerSummary{{Service: "meshery", State: "running"}}, nil
+			},
+		}
+
+		err := waitForMesheryContainer(client)
+		require.NoError(t, err)
+		assert.Equal(t, 8, client.psCalls)
+		assert.Len(t, sleeps.durations, 8)
+		assert.False(t, prematureSuccess, "success message printed before containers were ready")
+		assert.Equal(t, 1, strings.Count(capture.out.String(), successMsg))
+		assert.Len(t, capture.spinners, 2)
+		assert.Contains(t, logBuf.String(), "Still waiting for Meshery to start... (30 seconds elapsed)")
+		assertAllSpinnersStopped(t, capture)
+	})
+}
+
+func TestWaitForMesheryEndpointSpinnerReportsSuccessOnlyOnSuccess(t *testing.T) {
+	const successMsg = "Meshery endpoint is accessible."
+
+	t.Run("accessible", func(t *testing.T) {
+		sleeps := stubSleep(t)
+		capture := captureSystemSpinners(t)
+		logBuf := utils.SetupMeshkitLoggerTesting(t, false)
+		probes := 0
+		original := tcpCheckEndpoint
+		tcpCheckEndpoint = func(*meshkitutils.HostPort, *meshkitutils.MockOptions) bool {
+			probes++
+			return true
+		}
+		t.Cleanup(func() { tcpCheckEndpoint = original })
+
+		waitForMesheryEndpoint(meshkitutils.HostPort{Address: "localhost", Port: 9081})
+
+		assert.Equal(t, 1, probes)
+		assert.Equal(t, []time.Duration{2 * time.Second}, sleeps.durations)
+		assert.Equal(t, 1, strings.Count(capture.out.String(), successMsg))
+		assert.Contains(t, logBuf.String(), "Meshery is now running!")
+		assertAllSpinnersStopped(t, capture)
+	})
+
+	t.Run("accessible after retries", func(t *testing.T) {
+		sleeps := stubSleep(t)
+		capture := captureSystemSpinners(t)
+		probes := 0
+		original := tcpCheckEndpoint
+		tcpCheckEndpoint = func(*meshkitutils.HostPort, *meshkitutils.MockOptions) bool {
+			probes++
+			return probes > 2
+		}
+		t.Cleanup(func() { tcpCheckEndpoint = original })
+
+		waitForMesheryEndpoint(meshkitutils.HostPort{Address: "localhost", Port: 9081})
+
+		assert.Equal(t, 3, probes)
+		assert.Equal(t, []time.Duration{2 * time.Second, 2 * time.Second, 2 * time.Second}, sleeps.durations)
+		assert.Equal(t, 1, strings.Count(capture.out.String(), successMsg))
+		assertAllSpinnersStopped(t, capture)
+	})
+
+	t.Run("unavailable", func(t *testing.T) {
+		sleeps := stubSleep(t)
+		capture := captureSystemSpinners(t)
+		logBuf := utils.SetupMeshkitLoggerTesting(t, false)
+		probes := 0
+		original := tcpCheckEndpoint
+		tcpCheckEndpoint = func(*meshkitutils.HostPort, *meshkitutils.MockOptions) bool {
+			probes++
+			return false
+		}
+		t.Cleanup(func() { tcpCheckEndpoint = original })
+
+		waitForMesheryEndpoint(meshkitutils.HostPort{Address: "localhost", Port: 9081})
+
+		assert.Equal(t, 30, probes)
+		assert.Len(t, sleeps.durations, 30)
+		for _, d := range sleeps.durations {
+			assert.Equal(t, 2*time.Second, d)
+		}
+		assert.NotContains(t, capture.out.String(), successMsg)
+		assert.Contains(t, logBuf.String(), "Meshery endpoint is not yet accessible")
+		assert.Contains(t, logBuf.String(), "You can check the status later with: mesheryctl system status")
+		assertAllSpinnersStopped(t, capture)
+	})
+}
+
+func TestStartKubernetesDeploymentSpinnerReportsSuccessOnlyOnSuccess(t *testing.T) {
+	const successMsg = "Meshery deployed on Kubernetes."
+
+	type helmCall struct {
+		version     string
+		dryRun      bool
+		action      meshkitkube.HelmChartAction
+		callbackURL string
+		providerURL string
+	}
+
+	stubKubernetes := func(t *testing.T, helmErr error, ready bool, readyErr error) (*sleepRecorder, *[]helmCall, *int) {
+		t.Helper()
+		sleeps := stubSleep(t)
+		originalKube := newKubeClient
+		newKubeClient = func([]byte) (*meshkitkube.Client, error) { return nil, nil }
+		t.Cleanup(func() { newKubeClient = originalKube })
+
+		var helmCalls []helmCall
+		originalHelm := applyHelmChartsFn
+		applyHelmChartsFn = func(_ *meshkitkube.Client, _ *config.Context, version string, dryRun bool, action meshkitkube.HelmChartAction, callbackURL, providerURL string) error {
+			helmCalls = append(helmCalls, helmCall{version, dryRun, action, callbackURL, providerURL})
+			return helmErr
+		}
+		t.Cleanup(func() { applyHelmChartsFn = originalHelm })
+
+		readinessCalls := 0
+		originalReadiness := mesheryReadinessHealthCheckFn
+		mesheryReadinessHealthCheckFn = func() (bool, error) {
+			readinessCalls++
+			return ready, readyErr
+		}
+		t.Cleanup(func() { mesheryReadinessHealthCheckFn = originalReadiness })
+
+		originalFolder := utils.MesheryFolder
+		utils.MesheryFolder = t.TempDir()
+		t.Cleanup(func() { utils.MesheryFolder = originalFolder })
+
+		return sleeps, &helmCalls, &readinessCalls
+	}
+
+	ctx := &config.Context{Platform: "kubernetes", Channel: "stable", Version: "latest"}
+
+	t.Run("succeeds", func(t *testing.T) {
+		capture := captureSystemSpinners(t)
+		sleeps, helmCalls, readinessCalls := stubKubernetes(t, nil, true, nil)
+		logBuf := utils.SetupMeshkitLoggerTesting(t, false)
+
+		err := startKubernetesDeployment(ctx, "v0.8.0", "https://callback.example.com", "https://provider.example.com")
+		require.NoError(t, err)
+		assert.Equal(t, 1, strings.Count(capture.out.String(), successMsg))
+		assert.Equal(t, []time.Duration{20 * time.Second}, sleeps.durations)
+		assert.Equal(t, 1, *readinessCalls)
+		require.Len(t, *helmCalls, 1)
+		assert.Equal(t, helmCall{"v0.8.0", false, meshkitkube.INSTALL, "https://callback.example.com", "https://provider.example.com"}, (*helmCalls)[0])
+		assert.Contains(t, logBuf.String(), "Meshery is starting...")
+		assertAllSpinnersStopped(t, capture)
+	})
+
+	t.Run("helm apply fails", func(t *testing.T) {
+		capture := captureSystemSpinners(t)
+		helmErr := errors.New("helm install failed")
+		sleeps, _, readinessCalls := stubKubernetes(t, helmErr, true, nil)
+
+		err := startKubernetesDeployment(ctx, "v0.8.0", "https://callback.example.com", "https://provider.example.com")
+		require.Error(t, err)
+		assert.ErrorIs(t, err, helmErr)
+		assert.Equal(t, 0, *readinessCalls)
+		assert.Empty(t, sleeps.durations)
+		assert.NotContains(t, capture.out.String(), successMsg)
+		assertAllSpinnersStopped(t, capture)
+	})
+
+	t.Run("readiness check fails", func(t *testing.T) {
+		capture := captureSystemSpinners(t)
+		readyErr := errors.New("pod status failed")
+		sleeps, _, readinessCalls := stubKubernetes(t, nil, false, readyErr)
+
+		err := startKubernetesDeployment(ctx, "v0.8.0", "https://callback.example.com", "https://provider.example.com")
+		require.Error(t, err)
+		assert.ErrorIs(t, err, readyErr)
+		assert.Equal(t, 1, *readinessCalls)
+		assert.Equal(t, []time.Duration{20 * time.Second}, sleeps.durations)
+		assert.NotContains(t, capture.out.String(), successMsg)
+		assertAllSpinnersStopped(t, capture)
+	})
+
+	t.Run("readiness times out", func(t *testing.T) {
+		capture := captureSystemSpinners(t)
+		sleeps, _, readinessCalls := stubKubernetes(t, nil, false, nil)
+		logBuf := utils.SetupMeshkitLoggerTesting(t, false)
+
+		err := startKubernetesDeployment(ctx, "v0.8.0", "https://callback.example.com", "https://provider.example.com")
+		require.NoError(t, err)
+		assert.Equal(t, 1, *readinessCalls)
+		assert.Equal(t, []time.Duration{20 * time.Second}, sleeps.durations)
+		assert.NotContains(t, capture.out.String(), successMsg)
+		assert.Contains(t, logBuf.String(), "Timeout. Meshery pod(s) is not running, yet.")
+		assertAllSpinnersStopped(t, capture)
+	})
+
+	t.Run("kube client creation fails", func(t *testing.T) {
+		capture := captureSystemSpinners(t)
+		clientErr := errors.New("no kubeconfig")
+		originalKube := newKubeClient
+		newKubeClient = func([]byte) (*meshkitkube.Client, error) { return nil, clientErr }
+		t.Cleanup(func() { newKubeClient = originalKube })
+
+		err := startKubernetesDeployment(ctx, "v0.8.0", "https://callback.example.com", "https://provider.example.com")
+		require.Error(t, err)
+		assert.ErrorIs(t, err, clientErr)
+		assert.Empty(t, capture.spinners)
+		assert.NotContains(t, capture.out.String(), successMsg)
+	})
+}
