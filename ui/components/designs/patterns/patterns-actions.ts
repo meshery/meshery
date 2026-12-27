@@ -249,8 +249,14 @@ export function createPatternsActions(deps) {
     }
 
     if (type === FILE_OPS.UPDATE) {
+      let design;
+      try {
+        design = yaml.load(data);
+      } catch (error) {
+        handleError(ACTION_TYPES.UPDATE_PATTERN)(error);
+        return;
+      }
       updateProgress({ showProgress: true });
-      const design = yaml.load(data);
 
       updatePattern({
         updateBody: JSON.stringify({

@@ -302,6 +302,22 @@ describe('createPatternsActions', () => {
     });
   });
 
+  it('handleSubmit reports invalid YAML and leaves the progress bar off', async () => {
+    const deps = baseDeps();
+    const actions = createPatternsActions(deps);
+
+    await actions.handleSubmit({
+      type: 'UPDATE',
+      id: 'd1',
+      name: 'Design 1',
+      data: 'replicas: [5',
+    } as any);
+
+    expect(deps.updatePattern).not.toHaveBeenCalled();
+    expect(updateProgress).toHaveBeenLastCalledWith({ showProgress: false });
+    expect(deps.notify).toHaveBeenCalledWith(expect.objectContaining({ event_type: 'error' }));
+  });
+
   it('handleImportDesign uploads file imports using the resolved file metadata', async () => {
     const deps = baseDeps();
     deps.importDesign.mockReturnValue({ unwrap: () => Promise.resolve({}) });
