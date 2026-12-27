@@ -5,6 +5,9 @@ on:
     branches:
       - "master"
     paths:
+      - "docs/layouts/shortcodes/adapters-table.html"
+      - "docs/layouts/shortcodes/network-ports.html"
+      - "docs/tests/adapter-tables.test.js"
       - "docs/layouts/shortcodes/compatibility-matrix-kubernetes.html"
       - "docs/tests/compatibility-matrix-a11y.test.js"
       - "docs/tests/test_error_codes_shortcodes.py"
@@ -48,6 +51,9 @@ on:
     branches:
       - "master"
     paths:
+      - "docs/layouts/shortcodes/adapters-table.html"
+      - "docs/layouts/shortcodes/network-ports.html"
+      - "docs/tests/adapter-tables.test.js"
       - "docs/layouts/shortcodes/compatibility-matrix-kubernetes.html"
       - "docs/tests/compatibility-matrix-a11y.test.js"
       - "docs/tests/test_error_codes_shortcodes.py"
@@ -131,6 +137,9 @@ jobs:
 
       - name: Run version navigation and layout tests
         run: python3 docs/tests/test_version_navigation.py
+
+      - name: Test adapter table accessibility
+        run: node --test docs/tests/adapter-tables.test.js
 
       - name: Test compatibility matrix accessibility
         run: node --test docs/tests/compatibility-matrix-a11y.test.js

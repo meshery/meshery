@@ -443,7 +443,7 @@ func IsAdapterValid(manifestArr []Manifest, componentManifest string) bool {
 	return false
 }
 
-// DownloadDockerComposeFile fetches docker-compose.yaml based on passed context if it does not exists.
+// DownloadDockerComposeFile fetches docker-compose.yaml based on passed context if it does not exist.
 // Use force to override download anyway
 func DownloadDockerComposeFile(ctx *config.Context, force bool) error {
 	if _, err := os.Stat(DockerComposeFile); os.IsNotExist(err) || force {
