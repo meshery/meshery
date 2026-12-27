@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -136,6 +137,139 @@ func TestSearchBoards(t *testing.T) {
 	}
 }
 
+func TestSearchBoardsPagination(t *testing.T) {
+	for _, tc := range []struct {
+		name         string
+		count, pages int
+		failSecond   bool
+	}{
+		{"short page", 4999, 1, false},
+		{"full page then empty", 5000, 2, false},
+		{"full page then one", 5001, 2, false},
+		{"second page fails", 5001, 2, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			calls := 0
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				calls++
+				q := r.URL.Query()
+				page := q.Get("page")
+				if page == "" {
+					page = "1"
+				} // Grafana defaults to the first page.
+				if calls > tc.pages || q.Get("query") != "Operations" || q.Get("type") != "dash-db" || q.Get("limit") != "5000" || page != strconv.Itoa(calls) {
+					t.Errorf("unexpected request %d: %s", calls, r.URL)
+					w.WriteHeader(http.StatusBadRequest)
+					_, _ = fmt.Fprintln(w, "unexpected request")
+					return
+				}
+				if tc.failSecond && calls == 2 {
+					w.WriteHeader(http.StatusServiceUnavailable)
+					_, _ = fmt.Fprintln(w, "unavailable")
+					return
+				}
+				hits := make([]rawSearchHit, 0)
+				for i := (calls - 1) * 5000; i < min(calls*5000, tc.count); i++ {
+					hits = append(hits, rawSearchHit{UID: strconv.Itoa(i), Type: "dash-db"})
+				}
+				// The upstream page length includes filtered rows.
+				if calls == 2 && len(hits) > 0 {
+					// An insertion before page two can shift the last hit of page one.
+					hits = append([]rawSearchHit{{UID: "4999", Title: "later occurrence", Type: "dash-db"}}, hits...)
+				}
+				if calls == 1 {
+					hits[0].Type = "dash-folder"
+				}
+				_ = json.NewEncoder(w).Encode(hits)
+			}))
+			defer srv.Close()
+			boards, err := New(srv.URL, "", nil).SearchBoards(context.Background(), "Operations")
+			if calls != tc.pages {
+				t.Errorf("requests = %d, want %d", calls, tc.pages)
+			}
+			if tc.failSecond {
+				if StatusCode(err) != http.StatusServiceUnavailable || boards != nil {
+					t.Fatalf("wanted page-2 error and no partial result, got %v and %d boards", err, len(boards))
+				}
+				return
+			}
+			if err != nil || len(boards) != tc.count-1 {
+				t.Fatalf("got %d boards, err %v", len(boards), err)
+			}
+			for i, board := range boards {
+				if board.Title == "later occurrence" {
+					t.Fatal("repeated hit replaced the first occurrence")
+				}
+				if board.UID != strconv.Itoa(i+1) {
+					t.Fatalf("board %d has UID %q", i, board.UID)
+				}
+			}
+		})
+	}
+}
+
+func TestSearchBoardsResponseBudget(t *testing.T) {
+	const budget = 16 << 20
+	const emptyPage = `[]`
+	firstPage := "[" + strings.Repeat(`{"uid":"board","type":"dash-db"},`, 4999) + `{"uid":"last","type":"dash-db"}]`
+
+	for _, tc := range []struct {
+		name       string
+		remaining  int
+		secondPage string
+		status     int
+		oversized  bool
+	}{
+		{"empty page fits exactly", 2, emptyPage, http.StatusOK, false},
+		{"empty page exceeds budget", 0, emptyPage, http.StatusOK, true},
+		{"oversized body rejected before decoding", 2, "[invalid", http.StatusOK, true},
+		{"short error retains diagnostic", 0, "unavailable", http.StatusServiceUnavailable, false},
+		{"oversized diagnostic retains status", 0, strings.Repeat("x", budget+1), http.StatusServiceUnavailable, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch r.URL.Query().Get("page") {
+				case "1":
+					_, _ = fmt.Fprint(w, firstPage, strings.Repeat(" ", budget-tc.remaining-len(firstPage)))
+				case "2":
+					w.WriteHeader(tc.status)
+					_, _ = fmt.Fprint(w, tc.secondPage)
+				default:
+					t.Errorf("unexpected page request: %s", r.URL)
+					w.WriteHeader(http.StatusBadRequest)
+				}
+			}))
+			defer srv.Close()
+
+			boards, err := New(srv.URL, "", nil).SearchBoards(context.Background(), "")
+			if tc.status != http.StatusOK && !tc.oversized {
+				var upstream *apiError
+				if boards != nil || !errors.As(err, &upstream) || upstream.StatusCode != tc.status || upstream.Body != tc.secondPage || errors.Is(err, ErrResponseTooLarge) {
+					t.Fatalf("got %d boards and %v, want HTTP %d with diagnostic %q", len(boards), err, tc.status, tc.secondPage)
+				}
+				return
+			}
+			if !tc.oversized {
+				// The full page fixture contains two distinct UIDs.
+				if err != nil || len(boards) != 2 {
+					t.Fatalf("got %d boards and %v, want two unique boards", len(boards), err)
+				}
+				return
+			}
+			wantStatus := 0
+			if tc.status != http.StatusOK {
+				wantStatus = tc.status
+			}
+			if boards != nil || !errors.Is(err, ErrResponseTooLarge) || StatusCode(err) != wantStatus {
+				t.Fatalf("got %d boards, status %d and %v, want no boards, status %d and size error", len(boards), StatusCode(err), err, wantStatus)
+			}
+			if tc.status == http.StatusOK && !strings.Contains(err.Error(), "narrow the dashboard name filter") {
+				t.Errorf("search size error should explain how to narrow the search: %v", err)
+			}
+		})
+	}
+}
+
 func TestGetBoardNormalizesPanelsAndDatasources(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write([]byte(`{"dashboard":{
@@ -246,15 +380,22 @@ func TestCurrentValues(t *testing.T) {
 		{"empty string", `""`, nil},
 		{"single string", `"node-1"`, []string{"node-1"}},
 		{"multi value", `["node-1","node-2"]`, []string{"node-1", "node-2"}},
+		{"empty query entry", `[""]`, nil},
+		{"mixed query entries", `["", "node-1", "", "node-2"]`, []string{"node-1", "node-2"}},
 		{"empty array", `[]`, []string{}},
 		{"unexpected number", `5`, nil},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := currentValues(json.RawMessage(tc.raw)); !reflect.DeepEqual(got, tc.want) {
+			if got := currentValues(json.RawMessage(tc.raw), "query"); !reflect.DeepEqual(got, tc.want) {
 				t.Errorf("currentValues(%s) = %#v, want %#v", tc.raw, got, tc.want)
 			}
 		})
+	}
+	for _, raw := range []string{`""`, `[""]`} {
+		if got := currentValues(json.RawMessage(raw), "textbox"); !reflect.DeepEqual(got, []string{""}) {
+			t.Errorf("textbox currentValues(%s) = %#v, want one empty string", raw, got)
+		}
 	}
 }
 
@@ -474,9 +615,12 @@ func TestNormalizeBoardTemplateVars(t *testing.T) {
 		"uid":"abc","title":"Vars","panels":[],
 		"templating":{"list":[
 			{"name":"node","label":"Node","type":"query","query":"up","multi":true,"includeAll":true,
-				"current":{"value":["n1","n2"]}},
+				"allValue":"prod-.*","current":{"value":["","$__all","n1","$__all","n2"]}},
 			{"name":"job","type":"custom","query":{"query":"a,b"},"current":{"value":"a"}},
-			{"name":"Deployment","type":"query","includeAll":true,"allValue":"()","current":{"value":"$__all"}}
+			{"name":"Deployment","type":"query","includeAll":true,"allValue":"()","current":{"value":["$__all",""]}},
+			{"name":"suffix","type":"textbox","current":{"value":""}},
+			{"name":"missing","type":"textbox"},
+			{"name":"null","type":"textbox","current":{"value":null}}
 		]}}}`
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write([]byte(body))
@@ -487,9 +631,18 @@ func TestNormalizeBoardTemplateVars(t *testing.T) {
 	if err != nil {
 		t.Fatalf("GetBoard: %v", err)
 	}
-	if len(board.TemplateVars) != 3 {
-		t.Fatalf("expected 3 template vars, got %d", len(board.TemplateVars))
+	if len(board.TemplateVars) != 6 {
+		t.Fatalf("expected 6 template vars, got %d", len(board.TemplateVars))
 	}
+	if got := board.TemplateVars[3].Current; !reflect.DeepEqual(got, []string{""}) {
+		t.Errorf("empty text box current = %#v, want one empty string", got)
+	}
+	for _, variable := range board.TemplateVars[4:] {
+		if len(variable.Current) != 0 {
+			t.Errorf("%s current = %#v, want no selection", variable.Name, variable.Current)
+		}
+	}
+
 	node := board.TemplateVars[0]
 	if !node.Multi || !node.IncludeAll || node.Query != "up" {
 		t.Errorf("unexpected node var: %+v", node)

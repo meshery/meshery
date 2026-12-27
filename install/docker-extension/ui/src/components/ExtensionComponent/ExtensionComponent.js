@@ -310,31 +310,37 @@ const ExtensionsComponent = () => {
 
   const handleImport = () => {
     const file = document.getElementById("upload-button").files[0];
-    // Create a reader
-    const type = String(file.name);
+    if (!/\.ya?ml$/i.test(file.name)) {
+      window.ddClient.desktopUI.toast.error(
+        "Please choose a .yaml or .yml compose file.",
+      );
+      return;
+    }
     const reader = new FileReader();
     reader.addEventListener("load", (event) => {
-      let body = { save: true };
-      let name = randomApplicationNameGenerator();
-      body = JSON.stringify({
-        ...body,
-        application_data: { name, application_file: event.target.result },
+      const name = randomApplicationNameGenerator();
+      // Meshery Server decodes `file` from an array of bytes, as Meshery UI sends it,
+      // and validates the file extension case-sensitively.
+      const body = JSON.stringify({
+        name,
+        fileName: file.name.replace(/\.ya?ml$/i, (ext) => ext.toLowerCase()),
+        file: Array.from(new Uint8Array(event.target.result)),
       });
-      if (!(type.includes(".yaml") || type.includes(".yml"))) {
-        window.ddClient.desktopUI.toast.error(
-          "Some error occured while uploading the compose file. ",
-        );
-        return;
-      }
 
-      fetch(proxyUrl + "/api/application", {
+      fetch(proxyUrl + "/api/pattern/import", {
         method: "POST",
         headers: {
+          // The server decodes the body as JSON whatever this says. A JSON type would
+          // trigger a CORS preflight, which the server rejects on this route.
           "Content-Type": "application/x-www-form-urlencoded;charset=UTF-8",
         },
         body,
       })
         .then((res) => {
+          // fetch resolves on HTTP errors too, so a refused import needs its own check.
+          if (!res.ok) {
+            throw new Error(`Import failed with status ${res.status}`);
+          }
           window.ddClient.desktopUI.toast.success(
             "Compose file has been uploaded with name: " + name,
           );
@@ -345,7 +351,7 @@ const ExtensionsComponent = () => {
           ),
         );
     });
-    reader.readAsText(file);
+    reader.readAsArrayBuffer(file);
   };
 
   const OpenDocs = () => {

@@ -63,7 +63,12 @@ const WrapIfAdditionalTemplate = ({
         {children}
       </Grid2>
       <Grid2>
-        <IconButton component="span" disabled={disabled || readonly} onClick={onRemoveProperty}>
+        <IconButton
+          component="span"
+          aria-label="Remove property"
+          disabled={disabled || readonly}
+          onClick={onRemoveProperty}
+        >
           <DeleteIcon style={iconMedium} fill={theme?.palette?.icon?.default} />
         </IconButton>
       </Grid2>

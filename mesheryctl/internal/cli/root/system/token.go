@@ -69,7 +69,8 @@ var createTokenCmd = &cobra.Command{
 	Find more information at: https://docs.meshery.io/reference/mesheryctl/system/token/create`,
 	Example: `
 mesheryctl system token create my-token -f [token-path]
-mesheryctl system token create my-token (default path is auth.json)
+// Create a token using the default path, auth.json
+mesheryctl system token create my-token
 mesheryctl system token create my-token -f [token-path] --set
 	`,
 	Args: checkTokenName(1),

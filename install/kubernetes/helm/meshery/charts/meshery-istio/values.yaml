@@ -11,7 +11,7 @@ image:
 env: {}
 
 probe:
-  #TODO: Need to confirm the health check path of meshery.
+  # Optional TCP probes check that the adapter's gRPC listener accepts connections.
   livenessProbe:
     enabled: false
   readinessProbe:

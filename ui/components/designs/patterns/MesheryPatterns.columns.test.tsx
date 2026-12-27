@@ -54,10 +54,6 @@ vi.mock('@/assets/icons/DryRunIcon', () => ({
   default: () => <svg data-testid="dry-run-icon" />,
 }));
 
-vi.mock('@/assets/icons/PatternConfigure', () => ({
-  default: () => <svg data-testid="pattern-configure" />,
-}));
-
 vi.mock('./ActionPopover', () => ({
   default: ({ actions }: any) => (
     <div
@@ -136,13 +132,11 @@ describe('buildPatternActions', () => {
     const actions = buildPatternActions({
       rowData: { id: 'p1', name: 'p', patternFile: '' },
       visibility: 'private',
-      patterns: [{ id: 'p1' }],
-      tableMeta: { rowIndex: 0 },
       handlers,
       permissions: makePermissions(),
     });
     const labels = actions.map((a: any) => a.label);
-    expect(labels).toContain('Edit');
+    expect(labels.filter((l: string) => l === 'Edit')).toHaveLength(1);
     expect(labels).toContain('Validate Design');
     expect(labels).toContain('Deploy');
     expect(labels).toContain('Download');
@@ -150,12 +144,44 @@ describe('buildPatternActions', () => {
     expect(labels).not.toContain('Unpublish');
   });
 
+  it('hides Edit when userCanEdit returns false for a private design', () => {
+    const handlers = {
+      ...makeHandlers(),
+      userCanEdit: (_: any) => false,
+    };
+    const actions = buildPatternActions({
+      rowData: { id: 'p1', name: 'p', patternFile: '' },
+      visibility: 'private',
+      handlers,
+      permissions: makePermissions(),
+    });
+    expect(actions.map((a: any) => a.label)).not.toContain('Edit');
+  });
+
+  it('shows Edit for a published design only when userCanEdit returns true', () => {
+    const canEditActions = buildPatternActions({
+      rowData: { id: 'p1', name: 'p', patternFile: '' },
+      visibility: 'published',
+      handlers: makeHandlers(),
+      permissions: makePermissions(),
+    });
+    expect(
+      canEditActions.map((a: any) => a.label).filter((l: string) => l === 'Edit'),
+    ).toHaveLength(1);
+
+    const cannotEditActions = buildPatternActions({
+      rowData: { id: 'p1', name: 'p', patternFile: '' },
+      visibility: 'published',
+      handlers: { ...makeHandlers(), userCanEdit: (_: any) => false },
+      permissions: makePermissions(),
+    });
+    expect(cannotEditActions.map((a: any) => a.label)).not.toContain('Edit');
+  });
+
   it('exposes Unpublish only for published designs', () => {
     const actions = buildPatternActions({
       rowData: { id: 'p1', name: 'p', patternFile: '' },
       visibility: 'published',
-      patterns: [{ id: 'p1' }],
-      tableMeta: { rowIndex: 0 },
       handlers: makeHandlers(),
       permissions: makePermissions(),
     });
@@ -168,15 +194,13 @@ describe('buildPatternActions', () => {
     const actions = buildPatternActions({
       rowData: { id: 'p1', name: 'p', patternFile: '' },
       visibility: 'private',
-      patterns: [{ id: 'p1' }],
-      tableMeta: { rowIndex: 0 },
       handlers,
       permissions: makePermissions(),
     });
     const edit = actions.find((a: any) => a.label === 'Edit');
     expect(edit).toBeDefined();
     edit!.onClick({ stopPropagation: vi.fn() } as any);
-    expect(handlers.handleOpenInConfigurator).toHaveBeenCalled();
+    expect(handlers.handleOpenInConfigurator).toHaveBeenCalledWith('p1');
   });
 
   it('routes the Delete action through handleDelete', () => {
@@ -185,8 +209,6 @@ describe('buildPatternActions', () => {
     const actions = buildPatternActions({
       rowData,
       visibility: 'private',
-      patterns: [{ id: 'p1' }],
-      tableMeta: { rowIndex: 0 },
       handlers,
       permissions: makePermissions(),
     });
@@ -203,8 +225,6 @@ describe('buildPatternActions', () => {
     const actions = buildPatternActions({
       rowData: { id: 'p1' },
       visibility: 'private',
-      patterns: [{ id: 'p1' }],
-      tableMeta: { rowIndex: 0 },
       handlers,
       permissions: makePermissions(),
       arePatternsReadOnly: true,
