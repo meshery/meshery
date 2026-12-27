@@ -194,14 +194,14 @@ func applyActionsToDesign(design *pattern.PatternFile, actions []PolicyAction) (
 	}
 	for i, comp := range result.Components {
 		if comp != nil && updatedComponents[comp.ID.String()] {
-			copy := *comp
-			result.Components[i] = &copy
+			compCopy := *comp
+			result.Components[i] = &compCopy
 		}
 	}
 	for i, rel := range result.Relationships {
 		if rel != nil && updatedRelationships[rel.ID.String()] {
-			copy := *rel
-			result.Relationships[i] = &copy
+			relCopy := *rel
+			result.Relationships[i] = &relCopy
 		}
 	}
 
