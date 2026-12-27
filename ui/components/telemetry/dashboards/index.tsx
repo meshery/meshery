@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState, useRef } from 'react';
 import {
   AddIcon,
   Box,
@@ -11,8 +11,12 @@ import {
   useHasPermission,
   useTheme,
 } from '@sistent/sistent';
+import { useSelector, useStore } from 'react-redux';
+import type { RootState } from '@/store';
 import { useGetConnectionsQuery } from '@/rtk-query/connection';
-import {
+import grafanaApi, {
+  blankUidPinRepair,
+  isBlankPinUID,
   useGetPinnedBoardsQuery,
   usePingGrafanaConnectionQuery,
   useUpdatePinnedBoardsMutation,
@@ -23,12 +27,14 @@ import DefaultError from '../../general/error-404/index';
 import { useConnectionWizardModal } from '@/utils/context/ConnectionWizardContextProvider';
 import ConnectionPicker, { TelemetryConnection } from '../common/ConnectionPicker';
 import PingStatus from '../common/PingStatus';
+import TelemetryError from '../common/TelemetryError';
 import TimeRangePicker from '../common/TimeRangePicker';
 import RefreshControl from '../common/RefreshControl';
 import { DEFAULT_RANGE, resolveWindow } from '../common/time';
 import BoardLibrary from './BoardLibrary';
 import BoardView from './BoardView';
 import type { PinnedBoard } from './types';
+import ConfirmModal from '@/components/shared/Modal/ConfirmModal';
 
 const Toolbar = styled(Box)(({ theme }) => ({
   position: 'sticky',
@@ -78,6 +84,7 @@ const DrawerBody = styled(Box)(({ theme }) => ({
  */
 const TelemetryDashboards: React.FC = () => {
   const theme = useTheme();
+  const store = useStore<RootState>();
   const { openCreateConnection } = useConnectionWizardModal();
 
   const canViewMetrics = useHasPermission(Keys.MesherySystemViewMetrics);
@@ -106,6 +113,28 @@ const TelemetryDashboards: React.FC = () => {
   const [refreshMs, setRefreshMs] = useState(0);
   const [refreshSignal, setRefreshSignal] = useState(0);
   const [libraryOpen, setLibraryOpen] = useState(false);
+  type Repair = NonNullable<ReturnType<typeof blankUidPinRepair>> & {
+    connectionID: string;
+    changed?: boolean;
+  };
+  const [repair, setRepair] = useState<Repair | null>(null);
+  const repairRef = useRef<Repair | null>(null);
+  const setRepairPlan = (plan: Repair | null) => {
+    repairRef.current = plan;
+    setRepair(plan);
+  };
+  useEffect(
+    () => () => {
+      repairRef.current = null;
+    },
+    [],
+  );
+
+  useEffect(() => {
+    repairRef.current = null;
+    setRepair(null);
+  }, [connectionID, canViewMetrics]);
+  const saving = useSelector((state: RootState) => !!state.pinWrites[connectionID]);
 
   // Default the selection to the first connection once loaded, and keep it valid.
   useEffect(() => {
@@ -121,12 +150,15 @@ const TelemetryDashboards: React.FC = () => {
   const selectedConnection = connections.find((c) => c.id === connectionID);
   const baseURL = selectedConnection?.metadata?.url as string | undefined;
 
-  const { data: pinnedData } = useGetPinnedBoardsQuery(
+  const read = useGetPinnedBoardsQuery(
     { connectionID },
-    { skip: !canViewMetrics || !connectionID },
+    { skip: !canViewMetrics || !connectionID, refetchOnMountOrArgChange: true },
   );
-  const pinned = (pinnedData as PinnedBoard[] | undefined) ?? [];
-  const [updatePinnedBoards] = useUpdatePinnedBoardsMutation();
+  const pinned = (read.currentData as PinnedBoard[] | undefined) ?? [];
+  const canEdit = !!connectionID && read.isSuccess && !read.isFetching && !read.error && !saving;
+  const [updatePinnedBoards, { error: saveError }] = useUpdatePinnedBoardsMutation({
+    fixedCacheKey: `pinned-boards:${connectionID}`,
+  });
 
   // Resolve a fresh absolute timeWindow whenever the range or refresh signal changes,
   // so every panel re-queries against an aligned, current timeWindow.
@@ -136,16 +168,77 @@ const TelemetryDashboards: React.FC = () => {
     [durationSec, refreshSignal],
   );
 
-  const handleTogglePin = async (board: PinnedBoard, shouldPin: boolean) => {
+  const handleTogglePin = (board: PinnedBoard, shouldPin: boolean) => {
+    if (typeof board?.uid !== 'string' || isBlankPinUID(board.uid)) return;
+    // Check the store at click time: a refetch may start before React rerenders.
+    const current = grafanaApi.endpoints.getPinnedBoards.select({ connectionID })(store.getState());
+    if (!current.isSuccess || store.getState().pinWrites[connectionID]) return;
+    const pins = current.data as PinnedBoard[];
     const next = shouldPin
-      ? [...pinned.filter((b) => b.uid !== board.uid), board]
-      : pinned.filter((b) => b.uid !== board.uid);
-    try {
-      await updatePinnedBoards({ connectionID, boards: next }).unwrap();
-    } catch {
-      /* invalidation will resync; surfaced via the library's own states */
-    }
+      ? [...pins.filter((b) => b.uid !== board.uid), board]
+      : pins.filter((b) => b.uid !== board.uid);
+    updatePinnedBoards({ connectionID, boards: next });
   };
+
+  const repairable = blankUidPinRepair(read.error);
+  const confirmRepair = async () => {
+    const plan = repairRef.current;
+    if (!plan || plan.connectionID !== connectionID || saving || read.isFetching) return;
+    const result = await read.refetch();
+    if (repairRef.current !== plan) return;
+    const fresh = blankUidPinRepair(result.error);
+    if (!fresh) {
+      setRepairPlan(null);
+      return;
+    }
+    if (fresh.snapshot !== plan.snapshot) {
+      setRepairPlan({ ...fresh, connectionID, changed: true });
+      return;
+    }
+    const state = store.getState();
+    const current = grafanaApi.endpoints.getPinnedBoards.select({ connectionID })(state);
+    if (
+      state.pinWrites[connectionID] ||
+      current.isLoading ||
+      blankUidPinRepair(current.error)?.snapshot !== fresh.snapshot
+    )
+      return;
+    updatePinnedBoards({ connectionID, boards: fresh.boards });
+    setRepairPlan(null);
+  };
+
+  const pinFeedback = (
+    <>
+      {connectionID && (read.isFetching || saving) && (
+        <Box role="status" sx={{ px: 2, py: 1 }}>
+          <Typography variant="body2">
+            {saving ? 'Saving dashboard selection…' : 'Loading saved dashboards…'}
+          </Typography>
+        </Box>
+      )}
+      {connectionID && read.error && (
+        <Box role="alert" sx={{ p: 2 }}>
+          <TelemetryError error={read.error} fallback="Could not load saved dashboards" />
+          <Button onClick={() => read.refetch()} disabled={read.isFetching || saving}>
+            Retry
+          </Button>
+          {repairable && (
+            <Button
+              disabled={read.isFetching || saving}
+              onClick={() => setRepairPlan({ ...repairable, connectionID })}
+            >
+              Repair saved dashboards
+            </Button>
+          )}
+        </Box>
+      )}
+      {saveError !== undefined && (
+        <Box role="alert" sx={{ p: 2 }}>
+          <TelemetryError error={saveError} fallback="Could not save dashboard selection" />
+        </Box>
+      )}
+    </>
+  );
 
   if (!canViewMetrics) {
     return <DefaultError permissionKey={Keys.MesherySystemViewMetrics} />;
@@ -195,7 +288,10 @@ const TelemetryDashboards: React.FC = () => {
         <ConnectionPicker
           connections={connections}
           value={connectionID}
-          onChange={setConnectionID}
+          onChange={(id) => {
+            setRepairPlan(null);
+            setConnectionID(id);
+          }}
           label="Grafana connection"
         />
         {connectionID && (
@@ -222,21 +318,46 @@ const TelemetryDashboards: React.FC = () => {
         />
       </Toolbar>
 
+      <ConfirmModal
+        isOpen={!!repair && repair.connectionID === connectionID}
+        onClose={() => setRepairPlan(null)}
+        onConfirm={confirmRepair}
+        title="Remove invalid dashboard pins?"
+        message={
+          repair
+            ? `${repair.changed ? 'Saved pins changed. Review and confirm again. ' : ''}Remove ${repair.removed} blank-UID entries and keep all ${repair.boards.length} valid pins. This cannot be undone.`
+            : ''
+        }
+        confirmText="Remove invalid pins"
+        variant="danger"
+        isConfirmDisabled={read.isFetching || saving}
+      />
+      {!libraryOpen && pinFeedback}
+
       {pinned.length === 0 ? (
-        <Centered>
-          <InsertChartIcon style={{ width: 56, height: 56, fill: theme.palette.icon.secondary }} />
-          <Box>
-            <Typography variant="h6" gutterBottom>
-              No dashboards added
-            </Typography>
-            <Typography color="textSecondary" sx={{ maxWidth: 460 }}>
-              Browse this Grafana instance and add the dashboards you want to monitor from Meshery.
-            </Typography>
-          </Box>
-          <Button variant="contained" startIcon={<AddIcon />} onClick={() => setLibraryOpen(true)}>
-            Browse dashboards
-          </Button>
-        </Centered>
+        canEdit ? (
+          <Centered>
+            <InsertChartIcon
+              style={{ width: 56, height: 56, fill: theme.palette.icon.secondary }}
+            />
+            <Box>
+              <Typography variant="h6" gutterBottom>
+                No dashboards added
+              </Typography>
+              <Typography color="textSecondary" sx={{ maxWidth: 460 }}>
+                Browse this Grafana instance and add the dashboards you want to monitor from
+                Meshery.
+              </Typography>
+            </Box>
+            <Button
+              variant="contained"
+              startIcon={<AddIcon />}
+              onClick={() => setLibraryOpen(true)}
+            >
+              Browse dashboards
+            </Button>
+          </Centered>
+        ) : null
       ) : (
         <Content>
           {pinned.map((board) => (
@@ -245,7 +366,7 @@ const TelemetryDashboards: React.FC = () => {
               connectionID={connectionID}
               board={board}
               timeWindow={timeWindow}
-              onRemove={(b) => handleTogglePin(b, false)}
+              onRemove={canEdit ? (b) => handleTogglePin(b, false) : undefined}
             />
           ))}
         </Content>
@@ -259,11 +380,13 @@ const TelemetryDashboards: React.FC = () => {
               ? `Browsing ${selectedConnection.name}`
               : 'Browse and add dashboards'}
           </Typography>
+          {pinFeedback}
           {connectionID && (
             <BoardLibrary
               connectionID={connectionID}
               baseURL={baseURL}
               pinned={pinned}
+              canEdit={canEdit}
               onTogglePin={handleTogglePin}
             />
           )}

@@ -26,7 +26,7 @@ Meshery documentation is built using the following components:
 ## Set up your development environment
 
 {{% alert color="info" title="Hugo" %}}
-The Meshery Docs site is built using Hugo - a fast static site generator. Hugo is installed automatically as an npm dependency, so you only need Node.js and Go installed on your system.
+The Meshery Docs site is built using Hugo - a fast static site generator. Hugo is installed automatically as an npm dependency, so you only need Node.js, Go, and Dart Sass installed on your system.
 {{% /alert %}}
 
 ### Prerequisites
@@ -36,6 +36,10 @@ The following tools are required to build and run the Meshery documentation site
 - [Node.js](https://nodejs.org/) (LTS recommended)
 - [Go](https://go.dev/dl/) (required for Hugo modules)
 - [Dart Sass](https://gohugo.io/functions/css/sass/#dart-sass) (required to transpile the site's stylesheets)
+
+{{% alert color="light" title="Note" %}}
+The commands below use `make`. If `make` is not available on your system (for example, on Windows), run `npm install` in place of `make setup` and `npm run site` in place of `make site`.
+{{% /alert %}}
 
 {{% alert color="light" title="Note" %}}
 In case of any installation issues, use the [discussion forum](https://discuss.meshery.io/).
@@ -126,13 +130,13 @@ Gitpod will automatically clone and open the repository for you in a browser-bas
   </code>
   </div></pre>
 
-You should be able to access the site on port `1313`. If you want to access it in your localhost read the [docs for port-forwarding using ssh](https://www.gitpod.io/docs/configure/workspaces/ports#local-port-forwarding-via-ssh).
+You should be able to access the site on port `1313`. If you want to access it in your localhost, read the [docs for port-forwarding using ssh](https://www.gitpod.io/docs/configure/workspaces/ports#local-port-forwarding-via-ssh).
 
 ### Using GitHub Codespaces
 
 - Ensure you have an account on <a href="https://www.github.com/" class="meshery-light">GitHub</a>
 - Open your forked Meshery repository on GitHub.
-- Click on the "**Code**" button of your forked repository it will give you the option to open the project in GitHub Codespaces.
+- Click on the "**Code**" button of your forked repository; it will give you the option to open the project in GitHub Codespaces.
 
 {{% alert color="dark" title="About GitHub Codespaces" %}}
 GitHub Codespaces will automatically clone and open the repository for you in a browser-based version of Visual Studio Code. It comes with pre-installed tools which are quite helpful to spin up the development environment for [Meshery](https://github.com/meshery/meshery).
@@ -153,7 +157,7 @@ GitHub Codespaces will automatically clone and open the repository for you in a 
   </code>
   </div></pre>
 
-You should be able to access the site on port `1313`. If you want to access it in your localhost just click the `code` button on your forked repository and select open with Visual Studio Code under your GitHub Codespace this will launch a GitHub Codespace instance in your local machine and connects with the remote GitHub Codespace environment after that run `cd docs` then `make setup && make site` and it will start the development server on port `1313`.
+You should be able to access the site on port `1313`. If you want to access it in your localhost, click the `code` button on your forked repository and select open with Visual Studio Code under your GitHub Codespace. This launches a GitHub Codespace instance on your local machine and connects it to the remote GitHub Codespace environment. After that, run `cd docs` and then `make setup && make site` to start the development server on port `1313`.
 
 ### Make Necessary Changes
 - Make changes as required based on the issue you are solving.
@@ -429,27 +433,27 @@ You can include block quotes to emphasize text.
 
 Integration pages ([example]({{< ref "extensions/models/aws/index.md" >}})) are automatically generated, however, integration specific documentation is often needed.
 
-[modelscustominfo](https://github.com/meshery/meshery/tree/master/docs/data/modelscustominfo) collection holds custom markdown files. Follow these steps:
+The [modelscustominfo](https://github.com/meshery/meshery/tree/master/docs/data/modelscustominfo) directory holds this custom content as Hugo data files. Follow these steps:
 
-1. Create a file inside the `modelscustominfo` collection.
-2. Ensure the file includes frontmatter with the `title` key, set to the title of the integration.
+1. Create a YAML file in `docs/data/modelscustominfo/`.
+2. Name the file after the `title` of the model page, in lowercase, with spaces replaced by hyphens. The model page layouts look up the file using this key, and they keep every other character in the title, including punctuation, so match the title exactly apart from case and spaces.
+3. Put the content under a single `content` key. The value is HTML, and it is rendered on the model page below the list of components.
 
-The content that follows the frontmatter in this file will be automatically parsed and rendered on the integration page
+{{% alert color="warning" title="Use YAML, not Markdown" %}}
+Hugo reads every file in `data/` as a data file. A Markdown (`.md`) file in `data/modelscustominfo/` stops the whole site build with `unmarshal of format "" is not supported`.
+{{% /alert %}}
 
 Example:
 
-file: `modelscustominfo/aad.md`
+file: `data/modelscustominfo/aws-ec2.yml`
 
 ```yaml
----
-title: Azure Active Directory (AAD)
----
-<h2>Azure Active Directory (AAD)</h2>
-
+content: |
+  <h1>How to Deploy AWS EC2 Instances with Meshery</h1>
+  <p>Learn how to configure, deploy, and manage AWS EC2 instances using Meshery.</p>
 ```
 
-In this example, the heading "<b>Azure Active Directory</b>" will be displayed on the integration page:
-[Azure Active Directory Integration Page]({{< ref "extensions/models/aad-pod-identity/index.md" >}})
+The AWS EC2 model page has the title `AWS EC2`, so its file is `aws-ec2.yml`. The HTML in `content` is displayed on the [AWS EC2 Integration Page]({{< ref "extensions/models/aws-ec2-controller/index.md" >}}).
 
 ### Suggested Reading
 

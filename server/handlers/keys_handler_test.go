@@ -1,7 +1,9 @@
 package handlers
 
 import (
+	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -40,6 +42,20 @@ func (p *recordingKeysProvider) GetUsersKeys(token, _, _, _, _, _ string, orgID 
 	return p.resp, p.err
 }
 
+// userMemberOfOrg builds a user whose resolved organization memberships
+// contain exactly orgID. The memberships are decoded from JSON so the test
+// does not have to spell out the anonymous Organizations struct of the
+// schemas User type.
+func userMemberOfOrg(t *testing.T, orgID string) *models.User {
+	t.Helper()
+	var user models.User
+	body := fmt.Sprintf(`{"organizations":{"organizationsWithRoles":[{"id":%q,"roleNames":[]}]}}`, orgID)
+	if err := json.Unmarshal([]byte(body), &user); err != nil {
+		t.Fatalf("unmarshal member user: %v", err)
+	}
+	return &user
+}
+
 // TestGetUsersKeys_NilProviderIsServerError pins the guard: a nil provider used
 // to be dereferenced directly, so a provider that failed to initialize took the
 // whole server down with a SIGSEGV instead of failing the one request.
@@ -59,10 +75,12 @@ func TestGetUsersKeys_NilProviderIsServerError(t *testing.T) {
 }
 
 // TestGetUsersKeys_InvalidOrganizationIDIsBadRequest verifies that a malformed
-// organization identifier is rejected at the boundary instead of being handed
-// to the provider, where it surfaced as an unclassified downstream error.
+// or missing organization identifier is rejected at the boundary instead of
+// being handed to the provider, where it surfaced as an unclassified
+// downstream error. The empty case matters for authorization: an unscoped
+// request must not bypass the membership check.
 func TestGetUsersKeys_InvalidOrganizationIDIsBadRequest(t *testing.T) {
-	for _, orgID := range []string{"not-a-uuid", "12345", "abc/def", uuid.Nil.String()} {
+	for _, orgID := range []string{"", "not-a-uuid", "12345", "abc/def", uuid.Nil.String()} {
 		t.Run(orgID, func(t *testing.T) {
 			h := newTestHandler(t, map[string]models.Provider{}, "")
 			provider := newRecordingKeysProvider([]byte(`{"keys":[]}`), nil)
@@ -97,7 +115,6 @@ func TestGetUsersKeys_ValidOrganizationIDReachesProvider(t *testing.T) {
 		orgID string
 	}{
 		{name: "organization id", orgID: uuid.Must(uuid.NewV4()).String()},
-		{name: "no organization id", orgID: ""},
 	}
 
 	for _, tc := range tests {
@@ -109,7 +126,9 @@ func TestGetUsersKeys_ValidOrganizationIDReachesProvider(t *testing.T) {
 			req = mux.SetURLVars(req, map[string]string{"orgID": tc.orgID})
 			rec := httptest.NewRecorder()
 
-			h.GetUsersKeys(rec, req, nil, nil, provider)
+			user := userMemberOfOrg(t, tc.orgID)
+
+			h.GetUsersKeys(rec, req, nil, user, provider)
 
 			if rec.Code != http.StatusOK {
 				t.Fatalf("status = %d, want %d (body=%q)", rec.Code, http.StatusOK, rec.Body.String())
@@ -158,7 +177,7 @@ func TestGetUsersKeys_NotFoundIs404(t *testing.T) {
 			req = mux.SetURLVars(req, map[string]string{"orgID": orgID})
 			rec := httptest.NewRecorder()
 
-			h.GetUsersKeys(rec, req, nil, nil, provider)
+			h.GetUsersKeys(rec, req, nil, userMemberOfOrg(t, orgID), provider)
 
 			if rec.Code != http.StatusNotFound {
 				t.Fatalf("status = %d, want %d (body=%q)", rec.Code, http.StatusNotFound, rec.Body.String())
@@ -213,22 +232,91 @@ func TestGetUsersKeys_NilLogger_DoesNotPanic(t *testing.T) {
 	})
 
 	t.Run("provider error", func(t *testing.T) {
-		req := withTokenContext(httptest.NewRequest(http.MethodGet, "/api/identity/orgs/users/keys", nil))
+		orgID := uuid.Must(uuid.NewV4()).String()
+		req := withTokenContext(httptest.NewRequest(http.MethodGet, "/api/identity/orgs/"+orgID+"/users/keys", nil))
+		req = mux.SetURLVars(req, map[string]string{"orgID": orgID})
 		rec := httptest.NewRecorder()
 		provider := newRecordingKeysProvider(nil, errors.New("upstream failed"))
-		h.GetUsersKeys(rec, req, nil, nil, provider)
+		h.GetUsersKeys(rec, req, nil, userMemberOfOrg(t, orgID), provider)
 		if rec.Code != http.StatusBadGateway {
 			t.Fatalf("status = %d, want %d", rec.Code, http.StatusBadGateway)
 		}
 	})
 
 	t.Run("success", func(t *testing.T) {
-		req := withTokenContext(httptest.NewRequest(http.MethodGet, "/api/identity/orgs/users/keys", nil))
+		orgID := uuid.Must(uuid.NewV4()).String()
+		req := withTokenContext(httptest.NewRequest(http.MethodGet, "/api/identity/orgs/"+orgID+"/users/keys", nil))
+		req = mux.SetURLVars(req, map[string]string{"orgID": orgID})
 		rec := httptest.NewRecorder()
 		provider := newRecordingKeysProvider([]byte(`{"keys":[]}`), nil)
-		h.GetUsersKeys(rec, req, nil, nil, provider)
+		h.GetUsersKeys(rec, req, nil, userMemberOfOrg(t, orgID), provider)
 		if rec.Code != http.StatusOK {
 			t.Fatalf("status = %d, want %d", rec.Code, http.StatusOK)
 		}
 	})
+}
+
+// TestGetUsersKeys_NonMemberIsForbidden pins the membership gate: a caller
+// who is not a member of the organization named in the request must be
+// rejected with 403 before the provider is consulted, so no key records
+// for that organization can leak to them. The provider must not be called
+// in any of these cases.
+func TestGetUsersKeys_NonMemberIsForbidden(t *testing.T) {
+	orgID := uuid.Must(uuid.NewV4()).String()
+	otherOrgID := uuid.Must(uuid.NewV4()).String()
+
+	tests := []struct {
+		name string
+		user *models.User
+	}{
+		{name: "nil user", user: nil},
+		{name: "user with no resolved memberships", user: &models.User{}},
+		{name: "member of a different organization", user: userMemberOfOrg(t, otherOrgID)},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newTestHandler(t, map[string]models.Provider{}, "")
+			provider := newRecordingKeysProvider([]byte(`{"keys":[]}`), nil)
+
+			req := withTokenContext(httptest.NewRequest(http.MethodGet, "/api/identity/orgs/"+orgID+"/users/keys", nil))
+			req = mux.SetURLVars(req, map[string]string{"orgID": orgID})
+			rec := httptest.NewRecorder()
+
+			h.GetUsersKeys(rec, req, nil, tc.user, provider)
+
+			if rec.Code != http.StatusForbidden {
+				t.Fatalf("status = %d, want %d (body=%q)", rec.Code, http.StatusForbidden, rec.Body.String())
+			}
+			if decoded := decodeErrorBody(t, rec.Body.Bytes()); decoded.Code != ErrGetUsersKeysCode {
+				t.Errorf("code = %q, want %q", decoded.Code, ErrGetUsersKeysCode)
+			}
+			if provider.called {
+				t.Error("provider was called, want no call at all")
+			}
+		})
+	}
+}
+
+// TestUserIsMemberOfOrg_LocalProviderIsExempt pins the single-user
+// carve-out: the local provider's system user carries no organization
+// memberships, so the gate must not reject local calls for want of a
+// membership record. A non-local provider with the same user must deny.
+func TestUserIsMemberOfOrg_LocalProviderIsExempt(t *testing.T) {
+	orgID := uuid.Must(uuid.NewV4()).String()
+	local := &models.DefaultLocalProvider{}
+	remote := newRecordingKeysProvider(nil, nil)
+
+	if got := userIsMemberOfOrg(nil, orgID, local); !got {
+		t.Error("local provider with nil user: got false, want true")
+	}
+	if got := userIsMemberOfOrg(nil, orgID, remote); got {
+		t.Error("non-local provider with nil user: got true, want false")
+	}
+	if got := userIsMemberOfOrg(userMemberOfOrg(t, orgID), orgID, remote); !got {
+		t.Error("non-local provider with member user: got false, want true")
+	}
+	if got := userIsMemberOfOrg(userMemberOfOrg(t, uuid.Must(uuid.NewV4()).String()), orgID, remote); got {
+		t.Error("non-local provider with non-member user: got true, want false")
+	}
 }

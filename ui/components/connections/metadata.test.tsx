@@ -112,8 +112,8 @@ vi.mock('@meshery/schemas/mesheryApi', () => ({
 }));
 
 vi.mock('./ConnectionChip', () => ({
-  TooltipWrappedConnectionChip: ({ title, handlePing, disabled }) => (
-    <button disabled={disabled} onClick={handlePing} type="button">
+  TooltipWrappedConnectionChip: ({ title, handlePing, disabled, iconSrc }) => (
+    <button disabled={disabled} onClick={handlePing} data-icon-src={iconSrc || ''} type="button">
       {String(title)}
     </button>
   ),
@@ -176,6 +176,49 @@ describe('FormatConnectionMetadata', () => {
     expect(pingMesheryOperator).toHaveBeenCalledWith({ connectionID: 'connection-1' });
     expect(pingMeshSync).toHaveBeenCalledWith({ connectionID: 'connection-1' });
     expect(pingNats).toHaveBeenCalledWith({ connectionID: 'connection-1' });
+  });
+
+  it('uses connection.kindLogo or connectionMetadataState for the kubernetes connection chip', () => {
+    const baseConnection = {
+      id: 'connection-1',
+      kind: 'kubernetes',
+      status: 'connected',
+      metadata: {
+        name: 'cluster-a',
+        server: 'https://cluster-a.local',
+        meshsync_deployment_mode: 'operator',
+      },
+    };
+
+    const { rerender } = render(
+      <FormatConnectionMetadata
+        meshsyncControllerState={{}}
+        connection={{ ...baseConnection, kindLogo: 'static/img/from-row.svg' }}
+        connectionMetadataState={{ kubernetes: { icon: 'static/img/from-def.svg' } }}
+      />,
+    );
+    expect(screen.getByRole('button', { name: 'cluster-a' })).toHaveAttribute(
+      'data-icon-src',
+      '/static/img/from-row.svg',
+    );
+
+    rerender(
+      <FormatConnectionMetadata
+        meshsyncControllerState={{}}
+        connection={baseConnection}
+        connectionMetadataState={{ kubernetes: { icon: 'static/img/from-def.svg' } }}
+      />,
+    );
+    expect(screen.getByRole('button', { name: 'cluster-a' })).toHaveAttribute(
+      'data-icon-src',
+      '/static/img/from-def.svg',
+    );
+
+    rerender(<FormatConnectionMetadata meshsyncControllerState={{}} connection={baseConnection} />);
+    expect(screen.getByRole('button', { name: 'cluster-a' })).toHaveAttribute(
+      'data-icon-src',
+      '/static/img/integrations/kubernetes.svg',
+    );
   });
 
   const kubernetesConnection = (mode = 'operator') => ({

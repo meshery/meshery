@@ -2,7 +2,7 @@
 title: Contributing to Models Quick Start
 description: A no-fluff guide to creating your own Meshery Models quickly.
 categories: [contributing]
-aliases: [project/contributing/contributing-models-quick-start]
+aliases: [/project/contributing/contributing-models-quick-start]
 weight: -5
 ---
 

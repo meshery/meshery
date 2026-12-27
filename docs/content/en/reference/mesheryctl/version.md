@@ -36,11 +36,31 @@ mesheryctl version
 </div>
 </pre> 
 
+Print client and server versions without checking for updates
+<pre class='codeblock-pre'>
+<div class='codeblock'>
+<div class='clipboardjs'>
+mesheryctl version -o json
+
+</div>
+</div>
+</pre>
+
+<pre class='codeblock-pre'>
+<div class='codeblock'>
+<div class='clipboardjs'>
+mesheryctl version --output-format yaml
+
+</div>
+</div>
+</pre>
+
 ## Options
 
 <pre class='codeblock-pre'>
 <div class='codeblock'>
-  -h, --help   help for version
+  -h, --help                   help for version
+  -o, --output-format string   Output format (table, json, yaml) (default "table")
 
 </div>
 </pre>

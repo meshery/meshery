@@ -7,10 +7,16 @@ on:
 
 permissions:
   contents: write
+
+concurrency:
+  group: discussions-data-files-update
+  cancel-in-progress: false
+
 jobs:
   update:
     runs-on: ubuntu-24.04
     if: github.repository == 'meshery/meshery'
+    timeout-minutes: 10
     steps:
       - name: Checkout
         uses: actions/checkout@v6
@@ -44,6 +50,7 @@ jobs:
           done
 
       - name: Commit changes
+        id: commit
         uses: stefanzweifel/git-auto-commit-action@v7
         with:
           file_pattern: docs/data/discuss/*.json
@@ -53,3 +60,22 @@ jobs:
           commit_options: "--signoff"
           commit_message: "latest discussion data files added"
           branch: master
+          skip_push: true
+
+      - name: Push discussions data files
+        if: steps.commit.outputs.changes_detected == 'true'
+        run: |
+          set -euo pipefail
+          for attempt in 1 2 3; do
+            if git push origin HEAD:master; then
+              exit 0
+            fi
+            echo "::warning::push rejected; rebasing on origin/master (attempt ${attempt}/3)"
+            git -c user.name="Discussions bot" -c user.email="discussions@meshery.io" pull --rebase origin master || {
+              git rebase --abort >/dev/null 2>&1 || true
+              echo "::error::rebase on origin/master failed; aborting push retry"
+              exit 1
+            }
+          done
+          echo "::error::could not push updated discussions data files after 3 attempts"
+          exit 1

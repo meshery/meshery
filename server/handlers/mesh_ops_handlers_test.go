@@ -11,6 +11,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/meshery/meshery/server/helpers"
 	"github.com/meshery/meshery/server/meshes"
 	"github.com/meshery/meshery/server/models"
 	"github.com/meshery/meshkit/logger"
@@ -447,5 +448,87 @@ func TestSessionSyncHandlerUpdatesAdapterTracker(t *testing.T) {
 	}
 	if len(pref.MeshAdapters) != 1 || pref.MeshAdapters[0].Name != "meshery-linkerd" {
 		t.Fatalf("preference adapters = %+v, want refreshed meshery-linkerd", pref.MeshAdapters)
+	}
+}
+
+func TestMeshAdapterConfigHandlerCanonicalizesPreferencesAndTracker(t *testing.T) {
+	log, err := logger.New("test", logger.Options{})
+	if err != nil {
+		t.Fatalf("failed to create logger: %v", err)
+	}
+
+	adapterAddr := startTestMeshAdapterServer(t, "meshery-istio", "v1.0.0", "abc123")
+	host, port, err := net.SplitHostPort(adapterAddr)
+	if err != nil {
+		t.Fatalf("SplitHostPort(%q): %v", adapterAddr, err)
+	}
+	rawLeadingZero := host + ":0" + port
+
+	tracker := helpers.NewAdaptersTracker(nil)
+	h := &Handler{
+		config: &models.HandlerConfig{AdapterTracker: tracker},
+		log:    log,
+	}
+	provider := &userSpyProvider{
+		DefaultLocalProvider: &models.DefaultLocalProvider{},
+	}
+	pref := &models.Preference{}
+	user := &models.User{}
+
+	// 1. POST with leading-zero port persists canonical host:port in both preferences and tracker.
+	form := url.Values{"meshLocationURL": {"  " + rawLeadingZero + "  "}}
+	req := httptest.NewRequest(http.MethodPost, "/api/system/adapter/manage", strings.NewReader(form.Encode()))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	rec := httptest.NewRecorder()
+	h.MeshAdapterConfigHandler(rec, req, pref, user, provider)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("POST raw status = %d, want %d; body: %s", rec.Code, http.StatusOK, rec.Body.String())
+	}
+	if len(pref.MeshAdapters) != 1 || pref.MeshAdapters[0].Location != adapterAddr {
+		t.Fatalf("pref.MeshAdapters = %+v, want single canonical %q", pref.MeshAdapters, adapterAddr)
+	}
+	tracked := tracker.GetAdapters(context.Background())
+	if len(tracked) != 1 || tracked[0].Location != adapterAddr {
+		t.Fatalf("tracker adapters = %+v, want single canonical %q", tracked, adapterAddr)
+	}
+
+	// 2. POST with equivalent canonical location does not create a duplicate.
+	formDup := url.Values{"meshLocationURL": {adapterAddr}}
+	reqDup := httptest.NewRequest(http.MethodPost, "/api/system/adapter/manage", strings.NewReader(formDup.Encode()))
+	reqDup.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	recDup := httptest.NewRecorder()
+	h.MeshAdapterConfigHandler(recDup, reqDup, pref, user, provider)
+	if recDup.Code != http.StatusOK {
+		t.Fatalf("POST dup status = %d, want %d; body: %s", recDup.Code, http.StatusOK, recDup.Body.String())
+	}
+	if len(pref.MeshAdapters) != 1 {
+		t.Fatalf("expected no duplicate preference entries, got %d: %+v", len(pref.MeshAdapters), pref.MeshAdapters)
+	}
+
+	// 3. DELETE works with raw spelling when canonical entry is stored.
+	reqDelRaw := httptest.NewRequest(http.MethodDelete, "/api/system/adapter/manage?adapter="+url.QueryEscape(rawLeadingZero), nil)
+	recDelRaw := httptest.NewRecorder()
+	h.MeshAdapterConfigHandler(recDelRaw, reqDelRaw, pref, user, provider)
+	if recDelRaw.Code != http.StatusOK {
+		t.Fatalf("DELETE raw status = %d, want %d; body: %s", recDelRaw.Code, http.StatusOK, recDelRaw.Body.String())
+	}
+	if len(pref.MeshAdapters) != 0 || len(tracker.GetAdapters(context.Background())) != 0 {
+		t.Fatalf("expected empty preferences and tracker after DELETE, got pref=%+v tracker=%+v", pref.MeshAdapters, tracker.GetAdapters(context.Background()))
+	}
+
+	// 4. Failed preference persistence does not mutate tracker state.
+	failingProvider := &userSpyProvider{
+		DefaultLocalProvider: &models.DefaultLocalProvider{},
+		recordPreferencesErr: fmt.Errorf("disk write failed"),
+	}
+	reqFail := httptest.NewRequest(http.MethodPost, "/api/system/adapter/manage", strings.NewReader(form.Encode()))
+	reqFail.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	recFail := httptest.NewRecorder()
+	h.MeshAdapterConfigHandler(recFail, reqFail, pref, user, failingProvider)
+	if recFail.Code != http.StatusInternalServerError {
+		t.Fatalf("POST failing persistence status = %d, want %d", recFail.Code, http.StatusInternalServerError)
+	}
+	if len(pref.MeshAdapters) != 0 || len(tracker.GetAdapters(context.Background())) != 0 {
+		t.Fatalf("expected unchanged empty pref/tracker on persistence failure, got pref=%+v tracker=%+v", pref.MeshAdapters, tracker.GetAdapters(context.Background()))
 	}
 }

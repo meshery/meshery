@@ -27,7 +27,10 @@ export interface ChartSeries {
 // The minimal panel shape the presentational Panel component renders. Both the
 // Grafana Panel and the Prometheus MetricPanel are structurally compatible.
 export interface PanelMeta {
+  statCalculation?: StatCalculation | 'unsupported';
   title?: string;
   type: string;
   unit?: string;
 }
+
+export type StatCalculation = 'min' | 'max' | 'last' | 'lastNotNull';

@@ -2,6 +2,7 @@ package policies
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"os"
 	"os/exec"
@@ -104,8 +105,8 @@ func assertWasmMatches(
 }
 
 // TestWasmEngineMatchesNativeOnFixture runs the production-grade fixture
-// shared with the rego-eval Make target through both engines and asserts the
-// wasm output matches native byte-for-byte. Doubles as a determinism check:
+// through both the native and wasm engines and asserts the wasm output matches
+// native byte-for-byte. Doubles as a determinism check:
 // any pointer-address leak in canonicalSeed reappears here as a mismatch.
 //
 // This bypasses assertWasmMatches because we need both engines to start from
@@ -141,7 +142,7 @@ func TestWasmEngineMatchesNativeOnFixture(t *testing.T) {
 	if err != nil {
 		t.Fatalf("logger: %v", err)
 	}
-	respNative, err := NewGoEngine(log).EvaluateDesign(design, rels)
+	respNative, err := NewGoEngine(log).EvaluateDesign(context.Background(), design, rels)
 	if err != nil {
 		t.Fatalf("native eval: %v", err)
 	}
@@ -209,7 +210,7 @@ func TestWasmEngineMatchesNative(t *testing.T) {
 	if err != nil {
 		t.Fatalf("logger: %v", err)
 	}
-	respNative, err := NewGoEngine(log).EvaluateDesign(design, rels)
+	respNative, err := NewGoEngine(log).EvaluateDesign(context.Background(), design, rels)
 	if err != nil {
 		t.Fatalf("native eval: %v", err)
 	}

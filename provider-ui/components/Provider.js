@@ -678,7 +678,7 @@ export default function Provider() {
     setIsLoading(true);
     const existingQueryString = window.location.search;
     const existingQueryParams = new URLSearchParams(existingQueryString);
-    existingQueryParams.append("provider", encodeURIComponent(provider));
+    existingQueryParams.set("provider", provider);
     window.location.href = `/api/provider?${existingQueryParams.toString()}`;
   };
 

@@ -244,6 +244,23 @@ func TestServeUI_ContentSecurityPolicyUnknownProviderFallsBackToAll(t *testing.T
 	}
 }
 
+// A typed-nil registry entry must not panic the chooser's policy build, and it
+// contributes no origin.
+func TestServeUI_ContentSecurityPolicySkipsTypedNilProvider(t *testing.T) {
+	setCSPEnv(t, "", "")
+	var typedNil *models.RemoteProvider
+	h := newTestHandler(t, map[string]models.Provider{
+		"Alpha":  remoteProvider("Alpha", "https://alpha.example"),
+		"Broken": typedNil,
+	}, "")
+	req := httptest.NewRequest(http.MethodGet, "/", nil)
+	rec := serveUIWithProviders(t, h, req)
+	script, _ := directive(rec.Header().Get("Content-Security-Policy"), "script-src")
+	if !hasSource(script, "https://alpha.example") {
+		t.Errorf("healthy provider origin missing from the policy: %q", script)
+	}
+}
+
 func TestServeUI_ContentSecurityPolicyReportOnly(t *testing.T) {
 	setCSPEnv(t, "report-only", "")
 	h := newTestHandler(t, map[string]models.Provider{}, "")

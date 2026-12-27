@@ -82,6 +82,28 @@ func TestResultCmd(t *testing.T) {
 			ExpectError:      false,
 		},
 		{
+			// Oracle: an empty list serialises to [] in both JSON and YAML, so scripts
+			// get a valid document instead of a log line.
+			Name: "empty results in json output",
+			Args: []string{"result", "abhishek", "-o", "json"},
+			URLs: []utils.MockURL{
+				{Method: "GET", URL: profileURL, Response: "result.profile.response.golden", ResponseCode: 200},
+				{Method: "GET", URL: resultURL, Response: "result.empty.response.golden", ResponseCode: 200},
+			},
+			ExpectedResponse: "empty.json.output.golden",
+			ExpectError:      false,
+		},
+		{
+			Name: "empty results in yaml output",
+			Args: []string{"result", "abhishek", "-o", "yaml"},
+			URLs: []utils.MockURL{
+				{Method: "GET", URL: profileURL, Response: "result.profile.response.golden", ResponseCode: 200},
+				{Method: "GET", URL: resultURL, Response: "result.empty.response.golden", ResponseCode: 200},
+			},
+			ExpectedResponse: "empty.yaml.output.golden",
+			ExpectError:      false,
+		},
+		{
 			Name: "standard results in yaml output",
 			Args: []string{"result", "abhishek", "-o", "yaml"},
 			URLs: []utils.MockURL{
@@ -163,12 +185,14 @@ func TestResultCmd(t *testing.T) {
 				cmdUsed = "result"
 
 				// Replicate the exact JSON unmarshal error by decoding the way
-				// fetchPerformanceProfileResults does: into a pointer to the
+				// fetchPerformanceProfileResults does: into a value of the
 				// production response type. encoding/json names the struct in
-				// its message, so a stand-in type or a value target drifts from
-				// what the command prints. Body matches the camelCase wire form
-				// in the `result.invalidJSON.response.golden` fixture.
-				var response *models.PerformanceResultsAPIResponse
+				// its message, so a stand-in type drifts from what the command
+				// prints, and from Go 1.27 so does a pointer target, which drops
+				// the struct name ("Go struct field .pageSize"). Body matches
+				// the camelCase wire form in the
+				// `result.invalidJSON.response.golden` fixture.
+				var response models.PerformanceResultsAPIResponse
 				innerErr := json.Unmarshal([]byte(`{"pageSize": "25"}`), &response)
 
 				return ErrPerformanceProfileResult(ErrFailUnmarshal(innerErr))

@@ -85,9 +85,32 @@ describe('ModelImportedSection', () => {
     expect(screen.getByText('core-mesh')).toBeInTheDocument();
     expect(screen.getByTestId('title-link')).toHaveAttribute(
       'href',
-      'settings?settingsCategory=Registry&tab=Models&searchText=core-mesh',
+      '/settings?settingsCategory=Registry&tab=Models&searchText=core-mesh',
     );
     expect(screen.getByText('PodComp')).toBeInTheDocument();
+  });
+
+  it('links to the Registry with the exact model name from a nested page', () => {
+    window.history.pushState({}, '', '/management/connections');
+
+    try {
+      render(
+        <ModelImportedSection
+          modelDetails={{
+            'R&D mesh #2': { Components: [], Relationships: [], Errors: [] },
+          }}
+        />,
+      );
+
+      const { pathname, searchParams } = new URL(
+        (screen.getByTestId('title-link') as HTMLAnchorElement).href,
+      );
+      expect(pathname).toBe('/settings');
+      expect(searchParams.get('tab')).toBe('Models');
+      expect(searchParams.get('searchText')).toBe('R&D mesh #2');
+    } finally {
+      window.history.pushState({}, '', '/');
+    }
   });
 
   it('renders FILE NAME header with no TitleLink for yaml/yml/json entity files', () => {
