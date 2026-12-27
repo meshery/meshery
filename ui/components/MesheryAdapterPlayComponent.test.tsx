@@ -105,7 +105,14 @@ vi.mock('./general/ReactSelectWrapper', () => ({
   ),
 }));
 vi.mock('@/components/designs/lifecycle/DeployConfirmationModal', () => ({
-  default: ({ open }: any) => (open ? <div data-testid="deploy-confirmation" /> : null),
+  default: ({ open, handleClose }: any) =>
+    open ? (
+      <div data-testid="deploy-confirmation">
+        <button type="button" onClick={handleClose}>
+          Close confirmation
+        </button>
+      </div>
+    ) : null,
 }));
 vi.mock('./adapter-play-yaml-dialog', () => ({ default: () => null }));
 vi.mock('./adapter-play-smi-results', () => ({ default: () => null }));
@@ -317,27 +324,44 @@ describe('MesheryAdapterPlayComponent namespace subscription lifecycle', () => {
     expect(notify).not.toHaveBeenCalled();
   });
 
-  it('closes a pending confirmation when every context is deselected', () => {
+  describe('with a pending confirmation', () => {
     const deployAdapter = {
       ...adapter,
       ops: [{ key: 'deploy', value: 'Deploy', category: 0 }],
     };
-    const { rerender } = render(<MesheryAdapterPlayComponent adapter={deployAdapter} />);
-    act(() => namespaceRequests[0].next({ namespaces: [{ namespace: 'team-a' }] }));
-    fireEvent.click(screen.getByRole('button', { name: 'Namespace-team-a' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Open confirmation' }));
-    expect(screen.getByTestId('deploy-confirmation')).toBeTruthy();
 
-    mockUi = { ...mockUi, selectedK8sContexts: [] };
-    rerender(<MesheryAdapterPlayComponent adapter={deployAdapter} />);
+    const openConfirmationThenDeselectAll = () => {
+      const view = render(<MesheryAdapterPlayComponent adapter={deployAdapter} />);
+      act(() => namespaceRequests[0].next({ namespaces: [{ namespace: 'team-a' }] }));
+      fireEvent.click(screen.getByRole('button', { name: 'Namespace-team-a' }));
+      fireEvent.click(screen.getByRole('button', { name: 'Open confirmation' }));
 
-    expect(screen.queryByTestId('deploy-confirmation')).toBeNull();
-    expect(screen.getByTestId('select-Namespace-value').textContent).toBe('default');
+      mockUi = { ...mockUi, selectedK8sContexts: [] };
+      view.rerender(<MesheryAdapterPlayComponent adapter={deployAdapter} />);
+      return view;
+    };
 
-    mockUi = { ...mockUi, selectedK8sContexts: ['ctx-a'] };
-    rerender(<MesheryAdapterPlayComponent adapter={deployAdapter} />);
+    it('keeps the dialog and chosen namespace while the cluster selection is changed', () => {
+      const { rerender } = openConfirmationThenDeselectAll();
 
-    expect(screen.queryByTestId('deploy-confirmation')).toBeNull();
+      expect(screen.getByTestId('deploy-confirmation')).toBeTruthy();
+      expect(screen.getByTestId('select-Namespace-value').textContent).toBe('team-a');
+
+      mockUi = { ...mockUi, selectedK8sContexts: ['ctx-b'] };
+      rerender(<MesheryAdapterPlayComponent adapter={deployAdapter} />);
+
+      expect(screen.getByTestId('deploy-confirmation')).toBeTruthy();
+      expect(screen.getByTestId('select-Namespace-value').textContent).toBe('team-a');
+    });
+
+    it('resets the namespace once the dialog is closed with no cluster selected', () => {
+      openConfirmationThenDeselectAll();
+
+      fireEvent.click(screen.getByRole('button', { name: 'Close confirmation' }));
+
+      expect(screen.queryByTestId('deploy-confirmation')).toBeNull();
+      expect(screen.getByTestId('select-Namespace-value').textContent).toBe('default');
+    });
   });
 
   it('notifies when the namespace fetch fails', () => {

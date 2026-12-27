@@ -185,6 +185,12 @@ const MesheryAdapterPlayComponent: React.FC<MesheryAdapterPlayComponentProps> = 
     };
   }, [adapter.name, clusterIdsKey]);
 
+  useEffect(() => {
+    if (!clusterIdsKey && !modalOpen) {
+      setNamespace({ value: 'default', label: 'default' });
+    }
+  }, [clusterIdsKey, modalOpen]);
+
   // Equivalent to componentDidUpdate for adapter.name
   useEffect(() => {
     getMeshVersions();
@@ -196,8 +202,6 @@ const MesheryAdapterPlayComponent: React.FC<MesheryAdapterPlayComponentProps> = 
     const k8sClusterIDs = getK8sClusterIds();
     if (k8sClusterIDs.length === 0) {
       setNamespaceList([{ value: 'default', label: 'default' }]);
-      setNamespace({ value: 'default', label: 'default' });
-      setModalOpen(false);
       return;
     }
 
