@@ -189,7 +189,8 @@ describe('Design Configurator deletion', () => {
     const { load, result } = await renderLifecycle();
     await load('alpha');
     const saving = startSave(result);
-    expect(save.mock.lastCall?.[0].updateBody.id).toBe('alpha');
+    expect(save.mock.lastCall?.[0].updateBody.id).toBeUndefined();
+    expect(save.mock.lastCall?.[0].updateBody.design_file).toEqual(expectedDesign('Saved copy'));
     await act(async () => {
       await result.current.designDelete();
     });
@@ -692,6 +693,50 @@ describe('UUID equivalence and single-owner document identity', () => {
         id: undefined,
         name: 'Pasted Draft',
         design_file: expected,
+      },
+    });
+  });
+
+  it('omits top-level ID on Save as New File while keeping Update bound to the open design', async () => {
+    const { load, result } = await renderLifecycle();
+    await load(UUID_A_LOWER, 'Alpha');
+    const yamlData = [
+      `id: ${UUID_B_LOWER}`,
+      'name: Alpha Copy',
+      'components:',
+      '  - id: comp-1',
+      'relationships:',
+      '  - id: rel-1',
+    ].join('\n');
+    act(() => result.current.updateDesignData({ yamlData }));
+
+    const expectedCopy = {
+      name: 'Alpha Copy',
+      components: [{ id: 'comp-1' }],
+      relationships: [{ id: 'rel-1' }],
+    };
+    save.mockReturnValueOnce({ unwrap: async () => [{ id: 'new-copy-id' }] });
+    await act(async () => {
+      await result.current.designSave();
+    });
+    expect(save).toHaveBeenLastCalledWith({
+      updateBody: {
+        id: undefined,
+        name: 'Alpha Copy',
+        design_file: expectedCopy,
+      },
+    });
+    expect(result.current.designId).toBe('new-copy-id');
+
+    save.mockReturnValueOnce({ unwrap: async () => [{ id: 'new-copy-id' }] });
+    await act(async () => {
+      await result.current.designUpdate();
+    });
+    expect(save).toHaveBeenLastCalledWith({
+      updateBody: {
+        id: 'new-copy-id',
+        name: 'Alpha Copy',
+        design_file: { id: 'new-copy-id', ...expectedCopy },
       },
     });
   });

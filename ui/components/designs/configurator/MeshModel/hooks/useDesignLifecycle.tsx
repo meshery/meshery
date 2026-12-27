@@ -154,8 +154,10 @@ export default function useDesignLifecycle() {
     const opened = openDesign.current;
     const currentId = opened.id;
     const requestName = designJson.name;
-    const requestDoc = alignTopLevelId(designJson, currentId);
-    const id = currentId ? (asCopy ? requestDoc.id : currentId) : undefined;
+    // Save Design as New File always requests a server-assigned ID so it never
+    // overwrites the open record or another record named in YAML.
+    const requestDoc = alignTopLevelId(designJson, asCopy ? undefined : currentId);
+    const id = asCopy ? undefined : currentId;
     return mutate(async () => {
       try {
         const data = await updatePatternFile({
