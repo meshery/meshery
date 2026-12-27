@@ -2,6 +2,7 @@ package model
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"syscall"
 
@@ -29,6 +30,23 @@ func preserveArchiveAccess(src, dst *os.File) error {
 	info, err := src.Stat()
 	if err != nil {
 		return err
+	}
+	srcStat, ok := info.Sys().(*syscall.Stat_t)
+	if !ok {
+		return errors.New("cannot inspect archive ownership")
+	}
+	dstInfo, err := dst.Stat()
+	if err != nil {
+		return err
+	}
+	dstStat, ok := dstInfo.Sys().(*syscall.Stat_t)
+	if !ok {
+		return errors.New("cannot inspect staged archive ownership")
+	}
+	if srcStat.Uid != dstStat.Uid || srcStat.Gid != dstStat.Gid {
+		if err := dst.Chown(int(srcStat.Uid), int(srcStat.Gid)); err != nil {
+			return fmt.Errorf("cannot preserve archive ownership: %w", err)
+		}
 	}
 	return dst.Chmod(info.Mode() & (os.ModePerm | os.ModeSetuid | os.ModeSetgid | os.ModeSticky))
 }
