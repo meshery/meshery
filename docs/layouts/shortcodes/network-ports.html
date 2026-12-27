@@ -17,9 +17,9 @@
 <table class="table table-striped">
   <thead>
     <tr>
-      <th style="text-align: left; padding: 10px; border-bottom: 2px solid #ccc;">Component</th>
-      <th style="text-align: center; padding: 10px; border-bottom: 2px solid #ccc;">Port</th>
-      <th style="text-align: left; padding: 10px; border-bottom: 2px solid #ccc;">Purpose</th>
+      <th scope="col" style="text-align: left; padding: 10px; border-bottom: 2px solid #ccc;">Component</th>
+      <th scope="col" style="text-align: center; padding: 10px; border-bottom: 2px solid #ccc;">Port</th>
+      <th scope="col" style="text-align: left; padding: 10px; border-bottom: 2px solid #ccc;">Purpose</th>
     </tr>
   </thead>
   <tbody>
@@ -85,7 +85,7 @@
         <img src="{{ .Params.image | relURL }}" class="logo-dark-light" style="width:24px; height:24px; vertical-align: middle; margin-right: 8px;" 
              data-logo-for-dark="{{ .Params.white_image | relURL }}" 
              data-logo-for-light="{{ .Params.image | relURL }}" 
-             loading="lazy"/>
+             loading="lazy" alt="" aria-hidden="true" />
         <a href="{{ .RelPermalink }}" style="text-decoration: none;">{{ .Params.name }}</a>
       </td>
       <td style="text-align: center; padding: 10px;">{{ $port }}</td>

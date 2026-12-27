@@ -121,7 +121,7 @@ export function isExtensionOpen() {
   return window.location.pathname.startsWith(mesheryExtensionRoute);
 }
 
-const MesheryApp = ({ Component, pageProps, relayEnvironment, emotionCache }) => {
+export const MesheryApp = ({ Component, pageProps, relayEnvironment, emotionCache }) => {
   const pageContext = useMemo(() => getPageContext(), []);
   const { k8sConfig } = useSelector((state) => state.ui);
   const { providerCapabilities } = useSelector((state) => state.ui);
@@ -259,9 +259,13 @@ const MesheryApp = ({ Component, pageProps, relayEnvironment, emotionCache }) =>
 
   const initSubscriptions = useCallback(
     (contexts) => {
-      if (!k8sConfig?.length) {
-        return;
-      }
+      // Tear down any prior controller-status stream before deciding whether to
+      // open a new one, so removing the last cluster or losing eligibility
+      // never leaks an EventSource or leaves stale controller status in Redux.
+      const hadActiveSubscription = mesheryControllerSubscriptionRef.current !== null;
+      mesheryControllerSubscriptionRef.current?.dispose?.();
+      mesheryControllerSubscriptionRef.current = null;
+
       // Only watch controller status for connections that are BOTH in operator
       // mode AND connected: the operator/broker/meshsync controllers exist
       // in-cluster only in operator mode, and only a connected connection has
@@ -269,25 +273,35 @@ const MesheryApp = ({ Component, pageProps, relayEnvironment, emotionCache }) =>
       // nothing to poll. This re-scopes automatically — a mode/status change
       // invalidates the connections cache, refetching k8sConfig and re-running
       // initSubscriptions with the updated eligible set.
-      const connectionIDs = getControllerPollConnectionIDsFromContextIds(contexts, k8sConfig);
+      const connectionIDs = k8sConfig?.length
+        ? getControllerPollConnectionIDsFromContextIds(contexts, k8sConfig)
+        : [];
 
-      // Tear down any prior controller-status stream before opening a new one,
-      // so re-subscribing on a context change never leaks an EventSource.
-      mesheryControllerSubscriptionRef.current?.dispose?.();
-      mesheryControllerSubscriptionRef.current = null;
-
-      // No operator-mode connections → no controller-status stream to open.
+      // No eligible operator-mode connections → no controller-status stream to open.
       if (connectionIDs.length < 1) {
-        setState((prevState) => ({ ...prevState, mesheryControllerSubscription: null }));
+        if (hadActiveSubscription) {
+          setState((prevState) => ({ ...prevState, mesheryControllerSubscription: null }));
+          dispatch(setControllerState({ controllerState: null }));
+        }
         return;
       }
 
       // SSE stream (replaces the subscribeMesheryControllersStatus GraphQL
       // subscription). The server sends the full controller-status array on
       // every change, so we just replace the redux state — no client merge.
-      const mesheryControllerSubscription = subscribeToControllersStatus(connectionIDs, (data) => {
+      let active = true;
+      const rawSubscription = subscribeToControllersStatus(connectionIDs, (data) => {
+        if (!active) {
+          return;
+        }
         dispatch(setControllerState({ controllerState: data }));
       });
+      const mesheryControllerSubscription = {
+        dispose: () => {
+          active = false;
+          rawSubscription.dispose();
+        },
+      };
       mesheryControllerSubscriptionRef.current = mesheryControllerSubscription;
 
       setState((prevState) => ({ ...prevState, mesheryControllerSubscription }));
@@ -478,8 +492,6 @@ const MesheryApp = ({ Component, pageProps, relayEnvironment, emotionCache }) =>
         loadConfigFromServer();
         await loadOrg();
 
-        initSubscriptions([]);
-
         document.addEventListener('fullscreenchange', fullScreenChanged);
         await loadMeshModelComponent();
       } catch (error) {
@@ -493,27 +505,26 @@ const MesheryApp = ({ Component, pageProps, relayEnvironment, emotionCache }) =>
     return () => {
       document.removeEventListener('fullscreenchange', fullScreenChanged);
       mesheryControllerSubscriptionRef.current?.dispose?.();
+      mesheryControllerSubscriptionRef.current = null;
     };
   }, []);
 
-  // Update effect for k8sConfig
+  // Redirect restricted Meshery UI sessions to the extension/playground route.
   useEffect(() => {
-    // in case the meshery-ui is restricted, the user will be redirected to signup/extension page
     if (
       typeof window !== 'undefined' &&
       isMesheryUIRestrictedAndThePageIsNotPlayground(providerCapabilities)
     ) {
       Router.push(mesheryExtensionRoute);
     }
+  }, [providerCapabilities]);
 
-    if (k8sConfig?.length > 0) {
-      // initSubscriptions disposes any existing stream and re-subscribes with
-      // the current connection set, so it is safe to call on every k8sConfig
-      // change.
-      const ids = getK8sConfigIdsFromK8sConfig(k8sConfig);
-      initSubscriptions(ids);
-    }
-  }, [k8sConfig, providerCapabilities]);
+  // Keep the controller-status SSE stream scoped to k8sConfig, including
+  // disposing it and clearing stale status when the last cluster is removed.
+  useEffect(() => {
+    const ids = getK8sConfigIdsFromK8sConfig(k8sConfig);
+    initSubscriptions(ids);
+  }, [k8sConfig, initSubscriptions]);
 
   const canShowNav = !state.isFullScreenMode && uiConfig?.components?.navigator !== false;
   const { extensionType } = useSelector((state) => state.ui);

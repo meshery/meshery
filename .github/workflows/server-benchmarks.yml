@@ -14,6 +14,8 @@ on:
       - "master"
     paths:
       - "server/**.go"
+      - "go.mod"
+      - "go.sum"
       - ".github/workflows/server-benchmarks.yml"
   workflow_dispatch:
 
@@ -31,6 +33,10 @@ jobs:
     if: github.repository == 'meshery/meshery'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
+    # Job-level continue-on-error keeps the whole job non-blocking, not just the
+    # benchmark step: a slow checkout, setup-go, or artifact upload can never red
+    # a PR. This workflow only reports performance data; it must not gate merges.
+    continue-on-error: true
     steps:
       - uses: actions/checkout@v6
       - uses: actions/setup-go@v6
@@ -40,10 +46,20 @@ jobs:
         # -run=^$ skips unit tests so only benchmarks execute. continue-on-error
         # keeps this non-blocking: the job reports performance data, it does not
         # gate merges.
+        #
+        # Three nested budgets keep the run bounded and the results uploadable:
+        #   go -timeout=18m  <  step timeout-minutes=20  <  job timeout-minutes=30
+        # Step timeout-minutes is measured from when the step starts, so it must
+        # leave room under the job deadline (measured from job start) for the
+        # checkout/setup-go before it and the always() upload after it. A 20m
+        # step wall leaves ~10m of that headroom, and the 18m go -timeout aborts
+        # a runaway benchmark ~2m early so Go can dump stacks and flush the tee'd
+        # output before the wall, rather than the job being hard-cancelled.
         continue-on-error: true
+        timeout-minutes: 20
         run: |
           set -o pipefail
-          go test -run='^$' -bench=. -benchmem -timeout=25m ./server/... | tee benchmark-results.txt
+          go test -run='^$' -bench=. -benchmem -timeout=18m ./server/... | tee benchmark-results.txt
       - name: Upload benchmark results
         if: always()
         uses: actions/upload-artifact@v6

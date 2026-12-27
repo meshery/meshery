@@ -60,6 +60,7 @@ import {
 } from './MesheryPatterns.columns';
 import { buildDesignLifecycleHandlers } from './design-lifecycle-handlers';
 import { createPatternsActions } from './patterns-actions';
+import { useDesignView } from './useDesignView';
 
 function MesheryPatterns({
   disableCreateImportDesignButton = false,
@@ -86,7 +87,7 @@ function MesheryPatterns({
   const canDeleteDesign = useHasPermission(Keys.CatalogManagementDeleteADesign);
   const router = useRouter();
 
-  const { tableState, updateTableState } = useTableUrlState({
+  const { tableState, updateTableState, setPageSize } = useTableUrlState({
     tableKey: 'des',
     defaults: {
       page: 0,
@@ -99,7 +100,6 @@ function MesheryPatterns({
 
   const { page, pageSize, sortOrder, search } = tableState;
   const setPage = useCallback((p) => updateTableState({ page: p }), [updateTableState]);
-  const setPageSize = useCallback((ps) => updateTableState({ pageSize: ps }), [updateTableState]);
   const setSortOrder = useCallback((so) => updateTableState({ sortOrder: so }), [updateTableState]);
   const setSearch = useCallback(
     (s) => updateTableState({ search: s, page: 0 }),
@@ -122,8 +122,7 @@ function MesheryPatterns({
     selectedResource: {},
   });
   const [isSearchExpanded, setIsSearchExpanded] = useState(false);
-  const { view } = router.query;
-  const [viewType, setViewType] = useState(view === 'table' ? 'table' : 'grid');
+  const { viewType, setViewType } = useDesignView();
   const { notify } = useNotification();
   const { selectedK8sContexts, catalogVisibility, user } = useSelector((state) => state.ui);
   const [deployPatternMutation] = useDeployPatternMutation();
@@ -272,20 +271,6 @@ function MesheryPatterns({
       document.body.style.overflowX = 'auto';
     };
   }, []);
-
-  useEffect(() => {
-    if (viewType === 'grid') {
-      setSearch('');
-    }
-    router.push(
-      {
-        pathname: router.pathname,
-        query: { ...router.query, view: viewType },
-      },
-      undefined,
-      { shallow: true },
-    );
-  }, [viewType]);
 
   useEffect(() => {
     const fetchMeshModels = async () => {

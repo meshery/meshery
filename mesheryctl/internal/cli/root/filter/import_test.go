@@ -131,3 +131,25 @@ func TestImportCmdRemoteURLRejectsName(t *testing.T) {
 	err := FilterCmd.Execute()
 	require.ErrorContains(t, err, "--name is only supported for local filter file imports")
 }
+
+func TestImportCmdRejectsMoreThanOneURI(t *testing.T) {
+	utils.InitTestEnvironment(t)
+	_ = utils.SetupMeshkitLoggerTesting(t, false)
+	defer utils.StopMockery(t)
+	defer utils.ResetCommandFlags(FilterCmd, t)
+
+	utils.TokenFlag = utils.GetToken(t)
+	tempDir := t.TempDir()
+	first := tempDir + "/first.wasm"
+	second := tempDir + "/second.wasm"
+	require.NoError(t, os.WriteFile(first, []byte("first"), 0600))
+	require.NoError(t, os.WriteFile(second, []byte("second"), 0600))
+
+	// No responder is registered, so any request would fail the import with
+	// a different error.
+	FilterCmd.SetArgs([]string{"import", first, second})
+
+	err := FilterCmd.Execute()
+	require.ErrorContains(t, err, "filter import takes one URI, got 2")
+	require.Zero(t, httpmock.GetTotalCallCount())
+}

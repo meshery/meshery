@@ -47,6 +47,8 @@ This page shows the commands you use most. For every flag, see the [`mesheryctl 
 
 <a href="images/force stop.png"><img class="content-image" alt="mesheryctl system stop --force" src="images/force stop.png" /></a>
 
+On Kubernetes, `mesheryctl system stop` and `mesheryctl system uninstall` delete the namespace, and with it the PersistentVolumeClaim that holds Meshery's database if you [enabled persistence with Helm]({{< ref "installation/kubernetes/helm.md#keeping-the-database-in-a-persistent-volume" >}}). To keep that data, run `mesheryctl system stop --keep-namespace`, then reinstall with Helm. `mesheryctl system restart`, `channel switch` and `provider switch` also delete it, and have no `--keep-namespace` flag.
+
 ### restart
 
 `mesheryctl system restart` runs `stop` and then `start`. Add `--skip-update` to skip pulling newer images, or `--provider <name>` to enforce a provider.

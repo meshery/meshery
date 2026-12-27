@@ -159,6 +159,8 @@ make e2e
 make e2e-no-build
 ```
 
+When Meshery runs on Docker, only part of the `000-prerequisites` suite runs. The checks in `00-servert.bats` need Kubernetes, so they are skipped and the skip message names the platform.
+
 **Run a specific command test suite**
 
 
