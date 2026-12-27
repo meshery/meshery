@@ -65,7 +65,7 @@ mesheryctl design delete -f [file | URL]
 
 <pre class='codeblock-pre'>
 <div class='codeblock'>
-  -f, --file string   Path to design file
+  -f, --file string   Path to design file or URL
   -h, --help          help for delete
 
 </div>

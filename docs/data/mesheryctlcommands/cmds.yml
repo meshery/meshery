@@ -814,7 +814,7 @@ design:
       flags:
         file:
           name: --file, -f
-          description: Path to design file
+          description: Path to design file or remote URL (http/https/github)
           usage: mesheryctl design evaluate -f [filepath]
           example: mesheryctl design evaluate -f design.yaml
         output:
