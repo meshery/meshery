@@ -2,6 +2,7 @@ package policies
 
 import (
 	"context"
+	"encoding/json"
 	"testing"
 
 	"github.com/gofrs/uuid"
@@ -154,5 +155,34 @@ func TestToContainsFromMatchesEquivalentTypedSlices(t *testing.T) {
 		"to_contains_from",
 	) {
 		t.Fatal("expected nested typed and JSON-decoded slices to match")
+	}
+}
+
+func TestMatchValuesTreatsJSONEquivalentValuesAsEqual(t *testing.T) {
+	type typedConfiguration struct {
+		Values []string `json:"values"`
+	}
+
+	typed := typedConfiguration{Values: []string{"a", "b"}}
+	encoded, err := json.Marshal(typed)
+	if err != nil {
+		t.Fatalf("marshal typed configuration: %v", err)
+	}
+	var decoded interface{}
+	if err := json.Unmarshal(encoded, &decoded); err != nil {
+		t.Fatalf("unmarshal typed configuration: %v", err)
+	}
+
+	if !matchValues(typed, decoded, "equal") {
+		t.Fatal("expected equal strategy to match identical JSON representations")
+	}
+	if !matchValues(typed, decoded, "unknown-strategy") {
+		t.Fatal("expected default strategy to match identical JSON representations")
+	}
+	if !objectSubset(
+		map[string]interface{}{"settings": decoded},
+		map[string]interface{}{"settings": typed},
+	) {
+		t.Fatal("expected subset matching to accept a nested typed struct with its JSON representation")
 	}
 }
