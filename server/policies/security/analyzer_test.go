@@ -183,12 +183,15 @@ func TestAnalyze_GuardsWildcardsAndSerialization(t *testing.T) {
 	podQ := makeComp(podQID.String(), "Pod", "q", map[string]interface{}{"metadata": map[string]interface{}{"name": "q", "namespace": "prod"}, "spec": map[string]interface{}{"serviceAccountName": "sa-a"}}, false)
 	podOther := makeComp(podExplicitID.String(), "Pod", "other", map[string]interface{}{"metadata": map[string]interface{}{"name": "other", "namespace": "prod"}, "spec": map[string]interface{}{"serviceAccountName": "sa-b"}}, false)
 	podPend := makeComp(podPendingID.String(), "Pod", "pend", map[string]interface{}{"metadata": map[string]interface{}{"name": "pend", "namespace": "prod"}, "spec": map[string]interface{}{}}, false)
+	saUnboundID := uuid.FromStringOrNil("00000000-0000-4000-8000-000000000056")
+	saUnbound := makeComp(saUnboundID.String(), "ServiceAccount", "sa-b", map[string]interface{}{"metadata": map[string]interface{}{"name": "sa-b", "namespace": "prod"}}, false)
 	rels := []*relationship.RelationshipDefinition{
 		{Status: &approved, Selectors: &relationship.SelectorSet{{Allow: relationship.Selector{From: []relationship.SelectorItem{{ID: &saExplicitID}}, To: []relationship.SelectorItem{{ID: &podExplicitID}}}}}},
+		{Status: &approved, Selectors: &relationship.SelectorSet{{Allow: relationship.Selector{From: []relationship.SelectorItem{{ID: &rbID}}, To: []relationship.SelectorItem{{ID: &saUnboundID}}}}}},
 		{Status: &pending, Selectors: &relationship.SelectorSet{{Allow: relationship.Selector{From: []relationship.SelectorItem{{ID: &saExplicitID}}, To: []relationship.SelectorItem{{ID: &podPendingID}}}}}},
 	}
-	r1 := Analyze(design.PatternFile{Components: []*component.ComponentDefinition{roleTie, rbTie, saTie, podP, podQ, podOther, podPend}, Relationships: rels})
-	r2 := Analyze(design.PatternFile{Components: []*component.ComponentDefinition{roleTie, rbTie, saTie, podQ, podP, podOther, podPend}, Relationships: rels})
+	r1 := Analyze(design.PatternFile{Components: []*component.ComponentDefinition{roleTie, rbTie, saTie, saUnbound, podP, podQ, podOther, podPend}, Relationships: rels})
+	r2 := Analyze(design.PatternFile{Components: []*component.ComponentDefinition{roleTie, rbTie, saTie, saUnbound, podQ, podP, podOther, podPend}, Relationships: rels})
 	if !reflect.DeepEqual(r1.Findings[0].Path, r2.Findings[0].Path) || r1.Findings[0].BlastRadius != 4 {
 		t.Fatalf("tie/override/pending failed: r1=%+v r2=%+v", r1.Findings[0], r2.Findings[0])
 	}

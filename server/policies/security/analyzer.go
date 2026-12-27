@@ -132,8 +132,16 @@ func buildRBACFinding(role *component.ComponentDefinition, reason string, comps 
 		}
 		pick([]string{compLabel(role), compLabel(b)}, []string{roleID, bid})
 		for _, sa := range comps {
+			if sa.Component.Kind != "ServiceAccount" {
+				continue
+			}
 			saID := sa.ID.String()
-			if sa.Component.Kind != "ServiceAccount" || (!bindingMatchesSA(b, sa) && !slices.Contains(adj[bid], saID)) {
+			matchedSA, hasSubjects := bindingMatchesSA(b, sa)
+			if hasSubjects {
+				if !matchedSA {
+					continue
+				}
+			} else if !matchedSA && !slices.Contains(adj[bid], saID) {
 				continue
 			}
 			addBlast(saID)
@@ -190,11 +198,14 @@ func bindingMatchesRole(b, role *component.ComponentDefinition) bool {
 	return asString(ref["kind"]) == role.Component.Kind && asString(ref["name"]) == compName(role)
 }
 
-func bindingMatchesSA(b, sa *component.ComponentDefinition) bool {
+func bindingMatchesSA(b, sa *component.ComponentDefinition) (bool, bool) {
 	raw, ok := b.Configuration["subjects"]
 	fallback := !ok
 	if fallback {
-		raw = asMap(b.Configuration["spec"])["subjects"]
+		raw, ok = asMap(b.Configuration["spec"])["subjects"]
+	}
+	if !ok {
+		return false, false
 	}
 	for _, item := range asSlice(raw) {
 		sub := asMap(item)
@@ -208,10 +219,10 @@ func bindingMatchesSA(b, sa *component.ComponentDefinition) bool {
 			ns = compNamespace(b)
 		}
 		if asString(sub["name"]) == compName(sa) && ns == compNamespace(sa) {
-			return true
+			return true, true
 		}
 	}
-	return false
+	return false, true
 }
 
 func wildcardRuleReason(role *component.ComponentDefinition) string {
