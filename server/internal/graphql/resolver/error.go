@@ -93,7 +93,7 @@ func ErrUnsupportedTargetStatus(status model.Status) error {
 		[]string{"The request asked for a status that is reported by Meshery, not one that can be set."},
 		[]string{"Send targetStatus ENABLED to install or DISABLED to remove."},
 	)
-	e.ShortDescription = []string{fmt.Sprintf("unsupported target status %q: only ENABLED or DISABLED can be requested", status)}
+	e.ShortDescription = []string{fmt.Sprintf("Unsupported target status %q: only ENABLED or DISABLED can be requested", status)}
 	return e
 }
 
