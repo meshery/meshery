@@ -484,10 +484,9 @@ func (sm *StateMachine) SendEvent(ctx context.Context, eventType EventType, payl
 	}
 
 	// statusChanged tracks whether this send actually moves the persisted
-	// connection status. K8sFSMMiddleware re-runs discovery on EVERY request for
-	// each connected context, so once failures propagate to callers a cluster
-	// that stays down would emit a persisted + broadcast Error event on every
-	// request (notification spam). Emitting the failure only on an actual status
+	// connection status. Repeated Discovery sends for a cluster that stays down
+	// would otherwise emit a persisted + broadcast Error event on every attempt
+	// (notification spam). Emitting the failure only on an actual status
 	// transition de-duplicates that noise while still surfacing the first
 	// failure. Defaults to true so paths without a provider
 	// still report failures — except a halt without transition, which never
@@ -636,10 +635,10 @@ func (sm *StateMachine) SendEvent(ctx context.Context, eventType EventType, payl
 	// that halts without ever transitioning — does not spam a notification on
 	// every request.
 	if failureErr != nil {
-		// De-duplicate ONLY the background discovery path. K8sFSMMiddleware
-		// re-runs SendEvent(Discovery) on every request, so a cluster that stays
-		// down must not re-emit an Error event once its status is already the
-		// recovery state. User-initiated events (Register, Connect, ...) always
+		// De-duplicate ONLY the Discovery path. Repeated SendEvent(Discovery)
+		// calls for a cluster that stays down must not re-emit an Error event
+		// once its status is already the recovery state. User-initiated events
+		// (Register, Connect, ...) always
 		// propagate their failure — a manual action that fails must be reported
 		// even when the persisted status does not change (e.g. it was already
 		// NOTFOUND/DISCONNECTED), otherwise the request silently "succeeds".
