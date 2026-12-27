@@ -1,7 +1,11 @@
 package resolver
 
 import (
+	"fmt"
+
 	"github.com/meshery/meshkit/errors"
+
+	"github.com/meshery/meshery/server/internal/graphql/model"
 )
 
 // Please reference the following before contributing an error code:
@@ -29,6 +33,7 @@ const (
 	ErrGormDatabaseCode                   = "meshery-server-1213"
 	ErrResyncClusterCode                  = "meshery-server-1369"
 	ErrOperatorControllersHelperCode      = "meshery-server-1474"
+	ErrUnsupportedTargetStatusCode        = "meshery-server-1541"
 
 	// Retired with the removal of every GraphQL subscription (subscribeConfiguration,
 	// subscribeClusterResources, subscribeMeshModelSummary, subscribePerfProfiles,
@@ -77,6 +82,19 @@ func ErrInvalidOAMType() error {
 		[]string{"invalid oam type requested, supported types are workload, scope, trait "},
 		[]string{}, []string{},
 	)
+}
+
+func ErrUnsupportedTargetStatus(status model.Status) error {
+	e := errors.New(
+		ErrUnsupportedTargetStatusCode,
+		errors.Alert,
+		[]string{"Unsupported target status"},
+		[]string{"A status change can only ask for ENABLED or DISABLED"},
+		[]string{"The request asked for a status that is reported by Meshery, not one that can be set."},
+		[]string{"Send targetStatus ENABLED to install or DISABLED to remove."},
+	)
+	e.ShortDescription = []string{fmt.Sprintf("unsupported target status %q: only ENABLED or DISABLED can be requested", status)}
+	return e
 }
 
 func ErrKubectlDescribe(err error) error {
