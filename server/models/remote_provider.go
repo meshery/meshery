@@ -826,6 +826,26 @@ func (l *RemoteProvider) StopSyncPreferences() {
 	l.waitForSyncPreferencesStop(done)
 }
 
+// doStatusRequest consumes responses whose callers only need the HTTP status.
+// Give small replies a chance to reach EOF for connection reuse. Start the
+// timer after headers arrive so cleanup never limits provider processing time.
+func (l *RemoteProvider) doStatusRequest(req *http.Request, token string) (int, error) {
+	ctx, cancel := context.WithCancel(req.Context())
+	defer cancel()
+
+	resp, err := l.DoRequest(req.WithContext(ctx), token)
+	if err != nil {
+		return 0, err
+	}
+	defer SafeClose(resp.Body, l.Log)
+
+	const maxDrainBytes = 64 << 10
+	timer := time.AfterFunc(time.Second, cancel)
+	defer timer.Stop()
+	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, maxDrainBytes))
+	return resp.StatusCode, nil
+}
+
 func (l *RemoteProvider) executePrefSync(ctx context.Context, tokenString string, sess *Preference) bool {
 	ep, exists := l.endpointForFeature(SyncPrefs)
 	if !exists {
@@ -860,22 +880,13 @@ func (l *RemoteProvider) executePrefSync(ctx context.Context, tokenString string
 	// 	logrus.Errorf("unable to get results: %v", err)
 	// 	return nil, err
 	// }
-	resp, err := l.DoRequest(req, tokenString)
-	if resp != nil {
-		defer func() {
-			_ = resp.Body.Close()
-		}()
-	}
+	status, err := l.doStatusRequest(req, tokenString)
 	if err != nil {
-		if resp == nil {
-			l.Log.Error(ErrUnreachableRemoteProvider(err))
-			return false
-		}
-		l.Log.Error(ErrPost(err, "user preference data", 0))
+		l.Log.Error(ErrUnreachableRemoteProvider(err))
 		return false
 	}
-	if resp.StatusCode != http.StatusCreated {
-		err = ErrPost(fmt.Errorf("status code: %d. ", resp.StatusCode), "user preference data", resp.StatusCode)
+	if status != http.StatusCreated {
+		err = ErrPost(fmt.Errorf("status code: %d. ", status), "user preference data", status)
 		l.Log.Error(err)
 		return false
 	}
@@ -2486,14 +2497,14 @@ func (l *RemoteProvider) UpdateEventStatus(token string, eventID core.Uuid, stat
 		return ErrMarshal(err, "update event status")
 	}
 	cReq, _ := http.NewRequest(http.MethodPut, remoteProviderURL.String(), bytes.NewBuffer(data))
-	resp, err := l.DoRequest(cReq, token)
+	statusCode, err := l.doStatusRequest(cReq, token)
 	if err != nil {
 		return ErrUnreachableRemoteProvider(err)
 	}
 
-	if resp.StatusCode != http.StatusOK {
-		l.Log.Error(ErrPost(fmt.Errorf("error updating event status with the remote provider"), "event status", resp.StatusCode))
-		return ErrPost(fmt.Errorf("error updating event status with the remote provider"), "event status", resp.StatusCode)
+	if statusCode != http.StatusOK {
+		l.Log.Error(ErrPost(fmt.Errorf("error updating event status with the remote provider"), "event status", statusCode))
+		return ErrPost(fmt.Errorf("error updating event status with the remote provider"), "event status", statusCode)
 	}
 
 	l.Log.Info("Event status updated successfully in remote provider.")
@@ -2521,14 +2532,14 @@ func (l *RemoteProvider) BulkUpdateEventStatus(token string, eventIDs []*core.Uu
 	bf := bytes.NewBuffer(data)
 	cReq, _ := http.NewRequest(http.MethodPut, remoteProviderURL.String(), bf)
 	cReq.Header.Set("Content-Type", "application/json")
-	resp, err := l.DoRequest(cReq, token)
+	statusCode, err := l.doStatusRequest(cReq, token)
 	if err != nil {
 		return ErrUnreachableRemoteProvider(err)
 	}
 
-	if resp.StatusCode != http.StatusOK {
-		l.Log.Error(ErrPost(fmt.Errorf("error bulk updating event status with the remote provider"), "event status", resp.StatusCode))
-		return ErrPost(fmt.Errorf("error bulk updating event status with the remote provider"), "event status", resp.StatusCode)
+	if statusCode != http.StatusOK {
+		l.Log.Error(ErrPost(fmt.Errorf("error bulk updating event status with the remote provider"), "event status", statusCode))
+		return ErrPost(fmt.Errorf("error bulk updating event status with the remote provider"), "event status", statusCode)
 	}
 
 	l.Log.Info("Bulk event status updated successfully in remote provider.")
@@ -2587,14 +2598,14 @@ func (l *RemoteProvider) DeleteEvent(token string, eventID core.Uuid) error {
 	remoteProviderURL, _ := url.Parse(fmt.Sprintf("%s/api/events/%s", l.RemoteProviderURL, eventID.String()))
 	l.Log.Debug("constructed event deletion url: ", remoteProviderURL.String())
 	cReq, _ := http.NewRequest(http.MethodDelete, remoteProviderURL.String(), nil)
-	resp, err := l.DoRequest(cReq, token)
+	status, err := l.doStatusRequest(cReq, token)
 	if err != nil {
 		return ErrUnreachableRemoteProvider(err)
 	}
 
-	if resp.StatusCode != http.StatusOK {
-		l.Log.Error(ErrPost(fmt.Errorf("error deleting event with the remote provider"), "event status", resp.StatusCode))
-		return ErrPost(fmt.Errorf("error deleting event status with the remote provider"), "event status", resp.StatusCode)
+	if status != http.StatusOK {
+		l.Log.Error(ErrPost(fmt.Errorf("error deleting event with the remote provider"), "event status", status))
+		return ErrPost(fmt.Errorf("error deleting event status with the remote provider"), "event status", status)
 	}
 
 	l.Log.Info("Event deleted in remote provider.")
@@ -2620,14 +2631,14 @@ func (l *RemoteProvider) BulkDeleteEvent(token string, eventIDs []*core.Uuid) er
 	bf := bytes.NewBuffer(data)
 	cReq, _ := http.NewRequest(http.MethodDelete, remoteProviderURL.String(), bf)
 	cReq.Header.Set("Content-Type", "application/json")
-	resp, err := l.DoRequest(cReq, token)
+	status, err := l.doStatusRequest(cReq, token)
 	if err != nil {
 		return ErrUnreachableRemoteProvider(err)
 	}
 
-	if resp.StatusCode != http.StatusOK {
-		l.Log.Error(ErrPost(fmt.Errorf("error bulk delete events with the remote provider"), "event status", resp.StatusCode))
-		return ErrPost(fmt.Errorf("error bulk deleting events with the remote provider"), "event status", resp.StatusCode)
+	if status != http.StatusOK {
+		l.Log.Error(ErrPost(fmt.Errorf("error bulk delete events with the remote provider"), "event status", status))
+		return ErrPost(fmt.Errorf("error bulk deleting events with the remote provider"), "event status", status)
 	}
 
 	l.Log.Info("Bulk events deleted successfully in remote provider.")
@@ -4427,18 +4438,15 @@ func (l *RemoteProvider) ShareDesign(req *http.Request) (int, error) {
 		return http.StatusInternalServerError, err
 	}
 
-	resp, err := l.DoRequest(cReq, tokenString)
+	status, err := l.doStatusRequest(cReq, tokenString)
 	if err != nil {
-		if resp == nil {
-			return http.StatusInternalServerError, ErrUnreachableRemoteProvider(err)
-		}
-		return http.StatusInternalServerError, ErrShareDesign(err)
+		return http.StatusInternalServerError, ErrUnreachableRemoteProvider(err)
 	}
 
-	if resp.StatusCode != http.StatusOK {
-		return resp.StatusCode, ErrShareDesign(fmt.Errorf("unable to share design"))
+	if status != http.StatusOK {
+		return status, ErrShareDesign(fmt.Errorf("unable to share design"))
 	}
-	return resp.StatusCode, nil
+	return status, nil
 }
 
 // SavePerformanceProfile saves a performance profile into the remote provider
@@ -5565,6 +5573,7 @@ func (l *RemoteProvider) UpdateConnectionStatusByID(token string, connectionID c
 		l.Log.Error(err)
 		return nil, http.StatusInternalServerError, ErrUpdateConnectionStatus(err, http.StatusInternalServerError)
 	}
+	defer SafeClose(resp.Body, l.Log)
 	bdr, err := io.ReadAll(resp.Body)
 	if err != nil {
 		return nil, http.StatusInternalServerError, ErrDataRead(err, "Update Connection")
@@ -6461,15 +6470,15 @@ func (l *RemoteProvider) ShareFilter(req *http.Request) (int, error) {
 		return http.StatusInternalServerError, err
 	}
 
-	resp, err := l.DoRequest(cReq, tokenString)
+	status, err := l.doStatusRequest(cReq, tokenString)
 	if err != nil {
 		return http.StatusInternalServerError, ErrShareFilter(err)
 	}
 
-	if resp.StatusCode != http.StatusOK {
-		return resp.StatusCode, ErrShareFilter(fmt.Errorf("unable to share filter"))
+	if status != http.StatusOK {
+		return status, ErrShareFilter(fmt.Errorf("unable to share filter"))
 	}
-	return resp.StatusCode, nil
+	return status, nil
 }
 
 func (l *RemoteProvider) GetEnvironments(token, page, pageSize, search, order, filter, orgID string) ([]byte, error) {
