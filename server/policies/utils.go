@@ -1,8 +1,10 @@
 package policies
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
+	"math/big"
 	"reflect"
 	"regexp"
 	"strconv"
@@ -280,16 +282,66 @@ func deepEqual(a, b interface{}) bool {
 }
 
 func jsonEquivalent(a, b interface{}) bool {
+	if reflect.DeepEqual(a, b) {
+		return true
+	}
 	aJSON, aErr := json.Marshal(a)
 	bJSON, bErr := json.Marshal(b)
 	if aErr != nil || bErr != nil {
 		return reflect.DeepEqual(a, b)
 	}
-	var aValue, bValue interface{}
-	if json.Unmarshal(aJSON, &aValue) != nil || json.Unmarshal(bJSON, &bValue) != nil {
+	aValue, aErr := decodeJSONValue(aJSON)
+	bValue, bErr := decodeJSONValue(bJSON)
+	if aErr != nil || bErr != nil {
 		return reflect.DeepEqual(a, b)
 	}
-	return reflect.DeepEqual(aValue, bValue)
+	return jsonValuesEquivalent(aValue, bValue)
+}
+
+func decodeJSONValue(data []byte) (interface{}, error) {
+	var value interface{}
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.UseNumber()
+	err := decoder.Decode(&value)
+	return value, err
+}
+
+func jsonValuesEquivalent(a, b interface{}) bool {
+	switch aValue := a.(type) {
+	case json.Number:
+		bValue, ok := b.(json.Number)
+		if !ok {
+			return false
+		}
+		aNumber, aOK := new(big.Rat).SetString(string(aValue))
+		bNumber, bOK := new(big.Rat).SetString(string(bValue))
+		return aOK && bOK && aNumber.Cmp(bNumber) == 0
+	case []interface{}:
+		bValue, ok := b.([]interface{})
+		if !ok || len(aValue) != len(bValue) {
+			return false
+		}
+		for i := range aValue {
+			if !jsonValuesEquivalent(aValue[i], bValue[i]) {
+				return false
+			}
+		}
+		return true
+	case map[string]interface{}:
+		bValue, ok := b.(map[string]interface{})
+		if !ok || len(aValue) != len(bValue) {
+			return false
+		}
+		for key, aMember := range aValue {
+			bMember, ok := bValue[key]
+			if !ok || !jsonValuesEquivalent(aMember, bMember) {
+				return false
+			}
+		}
+		return true
+	default:
+		return reflect.DeepEqual(a, b)
+	}
 }
 
 // uuidFromString parses a UUID from a string, returning zero UUID on error.
