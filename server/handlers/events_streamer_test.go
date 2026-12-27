@@ -44,6 +44,15 @@ func (p *markAllEventsReadErrorProvider) MarkAllEventsRead(context.Context, stri
 	return p.err
 }
 
+type updateEventStatusErrorProvider struct {
+	*models.DefaultLocalProvider
+	err error
+}
+
+func (p *updateEventStatusErrorProvider) UpdateEventStatus(string, core.Uuid, string) error {
+	return p.err
+}
+
 type testFlusher struct {
 	flushes atomic.Int32
 	flushCh chan struct{}
@@ -303,6 +312,45 @@ func TestUpdateEventStatusRespondsNotFoundOnlyForMissingEvent(t *testing.T) {
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			id := tc.eventID.String()
+			req := httptest.NewRequest(http.MethodPut, "/api/system/events/status/"+id, strings.NewReader(`{"status":"read"}`))
+			req = mux.SetURLVars(req, map[string]string{"id": id})
+			recorder := httptest.NewRecorder()
+
+			handler.UpdateEventStatus(recorder, req, nil, &models.User{}, provider)
+
+			if recorder.Code != tc.wantStatus {
+				t.Fatalf("status = %d, want %d; body=%s", recorder.Code, tc.wantStatus, recorder.Body.String())
+			}
+		})
+	}
+}
+
+func TestUpdateEventStatusPropagatesProviderStatus(t *testing.T) {
+	tests := []struct {
+		name        string
+		providerErr error
+		wantStatus  int
+	}{
+		{
+			name:        "remote unauthorized",
+			providerErr: models.ErrPost(stderrors.New("unauthorized"), "event status", http.StatusUnauthorized),
+			wantStatus:  http.StatusUnauthorized,
+		},
+		{
+			name:        "error without a status",
+			providerErr: stderrors.New("database unavailable"),
+			wantStatus:  http.StatusInternalServerError,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			provider := &updateEventStatusErrorProvider{
+				DefaultLocalProvider: &models.DefaultLocalProvider{},
+				err:                  tc.providerErr,
+			}
+			handler := &Handler{log: newTestLogger(t)}
+			id := uuid.Must(uuid.NewV4()).String()
 			req := httptest.NewRequest(http.MethodPut, "/api/system/events/status/"+id, strings.NewReader(`{"status":"read"}`))
 			req = mux.SetURLVars(req, map[string]string{"id": id})
 			recorder := httptest.NewRecorder()
