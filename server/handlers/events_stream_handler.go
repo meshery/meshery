@@ -151,7 +151,6 @@ func (h *Handler) SubscribeEventsHandler(w http.ResponseWriter, req *http.Reques
 				if err := flushSSEBuffer(bw, flusher, responseController); err != nil {
 					return
 				}
-				batchCount = 0
 				continue
 			}
 
@@ -197,7 +196,6 @@ func (h *Handler) SubscribeEventsHandler(w http.ResponseWriter, req *http.Reques
 			if err := flushSSEBuffer(bw, flusher, responseController); err != nil {
 				return
 			}
-			batchCount = 0
 		case <-keepAlive.C:
 			// SSE comment line: ignored by EventSource, but surfaces a dead
 			// connection and keeps proxies from timing the stream out.
