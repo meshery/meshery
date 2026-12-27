@@ -322,7 +322,8 @@ func (mpp *MesheryPatternPersister) DeleteMesheryPatterns(patterns MesheryPatter
 // SaveMesheryPattern inserts a new design, or updates an existing one with only
 // the non-zero fields of pattern. A design saved without an ID keeps the version
 // its file carries (0.0.1 when it carries none); a save with an ID (an update,
-// or a clone/seed that minted its own ID) bumps the patch of the file's version.
+// or a clone/seed that minted its own ID) bumps the patch of the file's version,
+// or of the stored one when that is higher.
 func (mpp *MesheryPatternPersister) SaveMesheryPattern(pattern *MesheryPattern) ([]byte, error) {
 	return mpp.saveMesheryPattern(pattern, false)
 }
@@ -335,10 +336,35 @@ func (mpp *MesheryPatternPersister) SaveConvertedMesheryPattern(pattern *Meshery
 	return mpp.saveMesheryPattern(pattern, true)
 }
 
+// saveMesheryPattern reads the stored version and writes the design in one
+// transaction, so two saves at the same time cannot get the same version.
 func (mpp *MesheryPatternPersister) saveMesheryPattern(pattern *MesheryPattern, converted bool) ([]byte, error) {
 	if pattern == nil {
 		return nil, ErrNilPattern()
 	}
+	var body []byte
+	var saveErr error
+	err := mpp.DB.Transaction(func(tx *gorm.DB) error {
+		// Open with a write so SQLite takes its write lock before the first
+		// read, as in ReplaceSeededPatterns.
+		if err := tx.Exec("UPDATE meshery_patterns SET id = id WHERE 1 = 0").Error; err != nil {
+			return err
+		}
+		txPersister := &MesheryPatternPersister{DB: &database.Handler{DB: tx}}
+		body, saveErr = txPersister.saveMesheryPatternInTx(pattern, converted)
+		return saveErr
+	})
+	if err != nil && saveErr == nil {
+		// The transaction itself failed, so nothing was saved.
+		if body == nil {
+			return nil, ErrDBRead(err)
+		}
+		return nil, ErrDBPut(err)
+	}
+	return body, saveErr
+}
+
+func (mpp *MesheryPatternPersister) saveMesheryPatternInTx(pattern *MesheryPattern, converted bool) ([]byte, error) {
 	pf, err := patterns.GetPatternFormat(pattern.PatternFile)
 	if err != nil {
 		return nil, err
@@ -362,12 +388,15 @@ func (mpp *MesheryPatternPersister) saveMesheryPattern(pattern *MesheryPattern, 
 	// An ID may also be supplied for a new row (for example by a client or
 	// catalog seeding); only an existing row is an update.
 	exists := converted
-	if !converted && !isNew {
-		var count int64
-		if err := mpp.DB.Model(&MesheryPattern{}).Where("id = ?", *pattern.ID).Count(&count).Error; err != nil {
+	if !isNew {
+		var stored []MesheryPattern
+		if err := mpp.DB.Select("id", "pattern_file").Where("id = ?", *pattern.ID).Limit(1).Find(&stored).Error; err != nil {
 			return nil, ErrDBRead(err)
 		}
-		exists = count > 0
+		if len(stored) > 0 {
+			exists = true
+			raiseToStoredVersion(pf, stored[0].PatternFile)
+		}
 	}
 
 	// A save stores the file with the version it assigned, so a design created
@@ -427,6 +456,30 @@ func (mpp *MesheryPatternPersister) saveMesheryPattern(pattern *MesheryPattern, 
 	}
 
 	return marshalMesheryPatterns([]MesheryPattern{*pattern}), err
+}
+
+// raiseToStoredVersion moves pf to the stored design's version when that is
+// higher or pf has none, so the bump that follows never repeats a version. A
+// save can carry an older version because an open editor or a second tab still
+// holds the copy it loaded. A stored design whose version cannot be read is
+// skipped, so that a save with a valid version can still replace it, and an
+// invalid submitted version is left for setSavedVersion to reject.
+func raiseToStoredVersion(pf *design.PatternFile, storedFile string) {
+	storedDesign, err := patterns.GetPatternFormat(storedFile)
+	if err != nil {
+		return
+	}
+	stored, err := semver.NewVersion(storedDesign.Version)
+	if err != nil {
+		return
+	}
+	if pf.Version != "" {
+		submitted, err := semver.NewVersion(pf.Version)
+		if err != nil || !stored.GreaterThan(submitted) {
+			return
+		}
+	}
+	pf.Version = storedDesign.Version
 }
 
 // setSavedVersion sets the version a save stores: isNew is true only for a save
