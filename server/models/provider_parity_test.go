@@ -220,7 +220,7 @@ func TestProviderParity_GetEnvironments_Local(t *testing.T) {
 		}
 		stampUpdatedAt(t, db, "environments", tc.seed)
 
-		raw, err := local.GetEnvironments("", "0", "10", tc.search, tc.order, "", "")
+		raw, err := local.GetEnvironments("", "0", "10", tc.search, tc.order, "", "", "")
 		if err != nil {
 			t.Fatalf("GetEnvironments: %v", err)
 		}
@@ -230,7 +230,7 @@ func TestProviderParity_GetEnvironments_Local(t *testing.T) {
 
 func TestProviderParity_GetEnvironments_Remote(t *testing.T) {
 	runRemoteParity(t, PersistEnvironments, func(remote *RemoteProvider, tc listParityCase) error {
-		_, err := remote.GetEnvironments("token", "0", "10", tc.search, tc.order, "", "")
+		_, err := remote.GetEnvironments("token", "0", "10", tc.search, tc.order, "", "", "")
 		return err
 	})
 }

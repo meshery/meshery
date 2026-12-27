@@ -108,7 +108,7 @@ func TestEnvironmentPersister_NilGuards(t *testing.T) {
 		{
 			name: "GetEnvironments nil DB",
 			call: func() error {
-				_, err := (&EnvironmentPersister{}).GetEnvironments("", "", "", "", "", "")
+				_, err := (&EnvironmentPersister{}).GetEnvironments("", "", "", "", "", "", "")
 				return err
 			},
 			wantCode: ErrDBConnectionCode,

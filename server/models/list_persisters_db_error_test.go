@@ -139,7 +139,7 @@ func listCases() []listCase {
 				seedEnvironmentRow(t, db, column)
 			},
 			list: func(db *database.Handler, _ uuid.UUID, pageSize string) ([]byte, error) {
-				return (&EnvironmentPersister{DB: db}).GetEnvironments("", "", "", "0", pageSize, "")
+				return (&EnvironmentPersister{DB: db}).GetEnvironments("", "", "", "0", pageSize, "", "")
 			},
 		},
 		{
