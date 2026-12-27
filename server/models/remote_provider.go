@@ -898,25 +898,23 @@ func redactAuthority(rest string) string {
 	return rest
 }
 
+func hasSchemeAuthority(raw string) bool {
+	scheme, _, ok := strings.Cut(raw, "://")
+	return ok && !strings.ContainsAny(scheme, "/?#@:")
+}
+
 func redactedProviderURL(raw string) string {
-	providerURL, err := url.Parse(raw)
-	if err == nil {
-		providerURL.User = nil
-		if providerURL.Opaque != "" {
-			providerURL.Opaque = redactAuthority(providerURL.Opaque)
-		}
-		return providerURL.String()
-	}
-	if scheme, rest, ok := strings.Cut(raw, "://"); ok {
+	if hasSchemeAuthority(raw) {
+		scheme, rest, _ := strings.Cut(raw, "://")
 		return scheme + "://" + redactAuthority(rest)
 	}
 	if rest, ok := strings.CutPrefix(raw, "//"); ok {
 		return "//" + redactAuthority(rest)
 	}
-	if scheme, rest, ok := strings.Cut(raw, ":"); ok && !strings.ContainsAny(scheme, "/?#") {
+	if scheme, rest, ok := strings.Cut(raw, ":"); ok && (strings.EqualFold(scheme, "http") || strings.EqualFold(scheme, "https")) {
 		return scheme + ":" + redactAuthority(rest)
 	}
-	return raw
+	return redactAuthority(raw)
 }
 
 func collectRedactedURLs(err error, replacements *[]string) {
@@ -972,7 +970,11 @@ func resolveProviderURL(raw string) (*url.URL, error) {
 	}
 	providerURL.Scheme = strings.ToLower(providerURL.Scheme)
 	if providerURL.Scheme != "http" && providerURL.Scheme != "https" {
-		return nil, ErrUrlParse(fmt.Errorf("provider URL %q has unsupported scheme %q", redactedProviderURL(raw), providerURL.Scheme))
+		redacted := redactedProviderURL(raw)
+		if !hasSchemeAuthority(raw) && redacted != raw {
+			return nil, ErrUrlParse(fmt.Errorf("provider URL %q has unsupported scheme", redacted))
+		}
+		return nil, ErrUrlParse(fmt.Errorf("provider URL %q has unsupported scheme %q", redacted, providerURL.Scheme))
 	}
 	if providerURL.Hostname() == "" {
 		return nil, ErrUrlParse(fmt.Errorf("provider URL %q has no scheme or host", redactedProviderURL(raw)))

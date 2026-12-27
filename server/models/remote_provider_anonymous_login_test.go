@@ -86,6 +86,13 @@ func TestResolveProviderURLRedactsUserinfoFromErrors(t *testing.T) {
 		{name: "opaque ftp", url: "ftp:alice:s3cret@cloud.meshery.io", wantFragment: "cloud.meshery.io"},
 		{name: "unparseable opaque", url: "http:alice:s3cret@cloud.meshery.io/\x7f", wantFragment: "cloud.meshery.io"},
 		{name: "unparseable protocol relative", url: "//alice:s3cret@cloud.meshery.io/\x7f", wantFragment: "cloud.meshery.io"},
+		{name: "schemeless user and pass", url: "alice:s3cret@cloud.meshery.io", wantFragment: "cloud.meshery.io"},
+		{name: "unparseable schemeless user and pass", url: "alice:s3cret@cloud.meshery.io/\x7f", wantFragment: "cloud.meshery.io"},
+		{name: "schemeless user only", url: "alice@cloud.meshery.io", wantFragment: "cloud.meshery.io"},
+		{name: "unparseable schemeless user only", url: "alice@cloud.meshery.io/\x7f", wantFragment: "cloud.meshery.io"},
+		{name: "schemeless user with at", url: "alice@corp.com:s3cret@cloud.meshery.io", secrets: []string{"alice", "corp.com", "s3cret"}, wantFragment: "cloud.meshery.io"},
+		{name: "schemeless with scheme in query", url: "alice:s3cret@cloud.meshery.io?next=http://example.com", wantFragment: "cloud.meshery.io"},
+		{name: "schemeless before scheme delimiter", url: "alice:s3cret@http://example.com", wantFragment: "example.com"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			_, err := resolveProviderURL(tc.url)
