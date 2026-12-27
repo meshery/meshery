@@ -1,5 +1,5 @@
 import React from 'react';
-import { render, screen, act } from '@testing-library/react';
+import { render, screen, act, fireEvent } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import MesheryAdapterPlayComponent from './MesheryAdapterPlayComponent';
 import { EVENT_TYPES } from '../lib/event-types';
@@ -92,8 +92,16 @@ vi.mock('./adapter-play-styled', () => {
 
 vi.mock('./MesheryResultDialog', () => ({ default: () => null }));
 vi.mock('./general/ReactSelectWrapper', () => ({
-  default: ({ label, options }: any) => (
-    <div data-testid={`select-${label}`}>{options.map((o: any) => o.value).join(',')}</div>
+  default: ({ label, options, value, onChange }: any) => (
+    <div>
+      <div data-testid={`select-${label}`}>{options.map((o: any) => o.value).join(',')}</div>
+      <div data-testid={`select-${label}-value`}>{value?.value ?? ''}</div>
+      {options.map((option: any) => (
+        <button key={option.value} type="button" onClick={() => onChange(option)}>
+          {`${label}-${option.value}`}
+        </button>
+      ))}
+    </div>
   ),
 }));
 vi.mock('@/components/designs/lifecycle/DeployConfirmationModal', () => ({ default: () => null }));
@@ -190,7 +198,7 @@ describe('MesheryAdapterPlayComponent addon availability', () => {
       message: 'Could not fetch add-ons: boom',
       event_type: EVENT_TYPES.ERROR,
     });
-    expect(logSpy.mock.calls.flat().join(' ')).not.toMatch(/addon fetch/);
+    expect(logSpy).not.toHaveBeenCalled();
     logSpy.mockRestore();
   });
 
@@ -288,12 +296,16 @@ describe('MesheryAdapterPlayComponent namespace subscription lifecycle', () => {
     act(() => namespaceRequests[0].next({ namespaces: [{ namespace: 'team-a' }] }));
     expect(screen.getByTestId('select-Namespace').textContent).toBe('team-a');
 
+    fireEvent.click(screen.getByRole('button', { name: 'Namespace-team-a' }));
+    expect(screen.getByTestId('select-Namespace-value').textContent).toBe('team-a');
+
     mockUi = { ...mockUi, selectedK8sContexts: [] };
     rerender(<MesheryAdapterPlayComponent adapter={adapter} />);
 
     expect(namespaceRequests).toHaveLength(1);
     expect(namespaceRequests[0].unsubscribe).toHaveBeenCalledTimes(1);
     expect(screen.getByTestId('select-Namespace').textContent).toBe('default');
+    expect(screen.getByTestId('select-Namespace-value').textContent).toBe('default');
     expect(notify).not.toHaveBeenCalled();
   });
 
@@ -307,7 +319,7 @@ describe('MesheryAdapterPlayComponent namespace subscription lifecycle', () => {
       message: 'Could not fetch namespaces: namespace boom',
       event_type: EVENT_TYPES.ERROR,
     });
-    expect(logSpy.mock.calls.flat().join(' ')).not.toMatch(/namespace fetch/);
+    expect(logSpy).not.toHaveBeenCalled();
     logSpy.mockRestore();
   });
 });
