@@ -9,7 +9,7 @@ jobs:
         runs-on: ubuntu-24.04 
         steps:
         - name: Upgrade Meshery Helm Release
-          uses: appleboy/ssh-action@v1.0.3
+          uses: appleboy/ssh-action@v1.2.5
           with:
               host: ${{ secrets.OCI_BASTION_HOST }}
               username: ${{ secrets.OCI_BASTION_USERNAME }}
