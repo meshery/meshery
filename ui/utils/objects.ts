@@ -20,11 +20,17 @@ export function isEmptyAtAllDepths(input) {
 /**
  * Finds the first nested object in a tree-like structure that satisfies a given condition.
  *
+ * The `models` property of an object is not traversed, so a match inside it is never
+ * returned.
+ *
  * @param {Object} object - The root object to start the search.
- * @param {Function} condition - A function that takes an object as an argument and returns a boolean indicating if the condition is met.
+ * @param {Function} condition - A function that takes an object as an argument and returns a boolean indicating if the condition is met. A missing or non-function value is not called; the search returns null.
  * @returns {Object|null} - The first object that satisfies the condition, or null if no matching object is found.
  */
 export const findNestedObject = (object, condition) => {
+  if (typeof condition !== 'function') {
+    return null;
+  }
   const stack = [object];
   while (stack.length) {
     const currentObject = stack.pop();
@@ -32,19 +38,23 @@ export const findNestedObject = (object, condition) => {
       return currentObject;
     }
     if (_.isObject(currentObject) || _.isArray(currentObject)) {
-      if (_.isObject(currentObject) || _.isArray(currentObject)) {
-        const values = _.values(currentObject).filter((value) => value !== currentObject.models);
-        stack.push(...values);
-      }
+      const values = _.values(currentObject).filter((value) => value !== currentObject?.models);
+      stack.push(...values);
     }
   }
   return null;
 };
 /**
- * Accept object and removes empty properties from object.
+ * Accepts a plain object and removes its empty properties (undefined and '').
+ *
+ * Falsy input, primitives and arrays return an empty object, so a string is never
+ * spread into indexed character properties.
+ *
+ * @param {Object} data - The object to filter.
+ * @returns {Object} - A new object without empty properties, or {} for non-object input.
  **/
 export const filterEmptyFields = (data) => {
-  if (!data) {
+  if (!data || typeof data !== 'object' || Array.isArray(data)) {
     return {};
   }
 
