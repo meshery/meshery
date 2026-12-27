@@ -258,7 +258,7 @@ const (
 	ErrRegisterRelationshipCode           = "meshery-server-1537"
 	ErrExportModelEntityTypeCode          = "meshery-server-1538"
 	ErrGuestNotAllowedCode                = "meshery-server-1546"
-	ErrGuestSessionCode                   = "meshery-server-1543"
+	ErrGuestSessionCode                   = "meshery-server-1547"
 )
 
 var (

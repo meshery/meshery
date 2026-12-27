@@ -8448,20 +8448,19 @@
     },
     {
       "code": "meshery-server-1543",
-      "moniker": "ErrGuestSessionCode",
+      "moniker": "ErrWorkspaceEnvironmentMappingIndexCode",
       "component": {
         "name": "meshery-server",
         "type": "component"
       },
       "numericCode": "1543",
       "severity": "alert",
-      "shortDescription": "Could not start a guest session",
-      "longDescription": "Meshery Server could not create a signed guest session for this request",
+      "shortDescription": "Meshery Server could not index workspace environment mappings",
       "probableCause": [
-        "The server could not read from the system's secure random source"
+        "The database is read-only, locked by another process or not reachable"
       ],
       "suggestedRemediation": [
-        "Retry the request; if it keeps failing, check the host's entropy source"
+        "Make sure Meshery Server can write to its database, then restart Meshery Server"
       ]
     },
     {
@@ -8518,6 +8517,24 @@
       ],
       "suggestedRemediation": [
         "Sign in to use this feature"
+      ]
+    },
+    {
+      "code": "meshery-server-1547",
+      "moniker": "ErrGuestSessionCode",
+      "component": {
+        "name": "meshery-server",
+        "type": "component"
+      },
+      "numericCode": "1547",
+      "severity": "alert",
+      "shortDescription": "Could not start a guest session",
+      "longDescription": "Meshery Server could not create a signed guest session for this request",
+      "probableCause": [
+        "The server could not read from the system's secure random source"
+      ],
+      "suggestedRemediation": [
+        "Retry the request; if it keeps failing, check the host's entropy source"
       ]
     }
   ],

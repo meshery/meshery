@@ -4761,13 +4761,13 @@
         "suggested_remediation": "Remove any nil component entries, ensure every component in the design has a unique non-empty id, and try again"
       },
       "1543": {
-        "name": "ErrGuestSessionCode",
+        "name": "ErrWorkspaceEnvironmentMappingIndexCode",
         "code": "1543",
         "severity": "Alert",
-        "long_description": "Meshery Server could not create a signed guest session for this request",
-        "short_description": "Could not start a guest session",
-        "probable_cause": "The server could not read from the system's secure random source",
-        "suggested_remediation": "Retry the request; if it keeps failing, check the host's entropy source"
+        "long_description": "",
+        "short_description": "Meshery Server could not index workspace environment mappings",
+        "probable_cause": "The database is read-only, locked by another process or not reachable",
+        "suggested_remediation": "Make sure Meshery Server can write to its database, then restart Meshery Server"
       },
       "1544": {
         "name": "ErrGuestModeWithLocalProviderCode",
@@ -4795,6 +4795,15 @@
         "short_description": "This action needs you to sign in",
         "probable_cause": "The request was made without signing in",
         "suggested_remediation": "Sign in to use this feature"
+      },
+      "1547": {
+        "name": "ErrGuestSessionCode",
+        "code": "1547",
+        "severity": "Alert",
+        "long_description": "Meshery Server could not create a signed guest session for this request",
+        "short_description": "Could not start a guest session",
+        "probable_cause": "The server could not read from the system's secure random source",
+        "suggested_remediation": "Retry the request; if it keeps failing, check the host's entropy source"
       }
     }
   }

@@ -10,14 +10,11 @@
 
  'use strict';
 
-// Array of terminal count
-
-const animatedTerminal = [];
+const animatedTerminals = new WeakSet();
 
 // Function to check if element is in view
 
-function inView(containerName) {
-    var element = document.getElementById(containerName);
+function inView(element) {
     if (!element) {
         return false;
     }
@@ -95,23 +92,23 @@ function inView(containerName) {
          this.container.style.minHeight = containerStyle.height !== '0px' ? 
              containerStyle.height : undefined;
  
+         if (animatedTerminals.has(this.container)) return;
          this.container.setAttribute('data-termynal', '');
          this.container.innerHTML = '';
-         const divIndex = this.container.id;
-         if (inView(divIndex)) {
-             animatedTerminal.push(divIndex);
+         if (inView(this.container)) {
+             animatedTerminals.add(this.container);
              this.start();
              return;
          }
 
          const startWhenVisible = () => {
-             const started = animatedTerminal.includes(divIndex);
-             if (!started && !inView(divIndex)) return;
+             const started = animatedTerminals.has(this.container);
+             if (!started && !inView(this.container)) return;
 
              document.removeEventListener('scroll', startWhenVisible);
              document.body.removeEventListener('touchmove', startWhenVisible);
              if (started) return;
-             animatedTerminal.push(divIndex);
+             animatedTerminals.add(this.container);
              this.start();
          };
 
