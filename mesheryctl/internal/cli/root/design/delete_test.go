@@ -96,6 +96,7 @@ func TestDeleteCmd(t *testing.T) {
 			Args:             []string{"delete", nonExistentID},
 			ExpectedResponse: "",
 			URLs: []utils.MockURL{
+				{Method: "GET", URL: testContext.BaseURL + "/api/pattern?pagesize=10000", Response: "delete.idList.response.golden", ResponseCode: 200},
 				{
 					Method:       "GET",
 					URL:          testContext.BaseURL + "/api/pattern?populate=pattern_file&pagesize=10000",

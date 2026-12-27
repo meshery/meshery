@@ -176,19 +176,7 @@ mesheryctl design delete -f [file | URL]
 }
 
 func resolveDesignTarget(baseURL, target string) (string, bool, error) {
-	resolved, isID, err := utils.ValidId(baseURL, target, "pattern")
-	if err != nil || isID {
-		return resolved, isID, err
-	}
-
-	name, id, found, err := utils.ValidName(baseURL, target, "pattern")
-	if err != nil {
-		return "", false, err
-	}
-	if found && name == target {
-		return id, true, nil
-	}
-	return target, false, nil
+	return utils.ResolveDesignTarget(baseURL, target)
 }
 
 func init() {

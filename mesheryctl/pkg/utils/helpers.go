@@ -1077,8 +1077,7 @@ func DeleteConfiguration(mesheryServerUrl, id, configuration string) error {
 }
 
 // ValidId - Check if args is a valid ID or a valid ID prefix and returns the full ID.
-// An exact ID match wins, then an exact name (isID is false, so the caller resolves it
-// by name), then an ID prefix. A prefix shared by more than one ID is rejected as ambiguous.
+// An exact ID match wins; a prefix shared by more than one ID is rejected as ambiguous.
 func ValidId(mesheryServerUrl, args string, configuration string) (string, bool, error) {
 	isID := false
 	if strings.TrimSpace(args) == "" {
@@ -1094,17 +1093,6 @@ func ValidId(mesheryServerUrl, args string, configuration string) (string, bool,
 			}
 			if strings.HasPrefix(id, args) {
 				matches = append(matches, id)
-			}
-		}
-		// An exact name wins over an ID prefix. A full ID still wins over both.
-		isFullID := len(matches) == 1 && matches[0] == args
-		if len(matches) > 0 && !isFullID {
-			names, err := getNameIDs(mesheryServerUrl, configuration, "")
-			if err != nil {
-				return "", false, err
-			}
-			if len(names[args]) > 0 {
-				return args, false, nil
 			}
 		}
 		if len(matches) > 1 {
