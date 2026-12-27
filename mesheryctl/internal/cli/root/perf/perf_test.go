@@ -14,16 +14,25 @@ func TestPerfCmd(t *testing.T) {
 		Name        string
 		Args        []string
 		ExpectError bool
+		ExpectHelp  bool
 	}{
-		{"No arguments displays help", []string{}, false},
-		{"Invalid command", []string{"invalid"}, true},
-		{"Empty command argument", []string{""}, true},
+		{"No arguments displays help", []string{}, false, true},
+		{"Invalid command", []string{"invalid"}, true, false},
+		{"Empty command argument", []string{""}, true, false},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.Name, func(t *testing.T) {
-			defer utils.ResetCommandFlags(PerfCmd, t)
+			defer func() {
+				PerfCmd.SetArgs(nil)
+				PerfCmd.SetOut(nil)
+				PerfCmd.SetErr(nil)
+				utils.ResetCommandFlags(PerfCmd, t)
+			}()
 
+			var out strings.Builder
+			PerfCmd.SetOut(&out)
+			PerfCmd.SetErr(&out)
 			PerfCmd.SetArgs(tt.Args)
 			err := PerfCmd.Execute()
 
@@ -39,6 +48,15 @@ func TestPerfCmd(t *testing.T) {
 
 			if err != nil {
 				t.Fatalf("expected no error for args %v, got %v", tt.Args, err)
+			}
+
+			if tt.ExpectHelp {
+				help := out.String()
+				for _, want := range []string{"Usage:", "perf [flags]", "Load generation and performance characterization"} {
+					if !strings.Contains(help, want) {
+						t.Fatalf("expected help output to contain %q, got:\n%s", want, help)
+					}
+				}
 			}
 		})
 	}
