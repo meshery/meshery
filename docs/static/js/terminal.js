@@ -187,10 +187,11 @@ function inView(containerName) {
          }
          for (let i = 1; i <= progressLength; i++) {
              await this._wait(this.typeDelay);
-             const percent = Math.min(limit, Math.round(i / progressLength * 100));
+             const reachedLimit = i * 100 >= limit * progressLength;
+             const percent = reachedLimit ? limit : Math.min(limit, Math.round(i / progressLength * 100));
              const filled = Math.min(i, Math.floor(limit * progressLength / 100));
              line.textContent = `${progressChar.repeat(filled)} ${percent}%`;
-             if (i * 100 >= limit * progressLength) {
+             if (reachedLimit) {
                  break;
              }
          }
