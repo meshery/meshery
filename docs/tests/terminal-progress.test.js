@@ -53,3 +53,9 @@ test('an exact fractional boundary fills the last cell without an extra frame', 
     assert.equal(frames.length, 161);
     assert.equal(frames.at(-1), '█'.repeat(161) + ' 64.4%');
 });
+
+test('an exact fractional boundary never loses a filled cell', async () => {
+    const frames = await renderFrames({ progressLength: 375, progressPercent: 18.4 });
+    assert.equal(frames.length, 69);
+    assert.equal(frames.at(-1), '█'.repeat(69) + ' 18.4%');
+});
