@@ -30,7 +30,7 @@ Use this guide to measure the latency and throughput of a service with Meshery. 
     - **Profile Name**: leave it empty and Meshery generates one.
     - **Technology**: the infrastructure the service runs on, if any.
     - **URL to test**: the endpoint to send load to.
-    - **Concurrent requests**, **Queries per second**, and **Duration**: the shape of the load. Duration defaults to 30 seconds. Leave queries per second empty to send as many as possible.
+    - **Concurrent requests**, **Queries per second**, and **Duration**: the shape of the load. Duration defaults to 30 seconds. **Run Test** starts only if it is a whole number above zero followed by `h`, `m`, or `s`, such as `90s` or `2h`; it refuses values such as `1.5m` or `1h30m`. Leave queries per second empty to send as many as possible.
     - **Advanced Options** (optional): request headers, cookies, body, and content type as JSON, additional load generator options, and a CA certificate for HTTPS endpoints.
     - **Load generator**: Meshery UI runs tests with fortio.
 
