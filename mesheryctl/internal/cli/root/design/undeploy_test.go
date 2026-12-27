@@ -689,4 +689,22 @@ func TestUndeployExactNameBeatsIDPrefix(t *testing.T) {
 		assert.Zero(t, httpmock.GetCallCountInfo()["GET "+patternURL])
 		assert.Zero(t, httpmock.GetCallCountInfo()["DELETE "+deployURL])
 	})
+
+	t.Run("name prefix makes no change", func(t *testing.T) {
+		httpmock.Reset()
+		prefixID := "dead0001-0000-4000-8000-000000000003"
+		body := fmt.Sprintf(`{"patterns":[{"id":%q,"name":"cafe-extra"}],"totalCount":1}`, prefixID)
+		httpmock.RegisterResponder(http.MethodGet, idListURL,
+			httpmock.NewStringResponder(http.StatusOK, body))
+		httpmock.RegisterResponder(http.MethodGet, nameListURL,
+			httpmock.NewStringResponder(http.StatusOK, body))
+		httpmock.RegisterResponder(http.MethodGet, searchListURL,
+			httpmock.NewStringResponder(http.StatusOK, body))
+
+		DesignCmd.SetArgs([]string{"undeploy", "cafe"})
+		err := DesignCmd.Execute()
+		require.Error(t, err)
+		assert.Zero(t, httpmock.GetCallCountInfo()["GET "+patternURL])
+		assert.Zero(t, httpmock.GetCallCountInfo()["DELETE "+deployURL])
+	})
 }

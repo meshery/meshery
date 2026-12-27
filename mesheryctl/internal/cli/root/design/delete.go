@@ -178,11 +178,11 @@ func resolveDesignTarget(baseURL, target string) (string, bool, error) {
 		return resolved, isID, err
 	}
 
-	_, id, found, err := utils.ValidName(baseURL, target, "pattern")
+	name, id, found, err := utils.ValidName(baseURL, target, "pattern")
 	if err != nil {
 		return "", false, err
 	}
-	if found {
+	if found && name == target {
 		return id, true, nil
 	}
 	return target, false, nil
