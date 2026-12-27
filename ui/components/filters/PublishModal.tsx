@@ -26,7 +26,7 @@ const PublishModal = React.memo(({ handleClose, handleSubmit, title }: PublishMo
           uiSchema={publishCatalogItemUiSchema}
           submitBtnText="Submit for Approval"
           handleSubmit={handleSubmit}
-          helpText="Upon submitting your catalog item, an approval flow will be initiated.[Learn more](https://docs.meshery.io/concepts/catalog)"
+          helpText="Upon submitting your catalog item, an approval flow will be initiated. [Learn more](https://docs.meshery.io/concepts/catalog)"
           handleClose={handleClose}
         />
       </SistentModal>

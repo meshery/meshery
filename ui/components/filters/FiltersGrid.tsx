@@ -264,7 +264,7 @@ function FiltersGrid({
             handleSubmit={handlePublish}
             handleClose={handlePublishModalClose}
             submitBtnText="Submit for Approval"
-            helpText="Upon submitting your catalog item, an approval flow will be initiated.[Learn more](https://docs.meshery.io/concepts/catalog)"
+            helpText="Upon submitting your catalog item, an approval flow will be initiated. [Learn more](https://docs.meshery.io/concepts/catalog)"
           />
         </SistentModal>
       )}
