@@ -144,7 +144,7 @@ func validateTarEntries(r io.Reader, depth int) error {
 		switch header.Typeflag {
 		case tar.TypeSymlink, tar.TypeLink:
 			return fmt.Errorf("archive entry %q is a link", header.Name)
-		case tar.TypeReg, tar.TypeRegA:
+		case tar.TypeReg:
 			if err := validateNestedArchive(reader, depth+1, header.Name); err != nil {
 				return err
 			}
