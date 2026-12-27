@@ -232,9 +232,9 @@ func (h *Handler) UpdateEventStatus(w http.ResponseWriter, req *http.Request, pr
 	}
 	err = provider.UpdateEventStatus(token, eventID, status)
 	if err != nil {
-		_err := ErrUpdateEvent(err, eventID.String())
+		_err := httputil.PreserveProviderResponseMetadata(ErrUpdateEvent(err, eventID.String()), err)
 		h.log.Error(_err)
-		writeMeshkitError(w, _err, http.StatusInternalServerError)
+		writeMeshkitError(w, _err, providerStatusOrInternal(err))
 		return
 	}
 
