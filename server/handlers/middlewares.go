@@ -582,11 +582,12 @@ func KubernetesMiddleware(ctx context.Context, h *Handler, provider models.Provi
 }
 
 // reportBackgroundDiscovery persists and broadcasts what a background
-// Discovery of a connection has to tell the user: its failure, or the
-// resolution of the connection's unreachable condition when it became
-// reachable again. A repeat of a failure that left the status unchanged is a
-// Recurrence: it is counted on the open condition without notifying anyone. A
-// routine successful Discovery reports nothing.
+// reachability probe (ProbeReachability) of a connection has to tell the user:
+// its failure, or the resolution of the connection's unreachable condition when
+// it became reachable again. A repeat of a failure that left the status
+// unchanged is a Recurrence: it is counted on the open condition without
+// notifying anyone (unless persisting it created a missing condition). A
+// routine successful probe reports nothing.
 func (h *Handler) reportBackgroundDiscovery(provider models.Provider, token string, userUUID core.Uuid, event *events.Event, err error) {
 	if provider == nil || event == nil || (err == nil && event.ResolvedAt == nil && !machines.IsRecurrence(event, err)) {
 		return
@@ -821,13 +822,14 @@ func K8sFSMMiddleware(ctx context.Context, h *Handler, provider models.Provider,
 }
 
 // discoverK8sContext initializes (or reuses) the state machine for a
-// Kubernetes connection and fires a background Discovery on it, reporting
-// the outcome through reportBackgroundDiscovery. It returns the machine, or
-// nil when the machine could not be initialized. afterProbe, when non-nil,
-// runs in the discovery goroutine once the probe has reported; the NOTFOUND
-// probe uses it to forget a connection whose condition resolved.
+// Kubernetes connection and fires a background reachability probe
+// (ProbeReachability) on it, reporting the outcome through
+// reportBackgroundDiscovery. It returns the machine, or nil when the machine
+// could not be initialized. afterProbe, when non-nil, runs in the discovery
+// goroutine once the probe has reported; the NOTFOUND probe uses it to forget a
+// connection whose condition resolved.
 // skipProbeOnRefreshFailure, set by the NOTFOUND probe only, skips the
-// probe when the credential refresh fails instead of running Discovery
+// probe when the credential refresh fails instead of running ProbeReachability
 // against the old clientset: a successful probe would report the connection
 // recovered even though the stored credentials cannot build a client. The
 // connected path leaves it false — a failed refresh there only maintains
