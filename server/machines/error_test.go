@@ -83,13 +83,13 @@ func TestErrInvalidTypeHasTypeSpecificDescription(t *testing.T) {
 		t.Fatalf("expected *errors.Error, got %T", result)
 	}
 
-	if got.ShortDescription[0] != "Provided value has an invalid type" {
-		t.Errorf("short description = %q", got.ShortDescription[0])
+	if len(got.ShortDescription) != 1 || got.ShortDescription[0] != "Provided value has an invalid type" {
+		t.Errorf("short description = %v, want %q", got.ShortDescription, "Provided value has an invalid type")
 	}
-	if got.ProbableCause[0] != "The provided value does not match the expected type." {
-		t.Errorf("probable cause = %q", got.ProbableCause[0])
+	if len(got.ProbableCause) != 1 || got.ProbableCause[0] != "The provided value does not match the expected type." {
+		t.Errorf("probable cause = %v, want %q", got.ProbableCause, "The provided value does not match the expected type.")
 	}
-	if got.SuggestedRemediation[0] != "Provide a value of the expected type." {
-		t.Errorf("remediation = %q", got.SuggestedRemediation[0])
+	if len(got.SuggestedRemediation) != 1 || got.SuggestedRemediation[0] != "Provide a value of the expected type." {
+		t.Errorf("remediation = %v, want %q", got.SuggestedRemediation, "Provide a value of the expected type.")
 	}
 }
