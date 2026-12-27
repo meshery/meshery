@@ -178,11 +178,11 @@ func IsMesheryRunningContext(ctx context.Context, currCtx *config.Context) (bool
 			if err != nil {
 				return false, ErrMesheryServerNotRunning(currPlatform)
 			}
-			containers, err := composeClient.Ps(ctx, DockerComposeFile)
+			running, err := composeClient.IsMesheryRunning(ctx, DockerComposeFile)
 			if err != nil {
 				return false, errors.Wrap(err, " required dependency, docker-compose, is not present or docker is not available. Please run `mesheryctl system check --preflight` to verify system readiness")
 			}
-			return ContainsMesheryContainer(containers), nil
+			return running, nil
 		}
 	case "kubernetes":
 		{
