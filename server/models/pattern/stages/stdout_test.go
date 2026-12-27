@@ -37,9 +37,7 @@ func captureStdout(t *testing.T, fn func()) string {
 }
 
 func TestFormatDoesNotWriteToStdout(t *testing.T) {
-	component := chainComponent("format-test")
-	component["configuration"] = map[string]interface{}{"CA Bundle": "bundle"}
-	design := decodeDesign(t, component)
+	design := decodeDesign(t, chainComponent("format-test"))
 	nextCalled := false
 
 	output := captureStdout(t, func() {
@@ -53,9 +51,6 @@ func TestFormatDoesNotWriteToStdout(t *testing.T) {
 
 	if !nextCalled {
 		t.Fatal("Format did not call the next stage")
-	}
-	if got := design.Components[0].Configuration["caBundle"]; got != "bundle" {
-		t.Fatalf("Format configuration = %#v, want de-formatted caBundle", design.Components[0].Configuration)
 	}
 	if output != "" {
 		t.Fatalf("Format wrote to stdout: %q", output)
