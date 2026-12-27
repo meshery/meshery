@@ -2,9 +2,6 @@ package policies
 
 import (
 	"testing"
-
-	"github.com/meshery/schemas/models/v1beta1/component"
-	"github.com/meshery/schemas/models/v1beta1/pattern"
 )
 
 func TestApplyActionsCopiesOnlyModifiedObjects(t *testing.T) {
@@ -40,11 +37,11 @@ func TestApplyActionsCopiesOnlyModifiedObjects(t *testing.T) {
 }
 
 func BenchmarkApplyActionsLargeDesign(b *testing.B) {
-	design := &pattern.PatternFile{}
-	for i := 0; i < 500; i++ {
-		design.Components = append(design.Components, &component.ComponentDefinition{
-			Configuration: map[string]interface{}{"spec": map[string]interface{}{"value": "original", "other": "data"}},
-		})
+	design, _, _, _ := buildMutationDesign(nil, nil, "original")
+	for len(design.Components) < 500 {
+		compCopy := *design.Components[1]
+		compCopy.Configuration = map[string]interface{}{"spec": map[string]interface{}{"value": "original", "other": "data"}}
+		design.Components = append(design.Components, &compCopy)
 	}
 	// A delete exercises design copying without requiring a synthetic ID.
 	actions := []PolicyAction{{Op: DeleteComponentOp, ID: "not-present"}}
