@@ -7,6 +7,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/gofrs/uuid"
@@ -101,6 +102,33 @@ func staticUUID(seed interface{}) uuid.UUID {
 	return uuid.NewV5(uuid.NamespaceDNS, canonicalSeed(seed))
 }
 
+type compiledRegexEntry struct {
+	re  *regexp.Regexp
+	err error
+}
+
+const regexCacheMaxEntries = 256
+
+var (
+	regexCacheMu sync.Mutex
+	regexCache   = make(map[string]compiledRegexEntry, regexCacheMaxEntries)
+)
+
+func compileRegexCached(pattern string) (*regexp.Regexp, error) {
+	regexCacheMu.Lock()
+	defer regexCacheMu.Unlock()
+
+	if entry, ok := regexCache[pattern]; ok {
+		return entry.re, entry.err
+	}
+	re, err := regexp.Compile(pattern)
+	if len(regexCache) == regexCacheMaxEntries {
+		regexCache = make(map[string]compiledRegexEntry, regexCacheMaxEntries)
+	}
+	regexCache[pattern] = compiledRegexEntry{re: re, err: err}
+	return re, err
+}
+
 // matchName checks if a model name matches a selector pattern.
 // Supports wildcards ("*"), exact match, and regex match (unanchored for legacy model selectors).
 func matchName(name, pattern string) bool {
@@ -110,8 +138,8 @@ func matchName(name, pattern string) bool {
 	if name == pattern {
 		return true
 	}
-	matched, err := regexp.MatchString(pattern, name)
-	return err == nil && matched
+	re, err := compileRegexCached(pattern)
+	return err == nil && re.MatchString(name)
 }
 
 // matchKind checks if a component kind matches a selector pattern.
@@ -126,8 +154,8 @@ func matchKind(kind, pattern string) bool {
 		return true
 	}
 	p := `\A(?:` + pattern + `)\z`
-	matched, err := regexp.MatchString(p, kind)
-	return err == nil && matched
+	re, err := compileRegexCached(p)
+	return err == nil && re.MatchString(kind)
 }
 
 // resolvePath resolves wildcards ("_") in a path against an object.

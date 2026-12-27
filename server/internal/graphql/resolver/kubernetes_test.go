@@ -11,6 +11,7 @@ import (
 
 	"github.com/meshery/meshery/server/internal/sql"
 	"github.com/meshery/meshery/server/models"
+	meshkiterrors "github.com/meshery/meshkit/errors"
 )
 
 func fakeK8sContext(id, name, serverURL string) models.K8sContext {
@@ -197,5 +198,47 @@ func TestGetKubectlDescribe_MultipleContextsWithoutIDReturnsError(t *testing.T) 
 				t.Fatalf("expected no cluster to be queried, got hitsA=%d hitsB=%d", hitsA.Load(), hitsB.Load())
 			}
 		})
+	}
+}
+
+func TestGetKubectlDescribe_UnsupportedKindDoesNotDescribeAService(t *testing.T) {
+	var hits atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"apiVersion":"v1","kind":"Service","metadata":{"name":"reviews","namespace":"default"}}`))
+	}))
+	defer srv.Close()
+
+	kctx := fakeK8sContext("ctx-a", "cluster-a", srv.URL)
+	ctx := context.WithValue(context.Background(), models.AllKubeClusterKey, []*models.K8sContext{&kctx})
+
+	r := &Resolver{}
+	res, err := r.getKubectlDescribe(ctx, "reviews", "VirtualService", "default", nil)
+	if err == nil {
+		t.Fatalf("expected an error for an unsupported kind, got %+v", res)
+	}
+	if code := meshkiterrors.GetCode(err); code != ErrUnsupportedDescribeKindCode {
+		t.Fatalf("expected error code %s, got %s (%v)", ErrUnsupportedDescribeKindCode, code, err)
+	}
+	if got := hits.Load(); got != 0 {
+		t.Fatalf("expected no request to the cluster, got %d", got)
+	}
+}
+
+func TestGetKubectlDescribe_KindIsCaseInsensitive(t *testing.T) {
+	var hits atomic.Int32
+	srv := fakeConfigMapServer(t, "demo", "cluster-a", &hits)
+	defer srv.Close()
+
+	kctx := fakeK8sContext("ctx-a", "cluster-a", srv.URL)
+	ctx := context.WithValue(context.Background(), models.AllKubeClusterKey, []*models.K8sContext{&kctx})
+
+	r := &Resolver{}
+	if _, err := r.getKubectlDescribe(ctx, "demo", "ConfigMap", "default", nil); err != nil {
+		t.Fatalf("getKubectlDescribe returned unexpected error: %v", err)
+	}
+	if hits.Load() == 0 {
+		t.Fatal("expected the ConfigMap to be described")
 	}
 }
