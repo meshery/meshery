@@ -487,6 +487,7 @@ func TestUndeployByID(t *testing.T) {
 			return httpmock.NewStringResponse(http.StatusOK, "undeployed"), nil
 		})
 
+		httpmock.RegisterResponder(http.MethodGet, `=~pattern.pagesize=10000`, httpmock.NewStringResponder(http.StatusOK, `{"patterns":[]}`))
 		DesignCmd.SetArgs([]string{"undeploy", "a12b3c4d"})
 		require.NoError(t, DesignCmd.Execute())
 

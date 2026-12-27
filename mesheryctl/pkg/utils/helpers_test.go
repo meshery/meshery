@@ -866,14 +866,14 @@ func TestValidId(t *testing.T) {
 			input:        "dc",
 			wantID:       idA,
 			wantIsID:     true,
-			wantRequests: 1,
+			wantRequests: 2,
 		},
 		{
 			name:         "given a prefix of several IDs when ValidId then an ambiguity error lists them",
 			ids:          []string{idA, idB, idC},
 			input:        "d",
 			wantErr:      ErrAmbiguousID("d", []string{idA, idB}),
-			wantRequests: 1,
+			wantRequests: 2,
 		},
 		{
 			name:         "given a prefix of more than 10 IDs when ValidId then the error lists only the first 10",
@@ -881,7 +881,7 @@ func TestValidId(t *testing.T) {
 			input:        "e",
 			wantErr:      ErrAmbiguousID("e", manyIDs),
 			wantErrText:  `"e" matches 12 IDs, including: ` + strings.Join(manyIDs[:10], ", "),
-			wantRequests: 1,
+			wantRequests: 2,
 		},
 		{
 			name:         "given input matching no ID when ValidId then the input is returned unchanged",
@@ -995,8 +995,8 @@ func TestValidId_MultiPage(t *testing.T) {
 			t.Fatalf("expected ambiguity error, got nil")
 		}
 		AssertMeshkitErrorsEqual(t, err, ErrAmbiguousID("dc", []string{idA, idD}))
-		if requests != 2 {
-			t.Errorf("ValidId made %d requests, want 2", requests)
+		if requests != 4 {
+			t.Errorf("ValidId made %d requests, want 4", requests)
 		}
 	})
 
@@ -1025,8 +1025,8 @@ func TestValidId_MultiPage(t *testing.T) {
 		if gotID != idA || !gotIsID {
 			t.Errorf("ValidId got = (%q, %v), want (%q, true)", gotID, gotIsID, idA)
 		}
-		if requests != 2 {
-			t.Errorf("ValidId made %d requests, want 2", requests)
+		if requests != 4 {
+			t.Errorf("ValidId made %d requests, want 4", requests)
 		}
 	})
 
@@ -1053,8 +1053,8 @@ func TestValidId_MultiPage(t *testing.T) {
 			t.Fatalf("expected ambiguity error, got nil")
 		}
 		AssertMeshkitErrorsEqual(t, err, ErrAmbiguousID("dc", []string{idA, idD}))
-		if requests != 2 {
-			t.Errorf("ValidId made %d requests, want 2", requests)
+		if requests != 4 {
+			t.Errorf("ValidId made %d requests, want 4", requests)
 		}
 	})
 
@@ -1075,8 +1075,8 @@ func TestValidId_MultiPage(t *testing.T) {
 		if gotID != idA || !gotIsID {
 			t.Errorf("ValidId got = (%q, %v), want (%q, true)", gotID, gotIsID, idA)
 		}
-		if requests != 1 {
-			t.Errorf("ValidId made %d requests, want 1", requests)
+		if requests != 2 {
+			t.Errorf("ValidId made %d requests, want 2", requests)
 		}
 	})
 
@@ -1113,8 +1113,8 @@ func TestValidId_MultiPage(t *testing.T) {
 		if gotID != idA || !gotIsID {
 			t.Errorf("ValidId got = (%q, %v), want (%q, true)", gotID, gotIsID, idA)
 		}
-		if requests != 2 {
-			t.Errorf("ValidId made %d requests, want 2", requests)
+		if requests != 4 {
+			t.Errorf("ValidId made %d requests, want 4", requests)
 		}
 	})
 
@@ -1152,8 +1152,8 @@ func TestValidId_MultiPage(t *testing.T) {
 		if gotID != idA || !gotIsID {
 			t.Errorf("ValidId got = (%q, %v), want (%q, true)", gotID, gotIsID, idA)
 		}
-		if requests != 2 {
-			t.Errorf("ValidId made %d requests, want 2", requests)
+		if requests != 4 {
+			t.Errorf("ValidId made %d requests, want 4", requests)
 		}
 	})
 }
@@ -1995,6 +1995,36 @@ func TestTrimKnownExtension(t *testing.T) {
 	for _, tt := range tests {
 		if got := TrimKnownExtension(tt.in, exts...); got != tt.want {
 			t.Errorf("TrimKnownExtension(%q) = %q, want %q", tt.in, got, tt.want)
+		}
+	}
+}
+
+func TestValidId_ExactNameBeatsIDPrefix(t *testing.T) {
+	const (
+		idNamedCafe  = "7b2e9c10-0000-4000-8000-000000000001"
+		idStartsCafe = "cafe1234-0000-4000-8000-000000000002"
+	)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = fmt.Fprintf(w, `{"filters":[{"id":%q,"name":"cafe"},{"id":%q,"name":"logger"}]}`, idNamedCafe, idStartsCafe)
+	}))
+	defer server.Close()
+	setupAuthenticatedContext(t, server.URL)
+
+	tests := []struct {
+		input, wantID string
+		wantIsID      bool
+	}{
+		{"cafe", "cafe", false},            // exact name wins
+		{"cafe12", idStartsCafe, true},     // short ID still works
+		{idStartsCafe, idStartsCafe, true}, // full ID still works
+	}
+	for _, tt := range tests {
+		gotID, gotIsID, err := ValidId(server.URL, tt.input, "filter")
+		if err != nil {
+			t.Fatalf("ValidId(%q): %v", tt.input, err)
+		}
+		if gotID != tt.wantID || gotIsID != tt.wantIsID {
+			t.Errorf("ValidId(%q) = (%q, %v), want (%q, %v)", tt.input, gotID, gotIsID, tt.wantID, tt.wantIsID)
 		}
 	}
 }

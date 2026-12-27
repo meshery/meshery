@@ -79,7 +79,7 @@ func TestCloneDesign(t *testing.T) {
 		{
 			name:      "by ID prefix with --name does not read the source",
 			args:      []string{"clone", "a12b3c4d", "--name", "  nginx-staging  "},
-			gets:      []get{{idListURL, list}},
+			gets:      []get{{idListURL, list}, {base + "/api/pattern?pagesize=10000", list}},
 			cloneCode: 200,
 			wantName:  "nginx-staging",
 			wantLog:   `cloned as "nginx-staging" (ID ` + cloneNewID + ")",

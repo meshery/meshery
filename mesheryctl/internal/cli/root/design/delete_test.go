@@ -173,6 +173,7 @@ func TestDeleteCmd(t *testing.T) {
 			// DELETE responders are registered so that any delete request would
 			// succeed and fail this test, which expects the ambiguity error.
 			URLs: []utils.MockURL{
+				{Method: "GET", URL: testContext.BaseURL + "/api/pattern?pagesize=10000", Response: "delete.ambiguousIdList.response.golden", ResponseCode: 200},
 				{
 					Method:       "GET",
 					URL:          testContext.BaseURL + "/api/pattern?populate=pattern_file&pagesize=10000",
