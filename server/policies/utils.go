@@ -49,11 +49,24 @@ func objectGetNested(obj interface{}, path []string, defaultValue interface{}) i
 			}
 			current = mapValue.Interface()
 		case reflect.Slice, reflect.Array:
+			if value.Type().Elem().Kind() == reflect.Uint8 {
+				return defaultValue
+			}
 			idx, err := strconv.Atoi(key)
 			if err != nil || idx < 0 || idx >= value.Len() {
 				return defaultValue
 			}
 			current = value.Index(idx).Interface()
+		case reflect.Struct:
+			normalized, ok := asStringInterfaceMap(value.Interface())
+			if !ok || normalized == nil {
+				return defaultValue
+			}
+			next, exists := normalized[key]
+			if !exists {
+				return defaultValue
+			}
+			current = next
 		default:
 			return defaultValue
 		}
@@ -90,8 +103,12 @@ func asStringInterfaceMap(v interface{}) (map[string]interface{}, bool) {
 		if err != nil {
 			return nil, false
 		}
-		var out map[string]interface{}
-		if err := json.Unmarshal(encoded, &out); err != nil {
+		decoded, err := decodeJSONValue(encoded)
+		if err != nil {
+			return nil, false
+		}
+		out, ok := decoded.(map[string]interface{})
+		if !ok {
 			return nil, false
 		}
 		return out, true
@@ -115,6 +132,9 @@ func isNilValue(v interface{}) bool {
 func asInterfaceSlice(v interface{}) ([]interface{}, bool) {
 	value := reflect.ValueOf(v)
 	if !value.IsValid() || (value.Kind() != reflect.Slice && value.Kind() != reflect.Array) {
+		return nil, false
+	}
+	if value.Type().Elem().Kind() == reflect.Uint8 {
 		return nil, false
 	}
 	if value.Kind() == reflect.Slice && value.IsNil() {
@@ -285,6 +305,9 @@ func jsonEquivalent(a, b interface{}) bool {
 	if reflect.DeepEqual(a, b) {
 		return true
 	}
+	if scalarEquivalent, comparable := jsonScalarEquivalent(a, b); comparable {
+		return scalarEquivalent
+	}
 	aJSON, aErr := json.Marshal(a)
 	bJSON, bErr := json.Marshal(b)
 	if aErr != nil || bErr != nil {
@@ -304,6 +327,65 @@ func decodeJSONValue(data []byte) (interface{}, error) {
 	decoder.UseNumber()
 	err := decoder.Decode(&value)
 	return value, err
+}
+
+func jsonScalarEquivalent(a, b interface{}) (bool, bool) {
+	if a == nil || b == nil {
+		return a == nil && b == nil, true
+	}
+	switch aValue := a.(type) {
+	case string:
+		bValue, ok := b.(string)
+		return ok && aValue == bValue, true
+	case bool:
+		bValue, ok := b.(bool)
+		return ok && aValue == bValue, true
+	case json.Number:
+		bValue, ok := jsonNumberValue(b)
+		if !ok {
+			return false, true
+		}
+		return exactJSONNumbers(string(aValue), bValue), true
+	}
+	aNumber, aOK := jsonNumberValue(a)
+	bNumber, bOK := jsonNumberValue(b)
+	if aOK && bOK {
+		return exactJSONNumbers(aNumber, bNumber), true
+	}
+	aKind := reflect.TypeOf(a).Kind()
+	bKind := reflect.TypeOf(b).Kind()
+	if (aKind == reflect.String || bKind == reflect.String) ||
+		(aKind == reflect.Bool || bKind == reflect.Bool) {
+		return false, true
+	}
+	return false, false
+}
+
+func jsonNumberValue(v interface{}) (string, bool) {
+	if number, ok := v.(json.Number); ok {
+		return string(number), true
+	}
+	value := reflect.ValueOf(v)
+	switch value.Kind() {
+	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
+		return strconv.FormatInt(value.Int(), 10), true
+	case reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64, reflect.Uintptr:
+		return strconv.FormatUint(value.Uint(), 10), true
+	case reflect.Float32:
+		encoded, err := json.Marshal(value.Interface())
+		return string(encoded), err == nil
+	case reflect.Float64:
+		encoded, err := json.Marshal(value.Interface())
+		return string(encoded), err == nil
+	default:
+		return "", false
+	}
+}
+
+func exactJSONNumbers(a, b string) bool {
+	aNumber, aOK := new(big.Rat).SetString(a)
+	bNumber, bOK := new(big.Rat).SetString(b)
+	return aOK && bOK && aNumber.Cmp(bNumber) == 0
 }
 
 func jsonValuesEquivalent(a, b interface{}) bool {
