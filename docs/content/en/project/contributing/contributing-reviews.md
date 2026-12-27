@@ -34,14 +34,14 @@ The best reviews verify that the code actually works:
   ```bash
   gh pr checkout <PR_NUMBER>
   ```
-* **Security & Isolation:** When building and testing untrusted pull requests, use a disposable sandbox or isolated environment (such as GitHub Codespaces, a Docker container, or a temporary environment without sensitive local credentials or cloud access tokens) before executing `make` targets or scripts.
+* **Security & Isolation:** Untrusted PR branches can run arbitrary shell commands through `Makefile` recipes or scripts. Before running `make` targets or test commands on a contributor's branch, move execution to a verified **credential-free** disposable environment (whether a container, temporary VM/sandbox, or Codespace where you have verified no ambient `GITHUB_TOKEN`, authenticated `gh`/git session, SSH keys, or cloud credentials are accessible). If you cannot verify credential isolation, review the diff statically without executing code.
 * Build and test the change (e.g., `make server`, `make ui`, or `mesheryctl` commands).
 * Test edge cases or scenarios that might not be covered by automated tests.
 * Share screenshots or console output demonstrating that you tested the change.
 
 ### 2. Architectural & Code Quality Feedback
 * **Design & Readability:** Is the logic clean, modular, and consistent with surrounding code?
-* **Error Handling:** Does the code follow Meshery's [MeshKit error handling conventions](/project/contributing/contributing-error)? In Meshery Go code, avoid generic `errors.Wrap` or plain strings. Use component-specific error constructors from `error.go` or `errors.New` from `github.com/meshery/meshkit/errors`:
+* **Error Handling:** Does the code follow Meshery's [MeshKit error handling conventions]({{< ref "project/contributing/contributing-error.md" >}})? In Meshery Go code, avoid generic `errors.Wrap` or plain strings. Use component-specific error constructors from `error.go` or `errors.New` from `github.com/meshery/meshkit/errors`:
   ````markdown
   ```suggestion
   if err != nil {
@@ -152,5 +152,5 @@ A future community recognition system could use review metrics for:
 
 Ready to get involved in reviews?
 1. Visit the [Meshery Pull Requests](https://github.com/meshery/meshery/pulls) tab.
-2. Filter for areas you are familiar with (e.g., `is:open is:pr label:area/ui` or `label:component/server`).
+2. Filter for areas you are familiar with (e.g., `is:open is:pr label:component/ui` or `label:component/server`).
 3. Pick a PR that has not yet been reviewed, test the changes, and leave helpful, constructive feedback!
