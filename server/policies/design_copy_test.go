@@ -111,3 +111,17 @@ func TestEvaluatePreservesTypedLabelMapsWithoutFullCopy(t *testing.T) {
 		t.Fatalf("expected matchlabels relationship to be identified for map[string]string labels")
 	}
 }
+
+func TestObjectSubsetPreservesTypedMaps(t *testing.T) {
+	superset := map[string]string{"app": "web", "tier": "frontend"}
+	subset := map[string]string{"app": "web"}
+	if !objectSubset(superset, subset) {
+		t.Fatal("expected typed string map subset to match typed string map superset")
+	}
+	if !objectSubset(map[string]interface{}{"app": "web", "tier": "frontend"}, subset) {
+		t.Fatal("expected typed string map subset to match interface map superset")
+	}
+	if objectSubset(subset, superset) {
+		t.Fatal("expected typed string map superset not to match smaller map")
+	}
+}
