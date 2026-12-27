@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/gofrs/uuid"
+	"github.com/gorilla/mux"
 	"github.com/meshery/meshery/server/meshes"
 	"github.com/meshery/meshery/server/models"
 	"github.com/meshery/meshery/server/models/httputil"
@@ -908,6 +909,48 @@ func TestUpdateEventStatus_MissingStatus(t *testing.T) {
 	}
 }
 
+// TestUpdateEventStatus_UnsupportedStatus verifies that UpdateEventStatus returns
+// 400 and saves nothing when the status is neither "read" nor "unread".
+func TestUpdateEventStatus_UnsupportedStatus(t *testing.T) {
+	h := &Handler{log: newTestLogger(t)}
+	spy := newEventsSpyProvider()
+	eventID := uuid.Must(uuid.NewV4()).String()
+	req := httptest.NewRequest(http.MethodPut, "/api/system/events/status/"+eventID, bytes.NewBufferString(`{"status":"banana"}`))
+	req = mux.SetURLVars(req, map[string]string{"id": eventID})
+	rec := httptest.NewRecorder()
+
+	h.UpdateEventStatus(rec, req, nil, nil, spy)
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 for unsupported status, got %d (body=%q)", rec.Code, rec.Body.String())
+	}
+	if spy.updateEventStatusCalled.Load() {
+		t.Fatal("provider.UpdateEventStatus should not be called on unsupported status")
+	}
+}
+
+// TestUpdateEventStatus_SupportedStatuses verifies that both statuses understood
+// by the read/unread filters are forwarded to the provider.
+func TestUpdateEventStatus_SupportedStatuses(t *testing.T) {
+	for _, status := range []string{"read", "unread"} {
+		t.Run(status, func(t *testing.T) {
+			h := &Handler{log: newTestLogger(t)}
+			spy := newEventsSpyProvider()
+			eventID := uuid.Must(uuid.NewV4()).String()
+			req := httptest.NewRequest(http.MethodPut, "/api/system/events/status/"+eventID, bytes.NewBufferString(fmt.Sprintf(`{"status":%q}`, status)))
+			req = mux.SetURLVars(req, map[string]string{"id": eventID})
+			rec := httptest.NewRecorder()
+
+			h.UpdateEventStatus(rec, req, nil, nil, spy)
+			if rec.Code != http.StatusOK {
+				t.Fatalf("expected 200 for %q, got %d (body=%q)", status, rec.Code, rec.Body.String())
+			}
+			if !spy.updateEventStatusCalled.Load() {
+				t.Fatalf("provider.UpdateEventStatus should be called for %q", status)
+			}
+		})
+	}
+}
+
 // TestBulkUpdateEventStatus_NilProvider verifies that BulkUpdateEventStatus returns 500 when provider is nil.
 func TestBulkUpdateEventStatus_NilProvider(t *testing.T) {
 	h := &Handler{log: newTestLogger(t)}
@@ -951,6 +994,24 @@ func TestBulkUpdateEventStatus_EmptyOrMalformed(t *testing.T) {
 	}
 	if spy.bulkUpdateCalled.Load() {
 		t.Fatal("provider.BulkUpdateEventStatus should not be called on invalid input")
+	}
+}
+
+// TestBulkUpdateEventStatus_UnsupportedStatus verifies that BulkUpdateEventStatus
+// rejects statuses the read/unread filters do not understand.
+func TestBulkUpdateEventStatus_UnsupportedStatus(t *testing.T) {
+	h := &Handler{log: newTestLogger(t)}
+	spy := newEventsSpyProvider()
+	validID := uuid.Must(uuid.NewV4()).String()
+	req := httptest.NewRequest(http.MethodPut, "/api/system/events/status/bulk", bytes.NewBufferString(fmt.Sprintf(`{"status":"banana","ids":["%s"]}`, validID)))
+	rec := httptest.NewRecorder()
+
+	h.BulkUpdateEventStatus(rec, req, nil, nil, spy)
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 for unsupported status, got %d (body=%q)", rec.Code, rec.Body.String())
+	}
+	if spy.bulkUpdateCalled.Load() {
+		t.Fatal("provider.BulkUpdateEventStatus should not be called on unsupported status")
 	}
 }
 

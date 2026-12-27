@@ -170,6 +170,22 @@ describe('useTableUrlState', () => {
     expect(result.current.tableState.search).toBe(value);
   });
 
+  it.each(['des', 'fil'])(
+    'changing page size on the %s table returns to the first page',
+    (tableKey) => {
+      router.query = { [`${tableKey}_page`]: '3', [`${tableKey}_ps`]: '10' };
+      const { result } = renderHook(() => useTableUrlState({ ...options, tableKey }));
+
+      result.current.setPageSize(25);
+
+      expect(replace).toHaveBeenCalledWith(
+        { pathname: router.pathname, query: { [`${tableKey}_ps`]: '25' } },
+        undefined,
+        { shallow: true },
+      );
+    },
+  );
+
   describe('copyRowDeepLink fallback', () => {
     const originalClipboard = navigator.clipboard;
     const originalExecCommand = document.execCommand;

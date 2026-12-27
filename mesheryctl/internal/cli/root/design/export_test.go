@@ -1,12 +1,14 @@
 package design
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/gofrs/uuid"
@@ -14,6 +16,12 @@ import (
 	"github.com/meshery/meshery/mesheryctl/pkg/utils"
 	"github.com/meshery/meshery/server/models"
 	meshkiterrors "github.com/meshery/meshkit/errors"
+	"github.com/meshery/meshkit/files"
+	"github.com/meshery/meshkit/models/oci"
+	"github.com/meshery/schemas/models/core"
+	"github.com/stretchr/testify/require"
+	"helm.sh/helm/v3/pkg/chart"
+	"helm.sh/helm/v3/pkg/chartutil"
 )
 
 // TestErrDoRequestNilError ensures ErrDoRequest does not panic when err is nil.
@@ -272,21 +280,20 @@ func TestFetchPatternIDByName(t *testing.T) {
 	}
 }
 
-func TestGenerateFilename(t *testing.T) {
-	const id = "a12b3c4d-5e6f-4890-abcd-ef1234567890"
+func TestExportFileExtension(t *testing.T) {
 	tests := []struct {
 		designType, sourceType, want string
 	}{
-		{"current", "", "my-design_ef1234567890.yaml"},
-		{"oci", "", "my-design_ef1234567890.tar"},
-		{"original", string(models.HelmChart), "my-design_ef1234567890.tar.gz"},
-		{"original", string(models.K8sManifest), "my-design_ef1234567890.yaml"},
-		{"original", string(models.DockerCompose), "my-design_ef1234567890.yaml"},
+		{"current", "", ".yaml"},
+		{"oci", "", ".tar"},
+		{"original", string(models.HelmChart), ".tar.gz"},
+		{"original", string(models.K8sManifest), ".yaml"},
+		{"original", string(models.DockerCompose), ".yaml"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.designType+"/"+tt.sourceType, func(t *testing.T) {
-			if got := generateFilename("my-design", id, tt.designType, tt.sourceType); got != tt.want {
-				t.Fatalf("generateFilename(%q, %q) = %q, want %q", tt.designType, tt.sourceType, got, tt.want)
+			if got := exportFileExtension(tt.designType, tt.sourceType, ""); got != tt.want {
+				t.Fatalf("exportFileExtension(%q, %q) = %q, want %q", tt.designType, tt.sourceType, got, tt.want)
 			}
 		})
 	}
@@ -301,43 +308,280 @@ func TestExportDesignFileExtension(t *testing.T) {
 	utils.TokenFlag = utils.GetToken(t)
 
 	const design = "a12b3c4d-5e6f-4890-abcd-ef1234567890"
+
+	archive := exportOCIArchive(t, "0.0.1")
+	longName := strings.Repeat("é", 119)
+	longFirst := strings.Repeat("é", 114) + "_ef1234567890.tar"
+	longRepeated := strings.Repeat("é", 112) + "_ef1234567890(%d).tar"
 	tests := []struct {
-		name, designType, sourceType, downloadPath, wantFile string
+		name, designType, sourceType, downloadPath, wantFile, contentType, repeatFormat, displayName string
 	}{
-		{"oci image is a tar", "oci", string(models.Design), "?oci=true", "my-design_ef1234567890.tar"},
-		{"original kubernetes manifest is yaml", "original", string(models.K8sManifest), "/Kubernetes%20Manifest", "my-design_ef1234567890.yaml"},
-		{"original helm chart is a gzipped tar", "original", string(models.HelmChart), "/Helm%20Chart", "my-design_ef1234567890.tar.gz"},
+		{"current design is yaml", "current", "meshery-design", "", "my-design_ef1234567890.yaml", "", "(%d)my-design_ef1234567890.yaml", ""},
+		{"generated OCI archive is a tar", "oci", string(models.Design), "?oci=true", "my-design_ef1234567890.tar", "application/tar", "my-design_ef1234567890(%d).tar", ""},
+		{"original kubernetes manifest is yaml", "original", string(models.K8sManifest), "/Kubernetes%20Manifest", "my-design_ef1234567890.yaml", "", "(%d)my-design_ef1234567890.yaml", ""},
+		{"original kubernetes manifest with tar media type is yaml", "original", string(models.K8sManifest), "/Kubernetes%20Manifest", "my-design_ef1234567890.yaml", "application/x-tar", "(%d)my-design_ef1234567890.yaml", ""},
+		{"original docker compose with tar media type is yaml", "original", string(models.DockerCompose), "/Docker%20Compose", "my-design_ef1234567890.yaml", "application/x-tar", "(%d)my-design_ef1234567890.yaml", ""},
+		{"original helm chart is a gzipped tar", "original", string(models.HelmChart), "/Helm%20Chart", "my-design_ef1234567890.tar.gz", "application/x-tar", "(%d)my-design_ef1234567890.tar.gz", ""},
+		{"original OCI archive is a tar", "original", "meshery-design", "/meshery-design", "my-design_ef1234567890.tar", "application/tar", "my-design_ef1234567890(%d).tar", ""},
+		{"original Design archive is a tar", "original", string(models.Design), "/Design", "my-design_ef1234567890.tar", "application/x-tar", "my-design_ef1234567890(%d).tar", ""},
+		{"original text design is yaml", "original", "meshery-design", "/meshery-design", "my-design_ef1234567890.yaml", "application/x-yaml", "(%d)my-design_ef1234567890.yaml", ""},
+		{"original legacy text design is yaml", "original", string(models.Design), "/Design", "my-design_ef1234567890.yaml", "application/x-yaml", "(%d)my-design_ef1234567890.yaml", ""},
+		{"long original OCI archive can be reimported", "original", "meshery-design", "/meshery-design", longFirst, "application/tar", longRepeated, longName},
+		{"long generated OCI archive can be reimported", "oci", "meshery-design", "?oci=true", longFirst, "application/tar", longRepeated, longName},
 	}
+
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			pattern := models.MesheryPattern{Name: "my-design"}
+			if tt.displayName != "" {
+				pattern.Name = tt.displayName
+			}
 			pattern.Type.String, pattern.Type.Valid = tt.sourceType, true
+
 			patternBytes, err := json.Marshal(pattern)
 			if err != nil {
 				t.Fatal(err)
 			}
-			httpmock.RegisterResponder("GET", fmt.Sprintf("%s/api/pattern/%s", testContext.BaseURL, design),
-				httpmock.NewBytesResponder(http.StatusOK, patternBytes))
-			httpmock.RegisterResponder("GET", fmt.Sprintf("%s/api/pattern/download/%s%s", testContext.BaseURL, design, tt.downloadPath),
-				httpmock.NewStringResponder(http.StatusOK, "content"))
+
+			httpmock.RegisterResponder(
+				"GET",
+				fmt.Sprintf("%s/api/pattern/%s", testContext.BaseURL, design),
+				httpmock.NewBytesResponder(http.StatusOK, patternBytes),
+			)
+
+			content := []byte("content")
+			isTar := filepath.Ext(tt.wantFile) == ".tar"
+			if isTar {
+				content = archive
+			}
+			httpmock.RegisterResponder(
+				"GET",
+				fmt.Sprintf("%s/api/pattern/download/%s%s", testContext.BaseURL, design, tt.downloadPath),
+				func(*http.Request) (*http.Response, error) {
+					response := httpmock.NewBytesResponse(http.StatusOK, content)
+					if tt.contentType != "" {
+						response.Header.Set("Content-Type", tt.contentType)
+					}
+					return response, nil
+				},
+			)
 
 			prevOutputDir := outputDir
-			outputDir = t.TempDir()
+			outputDir = filepath.Join(t.TempDir(), "exports")
 			defer func() { outputDir = prevOutputDir }()
 
 			if err := exportDesign(testContext.BaseURL, design, tt.designType); err != nil {
 				t.Fatalf("exportDesign: %v", err)
 			}
-			if _, err := os.Stat(filepath.Join(outputDir, tt.wantFile)); err != nil {
-				entries, _ := os.ReadDir(outputDir)
-				var got []string
-				for _, e := range entries {
-					got = append(got, e.Name())
+			const repeats = 11
+			start := make(chan struct{})
+			results := make(chan error, repeats)
+			for range repeats {
+				go func() {
+					<-start
+					results <- exportDesign(testContext.BaseURL, design, tt.designType)
+				}()
+			}
+			close(start)
+			for range repeats {
+				if err := <-results; err != nil {
+					t.Errorf("exportDesign: %v", err)
 				}
-				t.Fatalf("expected %s to be written, directory has %v", tt.wantFile, got)
+			}
+
+			filenames := []string{tt.wantFile}
+			for i := 1; i <= repeats; i++ {
+				filenames = append(filenames, fmt.Sprintf(tt.repeatFormat, i))
+			}
+			var importDir string
+			if isTar {
+				importDir = t.TempDir()
+			}
+			for _, filename := range filenames {
+				got, err := os.ReadFile(filepath.Join(outputDir, filename))
+				if err != nil {
+					t.Fatal(err)
+				}
+				if !bytes.Equal(got, content) {
+					t.Errorf("exported file %s differs from the downloaded source", filename)
+				}
+				if isTar {
+					if len(filename)+10 > 255 {
+						t.Errorf("archive name leaves insufficient room for the temporary extraction suffix: %q", filename)
+					}
+					_, err := files.SanitizeFile(got, filename, importDir, files.ValidIacExtensions)
+					if err != nil {
+						t.Errorf("prepare %q for import: %v", filename, err)
+					}
+				}
 			}
 		})
 	}
+}
+
+func TestExportDesignLongHelmArchive(t *testing.T) {
+	testContext := utils.InitTestEnvironment(t)
+	_ = utils.SetupMeshkitLoggerTesting(t, false)
+	defer utils.StopMockery(t)
+	utils.TokenFlag = utils.GetToken(t)
+
+	const design = "a12b3c4d-5e6f-4890-abcd-ef1234567890"
+	// A chart that renders a real resource: a metadata-only chart renders an
+	// empty manifest and the import path rejects it as empty, so this fixture
+	// is what backs the "can be reimported" claim below.
+	chartPath, err := chartutil.Save(&chart.Chart{
+		Metadata: &chart.Metadata{APIVersion: "v2", Name: "my-chart", Version: "0.1.0"},
+		Templates: []*chart.File{{
+			Name: "templates/configmap.yaml",
+			Data: []byte("apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: my-config\ndata:\n  key: value\n"),
+		}},
+	}, t.TempDir())
+	require.NoError(t, err)
+	archive, err := os.ReadFile(chartPath)
+	require.NoError(t, err)
+
+	names := []string{
+		strings.Repeat("h", 225) + "_ef1234567890.tar.gz",
+		"(1)" + strings.Repeat("h", 222) + "_ef1234567890.tar.gz",
+	}
+	for _, sourceType := range []string{"Helm Chart", "helmchart", "helm-chart"} {
+		t.Run(sourceType, func(t *testing.T) {
+			pattern := models.MesheryPattern{Name: strings.Repeat("h", 230)}
+			pattern.Type.String, pattern.Type.Valid = sourceType, true
+			patternBytes, err := json.Marshal(pattern)
+			require.NoError(t, err)
+			httpmock.RegisterResponder("GET", testContext.BaseURL+"/api/pattern/"+design,
+				httpmock.NewBytesResponder(http.StatusOK, patternBytes))
+			httpmock.RegisterResponder("GET", testContext.BaseURL+"/api/pattern/download/"+design+"/"+url.PathEscape(sourceType),
+				func(*http.Request) (*http.Response, error) {
+					response := httpmock.NewBytesResponse(http.StatusOK, archive)
+					response.Header.Set("Content-Type", "application/x-tar")
+					return response, nil
+				})
+
+			prevOutputDir := outputDir
+			outputDir = t.TempDir()
+			t.Cleanup(func() { outputDir = prevOutputDir })
+			importDir := t.TempDir()
+			for _, name := range names {
+				require.NoError(t, exportDesign(testContext.BaseURL, design, "original"))
+				data, err := os.ReadFile(filepath.Join(outputDir, name))
+				require.NoError(t, err)
+				require.Equal(t, archive, data)
+				file, err := files.SanitizeFile(data, name, importDir, files.ValidIacExtensions)
+				require.NoError(t, err)
+				identified, err := files.IdentifyFile(file)
+				require.NoError(t, err)
+				require.Equal(t, core.HelmChart, identified.Type)
+				// Prove the exported archive is reimportable for real: the
+				// import path renders the chart and rejects an empty manifest,
+				// so assert the export renders at least one resource.
+				manifest, err := files.ConvertHelmChartToKubernetesManifest(identified)
+				require.NoError(t, err)
+				require.Contains(t, manifest, "kind: ConfigMap")
+			}
+		})
+	}
+}
+
+func TestExportDesignMixedOCI(t *testing.T) {
+	testContext := utils.InitTestEnvironment(t)
+	_ = utils.SetupMeshkitLoggerTesting(t, false)
+	defer utils.StopMockery(t)
+	utils.TokenFlag = utils.GetToken(t)
+
+	const design = "a12b3c4d-5e6f-4890-abcd-ef1234567890"
+	pattern := models.MesheryPattern{Name: strings.Repeat("m", 230)}
+	pattern.Type.String, pattern.Type.Valid = string(core.MesheryDesign), true
+	data, err := json.Marshal(pattern)
+	require.NoError(t, err)
+	httpmock.RegisterResponder("GET", testContext.BaseURL+"/api/pattern/"+design,
+		httpmock.NewBytesResponder(http.StatusOK, data))
+
+	archives := map[string][]byte{
+		"original": exportOCIArchive(t, "0.0.1"),
+		"oci":      exportOCIArchive(t, "0.0.2"),
+	}
+	for mode, path := range map[string]string{"original": "/meshery-design", "oci": "?oci=true"} {
+		httpmock.RegisterResponder("GET", testContext.BaseURL+"/api/pattern/download/"+design+path,
+			func(*http.Request) (*http.Response, error) {
+				response := httpmock.NewBytesResponse(http.StatusOK, archives[mode])
+				response.Header.Set("Content-Type", "application/tar")
+				return response, nil
+			})
+	}
+
+	for _, tc := range []struct {
+		name, first, second string
+		parallel            bool
+	}{
+		{"original then generated", "original", "oci", false},
+		{"generated then original", "oci", "original", false},
+		{"original and generated in parallel", "original", "oci", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			prevOutputDir := outputDir
+			outputDir = t.TempDir()
+			t.Cleanup(func() { outputDir = prevOutputDir })
+
+			if tc.parallel {
+				start := make(chan struct{})
+				results := make(chan error, 2)
+				for _, mode := range []string{tc.first, tc.second} {
+					go func() {
+						<-start
+						results <- exportDesign(testContext.BaseURL, design, mode)
+					}()
+				}
+				close(start)
+				firstErr, secondErr := <-results, <-results
+				require.NoError(t, firstErr)
+				require.NoError(t, secondErr)
+			} else {
+				require.NoError(t, exportDesign(testContext.BaseURL, design, tc.first))
+				require.NoError(t, exportDesign(testContext.BaseURL, design, tc.second))
+			}
+
+			entries, err := os.ReadDir(outputDir)
+			require.NoError(t, err)
+			require.Len(t, entries, 2)
+			var exported [][]byte
+			importDir := t.TempDir()
+			for _, filename := range []string{
+				strings.Repeat("m", 228) + "_ef1234567890.tar",
+				strings.Repeat("m", 225) + "_ef1234567890(1).tar",
+			} {
+				data, err := os.ReadFile(filepath.Join(outputDir, filename))
+				require.NoError(t, err)
+				exported = append(exported, data)
+				file, err := files.SanitizeFile(data, filename, importDir, files.ValidIacExtensions)
+				require.NoError(t, err)
+				designFile, err := files.IdentifyFile(file)
+				require.NoError(t, err)
+				require.Equal(t, core.MesheryDesign, designFile.Type)
+			}
+			want := [][]byte{archives[tc.first], archives[tc.second]}
+			if tc.parallel {
+				require.ElementsMatch(t, want, exported)
+			} else {
+				require.Equal(t, want, exported)
+			}
+		})
+	}
+}
+
+func exportOCIArchive(t *testing.T, version string) []byte {
+	t.Helper()
+	dir := t.TempDir()
+	design := fmt.Sprintf("name: my-design\nschemaVersion: designs.meshery.io/v1beta3\nversion: %s\ncomponents: []\n", version)
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "design.yml"), []byte(design), 0o600))
+	image, err := oci.BuildImage(dir)
+	require.NoError(t, err)
+	path := filepath.Join(t.TempDir(), "design.tar")
+	require.NoError(t, oci.SaveOCIArtifact(image, path, "my-design"))
+	archive, err := os.ReadFile(path)
+	require.NoError(t, err)
+	return archive
 }
 
 // TestExportDesignSanitizesName checks that the design name is made safe

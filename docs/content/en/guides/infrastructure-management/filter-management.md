@@ -88,6 +88,15 @@ mesheryctl filter export "rate-limit" --output-file rate-limit.wasm --force
 ```
 
 Without `--output-file`, the file is written to `[filter-name].wasm` in the current directory. The directory given with `--output-file` must already exist. An existing file is not overwritten unless you pass `--force`. See [`mesheryctl filter export`]({{< ref "reference/mesheryctl/filter/export.md" >}}).
+
+Clone a filter to make a private copy, by name, ID, or a unique prefix of either:
+
+```bash
+mesheryctl filter clone "rate-limit"
+mesheryctl filter clone "rate-limit" --name "rate-limit-staging"
+```
+
+See [`mesheryctl filter clone`]({{< ref "reference/mesheryctl/filter/clone.md" >}}) for how the copy is named.
 {{% /tab %}}
 {{< /tabpane >}}
 
