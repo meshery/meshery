@@ -69,8 +69,8 @@ function inView(containerName) {
              || parseFloat(this.container.getAttribute(`${this.pfx}-progressLength`)) || 40;
          this.progressChar = options.progressChar
              || this.container.getAttribute(`${this.pfx}-progressChar`) || '█';
-         this.progressPercent = options.progressPercent
-             || parseFloat(this.container.getAttribute(`${this.pfx}-progressPercent`)) || 100;
+         const configuredPercent = parseFloat(this.container.getAttribute(`${this.pfx}-progressPercent`));
+         this.progressPercent = options.progressPercent ?? (Number.isFinite(configuredPercent) ? configuredPercent : 100);
          this.cursor = options.cursor
              || this.container.getAttribute(`${this.pfx}-cursor`) || '▋';
          this.lineData = this.lineDataToElements(options.lineData || []);
@@ -173,17 +173,22 @@ function inView(containerName) {
              || this.progressLength;
          const progressChar = line.getAttribute(`${this.pfx}-progressChar`)
              || this.progressChar;
-         const chars = progressChar.repeat(progressLength);
-         const progressPercent = line.getAttribute(`${this.pfx}-progressPercent`)
-             || this.progressPercent;
+
+         const override = parseFloat(line.getAttribute(`${this.pfx}-progressPercent`));
+         const limit = Math.max(0, Math.min(100, Number.isFinite(override) ? override : this.progressPercent));
          line.textContent = '';
          this.container.appendChild(line);
  
-         for (let i = 1; i < chars.length + 1; i++) {
+         if (limit === 0) {
+             line.textContent = '0%';
+             return;
+         }
+         for (let i = 1; i <= progressLength; i++) {
              await this._wait(this.typeDelay);
-             const percent = Math.round(i / chars.length * 100);
-             line.textContent = `${chars.slice(0, i)} ${percent}%`;
-             if (percent>progressPercent) {
+             const percent = Math.min(limit, Math.round(i / progressLength * 100));
+             const filled = Math.min(i, Math.floor(limit * progressLength / 100));
+             line.textContent = `${progressChar.repeat(filled)} ${percent}%`;
+             if (percent >= limit) {
                  break;
              }
          }
