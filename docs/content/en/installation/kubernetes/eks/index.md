@@ -23,7 +23,7 @@ Manage your EKS clusters with Meshery. Deploy Meshery inside your EKS cluster ([
 
 Also see: [Install Meshery on Kubernetes]({{< ref "installation/kubernetes/_index.md" >}})
 
-### Available Deployment Methods
+## Available Deployment Methods
 
 - [In-cluster Installation](#in-cluster-installation)
   - [Installation: Using `mesheryctl`](#installation-using-mesheryctl)
