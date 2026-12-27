@@ -341,7 +341,7 @@ the very version you just rolled back to.
 
 If you enabled
 [`persistence`]({{< ref "installation/kubernetes/helm.md#keeping-the-database-in-a-persistent-volume" >}}),
-check for connection deletion records **before** you roll back. The PVC is
+account for connection deletion records **before** you roll back. The PVC is
 kept across the rollback, so the older Server opens a database that a newer
 version has written to, and `helm rollback` starts that older Server as part
 of the rollback. Deleting a connection keeps a deletion record (status
@@ -352,35 +352,44 @@ database may not apply those filters, so it can list the deleted connection
 again even though its environment mappings and linked Kubernetes context are
 already gone.
 
-Stop the Server first, so nothing serves traffic while you check, and wait
-for its pod to go away:
+Capture the deletion records first, while the current Server is still
+running. A graceful shutdown drops the `connections` table altogether, so
+after a clean stop there is nothing left to query — the records only survive
+in a database copied or backed up while the Server was running, or after an
+ungraceful stop. Query the `connections` table in `mesherydb.sql` on the
+volume, or in a copy of it (the file sits at the root of the volume, which
+the Server pod mounts at `/home/appuser/.meshery/config` unless
+`env.USER_DATA_FOLDER` is set), and keep the list it returns:
+
+```bash
+sqlite3 mesherydb.sql "SELECT id, name, status, deleted_at FROM connections WHERE deleted_at IS NOT NULL OR status = 'deleted';"
+```
+
+Then stop the Server, so nothing serves traffic until the rollback is done,
+and wait for its pod to go away. Substitute your Deployment's name if you
+set `nameOverride` (`kubectl get deployments --namespace meshery` lists it):
 
 ```bash
 kubectl scale deployment/meshery --namespace meshery --replicas=0
 kubectl rollout status deployment/meshery --namespace meshery --timeout=120s
 ```
 
-Then check the `connections` table in `mesherydb.sql` on the volume (the
-file sits at the root of the volume, which the Server pod mounts at
-`/home/appuser/.meshery/config` unless `env.USER_DATA_FOLDER` is set):
-
-```bash
-sqlite3 mesherydb.sql "SELECT id, name, status, deleted_at FROM connections WHERE deleted_at IS NOT NULL OR status = 'deleted';"
-```
-
-If the query returns rows, reconcile or replace that data while the Server
-is still stopped, instead of letting the older Server resurrect deleted
-connections. Restoring a pre-upgrade backup also needs care: it discards
-deletion decisions made after the backup was taken, so those connections
-have to be deleted again after the rollback.
-
-Only once that check is done — or straight away, if `persistence` is not
-enabled — roll back. The rollback reapplies the older release's manifest,
-which starts the Server again:
+Only then roll back — or straight away, if `persistence` is not enabled.
+The rollback reapplies the older release's manifest, which starts the
+Server again:
 
 ```bash
 helm rollback meshery "$revision" -n meshery
 ```
+
+After the rollback, check the connections you captured: if the older Server
+lists or rediscovers any of them, delete them again, and repeat that check
+after rediscovery runs, since an older build does not keep a deletion
+record to suppress it. Restoring a pre-upgrade backup needs the same care:
+it discards deletion decisions made after the backup was taken, so reapply
+the captured list after restoring. Do not simply delete the deletion-record
+rows from the database — that removes the records that suppress
+rediscovery, so the connections come back.
 
 Rolling back the Server is otherwise low-risk for data: durable state lives
 with your Remote Provider, and the local database is a rebuildable cache.
