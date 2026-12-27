@@ -7,11 +7,12 @@
  * @param text - The text to copy.
  * @param container - Where to put the temporary textarea. Inside a dialog, pass an
  * element of that dialog: its focus trap pulls focus off anything outside it,
- * which leaves the copy with nothing selected.
+ * which leaves the copy with nothing selected. A container no longer in the
+ * document, such as a popover that closed before the copy ran, is ignored.
  */
 export async function copyTextToClipboard(
   text: string,
-  container: HTMLElement = document.body,
+  container?: HTMLElement,
 ): Promise<void> {
   try {
     await navigator.clipboard.writeText(text);
@@ -23,7 +24,7 @@ export async function copyTextToClipboard(
   const previouslyFocused = document.activeElement as HTMLElement | null;
   const textarea = document.createElement('textarea');
   textarea.value = text;
-  container.appendChild(textarea);
+  (container?.isConnected ? container : document.body).appendChild(textarea);
   try {
     textarea.select();
     if (!document.execCommand('copy')) {
