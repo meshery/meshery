@@ -277,7 +277,7 @@ func ScanCommittedRelationships(modelsDir, modelFilter string) ([]RelationshipSy
 			return err
 		}
 		pathModel, pathVersion := extractModelVersionFromRelPath(relPath)
-		if modelFilter != "" && pathModel != "" && pathModel != modelFilter {
+		if modelFilter != "" && pathModel != "" && !strings.EqualFold(strings.TrimSpace(pathModel), modelFilter) {
 			// Skip reading files belonging to other models when directory name already excludes them.
 			return nil
 		}
@@ -291,7 +291,7 @@ func ScanCommittedRelationships(modelsDir, modelFilter string) ([]RelationshipSy
 		if err != nil {
 			return err
 		}
-		if modelFilter != "" && rec.Model != modelFilter {
+		if modelFilter != "" && !strings.EqualFold(strings.TrimSpace(rec.Model), modelFilter) {
 			return nil
 		}
 		records = append(records, rec)
@@ -687,7 +687,7 @@ func buildRelationshipSheetIndex(rows [][]string, modelFilter string) (*relation
 		if model == "" {
 			continue
 		}
-		if modelFilter != "" && model != modelFilter {
+		if modelFilter != "" && !strings.EqualFold(strings.TrimSpace(model), modelFilter) {
 			continue
 		}
 

@@ -195,11 +195,70 @@ func TestScanCommittedRelationships_ExtractsMetadataAndHandlesEdgeCases(t *testi
 	// Kebab-case v1alpha3 styles must be preserved verbatim rather than dropped.
 	assert.Equal(t, `{"line-color":"#112233","arrow-scale":1.5}`, ms.Styles)
 
-	// Model filter returns only the selected model.
+	// Model filter returns only the selected model, case-insensitively and ignoring surrounding whitespace.
 	filtered, err := ScanCommittedRelationships(modelsDir, "cert-manager")
 	require.NoError(t, err)
 	require.Len(t, filtered, 1)
 	assert.Equal(t, "cert-manager", filtered[0].Model)
+
+	mixedFiltered, err := ScanCommittedRelationships(modelsDir, "  Cert-Manager  ")
+	require.NoError(t, err)
+	require.Len(t, mixedFiltered, 1)
+	assert.Equal(t, "cert-manager", mixedFiltered[0].Model)
+}
+
+func TestSyncCommittedRelationships_ModelFilterCaseInsensitive(t *testing.T) {
+	root := t.TempDir()
+	modelsDir := filepath.Join(root, "models")
+	writeRelationshipJSONFixture(t, modelsDir, "alpha", "v1.0.0", "existing.json", `{
+  "kind": "edge", "type": "binding", "subType": "mount", "schemaVersion": "relationships.meshery.io/v1beta2",
+  "status": "enabled", "model": {"name": "alpha", "model": {"version": "v1.0.0"}},
+  "selectors": [{"allow": {"from": [{"kind": "Pod"}], "to": [{"kind": "ConfigMap"}]}}]
+}`)
+	writeRelationshipJSONFixture(t, modelsDir, "alpha", "v2.0.0", "missing.json", `{
+  "kind": "edge", "type": "binding", "subType": "mount", "schemaVersion": "relationships.meshery.io/v1beta2",
+  "status": "enabled", "model": {"name": "alpha", "model": {"version": "v2.0.0"}},
+  "selectors": [{"allow": {"from": [{"kind": "Pod"}], "to": [{"kind": "Secret"}]}}]
+}`)
+	writeRelationshipJSONFixture(t, modelsDir, "beta", "v1.0.0", "other.json", `{
+  "kind": "edge", "type": "binding", "subType": "mount", "schemaVersion": "relationships.meshery.io/v1beta2",
+  "status": "enabled", "model": {"name": "beta", "model": {"version": "v1.0.0"}},
+  "selectors": [{"allow": {"from": [{"kind": "Pod"}], "to": [{"kind": "Service"}]}}]
+}`)
+
+	relCSV := filepath.Join(root, "existing.csv")
+	require.NoError(t, os.WriteFile(relCSV, []byte("notes\nModel,Version,filename\nAlpha,v1.0.0,existing.json\nBETA,v1.0.0,other.json\n"), 0o600))
+
+	for _, filter := range []string{"alpha", "Alpha", "  ALPHA  "} {
+		t.Run(filter, func(t *testing.T) {
+			outCSV := filepath.Join(t.TempDir(), "out.csv")
+			summary, err := SyncCommittedRelationships(context.Background(), relationshipSyncOptions{
+				ModelsDir:              modelsDir,
+				ModelFilter:            filter,
+				RelationshipsCSVPath:   relCSV,
+				ExportRelationshipsCSV: outCSV,
+			})
+			require.NoError(t, err)
+			assert.Equal(t, 2, summary.Scanned)
+			assert.Equal(t, 1, summary.ExistingMatched)
+			assert.Equal(t, 1, summary.Missing)
+
+			f, err := os.Open(outCSV)
+			require.NoError(t, err)
+			defer func() { _ = f.Close() }()
+			rows, err := csv.NewReader(f).ReadAll()
+			require.NoError(t, err)
+			require.Len(t, rows, 3)
+
+			colIdx := make(map[string]int, len(rows[1]))
+			for i, name := range rows[1] {
+				colIdx[name] = i
+			}
+			assert.Equal(t, "alpha", rows[2][colIdx["Model"]])
+			assert.Equal(t, "v2.0.0", rows[2][colIdx["Version"]])
+			assert.Equal(t, "missing.json", rows[2][colIdx["filename"]])
+		})
+	}
 }
 
 func TestScanCommittedRelationships_Errors(t *testing.T) {
