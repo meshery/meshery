@@ -4741,6 +4741,15 @@
         "short_description": "Unsupported resource kind for Meshery's describe",
         "probable_cause": "The kind is a custom resource or another kind that Meshery has no describer for.",
         "suggested_remediation": "Describe a built-in Kubernetes kind such as Pod, Deployment or Service. For a custom resource, run kubectl describe directly."
+      },
+      "1541": {
+        "name": "ErrInvalidPagingParamCode",
+        "code": "1541",
+        "severity": "Alert",
+        "long_description": "",
+        "short_description": "Invalid paging query parameter",
+        "probable_cause": "The value is not a base-10 integer",
+        "suggested_remediation": "Omit the parameter to use its default, or pass a non-negative whole number"
       }
     }
   }

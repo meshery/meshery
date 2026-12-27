@@ -8,6 +8,9 @@ on:
       - "docs/static/js/terminal.js"
       - "docs/tests/terminal.test.js"
       - "docs/tests/terminal-container.test.js"
+      - "docs/layouts/shortcodes/adapters-table.html"
+      - "docs/layouts/shortcodes/network-ports.html"
+      - "docs/tests/adapter-tables.test.js"
       - "docs/tests/test_error_codes_shortcodes.py"
       - "docs/tests/test_version_navigation.py"
       - "docs/tests/test_pagination.py"
@@ -52,6 +55,9 @@ on:
       - "docs/static/js/terminal.js"
       - "docs/tests/terminal.test.js"
       - "docs/tests/terminal-container.test.js"
+      - "docs/layouts/shortcodes/adapters-table.html"
+      - "docs/layouts/shortcodes/network-ports.html"
+      - "docs/tests/adapter-tables.test.js"
       - "docs/tests/test_error_codes_shortcodes.py"
       - "docs/tests/test_version_navigation.py"
       - "docs/tests/test_pagination.py"
@@ -135,6 +141,9 @@ jobs:
 
       - name: Test terminal animation and visibility
         run: node --test docs/tests/terminal.test.js docs/tests/terminal-container.test.js
+
+      - name: Test adapter table accessibility
+        run: node --test docs/tests/adapter-tables.test.js
 
       - name: Test the docs sidebar toggle
         run: node --test docs/tests/sidebar-toggle.test.js

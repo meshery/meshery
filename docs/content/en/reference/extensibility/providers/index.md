@@ -194,6 +194,18 @@ Understanding how provider selection leads to authentication and dashboard acces
    - **For Remote Providers**: Redirects to the remote provider's OAuth login page (e.g., GitHub, Google)
 4. **Post-Authentication**: After successful authentication, user is redirected to the dashboard or originally requested page
 
+### Anonymous-User Login
+
+When a Remote Provider offers the `PersistAnonymousUser` capability, Meshery
+builds a request to that endpoint from the configured provider base URL. The
+base URL must be absolute, use the HTTP or HTTPS scheme, and include a host;
+the scheme is normalized to lowercase before the request. Use HTTPS for remote
+providers: plain HTTP sends the anonymous `X-API-Key` header unencrypted and is
+only appropriate for local development. If the URL is invalid, Meshery logs a
+generic parse error without echoing the configured URL and redirects the user
+to `/error` without contacting the provider. Request-construction and connection
+errors retain only the validated `scheme://host` origin (or `<redacted-url>`).
+
 ### Enforced Provider Flow
 
 When the `PROVIDER` environment variable is set (e.g., `PROVIDER=Local` or `PROVIDER=Meshery`):
