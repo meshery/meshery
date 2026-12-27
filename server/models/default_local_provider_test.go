@@ -508,6 +508,64 @@ func TestDefaultLocalProviderSaveK8sContextNilMesheryInstanceID(t *testing.T) {
 	}
 }
 
+func newTestProviderWithK8sContextDB(t *testing.T) (*DefaultLocalProvider, *gorm.DB) {
+	t.Helper()
+
+	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+	if err != nil {
+		t.Fatalf("failed to open in-memory database: %v", err)
+	}
+	sqlDB, err := db.DB()
+	if err != nil {
+		t.Fatalf("failed to inspect sqlite handle: %v", err)
+	}
+	sqlDB.SetMaxOpenConns(1)
+
+	if err := db.AutoMigrate(&connections.Connection{}, &Credential{}, &K8sContext{}); err != nil {
+		t.Fatalf("failed to migrate k8s context tables: %v", err)
+	}
+
+	dbHandler := &database.Handler{DB: db}
+	return &DefaultLocalProvider{
+		GenericPersister:           dbHandler,
+		ConnectionPersister:        &ConnectionPersister{DB: dbHandler},
+		MesheryK8sContextPersister: &MesheryK8sContextPersister{DB: dbHandler},
+	}, db
+}
+
+func testK8sContext(id string) K8sContext {
+	return K8sContext{
+		ID:      id,
+		Name:    id,
+		Server:  "https://127.0.0.1:6443",
+		Cluster: map[string]interface{}{"server": "https://127.0.0.1:6443"},
+		Auth:    map[string]interface{}{"token": "tok"},
+	}
+}
+
+func TestDefaultLocalProviderSaveK8sContextReturnsErrorWhenContextPersistFails(t *testing.T) {
+	provider, db := newTestProviderWithK8sContextDB(t)
+	if err := db.Migrator().DropTable(&K8sContext{}); err != nil {
+		t.Fatalf("failed to drop k8s context table: %v", err)
+	}
+
+	if _, err := provider.SaveK8sContext("", testK8sContext("ctx-persist-fails"), nil); err == nil {
+		t.Fatal("expected SaveK8sContext to surface the k8s context persistence failure")
+	}
+}
+
+func TestDefaultLocalProviderSaveK8sContextToleratesAlreadyPersistedContext(t *testing.T) {
+	provider, _ := newTestProviderWithK8sContextDB(t)
+	k8sCtx := testK8sContext("ctx-idempotent")
+
+	if _, err := provider.SaveK8sContext("", k8sCtx, nil); err != nil {
+		t.Fatalf("first SaveK8sContext failed: %v", err)
+	}
+	if _, err := provider.SaveK8sContext("", k8sCtx, nil); err != nil {
+		t.Fatalf("re-saving an already persisted context should not fail: %v", err)
+	}
+}
+
 func TestSeedContentSeedsDefaultOrganizationOnCatalogFailures(t *testing.T) {
 	tests := []struct {
 		name           string
