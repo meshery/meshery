@@ -128,7 +128,7 @@ func consolidateExistingProfileConfig(profile *perfprofile.PerformanceProfile, h
 		testURL = firstString(profile.Endpoints)
 	}
 
-	// reset profile name without %20
+	// use the matched profile's name
 	// pull test configuration from the profile only if a test configuration is not provided and flag is not set
 	if !hasSMPFile {
 		profileName = profile.Name
@@ -298,11 +298,10 @@ mesheryctl perf apply meshery-profile-new --url "https://google.com" --header "A
 		}
 
 		profileName = strings.Join(args, " ")
-		searchTerm := strings.ReplaceAll(profileName, " ", "%20")
 
 		// Check if the profile name is valid, if not prompt the user to create a new one
 		utils.Log.Debug("Fetching performance profile")
-		profiles, err := fetchAllPerformanceProfiles(mctlCfg.GetBaseMesheryURL(), searchTerm)
+		profiles, err := fetchAllPerformanceProfiles(mctlCfg.GetBaseMesheryURL(), profileName)
 		if err != nil {
 			return err
 		}
