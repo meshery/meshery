@@ -1313,7 +1313,7 @@
         "code": "1148",
         "severity": "Alert",
         "long_description": "",
-        "short_description": "Unable to get deployments in the \nnamespace",
+        "short_description": "Unable to get deployments in the namespace",
         "probable_cause": "Kubernetes API server might not be reachable from the Meshery server\nRequested resource might not be available",
         "suggested_remediation": "Make sure kubernetes API server is reachable from meshery server\nMake sure you are requesting for a valid resource"
       },
@@ -1448,7 +1448,7 @@
         "code": "1165",
         "severity": "Critical",
         "long_description": "",
-        "short_description": "Unable to deploy adapter in k8s env",
+        "short_description": "Unable to deploy adapter in Docker environment",
         "probable_cause": "Possible issues with Docker configuration, container networking, or resource availability.",
         "suggested_remediation": "Check Docker configuration settings, ensure containers have proper networking access, and verify available resources."
       },
@@ -1457,7 +1457,7 @@
         "code": "1166",
         "severity": "Critical",
         "long_description": "",
-        "short_description": "Unable to undeploy Meshery Adapter in Kubernetes environment",
+        "short_description": "Unable to undeploy Meshery Adapter in Docker environment",
         "probable_cause": "Possible issues with Docker configuration, container networking, or resource availability.",
         "suggested_remediation": "Check Docker configuration settings, ensure containers have proper networking access, and verify available resources."
       },
@@ -4631,8 +4631,8 @@
         "severity": "Alert",
         "long_description": "",
         "short_description": "An ignored component depends on a component being removed",
-        "probable_cause": "The component you are removing is still in the dependsOn list of the ignored component",
-        "suggested_remediation": "If you want to remove both components, enable the ignored one before you undeploy. Only remove the dependency if the ignored component can run on its own."
+        "probable_cause": "The component you are removing is still in the dependsOn list of the ignored component\nThe component you are removing is the CustomResourceDefinition of the ignored component",
+        "suggested_remediation": "If you want to remove both components, enable the ignored one before you undeploy. Only remove the dependency if the ignored component can run on its own.\nIf you want to keep an ignored custom resource, ignore its CustomResourceDefinition too."
       },
       "1529": {
         "name": "ErrResultsProfileIndexCode",
@@ -4668,7 +4668,7 @@
         "long_description": "",
         "short_description": "error waiting for the design component to become ready",
         "probable_cause": "",
-        "suggested_remediation": "Check the component's status and events in the cluster, or retry without wait to deploy without waiting for readiness"
+        "suggested_remediation": "Check the component's status and events in the cluster, or retry without wait to deploy without waiting for readiness\nFor a custom resource definition, run `kubectl describe crd` and check that its names are accepted. Meshery always waits until the cluster serves its kind, so deploy the design again once it does."
       },
       "1533": {
         "name": "ErrInvalidWaitTimeoutCode",
@@ -4697,6 +4697,33 @@
         "probable_cause": "The save was called with a nil pattern",
         "suggested_remediation": "Pass a pattern to the save"
       },
+      "1536": {
+        "name": "ErrRelationshipModelNotRegisteredCode",
+        "code": "1536",
+        "severity": "Alert",
+        "long_description": "",
+        "short_description": "The relationship's model is not registered",
+        "probable_cause": "The model has not been registered with this Meshery Server\nThe model reference has neither the ID of a registered model nor both a name and a model version\nThe model is registered under a different version or by a different kind of registrant\nThe model is registered but ignored",
+        "suggested_remediation": "Register the model before registering its relationships\nSet the relationship's model to the id, or the name and model.version, of a model listed by GET /api/registry/models\nIf the model is ignored, enable it in the registry"
+      },
+      "1537": {
+        "name": "ErrRegisterRelationshipCode",
+        "code": "1537",
+        "severity": "Alert",
+        "long_description": "The relationship could not be written to the registry",
+        "short_description": "Could not register the relationship",
+        "probable_cause": "The registry datastore could not be written",
+        "suggested_remediation": "Check that the Meshery datastore is reachable and not locked, then retry\nIf the failure persists, check the Meshery server logs for the underlying database error"
+      },
+      "1538": {
+        "name": "ErrExportModelEntityTypeCode",
+        "code": "1538",
+        "severity": "Alert",
+        "long_description": "Unexpected entity value type returned by registry",
+        "short_description": "Failed to export model due to an unexpected registry entity type",
+        "probable_cause": "The registry returned an unexpected entity type for the requested model.",
+        "suggested_remediation": "Check the Meshery server logs and verify the model record in the registry datastore."
+      },
       "1539": {
         "name": "ErrConnectionKindConflictCode",
         "code": "1539",
@@ -4705,6 +4732,15 @@
         "short_description": "A connection cannot be saved under the ID of a connection of another kind",
         "probable_cause": "The connection ID is already used by a connection of another kind",
         "suggested_remediation": "Register the connection under a new ID, or delete the existing connection first"
+      },
+      "1540": {
+        "name": "ErrUnsupportedDescribeKindCode",
+        "code": "1540",
+        "severity": "Alert",
+        "long_description": "Meshery's describe query only supports built-in Kubernetes kinds",
+        "short_description": "Unsupported resource kind for Meshery's describe",
+        "probable_cause": "The kind is a custom resource or another kind that Meshery has no describer for.",
+        "suggested_remediation": "Describe a built-in Kubernetes kind such as Pod, Deployment or Service. For a custom resource, run kubectl describe directly."
       }
     }
   }
