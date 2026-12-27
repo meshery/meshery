@@ -23,9 +23,8 @@ func TestDesignByNameRejectsSubstringMatch(t *testing.T) {
 	currDir := filepath.Dir(filename)
 
 	urls := []utils.MockURL{
-		{Method: "GET", URL: testContext.BaseURL + "/api/pattern/types", Response: "view.designTypes.response.golden", ResponseCode: 200},
 		{Method: "GET", URL: testContext.BaseURL + "/api/pattern?populate=pattern_file&search=nginx", Response: "deploy.substringMatch.response.golden", ResponseCode: 200},
-		{Method: "POST", URL: testContext.BaseURL + "/api/pattern/deploy", Response: "deploy.designdeploy.response.golden", ResponseCode: 200},
+		{Method: "POST", URL: testContext.BaseURL + "/api/pattern/deploy?verify=true", Response: "deploy.designdeploy.response.golden", ResponseCode: 200},
 	}
 	tests := []utils.MesheryMultiURLCommamdTest{
 		{
@@ -65,12 +64,11 @@ func TestDesignByNameFindsExactMatchOnSecondPage(t *testing.T) {
 	currDir := filepath.Dir(filename)
 
 	searchURLs := []utils.MockURL{
-		{Method: "GET", URL: testContext.BaseURL + "/api/pattern/types", Response: "view.designTypes.response.golden", ResponseCode: 200},
 		{Method: "GET", URL: testContext.BaseURL + "/api/pattern?populate=pattern_file&search=nginx", Response: "design.search.page0.response.golden", ResponseCode: 200},
 		{Method: "GET", URL: testContext.BaseURL + "/api/pattern?page=1&populate=pattern_file&search=nginx", Response: "design.search.page1.response.golden", ResponseCode: 200},
 	}
 	withDeploy := func(response string) []utils.MockURL {
-		return append(slices.Clone(searchURLs), utils.MockURL{Method: "POST", URL: testContext.BaseURL + "/api/pattern/deploy", Response: response, ResponseCode: 200})
+		return append(slices.Clone(searchURLs), utils.MockURL{Method: "POST", URL: testContext.BaseURL + "/api/pattern/deploy?verify=true", Response: response, ResponseCode: 200})
 	}
 	tests := []utils.MesheryMultiURLCommamdTest{
 		{

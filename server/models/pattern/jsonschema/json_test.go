@@ -163,8 +163,36 @@ func TestValidateBytes_UncompilablePatternFailsToLoad(t *testing.T) {
 			t.Fatalf("expected ErrSchemaCreate for an uncompilable pattern with %s, got: %v", data, err)
 		}
 	}
-	if err := validate(t, `{"type": "string", "pattern": "^\\u0041$"}`, `"A"`); err != nil {
-		t.Fatalf("a \\uXXXX escape in a pattern should load and match: %v", err)
+}
+
+func TestValidateBytes_UnicodePatternEscapes(t *testing.T) {
+	cases := []struct {
+		name, pattern, valid, invalid string
+	}{
+		{"lowercase hex", `^\\u00e9$`, `"é"`, `"e"`},
+		{"uppercase hex", `^\\u0041$`, `"A"`, `"B"`},
+		{"escaped backslash", `^\\\\u1234$`, `"\\u1234"`, `"1234"`},
+		{"consecutive escapes", `^\\u0041\\u0042$`, `"AB"`, `"A"`},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			schema := `{"type": "string", "pattern": "` + tc.pattern + `"}`
+			if err := validate(t, schema, tc.valid); err != nil {
+				t.Fatalf("%s escape should match %s: %v", tc.name, tc.valid, err)
+			}
+			assertInvalid(t, validate(t, schema, tc.invalid))
+		})
+	}
+}
+
+func TestValidateBytes_UnicodePatternErrorPreservesOriginalPattern(t *testing.T) {
+	schema := `{"type": "string", "pattern": "^\\u00e9$"}`
+	err := requireInvalid(t, validate(t, schema, `"e"`))
+	if !strings.Contains(err.Error(), `^\u00e9$`) {
+		t.Fatalf("validation error should report the original pattern, got: %v", err)
+	}
+	if strings.Contains(err.Error(), `\x{00e9}`) {
+		t.Fatalf("validation error unexpectedly exposed the converted Go pattern: %v", err)
 	}
 }
 

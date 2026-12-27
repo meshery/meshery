@@ -74,7 +74,10 @@ mesheryctl organization list --count
 }
 
 func processOrgData(orgs *models.OrganizationsPage) ([][]string, int64) {
-	var rows [][]string
+	if orgs == nil {
+		return [][]string{}, 0
+	}
+	rows := [][]string{}
 	for _, org := range orgs.Organizations {
 		rows = append(rows, []string{
 			org.ID.String(),

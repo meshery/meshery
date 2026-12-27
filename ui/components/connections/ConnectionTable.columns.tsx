@@ -126,6 +126,8 @@ export const useConnectionColumns = ({
   const canAssignConnectionsToEnv = useHasPermission(
     Keys.WorkspaceManagementAssignConnectionsToEnvironment,
   );
+  const canCreateEnvironment = useHasPermission(Keys.WorkspaceManagementCreateEnvironment);
+  const canCreateAndAssignEnvironment = canAssignConnectionsToEnv && canCreateEnvironment;
   const canChangeConnectionState = useHasPermission(Keys.LifecycleManagementChangeConnectionState);
 
   return useMemo(() => {
@@ -277,6 +279,10 @@ export const useConnectionColumns = ({
                   label: String(environment.name).trim(),
                   value: environment.id,
                 })) || [];
+            const connectionId = getColumnValue(tableMeta.rowData, 'id', nextColumns);
+            const environmentHintId = canCreateAndAssignEnvironment
+              ? `connection-environments-hint-${connectionId ?? tableMeta.rowIndex ?? 'row'}`
+              : undefined;
 
             return (
               isEnvironmentsSuccess && (
@@ -291,23 +297,45 @@ export const useConnectionColumns = ({
                   }}
                 >
                   <Box sx={{ width: '100%' }}>
+                    {canCreateAndAssignEnvironment && (
+                      <Box
+                        id={environmentHintId}
+                        component="span"
+                        sx={{
+                          display: 'block',
+                          mb: 0.5,
+                          typography: 'caption',
+                          color: 'text.secondary',
+                        }}
+                      >
+                        Type a name to create and assign an environment
+                      </Box>
+                    )}
                     <MultiSelectWrapper
                       updating={updatingConnection.current}
                       disabled={!canAssignConnectionsToEnv}
-                      onChange={(selected, unselected) =>
-                        handleEnvironmentSelect(
-                          getColumnValue(tableMeta.rowData, 'id', nextColumns),
+                      aria-describedby={environmentHintId}
+                      onChange={(selected, unselected) => {
+                        if (!canAssignConnectionsToEnv) return;
+                        return handleEnvironmentSelect(
+                          connectionId,
                           getColumnValue(tableMeta.rowData, 'name', nextColumns),
                           cleanedEnvs,
-                          selected,
+                          selected.filter(
+                            (environment) =>
+                              canCreateAndAssignEnvironment || !environment.__isNew__,
+                          ),
                           unselected,
-                        )
-                      }
+                        );
+                      }}
                       options={environmentOptions}
                       value={cleanedEnvs}
-                      placeholder="Select or create..."
+                      placeholder={
+                        canCreateAndAssignEnvironment ? 'Select or create...' : 'Select...'
+                      }
+                      isValidNewOption={canCreateAndAssignEnvironment ? undefined : () => false}
                       noOptionsMessage={({ inputValue }) =>
-                        inputValue?.trim()
+                        canCreateAndAssignEnvironment && inputValue?.trim()
                           ? 'No matching environments. Type to create a new one.'
                           : null
                       }
@@ -555,6 +583,7 @@ export const useConnectionColumns = ({
     return nextColumns;
   }, [
     canAssignConnectionsToEnv,
+    canCreateAndAssignEnvironment,
     canChangeConnectionState,
     envUrl,
     environmentOptions,

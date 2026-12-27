@@ -2,7 +2,9 @@ package prometheus
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
@@ -176,26 +178,126 @@ func TestLabelNamesDecodesData(t *testing.T) {
 }
 
 func TestLabelValuesDecodesData(t *testing.T) {
-	var gotPath, gotMatch string
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		gotPath = r.URL.Path
-		gotMatch = r.URL.Query().Get("match[]")
-		_, _ = w.Write([]byte(`{"status":"success","data":["node","prometheus"]}`))
-	}))
-	defer srv.Close()
+	for _, label := range []string{"job", "U__6a_ob"} {
+		t.Run(label, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if want := "/api/v1/label/" + label + "/values"; r.URL.Path != want {
+					t.Errorf("path = %q, want %q", r.URL.Path, want)
+				}
+				if got := r.URL.Query().Get("match[]"); got != "up" {
+					t.Errorf("match[] = %q, want up", got)
+				}
+				_, _ = w.Write([]byte(`{"status":"success","data":["node","prometheus"]}`))
+			}))
+			defer srv.Close()
+			values, err := New(srv.URL, "", nil).LabelValues(context.Background(), label, "up")
+			if err != nil || !reflect.DeepEqual(values, []string{"node", "prometheus"}) {
+				t.Fatalf("LabelValues = %v, %v; want [node prometheus], nil", values, err)
+			}
+		})
+	}
+}
 
-	values, err := New(srv.URL, "", nil).LabelValues(context.Background(), "job", "up")
-	if err != nil {
-		t.Fatalf("LabelValues: %v", err)
+func TestLabelValuesRequestPath(t *testing.T) {
+	for _, tc := range []struct{ label, segment, buildData string }{
+		{"app.kubernetes.io/name", "U__app_2e_kubernetes_2e_io_2f_name", `{"version":"3.0.1"}`},
+		{"service🚀", "service🚀", `{"version":"3.0.1"}`},
+		{"U__service_tier🚀", "U__service_tier🚀", `{"version":"3.0.1"}`},
+		{"U__service_00061_🚀", "U__service_00061_🚀", `{"version":"3.0.1"}`},
+		{"service\U00100000", "service\U00100000", `{"version":"3.1.0"}`},
+		{"service\U00100000", "service\U00100000", `{"version":"3.5.0"}`},
+		{"U__service_tier\U00100000", "U__service_tier\U00100000", `{"version":"3.5.0"}`},
+		{"service界", "U__service_754c_", `{"version":"3.0.1"}`},
+		{"service🚀", "U__service_1f680_", `{"version":"3.1.0"}`},
+		{"service🚀", "service🚀", `{"application":"Mimir","version":"3.0.1"}`},
+		{"service🚀", "service🚀", `{"version":"development"}`},
+		{"app.kubernetes.io.name", "U__app_2e_kubernetes_2e_io_2e_name", `{"version":"3.5.0"}`},
+		{"service.tier", "service.tier", `{"version":"development"}`},
+		{"service-tier", "service-tier", `{"application":"Mimir","version":"3.0.0"}`},
+		{"service.tier", "service.tier", ""},
+		{"service-tier", "service-tier", ""},
+		{".", "U___2e_", ""},
+		{"..", "U___2e__2e_", ""},
+		{"service/tier", "U__service_2f_tier", ""},
+		{"service/🚀", "U__service_2f__1f680_", ""},
+		{"U__6a__", "U__6a__", `{"version":"3.0.0"}`},
+		{"U__6a__", "U__U____6a____", `{"version":"3.0.1"}`},
+		{"U__6a__", "U__U____6a____", `{"version":"3.5.0"}`},
+		{"U__service_1f680_", "U__service_1f680_", `{"version":"3.0.1"}`},
+		{"U__service_1f680_", "U__U____service__1f680__", `{"version":"3.5.0"}`},
+		// VictoriaMetrics v1.122.0 reports a compatibility version without an application name.
+		{"service.tier", "service.tier", `{"version":"2.24.0"}`},
+		{"service-tier", "service-tier", `{"version":"2.24.0"}`},
+	} {
+		t.Run(tc.label, func(t *testing.T) {
+			mux := http.NewServeMux()
+			mux.HandleFunc("/api/v1/status/buildinfo", func(w http.ResponseWriter, _ *http.Request) {
+				if tc.buildData == "" {
+					w.WriteHeader(http.StatusForbidden)
+					return
+				}
+				_, _ = fmt.Fprintf(w, `{"status":"success","data":%s}`, tc.buildData)
+			})
+			mux.HandleFunc("/api/v1/label/"+tc.segment+"/values", func(w http.ResponseWriter, r *http.Request) {
+				if got := r.URL.Query().Get("match[]"); got != "workload_info" {
+					t.Errorf("match[] = %q, want workload_info", got)
+				}
+				_, _ = w.Write([]byte(`{"status":"success","data":["checkout"]}`))
+			})
+			srv := httptest.NewServer(mux)
+			defer srv.Close()
+			values, err := New(srv.URL, "", nil).LabelValues(context.Background(), tc.label, "workload_info")
+			if err != nil || !reflect.DeepEqual(values, []string{"checkout"}) {
+				t.Fatalf("LabelValues = %v, %v; want [checkout], nil", values, err)
+			}
+		})
 	}
-	if gotPath != "/api/v1/label/job/values" {
-		t.Errorf("path = %q", gotPath)
+}
+
+func TestLabelValuesAmbiguousNameRequiresKnownDecoder(t *testing.T) {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/api/v1/status/buildinfo", func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusForbidden)
+	})
+	mux.HandleFunc("/api/v1/label/", func(w http.ResponseWriter, _ *http.Request) {
+		t.Error("sent an ambiguous lookup without knowing the decoder")
+	})
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+	for _, label := range []string{"U__6a__", "U__service.tier", "service/\U00100000"} {
+		_, err := New(srv.URL, "", nil).LabelValues(context.Background(), label, "workload_info")
+		if err == nil || !strings.Contains(err.Error(), fmt.Sprintf("cannot safely look up label %q", label)) {
+			t.Errorf("expected a compatibility error for %q, got %v", label, err)
+		}
 	}
-	if gotMatch != "up" {
-		t.Errorf("match[] = %q, want up", gotMatch)
-	}
-	if !reflect.DeepEqual(values, []string{"node", "prometheus"}) {
-		t.Errorf("values = %v", values)
+}
+
+func TestLabelValuesRejectsUnsupportedEncoding(t *testing.T) {
+	for _, tc := range []struct {
+		version, wantError string
+		labels             []string
+	}{
+		{"3.0.0", "requires Prometheus 3.0.1", []string{"app.kubernetes.io/name", ".", ".."}},
+		{"3.0.1", "cannot decode", []string{"service/🚀", "U__service🚀", "U__service__00061__🚀"}},
+		{"3.5.0", "cannot decode", []string{"service/\U00100000", "U__service\U00100000"}},
+	} {
+		t.Run(tc.version, func(t *testing.T) {
+			mux := http.NewServeMux()
+			mux.HandleFunc("/api/v1/status/buildinfo", func(w http.ResponseWriter, _ *http.Request) {
+				_, _ = fmt.Fprintf(w, `{"status":"success","data":{"version":%q}}`, tc.version)
+			})
+			mux.HandleFunc("/api/v1/label/", func(w http.ResponseWriter, _ *http.Request) {
+				t.Error("sent a label lookup the server cannot decode")
+			})
+			srv := httptest.NewServer(mux)
+			defer srv.Close()
+			for _, label := range tc.labels {
+				_, err := New(srv.URL, "", nil).LabelValues(context.Background(), label, "workload_info")
+				if err == nil || !strings.Contains(err.Error(), tc.wantError) {
+					t.Errorf("label %q: expected error containing %q, got %v", label, tc.wantError, err)
+				}
+			}
+		})
 	}
 }
 
@@ -375,6 +477,81 @@ func TestMetadataPassthrough(t *testing.T) {
 	}
 	if gotMetric != "up" {
 		t.Errorf("metric = %q, want up", gotMetric)
+	}
+}
+
+// TestQueryRangeBatchIsolatesInvalidJSONBody verifies that a 200 OK upstream
+// response containing non-JSON, truncated JSON, whitespace, an empty body, or
+// non-object JSON (null, scalar, array) is reported as a per-query error with
+// Body == nil rather than leaving invalid or non-object bytes in BatchResult.Body.
+func TestQueryRangeBatchIsolatesInvalidJSONBody(t *testing.T) {
+	const okPayload = `{"status":"success","data":{"resultType":"matrix","result":[]}}`
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Query().Get("query") {
+		case "ok":
+			_, _ = w.Write([]byte(okPayload))
+		case "ok_ws":
+			_, _ = w.Write([]byte(" \t\r\n" + okPayload + "\r\n "))
+		case "html":
+			_, _ = w.Write([]byte("<html><body>Sign in</body></html>"))
+		case "empty":
+			w.WriteHeader(http.StatusOK)
+		case "whitespace":
+			_, _ = w.Write([]byte("   \n\t  "))
+		case "truncated":
+			_, _ = w.Write([]byte(`{"status":"success"`))
+		case "null":
+			_, _ = w.Write([]byte("null"))
+		case "number":
+			_, _ = w.Write([]byte("123"))
+		case "array":
+			_, _ = w.Write([]byte("[]"))
+		case "string":
+			_, _ = w.Write([]byte(`"ok"`))
+		case "leading_ff":
+			_, _ = w.Write([]byte("\f" + okPayload))
+		case "trailing_ff":
+			_, _ = w.Write([]byte(okPayload + "\f"))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+
+	c := New(srv.URL, "", nil)
+	results := c.QueryRangeBatch(context.Background(), "1", "2", "15", []BatchQuery{
+		{ID: "q_ok", Query: "ok"},
+		{ID: "q_ok_ws", Query: "ok_ws"},
+		{ID: "q_html", Query: "html"},
+		{ID: "q_empty", Query: "empty"},
+		{ID: "q_ws", Query: "whitespace"},
+		{ID: "q_trunc", Query: "truncated"},
+		{ID: "q_null", Query: "null"},
+		{ID: "q_number", Query: "number"},
+		{ID: "q_array", Query: "array"},
+		{ID: "q_string", Query: "string"},
+		{ID: "q_leading_ff", Query: "leading_ff"},
+		{ID: "q_trailing_ff", Query: "trailing_ff"},
+	})
+	if len(results) != 12 {
+		t.Fatalf("expected 12 results, got %d", len(results))
+	}
+	if results[0].Err != nil || string(results[0].Body) != okPayload {
+		t.Fatalf("q_ok: got body=%q err=%v, want body=%q err=nil", string(results[0].Body), results[0].Err, okPayload)
+	}
+	if results[1].Err != nil || strings.TrimSpace(string(results[1].Body)) != okPayload {
+		t.Fatalf("q_ok_ws: got body=%q err=%v, want trimmed body=%q err=nil", string(results[1].Body), results[1].Err, okPayload)
+	}
+	for _, r := range results[2:] {
+		if r.Err == nil || !strings.Contains(r.Err.Error(), "invalid JSON") {
+			t.Errorf("%s: expected invalid JSON error, got %v (body=%q)", r.ID, r.Err, string(r.Body))
+		}
+		if r.Body != nil {
+			t.Errorf("%s: expected nil Body on invalid JSON error, got %q", r.ID, string(r.Body))
+		}
+	}
+	if _, err := json.Marshal(results); err != nil {
+		t.Fatalf("json.Marshal(results) failed: %v", err)
 	}
 }
 

@@ -41,11 +41,11 @@ var exportModelCmd = &cobra.Command{
 	Long: `Export the registered model to the specified output type
 Find more information at: https://docs.meshery.io/reference/mesheryctl/model/export`,
 	Example: `
-// Export a model by name 
-mesheryctl model export [model-name] -o [oci|tar]  (default is oci)
+// Export a model by name (default output type is oci)
+mesheryctl model export [model-name] -o [oci|tar]
 
-// Export a model by name in JSON type
-mesheryctl model export [model-name] -t [yaml|json] (default is YAML)
+// Export a model by name in JSON type (default is YAML)
+mesheryctl model export [model-name] -t [yaml|json]
 
 // Export a model by name in YAML type in a specific location
 mesheryctl model export [model-name] -l [path-to-location]
@@ -57,6 +57,10 @@ mesheryctl model export [model-name] --discard-components --discard-relationship
 mesheryctl model export meshery-core --version 0.7.2
 `,
 	PreRunE: func(cmd *cobra.Command, args []string) error {
+		// Output format and output type are case-insensitive, as in the rest of
+		// the CLI; the oneof tags above are not, so normalize both values first.
+		exportModelFlagsProvided.OutputFormat = strings.ToLower(strings.TrimSpace(exportModelFlagsProvided.OutputFormat))
+		exportModelFlagsProvided.OutputType = strings.ToLower(strings.TrimSpace(exportModelFlagsProvided.OutputType))
 		return mesheryctlflags.ValidateCmdFlags(cmd, &exportModelFlagsProvided)
 	},
 	Args: func(_ *cobra.Command, args []string) error {
@@ -101,9 +105,12 @@ mesheryctl model export meshery-core --version 0.7.2
 			extension = "tar.gz"
 		}
 
-		exportedModelPath = filepath.Join(output.Path, fmt.Sprintf("%s.%s", modelName, extension))
+		exportedModelPath = filepath.Join(output.Path, buildModelCompileImageName(modelName, exportModelFlagsProvided.Version, extension))
 
-		err = os.WriteFile(exportedModelPath, exportedModelData, 0o644)
+		err = saveArchiveFile(exportedModelPath, 0o644, func(f *os.File) error {
+			_, err := f.Write(exportedModelData)
+			return err
+		})
 		if err != nil {
 			return utils.ErrCreateFile(exportedModelPath, err)
 		}

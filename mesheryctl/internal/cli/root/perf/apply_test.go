@@ -166,6 +166,23 @@ func TestPerformanceTestParams_Validate(t *testing.T) {
 		t.Errorf("expected ErrConvertConcurrentRequestCode, got %v", err)
 	}
 
+	// Negative QPS and ConcurrentRequests
+	for _, tc := range []struct {
+		params PerformanceTestParams
+		code   string
+	}{
+		{PerformanceTestParams{URL: "https://valid.example.com", QPS: "-5"}, ErrConvertQPSCode},
+		{PerformanceTestParams{URL: "https://valid.example.com", ConcurrentRequests: "-3"}, ErrConvertConcurrentRequestCode},
+	} {
+		if err := tc.params.Validate(); err == nil || meshkiterrors.GetCode(err) != tc.code {
+			t.Errorf("expected %s for %+v, got %v", tc.code, tc.params, err)
+		}
+	}
+	zero := PerformanceTestParams{URL: "https://valid.example.com", QPS: "0", ConcurrentRequests: "0"}
+	if err := zero.Validate(); err != nil {
+		t.Errorf("expected QPS 0 and ConcurrentRequests 0 to be valid, got %v", err)
+	}
+
 	// Body pointing to existing file on disk
 	tempDir := t.TempDir()
 	bodyFilePath := filepath.Join(tempDir, "request-body.json")
@@ -794,6 +811,11 @@ func resetVariables() {
 	certPath = ""
 	pageSize = 25
 	pageNumber = 1
+	requestHeaderFlags = nil
+	requestCookieFlags = nil
+	requestHeaders = ""
+	requestCookies = ""
+	contentType = ""
 }
 
 func TestCreatePerformanceProfile_ServerErrors(t *testing.T) {
@@ -1105,6 +1127,48 @@ func TestApplyDoesNotUpdateProfileWhenValidationFails(t *testing.T) {
 	}
 	if len(requests.order) != 0 {
 		t.Errorf("expected no profile update or run, got requests %v", requests.order)
+	}
+}
+
+// TestApplyRejectsInvalidCountsBeforeContactingServer verifies that a bad --qps
+// or --concurrent-requests fails before the profiles are fetched, so the user is
+// not asked to create a profile first.
+func TestApplyRejectsInvalidCountsBeforeContactingServer(t *testing.T) {
+	testContext := utils.InitTestEnvironment(t)
+	defer utils.StopMockery(t)
+	_ = utils.SetupMeshkitLoggerTesting(t, false)
+
+	mockExistingProfile(t, testContext.BaseURL, "906f8876-33b5-4a97-906e-7a409d3b8ae9")
+	defer resetVariables()
+
+	tests := []struct {
+		name     string
+		flag     *string
+		value    string
+		wantCode string
+	}{
+		{"qps is not a number", &qps, "abc", ErrConvertQPSCode},
+		{"qps is not an integer", &qps, "1.5", ErrConvertQPSCode},
+		{"qps is negative", &qps, "-1", ErrConvertQPSCode},
+		{"concurrent requests is not a number", &concurrentRequests, "abc", ErrConvertConcurrentRequestCode},
+		{"concurrent requests is negative", &concurrentRequests, "-1", ErrConvertConcurrentRequestCode},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			resetVariables()
+			testURL = "https://meshery.io"
+			*tt.flag = tt.value
+			callsBefore := httpmock.GetTotalCallCount()
+
+			err := applyCmd.RunE(applyCmd, []string{"existing"})
+			if got := meshkiterrors.GetCode(err); got != tt.wantCode {
+				t.Errorf("expected error code %s, got %s (%v)", tt.wantCode, got, err)
+			}
+			if calls := httpmock.GetTotalCallCount() - callsBefore; calls != 0 {
+				t.Errorf("expected no request to the server, got %d", calls)
+			}
+		})
 	}
 }
 

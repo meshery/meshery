@@ -2,26 +2,131 @@ package resolver
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
+	"time"
 
 	"github.com/meshery/meshery/server/internal/graphql/model"
 	"github.com/meshery/meshery/server/models"
+	"github.com/meshery/schemas/models/core"
+	"github.com/meshery/schemas/models/v1alpha2/catalog"
+	"github.com/meshery/schemas/models/v1beta3/design"
+	"github.com/meshery/schemas/models/v1beta3/filter"
 )
 
-// CatalogPatternPage - represents a page of meshery patterns
-type catalogPatternPage struct {
-	Page       int                     `json:"page"`
-	PageSize   int                     `json:"page_size"`
-	TotalCount int                     `json:"total_count"`
-	Patterns   []*model.CatalogPattern `json:"patterns"`
+// The provider's REST catalog pages are decoded into their schemas types and then
+// mapped to the GraphQL models. The two use different field names, so decoding
+// straight into the GraphQL models silently drops fields.
+
+func decodeCatalogPatterns(body []byte) ([]*model.CatalogPattern, error) {
+	var page design.MesheryPatternPage
+	if err := json.Unmarshal(body, &page); err != nil {
+		return nil, err
+	}
+	patterns := []*model.CatalogPattern{}
+	if page.Patterns == nil {
+		return patterns, nil
+	}
+	for _, p := range *page.Patterns {
+		catalogData, err := catalogDataToMap(p.CatalogData)
+		if err != nil {
+			return nil, err
+		}
+		pattern := &model.CatalogPattern{
+			ID:          catalogUUID(p.ID),
+			Name:        p.Name,
+			Owner:       catalogUUID(p.UserId),
+			Location:    catalogLocation(p.Location),
+			CatalogData: catalogData,
+			CreatedAt:   catalogTimestamp(p.CreatedAt),
+			UpdatedAt:   catalogTimestamp(p.UpdatedAt),
+		}
+		if p.PatternFile != nil {
+			pattern.PatternFile = *p.PatternFile
+		}
+		if p.Visibility != nil {
+			pattern.Visibility = string(*p.Visibility)
+		}
+		patterns = append(patterns, pattern)
+	}
+	return patterns, nil
 }
 
-// CatalogFilterPage - represents a page of meshery filters
-type catalogFilterPage struct {
-	Page       int                    `json:"page"`
-	PageSize   int                    `json:"page_size"`
-	TotalCount int                    `json:"total_count"`
-	Filters    []*model.CatalogFilter `json:"filters"`
+func decodeCatalogFilters(body []byte) ([]*model.CatalogFilter, error) {
+	var page filter.MesheryFilterPage
+	if err := json.Unmarshal(body, &page); err != nil {
+		return nil, err
+	}
+	filters := []*model.CatalogFilter{}
+	if page.Filters == nil {
+		return filters, nil
+	}
+	for _, f := range *page.Filters {
+		catalogData, err := catalogDataToMap(f.CatalogData)
+		if err != nil {
+			return nil, err
+		}
+		catalogFilter := &model.CatalogFilter{
+			ID:          catalogUUID(f.ID),
+			Name:        f.Name,
+			Owner:       catalogUUID(f.Owner),
+			Location:    catalogLocation(f.Location),
+			Visibility:  string(f.Visibility),
+			CatalogData: catalogData,
+			CreatedAt:   catalogTimestamp(f.CreatedAt),
+			UpdatedAt:   catalogTimestamp(f.UpdatedAt),
+		}
+		if f.FilterFile != nil {
+			// Filters are binary, so the string field carries base64, as on the REST wire.
+			catalogFilter.FilterFile = base64.StdEncoding.EncodeToString(*f.FilterFile)
+		}
+		if f.FilterResource != nil {
+			catalogFilter.FilterResource = *f.FilterResource
+		}
+		filters = append(filters, catalogFilter)
+	}
+	return filters, nil
+}
+
+// catalogUUID maps an ID the provider omitted to an empty string rather than the
+// all-zero UUID.
+func catalogUUID(id core.Uuid) string {
+	if id.IsNil() {
+		return ""
+	}
+	return id.String()
+}
+
+func catalogTimestamp(t time.Time) *string {
+	if t.IsZero() {
+		return nil
+	}
+	s := t.Format(time.RFC3339Nano)
+	return &s
+}
+
+// catalogLocation never returns nil because the GraphQL schema declares location
+// non-null, while providers may omit it.
+func catalogLocation(location core.MapObject) *model.Location {
+	field := func(key string) *string {
+		if value, ok := location[key]; ok {
+			return &value
+		}
+		return nil
+	}
+	return &model.Location{
+		Branch: field("branch"),
+		Host:   field("host"),
+		Path:   field("path"),
+		Type:   field("type"),
+	}
+}
+
+func catalogDataToMap(data *catalog.CatalogData) (map[string]any, error) {
+	if data == nil {
+		return nil, nil
+	}
+	return core.StructToMap(data)
 }
 
 func (r *queryResolver) fetchCatalogPattern(ctx context.Context, provider models.Provider, selector *model.CatalogSelector) ([]*model.CatalogPattern, error) {
@@ -92,13 +197,13 @@ func (r *queryResolver) fetchCatalogPattern(ctx context.Context, provider models
 		r.Log.Error(err)
 		return nil, err
 	}
-	var catalog catalogPatternPage
-	err = json.Unmarshal(resp, &catalog)
+	patterns, err := decodeCatalogPatterns(resp)
 	if err != nil {
-		r.Log.Error(models.ErrUnmarshal(err, "catalog data"))
+		err = models.ErrUnmarshal(err, "catalog data")
+		r.Log.Error(err)
 		return nil, err
 	}
-	return catalog.Patterns, nil
+	return patterns, nil
 }
 
 func (r *queryResolver) fetchCatalogFilter(ctx context.Context, provider models.Provider, selector *model.CatalogSelector) ([]*model.CatalogFilter, error) {
@@ -116,12 +221,11 @@ func (r *queryResolver) fetchCatalogFilter(ctx context.Context, provider models.
 		return nil, err
 	}
 
-	var catalog catalogFilterPage
-
-	err = json.Unmarshal(resp, &catalog)
+	filters, err := decodeCatalogFilters(resp)
 	if err != nil {
-		r.Log.Error(models.ErrUnmarshal(err, "catalog data"))
+		err = models.ErrUnmarshal(err, "catalog data")
+		r.Log.Error(err)
 		return nil, err
 	}
-	return catalog.Filters, nil
+	return filters, nil
 }

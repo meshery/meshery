@@ -12,6 +12,7 @@ import { CustomTextTooltip } from '../CustomTextTooltip';
 import ErrorOutlineIcon from '../../../../assets/icons/ErrorOutlineIcon';
 import { iconSmall } from '../../../../css/icons.styles';
 import { safeDisplayValue } from '../helper';
+import { safeDecodeURIComponent } from '@/utils/safeDecodeURIComponent';
 
 const CustomTextField = styled(TextField)<{ overrideFlag?: boolean }>(({ theme, overrideFlag }) => {
   return {
@@ -85,7 +86,7 @@ const BaseInput = (props) => {
               : additional && props?.value === 'New Value'
                 ? ''
                 : props?.value && xEncodeInURI
-                  ? decodeURIComponent(props?.value)
+                  ? safeDecodeURIComponent(props.value)
                   : props?.value
           } // remove the default value i.e. New Value for additionalFields
           id={props.id}

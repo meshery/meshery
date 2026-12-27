@@ -7,6 +7,8 @@ import (
 	"net/http/httptest"
 	"testing"
 
+	"github.com/gofrs/uuid"
+	"github.com/gorilla/mux"
 	"github.com/meshery/meshery/server/models"
 )
 
@@ -45,10 +47,12 @@ func TestGetUsersKeys_ProviderErrorReturnsFallbackStatus(t *testing.T) {
 	h := newTestHandler(t, map[string]models.Provider{}, "")
 	provider := newKeysOrgsFailingProvider(errors.New("remote blew up"))
 
-	req := withTokenContext(httptest.NewRequest(http.MethodGet, "/api/identity/users/keys", nil))
+	orgID := uuid.Must(uuid.NewV4()).String()
+	req := withTokenContext(httptest.NewRequest(http.MethodGet, "/api/identity/orgs/"+orgID+"/users/keys", nil))
+	req = mux.SetURLVars(req, map[string]string{"orgID": orgID})
 	rec := httptest.NewRecorder()
 
-	h.GetUsersKeys(rec, req, nil, nil, provider)
+	h.GetUsersKeys(rec, req, nil, userMemberOfOrg(t, orgID), provider)
 
 	if rec.Code != http.StatusBadGateway {
 		t.Fatalf("status = %d, want %d (body=%q)", rec.Code, http.StatusBadGateway, rec.Body.String())
@@ -62,10 +66,12 @@ func TestGetUsersKeys_PropagatesProviderStatus(t *testing.T) {
 	h := newTestHandler(t, map[string]models.Provider{}, "")
 	provider := newKeysOrgsFailingProvider(models.ErrFetch(errors.New("forbidden"), "Keys", http.StatusForbidden))
 
-	req := withTokenContext(httptest.NewRequest(http.MethodGet, "/api/identity/users/keys", nil))
+	orgID := uuid.Must(uuid.NewV4()).String()
+	req := withTokenContext(httptest.NewRequest(http.MethodGet, "/api/identity/orgs/"+orgID+"/users/keys", nil))
+	req = mux.SetURLVars(req, map[string]string{"orgID": orgID})
 	rec := httptest.NewRecorder()
 
-	h.GetUsersKeys(rec, req, nil, nil, provider)
+	h.GetUsersKeys(rec, req, nil, userMemberOfOrg(t, orgID), provider)
 
 	if rec.Code != http.StatusForbidden {
 		t.Fatalf("status = %d, want %d (body=%q)", rec.Code, http.StatusForbidden, rec.Body.String())

@@ -12,7 +12,10 @@ import (
 	"github.com/gofrs/uuid"
 	"github.com/meshery/meshery/server/helpers/utils"
 	"github.com/meshery/meshkit/database"
+	meshkitpatterns "github.com/meshery/meshkit/models/patterns"
+	corev1beta2 "github.com/meshery/schemas/models/v1beta2/core"
 	"github.com/meshery/schemas/models/v1beta3/environment"
+	"github.com/sirupsen/logrus"
 	// NOTE: workspace_persister uses v1beta3/workspace for the canonical
 	// camelCase wire form (Phase 5 identifier-naming flip). Designs nested
 	// inside workspace pages still ride on v1beta1/pattern because both
@@ -79,27 +82,36 @@ func (wp *WorkspacePersister) GetWorkspaces(orgID, search, order, page, pageSize
 	query = utils.ApplyFilters(query, filter, dynamicKeys)
 	query = query.Order(order)
 
-	// Count total records
-	count := int64(0)
-	query.Table("workspaces").Count(&count)
-
-	workspacesFetched := []workspace.Workspace{}
 	pageUint, err := strconv.ParseUint(page, 10, 32)
 	if err != nil {
 		return nil, ErrPageNumber(err)
 	}
-	// Fetch all workspaces if pageSize is "all"
-	if pageSize == "all" {
-		query.Find(&workspacesFetched)
-	} else {
-		// Convert page and pageSize from string to uint
-		pageSizeUint, err := strconv.ParseUint(pageSize, 10, 32)
+
+	var pageSizeUint uint64
+	if pageSize != "all" {
+		pageSizeUint, err = strconv.ParseUint(pageSize, 10, 32)
 		if err != nil {
 			return nil, ErrPageSize(err)
 		}
+	}
 
+	// Count total records
+	count := int64(0)
+	if err := query.Table("workspaces").Count(&count).Error; err != nil {
+		return nil, ErrDBRead(err)
+	}
+
+	workspacesFetched := []workspace.Workspace{}
+	// Fetch all workspaces if pageSize is "all"
+	if pageSize == "all" {
+		if err := query.Find(&workspacesFetched).Error; err != nil {
+			return nil, ErrDBRead(err)
+		}
+	} else {
 		// Fetch workspaces with pagination
-		Paginate(uint(pageUint), uint(pageSizeUint))(query).Find(&workspacesFetched)
+		if err := Paginate(uint(pageUint), uint(pageSizeUint))(query).Find(&workspacesFetched).Error; err != nil {
+			return nil, ErrDBRead(err)
+		}
 	}
 
 	// Convert fetched workspaces to AvailableWorkspace type
@@ -110,6 +122,7 @@ func (wp *WorkspacePersister) GetWorkspaces(orgID, search, order, page, pageSize
 			DeletedAt:      ws.DeletedAt,
 			Description:    ws.Description,
 			ID:             ws.ID,
+			Metadata:       ws.Metadata,
 			Name:           ws.Name,
 			OrganizationID: uuidPtr(ws.OrganizationID),
 			OwnerID:        ws.Owner,
@@ -289,6 +302,9 @@ func (wp *WorkspacePersister) UpdateWorkspace(workspaceID core.Uuid, payload *wo
 	if payload.Description != "" {
 		ws.Description = payload.Description
 	}
+	if payload.Metadata != nil {
+		ws.Metadata = payload.Metadata
+	}
 	organizationID := core.Uuid(payload.OrganizationID)
 	if organizationID != uuid.Nil {
 		ws.OrganizationID = organizationID
@@ -381,8 +397,7 @@ func (wp *WorkspacePersister) GetWorkspaceEnvironments(workspaceID core.Uuid, se
 		query = query.Where("EXISTS (SELECT 1 FROM workspaces_environments_mappings AS wem WHERE e.id = wem.environment_id AND wem.workspace_id = ? AND wem.deleted_at IS NULL)", workspaceID)
 	} else {
 		// Environments not assigned to the workspace
-		query = query.Joins("LEFT JOIN workspaces_environments_mappings AS wem ON e.id = wem.environment_id AND wem.workspace_id = ?", workspaceID).
-			Where("wem.workspace_id IS NULL")
+		query = query.Where("NOT EXISTS (SELECT 1 FROM workspaces_environments_mappings AS wem WHERE e.id = wem.environment_id AND wem.workspace_id = ? AND wem.deleted_at IS NULL)", workspaceID)
 	}
 
 	if workspaceFilter.DeletedAt {
@@ -401,9 +416,6 @@ func (wp *WorkspacePersister) GetWorkspaceEnvironments(workspaceID core.Uuid, se
 	query = utils.ApplyFilters(query, filter, dynamicKeys)
 	query = query.Order(order)
 
-	count := int64(0)
-	query.Count(&count)
-
 	if page == "" {
 		page = "0"
 	}
@@ -412,21 +424,33 @@ func (wp *WorkspacePersister) GetWorkspaceEnvironments(workspaceID core.Uuid, se
 		pageSize = "10"
 	}
 
-	environmentsFetched := []environment.Environment{}
 	pageUint, err := strconv.ParseUint(page, 10, 32)
 	if err != nil {
 		return nil, ErrPageNumber(err)
 	}
 
-	if pageSize == "all" {
-		query.Find(&environmentsFetched)
-	} else {
-		pageSizeUint, err := strconv.ParseUint(pageSize, 10, 32)
+	var pageSizeUint uint64
+	if pageSize != "all" {
+		pageSizeUint, err = strconv.ParseUint(pageSize, 10, 32)
 		if err != nil {
 			return nil, ErrPageSize(err)
 		}
+	}
 
-		Paginate(uint(pageUint), uint(pageSizeUint))(query).Find(&environmentsFetched)
+	count := int64(0)
+	if err := query.Count(&count).Error; err != nil {
+		return nil, ErrDBRead(err)
+	}
+
+	environmentsFetched := []environment.Environment{}
+	if pageSize == "all" {
+		if err := query.Find(&environmentsFetched).Error; err != nil {
+			return nil, ErrDBRead(err)
+		}
+	} else {
+		if err := Paginate(uint(pageUint), uint(pageSizeUint))(query).Find(&environmentsFetched).Error; err != nil {
+			return nil, ErrDBRead(err)
+		}
 	}
 
 	environmentsPage := &environment.EnvironmentPage{
@@ -576,8 +600,7 @@ func (wp *WorkspacePersister) GetWorkspaceDesigns(workspaceID core.Uuid, search,
 		query = query.Where("EXISTS (SELECT 1 FROM workspaces_designs_mappings AS wdm WHERE d.id = wdm.design_id AND wdm.workspace_id = ? AND wdm.deleted_at IS NULL)", workspaceID)
 	} else {
 		// Designs not assigned to the workspace
-		query = query.Joins("LEFT JOIN workspaces_designs_mappings AS wdm ON d.id = wdm.design_id AND wdm.workspace_id = ?", workspaceID).
-			Where("wdm.workspace_id IS NULL")
+		query = query.Where("NOT EXISTS (SELECT 1 FROM workspaces_designs_mappings AS wdm WHERE d.id = wdm.design_id AND wdm.workspace_id = ? AND wdm.deleted_at IS NULL)", workspaceID)
 	}
 
 	if search != "" {
@@ -589,9 +612,6 @@ func (wp *WorkspacePersister) GetWorkspaceDesigns(workspaceID core.Uuid, search,
 	query = utils.ApplyFilters(query, filter, dynamicKeys)
 	query = query.Order(order)
 
-	count := int64(0)
-	query.Count(&count)
-
 	// Handle pagination
 	if page == "" {
 		page = "0"
@@ -601,21 +621,33 @@ func (wp *WorkspacePersister) GetWorkspaceDesigns(workspaceID core.Uuid, search,
 		pageSize = "10"
 	}
 
-	designsFetched := []*MesheryPattern{}
 	pageUint, err := strconv.ParseUint(page, 10, 64)
 	if err != nil {
 		return nil, ErrPageNumber(err)
 	}
 
-	if pageSize == "all" {
-		query.Find(&designsFetched)
-	} else {
-		pageSizeUint, err := strconv.ParseUint(pageSize, 10, 64)
+	var pageSizeUint uint64
+	if pageSize != "all" {
+		pageSizeUint, err = strconv.ParseUint(pageSize, 10, 64)
 		if err != nil {
 			return nil, ErrPageSize(err)
 		}
+	}
 
-		Paginate(uint(pageUint), uint(pageSizeUint))(query).Find(&designsFetched)
+	count := int64(0)
+	if err := query.Count(&count).Error; err != nil {
+		return nil, ErrDBRead(err)
+	}
+
+	designsFetched := []*MesheryPattern{}
+	if pageSize == "all" {
+		if err := query.Find(&designsFetched).Error; err != nil {
+			return nil, ErrDBRead(err)
+		}
+	} else {
+		if err := Paginate(uint(pageUint), uint(pageSizeUint))(query).Find(&designsFetched).Error; err != nil {
+			return nil, ErrDBRead(err)
+		}
 	}
 
 	for _, d := range designsFetched {
@@ -642,8 +674,96 @@ func (wp *WorkspacePersister) GetWorkspaceDesigns(workspaceID core.Uuid, search,
 	return designsJSON, nil
 }
 
+// resolvedAliasesV1beta2ToV1beta1 converts canonical v1beta2 ResolvedAlias
+// entries to the core.ResolvedAlias snake_case wire shape expected by
+// v1beta1/pattern.PatternFile.
+func resolvedAliasesV1beta2ToV1beta1(src *map[string]corev1beta2.ResolvedAlias) *map[string]core.ResolvedAlias {
+	if src == nil {
+		return nil
+	}
+	dst := make(map[string]core.ResolvedAlias, len(*src))
+	for key, alias := range *src {
+		dst[key] = core.ResolvedAlias{
+			AliasComponentId:      alias.AliasComponentId,
+			ImmediateParentId:     alias.ImmediateParentId,
+			ImmediateRefFieldPath: append([]string(nil), alias.ImmediateRefFieldPath...),
+			RelationshipId:        alias.RelationshipId,
+			ResolvedParentId:      alias.ResolvedParentId,
+			ResolvedRefFieldPath:  append([]string(nil), alias.ResolvedRefFieldPath...),
+		}
+	}
+	return &dst
+}
+
+// schemaMesheryPatternFile converts a stored design's raw YAML/JSON patternFile
+// into the v1beta1 PatternFile wire shape. Malformed or unconvertible non-empty
+// payloads are intentionally non-fatal: a warning is logged and nil is returned
+// so one corrupted design does not fail the entire workspace design listing
+// (empty inputs return nil quietly). If corrupted rows should instead fail the
+// listing, propagate the error from here.
+func schemaMesheryPatternFile(p *MesheryPattern) *patternv1beta1.PatternFile {
+	if p == nil || p.PatternFile == "" {
+		return nil
+	}
+	designID := "<nil>"
+	if p.ID != nil {
+		designID = p.ID.String()
+	}
+	pf, err := meshkitpatterns.GetPatternFormat(p.PatternFile)
+	if err != nil {
+		logrus.Warnf("workspace designs: failed to parse patternFile for design %s: %v", designID, err)
+		return nil
+	}
+	if pf == nil {
+		return nil
+	}
+	rawPF, err := json.Marshal(pf)
+	if err != nil {
+		logrus.Warnf("workspace designs: failed to marshal parsed patternFile for design %s: %v", designID, err)
+		return nil
+	}
+	var v1beta1PF patternv1beta1.PatternFile
+	if err := json.Unmarshal(rawPF, &v1beta1PF); err != nil {
+		logrus.Warnf("workspace designs: failed to convert patternFile to v1beta1 for design %s: %v", designID, err)
+		return nil
+	}
+	if pf.Metadata != nil && pf.Metadata.ResolvedAliases != nil {
+		if v1beta1PF.Metadata == nil {
+			v1beta1PF.Metadata = &patternv1beta1.PatternFile_Metadata{}
+		}
+		v1beta1PF.Metadata.ResolvedAliases = resolvedAliasesV1beta2ToV1beta1(pf.Metadata.ResolvedAliases)
+	}
+	return &v1beta1PF
+}
+
 func schemaMesheryPatterns(patterns []*MesheryPattern) ([]patternv1beta1.MesheryPattern, error) {
-	encoded, err := json.Marshal(patterns)
+	// MesheryPattern persists patternFile as a raw YAML/JSON string, whereas
+	// the v1beta1 workspace design page expects *patternv1beta1.PatternFile.
+	// Shadow PatternFile with the parsed v1beta1 struct during the JSON bridge so
+	// GetWorkspaceDesigns can serialize non-empty design pages without failing
+	// json.Unmarshal on a string value.
+	type patternWireEnvelope struct {
+		*MesheryPattern
+		PatternFile *patternv1beta1.PatternFile `json:"patternFile,omitempty"`
+	}
+
+	validPatterns := make([]*MesheryPattern, 0, len(patterns))
+	envelopes := make([]patternWireEnvelope, 0, len(patterns))
+	for _, p := range patterns {
+		if p == nil {
+			continue
+		}
+		validPatterns = append(validPatterns, p)
+		envelopes = append(envelopes, patternWireEnvelope{
+			MesheryPattern: p,
+			PatternFile:    schemaMesheryPatternFile(p),
+		})
+	}
+	if len(envelopes) == 0 {
+		return []patternv1beta1.MesheryPattern{}, nil
+	}
+
+	encoded, err := json.Marshal(envelopes)
 	if err != nil {
 		return nil, err
 	}
@@ -659,10 +779,10 @@ func schemaMesheryPatterns(patterns []*MesheryPattern) ([]patternv1beta1.Meshery
 	// carry it. Copy it across the version boundary explicitly, otherwise every
 	// workspace design listing reports the nil UUID as its owner.
 	for i := range decoded {
-		if i >= len(patterns) || patterns[i] == nil || patterns[i].UserID == nil {
+		if i >= len(validPatterns) || validPatterns[i].UserID == nil {
 			continue
 		}
-		decoded[i].UserId = *patterns[i].UserID
+		decoded[i].UserId = *validPatterns[i].UserID
 	}
 
 	return decoded, nil
@@ -763,8 +883,7 @@ func (wp *WorkspacePersister) GetWorkspaceViews(workspaceID core.Uuid, search, o
 	if workspaceFilter.Assigned {
 		query = query.Where("EXISTS (SELECT 1 FROM workspaces_views_mappings AS wvm WHERE v.id = wvm.view_id AND wvm.workspace_id = ? AND wvm.deleted_at IS NULL)", workspaceID)
 	} else {
-		query = query.Joins("LEFT JOIN workspaces_views_mappings AS wvm ON v.id = wvm.view_id AND wvm.workspace_id = ?", workspaceID).
-			Where("wvm.workspace_id IS NULL")
+		query = query.Where("NOT EXISTS (SELECT 1 FROM workspaces_views_mappings AS wvm WHERE v.id = wvm.view_id AND wvm.workspace_id = ? AND wvm.deleted_at IS NULL)", workspaceID)
 	}
 
 	if workspaceFilter.DeletedAt {
@@ -918,8 +1037,7 @@ func (wp *WorkspacePersister) GetWorkspaceTeams(workspaceID core.Uuid, search, o
 	if workspaceFilter.Assigned {
 		query = query.Where("EXISTS (SELECT 1 FROM workspaces_teams_mappings AS wtm WHERE t.id = wtm.team_id AND wtm.workspace_id = ? AND wtm.deleted_at IS NULL)", workspaceID)
 	} else {
-		query = query.Joins("LEFT JOIN workspaces_teams_mappings AS wtm ON t.id = wtm.team_id AND wtm.workspace_id = ?", workspaceID).
-			Where("wtm.workspace_id IS NULL")
+		query = query.Where("NOT EXISTS (SELECT 1 FROM workspaces_teams_mappings AS wtm WHERE t.id = wtm.team_id AND wtm.workspace_id = ? AND wtm.deleted_at IS NULL)", workspaceID)
 	}
 
 	if workspaceFilter.DeletedAt {

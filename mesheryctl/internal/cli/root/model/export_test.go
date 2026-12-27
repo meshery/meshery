@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -102,16 +103,18 @@ func TestExportModelToFile(t *testing.T) {
 
 	const modelName = "test-model"
 
-	for _, tc := range []struct{ name, version string }{
-		{"default", ""},
-		{"bare 0.7.1", "0.7.1"},
-		{"bare 0.7.2", "0.7.2"},
-		{"prefixed", "v0.7.2"},
-		{"prerelease and build metadata", "0.7.2-rc.1+build.3"},
+	for _, tc := range []struct{ name, version, file string }{
+		{"default", "", "test-model.tar"},
+		{"bare 0.7.1", "0.7.1", "test-model-0.7.1.tar"},
+		{"bare 0.7.2", "0.7.2", "test-model-0.7.2.tar"},
+		{"prefixed", "v0.7.2", "test-model-v0.7.2.tar"},
+		{"prerelease and build metadata", "0.7.2-rc.1+build.3", "test-model-0.7.2-rc.1+build.3.tar"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			defer utils.ResetCommandFlags(ModelCmd, t)
 			outputDir := t.TempDir()
+			// Exporting the same model again replaces its previous archive.
+			require.NoError(t, os.WriteFile(filepath.Join(outputDir, tc.file), []byte("old archive"), 0o600))
 			args := []string{"export", modelName, "--output-location", outputDir}
 
 			// Must match the URL export.go requests: httpmock answers only an exact match.
@@ -133,12 +136,54 @@ func TestExportModelToFile(t *testing.T) {
 			buf := utils.SetupMeshkitLoggerTesting(t, false)
 			ModelCmd.SetArgs(args)
 			ModelCmd.SetOut(buf)
-			require.NoError(t, ModelCmd.Execute())
-			got, err := os.ReadFile(filepath.Join(outputDir, modelName+".tar"))
+			err := ModelCmd.Execute()
+
+			if refusesArchiveReplacement() {
+				require.ErrorContains(t, err, archiveRefusalMessage())
+				got, readErr := os.ReadFile(filepath.Join(outputDir, tc.file))
+				require.NoError(t, readErr)
+				assert.Equal(t, "old archive", string(got))
+				return
+			}
+			require.NoError(t, err)
+			got, err := os.ReadFile(filepath.Join(outputDir, tc.file))
 			require.NoError(t, err)
 			assert.Equal(t, exportedContent, got)
+			if runtime.GOOS != "windows" {
+				info, err := os.Stat(filepath.Join(outputDir, tc.file))
+				require.NoError(t, err)
+				assert.Equal(t, os.FileMode(0o600), info.Mode().Perm())
+			}
 			assert.Contains(t, buf.String(), "Exported model to")
 		})
+	}
+}
+
+func TestExportModelKeepsEachVersion(t *testing.T) {
+	testContext := utils.InitTestEnvironment(t)
+	defer utils.StopMockery(t)
+	oldToken := utils.TokenFlag
+	defer func() { utils.TokenFlag = oldToken }()
+	utils.TokenFlag = utils.GetToken(t)
+	mesheryctlflags.InitValidators(ModelCmd)
+	defer utils.ResetCommandFlags(ModelCmd, t)
+
+	httpmock.RegisterResponder("GET", fmt.Sprintf("%s/api/registry/export", testContext.BaseURL),
+		func(req *http.Request) (*http.Response, error) {
+			return httpmock.NewStringResponse(200, req.URL.Query().Get("version")), nil
+		})
+
+	outputDir := t.TempDir()
+	ModelCmd.SetOut(utils.SetupMeshkitLoggerTesting(t, false))
+	for _, version := range []string{"0.7.1", "0.7.2"} {
+		ModelCmd.SetArgs([]string{"export", "test-model", "--output-location", outputDir, "--output-type", "tar", "--version", version})
+		require.NoError(t, ModelCmd.Execute())
+	}
+
+	for file, version := range map[string]string{"test-model-0.7.1.tar.gz": "0.7.1", "test-model-0.7.2.tar.gz": "0.7.2"} {
+		got, err := os.ReadFile(filepath.Join(outputDir, file))
+		require.NoError(t, err)
+		assert.Equal(t, version, string(got))
 	}
 }
 

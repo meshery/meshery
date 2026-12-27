@@ -5,8 +5,75 @@ metadata:
   labels:
 {{- include "meshery.labels" . | nindent 4 }}
 rules:
+{{- if eq .Values.rbac.nodes true }}
+- apiGroups: [""]
+  resources: ["nodes"]
+  verbs: ["get", "list", "watch"]
+{{- end }}
+# Kubernetes RBAC is additive. A wildcard here would also grant access to nodes.
+# Core resources served by Kubernetes v1.35.0, except nodes. rbac_test.go checks this list.
 - apiGroups:
+  - ""
+  resources:
+  - bindings
+  - componentstatuses
+  - configmaps
+  - endpoints
+  - events
+  - limitranges
+  - namespaces
+  - namespaces/finalize
+  - namespaces/status
+  - persistentvolumeclaims
+  - persistentvolumeclaims/status
+  - persistentvolumes
+  - persistentvolumes/status
+  - pods
+  - pods/attach
+  - pods/binding
+  - pods/ephemeralcontainers
+  - pods/eviction
+  - pods/exec
+  - pods/log
+  - pods/portforward
+  - pods/proxy
+  - pods/resize
+  - pods/status
+  - podtemplates
+  - replicationcontrollers
+  - replicationcontrollers/scale
+  - replicationcontrollers/status
+  - resourcequotas
+  - resourcequotas/status
+  - secrets
+  - serviceaccounts
+  - serviceaccounts/token
+  - services
+  - services/proxy
+  - services/status
+  verbs:
   - '*'
+# metrics.k8s.io also serves nodes.
+- apiGroups:
+  - metrics.k8s.io
+  resources:
+  - pods
+  verbs:
+  - '*'
+# Include the API groups served at install or upgrade and the groups the
+# operator and MeshSync use by default. A group added later needs a helm
+# upgrade. Core and metrics are covered by the rules above.
+{{- $groups := dict }}
+{{- range .Capabilities.APIVersions }}
+{{- $_ := set $groups (first (splitList "/" .)) true }}
+{{- end }}
+{{- range list "apiregistration.k8s.io" "grafana.integreatly.org" "meshery.io" "monitoring.coreos.com" }}
+{{- $_ := set $groups . true }}
+{{- end }}
+- apiGroups:
+{{- range without (keys $groups) "v1" "" "*" "metrics.k8s.io" | sortAlpha }}
+  - {{ . | quote }}
+{{- end }}
   resources:
   - '*'
   verbs:

@@ -72,9 +72,12 @@ func executeRoot(t *testing.T, runErr error, args ...string) (string, string, er
 
 	resetFlags()
 	viper.Reset()
-	// Point --config at a file that does not exist so initConfig never
-	// creates or reads the developer's real meshconfig.
+	// Point --config at an empty file so initConfig never creates or reads
+	// the developer's real meshconfig.
 	configPath := filepath.Join(t.TempDir(), "config.yaml")
+	if err := os.WriteFile(configPath, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
 	RootCmd.SetArgs(append(args, "--config", configPath))
 
 	err := Execute()
@@ -178,4 +181,26 @@ func TestLogErrorCodeWithoutLogger(t *testing.T) {
 	// Flag-parse and unknown-command errors are returned before cobra runs
 	// setupLogger, so logErrorCode must tolerate an unset logger.
 	assert.NotPanics(t, func() { logErrorCode(newTestMeshkitError()) })
+}
+
+// MeshKit joins the parts of a long description with "." and no space, so
+// ErrConnectingToServer keeps its message in one part to read as a sentence.
+func TestErrConnectingToServerReadsAsOneSentence(t *testing.T) {
+	msg := ErrConnectingToServer(stderrors.New("dial tcp 127.0.0.1:9081: connect: connection refused")).Error()
+
+	assert.True(t, strings.HasPrefix(msg, "Unable to communicate with Meshery server: dial tcp 127.0.0.1:9081: connect: connection refused |"), msg)
+	assert.NotContains(t, msg, "refused.See")
+	assert.Contains(t, msg, "https://docs.meshery.io")
+}
+
+// The cause joins the description with ": ", not with MeshKit's "." join.
+func TestRootErrorsKeepCauseApart(t *testing.T) {
+	cause := stderrors.New("invalid character 'x'")
+	for want, err := range map[string]error{
+		"Error processing config: invalid character 'x' |":        ErrProcessingConfig(cause),
+		"Unable to get request context: invalid character 'x' |":  ErrGettingRequestContext(cause),
+		"Error processing json API data: invalid character 'x' |": ErrUnmarshallingAPIData(cause),
+	} {
+		assert.True(t, strings.HasPrefix(err.Error(), want), err.Error())
+	}
 }

@@ -17,10 +17,13 @@ package system
 import (
 	"context"
 	"fmt"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
 	"os/signal"
+	"strconv"
+	"strings"
 	"time"
 
 	mesheryctlflags "github.com/meshery/meshery/mesheryctl/internal/cli/pkg/flags"
@@ -153,7 +156,7 @@ Note: Meshery's web-based user interface is embedded in Meshery Server and is av
 				defer signal.Stop(signals)
 
 				portforward, err := utils.NewPortForward(
-					cmd.Context(),
+					commandContext(cmd),
 					client,
 					utils.MesheryNamespace,
 					"meshery",
@@ -174,7 +177,7 @@ Note: Meshery's web-based user interface is embedded in Meshery Server and is av
 					utils.Log.Warnf("Default port %d is already in use. Falling back to an available port...", requestedPort)
 					utils.Log.Debugf("Port-forward listener error: %v", err)
 					portforward, err = utils.NewPortForward(
-						cmd.Context(), client, utils.MesheryNamespace, "meshery",
+						commandContext(cmd), client, utils.MesheryNamespace, "meshery",
 						options.host, 0, options.podPort, false,
 					)
 					if err != nil {
@@ -211,40 +214,22 @@ Note: Meshery's web-based user interface is embedded in Meshery Server and is av
 			}
 
 			var mesheryEndpoint string
-			endpoint, err := utils.GetMesheryEndpoint(context.TODO(), client)
+			endpoint, err := utils.GetMesheryEndpoint(commandContext(cmd), client)
 			if err != nil {
 				utils.Log.Debugf("Error while GetMesheryEndpoint\n- Endpoint: %v\n- Error: %v", endpoint, err)
 				return err //the func return a meshkit error
 			}
 
-			mesheryEndpoint = fmt.Sprintf("%s://%s:%d", utils.EndpointProtocol, endpoint.Internal.Address, endpoint.Internal.Port)
+			mesheryEndpoint, err = resolveMesheryEndpoint(endpoint, client.RestConfig.Host)
+			if err != nil {
+				return err
+			}
 			utils.Log.Debugf("Set Meshery Endpoint: %s", mesheryEndpoint)
 			currCtx.SetEndpoint(mesheryEndpoint)
-			if !meshkitutils.TcpCheck(&meshkitutils.HostPort{
-				Address: endpoint.Internal.Address,
-				Port:    endpoint.Internal.Port,
-			}, nil) {
-				currCtx.SetEndpoint(fmt.Sprintf("%s://%s:%d", utils.EndpointProtocol, endpoint.External.Address, endpoint.External.Port))
-				if !meshkitutils.TcpCheck(&meshkitutils.HostPort{
-					Address: endpoint.External.Address,
-					Port:    endpoint.External.Port,
-				}, nil) {
-					u, _ := url.Parse(client.RestConfig.Host)
-					if meshkitutils.TcpCheck(&meshkitutils.HostPort{
-						Address: u.Hostname(),
-						Port:    endpoint.External.Port,
-					}, nil) {
-						mesheryEndpoint = fmt.Sprintf("%s://%s:%d", utils.EndpointProtocol, u.Hostname(), endpoint.External.Port)
-						currCtx.SetEndpoint(mesheryEndpoint)
-					}
-				}
-			}
 
-			if err == nil {
-				err = config.UpdateContextInConfig(currCtx, mctlCfg.GetCurrentContextName())
-				if err != nil {
-					return err
-				}
+			err = config.UpdateContextInConfig(currCtx, mctlCfg.GetCurrentContextName())
+			if err != nil {
+				return err
 			}
 
 		}
@@ -253,6 +238,16 @@ Note: Meshery's web-based user interface is embedded in Meshery Server and is av
 
 		return nil
 	},
+}
+
+// commandContext returns cmd.Context() when available, falling back to
+// context.Background() for internal callers such as `system start` that
+// invoke RunE without a Cobra command or initialized context.
+func commandContext(cmd *cobra.Command) context.Context {
+	if cmd != nil && cmd.Context() != nil {
+		return cmd.Context()
+	}
+	return context.Background()
 }
 
 // keepConnectionAlive sends a periodic HTTP GET request to prevent port-forwarding timeouts and ensures the response body is safely closed.
@@ -268,6 +263,69 @@ func keepConnectionAlive(url string) {
 	if utils.Log != nil {
 		utils.Log.Debug("connection request success")
 	}
+}
+
+// tcpCheck checks TCP connectivity to a formatted host:port address (with IPv6
+// hosts bracketed via net.JoinHostPort). Tests replace it.
+var tcpCheck = func(addr string) bool {
+	conn, err := net.DialTimeout("tcp", addr, 5*time.Second)
+	if err != nil {
+		return false
+	}
+	_ = conn.Close()
+	return true
+}
+
+// formatHostPort formats a host and port using net.JoinHostPort so IPv6 hosts
+// are properly bracketed (e.g. "[::1]:9081") without double-bracketing.
+func formatHostPort(host string, port int32) string {
+	return net.JoinHostPort(strings.Trim(host, "[]"), strconv.Itoa(int(port)))
+}
+
+// resolveMesheryEndpoint returns a reachable Meshery endpoint URL, preferring
+// the internal endpoint and falling back to the external endpoint or the
+// Kubernetes API host. Returns an error reporting the tried endpoints if none
+// are reachable.
+func resolveMesheryEndpoint(endpoint *meshkitutils.Endpoint, restConfigHost string) (string, error) {
+	if endpoint == nil {
+		return "", ErrMesheryEndpointUnreachable("Meshery endpoint is nil")
+	}
+
+	var tried []string
+
+	if endpoint.Internal != nil && endpoint.Internal.Address != "" && endpoint.Internal.Port != 0 {
+		addr := formatHostPort(endpoint.Internal.Address, endpoint.Internal.Port)
+		if tcpCheck(addr) {
+			return fmt.Sprintf("%s://%s", utils.EndpointProtocol, addr), nil
+		}
+		tried = append(tried, fmt.Sprintf("internal %s", addr))
+	}
+
+	if endpoint.External != nil && endpoint.External.Port != 0 {
+		if endpoint.External.Address != "" {
+			addr := formatHostPort(endpoint.External.Address, endpoint.External.Port)
+			if tcpCheck(addr) {
+				return fmt.Sprintf("%s://%s", utils.EndpointProtocol, addr), nil
+			}
+			tried = append(tried, fmt.Sprintf("external %s", addr))
+		}
+
+		if u, err := url.Parse(restConfigHost); err == nil && u.Hostname() != "" {
+			addr := formatHostPort(u.Hostname(), endpoint.External.Port)
+			if tcpCheck(addr) {
+				return fmt.Sprintf("%s://%s", utils.EndpointProtocol, addr), nil
+			}
+			tried = append(tried, fmt.Sprintf("API host %s", addr))
+		}
+	}
+
+	if len(tried) == 0 {
+		return "", ErrMesheryEndpointUnreachable("No internal or external endpoint is available")
+	}
+	if len(tried) == 1 && strings.HasPrefix(tried[0], "internal ") {
+		return "", ErrMesheryEndpointUnreachable(fmt.Sprintf("Tried %s (unreachable) and no external endpoint is available", tried[0]))
+	}
+	return "", ErrMesheryEndpointUnreachable(fmt.Sprintf("Tried endpoints are unreachable: %s", strings.Join(tried, ", ")))
 }
 
 // navigateToBrowser opens a URL in the default browser. Tests replace it.

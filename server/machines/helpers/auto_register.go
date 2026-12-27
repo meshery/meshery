@@ -4,7 +4,10 @@ import (
 	"context"
 	"crypto/md5"
 	"encoding/hex"
+	"errors"
 	"fmt"
+	"maps"
+	"net/http"
 	"slices"
 	"strings"
 	"sync"
@@ -268,7 +271,7 @@ func (arh *AutoRegistrationHelper) handleRegistration(sysID *core.Uuid, data mod
 			return
 		}
 
-		ctx := context.WithValue(baseCtx, models.UserCtxKey, &models.User{ID: userID})
+		ctx := machines.WithAutoRegistration(context.WithValue(baseCtx, models.UserCtxKey, &models.User{ID: userID}))
 		ctx = context.WithValue(ctx, models.SystemIDKey, sysID)
 		ctx = context.WithValue(ctx, models.TokenCtxKey, data.MeshsyncDataHandler.Token)
 
@@ -282,6 +285,18 @@ func (arh *AutoRegistrationHelper) handleRegistration(sysID *core.Uuid, data mod
 			}
 
 			connectionPayload, id := getConnectionPayload(connType, data.Obj.KubernetesResourceMeta.Name, data.Obj.ID, url, userID, &connectionDef, connMetadata)
+			deleted, err := keepStoredMetadata(data.MeshsyncDataHandler.Provider, data.MeshsyncDataHandler.Token, &connectionPayload)
+			if err != nil {
+				if arh.log != nil {
+					arh.log.Error(ErrAutoRegister(err, connType))
+				}
+				continue
+			}
+			if deleted {
+				// The user deleted this connection; rediscovering its
+				// service must not register and connect it again.
+				continue
+			}
 
 			machineInst, err := InitializeMachineWithContext(connectionPayload, ctx, id, data.MeshsyncDataHandler.UserID, arh.smInstanceTracker, arh.log, data.MeshsyncDataHandler.Provider, machines.DISCOVERED, connType, nil)
 			if err != nil {
@@ -292,6 +307,11 @@ func (arh *AutoRegistrationHelper) handleRegistration(sysID *core.Uuid, data mod
 			}
 
 			_, err = machineInst.SendEvent(ctx, machines.Register, connectionPayload)
+			if errors.Is(err, machines.ErrAutoRegistrationSkipped) {
+				// Deleted (or otherwise unmanaged) before the write-back:
+				// do not proceed to Connect or any success effect.
+				continue
+			}
 			// If connection does not exist, transition to next states because in the "connect" event the connection will get created.
 			if err != nil && !IsConnectionUpdateErr(err) {
 				continue
@@ -300,6 +320,11 @@ func (arh *AutoRegistrationHelper) handleRegistration(sysID *core.Uuid, data mod
 				return
 			}
 			event, err := machineInst.SendEvent(ctx, machines.Connect, connectionPayload)
+			if errors.Is(err, machines.ErrAutoRegistrationSkipped) {
+				// Skipped, not registered: keep the MeshSync resource and
+				// do not publish an "Auto Registered" success event.
+				continue
+			}
 			if err != nil {
 				if arh.isStopping() {
 					return
@@ -331,6 +356,56 @@ func (arh *AutoRegistrationHelper) handleRegistration(sysID *core.Uuid, data mod
 			}
 		}
 	}
+}
+
+// keepStoredMetadata adds the metadata of the stored connection with
+// payload's ID to payload's metadata, so that saving a discovered connection
+// again updates its name and URL and keeps every other key, such as pinned
+// Grafana dashboards. A connection that is not stored yet keeps payload's
+// metadata. Any other read failure is returned: saving without the stored
+// metadata would erase it.
+//
+// It also reports whether the stored connection was deleted by the user,
+// whether through the API (soft-deleted, deleted_at set) or from the
+// Connections table (status "deleted"): rediscovery must leave such a
+// connection deleted instead of registering and connecting it again.
+func keepStoredMetadata(provider models.Provider, token string, payload *connections.ConnectionPayload) (bool, error) {
+	if provider == nil {
+		return false, nil
+	}
+	// Rediscovery must see the deletion record itself, so it uses the
+	// including-deleted lookup when the provider has one; operational
+	// lookups (GetConnectionByID) treat a deleted connection as not found.
+	var stored *connections.Connection
+	var status int
+	var err error
+	if p, ok := provider.(interface {
+		GetConnectionByIDIncludingDeleted(string, core.Uuid) (*connections.Connection, int, error)
+	}); ok {
+		stored, status, err = p.GetConnectionByIDIncludingDeleted(token, payload.ID)
+	} else {
+		stored, status, err = provider.GetConnectionByID(token, payload.ID)
+	}
+	if err != nil {
+		if status == http.StatusNotFound {
+			return false, nil
+		}
+		return false, err
+	}
+	if stored == nil {
+		return false, nil
+	}
+	if stored.Status == connections.DELETED || stored.DeletedAt.Valid {
+		return true, nil
+	}
+	if len(stored.Metadata) == 0 {
+		return false, nil
+	}
+	metadata := make(map[string]interface{}, len(stored.Metadata)+len(payload.MetaData))
+	maps.Copy(metadata, stored.Metadata)
+	maps.Copy(metadata, payload.MetaData)
+	payload.MetaData = metadata
+	return false, nil
 }
 
 func getConnectionPayload(connType, objName, objID string, identifier interface{}, userID core.Uuid, connectionDef *component.ComponentDefinition, connMetadata map[string]interface{}) (connections.ConnectionPayload, core.Uuid) {

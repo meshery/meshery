@@ -41,7 +41,8 @@ vi.mock('@sistent/sistent', () => {
   };
 });
 
-vi.mock('../lib/chartjs-formatter', () => ({
+vi.mock('../lib/chartjs-formatter', async (importOriginal) => ({
+  myRound: (await importOriginal<typeof import('../lib/chartjs-formatter')>()).myRound,
   fortioResultToJsChartData: (rawdata: any, data: any) => ({ rawdata, data }),
   makeChart: (data: any) => ({
     data: { datasets: [{ label: 'd1', data: [{ x: 1, y: 2 }], cubicInterpolationMode: false }] },
@@ -59,26 +60,57 @@ vi.mock('../lib/chartjs-formatter', () => ({
     ],
     raw: data,
   }),
+  // Mirrors the real overlay shape: metadata is an array and there are no
+  // top-level percentiles.
   makeOverlayChart: () => ({
     data: { datasets: [] },
-    options: { scales: {}, title: { text: [] } },
+    options: {
+      scales: {},
+      title: { text: [] },
+      metadata: [
+        { qps: { display: { value: 'rps 100' } } },
+        { qps: { display: { value: 'rps 200' } } },
+      ],
+    },
   }),
-  makeMultiChart: () => ({
+  makeMultiChart: (_rawdata: any, results: any[]) => ({
     data: { datasets: [], labels: [] },
-    options: { scales: { yAxes: [] }, title: { text: 'multi' } },
+    options: {
+      scales: { yAxes: [] },
+      title: { text: 'multi' },
+      metadata: results.map((_, i) => ({ qps: { display: { value: `rps ${i + 1}00` } } })),
+    },
   }),
 }));
 
 vi.mock('react-share', () => ({
-  TwitterShareButton: ({ children }: any) => <div>{children}</div>,
+  TwitterShareButton: ({ children, title }: any) => (
+    <div data-testid="twitter-share" data-title={title}>
+      {children}
+    </div>
+  ),
   LinkedinShareButton: ({ children }: any) => <div>{children}</div>,
-  FacebookShareButton: ({ children }: any) => <div>{children}</div>,
+  FacebookShareButton: ({ children, quote }: any) => (
+    <div data-testid="facebook-share" data-quote={quote}>
+      {children}
+    </div>
+  ),
   TwitterIcon: () => <svg data-testid="twitter-icon" />,
   LinkedinIcon: () => <svg data-testid="linkedin-icon" />,
   FacebookIcon: () => <svg data-testid="facebook-icon" />,
 }));
 
 import MesheryChart from './MesheryChart';
+
+const GENERIC_SHARE_MESSAGE =
+  'I ran a performance test on my service using @mesheryio with @smp_spec! Find out how fast your service is with';
+const SINGLE_RESULT_SHARE_MESSAGE =
+  'I achieved 100 RPS running my service at a P99.9 of 500 ms using @mesheryio with @smp_spec! Find out how fast your service is with';
+
+const expectShareMessage = (message: string) => {
+  expect(screen.getByTestId('twitter-share')).toHaveAttribute('data-title', message);
+  expect(screen.getByTestId('facebook-share')).toHaveAttribute('data-quote', message);
+};
 
 describe('MesheryChart', () => {
   beforeEach(() => {
@@ -111,6 +143,92 @@ describe('MesheryChart', () => {
     render(<MesheryChart rawdata={{}} hideTitle data={[{ StartTime: 1 }]} />);
     fireEvent.click(screen.getByLabelText('Share'));
     expect(screen.getByTestId('popper')).toBeInTheDocument();
+    expectShareMessage(SINGLE_RESULT_SHARE_MESSAGE);
+  });
+
+  it('opens the share popper for overlay (2-result) charts without throwing', () => {
+    render(<MesheryChart rawdata={{}} hideTitle data={[{ StartTime: 1 }, { StartTime: 2 }]} />);
+    expect(() => fireEvent.click(screen.getByLabelText('Share'))).not.toThrow();
+    expect(screen.getByTestId('popper')).toBeInTheDocument();
+    expectShareMessage(GENERIC_SHARE_MESSAGE);
+  });
+
+  it('opens the share popper for multi (3+ result) charts without throwing', () => {
+    render(
+      <MesheryChart
+        rawdata={{}}
+        hideTitle
+        data={[{ StartTime: 1 }, { StartTime: 2 }, { StartTime: 3 }]}
+      />,
+    );
+    expect(generateMock).toHaveBeenCalledWith(expect.objectContaining({ type: 'line' }));
+    expect(() => fireEvent.click(screen.getByLabelText('Share'))).not.toThrow();
+    expect(screen.getByTestId('popper')).toBeInTheDocument();
+    expectShareMessage(GENERIC_SHARE_MESSAGE);
+  });
+
+  it('does not regenerate the chart when rerendered with the same charted results', () => {
+    const rawResult = { mesheryId: 'res-1' };
+    const runnerResult = { StartTime: 1, DurationHistogram: {} };
+    const { rerender } = render(
+      <MesheryChart rawdata={[rawResult]} hideTitle data={[runnerResult]} />,
+    );
+    const generateCountAfterMount = generateMock.mock.calls.length;
+    expect(generateCountAfterMount).toBeGreaterThan(0);
+
+    rerender(<MesheryChart rawdata={[rawResult]} hideTitle data={[runnerResult]} />);
+    expect(generateMock.mock.calls.length).toBe(generateCountAfterMount);
+
+    rerender(
+      <MesheryChart
+        rawdata={[rawResult]}
+        hideTitle
+        data={[{ StartTime: 2, DurationHistogram: {} }]}
+      />,
+    );
+    expect(generateMock.mock.calls.length).toBeGreaterThan(generateCountAfterMount);
+  });
+
+  it('does not regenerate the chart when the share popper is toggled', () => {
+    render(<MesheryChart rawdata={{}} hideTitle data={[{ StartTime: 1 }]} />);
+    const generateCountAfterMount = generateMock.mock.calls.length;
+    expect(generateCountAfterMount).toBeGreaterThan(0);
+
+    fireEvent.click(screen.getByLabelText('Share'));
+
+    expect(generateMock.mock.calls.length).toBe(generateCountAfterMount);
+  });
+
+  it('shows the metadata of both results in an overlay chart', () => {
+    const { container } = render(
+      <MesheryChart rawdata={{}} hideTitle data={[{ StartTime: 1 }, { StartTime: 2 }]} />,
+    );
+    const text = container.textContent ?? '';
+    const order = ['Result A', 'rps 100', 'Result B', 'rps 200'].map((part) => text.indexOf(part));
+    expect(order).not.toContain(-1);
+    expect(order).toEqual([...order].sort((a, b) => a - b));
+  });
+
+  it('shows the metadata of every result in a multi chart', () => {
+    const { container } = render(
+      <MesheryChart
+        rawdata={{}}
+        hideTitle
+        data={[{ StartTime: 1 }, { StartTime: 2 }, { StartTime: 3 }]}
+      />,
+    );
+    const text = container.textContent ?? '';
+    const order = ['Result 1', 'rps 100', 'Result 2', 'rps 200', 'Result 3', 'rps 300'].map(
+      (part) => text.indexOf(part),
+    );
+    expect(order).not.toContain(-1);
+    expect(order).toEqual([...order].sort((a, b) => a - b));
+  });
+
+  it('does not label the metadata of a single result', () => {
+    render(<MesheryChart rawdata={{}} hideTitle data={[{ StartTime: 1 }]} />);
+    expect(screen.getByText(/rps 100/)).toBeInTheDocument();
+    expect(screen.queryByText('Result A')).not.toBeInTheDocument();
   });
 
   it('renders without crashing when data is undefined', () => {

@@ -85,3 +85,38 @@ func TestTruncateEventDescription(t *testing.T) {
 		})
 	}
 }
+
+func TestAppendStringField(t *testing.T) {
+	t.Run("appends to existing []string", func(t *testing.T) {
+		m := map[string]interface{}{"name": []string{"a.yaml"}}
+		appendStringField(m, "name", "b.yaml")
+		if got, ok := m["name"].([]string); !ok || len(got) != 2 || got[0] != "a.yaml" || got[1] != "b.yaml" {
+			t.Fatalf("unexpected name slice: %#v", m["name"])
+		}
+	})
+
+	t.Run("promotes existing string to []string", func(t *testing.T) {
+		m := map[string]interface{}{"name": "a.yaml"}
+		appendStringField(m, "name", "b.yaml")
+		if got, ok := m["name"].([]string); !ok || len(got) != 2 || got[0] != "a.yaml" || got[1] != "b.yaml" {
+			t.Fatalf("unexpected name slice: %#v", m["name"])
+		}
+	})
+
+	t.Run("handles nil or unexpected type without panicking", func(t *testing.T) {
+		m := map[string]interface{}{"name": nil, "entityType": 123}
+		appendStringField(m, "name", "b.yaml")
+		appendStringField(m, "entityType", "Component")
+		appendStringField(m, "missing", "c.yaml")
+
+		if got, ok := m["name"].([]string); !ok || len(got) != 1 || got[0] != "b.yaml" {
+			t.Fatalf("unexpected name slice: %#v", m["name"])
+		}
+		if got, ok := m["entityType"].([]string); !ok || len(got) != 1 || got[0] != "Component" {
+			t.Fatalf("unexpected entityType slice: %#v", m["entityType"])
+		}
+		if got, ok := m["missing"].([]string); !ok || len(got) != 1 || got[0] != "c.yaml" {
+			t.Fatalf("unexpected missing slice: %#v", m["missing"])
+		}
+	})
+}

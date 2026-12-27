@@ -313,8 +313,9 @@ func (h *Handler) DeleteContext(w http.ResponseWriter, req *http.Request, _ *mod
 	w.WriteHeader(http.StatusOK)
 }
 
-// loadContextsForDeletion obtains an unfiltered snapshot before the delete
-// transition, so cluster data is retained while any other context refers to it.
+// loadContextsForDeletion obtains an unfiltered, metadata-only snapshot before
+// the delete transition, so credential validation cannot hide a context while
+// cluster data is retained for any other context that refers to it.
 func loadContextsForDeletion(provider interface {
 	GetK8sContexts(token, page, pageSize, search, order, status string, withCredentials bool) ([]byte, error)
 }, token string) ([]*models.K8sContext, error) {
@@ -323,7 +324,7 @@ func loadContextsForDeletion(provider interface {
 	var expectedTotal int
 	seen := make(map[string]struct{})
 	for page := 0; ; page++ {
-		data, err := provider.GetK8sContexts(token, strconv.Itoa(page), strconv.Itoa(pageSize), "", "", "", true)
+		data, err := provider.GetK8sContexts(token, strconv.Itoa(page), strconv.Itoa(pageSize), "", "", "", false)
 		if err != nil {
 			return nil, err
 		}

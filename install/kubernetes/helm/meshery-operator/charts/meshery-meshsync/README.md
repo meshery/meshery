@@ -17,7 +17,7 @@ Meshery MeshSync
 | Key | Type | Default | Description |
 |-----|------|---------|-------------|
 | broker.name | string | `"meshery-broker"` |  |
-| broker.namespace | string | `"meshery"` |  |
+| broker.namespace | string | `""` | Namespace of the native Broker. Defaults to the Helm release namespace. |
 | name | string | `"meshery-meshsync"` |  |
 | replica | int | `1` |  |
 

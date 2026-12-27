@@ -69,7 +69,7 @@ function MetricExplorer({ connectionID, timeWindow, saving = false, onAdd }: Met
   const [debounced, setDebounced] = useState('');
   const [metric, setMetric] = useState('');
   const [expr, setExpr] = useState('');
-  const [title, setTitle] = useState('');
+  const [title, setTitle] = useState({ value: '', fromDiscovery: false });
   const [type, setType] = useState<string>('timeseries');
   const [unit, setUnit] = useState('');
   const [preview, setPreview] = useState<ChartSeries[] | null>(null);
@@ -104,8 +104,12 @@ function MetricExplorer({ connectionID, timeWindow, saving = false, onAdd }: Met
 
   const pickMetric = (name: string) => {
     setMetric(name);
-    if (!expr) setExpr(name);
-    if (!title) setTitle(name);
+    if (!expr) {
+      // A discovered name is literal data, including any Meshery time-macro spelling.
+      const literal = JSON.stringify(name).replaceAll('$', '\\u0024');
+      setExpr(`{__name__=${literal}}`);
+    }
+    if (!title.value) setTitle({ value: name, fromDiscovery: true });
   };
 
   const runPreview = async () => {
@@ -124,12 +128,17 @@ function MetricExplorer({ connectionID, timeWindow, saving = false, onAdd }: Met
     }
   };
 
-  const canAdd = !!onAdd && expr.trim() !== '' && title.trim() !== '';
+  const canAdd = !!onAdd && expr.trim() !== '' && title.value.trim() !== '';
   const addButtonState = saving ? { 'aria-disabled': true } : { disabled: !canAdd };
 
   const handleAdd = () => {
     if (!canAdd) return;
-    onAdd({ title: title.trim(), expr: expr.trim(), type, unit: unit.trim() || undefined });
+    onAdd({
+      title: title.fromDiscovery ? title.value : title.value.trim(),
+      expr: expr.trim(),
+      type,
+      unit: unit.trim() || undefined,
+    });
   };
 
   return (
@@ -243,8 +252,8 @@ function MetricExplorer({ connectionID, timeWindow, saving = false, onAdd }: Met
         size="small"
         label="Panel title"
         disabled={saving}
-        value={title}
-        onChange={(e) => setTitle(e.target.value)}
+        value={title.value}
+        onChange={(e) => setTitle({ value: e.target.value, fromDiscovery: false })}
         fullWidth
       />
       <Box sx={{ display: 'flex', gap: 1 }}>

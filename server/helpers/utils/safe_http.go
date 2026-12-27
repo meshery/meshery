@@ -155,8 +155,9 @@ func ValidateSafeURL(rawURL string) (*url.URL, error) {
 	return parsed, nil
 }
 
-// SafeDialContext returns a dial function that resolves hostnames and verifies
-// that every returned IP address is safe/public before establishing a TCP connection.
+// SafeDialContext returns a dial function that resolves hostnames, verifies
+// that every returned IP address is safe/public, and tries each validated IP
+// in order until a connection succeeds (bounded overall by timeout when > 0).
 // If allowPrivate is true (for testing only), private/loopback address filtering is bypassed.
 func SafeDialContext(timeout time.Duration, allowPrivate bool) func(ctx context.Context, network, addr string) (net.Conn, error) {
 	return safeDialContext(timeout, allowPrivate, net.DefaultResolver)
@@ -166,13 +167,25 @@ type ipResolver interface {
 	LookupIP(ctx context.Context, network, host string) ([]net.IP, error)
 }
 
+type contextDialer interface {
+	DialContext(ctx context.Context, network, address string) (net.Conn, error)
+}
+
 func safeDialContext(timeout time.Duration, allowPrivate bool, resolver ipResolver) func(ctx context.Context, network, addr string) (net.Conn, error) {
-	dialer := &net.Dialer{
+	return safeDialContextWithDialer(timeout, allowPrivate, resolver, &net.Dialer{
 		Timeout:   timeout,
 		KeepAlive: 30 * time.Second,
-	}
+	})
+}
 
+func safeDialContextWithDialer(timeout time.Duration, allowPrivate bool, resolver ipResolver, dialer contextDialer) func(ctx context.Context, network, addr string) (net.Conn, error) {
 	return func(ctx context.Context, network, addr string) (net.Conn, error) {
+		if timeout > 0 {
+			var cancel context.CancelFunc
+			ctx, cancel = context.WithTimeout(ctx, timeout)
+			defer cancel()
+		}
+
 		host, port, err := net.SplitHostPort(addr)
 		if err != nil {
 			return nil, fmt.Errorf("invalid network address %q: %w", addr, err)
@@ -200,9 +213,33 @@ func safeDialContext(timeout time.Duration, allowPrivate bool, resolver ipResolv
 			}
 		}
 
-		// Connect to the first resolved safe IP to pin the connection to the validated address.
-		targetAddr := net.JoinHostPort(ips[0].String(), port)
-		return dialer.DialContext(ctx, network, targetAddr)
+		var lastErr error
+		for i, ip := range ips {
+			targetAddr := net.JoinHostPort(ip.String(), port)
+			attemptCtx := ctx
+			var attemptCancel context.CancelFunc
+			if deadline, ok := ctx.Deadline(); ok {
+				remaining := time.Until(deadline)
+				if remaining <= 0 && lastErr != nil {
+					break
+				}
+				attemptTimeout := remaining / time.Duration(len(ips)-i)
+				attemptCtx, attemptCancel = context.WithTimeout(ctx, attemptTimeout)
+			}
+
+			conn, err := dialer.DialContext(attemptCtx, network, targetAddr)
+			if attemptCancel != nil {
+				attemptCancel()
+			}
+			if err == nil {
+				return conn, nil
+			}
+			lastErr = err
+			if ctx.Err() != nil {
+				break
+			}
+		}
+		return nil, lastErr
 	}
 }
 

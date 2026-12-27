@@ -135,16 +135,42 @@ func (h *Handler) GetUserCredentials(w http.ResponseWriter, req *http.Request, _
 	}
 	q := req.URL.Query()
 
-	page, _ := strconv.Atoi(q.Get("page"))
+	pageParam := q.Get("page")
+	page, err := strconv.Atoi(pageParam)
+	if pageParam != "" && err != nil {
+		writeMeshkitError(w, ErrInvalidPagingParam("page", pageParam), http.StatusBadRequest)
+		return
+	}
 	order := q.Get("order")
 	search := q.Get("search")
-	// The generated client sends the canonical camelCase pageSize; keep
-	// page_size as a legacy fallback so older callers keep working.
-	pageSizeParam := q.Get("pageSize")
+	// The generated client sends the canonical camelCase pageSize. The OpenAPI
+	// contract also documents pagesize as its deprecated alias, and page_size
+	// is kept as an older fallback so callers that adopted it keep working.
+	pageSizeParam, pageSizeName := q.Get("pageSize"), "pageSize"
 	if pageSizeParam == "" {
-		pageSizeParam = q.Get("page_size")
+		pageSizeParam, pageSizeName = q.Get("pagesize"), "pagesize"
 	}
-	pageSize, _ := strconv.Atoi(pageSizeParam)
+	if pageSizeParam == "" {
+		pageSizeParam, pageSizeName = q.Get("page_size"), "page_size"
+	}
+	pageSize, err := strconv.Atoi(pageSizeParam)
+	if pageSizeParam != "" && err != nil {
+		writeMeshkitError(w, ErrInvalidPagingParam(pageSizeName, pageSizeParam), http.StatusBadRequest)
+		return
+	}
+	// A malformed alias is still a malformed request, even when a
+	// higher-precedence spelling is present and selected.
+	for _, aliasParam := range []string{"pagesize", "page_size"} {
+		if aliasParam == pageSizeName {
+			continue
+		}
+		if alias := q.Get(aliasParam); alias != "" {
+			if _, aliasErr := strconv.Atoi(alias); aliasErr != nil {
+				writeMeshkitError(w, ErrInvalidPagingParam(aliasParam, alias), http.StatusBadRequest)
+				return
+			}
+		}
+	}
 
 	if pageSize > 25 {
 		pageSize = 25

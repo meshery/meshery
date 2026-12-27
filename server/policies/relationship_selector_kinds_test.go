@@ -10,14 +10,32 @@ import (
 )
 
 // knownUnmodelledSelectorKinds pins selectors, keyed `<model>/<kind>`, whose
-// kind is not modelled by the model they name at all, as opposed to being a
-// misspelling of a kind it does model. Whether to drop these selectors or add
-// the missing components is a maintainer decision tracked in
-// meshery/meshery#23093. They are pinned rather than ignored: each pinned kind
-// must still be missing from its model, so modelling one forces its removal
-// here. Keys use the registered model name, so they stay valid whether a
-// selector spells that name exactly or matches it through matchName.
+// kind the named model does not model under that spelling: either a kind it
+// does not model at all (whether to drop those selectors or add the missing
+// components is tracked in meshery/meshery#23093), or a legacy spelling of one
+// it does model (pending the Integrations-sheet fix in meshery/meshery#25107).
+// They are pinned rather than ignored: each pinned kind must still match no
+// component kind of its model, so modelling a pinned spelling forces its
+// removal here. Keys use the registered model name, so they stay valid whether
+// a selector spells that name exactly or matches it through matchName.
 var knownUnmodelledSelectorKinds = map[string]bool{
+	// Kinds the model sync writes under a spelling the model does not register
+	// ("Taskdefination" for TaskDefinition, "Api" for API, "NamespaceTopic" for
+	// NamespacesTopic), pending the Integrations-sheet correction tracked in
+	// meshery/meshery#25107. Unlike the entries below, the model does register
+	// the kind under a different spelling.
+	"aws-apigatewayv2-controller/Api":                true,
+	"aws-apigatewayv2-controller/ApiMapping":         true,
+	"aws-ec2-controller/TransitGatewayVpcAttachment": true,
+	"aws-ecs-controller/Taskdefination":              true,
+	"azure-compute/virtualMachineScaleSet":           true,
+	"azure-service-bus/NamespaceTopic":               true,
+	"azure-service-bus/NamespaceTopicsSubscription":  true,
+	"azure-storage/StorageAccountBlobService":        true,
+	"azure-storage/StorageAccountFileService":        true,
+	"azure-storage/StorageAccountQueueService":       true,
+	"azure-storage/StorageAccountTableService":       true,
+
 	"aws-applicationautoscaling-controller/AdoptedResource": true,
 	"aws-cloudfront-controller/AdoptedResource":             true,
 	"aws-cloudtrail-controller/AdoptedResource":             true,
