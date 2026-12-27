@@ -7,7 +7,7 @@ import (
 	"github.com/meshery/meshkit/errors"
 )
 
-func callErrorConstructor(fn func() error) (result error, recovered any) {
+func callErrorConstructor(fn func() error) (recovered any, result error) {
 	defer func() {
 		recovered = recover()
 	}()
@@ -28,7 +28,7 @@ func TestErrorConstructorsHandleNilUnderlyingError(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got, recovered := callErrorConstructor(tt.fn)
+			recovered, got := callErrorConstructor(tt.fn)
 			if recovered != nil {
 				t.Errorf("constructor panicked with nil underlying error: %v", recovered)
 				return
