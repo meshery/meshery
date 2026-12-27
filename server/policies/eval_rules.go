@@ -684,7 +684,7 @@ func relationshipAlreadyExists(design *pattern.PatternFile, rel *relationship.Re
 func matchValues(fromValue, toValue interface{}, strategy string) bool {
 	switch strategy {
 	case "equal":
-		return jsonEquivalent(fromValue, toValue)
+		return deepEqual(fromValue, toValue)
 	case "equal_as_strings":
 		return fmt.Sprintf("%v", fromValue) == fmt.Sprintf("%v", toValue)
 	case "to_contains_from":
@@ -692,7 +692,7 @@ func matchValues(fromValue, toValue interface{}, strategy string) bool {
 	case "not_null":
 		return fromValue != nil && toValue != nil
 	default:
-		return jsonEquivalent(fromValue, toValue)
+		return deepEqual(fromValue, toValue)
 	}
 }
 
@@ -711,15 +711,9 @@ func objectSubset(toValue, fromValue interface{}) bool {
 	if fromValue == nil {
 		return true
 	}
-	if isNilValue(fromValue) {
-		return true
-	}
 	fromMap, fromOk := asStringInterfaceMap(fromValue)
 	toMap, toOk := asStringInterfaceMap(toValue)
 	if fromOk && toOk {
-		if (fromMap == nil) != (toMap == nil) {
-			return false
-		}
 		for k, fv := range fromMap {
 			tv, exists := toMap[k]
 			if !exists || !objectSubset(tv, fv) {
@@ -728,20 +722,7 @@ func objectSubset(toValue, fromValue interface{}) bool {
 		}
 		return true
 	}
-	fromSlice, fromOk := asInterfaceSlice(fromValue)
-	toSlice, toOk := asInterfaceSlice(toValue)
-	if fromOk && toOk {
-		if (fromSlice == nil) != (toSlice == nil) || len(fromSlice) != len(toSlice) {
-			return false
-		}
-		for i, fv := range fromSlice {
-			if !jsonEquivalent(toSlice[i], fv) {
-				return false
-			}
-		}
-		return true
-	}
-	return jsonEquivalent(fromValue, toValue)
+	return deepEqual(fromValue, toValue)
 }
 
 // buildIdentifiedRelationship builds an identified relationship declaration

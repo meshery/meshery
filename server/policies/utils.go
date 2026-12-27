@@ -1,10 +1,8 @@
 package policies
 
 import (
-	"bytes"
 	"encoding/json"
 	"fmt"
-	"math/big"
 	"reflect"
 	"regexp"
 	"strconv"
@@ -26,47 +24,31 @@ func objectGetNested(obj interface{}, path []string, defaultValue interface{}) i
 
 	current := obj
 	for _, key := range path {
-		value := reflect.ValueOf(current)
-		for value.IsValid() && (value.Kind() == reflect.Interface || value.Kind() == reflect.Pointer) {
-			if value.IsNil() {
+		switch m := current.(type) {
+		case map[string]interface{}:
+			val, ok := m[key]
+			if !ok {
 				return defaultValue
 			}
-			value = value.Elem()
-		}
-		if !value.IsValid() {
-			return defaultValue
-		}
-		switch value.Kind() {
-		case reflect.Map:
-			if value.Type().Key().Kind() != reflect.String {
+			current = val
+		case map[string]string:
+			val, ok := m[key]
+			if !ok {
 				return defaultValue
 			}
-			mapKey := reflect.New(value.Type().Key()).Elem()
-			mapKey.SetString(key)
-			mapValue := value.MapIndex(mapKey)
-			if !mapValue.IsValid() {
-				return defaultValue
-			}
-			current = mapValue.Interface()
-		case reflect.Slice, reflect.Array:
-			if value.Kind() == reflect.Slice && value.Type().Elem().Kind() == reflect.Uint8 {
-				return defaultValue
-			}
+			current = val
+		case []interface{}:
 			idx, err := strconv.Atoi(key)
-			if err != nil || idx < 0 || idx >= value.Len() {
+			if err != nil || idx < 0 || idx >= len(m) {
 				return defaultValue
 			}
-			current = value.Index(idx).Interface()
-		case reflect.Struct:
-			normalized, ok := asStringInterfaceMap(value.Interface())
-			if !ok || normalized == nil {
+			current = m[idx]
+		case []string:
+			idx, err := strconv.Atoi(key)
+			if err != nil || idx < 0 || idx >= len(m) {
 				return defaultValue
 			}
-			next, exists := normalized[key]
-			if !exists {
-				return defaultValue
-			}
-			current = next
+			current = m[idx]
 		default:
 			return defaultValue
 		}
@@ -75,76 +57,21 @@ func objectGetNested(obj interface{}, path []string, defaultValue interface{}) i
 	return current
 }
 
-// asStringInterfaceMap normalizes string-keyed maps into map[string]interface{}.
+// asStringInterfaceMap normalizes string-keyed maps (such as map[string]string
+// from unmarshaled or meshsync-constructed configs) into map[string]interface{}.
 func asStringInterfaceMap(v interface{}) (map[string]interface{}, bool) {
-	value := reflect.ValueOf(v)
-	if !value.IsValid() {
-		return nil, false
-	}
-	for value.Kind() == reflect.Pointer {
-		if value.IsNil() {
-			return nil, true
-		}
-		value = value.Elem()
-	}
-	if value.Kind() == reflect.Map && value.Type().Key().Kind() == reflect.String {
-		if value.IsNil() {
-			return nil, true
-		}
-		out := make(map[string]interface{}, value.Len())
-		iter := value.MapRange()
-		for iter.Next() {
-			out[iter.Key().String()] = iter.Value().Interface()
+	switch m := v.(type) {
+	case map[string]interface{}:
+		return m, true
+	case map[string]string:
+		out := make(map[string]interface{}, len(m))
+		for k, val := range m {
+			out[k] = val
 		}
 		return out, true
-	}
-	if value.Kind() == reflect.Struct {
-		encoded, err := json.Marshal(value.Interface())
-		if err != nil {
-			return nil, false
-		}
-		decoded, err := decodeJSONValue(encoded)
-		if err != nil {
-			return nil, false
-		}
-		out, ok := decoded.(map[string]interface{})
-		if !ok {
-			return nil, false
-		}
-		return out, true
-	}
-	return nil, false
-}
-
-func isNilValue(v interface{}) bool {
-	value := reflect.ValueOf(v)
-	if !value.IsValid() {
-		return true
-	}
-	switch value.Kind() {
-	case reflect.Chan, reflect.Func, reflect.Interface, reflect.Map, reflect.Pointer, reflect.Slice:
-		return value.IsNil()
 	default:
-		return false
-	}
-}
-
-func asInterfaceSlice(v interface{}) ([]interface{}, bool) {
-	value := reflect.ValueOf(v)
-	if !value.IsValid() || (value.Kind() != reflect.Slice && value.Kind() != reflect.Array) {
 		return nil, false
 	}
-	if value.Kind() == reflect.Slice && value.Type().Elem().Kind() == reflect.Uint8 {
-		return nil, false
-	}
-	if value.Kind() == reflect.Slice && value.IsNil() {
-		return nil, true
-	}
-	out := make([]interface{}, value.Len())
-	for i := range out {
-		out[i] = value.Index(i).Interface()
-	}
-	return out, true
 }
 
 // popFirst returns a new slice without the first element.
@@ -274,7 +201,7 @@ func resolvePaths(path []string, obj map[string]interface{}) [][]string {
 	suffix := path[wildcardIdx+1:]
 
 	val := objectGetNested(obj, prefix, nil)
-	arr, ok := asInterfaceSlice(val)
+	arr, ok := val.([]interface{})
 
 	if !ok || len(arr) == 0 {
 		concretePath := make([]string, 0, len(path))
@@ -298,132 +225,7 @@ func resolvePaths(path []string, obj map[string]interface{}) [][]string {
 
 // deepEqual does a deep comparison of two interface{} values.
 func deepEqual(a, b interface{}) bool {
-	return jsonEquivalent(a, b)
-}
-
-func jsonEquivalent(a, b interface{}) bool {
-	if reflect.DeepEqual(a, b) {
-		return true
-	}
-	if scalarEquivalent, comparable := jsonScalarEquivalent(a, b); comparable {
-		return scalarEquivalent
-	}
-	aJSON, aErr := json.Marshal(a)
-	bJSON, bErr := json.Marshal(b)
-	if aErr != nil || bErr != nil {
-		return reflect.DeepEqual(a, b)
-	}
-	aValue, aErr := decodeJSONValue(aJSON)
-	bValue, bErr := decodeJSONValue(bJSON)
-	if aErr != nil || bErr != nil {
-		return reflect.DeepEqual(a, b)
-	}
-	return jsonValuesEquivalent(aValue, bValue)
-}
-
-func decodeJSONValue(data []byte) (interface{}, error) {
-	var value interface{}
-	decoder := json.NewDecoder(bytes.NewReader(data))
-	decoder.UseNumber()
-	err := decoder.Decode(&value)
-	return value, err
-}
-
-func jsonScalarEquivalent(a, b interface{}) (bool, bool) {
-	if a == nil || b == nil {
-		return a == nil && b == nil, true
-	}
-	switch aValue := a.(type) {
-	case string:
-		bValue, ok := b.(string)
-		return ok && aValue == bValue, true
-	case bool:
-		bValue, ok := b.(bool)
-		return ok && aValue == bValue, true
-	case json.Number:
-		bValue, ok := jsonNumberValue(b)
-		if !ok {
-			return false, true
-		}
-		return exactJSONNumbers(string(aValue), bValue), true
-	}
-	aNumber, aOK := jsonNumberValue(a)
-	bNumber, bOK := jsonNumberValue(b)
-	if aOK && bOK {
-		return exactJSONNumbers(aNumber, bNumber), true
-	}
-	aKind := reflect.TypeOf(a).Kind()
-	bKind := reflect.TypeOf(b).Kind()
-	if (aKind == reflect.String || bKind == reflect.String) ||
-		(aKind == reflect.Bool || bKind == reflect.Bool) {
-		return false, true
-	}
-	return false, false
-}
-
-func jsonNumberValue(v interface{}) (string, bool) {
-	if number, ok := v.(json.Number); ok {
-		return string(number), true
-	}
-	value := reflect.ValueOf(v)
-	switch value.Kind() {
-	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
-		return strconv.FormatInt(value.Int(), 10), true
-	case reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64, reflect.Uintptr:
-		return strconv.FormatUint(value.Uint(), 10), true
-	case reflect.Float32:
-		encoded, err := json.Marshal(value.Interface())
-		return string(encoded), err == nil
-	case reflect.Float64:
-		encoded, err := json.Marshal(value.Interface())
-		return string(encoded), err == nil
-	default:
-		return "", false
-	}
-}
-
-func exactJSONNumbers(a, b string) bool {
-	aNumber, aOK := new(big.Rat).SetString(a)
-	bNumber, bOK := new(big.Rat).SetString(b)
-	return aOK && bOK && aNumber.Cmp(bNumber) == 0
-}
-
-func jsonValuesEquivalent(a, b interface{}) bool {
-	switch aValue := a.(type) {
-	case json.Number:
-		bValue, ok := b.(json.Number)
-		if !ok {
-			return false
-		}
-		aNumber, aOK := new(big.Rat).SetString(string(aValue))
-		bNumber, bOK := new(big.Rat).SetString(string(bValue))
-		return aOK && bOK && aNumber.Cmp(bNumber) == 0
-	case []interface{}:
-		bValue, ok := b.([]interface{})
-		if !ok || len(aValue) != len(bValue) {
-			return false
-		}
-		for i := range aValue {
-			if !jsonValuesEquivalent(aValue[i], bValue[i]) {
-				return false
-			}
-		}
-		return true
-	case map[string]interface{}:
-		bValue, ok := b.(map[string]interface{})
-		if !ok || len(aValue) != len(bValue) {
-			return false
-		}
-		for key, aMember := range aValue {
-			bMember, ok := bValue[key]
-			if !ok || !jsonValuesEquivalent(aMember, bMember) {
-				return false
-			}
-		}
-		return true
-	default:
-		return reflect.DeepEqual(a, b)
-	}
+	return reflect.DeepEqual(a, b)
 }
 
 // uuidFromString parses a UUID from a string, returning zero UUID on error.
