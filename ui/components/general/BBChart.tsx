@@ -19,6 +19,8 @@ const BBChart = ({ options }: { options: ChartOptions }) => {
         ref={chartRef}
         style={{ width: '100%' }}
         onClick={(e) => {
+          // preventDefault stops an enclosing link from being followed;
+          // stopPropagation alone does not.
           e.preventDefault();
           e.stopPropagation();
         }}

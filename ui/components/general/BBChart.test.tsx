@@ -54,7 +54,9 @@ describe('BBChart', () => {
         <BBChart options={{} as any} />
       </a>,
     );
-    const notPrevented = fireEvent.click(container.querySelector('div[style*="width"]')!);
+    const chart = container.querySelector('div[style*="width"]');
+    expect(chart).not.toBeNull();
+    const notPrevented = fireEvent.click(chart!);
     expect(notPrevented).toBe(false);
     expect(onLinkClick).not.toHaveBeenCalled();
   });
