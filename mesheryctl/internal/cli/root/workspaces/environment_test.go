@@ -46,8 +46,6 @@ func TestWorkspaceEnvironment(t *testing.T) {
 	removeUsage := "Usage: mesheryctl workspace environment remove [workspaceId] [environmentId]\nRun 'mesheryctl workspace environment remove --help' to see detailed help message"
 	pairPath := fmt.Sprintf("/api/workspaces/%s/environments/%s", workspaceTestID, workspaceTestEnvID)
 
-	errorBody := utils.NewGoldenFile(t, "workspace.environment.error.response.golden", filepath.Join(currDir, "fixtures")).Load()
-
 	tests := []utils.MesheryCommandTest{
 		{
 			Name:          "no subcommand is an error",
@@ -140,7 +138,7 @@ func TestWorkspaceEnvironment(t *testing.T) {
 			URL:            pairPath,
 			Fixture:        "workspace.environment.error.response.golden",
 			ExpectError:    true,
-			ExpectedError:  utils.ErrMesheryServerInternalError(errors.New(errorBody)),
+			ExpectedError:  utils.ErrMesheryServerInternalError(errors.New("Unable to remove an environment from workspace: environment not found (meshery-server-1457)")),
 		},
 		{
 			Name:          "remove without IDs",
