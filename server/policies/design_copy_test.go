@@ -1,7 +1,15 @@
 package policies
 
 import (
+	"context"
 	"testing"
+
+	"github.com/gofrs/uuid"
+	"github.com/meshery/meshkit/logger"
+	"github.com/meshery/schemas/models/v1beta1/component"
+	modelv1beta1 "github.com/meshery/schemas/models/v1beta1/model"
+	"github.com/meshery/schemas/models/v1beta1/pattern"
+	"github.com/meshery/schemas/models/v1beta2/relationship"
 )
 
 func TestApplyActionsCopiesOnlyModifiedObjects(t *testing.T) {
@@ -49,5 +57,57 @@ func BenchmarkApplyActionsLargeDesign(b *testing.B) {
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
 		_, _ = applyActionsToDesign(design, actions)
+	}
+}
+
+func TestEvaluatePreservesTypedLabelMapsWithoutFullCopy(t *testing.T) {
+	relDef := loadTagSetsDefinition(t)
+	typedLabels := func() map[string]interface{} {
+		return map[string]interface{}{
+			"metadata": map[string]interface{}{
+				"labels": map[string]string{"app": "web"},
+			},
+		}
+	}
+	compA := tagSetComponent("a", typedLabels())
+	compB := tagSetComponent("b", typedLabels())
+
+	invalidRelID, _ := uuid.FromString("00000000-0000-0000-0000-0000000000a3")
+	invalidRel := &relationship.RelationshipDefinition{
+		ID:               invalidRelID,
+		Kind:             "edge",
+		RelationshipType: "non-binding",
+		SubType:          "mount",
+		Model:            modelv1beta1.ModelReference{Name: "kubernetes"},
+	}
+	setRelStatus(invalidRel, StatusApproved)
+
+	log, err := logger.New("test", logger.Options{Format: logger.SyslogLogFormat})
+	if err != nil {
+		t.Fatalf("logger.New failed: %v", err)
+	}
+	resp, err := NewGoEngine(log).EvaluateDesign(
+		context.Background(),
+		pattern.PatternFile{
+			SchemaVersion: "designs.meshery.io/v1beta1",
+			Name:          "typed-labels",
+			Components:    []*component.ComponentDefinition{compA, compB},
+			Relationships: []*relationship.RelationshipDefinition{invalidRel},
+		},
+		[]*relationship.RelationshipDefinition{relDef},
+	)
+	if err != nil {
+		t.Fatalf("EvaluateDesign failed: %v", err)
+	}
+
+	found := false
+	for _, r := range resp.Design.Relationships {
+		if r.RelationshipType == relDef.RelationshipType && getRelStatus(r) != StatusDeleted {
+			found = true
+			break
+		}
+	}
+	if !found {
+		t.Fatalf("expected matchlabels relationship to be identified for map[string]string labels")
 	}
 }

@@ -31,7 +31,19 @@ func objectGetNested(obj interface{}, path []string, defaultValue interface{}) i
 				return defaultValue
 			}
 			current = val
+		case map[string]string:
+			val, ok := m[key]
+			if !ok {
+				return defaultValue
+			}
+			current = val
 		case []interface{}:
+			idx, err := strconv.Atoi(key)
+			if err != nil || idx < 0 || idx >= len(m) {
+				return defaultValue
+			}
+			current = m[idx]
+		case []string:
 			idx, err := strconv.Atoi(key)
 			if err != nil || idx < 0 || idx >= len(m) {
 				return defaultValue
@@ -43,6 +55,23 @@ func objectGetNested(obj interface{}, path []string, defaultValue interface{}) i
 	}
 
 	return current
+}
+
+// asStringInterfaceMap normalizes string-keyed maps (such as map[string]string
+// from unmarshaled or meshsync-constructed configs) into map[string]interface{}.
+func asStringInterfaceMap(v interface{}) (map[string]interface{}, bool) {
+	switch m := v.(type) {
+	case map[string]interface{}:
+		return m, true
+	case map[string]string:
+		out := make(map[string]interface{}, len(m))
+		for k, val := range m {
+			out[k] = val
+		}
+		return out, true
+	default:
+		return nil, false
+	}
 }
 
 // popFirst returns a new slice without the first element.
