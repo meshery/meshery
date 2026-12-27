@@ -511,7 +511,7 @@ describe('Additional overlap scenarios', () => {
     expect(result.current.designId).toBe('fresh');
   });
 
-  it('remaps earlier IDs across successive copies only until another document opens', async () => {
+  it('keeps top-level identity bound to the open document across successive copies and another open', async () => {
     const { load, result } = await renderLifecycle();
     await load('alpha');
     await resolveSave(startSave(result));
@@ -520,14 +520,203 @@ describe('Additional overlap scenarios', () => {
       saving.resolve([{ id: 'second' }]);
       await saving.pending;
     });
-    for (const id of ['alpha', 'copy']) {
+    for (const id of ['alpha', 'copy', 'unrelated']) {
       const yamlData = `id: ${id}\nname: Draft\ncomponents: []`;
       act(() => result.current.updateDesignData({ yamlData }));
       expect(result.current.designJson).toEqual({ ...expectedDesign('Draft'), id: 'second' });
       expect(result.current.designYaml).toBe(yamlData);
     }
     await load('bravo');
-    act(() => result.current.updateDesignData({ yamlData: 'id: alpha\nname: Imported' }));
-    expect(result.current.designJson).toEqual({ id: 'alpha', name: 'Imported' });
+    const importedYaml = 'id: alpha\nname: Imported\ncomponents: []';
+    act(() => result.current.updateDesignData({ yamlData: importedYaml }));
+    expect(result.current.designJson).toEqual({ id: 'bravo', ...expectedDesign('Imported') });
+    expect(result.current.designYaml).toBe(importedYaml);
+  });
+});
+
+describe('UUID equivalence and single-owner document identity', () => {
+  const UUID_A_LOWER = '550e8400-e29b-41d4-a716-446655440000';
+  const UUID_A_UPPER = '550E8400-E29B-41D4-A716-446655440000';
+  const UUID_A_MIXED = '550E8400-e29b-41D4-a716-446655440000';
+  const UUID_B_LOWER = '660e8400-e29b-41d4-a716-446655440000';
+
+  it('detaches a same-UUID reopen that uses a different letter case', async () => {
+    const { load, result } = await renderLifecycle();
+    await load(UUID_A_LOWER, 'Alpha');
+    const deletion = startDelete(result);
+
+    await load(UUID_A_UPPER, 'Reopened Alpha');
+    await deletion.finish();
+
+    expect(result.current.designId).toBeUndefined();
+    expect(result.current.designJson).toEqual(expectedDesign('Reopened Alpha'));
+    save.mockReturnValueOnce({ unwrap: async () => [{ id: UUID_B_LOWER }] });
+    await act(async () => {
+      await result.current.designSave();
+    });
+    expect(save).toHaveBeenLastCalledWith({
+      updateBody: {
+        id: undefined,
+        name: 'Reopened Alpha',
+        design_file: expectedDesign('Reopened Alpha'),
+      },
+    });
+  });
+
+  it('detaches embedded YAML UUID matching the deleted route UUID in another case', async () => {
+    const { load, result } = await renderLifecycle();
+    await load(UUID_A_LOWER, 'Alpha');
+    const deletion = startDelete(result);
+    const yamlData = `id: ${UUID_A_MIXED}\nname: Edited Alpha\ncomponents: []`;
+    act(() => result.current.updateDesignData({ yamlData }));
+
+    await deletion.finish();
+
+    expect(result.current.designId).toBeUndefined();
+    expect(result.current.designJson).toEqual(expectedDesign('Edited Alpha'));
+    expect(result.current.designYaml).toBe(yamlData);
+    save.mockReturnValueOnce({ unwrap: async () => [{ id: UUID_B_LOWER }] });
+    await act(async () => {
+      await result.current.designSave();
+    });
+    expect(save).toHaveBeenLastCalledWith({
+      updateBody: {
+        id: undefined,
+        name: 'Edited Alpha',
+        design_file: expectedDesign('Edited Alpha'),
+      },
+    });
+  });
+
+  it('ignores a pending load of a deleted UUID even when letter case differs', async () => {
+    const { load, result } = await renderLifecycle();
+    await load(UUID_A_LOWER, 'Alpha');
+    const deletion = startDelete(result);
+    const loading = startLoad(result, UUID_A_UPPER);
+
+    await deletion.finish();
+    await resolveLoad(loading, 'Stale Alpha');
+
+    expect(result.current.designId).toBeUndefined();
+    expect(result.current.designJson).toEqual(untitledDesign);
+  });
+
+  it('preserves case sensitivity for non-UUID identifiers on reopen', async () => {
+    const { load, result } = await renderLifecycle();
+    await load('alpha', 'Lower');
+    const deletion = startDelete(result);
+
+    await load('Alpha', 'Upper');
+    await deletion.finish();
+
+    expect(result.current.designId).toBe('Alpha');
+    expect(result.current.designJson).toEqual({ id: 'Alpha', ...expectedDesign('Upper') });
+  });
+
+  it.each([
+    ['valid YAML edited before delete finishes', false],
+    ['unfinished YAML completed after delete finishes', true],
+  ])(
+    'prevents a different embedded UUID from targeting another design on Save (%s)',
+    async (_label, finishAfterDelete) => {
+      const { load, result } = await renderLifecycle();
+      await load(UUID_A_LOWER, 'Alpha');
+      const deletion = startDelete(result);
+      const validYaml = [
+        `id: ${UUID_B_LOWER}`,
+        'name: Copied Draft',
+        'components:',
+        '  - id: comp-1',
+        '    displayName: Web',
+        'relationships:',
+        '  - id: rel-1',
+      ].join('\n');
+      const pendingYaml = validYaml + '\n    selectors: [';
+      act(() =>
+        result.current.updateDesignData({ yamlData: finishAfterDelete ? pendingYaml : validYaml }),
+      );
+
+      await deletion.finish();
+
+      if (finishAfterDelete) {
+        act(() => result.current.updateDesignData({ yamlData: validYaml }));
+      }
+
+      const expectedNested = {
+        name: 'Copied Draft',
+        components: [{ id: 'comp-1', displayName: 'Web' }],
+        relationships: [{ id: 'rel-1' }],
+      };
+      expect(result.current.designId).toBeUndefined();
+      expect(result.current.designJson).toStrictEqual(expectedNested);
+      save.mockReturnValueOnce({ unwrap: async () => [{ id: 'fresh-id' }] });
+      await act(async () => {
+        await result.current.designSave();
+      });
+      expect(save).toHaveBeenLastCalledWith({
+        updateBody: {
+          id: undefined,
+          name: 'Copied Draft',
+          design_file: expectedNested,
+        },
+      });
+    },
+  );
+
+  it('strips top-level ID from YAML pasted into a fresh unsaved draft while keeping nested IDs', async () => {
+    const { result } = await renderLifecycle();
+    const yamlData = [
+      `id: ${UUID_B_LOWER}`,
+      'name: Pasted Draft',
+      'components:',
+      '  - id: comp-1',
+      'relationships:',
+      '  - id: rel-1',
+    ].join('\n');
+    act(() => result.current.updateDesignData({ yamlData }));
+
+    const expected = {
+      name: 'Pasted Draft',
+      components: [{ id: 'comp-1' }],
+      relationships: [{ id: 'rel-1' }],
+    };
+    expect(result.current.designId).toBeUndefined();
+    expect(result.current.designJson).toStrictEqual(expected);
+    expect(result.current.designYaml).toBe(yamlData);
+    save.mockReturnValueOnce({ unwrap: async () => [{ id: 'new-id' }] });
+    await act(async () => {
+      await result.current.designSave();
+    });
+    expect(save).toHaveBeenLastCalledWith({
+      updateBody: {
+        id: undefined,
+        name: 'Pasted Draft',
+        design_file: expected,
+      },
+    });
+  });
+
+  it('keeps top-level ID aligned even if updateDesignData runs in the same tick as delete completion', async () => {
+    const { load, result } = await renderLifecycle();
+    await load(UUID_A_LOWER, 'Alpha');
+    let resolveDelete!: () => void;
+    const pendingDelete = new Promise<void>((done) => {
+      resolveDelete = done;
+    });
+    remove.mockReturnValueOnce({ unwrap: () => pendingDelete });
+    let deletion!: Promise<void>;
+    act(() => {
+      deletion = result.current.designDelete();
+      result.current.updateDesignName('Edited Alpha');
+    });
+    await act(async () => {
+      resolveDelete();
+      await deletion;
+      result.current.updateDesignData({
+        yamlData: `id: ${UUID_A_LOWER}\nname: Restored\ncomponents: []`,
+      });
+    });
+    expect(result.current.designId).toBeUndefined();
+    expect(result.current.designJson).toStrictEqual(expectedDesign('Restored'));
   });
 });

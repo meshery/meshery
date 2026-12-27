@@ -12,16 +12,32 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+function normalizeDesignId(id: string): string {
+  return UUID_RE.test(id) ? id.toLowerCase() : id;
+}
+
+function isSameDesignId(a?: string, b?: string): boolean {
+  if (!a || !b) return false;
+  return normalizeDesignId(a) === normalizeDesignId(b);
+}
+
+function alignTopLevelId<T extends Record<string, any>>(doc: T, id?: string): Record<string, any> {
+  if (!('id' in doc)) return doc;
+  if (id) return doc.id === id ? doc : { ...doc, id };
+  const { id: _id, ...rest } = doc;
+  return rest;
+}
+
 function untitledDesign() {
   return { name: 'Untitled Design', components: [], schemaVersion: 'designs.meshery.io/v1beta1' };
 }
 
 export default function useDesignLifecycle() {
   // A successful load opens a new document, even when reopening the same ID.
-  const openDesign = useRef<{ revision: number; id?: string; detachedIds: Set<string> }>({
-    revision: 0,
-    detachedIds: new Set(),
-  });
+  // openDesign.current.id is the sole owner of top-level document identity.
+  const openDesign = useRef<{ revision: number; id?: string }>({ revision: 0 });
   const latestLoad = useRef<{ id: string } | null>(null);
   const mutationLock = useRef(false);
   const [isMutating, setIsMutating] = useState(false);
@@ -41,9 +57,9 @@ export default function useDesignLifecycle() {
   }
 
   function openDocument(id, document) {
-    openDesign.current = { id, revision: 0, detachedIds: new Set() };
+    openDesign.current = { id, revision: 0 };
     setDesignId(id);
-    setDesignJson(document);
+    setDesignJson(isPlainObject(document) ? alignTopLevelId(document, id) : document);
     setRawYaml(undefined);
   }
 
@@ -136,21 +152,23 @@ export default function useDesignLifecycle() {
 
   function saveDesign(asCopy: boolean) {
     const opened = openDesign.current;
-    const id = asCopy ? designJson.id : designId;
+    const currentId = opened.id;
+    const requestName = designJson.name;
+    const requestDoc = alignTopLevelId(designJson, currentId);
+    const id = currentId ? (asCopy ? requestDoc.id : currentId) : undefined;
     return mutate(async () => {
       try {
         const data = await updatePatternFile({
-          updateBody: { id, name: designJson.name, design_file: designJson },
+          updateBody: { id, name: requestName, design_file: requestDoc },
         }).unwrap();
         if (asCopy && openDesign.current === opened) {
           const savedId = data[0].id;
-          if (designId && designId !== savedId) opened.detachedIds.add(designId);
           opened.id = savedId;
           setDesignId(savedId);
-          setDesignJson((draft) => (draft.id ? { ...draft, id: savedId } : draft));
+          setDesignJson((draft) => alignTopLevelId(draft, savedId));
         }
         notify({
-          message: `"${designJson.name}" ${asCopy ? 'saved' : 'updated'}`,
+          message: `"${requestName}" ${asCopy ? 'saved' : 'updated'}`,
           event_type: EVENT_TYPES.SUCCESS,
         });
       } catch (err) {
@@ -165,26 +183,23 @@ export default function useDesignLifecycle() {
 
   function designDelete() {
     const opened = openDesign.current;
+    const targetId = opened.id;
+    const targetName = designJson.name;
     const revision = opened.revision;
     return mutate(async () => {
       try {
-        await deletePatternFile({ id: designId }).unwrap();
-        notify({ message: `Design "${designJson.name}" Deleted`, event_type: EVENT_TYPES.SUCCESS });
-        if (latestLoad.current?.id === designId) latestLoad.current = null;
+        await deletePatternFile({ id: targetId }).unwrap();
+        notify({ message: `Design "${targetName}" Deleted`, event_type: EVENT_TYPES.SUCCESS });
+        if (isSameDesignId(latestLoad.current?.id, targetId)) latestLoad.current = null;
         if (opened === openDesign.current && opened.revision === revision) {
           openDocument(undefined, untitledDesign());
           return;
         }
         // Keep edits and same-ID reopens as drafts. Leave another design alone.
-        if (!designId || openDesign.current.id !== designId) return;
-        openDesign.current.detachedIds.add(designId);
+        if (!targetId || !isSameDesignId(openDesign.current.id, targetId)) return;
         delete openDesign.current.id;
         setDesignId(undefined);
-        setDesignJson((draft) => {
-          if (draft.id !== designId) return draft;
-          const { id: _id, ...rest } = draft;
-          return rest;
-        });
+        setDesignJson((draft) => alignTopLevelId(draft, undefined));
       } catch (err) {
         notify({
           message: 'failed to delete design file',
@@ -234,13 +249,9 @@ export default function useDesignLifecycle() {
     // reads designJson.name, so anything else also keeps the last valid design
     // (#25359).
     if (!isPlainObject(designData)) return;
-    // An in-progress YAML buffer can still contain an old persisted ID.
-    // The open document owns the binding, even after Save As or deletion.
-    if (typeof designData.id === 'string' && openDesign.current.detachedIds.has(designData.id)) {
-      if (designId) designData.id = designId;
-      else delete designData.id;
-    }
-    setDesignJson(designData);
+    // The open document owns the top-level persisted ID, never raw YAML text.
+    // Nested component and relationship IDs are preserved untouched.
+    setDesignJson(alignTopLevelId(designData, openDesign.current.id));
   };
   return {
     designJson,
