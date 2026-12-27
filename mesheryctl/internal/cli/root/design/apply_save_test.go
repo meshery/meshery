@@ -174,6 +174,32 @@ func TestApplySavesArchiveThenDeploysSavedDesign(t *testing.T) {
 	assert.Equal(t, savedDesignID, deployed.PatternID)
 }
 
+func TestApplyRejectsImportWithNilSavedDesignID(t *testing.T) {
+	testContext := utils.InitTestEnvironment(t)
+	defer utils.StopMockery(t)
+	_ = utils.SetupMeshkitLoggerTesting(t, false)
+	utils.TokenFlag = utils.GetToken(t)
+
+	content := sampleDesign(t)
+	requests := mockDesignServer(t, testContext.BaseURL, content)
+	httpmock.RegisterResponder("POST", testContext.BaseURL+"/api/pattern/import",
+		func(req *http.Request) (*http.Response, error) {
+			requests.calls = append(requests.calls, "import")
+			return httpmock.NewStringResponse(http.StatusOK,
+				`[{"id":"00000000-0000-0000-0000-000000000000","name":"saved","patternFile":"name: SavedDesign\n"}]`), nil
+		})
+
+	_, filename, _, _ := runtime.Caller(0)
+	localFile := filepath.Join(filepath.Dir(filename), "fixtures", "sampleDesign.golden")
+	originalFile, originalSkipSave := file, skipSave
+	defer func() { file, skipSave = originalFile, originalSkipSave }()
+	file, skipSave = localFile, false
+
+	require.Error(t, applyCmd.RunE(applyCmd, nil))
+	assert.Equal(t, []string{"import"}, requests.calls)
+	assert.Empty(t, requests.deployBody)
+}
+
 // TestDeleteWithGithubURLUndeploysTheDownloadedDesign verifies that a design
 // given by URL is undeployed from its content, without saving anything.
 func TestDeleteWithGithubURLUndeploysTheDownloadedDesign(t *testing.T) {
