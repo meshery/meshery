@@ -48,16 +48,34 @@ function PatternCardGridItem({
   // The unsaved edit, or null while the card shows the stored design. Both
   // editors display it and Save submits it, so they cannot disagree.
   const [draft, setDraft] = useState<string | null>(null);
-  const submittedDraft = useRef<string | null>(null);
+  // The latest successful save of a draft: the text that was sent, and the file
+  // the server stored for it.
+  const [saved, setSaved] = useState<{ draft: string; storedFile: string } | null>(null);
+  const lastSaveId = useRef(0);
   const designFile = draft ?? pattern.patternFile ?? '';
 
-  // Once a save reaches the list, follow the stored design again. An edit typed
-  // after that save is newer than the refresh, so it stays.
+  // Follow the stored design again only once the list shows the file that save
+  // stored. An older save, a failed save or someone else's change leaves the
+  // draft alone, and so does an edit typed after the save.
   useEffect(() => {
-    const submitted = submittedDraft.current;
-    submittedDraft.current = null;
-    setDraft((current) => (current === submitted ? null : current));
-  }, [pattern.patternFile]);
+    if (!saved || pattern.patternFile !== saved.storedFile) return;
+    setDraft((current) => (current === saved.draft ? null : current));
+    setSaved(null);
+  }, [pattern.patternFile, saved]);
+
+  const handleUpdate = async () => {
+    const saveId = ++lastSaveId.current;
+    const storedFile = await handleSubmit({
+      data: designFile,
+      id: pattern.id,
+      type: FILE_OPS.UPDATE,
+      name: pattern.name,
+      catalogData: pattern.catalogData,
+    });
+    if (draft !== null && storedFile && saveId === lastSaveId.current) {
+      setSaved({ draft, storedFile });
+    }
+  };
 
   return (
     <Grid2 size={gridProps}>
@@ -90,16 +108,7 @@ function PatternCardGridItem({
             catalogData: pattern.catalogData,
           })
         }
-        updateHandler={() => {
-          submittedDraft.current = draft;
-          handleSubmit({
-            data: designFile,
-            id: pattern.id,
-            type: FILE_OPS.UPDATE,
-            name: pattern.name,
-            catalogData: pattern.catalogData,
-          });
-        }}
+        updateHandler={handleUpdate}
         setSelectedPatterns={() => setSelectedPatterns({ pattern: pattern, show: true })}
         draft={draft}
         setYaml={setDraft}

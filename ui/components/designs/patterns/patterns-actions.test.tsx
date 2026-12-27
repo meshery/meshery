@@ -355,6 +355,20 @@ describe('createPatternsActions', () => {
     });
   });
 
+  it('handleSubmit resolves to the stored file only when the update succeeds', async () => {
+    const deps = baseDeps();
+    const update = { type: 'UPDATE', id: 'd1', name: 'Design 1', data: 'name: web' } as any;
+    const actions = createPatternsActions(deps);
+
+    deps.updatePattern.mockReturnValueOnce({
+      unwrap: () => Promise.resolve([{ id: 'd1', patternFile: 'stored' }]),
+    });
+    await expect(actions.handleSubmit(update)).resolves.toBe('stored');
+
+    deps.updatePattern.mockReturnValueOnce({ unwrap: () => Promise.reject(new Error('boom')) });
+    await expect(actions.handleSubmit(update)).resolves.toBeUndefined();
+  });
+
   it('handleImportDesign surfaces a missing file instead of dereferencing a null input', async () => {
     const deps = baseDeps();
     buildImportDesignRequestBody.mockResolvedValue({

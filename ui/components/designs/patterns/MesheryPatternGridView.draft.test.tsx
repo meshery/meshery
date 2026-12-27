@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
-import { fireEvent, render, screen, within } from '@testing-library/react';
-import { describe, expect, it, vi } from 'vitest';
+import { act, fireEvent, render, screen, within } from '@testing-library/react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { MesheryPattern, MesheryPatternGridProps } from '../../../types/patterns';
 
 vi.mock('@sistent/sistent', () => {
@@ -55,7 +55,14 @@ vi.mock('../../general/CodeMirror', () => ({
 }));
 
 vi.mock('../../general/FlipCard', () => ({
-  default: ({ children }: any) => <div>{children}</div>,
+  default: ({ children, onShow }: any) => (
+    <div>
+      <button type="button" onClick={onShow}>
+        Flip
+      </button>
+      {children}
+    </div>
+  ),
 }));
 vi.mock('../../general/YamlDialog.styles', () => ({
   YamlDialogTitleText: ({ children }: any) => <h6>{children}</h6>,
@@ -124,7 +131,10 @@ import MesheryPatternGrid from './MesheryPatternGridView';
 const file = (version: string, image: string) => `version: ${version}\nimage: ${image}\n`;
 
 const setup = () => {
-  const handleSubmit = vi.fn();
+  // Resolves to the file the server stored; undefined means the save failed.
+  const handleSubmit = vi.fn<(payload: unknown) => Promise<string | undefined>>(
+    async () => undefined,
+  );
   const grid = (patternFile: string) => {
     const pattern: MesheryPattern = { id: 'd-1', name: 'web', patternFile };
     const props = {
@@ -146,10 +156,32 @@ const exitFullscreen = () =>
   fireEvent.click(dialog().getByRole('button', { name: 'Exit Fullscreen' }));
 const editor = () => dialog().getByRole('textbox');
 const type = (value: string) => fireEvent.change(editor(), { target: { value } });
-const save = () => fireEvent.click(dialog().getByRole('button', { name: 'Update Design' }));
+const save = async () => {
+  await act(async () => {
+    fireEvent.click(dialog().getByRole('button', { name: 'Update Design' }));
+  });
+};
+const cardEditor = () => within(screen.getByTestId('card-back')).getByRole('textbox');
+const flip = () => {
+  fireEvent.click(screen.getByRole('button', { name: 'Flip' }));
+  act(() => {
+    vi.advanceTimersByTime(500);
+  });
+};
+const pendingSave = () => {
+  let finish: (storedFile?: string) => void = () => {};
+  const result = new Promise<string | undefined>((resolve) => {
+    finish = resolve;
+  });
+  return { result, finish: (storedFile?: string) => act(async () => finish(storedFile)) };
+};
 
 describe('MesheryPatternGrid unsaved edits', () => {
-  it('shows the unsaved edit after fullscreen is closed and opened again', () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('shows the unsaved edit after fullscreen is closed and opened again', async () => {
     const { handleSubmit } = setup();
     const edited = file('0.0.1', 'nginx:1.28');
 
@@ -159,59 +191,124 @@ describe('MesheryPatternGrid unsaved edits', () => {
     enterFullscreen();
 
     expect(editor()).toHaveValue(edited);
-    save();
+    await save();
     expect(handleSubmit).toHaveBeenLastCalledWith(expect.objectContaining({ data: edited }));
   });
 
-  it('carries an edit made on the card into fullscreen', () => {
-    setup();
+  it('carries an edit made on the card into fullscreen and back to a flipped card', async () => {
+    vi.useFakeTimers();
+    const { handleSubmit } = setup();
     const edited = file('0.0.1', 'nginx:1.28');
 
-    fireEvent.change(within(screen.getByTestId('card-back')).getByRole('textbox'), {
-      target: { value: edited },
-    });
+    flip();
+    expect(cardEditor()).toHaveValue(file('0.0.1', 'nginx:1.27'));
+    fireEvent.change(cardEditor(), { target: { value: edited } });
     enterFullscreen();
-
     expect(editor()).toHaveValue(edited);
+    exitFullscreen();
+
+    flip();
+    flip();
+    expect(cardEditor()).toHaveValue(edited);
+    enterFullscreen();
+    await save();
+    expect(handleSubmit).toHaveBeenLastCalledWith(expect.objectContaining({ data: edited }));
   });
 
-  it('keeps an edit typed after saving when the list refreshes', () => {
+  it('keeps an edit typed after saving when the list refreshes', async () => {
     const { handleSubmit, refresh } = setup();
+    const stored = file('0.0.2', 'nginx:1.28');
     const second = file('0.0.1', 'nginx:1.29');
+    handleSubmit.mockResolvedValueOnce(stored);
 
     enterFullscreen();
     type(file('0.0.1', 'nginx:1.28'));
-    save();
+    await save();
     type(second);
-    refresh(file('0.0.2', 'nginx:1.28'));
+    refresh(stored);
 
     expect(editor()).toHaveValue(second);
-    save();
+    await save();
     expect(handleSubmit).toHaveBeenLastCalledWith(expect.objectContaining({ data: second }));
   });
 
-  it('takes the refreshed design once the edit is saved', () => {
+  it('takes the refreshed design once the edit is saved', async () => {
     const { handleSubmit, refresh } = setup();
-    const saved = file('0.0.2', 'nginx:1.28');
+    const stored = file('0.0.2', 'nginx:1.28');
+    handleSubmit.mockResolvedValueOnce(stored);
 
     enterFullscreen();
     type(file('0.0.1', 'nginx:1.28'));
-    save();
-    refresh(saved);
+    await save();
+    refresh(stored);
 
-    expect(editor()).toHaveValue(saved);
-    save();
-    expect(handleSubmit).toHaveBeenLastCalledWith(expect.objectContaining({ data: saved }));
+    expect(editor()).toHaveValue(stored);
+    await save();
+    expect(handleSubmit).toHaveBeenLastCalledWith(expect.objectContaining({ data: stored }));
   });
 
-  it('saves the refreshed design when nothing was edited', () => {
+  it('keeps the second of two saves when the first one reaches the list', async () => {
+    const { handleSubmit, refresh } = setup();
+    const first = pendingSave();
+    const second = pendingSave();
+    handleSubmit.mockReturnValueOnce(first.result).mockReturnValueOnce(second.result);
+    const edited = file('0.0.1', 'nginx:1.29');
+    const storedFirst = file('0.0.2', 'nginx:1.28');
+    const storedSecond = file('0.0.2', 'nginx:1.29');
+
+    enterFullscreen();
+    type(file('0.0.1', 'nginx:1.28'));
+    await save();
+    type(edited);
+    await save();
+
+    await first.finish(storedFirst);
+    refresh(storedFirst);
+    expect(editor()).toHaveValue(edited);
+
+    await second.finish(storedSecond);
+    expect(editor()).toHaveValue(edited);
+    refresh(storedSecond);
+    expect(editor()).toHaveValue(storedSecond);
+  });
+
+  it('follows the stored design when the list refreshes before the save answers', async () => {
+    const { handleSubmit, refresh } = setup();
+    const pending = pendingSave();
+    handleSubmit.mockReturnValueOnce(pending.result);
+    const stored = file('0.0.2', 'nginx:1.28');
+
+    enterFullscreen();
+    type(file('0.0.1', 'nginx:1.28'));
+    await save();
+    refresh(stored);
+    await pending.finish(stored);
+
+    expect(editor()).toHaveValue(stored);
+  });
+
+  it('keeps the edit when its save fails and another change reaches the list', async () => {
+    const { handleSubmit, refresh } = setup();
+    const edited = file('0.0.1', 'nginx:1.28');
+
+    enterFullscreen();
+    type(edited);
+    await save();
+    refresh(file('0.0.2', 'nginx:1.20'));
+
+    expect(editor()).toHaveValue(edited);
+    await save();
+    expect(handleSubmit).toHaveBeenLastCalledWith(expect.objectContaining({ data: edited }));
+  });
+
+  it('saves the refreshed design when nothing was edited', async () => {
     const { handleSubmit, refresh } = setup();
     const refreshed = file('0.0.2', 'nginx:1.28');
 
     refresh(refreshed);
     enterFullscreen();
     expect(editor()).toHaveValue(refreshed);
-    save();
+    await save();
 
     expect(handleSubmit).toHaveBeenLastCalledWith(expect.objectContaining({ data: refreshed }));
   });
