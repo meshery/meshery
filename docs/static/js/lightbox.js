@@ -73,7 +73,7 @@ function initLightbox() {
         e.preventDefault();
         e.stopPropagation();
         var link = target.closest("a[href]");
-        openLightbox(link ? link.href : target.getAttribute("src"), target.getAttribute("alt") || "");
+        openLightbox(link ? link.href : target.currentSrc || target.getAttribute("src"), target.getAttribute("alt") || "");
     });
 
     lightbox.addEventListener("click", function (e) {

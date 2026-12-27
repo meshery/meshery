@@ -92,7 +92,7 @@ mesheryctl system start --provider Meshery
 <pre class='codeblock-pre'>
 <div class='codeblock'>
   -h, --help              help for start
-  -p, --platform string   platform to deploy Meshery to.
+  -p, --platform string   platform to deploy Meshery to (docker or kubernetes).
       --provider string   (optional) Defaults to the provider specified in the current context
       --reset             (optional) reset Meshery's configuration file to default settings.
       --skip-browser      (optional) skip opening of MesheryUI in browser.

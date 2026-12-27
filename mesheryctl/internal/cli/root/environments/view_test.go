@@ -5,11 +5,13 @@ import (
 	"fmt"
 	"net/http"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/gofrs/uuid"
 	"github.com/jarcoal/httpmock"
 	"github.com/meshery/meshery/mesheryctl/pkg/utils"
+	meshkiterrors "github.com/meshery/meshkit/errors"
 	"github.com/meshery/schemas/models/v1beta1/environment"
 )
 
@@ -173,4 +175,27 @@ func TestEnvironmentViewInconsistentTotalCount(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestEnvironmentViewWhitespaceOrgID(t *testing.T) {
+	t.Run("whitespace-only orgId returns missing orgId error", func(t *testing.T) {
+		run := environmentViewRun(utils.CallerDir(t), []string{"view", "--orgId", "   "})
+		_, err := utils.RunMesheryctlCommand(t, run)
+		if err == nil {
+			t.Fatalf("expected error for whitespace-only orgId, got nil")
+		}
+		if meshkiterrors.GetCode(err) != utils.ErrInvalidArgumentCode {
+			t.Fatalf("expected error code %s, got %s (%v)", utils.ErrInvalidArgumentCode, meshkiterrors.GetCode(err), err)
+		}
+		if !strings.Contains(err.Error(), "[ orgId ] isn't specified") {
+			t.Fatalf("expected missing orgId message, got: %v", err)
+		}
+	})
+
+	t.Run("whitespace-padded UUID trims and succeeds", func(t *testing.T) {
+		run := environmentViewRun(utils.CallerDir(t), []string{"view", "--orgId", " " + testConstants["orgId"] + "\t"})
+		if _, err := utils.RunMesheryctlCommand(t, run); err != nil {
+			t.Fatalf("expected whitespace-padded orgId to succeed, got: %v", err)
+		}
+	})
 }

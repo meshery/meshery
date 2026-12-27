@@ -27,10 +27,8 @@ func (da *DisconnectAction) Execute(ctx context.Context, machineCtx interface{},
 		return machines.NoOp, eventBuilder.Build(), err
 	}
 
-	machinectx.SetDisconnected(true)
-
-	k8sCtx := machinectx.K8sContextSnapshot()
-	machinectx.detachFromClusterAsync(ctx, k8sCtx)
+	k8sCtx, detachEpoch := machinectx.disconnectForDetach()
+	machinectx.detachFromClusterAsyncForEpoch(ctx, k8sCtx, detachEpoch)
 
 	return machines.NoOp, nil, nil
 }

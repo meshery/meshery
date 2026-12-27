@@ -42,8 +42,13 @@ The chart's `version`/`appVersion` and the CRD bundles under `crds/` and
   conversion strategy `None`, which is exact while the two schemas are
   field-identical — no webhook and no cert-manager required. When the schemas
   diverge upstream, enable `webhook.enabled` (chart-generated self-signed
-  certificate) or `webhook.certManager.enabled` (cert-manager v1) and the CRD
-  update Job patches webhook conversion onto the CRDs.
+  certificate) or additionally enable `webhook.certManager.enabled` for cert-manager.
+  During install and upgrade the chart keeps conversion local until the webhook
+  completes a conversion over trusted TLS. Rollback resets conversion before
+  restoring the release and reactivates it if the destination enables the webhook.
+  Helm uses the hooks stored in the destination revision. Before rolling back to
+  a revision predating these hooks with the webhook disabled, disable the webhook
+  through an upgrade of the current chart.
 
 ## MeshSync identity and RBAC
 
@@ -175,7 +180,7 @@ to opt out.
 | image.pullPolicy | string | `"IfNotPresent"` |  |
 | image.repository | string | `"meshery/meshery-operator"` |  |
 | image.tag | string | `"1.0.7"` | Pinned operator release, stamped by the sync workflow. Kept explicit because server-release chart publishing re-stamps appVersion with the server tag; empty falls back to the chart appVersion |
-| imagePullSecrets | list | `[]` |  |
+| imagePullSecrets | list | `[]` | Image pull secrets used by the operator manager and its Helm hook Jobs. |
 | ingress.annotations | object | `{}` |  |
 | ingress.enabled | bool | `false` |  |
 | ingress.hosts[0].host | string | `"chart-example.local"` |  |

@@ -17,6 +17,8 @@ const User = (props) => {
   const [account, setAccount] = useState([]);
   const capabilitiesLoadedRef = useRef(false);
   const loginStateRef = useRef(null);
+  // Deduplicate error notifications across effect re-runs for the same error instance.
+  const lastNotifiedErrorRef = useRef(null);
   const { notify } = useNotification();
   const dispatch = useDispatch();
   const { providerCapabilities } = useSelector((state) => state.ui);
@@ -45,18 +47,20 @@ const User = (props) => {
 
   useEffect(() => {
     if (!userLoaded && isGetUserSuccess) {
+      lastNotifiedErrorRef.current = null;
       // userData is normalized by getLoggedInUser's transformResponse
       // (userId backfilled from id for the v1beta3 Cloud response).
       dispatch(updateUser({ user: userData }));
       setUserLoaded(true);
-    } else if (isGetUserError) {
+    } else if (isGetUserError && lastNotifiedErrorRef.current !== getUserError) {
+      lastNotifiedErrorRef.current = getUserError;
       notify({
         message: 'Error fetching user',
         event_type: EVENT_TYPES.ERROR,
         details: getUserError?.data,
       });
     }
-  }, [userData, isGetUserSuccess, isGetUserError]);
+  }, [dispatch, getUserError, isGetUserError, isGetUserSuccess, notify, userData, userLoaded]);
 
   useEffect(() => {
     if (!capabilitiesLoadedRef.current && providerCapabilities) {

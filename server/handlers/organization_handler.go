@@ -37,6 +37,10 @@ func (h *Handler) GetOrganizations(w http.ResponseWriter, req *http.Request, _ *
 	q := req.URL.Query()
 	resp, err := provider.GetOrganizations(token, q.Get("page"), organizationsPageSize(q), q.Get("search"), q.Get("order"), q.Get("filter"))
 	if err != nil {
+		if isPaginationError(err) {
+			writeMeshkitError(w, err, http.StatusBadRequest)
+			return
+		}
 		handlerErr := ErrGetOrganizations(err)
 		if h != nil && h.log != nil {
 			h.log.Error(handlerErr)

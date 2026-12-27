@@ -9,9 +9,6 @@ import {
   CircularProgress,
   Box,
   useTheme,
-  Checkbox,
-  Collapse,
-  IconButton,
 } from '@sistent/sistent';
 import Filter from './filter';
 import BellIcon from '../../../assets/icons/BellIcon';
@@ -25,8 +22,8 @@ import {
   getStatusStyle,
 } from './constants';
 import Notification from './notification';
+import { BulkActions, RetryAlert } from './BulkActions';
 import { fetchAfterPendingRead, useDeleteAllNotifications } from './deleteAllNotifications';
-import ConfirmModal from '../../shared/Modal/ConfirmModal';
 import {
   Container,
   DarkBackdrop,
@@ -45,29 +42,22 @@ import {
   loadEvents,
   loadNextPage,
   retryCurrentPage,
-  selectAreAllEventsChecked,
-  selectCheckedEvents,
   selectEvents,
   selectLoadError,
   selectSeverity,
   toggleNotificationCenter,
-  updateCheckAllEvents,
 } from '../../../store/slices/events';
 import {
-  useDeleteEventsMutation,
   useGetEventsSummaryQuery,
   useLazyGetEventsQuery,
-  useUpdateEventsMutation,
 } from '../../../rtk-query/notificationCenter';
 import DoneIcon from '../../../assets/icons/DoneIcon';
 import { hasClass } from '../../../utils/Elements';
-import ReadIcon from '../../../assets/icons/ReadIcon';
-import UnreadIcon from '../../../assets/icons/UnreadIcon';
 import { useNotification } from '../../../utils/hooks/useNotification';
 import { useActorRef } from '@xstate/react';
 import { operationsCenterActor } from 'machines/operationsCenter';
 import { useDispatch, useSelector, useStore } from 'react-redux';
-import { DeleteIcon, ErrorBoundary } from '@sistent/sistent';
+import { ErrorBoundary } from '@sistent/sistent';
 import CustomErrorFallback from '../../shared/ErrorBoundary/ErrorBoundary';
 
 export const NotificationCenterContext = React.createContext({
@@ -261,177 +251,6 @@ const Loading = () => {
   );
 };
 
-const RetryAlert = ({ message, onRetry, disabled = false }) => (
-  <Box
-    role="alert"
-    sx={{
-      display: 'flex',
-      flexDirection: 'column',
-      alignItems: 'center',
-      gap: '0.5rem',
-      padding: '1rem',
-    }}
-  >
-    <Typography variant="body2">{message}</Typography>
-    {onRetry && (
-      <Button variant="outlined" size="small" disabled={disabled} onClick={onRetry}>
-        Retry
-      </Button>
-    )}
-  </Box>
-);
-
-const BulkActions = ({ deleteAllRun: { deleteAll, isPending: isDeletingAll, error } }) => {
-  const checkedEvents = useSelector(selectCheckedEvents);
-  const noEventsPresent = useSelector((state) => selectEvents(state).length === 0);
-  const [deleteEvents, { isLoading: isDeleting }] = useDeleteEventsMutation();
-  const [updateEvents, { isLoading: isUpdatingStatus }] = useUpdateEventsMutation();
-
-  // stores which update is currently going on , usefull to know which action is going
-  // if multiple updates can be triggered from same mutator , only single bulk action is allowed at a time
-  const [curentOngoingUpdate, setCurrentOngoingUpdate] = useState(null);
-  const isActionInProgress = isDeleting || isUpdatingStatus || isDeletingAll;
-  const [isConfirmOpen, setIsConfirmOpen] = useState(false);
-  const requestDeleteAll = () => {
-    if (!isActionInProgress) setIsConfirmOpen(true);
-  };
-  const confirmDeleteAll = () => {
-    if (isActionInProgress) return;
-    setIsConfirmOpen(false);
-    deleteAll();
-  };
-
-  const dispatch = useDispatch();
-  const areAllEventsChecked = useSelector(selectAreAllEventsChecked);
-  const handleCheckboxChange = (_e, v) => {
-    dispatch(updateCheckAllEvents(v));
-  };
-  const resetSelection = () => {
-    dispatch(updateCheckAllEvents(false));
-  };
-
-  const handleDelete = () => {
-    deleteEvents({
-      ids: checkedEvents.map((e) => e.id),
-    }).then(resetSelection);
-  };
-
-  const handleChangeStatus = (status) => {
-    setCurrentOngoingUpdate(status);
-    updateEvents({
-      ids: checkedEvents.map((e) => e.id),
-      updatedFields: {
-        status,
-      },
-    }).then(resetSelection);
-  };
-
-  const BulkActionButton = ({ isLoading, isDisabled, tooltip, Icon, onClick }) => {
-    const disabled = isDisabled || isActionInProgress;
-    if (isLoading) {
-      return (
-        <div style={iconMedium}>
-          <CircularProgress size={iconMedium.height} />
-        </div>
-      );
-    }
-    return (
-      <CustomTooltip title={tooltip} placement="top">
-        <div>
-          <IconButton onClick={onClick} disabled={disabled}>
-            <Icon
-              {...iconMedium}
-              style={{
-                opacity: disabled ? 0.5 : 1,
-              }}
-              fill="currentColor"
-            />
-          </IconButton>
-        </div>
-      </CustomTooltip>
-    );
-  };
-
-  return (
-    <>
-      <Box
-        sx={{
-          display: 'flex',
-          justifyContent: 'space-between',
-          alignItems: 'center',
-          padding: '0.15rem',
-        }}
-      >
-        {!noEventsPresent && (
-          <Box sx={{ display: 'flex', alignItems: 'center' }}>
-            <Checkbox
-              checked={areAllEventsChecked}
-              color="primary"
-              disabled={isDeletingAll}
-              onChange={handleCheckboxChange}
-            />
-            <Typography variant="body2">
-              {areAllEventsChecked
-                ? `Selected ${checkedEvents.length} notifications`
-                : 'Select All'}
-            </Typography>
-          </Box>
-        )}
-        <Collapse in={checkedEvents.length > 0} sx={{ marginLeft: 'auto', marginRight: '1rem' }}>
-          <Box sx={{ display: 'flex', gap: '1rem', alignItems: 'center' }}>
-            <BulkActionButton
-              tooltip="Delete selected notifications"
-              Icon={DeleteIcon}
-              isLoading={isDeleting}
-              onClick={handleDelete}
-            />
-            <BulkActionButton
-              tooltip="Mark selected notifications as read"
-              Icon={ReadIcon}
-              isLoading={isUpdatingStatus && curentOngoingUpdate == STATUS.READ}
-              onClick={() => handleChangeStatus(STATUS.READ)}
-            />
-            <BulkActionButton
-              tooltip="Mark selected notifications as unread"
-              Icon={UnreadIcon}
-              isLoading={isUpdatingStatus && curentOngoingUpdate == STATUS.UNREAD}
-              onClick={() => handleChangeStatus(STATUS.UNREAD)}
-            />
-          </Box>
-        </Collapse>
-        <Button
-          variant="text"
-          size="small"
-          color="error"
-          aria-busy={isDeletingAll}
-          disabled={isActionInProgress}
-          onClick={requestDeleteAll}
-        >
-          Clear all notifications
-          {isDeletingAll && <CircularProgress size={14} sx={{ marginLeft: '0.5rem' }} />}
-        </Button>
-      </Box>
-      {error && !isDeletingAll && (
-        <RetryAlert
-          message={error.message}
-          disabled={isActionInProgress}
-          onRetry={error.stage !== 'incomplete' && requestDeleteAll}
-        />
-      )}
-      <ConfirmModal
-        isOpen={isConfirmOpen}
-        onClose={() => setIsConfirmOpen(false)}
-        onConfirm={confirmDeleteAll}
-        title="Clear all notifications"
-        message="Are you sure you want to delete all notifications, including read, unread, hidden and unloaded notifications? This action cannot be undone."
-        confirmText="Delete"
-        variant="danger"
-        isConfirmDisabled={isActionInProgress}
-      />
-    </>
-  );
-};
-
 const EventsView = ({ handleLoadNextPage, handleRetry, isFetching, hasMore, loadError }) => {
   const events = useSelector(selectEvents);
   // const page = useSelector((state) => state.events.current_view.page);
@@ -538,7 +357,7 @@ const NotificationCenterDrawer = () => {
   const drawerRef = useRef();
   const clickwayHandler = (e) => {
     // checks if event has occured/bubbled up from clicking inside notificationcenter or on the bell icon
-    if (drawerRef.current.contains(e.target) || toggleButtonRef.current.contains(e.target)) {
+    if (drawerRef.current?.contains(e.target) || toggleButtonRef?.current?.contains(e.target)) {
       return;
     }
     // check for element with toggle class

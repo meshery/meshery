@@ -1,6 +1,28 @@
 package handlers
 
-import "sync"
+import (
+	"net/http"
+	"sync"
+)
+
+func shouldLockUserPreferences(req *http.Request) bool {
+	if req == nil || req.URL == nil {
+		return false
+	}
+	switch req.URL.Path {
+	case "/api/system/sync", "/api/system/adapter/manage":
+		return true
+	case "/api/user/prefs":
+		switch req.Method {
+		case http.MethodPost, http.MethodPut, http.MethodPatch, http.MethodDelete:
+			return true
+		default:
+			return false
+		}
+	default:
+		return false
+	}
+}
 
 type adapterPreferenceLockEntry struct {
 	mu   sync.Mutex

@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"maps"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -64,6 +65,21 @@ func statusOf(resp *http.Response) int {
 		return 0
 	}
 	return resp.StatusCode
+}
+
+func parseAbsoluteHTTPURL(rawURL string) (*url.URL, error) {
+	parsedURL, err := url.Parse(rawURL)
+	if err != nil {
+		return nil, err
+	}
+
+	if !parsedURL.IsAbs() ||
+		(!strings.EqualFold(parsedURL.Scheme, "http") && !strings.EqualFold(parsedURL.Scheme, "https")) ||
+		parsedURL.Hostname() == "" {
+		return nil, errors.New("URL must be an absolute HTTP(S) URL with a hostname")
+	}
+
+	return parsedURL, nil
 }
 
 func shouldPropagateProviderVersion(version string) bool {
@@ -867,10 +883,118 @@ func (l *RemoteProvider) executePrefSync(ctx context.Context, tokenString string
 	return true
 }
 
+const redactedProviderURLPlaceholder = "<redacted-url>"
+
+func safeProviderOrigin(u *url.URL) string {
+	if u == nil {
+		return redactedProviderURLPlaceholder
+	}
+	scheme := strings.ToLower(u.Scheme)
+	if (scheme != "http" && scheme != "https") || u.Hostname() == "" {
+		return redactedProviderURLPlaceholder
+	}
+	return scheme + "://" + u.Host
+}
+
+func redactedProviderOrigin(raw string) string {
+	parsed, err := url.Parse(raw)
+	if err != nil {
+		return redactedProviderURLPlaceholder
+	}
+	return safeProviderOrigin(parsed)
+}
+
+type redactedURLReplacement struct {
+	old string
+	new string
+}
+
+func collectRedactedURLs(err error, replacements *[]redactedURLReplacement) {
+	if err == nil {
+		return
+	}
+	if urlErr, ok := err.(*url.Error); ok && urlErr != nil {
+		orig := urlErr.URL
+		redacted := redactedProviderOrigin(orig)
+		if redacted != orig {
+			urlErr.URL = redacted
+			if orig != "" {
+				*replacements = append(*replacements,
+					redactedURLReplacement{old: strconv.Quote(orig), new: strconv.Quote(redacted)},
+					redactedURLReplacement{old: orig, new: redacted},
+				)
+			}
+		}
+	}
+	switch x := err.(type) {
+	case interface{ Unwrap() error }:
+		collectRedactedURLs(x.Unwrap(), replacements)
+	case interface{ Unwrap() []error }:
+		for _, inner := range x.Unwrap() {
+			collectRedactedURLs(inner, replacements)
+		}
+	}
+}
+
+func redactURLErrors(err error) error {
+	if err == nil {
+		return nil
+	}
+	var replacements []redactedURLReplacement
+	collectRedactedURLs(err, &replacements)
+	if len(replacements) == 0 {
+		return err
+	}
+	slices.SortStableFunc(replacements, func(a, b redactedURLReplacement) int {
+		return len(b.old) - len(a.old)
+	})
+	args := make([]string, 0, len(replacements)*2)
+	for _, replacement := range replacements {
+		args = append(args, replacement.old, replacement.new)
+	}
+	return errors.New(strings.NewReplacer(args...).Replace(err.Error()))
+}
+
+func isLoopbackProviderHost(host string) bool {
+	host = strings.TrimSuffix(strings.ToLower(host), ".")
+	if host == "localhost" {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
+}
+
+// resolveProviderURL parses the configured provider URL and rejects values
+// that cannot address a remote endpoint. url.Parse accepts empty and relative
+// strings, which would otherwise only fail later in client.Do and be
+// misreported as an unreachable provider.
+func resolveProviderURL(raw string) (*url.URL, error) {
+	providerURL, err := url.Parse(raw)
+	if err != nil {
+		return nil, ErrUrlParse(errors.New("provider URL cannot be parsed"))
+	}
+	providerURL.Scheme = strings.ToLower(providerURL.Scheme)
+	if providerURL.Scheme != "http" && providerURL.Scheme != "https" {
+		return nil, ErrUrlParse(errors.New("provider URL must use http or https"))
+	}
+	if providerURL.Hostname() == "" {
+		return nil, ErrUrlParse(errors.New("provider URL must include a host"))
+	}
+	return providerURL, nil
+}
+
 func (l *RemoteProvider) InterceptLoginAndInitiateAnonymousUserSession(req *http.Request, res http.ResponseWriter) {
 	providerProperties := l.GetProviderProperties()
-	providerURL, _ := url.Parse(providerProperties.ProviderURL)
 	errorUI := "/error"
+	providerURL, err := resolveProviderURL(providerProperties.ProviderURL)
+	if err != nil {
+		l.Log.Error(err)
+		http.Redirect(res, req, errorUI, http.StatusFound)
+		return
+	}
+	if providerURL.Scheme == "http" && !isLoopbackProviderHost(providerURL.Hostname()) {
+		l.Log.Warnf("anonymous login provider %q uses plaintext HTTP; the X-API-Key header is sent unencrypted. Use HTTPS for non-local providers.", safeProviderOrigin(providerURL))
+	}
 	ep, exists := providerProperties.Capabilities.GetEndpointForFeature(PersistAnonymousUser)
 
 	if !exists {
@@ -880,8 +1004,20 @@ func (l *RemoteProvider) InterceptLoginAndInitiateAnonymousUserSession(req *http
 		return
 	}
 
+	serverURL, ok := req.Context().Value(MesheryServerURL).(string)
+	if !ok || serverURL == "" {
+		l.Log.Error(fmt.Errorf("unable to initiate anonymous session: missing or invalid Meshery server URL"))
+		http.Redirect(res, req, errorUI, http.StatusFound)
+		return
+	}
+	if _, err := parseAbsoluteHTTPURL(serverURL); err != nil {
+		l.Log.Error(ErrUrlParse(err))
+		http.Redirect(res, req, errorUI, http.StatusFound)
+		return
+	}
+
 	credential := make(map[string]interface{}, 0)
-	connectionPayload := connections.BuildMesheryConnectionPayload(req.Context().Value(MesheryServerURL).(string), credential)
+	connectionPayload := connections.BuildMesheryConnectionPayload(serverURL, credential)
 
 	anonnymouseUserEp := providerURL.JoinPath(ep)
 
@@ -889,13 +1025,19 @@ func (l *RemoteProvider) InterceptLoginAndInitiateAnonymousUserSession(req *http
 	data := bytes.NewReader(buf)
 
 	client := &http.Client{}
-	newReq, _ := http.NewRequest("POST", anonnymouseUserEp.String(), data)
+	newReq, err := http.NewRequest("POST", anonnymouseUserEp.String(), data)
+	if err != nil {
+		err = ErrDoRequest(redactURLErrors(err), http.MethodPost, safeProviderOrigin(anonnymouseUserEp))
+		l.Log.Error(err)
+		http.Redirect(res, req, errorUI, http.StatusFound)
+		return
+	}
 
 	newReq.Header.Set("X-API-Key", GlobalTokenForAnonymousResults)
 
 	resp, err := client.Do(newReq)
 	if err != nil {
-		err = ErrUnreachableRemoteProvider(err)
+		err = ErrUnreachableRemoteProvider(redactURLErrors(err))
 		l.Log.Error(err)
 		http.Redirect(res, req, errorUI, http.StatusFound)
 		return
@@ -1017,16 +1159,23 @@ func (l *RemoteProvider) InitiateLogin(w http.ResponseWriter, r *http.Request, _
 	l.Log.Info(fmt.Sprintf("[AUTH_FLOW] step=InitiateLogin action=start path=%s", r.URL.Path))
 
 	_, supportsAnonymousUserSessions := l.GetProviderProperties().Capabilities.GetEndpointForFeature(PersistAnonymousUser)
-	baseCallbackURL := r.Context().Value(MesheryServerCallbackURL).(string)
+	baseCallbackURL, ok := r.Context().Value(MesheryServerCallbackURL).(string)
+	if !ok || baseCallbackURL == "" {
+		l.Log.Error(fmt.Errorf("unable to initiate login: missing or invalid Meshery server callback URL"))
+		httputil.WriteJSONError(w, "unable to initiate login", http.StatusInternalServerError)
+		return
+	}
+	parsedCallbackURL, err := parseAbsoluteHTTPURL(baseCallbackURL)
+	if err != nil {
+		l.Log.Error(ErrUrlParse(err))
+		httputil.WriteJSONError(w, "unable to initiate login", http.StatusInternalServerError)
+		return
+	}
 
 	// Support for deep-link and redirection to land user on their originally requested page post authentication instead of dropping user on the root (home) page.
 	refURLqueryParam := r.URL.Query().Get("ref")
 
 	mesheryVersion := viper.GetString("BUILD")
-
-	callbackURL, _ := url.Parse(baseCallbackURL)
-	callbackURL = callbackURL.JoinPath(r.URL.EscapedPath())
-	callbackURL.RawQuery = r.URL.RawQuery
 
 	ck, err := r.Cookie(TokenCookieName)
 	if err != nil || ck.Value == "" {
@@ -1058,13 +1207,10 @@ func (l *RemoteProvider) InitiateLogin(w http.ResponseWriter, r *http.Request, _
 			httputil.WriteJSONError(w, "unable to initiate login", http.StatusInternalServerError)
 			return
 		}
-		stateCallbackURL := baseCallbackURL
-		if callbackURLWithState, err := url.Parse(baseCallbackURL); err == nil {
-			q := callbackURLWithState.Query()
-			q.Set(LoginStateQueryParam, state)
-			callbackURLWithState.RawQuery = q.Encode()
-			stateCallbackURL = callbackURLWithState.String()
-		}
+		q := parsedCallbackURL.Query()
+		q.Set(LoginStateQueryParam, state)
+		parsedCallbackURL.RawQuery = q.Encode()
+		stateCallbackURL := parsedCallbackURL.String()
 		queryParams := url.Values{
 			"source": []string{base64.RawURLEncoding.EncodeToString([]byte(stateCallbackURL))},
 		}
@@ -1140,20 +1286,57 @@ func (l *RemoteProvider) GetUserDetails(req *http.Request) (*User, error) {
 		return nil, ErrUnmarshal(err, "User Pref")
 	}
 
-	prefLocal, _ := l.ReadFromPersister(up.ID.String())
-
 	// Guard up.Preferences: up is pre-initialized with a non-nil Preferences, so
 	// an absent `preferences` field stays non-nil; but an explicit
-	// `"preferences": null` from the remote provider overwrites it to nil, and
-	// dereferencing UpdatedAt / RemoteProviderPreferences below would then panic.
-	// Nothing to persist in that case.
-	if up.Preferences != nil && (prefLocal == nil || up.Preferences.UpdatedAt.After(prefLocal.UpdatedAt) || !reflect.DeepEqual(up.Preferences.RemoteProviderPreferences, prefLocal.RemoteProviderPreferences)) {
-		_ = l.WriteToPersister(up.ID.String(), up.Preferences)
+	// `"preferences": null` from the remote provider overwrites it to nil.
+	// Nothing to merge or persist in that case.
+	if up.Preferences != nil {
+		prefLocal, err := l.ReadFromPersister(up.ID.String())
+		// Skip merging on non-unmarshal read errors so a nil prefLocal does
+		// not overwrite newer local preferences. Still let ErrUnmarshalCode
+		// through so a corrupt local row can be replaced by the remote copy.
+		if err != nil && meshkiterrors.GetCode(err) != ErrUnmarshalCode {
+			l.Log.Warn(err)
+		} else if merged, ok := mergeRemoteUserPreferences(prefLocal, up.Preferences); ok {
+			_ = l.writePreservingUpdatedAt(up.ID.String(), merged)
+		}
 	}
 
 	// Uncomment when Debug verbosity is figured out project wide. | @leecalcote
 	// l.Log.Debug("retrieved user: %v", up.User)
 	return &up.User, nil
+}
+
+// mergeRemoteUserPreferences decides what GetUserDetails persists locally
+// from the remote provider's copy of the user's preferences, and reports
+// whether anything should be written.
+//
+// A newer remote copy (or no local copy) replaces the local one. Otherwise
+// the local copy is at least as recent: Meshery-owned fields (adapters,
+// extensions, usage stats, dashboard, organization/workspace, and load-test
+// preferences) stay local, and only RemoteProviderPreferences, which the
+// remote provider owns (theme, badges, getting-started state) and may change
+// without advancing UpdatedAt, is taken from the remote copy when it
+// differs. Replacing the whole local copy in that case would overwrite newer
+// local changes, such as an adapter recorded while its remote sync is still
+// queued, with the stale remote copy.
+//
+// In both cases the caller must persist without advancing UpdatedAt: neither a
+// field-only refresh nor adopting a remote copy is a local edit, and stamping
+// time.Now() would make the persisted state appear newer than it is so a later
+// remote copy with an intermediate timestamp would be rejected as stale.
+func mergeRemoteUserPreferences(local, remote *Preference) (*Preference, bool) {
+	if remote == nil {
+		return nil, false
+	}
+	if local == nil || remote.UpdatedAt.After(local.UpdatedAt) {
+		return remote, true
+	}
+	if reflect.DeepEqual(remote.RemoteProviderPreferences, local.RemoteProviderPreferences) {
+		return nil, false
+	}
+	local.RemoteProviderPreferences = remote.RemoteProviderPreferences
+	return local, true
 }
 
 func (l *RemoteProvider) GetUserByID(req *http.Request, userID string) ([]byte, error) {
@@ -1631,7 +1814,7 @@ func (l *RemoteProvider) GetK8sContexts(token, page, pageSize, search, order str
 		if err := json.Unmarshal(bdr, &cp); err == nil && cp.Connections != nil {
 			contexts := make([]*K8sContext, 0, len(cp.Connections))
 			for _, c := range cp.Connections {
-				ctx, err := K8sContextFromConnection(Provider(l), token, c)
+				ctx, err := K8sContextFromConnectionWithCredentials(Provider(l), token, c, withCredentials)
 				if err != nil {
 					// One unsafe credential must not take the whole listing
 					// down; it simply cannot be used to build a client.
@@ -3556,11 +3739,13 @@ func (l *RemoteProvider) RemotePatternFile(req *http.Request, resourceURL, path 
 	l.Log.Info("attempting to save design to remote provider")
 	bf := bytes.NewBuffer(data)
 
-	remoteProviderURL, _ := url.Parse(l.RemoteProviderURL + ep)
-	cReq, _ := http.NewRequest(http.MethodPost, remoteProviderURL.String(), bf)
-
+	remoteProviderURL, err := url.Parse(l.RemoteProviderURL + ep)
 	if err != nil {
-		return nil, err
+		return nil, ErrUrlParse(err)
+	}
+	cReq, err := http.NewRequest(http.MethodPost, remoteProviderURL.String(), bf)
+	if err != nil {
+		return nil, ErrDoRequest(err, http.MethodPost, remoteProviderURL.String())
 	}
 
 	tokenString, err := l.GetToken(req)
@@ -3618,7 +3803,10 @@ func (l *RemoteProvider) SaveMesheryFilter(tokenString string, filter *MesheryFi
 	l.Log.Info("attempting to save filter to remote provider")
 	bf := bytes.NewBuffer(data)
 
-	remoteProviderURL, _ := url.Parse(l.RemoteProviderURL + ep)
+	remoteProviderURL, err := url.Parse(l.RemoteProviderURL + ep)
+	if err != nil {
+		return nil, ErrUrlParse(err)
+	}
 	cReq, err := http.NewRequest(http.MethodPost, remoteProviderURL.String(), bf)
 	if err != nil {
 		return nil, ErrDoRequest(err, http.MethodPost, remoteProviderURL.String())
@@ -4075,11 +4263,13 @@ func (l *RemoteProvider) RemoteFilterFile(req *http.Request, resourceURL, path s
 	l.Log.Info("attempting to save filter to remote provider")
 	bf := bytes.NewBuffer(data)
 
-	remoteProviderURL, _ := url.Parse(l.RemoteProviderURL + ep)
-	cReq, _ := http.NewRequest(http.MethodPost, remoteProviderURL.String(), bf)
-
+	remoteProviderURL, err := url.Parse(l.RemoteProviderURL + ep)
 	if err != nil {
-		return nil, err
+		return nil, ErrUrlParse(err)
+	}
+	cReq, err := http.NewRequest(http.MethodPost, remoteProviderURL.String(), bf)
+	if err != nil {
+		return nil, ErrDoRequest(err, http.MethodPost, remoteProviderURL.String())
 	}
 
 	tokenString, err := l.GetToken(req)
@@ -4384,11 +4574,13 @@ func (l *RemoteProvider) SavePerformanceProfile(tokenString string, pp *Performa
 	l.Log.Info("attempting to save performance profile to remote provider")
 	bf := bytes.NewBuffer(data)
 
-	remoteProviderURL, _ := url.Parse(l.RemoteProviderURL + ep)
-	cReq, _ := http.NewRequest(http.MethodPost, remoteProviderURL.String(), bf)
-
+	remoteProviderURL, err := url.Parse(l.RemoteProviderURL + ep)
 	if err != nil {
-		return nil, err
+		return nil, ErrUrlParse(err)
+	}
+	cReq, err := http.NewRequest(http.MethodPost, remoteProviderURL.String(), bf)
+	if err != nil {
+		return nil, ErrDoRequest(err, http.MethodPost, remoteProviderURL.String())
 	}
 	resp, err := l.DoRequest(cReq, tokenString)
 	if err != nil {
@@ -4563,11 +4755,13 @@ func (l *RemoteProvider) SaveSchedule(tokenString string, s *Schedule) ([]byte, 
 	l.Log.Info("attempting to save schedule to remote provider")
 	bf := bytes.NewBuffer(data)
 
-	remoteProviderURL, _ := url.Parse(l.RemoteProviderURL + ep)
-	cReq, _ := http.NewRequest(http.MethodPost, remoteProviderURL.String(), bf)
-
+	remoteProviderURL, err := url.Parse(l.RemoteProviderURL + ep)
 	if err != nil {
-		return nil, err
+		return nil, ErrUrlParse(err)
+	}
+	cReq, err := http.NewRequest(http.MethodPost, remoteProviderURL.String(), bf)
+	if err != nil {
+		return nil, ErrDoRequest(err, http.MethodPost, remoteProviderURL.String())
 	}
 	resp, err := l.DoRequest(cReq, tokenString)
 	if err != nil {
@@ -4752,6 +4946,9 @@ func (l *RemoteProvider) RecordPreferences(req *http.Request, userID string, dat
 		l.Log.Error(ErrOperationNotAvailable)
 		return ErrInvalidCapability("SyncPrefs", l.Name())
 	}
+	if data != nil {
+		data.UpdatedAt = time.Now()
+	}
 	if err := l.WriteToPersister(userID, data); err != nil {
 		return err
 	}
@@ -4885,8 +5082,8 @@ func (l *RemoteProvider) TokenHandler(w http.ResponseWriter, r *http.Request, _ 
 
 	l.setProviderPropertiesAndReconcile(providerProperties)
 
-	// Download the package for the user only if they have extension capability
-	if len(providerProperties.Extensions.Navigator) > 0 {
+	// Download the package when the provider exposes Navigator or GraphQL extensions.
+	if len(providerProperties.Extensions.Navigator) > 0 || len(providerProperties.Extensions.GraphQL) > 0 {
 		providerProperties.DownloadProviderExtensionPackage(l.Log)
 	}
 
@@ -4907,20 +5104,26 @@ func (l *RemoteProvider) TokenHandler(w http.ResponseWriter, r *http.Request, _ 
 	// stale value can't override the next login flow.
 	l.clearRefCookie(w)
 
-	l.postLoginWG.Add(1)
-	go func() {
-		defer l.postLoginWG.Done()
-		credential := make(map[string]interface{}, 0)
-		var temp *core.Uuid
-		credential["token"] = temp
+	serverURL, hasServerURL := r.Context().Value(MesheryServerURL).(string)
+	_, serverURLErr := parseAbsoluteHTTPURL(serverURL)
+	if hasServerURL && serverURLErr == nil {
+		l.postLoginWG.Add(1)
+		go func() {
+			defer l.postLoginWG.Done()
+			credential := make(map[string]interface{}, 0)
+			var temp *core.Uuid
+			credential["token"] = temp
 
-		connectionPayload := connections.BuildMesheryConnectionPayload(r.Context().Value(MesheryServerURL).(string), credential)
+			connectionPayload := connections.BuildMesheryConnectionPayload(serverURL, credential)
 
-		_, err := l.SaveConnection(connectionPayload, tokenString, true)
-		if err != nil {
-			l.Log.Error(ErrSaveConnection(err))
-		}
-	}()
+			_, err := l.SaveConnection(connectionPayload, tokenString, true)
+			if err != nil {
+				l.Log.Error(ErrSaveConnection(err))
+			}
+		}()
+	} else {
+		l.Log.Error(fmt.Errorf("[TokenHandler] skipping connection persistence: missing or invalid Meshery server URL"))
+	}
 
 	// Pre-warm the per-user capabilities cache so that the first client hit
 	// to /api/provider/capabilities after login doesn't pay for a full
@@ -5354,7 +5557,10 @@ func (l *RemoteProvider) GetConnections(req *http.Request, userID string, page, 
 
 	remoteProviderURL.RawQuery = q.Encode()
 	l.Log.Debug("Making request to : ", remoteProviderURL.String())
-	cReq, _ := http.NewRequest(http.MethodGet, remoteProviderURL.String(), nil)
+	cReq, err := http.NewRequest(http.MethodGet, remoteProviderURL.String(), nil)
+	if err != nil {
+		return nil, ErrFetch(err, "Connections Page", http.StatusInternalServerError)
+	}
 	tokenString, err := l.GetToken(req)
 	if err != nil {
 		return nil, err
@@ -5369,7 +5575,13 @@ func (l *RemoteProvider) GetConnections(req *http.Request, userID string, page, 
 		}
 	}()
 
-	bdr, _ := io.ReadAll(resp.Body)
+	bdr, err := io.ReadAll(resp.Body)
+	if err != nil {
+		if resp.StatusCode != http.StatusOK {
+			return nil, ErrFetch(fmt.Errorf("could not retrieve list of connections: %d: %w", resp.StatusCode, err), string(bdr), resp.StatusCode)
+		}
+		return nil, ErrDataRead(err, "Connections Page")
+	}
 	if resp.StatusCode != http.StatusOK {
 		return nil, ErrFetch(fmt.Errorf("could not retrieve list of connections: %d", resp.StatusCode), string(bdr), resp.StatusCode)
 	}
@@ -6156,7 +6368,10 @@ func (l *RemoteProvider) GetUserCredentials(req *http.Request, _ string, page, p
 		return nil, ErrInvalidCapability("PersistCredentials", l.Name())
 	}
 
-	remoteProviderURL, _ := url.Parse(l.RemoteProviderURL + ep)
+	remoteProviderURL, err := url.Parse(l.RemoteProviderURL + ep)
+	if err != nil {
+		return nil, ErrUrlParse(err)
+	}
 	q := remoteProviderURL.Query()
 	q.Add("page", strconv.Itoa(page))
 	q.Add("pagesize", strconv.Itoa(pageSize))
@@ -6165,7 +6380,10 @@ func (l *RemoteProvider) GetUserCredentials(req *http.Request, _ string, page, p
 
 	remoteProviderURL.RawQuery = q.Encode()
 	l.Log.Debug("Making request to : ", remoteProviderURL.String())
-	cReq, _ := http.NewRequest(http.MethodGet, remoteProviderURL.String(), nil)
+	cReq, err := http.NewRequest(http.MethodGet, remoteProviderURL.String(), nil)
+	if err != nil {
+		return nil, ErrFetch(err, "Credentials Page", http.StatusInternalServerError)
+	}
 	tokenString, err := l.GetToken(req)
 	if err != nil {
 		return nil, err
@@ -6180,9 +6398,15 @@ func (l *RemoteProvider) GetUserCredentials(req *http.Request, _ string, page, p
 		}
 	}()
 
-	bdr, _ := io.ReadAll(resp.Body)
+	bdr, err := io.ReadAll(resp.Body)
 	if resp.StatusCode != http.StatusOK {
-		return nil, ErrFetch(fmt.Errorf("could not retrieve list of test profiles: %d", resp.StatusCode), string(bdr), resp.StatusCode)
+		if err != nil {
+			return nil, ErrFetch(fmt.Errorf("could not retrieve list of credentials: %d (body read error: %w)", resp.StatusCode, err), "", resp.StatusCode)
+		}
+		return nil, ErrFetch(fmt.Errorf("could not retrieve list of credentials: %d", resp.StatusCode), string(bdr), resp.StatusCode)
+	}
+	if err != nil {
+		return nil, ErrDataRead(err, "Credentials Page")
 	}
 
 	var cp CredentialsPage
@@ -6199,8 +6423,14 @@ func (l *RemoteProvider) GetCredentialByID(token string, credentialID core.Uuid)
 		return nil, http.StatusForbidden, ErrInvalidCapability("PersistCredentials", l.Name())
 	}
 
-	remoteProviderURL, _ := url.Parse(fmt.Sprintf("%s%s/%s", l.RemoteProviderURL, ep, credentialID))
-	cReq, _ := http.NewRequest(http.MethodGet, remoteProviderURL.String(), nil)
+	remoteProviderURL, err := url.Parse(fmt.Sprintf("%s%s/%s", l.RemoteProviderURL, ep, credentialID))
+	if err != nil {
+		return nil, http.StatusInternalServerError, ErrUrlParse(err)
+	}
+	cReq, err := http.NewRequest(http.MethodGet, remoteProviderURL.String(), nil)
+	if err != nil {
+		return nil, http.StatusInternalServerError, ErrFetch(err, "Credential", http.StatusInternalServerError)
+	}
 
 	resp, err := l.DoRequest(cReq, token)
 	if err != nil {
@@ -6216,9 +6446,15 @@ func (l *RemoteProvider) GetCredentialByID(token string, credentialID core.Uuid)
 		}
 	}()
 
-	bdr, _ := io.ReadAll(resp.Body)
+	bdr, err := io.ReadAll(resp.Body)
 	if resp.StatusCode != http.StatusOK {
+		if err != nil {
+			return nil, resp.StatusCode, ErrFetch(fmt.Errorf("could not retrieve credential with id %s (body read error: %w)", credentialID, err), "", resp.StatusCode)
+		}
 		return nil, resp.StatusCode, ErrFetch(fmt.Errorf("could not retrieve credential with id %s", credentialID), string(bdr), resp.StatusCode)
+	}
+	if err != nil {
+		return nil, http.StatusInternalServerError, ErrDataRead(err, "Credential")
 	}
 
 	var cp Credential

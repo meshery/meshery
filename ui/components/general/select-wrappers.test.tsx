@@ -52,7 +52,12 @@ vi.mock('react-select/creatable', () => ({
 
 vi.mock('react-select', () => ({
   components: {
-    Input: ({ children, ...props }) => <div {...props}>{children}</div>,
+    Input: ({ children, selectProps, ...props }) => (
+      <div data-has-select-props={String(Boolean(selectProps))}>
+        <input data-testid="multi-select-input" {...props} />
+        {children}
+      </div>
+    ),
   },
 }));
 
@@ -191,5 +196,65 @@ describe('select wrappers', () => {
       </Option>,
     );
     expect(screen.getByText('Production')).toBeInTheDocument();
+  });
+
+  it('merges external aria-describedby onto CustomInput and omits it when absent', () => {
+    render(
+      <MultiSelectWrapper
+        onChange={vi.fn()}
+        options={[]}
+        value={[]}
+        aria-describedby="connection-environments-hint-conn-1"
+      />,
+    );
+    const selectPropsWithHint = capturedSelectProps.at(-1);
+    const InputWithHint = selectPropsWithHint.components.Input;
+
+    const { rerender } = render(
+      <InputWithHint
+        selectProps={selectPropsWithHint}
+        aria-describedby="react-select-2-placeholder"
+      />,
+    );
+    expect(screen.getByTestId('multi-select-input')).toHaveAttribute(
+      'aria-describedby',
+      'react-select-2-placeholder connection-environments-hint-conn-1',
+    );
+
+    rerender(<InputWithHint selectProps={selectPropsWithHint} />);
+    expect(screen.getByTestId('multi-select-input')).toHaveAttribute(
+      'aria-describedby',
+      'connection-environments-hint-conn-1',
+    );
+
+    rerender(
+      <InputWithHint
+        selectProps={selectPropsWithHint}
+        aria-describedby="connection-environments-hint-conn-1"
+      />,
+    );
+    expect(screen.getByTestId('multi-select-input')).toHaveAttribute(
+      'aria-describedby',
+      'connection-environments-hint-conn-1',
+    );
+
+    capturedSelectProps = [];
+    render(<MultiSelectWrapper onChange={vi.fn()} options={[]} value={[]} />);
+    const selectPropsWithoutHint = capturedSelectProps.at(-1);
+    const InputWithoutHint = selectPropsWithoutHint.components.Input;
+
+    rerender(
+      <InputWithoutHint
+        selectProps={selectPropsWithoutHint}
+        aria-describedby="react-select-2-placeholder"
+      />,
+    );
+    expect(screen.getByTestId('multi-select-input')).toHaveAttribute(
+      'aria-describedby',
+      'react-select-2-placeholder',
+    );
+
+    rerender(<InputWithoutHint selectProps={selectPropsWithoutHint} />);
+    expect(screen.getByTestId('multi-select-input')).not.toHaveAttribute('aria-describedby');
   });
 });

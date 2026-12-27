@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"strings"
 	"sync"
 	"time"
 
@@ -15,7 +14,6 @@ import (
 	"github.com/meshery/meshery/server/meshes"
 	"github.com/meshery/meshery/server/models"
 	"github.com/meshery/meshery/server/models/httputil"
-	"github.com/meshery/meshkit/errors"
 	"github.com/meshery/meshkit/logger"
 	"github.com/meshery/meshkit/models/events"
 	_events "github.com/meshery/meshkit/utils/events"
@@ -173,12 +171,31 @@ func (h *Handler) GetEventTypes(w http.ResponseWriter, req *http.Request, prefOb
 	}
 }
 
+// supportedEventStatuses are the statuses understood by the read/unread
+// filters and counters. Storing any other value hides the event from both.
+var supportedEventStatuses = map[string]struct{}{
+	"read":   {},
+	"unread": {},
+}
+
+func isSupportedEventStatus(status string) bool {
+	_, ok := supportedEventStatuses[status]
+	return ok
+}
+
 func (h *Handler) UpdateEventStatus(w http.ResponseWriter, req *http.Request, prefObj *models.Preference, user *models.User, provider models.Provider) {
 	if provider == nil {
 		writeJSONError(w, "provider not initialized", http.StatusInternalServerError)
 		return
 	}
-	eventID := uuid.FromStringOrNil(mux.Vars(req)["id"])
+	eventIDParam := mux.Vars(req)["id"]
+	eventID, err := uuid.FromString(eventIDParam)
+	if err != nil || eventID == uuid.Nil {
+		idErr := ErrInvalidEventID(eventIDParam)
+		h.log.Error(idErr)
+		writeMeshkitError(w, idErr, http.StatusBadRequest)
+		return
+	}
 	token, _ := req.Context().Value(models.TokenCtxKey).(string)
 
 	defer func() {
@@ -207,11 +224,17 @@ func (h *Handler) UpdateEventStatus(w http.ResponseWriter, req *http.Request, pr
 		writeMeshkitError(w, statusErr, http.StatusBadRequest)
 		return
 	}
+	if !isSupportedEventStatus(status) {
+		statusErr := ErrUnsupportedEventStatus(fmt.Errorf("unsupported event status %q", status), status)
+		h.log.Error(statusErr)
+		writeMeshkitError(w, statusErr, http.StatusBadRequest)
+		return
+	}
 	err = provider.UpdateEventStatus(token, eventID, status)
 	if err != nil {
-		_err := ErrUpdateEvent(err, eventID.String())
+		_err := httputil.PreserveProviderResponseMetadata(ErrUpdateEvent(err, eventID.String()), err)
 		h.log.Error(_err)
-		writeMeshkitError(w, _err, http.StatusInternalServerError)
+		writeMeshkitError(w, _err, providerStatusOrInternal(err))
 		return
 	}
 
@@ -246,6 +269,12 @@ func (h *Handler) BulkUpdateEventStatus(w http.ResponseWriter, req *http.Request
 		_err := models.ErrInvalidEventData()
 		h.log.Error(_err)
 		writeMeshkitError(w, _err, http.StatusBadRequest)
+		return
+	}
+	if !isSupportedEventStatus(reqBody.Status) {
+		statusErr := ErrUnsupportedEventStatus(fmt.Errorf("unsupported event status %q", reqBody.Status), reqBody.Status)
+		h.log.Error(statusErr)
+		writeMeshkitError(w, statusErr, http.StatusBadRequest)
 		return
 	}
 	err = provider.BulkUpdateEventStatus(token, reqBody.StatusIDs, reqBody.Status)
@@ -336,9 +365,16 @@ func (h *Handler) DeleteEvent(w http.ResponseWriter, req *http.Request, prefObj 
 		writeJSONError(w, "provider not initialized", http.StatusInternalServerError)
 		return
 	}
-	eventID := uuid.FromStringOrNil(mux.Vars(req)["id"])
+	eventIDParam := mux.Vars(req)["id"]
+	eventID, err := uuid.FromString(eventIDParam)
+	if err != nil || eventID == uuid.Nil {
+		idErr := ErrInvalidEventID(eventIDParam)
+		h.log.Error(idErr)
+		writeMeshkitError(w, idErr, http.StatusBadRequest)
+		return
+	}
 	token, _ := req.Context().Value(models.TokenCtxKey).(string)
-	err := provider.DeleteEvent(token, eventID)
+	err = provider.DeleteEvent(token, eventID)
 
 	if err != nil {
 		_err := ErrDeleteEvent(err, eventID.String())
@@ -628,22 +664,10 @@ func listenForAdapterEvents(ctx context.Context, mClient *meshes.MeshClient, res
 			continue
 		}
 		log.Debug("Received an event.")
-		eventType := event.EventType.String()
-		eventBuilder := events.NewEvent().FromSystem(uuid.FromStringOrNil(event.Component)).
-			WithSeverity(events.Informational).WithDescription(event.Summary).WithCategory(event.ComponentName).WithAction("deploy").FromOwner(userUUID)
-		if strings.Contains(event.Summary, "removed") {
-			eventBuilder.WithAction("undeploy")
+		// The results of operations are saved by listenForAdapterResults.
+		if event.GetOperationId() == "" {
+			persistAndPublishEvent(log, p, token, ec, userUUID, buildAdapterEvent(event, userUUID))
 		}
-
-		if eventType == "ERROR" {
-			err := errors.New(event.ErrorCode, errors.Alert, []string{event.Summary}, []string{event.Details}, []string{event.ProbableCause}, []string{event.SuggestedRemediation})
-			eventBuilder.WithMetadata(map[string]interface{}{
-				"error": err,
-			})
-		}
-
-		_event := eventBuilder.Build()
-		persistAndPublishEvent(log, p, token, ec, userUUID, _event)
 
 		data, err := json.Marshal(event)
 		if err != nil {

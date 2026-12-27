@@ -1,0 +1,47 @@
+{{- /*
+  Returns plain text made safe to place in Markdown: every "<" outside code
+  is backslash-escaped, so a literal placeholder such as connectionId=<id>
+  stays visible instead of being parsed as an HTML tag. The HTML layouts get
+  the same result from html/template's autoescaping.
+
+  Left as they are:
+    - code spans (`kubectl debug -it <pod>`), where a backslash would show;
+    - fenced code blocks (``` or ~~~ fences);
+    - autolinks (<https://...>, <http://...>, <mailto:...>).
+
+  Code spans are found per line, as Markdown pairs them: a run of backticks
+  opens one only when a run of the same length closes it later; an unpaired
+  run is literal text, so the text after it is escaped too.
+*/ -}}
+{{- $out := slice -}}
+{{- $fence := "" -}}
+{{- range split (printf "%v" (. | default "")) "\n" -}}
+  {{- $line := . -}}
+  {{- $marker := "" -}}
+  {{- range findRESubmatch "^ {0,3}(```+|~~~+)" $line 1 -}}{{- $marker = index . 1 -}}{{- end -}}
+  {{- if $fence -}}
+    {{- if and $marker (hasPrefix $marker $fence) -}}{{- $fence = "" -}}{{- end -}}
+  {{- else if $marker -}}
+    {{- $fence = $marker -}}
+  {{- else -}}
+    {{- /* A run of backticks opens a code span only if a run of the same length follows it. */ -}}
+    {{- $tokens := findRE "`+|[^`]+" $line -}}
+    {{- $open := "" -}}
+    {{- $escaped := "" -}}
+    {{- range $i, $token := $tokens -}}
+      {{- $text := $token -}}
+      {{- if $open -}}
+        {{- if eq $token $open -}}{{- $open = "" -}}{{- end -}}
+      {{- else if hasPrefix $token "`" -}}
+        {{- if in (after (add $i 1) $tokens) $token -}}{{- $open = $token -}}{{- end -}}
+      {{- else -}}
+        {{- $text = replace $text "<" `\<` -}}
+        {{- $text = replaceRE `\\<((?:https?|mailto):[^\s<>]*>)` "<$1" $text -}}
+      {{- end -}}
+      {{- $escaped = printf "%s%s" $escaped $text -}}
+    {{- end -}}
+    {{- $line = $escaped -}}
+  {{- end -}}
+  {{- $out = $out | append $line -}}
+{{- end -}}
+{{- return (delimit $out "\n") -}}

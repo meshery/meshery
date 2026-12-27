@@ -37,6 +37,9 @@ mesheryctl model view [model-name] --output-format [json|yaml]
 mesheryctl model view [model-name] --output-format [json|yaml] --save
 `,
 	PreRunE: func(cmd *cobra.Command, args []string) error {
+		// The output format is case-insensitive, as in the rest of the CLI;
+		// the oneof tag below is not, so normalize the value first.
+		modelViewFlags.OutputFormat = strings.ToLower(strings.TrimSpace(modelViewFlags.OutputFormat))
 		return mesheryctlflags.ValidateCmdFlags(cmd, &modelViewFlags)
 	},
 	Args: func(_ *cobra.Command, args []string) error {
@@ -52,12 +55,12 @@ mesheryctl model view [model-name] --output-format [json|yaml] --save
 		var err error
 
 		if !utils.IsUUID(modelNameOrId) {
-			selectedModel, err = promptModelSelection(modelNameOrId, modelsApiPath)
+			selectedModel, err = promptModelSelection(modelNameOrId, modelsApiPath, nil)
 		} else {
 			queryParams := url.Values{}
 			queryParams.Add("id", modelNameOrId)
 			modelViewApiPath := fmt.Sprintf("%s?%s", modelsApiPath, queryParams.Encode())
-			selectedModel, err = promptModelSelection("", modelViewApiPath)
+			selectedModel, err = promptModelSelection("", modelViewApiPath, nil)
 		}
 
 		if err != nil {
@@ -81,6 +84,14 @@ mesheryctl model view [model-name] --output-format [json|yaml] --save
 			}
 			if modelString == "" {
 				modelString = "unknown"
+			}
+			release := utils.SanitizeFileName(selectedModel.Model.Version)
+			if release != "" {
+				modelString = modelString + "_" + release
+			}
+			version := utils.SanitizeFileName(selectedModel.Version)
+			if version != "" {
+				modelString = modelString + "_" + version
 			}
 
 			savePath = filepath.Join(

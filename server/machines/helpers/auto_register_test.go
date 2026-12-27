@@ -17,7 +17,7 @@ import (
 	"github.com/meshery/meshkit/models/meshmodel/entity"
 	meshsyncmodel "github.com/meshery/meshsync/pkg/model"
 	"github.com/meshery/schemas/models/core"
-	modelv1beta1 "github.com/meshery/schemas/models/v1beta1/model"
+	modelv1beta2 "github.com/meshery/schemas/models/v1beta2/model"
 	"github.com/meshery/schemas/models/v1beta3/component"
 )
 
@@ -35,7 +35,7 @@ func (nonComponentEntity) Create(_ *database.Handler, _ core.Uuid) (core.Uuid, e
 func connectionDef(name string) *component.ComponentDefinition {
 	return &component.ComponentDefinition{
 		DisplayName: core.InputString(name),
-		Model:       &modelv1beta1.ModelDefinition{},
+		Model:       &modelv1beta2.ModelDefinition{},
 	}
 }
 

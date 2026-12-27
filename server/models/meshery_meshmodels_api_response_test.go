@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/meshery/schemas/models/v1beta1/model"
+	modelv1beta2 "github.com/meshery/schemas/models/v1beta2/model"
 	"github.com/meshery/schemas/models/v1beta3/component"
 )
 
@@ -167,7 +168,7 @@ func TestFindDuplicateComponents_NilModelSafe(t *testing.T) {
 				Kind:    "CustomWorkload",
 				Version: "v1",
 			},
-			Model: &model.ModelDefinition{
+			Model: &modelv1beta2.ModelDefinition{
 				Name: "", // Non-nil model with empty name -> NOT duplicate of missing model
 			},
 		},
@@ -176,7 +177,7 @@ func TestFindDuplicateComponents_NilModelSafe(t *testing.T) {
 				Kind:    "Pod",
 				Version: "v1",
 			},
-			Model: &model.ModelDefinition{
+			Model: &modelv1beta2.ModelDefinition{
 				Name: "kubernetes",
 			},
 		},
@@ -202,7 +203,7 @@ func TestFindDuplicateComponents_NilModelSafe(t *testing.T) {
 }
 
 func TestFindDuplicateComponents_Counts(t *testing.T) {
-	modelDef := &model.ModelDefinition{Name: "istio"}
+	modelDef := &modelv1beta2.ModelDefinition{Name: "istio"}
 	comps := []component.ComponentDefinition{
 		{
 			Component: component.Component{Kind: "VirtualService", Version: "v1beta1"},
@@ -288,7 +289,7 @@ func TestMeshmodelsDuplicateAPIResponse_MarshalEmptyModelsEmitsEmptyArray(t *tes
 }
 
 func BenchmarkFindDuplicateComponents(b *testing.B) {
-	modelDef := &model.ModelDefinition{Name: "benchmark-model"}
+	modelDef := &modelv1beta2.ModelDefinition{Name: "benchmark-model"}
 	comps := make([]component.ComponentDefinition, 60)
 	for i := 0; i < 60; i++ {
 		comps[i] = component.ComponentDefinition{

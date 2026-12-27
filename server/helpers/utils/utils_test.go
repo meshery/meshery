@@ -77,3 +77,93 @@ func TestSplitAndTrim(t *testing.T) {
 		})
 	}
 }
+
+func TestSanitizeFileName(t *testing.T) {
+	tests := []struct {
+		name     string
+		fileName string
+		want     string
+	}{
+		{
+			name:     "standard filename with extension",
+			fileName: "meshery-test-ca.crt",
+			want:     "meshery-test-ca-*.crt",
+		},
+		{
+			name:     "multiple dots preserves prefix before last dot",
+			fileName: "my.ca.bundle.pem",
+			want:     "my.ca.bundle-*.pem",
+		},
+		{
+			name:     "leading dot",
+			fileName: ".pem",
+			want:     "-*.pem",
+		},
+		{
+			name:     "trailing dot",
+			fileName: "cert.",
+			want:     "cert-*.",
+		},
+		{
+			name:     "filename without extension does not panic",
+			fileName: "cacert",
+			want:     "cacert-*",
+		},
+		{
+			name:     "empty filename does not panic",
+			fileName: "",
+			want:     "-*",
+		},
+		{
+			name:     "multi-byte UTF-8 before dot does not panic",
+			fileName: "café.crt",
+			want:     "café-*.crt",
+		},
+		{
+			name:     "multi-byte UTF-8 in extension does not panic",
+			fileName: "cert.пем",
+			want:     "cert-*.пем",
+		},
+		{
+			name:     "path traversal strips directory components",
+			fileName: "../../evil.crt",
+			want:     "evil-*.crt",
+		},
+		{
+			name:     "subdirectory path strips directory components",
+			fileName: "a/b.crt",
+			want:     "b-*.crt",
+		},
+		{
+			name:     "dot-only basename normalizes to wildcard",
+			fileName: ".",
+			want:     "-*",
+		},
+		{
+			name:     "parent-dir basename normalizes to wildcard",
+			fileName: "..",
+			want:     "-*",
+		},
+		{
+			name:     "root separator normalizes to wildcard",
+			fileName: "/",
+			want:     "-*",
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			got := SanitizeFileName(tc.fileName)
+			if got != tc.want {
+				t.Errorf("SanitizeFileName(%q) = %q, want %q", tc.fileName, got, tc.want)
+			}
+		})
+	}
+}
+
+func BenchmarkSanitizeFileName(b *testing.B) {
+	b.ReportAllocs()
+	for i := 0; i < b.N; i++ {
+		_ = SanitizeFileName("meshery-test-ca-certificate.pem")
+	}
+}

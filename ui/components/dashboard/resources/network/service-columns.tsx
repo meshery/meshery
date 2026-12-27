@@ -145,13 +145,24 @@ export const buildServiceColumns = ({
               <div style={{ display: 'flex' }}>
                 {ports?.slice(0, 1).map((p, i) => (
                   <div key={i}>
-                    {`${p.port}/${p.targetPort}:${p.protocol}`}
+                    {`${p.port}/${p.targetPort}:${p.protocol}${p.nodePort != null ? ` (NodePort: ${p.nodePort})` : ''}`}
                     {ports.length > 1 && i === 0 && ','}
                   </div>
                 ))}
                 {showViewAll && (
-                  <span
+                  // A native button keeps the action in the tab order and makes
+                  // Enter and Space activate it; the reset styles preserve the
+                  // previous link-like look.
+                  <button
+                    type="button"
+                    aria-label={`View all ports for ${
+                      meshSyncResources[tableMeta.rowIndex]?.metadata?.name ?? 'this service'
+                    }`}
                     style={{
+                      background: 'none',
+                      border: 0,
+                      padding: 0,
+                      font: 'inherit',
                       color: 'inherit',
                       textDecorationLine: 'underline',
                       cursor: 'pointer',
@@ -161,7 +172,7 @@ export const buildServiceColumns = ({
                     onClick={() => switchView(SINGLE_VIEW, meshSyncResources[tableMeta.rowIndex])}
                   >
                     View all
-                  </span>
+                  </button>
                 )}
               </div>
             </>
