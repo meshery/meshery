@@ -1,6 +1,7 @@
 package models
 
 import (
+	"bytes"
 	"net/http"
 	"net/http/httptest"
 	"sync/atomic"
@@ -9,6 +10,7 @@ import (
 	"github.com/gofrs/uuid"
 	"github.com/meshery/meshkit/database"
 	"github.com/meshery/meshkit/logger"
+	"github.com/sirupsen/logrus"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"gorm.io/driver/sqlite"
@@ -87,7 +89,12 @@ func TestPublishResultsUnreadablePreference(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, db.AutoMigrate(&MesheryResult{}))
 
-	log, err := logger.New("test", logger.Options{})
+	var logBuf bytes.Buffer
+	log, err := logger.New("test", logger.Options{
+		Output:      &logBuf,
+		ErrorOutput: &logBuf,
+		LogLevel:    int(logrus.WarnLevel),
+	})
 	require.NoError(t, err)
 
 	provider := &DefaultLocalProvider{
@@ -108,4 +115,5 @@ func TestPublishResultsUnreadablePreference(t *testing.T) {
 	require.NoError(t, db.Table("meshery_results").Where("id = ?", resultID).Count(&saved).Error)
 	assert.Equal(t, int64(1), saved, "the result must be saved locally")
 	assert.Zero(t, sent.Load(), "the result must not be sent without a readable preference")
+	assert.Contains(t, logBuf.String(), ErrDBConnection.Error(), "the preference read error must be logged")
 }
