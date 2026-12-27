@@ -72,6 +72,18 @@ func TestResultCmd(t *testing.T) {
 			ExpectError:      false,
 		},
 		{
+			// Oracle: with no results the table path prints the pagination helper's
+			// message, not the older "No test results to display".
+			Name: "empty results shows that there are none",
+			Args: []string{"result", "abhishek"},
+			URLs: []utils.MockURL{
+				{Method: "GET", URL: profileURL, Response: "result.profile.response.golden", ResponseCode: 200},
+				{Method: "GET", URL: resultURL, Response: "result.empty.response.golden", ResponseCode: 200},
+			},
+			ExpectedResponse: "result.empty.output.golden",
+			ExpectError:      false,
+		},
+		{
 			Name: "standard results in json output",
 			Args: []string{"result", "abhishek", "-o", "json"},
 			URLs: []utils.MockURL{

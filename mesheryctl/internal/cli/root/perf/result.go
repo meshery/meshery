@@ -19,6 +19,7 @@ import (
 	"fmt"
 	"io"
 	"math"
+	"net/url"
 	"strconv"
 	"strings"
 	"time"
@@ -163,7 +164,7 @@ mesheryctl perf result saturday-profile --view
 		// need the results themselves, so they keep fetching directly.
 		if outputFormatFlag == "" && !viewSingleResult {
 			return display.ListAsyncPagination(display.DisplayDataAsync{
-				UrlPath:  "api/user/performance/profiles/" + profileID + "/results",
+				UrlPath:  "api/user/performance/profiles/" + url.PathEscape(profileID) + "/results",
 				DataType: "performance result",
 				Header:   []string{"NAME", "MESH", "QPS", "DURATION", "P50 (MS)", "P99.9 (MS)", "START-TIME"},
 				Page:     pageNumber,

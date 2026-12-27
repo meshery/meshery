@@ -71,6 +71,28 @@ func TestProfileCmd(t *testing.T) {
 			ExpectError:      false,
 		},
 		{
+			// Oracle: the table path hands the search term to the pagination helper,
+			// which encodes it; the mocked URL only exists with that exact query.
+			Name: "given a multi-word search when profile then send the encoded search query",
+			Args: []string{"profile", "test", "3"},
+			URLs: []utils.MockURL{
+				{Method: "GET", URL: profileURL + "?page=0&pagesize=25&search=test+3", Response: "profile.searchTest3.response.golden", ResponseCode: 200},
+			},
+			ExpectedResponse: "profile.searchTest3.output.golden",
+			ExpectError:      false,
+		},
+		{
+			// Oracle: with no profiles the table path prints the pagination helper's
+			// message, not the older "No Performance Profiles to display".
+			Name: "given no profiles when profile then display that there are none",
+			Args: []string{"profile"},
+			URLs: []utils.MockURL{
+				{Method: "GET", URL: profileURL, Response: "profile.empty.response.golden", ResponseCode: 200},
+			},
+			ExpectedResponse: "profile.empty.output.golden",
+			ExpectError:      false,
+		},
+		{
 			// Oracle: more profiles exist than fit on the page, so the total (5) is
 			// shown next to the first page only; the rest wait for a keypress.
 			Name: "given more profiles than one page when profile then display the first page and the total",
