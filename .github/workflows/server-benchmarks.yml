@@ -62,7 +62,7 @@ jobs:
           go test -run='^$' -bench=. -benchmem -timeout=18m ./server/... | tee benchmark-results.txt
       - name: Upload benchmark results
         if: always()
-        uses: actions/upload-artifact@v6
+        uses: actions/upload-artifact@v7
         with:
           name: server-benchmark-results
           path: benchmark-results.txt
