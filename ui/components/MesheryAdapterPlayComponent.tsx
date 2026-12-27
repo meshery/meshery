@@ -162,7 +162,12 @@ const MesheryAdapterPlayComponent: React.FC<MesheryAdapterPlayComponentProps> = 
       next: (res) => {
         setAddonsState(res);
       },
-      error: (err) => console.log('error at addon fetch: ' + err),
+      error: (err) =>
+        notify({
+          message: 'Could not fetch add-ons.',
+          event_type: EVENT_TYPES.ERROR,
+          details: String(err),
+        }),
     });
 
     return () => {
@@ -208,7 +213,12 @@ const MesheryAdapterPlayComponent: React.FC<MesheryAdapterPlayComponentProps> = 
         namespaces.sort((a, b) => (a.value > b.value ? 1 : -1));
         setNamespaceList(namespaces);
       },
-      error: (err) => console.log('error at namespace fetch: ' + err),
+      error: (err) =>
+        notify({
+          message: 'Could not fetch namespaces.',
+          event_type: EVENT_TYPES.ERROR,
+          details: String(err),
+        }),
     });
   };
 
@@ -458,7 +468,11 @@ const MesheryAdapterPlayComponent: React.FC<MesheryAdapterPlayComponentProps> = 
         setSmiResult({ ...result, results: results, totalCount: results.length });
       }
     } catch (error) {
-      console.log('Could not fetch SMI results.', error);
+      notify({
+        message: 'Could not fetch SMI results.',
+        event_type: EVENT_TYPES.ERROR,
+        details: String(error),
+      });
     }
   };
 

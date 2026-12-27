@@ -2,6 +2,7 @@ import React from 'react';
 import { render, screen, act } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import MesheryAdapterPlayComponent from './MesheryAdapterPlayComponent';
+import { EVENT_TYPES } from '../lib/event-types';
 
 interface AddonRequest {
   variables: any;
@@ -12,6 +13,7 @@ interface AddonRequest {
 
 const addonRequests: AddonRequest[] = [];
 const namespaceRequests: AddonRequest[] = [];
+const notify = vi.hoisted(() => vi.fn());
 
 let mockUi: any = {};
 
@@ -72,7 +74,7 @@ vi.mock('../api/meshmodel', () => ({
 }));
 
 vi.mock('../utils/hooks/useNotification', () => ({
-  useNotification: () => ({ notify: vi.fn() }),
+  useNotification: () => ({ notify }),
 }));
 
 vi.mock('@/store/slices/mesheryUi', () => ({ updateProgress: vi.fn() }));
@@ -110,6 +112,7 @@ describe('MesheryAdapterPlayComponent addon availability', () => {
   beforeEach(() => {
     addonRequests.length = 0;
     namespaceRequests.length = 0;
+    notify.mockClear();
     mockUi = { k8sConfig: baseK8sConfig, selectedK8sContexts: ['ctx-a'] };
   });
 
@@ -179,6 +182,12 @@ describe('MesheryAdapterPlayComponent addon availability', () => {
     act(() => addonRequests[1].error(new Error('boom')));
 
     expect(screen.getByTestId('addon-switches').textContent).toBe('{}');
+    expect(notify).toHaveBeenCalledWith({
+      message: 'Could not fetch add-ons.',
+      event_type: EVENT_TYPES.ERROR,
+      details: 'Error: boom',
+    });
+    expect(logSpy.mock.calls.flat().join(' ')).not.toMatch(/addon fetch/);
     logSpy.mockRestore();
   });
 
@@ -205,6 +214,7 @@ describe('MesheryAdapterPlayComponent namespace subscription lifecycle', () => {
   beforeEach(() => {
     addonRequests.length = 0;
     namespaceRequests.length = 0;
+    notify.mockClear();
     mockUi = { k8sConfig: baseK8sConfig, selectedK8sContexts: ['ctx-a'] };
   });
 
@@ -256,5 +266,20 @@ describe('MesheryAdapterPlayComponent namespace subscription lifecycle', () => {
     rerender(<MesheryAdapterPlayComponent adapter={adapter} />);
 
     expect(namespaceRequests).toHaveLength(1);
+  });
+
+  it('notifies when the namespace fetch fails', () => {
+    const logSpy = vi.spyOn(console, 'log').mockImplementation(() => {});
+    render(<MesheryAdapterPlayComponent adapter={adapter} />);
+
+    act(() => namespaceRequests[0].error(new Error('namespace boom')));
+
+    expect(notify).toHaveBeenCalledWith({
+      message: 'Could not fetch namespaces.',
+      event_type: EVENT_TYPES.ERROR,
+      details: 'Error: namespace boom',
+    });
+    expect(logSpy.mock.calls.flat().join(' ')).not.toMatch(/namespace fetch/);
+    logSpy.mockRestore();
   });
 });
