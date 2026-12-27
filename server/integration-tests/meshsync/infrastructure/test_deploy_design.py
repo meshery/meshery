@@ -222,7 +222,7 @@ exit 2
             os.environ,
             PATH=f"{self.work}:{os.environ['PATH']}",
             PORT=str(self.port),
-            PORT_FORWARD_TRIES="10",
+            PORT_FORWARD_TRIES="60",
             PORT_FORWARD_INTERVAL="0.05",
             REGISTRY_TRIES="3",
             REGISTRY_INTERVAL="0.05",
