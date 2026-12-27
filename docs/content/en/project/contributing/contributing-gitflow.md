@@ -127,7 +127,7 @@ Lint, gofmt and DCO only look at your changes, so `make verify` passes on a clea
 
 ## Validate with the Quality Gate (No-Mistakes)
 
-These steps target `meshery/meshery`; for another Meshery repository, substitute that repository's parent and fork URLs throughout. Pull requests into `master` need a green no-mistakes run unless every changed path is documentation or the docs website (`docs/**`, the root `CNAME`, and markdown files outside `server/`, `ui/`, `provider-ui/`, `mesheryctl/`, `install/`, and `models/`) or CI (`.github/workflows/**`, `.github/actions/**`, `.github/scripts/**`, and CI config files directly under `.github/`). There is no separate lane for hand-written changes. Run the pipeline on your branch:
+These steps target `meshery/meshery`; for another Meshery repository, substitute that repository's parent and fork URLs throughout. Pull requests into `master` need a green no-mistakes run unless every changed path is documentation or the docs website (`docs/**`, the root `CNAME`, and markdown files outside `server/`, `ui/`, `provider-ui/`, `mesheryctl/`, `install/`, and `models/`) or CI (`.github/workflows/**`, `.github/actions/**`, `.github/scripts/**`, and CI config files directly under `.github/`, other than the gate's own files). There is no separate lane for hand-written changes. Run the pipeline on your branch:
 
 ```bash
 no-mistakes axi run --intent "<brief description of your changes>"

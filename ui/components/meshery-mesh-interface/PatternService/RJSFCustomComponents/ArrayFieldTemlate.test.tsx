@@ -170,7 +170,7 @@ describe('ArrayFieldTemplate', () => {
 
   it('names the add button so assistive technology can announce it', () => {
     render(<ArrayFieldTemplate {...(baseProps as any)} />);
-    expect(screen.getByRole('button', { name: 'Add item' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Add Item' })).toBeInTheDocument();
   });
 
   it('invokes onAddClick when the add button is clicked', () => {
@@ -301,5 +301,88 @@ describe('ArrayFieldTemplate', () => {
       <ArrayFieldTemplate {...(baseProps as any)} uiSchema={{ 'ui:description': 'array desc' }} />,
     );
     expect(screen.getByTestId('help-icon')).toBeInTheDocument();
+  });
+
+  it('exposes accessible names for add, help, and error icon buttons', () => {
+    const onAddClick = vi.fn();
+    render(
+      <ArrayFieldTemplate
+        {...(baseProps as any)}
+        onAddClick={onAddClick}
+        uiSchema={{ 'ui:description': 'array desc' }}
+        rawErrors={['oops']}
+      />,
+    );
+
+    const addButton = screen.getByRole('button', { name: 'Add Item' });
+    expect(addButton).toBeInTheDocument();
+    fireEvent.click(addButton);
+    expect(onAddClick).toHaveBeenCalledTimes(1);
+
+    expect(screen.getByRole('button', { name: 'Help for Items' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Validation errors for Items' })).toBeInTheDocument();
+  });
+
+  it('exposes an accessible name for the error icon button in the fixed template', () => {
+    render(
+      <ArrayFieldTemplate
+        {...(baseProps as any)}
+        schema={{
+          title: 'Items',
+          type: 'array',
+          items: [{ type: 'string' }, { type: 'string' }],
+        }}
+        rawErrors={['oops']}
+      />,
+    );
+
+    expect(screen.getByRole('button', { name: 'Validation errors for Items' })).toBeInTheDocument();
+  });
+
+  it('uses fallback aria-labels when the array has no title', () => {
+    render(
+      <ArrayFieldTemplate
+        {...(baseProps as any)}
+        title=""
+        uiSchema={{ 'ui:title': '', 'ui:description': 'array desc' }}
+        rawErrors={['oops']}
+      />,
+    );
+
+    expect(screen.getByRole('button', { name: 'Add item' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Help for field' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Validation errors for field' })).toBeInTheDocument();
+  });
+
+  it('respects an explicit empty ui:title override over props.title', () => {
+    render(
+      <ArrayFieldTemplate
+        {...(baseProps as any)}
+        title="Items"
+        uiSchema={{ 'ui:title': '', 'ui:description': 'array desc' }}
+        rawErrors={['oops']}
+      />,
+    );
+
+    expect(screen.getByRole('button', { name: 'Add item' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Help for field' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Validation errors for field' })).toBeInTheDocument();
+  });
+
+  it('uses fallback aria-label for the fixed template error button when untitled', () => {
+    render(
+      <ArrayFieldTemplate
+        {...(baseProps as any)}
+        title={undefined}
+        uiSchema={{}}
+        schema={{
+          type: 'array',
+          items: [{ type: 'string' }, { type: 'string' }],
+        }}
+        rawErrors={['oops']}
+      />,
+    );
+
+    expect(screen.getByRole('button', { name: 'Validation errors for field' })).toBeInTheDocument();
   });
 });

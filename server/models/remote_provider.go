@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"maps"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -889,10 +890,118 @@ func (l *RemoteProvider) executePrefSync(ctx context.Context, tokenString string
 	return true
 }
 
+const redactedProviderURLPlaceholder = "<redacted-url>"
+
+func safeProviderOrigin(u *url.URL) string {
+	if u == nil {
+		return redactedProviderURLPlaceholder
+	}
+	scheme := strings.ToLower(u.Scheme)
+	if (scheme != "http" && scheme != "https") || u.Hostname() == "" {
+		return redactedProviderURLPlaceholder
+	}
+	return scheme + "://" + u.Host
+}
+
+func redactedProviderOrigin(raw string) string {
+	parsed, err := url.Parse(raw)
+	if err != nil {
+		return redactedProviderURLPlaceholder
+	}
+	return safeProviderOrigin(parsed)
+}
+
+type redactedURLReplacement struct {
+	old string
+	new string
+}
+
+func collectRedactedURLs(err error, replacements *[]redactedURLReplacement) {
+	if err == nil {
+		return
+	}
+	if urlErr, ok := err.(*url.Error); ok && urlErr != nil {
+		orig := urlErr.URL
+		redacted := redactedProviderOrigin(orig)
+		if redacted != orig {
+			urlErr.URL = redacted
+			if orig != "" {
+				*replacements = append(*replacements,
+					redactedURLReplacement{old: strconv.Quote(orig), new: strconv.Quote(redacted)},
+					redactedURLReplacement{old: orig, new: redacted},
+				)
+			}
+		}
+	}
+	switch x := err.(type) {
+	case interface{ Unwrap() error }:
+		collectRedactedURLs(x.Unwrap(), replacements)
+	case interface{ Unwrap() []error }:
+		for _, inner := range x.Unwrap() {
+			collectRedactedURLs(inner, replacements)
+		}
+	}
+}
+
+func redactURLErrors(err error) error {
+	if err == nil {
+		return nil
+	}
+	var replacements []redactedURLReplacement
+	collectRedactedURLs(err, &replacements)
+	if len(replacements) == 0 {
+		return err
+	}
+	slices.SortStableFunc(replacements, func(a, b redactedURLReplacement) int {
+		return len(b.old) - len(a.old)
+	})
+	args := make([]string, 0, len(replacements)*2)
+	for _, replacement := range replacements {
+		args = append(args, replacement.old, replacement.new)
+	}
+	return errors.New(strings.NewReplacer(args...).Replace(err.Error()))
+}
+
+func isLoopbackProviderHost(host string) bool {
+	host = strings.TrimSuffix(strings.ToLower(host), ".")
+	if host == "localhost" {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
+}
+
+// resolveProviderURL parses the configured provider URL and rejects values
+// that cannot address a remote endpoint. url.Parse accepts empty and relative
+// strings, which would otherwise only fail later in client.Do and be
+// misreported as an unreachable provider.
+func resolveProviderURL(raw string) (*url.URL, error) {
+	providerURL, err := url.Parse(raw)
+	if err != nil {
+		return nil, ErrUrlParse(errors.New("provider URL cannot be parsed"))
+	}
+	providerURL.Scheme = strings.ToLower(providerURL.Scheme)
+	if providerURL.Scheme != "http" && providerURL.Scheme != "https" {
+		return nil, ErrUrlParse(errors.New("provider URL must use http or https"))
+	}
+	if providerURL.Hostname() == "" {
+		return nil, ErrUrlParse(errors.New("provider URL must include a host"))
+	}
+	return providerURL, nil
+}
+
 func (l *RemoteProvider) InterceptLoginAndInitiateAnonymousUserSession(req *http.Request, res http.ResponseWriter) {
 	providerProperties := l.GetProviderProperties()
-	providerURL, _ := url.Parse(providerProperties.ProviderURL)
 	errorUI := "/error"
+	providerURL, err := resolveProviderURL(providerProperties.ProviderURL)
+	if err != nil {
+		l.Log.Error(err)
+		http.Redirect(res, req, errorUI, http.StatusFound)
+		return
+	}
+	if providerURL.Scheme == "http" && !isLoopbackProviderHost(providerURL.Hostname()) {
+		l.Log.Warnf("anonymous login provider %q uses plaintext HTTP; the X-API-Key header is sent unencrypted. Use HTTPS for non-local providers.", safeProviderOrigin(providerURL))
+	}
 	ep, exists := providerProperties.Capabilities.GetEndpointForFeature(PersistAnonymousUser)
 
 	if !exists {
@@ -923,13 +1032,19 @@ func (l *RemoteProvider) InterceptLoginAndInitiateAnonymousUserSession(req *http
 	data := bytes.NewReader(buf)
 
 	client := &http.Client{}
-	newReq, _ := http.NewRequest("POST", anonnymouseUserEp.String(), data)
+	newReq, err := http.NewRequest("POST", anonnymouseUserEp.String(), data)
+	if err != nil {
+		err = ErrDoRequest(redactURLErrors(err), http.MethodPost, safeProviderOrigin(anonnymouseUserEp))
+		l.Log.Error(err)
+		http.Redirect(res, req, errorUI, http.StatusFound)
+		return
+	}
 
 	newReq.Header.Set("X-API-Key", GlobalTokenForAnonymousResults)
 
 	resp, err := client.Do(newReq)
 	if err != nil {
-		err = ErrUnreachableRemoteProvider(err)
+		err = ErrUnreachableRemoteProvider(redactURLErrors(err))
 		l.Log.Error(err)
 		http.Redirect(res, req, errorUI, http.StatusFound)
 		return

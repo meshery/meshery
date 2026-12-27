@@ -14,7 +14,7 @@
 apiVersion: apps/v1
 kind: Deployment
 metadata:
-  name: {{ include "meshery.name" . }}
+  name: {{ include "meshery.name" . | quote }}
   namespace: {{ .Release.Namespace }}
   labels:
     {{- include "meshery.labels" . | nindent 4 }}

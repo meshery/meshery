@@ -17,10 +17,10 @@
 <table class="table table-striped">
   <thead>
     <tr>
-      <th style="text-align: center; padding: 10px; border-bottom: 2px solid #ccc;">Adapter Status</th>
-      <th style="text-align: center; padding: 10px; border-bottom: 2px solid #ccc;">Adapter</th>
-      <th style="text-align: center; padding: 10px; border-bottom: 2px solid #ccc;">Port</th>
-      <th style="text-align: center; padding: 10px; border-bottom: 2px solid #ccc;">Earliest Version Supported</th>
+      <th scope="col" style="text-align: center; padding: 10px; border-bottom: 2px solid #ccc;">Adapter Status</th>
+      <th scope="col" style="text-align: center; padding: 10px; border-bottom: 2px solid #ccc;">Adapter</th>
+      <th scope="col" style="text-align: center; padding: 10px; border-bottom: 2px solid #ccc;">Port</th>
+      <th scope="col" style="text-align: center; padding: 10px; border-bottom: 2px solid #ccc;">Earliest Version Supported</th>
     </tr>
   </thead>
   <tbody>
@@ -40,7 +40,7 @@
               <img src="{{ .Params.image | relURL }}" class="logo-dark-light" style="height: 24px; width: auto; display: inline-block;" 
                    data-logo-for-dark="{{ .Params.white_image | relURL }}" 
                    data-logo-for-light="{{ .Params.image | relURL }}" 
-                   loading="lazy" alt="{{ .Params.name }}" />
+                   loading="lazy" alt="" aria-hidden="true" />
               <span>{{ .Params.name }}</span>
             </a>
           </td>

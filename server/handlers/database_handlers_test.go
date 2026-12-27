@@ -230,6 +230,72 @@ func TestGetSystemDatabase_Ordering(t *testing.T) {
 	}
 }
 
+// TestGetSystemDatabase_PageSizeReportsReturnedTables is the regression
+// test for pageSize misreporting the size of the returned page: with
+// pageSize=all the handler reported 0 (the no-limit sentinel), and on a
+// partial last page or with an oversized pageSize it reported the
+// requested limit instead of the number of tables actually returned.
+// pageSize must always equal len(tables) in the response.
+func TestGetSystemDatabase_PageSizeReportsReturnedTables(t *testing.T) {
+	h := &Handler{
+		config:    &models.HandlerConfig{},
+		log:       newTestLogger(t),
+		dbHandler: newSystemDatabaseTestDB(t),
+	}
+
+	tests := []struct {
+		name             string
+		query            string
+		expectedTables   int
+		expectedPageSize int
+	}{
+		{
+			name:             "pageSize=all reports every returned table, not 0",
+			query:            "?search=test_&pageSize=all",
+			expectedTables:   3,
+			expectedPageSize: 3,
+		},
+		{
+			name:             "oversized pageSize reports tables returned, not the requested limit",
+			query:            "?search=test_&pageSize=25",
+			expectedTables:   3,
+			expectedPageSize: 3,
+		},
+		{
+			name:             "partial last page reports remaining tables",
+			query:            "?search=test_&page=1&pageSize=2",
+			expectedTables:   1,
+			expectedPageSize: 1,
+		},
+		{
+			name:             "full page still reports the requested page size",
+			query:            "?search=test_&page=0&pageSize=2",
+			expectedTables:   2,
+			expectedPageSize: 2,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodGet, "/api/system/database"+tc.query, nil)
+			rw := httptest.NewRecorder()
+
+			h.GetSystemDatabase(rw, req, nil, nil, nil)
+
+			require.Equal(t, http.StatusOK, rw.Code, rw.Body.String())
+
+			var summary system.SystemDatabaseSummary
+			require.NoError(t, json.Unmarshal(rw.Body.Bytes(), &summary))
+
+			assert.Len(t, summary.Tables, tc.expectedTables)
+			assert.Equal(t, tc.expectedPageSize, summary.PageSize,
+				"pageSize must equal the number of tables returned for query %s", tc.query)
+			assert.Equal(t, len(summary.Tables), summary.PageSize)
+			assert.Equal(t, 3, summary.TotalTables)
+		})
+	}
+}
+
 // resetAuthProvider is a remote provider for the reset authorization tests.
 // It records whether the handler reached the database persister, so a denied
 // reset can be shown never to have touched the database.
