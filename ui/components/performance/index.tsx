@@ -17,7 +17,7 @@ import { getMeshModels } from '@/api/meshmodel';
 import { useDispatch, useSelector } from 'react-redux';
 import { updateProgress } from '@/store/slices/mesheryUi';
 import { updateLoadTest } from '@/store/slices/prefTest';
-import { isValidLoadTestDuration, normalizeLoadTestPrefs } from '../../lib/load-test-prefs';
+import { isRunnableLoadTestDuration, normalizeLoadTestPrefs } from '../../lib/load-test-prefs';
 import PerformanceForm from './PerformanceForm';
 import PerformanceFormActions from './PerformanceFormActions';
 import PerformanceTestResults from './PerformanceTestResults';
@@ -157,6 +157,7 @@ const MesheryPerformanceComponent_ = (props) => {
 
   const handleInputDurationChange = (event, newValue) => {
     setT(newValue);
+    setTError('');
   };
 
   const handleSubmit = () => {
@@ -166,7 +167,7 @@ const MesheryPerformanceComponent_ = (props) => {
     }
 
     // Keep the form open, as for a missing URL, so the duration error stays visible.
-    if (!isValidLoadTestDuration(tState)) {
+    if (!isRunnableLoadTestDuration(tState)) {
       setTError('error-autocomplete-value');
       return;
     }
@@ -182,8 +183,8 @@ const MesheryPerformanceComponent_ = (props) => {
 
   const submitProfile = (cb) => {
     // Save Profile comes here without handleSubmit, and a profile saved with a
-    // duration the server cannot parse fails on every later run.
-    if (!isValidLoadTestDuration(tState)) {
+    // duration the run endpoint cannot parse fails on every later run.
+    if (!isRunnableLoadTestDuration(tState)) {
       setTError('error-autocomplete-value');
       return;
     }
@@ -209,6 +210,7 @@ const MesheryPerformanceComponent_ = (props) => {
   };
 
   const handleAbort = () => {
+    setTError('');
     setProfileName('');
     setLoadGenerator('');
     setAdditionalOptions('');

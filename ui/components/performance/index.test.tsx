@@ -194,7 +194,7 @@ describe('MesheryPerformanceComponent permission and query skipping', () => {
     expect(fetchControlPlanesSpy).not.toHaveBeenCalled();
   });
 
-  it.each(['abcm', 'xs', '0s', '30'])(
+  it.each(['abcm', 'xs', '0s', '30', '1.5m', '1h30m'])(
     'refuses to run the duration %s and keeps the form open',
     async (duration) => {
       const closeModal = vi.fn();
@@ -218,7 +218,7 @@ describe('MesheryPerformanceComponent permission and query skipping', () => {
     },
   );
 
-  it.each(['90s', '5m', '1h30m'])('runs the duration %s', async (duration) => {
+  it.each(['90s', '5M', '2h'])('runs the duration %s', async (duration) => {
     render(
       <MesheryPerformanceComponent
         url="https://example.com"
@@ -246,6 +246,26 @@ describe('MesheryPerformanceComponent permission and query skipping', () => {
     expect(performanceFormSpy).toHaveBeenLastCalledWith(
       expect.objectContaining({ tError: 'error-autocomplete-value' }),
     );
+  });
+
+  it('clears the duration error once the duration is edited', async () => {
+    render(
+      <MesheryPerformanceComponent
+        url="https://example.com"
+        performanceProfileID="profile-1"
+        t="abcm"
+      />,
+    );
+
+    fireEvent.click(screen.getByTestId('save-profile-btn'));
+    expect(performanceFormSpy).toHaveBeenLastCalledWith(
+      expect.objectContaining({ tError: 'error-autocomplete-value' }),
+    );
+
+    act(() => {
+      performanceFormSpy.mock.lastCall[0].handleInputDurationChange(null, '90s');
+    });
+    expect(performanceFormSpy).toHaveBeenLastCalledWith(expect.objectContaining({ tError: '' }));
   });
 
   it('saves a profile with a valid duration', () => {
