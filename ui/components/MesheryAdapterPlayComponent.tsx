@@ -193,8 +193,14 @@ const MesheryAdapterPlayComponent: React.FC<MesheryAdapterPlayComponentProps> = 
   const initSubscription = () => {
     disposeSubscriptions();
 
+    const k8sClusterIDs = getK8sClusterIds();
+    if (k8sClusterIDs.length === 0) {
+      setNamespaceList([{ value: 'default', label: 'default' }]);
+      return;
+    }
+
     namespaceSubscriptionRef.current = fetchAvailableNamespaces({
-      k8sClusterIDs: getK8sClusterIds(),
+      k8sClusterIDs,
     }).subscribe({
       next: (res) => {
         let namespaces = [];

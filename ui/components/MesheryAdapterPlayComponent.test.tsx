@@ -91,7 +91,11 @@ vi.mock('./adapter-play-styled', () => {
 });
 
 vi.mock('./MesheryResultDialog', () => ({ default: () => null }));
-vi.mock('./general/ReactSelectWrapper', () => ({ default: () => null }));
+vi.mock('./general/ReactSelectWrapper', () => ({
+  default: ({ label, options }: any) => (
+    <div data-testid={`select-${label}`}>{options.map((o: any) => o.value).join(',')}</div>
+  ),
+}));
 vi.mock('@/components/designs/lifecycle/DeployConfirmationModal', () => ({ default: () => null }));
 vi.mock('./adapter-play-yaml-dialog', () => ({ default: () => null }));
 vi.mock('./adapter-play-smi-results', () => ({ default: () => null }));
@@ -265,6 +269,32 @@ describe('MesheryAdapterPlayComponent namespace subscription lifecycle', () => {
     rerender(<MesheryAdapterPlayComponent adapter={adapter} />);
 
     expect(namespaceRequests).toHaveLength(1);
+  });
+
+  it.each([
+    ['no context is selected', { k8sConfig: baseK8sConfig, selectedK8sContexts: [] }],
+    ['the cluster list has not loaded', { k8sConfig: [], selectedK8sContexts: ['all'] }],
+  ])('offers the default namespace without a request or error when %s', (_state, ui) => {
+    mockUi = ui;
+    render(<MesheryAdapterPlayComponent adapter={adapter} />);
+
+    expect(namespaceRequests).toHaveLength(0);
+    expect(notify).not.toHaveBeenCalled();
+    expect(screen.getByTestId('select-Namespace').textContent).toBe('default');
+  });
+
+  it('drops the previous cluster namespaces when every context is deselected', () => {
+    const { rerender } = render(<MesheryAdapterPlayComponent adapter={adapter} />);
+    act(() => namespaceRequests[0].next({ namespaces: [{ namespace: 'team-a' }] }));
+    expect(screen.getByTestId('select-Namespace').textContent).toBe('team-a');
+
+    mockUi = { ...mockUi, selectedK8sContexts: [] };
+    rerender(<MesheryAdapterPlayComponent adapter={adapter} />);
+
+    expect(namespaceRequests).toHaveLength(1);
+    expect(namespaceRequests[0].unsubscribe).toHaveBeenCalledTimes(1);
+    expect(screen.getByTestId('select-Namespace').textContent).toBe('default');
+    expect(notify).not.toHaveBeenCalled();
   });
 
   it('notifies when the namespace fetch fails', () => {
