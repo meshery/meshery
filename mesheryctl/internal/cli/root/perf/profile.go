@@ -85,6 +85,22 @@ mesheryctl perf profile test --view
 			return utils.ErrLoadConfig(err)
 		}
 
+		// The table is paged by display.ListAsyncPagination; the other outputs
+		// need the profiles themselves, so they keep fetching directly.
+		if outputFormatFlag == "" && !viewSingleProfile {
+			return display.ListAsyncPagination(display.DisplayDataAsync{
+				UrlPath:    "api/performance/profiles",
+				DataType:   "performance profile",
+				Header:     []string{"Name", "ID", "RESULTS", "Load-Generator", "Last-Run"},
+				Page:       pageNumber,
+				PageSize:   pageSize,
+				IsPage:     cmd.Flags().Changed("page"),
+				SearchTerm: strings.Join(args, " "),
+			}, func(page *perfprofile.PerformanceProfilePage) ([][]string, int64) {
+				return profilesToStringArrays(page.Profiles), int64(page.TotalCount)
+			})
+		}
+
 		// Merge args to get profile-name
 		searchString = strings.Join(args, " ")
 
@@ -119,8 +135,6 @@ mesheryctl perf profile test --view
 			if err := outputFormatter.Display(); err != nil {
 				return err
 			}
-		} else if !viewSingleProfile { // print all profiles
-			utils.PrintToTable([]string{"Name", "ID", "RESULTS", "Load-Generator", "Last-Run"}, data, nil)
 		} else { // print single profile
 			index := 0
 			// if profiles more than one profile, ask for profile index

@@ -816,6 +816,10 @@ func resetVariables() {
 	requestHeaders = ""
 	requestCookies = ""
 	contentType = ""
+	// cobra keeps a flag's Changed state between Execute calls, and --page decides
+	// whether the table pages on.
+	profileCmd.Flags().Lookup("page").Changed = false
+	resultCmd.Flags().Lookup("page").Changed = false
 }
 
 func TestCreatePerformanceProfile_ServerErrors(t *testing.T) {

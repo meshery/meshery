@@ -159,6 +159,22 @@ mesheryctl perf result saturday-profile --view
 			profileID = data[selectedProfileIndex][2]
 		}
 
+		// The table is paged by display.ListAsyncPagination; the other outputs
+		// need the results themselves, so they keep fetching directly.
+		if outputFormatFlag == "" && !viewSingleResult {
+			return display.ListAsyncPagination(display.DisplayDataAsync{
+				UrlPath:  "api/user/performance/profiles/" + profileID + "/results",
+				DataType: "performance result",
+				Header:   []string{"NAME", "MESH", "QPS", "DURATION", "P50 (MS)", "P99.9 (MS)", "START-TIME"},
+				Page:     pageNumber,
+				PageSize: pageSize,
+				IsPage:   cmd.Flags().Changed("page"),
+			}, func(page *models.PerformanceResultsAPIResponse) ([][]string, int64) {
+				rows, _ := performanceResultsToStringArrays(page.Results)
+				return rows, int64(page.TotalCount)
+			})
+		}
+
 		results, _, err := fetchPerformanceProfileResults(mctlCfg.GetBaseMesheryURL(), profileID, pageSize, pageNumber-1)
 		if err != nil {
 			return ErrPerformanceProfileResult(err)
@@ -188,8 +204,6 @@ mesheryctl perf result saturday-profile --view
 			if err := outputFormatter.Display(); err != nil {
 				return err
 			}
-		} else if !viewSingleResult { // print all results
-			utils.PrintToTable([]string{"NAME", "MESH", "QPS", "DURATION", "P50 (MS)", "P99.9 (MS)", "START-TIME"}, data, nil)
 		} else {
 			index := 0
 			// if more than one result exist ask for index

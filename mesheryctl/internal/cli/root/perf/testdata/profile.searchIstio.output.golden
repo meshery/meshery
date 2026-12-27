@@ -1,3 +1,5 @@
+Total number of performance profiles: 16
+Page: 1
 NAME                        ID                                    RESULTS  LOAD-GENERATOR  LAST-RUN             
 istio_1630011458547         a947dff3-1415-4ca6-8922-e35b3232bd78  1        fortio          2021-08-27 02:27:41  
 istio_1630008594586         f331c784-aba0-4944-8d7d-ae264221bcbf  1        fortio          2021-08-27 01:39:59  

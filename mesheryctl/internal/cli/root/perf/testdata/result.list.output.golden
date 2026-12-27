@@ -1,3 +1,5 @@
+Total number of performance results: 3820
+Page: 1
 NAME                    MESH      QPS       DURATION  P50 (MS)        P99.9 (MS)     START-TIME           
 istio_1630091576784     istio     0.997     30s       112.00000000    163.99927896   2021-08-27 19:12:58  
 istio_1630011460550     istio     1         30s       0.75031185      11.75405084    2021-08-27 02:27:41  
