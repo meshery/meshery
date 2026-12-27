@@ -779,3 +779,39 @@ func TestIssue26982_PNamedNilAndTypedNilProvider(t *testing.T) {
 		})
 	}
 }
+
+func TestIssue26982_K8sFSMMiddleware_NilAndTypedNilProvider(t *testing.T) {
+	id := uuid.Must(uuid.NewV4())
+	serverID := id
+	log, err := logger.New("issue-26982-k8s-fsm-typed-nil-test", logger.Options{})
+	if err != nil {
+		t.Fatalf("failed to create logger: %v", err)
+	}
+	h := &Handler{log: log}
+	user := &models.User{ID: id}
+	ctx := context.WithValue(context.Background(), models.AllKubeClusterKey, []*models.K8sContext{
+		{
+			ID:                 id.String(),
+			ConnectionID:       id.String(),
+			KubernetesServerID: &serverID,
+		},
+	})
+
+	var localNil *models.DefaultLocalProvider
+	var remoteNil *models.RemoteProvider
+
+	providerClasses := []struct {
+		name     string
+		provider models.Provider
+	}{
+		{name: "untyped nil", provider: nil},
+		{name: "typed-nil DefaultLocalProvider", provider: localNil},
+		{name: "typed-nil RemoteProvider", provider: remoteNil},
+	}
+
+	for _, tc := range providerClasses {
+		t.Run(tc.name, func(t *testing.T) {
+			K8sFSMMiddleware(ctx, h, tc.provider, user)
+		})
+	}
+}

@@ -811,7 +811,7 @@ type dataHandlerToClusterID struct {
 // K8sFSMMiddleware re-runs background discovery across connected Kubernetes contexts and registers meshsync handlers.
 // It defensively extracts cluster contexts and guards against nil user or provider values to prevent runtime panics.
 func K8sFSMMiddleware(ctx context.Context, h *Handler, provider models.Provider, user *models.User) {
-	if h == nil {
+	if h == nil || isNilProvider(provider) {
 		return
 	}
 
@@ -866,7 +866,7 @@ func K8sFSMMiddleware(ctx context.Context, h *Handler, provider models.Provider,
 	// separately and are never added to AllKubeClusterKey.
 	h.probeNotFoundK8sContexts(ctx, provider, token, userUUID, connectedK8sContexts)
 
-	if isNilProvider(provider) || len(clusterIDs) == 0 {
+	if len(clusterIDs) == 0 {
 		return
 	}
 	genericPersister := provider.GetGenericPersister()
