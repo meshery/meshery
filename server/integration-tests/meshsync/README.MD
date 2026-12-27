@@ -40,7 +40,8 @@ checks the ConfigMap and Deployment values in the cluster, and undeploys via
 `DELETE /api/pattern/deploy?contexts=all` (treating Kubernetes API `(NotFound)`
 responses as already deleted). If a failure happens after deploy starts, it
 attempts best-effort deletion of `design-deploy-test` before terminating the
-port-forward.
+port-forward. Because the namespace name is fixed, do not run multiple
+standalone invocations concurrently against the same cluster.
 
 Running the script against a cluster requires `bash`, `kubectl`, `curl`, and
 `jq` on `PATH`. To run its standalone unit tests locally (also executed before
