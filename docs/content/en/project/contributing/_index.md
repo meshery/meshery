@@ -267,6 +267,13 @@ The automated pipeline executes 9 structured stages:
 export GH_TOKEN="$(gh auth token)"</code></pre>
 If the daemon was already running, restart it so it picks up the new environment (<code>no-mistakes daemon restart</code>); wait until no runs are pending or running first, or use <code>--when-idle</code> to schedule the restart, and do not force it while runs are active.
 </li>
+<li><strong>Force-Pushing After the Gate (<code>remote_rewritten</code>):</strong> Rebasing, including <code>git rebase --signoff</code>, and force-pushing to your fork after the gate has finished gives the pull request a new head commit. The attestation still names the old one, so <code>PR must be raised via no-mistakes</code> fails, and the gate still tracks the old head. Run <code>no-mistakes axi status</code> and follow <code>branch_sync.next_action</code>:
+<ul>
+<li><code>recover_remote_rewritten</code>: run <code>no-mistakes axi sync --recover</code>. This points the gate at the head you pushed. It does not move your branch or update the attestation.</li>
+<li><code>adopt_published</code>: run <code>no-mistakes axi sync --adopt-published</code>. This updates the gate's copy of your branch to the head you pushed.</li>
+</ul>
+Check <code>no-mistakes axi status</code> again and follow any further action it reports, then re-run <code>no-mistakes axi run --intent "&lt;brief description of your changes&gt;"</code> so the attestation covers the new head. Do not force-push to the <code>no-mistakes</code> remote. To fix a missing sign-off without rewriting the branch, add a DCO remediation commit as described in the next item.
+</li>
 <li><strong>Pipeline Commits &amp; DCO Sign-off:</strong> Commits generated automatically by pipeline steps (such as <code>no-mistakes(document)</code>) do not include a <code>Signed-off-by</code> trailer and can trigger a <code>DCO</code> check failure. Sync the branch (<code>no-mistakes axi sync</code>) and add a signed-off DCO remediation commit before re-running the gate, following the sign-off instructions above: use the unsigned commit's own name and email, and its full SHA:
 <pre><code>git commit --allow-empty -s -m "DCO Remediation Commit for Your Name &lt;you@example.com&gt;" -m "I, Your Name &lt;you@example.com&gt;, hereby add my Signed-off-by to this commit: &lt;full sha&gt;"</code></pre>
 </li>

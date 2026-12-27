@@ -4708,6 +4708,26 @@
       ]
     },
     {
+      "code": "mesheryctl-1300",
+      "moniker": "ErrWorkspaceEnvironmentCode",
+      "component": {
+        "name": "mesheryctl",
+        "type": "client"
+      },
+      "numericCode": "1300",
+      "severity": "alert",
+      "shortDescription": "Failed to list or change the environments of a workspace",
+      "longDescription": "Meshery Server refused to list, add or remove an environment of a workspace",
+      "probableCause": [
+        "The workspace or environment does not exist or is not visible to you",
+        "Meshery Server refused the request; its message is shown above"
+      ],
+      "suggestedRemediation": [
+        "Check the IDs with `mesheryctl workspace list --orgId [orgId]` and `mesheryctl environment list --orgId [orgId]`",
+        "Act on the server's message and try again"
+      ]
+    },
+    {
       "code": "mesheryctl-1301",
       "moniker": "ErrUpdateEnvironmentCode",
       "component": {
