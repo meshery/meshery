@@ -284,10 +284,16 @@ func (arh *AutoRegistrationHelper) handleRegistration(sysID *core.Uuid, data mod
 			}
 
 			connectionPayload, id := getConnectionPayload(connType, data.Obj.KubernetesResourceMeta.Name, data.Obj.ID, url, userID, &connectionDef, connMetadata)
-			if err := keepStoredMetadata(data.MeshsyncDataHandler.Provider, data.MeshsyncDataHandler.Token, &connectionPayload); err != nil {
+			deleted, err := keepStoredMetadata(data.MeshsyncDataHandler.Provider, data.MeshsyncDataHandler.Token, &connectionPayload)
+			if err != nil {
 				if arh.log != nil {
 					arh.log.Error(ErrAutoRegister(err, connType))
 				}
+				continue
+			}
+			if deleted {
+				// The user deleted this connection; rediscovering its
+				// service must not register and connect it again.
 				continue
 			}
 
@@ -347,25 +353,36 @@ func (arh *AutoRegistrationHelper) handleRegistration(sysID *core.Uuid, data mod
 // Grafana dashboards. A connection that is not stored yet keeps payload's
 // metadata. Any other read failure is returned: saving without the stored
 // metadata would erase it.
-func keepStoredMetadata(provider models.Provider, token string, payload *connections.ConnectionPayload) error {
+//
+// It also reports whether the stored connection was deleted by the user,
+// whether through the API (soft-deleted, deleted_at set) or from the
+// Connections table (status "deleted"): rediscovery must leave such a
+// connection deleted instead of registering and connecting it again.
+func keepStoredMetadata(provider models.Provider, token string, payload *connections.ConnectionPayload) (bool, error) {
 	if provider == nil {
-		return nil
+		return false, nil
 	}
 	stored, status, err := provider.GetConnectionByID(token, payload.ID)
 	if err != nil {
 		if status == http.StatusNotFound {
-			return nil
+			return false, nil
 		}
-		return err
+		return false, err
 	}
-	if stored == nil || len(stored.Metadata) == 0 {
-		return nil
+	if stored == nil {
+		return false, nil
+	}
+	if stored.Status == connections.DELETED || stored.DeletedAt.Valid {
+		return true, nil
+	}
+	if len(stored.Metadata) == 0 {
+		return false, nil
 	}
 	metadata := make(map[string]interface{}, len(stored.Metadata)+len(payload.MetaData))
 	maps.Copy(metadata, stored.Metadata)
 	maps.Copy(metadata, payload.MetaData)
 	payload.MetaData = metadata
-	return nil
+	return false, nil
 }
 
 func getConnectionPayload(connType, objName, objID string, identifier interface{}, userID core.Uuid, connectionDef *component.ComponentDefinition, connMetadata map[string]interface{}) (connections.ConnectionPayload, core.Uuid) {

@@ -161,8 +161,100 @@ func TestUpdateConnectionByID_DeletedConnectionNotResurrected(t *testing.T) {
 		t.Fatalf("UpdateConnectionById after delete: code = %q, want %q (err: %v)", mkerrors.GetCode(err), ErrResultNotFoundCode, err)
 	}
 
-	if n := countPersistedConnections(t, cp); n != 0 {
-		t.Fatalf("connections count = %d, want 0 (deleted connection must not be resurrected)", n)
+	// The deletion record is kept (soft delete) so rediscovery does not
+	// recreate the connection, but it is not an active connection.
+	stored, err := cp.GetConnection(saved.ID, "")
+	if err != nil {
+		t.Fatalf("read deletion record: %v", err)
+	}
+	if stored.Status != connections.DELETED || !stored.DeletedAt.Valid {
+		t.Fatalf("stored status/deleted_at = %q/%v, want %q/set", stored.Status, stored.DeletedAt, connections.DELETED)
+	}
+	var activeCount int64
+	if err := db.Table("connections").Where("id = ? AND deleted_at IS NULL", saved.ID).Count(&activeCount).Error; err != nil {
+		t.Fatalf("count active connections: %v", err)
+	}
+	if activeCount != 0 {
+		t.Fatalf("active connections count = %d, want 0 (deleted connection must not be resurrected)", activeCount)
+	}
+}
+
+// TestDeleteConnectionByIdSoftDeletesAndHidesFromList verifies that deleting
+// a connection through the API keeps a deletion record (so auto-registration
+// does not recreate it on rediscovery, issue #27063), hides it from
+// connection listings, and that deleting it again is not-found.
+func TestDeleteConnectionByIdSoftDeletesAndHidesFromList(t *testing.T) {
+	db := newMigratedDB(t)
+	cp := &ConnectionPersister{DB: db}
+
+	saved, err := cp.SaveConnection(&connections.Connection{
+		ID:             mustUUID(t),
+		Name:           "grafana",
+		Kind:           "grafana",
+		ConnectionType: "observability",
+		Status:         connections.CONNECTED,
+		Metadata:       map[string]interface{}{"url": "http://grafana:3000"},
+	})
+	if err != nil {
+		t.Fatalf("save connection: %v", err)
+	}
+
+	deleted, err := cp.DeleteConnectionById(saved.ID)
+	if err != nil {
+		t.Fatalf("delete connection: %v", err)
+	}
+	if !deleted.DeletedAt.Valid {
+		t.Fatalf("deleted deleted_at = %v, want set", deleted.DeletedAt)
+	}
+	stored, err := cp.GetConnection(saved.ID, "")
+	if err != nil {
+		t.Fatalf("read deletion record: %v", err)
+	}
+	if stored.Status != connections.DELETED || !stored.DeletedAt.Valid {
+		t.Fatalf("stored status/deleted_at = %q/%v, want %q/set", stored.Status, stored.DeletedAt, connections.DELETED)
+	}
+
+	page, err := cp.GetConnections("", "", 0, 10, "", nil, nil, nil, "")
+	if err != nil {
+		t.Fatalf("list connections: %v", err)
+	}
+	if page.TotalCount != 0 || len(page.Connections) != 0 {
+		t.Fatalf("listed %d connections (total %d), want 0 (soft-deleted connection must not be listed)", len(page.Connections), page.TotalCount)
+	}
+	if page.StatusSummary != nil {
+		for status, count := range *page.StatusSummary {
+			if count != 0 {
+				t.Fatalf("status summary[%q] = %d, want no soft-deleted connections counted", status, count)
+			}
+		}
+	}
+
+	if _, err := cp.DeleteConnectionById(saved.ID); mkerrors.GetCode(err) != ErrResultNotFoundCode {
+		t.Fatalf("second delete: code = %q, want %q (err: %v)", mkerrors.GetCode(err), ErrResultNotFoundCode, err)
+	}
+
+	// Explicitly saving the connection again (re-import, re-adding it)
+	// resurrects it; only background rediscovery leaves it deleted.
+	resaved, err := cp.SaveConnection(&connections.Connection{
+		ID:             saved.ID,
+		Name:           "grafana",
+		Kind:           "grafana",
+		ConnectionType: "observability",
+		Status:         connections.DISCOVERED,
+		Metadata:       map[string]interface{}{"url": "http://grafana:3000"},
+	})
+	if err != nil {
+		t.Fatalf("re-save connection: %v", err)
+	}
+	if resaved.Status != connections.DISCOVERED || resaved.DeletedAt.Valid {
+		t.Fatalf("resaved status/deleted_at = %q/%v, want %q/unset", resaved.Status, resaved.DeletedAt, connections.DISCOVERED)
+	}
+	page, err = cp.GetConnections("", "", 0, 10, "", nil, nil, nil, "")
+	if err != nil {
+		t.Fatalf("list connections after re-save: %v", err)
+	}
+	if page.TotalCount != 1 || len(page.Connections) != 1 {
+		t.Fatalf("listed %d connections (total %d) after re-save, want 1", len(page.Connections), page.TotalCount)
 	}
 }
 

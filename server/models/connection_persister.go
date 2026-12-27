@@ -34,7 +34,9 @@ func (cp *ConnectionPersister) GetConnections(search, order string, page, pageSi
 		order = defaultOrderUpdatedAtDesc
 	}
 
-	query := cp.DB.Model(&connections.Connection{})
+	// Soft-deleted rows are deletion records kept so rediscovery does not
+	// recreate a connection the user deleted; they are not listed.
+	query := cp.DB.Model(&connections.Connection{}).Where("deleted_at IS NULL")
 
 	if search != "" {
 		like := "%" + strings.ToLower(search) + "%"
@@ -160,6 +162,7 @@ func (cp *ConnectionPersister) getConnectionsStatusSummary() (*map[schemasConnec
 	}
 
 	err := cp.DB.Model(&connections.Connection{}).
+		Where("deleted_at IS NULL").
 		Select("status, COUNT(*) as count").
 		Group("status").
 		Scan(&statusCounts).Error
@@ -193,6 +196,12 @@ func (cp *ConnectionPersister) getConnectionsStatusSummary() (*map[schemasConnec
 // Saving never changes a stored status, which is the state machine's to
 // change; a row stored without one has it filled in. An ID stored as another
 // kind is refused with ErrConnectionKindConflict.
+//
+// The one exception is a soft-deleted row: saving it again is an explicit
+// re-creation (a re-imported kubeconfig, a connection added again), so the
+// deletion record is cleared and the supplied status taken. Background
+// rediscovery never reaches this save for a deleted connection:
+// auto-registration checks the stored status first and leaves it deleted.
 func (cp *ConnectionPersister) SaveConnection(connection *connections.Connection) (*connections.Connection, error) {
 	if connection.ID == uuid.Nil {
 		id, err := uuid.NewV4()
@@ -208,6 +217,18 @@ func (cp *ConnectionPersister) SaveConnection(connection *connections.Connection
 		// after it reads current data: under WAL, a transaction that reads
 		// first and then writes fails with SQLITE_BUSY_SNAPSHOT when another
 		// writer commits in between.
+		//
+		// It also resurrects a soft-deleted row being saved again (see the
+		// SaveConnection comment): clear the deletion record, taking the
+		// supplied status when one is given.
+		if err := tx.Model(&connections.Connection{}).
+			Where("id = ? AND deleted_at IS NOT NULL", connection.ID).
+			UpdateColumns(map[string]any{
+				"deleted_at": nil,
+				"status":     gorm.Expr("CASE WHEN ? <> '' THEN ? ELSE status END", connection.Status, connection.Status),
+			}).Error; err != nil {
+			return ErrDBPut(err)
+		}
 		updated, err := updateExistingConnection(tx, connection)
 		if err != nil {
 			return err
@@ -399,6 +420,17 @@ func reloadConnection(tx *gorm.DB, connection *connections.Connection) error {
 
 // DeleteConnectionById deletes a connection by its ID.
 // Any related Kubernetes context and environment connection mappings are also removed.
+//
+// The connection row itself is soft-deleted (status "deleted", deleted_at
+// set) rather than removed. Auto-registered connections (Grafana,
+// Prometheus) derive their ID from the discovered service, so removing the
+// row left nothing to tell rediscovery the user had deleted it: the same
+// service was registered and connected again, without the metadata the user
+// had added. Keeping the deletion record lets auto-registration leave a
+// deleted connection deleted, as it already does for a connection deleted
+// from the Connections table, whose status is "deleted". Soft-deleted rows
+// are excluded from connection listings, and deleting one again is
+// not-found.
 func (cp *ConnectionPersister) DeleteConnectionById(connectionID core.Uuid) (*connections.Connection, error) {
 	connection := connections.Connection{}
 	err := cp.DB.Where("id = ?", connectionID).First(&connection).Error
@@ -412,14 +444,28 @@ func (cp *ConnectionPersister) DeleteConnectionById(connectionID core.Uuid) (*co
 		// never loaded.
 		return nil, ErrDBRead(err)
 	}
+	if connection.DeletedAt.Valid {
+		return nil, ErrResultNotFound(gorm.ErrRecordNotFound)
+	}
 	// A Kubernetes connection's context row lives in its own table, and
 	// LoadAllK8sContext lists every row of it. Left behind, the context keeps
 	// being probed by the Kubernetes middlewares after its connection is gone,
 	// and every probe records a "Failed to retrieve the connection" event. The
 	// connection and its context therefore go together or not at all.
+	deletedAt := time.Now()
 	err = cp.DB.Transaction(func(tx *gorm.DB) error {
-		if err := tx.Delete(connection).Error; err != nil {
-			return err
+		res := tx.Model(&connections.Connection{}).
+			Where("id = ? AND deleted_at IS NULL", connection.ID).
+			UpdateColumns(map[string]any{
+				"status":     connections.DELETED,
+				"deleted_at": deletedAt,
+				"updated_at": deletedAt,
+			})
+		if res.Error != nil {
+			return res.Error
+		}
+		if res.RowsAffected == 0 {
+			return gorm.ErrRecordNotFound
 		}
 		if tx.Migrator().HasTable(&schemasEnv.EnvironmentConnectionMapping{}) {
 			if err := tx.Where("connection_id = ?", connection.ID.String()).Delete(&schemasEnv.EnvironmentConnectionMapping{}).Error; err != nil {
@@ -432,9 +478,18 @@ func (cp *ConnectionPersister) DeleteConnectionById(connectionID core.Uuid) (*co
 		return tx.Where("connection_id = ?", connection.ID.String()).Delete(&K8sContext{}).Error
 	})
 	if err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, ErrResultNotFound(err)
+		}
 		return nil, ErrDBDelete(err, cp.fetchUserDetails().ID.String())
 	}
 
+	// The returned connection keeps the status it had before deletion, as
+	// the hard delete returned it: callers use it to tell, for example, that
+	// a Kubernetes connection deleted while NOTFOUND resolves its
+	// unreachable condition. The stored row reads "deleted".
+	connection.DeletedAt = core.NullTime{Time: deletedAt, Valid: true}
+	connection.UpdatedAt = deletedAt
 	return &connection, nil
 }
 
