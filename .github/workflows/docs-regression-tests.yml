@@ -1,0 +1,70 @@
+name: Docs Regression Tests
+
+on:
+  pull_request:
+    branches:
+      - "master"
+    paths:
+      - "docs/tests/test_error_codes_shortcodes.py"
+      - "docs/tests/test_version_navigation.py"
+      - "docs/data/errorref/**"
+      - "docs/data/versions.yml"
+      - "docs/layouts/partials/header.html"
+      - "docs/layouts/partials/error-codes/**"
+      - "docs/layouts/shortcodes/error-codes-*.html"
+      - "docs/static/js/error-code-handler.js"
+      - "docs/assets/scss/_layout.scss"
+      - ".github/workflows/docs-regression-tests.yml"
+  push:
+    branches:
+      - "master"
+    paths:
+      - "docs/tests/test_error_codes_shortcodes.py"
+      - "docs/tests/test_version_navigation.py"
+      - "docs/data/errorref/**"
+      - "docs/data/versions.yml"
+      - "docs/layouts/partials/header.html"
+      - "docs/layouts/partials/error-codes/**"
+      - "docs/layouts/shortcodes/error-codes-*.html"
+      - "docs/static/js/error-code-handler.js"
+      - "docs/assets/scss/_layout.scss"
+      - ".github/workflows/docs-regression-tests.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: docs-regression-tests-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  docs-regression-tests:
+    name: Run docs regression tests
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Harden Runner
+        uses: step-security/harden-runner@9af89fc71515a100421586dfdb3dc9c984fbf411 # v2.19.4
+        with:
+          egress-policy: audit
+
+      - name: Check out docs sources and tests
+        uses: actions/checkout@v6
+        with:
+          fetch-depth: 1
+          # Cone mode also checks out the files directly inside each parent folder,
+          # which brings in docs/data/versions.yml and docs/layouts/partials/header.html.
+          # The tests find the repository root by looking for both docs/ and .github/.
+          sparse-checkout: |
+            .github/workflows
+            docs/tests
+            docs/data/errorref
+            docs/layouts/partials/error-codes
+            docs/layouts/shortcodes
+            docs/static/js
+            docs/assets/scss
+
+      - name: Run error code shortcode tests
+        run: python3 -m unittest docs/tests/test_error_codes_shortcodes.py -v
+
+      - name: Run version navigation and layout tests
+        run: python3 docs/tests/test_version_navigation.py

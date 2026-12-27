@@ -3,6 +3,7 @@ package stages
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 
 	"github.com/meshery/meshery/server/models/pattern/core"
@@ -23,7 +24,10 @@ func hydrateComponentWithOriginalType(compType string, spec interface{}) error {
 		return fmt.Errorf("empty spec provided for component: %s", compType)
 	}
 
-	specValue := spec.(map[string]interface{})
+	specValue, ok := spec.(map[string]interface{})
+	if !ok {
+		return fmt.Errorf("invalid spec provided for component: %s", compType)
+	}
 
 	switch compType {
 	case "EnvoyFilter":
@@ -76,10 +80,24 @@ func Validator(prov ServiceInfoProvider, act ServiceActionProvider, validate boo
 		}
 
 		for _, component := range data.Pattern.Components {
-			wc, err := s.GetDefinition(component.Component.Kind, component.Model.Model.Version, component.Model.Name, component.Component.Version, false)
+			// A design may carry only a model reference. Hydration then leaves Model nil when it finds no
+			// matching component in the registry, so identify the model by the reference instead.
+			modelName, modelVersion := component.ModelReference.Name, component.ModelReference.Model.Version
+			if component.Model != nil {
+				modelName, modelVersion = component.Model.Name, component.Model.Model.Version
+			}
+
+			wc, err := s.GetDefinition(component.Component.Kind, modelVersion, modelName, component.Component.Version, false)
 			if err != nil {
-				act.Terminate(err)
+				act.Terminate(fmt.Errorf("failed to find the definition of component %q of kind %q: %w", component.DisplayName, component.Component.Kind, err))
 				return
+			}
+			// Later stages read the component's model. Copy it, so that changing the component's
+			// model does not change the definition stored below. The copy is shallow: only
+			// the model's own fields are ever written on this path.
+			if component.Model == nil {
+				model := *wc.Model
+				component.Model = &model
 			}
 			act.Log(fmt.Sprintf("%s version for %s: %s", component.Model.Name, component.DisplayName, wc.Model.Model.Version)) //Eg: kubernetes version for Namespace: v1.25.0
 			if core.Format {
@@ -118,11 +136,6 @@ func validateWorkload(comp map[string]interface{}, wc component.ComponentDefinit
 		return nil
 	}
 	schemaByt := []byte(wc.Component.Schema)
-	// Create schema validator from the schema
-	rs := jsonschema.GlobalJSONSchema()
-	if err := json.Unmarshal(schemaByt, rs); err != nil {
-		return fmt.Errorf("failed to create schema: %s", err)
-	}
 
 	// Create json settings
 	jsonSettings, err := json.Marshal(comp)
@@ -131,12 +144,16 @@ func validateWorkload(comp map[string]interface{}, wc component.ComponentDefinit
 	}
 
 	// Validate the json against the schema
-	errs, err := rs.ValidateBytes(context.TODO(), jsonSettings)
-	if err != nil {
+	err = jsonschema.ValidateBytes(context.TODO(), schemaByt, jsonSettings)
+	var invalid *jsonschema.ValidationError
+	switch {
+	case err == nil:
+	case errors.Is(err, jsonschema.ErrSchemaCreate):
+		return err
+	case errors.As(err, &invalid):
+		return fmt.Errorf("invalid settings: %s", invalid)
+	default:
 		return fmt.Errorf("error occurred during schema validation: %s", err)
-	}
-	if len(errs) > 0 {
-		return fmt.Errorf("invalid settings: %s", errs)
 	}
 
 	return nil

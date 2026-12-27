@@ -6,13 +6,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"net/http"
 	"net/url"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/meshery/meshery/server/models/telemetry"
 	"github.com/meshery/meshkit/logger"
 )
 
@@ -20,14 +20,18 @@ import (
 // instance can never hang a Meshery request indefinitely.
 const defaultTimeout = 30 * time.Second
 
+// ErrResponseTooLarge identifies an upstream response that cannot be returned intact.
+var ErrResponseTooLarge = telemetry.ErrResponseTooLarge
+
 // Client is a minimal, dependency-light Grafana HTTP API client. A Client is
 // scoped to a single Grafana instance + credential and is safe for concurrent
 // use.
 type Client struct {
-	baseURL    string
-	authHeader string
-	httpClient *http.Client
-	log        logger.Handler
+	baseURL      string
+	authHeader   string
+	httpClient   *http.Client
+	log          logger.Handler
+	requestSlots chan struct{}
 }
 
 // New builds a Client for the given Grafana base URL and secret.
@@ -67,11 +71,14 @@ type apiError struct {
 	Method     string
 	Path       string
 	Body       string
+	Cause      error
 }
 
 func (e *apiError) Error() string {
 	return fmt.Sprintf("grafana: %s %s returned %d: %s", e.Method, e.Path, e.StatusCode, e.Body)
 }
+
+func (e *apiError) Unwrap() error { return e.Cause }
 
 // DatasourceNotFoundError indicates a panel referenced a datasource the Grafana
 // instance could not resolve — typically a name or stale uid carried by a
@@ -110,6 +117,14 @@ func (c *Client) do(ctx context.Context, method, path string, query url.Values) 
 	if c.baseURL == "" {
 		return nil, fmt.Errorf("grafana: empty base URL")
 	}
+	if c.requestSlots != nil {
+		select {
+		case c.requestSlots <- struct{}{}:
+			defer func() { <-c.requestSlots }()
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
 	u := c.baseURL + path
 	if len(query) > 0 {
 		u += "?" + query.Encode()
@@ -129,7 +144,13 @@ func (c *Client) do(ctx context.Context, method, path string, query url.Values) 
 	}
 	defer func() { _ = resp.Body.Close() }()
 
-	body, err := io.ReadAll(io.LimitReader(resp.Body, 16<<20)) // cap at 16MiB
+	body, err := telemetry.ReadBody(resp.Body)
+	if errors.Is(err, ErrResponseTooLarge) {
+		if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+			return nil, &apiError{StatusCode: resp.StatusCode, Method: method, Path: path, Body: ErrResponseTooLarge.Error(), Cause: ErrResponseTooLarge}
+		}
+		return nil, fmt.Errorf("grafana: %w from %s; reduce the query time range or number of series", ErrResponseTooLarge, path)
+	}
 	if err != nil {
 		return nil, fmt.Errorf("grafana: read response from %s: %w", path, err)
 	}
@@ -224,34 +245,36 @@ func (c *Client) ListDatasources(ctx context.Context) ([]Datasource, error) {
 // proxy and returns the raw Prometheus response body verbatim, so the UI can
 // render it without the server reshaping time-series data.
 //
-// dsUID is the target datasource UID; params carries the Prometheus query_range
-// parameters (query, start, end, step).
+// dsRef accepts a datasource UID or name. params carries the Prometheus
+// query_range parameters (query, start, end, step).
 func (c *Client) QueryRange(ctx context.Context, dsRef string, params url.Values) ([]byte, error) {
-	if strings.TrimSpace(dsRef) == "" {
-		return nil, fmt.Errorf("grafana: empty datasource uid")
+	return c.queryRangeWith(ctx, dsRef, params, func() ([]Datasource, error) {
+		return c.ListDatasources(ctx)
+	})
+}
+
+// retryResolvedQueryRange resolves a datasource reference that returned 404 by
+// name against sources and retries the range query once against the resolved
+// UID. When the resolved UID exists and the retry fails with anything other
+// than a plain 404 (such as a 400 PromQL error, 401/403 auth failure, 5xx
+// upstream error, oversized response, or transport/context error), that real
+// error is returned instead of being masked as DatasourceNotFoundError.
+func (c *Client) retryResolvedQueryRange(ctx context.Context, dsRef string, params url.Values, sources []Datasource, listErr error) ([]byte, error) {
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		return nil, ctxErr
 	}
-	body, err := c.queryRangeByUID(ctx, dsRef, params)
-	if err == nil {
-		return body, nil
+	if errors.Is(listErr, ErrResponseTooLarge) {
+		return nil, listErr
 	}
-	// A 404 means Grafana has no datasource with that uid. Provisioned dashboards
-	// frequently reference datasources by name (or a stale uid) instead, so try to
-	// resolve the reference to a real uid and retry once before giving up.
-	var apiErr *apiError
-	if errors.As(err, &apiErr) && apiErr.StatusCode == http.StatusNotFound {
-		// dsRef may be a name (or stale uid) rather than a real uid. Resolve it
-		// against the live datasource list and retry once before giving up.
-		sources, _ := c.ListDatasources(ctx)
-		if uid := datasourceUIDByName(sources, dsRef); uid != "" && uid != dsRef {
-			if body, retryErr := c.queryRangeByUID(ctx, uid, params); retryErr == nil {
-				return body, nil
-			}
+	if uid := datasourceUIDByName(sources, dsRef); uid != "" && uid != dsRef {
+		body, retryErr := c.queryRangeByUID(ctx, uid, params)
+		if retryErr == nil || errors.Is(retryErr, ErrResponseTooLarge) || StatusCode(retryErr) != http.StatusNotFound {
+			return body, retryErr
 		}
-		// Still unresolved. Surface a typed error naming the reference and what
-		// datasources are actually available, so the user can see precisely why.
-		return nil, &DatasourceNotFoundError{Ref: dsRef, Available: datasourceIdentifiers(sources)}
 	}
-	return nil, err
+	// Still unresolved. Surface a typed error naming the reference and what
+	// datasources are actually available, so the user can see precisely why.
+	return nil, &DatasourceNotFoundError{Ref: dsRef, Available: datasourceIdentifiers(sources)}
 }
 
 func (c *Client) queryRangeByUID(ctx context.Context, uid string, params url.Values) ([]byte, error) {
@@ -259,9 +282,8 @@ func (c *Client) queryRangeByUID(ctx context.Context, uid string, params url.Val
 	return c.do(ctx, http.MethodGet, path, params)
 }
 
-// batchConcurrency bounds how many query_range calls a single batch fans out to
-// Grafana at once, so one board with many panels can't open an unbounded number
-// of simultaneous connections to the upstream instance.
+// batchConcurrency limits concurrent requests to Grafana per batch, including
+// discovery and retries. Queries waiting for a shared lookup hold no slot.
 const batchConcurrency = 8
 
 // BatchQuery is a single resolved query within a batch. ID is an opaque,
@@ -286,11 +308,11 @@ type BatchResult struct {
 // QueryRangeBatch runs many Prometheus range queries against this Grafana
 // instance concurrently and returns one result per input query, in input order.
 //
-// A single failing query never fails the whole batch: its result simply carries
-// an Err while the others succeed. The datasource list is fetched at most once
-// for the entire batch (best-effort; an error is treated as an empty list) and
-// shared across every query's name-resolution fallback, so a board with many
-// panels referencing datasources by name doesn't trigger a list lookup per query.
+// Each result carries its own error. Each query tries its reference as a UID
+// without waiting for discovery. Only a 404 within the response size limit
+// triggers name resolution. These fallbacks share one datasource list lookup.
+// If the caller's context has ended when discovery finishes, the context error
+// takes precedence over the lookup result, including an oversized list error.
 //
 // start, end and step are the shared Prometheus query_range window for the batch.
 func (c *Client) QueryRangeBatch(ctx context.Context, start, end, step string, queries []BatchQuery) []BatchResult {
@@ -299,31 +321,29 @@ func (c *Client) QueryRangeBatch(ctx context.Context, start, end, step string, q
 		return results
 	}
 
-	// Resolve the datasource list once for the whole batch (best-effort). A
-	// failure here is non-fatal: name resolution simply has nothing to match
-	// against, and individual queries fall back to a DatasourceNotFoundError.
-	sources, _ := c.ListDatasources(ctx)
+	batchClient := *c
+	batchClient.requestSlots = make(chan struct{}, batchConcurrency)
 
-	sem := make(chan struct{}, batchConcurrency)
+	listSources := sync.OnceValues(func() ([]Datasource, error) {
+		return batchClient.ListDatasources(ctx)
+	})
+
 	var wg sync.WaitGroup
 	for i, q := range queries {
 		wg.Add(1)
 		go func(i int, q BatchQuery) {
 			defer wg.Done()
-			select {
-			case sem <- struct{}{}:
-			case <-ctx.Done():
-				results[i] = BatchResult{ID: q.ID, Err: ctx.Err()}
-				return
-			}
-			defer func() { <-sem }()
 			params := url.Values{
 				"query": {q.Query},
 				"start": {start},
 				"end":   {end},
 				"step":  {step},
 			}
-			body, err := c.queryRangeWith(ctx, q.DS, params, sources)
+			body, err := batchClient.queryRangeWith(ctx, q.DS, params, listSources)
+			if err == nil && !telemetry.IsJSONObject(body) {
+				body = nil
+				err = fmt.Errorf("grafana: invalid JSON object response from datasource query")
+			}
 			results[i] = BatchResult{ID: q.ID, Body: body, Err: err}
 		}(i, q)
 	}
@@ -331,11 +351,8 @@ func (c *Client) QueryRangeBatch(ctx context.Context, start, end, step string, q
 	return results
 }
 
-// queryRangeWith runs a single range query against dsRef, reusing the already
-// resolved datasource list (sources) instead of fetching it per query. It mirrors
-// QueryRange's 404 -> resolve-name -> retry-once dance, surfacing a typed
-// DatasourceNotFoundError when the reference still can't be resolved.
-func (c *Client) queryRangeWith(ctx context.Context, dsRef string, params url.Values, sources []Datasource) (json.RawMessage, error) {
+// queryRangeWith tries the reference as a UID before resolving it by name.
+func (c *Client) queryRangeWith(ctx context.Context, dsRef string, params url.Values, listSources func() ([]Datasource, error)) ([]byte, error) {
 	if strings.TrimSpace(dsRef) == "" {
 		return nil, fmt.Errorf("grafana: empty datasource uid")
 	}
@@ -344,13 +361,9 @@ func (c *Client) queryRangeWith(ctx context.Context, dsRef string, params url.Va
 		return body, nil
 	}
 	var apiErr *apiError
-	if errors.As(err, &apiErr) && apiErr.StatusCode == http.StatusNotFound {
-		if uid := datasourceUIDByName(sources, dsRef); uid != "" && uid != dsRef {
-			if body, retryErr := c.queryRangeByUID(ctx, uid, params); retryErr == nil {
-				return body, nil
-			}
-		}
-		return nil, &DatasourceNotFoundError{Ref: dsRef, Available: datasourceIdentifiers(sources)}
+	if errors.As(err, &apiErr) && apiErr.StatusCode == http.StatusNotFound && !errors.Is(err, ErrResponseTooLarge) {
+		sources, listErr := listSources()
+		return c.retryResolvedQueryRange(ctx, dsRef, params, sources, listErr)
 	}
 	return nil, err
 }
@@ -400,7 +413,7 @@ func normalizeBoard(d rawDashboard) *Board {
 		}
 		panelDS := datasourceUID(rp.Datasource)
 		for _, rt := range rp.Targets {
-			if strings.TrimSpace(rt.Expr) == "" {
+			if rt.Hide || strings.TrimSpace(rt.Expr) == "" {
 				continue
 			}
 			dsUID := datasourceUID(rt.Datasource)
@@ -424,6 +437,7 @@ func normalizeBoard(d rawDashboard) *Board {
 			Query:      templateQueryString(rv.Query),
 			Multi:      rv.Multi,
 			IncludeAll: rv.IncludeAll,
+			AllValue:   rv.AllValue,
 			Current:    currentValues(rv.Current.Value),
 		})
 	}

@@ -435,7 +435,7 @@ const CloudExtension = () => (
           variant="contained"
           color="primary"
           data-testid="cloud-learn-more-btn"
-          onClick={openExternal('https://meshery.io/extensions/layer5-cloud')}
+          onClick={openExternal('https://docs.meshery.io/reference/extensibility/providers/')}
         >
           Learn More
         </Button>
@@ -594,7 +594,9 @@ const Extensions = () => {
   const [updateUserPref] = useUpdateUserPrefMutation();
   const dispatch = useDispatch();
   const theme = useTheme();
-  const { data: userData } = useGetUserPrefQuery();
+  const { data: userData } = useGetUserPrefQuery(undefined, {
+    skip: !hasPermission,
+  });
 
   const serverCatalogContent = userData?.usersExtensionPreferences?.catalogContent;
   const [catalogContentOverride, setCatalogContentOverride] = useState<boolean | null>(null);

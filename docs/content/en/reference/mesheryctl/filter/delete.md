@@ -28,7 +28,8 @@ mesheryctl filter delete [filter-name | ID] [flags]
 ## Examples
 
 Delete the specified WASM filter file using name or ID
-A unique prefix of the name or ID can also be provided. If the prefix is not unique, the first match will be deleted.
+A unique prefix of the name or ID can also be provided. ID prefixes are resolved first; if none matches, names are resolved, where an exact name wins over longer names that share the prefix.
+If the name or prefix matches more than one filter, the command reports the ambiguity and deletes nothing.
 <pre class='codeblock-pre'>
 <div class='codeblock'>
 <div class='clipboardjs'>
@@ -51,7 +52,7 @@ mesheryctl filter delete [filter-name | ID]
 
 <pre class='codeblock-pre'>
 <div class='codeblock'>
-      --config string   path to config file (default "/home/runner/.meshery/config.yaml")
+      --config string   path to config file (default "~/.meshery/config.yaml")
   -t, --token string    Path to token file default from current context
   -v, --verbose         verbose output
 
@@ -60,4 +61,4 @@ mesheryctl filter delete [filter-name | ID]
 
 ## See Also
 
-Go back to [command reference index]({{< ref "reference/mesheryctl/_index.md" >}}), if you want to add content manually to the CLI documentation, please refer to the [instruction]({{< ref "project/contributing/cli/cli.md#preserving-manually-added-documentation" >}}) for guidance.
+Go back to [command reference index]({{< ref "reference/mesheryctl/_index.md" >}}), if you want to add content manually to the CLI documentation, please refer to the [instruction]({{< ref "project/contributing/cli/cli.md#documenting" >}}) for guidance.

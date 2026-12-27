@@ -29,6 +29,7 @@ export interface TemplateVar {
   current?: string[];
   multi?: boolean;
   includeAll?: boolean;
+  allValue?: string;
 }
 
 export interface Datasource {

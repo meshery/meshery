@@ -62,6 +62,54 @@ describe('PatternServiceForm', () => {
     expect(workload.properties.annotations).toBeDefined();
   });
 
+  it('hints the name via a placeholder rather than defaulting it to placeholder text', () => {
+    const workload: any = { properties: {} };
+    render(
+      <PatternServiceForm
+        formData={{}}
+        schemaSet={{ workload, type: 'workload' }}
+        onSubmit={vi.fn()}
+        onDelete={vi.fn()}
+        namespace="default"
+      />,
+    );
+
+    // A default here would ship the literal placeholder text as the component
+    // name whenever the user never edits the field.
+    expect(workload.properties.name.default).toBeUndefined();
+    expect(workload.properties.name['x-rjsf-placeholder']).toBe('<Name of the Component>');
+    // namespace keeps its real Kubernetes default; it is clearable via ui:emptyValue.
+    expect(workload.properties.namespace.default).toBe('default');
+  });
+
+  it.each([['invalid'], [1], [true], [null], [undefined], [[]]])(
+    'normalizes malformed workload properties before augmentation: %j',
+    (properties) => {
+      const workload: any = { properties };
+      render(
+        <PatternServiceForm
+          formData={{}}
+          schemaSet={{ workload, type: 'workload' }}
+          onSubmit={vi.fn()}
+          onDelete={vi.fn()}
+          namespace="default"
+        />,
+      );
+
+      expect(workload.properties).not.toBeNull();
+      expect(typeof workload.properties).toBe('object');
+      expect(Array.isArray(workload.properties)).toBe(false);
+      expect(workload.properties).toEqual(
+        expect.objectContaining({
+          name: expect.any(Object),
+          namespace: expect.any(Object),
+          labels: expect.any(Object),
+          annotations: expect.any(Object),
+        }),
+      );
+    },
+  );
+
   it('renders the settings toolbar with a Settings label', () => {
     const workload: any = { properties: {}, description: 'A description' };
     render(

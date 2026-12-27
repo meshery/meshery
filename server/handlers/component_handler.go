@@ -4,14 +4,17 @@ import (
 	"bytes"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/gofrs/uuid"
 	"github.com/gorilla/mux"
@@ -29,6 +32,7 @@ import (
 	meshkitRegistryUtils "github.com/meshery/meshkit/registry"
 	meshkitutils "github.com/meshery/meshkit/utils"
 
+	patternutils "github.com/meshery/meshery/server/models/pattern/utils"
 	_models "github.com/meshery/meshkit/models/meshmodel/core/v1beta1"
 	"github.com/meshery/schemas/models/v1alpha3/relationship"
 	schemav1beta1 "github.com/meshery/schemas/models/v1beta1"
@@ -69,7 +73,14 @@ func (h *Handler) GetMeshmodelModelsByCategories(rw http.ResponseWriter, r *http
 		filter.Greedy = true
 		filter.DisplayName = search
 	}
-	entities, count, _, _ := h.registryManager.GetEntities(filter)
+	filter.OrderOn, filter.Sort = sanitizeRegistryOrder(filter.OrderOn, filter.Sort, modelOrderColumns)
+	entities, count, _, err := h.registryManager.GetEntities(filter)
+	if err != nil {
+		wrappedErr := ErrGetMeshModels(err)
+		h.log.Error(wrappedErr)
+		writeMeshkitError(rw, wrappedErr, http.StatusInternalServerError)
+		return
+	}
 	var modelDefs []_model.ModelDefinition
 	for _, model := range entities {
 		model, ok := model.(*_model.ModelDefinition)
@@ -114,7 +125,8 @@ func (h *Handler) GetMeshmodelModelsByCategoriesByModel(rw http.ResponseWriter, 
 	}
 	returnAnnotationComp := queryParams.Get("annotations")
 
-	entities, count, _, _ := h.registryManager.GetEntities(&regv1beta1.ModelFilter{
+	order, sort = sanitizeRegistryOrder(order, sort, modelOrderColumns)
+	entities, count, _, err := h.registryManager.GetEntities(&regv1beta1.ModelFilter{
 		Category:    cat,
 		Name:        model,
 		Version:     queryParams.Get("version"),
@@ -125,6 +137,12 @@ func (h *Handler) GetMeshmodelModelsByCategoriesByModel(rw http.ResponseWriter, 
 		Sort:        sort,
 		Annotations: returnAnnotationComp,
 	})
+	if err != nil {
+		wrappedErr := ErrGetMeshModels(err)
+		h.log.Error(wrappedErr)
+		writeMeshkitError(rw, wrappedErr, http.StatusInternalServerError)
+		return
+	}
 
 	var modelDefs []_model.ModelDefinition
 	for _, model := range entities {
@@ -186,7 +204,14 @@ func (h *Handler) GetMeshmodelModels(rw http.ResponseWriter, r *http.Request) {
 		filter.Greedy = true
 	}
 
-	entities, count, _, _ := h.registryManager.GetEntities(filter)
+	filter.OrderOn, filter.Sort = sanitizeRegistryOrder(filter.OrderOn, filter.Sort, modelOrderColumns)
+	entities, count, _, err := h.registryManager.GetEntities(filter)
+	if err != nil {
+		wrappedErr := ErrGetMeshModels(err)
+		h.log.Error(wrappedErr)
+		writeMeshkitError(rw, wrappedErr, http.StatusInternalServerError)
+		return
+	}
 	var modelDefs []_model.ModelDefinition
 	for _, model := range entities {
 		model, ok := model.(*_model.ModelDefinition)
@@ -229,7 +254,8 @@ func (h *Handler) GetMeshmodelModelsByName(rw http.ResponseWriter, r *http.Reque
 	}
 	v := queryParams.Get("version")
 	returnAnnotationComp := queryParams.Get("annotations")
-	entities, count, _, _ := h.registryManager.GetEntities(&regv1beta1.ModelFilter{
+	order, sort = sanitizeRegistryOrder(order, sort, modelOrderColumns)
+	entities, count, _, err := h.registryManager.GetEntities(&regv1beta1.ModelFilter{
 		Name:        name,
 		Version:     v,
 		Limit:       limit,
@@ -242,6 +268,12 @@ func (h *Handler) GetMeshmodelModelsByName(rw http.ResponseWriter, r *http.Reque
 		Components:    queryParams.Get("components") == queryParamTrue,
 		Relationships: queryParams.Get("relationships") == queryParamTrue,
 	})
+	if err != nil {
+		wrappedErr := ErrGetMeshModels(err)
+		h.log.Error(wrappedErr)
+		writeMeshkitError(rw, wrappedErr, http.StatusInternalServerError)
+		return
+	}
 
 	var modelDefs []_model.ModelDefinition
 	for _, model := range entities {
@@ -289,7 +321,14 @@ func (h *Handler) GetMeshmodelCategories(rw http.ResponseWriter, r *http.Request
 		filter.Name = search
 	}
 
-	categories, count, _, _ := h.registryManager.GetEntities(filter)
+	filter.OrderOn, filter.Sort = sanitizeRegistryOrder(filter.OrderOn, filter.Sort, categoryOrderColumns)
+	categories, count, _, err := h.registryManager.GetEntities(filter)
+	if err != nil {
+		wrappedErr := ErrGetMeshModels(err)
+		h.log.Error(wrappedErr)
+		writeMeshkitError(rw, wrappedErr, http.StatusInternalServerError)
+		return
+	}
 
 	var pgSize int64
 
@@ -324,7 +363,8 @@ func (h *Handler) GetMeshmodelCategoriesByName(rw http.ResponseWriter, r *http.R
 	if search == queryParamTrue {
 		greedy = true
 	}
-	categories, count, _, _ := h.registryManager.GetEntities(&regv1beta1.CategoryFilter{
+	order, sort = sanitizeRegistryOrder(order, sort, categoryOrderColumns)
+	categories, count, _, err := h.registryManager.GetEntities(&regv1beta1.CategoryFilter{
 		Name:    name,
 		Limit:   limit,
 		Greedy:  greedy,
@@ -332,6 +372,12 @@ func (h *Handler) GetMeshmodelCategoriesByName(rw http.ResponseWriter, r *http.R
 		OrderOn: order,
 		Sort:    sort,
 	})
+	if err != nil {
+		wrappedErr := ErrGetMeshModels(err)
+		h.log.Error(wrappedErr)
+		writeMeshkitError(rw, wrappedErr, http.StatusInternalServerError)
+		return
+	}
 
 	var pgSize int64
 
@@ -372,7 +418,8 @@ func (h *Handler) GetMeshmodelComponentsByNameByModelByCategory(rw http.Response
 	cat := mux.Vars(r)["category"]
 	v := queryParams.Get("version")
 	returnAnnotationComp := queryParams.Get("annotations")
-	entities, count, _, _ := h.registryManager.GetEntities(&regv1beta1.ComponentFilter{
+	order, sort = sanitizeRegistryOrder(order, sort, componentOrderColumns)
+	entities, count, _, err := h.registryManager.GetEntities(&regv1beta1.ComponentFilter{
 		Name:         name,
 		CategoryName: cat,
 		ModelName:    typ,
@@ -385,6 +432,12 @@ func (h *Handler) GetMeshmodelComponentsByNameByModelByCategory(rw http.Response
 		Sort:         sort,
 		Annotations:  returnAnnotationComp,
 	})
+	if err != nil {
+		wrappedErr := ErrGetMeshModels(err)
+		h.log.Error(wrappedErr)
+		writeMeshkitError(rw, wrappedErr, http.StatusInternalServerError)
+		return
+	}
 
 	comps := processComponentDefinitions(entities)
 
@@ -425,7 +478,8 @@ func (h *Handler) GetMeshmodelComponentsByNameByCategory(rw http.ResponseWriter,
 	v := queryParams.Get("version")
 	returnAnnotationComp := queryParams.Get("annotations")
 
-	entities, count, _, _ := h.registryManager.GetEntities(&regv1beta1.ComponentFilter{
+	order, sort = sanitizeRegistryOrder(order, sort, componentOrderColumns)
+	entities, count, _, err := h.registryManager.GetEntities(&regv1beta1.ComponentFilter{
 		Name:         name,
 		ModelName:    queryParams.Get("model"),
 		CategoryName: cat,
@@ -438,6 +492,12 @@ func (h *Handler) GetMeshmodelComponentsByNameByCategory(rw http.ResponseWriter,
 		Sort:         sort,
 		Annotations:  returnAnnotationComp,
 	})
+	if err != nil {
+		wrappedErr := ErrGetMeshModels(err)
+		h.log.Error(wrappedErr)
+		writeMeshkitError(rw, wrappedErr, http.StatusInternalServerError)
+		return
+	}
 	comps := processComponentDefinitions(entities)
 
 	var pgSize int64
@@ -479,7 +539,8 @@ func (h *Handler) GetMeshmodelComponentsByNameByModel(rw http.ResponseWriter, r 
 
 	returnAnnotationComp := queryParams.Get("annotations")
 
-	entities, count, _, _ := h.registryManager.GetEntities(&regv1beta1.ComponentFilter{
+	order, sort = sanitizeRegistryOrder(order, sort, componentOrderColumns)
+	entities, count, _, err := h.registryManager.GetEntities(&regv1beta1.ComponentFilter{
 		Name:        name,
 		ModelName:   typ,
 		APIVersion:  queryParams.Get("apiVersion"),
@@ -491,6 +552,12 @@ func (h *Handler) GetMeshmodelComponentsByNameByModel(rw http.ResponseWriter, r 
 		Sort:        sort,
 		Annotations: returnAnnotationComp,
 	})
+	if err != nil {
+		wrappedErr := ErrGetMeshModels(err)
+		h.log.Error(wrappedErr)
+		writeMeshkitError(rw, wrappedErr, http.StatusInternalServerError)
+		return
+	}
 	comps := processComponentDefinitions(entities)
 
 	var pgSize int64
@@ -528,7 +595,8 @@ func (h *Handler) GetAllMeshmodelComponentsByName(rw http.ResponseWriter, r *htt
 	}
 	v := queryParams.Get("version")
 	returnAnnotationComp := queryParams.Get("annotations")
-	entities, count, _, _ := h.registryManager.GetEntities(&regv1beta1.ComponentFilter{
+	order, sort = sanitizeRegistryOrder(order, sort, componentOrderColumns)
+	entities, count, _, err := h.registryManager.GetEntities(&regv1beta1.ComponentFilter{
 		Name:        name,
 		Trim:        queryParams.Get("trim") == queryParamTrue,
 		APIVersion:  queryParams.Get("apiVersion"),
@@ -541,6 +609,12 @@ func (h *Handler) GetAllMeshmodelComponentsByName(rw http.ResponseWriter, r *htt
 		Sort:        sort,
 		Annotations: returnAnnotationComp,
 	})
+	if err != nil {
+		wrappedErr := ErrGetMeshModels(err)
+		h.log.Error(wrappedErr)
+		writeMeshkitError(rw, wrappedErr, http.StatusInternalServerError)
+		return
+	}
 
 	comps := processComponentDefinitions(entities)
 
@@ -592,7 +666,14 @@ func (h *Handler) GetMeshmodelComponentByModel(rw http.ResponseWriter, r *http.R
 		filter.Greedy = true
 		filter.DisplayName = search
 	}
-	entities, count, _, _ := h.registryManager.GetEntities(filter)
+	filter.OrderOn, filter.Sort = sanitizeRegistryOrder(filter.OrderOn, filter.Sort, componentOrderColumns)
+	entities, count, _, err := h.registryManager.GetEntities(filter)
+	if err != nil {
+		wrappedErr := ErrGetMeshModels(err)
+		h.log.Error(wrappedErr)
+		writeMeshkitError(rw, wrappedErr, http.StatusInternalServerError)
+		return
+	}
 	comps := processComponentDefinitions(entities)
 
 	var pgSize int64
@@ -643,7 +724,14 @@ func (h *Handler) GetMeshmodelComponentByModelByCategory(rw http.ResponseWriter,
 		filter.Greedy = true
 		filter.DisplayName = search
 	}
-	entities, count, _, _ := h.registryManager.GetEntities(filter)
+	filter.OrderOn, filter.Sort = sanitizeRegistryOrder(filter.OrderOn, filter.Sort, componentOrderColumns)
+	entities, count, _, err := h.registryManager.GetEntities(filter)
+	if err != nil {
+		wrappedErr := ErrGetMeshModels(err)
+		h.log.Error(wrappedErr)
+		writeMeshkitError(rw, wrappedErr, http.StatusInternalServerError)
+		return
+	}
 	comps := processComponentDefinitions(entities)
 
 	var pgSize int64
@@ -692,7 +780,14 @@ func (h *Handler) GetMeshmodelComponentByCategory(rw http.ResponseWriter, r *htt
 		filter.Greedy = true
 		filter.DisplayName = search
 	}
-	entities, count, _, _ := h.registryManager.GetEntities(filter)
+	filter.OrderOn, filter.Sort = sanitizeRegistryOrder(filter.OrderOn, filter.Sort, componentOrderColumns)
+	entities, count, _, err := h.registryManager.GetEntities(filter)
+	if err != nil {
+		wrappedErr := ErrGetMeshModels(err)
+		h.log.Error(wrappedErr)
+		writeMeshkitError(rw, wrappedErr, http.StatusInternalServerError)
+		return
+	}
 	comps := processComponentDefinitions(entities)
 
 	var pgSize int64
@@ -740,7 +835,14 @@ func (h *Handler) GetAllMeshmodelComponents(rw http.ResponseWriter, r *http.Requ
 		filter.Greedy = true
 		filter.DisplayName = search
 	}
-	entities, count, _, _ := h.registryManager.GetEntities(filter)
+	filter.OrderOn, filter.Sort = sanitizeRegistryOrder(filter.OrderOn, filter.Sort, componentOrderColumns)
+	entities, count, _, err := h.registryManager.GetEntities(filter)
+	if err != nil {
+		wrappedErr := ErrGetMeshModels(err)
+		h.log.Error(wrappedErr)
+		writeMeshkitError(rw, wrappedErr, http.StatusInternalServerError)
+		return
+	}
 	comps := processComponentDefinitions(entities)
 
 	var pgSize int64
@@ -788,6 +890,15 @@ func (h *Handler) RegisterMeshmodelComponents(rw http.ResponseWriter, r *http.Re
 			writeMeshkitError(rw, models.ErrUnmarshal(err, "component definition"), http.StatusBadRequest)
 			return
 		}
+		// Reject a model version that could escape the export working
+		// directory. Registration is unauthenticated, so a hostile version
+		// planted here would otherwise reach ExportModel (CWE-22).
+		if c.Model != nil && (!isSafePathComponent(c.Model.Version) || !isSafePathComponent(c.Model.Model.Version)) {
+			err := fmt.Errorf("invalid model version: must be a single path component")
+			h.log.Error(ErrRequestBody(err))
+			writeMeshkitError(rw, ErrRequestBody(err), http.StatusBadRequest)
+			return
+		}
 		utils.WriteSVGsOnFileSystem(&c)
 		isRegistranError, isModelError, err = h.registryManager.RegisterEntity(cc.Connection, &c)
 		helpers.HandleError(registry.RegistrantHostToV1beta1(cc.Connection), &c, err, isModelError, isRegistranError)
@@ -810,6 +921,7 @@ func (h *Handler) GetMeshmodelRegistrants(rw http.ResponseWriter, r *http.Reques
 	rw.Header().Add("Content-Type", "application/json")
 	enc := json.NewEncoder(rw)
 	page, offset, limit, search, order, sort, _ := getPaginationParams(r)
+	order, sort = sanitizeRegistryOrder(order, sort, registrantOrderColumns)
 
 	filter := &_models.HostFilter{
 		Limit:   limit,
@@ -889,8 +1001,7 @@ func (h *Handler) UpdateEntityStatus(rw http.ResponseWriter, r *http.Request, _ 
 			"error": wrappedErr,
 		})
 		_event := eventBuilder.Build()
-		_ = provider.PersistEvent(*_event, token)
-		go h.config.EventBroadcaster.Publish(userID, _event)
+		h.persistAndPublish(provider, token, userID, _event)
 		writeMeshkitError(rw, wrappedErr, http.StatusInternalServerError)
 		return
 	}
@@ -898,8 +1009,7 @@ func (h *Handler) UpdateEntityStatus(rw http.ResponseWriter, r *http.Request, _ 
 	description := fmt.Sprintf("Status of '%s' updated to %s.", updateData.DisplayName, updateData.Status)
 
 	event := eventBuilder.WithSeverity(events.Informational).WithDescription(description).Build()
-	_ = provider.PersistEvent(*event, token)
-	go h.config.EventBroadcaster.Publish(userID, event)
+	h.persistAndPublish(provider, token, userID, event)
 
 	// Respond with success status
 	rw.WriteHeader(http.StatusNoContent)
@@ -908,12 +1018,12 @@ func (h *Handler) UpdateEntityStatus(rw http.ResponseWriter, r *http.Request, _ 
 // processComponentDefinitions processes a list of entities and extracts component definitions,
 // it also sets the ModelReference field for each component definition.
 func processComponentDefinitions(entities []entity.Entity) []component.ComponentDefinition {
-	var comps []component.ComponentDefinition
+	comps := make([]component.ComponentDefinition, 0, len(entities))
 	for _, r := range entities {
 		comp, ok := r.(*component.ComponentDefinition)
 		if ok {
 			if comp.Model != nil {
-				comp.ModelReference = comp.Model.ToReference()
+				comp.ModelReference = patternutils.ModelReferenceV1beta2ToV1beta1(comp.Model.ToReference())
 			}
 
 			comps = append(comps, *comp)
@@ -923,12 +1033,18 @@ func processComponentDefinitions(entities []entity.Entity) []component.Component
 	return comps
 }
 
+// setRegistryLogger opens meshkit's registry log files. It is a variable so
+// tests can make it fail without touching the real home directory. It is
+// package-level state: a test that replaces it must not call t.Parallel and
+// must restore the original with t.Cleanup.
+var setRegistryLogger = meshkitRegistryUtils.SetLogger
+
 // request content byte in form value and header of the type in form
 
 func (h *Handler) RegisterMeshmodels(rw http.ResponseWriter, r *http.Request, _ *models.Preference, user *models.User, provider models.Provider) {
 	var response models.RegistryAPIResponse
 	regErrorStore := models.NewRegistrationFailureLogHandler()
-	var tempFile *os.File
+	var tempFilePath string
 	var mu sync.Mutex
 	defer func() {
 		_ = r.Body.Close()
@@ -962,10 +1078,11 @@ func (h *Handler) RegisterMeshmodels(rw http.ResponseWriter, r *http.Request, _ 
 	var dir registration.Dir
 	switch importRequest.UploadType {
 	case "csv":
-		err := meshkitRegistryUtils.SetLogger(false)
+		err := setRegistryLogger(false)
 		if err != nil {
 			h.handleError(rw, err, "Error setting logger")
 			h.sendErrorEvent(userID, provider, "Error setting logger", err, token)
+			return
 		}
 		fetchBase64DataFromDataURL := func(dataURL string) ([]byte, error) {
 			if strings.HasPrefix(dataURL, "data:text/csv;base64,") {
@@ -1190,7 +1307,7 @@ func (h *Handler) RegisterMeshmodels(rw http.ResponseWriter, r *http.Request, _ 
 			writeMeshkitError(rw, ErrInvalidBase64Data(err), http.StatusBadRequest)
 			return
 		}
-		tempFile, err = CreateTemp(importRequest.ImportBody.FileName, decodedBytes)
+		tempFilePath, err = CreateTemp(importRequest.ImportBody.FileName, decodedBytes)
 		if err != nil {
 			err = meshkitutils.ErrCreateFile(err, "Error creating temp file")
 			h.handleError(rw, err, err.Error())
@@ -1198,38 +1315,40 @@ func (h *Handler) RegisterMeshmodels(rw http.ResponseWriter, r *http.Request, _ 
 			return
 		}
 		defer func() {
-			if err := os.Remove(tempFile.Name()); err != nil {
+			if err := os.Remove(tempFilePath); err != nil {
 				h.log.Error(err)
 			}
 		}()
 
-		dir = registration.NewDir(tempFile.Name())
+		dir = registration.NewDir(tempFilePath)
 		if importRequest.Register {
 			registrationHelper.Register(dir)
-			if err := tempFile.Close(); err != nil {
-				h.log.Error(err)
-			}
 		}
 	case "urlImport":
-		downloadFile := func(url string) ([]byte, error) {
-			resp, err := http.Get(url)
+		downloadFile := func(targetURL string) ([]byte, error) {
+			if _, err := utils.ValidateSafeURL(targetURL); err != nil {
+				return nil, models.ErrDoRequest(err, "GET", targetURL)
+			}
+			client := utils.NewSafeHTTPClient(60 * time.Second)
+			resp, err := client.Get(targetURL)
 			if err != nil {
-				return nil, fmt.Errorf("error downloading file from URL: %v", err)
+				return nil, models.ErrDoRequest(err, "GET", targetURL)
 			}
-			fileData, err := io.ReadAll(resp.Body)
-			if err != nil {
-				if closeErr := resp.Body.Close(); closeErr != nil {
-					return nil, fmt.Errorf("error reading downloaded file: %v (close error: %v)", err, closeErr)
-				}
-				return nil, fmt.Errorf("error reading downloaded file: %v", err)
-			}
-
-			if err := resp.Body.Close(); err != nil {
-				return nil, fmt.Errorf("error closing response body: %v", err)
-			}
+			defer func() {
+				_ = resp.Body.Close()
+			}()
 
 			if resp.StatusCode != http.StatusOK {
-				return nil, fmt.Errorf("failed to download file. Status code: %d", resp.StatusCode)
+				return nil, models.ErrDoRequest(fmt.Errorf("failed to download file. Status code: %d", resp.StatusCode), "GET", targetURL)
+			}
+
+			const maxDownloadFileSize = 10 * 1024 * 1024
+			fileData, err := io.ReadAll(io.LimitReader(resp.Body, int64(maxDownloadFileSize)+1))
+			if err != nil {
+				return nil, models.ErrDoRequest(err, "GET", targetURL)
+			}
+			if len(fileData) > maxDownloadFileSize {
+				return nil, models.ErrDoRequest(fmt.Errorf("file size exceeds maximum allowed limit of %d bytes", maxDownloadFileSize), "GET", targetURL)
 			}
 
 			return fileData, nil
@@ -1238,7 +1357,8 @@ func (h *Handler) RegisterMeshmodels(rw http.ResponseWriter, r *http.Request, _ 
 		// Download the file from the provided URL
 		fileData, err := downloadFile(importRequest.ImportBody.Url)
 		if err != nil {
-			h.handleError(rw, err, "Error downloading file from URL")
+			h.log.Error(err)
+			writeMeshkitError(rw, err, http.StatusBadRequest)
 			h.sendErrorEvent(userID, provider, "Error downloading file from URL", err, token)
 			return
 		}
@@ -1249,7 +1369,7 @@ func (h *Handler) RegisterMeshmodels(rw http.ResponseWriter, r *http.Request, _ 
 		}
 		name := "model" + fileType
 		//write the file to a temp file
-		tempFile, err = CreateTemp(name, fileData)
+		tempFilePath, err = CreateTemp(name, fileData)
 		if err != nil {
 			err = meshkitutils.ErrCreateFile(err, "Error creating temp file")
 			h.handleError(rw, err, "Error creating temp file")
@@ -1257,17 +1377,14 @@ func (h *Handler) RegisterMeshmodels(rw http.ResponseWriter, r *http.Request, _ 
 			return
 		}
 		defer func() {
-			if err := os.Remove(tempFile.Name()); err != nil {
+			if err := os.Remove(tempFilePath); err != nil {
 				h.log.Error(err)
 			}
 		}()
 
-		dir = registration.NewDir(tempFile.Name())
+		dir = registration.NewDir(tempFilePath)
 		if importRequest.Register {
 			registrationHelper.Register(dir)
-			if err := tempFile.Close(); err != nil {
-				h.log.Error(err)
-			}
 		}
 	}
 
@@ -1280,6 +1397,58 @@ func (h *Handler) RegisterMeshmodels(rw http.ResponseWriter, r *http.Request, _ 
 
 	h.sendSuccessResponse(rw, userID, provider, message, errMsg, &response, token)
 
+}
+
+var (
+	ociRepositoryNamePattern = regexp.MustCompile(`^[a-z0-9]+(?:(?:[._]|__|-+)[a-z0-9]+)*$`)
+	ociRepositoryNameInvalid = regexp.MustCompile(`[^a-z0-9]+`)
+)
+
+const (
+	ociRepositoryNameMinLength = 2
+	ociRepositoryNameMaxLength = 255
+)
+
+// ociRepositoryName maps a model name to a valid OCI repository name, with
+// "model" as the fallback; see ociRepositoryNameOr.
+func ociRepositoryName(modelName string) string {
+	return ociRepositoryNameOr(modelName, "model")
+}
+
+// ociRepositoryNameOr maps name to a valid OCI repository name. A valid name
+// is returned unchanged. Any other name is lowercased, and each run of
+// characters other than a-z and 0-9, including "." and "_", becomes "-" (so
+// "Istio.Base" becomes "istio-base"). fallback, itself a
+// valid repository name, replaces a name with nothing left and is appended to
+// one that is too short. The mapping is lossy: distinct names can sanitize to
+// the same repository name (for example "foo bar" and "foo-bar"), so callers
+// pushing to a shared registry should be aware of possible collisions.
+func ociRepositoryNameOr(name, fallback string) string {
+	if len(name) >= ociRepositoryNameMinLength && len(name) <= ociRepositoryNameMaxLength &&
+		ociRepositoryNamePattern.MatchString(name) {
+		return name
+	}
+	sanitized := strings.Trim(ociRepositoryNameInvalid.ReplaceAllString(strings.ToLower(name), "-"), "-")
+	if len(sanitized) > ociRepositoryNameMaxLength {
+		sanitized = strings.TrimRight(sanitized[:ociRepositoryNameMaxLength], "-")
+	}
+	switch {
+	case sanitized == "":
+		return fallback
+	case len(sanitized) < ociRepositoryNameMinLength:
+		return sanitized + "-" + fallback
+	}
+	return sanitized
+}
+
+// isSafePathComponent reports whether s can be interpolated into a filesystem
+// path as a single component without escaping its parent directory. An empty
+// string is harmless (filepath.Join drops it) and is accepted.
+func isSafePathComponent(s string) bool {
+	if s == "" {
+		return true
+	}
+	return s != "." && s != ".." && filepath.Base(s) == s
 }
 
 func (h *Handler) ExportModel(rw http.ResponseWriter, r *http.Request) {
@@ -1358,10 +1527,53 @@ func (h *Handler) ExportModel(rw http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		h.log.Error(err)
 	}
+	// The model name is interpolated into filesystem paths below. Reject anything
+	// that is not a single path component so a hostile name cannot escape the
+	// per-request temp directory (CWE-22).
+	if model.Name == "." || model.Name == ".." || filepath.Base(model.Name) != model.Name {
+		err := fmt.Errorf("invalid model name %q: must be a single path component", model.Name)
+		writeMeshkitError(rw, ErrExportModel(err, "model name validation"), http.StatusBadRequest)
+		return
+	}
+	// The model versions are interpolated into the same paths. Apply the same
+	// single-component check to both, so a hostile version cannot escape the
+	// per-request temp directory either (CWE-22).
+	if !isSafePathComponent(model.Model.Version) {
+		err := fmt.Errorf("invalid model version %q: must be a single path component", model.Model.Version)
+		writeMeshkitError(rw, ErrExportModel(err, "model version validation"), http.StatusBadRequest)
+		return
+	}
+	if !isSafePathComponent(model.Version) {
+		err := fmt.Errorf("invalid model version %q: must be a single path component", model.Version)
+		writeMeshkitError(rw, ErrExportModel(err, "model version validation"), http.StatusBadRequest)
+		return
+	}
 	// 2. Convert it to oci
-	temp := os.TempDir()
-	modelDir := filepath.Join(temp, model.Name)
+	// Fixed pattern: the model name is already preserved in modelDir inside the
+	// temp root, and embedding it here risks exceeding filesystem name limits.
+	tempDir, err := os.MkdirTemp("", "meshery-model-export-*")
+	if err != nil {
+		err = meshkitutils.ErrCreateDir(err, "Error creating temp directory")
+		h.log.Error(err)
+		writeMeshkitError(rw, ErrExportModel(err, "temp directory creation"), http.StatusInternalServerError)
+		return
+	}
+	defer func() {
+		if err := os.RemoveAll(tempDir); err != nil {
+			h.log.Error(ErrExportModel(err, "temp directory cleanup"))
+		}
+	}()
+
+	modelDir := filepath.Join(tempDir, model.Name)
 	versionDir := filepath.Join(modelDir, model.Model.Version, model.Version)
+
+	// Defense in depth: even if a version slips past the checks above, the
+	// working directory must stay inside the per-request temp directory.
+	if versionDir != modelDir && !strings.HasPrefix(versionDir, modelDir+string(filepath.Separator)) {
+		err := fmt.Errorf("invalid model version: resolved path %q escapes the export directory", versionDir)
+		writeMeshkitError(rw, ErrExportModel(err, "model version validation"), http.StatusBadRequest)
+		return
+	}
 
 	// Create necessary directories: {modelName}/v1.0.0/1.0.0/{components, relationships}
 	dirs := []string{
@@ -1379,11 +1591,6 @@ func (h *Handler) ExportModel(rw http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	defer func() {
-		if err := os.RemoveAll(modelDir); err != nil {
-			h.log.Error(err)
-		}
-	}()
 
 	components := []component.ComponentDefinition{}
 	// Components can be nil if hasComponents is false
@@ -1411,7 +1618,7 @@ func (h *Handler) ExportModel(rw http.ResponseWriter, r *http.Request) {
 
 	for _, comp := range components {
 		_ = comp.ReplaceSVGData("../../")
-		comp.Model = model
+		comp.Model = patternutils.ModelV1beta1ToV1beta2(model)
 		_, err := comp.WriteComponentDefinition(componentsDir, outputFormat)
 		if err != nil {
 			h.log.Error(err)
@@ -1447,7 +1654,7 @@ func (h *Handler) ExportModel(rw http.ResponseWriter, r *http.Request) {
 
 		// Save OCI artifact into a tar file
 		tarfileName := filepath.Join(modelDir, "model.tar")
-		err = meshkitOci.SaveOCIArtifact(img, tarfileName, model.Name)
+		err = meshkitOci.SaveOCIArtifact(img, tarfileName, ociRepositoryName(model.Name))
 		if err != nil {
 			h.log.Error(err)
 			writeMeshkitError(rw, ErrExportModel(err, "OCI artifact save"), http.StatusInternalServerError)
@@ -1524,6 +1731,16 @@ func RegisterEntity(content []byte, entityType entity.EntityType, h *Handler) er
 	return meshkitutils.ErrInvalidSchemaVersion
 }
 
+// DeleteModel deletes a model and its associated components, relationships, policies,
+// and registry entries by UUID. Returns HTTP 404 if no matching model exists.
+//
+// swagger:route DELETE /api/meshmodels/models/{id} DeleteModel
+// responses:
+//
+//	204:
+//	400:
+//	404:
+//	500:
 func (h *Handler) DeleteModel(rw http.ResponseWriter, r *http.Request, _ *models.Preference, _ *models.User, provider models.Provider) {
 	modelID := mux.Vars(r)["id"]
 	modelUUID, err := uuid.FromString(modelID)
@@ -1580,11 +1797,18 @@ func (h *Handler) DeleteModel(rw http.ResponseWriter, r *http.Request, _ *models
 		}
 
 		// Delete the model itself
-		return tx.Where("id = ?", modelUUID).Delete(&_model.ModelDefinition{}).Error
+		res := tx.Where("id = ?", modelUUID).Delete(&_model.ModelDefinition{})
+		if res.Error != nil {
+			return res.Error
+		}
+		if res.RowsAffected == 0 {
+			return gorm.ErrRecordNotFound
+		}
+		return nil
 	})
 
 	if err != nil {
-		if err == gorm.ErrRecordNotFound {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
 			writeJSONError(rw, fmt.Sprintf("model with id %s not found", modelID), http.StatusNotFound)
 			return
 		}

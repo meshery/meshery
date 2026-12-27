@@ -13,7 +13,7 @@ RUN go clean -modcache; cd server; cd cmd; GOPROXY=https://proxy.golang.org GOSU
 # wasm_exec.js runtime glue. ui/pages/_document.tsx loads
 # /static/wasm/wasm_exec.js on every page, and the engine fetches
 # /static/wasm/policy_engine.wasm at runtime. Both are .gitignore'd artifacts
-# emitted by the `wasm-engine` Makefile target, which this container build never
+# emitted by the `policy-engine` Makefile target, which this container build never
 # ran -- so the request fell through to the SPA HTML shell and the browser
 # refused to execute it (MIME 'text/plain'). Full source is copied because
 # server/policies/wasm/go.mod sets `replace github.com/meshery/meshery => ../../../`.

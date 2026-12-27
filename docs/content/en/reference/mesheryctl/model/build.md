@@ -17,6 +17,10 @@ Create an OCI-compliant package from the model files
 Create an OCI-compliant package from the model files.
 Model files are taken from [path]/[model-name]/[model-version] folder.
 Expects input to be in the format scaffolded by the model init command.
+When only [model-name] is provided, the model directory must contain exactly one version directory.
+A version directory is a subdirectory holding model.json or model.yaml, directly or one level down.
+Root-level files such as README.md, .gitignore, and LICENSE, and other subdirectories such as docs, do not affect this validation.
+A path to a model directory, such as models/knative-serving, is refused as [model-name]/[model-version]; pass its parent directory with --path instead, as in: mesheryctl model build knative-serving --path models
 
 <pre class='codeblock-pre'>
 <div class='codeblock'>
@@ -62,7 +66,7 @@ mesheryctl model build [model-name]/[model-version]
 
 <pre class='codeblock-pre'>
 <div class='codeblock'>
-      --config string   path to config file (default "/home/runner/.meshery/config.yaml")
+      --config string   path to config file (default "~/.meshery/config.yaml")
   -v, --verbose         verbose output
 
 </div>
@@ -70,4 +74,4 @@ mesheryctl model build [model-name]/[model-version]
 
 ## See Also
 
-Go back to [command reference index]({{< ref "reference/mesheryctl/_index.md" >}}), if you want to add content manually to the CLI documentation, please refer to the [instruction]({{< ref "project/contributing/cli/cli.md#preserving-manually-added-documentation" >}}) for guidance.
+Go back to [command reference index]({{< ref "reference/mesheryctl/_index.md" >}}), if you want to add content manually to the CLI documentation, please refer to the [instruction]({{< ref "project/contributing/cli/cli.md#documenting" >}}) for guidance.

@@ -4,8 +4,8 @@ import ExtensionSandbox, {
   getComponentIsBetaFromPath,
 } from '../../components/ExtensionSandbox';
 import { CircularProgress, NoSsr, useHasPermission } from '@sistent/sistent';
-import Head from 'next/head';
 import React, { useEffect, useMemo } from 'react';
+import { MesheryPage } from '@/components/general/MesheryPage';
 import RemoteComponent from '../../components/general/RemoteComponent';
 import ExtensionPointSchemaValidator from '../../utils/ExtensionPointSchemaValidator';
 import { useRouter } from 'next/router';
@@ -50,8 +50,10 @@ function RemoteExtension() {
   const router = useRouter();
   const dispatch = useDispatch();
   const { extensionType } = useSelector((state) => state.ui);
-  const { data: providerCapabilities, isLoading } = useGetProviderCapabilitiesQuery();
   const canViewExtensions = useHasPermission(Keys.ExtensibilityViewExtensions);
+  const { data: providerCapabilities, isLoading } = useGetProviderCapabilitiesQuery(undefined, {
+    skip: !canViewExtensions,
+  });
 
   // Resolve the active extension that matches the current path. Derived from
   // providerCapabilities rather than mirrored into local state to avoid
@@ -100,32 +102,29 @@ function RemoteExtension() {
     };
   }, [dispatch, matchedExtension]);
 
-  if (!canViewExtensions) {
-    return <DefaultError permissionKey={Keys.ExtensibilityViewExtensions} />;
-  }
-
   return (
-    <NoSsr>
-      <Head>
-        <title>{`${matchedExtension?.title ?? ''} | Meshery`}</title>
-      </Head>
-      <DynamicFullScreenLoader isLoading={isLoading}>
-        {providerCapabilities !== null && extensionType ? (
-          <NoSsr>
-            {extensionType === 'navigator' ? (
-              <ExtensionSandbox type={extensionType} Extension={NavigatorExtension} />
-            ) : (
-              <ExtensionSandbox
-                type={extensionType}
-                Extension={(url) => RemoteComponent({ url })}
-              />
-            )}
-          </NoSsr>
-        ) : !isLoading ? null : (
-          <CircularProgress />
-        )}
-      </DynamicFullScreenLoader>
-    </NoSsr>
+    <MesheryPage title={matchedExtension?.title ?? ''}>
+      {!canViewExtensions ? (
+        <DefaultError permissionKey={Keys.ExtensibilityViewExtensions} />
+      ) : (
+        <DynamicFullScreenLoader isLoading={isLoading}>
+          {providerCapabilities !== null && extensionType ? (
+            <NoSsr>
+              {extensionType === 'navigator' ? (
+                <ExtensionSandbox type={extensionType} Extension={NavigatorExtension} />
+              ) : (
+                <ExtensionSandbox
+                  type={extensionType}
+                  Extension={(url) => RemoteComponent({ url })}
+                />
+              )}
+            </NoSsr>
+          ) : !isLoading ? null : (
+            <CircularProgress />
+          )}
+        </DynamicFullScreenLoader>
+      )}
+    </MesheryPage>
   );
 }
 

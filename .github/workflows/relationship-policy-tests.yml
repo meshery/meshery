@@ -1,0 +1,33 @@
+name: Relationship Policy Tests
+
+on:
+  pull_request:
+    paths:
+      - "models/**"
+      - "server/policies/**"
+      - ".github/workflows/relationship-policy-tests.yml"
+  push:
+    branches:
+      - "master"
+    paths:
+      - "models/**"
+      - "server/policies/**"
+      - ".github/workflows/relationship-policy-tests.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  relationship-policy-tests:
+    name: Relationship policy tests
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Check out repository code
+        uses: actions/checkout@v6
+      - name: Set up Go
+        uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - name: Run relationship policy tests
+        run: go test ./server/policies/...

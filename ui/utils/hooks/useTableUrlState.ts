@@ -54,8 +54,16 @@ function parseIntSafe(value: string | string[] | undefined, fallback: number): n
   return Number.isFinite(n) ? n : fallback;
 }
 
-function decodeParam(value: string | string[] | undefined): string {
-  return typeof value === 'string' ? decodeURIComponent(value) : '';
+/**
+ * Reads a single-valued query param as-is.
+ *
+ * Next.js already decodes `router.query` values, and `router.replace` encodes
+ * them again on write. Decoding here a second time throws `URIError` on a
+ * literal `%` (e.g. searching for "100%") and rewrites text that merely looks
+ * like an escape sequence ("%41" would come back as "A").
+ */
+function readStringParam(value: string | string[] | undefined): string {
+  return typeof value === 'string' ? value : '';
 }
 
 export function useTableUrlState<F extends Record<string, string> = Record<string, string>>(
@@ -78,13 +86,13 @@ export function useTableUrlState<F extends Record<string, string> = Record<strin
 
     const page = parseIntSafe(query[`${prefix}page`], defaults.page ?? 0);
     const pageSize = parseIntSafe(query[`${prefix}ps`], defaults.pageSize ?? 10);
-    const sortOrder = decodeParam(query[`${prefix}sort`]) || defaults.sortOrder || '';
-    const search = decodeParam(query[`${prefix}q`]) || '';
+    const sortOrder = readStringParam(query[`${prefix}sort`]) || defaults.sortOrder || '';
+    const search = readStringParam(query[`${prefix}q`]);
 
     const filters: Record<string, string> = {};
     if (defaults.filters) {
       for (const key of Object.keys(defaults.filters)) {
-        const raw = decodeParam(query[`${prefix}${key}`]);
+        const raw = readStringParam(query[`${prefix}${key}`]);
         filters[key] = raw || defaults.filters[key] || '';
       }
     }

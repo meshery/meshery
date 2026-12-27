@@ -9,13 +9,13 @@ import (
 	"strings"
 
 	"github.com/gofrs/uuid"
-	"github.com/meshery/meshery/server/models/pattern/utils"
 	"github.com/meshery/meshkit/encoding"
 	"github.com/meshery/meshkit/logger"
 	registry "github.com/meshery/meshkit/models/meshmodel/registry"
 	regv1beta1 "github.com/meshery/meshkit/models/meshmodel/registry/v1beta1"
 	mutils "github.com/meshery/meshkit/utils"
 	"github.com/meshery/meshkit/utils/manifests"
+	schemacore "github.com/meshery/schemas/models/core"
 	"github.com/meshery/schemas/models/v1beta1/capability"
 	"github.com/meshery/schemas/models/v1beta2/component"
 	schemav1beta3 "github.com/meshery/schemas/models/v1beta3"
@@ -153,14 +153,17 @@ func NewPatternFile(yml []byte) (patternFile pattern.PatternFile, err error) {
 	if err != nil {
 		return patternFile, err
 	}
-	for _, component := range patternFile.Components {
+	for i, component := range patternFile.Components {
+		if component == nil {
+			return patternFile, fmt.Errorf("component at index %d of the design is empty", i)
+		}
 		// If an explicit name is not given to the service then use
 		// the service identifier as its name
 		if component.DisplayName == "" {
 			component.DisplayName = component.ID.String()
 		}
 
-		component.Configuration = utils.RecursiveCastMapStringInterfaceToMapStringInterface(component.Configuration)
+		component.Configuration = mutils.RecursiveCastMapStringInterfaceToMapStringInterface(component.Configuration)
 
 		if component.Configuration == nil {
 			component.Configuration = map[string]interface{}{}
@@ -207,9 +210,9 @@ func ToCytoscapeJS(patternFile *pattern.PatternFile, log logger.Handler) (cytosc
 	return cy, nil
 }
 
-// NewPatternFileFromCytoscapeJSJSON takes in CytoscapeJS JSON
-// and creates a PatternFile from it.
-// This function always returns meshkit error
+// NewPatternFileFromCytoscapeJSJSON builds a design from CytoscapeJS elements.
+// An element's position, when present, overrides the position in scratch._data.
+// Conversion failures return a MeshKit error and may leave a partial design.
 func NewPatternFileFromCytoscapeJSJSON(name string, byt []byte) (pattern.PatternFile, error) {
 	// Unmarshal data into cytoscape struct
 	var cy cytoscapejs.GraphElem
@@ -229,13 +232,8 @@ func NewPatternFileFromCytoscapeJSJSON(name string, byt []byte) (pattern.Pattern
 		Components: []*component.ComponentDefinition{},
 	}
 
-	// dependsOnMap := make(map[string][]string, 0) //used to figure out dependencies from componentmetadata.additionalProperties["dependsOn"]
-	// eleToSvc := make(map[string]string)          //used to map cyto element ID uniquely to the name of the service created.
-	countDuplicates := make(map[string]int)
-	//store the names of services and their count
 	err := processCytoElementsWithPattern(cy.Elements, func(comp component.ComponentDefinition, ele cytoscapejs.Element) error {
-		name := comp.DisplayName
-		countDuplicates[name]++
+		pf.Components = append(pf.Components, &comp)
 		return nil
 	})
 
@@ -243,51 +241,10 @@ func NewPatternFileFromCytoscapeJSJSON(name string, byt []byte) (pattern.Pattern
 		return pf, ErrPatternFromCytoscape(err)
 	}
 
-	//Populate the dependsOn field with appropriate unique service names
-	// err = processCytoElementsWithPattern(cy.Elements, func(declaration component.ComponentDefinition, ele cytoscapejs.Element) error {
-	//Extract dependsOn, if present
-
-	// dependencies, err := mutils.Cast[[]string](declaration.Metadata.AdditionalProperties["dependsOn"])
-
-	// if err == nil {
-	// 	declId := declaration.Id.String()
-	// 	dependsOnMap[declId] = append(dependsOnMap[declId], dependencies...)
-	// }
-
-	// As client and server both depends on Id for determining uniqueness.
-	// It isn't a problem if declaration have the same name.
-
-	// Only make the name unique when duplicates are encountered. This allows clients to preserve and propagate the unique name they want to give to their workload
-	// uniqueName := declaration.DisplayName
-	// if countDuplicates[uniqueName] > 1 {
-	// 	//set appropriate unique service name
-	// 	uniqueName = strings.ToLower(uniqueName)
-	// 	uniqueName += "-" + utils.GetRandomAlphabetsOfDigit(5)
-	// }
-	// eleToSvc[ele.Data.ID] = uniqueName //will be used while adding depends-on
-	// pf.Services[uniqueName] = &svc
-	// 	return nil
-	// })
-
-	// if err != nil {
-	// 	return pf, ErrPatternFromCytoscape(err)
-	// }
-
-	// // add depends-on field
-	// for child, parents := range dependsOnMap {
-	// 	childSvc := eleToSvc[child]
-	// 	if childSvc != "" {
-	// 		for _, parent := range parents {
-	// 			if eleToSvc[parent] != "" {
-	// 				pf.Services[childSvc].DependsOn = append(pf.Services[childSvc].DependsOn, eleToSvc[parent])
-	// 			}
-	// 		}
-	// 	}
-	// }
 	return pf, nil
 }
 
-// processCytoElementsWithPattern iterates over all the cyto elements, convert each into a patternfile service and exposes a callback to handle that service
+// processCytoElementsWithPattern requires a named component in each element's scratch._data.
 func processCytoElementsWithPattern(eles []cytoscapejs.Element, callback func(svc component.ComponentDefinition, ele cytoscapejs.Element) error) error {
 	for _, elem := range eles {
 		// Try to create component.ComponentDefinition object from the elem.scratch's _data field
@@ -313,12 +270,19 @@ func processCytoElementsWithPattern(eles []cytoscapejs.Element, callback func(sv
 			Configuration: map[string]interface{}{},
 		}
 
-		// Add position
-		declaration.Styles.Position.X = elem.Position.X
-		declaration.Styles.Position.Y = elem.Position.Y
-
 		if err := json.Unmarshal(declarationByt, &declaration); err != nil {
 			return fmt.Errorf("failed to create component declaration from the metadata in the scratch")
+		}
+
+		// Add position only when the element carries one; Styles may be nil
+		if elem.Position != nil {
+			if declaration.Styles == nil {
+				declaration.Styles = &schemacore.ComponentStyles{}
+			}
+			declaration.Styles.Position = &struct {
+				X float64 `json:"x" yaml:"x"`
+				Y float64 `json:"y" yaml:"y"`
+			}{X: elem.Position.X, Y: elem.Position.Y}
 		}
 		if declaration.DisplayName == "" {
 			return fmt.Errorf("cannot save design with empty name")
@@ -337,9 +301,35 @@ func DesignNameFromFileName(fileName string) string {
 	if fileName == "" {
 		return ""
 	}
-	name := strings.TrimSuffix(fileName, ".tar.gz")
-	return strings.TrimSuffix(name, filepath.Ext(name))
+	if len(fileName) >= len(".tar.gz") &&
+		strings.EqualFold(fileName[len(fileName)-len(".tar.gz"):], ".tar.gz") {
+		return fileName[:len(fileName)-len(".tar.gz")]
+	}
+	return strings.TrimSuffix(fileName, filepath.Ext(fileName))
 }
+
+// maxUnmatchedResourcesInError caps how many unmatched resource references
+// are inlined into the all-resources-dropped error, so a large manifest
+// cannot produce an unbounded error message.
+const maxUnmatchedResourcesInError = 5
+
+// k8sResourceRef returns an "apiVersion Kind" identifier for a manifest,
+// for naming unmatched resources in error messages.
+func k8sResourceRef(manifest map[string]interface{}) string {
+	apiVersion, _ := mutils.Cast[string](manifest["apiVersion"])
+	kind, _ := mutils.Cast[string](manifest["kind"])
+	switch {
+	case apiVersion == "" && kind == "":
+		return "unknown resource"
+	case apiVersion == "":
+		return kind
+	default:
+		return apiVersion + " " + kind
+	}
+}
+
+// ErrEmptyK8sManifest distinguishes an empty render from resources the registry could not match.
+var ErrEmptyK8sManifest = ErrParseK8sManifest(fmt.Errorf("kubernetes manifest is empty"))
 
 func NewPatternFileFromK8sManifest(data string, fileName string, ignoreErrors bool, reg *registry.RegistryManager) (pattern.PatternFile, error) {
 	fileName = DesignNameFromFileName(fileName)
@@ -354,6 +344,7 @@ func NewPatternFileFromK8sManifest(data string, fileName string, ignoreErrors bo
 
 	decoder := yaml.NewDecoder(bytes.NewBufferString(data))
 	resourceCount := 0
+	var unmatchedResources []string
 
 	for {
 		manifest := map[string]interface{}{}
@@ -370,7 +361,7 @@ func NewPatternFileFromK8sManifest(data string, fileName string, ignoreErrors bo
 			continue
 		}
 
-		manifest = utils.RecursiveCastMapStringInterfaceToMapStringInterface(manifest)
+		manifest = mutils.RecursiveCastMapStringInterfaceToMapStringInterface(manifest)
 		if manifest == nil {
 			if ignoreErrors {
 				continue
@@ -388,6 +379,7 @@ func NewPatternFileFromK8sManifest(data string, fileName string, ignoreErrors bo
 						declaration, err := createPatternDeclarationFromK8s(itemMap, reg, registryCache)
 						if err != nil {
 							if ignoreErrors {
+								unmatchedResources = append(unmatchedResources, k8sResourceRef(itemMap))
 								continue
 							}
 							return pattern, ErrCreatePatternService(fmt.Errorf("failed to create design service from kubernetes component: %s", err))
@@ -404,6 +396,7 @@ func NewPatternFileFromK8sManifest(data string, fileName string, ignoreErrors bo
 		declaration, err := createPatternDeclarationFromK8s(manifest, reg, registryCache)
 		if err != nil {
 			if ignoreErrors {
+				unmatchedResources = append(unmatchedResources, k8sResourceRef(manifest))
 				continue
 			}
 			return pattern, ErrCreatePatternService(fmt.Errorf("failed to create design service from kubernetes component: %s", err))
@@ -412,7 +405,20 @@ func NewPatternFileFromK8sManifest(data string, fileName string, ignoreErrors bo
 	}
 
 	if resourceCount == 0 {
-		return pattern, ErrParseK8sManifest(fmt.Errorf("kubernetes manifest is empty"))
+		return pattern, ErrEmptyK8sManifest
+	}
+
+	// A non-empty manifest that produced zero components means every resource
+	// was dropped (e.g. the registry has not finished model registration yet).
+	// Fail loudly and name the unmatched resources instead of returning an
+	// empty design that would be saved as if the import had succeeded.
+	if len(pattern.Components) == 0 {
+		named := unmatchedResources
+		if len(unmatchedResources) > maxUnmatchedResourcesInError {
+			named = append([]string{}, unmatchedResources[:maxUnmatchedResourcesInError]...)
+			named = append(named, fmt.Sprintf("and %d more", len(unmatchedResources)-maxUnmatchedResourcesInError))
+		}
+		return pattern, ErrCreatePatternService(fmt.Errorf("no resources in the manifest matched a registered component: %s", strings.Join(named, ", ")))
 	}
 
 	return pattern, nil

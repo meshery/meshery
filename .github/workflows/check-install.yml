@@ -8,7 +8,7 @@ on:
       - "mesheryctl/pkg/utils/providers_gen.go"
       - "server/models/default_remote_providers.go"
       - "ui/constants/endpoints.ts"
-      - "ui/tests/e2e/env.js"
+      - "ui/tests/e2e/env.ts"
       - "provider-ui/lib/data-fetch.js"
       - ".github/workflows/check-install.yml"
   pull_request:
@@ -19,10 +19,13 @@ on:
       - "mesheryctl/pkg/utils/providers_gen.go"
       - "server/models/default_remote_providers.go"
       - "ui/constants/endpoints.ts"
-      - "ui/tests/e2e/env.js"
+      - "ui/tests/e2e/env.ts"
       - "provider-ui/lib/data-fetch.js"
       - ".github/workflows/check-install.yml"
   workflow_dispatch:
+
+permissions:
+  contents: read
 
 jobs:
   check-install:

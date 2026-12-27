@@ -60,6 +60,30 @@ function getLabels(res) {
   return res.Labels?.split(' -_- ') || [];
 }
 
+function formatErrorRate(res, noErrors: string): string {
+  const total = res.DurationHistogram.Count;
+  if (!Number.isSafeInteger(total) || total < 0) return 'N/A';
+
+  let failures = res.ErrorsDurationHistogram?.Count;
+  if (!Number.isSafeInteger(failures) || failures < 0 || failures > total) {
+    // Older Fortio results only have RetCodes. Fortio accepts 2xx and 418 for
+    // HTTP requests and SERVING for gRPC health checks.
+    let successes = 0;
+    for (const [code, count] of Object.entries<number>(res.RetCodes ?? {})) {
+      if (code === 'SERVING' || code === '418' || /^2[0-9]{2}$/.test(code)) {
+        if (!Number.isSafeInteger(count) || count < 0) return 'N/A';
+        successes += count;
+      }
+    }
+    if (successes > total) return 'N/A';
+    failures = total - successes;
+  }
+
+  if (failures === 0) return noErrors;
+  if (failures === total) return '100% errors!';
+  return `${myRound((100 * failures) / total, 2)}% errors`;
+}
+
 /**
  * getMetadata takes in the test data and returns an object
  * with partially computed data and a "display" field
@@ -128,18 +152,7 @@ export function getMetadata(rawdata, res) {
     errors: {
       display: {
         key: 'Errors',
-        value: (() => {
-          const status = res.RetCodes?.[200] || res.RetCodes?.SERVING || 0;
-          const total = res.DurationHistogram.Count;
-
-          if (status !== total) {
-            if (status) return myRound((100.0 * (total - status)) / total, 2) + '% errors';
-
-            return '100% errors!';
-          }
-
-          return 'No Errors';
-        })(),
+        value: formatErrorRate(res, 'No Errors'),
       },
     },
     percentiles: {
@@ -261,22 +274,6 @@ export function makeTitle(rawdata, res) {
     }
     percStr = percStr.slice(0, -2);
   }
-  var statusOk =
-    typeof res.RetCodes !== 'undefined' && res.RetCodes !== null ? res.RetCodes[200] : 0;
-  if (!statusOk) {
-    // grpc results
-    statusOk =
-      typeof res.RetCodes !== 'undefined' && res.RetCodes !== null ? res.RetCodes.SERVING : 0;
-  }
-  var total = res.DurationHistogram.Count;
-  var errStr = 'No Error';
-  if (statusOk !== total) {
-    if (statusOk) {
-      errStr = myRound((100.0 * (total - statusOk)) / total, 2) + '% errors';
-    } else {
-      errStr = '100% errors!';
-    }
-  }
   title.push(`Target QPS: ${res.RequestedQPS} ( Actual QPS: ${myRound(res.ActualQPS, 1)} )`);
   title.push(`No of Connections: ${res.NumThreads}`);
   title.push(
@@ -285,7 +282,7 @@ export function makeTitle(rawdata, res) {
       1,
     )} )`,
   );
-  title.push(`Errors: ${errStr}`);
+  title.push(`Errors: ${formatErrorRate(res, 'No Error')}`);
   title.push(percStr_2);
   if (res.kubernetes) {
     title.push(`Kubernetes server version: ${res.kubernetes.server_version}`);

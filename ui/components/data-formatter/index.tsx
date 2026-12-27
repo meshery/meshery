@@ -101,14 +101,58 @@ export const FormatId = ({ id }) => {
   const [copied, setCopied] = React.useState(false);
   const theme = useTheme();
   // truncates the id to 15 characters and adds an ellipsis and adds a clipboard copy button
+  const timerRef = React.useRef(null);
+  const unmountedRef = React.useRef(false);
+  const operationRef = React.useRef(0);
+  React.useEffect(() => {
+    unmountedRef.current = false;
+    return () => {
+      unmountedRef.current = true;
+      if (timerRef.current) clearTimeout(timerRef.current);
+    };
+  }, []);
+  React.useLayoutEffect(() => {
+    operationRef.current += 1;
+    if (timerRef.current) {
+      clearTimeout(timerRef.current);
+      timerRef.current = null;
+    }
+    setCopied(false);
+  }, [id]);
   const copyToClipboard = (e) => {
     e.stopPropagation();
-    navigator.clipboard.writeText(id);
-    setCopied(true);
-
-    setTimeout(() => {
-      setCopied(false);
-    }, 2000);
+    if (timerRef.current) {
+      clearTimeout(timerRef.current);
+      timerRef.current = null;
+    }
+    setCopied(false);
+    const operation = ++operationRef.current;
+    const writeText = navigator.clipboard?.writeText;
+    if (!id || typeof writeText !== 'function') return;
+    let writePromise: Promise<void>;
+    try {
+      writePromise = Promise.resolve(writeText.call(navigator.clipboard, id));
+    } catch {
+      writePromise = Promise.reject();
+    }
+    writePromise
+      .then(() => {
+        if (unmountedRef.current || operationRef.current !== operation) return;
+        if (timerRef.current) clearTimeout(timerRef.current);
+        setCopied(true);
+        timerRef.current = setTimeout(() => {
+          setCopied(false);
+          timerRef.current = null;
+        }, 2000);
+      })
+      .catch(() => {
+        if (unmountedRef.current || operationRef.current !== operation) return;
+        if (timerRef.current) {
+          clearTimeout(timerRef.current);
+          timerRef.current = null;
+        }
+        setCopied(false);
+      });
   };
 
   const truncatedId = _.truncate(id, { length: 15 });
@@ -199,7 +243,7 @@ export const TextWithLinks = ({ text, ...typographyProps }) => {
   const elements = parts.map((part, idx) => {
     if (part.match(linkRegex)) {
       // If the part is a link, wrap it in a Link component
-      return getFormattedLink(part);
+      return <React.Fragment key={idx}>{getFormattedLink(part)}</React.Fragment>;
     } else {
       return <span key={idx}>{part}</span>;
     }
@@ -319,8 +363,8 @@ const DynamicFormatter = ({ data, uiSchema, isLevel = true, style }) => {
   const { propertyFormatters } = useContext(FormatterContext);
   const level = useContext(LevelContext);
 
-  if (_.isString(data)) {
-    return <SectionBody body={data} style={style}></SectionBody>;
+  if (_.isString(data) || _.isNumber(data) || _.isBoolean(data)) {
+    return <SectionBody body={String(data)} style={style}></SectionBody>;
   }
 
   if (_.isArray(data)) {
@@ -329,7 +373,7 @@ const DynamicFormatter = ({ data, uiSchema, isLevel = true, style }) => {
 
   if (_.isObject(data)) {
     return Object.entries(data).map(([title, data]) => {
-      if (!title.trim() || !data || _.isEmpty(data)) {
+      if (!title.trim() || isEmptyAtAllDepths(data)) {
         return null;
       }
 
@@ -341,7 +385,7 @@ const DynamicFormatter = ({ data, uiSchema, isLevel = true, style }) => {
         );
       }
 
-      if (typeof data == 'string') {
+      if (_.isString(data) || _.isNumber(data) || _.isBoolean(data)) {
         return (
           <Grid
             item
@@ -355,7 +399,7 @@ const DynamicFormatter = ({ data, uiSchema, isLevel = true, style }) => {
               marginRight: '1rem',
             }}
           >
-            <KeyValue key={title} Key={title} Value={data} style={style} />
+            <KeyValue key={title} Key={title} Value={String(data)} style={style} />
           </Grid>
         );
       }
@@ -391,7 +435,7 @@ export const FormatStructuredData = ({
   isLevel,
   style,
 }) => {
-  if (!data || isEmptyAtAllDepths(data)) {
+  if (isEmptyAtAllDepths(data)) {
     return null;
   }
 

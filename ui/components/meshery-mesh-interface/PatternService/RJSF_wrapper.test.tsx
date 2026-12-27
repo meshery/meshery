@@ -89,4 +89,28 @@ describe('RJSFWrapper', () => {
     expect(onChange).toHaveBeenCalled();
     vi.useRealTimers();
   });
+
+  it('clears the 300ms loading timer on unmount', () => {
+    vi.useFakeTimers();
+    const setTimeoutSpy = vi.spyOn(globalThis, 'setTimeout');
+    const clearTimeoutSpy = vi.spyOn(globalThis, 'clearTimeout');
+    const { unmount } = render(
+      <RJSFWrapper
+        jsonSchema={{ type: 'object', properties: {} }}
+        formData={{}}
+        onChange={vi.fn()}
+      />,
+    );
+
+    const loadingTimerIndex = setTimeoutSpy.mock.calls.findIndex((call) => call[1] === 300);
+    expect(loadingTimerIndex).toBeGreaterThanOrEqual(0);
+    const loadingTimerId = setTimeoutSpy.mock.results[loadingTimerIndex].value;
+
+    unmount();
+    expect(clearTimeoutSpy).toHaveBeenCalledWith(loadingTimerId);
+
+    setTimeoutSpy.mockRestore();
+    clearTimeoutSpy.mockRestore();
+    vi.useRealTimers();
+  });
 });

@@ -1,7 +1,10 @@
 package handlers
 
 import (
+	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -33,12 +36,6 @@ import (
 	patternHelpers "github.com/meshery/meshkit/models/patterns"
 	mutils "github.com/meshery/meshkit/utils"
 	"github.com/spf13/viper"
-)
-
-const (
-	//TODO: Might needs to be made dyanamic to support dynamically loading policies based on eval request.
-	RelationshipPolicyPackageName = "data.relationship_evaluation_policy"
-	suffix                        = "_relationship"
 )
 
 const RELATIONSHIP_SUBTYPE_ALIAS = "alias"
@@ -190,8 +187,19 @@ func mergeTraceUnique(dst, src *pattern.Trace) {
 			dst.ComponentsRemoved = append(dst.ComponentsRemoved, c)
 		}
 	}
+	// A component mutated again by a later pass must report its newer snapshot,
+	// otherwise the trace describes an older state than the design it ships
+	// with. The cross-list compSeen guard still applies to the first sighting.
 	for _, c := range src.ComponentsUpdated {
-		if !compSeen[c.ID] {
+		replaced := false
+		for i := range dst.ComponentsUpdated {
+			if dst.ComponentsUpdated[i].ID == c.ID {
+				dst.ComponentsUpdated[i] = c
+				replaced = true
+				break
+			}
+		}
+		if !replaced && !compSeen[c.ID] {
 			compSeen[c.ID] = true
 			dst.ComponentsUpdated = append(dst.ComponentsUpdated, c)
 		}
@@ -216,13 +224,23 @@ func mergeTraceUnique(dst, src *pattern.Trace) {
 	}
 }
 
-// deduplicateActions removes duplicate actions by (op, id) key.
+// deduplicateActions removes duplicate actions by (op, id, path) key.
+//
+// The path is part of the key because one component can legitimately be
+// mutated at several paths in a single evaluation, and keying on (op, id)
+// alone collapsed those into the first one. For a key that does repeat - the
+// same component and path mutated again by a later pass - the later action
+// wins and keeps the earlier one's position, so the reported value matches the
+// design that ships with it rather than the first pass's intermediate value.
+// Ops that carry no path, such as add and delete, serialize to an empty path
+// and so keep their original (op, id) behaviour.
 func deduplicateActions(actions []pattern.Action) []pattern.Action {
 	type key struct {
-		op string
-		id string
+		op   string
+		id   string
+		path string
 	}
-	seen := make(map[key]bool)
+	seen := make(map[key]int)
 	var result []pattern.Action
 	for _, a := range actions {
 		id := ""
@@ -243,19 +261,44 @@ func deduplicateActions(actions []pattern.Action) []pattern.Action {
 				}
 			}
 		}
-		k := key{op: a.Op, id: id}
-		if !seen[k] {
-			seen[k] = true
-			result = append(result, a)
+		path := ""
+		if a.Value != nil {
+			if v, ok := a.Value["path"]; ok {
+				// JSON rather than %v: fmt renders both ["spec", "a b"] and
+				// ["spec a", "b"] as "[spec a b]", which would collapse two
+				// distinct updates into one.
+				if encoded, err := json.Marshal(v); err == nil {
+					path = string(encoded)
+				} else {
+					path = fmt.Sprintf("%v", v)
+				}
+			}
 		}
+		k := key{op: a.Op, id: id, path: path}
+		if idx, ok := seen[k]; ok {
+			result[idx] = a
+			continue
+		}
+		seen[k] = len(result)
+		result = append(result, a)
 	}
 	return result
 }
 
+// doesntNeedReeval reports whether an evaluation produced no action whose effect
+// a later pass could still depend on. Component mutations qualify: side effects
+// for every relationship are generated against the pre-patch design and applied
+// afterwards, so a relationship reading a field another relationship mutates
+// sees the stale value until the next pass. update_component is listed for the
+// same reason as update_component_configuration - the two differ only in
+// whether the mutated path addresses the component envelope or its
+// configuration, so leaving it out left envelope mutations unconverged where
+// configuration mutations converge.
 func doesntNeedReeval(response pattern.EvaluationResponse) bool {
 
 	for _, action := range response.Actions {
-		if action.Op == "delete_component" || action.Op == "add_component" || action.Op == "update_component_configuration" {
+		switch action.Op {
+		case "delete_component", "add_component", "update_component", "update_component_configuration":
 			return false
 		}
 	}
@@ -263,9 +306,21 @@ func doesntNeedReeval(response pattern.EvaluationResponse) bool {
 	return true
 }
 
+// designGraphJSON encodes the components and relationships of a design, the
+// part of a pass's input that its actions change. A pass that leaves them
+// unchanged hands the next pass the same input, so running it cannot progress -
+// as with an update_component to a key the component envelope cannot hold.
+func designGraphJSON(design pattern.PatternFile) ([]byte, error) {
+	return json.Marshal(struct {
+		Components    []*component.ComponentDefinition       `json:"components"`
+		Relationships []*relationship.RelationshipDefinition `json:"relationships"`
+	}{design.Components, design.Relationships})
+}
+
 // MAX_RE_EVALUATION_DEPTH is the maximum number of re-evaluation passes. The loop also
-// stops early when the caller's evalIterations limit is reached, or when the response
-// contains no further re-evaluation-triggering actions. Reaching this depth limit logs a
+// stops early when the caller's evalIterations limit is reached, when the response
+// contains no further re-evaluation-triggering actions, or when a pass leaves the
+// design's components and relationships unchanged. Reaching this depth limit logs a
 // warning and returns a partial result.
 const MAX_RE_EVALUATION_DEPTH = 5
 
@@ -274,36 +329,103 @@ const defaultPolicyEvalTimeout = 3 * time.Minute
 
 var errEvalTimeout = errors.New("relationship policy evaluation timed out")
 
-// buildPolicyEvaluationEventMetadata builds the metadata map emitted on
-// the relationship-evaluation success event. Extracted into a named
-// function so the canonical camelCase keys (`historyTitle`, `trace`,
-// `evaluationResponse`, `evaluatedAt`) are pinned by a focused unit test
-// — see TestBuildPolicyEvaluationEventMetadata_UsesCanonicalCamelCaseKeys.
-// Drift here would silently re-introduce the snake_case keys that
-// production carried for 125,840 rows pre-flip.
-func buildPolicyEvaluationEventMetadata(resp pattern.EvaluationResponse) map[string]interface{} {
-	return map[string]interface{}{
-		"historyTitle":       fmt.Sprintf("%d changes made at version %s", len(resp.Actions), resp.Design.Version),
-		"trace":              resp.Trace,
-		"evaluationResponse": resp,
-		"evaluatedAt":        *resp.Timestamp,
+// relationshipChangeCounts classifies the relationship actions an evaluation
+// produced. The ops are the gopolicies action constants carried in
+// pattern.Action.Op:
+//
+//   - add_relationship    -> relationshipsAdded
+//   - delete_relationship -> relationshipsRemoved
+//   - update_relationship -> relationshipsUpdated
+//
+// Component ops (add_component, delete_component, update_component,
+// update_component_configuration, remove_component_configuration) are not
+// relationship changes and are not counted.
+func relationshipChangeCounts(actions []pattern.Action) (added, removed, updated int) {
+	for _, action := range actions {
+		switch action.Op {
+		case gopolicies.AddRelationshipOp:
+			added++
+		case gopolicies.DeleteRelationshipOp:
+			removed++
+		case gopolicies.UpdateRelationshipOp:
+			updated++
+		}
 	}
+	return added, removed, updated
 }
 
-func policyEvalTimeout() time.Duration {
-	if d := viper.GetDuration("POLICY_EVAL_TIMEOUT"); d > 0 {
-		return d
+// policyEvaluationStatusCompleted is the evaluationStatus of an evaluation
+// that returned a response. Failed or timed-out evaluations do not emit the
+// success event this status belongs to.
+const policyEvaluationStatusCompleted = "completed"
+
+// buildPolicyEvaluationEventMetadata builds the metadata map emitted on
+// the relationship-evaluation success event. It carries the design's
+// identity and a summary of the evaluation - never the evaluated design,
+// its trace or the raw evaluation response (#22764). Keys are camelCase
+// and pinned by TestBuildPolicyEvaluationEventMetadata_*.
+func buildPolicyEvaluationEventMetadata(resp pattern.EvaluationResponse, serverURL string, duration time.Duration) map[string]interface{} {
+	design := resp.Design
+	metadata := models.DesignEventIdentity(serverURL, design.ID, design.Name, string(design.Version))
+
+	added, removed, updated := relationshipChangeCounts(resp.Actions)
+	metadata[models.EventMetadataHistoryTitle] = fmt.Sprintf("%d changes made at version %s", len(resp.Actions), design.Version)
+	metadata["relationshipsAdded"] = added
+	metadata["relationshipsRemoved"] = removed
+	metadata["relationshipsUpdated"] = updated
+	metadata["evaluationStatus"] = policyEvaluationStatusCompleted
+	metadata["evaluationDurationMs"] = duration.Milliseconds()
+	if resp.Timestamp != nil {
+		metadata["evaluatedAt"] = *resp.Timestamp
 	}
-	return defaultPolicyEvalTimeout
+	return metadata
+}
+
+// parsePolicyEvalTimeout reads a POLICY_EVAL_TIMEOUT value as a Go duration
+// such as "90s" or "5m". An empty value means the default. A value that does
+// not parse, or is not positive, returns the default and an error saying why
+// it was ignored. That includes a bare number such as "300", which
+// viper.GetDuration would read as 300ns (#24330).
+func parsePolicyEvalTimeout(raw string) (time.Duration, error) {
+	if raw == "" {
+		return defaultPolicyEvalTimeout, nil
+	}
+	d, err := time.ParseDuration(raw)
+	if err != nil {
+		return defaultPolicyEvalTimeout, err
+	}
+	if d <= 0 {
+		return defaultPolicyEvalTimeout, fmt.Errorf("duration must be positive, got %q", raw)
+	}
+	return d, nil
+}
+
+// policyEvalTimeout returns the timeout for one relationship evaluation. An
+// invalid POLICY_EVAL_TIMEOUT falls back to the default and is logged once per
+// Handler (h.policyEvalTimeoutWarnOnce), not once per evaluation.
+func (h *Handler) policyEvalTimeout() time.Duration {
+	raw := viper.GetString("POLICY_EVAL_TIMEOUT")
+	d, err := parsePolicyEvalTimeout(raw)
+	if err != nil && h.log != nil {
+		h.policyEvalTimeoutWarnOnce.Do(func() {
+			h.log.Warnf("ignoring POLICY_EVAL_TIMEOUT=%q (%v); using the default %s. Set a Go duration such as 5m.", raw, err, defaultPolicyEvalTimeout)
+		})
+	}
+	return d
 }
 
 // EvaluateDesign evaluates the design based on the relationship policies.
-// evalIterations is an upper bound on evaluation passes; the loop may stop earlier if no
-// re-evaluation-triggering actions remain.
+// It returns ctx.Err() if ctx has already ended before evaluation starts or
+// ends between passes. evalIterations is an upper bound on evaluation passes;
+// the loop stops early if no re-evaluation-triggering actions remain.
 func (h *Handler) EvaluateDesign(
+	ctx context.Context,
 	relationshipPolicyEvalPayload pattern.EvaluationRequest,
 	evalIterations int,
 ) (pattern.EvaluationResponse, error) {
+	if err := ctx.Err(); err != nil {
+		return pattern.EvaluationResponse{}, err
+	}
 
 	// hydrate the design file components from the registry if needed.
 	// meshkit's patternHelpers.HydratePattern is typed against
@@ -312,31 +434,50 @@ func (h *Handler) EvaluateDesign(
 	// via a typed shallow copy and fold the hydrated fields back onto the
 	// v1beta1 design before the policy passes run.
 	if bridged, bridgeErr := utils.PatternV1beta1ToV1beta3(&relationshipPolicyEvalPayload.Design); bridgeErr == nil && bridged != nil {
-		if hydrateErrs := patternHelpers.HydratePattern(bridged, h.registryManager); len(hydrateErrs) > 0 {
-			h.log.Warnf("failed to hydrate pattern for evaluation: %v", hydrateErrs)
+		if h.registryManager != nil {
+			if hydrateErrs := patternHelpers.HydratePattern(bridged, h.registryManager); len(hydrateErrs) > 0 {
+				if h.log != nil {
+					h.log.Warnf("failed to hydrate pattern for evaluation: %v", hydrateErrs)
+				}
+			}
 		}
 		if roundtripped, rtErr := utils.PatternV1beta3ToV1beta1(bridged); rtErr == nil && roundtripped != nil {
 			relationshipPolicyEvalPayload.Design = *roundtripped
 		} else if rtErr != nil {
-			h.log.Warnf("failed v1beta3→v1beta1 round-trip after Hydrate; evaluation will proceed against the pre-hydration design: %v", rtErr)
+			if h.log != nil {
+				h.log.Warnf("failed v1beta3→v1beta1 round-trip after Hydrate; evaluation will proceed against the pre-hydration design: %v", rtErr)
+			}
 		}
 	} else if bridgeErr != nil {
-		h.log.Warnf("failed to bridge pattern for evaluation: %v", bridgeErr)
+		if h.log != nil {
+			h.log.Warnf("failed to bridge pattern for evaluation: %v", bridgeErr)
+		}
 	}
 
-	defer mutils.TrackTime(h.log, time.Now(), "EvaluateDesign")
+	if h.log != nil {
+		defer mutils.TrackTime(h.log, time.Now(), "EvaluateDesign")
+	}
 
 	var lastEvaluationResponse pattern.EvaluationResponse
 	lastEvaluationResponse.Design = relationshipPolicyEvalPayload.Design
+	options := relationshipPolicyEvalPayload.Options
+	returnDiffOnly := options != nil && options.ReturnDiffOnly != nil && *options.ReturnDiffOnly
+	var inputRelationships []relationshipSnapshot
+	if returnDiffOnly {
+		var err error
+		inputRelationships, err = snapshotActiveRelationships(lastEvaluationResponse.Design.Relationships)
+		if err != nil {
+			return pattern.EvaluationResponse{}, err
+		}
+	}
 
-	useGoEngine := viper.GetBool("USE_GO_POLICY_ENGINE")
-
+	hydratedAdditionIDs := make(map[legacycoremodel.Uuid]bool)
 	// Pre-fetch and convert registered relationships once, outside the re-evaluation loop.
 	var convertedRels []*relationship.RelationshipDefinition
-	if useGoEngine && h.GoEngine != nil {
+	if h.registryManager != nil {
 		registeredRels, _, _, relErr := h.registryManager.GetEntities(&regv1alpha3.RelationshipFilter{})
 		if relErr != nil {
-			return lastEvaluationResponse, fmt.Errorf("failed to get relationships for Go engine: %w", relErr)
+			return lastEvaluationResponse, fmt.Errorf("failed to get registered relationships: %w", relErr)
 		}
 		relInterfaces := make([]interface{}, len(registeredRels))
 		for idx, r := range registeredRels {
@@ -346,21 +487,17 @@ func (h *Handler) EvaluateDesign(
 	}
 
 	for i := range MAX_RE_EVALUATION_DEPTH {
-
-		var evaluationResponse pattern.EvaluationResponse
-		var err error
-
-		if useGoEngine && h.GoEngine != nil {
-			evaluationResponse, err = h.GoEngine.EvaluateDesign(lastEvaluationResponse.Design, convertedRels)
-		} else {
-			// Use OPA/Rego policy engine (default)
-			evaluationResponse, err = h.Rego.RegoPolicyHandler(lastEvaluationResponse.Design,
-				RelationshipPolicyPackageName,
-			)
+		if err := ctx.Err(); err != nil {
+			return pattern.EvaluationResponse{}, err
 		}
 
+		graphBefore, graphBeforeErr := designGraphJSON(lastEvaluationResponse.Design)
+
+		evaluationResponse, err := h.GoEngine.EvaluateDesign(lastEvaluationResponse.Design, convertedRels)
 		if err != nil {
-			h.log.Debug(err)
+			if h.log != nil {
+				h.log.Debug(err)
+			}
 			// log an event
 			return pattern.EvaluationResponse{}, err
 		}
@@ -372,7 +509,12 @@ func (h *Handler) EvaluateDesign(
 		evaluationResponse.Trace = pattern.Trace{
 			ComponentsAdded: savedTrace.ComponentsAdded,
 		}
-		_ = processEvaluationResponse(h.registryManager, relationshipPolicyEvalPayload, &evaluationResponse)
+		_ = processEvaluationResponse(h.registryManager, &evaluationResponse)
+		if returnDiffOnly {
+			for _, comp := range evaluationResponse.Trace.ComponentsAdded {
+				hydratedAdditionIDs[comp.ID] = true
+			}
+		}
 		evaluationResponse.Trace = savedTrace
 
 		evaluatedAliases := ResolveAliasesInDesign(evaluationResponse.Design)
@@ -385,12 +527,19 @@ func (h *Handler) EvaluateDesign(
 		lastEvaluationResponse.Actions = append(lastEvaluationResponse.Actions, evaluationResponse.Actions...)
 		mergeTraceUnique(&lastEvaluationResponse.Trace, &evaluationResponse.Trace)
 
-		if evalIterations == i+1 || doesntNeedReeval(evaluationResponse) {
-			h.log.Info("Evaluation completed in iteration ", i+1)
+		graphAfter, graphAfterErr := designGraphJSON(evaluationResponse.Design)
+		designUnchanged := graphBeforeErr == nil && graphAfterErr == nil && bytes.Equal(graphBefore, graphAfter)
+
+		if evalIterations == i+1 || doesntNeedReeval(evaluationResponse) || designUnchanged {
+			if h.log != nil {
+				h.log.Info("Evaluation completed in iteration ", i+1)
+			}
 			break
 		}
 		if i == (MAX_RE_EVALUATION_DEPTH - 1) {
-			h.log.Warnf("Evaluation depth limit of %d reached; returning partial result", MAX_RE_EVALUATION_DEPTH)
+			if h.log != nil {
+				h.log.Warnf("Evaluation depth limit of %d reached; returning partial result", MAX_RE_EVALUATION_DEPTH)
+			}
 			break
 		}
 
@@ -399,8 +548,14 @@ func (h *Handler) EvaluateDesign(
 	currentTime := time.Now()
 	lastEvaluationResponse.Timestamp = &currentTime
 
-	// Deduplicate actions by (op, id) to avoid duplicates from re-evaluation iterations.
+	// Deduplicate actions by (op, id, path) to avoid duplicates from re-evaluation iterations.
 	lastEvaluationResponse.Actions = deduplicateActions(lastEvaluationResponse.Actions)
+
+	if returnDiffOnly {
+		if err := projectEvaluationDiff(&lastEvaluationResponse, inputRelationships, hydratedAdditionIDs); err != nil {
+			return pattern.EvaluationResponse{}, err
+		}
+	}
 
 	// dehydrate the design file components to remove unnecessary details.
 	// Same v1beta1 ↔ v1beta3 bridge rationale as the HydratePattern call
@@ -410,16 +565,100 @@ func (h *Handler) EvaluateDesign(
 		if roundtripped, rtErr := utils.PatternV1beta3ToV1beta1(bridged); rtErr == nil && roundtripped != nil {
 			lastEvaluationResponse.Design = *roundtripped
 		} else if rtErr != nil {
-			h.log.Warnf("failed v1beta3→v1beta1 round-trip after Dehydrate; response will ship un-dehydrated: %v", rtErr)
+			if h.log != nil {
+				h.log.Warnf("failed v1beta3→v1beta1 round-trip after Dehydrate; response will ship un-dehydrated: %v", rtErr)
+			}
 		}
 	} else if bridgeErr != nil {
-		h.log.Warnf("failed to bridge pattern for dehydration: %v", bridgeErr)
+		if h.log != nil {
+			h.log.Warnf("failed to bridge pattern for dehydration: %v", bridgeErr)
+		}
 	}
 
 	return lastEvaluationResponse, nil
 }
 
-func processEvaluationResponse(reg *registry.RegistryManager, evalPayload pattern.EvaluationRequest, evalResponse *pattern.EvaluationResponse) []*component.ComponentDefinition {
+type relationshipSnapshot struct {
+	id   legacycoremodel.Uuid
+	data []byte
+}
+
+func isActiveRelationship(rel *relationship.RelationshipDefinition) bool {
+	return rel != nil && (rel.Status == nil || *rel.Status != relationship.Deleted)
+}
+
+// Snapshot the public JSON values before evaluation can mutate them. Changes to
+// internal fields such as ModelId do not affect the response contract.
+func snapshotActiveRelationships(relationships []*relationship.RelationshipDefinition) ([]relationshipSnapshot, error) {
+	snapshots := make([]relationshipSnapshot, 0, len(relationships))
+	for _, rel := range relationships {
+		if !isActiveRelationship(rel) {
+			continue
+		}
+		data, err := json.Marshal(rel)
+		if err != nil {
+			return nil, fmt.Errorf("snapshot relationship %s: %w", rel.ID, err)
+		}
+		snapshots = append(snapshots, relationshipSnapshot{id: rel.ID, data: data})
+	}
+	return snapshots, nil
+}
+
+// projectEvaluationDiff runs after the final Go engine pass, comparing the
+// pre-evaluation active snapshot with the evaluated design to determine net changes.
+func projectEvaluationDiff(response *pattern.EvaluationResponse, original []relationshipSnapshot, hydratedAdditionIDs map[legacycoremodel.Uuid]bool) error {
+	before := make(map[legacycoremodel.Uuid][]byte, len(original))
+	for _, rel := range original {
+		if _, seen := before[rel.id]; !seen {
+			before[rel.id] = rel.data
+		}
+	}
+	visitedFinal := make(map[legacycoremodel.Uuid]bool, len(response.Design.Relationships))
+	changed := []*relationship.RelationshipDefinition{}
+	for _, rel := range response.Design.Relationships {
+		if !isActiveRelationship(rel) || visitedFinal[rel.ID] {
+			continue
+		}
+		visitedFinal[rel.ID] = true
+		if previous, ok := before[rel.ID]; ok {
+			current, err := json.Marshal(rel)
+			if err != nil {
+				return fmt.Errorf("compare relationship %s: %w", rel.ID, err)
+			}
+			if !bytes.Equal(previous, current) {
+				changed = append(changed, rel)
+			}
+		} else {
+			changed = append(changed, rel)
+		}
+	}
+	for _, rel := range original {
+		if visitedFinal[rel.id] {
+			continue
+		}
+		visitedFinal[rel.id] = true
+		var removed relationship.RelationshipDefinition
+		if err := json.Unmarshal(rel.data, &removed); err != nil {
+			return fmt.Errorf("restore removed relationship %s: %w", rel.id, err)
+		}
+		status := relationship.Deleted
+		removed.Status = &status
+		changed = append(changed, &removed)
+	}
+
+	response.Design.Relationships = changed
+
+	components := []*component.ComponentDefinition{}
+	for _, comp := range response.Design.Components {
+		if comp != nil && hydratedAdditionIDs[comp.ID] {
+			components = append(components, comp)
+		}
+	}
+	response.Design.Components = components
+	return nil
+}
+
+func processEvaluationResponse(reg *registry.RegistryManager, evalResponse *pattern.EvaluationResponse) []*component.ComponentDefinition {
 
 	registryCache := &registry.RegistryEntityCache{}
 
@@ -481,7 +720,11 @@ func processEvaluationResponse(reg *registry.RegistryManager, evalPayload patter
 		}
 
 		defaultCapabilities := []capability.Capability{} // only assign empty capabilities for component declarations
-		_component.Metadata.IsAnnotation = _c.Metadata.IsAnnotation
+		// Preserve authoritative classification from the component registry definition.
+		// Propagate annotation status only when explicitly marked on the synthesized component.
+		if _c.Metadata.IsAnnotation {
+			_component.Metadata.IsAnnotation = true
+		}
 		_component.Configuration = _c.Configuration
 		_component.Capabilities = &defaultCapabilities
 		if originalStyles != nil && originalStyles.Position != nil {
@@ -504,30 +747,6 @@ func processEvaluationResponse(reg *registry.RegistryManager, evalPayload patter
 
 	cmps := append(compsAdded, compsUpdated...)
 	hydrateAddComponentActions(evalResponse.Actions, compsAdded)
-
-	if evalPayload.Options != nil && evalPayload.Options.ReturnDiffOnly != nil && *evalPayload.Options.ReturnDiffOnly {
-		evalResponse.Design.Relationships = []*relationship.RelationshipDefinition{}
-		evalResponse.Design.Components = []*component.ComponentDefinition{}
-
-		for _, relationship := range evalResponse.Trace.RelationshipsAdded {
-			_r := relationship
-			evalResponse.Design.Relationships = append(evalResponse.Design.Relationships, &_r)
-		}
-		for _, relationship := range evalResponse.Trace.RelationshipsRemoved {
-			_r := relationship
-			evalResponse.Design.Relationships = append(evalResponse.Design.Relationships, &_r)
-		}
-
-		for _, relationship := range evalResponse.Trace.RelationshipsUpdated {
-			_r := relationship
-			evalResponse.Design.Relationships = append(evalResponse.Design.Relationships, &_r)
-		}
-
-		for _, cmp := range cmps {
-			evalResponse.Design.Components = append(evalResponse.Design.Components, &cmp)
-		}
-		return unknownComponents
-	}
 
 	designComponents := evalResponse.Design.Components
 	evalResponse.Design.Components = []*component.ComponentDefinition{}
@@ -653,7 +872,7 @@ func registryComponentDefinitionToV1beta1(entity interface{}) (*component.Compon
 		DisplayName:    src.DisplayName,
 		Description:    src.Description,
 		Format:         component.ComponentDefinitionFormat(src.Format),
-		Model:          src.Model,
+		Model:          utils.ModelV1beta2ToV1beta1(src.Model),
 		ModelReference: src.ModelReference,
 		Styles:         src.Styles,
 		Capabilities:   src.Capabilities,
@@ -683,10 +902,19 @@ func registryComponentDefinitionToV1beta1(entity interface{}) (*component.Compon
 	return dst, true
 }
 
-// runRelationshipEvaluation runs eval behind a panic-recovery boundary and
+func evalContextError(ctx context.Context) error {
+	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		return errEvalTimeout
+	}
+	return ctx.Err()
+}
+
+// runRelationshipEvaluation runs eval behind a panic-recovery boundary,
 // fans the result out to both the per-request channels and the coalescing
-// tracker so coalesced followers unblock on every termination path
-// (success, error, cancellation, panic).
+// tracker so the leader and coalesced followers unblock on every termination
+// path (success, error, panic, timeout, cancellation), and returns the
+// published result. It is the only publisher of the result. respCh and errCh
+// must be buffered; exactly one of them receives a value.
 //
 // A panic inside EvaluateDesign (engine bug, malformed design, nil deref
 // deep in the registry) used to crash the whole Meshery process: an
@@ -705,44 +933,57 @@ func runRelationshipEvaluation(
 	log logger.Handler,
 	tracker *evaluationTracker,
 	designKey string,
+	timeout time.Duration,
 	eval func() (pattern.EvaluationResponse, error),
 	respCh chan<- pattern.EvaluationResponse,
 	errCh chan<- error,
-) {
-	defer func() {
-		r := recover()
-		if r == nil {
-			return
-		}
-		// Stack stays server-side: ErrPolicyEval flows the inner error
-		// string into the JSON longDescription returned to API clients,
-		// so the full stack is logged here and only the panic value
-		// propagates to errCh / coalesced followers / the response body.
-		panicErr := fmt.Errorf("panic during relationship evaluation: %v", r)
-		log.Error(fmt.Errorf("%s\n%s", panicErr.Error(), debug.Stack()))
-		tracker.publish(designKey, evalResult{err: panicErr})
-		// Non-blocking send: if the leader's select already returned
-		// via ctx.Done() the receiver is gone and a blocking send
-		// would leak this goroutine forever.
-		select {
-		case errCh <- panicErr:
-		default:
-		}
+) evalResult {
+	if ctx.Err() != nil {
+		result := evalResult{err: evalContextError(ctx), timeout: timeout}
+		tracker.publish(designKey, result)
+		errCh <- result.err
+		return result
+	}
+
+	resultCh := make(chan evalResult, 1)
+	go func() {
+		defer func() {
+			r := recover()
+			if r == nil {
+				return
+			}
+			// Stack stays server-side: ErrPolicyEval flows the inner error
+			// string into the JSON longDescription returned to API clients,
+			// so the full stack is logged here and only the panic value
+			// propagates to errCh / coalesced followers / the response body.
+			panicErr := fmt.Errorf("panic during relationship evaluation: %v", r)
+			if log != nil {
+				log.Error(fmt.Errorf("%s\n%s", panicErr.Error(), debug.Stack()))
+			}
+			resultCh <- evalResult{err: panicErr}
+		}()
+		resp, err := eval()
+		resultCh <- evalResult{resp: resp, err: err}
 	}()
 
+	var result evalResult
+	select {
+	case <-ctx.Done():
+	case result = <-resultCh:
+	}
+	// Both cases can be ready at once, so a result seen after ctx ended is discarded.
 	if ctx.Err() != nil {
-		tracker.publish(designKey, evalResult{err: ctx.Err()})
-		return
+		result = evalResult{err: evalContextError(ctx)}
 	}
+	result.timeout = timeout
 
-	resp, err := eval()
-	if err != nil {
-		tracker.publish(designKey, evalResult{err: err})
-		errCh <- err
-		return
+	tracker.publish(designKey, result)
+	if result.err != nil {
+		errCh <- result.err
+		return result
 	}
-	tracker.publish(designKey, evalResult{resp: resp})
-	respCh <- resp
+	respCh <- result.resp
+	return result
 }
 
 func (h *Handler) EvaluateRelationshipPolicy(
@@ -752,100 +993,183 @@ func (h *Handler) EvaluateRelationshipPolicy(
 	user *models.User,
 	provider models.Provider,
 ) {
-	// Wall-clock timeout bounds the HTTP response; the eval goroutine
-	// may still run to completion in the background.
-	evalCtx, cancel := context.WithTimeout(r.Context(), policyEvalTimeout())
+	if user == nil {
+		writeJSONError(rw, "user unauthorized", http.StatusUnauthorized)
+		return
+	}
+	if provider == nil {
+		if h.log != nil {
+			h.log.Error(ErrNilProvider())
+		}
+		writeMeshkitError(rw, ErrNilProvider(), http.StatusInternalServerError)
+		return
+	}
+
+	// evalCtx rejects a request that used up the timeout before it could join or
+	// start an evaluation; the shared evaluation runs on its own timeout.
+	evalTimeout := h.policyEvalTimeout()
+	evalCtx, cancel := context.WithTimeout(r.Context(), evalTimeout)
 	defer cancel()
 
 	token, _ := evalCtx.Value(models.TokenCtxKey).(string)
 
-	userUUID := user.ID
 	defer func() {
 		_ = r.Body.Close()
 	}()
 
-	eventBuilder := events.NewEvent().FromSystem(*h.SystemID).FromOwner(userUUID).WithCategory("relationship").WithAction("evaluation")
-
-	body, err := io.ReadAll(r.Body)
+	const maxPolicyPayloadSize = 4 << 20 // 4MB
+	body, err := io.ReadAll(http.MaxBytesReader(rw, r.Body, maxPolicyPayloadSize))
 	if err != nil {
-		h.log.Error(ErrRequestBody(err))
+		var maxBytesErr *http.MaxBytesError
+		if errors.As(err, &maxBytesErr) {
+			if h.log != nil {
+				h.log.Error(ErrRequestBody(err))
+			}
+			writeMeshkitError(rw, ErrRequestBody(err), http.StatusRequestEntityTooLarge)
+			return
+		}
+		if h.log != nil {
+			h.log.Error(ErrRequestBody(err))
+		}
+		writeMeshkitError(rw, ErrRequestBody(err), http.StatusBadRequest)
+		return
+	}
+
+	if len(body) == 0 {
+		err := fmt.Errorf("request body is empty")
+		if h.log != nil {
+			h.log.Error(ErrRequestBody(err))
+		}
 		writeMeshkitError(rw, ErrRequestBody(err), http.StatusBadRequest)
 		return
 	}
 
 	relationshipPolicyEvalPayload := pattern.EvaluationRequest{}
 	err = json.Unmarshal(body, &relationshipPolicyEvalPayload)
-
 	if err != nil {
-		h.log.Error(ErrDecoding(err, "design file"))
+		if h.log != nil {
+			h.log.Error(ErrDecoding(err, "design file"))
+		}
 		writeMeshkitError(rw, ErrDecoding(err, "design file"), http.StatusBadRequest)
 		return
 	}
+
+	userUUID := user.ID
+	var systemID legacycoremodel.Uuid
+	if h.SystemID != nil {
+		systemID = *h.SystemID
+	}
+
+	eventBuilder := events.NewEvent().FromSystem(systemID).FromOwner(userUUID).WithCategory("relationship").WithAction("evaluation")
+
 	// decode the pattern file
 	patternUUID := relationshipPolicyEvalPayload.Design.ID
 	eventBuilder.ActedUpon(patternUUID)
 
-	// Coalesce concurrent evaluations of the same design (rage-click guard).
-	designKey := patternUUID.String()
+	if evalCtx.Err() != nil {
+		h.writeEvalCtxError(rw, evalCtx, evalTimeout)
+		return
+	}
+
+	// Coalesce concurrent evaluations of the same design and payload (rage-click guard).
+	bodyHash := sha256.Sum256(body)
+	designKey := patternUUID.String() + ":" + hex.EncodeToString(bodyHash[:])
 	leader, waitCh := h.evalTracker.acquire(designKey)
 
 	if !leader {
-		h.log.Debug("coalescing relationship evaluation request for design ", designKey)
+		if h.log != nil {
+			h.log.Debug("coalescing relationship evaluation request for design ", designKey)
+		}
 		select {
 		case result := <-waitCh:
 			h.writeEvaluationResult(rw, result)
 			return
-		case <-evalCtx.Done():
-			h.writeEvalCtxError(rw, evalCtx)
+		case <-r.Context().Done():
+			h.writeEvalCtxError(rw, r.Context(), evalTimeout)
 			return
 		}
 	}
 
+	evalStart := time.Now()
+	serverURL := models.ServerURLFromRequest(r)
 	evalRespChan := make(chan pattern.EvaluationResponse, 1)
 	evalErrChan := make(chan error, 1)
 
-	go runRelationshipEvaluation(
-		evalCtx,
-		h.log,
-		h.evalTracker,
-		designKey,
-		func() (pattern.EvaluationResponse, error) {
-			return h.EvaluateDesign(relationshipPolicyEvalPayload, MAX_RE_EVALUATION_DEPTH)
-		},
-		evalRespChan,
-		evalErrChan,
-	)
+	// The timeout bounds waiting and publishing. EvaluateDesign checks workCtx
+	// between passes, so a timed-out evaluation stops after its current pass, which
+	// cannot be interrupted. A slot is held until the evaluation returns, so
+	// timed-out work still counts against maxConcurrentRelationshipEvaluations.
+	workCtx, cancelWork := context.WithTimeout(context.WithoutCancel(r.Context()), evalTimeout)
+	go func() {
+		defer cancelWork()
+		published := runRelationshipEvaluation(
+			workCtx,
+			h.log,
+			h.evalTracker,
+			designKey,
+			evalTimeout,
+			func() (pattern.EvaluationResponse, error) {
+				if err := h.evalTracker.acquireSlot(workCtx); err != nil {
+					return pattern.EvaluationResponse{}, err
+				}
+				defer h.evalTracker.releaseSlot()
+				return h.EvaluateDesign(workCtx, relationshipPolicyEvalPayload, MAX_RE_EVALUATION_DEPTH)
+			},
+			evalRespChan,
+			evalErrChan,
+		)
+		if published.err != nil || provider == nil {
+			return
+		}
+
+		// Record the event here so it exists even if the leader's client disconnected.
+		evaluationResponse := published.resp
+		evalDuration := time.Since(evalStart)
+		go func() {
+			defer func() {
+				if r := recover(); r != nil {
+					if h.log != nil {
+						h.log.Error(fmt.Errorf("recovered from panic in PersistEvent: %v", r))
+					}
+				}
+			}()
+			// the event carries the design's identity and an evaluation summary, never the design itself
+			description := fmt.Sprintf("Relationship evaluation complete: %d changes in '%s' at version '%s'", len(evaluationResponse.Actions), evaluationResponse.Design.Name, evaluationResponse.Design.Version)
+			event := eventBuilder.WithDescription(description).
+				WithMetadata(buildPolicyEvaluationEventMetadata(evaluationResponse, serverURL, evalDuration)).
+				WithSeverity(events.Informational).Build()
+			if event != nil {
+				_, _ = provider.PersistEvent(*event, token)
+			}
+		}()
+	}()
 
 	select {
 
 	case err := <-evalErrChan:
-		h.log.Debug(err)
-		// log an event
-		writeMeshkitError(rw, ErrPolicyEval(err), http.StatusInternalServerError)
+		h.writeEvaluationResult(rw, evalResult{err: err, timeout: evalTimeout})
 		return
 
 	case evaluationResponse := <-evalRespChan:
-		// include trace instead of design file in the event
-		description := fmt.Sprintf("Relationship evaluation complete: %d changes in '%s' at version '%s'", len(evaluationResponse.Actions), evaluationResponse.Design.Name, evaluationResponse.Design.Version)
-		event := eventBuilder.WithDescription(description).
-			WithMetadata(buildPolicyEvaluationEventMetadata(evaluationResponse)).
-			WithSeverity(events.Informational).Build()
-		go func() {
-			_ = provider.PersistEvent(*event, token)
-		}()
-
 		h.writeEvaluationResult(rw, evalResult{resp: evaluationResponse})
-	case <-evalCtx.Done():
-		// Unblock any followers waiting on this designID.
-		h.evalTracker.publish(designKey, evalResult{err: errEvalTimeout})
-		h.writeEvalCtxError(rw, evalCtx)
+	case <-r.Context().Done():
+		h.writeEvalCtxError(rw, r.Context(), evalTimeout)
 		return
 	}
 }
 
 func (h *Handler) writeEvaluationResult(rw http.ResponseWriter, result evalResult) {
+	if errors.Is(result.err, errEvalTimeout) {
+		if h.log != nil {
+			h.log.Warnf("relationship policy evaluation exceeded %s", result.timeout)
+		}
+		writeMeshkitError(rw, ErrPolicyEvalTimeout(result.timeout), http.StatusGatewayTimeout)
+		return
+	}
 	if result.err != nil {
-		h.log.Debug(result.err)
+		if h.log != nil {
+			h.log.Debug(result.err)
+		}
 		writeMeshkitError(rw, ErrPolicyEval(result.err), http.StatusInternalServerError)
 		return
 	}
@@ -854,7 +1178,9 @@ func (h *Handler) writeEvaluationResult(rw http.ResponseWriter, result evalResul
 	if bridged, bridgeErr := utils.PatternV1beta1ToV1beta3(&result.resp.Design); bridgeErr == nil && bridged != nil {
 		design = bridged
 	} else if bridgeErr != nil {
-		h.log.Warnf("failed to bridge evaluation response design for canonical wire encoding: %v", bridgeErr)
+		if h.log != nil {
+			h.log.Warnf("failed to bridge evaluation response design for canonical wire encoding: %v", bridgeErr)
+		}
 	}
 	response := struct {
 		Design         any              `json:"design"`
@@ -875,56 +1201,32 @@ func (h *Handler) writeEvaluationResult(rw http.ResponseWriter, result evalResul
 		// Response body has already started streaming via json.Encoder —
 		// a partial JSON envelope is on the wire and a fresh error
 		// response would corrupt it, so log only.
-		h.log.Error(models.ErrEncoding(err, "policy evaluation response"))
+		if h.log != nil {
+			h.log.Error(models.ErrEncoding(err, "policy evaluation response"))
+		}
 	}
 }
 
-func (h *Handler) writeEvalCtxError(rw http.ResponseWriter, ctx context.Context) {
+// writeEvalCtxError reports why ctx ended. timeout is the value that
+// bounded the evaluation, so the log line and the 504 name the same timeout.
+func (h *Handler) writeEvalCtxError(rw http.ResponseWriter, ctx context.Context, timeout time.Duration) {
 	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
-		timeout := policyEvalTimeout()
-		h.log.Warnf("relationship policy evaluation exceeded %s", timeout)
+		if h.log != nil {
+			h.log.Warnf("relationship policy evaluation exceeded %s", timeout)
+		}
 		writeMeshkitError(rw, ErrPolicyEvalTimeout(timeout), http.StatusGatewayTimeout)
 		return
 	}
-	h.log.Info("Evaluation terminated: request context closed")
+	if ctx.Err() != nil {
+		if h.log != nil {
+			h.log.Debug(ctx.Err())
+		}
+		writeMeshkitError(rw, ErrPolicyEval(ctx.Err()), http.StatusInternalServerError)
+	}
+	if h.log != nil {
+		h.log.Info("Evaluation terminated: request context closed")
+	}
 }
-
-// Needs to be reinstiated inorder to load the policies based on the evaluation queries.
-// This should load policies identified by relationship declarations in the design file.
-
-// func (h *Handler) verifyEvaluationQueries(evaluationQueries []string) (verifiedEvaluationQueries []string) {
-// 	registeredRelationships, _, _, _ := h.registryManager.GetEntities(&regv1alpha3.RelationshipFilter{})
-
-// 	var relationships []relationship.RelationshipDefinition
-// 	for _, entity := range registeredRelationships {
-// 		relationship, err := mutils.Cast[*relationship.RelationshipDefinition](entity)
-
-// 		if err != nil {
-// 			return
-// 		}
-// 		relationships = append(relationships, *relationship)
-// 	}
-
-// 	if len(evaluationQueries) == 0 || (len(evaluationQueries) == 1 && evaluationQueries[0] == "all") {
-// 		for _, relationship := range relationships {
-// 			if relationship.EvaluationQuery != nil {
-// 				verifiedEvaluationQueries = append(verifiedEvaluationQueries, *relationship.EvaluationQuery)
-// 			} else {
-// 				verifiedEvaluationQueries = append(verifiedEvaluationQueries, relationship.GetDefaultEvaluationQuery())
-// 			}
-// 		}
-// 	} else {
-// 		for _, regoQuery := range evaluationQueries {
-// 			for _, relationship := range relationships {
-// 				if (relationship.EvaluationQuery != nil && regoQuery == *relationship.EvaluationQuery) || regoQuery == relationship.GetDefaultEvaluationQuery() {
-// 					verifiedEvaluationQueries = append(verifiedEvaluationQueries, *relationship.EvaluationQuery)
-// 					break
-// 				}
-// 			}
-// 		}
-// 	}
-// 	return
-// }
 
 func (h *Handler) GetAllMeshmodelPoliciesByName(rw http.ResponseWriter, r *http.Request) {
 	rw.Header().Add("Content-Type", "application/json")
@@ -937,14 +1239,21 @@ func (h *Handler) GetAllMeshmodelPoliciesByName(rw http.ResponseWriter, r *http.
 		greedy = true
 	}
 
-	entities, _, _, _ := h.registryManager.GetEntities(&regv1beta1.PolicyFilter{
+	entities, totalCount, _, err := h.registryManager.GetEntities(&regv1beta1.PolicyFilter{
 		Kind:      name,
 		ModelName: typ,
 		Greedy:    greedy,
+		Limit:     limit,
 		Offset:    offset,
 		OrderOn:   order,
 		Sort:      sort,
 	})
+	if err != nil {
+		wrappedErr := ErrGetMeshModels(err)
+		h.log.Error(wrappedErr)
+		writeMeshkitError(rw, wrappedErr, http.StatusInternalServerError)
+		return
+	}
 
 	var pgSize int64
 	if limit == 0 {
@@ -956,7 +1265,7 @@ func (h *Handler) GetAllMeshmodelPoliciesByName(rw http.ResponseWriter, r *http.
 	response := models.MeshmodelPoliciesAPIResponse{
 		Page:       page,
 		PageSize:   int(pgSize),
-		TotalCount: 0,
+		TotalCount: totalCount,
 		Policies:   entities,
 	}
 
@@ -980,13 +1289,20 @@ func (h *Handler) GetAllMeshmodelPolicies(rw http.ResponseWriter, r *http.Reques
 		greedy = true
 	}
 
-	entities, _, _, _ := h.registryManager.GetEntities(&regv1beta1.PolicyFilter{
+	entities, totalCount, _, err := h.registryManager.GetEntities(&regv1beta1.PolicyFilter{
 		ModelName: typ,
 		Greedy:    greedy,
+		Limit:     limit,
 		Offset:    offset,
 		OrderOn:   order,
 		Sort:      sort,
 	})
+	if err != nil {
+		wrappedErr := ErrGetMeshModels(err)
+		h.log.Error(wrappedErr)
+		writeMeshkitError(rw, wrappedErr, http.StatusInternalServerError)
+		return
+	}
 
 	var pgSize int64
 
@@ -999,7 +1315,7 @@ func (h *Handler) GetAllMeshmodelPolicies(rw http.ResponseWriter, r *http.Reques
 	response := models.MeshmodelPoliciesAPIResponse{
 		Page:       page,
 		PageSize:   int(pgSize),
-		TotalCount: 0,
+		TotalCount: totalCount,
 		Policies:   entities,
 	}
 

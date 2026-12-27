@@ -3,7 +3,6 @@ package models
 import (
 	"encoding/json"
 	"fmt"
-	"strconv"
 	"time"
 
 	"fortio.org/fortio/fhttp"
@@ -120,57 +119,64 @@ type MesheryResult struct {
 
 // ConvertToSpec - converts meshery result to SMP
 func (m *MesheryResult) ConvertToSpec(log logger.Handler) (*PerformanceSpec, error) {
+	if m == nil || m.Result == nil {
+		return nil, ErrResultData()
+	}
+
 	b := &PerformanceSpec{
 		Latencies: &LatenciesMs{},
 	}
-	var (
-		results periodic.HasRunnerResult
-	)
-	retcodesString, _ := m.Result["RetCodes"].(map[string]interface{})
-	log.Debug(fmt.Sprintf("retcodes: %+v, %T", m.Result["RetCodes"], m.Result["RetCodes"]))
-	retcodes := map[int]int64{}
-	for k, v := range retcodesString {
-		k1, _ := strconv.Atoi(k)
-		retcodes[k1], _ = v.(int64)
-	}
-	m.Result["RetCodes"] = retcodes
-	// loadGenerator := m.Result["load-generator"].(string)
-	log.Debug(fmt.Sprintf("result to be converted: %+v", m))
-	if m.Result["RunType"].(string) == "HTTP" {
-		httpResults := &fhttp.HTTPRunnerResults{}
-		resJ, err := json.Marshal(m.Result)
-		if err != nil {
-			return nil, ErrMarshal(err, "Perf Results")
-		}
-		err = json.Unmarshal(resJ, httpResults)
-		if err != nil {
-			return nil, ErrUnmarshal(err, "Perf Results")
-		}
 
-		results = httpResults
+	if log != nil {
+		log.Debug(fmt.Sprintf("retcodes: %+v, %T", m.Result["RetCodes"], m.Result["RetCodes"]))
+		log.Debug(fmt.Sprintf("result to be converted: %+v", m))
+	}
+
+	runType, ok := m.Result["RunType"].(string)
+	if !ok || runType != "HTTP" {
+		return nil, fmt.Errorf("unsupported or missing RunType %q", fmt.Sprint(m.Result["RunType"]))
+	}
+
+	httpResults := &fhttp.HTTPRunnerResults{}
+	resJ, err := json.Marshal(m.Result)
+	if err != nil {
+		return nil, ErrMarshal(err, "Perf Results")
+	}
+	if err := json.Unmarshal(resJ, httpResults); err != nil {
+		return nil, ErrUnmarshal(err, "Perf Results")
+	}
+
+	if log != nil {
 		log.Debug(fmt.Sprintf("httpresults: %+v", httpResults))
 	}
 
+	var results periodic.HasRunnerResult = httpResults
 	result := results.Result()
+	if result == nil {
+		return nil, ErrResultData()
+	}
+
 	// b.SMPVersion = MoreDetails.SmiVersion
 	b.SMPVersion = "test_smp_version"
 	b.id = "test_id"
 	b.labels = map[string]string{"test_label": "test_value"}
 	b.StartTime = result.StartTime
 	b.EndTime = result.StartTime.Add(result.ActualDuration)
-	b.Latencies = &LatenciesMs{
-		Min:     result.DurationHistogram.Min,
-		Max:     result.DurationHistogram.Max,
-		Average: result.DurationHistogram.Avg,
-	}
-	for _, p := range result.DurationHistogram.Percentiles {
-		switch p.Percentile {
-		case 50:
-			b.Latencies.P50 = p.Value
-		case 90:
-			b.Latencies.P90 = p.Value
-		case 99:
-			b.Latencies.P99 = p.Value
+	if result.DurationHistogram != nil {
+		b.Latencies = &LatenciesMs{
+			Min:     result.DurationHistogram.Min,
+			Max:     result.DurationHistogram.Max,
+			Average: result.DurationHistogram.Avg,
+		}
+		for _, p := range result.DurationHistogram.Percentiles {
+			switch p.Percentile {
+			case 50:
+				b.Latencies.P50 = p.Value
+			case 90:
+				b.Latencies.P90 = p.Value
+			case 99:
+				b.Latencies.P99 = p.Value
+			}
 		}
 	}
 	b.ActualQPS = result.ActualQPS

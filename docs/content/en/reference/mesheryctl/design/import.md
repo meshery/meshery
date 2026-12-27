@@ -16,7 +16,12 @@ Import a Meshery design
 
 
 		Import Helm Charts, Kubernetes Manifest, Docker Compose or Meshery designs by passing
-		remote URL or local file system path to the file. Providing source type is optional.
+		remote URL or local file system path to the file.
+		When the server returns the saved design, component and relationship counts are printed to stderr.
+
+		The --source-type (-s) flag is deprecated and accepted only for backward compatibility:
+		its value is ignored and the source type is detected automatically. It will be removed in
+		a future release.
 
 		YAML and TGZ (with helm only) format of file is accepted, if you are importing Meshery Design OCI file format is also supported
 
@@ -38,7 +43,7 @@ Import design manifest
 <pre class='codeblock-pre'>
 <div class='codeblock'>
 <div class='clipboardjs'>
-mesheryctl design import -f [file/URL] -s [source-type] -n [name]
+mesheryctl design import -f [file/URL] -n [name]
 
 </div>
 </div>
@@ -62,23 +67,13 @@ mesheryctl design import -f design.yml -n design-name
 </div>
 </pre> 
 
-<pre class='codeblock-pre'>
-<div class='codeblock'>
-<div class='clipboardjs'>
-mesheryctl design import -f design.yml -s "Kubernetes Manifest" -n design-name
-
-</div>
-</div>
-</pre> 
-
 ## Options
 
 <pre class='codeblock-pre'>
 <div class='codeblock'>
-  -f, --file string          Path/URL to design file
-  -h, --help                 help for import
-  -n, --name string          Name for the design file
-  -s, --source-type string   Type of source file (ex. manifest / compose / helm / design)
+  -f, --file string   Path/URL to design file
+  -h, --help          help for import
+  -n, --name string   Name for the design file
 
 </div>
 </pre>
@@ -87,7 +82,7 @@ mesheryctl design import -f design.yml -s "Kubernetes Manifest" -n design-name
 
 <pre class='codeblock-pre'>
 <div class='codeblock'>
-      --config string   path to config file (default "/home/runner/.meshery/config.yaml")
+      --config string   path to config file (default "~/.meshery/config.yaml")
   -t, --token string    Path to token file default from current context
   -v, --verbose         verbose output
 
@@ -96,4 +91,4 @@ mesheryctl design import -f design.yml -s "Kubernetes Manifest" -n design-name
 
 ## See Also
 
-Go back to [command reference index]({{< ref "reference/mesheryctl/_index.md" >}}), if you want to add content manually to the CLI documentation, please refer to the [instruction]({{< ref "project/contributing/cli/cli.md#preserving-manually-added-documentation" >}}) for guidance.
+Go back to [command reference index]({{< ref "reference/mesheryctl/_index.md" >}}), if you want to add content manually to the CLI documentation, please refer to the [instruction]({{< ref "project/contributing/cli/cli.md#documenting" >}}) for guidance.

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -898,6 +899,408 @@ func TestDryRun_InDesignNamespaces_FallbackNameConflict(t *testing.T) {
 			"details": map[string]interface{}{"name": "other"},
 		}, ingress) {
 			t.Errorf("expected false for a conflict on another object")
+		}
+	})
+}
+
+// TestResolveResourcePath_NamespaceResolution tests namespace resolution order for namespaced and cluster-scoped resources.
+func TestResolveResourcePath_NamespaceResolution(t *testing.T) {
+	groupVersions := []schema.GroupVersion{
+		{Group: "", Version: "v1"},
+		{Group: "rbac.authorization.k8s.io", Version: "v1"},
+	}
+	mapper := meta.NewDefaultRESTMapper(groupVersions)
+	mapper.AddSpecific(
+		schema.GroupVersionKind{Group: "", Version: "v1", Kind: "Pod"},
+		schema.GroupVersionResource{Group: "", Version: "v1", Resource: "pods"},
+		schema.GroupVersionResource{Group: "", Version: "v1", Resource: "pod"},
+		meta.RESTScopeNamespace,
+	)
+	mapper.AddSpecific(
+		schema.GroupVersionKind{Group: "rbac.authorization.k8s.io", Version: "v1", Kind: "ClusterRole"},
+		schema.GroupVersionResource{Group: "rbac.authorization.k8s.io", Version: "v1", Resource: "clusterroles"},
+		schema.GroupVersionResource{Group: "rbac.authorization.k8s.io", Version: "v1", Resource: "clusterrole"},
+		meta.RESTScopeRoot,
+	)
+
+	tests := []struct {
+		name             string
+		k8sResource      map[string]interface{}
+		namespace        string
+		mapper           meta.RESTMapper
+		wantBasePath     string
+		wantResourcePath string
+	}{
+		{
+			name:             "Pod, no namespace arg, no metadata.namespace -> /api/v1/namespaces/default",
+			k8sResource:      map[string]interface{}{"apiVersion": "v1", "kind": "Pod"},
+			namespace:        "",
+			mapper:           mapper,
+			wantBasePath:     "/api/v1/namespaces/default",
+			wantResourcePath: "pods",
+		},
+		{
+			name: "Pod, metadata.namespace=staging -> /api/v1/namespaces/staging",
+			k8sResource: map[string]interface{}{
+				"apiVersion": "v1",
+				"kind":       "Pod",
+				"metadata":   map[string]interface{}{"namespace": "staging"},
+			},
+			namespace:        "",
+			mapper:           mapper,
+			wantBasePath:     "/api/v1/namespaces/staging",
+			wantResourcePath: "pods",
+		},
+		{
+			name: "Pod, explicit arg prod with metadata staging -> arg wins (prod)",
+			k8sResource: map[string]interface{}{
+				"apiVersion": "v1",
+				"kind":       "Pod",
+				"metadata":   map[string]interface{}{"namespace": "staging"},
+			},
+			namespace:        "prod",
+			mapper:           mapper,
+			wantBasePath:     "/api/v1/namespaces/prod",
+			wantResourcePath: "pods",
+		},
+		{
+			name:             "ClusterRole -> /apis/rbac.authorization.k8s.io/v1, no namespace segment",
+			k8sResource:      map[string]interface{}{"apiVersion": "rbac.authorization.k8s.io/v1", "kind": "ClusterRole"},
+			namespace:        "",
+			mapper:           mapper,
+			wantBasePath:     "/apis/rbac.authorization.k8s.io/v1",
+			wantResourcePath: "clusterroles",
+		},
+		{
+			name: "nil mapper ignores metadata.namespace",
+			k8sResource: map[string]interface{}{
+				"apiVersion": "v1",
+				"kind":       "Pod",
+				"metadata":   map[string]interface{}{"namespace": "staging"},
+			},
+			namespace:        "",
+			mapper:           nil,
+			wantBasePath:     "/api/v1",
+			wantResourcePath: "pods",
+		},
+		{
+			name:             "nil mapper + nothing -> no segment",
+			k8sResource:      map[string]interface{}{"apiVersion": "v1", "kind": "Pod"},
+			namespace:        "",
+			mapper:           nil,
+			wantBasePath:     "/api/v1",
+			wantResourcePath: "pods",
+		},
+		{
+			name: "nil mapper, ClusterRole with meshkit default metadata.namespace -> cluster-scoped",
+			k8sResource: map[string]interface{}{
+				"apiVersion": "rbac.authorization.k8s.io/v1",
+				"kind":       "ClusterRole",
+				"metadata":   map[string]interface{}{"namespace": "default"},
+			},
+			namespace:        "",
+			mapper:           nil,
+			wantBasePath:     "/apis/rbac.authorization.k8s.io/v1",
+			wantResourcePath: "clusterroles",
+		},
+		{
+			name:             "nil mapper, explicit namespace arg -> namespaced path",
+			k8sResource:      map[string]interface{}{"apiVersion": "v1", "kind": "Pod"},
+			namespace:        "staging",
+			mapper:           nil,
+			wantBasePath:     "/api/v1/namespaces/staging",
+			wantResourcePath: "pods",
+		},
+		{
+			name: "ClusterRole with meshkit default metadata.namespace -> no namespace segment",
+			k8sResource: map[string]interface{}{
+				"apiVersion": "rbac.authorization.k8s.io/v1",
+				"kind":       "ClusterRole",
+				"metadata":   map[string]interface{}{"namespace": "default"},
+			},
+			namespace:        "",
+			mapper:           mapper,
+			wantBasePath:     "/apis/rbac.authorization.k8s.io/v1",
+			wantResourcePath: "clusterroles",
+		},
+		{
+			name: "Pod with meshkit default metadata.namespace -> /api/v1/namespaces/default",
+			k8sResource: map[string]interface{}{
+				"apiVersion": "v1",
+				"kind":       "Pod",
+				"metadata":   map[string]interface{}{"namespace": "default"},
+			},
+			namespace:        "",
+			mapper:           mapper,
+			wantBasePath:     "/api/v1/namespaces/default",
+			wantResourcePath: "pods",
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			basePath, resourcePath, err := resolveResourcePath(tc.k8sResource, tc.namespace, tc.mapper)
+			if err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			if basePath != tc.wantBasePath {
+				t.Errorf("basePath = %q, want %q", basePath, tc.wantBasePath)
+			}
+			if resourcePath != tc.wantResourcePath {
+				t.Errorf("resourcePath = %q, want %q", resourcePath, tc.wantResourcePath)
+			}
+		})
+	}
+}
+
+// forbiddenStatus builds the Forbidden Status the API server returns when a policy rejects a create.
+func forbiddenStatus(message string) metav1.Status {
+	return metav1.Status{
+		TypeMeta: metav1.TypeMeta{Kind: "Status", APIVersion: "v1"},
+		Status:   metav1.StatusFailure,
+		Message:  message,
+		Reason:   metav1.StatusReasonForbidden,
+		Code:     http.StatusForbidden,
+		Details:  &metav1.StatusDetails{Name: "web", Kind: "pods"},
+	}
+}
+
+// TestDryRun_InDesignNamespaces_FallbackForbidden pins that a Forbidden from the retry in default names the
+// declared namespace and the retry, while keeping the Forbidden reason, code and the server's own message.
+func TestDryRun_InDesignNamespaces_FallbackForbidden(t *testing.T) {
+	tests := []struct {
+		name    string
+		message string
+	}{
+		{
+			name:    "PodSecurity",
+			message: `pods "web" is forbidden: violates PodSecurity "restricted:latest": allowPrivilegeEscalation != false`,
+		},
+		{
+			name:    "ResourceQuota",
+			message: `pods "web" is forbidden: exceeded quota: compute-quota, requested: limits.cpu=2, used: limits.cpu=4, limited: limits.cpu=4`,
+		},
+		{
+			name:    "RBAC",
+			message: `pods is forbidden: User "meshery" cannot create resource "pods" in API group "" in the namespace "default"`,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			rClient := newFakeRESTClient(func(req *http.Request) (*http.Response, error) {
+				if req.URL.Path == "/api/v1/namespaces/default/pods" {
+					return jsonResponse(http.StatusForbidden, forbiddenStatus(tt.message))
+				}
+				return jsonResponse(http.StatusNotFound, namespaceNotFoundStatus("staging"))
+			})
+
+			pod := map[string]interface{}{
+				"apiVersion": "v1",
+				"kind":       "Pod",
+				"metadata":   map[string]interface{}{"name": "web", "namespace": "staging"},
+			}
+			opts := DryRunOptions{
+				RESTMapper:         newTestRESTMapper(),
+				DeclaredNamespaces: map[string]bool{"staging": true},
+			}
+
+			st, success, err := dryRun(rClient, pod, "staging", false, opts)
+			if err != nil || success {
+				t.Fatalf("expected a failed dry-run with no error, got success=%v err=%v", success, err)
+			}
+			if st["reason"] != string(metav1.StatusReasonForbidden) {
+				t.Errorf("expected reason Forbidden, got %v", st["reason"])
+			}
+			if code, _ := st["code"].(float64); int(code) != http.StatusForbidden {
+				t.Errorf("expected code 403, got %v", st["code"])
+			}
+			message, _ := st["message"].(string)
+			for _, want := range []string{`"staging"`, `retried and rejected in namespace "default"`, tt.message} {
+				if !strings.Contains(message, want) {
+					t.Errorf("expected message to contain %q, got %q", want, message)
+				}
+			}
+			if strings.Contains(message, "policies of") {
+				t.Errorf("message must not attribute the rejection to namespace policies, got %q", message)
+			}
+		})
+	}
+
+	t.Run("Forbidden without a fallback keeps its message", func(t *testing.T) {
+		message := `pods "web" is forbidden: violates PodSecurity "restricted:latest"`
+		rClient := newFakeRESTClient(func(req *http.Request) (*http.Response, error) {
+			return jsonResponse(http.StatusForbidden, forbiddenStatus(message))
+		})
+		pod := map[string]interface{}{
+			"apiVersion": "v1",
+			"kind":       "Pod",
+			"metadata":   map[string]interface{}{"name": "web", "namespace": "staging"},
+		}
+		opts := DryRunOptions{
+			RESTMapper:         newTestRESTMapper(),
+			DeclaredNamespaces: map[string]bool{"staging": true},
+		}
+
+		st, success, err := dryRun(rClient, pod, "staging", false, opts)
+		if err != nil || success {
+			t.Fatalf("expected a failed dry-run with no error, got success=%v err=%v", success, err)
+		}
+		if st["message"] != message {
+			t.Errorf("expected the server's message unchanged, got %q", st["message"])
+		}
+	})
+}
+
+// TestDryRun_UnconfiguredNamespace pins that a component without a configured namespace has its namespace checks
+// run against the namespace its request is sent to, and that a cluster-scoped kind is never given one.
+func TestDryRun_UnconfiguredNamespace(t *testing.T) {
+	ingress := func() map[string]interface{} {
+		return map[string]interface{}{
+			"apiVersion": "networking.k8s.io/v1",
+			"kind":       "Ingress",
+			"metadata":   map[string]interface{}{"name": "web", "namespace": "default"},
+		}
+	}
+	defaultMissing := newFakeRESTClient(func(req *http.Request) (*http.Response, error) {
+		return jsonResponse(http.StatusNotFound, namespaceNotFoundStatus("default"))
+	})
+
+	t.Run("declared default missing from the cluster passes the create", func(t *testing.T) {
+		opts := DryRunOptions{RESTMapper: newTestRESTMapper(), DeclaredNamespaces: map[string]bool{"default": true}}
+		st, success, err := dryRun(defaultMissing, ingress(), "", false, opts)
+		if err != nil || !success {
+			t.Fatalf("expected a non-fatal pass, got success=%v err=%v st=%v", success, err, st)
+		}
+		if st["kind"] != "Ingress" {
+			t.Errorf("expected the workload itself to be returned, got: %v", st)
+		}
+	})
+
+	t.Run("missing default namespace on undeploy is not deployed", func(t *testing.T) {
+		st, success, err := dryRun(defaultMissing, ingress(), "", true, DryRunOptions{RESTMapper: newTestRESTMapper()})
+		if err != nil || !success || st["status"] != "Success" {
+			t.Fatalf("expected the missing namespace to be suppressed, got success=%v err=%v st=%v", success, err, st)
+		}
+	})
+
+	t.Run("cluster-scoped kind keeps no namespace", func(t *testing.T) {
+		var paths []string
+		rClient := newFakeRESTClient(func(req *http.Request) (*http.Response, error) {
+			paths = append(paths, req.URL.Path)
+			return jsonResponse(http.StatusNotFound, namespaceNotFoundStatus("default"))
+		})
+		ns := map[string]interface{}{
+			"apiVersion": "v1",
+			"kind":       "Namespace",
+			"metadata":   map[string]interface{}{"name": "staging", "namespace": "default"},
+		}
+		opts := DryRunOptions{RESTMapper: newTestRESTMapper(), DeclaredNamespaces: map[string]bool{"default": true}}
+		_, success, _ := dryRun(rClient, ns, "", false, opts)
+		if success {
+			t.Errorf("expected the failure to surface without a fallback retry")
+		}
+		if len(paths) != 1 || paths[0] != "/api/v1/namespaces" {
+			t.Errorf("expected a single cluster-scoped request, got %v", paths)
+		}
+	})
+}
+
+// TestDryRun_ExistingObject pins that an object which is already in the cluster is dry-run as the update a
+// deploy would make, not rejected because a create found the name taken.
+func TestDryRun_ExistingObject(t *testing.T) {
+	const jobPath = "/apis/batch/v1/namespaces/default/jobs"
+	const deploymentPath = "/apis/apps/v1/namespaces/default/deployments"
+	uidLabels := map[string]interface{}{"batch.kubernetes.io/controller-uid": "u1", "batch.kubernetes.io/job-name": "once"}
+
+	conflict := func(resource, name string) (*http.Response, error) {
+		status := kubeerror.NewAlreadyExists(schema.GroupResource{Resource: resource}, name).ErrStatus
+		status.TypeMeta = metav1.TypeMeta{Kind: "Status", APIVersion: "v1"}
+		return jsonResponse(http.StatusConflict, status)
+	}
+	sentObject := func(t *testing.T, req *http.Request) map[string]interface{} {
+		var sent map[string]interface{}
+		if err := json.NewDecoder(req.Body).Decode(&sent); err != nil {
+			t.Fatalf("reading the request body: %v", err)
+		}
+		if req.URL.Query().Get("dryRun") != "All" {
+			t.Errorf("%s %s was not a dry run", req.Method, req.URL.Path)
+		}
+		if sent["metadata"].(map[string]interface{})["resourceVersion"] != "7" {
+			t.Errorf("update did not carry the live resourceVersion: %v", sent["metadata"])
+		}
+		return sent
+	}
+	object := func(apiVersion, kind, name string) map[string]interface{} {
+		return map[string]interface{}{
+			"apiVersion": apiVersion,
+			"kind":       kind,
+			"metadata":   map[string]interface{}{"name": name, "namespace": "default"},
+			"spec":       map[string]interface{}{"template": map[string]interface{}{}},
+		}
+	}
+
+	t.Run("a valid update passes", func(t *testing.T) {
+		rClient := newFakeRESTClient(func(req *http.Request) (*http.Response, error) {
+			switch {
+			case req.Method == http.MethodPost:
+				return conflict("deployments", "web")
+			case req.Method == http.MethodGet && req.URL.Path == deploymentPath+"/web":
+				live := object("apps/v1", "Deployment", "web")
+				live["metadata"].(map[string]interface{})["resourceVersion"] = "7"
+				return jsonResponse(http.StatusOK, live)
+			case req.Method == http.MethodPut && req.URL.Path == deploymentPath+"/web":
+				sent := sentObject(t, req)
+				sent["status"] = map[string]interface{}{"replicas": 1}
+				return jsonResponse(http.StatusOK, sent)
+			}
+			t.Errorf("unexpected request %s %s", req.Method, req.URL.Path)
+			return jsonResponse(http.StatusNotFound, namespaceNotFoundStatus("default"))
+		})
+		workload := object("apps/v1", "Deployment", "web")
+
+		st, success, err := dryRun(rClient, workload, "default", false, DryRunOptions{})
+		if err != nil || !success {
+			t.Fatalf("expected the update to pass, got success=%v err=%v st=%v", success, err, st)
+		}
+		if _, ok := st["status"]; ok {
+			t.Errorf("expected no live status in the result, got %v", st["status"])
+		}
+		if _, ok := workload["metadata"].(map[string]interface{})["resourceVersion"]; ok {
+			t.Errorf("the component's own object was changed")
+		}
+	})
+
+	t.Run("a Job keeps the generated selector and a rejected update is reported", func(t *testing.T) {
+		rClient := newFakeRESTClient(func(req *http.Request) (*http.Response, error) {
+			switch req.Method {
+			case http.MethodPost:
+				return conflict("jobs", "once")
+			case http.MethodGet:
+				live := object("batch/v1", "Job", "once")
+				live["metadata"].(map[string]interface{})["resourceVersion"] = "7"
+				live["spec"] = map[string]interface{}{
+					"selector": map[string]interface{}{"matchLabels": map[string]interface{}{"batch.kubernetes.io/controller-uid": "u1"}},
+					"template": map[string]interface{}{"metadata": map[string]interface{}{"labels": uidLabels}},
+				}
+				return jsonResponse(http.StatusOK, live)
+			}
+			if req.URL.Path != jobPath+"/once" {
+				t.Errorf("unexpected update path %s", req.URL.Path)
+			}
+			spec := sentObject(t, req)["spec"].(map[string]interface{})
+			labels := spec["template"].(map[string]interface{})["metadata"].(map[string]interface{})["labels"]
+			if spec["selector"] == nil || !reflect.DeepEqual(labels, uidLabels) {
+				t.Errorf("expected the live selector and labels, got selector=%v labels=%v", spec["selector"], labels)
+			}
+			status := kubeerror.NewBadRequest("spec.template: field is immutable").ErrStatus
+			status.TypeMeta = metav1.TypeMeta{Kind: "Status", APIVersion: "v1"}
+			return jsonResponse(http.StatusUnprocessableEntity, status)
+		})
+
+		st, success, err := dryRun(rClient, object("batch/v1", "Job", "once"), "default", false, DryRunOptions{})
+		if err != nil || success || st["status"] != "Failure" || st["message"] != "spec.template: field is immutable" {
+			t.Fatalf("expected the rejected update's Status, got success=%v err=%v st=%v", success, err, st)
 		}
 	})
 }

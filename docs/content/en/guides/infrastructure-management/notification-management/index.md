@@ -28,6 +28,10 @@ Each notification summarizes what happened. Depending on the event, it includes:
 
 Expand a notification to see its full description. Meshery highlights critical, actionable events in red. Timestamps use your device's time zone.
 
+An error notification lists the error's probable causes. When Meshery knows which remediations address which cause, each cause is shown with its own remediations, and the cause Meshery found most likely is listed first and marked **Likely cause**. A remediation a client may run for you is labelled **Requires approval** or **Runs automatically**. The error's code links to its page in the [error code reference]({{< ref "reference/error-codes.md" >}}).
+
+A problem that keeps happening, such as a Kubernetes connection Meshery cannot reach, is one notification rather than one per attempt. Its summary shows how many times it occurred (for example `×4`) and when it was last seen. When the problem clears, Meshery records that the condition was resolved, and the notification is marked **Resolved**.
+
 <a href="./images/description.png">
   <img src="./images/description.png" alt="Event descriptions" style="max-width: 600px; width: 100%; height: auto; margin-top: 10px;" />
 </a>
@@ -60,6 +64,7 @@ Type in **Filter Notifications** to search, or filter by **severity**, **status*
 
 - **Mark as read or unread:** select notifications and click **Mark selected notifications as read** or **Mark selected notifications as unread**.
 - **Delete:** select notifications and click **Delete selected notifications**, or delete a single one from its own menu.
+- **Clear all notifications:** delete every notification, including read notifications and those hidden by filters or not loaded yet. If deletion fails, use **Retry** to continue.
 - **Share:** open a notification's share menu to send it to teammates or post it.
 
 <a href="./images/notification-share.png">
@@ -113,6 +118,6 @@ Meshery shows the user's avatar when the event carries a user ID and Meshery can
 
 Your provider decides how long notifications are retained. To clear notifications sooner, delete them.
 
-For how the Notification Center is built, see the [contributor guide]({{< ref "project/contributing/ui/notification-center.md" >}}).
+For how the Notification Center is built, see the [contributor guide]({{< ref "project/contributing/ui/notification-center/index.md" >}}).
 
 {{< related-discussions tag="meshery" >}}

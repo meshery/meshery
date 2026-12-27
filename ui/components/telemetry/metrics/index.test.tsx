@@ -1,17 +1,25 @@
 import React from 'react';
-import { render, screen } from '@testing-library/react';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { afterAll, afterEach, describe, expect, it, vi } from 'vitest';
+import { configureStore } from '@reduxjs/toolkit';
+import { Provider } from 'react-redux';
+import api, { panelWrites } from '@/rtk-query/telemetryPrometheus';
+import { SistentThemeProvider } from '@sistent/sistent';
+import type { MetricPanel } from './types';
 
 const useGetConnectionsQuery = vi.fn();
+vi.hoisted(() => vi.stubEnv('RTK_MESHERY_ENDPOINT_PREFIX', 'http://localhost'));
+afterAll(() => vi.unstubAllEnvs());
+afterEach(() => vi.unstubAllGlobals());
 
 vi.mock('@/rtk-query/connection', () => ({
   useGetConnectionsQuery: (...args: unknown[]) => useGetConnectionsQuery(...args),
 }));
 
-vi.mock('@/rtk-query/telemetryPrometheus', () => ({
-  useGetPrometheusPanelsQuery: () => ({ data: [] }),
-  usePingPrometheusConnectionQuery: () => ({ data: { reachable: true } }),
-  useUpdatePrometheusPanelsMutation: () => [vi.fn()],
+vi.mock('@/rtk-query/telemetryPrometheus', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/rtk-query/telemetryPrometheus')>()),
+  useQueryPrometheusRangeBatchQuery: () => ({}),
+  useListPrometheusMetricsQuery: () => ({ data: ['process_cpu_seconds_total'] }),
 }));
 
 vi.mock('@/utils/context/ConnectionWizardContextProvider', () => ({
@@ -22,42 +30,111 @@ vi.mock('../../general/error-404/index', () => ({
   default: () => <div data-testid="default-error" />,
 }));
 
-vi.mock('../common/ConnectionPicker', () => ({ default: () => <div /> }));
 vi.mock('../common/PingStatus', () => ({ default: () => <div /> }));
 vi.mock('../common/TimeRangePicker', () => ({ default: () => <div /> }));
 vi.mock('../common/RefreshControl', () => ({ default: () => <div /> }));
-vi.mock('./MetricsGrid', () => ({ default: () => <div /> }));
-vi.mock('./MetricExplorer', () => ({ default: () => <div /> }));
 
-vi.mock('@sistent/sistent', () => ({
-  AddIcon: () => <span />,
-  Box: ({ children, ...props }: { children?: React.ReactNode }) => <div {...props}>{children}</div>,
-  Button: ({ children }: { children?: React.ReactNode }) => <button>{children}</button>,
-  CircularProgress: () => <div />,
-  Drawer: ({ children }: { children?: React.ReactNode }) => <div>{children}</div>,
-  InsertChartIcon: () => <span />,
-  Typography: ({ children }: { children?: React.ReactNode }) => <p>{children}</p>,
-  styled: (Component: unknown) => () => Component,
+vi.mock('@sistent/sistent', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@sistent/sistent')>()),
   useHasPermission: () => true,
-  useTheme: () => ({
-    palette: {
-      background: { default: '#000' },
-      border: { default: '#333' },
-      icon: { secondary: '#888' },
-    },
-  }),
 }));
 
 import TelemetryMetrics from './index';
 
-describe('TelemetryMetrics', () => {
-  beforeEach(() => {
-    useGetConnectionsQuery.mockReset();
-    useGetConnectionsQuery.mockReturnValue({ data: { connections: [] }, isLoading: false });
+const draft = { title: 'New panel', expr: 'up', type: 'timeseries' };
+const cpu = { ...draft, id: 'a', title: 'CPU', gridPos: { x: 0, y: 0, w: 12, h: 8 } };
+const memory = { ...cpu, id: 'b', title: 'Memory' };
+const endpoint = api.endpoints.getPrometheusPanels;
+const args = { connectionID: 'prod' };
+const button = (name: string) => screen.getByRole('button', { name });
+const click = (name: string) => fireEvent.click(button(name));
+const title = () => screen.getByLabelText('Panel title');
+const expr = () => screen.getByPlaceholderText('PromQL expression');
+const change = (field: HTMLElement, value: string) =>
+  fireEvent.change(field, { target: { value } });
+function openDraft(name = draft.title, entry = 'Add metric') {
+  click(entry);
+  expectDraft('', '');
+  change(title(), name);
+  change(expr(), draft.expr);
+}
+function expectDraft(name = draft.title, query = draft.expr) {
+  expect(title()).toHaveValue(name);
+  expect(expr()).toHaveValue(query);
+  expect(button('Add panel')).toBeDisabled();
+}
+
+async function expectRefetchingDraft(name = draft.title) {
+  await screen.findByLabelText('Loading saved panels');
+  expectDraft(name);
+  expect(title()).toBeEnabled();
+  expect(expr()).toBeEnabled();
+}
+
+const draftPanel = (title = draft.title, id = expect.any(String)) =>
+  expect.objectContaining({ ...draft, title, id });
+class PanelServer {
+  constructor(public panels: MetricPanel[] = []) {}
+  get = vi.fn(async () => Response.json(this.panels));
+  post = vi.fn(async (next: MetricPanel[]) => {
+    this.panels = next;
+    return Response.json(next);
+  });
+}
+function deferNext(request: { mockReturnValueOnce(value: Promise<Response>): unknown }) {
+  const response = Promise.withResolvers<Response>();
+  request.mockReturnValueOnce(response.promise);
+  return (body: unknown, status = 200) => response.resolve(Response.json(body, { status }));
+}
+
+async function expectPost(server: PanelServer, count: number, panels: unknown[]) {
+  await waitFor(() => expect(server.post).toHaveBeenCalledTimes(count));
+  expect(server.post).toHaveBeenNthCalledWith(count, panels);
+  return server.post.mock.calls[count - 1]![0];
+}
+async function saveAndClose(server: PanelServer, count: number, panels: unknown[]) {
+  await waitFor(() => expect(button('Add panel')).toBeEnabled());
+  click('Add panel');
+  await expectPost(server, count, panels);
+  await waitFor(() => expect(screen.queryByLabelText('Panel title')).toBeNull());
+}
+
+const makeStore = () =>
+  configureStore({
+    reducer: { [api.reducerPath]: api.reducer, panelWrites },
+    middleware: (defaults) => defaults().concat(api.middleware),
+  });
+let store: ReturnType<typeof makeStore>;
+const readPanels = (connectionID: string, forceRefetch = false) =>
+  store.dispatch(endpoint.initiate({ connectionID }, { subscribe: false, forceRefetch }));
+
+function setConnections(...ids: string[]) {
+  const connections = ids.map((id) => ({ id, name: id, kind: 'prometheus' }));
+  useGetConnectionsQuery.mockReturnValue({ data: { connections } });
+}
+
+function renderMetrics(servers: Record<string, PanelServer> = {}) {
+  vi.stubGlobal('fetch', async (req: Request) => {
+    const match = /^\/api\/telemetry\/prometheus\/([^/]+)\/panels$/.exec(new URL(req.url).pathname);
+    const server = match && servers[match[1]!];
+    if (server && req.method === 'GET') return server.get();
+    if (server && req.method === 'POST') return server.post(await req.json());
+    throw new Error(`Unexpected ${req.method} ${req.url}`);
   });
 
+  setConnections(...Object.keys(servers));
+  store = makeStore();
+  const wrapper = ({ children }: React.PropsWithChildren) => (
+    <Provider store={store}>
+      <SistentThemeProvider initialMode="light">{children}</SistentThemeProvider>
+    </Provider>
+  );
+  return render(<TelemetryMetrics />, { wrapper });
+}
+
+describe('TelemetryMetrics', () => {
   it('shows the empty state and lists prometheus connections with a plain kind filter', () => {
-    render(<TelemetryMetrics />);
+    renderMetrics();
 
     expect(screen.getByTestId('telemetry-prometheus-empty')).toBeInTheDocument();
     expect(screen.getByText('No Prometheus connections yet')).toBeInTheDocument();
@@ -66,5 +143,174 @@ describe('TelemetryMetrics', () => {
       { kind: 'prometheus', pageSize: 100 },
       { skip: false },
     );
+  });
+
+  it.each([false, true])('isolates connection writes (staging pending: %s)', async (pending) => {
+    const staging = new PanelServer([cpu]);
+    const survivor = { ...cpu, title: 'Prod CPU' };
+    const prod = new PanelServer([memory]);
+    const saved = deferNext(staging.post);
+    const { rerender } = renderMetrics({ prod, staging });
+    const selectConnection = async (name: string) => {
+      fireEvent.mouseDown(screen.getByRole('combobox', { name: /Prometheus connection/ }));
+      fireEvent.click(await screen.findByRole('option', { name }));
+    };
+    await screen.findByText('Memory');
+    await selectConnection('staging');
+    await screen.findByText('CPU');
+    if (pending) {
+      act(() => {
+        button('Remove panel').click();
+        button('Remove panel').click();
+      });
+      await expectPost(staging, 1, []);
+    }
+    const load = deferNext(prod.get);
+    await selectConnection('prod');
+    expect(button('Add metric')).toBeDisabled();
+    expect(screen.queryByText('CPU')).toBeNull();
+    expect(screen.queryByText('No panels yet')).toBeNull();
+    load([memory, survivor]);
+    await screen.findByText('Prod CPU');
+    expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull();
+    fireEvent.click(screen.getAllByRole('button', { name: 'Remove panel' })[0]!);
+    await expectPost(prod, 1, [survivor]);
+    expect(staging.post).toHaveBeenCalledTimes(Number(pending));
+    if (pending) await readPanels('prod');
+    else await waitFor(() => expect(screen.queryByText('Memory')).toBeNull());
+    await screen.findByText('Prod CPU');
+    if (!pending) return;
+    openDraft('Discard me');
+    const stagingTag = { type: 'PrometheusPanels' as const, id: 'staging' };
+    const [cached] = api.util.selectInvalidatedBy(store.getState(), [stagingTag]);
+    store.dispatch(api.internalActions.removeQueryResult(cached!));
+    const stale = deferNext(staging.get);
+    setConnections('staging');
+    rerender(<TelemetryMetrics />);
+    await waitFor(() => expect(staging.get).toHaveBeenCalledTimes(2));
+    saved([]);
+    await Promise.all(store.dispatch(api.util.getRunningMutationsThunk()));
+    stale([cpu]);
+    expect(await screen.findByRole('button', { name: 'Retry' })).toBeEnabled();
+    expect(button('Remove panel')).toBeDisabled();
+    openDraft();
+    const fresh = deferNext(staging.get);
+    click('Retry');
+    await expectRefetchingDraft();
+    fresh([]);
+    await saveAndClose(staging, 2, [draftPanel()]);
+  });
+
+  it.each([['Add metric', 'Explore metrics'], ['Add panel'], ['Remove panel']])(
+    'checks the live list on a stale %s click',
+    async (...controls) => {
+      const opening = controls.includes('Explore metrics');
+      const adding = controls.includes('Add panel');
+      const prod = new PanelServer(opening ? [] : [cpu]);
+      renderMetrics({ prod });
+      await screen.findByText(opening ? 'No panels yet' : 'CPU');
+      if (adding) openDraft();
+      const clickStale = () =>
+        controls.forEach((name) => {
+          expect(button(name)).toBeEnabled();
+          button(name).click();
+        });
+      const failure = { error: 'Read failed' };
+      prod.get.mockResolvedValueOnce(Response.json(failure));
+      await act(async () => {
+        store.dispatch(api.util.invalidateTags([{ type: 'PrometheusPanels', id: 'prod' }]));
+        const read = endpoint.select(args);
+        expect(read(store.getState()).isLoading).toBe(true);
+        clickStale();
+        await store.dispatch(api.util.getRunningQueryThunk('getPrometheusPanels', args));
+        expect(read(store.getState()).error).toMatchObject({ status: 200, data: failure });
+        clickStale();
+        expect(prod.post).not.toHaveBeenCalled();
+        if (opening) return;
+        prod.panels = [cpu, memory];
+        await readPanels('prod', true);
+        expect(screen.queryByText('Memory')).toBeNull();
+        clickStale();
+      });
+      if (opening) {
+        expect(screen.queryByLabelText('Panel title')).toBeNull();
+        expect(await screen.findByRole('alert')).toHaveTextContent('Read failed');
+        expect(button('Add metric')).toBeDisabled();
+        expect(screen.queryByText('No panels yet')).toBeNull();
+        click('Retry');
+        await screen.findByText('No panels yet');
+        openDraft(draft.title, 'Explore metrics');
+        await saveAndClose(prod, 1, [draftPanel()]);
+      } else await expectPost(prod, 1, adding ? [cpu, memory, draftPanel()] : [memory]);
+    },
+  );
+
+  async function submitDraft() {
+    const prod = new PanelServer([cpu]);
+    const staging = new PanelServer();
+    const save = deferNext(prod.post);
+    renderMetrics({ prod, staging });
+    await screen.findByText('CPU');
+    openDraft();
+    button('Add panel').focus();
+    click('Add panel');
+    return { prod, staging, save, panels: await expectPost(prod, 1, [cpu, draftPanel()]) };
+  }
+
+  it.each([200, 500])('retries a failed save (%s) in place', async (status) => {
+    const { prod, save, panels } = await submitDraft();
+    const submitted = panels[1]!;
+    expect(title()).toBeDisabled();
+    expect(expr()).toBeDisabled();
+    expect(screen.getByLabelText('Unit (optional)')).toBeDisabled();
+    const chartType = screen.getByRole('combobox', { name: /Visualization/ });
+    for (const control of [button('Add panel'), button('process_cpu_seconds_total'), chartType]) {
+      expect(control).toHaveAttribute('aria-disabled', 'true');
+    }
+    const reread = deferNext(prod.get);
+    save({ error: 'Write failed' }, status);
+    await screen.findByText('Write failed');
+    await expectRefetchingDraft();
+    reread({ error: 'Read failed' }, 503);
+    await screen.findByText('Read failed');
+    expect(screen.queryByText('CPU')).toBeNull();
+    expectDraft();
+    const moved = { ...submitted, gridPos: { ...cpu.gridPos, y: 16 } };
+    prod.panels = status === 500 ? [moved, memory] : [memory];
+    click('Retry');
+    change(title(), 'Revised');
+    const added = draftPanel('Revised', submitted.id);
+    const retry = status === 500 ? [{ ...moved, title: 'Revised' }, memory] : [memory, added];
+    await saveAndClose(prod, 2, retry);
+  });
+
+  it.each([true, false])('preserves a new draft after dismissal (saved: %s)', async (success) => {
+    const { prod, staging, save, panels } = await submitDraft();
+    expect(button('Add panel')).not.toHaveAttribute('disabled');
+    expect(button('Add panel')).toHaveFocus();
+    click('Add panel');
+    if (success) fireEvent.keyDown(document.activeElement!, { key: 'Escape' });
+    else fireEvent.click(document.querySelector('.MuiBackdrop-root')!);
+    const remove = await screen.findByRole('button', { name: 'Remove panel' });
+    expect(remove).toBeDisabled();
+    fireEvent.click(remove);
+    openDraft('Another panel');
+    expect(button('Add panel')).toBeDisabled();
+    click('Add panel');
+    expect(prod.post).toHaveBeenCalledTimes(1);
+    const release = deferNext(staging.get);
+    readPanels('staging');
+    await readPanels('prod', true);
+    if (success) prod.panels = panels;
+    save(success ? panels : { error: 'Earlier write failed' }, success ? 200 : 503);
+    await screen.findByText('CPU');
+    expect(await screen.findByRole('button', { name: 'Retry' })).toBeEnabled();
+    expect(button('Add panel')).toBeDisabled();
+    const fresh = deferNext(prod.get);
+    release([]);
+    await expectRefetchingDraft('Another panel');
+    expect(screen.queryByRole('alert')).toBeNull();
+    fresh(prod.panels);
+    await saveAndClose(prod, 2, [...prod.panels, draftPanel('Another panel')]);
   });
 });

@@ -1,10 +1,208 @@
 import { describe, expect, it } from 'vitest';
-import { resolveExpr } from './promql';
+import { expandTimeMacros, resolveExpr } from './promql';
 import type { TimeWindow } from './types';
 
 const win: TimeWindow = { start: 1000, end: 4600, step: 15 }; // range 3600s
 
+describe('expandTimeMacros', () => {
+  it.each(["'", '"', '`'])('preserves an unterminated %s literal', (quote) => {
+    const tail = quote === '"' ? "'job', '.*'" : '"job", ".*"';
+    const loneQuote = `sum by (service) (label_replace(up, "service", ${quote}, ${tail}))`;
+    const unfinishedReplacement = `label_replace(up, "service", ${quote}$__interval, ${tail})`;
+    const unfinishedPattern = `label_replace(up, "service", "$__interval", "job", ${quote}`;
+    expect(expandTimeMacros(loneQuote, win)).toBe(loneQuote);
+    expect(expandTimeMacros(unfinishedReplacement, win)).toBe(unfinishedReplacement);
+    expect(expandTimeMacros(unfinishedPattern, win)).toBe(unfinishedPattern);
+  });
+
+  it.each(["'", '"'])(
+    'stops at an unfinished %s string after expanding earlier macros',
+    (quote) => {
+      const partial = quote + 'escaped ' + '\\' + quote + ' $__interval';
+      const prefix = 'rate(up[$__interval]) + count(up{job=';
+      const expanded = 'rate(up[15s]) + count(up{job=';
+      expect(expandTimeMacros(prefix + partial, win)).toBe(expanded + partial);
+      expect(expandTimeMacros(prefix + partial + quote + '})', win)).toBe(
+        expanded + partial.replace('$__interval', '15s') + quote + '})',
+      );
+    },
+  );
+
+  it.each(['\r', '\n', '\r\n'])('resumes macro expansion after a %j line ending', (ending) => {
+    const comment = `# Window filter: $__interval${ending}`;
+    expect(expandTimeMacros(comment + 'up{window="$__interval"}', win)).toBe(
+      comment + 'up{window="15s"}',
+    );
+  });
+
+  it.each(["'", '"', '`'])('respects newlines inside %s literals', (quote) => {
+    const query = (step: string) =>
+      `label_replace(up, "service", ${quote}line\n${step}${quote}, "job", ".*")`;
+    expect(expandTimeMacros(query('$__interval'), win)).toBe(
+      query(quote === '`' ? '15s' : '$__interval'),
+    );
+  });
+
+  it.each(['$__interval_service', '${__interval_service}', '$__interval', '${__interval}'])(
+    'preserves the native service capture %s while expanding the rate window',
+    (replacement) => {
+      const group = replacement.includes('service') ? '__interval_service' : '__interval';
+      const args = `"service", "${replacement}", "job", "(?P<${group}>[^:]+):.*"`;
+      expect(
+        expandTimeMacros(
+          `sum by (service) (label_replace(rate(x[$__rate_interval]), ${args}))`,
+          win,
+        ),
+      ).toBe(`sum by (service) (label_replace(rate(x[60s]), ${args}))`);
+    },
+  );
+
+  it.each(['$__interval', '${__interval}'])(
+    'expands %s in the replacement when the pattern has no such capture',
+    (macro) => {
+      const query = `label_replace(up, "window", "step-${macro}", "job", ".*")`;
+      expect(expandTimeMacros(query, win)).toBe(
+        'label_replace(up, "window", "step-15s", "job", ".*")',
+      );
+    },
+  );
+
+  it('scopes replacements to each call and expands only complete macros', () => {
+    const innerArgs = "'service', '$__range-$__interval', 'job', '(?P<__range>.+)'";
+    const outerArgs = '"copy", `${__interval}-${__range}`, "service", "(?<__interval>.+)"';
+    const selector = 'x{step="$__interval", alias="$__interval_service"}';
+    expect(
+      expandTimeMacros(
+        `label_replace(label_replace(${selector}, ${innerArgs}), ${outerArgs})`,
+        win,
+      ),
+    ).toBe(
+      'label_replace(label_replace(x{step="15s", alias="$__interval_service"}, ' +
+        "'service', '$__range-15s', 'job', '(?P<__range>.+)'), " +
+        '"copy", `${__interval}-3600s`, "service", "(?<__interval>.+)")',
+    );
+  });
+
+  it.each([
+    String.raw`"\\(\\?P<__interval>.*\\)"`,
+    '"[[:alpha:](?P<__interval>)]+"',
+    '`\\Q(?P<__interval>.*)\\E`',
+  ])('expands a macro when %s only matches literal group syntax', (pattern) => {
+    const query = `label_replace(up, "window", "$__interval", "job", ${pattern})`;
+    expect(expandTimeMacros(query, win)).toBe(
+      `label_replace(up, "window", "15s", "job", ${pattern})`,
+    );
+  });
+
+  it('recognizes a group after PromQL string unescaping', () => {
+    const query = String.raw`label_replace(up, "service", "$__interval", "job", "\x28?P<\x5f_interval>.+)")`;
+    expect(expandTimeMacros(query, win)).toBe(query);
+  });
+
+  it.each([
+    ['$__interval_ms毫秒', '15000毫秒'],
+    ['${__interval_ms}毫秒', '15000毫秒'],
+    [String.raw`\x24__interval`, String.raw`\x24__interval`],
+    [String.raw`\044{__interval}`, String.raw`\044{__interval}`],
+    [String.raw`$\x5f_interval`, String.raw`$\x5f_interval`],
+    [String.raw`\$__interval_ms`, String.raw`\$__interval_ms`],
+    [String.raw`\\$__interval_ms`, String.raw`\\15000`],
+  ])('uses the source spelling of %s in matchers and replacements', (source, expected) => {
+    const query = (value: string) =>
+      `label_replace(up{step="${value}"}, "window", "${value}", "job", ".*")`;
+    expect(expandTimeMacros(query(source), win)).toBe(query(expected));
+  });
+
+  it.each([
+    ["'\\$__interval_ms'", "'\\$__interval_ms'"],
+    ['`\\$__interval_ms`', '`\\15000`'],
+  ])('respects the quoting of %s in matchers and replacements', (literal, expected) => {
+    const query = (arg: string) => `label_replace(up{step=${arg}}, "window", ${arg}, "job", ".*")`;
+    expect(expandTimeMacros(query(literal), win)).toBe(query(expected));
+  });
+
+  it.each([
+    ['${region-name}:$__interval', '${region-name}:15s'],
+    ['${a-$__interval}/${b${__range_s}}', '${a-15s}/$${b3600}'],
+    ['${name$__interval}', '$${name15s}'],
+    ['${name${__interval}}', '$${name15s}'],
+    ['$${name$__interval}', '$${name15s}'],
+    ['$name$__interval', '${name}15s'],
+    ['$name${__interval}', '${name}15s'],
+    ['$1$__interval', '${1}15s'],
+    ['$1${__interval}', '${1}15s'],
+    ['${name}$__interval', '${name}15s'],
+    ['$__range$__interval', '${__range}15s'],
+    ['$name$__range', '$name$__range'],
+    ['$__interval$name$__interval_ms', '15s${name}15000'],
+    ['$__interval$__interval_ms', '15s15000'],
+    ['$$name$__interval', '$$name15s'],
+    ['$name$$__interval', '$name$$__interval'],
+    ['$name$__interval_ms毫秒', '${name}15000毫秒'],
+    [String.raw`$name\x24__interval`, String.raw`$name\x24__interval`],
+    [String.raw`\x24na\x6de$__interval`, String.raw`\x24{na\x6de}15s`],
+    [String.raw`\$name$__interval`, '\\${name}15s'],
+    [String.raw`$na\me$__interval`, '${na\\me}15s'],
+    ['\\044\\061${__interval}', String.raw`\044{\061}15s`],
+    [String.raw`$name$__interval\xe2\x80\x94$1$__interval`, '${name}15s\\xe2\\x80\\x94${1}15s'],
+  ])('keeps capture boundaries when expanding %s', (replacement, expected) => {
+    const query = (value: string) =>
+      `label_replace(up, "service", "${value}", "job", "(?P<name>[^:]+):(?P<__range>.+)")`;
+    expect(expandTimeMacros(query(replacement), win)).toBe(query(expected));
+  });
+});
+
 describe('resolveExpr', () => {
+  it('preserves a long metric identifier with static, templated and quoted matcher names', () => {
+    const metric = 'container_' + 'network_receive_'.repeat(64) + 'bytes_total';
+    const plain = `sum by (namespace) (rate(${metric}{job="kubelet"}[5m]))`;
+    expect(resolveExpr(plain, {}, win)).toBe(plain);
+    const expr = metric + '{kube_[[dimension]]="$job","k8s.$dimension"=~"$job"}';
+    expect(resolveExpr(expr, { dimension: 'namespace', job: 'kubelet' }, win)).toBe(
+      metric + '{kube_namespace="kubelet","k8s.namespace"=~"kubelet"}',
+    );
+  });
+
+  it.each(['${alias}', '[[alias]]', '${.alias:raw}', '[[.alias:raw]]'])(
+    'keeps the expansion of %s separate from an adjoining label suffix',
+    (ref) => {
+      const vars = { alias: '$base', '.alias': '$base', base: 'pod', base_name: 'namespace' };
+      const label = ref + '_name';
+      const expr = `sum by (${label}) (${label}{${label}=~"api",${label}!~"worker"})`;
+      expect(resolveExpr(expr, vars, win)).toBe(
+        'sum by (pod_name) (pod_name{pod_name=~"api",pod_name!~"worker"})',
+      );
+    },
+  );
+
+  it.each([
+    ['=', '=~'],
+    ['!=', '!~'],
+  ])('preserves the %s upgrade decision for long label names', (op, regexOp) => {
+    const label = 'kube_'.repeat(256);
+    const vars = { dimension: 'pod', job: 'api|worker' };
+    for (const quote of ['"', "'", '`']) {
+      const name = quote + label + quote;
+      expect(resolveExpr(`up{${name}${op}"$job"}`, vars, win)).toBe(`up{${name}${op}"api|worker"}`);
+    }
+    for (const ref of ['${dimension}', '[[dimension]]']) {
+      expect(resolveExpr(`up{${label}${ref}${op}"$job"}`, vars, win)).toBe(
+        `up{${label}pod${op}"api|worker"}`,
+      );
+    }
+    expect(resolveExpr(`up{${label}42${op}"$job"}`, vars, win)).toBe(
+      `up{${label}42${regexOp}"api|worker"}`,
+    );
+  });
+
+  it('preserves regex anchors alongside references with unusual registered names', () => {
+    const staticExpr = 'up{job=~"^api$"}';
+    expect(resolveExpr(staticExpr, {}, win)).toBe(staticExpr);
+    expect(resolveExpr(staticExpr + ' + up{pod!~"^$.alias$"}', { '.alias': 'worker' }, win)).toBe(
+      staticExpr + ' + up{pod!~"^worker$"}',
+    );
+  });
+
   it('substitutes time macros', () => {
     expect(resolveExpr('rate(x[$__rate_interval])', {}, win)).toBe('rate(x[60s])');
     expect(resolveExpr('x[$__interval]', {}, win)).toBe('x[15s]');

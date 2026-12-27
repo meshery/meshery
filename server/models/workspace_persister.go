@@ -2,7 +2,7 @@ package models
 
 import (
 	"encoding/json"
-	"fmt"
+	"errors"
 	"strconv"
 	"strings"
 	"time"
@@ -12,7 +12,10 @@ import (
 	"github.com/gofrs/uuid"
 	"github.com/meshery/meshery/server/helpers/utils"
 	"github.com/meshery/meshkit/database"
+	meshkitpatterns "github.com/meshery/meshkit/models/patterns"
+	corev1beta2 "github.com/meshery/schemas/models/v1beta2/core"
 	"github.com/meshery/schemas/models/v1beta3/environment"
+	"github.com/sirupsen/logrus"
 	// NOTE: workspace_persister uses v1beta3/workspace for the canonical
 	// camelCase wire form (Phase 5 identifier-naming flip). Designs nested
 	// inside workspace pages still ride on v1beta1/pattern because both
@@ -46,6 +49,9 @@ func (wp *WorkspacePersister) fetchUserDetails() *User {
 
 // GetWorkspaces returns all of the workspaces
 func (wp *WorkspacePersister) GetWorkspaces(orgID, search, order, page, pageSize, filter string) ([]byte, error) {
+	if wp == nil || wp.DB == nil {
+		return nil, ErrDBConnection
+	}
 	// Sanitize the order input
 	order = SanitizeOrderInput(order, []string{"created_at", "updated_at", "name"})
 	if order == "" {
@@ -83,7 +89,7 @@ func (wp *WorkspacePersister) GetWorkspaces(orgID, search, order, page, pageSize
 	workspacesFetched := []workspace.Workspace{}
 	pageUint, err := strconv.ParseUint(page, 10, 32)
 	if err != nil {
-		return nil, err
+		return nil, ErrPageNumber(err)
 	}
 	// Fetch all workspaces if pageSize is "all"
 	if pageSize == "all" {
@@ -92,7 +98,7 @@ func (wp *WorkspacePersister) GetWorkspaces(orgID, search, order, page, pageSize
 		// Convert page and pageSize from string to uint
 		pageSizeUint, err := strconv.ParseUint(pageSize, 10, 32)
 		if err != nil {
-			return nil, err
+			return nil, ErrPageSize(err)
 		}
 
 		// Fetch workspaces with pagination
@@ -133,6 +139,12 @@ func (wp *WorkspacePersister) GetWorkspaces(orgID, search, order, page, pageSize
 }
 
 func (wp *WorkspacePersister) SaveWorkspace(workspace *workspace.Workspace) ([]byte, error) {
+	if wp == nil || wp.DB == nil {
+		return nil, ErrDBConnection
+	}
+	if workspace == nil {
+		return nil, ErrInvalidWorkspace(errors.New("workspace cannot be nil"))
+	}
 	if workspace.ID == uuid.Nil {
 		id, err := uuid.NewV4()
 		if err != nil {
@@ -153,20 +165,56 @@ func (wp *WorkspacePersister) SaveWorkspace(workspace *workspace.Workspace) ([]b
 	return wsJSON, nil
 }
 
-func (wp *WorkspacePersister) DeleteWorkspace(workspace *workspace.Workspace) ([]byte, error) {
-	err := wp.DB.Model(&workspace).Find(&workspace).Error
+// DeleteWorkspace deletes a workspace and cascades the removal to its associated
+// environment, design, view, and team mapping tables in a transaction.
+func (wp *WorkspacePersister) DeleteWorkspace(ws *workspace.Workspace) ([]byte, error) {
+	if wp == nil || wp.DB == nil {
+		return nil, ErrDBConnection
+	}
+	if ws == nil {
+		return nil, ErrInvalidWorkspace(errors.New("workspace cannot be nil"))
+	}
+	var existing workspace.Workspace
+	err := wp.DB.Where("id = ?", ws.ID).First(&existing).Error
 	if err != nil {
 		if err == gorm.ErrRecordNotFound {
 			return nil, ErrResultNotFound(err)
 		}
+		return nil, ErrDBRead(err)
 	}
-	err = wp.DB.Delete(workspace).Error
+
+	err = wp.DB.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Delete(ws).Error; err != nil {
+			return err
+		}
+		if tx.Migrator().HasTable(&workspace.WorkspacesEnvironmentsMapping{}) {
+			if err := tx.Where("workspace_id = ?", ws.ID).Delete(&workspace.WorkspacesEnvironmentsMapping{}).Error; err != nil {
+				return err
+			}
+		}
+		if tx.Migrator().HasTable(&workspace.WorkspacesDesignsMapping{}) {
+			if err := tx.Where("workspace_id = ?", ws.ID).Delete(&workspace.WorkspacesDesignsMapping{}).Error; err != nil {
+				return err
+			}
+		}
+		if tx.Migrator().HasTable(&workspace.WorkspacesViewsMapping{}) {
+			if err := tx.Where("workspace_id = ?", ws.ID).Delete(&workspace.WorkspacesViewsMapping{}).Error; err != nil {
+				return err
+			}
+		}
+		if tx.Migrator().HasTable(&workspace.WorkspacesTeamsMapping{}) {
+			if err := tx.Where("workspace_id = ?", ws.ID).Delete(&workspace.WorkspacesTeamsMapping{}).Error; err != nil {
+				return err
+			}
+		}
+		return nil
+	})
 	if err != nil {
 		return nil, ErrDBDelete(err, wp.fetchUserDetails().ID.String())
 	}
 
 	// Marshal the workspace to JSON
-	wsJSON, err := json.Marshal(workspace)
+	wsJSON, err := json.Marshal(ws)
 	if err != nil {
 		return nil, err
 	}
@@ -175,6 +223,12 @@ func (wp *WorkspacePersister) DeleteWorkspace(workspace *workspace.Workspace) ([
 }
 
 func (wp *WorkspacePersister) UpdateWorkspaceByID(selectedWorkspace *workspace.Workspace) (*workspace.Workspace, error) {
+	if wp == nil || wp.DB == nil {
+		return nil, ErrDBConnection
+	}
+	if selectedWorkspace == nil {
+		return nil, ErrInvalidWorkspace(errors.New("workspace cannot be nil"))
+	}
 	err := wp.DB.Save(selectedWorkspace).Error
 	if err != nil {
 		return nil, ErrDBPut(err)
@@ -190,11 +244,17 @@ func (wp *WorkspacePersister) UpdateWorkspaceByID(selectedWorkspace *workspace.W
 	return selectedWorkspace, nil
 }
 
-// GetWorkspace returns a workspace by ID
+// GetWorkspace returns a workspace by ID. A missing workspace is returned as ErrResultNotFound.
 func (wp *WorkspacePersister) GetWorkspace(id core.Uuid) (*workspace.Workspace, error) {
+	if wp == nil || wp.DB == nil {
+		return nil, ErrDBConnection
+	}
 	workspace := workspace.Workspace{}
 	query := wp.DB.Where("id = ?", id)
 	err := query.First(&workspace).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, ErrResultNotFound(err)
+	}
 	return &workspace, err
 }
 
@@ -215,6 +275,12 @@ func (wp *WorkspacePersister) GetWorkspaceByID(workspaceID core.Uuid) ([]byte, e
 
 // UpdateWorkspace updates a workspace's fields from the given payload and persists the change
 func (wp *WorkspacePersister) UpdateWorkspace(workspaceID core.Uuid, payload *workspace.WorkspaceUpdatePayload) (*workspace.Workspace, error) {
+	if wp == nil || wp.DB == nil {
+		return nil, ErrDBConnection
+	}
+	if payload == nil {
+		return nil, ErrInvalidWorkspace(errors.New("workspace update payload cannot be nil"))
+	}
 	ws, err := wp.GetWorkspace(workspaceID)
 	if err != nil {
 		return nil, err
@@ -244,8 +310,21 @@ func (wp *WorkspacePersister) DeleteWorkspaceByID(workspaceID core.Uuid) ([]byte
 	return wp.DeleteWorkspace(ws)
 }
 
-// AddEnvironmentToWorkspace adds an environment to a workspace
+// AddEnvironmentToWorkspace adds an environment to a workspace. Adding one the
+// workspace already has returns the existing mapping instead of a second row.
 func (wp *WorkspacePersister) AddEnvironmentToWorkspace(workspaceID, environmentID core.Uuid) ([]byte, error) {
+	if wp == nil || wp.DB == nil {
+		return nil, ErrDBConnection
+	}
+	var existing workspace.WorkspacesEnvironmentsMapping
+	found := wp.DB.Where("workspace_id = ? AND environment_id = ?", workspaceID, environmentID).Limit(1).Find(&existing)
+	if found.Error != nil {
+		return nil, ErrDBRead(found.Error)
+	}
+	if found.RowsAffected > 0 {
+		return json.Marshal(existing)
+	}
+
 	wsEnvMapping := workspace.WorkspacesEnvironmentsMapping{
 		EnvironmentID: environmentID,
 		WorkspaceID:   workspaceID,
@@ -279,6 +358,9 @@ type WorkspaceFilter struct {
 
 // GetWorkspaceEnvironments returns environments for a workspace
 func (wp *WorkspacePersister) GetWorkspaceEnvironments(workspaceID core.Uuid, search, order, page, pageSize, filter string) ([]byte, error) {
+	if wp == nil || wp.DB == nil {
+		return nil, ErrDBConnection
+	}
 	// Sanitize the order input
 	order = SanitizeOrderInput(order, []string{"created_at", "updated_at", "name"})
 	if order == "" {
@@ -302,8 +384,7 @@ func (wp *WorkspacePersister) GetWorkspaceEnvironments(workspaceID core.Uuid, se
 		query = query.Where("EXISTS (SELECT 1 FROM workspaces_environments_mappings AS wem WHERE e.id = wem.environment_id AND wem.workspace_id = ? AND wem.deleted_at IS NULL)", workspaceID)
 	} else {
 		// Environments not assigned to the workspace
-		query = query.Joins("LEFT JOIN workspaces_environments_mappings AS wem ON e.id = wem.environment_id AND wem.workspace_id = ?", workspaceID).
-			Where("wem.workspace_id IS NULL")
+		query = query.Where("NOT EXISTS (SELECT 1 FROM workspaces_environments_mappings AS wem WHERE e.id = wem.environment_id AND wem.workspace_id = ? AND wem.deleted_at IS NULL)", workspaceID)
 	}
 
 	if workspaceFilter.DeletedAt {
@@ -336,7 +417,7 @@ func (wp *WorkspacePersister) GetWorkspaceEnvironments(workspaceID core.Uuid, se
 	environmentsFetched := []environment.Environment{}
 	pageUint, err := strconv.ParseUint(page, 10, 32)
 	if err != nil {
-		return nil, err
+		return nil, ErrPageNumber(err)
 	}
 
 	if pageSize == "all" {
@@ -344,7 +425,7 @@ func (wp *WorkspacePersister) GetWorkspaceEnvironments(workspaceID core.Uuid, se
 	} else {
 		pageSizeUint, err := strconv.ParseUint(pageSize, 10, 32)
 		if err != nil {
-			return nil, err
+			return nil, ErrPageSize(err)
 		}
 
 		Paginate(uint(pageUint), uint(pageSizeUint))(query).Find(&environmentsFetched)
@@ -365,8 +446,13 @@ func (wp *WorkspacePersister) GetWorkspaceEnvironments(workspaceID core.Uuid, se
 	return envsJSON, nil
 }
 
-// DeleteEnvironmentFromWorkspace deletes an environment from a workspace
+// DeleteEnvironmentFromWorkspace deletes an environment from a workspace.
+// Every mapping of the pair is deleted, including duplicates stored before
+// assignments were checked.
 func (wp *WorkspacePersister) DeleteEnvironmentFromWorkspace(workspaceID, environmentID core.Uuid) ([]byte, error) {
+	if wp == nil || wp.DB == nil {
+		return nil, ErrDBConnection
+	}
 	var wsEnvMapping workspace.WorkspacesEnvironmentsMapping
 
 	// Find the specific environment mapping
@@ -377,8 +463,9 @@ func (wp *WorkspacePersister) DeleteEnvironmentFromWorkspace(workspaceID, enviro
 		return nil, ErrDBRead(err)
 	}
 
-	// Delete the environment mapping
-	if err := wp.DB.Delete(&wsEnvMapping).Error; err != nil {
+	// Delete every mapping of the pair: rows added twice before assignments
+	// were checked would otherwise keep the environment assigned.
+	if err := wp.DB.Where("workspace_id = ? AND environment_id = ?", workspaceID, environmentID).Delete(&workspace.WorkspacesEnvironmentsMapping{}).Error; err != nil {
 		return nil, ErrDBDelete(err, wp.fetchUserDetails().ID.String())
 	}
 
@@ -390,13 +477,19 @@ func (wp *WorkspacePersister) DeleteEnvironmentFromWorkspace(workspaceID, enviro
 	return wsJSON, nil
 }
 
+// AddDesignToWorkspace adds a design to a workspace. Adding one the
+// workspace already has returns the existing mapping instead of a second row.
 func (wp *WorkspacePersister) AddDesignToWorkspace(workspaceID, designID core.Uuid) ([]byte, error) {
-
-	// delete any existing mapping for the design in the workspace
-	_, err := wp.DeleteDesignFromWorkspace(workspaceID, designID)
-
-	if err != nil && !strings.Contains(err.Error(), "record not found") {
-		return nil, fmt.Errorf("failed to delete existing design mapping: %w", err)
+	if wp == nil || wp.DB == nil {
+		return nil, ErrDBConnection
+	}
+	var existing workspace.WorkspacesDesignsMapping
+	found := wp.DB.Where("workspace_id = ? AND design_id = ?", workspaceID, designID).Limit(1).Find(&existing)
+	if found.Error != nil {
+		return nil, ErrDBRead(found.Error)
+	}
+	if found.RowsAffected > 0 {
+		return json.Marshal(existing)
 	}
 
 	wsDesignMapping := workspace.WorkspacesDesignsMapping{
@@ -425,7 +518,13 @@ func (wp *WorkspacePersister) AddDesignToWorkspace(workspaceID, designID core.Uu
 	return wsJSON, nil
 }
 
+// DeleteDesignFromWorkspace deletes a design from a workspace. Every mapping of
+// the pair is deleted, including duplicates stored before assignments were
+// checked.
 func (wp *WorkspacePersister) DeleteDesignFromWorkspace(workspaceID, designID core.Uuid) ([]byte, error) {
+	if wp == nil || wp.DB == nil {
+		return nil, ErrDBConnection
+	}
 	var wsDesignMapping workspace.WorkspacesDesignsMapping
 
 	// Find the specific design mapping
@@ -436,8 +535,9 @@ func (wp *WorkspacePersister) DeleteDesignFromWorkspace(workspaceID, designID co
 		return nil, ErrDBRead(err)
 	}
 
-	// Delete the design mapping
-	if err := wp.DB.Delete(&wsDesignMapping).Error; err != nil {
+	// Delete every mapping of the pair: rows added twice before assignments
+	// were checked would otherwise keep the design assigned.
+	if err := wp.DB.Where("workspace_id = ? AND design_id = ?", workspaceID, designID).Delete(&workspace.WorkspacesDesignsMapping{}).Error; err != nil {
 		return nil, ErrDBDelete(err, wp.fetchUserDetails().ID.String())
 	}
 
@@ -450,6 +550,9 @@ func (wp *WorkspacePersister) DeleteDesignFromWorkspace(workspaceID, designID co
 }
 
 func (wp *WorkspacePersister) GetWorkspaceDesigns(workspaceID core.Uuid, search, order, page, pageSize, filter string, visibility []string) ([]byte, error) {
+	if wp == nil || wp.DB == nil {
+		return nil, ErrDBConnection
+	}
 	// Sanitize the order input
 	order = SanitizeOrderInput(order, []string{"created_at", "updated_at", "name"})
 	if order == "" {
@@ -475,8 +578,7 @@ func (wp *WorkspacePersister) GetWorkspaceDesigns(workspaceID core.Uuid, search,
 		query = query.Where("EXISTS (SELECT 1 FROM workspaces_designs_mappings AS wdm WHERE d.id = wdm.design_id AND wdm.workspace_id = ? AND wdm.deleted_at IS NULL)", workspaceID)
 	} else {
 		// Designs not assigned to the workspace
-		query = query.Joins("LEFT JOIN workspaces_designs_mappings AS wdm ON d.id = wdm.design_id AND wdm.workspace_id = ?", workspaceID).
-			Where("wdm.workspace_id IS NULL")
+		query = query.Where("NOT EXISTS (SELECT 1 FROM workspaces_designs_mappings AS wdm WHERE d.id = wdm.design_id AND wdm.workspace_id = ? AND wdm.deleted_at IS NULL)", workspaceID)
 	}
 
 	if search != "" {
@@ -503,7 +605,7 @@ func (wp *WorkspacePersister) GetWorkspaceDesigns(workspaceID core.Uuid, search,
 	designsFetched := []*MesheryPattern{}
 	pageUint, err := strconv.ParseUint(page, 10, 64)
 	if err != nil {
-		return nil, err
+		return nil, ErrPageNumber(err)
 	}
 
 	if pageSize == "all" {
@@ -511,7 +613,7 @@ func (wp *WorkspacePersister) GetWorkspaceDesigns(workspaceID core.Uuid, search,
 	} else {
 		pageSizeUint, err := strconv.ParseUint(pageSize, 10, 64)
 		if err != nil {
-			return nil, err
+			return nil, ErrPageSize(err)
 		}
 
 		Paginate(uint(pageUint), uint(pageSizeUint))(query).Find(&designsFetched)
@@ -541,8 +643,96 @@ func (wp *WorkspacePersister) GetWorkspaceDesigns(workspaceID core.Uuid, search,
 	return designsJSON, nil
 }
 
+// resolvedAliasesV1beta2ToV1beta1 converts canonical v1beta2 ResolvedAlias
+// entries to the core.ResolvedAlias snake_case wire shape expected by
+// v1beta1/pattern.PatternFile.
+func resolvedAliasesV1beta2ToV1beta1(src *map[string]corev1beta2.ResolvedAlias) *map[string]core.ResolvedAlias {
+	if src == nil {
+		return nil
+	}
+	dst := make(map[string]core.ResolvedAlias, len(*src))
+	for key, alias := range *src {
+		dst[key] = core.ResolvedAlias{
+			AliasComponentId:      alias.AliasComponentId,
+			ImmediateParentId:     alias.ImmediateParentId,
+			ImmediateRefFieldPath: append([]string(nil), alias.ImmediateRefFieldPath...),
+			RelationshipId:        alias.RelationshipId,
+			ResolvedParentId:      alias.ResolvedParentId,
+			ResolvedRefFieldPath:  append([]string(nil), alias.ResolvedRefFieldPath...),
+		}
+	}
+	return &dst
+}
+
+// schemaMesheryPatternFile converts a stored design's raw YAML/JSON patternFile
+// into the v1beta1 PatternFile wire shape. Malformed or unconvertible non-empty
+// payloads are intentionally non-fatal: a warning is logged and nil is returned
+// so one corrupted design does not fail the entire workspace design listing
+// (empty inputs return nil quietly). If corrupted rows should instead fail the
+// listing, propagate the error from here.
+func schemaMesheryPatternFile(p *MesheryPattern) *patternv1beta1.PatternFile {
+	if p == nil || p.PatternFile == "" {
+		return nil
+	}
+	designID := "<nil>"
+	if p.ID != nil {
+		designID = p.ID.String()
+	}
+	pf, err := meshkitpatterns.GetPatternFormat(p.PatternFile)
+	if err != nil {
+		logrus.Warnf("workspace designs: failed to parse patternFile for design %s: %v", designID, err)
+		return nil
+	}
+	if pf == nil {
+		return nil
+	}
+	rawPF, err := json.Marshal(pf)
+	if err != nil {
+		logrus.Warnf("workspace designs: failed to marshal parsed patternFile for design %s: %v", designID, err)
+		return nil
+	}
+	var v1beta1PF patternv1beta1.PatternFile
+	if err := json.Unmarshal(rawPF, &v1beta1PF); err != nil {
+		logrus.Warnf("workspace designs: failed to convert patternFile to v1beta1 for design %s: %v", designID, err)
+		return nil
+	}
+	if pf.Metadata != nil && pf.Metadata.ResolvedAliases != nil {
+		if v1beta1PF.Metadata == nil {
+			v1beta1PF.Metadata = &patternv1beta1.PatternFile_Metadata{}
+		}
+		v1beta1PF.Metadata.ResolvedAliases = resolvedAliasesV1beta2ToV1beta1(pf.Metadata.ResolvedAliases)
+	}
+	return &v1beta1PF
+}
+
 func schemaMesheryPatterns(patterns []*MesheryPattern) ([]patternv1beta1.MesheryPattern, error) {
-	encoded, err := json.Marshal(patterns)
+	// MesheryPattern persists patternFile as a raw YAML/JSON string, whereas
+	// the v1beta1 workspace design page expects *patternv1beta1.PatternFile.
+	// Shadow PatternFile with the parsed v1beta1 struct during the JSON bridge so
+	// GetWorkspaceDesigns can serialize non-empty design pages without failing
+	// json.Unmarshal on a string value.
+	type patternWireEnvelope struct {
+		*MesheryPattern
+		PatternFile *patternv1beta1.PatternFile `json:"patternFile,omitempty"`
+	}
+
+	validPatterns := make([]*MesheryPattern, 0, len(patterns))
+	envelopes := make([]patternWireEnvelope, 0, len(patterns))
+	for _, p := range patterns {
+		if p == nil {
+			continue
+		}
+		validPatterns = append(validPatterns, p)
+		envelopes = append(envelopes, patternWireEnvelope{
+			MesheryPattern: p,
+			PatternFile:    schemaMesheryPatternFile(p),
+		})
+	}
+	if len(envelopes) == 0 {
+		return []patternv1beta1.MesheryPattern{}, nil
+	}
+
+	encoded, err := json.Marshal(envelopes)
 	if err != nil {
 		return nil, err
 	}
@@ -558,16 +748,32 @@ func schemaMesheryPatterns(patterns []*MesheryPattern) ([]patternv1beta1.Meshery
 	// carry it. Copy it across the version boundary explicitly, otherwise every
 	// workspace design listing reports the nil UUID as its owner.
 	for i := range decoded {
-		if i >= len(patterns) || patterns[i] == nil || patterns[i].UserID == nil {
+		if i >= len(validPatterns) || validPatterns[i].UserID == nil {
 			continue
 		}
-		decoded[i].UserId = *patterns[i].UserID
+		decoded[i].UserId = *validPatterns[i].UserID
 	}
 
 	return decoded, nil
 }
 
+// AddViewToWorkspace adds a view to a workspace. Adding one the workspace
+// already has returns the existing mapping instead of a second row.
 func (wp *WorkspacePersister) AddViewToWorkspace(workspaceID, viewID core.Uuid) ([]byte, error) {
+	if wp == nil || wp.DB == nil {
+		return nil, ErrDBConnection
+	}
+	// A view the workspace already has keeps its mapping; a second row would
+	// survive DeleteViewFromWorkspace.
+	var existing workspace.WorkspacesViewsMapping
+	found := wp.DB.Where("workspace_id = ? AND view_id = ?", workspaceID, viewID).Limit(1).Find(&existing)
+	if found.Error != nil {
+		return nil, ErrDBRead(found.Error)
+	}
+	if found.RowsAffected > 0 {
+		return json.Marshal(existing)
+	}
+
 	wsViewMapping := workspace.WorkspacesViewsMapping{
 		ViewID:      viewID,
 		WorkspaceID: workspaceID,
@@ -593,7 +799,13 @@ func (wp *WorkspacePersister) AddViewToWorkspace(workspaceID, viewID core.Uuid) 
 	return wsJSON, nil
 }
 
+// DeleteViewFromWorkspace deletes a view from a workspace. Every mapping of
+// the pair is deleted, including duplicates stored before assignments were
+// checked.
 func (wp *WorkspacePersister) DeleteViewFromWorkspace(workspaceID, viewID core.Uuid) ([]byte, error) {
+	if wp == nil || wp.DB == nil {
+		return nil, ErrDBConnection
+	}
 	var wsViewMapping workspace.WorkspacesViewsMapping
 
 	if err := wp.DB.Where("workspace_id = ? AND view_id = ?", workspaceID, viewID).First(&wsViewMapping).Error; err != nil {
@@ -603,7 +815,9 @@ func (wp *WorkspacePersister) DeleteViewFromWorkspace(workspaceID, viewID core.U
 		return nil, ErrDBRead(err)
 	}
 
-	if err := wp.DB.Delete(&wsViewMapping).Error; err != nil {
+	// Delete every mapping of the pair, including duplicates stored before
+	// assignments were checked.
+	if err := wp.DB.Where("workspace_id = ? AND view_id = ?", workspaceID, viewID).Delete(&workspace.WorkspacesViewsMapping{}).Error; err != nil {
 		return nil, ErrDBDelete(err, wp.fetchUserDetails().ID.String())
 	}
 
@@ -616,6 +830,9 @@ func (wp *WorkspacePersister) DeleteViewFromWorkspace(workspaceID, viewID core.U
 }
 
 func (wp *WorkspacePersister) GetWorkspaceViews(workspaceID core.Uuid, search, order, page, pageSize, filter string) ([]byte, error) {
+	if wp == nil || wp.DB == nil {
+		return nil, ErrDBConnection
+	}
 	order = SanitizeOrderInput(order, []string{"created_at", "updated_at", "name"})
 	if order == "" {
 		order = defaultOrderUpdatedAtDesc
@@ -635,8 +852,7 @@ func (wp *WorkspacePersister) GetWorkspaceViews(workspaceID core.Uuid, search, o
 	if workspaceFilter.Assigned {
 		query = query.Where("EXISTS (SELECT 1 FROM workspaces_views_mappings AS wvm WHERE v.id = wvm.view_id AND wvm.workspace_id = ? AND wvm.deleted_at IS NULL)", workspaceID)
 	} else {
-		query = query.Joins("LEFT JOIN workspaces_views_mappings AS wvm ON v.id = wvm.view_id AND wvm.workspace_id = ?", workspaceID).
-			Where("wvm.workspace_id IS NULL")
+		query = query.Where("NOT EXISTS (SELECT 1 FROM workspaces_views_mappings AS wvm WHERE v.id = wvm.view_id AND wvm.workspace_id = ? AND wvm.deleted_at IS NULL)", workspaceID)
 	}
 
 	if workspaceFilter.DeletedAt {
@@ -667,7 +883,7 @@ func (wp *WorkspacePersister) GetWorkspaceViews(workspaceID core.Uuid, search, o
 	viewsFetched := []viewv1beta2.MesheryViewWithLocation{}
 	pageUint, err := strconv.ParseUint(page, 10, 32)
 	if err != nil {
-		return nil, err
+		return nil, ErrPageNumber(err)
 	}
 
 	if pageSize == "all" {
@@ -675,7 +891,7 @@ func (wp *WorkspacePersister) GetWorkspaceViews(workspaceID core.Uuid, search, o
 	} else {
 		pageSizeUint, err := strconv.ParseUint(pageSize, 10, 32)
 		if err != nil {
-			return nil, err
+			return nil, ErrPageSize(err)
 		}
 		Paginate(uint(pageUint), uint(pageSizeUint))(query).Find(&viewsFetched)
 	}
@@ -695,7 +911,23 @@ func (wp *WorkspacePersister) GetWorkspaceViews(workspaceID core.Uuid, search, o
 	return viewsJSON, nil
 }
 
+// AddTeamToWorkspace adds a team to a workspace. Adding one the workspace
+// already has returns the existing mapping instead of a second row.
 func (wp *WorkspacePersister) AddTeamToWorkspace(workspaceID, teamID core.Uuid) ([]byte, error) {
+	if wp == nil || wp.DB == nil {
+		return nil, ErrDBConnection
+	}
+	// A team the workspace already has keeps its mapping; a second row would
+	// survive DeleteTeamFromWorkspace.
+	var existing workspace.WorkspacesTeamsMapping
+	found := wp.DB.Where("workspace_id = ? AND team_id = ?", workspaceID, teamID).Limit(1).Find(&existing)
+	if found.Error != nil {
+		return nil, ErrDBRead(found.Error)
+	}
+	if found.RowsAffected > 0 {
+		return json.Marshal(existing)
+	}
+
 	wsTeamMapping := workspace.WorkspacesTeamsMapping{
 		TeamID:      teamID,
 		WorkspaceID: workspaceID,
@@ -721,7 +953,13 @@ func (wp *WorkspacePersister) AddTeamToWorkspace(workspaceID, teamID core.Uuid) 
 	return wsJSON, nil
 }
 
+// DeleteTeamFromWorkspace deletes a team from a workspace. Every mapping of
+// the pair is deleted, including duplicates stored before assignments were
+// checked.
 func (wp *WorkspacePersister) DeleteTeamFromWorkspace(workspaceID, teamID core.Uuid) ([]byte, error) {
+	if wp == nil || wp.DB == nil {
+		return nil, ErrDBConnection
+	}
 	var wsTeamMapping workspace.WorkspacesTeamsMapping
 
 	if err := wp.DB.Where("workspace_id = ? AND team_id = ?", workspaceID, teamID).First(&wsTeamMapping).Error; err != nil {
@@ -731,7 +969,9 @@ func (wp *WorkspacePersister) DeleteTeamFromWorkspace(workspaceID, teamID core.U
 		return nil, ErrDBRead(err)
 	}
 
-	if err := wp.DB.Delete(&wsTeamMapping).Error; err != nil {
+	// Delete every mapping of the pair, including duplicates stored before
+	// assignments were checked.
+	if err := wp.DB.Where("workspace_id = ? AND team_id = ?", workspaceID, teamID).Delete(&workspace.WorkspacesTeamsMapping{}).Error; err != nil {
 		return nil, ErrDBDelete(err, wp.fetchUserDetails().ID.String())
 	}
 
@@ -744,6 +984,9 @@ func (wp *WorkspacePersister) DeleteTeamFromWorkspace(workspaceID, teamID core.U
 }
 
 func (wp *WorkspacePersister) GetWorkspaceTeams(workspaceID core.Uuid, search, order, page, pageSize, filter string) ([]byte, error) {
+	if wp == nil || wp.DB == nil {
+		return nil, ErrDBConnection
+	}
 	order = SanitizeOrderInput(order, []string{"created_at", "updated_at", "name"})
 	if order == "" {
 		order = defaultOrderUpdatedAtDesc
@@ -763,8 +1006,7 @@ func (wp *WorkspacePersister) GetWorkspaceTeams(workspaceID core.Uuid, search, o
 	if workspaceFilter.Assigned {
 		query = query.Where("EXISTS (SELECT 1 FROM workspaces_teams_mappings AS wtm WHERE t.id = wtm.team_id AND wtm.workspace_id = ? AND wtm.deleted_at IS NULL)", workspaceID)
 	} else {
-		query = query.Joins("LEFT JOIN workspaces_teams_mappings AS wtm ON t.id = wtm.team_id AND wtm.workspace_id = ?", workspaceID).
-			Where("wtm.workspace_id IS NULL")
+		query = query.Where("NOT EXISTS (SELECT 1 FROM workspaces_teams_mappings AS wtm WHERE t.id = wtm.team_id AND wtm.workspace_id = ? AND wtm.deleted_at IS NULL)", workspaceID)
 	}
 
 	if workspaceFilter.DeletedAt {
@@ -803,7 +1045,7 @@ func (wp *WorkspacePersister) GetWorkspaceTeams(workspaceID core.Uuid, search, o
 	teamsFetched := []Team{}
 	pageUint, err := strconv.ParseUint(page, 10, 32)
 	if err != nil {
-		return nil, err
+		return nil, ErrPageNumber(err)
 	}
 
 	if pageSize == "all" {
@@ -811,7 +1053,7 @@ func (wp *WorkspacePersister) GetWorkspaceTeams(workspaceID core.Uuid, search, o
 	} else {
 		pageSizeUint, err := strconv.ParseUint(pageSize, 10, 32)
 		if err != nil {
-			return nil, err
+			return nil, ErrPageSize(err)
 		}
 		Paginate(uint(pageUint), uint(pageSizeUint))(query).Find(&teamsFetched)
 	}

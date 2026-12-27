@@ -44,18 +44,18 @@ type (
 )
 
 func List(data DisplayedData) error {
-	utils.DisplayCount(data.DataType, data.Count)
-
 	// flag --count is set or no data available
 	if data.DisplayCountOnly || data.Count == 0 {
+		utils.DisplayCount(data.DataType, data.Count)
 		return nil
 	}
 
 	if data.IsPage {
+		utils.DisplayCount(data.DataType, data.Count)
 		utils.PrintToTable(data.Header, data.Rows, nil)
 	} else {
 		maxRowsPerPage := 25
-		err := utils.HandlePagination(maxRowsPerPage, data.DataType, data.Rows, data.Header)
+		err := utils.HandlePagination(maxRowsPerPage, data.DataType, data.Count, data.Rows, data.Header)
 		if err != nil {
 			return utils.ErrHandlePagination(err)
 		}

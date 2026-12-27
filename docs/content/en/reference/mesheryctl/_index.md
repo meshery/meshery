@@ -38,6 +38,22 @@ Installation, troubleshooting and debugging of Meshery and its adapters
 
 {{< mesheryctl-command-table command="system" >}}
 
+### Contexts
+
+{{< mesheryctl-command-table command="system-context" >}}
+
+### Release Channels
+
+{{< mesheryctl-command-table command="system-channel" >}}
+
+### Providers
+
+{{< mesheryctl-command-table command="system-provider" >}}
+
+### Tokens
+
+{{< mesheryctl-command-table command="system-token" >}}
+
 ## Service Performance Management
 
 {{< mesheryctl-command-table command="perf" >}}

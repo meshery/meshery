@@ -1,0 +1,8 @@
+{
+  "id": "dee5d935-b8ae-473a-ab45-99c8650b31ce",
+  "name": "adaptive-load-balancer-demo",
+  "schemaVersion": "designs.meshery.io/v1beta1",
+  "version": "0.0.10",
+  "components": [],
+  "relationships": []
+}

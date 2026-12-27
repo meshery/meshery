@@ -14,7 +14,6 @@ import (
 	mhelpers "github.com/meshery/meshery/server/machines/helpers"
 	"github.com/meshery/meshery/server/models"
 	"github.com/meshery/meshkit/models/meshmodel/registry"
-	"github.com/meshery/meshkit/utils"
 	"github.com/spf13/viper"
 )
 
@@ -31,14 +30,56 @@ var (
 	}
 )
 
+// resyncCluster triggers cluster resynchronization or resets MeshSync/database state based on the requested actions.
+// It verifies that actions, providers, and cluster context information are non-nil before executing destructive or resync operations.
 func (r *Resolver) resyncCluster(ctx context.Context, provider models.Provider, actions *model.ReSyncActions, k8scontextID string) (model.Status, error) {
+	if actions == nil {
+		if r.Log != nil {
+			r.Log.Error(ErrInvalidRequest)
+		}
+		return model.StatusUnknown, ErrInvalidRequest
+	}
+
+	if provider == nil {
+		if r.Log != nil {
+			r.Log.Error(ErrInvalidRequest)
+		}
+		return model.StatusUnknown, ErrInvalidRequest
+	}
+
+	// Authorize destructive actions before anything else: no archive write,
+	// persister access, reset-lock acquisition, or cluster lookup may happen
+	// for a caller who may not perform them. Authentication alone is not
+	// enough - the hard reset drops every system table except events and
+	// re-seeds, and the flush deletes a cluster's recorded MeshSync
+	// resources - so both require an administrative role, exactly as the
+	// REST database reset does. The authenticated user is in the context
+	// (SessionInjectorMiddleware); a missing user fails closed. ReSync alone
+	// only triggers discovery and stays ungated.
 	if actions.ClearDb == "true" {
-		// copies the contents .meshery/config/mesherydb.sql to .meshery/config/.archive/mesherydb.sql
-		// then drops all the DB table and then migrate/create tables, missing foreign keys, constraints, columns and indexes.
+		var user *models.User
+		if ctx != nil {
+			user, _ = ctx.Value(models.UserCtxKey).(*models.User)
+		}
 		if actions.HardReset == "true" {
-			mesherydbPath := path.Join(utils.GetHome(), ".meshery/config")
-			err := os.Mkdir(path.Join(mesherydbPath, ".archive"), os.ModePerm)
-			if err != nil && !os.IsExist(err) {
+			if !handlers.CanResetSystemDatabase(user, provider) {
+				return model.StatusUnknown, handlers.ErrResetForbidden()
+			}
+		} else if !handlers.CanFlushMeshSyncData(user, provider) {
+			return model.StatusUnknown, handlers.ErrFlushMeshSyncForbidden()
+		}
+	}
+
+	if actions.ClearDb == "true" {
+		// Copies mesherydb.sql from models.UserDataFolder() into its .archive/mesherydb.sql,
+		// then drops all DB tables (except events) and re-migrates system tables.
+		if actions.HardReset == "true" {
+			mesherydbPath := models.UserDataFolder()
+			archiveDir := path.Join(mesherydbPath, ".archive")
+			if err := os.MkdirAll(archiveDir, 0700); err != nil {
+				return "", err
+			}
+			if err := os.Chmod(archiveDir, 0700); err != nil {
 				return "", err
 			}
 
@@ -50,9 +91,15 @@ func (r *Resolver) resyncCluster(ctx context.Context, provider models.Provider, 
 				return "", err
 			}
 
-			fout, err := os.Create(dst)
+			fout, err := os.OpenFile(dst, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0600)
 			if err != nil {
 				if closeErr := fin.Close(); closeErr != nil {
+					return "", errors.Join(err, closeErr)
+				}
+				return "", err
+			}
+			if err := fout.Chmod(0600); err != nil {
+				if closeErr := errors.Join(fin.Close(), fout.Close()); closeErr != nil {
 					return "", errors.Join(err, closeErr)
 				}
 				return "", err
@@ -99,49 +146,74 @@ func (r *Resolver) resyncCluster(ctx context.Context, provider models.Provider, 
 			dbHandler.Lock()
 			defer dbHandler.Unlock()
 
-			r.Log.Info("Dropping Meshery Database")
-			tables, err := dbHandler.Migrator().GetTables()
-			if err != nil {
-				r.Log.Error(ErrGormDatabase(err))
-				return "", err
+			var providers map[string]models.Provider
+			if r.Config != nil {
+				providers = r.Config.Providers
 			}
+			localProvider := models.LocalProviderForReset(providers, provider)
 
-			for _, table := range tables {
-				if table == "events" {
-					continue
+			var krh *models.KeysRegistrationHelper
+			var rm *registry.RegistryManager
+			if err := localProvider.WithExtensionReset(func() error {
+				if r.Log != nil {
+					r.Log.Info("Dropping Meshery Database")
 				}
-				if err := dbHandler.Migrator().DropTable(table); err != nil {
-					r.Log.Error(ErrGormDatabase(err))
-					return "", err
+				tables, err := dbHandler.Migrator().GetTables()
+				if err != nil {
+					if r.Log != nil {
+						r.Log.Error(ErrGormDatabase(err))
+					}
+					return err
 				}
-			}
 
-			r.Log.Info("Migrating Meshery Database")
-			// The events table is intentionally left in place above; re-migrating
-			// it here is idempotent. Share models.SystemDatabaseModels with boot
-			// and the database reset handler so the hard reset can never
-			// re-create only a stale subset of tables.
-			err = models.AutoMigrateSystemTables(dbHandler)
-			if err != nil {
-				r.Log.Error(err)
-				return "", err
-			}
-
-			krh, err := models.NewKeysRegistrationHelper(dbHandler, r.Log)
-			if err != nil {
-				return "", err
-			}
-
-			rm, err := registry.NewRegistryManager(dbHandler)
-			if err != nil {
-				return "", err
-			}
-
-			if lp, ok := provider.(*models.DefaultLocalProvider); ok {
-				if err := lp.SeedDefaultOrganization(); err != nil {
-					r.Log.Error(err)
-					return "", err
+				for _, table := range tables {
+					if table == "events" {
+						continue
+					}
+					if err := dbHandler.Migrator().DropTable(table); err != nil {
+						if r.Log != nil {
+							r.Log.Error(ErrGormDatabase(err))
+						}
+						return err
+					}
 				}
+
+				if r.Log != nil {
+					r.Log.Info("Migrating Meshery Database")
+				}
+				// The events table is intentionally left in place above; re-migrating
+				// it here is idempotent. Share models.SystemDatabaseModels with boot
+				// and the database reset handler so the hard reset can never
+				// re-create only a stale subset of tables.
+				err = models.AutoMigrateSystemTables(dbHandler)
+				if err != nil {
+					if r.Log != nil {
+						r.Log.Error(err)
+					}
+					return err
+				}
+
+				krh, err = models.NewKeysRegistrationHelper(dbHandler, r.Log)
+				if err != nil {
+					return err
+				}
+
+				rm, err = registry.NewRegistryManager(dbHandler)
+				if err != nil {
+					return err
+				}
+
+				if localProvider != nil {
+					if err := localProvider.SeedDefaultOrganization(); err != nil {
+						if r.Log != nil {
+							r.Log.Error(err)
+						}
+						return err
+					}
+				}
+				return nil
+			}); err != nil {
+				return "", err
 			}
 
 			seedingStarted = true
@@ -151,19 +223,23 @@ func (r *Resolver) resyncCluster(ctx context.Context, provider models.Provider, 
 					krh.SeedKeys(viper.GetString("KEYS_PATH"))
 				})
 				models.RunSeedStage(r.Log, "content", func() {
-					if lp, ok := provider.(*models.DefaultLocalProvider); ok {
-						lp.SeedContent(r.Log)
+					if localProvider != nil {
+						localProvider.SeedContent(r.Log)
 					}
 				})
 				models.RunSeedStage(r.Log, "models", func() {
 					models.SeedComponents(r.Log, r.Config, rm, dbHandler)
 				})
 			}()
-			r.Log.Info("Hard reset complete.")
+			if r.Log != nil {
+				r.Log.Info("Hard reset complete.")
+			}
 		} else { //Delete meshsync objects coming from a particular cluster
 			k8sctxs, ok := ctx.Value(models.AllKubeClusterKey).([]*models.K8sContext)
 			if !ok || len(k8sctxs) == 0 {
-				r.Log.Error(ErrEmptyCurrentK8sContext)
+				if r.Log != nil {
+					r.Log.Error(ErrEmptyCurrentK8sContext)
+				}
 				return "", ErrEmptyCurrentK8sContext
 			}
 			var sid, ctxName, ctxServer string
@@ -178,7 +254,13 @@ func (r *Resolver) resyncCluster(ctx context.Context, provider models.Provider, 
 					break
 				}
 			}
-			if provider.GetGenericPersister() == nil {
+			if sid == "" {
+				if r.Log != nil {
+					r.Log.Error(ErrEmptyCurrentK8sContext)
+				}
+				return "", ErrEmptyCurrentK8sContext
+			}
+			if provider == nil || provider.GetGenericPersister() == nil {
 				return "", models.ErrEmptyMeshSyncHandler()
 			}
 
@@ -187,7 +269,9 @@ func (r *Resolver) resyncCluster(ctx context.Context, provider models.Provider, 
 			// table names rather than duplicated, easily-stale raw SQL.
 			if err := models.FlushMeshSyncResourcesForCluster(provider.GetGenericPersister(), sid); err != nil {
 				flushErr := models.ErrFlushMeshSyncData(err, ctxName, ctxServer)
-				r.Log.Error(flushErr)
+				if r.Log != nil {
+					r.Log.Error(flushErr)
+				}
 				return "", flushErr
 			}
 		}
@@ -195,7 +279,9 @@ func (r *Resolver) resyncCluster(ctx context.Context, provider models.Provider, 
 
 	if actions.ReSync == "true" {
 		if actions.HardReset == "true" {
-			r.Log.Info("Skipping resync after hard reset due to missing Kubernetes context")
+			if r.Log != nil {
+				r.Log.Info("Skipping resync after hard reset due to missing Kubernetes context")
+			}
 			return model.StatusProcessing, nil
 		}
 		handler, ok := ctx.Value(models.HandlerKey).(*handlers.Handler)

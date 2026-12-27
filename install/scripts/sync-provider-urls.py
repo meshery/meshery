@@ -195,7 +195,7 @@ def desired_contents() -> "dict[str, str]":
          lambda t, p: replace_js(t, "export const MESHERY_CLOUD_PROD = ", "'", primary, p)),
         ("provider-ui/lib/data-fetch.js",
          lambda t, p: replace_js(t, "export const PROVIDER_URL = ", '"', primary, p)),
-        ("ui/tests/e2e/env.js",
+        ("ui/tests/e2e/env.ts",
          lambda t, p: replace_js(
              t, "const REMOTE_PROVIDER_URL = process.env.REMOTE_PROVIDER_URL || ", "'", primary, p)),
         ("install/docker-extension/ui/src/components/utils/constants.js",

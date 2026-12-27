@@ -1,11 +1,15 @@
 package handlers
 
 import (
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/meshery/meshery/server/models"
+	"github.com/meshery/meshkit/logger"
 )
 
 // TestLoadExtensionFromPackageOpensPluginOnce checks that a failed plugin load
@@ -51,5 +55,64 @@ func TestLoadExtensionFromPackageOpensPluginOnce(t *testing.T) {
 	mx.Unlock()
 	if !ok || recorded != first {
 		t.Fatalf("expected the load outcome to be recorded for %s", pluginPath)
+	}
+}
+
+// mockExtensionProxyProvider is a test provider mock for ExtensionProxy scenarios.
+type mockExtensionProxyProvider struct {
+	*models.DefaultLocalProvider
+	err error
+}
+
+func (m *mockExtensionProxyProvider) ExtensionProxy(req *http.Request) (*models.ExtensionProxyResponse, error) {
+	return nil, m.err
+}
+
+// TestExtensionsHandler_InvalidPathReturnsBadRequest verifies that client path validation
+// errors return HTTP 400 Bad Request with the structured MeshKit error.
+func TestExtensionsHandler_InvalidPathReturnsBadRequest(t *testing.T) {
+	log, err := logger.New("test", logger.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := &Handler{
+		log: log,
+	}
+
+	mockP := &mockExtensionProxyProvider{
+		DefaultLocalProvider: &models.DefaultLocalProvider{},
+		err:                  models.ErrInvalidExtensionProxyPath("/invalid/path"),
+	}
+
+	req := httptest.NewRequest(http.MethodGet, "/invalid/path", nil)
+	rec := httptest.NewRecorder()
+
+	h.ExtensionsHandler(rec, req, nil, nil, mockP)
+
+	if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), models.ErrInvalidExtensionProxyPathCode) {
+		t.Fatalf("expected HTTP 400 with error code %q, got %d (body: %s)", models.ErrInvalidExtensionProxyPathCode, rec.Code, rec.Body.String())
+	}
+}
+
+// TestExtensionsHandler_MalformedRemoteProviderURLReturnsBadGateway drives the real
+// RemoteProvider.ExtensionProxy with a RemoteProviderURL that url.Parse rejects (it holds
+// a control character). The parse error must come back as a 502, not a panic and not the
+// 400 reserved for a bad client path.
+func TestExtensionsHandler_MalformedRemoteProviderURLReturnsBadGateway(t *testing.T) {
+	log, err := logger.New("test", logger.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := &Handler{log: log}
+	provider := &models.RemoteProvider{RemoteProviderURL: "http://remote.example\x7f", Log: log}
+
+	req := httptest.NewRequest(http.MethodGet, "/api/extensions/api/identity/users", nil)
+	req.AddCookie(&http.Cookie{Name: models.TokenCookieName, Value: "test-token"})
+	rec := httptest.NewRecorder()
+
+	h.ExtensionsHandler(rec, req, nil, nil, provider)
+
+	if rec.Code != http.StatusBadGateway || !strings.Contains(rec.Body.String(), ErrExtensionProxyCode) {
+		t.Fatalf("expected HTTP 502 with error code %q, got %d (body: %s)", ErrExtensionProxyCode, rec.Code, rec.Body.String())
 	}
 }

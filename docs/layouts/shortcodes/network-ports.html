@@ -75,15 +75,20 @@
     </tr>
     {{- range $reversed -}}
       {{- if .Params.port -}}
+      {{- /* Adapter front matter may carry the protocol already, e.g. 10006/gRPC. */ -}}
+      {{- $port := printf "%v" .Params.port -}}
+      {{- if not (strings.Contains $port "/") -}}
+        {{- $port = printf "%s/gRPC" $port -}}
+      {{- end -}}
     <tr style="border-bottom: 1px solid #eee;">
       <td style="padding: 10px;">
-        <img src="{{ .Params.image | relURL }}" style="width:24px; height:24px; vertical-align: middle; margin-right: 8px;" 
+        <img src="{{ .Params.image | relURL }}" class="logo-dark-light" style="width:24px; height:24px; vertical-align: middle; margin-right: 8px;" 
              data-logo-for-dark="{{ .Params.white_image | relURL }}" 
              data-logo-for-light="{{ .Params.image | relURL }}" 
              loading="lazy"/>
         <a href="{{ .RelPermalink }}" style="text-decoration: none;">{{ .Params.name }}</a>
       </td>
-      <td style="text-align: center; padding: 10px;">{{ .Params.port }}/gRPC</td>
+      <td style="text-align: center; padding: 10px;">{{ $port }}</td>
       <td style="padding: 10px;">Communication with Meshery Server</td>
     </tr>
       {{- end -}}
