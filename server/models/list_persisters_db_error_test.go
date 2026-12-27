@@ -112,7 +112,7 @@ func seedConnectionRow(t *testing.T, db *database.Handler, metadata string) {
 	t.Helper()
 	now := time.Now().UTC()
 	seedListRow(t, db,
-		`INSERT INTO connections (id, name, kind, connection_type, sub_type, status, metadata, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		`INSERT INTO connections (id, name, kind, type, sub_type, status, metadata, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		uuid.Must(uuid.NewV4()).String(), "conn", "kubernetes", "platform", "orchestration", "connected", metadata, now, now)
 }
 
