@@ -252,6 +252,19 @@ func TestResolvePaths(t *testing.T) {
 		}
 	})
 
+	t.Run("wildcard expands fixed byte array elements", func(t *testing.T) {
+		typedObj := map[string]interface{}{
+			"containers": [2]byte{'A', 'B'},
+		}
+		results := resolvePaths([]string{"containers", "_"}, typedObj)
+		if len(results) != 2 || results[0][1] != "0" || results[1][1] != "1" {
+			t.Errorf("Expected fixed byte array to expand to indices 0 and 1, got %v", results)
+		}
+		if got := objectGetNested(typedObj, []string{"containers", "1"}, nil); got != uint8('B') {
+			t.Errorf("objectGetNested fixed byte array index = %v, want %v", got, uint8('B'))
+		}
+	})
+
 	t.Run("wildcard empty array", func(t *testing.T) {
 		emptyObj := map[string]interface{}{
 			"containers": []interface{}{},
