@@ -1105,8 +1105,10 @@ func ErrTelemetryPrometheusAuth(err error) error {
 // The UI renders the short description, so it carries Prometheus' message.
 // Emitted with HTTP 400.
 func ErrTelemetryPrometheusQuery(err error) error {
-	desc := fmt.Sprintf("Prometheus rejected the query: %s", err)
-	return errors.New(ErrTelemetryPrometheusQueryCode, errors.Alert, []string{desc}, []string{desc}, []string{"The PromQL expression is invalid.", "Prometheus cannot run the query for the requested time range and step."}, []string{"Correct the query, time range, or step that the message describes, then retry."})
+	queryErr := errors.New(ErrTelemetryPrometheusQueryCode, errors.Alert, []string{"Prometheus rejected the query"}, []string{"Prometheus rejected the query"}, []string{"The PromQL expression is invalid.", "Prometheus cannot run the query for the requested time range and step."}, []string{"Correct the query, time range, or step that the message describes, then retry."})
+	queryErr.ShortDescription = []string{fmt.Sprintf("Prometheus rejected the query: %s", err)}
+	queryErr.LongDescription = []string{fmt.Sprintf("Prometheus rejected the query: %s", err)}
+	return queryErr
 }
 
 // ErrExportModel wraps failures in the ExportModel pipeline — building the

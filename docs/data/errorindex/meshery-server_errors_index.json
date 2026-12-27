@@ -8472,6 +8472,8 @@
       },
       "numericCode": "1544",
       "severity": "alert",
+      "shortDescription": "Prometheus rejected the query",
+      "longDescription": "Prometheus rejected the query",
       "probableCause": [
         "The PromQL expression is invalid.",
         "Prometheus cannot run the query for the requested time range and step."
