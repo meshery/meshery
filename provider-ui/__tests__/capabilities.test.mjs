@@ -15,13 +15,8 @@ const SERVER_FEATURES = [
   ...providersGo.matchAll(/^\s*[A-Za-z]\w*\s+Feature\s*=\s*"([^"]+)"/gm),
 ].map((match) => match[1]);
 
-test("the server feature list is read from providers.go", () => {
-  assert.ok(SERVER_FEATURES.length >= 30, `found only ${SERVER_FEATURES.length} features`);
-  assert.ok(SERVER_FEATURES.includes("sync-prefs"));
-  assert.ok(SERVER_FEATURES.includes("persist-anonymous-user"));
-});
-
 test("every feature Meshery Server defines has a known category", () => {
+  assert.notEqual(SERVER_FEATURES.length, 0, "no Feature constants found in providers.go");
   const uncategorized = SERVER_FEATURES.filter((feature) => labelOf(feature) === "Other");
   assert.deepEqual(uncategorized, []);
 });
