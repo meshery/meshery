@@ -294,10 +294,6 @@ func postDesignImport(patternURL string, jsonValues []byte) (*models.MesheryPatt
 	}
 
 	imported := response[0]
-	if imported.ID == nil || imported.ID.String() == "00000000-0000-0000-0000-000000000000" || strings.TrimSpace(imported.PatternFile) == "" {
-		return nil, ErrDesignInvalidApiResponse("design import returned no saved design ID or design file")
-	}
-
 	return imported, nil
 }
 

@@ -178,6 +178,11 @@ func runApply(newSpinner func(string) applySpinner) func(*cobra.Command, []strin
 				if err != nil {
 					return err
 				}
+				if imported.ID == nil ||
+					imported.ID.String() == "00000000-0000-0000-0000-000000000000" ||
+					strings.TrimSpace(imported.PatternFile) == "" {
+					return ErrDesignInvalidApiResponse("design import returned no saved design ID or design file")
+				}
 
 				// Deploy the copy the server created, not the original input file.
 				deployPatternID = *imported.ID
