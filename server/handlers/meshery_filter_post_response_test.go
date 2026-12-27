@@ -221,10 +221,12 @@ func TestFilterPOSTURLImportKeepsConfig(t *testing.T) {
 	for _, tc := range []struct {
 		name   string
 		save   bool
-		config string
+		config *string
 	}{
-		{name: "unsaved with config", config: config},
-		{name: "saved with config", save: true, config: config},
+		{name: "unsaved with config", config: new(config)},
+		{name: "saved with config", save: true, config: new(config)},
+		{name: "unsaved with explicit empty config", config: new("")},
+		{name: "saved with explicit empty config", save: true, config: new("")},
 		{name: "unsaved without config"},
 		{name: "saved without config", save: true},
 	} {
@@ -250,7 +252,7 @@ func TestFilterPOSTURLImportKeepsConfig(t *testing.T) {
 			require.Len(t, imported, 1, "the response must carry the imported filter, got %s", rec.Body.String())
 			assertResource := func(filterResource, origin string) {
 				t.Helper()
-				if tc.config == "" {
+				if tc.config == nil {
 					assert.Empty(t, filterResource, origin)
 					return
 				}
@@ -259,7 +261,7 @@ func TestFilterPOSTURLImportKeepsConfig(t *testing.T) {
 					Configuration map[string]interface{} `json:"configuration"`
 				}
 				if assert.NoError(t, json.Unmarshal([]byte(filterResource), &resource), origin) {
-					assert.Equal(t, tc.config, resource.Configuration["config"], origin)
+					assert.Equal(t, *tc.config, resource.Configuration["config"], origin)
 				}
 			}
 			assertResource(imported[0].FilterResource, "POST response")

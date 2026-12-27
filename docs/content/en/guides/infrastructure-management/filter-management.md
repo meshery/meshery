@@ -54,7 +54,9 @@ The `--name` flag applies only to local file imports. Remote URL imports do not 
 
 With the Local Provider, a URL import returns each filter with its submitted
 configuration. Saving the import also stores the configuration with each filter.
-If you omit the configuration, the imported filters have no filter resource.
+If you omit `config` or send `null`, the Local Provider creates no filter resource.
+An explicit empty string creates a resource with an empty configuration when
+the WASMFilter component is registered.
 
 ## Find and inspect filters
 
