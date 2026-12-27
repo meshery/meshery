@@ -270,3 +270,56 @@ func TestHandleRegistrationKeepsAURLTheUserChanged(t *testing.T) {
 		t.Fatalf("checks: user's URL %d, discovered URL %d; want the user's URL only", movedChecks.Load(), discoveredChecks.Load())
 	}
 }
+
+// credentialReadCounter counts the credential reads made through a provider.
+type credentialReadCounter struct {
+	models.Provider
+	reads atomic.Int32
+}
+
+func (c *credentialReadCounter) GetCredentialByID(token string, id core.Uuid) (*models.Credential, int, error) {
+	c.reads.Add(1)
+	return c.Provider.GetCredentialByID(token, id)
+}
+
+// Discovery leaves a connection the user ignored alone, so it has no reason to
+// read the credential linked to it: with the remote provider every read is a
+// request, and a read that fails would be logged on every sync.
+func TestHandleRegistrationSkipsTheCredentialOfAnIgnoredConnection(t *testing.T) {
+	f := newDiscoveryFlow(t)
+	f.discover()
+	stored := f.connected()
+
+	credential, err := f.provider.SaveUserCredential("", &models.Credential{
+		Name:   "grafana-key",
+		UserId: uuid.UUID(f.data.MeshsyncDataHandler.UserID),
+		Type:   "grafana",
+		Secret: core.Map{"secret": "token"},
+	})
+	if err != nil {
+		t.Fatalf("save credential: %v", err)
+	}
+	if _, err := f.provider.UpdateConnectionById("", &connections.ConnectionPayload{
+		ID:           stored.ID,
+		Kind:         stored.Kind,
+		SubType:      stored.SubType,
+		Type:         stored.ConnectionType,
+		Name:         stored.Name,
+		Status:       connections.IGNORED,
+		MetaData:     stored.Metadata,
+		CredentialID: &credential.ID,
+	}, stored.ID.String()); err != nil {
+		t.Fatalf("link credential and ignore: %v", err)
+	}
+
+	counter := &credentialReadCounter{Provider: f.provider}
+	f.data.MeshsyncDataHandler.Provider = counter
+	f.discover()
+
+	if got := counter.reads.Load(); got != 0 {
+		t.Fatalf("rediscovery read the credential %d times, want 0", got)
+	}
+	if got := f.stored().Status; got != connections.IGNORED {
+		t.Fatalf("status = %q, want %q", got, connections.IGNORED)
+	}
+}

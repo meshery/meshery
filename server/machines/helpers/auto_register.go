@@ -284,17 +284,26 @@ func (arh *AutoRegistrationHelper) handleRegistration(sysID *core.Uuid, data mod
 			}
 
 			connectionPayload, id := getConnectionPayload(connType, data.Obj.KubernetesResourceMeta.Name, data.Obj.ID, url, userID, &connectionDef, connMetadata)
-			stored, secret, err := storedConnection(data.MeshsyncDataHandler.Provider, data.MeshsyncDataHandler.Token, id)
+			stored, err := storedConnection(data.MeshsyncDataHandler.Provider, data.MeshsyncDataHandler.Token, id)
 			if err != nil {
 				if arh.log != nil {
 					arh.log.Error(ErrAutoRegister(err, connType))
 				}
 				continue
 			}
+			var secret map[string]interface{}
 			if stored != nil {
 				// The user ignored, deleted, disconnected or put this
-				// connection in maintenance: discovery must not undo that.
+				// connection in maintenance: discovery must not undo that,
+				// and has no reason to read its credential.
 				if stored.DeletedAt.Valid || !connections.ShouldConnectionBeManaged(*stored) {
+					continue
+				}
+				secret, err = machines.LinkedSecret(data.MeshsyncDataHandler.Provider, data.MeshsyncDataHandler.Token, stored)
+				if err != nil {
+					if arh.log != nil {
+						arh.log.Error(ErrAutoRegister(err, connType))
+					}
 					continue
 				}
 				keepStoredMetadata(stored, &connectionPayload)
@@ -365,29 +374,22 @@ func (arh *AutoRegistrationHelper) handleRegistration(sysID *core.Uuid, data mod
 	}
 }
 
-// storedConnection returns the stored connection with the given id and the
-// secret of its credential, or nil when no such connection is stored. Any other
-// read failure is returned: registering without knowing what is stored could
-// overwrite the user's changes.
-func storedConnection(provider models.Provider, token string, id core.Uuid) (*connections.Connection, map[string]interface{}, error) {
+// storedConnection returns the stored connection with the given id, or nil
+// when no such connection is stored. Any other read failure is returned:
+// registering without knowing what is stored could overwrite the user's
+// changes.
+func storedConnection(provider models.Provider, token string, id core.Uuid) (*connections.Connection, error) {
 	if provider == nil {
-		return nil, nil, nil
+		return nil, nil
 	}
 	stored, status, err := provider.GetConnectionByID(token, id)
 	if err != nil {
 		if status == http.StatusNotFound {
-			return nil, nil, nil
+			return nil, nil
 		}
-		return nil, nil, err
+		return nil, err
 	}
-	if stored == nil {
-		return nil, nil, nil
-	}
-	secret, err := machines.LinkedSecret(provider, token, stored)
-	if err != nil {
-		return nil, nil, err
-	}
-	return stored, secret, nil
+	return stored, nil
 }
 
 // keepStoredMetadata puts stored's metadata over payload's, so that saving a
