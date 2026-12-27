@@ -449,6 +449,8 @@ func (m *MachineCtx) runReachableProbeSideEffects(ctx context.Context, provider 
 	if setupPending {
 		ctx = context.WithValue(ctx, models.TokenCtxKey, token)
 		ctx = context.WithValue(ctx, models.ProviderCtxKey, provider)
-		startConnectSetup(ctx, m, provider, token, connectionID, connection, userUUID, systemID, false)
+		if _, _, err := startConnectSetup(ctx, m, provider, token, connectionID, connection, userUUID, systemID, false); err != nil && m.log != nil {
+			m.log.Warn(err)
+		}
 	}
 }
