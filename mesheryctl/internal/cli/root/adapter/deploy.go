@@ -66,14 +66,14 @@ mesheryctl adapter deploy linkerd --watch
 			if err != nil {
 				return err
 			}
-			s := utils.CreateDefaultSpinner(fmt.Sprintf("Deploying %s", meshName), fmt.Sprintf("\n%s infrastructure deployed", meshName))
+			s := newOperationSpinner(fmt.Sprintf("Deploying %s", meshName), fmt.Sprintf("\n%s infrastructure deployed", meshName))
 			s.Start()
 			response, err := sendOperationRequest(mctlCfg, strings.ToLower(meshName), false, "null")
 			if err != nil {
-				s.Stop()
+				stopOperationSpinner(s, err)
 				return err
 			}
-			s.Stop()
+			stopOperationSpinner(s, nil)
 
 			if watch {
 				utils.Log.Info("Verifying Operation")

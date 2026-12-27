@@ -49,7 +49,7 @@ mesheryctl adapter remove linkerd --namespace linkerd-ns
 			return nil
 		},
 		RunE: func(cmd *cobra.Command, args []string) error {
-			s := utils.CreateDefaultSpinner(fmt.Sprintf("Removing %s", meshName), fmt.Sprintf("\n%s infrastructure removed", meshName))
+			s := newOperationSpinner(fmt.Sprintf("Removing %s", meshName), fmt.Sprintf("\n%s infrastructure removed", meshName))
 			mctlCfg, err := config.GetMesheryCtl(viper.GetViper())
 			if err != nil {
 				return err
@@ -58,10 +58,10 @@ mesheryctl adapter remove linkerd --namespace linkerd-ns
 			s.Start()
 			_, err = sendOperationRequest(mctlCfg, strings.ToLower(meshName), true, "null")
 			if err != nil {
-				s.Stop()
+				stopOperationSpinner(s, err)
 				return ErrSendOperation(err)
 			}
-			s.Stop()
+			stopOperationSpinner(s, nil)
 
 			return nil
 		},
