@@ -122,6 +122,7 @@ func (wp *WorkspacePersister) GetWorkspaces(orgID, search, order, page, pageSize
 			DeletedAt:      ws.DeletedAt,
 			Description:    ws.Description,
 			ID:             ws.ID,
+			Metadata:       ws.Metadata,
 			Name:           ws.Name,
 			OrganizationID: uuidPtr(ws.OrganizationID),
 			OwnerID:        ws.Owner,
@@ -300,6 +301,9 @@ func (wp *WorkspacePersister) UpdateWorkspace(workspaceID core.Uuid, payload *wo
 	}
 	if payload.Description != "" {
 		ws.Description = payload.Description
+	}
+	if payload.Metadata != nil {
+		ws.Metadata = payload.Metadata
 	}
 	organizationID := core.Uuid(payload.OrganizationID)
 	if organizationID != uuid.Nil {
