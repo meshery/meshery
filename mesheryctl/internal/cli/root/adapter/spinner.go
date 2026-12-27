@@ -10,7 +10,7 @@ import (
 var newOperationSpinner = utils.CreateDefaultSpinner
 
 // stopOperationSpinner stops s. The final message of an operation spinner
-// reports success ("istio infrastructure deployed"), and the spinner prints it
+// reports success ("ISTIO infrastructure deployed"), and the spinner prints it
 // on every Stop, so it is cleared first when the operation failed.
 func stopOperationSpinner(s *spinner.Spinner, err error) {
 	if err != nil {
