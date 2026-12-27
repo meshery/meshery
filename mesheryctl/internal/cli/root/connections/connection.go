@@ -14,10 +14,7 @@ import (
 
 const connectionApiPath = "api/integrations/connections"
 
-var (
-	availableSubcommands = []*cobra.Command{listConnectionsCmd, deleteConnectionCmd, viewConnectionCmd, createConnectionCmd}
-	fetchConnectionPage  = api.Fetch[connection.ConnectionPage]
-)
+var availableSubcommands = []*cobra.Command{listConnectionsCmd, deleteConnectionCmd, viewConnectionCmd, createConnectionCmd}
 
 var ConnectionsCmd = &cobra.Command{
 	Use:   "connection",
@@ -54,17 +51,17 @@ mesheryctl connection delete [connection_id]
 	RunE: func(cmd *cobra.Command, args []string) error {
 		countFlag, _ := cmd.Flags().GetBool("count")
 		if countFlag {
-			connectionsResponse, err := fetchConnectionPage(connectionApiPath)
+			connectionsResponse, err := api.Fetch[*connection.ConnectionPage](connectionApiPath)
 
 			if err != nil {
 				return err
 			}
 
-			if connectionsResponse == nil {
+			if connectionsResponse == nil || *connectionsResponse == nil {
 				return utils.ErrInvalidAPIResponse(fmt.Errorf("expected a connections page object, got nil (%s)", utils.ErrInvalidAPIResponseCode))
 			}
 
-			utils.DisplayCount("connection", int64(connectionsResponse.TotalCount))
+			utils.DisplayCount("connection", int64((*connectionsResponse).TotalCount))
 
 			return nil
 		}

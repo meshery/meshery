@@ -12,7 +12,6 @@ import (
 
 	"github.com/jarcoal/httpmock"
 	"github.com/meshery/meshery/mesheryctl/pkg/utils"
-	"github.com/meshery/schemas/models/v1beta3/connection"
 	"github.com/pkg/errors"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -98,18 +97,27 @@ func executeConnectionCountCommand(t *testing.T, args []string) (string, error) 
 }
 
 func TestConnectionCount(t *testing.T) {
-	t.Run("returns ErrInvalidAPIResponse when fetched ConnectionPage is nil", func(t *testing.T) {
-		origFetch := fetchConnectionPage
-		t.Cleanup(func() { fetchConnectionPage = origFetch })
+	setupConnectionCountHTTPMock := func(t *testing.T, statusCode int, body string) {
+		t.Helper()
+		origTokenFlag := utils.TokenFlag
+		origDefaultConfigPath := utils.DefaultConfigPath
+		t.Cleanup(func() {
+			utils.StopMockery(t)
+			utils.TokenFlag = origTokenFlag
+			utils.DefaultConfigPath = origDefaultConfigPath
+		})
 
-		var gotURL string
-		fetchConnectionPage = func(url string) (*connection.ConnectionPage, error) {
-			gotURL = url
-			return nil, nil
-		}
+		testContext := utils.InitTestEnvironment(t)
+		utils.TokenFlag = utils.GetToken(t)
+
+		httpmock.RegisterResponder("GET", testContext.BaseURL+"/"+connectionApiPath,
+			httpmock.NewStringResponder(statusCode, body))
+	}
+
+	t.Run("returns ErrInvalidAPIResponse for HTTP 200 null body", func(t *testing.T) {
+		setupConnectionCountHTTPMock(t, 200, "null")
 
 		_, err := executeConnectionCountCommand(t, []string{"--count"})
-		require.Equal(t, connectionApiPath, gotURL)
 		require.Error(t, err)
 
 		expectedErr := utils.ErrInvalidAPIResponse(fmt.Errorf("expected a connections page object, got nil (%s)", utils.ErrInvalidAPIResponseCode))
@@ -117,33 +125,22 @@ func TestConnectionCount(t *testing.T) {
 	})
 
 	t.Run("propagates fetch error", func(t *testing.T) {
-		origFetch := fetchConnectionPage
-		t.Cleanup(func() { fetchConnectionPage = origFetch })
-
-		expectedErr := utils.ErrFailRequest(errors.New("request failed"))
-		fetchConnectionPage = func(string) (*connection.ConnectionPage, error) {
-			return nil, expectedErr
-		}
+		setupConnectionCountHTTPMock(t, 500, "internal error")
 
 		_, err := executeConnectionCountCommand(t, []string{"--count"})
 		require.Error(t, err)
+
+		expectedErr := utils.ErrMesheryServerInternalError(errors.New("internal error"))
 		utils.AssertMeshkitErrorsEqual(t, err, expectedErr)
 	})
 
 	t.Run("displays total connection count from HTTP response", func(t *testing.T) {
-		testContext := utils.InitTestEnvironment(t)
-		t.Cleanup(func() { utils.StopMockery(t) })
-		origTokenFlag := utils.TokenFlag
-		t.Cleanup(func() { utils.TokenFlag = origTokenFlag })
-		utils.TokenFlag = utils.GetToken(t)
-
 		_, filename, _, ok := runtime.Caller(0)
 		require.True(t, ok)
 		fixturesDir := filepath.Join(filepath.Dir(filename), "fixtures")
 		apiResponse := utils.NewGoldenFile(t, "list.connection.api.response.golden", fixturesDir).Load()
 
-		httpmock.RegisterResponder("GET", testContext.BaseURL+"/"+connectionApiPath,
-			httpmock.NewStringResponder(200, apiResponse))
+		setupConnectionCountHTTPMock(t, 200, apiResponse)
 
 		out, err := executeConnectionCountCommand(t, []string{"--count"})
 		require.NoError(t, err)
