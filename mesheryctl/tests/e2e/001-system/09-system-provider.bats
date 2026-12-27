@@ -35,6 +35,20 @@ assert_provider_error() {
     assert_config_unchanged
 }
 
+assert_context_settings() {
+    local ctx="$1" endpoint="$2" platform="$3" expected_provider="${4:-}"
+    run "$MESHERYCTL_BIN" --config "$config" system context view -c "$ctx"
+    assert_success
+    assert_line "Current Context: $ctx"
+    assert_line "endpoint: $endpoint"
+    assert_line "platform: $platform"
+    if [[ -n "$expected_provider" ]]; then
+        assert_line "provider: $expected_provider"
+    else
+        refute_line --regexp '^provider:'
+    fi
+}
+
 # bats test_tags=system:provider
 @test "[cut=System][tg=Provider Management] mesheryctl system provider fails without a subcommand" {
     run "$MESHERYCTL_BIN" --config "$config" system provider
@@ -75,6 +89,7 @@ assert_provider_error() {
 
     run "$MESHERYCTL_BIN" --config "$config" system provider view --context alpha --all
     assert_success
+    # --context is a view-only override: it must not persist to the config.
     assert_output $'Context: alpha\nProvider: Local\n\nContext: local\nProvider: Meshery\n\nCurrent Context: alpha'
     assert_config_unchanged
 }
@@ -123,14 +138,10 @@ assert_provider_error() {
 
     run "$MESHERYCTL_BIN" --config "$config" system provider view --all
     assert_success
-    assert_output $'Context: alpha\nProvider: Local\n\nContext: local\nProvider: \n\nCurrent Context: local'
+    assert_output --regexp $'^Context: alpha\nProvider: Local\n\nContext: local\nProvider:[[:blank:]]*\n\nCurrent Context: local$'
 
-    run "$MESHERYCTL_BIN" --config "$config" system context view
-    assert_success
-    assert_line "Current Context: local"
-    assert_line "endpoint: http://localhost:9081"
-    assert_line "platform: docker"
-    refute_line --regexp '^provider:'
+    assert_context_settings "local" "http://localhost:9081" "docker"
+    assert_context_settings "alpha" "http://localhost:9082" "kubernetes" "Local"
 }
 
 # bats test_tags=system:provider
@@ -141,14 +152,10 @@ assert_provider_error() {
 
     run "$MESHERYCTL_BIN" --config "$config" system provider view --all
     assert_success
-    assert_output $'Context: alpha\nProvider: \n\nContext: local\nProvider: Meshery\n\nCurrent Context: local'
+    assert_output --regexp $'^Context: alpha\nProvider:[[:blank:]]*\n\nContext: local\nProvider: Meshery\n\nCurrent Context: local$'
 
-    run "$MESHERYCTL_BIN" --config "$config" system context view -c alpha
-    assert_success
-    assert_line "Current Context: alpha"
-    assert_line "endpoint: http://localhost:9082"
-    assert_line "platform: kubernetes"
-    refute_line --regexp '^provider:'
+    assert_context_settings "alpha" "http://localhost:9082" "kubernetes"
+    assert_context_settings "local" "http://localhost:9081" "docker" "Meshery"
 }
 
 # bats test_tags=system:provider
