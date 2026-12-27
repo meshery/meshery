@@ -144,7 +144,7 @@ func ErrGenerateInvalidModelVersions(invalid []modelVersion) error {
 		[]string{"Invalid model version generated"},
 		[]string{"registry generate wrote model version directories that are not semantic versions"},
 		[]string{"The model's source URL does not point at a released version", "The registrant derived the version from a URL path segment or file name that is not a version"},
-		[]string{"Point the model's source URL at a released version; for GitHub sources use git://github.com/<owner>/<repo>/<branch>/<path>", "Remove the generated model version directories before regenerating"})
+		[]string{"Point the model's source URL at a released version; for GitHub sources use git://github.com/<owner>/<repo>/<branch>/<path>", "Fix the model's source URL so its version resolves to a semantic version, then rerun `mesheryctl registry generate`"})
 	meshErr.ProbableCause = append([]string{fmt.Sprintf("These model versions are not semantic versions: %s", strings.Join(pairs, ", "))}, meshErr.ProbableCause...)
 	return meshErr
 }

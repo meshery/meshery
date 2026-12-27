@@ -4799,7 +4799,7 @@
       ],
       "suggestedRemediation": [
         "Point the model's source URL at a released version; for GitHub sources use git://github.com/\u003cowner\u003e/\u003crepo\u003e/\u003cbranch\u003e/\u003cpath\u003e",
-        "Remove the generated model version directories before regenerating"
+        "Fix the model's source URL so its version resolves to a semantic version, then rerun `mesheryctl registry generate`"
       ]
     },
     {
