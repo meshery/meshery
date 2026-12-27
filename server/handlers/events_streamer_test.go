@@ -1059,15 +1059,16 @@ func TestBulkUpdateEventStatusHTTPContract(t *testing.T) {
 		name                  string
 		ids                   func(string, string, string) string
 		wantStatus            int
+		wantCode              string
 		wantFirst, wantSecond events.EventStatus
 	}{
-		{"unknown", func(_, _, missing string) string { return fmt.Sprintf(`[%q]`, missing) }, http.StatusNotFound, events.Unread, events.Unread},
-		{"mixed", func(first, _, missing string) string { return fmt.Sprintf(`[%q,%q]`, first, missing) }, http.StatusOK, events.Read, events.Unread},
-		{"all existing", func(first, second, _ string) string { return fmt.Sprintf(`[%q,%q]`, first, second) }, http.StatusOK, events.Read, events.Read},
-		{"idempotent", func(first, _, _ string) string { return fmt.Sprintf(`[%q]`, first) }, http.StatusOK, events.Read, events.Unread},
-		{"duplicate", func(first, _, _ string) string { return fmt.Sprintf(`[%q,%q]`, first, first) }, http.StatusOK, events.Read, events.Unread},
-		{"empty", func(_, _, _ string) string { return `[]` }, http.StatusBadRequest, events.Unread, events.Unread},
-		{"nil", func(_, _, _ string) string { return `null` }, http.StatusBadRequest, events.Unread, events.Unread},
+		{"unknown", func(_, _, missing string) string { return fmt.Sprintf(`[%q]`, missing) }, http.StatusNotFound, ErrBulkUpdateEventCode, events.Unread, events.Unread},
+		{"mixed", func(first, _, missing string) string { return fmt.Sprintf(`[%q,%q]`, first, missing) }, http.StatusOK, "", events.Read, events.Unread},
+		{"all existing", func(first, second, _ string) string { return fmt.Sprintf(`[%q,%q]`, first, second) }, http.StatusOK, "", events.Read, events.Read},
+		{"idempotent", func(first, _, _ string) string { return fmt.Sprintf(`[%q]`, first) }, http.StatusOK, "", events.Read, events.Unread},
+		{"duplicate", func(first, _, _ string) string { return fmt.Sprintf(`[%q,%q]`, first, first) }, http.StatusOK, "", events.Read, events.Unread},
+		{"empty", func(_, _, _ string) string { return `[]` }, http.StatusBadRequest, models.ErrInvalidEventDataCode, events.Unread, events.Unread},
+		{"nil", func(_, _, _ string) string { return `null` }, http.StatusBadRequest, models.ErrInvalidEventDataCode, events.Unread, events.Unread},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
@@ -1094,6 +1095,9 @@ func TestBulkUpdateEventStatusHTTPContract(t *testing.T) {
 			if rec.Code != tc.wantStatus {
 				t.Fatalf("status = %d, want %d; body=%s", rec.Code, tc.wantStatus, rec.Body.String())
 			}
+			if tc.wantCode != "" {
+				assertBulkStatusErrorBody(t, rec.Body.Bytes(), tc.wantCode)
+			}
 			for _, expected := range []struct {
 				id     uuid.UUID
 				status events.EventStatus
@@ -1107,6 +1111,26 @@ func TestBulkUpdateEventStatusHTTPContract(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// assertBulkStatusErrorBody pins the MeshKit code in the error body, so dropping
+// the code or remediation fields fails here instead of passing a status-only check.
+func assertBulkStatusErrorBody(t *testing.T, body []byte, wantCode string) {
+	t.Helper()
+	var got struct {
+		Error                string   `json:"error"`
+		Code                 string   `json:"code"`
+		SuggestedRemediation []string `json:"suggestedRemediation"`
+	}
+	if err := json.Unmarshal(body, &got); err != nil {
+		t.Fatalf("decode error body %q: %v", body, err)
+	}
+	if got.Code != wantCode {
+		t.Errorf("error body code = %q, want %q (body=%s)", got.Code, wantCode, body)
+	}
+	if got.Error == "" {
+		t.Errorf("error body has no error message (body=%s)", body)
 	}
 }
 
@@ -1128,6 +1152,7 @@ func TestBulkUpdateEventStatusUnrelatedProviderError(t *testing.T) {
 	}{
 		{"untagged database error", stderrors.New("database unavailable"), http.StatusInternalServerError},
 		{"remote unauthorized", models.ErrPost(stderrors.New("unauthorized"), "bulk event status", http.StatusUnauthorized), http.StatusUnauthorized},
+		{"remote throttled", models.ErrPost(stderrors.New("throttled"), "bulk event status", http.StatusTooManyRequests), http.StatusTooManyRequests},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			provider := &bulkStatusErrorProvider{DefaultLocalProvider: &models.DefaultLocalProvider{}, err: tc.err}
@@ -1137,6 +1162,7 @@ func TestBulkUpdateEventStatusUnrelatedProviderError(t *testing.T) {
 			if rec.Code != tc.want {
 				t.Fatalf("status = %d, want %d; body=%s", rec.Code, tc.want, rec.Body.String())
 			}
+			assertBulkStatusErrorBody(t, rec.Body.Bytes(), ErrBulkUpdateEventCode)
 		})
 	}
 }
@@ -1154,6 +1180,7 @@ func TestBulkUpdateEventStatusDatabaseFailure(t *testing.T) {
 	if rec.Code != http.StatusInternalServerError {
 		t.Fatalf("database failure status = %d, want 500; body=%s", rec.Code, rec.Body.String())
 	}
+	assertBulkStatusErrorBody(t, rec.Body.Bytes(), ErrBulkUpdateEventCode)
 }
 
 // TestBulkUpdateEventStatus_EmptyOrMalformed verifies that BulkUpdateEventStatus returns 400 on malformed or empty payloads.

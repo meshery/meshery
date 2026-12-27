@@ -2617,8 +2617,12 @@ func (l *RemoteProvider) BulkUpdateEventStatus(token string, eventIDs []*core.Uu
 	}
 
 	if resp.StatusCode != http.StatusOK {
-		l.Log.Error(ErrPost(fmt.Errorf("error bulk updating event status with the remote provider"), "event status", resp.StatusCode))
-		return ErrPost(fmt.Errorf("error bulk updating event status with the remote provider"), "event status", resp.StatusCode)
+		providerErr := ErrPost(fmt.Errorf("error bulk updating event status with the remote provider"), "event status", resp.StatusCode)
+		if resp.StatusCode == http.StatusTooManyRequests {
+			providerErr = httputil.WithProviderRetryAfter(providerErr, resp.Header.Get("Retry-After"))
+		}
+		l.Log.Error(providerErr)
+		return providerErr
 	}
 
 	l.Log.Info("Bulk event status updated successfully in remote provider.")

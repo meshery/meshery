@@ -66,15 +66,16 @@ func TestBulkUpdateEventStatusContract(t *testing.T) {
 		ids                   func(uuid.UUID, uuid.UUID, uuid.UUID) []*core.Uuid
 		wantError             bool
 		wantNotFound          bool
+		wantErrorCode         string
 		wantFirst, wantSecond events.EventStatus
 	}{
-		{"unknown", func(_, _, missing uuid.UUID) []*core.Uuid { return []*core.Uuid{&missing} }, true, true, events.Unread, events.Unread},
-		{"mixed", func(first, _, missing uuid.UUID) []*core.Uuid { return []*core.Uuid{&first, &missing} }, false, false, events.Read, events.Unread},
-		{"empty", func(_, _, _ uuid.UUID) []*core.Uuid { return []*core.Uuid{} }, true, false, events.Unread, events.Unread},
-		{"nil", func(_, _, _ uuid.UUID) []*core.Uuid { return nil }, true, false, events.Unread, events.Unread},
-		{"all existing", func(first, second, _ uuid.UUID) []*core.Uuid { return []*core.Uuid{&first, &second} }, false, false, events.Read, events.Read},
-		{"idempotent", func(first, _, _ uuid.UUID) []*core.Uuid { return []*core.Uuid{&first} }, false, false, events.Read, events.Unread},
-		{"duplicate", func(first, _, _ uuid.UUID) []*core.Uuid { return []*core.Uuid{&first, &first} }, false, false, events.Read, events.Unread},
+		{"unknown", func(_, _, missing uuid.UUID) []*core.Uuid { return []*core.Uuid{&missing} }, true, true, "", events.Unread, events.Unread},
+		{"mixed", func(first, _, missing uuid.UUID) []*core.Uuid { return []*core.Uuid{&first, &missing} }, false, false, "", events.Read, events.Unread},
+		{"empty", func(_, _, _ uuid.UUID) []*core.Uuid { return []*core.Uuid{} }, true, false, ErrInvalidEventDataCode, events.Unread, events.Unread},
+		{"nil", func(_, _, _ uuid.UUID) []*core.Uuid { return nil }, true, false, ErrInvalidEventDataCode, events.Unread, events.Unread},
+		{"all existing", func(first, second, _ uuid.UUID) []*core.Uuid { return []*core.Uuid{&first, &second} }, false, false, "", events.Read, events.Read},
+		{"idempotent", func(first, _, _ uuid.UUID) []*core.Uuid { return []*core.Uuid{&first} }, false, false, "", events.Read, events.Unread},
+		{"duplicate", func(first, _, _ uuid.UUID) []*core.Uuid { return []*core.Uuid{&first, &first} }, false, false, "", events.Read, events.Unread},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			provider, db := newTestProviderWithEventDB(t)
@@ -93,6 +94,13 @@ func TestBulkUpdateEventStatusContract(t *testing.T) {
 			}
 			if tc.wantNotFound && httputil.StatusForProviderError(err, 0) != http.StatusNotFound {
 				t.Fatalf("error = %v, want not found", err)
+			}
+			// An any-error assertion would also accept ErrResultNotFound or a
+			// database failure here, so pin the specific invalid-input code.
+			if tc.wantErrorCode != "" {
+				if got := meshkiterrors.GetCode(err); got != tc.wantErrorCode {
+					t.Fatalf("error code = %q, want %q (error = %v)", got, tc.wantErrorCode, err)
+				}
 			}
 			for _, expected := range []struct {
 				id     uuid.UUID
