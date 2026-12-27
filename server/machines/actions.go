@@ -3,6 +3,7 @@ package machines
 import (
 	"context"
 	"fmt"
+	"net/url"
 
 	"github.com/meshery/schemas/models/core"
 
@@ -152,8 +153,12 @@ func (da *DefaultRegisterAction) ExecuteOnExit(ctx context.Context, machineCtx i
 // skipCredentialVerification is read from the connect request; when it is
 // set, the connection moves to connected without a check.
 type HealthCheckedConnectAction struct {
-	Check func(ctx context.Context, metadata, secret map[string]interface{}) error
+	Check HealthCheck
 }
+
+// HealthCheck checks the service described by a connection's metadata,
+// authenticated with its credential secret.
+type HealthCheck func(ctx context.Context, metadata, secret map[string]interface{}) error
 
 func (ca *HealthCheckedConnectAction) ExecuteOnEntry(ctx context.Context, machineCtx interface{}, data interface{}) (EventType, *events.Event, error) {
 	return NoOp, nil, nil
@@ -177,7 +182,8 @@ func (ca *HealthCheckedConnectAction) Execute(ctx context.Context, machineCtx in
 		return NoOp, eventBuilder.WithMetadata(map[string]interface{}{"error": err}).Build(), err
 	}
 
-	if err := ca.Check(ctx, connection.Metadata, secret); err != nil {
+	if ca.Check(ctx, connection.Metadata, secret) != nil {
+		err := ErrConnectionHealthCheck(URLOrigin(connection.Metadata["url"]))
 		return NoOp, eventBuilder.WithMetadata(map[string]interface{}{"error": err}).Build(), err
 	}
 	return NoOp, nil, nil
@@ -185,6 +191,19 @@ func (ca *HealthCheckedConnectAction) Execute(ctx context.Context, machineCtx in
 
 func (ca *HealthCheckedConnectAction) ExecuteOnExit(ctx context.Context, machineCtx interface{}, data interface{}) (EventType, *events.Event, error) {
 	return NoOp, nil, nil
+}
+
+// URLOrigin returns the scheme and host of rawURL for a message. A URL the
+// user entered can carry credentials in its user info, path or query, and none
+// of those may reach a log, an event or a response; neither may a health check
+// error, which can quote the URL.
+func URLOrigin(rawURL interface{}) string {
+	s, _ := rawURL.(string)
+	u, err := url.Parse(s)
+	if err != nil || u.Host == "" {
+		return "a URL that could not be read"
+	}
+	return u.Scheme + "://" + u.Host
 }
 
 // StoredConnection returns the stored connection with the given id and the

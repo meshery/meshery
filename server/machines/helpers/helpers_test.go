@@ -3,7 +3,6 @@ package helpers
 import (
 	"context"
 	"errors"
-	"reflect"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -12,6 +11,8 @@ import (
 	"github.com/gofrs/uuid"
 	"github.com/meshery/meshery/server/machines"
 	"github.com/meshery/meshery/server/machines/kubernetes"
+	"github.com/meshery/meshery/server/models"
+	"github.com/meshery/meshery/server/models/connections"
 	"github.com/meshery/meshkit/logger"
 	"github.com/meshery/meshkit/models/events"
 	"github.com/meshery/schemas/models/core"
@@ -84,40 +85,58 @@ func TestGetMachineCoversEveryDefinitionKind(t *testing.T) {
 		t.Fatalf("logger.New() error = %v", err)
 	}
 
-	tests := []struct {
-		kind string
-		// The register and connect flow tests in the handlers package pin
-		// the actions of grafana, prometheus and github. The kinds they do
-		// not reach move to connected with the default no-op action.
-		wantConnectAction machines.Action
-	}{
-		{kind: "kubernetes"},
-		{kind: "grafana"},
-		{kind: "prometheus"},
-		{kind: "github"},
-		{kind: "artifacthub", wantConnectAction: &machines.DefaultAction{}},
-		// Any other definition-backed kind must resolve too, not error.
-		{kind: "some-future-kind", wantConnectAction: &machines.DefaultAction{}},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.kind, func(t *testing.T) {
-			mch, err := getMachine(machines.DISCOVERED, tt.kind, connID, userID, log, nil)
+	for _, kind := range []string{"kubernetes", "grafana", "prometheus", "github", "artifacthub", "some-future-kind"} {
+		t.Run(kind, func(t *testing.T) {
+			mch, err := getMachine(machines.DISCOVERED, kind, connID, userID, log, nil)
 			if err != nil {
-				t.Fatalf("getMachine(%q) error = %v, want nil", tt.kind, err)
+				t.Fatalf("getMachine(%q) error = %v, want nil", kind, err)
 			}
 			if mch == nil {
-				t.Fatalf("getMachine(%q) returned a nil machine", tt.kind)
+				t.Fatalf("getMachine(%q) returned a nil machine", kind)
+			}
+		})
+	}
+}
+
+// A kind without a connect check is stored as registered by Register and moves
+// to connected on Connect, the statuses the connection definitions'
+// transitionMap lists.
+func TestKindWithoutCheckRegistersThenConnects(t *testing.T) {
+	for _, kind := range []string{"artifacthub", "some-future-kind"} {
+		t.Run(kind, func(t *testing.T) {
+			f := newDiscoveryFlow(t)
+			id := core.Uuid(uuid.Must(uuid.NewV4()))
+			userID := f.data.MeshsyncDataHandler.UserID
+			ctx := context.WithValue(context.Background(), models.UserCtxKey, &models.User{ID: userID})
+			ctx = context.WithValue(ctx, models.TokenCtxKey, "")
+			inst, err := InitializeMachineWithContext(nil, ctx, id, userID, nil, f.log, f.provider, machines.DISCOVERED, kind, nil)
+			if err != nil {
+				t.Fatalf("InitializeMachineWithContext() error = %v", err)
+			}
+			payload := connections.ConnectionPayload{
+				ID:       id,
+				Kind:     kind,
+				Name:     "my-" + kind,
+				MetaData: map[string]interface{}{"url": "http://127.0.0.1:1"},
 			}
 
-			if tt.wantConnectAction == nil {
-				return
-			}
-			if got, want := reflect.TypeOf(mch.States[machines.REGISTERED].Action), reflect.TypeOf(&machines.DefaultRegisterAction{}); got != want {
-				t.Fatalf("getMachine(%q) REGISTERED action = %v, want %v", tt.kind, got, want)
-			}
-			if got, want := reflect.TypeOf(mch.States[machines.CONNECTED].Action), reflect.TypeOf(tt.wantConnectAction); got != want {
-				t.Fatalf("getMachine(%q) CONNECTED action = %v, want %v", tt.kind, got, want)
+			for _, step := range []struct {
+				event machines.EventType
+				want  connections.ConnectionStatus
+			}{
+				{machines.Register, connections.REGISTERED},
+				{machines.Connect, connections.CONNECTED},
+			} {
+				if _, err := inst.SendEvent(ctx, step.event, payload); err != nil {
+					t.Fatalf("SendEvent(%s) error = %v", step.event, err)
+				}
+				stored, _, err := f.provider.GetConnectionByID("", id)
+				if err != nil {
+					t.Fatalf("read connection after %s: %v", step.event, err)
+				}
+				if stored.Status != step.want {
+					t.Fatalf("status after %s = %q, want %q", step.event, stored.Status, step.want)
+				}
 			}
 		})
 	}

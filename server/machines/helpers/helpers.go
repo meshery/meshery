@@ -72,31 +72,23 @@ func getMachine(initialState machines.StateType, mtype, id string, userID core.U
 	mch.States[machines.REGISTERED] = *register.RegisterAction(&machines.DefaultRegisterAction{})
 
 	connect := mch.States[machines.CONNECTED]
-	mch.States[machines.CONNECTED] = *connect.RegisterAction(connectActionForKind(mtype))
+	var connectAction machines.Action = &machines.DefaultAction{}
+	if check := healthCheckForKind(mtype); check != nil {
+		connectAction = &machines.HealthCheckedConnectAction{Check: check}
+	}
+	mch.States[machines.CONNECTED] = *connect.RegisterAction(connectAction)
 
 	return mch, nil
 }
 
-// connectActionForKind returns the action that checks a connection of the
-// kind before it moves to connected.
-func connectActionForKind(mtype string) machines.Action {
+// healthCheckForKind returns the check a connection of the kind must pass
+// before it is connected, or nil for a kind without one.
+func healthCheckForKind(mtype string) machines.HealthCheck {
 	switch mtype {
 	case "grafana":
-		return &machines.HealthCheckedConnectAction{Check: grafana.CheckHealth}
+		return grafana.CheckHealth
 	case "prometheus":
-		return &machines.HealthCheckedConnectAction{Check: prometheus.CheckHealth}
-	}
-	return &machines.DefaultAction{}
-}
-
-// checkReachable runs the check that connecting a connection of the kind runs,
-// on the given metadata and credential secret. A kind without a check passes.
-func checkReachable(ctx context.Context, mtype string, metadata, secret map[string]interface{}) error {
-	switch mtype {
-	case "grafana":
-		return grafana.CheckHealth(ctx, metadata, secret)
-	case "prometheus":
-		return prometheus.CheckHealth(ctx, metadata, secret)
+		return prometheus.CheckHealth
 	}
 	return nil
 }

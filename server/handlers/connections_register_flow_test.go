@@ -6,18 +6,23 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/gofrs/uuid"
 	"github.com/meshery/meshery/server/machines"
 	"github.com/meshery/meshery/server/models"
 	"github.com/meshery/meshery/server/models/connections"
 	"github.com/meshery/meshkit/database"
+	"github.com/meshery/meshkit/logger"
 	"github.com/meshery/meshkit/models/events"
 	"github.com/meshery/schemas/models/core"
 	connectionv1beta3 "github.com/meshery/schemas/models/v1beta3/connection"
+	"github.com/sirupsen/logrus"
 )
 
 // registrationFlow sends registration events through
@@ -63,8 +68,8 @@ func newRegistrationFlow(t *testing.T) *registrationFlow {
 	}
 }
 
-// send posts the event with the given status and returns the response code.
-func (f *registrationFlow) send(status connectionv1beta3.ConnectionRegistrationEventStatus, event connectionv1beta3.ConnectionRegistrationEvent) int {
+// send posts the event with the given status and returns the response.
+func (f *registrationFlow) send(status connectionv1beta3.ConnectionRegistrationEventStatus, event connectionv1beta3.ConnectionRegistrationEvent) *httptest.ResponseRecorder {
 	f.t.Helper()
 	event.Status = status
 	body, err := json.Marshal(event)
@@ -76,17 +81,17 @@ func (f *registrationFlow) send(status connectionv1beta3.ConnectionRegistrationE
 	req := httptest.NewRequest(http.MethodPost, "/api/integrations/connections/register", bytes.NewReader(body)).WithContext(ctx)
 	rec := httptest.NewRecorder()
 	f.h.ProcessConnectionRegistration(rec, req, nil, f.user, f.provider)
-	return rec.Code
+	return rec
 }
 
 func (f *registrationFlow) register(event connectionv1beta3.ConnectionRegistrationEvent) int {
 	f.t.Helper()
-	return f.send(connectionv1beta3.ConnectionRegistrationEventStatusRegister, event)
+	return f.send(connectionv1beta3.ConnectionRegistrationEventStatusRegister, event).Code
 }
 
 func (f *registrationFlow) connect(event connectionv1beta3.ConnectionRegistrationEvent) int {
 	f.t.Helper()
-	return f.send(connectionv1beta3.ConnectionRegistrationEventStatusConnect, event)
+	return f.send(connectionv1beta3.ConnectionRegistrationEventStatusConnect, event).Code
 }
 
 func (f *registrationFlow) stored(id core.Uuid) *connections.Connection {
@@ -385,5 +390,75 @@ func TestConnectFailsWhenTheLinkedCredentialIsGone(t *testing.T) {
 	}
 	if got := f.stored(id).Status; got != connections.REGISTERED {
 		t.Fatalf("status = %q, want %q", got, connections.REGISTERED)
+	}
+}
+
+// A stored URL can carry credentials as its user name, in its query, or in a
+// form that does not parse. A failed connect must not repeat them in the
+// response, the logs or the persisted event.
+func TestConnectFailureDoesNotExposeCredentialsInTheURL(t *testing.T) {
+	origin := unreachableURL(t)
+	host := strings.TrimPrefix(origin, "http://")
+	for name, tc := range map[string]struct{ url, wantNamed string }{
+		"unreachable": {"http://user-token@" + host + "/?token=query-token", origin},
+		"unparseable": {"http://user-token@" + host + "x/?token=query-token", "a URL that could not be read"},
+	} {
+		for _, kind := range []string{"grafana", "prometheus"} {
+			t.Run(kind+" "+name, func(t *testing.T) {
+				f := newRegistrationFlow(t)
+				logFile, err := os.Create(filepath.Join(t.TempDir(), "server.log"))
+				if err != nil {
+					t.Fatalf("create log file: %v", err)
+				}
+				t.Cleanup(func() { _ = logFile.Close() })
+				f.h.log, err = logger.New("test", logger.Options{LogLevel: int(logrus.DebugLevel), Output: logFile})
+				if err != nil {
+					t.Fatalf("create logger: %v", err)
+				}
+				id := core.Uuid(uuid.Must(uuid.NewV4()))
+				event := telemetryEvent(id, kind, tc.url, "secret")
+
+				if code := f.register(event); code != http.StatusOK {
+					t.Fatalf("register status = %d, want %d", code, http.StatusOK)
+				}
+				rec := f.send(connectionv1beta3.ConnectionRegistrationEventStatusConnect, event)
+				if rec.Code == http.StatusOK {
+					t.Fatal("connect succeeded, want an error")
+				}
+
+				var persisted []events.Event
+				for deadline := time.Now().Add(5 * time.Second); len(persisted) == 0; time.Sleep(10 * time.Millisecond) {
+					if time.Now().After(deadline) {
+						t.Fatal("the failed connect persisted no event")
+					}
+					if err := f.db.Find(&persisted).Error; err != nil {
+						t.Fatalf("list events: %v", err)
+					}
+				}
+				eventJSON, err := json.Marshal(persisted)
+				if err != nil {
+					t.Fatalf("marshal events: %v", err)
+				}
+				logs, err := os.ReadFile(logFile.Name())
+				if err != nil {
+					t.Fatalf("read logs: %v", err)
+				}
+
+				for where, text := range map[string]string{
+					"response": rec.Body.String(),
+					"event":    string(eventJSON),
+					"logs":     string(logs),
+				} {
+					if !strings.Contains(text, tc.wantNamed) {
+						t.Errorf("%s = %s, want it to name %q", where, text, tc.wantNamed)
+					}
+					for _, token := range []string{"user-token", "query-token"} {
+						if strings.Contains(text, token) {
+							t.Errorf("%s carries %s: %s", where, token, text)
+						}
+					}
+				}
+			})
+		}
 	}
 }
