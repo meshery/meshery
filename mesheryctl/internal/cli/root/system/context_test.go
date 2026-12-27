@@ -298,6 +298,126 @@ func TestContextDeleteCmd(t *testing.T) {
 	}
 }
 
+func TestContextDeleteCmdNonInteractive(t *testing.T) {
+	_, filename, _, ok := runtime.Caller(0)
+	if !ok {
+		t.Fatal("Not able to get current working directory")
+	}
+	fixture := filepath.Join(filepath.Dir(filename), "fixtures/.meshery/TestContext.yaml")
+
+	// fixture contexts: local (current), local2; extraContext adds local3
+	tests := []struct {
+		name          string
+		args          []string
+		extraContext  bool
+		onlyContext   bool
+		wantErr       string
+		wantCurrent   string
+		wantRemaining []string
+	}{
+		{
+			name:          "--yes on current context switches to the only other context",
+			args:          []string{"context", "delete", "local", "-y"},
+			wantCurrent:   "local2",
+			wantRemaining: []string{"local2"},
+		},
+		{
+			name:          "--yes on current context without --set fails when several contexts remain",
+			args:          []string{"context", "delete", "local", "-y"},
+			extraContext:  true,
+			wantErr:       "--set <context> is required with --yes when deleting the current context (available: local2, local3)",
+			wantCurrent:   "local",
+			wantRemaining: []string{"local", "local2", "local3"},
+		},
+		{
+			name:          "--yes on the only context fails without deleting it",
+			args:          []string{"context", "delete", "local", "-y"},
+			onlyContext:   true,
+			wantErr:       "cannot delete the only context; create another context first",
+			wantCurrent:   "local",
+			wantRemaining: []string{"local"},
+		},
+		{
+			name:          "--set naming no context fails when deleting a non-current context",
+			args:          []string{"context", "delete", "local2", "--set", "nonexistent", "-y"},
+			wantErr:       "new context wrongly set",
+			wantCurrent:   "local",
+			wantRemaining: []string{"local", "local2"},
+		},
+		{
+			name:          "--set on a non-current context keeps the current context",
+			args:          []string{"context", "delete", "local2", "--set", "local3", "-y"},
+			extraContext:  true,
+			wantCurrent:   "local",
+			wantRemaining: []string{"local", "local3"},
+		},
+		{
+			name:          "--set matches context names case-insensitively",
+			args:          []string{"context", "delete", "local", "--set", "Local2", "-y"},
+			extraContext:  true,
+			wantCurrent:   "local2",
+			wantRemaining: []string{"local2", "local3"},
+		},
+	}
+
+	mesheryctlflags.InitValidators(SystemCmd)
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			resetVariables()
+			configuration = nil
+			utils.SilentFlag = false
+			contextDeleteFlags.Set = ""
+			t.Cleanup(func() {
+				utils.SilentFlag = false
+				contextDeleteFlags.Set = ""
+			})
+
+			cfgPath := filepath.Join(t.TempDir(), "config.yaml")
+			if err := utils.Populate(fixture, cfgPath); err != nil {
+				t.Fatal(err)
+			}
+			utils.SetupCustomContextEnv(t, cfgPath)
+			if tt.extraContext {
+				viper.Set("contexts.local3", map[string]any{"endpoint": "http://localhost:9081", "platform": "docker"})
+				if err := viper.WriteConfig(); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if tt.onlyContext {
+				contexts := viper.GetStringMap("contexts")
+				delete(contexts, "local2")
+				viper.Set("contexts", contexts)
+				if err := viper.WriteConfig(); err != nil {
+					t.Fatal(err)
+				}
+			}
+
+			buf := utils.SetupMeshkitLoggerTesting(t, false)
+			SystemCmd.SetOut(buf)
+			SystemCmd.SetErr(buf)
+			SystemCmd.SetArgs(tt.args)
+			err := SystemCmd.Execute()
+			if tt.wantErr != "" {
+				assert.Error(t, err)
+				assert.Equal(t, tt.wantErr, meshkiterrors.GetLDescription(err))
+			} else {
+				assert.NoError(t, err)
+			}
+
+			saved := viper.New()
+			saved.SetConfigFile(cfgPath)
+			if err := saved.ReadInConfig(); err != nil {
+				t.Fatal(err)
+			}
+			assert.Equal(t, tt.wantCurrent, saved.GetString("current-context"))
+			for _, name := range tt.wantRemaining {
+				assert.True(t, saved.IsSet("contexts."+name), "context %q should remain", name)
+			}
+			assert.Len(t, saved.GetStringMap("contexts"), len(tt.wantRemaining))
+		})
+	}
+}
+
 func TestContextCreateCmd(t *testing.T) {
 	// get current directory
 	_, filename, _, ok := runtime.Caller(0)

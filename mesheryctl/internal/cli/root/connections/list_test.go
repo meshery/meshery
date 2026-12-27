@@ -128,6 +128,15 @@ func TestConnectionListCmd(t *testing.T) {
 			IsOutputGolden:   false,
 			ExpectedError:    utils.ErrFlagsInvalid(fmt.Errorf("Invalid value for --pagesize '-1'")),
 		},
+		{
+			Name:             "given --pagesize above 100 when running mesheryctl connection list then an invalid flag error is returned",
+			Args:             []string{"list", "--pagesize", "101"},
+			ExpectedResponse: "",
+			Fixture:          "list.connection.api.response.golden",
+			ExpectError:      true,
+			IsOutputGolden:   false,
+			ExpectedError:    utils.ErrFlagsInvalid(fmt.Errorf("Invalid value for --pagesize '101'")),
+		},
 	}
 
 	mesheryctlflags.InitValidators(ConnectionsCmd)

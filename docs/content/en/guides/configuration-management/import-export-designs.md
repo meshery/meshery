@@ -59,7 +59,8 @@ For example, to import a Kubernetes manifest:
 mesheryctl design import -f ./app-deployment.yaml -n my-app
 ```
 
-`mesheryctl` prints the new design's name and ID.
+`mesheryctl` prints the new design's name and an ID shortened to eight characters.
+Run `mesheryctl design list` to find the full design ID.
 {{< /tabs >}}
 
 ### Disabled resources in a Helm chart
@@ -92,7 +93,9 @@ as well. Deleting shop will take the worker down with it.
 **I've imported the chart and there's no worker. Will it show up if I open
 the design again?**
 
-No. Look for `metadata.helmDiscoveryIncomplete` in the design.
+No. Did the import end with a warning that some disabled resources
+may be missing? Open the notification to see why. You can also look
+for `metadata.helmDiscoveryIncomplete` in the design.
 Did you get `true` there? See how far you get with `helm template`
 and the same settings in the values file. Say you can turn on
 the worker but as soon as you set `debugging.enabled` to `true`
@@ -241,7 +244,7 @@ Meshery UI | fa fa-desktop
 | **Meshery Design (yaml)** | A complete Meshery design, including embedded images. Use it for backups or to move a design to another Meshery Server without losing anything. |
 | **Meshery Design (OCI image)** | The design as an OCI image that you can push to and pull from a container registry. |
 | **Kubernetes Manifest (yaml)** | The design's Kubernetes resources as a plain manifest, for use with `kubectl` or other tools. |
-| **Helm Chart (tar.gz)** | The design packaged as a Helm chart. |
+| **Helm Chart (tar.gz)** | The design's deployable Kubernetes resources packaged as a Helm chart. |
 
 The Designs page shows a progress indicator while retrieving a design from either the grid or table view and announces success only after retrieval finishes. This notification means the file was passed to the browser for saving; it does not confirm that it was saved to disk. When downloading multiple designs from a workspace, the progress indicator stays visible until every retrieval finishes or fails, and only successful retrievals produce success notifications.
 
@@ -258,16 +261,24 @@ mesheryctl design export <design-name-or-ID> [--type <type>] [-o <directory>]
     - `oci`: the design as an OCI image.
 - `-o` is the directory to save the file in. The default is the current directory.
 
-For example, to export a design as an OCI image into `./exports`:
+Run the command for the format you need:
 
 ```bash
-mesheryctl design export my-app --type oci -o ./exports
+# Export the current Meshery design as YAML.
+mesheryctl design export my-app --type current
+
+# Export the current design as an OCI image.
+mesheryctl design export my-app --type oci
+
+# Retrieve the source file for a design imported from a Helm chart.
+mesheryctl design export my-helm-design --type original
 ```
 
-To export a design as a Helm chart or a Kubernetes manifest, use Meshery UI.
+To generate a Helm chart or a Kubernetes manifest from your current design, use the Meshery UI.
 {{< /tabs >}}
 
 ## See also
 
+- [Publishing to the Meshery Catalog]({{< ref "concepts/architecture/catalog/index.md#publish-a-design-to-the-meshery-catalog" >}})
 - [Creating a Meshery Design]({{< ref "guides/configuration-management/creating-a-meshery-design/index.md" >}})
 - [`mesheryctl design` reference]({{< ref "reference/mesheryctl/design/_index.md" >}})

@@ -139,11 +139,18 @@ When the check fails on a pull request, `.github/workflows/no-mistakes-failure-h
 
 Agents drive the pipeline with `.agents/skills/no-mistakes/SKILL.md`. A clone without a `no-mistakes` remote needs `no-mistakes init` once, then `no-mistakes axi run --intent "<goal>"`.
 
-Human contributors should follow the step-by-step setup and daily usage guide under [Running the pre-landing Quality Gate (No-Mistakes)]({{< ref "project/contributing/_index.md#no-mistakes-quality-gate" >}}).
+Human contributors should follow the step-by-step setup and daily usage guide under [Running the pre-landing Quality Gate (No-Mistakes)]({{< ref "project/contributing/_index.md#no-mistakes-quality-gate" >}}). Contributors without a paid agent plan can use one of the [free agent options]({{< ref "project/contributing/_index.md#no-mistakes-free-agents" >}}).
 
 ### Test result reporting (QA dashboard)
 
 Test results from across the Meshery ecosystem are published as [Allure](https://allurereport.org/) reports on the QA dashboard at [qa.meshery.io](https://qa.meshery.io). CI in each repository converts its test output to Allure results and commits them to the [`meshery/qa`](https://github.com/meshery/qa) repository, which regenerates and deploys the dashboard via GitHub Pages. Each report on the dashboard (Meshery, Mesheryctl, Kubernetes Connections, and extension reports) is a filtered view over one shared pool of results, selected by the **labels** on each result.
+
+To find end-to-end results from `master`, open the report for the client you tested:
+
+| Client | Where to find results |
+| --- | --- |
+| Meshery UI (Playwright) | Expand `meshery-ui` under **Results** in the [Meshery report](https://qa.meshery.io/meshery/). |
+| mesheryctl (BATS) | Open the [mesheryctl BATS report](https://qa.meshery.io/mesheryctl-bats/) for end-to-end tests only. |
 
 Result labels are injected at each test source:
 

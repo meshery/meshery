@@ -120,25 +120,26 @@ function PatternServiceForm({
                   Settings
                 </p>
                 {schemaSet?.workload?.description && (
-                  <label htmlFor="help-button">
-                    <Tooltip title={schemaSet?.workload?.description} interactive>
-                      <IconButton component="span">
-                        <HelpOutline width="22px" style={{ color: '#fff' }} height="22px" />
-                      </IconButton>
-                    </Tooltip>
-                  </label>
+                  <Tooltip title={schemaSet?.workload?.description} interactive describeChild>
+                    <IconButton type="button" aria-label="Help">
+                      <HelpOutline width="22px" style={{ color: '#fff' }} height="22px" />
+                    </IconButton>
+                  </Tooltip>
                 )}
-                <IconButton
-                  component="span"
-                  onClick={() =>
-                    // @ts-ignore
-                    reference.current.delete((settings) => ({
-                      settings,
-                    }))
-                  }
-                >
-                  <Delete width="22px" height="22px" style={{ color: '#FFF' }} />
-                </IconButton>
+                <Tooltip title="Delete component">
+                  <IconButton
+                    type="button"
+                    aria-label="Delete component"
+                    onClick={() =>
+                      // @ts-ignore
+                      reference.current.delete((settings) => ({
+                        settings,
+                      }))
+                    }
+                  >
+                    <Delete width="22px" height="22px" style={{ color: '#FFF' }} />
+                  </IconButton>
+                </Tooltip>
               </Toolbar>
             </AppBar>
             <SettingsForm />

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -136,6 +137,139 @@ func TestSearchBoards(t *testing.T) {
 	}
 }
 
+func TestSearchBoardsPagination(t *testing.T) {
+	for _, tc := range []struct {
+		name         string
+		count, pages int
+		failSecond   bool
+	}{
+		{"short page", 4999, 1, false},
+		{"full page then empty", 5000, 2, false},
+		{"full page then one", 5001, 2, false},
+		{"second page fails", 5001, 2, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			calls := 0
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				calls++
+				q := r.URL.Query()
+				page := q.Get("page")
+				if page == "" {
+					page = "1"
+				} // Grafana defaults to the first page.
+				if calls > tc.pages || q.Get("query") != "Operations" || q.Get("type") != "dash-db" || q.Get("limit") != "5000" || page != strconv.Itoa(calls) {
+					t.Errorf("unexpected request %d: %s", calls, r.URL)
+					w.WriteHeader(http.StatusBadRequest)
+					_, _ = fmt.Fprintln(w, "unexpected request")
+					return
+				}
+				if tc.failSecond && calls == 2 {
+					w.WriteHeader(http.StatusServiceUnavailable)
+					_, _ = fmt.Fprintln(w, "unavailable")
+					return
+				}
+				hits := make([]rawSearchHit, 0)
+				for i := (calls - 1) * 5000; i < min(calls*5000, tc.count); i++ {
+					hits = append(hits, rawSearchHit{UID: strconv.Itoa(i), Type: "dash-db"})
+				}
+				// The upstream page length includes filtered rows.
+				if calls == 2 && len(hits) > 0 {
+					// An insertion before page two can shift the last hit of page one.
+					hits = append([]rawSearchHit{{UID: "4999", Title: "later occurrence", Type: "dash-db"}}, hits...)
+				}
+				if calls == 1 {
+					hits[0].Type = "dash-folder"
+				}
+				_ = json.NewEncoder(w).Encode(hits)
+			}))
+			defer srv.Close()
+			boards, err := New(srv.URL, "", nil).SearchBoards(context.Background(), "Operations")
+			if calls != tc.pages {
+				t.Errorf("requests = %d, want %d", calls, tc.pages)
+			}
+			if tc.failSecond {
+				if StatusCode(err) != http.StatusServiceUnavailable || boards != nil {
+					t.Fatalf("wanted page-2 error and no partial result, got %v and %d boards", err, len(boards))
+				}
+				return
+			}
+			if err != nil || len(boards) != tc.count-1 {
+				t.Fatalf("got %d boards, err %v", len(boards), err)
+			}
+			for i, board := range boards {
+				if board.Title == "later occurrence" {
+					t.Fatal("repeated hit replaced the first occurrence")
+				}
+				if board.UID != strconv.Itoa(i+1) {
+					t.Fatalf("board %d has UID %q", i, board.UID)
+				}
+			}
+		})
+	}
+}
+
+func TestSearchBoardsResponseBudget(t *testing.T) {
+	const budget = 16 << 20
+	const emptyPage = `[]`
+	firstPage := "[" + strings.Repeat(`{"uid":"board","type":"dash-db"},`, 4999) + `{"uid":"last","type":"dash-db"}]`
+
+	for _, tc := range []struct {
+		name       string
+		remaining  int
+		secondPage string
+		status     int
+		oversized  bool
+	}{
+		{"empty page fits exactly", 2, emptyPage, http.StatusOK, false},
+		{"empty page exceeds budget", 0, emptyPage, http.StatusOK, true},
+		{"oversized body rejected before decoding", 2, "[invalid", http.StatusOK, true},
+		{"short error retains diagnostic", 0, "unavailable", http.StatusServiceUnavailable, false},
+		{"oversized diagnostic retains status", 0, strings.Repeat("x", budget+1), http.StatusServiceUnavailable, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch r.URL.Query().Get("page") {
+				case "1":
+					_, _ = fmt.Fprint(w, firstPage, strings.Repeat(" ", budget-tc.remaining-len(firstPage)))
+				case "2":
+					w.WriteHeader(tc.status)
+					_, _ = fmt.Fprint(w, tc.secondPage)
+				default:
+					t.Errorf("unexpected page request: %s", r.URL)
+					w.WriteHeader(http.StatusBadRequest)
+				}
+			}))
+			defer srv.Close()
+
+			boards, err := New(srv.URL, "", nil).SearchBoards(context.Background(), "")
+			if tc.status != http.StatusOK && !tc.oversized {
+				var upstream *apiError
+				if boards != nil || !errors.As(err, &upstream) || upstream.StatusCode != tc.status || upstream.Body != tc.secondPage || errors.Is(err, ErrResponseTooLarge) {
+					t.Fatalf("got %d boards and %v, want HTTP %d with diagnostic %q", len(boards), err, tc.status, tc.secondPage)
+				}
+				return
+			}
+			if !tc.oversized {
+				// The full page fixture contains two distinct UIDs.
+				if err != nil || len(boards) != 2 {
+					t.Fatalf("got %d boards and %v, want two unique boards", len(boards), err)
+				}
+				return
+			}
+			wantStatus := 0
+			if tc.status != http.StatusOK {
+				wantStatus = tc.status
+			}
+			if boards != nil || !errors.Is(err, ErrResponseTooLarge) || StatusCode(err) != wantStatus {
+				t.Fatalf("got %d boards, status %d and %v, want no boards, status %d and size error", len(boards), StatusCode(err), err, wantStatus)
+			}
+			if tc.status == http.StatusOK && !strings.Contains(err.Error(), "narrow the dashboard name filter") {
+				t.Errorf("search size error should explain how to narrow the search: %v", err)
+			}
+		})
+	}
+}
+
 func TestGetBoardNormalizesPanelsAndDatasources(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write([]byte(`{"dashboard":{
@@ -246,15 +380,22 @@ func TestCurrentValues(t *testing.T) {
 		{"empty string", `""`, nil},
 		{"single string", `"node-1"`, []string{"node-1"}},
 		{"multi value", `["node-1","node-2"]`, []string{"node-1", "node-2"}},
+		{"empty query entry", `[""]`, nil},
+		{"mixed query entries", `["", "node-1", "", "node-2"]`, []string{"node-1", "node-2"}},
 		{"empty array", `[]`, []string{}},
 		{"unexpected number", `5`, nil},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := currentValues(json.RawMessage(tc.raw)); !reflect.DeepEqual(got, tc.want) {
+			if got := currentValues(json.RawMessage(tc.raw), "query"); !reflect.DeepEqual(got, tc.want) {
 				t.Errorf("currentValues(%s) = %#v, want %#v", tc.raw, got, tc.want)
 			}
 		})
+	}
+	for _, raw := range []string{`""`, `[""]`} {
+		if got := currentValues(json.RawMessage(raw), "textbox"); !reflect.DeepEqual(got, []string{""}) {
+			t.Errorf("textbox currentValues(%s) = %#v, want one empty string", raw, got)
+		}
 	}
 }
 
@@ -303,9 +444,167 @@ func TestNormalizeBoardCollapsedRow(t *testing.T) {
 	if len(board.Panels) != 2 {
 		t.Fatalf("expected row dropped and its child recovered (2 panels), got %d: %+v", len(board.Panels), board.Panels)
 	}
+	if got := board.Panels[1].GridPos; got != (GridPos{X: 0, Y: 9, W: 6, H: 4}) {
+		t.Errorf("child of unpositioned header moved from its saved location: %+v", got)
+	}
 	titles := []string{board.Panels[0].Title, board.Panels[1].Title}
 	if !reflect.DeepEqual(titles, []string{"Top", "Hidden"}) {
 		t.Errorf("unexpected panel titles: %v", titles)
+	}
+}
+
+func TestConsecutiveUnpositionedGrafanaRows(t *testing.T) {
+	const body = `{"dashboard":{"panels":[
+		{"id":1,"gridPos":{"w":12,"h":8}},
+		{"type":"row","collapsed":true},
+		{"type":"row","collapsed":true,"panels":[
+			{"id":2,"gridPos":{"x":0,"y":700,"w":12,"h":3}},
+			{"id":3,"gridPos":{"x":12,"y":702,"w":12,"h":2}}]},
+		{"type":"row","collapsed":true},
+		{"type":"row","collapsed":true,"panels":[
+			{"id":4,"gridPos":{"x":0,"y":9000,"w":24,"h":5}}]},
+		{"id":5,"gridPos":{"x":12,"w":12,"h":2}},
+		{"type":"row","collapsed":true,"panels":[
+			{"id":6,"gridPos":{"y":50,"w":24,"h":4}}]},
+		{"type":"row","collapsed":true,"panels":[
+			{"id":7,"gridPos":{"y":10,"w":24,"h":4}}]},
+		{"id":8,"gridPos":{"y":40,"w":24,"h":2}},
+		{"type":"row","collapsed":true,"gridPos":{"y":40,"h":1},"panels":[
+			{"id":9,"gridPos":{"y":50,"w":24,"h":2}}]}
+	]}}`
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(body))
+	}))
+	defer srv.Close()
+	board, err := New(srv.URL, "", nil).GetBoard(context.Background(), "abc")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Each missing header occupies one grid row. The first group spans four
+	// rows (including the two-row offset of its right-hand child).
+	want := []int{0, 9, 11, 14, 19, 22, 27, 40, 42}
+	if len(board.Panels) != len(want) {
+		t.Fatalf("got %d panels, want %d", len(board.Panels), len(want))
+	}
+	for i, y := range want {
+		if panel := board.Panels[i]; panel.ID != i+1 || panel.GridPos.Y != y {
+			t.Errorf("panel %d: got id %d at y=%d, want id %d at y=%d", i, panel.ID, panel.GridPos.Y, i+1, y)
+		}
+	}
+}
+
+// Collapsed groups can store children at identical or stale absolute Y positions.
+func TestNormalizeBoardCollapsedRowLayout(t *testing.T) {
+	const body = `{"dashboard":{"panels":[
+		{"type":"row","gridPos":{"y":4,"h":1},"panels":[
+			{"id":4,"gridPos":{"x":0,"y":31,"w":12,"h":5},
+			 "targets":[{"refId":"A","expr":"up"},{"refId":"B","expr":"mem"}]}]},
+		{"id":5,"gridPos":{"x":0,"y":6,"w":24,"h":2}},
+		{"type":"row","gridPos":{"y":3,"h":1},"panels":[
+			{"id":2,"gridPos":{"x":12,"y":33,"w":12,"h":2}},
+			{"id":3,"gridPos":{"x":0,"y":31,"w":12,"h":6}}]},
+		{"id":1,"gridPos":{"x":0,"y":0,"w":24,"h":3}}
+	]}}`
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(body))
+	}))
+	defer srv.Close()
+
+	board, err := New(srv.URL, "", nil).GetBoard(context.Background(), "abc")
+	if err != nil {
+		t.Fatalf("GetBoard: %v", err)
+	}
+	panels := board.Panels
+	want := []struct {
+		id  int
+		pos GridPos
+	}{
+		{4, GridPos{X: 0, Y: 11, W: 12, H: 5}},
+		{5, GridPos{X: 0, Y: 17, W: 24, H: 2}},
+		{2, GridPos{X: 12, Y: 6, W: 12, H: 2}},
+		{3, GridPos{X: 0, Y: 4, W: 12, H: 6}},
+		{1, GridPos{X: 0, Y: 0, W: 24, H: 3}},
+	}
+	if len(panels) != len(want) {
+		t.Fatalf("got %d panels, want %d", len(panels), len(want))
+	}
+	for i, expected := range want {
+		if panels[i].ID != expected.id || panels[i].GridPos != expected.pos {
+			t.Errorf("panel %d: got id %d at %+v, want id %d at %+v", i, panels[i].ID, panels[i].GridPos, expected.id, expected.pos)
+		}
+	}
+	wantTargets := []Target{{RefID: "A", Expr: "up"}, {RefID: "B", Expr: "mem"}}
+	if !reflect.DeepEqual(panels[0].Targets, wantTargets) {
+		t.Errorf("got targets %+v, want %+v", panels[0].Targets, wantTargets)
+	}
+}
+
+func TestNormalizeBoardCollapsedRowDefaultPanelHeight(t *testing.T) {
+	const body = `{"dashboard":{"panels":[
+		{"id":1,"type":"timeseries"},
+		{"type":"row","collapsed":true,"gridPos":{"y":3,"h":1},"panels":[
+			{"id":2,"gridPos":{"x":0,"y":9,"w":6,"h":4}},
+			{"id":3,"gridPos":{"x":6,"y":11,"w":6}}]},
+		{"id":4,"gridPos":{"y":8,"w":24,"h":2}}
+	]}}`
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(body))
+	}))
+	defer srv.Close()
+
+	board, err := New(srv.URL, "", nil).GetBoard(context.Background(), "abc")
+	if err != nil {
+		t.Fatalf("GetBoard: %v", err)
+	}
+	want := []GridPos{
+		{},
+		{Y: 8, W: 6, H: 4},
+		{X: 6, Y: 10, W: 6},
+		{Y: 22, W: 24, H: 2},
+	}
+	if len(board.Panels) != len(want) {
+		t.Fatalf("got %d panels, want %d", len(board.Panels), len(want))
+	}
+	for i, expected := range want {
+		if panel := board.Panels[i]; panel.ID != i+1 || panel.GridPos != expected {
+			t.Errorf("panel %d: got id %d at %+v, want id %d at %+v", i, panel.ID, panel.GridPos, i+1, expected)
+		}
+	}
+}
+
+func TestNormalizeBoardCollapsedRowWithTiedSibling(t *testing.T) {
+	const body = `{"dashboard":{"panels":[
+		{"id":4,"gridPos":{"x":12,"y":8,"w":12,"h":2}},
+		{"type":"row","collapsed":true,"gridPos":{"y":0,"h":1},"panels":[
+			{"id":1,"gridPos":{"x":0,"y":9,"w":6,"h":4}}]},
+		{"id":2,"type":"timeseries"},
+		{"id":3,"gridPos":{"x":0,"y":8,"w":12,"h":2}}
+	]}}`
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(body))
+	}))
+	defer srv.Close()
+
+	board, err := New(srv.URL, "", nil).GetBoard(context.Background(), "abc")
+	if err != nil {
+		t.Fatalf("GetBoard: %v", err)
+	}
+	want := []struct {
+		id  int
+		pos GridPos
+	}{
+		{4, GridPos{X: 12, Y: 13, W: 12, H: 2}},
+		{1, GridPos{Y: 1, W: 6, H: 4}},
+		{2, GridPos{Y: 5}},
+		{3, GridPos{Y: 13, W: 12, H: 2}},
+	}
+	if len(board.Panels) != len(want) {
+		t.Fatalf("got %d panels, want %d", len(board.Panels), len(want))
+	}
+	for i, expected := range want {
+		if panel := board.Panels[i]; panel.ID != expected.id || panel.GridPos != expected.pos {
+			t.Errorf("panel %d: got id %d at %+v, want id %d at %+v", i, panel.ID, panel.GridPos, expected.id, expected.pos)
+		}
 	}
 }
 
@@ -316,9 +615,12 @@ func TestNormalizeBoardTemplateVars(t *testing.T) {
 		"uid":"abc","title":"Vars","panels":[],
 		"templating":{"list":[
 			{"name":"node","label":"Node","type":"query","query":"up","multi":true,"includeAll":true,
-				"current":{"value":["n1","n2"]}},
+				"allValue":"prod-.*","current":{"value":["","$__all","n1","$__all","n2"]}},
 			{"name":"job","type":"custom","query":{"query":"a,b"},"current":{"value":"a"}},
-			{"name":"Deployment","type":"query","includeAll":true,"allValue":"()","current":{"value":"$__all"}}
+			{"name":"Deployment","type":"query","includeAll":true,"allValue":"()","current":{"value":["$__all",""]}},
+			{"name":"suffix","type":"textbox","current":{"value":""}},
+			{"name":"missing","type":"textbox"},
+			{"name":"null","type":"textbox","current":{"value":null}}
 		]}}}`
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write([]byte(body))
@@ -329,9 +631,18 @@ func TestNormalizeBoardTemplateVars(t *testing.T) {
 	if err != nil {
 		t.Fatalf("GetBoard: %v", err)
 	}
-	if len(board.TemplateVars) != 3 {
-		t.Fatalf("expected 3 template vars, got %d", len(board.TemplateVars))
+	if len(board.TemplateVars) != 6 {
+		t.Fatalf("expected 6 template vars, got %d", len(board.TemplateVars))
 	}
+	if got := board.TemplateVars[3].Current; !reflect.DeepEqual(got, []string{""}) {
+		t.Errorf("empty text box current = %#v, want one empty string", got)
+	}
+	for _, variable := range board.TemplateVars[4:] {
+		if len(variable.Current) != 0 {
+			t.Errorf("%s current = %#v, want no selection", variable.Name, variable.Current)
+		}
+	}
+
 	node := board.TemplateVars[0]
 	if !node.Multi || !node.IncludeAll || node.Query != "up" {
 		t.Errorf("unexpected node var: %+v", node)
@@ -1011,5 +1322,61 @@ func TestQueryRangeBatchIsolatesInvalidJSONBody(t *testing.T) {
 	}
 	if _, err := json.Marshal(results); err != nil {
 		t.Fatalf("json.Marshal(results) failed: %v", err)
+	}
+}
+
+func TestGetBoardStatCalculation(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"dashboard":{"panels":[
+			{"type":"stat","options":{"reduceOptions":{"calcs":["min"],"values":false,"limit":10},"colorMode":"value"}},
+			{"type":"stat"},
+			{"type":"timeseries","options":{"reduceOptions":{"calcs":["min"]}}},
+			{"type":"custom","options":["plugin-specific"]},
+			{"type":"stat","options":{"reduceOptions":{"calcs":["median"]}}},
+			{"type":"stat","options":{"reduceOptions":{"calcs":["min","last"]}}},
+			{"type":"stat","options":{"reduceOptions":{"calcs":["min"],"fields":"/filtered/"}}},
+			{"type":"stat","options":{"reduceOptions":{"calcs":["min"],"values":true}}},
+			{"type":"stat","options":{"reduceOptions":{"calcs":"min"}}},
+			{"type":"stat","options":{"reduceOptions":{"calcs":[],"limit":10}}},
+			{"type":"stat","options":{"reduceOptions":{"calcs":["min"]}},"targets":[{"expr":"up","instant":true}]},
+			{"type":"stat","options":{"reduceOptions":{"calcs":["max"]}},"targets":[{"expr":"up","range":true},{"expr":"up","range":true,"instant":true}]},
+			{"type":"stat","options":{"reduceOptions":{"calcs":["last"]}},"transformations":[{"id":"reduce","disabled":true},{"id":"reduce"}]},
+			{"type":"stat","options":{"reduceOptions":{"calcs":["lastNotNull"]}},"transformations":[{"id":"reduce","disabled":true}],"targets":[{"expr":"up","instant":true,"hide":true},{"expr":" ","instant":true},{"expr":"up","range":true,"instant":false}]},
+			{"type":"stat","targets":[{"expr":"up","instant":true}],"transformations":[{"id":"reduce"}]},
+			{"type":"stat","options":{"reduceOptions":{"calcs":["max"]}},"targets":[{"expr":"up","range":false}]}
+		]}}`))
+	}))
+	defer srv.Close()
+	board, err := New(srv.URL, "", nil).GetBoard(context.Background(), "uptime")
+	if err != nil {
+		t.Fatal(err)
+	}
+	wire, err := json.Marshal(board)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var response struct {
+		Panels []map[string]any `json:"panels"`
+	}
+	if err := json.Unmarshal(wire, &response); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{
+		"min", "", "", "", "unsupported",
+		"unsupported", "unsupported", "unsupported", "unsupported", "",
+		"unsupported", "unsupported", "unsupported", "lastNotNull", "",
+		"max", // Legacy Grafana falls back to Range when neither query mode is enabled.
+	}
+	if len(response.Panels) != len(want) {
+		t.Fatalf("got %d panels, want %d", len(response.Panels), len(want))
+	}
+	for i, calc := range want {
+		got, present := response.Panels[i]["statCalculation"]
+		if present != (calc != "") || (present && got != calc) {
+			t.Errorf("panel %d statCalculation = %v (present: %t), want %q", i, got, present, calc)
+		}
+		if _, present := response.Panels[i]["reduceOptions"]; present {
+			t.Errorf("panel %d exposes reduceOptions", i)
+		}
 	}
 }

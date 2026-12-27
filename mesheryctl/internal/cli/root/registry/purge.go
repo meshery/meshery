@@ -80,6 +80,7 @@ outer version directories, and unreadable nested version directories are ignored
 Prerequisite: Execute this command from the root of a meshery/meshery repo fork; it operates on the "./models" directory relative to the current working directory.
 
 The "kubernetes" and "meshery-core" models are always excluded from purging, regardless of flags. Use --exclude to skip additional models.
+Every other non-empty name in --exclude must match a model folder found under ./models. An unknown name rejects the purge and no directories are deleted.
 Find more information at: https://docs.meshery.io/reference/mesheryctl/registry/purge`,
 	Example: `
 // Retain only the latest version of every model (default).
@@ -127,6 +128,11 @@ mesheryctl registry purge --retain 2 -y
 		if err != nil {
 			return ErrPurgeReadModelsDir(err, modelsDir)
 		}
+		for _, name := range parseExcludeNames(purgeExclude) {
+			if !slices.Contains(plan.scannedModels, name) && !slices.Contains(alwaysExcludedModels, name) {
+				return utils.ErrInvalidArgument(fmt.Errorf("no model named %q found under %s, nothing was deleted", name, modelsDir))
+			}
+		}
 		utils.Log.Info(fmt.Sprintf("Found ./models directory at %s", modelsDir))
 
 		printPurgePlan(plan)
@@ -163,7 +169,7 @@ mesheryctl registry purge --retain 2 -y
 
 func init() {
 	purgeCmd.Flags().IntVar(&purgeRetain, "retain", 1, "number of most-recent versions to retain per model")
-	purgeCmd.Flags().StringVar(&purgeExclude, "exclude", "", "comma-delimited list of additional model names to exclude from purging")
+	purgeCmd.Flags().StringVar(&purgeExclude, "exclude", "", "comma-delimited list of model names to exclude; names other than the always-excluded models must match a folder under ./models")
 	purgeCmd.Flags().BoolVar(&purgeDryRun, "dry-run", false, "print what would be removed without deleting anything")
 	purgeCmd.Flags().BoolVarP(&utils.SilentFlag, "yes", "y", false, "(optional) assume yes for user interactive prompts.")
 }
@@ -177,6 +183,17 @@ func pluralize(n int, singular, plural string) string {
 	return fmt.Sprintf("%d %s", n, plural)
 }
 
+// parseExcludeNames splits the --exclude value into trimmed, non-empty names.
+func parseExcludeNames(value string) []string {
+	var names []string
+	for _, name := range strings.Split(value, ",") {
+		if name = strings.TrimSpace(name); name != "" {
+			names = append(names, name)
+		}
+	}
+	return names
+}
+
 // buildExcludeSet merges the always-excluded models with the comma-delimited
 // --exclude flag value.
 func buildExcludeSet(extra string) map[string]bool {
@@ -184,11 +201,8 @@ func buildExcludeSet(extra string) map[string]bool {
 	for _, name := range alwaysExcludedModels {
 		set[name] = true
 	}
-	for _, name := range strings.Split(extra, ",") {
-		name = strings.TrimSpace(name)
-		if name != "" {
-			set[name] = true
-		}
+	for _, name := range parseExcludeNames(extra) {
+		set[name] = true
 	}
 	return set
 }
@@ -366,9 +380,8 @@ func printPurgePlan(plan *purgePlan) {
 
 // applyPurgePlan deletes the version directories marked for removal. It
 // re-verifies each target path resolves within modelsDir before deleting it,
-// as defense in depth against ever deleting above ./models. Each failure is
-// both logged (utils.Log.Error is what renders the MeshKit code, cause and
-// remediation) and returned, so the caller can propagate it.
+// as defense in depth against ever deleting above ./models. Failures are
+// returned, not logged: the root command prints the returned error.
 func applyPurgePlan(modelsDir string, plan *purgePlan) (removed int, failed []error) {
 	names := make([]string, 0, len(plan.models))
 	for name := range plan.models {
@@ -380,15 +393,11 @@ func applyPurgePlan(modelsDir string, plan *purgePlan) (removed int, failed []er
 		for _, version := range plan.models[name].remove {
 			path := filepath.Join(modelsDir, name, version)
 			if !isWithinDir(modelsDir, path) {
-				unsafe := ErrPurgeUnsafePath(path, modelsDir)
-				utils.Log.Error(unsafe)
-				failed = append(failed, unsafe)
+				failed = append(failed, ErrPurgeUnsafePath(path, modelsDir))
 				continue
 			}
 			if err := os.RemoveAll(path); err != nil {
-				wrapped := ErrPurgeRemove(err, path)
-				utils.Log.Error(wrapped)
-				failed = append(failed, wrapped)
+				failed = append(failed, ErrPurgeRemove(err, path))
 				continue
 			}
 			utils.Log.Info("Removed ", filepath.Join(name, version))

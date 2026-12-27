@@ -36,10 +36,15 @@ The resources that are present inside the cluster are discovered efficiently wit
 
 ### Greenfield: Tracking newly created resources
 
-Resources created through Meshery - by deploying a [Design]({{< ref "concepts/logical/designs.md" >}}) - are applied to the cluster carrying exactly the metadata their design declares, and MeshSync discovers them through the same watch pipeline as every other resource.
+Resources created through Meshery by deploying a [Design]({{< ref "concepts/logical/designs.md" >}}) are stamped with identifying metadata before they are applied, and MeshSync discovers them through the same watch pipeline as every other resource.
 
-{{% alert color="warning" title="Earmarking: not yet implemented" %}}
-Automatically earmarking Meshery-created resources - tagging them with an identifying label or annotation (for example, a design identifier) so that they can be positively attributed to the design that created them - is a design goal, not current behavior. Meshery Server does not currently inject identifying labels or annotations into the resources it deploys.
+{{% alert color="info" title="Earmarking: current behavior and limits" %}}
+During deployment, Meshery Server calls `orchestration.EnrichComponentWithMesheryMetadata` (`server/models/pattern/stages/provision.go`) to add the `design.meshery.io/id` label along with the `design.meshery.io/version` and `component.meshery.io/id` annotations to each top-level resource's `metadata`. MeshSync parses `design.meshery.io/id` into `KubernetesResource.PatternResource`.
+
+Three limits apply today:
+- Controller-created child resources (`ReplicaSet` and `Pod`) do not receive the `design.meshery.io/id` label (though `ReplicaSet` keeps the annotations copied by the Deployment controller, and `EndpointSlice` mirrors labels from its `Service`).
+- Dependent Helm charts installed through `HandleDependents` do not receive Meshery labels or annotations.
+- Until `meshery/meshery` bumps past `meshery/meshsync#649` (awaiting a release in `meshery/meshsync#806`), `model.ParseList` returns the nil UUID for valid `design.meshery.io/id` labels. Remove this bullet when that bump merges.
 {{% /alert %}}
 
 ## Identifying Infrastructure under Management
@@ -70,6 +75,8 @@ This page describes MeshSync's architecture and the mechanics of individual sett
 MeshSync registers a Kubernetes informer per watched resource type and listens for `ADDED`, `MODIFIED`, and `DELETED` events. On a `MODIFIED` event, MeshSync suppresses no-op updates by comparing the object's `resourceVersion` before republishing. Which resource types are watched, and which event types are published for each, is controlled by the `watch-list` on the `MeshSync` custom resource (see [FAQs](#meshsync-faqs)).
 
 MeshSync also watches the cluster's `CustomResourceDefinition` set: when a CRD is added or removed, MeshSync updates its pipeline and re-runs discovery so that newly installed custom resources begin to be tracked.
+
+When Meshery processes a `DELETED` event, it removes the stored resource and any associated metadata, spec, status, labels, and annotations in one transaction. Cleanup also removes rows that still reference the resource ID after the resource row is gone, so a resource discovered again under that ID starts with its own data.
 
 ### Publish and request subjects
 

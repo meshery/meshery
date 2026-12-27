@@ -142,13 +142,24 @@ const BoardView: React.FC<BoardViewProps> = ({ connectionID, board, timeWindow, 
           datasources,
           { typed: datasourcesReady },
         );
+        let query = '';
+        let queryError = error;
+        if (!queryError) {
+          try {
+            query = resolveExpr(t.expr, varValues, timeWindow);
+          } catch (err) {
+            queryError =
+              (err instanceof Error ? err.message : String(err)) ||
+              'Failed to resolve query expression.';
+          }
+        }
         out.push({
           id: `${panel.id}:${t.refId || idx}`,
           panelId: panel.id,
           legendFormat: t.legendFormat,
           ds: uid,
-          query: resolveExpr(t.expr, varValues, timeWindow),
-          error,
+          query,
+          error: queryError,
         });
       });
     }
@@ -195,6 +206,8 @@ const BoardView: React.FC<BoardViewProps> = ({ connectionID, board, timeWindow, 
         continue;
       }
       const series: ChartSeries[] = [];
+      const calc = panel.statCalculation;
+      const preserveInfinity = calc !== undefined && calc !== 'unsupported';
       // Every target can carry a distinct resolver error; report all of them
       // (in target order, without duplicates) instead of only the first.
       const resolverErrors: string[] = [];
@@ -212,7 +225,7 @@ const BoardView: React.FC<BoardViewProps> = ({ connectionID, board, timeWindow, 
           else if (!resultErrors.includes(r.error)) resultErrors.push(r.error);
           continue;
         }
-        series.push(...parsePromMatrix(r.response, t.legendFormat));
+        series.push(...parsePromMatrix(r.response, t.legendFormat, preserveInfinity));
       }
       const errors = [...resolverErrors, ...resultErrors];
       if (missingResult && resultErrors.length === 0) errors.push(PANEL_LOAD_ERROR);

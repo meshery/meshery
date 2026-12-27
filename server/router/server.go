@@ -81,8 +81,11 @@ func NewRouter(_ context.Context, h models.HandlerInterface, port int, g http.Ha
 
 	gMux := mux.NewRouter()
 	gMux.Use(otelmux.Middleware("meshery-server"))
-	// Registered after otelmux so a contained panic is traced as the 500 it
-	// was answered with.
+	for _, mw := range options.preRecoveryMiddlewares {
+		gMux.Use(mw)
+	}
+	// Registered after otelmux and pre-recovery middlewares so a contained panic is traced as the 500 it
+	// was answered with and recorded by telemetry.
 	gMux.Use(recoveryMiddleware(options.log))
 
 	// shuttingDown is cancelled when the HTTP server starts shutting down.
@@ -202,8 +205,8 @@ func NewRouter(_ context.Context, h models.HandlerInterface, port int, g http.Ha
 	gMux.Handle("/api/system/adapter/operation", h.ProviderMiddleware(h.AuthMiddleware(h.SessionInjectorMiddleware(h.KubernetesMiddleware(h.MeshOpsHandler)), models.ProviderAuth))).
 		Methods("POST")
 	// SSE stream of adapter operation events, read by mesheryctl adapter deploy
-	// and validate. Adapter events are only collected while this stream is open,
-	// and it also publishes them to the event broadcaster. It stays off /api/events,
+	// and validate. The results of operations are saved whether or not this stream
+	// is open; see listenForAdapterResults. It stays off /api/events,
 	// which is reserved for /api/system/events once the UI migration finishes.
 	gMux.Handle("/api/system/adapter/events", stream(h.ProviderMiddleware(h.AuthMiddleware(h.SessionInjectorMiddleware(h.EventStreamHandler), models.ProviderAuth)))).
 		Methods("GET")

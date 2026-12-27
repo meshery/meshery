@@ -10,6 +10,7 @@ import (
 
 	"github.com/meshery/meshery/server/models/httputil"
 	"github.com/meshery/meshkit/errors"
+	"github.com/meshery/schemas/models/core"
 )
 
 // ErrUserIsSystemInstance is returned by Provider.GetUserByID when the
@@ -189,6 +190,10 @@ const (
 	ErrMigrateConnectionTypeCode          = "meshery-server-1526"
 	ErrMigrateMeshSyncIndexesCode         = "meshery-server-1527"
 	ErrResultsProfileIndexCode            = "meshery-server-1529"
+	ErrWorkspaceDesignMappingIndexCode    = "meshery-server-1531"
+	ErrPublishedVisibilityCode            = "meshery-server-1534"
+	ErrNilPatternCode                     = "meshery-server-1535"
+	ErrConnectionKindConflictCode         = "meshery-server-1539"
 )
 
 var (
@@ -537,15 +542,15 @@ func ErrDBOpen(err error) error {
 }
 
 func ErrDBRLock(err error) error {
-	return errors.New(ErrDBRLockCode, errors.Alert, []string{"Unable to obtain read lock from bitcask store"}, []string{err.Error()}, []string{}, []string{})
+	return errors.New(ErrDBRLockCode, errors.Alert, []string{"Unable to obtain read lock from the database"}, []string{err.Error()}, []string{}, []string{})
 }
 
 func ErrDBLock(err error) error {
-	return errors.New(ErrDBLockCode, errors.Alert, []string{"Unable to obtain write lock from bitcask store"}, []string{err.Error()}, []string{}, []string{})
+	return errors.New(ErrDBLockCode, errors.Alert, []string{"Unable to obtain write lock from the database"}, []string{err.Error()}, []string{}, []string{})
 }
 
 func ErrDBRead(err error) error {
-	return errors.New(ErrDBReadCode, errors.Alert, []string{"Unable to read data from bitcast store"}, []string{err.Error()}, []string{}, []string{})
+	return errors.New(ErrDBReadCode, errors.Alert, []string{"Unable to read data from the database"}, []string{err.Error()}, []string{}, []string{})
 }
 
 func ErrDBPut(err error) error {
@@ -1143,6 +1148,17 @@ func ErrResultsProfileIndex(err error) error {
 	)
 }
 
+func ErrWorkspaceDesignMappingIndex(err error) error {
+	return errors.New(
+		ErrWorkspaceDesignMappingIndexCode,
+		errors.Alert,
+		[]string{"Meshery Server could not index workspace design mappings"},
+		[]string{err.Error()},
+		[]string{"The database is read-only, locked by another process or not reachable"},
+		[]string{"Make sure Meshery Server can write to its database, then restart Meshery Server"},
+	)
+}
+
 func ErrAttachEventError(err error) error {
 	return errors.New(
 		ErrAttachEventErrorCode,
@@ -1179,6 +1195,47 @@ func ErrInvalidDesignVersion(version string, err error) error {
 		[]string{fmt.Sprintf("The design version %q is not a valid semantic version: %v", version, err)},
 		[]string{"The design file's version is not semver, so a next version cannot be computed from it", "Older tooling wrote arbitrary version strings into design files"},
 		[]string{"Set the design file's version to a semver string such as 0.0.1 and save again"},
+	)
+}
+
+// ErrPublishedVisibility reports an attempt to save a design with the
+// Published visibility through a user save path on the local provider.
+// Published is reserved for catalog designs seeded by the server.
+func ErrPublishedVisibility() error {
+	return errors.New(
+		ErrPublishedVisibilityCode,
+		errors.Alert,
+		[]string{"The published visibility is reserved for catalog designs"},
+		[]string{"Local provider user saves can only use the private or public visibility"},
+		[]string{"The request set visibility to published (or a case or whitespace variant) on a design saved through the local provider"},
+		[]string{"Save the design as private or public instead of published"},
+	)
+}
+
+// ErrNilPattern reports a pattern save that was called without a pattern.
+func ErrNilPattern() error {
+	return errors.New(
+		ErrNilPatternCode,
+		errors.Alert,
+		[]string{"The pattern passed to the save is nil"},
+		[]string{"A pattern save requires a pattern"},
+		[]string{"The save was called with a nil pattern"},
+		[]string{"Pass a pattern to the save"},
+	)
+}
+
+// ErrConnectionKindConflict reports a save under the ID of a stored connection
+// of another kind. An ID names one connection of one kind, and saving it as
+// another kind would apply that kind's rules to the stored row, so the save is
+// refused and the stored row is left untouched.
+func ErrConnectionKindConflict(id core.Uuid, storedKind, incomingKind string) error {
+	return errors.New(
+		ErrConnectionKindConflictCode,
+		errors.Alert,
+		[]string{"A connection cannot be saved under the ID of a connection of another kind"},
+		[]string{fmt.Sprintf("Connection %s is a %q connection and cannot be saved as a %q connection", id, storedKind, incomingKind)},
+		[]string{"The connection ID is already used by a connection of another kind"},
+		[]string{"Register the connection under a new ID, or delete the existing connection first"},
 	)
 }
 

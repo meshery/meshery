@@ -79,6 +79,24 @@ mesheryctl filter view --all --output-format json --save
 ```
 
 `--output-format` accepts `yaml` (the default) or `json`. `--save` writes the output to a file.
+
+Download a filter's WASM binary by name, ID, or a unique prefix of either:
+
+```bash
+mesheryctl filter export "rate-limit"
+mesheryctl filter export "rate-limit" --output-file rate-limit.wasm --force
+```
+
+Without `--output-file`, the file is written to `[filter-name].wasm` in the current directory. The directory given with `--output-file` must already exist. An existing file is not overwritten unless you pass `--force`. See [`mesheryctl filter export`]({{< ref "reference/mesheryctl/filter/export.md" >}}).
+
+Clone a filter to make a private copy, by name, ID, or a unique prefix of either:
+
+```bash
+mesheryctl filter clone "rate-limit"
+mesheryctl filter clone "rate-limit" --name "rate-limit-staging"
+```
+
+See [`mesheryctl filter clone`]({{< ref "reference/mesheryctl/filter/clone.md" >}}) for how the copy is named.
 {{% /tab %}}
 {{< /tabpane >}}
 
@@ -93,7 +111,7 @@ If your provider enables the [Meshery Catalog](https://meshery.io/catalog) and y
 Select one or more filters in table view and click the delete icon, then confirm **Delete**.
 {{% /tab %}}
 {{% tab header="mesheryctl" %}}
-Delete by name, ID, or a unique prefix of either. If the prefix matches more than one filter, Meshery deletes the first match, so use the full name or ID when in doubt.
+Delete by name, ID, or a unique prefix of either. ID prefixes are resolved first: when exactly one filter ID starts with the argument, that filter is deleted without consulting names. Otherwise the argument is matched against names, and an exact name match takes precedence over longer names sharing the prefix. If an ID prefix or name matches more than one filter (for example, two filters with the same name), the command fails and lists the matches, so use the full ID to select a filter unambiguously.
 
 ```bash
 mesheryctl filter delete "rate-limit"

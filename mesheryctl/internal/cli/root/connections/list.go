@@ -19,7 +19,7 @@ type connectionListFlags struct {
 	Count        bool     `json:"count" validate:"boolean"`
 	Kind         []string `json:"kind"`
 	Status       []string `json:"status"`
-	PageSize     int      `json:"pagesize" validate:"gte=1"`
+	PageSize     int      `json:"pagesize" validate:"gte=1,lte=100"`
 	Page         int      `json:"page" validate:"gte=1"`
 	OutputFormat string   `json:"outputFormat"`
 }
@@ -167,7 +167,7 @@ func init() {
 	listConnectionsCmd.Flags().BoolVarP(&connectionListFlagsProvided.Count, "count", "c", false, "Display the count of total available connections")
 	listConnectionsCmd.Flags().StringSliceVarP(&connectionListFlagsProvided.Kind, "kind", "k", []string{}, "Filter connections by kind")
 	listConnectionsCmd.Flags().IntVarP(&connectionListFlagsProvided.Page, "page", "p", 1, "Page number")
-	listConnectionsCmd.Flags().IntVarP(&connectionListFlagsProvided.PageSize, "pagesize", "", 10, "Number of connections per page")
+	listConnectionsCmd.Flags().IntVarP(&connectionListFlagsProvided.PageSize, "pagesize", "", 10, "Number of connections per page (max 100)")
 	listConnectionsCmd.Flags().StringSliceVarP(&connectionListFlagsProvided.Status, "status", "s", []string{}, "Filter connections by status")
 	listConnectionsCmd.Flags().StringVarP(&connectionListFlagsProvided.OutputFormat, "output-format", "o", "table", "Display format [table|json|yaml]")
 }

@@ -1,0 +1,5 @@
+[H[JTotal number of environments: 2
+Page: 2
+ID                                    NAME        ORGANIZATION ID                       DESCRIPTION              
+d56fb25b-f92c-4cd6-821b-2cfd6bb87259  staging     2d2c0b60-076a-4f0a-8a63-de538570a553  Pre-production clusters  
+7c8d9e0f-1a2b-4c3d-8e4f-5a6b7c8d9e0f  production  2d2c0b60-076a-4f0a-8a63-de538570a553  N/A                      

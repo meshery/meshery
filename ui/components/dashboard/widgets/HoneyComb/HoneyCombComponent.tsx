@@ -70,6 +70,13 @@ const HoneycombComponent = ({
     setGroupBy(String(event.target.value));
   }, []);
 
+  const sortLabel =
+    sortDirection === SORT_DIRECTIONS.ASC
+      ? 'Sort by count, currently ascending'
+      : sortDirection === SORT_DIRECTIONS.DESC
+        ? 'Sort by count, currently descending'
+        : 'Sort by count';
+
   const handleSortChange = useCallback(() => {
     setSortDirection((previousDirection) =>
       previousDirection === SORT_DIRECTIONS.ASC ? SORT_DIRECTIONS.DESC : SORT_DIRECTIONS.ASC,
@@ -137,22 +144,20 @@ const HoneycombComponent = ({
                 </MenuItem>
               ))}
             </Select>
-            <IconButton size="small" onClick={handleSortChange}>
-              <CustomTooltip title="Sort by Count">
-                {/*
-                 * Sistent's typed-SVG icons are functional components without
-                 * forwardRef, so Tooltip's cloneElement warns when used as a
-                 * direct child. Wrap them in a span to attach the ref safely.
-                 */}
-                <span>
-                  {sortDirection === SORT_DIRECTIONS.ASC ? (
-                    <ArrowUpwardIcon />
-                  ) : (
-                    <ArrowDownwardIcon />
-                  )}
-                </span>
-              </CustomTooltip>
-            </IconButton>
+            {/*
+             * The tooltip wraps the button, so it also opens on keyboard focus.
+             * `describeChild` makes it the button's description; the name comes
+             * from aria-label, which also states the current sort direction.
+             */}
+            <CustomTooltip title="Sort by Count" describeChild>
+              <IconButton size="small" onClick={handleSortChange} aria-label={sortLabel}>
+                {sortDirection === SORT_DIRECTIONS.ASC ? (
+                  <ArrowUpwardIcon />
+                ) : (
+                  <ArrowDownwardIcon />
+                )}
+              </IconButton>
+            </CustomTooltip>
           </ControlsContainer>
         </HeaderContainer>
         {isClusterLoading || isClusterIdsEmpty ? (

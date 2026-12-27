@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/meshery/schemas/models/core"
 
@@ -83,8 +84,12 @@ func (cp *ConnectionPersister) GetConnections(search, order string, page, pageSi
 	count := int64(0)
 
 	connectionsFetched := []*connections.Connection{}
-	query.Table("connections").Count(&count)
-	Paginate(uint(page), uint(pageSize))(query).Find(&connectionsFetched)
+	if err := query.Table("connections").Count(&count).Error; err != nil {
+		return nil, ErrDBRead(err)
+	}
+	if err := Paginate(uint(page), uint(pageSize))(query).Find(&connectionsFetched).Error; err != nil {
+		return nil, ErrDBRead(err)
+	}
 
 	// Batch-load environments for all connections on the page in a single
 	// query rather than issuing one query per connection (N+1 problem).
@@ -171,6 +176,23 @@ func (cp *ConnectionPersister) getConnectionsStatusSummary() (*map[schemasConnec
 	return &summary, nil
 }
 
+// SaveConnection inserts a connection, or updates the stored one when its ID
+// already exists.
+//
+// An existing connection of any kind but Kubernetes is updated, as Meshery
+// Cloud's POST /integrations/connections does: a supplied credential replaces
+// the linked one (a nil or zero one keeps it), a supplied name, type or subtype
+// replaces the stored one, and the metadata is always replaced. A Kubernetes
+// connection's ID is derived from its cluster, so the same cluster is saved
+// again on every kubeconfig import and context refresh: it keeps its stored
+// details (per-cluster settings such as the MeshSync deployment mode live in
+// its metadata), takes a supplied credential, and has empty details filled in.
+// A row stored without a kind takes the incoming kind and follows that kind's
+// rules; when the incoming kind is omitted too, it only has empty details
+// filled in.
+// Saving never changes a stored status, which is the state machine's to
+// change; a row stored without one has it filled in. An ID stored as another
+// kind is refused with ErrConnectionKindConflict.
 func (cp *ConnectionPersister) SaveConnection(connection *connections.Connection) (*connections.Connection, error) {
 	if connection.ID == uuid.Nil {
 		id, err := uuid.NewV4()
@@ -181,56 +203,198 @@ func (cp *ConnectionPersister) SaveConnection(connection *connections.Connection
 	}
 
 	err := cp.DB.Transaction(func(tx *gorm.DB) error {
-		existingConnection := connections.Connection{}
-
-		// A kubernetes context's connection ID is deterministic, so re-importing
-		// the same cluster collides here. Preserve the existing connection (its
-		// current status and metadata) and return *that* record, rather than
-		// leaving the caller's transient payload — which previously surfaced a
-		// stale/empty status on re-import.
-		if err := tx.First(&existingConnection, "id = ?", connection.ID).Error; err == nil {
-			// Safety net: if the persisted row is missing identity fields (e.g. a
-			// kind wiped by an earlier partial update), heal them from the incoming
-			// payload so a re-import can repair an otherwise permanently malformed
-			// row. Live status/metadata are still preserved.
-			healed := false
-			if existingConnection.Kind == "" && connection.Kind != "" {
-				existingConnection.Kind = connection.Kind
-				healed = true
+		// The first statement is a write, so the transaction holds SQLite's
+		// write lock from here on, even when it matches no row. Everything
+		// after it reads current data: under WAL, a transaction that reads
+		// first and then writes fails with SQLITE_BUSY_SNAPSHOT when another
+		// writer commits in between.
+		updated, err := updateExistingConnection(tx, connection)
+		if err != nil {
+			return err
+		}
+		if updated {
+			if err := fillInMissingStatus(tx, connection); err != nil {
+				return err
 			}
-			if existingConnection.Name == "" && connection.Name != "" {
-				existingConnection.Name = connection.Name
-				healed = true
-			}
-			if existingConnection.ConnectionType == "" && connection.ConnectionType != "" {
-				existingConnection.ConnectionType = connection.ConnectionType
-				healed = true
-			}
-			if existingConnection.SubType == "" && connection.SubType != "" {
-				existingConnection.SubType = connection.SubType
-				healed = true
-			}
-			if existingConnection.Status == "" && connection.Status != "" {
-				existingConnection.Status = connection.Status
-				healed = true
-			}
-			if existingConnection.Metadata == nil && connection.Metadata != nil {
-				existingConnection.Metadata = connection.Metadata
-				healed = true
-			}
-			if healed {
-				if err := tx.Save(&existingConnection).Error; err != nil {
-					return err
-				}
-			}
-			*connection = existingConnection
-			return nil
+			return reloadConnection(tx, connection)
 		}
 
-		return tx.Save(connection).Error
+		existingConnection := connections.Connection{}
+		if err := tx.First(&existingConnection, "id = ?", connection.ID).Error; err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				if err := tx.Create(connection).Error; err != nil {
+					return ErrDBCreate(err)
+				}
+				return nil
+			}
+			// Only a missing row may lead to an insert: going ahead on any
+			// other failure would overwrite the stored row with the payload.
+			return ErrDBRead(err)
+		}
+		if kindsConflict(existingConnection.Kind, connection.Kind) {
+			return ErrConnectionKindConflict(connection.ID, existingConnection.Kind, connection.Kind)
+		}
+		// updateExistingConnection updates every row whose details a save
+		// replaces. Reaching here with one means that update missed it;
+		// completing the row instead would report success without replacing
+		// the stored details.
+		if replacesDetails(existingConnection.Kind, connection.Kind) {
+			return ErrDBPut(fmt.Errorf("connection %s of kind %q was not updated", connection.ID, existingConnection.Kind))
+		}
+
+		// A Kubernetes connection, or a row stored without a kind and saved
+		// with an omitted kind or as Kubernetes.
+		completed, columns := completeStoredConnection(existingConnection, *connection)
+		if len(columns) > 0 {
+			completed.UpdatedAt = time.Now()
+			columns = append(columns, "UpdatedAt")
+			if err := tx.Model(&completed).Select(columns).Updates(&completed).Error; err != nil {
+				return ErrDBPut(err)
+			}
+		}
+		if existingConnection.Status == "" && connection.Status != "" {
+			if err := fillInMissingStatus(tx, connection); err != nil {
+				return err
+			}
+			completed.Status = connection.Status
+		}
+		*connection = completed
+		return nil
 	})
 
 	return connection, err
+}
+
+// updateExistingConnection overwrites the stored connection with connection's
+// ID with connection's details in one statement, when that row is of
+// connection's kind and is not Kubernetes (an omitted kind matches any such
+// row). A row stored without a kind is also overwritten, and given
+// connection's kind, when that kind is set and not Kubernetes. It reports
+// whether a row was updated.
+func updateExistingConnection(tx *gorm.DB, connection *connections.Connection) (bool, error) {
+	var credentialID any // NULL keeps the linked credential
+	if connection.CredentialID != nil && *connection.CredentialID != uuid.Nil {
+		credentialID = *connection.CredentialID
+	}
+	res := tx.Model(&connections.Connection{}).
+		Where("id = ? AND lower(COALESCE(kind, '')) <> ?", connection.ID, kubernetesKind).
+		Where("(kind <> '' AND (? = '' OR lower(kind) = lower(?))) OR (COALESCE(kind, '') = '' AND ?)",
+			connection.Kind, connection.Kind, replacesDetails("", connection.Kind)).
+		UpdateColumns(map[string]any{
+			"kind":          gorm.Expr("COALESCE(NULLIF(kind, ''), ?)", connection.Kind),
+			"credential_id": gorm.Expr("COALESCE(?, credential_id)", credentialID),
+			"name":          gorm.Expr("COALESCE(NULLIF(?, ''), name)", connection.Name),
+			"type":          gorm.Expr("COALESCE(NULLIF(?, ''), type)", connection.ConnectionType),
+			"sub_type":      gorm.Expr("COALESCE(NULLIF(?, ''), sub_type)", connection.SubType),
+			"metadata":      connection.Metadata,
+			"updated_at":    time.Now(),
+		})
+	if res.Error != nil {
+		return false, ErrDBPut(res.Error)
+	}
+	return res.RowsAffected > 0, nil
+}
+
+const kubernetesKind = "kubernetes"
+
+// replacesDetails reports whether saving a connection of incomingKind replaces
+// the details of a row stored as storedKind, given that the kinds do not
+// conflict. The stored kind decides, or the incoming one when the row has none;
+// Kubernetes connections and rows left without any kind keep their details.
+func replacesDetails(storedKind, incomingKind string) bool {
+	kind := storedKind
+	if kind == "" {
+		kind = incomingKind
+	}
+	return kind != "" && !sameKind(kind, kubernetesKind)
+}
+
+// sameKind reports whether two kinds are equal ignoring ASCII case. It folds
+// only ASCII letters, as SQLite's lower() does, so it classifies a kind
+// exactly as the SQL in updateExistingConnection does. strings.EqualFold also
+// folds non-ASCII letters (U+212A KELVIN SIGN matches "k"), which would let Go
+// and SQL disagree on whether a row is Kubernetes.
+func sameKind(a, b string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := 0; i < len(a); i++ {
+		x, y := a[i], b[i]
+		if 'A' <= x && x <= 'Z' {
+			x += 'a' - 'A'
+		}
+		if 'A' <= y && y <= 'Z' {
+			y += 'a' - 'A'
+		}
+		if x != y {
+			return false
+		}
+	}
+	return true
+}
+
+// kindsConflict reports whether a connection stored as storedKind cannot be
+// saved as incomingKind. A missing kind on either side is no conflict: an
+// omitted kind keeps the stored one, and an empty stored kind is filled in.
+func kindsConflict(storedKind, incomingKind string) bool {
+	return storedKind != "" && incomingKind != "" && !sameKind(storedKind, incomingKind)
+}
+
+// completeStoredConnection returns stored with the empty kind, name, type,
+// subtype and metadata filled in from incoming and a supplied credential
+// linked, and the struct fields it changed. Set details are kept. It applies
+// to the connections updateExistingConnection leaves alone: Kubernetes ones,
+// and rows stored without a kind and saved with an omitted kind or as
+// Kubernetes.
+func completeStoredConnection(stored, incoming connections.Connection) (connections.Connection, []string) {
+	var columns []string
+	fill := func(field *string, value, column string) {
+		if *field == "" && value != "" {
+			*field = value
+			columns = append(columns, column)
+		}
+	}
+	fill(&stored.Kind, incoming.Kind, "Kind")
+	fill(&stored.Name, incoming.Name, "Name")
+	fill(&stored.ConnectionType, incoming.ConnectionType, "ConnectionType")
+	fill(&stored.SubType, incoming.SubType, "SubType")
+	if stored.Metadata == nil && incoming.Metadata != nil {
+		stored.Metadata = incoming.Metadata
+		columns = append(columns, "Metadata")
+	}
+	if incoming.CredentialID != nil && *incoming.CredentialID != uuid.Nil &&
+		(stored.CredentialID == nil || *stored.CredentialID != *incoming.CredentialID) {
+		credentialID := *incoming.CredentialID
+		stored.CredentialID = &credentialID
+		columns = append(columns, "CredentialID")
+	}
+	return stored, columns
+}
+
+// fillInMissingStatus sets connection's status on its stored row only when that
+// row has none. The condition is part of the statement, so a status set by any
+// other writer is never overwritten.
+func fillInMissingStatus(tx *gorm.DB, connection *connections.Connection) error {
+	if connection.Status == "" {
+		return nil
+	}
+	err := tx.Model(&connections.Connection{}).
+		Where("id = ? AND (status = '' OR status IS NULL)", connection.ID).
+		UpdateColumn("status", connection.Status).Error
+	if err != nil {
+		return ErrDBPut(err)
+	}
+	return nil
+}
+
+// reloadConnection replaces connection with its stored row.
+func reloadConnection(tx *gorm.DB, connection *connections.Connection) error {
+	stored := connections.Connection{}
+	if err := tx.First(&stored, "id = ?", connection.ID).Error; err != nil {
+		return ErrDBRead(err)
+	}
+	*connection = stored
+	return nil
 }
 
 // DeleteConnectionById deletes a connection by its ID.

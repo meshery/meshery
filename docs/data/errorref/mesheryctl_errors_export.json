@@ -28,7 +28,7 @@
         "long_description": "Unable to undeploy design due to empty path",
         "short_description": "Undeploying design failed",
         "probable_cause": "File path or design name not provided.",
-        "suggested_remediation": "Provide a file path/design name.\nUsage: mesheryctl design undeploy -f [filepath]\nExample: mesheryctl design undeploy -f ./pattern.yml\nDescription: Undeploy design"
+        "suggested_remediation": "Provide a file path/design name.\nUsage: mesheryctl design undeploy -f [file | URL]\nExample: mesheryctl design undeploy -f ./pattern.yml\nDescription: Undeploy design"
       },
       "1006": {
         "name": "ErrDesignFlagCode",
@@ -133,7 +133,7 @@
         "name": "ErrConnectingToServerCode",
         "code": "1017",
         "severity": "Fatal",
-        "long_description": "Unable to communicate with Meshery server\nSee https://docs.meshery.io for help getting started with Meshery",
+        "long_description": "Unable to communicate with Meshery server",
         "short_description": "Unable to communicate with Meshery server",
         "probable_cause": "",
         "suggested_remediation": "See https://docs.meshery.io for help getting started with Meshery"
@@ -379,7 +379,7 @@
         "long_description": "Failed to unmarshal response body",
         "short_description": "Error unmarshalling response",
         "probable_cause": "The JSON format from the response body is not valid.",
-        "suggested_remediation": "Ensure a valid JSON is provided for processing."
+        "suggested_remediation": "Ensure a valid JSON is provided for processing"
       },
       "1046": {
         "name": "ErrNoProfileFoundCode",
@@ -539,7 +539,7 @@
         "code": "1064",
         "severity": "Alert",
         "long_description": "",
-        "short_description": "Error applying manifest with update: \n and delete: ",
+        "short_description": "Error applying manifest",
         "probable_cause": "",
         "suggested_remediation": ""
       },
@@ -548,7 +548,7 @@
         "code": "1065",
         "severity": "Alert",
         "long_description": "",
-        "short_description": "Error applying operator manifests with update: \n and delete: ",
+        "short_description": "Error applying operator manifests",
         "probable_cause": "",
         "suggested_remediation": ""
       },
@@ -557,7 +557,7 @@
         "code": "1066",
         "severity": "Alert",
         "long_description": "",
-        "short_description": "Error creating directory ",
+        "short_description": "Error creating directory",
         "probable_cause": "",
         "suggested_remediation": ""
       },
@@ -567,8 +567,8 @@
         "severity": "Alert",
         "long_description": "The provided platform is not supported.",
         "short_description": "Unsupported platform",
-        "probable_cause": "The platform \n is not supported for the deployment of Meshery. ",
-        "suggested_remediation": "Supported platforms are:\n\n- docker\n- kubernetes\n\n Verify this setting in your meshconfig at \n or verify by executing `mesheryctl system context view`"
+        "probable_cause": "The platform is not supported for the deployment of Meshery",
+        "suggested_remediation": "Supported platforms are:\n\n- docker\n- kubernetes\n\nVerify this setting in your meshconfig or by running `mesheryctl system context view`"
       },
       "1068": {
         "name": "ErrRetrievingCurrentContextCode",
@@ -639,8 +639,8 @@
         "severity": "Fatal",
         "long_description": "Error running port-forward for Meshery",
         "short_description": "Failed to run port-forward",
-        "probable_cause": "Meshery pod is not in running phase\nmesheryctl can't connect to kubernetes with client-go",
-        "suggested_remediation": "Make sure Meshery pod exists and is in running state\nCheck if mesheryctl is connected to kubernetes with `mesheryctl system check`"
+        "probable_cause": "Meshery pod is not in running phase\n mesheryctl can't connect to kubernetes with client-go",
+        "suggested_remediation": "Make sure Meshery pod exists and is in running state\n Check if mesheryctl is connected to kubernetes with `mesheryctl system check`"
       },
       "1077": {
         "name": "ErrFailedGetEphemeralPortCode",
@@ -649,7 +649,7 @@
         "long_description": "Failed to start port-forwarding",
         "short_description": "Failed to get a free port",
         "probable_cause": "Unable to provide a free port to connect to a kubernetes cluster",
-        "suggested_remediation": "Ensure your Meshery Server is running,\nEnsure mesheryctl is connected to kubernetes cluster with `mesheryctl system check`"
+        "suggested_remediation": "Ensure your Meshery Server is running\n Ensure mesheryctl is connected to kubernetes cluster with `mesheryctl system check`"
       },
       "1078": {
         "name": "ErrUnmarshalDockerComposeCode",
@@ -1024,7 +1024,7 @@
         "name": "ErrCreateFileCode",
         "code": "1123",
         "severity": "Alert",
-        "long_description": "",
+        "long_description": "Failed to create the file at path",
         "short_description": "Error creating file",
         "probable_cause": "Insufficient disk space\n Filepath could be invalid\n Lack of permissions to create file at the specified path",
         "suggested_remediation": "Verify that the file path is valid\n Ensure there is sufficient disk space available\n Check your permissions for the specified path"
@@ -1033,7 +1033,7 @@
         "name": "ErrRetrieveHomeDirCode",
         "code": "1124",
         "severity": "Alert",
-        "long_description": "Failed to retrieve the home/root directory,",
+        "long_description": "Failed to retrieve the home/root directory",
         "short_description": "Error retrieving user home/root directory",
         "probable_cause": "Operating system environment issue or insufficient permissions.",
         "suggested_remediation": "Ensure that the operating system environment is set up correctly and run the application with elevated privileges."
@@ -1296,8 +1296,8 @@
         "severity": "Alert",
         "long_description": "",
         "short_description": "Meshery Server is not running",
-        "probable_cause": "Meshery Server is not running or is unreachable\nDocker or Kubernetes environment is not ready\nNetwork connectivity issues",
-        "suggested_remediation": "Start Meshery Server with `mesheryctl system start`\nVerify system readiness with `mesheryctl system check --preflight`\nCheck your network connection and firewall settings"
+        "probable_cause": "Meshery Server is not running or is unreachable\n Docker or Kubernetes environment is not ready\n Network connectivity issues",
+        "suggested_remediation": "Start Meshery Server with `mesheryctl system start`\n Verify system readiness with `mesheryctl system check --preflight`\n Check your network connection and firewall settings"
       },
       "1157": {
         "name": "ErrPaginationCode",
@@ -1341,8 +1341,8 @@
         "severity": "Alert",
         "long_description": "Invalid concurrent-request value provided",
         "short_description": "Failed to convert concurrent-request",
-        "probable_cause": "The concurrent-request flag value is not a valid integer",
-        "suggested_remediation": "Provide a valid integer value for concurrent-request"
+        "probable_cause": "The concurrent-request flag value is not an integer of 0 or more",
+        "suggested_remediation": "Provide an integer of 0 or more for concurrent-request"
       },
       "1162": {
         "name": "ErrConvertQPSCode",
@@ -1350,8 +1350,8 @@
         "severity": "Alert",
         "long_description": "Invalid qps value provided",
         "short_description": "Failed to convert qps",
-        "probable_cause": "The qps flag value is not a valid integer",
-        "suggested_remediation": "Provide a valid integer value for qps"
+        "probable_cause": "The qps flag value is not an integer of 0 or more",
+        "suggested_remediation": "Provide an integer of 0 or more for qps"
       },
       "1163": {
         "name": "ErrParseDesignFileCode",
@@ -1584,8 +1584,8 @@
         "severity": "Alert",
         "long_description": "There was an error while creating the environment",
         "short_description": "",
-        "probable_cause": "Ensure Meshery server is running and reachable\nCheck if the organization ID is correct",
-        "suggested_remediation": "Start Meshery server and try again\nProvide a valid organization ID"
+        "probable_cause": "Ensure Meshery server is running and reachable\n Check if the organization ID is correct",
+        "suggested_remediation": "Start Meshery server and try again\n Provide a valid organization ID"
       },
       "1196": {
         "name": "ErrContextNotExistsCode",
@@ -1863,8 +1863,8 @@
         "severity": "Alert",
         "long_description": "",
         "short_description": "Failed to check if Meshery is running",
-        "probable_cause": "You are not on correct context. \nMeshery is not reachable. \nThere might be some issue with your Docker or Kubernetes environment. ",
-        "suggested_remediation": "Please ensure Meshery is installed. \nValidate that you are in the correct context. "
+        "probable_cause": "You are not on correct context\n Meshery is not reachable\n There might be some issue with your Docker or Kubernetes environment",
+        "suggested_remediation": "Please ensure Meshery is installed\n Validate that you are in the correct context"
       },
       "1228": {
         "name": "ErrDockerComposeStopCode",
@@ -2351,6 +2351,177 @@
         "short_description": "Failed to verify token file ACL restrictions",
         "probable_cause": "The token file access control list may have been modified by another process\nThe token file may inherit insecure permissions from its parent directory",
         "suggested_remediation": "Retry the operation\nEnsure the directory containing the token file is secure\nRun `mesheryctl system login` to re-authenticate"
+      },
+      "1284": {
+        "name": "ErrAmbiguousNameCode",
+        "code": "1284",
+        "severity": "Alert",
+        "long_description": "More than one item matches the provided name prefix",
+        "short_description": "Ambiguous name prefix",
+        "probable_cause": "The provided name prefix is shared by more than one item.",
+        "suggested_remediation": "Provide more characters of the name, or the full ID."
+      },
+      "1285": {
+        "name": "ErrDuplicateNameCode",
+        "code": "1285",
+        "severity": "Alert",
+        "long_description": "More than one item shares the provided name",
+        "short_description": "Duplicate name",
+        "probable_cause": "Several items share this name, so the name alone cannot identify one.",
+        "suggested_remediation": "Provide the full ID of the item to use, instead of its name."
+      },
+      "1286": {
+        "name": "ErrIDLookupUnstableCode",
+        "code": "1286",
+        "severity": "Alert",
+        "long_description": "The item list changed while mesheryctl was reading it",
+        "short_description": "Item list changed during lookup",
+        "probable_cause": "Another client modified the list between page requests.",
+        "suggested_remediation": "Retry the command once the list is no longer being modified, or provide the full ID instead of a name prefix."
+      },
+      "1287": {
+        "name": "ErrModelBuildImageCode",
+        "code": "1287",
+        "severity": "Fatal",
+        "long_description": "",
+        "short_description": "Unable to build the model image",
+        "probable_cause": "The model files could not be packaged into an image layer",
+        "suggested_remediation": "Check that the model files are readable and that the temporary directory (TMPDIR) is writable and has free disk space"
+      },
+      "1288": {
+        "name": "ErrModelArchiveSaveCode",
+        "code": "1288",
+        "severity": "Fatal",
+        "long_description": "",
+        "short_description": "Unable to save the model archive",
+        "probable_cause": "The output directory or an existing archive is not writable, there is not enough free disk space, or the file size limit was reached",
+        "suggested_remediation": "Check that the output directory and any existing archive are writable and that there is free disk space"
+      },
+      "1289": {
+        "name": "ErrModelSourceReadCode",
+        "code": "1289",
+        "severity": "Fatal",
+        "long_description": "",
+        "short_description": "Unable to read the model files",
+        "probable_cause": "The model folder or a file in it cannot be read, the model folder holds a file that is not a regular file, directory or symlink (such as a socket or named pipe), or the temporary directory is not writable",
+        "suggested_remediation": "Check that the model folder and everything in it is readable and holds only regular files, directories and symlinks, and that the temporary directory (TMPDIR) is writable and has free disk space"
+      },
+      "1290": {
+        "name": "ErrSheetCredentialCode",
+        "code": "1290",
+        "severity": "Alert",
+        "long_description": "",
+        "short_description": "Invalid Google Sheets credential",
+        "probable_cause": "The credential is not a base64-encoded Google service account key\nThe decoded service account key is not valid JSON or is missing fields",
+        "suggested_remediation": "Pass the service account key JSON base64-encoded, for example \"$(base64 < service-account.json)\"\nDownload a fresh key for the service account from the Google Cloud console"
+      },
+      "1291": {
+        "name": "ErrMesheryEndpointUnreachableCode",
+        "code": "1291",
+        "severity": "Alert",
+        "long_description": "Unable to reach the Meshery UI endpoint in the Kubernetes cluster",
+        "short_description": "Meshery endpoint is unreachable",
+        "probable_cause": "None of the discovered internal, external, or Kubernetes API host endpoints for Meshery are reachable from this host",
+        "suggested_remediation": "Run `mesheryctl system dashboard --port-forward` to access Meshery UI via port-forwarding"
+      },
+      "1292": {
+        "name": "ErrSignupPromptCode",
+        "code": "1292",
+        "severity": "Alert",
+        "long_description": "",
+        "short_description": "Could not read sign-up input",
+        "probable_cause": "The terminal input closed or could not be read, for example because it is not an interactive terminal",
+        "suggested_remediation": "Run `mesheryctl system signup` from an interactive terminal, or use `mesheryctl system signup start` with flags in scripts"
+      },
+      "1293": {
+        "name": "ErrExportFilterCode",
+        "code": "1293",
+        "severity": "Alert",
+        "long_description": "failed to download the WASM file of filter",
+        "short_description": "Failed to export filter",
+        "probable_cause": "The filter could not be fetched from Meshery Server, or the server could not be reached",
+        "suggested_remediation": "Verify the filter exists using `mesheryctl filter list` and that Meshery Server is running with `mesheryctl system status`"
+      },
+      "1294": {
+        "name": "ErrEmptyFilterFileCode",
+        "code": "1294",
+        "severity": "Alert",
+        "long_description": "Meshery Server returned an empty WASM file for filter",
+        "short_description": "Filter has no WASM file",
+        "probable_cause": "The filter was saved without its WASM binary",
+        "suggested_remediation": "Import the filter again with `mesheryctl filter import`"
+      },
+      "1295": {
+        "name": "ErrFilterFileExistsCode",
+        "code": "1295",
+        "severity": "Alert",
+        "long_description": "refusing to overwrite existing file",
+        "short_description": "Output file already exists",
+        "probable_cause": "A file already exists at the output path",
+        "suggested_remediation": "Pass --force to overwrite it, or choose another path with --output-file"
+      },
+      "1296": {
+        "name": "ErrNoMoreItemsCode",
+        "code": "1296",
+        "severity": "Alert",
+        "long_description": "No more items are available to display for interactive selection.",
+        "short_description": "No more items available",
+        "probable_cause": "The final page has been reached, or the server returned an empty page after the first page because the result set changed during pagination.",
+        "suggested_remediation": "Re-run the command to refresh the list, or narrow your search criteria."
+      },
+      "1297": {
+        "name": "ErrCloneDesignCode",
+        "code": "1297",
+        "severity": "Alert",
+        "long_description": "Meshery Server could not clone design",
+        "short_description": "Failed to clone design",
+        "probable_cause": "The design does not exist or is not visible to you\n Meshery Server is not running or not reachable",
+        "suggested_remediation": "Check the design name or ID with `mesheryctl design list`\n Start Meshery Server and try again"
+      },
+      "1298": {
+        "name": "ErrCloneFilterCode",
+        "code": "1298",
+        "severity": "Alert",
+        "long_description": "Meshery Server could not clone filter",
+        "short_description": "Failed to clone filter",
+        "probable_cause": "The filter does not exist or is not visible to you, or Meshery Server could not be reached",
+        "suggested_remediation": "Verify the filter exists using `mesheryctl filter list` and that Meshery Server is running with `mesheryctl system status`"
+      },
+      "1299": {
+        "name": "ErrEnvironmentConnectionCode",
+        "code": "1299",
+        "severity": "Alert",
+        "long_description": "",
+        "short_description": "",
+        "probable_cause": "Meshery Server refused the request, and its message shown above says why\n The environment or connection may not exist or may not be visible to you",
+        "suggested_remediation": "Check the IDs with `mesheryctl environment list --orgId [orgId]` and `mesheryctl connection list`"
+      },
+      "1300": {
+        "name": "ErrWorkspaceEnvironmentCode",
+        "code": "1300",
+        "severity": "Alert",
+        "long_description": "Meshery Server refused to list, add or remove an environment of a workspace",
+        "short_description": "Failed to list or change the environments of a workspace",
+        "probable_cause": "The workspace or environment does not exist or is not visible to you\n Meshery Server refused the request; its message is shown above",
+        "suggested_remediation": "Check the IDs with `mesheryctl workspace list --orgId [orgId]` and `mesheryctl environment list --orgId [orgId]`\n Act on the server's message and try again"
+      },
+      "1301": {
+        "name": "ErrUpdateEnvironmentCode",
+        "code": "1301",
+        "severity": "Alert",
+        "long_description": "There was an error while updating the environment",
+        "short_description": "Failed to update environment",
+        "probable_cause": "Meshery Server refused or failed the update; its message is shown above\n The environment does not exist or is not visible to you",
+        "suggested_remediation": "Act on the server's message and try again\n If the environment is missing, check its ID with `mesheryctl environment list --orgId [orgId]`"
+      },
+      "1302": {
+        "name": "ErrDesignValidationFailedCode",
+        "code": "1302",
+        "severity": "Alert",
+        "long_description": "",
+        "short_description": "Meshery Server could not deploy the design",
+        "probable_cause": "Meshery Server rejected the design during validation, or hit an internal error while deploying it",
+        "suggested_remediation": "Fix the reported component configuration, or rerun with --skip-validation to deploy without server-side validation\nCheck `mesheryctl system logs` if the design configuration is valid, since the server may have failed while deploying it"
       }
     }
   }

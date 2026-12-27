@@ -15,11 +15,12 @@ Diagnose the health of your Meshery setup
 ## Synopsis
 
 Doctor prints the active Meshery context (endpoint, platform, provider and
-whether a token is configured) and then runs the full set of platform-appropriate
+whether its token file exists) and then runs the full set of platform-appropriate
 health checks - Docker or Kubernetes, component, version and operator checks - in a
 single command, finishing with a consolidated verdict. It exits non-zero if any
 check reports an issue. Unsupported platforms are rejected. Use --output-format
-json or yaml to get the result in a machine-readable form.
+json or yaml to get the result in a machine-readable form; there,
+tokenConfigured is true only when the token file exists.
 <pre class='codeblock-pre'>
 <div class='codeblock'>
 <div class='clipboardjs'>

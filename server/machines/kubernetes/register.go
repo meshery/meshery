@@ -32,26 +32,29 @@ func (ra *RegisterAction) Execute(ctx context.Context, machineCtx interface{}, d
 		return machines.NoOp, eventBuilder.Build(), err
 	}
 
+	k8sContext := machinectx.K8sContextSnapshot()
+
 	if machinectx.log != nil {
-		machinectx.log.Debug("executing ping test for connection", machinectx.K8sContext.ConnectionID)
+		machinectx.log.Debug("executing ping test for connection", k8sContext.ConnectionID)
 	}
-	err = machinectx.K8sContext.PingTest()
+	err = k8sContext.PingTest()
 
 	if err != nil {
 		// Mark the ping/reachability failure as an Error so it is findable under
 		// the notification center's Error filter, matching the sibling
 		// ConnectAction and DiscoverAction failure events. Without this the event
 		// lands with an empty severity and is effectively invisible to users.
-		eventBuilder.WithSeverity(events.Error).WithDescription(fmt.Sprintf("Unable to ping kubernetes context %s at %s", machinectx.K8sContext.Name, machinectx.K8sContext.Server)).WithMetadata(map[string]interface{}{"error": err})
+		eventBuilder.WithSeverity(events.Error).WithDescription(fmt.Sprintf("Unable to ping kubernetes context %s at %s", k8sContext.Name, k8sContext.Server)).WithMetadata(map[string]interface{}{"error": err})
 		if machinectx.log != nil {
 			machinectx.log.Error(err)
 		}
 		return machines.NotFound, eventBuilder.Build(), err
 	}
 
-	context := []*models.K8sContext{&machinectx.K8sContext}
-
-	machinectx.K8sCompRegHelper.UpdateContexts(context).RegisterComponents(context, []models.K8sRegistrationFunction{meshmodelcore.RegisterK8sMeshModelComponents}, machinectx.RegistryManager, machinectx.EventBroadcaster, provider, userUUID.String(), true)
+	if helper := machinectx.K8sCompRegHelper; helper != nil {
+		contexts := []*models.K8sContext{&k8sContext}
+		helper.UpdateContexts(contexts).RegisterComponents(contexts, []models.K8sRegistrationFunction{meshmodelcore.RegisterK8sMeshModelComponents}, machinectx.RegistryManager, machinectx.EventBroadcaster, provider, userUUID.String(), true)
+	}
 
 	return machines.Connect, nil, nil
 }

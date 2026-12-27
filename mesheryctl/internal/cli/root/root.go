@@ -19,6 +19,7 @@ import (
 	"fmt"
 	"log"
 	"os"
+	"strconv"
 	"strings"
 
 	mesheryctlflags "github.com/meshery/meshery/mesheryctl/internal/cli/pkg/flags"
@@ -28,7 +29,9 @@ import (
 	"github.com/meshery/meshery/mesheryctl/internal/cli/root/config"
 	"github.com/meshery/meshery/mesheryctl/internal/cli/root/connections"
 	"github.com/meshery/meshery/mesheryctl/internal/cli/root/design"
+	"github.com/meshery/meshery/mesheryctl/internal/cli/root/dev"
 	"github.com/meshery/meshery/mesheryctl/internal/cli/root/environments"
+	"github.com/meshery/meshery/mesheryctl/internal/cli/root/events"
 	"github.com/meshery/meshery/mesheryctl/internal/cli/root/experimental"
 	"github.com/meshery/meshery/mesheryctl/internal/cli/root/filter"
 	"github.com/meshery/meshery/mesheryctl/internal/cli/root/model"
@@ -147,6 +150,7 @@ func init() {
 		versionCmd,
 		system.SystemCmd,
 		design.DesignCmd,
+		dev.DevCmd,
 		perf.PerfCmd,
 		adapter.AdapterCmd,
 		experimental.ExpCmd,
@@ -155,6 +159,7 @@ func init() {
 		components.ComponentCmd,
 		model.ModelCmd,
 		environments.EnvironmentCmd,
+		events.EventCmd,
 		connections.ConnectionsCmd,
 		organizations.OrgCmd,
 		relationships.RelationshipCmd,
@@ -164,6 +169,26 @@ func init() {
 	RootCmd.AddCommand(availableSubcommands...)
 	RootCmd.SetHelpCommand(newHelpCommand())
 	checkConfigInOwnHooks(RootCmd)
+}
+
+// errUnknownSubcommand reports that cmd has no subcommand called name and
+// suggests close matches the way cobra does for an unknown top-level
+// command. The suggestion stays on the same line, because the MeshKit
+// error is printed as one line.
+func errUnknownSubcommand(cmd *cobra.Command, name string) error {
+	msg := fmt.Sprintf("unknown command %q for %q", name, cmd.CommandPath())
+	// Cobra applies the same default before suggesting top-level commands.
+	if cmd.SuggestionsMinimumDistance <= 0 {
+		cmd.SuggestionsMinimumDistance = 2
+	}
+	if suggestions := cmd.SuggestionsFor(name); !cmd.DisableSuggestions && len(suggestions) > 0 {
+		quoted := make([]string, len(suggestions))
+		for i, suggestion := range suggestions {
+			quoted[i] = strconv.Quote(suggestion)
+		}
+		msg += fmt.Sprintf(". Did you mean %s?", strings.Join(quoted, " or "))
+	}
+	return utils.ErrInvalidArgument(errors.New(msg))
 }
 
 func newHelpCommand() *cobra.Command {
@@ -182,7 +207,7 @@ func newHelpCommand() *cobra.Command {
 			// subcommand that does not exist, such as "model lst". Leaf
 			// commands, such as completion, take positional arguments.
 			if cmd.HasSubCommands() && len(rest) > 0 {
-				return fmt.Errorf("unknown command %q for %q", rest[0], cmd.CommandPath())
+				return errUnknownSubcommand(cmd, rest[0])
 			}
 			cmd.InitDefaultHelpFlag()
 			cmd.HelpFunc()(cmd, args)
@@ -248,7 +273,13 @@ func initConfig() {
 
 	viper.SetConfigFile(cfgFile)
 
-	viper.AutomaticEnv() // read in environment variables that match
+	// Read matching environment variables, except for the meshconfig's own
+	// top-level keys: CONTEXTS and TOKENS are common names, and either would
+	// replace the whole section. viper passes each key through this replacer
+	// before the lookup, and no variable name can contain "=", so these keys
+	// and the ones nested under them never match.
+	viper.SetEnvKeyReplacer(strings.NewReplacer("CONTEXTS", "CONTEXTS=", "TOKENS", "TOKENS="))
+	viper.AutomaticEnv()
 
 	if err := viper.ReadInConfig(); err != nil {
 		utils.Log.Debugf("unable to read config file: %v", err)

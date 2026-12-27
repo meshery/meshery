@@ -38,7 +38,14 @@ mesheryctl environment create --orgId <org-id> --name staging --description "Sta
 mesheryctl environment list --orgId <org-id>
 ```
 
-`mesheryctl` does not assign Connections to Environments. Use Meshery UI for step 3 and step 4.
+Find the cluster's connection ID, then assign the Connection to the Environment:
+
+```bash
+mesheryctl connection list
+mesheryctl environment connection add <environment-id> <connection-id>
+```
+
+See [`mesheryctl environment connection`]({{< ref "reference/mesheryctl/environment/connection/_index.md" >}}) to list or remove an Environment's Connections.
 {{% /tab %}}
 {{< /tabpane >}}
 
@@ -59,7 +66,13 @@ mesheryctl workspace create --orgId <org-id> --name payments-team --description 
 mesheryctl workspace list --orgId <org-id>
 ```
 
-`mesheryctl` does not attach Environments to Workspaces. Use Meshery UI for step 3 and step 4.
+Attach the Environment, using the Workspace ID from that list and the Environment ID from `mesheryctl environment list --orgId <org-id>`:
+
+```bash
+mesheryctl workspace environment add <workspace-id> <environment-id>
+```
+
+See [`mesheryctl workspace environment`]({{< ref "reference/mesheryctl/workspace/environment/_index.md" >}}) to list or remove a Workspace's Environments.
 {{% /tab %}}
 {{< /tabpane >}}
 

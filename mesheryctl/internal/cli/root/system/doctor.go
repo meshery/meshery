@@ -16,8 +16,10 @@ package system
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"strings"
 
@@ -63,11 +65,12 @@ var doctorCmd = &cobra.Command{
 	Use:   "doctor",
 	Short: "Diagnose the health of your Meshery setup",
 	Long: `Doctor prints the active Meshery context (endpoint, platform, provider and
-whether a token is configured) and then runs the full set of platform-appropriate
+whether its token file exists) and then runs the full set of platform-appropriate
 health checks - Docker or Kubernetes, component, version and operator checks - in a
 single command, finishing with a consolidated verdict. It exits non-zero if any
 check reports an issue. Unsupported platforms are rejected. Use --output-format
-json or yaml to get the result in a machine-readable form.`,
+json or yaml to get the result in a machine-readable form; there,
+tokenConfigured is true only when the token file exists.`,
 	Example: `
 // Diagnose the current Meshery setup
 mesheryctl system doctor
@@ -116,6 +119,7 @@ mesheryctl system doctor --output-format json`,
 		// In structured mode the checks keep logging exactly as in text mode (so
 		// the issue count is identical), but the log output is captured instead
 		// of reaching stdout, which must carry only the result document.
+		tokenState := doctorTokenState(hc.mctlCfg, hc.mctlCfg.GetCurrentContextName())
 		var logged bytes.Buffer
 		if structured {
 			utils.Log.UpdateLogOutput(&logged)
@@ -124,7 +128,7 @@ mesheryctl system doctor --output-format json`,
 			// Render the whole header from the one effective context (currContext),
 			// which already honours --context and --platform, so the endpoint can never
 			// describe a different context than the platform/provider/token beside it.
-			utils.Log.Info(doctorContextSummary(hc.mctlCfg.GetCurrentContextName(), currContext))
+			utils.Log.Info(doctorContextSummary(hc.mctlCfg.GetCurrentContextName(), currContext, tokenState))
 		}
 
 		// Run the full suite of checks appropriate for the current platform,
@@ -166,7 +170,7 @@ mesheryctl system doctor --output-format json`,
 		}
 
 		if structured {
-			result := buildDoctorResult(hc.mctlCfg.GetCurrentContextName(), currContext, failure, checkErrors, logged.String())
+			result := buildDoctorResult(hc.mctlCfg.GetCurrentContextName(), currContext, tokenState, failure, checkErrors, logged.String())
 			formatter, err := (&display.OutputFormatterFactory[doctorResult]{}).New(format, result)
 			if err != nil {
 				return err
@@ -189,7 +193,7 @@ mesheryctl system doctor --output-format json`,
 // doctorVerdict (logged failures plus returned errors). Messages come from the
 // "!!" lines the checks logged plus the detail lines of returned errors, with
 // cross-source duplicates removed. The token is never included, only tokenConfigured.
-func buildDoctorResult(name string, ctx *config.Context, failures int, checkErrors []error, logged string) doctorResult {
+func buildDoctorResult(name string, ctx *config.Context, tokenState string, failures int, checkErrors []error, logged string) doctorResult {
 	issues := failures + len(checkErrors)
 	status := "ok"
 	if issues > 0 {
@@ -231,7 +235,7 @@ func buildDoctorResult(name string, ctx *config.Context, failures int, checkErro
 		Platform:        ctx.GetPlatform(),
 		Endpoint:        ctx.GetEndpoint(),
 		Provider:        ctx.Provider,
-		TokenConfigured: ctx.Token != "",
+		TokenConfigured: tokenState == doctorTokenConfigured,
 		Status:          status,
 		Issues:          issues,
 		Messages:        messages,
@@ -242,7 +246,7 @@ func buildDoctorResult(name string, ctx *config.Context, failures int, checkErro
 // so the context name, endpoint, platform, provider and token state all describe
 // the same effective context (honouring --context and --platform) instead of
 // mixing the saved and effective contexts.
-func doctorContextSummary(name string, ctx *config.Context) string {
+func doctorContextSummary(name string, ctx *config.Context, tokenState string) string {
 	var b strings.Builder
 	b.WriteString("Meshery Doctor\n--------------")
 	fmt.Fprintf(&b, "\nContext  : %s", name)
@@ -251,12 +255,38 @@ func doctorContextSummary(name string, ctx *config.Context) string {
 	if ctx.Provider != "" {
 		fmt.Fprintf(&b, "\nProvider : %s", ctx.Provider)
 	}
-	if ctx.Token != "" {
-		b.WriteString("\nToken    : configured")
-	} else {
-		b.WriteString("\nToken    : not set")
-	}
+	fmt.Fprintf(&b, "\nToken    : %s", tokenState)
 	return b.String()
+}
+
+const doctorTokenConfigured = "configured"
+
+// doctorTokenState describes the token of the named context without reading
+// it or writing the meshconfig: "not set" when the context names no token, a
+// "not found" message when its file does not exist, the reason when the path
+// cannot be checked or is not a regular file, and otherwise "configured". The
+// token is resolved as requests resolve it (utils.EnsureContextToken), so one
+// missing from the meshconfig means auth.json.
+func doctorTokenState(mctlCfg *config.MesheryCtlConfig, contextName string) string {
+	token, err := mctlCfg.GetTokenForContext(contextName)
+	if token.Name == "" {
+		return "not set"
+	}
+	if err != nil {
+		token.Location = utils.AuthConfigFile
+	}
+	// GetTokenLocation does not fail; it only builds the path.
+	location, _ := utils.GetTokenLocation(token)
+	info, err := os.Stat(location)
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		return fmt.Sprintf("%s not found at %s", token.Name, location)
+	case err != nil:
+		return fmt.Sprintf("%s cannot be checked at %s: %v", token.Name, location, err)
+	case !info.Mode().IsRegular():
+		return fmt.Sprintf("%s at %s is not a regular file", token.Name, location)
+	}
+	return doctorTokenConfigured
 }
 
 // doctorVerdict counts logged failures and returned errors separately so that

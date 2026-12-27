@@ -20,8 +20,10 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"strings"
 	"time"
 
+	"github.com/meshery/meshery/mesheryctl/internal/cli/pkg/display"
 	"github.com/meshery/meshery/mesheryctl/internal/cli/root/config"
 	"github.com/meshery/meshery/mesheryctl/internal/cli/root/constants"
 	"github.com/meshery/meshery/mesheryctl/pkg/utils"
@@ -40,16 +42,30 @@ var linkDoc = map[string]string{
 	"caption": "Usage of mesheryctl version",
 }
 
+var versionOutputFormat string
+
+func init() {
+	versionCmd.Flags().StringVarP(&versionOutputFormat, "output-format", "o", "table", "Output format (table, json, yaml)")
+}
+
 var versionUsageMsg = "Usage: mesheryctl version [flags]\nRun 'mesheryctl version --help' to see detailed help message"
 
 // versionCmd represents the version command
 var versionCmd = &cobra.Command{
 	Use:   "version",
 	Short: "Show Meshery CLI and Server versions",
-	Long:  `Version of Meshery command line client - mesheryctl.`,
+	Long: `Version of Meshery command line client - mesheryctl.
+
+If the loaded config is invalid, table output prompts to regenerate it.
+Accepting backs up and regenerates the active config file: the path passed
+with --config, or ~/.meshery/config.yaml by default.`,
 	Example: `
 // To view the current version and SHA of release binary of mesheryctl client 
 mesheryctl version
+
+// Print client and server versions without checking for updates
+mesheryctl version -o json
+mesheryctl version --output-format yaml
 	`,
 	Annotations: linkDoc,
 	Args: func(_ *cobra.Command, args []string) error {
@@ -59,38 +75,42 @@ mesheryctl version
 		return nil
 	},
 	PreRunE: func(cmd *cobra.Command, args []string) error {
+		if !strings.EqualFold(versionOutputFormat, "table") && display.ValidateOutputFormat(versionOutputFormat) != nil {
+			return utils.ErrFlagsInvalid(fmt.Errorf("invalid output format %q: choose table, json, or yaml", versionOutputFormat))
+		}
 		var err error
 		mctlCfg, err = config.GetMesheryCtl(viper.GetViper())
 		if err != nil {
-			// get the currCtx
+			if !strings.EqualFold(versionOutputFormat, "table") {
+				return ErrProcessingConfig(err)
+			}
 			utils.Log.Error(ErrProcessingConfig(err))
 			userResponse, promptErr := utils.AskForConfirmation("Looks like you are using an outdated config file. Do you want to generate a new config file?")
 			if promptErr != nil {
 				return promptErr
 			}
 			if userResponse {
-				utils.BackupConfigFile(utils.DefaultConfigPath)
-				// Create config file if not present in meshery folder
-				err = utils.CreateConfigFile()
-				if err != nil {
-					return ErrCreatingConfigFile
-				}
+				// Regenerate the config file this command loaded, which is the
+				// --config file when one is given, so another config is never replaced.
+				// BackupConfigFile leaves an empty file at that path to fill in.
+				configPath := utils.GetActiveConfigPath()
+				utils.BackupConfigFile(configPath)
 
 				// Add Token to context file
-				err = config.AddTokenToConfig(utils.TemplateToken, utils.DefaultConfigPath)
+				err = config.AddTokenToConfig(utils.TemplateToken, configPath)
 				if err != nil {
 					return ErrAddingTokenToConfig
 				}
 
 				// Add Context to context file
-				err = config.AddContextToConfig("local", utils.TemplateContext, utils.DefaultConfigPath, true, false)
+				err = config.AddContextToConfig("local", utils.TemplateContext, configPath, true, false)
 				if err != nil {
 					return ErrAddingContextToConfig
 				}
 
 				utils.Log.Info(
 					fmt.Sprintf("Default config file created at %s",
-						utils.DefaultConfigPath,
+						configPath,
 					))
 
 				mctlCfg, err = config.GetMesheryCtl(viper.GetViper())
@@ -119,67 +139,60 @@ mesheryctl version
 		}
 		return nil
 	},
-	Run: func(cmd *cobra.Command, args []string) {
-
-		url := mctlCfg.GetBaseMesheryURL()
+	RunE: func(cmd *cobra.Command, args []string) error {
 		build := constants.GetMesheryctlVersion()
-		commitsha := constants.GetMesheryctlCommitsha()
-		defer utils.CheckMesheryctlClientVersion(build)
-
-		version := config.Version{
-			Build:          "unavailable",
-			CommitSHA:      "unavailable",
-			ReleaseChannel: "unavailable",
+		commit := constants.GetMesheryctlCommitsha()
+		server := fetchServerVersion(mctlCfg.GetBaseMesheryURL())
+		if strings.EqualFold(versionOutputFormat, "table") {
+			header := []string{"", "Version", "GitSHA"}
+			rows := [][]string{{"Client", build, commit}, {"Server", server.GetBuild(), server.GetCommitSHA()}}
+			utils.PrintToTable(header, rows, nil)
+			utils.CheckMesheryctlClientVersion(build)
+			return nil
 		}
 
-		header := []string{"", "Version", "GitSHA"}
-		rows := [][]string{{"Client", build, commitsha}, {"Server", version.GetBuild(), version.GetCommitSHA()}}
-
-		req, err := http.NewRequest("GET", fmt.Sprintf("%s/api/system/version", url), nil)
+		versions := map[string]map[string]string{
+			"client": {"version": build, "git_sha": commit},
+			"server": {"version": server.GetBuild(), "git_sha": server.GetCommitSHA()},
+		}
+		factory := display.OutputFormatterFactory[map[string]map[string]string]{}
+		formatter, err := factory.New(versionOutputFormat, versions)
 		if err != nil {
-			utils.PrintToTable(header, rows, nil)
-			utils.Log.Error(ErrGettingRequestContext(err))
-			return
+			return err
 		}
-
-		client := &http.Client{Timeout: 10 * time.Second}
-		resp, err := client.Do(req)
-
-		if err != nil {
-
-			// resp is nil here except when CheckRedirect fails, and in that
-			// case net/http has already closed resp.Body for us — see the
-			// (Client).Do docs — so there is nothing left to close.
-
-			utils.PrintToTable(header, rows, nil)
-			utils.Log.Warn(ErrConnectingToServer(err))
-			return
-		}
-
-		defer utils.SafeClose(resp.Body)
-
-		if resp.StatusCode != http.StatusOK {
-			utils.PrintToTable(header, rows, nil)
-			utils.Log.Error(utils.ErrResponseStatus(resp.StatusCode))
-			return
-		}
-
-		data, err := io.ReadAll(resp.Body)
-		if err != nil {
-			utils.PrintToTable(header, rows, nil)
-			utils.Log.Error(utils.ErrInvalidAPIResponse(err))
-			return
-		}
-
-		err = json.Unmarshal(data, &version)
-		if err != nil {
-			utils.PrintToTable(header, rows, nil)
-			utils.Log.Error(ErrUnmarshallingAPIData(err))
-			return
-		}
-
-		rows[1][1] = version.GetBuild()
-		rows[1][2] = version.GetCommitSHA()
-		utils.PrintToTable(header, rows, nil)
+		return formatter.WithOutput(cmd.OutOrStdout()).Display()
 	},
+}
+
+func fetchServerVersion(url string) config.Version {
+	unavailable := config.Version{Build: "unavailable", CommitSHA: "unavailable", ReleaseChannel: "unavailable"}
+	req, err := http.NewRequest(http.MethodGet, url+"/api/system/version", nil)
+	if err != nil {
+		utils.Log.Error(ErrGettingRequestContext(err))
+		return unavailable
+	}
+
+	client := &http.Client{Timeout: 10 * time.Second}
+	resp, err := client.Do(req)
+	if err != nil {
+		utils.Log.Warn(ErrConnectingToServer(err))
+		return unavailable
+	}
+	defer utils.SafeClose(resp.Body)
+
+	if resp.StatusCode != http.StatusOK {
+		utils.Log.Error(utils.ErrResponseStatus(resp.StatusCode))
+		return unavailable
+	}
+	data, err := io.ReadAll(resp.Body)
+	if err != nil {
+		utils.Log.Error(utils.ErrInvalidAPIResponse(err))
+		return unavailable
+	}
+	version := unavailable
+	if err := json.Unmarshal(data, &version); err != nil {
+		utils.Log.Error(ErrUnmarshallingAPIData(err))
+		return unavailable
+	}
+	return version
 }

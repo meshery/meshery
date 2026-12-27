@@ -89,18 +89,6 @@ type embeddedRedriveArgs struct {
 }
 
 type MesheryControllersHelper struct {
-	// contextID is the Kubernetes context this helper serves.
-	//
-	// KNOWN BUG - nothing ever assigns it, so it is permanently "". The one
-	// reader is UpdateOperatorsStatusMap, whose ot.IsUndeployed(mch.contextID)
-	// therefore always probes the empty-string key and never matches a real
-	// context: an operator explicitly undeployed for a context is not reported
-	// as Undeployed there, and its live status is read from the handler instead.
-	// Assigning it would silently change that operator-undeploy behavior, so it
-	// is deliberately left alone here and tracked as a follow-up. Code that
-	// needs a context identifier takes one from its caller (the K8sContext is
-	// available at every call site) rather than reading this field.
-	contextID string
 	//  controller handlers for a particular context
 	// this will be used as the source of truth
 	ctxControllerHandlers map[MesheryController]controllers.IMesheryController
@@ -144,6 +132,13 @@ type MesheryControllersHelper struct {
 	// rebuilds the connection when the broker is recreated under it. nil when
 	// no such handler is attached. Guarded by meshsyncMutex.
 	brokerTarget *brokerTarget
+
+	// brokerStartupRetry owns a pending first attachment while the broker is
+	// becoming ready. Guarded by meshsyncMutex.
+	brokerStartupRetry *brokerStartupRetry
+	// brokerStartFailureReported is set once a handler that failed to start was
+	// reported, so the startup retry does not report it on every attempt.
+	brokerStartFailureReported bool
 
 	// brokerRebuildCancel cancels the replacement wait of an in-flight broker
 	// rebuild, if one is running, and brokerRebuildStale is the old handler
@@ -375,6 +370,9 @@ func (mch *MesheryControllersHelper) reattach(ctx K8sContext) {
 func (mch *MesheryControllersHelper) SetMeshsyncDeploymentMode(value connections.MeshsyncDeploymentMode) *MesheryControllersHelper {
 	mch.meshsyncMutex.Lock()
 	defer mch.meshsyncMutex.Unlock()
+	if mch.meshsyncDeploymentMode != value {
+		mch.stopBrokerStartupRetryLocked()
+	}
 	mch.meshsyncDeploymentMode = value
 	mch.meshsyncDeploymentModeSet = value != ""
 	return mch
@@ -385,6 +383,9 @@ func (mch *MesheryControllersHelper) SetMeshsyncDeploymentMode(value connections
 func (mch *MesheryControllersHelper) SetMeshsyncSessionEpoch(epoch uint64) *MesheryControllersHelper {
 	mch.meshsyncMutex.Lock()
 	defer mch.meshsyncMutex.Unlock()
+	if mch.meshsyncSessionEpoch != epoch {
+		mch.stopBrokerStartupRetryLocked()
+	}
 	mch.meshsyncSessionEpoch = epoch
 	return mch
 }
@@ -460,16 +461,37 @@ func (mch *MesheryControllersHelper) ResolveControllersConfigForConnection(metad
 func (mch *MesheryControllersHelper) AddMeshsyncDataHandlers(ctx context.Context, k8scontext K8sContext, userID, mesheryInstanceID core.Uuid, provider Provider) *MesheryControllersHelper {
 	mch.meshsyncMutex.Lock()
 	defer mch.meshsyncMutex.Unlock()
-	mch.addMeshsyncDataHandlersLocked(ctx, k8scontext, userID, mesheryInstanceID, provider)
+	lifecycle := lifecycleContextFrom(ctx)
+	if lifecycle != nil && lifecycle.Err() != nil {
+		return mch
+	}
+	mch.stopForeignBrokerStartupRetryLocked(lifecycle)
+	if mch.brokerStartupRetry == nil {
+		mch.brokerStartFailureReported = false
+	}
+	// The HTTP request can finish while the operator is still provisioning
+	// the broker. Keep its values and use the connection lifetime to stop.
+	detached := context.WithoutCancel(ctx)
+	attach := func(inputs *brokerStartupInputs) bool {
+		return mch.addMeshsyncDataHandlersLocked(detached, k8scontext, userID, mesheryInstanceID, provider, inputs)
+	}
+	if mch.addMeshsyncDataHandlersLocked(ctx, k8scontext, userID, mesheryInstanceID, provider, nil) {
+		mch.startBrokerStartupRetryLocked(lifecycle, attach)
+	} else {
+		// The synchronous attempt settled the attachment. Cancel the timer
+		// before it probes readiness again.
+		mch.stopBrokerStartupRetryLocked()
+	}
 	return mch
 }
 
 // addMeshsyncDataHandlersLocked is AddMeshsyncDataHandlers for a caller that
 // already holds meshsyncMutex - the broker supervisor, when it rebuilds a
-// connection in place.
-func (mch *MesheryControllersHelper) addMeshsyncDataHandlersLocked(ctx context.Context, k8scontext K8sContext, userID, mesheryInstanceID core.Uuid, provider Provider) {
+// connection in place. It reports whether a startup retry should keep waiting.
+// A startup worker supplies its broker reads via inputs.
+func (mch *MesheryControllersHelper) addMeshsyncDataHandlersLocked(ctx context.Context, k8scontext K8sContext, userID, mesheryInstanceID core.Uuid, provider Provider, inputs *brokerStartupInputs) bool {
 	if lc := lifecycleContextFrom(ctx); lc != nil && lc.Err() != nil {
-		return
+		return false
 	}
 	ctxID := k8scontext.ID
 	if mch.ctxMeshsyncDataHandler != nil && mch.shouldRetireMeshsyncDataHandlerLocked(k8scontext, userID) {
@@ -488,7 +510,11 @@ func (mch *MesheryControllersHelper) addMeshsyncDataHandlersLocked(ctx context.C
 
 		switch mch.meshsyncDeploymentMode {
 		case connections.MeshsyncDeploymentModeOperator:
-			brokerHandler, target = mch.meshsyncDataHandlersNatsBroker(k8scontext, userID)
+			var waitingForBroker bool
+			brokerHandler, target, waitingForBroker = mch.meshsyncDataHandlersNatsBroker(k8scontext, userID, inputs)
+			if waitingForBroker {
+				return true
+			}
 		case connections.MeshsyncDeploymentModeEmbedded:
 			if mch.pendingRetiredEmbeddedRunDone != nil {
 				pendingDone := mch.pendingRetiredEmbeddedRunDone
@@ -501,7 +527,7 @@ func (mch *MesheryControllersHelper) addMeshsyncDataHandlersLocked(ctx context.C
 						ctxID,
 					)
 					if lc := lifecycleContextFrom(ctx); lc != nil && lc.Err() != nil {
-						return
+						return false
 					}
 					mch.pendingRetiredRedrive = &embeddedRedriveArgs{
 						ctx:               context.WithoutCancel(ctx),
@@ -527,15 +553,15 @@ func (mch *MesheryControllersHelper) addMeshsyncDataHandlersLocked(ctx context.C
 								if lc := lifecycleContextFrom(args.ctx); lc != nil && lc.Err() != nil {
 									return
 								}
-								mch.addMeshsyncDataHandlersLocked(args.ctx, args.k8s, args.userID, args.mesheryInstanceID, args.provider)
+								mch.addMeshsyncDataHandlersLocked(args.ctx, args.k8s, args.userID, args.mesheryInstanceID, args.provider, nil)
 							}
 						}(pendingDone)
 					}
-					return
+					return false
 				}
 			}
 			if lc := lifecycleContextFrom(ctx); lc != nil && lc.Err() != nil {
-				return
+				return false
 			}
 			brokerHandler = channelBroker.NewChannelBrokerHandler()
 			// use a standalone context here context.Background(), as
@@ -550,7 +576,7 @@ func (mch *MesheryControllersHelper) addMeshsyncDataHandlersLocked(ctx context.C
 					"connectionID":           k8scontext.ConnectionID,
 					"meshsyncDeploymentMode": mch.meshsyncDeploymentMode,
 				}, userID)
-				return
+				return false
 			}
 			stopFunc = stop
 			runDone = done
@@ -566,7 +592,7 @@ func (mch *MesheryControllersHelper) addMeshsyncDataHandlersLocked(ctx context.C
 				"connectionID":           k8scontext.ConnectionID,
 				"meshsyncDeploymentMode": string(mch.meshsyncDeploymentMode),
 			}, userID)
-			return
+			return false
 		}
 
 		if brokerHandler == nil {
@@ -576,7 +602,7 @@ func (mch *MesheryControllersHelper) addMeshsyncDataHandlersLocked(ctx context.C
 				"k8sContextName": k8scontext.Name,
 				"connectionID":   k8scontext.ConnectionID,
 			}, userID)
-			return
+			return false
 		}
 		if mch.dbHandler == nil {
 			mch.log.Warnf("MesheryControllersHelper::AddMeshsyncDataHandlers dbHandler is nil")
@@ -592,10 +618,17 @@ func (mch *MesheryControllersHelper) addMeshsyncDataHandlersLocked(ctx context.C
 				stopFunc()
 			}
 			mch.recordPendingRetiredEmbeddedRunLocked(runDone)
-			return
+			return false
 		}
 		token, _ := ctx.Value(TokenCtxKey).(string)
 		msDataHandler := NewMeshsyncDataHandler(brokerHandler, *mch.dbHandler, mch.log, provider, userID, uuid.FromStringOrNil(k8scontext.ConnectionID), mesheryInstanceID, token, stopFunc)
+		// The lifecycle can also end during the broker dial. Stop here so a
+		// torn-down session never subscribes or requests a snapshot.
+		if lc := lifecycleContextFrom(ctx); lc != nil && lc.Err() != nil {
+			msDataHandler.Stop()
+			mch.recordPendingRetiredEmbeddedRunLocked(runDone)
+			return false
+		}
 		err := msDataHandler.Run()
 		if err != nil {
 			// The handler is discarded, so stop it: its broker connection
@@ -605,12 +638,20 @@ func (mch *MesheryControllersHelper) addMeshsyncDataHandlersLocked(ctx context.C
 			mch.recordPendingRetiredEmbeddedRunLocked(runDone)
 			mch.log.Warn(err)
 			mch.log.Info(fmt.Sprintf("Unable to connect MeshSync for Kubernetes context (%s) due to: %s", ctxID, err.Error()))
-			mch.emitErrorEvent("Unable to connect MeshSync", err, map[string]any{
-				"k8sContextID":   ctxID,
-				"k8sContextName": k8scontext.Name,
-				"connectionID":   k8scontext.ConnectionID,
-			}, userID)
-			return
+			if !mch.repeatedBrokerStartFailureLocked() {
+				mch.emitErrorEvent("Unable to connect MeshSync", err, map[string]any{
+					"k8sContextID":   ctxID,
+					"k8sContextName": k8scontext.Name,
+					"connectionID":   k8scontext.ConnectionID,
+				}, userID)
+			}
+			// In operator mode nothing watches the broker until a handler is
+			// attached, so the startup retry has to try again.
+			if target != nil {
+				mch.brokerStartFailureReported = true
+				return true
+			}
+			return false
 		}
 		// The lifecycle can end while the run was starting. Stop the handler
 		// instead of attaching it and announcing a connection for a torn-down
@@ -618,7 +659,7 @@ func (mch *MesheryControllersHelper) addMeshsyncDataHandlersLocked(ctx context.C
 		if lc := lifecycleContextFrom(ctx); lc != nil && lc.Err() != nil {
 			msDataHandler.Stop()
 			mch.recordPendingRetiredEmbeddedRunLocked(runDone)
-			return
+			return false
 		}
 		mch.ctxMeshsyncDataHandler = msDataHandler
 		mch.ctxMeshsyncDataHandlerMode = mch.meshsyncDeploymentMode
@@ -632,7 +673,7 @@ func (mch *MesheryControllersHelper) addMeshsyncDataHandlersLocked(ctx context.C
 			// is recreated.
 			detached := context.WithoutCancel(ctx)
 			mch.superviseBroker(target, k8scontext, userID, func() {
-				mch.addMeshsyncDataHandlersLocked(detached, k8scontext, userID, mesheryInstanceID, provider)
+				mch.addMeshsyncDataHandlersLocked(detached, k8scontext, userID, mesheryInstanceID, provider, nil)
 			})
 		}
 	}
@@ -643,6 +684,7 @@ func (mch *MesheryControllersHelper) addMeshsyncDataHandlersLocked(ctx context.C
 	// already surfaced the "unreachable, retrying" warning + remediation, and a
 	// later AddMeshsyncDataHandlers call (once IsConnected) emits the event once.
 	mch.emitMeshsyncConnectedEventLocked(k8scontext, userID)
+	return false
 }
 
 // emitMeshsyncConnectedEventLocked publishes the "MeshSync connected" event
@@ -699,7 +741,7 @@ var BrokerUnreachableRemediation = []string{
 // meshery-nats-auth) and Meshery cannot authenticate until that token exists.
 // This is normally a brief startup race that resolves on its own once the
 // operator finishes provisioning the broker.
-const BrokerTokenUnavailableLongDescription = "Meshery could not read the Meshery Broker (NATS) authentication token yet, so it deferred connecting to avoid an authorization failure. The Meshery Operator provisions the broker's auth token (secret meshery-nats-auth) as part of bringing NATS up; this is usually a brief startup race that clears on its own once provisioning completes, and Meshery retries automatically on the next connect cycle."
+const BrokerTokenUnavailableLongDescription = "Meshery could not read the Meshery Broker (NATS) authentication token yet, so it deferred connecting to avoid an authorization failure. The Meshery Operator provisions the broker's auth token (secret meshery-nats-auth) as part of bringing NATS up. Meshery retries while the connection remains active."
 
 // BrokerTokenUnavailableRemediation is surfaced when the broker's auth token is
 // not yet available. It self-heals in the common case; the steps below help only
@@ -713,12 +755,13 @@ var BrokerTokenUnavailableRemediation = []string{
 // meshsyncDataHandlersNatsBroker opens the operator-mode broker connection for
 // k8scontext. Alongside the handler it returns the endpoint and token the
 // connection was built from, which the supervisor later compares against the
-// cluster to notice a recreated broker. Both are nil when no connection could
-// be configured; the reason has been logged and emitted.
+// cluster to notice a recreated broker. The final result indicates that
+// attachment is waiting for the broker to become available.
 func (mch *MesheryControllersHelper) meshsyncDataHandlersNatsBroker(
 	k8scontext K8sContext,
 	userID core.Uuid,
-) (broker.Handler, *brokerTarget) {
+	inputs *brokerStartupInputs,
+) (broker.Handler, *brokerTarget, bool) {
 	ctxID := k8scontext.ID
 
 	// The broker controller handler is only populated by AddCtxControllerHandlers,
@@ -726,8 +769,16 @@ func (mch *MesheryControllersHelper) meshsyncDataHandlersNatsBroker(
 	// the kubeconfig or build a Kubernetes client for this context. Guard against a
 	// nil handler here so that failure surfaces as an actionable diagnostic instead
 	// of a nil-pointer panic when we go to read the broker's endpoint below.
-	brokerController := mch.attachedBrokerHandler()
+	var brokerController controllers.IMesheryController
+	if inputs == nil {
+		brokerController = mch.attachedBrokerHandler()
+	} else {
+		brokerController = inputs.controller
+	}
 	if brokerController == nil {
+		if mch.brokerStartupRetry != nil {
+			return nil, nil, true
+		}
 		opErr := mch.GetOperatorError()
 		mch.log.Warnf("Meshery Broker controller unavailable for Kubernetes context (%v); operator setup likely failed", ctxID)
 		mch.emitWarningEvent("Meshery Broker controller unavailable", opErr, map[string]any{
@@ -735,7 +786,7 @@ func (mch *MesheryControllersHelper) meshsyncDataHandlersNatsBroker(
 			"k8sContextName": k8scontext.Name,
 			"connectionID":   k8scontext.ConnectionID,
 		}, userID)
-		return nil, nil
+		return nil, nil, false
 	}
 
 	// Meshery outside the connection's cluster can't reach a ClusterIP-only
@@ -748,12 +799,22 @@ func (mch *MesheryControllersHelper) meshsyncDataHandlersNatsBroker(
 	// this is a no-op there.
 	forwardAddr := mch.ensureBrokerPortForward(k8scontext, brokerController)
 
-	// brokerStatus := brokerController.GetStatus()
-	// do something if broker is being deployed , maybe try again after sometime
-	brokerEndpoint, err := brokerController.GetPublicEndpoint()
+	var brokerEndpoint string
+	var err error
+	if inputs == nil {
+		brokerEndpoint, err = brokerController.GetPublicEndpoint()
+	} else {
+		brokerEndpoint, err = inputs.endpoint, inputs.endpointErr
+	}
 	if brokerEndpoint == "" && forwardAddr == "" {
+		// A retry that was already waiting for the token has no handler to
+		// take over yet. Keep waiting without emitting a warning every tick.
+		if mch.brokerStartupRetry != nil {
+			return nil, nil, true
+		}
 		// Nothing to connect through: no published endpoint and no managed
-		// port-forward to fall back on. Only now do we give up.
+		// port-forward to fall back on. Warn once and keep looking, the
+		// operator may still publish an endpoint.
 		if err != nil {
 			mch.log.Warn(err)
 		}
@@ -771,7 +832,7 @@ func (mch *MesheryControllersHelper) meshsyncDataHandlersNatsBroker(
 			"LongDescription":      BrokerUnreachableLongDescription,
 			"SuggestedRemediation": BrokerUnreachableRemediation,
 		}, userID)
-		return nil, nil
+		return nil, nil, true
 	}
 	// The operator (>= 1.0.2) provisions NATS with token auth: without the token
 	// the connection is rejected with an authorization violation even when the
@@ -782,27 +843,33 @@ func (mch *MesheryControllersHelper) meshsyncDataHandlersNatsBroker(
 	// the broker pod becomes selectable by label — so proceeding here as soon as we
 	// have a port-forward races that secret and can capture an empty token.
 	//
-	// Read the token and, if it isn't available yet, treat the broker as not-ready
-	// and bail: leaving ctxMeshsyncDataHandler nil means the next connect cycle
-	// retries, by which time the secret exists and we connect cleanly. We no longer
-	// support tokenless brokers, so an empty token is always "not ready yet", never
-	// a legitimately unauthenticated broker.
-	brokerToken, terr := brokerAuthToken(brokerController)
-	if terr != nil {
-		mch.log.Warn(terr)
+	// Wait for the token before creating the client. An empty token means the
+	// broker is not ready to authenticate this connection.
+	var brokerToken string
+	var terr error
+	if inputs == nil {
+		brokerToken, terr = brokerAuthToken(brokerController)
+	} else {
+		brokerToken = inputs.token
 	}
 	if brokerToken == "" {
-		mch.log.Info(
-			fmt.Sprintf("Meshery Broker auth token not available yet for Kubernetes context (%v); the operator is still provisioning it, retrying on the next connect cycle", ctxID),
-		)
-		mch.emitWarningEvent("Meshery Broker not ready", nil, map[string]any{
-			"k8sContextID":         ctxID,
-			"k8sContextName":       k8scontext.Name,
-			"connectionID":         k8scontext.ConnectionID,
-			"LongDescription":      BrokerTokenUnavailableLongDescription,
-			"SuggestedRemediation": BrokerTokenUnavailableRemediation,
-		}, userID)
-		return nil, nil
+		if mch.brokerStartupRetry == nil {
+			if terr != nil {
+				mch.log.Warn(terr)
+			}
+			mch.log.Infof("Meshery Broker auth token not available yet for Kubernetes context (%v); retrying broker setup", ctxID)
+			mch.emitWarningEvent("Meshery Broker not ready", nil, map[string]any{
+				"k8sContextID":         ctxID,
+				"k8sContextName":       k8scontext.Name,
+				"connectionID":         k8scontext.ConnectionID,
+				"LongDescription":      BrokerTokenUnavailableLongDescription,
+				"SuggestedRemediation": BrokerTokenUnavailableRemediation,
+			}, userID)
+		}
+		return nil, nil, true
+	}
+	if terr != nil {
+		mch.log.Warn(terr)
 	}
 
 	// Self-healing connection: hand NATS the (managed forward, if any) plus the
@@ -840,7 +907,7 @@ func (mch *MesheryControllersHelper) meshsyncDataHandlersNatsBroker(
 			"LongDescription":      BrokerUnreachableLongDescription,
 			"SuggestedRemediation": BrokerUnreachableRemediation,
 		}, userID)
-		return nil, nil
+		return nil, nil, false
 	}
 
 	if brokerHandler.IsConnected() {
@@ -851,16 +918,18 @@ func (mch *MesheryControllersHelper) meshsyncDataHandlersNatsBroker(
 		// reachable — e.g. once a port-forward is up — with no restart. Surface the
 		// remediation; the status/diagnostics flip to Connected on their own.
 		mch.log.Info(fmt.Sprintf("Meshery Broker not reachable yet for Kubernetes context (%v); retrying in the background", ctxID))
-		mch.emitWarningEvent("Meshery Broker unreachable", nil, map[string]any{
-			"k8sContextID":         ctxID,
-			"k8sContextName":       k8scontext.Name,
-			"connectionID":         k8scontext.ConnectionID,
-			"brokerEndpoint":       brokerEndpoint,
-			"LongDescription":      BrokerUnreachableLongDescription,
-			"SuggestedRemediation": BrokerUnreachableRemediation,
-		}, userID)
+		if !mch.repeatedBrokerStartFailureLocked() {
+			mch.emitWarningEvent("Meshery Broker unreachable", nil, map[string]any{
+				"k8sContextID":         ctxID,
+				"k8sContextName":       k8scontext.Name,
+				"connectionID":         k8scontext.ConnectionID,
+				"brokerEndpoint":       brokerEndpoint,
+				"LongDescription":      BrokerUnreachableLongDescription,
+				"SuggestedRemediation": BrokerUnreachableRemediation,
+			}, userID)
+		}
 	}
-	return brokerHandler, newBrokerTarget(brokerController, brokerEndpoint, brokerToken)
+	return brokerHandler, newBrokerTarget(brokerController, brokerEndpoint, brokerToken), false
 }
 
 // connectBroker opens a NATS connection through newBrokerConnection.
@@ -1147,6 +1216,7 @@ func (mch *MesheryControllersHelper) RemoveMeshSyncDataHandler(ctx context.Conte
 }
 
 func (mch *MesheryControllersHelper) removeMeshSyncDataHandlerLocked(contextID string) {
+	mch.stopBrokerStartupRetryLocked()
 	mch.stopBrokerSupervisorLocked()
 	// A rebuild may be waiting for its replacement to connect while its old
 	// handler is still alive: cancel the wait and stop the old handler here,
@@ -1420,7 +1490,7 @@ func (mch *MesheryControllersHelper) setAttachedOperatorChartVersion(version str
 //   - the connection is not in operator deployment mode (nothing is installed
 //     into the cluster at all, so the field is inert and the UI says so),
 //   - the operator is disabled server-wide or was explicitly undeployed for
-//     this context, or
+//     this connection, or
 //   - the resolved chart version already matches the attached handler's.
 func (mch *MesheryControllersHelper) ReconcileOperatorChartVersion(k8sctx K8sContext, ot *OperatorTracker) (chartVersion string, redeployed bool, err error) {
 	mch.lifecycleMu.Lock()
@@ -1430,7 +1500,7 @@ func (mch *MesheryControllersHelper) ReconcileOperatorChartVersion(k8sctx K8sCon
 	if mch.GetMeshsyncDeploymentMode() != connections.MeshsyncDeploymentModeOperator {
 		return requested, false, nil
 	}
-	if ot == nil || ot.DisableOperator || ot.IsUndeployed(k8sctx.ID) {
+	if ot == nil || ot.DisableOperator || ot.IsUndeployed(k8sctx.ConnectionID) {
 		return requested, false, nil
 	}
 
@@ -1505,10 +1575,14 @@ func (mch *MesheryControllersHelper) RemoveCtxControllerHandler(ctx context.Cont
 	mch.ctrlMu.Unlock()
 }
 
-// UpdateOperatorsStatusMap updates the status of MesheryOperator in all the contexts
-// for whom MesheryControllers are attached
-// should be called after AddCtxControllerHandlers
-func (mch *MesheryControllersHelper) UpdateOperatorsStatusMap(ot *OperatorTracker) *MesheryControllersHelper {
+// UpdateOperatorsStatusMap records the Meshery Operator status for k8sctx's
+// connection. It should be called after AddCtxControllerHandlers.
+//
+// An operator the user explicitly removed for this connection is reported as
+// Undeployed rather than read from the handler: the handler sees no release on
+// the cluster and reports NotDeployed, which DeployUndeployedOperators would
+// take as a reason to install it again.
+func (mch *MesheryControllersHelper) UpdateOperatorsStatusMap(ot *OperatorTracker, k8sctx K8sContext) *MesheryControllersHelper {
 	// go func(mch *MesheryControllersHelper) {
 	if mch.GetMeshsyncDeploymentMode() != connections.MeshsyncDeploymentModeOperator {
 		return mch
@@ -1518,8 +1592,7 @@ func (mch *MesheryControllersHelper) UpdateOperatorsStatusMap(ot *OperatorTracke
 		return mch
 	}
 
-	if ot.IsUndeployed(mch.contextID) {
-		// this code is probably never reached as mch.contextID is never set
+	if ot.IsUndeployed(k8sctx.ConnectionID) {
 		mch.setOperatorStatus(controllers.Undeployed)
 	} else {
 		if operatorHandler := mch.attachedOperatorHandler(); operatorHandler != nil {
@@ -1540,7 +1613,13 @@ type OperatorTracker struct {
 	// mx guards ctxIDtoDeploymentStatus and every operatorCluster's consumers.
 	// It is written from GraphQL resolver goroutines and read from connection
 	// FSM goroutines, so no access may bypass it.
-	mx                      sync.Mutex
+	mx sync.Mutex
+	// ctxIDtoDeploymentStatus records whether the user explicitly removed the
+	// operator for a connection. Despite its name it is keyed by the
+	// K8sContext's ConnectionID, not its ID: the connection ID is what the
+	// connection's state machine is tracked under, so it is the same value when
+	// the removal is recorded and at every later attach, whereas a context ID
+	// is a hash over the context's credentials and name.
 	ctxIDtoDeploymentStatus map[string]bool
 	clustersByKey           map[string]*operatorCluster
 	// departed holds, per consumer, cluster keys a successful context refresh
@@ -1559,7 +1638,9 @@ func NewOperatorTracker(disabled bool) *OperatorTracker {
 	}
 }
 
-func (ot *OperatorTracker) Undeployed(ctxID string, undeployed bool) {
+// Undeployed records whether the user explicitly removed the operator for a
+// connection.
+func (ot *OperatorTracker) Undeployed(connectionID string, undeployed bool) {
 	if ot.DisableOperator { //no-op when operator is disabled
 		return
 	}
@@ -1568,16 +1649,18 @@ func (ot *OperatorTracker) Undeployed(ctxID string, undeployed bool) {
 	if ot.ctxIDtoDeploymentStatus == nil {
 		ot.ctxIDtoDeploymentStatus = make(map[string]bool)
 	}
-	ot.ctxIDtoDeploymentStatus[ctxID] = undeployed
+	ot.ctxIDtoDeploymentStatus[connectionID] = undeployed
 }
 
-func (ot *OperatorTracker) IsUndeployed(ctxID string) bool {
+// IsUndeployed reports whether the user explicitly removed the operator for a
+// connection.
+func (ot *OperatorTracker) IsUndeployed(connectionID string) bool {
 	if ot.DisableOperator { //Return true everytime so that operators stay in undeployed state across all contexts
 		return true
 	}
 	ot.mx.Lock()
 	defer ot.mx.Unlock()
-	return ot.ctxIDtoDeploymentStatus[ctxID]
+	return ot.ctxIDtoDeploymentStatus[connectionID]
 }
 
 // attachedOperatorHandler returns the Meshery Operator controller handler for
@@ -1876,7 +1959,7 @@ func (mch *MesheryControllersHelper) attachLocked(
 	}
 	mch.SetMeshsyncDeploymentMode(mode).
 		AddCtxControllerHandlers(k8sctx).
-		UpdateOperatorsStatusMap(ot).
+		UpdateOperatorsStatusMap(ot, k8sctx).
 		DeployUndeployedOperators(ot, k8sctx).
 		AddMeshsyncDataHandlers(ctx, k8sctx, userID, mesheryInstanceID, provider)
 }

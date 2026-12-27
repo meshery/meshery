@@ -12,6 +12,7 @@ import {
   useTheme,
 } from '@sistent/sistent';
 import TimeSeriesChart from './TimeSeriesChart';
+import { reduceStat } from './stat';
 import { formatValue } from './time';
 import type { ChartSeries, PanelMeta } from './types';
 
@@ -68,14 +69,14 @@ const StatValue = styled(Typography)(() => ({
 }));
 
 /**
- * Panel renders a single panel from already-fetched series as either a
- * time-series chart or a single-stat value, with explicit loading / error /
- * empty states. The parent grid owns data fetching.
+ * The parent grid owns data fetching. Panel renders the supplied series as a
+ * time-series chart or as stat values.
  */
 const Panel: React.FC<PanelProps> = ({ panel, series, loading, error, showDataOnError }) => {
   const theme = useTheme();
 
   const isStat = STAT_TYPES.has(panel.type);
+  const calc = panel.statCalculation;
   const firstWithData = series.find((s) => s.points.length > 0);
   const partialFailure = error && showDataOnError && !!firstWithData;
 
@@ -101,6 +102,14 @@ const Panel: React.FC<PanelProps> = ({ panel, series, loading, error, showDataOn
         </Box>
       </Center>
     );
+  } else if (calc === 'unsupported') {
+    body = (
+      <Center>
+        <Typography variant="caption" role="status">
+          This Grafana stat calculation is unsupported.
+        </Typography>
+      </Center>
+    );
   } else if (!firstWithData) {
     body = (
       <Center>
@@ -110,20 +119,24 @@ const Panel: React.FC<PanelProps> = ({ panel, series, loading, error, showDataOn
       </Center>
     );
   } else if (isStat) {
-    const stat = partialFailure ? firstWithData : series[0];
-    const last = stat.points[stat.points.length - 1];
-    const value = last ? last[1] : NaN;
+    const stats = calc
+      ? series.filter((s) => s.points.length > 0)
+      : [partialFailure ? firstWithData : series[0]];
     body = (
       <Center>
-        <Box>
-          <StatValue variant="h3" color="primary">
-            {formatValue(value, panel.unit)}
-          </StatValue>
-          {stat.name && (
-            <Typography variant="caption" color="textSecondary" noWrap display="block">
-              {stat.name}
-            </Typography>
-          )}
+        <Box sx={{ overflow: 'auto', maxHeight: '100%' }}>
+          {stats.map((stat, index) => (
+            <Box key={index}>
+              <StatValue variant="h3" color="primary">
+                {formatValue(reduceStat(stat.points, calc ?? 'last'), panel.unit, !!calc)}
+              </StatValue>
+              {stat.name && (
+                <Typography variant="caption" color="textSecondary" noWrap display="block">
+                  {stat.name}
+                </Typography>
+              )}
+            </Box>
+          ))}
         </Box>
       </Center>
     );

@@ -61,6 +61,14 @@ export function createHandleSubmit({
   updateFilterFile,
 }: CreateSubmitHandlerArgs) {
   return async function handleSubmit({ data, name, id, type, metadata, catalogData }: SubmitArgs) {
+    if (
+      type !== FILE_OPS.DELETE &&
+      type !== FILE_OPS.FILE_UPLOAD &&
+      type !== FILE_OPS.URL_UPLOAD &&
+      type !== FILE_OPS.UPDATE
+    ) {
+      return;
+    }
     updateProgress({ showProgress: true });
     if (type === FILE_OPS.DELETE) {
       const response = await showmodal(1, name);

@@ -48,7 +48,7 @@ func (h *Handler) ProcessConnectionRegistration(w http.ResponseWriter, req *http
 		writeJSONError(w, "user unauthorized", http.StatusUnauthorized)
 		return
 	}
-	if provider == nil {
+	if isNilProvider(provider) {
 		if h.log != nil {
 			h.log.Error(ErrNilProvider())
 		}
@@ -355,7 +355,7 @@ func (h *Handler) SaveConnection(w http.ResponseWriter, req *http.Request, _ *mo
 		writeJSONError(w, "user unauthorized", http.StatusUnauthorized)
 		return
 	}
-	if provider == nil {
+	if isNilProvider(provider) {
 		if h.log != nil {
 			h.log.Error(ErrNilProvider())
 		}
@@ -434,7 +434,7 @@ func (h *Handler) GetConnections(w http.ResponseWriter, req *http.Request, prefO
 		writeJSONError(w, "user unauthorized", http.StatusUnauthorized)
 		return
 	}
-	if provider == nil {
+	if isNilProvider(provider) {
 		if h.log != nil {
 			h.log.Error(ErrNilProvider())
 		}
@@ -471,8 +471,10 @@ func (h *Handler) GetConnections(w http.ResponseWriter, req *http.Request, prefO
 
 	err := req.ParseForm()
 	if err != nil {
-		h.log.Error(ErrGetConnections(err))
-		writeMeshkitError(w, ErrGetConnections(err), http.StatusInternalServerError)
+		if h.log != nil {
+			h.log.Error(ErrParseForm(err))
+		}
+		writeMeshkitError(w, ErrParseForm(err), http.StatusBadRequest)
 		return
 	}
 
@@ -499,14 +501,18 @@ func (h *Handler) GetConnections(w http.ResponseWriter, req *http.Request, prefO
 	obj := "connections"
 
 	if err != nil {
-		h.log.Error(err)
-		h.log.Error(ErrQueryGet(obj))
+		if h.log != nil {
+			h.log.Error(err)
+			h.log.Error(ErrQueryGet(obj))
+		}
 		writeMeshkitError(w, ErrQueryGet(obj), http.StatusInternalServerError)
 		return
 	}
 
 	if err := json.NewEncoder(w).Encode(connectionsPage); err != nil {
-		h.log.Error(models.ErrEncoding(err, obj))
+		if h.log != nil {
+			h.log.Error(models.ErrEncoding(err, obj))
+		}
 		writeMeshkitError(w, models.ErrEncoding(err, obj), http.StatusInternalServerError)
 		return
 	}
@@ -622,7 +628,7 @@ func (h *Handler) GetConnectionsByKind(w http.ResponseWriter, req *http.Request,
 		writeJSONError(w, "user unauthorized", http.StatusUnauthorized)
 		return
 	}
-	if provider == nil {
+	if isNilProvider(provider) {
 		if h.log != nil {
 			h.log.Error(ErrNilProvider())
 		}
@@ -676,7 +682,7 @@ func (h *Handler) GetConnectionsByKind(w http.ResponseWriter, req *http.Request,
 }
 
 func (h *Handler) GetConnectionByID(w http.ResponseWriter, req *http.Request, _ *models.Preference, user *models.User, provider models.Provider) {
-	if provider == nil {
+	if isNilProvider(provider) {
 		if h.log != nil {
 			h.log.Error(ErrNilProvider())
 		}
@@ -720,7 +726,7 @@ func (h *Handler) UpdateConnectionById(w http.ResponseWriter, req *http.Request,
 		writeJSONError(w, "user unauthorized", http.StatusUnauthorized)
 		return
 	}
-	if provider == nil {
+	if isNilProvider(provider) {
 		if h.log != nil {
 			h.log.Error(ErrNilProvider())
 		}
@@ -1022,9 +1028,11 @@ func (h *Handler) DeleteConnection(w http.ResponseWriter, req *http.Request, _ *
 		return
 	}
 
-	if provider == nil {
+	if isNilProvider(provider) {
 		nilProviderErr := ErrNilProvider()
-		h.log.Error(nilProviderErr)
+		if h.log != nil {
+			h.log.Error(nilProviderErr)
+		}
 		writeMeshkitError(w, nilProviderErr, http.StatusInternalServerError)
 		return
 	}

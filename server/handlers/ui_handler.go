@@ -114,7 +114,7 @@ func (h *Handler) ServeUI(w http.ResponseWriter, r *http.Request, reqBasePath, b
 	var filePath strings.Builder
 
 	provider, ok := h.config.Providers[h.Provider]
-	if ok && provider != nil {
+	if ok && !isNilProvider(provider) {
 		redirect, hasRedirect := provider.GetProviderProperties().Redirects[reqURL]
 
 		if hasRedirect {

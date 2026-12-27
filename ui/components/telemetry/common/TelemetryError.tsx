@@ -4,10 +4,16 @@ import { Box, Typography } from '@sistent/sistent';
 interface TelemetryErrorProps {
   error: unknown;
   fallback: string;
+  title?: string;
   variant?: 'body2' | 'caption';
 }
 
-const TelemetryError: React.FC<TelemetryErrorProps> = ({ error, fallback, variant = 'body2' }) => {
+const TelemetryError: React.FC<TelemetryErrorProps> = ({
+  error,
+  fallback,
+  title,
+  variant = 'body2',
+}) => {
   const data = error && typeof error === 'object' && 'data' in error ? error.data : null;
   const message =
     typeof error === 'string'
@@ -25,6 +31,11 @@ const TelemetryError: React.FC<TelemetryErrorProps> = ({ error, fallback, varian
 
   return (
     <Box role="alert">
+      {title && (
+        <Typography variant={variant} color="error" fontWeight={600}>
+          {title}
+        </Typography>
+      )}
       <Typography variant={variant} color="error" sx={{ overflowWrap: 'anywhere' }}>
         {message}
       </Typography>

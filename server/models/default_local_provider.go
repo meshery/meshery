@@ -639,11 +639,27 @@ func (l *DefaultLocalProvider) UpdateEnvironment(_ *http.Request, environmentPay
 		return nil, err
 	}
 	orgId := core.Uuid(environmentPayload.OrgID)
+	if orgId == uuid.Nil {
+		orgId = existingEnv.OrganizationID
+	}
+	name := environmentPayload.Name
+	if name == "" {
+		name = existingEnv.Name
+	}
+	description := environmentPayload.Description
+	if description == "" {
+		description = existingEnv.Description
+	}
+	metadata := environmentPayload.Metadata
+	if len(metadata) == 0 {
+		metadata = existingEnv.Metadata
+	}
 	env := &environment.Environment{
 		ID:             id,
 		CreatedAt:      existingEnv.CreatedAt,
-		Description:    environmentPayload.Description,
-		Name:           environmentPayload.Name,
+		Description:    description,
+		Metadata:       metadata,
+		Name:           name,
 		OrganizationID: orgId,
 		Owner:          existingEnv.Owner,
 		Purpose:        existingEnv.Purpose,
@@ -1268,9 +1284,35 @@ func (l *DefaultLocalProvider) DeleteMesheryPatternResource(_, resourceID string
 	return l.MesheryPatternResourcePersister.DeletePatternResource(id)
 }
 
-// SaveMesheryPattern saves given pattern with the provider
+// SaveMesheryPattern saves given pattern with the provider.
+//
+// Published is reserved for catalog designs, which SeedContent writes through
+// MesheryPatternPersister.ReplaceSeededPatterns directly. User saves that set
+// Published are rejected here so a catalog refresh cannot delete a user design.
+// Normalize first: a client can send "Published" or padded variants, and the
+// exact-value check on the raw string would be bypassable.
 func (l *DefaultLocalProvider) SaveMesheryPattern(_ string, pattern *MesheryPattern) ([]byte, error) {
+	if pattern == nil {
+		err := ErrNilPattern()
+		return marshalSaveError(err), err
+	}
+	pattern.Visibility = normalizeVisibility(pattern.Visibility)
+	if pattern.Visibility == Published {
+		err := ErrPublishedVisibility()
+		return marshalSaveError(err), err
+	}
 	return l.MesheryPatternPersister.SaveMesheryPattern(pattern)
+}
+
+// SaveConvertedMesheryPattern persists a design file rewritten by an internal
+// format conversion, such as a view/download or clone of a legacy design. It
+// allows Published catalog designs to be upgraded in place and is deliberately
+// not part of the Provider interface, so user save paths keep using
+// SaveMesheryPattern and its Published guard. Visibility is persisted exactly
+// as supplied: normalizing a stored legacy value such as "Published" would make
+// the row match the catalog deletion predicate on the next refresh.
+func (l *DefaultLocalProvider) SaveConvertedMesheryPattern(pattern *MesheryPattern) ([]byte, error) {
+	return l.MesheryPatternPersister.SaveConvertedMesheryPattern(pattern)
 }
 
 // GetMesheryPatterns gives the patterns stored with the provider
@@ -1356,7 +1398,8 @@ func (l *DefaultLocalProvider) RemotePatternFile(_ *http.Request, resourceURL, p
 
 		owner := parsedPath[1]
 		repo := parsedPath[2]
-		branch := "master"
+		// Left empty when the link names no branch: the walker then clones the default branch of the repo.
+		branch := ""
 
 		if len(parsedPath) >= 4 && parsedPath[3] != "" {
 			branch = parsedPath[3]
@@ -1473,7 +1516,8 @@ func (l *DefaultLocalProvider) RemoteFilterFile(_ *http.Request, resourceURL, pa
 
 		owner := parsedPath[1]
 		repo := parsedPath[2]
-		branch := "master"
+		// Left empty when the link names no branch: the walker then clones the default branch of the repo.
+		branch := ""
 
 		if len(parsedPath) >= 4 && parsedPath[3] != "" {
 			branch = parsedPath[3]
@@ -1588,7 +1632,7 @@ func (l *DefaultLocalProvider) SavePerformanceProfile(_ string, performanceProfi
 }
 
 // GetPerformanceProfiles gives the performance profiles stored with the provider
-func (l *DefaultLocalProvider) GetPerformanceProfiles(_, page, pageSize, _, _ string) ([]byte, error) {
+func (l *DefaultLocalProvider) GetPerformanceProfiles(_, page, pageSize, search, order string) ([]byte, error) {
 	if page == "" {
 		page = "0"
 	}
@@ -1606,7 +1650,7 @@ func (l *DefaultLocalProvider) GetPerformanceProfiles(_, page, pageSize, _, _ st
 		return nil, ErrPageSize(err)
 	}
 
-	return l.PerformanceProfilesPersister.GetPerformanceProfiles("", "", "", pg, pgs)
+	return l.PerformanceProfilesPersister.GetPerformanceProfiles("", search, order, pg, pgs)
 }
 
 // GetPerformanceProfile gets performance profile for the given performance profileID
@@ -1849,23 +1893,6 @@ func (l *DefaultLocalProvider) SeedContent(log logger.Handler) {
 	// Use the relative directory for patterns
 	catalogDir := filepath.Join("..", "..", "docs", "data", "catalog")
 
-	// Every pass mints a fresh uuid.NewV4() per catalog file and
-	// SaveMesheryPattern has no dedupe, so seeding into a table that already
-	// holds designs duplicates the whole catalog. Cleanup() drops
-	// meshery_patterns on a clean shutdown, which normally hides this - but not
-	// after an unclean exit, and not on the reset path, which re-migrates the
-	// table while the process keeps running.
-	//
-	// Published designs are exactly the seeded catalog on the built-in provider:
-	// PublishCatalogPattern returns ErrLocalProviderSupport, so a local user
-	// cannot create one. Private, user-authored designs are never touched.
-	if err := l.MesheryPatternPersister.DB.
-		Where("visibility = ?", Published).
-		Delete(&MesheryPattern{}).Error; err != nil {
-		log.Error(ErrGettingSeededComponents(err, "Patterns"))
-		return
-	}
-
 	for _, seedContent := range seedContents {
 		switch seedContent {
 		case "Pattern":
@@ -2041,6 +2068,7 @@ func (l *DefaultLocalProvider) GetUserCredentials(_ *http.Request, userID string
 
 func (l *DefaultLocalProvider) UpdateUserCredential(_ *http.Request, credential *Credential) (*Credential, error) {
 	updatedCredential := &Credential{}
+	migratedLegacyStringSecret := false
 	err := l.GetGenericPersister().Transaction(func(tx *gorm.DB) error {
 		live := tx.Model(&Credential{}).Where("user_id = ? AND id = ? AND deleted_at is NULL", credential.UserId, credential.ID).Session(&gorm.Session{})
 		// Updates on a missing or deleted row matches nothing and is not an
@@ -2054,17 +2082,17 @@ func (l *DefaultLocalProvider) UpdateUserCredential(_ *http.Request, credential 
 		toUpdate := *credential
 		typeChanged := toUpdate.Type != "" && !strings.EqualFold(toUpdate.Type, updatedCredential.Type)
 		if !typeChanged {
-			toUpdate.Secret = MergeCredentialSecrets(updatedCredential.Secret, credential.Secret)
+			toUpdate.Secret, migratedLegacyStringSecret = mergeCredentialSecretsForType(updatedCredential.Type, updatedCredential.Secret, credential.Secret)
 		} else if toUpdate.Secret == nil {
 			toUpdate.Secret = core.Map{}
 		}
 		if err := live.Updates(&toUpdate).Error; err != nil {
 			return fmt.Errorf("error updating user credential: %v", err)
 		}
-		// GORM's struct Updates ignores an empty map, so clear stale secret keys explicitly on a type switch.
-		if typeChanged && len(toUpdate.Secret) == 0 {
+		// GORM's struct Updates ignores an empty map, so clear stale secret keys explicitly.
+		if len(toUpdate.Secret) == 0 && (typeChanged || len(updatedCredential.Secret) > 0) {
 			if err := live.Update("secret", core.Map{}).Error; err != nil {
-				return fmt.Errorf("error clearing credential secret on type change: %v", err)
+				return fmt.Errorf("error clearing credential secret: %v", err)
 			}
 		}
 		if err := live.First(updatedCredential).Error; err != nil {
@@ -2074,6 +2102,9 @@ func (l *DefaultLocalProvider) UpdateUserCredential(_ *http.Request, credential 
 	})
 	if err != nil {
 		return nil, err
+	}
+	if migratedLegacyStringSecret && l.Log != nil {
+		l.Log.Info("Migrated legacy string credential secret to canonical auth field")
 	}
 	return updatedCredential, nil
 }
@@ -2350,6 +2381,10 @@ func (l *DefaultLocalProvider) SaveOrganization(_ string, organization *organiza
 	return l.OrganizationPersister.SaveOrganization(organization)
 }
 
+// githubBaseURL is where GitHub repos are cloned from. Only tests change it, to point it at a local server, so a test
+// that can reach the GitHub imports must not call t.Parallel().
+var githubBaseURL = "https://github.com"
+
 // githubRepoPatternScan & githubRepoFilterScan takes in github repo owner, repo name, path from where the file/files are needed
 // to be imported
 //
@@ -2365,7 +2400,8 @@ func githubRepoPatternScan(
 	var mu sync.Mutex
 	ghWalker := walker.NewGit()
 	result := make([]MesheryPattern, 0)
-	err := ghWalker.Owner(owner).
+	err := ghWalker.BaseURL(githubBaseURL).
+		Owner(owner).
 		Repo(repo).
 		Branch(branch).
 		Root(path).
@@ -2411,6 +2447,7 @@ func githubRepoFilterScan(
 	result := make([]MesheryFilter, 0)
 
 	err := ghWalker.
+		BaseURL(githubBaseURL).
 		Owner(owner).
 		Repo(repo).
 		Branch(branch).
@@ -2502,6 +2539,17 @@ func genericHTTPFilterFile(fileURL string, _ logger.Handler) ([]MesheryFilter, e
 
 // Events
 
+// eventSortColumns are the columns of meshkit's events table a caller may sort
+// on. SanitizeOrderInput passes an allow-listed name straight into ORDER BY, so
+// every entry must be a real column: one the table lacks fails the whole query.
+var eventSortColumns = []string{"created_at", "updated_at", "severity", "category", "action", "status"}
+
+// defaultEventSort orders events newest first when the caller names a sort
+// column outside eventSortColumns, matching what the UI requests. Note the
+// HTTP layer defaults a missing sort to updated_at, so over HTTP this
+// fallback fires only for unknown columns.
+const defaultEventSort = "created_at desc"
+
 func (l *DefaultLocalProvider) GetEvents(token string, eventsFilter *events.EventsFilter, page int, userID core.Uuid, sysID core.Uuid) (*EventsResponse, error) {
 	e := l.EventsPersister
 	eventsDB := []*events.Event{}
@@ -2531,7 +2579,10 @@ func (l *DefaultLocalProvider) GetEvents(token string, eventsFilter *events.Even
 		finder = finder.Where("acted_upon in ?", eventsFilter.ActedUpon)
 	}
 
-	sortOn := SanitizeOrderInput(fmt.Sprintf("%s %s", eventsFilter.SortOn, eventsFilter.Order), []string{"created_at", "updated_at", "name"})
+	sortOn := SanitizeOrderInput(fmt.Sprintf("%s %s", eventsFilter.SortOn, eventsFilter.Order), eventSortColumns)
+	if sortOn == "" {
+		sortOn = defaultEventSort
+	}
 	finder = finder.Order(sortOn)
 
 	var count int64
@@ -2554,10 +2605,19 @@ func (l *DefaultLocalProvider) GetEvents(token string, eventsFilter *events.Even
 		return nil, err
 	}
 
+	var readCount int64
+	if err := e.DB.Model(&events.Event{}).
+		Where("status = ? AND (owner = ? OR owner = ?)", events.Read, userID, sysID).
+		Count(&readCount).Error; err != nil {
+		return nil, err
+	}
+
 	return &EventsResponse{
 		Events:               eventsDB,
+		Page:                 page,
 		PageSize:             eventsFilter.Limit,
 		TotalCount:           count,
+		ReadCount:            readCount,
 		CountBySeverityLevel: countBySeverity,
 	}, nil
 }

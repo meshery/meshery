@@ -121,6 +121,20 @@ table td img {
   background-color: var(--color-primary-light) !important;
 }
 
+// Preserve prior data-row stripe parity for tables that originally put their
+// header row inside an implicit tbody as row 1.
+.td-content > table.reference-table-legacy-stripe thead {
+  background-color: var(--color-primary-medium) !important;
+}
+
+.td-content > table.reference-table-legacy-stripe tbody tr:nth-of-type(odd) {
+  background-color: transparent !important;
+}
+
+.td-content > table.reference-table-legacy-stripe tbody tr:nth-of-type(even) {
+  background-color: var(--color-primary-medium) !important;
+}
+
 .table-hover tbody tr:hover {
   background-color: rgba(0, 0, 0, 0.075);
 }

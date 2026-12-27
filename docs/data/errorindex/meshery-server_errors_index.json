@@ -1018,7 +1018,7 @@
         "URL for load test could be invalid."
       ],
       "suggestedRemediation": [
-        "Please refer to: https://docs.meshery.io/tasks/performance-management"
+        "Please refer to: https://docs.meshery.io/guides/performance-management/performance-management/"
       ]
     },
     {
@@ -2470,7 +2470,7 @@
       "shortDescription": "Unable to get services from the cluster with the name given in names parameter",
       "probableCause": [
         "Kubernetes API server might not be reachable from the Meshery server",
-        "Requested resource might not reachable from Meshery server"
+        "Requested resource might not be reachable from Meshery server"
       ],
       "suggestedRemediation": [
         "Make sure kubernetes API server is reachable from meshery server",
@@ -3624,7 +3624,7 @@
       },
       "numericCode": "1244",
       "severity": "alert",
-      "shortDescription": "Unable to obtain read lock from bitcask store"
+      "shortDescription": "Unable to obtain read lock from the database"
     },
     {
       "code": "meshery-server-1245",
@@ -3635,7 +3635,7 @@
       },
       "numericCode": "1245",
       "severity": "alert",
-      "shortDescription": "Unable to obtain write lock from bitcask store"
+      "shortDescription": "Unable to obtain write lock from the database"
     },
     {
       "code": "meshery-server-1246",
@@ -3646,7 +3646,7 @@
       },
       "numericCode": "1246",
       "severity": "alert",
-      "shortDescription": "Unable to read data from bitcast store"
+      "shortDescription": "Unable to read data from the database"
     },
     {
       "code": "meshery-server-1247",
@@ -8212,6 +8212,124 @@
       ],
       "suggestedRemediation": [
         "Make sure Meshery Server can write to its database, then restart Meshery Server"
+      ]
+    },
+    {
+      "code": "meshery-server-1530",
+      "moniker": "ErrStartingMetricsServerCode",
+      "component": {
+        "name": "meshery-server",
+        "type": "component"
+      },
+      "numericCode": "1530",
+      "severity": "alert",
+      "shortDescription": "Error starting Prometheus metrics server",
+      "probableCause": [
+        "Check if METRICS_PORT is already bound to another process"
+      ],
+      "suggestedRemediation": [
+        "Specify an open port for METRICS_PORT or unset it to disable"
+      ]
+    },
+    {
+      "code": "meshery-server-1531",
+      "moniker": "ErrWorkspaceDesignMappingIndexCode",
+      "component": {
+        "name": "meshery-server",
+        "type": "component"
+      },
+      "numericCode": "1531",
+      "severity": "alert",
+      "shortDescription": "Meshery Server could not index workspace design mappings",
+      "probableCause": [
+        "The database is read-only, locked by another process or not reachable"
+      ],
+      "suggestedRemediation": [
+        "Make sure Meshery Server can write to its database, then restart Meshery Server"
+      ]
+    },
+    {
+      "code": "meshery-server-1532",
+      "moniker": "ErrWaitForReadyCode",
+      "component": {
+        "name": "meshery-server",
+        "type": "component"
+      },
+      "numericCode": "1532",
+      "severity": "alert",
+      "shortDescription": "error waiting for the design component to become ready",
+      "suggestedRemediation": [
+        "Check the component's status and events in the cluster, or retry without wait to deploy without waiting for readiness"
+      ]
+    },
+    {
+      "code": "meshery-server-1533",
+      "moniker": "ErrInvalidWaitTimeoutCode",
+      "component": {
+        "name": "meshery-server",
+        "type": "component"
+      },
+      "numericCode": "1533",
+      "severity": "alert",
+      "shortDescription": "Invalid waitTimeout query parameter",
+      "probableCause": [
+        "The value is not a recognized positive duration within the maximum wait"
+      ],
+      "suggestedRemediation": [
+        "Use a duration such as 90s or 2m, up to 30m, or omit the parameter"
+      ]
+    },
+    {
+      "code": "meshery-server-1534",
+      "moniker": "ErrPublishedVisibilityCode",
+      "component": {
+        "name": "meshery-server",
+        "type": "component"
+      },
+      "numericCode": "1534",
+      "severity": "alert",
+      "shortDescription": "The published visibility is reserved for catalog designs",
+      "longDescription": "Local provider user saves can only use the private or public visibility",
+      "probableCause": [
+        "The request set visibility to published (or a case or whitespace variant) on a design saved through the local provider"
+      ],
+      "suggestedRemediation": [
+        "Save the design as private or public instead of published"
+      ]
+    },
+    {
+      "code": "meshery-server-1535",
+      "moniker": "ErrNilPatternCode",
+      "component": {
+        "name": "meshery-server",
+        "type": "component"
+      },
+      "numericCode": "1535",
+      "severity": "alert",
+      "shortDescription": "The pattern passed to the save is nil",
+      "longDescription": "A pattern save requires a pattern",
+      "probableCause": [
+        "The save was called with a nil pattern"
+      ],
+      "suggestedRemediation": [
+        "Pass a pattern to the save"
+      ]
+    },
+    {
+      "code": "meshery-server-1539",
+      "moniker": "ErrConnectionKindConflictCode",
+      "component": {
+        "name": "meshery-server",
+        "type": "component"
+      },
+      "numericCode": "1539",
+      "severity": "alert",
+      "shortDescription": "A connection cannot be saved under the ID of a connection of another kind",
+      "probableCause": [
+        "The connection ID is already used by a connection of another kind"
+      ],
+      "suggestedRemediation": [
+        "Register the connection under a new ID, or delete the existing connection first"
       ]
     }
   ],

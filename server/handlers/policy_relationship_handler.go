@@ -493,7 +493,7 @@ func (h *Handler) EvaluateDesign(
 
 		graphBefore, graphBeforeErr := designGraphJSON(lastEvaluationResponse.Design)
 
-		evaluationResponse, err := h.GoEngine.EvaluateDesign(lastEvaluationResponse.Design, convertedRels)
+		evaluationResponse, err := h.GoEngine.EvaluateDesign(ctx, lastEvaluationResponse.Design, convertedRels)
 		if err != nil {
 			if h.log != nil {
 				h.log.Debug(err)
@@ -573,6 +573,10 @@ func (h *Handler) EvaluateDesign(
 		if h.log != nil {
 			h.log.Warnf("failed to bridge pattern for dehydration: %v", bridgeErr)
 		}
+	}
+
+	if err := ctx.Err(); err != nil {
+		return pattern.EvaluationResponse{}, err
 	}
 
 	return lastEvaluationResponse, nil
