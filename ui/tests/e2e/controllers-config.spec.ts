@@ -2,6 +2,8 @@ import { expect } from '@playwright/test';
 import * as allure from 'allure-js-commons';
 import { test } from './fixtures/project';
 import { DashboardPage } from './pages/DashboardPage';
+import { REQUIRED_IN_CI_TAG } from './skipGate';
+import { requirePrecondition } from './utils/requiredInCi';
 import {
   BUILT_IN,
   CONNECTIONS_API,
@@ -14,10 +16,12 @@ import {
   clearServerDefaults,
   controllersTags as caseTags,
   fieldByLabel,
+  ensureConnectedConnection,
+  eventIds,
+  expectControllersConfigApplied,
   fieldIn,
   getConnectionConfig,
   getServerDefaults,
-  kubernetesConnections,
   meshsyncGrid,
   openControllersSettings,
   operatorGrid,
@@ -518,7 +522,7 @@ test.describe.serial('Operator, MeshSync & Broker Settings', () => {
   // layer 2 while a sibling is overridden.
   test(
     'Resolve each field through override, then server-wide default, then built-in',
-    { tag: caseTags('API/Connection Controllers Config') },
+    { tag: [...caseTags('API/Connection Controllers Config'), REQUIRED_IN_CI_TAG] },
     async ({ request }, testInfo) => {
       annotateCase(testInfo, {
         feature: 'Layered precedence',
@@ -531,12 +535,12 @@ test.describe.serial('Operator, MeshSync & Broker Settings', () => {
         ],
       });
 
-      const connections = await kubernetesConnections(request);
-      if (connections.length === 0) {
-        test.skip(true, 'No Kubernetes connection registered to carry a per-connection override.');
+      const connection = await ensureConnectedConnection(request);
+      if (!connection) {
+        requirePrecondition('No connected Kubernetes connection could be registered.');
         return;
       }
-      const connectionId = connections[0].id;
+      const connectionId = connection.id;
 
       try {
         // Layer 3 only: nothing set anywhere.
@@ -613,7 +617,7 @@ test.describe.serial('Operator, MeshSync & Broker Settings', () => {
   // override replaces the default's list rather than being unioned with it.
   test(
     'Clear a per-connection override and the server-wide default applies again',
-    { tag: caseTags('API/Connection Controllers Config') },
+    { tag: [...caseTags('API/Connection Controllers Config'), REQUIRED_IN_CI_TAG] },
     async ({ request }, testInfo) => {
       annotateCase(testInfo, {
         feature: 'Layered precedence',
@@ -621,12 +625,12 @@ test.describe.serial('Operator, MeshSync & Broker Settings', () => {
         wirePaths: ['meshsync.outputNamespaces', 'meshsync.outputResources'],
       });
 
-      const connections = await kubernetesConnections(request);
-      if (connections.length === 0) {
-        test.skip(true, 'No Kubernetes connection registered to carry a per-connection override.');
+      const connection = await ensureConnectedConnection(request);
+      if (!connection) {
+        requirePrecondition('No connected Kubernetes connection could be registered.');
         return;
       }
-      const connectionId = connections[0].id;
+      const connectionId = connection.id;
 
       try {
         await putServerDefaults(request, {
@@ -772,11 +776,15 @@ test.describe.serial('Operator, MeshSync & Broker Settings', () => {
   // change additionally rolls the MeshSync pods. Everything the browser and the
   // API can decide without a cluster is asserted above; this asserts that the
   // apply against a live connection succeeds and leaves the connection connected.
-  // Self-skips when no connected Kubernetes cluster is in reach, so an
-  // infra-less run degrades to "skipped" rather than to a false pass.
+  // Required in CI: it registers its own connected connection from the
+  // provisioned test context only, and asserts the apply outcome event
+  // (a fresh success, no error, no skipped targets), because the PUT
+  // response alone cannot prove propagation. Locally it still self-skips
+  // when the provisioned context is absent, so an infra-less run degrades
+  // to "skipped" rather than to a false pass.
   test(
     'Apply a watch-scope and broker service override to a connected cluster',
-    { tag: caseTags('API/Connection Controllers Config') },
+    { tag: [...caseTags('API/Connection Controllers Config'), REQUIRED_IN_CI_TAG] },
     async ({ page, request }, testInfo) => {
       annotateCase(testInfo, {
         feature: 'Cluster propagation',
@@ -785,22 +793,24 @@ test.describe.serial('Operator, MeshSync & Broker Settings', () => {
       });
       test.slow();
 
-      const connected = (await kubernetesConnections(request)).filter(
-        (connection) => connection.status === 'connected',
-      );
-      if (connected.length === 0) {
-        test.skip(true, 'No connected Kubernetes cluster in reach; skipping cluster propagation.');
+      const connection = await ensureConnectedConnection(request);
+      if (!connection) {
+        requirePrecondition('No connected Kubernetes connection could be registered.');
         return;
       }
-      const connection = connected[0];
 
       try {
+        // Snapshot events first: the PUT returns 200 with the persisted
+        // document even when applying it fails, so propagation is proven
+        // by the fresh apply-outcome event, not by the response.
+        const eventsBefore = await eventIds(request);
         const applied = await putConnectionConfig(request, connection.id, {
           meshsync: { watchList: { blacklist: ['events.v1.'] } },
           broker: {
             service: { annotations: { 'meshery.io/managed-by': 'controllers-config-e2e' } },
           },
         });
+        await expectControllersConfigApplied(request, connection.id, eventsBefore);
         expect(applied.effective).toMatchObject({
           meshsync: { watchList: { blacklist: ['events.v1.'] } },
           broker: {

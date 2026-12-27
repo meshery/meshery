@@ -141,8 +141,19 @@ jobs:
   
       - name: Run Meshery UI and Server
         run: |
+          # Host networking is deliberate: Kind writes a kubeconfig whose API
+          # server is https://127.0.0.1:<port> on this runner, and the
+          # connection tests upload that kubeconfig to Meshery Server. In a
+          # bridge-networked container 127.0.0.1 is the container itself, so
+          # the server can register the cluster but can never reach its API
+          # server, the connection never reaches `connected`, and the
+          # transition/delete/propagation tests self-skip. On the host
+          # network the uploaded kubeconfig works as written (the API server
+          # certificate already covers 127.0.0.1), and PORT keeps the server
+          # on the 9081 the Playwright config expects.
           docker run -d \
-            -p 9081:8080 \
+            --network host \
+            -e PORT=9081 \
             --name meshery \
             meshery-server:ci
 

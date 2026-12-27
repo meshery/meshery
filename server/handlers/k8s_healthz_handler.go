@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"net/http"
 	"os"
-	"path"
+	"path/filepath"
 	"strings"
 )
 
@@ -58,22 +58,10 @@ func (h *Handler) K8sHealthzHandler(w http.ResponseWriter, r *http.Request) {
 			}
 
 			packageLocation := providerProps.PackageLocation()
-			if packageLocation == "" {
-				continue
-			}
-
-			for _, graphqlExtension := range providerProps.Extensions.GraphQL {
-				packagePath := strings.TrimSpace(graphqlExtension.Path)
-				if packagePath == "" {
-					continue
-				}
-				fullPath := path.Join(packageLocation, packagePath)
-				if info, err := os.Stat(fullPath); err == nil && !info.IsDir() {
-					extensionExists = true
-					break
-				}
-			}
-			if extensionExists {
+			packagePath := providerProps.Extensions.GraphQL[0].Path
+			fullPath := filepath.Join(packageLocation, packagePath)
+			if info, err := os.Stat(fullPath); err == nil && info.Mode().IsRegular() {
+				extensionExists = true
 				break
 			}
 		}

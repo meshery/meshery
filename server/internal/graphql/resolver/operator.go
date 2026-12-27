@@ -231,7 +231,10 @@ func (r *Resolver) changeOperatorStatus(ctx context.Context, provider models.Pro
 			return
 		}
 
-		r.Config.OperatorTracker.Undeployed(targetCtxID, del)
+		// Keyed by the connection ID the next attach reads back, not ctxID: ctxID
+		// may be empty (the first context is then used) and a context ID is a
+		// credentials hash. operatorMachineCtx guarantees it is non-empty.
+		r.Config.OperatorTracker.Undeployed(k8sCtx.ConnectionID, del)
 
 		if r.Log != nil {
 			r.Log.Info("Operator operation executed")

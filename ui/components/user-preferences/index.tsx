@@ -20,7 +20,6 @@ import {
   useHasPermission,
 } from '@sistent/sistent';
 import CopyIcon from '../../assets/icons/CopyIcon';
-import _ from 'lodash';
 import {
   StatsWrapper,
   ProviderCard,
@@ -62,10 +61,6 @@ import { toggleCatalogContent, updateProgress } from '@/store/slices/mesheryUi';
 import { Keys } from '@meshery/schemas/permissions';
 import DefaultError from '../general/error-404/index';
 import { CATALOG_CONTENT_PREFERENCE_KEY } from '@/utils/hooks/useSyncCatalogContentPreference';
-
-interface ThemeTogglerProps {
-  handleUpdateUserPref: (_theme: string) => void;
-}
 
 interface ThemeComponentProps {
   mode: 'light' | 'dark';
@@ -110,7 +105,7 @@ interface _UserData {
   };
 }
 
-const ThemeToggler: React.FC<ThemeTogglerProps> = ({ handleUpdateUserPref }) => {
+const ThemeToggler: React.FC = () => {
   const Component: React.FC<ThemeComponentProps> = ({ mode, toggleTheme }) => {
     return (
       <div>
@@ -119,7 +114,6 @@ const ThemeToggler: React.FC<ThemeTogglerProps> = ({ handleUpdateUserPref }) => 
           checked={mode === 'dark'}
           onChange={() => {
             toggleTheme();
-            handleUpdateUserPref(mode === 'dark' ? 'light' : 'dark');
           }}
         />
         Dark Mode
@@ -634,11 +628,6 @@ const UserPreference: React.FC<UserPreferenceProps> = (props) => {
     );
   };
 
-  const handleUpdateUserPref = (key, value) => {
-    const updates = _.set(_.cloneDeep(userData), key, value);
-    updateUserPrefWithContext(updates);
-  };
-
   if (!canViewUserPreferences) {
     return <DefaultError permissionKey={Keys.ExtensibilityViewMesheryUserPreferences} />;
   }
@@ -743,10 +732,7 @@ const UserPreference: React.FC<UserPreferenceProps> = (props) => {
                   <FormLegend component="legend">Theme</FormLegend>
 
                   <FormGroup>
-                    <ThemeToggler
-                      handleUpdateUserPref={handleUpdateUserPref}
-                      classes={props.classes}
-                    />
+                    <ThemeToggler />
                   </FormGroup>
                 </FormGroupWrapper>
               </FormContainerWrapper>

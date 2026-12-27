@@ -47,6 +47,7 @@ webhook:
 leaderElection:
   enabled: true
 
+# -- Image pull secrets used by the operator manager and its Helm hook Jobs.
 imagePullSecrets: []
 nameOverride: ""
 fullnameOverride: "meshery-operator"

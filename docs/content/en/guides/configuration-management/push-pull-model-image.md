@@ -23,7 +23,7 @@ mesheryctl model build [model-name]/[model-version]
 
 `model build` writes an OCI artifact named `<model-name>-<version>.tar` to your current
 directory (for example, `mesheryctl model build digitalocean-icons/v0.1.0` produces
-`digitalocean-icons-v0-1-0.tar`). This command is local - it does not require a running Meshery
+`digitalocean-icons-v0.1.0.tar`). This command is local - it does not require a running Meshery
 Server.
 
 ### Push a model image into a Meshery Server
@@ -33,7 +33,7 @@ Server.
 model directory) with:
 
 ```bash
-mesheryctl model import -f digitalocean-icons-v0-1-0.tar
+mesheryctl model import -f digitalocean-icons-v0.1.0.tar
 ```
 
 `mesheryctl model import` talks to the Meshery Server of your current context, so you must be
@@ -82,7 +82,7 @@ echo <personal-access-token> | oras login docker.io -u <username> --password-std
 Push the model artifact:
 
 ```bash
-oras push docker.io/<username>/digitalocean-icons:v0.1.0 digitalocean-icons-v0-1-0.tar
+oras push docker.io/<username>/digitalocean-icons:v0.1.0 digitalocean-icons-v0.1.0.tar
 ```
 
 Pull the model artifact:
@@ -110,7 +110,7 @@ echo <password-or-sp-secret> | oras login <registry-name>.azurecr.io -u <usernam
 Push the model artifact:
 
 ```bash
-oras push <registry-name>.azurecr.io/digitalocean-icons:v0.1.0 digitalocean-icons-v0-1-0.tar
+oras push <registry-name>.azurecr.io/digitalocean-icons:v0.1.0 digitalocean-icons-v0.1.0.tar
 ```
 
 Pull the model artifact:
@@ -130,7 +130,7 @@ echo <personal-access-token> | oras login ghcr.io -u <username> --password-stdin
 Push the model artifact:
 
 ```bash
-oras push ghcr.io/<owner>/digitalocean-icons:v0.1.0 digitalocean-icons-v0-1-0.tar
+oras push ghcr.io/<owner>/digitalocean-icons:v0.1.0 digitalocean-icons-v0.1.0.tar
 ```
 
 Pull the model artifact:
@@ -154,7 +154,7 @@ aws ecr get-login-password --region <region> | oras login --username AWS --passw
 Push the model artifact:
 
 ```bash
-oras push <aws-account-id>.dkr.ecr.<region>.amazonaws.com/digitalocean-icons:v0.1.0 digitalocean-icons-v0-1-0.tar
+oras push <aws-account-id>.dkr.ecr.<region>.amazonaws.com/digitalocean-icons:v0.1.0 digitalocean-icons-v0.1.0.tar
 ```
 
 Pull the model artifact:
@@ -165,10 +165,10 @@ oras pull <aws-account-id>.dkr.ecr.<region>.amazonaws.com/digitalocean-icons:v0.
 
 #### Import the pulled artifact into Meshery Server
 
-Once you have pulled the model artifact (`.tar` archive) from your OCI registry, register the pulled file (`digitalocean-icons-v0-1-0.tar` in this example) with your active Meshery Server:
+Once you have pulled the model artifact (`.tar` archive) from your OCI registry, register the pulled file (`digitalocean-icons-v0.1.0.tar` in this example) with your active Meshery Server:
 
 ```bash
-mesheryctl model import -f digitalocean-icons-v0-1-0.tar
+mesheryctl model import -f digitalocean-icons-v0.1.0.tar
 ```
 
 Similarly, if you pulled a Meshery Design OCI image, import the resulting design archive using:

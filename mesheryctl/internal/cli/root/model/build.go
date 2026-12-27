@@ -613,7 +613,7 @@ func buildModelCompileImageName(name string, version string, extension string) s
 		return fmt.Sprintf(
 			"%s-%s.%s",
 			name,
-			strings.ReplaceAll(version, ".", "-"),
+			version,
 			extension,
 		)
 	}

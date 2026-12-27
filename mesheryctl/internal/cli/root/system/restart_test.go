@@ -80,3 +80,38 @@ func TestErrRestartMeshery(t *testing.T) {
 	assert.ErrorContains(t, err, cause.Error())
 	assert.Contains(t, err.Error(), "Error restarting Meshery")
 }
+
+func TestRestartScopesStartFlags(t *testing.T) {
+	previousSystemStart, previousRestartFlags := systemStart, systemRestartFlags
+	t.Cleanup(func() {
+		systemStart, systemRestartFlags = previousSystemStart, previousRestartFlags
+	})
+
+	tests := []struct {
+		name   string
+		runErr error
+	}{
+		{name: "restores flags after start succeeds"},
+		{name: "restores flags after start fails", runErr: fmt.Errorf("start failed")},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			systemStart.SkipUpdate, systemStart.Provider = false, "saved-provider"
+			systemRestartFlags.SkipUpdate, systemRestartFlags.Provider = true, "restart-provider"
+
+			var startedWithSkipUpdate bool
+			var startedWithProvider string
+			err := withRestartStartFlags(func() error {
+				startedWithSkipUpdate = systemStart.SkipUpdate
+				startedWithProvider = systemStart.Provider
+				return tt.runErr
+			})
+			assert.Equal(t, tt.runErr, err)
+			assert.True(t, startedWithSkipUpdate)
+			assert.Equal(t, "restart-provider", startedWithProvider)
+			assert.False(t, systemStart.SkipUpdate)
+			assert.Equal(t, "saved-provider", systemStart.Provider)
+		})
+	}
+}

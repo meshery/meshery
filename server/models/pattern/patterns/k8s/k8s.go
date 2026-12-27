@@ -5,7 +5,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/url"
+	"slices"
 	"strings"
+	"time"
 
 	"github.com/meshery/meshery/server/models"
 	"github.com/meshery/meshkit/converter"
@@ -19,10 +22,18 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/apimachinery/pkg/util/wait"
 	"k8s.io/client-go/rest"
 )
 
 func Deploy(ctx context.Context, kubeClient *meshkube.Client, comp component.ComponentDefinition, isDel bool) error {
+	return DeployWithOptions(ctx, kubeClient, comp, isDel, DeployOptions{})
+}
+
+// DeployWithOptions applies (or deletes) one component and, only when
+// opts.WaitForReady is set, polls it until ready or gone. Waiting is opt-in
+// and off by default, so existing callers keep apply-and-return behaviour.
+func DeployWithOptions(ctx context.Context, kubeClient *meshkube.Client, comp component.ComponentDefinition, isDel bool, opts DeployOptions) error {
 	if ctx != nil && ctx.Err() != nil {
 		return ctx.Err()
 	}
@@ -44,6 +55,72 @@ func Deploy(ctx context.Context, kubeClient *meshkube.Client, comp component.Com
 
 	if err != nil {
 		return meshkube.ErrApplyManifest(err)
+	}
+	if !isDel && comp.Component.Kind == "CustomResourceDefinition" {
+		if err := waitUntilServed(ctx, kubeClient.KubeClient.Discovery().RESTClient(), resource, crdServedTimeout); err != nil {
+			return err
+		}
+	}
+	if !opts.WaitForReady {
+		return nil
+	}
+	get, kind, name, err := getterFor(kubeClient, resource, namespace)
+	if err != nil {
+		return ErrWaitForReady(err, comp.DisplayName)
+	}
+	return waitForReady(ctx, get, kind, name, isDel, opts)
+}
+
+const (
+	crdServedTimeout  = 30 * time.Second
+	crdServedInterval = 200 * time.Millisecond
+)
+
+// waitUntilServed waits until the cluster serves every served version of the given custom resource definition. The
+// API server accepts a definition before it serves the kind, and refuses a custom resource of that kind until then.
+// timeout is the limit for all versions together.
+func waitUntilServed(ctx context.Context, cluster rest.Interface, crd map[string]interface{}, timeout time.Duration) error {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	group, _, _ := unstructured.NestedString(crd, "spec", "group")
+	plural, _, _ := unstructured.NestedString(crd, "spec", "names", "plural")
+	spec, _ := crd["spec"].(map[string]interface{})
+	versions, _ := spec["versions"].([]interface{})
+
+	deadline, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+
+	for _, v := range versions {
+		version, _ := v.(map[string]interface{})
+		if served, _ := version["served"].(bool); !served {
+			continue
+		}
+		groupVersion := fmt.Sprintf("%s/%v", group, version["name"])
+
+		var lastErr error
+		err := wait.PollUntilContextCancel(deadline, crdServedInterval, true, func(ctx context.Context) (bool, error) {
+			// The discovery client takes no context, so a request that hangs would outlast the limit.
+			resources := &metav1.APIResourceList{}
+			err := cluster.Get().AbsPath("/apis/" + groupVersion).Do(ctx).Into(resources)
+			// Keep only what the cluster or the connection said, not a refusal of the client such as its rate limiter.
+			var answer kubeerror.APIStatus
+			var transport *url.Error
+			if err == nil || errors.As(err, &answer) || (errors.As(err, &transport) && ctx.Err() == nil) {
+				lastErr = err
+			}
+			return err == nil && slices.ContainsFunc(resources.APIResources, func(r metav1.APIResource) bool { return r.Name == plural }), nil
+		})
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		if err != nil {
+			notServed := fmt.Errorf("the cluster does not serve %s in version %q after %s: the definition was applied and stays in the cluster, but its custom resources were not deployed", plural+"."+group, groupVersion, timeout)
+			if lastErr != nil {
+				notServed = fmt.Errorf("%w: %w", notServed, lastErr)
+			}
+			return ErrWaitForReady(notServed, fmt.Sprintf("CustomResourceDefinition %q", plural+"."+group))
+		}
 	}
 	return nil
 }
