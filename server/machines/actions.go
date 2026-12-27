@@ -198,6 +198,10 @@ func (ca *HealthCheckedConnectAction) ExecuteOnExit(ctx context.Context, machine
 // user entered can carry credentials in its user info, path or query, and none
 // of those may reach a log, an event or a response; neither may a health check
 // error, which can quote the URL.
+//
+// An unencoded "/", "?" or "#" in a password ends the parsed host early, so
+// part of the credentials would be returned as the host. The "@" left after the
+// host gives that away, and such a URL is not named at all.
 func URLOrigin(rawURL interface{}) string {
 	s, _ := rawURL.(string)
 	u, err := url.Parse(s)
