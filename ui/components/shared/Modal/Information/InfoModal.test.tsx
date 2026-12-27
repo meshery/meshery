@@ -1,7 +1,7 @@
 import React from 'react';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const canSpy = vi.fn((_key?: unknown) => true);
 import { withMeshkitErrorTransform } from '@meshery/schemas/api';
@@ -519,6 +519,22 @@ describe('InfoModal', () => {
   });
 
   describe('when the Clipboard API cannot write the link', () => {
+    const originalClipboard = Object.getOwnPropertyDescriptor(navigator, 'clipboard');
+    const originalExecCommand = Object.getOwnPropertyDescriptor(document, 'execCommand');
+
+    afterEach(() => {
+      if (originalClipboard) {
+        Object.defineProperty(navigator, 'clipboard', originalClipboard);
+      } else {
+        delete (navigator as { clipboard?: unknown }).clipboard;
+      }
+      if (originalExecCommand) {
+        Object.defineProperty(document, 'execCommand', originalExecCommand);
+      } else {
+        delete (document as { execCommand?: unknown }).execCommand;
+      }
+    });
+
     const clickCopyLink = async (clipboard: unknown, execCommandResult: boolean) => {
       const user = userEvent.setup();
       Object.defineProperty(navigator, 'clipboard', {
@@ -526,12 +542,13 @@ describe('InfoModal', () => {
         writable: true,
         configurable: true,
       });
-      const copied: string[] = [];
+      const copied: { value: string; insideDialog: boolean }[] = [];
       document.execCommand = vi.fn(() => {
         const textarea = document.querySelector<HTMLTextAreaElement>('textarea')!;
-        // Inside the dialog, or its focus trap would steal the selection.
-        expect(textarea.closest('[data-testid="modal"]')).not.toBeNull();
-        copied.push(textarea.value);
+        copied.push({
+          value: textarea.value,
+          insideDialog: textarea.closest('[data-testid="modal"]') !== null,
+        });
         return execCommandResult;
       });
 
@@ -552,13 +569,16 @@ describe('InfoModal', () => {
       const copied = await clickCopyLink(undefined, true);
 
       await waitFor(() => expect(enqueueSnackbar).toHaveBeenCalled());
-      expect(copied).toEqual(['https://meshery.io/p1']);
+      expect(copied).toEqual([{ value: 'https://meshery.io/p1', insideDialog: true }]);
       expect(document.querySelector('textarea')).toBeNull();
       expect(notify).not.toHaveBeenCalled();
     });
 
     it('reports a failure instead of claiming the link was copied', async () => {
-      await clickCopyLink({ writeText: vi.fn().mockRejectedValue(new Error('denied')) }, false);
+      const copied = await clickCopyLink(
+        { writeText: vi.fn().mockRejectedValue(new Error('denied')) },
+        false,
+      );
 
       await waitFor(() =>
         expect(notify).toHaveBeenCalledWith({
@@ -566,6 +586,7 @@ describe('InfoModal', () => {
           event_type: 'error',
         }),
       );
+      expect(copied).toEqual([{ value: 'https://meshery.io/p1', insideDialog: true }]);
       expect(enqueueSnackbar).not.toHaveBeenCalled();
     });
   });
