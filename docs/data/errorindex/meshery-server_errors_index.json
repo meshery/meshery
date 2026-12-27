@@ -8445,6 +8445,23 @@
       "suggestedRemediation": [
         "Remove any nil component entries, ensure every component in the design has a unique non-empty id, and try again"
       ]
+    },
+    {
+      "code": "meshery-server-1543",
+      "moniker": "ErrWorkspaceEnvironmentMappingIndexCode",
+      "component": {
+        "name": "meshery-server",
+        "type": "component"
+      },
+      "numericCode": "1543",
+      "severity": "alert",
+      "shortDescription": "Meshery Server could not index workspace environment mappings",
+      "probableCause": [
+        "The database is read-only, locked by another process or not reachable"
+      ],
+      "suggestedRemediation": [
+        "Make sure Meshery Server can write to its database, then restart Meshery Server"
+      ]
     }
   ],
   "schemaVersion": 2
