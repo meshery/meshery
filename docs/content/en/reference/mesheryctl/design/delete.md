@@ -14,7 +14,7 @@ Delete design file
 
 ## Synopsis
 
-delete design file will trigger deletion of the design file.
+Delete a design by ID, exact name, unique ID prefix, file, or URL.
 	When a positional target is passed, it is resolved with the following precedence:
 	1. Existing local file path
 	2. Remote URL
