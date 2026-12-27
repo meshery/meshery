@@ -111,9 +111,13 @@ set -eu
 echo "$*" >> "{self.kubectl_log}"
 if [ "$1" = "--namespace" ] && [ "$3" = "port-forward" ]; then
     if [ "${{FAKE_PF_EXIT:-0}}" = "1" ]; then
+        if [ -n "${{FAKE_PF_EXIT_DELAY:-}}" ]; then
+            sleep "$FAKE_PF_EXIT_DELAY"
+        fi
         exit 1
     fi
     echo $$ > "{self.pid_file}"
+    printf 'Forwarding from 127.0.0.1:%s -> 9081\n' "${{5%%:*}}"
     trap 'exit 0' TERM INT
     while :; do sleep 0.2; done
 fi
@@ -404,6 +408,14 @@ exit 2
         result = self.run_script(FAKE_PF_EXIT="1", PORT=str(free_port()))
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("kubectl port-forward exited before becoming ready", result.stderr)
+
+    def test_fails_fast_when_port_forward_exits_with_listener_on_port(self):
+        result = self.run_script(FAKE_PF_EXIT="1", FAKE_PF_EXIT_DELAY="0.1")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("kubectl port-forward exited before becoming ready", result.stderr)
+        self.assertEqual(self.state["registry_calls"], 0)
+        self.assertEqual(self.state["requests"], [])
+        self.assertNotIn("delete namespace", self.kubectl_log.read_text())
 
 
 if __name__ == "__main__":

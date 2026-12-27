@@ -21,6 +21,7 @@ REQUEST_TIMEOUT="${REQUEST_TIMEOUT:-180}"
 
 response=$(mktemp)
 payload=$(mktemp)
+pf_log=$(mktemp)
 pf_pid=""
 deployed=0
 
@@ -33,7 +34,7 @@ cleanup() {
     kill "$pf_pid" 2>/dev/null || true
     wait "$pf_pid" 2>/dev/null || true
   fi
-  rm -f "$response" "$payload"
+  rm -f "$response" "$payload" "$pf_log"
   exit "$status"
 }
 trap cleanup EXIT
@@ -99,7 +100,7 @@ wait_deleted() { # timeout resource [kubectl scope args...]
   fi
 }
 
-kubectl --namespace "$MESHERY_NAMESPACE" port-forward service/meshery "$PORT:9081" > /dev/null &
+kubectl --namespace "$MESHERY_NAMESPACE" port-forward service/meshery "$PORT:9081" > "$pf_log" &
 pf_pid=$!
 
 pf_ready=0
@@ -109,7 +110,8 @@ for _ in $(seq 1 "$PORT_FORWARD_TRIES"); do
     echo "FAIL: kubectl port-forward exited before becoming ready" >&2
     exit 1
   fi
-  if curl -sf --connect-timeout 2 --max-time "$PORT_FORWARD_CURL_TIMEOUT" -o /dev/null -H 'Cookie: meshery-provider=Local;' "$SERVER/api/registry/models/kubernetes/components/Namespace?pagesize=1" 2>/dev/null; then
+  if grep -qF "Forwarding from 127.0.0.1:$PORT ->" "$pf_log" &&
+    curl -sf --connect-timeout 2 --max-time "$PORT_FORWARD_CURL_TIMEOUT" -o /dev/null -H 'Cookie: meshery-provider=Local;' "$SERVER/api/registry/models/kubernetes/components/Namespace?pagesize=1" 2>/dev/null; then
     if ! kill -0 "$pf_pid" 2>/dev/null; then
       wait "$pf_pid" 2>/dev/null || true
       echo "FAIL: kubectl port-forward exited before becoming ready" >&2
