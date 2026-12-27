@@ -8411,6 +8411,23 @@
       "suggestedRemediation": [
         "Describe a built-in Kubernetes kind such as Pod, Deployment or Service. For a custom resource, run kubectl describe directly."
       ]
+    },
+    {
+      "code": "meshery-server-1541",
+      "moniker": "ErrInvalidPagingParamCode",
+      "component": {
+        "name": "meshery-server",
+        "type": "component"
+      },
+      "numericCode": "1541",
+      "severity": "alert",
+      "shortDescription": "Invalid paging query parameter",
+      "probableCause": [
+        "The value is not a base-10 integer"
+      ],
+      "suggestedRemediation": [
+        "Omit the parameter to use its default, or pass a non-negative whole number"
+      ]
     }
   ],
   "schemaVersion": 2
