@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/gofrs/uuid"
@@ -151,5 +152,36 @@ func TestStoredConnectionRejectsAConnectionThatComesBackEmpty(t *testing.T) {
 	_, _, err := StoredConnection(ctx, core.Uuid(uuid.Must(uuid.NewV4())))
 	if got := errors.GetCode(err); got != ErrReadStoredConnectionCode {
 		t.Fatalf("StoredConnection() error = %v, code %q; want code %q", err, got, ErrReadStoredConnectionCode)
+	}
+}
+
+// RFC 3986 ends a URL's authority at the first "/", "?" or "#", so a password
+// holding one of them unencoded leaves the user name and the start of the
+// password where the host belongs.
+func TestURLOriginNamesNoPartOfACredential(t *testing.T) {
+	for _, rawURL := range []string{
+		"http://admin:2024#Prod@grafana:3000",
+		"http://admin:2024/x@grafana:3000",
+		"http://admin:2024?x@grafana:3000",
+		"http://admin:2024Prod#x@grafana:3000",
+		"admin:2024@grafana:3000",
+		"http://admin:2024@grafana:3000/path?token=2024",
+	} {
+		got := URLOrigin(rawURL)
+		if strings.Contains(got, "admin") || strings.Contains(got, "2024") {
+			t.Errorf("URLOrigin(%q) = %q, want no part of the credential", rawURL, got)
+		}
+	}
+}
+
+func TestURLOriginNamesTheSchemeAndHost(t *testing.T) {
+	for rawURL, want := range map[string]string{
+		"http://grafana:3000":                             "http://grafana:3000",
+		"https://user:p%23ss@grafana.example/sub?token=x": "https://grafana.example",
+		"http://[::1]:9090/":                              "http://[::1]:9090",
+	} {
+		if got := URLOrigin(rawURL); got != want {
+			t.Errorf("URLOrigin(%q) = %q, want %q", rawURL, got, want)
+		}
 	}
 }

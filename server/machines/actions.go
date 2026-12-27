@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net/url"
+	"strings"
 
 	"github.com/meshery/schemas/models/core"
 
@@ -200,7 +201,7 @@ func (ca *HealthCheckedConnectAction) ExecuteOnExit(ctx context.Context, machine
 func URLOrigin(rawURL interface{}) string {
 	s, _ := rawURL.(string)
 	u, err := url.Parse(s)
-	if err != nil || u.Host == "" {
+	if err != nil || u.Host == "" || strings.Contains(u.Path+u.RawQuery+u.Fragment, "@") {
 		return "a URL that could not be read"
 	}
 	return u.Scheme + "://" + u.Host
