@@ -8,6 +8,10 @@ on:
       - "docs/layouts/shortcodes/adapters-table.html"
       - "docs/layouts/shortcodes/network-ports.html"
       - "docs/tests/adapter-tables.test.js"
+      - "docs/layouts/_default/search.html"
+      - "docs/static/js/search-page.js"
+      - "docs/assets/scss/_search.scss"
+      - "docs/tests/search-results-a11y.test.js"
       - "docs/tests/test_error_codes_shortcodes.py"
       - "docs/tests/test_version_navigation.py"
       - "docs/tests/test_pagination.py"
@@ -52,6 +56,10 @@ on:
       - "docs/layouts/shortcodes/adapters-table.html"
       - "docs/layouts/shortcodes/network-ports.html"
       - "docs/tests/adapter-tables.test.js"
+      - "docs/layouts/_default/search.html"
+      - "docs/static/js/search-page.js"
+      - "docs/assets/scss/_search.scss"
+      - "docs/tests/search-results-a11y.test.js"
       - "docs/tests/test_error_codes_shortcodes.py"
       - "docs/tests/test_version_navigation.py"
       - "docs/tests/test_pagination.py"
@@ -135,6 +143,9 @@ jobs:
 
       - name: Test adapter table accessibility
         run: node --test docs/tests/adapter-tables.test.js
+
+      - name: Test search results accessibility
+        run: node --test docs/tests/search-results-a11y.test.js
 
       - name: Test the docs sidebar toggle
         run: node --test docs/tests/sidebar-toggle.test.js
