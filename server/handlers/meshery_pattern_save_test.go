@@ -800,8 +800,11 @@ func TestHandlePatternPOST_RenameOnlyEmitsUpdateEvent(t *testing.T) {
 	if got := fmt.Sprint(ev.Metadata[models.EventMetadataDesignID]); got != id.String() {
 		t.Errorf("designId = %q, want the renamed design %s", got, id)
 	}
-	if link, _ := ev.Metadata[models.EventMetadataDesignLink].(string); strings.Contains(link, uuid.Nil.String()) {
-		t.Errorf("designLink = %q, still carries the zero UUID", link)
+	if ev.ActedUpon.String() != id.String() {
+		t.Errorf("actedUpon = %s, want the renamed design %s", ev.ActedUpon, id)
+	}
+	if link, _ := ev.Metadata[models.EventMetadataDesignLink].(string); link == "" || !strings.Contains(link, id.String()) || strings.Contains(link, uuid.Nil.String()) {
+		t.Errorf("designLink = %q, want a link that carries %s and not the zero UUID", link, id)
 	}
 	if name := fmt.Sprint(ev.Metadata[models.EventMetadataDesignName]); name != "web-renamed" {
 		t.Errorf("designName = %q, want the renamed design name", name)
@@ -858,6 +861,45 @@ func TestHandlePatternPOST_TransientExistenceReadDoesNotDowngradeToCreate(t *tes
 	ev := f.latestEvent(t)
 	if ev.Action != models.Update {
 		t.Errorf("action = %q, want %q (a transient read error must not classify an existing design as create)", ev.Action, models.Update)
+	}
+}
+
+// A zero UUID supplied as a non-nil ID is not a reference to a stored design,
+// so the save is a create on both provider paths (#25967 review).
+func TestHandlePatternPOST_ZeroUUIDSuppliedIDIsCreate(t *testing.T) {
+	f := newPatternPOSTFixture(t)
+	zero := uuid.Nil
+
+	f.post(t, `{"id":"`+zero.String()+`","name":"web","designFile":{"id":"`+zero.String()+
+		`","name":"web","schemaVersion":"designs.meshery.io/v1beta1","version":"1.2.3","components":[],"relationships":[]}}`)
+
+	if ev := f.latestEvent(t); ev.Action != models.Create {
+		t.Errorf("action = %q, want %q for a zero-UUID save", ev.Action, models.Create)
+	}
+}
+
+// persistedDesign keeps the stored row's identity even when its design file
+// cannot be decoded, so a rename-only save never loses its ID and name; a
+// response with no row is the only genuine fallback (#25967 review).
+func TestPersistedDesign_UndecodableFileKeepsRowIdentity(t *testing.T) {
+	id := uuid.Must(uuid.NewV4())
+
+	file, ok := persistedDesign([]byte(`[{"id":"` + id.String() + `","name":"web-renamed","patternFile":"@@ not a design @@"}]`))
+	if !ok {
+		t.Fatal("ok = false, want true: an existing row's identity must be kept")
+	}
+	if file.ID.String() != id.String() {
+		t.Errorf("id = %s, want %s", file.ID, id)
+	}
+	if file.Name != "web-renamed" {
+		t.Errorf("name = %q, want web-renamed", file.Name)
+	}
+
+	if _, ok := persistedDesign([]byte(`[]`)); ok {
+		t.Error("ok = true for an empty array, want false (no row to describe)")
+	}
+	if _, ok := persistedDesign([]byte(`{"not":"an array"}`)); ok {
+		t.Error("ok = true for a non-array response, want false")
 	}
 }
 

@@ -471,8 +471,10 @@ func (h *Handler) handlePatternPOST(
 	// the request's ID. A transient read error must never downgrade an existing
 	// design to a create, so only a definitive not-found clears the flag the
 	// request's ID sets.
-	existingDesign := requestPayload.ID != nil
-	if _, isRemote := provider.(*models.RemoteProvider); !isRemote && requestPayload.ID != nil {
+	// A request may carry the zero UUID as a non-nil ID; that is not a
+	// reference to a stored design, so treat it as no ID on both paths.
+	existingDesign := requestPayload.ID != nil && *requestPayload.ID != uuid.Nil
+	if _, isRemote := provider.(*models.RemoteProvider); !isRemote && existingDesign {
 		switch _, getErr := provider.GetMesheryPattern(r, requestPayload.ID.String(), "false"); {
 		case getErr == nil:
 			existingDesign = true
@@ -534,7 +536,12 @@ func persistedDesign(savedDesignByt []byte) (design.PatternFile, bool) {
 	row := saved[0]
 	var file design.PatternFile
 	if err := encoding.Unmarshal([]byte(row.PatternFile), &file); err != nil {
-		return design.PatternFile{}, false
+		// The design file could not be decoded, but the stored row still
+		// identifies the design. Keep only that identity (version and contents
+		// unknown) rather than discarding it, so the caller does not fall back
+		// to the request's empty name and zero UUID on a rename-only save
+		// (#25967). The only genuine fallback is a response with no row at all.
+		file = design.PatternFile{}
 	}
 	// The stored row is authoritative for the design's identity. Its ID is the
 	// persisted design ID even when the stored file carries none (a rename-only
