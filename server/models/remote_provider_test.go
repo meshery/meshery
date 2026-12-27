@@ -132,6 +132,40 @@ func TestRemoteProviderBulkUpdateEventStatusPreservesRetryAfter(t *testing.T) {
 	}
 }
 
+// DoRequest preserves the refresh endpoint's status and delay on a failed token
+// refresh, but ErrUnreachableRemoteProvider rebuilds the error from its message
+// alone, so the metadata has to be reattached or the handler reports 500.
+func TestRemoteProviderBulkUpdateEventStatusPreservesTokenRefreshMetadata(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/events/status":
+			w.WriteHeader(http.StatusUnauthorized)
+		case "/refresh":
+			// The token refresh itself is throttled.
+			w.Header().Set("Retry-After", "120")
+			w.WriteHeader(http.StatusTooManyRequests)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+
+	provider := newTestRemoteProvider(t, server.URL)
+	provider.Capabilities = Capabilities{{Feature: PersistEvents, Endpoint: "/events"}}
+	token := encodeTestToken(t, oauth2.Token{AccessToken: "expired", RefreshToken: "refreshable"})
+	id := uuid.Must(uuid.NewV4())
+	err := provider.BulkUpdateEventStatus(token, []*core.Uuid{&id}, string(events.Read))
+	if err == nil {
+		t.Fatal("BulkUpdateEventStatus returned nil, want a token refresh error")
+	}
+	if got := httputil.StatusForProviderError(err, http.StatusInternalServerError); got != http.StatusTooManyRequests {
+		t.Errorf("provider status = %d, want %d", got, http.StatusTooManyRequests)
+	}
+	if got, ok := httputil.ProviderRetryAfterSeconds(err); !ok || got != "120" {
+		t.Errorf("provider Retry-After = %q, %v; want %q, true", got, ok, "120")
+	}
+}
+
 func TestRemoteProviderMarkAllEventsReadHonorsCancellation(t *testing.T) {
 	requestStarted := make(chan struct{})
 	cleanup := make(chan struct{})
