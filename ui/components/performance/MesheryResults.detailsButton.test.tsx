@@ -71,10 +71,15 @@ describe('MesheryResults details button', () => {
     trigger.mockReturnValue({
       unwrap: () =>
         Promise.resolve({
-          results: [result('1', 'istio soak'), result('2', 'linkerd spike'), result('3', '')],
+          results: [
+            result('1', 'istio soak'),
+            result('2', 'linkerd spike'),
+            result('3', ''),
+            result('4', '   '),
+          ],
           page: 0,
           page_size: 10,
-          total_count: 3,
+          total_count: 4,
         }),
     });
   });
@@ -89,11 +94,11 @@ describe('MesheryResults details button', () => {
     ).toBeInTheDocument();
   });
 
-  it('has a fallback name when the result has no name', async () => {
+  it('has a fallback name when the result name is empty or blank', async () => {
     render(<MesheryResults />);
-    expect(
-      await screen.findByRole('button', { name: 'View test result details' }),
-    ).toBeInTheDocument();
+    expect(await screen.findAllByRole('button', { name: 'View test result details' })).toHaveLength(
+      2,
+    );
   });
 
   it('opens the result of its row', async () => {

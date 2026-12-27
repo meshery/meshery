@@ -251,11 +251,10 @@ const MesheryResults = () => {
           ),
           customBodyRender: (value, tableMeta) => {
             const result = results[tableMeta.rowIndex];
+            const name = result?.name?.trim();
             return (
               <IconButton
-                aria-label={
-                  result?.name ? `View details for ${result.name}` : 'View test result details'
-                }
+                aria-label={name ? `View details for ${name}` : 'View test result details'}
                 color="inherit"
                 onClick={() => setSelectedRowData(result)}
               >
