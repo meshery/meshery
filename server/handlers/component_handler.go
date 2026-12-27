@@ -1075,7 +1075,7 @@ func (h *Handler) RegisterMeshmodels(rw http.ResponseWriter, r *http.Request, _ 
 		h.registryManager,
 		regErrorStore,
 	)
-	var dir registration.Dir
+	var dir models.ModelDir
 	switch importRequest.UploadType {
 	case "csv":
 		err := setRegistryLogger(false)
@@ -1212,7 +1212,7 @@ func (h *Handler) RegisterMeshmodels(rw http.ResponseWriter, r *http.Request, _ 
 
 		if importRequest.Register {
 			for _, dirPath := range modelDirPaths {
-				dir := registration.NewDir(dirPath)
+				dir := models.NewModelDir(dirPath)
 				registrationHelper.Register(dir)
 			}
 		} else {
@@ -1284,7 +1284,7 @@ func (h *Handler) RegisterMeshmodels(rw http.ResponseWriter, r *http.Request, _ 
 		//Event when the URL is used to show that we g
 		h.sendEventForImport(userID, provider, lengthofComps, model.Model, false, token)
 		if importRequest.Register {
-			dir = registration.NewDir(modelDirPath)
+			dir = models.NewModelDir(modelDirPath)
 			registrationHelper.Register(dir)
 		} else {
 			return
@@ -1320,7 +1320,7 @@ func (h *Handler) RegisterMeshmodels(rw http.ResponseWriter, r *http.Request, _ 
 			}
 		}()
 
-		dir = registration.NewDir(tempFilePath)
+		dir = models.NewModelDir(tempFilePath)
 		if importRequest.Register {
 			registrationHelper.Register(dir)
 		}
@@ -1382,7 +1382,7 @@ func (h *Handler) RegisterMeshmodels(rw http.ResponseWriter, r *http.Request, _ 
 			}
 		}()
 
-		dir = registration.NewDir(tempFilePath)
+		dir = models.NewModelDir(tempFilePath)
 		if importRequest.Register {
 			registrationHelper.Register(dir)
 		}
@@ -1663,7 +1663,10 @@ func (h *Handler) ExportModel(rw http.ResponseWriter, r *http.Request) {
 		comp.Model = patternutils.ModelV1beta1ToV1beta2(model)
 		_, err := comp.WriteComponentDefinition(componentsDir, outputFormat)
 		if err != nil {
-			h.log.Error(err)
+			exportErr := ErrExportModel(err, "component definition write")
+			h.log.Error(exportErr)
+			writeMeshkitError(rw, exportErr, http.StatusInternalServerError)
+			return
 		}
 
 	}
@@ -1671,7 +1674,10 @@ func (h *Handler) ExportModel(rw http.ResponseWriter, r *http.Request) {
 		rel.Model = model.ToReference()
 		err := rel.WriteRelationshipDefinition(relationshipsDir, outputFormat)
 		if err != nil {
-			h.log.Error(err)
+			exportErr := ErrExportModel(err, "relationship definition write")
+			h.log.Error(exportErr)
+			writeMeshkitError(rw, exportErr, http.StatusInternalServerError)
+			return
 		}
 
 	}

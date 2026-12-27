@@ -60,6 +60,7 @@ import {
 } from './MesheryPatterns.columns';
 import { buildDesignLifecycleHandlers } from './design-lifecycle-handlers';
 import { createPatternsActions } from './patterns-actions';
+import { useDesignView } from './useDesignView';
 
 function MesheryPatterns({
   disableCreateImportDesignButton = false,
@@ -121,8 +122,7 @@ function MesheryPatterns({
     selectedResource: {},
   });
   const [isSearchExpanded, setIsSearchExpanded] = useState(false);
-  const { view } = router.query;
-  const [viewType, setViewType] = useState(view === 'table' ? 'table' : 'grid');
+  const { viewType, setViewType } = useDesignView();
   const { notify } = useNotification();
   const { selectedK8sContexts, catalogVisibility, user } = useSelector((state) => state.ui);
   const [deployPatternMutation] = useDeployPatternMutation();
@@ -271,20 +271,6 @@ function MesheryPatterns({
       document.body.style.overflowX = 'auto';
     };
   }, []);
-
-  useEffect(() => {
-    if (viewType === 'grid') {
-      setSearch('');
-    }
-    router.push(
-      {
-        pathname: router.pathname,
-        query: { ...router.query, view: viewType },
-      },
-      undefined,
-      { shallow: true },
-    );
-  }, [viewType]);
 
   useEffect(() => {
     const fetchMeshModels = async () => {

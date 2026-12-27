@@ -361,7 +361,16 @@ const MesheryPerformanceComponent_ = (props) => {
     let track = 0;
     return (e) => {
       if (!runActiveRef.current) return;
-      const data = JSON.parse(e.data);
+      let data;
+      try {
+        data = JSON.parse(e.data);
+      } catch (err) {
+        handleTransportError(err);
+        return;
+      }
+      if (!data || typeof data !== 'object') {
+        return;
+      }
 
       switch (data.status) {
         case 'info':

@@ -21,6 +21,8 @@ func TestConnectionDiagnosticsReportsWhyARequestFailed(t *testing.T) {
 
 	const query = "?connectionId=" + connectionId
 	const exact = `{"totalCount":1,"connections":[{"id":"` + connectionId + `","name":"cluster","kind":"kubernetes"}]}`
+	const operatorOK = `{"status":"DEPLOYED","version":"v1.2.3","connectionId":"` + connectionId + `"}`
+	const controllerOK = `{"status":"Running","version":"1.0.1"}`
 
 	tests := []struct {
 		name, target string
@@ -56,6 +58,42 @@ func TestConnectionDiagnosticsReportsWhyARequestFailed(t *testing.T) {
 			},
 			wantError: []string{"operator status unavailable"},
 			dropped:   "could not read Operator status",
+		},
+		{
+			name:   "server error on the MeshSync status",
+			target: "cluster",
+			responders: map[string][2]string{
+				connectionApiPath + "?page=0&pageSize=100&search=cluster": {"200", exact},
+				controllersAPI + "operator/status" + query:                {"200", operatorOK},
+				controllersAPI + "meshsync/status" + query:                {"500", `{"error":"meshsync status unavailable"}`},
+			},
+			wantError: []string{"meshsync status unavailable"},
+			dropped:   "could not read meshSync status",
+		},
+		{
+			name:   "server error on the Broker status",
+			target: "cluster",
+			responders: map[string][2]string{
+				connectionApiPath + "?page=0&pageSize=100&search=cluster": {"200", exact},
+				controllersAPI + "operator/status" + query:                {"200", operatorOK},
+				controllersAPI + "meshsync/status" + query:                {"200", controllerOK},
+				controllersAPI + "broker/status" + query:                  {"500", `{"error":"broker status unavailable"}`},
+			},
+			wantError: []string{"broker status unavailable"},
+			dropped:   "could not read broker status",
+		},
+		{
+			name:   "server error on the diagnostics",
+			target: "cluster",
+			responders: map[string][2]string{
+				connectionApiPath + "?page=0&pageSize=100&search=cluster": {"200", exact},
+				controllersAPI + "operator/status" + query:                {"200", operatorOK},
+				controllersAPI + "meshsync/status" + query:                {"200", controllerOK},
+				controllersAPI + "broker/status" + query:                  {"200", controllerOK},
+				controllersAPI + "diagnostics" + query:                    {"500", `{"error":"diagnostics unavailable"}`},
+			},
+			wantError: []string{"diagnostics unavailable"},
+			dropped:   "could not read connection diagnostics",
 		},
 		{
 			name:       "server unreachable",

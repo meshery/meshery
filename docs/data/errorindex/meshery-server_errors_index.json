@@ -2448,7 +2448,7 @@
       },
       "numericCode": "1148",
       "severity": "alert",
-      "shortDescription": "Unable to get deployments in the. namespace",
+      "shortDescription": "Unable to get deployments in the namespace",
       "probableCause": [
         "Kubernetes API server might not be reachable from the Meshery server",
         "Requested resource might not be available"
@@ -2470,7 +2470,7 @@
       "shortDescription": "Unable to get services from the cluster with the name given in names parameter",
       "probableCause": [
         "Kubernetes API server might not be reachable from the Meshery server",
-        "Requested resource might not reachable from Meshery server"
+        "Requested resource might not be reachable from Meshery server"
       ],
       "suggestedRemediation": [
         "Make sure kubernetes API server is reachable from meshery server",
@@ -2641,7 +2641,7 @@
       },
       "numericCode": "1165",
       "severity": "critical",
-      "shortDescription": "Unable to deploy adapter in k8s env",
+      "shortDescription": "Unable to deploy adapter in Docker environment",
       "probableCause": [
         "Possible issues with Docker configuration, container networking, or resource availability."
       ],
@@ -2658,7 +2658,7 @@
       },
       "numericCode": "1166",
       "severity": "critical",
-      "shortDescription": "Unable to undeploy Meshery Adapter in Kubernetes environment",
+      "shortDescription": "Unable to undeploy Meshery Adapter in Docker environment",
       "probableCause": [
         "Possible issues with Docker configuration, container networking, or resource availability."
       ],
@@ -3624,7 +3624,7 @@
       },
       "numericCode": "1244",
       "severity": "alert",
-      "shortDescription": "Unable to obtain read lock from bitcask store"
+      "shortDescription": "Unable to obtain read lock from the database"
     },
     {
       "code": "meshery-server-1245",
@@ -3635,7 +3635,7 @@
       },
       "numericCode": "1245",
       "severity": "alert",
-      "shortDescription": "Unable to obtain write lock from bitcask store"
+      "shortDescription": "Unable to obtain write lock from the database"
     },
     {
       "code": "meshery-server-1246",
@@ -3646,7 +3646,7 @@
       },
       "numericCode": "1246",
       "severity": "alert",
-      "shortDescription": "Unable to read data from bitcast store"
+      "shortDescription": "Unable to read data from the database"
     },
     {
       "code": "meshery-server-1247",
@@ -8191,10 +8191,12 @@
       "severity": "alert",
       "shortDescription": "An ignored component depends on a component being removed",
       "probableCause": [
-        "The component you are removing is still in the dependsOn list of the ignored component"
+        "The component you are removing is still in the dependsOn list of the ignored component",
+        "The component you are removing is the CustomResourceDefinition of the ignored component"
       ],
       "suggestedRemediation": [
-        "If you want to remove both components, enable the ignored one before you undeploy. Only remove the dependency if the ignored component can run on its own."
+        "If you want to remove both components, enable the ignored one before you undeploy. Only remove the dependency if the ignored component can run on its own.",
+        "If you want to keep an ignored custom resource, ignore its CustomResourceDefinition too."
       ]
     },
     {
@@ -8259,7 +8261,8 @@
       "severity": "alert",
       "shortDescription": "error waiting for the design component to become ready",
       "suggestedRemediation": [
-        "Check the component's status and events in the cluster, or retry without wait to deploy without waiting for readiness"
+        "Check the component's status and events in the cluster, or retry without wait to deploy without waiting for readiness",
+        "For a custom resource definition, run `kubectl describe crd` and check that its names are accepted. Meshery always waits until the cluster serves its kind, so deploy the design again once it does."
       ]
     },
     {
@@ -8393,12 +8396,30 @@
     },
     {
       "code": "meshery-server-1540",
-      "moniker": "ErrInvalidPagingParamCode",
+      "moniker": "ErrUnsupportedDescribeKindCode",
       "component": {
         "name": "meshery-server",
         "type": "component"
       },
       "numericCode": "1540",
+      "severity": "alert",
+      "shortDescription": "Unsupported resource kind for Meshery's describe",
+      "longDescription": "Meshery's describe query only supports built-in Kubernetes kinds",
+      "probableCause": [
+        "The kind is a custom resource or another kind that Meshery has no describer for."
+      ],
+      "suggestedRemediation": [
+        "Describe a built-in Kubernetes kind such as Pod, Deployment or Service. For a custom resource, run kubectl describe directly."
+      ]
+    },
+    {
+      "code": "meshery-server-1541",
+      "moniker": "ErrInvalidPagingParamCode",
+      "component": {
+        "name": "meshery-server",
+        "type": "component"
+      },
+      "numericCode": "1541",
       "severity": "alert",
       "shortDescription": "Invalid paging query parameter",
       "probableCause": [

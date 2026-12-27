@@ -620,6 +620,7 @@ func (l *DefaultLocalProvider) SaveEnvironment(_ *http.Request, environmentPaylo
 	environment := &environment.Environment{
 		CreatedAt:      time.Now(),
 		Description:    environmentPayload.Description,
+		Metadata:       environmentPayload.Metadata,
 		Name:           environmentPayload.Name,
 		OrganizationID: orgId,
 		Owner:          &uuid.Nil, // "Meshery"
@@ -1893,23 +1894,6 @@ func (l *DefaultLocalProvider) SeedContent(log logger.Handler) {
 	// Use the relative directory for patterns
 	catalogDir := filepath.Join("..", "..", "docs", "data", "catalog")
 
-	// Every pass mints a fresh uuid.NewV4() per catalog file and
-	// SaveMesheryPattern has no dedupe, so seeding into a table that already
-	// holds designs duplicates the whole catalog. Cleanup() drops
-	// meshery_patterns on a clean shutdown, which normally hides this - but not
-	// after an unclean exit, and not on the reset path, which re-migrates the
-	// table while the process keeps running.
-	//
-	// Published designs are exactly the seeded catalog on the built-in provider:
-	// PublishCatalogPattern returns ErrLocalProviderSupport, so a local user
-	// cannot create one. Private, user-authored designs are never touched.
-	if err := l.MesheryPatternPersister.DB.
-		Where("visibility = ?", Published).
-		Delete(&MesheryPattern{}).Error; err != nil {
-		log.Error(ErrGettingSeededComponents(err, "Patterns"))
-		return
-	}
-
 	for _, seedContent := range seedContents {
 		switch seedContent {
 		case "Pattern":
@@ -2244,6 +2228,7 @@ func (l *DefaultLocalProvider) SaveWorkspace(_ *http.Request, workspacePayload *
 	ws := &workspace.Workspace{
 		CreatedAt:      time.Now(),
 		Description:    workspacePayload.Description,
+		Metadata:       workspacePayload.Metadata,
 		Name:           workspacePayload.Name,
 		OrganizationID: orgID,
 		UpdatedAt:      time.Now(),
@@ -2556,6 +2541,17 @@ func genericHTTPFilterFile(fileURL string, _ logger.Handler) ([]MesheryFilter, e
 
 // Events
 
+// eventSortColumns are the columns of meshkit's events table a caller may sort
+// on. SanitizeOrderInput passes an allow-listed name straight into ORDER BY, so
+// every entry must be a real column: one the table lacks fails the whole query.
+var eventSortColumns = []string{"created_at", "updated_at", "severity", "category", "action", "status"}
+
+// defaultEventSort orders events newest first when the caller names a sort
+// column outside eventSortColumns, matching what the UI requests. Note the
+// HTTP layer defaults a missing sort to updated_at, so over HTTP this
+// fallback fires only for unknown columns.
+const defaultEventSort = "created_at desc"
+
 func (l *DefaultLocalProvider) GetEvents(token string, eventsFilter *events.EventsFilter, page int, userID core.Uuid, sysID core.Uuid) (*EventsResponse, error) {
 	e := l.EventsPersister
 	eventsDB := []*events.Event{}
@@ -2585,7 +2581,10 @@ func (l *DefaultLocalProvider) GetEvents(token string, eventsFilter *events.Even
 		finder = finder.Where("acted_upon in ?", eventsFilter.ActedUpon)
 	}
 
-	sortOn := SanitizeOrderInput(fmt.Sprintf("%s %s", eventsFilter.SortOn, eventsFilter.Order), []string{"created_at", "updated_at", "name"})
+	sortOn := SanitizeOrderInput(fmt.Sprintf("%s %s", eventsFilter.SortOn, eventsFilter.Order), eventSortColumns)
+	if sortOn == "" {
+		sortOn = defaultEventSort
+	}
 	finder = finder.Order(sortOn)
 
 	var count int64

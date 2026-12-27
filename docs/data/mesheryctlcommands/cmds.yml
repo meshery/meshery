@@ -1056,7 +1056,7 @@ registry:
           example: mesheryctl registry purge --retain 3
         exclude:
           name: --exclude
-          description: Comma-delimited list of additional model names to exclude from purging
+          description: Comma-delimited list of model names to exclude; names other than the always-excluded models must match a folder under ./models
           usage: mesheryctl registry purge --exclude [model-name,...]
           example: mesheryctl registry purge --exclude aws-ec2-controller,cilium
         dry-run:
@@ -1452,7 +1452,7 @@ connection:
           usage: mesheryctl connection list --page [page number]
         pagesize:
           name: --pagesize
-          description: "(optional) Number of connections per page (default=10)."
+          description: "(optional) Number of connections per page (max 100, default=10)."
           usage: mesheryctl connection list --pagesize [page size]
         status:
           name: -s, --status
@@ -1471,6 +1471,44 @@ connection:
           name: -s, --save
           description: (optional) save output as a JSON/YAML file
           usage: mesheryctl connection view --output-format [json|yaml] --save
+event:
+  name: event
+  description: View the events recorded by Meshery
+  usage: mesheryctl event [command]
+  subcommands:
+    list:
+      name: list
+      description: List events, newest first
+      usage: mesheryctl event list [flags]
+      flags:
+        severity:
+          name: --severity
+          description: (optional) Only events with these severities, comma-separated [emergency|alert|critical|error|warning|informational|debug|success]
+        category:
+          name: --category
+          description: (optional) Only events in these categories, comma-separated (for example connection)
+        action:
+          name: --action
+          description: (optional) Only events for these actions, comma-separated (for example deploy)
+        status:
+          name: --status
+          description: (optional) Only events with this status [read|unread]
+        search:
+          name: --search
+          description: (optional) Only events that match this text
+        count:
+          name: --count, -c
+          description: (optional) Display count only
+        page:
+          name: --page, -p
+          description: (optional) Page number of paginated results (default 1)
+        pagesize:
+          name: --pagesize
+          description: (optional) Number of events per page (default 10)
+        output-format:
+          name: --output-format, -o
+          description: (optional) format to display in [table|json|yaml] (default table)
+
 organization:
   name: organization
   description: Interact with existing organizations
@@ -1590,6 +1628,38 @@ workspace:
         orgId:
           name: --orgId
           description: (optional) organization ID to search workspace by name
+
+workspace-environment:
+  name: workspace environment
+  description: List the environments of a workspace, add an environment to it, or remove one from it
+  usage: mesheryctl workspace environment [command]
+  subcommands:
+    list:
+      name: list
+      description: List the environments of a workspace
+      usage: mesheryctl workspace environment list [workspaceId] [flags]
+      example: mesheryctl workspace environment list 3f6b1c2d-8e4a-4b5c-9d7e-1a2b3c4d5e6f
+      flags:
+        page:
+          name: -p, --page
+          description: Page number (default 1)
+          usage: mesheryctl workspace environment list [workspaceId] --page [page-number]
+          example: mesheryctl workspace environment list 3f6b1c2d-8e4a-4b5c-9d7e-1a2b3c4d5e6f --page 2
+        pagesize:
+          name: --pagesize
+          description: Number of environments per page (max 100) (default 10)
+          usage: mesheryctl workspace environment list [workspaceId] --pagesize [number]
+          example: mesheryctl workspace environment list 3f6b1c2d-8e4a-4b5c-9d7e-1a2b3c4d5e6f --pagesize 5
+    add:
+      name: add
+      description: Add an environment to a workspace
+      usage: mesheryctl workspace environment add [workspaceId] [environmentId]
+      example: mesheryctl workspace environment add 3f6b1c2d-8e4a-4b5c-9d7e-1a2b3c4d5e6f d56fb25b-f92c-4cd6-821b-2cfd6bb87259
+    remove:
+      name: remove
+      description: Remove an environment from a workspace; the environment itself is not deleted
+      usage: mesheryctl workspace environment remove [workspaceId] [environmentId]
+      example: mesheryctl workspace environment remove 3f6b1c2d-8e4a-4b5c-9d7e-1a2b3c4d5e6f d56fb25b-f92c-4cd6-821b-2cfd6bb87259
 
 exp:
   name: exp

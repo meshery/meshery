@@ -328,7 +328,7 @@ func (h *Handler) logErrorGettingUserToken(rw http.ResponseWriter, provider mode
 	}
 	writeMeshkitError(rw, ErrRetrieveUserToken(err), http.StatusInternalServerError)
 
-	if eventBuilder != nil && provider != nil {
+	if eventBuilder != nil && !isNilProvider(provider) {
 		event := eventBuilder.WithSeverity(events.Critical).WithMetadata(map[string]interface{}{
 			"error": ErrRetrieveUserToken(err),
 		}).WithDescription("No auth token provided in the request.").Build()
@@ -345,7 +345,7 @@ func (h *Handler) logErrorParsingRequestBody(rw http.ResponseWriter, provider mo
 	}
 	writeMeshkitError(rw, ErrRequestBody(err), http.StatusBadRequest)
 
-	if eventBuilder != nil && provider != nil {
+	if eventBuilder != nil && !isNilProvider(provider) {
 		event := eventBuilder.WithSeverity(events.Error).WithMetadata(map[string]interface{}{
 			"error": ErrRequestBody(err),
 		}).WithDescription("Unable to parse request body").Build()
