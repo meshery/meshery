@@ -11,6 +11,7 @@ import {
   useTheme,
   IconButton,
   CustomTooltip,
+  useHasPermission,
 } from '@sistent/sistent';
 import { iconMedium } from '../../css/icons.styles';
 
@@ -86,15 +87,18 @@ const EnvironmentCard = ({
   onAssignConnection,
 }) => {
   const theme = useTheme();
+  const canViewConnections = useHasPermission(Keys.WorkspaceManagementViewConnections);
   const { data: environmentConnections, isError: isEnvironmentConnectionsError } =
     useGetEnvironmentConnectionsQuery(
       {
         environmentId: environmentDetails.id,
       },
-      { skip: !environmentDetails.id },
+      { skip: !environmentDetails.id || !canViewConnections },
     );
   const hasEnvironmentConnectionsCount =
-    !isEnvironmentConnectionsError && typeof environmentConnections?.totalCount === 'number';
+    canViewConnections &&
+    !isEnvironmentConnectionsError &&
+    typeof environmentConnections?.totalCount === 'number';
   const environmentConnectionsCount = hasEnvironmentConnectionsCount
     ? environmentConnections.totalCount
     : '—';
@@ -181,11 +185,13 @@ const EnvironmentCard = ({
                 <AllocationButton onClick={(e) => e.stopPropagation()}>
                   <TransferButton
                     title={
-                      isEnvironmentConnectionsError
-                        ? 'Connections unavailable'
-                        : hasEnvironmentConnectionsCount
-                          ? 'Assigned Connections'
-                          : 'Connections loading'
+                      !canViewConnections
+                        ? 'Connections'
+                        : isEnvironmentConnectionsError
+                          ? 'Connections unavailable'
+                          : hasEnvironmentConnectionsCount
+                            ? 'Assigned Connections'
+                            : 'Connections loading'
                     }
                     count={environmentConnectionsCount}
                     onAssign={onAssignConnection}
