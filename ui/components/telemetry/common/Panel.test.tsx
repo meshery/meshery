@@ -22,17 +22,29 @@ const series: ChartSeries[] = [
   },
 ];
 
-const renderPanel = (type: string, data = series) =>
-  render(
+let responsiveWidth = 640;
+
+const renderPanel = (type: string, data = series, width = 640) => {
+  responsiveWidth = width;
+  return render(
     <SistentThemeProvider initialMode="light">
       <Panel panel={{ title: 'Requests', type }} series={data} loading={false} error={null} />
     </SistentThemeProvider>,
   );
+};
 
 const bars = (container: HTMLElement) =>
   container.querySelectorAll('.recharts-bar-rectangle path.recharts-rectangle');
 
+const unevenBarCases = [
+  { timestamps: [60, 61, 300], width: 640 },
+  { timestamps: [60, 61, 300], width: 320 },
+  { timestamps: [60, 299, 300], width: 640 },
+  { timestamps: [60, 299, 300], width: 320 },
+] as const;
+
 beforeEach(() => {
+  responsiveWidth = 640;
   // jsdom has no layout; give the responsive chart a real-sized plot.
   vi.stubGlobal(
     'ResizeObserver',
@@ -47,7 +59,7 @@ beforeEach(() => {
     this: HTMLElement,
   ) {
     return this.classList.contains('recharts-responsive-container')
-      ? new DOMRect(0, 0, 640, 320)
+      ? new DOMRect(0, 0, responsiveWidth, 320)
       : measure.call(this);
   });
 });
@@ -70,37 +82,53 @@ describe('Panel visualization', () => {
     await waitFor(() => expect(bars(container)).toHaveLength(1));
   });
 
-  it('preserves uneven timestamps and missing samples in a bar panel', async () => {
-    const { container } = renderPanel('bar', [
-      {
-        name: 'A',
-        points: [
-          [60, 2],
-          [61, -3],
-          [300, 4],
+  it.each(unevenBarCases)(
+    'keeps grouped bars distinct and in bounds for timestamps $timestamps at width $width',
+    async ({ timestamps, width }) => {
+      const { container } = renderPanel(
+        'bar',
+        [
+          {
+            name: 'A',
+            points: [
+              [timestamps[0], 2],
+              [timestamps[1], -3],
+              [timestamps[2], 4],
+            ],
+          },
+          {
+            name: 'B',
+            points: [
+              [timestamps[0], 5],
+              [timestamps[2], 6],
+            ],
+          },
         ],
-      },
-      {
-        name: 'B',
-        points: [
-          [60, 5],
-          [300, 6],
-        ],
-      },
-    ]);
-    await waitFor(() => expect(bars(container)).toHaveLength(5));
-    const plot = container.querySelector('clipPath rect');
-    expect(plot).not.toBeNull();
-    const left = Number(plot?.getAttribute('x'));
-    const right = left + Number(plot?.getAttribute('width'));
-    for (const rectangle of Array.from(bars(container))) {
-      const x = Number(rectangle.getAttribute('x'));
-      const width = Number(rectangle.getAttribute('width'));
-      expect(width).toBeGreaterThan(0);
-      expect(x).toBeGreaterThanOrEqual(left - 0.01);
-      expect(x + width).toBeLessThanOrEqual(right + 0.01);
-    }
-  });
+        width,
+      );
+      await waitFor(() => expect(bars(container)).toHaveLength(5));
+      const plot = container.querySelector('clipPath rect');
+      expect(plot).not.toBeNull();
+      const left = Number(plot?.getAttribute('x'));
+      const right = left + Number(plot?.getAttribute('width'));
+      const rectangles = Array.from(bars(container)).sort(
+        (a, b) => Number(a.getAttribute('x')) - Number(b.getAttribute('x')),
+      );
+      for (const rectangle of rectangles) {
+        const x = Number(rectangle.getAttribute('x'));
+        const width = Number(rectangle.getAttribute('width'));
+        expect(width).toBeGreaterThan(0);
+        expect(x).toBeGreaterThanOrEqual(left - 0.01);
+        expect(x + width).toBeLessThanOrEqual(right + 0.01);
+      }
+      for (let i = 1; i < rectangles.length; i++) {
+        const previous = rectangles[i - 1];
+        const previousRight =
+          Number(previous.getAttribute('x')) + Number(previous.getAttribute('width'));
+        expect(previousRight).toBeLessThanOrEqual(Number(rectangles[i].getAttribute('x')) + 0.01);
+      }
+    },
+  );
 
   it.each(['timeseries', 'graph'])('preserves filled area charts for %s', async (type) => {
     const { container } = renderPanel(type);
