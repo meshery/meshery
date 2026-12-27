@@ -15,6 +15,8 @@ PORT_FORWARD_INTERVAL="${PORT_FORWARD_INTERVAL:-0.5}"
 PORT_FORWARD_CURL_TIMEOUT="${PORT_FORWARD_CURL_TIMEOUT:-5}"
 REGISTRY_TRIES="${REGISTRY_TRIES:-60}"
 REGISTRY_INTERVAL="${REGISTRY_INTERVAL:-5}"
+OBJECT_TRIES="${OBJECT_TRIES:-30}"
+OBJECT_INTERVAL="${OBJECT_INTERVAL:-1}"
 REQUEST_TIMEOUT="${REQUEST_TIMEOUT:-180}"
 
 response=$(mktemp)
@@ -57,6 +59,46 @@ expect() { # what, expected, actual
   echo "ok: $1 is '$3'"
 }
 
+is_not_found() {
+  printf '%s\n' "$1" | grep -qiE 'not[ -]?found'
+}
+
+wait_present() { # resource description [kubectl scope args...]
+  local resource=$1 description=$2
+  shift 2
+  local try out
+  for try in $(seq 1 "$OBJECT_TRIES"); do
+    if out=$(kubectl "$@" get "$resource" 2>&1); then
+      printf '%s\n' "$out"
+      return 0
+    fi
+    [ "$try" -lt "$OBJECT_TRIES" ] || fail "$description is not in the cluster after $OBJECT_TRIES tries: $out"
+    sleep "$OBJECT_INTERVAL"
+  done
+}
+
+wait_deleted() { # timeout resource [kubectl scope args...]
+  local timeout=$1 resource=$2
+  shift 2
+  local err_out
+  if err_out=$(kubectl "$@" get "$resource" 2>&1 >/dev/null); then
+    if err_out=$(kubectl "$@" wait --for=delete "$resource" --timeout="$timeout" 2>&1); then
+      printf '%s\n' "$err_out"
+      return 0
+    fi
+    if is_not_found "$err_out"; then
+      echo "ok: $resource is already deleted"
+      return 0
+    fi
+    fail "$resource is still in the cluster: $err_out"
+  elif is_not_found "$err_out"; then
+    echo "ok: $resource is already deleted"
+    return 0
+  else
+    fail "failed to check deletion of $resource: $err_out"
+  fi
+}
+
 kubectl --namespace "$MESHERY_NAMESPACE" port-forward service/meshery "$PORT:9081" > /dev/null &
 pf_pid=$!
 
@@ -93,6 +135,13 @@ done
 
 jq -Rs '{patternFile: .}' "$SCRIPT_DIR/deploy-design.yaml" > "$payload"
 
+ns_check=""
+if ns_check=$(kubectl get namespace "$NS" 2>&1 >/dev/null); then
+  fail "namespace $NS already exists; refusing to deploy into or delete it"
+elif ! is_not_found "$ns_check"; then
+  fail "failed to check whether namespace $NS exists: $ns_check"
+fi
+
 echo "Deploying the design..."
 deployed=1
 code=$(request POST "/api/pattern/deploy?contexts=all" -H 'Content-Type: application/json' --data-binary "@$payload")
@@ -100,9 +149,9 @@ echo "server answered $code"
 [ "$code" = 200 ] || fail "deploy answered $code"
 jq -e '[.. | objects | select(has("IsPrerequisite") and has("Success")) | select((.IsPrerequisite | not) and (.Success | not))] | length == 0' "$response" > /dev/null || fail "deploy reported failed component outcomes"
 
-kubectl get namespace "$NS" || fail "namespace $NS is not in the cluster"
-kubectl --namespace "$NS" get configmap settings || fail "configmap settings is not in the cluster"
-kubectl --namespace "$NS" get deployment web || fail "deployment web is not in the cluster"
+wait_present "namespace/$NS" "namespace $NS"
+wait_present "configmap/settings" "configmap settings" --namespace "$NS"
+wait_present "deployment/web" "deployment web" --namespace "$NS"
 expect "the ConfigMap's data" hello "$(kubectl --namespace "$NS" get configmap settings -o jsonpath='{.data.greeting}')"
 expect "the image" nginx:1.14.2 "$(kubectl --namespace "$NS" get deployment web -o jsonpath='{.spec.template.spec.containers[0].image}')"
 expect "the number of replicas" 2 "$(kubectl --namespace "$NS" get deployment web -o jsonpath='{.spec.replicas}')"
@@ -113,8 +162,8 @@ echo "server answered $code"
 [ "$code" = 200 ] || fail "undeploy answered $code"
 
 for object in configmap/settings deployment/web; do
-  kubectl --namespace "$NS" wait --for=delete "$object" --timeout=60s || fail "$object is still in the cluster"
+  wait_deleted 60s "$object" --namespace "$NS"
 done
-kubectl wait --for=delete "namespace/$NS" --timeout=120s || fail "namespace $NS is still in the cluster"
+wait_deleted 120s "namespace/$NS"
 deployed=0
 echo "ok: the design was deployed, matched and removed"

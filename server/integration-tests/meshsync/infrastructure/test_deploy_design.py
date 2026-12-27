@@ -26,7 +26,6 @@ class DeployDesignScriptTest(unittest.TestCase):
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
         self.work = Path(directory.name)
-        self.port = free_port()
         self.state = {
             "requests": [],
             "registry_calls": 0,
@@ -62,9 +61,11 @@ class DeployDesignScriptTest(unittest.TestCase):
 
             def do_POST(self):
                 self._handle_pattern("POST", state["deploy_status"], state["deploy_body"])
+                (self.server.work_dir / "ns.created").write_text("1")
 
             def do_DELETE(self):
                 self._handle_pattern("DELETE", state["undeploy_status"], {"ok": state["undeploy_status"] == 200})
+                (self.server.work_dir / "undeployed").write_text("1")
 
             def _handle_pattern(self, method, status, body):
                 length = int(self.headers.get("Content-Length", "0"))
@@ -87,7 +88,9 @@ class DeployDesignScriptTest(unittest.TestCase):
                 self.end_headers()
                 self.wfile.write(data)
 
-        self.server = http.server.ThreadingHTTPServer(("127.0.0.1", self.port), Handler)
+        self.server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.server.work_dir = self.work
+        self.port = self.server.server_address[1]
         self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
         self.thread.start()
         self.addCleanup(self.server.server_close)
@@ -95,6 +98,7 @@ class DeployDesignScriptTest(unittest.TestCase):
 
         self.pid_file = self.work / "pf.pid"
         self.kubectl_log = self.work / "kubectl.log"
+        self.object_tries_file = self.work / "object.tries"
         kubectl = self.work / "kubectl"
         kubectl.write_text(
             f"""#!/bin/sh
@@ -109,12 +113,52 @@ if [ "$1" = "--namespace" ] && [ "$3" = "port-forward" ]; then
     while :; do sleep 0.2; done
 fi
 if [ "$1" = "get" ] && [ "$2" = "namespace" ]; then
-    [ "${{FAKE_MISSING_NS:-0}}" = "1" ] && exit 1
+    if [ "${{FAKE_NS_LOOKUP_ERROR:-0}}" = "1" ]; then
+        echo 'Error from server (Forbidden): namespaces "design-deploy-test" is forbidden' >&2
+        exit 1
+    fi
+    if [ "${{FAKE_NS_EXISTS:-0}}" = "1" ] || [ -f "{self.work}/ns.created" ]; then
+        printf 'NAME STATUS AGE\\ndesign-deploy-test Active 0s\\n'
+        exit 0
+    fi
+    echo 'Error from server (NotFound): namespaces "design-deploy-test" not found' >&2
+    exit 1
+fi
+if [ "$1" = "get" ] && [ "$2" = "namespace/design-deploy-test" ]; then
+    if [ -f "{self.work}/undeployed" ] && [ "${{FAKE_ALREADY_DELETED:-0}}" = "1" ]; then
+        echo 'Error from server (NotFound): namespaces "design-deploy-test" not found' >&2
+        exit 1
+    fi
+    if [ "${{FAKE_MISSING_NS:-0}}" = "1" ]; then
+        echo 'Error from server (NotFound): namespaces "design-deploy-test" not found' >&2
+        exit 1
+    fi
     printf 'NAME STATUS AGE\\ndesign-deploy-test Active 0s\\n'
     exit 0
 fi
 if [ "$1" = "--namespace" ] && [ "$3" = "get" ]; then
     case "$4" in
+        configmap/settings)
+            if [ -f "{self.work}/undeployed" ] && [ "${{FAKE_ALREADY_DELETED:-0}}" = "1" ]; then
+                echo 'Error from server (NotFound): configmaps "settings" not found' >&2
+                exit 1
+            fi
+            if [ "${{FAKE_DELAY_OBJECTS:-0}}" = "1" ] && [ ! -f "{self.object_tries_file}" ]; then
+                echo 1 > "{self.object_tries_file}"
+                echo 'Error from server (NotFound): configmaps "settings" not found' >&2
+                exit 1
+            fi
+            printf 'NAME DATA AGE\\nsettings 1 0s\\n'
+            exit 0
+            ;;
+        deployment/web)
+            if [ -f "{self.work}/undeployed" ] && [ "${{FAKE_ALREADY_DELETED:-0}}" = "1" ]; then
+                echo 'Error from server (NotFound): deployments.apps "web" not found' >&2
+                exit 1
+            fi
+            printf 'NAME READY UP-TO-DATE AVAILABLE AGE\\nweb 0/2 2 0 0s\\n'
+            exit 0
+            ;;
         configmap)
             if [ "${{5:-}}" = "settings" ] && [ "${{6:-}}" = "-o" ]; then
                 printf '%s' "${{FAKE_GREETING-hello}}"
@@ -149,11 +193,17 @@ if [ "$1" = "delete" ] && [ "$2" = "namespace" ]; then
     exit 0
 fi
 if [ "$1" = "--namespace" ] && [ "$3" = "wait" ]; then
+    if [ "${{FAKE_WAIT_NOT_FOUND:-0}}" = "1" ]; then
+        echo 'Error from server (NotFound): configmaps "settings" not found' >&2
+        exit 1
+    fi
     [ "${{FAKE_WAIT_FAIL:-0}}" = "1" ] && exit 1
+    echo "$5 condition met"
     exit 0
 fi
 if [ "$1" = "wait" ]; then
     [ "${{FAKE_NS_WAIT_FAIL:-0}}" = "1" ] && exit 1
+    echo "$3 condition met"
     exit 0
 fi
 echo "unexpected kubectl args: $*" >&2
@@ -169,6 +219,8 @@ exit 2
             PORT_FORWARD_INTERVAL="0.05",
             REGISTRY_TRIES="3",
             REGISTRY_INTERVAL="0.05",
+            OBJECT_TRIES="3",
+            OBJECT_INTERVAL="0.05",
         )
 
     def run_script(self, **overrides):
@@ -247,6 +299,36 @@ exit 2
         result = self.run_script(FAKE_WAIT_FAIL="1")
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("configmap/settings is still in the cluster", result.stderr)
+
+    def test_refuses_existing_namespace_without_deploy_or_delete(self):
+        result = self.run_script(FAKE_NS_EXISTS="1")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("namespace design-deploy-test already exists", result.stderr)
+        self.assertEqual(self.state["requests"], [])
+        self.assertNotIn("delete namespace", self.kubectl_log.read_text())
+
+    def test_fails_on_namespace_lookup_error_without_deploy_or_delete(self):
+        result = self.run_script(FAKE_NS_LOOKUP_ERROR="1")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("failed to check whether namespace design-deploy-test exists", result.stderr)
+        self.assertEqual(self.state["requests"], [])
+        self.assertNotIn("delete namespace", self.kubectl_log.read_text())
+
+    def test_polls_until_deployed_objects_appear(self):
+        result = self.run_script(FAKE_DELAY_OBJECTS="1")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("ok: the design was deployed, matched and removed", result.stdout)
+
+    def test_treats_already_deleted_objects_as_removed(self):
+        result = self.run_script(FAKE_ALREADY_DELETED="1")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("ok: configmap/settings is already deleted", result.stdout)
+        self.assertIn("ok: namespace/design-deploy-test is already deleted", result.stdout)
+
+    def test_treats_wait_not_found_as_removed(self):
+        result = self.run_script(FAKE_WAIT_NOT_FOUND="1")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("ok: configmap/settings is already deleted", result.stdout)
 
     def test_fails_fast_when_port_forward_exits(self):
         result = self.run_script(FAKE_PF_EXIT="1", PORT=str(free_port()))
