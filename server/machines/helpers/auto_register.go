@@ -307,6 +307,7 @@ func (arh *AutoRegistrationHelper) handleRegistration(sysID *core.Uuid, data mod
 					continue
 				}
 				keepStoredMetadata(stored, &connectionPayload)
+				url = connectionPayload.MetaData["url"]
 			}
 
 			// The cluster is managed outside Meshery, so a service Meshery

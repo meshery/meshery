@@ -270,6 +270,13 @@ func TestHandleRegistrationKeepsAURLTheUserChanged(t *testing.T) {
 	if movedChecks.Load() == 0 || discoveredChecks.Load() != 0 {
 		t.Fatalf("checks: user's URL %d, discovered URL %d; want the user's URL only", movedChecks.Load(), discoveredChecks.Load())
 	}
+	var reported int64
+	if err := f.db.Model(&events.Event{}).Where("description LIKE ?", "Auto Registered%"+moved.URL).Count(&reported).Error; err != nil {
+		t.Fatalf("count events: %v", err)
+	}
+	if reported != 1 {
+		t.Fatalf("%d auto-registration events name the user's URL, want 1", reported)
+	}
 }
 
 // credentialReadCounter counts the credential reads made through a provider.
