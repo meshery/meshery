@@ -357,14 +357,24 @@ const MesheryAdapterPlayComponent: React.FC<MesheryAdapterPlayComponentProps> = 
   //   setDeployModalOpen(false);
   // };
 
+  const rejectOperation = (message) => {
+    notify({ message, event_type: EVENT_TYPES.ERROR });
+  };
+
+  const hasNamespace = () => {
+    if (namespace?.value) return true;
+    setNamespaceError(true);
+    rejectOperation('Select a namespace');
+    return false;
+  };
+
   const handleSubmit =
     (cat, op, deleteOp = false) =>
     () => {
-      handleOpen();
-
       const filteredOp = adapter.ops.filter(({ key }) => key === op);
       if (op === '' || typeof filteredOp === 'undefined' || filteredOp.length === 0) {
         setSelectionError(true);
+        rejectOperation('Select an operation');
         return;
       }
 
@@ -372,21 +382,22 @@ const MesheryAdapterPlayComponent: React.FC<MesheryAdapterPlayComponentProps> = 
         if (op === 'custom' && !isYamlValid(cmEditorValDel)) {
           setCmEditorValDelError(true);
           setSelectionError(true);
+          rejectOperation('Enter valid YAML');
           return;
         }
       } else if (op === 'custom' && !isYamlValid(cmEditorValAdd)) {
         setCmEditorValAddError(true);
         setSelectionError(true);
+        rejectOperation('Enter valid YAML');
         return;
       }
 
-      if (namespace.value === '') {
-        setNamespaceError(true);
-        return;
-      }
+      if (!hasNamespace()) return;
 
-      if (version?.value === '') {
+      // The registry may not have any versions. The adapter then uses its own.
+      if (!version?.value && versionList.some(({ value }) => value)) {
         setVersionError(true);
+        rejectOperation('Select a version');
         return;
       }
 
@@ -400,6 +411,7 @@ const MesheryAdapterPlayComponent: React.FC<MesheryAdapterPlayComponentProps> = 
       setSelectedOp(op);
       setIsDeleteOp(deleteOp);
       setOperationName(opName);
+      handleOpen();
     };
 
   const submitOp = (cat, op, deleteOp = false) => {
@@ -409,7 +421,7 @@ const MesheryAdapterPlayComponent: React.FC<MesheryAdapterPlayComponentProps> = 
       namespace: namespace.value,
       customBody: deleteOp ? cmEditorValDel : cmEditorValAdd,
       deleteOp: deleteOp ? 'on' : '',
-      version: version.value,
+      version: version?.value ?? '',
     };
 
     const params = Object.keys(data)
@@ -580,6 +592,7 @@ const MesheryAdapterPlayComponent: React.FC<MesheryAdapterPlayComponentProps> = 
   };
 
   const handleAddonSwitchChange = (name, checked, ops) => {
+    if (!hasNamespace()) return;
     setAddonSwitchGroup({ ...addonSwitchGroup, [name]: checked });
     submitOp(ops.category, ops.key, !checked);
   };
