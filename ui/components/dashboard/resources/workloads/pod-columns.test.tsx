@@ -209,13 +209,16 @@ describe('buildPodColumns', () => {
     ).toBe('1');
   });
 
-  it('defaults non-numeric or non-finite restartCount values to zero', () => {
+  it('defaults non-numeric, non-finite, negative, fractional, or unsafe restartCount values to zero', () => {
     expect(
       restarts({
         containerStatuses: [
           { name: 'app', restartCount: 'bad' },
           { name: 'str-num', restartCount: '2' },
           { name: 'null-count', restartCount: null },
+          { name: 'neg', restartCount: -2 },
+          { name: 'frac', restartCount: 1.5 },
+          { name: 'unsafe', restartCount: 1e308 },
           { name: 'valid', restartCount: 3 },
         ],
       }),
@@ -236,8 +239,23 @@ describe('buildPodColumns', () => {
       ),
     ).toBe('0');
     expect(
-      getPodRestarts('{"containerStatuses":[{"name":"overflow","restartCount":1e309}]}'),
-    ).toBe(0);
+      restarts(
+        {
+          conditions: [{ type: 'Initialized', status: 'False' }],
+          initContainerStatuses: [
+            {
+              name: 'init',
+              restartCount: -2,
+              state: { waiting: { reason: 'CrashLoopBackOff' } },
+            },
+          ],
+        },
+        { initContainers: [{ name: 'init' }] },
+      ),
+    ).toBe('0');
+    expect(getPodRestarts('{"containerStatuses":[{"name":"overflow","restartCount":1e309}]}')).toBe(
+      0,
+    );
     expect(
       getPodRestarts(
         '{"conditions":[{"type":"Initialized","status":"False"}],"initContainerStatuses":[{"name":"init","restartCount":1e309,"state":{"waiting":{"reason":"CrashLoopBackOff"}}}]}',
