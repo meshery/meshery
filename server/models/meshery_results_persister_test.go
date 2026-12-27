@@ -294,4 +294,17 @@ func TestMesheryResultsPersisterGetResults_SearchEscapesWildcards(t *testing.T) 
 	require.Equal(t, []string{"my_run"}, namesFor("my_run", ""))
 	require.Empty(t, namesFor("%", ""))
 	require.Equal(t, []string{"alpha-run", "my_run", "myXrun", "Zebra-run"}, namesFor("", "name asc"))
+
+	startTime := time.Now().UTC().Round(time.Second)
+	for _, row := range []struct{ id, name string }{
+		{"00000000-0000-4000-8000-000000000002", "tie-a"},
+		{"00000000-0000-4000-8000-000000000001", "tie-z"},
+	} {
+		err := persister.DB.DB.Exec(
+			"INSERT INTO meshery_results (id, name, mesh, performance_profile, result, test_start_time) VALUES (?, ?, ?, ?, ?, ?)",
+			row.id, row.name, "istio", profileID.String(), "{}", startTime,
+		).Error
+		require.NoError(t, err)
+	}
+	require.Equal(t, []string{"tie-z", "tie-a"}, namesFor("tie", "testStartTime desc"))
 }
