@@ -70,7 +70,18 @@ mesheryctl design deploy [design-name]
 	`,
 	Annotations: linkDocDesignDeploy,
 	PreRunE: func(cmd *cobra.Command, args []string) error {
-		return mesheryctlflags.GetFlagValidator().Validate(&designDeployFlags)
+		flagsToValidate := designDeployFlags
+		file := strings.TrimSpace(flagsToValidate.File)
+		if isHTTPURL(file) {
+			flagsToValidate.File = ""
+		} else if utils.IsValidUrl(file) {
+			scheme := ""
+			if u, err := url.Parse(file); err == nil {
+				scheme = u.Scheme
+			}
+			return utils.ErrFlagsInvalid(fmt.Errorf("Invalid value for --file '%s': unsupported URL scheme %q (only http and https are supported)", file, scheme))
+		}
+		return mesheryctlflags.GetFlagValidator().Validate(&flagsToValidate)
 	},
 	Args: func(_ *cobra.Command, args []string) error {
 		designDeployFlags.File = strings.TrimSpace(designDeployFlags.File)
@@ -213,6 +224,16 @@ func multiplepatternsConfirmation(profiles []models.MesheryPattern) (int, error)
 	}
 
 	return readDesignIndex(reader, "Enter the index of design: ", len(profiles))
+}
+
+// isHTTPURL reports whether rawURL parses as an http or https URL with a non-empty host.
+func isHTTPURL(rawURL string) bool {
+	u, err := url.Parse(rawURL)
+	if err != nil {
+		return false
+	}
+	scheme := strings.ToLower(u.Scheme)
+	return (scheme == "http" || scheme == "https") && u.Host != ""
 }
 
 func init() {
