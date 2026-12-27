@@ -564,6 +564,11 @@ func saveArchiveFile(archivePath string, mode os.FileMode, write func(*os.File) 
 			return archiveSaveStep("closing the existing archive", err)
 		}
 	}
+	if !existing {
+		if err = inheritNewArchiveAccess(tmp, archivePath); err != nil {
+			return archiveSaveStep("inheriting archive access controls", err)
+		}
+	}
 	if err = tmp.Sync(); err != nil {
 		return archiveSaveStep("syncing the archive metadata", err)
 	}

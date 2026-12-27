@@ -60,3 +60,22 @@ func TestArchiveDarwinInheritedStagingACL(t *testing.T) {
 	defer f.Close()
 	require.NoError(t, checkArchiveACL(f))
 }
+
+func TestArchiveDarwinNewArchiveInheritsACL(t *testing.T) {
+	dir := t.TempDir()
+	u, err := user.Current()
+	require.NoError(t, err)
+	output, err := exec.Command("chmod", "+a", u.Username+" deny read,file_inherit", dir).CombinedOutput()
+	require.NoError(t, err, string(output))
+	path := filepath.Join(dir, "archive.tar")
+	err = saveArchiveFile(path, 0600, func(f *os.File) error {
+		require.NoError(t, checkArchiveACL(f))
+		_, err := f.WriteString("archive")
+		return err
+	})
+	require.NoError(t, err)
+	f, err := os.OpenFile(path, os.O_WRONLY, 0)
+	require.NoError(t, err)
+	defer f.Close()
+	require.ErrorContains(t, checkArchiveACL(f), "native ACL")
+}

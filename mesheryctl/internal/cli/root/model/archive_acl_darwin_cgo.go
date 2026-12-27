@@ -6,6 +6,7 @@ package model
 #include <sys/types.h>
 #include <sys/acl.h>
 #include <errno.h>
+#include <string.h>
 
 static int archive_acl_status(int fd) {
     acl_t acl = acl_get_fd_np(fd, ACL_TYPE_EXTENDED);
@@ -14,6 +15,21 @@ static int archive_acl_status(int fd) {
     }
     acl_free(acl);
     return 1;
+}
+static int archive_acl_copy(int src, int dst) {
+    acl_t acl = acl_get_fd_np(src, ACL_TYPE_EXTENDED);
+    if (acl == NULL) return errno == ENOENT ? 0 : -1;
+    if (acl_set_fd_np(dst, acl, ACL_TYPE_EXTENDED) != 0) { acl_free(acl); return -1; }
+    acl_t actual = acl_get_fd_np(dst, ACL_TYPE_EXTENDED);
+    if (actual == NULL) { acl_free(acl); return -1; }
+    char *expected_text = acl_to_text(acl, NULL);
+    char *actual_text = acl_to_text(actual, NULL);
+    int ok = expected_text && actual_text && strcmp(expected_text, actual_text) == 0;
+    if (expected_text) acl_free(expected_text);
+    if (actual_text) acl_free(actual_text);
+    acl_free(actual);
+    acl_free(acl);
+    return ok ? 0 : -1;
 }
 static int archive_acl_delete(int fd) {
     return acl_delete_fd_np(fd, ACL_TYPE_EXTENDED);
@@ -24,6 +40,7 @@ import "C"
 import (
 	"errors"
 	"os"
+	"path/filepath"
 )
 
 func checkArchiveACL(src *os.File) error {
@@ -47,6 +64,18 @@ func clearArchiveACL(f *os.File) error {
 	}
 	if C.archive_acl_status(C.int(f.Fd())) != 0 {
 		return errors.New("cannot verify private staging ACL")
+	}
+	return nil
+}
+
+func inheritNewArchiveAccess(dst *os.File, archivePath string) error {
+	probe, err := os.CreateTemp(filepath.Dir(archivePath), ".meshery-acl-")
+	if err != nil {
+		return err
+	}
+	defer func() { _ = probe.Close(); _ = os.Remove(probe.Name()) }()
+	if C.archive_acl_copy(C.int(probe.Fd()), C.int(dst.Fd())) != 0 {
+		return errors.New("cannot capture, apply, or verify inherited archive ACL")
 	}
 	return nil
 }
