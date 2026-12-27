@@ -183,9 +183,8 @@ describe('MesheryAdapterPlayComponent addon availability', () => {
 
     expect(screen.getByTestId('addon-switches').textContent).toBe('{}');
     expect(notify).toHaveBeenCalledWith({
-      message: 'Could not fetch add-ons.',
+      message: 'Could not fetch add-ons: boom',
       event_type: EVENT_TYPES.ERROR,
-      details: 'Error: boom',
     });
     expect(logSpy.mock.calls.flat().join(' ')).not.toMatch(/addon fetch/);
     logSpy.mockRestore();
@@ -272,12 +271,11 @@ describe('MesheryAdapterPlayComponent namespace subscription lifecycle', () => {
     const logSpy = vi.spyOn(console, 'log').mockImplementation(() => {});
     render(<MesheryAdapterPlayComponent adapter={adapter} />);
 
-    act(() => namespaceRequests[0].error(new Error('namespace boom')));
+    act(() => namespaceRequests[0].error('namespace boom'));
 
     expect(notify).toHaveBeenCalledWith({
-      message: 'Could not fetch namespaces.',
+      message: 'Could not fetch namespaces: namespace boom',
       event_type: EVENT_TYPES.ERROR,
-      details: 'Error: namespace boom',
     });
     expect(logSpy.mock.calls.flat().join(' ')).not.toMatch(/namespace fetch/);
     logSpy.mockRestore();

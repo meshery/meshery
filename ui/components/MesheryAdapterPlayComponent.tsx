@@ -17,6 +17,7 @@ import { ACTIONS } from '../utils/Enum';
 import { getModelByName } from '../api/meshmodel';
 import { EVENT_TYPES } from '../lib/event-types';
 import { useNotification } from '../utils/hooks/useNotification';
+import { formatApiError } from '../utils/helpers/meshkitError';
 import { useSelector } from 'react-redux';
 import { updateProgress } from '@/store/slices/mesheryUi';
 import {
@@ -164,9 +165,8 @@ const MesheryAdapterPlayComponent: React.FC<MesheryAdapterPlayComponentProps> = 
       },
       error: (err) =>
         notify({
-          message: 'Could not fetch add-ons.',
+          message: `Could not fetch add-ons: ${formatApiError(err).message}`,
           event_type: EVENT_TYPES.ERROR,
-          details: String(err),
         }),
     });
 
@@ -215,9 +215,8 @@ const MesheryAdapterPlayComponent: React.FC<MesheryAdapterPlayComponentProps> = 
       },
       error: (err) =>
         notify({
-          message: 'Could not fetch namespaces.',
+          message: `Could not fetch namespaces: ${formatApiError(err).message}`,
           event_type: EVENT_TYPES.ERROR,
-          details: String(err),
         }),
     });
   };
@@ -469,9 +468,8 @@ const MesheryAdapterPlayComponent: React.FC<MesheryAdapterPlayComponentProps> = 
       }
     } catch (error) {
       notify({
-        message: 'Could not fetch SMI results.',
+        message: `Could not fetch SMI results. ${formatApiError(error).message}`,
         event_type: EVENT_TYPES.ERROR,
-        details: String(error),
       });
     }
   };
