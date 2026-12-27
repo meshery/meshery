@@ -85,7 +85,7 @@ func TestBuildDoctorResult(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got := buildDoctorResult("local", ctx, tt.failures, tt.checkErrors, tt.logged)
+			got := buildDoctorResult("local", ctx, doctorTokenConfigured, tt.failures, tt.checkErrors, tt.logged)
 			if got.Status != tt.wantStatus || got.Issues != tt.wantIssues {
 				t.Fatalf("status/issues = %s/%d, want %s/%d", got.Status, got.Issues, tt.wantStatus, tt.wantIssues)
 			}
@@ -103,7 +103,7 @@ func TestBuildDoctorResult(t *testing.T) {
 
 	t.Run("messages are not rewritten when they mention the token name", func(t *testing.T) {
 		named := &config.Context{Endpoint: ctx.Endpoint, Platform: ctx.Platform, Token: "docker"}
-		got := buildDoctorResult("local", named, 1, []error{errors.New("docker unreachable")}, "")
+		got := buildDoctorResult("local", named, doctorTokenConfigured, 1, []error{errors.New("docker unreachable")}, "")
 		raw, err := json.Marshal(got)
 		if err != nil {
 			t.Fatal(err)
