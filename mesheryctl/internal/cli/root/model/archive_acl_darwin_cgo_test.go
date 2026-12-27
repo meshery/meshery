@@ -33,6 +33,12 @@ func TestArchiveDarwinACL(t *testing.T) {
 
 func TestArchiveDarwinInheritedStagingACL(t *testing.T) {
 	dir := t.TempDir()
+	t.Cleanup(func() {
+		output, err := exec.Command("chmod", "-N", dir).CombinedOutput()
+		if err != nil {
+			t.Errorf("remove directory ACL: %v: %s", err, output)
+		}
+	})
 	path := filepath.Join(dir, "archive.tar")
 	require.NoError(t, os.WriteFile(path, []byte("original"), 0600))
 	u, err := user.Current()
@@ -63,6 +69,12 @@ func TestArchiveDarwinInheritedStagingACL(t *testing.T) {
 
 func TestArchiveDarwinNewArchiveInheritsACL(t *testing.T) {
 	dir := t.TempDir()
+	t.Cleanup(func() {
+		output, err := exec.Command("chmod", "-N", dir).CombinedOutput()
+		if err != nil {
+			t.Errorf("remove directory ACL: %v: %s", err, output)
+		}
+	})
 	u, err := user.Current()
 	require.NoError(t, err)
 	output, err := exec.Command("chmod", "+a", u.Username+" deny read,file_inherit", dir).CombinedOutput()

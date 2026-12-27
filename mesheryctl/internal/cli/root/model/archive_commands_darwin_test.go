@@ -51,9 +51,16 @@ func TestArchiveDarwinCommands(t *testing.T) {
 					require.NoError(t, err, string(output))
 				}
 				if scenario == "inherited deny" {
+					dir := filepath.Dir(path)
+					t.Cleanup(func() {
+						output, err := exec.Command("chmod", "-N", dir).CombinedOutput()
+						if err != nil {
+							t.Errorf("remove directory ACL: %v: %s", err, output)
+						}
+					})
 					u, err := user.Current()
 					require.NoError(t, err)
-					output, err := exec.Command("chmod", "+a", u.Username+" deny read,file_inherit", filepath.Dir(path)).CombinedOutput()
+					output, err := exec.Command("chmod", "+a", u.Username+" deny read,file_inherit", dir).CombinedOutput()
 					require.NoError(t, err, string(output))
 				}
 				err := run()
