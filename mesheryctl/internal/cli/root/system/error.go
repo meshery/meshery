@@ -97,6 +97,7 @@ const (
 var (
 	cmdType               string
 	errArgMsg             = "only one argument must be provided"
+	errEmptyNameMsg       = "context name must not be empty or blank"
 	contextCreateUsageMsg = `Usage: mesheryctl system context create [context-name]`
 	contextDeleteUsageMsg = `Usage: mesheryctl system context delete [context name]`
 	contextSwitchUsageMsg = "Usage: mesheryctl system context switch [context-name]\nRun 'mesheryctl system context switch --help' to see detailed help message"
