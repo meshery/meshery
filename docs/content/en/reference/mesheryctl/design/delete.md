@@ -18,7 +18,7 @@ delete design file will trigger deletion of the design file.
 	When a positional target is passed, it is resolved with the following precedence:
 	1. Existing local file path
 	2. Remote URL
-	3. Design ID or name lookup
+	3. Design lookup by full ID, exact name, or unique ID prefix. A full ID takes precedence over a name, and an exact name takes precedence over an ID prefix. Name prefixes are not accepted, and duplicate exact names are rejected.
 	
 <pre class='codeblock-pre'>
 <div class='codeblock'>
@@ -46,6 +46,16 @@ delete a design by ID
 <div class='codeblock'>
 <div class='clipboardjs'>
 mesheryctl design delete [ID]
+
+</div>
+</div>
+</pre> 
+
+delete a design by its exact name
+<pre class='codeblock-pre'>
+<div class='codeblock'>
+<div class='clipboardjs'>
+mesheryctl design delete [design-name]
 
 </div>
 </div>

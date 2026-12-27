@@ -431,6 +431,8 @@ func TestUndeployByID(t *testing.T) {
 		httpmock.Reset()
 		httpmock.RegisterResponder(http.MethodGet, idListURL,
 			httpmock.NewStringResponder(http.StatusOK, idListBody))
+		httpmock.RegisterResponder(http.MethodGet, testContext.BaseURL+"/api/pattern?pagesize=10000",
+			httpmock.NewStringResponder(http.StatusOK, `{"patterns":[],"totalCount":0}`))
 		return utils.SetupMeshkitLoggerTesting(t, false)
 	}
 
