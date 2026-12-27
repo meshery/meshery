@@ -6,7 +6,11 @@
 set -e
 
 # DISCOURSE_URL should be provided as an environment variable
-DISCOURSE_URL="${DISCOURSE_URL:-http://discuss.meshery.io/}"
+DISCOURSE_URL="${DISCOURSE_URL:-https://discuss.meshery.io}"
+# Strip trailing slashes so path joins never produce double slashes (e.g. //t/...).
+while [[ "$DISCOURSE_URL" == */ ]]; do
+    DISCOURSE_URL="${DISCOURSE_URL%/}"
+done
 TAG="meetings"
 ARCHIVE_DIR=".github/meetings/archive"
 
@@ -71,17 +75,8 @@ fi
 # Use topic ID in filename to ensure uniqueness
 FILENAME="${ARCHIVE_DIR}/${TOPIC_DATE}-${TOPIC_ID}.md"
 
-# Check if this meeting minutes already exists with the same topic ID
-if [ -f "$FILENAME" ]; then
-    # Check if the source URL in the file matches the current topic
-    if grep -q "Source.*${TOPIC_ID}" "$FILENAME" 2>/dev/null; then
-        echo "Meeting minutes already exist and are up to date: $FILENAME"
-        exit 0
-    fi
-fi
-
-# Write the meeting minutes to file
-cat > "$FILENAME" << EOF
+# Render the current minutes so edits to the same topic are detected.
+MINUTES=$(cat << EOF
 # ${TOPIC_TITLE}
 
 **Date:** ${TOPIC_DATE}
@@ -91,6 +86,14 @@ cat > "$FILENAME" << EOF
 
 ${POST_CONTENT}
 EOF
+)
+
+if [ -f "$FILENAME" ] && cmp -s "$FILENAME" <(printf '%s\n' "$MINUTES"); then
+    echo "Meeting minutes already exist and are up to date: $FILENAME"
+    exit 0
+fi
+
+printf '%s\n' "$MINUTES" > "$FILENAME"
 
 echo "Meeting minutes saved to: $FILENAME"
 echo "Title: $TOPIC_TITLE"

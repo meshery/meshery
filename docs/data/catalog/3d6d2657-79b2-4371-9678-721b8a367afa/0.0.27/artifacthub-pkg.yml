@@ -1,0 +1,20 @@
+version: 0.0.27
+name: azure-ai-&-ml-microservices-pipeline
+displayName: Azure AI & ML Microservices Pipeline
+createdAt: "2026-08-15T14:28:07Z"
+description: An AI and ML microservices workflow in Meshery Kanvas, showing connections between a Site entry point, BatchAccount for job processing, Workspace context, and Azure Database for MySQL Flexible Server for persistent data.
+logoURL: https://raw.githubusercontent.com/meshery/meshery.io/0b8585231c6e2b3251d38f749259360491c9ee6b/assets/images/brand/meshery-logo.svg
+license: Apache-2.0
+homeURL: https://docs.meshery.io/concepts/logical/designs
+links:
+    - name: download
+      url: ../../catalog/3d6d2657-79b2-4371-9678-721b8a367afa/0.0.27/design.yml
+    - name: Meshery Catalog
+      url: https://meshery.io/catalog
+readme: "Environment: Visual diagram only; live execution requires configured cloud credentials, compute pools, and job settings.\n\nSecurity & Networking: Restrict MySQL Flexible Server access via firewall/VNet rules, enforce TLS, and keep credentials out of plaintext.\n\nWorkflows: Relationship lines show structural links; actual data pipelines, retries, and permissions are set at runtime. \n ##h4 Caveats and Consideration \n"
+install: mesheryctl design import -f
+provider:
+    name: d8e4b212-8a4b-4a5d-91ba-3a56fd999934
+screenshots:
+    - title: Meshery Project
+      url: https://raw.githubusercontent.com/meshery/meshery.io/master/assets/images/logos/meshery-gradient.png

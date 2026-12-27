@@ -2,6 +2,7 @@ package core
 
 import (
 	"context"
+	"time"
 
 	"github.com/meshery/meshery/server/models"
 	"github.com/meshery/meshkit/logger"
@@ -20,8 +21,12 @@ type ProcessPatternOptions struct {
 	DryRun                 bool
 	SkipCRDAndOperator     bool
 	UpgradeExistingRelease bool
-	SkipPrintLogs          bool
-	Registry               *registry.RegistryManager
-	EventBroadcaster       *models.Broadcast
-	Log                    logger.Handler
+	// WaitForReady is opt-in and off by default: deploy/undeploy poll each
+	// component until ready/gone instead of succeeding on API acceptance.
+	WaitForReady     bool
+	WaitTimeout      time.Duration
+	SkipPrintLogs    bool
+	Registry         *registry.RegistryManager
+	EventBroadcaster *models.Broadcast
+	Log              logger.Handler
 }

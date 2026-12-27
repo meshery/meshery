@@ -4,7 +4,8 @@ kind: Pod
 metadata:
   name: "{{ include "meshery.fullname" . }}-test-connection"
   labels:
-{{ include "meshery.labels" . | nindent 4 }}
+{{- /* Keep the instance label for release-wide queries; omit the app name to exclude the client from the server Service. */ -}}
+{{- omit (include "meshery.labels" . | fromYaml) "app.kubernetes.io/name" | toYaml | nindent 4 }}
   annotations:
     "helm.sh/hook": test-success
 spec:
@@ -12,6 +13,6 @@ spec:
     - name: wget
       image: busybox
       command: ['wget']
-      args:  ['{{ include "meshery.fullname" . }}:{{ .Values.service.port }}']
+      args:  ['{{ include "meshery.name" . }}:{{ .Values.service.port }}']
   restartPolicy: Never
 {{- end -}}

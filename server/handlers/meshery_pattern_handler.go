@@ -1,24 +1,30 @@
 package handlers
 
 import (
+	"archive/tar"
 	"bytes"
 	"context"
 	"database/sql"
 	"encoding/json"
+	stderrors "errors"
 	"fmt"
 	"io"
+	"mime"
 	"net/http"
 	"os"
+	"path"
 	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
 
 	"github.com/gofrs/uuid"
+	"github.com/google/go-containerregistry/pkg/v1/tarball"
 	"github.com/gorilla/mux"
 	helpers "github.com/meshery/meshery/server/helpers/utils"
 	"github.com/meshery/meshery/server/meshes"
 	"github.com/meshery/meshery/server/models"
+	"github.com/meshery/meshery/server/models/httputil"
 	patterncore "github.com/meshery/meshery/server/models/pattern/core"
 	"github.com/meshery/meshery/server/models/pattern/resource/selector"
 	patternutils "github.com/meshery/meshery/server/models/pattern/utils"
@@ -38,10 +44,10 @@ import (
 	regv1beta1 "github.com/meshery/meshkit/models/meshmodel/registry/v1beta1"
 	"github.com/meshery/schemas/models/core"
 	"github.com/meshery/schemas/models/v1alpha2"
-	"github.com/meshery/schemas/models/v1beta1/connection"
 	"github.com/meshery/schemas/models/v1beta2/component"
+	connectionv1beta3 "github.com/meshery/schemas/models/v1beta3/connection"
 	design "github.com/meshery/schemas/models/v1beta3/design"
-	"gopkg.in/yaml.v3"
+	"go.yaml.in/yaml/v3"
 )
 
 // MesheryPatternPOSTRequestBody refers to the type of request body that
@@ -276,36 +282,69 @@ func buildDesignSavedEventMetadata(designFile design.PatternFile, serverURL stri
 	return metadata
 }
 
-func (h *Handler) handleProviderPatternSaveError(rw http.ResponseWriter, eventBuilder *events.EventBuilder, userID core.Uuid, body []byte, err error, provider models.Provider, token string) {
+// designSaveError renders a failed design save as the MeshKit error and HTTP
+// status to answer with. A provider's tagged status is preserved, the response
+// body's MeshKit error is preferred when the provider sent one, and an
+// untagged failure becomes 400 only when its code names a client validation
+// failure.
+func designSaveError(body []byte, err error) (status int, saveErr error) {
+	saveErr = ErrSavePattern(err)
+	status = providerStatusOrInternal(err)
 
 	var meshkitErr errors.Error
-	var event *events.Event
 	errorParsingToMeshkitError := json.Unmarshal(body, &meshkitErr)
-
-	description := ""
-	if len(meshkitErr.ShortDescription) > 0 {
-		description = fmt.Sprintf("Failed To Save Design, %s", meshkitErr.ShortDescription[0])
-	} else {
-		description = "Failed to save design"
+	if len(body) > 0 && errorParsingToMeshkitError == nil {
+		hasCode := meshkitErr.Code != "" && meshkitErr.Code != "None"
+		if hasCode {
+			if _, tagged := httputil.ProviderStatusCode(err); !tagged && isDesignSaveValidationCode(meshkitErr.Code) {
+				status = http.StatusBadRequest
+			}
+		}
+		hasShortDescription := false
+		for _, entry := range meshkitErr.ShortDescription {
+			trimmed := strings.TrimSpace(entry)
+			if trimmed != "" && trimmed != "None" {
+				hasShortDescription = true
+				break
+			}
+		}
+		if hasShortDescription {
+			saveErr = &meshkitErr
+		} else if hasCode {
+			// Preserve the provider code without exposing diagnostic fields such as
+			// LongDescription when no ShortDescription was provided.
+			saveErr = errors.New(meshkitErr.Code, errors.Alert, []string{"Error failed to save design."}, nil, nil, nil)
+		}
 	}
+	return status, saveErr
+}
 
-	if errorParsingToMeshkitError == nil {
-		rw.WriteHeader(http.StatusBadRequest)
-		_, _ = rw.Write(body)
-		h.log.Error(&meshkitErr)
+func (h *Handler) handleProviderPatternSaveError(rw http.ResponseWriter, eventBuilder *events.EventBuilder, userID core.Uuid, body []byte, err error, provider models.Provider, token string) {
+
+	if err == nil {
+		err = fmt.Errorf("failed to save design")
+	}
+	status, saveErr := designSaveError(body, err)
+
+	if h.log != nil {
+		h.log.Error(saveErr)
+	}
+	writeMeshkitError(rw, saveErr, status)
+
+	var event *events.Event
+	if eventBuilder != nil {
+		description := saveErr.Error()
+		if meshkitErr, ok := saveErr.(*errors.Error); ok && len(meshkitErr.ShortDescription) > 0 {
+			description = fmt.Sprintf("Failed To Save Design, %s", meshkitErr.ShortDescription[0])
+		}
 		event = eventBuilder.WithSeverity(events.Error).WithDescription(description).WithMetadata(map[string]interface{}{
-			"error": meshkitErr,
+			"error": saveErr,
 		}).Build()
-
-	} else {
-		h.log.Error(ErrSavePattern(err))
-		writeMeshkitError(rw, ErrSavePattern(err), http.StatusBadRequest)
-		event = eventBuilder.WithSeverity(events.Error).WithMetadata(map[string]interface{}{
-			"error": ErrSavePattern(err),
-		}).WithDescription(ErrSavePattern(err).Error()).Build()
 	}
 
-	h.persistAndPublish(provider, token, userID, event)
+	if event != nil && !isNilProvider(provider) {
+		h.persistAndPublish(provider, token, userID, event)
+	}
 }
 
 func (h *Handler) handleProviderPatternGetError(rw http.ResponseWriter, eventBuilder *events.EventBuilder, userID core.Uuid, body []byte, err error, provider models.Provider, token string) {
@@ -324,20 +363,30 @@ func (h *Handler) handleProviderPatternGetError(rw http.ResponseWriter, eventBui
 	if errorParsingToMeshkitError == nil {
 		rw.WriteHeader(http.StatusBadRequest)
 		_, _ = rw.Write(body)
-		h.log.Error(&meshkitErr)
-		event = eventBuilder.WithSeverity(events.Error).WithDescription(description).WithMetadata(map[string]interface{}{
-			"error": meshkitErr,
-		}).Build()
-
+		if h.log != nil {
+			h.log.Error(&meshkitErr)
+		}
+		if eventBuilder != nil {
+			event = eventBuilder.WithSeverity(events.Error).WithDescription(description).WithMetadata(map[string]interface{}{
+				"error": meshkitErr,
+			}).Build()
+		}
 	} else {
-		h.log.Error(ErrGetPattern(err))
-		writeMeshkitError(rw, ErrGetPattern(err), providerStatusOrInternal(err))
-		event = eventBuilder.WithSeverity(events.Error).WithMetadata(map[string]interface{}{
-			"error": ErrGetPattern(err),
-		}).WithDescription(ErrGetPattern(err).Error()).Build()
+		getErr := ErrGetPattern(err)
+		if h.log != nil {
+			h.log.Error(getErr)
+		}
+		writeMeshkitError(rw, getErr, providerStatusOrInternal(err))
+		if eventBuilder != nil {
+			event = eventBuilder.WithSeverity(events.Error).WithMetadata(map[string]interface{}{
+				"error": getErr,
+			}).WithDescription(getErr.Error()).Build()
+		}
 	}
 
-	h.persistAndPublish(provider, token, userID, event)
+	if event != nil && !isNilProvider(provider) {
+		h.persistAndPublish(provider, token, userID, event)
+	}
 }
 
 func (h *Handler) handlePatternPOST(
@@ -347,6 +396,18 @@ func (h *Handler) handlePatternPOST(
 	user *models.User,
 	provider models.Provider,
 ) {
+	if user == nil {
+		writeJSONError(rw, "user unauthorized", http.StatusUnauthorized)
+		return
+	}
+	if isNilProvider(provider) {
+		if h.log != nil {
+			h.log.Error(ErrNilProvider())
+		}
+		writeMeshkitError(rw, ErrNilProvider(), http.StatusInternalServerError)
+		return
+	}
+
 	defer func() {
 		_ = r.Body.Close()
 	}()
@@ -354,7 +415,11 @@ func (h *Handler) handlePatternPOST(
 	var err error
 
 	userID := user.ID
-	eventBuilder := events.NewEvent().FromOwner(userID).FromSystem(*h.SystemID).WithCategory("pattern").WithAction(models.Create).WithSeverity(events.Informational).WithDescription("Save design ")
+	systemID := uuid.Nil
+	if h.SystemID != nil {
+		systemID = *h.SystemID
+	}
+	eventBuilder := events.NewEvent().FromOwner(userID).FromSystem(systemID).WithCategory("pattern").WithAction(models.Create).WithSeverity(events.Informational).WithDescription("Save design ")
 
 	requestPayload := &DesignPostPayload{}
 	if err := json.NewDecoder(r.Body).Decode(&requestPayload); err != nil {
@@ -420,6 +485,20 @@ func (h *Handler) handlePatternPOST(
 
 }
 
+type convertedDesignSaver interface {
+	SaveConvertedMesheryPattern(pattern *models.MesheryPattern) ([]byte, error)
+}
+
+// saveConvertedDesign persists a design rewritten by an internal format
+// conversion. Local provider catalog designs keep Published visibility and
+// must bypass the user-save guard; remote providers use their normal save.
+func saveConvertedDesign(provider models.Provider, token string, pattern *models.MesheryPattern) ([]byte, error) {
+	if saver, ok := provider.(convertedDesignSaver); ok {
+		return saver.SaveConvertedMesheryPattern(pattern)
+	}
+	return provider.SaveMesheryPattern(token, pattern)
+}
+
 // VerifyAndConvertToDesign verifies and converts a pattern to design format if required.
 // A pattern is required to be converted to design format iff,
 // 1. pattern_file attribute is empty, and
@@ -447,15 +526,29 @@ func (h *Handler) VerifyAndConvertToDesign(
 			mesheryPattern.SourceContent = sourceContent
 		}
 
+		// A design's display name can lack the extension of the original chart,
+		// or carry a version suffix like shop.v1 or shop-1.2.3.
+		fileName := mesheryPattern.Name
+		lowerName := strings.ToLower(fileName)
+		isCompressedChart := mesheryPattern.Type.String == string(core.HelmChart) &&
+			detectFileType(sourceContent) == ".tar.gz"
+		hasChartExtension := strings.HasSuffix(lowerName, ".tgz") || strings.HasSuffix(lowerName, ".tar.gz")
+		inferChart := isCompressedChart && !hasChartExtension
+		switch {
+		case inferChart:
+			fileName += ".tgz"
+		case isCompressedChart && strings.HasSuffix(lowerName, ".tar.gz"):
+			fileName = fileName[:len(fileName)-len(".tar.gz")] + ".tar.gz"
+		case isCompressedChart && strings.HasSuffix(lowerName, ".tgz"):
+			fileName = fileName[:len(fileName)-len(".tgz")] + ".tgz"
+		}
 		fileToImport := FileToImport{
 			Data:     sourceContent,
-			FileName: mesheryPattern.Name, // Use pattern name as filename, make sure extension is there
+			FileName: fileName,
 		}
 
-		// This function requires a valid file extension in the filename to work.
-		// Note: Assuming MesheryPattern is already sanitized and identified, we are again going through
-		// sanitization and identification (which is a redundant step but it's a one off)
-		design, _, err := ConvertFileToDesign(fileToImport, h.registryManager, h.log)
+		// Opening or downloading a legacy chart shouldn't wait for an import's optional renders.
+		design, sourceType, _, err := convertFileToDesign(ctx, fileToImport, h.registryManager, h.log, helmDefaultsOnly)
 		if err != nil {
 			// ConvertFileToDesign returns a mix of bare and MeshKit-wrapped
 			// errors depending on which import-pipeline stage failed. Wrap
@@ -464,15 +557,38 @@ func (h *Handler) VerifyAndConvertToDesign(
 			return ErrConvertToDesign(err)
 		}
 
+		if inferChart && sourceType != core.HelmChart {
+			return ErrConvertToDesign(fmt.Errorf("expected a Helm chart for %q", mesheryPattern.Name))
+		}
+		if sourceType == core.HelmChart && design.Version == "" {
+			// Give the snapshot the version a first save would assign.
+			meshkitPatternHelpers.AssignVersion(&design)
+		}
+		if sourceType == core.HelmChart && mesheryPattern.ID != nil {
+			// A read-only snapshot should give the same resource the same ID
+			// on the next read. Keep duplicate declarations distinct.
+			seen := make(map[string]int, len(design.Components))
+			for _, comp := range design.Components {
+				key := helmComponentKey(comp)
+				comp.ID = uuid.NewV5(*mesheryPattern.ID, fmt.Sprintf("%s#%d", key, seen[key]))
+				seen[key]++
+			}
+		}
+
 		bytPattern, err := encoding.Marshal(design)
 		if err != nil {
 			return ErrEncodePattern(err)
 		}
 		mesheryPattern.PatternFile = string(bytPattern)
+		if sourceType == core.HelmChart {
+			// Saving this snapshot could undo an edit or recreate a deleted design.
+			return nil
+		}
 
-		resp, err := provider.SaveMesheryPattern(token, mesheryPattern)
+		resp, err := saveConvertedDesign(provider, token, mesheryPattern)
 		if err != nil {
-			return ErrSavePattern(err)
+			status, saveErr := designSaveError(resp, err)
+			return httputil.WithProviderStatus(saveErr, status)
 		}
 
 		contentMesheryPatternSlice := make([]models.MesheryPattern, 0)
@@ -674,14 +790,24 @@ func (h *Handler) GetMesheryPatternsHandler(
 	_ *models.User,
 	provider models.Provider,
 ) {
+	if provider == nil {
+		if h.log != nil {
+			h.log.Error(ErrNilProvider())
+		}
+		writeMeshkitError(rw, ErrNilProvider(), http.StatusInternalServerError)
+		return
+	}
+
 	q := r.URL.Query()
-	tokenString := r.Context().Value(models.TokenCtxKey).(string)
+	tokenString, _ := r.Context().Value(models.TokenCtxKey).(string)
 	updateAfter := q.Get("updated_after")
 	includeMetrics := q.Get("metrics")
 	err := r.ParseForm() // necessary to get r.Form["visibility"], i.e, ?visibility=public&visbility=private
 	if err != nil {
-		h.log.Error(ErrFetchPattern(err))
-		writeMeshkitError(rw, ErrFetchPattern(err), http.StatusInternalServerError)
+		if h.log != nil {
+			h.log.Error(ErrParseForm(err))
+		}
+		writeMeshkitError(rw, ErrParseForm(err), http.StatusBadRequest)
 		return
 	}
 	filter := struct {
@@ -693,7 +819,9 @@ func (h *Handler) GetMesheryPatternsHandler(
 	if visibility != "" {
 		err := json.Unmarshal([]byte(visibility), &filter.Visibility)
 		if err != nil {
-			h.log.Error(ErrFetchPattern(err))
+			if h.log != nil {
+				h.log.Error(ErrFetchPattern(err))
+			}
 			// The visibility JSON comes from the query string — a client-side
 			// input, so a parse failure is a 400, not a 500.
 			writeMeshkitError(rw, ErrFetchPattern(err), http.StatusBadRequest)
@@ -708,7 +836,9 @@ func (h *Handler) GetMesheryPatternsHandler(
 			writeMeshkitError(rw, err, http.StatusBadRequest)
 			return
 		}
-		h.log.Error(ErrFetchPattern(err))
+		if h.log != nil {
+			h.log.Error(ErrFetchPattern(err))
+		}
 		writeMeshkitError(rw, ErrFetchPattern(err), http.StatusInternalServerError)
 		return
 	}
@@ -721,7 +851,9 @@ func (h *Handler) GetMesheryPatternsHandler(
 	// }
 	rw.Header().Set("Content-Type", "application/json")
 	if _, err := fmt.Fprint(rw, string(resp)); err != nil {
-		h.log.Error(err)
+		if h.log != nil {
+			h.log.Error(err)
+		}
 	}
 }
 
@@ -732,8 +864,16 @@ func (h *Handler) GetCatalogMesheryPatternsHandler(
 	_ *models.User,
 	provider models.Provider,
 ) {
+	if provider == nil {
+		if h.log != nil {
+			h.log.Error(ErrNilProvider())
+		}
+		writeMeshkitError(rw, ErrNilProvider(), http.StatusInternalServerError)
+		return
+	}
+
 	q := r.URL.Query()
-	tokenString := r.Context().Value(models.TokenCtxKey).(string)
+	tokenString, _ := r.Context().Value(models.TokenCtxKey).(string)
 
 	// Canonical form is `orgId`; `orgID` is dual-accepted during the Phase 2
 	// deprecation window. Merge both lists (canonical first, legacy appended
@@ -748,14 +888,18 @@ func (h *Handler) GetCatalogMesheryPatternsHandler(
 
 	resp, err := provider.GetCatalogMesheryPatterns(tokenString, q.Get("page"), q.Get("pagesize"), q.Get("search"), q.Get("order"), q.Get("metrics"), q["populate"], q["class"], q["technology"], q["type"], orgIDs, q["workspaceID"], q["userid"])
 	if err != nil {
-		h.log.Error(ErrFetchPattern(err))
+		if h.log != nil {
+			h.log.Error(ErrFetchPattern(err))
+		}
 		writeMeshkitError(rw, ErrFetchPattern(err), http.StatusInternalServerError)
 		return
 	}
 
 	rw.Header().Set("Content-Type", "application/json")
 	if _, err := fmt.Fprint(rw, string(resp)); err != nil {
-		h.log.Error(err)
+		if h.log != nil {
+			h.log.Error(err)
+		}
 	}
 }
 
@@ -766,16 +910,34 @@ func (h *Handler) DeleteMesheryPatternHandler(
 	user *models.User,
 	provider models.Provider,
 ) {
+	if user == nil {
+		writeJSONError(rw, "user unauthorized", http.StatusUnauthorized)
+		return
+	}
+	if provider == nil {
+		if h.log != nil {
+			h.log.Error(ErrNilProvider())
+		}
+		writeMeshkitError(rw, ErrNilProvider(), http.StatusInternalServerError)
+		return
+	}
+
 	patternID := mux.Vars(r)["id"]
 	patternUUID, err := uuid.FromString(patternID)
 	if err != nil || patternUUID == uuid.Nil {
 		deleteErr := ErrDeletePattern(fmt.Errorf("invalid design ID: %s", patternID))
-		h.log.Error(deleteErr)
+		if h.log != nil {
+			h.log.Error(deleteErr)
+		}
 		writeMeshkitError(rw, deleteErr, http.StatusBadRequest)
 		return
 	}
 	userID := user.ID
-	eventBuilder := events.NewEvent().FromOwner(userID).FromSystem(*h.SystemID).WithCategory("pattern").WithAction("delete").ActedUpon(patternUUID)
+	systemID := uuid.Nil
+	if h.SystemID != nil {
+		systemID = *h.SystemID
+	}
+	eventBuilder := events.NewEvent().FromOwner(userID).FromSystem(systemID).WithCategory("pattern").WithAction("delete").ActedUpon(patternUUID)
 
 	token, err := provider.GetProviderToken(r)
 	if err != nil {
@@ -799,7 +961,7 @@ func (h *Handler) DeleteMesheryPatternHandler(
 			"error": errPatternDelete,
 		}).WithDescription("Error: Could not delete design.").Build()
 		h.persistAndPublish(provider, token, userID, event)
-		writeMeshkitError(rw, errPatternDelete, http.StatusInternalServerError)
+		writeMeshkitError(rw, errPatternDelete, providerStatusOrInternal(err))
 		return
 	}
 
@@ -813,6 +975,40 @@ func (h *Handler) DeleteMesheryPatternHandler(
 	}
 }
 
+// designOCIRepositoryName maps a design name to the repository name of the
+// design's OCI image. Spaces are removed and the name is lowercased, as the
+// export always did, so a name that already gave a valid repository name keeps
+// it. Any other name is sanitized the same way model export sanitizes model
+// names.
+func designOCIRepositoryName(designName string) string {
+	return ociRepositoryNameOr(strings.ToLower(strings.ReplaceAll(designName, " ", "")), "design")
+}
+
+// attachmentDisposition returns a Content-Disposition value that carries
+// filename as a valid parameter. A design name with a space or a quote is
+// quoted, so mime.ParseMediaType reads the whole name back. A name with
+// non-ASCII characters also gets the plain quoted form next to the encoded
+// filename* (RFC 6266), because the Meshery UI reads only filename=.
+func attachmentDisposition(filename string) string {
+	value := mime.FormatMediaType("attachment", map[string]string{"filename": filename})
+	if value == "" {
+		return "attachment"
+	}
+	// Look for the encoded parameter itself: a quoted name may contain the
+	// text filename*= too.
+	if !strings.HasPrefix(value, "attachment; filename*=") {
+		return value
+	}
+	plain := strings.Map(func(r rune) rune {
+		if r < ' ' || r == 0x7f {
+			return -1
+		}
+		return r
+	}, filename)
+	plain = strings.NewReplacer(`\`, `\\`, `"`, `\"`).Replace(plain)
+	return fmt.Sprintf(`attachment; filename="%s"; %s`, plain, strings.TrimPrefix(value, "attachment; "))
+}
+
 // GetMesheryPatternHandler returns the pattern file with the given id
 
 func (h *Handler) DownloadMesheryPatternHandler(
@@ -822,16 +1018,39 @@ func (h *Handler) DownloadMesheryPatternHandler(
 	user *models.User,
 	provider models.Provider,
 ) {
+	if user == nil {
+		writeJSONError(rw, "user unauthorized", http.StatusUnauthorized)
+		return
+	}
+	if provider == nil {
+		if h.log != nil {
+			h.log.Error(ErrNilProvider())
+		}
+		writeMeshkitError(rw, ErrNilProvider(), http.StatusInternalServerError)
+		return
+	}
+
+	patternID, ok := h.requirePathUUID(rw, r, "id")
+	if !ok {
+		return
+	}
+
 	var formatConverter converter.ConvertFormat
 	userID := user.ID
+	systemID := uuid.Nil
+	if h.SystemID != nil {
+		systemID = *h.SystemID
+	}
 	// Every event of the download starts from its own builder.
 	newDownloadEvent := func() *events.EventBuilder {
-		return events.NewEvent().FromOwner(userID).FromSystem(*h.SystemID).WithCategory("pattern").WithAction("download").ActedUpon(userID).WithSeverity(events.Informational)
+		return events.NewEvent().FromOwner(userID).FromSystem(systemID).WithCategory("pattern").WithAction("download").ActedUpon(userID).WithSeverity(events.Informational)
 	}
 
 	token, err := provider.GetProviderToken(r)
 	if err != nil {
-		h.log.Error(ErrRetrieveUserToken(err))
+		if h.log != nil {
+			h.log.Error(ErrRetrieveUserToken(err))
+		}
 		event := newDownloadEvent().WithSeverity(events.Critical).WithMetadata(map[string]interface{}{
 			"error": ErrRetrieveUserToken(err),
 		}).WithDescription("No auth token provided in the request.").Build()
@@ -841,46 +1060,58 @@ func (h *Handler) DownloadMesheryPatternHandler(
 	}
 
 	exportFormat := r.URL.Query().Get("export")
-	h.log.Info(fmt.Sprintf("Export format received: '%s'", exportFormat))
+	if h.log != nil {
+		h.log.Info(fmt.Sprintf("Export format received: '%s'", exportFormat))
+	}
 
 	if exportFormat != "" {
 		var errConvert error
-		h.log.Info(fmt.Sprintf("Attempting to create converter for format: '%s'", exportFormat))
-
-		h.log.Info(fmt.Sprintf("Available formats - K8sManifest: '%s', HelmChart: '%s'",
-			converter.K8sManifest, converter.HelmChart))
+		if h.log != nil {
+			h.log.Info(fmt.Sprintf("Attempting to create converter for format: '%s'", exportFormat))
+			h.log.Info(fmt.Sprintf("Available formats - K8sManifest: '%s', HelmChart: '%s'",
+				converter.K8sManifest, converter.HelmChart))
+		}
 
 		formatConverter, errConvert = converter.NewFormatConverter(converter.DesignFormat(exportFormat))
 		if errConvert != nil {
-			h.log.Info(fmt.Sprintf("Failed to create converter: %v", errConvert))
+			if h.log != nil {
+				h.log.Info(fmt.Sprintf("Failed to create converter: %v", errConvert))
+			}
 			err := ErrExportPatternInFormat(errConvert, exportFormat, "")
-			h.log.Error(err)
+			if h.log != nil {
+				h.log.Error(err)
+			}
 			writeMeshkitError(rw, err, http.StatusBadRequest)
 			return
 		}
-		h.log.Info(fmt.Sprintf("Successfully created converter for format: '%s'", exportFormat))
+		if h.log != nil {
+			h.log.Info(fmt.Sprintf("Successfully created converter for format: '%s'", exportFormat))
+		}
 	}
 
-	patternID := mux.Vars(r)["id"]
 	ociFormat, _ := strconv.ParseBool(r.URL.Query().Get("oci"))
 	ahpkg, _ := strconv.ParseBool(r.URL.Query().Get("pkg"))
 
 	resp, err := provider.GetMesheryPattern(r, patternID, "false")
 	if err != nil {
-		h.log.Error(ErrGetPattern(err))
+		if h.log != nil {
+			h.log.Error(ErrGetPattern(err))
+		}
 		event := newDownloadEvent().WithSeverity(events.Error).WithMetadata(map[string]interface{}{
 			"error": ErrGetPattern(err),
 		}).WithDescription(fmt.Sprintf("Failed to fetch design file for ID: %s.", patternID)).Build()
 		h.persistAndPublish(provider, token, userID, event)
 
-		writeMeshkitError(rw, ErrGetPattern(err), http.StatusNotFound)
+		writeMeshkitError(rw, ErrGetPattern(err), providerStatusOrInternal(err))
 		return
 	}
 	pattern := &models.MesheryPattern{}
 	err = json.Unmarshal(resp, &pattern)
 	if err != nil {
 		obj := "download pattern"
-		h.log.Error(models.ErrUnmarshal(err, obj))
+		if h.log != nil {
+			h.log.Error(models.ErrUnmarshal(err, obj))
+		}
 		event := newDownloadEvent().WithSeverity(events.Error).WithMetadata(map[string]interface{}{
 			"error": models.ErrUnmarshal(err, obj),
 		}).WithDescription(fmt.Sprintf("Failed to unmarshal design file for ID: %s.", patternID)).Build()
@@ -890,16 +1121,31 @@ func (h *Handler) DownloadMesheryPatternHandler(
 		return
 	}
 
+	// json.Unmarshal succeeds with nil when the provider returns JSON "null".
+	if pattern == nil {
+		err := ErrGetPattern(fmt.Errorf("design not found"))
+		if h.log != nil {
+			h.log.Error(err)
+		}
+		writeMeshkitError(rw, err, http.StatusNotFound)
+		return
+	}
+	// Fall back to the validated path UUID so downstream event builders never dereference a nil ID.
+	if pattern.ID == nil {
+		patternUUID := uuid.FromStringOrNil(patternID)
+		pattern.ID = &patternUUID
+	}
+
 	// publish a download event
-	downloadEvent := events.DesignDownloadEvent(*pattern.ID, pattern.Name, userID, *h.SystemID)
+	downloadEvent := events.DesignDownloadEvent(*pattern.ID, pattern.Name, userID, systemID)
 	h.persistAndPublish(provider, token, userID, downloadEvent)
 
 	err = h.VerifyAndConvertToDesign(r.Context(), pattern, provider)
 	if err != nil {
-		event := events.NewEvent().ActedUpon(*pattern.ID).FromSystem(*h.SystemID).FromOwner(userID).WithCategory("pattern").WithAction("convert").WithDescription(fmt.Sprintf("The \"%s\" is not in the design format, failed to convert and persist the original source content from \"%s\" to design file format", pattern.Name, pattern.Type.String)).WithMetadata(map[string]interface{}{"error": err}).Build()
+		event := events.NewEvent().ActedUpon(*pattern.ID).FromSystem(systemID).FromOwner(userID).WithCategory("pattern").WithAction("convert").WithDescription(fmt.Sprintf("The \"%s\" is not in the design format, failed to convert and persist the original source content from \"%s\" to design file format", pattern.Name, pattern.Type.String)).WithMetadata(map[string]interface{}{"error": err}).Build()
 		h.persistAndPublish(provider, token, userID, event)
 		h.log.Error(err)
-		writeMeshkitError(rw, err, http.StatusInternalServerError)
+		writeMeshkitError(rw, err, providerStatusOrInternal(err))
 		return
 	}
 
@@ -907,7 +1153,7 @@ func (h *Handler) DownloadMesheryPatternHandler(
 	isOldFormat, err := patternutils.IsDesignInAlpha2Format(pattern.PatternFile)
 	if err != nil {
 		err = ErrPatternFile(err)
-		event := events.NewEvent().ActedUpon(*pattern.ID).FromSystem(*h.SystemID).FromOwner(userID).WithCategory("pattern").WithAction("download").WithDescription(fmt.Sprintf("Failed to parse design \"%s\".", pattern.Name)).WithMetadata(map[string]interface{}{"error": err, "id": pattern.ID}).Build()
+		event := events.NewEvent().ActedUpon(*pattern.ID).FromSystem(systemID).FromOwner(userID).WithCategory("pattern").WithAction("download").WithDescription(fmt.Sprintf("Failed to parse design \"%s\".", pattern.Name)).WithMetadata(map[string]interface{}{"error": err, "id": pattern.ID}).Build()
 		h.persistAndPublish(provider, token, userID, event)
 		h.log.Error(err)
 		writeMeshkitError(rw, err, http.StatusInternalServerError)
@@ -916,7 +1162,7 @@ func (h *Handler) DownloadMesheryPatternHandler(
 
 	if isOldFormat {
 
-		eventBuilder := events.NewEvent().ActedUpon(*pattern.ID).FromSystem(*h.SystemID).FromOwner(userID).WithCategory("pattern").WithAction("convert")
+		eventBuilder := events.NewEvent().ActedUpon(*pattern.ID).FromSystem(systemID).FromOwner(userID).WithCategory("pattern").WithAction("convert")
 		_, patternFileStr, err := h.convertV1alpha2ToV1beta3(pattern, eventBuilder)
 		event := eventBuilder.Build()
 		h.persistAndPublish(provider, token, userID, event)
@@ -939,10 +1185,10 @@ func (h *Handler) DownloadMesheryPatternHandler(
 		}
 		if exportFormat == string(core.HelmChart) {
 			rw.Header().Set("Content-Type", "application/x-gzip")
-			rw.Header().Add("Content-Disposition", fmt.Sprintf("attachment;filename=%s.tgz", pattern.Name))
+			rw.Header().Add("Content-Disposition", attachmentDisposition(pattern.Name+".tgz"))
 		} else {
 			rw.Header().Set("Content-Type", "application/yaml")
-			rw.Header().Add("Content-Disposition", fmt.Sprintf("attachment;filename=%s.yml", pattern.Name))
+			rw.Header().Add("Content-Disposition", attachmentDisposition(pattern.Name+".yml"))
 		}
 		_, err = fmt.Fprint(rw, patternFile)
 		if err != nil {
@@ -1111,9 +1357,9 @@ func (h *Handler) DownloadMesheryPatternHandler(
 		event := newDownloadEvent().WithSeverity(events.Informational).WithDescription(fmt.Sprintf("OCI Image built. Digest: %v, Size: %v", digest, size)).Build()
 		h.persistAndPublish(provider, token, userID, event)
 
-		pretifiedName := strings.ToLower(strings.ReplaceAll(pattern.Name, " ", "")) // ensures that tag validation passes
-		tmpOCITarFilePath := filepath.Join(tmpDir, pretifiedName+".tar")
-		err = oci.SaveOCIArtifact(ociImg, tmpOCITarFilePath, pretifiedName)
+		repositoryName := designOCIRepositoryName(pattern.Name)
+		tmpOCITarFilePath := filepath.Join(tmpDir, "design.tar")
+		err = oci.SaveOCIArtifact(ociImg, tmpOCITarFilePath, repositoryName)
 		if err != nil {
 			h.log.Error(ErrSaveOCIArtifact(err))
 			event := newDownloadEvent().WithSeverity(events.Error).WithMetadata(map[string]interface{}{
@@ -1157,7 +1403,7 @@ func (h *Handler) DownloadMesheryPatternHandler(
 		h.persistAndPublish(provider, token, userID, event)
 
 		rw.Header().Set("Content-Type", "application/tar")
-		rw.Header().Add("Content-Disposition", fmt.Sprintf("attachment;filename=%s.tar", pattern.Name))
+		rw.Header().Add("Content-Disposition", attachmentDisposition(pattern.Name+".tar"))
 
 		reader := bytes.NewReader(content)
 		if _, err := io.Copy(rw, reader); err != nil {
@@ -1196,14 +1442,7 @@ func (h *Handler) DownloadMesheryPatternHandler(
 			writeMeshkitError(rw, wrappedErr, http.StatusInternalServerError)
 			return
 		}
-		var ymlDesign []byte
-		var designObj interface{}
-		if unmarshalErr := yaml.Unmarshal([]byte(pattern.PatternFile), &designObj); unmarshalErr == nil {
-			ymlDesign, err = yaml.Marshal(designObj)
-		} else {
-			err = nil
-			ymlDesign = []byte(pattern.PatternFile)
-		}
+		ymlDesign, err := packagedDesignYAML([]byte(pattern.PatternFile))
 		if err != nil {
 			err = ErrEncodePattern(err)
 			h.log.Error(err)
@@ -1229,7 +1468,7 @@ func (h *Handler) DownloadMesheryPatternHandler(
 		tarWriter.Close()
 
 		rw.Header().Set("Content-Type", "application/x-tar")
-		rw.Header().Add("Content-Disposition", fmt.Sprintf("attachment;filename=%s.tar", pattern.Name))
+		rw.Header().Add("Content-Disposition", attachmentDisposition(pattern.Name+".tar"))
 
 		_, err = io.Copy(rw, tarWriter.Buffer)
 		if err != nil {
@@ -1250,7 +1489,7 @@ func (h *Handler) DownloadMesheryPatternHandler(
 	}
 
 	rw.Header().Set("Content-Type", "application/yaml")
-	rw.Header().Add("Content-Disposition", fmt.Sprintf("attachment;filename=%s.yml", pattern.Name))
+	rw.Header().Add("Content-Disposition", attachmentDisposition(pattern.Name+".yml"))
 
 	_, err = rw.Write(yamlBytes)
 	if err != nil {
@@ -1268,6 +1507,14 @@ func (h *Handler) CloneMesheryPatternHandler(
 	user *models.User,
 	provider models.Provider,
 ) {
+	if provider == nil {
+		if h.log != nil {
+			h.log.Error(ErrNilProvider())
+		}
+		writeMeshkitError(rw, ErrNilProvider(), http.StatusInternalServerError)
+		return
+	}
+
 	defer func() {
 		_ = r.Body.Close()
 	}()
@@ -1385,28 +1632,31 @@ func (h *Handler) CloneMesheryPatternHandler(
 			return
 		}
 		pattern.PatternFile = patternFileStr
-		_, err = provider.SaveMesheryPattern(token, pattern)
+		saveResp, err := saveConvertedDesign(provider, token, pattern)
 		if err != nil {
-			h.log.Error(ErrSavePattern(err))
+			status, saveErr := designSaveError(saveResp, err)
+			h.log.Error(saveErr)
 
 			saveEventBuilder := events.NewEvent().ActedUpon(patternUUID).FromOwner(userID).WithCategory("pattern").WithAction("convert").WithSeverity(events.Error).WithMetadata(map[string]interface{}{
 				"error": ErrSavePattern(_errors.Wrapf(err, "failed to persist converted v1beta3 design file \"%s\" with id: %s", parsedBody.Name, patternID)),
-			}).WithDescription(ErrSavePattern(err).Error())
+			}).WithDescription(saveErr.Error())
 			if h.SystemID != nil {
 				saveEventBuilder = saveEventBuilder.FromSystem(*h.SystemID)
 			}
 			event := saveEventBuilder.Build()
 
 			h.persistAndPublish(provider, token, userID, event)
-			writeMeshkitError(rw, ErrSavePattern(err), http.StatusInternalServerError)
+			writeMeshkitError(rw, saveErr, status)
 			return
 		}
 	}
 
 	resp, err := provider.CloneMesheryPattern(r, patternID, parsedBody)
 	if err != nil {
-		h.log.Error(ErrClonePattern(err))
-		writeMeshkitError(rw, ErrClonePattern(err), http.StatusInternalServerError)
+		if h.log != nil {
+			h.log.Error(ErrClonePattern(err))
+		}
+		writeMeshkitError(rw, ErrClonePattern(err), providerStatusOrInternal(err))
 		return
 	}
 
@@ -1423,14 +1673,30 @@ func (h *Handler) PublishCatalogPatternHandler(
 	user *models.User,
 	provider models.Provider,
 ) {
+	if user == nil {
+		writeJSONError(rw, "user unauthorized", http.StatusUnauthorized)
+		return
+	}
+	if provider == nil {
+		if h.log != nil {
+			h.log.Error(ErrNilProvider())
+		}
+		writeMeshkitError(rw, ErrNilProvider(), http.StatusInternalServerError)
+		return
+	}
+
 	defer func() {
 		_ = r.Body.Close()
 	}()
 
 	userID := user.ID
+	systemID := uuid.Nil
+	if h.SystemID != nil {
+		systemID = *h.SystemID
+	}
 	eventBuilder := events.NewEvent().
 		FromOwner(userID).
-		FromSystem(*h.SystemID).
+		FromSystem(systemID).
 		WithCategory("pattern").
 		WithAction("publish").
 		ActedUpon(userID)
@@ -1458,6 +1724,20 @@ func (h *Handler) PublishCatalogPatternHandler(
 		writeMeshkitError(rw, ErrRequestBody(err), http.StatusBadRequest)
 		return
 	}
+
+	if parsedBody == nil {
+		err := fmt.Errorf("request body cannot be empty")
+		h.log.Error(ErrRequestBody(err))
+		e := eventBuilder.WithSeverity(events.Error).
+			WithMetadata(map[string]interface{}{
+				"error": ErrRequestBody(err),
+			}).
+			WithDescription("Design payload cannot be empty.").Build()
+		h.persistAndPublish(provider, token, userID, e)
+		writeMeshkitError(rw, ErrRequestBody(err), http.StatusBadRequest)
+		return
+	}
+
 	resp, err := provider.PublishCatalogPattern(r, parsedBody)
 	if err != nil {
 		h.log.Error(ErrPublishCatalogPattern(err))
@@ -1500,14 +1780,30 @@ func (h *Handler) UnPublishCatalogPatternHandler(
 	user *models.User,
 	provider models.Provider,
 ) {
+	if user == nil {
+		writeJSONError(rw, "user unauthorized", http.StatusUnauthorized)
+		return
+	}
+	if provider == nil {
+		if h.log != nil {
+			h.log.Error(ErrNilProvider())
+		}
+		writeMeshkitError(rw, ErrNilProvider(), http.StatusInternalServerError)
+		return
+	}
+
 	defer func() {
 		_ = r.Body.Close()
 	}()
 
 	userID := user.ID
+	systemID := uuid.Nil
+	if h.SystemID != nil {
+		systemID = *h.SystemID
+	}
 	eventBuilder := events.NewEvent().
 		FromOwner(userID).
-		FromSystem(*h.SystemID).
+		FromSystem(systemID).
 		WithCategory("pattern").
 		WithAction("unpublish_request").
 		ActedUpon(userID)
@@ -1535,6 +1831,20 @@ func (h *Handler) UnPublishCatalogPatternHandler(
 		writeMeshkitError(rw, ErrRequestBody(err), http.StatusBadRequest)
 		return
 	}
+
+	if parsedBody == nil {
+		err := fmt.Errorf("request body cannot be empty")
+		h.log.Error(ErrRequestBody(err))
+		e := eventBuilder.WithSeverity(events.Error).
+			WithMetadata(map[string]interface{}{
+				"error": ErrRequestBody(err),
+			}).
+			WithDescription("Design payload cannot be empty.").Build()
+		h.persistAndPublish(provider, token, userID, e)
+		writeMeshkitError(rw, ErrRequestBody(err), http.StatusBadRequest)
+		return
+	}
+
 	resp, err := provider.UnPublishCatalogPattern(r, parsedBody)
 	if err != nil {
 		h.log.Error(ErrPublishCatalogPattern(err))
@@ -1569,6 +1879,11 @@ func (h *Handler) UnPublishCatalogPatternHandler(
 	}
 }
 
+// maxPatternDeletePayloadSize limits the maximum allowed request body size (4 MB)
+// for multi-pattern deletion requests, preventing unbounded memory allocation and denial-of-service
+// vulnerabilities via oversized payloads.
+const maxPatternDeletePayloadSize = 4 << 20 // 4MB
+
 func (h *Handler) DeleteMultiMesheryPatternsHandler(
 	rw http.ResponseWriter,
 	r *http.Request,
@@ -1576,28 +1891,104 @@ func (h *Handler) DeleteMultiMesheryPatternsHandler(
 	user *models.User,
 	provider models.Provider,
 ) {
-	body, err := io.ReadAll(r.Body)
-	if err != nil {
-		h.log.Error(models.ErrDataRead(err, "Request Body"))
+	if user == nil {
+		writeJSONError(rw, "user unauthorized", http.StatusUnauthorized)
+		return
 	}
-	var patterns models.MesheryPatternDeleteRequestBody
-	err = json.Unmarshal([]byte(body), &patterns)
-	if err != nil {
-		h.log.Error(models.ErrMarshal(err, "pattern"))
+	if provider == nil {
+		if h != nil && h.log != nil {
+			h.log.Error(ErrNilProvider())
+		}
+		writeMeshkitError(rw, ErrNilProvider(), http.StatusInternalServerError)
+		return
 	}
 
-	h.log.Debug("patterns to be deleted: ", patterns)
+	defer func() {
+		_ = r.Body.Close()
+	}()
+
+	body, err := io.ReadAll(http.MaxBytesReader(rw, r.Body, maxPatternDeletePayloadSize))
+	if err != nil {
+		var maxBytesErr *http.MaxBytesError
+		if stderrors.As(err, &maxBytesErr) {
+			if h != nil && h.log != nil {
+				h.log.Error(ErrRequestBody(err))
+			}
+			writeMeshkitError(rw, ErrRequestBody(err), http.StatusRequestEntityTooLarge)
+			return
+		}
+		if h != nil && h.log != nil {
+			h.log.Error(ErrRequestBody(err))
+		}
+		writeMeshkitError(rw, ErrRequestBody(err), http.StatusBadRequest)
+		return
+	}
+
+	body = bytes.Trim(body, " \t\r\n")
+	if len(body) == 0 || bytes.Equal(body, []byte("null")) {
+		err := fmt.Errorf("pattern delete request body is empty or null")
+		if h != nil && h.log != nil {
+			h.log.Error(ErrRequestBody(err))
+		}
+		writeMeshkitError(rw, ErrRequestBody(err), http.StatusBadRequest)
+		return
+	}
+
+	var patterns models.MesheryPatternDeleteRequestBody
+	err = json.Unmarshal(body, &patterns)
+	if err != nil {
+		if h != nil && h.log != nil {
+			h.log.Error(ErrDecoding(err, "pattern delete request"))
+		}
+		writeMeshkitError(rw, ErrDecoding(err, "pattern delete request"), http.StatusBadRequest)
+		return
+	}
+
+	if len(patterns.Patterns) == 0 {
+		err := fmt.Errorf("patterns list cannot be empty")
+		if h != nil && h.log != nil {
+			h.log.Error(ErrRequestBody(err))
+		}
+		writeMeshkitError(rw, ErrRequestBody(err), http.StatusBadRequest)
+		return
+	}
+
+	seen := make(map[uuid.UUID]struct{}, len(patterns.Patterns))
+	deduped := patterns.Patterns[:0]
+	for _, p := range patterns.Patterns {
+		parsedUUID, err := uuid.FromString(p.ID)
+		if err != nil || parsedUUID == uuid.Nil {
+			invalidErr := models.ErrInvalidUUID(fmt.Errorf("invalid pattern ID in batch delete: %.36s", p.ID))
+			if h != nil && h.log != nil {
+				h.log.Error(invalidErr)
+			}
+			writeMeshkitError(rw, invalidErr, http.StatusBadRequest)
+			return
+		}
+		if _, exists := seen[parsedUUID]; !exists {
+			seen[parsedUUID] = struct{}{}
+			deduped = append(deduped, p)
+		}
+	}
+	patterns.Patterns = deduped
+
+	if h != nil && h.log != nil {
+		h.log.Debug("patterns to be deleted: ", patterns)
+	}
 
 	resp, err := provider.DeleteMesheryPatterns(r, patterns)
-
 	if err != nil {
-		h.log.Error(ErrDeletePattern(err))
+		if h != nil && h.log != nil {
+			h.log.Error(ErrDeletePattern(err))
+		}
 		writeMeshkitError(rw, ErrDeletePattern(err), http.StatusInternalServerError)
 		return
 	}
 	rw.Header().Set("Content-Type", "application/json")
 	if _, err := fmt.Fprint(rw, string(resp)); err != nil {
-		h.log.Error(err)
+		if h != nil && h.log != nil {
+			h.log.Error(err)
+		}
 	}
 }
 
@@ -1609,13 +2000,29 @@ func (h *Handler) GetMesheryPatternHandler(
 	user *models.User,
 	provider models.Provider,
 ) {
+	if user == nil {
+		writeJSONError(rw, "user unauthorized", http.StatusUnauthorized)
+		return
+	}
+	if provider == nil {
+		if h.log != nil {
+			h.log.Error(ErrNilProvider())
+		}
+		writeMeshkitError(rw, ErrNilProvider(), http.StatusInternalServerError)
+		return
+	}
+
 	patternID, ok := h.requirePathUUID(rw, r, "id")
 	if !ok {
 		return
 	}
 	patternUUID := uuid.FromStringOrNil(patternID)
 	userID := user.ID
-	eventBuilder := events.NewEvent().FromOwner(userID).FromSystem(*h.SystemID).WithCategory("pattern").WithAction("view").ActedUpon(patternUUID)
+	systemID := uuid.Nil
+	if h.SystemID != nil {
+		systemID = *h.SystemID
+	}
+	eventBuilder := events.NewEvent().FromOwner(userID).FromSystem(systemID).WithCategory("pattern").WithAction("view").ActedUpon(patternUUID)
 
 	token, err := provider.GetProviderToken(r)
 	if err != nil {
@@ -1642,19 +2049,33 @@ func (h *Handler) GetMesheryPatternHandler(
 		return
 	}
 
+	// json.Unmarshal succeeds with nil when the provider returns JSON "null".
+	if pattern == nil {
+		err := ErrGetPattern(fmt.Errorf("design not found"))
+		if h.log != nil {
+			h.log.Error(err)
+		}
+		writeMeshkitError(rw, err, http.StatusNotFound)
+		return
+	}
+	// Fall back to the validated path UUID so downstream event builders never dereference a nil ID.
+	if pattern.ID == nil {
+		pattern.ID = &patternUUID
+	}
+
 	err = h.VerifyAndConvertToDesign(r.Context(), pattern, provider)
 	if err != nil {
-		event := events.NewEvent().ActedUpon(patternUUID).FromSystem(*h.SystemID).FromOwner(userID).WithCategory("pattern").WithAction("convert").WithDescription(fmt.Sprintf("The \"%s\" is not in the design format, failed to convert and persist the original source content from \"%s\" to design file format", pattern.Name, pattern.Type.String)).WithMetadata(map[string]interface{}{"error": err}).Build()
+		event := events.NewEvent().ActedUpon(patternUUID).FromSystem(systemID).FromOwner(userID).WithCategory("pattern").WithAction("convert").WithDescription(fmt.Sprintf("The \"%s\" is not in the design format, failed to convert and persist the original source content from \"%s\" to design file format", pattern.Name, pattern.Type.String)).WithMetadata(map[string]interface{}{"error": err}).Build()
 		h.persistAndPublish(provider, token, userID, event)
 		h.log.Error(err)
-		writeMeshkitError(rw, err, http.StatusInternalServerError)
+		writeMeshkitError(rw, err, providerStatusOrInternal(err))
 		return
 	}
 
 	isOldFormat, err := patternutils.IsDesignInAlpha2Format(pattern.PatternFile)
 	if err != nil {
 		err = ErrPatternFile(err)
-		event := events.NewEvent().ActedUpon(patternUUID).FromSystem(*h.SystemID).FromOwner(userID).WithCategory("pattern").WithAction("view").WithDescription(fmt.Sprintf("Failed to parse design \"%s\".", pattern.Name)).WithMetadata(map[string]interface{}{"error": err, "id": pattern.ID}).Build()
+		event := events.NewEvent().ActedUpon(patternUUID).FromSystem(systemID).FromOwner(userID).WithCategory("pattern").WithAction("view").WithDescription(fmt.Sprintf("Failed to parse design \"%s\".", pattern.Name)).WithMetadata(map[string]interface{}{"error": err, "id": pattern.ID}).Build()
 		h.persistAndPublish(provider, token, userID, event)
 		h.log.Error(err)
 		writeMeshkitError(rw, err, http.StatusInternalServerError)
@@ -1662,7 +2083,7 @@ func (h *Handler) GetMesheryPatternHandler(
 	}
 
 	if isOldFormat {
-		eventBuilder := events.NewEvent().ActedUpon(*pattern.ID).FromSystem(*h.SystemID).FromOwner(userID).WithCategory("pattern").WithAction("convert")
+		eventBuilder := events.NewEvent().ActedUpon(*pattern.ID).FromSystem(systemID).FromOwner(userID).WithCategory("pattern").WithAction("convert")
 		_, patternFileStr, err := h.convertV1alpha2ToV1beta3(pattern, eventBuilder)
 		event := eventBuilder.Build()
 		h.persistAndPublish(provider, token, userID, event)
@@ -1787,6 +2208,15 @@ func addMeshkitErr(res *meshes.EventsResponse, err error) {
 	}
 }
 
+func isDesignSaveValidationCode(code string) bool {
+	switch code {
+	case models.ErrPublishedVisibilityCode, models.ErrNilPatternCode, models.ErrInvalidDesignVersionCode:
+		return true
+	default:
+		return false
+	}
+}
+
 func (h *Handler) handlePatternUpdate(
 	rw http.ResponseWriter,
 	r *http.Request,
@@ -1794,11 +2224,27 @@ func (h *Handler) handlePatternUpdate(
 	user *models.User,
 	provider models.Provider,
 ) {
+	if user == nil {
+		writeJSONError(rw, "user unauthorized", http.StatusUnauthorized)
+		return
+	}
+	if provider == nil {
+		if h.log != nil {
+			h.log.Error(ErrNilProvider())
+		}
+		writeMeshkitError(rw, ErrNilProvider(), http.StatusInternalServerError)
+		return
+	}
+
 	defer func() {
 		_ = r.Body.Close()
 	}()
 	userID := user.ID
-	eventBuilder := events.NewEvent().FromOwner(userID).FromSystem(*h.SystemID).WithCategory("pattern").WithAction("update").FromOwner(userID)
+	systemID := uuid.Nil
+	if h.SystemID != nil {
+		systemID = *h.SystemID
+	}
+	eventBuilder := events.NewEvent().FromOwner(userID).FromSystem(systemID).WithCategory("pattern").WithAction("update").FromOwner(userID)
 
 	token, err := provider.GetProviderToken(r)
 	if err != nil {
@@ -1878,7 +2324,7 @@ func (h *Handler) handlePatternUpdate(
 	}
 	resp, err := provider.SaveMesheryPattern(token, mesheryPattern)
 	if err != nil {
-		errPatternSave := ErrSavePattern(err)
+		status, errPatternSave := designSaveError(resp, err)
 		h.log.Error(errPatternSave)
 
 		event := eventBuilder.WithSeverity(events.Error).WithMetadata(map[string]interface{}{
@@ -1887,7 +2333,7 @@ func (h *Handler) handlePatternUpdate(
 
 		h.persistAndPublish(provider, token, userID, event)
 
-		writeMeshkitError(rw, errPatternSave, http.StatusInternalServerError)
+		writeMeshkitError(rw, errPatternSave, status)
 		return
 	}
 
@@ -1940,49 +2386,250 @@ func (h *Handler) GetMesheryDesignTypesHandler(
 	}
 }
 
+func isDesignImageArchive(data []byte) bool {
+	reader := tar.NewReader(bytes.NewReader(data))
+	members := make(map[string]*tar.Header)
+	for {
+		header, err := reader.Next()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return false
+		}
+		if _, ok := members[header.Name]; !ok {
+			var firstByte [1]byte
+			n, err := reader.Read(firstByte[:])
+			if err != nil && err != io.EOF {
+				return false
+			}
+			members[header.Name] = nil
+			if n > 0 || header.Typeflag == tar.TypeLink || header.Typeflag == tar.TypeSymlink {
+				members[header.Name] = header
+			}
+		}
+	}
+
+	manifestName := resolveImageArchiveMember(members, "manifest.json")
+	if manifestName == "" {
+		return false
+	}
+	reader = tar.NewReader(bytes.NewReader(data))
+	var manifest tarball.Manifest
+	for {
+		header, err := reader.Next()
+		if err != nil {
+			return false
+		}
+		if header.Name == manifestName {
+			if json.NewDecoder(reader).Decode(&manifest) != nil {
+				return false
+			}
+			break
+		}
+	}
+	if len(manifest) != 1 || len(manifest[0].Layers) == 0 || resolveImageArchiveMember(members, manifest[0].Config) == "" {
+		return false
+	}
+	for _, layer := range manifest[0].Layers {
+		if resolveImageArchiveMember(members, layer) == "" {
+			return false
+		}
+	}
+	return true
+}
+
+func resolveImageArchiveMember(members map[string]*tar.Header, name string) string {
+	seen := make(map[string]struct{})
+	for {
+		header := members[name]
+		if _, repeated := seen[name]; header == nil || repeated {
+			return ""
+		}
+		switch header.Typeflag {
+		case tar.TypeLink, tar.TypeSymlink:
+			seen[name] = struct{}{}
+			if header.Typeflag == tar.TypeLink {
+				// A tar hard link stores its target as an archive-root-relative
+				// path, so resolve it from the root. Joining it with the link's
+				// own directory would double the prefix for a link nested in a
+				// subdirectory (e.g. the OCI blobs/sha256/ layout) and lose it.
+				name = path.Clean(header.Linkname)
+			} else {
+				// A symlink's target is relative to the link's own directory.
+				name = path.Join(filepath.Dir(name), path.Clean(header.Linkname))
+			}
+		default:
+			for link := range seen {
+				members[link] = header
+			}
+			return header.Name
+		}
+	}
+}
+
 // GetMesheryPatternSourceHandler fetches the design using the given id and sourcetype
 func (h *Handler) GetMesheryPatternSourceHandler(
 	rw http.ResponseWriter,
 	r *http.Request,
 	_ *models.Preference,
-	_ *models.User,
+	user *models.User,
 	provider models.Provider,
 ) {
-	designID := mux.Vars(r)["id"]
-	token, ok := r.Context().Value(models.TokenCtxKey).(string)
-	if !ok {
-		tokenErr := ErrRetrieveUserToken(fmt.Errorf("failed to retrieve user token"))
-		h.log.Error(tokenErr)
-		writeMeshkitError(rw, tokenErr, http.StatusInternalServerError)
+	if user == nil {
+		writeJSONError(rw, "user unauthorized", http.StatusUnauthorized)
 		return
+	}
+	if provider == nil {
+		if h.log != nil {
+			h.log.Error(ErrNilProvider())
+		}
+		writeMeshkitError(rw, ErrNilProvider(), http.StatusInternalServerError)
+		return
+	}
+
+	designID, ok := h.requirePathUUID(rw, r, "id")
+	if !ok {
+		return
+	}
+
+	token, _ := r.Context().Value(models.TokenCtxKey).(string)
+	if token == "" {
+		var err error
+		token, err = provider.GetProviderToken(r)
+		if err != nil {
+			if h.log != nil {
+				h.log.Error(ErrRetrieveUserToken(err))
+			}
+			writeMeshkitError(rw, ErrRetrieveUserToken(err), http.StatusInternalServerError)
+			return
+		}
 	}
 
 	resp, err := provider.GetDesignSourceContent(token, designID)
 	if err != nil {
-		h.log.Error(ErrGetPattern(err))
-		writeMeshkitError(rw, ErrGetPattern(err), http.StatusNotFound)
+		if h.log != nil {
+			h.log.Error(ErrGetPattern(err))
+		}
+		writeMeshkitError(rw, ErrGetPattern(err), providerStatusOrInternal(err))
 		return
 	}
 
-	var mimeType string
+	mimeType := "application/x-yaml"
 	sourcetype := mux.Vars(r)["sourcetype"]
 
 	switch models.DesignType(sourcetype) {
-	case models.HelmChart:
+	case models.HelmChart, "helmchart", "helm-chart":
 		mimeType = "application/x-tar"
-	default: // docker-compose, k8smanifest
-		mimeType = "application/x-yaml"
+	case models.Design, models.DesignType(core.MesheryDesign):
+		if isDesignImageArchive(resp) {
+			mimeType = "application/tar"
+			rw.Header().Set("Content-Disposition", attachmentDisposition(designID+".tar"))
+		}
 	}
 
 	reader := bytes.NewReader(resp)
 	rw.Header().Set("Content-Type", mimeType)
 	_, err = io.Copy(rw, reader)
 	if err != nil {
-		// Headers were committed above (Content-Type: application/x-tar or
-		// application/x-yaml), so a fresh JSON error response cannot be
-		// sent. Log only.
-		h.log.Error(ErrApplicationSourceContent(err, "download"))
+		// The download may have already committed the response headers.
+		if h.log != nil {
+			h.log.Error(ErrApplicationSourceContent(err, "download"))
+		}
 	}
+}
+
+// packagedDesignYAML puts the design identity before potentially large component
+// lists without sorting the remaining fields or decoding their scalar values.
+func packagedDesignYAML(data []byte) ([]byte, error) {
+	var doc yaml.Node
+	if err := yaml.Unmarshal(data, &doc); err != nil || len(doc.Content) == 0 {
+		return data, nil
+	}
+	root := doc.Content[0]
+	if root.Kind != yaml.MappingNode {
+		return data, nil
+	}
+
+	prepareDesignYAML(root, 0)
+
+	// A mapping stores alternating key and value nodes. Move each pair together.
+	fields := root.Content
+	var effective map[string]yaml.Node
+	for i := 0; i < len(fields); i += 2 {
+		if fields[i].ShortTag() == "!!merge" {
+			if err := root.Decode(&effective); err != nil {
+				return nil, err
+			}
+			break
+		}
+	}
+
+	next := 0
+	for _, key := range []string{"name", "schemaVersion", "version"} {
+		i := next
+		for i < len(fields) && designScalar(fields[i]).Value != key {
+			i += 2
+		}
+		var k, v *yaml.Node
+		if i == len(fields) {
+			value, ok := effective[key]
+			if !ok {
+				continue
+			}
+			value.Anchor = ""
+			k = &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: key}
+			v = designScalar(&value)
+		} else {
+			k, v = designScalar(fields[i]), designScalar(fields[i+1])
+		}
+		// Moving a collection can place nested aliases before their anchors.
+		// Leave it in its original position or inherit it through the merge.
+		if v.Kind != yaml.ScalarNode {
+			continue
+		}
+		if i == len(fields) {
+			fields = append(fields, k, v)
+		}
+		copy(fields[next+2:i+2], fields[next:i])
+		fields[next], fields[next+1] = k, v
+		next += 2
+	}
+	root.Content = fields
+
+	var buf bytes.Buffer
+	enc := yaml.NewEncoder(&buf)
+	enc.SetIndent(2)
+	if err := enc.Encode(root); err != nil {
+		return nil, err
+	}
+	if err := enc.Close(); err != nil {
+		return nil, err
+	}
+	return buf.Bytes(), nil
+}
+
+func designScalar(node *yaml.Node) *yaml.Node {
+	if node.Kind == yaml.AliasNode && node.Alias.Kind == yaml.ScalarNode {
+		value := *node.Alias
+		value.Anchor = ""
+		return &value
+	}
+	return node
+}
+
+func prepareDesignYAML(node *yaml.Node, anchors int) int {
+	node.Style &^= yaml.FlowStyle
+	if node.Kind == yaml.AliasNode {
+		node.Value = node.Alias.Anchor
+	} else if node.Anchor != "" {
+		anchors++
+		node.Anchor = "anchor" + strconv.Itoa(anchors)
+	}
+	for _, child := range node.Content {
+		anchors = prepareDesignYAML(child, anchors)
+	}
+	return anchors
 }
 
 func createArtifactHubPkg(pattern *models.MesheryPattern, user string) ([]byte, error) {
@@ -2075,21 +2722,24 @@ func mapModelRelatedData(reg *meshmodel.RegistryManager, patternFile *design.Pat
 				return err
 			}
 
-			entities, _, _, _ := reg.GetEntities(&regv1beta1.ComponentFilter{
+			entities, _, _, regErr := reg.GetEntities(&regv1beta1.ComponentFilter{
 				Name:       comp.Component.Kind,
 				APIVersion: comp.Component.Version,
 			})
+			if regErr != nil {
+				return regErr
+			}
 			comp, found := selector.FindCompDefinitionWithVersion(entities, comp.Model.Model.Version)
 
-			if found {
-				wc = *comp
+			if !found {
+				return err
 			}
-
+			wc = *comp
 		}
 
 		comp.Model = wc.Model
 		if wc.Model.Registrant.Status == "" {
-			comp.Model.Registrant.Status = connection.ConnectionStatusRegistered
+			comp.Model.Registrant.Status = connectionv1beta3.ConnectionStatusRegistered
 		}
 		comp.Format = wc.Format
 		comp.Version = wc.Version

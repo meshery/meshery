@@ -24,11 +24,12 @@ See [REST API Reference]({{< ref "reference/rest-apis/_index.md" >}}) Self-gener
 <!-- tab -->
 GraphQL API | fa fa-globe
 
-<p>Meshery Server's GraphQl API is available at <code>{hostname]:[port]/api/system/graphql/query</code>. A GraphQL request can be made as a POST request to the endpoint with the query as the payload. Meshery Server's GraphQL API can be used to perform three operations:</p>
+<p>Meshery Server's GraphQL API is available at <code>http://[hostname]:[port]/api/system/graphql/query</code>. A GraphQL request can be made as a POST request to the endpoint with the query as the payload. Meshery Server's GraphQL API supports two operations:</p>
 
 - Queries for data retrieval.
 - Mutations for creating, updating, and deleting data.
-- Subscriptions for watching for any data changes.
+
+GraphQL subscriptions have been retired from Meshery Server; real-time updates use Server-Sent Events (such as `GET /api/system/events/subscribe` and `GET /api/system/controllers/status/subscribe`) and other surfaces use the [REST API]({{< ref "reference/rest-apis/_index.md" >}}).
 
 <p>Explore the Meshery GraphQL API using the interactive Playground provided with Meshery instance at http://localhost:9081/api/system/graphql/playground.</p>
 
@@ -80,7 +81,7 @@ The request will be sent to the Meshery API using the configured cookies for aut
 
 Each of the API endpoints are exposed through [server.go](https://github.com/meshery/meshery/blob/master/server/router/server.go). Endpoints are grouped by function (e.g. `/api/mesh` or `/api/perf`).
 
-Alternatively, [Remote Providers]({{< ref "providers/index.md" >}}) can extend Meshery's endpoints behind the `/api/extensions/` endpoint.
+Alternatively, [Remote Providers]({{< ref "reference/extensibility/providers/index.md" >}}) can extend Meshery's endpoints behind the `/api/extensions/` endpoint.
 
 ## Authorization
 

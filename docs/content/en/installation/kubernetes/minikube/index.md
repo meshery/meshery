@@ -90,7 +90,7 @@ Meshery Server running in the cluster connects to it automatically. If the conne
 
 {{< code code="mesheryctl connection create --type minikube" >}}
 
-`mesheryctl connection create --type minikube` flattens your kubeconfig (`~/.kube/config`), writes it to `~/.meshery/kubeconfig.yaml`, and uploads it to Meshery Server. It replaces the deprecated `mesheryctl system config minikube`.
+`mesheryctl connection create --type minikube` flattens your kubeconfig (the file `KUBECONFIG` names, or `~/.kube/config` when it is not set; if `KUBECONFIG` lists several files, only the first one that exists is used), writes it to `~/.meshery/kubeconfig.yaml`, and uploads it to Meshery Server. It replaces the deprecated `mesheryctl system config minikube`.
 
 <a href="images/minikube-upload.png"><img alt="Minikube KubeConfig Upload" style="width:500px;height:auto;" src="images/minikube-upload.png" /></a>
 
@@ -137,7 +137,7 @@ Because both Meshery and Minikube run in containers, the Meshery container canno
 
 To get the Minikube IP, run `minikube ip`. The API server listens on port `8443` inside the Minikube container by default.
 
-Open your kubeconfig (`~/.kube/config`) in an editor and change the `server` field of the `minikube` cluster entry:
+Open your kubeconfig (the file `KUBECONFIG` names, or `~/.kube/config` when it is not set) in an editor and change the `server` field of the `minikube` cluster entry:
 
 {{< code code=`server: https://{minikubeIP}:8443` >}}
 
@@ -156,8 +156,14 @@ Then connect Meshery to your cluster:
 1. In the Meshery UI, navigate to **Lifecycle** from the menu on the left.
 2. Select **Connections**.
 3. Click **Create Connection** and choose **Kubernetes**.
-4. In the **Import Kubeconfig** step, upload your kubeconfig file and select the contexts to import.
-5. Review the import and confirm it.
+4. In the **Import Kubeconfig** step, upload your kubeconfig file.
+5. On **Review Contexts**, choose the contexts to import, then click **Import** to save them as connections.
+
+**Note**: Meshery rejects an uploaded kubeconfig whose `certificate-authority`, `client-certificate`, `client-key` or `tokenFile` entries are file paths, because the Meshery Server cannot (and must not) read files from your machine. Minikube writes `client-certificate` and `client-key` as paths, so embed them before you upload:
+
+{{< code code="kubectl config view --minify --flatten --raw > minikube-kubeconfig.yaml" >}}
+
+`mesheryctl connection create --type minikube` does this for you.
 
 For details, see [Registering a Connection]({{< ref "guides/infrastructure-management/registering-a-connection.md" >}}).
 
@@ -165,7 +171,7 @@ For details, see [Registering a Connection]({{< ref "guides/infrastructure-manag
 
 ## Troubleshooting Meshery Installation
 
-If you run into problems during installation, see [Troubleshooting Meshery Installations]({{< ref "guides/troubleshooting/installation/index.md#setting-up-meshery-using-kind-or-minikube" >}}).
+If you run into problems during installation, see [Troubleshooting Meshery Installations]({{< ref "guides/troubleshooting/installation/index.md#access-meshery-ui-on-kind-or-minikube" >}}).
 
 # Post-Installation Steps
 

@@ -27,6 +27,40 @@ func TestResultViewPrintsLatenciesInMilliseconds(t *testing.T) {
 	assert.Contains(t, output, "Latencies _ms: Avg: 2, Max: 10, Min: 1, P50: 1.5, P90: 3, P99: 8")
 }
 
+// TestResultViewMissingPercentiles verifies that missing P50/P90/P99
+// percentiles render as "N/A" rather than "0", while genuine 0 ms measurements
+// still render as "0".
+func TestResultViewMissingPercentiles(t *testing.T) {
+	tests := []struct {
+		name            string
+		percentilesJSON string
+		want            string
+	}{
+		{
+			name:            "only P50 reported",
+			percentilesJSON: `[{"Percentile": 50, "Value": 0.0015}]`,
+			want:            "Latencies _ms: Avg: 2, Max: 10, Min: 1, P50: 1.5, P90: N/A, P99: N/A",
+		},
+		{
+			name:            "no percentiles reported",
+			percentilesJSON: `[]`,
+			want:            "Latencies _ms: Avg: 2, Max: 10, Min: 1, P50: N/A, P90: N/A, P99: N/A",
+		},
+		{
+			name:            "measured zero percentiles",
+			percentilesJSON: `[{"Percentile": 50, "Value": 0}, {"Percentile": 90, "Value": 0}, {"Percentile": 99, "Value": 0}]`,
+			want:            "Latencies _ms: Avg: 2, Max: 10, Min: 1, P50: 0, P90: 0, P99: 0",
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			output := runResultViewWithPercentiles(t, tc.percentilesJSON)
+			assert.Contains(t, output, tc.want)
+		})
+	}
+}
+
 // TestResultViewStandardizedTimestamp verifies that a valid testStartTime
 // is formatted with the standard Year-Month-Day format (2006-01-02 15:04:05).
 func TestResultViewStandardizedTimestamp(t *testing.T) {

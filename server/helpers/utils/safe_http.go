@@ -22,10 +22,28 @@ var (
 		IP:   net.ParseIP("198.18.0.0"),
 		Mask: net.CIDRMask(15, 32),
 	}
+	// These special-use ranges are not rejected by the standard net.IP predicates.
+	restrictedIPv4Nets = []net.IPNet{
+		{IP: net.ParseIP("192.0.0.0").To4(), Mask: net.CIDRMask(24, 32)},
+		{IP: net.ParseIP("192.0.2.0").To4(), Mask: net.CIDRMask(24, 32)},
+		{IP: net.ParseIP("198.51.100.0").To4(), Mask: net.CIDRMask(24, 32)},
+		{IP: net.ParseIP("203.0.113.0").To4(), Mask: net.CIDRMask(24, 32)},
+		{IP: net.ParseIP("240.0.0.0").To4(), Mask: net.CIDRMask(4, 32)},
+	}
+	restrictedIPv6Nets = []net.IPNet{
+		{IP: net.ParseIP("2001:db8::"), Mask: net.CIDRMask(32, 128)},
+		{IP: net.ParseIP("2001:2::"), Mask: net.CIDRMask(48, 128)},
+		{IP: net.ParseIP("fec0::"), Mask: net.CIDRMask(10, 128)},
+		{IP: net.ParseIP("64:ff9b::"), Mask: net.CIDRMask(96, 128)},   // NAT64 well-known prefix (RFC 6052)
+		{IP: net.ParseIP("64:ff9b:1::"), Mask: net.CIDRMask(48, 128)}, // NAT64 local-use prefix (RFC 8215)
+		{IP: net.ParseIP("2002::"), Mask: net.CIDRMask(16, 128)},      // 6to4 (RFC 3056; deprecated by RFC 7526)
+		{IP: net.ParseIP("100::"), Mask: net.CIDRMask(64, 128)},       // discard-only (RFC 6666)
+	}
 )
 
 // IsRestrictedIP checks whether an IP address belongs to a private, loopback,
-// link-local, multicast, unspecified, CGNAT, or benchmarking range.
+// link-local, transition, multicast, unspecified, CGNAT, benchmarking, or other
+// special-use range.
 // It explicitly unpacks IPv4-mapped IPv6 addresses so addresses such as
 // `::ffff:127.0.0.1` or `::ffff:169.254.169.254` are evaluated accurately.
 func IsRestrictedIP(ip net.IP) bool {
@@ -43,7 +61,8 @@ func IsRestrictedIP(ip net.IP) bool {
 			ip4.IsUnspecified() ||
 			ip4[0] == 0 ||
 			cgnatNet.Contains(ip4) ||
-			benchNet.Contains(ip4) {
+			benchNet.Contains(ip4) ||
+			containsIPNet(restrictedIPv4Nets, ip4) {
 			return true
 		}
 		return false
@@ -58,7 +77,19 @@ func IsRestrictedIP(ip net.IP) bool {
 		ip.IsUnspecified() {
 		return true
 	}
+	if containsIPNet(restrictedIPv6Nets, ip) {
+		return true
+	}
 
+	return false
+}
+
+func containsIPNet(nets []net.IPNet, ip net.IP) bool {
+	for i := range nets {
+		if nets[i].Contains(ip) {
+			return true
+		}
+	}
 	return false
 }
 
@@ -108,8 +139,14 @@ func ValidateSafeURL(rawURL string) (*url.URL, error) {
 		return nil, fmt.Errorf("access to host %q is restricted", hostname)
 	}
 
-	// If the host is an IP literal, validate it immediately.
-	if ip := net.ParseIP(hostname); ip != nil {
+	// If the host is an IP literal, validate it immediately. Strip an IPv6
+	// zone identifier first; it is not part of the address and must not bypass
+	// checks for scoped link-local or loopback literals.
+	ipHost := hostname
+	if zone := strings.IndexByte(ipHost, '%'); zone >= 0 {
+		ipHost = ipHost[:zone]
+	}
+	if ip := net.ParseIP(ipHost); ip != nil {
 		if IsRestrictedIP(ip) {
 			return nil, fmt.Errorf("access to IP address %q is restricted", hostname)
 		}
@@ -118,16 +155,37 @@ func ValidateSafeURL(rawURL string) (*url.URL, error) {
 	return parsed, nil
 }
 
-// SafeDialContext returns a dial function that resolves hostnames and verifies
-// that every returned IP address is safe/public before establishing a TCP connection.
+// SafeDialContext returns a dial function that resolves hostnames, verifies
+// that every returned IP address is safe/public, and tries each validated IP
+// in order until a connection succeeds (bounded overall by timeout when > 0).
 // If allowPrivate is true (for testing only), private/loopback address filtering is bypassed.
 func SafeDialContext(timeout time.Duration, allowPrivate bool) func(ctx context.Context, network, addr string) (net.Conn, error) {
-	dialer := &net.Dialer{
+	return safeDialContext(timeout, allowPrivate, net.DefaultResolver)
+}
+
+type ipResolver interface {
+	LookupIP(ctx context.Context, network, host string) ([]net.IP, error)
+}
+
+type contextDialer interface {
+	DialContext(ctx context.Context, network, address string) (net.Conn, error)
+}
+
+func safeDialContext(timeout time.Duration, allowPrivate bool, resolver ipResolver) func(ctx context.Context, network, addr string) (net.Conn, error) {
+	return safeDialContextWithDialer(timeout, allowPrivate, resolver, &net.Dialer{
 		Timeout:   timeout,
 		KeepAlive: 30 * time.Second,
-	}
+	})
+}
 
+func safeDialContextWithDialer(timeout time.Duration, allowPrivate bool, resolver ipResolver, dialer contextDialer) func(ctx context.Context, network, addr string) (net.Conn, error) {
 	return func(ctx context.Context, network, addr string) (net.Conn, error) {
+		if timeout > 0 {
+			var cancel context.CancelFunc
+			ctx, cancel = context.WithTimeout(ctx, timeout)
+			defer cancel()
+		}
+
 		host, port, err := net.SplitHostPort(addr)
 		if err != nil {
 			return nil, fmt.Errorf("invalid network address %q: %w", addr, err)
@@ -138,7 +196,7 @@ func SafeDialContext(timeout time.Duration, allowPrivate bool) func(ctx context.
 		}
 
 		// Resolve IP addresses
-		ips, err := net.DefaultResolver.LookupIP(ctx, "ip", host)
+		ips, err := resolver.LookupIP(ctx, "ip", host)
 		if err != nil {
 			return nil, fmt.Errorf("DNS resolution failed for %q: %w", host, err)
 		}
@@ -155,9 +213,33 @@ func SafeDialContext(timeout time.Duration, allowPrivate bool) func(ctx context.
 			}
 		}
 
-		// Connect to the first resolved safe IP to pin the connection to the validated address.
-		targetAddr := net.JoinHostPort(ips[0].String(), port)
-		return dialer.DialContext(ctx, network, targetAddr)
+		var lastErr error
+		for i, ip := range ips {
+			targetAddr := net.JoinHostPort(ip.String(), port)
+			attemptCtx := ctx
+			var attemptCancel context.CancelFunc
+			if deadline, ok := ctx.Deadline(); ok {
+				remaining := time.Until(deadline)
+				if remaining <= 0 && lastErr != nil {
+					break
+				}
+				attemptTimeout := remaining / time.Duration(len(ips)-i)
+				attemptCtx, attemptCancel = context.WithTimeout(ctx, attemptTimeout)
+			}
+
+			conn, err := dialer.DialContext(attemptCtx, network, targetAddr)
+			if attemptCancel != nil {
+				attemptCancel()
+			}
+			if err == nil {
+				return conn, nil
+			}
+			lastErr = err
+			if ctx.Err() != nil {
+				break
+			}
+		}
+		return nil, lastErr
 	}
 }
 

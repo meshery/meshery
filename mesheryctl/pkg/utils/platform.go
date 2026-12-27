@@ -13,6 +13,7 @@ import (
 	"regexp"
 	"runtime"
 	"strings"
+	"time"
 
 	"github.com/meshery/meshery/mesheryctl/internal/cli/root/config"
 	"github.com/meshery/meshery/mesheryctl/pkg/constants"
@@ -31,13 +32,15 @@ import (
 	utilerrors "k8s.io/apimachinery/pkg/util/errors"
 	"k8s.io/client-go/kubernetes"
 	typedappsv1 "k8s.io/client-go/kubernetes/typed/apps/v1"
+	"k8s.io/client-go/tools/clientcmd"
 )
 
 var (
 	// ManifestsFolder is where the Kubernetes manifests are stored
-	ManifestsFolder = "manifests"
-	ReleaseTag      string
-	githubBaseURL   = "https://api.github.com"
+	ManifestsFolder    = "manifests"
+	ReleaseTag         string
+	githubBaseURL      = "https://api.github.com"
+	platformHTTPClient = &http.Client{Timeout: 30 * time.Second}
 )
 
 type K8sCompose struct {
@@ -113,7 +116,7 @@ type Manifest struct {
 // GetManifestTreeURL returns the manifest tree url based on version
 func GetManifestTreeURL(version string) (string, error) {
 	url := githubBaseURL + "/repos/" + constants.GetMesheryGitHubOrg() + "/" + constants.GetMesheryGitHubRepo() + "/git/trees/" + version + "?recursive=1"
-	resp, err := http.Get(url)
+	resp, err := platformHTTPClient.Get(url)
 	if err != nil {
 		return "", errors.Wrapf(err, "failed to make GET request to %s", url)
 	}
@@ -144,7 +147,7 @@ func GetManifestTreeURL(version string) (string, error) {
 
 // ListManifests lists the manifest files stored in GitHub
 func ListManifests(url string) ([]Manifest, error) {
-	resp, err := http.Get(url)
+	resp, err := platformHTTPClient.Get(url)
 	if err != nil {
 		return nil, errors.Wrapf(err, "failed to make GET request to %s", url)
 	}
@@ -239,6 +242,18 @@ func GetChannelAndVersion(currCtx *(config.Context)) (string, string, error) {
 	return channel, version, nil
 }
 
+// splitImage returns the repository and tag of an image reference.
+// The tag is empty when the image has no tag (including digest-only images).
+func splitImage(image string) (repo, tag string) {
+	if i := strings.Index(image, "@"); i >= 0 {
+		image = image[:i]
+	}
+	if c := strings.LastIndex(image, ":"); c > strings.LastIndex(image, "/") {
+		return image[:c], image[c+1:]
+	}
+	return image, ""
+}
+
 func GetDeploymentVersion(filePath string) (string, error) {
 	// setting up config type to yaml files
 	ViperCompose.SetConfigType("yaml")
@@ -262,11 +277,23 @@ func GetDeploymentVersion(filePath string) (string, error) {
 		return "", fmt.Errorf("unable to unmarshal config %s | %s", MesheryDeployment, err)
 	}
 
-	image := compose.Spec.Template.Spec.Containers[0].Image
-	spliter := strings.Split(image, ":")
-	version := strings.Split(spliter[1], "-")[1]
+	if len(compose.Spec.Template.Spec.Containers) == 0 {
+		return "", errors.New("deployment spec contains no containers")
+	}
 
-	return version, nil
+	image := compose.Spec.Template.Spec.Containers[0].Image
+	_, tag := splitImage(image)
+	if tag == "" {
+		return "", fmt.Errorf("invalid image format %q: missing tag", image)
+	}
+	if prefix, rest, found := strings.Cut(tag, "-"); found && (prefix == "stable" || prefix == "edge") {
+		if rest == "" {
+			return "", fmt.Errorf("invalid image format %q: empty version", image)
+		}
+		return rest, nil
+	}
+
+	return tag, nil
 }
 
 // CanUseCachedOperatorManifests returns an error if it is not possible to use cached operator manifests
@@ -622,9 +649,19 @@ func ChangeManifestVersion(channel, version, filePath string) error {
 		version = "latest"
 	}
 
+	if len(compose.Spec.Template.Spec.Containers) == 0 {
+		return fmt.Errorf("deployment spec in %s contains no containers", filePath)
+	}
+
 	image := compose.Spec.Template.Spec.Containers[0].Image
-	spliter := strings.Split(image, ":")
-	compose.Spec.Template.Spec.Containers[0].Image = fmt.Sprintf("%s:%s-%s", spliter[0], channel, version)
+	repo, _ := splitImage(image)
+	if repo == "" {
+		return fmt.Errorf("invalid image %q in %s: repository is empty", image, filePath)
+	}
+	if channel == "" || version == "" {
+		return fmt.Errorf("invalid channel %q or version %q for %s", channel, version, filePath)
+	}
+	compose.Spec.Template.Spec.Containers[0].Image = fmt.Sprintf("%s:%s-%s", repo, channel, version)
 
 	log.Debug(image, " changed to ", compose.Spec.Template.Spec.Containers[0].Image)
 
@@ -789,7 +826,7 @@ func InstallprereqDocker() error {
 
 	dockerComposeBinaryURL := dockerComposeBinaryURL
 	//checks for the latest docker-compose
-	resp, err := http.Get(dockerComposeWebURL)
+	resp, err := platformHTTPClient.Get(dockerComposeWebURL)
 	if resp != nil {
 		defer SafeClose(resp.Body)
 	}
@@ -828,6 +865,12 @@ func SetKubeConfig() {
 	} else {
 		ConfigPath = filepath.Join(usr.HomeDir, ".meshery", KubeConfigYaml)
 		KubeConfig = filepath.Join(usr.HomeDir, ".kube", "config")
+	}
+
+	// KUBECONFIG takes precedence, as in kubectl. When it lists several files,
+	// the first one that exists is used.
+	if os.Getenv(clientcmd.RecommendedConfigPathEnvVar) != "" {
+		KubeConfig = clientcmd.NewDefaultPathOptions().GetDefaultFilename()
 	}
 }
 

@@ -5,6 +5,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"syscall/js"
 
@@ -61,7 +62,7 @@ func evaluateDesign(_ js.Value, args []js.Value) any {
 		return errResult("decode design: " + err.Error())
 	}
 
-	resp, err := cachedEngine.EvaluateDesign(design, cachedRels)
+	resp, err := cachedEngine.EvaluateDesign(context.Background(), design, cachedRels)
 	if err != nil {
 		return errResult("evaluate: " + err.Error())
 	}
