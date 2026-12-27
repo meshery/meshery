@@ -241,4 +241,10 @@ func TestDeepEqualTreatsJSONEquivalentValuesAsEqual(t *testing.T) {
 	if !deepEqual([]string{"a", "b"}, []interface{}{"a", "b"}) {
 		t.Fatal("expected typed and JSON-decoded slices to compare equal")
 	}
+	if deepEqual(int64(9007199254740992), int64(9007199254740993)) {
+		t.Fatal("expected distinct integers beyond float64 precision to remain different")
+	}
+	if !deepEqual(int64(1), float64(1)) {
+		t.Fatal("expected numerically equivalent JSON numbers to compare equal")
+	}
 }
