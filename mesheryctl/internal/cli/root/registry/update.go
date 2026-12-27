@@ -21,6 +21,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/meshery/meshery/mesheryctl/pkg/utils"
 	meshkitRegistryUtils "github.com/meshery/meshkit/registry"
@@ -109,12 +110,20 @@ mesheryctl registry update --spreadsheet-id 1DZHnzxYWOlJ69Oguz4LkRVTFM79kC2tuvdw
 		cwd, _ := os.Getwd()
 		resolvedModelsDir := resolveOutputLocation(cwd, modelLocation)
 		hasSpreadsheet := spreadsheeetID != "" || spreadsheeetCred != ""
+		hasRelCSV := strings.TrimSpace(relationshipsCSVPath) != ""
+		hasExportCSV := strings.TrimSpace(exportRelationshipsCSV) != ""
 
+		if hasRelCSV && hasSpreadsheet {
+			return utils.ErrInvalidArgument(fmt.Errorf("--relationships-csv cannot be used with --spreadsheet-id or --spreadsheet-cred; omit spreadsheet flags to deduplicate locally against the CSV"))
+		}
 		if syncRelationships && !updateDryRun && !hasSpreadsheet {
 			return ErrUpdateRegistry(fmt.Errorf("--spreadsheet-id and --spreadsheet-cred are required when --sync-relationships is set; pass --dry-run or omit --sync-relationships when exporting CSV offline"), modelLocation)
 		}
+		if hasRelCSV && !hasExportCSV && !(syncRelationships && updateDryRun) {
+			return utils.ErrInvalidArgument(fmt.Errorf("--relationships-csv requires --export-relationships-csv or --sync-relationships --dry-run"))
+		}
 
-		if !hasSpreadsheet && (exportRelationshipsCSV != "" || (syncRelationships && updateDryRun)) {
+		if !hasSpreadsheet && (hasExportCSV || (syncRelationships && updateDryRun)) {
 			_, err := SyncCommittedRelationships(ctx, relationshipSyncOptions{
 				ModelsDir:              resolvedModelsDir,
 				ModelFilter:            modelName,
@@ -144,7 +153,7 @@ mesheryctl registry update --spreadsheet-id 1DZHnzxYWOlJ69Oguz4LkRVTFM79kC2tuvdw
 
 		sheetGID = GetSheetIDFromTitle(resp, "Components")
 
-		if (syncRelationships || exportRelationshipsCSV != "") && GetSheetIDFromTitle(resp, relationshipsSheetTitle) < 0 {
+		if (syncRelationships || hasExportCSV) && GetSheetIDFromTitle(resp, relationshipsSheetTitle) < 0 {
 			return utils.ErrInvalidArgument(fmt.Errorf("spreadsheet is missing the required %q tab", relationshipsSheetTitle))
 		}
 
@@ -160,12 +169,11 @@ mesheryctl registry update --spreadsheet-id 1DZHnzxYWOlJ69Oguz4LkRVTFM79kC2tuvdw
 			}
 		}
 
-		if syncRelationships || exportRelationshipsCSV != "" {
+		if syncRelationships || hasExportCSV {
 			_, err = SyncCommittedRelationships(ctx, relationshipSyncOptions{
 				ModelsDir:              resolvedModelsDir,
 				ModelFilter:            modelName,
 				SpreadsheetID:          spreadsheeetID,
-				RelationshipsCSVPath:   relationshipsCSVPath,
 				ExportRelationshipsCSV: exportRelationshipsCSV,
 				SyncToSheet:            syncRelationships,
 				DryRun:                 updateDryRun,
@@ -372,7 +380,7 @@ func init() {
 	updateCmd.PersistentFlags().StringVarP(&modelName, "model", "m", "", "specific model name to be generated")
 	updateCmd.PersistentFlags().BoolVar(&syncRelationships, "sync-relationships", false, "sync committed relationship definitions from the models directory into the Relationships tab of the Google Spreadsheet")
 	updateCmd.PersistentFlags().StringVar(&exportRelationshipsCSV, "export-relationships-csv", "", "export committed relationship definitions to a CSV file (works without spreadsheet credentials)")
-	updateCmd.PersistentFlags().StringVar(&relationshipsCSVPath, "relationships-csv", "", "path to an existing Relationships CSV file to deduplicate against during local export or dry-run sync")
+	updateCmd.PersistentFlags().StringVar(&relationshipsCSVPath, "relationships-csv", "", "path to an existing Relationships CSV file to deduplicate against during offline --export-relationships-csv or --sync-relationships --dry-run (cannot be used with --spreadsheet-id/--spreadsheet-cred)")
 	updateCmd.PersistentFlags().BoolVar(&updateDryRun, "dry-run", false, "preview relationship sync actions without modifying component files or the Google Spreadsheet")
 
 	updateCmd.MarkFlagsRequiredTogether("spreadsheet-id", "spreadsheet-cred")

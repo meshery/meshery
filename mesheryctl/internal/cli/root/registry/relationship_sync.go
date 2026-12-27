@@ -20,6 +20,7 @@ import (
 	"encoding/csv"
 	"encoding/json"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -184,6 +185,9 @@ func SyncCommittedRelationships(ctx context.Context, opts relationshipSyncOption
 	}
 
 	var index *relationshipSheetIndex
+	if opts.SheetsService != nil && opts.SpreadsheetID != "" && strings.TrimSpace(opts.RelationshipsCSVPath) != "" {
+		return nil, utils.ErrInvalidArgument(fmt.Errorf("cannot specify both Google Sheets and a local --relationships-csv path"))
+	}
 	if opts.SheetsService != nil && opts.SpreadsheetID != "" {
 		index, err = loadExistingRelationshipsFromSheet(ctx, opts.SheetsService, opts.SpreadsheetID, opts.ModelFilter)
 		if err != nil {
@@ -378,7 +382,7 @@ func parseRelationshipDefinitionFile(data []byte, fallbackModel, fallbackVersion
 	}
 
 	fromKinds, toKinds := extractSelectorComponentKinds(def.Selectors)
-	rawFields := extractRawRelationshipFields(data, def)
+	rawFields := extractRawRelationshipFields(data)
 
 	return RelationshipSyncRecord{
 		Model:              modelName,
@@ -450,7 +454,7 @@ type rawRelationshipJSONFields struct {
 // extractRawRelationshipFields preserves exact raw JSON payloads (including
 // v1alpha3 kebab-case metadata.styles and snake_case match_strategy_matrix)
 // instead of round-tripping through v1beta3 structs that would drop them.
-func extractRawRelationshipFields(data []byte, def _rel.RelationshipDefinition) rawRelationshipJSONFields {
+func extractRawRelationshipFields(data []byte) rawRelationshipJSONFields {
 	var fields rawRelationshipJSONFields
 	fields.completeDefinition = compactJSONBytes(data)
 
@@ -499,10 +503,6 @@ func extractRawRelationshipFields(data []byte, def _rel.RelationshipDefinition) 
 			fields.allowTo = marshalCompactedRawArray(allowTo)
 			fields.denyFrom = marshalCompactedRawArray(denyFrom)
 			fields.denyTo = marshalCompactedRawArray(denyTo)
-		}
-	} else if def.Selectors != nil && len(*def.Selectors) > 0 {
-		if b, err := json.Marshal(def.Selectors); err == nil {
-			fields.selectors = string(b)
 		}
 	}
 
@@ -702,14 +702,14 @@ func buildRelationshipSheetIndex(rows [][]string, modelFilter string) (*relation
 			continue
 		}
 
-		selector := compactJSONBytes([]byte(getCell(row, "selector")))
-		if selector == "" {
+		rawSelector := getCell(row, "selector")
+		if !isNonNullJSON([]byte(rawSelector)) {
 			continue
 		}
 		kind := getCell(row, "kind")
 		relType := getCell(row, "type")
 		subType := getCell(row, "subtype")
-		idx.fallbackKeys[fallbackRelationshipKey(model, version, kind, relType, subType, selector)] = struct{}{}
+		idx.fallbackKeys[fallbackRelationshipKey(model, version, kind, relType, subType, rawSelector)] = struct{}{}
 	}
 
 	return idx, nil
@@ -755,14 +755,35 @@ func wildcardRelationshipKey(model, filename string) string {
 	return strings.ToLower(strings.TrimSpace(model)) + "\x00*\x00" + normalizeRelationshipFilename(filename)
 }
 
-func fallbackRelationshipKey(model, version, kind, relType, subType, compactSelector string) string {
+func canonicalizeSelectorJSON(raw string) string {
+	trimmed := strings.TrimSpace(raw)
+	if !isNonNullJSON([]byte(trimmed)) {
+		return ""
+	}
+	dec := json.NewDecoder(strings.NewReader(trimmed))
+	dec.UseNumber()
+	var parsed interface{}
+	if err := dec.Decode(&parsed); err != nil {
+		return compactJSONBytes([]byte(trimmed))
+	}
+	if err := dec.Decode(&struct{}{}); err != io.EOF {
+		return compactJSONBytes([]byte(trimmed))
+	}
+	canonical, err := json.Marshal(parsed)
+	if err != nil {
+		return compactJSONBytes([]byte(trimmed))
+	}
+	return string(canonical)
+}
+
+func fallbackRelationshipKey(model, version, kind, relType, subType, selector string) string {
 	return strings.Join([]string{
 		strings.ToLower(strings.TrimSpace(model)),
 		strings.TrimSpace(version),
 		strings.ToLower(strings.TrimSpace(kind)),
 		strings.ToLower(strings.TrimSpace(relType)),
 		strings.ToLower(strings.TrimSpace(subType)),
-		compactSelector,
+		canonicalizeSelectorJSON(selector),
 	}, "\x00")
 }
 
@@ -785,7 +806,7 @@ func FilterMissingRelationships(scanned []RelationshipSyncRecord, idx *relations
 				matched++
 				continue
 			}
-			if rec.Selector != "" {
+			if isNonNullJSON([]byte(rec.Selector)) {
 				fbExact := fallbackRelationshipKey(rec.Model, rec.Version, rec.Kind, rec.Type, rec.SubType, rec.Selector)
 				fbWildcard := fallbackRelationshipKey(rec.Model, "*", rec.Kind, rec.Type, rec.SubType, rec.Selector)
 				if _, ok := idx.fallbackKeys[fbExact]; ok {
@@ -875,23 +896,12 @@ func mapRecordToSheetHeaders(rec RelationshipSyncRecord, headers []string) ([]in
 		"type":                  rec.Type,
 		"subtype":               rec.SubType,
 		"schemaversion":         rec.SchemaVersion,
-		"schema_version":        rec.SchemaVersion,
 		"allow.from.kind":       rec.AllowFromKinds,
-		"from":                  rec.AllowFromKinds,
-		"from_kind":             rec.AllowFromKinds,
-		"fromkind":              rec.AllowFromKinds,
 		"allow.to.kind":         rec.AllowToKinds,
-		"to":                    rec.AllowToKinds,
-		"to_kind":               rec.AllowToKinds,
-		"tokind":                rec.AllowToKinds,
 		"metadata.description":  rec.Description,
-		"description":           rec.Description,
 		"docs":                  rec.Docs,
 		"metadata.styles":       rec.Styles,
-		"styles":                rec.Styles,
 		"evalpolicy":            rec.EvalPolicy,
-		"eval_policy":           rec.EvalPolicy,
-		"evaluationquery":       rec.EvalPolicy,
 		"selectors.deny.from":   rec.SelectorsDenyFrom,
 		"selectors.deny.to":     rec.SelectorsDenyTo,
 		"selectors.allow.from":  rec.SelectorsAllowFrom,
@@ -899,12 +909,9 @@ func mapRecordToSheetHeaders(rec RelationshipSyncRecord, headers []string) ([]in
 		"selector":              rec.Selector,
 		"filename":              rec.Filename,
 		"complete definition":   rec.CompleteDefinition,
-		"completedefinition":    rec.CompleteDefinition,
 		"metadata.isannotation": rec.IsAnnotation,
-		"isannotation":          rec.IsAnnotation,
 		"status":                rec.Status,
 		"publishtoregistry":     rec.PublishToRegistry,
-		"publish_to_registry":   rec.PublishToRegistry,
 	}
 
 	row := make([]interface{}, len(headers))

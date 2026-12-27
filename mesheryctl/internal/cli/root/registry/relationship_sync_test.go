@@ -220,34 +220,48 @@ func TestScanCommittedRelationships_Errors(t *testing.T) {
 }
 
 func TestFilterMissingRelationships_VersionAndWildcardDeduplication(t *testing.T) {
+	// Independent oracle: raw spreadsheet rows matching the external two-row
+	// Relationships sheet contract (notes row + header row + data rows).
+	// Tests exact version matching, Version == "*" wildcard matching,
+	// case/whitespace normalization, missing-version non-match, and blank-filename
+	// selector fallback with different JSON object key order and whitespace.
+	rawSheetRows := [][]string{
+		{"Notes row"},
+		{"  MODEL ", "Version", "kind", "type", "subType", "selector", "filename"},
+		{" AWS-EB ", "v1.4.0", "edge", "binding", "permission", `[{"allow":{"from":[{"kind":"Role"}],"to":[{"kind":"Bus"}]}}]`, " Shared.JSON "},
+		{"cert-manager", "*", "edge", "non-binding", "reference", "", "wildcard.json"},
+		{"Istio", "v1.22.0", "Edge", "Network", "Firewall", `[ { "deny": { "to": [], "from": [] }, "allow": { "to": [ { "model": { "name": "k8s" }, "kind": "Service" } ], "from": [ { "kind": "Pod" } ] } } ]`, ""},
+		{"envoy", "*", "edge", "network", "firewall", `[{"deny":{"from":[]},"allow":{"from":[{"kind":"Proxy"}]}}]`, "   "},
+		{"no-version", "", "edge", "binding", "mount", "", "nv.json"},
+	}
+
+	idx, err := buildRelationshipSheetIndex(rawSheetRows, "")
+	require.NoError(t, err)
+
 	scanned := []RelationshipSyncRecord{
 		{Model: "aws-eb", Version: "v1.4.0", Kind: "edge", Type: "binding", SubType: "permission", Filename: "shared.json", Selector: `[{"allow":{"from":[{"kind":"Role"}],"to":[{"kind":"Bus"}]}}]`},
 		{Model: "aws-eb", Version: "v1.5.0", Kind: "edge", Type: "binding", SubType: "permission", Filename: "shared.json", Selector: `[{"allow":{"from":[{"kind":"Role"}],"to":[{"kind":"Bus"}]}}]`},
 		{Model: "cert-manager", Version: "v1.20.0", Kind: "edge", Type: "non-binding", SubType: "reference", Filename: "wildcard.json"},
 		{Model: "cert-manager", Version: "v1.21.0", Kind: "edge", Type: "non-binding", SubType: "reference", Filename: "wildcard.json"},
-		{Model: "istio", Version: "v1.22.0", Kind: "edge", Type: "network", SubType: "firewall", Filename: "unnamed-in-sheet.json", Selector: `[{"allow":{"from":[{"kind":"Pod"}],"to":[{"kind":"Service"}]}}]`},
-	}
-
-	idx := &relationshipSheetIndex{
-		exactKeys: map[string]struct{}{
-			exactRelationshipKey("aws-eb", "v1.4.0", "shared.json"): {},
-		},
-		wildcardKeys: map[string]struct{}{
-			wildcardRelationshipKey("cert-manager", "wildcard.json"): {},
-		},
-		fallbackKeys: map[string]struct{}{
-			fallbackRelationshipKey("istio", "v1.22.0", "edge", "network", "firewall", `[{"allow":{"from":[{"kind":"Pod"}],"to":[{"kind":"Service"}]}}]`): {},
-		},
+		{Model: "istio", Version: "v1.22.0", Kind: "edge", Type: "network", SubType: "firewall", Filename: "unnamed-in-sheet.json", Selector: `[{"allow":{"from":[{"kind":"Pod"}],"to":[{"kind":"Service","model":{"name":"k8s"}}]},"deny":{"from":[],"to":[]}}]`},
+		{Model: "envoy", Version: "v1.29.0", Kind: "edge", Type: "network", SubType: "firewall", Filename: "envoy-wildcard.json", Selector: `[{"allow":{"from":[{"kind":"Proxy"}]},"deny":{"from":[]}}]`},
+		{Model: "no-version", Version: "v1.0.0", Kind: "edge", Type: "binding", SubType: "mount", Filename: "nv.json"},
 	}
 
 	beforeExactLen := len(idx.exactKeys)
 	missing, matched := FilterMissingRelationships(scanned, idx)
 	assert.Equal(t, beforeExactLen, len(idx.exactKeys), "FilterMissingRelationships must not mutate caller index")
-	assert.Equal(t, 4, matched)
-	require.Len(t, missing, 1)
+	assert.Equal(t, 5, matched)
+	require.Len(t, missing, 2)
 	assert.Equal(t, "aws-eb", missing[0].Model)
 	assert.Equal(t, "v1.5.0", missing[0].Version)
 	assert.Equal(t, "shared.json", missing[0].Filename)
+	assert.Equal(t, "no-version", missing[1].Model)
+	assert.Equal(t, "v1.0.0", missing[1].Version)
+	assert.Equal(t, "nv.json", missing[1].Filename)
+
+	// Verify selector JSON key order is preserved verbatim on records written out.
+	assert.Equal(t, `[{"allow":{"from":[{"kind":"Role"}],"to":[{"kind":"Bus"}]}}]`, missing[0].Selector)
 }
 
 func TestExportRelationshipsCSV_CompatibleWithMeshkitParser(t *testing.T) {
@@ -368,6 +382,10 @@ func TestAppendRelationshipsToSheet_HeaderMappingBatchingAndCellLimit(t *testing
 		"",
 		"Component",
 		"Constraints",
+		"from",
+		"to",
+		"description",
+		"styles",
 	}
 
 	var records []RelationshipSyncRecord
@@ -580,5 +598,68 @@ func TestRegistryUpdate_SyncRelationshipsEndToEndAndDryRun(t *testing.T) {
 		err := RegistryCmd.Execute()
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "--spreadsheet-id")
+	})
+
+	t.Run("relationships-csv rejects spreadsheet flags", func(t *testing.T) {
+		saveAndResetUpdateGlobals(t)
+		root, modelsDir := setupRepo(t)
+		utils.SetupMeshkitLoggerTesting(t, false)
+		relCSV := filepath.Join(root, "existing.csv")
+		require.NoError(t, os.WriteFile(relCSV, []byte("notes\nModel,Version,filename\n"), 0o600))
+
+		RegistryCmd.SetArgs([]string{
+			"update",
+			"--input", modelsDir,
+			"--spreadsheet-id", sheetID,
+			"--spreadsheet-cred", cred,
+			"--sync-relationships",
+			"--dry-run",
+			"--relationships-csv", relCSV,
+		})
+		t.Cleanup(func() { RegistryCmd.SetArgs(nil) })
+
+		err := RegistryCmd.Execute()
+		require.Error(t, err)
+		assert.Equal(t, utils.ErrInvalidArgumentCode, meshkiterrors.GetCode(err))
+		assert.Contains(t, err.Error(), "--relationships-csv")
+	})
+
+	t.Run("relationships-csv alone returns invalid argument error", func(t *testing.T) {
+		saveAndResetUpdateGlobals(t)
+		root, modelsDir := setupRepo(t)
+		utils.SetupMeshkitLoggerTesting(t, false)
+		relCSV := filepath.Join(root, "existing.csv")
+		require.NoError(t, os.WriteFile(relCSV, []byte("notes\nModel,Version,filename\n"), 0o600))
+
+		RegistryCmd.SetArgs([]string{
+			"update",
+			"--input", modelsDir,
+			"--relationships-csv", relCSV,
+		})
+		t.Cleanup(func() { RegistryCmd.SetArgs(nil) })
+
+		err := RegistryCmd.Execute()
+		require.Error(t, err)
+		assert.Equal(t, utils.ErrInvalidArgumentCode, meshkiterrors.GetCode(err))
+		assert.Contains(t, err.Error(), "--relationships-csv")
+	})
+
+	t.Run("relationships-csv with dry-run sync works offline", func(t *testing.T) {
+		saveAndResetUpdateGlobals(t)
+		root, modelsDir := setupRepo(t)
+		utils.SetupMeshkitLoggerTesting(t, false)
+		relCSV := filepath.Join(root, "existing.csv")
+		require.NoError(t, os.WriteFile(relCSV, []byte("notes\nModel,Version,filename\nalpha,v1.0.0,existing.json\nbeta,*,wildcard.json\n"), 0o600))
+
+		RegistryCmd.SetArgs([]string{
+			"update",
+			"--input", modelsDir,
+			"--sync-relationships",
+			"--dry-run",
+			"--relationships-csv", relCSV,
+		})
+		t.Cleanup(func() { RegistryCmd.SetArgs(nil) })
+
+		require.NoError(t, RegistryCmd.Execute())
 	})
 }
