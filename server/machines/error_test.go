@@ -64,7 +64,11 @@ func TestErrorConstructorsPreserveUnderlyingError(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			meshErr := tt.fn().(*errors.Error)
+			got := tt.fn()
+			meshErr, ok := got.(*errors.Error)
+			if !ok {
+				t.Fatalf("expected *errors.Error, got %T", got)
+			}
 			if len(meshErr.LongDescription) != 1 || meshErr.LongDescription[0] != cause.Error() {
 				t.Errorf("long description = %v, want %q", meshErr.LongDescription, cause.Error())
 			}
@@ -73,7 +77,11 @@ func TestErrorConstructorsPreserveUnderlyingError(t *testing.T) {
 }
 
 func TestErrInvalidTypeHasTypeSpecificDescription(t *testing.T) {
-	got := ErrInvalidType(stderrors.New("unexpected value")).(*errors.Error)
+	result := ErrInvalidType(stderrors.New("unexpected value"))
+	got, ok := result.(*errors.Error)
+	if !ok {
+		t.Fatalf("expected *errors.Error, got %T", result)
+	}
 
 	if got.ShortDescription[0] != "Provided value has an invalid type" {
 		t.Errorf("short description = %q", got.ShortDescription[0])
