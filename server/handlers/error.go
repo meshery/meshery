@@ -221,6 +221,7 @@ const (
 	ErrUnsafeFilePathCode                  = "meshery-server-1443"
 	ErrModelNotFoundCode                   = "meshery-server-1485"
 	ErrTelemetrySizeCode                   = "meshery-server-1493"
+	ErrTelemetryPrometheusQueryCode        = "meshery-server-1544"
 	// Environment, workspace, organization, user and key operations previously
 	// reported every failure as ErrGetResult ("unable to get result", probable
 	// cause "Result Identifier provided is not valid") - a performance-results
@@ -251,6 +252,7 @@ const (
 	ErrRequestTooLargeCode        = "meshery-server-1494"
 	ErrInvalidBoolQueryParamCode  = "meshery-server-1506"
 	ErrInvalidEventIDCode         = "meshery-server-1525"
+	ErrInvalidPagingParamCode     = "meshery-server-1541"
 	ErrInvalidWaitTimeoutCode     = "meshery-server-1533"
 
 	ErrRelationshipModelNotRegisteredCode = "meshery-server-1536"
@@ -1099,6 +1101,14 @@ func ErrTelemetryPrometheusAuth(err error) error {
 	return errors.New(ErrTelemetryPrometheusAuthCode, errors.Alert, []string{"Prometheus rejected the connection's credential"}, []string{err.Error()}, []string{"The API key / token is missing, expired, or invalid.", "The credential lacks permission for this operation."}, []string{"Update the connection with a valid Prometheus credential that has the required permissions, then retry."})
 }
 
+// ErrTelemetryPrometheusQuery reports that Prometheus rejected the query itself.
+// The UI renders the short description, so it carries Prometheus' message.
+// Emitted with HTTP 400.
+func ErrTelemetryPrometheusQuery(err error) error {
+	desc := fmt.Sprintf("Prometheus rejected the query: %s", err)
+	return errors.New(ErrTelemetryPrometheusQueryCode, errors.Alert, []string{desc}, []string{desc}, []string{"The PromQL expression is invalid.", "Prometheus cannot run the query for the requested time range and step."}, []string{"Correct the query, time range, or step that the message describes, then retry."})
+}
+
 // ErrExportModel wraps failures in the ExportModel pipeline — building the
 // OCI image, writing the model definition, saving the tar/gzip archive, or
 // creating the scratch directories. The origin string identifies which
@@ -1384,6 +1394,24 @@ func ErrRequestTooLarge(maxSize int) error {
 		[]string{msg},
 		[]string{"Request payload exceeds maximum allowed size"},
 		[]string{"Reduce request payload size to within acceptable limits"},
+	)
+}
+
+// ErrInvalidPagingParam is returned when the page, pageSize, pagesize or
+// page_size query parameter is present but is not an integer. The parameter
+// name and the rejected value are reported so the caller can tell which query
+// parameter was malformed.
+func ErrInvalidPagingParam(param, value string) error {
+	if len(value) > 32 {
+		value = value[:32] + "..."
+	}
+	return errors.New(
+		ErrInvalidPagingParamCode,
+		errors.Alert,
+		[]string{"Invalid paging query parameter"},
+		[]string{fmt.Sprintf("query parameter %q must be an integer, got %q", param, value)},
+		[]string{"The value is not a base-10 integer"},
+		[]string{"Omit the parameter to use its default, or pass a non-negative whole number"},
 	)
 }
 

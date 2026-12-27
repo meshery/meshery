@@ -23,16 +23,23 @@ func ErrInvalidTransitionEvent(from StateType, event EventType) error {
 	return errors.New(ErrInvalidTransitionEventCode, errors.Alert, []string{fmt.Sprintf("unsupported transition event received \"%s\" for the state \"%s\"", event, from)}, []string{}, []string{}, []string{})
 }
 
+func errorMessageOrFallback(err error) string {
+	if err == nil {
+		return "No underlying error was provided."
+	}
+	return err.Error()
+}
+
 func ErrInititalizeK8sMachine(err error) error {
-	return errors.New(ErrInititalizeK8sMachineCode, errors.Alert, []string{"Provided connection id is invalid"}, []string{err.Error()}, []string{"Provided ID is not a valid uuid."}, []string{"Hard delete and reinitialise the connection process."})
+	return errors.New(ErrInititalizeK8sMachineCode, errors.Alert, []string{"Provided connection id is invalid"}, []string{errorMessageOrFallback(err)}, []string{"Provided ID is not a valid uuid."}, []string{"Hard delete and reinitialise the connection process."})
 }
 
 func ErrAssertMachineCtx(err error) error {
-	return errors.New(ErrAssetMachineCtxCode, errors.Alert, []string{"type assertion of context to *kubernetes.MachineCtx failed"}, []string{err.Error()}, []string{"The machine context has become invalid."}, []string{"Retry the operation or try archiving and reinitializing the connection"})
+	return errors.New(ErrAssetMachineCtxCode, errors.Alert, []string{"type assertion of context to *kubernetes.MachineCtx failed"}, []string{errorMessageOrFallback(err)}, []string{"The machine context has become invalid."}, []string{"Retry the operation or try archiving and reinitializing the connection"})
 }
 
 func ErrInvalidType(err error) error {
-	return errors.New(ErrInvalidTypeCode, errors.Alert, []string{"Provided connection id is invalid"}, []string{err.Error()}, []string{"Provided ID is not a valid uuid."}, []string{"Hard delete and reinitialise the connection process."})
+	return errors.New(ErrInvalidTypeCode, errors.Alert, []string{"Provided value has an invalid type"}, []string{errorMessageOrFallback(err)}, []string{"The provided value does not match the expected type."}, []string{"Provide a value of the expected type."})
 }
 
 func ErrConnectionNotFound(id string) error {
