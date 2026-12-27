@@ -104,6 +104,7 @@ func TestAnalyze_GuardsWildcardsAndSerialization(t *testing.T) {
 		{"Role", "resources", "pods/*", "wildcard resources '*'"},
 		{"Role", "resources", "*/scale", "wildcard resources '*'"},
 		{"ClusterRole", "nonResourceURLs", "*", "wildcard nonResourceURLs '*'"},
+		{"ClusterRole", "nonResourceURLs", "/healthz*", "wildcard nonResourceURLs '*'"},
 	}
 	for _, tc := range cases {
 		rule := map[string]interface{}{"apiGroups": []interface{}{""}, "resources": []interface{}{"pods"}, "verbs": []interface{}{"get"}, tc.field: []interface{}{tc.val}}
@@ -112,6 +113,27 @@ func TestAnalyze_GuardsWildcardsAndSerialization(t *testing.T) {
 		}})
 		if len(got.Findings) != 1 || !strings.Contains(got.Findings[0].Message, tc.want) {
 			t.Fatalf("%s %s=%s: got %+v, want %q", tc.kind, tc.field, tc.val, got.Findings, tc.want)
+		}
+	}
+
+	// Built-in Group and User subjects resolving to ServiceAccounts.
+	for _, sub := range []map[string]interface{}{
+		{"kind": "Group", "name": "system:serviceaccounts:prod"},
+		{"kind": "User", "name": "system:serviceaccount:prod:app-sa"},
+	} {
+		res := Analyze(design.PatternFile{Components: []*component.ComponentDefinition{
+			makeComp("00000000-0000-4000-8000-000000000060", "Role", "w", map[string]interface{}{"metadata": map[string]interface{}{"name": "w", "namespace": "prod"}, "rules": wildcardRules()}, false),
+			makeComp("00000000-0000-4000-8000-000000000061", "RoleBinding", "rb", map[string]interface{}{
+				"metadata": map[string]interface{}{"name": "rb", "namespace": "prod"},
+				"roleRef":  map[string]interface{}{"kind": "Role", "name": "w"},
+				"subjects": []interface{}{sub},
+			}, false),
+			makeComp("00000000-0000-4000-8000-000000000062", "ServiceAccount", "app-sa", map[string]interface{}{"metadata": map[string]interface{}{"name": "app-sa", "namespace": "prod"}}, false),
+			makeComp("00000000-0000-4000-8000-000000000063", "Pod", "app", map[string]interface{}{"metadata": map[string]interface{}{"name": "app", "namespace": "prod"}, "spec": map[string]interface{}{"serviceAccountName": "app-sa"}}, false),
+		}})
+		want := []string{"Role/w", "RoleBinding/rb", "ServiceAccount/app-sa", "Pod/app"}
+		if len(res.Findings) != 1 || res.Findings[0].BlastRadius != 3 || !reflect.DeepEqual(res.Findings[0].Path, want) {
+			t.Fatalf("subject %v: got %+v, want blast=3 path=%v", sub, res.Findings, want)
 		}
 	}
 

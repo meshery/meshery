@@ -21,7 +21,7 @@ const (
 	SeverityCritical Severity = "critical"
 	SeverityHigh     Severity = "high"
 	// RuleRBACWildcard flags Roles and ClusterRoles with exact "*" in verbs or apiGroups,
-	// "*", "/*", or "*/" in resources, or (on ClusterRole) "*" or "/*" in nonResourceURLs.
+	// "*", "/*", or "*/" in resources, or (on ClusterRole) "*" or trailing "*" in nonResourceURLs.
 	RuleRBACWildcard = "SEC-RBAC-001"
 )
 
@@ -211,7 +211,21 @@ func bindingMatchesSA(b, sa *component.ComponentDefinition) (bool, bool) {
 	}
 	for _, item := range asSlice(raw) {
 		sub := asMap(item)
-		kind := asString(sub["kind"])
+		kind, name := asString(sub["kind"]), asString(sub["name"])
+		if kind == "Group" {
+			if ns, ok := strings.CutPrefix(name, "system:serviceaccounts:"); ok && ns == compNamespace(sa) {
+				return true, true
+			}
+			continue
+		}
+		if kind == "User" {
+			if rest, ok := strings.CutPrefix(name, "system:serviceaccount:"); ok {
+				if ns, saName, ok := strings.Cut(rest, ":"); ok && ns == compNamespace(sa) && saName == compName(sa) {
+					return true, true
+				}
+			}
+			continue
+		}
 		// edge-binding-permission-homji.json (#27209) omits subjects[].kind under spec.
 		if kind != "ServiceAccount" && (!fallback || kind != "") {
 			continue
@@ -220,7 +234,7 @@ func bindingMatchesSA(b, sa *component.ComponentDefinition) (bool, bool) {
 		if ns == "" {
 			ns = compNamespace(b)
 		}
-		if asString(sub["name"]) == compName(sa) && ns == compNamespace(sa) {
+		if name == compName(sa) && ns == compNamespace(sa) {
 			return true, true
 		}
 	}
@@ -234,16 +248,18 @@ func wildcardRuleReason(role *component.ComponentDefinition) string {
 			name        string
 			allowSuffix bool
 			allowPrefix bool
-		}{{"verbs", false, false}, {"resources", true, true}, {"apiGroups", false, false}}
+			allowStar   bool
+		}{{"verbs", false, false, false}, {"resources", true, true, false}, {"apiGroups", false, false, false}}
 		if role.Component.Kind == "ClusterRole" {
 			fields = append(fields, struct {
 				name        string
 				allowSuffix bool
 				allowPrefix bool
-			}{"nonResourceURLs", true, false})
+				allowStar   bool
+			}{"nonResourceURLs", true, false, true})
 		}
 		for _, f := range fields {
-			if hasWildcard(asStringSlice(rule[f.name]), f.allowSuffix, f.allowPrefix) {
+			if hasWildcard(asStringSlice(rule[f.name]), f.allowSuffix, f.allowPrefix, f.allowStar) {
 				return fmt.Sprintf("wildcard %s '*'", f.name)
 			}
 		}
@@ -251,9 +267,9 @@ func wildcardRuleReason(role *component.ComponentDefinition) string {
 	return ""
 }
 
-func hasWildcard(values []string, allowSuffix, allowPrefix bool) bool {
+func hasWildcard(values []string, allowSuffix, allowPrefix, allowStar bool) bool {
 	for _, v := range values {
-		if v == "*" || (allowSuffix && strings.HasSuffix(v, "/*")) || (allowPrefix && strings.HasPrefix(v, "*/")) {
+		if v == "*" || (allowSuffix && strings.HasSuffix(v, "/*")) || (allowPrefix && strings.HasPrefix(v, "*/")) || (allowStar && strings.HasSuffix(v, "*")) {
 			return true
 		}
 	}
