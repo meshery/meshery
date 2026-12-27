@@ -35,7 +35,7 @@ import (
 var designUndeployCmd = &cobra.Command{
 	Use:   "undeploy [design-id | design-name]",
 	Short: "Undeploy design",
-	Long: `Undeploy design will trigger undeploy by full ID, exact design name, or a unique ID prefix, or from a file or URL. A full ID takes precedence over a name, and an exact name takes precedence over an ID prefix. Name prefixes are not accepted, and duplicate exact names are rejected.
+	Long: `Undeploy design will trigger undeploy by full ID, exact design name, or a unique ID prefix, or from a file or URL. Full IDs are matched case-insensitively and take precedence over names; exact names take precedence over ID prefixes. Name prefixes are not accepted, and duplicate exact names are rejected.
 	Find more information at: https://docs.meshery.io/reference/mesheryctl/design/undeploy`,
 	Example: `
 // Undeploy design by its ID, exact name, or unique ID prefix
