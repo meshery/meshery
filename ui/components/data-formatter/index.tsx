@@ -189,8 +189,11 @@ const columnSpan = (count: unknown) => {
 
 export const createColumnUiSchema = (options: any = {}) => {
   const { metadata, numCols } = options ?? {};
-  const metadataKeys = metadata && typeof metadata === 'object' ? Object.keys(metadata) : [];
-  const columnKeys = numCols && typeof numCols === 'object' ? Object.keys(numCols) : [];
+  if (!metadata || !numCols || typeof metadata !== 'object' || typeof numCols !== 'object') {
+    return {};
+  }
+  const metadataKeys = Object.keys(metadata);
+  const columnKeys = Object.keys(numCols);
   return metadataKeys.reduce((schema, key) => {
     schema[key] = columnKeys.reduce((colSpan, columnKey) => {
       const span = columnSpan(numCols[columnKey]);
