@@ -54,6 +54,8 @@ jobs:
         with:
           go-version-file: go.mod
       - name: Test model archive replacement
+        env:
+          CGO_ENABLED: ${{ matrix.os == 'macos-latest' && '1' || '0' }}
         run: go test -short ./mesheryctl/internal/cli/root/model -run '^(TestArchiveDarwinCommands|TestArchiveDarwinACL|TestArchiveDarwinInheritedStagingACL|TestArchiveDarwinNewArchiveInheritsACL|TestArchiveReplacement|TestArchiveWindowsPrivateStaging|TestReplaceArchive|TestExport|TestModelBuildSaveArchive|TestSaveModelArchive)' -count=1
 
   model-archive-macos-no-cgo:
