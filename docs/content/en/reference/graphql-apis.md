@@ -160,7 +160,7 @@ Query for getting kubectl describe details with meshkit.
 | Name | Type | Description |
 | ---- | ---- | ----------- |
 | <a id="querygetkubectldescribek8scontextid"></a>`k8scontextID` | [`String`](#string) |  |
-| <a id="querygetkubectldescribekind"></a>`kind` | [`String!`](#string) |  |
+| <a id="querygetkubectldescribekind"></a>`kind` | [`String!`](#string) | Built-in Kubernetes kind, case-insensitive (for example `Pod`). Custom resources and other unsupported kinds return an error; for causes and remediation, see [`ErrUnsupportedDescribeKind`]({{< ref "reference/error-codes.md#meshery-server-1540" >}}). |
 | <a id="querygetkubectldescribename"></a>`name` | [`String!`](#string) |  |
 | <a id="querygetkubectldescribenamespace"></a>`namespace` | [`String!`](#string) |  |
 

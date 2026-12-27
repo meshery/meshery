@@ -205,6 +205,7 @@ func decodeErrorBody(t *testing.T, body []byte) struct {
 	Code                 string   `json:"code"`
 	ProbableCause        []string `json:"probableCause"`
 	SuggestedRemediation []string `json:"suggestedRemediation"`
+	LongDescription      []string `json:"longDescription"`
 } {
 	t.Helper()
 	var decoded struct {
@@ -212,6 +213,7 @@ func decodeErrorBody(t *testing.T, body []byte) struct {
 		Code                 string   `json:"code"`
 		ProbableCause        []string `json:"probableCause"`
 		SuggestedRemediation []string `json:"suggestedRemediation"`
+		LongDescription      []string `json:"longDescription"`
 	}
 	if err := json.Unmarshal(body, &decoded); err != nil {
 		t.Fatalf("error body did not parse as JSON: %v (body=%q)", err, body)

@@ -374,7 +374,10 @@ describe('resources-table sorting', () => {
     // Pending fetches never update the resources, so the table options (and the
     // sortOrder they captured on the first render) are not rebuilt between clicks.
     const echoPage = fetchResources.getMockImplementation();
-    fetchResources.mockImplementation(() => ({ unwrap: () => new Promise(() => {}) }));
+    fetchResources.mockImplementation(() => ({
+      unsubscribe: vi.fn(),
+      unwrap: () => new Promise(() => {}),
+    }));
     try {
       renderTable();
 

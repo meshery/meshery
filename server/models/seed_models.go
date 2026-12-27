@@ -159,7 +159,7 @@ func SeedComponents(log logger.Handler, hc *HandlerConfig, regm *meshmodel.Regis
 	}
 
 	for _, dirPath := range modelDirPaths {
-		dir := registration.NewDir(dirPath)
+		dir := NewModelDir(dirPath)
 		regHelper.Register(dir)
 	}
 

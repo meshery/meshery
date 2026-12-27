@@ -8395,13 +8395,48 @@
       ]
     },
     {
+      "code": "meshery-server-1540",
+      "moniker": "ErrUnsupportedDescribeKindCode",
+      "component": {
+        "name": "meshery-server",
+        "type": "component"
+      },
+      "numericCode": "1540",
+      "severity": "alert",
+      "shortDescription": "Unsupported resource kind for Meshery's describe",
+      "longDescription": "Meshery's describe query only supports built-in Kubernetes kinds",
+      "probableCause": [
+        "The kind is a custom resource or another kind that Meshery has no describer for."
+      ],
+      "suggestedRemediation": [
+        "Describe a built-in Kubernetes kind such as Pod, Deployment or Service. For a custom resource, run kubectl describe directly."
+      ]
+    },
+    {
       "code": "meshery-server-1541",
-      "moniker": "ErrUnsupportedTargetStatusCode",
+      "moniker": "ErrInvalidPagingParamCode",
       "component": {
         "name": "meshery-server",
         "type": "component"
       },
       "numericCode": "1541",
+      "severity": "alert",
+      "shortDescription": "Invalid paging query parameter",
+      "probableCause": [
+        "The value is not a base-10 integer"
+      ],
+      "suggestedRemediation": [
+        "Omit the parameter to use its default, or pass a non-negative whole number"
+      ]
+    },
+    {
+      "code": "meshery-server-1542",
+      "moniker": "ErrUnsupportedTargetStatusCode",
+      "component": {
+        "name": "meshery-server",
+        "type": "component"
+      },
+      "numericCode": "1542",
       "severity": "alert",
       "shortDescription": "Unsupported target status",
       "longDescription": "A status change can only ask for ENABLED or DISABLED",
