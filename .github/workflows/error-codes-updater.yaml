@@ -92,7 +92,13 @@ jobs:
             docs/data/errorindex
           commit-message: "[Error Codes] Update server and mesheryctl error references"
           title: "[Error Codes] Update server and mesheryctl error references"
+          labels: |
+            area/docs
+            component/server
+            component/mesheryctl
           body: |
             [Error Codes] Update server and mesheryctl error references from the latest successful generation on master.
+
+            Please review and merge promptly (especially before cutting a release): placeholder error codes remain on `master` until this PR merges, and subsequent push-triggered runs regenerate and reset `automation/errorcodes`, which can shift assigned code numbers.
 
             Workflow run: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
