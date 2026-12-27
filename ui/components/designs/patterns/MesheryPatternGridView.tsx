@@ -1,5 +1,5 @@
 import { Grid2, Pagination } from '@sistent/sistent';
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import MesheryPatternCard from './MesheryPatternCard';
 import DesignConfigurator from '../configurator/MeshModel';
 import { FILE_OPS } from '../../../utils/Enum';
@@ -45,7 +45,19 @@ function PatternCardGridItem({
   const [gridProps, setGridProps] = useState<{ xl: number; md: number; xs: number }>(
     INITIAL_GRID_SIZE,
   );
-  const [yaml, setYaml] = useState<string>(pattern.patternFile ?? '');
+  // The unsaved edit, or null while the card shows the stored design. Both
+  // editors display it and Save submits it, so they cannot disagree.
+  const [draft, setDraft] = useState<string | null>(null);
+  const submittedDraft = useRef<string | null>(null);
+  const designFile = draft ?? pattern.patternFile ?? '';
+
+  // Once a save reaches the list, follow the stored design again. An edit typed
+  // after that save is newer than the refresh, so it stays.
+  useEffect(() => {
+    const submitted = submittedDraft.current;
+    submittedDraft.current = null;
+    setDraft((current) => (current === submitted ? null : current));
+  }, [pattern.patternFile]);
 
   return (
     <Grid2 size={gridProps}>
@@ -71,24 +83,26 @@ function PatternCardGridItem({
         handleDownload={handleDownload}
         deleteHandler={() =>
           handleSubmit({
-            data: yaml,
+            data: designFile,
             id: pattern.id,
             type: FILE_OPS.DELETE,
             name: pattern.name,
             catalogData: pattern.catalogData,
           })
         }
-        updateHandler={() =>
+        updateHandler={() => {
+          submittedDraft.current = draft;
           handleSubmit({
-            data: yaml,
+            data: designFile,
             id: pattern.id,
             type: FILE_OPS.UPDATE,
             name: pattern.name,
             catalogData: pattern.catalogData,
-          })
-        }
+          });
+        }}
         setSelectedPatterns={() => setSelectedPatterns({ pattern: pattern, show: true })}
-        setYaml={setYaml}
+        draft={draft}
+        setYaml={setDraft}
         description={pattern.description}
         visibility={pattern.visibility}
         pattern={pattern}

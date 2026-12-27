@@ -151,6 +151,8 @@ export interface MesheryPatternCardProps {
   updatedAt?: string | undefined;
   createdAt?: string | undefined;
   patternFile: string;
+  /** Unsaved editor content; null or omitted shows `patternFile`. */
+  draft?: string | null | undefined;
   handleVerify: (event: React.MouseEvent) => void;
   handleDryRun: (event: React.MouseEvent) => void;
   handleUnpublishModal: (event: React.MouseEvent) => Promise<void> | void;
@@ -161,7 +163,7 @@ export interface MesheryPatternCardProps {
   deleteHandler: () => void;
   handleClone: (event: React.MouseEvent) => void;
   setSelectedPatterns: (event?: React.MouseEvent) => void;
-  setYaml: React.Dispatch<React.SetStateAction<string>>;
+  setYaml: (value: string) => void;
   description?: PatternDescription | string | null | undefined;
   visibility?: string | undefined;
   user?: MesheryPatternUser | undefined;
