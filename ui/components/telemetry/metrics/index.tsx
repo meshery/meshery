@@ -100,7 +100,12 @@ const TelemetryMetrics: React.FC = () => {
   // kind is a plain repeated query param (?kind=prometheus) — never JSON-encoded.
   // JSON.stringify(['prometheus']) becomes kind=["prometheus"] and matches nothing.
   // Use CoreConnectionKinds (schemas) so literals stay single-sourced after #20949.
-  const { data: connectionsData, isLoading: connectionsLoading } = useGetConnectionsQuery(
+  const {
+    data: connectionsData,
+    isFetching: connectionsFetching,
+    error: connectionsError,
+    refetch: retryConnections,
+  } = useGetConnectionsQuery(
     {
       kind: CoreConnectionKinds.prometheus,
       pageSize: 100,
@@ -200,10 +205,19 @@ const TelemetryMetrics: React.FC = () => {
     return <DefaultError permissionKey={Keys.MesherySystemViewMetrics} />;
   }
 
-  if (connectionsLoading) {
+  if (connectionsFetching && connections.length === 0) {
     return (
       <Centered>
         <CircularProgress />
+      </Centered>
+    );
+  }
+
+  if (connectionsError && connections.length === 0) {
+    return (
+      <Centered>
+        <TelemetryError error={connectionsError} fallback="Could not load Prometheus connections" />
+        <Button onClick={() => retryConnections()}>Retry</Button>
       </Centered>
     );
   }
