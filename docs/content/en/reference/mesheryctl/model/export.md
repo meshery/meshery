@@ -46,7 +46,7 @@ mesheryctl model export --model-id [model-id]
 
 </div>
 </div>
-</pre>
+</pre> 
 
 Export a model by name in JSON type (default is YAML)
 <pre class='codeblock-pre'>
