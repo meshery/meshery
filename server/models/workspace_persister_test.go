@@ -1027,7 +1027,7 @@ func TestWorkspacePersisterUpdateWorkspace_Metadata(t *testing.T) {
 		CreatedAt:      now,
 		UpdatedAt:      now,
 		Name:           "Original Workspace",
-		Metadata:       core.Map{"team": "green"},
+		Metadata:       core.Map{"team": "green", "region": "east"},
 		OrganizationID: uuid.Must(uuid.NewV4()),
 	}
 	if err := dbHandler.Create(&ws).Error; err != nil {
@@ -1036,7 +1036,8 @@ func TestWorkspacePersisterUpdateWorkspace_Metadata(t *testing.T) {
 
 	persister := &WorkspacePersister{DB: dbHandler}
 
-	// Metadata supplied -> replaced.
+	// Metadata supplied -> replaced wholesale, not merged. The payload omits the
+	// stored "region" key, so a replace drops it while a merge would keep it.
 	updated, err := persister.UpdateWorkspace(workspaceID, &workspace.WorkspaceUpdatePayload{
 		Name:     "renamed",
 		Metadata: core.Map{"team": "red"},
@@ -1046,6 +1047,9 @@ func TestWorkspacePersisterUpdateWorkspace_Metadata(t *testing.T) {
 	}
 	if got := updated.Metadata["team"]; got != "red" {
 		t.Fatalf("after update with metadata: got %v, want %q", got, "red")
+	}
+	if _, ok := updated.Metadata["region"]; ok {
+		t.Fatalf("after update with metadata: %q should be absent (replace, not merge), got %v", "region", updated.Metadata["region"])
 	}
 
 	// Metadata omitted -> preserved.
@@ -1057,6 +1061,9 @@ func TestWorkspacePersisterUpdateWorkspace_Metadata(t *testing.T) {
 	}
 	if got := preserved.Metadata["team"]; got != "red" {
 		t.Fatalf("after update without metadata: got %v, want %q (should be preserved)", got, "red")
+	}
+	if _, ok := preserved.Metadata["region"]; ok {
+		t.Fatalf("after update without metadata: %q should still be absent, got %v", "region", preserved.Metadata["region"])
 	}
 }
 
