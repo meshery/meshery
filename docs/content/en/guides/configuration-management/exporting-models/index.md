@@ -29,6 +29,9 @@ By default, `mesheryctl` writes an OCI image with YAML definitions to the curren
 | `-c, --discard-components` | Leave out the components. |
 | `-r, --discard-relationships` | Leave out the relationships. |
 
+The exported model definition uses the `models.meshery.io/v1beta2` schema and
+camelCase fields.
+
 For example:
 
 ```bash

@@ -38,6 +38,7 @@ import (
 	schemav1beta1 "github.com/meshery/schemas/models/v1beta1"
 	"github.com/meshery/schemas/models/v1beta1/connection"
 	_model "github.com/meshery/schemas/models/v1beta1/model"
+	modelv1beta2 "github.com/meshery/schemas/models/v1beta2/model"
 	"github.com/meshery/schemas/models/v1beta3/component"
 
 	"github.com/meshery/meshkit/models/meshmodel/entity"
@@ -48,6 +49,19 @@ import (
 )
 
 /**Meshmodel endpoints **/
+
+// modelDefinitionsFromEntities picks the models out of registry entities and
+// converts them to v1beta2, the camelCase shape the registry API contract
+// declares. The registry itself still stores and returns v1beta1 models.
+func modelDefinitionsFromEntities(entities []entity.Entity) []modelv1beta2.ModelDefinition {
+	modelDefs := make([]modelv1beta2.ModelDefinition, 0, len(entities))
+	for _, e := range entities {
+		if modelDef, ok := e.(*_model.ModelDefinition); ok && modelDef != nil {
+			modelDefs = append(modelDefs, *registry.ModelDefinitionToV1beta2(*modelDef))
+		}
+	}
+	return modelDefs
+}
 
 // DefaultPageSizeForMeshModelComponents is the default page size used when listing Meshmodel components.
 const DefaultPageSizeForMeshModelComponents = 25
@@ -81,13 +95,7 @@ func (h *Handler) GetMeshmodelModelsByCategories(rw http.ResponseWriter, r *http
 		writeMeshkitError(rw, wrappedErr, http.StatusInternalServerError)
 		return
 	}
-	var modelDefs []_model.ModelDefinition
-	for _, model := range entities {
-		model, ok := model.(*_model.ModelDefinition)
-		if ok {
-			modelDefs = append(modelDefs, *model)
-		}
-	}
+	modelDefs := modelDefinitionsFromEntities(entities)
 
 	var pgSize int64
 	if limit == 0 {
@@ -144,13 +152,7 @@ func (h *Handler) GetMeshmodelModelsByCategoriesByModel(rw http.ResponseWriter, 
 		return
 	}
 
-	var modelDefs []_model.ModelDefinition
-	for _, model := range entities {
-		model, ok := model.(*_model.ModelDefinition)
-		if ok {
-			modelDefs = append(modelDefs, *model)
-		}
-	}
+	modelDefs := modelDefinitionsFromEntities(entities)
 
 	var pgSize int64
 	if limit == 0 {
@@ -212,13 +214,7 @@ func (h *Handler) GetMeshmodelModels(rw http.ResponseWriter, r *http.Request) {
 		writeMeshkitError(rw, wrappedErr, http.StatusInternalServerError)
 		return
 	}
-	var modelDefs []_model.ModelDefinition
-	for _, model := range entities {
-		model, ok := model.(*_model.ModelDefinition)
-		if ok {
-			modelDefs = append(modelDefs, *model)
-		}
-	}
+	modelDefs := modelDefinitionsFromEntities(entities)
 	var pgSize int64
 	if limit == 0 {
 		pgSize = count
@@ -275,13 +271,7 @@ func (h *Handler) GetMeshmodelModelsByName(rw http.ResponseWriter, r *http.Reque
 		return
 	}
 
-	var modelDefs []_model.ModelDefinition
-	for _, model := range entities {
-		model, ok := model.(*_model.ModelDefinition)
-		if ok {
-			modelDefs = append(modelDefs, *model)
-		}
-	}
+	modelDefs := modelDefinitionsFromEntities(entities)
 
 	var pgSize int64
 	if limit == 0 {
@@ -1266,7 +1256,7 @@ func (h *Handler) RegisterMeshmodels(rw http.ResponseWriter, r *http.Request, _ 
 		}
 		filePath := filepath.Join(modelDirPath, model.Model+".json")
 		modelDef := model.CreateModelDefinition(version, utils.DefVersion)
-		err = modelDef.WriteModelDefinition(filePath, "json")
+		err = registry.ModelDefinitionToV1beta2(modelDef).WriteModelDefinition(filePath, "json")
 		if err != nil {
 			h.handleError(rw, err, "Error decoding JSON into ModelCSV")
 			h.sendErrorEvent(userID, provider, "Error decoding JSON into ModelCSV", err, token)
@@ -1649,7 +1639,8 @@ func (h *Handler) ExportModel(rw http.ResponseWriter, r *http.Request) {
 	model.Relationships = nil
 	model.Components = nil
 	// Write model.json to {modelname}/v1.0.0/1.0.0/model.json
-	err = model.WriteModelDefinition(filepath.Join(versionDir, fmt.Sprintf("model.%s", outputFormat)), outputFormat)
+	exportedModel := registry.ModelDefinitionToV1beta2(*model)
+	err = exportedModel.WriteModelDefinition(filepath.Join(versionDir, fmt.Sprintf("model.%s", outputFormat)), outputFormat)
 	if err != nil {
 		h.log.Error(err)
 		writeMeshkitError(rw, ErrExportModel(err, "model definition write"), http.StatusInternalServerError)
@@ -1660,7 +1651,7 @@ func (h *Handler) ExportModel(rw http.ResponseWriter, r *http.Request) {
 
 	for _, comp := range components {
 		_ = comp.ReplaceSVGData("../../")
-		comp.Model = patternutils.ModelV1beta1ToV1beta2(model)
+		comp.Model = exportedModel
 		_, err := comp.WriteComponentDefinition(componentsDir, outputFormat)
 		if err != nil {
 			exportErr := ErrExportModel(err, "component definition write")

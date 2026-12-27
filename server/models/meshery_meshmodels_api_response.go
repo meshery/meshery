@@ -2,10 +2,12 @@ package models
 
 import (
 	"encoding/json"
+	"time"
 
 	models "github.com/meshery/meshkit/models/meshmodel/core/v1beta1"
 	"github.com/meshery/meshkit/models/meshmodel/entity"
-	"github.com/meshery/schemas/models/v1beta1/model"
+	"github.com/meshery/schemas/models/core"
+	"github.com/meshery/schemas/models/v1beta2/model"
 	"github.com/meshery/schemas/models/v1beta3/component"
 )
 
@@ -429,9 +431,50 @@ type DuplicateResponseComponent struct {
 	Duplicates int `json:"duplicates"`
 }
 
+// DuplicateResponseModels is a registered model annotated with its duplicate
+// count. Its wire form is the camelCase v1beta2 model; the snake_case keys the
+// v1beta1 model used are emitted alongside for the same deprecation window as
+// the envelope's page_size and total_count.
 type DuplicateResponseModels struct {
 	model.ModelDefinition
 	Duplicates int `json:"duplicates"`
+}
+
+func (d DuplicateResponseModels) MarshalJSON() ([]byte, error) {
+	type alias DuplicateResponseModels
+	return json.Marshal(struct {
+		alias
+		RegistrantIDLegacy       core.Uuid `json:"connection_id"`
+		ComponentsCountLegacy    int       `json:"components_count"`
+		RelationshipsCountLegacy int       `json:"relationships_count"`
+		CreatedAtLegacy          time.Time `json:"created_at"`
+		UpdatedAtLegacy          time.Time `json:"updated_at"`
+	}{
+		alias:                    alias(d),
+		RegistrantIDLegacy:       d.RegistrantId,
+		ComponentsCountLegacy:    d.ComponentsCount,
+		RelationshipsCountLegacy: d.RelationshipsCount,
+		CreatedAtLegacy:          d.CreatedAt,
+		UpdatedAtLegacy:          d.UpdatedAt,
+	})
+}
+
+// UnmarshalJSON is needed because the embedded ModelDefinition has its own,
+// which would otherwise be promoted and leave Duplicates undecoded.
+func (d *DuplicateResponseModels) UnmarshalJSON(data []byte) error {
+	var raw struct {
+		Duplicates int `json:"duplicates"`
+	}
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return err
+	}
+	var modelDef model.ModelDefinition
+	if err := json.Unmarshal(data, &modelDef); err != nil {
+		return err
+	}
+	d.ModelDefinition = modelDef
+	d.Duplicates = raw.Duplicates
+	return nil
 }
 
 // MeshmodelRegistrantsAPIResponse is the response envelope for the

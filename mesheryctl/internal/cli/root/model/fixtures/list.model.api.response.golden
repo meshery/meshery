@@ -1,6 +1,8 @@
 {
   "page": 0,
+  "pageSize": 1,
   "page_size": 1,
+  "totalCount": 1,
   "total_count": 1,
   "models": [
     {
@@ -17,11 +19,12 @@
         "subType": "",
         "kind": "artifacthub",
         "status": "registered",
-        "created_at": "2026-03-15T14:31:07.389347862Z",
-        "updated_at": "2026-03-15T14:31:07.389347862Z",
-        "deleted_at": null,
+        "createdAt": "2026-03-15T14:31:07.389347862Z",
+        "updatedAt": "2026-03-15T14:31:07.389347862Z",
+        "deletedAt": null,
         "schemaVersion": ""
       },
+      "registrantId": "cf1d6acd-4509-e589-1c1e-3f20f8aaf715",
       "connection_id": "cf1d6acd-4509-e589-1c1e-3f20f8aaf715",
       "category": {
         "id": "639aa59e-5b2d-0c11-92c5-74c5014d41df",
@@ -39,9 +42,13 @@
         "svgWhite": "ui/public/static/img/meshmodels/amd-gpu/white/amd-gpu-white.svg"
       },
       "model": { "version": "0.21.0" },
+      "componentsCount": 6,
       "components_count": 6,
+      "relationshipsCount": 0,
       "relationships_count": 0,
+      "createdAt": "2026-03-15T14:31:07.731548275Z",
       "created_at": "2026-03-15T14:31:07.731548275Z",
+      "updatedAt": "2026-03-15T14:31:07.731548275Z",
       "updated_at": "2026-03-15T14:31:07.731548275Z",
       "components": null,
       "relationships": null,

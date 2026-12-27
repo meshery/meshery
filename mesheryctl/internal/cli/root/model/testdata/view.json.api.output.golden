@@ -8,16 +8,21 @@
   "registrant": {
     "id": "cf1d6acd-4509-e589-1c1e-3f20f8aaf715",
     "name": "Artifact Hub",
+    "credentialId": null,
     "type": "registry",
     "subType": "",
     "kind": "artifacthub",
+    "modelReference": null,
     "status": "registered",
-    "created_at": "2026-03-15T14:31:07.389347862Z",
-    "updated_at": "2026-03-15T14:31:07.389347862Z",
-    "deleted_at": null,
-    "schemaVersion": ""
+    "owner": null,
+    "createdAt": "2026-03-15T14:31:07.389347862Z",
+    "updatedAt": "2026-03-15T14:31:07.389347862Z",
+    "deletedAt": null,
+    "schemaVersion": "",
+    "styles": null,
+    "organizationId": "00000000-0000-0000-0000-000000000000"
   },
-  "connection_id": "cf1d6acd-4509-e589-1c1e-3f20f8aaf715",
+  "registrantId": "cf1d6acd-4509-e589-1c1e-3f20f8aaf715",
   "category": {
     "id": "639aa59e-5b2d-0c11-92c5-74c5014d41df",
     "name": "category-test-0"
@@ -36,10 +41,10 @@
   "model": {
     "version": "0.21.0"
   },
-  "components_count": 6,
-  "relationships_count": 0,
-  "created_at": "2026-03-15T14:31:07.731548275Z",
-  "updated_at": "2026-03-15T14:31:07.731548275Z",
+  "componentsCount": 6,
+  "relationshipsCount": 0,
+  "createdAt": "2026-03-15T14:31:07.731548275Z",
+  "updatedAt": "2026-03-15T14:31:07.731548275Z",
   "components": null,
   "relationships": null
 }

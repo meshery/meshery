@@ -58,19 +58,19 @@ func TestModelCount(t *testing.T) {
 		{
 			name:           "displays total model count from first page",
 			statusCode:     http.StatusOK,
-			responseBody:   `{"page":0,"page_size":1,"total_count":42,"models":[]}`,
+			responseBody:   `{"page":0,"pageSize":1,"page_size":1,"totalCount":42,"total_count":42,"models":[]}`,
 			expectedOutput: "Total number of models: 42\n",
 		},
 		{
-			name:           "displays zero when total_count is omitted",
+			name:           "displays zero when totalCount is omitted",
 			statusCode:     http.StatusOK,
-			responseBody:   `{"page":0,"page_size":1,"models":[]}`,
+			responseBody:   `{"page":0,"pageSize":1,"page_size":1,"models":[]}`,
 			expectedOutput: "No models found\n",
 		},
 		{
-			name:           "displays zero when total_count is null",
+			name:           "displays zero when totalCount is null",
 			statusCode:     http.StatusOK,
-			responseBody:   `{"page":0,"page_size":1,"total_count":null,"models":[]}`,
+			responseBody:   `{"page":0,"pageSize":1,"page_size":1,"totalCount":null,"total_count":null,"models":[]}`,
 			expectedOutput: "No models found\n",
 		},
 		{
