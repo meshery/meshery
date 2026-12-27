@@ -20,6 +20,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 
@@ -84,12 +85,8 @@ mesheryctl perf profile test --view
 			return utils.ErrLoadConfig(err)
 		}
 
-		// handles spaces in args if quoted args passed
-		for i, arg := range args {
-			args[i] = strings.ReplaceAll(arg, " ", "%20")
-		}
 		// Merge args to get profile-name
-		searchString = strings.Join(args, "%20")
+		searchString = strings.Join(args, " ")
 
 		profiles, _, err := fetchPerformanceProfiles(mctlCfg.GetBaseMesheryURL(), searchString, pageSize, pageNumber-1)
 		if err != nil {
@@ -171,17 +168,17 @@ func fetchPerformanceProfiles(baseURL, searchString string, pageSize, pageNumber
 	// as an empty page, but would leave a pointer nil for the next line to crash on.
 	var response perfprofile.PerformanceProfilePage
 
-	url := baseURL + "/api/performance/profiles"
+	endpoint := baseURL + "/api/performance/profiles"
 
 	// update the url
-	url = fmt.Sprintf("%s?pagesize=%d&page=%d", url, pageSize, pageNumber)
+	endpoint = fmt.Sprintf("%s?pagesize=%d&page=%d", endpoint, pageSize, pageNumber)
 	if searchString != "" {
-		url = url + "&search=" + searchString
+		endpoint = endpoint + "&search=" + url.QueryEscape(searchString)
 	}
 
 	// utils.Log.Debug(url)
 
-	req, err := utils.NewRequest("GET", url, nil)
+	req, err := utils.NewRequest("GET", endpoint, nil)
 	if err != nil {
 		return nil, 0, err
 	}

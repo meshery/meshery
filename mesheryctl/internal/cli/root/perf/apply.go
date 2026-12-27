@@ -298,11 +298,10 @@ mesheryctl perf apply meshery-profile-new --url "https://google.com" --header "A
 		}
 
 		profileName = strings.Join(args, " ")
-		searchTerm := strings.ReplaceAll(profileName, " ", "%20")
 
 		// Check if the profile name is valid, if not prompt the user to create a new one
 		utils.Log.Debug("Fetching performance profile")
-		profiles, err := fetchAllPerformanceProfiles(mctlCfg.GetBaseMesheryURL(), searchTerm)
+		profiles, err := fetchAllPerformanceProfiles(mctlCfg.GetBaseMesheryURL(), profileName)
 		if err != nil {
 			return err
 		}
