@@ -339,35 +339,55 @@ with a Role and a RoleBinding in the same namespace. If you've already
 rolled back and you're getting a 403, you can still do a `helm upgrade` to
 the very version you just rolled back to.
 
+If you enabled
+[`persistence`]({{< ref "installation/kubernetes/helm.md#keeping-the-database-in-a-persistent-volume" >}}),
+check for connection deletion records **before** you roll back. The PVC is
+kept across the rollback, so the older Server opens a database that a newer
+version has written to, and `helm rollback` starts that older Server as part
+of the rollback. Deleting a connection keeps a deletion record (status
+`deleted`, with `deleted_at` set for API deletions) so that rediscovery does
+not recreate it, and current Server builds hide that record from listings,
+the status summary and operational lookups. An older build reading the same
+database may not apply those filters, so it can list the deleted connection
+again even though its environment mappings and linked Kubernetes context are
+already gone.
+
+Stop the Server first, so nothing serves traffic while you check, and wait
+for its pod to go away:
+
+```bash
+kubectl scale deployment/meshery --namespace meshery --replicas=0
+kubectl rollout status deployment/meshery --namespace meshery --timeout=120s
+```
+
+Then check the `connections` table in `mesherydb.sql` on the volume (the
+file sits at the root of the volume, which the Server pod mounts at
+`/home/appuser/.meshery/config` unless `env.USER_DATA_FOLDER` is set):
+
+```bash
+sqlite3 mesherydb.sql "SELECT id, name, status, deleted_at FROM connections WHERE deleted_at IS NOT NULL OR status = 'deleted';"
+```
+
+If the query returns rows, reconcile or replace that data while the Server
+is still stopped, instead of letting the older Server resurrect deleted
+connections. Restoring a pre-upgrade backup also needs care: it discards
+deletion decisions made after the backup was taken, so those connections
+have to be deleted again after the rollback.
+
+Only once that check is done — or straight away, if `persistence` is not
+enabled — roll back. The rollback reapplies the older release's manifest,
+which starts the Server again:
+
 ```bash
 helm rollback meshery "$revision" -n meshery
 ```
 
-Rolling back the Server is low-risk for data: durable state lives with your
-Remote Provider, and the local database is a rebuildable cache. If you enabled
-[`persistence`]({{< ref "installation/kubernetes/helm.md#keeping-the-database-in-a-persistent-volume" >}}),
-the PVC is kept, so the older Server opens a database that a newer version has
-written to. This may not work. Back up the volume before you upgrade. Three more notes:
+Rolling back the Server is otherwise low-risk for data: durable state lives
+with your Remote Provider, and the local database is a rebuildable cache.
+With `persistence` enabled the older Server opens a database that a newer
+version has written to, which may not work, so back up the volume before
+you upgrade. Two more notes:
 
-- Check for connection deletion records before the rolled-back Server serves
-  traffic. Deleting a connection keeps a deletion record (status `deleted`,
-  with `deleted_at` set for API deletions) so that rediscovery does not
-  recreate it, and current Server builds hide that record from listings, the
-  status summary and operational lookups. An older build reading the same
-  database may not apply those filters, so it can list the deleted connection
-  again even though its environment mappings and linked Kubernetes context
-  are already gone. With the Server stopped, check the `connections` table
-  in `mesherydb.sql` on the volume:
-
-  ```bash
-  sqlite3 mesherydb.sql "SELECT id, name, status, deleted_at FROM connections WHERE deleted_at IS NOT NULL OR status = 'deleted';"
-  ```
-
-  If the query returns rows, reconcile or replace that data before the older
-  Server serves traffic instead of letting it resurrect deleted connections.
-  Restoring a pre-upgrade backup also needs care: it discards deletion
-  decisions made after the backup was taken, so those connections have to be
-  deleted again after the rollback.
 - The Operator follows the Server: after a rollback, the Server re-applies the
   operator chart it resolves for the rolled-back release. Rolling back far
   enough that the Server would name a chart older than the minimum deployable
