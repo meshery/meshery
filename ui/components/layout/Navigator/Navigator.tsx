@@ -29,6 +29,7 @@ import {
   CONFIGURATION,
   DASHBOARD,
   CATALOG,
+  DESIGN,
   LIFECYCLE,
   SERVICE_MESH,
   TOGGLER,
@@ -152,7 +153,7 @@ const resolveNavigatorComponents = ({
   currentPath,
 }) => {
   const designPersistenceEnabled = Boolean(
-    providerUiAccessControl?.providerPayload?.providerCapabilities?.some(
+    providerUiAccessControl?.providerCapabilities?.some(
       (capability) => capability.feature === 'persist-meshery-patterns',
     ),
   );
@@ -177,10 +178,10 @@ const resolveNavigatorComponents = ({
 
     if (category.id === CONFIGURATION) {
       const children = category.children?.map((child) => {
-        if (child.id === 'Designs') {
+        if (child.id === DESIGN) {
           return {
             ...child,
-            show: designPersistenceEnabled,
+            show: child.show !== false && designPersistenceEnabled,
           };
         }
 

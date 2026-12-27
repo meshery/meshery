@@ -9,10 +9,14 @@ const stateContainer: {
   isDrawerCollapsed: boolean;
   catalogVisibility: boolean;
   meshAdapters: any[];
+  capabilities: { feature: string; endpoint: string }[];
+  designShow?: boolean;
 } = {
   isDrawerCollapsed: false,
   catalogVisibility: true,
   meshAdapters: [],
+  capabilities: [],
+  designShow: undefined,
 };
 
 vi.mock('react-redux', () => ({
@@ -101,11 +105,13 @@ vi.mock('../../../css/disableComponent.styles', () => ({
 
 vi.mock('../../../utils/disabledComponents', () => ({
   ProviderUiAccessControl: class {
-    constructor(_caps: any) {}
+    providerCapabilities: any[];
+    constructor(payload: any) {
+      this.providerCapabilities = Array.isArray(payload?.capabilities) ? payload.capabilities : [];
+    }
     isNavigatorComponentEnabled() {
       return true;
     }
-    providerCapabilities = [];
   },
 }));
 
@@ -113,6 +119,7 @@ vi.mock('../../../constants/navigator', () => ({
   CONFIGURATION: 'CONFIGURATION',
   DASHBOARD: 'DASHBOARD',
   CATALOG: 'CATALOG',
+  DESIGN: 'design',
   LIFECYCLE: 'LIFECYCLE',
   SERVICE_MESH: 'SERVICE_MESH',
   TOGGLER: 'TOGGLER',
@@ -197,6 +204,7 @@ vi.mock('@/rtk-query/user', () => ({
     Promise.resolve({
       data: {
         providerUrl: '',
+        capabilities: stateContainer.capabilities,
         extensions: {
           navigator: [
             {
@@ -266,11 +274,12 @@ vi.mock('./navigatorComponents', () => ({
       submenu: true,
       children: [
         {
-          id: 'Designs',
+          id: 'design',
           title: 'Designs',
           icon: <span data-testid="design-icon">d</span>,
           href: '/configuration/designs',
           link: true,
+          ...(stateContainer.designShow !== undefined ? { show: stateContainer.designShow } : {}),
         },
         {
           id: 'CATALOG',
@@ -293,6 +302,8 @@ describe('Navigator', () => {
     stateContainer.isDrawerCollapsed = false;
     stateContainer.catalogVisibility = true;
     stateContainer.meshAdapters = [];
+    stateContainer.capabilities = [];
+    stateContainer.designShow = undefined;
   });
 
   it('renders the sidebar drawer wrapper and logo', () => {
@@ -368,5 +379,42 @@ describe('Navigator', () => {
     expect(kanvasIcon.style.transform).toBe('');
     expect(kanvasIcon.style.top).toBe('');
     expect(kanvasIcon.style.right).toBe('');
+  });
+
+  it('hides the Designs item when persist-meshery-patterns capability is absent', async () => {
+    stateContainer.capabilities = [];
+    render(<Navigator />);
+    const configRow = await screen.findByTestId('CONFIGURATION');
+
+    fireEvent.click(configRow);
+
+    expect(screen.getByTestId('CATALOG')).toBeInTheDocument();
+    expect(screen.queryByTestId('design')).not.toBeInTheDocument();
+  });
+
+  it('shows the Designs item when persist-meshery-patterns capability is present', async () => {
+    stateContainer.capabilities = [
+      { feature: 'persist-meshery-patterns', endpoint: '/api/pattern' },
+    ];
+    render(<Navigator />);
+    const configRow = await screen.findByTestId('CONFIGURATION');
+
+    fireEvent.click(configRow);
+
+    expect(screen.getByTestId('design')).toBeInTheDocument();
+  });
+
+  it('keeps Designs hidden when show is false even with capability present', async () => {
+    stateContainer.designShow = false;
+    stateContainer.capabilities = [
+      { feature: 'persist-meshery-patterns', endpoint: '/api/pattern' },
+    ];
+    render(<Navigator />);
+    const configRow = await screen.findByTestId('CONFIGURATION');
+
+    fireEvent.click(configRow);
+
+    expect(screen.getByTestId('CATALOG')).toBeInTheDocument();
+    expect(screen.queryByTestId('design')).not.toBeInTheDocument();
   });
 });
