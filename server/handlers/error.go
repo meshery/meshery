@@ -1107,7 +1107,7 @@ func ErrTelemetryPrometheusAuth(err error) error {
 func ErrTelemetryPrometheusQuery(err error) error {
 	queryErr := errors.New(ErrTelemetryPrometheusQueryCode, errors.Alert, []string{"Prometheus rejected the query"}, []string{"Prometheus rejected the query"}, []string{"The PromQL expression is invalid.", "Prometheus cannot run the query for the requested time range and step."}, []string{"Correct the query, time range, or step that the message describes, then retry."})
 	queryErr.ShortDescription = []string{fmt.Sprintf("Prometheus rejected the query: %s", err)}
-	queryErr.LongDescription = queryErr.ShortDescription
+	queryErr.LongDescription = []string{fmt.Sprintf("Prometheus rejected the query: %s", err)}
 	return queryErr
 }
 
