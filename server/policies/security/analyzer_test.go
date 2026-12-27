@@ -117,6 +117,7 @@ func TestAnalyze_GuardsWildcardsAndSerialization(t *testing.T) {
 	}
 
 	// Built-in Group and User subjects resolving to ServiceAccounts.
+	devSAID := "00000000-0000-4000-8000-000000000064"
 	for _, sub := range []map[string]interface{}{
 		{"kind": "Group", "name": "system:serviceaccounts:prod"},
 		{"kind": "User", "name": "system:serviceaccount:prod:app-sa"},
@@ -129,12 +130,34 @@ func TestAnalyze_GuardsWildcardsAndSerialization(t *testing.T) {
 				"subjects": []interface{}{sub},
 			}, false),
 			makeComp("00000000-0000-4000-8000-000000000062", "ServiceAccount", "app-sa", map[string]interface{}{"metadata": map[string]interface{}{"name": "app-sa", "namespace": "prod"}}, false),
+			makeComp(devSAID, "ServiceAccount", "app-sa", map[string]interface{}{"metadata": map[string]interface{}{"name": "app-sa", "namespace": "dev"}}, false),
 			makeComp("00000000-0000-4000-8000-000000000063", "Pod", "app", map[string]interface{}{"metadata": map[string]interface{}{"name": "app", "namespace": "prod"}, "spec": map[string]interface{}{"serviceAccountName": "app-sa"}}, false),
 		}})
 		want := []string{"Role/w", "RoleBinding/rb", "ServiceAccount/app-sa", "Pod/app"}
 		if len(res.Findings) != 1 || res.Findings[0].BlastRadius != 3 || !reflect.DeepEqual(res.Findings[0].Path, want) {
 			t.Fatalf("subject %v: got %+v, want blast=3 path=%v", sub, res.Findings, want)
 		}
+		for _, id := range res.Findings[0].ComponentIDs {
+			if id == devSAID {
+				t.Fatalf("subject %v matched dev ServiceAccount: %+v", sub, res.Findings[0].ComponentIDs)
+			}
+		}
+	}
+
+	// Bare system:serviceaccounts matches ServiceAccounts across namespaces while keeping the binding's scope.
+	bare := Analyze(design.PatternFile{Components: []*component.ComponentDefinition{
+		makeComp("00000000-0000-4000-8000-000000000060", "ClusterRole", "w", map[string]interface{}{"metadata": map[string]interface{}{"name": "w"}, "rules": wildcardRules()}, false),
+		makeComp("00000000-0000-4000-8000-000000000061", "RoleBinding", "rb", map[string]interface{}{
+			"metadata": map[string]interface{}{"name": "rb", "namespace": "prod"},
+			"roleRef":  map[string]interface{}{"kind": "ClusterRole", "name": "w"},
+			"subjects": []interface{}{map[string]interface{}{"kind": "Group", "name": "system:serviceaccounts"}},
+		}, false),
+		makeComp("00000000-0000-4000-8000-000000000062", "ServiceAccount", "app-sa", map[string]interface{}{"metadata": map[string]interface{}{"name": "app-sa", "namespace": "prod"}}, false),
+		makeComp(devSAID, "ServiceAccount", "dev-sa", map[string]interface{}{"metadata": map[string]interface{}{"name": "dev-sa", "namespace": "dev"}}, false),
+		makeComp("00000000-0000-4000-8000-000000000063", "Pod", "app", map[string]interface{}{"metadata": map[string]interface{}{"name": "app", "namespace": "prod"}, "spec": map[string]interface{}{"serviceAccountName": "app-sa"}}, false),
+	}})
+	if len(bare.Findings) != 1 || bare.Findings[0].Severity != SeverityHigh || bare.Findings[0].Scope != "namespace:prod" || bare.Findings[0].BlastRadius != 4 {
+		t.Fatalf("bare system:serviceaccounts: got %+v, want high namespace:prod blast=4", bare.Findings)
 	}
 
 	// Unpatched graph edge must not bind a mismatched RoleBinding; witness path stays on one branch;

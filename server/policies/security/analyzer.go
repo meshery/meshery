@@ -213,6 +213,9 @@ func bindingMatchesSA(b, sa *component.ComponentDefinition) (bool, bool) {
 		sub := asMap(item)
 		kind, name := asString(sub["kind"]), asString(sub["name"])
 		if kind == "Group" {
+			if name == "system:serviceaccounts" {
+				return true, true
+			}
 			if ns, ok := strings.CutPrefix(name, "system:serviceaccounts:"); ok && ns == compNamespace(sa) {
 				return true, true
 			}
