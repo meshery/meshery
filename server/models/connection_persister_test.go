@@ -588,6 +588,25 @@ func TestStatusOnlyDeletedConnectionBlocksBackgroundWrites(t *testing.T) {
 		t.Fatalf("metadata = %v, want pinned untouched", stored.Metadata)
 	}
 
+	// Explicit re-creation restores a status-only deletion too, and an
+	// omitted status becomes empty instead of retaining "deleted".
+	resaved, err := cp.SaveConnection(&connections.Connection{
+		ID:             saved.ID,
+		Name:           "prometheus",
+		Kind:           "prometheus",
+		ConnectionType: "observability",
+		Metadata:       map[string]interface{}{"url": "http://prometheus:9090"},
+	})
+	if err != nil {
+		t.Fatalf("explicit re-save after status-only delete: %v", err)
+	}
+	if resaved.Status == connections.DELETED || resaved.DeletedAt.Valid {
+		t.Fatalf("resaved status/deleted_at = %q/%v, want not deleted/unset", resaved.Status, resaved.DeletedAt)
+	}
+	if _, err := cp.GetConnection(saved.ID, ""); err != nil {
+		t.Fatalf("GetConnection after explicit restore: %v", err)
+	}
+
 	// API-delete record: rejected status update errors too.
 	if _, err := cp.DeleteConnectionById(saved.ID); err != nil {
 		t.Fatalf("api delete: %v", err)

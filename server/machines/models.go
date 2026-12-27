@@ -2,6 +2,7 @@ package machines
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sync"
 	"time"
@@ -233,14 +234,25 @@ var discoveryManagedStatuses = []connections.ConnectionStatus{
 	connections.NOTFOUND,
 }
 
+// ErrAutoRegistrationSkipped reports that a background auto-registration
+// Register/Connect was not applied because the stored status left the
+// managed set (for example the user deleted the connection) before the
+// conditional write-back. Callers must not run success effects (deleting
+// the MeshSync resource, publishing "Auto Registered") for it. A
+// background Discovery that is skipped this way still reports no event
+// and no error, as before.
+var ErrAutoRegistrationSkipped = errors.New("auto-registration skipped: stored connection status is no longer managed")
+
 // autoRegisterManagedStatuses are the stored statuses a background
 // auto-registration Register/Connect may move a connection out of: every
-// status except deleted. Rediscovery reconnecting a disconnected or
+// status except deleted, including the empty status an explicit
+// re-creation with an omitted status stores. Rediscovery reconnecting a disconnected or
 // ignored connection keeps working as before, but a delete landing
 // between the auto-registration precheck and this write-back (status
 // "deleted" from the Connections table, deleted_at unset) must not be
 // overwritten back to registered/connected.
 var autoRegisterManagedStatuses = []connections.ConnectionStatus{
+	"",
 	connections.DISCOVERED,
 	connections.REGISTERED,
 	connections.CONNECTED,
@@ -584,6 +596,9 @@ func (sm *StateMachine) SendEvent(ctx context.Context, eventType EventType, payl
 				// built for a connection this send did not move and the
 				// reporting path drops a nil event.
 				rollback()
+				if originalEventType != Discovery {
+					return nil, ErrAutoRegistrationSkipped
+				}
 				return nil, nil
 			} else {
 				connection = updated

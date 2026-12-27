@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/md5"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"maps"
 	"net/http"
@@ -306,6 +307,11 @@ func (arh *AutoRegistrationHelper) handleRegistration(sysID *core.Uuid, data mod
 			}
 
 			_, err = machineInst.SendEvent(ctx, machines.Register, connectionPayload)
+			if errors.Is(err, machines.ErrAutoRegistrationSkipped) {
+				// Deleted (or otherwise unmanaged) before the write-back:
+				// do not proceed to Connect or any success effect.
+				continue
+			}
 			// If connection does not exist, transition to next states because in the "connect" event the connection will get created.
 			if err != nil && !IsConnectionUpdateErr(err) {
 				continue
@@ -314,6 +320,11 @@ func (arh *AutoRegistrationHelper) handleRegistration(sysID *core.Uuid, data mod
 				return
 			}
 			event, err := machineInst.SendEvent(ctx, machines.Connect, connectionPayload)
+			if errors.Is(err, machines.ErrAutoRegistrationSkipped) {
+				// Skipped, not registered: keep the MeshSync resource and
+				// do not publish an "Auto Registered" success event.
+				continue
+			}
 			if err != nil {
 				if arh.isStopping() {
 					return

@@ -197,7 +197,8 @@ func (cp *ConnectionPersister) getConnectionsStatusSummary() (*map[schemasConnec
 // change; a row stored without one has it filled in. An ID stored as another
 // kind is refused with ErrConnectionKindConflict.
 //
-// The one exception is a soft-deleted row: SaveConnection is the explicit
+// The one exception is a deletion record (API soft delete, or
+// Connections-table status "deleted"): SaveConnection is the explicit
 // re-creation path (a re-imported kubeconfig, a connection added again), so
 // it clears the deletion record and takes the supplied status (an omitted
 // status clears the retained "deleted" status, as a fresh insert would).
@@ -235,11 +236,13 @@ func (cp *ConnectionPersister) saveConnection(connection *connections.Connection
 		// writer commits in between.
 		//
 		if resurrectDeleted {
-			// Explicit re-creation: clear the deletion record, taking the
-			// supplied status; an omitted status becomes empty, exactly as
-			// a fresh insert would store, never the retained "deleted".
+			// Explicit re-creation: clear either deletion record (API
+			// soft delete sets deleted_at; Connections-table delete sets
+			// only status "deleted"), taking the supplied status; an
+			// omitted status becomes empty, exactly as a fresh insert
+			// would store, never the retained "deleted".
 			if err := tx.Model(&connections.Connection{}).
-				Where("id = ? AND deleted_at IS NOT NULL", connection.ID).
+				Where("id = ? AND (deleted_at IS NOT NULL OR status = ?)", connection.ID, connections.DELETED).
 				UpdateColumns(map[string]any{
 					"deleted_at": nil,
 					"status":     connection.Status,
