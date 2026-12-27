@@ -73,4 +73,28 @@ describe('ConnectionWizardModal', () => {
 
     expect(useGetConnectionDefinitionsQuerySpy).toHaveBeenCalledWith({}, { skip: true });
   });
+
+  it('resets the wizard when isOpen transitions from true to false', () => {
+    const resetSpy = vi.fn();
+    useConnectionWizardSpy.mockReturnValue({
+      ctx: { data: {} },
+      steps: [],
+      activeStep: 0,
+      renderStepContent: () => null,
+      handleNext: () => {},
+      handleBack: () => {},
+      canProceed: true,
+      isSubmitting: false,
+      isTransitioning: false,
+      completedSteps: new Set(),
+      reset: resetSpy,
+      resetWizard: () => {},
+    });
+
+    const { rerender } = render(<ConnectionWizardModal isOpen={true} onClose={() => {}} />);
+    expect(resetSpy).not.toHaveBeenCalled();
+
+    rerender(<ConnectionWizardModal isOpen={false} onClose={() => {}} />);
+    expect(resetSpy).toHaveBeenCalledTimes(1);
+  });
 });

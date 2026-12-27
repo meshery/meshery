@@ -244,4 +244,41 @@ describe('HeaderMenu', () => {
     expect(setAttribute).toHaveBeenCalledWith('download', 'auth.json');
     createElementSpy.mockRestore();
   });
+
+  it('deduplicates getUser error notifications and resets after a successful fetch', () => {
+    const firstError = { data: 'first failure' };
+    getLoggedInUserState.isSuccess = false;
+    getLoggedInUserState.isError = true;
+    getLoggedInUserState.error = firstError;
+
+    const { rerender } = render(<HeaderMenu />);
+    expect(notifyMock).toHaveBeenCalledTimes(1);
+    expect(notifyMock).toHaveBeenLastCalledWith({
+      message: 'Error fetching user',
+      event_type: 'error',
+      details: 'first failure',
+    });
+
+    // Re-rendering with the same error reference must not re-notify.
+    rerender(<HeaderMenu />);
+    expect(notifyMock).toHaveBeenCalledTimes(1);
+
+    // A distinct error object triggers a new notification.
+    const secondError = { data: 'second failure' };
+    getLoggedInUserState.error = secondError;
+    rerender(<HeaderMenu />);
+    expect(notifyMock).toHaveBeenCalledTimes(2);
+
+    // A successful fetch resets lastNotifiedErrorRef so replaying secondError later notifies again.
+    getLoggedInUserState.isError = false;
+    getLoggedInUserState.isSuccess = true;
+    getLoggedInUserState.error = null;
+    rerender(<HeaderMenu />);
+
+    getLoggedInUserState.isSuccess = false;
+    getLoggedInUserState.isError = true;
+    getLoggedInUserState.error = secondError;
+    rerender(<HeaderMenu />);
+    expect(notifyMock).toHaveBeenCalledTimes(3);
+  });
 });

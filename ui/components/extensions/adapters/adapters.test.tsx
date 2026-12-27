@@ -272,4 +272,17 @@ describe('Adapters component', () => {
     expect(istioSwitch).not.toBeDisabled();
     expect(istioSwitch).toBeChecked();
   });
+
+  it('syncs adapters only once on mount across rerenders', async () => {
+    let rerender!: (ui: React.ReactElement) => void;
+    await act(async () => {
+      ({ rerender } = render(<Adapters />));
+    });
+    expect(fetchSystemSyncMock).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      rerender(<Adapters />);
+    });
+    expect(fetchSystemSyncMock).toHaveBeenCalledTimes(1);
+  });
 });
