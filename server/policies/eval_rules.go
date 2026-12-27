@@ -711,6 +711,9 @@ func objectSubset(toValue, fromValue interface{}) bool {
 	if fromValue == nil {
 		return true
 	}
+	if isNilValue(fromValue) {
+		return true
+	}
 	fromMap, fromOk := asStringInterfaceMap(fromValue)
 	toMap, toOk := asStringInterfaceMap(toValue)
 	if fromOk && toOk {
@@ -732,7 +735,7 @@ func objectSubset(toValue, fromValue interface{}) bool {
 			return false
 		}
 		for i, fv := range fromSlice {
-			if !objectSubset(toSlice[i], fv) {
+			if !jsonEquivalent(toSlice[i], fv) {
 				return false
 			}
 		}

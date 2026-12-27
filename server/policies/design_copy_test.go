@@ -131,6 +131,36 @@ func TestObjectSubsetPreservesTypedMaps(t *testing.T) {
 	if !objectSubset(typedNested, decodedNested) || !objectSubset(decodedNested, typedNested) {
 		t.Fatal("expected nested typed maps and slices to match their JSON-decoded representation")
 	}
+
+	type labels struct {
+		App string `json:"app"`
+	}
+	if !objectSubset(map[string]interface{}{"app": "web", "tier": "frontend"}, labels{App: "web"}) {
+		t.Fatal("expected a JSON-shaped typed struct to match a map subset")
+	}
+
+	var nilLabels map[string]string
+	if !objectSubset(map[string]interface{}{"app": "web"}, nilLabels) {
+		t.Fatal("expected a typed nil map source to preserve wildcard subset behavior")
+	}
+	var nilValues []string
+	if !objectSubset([]interface{}{"web"}, nilValues) {
+		t.Fatal("expected a typed nil slice source to preserve wildcard subset behavior")
+	}
+}
+
+func TestObjectSubsetComparesSliceElementsByJSONEquality(t *testing.T) {
+	source := []interface{}{map[string]interface{}{"name": "web"}}
+	targetWithExtra := []interface{}{map[string]interface{}{"name": "web", "extra": true}}
+	if objectSubset(targetWithExtra, source) {
+		t.Fatal("expected array elements to require exact JSON equality")
+	}
+
+	sourceTyped := []map[string]string{{"name": "web"}}
+	targetTyped := []interface{}{map[string]interface{}{"name": "web"}}
+	if !objectSubset(targetTyped, sourceTyped) {
+		t.Fatal("expected typed slice elements to match JSON-decoded elements")
+	}
 }
 
 func TestToContainsFromMatchesEquivalentTypedSlices(t *testing.T) {

@@ -60,18 +60,51 @@ func objectGetNested(obj interface{}, path []string, defaultValue interface{}) i
 // asStringInterfaceMap normalizes string-keyed maps into map[string]interface{}.
 func asStringInterfaceMap(v interface{}) (map[string]interface{}, bool) {
 	value := reflect.ValueOf(v)
-	if !value.IsValid() || value.Kind() != reflect.Map || value.Type().Key().Kind() != reflect.String {
+	if !value.IsValid() {
 		return nil, false
 	}
-	if value.IsNil() {
-		return nil, true
+	for value.Kind() == reflect.Pointer {
+		if value.IsNil() {
+			return nil, true
+		}
+		value = value.Elem()
 	}
-	out := make(map[string]interface{}, value.Len())
-	iter := value.MapRange()
-	for iter.Next() {
-		out[iter.Key().String()] = iter.Value().Interface()
+	if value.Kind() == reflect.Map && value.Type().Key().Kind() == reflect.String {
+		if value.IsNil() {
+			return nil, true
+		}
+		out := make(map[string]interface{}, value.Len())
+		iter := value.MapRange()
+		for iter.Next() {
+			out[iter.Key().String()] = iter.Value().Interface()
+		}
+		return out, true
 	}
-	return out, true
+	if value.Kind() == reflect.Struct {
+		encoded, err := json.Marshal(value.Interface())
+		if err != nil {
+			return nil, false
+		}
+		var out map[string]interface{}
+		if err := json.Unmarshal(encoded, &out); err != nil {
+			return nil, false
+		}
+		return out, true
+	}
+	return nil, false
+}
+
+func isNilValue(v interface{}) bool {
+	value := reflect.ValueOf(v)
+	if !value.IsValid() {
+		return true
+	}
+	switch value.Kind() {
+	case reflect.Chan, reflect.Func, reflect.Interface, reflect.Map, reflect.Pointer, reflect.Slice:
+		return value.IsNil()
+	default:
+		return false
+	}
 }
 
 func asInterfaceSlice(v interface{}) ([]interface{}, bool) {
