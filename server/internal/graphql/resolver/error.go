@@ -83,14 +83,16 @@ func ErrInvalidOAMType() error {
 }
 
 func ErrUnsupportedDescribeKind(kind string) error {
-	return errors.New(
+	e := errors.New(
 		ErrUnsupportedDescribeKindCode,
 		errors.Alert,
-		[]string{fmt.Sprintf("kubectl describe does not support the resource kind %q", kind)},
-		[]string{"the requested kind is not one of the Kubernetes kinds that can be described"},
+		[]string{"Unsupported resource kind for kubectl describe"},
+		[]string{"The requested kind is not one of the Kubernetes kinds that can be described"},
 		[]string{"The kind is a custom resource or a kind that has no describer."},
 		[]string{"Describe a built-in Kubernetes kind such as Pod, Deployment or Service."},
 	)
+	e.ShortDescription = []string{fmt.Sprintf("kubectl describe does not support the resource kind %q", kind)}
+	return e
 }
 
 func ErrKubectlDescribe(err error) error {

@@ -8403,7 +8403,8 @@
       },
       "numericCode": "1540",
       "severity": "alert",
-      "longDescription": "the requested kind is not one of the Kubernetes kinds that can be described",
+      "shortDescription": "Unsupported resource kind for kubectl describe",
+      "longDescription": "The requested kind is not one of the Kubernetes kinds that can be described",
       "probableCause": [
         "The kind is a custom resource or a kind that has no describer."
       ],

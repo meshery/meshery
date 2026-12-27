@@ -4737,8 +4737,8 @@
         "name": "ErrUnsupportedDescribeKindCode",
         "code": "1540",
         "severity": "Alert",
-        "long_description": "the requested kind is not one of the Kubernetes kinds that can be described",
-        "short_description": "",
+        "long_description": "The requested kind is not one of the Kubernetes kinds that can be described",
+        "short_description": "Unsupported resource kind for kubectl describe",
         "probable_cause": "The kind is a custom resource or a kind that has no describer.",
         "suggested_remediation": "Describe a built-in Kubernetes kind such as Pod, Deployment or Service."
       }
