@@ -464,6 +464,9 @@ func ErrFileRead(err error) error {
 }
 
 func ErrCreatingRequest(err error) error {
+	if errors.GetCode(err) == ErrInactiveTokenCode {
+		return err
+	}
 	return errors.New(ErrCreatingRequestCode, errors.Fatal,
 		[]string{"Error occurred while making an HTTP request."},
 		[]string{err.Error()},
@@ -746,6 +749,9 @@ func ErrReadToken(err error) error {
 }
 
 func ErrRequestResponse(err error) error {
+	if errors.GetCode(err) == ErrInactiveTokenCode {
+		return err
+	}
 	return errors.New(ErrRequestResponseCode, errors.Alert,
 		[]string{"Failed to handle request"},
 		[]string{"Unable to create a response from request: " + err.Error()},

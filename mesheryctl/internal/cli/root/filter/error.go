@@ -63,6 +63,9 @@ func formatErrorWithReference(subCmdUsed string) string {
 }
 
 func ErrFetchFilter(err error) error {
+	if errors.GetCode(err) == utils.ErrInactiveTokenCode {
+		return err
+	}
 	return errors.New(
 		ErrFetchFilterCode,
 		errors.Alert,
@@ -125,6 +128,9 @@ func ErrInvalidFilterCommand(invalidCmd string, subCmdUsed string) error {
 }
 
 func ErrExportFilter(err error, filterNameOrID string, subCmdUsed string) error {
+	if errors.GetCode(err) == utils.ErrInactiveTokenCode {
+		return err
+	}
 	e := errors.New(ErrExportFilterCode, errors.Alert,
 		[]string{"Failed to export filter"},
 		[]string{"failed to download the WASM file of filter"},
@@ -159,6 +165,9 @@ func ErrFilterFileExists(path string, subCmdUsed string) error {
 // ErrCloneFilter keeps the message the server or the request sent back
 // (carried by cause), such as a missing filter.
 func ErrCloneFilter(cause error, filterNameOrID string, subCmdUsed string) error {
+	if errors.GetCode(cause) == utils.ErrInactiveTokenCode {
+		return cause
+	}
 	e := errors.New(ErrCloneFilterCode, errors.Alert,
 		[]string{"Failed to clone filter"},
 		[]string{"Meshery Server could not clone filter"},

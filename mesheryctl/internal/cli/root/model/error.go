@@ -5,6 +5,7 @@ import (
 
 	goerrors "errors"
 
+	"github.com/meshery/meshery/mesheryctl/pkg/utils"
 	"github.com/meshery/meshkit/errors"
 )
 
@@ -114,6 +115,9 @@ func ErrModelArchiveSave(err error, archivePath string) error {
 }
 
 func ErrDeleteModel(err error, nameOrID string) error {
+	if errors.GetCode(err) == utils.ErrInactiveTokenCode {
+		return err
+	}
 	return errors.New(ErrDeleteModelCode, errors.Alert,
 		[]string{"Failed to delete model"},
 		[]string{fmt.Sprintf("Failed to delete model with name or ID '%s': %s", nameOrID, err.Error())},

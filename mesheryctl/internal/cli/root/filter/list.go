@@ -81,7 +81,7 @@ mesheryctl filter list 'Test Filter'
 
 		response, err := fetchFilters(mctlCfg.GetBaseMesheryURL(), searchString, filterListFlagsProvided.PageSize, filterListFlagsProvided.Page-1)
 		if err != nil {
-			if meshkiterrors.GetCode(err) == utils.ErrUnauthenticatedCode {
+			if code := meshkiterrors.GetCode(err); code == utils.ErrUnauthenticatedCode || code == utils.ErrInactiveTokenCode {
 				return err
 			}
 			utils.Log.Error(err)

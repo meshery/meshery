@@ -93,6 +93,52 @@ func TestMakeRequestInactiveToken(t *testing.T) {
 			wantNotIn:   []string{"Login"},
 		},
 		{
+			name:        "401 with an HTML content type in any case or spacing is not read",
+			status:      http.StatusUnauthorized,
+			contentType: "Text/HTML ; charset=utf-8",
+			body:        "<html><body>Login</body></html>",
+			contextName: "remote",
+			wantCode:    ErrInactiveTokenCode,
+			wantInError: []string{"401 Unauthorized"},
+			wantNotIn:   []string{"Login"},
+		},
+		{
+			name:        "401 JSON detail strips terminal control characters",
+			status:      http.StatusUnauthorized,
+			body:        `{"error":"bad \u001b[2Jgate\u0007\n\tway"}`,
+			contextName: "remote",
+			wantCode:    ErrInactiveTokenCode,
+			wantInError: []string{"bad [2Jgate way"},
+			wantNotIn:   []string{"\x1b", "\a"},
+		},
+		{
+			name:        "401 plain text detail strips terminal control characters",
+			status:      http.StatusUnauthorized,
+			body:        "bad \x1b[2Jgate\a\n\tway",
+			contextName: "remote",
+			wantCode:    ErrInactiveTokenCode,
+			wantInError: []string{"bad [2Jgate way"},
+			wantNotIn:   []string{"\x1b", "\a"},
+		},
+		{
+			name:        "401 JSON detail is bounded to 200 runes",
+			status:      http.StatusUnauthorized,
+			body:        `{"error":"` + strings.Repeat("é", maxErrorDetailRunes+50) + `"}`,
+			contextName: "remote",
+			wantCode:    ErrInactiveTokenCode,
+			wantInError: []string{strings.Repeat("é", maxErrorDetailRunes) + "…"},
+			wantNotIn:   []string{strings.Repeat("é", maxErrorDetailRunes+1)},
+		},
+		{
+			name:        "401 plain text detail is bounded to 200 runes",
+			status:      http.StatusUnauthorized,
+			body:        strings.Repeat("é", maxErrorDetailRunes+50),
+			contextName: "remote",
+			wantCode:    ErrInactiveTokenCode,
+			wantInError: []string{strings.Repeat("é", maxErrorDetailRunes) + "…"},
+			wantNotIn:   []string{strings.Repeat("é", maxErrorDetailRunes+1)},
+		},
+		{
 			name:        "403 keeps the existing failed-request-status error",
 			status:      http.StatusForbidden,
 			contextName: "remote",
@@ -165,12 +211,20 @@ func (b unreadBody) Close() error { return nil }
 // An HTML 401 page carries no explanation, and reading it can block behind a
 // proxy that flushes the headers and then stalls, so it is skipped unread.
 func TestResponseErrorDetailDoesNotReadHTMLBody(t *testing.T) {
-	resp := &http.Response{
-		Header: http.Header{"Content-Type": []string{"text/html; charset=utf-8"}},
-		Body:   unreadBody{t: t},
-	}
+	for _, contentType := range []string{
+		"text/html; charset=utf-8",
+		"Text/HTML; charset=utf-8",
+		"text/html ; charset=utf-8",
+	} {
+		t.Run(contentType, func(t *testing.T) {
+			resp := &http.Response{
+				Header: http.Header{"Content-Type": []string{contentType}},
+				Body:   unreadBody{t: t},
+			}
 
-	if got := responseErrorDetail(resp); got != "" {
-		t.Errorf("responseErrorDetail() = %q, want no detail for an HTML body", got)
+			if got := responseErrorDetail(resp); got != "" {
+				t.Errorf("responseErrorDetail() = %q, want no detail for an HTML body", got)
+			}
+		})
 	}
 }

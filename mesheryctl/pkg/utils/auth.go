@@ -238,7 +238,7 @@ func responseErrorDetail(resp *http.Response) string {
 			if json.Unmarshal(raw, &detail) != nil {
 				continue
 			}
-			if detail = strings.TrimSpace(detail); detail != "" {
+			if detail = boundedErrorDetail(detail); detail != "" {
 				return detail
 			}
 		}
@@ -251,7 +251,11 @@ func responseErrorDetail(resp *http.Response) string {
 		return ""
 	}
 
-	detail := []rune(strings.TrimSpace(string(trimmed)))
+	return boundedErrorDetail(string(trimmed))
+}
+
+func boundedErrorDetail(text string) string {
+	detail := []rune(printable(text))
 	if len(detail) > maxErrorDetailRunes {
 		detail = append(detail[:maxErrorDetailRunes], '…')
 	}

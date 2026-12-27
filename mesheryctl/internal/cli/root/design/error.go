@@ -201,6 +201,9 @@ func ErrEvaluateDesignResponse(err error) error {
 // ErrCloneDesign keeps the message the server or the request sent back
 // (carried by cause), such as a missing design.
 func ErrCloneDesign(cause error, design string) error {
+	if errors.GetCode(cause) == utils.ErrInactiveTokenCode {
+		return cause
+	}
 	// MeshKit joins the parts of each list with "." and no space, so the
 	// later parts start with a space and the details go into the first part.
 	e := errors.New(ErrCloneDesignCode, errors.Alert,

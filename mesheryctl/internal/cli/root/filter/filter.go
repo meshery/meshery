@@ -18,6 +18,7 @@ import (
 	mesheryctlflags "github.com/meshery/meshery/mesheryctl/internal/cli/pkg/flags"
 	"github.com/meshery/meshery/mesheryctl/internal/cli/root/config"
 	"github.com/meshery/meshery/mesheryctl/pkg/utils"
+	meshkiterrors "github.com/meshery/meshkit/errors"
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
 )
@@ -69,6 +70,9 @@ mesheryctl filter clone [filter-name | ID] --name [new-name]
 			}
 			response, err := fetchFilters(mctlCfg.GetBaseMesheryURL(), "", filterListFlagsProvided.PageSize, 0)
 			if err != nil {
+				if meshkiterrors.GetCode(err) == utils.ErrInactiveTokenCode {
+					return err
+				}
 				utils.Log.Error(err)
 				return ErrFetchFilter(err)
 			}
