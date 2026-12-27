@@ -35,14 +35,12 @@ const getResultLabel = (result: any, index: number): string => {
 
 /**
  * PerformanceTestResults renders the post-run results view: header bar with
- * back and download controls and the MesheryChart for the first runner result.
+ * back and download controls and the MesheryChart for every runner result.
  * `testResult` accepts a single result or an accumulated array; entries
  * without runner results are ignored. Downloadable results are deduplicated
  * by ID: a single one links directly, multiple open a menu with one download
  * link per unique ID, and the download control is disabled when no result
- * has an ID. Chart props are memoized on the first result, so results
- * appended during a multi-context run update only the download menu and do
- * not regenerate the chart for the primary result.
+ * has an ID.
  *
  * Extracted from `performance/index.tsx` (was the inline `Results` component)
  * in Phase 5.a so the entry point stays under the 600-line size budget.
@@ -76,13 +74,10 @@ const PerformanceTestResults: React.FC<PerformanceTestResultsProps> = ({
     return entries;
   }, [normalizedResults]);
 
-  const primaryResult = normalizedResults[0];
-  const primaryRunnerResults = getRunnerResults(primaryResult);
-  const chartRawData = useMemo(() => (primaryResult ? [primaryResult] : []), [primaryResult]);
-  const chartData = useMemo(
-    () => (primaryRunnerResults ? [primaryRunnerResults] : []),
-    [primaryRunnerResults],
-  );
+  // Raw metadata describes one result, so a multi-result chart takes each
+  // series' title and URL from its own runner labels instead.
+  const chartRawData = normalizedResults.length === 1 ? normalizedResults : undefined;
+  const chartData = useMemo(() => normalizedResults.map(getRunnerResults), [normalizedResults]);
 
   if (normalizedResults.length === 0) {
     return null;

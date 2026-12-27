@@ -17,6 +17,12 @@ func (h *Handler) logErr(err error) {
 	}
 }
 
+func (h *Handler) logInfo(msg string) {
+	if h != nil && h.log != nil {
+		h.log.Info(msg)
+	}
+}
+
 func (h *Handler) GetUsersKeys(w http.ResponseWriter, req *http.Request, _ *models.Preference, user *models.User, provider models.Provider) {
 	token, ok := req.Context().Value(models.TokenCtxKey).(string)
 	if !ok {

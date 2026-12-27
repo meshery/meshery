@@ -207,12 +207,54 @@ def test_header_brand_and_nav_accessibility(root: Path | None = None):
     _check_header_accessibility(header_file.read_text(encoding="utf-8"))
 
 
+def _check_decorative_icons(content: str, label: str, expected_count: int) -> None:
+    sanitized = re.sub(r"\{\{/\*.*?\*/\}\}", "", content, flags=re.DOTALL)
+    sanitized = re.sub(r"\{\{.*?\}\}", "HUGO_EXPR", sanitized, flags=re.DOTALL)
+
+    class IconParser(HTMLParser):
+        def __init__(self) -> None:
+            super().__init__()
+            self.total = 0
+            self.unhidden = 0
+
+        def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+            if tag != "i":
+                return
+            self.total += 1
+            attr_map = {k.lower(): (v or "") for k, v in attrs}
+            if attr_map.get("aria-hidden", "").strip().lower() != "true":
+                self.unhidden += 1
+
+    parser = IconParser()
+    parser.feed(sanitized)
+
+    assert parser.total == expected_count, (
+        f"Expected {expected_count} <i> icon(s) in {label}, found {parser.total}"
+    )
+    assert parser.unhidden == 0, (
+        f"Found {parser.unhidden} <i> icon(s) without aria-hidden='true' in {label}"
+    )
+
+
+def test_decorative_icons_hidden(root: Path | None = None):
+    root = root or get_repo_root()
+    targets = [
+        ("docs/layouts/partials/page-meta-links.html", 4),
+        ("docs/layouts/partials/sidebar-nav-tree.html", 2),
+    ]
+    for rel_path, expected_count in targets:
+        target = root / rel_path
+        assert target.is_file(), f"Missing {target}"
+        _check_decorative_icons(target.read_text(encoding="utf-8"), rel_path, expected_count)
+
+
 def main():
     root = get_repo_root()
     test_versions_yaml(root)
     test_header_version_selection_logic(root)
     test_breadcrumb_spacing_in_layout(root)
     test_header_brand_and_nav_accessibility(root)
+    test_decorative_icons_hidden(root)
     print("All version navigation and layout regression tests passed!")
 
 

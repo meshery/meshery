@@ -755,7 +755,7 @@ func (h *Handler) reportMachineOutcome(provider models.Provider, token string, u
 // through models.PersistAndPublishSystemEvent), never publishing its own copy
 // after PersistEvent: that copy carries no stored ID.
 func (h *Handler) persistAndPublish(provider models.Provider, token string, userID core.Uuid, event *events.Event) {
-	if h == nil || provider == nil || event == nil {
+	if h == nil || isNilProvider(provider) || event == nil {
 		return
 	}
 	var broadcaster *models.Broadcast
@@ -770,7 +770,7 @@ func (h *Handler) persistAndPublish(provider models.Provider, token string, user
 // A nil event reports nothing: SendEvent returns none for a background
 // Discovery whose failure it suppressed.
 func persistAndPublishEvent(log logger.Handler, provider models.Provider, token string, broadcaster *models.Broadcast, userID core.Uuid, event *events.Event) {
-	if provider == nil || event == nil {
+	if isNilProvider(provider) || event == nil {
 		return
 	}
 	// Prepare the event here, not only on the provider's copy, so the

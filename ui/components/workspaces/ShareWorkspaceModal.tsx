@@ -59,11 +59,14 @@ export const ShareWorkspaceModal_: FC<ShareWorkspaceModalInternalProps> = ({
   );
 
   const { data: accessActorsInfoOfResource, isSuccess: accessActorsFetched } =
-    useGetAccessActorsInfoOfResourceQuery({
-      resourceId: firstSelectedResource?.id,
-      resourceType: resourceType,
-      actorType: 'users',
-    });
+    useGetAccessActorsInfoOfResourceQuery(
+      {
+        resourceId: firstSelectedResource?.id,
+        resourceType: resourceType,
+        actorType: 'users',
+      },
+      { skip: !firstSelectedResource?.id },
+    );
 
   const { notify } = useNotification();
   const { data: currentUser } = useGetLoggedInUserQuery();

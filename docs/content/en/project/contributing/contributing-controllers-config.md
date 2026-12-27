@@ -460,6 +460,20 @@ rules govern it:
   resource and the Secret: it needs no watch RBAC, holds no watch stream per
   remote cluster, and costs API calls only while the connection is already
   broken.
+- **A broker that is not ready is waited for within the connection.** When the
+  first attach finds the `meshery-nats-auth` token missing, finds neither a
+  published broker endpoint nor a managed port-forward, or sees its data handler
+  fail to start (which closes that broker connection), it keeps one startup retry
+  (`brokerStartupRetry`, `server/models/broker_supervisor.go`) that rereads the
+  token and endpoint outside the connection locks on each recheck. The problem
+  is reported once per retry, not on every recheck. It attaches
+  once both the token and a route to the broker are available, using the latest
+  inputs of the same live session. The retry stops when its lifecycle ends, a new
+  session starts, the deployment mode changes, the connection is removed, or an
+  attachment fails with a terminal error. A new lifecycle that arrives while the
+  token is still missing stops the pending retry and starts its own, so MeshSync
+  attaches once under that lifecycle with its own provider token. A stale token
+  read that finishes after teardown is discarded.
 
 ## What each deployment mode can apply
 
@@ -486,7 +500,8 @@ by it - the per-connection editor renders a setting the effective mode cannot
 apply as inert, marks it **Not applied**, and says why in the form body rather
 than in a tooltip. Values already stored for such a setting are kept and shown
 as dormant with a control to clear them; they become live again if the
-connection moves to `operator` mode.
+connection moves to `operator` mode, because `setMeshsyncMode` applies the
+resolved configuration after it has switched the connection to `operator`.
 
 The server-wide defaults editor annotates instead of disabling: its mode is only
 what *inheriting* connections get, and a connection that overrides the mode to
@@ -517,8 +532,26 @@ these env names, args, or the restart annotation, so ownership stays disjoint.
 
 Absent custom resources or Deployment (operator not deployed yet, embedded-mode
 cluster) are **skipped and reported** in `ControllersConfigApplyResult.Skipped`,
-not treated as errors: the configuration re-applies when the connection
-reconnects.
+not treated as errors. When a skipped target has settings waiting for it,
+`Pending` is also set and `MachineCtx.ApplyControllersConfig` keeps retrying in
+the background until Meshery Operator has created the target and the settings
+are applied. It also starts when the saved settings could not be read, unless
+the connection disconnected or left operator mode while that read ran. Each
+connection has at most one such retry. It ends when a newer apply is about to
+write to the cluster, when the deployment mode changes, when the connection is
+disconnected or deleted, or after an hour. After that the settings are applied on
+the next save or reconnect. An apply that fails before it writes leaves a pending
+retry running, which reads the newest settings anyway.
+
+Applies for one connection run one after another, and each one reads the saved
+settings when its turn comes. The retry reads them again for every attempt. The
+settings saved last are therefore the ones that stay on the cluster, also when a
+connect or a mode switch started before that save. The caller's `prepare` step
+reconciles a changed `operator.version` from those same settings, in the same
+turn and under the apply lock, and only while the session that started the apply
+is still the current one; the background retry does not reconcile it. An apply
+that is still waiting when the connection is disconnected or leaves operator mode
+is skipped.
 
 ## Non-layered settings that govern the same components
 
@@ -609,8 +642,11 @@ failed attachment). `reconcileMeshsyncDeploymentMode` callers
 (`setMeshsyncDeploymentModeAction`, `UpdateConnectionControllersConfig`, and
 `reconcileInheritedDeploymentMode`) suppress their mode-changed event when
 reconciliation is skipped (or fails) and defer reconciliation to the next
-connect. Operator-mode `ApplyControllersConfigToCluster` runs
-outside that lifecycle lock because it can take up to two minutes. The handler
+connect. Operator-mode `MachineCtx.ApplyControllersConfig` runs
+outside that lifecycle lock because it can take up to two minutes; the
+two-minute limit covers only the cluster write. It starts after the apply has
+had its turn, read the saved settings, prepared the cluster and stopped the old
+retry. The handler
 checks `IsDisconnected` before starting the apply, but a disconnect can race
 after that check, so an in-flight cluster apply may still complete after
 disconnect. Its success event is published only if a subsequent
@@ -663,8 +699,11 @@ Unit coverage that exists today:
   the outage clock resetting on reconnect, a removed handler ending its
   supervisor, the real ticker driving a rebuild, a failed rebuild keeping the
   old handler and retrying, the live `IsConnected()` check deciding whether to
-  accept or roll back a replacement after re-acquiring `meshsyncMutex`, and a
-  handler that fails to start closing its broker connection.
+  accept or roll back a replacement after re-acquiring `meshsyncMutex`, a
+  handler that fails to start closing its broker connection, and the startup
+  token wait (`TestBrokerStartup*`): attaching once the token appears,
+  a replacement lifecycle taking over, the stop conditions, and a mode change
+  not blocked by a pending token or endpoint read.
 - `server/models/operator_chart_version_test.go` - `operator.version` selecting
   the operator Helm chart version, the layering it resolves through, and the
   cases where a chart-version reconcile must not touch the cluster.
@@ -753,7 +792,15 @@ Unit coverage that exists today:
   in progress can finish after disconnect without publishing its success event.
   The tests also exercise context snapshots under concurrent refreshes.
 - `server/handlers/connection_action_handler_test.go` - `setMeshsyncMode`
-  event suppression when redeploy fails or the connection is disconnected.
+  event suppression when redeploy fails or the connection is disconnected, and
+  applying the saved settings after a switch to `operator`.
+- `server/machines/kubernetes/controllers_config_test.go` - the retry for a
+  missing target or a failed settings read: it applies once the target exists,
+  starts even when another target failed, keeps a pending one on a failed read,
+  newer settings replace it, and it stops on disconnect, a mode change, or its
+  time limit. Also the order of overlapping applies, skipping
+  the ones that waited past a disconnect or a mode change, and the prepare step
+  reconciling the chart version only when the settings changed.
 
 End-to-end coverage lives in `ui/tests/e2e/controllers-config.spec.ts`, keyed to
 the **Operator, MeshSync & Broker Settings** Test Plan Test Group via the Allure

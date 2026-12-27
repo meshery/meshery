@@ -15,6 +15,13 @@ import { PublishDesignModal } from '../PublishDesignModal';
 import downloadContent from '@/utils/fileDownloader';
 import { useNotification } from '@/utils/hooks/useNotification';
 import { updateProgress } from '@/store/slices/mesheryUi';
+import type {
+  DownloadModalState,
+  MesheryPattern,
+  MesheryPatternGridProps,
+  PatternCardGridItemProps,
+} from '../../../types/patterns';
+
 const INITIAL_GRID_SIZE = { xl: 6, md: 6, xs: 12 };
 
 function PatternCardGridItem({
@@ -34,20 +41,22 @@ function PatternCardGridItem({
   handleEvaluate,
   hideVisibility = false,
   isReadOnly = false,
-}) {
-  const [gridProps, setGridProps] = useState(INITIAL_GRID_SIZE);
-  const [yaml, setYaml] = useState(pattern.patternFile);
+}: PatternCardGridItemProps) {
+  const [gridProps, setGridProps] = useState<{ xl: number; md: number; xs: number }>(
+    INITIAL_GRID_SIZE,
+  );
+  const [yaml, setYaml] = useState<string>(pattern.patternFile ?? '');
 
   return (
     <Grid2 size={gridProps}>
       <MesheryPatternCard
         data-testid="meshery-pattern-card-item"
-        id={pattern.id}
+        id={pattern.id ?? ''}
         user={user}
         name={pattern.name}
         updatedAt={pattern.updatedAt}
         createdAt={pattern.createdAt}
-        patternFile={pattern.patternFile}
+        patternFile={pattern.patternFile ?? ''}
         requestFullSize={() => setGridProps({ xl: 12, md: 12, xs: 12 })}
         requestSizeRestore={() => setGridProps(INITIAL_GRID_SIZE)}
         handleDeploy={handleDeploy}
@@ -91,36 +100,8 @@ function PatternCardGridItem({
 }
 
 /**
- * MesheryPatternGrid is the react component for rendering grid
- * @param {{
- *  patterns:Array<{
- *  id:string,
- *  createdAt: string,
- *  updatedAt: string,
- *  patternFile: string,
- * }>,
- *  handleVerify: (e: Event, patternFile: any, patternId: string) => void,
- *  handlePublish: (catalogData : any) => void,
- *  handleUnpublishModal: (ev: Event, pattern: any) => (() => Promise<void>),
- *  handleDeploy: (patternFile: any) => void,
- *  handleUnDeploy: (patternFile: any) => void,
- *  handleSubmit: (data: any, id: string, name: string, type: string) => void,
- *  setSelectedPattern : ({show: boolean, pattern:any}) => void,
- *  selectedPattern: {show : boolean, pattern : any},
- *  pages?: number,
- *  selectedPage?: number,
- *  setPage: (page: number) => void
- *  patternErrors: Map
- *  canPublishPattern: boolean,
- *  publishModal: {
- *   open: boolean,
- *   filter: any,
- *   name: string
- *  },
- *  setPublishModal: (publishModal: { open: boolean, filter: any, name: string }) => void
- * }} props props
+ * MesheryPatternGrid is the React component for rendering the designs grid.
  */
-
 function MesheryPatternGrid({
   patterns = [],
   handlePublish,
@@ -131,7 +112,7 @@ function MesheryPatternGrid({
   selectedPattern,
   pages = 1,
   setPage,
-  selectedPage,
+  selectedPage = 0,
   canPublishPattern = false,
   publishModal,
   setPublishModal,
@@ -146,9 +127,9 @@ function MesheryPatternGrid({
   hideVisibility = false,
   arePatternsReadOnly = false,
   'data-testid': testId = 'meshery-patterns-grid',
-}) {
+}: MesheryPatternGridProps) {
   const { notify } = useNotification();
-  const handlePublishModal = (pattern) => {
+  const handlePublishModal = (pattern: MesheryPattern) => {
     if (canPublishPattern) {
       setPublishModal({
         open: true,
@@ -165,22 +146,31 @@ function MesheryPatternGrid({
     });
   };
 
-  const [downloadModal, setDownloadModal] = useState({
+  const [downloadModal, setDownloadModal] = useState<DownloadModalState>({
     open: false,
     content: null,
   });
-  const handleDownload = async (e, design, source_type, params) => {
+  const handleDownload = async (
+    e: React.MouseEvent,
+    design: unknown,
+    source_type?: string | null,
+    params?: string,
+  ) => {
     e.stopPropagation();
     updateProgress({ showProgress: true });
+    const targetDesign = design as MesheryPattern | null;
     try {
-      let id = design.id;
-      let name = design.name;
+      if (!targetDesign?.id) {
+        throw new Error('Missing design id');
+      }
+      const id = targetDesign.id;
+      const name = targetDesign.name ?? '';
       await downloadContent({ id, name, type: 'pattern', source_type, params });
       notify({ message: `"${name}" design downloaded`, event_type: EVENT_TYPES.INFO });
     } catch (e) {
       console.error(e);
       notify({
-        message: `Error downloading "${design?.name ?? 'design'}" design`,
+        message: `Error downloading "${targetDesign?.name ?? 'design'}" design`,
         event_type: EVENT_TYPES.ERROR,
         details: e instanceof Error ? e.message : String(e),
       });
@@ -196,7 +186,7 @@ function MesheryPatternGrid({
     }));
   };
 
-  const handleDesignDownloadModal = (e, pattern) => {
+  const handleDesignDownloadModal = (e: React.MouseEvent, pattern: MesheryPattern) => {
     e.stopPropagation();
     setDownloadModal((prevState) => ({
       ...prevState,
@@ -207,21 +197,15 @@ function MesheryPatternGrid({
 
   return (
     <div>
-      {selectedPattern.show && (
-        <DesignConfigurator
-          pattern={selectedPattern.pattern}
-          show={setSelectedPattern}
-          onSubmit={handleSubmit}
-        />
-      )}
+      {selectedPattern.show && <DesignConfigurator />}
       {!selectedPattern.show && (
         <Grid2 container spacing={3} size="grow" data-testid={testId}>
-          {patterns.map((pattern) => (
+          {patterns.map((pattern, index) => (
             <PatternCardGridItem
-              key={pattern.id}
+              key={pattern.id ?? `${pattern.name}-${index}`}
               user={user}
               pattern={pattern}
-              handleClone={() => handleClone(pattern.id, pattern.name)}
+              handleClone={() => handleClone(pattern.id ?? '', pattern.name)}
               handleDeploy={(e) => {
                 openDeployModal(e, pattern.patternFile, pattern.name, pattern.id);
               }}

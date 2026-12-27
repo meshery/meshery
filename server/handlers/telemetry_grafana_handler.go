@@ -200,7 +200,7 @@ func (h *Handler) GrafanaTelemetryBoardsHandler(w http.ResponseWriter, req *http
 	}
 	boards, err := client.SearchBoards(req.Context(), req.URL.Query().Get("search"))
 	if err != nil {
-		writeMeshkitError(w, ErrTelemetryGrafana(err, "board search"), http.StatusBadGateway)
+		writeMeshkitError(w, ErrTelemetryGrafana(err, grafanaBoardSearchOp), http.StatusBadGateway)
 		return
 	}
 	h.writeJSON(w, boards)

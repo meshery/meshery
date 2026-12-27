@@ -5,12 +5,17 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/gofrs/uuid"
 	"github.com/meshery/meshery/server/models/connections"
 	"github.com/meshery/meshkit/database"
+	meshkiterrors "github.com/meshery/meshkit/errors"
 	"github.com/meshery/meshkit/logger"
 	"github.com/meshery/meshkit/models/events"
 	"github.com/meshery/schemas/models/v1beta2/organization"
@@ -795,5 +800,95 @@ func TestLoadAllK8sContext_EmptyPageGuard(t *testing.T) {
 				t.Fatalf("expected warning %q in logs, got: %s", tc.wantWarnSubstr, logs)
 			}
 		})
+	}
+}
+
+const (
+	stubMainCommit = "1111111111111111111111111111111111111111"
+	stubDevCommit  = "2222222222222222222222222222222222222222"
+)
+
+// stubGitHub points GitHub imports at a local git server. Its repo has the default branch main and a branch named
+// dev. The returned function gives the commit the clone asked for; the server refuses to send it, so the clone
+// ends there. It changes githubBaseURL, so its tests must not run in parallel.
+func stubGitHub(t *testing.T) func() string {
+	t.Helper()
+
+	pkt := func(line string) string { return fmt.Sprintf("%04x%s", len(line)+4, line) }
+	refs := pkt("# service=git-upload-pack\n") + "0000" +
+		pkt(stubMainCommit+" HEAD\x00symref=HEAD:refs/heads/main shallow agent=git/stub\n") +
+		pkt(stubDevCommit+" refs/heads/dev\n") +
+		pkt(stubMainCommit+" refs/heads/main\n") + "0000"
+
+	var wanted atomic.Value
+	wanted.Store("")
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/owner/repo/info/refs" {
+			w.Header().Set("Content-Type", "application/x-git-upload-pack-advertisement")
+			_, _ = io.WriteString(w, refs)
+			return
+		}
+		body, _ := io.ReadAll(r.Body)
+		if _, after, found := strings.Cut(string(body), "want "); found && len(after) >= len(stubMainCommit) {
+			wanted.Store(after[:len(stubMainCommit)])
+		}
+		w.WriteHeader(http.StatusTeapot)
+	}))
+	t.Cleanup(server.Close)
+
+	original := githubBaseURL
+	githubBaseURL = server.URL
+	t.Cleanup(func() { githubBaseURL = original })
+
+	return func() string { return wanted.Load().(string) }
+}
+
+// TestRemoteFileGitHubBranch verifies which branch a GitHub import clones. A link without a branch used to ask for
+// "master", so it failed for every repo without a branch of that name.
+func TestRemoteFileGitHubBranch(t *testing.T) {
+	provider := &DefaultLocalProvider{}
+	imports := map[string]func(url string) error{
+		"filter": func(url string) error {
+			_, err := provider.RemoteFilterFile(nil, url, "", false, "")
+			return err
+		},
+		"pattern": func(url string) error {
+			_, err := provider.RemotePatternFile(nil, url, "", false)
+			return err
+		},
+	}
+
+	cases := []struct {
+		name       string
+		url        string
+		wantCommit string
+		wantErr    string // empty: any error, the local server never sends the commit
+	}{
+		{"no branch", "https://github.com/owner/repo", stubMainCommit, ""},
+		{"no branch, trailing slash", "https://github.com/owner/repo/", stubMainCommit, ""},
+		{"default branch named", "https://github.com/owner/repo/tree/main", stubMainCommit, ""},
+		{"other branch", "https://github.com/owner/repo/tree/dev", stubDevCommit, ""},
+		{"other branch without tree", "https://github.com/owner/repo/dev", stubDevCommit, ""},
+		{"other branch with a path", "https://github.com/owner/repo/tree/dev/filters", stubDevCommit, ""},
+		{"missing branch is still an error", "https://github.com/owner/repo/tree/master", "", `couldn't find remote ref "refs/heads/master"`},
+	}
+
+	for kind, importFrom := range imports {
+		for _, tc := range cases {
+			t.Run(kind+"/"+tc.name, func(t *testing.T) {
+				wantedCommit := stubGitHub(t)
+
+				err := importFrom(tc.url)
+				if got := wantedCommit(); got != tc.wantCommit {
+					t.Errorf("clone asked for commit %q, want %q", got, tc.wantCommit)
+				}
+				if err == nil {
+					t.Fatal("expected an error, got nil")
+				}
+				if got := meshkiterrors.GetLDescription(err); !strings.Contains(got, tc.wantErr) {
+					t.Errorf("error %q does not contain %q", got, tc.wantErr)
+				}
+			})
+		}
 	}
 }

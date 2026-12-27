@@ -139,7 +139,7 @@ setup_cluster() {
   helm install meshery-operator $PATH_TO_MESHERY_OPERATOR_CHART --namespace $MESHERY_K8S_NAMESPACE --dependency-update
   echo ""
 
-  echo "Outputing cluster resources..."
+  echo "Outputting cluster resources..."
   kubectl --namespace $MESHERY_K8S_NAMESPACE get po
   echo ""
 
@@ -157,7 +157,7 @@ setup_cluster() {
   kubectl --namespace $MESHERY_K8S_NAMESPACE wait --for=condition=ready pod --selector=app.kubernetes.io/instance=meshery-nats --timeout="$MESHERY_BROKER_WAIT_TIMEOUT"
   echo ""
 
-  echo "Outputing cluster resources..."
+  echo "Outputting cluster resources..."
   kubectl --namespace $MESHERY_K8S_NAMESPACE get po
   echo ""
 }
@@ -171,7 +171,7 @@ setup_connection() {
   echo "Scaling down meshsync to 0 replicas..."
   kubectl --namespace $MESHERY_K8S_NAMESPACE scale deployment meshery-meshsync --replicas=0
 
-  echo "Outputing cluster resources..."
+  echo "Outputting cluster resources..."
   kubectl --namespace $MESHERY_K8S_NAMESPACE get po
   echo ""
 
@@ -208,7 +208,7 @@ setup_connection() {
   echo "Scaling up meshsync to 1 replicas..."
   kubectl --namespace $MESHERY_K8S_NAMESPACE scale deployment meshery-meshsync --replicas=1
 
-  echo "Outputing cluster resources..."
+  echo "Outputting cluster resources..."
   kubectl --namespace $MESHERY_K8S_NAMESPACE get po
   echo ""
 
@@ -216,7 +216,7 @@ setup_connection() {
   kubectl --namespace $MESHERY_K8S_NAMESPACE wait --for=condition=available deployment/meshery-meshsync --timeout="$MESHERY_MESHSYNC_WAIT_TIMEOUT"
   echo ""
 
-  echo "Outputing cluster resources..."
+  echo "Outputting cluster resources..."
   kubectl --namespace $MESHERY_K8S_NAMESPACE get po
   echo ""
 
