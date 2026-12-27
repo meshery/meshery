@@ -263,6 +263,27 @@ describe('useTableUrlState', () => {
       expect(document.querySelectorAll('textarea')).toHaveLength(0);
     });
 
+    it('copies from inside the given container, so a focus trap keeps the selection', async () => {
+      const container = document.body.appendChild(document.createElement('div'));
+      let textareaParent: HTMLElement | null | undefined;
+      Object.defineProperty(document, 'execCommand', {
+        configurable: true,
+        value: vi.fn(() => {
+          textareaParent = document.querySelector('textarea')?.parentElement;
+          return true;
+        }),
+      });
+
+      try {
+        const { result } = renderTableState();
+        await result.current.copyRowDeepLink('row-1', container);
+
+        expect(textareaParent).toBe(container);
+      } finally {
+        container.remove();
+      }
+    });
+
     it('notifies error when creating the fallback textarea throws', async () => {
       const originalCreateElement = document.createElement.bind(document);
       const createElementSpy = vi.spyOn(document, 'createElement').mockImplementation((tagName) => {

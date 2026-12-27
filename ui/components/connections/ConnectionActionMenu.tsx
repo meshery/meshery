@@ -1,3 +1,4 @@
+import type { MouseEvent } from 'react';
 import { Popover, Typography, SettingsIcon, CopyLinkIcon } from '@sistent/sistent';
 import { ActionButton, ActionListItem } from './styles';
 import { Keys } from '@meshery/schemas/permissions';
@@ -9,7 +10,7 @@ type ConnectionActionMenuProps = {
   onClose: () => void;
   onConfigure?: () => void;
   onConfigureControllers?: () => void;
-  onCopyLink?: () => void;
+  onCopyLink?: (container?: HTMLElement) => void;
 };
 
 export const ConnectionActionMenu = ({
@@ -64,8 +65,8 @@ export const ConnectionActionMenu = ({
         <ActionListItem>
           <ActionButton
             type="button"
-            onClick={() => {
-              onCopyLink();
+            onClick={(event: MouseEvent<HTMLElement>) => {
+              onCopyLink(event.currentTarget.parentElement ?? undefined);
               onClose();
             }}
             data-cy="btnCopyConnectionLink"

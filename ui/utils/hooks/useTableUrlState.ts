@@ -193,10 +193,10 @@ export function useTableUrlState<F extends Record<string, string> = Record<strin
    * Copies a deeplink for the given row to the clipboard.
    */
   const copyRowDeepLink = useCallback(
-    async (rowId: string) => {
+    async (rowId: string, container?: HTMLElement) => {
       const url = buildRowDeepLink(rowId);
       try {
-        await copyTextToClipboard(url);
+        await copyTextToClipboard(url, container);
         notify({ message: 'Link copied to clipboard', event_type: EVENT_TYPES.SUCCESS });
       } catch {
         notify({ message: 'Failed to copy link', event_type: EVENT_TYPES.ERROR });
