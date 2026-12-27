@@ -40,6 +40,9 @@ jobs:
       - name: Test MeshSync SQLite snapshot export
         run: python3 server/integration-tests/meshsync/infrastructure/test_sqlite_snapshot.py -v
 
+      - name: Test design deploy verification script
+        run: python3 server/integration-tests/meshsync/infrastructure/test_deploy_design.py -v
+
       - name: file system info 00
         run: df -h
 
@@ -73,6 +76,9 @@ jobs:
       - name: Integration tests run
         run: make server-integration-tests-meshsync-run
 
+      - name: Deploy a design and check the cluster
+        run: make server-integration-tests-deploy-design
+
       - name: Upload sqlite file
         uses: actions/upload-artifact@v6
         if: always()
@@ -82,4 +88,5 @@ jobs:
           if-no-files-found: warn
 
       - name: Integration tests clean up
+        if: always()
         run: make server-integration-tests-meshsync-cleanup

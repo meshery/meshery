@@ -619,6 +619,10 @@ server-integration-tests-meshsync-run:
 	PATH_TO_SQL_FILE="../../../meshery-integration-test-meshsync-mesherydb.sql" \
 	go test -v -count=1 -run Integration ./server/integration-tests/meshsync
 
+## Deploys a small design and checks in the test cluster that its objects arrive, match and are removed again
+server-integration-tests-deploy-design:
+	./server/integration-tests/meshsync/infrastructure/deploy-design.sh
+
 ## Runs MeshSync integration tests full cycle (docker build, setup, run, cleanup)
 server-integration-tests-meshsync: docker-build server-integration-tests-meshsync-setup server-integration-tests-meshsync-run server-integration-tests-meshsync-cleanup
 
