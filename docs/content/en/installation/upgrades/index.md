@@ -306,10 +306,11 @@ on the local provider and, unlike `pageSize` above, does not accept `all`. If
 your context isn't listed, raise `pagesize` or filter by context name with
 `search`. If `kubernetesServerId` is missing (for example, the cluster was
 unreachable when first added) or out of date, use the UID of the cluster's
-`kube-system` namespace, which is the same value:
+`kube-system` namespace, which is the same value. Set `--context` to the kubectl
+context for that connection's cluster:
 
 ```bash
-kubectl get namespace kube-system -o jsonpath='{.metadata.uid}{"\n"}'
+kubectl --context <context-name> get namespace kube-system -o jsonpath='{.metadata.uid}{"\n"}'
 ```
 
 If startup fails, check the **Notification Center** for events (the
