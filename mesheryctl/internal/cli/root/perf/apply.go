@@ -128,7 +128,7 @@ func consolidateExistingProfileConfig(profile *perfprofile.PerformanceProfile, h
 		testURL = firstString(profile.Endpoints)
 	}
 
-	// reset profile name without %20
+	// use the matched profile's name
 	// pull test configuration from the profile only if a test configuration is not provided and flag is not set
 	if !hasSMPFile {
 		profileName = profile.Name
