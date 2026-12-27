@@ -1,15 +1,18 @@
-<table>
+<table class="reference-table-legacy-stripe">
+<thead>
 <tr>
-  <th> DATE ANNOUNCED </th>
-  <th> CVE ID </th>
-  <th> SEVERITY (CVSS v3) </th>
-  <th> DESCRIPTION </th>
-  <th> AFFECTED COMPONENT </th>
-  <th> VULNERABLE VERSION </th>
-  <th> PATCHED VERSION </th>
-  <th> FIX DETAILS </th>
-  <th> LINKS </th>
+  <th scope="col"> DATE ANNOUNCED </th>
+  <th scope="col"> CVE ID </th>
+  <th scope="col"> SEVERITY (CVSS v3) </th>
+  <th scope="col"> DESCRIPTION </th>
+  <th scope="col"> AFFECTED COMPONENT </th>
+  <th scope="col"> VULNERABLE VERSION </th>
+  <th scope="col"> PATCHED VERSION </th>
+  <th scope="col"> FIX DETAILS </th>
+  <th scope="col"> LINKS </th>
 </tr>
+</thead>
+<tbody>
 {{ $vulns := sort site.Data.vulnerabilities.announce "DateAnnounced" "desc" }}
 {{ range $vulns }}
 <tr>
@@ -27,4 +30,5 @@
   <td> {{ .Links | safeHTML }} </td>
 </tr>
 {{ end }}
+</tbody>
 </table>
