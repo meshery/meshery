@@ -4773,8 +4773,8 @@
         "name": "ErrTelemetryPrometheusQueryCode",
         "code": "1544",
         "severity": "Alert",
-        "long_description": "",
-        "short_description": "",
+        "long_description": "Prometheus rejected the query",
+        "short_description": "Prometheus rejected the query",
         "probable_cause": "The PromQL expression is invalid.\nPrometheus cannot run the query for the requested time range and step.",
         "suggested_remediation": "Correct the query, time range, or step that the message describes, then retry."
       }
