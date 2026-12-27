@@ -480,7 +480,7 @@ func TestBrokerStartupRetryStartsWithoutAnEndpoint(t *testing.T) {
 			t.Fatal("startup retry should keep waiting for an endpoint")
 		}
 	}
-	if got := eventDescriptions(t, published); !slices.Equal(got, []string{"Meshery Broker unreachable"}) {
+	if got := drainEventDescriptions(t, published); !slices.Equal(got, []string{"Meshery Broker unreachable"}) {
 		t.Fatalf("events = %q, want one warning", got)
 	}
 
@@ -515,7 +515,7 @@ func testBrokerStartupRetryAfterFailedStart(t *testing.T, failStartsWith func(*b
 			t.Fatal("startup retry should continue after a failed start")
 		}
 	}
-	if got := eventDescriptions(t, published); !slices.Equal(got, []string{"Unable to connect MeshSync"}) {
+	if got := drainEventDescriptions(t, published); !slices.Equal(got, []string{"Unable to connect MeshSync"}) {
 		t.Fatalf("events = %q, want the failure once", got)
 	}
 	for _, conn := range dialer.opened() {
@@ -536,8 +536,8 @@ func testBrokerStartupRetryAfterFailedStart(t *testing.T, failStartsWith func(*b
 	}
 }
 
-// eventDescriptions drains the events published so far.
-func eventDescriptions(t *testing.T, published <-chan any) []string {
+// drainEventDescriptions drains the events published so far.
+func drainEventDescriptions(t *testing.T, published <-chan any) []string {
 	t.Helper()
 	var got []string
 	for {
