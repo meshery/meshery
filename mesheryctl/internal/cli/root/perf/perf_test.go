@@ -10,29 +10,36 @@ import (
 func TestPerfCmd(t *testing.T) {
 	utils.SetupContextEnv(t)
 
-	// test scenrios for fetching data
 	tests := []struct {
 		Name        string
 		Args        []string
 		ExpectError bool
 	}{
+		{"No arguments displays help", []string{}, false},
 		{"Invalid command", []string{"invalid"}, true},
 		{"Empty command argument", []string{""}, true},
 	}
 
-	// Run tests
 	for _, tt := range tests {
 		t.Run(tt.Name, func(t *testing.T) {
+			defer utils.ResetCommandFlags(PerfCmd, t)
+
 			PerfCmd.SetArgs(tt.Args)
 			err := PerfCmd.Execute()
-			if err != nil {
-				if tt.ExpectError && strings.Contains(err.Error(), "invalid") {
-					return
+
+			if tt.ExpectError {
+				if err == nil {
+					t.Fatalf("expected an error for args %v, got nil", tt.Args)
 				}
-				t.Error("Failed")
+				if !strings.Contains(err.Error(), "invalid") {
+					t.Fatalf("expected an invalid-command error for args %v, got %v", tt.Args, err)
+				}
+				return
 			}
-			t.Error("Failed")
+
+			if err != nil {
+				t.Fatalf("expected no error for args %v, got %v", tt.Args, err)
+			}
 		})
-		t.Log("Perf tests Passed")
 	}
 }
