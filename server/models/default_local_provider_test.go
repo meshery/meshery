@@ -69,7 +69,7 @@ func TestBulkUpdateEventStatusContract(t *testing.T) {
 		wantErrorCode         string
 		wantFirst, wantSecond events.EventStatus
 	}{
-		{"unknown", func(_, _, missing uuid.UUID) []*core.Uuid { return []*core.Uuid{&missing} }, true, true, "", events.Unread, events.Unread},
+		{"unknown", func(_, _, missing uuid.UUID) []*core.Uuid { return []*core.Uuid{&missing} }, true, true, ErrResultNotFoundCode, events.Unread, events.Unread},
 		{"mixed", func(first, _, missing uuid.UUID) []*core.Uuid { return []*core.Uuid{&first, &missing} }, false, false, "", events.Read, events.Unread},
 		{"empty", func(_, _, _ uuid.UUID) []*core.Uuid { return []*core.Uuid{} }, true, false, ErrInvalidEventDataCode, events.Unread, events.Unread},
 		{"nil", func(_, _, _ uuid.UUID) []*core.Uuid { return nil }, true, false, ErrInvalidEventDataCode, events.Unread, events.Unread},
