@@ -1,0 +1,49 @@
+name: GraphQL Docs Sync Check
+
+on:
+  pull_request:
+    branches:
+      - "master"
+    paths:
+      - "server/internal/graphql/schema/schema.graphql"
+      - "docs/content/en/reference/graphql-apis.md"
+      - "docs/tests/check_graphql_docs_sync.py"
+      - "docs/tests/test_graphql_docs_sync.py"
+      - ".github/workflows/graphql-docs-sync-check.yml"
+  push:
+    branches:
+      - "master"
+    paths:
+      - "server/internal/graphql/schema/schema.graphql"
+      - "docs/content/en/reference/graphql-apis.md"
+      - "docs/tests/check_graphql_docs_sync.py"
+      - "docs/tests/test_graphql_docs_sync.py"
+      - ".github/workflows/graphql-docs-sync-check.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  check-graphql-docs-sync:
+    name: Verify GraphQL schema and docs parity
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Harden Runner
+        uses: step-security/harden-runner@9af89fc71515a100421586dfdb3dc9c984fbf411 # v2.19.4
+        with:
+          egress-policy: audit
+
+      - name: Check out schema and GraphQL docs
+        uses: actions/checkout@v6
+        with:
+          fetch-depth: 1
+          sparse-checkout: |
+            server/internal/graphql/schema/schema.graphql
+            docs/content/en/reference/graphql-apis.md
+            docs/tests
+
+      - name: Run GraphQL docs sync unit tests
+        run: python3 -m unittest docs/tests/test_graphql_docs_sync.py -v
+
+      - name: Verify GraphQL docs match schema.graphql
+        run: python3 docs/tests/check_graphql_docs_sync.py

@@ -1,0 +1,187 @@
+html {
+  scroll-padding-bottom: var(--footer-height);
+  scroll-behavior: smooth;
+}
+.footer {
+  background: linear-gradient(to bottom,
+  #151515,
+  #252525,
+  #252729,
+  #252525,
+  #151515
+  );
+  display: flex;
+  flex-direction: column;
+  padding: min(2vh, 2vw);
+  gap: min(2vh, 5vw);
+
+  @media (max-width: 1200px) {
+    min-height: var(--footer-height);
+  }
+
+  @media (max-width: 600px) {
+    min-height: calc(var(--footer-height) - 4.0rem);
+  }
+
+  & * {
+    color: white;
+  }
+
+  & .text-white {
+    color: #adb5bd;
+    font-size: 1rem;
+    text-align: center;
+
+    @media (max-width: 600px) {
+      font-size: .8rem;
+    }
+  }
+
+  & .footer-icons-list {
+    display: flex;
+    gap: 2rem;
+    flex-wrap: wrap;
+    justify-content: center;
+
+    @media (max-width: 600px) {
+      gap: .5rem;
+    }
+
+    & .footer-icons {
+      position: relative;
+
+      & .social__link {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+
+        & .footer-icons-text {
+          position: absolute;
+          left: 50%;
+          top: 0;
+          width: 1px;
+          height: 1px;
+          padding: 0;
+          margin: 0;
+          overflow: hidden;
+          clip-path: inset(50%);
+          white-space: nowrap;
+          background-color: #495057;
+          transform: translate(-50%, -120%);
+          border-radius: 5px;
+          opacity: 0;
+          pointer-events: none;
+          transition: opacity 0.3s;
+          z-index: 20;
+
+          @media (prefers-reduced-motion: reduce) {
+            transition: none;
+          }
+        }
+
+        &:hover,
+        &:focus-visible {
+          & .footer-icons-text {
+            width: max-content;
+            max-width: calc(100vw - 2rem);
+            height: auto;
+            padding: 0.5rem 1rem;
+            margin-bottom: 0.5rem;
+            overflow: visible;
+            clip-path: none;
+            opacity: 1;
+
+            @media (max-width: 900px) {
+              white-space: normal;
+              text-align: center;
+            }
+
+            @media (max-width: 600px) {
+              max-width: min(calc(100vw - 2rem), 14rem);
+            }
+          }
+
+          & img,
+          & svg {
+            filter: none;
+          }
+
+          & img.github {
+            filter: brightness(0) invert(1);
+            fill: white;
+          }
+
+          & svg {
+            fill: #0073cf;
+          }
+
+          & svg.twitter {
+            fill: #fff;
+          }
+
+          & svg.youtube {
+            fill: #FF0000;
+          }
+        }
+
+        &:focus-visible {
+          outline: 2px solid var(--brand-color-secondary, #00d3a9);
+          outline-offset: 2px;
+          border-radius: 4px;
+        }
+
+        & img,
+        svg {
+          transition: all 0.3s;
+          filter: grayscale(1) invert(0.35);
+          width: 25px;
+          height: 25px;
+
+          @media (prefers-reduced-motion: reduce) {
+            transition: none;
+          }
+
+          @media (max-width: 1200px) {
+            width: 2rem;
+            height: 2rem;
+          }
+
+          @media (max-width: 600px) {
+            width: 1.1rem;
+            height: 1.1rem;
+          }
+        }
+      }
+
+      @media (max-width: 900px) {
+        &:nth-child(-n+2) .social__link .footer-icons-text {
+          left: 0;
+          transform: translate(0, -120%);
+        }
+
+        &:nth-child(n+9) .social__link .footer-icons-text {
+          left: auto;
+          right: 0;
+          transform: translate(0, -120%);
+        }
+      }
+
+      @media (max-width: 600px) {
+        &:nth-child(3) .social__link .footer-icons-text {
+          transform: translate(-35%, -120%);
+        }
+
+        &:nth-child(4) .social__link .footer-icons-text {
+          transform: translate(-40%, -120%);
+        }
+
+        &:nth-child(8) .social__link .footer-icons-text {
+          left: auto;
+          right: 0;
+          transform: translate(0, -120%);
+        }
+      }
+    }
+  }
+}
+

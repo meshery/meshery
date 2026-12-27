@@ -1,0 +1,47 @@
+{{ $schema := . }}
+{{ $source := $schema }}
+{{ $label := "Schema fields" }}
+{{ $result := dict "label" $label "rows" (slice) }}
+
+{{ if and (not (index $schema "properties")) (eq (index $schema "type") "array") (index $schema "items") (index (index $schema "items") "properties") }}
+  {{ $source = index $schema "items" }}
+  {{ $label = "Array item fields" }}
+  {{ $result = dict "label" $label "rows" (slice) }}
+{{ end }}
+
+{{ $properties := index $source "properties" }}
+{{ if $properties }}
+  {{ $required := index $source "required" | default (slice) }}
+  {{ $rows := slice }}
+
+  {{ range $name, $property := $properties }}
+    {{ $order := 9999 }}
+    {{ with index $property "x-order" }}
+      {{ $order = . }}
+    {{ end }}
+    {{ $rows = $rows | append (dict
+      "name" $name
+      "order" $order
+      "schema" $property
+      "required" (in $required $name)
+    ) }}
+  {{ end }}
+
+  {{ $fields := slice }}
+  {{ range $row := sort (sort $rows "name") "order" }}
+    {{ $fields = $fields | append $row }}
+    {{/* A map can describe each keyed value with an inline object schema.
+         Keep its fields next to the parent and use the value's required list. */}}
+    {{ $entry := index $row.schema "additionalProperties" }}
+    {{ if and (reflect.IsMap $entry) (index $entry "properties") }}
+      {{ $children := partial "rest-apis/schema-properties.html" $entry }}
+      {{ range $children.rows }}
+        {{ $name := printf "%s[key].%s" $row.name .name }}
+        {{ $fields = $fields | append (merge . (dict "name" $name)) }}
+      {{ end }}
+    {{ end }}
+  {{ end }}
+  {{ $result = dict "label" $label "rows" $fields }}
+{{ end }}
+
+{{ return $result }}

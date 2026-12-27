@@ -1,0 +1,20 @@
+{{ define "main" }}
+{{- $searchIdx := resources.Get "json/offline-search-index.json" | resources.ExecuteAsTemplate "offline-search-index.json" . -}}
+{{- if hugo.IsProduction -}}{{- $searchIdx = $searchIdx | fingerprint "md5" -}}{{- end -}}
+<div class="td-content">
+    <div class="container-fluid">
+        <h1 id="search-title" style="margin-bottom: 2rem;">Search Results</h1>
+
+        <p id="search-status" role="status">
+            <span class="d-block text-center"><i class="fas fa-spinner fa-spin" aria-hidden="true"></i> Loading search index...</span>
+        </p>
+
+        <div id="search-results"
+             data-search-index="{{ $searchIdx.RelPermalink }}">
+        </div>
+    </div>
+</div>
+
+<script src="https://unpkg.com/lunr/lunr.js"></script>
+<script src="{{ "js/search-page.js" | relURL }}"></script>
+{{ end }}

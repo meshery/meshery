@@ -1,0 +1,81 @@
+name: Discussion data files update
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '0 0 * * *' #runs every day at midnight
+
+permissions:
+  contents: write
+
+concurrency:
+  group: discussions-data-files-update
+  cancel-in-progress: false
+
+jobs:
+  update:
+    runs-on: ubuntu-24.04
+    if: github.repository == 'meshery/meshery'
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+        with:
+          token: ${{ secrets.MESHERY_CI }}
+      # Sync before generating so master's latest data is what the feeds are
+      # compared against; with no local changes yet, nothing needs stashing.
+      - name: Pull changes from remote
+        run: git pull --rebase origin master
+
+      - name: Fetch and validate discussion tag feeds
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p docs/data/discuss
+          for tag in mesheryctl meshery; do
+            url="https://discuss.meshery.io/tag/${tag}.json"
+            dest="docs/data/discuss/${tag}.json"
+            tmp="$(mktemp)"
+            if ! curl -fsSL --retry 3 --retry-delay 5 --max-time 30 "$url" -o "$tmp"; then
+              echo "::error::Failed to fetch ${url}; keeping existing ${dest}."
+              rm -f "$tmp"
+              exit 1
+            fi
+            if ! jq -es 'length == 1 and (.[0].topic_list.topics | type == "array" and length > 0 and all((.id | type == "number") and (.slug | type == "string" and length > 0) and (.title | type == "string" and length > 0)))' "$tmp" >/dev/null; then
+              echo "::error::Fetched payload from ${url} is not exactly one JSON document with a non-empty .topic_list.topics array of objects carrying a numeric id and non-empty slug and title; refusing to overwrite ${dest}."
+              rm -f "$tmp"
+              exit 1
+            fi
+            mv "$tmp" "$dest"
+          done
+
+      - name: Commit changes
+        id: commit
+        uses: stefanzweifel/git-auto-commit-action@v7
+        with:
+          file_pattern: docs/data/discuss/*.json
+          commit_user_name: Discussions bot
+          commit_user_email: discussions@meshery.io
+          commit_author: ${{ github.actor }} <${{ github.actor }}@users.noreply.github.com>
+          commit_options: "--signoff"
+          commit_message: "latest discussion data files added"
+          branch: master
+          skip_push: true
+
+      - name: Push discussions data files
+        if: steps.commit.outputs.changes_detected == 'true'
+        run: |
+          set -euo pipefail
+          for attempt in 1 2 3; do
+            if git push origin HEAD:master; then
+              exit 0
+            fi
+            echo "::warning::push rejected; rebasing on origin/master (attempt ${attempt}/3)"
+            git -c user.name="Discussions bot" -c user.email="discussions@meshery.io" pull --rebase origin master || {
+              git rebase --abort >/dev/null 2>&1 || true
+              echo "::error::rebase on origin/master failed; aborting push retry"
+              exit 1
+            }
+          done
+          echo "::error::could not push updated discussions data files after 3 attempts"
+          exit 1

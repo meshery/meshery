@@ -1,0 +1,37 @@
+{{- $section := .Get "section" | default .Page.Section -}}
+{{- /* Pages to exclude from auto-listing */ -}}
+{{- $excludePages := slice "quick-start" "faq" -}}
+{{- /* Optional comma-separated list of extra path segments to exclude */ -}}
+{{- with .Get "exclude" -}}
+  {{- range split . "," -}}
+    {{- $excludePages = $excludePages | append (trim . " ") -}}
+  {{- end -}}
+{{- end -}}
+
+{{- $pages := slice -}}
+{{- with $section -}}
+  {{- with site.GetPage (printf "/%s" (strings.Trim . "/")) -}}
+    {{- $listing := partialCached "section-children.html" . .Path -}}
+    {{- $parent := .Path -}}
+    {{- range $listing.children -}}
+      {{- /* Generated details can belong to this section several directories down. */ -}}
+      {{- if ne (path.Dir .Path) $parent -}}
+        {{- continue -}}
+      {{- end -}}
+      {{- if not (or .Params.hide_homepage (in $excludePages (path.Base .Path))) -}}
+        {{- $pages = $pages | append . -}}
+      {{- end -}}
+    {{- end -}}
+  {{- end -}}
+{{- end -}}
+
+{{- range sort $pages "Title" -}}
+<li>
+  <a href="{{ .RelPermalink }}">{{ .Title }}</a>
+  {{- if .Params.description -}}
+    <span> - {{ .Params.description }}</span>
+  {{- end -}}
+</li>
+{{- else -}}
+<li><em>No pages found in this section.</em></li>
+{{- end -}}

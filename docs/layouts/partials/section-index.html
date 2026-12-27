@@ -1,0 +1,13 @@
+{{- $section := partialCached "section-children.html" . .Path -}}
+{{- with where $section.children ".Params.hide_summary" "!=" true }}
+<ul class="section-title">
+  {{ range . }}
+    <li style="list-style-type: disc; margin: 2px 0;">
+      <a href="{{ .RelPermalink }}">{{ .Title }}</a>
+      {{ with .Description }}
+        - {{ . }}
+      {{ end }}
+    </li>
+  {{ end }}
+</ul>
+{{ end }}

@@ -1,0 +1,120 @@
+{{- $listenerPort := 8080 -}}
+{{- with .Values.env -}}
+  {{- if .PORT -}}
+    {{- $listenerPort = int .PORT -}}
+  {{- end -}}
+{{- end -}}
+{{- if ne $listenerPort (int .Values.service.target_port) -}}
+  {{- fail "env.PORT and service.target_port must be set to the same value: the Meshery listener, Service target, and health probes must agree on one port (env.PORT defaults to 8080)." -}}
+{{- end -}}
+{{- $persistence := include "meshery.persistenceEnabled" . -}}
+{{- if and $persistence (gt (int .Values.replicaCount) 1) -}}
+  {{- fail "persistence.enabled requires replicaCount to be at most 1: Meshery Server keeps its database in a SQLite file that only one pod may open." -}}
+{{- end -}}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "meshery.name" . | quote }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "meshery.labels" . | nindent 4 }}
+  annotations:
+    {{- toYaml .Values.annotations | nindent 4 }}
+spec:
+  replicas: {{ .Values.replicaCount }}
+  {{- if $persistence }}
+  strategy:
+    type: Recreate
+  {{- end }}
+  selector:
+    matchLabels:
+      {{- include "meshery.selectorLabels" . | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "meshery.selectorLabels" . | nindent 8 }}
+        {{- if $persistence }}
+        {{- include "meshery.persistenceLabels" . | nindent 8 }}
+        {{- end }}
+    spec:
+      restartPolicy: {{ .Values.restartPolicy }}
+    {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+    {{- end }}
+      serviceAccountName: {{ include "meshery.serviceAccountName" . }}
+      securityContext:
+        {{- include "meshery.podSecurityContext" . | nindent 8 }}
+      containers:
+        - name: {{ .Chart.Name }}
+          securityContext:
+            {{- toYaml .Values.securityContext | nindent 12 }}
+          image: "{{ .Values.image.repository}}:{{ .Values.image.tag }}"
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          ports:
+            - name: http
+              containerPort: {{ .Values.service.target_port }}
+              protocol: TCP
+          {{- if .Values.probe.startupProbe.enabled }}
+          startupProbe:
+            httpGet:
+              path: /healthz/live
+              port: http
+            initialDelaySeconds: {{ .Values.probe.startupProbe.initialDelaySeconds }}
+            periodSeconds: {{ .Values.probe.startupProbe.periodSeconds }}
+            failureThreshold: {{ .Values.probe.startupProbe.failureThreshold }}
+            timeoutSeconds: {{ .Values.probe.startupProbe.timeoutSeconds }}
+          {{- end }}
+          {{- if .Values.probe.livenessProbe.enabled }}
+          livenessProbe:
+            httpGet:
+              path: /healthz/live
+              port: http
+            initialDelaySeconds: {{ .Values.probe.livenessProbe.initialDelaySeconds }}
+            periodSeconds: {{ .Values.probe.livenessProbe.periodSeconds }}
+            failureThreshold: {{ .Values.probe.livenessProbe.failureThreshold }}
+            timeoutSeconds: {{ .Values.probe.livenessProbe.timeoutSeconds }}
+          {{- end }}
+          {{- if .Values.probe.readinessProbe.enabled }}
+          readinessProbe:
+            httpGet:
+              path: /healthz/ready
+              port: http
+            initialDelaySeconds: {{ .Values.probe.readinessProbe.initialDelaySeconds }}
+            periodSeconds: {{ .Values.probe.readinessProbe.periodSeconds }}
+            failureThreshold: {{ .Values.probe.readinessProbe.failureThreshold }}
+            timeoutSeconds: {{ .Values.probe.readinessProbe.timeoutSeconds }}
+          {{- end }}
+          env:
+          {{- if .Values.env }}
+          {{- range $key, $val := .Values.env }}
+          - name: {{ $key }}
+            value: {{ $val | quote }}
+          {{- end }}
+          {{- end }}
+          resources:
+            {{- toYaml .Values.resources | nindent 12 }}
+          {{- if $persistence }}
+          volumeMounts:
+            - name: meshery-config
+              mountPath: {{ include "meshery.persistenceMountPath" . | quote }}
+          {{- end }}
+      {{- if $persistence }}
+      volumes:
+        - name: meshery-config
+          persistentVolumeClaim:
+            claimName: {{ include "meshery.persistenceClaimName" . | quote }}
+      {{- end }}
+      {{- with .Values.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+    {{- with include "meshery.affinity" . }}
+      affinity:
+        {{- . | nindent 8 }}
+    {{- end }}
+    {{- with .Values.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+    {{- end }}
+

@@ -1,0 +1,16 @@
+{
+  "meshAdapters": [
+    {
+      "adapterLocation": "localhost:10000",
+      "name": "ISTIO"
+    },
+    {
+      "adapterLocation": "localhost:10001",
+      "name": "LINKERD"
+    },
+    {
+      "adapterLocation": "localhost:10012",
+      "name": "CILIUM_SERVICE_MESH"
+    }
+  ]
+}

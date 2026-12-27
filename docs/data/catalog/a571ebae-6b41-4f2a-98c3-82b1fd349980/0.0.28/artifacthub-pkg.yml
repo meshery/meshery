@@ -1,0 +1,20 @@
+version: 0.0.28
+name: full-stack-kubernetes-architecture-with-azure-postgresql,-redis-&-grafana
+displayName: Full-Stack Kubernetes Architecture with Azure PostgreSQL, Redis & Grafana
+createdAt: "2026-12-03T21:17:27Z"
+description: A custom cloud-native architecture built from scratch in Meshery Kanvas inside a Kubernetes Namespace. Features Ingress traffic routing, Service discovery, Deployment and Pod workloads, ConfigMap configuration, StatefulSet persistence, Redis caching, Azure Database for PostgreSQL (Flexible Server), and real-time Grafana observability.
+logoURL: https://raw.githubusercontent.com/meshery/meshery.io/0b8585231c6e2b3251d38f749259360491c9ee6b/assets/images/brand/meshery-logo.svg
+license: Apache-2.0
+homeURL: https://docs.meshery.io/concepts/logical/designs
+links:
+    - name: download
+      url: ../../catalog/a571ebae-6b41-4f2a-98c3-82b1fd349980/0.0.28/design.yml
+    - name: Meshery Catalog
+      url: https://meshery.io/catalog
+readme: "Environment: Visual architecture design created in Meshery Kanvas; live deployment requires a connected Kubernetes cluster (kubeconfig), ingress controller, and configured Grafana data source.\n\nSecurity & Persistence: Secrets, TLS, firewall/network access for Azure PostgreSQL Flexible Server, and storage/eviction policies for StatefulSet and Redis should be hardened for production. \n ##h4 Caveats and Consideration \n"
+install: mesheryctl design import -f
+provider:
+    name: d8e4b212-8a4b-4a5d-91ba-3a56fd999934
+screenshots:
+    - title: Meshery Project
+      url: https://raw.githubusercontent.com/meshery/meshery.io/master/assets/images/logos/meshery-gradient.png
