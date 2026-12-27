@@ -515,7 +515,59 @@ describe('InfoModal', () => {
 
     await user.click(screen.getByTestId('tooltip-btn'));
     expect(writeText).toHaveBeenCalledWith('https://meshery.io/p1');
-    expect(enqueueSnackbar).toHaveBeenCalled();
+    await waitFor(() => expect(enqueueSnackbar).toHaveBeenCalled());
+  });
+
+  describe('when the Clipboard API cannot write the link', () => {
+    const clickCopyLink = async (clipboard: unknown, execCommandResult: boolean) => {
+      const user = userEvent.setup();
+      Object.defineProperty(navigator, 'clipboard', {
+        value: clipboard,
+        writable: true,
+        configurable: true,
+      });
+      const copied: string[] = [];
+      document.execCommand = vi.fn(() => {
+        const textarea = document.querySelector<HTMLTextAreaElement>('textarea')!;
+        // Inside the dialog, or its focus trap would steal the selection.
+        expect(textarea.closest('[data-testid="modal"]')).not.toBeNull();
+        copied.push(textarea.value);
+        return execCommandResult;
+      });
+
+      render(
+        <InfoModal
+          infoModalOpen={true}
+          handleInfoModalClose={vi.fn()}
+          resourceOwnerID="u1"
+          selectedResource={baseSelectedResource}
+          patternFetcher={vi.fn()}
+        />,
+      );
+      await user.click(screen.getByTestId('tooltip-btn'));
+      return copied;
+    };
+
+    it('copies the link over plain HTTP, where navigator.clipboard is missing', async () => {
+      const copied = await clickCopyLink(undefined, true);
+
+      await waitFor(() => expect(enqueueSnackbar).toHaveBeenCalled());
+      expect(copied).toEqual(['https://meshery.io/p1']);
+      expect(document.querySelector('textarea')).toBeNull();
+      expect(notify).not.toHaveBeenCalled();
+    });
+
+    it('reports a failure instead of claiming the link was copied', async () => {
+      await clickCopyLink({ writeText: vi.fn().mockRejectedValue(new Error('denied')) }, false);
+
+      await waitFor(() =>
+        expect(notify).toHaveBeenCalledWith({
+          message: 'Failed to copy link',
+          event_type: 'error',
+        }),
+      );
+      expect(enqueueSnackbar).not.toHaveBeenCalled();
+    });
   });
 
   it('shows the design image fallback when imageURL is not present', () => {
