@@ -245,4 +245,10 @@ describe('formatValue', () => {
     expect(formatValue(Number.NaN, 'bytes')).toBe('—');
     expect(formatValue(Number.POSITIVE_INFINITY, 's')).toBe('—');
   });
+
+  it('shows infinity without a unit when asked to', () => {
+    expect(formatValue(Number.POSITIVE_INFINITY, 'bytes', true)).toBe('+∞');
+    expect(formatValue(Number.NEGATIVE_INFINITY, 's', true)).toBe('−∞');
+    expect(formatValue(Number.NaN, 'bytes', true)).toBe('—');
+  });
 });
