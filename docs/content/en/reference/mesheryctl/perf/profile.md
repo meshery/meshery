@@ -27,7 +27,7 @@ mesheryctl perf profile [profile-name] [flags]
 
 ## Examples
 
-List performance profiles (maximum 25 profiles)
+List all performance profiles, a page at a time (25 per page by default)
 <pre class='codeblock-pre'>
 <div class='codeblock'>
 <div class='clipboardjs'>
@@ -37,7 +37,7 @@ mesheryctl perf profile
 </div>
 </pre> 
 
-List performance profiles with search (maximum 25 profiles)
+List performance profiles matching a search term, a page at a time
 <pre class='codeblock-pre'>
 <div class='codeblock'>
 <div class='clipboardjs'>

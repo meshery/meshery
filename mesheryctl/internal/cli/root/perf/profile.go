@@ -51,10 +51,10 @@ var profileCmd = &cobra.Command{
 	Find more information at: https://docs.meshery.io/reference/mesheryctl/perf/profile`,
 	Args: cobra.MinimumNArgs(0),
 	Example: `
-// List performance profiles (maximum 25 profiles)
+// List all performance profiles, a page at a time (25 per page by default)
 mesheryctl perf profile
 
-// List performance profiles with search (maximum 25 profiles)
+// List performance profiles matching a search term, a page at a time
 mesheryctl perf profile test 2
 
 // View single performance profile with detailed information
