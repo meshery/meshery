@@ -2649,9 +2649,14 @@ func (l *DefaultLocalProvider) GetEventTypes(token string, userID core.Uuid, sys
 
 func (l *DefaultLocalProvider) UpdateEventStatus(token string, eventID core.Uuid, status string) error {
 	e := l.EventsPersister
-	err := e.DB.Model(&events.Event{ID: eventID, Status: events.EventStatus(status)}).Update("status", status).Error
-	if err != nil {
-		return err
+	result := e.DB.Model(&events.Event{ID: eventID, Status: events.EventStatus(status)}).Update("status", status)
+	if result.Error != nil {
+		return result.Error
+	}
+	// An UPDATE that matches no rows is not a database error, so a missing event
+	// has to be detected from the affected row count.
+	if result.RowsAffected == 0 {
+		return ErrResultNotFound(fmt.Errorf("event with id %s not found", eventID))
 	}
 
 	return nil
