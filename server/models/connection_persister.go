@@ -197,12 +197,28 @@ func (cp *ConnectionPersister) getConnectionsStatusSummary() (*map[schemasConnec
 // change; a row stored without one has it filled in. An ID stored as another
 // kind is refused with ErrConnectionKindConflict.
 //
-// The one exception is a soft-deleted row: saving it again is an explicit
-// re-creation (a re-imported kubeconfig, a connection added again), so the
-// deletion record is cleared and the supplied status taken. Background
-// rediscovery never reaches this save for a deleted connection:
-// auto-registration checks the stored status first and leaves it deleted.
+// The one exception is a soft-deleted row: SaveConnection is the explicit
+// re-creation path (a re-imported kubeconfig, a connection added again), so
+// it clears the deletion record and takes the supplied status (an omitted
+// status clears the retained "deleted" status, as a fresh insert would).
+// Background saves must use SaveConnectionUnlessDeleted instead: they carry
+// no user intent to recreate, so they never clear a deletion record.
 func (cp *ConnectionPersister) SaveConnection(connection *connections.Connection) (*connections.Connection, error) {
+	return cp.saveConnection(connection, true)
+}
+
+// SaveConnectionUnlessDeleted is SaveConnection for background writers
+// (auto-registration's Connect): if the stored row was deleted after the
+// caller decided to save, the save is refused with ErrResultNotFound and
+// the deletion record, metadata and credential link are left untouched.
+// The check runs inside the save transaction under the write lock, so a
+// delete committing between the caller's read and this save cannot be
+// silently undone.
+func (cp *ConnectionPersister) SaveConnectionUnlessDeleted(connection *connections.Connection) (*connections.Connection, error) {
+	return cp.saveConnection(connection, false)
+}
+
+func (cp *ConnectionPersister) saveConnection(connection *connections.Connection, resurrectDeleted bool) (*connections.Connection, error) {
 	if connection.ID == uuid.Nil {
 		id, err := uuid.NewV4()
 		if err != nil {
@@ -218,16 +234,37 @@ func (cp *ConnectionPersister) SaveConnection(connection *connections.Connection
 		// first and then writes fails with SQLITE_BUSY_SNAPSHOT when another
 		// writer commits in between.
 		//
-		// It also resurrects a soft-deleted row being saved again (see the
-		// SaveConnection comment): clear the deletion record, taking the
-		// supplied status when one is given.
-		if err := tx.Model(&connections.Connection{}).
-			Where("id = ? AND deleted_at IS NOT NULL", connection.ID).
-			UpdateColumns(map[string]any{
-				"deleted_at": nil,
-				"status":     gorm.Expr("CASE WHEN ? <> '' THEN ? ELSE status END", connection.Status, connection.Status),
-			}).Error; err != nil {
-			return ErrDBPut(err)
+		if resurrectDeleted {
+			// Explicit re-creation: clear the deletion record, taking the
+			// supplied status; an omitted status becomes empty, exactly as
+			// a fresh insert would store, never the retained "deleted".
+			if err := tx.Model(&connections.Connection{}).
+				Where("id = ? AND deleted_at IS NOT NULL", connection.ID).
+				UpdateColumns(map[string]any{
+					"deleted_at": nil,
+					"status":     connection.Status,
+				}).Error; err != nil {
+				return ErrDBPut(err)
+			}
+		} else {
+			// Background save: take the write lock without changing the row,
+			// then refuse if it is a deletion record. Holding the lock from
+			// here on means no delete can commit between this check and
+			// the writes below.
+			if err := tx.Model(&connections.Connection{}).
+				Where("id = ?", connection.ID).
+				UpdateColumn("updated_at", gorm.Expr("updated_at")).Error; err != nil {
+				return ErrDBPut(err)
+			}
+			var deletedCount int64
+			if err := tx.Model(&connections.Connection{}).
+				Where("id = ? AND deleted_at IS NOT NULL", connection.ID).
+				Count(&deletedCount).Error; err != nil {
+				return ErrDBRead(err)
+			}
+			if deletedCount > 0 {
+				return ErrResultNotFound(gorm.ErrRecordNotFound)
+			}
 		}
 		updated, err := updateExistingConnection(tx, connection)
 		if err != nil {
@@ -498,7 +535,7 @@ func (cp *ConnectionPersister) fetchUserDetails() *User {
 }
 
 func (cp *ConnectionPersister) UpdateConnectionStatusByID(connectionID core.Uuid, connectionStatus connections.ConnectionStatus) (*connections.Connection, error) {
-	err := cp.DB.Model(&connections.Connection{}).Where("id = ?", connectionID).UpdateColumn("status", connectionStatus).Error
+	err := cp.DB.Model(&connections.Connection{}).Where("id = ? AND deleted_at IS NULL", connectionID).UpdateColumn("status", connectionStatus).Error
 	if err != nil {
 		return nil, fmt.Errorf("error updating connection status: %v", err)
 	}
@@ -522,7 +559,7 @@ func (cp *ConnectionPersister) UpdateConnectionStatusByID(connectionID core.Uuid
 // stored status had already left the expected set, and nothing was
 // written.
 func (cp *ConnectionPersister) UpdateConnectionStatusIf(connectionID core.Uuid, fromStatuses []connections.ConnectionStatus, newStatus connections.ConnectionStatus) (bool, *connections.Connection, error) {
-	res := cp.DB.Model(&connections.Connection{}).Where("id = ? AND status IN ?", connectionID, fromStatuses).UpdateColumn("status", newStatus)
+	res := cp.DB.Model(&connections.Connection{}).Where("id = ? AND deleted_at IS NULL AND status IN ?", connectionID, fromStatuses).UpdateColumn("status", newStatus)
 	if res.Error != nil {
 		return false, nil, ErrDBPut(res.Error)
 	}
@@ -585,10 +622,29 @@ func (cp *ConnectionPersister) UpdateConnectionByID(connection *connections.Conn
 	return connection, nil
 }
 
-// GetConnection gets a connection by ID. If kind is provided, it also filters by kind.
+// GetConnection gets an active connection by ID. If kind is provided, it
+// also filters by kind. A soft-deleted connection is not found here, exactly
+// as after the old hard delete: operational callers (detail endpoint,
+// telemetry credential resolution, state machine) must not be able to use a
+// connection the user deleted.
 func (cp *ConnectionPersister) GetConnection(id core.Uuid, kind string) (*connections.Connection, error) {
+	return cp.getConnection(id, kind, false)
+}
+
+// GetConnectionIncludingDeleted is GetConnection for the internal callers
+// that must see the deletion record itself: auto-registration checking
+// whether rediscovery should leave a deleted connection deleted, and the
+// update path rejecting writes to it.
+func (cp *ConnectionPersister) GetConnectionIncludingDeleted(id core.Uuid, kind string) (*connections.Connection, error) {
+	return cp.getConnection(id, kind, true)
+}
+
+func (cp *ConnectionPersister) getConnection(id core.Uuid, kind string, includeDeleted bool) (*connections.Connection, error) {
 	connection := connections.Connection{}
 	query := cp.DB.Where("id = ?", id)
+	if !includeDeleted {
+		query = query.Where("deleted_at IS NULL")
+	}
 	if kind != "" {
 		query = query.Where("kind = ?", kind)
 	}

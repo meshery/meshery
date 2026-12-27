@@ -226,7 +226,7 @@ func TestHandleRegistrationLeavesDeletedConnectionDeleted(t *testing.T) {
 				},
 			})
 
-			stored, _, err := provider.GetConnectionByID("", id)
+			stored, _, err := provider.GetConnectionByIDIncludingDeleted("", id)
 			if err != nil {
 				t.Fatalf("read connection: %v", err)
 			}

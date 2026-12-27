@@ -1709,6 +1709,17 @@ func (l *DefaultLocalProvider) ExtensionProxy(_ *http.Request) (*ExtensionProxyR
 }
 
 func (l *DefaultLocalProvider) SaveConnection(conn *connections.ConnectionPayload, _ string, _ bool) (*connections.Connection, error) {
+	return l.saveConnection(conn, true)
+}
+
+// SaveConnectionUnlessDeleted is the background-writer save: it refuses to
+// recreate a connection the user deleted (see
+// ConnectionPersister.SaveConnectionUnlessDeleted).
+func (l *DefaultLocalProvider) SaveConnectionUnlessDeleted(conn *connections.ConnectionPayload, _ string) (*connections.Connection, error) {
+	return l.saveConnection(conn, false)
+}
+
+func (l *DefaultLocalProvider) saveConnection(conn *connections.ConnectionPayload, resurrectDeleted bool) (*connections.Connection, error) {
 	id := uuid.Nil
 	if conn.ID != uuid.Nil {
 		id = conn.ID
@@ -1726,7 +1737,13 @@ func (l *DefaultLocalProvider) SaveConnection(conn *connections.ConnectionPayloa
 		CreatedAt:      time.Now(),
 		UpdatedAt:      time.Now(),
 	}
-	connectionCreated, err := l.ConnectionPersister.SaveConnection(connection)
+	var connectionCreated *connections.Connection
+	var err error
+	if resurrectDeleted {
+		connectionCreated, err = l.ConnectionPersister.SaveConnection(connection)
+	} else {
+		connectionCreated, err = l.ConnectionPersister.SaveConnectionUnlessDeleted(connection)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -1750,6 +1767,21 @@ func (l *DefaultLocalProvider) GetConnections(_ *http.Request, userID string, pa
 
 func (l *DefaultLocalProvider) GetConnectionByID(token string, connectionID core.Uuid) (*connections.Connection, int, error) {
 	connection, err := l.ConnectionPersister.GetConnection(connectionID, "")
+	if err != nil {
+		if err == gorm.ErrRecordNotFound {
+			return nil, http.StatusNotFound, err
+		}
+		return nil, http.StatusInternalServerError, err
+	}
+	return connection, http.StatusOK, err
+}
+
+// GetConnectionByIDIncludingDeleted returns the stored connection even when
+// it is a deletion record. Only auto-registration uses it, to leave a
+// deleted connection deleted on rediscovery; every operational lookup goes
+// through GetConnectionByID, where a deleted connection is not found.
+func (l *DefaultLocalProvider) GetConnectionByIDIncludingDeleted(token string, connectionID core.Uuid) (*connections.Connection, int, error) {
+	connection, err := l.ConnectionPersister.GetConnectionIncludingDeleted(connectionID, "")
 	if err != nil {
 		if err == gorm.ErrRecordNotFound {
 			return nil, http.StatusNotFound, err
@@ -1814,7 +1846,7 @@ func (l *DefaultLocalProvider) UpdateConnectionById(token string, conn *connecti
 	// FSM status transition sending only {kind, metadata, status}) must not
 	// clobber the columns it omits — UpdateConnection writes every column.
 	// Backfill omitted fields and immutable row metadata from the persisted row.
-	existing, gerr := l.ConnectionPersister.GetConnection(id, "")
+	existing, gerr := l.ConnectionPersister.GetConnectionIncludingDeleted(id, "")
 	if gerr != nil {
 		if stderrors.Is(gerr, gorm.ErrRecordNotFound) {
 			return nil, ErrResultNotFound(gerr)

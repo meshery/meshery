@@ -109,7 +109,7 @@ func (f *lifecycleFixture) saveRow(t *testing.T, id core.Uuid, status connection
 }
 
 func (f *lifecycleFixture) rowStatus(id core.Uuid) (connections.ConnectionStatus, bool) {
-	c, err := f.provider.ConnectionPersister.GetConnection(id, "")
+	c, err := f.provider.ConnectionPersister.GetConnectionIncludingDeleted(id, "")
 	if err != nil {
 		return "", false
 	}

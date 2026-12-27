@@ -28,7 +28,7 @@ import (
 // rediscovery does not recreate it (issue #27063).
 func assertConnectionSoftDeleted(t *testing.T, provider *models.DefaultLocalProvider, id uuid.UUID) {
 	t.Helper()
-	stored, err := provider.ConnectionPersister.GetConnection(id, "")
+	stored, err := provider.ConnectionPersister.GetConnectionIncludingDeleted(id, "")
 	if err != nil {
 		t.Fatalf("read deletion record: %v", err)
 	}

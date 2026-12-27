@@ -362,7 +362,19 @@ func keepStoredMetadata(provider models.Provider, token string, payload *connect
 	if provider == nil {
 		return false, nil
 	}
-	stored, status, err := provider.GetConnectionByID(token, payload.ID)
+	// Rediscovery must see the deletion record itself, so it uses the
+	// including-deleted lookup when the provider has one; operational
+	// lookups (GetConnectionByID) treat a deleted connection as not found.
+	var stored *connections.Connection
+	var status int
+	var err error
+	if p, ok := provider.(interface {
+		GetConnectionByIDIncludingDeleted(string, core.Uuid) (*connections.Connection, int, error)
+	}); ok {
+		stored, status, err = p.GetConnectionByIDIncludingDeleted(token, payload.ID)
+	} else {
+		stored, status, err = provider.GetConnectionByID(token, payload.ID)
+	}
 	if err != nil {
 		if status == http.StatusNotFound {
 			return false, nil

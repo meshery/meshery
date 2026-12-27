@@ -163,7 +163,7 @@ func TestUpdateConnectionByID_DeletedConnectionNotResurrected(t *testing.T) {
 
 	// The deletion record is kept (soft delete) so rediscovery does not
 	// recreate the connection, but it is not an active connection.
-	stored, err := cp.GetConnection(saved.ID, "")
+	stored, err := cp.GetConnectionIncludingDeleted(saved.ID, "")
 	if err != nil {
 		t.Fatalf("read deletion record: %v", err)
 	}
@@ -206,7 +206,7 @@ func TestDeleteConnectionByIdSoftDeletesAndHidesFromList(t *testing.T) {
 	if !deleted.DeletedAt.Valid {
 		t.Fatalf("deleted deleted_at = %v, want set", deleted.DeletedAt)
 	}
-	stored, err := cp.GetConnection(saved.ID, "")
+	stored, err := cp.GetConnectionIncludingDeleted(saved.ID, "")
 	if err != nil {
 		t.Fatalf("read deletion record: %v", err)
 	}
@@ -400,7 +400,7 @@ func TestUpdateConnectionByID_DirectCallWithNilOwnerPreservesStoredOwner(t *test
 		t.Errorf("returned CreatedAt = %v, want %v", got.CreatedAt, created)
 	}
 
-	stored, err := cp.GetConnection(saved.ID, "")
+	stored, err := cp.GetConnectionIncludingDeleted(saved.ID, "")
 	if err != nil {
 		t.Fatalf("GetConnection after direct nil-Owner update: %v", err)
 	}
@@ -456,5 +456,83 @@ func TestUpdateConnectionByID_SoftDeletedConnectionNotResurrected(t *testing.T) 
 	}
 	if activeCount != 0 {
 		t.Fatalf("active connections count = %d, want 0 (soft-deleted connection must not be resurrected)", activeCount)
+	}
+}
+
+// TestDeletedConnectionHiddenFromOperationalLookupAndBackgroundSave pins the
+// two review findings on the soft delete: a deleted connection must not be
+// returned by the operational by-ID lookup (detail/telemetry paths), and a
+// background save landing after the delete must not clear the tombstone.
+// Only an explicit re-save recreates it, and an omitted status then clears
+// the retained "deleted" status instead of leaving an active deleted row.
+func TestDeletedConnectionHiddenFromOperationalLookupAndBackgroundSave(t *testing.T) {
+	db := newMigratedDB(t)
+	cp := &ConnectionPersister{DB: db}
+	provider := &DefaultLocalProvider{ConnectionPersister: cp}
+	credID := mustUUID(t)
+	saved, err := cp.SaveConnection(&connections.Connection{
+		ID:             mustUUID(t),
+		Name:           "grafana",
+		Kind:           "grafana",
+		ConnectionType: "observability",
+		Status:         connections.CONNECTED,
+		CredentialID:   &credID,
+		Metadata:       map[string]interface{}{"url": "http://grafana:3000", "telemetryPinnedBoards": []interface{}{"board-1"}},
+	})
+	if err != nil {
+		t.Fatalf("save connection: %v", err)
+	}
+	if _, err := cp.DeleteConnectionById(saved.ID); err != nil {
+		t.Fatalf("delete connection: %v", err)
+	}
+
+	if _, err := cp.GetConnection(saved.ID, ""); err == nil {
+		t.Fatal("GetConnection after delete: want not-found, got the deletion record")
+	}
+	if _, status, err := provider.GetConnectionByID("", saved.ID); err == nil || status != 404 {
+		t.Fatalf("GetConnectionByID after delete: status=%d err=%v, want 404 not-found", status, err)
+	}
+
+	// Background Connect save after the delete: refused, tombstone intact.
+	if _, err := cp.SaveConnectionUnlessDeleted(&connections.Connection{
+		ID:             saved.ID,
+		Name:           "grafana",
+		Kind:           "grafana",
+		ConnectionType: "observability",
+		Status:         connections.CONNECTED,
+		Metadata:       map[string]interface{}{"url": "http://grafana:3000"},
+	}); mkerrors.GetCode(err) != ErrResultNotFoundCode {
+		t.Fatalf("background save after delete: code = %q, want %q (err: %v)", mkerrors.GetCode(err), ErrResultNotFoundCode, err)
+	}
+	stored, err := cp.GetConnectionIncludingDeleted(saved.ID, "")
+	if err != nil {
+		t.Fatalf("read deletion record: %v", err)
+	}
+	if stored.Status != connections.DELETED || !stored.DeletedAt.Valid {
+		t.Fatalf("stored status/deleted_at = %q/%v, want %q/set (background save must not revive)", stored.Status, stored.DeletedAt, connections.DELETED)
+	}
+	if stored.CredentialID == nil || *stored.CredentialID != credID {
+		t.Fatalf("credential link = %v, want %v untouched", stored.CredentialID, credID)
+	}
+	if _, ok := stored.Metadata["telemetryPinnedBoards"]; !ok {
+		t.Fatalf("metadata = %v, want pinned boards untouched", stored.Metadata)
+	}
+
+	// Explicit re-save with omitted status recreates without "deleted".
+	resaved, err := cp.SaveConnection(&connections.Connection{
+		ID:             saved.ID,
+		Name:           "grafana",
+		Kind:           "grafana",
+		ConnectionType: "observability",
+		Metadata:       map[string]interface{}{"url": "http://grafana:3000"},
+	})
+	if err != nil {
+		t.Fatalf("explicit re-save: %v", err)
+	}
+	if resaved.DeletedAt.Valid || resaved.Status == connections.DELETED {
+		t.Fatalf("resaved status/deleted_at = %q/%v, want not deleted/unset", resaved.Status, resaved.DeletedAt)
+	}
+	if _, err := cp.GetConnection(saved.ID, ""); err != nil {
+		t.Fatalf("GetConnection after explicit re-save: %v", err)
 	}
 }
