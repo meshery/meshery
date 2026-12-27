@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Close as CloseIcon, Delete as DeleteIcon, Save as SaveIcon } from '@/assets/icons';
 import {
   CustomTooltip,
@@ -19,6 +19,17 @@ import { Keys } from '@meshery/schemas/permissions';
 import TooltipIcon from './TooltipIcon';
 import { YmlDialogTitle, YmlDialogTitleText } from './Filters.styled';
 import type { YAMLEditorProps } from './Filters.types';
+import { getFilterConfig } from './filterConfig';
+
+const FullScreenCodeMirrorWrapper = styled('div', {
+  shouldForwardProp: (prop) => prop !== 'fullScreen',
+})<{ fullScreen?: boolean }>(({ fullScreen }) => ({
+  height: '100%',
+  '& .cm-editor': {
+    minHeight: '300px',
+    height: fullScreen ? '80vh' : '100%',
+  },
+}));
 
 function YAMLEditor({ filter, onClose, onSubmit }: YAMLEditorProps) {
   const [fullScreen, setFullScreen] = useState(false);
@@ -27,25 +38,12 @@ function YAMLEditor({ filter, onClose, onSubmit }: YAMLEditorProps) {
     setFullScreen(!fullScreen);
   };
 
-  const FullScreenCodeMirrorWrapper = styled('div')(() => ({
-    height: '100%',
-    '& .cm-editor': {
-      minHeight: '300px',
-      height: fullScreen ? '80vh' : '100%',
-    },
-  }));
-
-  let resourceData;
-  try {
-    resourceData = JSON.parse(filter.filter_resource);
-  } catch (error) {
-    // Handling the error or provide a default value
-    console.error('Error parsing JSON:', error);
-    resourceData = {}; // Setting a default value if parsing fails
-  }
-
-  const config = resourceData?.settings?.config || '';
+  const config = getFilterConfig(filter);
   const [yaml, setYaml] = useState(config);
+
+  useEffect(() => {
+    setYaml(config);
+  }, [filter.id, config]);
 
   return (
     <Dialog
@@ -79,9 +77,9 @@ function YAMLEditor({ filter, onClose, onSubmit }: YAMLEditorProps) {
         </DialogTitle>
       </YmlDialogTitle>
       <Divider variant="fullWidth" light />
-      <FullScreenCodeMirrorWrapper>
+      <FullScreenCodeMirrorWrapper fullScreen={fullScreen}>
         <CodeMirror
-          value={config}
+          value={yaml}
           options={{
             theme: 'material',
             lineNumbers: true,

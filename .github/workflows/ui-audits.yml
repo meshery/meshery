@@ -22,10 +22,15 @@ permissions:
   contents: read
   pull-requests: write
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   audits:
     name: runner / ui-audits
     runs-on: ubuntu-24.04
+    timeout-minutes: 20
     defaults:
       run:
         working-directory: ui
@@ -33,6 +38,7 @@ jobs:
       - uses: actions/checkout@v6
 
       - name: Setup Node.js v22
+        id: setup-node
         uses: actions/setup-node@v6
         with:
           node-version: '22'
@@ -40,12 +46,14 @@ jobs:
           cache-dependency-path: ui/package-lock.json
 
       - name: Cache ui/node_modules
+        id: cache-node-modules
         uses: actions/cache@v4
         with:
           path: ui/node_modules
-          key: ui-node-modules-${{ runner.os }}-${{ hashFiles('ui/package-lock.json') }}
+          key: ui-node-modules-${{ runner.os }}-${{ runner.arch }}-node-${{ steps.setup-node.outputs.node-version }}-${{ hashFiles('ui/package-lock.json') }}
 
       - name: Install dependencies in Meshery UI
+        if: steps.cache-node-modules.outputs.cache-hit != 'true'
         run: npm ci
 
       - name: Initialise audit summary
@@ -62,11 +70,16 @@ jobs:
         id: audits
         run: |
           for kind in mui hex size; do
-            output="$(npm run --silent audit:${kind})"
-            trend="$(printf '%s\n' "$output" | grep -E "^AUDIT ${kind} " | tail -1)"
+            output="$(npm run --silent "audit:${kind}")"
+            trend="$(printf '%s\n' "$output" | grep -E "^AUDIT ${kind} " | tail -1 | tr -d '\r')"
             : "${trend:=AUDIT ${kind} (no summary line)}"
             printf '%s\n' "$output"
-            printf '%s-trend=%s\n' "$kind" "$trend" >> "$GITHUB_OUTPUT"
+            delimiter="EOF_AUDIT_${kind}_$$_${RANDOM}"
+            {
+              printf '%s-trend<<%s\n' "$kind" "$delimiter"
+              printf '%s\n' "$trend"
+              printf '%s\n' "$delimiter"
+            } >> "$GITHUB_OUTPUT"
             {
               echo "<details><summary><strong>audit:${kind}</strong> &mdash; <code>${trend}</code></summary>"
               echo ""
@@ -98,7 +111,12 @@ jobs:
           fi
           lint_trend="AUDIT lint-ui-kit status=${lint_status}"
           printf '%s\n' "$lint_output"
-          printf 'trend=%s\n' "$lint_trend" >> "$GITHUB_OUTPUT"
+          delimiter="EOF_LINT_${$}_${RANDOM}"
+          {
+            printf 'trend<<%s\n' "$delimiter"
+            printf '%s\n' "$lint_trend"
+            printf '%s\n' "$delimiter"
+          } >> "$GITHUB_OUTPUT"
           {
             echo "<details><summary><strong>lint:ui-kit</strong> &mdash; <code>${lint_trend}</code></summary>"
             echo ""

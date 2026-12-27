@@ -21,6 +21,25 @@ Before `mesheryctl system start` and other `mesheryctl system` commands deploy a
   rm -f "$DB_DIR/mesherydb.sql" "$DB_DIR/mesherydb.sql-wal" "$DB_DIR/mesherydb.sql-shm"
   ```
 
+  If you run Meshery on Docker with `mesheryctl`, the database is in the `meshery-config` volume instead. Uninstall Meshery, remove the volume, then start Meshery again. This deletes all data Meshery stores locally, including credentials:
+
+  ```bash
+  mesheryctl system uninstall
+  docker volume rm meshery_meshery-config
+  ```
+
+  `mesheryctl` names the volume `meshery_meshery-config`. If you ran the Compose file directly, run `docker compose down` for that project instead of `mesheryctl system uninstall`. The volume prefix is then your Compose project name. To find the volume, run `docker volume ls --filter name=meshery-config`.
+
+  If you enabled `persistence` in the Helm chart, the database is in a PersistentVolumeClaim (PVC) instead. Uninstall Meshery, delete the PVC, then install Meshery again with the same values. **This deletes all data Meshery stores locally, including credentials.** The PVC is named `meshery-config` for a release named `meshery`, and may have another name otherwise. Find it with the first command:
+
+  ```bash
+  kubectl get pvc --namespace meshery
+  helm uninstall meshery --namespace meshery
+  kubectl delete pvc meshery-config --namespace meshery
+  ```
+
+  These steps do not apply to a PVC you set with `persistence.existingClaim`. The chart did not create that PVC and does not create it again when you reinstall, so you need to clear or replace it yourself. See [Keeping the Database in a Persistent Volume]({{< ref "installation/kubernetes/helm.md#keeping-the-database-in-a-persistent-volume" >}}).
+
 ## Access Meshery UI on kind or Minikube
 
 The Helm chart exposes Meshery Server through a `LoadBalancer` service by default. Minikube and kind clusters usually have no load balancer, so the service never gets an external address. Use one of these methods to reach Meshery UI:

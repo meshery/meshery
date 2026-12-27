@@ -14,7 +14,7 @@ Manage environments
 
 ## Synopsis
 
-Create, delete, list of view details of environment(s) of a specific organization
+Create, update, delete, list or view details of environment(s) of a specific organization
 
 <pre class='codeblock-pre'>
 <div class='codeblock'>
@@ -67,6 +67,26 @@ mesheryctl environment view --orgId [orgId]
 </div>
 </pre> 
 
+List, add or remove the connections of an environment
+<pre class='codeblock-pre'>
+<div class='codeblock'>
+<div class='clipboardjs'>
+mesheryctl environment connection list [environmentId]
+
+</div>
+</div>
+</pre> 
+
+Rename an environment or change its description
+<pre class='codeblock-pre'>
+<div class='codeblock'>
+<div class='clipboardjs'>
+mesheryctl environment update [environmentId] --orgId [orgId] --name [name] --description [description]
+
+</div>
+</div>
+</pre> 
+
 ## Options
 
 <pre class='codeblock-pre'>
@@ -80,7 +100,7 @@ mesheryctl environment view --orgId [orgId]
 
 <pre class='codeblock-pre'>
 <div class='codeblock'>
-      --config string   path to config file (default "/home/runner/.meshery/config.yaml")
+      --config string   path to config file (default "~/.meshery/config.yaml")
   -v, --verbose         verbose output
 
 </div>
@@ -88,4 +108,4 @@ mesheryctl environment view --orgId [orgId]
 
 ## See Also
 
-Go back to [command reference index]({{< ref "reference/mesheryctl/_index.md" >}}), if you want to add content manually to the CLI documentation, please refer to the [instruction]({{< ref "project/contributing/cli/cli.md#preserving-manually-added-documentation" >}}) for guidance.
+Go back to [command reference index]({{< ref "reference/mesheryctl/_index.md" >}}), if you want to add content manually to the CLI documentation, please refer to the [instruction]({{< ref "project/contributing/cli/cli.md#documenting" >}}) for guidance.

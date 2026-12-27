@@ -15,11 +15,13 @@
 package system
 
 import (
-	"os"
+	stderrors "errors"
+	"fmt"
 
 	mesheryctlflags "github.com/meshery/meshery/mesheryctl/internal/cli/pkg/flags"
 	"github.com/meshery/meshery/mesheryctl/internal/cli/root/config"
 	"github.com/meshery/meshery/mesheryctl/pkg/utils"
+	meshkitErrors "github.com/meshery/meshkit/errors"
 	"github.com/pkg/errors"
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
@@ -31,6 +33,8 @@ type cmdSystemLoginFlags struct {
 
 var systemLoginFlags cmdSystemLoginFlags
 
+var loginUsageMsg = "Usage: mesheryctl system login [flags]\nRun 'mesheryctl system login --help' to see detailed help message"
+
 var loginCmd = &cobra.Command{
 	Use:   "login",
 	Short: "Authenticate to a Meshery Server",
@@ -38,7 +42,12 @@ var loginCmd = &cobra.Command{
 Authenticate to the Local or a Remote Provider of a Meshery Server
 
 The authentication mode is web-based browser flow`,
-	Args: cobra.MinimumNArgs(0),
+	Args: func(_ *cobra.Command, args []string) error {
+		if len(args) != 0 {
+			return utils.ErrInvalidArgument(fmt.Errorf("unexpected argument(s): %q\n\n%s", args, loginUsageMsg))
+		}
+		return nil
+	},
 	Example: `
 // Login with the Meshery Provider of your choice: the Local Provider or a Remote Provider.
 mesheryctl system login
@@ -55,12 +64,17 @@ mesheryctl system login -p Meshery
 			return err
 		}
 
+		// if a temp context is set using the -c flag, use it as the current context
+		if err := mctlCfg.SetCurrentContext(tempContext); err != nil {
+			return ErrGetCurrentContext(err)
+		}
+
 		currCtx, err := mctlCfg.GetCurrentContext()
 		if err != nil {
 			return ErrGetCurrentContext(err)
 		}
 
-		isRunning, err := utils.IsMesheryRunning(currCtx.GetPlatform())
+		isRunning, err := utils.IsMesheryRunning(currCtx)
 		if err != nil {
 			return utils.ErrMesheryCheckRunningStatus(err)
 		}
@@ -78,26 +92,27 @@ mesheryctl system login -p Meshery
 		}
 
 		if err != nil {
+			// A structured MeshKit error (for example an unknown --provider or
+			// an invalid /api/token response) already names its cause and
+			// remediation; wrapping it as a connectivity failure would mislabel it.
+			// It is returned without logging: the root command prints it once.
+			var structured *meshkitErrors.Error
+			if stderrors.As(err, &structured) {
+				return err
+			}
 			return errors.Wrap(err, "authentication failed: Unable to reach Meshery Server. Verify system readiness with `mesheryctl system check`.")
 		}
 
-		utils.Log.Info("authenticated")
-
-		token, err := mctlCfg.GetTokenForContext(mctlCfg.GetCurrentContextName())
+		token, err := utils.EnsureContextToken(mctlCfg, mctlCfg.GetCurrentContextName())
 		if err != nil {
-			// Attempt to create token if it doesn't already exists
-			token.Location = utils.AuthConfigFile
-
-			// Write new entry in the config
-			if err := config.AddTokenToConfig(token, utils.DefaultConfigPath); err != nil {
-				return utils.ErrAttachAuthToken(err)
-			}
+			return utils.ErrAttachAuthToken(err)
 		}
 
-		if err := os.WriteFile(token.GetLocation(), tokenData, 0o666); err != nil {
+		if err := utils.WriteTokenFile(token.GetLocation(), tokenData); err != nil {
 			return utils.ErrCreateFile(token.GetLocation(), err)
 		}
 
+		utils.Log.Info("authenticated")
 		return nil
 	},
 }

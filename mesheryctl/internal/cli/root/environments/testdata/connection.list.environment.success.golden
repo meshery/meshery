@@ -1,0 +1,5 @@
+Total number of connections: 2
+Page: 1
+ID                                    NAME          TYPE       KIND        STATUS     
+8f1c2b3a-4d5e-4f60-8a7b-9c0d1e2f3a4b  kind-cluster  platform   kubernetes  connected  
+1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d  N/A           telemetry  prometheus  N/A        
