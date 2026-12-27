@@ -10,12 +10,15 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/gofrs/uuid"
 	"github.com/gorilla/mux"
 	"github.com/meshery/meshery/server/models"
+	"github.com/meshery/meshery/server/models/connections"
 	"github.com/meshery/meshkit/logger"
 	"github.com/meshery/meshkit/models/events"
+	"github.com/meshery/schemas/models/core"
 )
 
 func TestHandlers_NilAndTypedNilProvider(t *testing.T) {
@@ -261,6 +264,8 @@ func TestHandlers_TypedNilProviderPrecedence(t *testing.T) {
 }
 
 var typedNilPersistEventCalls atomic.Int64
+var typedNilGetConnectionByIDCalls atomic.Int64
+var typedNilCorrelatesConditionsCalls atomic.Int64
 
 type typedNilPersistEventSpy struct {
 	models.Provider
@@ -269,6 +274,16 @@ type typedNilPersistEventSpy struct {
 func (p *typedNilPersistEventSpy) PersistEvent(_ events.Event, _ string) (models.PersistedEvent, error) {
 	typedNilPersistEventCalls.Add(1)
 	return models.PersistedEvent{}, errors.New("PersistEvent must not be called on typed-nil provider")
+}
+
+func (p *typedNilPersistEventSpy) GetConnectionByID(_ string, _ core.Uuid) (*connections.Connection, int, error) {
+	typedNilGetConnectionByIDCalls.Add(1)
+	return nil, 0, errors.New("GetConnectionByID must not be called on typed-nil provider")
+}
+
+func (p *typedNilPersistEventSpy) CorrelatesConditions() bool {
+	typedNilCorrelatesConditionsCalls.Add(1)
+	return true
 }
 
 func snapshotEvent(t *testing.T, event *events.Event) []byte {
@@ -560,22 +575,205 @@ func TestIssue26982_NilAndTypedNilProvider(t *testing.T) {
 				}
 			})
 
-			event := events.NewEvent().WithDescription("issue-26982").Build()
-			sampleErr := errors.New("boom")
+		})
+	}
+}
 
-			t.Run("reportBackgroundDiscovery", func(t *testing.T) {
-				before := snapshotEvent(t, event)
-				h.reportBackgroundDiscovery(tc.provider, "tok", id, event, sampleErr)
-				if after := snapshotEvent(t, event); !bytes.Equal(before, after) {
+func TestIssue26982_MiddlewareOutcome_NilAndTypedNilProvider(t *testing.T) {
+	id := uuid.Must(uuid.NewV4())
+	log, err := logger.New("issue-26982-middleware-typed-nil-test", logger.Options{})
+	if err != nil {
+		t.Fatalf("failed to create logger: %v", err)
+	}
+	h := &Handler{log: log}
+
+	var localNil *models.DefaultLocalProvider
+	var remoteNil *models.RemoteProvider
+	var spyNil *typedNilPersistEventSpy
+
+	providerClasses := []struct {
+		name     string
+		provider models.Provider
+	}{
+		{name: "untyped nil", provider: nil},
+		{name: "typed-nil DefaultLocalProvider", provider: localNil},
+		{name: "typed-nil RemoteProvider", provider: remoteNil},
+		{name: "typed-nil spy", provider: spyNil},
+	}
+
+	key := models.ConditionKey("k8s-connection", id.String(), "unreachable")
+	resolutionEvent := events.NewEvent().
+		WithSeverity(events.Success).
+		Resolves(key, time.Now()).
+		ActedUpon(id).
+		WithMetadata(map[string]interface{}{"currentStatus": "connected"}).
+		Build()
+	recurrenceEvent := events.NewEvent().
+		WithSeverity(events.Error).
+		WithCorrelationKey(key).
+		Build()
+
+	for _, tc := range providerClasses {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Run("reportBackgroundDiscovery resolution", func(t *testing.T) {
+				beforeGet := typedNilGetConnectionByIDCalls.Load()
+				beforeCorr := typedNilCorrelatesConditionsCalls.Load()
+				beforePersist := typedNilPersistEventCalls.Load()
+				before := snapshotEvent(t, resolutionEvent)
+				h.reportBackgroundDiscovery(tc.provider, "tok", id, resolutionEvent, nil)
+				if got := typedNilGetConnectionByIDCalls.Load(); got != beforeGet {
+					t.Fatalf("expected GetConnectionByID not to be called, got %d call(s)", got-beforeGet)
+				}
+				if got := typedNilCorrelatesConditionsCalls.Load(); got != beforeCorr {
+					t.Fatalf("expected CorrelatesConditions not to be called, got %d call(s)", got-beforeCorr)
+				}
+				if got := typedNilPersistEventCalls.Load(); got != beforePersist {
+					t.Fatalf("expected PersistEvent not to be called, got %d call(s)", got-beforePersist)
+				}
+				if after := snapshotEvent(t, resolutionEvent); !bytes.Equal(before, after) {
 					t.Fatalf("expected event to remain unchanged, got %s (want %s)", after, before)
 				}
 			})
 
-			t.Run("reportMachineOutcome", func(t *testing.T) {
-				before := snapshotEvent(t, event)
-				h.reportMachineOutcome(tc.provider, "tok", id, event, sampleErr)
-				if after := snapshotEvent(t, event); !bytes.Equal(before, after) {
+			t.Run("reportBackgroundDiscovery recurrence", func(t *testing.T) {
+				beforeGet := typedNilGetConnectionByIDCalls.Load()
+				beforeCorr := typedNilCorrelatesConditionsCalls.Load()
+				beforePersist := typedNilPersistEventCalls.Load()
+				before := snapshotEvent(t, recurrenceEvent)
+				h.reportBackgroundDiscovery(tc.provider, "tok", id, recurrenceEvent, nil)
+				if got := typedNilGetConnectionByIDCalls.Load(); got != beforeGet {
+					t.Fatalf("expected GetConnectionByID not to be called, got %d call(s)", got-beforeGet)
+				}
+				if got := typedNilCorrelatesConditionsCalls.Load(); got != beforeCorr {
+					t.Fatalf("expected CorrelatesConditions not to be called, got %d call(s)", got-beforeCorr)
+				}
+				if got := typedNilPersistEventCalls.Load(); got != beforePersist {
+					t.Fatalf("expected PersistEvent not to be called, got %d call(s)", got-beforePersist)
+				}
+				if after := snapshotEvent(t, recurrenceEvent); !bytes.Equal(before, after) {
 					t.Fatalf("expected event to remain unchanged, got %s (want %s)", after, before)
+				}
+			})
+
+			t.Run("reportMachineOutcome recurrence", func(t *testing.T) {
+				beforeGet := typedNilGetConnectionByIDCalls.Load()
+				beforeCorr := typedNilCorrelatesConditionsCalls.Load()
+				beforePersist := typedNilPersistEventCalls.Load()
+				before := snapshotEvent(t, recurrenceEvent)
+				h.reportMachineOutcome(tc.provider, "tok", id, recurrenceEvent, nil)
+				if got := typedNilGetConnectionByIDCalls.Load(); got != beforeGet {
+					t.Fatalf("expected GetConnectionByID not to be called, got %d call(s)", got-beforeGet)
+				}
+				if got := typedNilCorrelatesConditionsCalls.Load(); got != beforeCorr {
+					t.Fatalf("expected CorrelatesConditions not to be called, got %d call(s)", got-beforeCorr)
+				}
+				if got := typedNilPersistEventCalls.Load(); got != beforePersist {
+					t.Fatalf("expected PersistEvent not to be called, got %d call(s)", got-beforePersist)
+				}
+				if after := snapshotEvent(t, recurrenceEvent); !bytes.Equal(before, after) {
+					t.Fatalf("expected event to remain unchanged, got %s (want %s)", after, before)
+				}
+			})
+		})
+	}
+}
+
+func TestIssue26982_PNamedNilAndTypedNilProvider(t *testing.T) {
+	id := uuid.Must(uuid.NewV4())
+	log, err := logger.New("issue-26982-p-named-typed-nil-test", logger.Options{})
+	if err != nil {
+		t.Fatalf("failed to create logger: %v", err)
+	}
+	h := &Handler{log: log}
+
+	var localNil *models.DefaultLocalProvider
+	var remoteNil *models.RemoteProvider
+
+	providerClasses := []struct {
+		name     string
+		provider models.Provider
+	}{
+		{name: "untyped nil", provider: nil},
+		{name: "typed-nil DefaultLocalProvider", provider: localNil},
+		{name: "typed-nil RemoteProvider", provider: remoteNil},
+	}
+
+	newReq := func(method, target string, vars map[string]string) *http.Request {
+		req := httptest.NewRequest(method, target, nil)
+		if len(vars) > 0 {
+			req = mux.SetURLVars(req, vars)
+		}
+		return req
+	}
+
+	idVars := map[string]string{"id": id.String()}
+
+	for _, tc := range providerClasses {
+		t.Run(tc.name, func(t *testing.T) {
+			cases := []struct {
+				name   string
+				req    *http.Request
+				invoke func(w http.ResponseWriter, req *http.Request, p models.Provider)
+			}{
+				{
+					name: "FetchResultsHandler",
+					req:  newReq(http.MethodGet, "/api/perf/profile/result", nil),
+					invoke: func(w http.ResponseWriter, req *http.Request, p models.Provider) {
+						h.FetchResultsHandler(w, req, nil, nil, p)
+					},
+				},
+				{
+					name: "FetchAllResultsHandler",
+					req:  newReq(http.MethodGet, "/api/perf/profile/results", nil),
+					invoke: func(w http.ResponseWriter, req *http.Request, p models.Provider) {
+						h.FetchAllResultsHandler(w, req, nil, nil, p)
+					},
+				},
+				{
+					name: "GetResultHandler",
+					req:  newReq(http.MethodGet, "/api/perf/profile/result/"+id.String(), idVars),
+					invoke: func(w http.ResponseWriter, req *http.Request, p models.Provider) {
+						h.GetResultHandler(w, req, nil, nil, p)
+					},
+				},
+				{
+					name: "FetchSmiResultsHandler",
+					req:  newReq(http.MethodGet, "/api/perf/smi/results", nil),
+					invoke: func(w http.ResponseWriter, req *http.Request, p models.Provider) {
+						h.FetchSmiResultsHandler(w, req, nil, nil, p)
+					},
+				},
+				{
+					name: "FetchSingleSmiResultHandler",
+					req:  newReq(http.MethodGet, "/api/perf/service-mesh-interface/result/"+id.String(), idVars),
+					invoke: func(w http.ResponseWriter, req *http.Request, p models.Provider) {
+						h.FetchSingleSmiResultHandler(w, req, nil, nil, p)
+					},
+				},
+			}
+
+			for _, c := range cases {
+				t.Run(c.name, func(t *testing.T) {
+					rr := httptest.NewRecorder()
+					c.invoke(rr, c.req, tc.provider)
+					if rr.Code != http.StatusInternalServerError {
+						t.Fatalf("expected status %d, got %d (body: %s)", http.StatusInternalServerError, rr.Code, rr.Body.String())
+					}
+					if !strings.Contains(rr.Body.String(), "provider not initialized") {
+						t.Fatalf("expected body to contain %q, got %s", "provider not initialized", rr.Body.String())
+					}
+				})
+			}
+
+			t.Run("LogoutHandler", func(t *testing.T) {
+				rr := httptest.NewRecorder()
+				req := newReq(http.MethodGet, "/user/logout", nil)
+				h.LogoutHandler(rr, req, &models.User{ID: id}, tc.provider)
+				if rr.Code != http.StatusFound {
+					t.Fatalf("expected status %d, got %d", http.StatusFound, rr.Code)
+				}
+				if got := rr.Header().Get("Location"); got != "/provider" {
+					t.Fatalf("expected redirect location %q, got %q", "/provider", got)
 				}
 			})
 		})
