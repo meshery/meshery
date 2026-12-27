@@ -121,20 +121,22 @@ Description: Undeploy design`})
 	return mErr
 }
 
+// Later parts of each list start with a space: MeshKit joins them with "."
+// and no space.
 func ErrParseDesignFile(err error) error {
 	return errors.New(ErrParseDesignFileCode, errors.Alert,
 		[]string{"Failed to parse design file"},
 		[]string{err.Error()},
-		[]string{"The design file format is invalid or corrupted", "The YAML/JSON syntax may be incorrect"},
-		[]string{"Ensure the design file is a valid Meshery design format", "Check for YAML/JSON syntax errors", "Validate the design file structure"})
+		[]string{"The design file format is invalid or corrupted", " The YAML/JSON syntax may be incorrect"},
+		[]string{"Ensure the design file is a valid Meshery design format", " Check for YAML/JSON syntax errors", " Validate the design file structure"})
 }
 
 func ErrDeleteDesign(err error, designName string) error {
 	return errors.New(ErrDeleteDesignCode, errors.Alert,
 		[]string{"Unable to delete design"},
 		[]string{fmt.Sprintf("%s: %s", utils.DesignError(fmt.Sprintf("failed to delete design %s", designName)), err.Error())},
-		[]string{"Design may not exist", "Network connection issue", "Meshery server unreachable"},
-		[]string{"Verify the design exists using 'mesheryctl design list'", "Check your network connection and Meshery server status"})
+		[]string{"Design may not exist", " Network connection issue", " Meshery server unreachable"},
+		[]string{"Verify the design exists using 'mesheryctl design list'", " Check your network connection and Meshery server status"})
 }
 
 func ErrInvalidCommand(cmd string, suggestions []string) error {
@@ -177,7 +179,7 @@ func ErrDesignInvalidApiResponse(message string) error {
 		[]string{"Invalid API response"},
 		[]string{message},
 		[]string{"The API response is missing expected fields or has an unexpected format"},
-		[]string{"Ensure the Meshery server is running a compatible version", "Check for any issues with the Meshery server that may cause it to return malformed responses"})
+		[]string{"Ensure the Meshery server is running a compatible version", " Check for any issues with the Meshery server that may cause it to return malformed responses"})
 }
 
 func ErrEvaluateDesign() error {
@@ -192,8 +194,8 @@ func ErrEvaluateDesignResponse(err error) error {
 	return errors.New(ErrEvaluateDesignResponseCode, errors.Alert,
 		[]string{"Failed to evaluate design"},
 		[]string{err.Error()},
-		[]string{"The Meshery server returned an error while evaluating the design", "The design file may be invalid or the server may be experiencing issues"},
-		[]string{"Ensure the design file is valid", "Check that the Meshery server is running and accessible", "Verify that the server has the required policies loaded"})
+		[]string{"The Meshery server returned an error while evaluating the design", " The design file may be invalid or the server may be experiencing issues"},
+		[]string{"Ensure the design file is valid", " Check that the Meshery server is running and accessible", " Verify that the server has the required policies loaded"})
 }
 
 // ErrCloneDesign keeps the message the server or the request sent back
