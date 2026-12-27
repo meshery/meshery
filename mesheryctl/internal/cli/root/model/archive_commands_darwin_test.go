@@ -17,7 +17,7 @@ import (
 
 func TestArchiveDarwinCommands(t *testing.T) {
 	for _, command := range []string{"build", "export"} {
-		for _, scenario := range []string{"new", "no ACL", "deny ACL"} {
+		for _, scenario := range []string{"new", "no ACL", "deny ACL", "inherited deny"} {
 			t.Run(command+"/"+scenario, func(t *testing.T) {
 				var path string
 				var run func() error
@@ -42,7 +42,7 @@ func TestArchiveDarwinCommands(t *testing.T) {
 						return ModelCmd.Execute()
 					}
 				}
-				if scenario != "new" {
+				if scenario != "new" && scenario != "inherited deny" {
 					require.NoError(t, os.WriteFile(path, []byte("original"), 0600))
 				}
 				if scenario == "deny ACL" {
@@ -51,10 +51,24 @@ func TestArchiveDarwinCommands(t *testing.T) {
 					output, err := exec.Command("chmod", "+a", u.Username+" deny read", path).CombinedOutput()
 					require.NoError(t, err, string(output))
 				}
+				if scenario == "inherited deny" {
+					u, err := user.Current()
+					require.NoError(t, err)
+					output, err := exec.Command("chmod", "+a", u.Username+" deny read,file_inherit", filepath.Dir(path)).CombinedOutput()
+					require.NoError(t, err, string(output))
+				}
 				err := run()
-				succeeds := scenario == "new" || (archiveCGOEnabled && scenario == "no ACL")
+				succeeds := (scenario == "new" || scenario == "inherited deny") || (archiveCGOEnabled && scenario == "no ACL")
 				if succeeds {
 					require.NoError(t, err)
+					if scenario == "inherited deny" {
+						output, err := exec.Command("ls", "-le", path).CombinedOutput()
+						require.NoError(t, err, string(output))
+						require.Contains(t, string(output), "deny")
+						require.Contains(t, string(output), "read")
+						output, err = exec.Command("chmod", "-N", path).CombinedOutput()
+						require.NoError(t, err, string(output))
+					}
 					if command == "build" {
 						requireValidArchive(t, path)
 					} else {
