@@ -722,6 +722,19 @@ func objectSubset(toValue, fromValue interface{}) bool {
 		}
 		return true
 	}
+	fromSlice, fromOk := asInterfaceSlice(fromValue)
+	toSlice, toOk := asInterfaceSlice(toValue)
+	if fromOk && toOk {
+		if (fromSlice == nil) != (toSlice == nil) || len(fromSlice) != len(toSlice) {
+			return false
+		}
+		for i, fv := range fromSlice {
+			if !objectSubset(toSlice[i], fv) {
+				return false
+			}
+		}
+		return true
+	}
 	return deepEqual(fromValue, toValue)
 }
 
