@@ -28,7 +28,9 @@ func TestObjectGetNested(t *testing.T) {
 		{"empty path", nil, obj},
 		{"array index", []string{"arr", "1"}, "y"},
 		{"array out of bounds", []string{"arr", "5"}, "default"},
+		{"typed map and slice", []string{"spec", "labels", "0"}, "app"},
 	}
+	obj["spec"] = map[string][]string{"labels": {"app"}}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -237,6 +239,16 @@ func TestResolvePaths(t *testing.T) {
 			if results[i][1] != expectedIdx {
 				t.Errorf("Expected path %d index %s, got %s", i, expectedIdx, results[i][1])
 			}
+		}
+	})
+
+	t.Run("wildcard expands typed slice elements", func(t *testing.T) {
+		typedObj := map[string]interface{}{
+			"containers": []string{"nginx", "sidecar"},
+		}
+		results := resolvePaths([]string{"containers", "_"}, typedObj)
+		if len(results) != 2 || results[0][1] != "0" || results[1][1] != "1" {
+			t.Errorf("Expected typed slice to expand to indices 0 and 1, got %v", results)
 		}
 	})
 
