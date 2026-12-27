@@ -109,7 +109,10 @@ export const useStorageTableConfig = (
             customBodyRender: function CustomBody(val) {
               let attribute = safeJsonParse(val);
               let claimRef = attribute?.claimRef;
-              let name = claimRef?.name;
+              const name =
+                claimRef?.namespace && claimRef.name
+                  ? `${claimRef.namespace}/${claimRef.name}`
+                  : claimRef?.name;
               return <>{name}</>;
             },
           },
