@@ -43,6 +43,8 @@
             .split(lunr.tokenizer.separator)
             .filter(Boolean)
             .map(term => term.replace(/[+&|!(){}\[\]^"~*?:\\]/g, '\\$&'))
+            // Match both the exact form and prefix of each term, regardless of order.
+            .map(term => `${term} ${term}*`)
             .join(' ');
     }
 
@@ -80,7 +82,7 @@
         const safeLunrQuery = escapeLunrSearch(query);
         // A query made only of separators ("--") must not become a bare "*".
         const results = safeLunrQuery
-            ? searchIndex.search(`${safeLunrQuery} ${safeLunrQuery}*`)
+            ? searchIndex.search(safeLunrQuery)
             : [];
 
         const $list = $('<div class="search-results-list">');
