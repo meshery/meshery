@@ -278,7 +278,7 @@ Raw keys and tokens are write-only inputs. After save, credential responses must
 
 **Current behavior:** write-only credential responses are not implemented yet. The Local provider's credential detail and list APIs currently serialize stored credentials with their `secret` field. This PR defines the requirement; it does not change the existing API behavior. Track and complete the required API and response-redaction work in [#23096](https://github.com/meshery/meshery/issues/23096) before shipping AI provider clients. Remote provider response behavior must also be covered by that work.
 
-Before redacting existing credential responses, migrate current consumers that read returned secrets. In particular, connection verification must pass the selected `credentialId` to the server and let the server resolve the secret for the verification operation; it must not send the secret back to the UI. Complete this consumer migration before enforcing write-only responses, so existing credential reuse continues to work.
+Before redacting existing credential responses, migrate current consumers that read returned secrets. Connection verification no longer needs them: the server [links the credential by `credentialSecret.id` and reads the stored secret itself](#how-a-credentials-secret-is-persisted---and-read). The wizard still sends the selected credential's secret alongside its `id`; `register` ignores it, so remove it from the request. Complete this consumer migration before enforcing write-only responses, so existing credential reuse continues to work.
 
 ### Health and lifecycle
 
