@@ -74,6 +74,21 @@ func asStringInterfaceMap(v interface{}) (map[string]interface{}, bool) {
 	}
 }
 
+func asInterfaceSlice(v interface{}) ([]interface{}, bool) {
+	value := reflect.ValueOf(v)
+	if !value.IsValid() || (value.Kind() != reflect.Slice && value.Kind() != reflect.Array) {
+		return nil, false
+	}
+	if value.Kind() == reflect.Slice && value.IsNil() {
+		return nil, true
+	}
+	out := make([]interface{}, value.Len())
+	for i := range out {
+		out[i] = value.Index(i).Interface()
+	}
+	return out, true
+}
+
 // popFirst returns a new slice without the first element.
 func popFirst(arr []string) []string {
 	if len(arr) <= 1 {

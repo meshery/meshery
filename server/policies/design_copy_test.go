@@ -125,3 +125,28 @@ func TestObjectSubsetPreservesTypedMaps(t *testing.T) {
 		t.Fatal("expected typed string map superset not to match smaller map")
 	}
 }
+
+func TestToContainsFromMatchesEquivalentTypedSlices(t *testing.T) {
+	typed := []string{"a", "b"}
+	decoded := []interface{}{"a", "b"}
+
+	if !matchValues(typed, decoded, "to_contains_from") {
+		t.Fatal("expected typed string slice to match its JSON-decoded representation")
+	}
+	if !matchValues(decoded, typed, "to_contains_from") {
+		t.Fatal("expected JSON-decoded slice to match its typed string representation")
+	}
+	if matchValues(typed, []interface{}{"a"}, "to_contains_from") {
+		t.Fatal("expected slices with different lengths not to match")
+	}
+	if matchValues(typed, []interface{}{"a", "c"}, "to_contains_from") {
+		t.Fatal("expected slices with different values not to match")
+	}
+	if !matchValues(
+		map[string]interface{}{"labels": typed},
+		map[string]interface{}{"labels": decoded},
+		"to_contains_from",
+	) {
+		t.Fatal("expected nested typed and JSON-decoded slices to match")
+	}
+}
