@@ -37,7 +37,7 @@ alt="Meshery Logo" width="70%" /></picture></a><br /><br /></p>
   -->
 </p>
 
-<h5 align="center"><i>If you like Meshery, please <a href="https://github.com/meshery/meshery/stargazers">★</a> this repository to show your support! 🤩</i></h5>
+<h5 align="center"><i>If you like Meshery, please <a href="https://github.com/meshery/meshery">★</a> this repository to show your support! 🤩</i></h5>
 <p align="center" >
 MESHERY IS A CLOUD NATIVE COMPUTING FOUNDATION PROJECT
 </p>
@@ -329,9 +329,9 @@ This keeps only the `meshery-core` and `kubernetes` models and the latest docs s
 ### Stargazers
 
 <p align="center">
-  <i>If you like Meshery, please <a href="../../stargazers">★</a> star this repository to show your support! 🤩</i>
+  <i>If you like Meshery, please <a href="https://github.com/meshery/meshery">★</a> star this repository to show your support! 🤩</i>
  <br />
-<a href="../../stargazers">
+<a href="https://github.com/meshery/meshery">
  <img align="center" src="https://api.star-history.com/svg?repos=meshery/meshery&type=Date" />
 </a></p>
 
