@@ -227,7 +227,8 @@ func isHTTPURL(rawURL string) bool {
 	if err != nil {
 		return false
 	}
-	return (parsedURL.Scheme == "http" || parsedURL.Scheme == "https") && parsedURL.Host != ""
+	scheme := strings.ToLower(parsedURL.Scheme)
+	return (scheme == "http" || scheme == "https") && parsedURL.Host != ""
 }
 
 // redactURL removes credentials (userinfo) and query parameters, which can
@@ -247,7 +248,7 @@ func redactURL(rawURL string) string {
 
 // urlInTextPattern finds URLs embedded in free-form text such as an error
 // message.
-var urlInTextPattern = regexp.MustCompile(`https?://[^\s"'<>]+`)
+var urlInTextPattern = regexp.MustCompile(`(?i)https?://[^\s"'<>]+`)
 
 // redactURLsInError removes credentials and query parameters from every URL
 // in err's message, because net/http errors embed the request URL and may
@@ -269,11 +270,12 @@ func downloadModelFromURL(rawURL string) ([]byte, string, error) {
 	if err != nil {
 		return nil, "", utils.ErrParsingUrl(redactURLsInError(err))
 	}
+	parsedURL.Scheme = strings.ToLower(parsedURL.Scheme)
 	if parsedURL.Scheme != "http" && parsedURL.Scheme != "https" {
 		return nil, "", utils.ErrParsingUrl(fmt.Errorf("unsupported protocol %q: only http and https URLs can be downloaded", parsedURL.Scheme))
 	}
 
-	response, err := modelDownloadClient.Get(rawURL)
+	response, err := modelDownloadClient.Get(parsedURL.String())
 	if err != nil {
 		return nil, "", utils.ErrDownloadFile(redactURLsInError(err), displayURL)
 	}

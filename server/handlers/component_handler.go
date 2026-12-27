@@ -1324,6 +1324,9 @@ func (h *Handler) RegisterMeshmodels(rw http.ResponseWriter, r *http.Request, _ 
 			}
 		}()
 
+		if !h.validateUploadedArchive(rw, userID, provider, token, tempFilePath) {
+			return
+		}
 		dir = models.NewModelDir(tempFilePath)
 		if importRequest.Register {
 			registrationHelper.Register(dir)
@@ -1337,18 +1340,14 @@ func (h *Handler) RegisterMeshmodels(rw http.ResponseWriter, r *http.Request, _ 
 			// inside the extraction directory, and the retention checks run
 			// only after it has written them. Validate the entries first so a
 			// crafted upload cannot create or truncate files outside it.
-			if err := validateArchiveEntries(tempFilePath); err != nil {
-				err = ErrUnsafeArchive(err)
-				h.log.Error(err)
-				writeMeshkitError(rw, err, http.StatusBadRequest)
-				h.sendErrorEvent(userID, provider, "Error validating uploaded archive", err, token)
-				return
-			}
 			pkg, parseErr := dir.PkgUnit(regErrorStore)
 			// PkgUnit rejects a package without a model entity, but a standalone
 			// component definition is valid generation input and is still
 			// returned with the entities it parsed. Only a package with nothing
 			// to retain is a real failure.
+			if pkg.Model.Name == "" && !hasRetainableEntities(pkg) && parseErr == nil {
+				parseErr = fmt.Errorf("upload contains no model definition or retainable definitions")
+			}
 			if parseErr != nil && (pkg.Model.Name != "" || !hasRetainableEntities(pkg)) {
 				h.handleError(rw, parseErr, "Error generating model from file")
 				h.sendErrorEvent(userID, provider, "Error generating model from file", parseErr, token)
@@ -1441,6 +1440,9 @@ func (h *Handler) RegisterMeshmodels(rw http.ResponseWriter, r *http.Request, _ 
 			}
 		}()
 
+		if !h.validateUploadedArchive(rw, userID, provider, token, tempFilePath) {
+			return
+		}
 		dir = models.NewModelDir(tempFilePath)
 		if importRequest.Register {
 			registrationHelper.Register(dir)
@@ -1508,6 +1510,7 @@ func retainGeneratedModel(pkg *registration.PackagingUnit) (string, string, erro
 			if rel.Model.Name != "" {
 				model.Name = rel.Model.Name
 				model.Version = rel.Model.Version
+				model.Model = rel.Model.Model
 				break
 			}
 		}

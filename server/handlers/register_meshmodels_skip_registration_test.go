@@ -453,6 +453,105 @@ func TestRegisterMeshmodels_SkipRegistration_RejectsUnsafeArchive(t *testing.T) 
 	}
 }
 
+// Registration extracts an uploaded archive through PkgUnit too, so the same
+// unsafe archive must be rejected before registration runs.
+func TestRegisterMeshmodels_RejectsUnsafeArchiveWhenRegistering(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	tmpRoot := t.TempDir()
+	t.Setenv("TMPDIR", tmpRoot)
+
+	h, provider := newDeleteConnectionFixture(t)
+
+	modelDefinition := []byte(`{
+  "schemaVersion": "models.meshery.io/v1beta1",
+  "name": "registered-unsafe-archive-model",
+  "displayName": "Registered Unsafe Archive Model",
+  "version": "1.0.0",
+  "category": {"name": "Uncategorized"},
+  "subCategory": "Uncategorized",
+  "registrant": {"kind": "github", "hostname": "github.com"},
+  "status": "enabled",
+  "metadata": {}
+}`)
+	archive := zipFiles(t, map[string][]byte{
+		"model.json":     modelDefinition,
+		"../../evil.txt": []byte("escaped"),
+	})
+
+	rec := registerMeshmodelsUpload(t, h, provider, "model.zip", archive, true)
+
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("status = %d, want %d; body: %s", rec.Code, http.StatusBadRequest, rec.Body.String())
+	}
+	escaped := filepath.Join(filepath.Dir(tmpRoot), "evil.txt")
+	if _, err := os.Stat(escaped); !os.IsNotExist(err) {
+		t.Fatalf("archive entry was written outside the temporary directory: %s", escaped)
+	}
+}
+
+// A model definition with no name and no entities has nothing to retain, so
+// generation must fail instead of creating an empty directory and returning
+// success.
+func TestRegisterMeshmodels_SkipRegistration_RejectsNothingToRetain(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+
+	h, provider := newDeleteConnectionFixture(t)
+
+	definition := []byte(`{"schemaVersion":"models.meshery.io/v1beta1","version":"1.0.0"}`)
+	rec := registerMeshmodelsUpload(t, h, provider, "model.json", definition, false)
+
+	if rec.Code == http.StatusOK {
+		t.Fatalf("status = %d, want a failure; body: %s", rec.Code, rec.Body.String())
+	}
+	modelDir := filepath.Join(home, utils.RegistryLocation, "model", "unknown", "1.0.0")
+	if _, err := os.Stat(modelDir); !os.IsNotExist(err) {
+		t.Fatalf("expected no retained model directory at %s, got: %v", modelDir, err)
+	}
+}
+
+// Relationship-only packages derive their model from rel.Model. The nested
+// model version must be carried over so packages with the same name and
+// definition version but different model versions stay separate.
+func TestRetainGeneratedModel_RelationshipOnlyKeepsModelVersion(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+
+	retain := func(modelVersion string) string {
+		t.Helper()
+		pkg := registration.PackagingUnit{
+			Relationships: []relationship.RelationshipDefinition{{
+				Kind:             "edge",
+				Version:          "0.1.0",
+				RelationshipType: "network",
+				Model: modelv1beta1.ModelReference{
+					Name:    "relationship-version-model",
+					Version: "0.1.0",
+					Model:   modelv1beta1.Model{Version: modelVersion},
+				},
+			}},
+		}
+		_, modelPath, err := retainGeneratedModel(&pkg)
+		if err != nil {
+			t.Fatalf("retain relationship model version %s: %v", modelVersion, err)
+		}
+		return modelPath
+	}
+
+	firstPath := retain("1.0.0")
+	secondPath := retain("2.0.0")
+	if firstPath == secondPath {
+		t.Fatalf("both relationship packages were retained at the same path: %s", firstPath)
+	}
+	for _, want := range []string{"1.0.0", "2.0.0"} {
+		path := filepath.Join(home, utils.RegistryLocation, "relationship-version-model", want, "0.1.0", "relationships")
+		if _, err := os.Stat(path); err != nil {
+			t.Errorf("expected relationships at %s, got: %v", path, err)
+		}
+	}
+}
+
 // Validating the upload must not reject ordinary archives: both formats
 // PkgUnit extracts still generate and retain their model with registration
 // skipped.

@@ -327,6 +327,27 @@ func TestModelGenerateFromURL(t *testing.T) {
 		}
 	})
 
+	t.Run("uppercase HTTP scheme is fetched like a lowercase URL", func(t *testing.T) {
+		httpmock.Reset()
+		requestBody := captureRegisterRequest(t)
+
+		upperSchemeURL := strings.Replace(modelServer.URL, "http://", "HTTP://", 1) + "/model.json"
+		if _, err := runGenerate(t, upperSchemeURL); err != nil {
+			t.Fatalf("did not expect an error, but got: %v", err)
+		}
+
+		payload := decodeRequest(t, *requestBody)
+		if payload.UploadType != "file" {
+			t.Errorf("expected uploadType %q, got %q", "file", payload.UploadType)
+		}
+		if payload.ImportBody.FileName != "model.json" {
+			t.Errorf("expected file name %q, got %q", "model.json", payload.ImportBody.FileName)
+		}
+		if string(payload.ImportBody.ModelFile) != string(modelContent) {
+			t.Errorf("expected model file %q, got %q", modelContent, payload.ImportBody.ModelFile)
+		}
+	})
+
 	t.Run("HTTP 203 with a complete model response is accepted", func(t *testing.T) {
 		httpmock.Reset()
 		requestBody := captureRegisterRequest(t)
