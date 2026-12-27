@@ -232,7 +232,7 @@ describe('MesheryAdapterPlayComponent addon availability', () => {
     rerender(<MesheryAdapterPlayComponent adapter={{ ...adapter, name: 'Linkerd' }} />);
 
     expect(addonRequests).toHaveLength(2);
-    expect(addonRequests[1].variables.type).toBe('ALL');
+    expect(addonRequests[1].variables.type).toBe('ALL_MESH');
   });
 });
 

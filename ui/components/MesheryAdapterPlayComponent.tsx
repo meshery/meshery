@@ -244,7 +244,7 @@ const MesheryAdapterPlayComponent: React.FC<MesheryAdapterPlayComponentProps> = 
 
   const mapAdapterNameToMeshName = (name) => {
     if (name?.toLowerCase() === 'istio') return 'ISTIO';
-    return 'ALL';
+    return 'ALL_MESH';
   };
 
   const getMeshVersions = () => {
