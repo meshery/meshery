@@ -32,7 +32,7 @@ See [Importing Designs]({{< ref "guides/configuration-management/import-export-d
 
 <details>
 <summary>
-<h3>Meshery Internals Provisioning Process</h3>
+<strong>Meshery Internals Provisioning Process</strong>
 </summary>
 <p>When a request is made to provision a design, it undergoes the following stages:</p>
 <h4>1. Identification</h4>
@@ -69,7 +69,7 @@ The registrant of a component's model also decides <i>who applies the component 
 {{% /alert %}}
 
 <details>
-<summary><h4>Understanding CRDs and Why Deployment Order Matters</h4></summary>
+<summary><strong>Understanding CRDs and Why Deployment Order Matters</strong></summary>
 
 <p><b>What is a CRD?</b></p>
 <p>Custom Resource Definitions (CRDs) extend Kubernetes to support new resource types (e.g., <code>VirtualService</code>, <code>Gateway</code>). A CRD must be installed <b>before</b> any resource of that type is deployed, or you'll encounter errors like <i>“no matches for kind…”</i>.</p>
