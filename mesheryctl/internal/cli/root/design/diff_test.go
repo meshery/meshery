@@ -30,6 +30,7 @@ import (
 	mesheryctlflags "github.com/meshery/meshery/mesheryctl/internal/cli/pkg/flags"
 	"github.com/meshery/meshery/mesheryctl/pkg/utils"
 	"github.com/meshery/meshery/server/models"
+	meshkiterrors "github.com/meshery/meshkit/errors"
 	"github.com/meshery/schemas/models/v1beta1/pattern"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -293,8 +294,11 @@ func (f failingWriter) Write(_ []byte) (int, error) { return 0, f.err }
 
 func TestWriteDiffOutput_PropagatesTextWriteError(t *testing.T) {
 	want := errors.New("disk full")
-	err := writeDiffOutput(failingWriter{err: want}, &DesignDiff{LeftSource: "a", RightSource: "b"}, "text")
-	assert.ErrorIs(t, err, want)
+	for _, format := range []string{"text", "json", "yaml"} {
+		err := writeDiffOutput(failingWriter{err: want}, &DesignDiff{LeftSource: "a", RightSource: "b"}, format)
+		assert.ErrorIs(t, err, want)
+		assert.Equal(t, "None", meshkiterrors.GetCode(err), "write error for %s must not be wrapped as ErrMarshal", format)
+	}
 }
 
 func TestDesignDiff_AmbiguousNameFailsCleanlyForStructuredOutput(t *testing.T) {

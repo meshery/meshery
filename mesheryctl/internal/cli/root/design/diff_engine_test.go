@@ -425,3 +425,71 @@ func TestWriteDiffText_EscapesControlChars(t *testing.T) {
 	assert.Contains(t, out, `\u001b[31m`)
 	assert.Contains(t, out, `bad\u000a+ fake`)
 }
+
+func TestDiffDesigns_ReorderedSelectorsIgnored(t *testing.T) {
+	idA := uuid.FromStringOrNil("11111111-1111-4111-8111-111111111111")
+	idB := uuid.FromStringOrNil("22222222-2222-4222-8222-222222222222")
+	idC := uuid.FromStringOrNil("33333333-3333-4333-8333-333333333333")
+	relID := uuid.FromStringOrNil("44444444-4444-4444-8444-444444444444")
+
+	selsLeft := relationship.SelectorSet{
+		{Allow: relationship.Selector{From: []relationship.SelectorItem{{ID: &idA}, {ID: &idB}}, To: []relationship.SelectorItem{{ID: &idC}}}},
+		{Allow: relationship.Selector{From: []relationship.SelectorItem{{ID: &idC}}, To: []relationship.SelectorItem{{ID: &idA}}}},
+	}
+	selsRight := relationship.SelectorSet{
+		{Allow: relationship.Selector{From: []relationship.SelectorItem{{ID: &idC}}, To: []relationship.SelectorItem{{ID: &idA}}}},
+		{Allow: relationship.Selector{From: []relationship.SelectorItem{{ID: &idB}, {ID: &idA}}, To: []relationship.SelectorItem{{ID: &idC}}}},
+	}
+
+	comps := []*component.ComponentDefinition{
+		makeTestComp(idA, "kubernetes", "Service", "default", "a", 1, 0, 0),
+		makeTestComp(idB, "kubernetes", "Service", "default", "b", 1, 0, 0),
+		makeTestComp(idC, "kubernetes", "Deployment", "default", "c", 1, 0, 0),
+	}
+	left := pattern.PatternFile{Components: comps, Relationships: []*relationship.RelationshipDefinition{{
+		ID: relID, Kind: relationship.RelationshipDefinitionKind("edge"), RelationshipType: "binding", SubType: "network", Selectors: &selsLeft,
+	}}}
+	right := pattern.PatternFile{Components: comps, Relationships: []*relationship.RelationshipDefinition{{
+		ID: relID, Kind: relationship.RelationshipDefinitionKind("edge"), RelationshipType: "binding", SubType: "network", Selectors: &selsRight,
+	}}}
+
+	diff, err := diffDesigns("l", left, "r", right, DiffOptions{})
+	require.NoError(t, err)
+	assert.False(t, diff.HasChanges, "reordered selector sets/endpoints must not produce a diff, got %+v", diff)
+}
+
+func TestDiffDesigns_IdenticalComponentsSwappedUUIDsWithIgnoreIDs(t *testing.T) {
+	// On the left, the targeted worker has the smaller UUID.
+	// On the right, the targeted worker has the larger UUID.
+	w1L := uuid.FromStringOrNil("11111111-1111-4111-8111-111111111111")
+	w2L := uuid.FromStringOrNil("99999999-9999-4999-8999-999999999999")
+	w1R := uuid.FromStringOrNil("88888888-8888-4888-8888-888888888888")
+	w2R := uuid.FromStringOrNil("22222222-2222-4222-8222-222222222222")
+	svcL := uuid.FromStringOrNil("33333333-3333-4333-8333-333333333333")
+	svcR := uuid.FromStringOrNil("44444444-4444-4444-8444-444444444444")
+
+	left := pattern.PatternFile{
+		Components: []*component.ComponentDefinition{
+			makeTestComp(w1L, "kubernetes", "Deployment", "default", "worker", 1, 0, 0),
+			makeTestComp(w2L, "kubernetes", "Deployment", "default", "worker", 1, 0, 0),
+			makeTestComp(svcL, "kubernetes", "Service", "default", "svc", 1, 0, 0),
+		},
+		Relationships: []*relationship.RelationshipDefinition{
+			makeTestRel(uuid.FromStringOrNil("55555555-5555-4555-8555-555555555555"), "edge", "binding", "network", svcL, w1L),
+		},
+	}
+	right := pattern.PatternFile{
+		Components: []*component.ComponentDefinition{
+			makeTestComp(w1R, "kubernetes", "Deployment", "default", "worker", 1, 0, 0),
+			makeTestComp(w2R, "kubernetes", "Deployment", "default", "worker", 1, 0, 0),
+			makeTestComp(svcR, "kubernetes", "Service", "default", "svc", 1, 0, 0),
+		},
+		Relationships: []*relationship.RelationshipDefinition{
+			makeTestRel(uuid.FromStringOrNil("66666666-6666-4666-8666-666666666666"), "edge", "binding", "network", svcR, w1R),
+		},
+	}
+
+	diff, err := diffDesigns("l", left, "r", right, DiffOptions{IgnoreIDs: true})
+	require.NoError(t, err)
+	assert.False(t, diff.HasChanges, "regenerating UUIDs on identical components must not flip tie-breaking, got %+v", diff)
+}

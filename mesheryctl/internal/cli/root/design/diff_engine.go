@@ -104,6 +104,7 @@ type DesignDiff struct {
 type indexedEntity struct {
 	key        string
 	sourceID   string
+	tieBreak   string
 	data       map[string]any
 	model      string
 	kind       string
@@ -134,8 +135,8 @@ func toGenericMap(v any) (map[string]any, error) {
 
 // canonicalizeValue recursively rebuilds maps and slices while preserving
 // slice order so order-sensitive fields (e.g., command, args, initContainers)
-// are never masked. Unordered collections (components, relationships, selector
-// endpoints) are sorted explicitly at their own indexing boundaries.
+// are never masked. Unordered collections (components, relationships, and
+// relationship selector sets / from / to lists) are normalized explicitly.
 func canonicalizeValue(v any) any {
 	switch x := v.(type) {
 	case map[string]any:
@@ -409,19 +410,95 @@ func selectorTokens(items []relationship.SelectorItem, compIDToKey map[string]st
 	return tokens
 }
 
-// disambiguateEntities sorts items by (baseKey, canonicalJSON) and assigns
+// sortRelationshipSelectors sorts the unordered selector sets and each
+// allow/deny from/to slice by canonical JSON so selector reordering never
+// creates spurious diffs. Configuration arrays are untouched.
+func sortRelationshipSelectors(m map[string]any) {
+	selectors, ok := m["selectors"].([]any)
+	if !ok {
+		return
+	}
+	for _, s := range selectors {
+		selMap, ok := s.(map[string]any)
+		if !ok {
+			continue
+		}
+		for _, side := range []string{"allow", "deny"} {
+			sideMap, ok := selMap[side].(map[string]any)
+			if !ok {
+				continue
+			}
+			for _, dir := range []string{"from", "to"} {
+				items, ok := sideMap[dir].([]any)
+				if !ok || len(items) < 2 {
+					continue
+				}
+				sortSliceByJSON(items)
+			}
+		}
+	}
+	if len(selectors) > 1 {
+		sortSliceByJSON(selectors)
+	}
+}
+
+func sortSliceByJSON(items []any) {
+	sort.SliceStable(items, func(i, j int) bool {
+		bi, _ := json.Marshal(items[i])
+		bj, _ := json.Marshal(items[j])
+		return string(bi) < string(bj)
+	})
+}
+
+// buildComponentRelContext computes a UUID-independent relationship signature
+// for each component UUID so identical components under --ignore-ids break ties
+// using their relationship roles rather than their regenerated UUIDs.
+func buildComponentRelContext(rels []*relationship.RelationshipDefinition) map[string]string {
+	tokensByID := make(map[string][]string)
+	addItems := func(items []relationship.SelectorItem, token string) {
+		for _, item := range items {
+			if item.ID == nil || *item.ID == uuid.Nil {
+				continue
+			}
+			id := item.ID.String()
+			tokensByID[id] = append(tokensByID[id], token)
+		}
+	}
+	for _, r := range rels {
+		if r == nil || r.Selectors == nil {
+			continue
+		}
+		base := fmt.Sprintf("%s/%s/%s", r.Kind, r.RelationshipType, r.SubType)
+		for _, sel := range *r.Selectors {
+			addItems(sel.Allow.From, base+":allow:from")
+			addItems(sel.Allow.To, base+":allow:to")
+			if sel.Deny != nil {
+				addItems(sel.Deny.From, base+":deny:from")
+				addItems(sel.Deny.To, base+":deny:to")
+			}
+		}
+	}
+	sigs := make(map[string]string, len(tokensByID))
+	for id, toks := range tokensByID {
+		sort.Strings(toks)
+		sigs[id] = strings.Join(toks, "|")
+	}
+	return sigs
+}
+
+// disambiguateEntities sorts items by (baseKey, canonicalJSON, tieBreak) and assigns
 // collision-free keys (#2, #3, ...) when multiple items share a base key.
 // Generated suffixed keys never overwrite real base keys (e.g. a real "worker#2").
 // It also returns a per-entity sourceID -> finalKey map.
 func disambiguateEntities(items []indexedEntity) (map[string]indexedEntity, map[string]string) {
-	sort.Slice(items, func(i, j int) bool {
+	sort.SliceStable(items, func(i, j int) bool {
 		if items[i].key != items[j].key {
 			return items[i].key < items[j].key
 		}
 		if items[i].canonicalS != items[j].canonicalS {
 			return items[i].canonicalS < items[j].canonicalS
 		}
-		return items[i].sourceID < items[j].sourceID
+		return items[i].tieBreak < items[j].tieBreak
 	})
 
 	reserved := make(map[string]bool, len(items))
@@ -458,8 +535,12 @@ func disambiguateEntities(items []indexedEntity) (map[string]indexedEntity, map[
 	return result, idToFinalKey
 }
 
-func indexComponents(comps []*component.ComponentDefinition, opts DiffOptions) (map[string]indexedEntity, map[string]string, error) {
+func indexComponents(comps []*component.ComponentDefinition, rels []*relationship.RelationshipDefinition, opts DiffOptions) (map[string]indexedEntity, map[string]string, error) {
 	items := make([]indexedEntity, 0, len(comps))
+	var relCtx map[string]string
+	if opts.IgnoreIDs {
+		relCtx = buildComponentRelContext(rels)
+	}
 
 	for _, c := range comps {
 		if c == nil {
@@ -493,10 +574,15 @@ func indexComponents(comps []*component.ComponentDefinition, opts DiffOptions) (
 		if c.ID != uuid.Nil {
 			sourceID = c.ID.String()
 		}
+		tieBreak := sourceID
+		if opts.IgnoreIDs {
+			tieBreak = relCtx[sourceID]
+		}
 
 		items = append(items, indexedEntity{
 			key:        baseKey,
 			sourceID:   sourceID,
+			tieBreak:   tieBreak,
 			data:       canonMap,
 			model:      modelName,
 			kind:       kind,
@@ -527,6 +613,7 @@ func indexRelationships(rels []*relationship.RelationshipDefinition, compIDToKey
 		if opts.IgnoreIDs {
 			normalizeRelationshipIDs(m, compIDToKey)
 		}
+		sortRelationshipSelectors(m)
 
 		canonMap := canonicalizeValue(m).(map[string]any)
 		canonBytes, _ := json.Marshal(canonMap)
@@ -535,10 +622,15 @@ func indexRelationships(rels []*relationship.RelationshipDefinition, compIDToKey
 		if r.ID != uuid.Nil {
 			sourceID = r.ID.String()
 		}
+		tieBreak := sourceID
+		if opts.IgnoreIDs {
+			tieBreak = ""
+		}
 
 		items = append(items, indexedEntity{
 			key:        baseKey,
 			sourceID:   sourceID,
+			tieBreak:   tieBreak,
 			data:       canonMap,
 			kind:       string(r.Kind),
 			relType:    r.RelationshipType,
@@ -698,11 +790,11 @@ func diffRelationships(left, right map[string]indexedEntity) EntityDiff[Relation
 
 // diffDesigns semantically compares left and right PatternFiles using opts.
 func diffDesigns(leftSource string, left pattern.PatternFile, rightSource string, right pattern.PatternFile, opts DiffOptions) (*DesignDiff, error) {
-	leftComps, leftIDToKey, err := indexComponents(left.Components, opts)
+	leftComps, leftIDToKey, err := indexComponents(left.Components, left.Relationships, opts)
 	if err != nil {
 		return nil, err
 	}
-	rightComps, rightIDToKey, err := indexComponents(right.Components, opts)
+	rightComps, rightIDToKey, err := indexComponents(right.Components, right.Relationships, opts)
 	if err != nil {
 		return nil, err
 	}

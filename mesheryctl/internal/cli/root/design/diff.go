@@ -205,7 +205,7 @@ func runDiff(cmd *cobra.Command, args []string) error {
 	}
 
 	if err := writeDiffOutput(cmd.OutOrStdout(), result, diffFlags.OutputFormat); err != nil {
-		return utils.ErrMarshal(err)
+		return err
 	}
 
 	if diffFlags.ExitCode && result.HasChanges {
@@ -311,14 +311,14 @@ func writeDiffOutput(w io.Writer, d *DesignDiff, format string) error {
 	case "json":
 		b, err := json.MarshalIndent(d, "", "  ")
 		if err != nil {
-			return err
+			return utils.ErrMarshal(err)
 		}
 		_, err = fmt.Fprintln(w, string(b))
 		return err
 	case "yaml":
 		b, err := yaml.Marshal(d)
 		if err != nil {
-			return err
+			return utils.ErrMarshal(err)
 		}
 		_, err = w.Write(b)
 		return err
