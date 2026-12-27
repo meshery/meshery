@@ -52,7 +52,7 @@ func TestExportPreservesArchiveOnWriteFailure(t *testing.T) {
 	}()
 	require.NoError(t, syscall.Setrlimit(syscall.RLIMIT_FSIZE, &syscall.Rlimit{Cur: 4, Max: originalLimit.Max}))
 	ModelCmd.SetArgs([]string{"export", "test-model", "--output-location", dir})
-	require.Error(t, ModelCmd.Execute())
+	require.ErrorContains(t, ModelCmd.Execute(), "file too large")
 	if caseName == "existing" {
 		got, err := os.ReadFile(path)
 		require.NoError(t, err)
