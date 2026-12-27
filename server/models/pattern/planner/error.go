@@ -14,7 +14,7 @@ const (
 	ErrUnknownPlanNodeCode      = "meshery-server-1478"
 	ErrCyclicDependencyCode     = "meshery-server-1479"
 	ErrIgnoredDependencyCode    = "meshery-server-1528"
-	ErrInvalidComponentIDCode   = "meshery-server-1541"
+	ErrInvalidComponentIDCode   = "meshery-server-1542"
 )
 
 // Each error below divides its text between the two audiences that read it,

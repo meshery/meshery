@@ -5,6 +5,9 @@ on:
     branches:
       - "master"
     paths:
+      - "docs/layouts/shortcodes/adapters-table.html"
+      - "docs/layouts/shortcodes/network-ports.html"
+      - "docs/tests/adapter-tables.test.js"
       - "docs/tests/test_error_codes_shortcodes.py"
       - "docs/tests/test_version_navigation.py"
       - "docs/tests/test_pagination.py"
@@ -46,6 +49,9 @@ on:
     branches:
       - "master"
     paths:
+      - "docs/layouts/shortcodes/adapters-table.html"
+      - "docs/layouts/shortcodes/network-ports.html"
+      - "docs/tests/adapter-tables.test.js"
       - "docs/tests/test_error_codes_shortcodes.py"
       - "docs/tests/test_version_navigation.py"
       - "docs/tests/test_pagination.py"
@@ -126,6 +132,9 @@ jobs:
 
       - name: Run version navigation and layout tests
         run: python3 docs/tests/test_version_navigation.py
+
+      - name: Test adapter table accessibility
+        run: node --test docs/tests/adapter-tables.test.js
 
       - name: Test the docs sidebar toggle
         run: node --test docs/tests/sidebar-toggle.test.js

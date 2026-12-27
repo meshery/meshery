@@ -4743,8 +4743,17 @@
         "suggested_remediation": "Describe a built-in Kubernetes kind such as Pod, Deployment or Service. For a custom resource, run kubectl describe directly."
       },
       "1541": {
-        "name": "ErrInvalidComponentIDCode",
+        "name": "ErrInvalidPagingParamCode",
         "code": "1541",
+        "severity": "Alert",
+        "long_description": "",
+        "short_description": "Invalid paging query parameter",
+        "probable_cause": "The value is not a base-10 integer",
+        "suggested_remediation": "Omit the parameter to use its default, or pass a non-negative whole number"
+      },
+      "1542": {
+        "name": "ErrInvalidComponentIDCode",
+        "code": "1542",
         "severity": "Alert",
         "long_description": "",
         "short_description": "A design contains nil component entries or components with missing or duplicate identifiers",
