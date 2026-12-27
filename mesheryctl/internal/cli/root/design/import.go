@@ -32,6 +32,7 @@ import (
 
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
+	utilnet "k8s.io/apimachinery/pkg/util/net"
 )
 
 var name string
@@ -273,6 +274,13 @@ func postDesignImport(patternURL string, jsonValues []byte) (*models.MesheryPatt
 		return nil, utils.ErrRequestResponse(err)
 	}
 	defer func() { _ = resp.Body.Close() }()
+
+	// The server saved the design but may have something to say about it, for
+	// example that a Helm chart was only partly read.
+	warnings, _ := utilnet.ParseWarningHeaders(resp.Header.Values("Warning"))
+	for _, warning := range warnings {
+		utils.Log.Warnf("%s", warning.Text)
+	}
 
 	body, err := io.ReadAll(resp.Body)
 	if err != nil {

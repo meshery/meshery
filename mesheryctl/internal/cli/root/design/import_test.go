@@ -504,3 +504,42 @@ func TestParseDesignImportURLRequiresHostname(t *testing.T) {
 		assert.Equal(t, "a", parsed.Hostname())
 	}
 }
+
+// The server saves a Helm chart it could only partly read and says so in a
+// Warning header. Every command that imports goes through postDesignImport.
+func TestPostDesignImportPrintsServerWarnings(t *testing.T) {
+	const warning = "Some of the chart's disabled resources may be missing from it. set logPath"
+	for _, tc := range []struct {
+		name    string
+		headers []string
+		want    string
+	}{
+		{"warning", []string{`299 - "` + warning + `"`}, warning},
+		{"no warning", nil, ""},
+		{"malformed warning", []string{"broken"}, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			testContext := utils.InitTestEnvironment(t)
+			logs := utils.SetupMeshkitLoggerTesting(t, false)
+			defer utils.StopMockery(t)
+			utils.TokenFlag = utils.GetToken(t)
+			patternURL := testContext.BaseURL + "/api/pattern/import"
+			httpmock.RegisterResponder("POST", patternURL, func(*http.Request) (*http.Response, error) {
+				resp := httpmock.NewStringResponse(200, `[{"id":"3817ec9a-1d83-4f6f-9154-0fd4408ba9f0","name":"shop"}]`)
+				resp.Header = http.Header{"Warning": tc.headers}
+				return resp, nil
+			})
+
+			imported, err := postDesignImport(patternURL, []byte("{}"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			assert.Equal(t, "shop", imported.Name)
+			if tc.want == "" {
+				assert.Empty(t, logs.String())
+			} else {
+				assert.Contains(t, logs.String(), tc.want)
+			}
+		})
+	}
+}

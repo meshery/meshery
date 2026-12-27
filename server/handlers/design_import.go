@@ -14,6 +14,7 @@ import (
 	"path"
 	"strings"
 	"time"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/gofrs/uuid"
@@ -29,6 +30,7 @@ import (
 	"github.com/meshery/schemas/models/core"
 	pattern "github.com/meshery/schemas/models/v1beta3/design"
 	"helm.sh/helm/v3/pkg/chart"
+	utilnet "k8s.io/apimachinery/pkg/util/net"
 )
 
 // FileToImport is the internal tuple of bytes + filename that the
@@ -506,6 +508,11 @@ func (h *Handler) DesignFileImportHandler(
 		eventBuilder.ActedUpon(savedDesignID)
 	}
 
+	if helmIncomplete != nil {
+		// The body is the saved design, so a client that does not read the
+		// events, such as mesheryctl, learns about the gap from the header.
+		setWarningHeader(rw.Header(), helmIncompleteMessage+" "+helmDiscoveryEventReason(helmIncomplete))
+	}
 	_, _ = rw.Write(savedDesignByt)
 
 	description := fmt.Sprintf("Imported design '%s' of type '%s'", design.Name, sourceFileType)
@@ -514,7 +521,7 @@ func (h *Handler) DesignFileImportHandler(
 		// The design is saved, but the user would not notice what it lacks.
 		// Only a chart is searched, so importing the saved design again does
 		// not repeat the warning.
-		description += ". Some of the chart's disabled resources may be missing from it."
+		description += ". " + helmIncompleteMessage
 		severity = events.Warning
 		eventBuilder.WithMetadata(map[string]interface{}{"helmDiscoveryError": helmDiscoveryEventReason(helmIncomplete)})
 	}
@@ -523,21 +530,38 @@ func (h *Handler) DesignFileImportHandler(
 
 }
 
+const helmIncompleteMessage = "Some of the chart's disabled resources may be missing from it."
+
+// setWarningHeader adds text as a standard HTTP Warning header, the way the
+// Kubernetes API server sends warnings to kubectl. A header value is one line,
+// so line breaks and other control characters become spaces. It is kept short
+// because proxies limit the size of the response headers.
+func setWarningHeader(header http.Header, text string) {
+	text = strings.Join(strings.FieldsFunc(strings.ToValidUTF8(text, ""), func(r rune) bool {
+		return unicode.IsSpace(r) || unicode.IsControl(r)
+	}), " ")
+	if value, err := utilnet.NewWarningHeader(299, "-", truncateText(text, 1024)); err == nil {
+		header.Add("Warning", value)
+	}
+}
+
 // Keep the discovery reason in the event even when the full Helm error is
 // large enough to exceed the event metadata size limit. The full error is
 // logged separately.
 func helmDiscoveryEventReason(err error) string {
-	const maxBytes = 2 * 1024
+	return truncateText(err.Error(), 2*1024)
+}
+
+func truncateText(text string, maxBytes int) string {
 	const suffix = "... (truncated)"
-	reason := err.Error()
-	if len(reason) <= maxBytes {
-		return reason
+	if len(text) <= maxBytes {
+		return text
 	}
 	end := maxBytes - len(suffix)
-	for end > 0 && !utf8.RuneStart(reason[end]) {
+	for end > 0 && !utf8.RuneStart(text[end]) {
 		end--
 	}
-	return reason[:end] + suffix
+	return text[:end] + suffix
 }
 
 func extractSavedDesignID(savedDesignByt []byte, fallback *models.MesheryPattern) (uuid.UUID, bool) {
