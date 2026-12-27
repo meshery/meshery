@@ -357,9 +357,12 @@ running. A graceful shutdown drops the `connections` table altogether, so
 after a clean stop there is nothing left to query — the records only survive
 in a database copied or backed up while the Server was running, or after an
 ungraceful stop. Query the `connections` table in `mesherydb.sql` on the
-volume, or in a copy of it (the file sits at the root of the volume, which
-the Server pod mounts at `/home/appuser/.meshery/config` unless
-`env.USER_DATA_FOLDER` is set), and keep the list it returns:
+volume, or in a consistent backup of it (the file sits at the root of the
+volume, which the Server pod mounts at `/home/appuser/.meshery/config`
+unless `env.USER_DATA_FOLDER` is set), and keep the list it returns. The
+database runs in WAL mode, so query the live file in place or take the
+backup with SQLite's `.backup` command; copying only `mesherydb.sql` while
+the Server runs can miss deletion records still in `mesherydb.sql-wal`:
 
 ```bash
 sqlite3 mesherydb.sql "SELECT id, name, status, deleted_at FROM connections WHERE deleted_at IS NOT NULL OR status = 'deleted';"
