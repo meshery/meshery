@@ -34,7 +34,7 @@ List methods on the `Provider` interface and how each implementation handles the
 | Method | `search` | `order` | Other inputs | Enforced by |
 | --- | --- | --- | --- | --- |
 | `GetPerformanceProfiles` | both | both | fixed in [#26733](https://github.com/meshery/meshery/pull/26733) | suite |
-| `GetEnvironments` | both | both | `filter` both | suite |
+| `GetEnvironments` | both | both | `filter`, `purpose` both | suite for search and order, handler and remote provider tests for purpose |
 | `GetMesheryPatterns` | both | both | `updatedAfter`, `visibility` both; `includeMetrics`, `populate` remote only | suite |
 | `GetMesheryFilters` | both | both | `visibility` both | suite |
 | `GetMesheryApplications` | both | both | `updatedAfter` both | suite |
