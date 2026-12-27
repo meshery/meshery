@@ -89,6 +89,20 @@ type DefaultLocalProvider struct {
 	// extensionsRestored is true once the stored extensions were loaded, or
 	// there was nothing to load. Guarded by restoreMu.
 	extensionsRestored bool
+	httpClientOverride *http.Client
+}
+
+const defaultLocalProviderHTTPTimeout = 30 * time.Second
+
+var defaultLocalProviderHTTPClient = &http.Client{
+	Timeout: defaultLocalProviderHTTPTimeout,
+}
+
+func (l *DefaultLocalProvider) httpClient() *http.Client {
+	if l != nil && l.httpClientOverride != nil {
+		return l.httpClientOverride
+	}
+	return defaultLocalProviderHTTPClient
 }
 
 // LocalProviderName is the canonical name of the built-in local provider.
@@ -1048,7 +1062,7 @@ func (l *DefaultLocalProvider) shipResults(_ *http.Request, data []byte) (string
 		return "", ErrDoRequest(err, http.MethodPost, remoteProviderURL.String())
 	}
 	cReq.Header.Set("X-API-Key", GlobalTokenForAnonymousResults)
-	c := &http.Client{}
+	c := l.httpClient()
 	resp, err := c.Do(cReq)
 	if err != nil {
 		l.Log.Warn(ErrDoRequest(err, cReq.Method, remoteProviderURL.String()))
@@ -1106,7 +1120,7 @@ func (l *DefaultLocalProvider) PublishMetrics(_ string, result *MesheryResult) e
 		return ErrDoRequest(err, http.MethodPut, remoteProviderURL.String())
 	}
 	cReq.Header.Set("X-API-Key", GlobalTokenForAnonymousResults)
-	c := &http.Client{}
+	c := l.httpClient()
 	resp, err := c.Do(cReq)
 	if err != nil {
 		l.Log.Warn(ErrDoRequest(err, cReq.Method, remoteProviderURL.String()))
