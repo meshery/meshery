@@ -86,12 +86,12 @@ func ErrUnsupportedDescribeKind(kind string) error {
 	e := errors.New(
 		ErrUnsupportedDescribeKindCode,
 		errors.Alert,
-		[]string{"Unsupported resource kind for kubectl describe"},
-		[]string{"The requested kind is not one of the Kubernetes kinds that can be described"},
-		[]string{"The kind is a custom resource or a kind that has no describer."},
-		[]string{"Describe a built-in Kubernetes kind such as Pod, Deployment or Service."},
+		[]string{"Unsupported resource kind for Meshery's describe"},
+		[]string{"Meshery's describe query only supports built-in Kubernetes kinds"},
+		[]string{"The kind is a custom resource or another kind that Meshery has no describer for."},
+		[]string{"Describe a built-in Kubernetes kind such as Pod, Deployment or Service. For a custom resource, run kubectl describe directly."},
 	)
-	e.ShortDescription = []string{fmt.Sprintf("kubectl describe does not support the resource kind %q", kind)}
+	e.ShortDescription = []string{fmt.Sprintf("Meshery's describe query does not support the resource kind %q", kind)}
 	return e
 }
 

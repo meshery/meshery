@@ -8403,13 +8403,13 @@
       },
       "numericCode": "1540",
       "severity": "alert",
-      "shortDescription": "Unsupported resource kind for kubectl describe",
-      "longDescription": "The requested kind is not one of the Kubernetes kinds that can be described",
+      "shortDescription": "Unsupported resource kind for Meshery's describe",
+      "longDescription": "Meshery's describe query only supports built-in Kubernetes kinds",
       "probableCause": [
-        "The kind is a custom resource or a kind that has no describer."
+        "The kind is a custom resource or another kind that Meshery has no describer for."
       ],
       "suggestedRemediation": [
-        "Describe a built-in Kubernetes kind such as Pod, Deployment or Service."
+        "Describe a built-in Kubernetes kind such as Pod, Deployment or Service. For a custom resource, run kubectl describe directly."
       ]
     }
   ],
