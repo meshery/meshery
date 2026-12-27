@@ -12,11 +12,21 @@ import (
 )
 
 func refusesArchiveReplacement() bool {
+	if noCGOArchiveDarwin {
+		return true
+	}
 	switch runtime.GOOS {
 	case "freebsd", "openbsd", "netbsd", "dragonfly", "aix", "solaris":
 		return true
 	}
 	return false
+}
+
+func archiveRefusalMessage() string {
+	if noCGOArchiveDarwin {
+		return "cgo disabled"
+	}
+	return "cannot guarantee native ACL preservation"
 }
 
 func TestArchiveReplacementCloseFailure(t *testing.T) {
@@ -32,12 +42,15 @@ func TestArchiveReplacementCloseFailure(t *testing.T) {
 		return closeErr
 	}
 	t.Cleanup(func() { closeArchiveTempFile = oldClose })
+	writerCalled := false
 	err := saveArchiveFile(path, 0o600, func(f *os.File) error {
+		writerCalled = true
 		_, err := f.WriteString("replacement")
 		return err
 	})
 	if refusesArchiveReplacement() {
-		require.ErrorContains(t, err, "cannot guarantee native ACL preservation")
+		require.ErrorContains(t, err, archiveRefusalMessage())
+		require.False(t, writerCalled)
 	} else {
 		require.ErrorIs(t, err, closeErr)
 	}
@@ -104,13 +117,17 @@ func TestArchiveReplacementDetectsChangedDestination(t *testing.T) {
 		return os.WriteFile(path, []byte("concurrent"), 0o600)
 	})
 	if refusesArchiveReplacement() {
-		require.ErrorContains(t, err, "cannot guarantee native ACL preservation")
+		require.ErrorContains(t, err, archiveRefusalMessage())
 	} else {
 		require.ErrorContains(t, err, "archive changed")
 	}
 	got, err := os.ReadFile(path)
 	require.NoError(t, err)
-	require.Equal(t, "concurrent", string(got))
+	if refusesArchiveReplacement() {
+		require.Equal(t, "original", string(got))
+	} else {
+		require.Equal(t, "concurrent", string(got))
+	}
 }
 
 func TestArchiveReplacementDetectsChangedSymlink(t *testing.T) {
@@ -132,9 +149,14 @@ func TestArchiveReplacementDetectsChangedSymlink(t *testing.T) {
 		return os.Symlink(second, link)
 	})
 	if refusesArchiveReplacement() {
-		require.ErrorContains(t, err, "cannot guarantee native ACL preservation")
+		require.ErrorContains(t, err, archiveRefusalMessage())
 	} else {
 		require.ErrorContains(t, err, "archive path changed")
+	}
+	if refusesArchiveReplacement() {
+		target, readErr := os.Readlink(link)
+		require.NoError(t, readErr)
+		require.Equal(t, first, target)
 	}
 	for _, tc := range []struct{ path, expected string }{{first, "first"}, {second, "second"}} {
 		got, err := os.ReadFile(tc.path)

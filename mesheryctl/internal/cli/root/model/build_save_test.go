@@ -104,7 +104,11 @@ func TestModelBuildSaveArchive(t *testing.T) {
 			return err
 		}
 		tempFileWritten = true
-		return os.MkdirAll(filepath.Join(filepath.Dir(filepath.Dir(path)), saveTestArchiveName, "keep"), 0o755)
+		dir := filepath.Dir(filepath.Dir(path))
+		if noCGOArchiveDarwin {
+			dir = filepath.Dir(path)
+		}
+		return os.MkdirAll(filepath.Join(dir, saveTestArchiveName, "keep"), 0o755)
 	}
 
 	tests := []struct {
@@ -171,8 +175,8 @@ func TestModelBuildSaveArchive(t *testing.T) {
 
 			require.Equal(t, tc.ExpectedFiles, dirNames(t, workDir), "no partial archive or temporary file must be left in the working directory")
 
-			if refusesArchiveReplacement() && tc.Existing == "file" && tc.ExpectedError == nil {
-				require.ErrorContains(t, err, "cannot guarantee native ACL preservation")
+			if refusesArchiveReplacement() && tc.Existing == "file" {
+				require.ErrorContains(t, err, archiveRefusalMessage())
 				content, readErr := os.ReadFile(archivePath)
 				require.NoError(t, readErr)
 				require.Equal(t, saveTestExistingArchive, string(content))
@@ -250,7 +254,7 @@ func TestModelBuildSaveArchiveSymlink(t *testing.T) {
 
 			err := runModelBuildSave(t, modelsDir)
 			if refusesArchiveReplacement() && tc.ExistingTarget {
-				require.ErrorContains(t, err, "cannot guarantee native ACL preservation")
+				require.ErrorContains(t, err, archiveRefusalMessage())
 				content, readErr := os.ReadFile(targetPath)
 				require.NoError(t, readErr)
 				require.Equal(t, saveTestExistingArchive, string(content))
@@ -357,8 +361,13 @@ func TestSaveModelArchiveFolderPart(t *testing.T) {
 
 			err := saveModelArchive(nil, filepath.Join(outDir, saveTestArchiveName), "demo")
 
-			require.Equal(t, outDir, filepath.Dir(filepath.Dir(savedTo)), "temporary file must be in the archive's directory")
-			require.True(t, strings.HasPrefix(filepath.Base(filepath.Dir(savedTo)), ".meshery-"), "temporary file must be hidden: %s", savedTo)
+			if noCGOArchiveDarwin {
+				require.Equal(t, outDir, filepath.Dir(savedTo))
+				require.True(t, strings.HasPrefix(filepath.Base(savedTo), ".meshery-"))
+			} else {
+				require.Equal(t, outDir, filepath.Dir(filepath.Dir(savedTo)), "temporary file must be in the archive's directory")
+				require.True(t, strings.HasPrefix(filepath.Base(filepath.Dir(savedTo)), ".meshery-"), "temporary file must be hidden: %s", savedTo)
+			}
 			require.ErrorIs(t, err, tc.SaveError)
 			require.Equal(t, tc.ExpectedFiles, dirNames(t, outDir))
 			require.Equal(t, []string{"sub"}, dirNames(t, "out"))
@@ -409,7 +418,8 @@ func TestCreateModelArchiveTempFileMode(t *testing.T) {
 			info, err := os.Stat(path)
 			require.NoError(t, err)
 			require.Equal(t, tc.ExpectedMode, info.Mode().Perm())
-			if runtime.GOOS == "darwin" && filepath.Dir(path) == dir {
+			if noCGOArchiveDarwin {
+				require.Equal(t, dir, filepath.Dir(path))
 				require.True(t, strings.HasPrefix(filepath.Base(path), ".meshery-"))
 			} else {
 				require.Equal(t, dir, filepath.Dir(filepath.Dir(path)))
@@ -509,7 +519,7 @@ func TestModelBuildSaveArchiveMode(t *testing.T) {
 			err := runModelBuildSave(t, modelsDir)
 
 			if refusesArchiveReplacement() && tc.ExistingMode != 0 {
-				require.ErrorContains(t, err, "cannot guarantee native ACL preservation")
+				require.ErrorContains(t, err, archiveRefusalMessage())
 				content, readErr := os.ReadFile(archivePath)
 				require.NoError(t, readErr)
 				require.Equal(t, saveTestExistingArchive, string(content))

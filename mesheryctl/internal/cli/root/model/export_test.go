@@ -139,7 +139,7 @@ func TestExportModelToFile(t *testing.T) {
 			err := ModelCmd.Execute()
 
 			if refusesArchiveReplacement() {
-				require.ErrorContains(t, err, "cannot guarantee native ACL preservation")
+				require.ErrorContains(t, err, archiveRefusalMessage())
 				got, readErr := os.ReadFile(filepath.Join(outputDir, tc.file))
 				require.NoError(t, readErr)
 				assert.Equal(t, "old archive", string(got))
