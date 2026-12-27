@@ -75,10 +75,14 @@ mesheryctl design import -f deployment.yaml -n my-app
 mesheryctl design import -f design.tar
 mesheryctl design import -f design.yml -n design-name
 	`,
-	Args: func(_ *cobra.Command, args []string) error {
+	Args: func(cmd *cobra.Command, args []string) error {
 		const errMsg = "Usage: mesheryctl design import -f [file/URL] -n [name]\n"
 		if len(args) != 0 {
 			return utils.ErrInvalidArgument(fmt.Errorf("design import does not accept positional arguments\n\n%s", errMsg))
+		}
+		name = strings.TrimSpace(name)
+		if cmd.Flags().Changed("name") && name == "" {
+			return utils.ErrInvalidArgument(fmt.Errorf("flag --name must not be blank"))
 		}
 		file = strings.TrimSpace(file)
 		if file == "" {
@@ -141,12 +145,12 @@ func importPattern(file string, patternURL string) (*models.MesheryPattern, erro
 	// use file name as default
 	var patternName string
 	fileName := filepath.Base(file)
-	if utils.IsValidUrl(file) {
-		parsed, err := url.Parse(file)
-		if err != nil {
-			return nil, utils.ErrParsingUrl(err)
-		}
-		fileName = path.Base(parsed.Path)
+	parsedURL, err := parseDesignImportURL(file)
+	if err != nil {
+		return nil, err
+	}
+	if parsedURL != nil {
+		fileName = path.Base(parsedURL.Path)
 		if name == "" && (fileName == "." || fileName == "/") {
 			return nil, utils.ErrParsingUrl(fmt.Errorf("URL %q has no file name in its path; pass --name to set the design name", file))
 		}
@@ -158,7 +162,7 @@ func importPattern(file string, patternURL string) (*models.MesheryPattern, erro
 	}
 
 	// Check if the design is a file or a URL and build the matching oneOf arm.
-	if !utils.IsValidUrl(file) {
+	if parsedURL == nil {
 		content, err := os.ReadFile(file)
 		if err != nil {
 			return nil, utils.ErrFileRead(err)
@@ -183,6 +187,54 @@ func importPattern(file string, patternURL string) (*models.MesheryPattern, erro
 	}
 	utils.Log.Debug("Fetched the design from the remote host")
 	return imported, nil
+}
+
+// parseDesignImportURL returns a parsed URL for supported remote sources and
+// nil for local files. Existing paths and Windows drive-letter paths remain
+// local even when url.Parse would interpret their prefixes as schemes.
+func parseDesignImportURL(file string) (*url.URL, error) {
+	if isWindowsDrivePath(file) {
+		return nil, nil
+	}
+	// Only a "://" marks a remote source here. Everything else - including
+	// colon file names like "2024:designs/design.yml" whose prefix url.Parse
+	// would reject as an invalid scheme - keeps the local-file error path.
+	if !strings.Contains(file, "://") {
+		return nil, nil
+	}
+	if _, err := os.Stat(file); err == nil {
+		return nil, nil
+	}
+
+	parsed, err := url.Parse(file)
+	if err != nil {
+		return nil, utils.ErrParsingUrl(err)
+	}
+	if parsed.Scheme == "" {
+		return nil, nil
+	}
+
+	scheme := strings.ToLower(parsed.Scheme)
+	if scheme != "http" && scheme != "https" {
+		return nil, ErrInvalidDesignFile(fmt.Errorf("unsupported URL scheme %q: only http and https are supported", parsed.Scheme))
+	}
+	if parsed.Hostname() == "" {
+		return nil, ErrInvalidDesignFile(fmt.Errorf("URL %q must include a host", file))
+	}
+	return parsed, nil
+}
+
+func isWindowsDrivePath(file string) bool {
+	if len(file) < 2 || file[1] != ':' {
+		return false
+	}
+	drive := file[0]
+	if (drive < 'a' || drive > 'z') && (drive < 'A' || drive > 'Z') {
+		return false
+	}
+	// A drive letter followed by "//" is a single-letter URL scheme such as
+	// "x://example.com/design.yaml", not a Windows path.
+	return !strings.HasPrefix(file[2:], "//")
 }
 
 // importDesignFile saves a design from its file content through

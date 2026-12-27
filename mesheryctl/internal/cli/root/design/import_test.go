@@ -12,6 +12,7 @@ import (
 
 	"github.com/jarcoal/httpmock"
 	"github.com/meshery/meshery/mesheryctl/pkg/utils"
+	meshkiterrors "github.com/meshery/meshkit/errors"
 	"github.com/stretchr/testify/assert"
 )
 
@@ -335,4 +336,171 @@ func TestImportPatternURLWithoutPathNameRequiresNameFlag(t *testing.T) {
 	_, err := importPattern("https://example.com?token=secret", testContext.BaseURL+"/api/pattern/import")
 	assert.Error(t, err)
 	assert.Contains(t, err.Error(), "--name")
+}
+
+func TestDesignImportRejectsWhitespaceOnlyName(t *testing.T) {
+	_ = utils.SetupMeshkitLoggerTesting(t, false)
+	oldName, oldFile := name, file
+	t.Cleanup(func() {
+		name, file = oldName, oldFile
+	})
+	defer utils.ResetCommandFlags(DesignCmd, t)
+
+	if err := importCmd.Flags().Parse([]string{"-f", "fixtures/sampleDesign.golden", "--name", " \t "}); err != nil {
+		t.Fatal(err)
+	}
+	err := importCmd.Args(importCmd, nil)
+	if err == nil {
+		t.Fatal("expected whitespace-only flag value to be rejected")
+	}
+	assert.EqualError(t, err, utils.ErrInvalidArgument(fmt.Errorf("flag --name must not be blank")).Error())
+}
+
+func TestDesignImportAllowsBlankDeprecatedSourceType(t *testing.T) {
+	for _, value := range []string{"", " \t "} {
+		t.Run(fmt.Sprintf("%q", value), func(t *testing.T) {
+			_ = utils.SetupMeshkitLoggerTesting(t, false)
+			oldSourceType, oldFile := sourceType, file
+			t.Cleanup(func() {
+				sourceType, file = oldSourceType, oldFile
+			})
+			defer utils.ResetCommandFlags(DesignCmd, t)
+
+			if err := importCmd.Flags().Parse([]string{"-f", "fixtures/sampleDesign.golden", "--source-type", value}); err != nil {
+				t.Fatal(err)
+			}
+			assert.NoError(t, importCmd.Args(importCmd, nil))
+		})
+	}
+}
+
+func TestDesignImportArgsTrimName(t *testing.T) {
+	_ = utils.SetupMeshkitLoggerTesting(t, false)
+	oldName, oldFile := name, file
+	t.Cleanup(func() {
+		name, file = oldName, oldFile
+	})
+	defer utils.ResetCommandFlags(DesignCmd, t)
+
+	if err := importCmd.Flags().Parse([]string{
+		"-f", "fixtures/sampleDesign.golden",
+		"--name", "  Sample Design  ",
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := importCmd.Args(importCmd, nil); err != nil {
+		t.Fatalf("expected nonblank values to be accepted, got %v", err)
+	}
+	assert.Equal(t, "Sample Design", name)
+}
+
+func TestImportPatternRejectsUnsupportedURLSchemes(t *testing.T) {
+	testContext := utils.InitTestEnvironment(t)
+	_ = utils.SetupMeshkitLoggerTesting(t, false)
+	defer utils.StopMockery(t)
+	defer resetVariables()
+	defer utils.ResetCommandFlags(DesignCmd, t)
+	utils.TokenFlag = utils.GetToken(t)
+
+	oldName := name
+	name = "Sample Design"
+	t.Cleanup(func() { name = oldName })
+
+	patternURL := testContext.BaseURL + "/api/pattern/import"
+	var postCalls int
+	httpmock.RegisterResponder("POST", patternURL, func(_ *http.Request) (*http.Response, error) {
+		postCalls++
+		return httpmock.NewStringResponse(200, `[{"id":"3817ec9a-1d83-4f6f-9154-0fd4408ba9f0","name":"Sample Design"}]`), nil
+	})
+
+	tests := []struct {
+		file       string
+		wantScheme string
+	}{
+		{file: "ftp://example.com/design.yaml", wantScheme: "ftp"},
+		{file: "file:///tmp/design.yaml", wantScheme: "file"},
+		{file: "FTP://example.com/design.yaml", wantScheme: "ftp"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.file, func(t *testing.T) {
+			_, err := importPattern(tt.file, patternURL)
+			if err == nil {
+				t.Fatalf("expected unsupported URL scheme %q to be rejected", tt.wantScheme)
+			}
+			assert.EqualError(t, err, ErrInvalidDesignFile(fmt.Errorf("unsupported URL scheme %q: only http and https are supported", tt.wantScheme)).Error())
+		})
+	}
+
+	assert.Zero(t, postCalls, "unsupported schemes must be rejected before sending the import request")
+}
+
+func TestImportPatternAcceptsCaseInsensitiveHTTPSchemes(t *testing.T) {
+	for _, rawURL := range []string{"HTTP://example.com/design.yaml", "HTTPS://example.com/design.yaml"} {
+		t.Run(rawURL, func(t *testing.T) {
+			testContext := utils.InitTestEnvironment(t)
+			_ = utils.SetupMeshkitLoggerTesting(t, false)
+			defer utils.StopMockery(t)
+			defer resetVariables()
+			defer utils.ResetCommandFlags(DesignCmd, t)
+			utils.TokenFlag = utils.GetToken(t)
+
+			var captured map[string]interface{}
+			patternURL := testContext.BaseURL + "/api/pattern/import"
+			httpmock.RegisterResponder("POST", patternURL, func(req *http.Request) (*http.Response, error) {
+				if err := json.NewDecoder(req.Body).Decode(&captured); err != nil {
+					return nil, err
+				}
+				return httpmock.NewStringResponse(200, `[{"id":"3817ec9a-1d83-4f6f-9154-0fd4408ba9f0","name":"design.yaml"}]`), nil
+			})
+
+			_, err := importPattern(rawURL, patternURL)
+			assert.NoError(t, err)
+			assert.Equal(t, rawURL, captured["url"])
+			assert.Equal(t, "design.yaml", captured["name"])
+		})
+	}
+}
+
+func TestParseDesignImportURLTreatsWindowsDrivePathsAsLocal(t *testing.T) {
+	for _, file := range []string{`C:\design.yaml`, `D:/design.yaml`} {
+		t.Run(file, func(t *testing.T) {
+			parsed, err := parseDesignImportURL(file)
+			assert.NoError(t, err)
+			assert.Nil(t, parsed)
+		})
+	}
+}
+
+func TestParseDesignImportURLTreatsColonFileNamesAsLocal(t *testing.T) {
+	// A colon is legal in a Linux/macOS file name, so url.Parse must not turn
+	// the prefix into a URL scheme and bypass the local file read error.
+	for _, file := range []string{"designs:2024.yaml", "foo:bar/design.yml", "2024:designs/design.yml", "my file:v1.yml", "_tmp:design.yml"} {
+		t.Run(file, func(t *testing.T) {
+			parsed, err := parseDesignImportURL(file)
+			assert.NoError(t, err)
+			assert.Nil(t, parsed)
+
+			_, err = importPattern(file, "http://127.0.0.1:1/api/pattern/import")
+			assert.Equal(t, utils.ErrFileReadCode, meshkiterrors.GetCode(err))
+		})
+	}
+}
+
+func TestParseDesignImportURLRejectsSingleLetterSchemes(t *testing.T) {
+	file := "x://example.com/design.yaml"
+	_, err := parseDesignImportURL(file)
+	assert.EqualError(t, err, ErrInvalidDesignFile(fmt.Errorf("unsupported URL scheme %q: only http and https are supported", "x")).Error())
+}
+
+func TestParseDesignImportURLRequiresHostname(t *testing.T) {
+	_, err := parseDesignImportURL("http://:80/design.yaml")
+	assert.EqualError(t, err, ErrInvalidDesignFile(fmt.Errorf("URL %q must include a host", "http://:80/design.yaml")).Error())
+
+	parsed, err := parseDesignImportURL("http://a:80/design.yaml")
+	assert.NoError(t, err)
+	if assert.NotNil(t, parsed) {
+		assert.Equal(t, "a", parsed.Hostname())
+	}
 }
