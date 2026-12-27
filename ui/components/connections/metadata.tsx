@@ -262,6 +262,7 @@ const KubernetesMetadataFormatter = ({
 
   const { data: brokerStatus } = useGetBrokerStatusQuery(connection.id || '', {
     skip: !connection.id || isEmbeddedMode,
+    pollingInterval: 30000,
   });
   const brokerConnectionsLabel = formatBrokerConnections(
     (brokerStatus as { connections?: BrokerConnectionSummary } | undefined)?.connections,

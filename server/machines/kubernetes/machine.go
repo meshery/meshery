@@ -162,6 +162,8 @@ func (m *MachineCtx) Clientset() *kubernetes.Client {
 	if m == nil {
 		return nil
 	}
+	m.setupLock.Lock()
+	defer m.setupLock.Unlock()
 	return m.clientset
 }
 
@@ -170,6 +172,8 @@ func (m *MachineCtx) SetClientset(c *kubernetes.Client) {
 	if m == nil {
 		return
 	}
+	m.setupLock.Lock()
+	defer m.setupLock.Unlock()
 	m.clientset = c
 }
 

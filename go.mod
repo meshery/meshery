@@ -1,6 +1,6 @@
 module github.com/meshery/meshery
 
-go 1.27.1
+go 1.26.4
 
 replace github.com/openshift/api v3.9.0+incompatible => github.com/openshift/api v0.0.0-20230704153349-abb98ff04d03
 
@@ -68,7 +68,7 @@ require (
 	github.com/meshery/meshery-operator v1.0.3
 	github.com/meshery/meshkit v1.0.33
 	github.com/meshery/meshsync v1.0.3
-	github.com/meshery/schemas v1.3.174-0.20261227093309-ce4901d81d86
+	github.com/meshery/schemas v1.3.174-0.20261227084524-ae555248da0d
 	github.com/nsf/termbox-go v1.1.1
 	github.com/oapi-codegen/runtime v1.7.0
 	github.com/olekukonko/tablewriter v1.1.4
