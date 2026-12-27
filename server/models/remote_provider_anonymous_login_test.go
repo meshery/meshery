@@ -2,10 +2,12 @@ package models
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 
@@ -72,19 +74,30 @@ func TestResolveProviderURLRedactsUserinfoFromErrors(t *testing.T) {
 	for _, tc := range []struct {
 		name         string
 		url          string
+		secrets      []string
 		wantFragment string
 	}{
 		{name: "unsupported scheme", url: "ftp://alice:s3cret@cloud.meshery.io", wantFragment: "cloud.meshery.io"},
 		{name: "missing host", url: "https://alice:s3cret@"},
 		{name: "unparseable", url: "https://alice:s3cret@cloud.meshery.io/\x7f", wantFragment: "cloud.meshery.io"},
+		{name: "unparseable username with at", url: "https://alice@corp.com:s3cret@cloud.meshery.io/\x7f", secrets: []string{"alice", "corp.com", "s3cret"}, wantFragment: "cloud.meshery.io"},
+		{name: "unparseable password with at", url: "https://alice:p@ssword@cloud.meshery.io/\x7f", secrets: []string{"alice", "p@ssword", "ssword"}, wantFragment: "cloud.meshery.io"},
+		{name: "opaque http", url: "http:alice:s3cret@cloud.meshery.io", wantFragment: "cloud.meshery.io"},
+		{name: "opaque ftp", url: "ftp:alice:s3cret@cloud.meshery.io", wantFragment: "cloud.meshery.io"},
+		{name: "unparseable opaque", url: "http:alice:s3cret@cloud.meshery.io/\x7f", wantFragment: "cloud.meshery.io"},
+		{name: "unparseable protocol relative", url: "//alice:s3cret@cloud.meshery.io/\x7f", wantFragment: "cloud.meshery.io"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			_, err := resolveProviderURL(tc.url)
 			if err == nil {
 				t.Fatalf("expected %q to be rejected", tc.url)
 			}
+			secrets := tc.secrets
+			if len(secrets) == 0 {
+				secrets = []string{"alice", "s3cret"}
+			}
 			message := err.Error()
-			for _, secret := range []string{"alice", "s3cret"} {
+			for _, secret := range secrets {
 				if strings.Contains(message, secret) {
 					t.Fatalf("error message %q leaked userinfo %q", message, secret)
 				}
@@ -94,6 +107,52 @@ func TestResolveProviderURLRedactsUserinfoFromErrors(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestRedactURLErrors(t *testing.T) {
+	t.Run("http.NewRequest error wrapped in ErrDoRequest", func(t *testing.T) {
+		rawURL := "https://alice@corp.com:s3cret@cloud.meshery.io/\x7f"
+		_, err := http.NewRequest(http.MethodPost, rawURL, nil)
+		if err == nil {
+			t.Fatal("expected http.NewRequest to reject control character URL")
+		}
+		err = redactURLErrors(err)
+		wrapped := ErrDoRequest(err, http.MethodPost, redactedProviderURL(rawURL))
+		message := wrapped.Error()
+		for _, secret := range []string{"alice", "corp.com", "s3cret"} {
+			if strings.Contains(message, secret) {
+				t.Fatalf("error message %q leaked userinfo %q", message, secret)
+			}
+		}
+		if !strings.Contains(message, "cloud.meshery.io") {
+			t.Fatalf("error message %q should retain the non-secret host", message)
+		}
+	})
+
+	t.Run("nested url.Error chain wrapped in ErrUnreachableRemoteProvider", func(t *testing.T) {
+		inner := &url.Error{
+			Op:  http.MethodGet,
+			URL: "https://bob:p@ssword@inner.meshery.io/callback",
+			Err: errors.New("connection reset"),
+		}
+		outer := &url.Error{
+			Op:  http.MethodPost,
+			URL: "https://alice:s3cret@outer.meshery.io/api/user",
+			Err: fmt.Errorf("redirect failed: %w", inner),
+		}
+		wrapped := ErrUnreachableRemoteProvider(redactURLErrors(outer))
+		message := wrapped.Error()
+		for _, secret := range []string{"alice", "s3cret", "bob", "p@ssword", "ssword"} {
+			if strings.Contains(message, secret) {
+				t.Fatalf("error message %q leaked userinfo %q", message, secret)
+			}
+		}
+		for _, host := range []string{"outer.meshery.io", "inner.meshery.io"} {
+			if !strings.Contains(message, host) {
+				t.Fatalf("error message %q should retain host %q", message, host)
+			}
+		}
+	})
 }
 
 // The rejected provider URL must fail closed with the error redirect and, for

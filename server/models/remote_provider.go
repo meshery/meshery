@@ -887,20 +887,73 @@ func (l *RemoteProvider) executePrefSync(ctx context.Context, tokenString string
 // that cannot address a remote endpoint. url.Parse accepts empty and relative
 // strings, which would otherwise only fail later in client.Do and be
 // misreported as an unreachable provider.
+func redactAuthority(rest string) string {
+	authority := rest
+	if end := strings.IndexAny(rest, "/?#"); end >= 0 {
+		authority = rest[:end]
+	}
+	if at := strings.LastIndex(authority, "@"); at >= 0 {
+		return rest[at+1:]
+	}
+	return rest
+}
+
 func redactedProviderURL(raw string) string {
 	providerURL, err := url.Parse(raw)
 	if err == nil {
 		providerURL.User = nil
+		if providerURL.Opaque != "" {
+			providerURL.Opaque = redactAuthority(providerURL.Opaque)
+		}
 		return providerURL.String()
 	}
 	if scheme, rest, ok := strings.Cut(raw, "://"); ok {
-		if at := strings.Index(rest, "@"); at >= 0 {
-			if end := strings.IndexAny(rest, "/?#"); end < 0 || at < end {
-				return scheme + "://" + rest[at+1:]
-			}
-		}
+		return scheme + "://" + redactAuthority(rest)
+	}
+	if rest, ok := strings.CutPrefix(raw, "//"); ok {
+		return "//" + redactAuthority(rest)
+	}
+	if scheme, rest, ok := strings.Cut(raw, ":"); ok && !strings.ContainsAny(scheme, "/?#") {
+		return scheme + ":" + redactAuthority(rest)
 	}
 	return raw
+}
+
+func collectRedactedURLs(err error, replacements *[]string) {
+	if err == nil {
+		return
+	}
+	if urlErr, ok := err.(*url.Error); ok && urlErr != nil {
+		orig := urlErr.URL
+		redacted := redactedProviderURL(orig)
+		if redacted != orig {
+			urlErr.URL = redacted
+			*replacements = append(*replacements,
+				strconv.Quote(orig), strconv.Quote(redacted),
+				orig, redacted,
+			)
+		}
+	}
+	switch x := err.(type) {
+	case interface{ Unwrap() error }:
+		collectRedactedURLs(x.Unwrap(), replacements)
+	case interface{ Unwrap() []error }:
+		for _, inner := range x.Unwrap() {
+			collectRedactedURLs(inner, replacements)
+		}
+	}
+}
+
+func redactURLErrors(err error) error {
+	if err == nil {
+		return nil
+	}
+	var replacements []string
+	collectRedactedURLs(err, &replacements)
+	if len(replacements) == 0 {
+		return err
+	}
+	return errors.New(strings.NewReplacer(replacements...).Replace(err.Error()))
 }
 
 func isLoopbackProviderHost(host string) bool {
@@ -971,7 +1024,7 @@ func (l *RemoteProvider) InterceptLoginAndInitiateAnonymousUserSession(req *http
 	client := &http.Client{}
 	newReq, err := http.NewRequest("POST", anonnymouseUserEp.String(), data)
 	if err != nil {
-		err = ErrDoRequest(err, http.MethodPost, redactedProviderURL(anonnymouseUserEp.String()))
+		err = ErrDoRequest(redactURLErrors(err), http.MethodPost, redactedProviderURL(anonnymouseUserEp.String()))
 		l.Log.Error(err)
 		http.Redirect(res, req, errorUI, http.StatusFound)
 		return
@@ -981,11 +1034,7 @@ func (l *RemoteProvider) InterceptLoginAndInitiateAnonymousUserSession(req *http
 
 	resp, err := client.Do(newReq)
 	if err != nil {
-		var urlErr *url.Error
-		if errors.As(err, &urlErr) {
-			urlErr.URL = redactedProviderURL(urlErr.URL)
-		}
-		err = ErrUnreachableRemoteProvider(err)
+		err = ErrUnreachableRemoteProvider(redactURLErrors(err))
 		l.Log.Error(err)
 		http.Redirect(res, req, errorUI, http.StatusFound)
 		return
