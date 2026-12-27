@@ -4768,6 +4768,15 @@
         "short_description": "Meshery Server could not index workspace environment mappings",
         "probable_cause": "The database is read-only, locked by another process or not reachable",
         "suggested_remediation": "Make sure Meshery Server can write to its database, then restart Meshery Server"
+      },
+      "1544": {
+        "name": "ErrTelemetryPrometheusQueryCode",
+        "code": "1544",
+        "severity": "Alert",
+        "long_description": "",
+        "short_description": "",
+        "probable_cause": "The PromQL expression is invalid.\nPrometheus cannot run the query for the requested time range and step.",
+        "suggested_remediation": "Correct the query, time range, or step that the message describes, then retry."
       }
     }
   }

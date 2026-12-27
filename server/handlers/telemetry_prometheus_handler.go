@@ -379,7 +379,8 @@ func (h *Handler) PrometheusTelemetryQueryRangeBatchHandler(w http.ResponseWrite
 	for i, r := range results {
 		item := prometheusBatchResultItem{ID: r.ID}
 		if r.Err != nil {
-			item.Error = ErrTelemetryPrometheus(r.Err, "datasource query").Error()
+			_, merr := prometheusQueryError(r.Err)
+			item.Error = merr.Error()
 		} else {
 			item.Response = r.Body
 		}
@@ -394,6 +395,9 @@ func prometheusQueryError(err error) (int, error) {
 	switch prometheus.StatusCode(err) {
 	case http.StatusUnauthorized, http.StatusForbidden:
 		return http.StatusBadGateway, ErrTelemetryPrometheusAuth(err)
+	}
+	if queryErr := prometheus.QueryError(err); queryErr != nil {
+		return http.StatusBadRequest, ErrTelemetryPrometheusQuery(queryErr)
 	}
 	return http.StatusBadGateway, ErrTelemetryPrometheus(err, "datasource query")
 }
