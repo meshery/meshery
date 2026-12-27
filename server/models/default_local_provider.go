@@ -89,6 +89,20 @@ type DefaultLocalProvider struct {
 	// extensionsRestored is true once the stored extensions were loaded, or
 	// there was nothing to load. Guarded by restoreMu.
 	extensionsRestored bool
+	httpClientOverride *http.Client
+}
+
+const defaultLocalProviderHTTPTimeout = 30 * time.Second
+
+var defaultLocalProviderHTTPClient = &http.Client{
+	Timeout: defaultLocalProviderHTTPTimeout,
+}
+
+func (l *DefaultLocalProvider) httpClient() *http.Client {
+	if l != nil && l.httpClientOverride != nil {
+		return l.httpClientOverride
+	}
+	return defaultLocalProviderHTTPClient
 }
 
 // LocalProviderName is the canonical name of the built-in local provider.
@@ -721,7 +735,44 @@ func (l *DefaultLocalProvider) HandleUnAuthenticated(w http.ResponseWriter, req 
 	http.Redirect(w, req, "/user/login", http.StatusFound)
 }
 
-func (l *DefaultLocalProvider) SaveK8sContext(_ string, k8sContext K8sContext, additionalMetadata map[string]any) (connections.Connection, error) {
+func (l *DefaultLocalProvider) SaveK8sContext(token string, k8sContext K8sContext, additionalMetadata map[string]any) (connections.Connection, error) {
+	return l.saveK8sContext(token, k8sContext, additionalMetadata, true)
+}
+
+// SaveK8sContextUnlessDeleted is SaveK8sContext for automatic discovery: a
+// context the user deleted stays deleted when background discovery finds it
+// again. Only an explicit re-import (SaveK8sContext) recreates it.
+func (l *DefaultLocalProvider) SaveK8sContextUnlessDeleted(token string, k8sContext K8sContext, additionalMetadata map[string]any) (connections.Connection, error) {
+	return l.saveK8sContext(token, k8sContext, additionalMetadata, false)
+}
+
+// SaveK8sContextUnlessDeleted saves a discovered context through the
+// provider's guarded save when it has one, so automatic discovery never
+// resurrects a deleted connection. Providers without the guarded save get a
+// deletion-record check before the ordinary save. skipped reports that the
+// context is a deletion record and was left deleted.
+func SaveK8sContextUnlessDeleted(provider Provider, token string, k8sContext K8sContext, additionalMetadata map[string]any) (conn connections.Connection, skipped bool, err error) {
+	if p, ok := provider.(interface {
+		SaveK8sContextUnlessDeleted(string, K8sContext, map[string]any) (connections.Connection, error)
+	}); ok {
+		conn, err = p.SaveK8sContextUnlessDeleted(token, k8sContext, additionalMetadata)
+		return conn, err != nil && meshkiterrors.GetCode(err) == ErrResultNotFoundCode, err
+	}
+	if p, ok := provider.(interface {
+		GetConnectionByIDIncludingDeleted(string, core.Uuid) (*connections.Connection, int, error)
+	}); ok {
+		if id, idErr := K8sContextGenerateID(k8sContext); idErr == nil {
+			if stored, _, getErr := p.GetConnectionByIDIncludingDeleted(token, uuid.FromStringOrNil(id)); getErr == nil &&
+				stored != nil && (stored.Status == connections.DELETED || stored.DeletedAt.Valid) {
+				return connections.Connection{}, true, nil
+			}
+		}
+	}
+	conn, err = provider.SaveK8sContext(token, k8sContext, additionalMetadata)
+	return conn, false, err
+}
+
+func (l *DefaultLocalProvider) saveK8sContext(_ string, k8sContext K8sContext, additionalMetadata map[string]any, resurrectDeleted bool) (connections.Connection, error) {
 
 	// KubernetesServerID is only populated when the cluster is reachable (it is
 	// derived from the kube-system namespace UID). Unreachable contexts are still
@@ -783,8 +834,13 @@ func (l *DefaultLocalProvider) SaveK8sContext(_ string, k8sContext K8sContext, a
 		MetaData:         metadata,
 		CredentialSecret: cred,
 	}
-	connectionCreated, err := l.SaveConnection(conn, "", true)
+	connectionCreated, err := l.saveConnection(conn, resurrectDeleted)
 	if err != nil {
+		if meshkiterrors.GetCode(err) == ErrResultNotFoundCode {
+			// Guarded discovery save refused a deletion record; keep the
+			// code so callers can tell "left deleted" from a real failure.
+			return connections.Connection{}, err
+		}
 		return connections.Connection{}, fmt.Errorf("error in saving k8s context %v", err)
 	}
 	if connectionCreated == nil {
@@ -1048,7 +1104,7 @@ func (l *DefaultLocalProvider) shipResults(_ *http.Request, data []byte) (string
 		return "", ErrDoRequest(err, http.MethodPost, remoteProviderURL.String())
 	}
 	cReq.Header.Set("X-API-Key", GlobalTokenForAnonymousResults)
-	c := &http.Client{}
+	c := l.httpClient()
 	resp, err := c.Do(cReq)
 	if err != nil {
 		l.Log.Warn(ErrDoRequest(err, cReq.Method, remoteProviderURL.String()))
@@ -1106,7 +1162,7 @@ func (l *DefaultLocalProvider) PublishMetrics(_ string, result *MesheryResult) e
 		return ErrDoRequest(err, http.MethodPut, remoteProviderURL.String())
 	}
 	cReq.Header.Set("X-API-Key", GlobalTokenForAnonymousResults)
-	c := &http.Client{}
+	c := l.httpClient()
 	resp, err := c.Do(cReq)
 	if err != nil {
 		l.Log.Warn(ErrDoRequest(err, cReq.Method, remoteProviderURL.String()))
@@ -1709,6 +1765,17 @@ func (l *DefaultLocalProvider) ExtensionProxy(_ *http.Request) (*ExtensionProxyR
 }
 
 func (l *DefaultLocalProvider) SaveConnection(conn *connections.ConnectionPayload, _ string, _ bool) (*connections.Connection, error) {
+	return l.saveConnection(conn, true)
+}
+
+// SaveConnectionUnlessDeleted is the background-writer save: it refuses to
+// recreate a connection the user deleted (see
+// ConnectionPersister.SaveConnectionUnlessDeleted).
+func (l *DefaultLocalProvider) SaveConnectionUnlessDeleted(conn *connections.ConnectionPayload, _ string) (*connections.Connection, error) {
+	return l.saveConnection(conn, false)
+}
+
+func (l *DefaultLocalProvider) saveConnection(conn *connections.ConnectionPayload, resurrectDeleted bool) (*connections.Connection, error) {
 	id := uuid.Nil
 	if conn.ID != uuid.Nil {
 		id = conn.ID
@@ -1726,7 +1793,13 @@ func (l *DefaultLocalProvider) SaveConnection(conn *connections.ConnectionPayloa
 		CreatedAt:      time.Now(),
 		UpdatedAt:      time.Now(),
 	}
-	connectionCreated, err := l.ConnectionPersister.SaveConnection(connection)
+	var connectionCreated *connections.Connection
+	var err error
+	if resurrectDeleted {
+		connectionCreated, err = l.ConnectionPersister.SaveConnection(connection)
+	} else {
+		connectionCreated, err = l.ConnectionPersister.SaveConnectionUnlessDeleted(connection)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -1750,6 +1823,21 @@ func (l *DefaultLocalProvider) GetConnections(_ *http.Request, userID string, pa
 
 func (l *DefaultLocalProvider) GetConnectionByID(token string, connectionID core.Uuid) (*connections.Connection, int, error) {
 	connection, err := l.ConnectionPersister.GetConnection(connectionID, "")
+	if err != nil {
+		if err == gorm.ErrRecordNotFound {
+			return nil, http.StatusNotFound, err
+		}
+		return nil, http.StatusInternalServerError, err
+	}
+	return connection, http.StatusOK, err
+}
+
+// GetConnectionByIDIncludingDeleted returns the stored connection even when
+// it is a deletion record. Only auto-registration uses it, to leave a
+// deleted connection deleted on rediscovery; every operational lookup goes
+// through GetConnectionByID, where a deleted connection is not found.
+func (l *DefaultLocalProvider) GetConnectionByIDIncludingDeleted(token string, connectionID core.Uuid) (*connections.Connection, int, error) {
+	connection, err := l.ConnectionPersister.GetConnectionIncludingDeleted(connectionID, "")
 	if err != nil {
 		if err == gorm.ErrRecordNotFound {
 			return nil, http.StatusNotFound, err
@@ -1814,7 +1902,7 @@ func (l *DefaultLocalProvider) UpdateConnectionById(token string, conn *connecti
 	// FSM status transition sending only {kind, metadata, status}) must not
 	// clobber the columns it omits — UpdateConnection writes every column.
 	// Backfill omitted fields and immutable row metadata from the persisted row.
-	existing, gerr := l.ConnectionPersister.GetConnection(id, "")
+	existing, gerr := l.ConnectionPersister.GetConnectionIncludingDeleted(id, "")
 	if gerr != nil {
 		if stderrors.Is(gerr, gorm.ErrRecordNotFound) {
 			return nil, ErrResultNotFound(gerr)

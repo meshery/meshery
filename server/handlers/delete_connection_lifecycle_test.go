@@ -109,7 +109,7 @@ func (f *lifecycleFixture) saveRow(t *testing.T, id core.Uuid, status connection
 }
 
 func (f *lifecycleFixture) rowStatus(id core.Uuid) (connections.ConnectionStatus, bool) {
-	c, err := f.provider.ConnectionPersister.GetConnection(id, "")
+	c, err := f.provider.ConnectionPersister.GetConnectionIncludingDeleted(id, "")
 	if err != nil {
 		return "", false
 	}
@@ -218,12 +218,12 @@ func TestDeleteConnectionRetiresTrackedMachine(t *testing.T) {
 	if _, ok := f.tracker.Get(id); ok {
 		t.Error("tracker still holds the machine of a deleted connection")
 	}
-	if _, ok := f.rowStatus(id); ok {
-		t.Error("connection row still present after delete")
+	if status, ok := f.rowStatus(id); !ok || status != connections.DELETED {
+		t.Errorf("row status after delete = %q (present %v), want %q deletion record", status, ok, connections.DELETED)
 	}
 }
 
-// Re-importing the same context after a hard delete must get a new machine
+// Re-importing the same context after a delete must get a new machine
 // that accepts Discovery, and must keep the new row's status.
 func TestDeleteConnectionThenReimportGetsFreshMachine(t *testing.T) {
 	f := newLifecycleFixture(t)
@@ -316,8 +316,8 @@ func TestDeleteConnectionUntrackedMachine(t *testing.T) {
 	if rec := deleteConnection(t, f.h, f.provider, id); rec.Code != http.StatusOK {
 		t.Fatalf("status = %d, want 200. body: %s", rec.Code, rec.Body.String())
 	}
-	if _, ok := f.rowStatus(id); ok {
-		t.Error("connection row still present after delete")
+	if status, ok := f.rowStatus(id); !ok || status != connections.DELETED {
+		t.Errorf("row status after delete = %q (present %v), want %q deletion record", status, ok, connections.DELETED)
 	}
 	if _, ok := f.tracker.Get(id); ok {
 		t.Error("delete registered a machine for an untracked connection")
@@ -360,8 +360,8 @@ func TestDeleteConnectionTeardownFailure(t *testing.T) {
 			if _, ok := f.tracker.Get(id); ok {
 				t.Error("tracker still holds the machine after its connection was deleted")
 			}
-			if _, ok := f.rowStatus(id); ok {
-				t.Error("connection row still present after delete")
+			if status, ok := f.rowStatus(id); !ok || status != connections.DELETED {
+				t.Errorf("row status after delete = %q (present %v), want %q deletion record", status, ok, connections.DELETED)
 			}
 
 			var persisted []events.Event

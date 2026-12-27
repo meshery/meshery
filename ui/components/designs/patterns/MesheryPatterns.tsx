@@ -259,7 +259,7 @@ function MesheryPatterns({
       );
       if (patternsCatalogueCapability?.length > 0) setCanPublishPattern(true);
     }
-  }, []);
+  }, [capabilitiesData]);
 
   const searchTimeout = useRef(null);
   /**

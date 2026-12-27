@@ -8462,6 +8462,23 @@
       "suggestedRemediation": [
         "Make sure Meshery Server can write to its database, then restart Meshery Server"
       ]
+    },
+    {
+      "code": "meshery-server-1544",
+      "moniker": "ErrTelemetryPrometheusQueryCode",
+      "component": {
+        "name": "meshery-server",
+        "type": "component"
+      },
+      "numericCode": "1544",
+      "severity": "alert",
+      "probableCause": [
+        "The PromQL expression is invalid.",
+        "Prometheus cannot run the query for the requested time range and step."
+      ],
+      "suggestedRemediation": [
+        "Correct the query, time range, or step that the message describes, then retry."
+      ]
     }
   ],
   "schemaVersion": 2

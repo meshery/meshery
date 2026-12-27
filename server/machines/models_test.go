@@ -934,6 +934,51 @@ func TestSendEvent_DiscoveryStatusChangeMidWriteIsNotOverwritten(t *testing.T) {
 	}
 }
 
+// An explicit re-creation with an omitted status stores an empty status;
+// background auto-registration must still be able to Register it on
+// rediscovery instead of rejecting the write-back on every retry.
+func TestSendEvent_AutoRegistrationRegistersEmptyStatusConnection(t *testing.T) {
+	provider := &fakeProvider{status: ""}
+	sm := newTestMachine(t, provider, &stubAction{execNext: NoOp})
+	sm.CurrentState = DISCOVERED
+	sm.States[REGISTERED] = State{Action: &stubAction{execNext: NoOp}}
+
+	event, err := sm.SendEvent(WithAutoRegistration(newTestContext(t)), Register, nil)
+	if err != nil || event == nil {
+		t.Fatalf("got event %v, err %v; want a successful registration", event, err)
+	}
+	if provider.conditionalCalls != 1 || !provider.lastConditionalApplied {
+		t.Fatalf("conditional write calls = %d, applied = %v; want 1 call that applied", provider.conditionalCalls, provider.lastConditionalApplied)
+	}
+	if provider.status != connections.REGISTERED {
+		t.Fatalf("stored status = %q; want %q", provider.status, connections.REGISTERED)
+	}
+}
+
+// A delete landing between the auto-registration precheck and the
+// conditional write-back skips registration with a distinguishable error,
+// so the caller runs no success effects; the stored deletion wins.
+func TestSendEvent_AutoRegistrationSkippedWhenDeletedMidWrite(t *testing.T) {
+	provider := &fakeProvider{
+		status:                  connections.DISCONNECTED,
+		flipStatusOnStatusWrite: connections.DELETED,
+	}
+	sm := newTestMachine(t, provider, &stubAction{execNext: NoOp})
+	sm.CurrentState = DISCOVERED
+	sm.States[REGISTERED] = State{Action: &stubAction{execNext: NoOp}}
+
+	event, err := sm.SendEvent(WithAutoRegistration(newTestContext(t)), Register, nil)
+	if event != nil || !errors.Is(err, ErrAutoRegistrationSkipped) {
+		t.Fatalf("got event %v, err %v; want no event and ErrAutoRegistrationSkipped", event, err)
+	}
+	if provider.status != connections.DELETED {
+		t.Fatalf("stored status = %q; want %q (the delete must win)", provider.status, connections.DELETED)
+	}
+	if sm.CurrentState != DISCOVERED {
+		t.Fatalf("machine state = %q; want the pre-transition state %q (rolled back)", sm.CurrentState, DISCOVERED)
+	}
+}
+
 // IsRecurrence holds only for an event without an error that carries an open
 // condition's key.
 func TestIsRecurrence(t *testing.T) {

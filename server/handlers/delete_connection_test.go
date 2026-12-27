@@ -23,6 +23,20 @@ import (
 	"github.com/meshery/meshkit/models/events"
 )
 
+// assertConnectionSoftDeleted verifies a deleted connection's row is kept
+// only as a deletion record (status "deleted", deleted_at set), so
+// rediscovery does not recreate it (issue #27063).
+func assertConnectionSoftDeleted(t *testing.T, provider *models.DefaultLocalProvider, id uuid.UUID) {
+	t.Helper()
+	stored, err := provider.ConnectionPersister.GetConnectionIncludingDeleted(id, "")
+	if err != nil {
+		t.Fatalf("read deletion record: %v", err)
+	}
+	if stored.Status != connections.DELETED || !stored.DeletedAt.Valid {
+		t.Errorf("stored status/deleted_at = %q/%v, want %q/set (connection soft-deleted)", stored.Status, stored.DeletedAt, connections.DELETED)
+	}
+}
+
 // newDeleteConnectionFixture wires the handler the way the router does, over an
 // in-memory database. It deliberately goes through DefaultLocalProvider rather
 // than a stub: the behaviour under test is what the handler makes of a
@@ -234,9 +248,7 @@ func TestDeleteConnectionExisting(t *testing.T) {
 		t.Fatalf("status = %d, want %d. body: %s", rec.Code, http.StatusOK, rec.Body.String())
 	}
 
-	if _, err := provider.ConnectionPersister.GetConnection(saved.ID, ""); err == nil {
-		t.Error("connection is still readable after a successful delete")
-	}
+	assertConnectionSoftDeleted(t, provider, saved.ID)
 }
 
 // Deleting a Kubernetes connection while it is NOTFOUND resolves its open
@@ -515,9 +527,7 @@ func TestDeleteConnection_KubernetesKindTriggersTeardown(t *testing.T) {
 		t.Error("expected state machine to be evicted from tracker after delete")
 	}
 
-	if _, err := provider.ConnectionPersister.GetConnection(saved.ID, ""); err == nil {
-		t.Error("expected connection to be deleted from database")
-	}
+	assertConnectionSoftDeleted(t, provider, saved.ID)
 }
 
 // TestDeleteConnection_NonKubernetesKindSkipsTeardown verifies that deleting a non-Kubernetes
@@ -566,9 +576,7 @@ func TestDeleteConnection_NonKubernetesKindSkipsTeardown(t *testing.T) {
 		t.Error("expected state machine to be evicted from tracker after delete")
 	}
 
-	if _, err := provider.ConnectionPersister.GetConnection(saved.ID, ""); err == nil {
-		t.Error("expected connection to be deleted from database")
-	}
+	assertConnectionSoftDeleted(t, provider, saved.ID)
 }
 
 // TestDeleteConnection_KubernetesKindWithoutMachineContext_SafelyEvicts verifies that
@@ -609,9 +617,7 @@ func TestDeleteConnection_KubernetesKindWithoutMachineContext_SafelyEvicts(t *te
 		t.Error("expected uninitialized state machine to be evicted from tracker")
 	}
 
-	if _, err := provider.ConnectionPersister.GetConnection(saved.ID, ""); err == nil {
-		t.Error("expected connection to be deleted from database")
-	}
+	assertConnectionSoftDeleted(t, provider, saved.ID)
 }
 
 // TestDeleteConnection_KubernetesKindUntrackedWithPersistedContextTriggersTeardown verifies that
@@ -689,9 +695,7 @@ func TestDeleteConnection_KubernetesKindUntrackedWithPersistedContextTriggersTea
 		t.Error("expected state machine to be evicted from tracker after delete")
 	}
 
-	if _, err := provider.ConnectionPersister.GetConnection(saved.ID, ""); err == nil {
-		t.Error("expected connection to be deleted from database")
-	}
+	assertConnectionSoftDeleted(t, provider, saved.ID)
 }
 
 // TestDeleteConnection_KubernetesKindRegisteredState_TransitionsToDeleted verifies that
@@ -745,9 +749,7 @@ func TestDeleteConnection_KubernetesKindRegisteredState_TransitionsToDeleted(t *
 		t.Error("expected state machine to be evicted from tracker after delete")
 	}
 
-	if _, err := provider.ConnectionPersister.GetConnection(saved.ID, ""); err == nil {
-		t.Error("expected connection to be deleted from database")
-	}
+	assertConnectionSoftDeleted(t, provider, saved.ID)
 }
 
 // TestDeleteConnection_KubernetesKindContextLookupFails_LogsWarningAndDeletes verifies that
@@ -783,9 +785,7 @@ func TestDeleteConnection_KubernetesKindContextLookupFails_LogsWarningAndDeletes
 		t.Error("expected tracker to remain empty after delete")
 	}
 
-	if _, err := provider.ConnectionPersister.GetConnection(saved.ID, ""); err == nil {
-		t.Error("expected connection to be deleted from database")
-	}
+	assertConnectionSoftDeleted(t, provider, saved.ID)
 }
 
 // TestDeleteConnection_KubernetesKindWithoutMachineContext_ReinitializesIfPersistedContextExists
@@ -867,9 +867,7 @@ func TestDeleteConnection_KubernetesKindWithoutMachineContext_ReinitializesIfPer
 		t.Error("expected state machine to be evicted from tracker after delete")
 	}
 
-	if _, err := provider.ConnectionPersister.GetConnection(saved.ID, ""); err == nil {
-		t.Error("expected connection to be deleted from database")
-	}
+	assertConnectionSoftDeleted(t, provider, saved.ID)
 }
 
 // TestDeleteConnection_KubernetesKindMetadataStaleContextFallsBackToLinkedContextTriggersTeardown
@@ -947,9 +945,7 @@ func TestDeleteConnection_KubernetesKindMetadataStaleContextFallsBackToLinkedCon
 		t.Error("expected state machine to be evicted from tracker after delete")
 	}
 
-	if _, err := provider.ConnectionPersister.GetConnection(saved.ID, ""); err == nil {
-		t.Error("expected connection to be deleted from database")
-	}
+	assertConnectionSoftDeleted(t, provider, saved.ID)
 }
 
 // TestDeleteConnection_KubernetesKindMetadataOwnershipMismatchFallsBackToLinkedContext
@@ -1052,9 +1048,7 @@ func TestDeleteConnection_KubernetesKindMetadataOwnershipMismatchFallsBackToLink
 		t.Error("expected state machine to be evicted from tracker after delete")
 	}
 
-	if _, err := provider.ConnectionPersister.GetConnection(saved.ID, ""); err == nil {
-		t.Error("expected connection to be deleted from database")
-	}
+	assertConnectionSoftDeleted(t, provider, saved.ID)
 }
 
 // deleteFailingOnceProvider fails the first DeleteConnection call, then delegates
@@ -1161,8 +1155,6 @@ func TestDeleteConnection_ProviderDeleteFails_AllowsRetry(t *testing.T) {
 		}
 	}
 
-	// Connection must now be gone.
-	if _, err := provider.ConnectionPersister.GetConnection(saved.ID, ""); err == nil {
-		t.Error("expected connection to be deleted after retry")
-	}
+	// Connection must now be deleted.
+	assertConnectionSoftDeleted(t, provider, saved.ID)
 }
