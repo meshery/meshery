@@ -361,7 +361,9 @@ func (h *Handler) handleProviderPatternGetError(rw http.ResponseWriter, eventBui
 	}
 
 	if errorParsingToMeshkitError == nil {
-		rw.WriteHeader(http.StatusBadRequest)
+		// A remote provider's status rides on err (a design it reports missing
+		// is a 404); answer with it, and with 400 when err carries none.
+		rw.WriteHeader(httputil.StatusForProviderError(err, http.StatusBadRequest))
 		_, _ = rw.Write(body)
 		if h.log != nil {
 			h.log.Error(&meshkitErr)
