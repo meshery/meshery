@@ -1166,3 +1166,77 @@ func TestDeleteConnection_ProviderDeleteFails_AllowsRetry(t *testing.T) {
 		t.Error("expected connection to be deleted after retry")
 	}
 }
+
+// deleteErrorProvider fails DeleteConnection with a fixed error while
+// delegating everything else (token, lookup, event persistence) to the
+// fixture's local provider.
+type deleteErrorProvider struct {
+	models.Provider
+	err error
+}
+
+func (p *deleteErrorProvider) DeleteConnection(_ *http.Request, _ uuid.UUID) (*connections.Connection, error) {
+	return nil, p.err
+}
+
+// TestDeleteConnectionRelaysProvider502 pins issue #27043: when the remote
+// provider answers 502 (Meshery Cloud could not confirm a Google Drive grant
+// revoke, so the connection stays in place for a retry), Meshery Server
+// relays 502 with the provider's MeshKit error body instead of mapping it to
+// a 500 "Failed to Delete" that hides the upstream cause. A provider 404
+// still answers 404, and a failure with no tagged provider status (the local
+// provider's own failure) still answers 500 -- providerStatus() falls back
+// to 502, so the relay must key off the tagged status only.
+func TestDeleteConnectionRelaysProvider502(t *testing.T) {
+	providerText := "Google did not confirm the revoke of the grant"
+	for _, c := range []struct {
+		name       string
+		err        error
+		wantStatus int
+		wantBody   []string
+		rejectBody []string
+	}{
+		{
+			name:       "provider 502 is relayed with provider error body",
+			err:        models.ErrDelete(errors.New(providerText), "connection", http.StatusBadGateway),
+			wantStatus: http.StatusBadGateway,
+			wantBody:   []string{models.ErrDeleteCode, providerText},
+			rejectBody: []string{ErrFailToDeleteCode, "Provider Database could be down"},
+		},
+		{
+			name:       "provider 404 still answers 404",
+			err:        models.ErrDelete(errors.New("connection not found"), "connection", http.StatusNotFound),
+			wantStatus: http.StatusNotFound,
+		},
+		{
+			name:       "untagged failure still answers 500",
+			err:        errors.New("database write failed"),
+			wantStatus: http.StatusInternalServerError,
+			wantBody:   []string{ErrFailToDeleteCode},
+		},
+		{
+			name:       "provider 500 still answers 500",
+			err:        models.ErrDelete(errors.New("provider exploded"), "connection", http.StatusInternalServerError),
+			wantStatus: http.StatusInternalServerError,
+			wantBody:   []string{ErrFailToDeleteCode},
+		},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			h, provider := newDeleteConnectionFixture(t)
+			rec := deleteConnection(t, h, &deleteErrorProvider{Provider: provider, err: c.err}, uuid.Must(uuid.NewV4()))
+			if rec.Code != c.wantStatus {
+				t.Fatalf("status = %d, want %d. body: %s", rec.Code, c.wantStatus, rec.Body.String())
+			}
+			for _, want := range c.wantBody {
+				if !strings.Contains(rec.Body.String(), want) {
+					t.Errorf("expected body to contain %q, got: %s", want, rec.Body.String())
+				}
+			}
+			for _, reject := range c.rejectBody {
+				if strings.Contains(rec.Body.String(), reject) {
+					t.Errorf("expected body not to contain %q, got: %s", reject, rec.Body.String())
+				}
+			}
+		})
+	}
+}
