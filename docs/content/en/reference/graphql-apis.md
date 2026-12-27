@@ -141,6 +141,10 @@ appear as soon as Kubernetes reports its matching init container status, even
 before application container statuses are available. Discovery skips one-shot
 init containers such as `linkerd-init`.
 
+For Istio and the `ALL_MESH` filter, the proxy list also includes `istio-proxy`
+sidecars found in workload namespaces outside Istio's own control-plane
+namespaces, still scoped to the requested cluster(s).
+
 ###### **Returns** [`[DataPlane!]!`](#dataplane).
 
 #### **Arguments**
