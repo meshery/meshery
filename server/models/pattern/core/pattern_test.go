@@ -2,7 +2,10 @@ package core
 
 import (
 	"errors"
+	"io"
+	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -13,6 +16,127 @@ import (
 	"github.com/meshery/schemas/models/v1beta2/model"
 	componentv1beta3 "github.com/meshery/schemas/models/v1beta3/component"
 )
+
+// captureCoreStdout replaces the process-wide os.Stdout. Tests that use it must
+// not call t.Parallel, or the capture can pick up unrelated output.
+func captureCoreStdout(t *testing.T, fn func()) string {
+	t.Helper()
+	old := os.Stdout
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatalf("pipe: %v", err)
+	}
+	defer func() {
+		if err := r.Close(); err != nil {
+			t.Errorf("close pipe reader: %v", err)
+		}
+	}()
+	os.Stdout = w
+	defer func() { os.Stdout = old }()
+
+	fn()
+	if err := w.Close(); err != nil {
+		t.Fatalf("close pipe: %v", err)
+	}
+	out, err := io.ReadAll(r)
+	if err != nil {
+		t.Fatalf("read pipe: %v", err)
+	}
+	return string(out)
+}
+
+func TestDePrettifyNilMapIsSilentAndReturnsEmptyMap(t *testing.T) {
+	var got map[string]interface{}
+	out := captureCoreStdout(t, func() {
+		got = Format.DePrettify(nil, false)
+	})
+	if out != "" {
+		t.Fatalf("DePrettify wrote to stdout: %q", out)
+	}
+	if got == nil {
+		t.Fatal("DePrettify(nil, false) returned nil, want an empty map")
+	}
+	if len(got) != 0 {
+		t.Fatalf("DePrettify(nil, false) = %#v, want an empty map", got)
+	}
+}
+
+func TestDePrettifyLegacyDictionaryKeysIsSilent(t *testing.T) {
+	tests := []struct {
+		name     string
+		input    map[string]interface{}
+		isSchema bool
+		want     map[string]interface{}
+	}{
+		{
+			name: "flat dictionary keys",
+			input: map[string]interface{}{
+				"CA Bundle":            "a",
+				"MeshSync":             "b",
+				"additionalProperties": "c",
+				"mTLS":                 "d",
+			},
+			want: map[string]interface{}{
+				"caBundle":             "a",
+				"MeshSync":             "b",
+				"additionalProperties": "c",
+				"mTLS":                 "d",
+			},
+		},
+		{
+			name: "nested map keys",
+			input: map[string]interface{}{
+				"TLS Settings": map[string]interface{}{
+					"CA Bundle": "bundle",
+					"mTLS":      "on",
+				},
+			},
+			want: map[string]interface{}{
+				"TLSSettings": map[string]interface{}{
+					"caBundle": "bundle",
+					"mTLS":     "on",
+				},
+			},
+		},
+		{
+			name:     "schema string values and special keys",
+			isSchema: true,
+			input: map[string]interface{}{
+				"Display Name": "CA Bundle",
+				"anyOf": []interface{}{
+					map[string]interface{}{
+						"Field Name": "Mesh Sync",
+					},
+				},
+				"enum": []interface{}{"CA Bundle", "Mesh Sync"},
+			},
+			want: map[string]interface{}{
+				"DisplayName": "caBundle",
+				"anyOf": []interface{}{
+					map[string]interface{}{
+						"FieldName": "MeshSync",
+					},
+				},
+				"enum": []interface{}{"CA Bundle", "Mesh Sync"},
+			},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var got map[string]interface{}
+			out := captureCoreStdout(t, func() {
+				got = Format.DePrettify(tt.input, tt.isSchema)
+			})
+			if out != "" {
+				t.Fatalf("DePrettify wrote to stdout: %q", out)
+			}
+			if !reflect.DeepEqual(got, tt.want) {
+				t.Fatalf("DePrettify() = %#v, want %#v", got, tt.want)
+			}
+		})
+	}
+}
 
 func TestDesignNameFromFileName(t *testing.T) {
 	tests := []struct {
