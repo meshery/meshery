@@ -853,6 +853,17 @@ design:
           description: (optional) name of the copy (default "[design-name] (Copy)")
           usage: mesheryctl design clone [design-name | ID] --name [new-name]
           example: mesheryctl design clone nginx-demo --name nginx-staging
+    drift:
+      name: drift
+      description: Detect drift between a deployed design and its clusters
+      usage: mesheryctl design drift [design-name | ID] [flags]
+      example: mesheryctl design drift nginx-demo
+      flags:
+        output-format:
+          name: --output-format, -o
+          description: (optional) format to display in [table|json|yaml] (default table)
+          usage: mesheryctl design drift [design-name | ID] --output-format [table|json|yaml]
+          example: mesheryctl design drift nginx-demo --output-format json
     apply:
       name: apply
       description: apply design file will trigger deploy of the design file

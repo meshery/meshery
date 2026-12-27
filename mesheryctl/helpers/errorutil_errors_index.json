@@ -4840,6 +4840,46 @@
         "Check the workspace ID with `mesheryctl workspace list --orgId [orgId]` and the team ID with your Remote Provider, which manages teams",
         "Act on the server's message and try again"
       ]
+    },
+    {
+      "code": "mesheryctl-1307",
+      "moniker": "ErrDesignDriftCode",
+      "component": {
+        "name": "mesheryctl",
+        "type": "client"
+      },
+      "numericCode": "1307",
+      "severity": "alert",
+      "shortDescription": "Design is not in sync with the cluster",
+      "longDescription": "The live resources do not match the design, or could not be checked",
+      "probableCause": [
+        "A resource was changed or deleted outside Meshery",
+        "The design was edited after it was deployed"
+      ],
+      "suggestedRemediation": [
+        "Deploy the design again to restore its configuration",
+        "Update the design to keep the live changes"
+      ]
+    },
+    {
+      "code": "mesheryctl-1308",
+      "moniker": "ErrDesignNotDeployedCode",
+      "component": {
+        "name": "mesheryctl",
+        "type": "client"
+      },
+      "numericCode": "1308",
+      "severity": "alert",
+      "shortDescription": "No deployed resources found for the design",
+      "longDescription": "MeshSync has no resources labeled with the design in any connected cluster",
+      "probableCause": [
+        "The design is not deployed, or all of its resources were deleted",
+        "MeshSync has not synchronized the cluster yet"
+      ],
+      "suggestedRemediation": [
+        "Deploy the design from Meshery UI",
+        "Check that the Kubernetes connection is connected and MeshSync is running"
+      ]
     }
   ],
   "schemaVersion": 2

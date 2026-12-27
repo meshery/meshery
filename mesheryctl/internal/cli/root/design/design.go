@@ -67,6 +67,9 @@ mesheryctl design export [design-name | ID]
 
 // Clone a design:
 mesheryctl design clone [design-name | ID] --name [new-name]
+
+// Detect drift between a deployed design and its clusters:
+mesheryctl design drift [design-name | ID]
 `,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		if len(args) == 0 {
@@ -91,7 +94,7 @@ mesheryctl design clone [design-name | ID] --name [new-name]
 func init() {
 	DesignCmd.PersistentFlags().StringVarP(&utils.TokenFlag, "token", "t", "", "Path to token file default from current context")
 
-	availableSubcommands = []*cobra.Command{applyCmd, deleteCmd, viewCmd, listCmd, importCmd, deployDesignCmd, exportCmd, designUndeployCmd, evaluateCmd, cloneCmd}
+	availableSubcommands = []*cobra.Command{applyCmd, deleteCmd, viewCmd, listCmd, importCmd, deployDesignCmd, exportCmd, designUndeployCmd, evaluateCmd, cloneCmd, driftCmd}
 	DesignCmd.AddCommand(availableSubcommands...)
 }
 

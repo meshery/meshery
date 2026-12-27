@@ -2522,6 +2522,24 @@
         "short_description": "Meshery Server could not deploy the design",
         "probable_cause": "Meshery Server rejected the design during validation, or hit an internal error while deploying it",
         "suggested_remediation": "Fix the reported component configuration, or rerun with --skip-validation to deploy without server-side validation\nCheck `mesheryctl system logs` if the design configuration is valid, since the server may have failed while deploying it"
+      },
+      "1307": {
+        "name": "ErrDesignDriftCode",
+        "code": "1307",
+        "severity": "Alert",
+        "long_description": "The live resources do not match the design, or could not be checked",
+        "short_description": "Design is not in sync with the cluster",
+        "probable_cause": "A resource was changed or deleted outside Meshery\n The design was edited after it was deployed",
+        "suggested_remediation": "Deploy the design again to restore its configuration\n Update the design to keep the live changes"
+      },
+      "1308": {
+        "name": "ErrDesignNotDeployedCode",
+        "code": "1308",
+        "severity": "Alert",
+        "long_description": "MeshSync has no resources labeled with the design in any connected cluster",
+        "short_description": "No deployed resources found for the design",
+        "probable_cause": "The design is not deployed, or all of its resources were deleted\n MeshSync has not synchronized the cluster yet",
+        "suggested_remediation": "Deploy the design from Meshery UI\n Check that the Kubernetes connection is connected and MeshSync is running"
       }
     }
   }

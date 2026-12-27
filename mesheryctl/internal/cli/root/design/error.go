@@ -42,6 +42,8 @@ const (
 	ErrDesignInvalidSelectionCode     = "mesheryctl-1282"
 	ErrCloneDesignCode                = "mesheryctl-1297"
 	ErrDesignValidationFailedCode     = "mesheryctl-1302"
+	ErrDesignDriftCode                = "mesheryctl-1307"
+	ErrDesignNotDeployedCode          = "mesheryctl-1308"
 )
 
 const (
@@ -242,4 +244,32 @@ func designDeployRequestError(err error, skipValidation bool) error {
 		return ErrDesignValidationFailed(err)
 	}
 	return err
+}
+
+// ErrDesignDrift makes the command fail when a component is not in sync, so
+// that a script or CI job notices. The report itself is already printed.
+func ErrDesignDrift(report designDrift) error {
+	counts := map[driftStatus]int{}
+	for _, cluster := range report.Clusters {
+		for _, comp := range cluster.Components {
+			counts[comp.Status]++
+		}
+	}
+	e := errors.New(ErrDesignDriftCode, errors.Alert,
+		[]string{"Design is not in sync with the cluster"},
+		[]string{"The live resources do not match the design, or could not be checked"},
+		[]string{"A resource was changed or deleted outside Meshery", " The design was edited after it was deployed"},
+		[]string{"Deploy the design again to restore its configuration", " Update the design to keep the live changes"})
+	e.LongDescription[0] += fmt.Sprintf(" (%d drifted, %d missing, %d unknown)", counts[driftDrifted], counts[driftMissing], counts[driftUnknown])
+	return e
+}
+
+func ErrDesignNotDeployed(design string) error {
+	e := errors.New(ErrDesignNotDeployedCode, errors.Alert,
+		[]string{"No deployed resources found for the design"},
+		[]string{"MeshSync has no resources labeled with the design in any connected cluster"},
+		[]string{"The design is not deployed, or all of its resources were deleted", " MeshSync has not synchronized the cluster yet"},
+		[]string{"Deploy the design from Meshery UI", " Check that the Kubernetes connection is connected and MeshSync is running"})
+	e.LongDescription[0] += ": " + design
+	return e
 }
