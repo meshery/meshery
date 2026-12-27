@@ -549,6 +549,27 @@ func TestIssue26982_NilAndTypedNilProvider(t *testing.T) {
 						handler.EvaluateRelationshipPolicy(w, req, nil, &models.User{}, p)
 					},
 				},
+				{
+					name: "GetMesheryPatternsHandler",
+					req:  newCtxReq(http.MethodGet, "/api/pattern", nil),
+					invoke: func(handler *Handler, w http.ResponseWriter, req *http.Request, p models.Provider) {
+						handler.GetMesheryPatternsHandler(w, req, nil, &models.User{}, p)
+					},
+				},
+				{
+					name: "GetCatalogMesheryPatternsHandler",
+					req:  newCtxReq(http.MethodGet, "/api/pattern/catalog", nil),
+					invoke: func(handler *Handler, w http.ResponseWriter, req *http.Request, p models.Provider) {
+						handler.GetCatalogMesheryPatternsHandler(w, req, nil, &models.User{}, p)
+					},
+				},
+				{
+					name: "DeleteMesheryPatternHandler",
+					req:  newCtxReq(http.MethodDelete, "/api/pattern/"+id.String(), idVars),
+					invoke: func(handler *Handler, w http.ResponseWriter, req *http.Request, p models.Provider) {
+						handler.DeleteMesheryPatternHandler(w, req, nil, &models.User{}, p)
+					},
+				},
 			}
 
 			for _, c := range cases {
@@ -811,7 +832,11 @@ func TestIssue26982_K8sFSMMiddleware_NilAndTypedNilProvider(t *testing.T) {
 
 	for _, tc := range providerClasses {
 		t.Run(tc.name, func(t *testing.T) {
+			beforePersist := typedNilPersistEventCalls.Load()
 			K8sFSMMiddleware(ctx, h, tc.provider, user)
+			if got := typedNilPersistEventCalls.Load(); got != beforePersist {
+				t.Fatalf("expected PersistEvent not to be called on early return, got %d call(s)", got-beforePersist)
+			}
 		})
 	}
 }
