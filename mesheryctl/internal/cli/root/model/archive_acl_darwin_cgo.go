@@ -15,8 +15,12 @@ static int archive_acl_status(int fd) {
     if (acl == NULL) {
         return errno == ENOENT ? 0 : -1;
     }
+    acl_entry_t entry;
+    int result = acl_get_entry(acl, ACL_FIRST_ENTRY, &entry);
+    int error = errno;
     acl_free(acl);
-    return 1;
+    if (result == 0) return 1;
+    return error == EINVAL ? 0 : -1;
 }
 static int archive_acl_copy(int src, int dst) {
     acl_t acl = acl_get_fd_np(src, ACL_TYPE_EXTENDED);
@@ -34,7 +38,18 @@ static int archive_acl_copy(int src, int dst) {
     return ok ? 0 : -1;
 }
 static int archive_acl_delete(int fd) {
-    return acl_delete_fd_np(fd, ACL_TYPE_EXTENDED);
+    acl_t acl = acl_get_fd_np(fd, ACL_TYPE_EXTENDED);
+    if (acl == NULL) return errno == ENOENT ? 0 : -1;
+    acl_entry_t entry;
+    int result;
+    // Darwin returns 0 for an entry and EINVAL when the index is exhausted.
+    while ((result = acl_get_entry(acl, ACL_FIRST_ENTRY, &entry)) == 0) {
+        if (acl_delete_entry(acl, entry) != 0) { acl_free(acl); return -1; }
+    }
+    if (errno != EINVAL) { acl_free(acl); return -1; }
+    result = acl_set_fd_np(fd, acl, ACL_TYPE_EXTENDED);
+    acl_free(acl);
+    return result;
 }
 */
 import "C"
