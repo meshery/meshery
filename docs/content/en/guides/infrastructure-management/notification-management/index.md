@@ -114,6 +114,20 @@ Meshery shows the user's avatar when the event carries a user ID and Meshery can
 
 </details>
 
+## Read events from the command line
+
+`mesheryctl event list` shows the same events in a terminal, newest first. It takes the severity, status, category and action filters described above:
+
+```bash
+# Failures only
+mesheryctl event list --severity error,critical
+
+# Unread events about connections
+mesheryctl event list --category connection --status unread
+```
+
+Add `--output-format json` for the full events, including the details of an error. See the [command reference]({{< ref "reference/mesheryctl/event/list.md" >}}) for all options.
+
 ## How long Meshery keeps notifications
 
 Your provider decides how long notifications are retained. To clear notifications sooner, delete them.

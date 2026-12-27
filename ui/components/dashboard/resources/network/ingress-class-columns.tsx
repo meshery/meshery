@@ -23,7 +23,6 @@ export const buildIngressClassColumns = ({
     ['metadata.name', 'xs'],
     ['apiVersion', 'na'],
     ['spec.attribute', 'm'],
-    ['metadata.namespace', 'm'],
     ['cluster_id', 'xs'],
     ['metadata.creationTimestamp', 'l'],
   ],
@@ -88,16 +87,6 @@ export const buildIngressClassColumns = ({
           let attribute = safeJsonParse(val);
           let controller = attribute?.controller;
           return <>{controller}</>;
-        },
-      },
-    },
-    {
-      name: 'metadata.namespace',
-      label: 'Namespace',
-      options: {
-        sort: false,
-        customHeadRender: function CustomHead({ ...column }) {
-          return <DefaultTableCell columnData={column} />;
         },
       },
     },

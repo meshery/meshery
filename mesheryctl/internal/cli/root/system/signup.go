@@ -34,8 +34,8 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/chzyer/readline"
 	"github.com/gofrs/uuid"
-	"github.com/manifoldco/promptui"
 	"github.com/meshery/meshery/mesheryctl/internal/cli/pkg/display"
 	mesheryctlflags "github.com/meshery/meshery/mesheryctl/internal/cli/pkg/flags"
 	"github.com/meshery/meshery/mesheryctl/internal/cli/root/config"
@@ -305,10 +305,8 @@ printf '%s\n' "$PASS" | mesheryctl system signup start -p Meshery --email jane@e
 			ResendAvailableAt: translateServerTime(su.Verification.ResendAvailableAt, serverNow, localNow),
 		}
 		if _, err := savePendingSignupState(stateDir, state); err != nil {
+			// The root command prints the returned error, guidance included.
 			const msg = "A verification code was sent, but the pending sign-up state could not be saved locally, so this sign-up cannot be completed locally. Finish verification through the link in the verification email and then sign in with `mesheryctl system login`."
-			if !jsonOut {
-				_, _ = fmt.Fprintln(cmd.OutOrStdout(), msg)
-			}
 			return fmt.Errorf("%s: %w", msg, err)
 		}
 
@@ -410,9 +408,7 @@ mesheryctl system signup verify --signup-id 00000000-0000-0000-0000-000000000000
 			// The server already verified the account and minted a one-time token,
 			// so discard the pending state even though saving auth.json failed.
 			_ = os.Remove(statePath)
-			if !jsonOut {
-				_, _ = fmt.Fprintln(cmd.OutOrStdout(), "Your account was created and verified, but the token could not be saved. Sign in with `mesheryctl system login`.")
-			}
+			// The returned error carries the sign-in guidance.
 			return wrapVerifyTokenSaveError(tokenLocation, err)
 		}
 
@@ -894,7 +890,6 @@ func retirePendingStateIfTerminal(statePath string, code signupmodel.AccountSign
 }
 
 func wrapVerifyTokenSaveError(tokenLocation string, err error) error {
-	const msg = "Your account was created and verified, but the token could not be saved. Sign in with `mesheryctl system login`."
 	code := strings.TrimSpace(meshkitErrors.GetCode(err))
 	if code == "" {
 		code = utils.ErrCreateFileCode
@@ -903,9 +898,9 @@ func wrapVerifyTokenSaveError(tokenLocation string, err error) error {
 		code,
 		meshkitErrors.Alert,
 		[]string{"Your account was created and verified, but the token could not be saved"},
-		[]string{fmt.Sprintf("Your account is verified, but saving the token to %s failed: %v. Sign in with `mesheryctl system login`.", tokenLocation, err)},
+		[]string{fmt.Sprintf("Saving the token to %s failed: %v", tokenLocation, err)},
 		[]string{"The token file path could not be created or written locally"},
-		[]string{msg},
+		[]string{"Sign in with `mesheryctl system login`."},
 	), err)
 }
 
@@ -1071,23 +1066,50 @@ func validateSignupName(s string) error {
 type terminalSignupPrompter struct{}
 
 func (terminalSignupPrompter) Text(label string, validate func(string) error) (string, error) {
-	p := promptui.Prompt{Label: label}
-	if validate != nil {
-		p.Validate = func(s string) error { return validate(s) }
+	for {
+		v, err := signupPrompt(label, 0)
+		if err != nil {
+			return "", signupPromptError(err)
+		}
+		if validate != nil {
+			if err := validate(v); err != nil {
+				_, _ = fmt.Fprintln(os.Stderr, err)
+				continue
+			}
+		}
+		return strings.TrimSpace(v), nil
 	}
-	v, err := p.Run()
-	if err != nil {
-		return "", utils.ErrPromptCancelled()
-	}
-	return strings.TrimSpace(v), nil
 }
 
 func (terminalSignupPrompter) Password(label string) (string, error) {
-	v, err := (&promptui.Prompt{Label: label, Mask: '*'}).Run()
+	v, err := signupPrompt(label, '*')
 	if err != nil {
-		return "", utils.ErrPromptCancelled()
+		return "", signupPromptError(err)
 	}
 	return v, nil
+}
+
+// signupPromptError reports Ctrl+C as a cancelled prompt and keeps the cause
+// of any other prompt failure, such as input that is not a terminal.
+func signupPromptError(err error) error {
+	if stderrors.Is(err, readline.ErrInterrupt) {
+		return utils.ErrPromptCancelled()
+	}
+	return ErrSignupPrompt(err)
+}
+
+func signupPrompt(label string, mask rune) (string, error) {
+	cfg := &readline.Config{Prompt: label + ": ", HistoryLimit: -1, UniqueEditLine: true}
+	if mask != 0 {
+		cfg.EnableMask = true
+		cfg.MaskRune = mask
+	}
+	prompt, err := readline.NewEx(cfg)
+	if err != nil {
+		return "", err
+	}
+	defer func() { _ = prompt.Close() }()
+	return prompt.Readline()
 }
 
 func addSignupIdentityFlags(cmd *cobra.Command, flags *cmdSystemSignupFlags) {

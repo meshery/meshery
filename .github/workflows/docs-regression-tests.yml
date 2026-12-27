@@ -7,13 +7,40 @@ on:
     paths:
       - "docs/tests/test_error_codes_shortcodes.py"
       - "docs/tests/test_version_navigation.py"
+      - "docs/tests/test_pagination.py"
+      - "docs/tests/test_section_pages.py"
+      - "docs/layouts/partials/section-children.html"
+      - "docs/layouts/partials/section-index.html"
+      - "docs/layouts/partials/sidebar.html"
+      - "docs/layouts/partials/sidebar-nav-tree.html"
+      - "docs/layouts/partials/sidebar-tree.html"
+      - "docs/layouts/shortcodes/section-pages.html"
+      - "docs/layouts/compatibility-matrix/single.html"
+      - "docs/layouts/shortcodes/integration-tests.html"
+      - "docs/tests/integration-tests-a11y.test.js"
+      - "docs/layouts/shortcodes/vulnerabilities-table.html"
+      - "docs/layouts/shortcodes/error-codes-index.html"
+      - "docs/layouts/releases/list.html"
+      - "docs/assets/scss/_table.scss"
+      - "docs/tests/reference-tables.test.js"
+      - "docs/layouts/partials/head.html"
+      - "docs/tests/head-anchor-click.test.js"
+      - "docs/tests/sidebar-landmarks.test.js"
+      - "docs/tests/sidebar-section-toggle.test.js"
+      - "docs/tests/sidebar-toggle.test.js"
+      - "docs/tests/theme-toggle.test.js"
+      - "docs/static/js/main.js"
+      - "docs/static/js/navbar.js"
+      - "docs/layouts/partials/pagination.html"
       - "docs/data/errorref/**"
       - "docs/data/versions.yml"
+      - "docs/layouts/_default/baseof.html"
       - "docs/layouts/partials/header.html"
       - "docs/layouts/partials/error-codes/**"
       - "docs/layouts/shortcodes/error-codes-*.html"
       - "docs/static/js/error-code-handler.js"
       - "docs/assets/scss/_layout.scss"
+      - "docs/assets/scss/_sidebar.scss"
       - ".github/workflows/docs-regression-tests.yml"
   push:
     branches:
@@ -21,13 +48,40 @@ on:
     paths:
       - "docs/tests/test_error_codes_shortcodes.py"
       - "docs/tests/test_version_navigation.py"
+      - "docs/tests/test_pagination.py"
+      - "docs/tests/test_section_pages.py"
+      - "docs/layouts/partials/section-children.html"
+      - "docs/layouts/partials/section-index.html"
+      - "docs/layouts/partials/sidebar.html"
+      - "docs/layouts/partials/sidebar-nav-tree.html"
+      - "docs/layouts/partials/sidebar-tree.html"
+      - "docs/layouts/shortcodes/section-pages.html"
+      - "docs/layouts/compatibility-matrix/single.html"
+      - "docs/layouts/shortcodes/integration-tests.html"
+      - "docs/tests/integration-tests-a11y.test.js"
+      - "docs/layouts/shortcodes/vulnerabilities-table.html"
+      - "docs/layouts/shortcodes/error-codes-index.html"
+      - "docs/layouts/releases/list.html"
+      - "docs/assets/scss/_table.scss"
+      - "docs/tests/reference-tables.test.js"
+      - "docs/layouts/partials/head.html"
+      - "docs/tests/head-anchor-click.test.js"
+      - "docs/tests/sidebar-landmarks.test.js"
+      - "docs/tests/sidebar-section-toggle.test.js"
+      - "docs/tests/sidebar-toggle.test.js"
+      - "docs/tests/theme-toggle.test.js"
+      - "docs/static/js/main.js"
+      - "docs/static/js/navbar.js"
+      - "docs/layouts/partials/pagination.html"
       - "docs/data/errorref/**"
       - "docs/data/versions.yml"
+      - "docs/layouts/_default/baseof.html"
       - "docs/layouts/partials/header.html"
       - "docs/layouts/partials/error-codes/**"
       - "docs/layouts/shortcodes/error-codes-*.html"
       - "docs/static/js/error-code-handler.js"
       - "docs/assets/scss/_layout.scss"
+      - "docs/assets/scss/_sidebar.scss"
       - ".github/workflows/docs-regression-tests.yml"
 
 permissions:
@@ -41,6 +95,7 @@ jobs:
   docs-regression-tests:
     name: Run docs regression tests
     runs-on: ubuntu-24.04
+    timeout-minutes: 10
     steps:
       - name: Harden Runner
         uses: step-security/harden-runner@9af89fc71515a100421586dfdb3dc9c984fbf411 # v2.19.4
@@ -52,13 +107,16 @@ jobs:
         with:
           fetch-depth: 1
           # Cone mode also checks out the files directly inside each parent folder,
-          # which brings in docs/data/versions.yml and docs/layouts/partials/header.html.
+          # which brings in docs/data/versions.yml.
           # The tests find the repository root by looking for both docs/ and .github/.
           sparse-checkout: |
             .github/workflows
             docs/tests
             docs/data/errorref
-            docs/layouts/partials/error-codes
+            docs/layouts/_default
+            docs/layouts/compatibility-matrix
+            docs/layouts/partials
+            docs/layouts/releases
             docs/layouts/shortcodes
             docs/static/js
             docs/assets/scss
@@ -68,3 +126,35 @@ jobs:
 
       - name: Run version navigation and layout tests
         run: python3 docs/tests/test_version_navigation.py
+
+      - name: Test the docs sidebar toggle
+        run: node --test docs/tests/sidebar-toggle.test.js
+
+      - name: Test docs sidebar section toggles
+        run: node --test docs/tests/sidebar-section-toggle.test.js
+
+      - name: Test the docs theme toggle
+        run: node --test docs/tests/theme-toggle.test.js
+
+      - name: Test docs sidebar landmarks
+        run: node --test docs/tests/sidebar-landmarks.test.js
+
+      - name: Test integration test table accessibility
+        run: node --test docs/tests/integration-tests-a11y.test.js
+
+      - name: Test reference table accessibility
+        run: node --test docs/tests/reference-tables.test.js
+      - name: Test head anchor click handling
+        run: node --test docs/tests/head-anchor-click.test.js
+
+      - name: Install Hugo Extended
+        uses: peaceiris/actions-hugo@d1c81a15d4e6dca7086a17b9c2565cb70fd576bf # v3
+        with:
+          hugo-version: "0.158.0"
+          extended: true
+
+      - name: Run pagination tests
+        run: python3 docs/tests/test_pagination.py
+
+      - name: Test docs section listings
+        run: python3 docs/tests/test_section_pages.py

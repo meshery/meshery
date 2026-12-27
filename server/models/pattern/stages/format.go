@@ -1,8 +1,6 @@
 package stages
 
 import (
-	"fmt"
-
 	"github.com/meshery/meshery/server/models/pattern/core"
 	"github.com/meshery/meshkit/models/patterns"
 )
@@ -14,7 +12,6 @@ func Format() ChainStageFunction {
 			next(data, err)
 			return
 		}
-		fmt.Println("Deprettifying the pattern file")
 		for _, component := range data.Pattern.Components {
 			component.Configuration = core.Format.DePrettify(component.Configuration, false)
 		}

@@ -2,6 +2,7 @@ package relationships
 
 import (
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -31,6 +32,12 @@ func TestGenerateErrorOutput(t *testing.T) {
 		ErrorSubstring string
 		ExpectedError  error
 	}{
+		{
+			Name:          "rejects positional arguments before processing the CSV",
+			Args:          []string{"generate", "extra", "--file", "relationships.csv"},
+			ExpectError:   true,
+			ExpectedError: utils.ErrInvalidArgument(errors.New("too many arguments specified\n\nUsage: mesheryctl relationship generate [flags]\nRun 'mesheryctl relationship generate --help' to see detailed help message")),
+		},
 		{
 			Name:           "Given no input flags, when generate runs, then it errors with missing required flag",
 			Args:           []string{"generate"},
@@ -492,6 +499,31 @@ func TestProcessSheetData_MixedTypesAndEmpty(t *testing.T) {
 		assert.Equal(t, "true", parsed[0].EvalPolicy)
 		assert.Equal(t, "123", parsed[0].CompleteDefinition)
 		assert.Equal(t, "false", parsed[0].VisualizationExample)
+	})
+
+	t.Run("Row with an empty last column is kept", func(t *testing.T) {
+		sheet := &sheets.ValueRange{
+			Values: [][]interface{}{
+				{"header1"},
+				{"header2"},
+				{"modelA", "v1", "edge", "binding", "mount", "desc", "docs", "", "", "", "", "from", "to", "definitionA"},
+				{"modelB", "v1", "edge", "binding", "mount", "desc", "docs", "", "", "", "", "from", "to", "definitionB", "example"},
+			},
+		}
+
+		outputPath := filepath.Join(t.TempDir(), "relationships.json")
+		assert.NoError(t, processSheetData(sheet, outputPath))
+
+		data, err := os.ReadFile(outputPath)
+		assert.NoError(t, err)
+		var parsed []CustomValueRange
+		assert.NoError(t, json.Unmarshal(data, &parsed))
+		if assert.Len(t, parsed, 2) {
+			assert.Equal(t, "modelA", parsed[0].Model)
+			assert.Equal(t, "definitionA", parsed[0].CompleteDefinition)
+			assert.Empty(t, parsed[0].VisualizationExample)
+			assert.Equal(t, "example", parsed[1].VisualizationExample)
+		}
 	})
 
 	t.Run("Sheet with only invalid/short rows returns ErrEmptySheetData", func(t *testing.T) {

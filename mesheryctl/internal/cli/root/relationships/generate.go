@@ -83,6 +83,13 @@ mesheryctl relationship generate --file <path-to-relationships.csv> --output <pa
 // Generate relationships documents from a Google Spreadsheet
 mesheryctl relationship generate --spreadsheet-id [Spreadsheet ID] --spreadsheet-cred $CRED
 `,
+	Args: func(_ *cobra.Command, args []string) error {
+		if len(args) != 0 {
+			errMsg := "Usage: mesheryctl relationship generate [flags]\nRun 'mesheryctl relationship generate --help' to see detailed help message"
+			return utils.ErrInvalidArgument(fmt.Errorf("too many arguments specified\n\n%s", errMsg))
+		}
+		return nil
+	},
 	PreRunE: func(cmd *cobra.Command, args []string) error {
 		return mesheryctlflags.ValidateCmdFlags(cmd, &relationshipGenerateFlag)
 	},
@@ -201,6 +208,11 @@ func processSheetData(resp *sheets.ValueRange, jsonFilePath string) error {
 	var customResp []CustomValueRange
 
 	for _, row := range resp.Values[2:] {
+		// The Sheets API leaves out trailing empty cells, so a row with an empty
+		// VisualizationExample arrives one cell short.
+		if len(row) == minRelationshipCSVColumns-1 {
+			row = append(row, "")
+		}
 		if len(row) >= minRelationshipCSVColumns && cellToString(row[0]) != "" {
 			customResp = append(customResp, CustomValueRange{
 				Model:                cellToString(row[0]),

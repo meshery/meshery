@@ -2,6 +2,7 @@ package planner
 
 import (
 	"fmt"
+	"strings"
 
 	"github.com/meshery/meshkit/errors"
 )
@@ -13,7 +14,7 @@ const (
 	ErrUnknownPlanNodeCode      = "meshery-server-1478"
 	ErrCyclicDependencyCode     = "meshery-server-1479"
 	ErrIgnoredDependencyCode    = "meshery-server-1528"
-	ErrInvalidComponentIDCode   = "meshery-server-1529"
+	ErrInvalidComponentIDCode   = "meshery-server-1540"
 )
 
 // Each error below divides its text between the two audiences that read it,
@@ -30,7 +31,7 @@ const (
 
 // ErrCyclicDependency reports a design whose components depend on each other in
 // a loop, which leaves no order in which they can be acted on.
-func ErrCyclicDependency(design string, isDelete bool) error {
+func ErrCyclicDependency(design string, isDelete bool, cycle []string) error {
 	rule := "Meshery deploys a component only once every component it depends on has been deployed, so a loop of dependencies leaves no component that can be deployed first."
 	if isDelete {
 		rule = "Meshery removes a component only once everything that depends on it has been removed, so a loop of dependencies leaves no component that can be removed first."
@@ -40,7 +41,7 @@ func ErrCyclicDependency(design string, isDelete bool) error {
 		ErrCyclicDependencyCode,
 		errors.Alert,
 		[]string{"The components of a design depend on each other in a loop"},
-		[]string{fmt.Sprintf("The components of design %q depend on each other in a loop. %s", design, rule)},
+		[]string{fmt.Sprintf("The components of design %q depend on each other in a loop.%s %s", design, cycleText(cycle), rule)},
 		[]string{"Two or more components of the design declare a dependency on each other, either directly or through a chain of other components"},
 		[]string{"Open the design in Meshery and remove one of the dependencies that closes the loop, then try again"},
 	)
@@ -105,8 +106,8 @@ func ErrIgnoredDependency(design, ignored, dependency string) error {
 		errors.Alert,
 		[]string{"An ignored component depends on a component being removed"},
 		[]string{fmt.Sprintf("Meshery left design %q in place. The ignored component %q depends on %q, which would be removed.", design, ignored, dependency)},
-		[]string{"The component you are removing is still in the dependsOn list of the ignored component"},
-		[]string{"If you want to remove both components, enable the ignored one before you undeploy. Only remove the dependency if the ignored component can run on its own."},
+		[]string{"The component you are removing is still in the dependsOn list of the ignored component", "The component you are removing is the CustomResourceDefinition of the ignored component"},
+		[]string{"If you want to remove both components, enable the ignored one before you undeploy. Only remove the dependency if the ignored component can run on its own.", "If you want to keep an ignored custom resource, ignore its CustomResourceDefinition too."},
 	)
 }
 
@@ -122,4 +123,14 @@ func ErrInvalidComponentID(design, reason string) error {
 		[]string{"The design contains a nil component entry, was hand-edited without component ids, or had a component block copied without assigning a fresh UUID"},
 		[]string{"Remove any nil component entries, ensure every component in the design has a unique non-empty id, and try again"},
 	)
+}
+
+// cycleText renders a detected dependency cycle as " The cycle is A -> B -> A."
+// It returns an empty string when the cycle members are not known, so the
+// published error reference (which reads only string literals) is unaffected.
+func cycleText(cycle []string) string {
+	if len(cycle) == 0 {
+		return ""
+	}
+	return fmt.Sprintf(" The cycle is %s.", strings.Join(cycle, " -> "))
 }

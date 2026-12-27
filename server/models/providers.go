@@ -5,6 +5,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"reflect"
 	"sort"
 	"strings"
 	"sync"
@@ -516,6 +517,15 @@ func ResolveProviderKey(provider string, supportedProviders map[string]Provider)
 	return keys[0], true
 }
 
+// isNilProviderValue reports whether a provider interface contains a nil pointer.
+func isNilProviderValue(provider Provider) bool {
+	if provider == nil {
+		return true
+	}
+	value := reflect.ValueOf(provider)
+	return value.Kind() == reflect.Pointer && value.IsNil()
+}
+
 // matchProviderKeys returns, sorted, the registration keys provider names. After
 // an exact map-key lookup, it tries four tiers and the first with any match
 // decides: a case-sensitive path match against the normalized configured base
@@ -534,12 +544,15 @@ func matchProviderKeys(provider string, supportedProviders map[string]Provider) 
 	if provider == "" {
 		return nil
 	}
-	if _, ok := supportedProviders[provider]; ok {
+	if p, ok := supportedProviders[provider]; ok && !isNilProviderValue(p) {
 		return []string{provider}
 	}
 	trimmedCandidate := NormalizeRemoteProviderURL(provider)
 	var configuredExact, configured, advertised, named []string
 	for key, p := range supportedProviders {
+		if isNilProviderValue(p) {
+			continue
+		}
 		props := p.GetProviderProperties()
 		configuredURL, advertisedURL := remoteAddresses(p)
 		trimmedConfigured := NormalizeRemoteProviderURL(configuredURL)

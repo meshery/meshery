@@ -82,6 +82,28 @@ func TestResultCmd(t *testing.T) {
 			ExpectError:      false,
 		},
 		{
+			// Oracle: an empty list serialises to [] in both JSON and YAML, so scripts
+			// get a valid document instead of a log line.
+			Name: "empty results in json output",
+			Args: []string{"result", "abhishek", "-o", "json"},
+			URLs: []utils.MockURL{
+				{Method: "GET", URL: profileURL, Response: "result.profile.response.golden", ResponseCode: 200},
+				{Method: "GET", URL: resultURL, Response: "result.empty.response.golden", ResponseCode: 200},
+			},
+			ExpectedResponse: "empty.json.output.golden",
+			ExpectError:      false,
+		},
+		{
+			Name: "empty results in yaml output",
+			Args: []string{"result", "abhishek", "-o", "yaml"},
+			URLs: []utils.MockURL{
+				{Method: "GET", URL: profileURL, Response: "result.profile.response.golden", ResponseCode: 200},
+				{Method: "GET", URL: resultURL, Response: "result.empty.response.golden", ResponseCode: 200},
+			},
+			ExpectedResponse: "empty.yaml.output.golden",
+			ExpectError:      false,
+		},
+		{
 			Name: "standard results in yaml output",
 			Args: []string{"result", "abhishek", "-o", "yaml"},
 			URLs: []utils.MockURL{

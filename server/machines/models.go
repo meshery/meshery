@@ -23,6 +23,7 @@ const (
 	Delete     EventType = "delete"
 	NoOp       EventType = "noop"
 	Exit       EventType = "exit"
+	Halt       EventType = "halt"
 
 	DISCOVERED   StateType = "discovered"
 	REGISTERED   StateType = "registered"
@@ -109,7 +110,9 @@ func WithPriorStatus(ctx context.Context, status connections.ConnectionStatus) c
 	return context.WithValue(ctx, priorStatusCtxKey{}, status)
 }
 
-func priorStatusFrom(ctx context.Context) (connections.ConnectionStatus, bool) {
+// PriorStatusFrom returns the pre-update connection status attached to ctx
+// via WithPriorStatus, if present.
+func PriorStatusFrom(ctx context.Context) (connections.ConnectionStatus, bool) {
 	status, ok := ctx.Value(priorStatusCtxKey{}).(connections.ConnectionStatus)
 	return status, ok && status != ""
 }
@@ -230,6 +233,13 @@ var discoveryManagedStatuses = []connections.ConnectionStatus{
 	connections.NOTFOUND,
 }
 
+type backgroundDiscoveryCtxKey struct{}
+
+func IsBackgroundDiscovery(ctx context.Context) bool {
+	isDiscovery, _ := ctx.Value(backgroundDiscoveryCtxKey{}).(bool)
+	return isDiscovery
+}
+
 // SendEvent returns events.Event and error. The func invoking SendEvent should handle the error and publish the event.
 // Wherever possible use the userID and systemID from context as the events can be created from other comps or actors and not only user actors.
 // In cases when the event is received as part of some other event and not explicitly created by an actor, use the userID and systemID of the actor who initially invoked the machine.
@@ -252,6 +262,7 @@ func (sm *StateMachine) SendEvent(ctx context.Context, eventType EventType, payl
 	// Actions can replace eventType. Keep the caller's event for the status
 	// update and for failure de-duplication on background Discovery.
 	originalEventType := eventType
+	ctx = context.WithValue(ctx, backgroundDiscoveryCtxKey{}, originalEventType == Discovery)
 
 	// failureErr and failureEvent capture the FIRST genuine failure inside the
 	// transition loop, together with the Error event built for it. Two sources:
@@ -299,7 +310,7 @@ func (sm *StateMachine) SendEvent(ctx context.Context, eventType EventType, payl
 	initialState := sm.CurrentState
 	initialPreviousState := sm.PreviousState
 
-	for eventType != NoOp && eventType != Exit {
+	for eventType != NoOp && eventType != Exit && eventType != Halt {
 		nextState, err := sm.getNextState(eventType)
 		if err != nil {
 			sm.Log.Error(err)
@@ -386,10 +397,13 @@ func (sm *StateMachine) SendEvent(ctx context.Context, eventType EventType, payl
 					failureErr = err
 					failureEvent = event
 				}
-				if eventType == NoOp {
+				if eventType == NoOp || eventType == Halt {
 					haltedWithoutTransition = true
 					break
 				}
+			} else if eventType == Halt {
+				haltedWithoutTransition = true
+				break
 			} else {
 				eventType, event, err = state.Action.Execute(ctx, sm.Context, payload)
 
@@ -401,17 +415,30 @@ func (sm *StateMachine) SendEvent(ctx context.Context, eventType EventType, payl
 						failureErr = err
 						failureEvent = event
 					}
-					if eventType == NoOp {
+					if eventType == NoOp || eventType == Halt {
 						haltedWithoutTransition = true
 						break
 					}
 
+				} else if eventType == Halt {
+					haltedWithoutTransition = true
+					break
 				}
 			}
 		}
 
 		sm.PreviousState = sm.CurrentState
 		sm.CurrentState = nextState
+	}
+
+	// When an action halts with NoOp+err (or ExecuteOnExit fails) after earlier
+	// hops in the same send already moved CurrentState (for example
+	// InitialState -> DISCOVERED -> REGISTERED before ConnectAction fails its
+	// precheck), roll back to initialState/initialPreviousState so the machine is
+	// not stranded in an intermediate state lacking follow-up edges like Disconnect.
+	if haltedWithoutTransition {
+		sm.CurrentState = initialState
+		sm.PreviousState = initialPreviousState
 	}
 
 	// statusChanged tracks whether this send actually moves the persisted
@@ -608,6 +635,13 @@ func (sm *StateMachine) SendEvent(ctx context.Context, eventType EventType, payl
 		return failureEvent, failureErr
 	}
 
+	// A clean Halt returned by an action aborted the transition before
+	// advancing, so return nothing rather than synthesizing a state-change
+	// confirmation event.
+	if haltedWithoutTransition {
+		return nil, nil
+	}
+
 	// The action func only emits event when an error occurs.
 	// If "event" is nil, it indicates actions were execeuted successfully, hence send an confirmation that request was processed successsfully.
 	if event == nil {
@@ -630,7 +664,7 @@ func (sm *StateMachine) SendEvent(ctx context.Context, eventType EventType, payl
 	// machine, so the status this send read is already the new one; such a
 	// request names the status the connection had with WithPriorStatus.
 	var leftNotFound bool
-	if prior, ok := priorStatusFrom(ctx); ok {
+	if prior, ok := PriorStatusFrom(ctx); ok {
 		leftNotFound = prior == connections.ConnectionStatus(NOTFOUND)
 	} else {
 		leftNotFound = statusChanged && persistedStatusKnown && persistedStatus == connections.ConnectionStatus(NOTFOUND)

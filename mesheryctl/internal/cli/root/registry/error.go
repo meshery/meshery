@@ -24,6 +24,7 @@ var (
 	ErrPurgeUnsafePathCode       = "mesheryctl-1252"
 	ErrRegistryInitCode          = "mesheryctl-1277"
 	ErrGeneratePrerequisitesCode = "mesheryctl-1278"
+	ErrSheetCredentialCode       = "mesheryctl-1290"
 )
 
 func errString(err error) string {
@@ -112,4 +113,19 @@ func ErrRegistryInit(err error) error {
 		[]string{err.Error()},
 		[]string{"An invalid model name, flag value or source URL was provided", "A model-source.yaml already exists for this model", "The target directory cannot be written"},
 		[]string{"Check the model name and flag values against `mesheryctl registry init --help`", "Pass --force to overwrite an existing model-source.yaml", "Ensure the target directory is writable"})
+}
+
+// ErrSheetCredential is returned when the Google Sheets credential given to
+// `registry generate` or `registry publish` cannot be used. It keeps the reason
+// the credential was rejected, which MeshKit's NewSheetSRV reports.
+func ErrSheetCredential(err error) error {
+	cause := errString(err)
+	if _, ok := errors.Is(err); ok {
+		cause = errors.GetLDescription(err)
+	}
+	return errors.New(ErrSheetCredentialCode, errors.Alert,
+		[]string{"Invalid Google Sheets credential"},
+		[]string{cause},
+		[]string{"The credential is not a base64-encoded Google service account key", "The decoded service account key is not valid JSON or is missing fields"},
+		[]string{"Pass the service account key JSON base64-encoded, for example \"$(base64 < service-account.json)\"", "Download a fresh key for the service account from the Google Cloud console"})
 }

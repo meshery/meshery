@@ -2,6 +2,7 @@ package design
 
 import (
 	"errors"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -59,10 +60,43 @@ func TestErrUndeployDesignDetail(t *testing.T) {
 	})
 
 	t.Run("non-nil error threads custom error message as detail", func(t *testing.T) {
-		customMsg := "Usage: mesheryctl design undeploy -f [filepath]"
+		customMsg := "Usage: mesheryctl design undeploy -f [file | URL]"
 		err := ErrUndeployDesign(errors.New(customMsg))
 		if got := meshkiterrors.GetLDescription(err); got != customMsg {
 			t.Errorf("expected custom detail %q, got %q", customMsg, got)
 		}
 	})
+}
+
+// MeshKit joins the parts of a cause or remediation with "." and no space, so
+// no part may run into the one before it ("corrupted.The YAML").
+func TestDesignErrorPartsAreSpaced(t *testing.T) {
+	cause := errors.New("boom")
+	runTogether := regexp.MustCompile(`\.[^ ]`)
+	for name, err := range map[string]error{
+		"ErrParseDesignFile":          ErrParseDesignFile(cause),
+		"ErrDeleteDesign":             ErrDeleteDesign(cause, "my-design"),
+		"ErrDesignInvalidApiResponse": ErrDesignInvalidApiResponse("empty response"),
+		"ErrEvaluateDesignResponse":   ErrEvaluateDesignResponse(cause),
+	} {
+		for _, text := range []string{meshkiterrors.GetCause(err), meshkiterrors.GetRemedy(err)} {
+			if runTogether.MatchString(text) {
+				t.Errorf("%s: parts run together in %q", name, text)
+			}
+		}
+	}
+}
+
+// Pins one rendered sentence exactly, so a change in how MeshKit joins the
+// parts (or trims them) is caught too, not only a missing space.
+func TestDesignErrorRenderedRemedy(t *testing.T) {
+	err := ErrParseDesignFile(errors.New("boom"))
+	want := "Ensure the design file is a valid Meshery design format. Check for YAML/JSON syntax errors. Validate the design file structure"
+	if got := meshkiterrors.GetRemedy(err); got != want {
+		t.Errorf("remedy = %q, want %q", got, want)
+	}
+	wantCause := "The design file format is invalid or corrupted. The YAML/JSON syntax may be incorrect"
+	if got := meshkiterrors.GetCause(err); got != wantCause {
+		t.Errorf("cause = %q, want %q", got, wantCause)
+	}
 }

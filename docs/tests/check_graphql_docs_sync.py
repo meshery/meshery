@@ -125,10 +125,16 @@ def parse_schema(schema_text: str) -> GraphQLSchema:
     queries: dict[str, tuple[str, dict[str, str]]] = {}
     mutations: dict[str, tuple[str, dict[str, str]]] = {}
 
-    # Strip comments before matching braces, preserving '#' in quoted directive arguments.
+    # Match block strings before ordinary strings so delimiters and comments
+    # inside either form stay hidden. Within a block, \""" is literal text.
     uncommented = re.sub(
-        r'("(?:\\.|[^"\\\n])*")|#[^\n]*', r"\1", "\n".join(schema_text.splitlines())
+        r'("""(?:\\"""|[\s\S])*?"""|"(?:\\.|[^"\\\n])*")|#[^\n]*',
+        lambda m: '""' if m.group(1) else "",
+        "\n".join(schema_text.splitlines()),
     )
+    # Remove descriptions before names so the field and enum parsers don't
+    # treat them as entries. Keep string markers in directives and defaults.
+    uncommented = re.sub(r'""(?=\s*[_A-Za-z])', " ", uncommented)
     for line in uncommented.splitlines():
         if not _SCALAR_DECL_RE.match(line):
             continue

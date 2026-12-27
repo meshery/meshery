@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/meshery/meshery/mesheryctl/pkg/utils"
+	meshkiterrors "github.com/meshery/meshkit/errors"
 	meshkitRegistryUtils "github.com/meshery/meshkit/registry"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -132,4 +133,54 @@ func TestInvokeCompUpdate_Summary(t *testing.T) {
 		assert.Contains(t, out.String(), "aerokube-"+v+", updated 5 out of 5 components")
 		assert.Equal(t, 1, strings.Count(out.String(), "For model aerokube-"+v+","))
 	}
+}
+
+// TestUpdateCmd_RejectsUnexpectedArguments checks that registry update, which
+// selects a model with --model, does not accept positional arguments. Without
+// the check, `registry update my-model` would run the full update and ignore
+// my-model.
+func TestUpdateCmd_RejectsUnexpectedArguments(t *testing.T) {
+	tests := []struct {
+		name    string
+		args    []string
+		wantErr bool
+	}{
+		{name: "no arguments is accepted", args: nil, wantErr: false},
+		{name: "a model name is not a positional argument", args: []string{"my-model"}, wantErr: true},
+		{name: "several arguments are rejected", args: []string{"my-model", "other"}, wantErr: true},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			err := updateCmd.ValidateArgs(tt.args)
+			if !tt.wantErr {
+				assert.NoError(t, err)
+				return
+			}
+			require.Error(t, err)
+			assert.Equal(t, utils.ErrInvalidArgumentCode, meshkiterrors.GetCode(err))
+			for _, arg := range tt.args {
+				assert.Contains(t, err.Error(), arg, "the error must name the unexpected argument %q", arg)
+			}
+			assert.Contains(t, err.Error(), "--model", "the error must point at the flag that selects a model")
+		})
+	}
+}
+
+func TestRegistryUpdate_ExecuteFailsBeforeRunningOnUnexpectedArgument(t *testing.T) {
+	utils.SetupMeshkitLoggerTesting(t, false)
+
+	origLogFile := logFile
+	t.Cleanup(func() { logFile = origLogFile })
+	logFile = nil
+
+	RegistryCmd.SetArgs([]string{"update", "my-model"})
+	t.Cleanup(func() { RegistryCmd.SetArgs(nil) })
+
+	err := RegistryCmd.Execute()
+
+	require.Error(t, err)
+	assert.Equal(t, utils.ErrInvalidArgumentCode, meshkiterrors.GetCode(err))
+	// PreRunE creates the log file; failing on the argument happens first.
+	assert.Nil(t, logFile, "the command must be rejected before PreRunE does any work")
 }

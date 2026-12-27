@@ -158,6 +158,15 @@ mesheryctl system context delete [context name]
 			switchedCurrentContext bool
 			switchedToContext      string
 		)
+		newContext := strings.ToLower(contextDeleteFlags.Set)
+		if newContext != "" {
+			if _, exists := configuration.Contexts[newContext]; !exists {
+				return ErrSetCurrentContext(fmt.Errorf("new context wrongly set"))
+			}
+			if newContext == contextName {
+				return ErrSetCurrentContext(fmt.Errorf("choose a new context other than the context being deleted"))
+			}
+		}
 		if viper.GetString("current-context") == contextName {
 			var res bool
 			if utils.SilentFlag {
@@ -174,38 +183,35 @@ mesheryctl system context delete [context name]
 				return nil
 			}
 
-			var newContext string
-
-			if contextDeleteFlags.Set != "" {
-				_, exists := configuration.Contexts[contextDeleteFlags.Set]
-				if !exists {
-					return ErrSetCurrentContext(fmt.Errorf("new context wrongly set"))
-				}
-
-				if contextDeleteFlags.Set == contextName {
-					return ErrSetCurrentContext(fmt.Errorf("choose a new context other than the context being deleted"))
-				}
-
-				newContext = contextDeleteFlags.Set
-			} else {
+			if newContext == "" {
 				var listContexts []string
 				for context := range configuration.Contexts {
 					if context != contextName {
 						listContexts = append(listContexts, context)
 					}
 				}
+				sort.Strings(listContexts)
 
-				prompt := promptui.Select{
-					Label: "Select context",
-					Items: listContexts,
-				}
+				if utils.SilentFlag {
+					if len(listContexts) == 0 {
+						return ErrSetCurrentContext(fmt.Errorf("cannot delete the only context; create another context first"))
+					}
+					if len(listContexts) > 1 {
+						return ErrSetCurrentContext(fmt.Errorf("--set <context> is required with --yes when deleting the current context (available: %s)", strings.Join(listContexts, ", ")))
+					}
+					newContext = listContexts[0]
+				} else {
+					prompt := promptui.Select{
+						Label: "Select context",
+						Items: listContexts,
+					}
 
-				_, newContext, err = prompt.Run()
-				if err != nil {
-					return utils.ErrPromptCancelled()
+					_, newContext, err = prompt.Run()
+					if err != nil {
+						return utils.ErrPromptCancelled()
+					}
 				}
 			}
-
 			viper.Set("current-context", newContext)
 			snapshot.restoreCurrent = true
 			switchedCurrentContext = true
@@ -423,8 +429,8 @@ mesheryctl system context switch sample
 	`,
 	Annotations: linkDocContextSwitch,
 	Args: func(_ *cobra.Command, args []string) error {
-		if len(args) != 1 {
-			return utils.ErrInvalidArgument(fmt.Errorf("%s", errArgMsg))
+		if len(args) != 1 || strings.TrimSpace(args[0]) == "" {
+			return utils.ErrInvalidArgument(fmt.Errorf("%s\n%s", errArgMsg, contextSwitchUsageMsg))
 		}
 		return nil
 	},

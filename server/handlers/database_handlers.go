@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/meshery/meshery/server/models"
+	mkerrors "github.com/meshery/meshkit/errors"
 	"github.com/meshery/meshkit/models/meshmodel/registry"
 	system "github.com/meshery/schemas/models/v1beta1/system"
 	"github.com/spf13/viper"
@@ -72,8 +73,10 @@ func (h *Handler) GetSystemDatabase(w http.ResponseWriter, r *http.Request, _ *m
 	}
 
 	databaseSummary := &system.SystemDatabaseSummary{
-		Page:        page,
-		PageSize:    limit,
+		Page: page,
+		// Report the tables actually returned, not the requested limit:
+		// limit is 0 for pageSize=all and overstates a partial last page.
+		PageSize:    len(tables),
 		TotalTables: int(totalTables),
 		RecordCount: recordCount,
 		Tables:      tables,
@@ -333,7 +336,11 @@ func (h *Handler) ResetSystemDatabase(w http.ResponseWriter, r *http.Request, _ 
 			// recreated, so GetConnections (which LEFT JOINs
 			// environment_connection_mappings) returned 500 until a restart.
 			if err := models.AutoMigrateSystemTables(dbHandler); err != nil {
-				return ErrMigrateDatabaseTables(err)
+				if mkerrors.GetCode(err) != models.ErrWorkspaceDesignMappingIndexCode {
+					return ErrMigrateDatabaseTables(err)
+				}
+				// This optional lookup index must not prevent reset completion.
+				h.log.Error(err)
 			}
 
 			rm, err := registry.NewRegistryManager(dbHandler)

@@ -103,7 +103,7 @@ func (h *Handler) addK8SConfig(user *models.User, _ *models.Preference, w http.R
 		writeJSONError(w, "user unauthorized", http.StatusUnauthorized)
 		return
 	}
-	if provider == nil {
+	if isNilProvider(provider) {
 		log.Error(ErrNilProvider())
 		writeMeshkitError(w, ErrNilProvider(), http.StatusInternalServerError)
 		return
@@ -561,7 +561,7 @@ func (h *Handler) GetContextsFromK8SConfig(w http.ResponseWriter, req *http.Requ
 		writeJSONError(w, "user unauthorized", http.StatusUnauthorized)
 		return
 	}
-	if provider == nil {
+	if isNilProvider(provider) {
 		log.Error(ErrNilProvider())
 		writeMeshkitError(w, ErrNilProvider(), http.StatusInternalServerError)
 		return
@@ -626,7 +626,7 @@ func (h *Handler) GetContextsFromK8SConfig(w http.ResponseWriter, req *http.Requ
 // KubernetesPingHandler - fetches server version to simulate ping
 func (h *Handler) KubernetesPingHandler(w http.ResponseWriter, req *http.Request, _ *models.Preference, _ *models.User, provider models.Provider) {
 	log := h.getLogger()
-	if provider == nil {
+	if isNilProvider(provider) {
 		log.Error(ErrNilProvider())
 		writeMeshkitError(w, ErrNilProvider(), http.StatusInternalServerError)
 		return
@@ -690,7 +690,7 @@ func (h *Handler) K8sRegistrationHandler(w http.ResponseWriter, req *http.Reques
 		writeJSONError(w, "user unauthorized", http.StatusUnauthorized)
 		return
 	}
-	if provider == nil {
+	if isNilProvider(provider) {
 		log.Error(ErrNilProvider())
 		writeMeshkitError(w, ErrNilProvider(), http.StatusInternalServerError)
 		return

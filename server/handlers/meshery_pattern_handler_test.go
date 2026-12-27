@@ -618,6 +618,20 @@ func TestVerifyAndConvertToDesignDoesNotSaveStaleHelmChart(t *testing.T) {
 	}
 }
 
+func expectedLegacyDesignName(displayName string) string {
+	names := map[string]string{
+		"shop.tgz":    "shop",
+		"shop":        "shop",
+		"shop.TGZ":    "shop",
+		"shop.TAR.GZ": "shop",
+		"shop.tGz":    "shop",
+		"shop.Tar.Gz": "shop",
+		"shop.v1":     "shop.v1",
+		"shop-1.2.3":  "shop-1.2.3",
+	}
+	return names[displayName]
+}
+
 func TestVerifyAndConvertToDesignKeepsHelmComponentIDsAcrossReads(t *testing.T) {
 	rm, _ := newTestRegistryDB(t)
 	seedTestComponentOfKind(t, rm, "Deployment", "apps/v1")
@@ -640,6 +654,7 @@ func TestVerifyAndConvertToDesignKeepsHelmComponentIDsAcrossReads(t *testing.T) 
 		assert.Nil(t, provider.stored, "a read saved the design")
 		var file design.PatternFile
 		require.NoError(t, encoding.Unmarshal([]byte(snapshot.PatternFile), &file))
+		assert.Equal(t, expectedLegacyDesignName(name), file.Name, "the design name for display name %q", name)
 		assert.Equal(t, "0.0.1", file.Version, "a read advanced or dropped the version")
 		ids := make([]uuid.UUID, 0, len(file.Components))
 		for _, c := range file.Components {
@@ -658,6 +673,12 @@ func TestVerifyAndConvertToDesignKeepsHelmComponentIDsAcrossReads(t *testing.T) 
 	assert.Len(t, unique, 4, "resources share a component ID")
 	assert.Equal(t, first, read(id, "shop.tgz"))
 	assert.Equal(t, first, read(id, "shop"))
+	assert.Equal(t, first, read(id, "shop.v1"))
+	assert.Equal(t, first, read(id, "shop-1.2.3"))
+	assert.Equal(t, first, read(id, "shop.TGZ"))
+	assert.Equal(t, first, read(id, "shop.TAR.GZ"))
+	assert.Equal(t, first, read(id, "shop.tGz"))
+	assert.Equal(t, first, read(id, "shop.Tar.Gz"))
 	for _, cid := range read(uuid.Must(uuid.NewV4()), "shop.tgz") {
 		assert.NotContains(t, first, cid, "another design reused a component ID")
 	}
@@ -856,9 +877,6 @@ func (m *mockCloneProvider) GetProviderToken(r *http.Request) (string, error) {
 	return m.token, nil
 }
 
-// An invalid design version is client input: the save handler answers 400 with
-// the MeshKit error body the persister returned, so the client sees the actual
-// cause and code.
 func TestHandleProviderPatternSaveError_InvalidVersionReturnsBadRequest(t *testing.T) {
 	userID := uuid.Must(uuid.NewV4())
 	h := newTestHandler(t, map[string]models.Provider{}, "")
@@ -874,11 +892,64 @@ func TestHandleProviderPatternSaveError_InvalidVersionReturnsBadRequest(t *testi
 
 	h.handleProviderPatternSaveError(rec, eventBuilder, userID, body, saveErr, provider, "test-token")
 
-	if rec.Code != http.StatusBadRequest {
-		t.Fatalf("expected status 400 Bad Request, got %d (body: %s)", rec.Code, rec.Body.String())
+	require.Equal(t, http.StatusBadRequest, rec.Code)
+	assert.Equal(t, "application/json; charset=utf-8", rec.Header().Get("Content-Type"))
+	var payload map[string]any
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &payload))
+	assert.Equal(t, "Invalid design version", payload["error"])
+	assert.Equal(t, models.ErrInvalidDesignVersionCode, payload["code"])
+	assert.Equal(t, []any{"Set the design file's version to a semver string such as 0.0.1 and save again"}, payload["suggestedRemediation"])
+}
+
+func TestHandleProviderPatternSaveError_SanitizesBodyWithoutShortDescription(t *testing.T) {
+	userID := uuid.Must(uuid.NewV4())
+	h := newTestHandler(t, map[string]models.Provider{}, "")
+	provider := &mockPatternHandlerProvider{DefaultLocalProvider: &models.DefaultLocalProvider{}}
+	eventBuilder := _events.NewEvent().FromOwner(userID).WithCategory("pattern").WithAction(models.Create)
+
+	tests := []struct {
+		name     string
+		body     []byte
+		err      error
+		wantCode string
+	}{
+		{
+			name:     "meshkit code without short description strips diagnostic and unrelated fields",
+			body:     []byte(`{"code":"ERR-SAVE-TEST","long_description":["sensitive stack trace"],"internalSecret":"do-not-leak"}`),
+			err:      fmt.Errorf("provider rejected save"),
+			wantCode: "ERR-SAVE-TEST",
+		},
+		{
+			name:     "empty json object falls back to ErrSavePattern",
+			body:     []byte(`{}`),
+			err:      nil,
+			wantCode: ErrSavePatternCode,
+		},
+		{
+			name:     "unrelated json object falls back to ErrSavePattern without echoing raw fields",
+			body:     []byte(`{"internalSecret":"do-not-leak"}`),
+			err:      fmt.Errorf("provider rejected save"),
+			wantCode: ErrSavePatternCode,
+		},
 	}
-	if !strings.Contains(rec.Body.String(), models.ErrInvalidDesignVersionCode) {
-		t.Errorf("expected response to contain %q, got %s", models.ErrInvalidDesignVersionCode, rec.Body.String())
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			rec := httptest.NewRecorder()
+			h.handleProviderPatternSaveError(rec, eventBuilder, userID, tc.body, tc.err, provider, "test-token")
+
+			require.Equal(t, http.StatusInternalServerError, rec.Code)
+			assert.Equal(t, "application/json; charset=utf-8", rec.Header().Get("Content-Type"))
+			assert.NotContains(t, rec.Body.String(), "internalSecret")
+			assert.NotContains(t, rec.Body.String(), "do-not-leak")
+			assert.NotContains(t, rec.Body.String(), "sensitive stack trace")
+			assert.NotContains(t, rec.Body.String(), "long_description")
+
+			var payload map[string]any
+			require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &payload))
+			assert.Equal(t, tc.wantCode, payload["code"])
+			assert.NotEmpty(t, payload["error"])
+		})
 	}
 }
 
@@ -1028,6 +1099,7 @@ func TestHandleProviderPatternSaveError_NilDependencies_DoesNotPanic(t *testing.
 		err          error
 		eventBuilder *_events.EventBuilder
 		provider     models.Provider
+		wantStatus   int
 		wantCode     string
 	}{
 		{
@@ -1036,6 +1108,7 @@ func TestHandleProviderPatternSaveError_NilDependencies_DoesNotPanic(t *testing.
 			err:          saveErr,
 			eventBuilder: _events.NewEvent().FromOwner(userID).WithCategory("pattern").WithAction(models.Create),
 			provider:     &mockPatternHandlerProvider{DefaultLocalProvider: &models.DefaultLocalProvider{}},
+			wantStatus:   http.StatusBadRequest,
 			wantCode:     models.ErrInvalidDesignVersionCode,
 		},
 		{
@@ -1044,6 +1117,7 @@ func TestHandleProviderPatternSaveError_NilDependencies_DoesNotPanic(t *testing.
 			err:          fmt.Errorf("storage unavailable"),
 			eventBuilder: _events.NewEvent().FromOwner(userID).WithCategory("pattern").WithAction(models.Create),
 			provider:     &mockPatternHandlerProvider{DefaultLocalProvider: &models.DefaultLocalProvider{}},
+			wantStatus:   http.StatusInternalServerError,
 			wantCode:     ErrSavePatternCode,
 		},
 		{
@@ -1052,6 +1126,7 @@ func TestHandleProviderPatternSaveError_NilDependencies_DoesNotPanic(t *testing.
 			err:          nil,
 			eventBuilder: _events.NewEvent().FromOwner(userID).WithCategory("pattern").WithAction(models.Create),
 			provider:     &mockPatternHandlerProvider{DefaultLocalProvider: &models.DefaultLocalProvider{}},
+			wantStatus:   http.StatusInternalServerError,
 			wantCode:     ErrSavePatternCode,
 		},
 		{
@@ -1060,6 +1135,7 @@ func TestHandleProviderPatternSaveError_NilDependencies_DoesNotPanic(t *testing.
 			err:          saveErr,
 			eventBuilder: nil,
 			provider:     nil,
+			wantStatus:   http.StatusBadRequest,
 			wantCode:     models.ErrInvalidDesignVersionCode,
 		},
 		{
@@ -1068,6 +1144,7 @@ func TestHandleProviderPatternSaveError_NilDependencies_DoesNotPanic(t *testing.
 			err:          fmt.Errorf("storage unavailable"),
 			eventBuilder: _events.NewEvent().FromOwner(userID).WithCategory("pattern").WithAction(models.Create),
 			provider:     typedNilProvider,
+			wantStatus:   http.StatusInternalServerError,
 			wantCode:     ErrSavePatternCode,
 		},
 	}
@@ -1087,8 +1164,8 @@ func TestHandleProviderPatternSaveError_NilDependencies_DoesNotPanic(t *testing.
 
 			h.handleProviderPatternSaveError(rec, tc.eventBuilder, userID, tc.body, tc.err, tc.provider, "test-token")
 
-			if rec.Code != http.StatusBadRequest {
-				t.Fatalf("expected status 400 Bad Request, got %d (body: %s)", rec.Code, rec.Body.String())
+			if rec.Code != tc.wantStatus {
+				t.Fatalf("expected status %d, got %d (body: %s)", tc.wantStatus, rec.Code, rec.Body.String())
 			}
 			if !strings.Contains(rec.Body.String(), tc.wantCode) {
 				t.Errorf("expected response to contain %q, got %s", tc.wantCode, rec.Body.String())

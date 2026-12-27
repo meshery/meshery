@@ -4,10 +4,13 @@ import (
 	"bytes"
 	"encoding/json"
 	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 
 	ghodssyaml "github.com/ghodss/yaml"
 	"github.com/meshery/meshery/mesheryctl/pkg/utils"
+	meshkiterrors "github.com/meshery/meshkit/errors"
 	"github.com/stretchr/testify/assert"
 	"gopkg.in/yaml.v3"
 )
@@ -167,6 +170,32 @@ func TestYAMLOutputFormatterSaver_Save_WriteError(t *testing.T) {
 	saver := NewYAMLOutputFormatterSaver(yamlFormatter).WithFilePath(tmpDir)
 	err = saver.Save()
 	assert.Error(t, err)
+}
+
+func Test_Given_UnwritablePath_When_Save_Then_File_Error_Is_Reported_Once(t *testing.T) {
+	utils.SetupMeshkitLoggerTesting(t, false)
+	path := filepath.Join(t.TempDir(), "missing", "out")
+
+	savers := map[string]OutputFormatterSaver[testStruct]{
+		"json": NewJSONOutputFormatterSaver(JSONOutputFormatter[testStruct]{Data: data}),
+		"yaml": NewYAMLOutputFormatterSaver(YAMLOutputFormatter[testStruct]{Data: data}),
+	}
+
+	wrapMessages := map[string]string{
+		"json": "failed to save output as JSON file",
+		"yaml": "failed to save output as yaml file",
+	}
+
+	for format, saver := range savers {
+		t.Run(format, func(t *testing.T) {
+			err := saver.WithFilePath(path).Save()
+
+			assert.Equal(t, utils.ErrCreateFileCode, meshkiterrors.GetCode(err))
+			assert.ErrorContains(t, err, "open "+path)
+			assert.ErrorContains(t, err, wrapMessages[format])
+			assert.Equal(t, 1, strings.Count(err.Error(), "Failed to create the file at path"), err.Error())
+		})
+	}
 }
 
 // ValidateOutputFormat ignores case, so both factories must accept every

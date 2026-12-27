@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"math/rand"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -202,8 +203,8 @@ func TestPlanExecute_RejectsCyclicDependency(t *testing.T) {
 	aID := uuid.Must(uuid.NewV4()).String()
 	bID := uuid.Must(uuid.NewV4()).String()
 
-	g.AddNode(aID, component.ComponentDefinition{DisplayName: "a"})
-	g.AddNode(bID, component.ComponentDefinition{DisplayName: "b"})
+	g.AddNode(aID, component.ComponentDefinition{DisplayName: "frontend"})
+	g.AddNode(bID, component.ComponentDefinition{DisplayName: "backend"})
 	g.AddEdge(aID, bID)
 	g.AddEdge(bID, aID) // Cycle
 
@@ -231,6 +232,19 @@ func TestPlanExecute_RejectsCyclicDependency(t *testing.T) {
 		}
 		if got := errors.GetCode(err); got != ErrCyclicDependencyCode {
 			t.Errorf("Plan.Execute() error code = %s, want %s", got, ErrCyclicDependencyCode)
+		}
+		// The message must name the components in readable form, not raw UUIDs,
+		// so the user can tell which dependency to remove.
+		msg := errors.GetLDescription(err)
+		for _, name := range []string{"frontend", "backend"} {
+			if !strings.Contains(msg, name) {
+				t.Errorf("Plan.Execute() error = %q, want it to name component %q", msg, name)
+			}
+		}
+		for _, id := range []string{aID, bID} {
+			if strings.Contains(msg, id) {
+				t.Errorf("Plan.Execute() error = %q, should not expose raw node ID %q", msg, id)
+			}
 		}
 	case <-time.After(2 * time.Second):
 		t.Fatal("Plan.Execute() hung indefinitely on cyclic dependency; missing cycle defense")

@@ -62,6 +62,19 @@ func keys(m map[string]any) []string {
 	return out
 }
 
+func TestResolveProviderKey_IgnoresTypedNilProviders(t *testing.T) {
+	var typedNil *RemoteProvider
+	providers := map[string]Provider{"Meshery": typedNil}
+
+	if key, ok := ResolveProviderKey("Meshery", providers); ok {
+		t.Errorf("ResolveProviderKey with typed-nil exact match = (%q, true), want no match", key)
+	}
+
+	if key, ok := ResolveProviderKey("https://provider.invalid", providers); ok {
+		t.Errorf("ResolveProviderKey with typed-nil fallback candidate = (%q, true), want no match", key)
+	}
+}
+
 // TestResolveProviderKeyWithProbe_ResolvesCanonicalRemoteName protects the
 // enforced-provider boot path: remotes register under their URL host first,
 // then publish their canonical providerName from /capabilities. A configured
