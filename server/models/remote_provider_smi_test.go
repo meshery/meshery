@@ -19,6 +19,7 @@ func TestRemoteProviderPublishSmiResultsDoesNotUseGlobalOptToken(t *testing.T) {
 	}))
 	defer srv.Close()
 
+	// Do not call t.Parallel() here: this test mutates process-global viper state.
 	prev := viper.Get("opt-token")
 	viper.SetDefault("opt-token", "leaked-global-token")
 	t.Cleanup(func() { viper.SetDefault("opt-token", prev) })

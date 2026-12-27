@@ -2258,6 +2258,10 @@ func (l *RemoteProvider) PublishResults(req *http.Request, result *MesheryResult
 // configured and otherwise returns ErrGetToken, because the Provider interface
 // has no request-scoped token parameter and this method no longer reads the
 // removed process-global viper "opt-token".
+//
+// TODO: Before re-enabling remote SMI result publishing (currently has no
+// callers in this repository), extend models.Provider.PublishSmiResults to
+// accept a request-scoped token (or *http.Request) instead of using global state.
 func (l *RemoteProvider) PublishSmiResults(_ *SmiResult) (string, error) {
 	_, hasCapability := l.endpointForFeature(PersistSMIResults)
 	if !hasCapability {

@@ -548,6 +548,7 @@ func (p *remoteTokenStubProvider) GetProviderToken(_ *http.Request) (string, err
 }
 
 func TestMeshOpsHandler_DoesNotWriteGlobalViperOptToken(t *testing.T) {
+	// Do not call t.Parallel() here: this test mutates process-global viper state.
 	prev := viper.Get("opt-token")
 	const sentinel = "sentinel-default-opt-token"
 	viper.SetDefault("opt-token", sentinel)
