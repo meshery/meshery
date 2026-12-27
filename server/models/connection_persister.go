@@ -202,6 +202,10 @@ func (cp *ConnectionPersister) getConnectionsStatusSummary() (*map[schemasConnec
 // re-creation path (a re-imported kubeconfig, a connection added again), so
 // it clears the deletion record and takes the supplied status (an omitted
 // status clears the retained "deleted" status, as a fresh insert would).
+// Resurrection establishes the connection anew, as the old hard delete did:
+// supplied metadata replaces the retired row's (a re-imported Kubernetes
+// context's MeshSync mode takes effect) and an omitted credential means no
+// credential, never the deleted connection's retained link.
 // Background saves must use SaveConnectionUnlessDeleted instead: they carry
 // no user intent to recreate, so they never clear a deletion record.
 func (cp *ConnectionPersister) SaveConnection(connection *connections.Connection) (*connections.Connection, error) {
@@ -228,6 +232,7 @@ func (cp *ConnectionPersister) saveConnection(connection *connections.Connection
 		connection.ID = id
 	}
 
+	resurrecting := false
 	err := cp.DB.Transaction(func(tx *gorm.DB) error {
 		// The first statement is a write, so the transaction holds SQLite's
 		// write lock from here on, even when it matches no row. Everything
@@ -241,14 +246,16 @@ func (cp *ConnectionPersister) saveConnection(connection *connections.Connection
 			// only status "deleted"), taking the supplied status; an
 			// omitted status becomes empty, exactly as a fresh insert
 			// would store, never the retained "deleted".
-			if err := tx.Model(&connections.Connection{}).
+			res := tx.Model(&connections.Connection{}).
 				Where("id = ? AND (deleted_at IS NOT NULL OR status = ?)", connection.ID, connections.DELETED).
 				UpdateColumns(map[string]any{
 					"deleted_at": nil,
 					"status":     connection.Status,
-				}).Error; err != nil {
-				return ErrDBPut(err)
+				})
+			if res.Error != nil {
+				return ErrDBPut(res.Error)
 			}
+			resurrecting = res.RowsAffected > 0
 		} else {
 			// Background save: take the write lock without changing the row,
 			// then refuse if it is a deletion record. Holding the lock from
@@ -271,7 +278,7 @@ func (cp *ConnectionPersister) saveConnection(connection *connections.Connection
 				return ErrResultNotFound(gorm.ErrRecordNotFound)
 			}
 		}
-		updated, err := updateExistingConnection(tx, connection)
+		updated, err := updateExistingConnection(tx, connection, resurrecting)
 		if err != nil {
 			return err
 		}
@@ -307,7 +314,7 @@ func (cp *ConnectionPersister) saveConnection(connection *connections.Connection
 
 		// A Kubernetes connection, or a row stored without a kind and saved
 		// with an omitted kind or as Kubernetes.
-		completed, columns := completeStoredConnection(existingConnection, *connection)
+		completed, columns := completeStoredConnection(existingConnection, *connection, resurrecting)
 		if len(columns) > 0 {
 			completed.UpdatedAt = time.Now()
 			columns = append(columns, "UpdatedAt")
@@ -334,10 +341,17 @@ func (cp *ConnectionPersister) saveConnection(connection *connections.Connection
 // row). A row stored without a kind is also overwritten, and given
 // connection's kind, when that kind is set and not Kubernetes. It reports
 // whether a row was updated.
-func updateExistingConnection(tx *gorm.DB, connection *connections.Connection) (bool, error) {
+func updateExistingConnection(tx *gorm.DB, connection *connections.Connection, resurrecting bool) (bool, error) {
 	var credentialID any // NULL keeps the linked credential
 	if connection.CredentialID != nil && *connection.CredentialID != uuid.Nil {
 		credentialID = *connection.CredentialID
+	}
+	credentialExpr := gorm.Expr("COALESCE(?, credential_id)", credentialID)
+	if resurrecting {
+		// Re-creating a deleted connection: an omitted credential means no
+		// credential. Retaining the deleted row's link would silently
+		// authorize the new endpoint to receive the retired secret.
+		credentialExpr = gorm.Expr("?", credentialID)
 	}
 	res := tx.Model(&connections.Connection{}).
 		Where("id = ? AND lower(COALESCE(kind, '')) <> ?", connection.ID, kubernetesKind).
@@ -345,7 +359,7 @@ func updateExistingConnection(tx *gorm.DB, connection *connections.Connection) (
 			connection.Kind, connection.Kind, replacesDetails("", connection.Kind)).
 		UpdateColumns(map[string]any{
 			"kind":          gorm.Expr("COALESCE(NULLIF(kind, ''), ?)", connection.Kind),
-			"credential_id": gorm.Expr("COALESCE(?, credential_id)", credentialID),
+			"credential_id": credentialExpr,
 			"name":          gorm.Expr("COALESCE(NULLIF(?, ''), name)", connection.Name),
 			"type":          gorm.Expr("COALESCE(NULLIF(?, ''), type)", connection.ConnectionType),
 			"sub_type":      gorm.Expr("COALESCE(NULLIF(?, ''), sub_type)", connection.SubType),
@@ -409,10 +423,10 @@ func kindsConflict(storedKind, incomingKind string) bool {
 // to the connections updateExistingConnection leaves alone: Kubernetes ones,
 // and rows stored without a kind and saved with an omitted kind or as
 // Kubernetes.
-func completeStoredConnection(stored, incoming connections.Connection) (connections.Connection, []string) {
+func completeStoredConnection(stored, incoming connections.Connection, resurrecting bool) (connections.Connection, []string) {
 	var columns []string
 	fill := func(field *string, value, column string) {
-		if *field == "" && value != "" {
+		if value != "" && (*field == "" || resurrecting) && *field != value {
 			*field = value
 			columns = append(columns, column)
 		}
@@ -421,7 +435,10 @@ func completeStoredConnection(stored, incoming connections.Connection) (connecti
 	fill(&stored.Name, incoming.Name, "Name")
 	fill(&stored.ConnectionType, incoming.ConnectionType, "ConnectionType")
 	fill(&stored.SubType, incoming.SubType, "SubType")
-	if stored.Metadata == nil && incoming.Metadata != nil {
+	// A refresh keeps stored per-cluster settings; resurrection takes the
+	// supplied metadata, so a re-imported context's MeshSync mode (or any
+	// other policy) is the one that takes effect, not the retired row's.
+	if incoming.Metadata != nil && (stored.Metadata == nil || resurrecting) {
 		stored.Metadata = incoming.Metadata
 		columns = append(columns, "Metadata")
 	}
@@ -429,6 +446,11 @@ func completeStoredConnection(stored, incoming connections.Connection) (connecti
 		(stored.CredentialID == nil || *stored.CredentialID != *incoming.CredentialID) {
 		credentialID := *incoming.CredentialID
 		stored.CredentialID = &credentialID
+		columns = append(columns, "CredentialID")
+	} else if resurrecting && stored.CredentialID != nil &&
+		(incoming.CredentialID == nil || *incoming.CredentialID == uuid.Nil) {
+		// Omitted credential on re-creation means no credential.
+		stored.CredentialID = nil
 		columns = append(columns, "CredentialID")
 	}
 	return stored, columns

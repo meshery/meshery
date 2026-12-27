@@ -721,7 +721,44 @@ func (l *DefaultLocalProvider) HandleUnAuthenticated(w http.ResponseWriter, req 
 	http.Redirect(w, req, "/user/login", http.StatusFound)
 }
 
-func (l *DefaultLocalProvider) SaveK8sContext(_ string, k8sContext K8sContext, additionalMetadata map[string]any) (connections.Connection, error) {
+func (l *DefaultLocalProvider) SaveK8sContext(token string, k8sContext K8sContext, additionalMetadata map[string]any) (connections.Connection, error) {
+	return l.saveK8sContext(token, k8sContext, additionalMetadata, true)
+}
+
+// SaveK8sContextUnlessDeleted is SaveK8sContext for automatic discovery: a
+// context the user deleted stays deleted when background discovery finds it
+// again. Only an explicit re-import (SaveK8sContext) recreates it.
+func (l *DefaultLocalProvider) SaveK8sContextUnlessDeleted(token string, k8sContext K8sContext, additionalMetadata map[string]any) (connections.Connection, error) {
+	return l.saveK8sContext(token, k8sContext, additionalMetadata, false)
+}
+
+// SaveK8sContextUnlessDeleted saves a discovered context through the
+// provider's guarded save when it has one, so automatic discovery never
+// resurrects a deleted connection. Providers without the guarded save get a
+// deletion-record check before the ordinary save. skipped reports that the
+// context is a deletion record and was left deleted.
+func SaveK8sContextUnlessDeleted(provider Provider, token string, k8sContext K8sContext, additionalMetadata map[string]any) (conn connections.Connection, skipped bool, err error) {
+	if p, ok := provider.(interface {
+		SaveK8sContextUnlessDeleted(string, K8sContext, map[string]any) (connections.Connection, error)
+	}); ok {
+		conn, err = p.SaveK8sContextUnlessDeleted(token, k8sContext, additionalMetadata)
+		return conn, err != nil && meshkiterrors.GetCode(err) == ErrResultNotFoundCode, err
+	}
+	if p, ok := provider.(interface {
+		GetConnectionByIDIncludingDeleted(string, core.Uuid) (*connections.Connection, int, error)
+	}); ok {
+		if id, idErr := K8sContextGenerateID(k8sContext); idErr == nil {
+			if stored, _, getErr := p.GetConnectionByIDIncludingDeleted(token, uuid.FromStringOrNil(id)); getErr == nil &&
+				stored != nil && (stored.Status == connections.DELETED || stored.DeletedAt.Valid) {
+				return connections.Connection{}, true, nil
+			}
+		}
+	}
+	conn, err = provider.SaveK8sContext(token, k8sContext, additionalMetadata)
+	return conn, false, err
+}
+
+func (l *DefaultLocalProvider) saveK8sContext(_ string, k8sContext K8sContext, additionalMetadata map[string]any, resurrectDeleted bool) (connections.Connection, error) {
 
 	// KubernetesServerID is only populated when the cluster is reachable (it is
 	// derived from the kube-system namespace UID). Unreachable contexts are still
@@ -783,8 +820,13 @@ func (l *DefaultLocalProvider) SaveK8sContext(_ string, k8sContext K8sContext, a
 		MetaData:         metadata,
 		CredentialSecret: cred,
 	}
-	connectionCreated, err := l.SaveConnection(conn, "", true)
+	connectionCreated, err := l.saveConnection(conn, resurrectDeleted)
 	if err != nil {
+		if meshkiterrors.GetCode(err) == ErrResultNotFoundCode {
+			// Guarded discovery save refused a deletion record; keep the
+			// code so callers can tell "left deleted" from a real failure.
+			return connections.Connection{}, err
+		}
 		return connections.Connection{}, fmt.Errorf("error in saving k8s context %v", err)
 	}
 	if connectionCreated == nil {

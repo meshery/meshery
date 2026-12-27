@@ -615,3 +615,93 @@ func TestStatusOnlyDeletedConnectionBlocksBackgroundWrites(t *testing.T) {
 		t.Fatalf("status update after api delete: code = %q, want %q (err: %v)", mkerrors.GetCode(err), ErrResultNotFoundCode, err)
 	}
 }
+
+// Resurrection establishes a connection anew, as the old hard delete did:
+// re-adding a deleted Grafana connection at the same ID with a new URL and
+// no credential must not retain the deleted row's credential link, and
+// re-importing a deleted Kubernetes context must persist the supplied
+// MeshSync mode instead of the retired override. Automatic discovery of the
+// deleted context, by contrast, leaves it deleted.
+func TestResurrectionTakesSuppliedPolicyAndNoCredential(t *testing.T) {
+	db := newMigratedDB(t)
+	cp := &ConnectionPersister{DB: db}
+	credID := mustUUID(t)
+	saved, err := cp.SaveConnection(&connections.Connection{
+		ID:             mustUUID(t),
+		Name:           "grafana",
+		Kind:           "grafana",
+		ConnectionType: "observability",
+		Status:         connections.CONNECTED,
+		CredentialID:   &credID,
+		Metadata:       map[string]interface{}{"url": "http://grafana-old:3000"},
+	})
+	if err != nil {
+		t.Fatalf("save connection: %v", err)
+	}
+	if _, err := cp.DeleteConnectionById(saved.ID); err != nil {
+		t.Fatalf("delete connection: %v", err)
+	}
+	resaved, err := cp.SaveConnection(&connections.Connection{
+		ID:             saved.ID,
+		Name:           "grafana",
+		Kind:           "grafana",
+		ConnectionType: "observability",
+		Status:         connections.DISCOVERED,
+		Metadata:       map[string]interface{}{"url": "http://grafana-new:3000"},
+	})
+	if err != nil {
+		t.Fatalf("explicit re-add: %v", err)
+	}
+	if resaved.CredentialID != nil && *resaved.CredentialID != uuid.Nil {
+		t.Fatalf("credential link = %v, want none (omitted credential on re-creation)", resaved.CredentialID)
+	}
+	if got := resaved.Metadata["url"]; got != "http://grafana-new:3000" {
+		t.Fatalf("metadata url = %v, want the supplied new URL", got)
+	}
+
+	provider := &DefaultLocalProvider{ConnectionPersister: cp}
+	k8sCtx := K8sContext{
+		ID:      "ctx-resurrect",
+		Name:    "cluster-a",
+		Server:  "https://127.0.0.1:6443",
+		Cluster: map[string]interface{}{"server": "https://127.0.0.1:6443"},
+		Auth:    map[string]interface{}{"token": "tok"},
+	}
+	operatorMode := map[string]any{
+		connections.MeshsyncDeploymentModeMetadataKey: string(connections.MeshsyncDeploymentModeOperator),
+	}
+	conn, err := provider.SaveK8sContext("", k8sCtx, operatorMode)
+	if err != nil {
+		t.Fatalf("import k8s context: %v", err)
+	}
+	if _, err := cp.DeleteConnectionById(conn.ID); err != nil {
+		t.Fatalf("delete k8s connection: %v", err)
+	}
+
+	// Automatic discovery leaves the deleted context deleted.
+	if _, skipped, err := SaveK8sContextUnlessDeleted(provider, "", k8sCtx, nil); !skipped {
+		t.Fatalf("discovery save after delete: skipped=%v err=%v, want skipped", skipped, err)
+	}
+	stored, err := cp.GetConnectionIncludingDeleted(conn.ID, "")
+	if err != nil {
+		t.Fatalf("read deletion record: %v", err)
+	}
+	if stored.Status != connections.DELETED || !stored.DeletedAt.Valid {
+		t.Fatalf("stored status/deleted_at = %q/%v, want %q/set (discovery must not revive)", stored.Status, stored.DeletedAt, connections.DELETED)
+	}
+
+	// Explicit re-import with a different mode resurrects with that mode.
+	embeddedMode := map[string]any{
+		connections.MeshsyncDeploymentModeMetadataKey: string(connections.MeshsyncDeploymentModeEmbedded),
+	}
+	reimported, err := provider.SaveK8sContext("", k8sCtx, embeddedMode)
+	if err != nil {
+		t.Fatalf("re-import k8s context: %v", err)
+	}
+	if reimported.DeletedAt.Valid || reimported.Status == connections.DELETED {
+		t.Fatalf("reimported status/deleted_at = %q/%v, want not deleted/unset", reimported.Status, reimported.DeletedAt)
+	}
+	if mode := connections.MeshsyncDeploymentModeFromMetadata(reimported.Metadata); mode != connections.MeshsyncDeploymentModeEmbedded {
+		t.Fatalf("meshsync mode after re-import = %q, want %q (supplied policy)", mode, connections.MeshsyncDeploymentModeEmbedded)
+	}
+}

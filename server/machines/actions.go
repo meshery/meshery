@@ -104,10 +104,11 @@ func (da *DefaultConnectAction) Execute(ctx context.Context, machineCtx interfac
 		credentialID = &credential.ID
 	}
 
-	// Connect is a background save with no user intent to recreate: when
-	// the provider supports it, save conditionally so a delete that
-	// committed after registration is not silently undone here. Explicit
-	// re-creation goes through the handler's SaveConnection instead.
+	// Background auto-registration Connect carries no user intent to
+	// recreate: when the provider supports it, save conditionally so a
+	// delete that committed after registration is not silently undone here.
+	// An explicit user Connect keeps the ordinary save, so reactivation
+	// still works.
 	connectPayload := &connections.ConnectionPayload{
 		ID:           payload.ID,
 		Kind:         payload.Kind,
@@ -121,7 +122,7 @@ func (da *DefaultConnectAction) Execute(ctx context.Context, machineCtx interfac
 	var connection *connections.Connection
 	if p, ok := provider.(interface {
 		SaveConnectionUnlessDeleted(*connections.ConnectionPayload, string) (*connections.Connection, error)
-	}); ok {
+	}); ok && isAutoRegistration(ctx) {
 		connection, err = p.SaveConnectionUnlessDeleted(connectPayload, token)
 	} else {
 		connection, err = provider.SaveConnection(connectPayload, token, false)
