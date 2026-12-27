@@ -515,7 +515,7 @@ func KubernetesMiddleware(ctx context.Context, h *Handler, provider models.Provi
 		}
 		return nil, err
 	}
-	if provider == nil {
+	if isNilProvider(provider) {
 		err := fmt.Errorf("provider is required for KubernetesMiddleware")
 		if h != nil && h.log != nil {
 			h.log.Error(err)
@@ -638,7 +638,7 @@ func KubernetesMiddleware(ctx context.Context, h *Handler, provider models.Provi
 // Recurrence: it is counted on the open condition without notifying anyone. A
 // routine successful Discovery reports nothing.
 func (h *Handler) reportBackgroundDiscovery(provider models.Provider, token string, userUUID core.Uuid, event *events.Event, err error) {
-	if provider == nil || event == nil || (err == nil && event.ResolvedAt == nil && !machines.IsRecurrence(event, err)) {
+	if isNilProvider(provider) || event == nil || (err == nil && event.ResolvedAt == nil && !machines.IsRecurrence(event, err)) {
 		return
 	}
 	// A Discovery resolution is reported only while the connection is
@@ -727,7 +727,7 @@ func eventCurrentStatus(event *events.Event) (machines.StateType, bool) {
 // (Provider.CorrelatesConditions); any other would record it as a new event,
 // so it is dropped, as before condition correlation.
 func (h *Handler) reportMachineOutcome(provider models.Provider, token string, userID core.Uuid, event *events.Event, err error) {
-	if provider == nil || event == nil {
+	if isNilProvider(provider) || event == nil {
 		return
 	}
 	if machines.IsRecurrence(event, err) {
@@ -811,7 +811,7 @@ type dataHandlerToClusterID struct {
 // K8sFSMMiddleware re-runs background discovery across connected Kubernetes contexts and registers meshsync handlers.
 // It defensively extracts cluster contexts and guards against nil user or provider values to prevent runtime panics.
 func K8sFSMMiddleware(ctx context.Context, h *Handler, provider models.Provider, user *models.User) {
-	if h == nil {
+	if h == nil || isNilProvider(provider) {
 		return
 	}
 
@@ -866,7 +866,7 @@ func K8sFSMMiddleware(ctx context.Context, h *Handler, provider models.Provider,
 	// separately and are never added to AllKubeClusterKey.
 	h.probeNotFoundK8sContexts(ctx, provider, token, userUUID, connectedK8sContexts)
 
-	if provider == nil || len(clusterIDs) == 0 {
+	if len(clusterIDs) == 0 {
 		return
 	}
 	genericPersister := provider.GetGenericPersister()
@@ -1044,7 +1044,7 @@ func loadNotFoundK8sContexts(provider models.Provider, token string) ([]*models.
 // stay out of AllKubeClusterKey: only the Discovery event can move them back
 // to CONNECTED, through the state machine, exactly like a connected context.
 func (h *Handler) probeNotFoundK8sContexts(ctx context.Context, provider models.Provider, token string, userUUID uuid.UUID, connectedK8sContexts []*models.K8sContext) {
-	if provider == nil {
+	if isNilProvider(provider) {
 		return
 	}
 
