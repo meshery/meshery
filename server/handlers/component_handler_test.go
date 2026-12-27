@@ -96,6 +96,11 @@ func seedTestExportModel(t *testing.T, rm *registry.RegistryManager, modelName s
 // and name candidates in ambiguity errors.
 func seedTestExportModelWithDisplayName(t *testing.T, rm *registry.RegistryManager, modelName, displayName string) uuid.UUID {
 	t.Helper()
+	return seedTestExportModelWithVersion(t, rm, modelName, displayName, "v1.0.0")
+}
+
+func seedTestExportModelWithVersion(t *testing.T, rm *registry.RegistryManager, modelName, displayName, version string) uuid.UUID {
+	t.Helper()
 	conn := connection.Connection{
 		Name:    "test-registrant",
 		Kind:    modelName,
@@ -107,17 +112,17 @@ func seedTestExportModelWithDisplayName(t *testing.T, rm *registry.RegistryManag
 		Name:          modelName,
 		DisplayName:   displayName,
 		SchemaVersion: "models.meshery.io/v1beta1",
-		Version:       "v1.0.0",
-		Model:         model.Model{Version: "v1.0.0"},
+		Version:       version,
+		Model:         model.Model{Version: version},
 		Category:      category.CategoryDefinition{Name: "Orchestration"},
 		Status:        model.Enabled,
 		Metadata:      &model.ModelDefinition_Metadata{},
 	}
 	_, _, err := rm.RegisterEntity(registry.RegistrantHostToV1beta3(conn), m)
-	require.NoError(t, err, "seedTestExportModelWithDisplayName: RegisterEntity failed")
+	require.NoError(t, err, "seedTestExportModelWithVersion: RegisterEntity failed")
 	// Create assigns the stored row ID to m.ID; it is not the identity ID
 	// GenerateID returns.
-	require.NotEqual(t, uuid.Nil, m.ID, "seedTestExportModelWithDisplayName: model was not stored with an ID")
+	require.NotEqual(t, uuid.Nil, m.ID, "seedTestExportModelWithVersion: model was not stored with an ID")
 	return m.ID
 }
 
@@ -399,6 +404,65 @@ func TestExportModel_ExactNameMatchWins(t *testing.T) {
 	require.Equal(t, http.StatusOK, resp.StatusCode)
 	assert.Equal(t, "kubernetes", exportedModelName(t, rw))
 	assert.Contains(t, resp.Header.Get("Content-Disposition"), `filename="kubernetes.tar.gz"`)
+}
+
+// TestExportModel_ExactNameVersionMismatchDoesNotFallBack verifies that an
+// exact model name with a version the exact model does not have returns 404
+// instead of falling back to a partial name match that happens to carry the
+// requested version.
+func TestExportModel_ExactNameVersionMismatchDoesNotFallBack(t *testing.T) {
+	rm, _ := newTestRegistryDB(t)
+	seedTestExportModelWithVersion(t, rm, "kubernetes", "Kubernetes", "v1.0.0")
+	seedTestExportModelWithVersion(t, rm, "aerospike-kubernetes-operator", "Aerospike Kubernetes Operator", "v0.7.2")
+
+	log, err := logger.New("component_handler_test", logger.Options{})
+	require.NoError(t, err)
+	h := &Handler{registryManager: rm, log: log}
+
+	tests := []struct {
+		name      string
+		query     string
+		wantCode  int
+		wantModel string
+	}{
+		{
+			name:     "exact name with missing version",
+			query:    "name=kubernetes&version=v0.7.2",
+			wantCode: http.StatusNotFound,
+		},
+		{
+			name:      "exact name with matching version",
+			query:     "name=kubernetes&version=v1.0.0",
+			wantCode:  http.StatusOK,
+			wantModel: "kubernetes",
+		},
+		{
+			name:      "partial name with matching version",
+			query:     "name=aerospike-kubernetes&version=v0.7.2",
+			wantCode:  http.StatusOK,
+			wantModel: "aerospike-kubernetes-operator",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodGet, "/api/meshmodels/models/export?"+tt.query+"&fileType=tar", nil)
+			rw := httptest.NewRecorder()
+
+			h.ExportModel(rw, req)
+
+			resp := rw.Result()
+			defer func() {
+				_ = resp.Body.Close()
+			}()
+			require.Equal(t, tt.wantCode, resp.StatusCode)
+			if tt.wantModel != "" {
+				assert.Equal(t, tt.wantModel, exportedModelName(t, rw))
+			} else {
+				assert.Contains(t, rw.Body.String(), "model with name kubernetes version v0.7.2 has not been found")
+			}
+		})
+	}
 }
 
 // TestExportModel_UniquePartialName verifies that a partial name still

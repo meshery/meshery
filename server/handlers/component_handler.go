@@ -1566,14 +1566,27 @@ func (h *Handler) ExportModel(rw http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if len(e) == 0 && modelId == "" {
-		// No exact name match: fall back to a partial match, which is only
-		// usable when it identifies a single model.
-		modelFilter.Greedy = true
-		e, _, _, err = h.registryManager.GetEntities(modelFilter)
-		if err != nil {
-			h.log.Error(ErrGetMeshModels(err))
-			writeMeshkitError(rw, ErrGetMeshModels(err), http.StatusInternalServerError)
-			return
+		// No exact name match: fall back to a partial match only when no model
+		// carries the exact name at all. A missing requested version must not
+		// select a different model whose name partially matches the request.
+		exactNameExists := false
+		if version != "" {
+			exactNameMatches, _, _, err := h.registryManager.GetEntities(&regv1beta1.ModelFilter{Name: name})
+			if err != nil {
+				h.log.Error(ErrGetMeshModels(err))
+				writeMeshkitError(rw, ErrGetMeshModels(err), http.StatusInternalServerError)
+				return
+			}
+			exactNameExists = len(exactNameMatches) > 0
+		}
+		if !exactNameExists {
+			modelFilter.Greedy = true
+			e, _, _, err = h.registryManager.GetEntities(modelFilter)
+			if err != nil {
+				h.log.Error(ErrGetMeshModels(err))
+				writeMeshkitError(rw, ErrGetMeshModels(err), http.StatusInternalServerError)
+				return
+			}
 		}
 	}
 
