@@ -248,3 +248,41 @@ func TestDeepEqualTreatsJSONEquivalentValuesAsEqual(t *testing.T) {
 		t.Fatal("expected numerically equivalent JSON numbers to compare equal")
 	}
 }
+
+func TestTypedStructPathTraversal(t *testing.T) {
+	type labels struct {
+		App string `json:"app"`
+	}
+	type spec struct {
+		Labels labels `json:"labels"`
+	}
+	type configuration struct {
+		Spec spec `json:"spec"`
+	}
+
+	config := configuration{Spec: spec{Labels: labels{App: "web"}}}
+	if got := objectGetNested(config, []string{"spec", "labels", "app"}, nil); got != "web" {
+		t.Fatalf("objectGetNested returned %v, want web", got)
+	}
+}
+
+func TestTypedStructSubsetPreservesIntegerPrecision(t *testing.T) {
+	type precise struct {
+		Value int64 `json:"value"`
+	}
+
+	target := map[string]interface{}{"value": int64(9007199254740992)}
+	source := precise{Value: 9007199254740993}
+	if objectSubset(target, source) {
+		t.Fatal("expected distinct integers beyond float64 precision not to match")
+	}
+}
+
+func TestByteSliceDoesNotBehaveAsArray(t *testing.T) {
+	if objectSubset([]interface{}{uint8('A')}, []byte{'A'}) {
+		t.Fatal("expected []byte JSON string semantics not to match a JSON array")
+	}
+	if got := objectGetNested(map[string]interface{}{"value": []byte{'A'}}, []string{"value", "0"}, nil); got != nil {
+		t.Fatalf("expected []byte wildcard/array index to remain unavailable, got %v", got)
+	}
+}
