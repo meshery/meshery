@@ -285,7 +285,11 @@ func jsonEquivalent(a, b interface{}) bool {
 	if aErr != nil || bErr != nil {
 		return reflect.DeepEqual(a, b)
 	}
-	return string(aJSON) == string(bJSON)
+	var aValue, bValue interface{}
+	if json.Unmarshal(aJSON, &aValue) != nil || json.Unmarshal(bJSON, &bValue) != nil {
+		return reflect.DeepEqual(a, b)
+	}
+	return reflect.DeepEqual(aValue, bValue)
 }
 
 // uuidFromString parses a UUID from a string, returning zero UUID on error.

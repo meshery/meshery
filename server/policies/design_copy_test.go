@@ -221,11 +221,19 @@ func TestDeepEqualTreatsJSONEquivalentValuesAsEqual(t *testing.T) {
 	type typedConfiguration struct {
 		Values []string `json:"values"`
 	}
+	type reorderedFields struct {
+		Z string `json:"z"`
+		A string `json:"a"`
+	}
 
 	typed := typedConfiguration{Values: []string{"a", "b"}}
 	decoded := map[string]interface{}{"values": []interface{}{"a", "b"}}
 	if !deepEqual(typed, decoded) {
 		t.Fatal("expected typed configuration and JSON-decoded map to compare equal")
+	}
+	reordered := reorderedFields{Z: "last", A: "first"}
+	if !matchValues(reordered, map[string]interface{}{"a": "first", "z": "last"}, "equal") {
+		t.Fatal("expected equal strategy to ignore JSON object member order")
 	}
 	if deepEqual(typed, map[string]interface{}{"values": []interface{}{"a", "c"}}) {
 		t.Fatal("expected configurations with different values not to compare equal")
