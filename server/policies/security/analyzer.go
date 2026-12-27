@@ -20,7 +20,9 @@ type Severity string
 const (
 	SeverityCritical Severity = "critical"
 	SeverityHigh     Severity = "high"
-	RuleRBACWildcard          = "SEC-RBAC-001"
+	// RuleRBACWildcard flags Roles and ClusterRoles with exact "*" in verbs or apiGroups,
+	// "*" or "/*" suffix in resources, or (on ClusterRole) nonResourceURLs.
+	RuleRBACWildcard = "SEC-RBAC-001"
 )
 
 // Finding describes one pre-deploy RBAC risk with its scope, witness path, and blast radius.
@@ -56,7 +58,7 @@ func Analyze(d design.PatternFile) Report {
 	}
 
 	adj := buildAdjacency(d.Relationships, byID)
-	var findings []Finding
+	findings := []Finding{}
 	for _, role := range comps {
 		if role.Component.Kind != "Role" && role.Component.Kind != "ClusterRole" {
 			continue
@@ -80,9 +82,10 @@ func Analyze(d design.PatternFile) Report {
 
 func buildRBACFinding(role *component.ComponentDefinition, reason string, comps []*component.ComponentDefinition, adj map[string][]string) Finding {
 	roleID := role.ID.String()
+	// Match bindings strictly by effective roleRef, never by unpatched graph edges.
 	var matched []*component.ComponentDefinition
 	for _, b := range comps {
-		if canBind(b, role) && (bindingMatchesRole(b, role) || slices.Contains(adj[roleID], b.ID.String())) {
+		if canBind(b, role) && bindingMatchesRole(b, role) {
 			matched = append(matched, b)
 		}
 	}
@@ -109,34 +112,40 @@ func buildRBACFinding(role *component.ComponentDefinition, reason string, comps 
 		}
 	}
 
-	path, compIDs, blast := []string{compLabel(role)}, []string{roleID}, 1
+	bestPath := []string{compLabel(role)}
+	pick := func(cand []string) {
+		if len(cand) > len(bestPath) {
+			bestPath = cand
+		}
+	}
+	compIDs, blast := []string{roleID}, 1
+	addBlast := func(id string) {
+		if !slices.Contains(compIDs, id) {
+			compIDs = append(compIDs, id)
+			blast++
+		}
+	}
 	for _, b := range matched {
 		bid := b.ID.String()
-		compIDs = appendUnique(compIDs, bid)
-		if len(path) == 1 {
-			path = append(path, compLabel(b))
+		if !slices.Contains(compIDs, bid) {
+			compIDs = append(compIDs, bid)
 		}
+		pick([]string{compLabel(role), compLabel(b)})
 		for _, sa := range comps {
 			if sa.Component.Kind != "ServiceAccount" || (!bindingMatchesSA(b, sa) && !slices.Contains(adj[bid], sa.ID.String())) {
 				continue
 			}
-			compIDs = appendUnique(compIDs, sa.ID.String())
-			blast++
-			if len(path) == 2 {
-				path = append(path, compLabel(sa))
-			}
+			addBlast(sa.ID.String())
+			pick([]string{compLabel(role), compLabel(b), compLabel(sa)})
 			for _, w := range comps {
-				if !isWorkload(w) {
+				if !isWorkload(w) || compNamespace(w) != compNamespace(sa) {
 					continue
 				}
-				sameNS := compNamespace(w) == compNamespace(sa)
-				if (sameNS && podServiceAccount(w) == compName(sa)) || slices.Contains(adj[sa.ID.String()], w.ID.String()) {
-					compIDs = appendUnique(compIDs, w.ID.String())
-					blast++
-					if len(path) == 3 {
-						path = append(path, compLabel(w))
-					}
+				if podServiceAccount(w) != compName(sa) && !slices.Contains(adj[sa.ID.String()], w.ID.String()) {
+					continue
 				}
+				addBlast(w.ID.String())
+				pick([]string{compLabel(role), compLabel(b), compLabel(sa), compLabel(w)})
 			}
 		}
 	}
@@ -148,9 +157,9 @@ func buildRBACFinding(role *component.ComponentDefinition, reason string, comps 
 		Scope:        scope,
 		Message:      fmt.Sprintf("%s grants %s (scope: %s)", compLabel(role), reason, scope),
 		ComponentIDs: compIDs,
-		Path:         path,
+		Path:         bestPath,
 		BlastRadius:  blast,
-		Remediation:  "Replace wildcard '*' verbs, resources, or apiGroups with the minimum explicit set required.",
+		Remediation:  "Replace wildcard '*' verbs, resources, apiGroups, or nonResourceURLs with the minimum explicit set required.",
 	}
 }
 
@@ -165,20 +174,22 @@ func canBind(b, role *component.ComponentDefinition) bool {
 }
 
 func bindingMatchesRole(b, role *component.ComponentDefinition) bool {
-	ref := asMap(b.Configuration["roleRef"])
-	if len(ref) == 0 {
+	raw, ok := b.Configuration["roleRef"]
+	if !ok {
 		// Fallback for edge-binding-permission-homji.json (#27209), which writes roleRef under spec.
-		ref = asMap(asMap(b.Configuration["spec"])["roleRef"])
+		raw = asMap(b.Configuration["spec"])["roleRef"]
 	}
+	ref := asMap(raw)
 	return asString(ref["kind"]) == role.Component.Kind && asString(ref["name"]) == compName(role)
 }
 
 func bindingMatchesSA(b, sa *component.ComponentDefinition) bool {
-	subjects, fallback := asSlice(b.Configuration["subjects"]), false
-	if len(subjects) == 0 {
-		subjects, fallback = asSlice(asMap(b.Configuration["spec"])["subjects"]), true
+	raw, ok := b.Configuration["subjects"]
+	fallback := !ok
+	if fallback {
+		raw = asMap(b.Configuration["spec"])["subjects"]
 	}
-	for _, item := range subjects {
+	for _, item := range asSlice(raw) {
 		sub := asMap(item)
 		kind := asString(sub["kind"])
 		// edge-binding-permission-homji.json (#27209) omits subjects[].kind under spec.
@@ -199,13 +210,32 @@ func bindingMatchesSA(b, sa *component.ComponentDefinition) bool {
 func wildcardRuleReason(role *component.ComponentDefinition) string {
 	for _, item := range asSlice(role.Configuration["rules"]) {
 		rule := asMap(item)
-		for _, field := range []string{"verbs", "resources", "apiGroups"} {
-			if slices.Contains(asStringSlice(rule[field]), "*") {
-				return fmt.Sprintf("wildcard %s '*'", field)
+		fields := []struct {
+			name        string
+			allowPrefix bool
+		}{{"verbs", false}, {"resources", true}, {"apiGroups", false}}
+		if role.Component.Kind == "ClusterRole" {
+			fields = append(fields, struct {
+				name        string
+				allowPrefix bool
+			}{"nonResourceURLs", true})
+		}
+		for _, f := range fields {
+			if hasWildcard(asStringSlice(rule[f.name]), f.allowPrefix) {
+				return fmt.Sprintf("wildcard %s '*'", f.name)
 			}
 		}
 	}
 	return ""
+}
+
+func hasWildcard(values []string, allowPrefix bool) bool {
+	for _, v := range values {
+		if v == "*" || (allowPrefix && strings.HasSuffix(v, "/*")) {
+			return true
+		}
+	}
+	return false
 }
 
 func buildAdjacency(rels []*relationship.RelationshipDefinition, byID map[string]*component.ComponentDefinition) map[string][]string {
@@ -256,7 +286,10 @@ func podServiceAccount(w *component.ComponentDefinition) string {
 	if sa := asString(spec["serviceAccountName"]); sa != "" {
 		return sa
 	}
-	return asString(spec["serviceAccount"])
+	if sa := asString(spec["serviceAccount"]); sa != "" {
+		return sa
+	}
+	return "default"
 }
 
 func compName(c *component.ComponentDefinition) string {
@@ -281,12 +314,6 @@ func sortedKeys(m map[string]bool) []string {
 	}
 	sort.Strings(keys)
 	return keys
-}
-func appendUnique(s []string, v string) []string {
-	if slices.Contains(s, v) {
-		return s
-	}
-	return append(s, v)
 }
 func asMap(v interface{}) map[string]interface{} { m, _ := v.(map[string]interface{}); return m }
 func asSlice(v interface{}) []interface{}        { s, _ := v.([]interface{}); return s }

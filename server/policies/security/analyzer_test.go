@@ -4,7 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"os"
+	"path/filepath"
 	"reflect"
+	"sort"
+	"strings"
 	"testing"
 
 	"github.com/gofrs/uuid"
@@ -54,13 +57,20 @@ func TestAnalyze_RoleBindingToClusterRoleIsNamespaceScoped(t *testing.T) {
 	}, false)
 
 	got := Analyze(design.PatternFile{Name: "rb-to-cr", Components: []*component.ComponentDefinition{cr, rbProd, sa, dep}})
-	if len(got.Findings) != 1 {
-		t.Fatalf("got %d findings, want 1: %+v", len(got.Findings), got.Findings)
-	}
-	f := got.Findings[0]
 	wantPath := []string{"ClusterRole/admin-role", "RoleBinding/prod-bind", "ServiceAccount/api-sa", "Deployment/api"}
-	if f.Severity != SeverityHigh || f.Scope != "namespace:prod" || f.BlastRadius != 3 || !reflect.DeepEqual(f.Path, wantPath) {
-		t.Fatalf("unexpected finding: %+v", f)
+	if len(got.Findings) != 1 || got.Findings[0].Severity != SeverityHigh || got.Findings[0].Scope != "namespace:prod" || got.Findings[0].BlastRadius != 3 || !reflect.DeepEqual(got.Findings[0].Path, wantPath) {
+		t.Fatalf("unexpected finding: %+v", got.Findings)
+	}
+
+	// Second binding to the same SA/Deployment must not double-count BlastRadius.
+	rbProd2 := makeComp("00000000-0000-4000-8000-000000000006", "RoleBinding", "prod-bind-2", map[string]interface{}{
+		"metadata": map[string]interface{}{"name": "prod-bind-2", "namespace": "prod"},
+		"roleRef":  map[string]interface{}{"kind": "ClusterRole", "name": "admin-role"},
+		"subjects": []interface{}{map[string]interface{}{"kind": "ServiceAccount", "name": "api-sa"}},
+	}, false)
+	dup := Analyze(design.PatternFile{Name: "dup-bind", Components: []*component.ComponentDefinition{cr, rbProd, rbProd2, sa, dep}})
+	if dup.Findings[0].BlastRadius != 3 {
+		t.Fatalf("dup BlastRadius = %d, want 3", dup.Findings[0].BlastRadius)
 	}
 
 	rbAlpha := makeComp("00000000-0000-4000-8000-000000000005", "RoleBinding", "alpha-bind", map[string]interface{}{
@@ -73,72 +83,116 @@ func TestAnalyze_RoleBindingToClusterRoleIsNamespaceScoped(t *testing.T) {
 	}
 }
 
-func TestAnalyze_ClusterRoleBindingAndCrossNSGuards(t *testing.T) {
-	roleID, otherRBID := uuid.FromStringOrNil("00000000-0000-4000-8000-000000000012"), uuid.FromStringOrNil("00000000-0000-4000-8000-000000000013")
-	d := design.PatternFile{
-		Name: "mixed-scope",
-		Components: []*component.ComponentDefinition{
-			makeComp("00000000-0000-4000-8000-000000000010", "ClusterRole", "super", map[string]interface{}{
-				"metadata": map[string]interface{}{"name": "super"}, "rules": wildcardRules(),
-			}, false),
-			makeComp("00000000-0000-4000-8000-000000000011", "ClusterRoleBinding", "super-bind", map[string]interface{}{
-				"metadata": map[string]interface{}{"name": "super-bind"},
-				"roleRef":  map[string]interface{}{"kind": "ClusterRole", "name": "super"},
-			}, false),
-			makeComp(roleID.String(), "Role", "ns-wild", map[string]interface{}{
-				"metadata": map[string]interface{}{"name": "ns-wild", "namespace": "prod"}, "rules": wildcardRules(),
-			}, false),
-			// Wrong namespace: must NOT attach via roleRef or relationship edge.
-			makeComp(otherRBID.String(), "RoleBinding", "other-bind", map[string]interface{}{
-				"metadata": map[string]interface{}{"name": "other-bind", "namespace": "other"},
-				"roleRef":  map[string]interface{}{"kind": "Role", "name": "ns-wild"},
-			}, false),
-			makeComp("00000000-0000-4000-8000-000000000014", "Role", "reader", map[string]interface{}{
-				"metadata": map[string]interface{}{"name": "reader", "namespace": "prod"},
-				"rules":    []interface{}{map[string]interface{}{"apiGroups": []interface{}{""}, "resources": []interface{}{"configmaps"}, "verbs": []interface{}{"get"}}},
-			}, false),
-			makeComp("00000000-0000-4000-8000-000000000015", "ClusterRole", "note", map[string]interface{}{"rules": wildcardRules()}, true),
-		},
-		Relationships: []*relationship.RelationshipDefinition{{
-			Selectors: &relationship.SelectorSet{{Allow: relationship.Selector{
-				From: []relationship.SelectorItem{{ID: &roleID}},
-				To:   []relationship.SelectorItem{{ID: &otherRBID}},
-			}}},
-		}},
+func TestAnalyze_GuardsWildcardsAndSerialization(t *testing.T) {
+	// Clean report must marshal findings as [] (not null).
+	clean := Analyze(design.PatternFile{Name: "clean", Components: []*component.ComponentDefinition{
+		makeComp("00000000-0000-4000-8000-000000000014", "Role", "reader", map[string]interface{}{
+			"metadata": map[string]interface{}{"name": "reader", "namespace": "prod"},
+			"rules":    []interface{}{map[string]interface{}{"apiGroups": []interface{}{""}, "resources": []interface{}{"configmaps"}, "verbs": []interface{}{"get"}}},
+		}, false),
+		makeComp("00000000-0000-4000-8000-000000000015", "ClusterRole", "note", map[string]interface{}{"rules": wildcardRules()}, true),
+	}})
+	raw, _ := json.Marshal(clean)
+	if !strings.Contains(string(raw), `"findings":[]`) {
+		t.Fatalf("expected empty JSON array, got %s", raw)
 	}
 
-	got := Analyze(d)
-	if len(got.Findings) != 2 {
-		t.Fatalf("got %d findings, want 2: %+v", len(got.Findings), got.Findings)
+	// Wildcard variants without verbs: ["*"].
+	cases := []struct{ kind, field, val, want string }{
+		{"Role", "resources", "*", "wildcard resources '*'"},
+		{"Role", "apiGroups", "*", "wildcard apiGroups '*'"},
+		{"Role", "resources", "pods/*", "wildcard resources '*'"},
+		{"ClusterRole", "nonResourceURLs", "*", "wildcard nonResourceURLs '*'"},
 	}
-	if got.Findings[0].Severity != SeverityCritical || got.Findings[0].Scope != "cluster" {
-		t.Errorf("finding[0] = (%s, %s), want (critical, cluster)", got.Findings[0].Severity, got.Findings[0].Scope)
+	for _, tc := range cases {
+		rule := map[string]interface{}{"apiGroups": []interface{}{""}, "resources": []interface{}{"pods"}, "verbs": []interface{}{"get"}, tc.field: []interface{}{tc.val}}
+		got := Analyze(design.PatternFile{Components: []*component.ComponentDefinition{
+			makeComp("00000000-0000-4000-8000-000000000030", tc.kind, "r", map[string]interface{}{"rules": []interface{}{rule}}, false),
+		}})
+		if len(got.Findings) != 1 || !strings.Contains(got.Findings[0].Message, tc.want) {
+			t.Fatalf("%s %s=%s: got %+v, want %q", tc.kind, tc.field, tc.val, got.Findings, tc.want)
+		}
 	}
-	if got.Findings[1].Scope != "namespace:prod" || got.Findings[1].BlastRadius != 1 || len(got.Findings[1].Path) != 1 {
-		t.Errorf("cross-ns RoleBinding leaked into Role finding: %+v", got.Findings[1])
+
+	// Unpatched graph edge must not bind a mismatched RoleBinding; witness path stays on one branch;
+	// explicit empty subjects blocks spec.subjects fallback; cross-ns workload edge is ignored; omitted SA defaults to "default".
+	crID, rbID := uuid.FromStringOrNil("00000000-0000-4000-8000-000000000041"), uuid.FromStringOrNil("00000000-0000-4000-8000-000000000042")
+	saAID, saBID := uuid.FromStringOrNil("00000000-0000-4000-8000-000000000043"), uuid.FromStringOrNil("00000000-0000-4000-8000-000000000044")
+	devPodID := uuid.FromStringOrNil("00000000-0000-4000-8000-000000000045")
+	crb := Analyze(design.PatternFile{
+		Components: []*component.ComponentDefinition{
+			makeComp(crID.String(), "ClusterRole", "unbound", map[string]interface{}{"metadata": map[string]interface{}{"name": "unbound"}, "rules": wildcardRules()}, false),
+			makeComp(rbID.String(), "RoleBinding", "other-rb", map[string]interface{}{
+				"metadata": map[string]interface{}{"name": "other-rb", "namespace": "prod"},
+				"roleRef":  map[string]interface{}{"kind": "Role", "name": "different"},
+			}, false),
+		},
+		Relationships: []*relationship.RelationshipDefinition{{Selectors: &relationship.SelectorSet{{Allow: relationship.Selector{
+			From: []relationship.SelectorItem{{ID: &crID}}, To: []relationship.SelectorItem{{ID: &rbID}},
+		}}}}},
+	})
+	if crb.Findings[0].Severity != SeverityCritical || crb.Findings[0].Scope != "cluster" {
+		t.Fatalf("unpatched edge downgraded ClusterRole: %+v", crb.Findings[0])
+	}
+
+	branch := Analyze(design.PatternFile{
+		Components: []*component.ComponentDefinition{
+			makeComp(crID.String(), "Role", "w", map[string]interface{}{"metadata": map[string]interface{}{"name": "w", "namespace": "prod"}, "rules": wildcardRules()}, false),
+			makeComp(rbID.String(), "RoleBinding", "rb", map[string]interface{}{
+				"metadata": map[string]interface{}{"name": "rb", "namespace": "prod"},
+				"roleRef":  map[string]interface{}{"kind": "Role", "name": "w"},
+				"subjects": []interface{}{
+					map[string]interface{}{"kind": "ServiceAccount", "name": "sa-a"},
+					map[string]interface{}{"kind": "ServiceAccount", "name": "default"},
+				},
+			}, false),
+			makeComp("00000000-0000-4000-8000-000000000046", "RoleBinding", "empty-rb", map[string]interface{}{
+				"metadata": map[string]interface{}{"name": "empty-rb", "namespace": "prod"},
+				"roleRef":  map[string]interface{}{"kind": "Role", "name": "w"},
+				"subjects": []interface{}{},
+				"spec":     map[string]interface{}{"subjects": []interface{}{map[string]interface{}{"name": "ghost"}}},
+			}, false),
+			makeComp(saAID.String(), "ServiceAccount", "sa-a", map[string]interface{}{"metadata": map[string]interface{}{"name": "sa-a", "namespace": "prod"}}, false),
+			makeComp(saBID.String(), "ServiceAccount", "default", map[string]interface{}{"metadata": map[string]interface{}{"name": "default", "namespace": "prod"}}, false),
+			makeComp("00000000-0000-4000-8000-000000000047", "ServiceAccount", "ghost", map[string]interface{}{"metadata": map[string]interface{}{"name": "ghost", "namespace": "prod"}}, false),
+			makeComp("00000000-0000-4000-8000-000000000048", "Pod", "api", map[string]interface{}{"metadata": map[string]interface{}{"name": "api", "namespace": "prod"}, "spec": map[string]interface{}{}}, false),
+			makeComp(devPodID.String(), "Pod", "dev-api", map[string]interface{}{"metadata": map[string]interface{}{"name": "dev-api", "namespace": "dev"}, "spec": map[string]interface{}{}}, false),
+		},
+		Relationships: []*relationship.RelationshipDefinition{{Selectors: &relationship.SelectorSet{{Allow: relationship.Selector{
+			From: []relationship.SelectorItem{{ID: &saAID}}, To: []relationship.SelectorItem{{ID: &devPodID}},
+		}}}}},
+	})
+	wantPath := []string{"Role/w", "RoleBinding/rb", "ServiceAccount/default", "Pod/api"}
+	if !reflect.DeepEqual(branch.Findings[0].Path, wantPath) || branch.Findings[0].BlastRadius != 4 {
+		t.Fatalf("got path=%v blast=%d, want path=%v blast=4", branch.Findings[0].Path, branch.Findings[0].BlastRadius, wantPath)
 	}
 }
 
 func TestAnalyze_GoEngineRelationshipOnlyChain(t *testing.T) {
-	loadRel := func(path string) *relationship.RelationshipDefinition {
-		b, err := os.ReadFile(path)
+	loadRel := func(name string) *relationship.RelationshipDefinition {
+		matches, err := filepath.Glob("../../../models/kubernetes/*/*/relationships/" + name)
+		if err != nil || len(matches) == 0 {
+			t.Fatalf("glob %s: %v (matches=%d)", name, err, len(matches))
+		}
+		sort.Strings(matches)
+		b, err := os.ReadFile(matches[len(matches)-1])
 		if err != nil {
-			t.Fatalf("read %s: %v", path, err)
+			t.Fatalf("read %s: %v", matches[len(matches)-1], err)
 		}
 		var rel relationship.RelationshipDefinition
 		if err := json.Unmarshal(b, &rel); err != nil {
-			t.Fatalf("unmarshal %s: %v", path, err)
+			t.Fatalf("unmarshal %s: %v", name, err)
 		}
 		return &rel
 	}
-	base := "../../../models/kubernetes/v1.37.1/v1.0.0/relationships/"
-	permPath, refPath := base+"edge-binding-permission-homji.json", base+"edge-non-binding-reference-uhtaf.json"
-	regRels := []*relationship.RelationshipDefinition{loadRel(permPath), loadRel(refPath)}
+	permName, refName := "edge-binding-permission-homji.json", "edge-non-binding-reference-uhtaf.json"
+	regRels := []*relationship.RelationshipDefinition{loadRel(permName), loadRel(refName)}
+	modelVer := regRels[0].Model.Model.Version
 
 	comp := func(id, kind, name string, cfg map[string]interface{}) *compv1beta1.ComponentDefinition {
 		return &compv1beta1.ComponentDefinition{
 			ID: uuid.FromStringOrNil(id), DisplayName: name, Component: compv1beta1.Component{Kind: kind, Version: "v1"},
-			ModelReference: modelv1beta1.ModelReference{Name: "kubernetes", Model: modelv1beta1.Model{Version: "v1.37.1"}, Registrant: modelv1beta1.RegistrantReference{Kind: "github"}},
+			ModelReference: modelv1beta1.ModelReference{Name: "kubernetes", Model: modelv1beta1.Model{Version: modelVer}, Registrant: modelv1beta1.RegistrantReference{Kind: "github"}},
 			Configuration:  cfg,
 		}
 	}
@@ -146,13 +200,13 @@ func TestAnalyze_GoEngineRelationshipOnlyChain(t *testing.T) {
 	saID, podID := uuid.FromStringOrNil("00000000-0000-4000-8000-000000000023"), uuid.FromStringOrNil("00000000-0000-4000-8000-000000000024")
 	roleKind, saKind, podKind, approved := "Role", "ServiceAccount", "Pod", relationship.Approved
 
-	permRel := loadRel(permPath)
+	permRel := loadRel(permName)
 	permRel.ID, permRel.Status = uuid.FromStringOrNil("11111111-1111-4111-8111-111111111111"), &approved
 	f0, t0 := &(*permRel.Selectors)[0].Allow.From[0], &(*permRel.Selectors)[0].Allow.To[0]
 	f0.ID, f0.Kind, (*f0.Match.To)[0].ID, (*f0.Match.To)[0].Kind = &roleID, &roleKind, &rbID, "RoleBinding"
 	t0.ID, t0.Kind, (*t0.Match.From)[0].ID, (*t0.Match.From)[0].Kind = &saID, &saKind, &rbID, "RoleBinding"
 
-	saPodRel := loadRel(refPath)
+	saPodRel := loadRel(refName)
 	saPodRel.ID, saPodRel.Status = uuid.FromStringOrNil("22222222-2222-4222-8222-222222222222"), &approved
 	(*saPodRel.Selectors)[0].Allow.From[0].ID, (*saPodRel.Selectors)[0].Allow.From[0].Kind = &saID, &saKind
 	(*saPodRel.Selectors)[0].Allow.To[0].ID, (*saPodRel.Selectors)[0].Allow.To[0].Kind = &podID, &podKind
