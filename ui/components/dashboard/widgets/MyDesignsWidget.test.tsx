@@ -9,13 +9,24 @@ let patternsReturn: {
   isFetching?: boolean;
   isError?: boolean;
 } = { data: { patterns: [] }, isFetching: false, isError: false };
+let providerCapabilitiesReturn: { data?: { providerType?: string }; isLoading?: boolean } = {
+  data: { providerType: 'remote' },
+  isLoading: false,
+};
 
 const designCardSpy = vi.fn();
 const useGetUserDesignsQuerySpy = vi.fn();
+const canSpy = vi.fn(() => true);
 
 vi.mock('@/rtk-query/user', () => ({
   useGetLoggedInUserQuery: () => loggedInReturn,
+  useGetProviderCapabilitiesQuery: () => providerCapabilitiesReturn,
 }));
+
+vi.mock('@/utils/provider', async () => {
+  const actual = await vi.importActual<typeof import('@/utils/provider')>('@/utils/provider');
+  return actual;
+});
 
 vi.mock('@/rtk-query/design', () => ({
   useGetUserDesignsQuery: (...args: unknown[]) => {
@@ -40,6 +51,7 @@ vi.mock('@sistent/sistent', () => ({
   DesignIcon: () => <svg data-testid="design-icon" />,
   EditIcon: () => <svg data-testid="edit-icon" />,
   GithubIcon: () => <svg data-testid="github-icon" />,
+  useHasPermission: (key: unknown) => canSpy(key),
   useTheme: () => ({
     palette: { icon: { default: '#000' } },
   }),
@@ -99,15 +111,19 @@ vi.mock('./WidgetErrorFallback', () => ({
   },
 }));
 
+import { Keys } from '@meshery/schemas/permissions';
 import MyDesignsWidget from './MyDesignsWidget';
 
 describe('MyDesignsWidget', () => {
   beforeEach(() => {
+    canSpy.mockClear();
+    canSpy.mockReturnValue(true);
     designCardSpy.mockReset();
     useGetUserDesignsQuerySpy.mockReset();
     widgetErrorFallbackSpy.mockReset();
     loggedInReturn = { data: { id: 'user-1' } };
     patternsReturn = { data: { patterns: [] }, isFetching: false, isError: false };
+    providerCapabilitiesReturn = { data: { providerType: 'remote' }, isLoading: false };
   });
 
   it('renders the DesignCard with default props', () => {
@@ -183,5 +199,66 @@ describe('MyDesignsWidget', () => {
       'My Recent Designs',
     );
     expect(screen.queryByTestId('design-card')).not.toBeInTheDocument();
+  });
+
+  it('skips fetching designs on the built-in local provider', () => {
+    providerCapabilitiesReturn = { data: { providerType: 'local' } };
+    render(<MyDesignsWidget />);
+    const [, options] = useGetUserDesignsQuerySpy.mock.calls[0];
+    expect(options).toEqual({ skip: true });
+  });
+
+  it('renders the DesignCard (not the error fallback) on the local provider', () => {
+    providerCapabilitiesReturn = { data: { providerType: 'local' } };
+    render(<MyDesignsWidget />);
+    expect(screen.getByTestId('design-card')).toBeInTheDocument();
+    expect(screen.queryByTestId('widget-error-fallback')).not.toBeInTheDocument();
+  });
+
+  it('does not skip fetching designs on a remote provider with a valid user id', () => {
+    providerCapabilitiesReturn = { data: { providerType: 'remote' } };
+    render(<MyDesignsWidget />);
+    const [, options] = useGetUserDesignsQuerySpy.mock.calls[0];
+    expect(options).toEqual({ skip: false });
+  });
+
+  it('skips fetching designs while provider capabilities are still loading, even if user id is available', () => {
+    providerCapabilitiesReturn = { data: undefined, isLoading: true };
+    render(<MyDesignsWidget />);
+    const [, options] = useGetUserDesignsQuerySpy.mock.calls[0];
+    expect(options).toEqual({ skip: true });
+  });
+
+  it('renders the DesignCard (not the error fallback) while provider capabilities are loading', () => {
+    providerCapabilitiesReturn = { data: undefined, isLoading: true };
+    render(<MyDesignsWidget />);
+    expect(screen.getByTestId('design-card')).toBeInTheDocument();
+    expect(screen.queryByTestId('widget-error-fallback')).not.toBeInTheDocument();
+  });
+
+  it('skips fetching designs when provider capabilities resolve as undefined', () => {
+    providerCapabilitiesReturn = { data: undefined, isLoading: false };
+    render(<MyDesignsWidget />);
+    const [, options] = useGetUserDesignsQuerySpy.mock.calls[0];
+    expect(options).toEqual({ skip: true });
+  });
+
+  it('authorizes against CatalogManagementViewDesigns and skips query and data when denied', () => {
+    canSpy.mockReturnValue(false);
+    patternsReturn = {
+      data: { patterns: [{ id: 'pattern-1', name: 'Secret Design', updatedAt: '2026-01-01' }] },
+      isFetching: true,
+      isError: true,
+    };
+
+    render(<MyDesignsWidget />);
+
+    expect(canSpy).toHaveBeenCalledWith(Keys.CatalogManagementViewDesigns);
+    const [, options] = useGetUserDesignsQuerySpy.mock.calls[0];
+    expect(options).toEqual({ skip: true });
+    expect(widgetErrorFallbackSpy).not.toHaveBeenCalled();
+    expect(designCardSpy).toHaveBeenCalledTimes(1);
+    expect(designCardSpy.mock.calls[0][0].resources).toEqual([]);
+    expect(designCardSpy.mock.calls[0][0].isPatternsFetching).toBe(false);
   });
 });

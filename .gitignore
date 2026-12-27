@@ -15,6 +15,7 @@
 
 .DS_Store
 .dccache
+.go-cache/
 .vscode/
 .cusorignore
 *.config
@@ -81,6 +82,7 @@ default.profraw
 **errorutil_analyze_errors.json
 **errorutil_analyze_summary.json
 **errorutil_errors_export.json
+**errorutil_errors_index.json
 .ruby-version
 
 wasm/policies/temp-bundle-extract-dir/**

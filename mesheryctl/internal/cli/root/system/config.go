@@ -15,13 +15,15 @@
 package system
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/meshery/meshery/mesheryctl/internal/cli/pkg/api"
+	"github.com/meshery/meshery/mesheryctl/internal/cli/root/connections"
 	"io"
 	"os"
 	"os/exec"
-
-	"github.com/meshery/meshery/mesheryctl/internal/cli/pkg/api"
+	"time"
 
 	"github.com/meshery/meshery/mesheryctl/internal/cli/root/config"
 	"github.com/meshery/meshery/mesheryctl/pkg/utils"
@@ -125,6 +127,13 @@ func setContext(configFile, cname string) error {
 	return nil
 }
 
+var (
+	aksConfigUsageMsg      = "Usage: mesheryctl system config aks [flags]\nRun 'mesheryctl system config aks --help' to see detailed help message"
+	eksConfigUsageMsg      = "Usage: mesheryctl system config eks [flags]\nRun 'mesheryctl system config eks --help' to see detailed help message"
+	gkeConfigUsageMsg      = "Usage: mesheryctl system config gke [flags]\nRun 'mesheryctl system config gke --help' to see detailed help message"
+	minikubeConfigUsageMsg = "Usage: mesheryctl system config minikube [flags]\nRun 'mesheryctl system config minikube --help' to see detailed help message"
+)
+
 var aksConfigCmd = &cobra.Command{
 	Use:   "aks",
 	Short: "Configure Meshery to use AKS cluster",
@@ -136,9 +145,9 @@ mesheryctl system config aks --token auth.json
 // Configure Meshery to connect to AKS cluster (if session is logged in using login subcommand)
 mesheryctl system config aks
 	`,
-	Args: func(cmd *cobra.Command, args []string) error {
-		if len(args) >= 1 {
-			return errors.New("more than one config name provided")
+	Args: func(_ *cobra.Command, args []string) error {
+		if len(args) != 0 {
+			return utils.ErrInvalidArgument(fmt.Errorf("too many arguments specified\n\n%s", aksConfigUsageMsg))
 		}
 		return nil
 	},
@@ -193,6 +202,63 @@ mesheryctl system config aks
 	},
 }
 
+// createEKSConnection delegates the deprecated command to the shared EKS
+// connection workflow while preserving its existing prompts and registration.
+var createEKSConnection = func(ctx context.Context) error {
+	utils.Log.Info("Configuring Meshery to access EKS...")
+
+	var regionName, clusterName string
+
+	// Prompt user for AWS region name.
+	utils.Log.Info("Please enter the AWS region name:")
+	_, err := fmt.Scanf("%s", &regionName)
+	if err != nil {
+		utils.Log.Warnf("Error reading AWS region name: %v", err)
+		utils.Log.Info("Let's try again. Please enter the AWS region name:")
+		_, err = fmt.Scanf("%s", &regionName)
+		if err != nil {
+			return ErrSystemEksGetCredentials(
+				fmt.Errorf("error reading AWS region name: %w", err),
+			)
+		}
+	}
+
+	// Prompt user for EKS cluster name.
+	utils.Log.Info("Please enter the EKS cluster name:")
+	_, err = fmt.Scanf("%s", &clusterName)
+	if err != nil {
+		utils.Log.Warnf("Error reading EKS cluster name: %v", err)
+		utils.Log.Info("Let's try again. Please enter the EKS cluster name:")
+		_, err = fmt.Scanf("%s", &clusterName)
+		if err != nil {
+			return ErrSystemEksGetCredentials(
+				fmt.Errorf("error reading EKS cluster name: %w", err),
+			)
+		}
+	}
+
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	if requestedContext, err := utils.ProvisionEKSCluster(
+		ctx,
+		regionName,
+		clusterName,
+		utils.ConfigPath,
+	); err != nil {
+		if errors.Is(err, exec.ErrNotFound) {
+			return ErrSystemAwsCliNotFound(err)
+		}
+		return ErrSystemEksGetCredentials(
+			fmt.Errorf("error generating kubeconfig: %w", err),
+		)
+	} else {
+		utils.Log.Debugf("EKS configuration is written to: %s", utils.ConfigPath)
+		_, err := connections.RegisterEKSContext(utils.ConfigPath, requestedContext)
+		return err
+	}
+
+}
+
 var eksConfigCmd = &cobra.Command{
 	Use:   "eks",
 	Short: "Configure Meshery to use EKS cluster",
@@ -204,60 +270,14 @@ mesheryctl system config eks --token auth.json
 // Configure Meshery to connect to EKS cluster (if session is logged in using login subcommand)
 mesheryctl system config eks
 	`,
-	Args: func(cmd *cobra.Command, args []string) error {
-		if len(args) >= 1 {
-			return errors.New("more than one config name provided")
+	Args: func(_ *cobra.Command, args []string) error {
+		if len(args) != 0 {
+			return utils.ErrInvalidArgument(fmt.Errorf("too many arguments specified\n\n%s", eksConfigUsageMsg))
 		}
 		return nil
 	},
 	RunE: func(cmd *cobra.Command, args []string) error {
-		eksCheck := exec.Command("aws", "--version")
-		eksCheck.Stdout = os.Stdout
-		eksCheck.Stderr = os.Stderr
-		err := eksCheck.Run()
-		if err != nil {
-			return ErrSystemAwsCliNotFound(fmt.Errorf("aws CLI not found. Please install AWS CLI and try again"))
-		}
-		utils.Log.Info("Configuring Meshery to access EKS...")
-		var regionName, clusterName string
-
-		// Prompt user for AWS region name
-		utils.Log.Info("Please enter the AWS region name:")
-		_, err = fmt.Scanf("%s", &regionName)
-		if err != nil {
-			utils.Log.Warn(fmt.Errorf("error reading AWS region name: %s", err.Error()))
-			utils.Log.Info("Let's try again. Please enter the AWS region name:")
-			_, err = fmt.Scanf("%s", &regionName)
-			if err != nil {
-				return ErrSystemEksGetCredentials(fmt.Errorf("error reading AWS region name: %w", err))
-			}
-		}
-
-		// Prompt user for AWS cluster name
-		utils.Log.Info("Please enter the AWS cluster name:")
-		_, err = fmt.Scanf("%s", &clusterName)
-		if err != nil {
-			utils.Log.Warn(fmt.Errorf("error reading AWS cluster name: %s", err.Error()))
-			utils.Log.Info("Let's try again. Please enter the AWS cluster name:")
-			_, err = fmt.Scanf("%s", &clusterName)
-			if err != nil {
-				return ErrSystemEksGetCredentials(fmt.Errorf("error reading AWS cluster name: %w", err))
-			}
-		}
-
-		// Build the aws CLI syntax to fetch cluster config in kubeconfig.yaml file
-		eksCmd := exec.Command("aws", "eks", "--region", regionName, "update-kubeconfig", "--name", clusterName, "--kubeconfig", utils.ConfigPath)
-		eksCmd.Stdout = os.Stdout
-		eksCmd.Stderr = os.Stderr
-		// Write EKS compatible config to the filesystem
-		err = eksCmd.Run()
-		if err != nil {
-			return ErrSystemEksGetCredentials(fmt.Errorf("error generating kubeconfig: %w", err))
-		}
-		utils.Log.Debugf("EKS configuration is written to: %s", utils.ConfigPath)
-
-		// set the token in the chosen context
-		return setToken()
+		return createEKSConnection(cmd.Context())
 	},
 }
 
@@ -272,9 +292,9 @@ mesheryctl system config gke --token auth.json
 // Configure Meshery to connect to GKE cluster (if session is logged in using login subcommand)
 mesheryctl system config gke
 	`,
-	Args: func(cmd *cobra.Command, args []string) error {
-		if len(args) >= 1 {
-			return errors.New("more than one config name provided")
+	Args: func(_ *cobra.Command, args []string) error {
+		if len(args) != 0 {
+			return utils.ErrInvalidArgument(fmt.Errorf("too many arguments specified\n\n%s", gkeConfigUsageMsg))
 		}
 		return nil
 	},
@@ -303,9 +323,9 @@ mesheryctl system config minikube --token auth.json
 // Configure Meshery to connect to minikube cluster (if session is logged in using login subcommand)
 mesheryctl system config minikube
 	`,
-	Args: func(cmd *cobra.Command, args []string) error {
-		if len(args) >= 1 {
-			return errors.New("more than one config name provided")
+	Args: func(_ *cobra.Command, args []string) error {
+		if len(args) != 0 {
+			return utils.ErrInvalidArgument(fmt.Errorf("too many arguments specified\n\n%s", minikubeConfigUsageMsg))
 		}
 		return nil
 	},
@@ -352,7 +372,7 @@ NOTE: This command is deprecated. Please use 'mesheryctl connection create --typ
 mesheryctl system config [aks|eks|gke|minikube]
 
 // Path to token for authenticating to Meshery API (optional, can be done alternatively using "login")
-mesheryctl system config --token "~/Downloads/auth.json"
+mesheryctl system config gke --token "~/Downloads/auth.json"
 
 // NEW: Use the connection create command instead
 mesheryctl connection create --type [aks|eks|gke|minikube]

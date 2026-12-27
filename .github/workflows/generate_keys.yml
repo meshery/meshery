@@ -24,17 +24,38 @@ jobs:
           fetch-depth: 1
       - name: Set spreadsheet_uri as environment variable
         run: echo "spreadsheet_uri=https://docs.google.com/spreadsheets/d/e/2PACX-1vQwzrUSKfuSRcpkp7sJTw1cSB63s4HCjYLJeGPWECsvqn222hjaaONQlN4X8auKvlaB0es3BqV5rQyz/pub?gid=64355745&single=true&output=csv" >> $GITHUB_ENV
+      - name: Override spreadsheet_uri from workflow input
         if: inputs.spreadsheet_uri != ''
-          echo "spreadsheet_uri=${{ inputs.spreadsheet_uri }}" >> $GITHUB_ENV
+        env:
+          INPUT_SPREADSHEET_URI: ${{ inputs.spreadsheet_uri }}
+        run: |
+          if [[ ! "$INPUT_SPREADSHEET_URI" =~ ^https://[^[:space:]]+$ ]]; then
+            echo "::error::Invalid spreadsheet_uri: must be an https:// URL without whitespace" >&2
+            exit 1
+          fi
+          echo "spreadsheet_uri=$INPUT_SPREADSHEET_URI" >> "$GITHUB_ENV"
 
       - name: Download Google Sheets CSV
         uses: actions/github-script@v8
+        env:
+          SPREADSHEET_URI: ${{ env.spreadsheet_uri }}
         with:
           script: |
             const fs = require('fs');
             const path = require('path');
 
-            const url = `${{ env.spreadsheet_uri }}`;
+            const url = process.env.SPREADSHEET_URI;
+            let parsedUrl;
+            try {
+              parsedUrl = new URL(url);
+            } catch {
+              console.error('Error: Invalid spreadsheet_uri');
+              process.exit(1);
+            }
+            if (parsedUrl.protocol !== 'https:') {
+              console.error('Error: spreadsheet_uri must use https://');
+              process.exit(1);
+            }
             const filePath = path.resolve(process.cwd(), './keys.csv');
 
             fetch(url)
@@ -77,7 +98,7 @@ jobs:
           commit_options: "--signoff"
           commit_user_name: l5io
           commit_user_email: ci@meshery.io
-          commit_author: ${{ github.actor }} <${{ github.actor }}@users.noreply.github.com>author of the commit that triggered the run
+          commit_author: ${{ github.actor }} <${{ github.actor }}@users.noreply.github.com>
 
       - name: Send Email on Generate permission keys failure
         if: ${{ failure() }}
@@ -99,4 +120,4 @@ jobs:
             <b>WORKFLOW:</b> ${{ github.workflow }}<br />
             <b>JOB:</b> ${{ github.job }}<br />
             <b>REASON:</b> ${{ env.msg }}<br />
-            <b>DETAILS:</b> <a href="${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}${{ job.status }}">${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}</a><br />
+            <b>DETAILS:</b> <a href="${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}">${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}</a><br />

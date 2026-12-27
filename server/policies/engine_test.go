@@ -1,6 +1,8 @@
 package policies
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"testing"
 
@@ -84,6 +86,53 @@ func TestIsRelationshipDenied(t *testing.T) {
 	result := isRelationshipDenied(fromDecl, toDecl, denySelectors)
 	if !result {
 		t.Error("Expected Namespace->Namespace to be denied, but it was not")
+	}
+}
+
+// Wallet and edge non-binding definitions may allow a broad set of kinds and
+// deny some pairs. A denied pair must not be identified, and the other matching
+// pairs must still be.
+func TestIdentifyRelationship_SkipsDeniedPairs(t *testing.T) {
+	newComp := func(id, kind string, config map[string]interface{}) *component.ComponentDefinition {
+		c := &component.ComponentDefinition{
+			Component:      component.Component{Kind: kind},
+			ModelReference: modelv1beta1.ModelReference{Name: "kubernetes"},
+			Configuration:  config,
+		}
+		c.ID = staticUUID(id)
+		return c
+	}
+	owner := newComp("owner", "Namespace", map[string]interface{}{"name": "prod"})
+	denied := newComp("denied", "Pod", map[string]interface{}{"owner": "prod"})
+	allowed := newComp("allowed", "Deployment", map[string]interface{}{"owner": "prod"})
+	design := &pattern.PatternFile{Components: []*component.ComponentDefinition{owner, denied, allowed}}
+
+	kubernetes := &modelv1beta1.ModelReference{Name: "kubernetes"}
+	mutatorRef := relationship.MutatorRef{{"configuration", "name"}}
+	mutatedRef := relationship.MutatedRef{{"configuration", "owner"}}
+	selectors := relationship.SelectorSet{{
+		Allow: relationship.Selector{
+			From: []relationship.SelectorItem{{Kind: strPtr("Namespace"), Model: kubernetes,
+				RelationshipDefinitionSelectorsPatch: &relationship.RelationshipDefinitionSelectorsPatch{MutatorRef: &mutatorRef}}},
+			To: []relationship.SelectorItem{{Kind: strPtr("*"), Model: kubernetes,
+				RelationshipDefinitionSelectorsPatch: &relationship.RelationshipDefinitionSelectorsPatch{MutatedRef: &mutatedRef}}},
+		},
+		Deny: &relationship.Selector{
+			From: []relationship.SelectorItem{{Kind: strPtr("Namespace"), Model: kubernetes}},
+			To:   []relationship.SelectorItem{{Kind: strPtr("Pod"), Model: kubernetes}},
+		},
+	}}
+
+	for _, policy := range []RelationshipPolicy{&HierarchicalWalletPolicy{}, &EdgeNonBindingPolicy{}} {
+		t.Run(policy.Identifier(), func(t *testing.T) {
+			rels := policy.IdentifyRelationship(&relationship.RelationshipDefinition{Selectors: &selectors}, design)
+			if len(rels) != 1 {
+				t.Fatalf("expected only the allowed pair, got %d relationships", len(rels))
+			}
+			if got := toComponentID(rels[0]); got != allowed.ID.String() {
+				t.Errorf("expected the relationship to target the Deployment, got component %s", got)
+			}
+		})
 	}
 }
 
@@ -686,5 +735,130 @@ func TestMatchLabelsPolicyIdentificationIsDeterministic(t *testing.T) {
 				t.Fatalf("UUID drift run=%d index=%d: %v vs %v", i, j, first[j].ID, again[j].ID)
 			}
 		}
+	}
+}
+
+type cancellingPolicy struct {
+	cancel context.CancelFunc
+	calls  *int
+}
+
+type cancelOnErrContext struct {
+	context.Context
+	cancel   context.CancelFunc
+	errCalls int
+	cancelAt int
+}
+
+func (c *cancelOnErrContext) Err() error {
+	c.errCalls++
+	if c.errCalls == c.cancelAt {
+		c.cancel()
+	}
+	return c.Context.Err()
+}
+
+func (p *cancellingPolicy) Identifier() string { return "cancelling-test-policy" }
+
+func (p *cancellingPolicy) IsImplicatedBy(*relationship.RelationshipDefinition) bool {
+	*p.calls++
+	if p.cancel != nil {
+		p.cancel()
+	}
+	return false
+}
+
+func (p *cancellingPolicy) IsInvalid(*relationship.RelationshipDefinition, *pattern.PatternFile) bool {
+	return false
+}
+
+func (p *cancellingPolicy) AlreadyExists(*relationship.RelationshipDefinition, *pattern.PatternFile) bool {
+	return false
+}
+
+func (p *cancellingPolicy) IdentifyRelationship(*relationship.RelationshipDefinition, *pattern.PatternFile) []*relationship.RelationshipDefinition {
+	return nil
+}
+
+func (p *cancellingPolicy) SideEffects(*relationship.RelationshipDefinition, *pattern.PatternFile) []PolicyAction {
+	return nil
+}
+
+func TestGoEngineEvaluateDesignContextCancelledBeforeStart(t *testing.T) {
+	log, err := logger.New("test", logger.Options{Format: logger.SyslogLogFormat})
+	if err != nil {
+		t.Fatalf("logger.New failed: %v", err)
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	calls := 0
+	engine := &GoEngine{
+		log: log,
+		policies: []RelationshipPolicy{
+			&cancellingPolicy{calls: &calls},
+		},
+	}
+
+	_, evalErr := engine.EvaluateDesign(ctx, pattern.PatternFile{}, nil)
+	if !errors.Is(evalErr, context.Canceled) {
+		t.Fatalf("expected context.Canceled, got %v", evalErr)
+	}
+	if calls != 0 {
+		t.Fatalf("expected 0 policy calls when context is already cancelled, got %d", calls)
+	}
+}
+
+func TestGoEngineEvaluateDesignContextCancelledMidPass(t *testing.T) {
+	log, err := logger.New("test", logger.Options{Format: logger.SyslogLogFormat})
+	if err != nil {
+		t.Fatalf("logger.New failed: %v", err)
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	firstCalls := 0
+	secondCalls := 0
+
+	engine := &GoEngine{
+		log: log,
+		policies: []RelationshipPolicy{
+			&cancellingPolicy{cancel: cancel, calls: &firstCalls},
+			&cancellingPolicy{calls: &secondCalls},
+		},
+	}
+
+	design := pattern.PatternFile{
+		Relationships: []*relationship.RelationshipDefinition{{}},
+	}
+	_, evalErr := engine.EvaluateDesign(ctx, design, nil)
+	if !errors.Is(evalErr, context.Canceled) {
+		t.Fatalf("expected context.Canceled, got %v", evalErr)
+	}
+	if firstCalls != 1 {
+		t.Fatalf("expected first policy to run once before cancellation, got %d", firstCalls)
+	}
+	if secondCalls != 0 {
+		t.Fatalf("expected second policy not to run after cancellation, got %d", secondCalls)
+	}
+}
+
+func TestGoEngineEvaluateDesignContextCancelledDuringResponseAssembly(t *testing.T) {
+	log, err := logger.New("test", logger.Options{Format: logger.SyslogLogFormat})
+	if err != nil {
+		t.Fatalf("logger.New failed: %v", err)
+	}
+
+	baseCtx, cancel := context.WithCancel(context.Background())
+	ctx := &cancelOnErrContext{
+		Context:  baseCtx,
+		cancel:   cancel,
+		cancelAt: 5,
+	}
+	engine := &GoEngine{log: log}
+
+	_, evalErr := engine.EvaluateDesign(ctx, pattern.PatternFile{}, nil)
+	if !errors.Is(evalErr, context.Canceled) {
+		t.Fatalf("expected context.Canceled, got %v", evalErr)
 	}
 }

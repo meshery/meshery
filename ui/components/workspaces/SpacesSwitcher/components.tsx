@@ -33,6 +33,7 @@ import { getAllUsers } from '@/rtk-query/user';
 import { ImportDesignModal } from '@/components/designs/ImportDesignModal';
 import { buildImportDesignRequestBody } from '@/components/designs/import-design-request';
 import { useNotification } from '@/utils/hooks/useNotification';
+import { formatApiError } from '@/utils/helpers/meshkitError';
 import { EVENT_TYPES } from 'lib/event-types';
 import { useImportDesignMutation } from '@/rtk-query/design';
 import { updateProgress } from '@/store/slices/mesheryUi';
@@ -364,17 +365,36 @@ export const ImportButton = ({ workspaceId, disabled = false, refetch, permissio
       body: importRequest.requestBody,
     })
       .unwrap()
-      .then((data) => {
+      .then(async (data) => {
         updateProgress({ showProgress: false });
         notify({
           message: `"${name}" design uploaded`,
           event_type: EVENT_TYPES.SUCCESS,
         });
         if (workspaceId) {
-          assignDesignToWorkspace({
-            workspaceId: workspaceId,
-            designId: data[0].id,
-          });
+          const designId = data?.[0]?.id;
+          let assignErrorReason;
+          if (!designId) {
+            assignErrorReason = 'The server did not return the design ID';
+          } else {
+            try {
+              await assignDesignToWorkspace({
+                workspaceId: workspaceId,
+                designId,
+              }).unwrap();
+            } catch (error) {
+              assignErrorReason = formatApiError(
+                error,
+                `Request failed with status ${error?.status ?? 'unknown'}`,
+              ).message;
+            }
+          }
+          if (assignErrorReason) {
+            notify({
+              message: `"${name}" was imported but could not be added to the workspace\n\n${assignErrorReason}`,
+              event_type: EVENT_TYPES.ERROR,
+            });
+          }
         }
         handleImportModalClose();
         if (refetch) {
@@ -466,7 +486,7 @@ export const MultiContentSelectToolbar = ({
           }}
         >
           <Box sx={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-            <IconButton onClick={() => setMultiSelectedContent([])}>
+            <IconButton aria-label="Clear selection" onClick={() => setMultiSelectedContent([])}>
               <CloseIcon />
             </IconButton>
             <Typography>

@@ -1,13 +1,15 @@
 package models
 
 import (
+	"fmt"
+
 	"github.com/meshery/meshery/server/models/connections"
 	"github.com/meshery/meshkit/database"
 	"github.com/meshery/meshkit/models/events"
 	meshsyncmodel "github.com/meshery/meshsync/pkg/model"
-	"github.com/meshery/schemas/models/v1beta1/environment"
 	"github.com/meshery/schemas/models/v1beta1/workspace"
 	schemasOrganization "github.com/meshery/schemas/models/v1beta2/organization"
+	"github.com/meshery/schemas/models/v1beta3/environment"
 )
 
 // SystemDatabaseModels is the single, authoritative list of every system table
@@ -58,6 +60,7 @@ func SystemDatabaseModels() []interface{} {
 		workspace.WorkspacesTeamsMapping{},
 		workspace.WorkspacesViewsMapping{},
 		events.Event{},
+		EventIdempotencyBinding{},
 		&SystemSetting{},
 	}
 }
@@ -67,5 +70,136 @@ func SystemDatabaseModels() []interface{} {
 // than migrating an inline list, so no path can ever again drop all tables and
 // re-migrate only a subset.
 func AutoMigrateSystemTables(db *database.Handler) error {
-	return db.AutoMigrate(SystemDatabaseModels()...)
+	if err := db.AutoMigrate(SystemDatabaseModels()...); err != nil {
+		return err
+	}
+	if err := migrateConnectionTypeColumn(db); err != nil {
+		return err
+	}
+	if err := migrateMesheryResultsProfileIndex(db); err != nil {
+		return err
+	}
+	if err := migrateEventCorrelationIndex(db); err != nil {
+		return err
+	}
+	if err := migrateEventQueryIndexes(db); err != nil {
+		return err
+	}
+	if err := migrateMeshSyncIndexes(db); err != nil {
+		return err
+	}
+	return migrateWorkspaceDesignMappingIndex(db)
+}
+
+// migrateWorkspaceDesignMappingIndex backs workspace-scoped design listing and mapping mutations.
+// Keep deleted_at out: lookup/deletion paths without an active-row predicate also use this smaller index (see #26141).
+func migrateWorkspaceDesignMappingIndex(db *database.Handler) error {
+	if err := db.Exec("CREATE INDEX IF NOT EXISTS idx_workspaces_designs_mappings_workspace_design ON workspaces_designs_mappings (workspace_id, design_id)").Error; err != nil {
+		return ErrWorkspaceDesignMappingIndex(err)
+	}
+	return nil
+}
+
+// migrateMesheryResultsProfileIndex backs profile-scoped result reads and the
+// correlated result aggregates in GetPerformanceProfiles on boot and reset.
+func migrateMesheryResultsProfileIndex(db *database.Handler) error {
+	if err := db.Exec("CREATE INDEX IF NOT EXISTS idx_meshery_results_performance_profile ON meshery_results (performance_profile)").Error; err != nil {
+		return ErrResultsProfileIndex(err)
+	}
+	return nil
+}
+
+// openEventCorrelationIndex is the partial unique index that keeps at most one
+// open event (no resolved_at) per owner and correlation_key, which the
+// createEvent correlation contract requires. EventsPersister.PersistEvent
+// relies on it to make opening a condition atomic. Its predicate covers exactly
+// the rows correlatesEvent correlates: rows without a correlation_key, and rows
+// that identify no user (no owner or the zero owner), are recorded
+// uncorrelated, so they are outside the index and never conflict.
+const openEventCorrelationIndex = `CREATE UNIQUE INDEX IF NOT EXISTS idx_events_open_correlation
+	ON events (owner, correlation_key)
+	WHERE correlation_key IS NOT NULL AND correlation_key <> ''
+		AND owner IS NOT NULL AND owner <> '00000000-0000-0000-0000-000000000000'
+		AND resolved_at IS NULL`
+
+// migrateEventCorrelationIndex creates openEventCorrelationIndex. GORM's tags
+// cannot express a partial index, so it is created here, after AutoMigrate has
+// added the correlation columns. The statement is idempotent and runs on every
+// boot and reset.
+func migrateEventCorrelationIndex(db *database.Handler) error {
+	if err := db.Exec(openEventCorrelationIndex).Error; err != nil {
+		return ErrMigrateEventCorrelationIndex(err)
+	}
+	return nil
+}
+
+// eventQueryIndexes back the Notification Center queries. GetEvents filters by
+// owner and sorts by created_at; getCountBySeverity filters by owner and status
+// and groups by severity. events.Event is a meshkit type, so the indexes are
+// created here rather than through gorm tags. Each statement is idempotent and
+// runs on every boot and reset.
+var eventQueryIndexes = []string{
+	"CREATE INDEX IF NOT EXISTS idx_events_owner_created_at ON events (owner, created_at)",
+	"CREATE INDEX IF NOT EXISTS idx_events_owner_status_severity ON events (owner, status, severity)",
+}
+
+// migrateEventQueryIndexes creates every index in eventQueryIndexes.
+func migrateEventQueryIndexes(db *database.Handler) error {
+	for _, stmt := range eventQueryIndexes {
+		if err := db.Exec(stmt).Error; err != nil {
+			return ErrMigrateEventIndexes(err)
+		}
+	}
+	return nil
+}
+
+// migrateConnectionTypeColumn carries connection types saved before schemas
+// v1.3.152 into the `type` column. The v1beta3 Connection used to map
+// ConnectionType onto `connection_type`; it now maps onto `type`, the column
+// meshkit's registry already wrote, so rows the server saved itself would
+// otherwise read back with no type. The old column is left in place so a
+// downgrade still finds its data. The update only touches rows whose `type`
+// is empty, which makes it safe on every boot and reset.
+func migrateConnectionTypeColumn(db *database.Handler) error {
+	m := db.Migrator()
+	if !m.HasTable("connections") || !m.HasColumn("connections", "connection_type") || !m.HasColumn("connections", "type") {
+		return nil
+	}
+	err := db.Exec(`UPDATE connections SET type = connection_type
+		WHERE (type IS NULL OR type = '') AND connection_type IS NOT NULL AND connection_type <> ''`).Error
+	if err != nil {
+		return ErrMigrateConnectionType(err)
+	}
+	return nil
+}
+
+// meshSyncIndexes back the GraphQL ControlPlane/Addons/DataPlane and MeshSync
+// handler queries. meshsyncmodel types omit composite indexes, so they are created
+// idempotently here after AutoMigrate on every boot and database reset.
+var meshSyncIndexes = []struct {
+	name string
+	ddl  string
+}{
+	{
+		name: "idx_kubernetes_resources_cluster_id_kind",
+		ddl:  "CREATE INDEX IF NOT EXISTS idx_kubernetes_resources_cluster_id_kind ON kubernetes_resources (cluster_id, kind)",
+	},
+	{
+		name: "idx_kubernetes_resource_object_meta_namespace_name",
+		ddl:  "CREATE INDEX IF NOT EXISTS idx_kubernetes_resource_object_meta_namespace_name ON kubernetes_resource_object_meta (namespace, name)",
+	},
+	{
+		name: "idx_kubernetes_key_values_id_kind",
+		ddl:  "CREATE INDEX IF NOT EXISTS idx_kubernetes_key_values_id_kind ON kubernetes_key_values (id, kind)",
+	},
+}
+
+// migrateMeshSyncIndexes creates every index in meshSyncIndexes.
+func migrateMeshSyncIndexes(db *database.Handler) error {
+	for _, idx := range meshSyncIndexes {
+		if err := db.Exec(idx.ddl).Error; err != nil {
+			return ErrMigrateMeshSyncIndexes(fmt.Errorf("creating index %s: %w", idx.name, err))
+		}
+	}
+	return nil
 }

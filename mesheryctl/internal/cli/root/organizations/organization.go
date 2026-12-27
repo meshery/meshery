@@ -21,12 +21,12 @@ var OrgCmd = &cobra.Command{
 	Use:   "organization",
 	Short: "Interact with registered organizations",
 	Long: `Interact with registered organizations to display detailed information
-Find more information at: https://docs.meshery.io/reference/references/mesheryctl/organization`,
+Find more information at: https://docs.meshery.io/reference/mesheryctl/organization`,
 	Example: `
-// Number of  registered orgs
+// Number of registered orgs
 mesheryctl organization --count
 
-// List registerd orgs
+// List registered orgs
 mesheryctl organization list
 	`,
 	Args: func(cmd *cobra.Command, args []string) error {
@@ -41,11 +41,14 @@ mesheryctl organization list
 	},
 	RunE: func(cmd *cobra.Command, args []string) error {
 		if count {
-			orgs, err := api.Fetch[models.OrganizationsPage](fmt.Sprintf("%s?pagesize=all", organizationsApiPath))
+			orgs, err := api.Fetch[*models.OrganizationsPage](fmt.Sprintf("%s?pagesize=all", organizationsApiPath))
 			if err != nil {
 				return err
 			}
-			utils.DisplayCount("organizations", int64(orgs.TotalCount))
+			if orgs == nil || *orgs == nil {
+				return utils.ErrInvalidAPIResponse(errors.New("expected an organizations page object, got nil"))
+			}
+			utils.DisplayCount("organizations", int64((*orgs).TotalCount))
 			return nil
 		}
 

@@ -7,6 +7,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/gofrs/uuid"
@@ -101,6 +102,33 @@ func staticUUID(seed interface{}) uuid.UUID {
 	return uuid.NewV5(uuid.NamespaceDNS, canonicalSeed(seed))
 }
 
+type compiledRegexEntry struct {
+	re  *regexp.Regexp
+	err error
+}
+
+const regexCacheMaxEntries = 256
+
+var (
+	regexCacheMu sync.Mutex
+	regexCache   = make(map[string]compiledRegexEntry, regexCacheMaxEntries)
+)
+
+func compileRegexCached(pattern string) (*regexp.Regexp, error) {
+	regexCacheMu.Lock()
+	defer regexCacheMu.Unlock()
+
+	if entry, ok := regexCache[pattern]; ok {
+		return entry.re, entry.err
+	}
+	re, err := regexp.Compile(pattern)
+	if len(regexCache) == regexCacheMaxEntries {
+		regexCache = make(map[string]compiledRegexEntry, regexCacheMaxEntries)
+	}
+	regexCache[pattern] = compiledRegexEntry{re: re, err: err}
+	return re, err
+}
+
 // matchName checks if a component name matches a selector pattern.
 // Supports wildcards ("*"), exact match, and regex match.
 func matchName(name, pattern string) bool {
@@ -110,29 +138,24 @@ func matchName(name, pattern string) bool {
 	if name == pattern {
 		return true
 	}
-	matched, err := regexp.MatchString(pattern, name)
-	return err == nil && matched
-}
-
-// getMapString safely retrieves a string value from a map.
-func getMapString(m map[string]interface{}, key string) string {
-	if m == nil {
-		return ""
-	}
-	v, ok := m[key]
-	if !ok {
-		return ""
-	}
-	s, ok := v.(string)
-	if !ok {
-		return ""
-	}
-	return s
+	re, err := compileRegexCached(pattern)
+	return err == nil && re.MatchString(name)
 }
 
 // resolvePath resolves wildcards ("_") in a path against an object.
 // Wildcards represent array indices and are resolved to the last available index.
 func resolvePath(path []string, obj map[string]interface{}) []string {
+	paths := resolvePaths(path, obj)
+	if len(paths) == 0 {
+		return path
+	}
+	return paths[len(paths)-1]
+}
+
+// resolvePaths resolves wildcards ("_") in a path against an object to concrete paths
+// for every matching array element. If the array is absent or empty, or if there are no
+// wildcards, it behaves consistently with resolvePath (defaults index to "0" or returns original path).
+func resolvePaths(path []string, obj map[string]interface{}) [][]string {
 	wildcardIdx := -1
 	for i, p := range path {
 		if p == "_" {
@@ -142,7 +165,7 @@ func resolvePath(path []string, obj map[string]interface{}) []string {
 	}
 
 	if wildcardIdx == -1 {
-		return path
+		return [][]string{path}
 	}
 
 	prefix := path[:wildcardIdx]
@@ -150,18 +173,26 @@ func resolvePath(path []string, obj map[string]interface{}) []string {
 
 	val := objectGetNested(obj, prefix, nil)
 	arr, ok := val.([]interface{})
-	idx := "0"
-	if ok && len(arr) > 0 {
-		idx = strconv.Itoa(len(arr) - 1)
+
+	if !ok || len(arr) == 0 {
+		concretePath := make([]string, 0, len(path))
+		concretePath = append(concretePath, prefix...)
+		concretePath = append(concretePath, "0")
+		concretePath = append(concretePath, suffix...)
+		return resolvePaths(concretePath, obj)
 	}
 
-	result := make([]string, 0, len(path))
-	result = append(result, prefix...)
-	result = append(result, idx)
-	result = append(result, suffix...)
-	return result
+	var results [][]string
+	for i := 0; i < len(arr); i++ {
+		concretePath := make([]string, 0, len(path))
+		concretePath = append(concretePath, prefix...)
+		concretePath = append(concretePath, strconv.Itoa(i))
+		concretePath = append(concretePath, suffix...)
+		subResolved := resolvePaths(concretePath, obj)
+		results = append(results, subResolved...)
+	}
+	return results
 }
-
 
 // deepEqual does a deep comparison of two interface{} values.
 func deepEqual(a, b interface{}) bool {
@@ -289,5 +320,3 @@ func toGenericMap(v interface{}) (map[string]interface{}, error) {
 	err = json.Unmarshal(data, &result)
 	return result, err
 }
-
-

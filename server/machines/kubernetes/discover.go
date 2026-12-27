@@ -5,10 +5,10 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/gofrs/uuid"
 	"github.com/meshery/meshery/server/machines"
 	"github.com/meshery/meshery/server/models"
 	"github.com/meshery/meshkit/models/events"
-	"github.com/meshery/schemas/models/core"
 )
 
 type DiscoverAction struct{}
@@ -20,13 +20,12 @@ func (da *DiscoverAction) ExecuteOnEntry(ctx context.Context, machineCtx interfa
 	return machines.NoOp, nil, nil
 }
 
+// Execute queries the Kubernetes server version and assigns server ID for the discovered context.
 func (da *DiscoverAction) Execute(ctx context.Context, machineCtx interface{}, data interface{}) (machines.EventType, *events.Event, error) {
-	user, _ := ctx.Value(models.UserCtxKey).(*models.User)
-	sysID, _ := ctx.Value(models.SystemIDKey).(*core.Uuid)
-	userUUID := user.ID
+	userUUID, systemID := machines.ResolveUserAndSystemID(ctx)
 	provider, _ := ctx.Value(models.ProviderCtxKey).(models.Provider)
 
-	eventBuilder := events.NewEvent().ActedUpon(userUUID).WithCategory("connection").WithAction("update").FromSystem(*sysID).FromOwner(userUUID).WithDescription("Failed to interact with the connection.").WithSeverity(events.Error)
+	eventBuilder := models.NewServerEvent(ctx).ActedUpon(userUUID).WithCategory("connection").WithAction("update").FromSystem(systemID).FromOwner(userUUID).WithDescription("Failed to interact with the connection.").WithSeverity(events.Error)
 
 	machinectx, err := GetMachineCtx(machineCtx, eventBuilder)
 	if err != nil {
@@ -34,25 +33,71 @@ func (da *DiscoverAction) Execute(ctx context.Context, machineCtx interface{}, d
 		return machines.NoOp, eventBuilder.Build(), err
 	}
 
+	// Snapshot k8sContext and handler under setupLock to prevent
+	// races with concurrent RefreshK8sContext writes.
+	machinectx.setupLock.Lock()
 	k8sContext := machinectx.K8sContext
 	handler := machinectx.clientset
+	machinectx.setupLock.Unlock()
 
-	err = k8sContext.AssignServerID(handler)
-	if err != nil {
+	// The event is about the connection, so it names the connection once the
+	// machine context says which one it is.
+	if connectionID := uuid.FromStringOrNil(k8sContext.ConnectionID); !connectionID.IsNil() {
+		eventBuilder.ActedUpon(connectionID)
+	}
+
+	if handler == nil {
+		err := fmt.Errorf("kubernetes client handler is nil")
 		return machines.NotFound, eventBuilder.WithDescription(fmt.Sprintf("Could not assign server id, skipping context %s", k8sContext.Name)).WithMetadata(map[string]interface{}{
 			"error": err,
 		}).Build(), err
 	}
 
-	err = k8sContext.AssignVersion(handler)
+	err = k8sContext.AssignServerID(ctx, handler)
 	if err != nil {
+		if ctx.Err() != nil {
+			return machines.NoOp, nil, ctx.Err()
+		}
+		// The cluster's API server did not answer: the connection moves to
+		// NOTFOUND, and SendEvent reports that as its unreachable condition.
+		// metadata.error carries the error with its nested causes and the cause
+		// the client error points at (models.ErrUnreachableKubeAPI).
+		eventBuilder.WithDescription(fmt.Sprintf("Could not assign server id, skipping context %s", k8sContext.Name)).WithMetadata(map[string]interface{}{})
+		return machines.NotFound, models.AttachEventError(eventBuilder, err, machinectx.log).Build(), err
+	}
+
+	err = k8sContext.AssignVersion(ctx, handler)
+	if err != nil {
+		if ctx.Err() != nil {
+			return machines.NoOp, nil, ctx.Err()
+		}
 		machinectx.log.Info("unable to set kubernes server version, continuing without assigning version")
 	}
 	token, _ := ctx.Value(models.TokenCtxKey).(string)
 
+	if provider == nil {
+		errProvider := ErrDiscoverAction(fmt.Errorf("failed to retrieve provider from context"))
+		eventBuilder.WithMetadata(map[string]interface{}{"error": errProvider})
+		return machines.NoOp, eventBuilder.Build(), errProvider
+	}
+
+	// Guard against stale snapshot before the save: if the stored context changed
+	// between the snapshot and now, discard this discovery result to avoid
+	// writing the old cluster's ID onto a refreshed context.
+	machinectx.setupLock.Lock()
+	if machinectx.K8sContext.ConnectionID != k8sContext.ConnectionID ||
+		machinectx.K8sContext.Server != k8sContext.Server ||
+		machinectx.clientset != handler ||
+		!k8sContextCredentialsEqual(machinectx.K8sContext, k8sContext) {
+		machinectx.setupLock.Unlock()
+		return machines.NoOp, nil, nil
+	}
+	machinectx.setupLock.Unlock()
+
 	// Persist the freshly-resolved context (k8sContext, which now carries the
-	// server ID and version assigned above) rather than the machine's original
-	// copy, so a brand-new connection is created with its server ID already set.
+	// server ID and version assigned above) only after the guard verified the
+	// snapshot is still current, so a stale discovery never writes to the
+	// connection.
 	_, err = provider.SaveK8sContext(token, k8sContext, nil)
 	if errors.Is(err, models.ErrContextAlreadyPersisted) {
 		machinectx.log.Info(fmt.Sprintf("context already persisted (\"%s\" at %s)", k8sContext.Name, k8sContext.Server))
@@ -72,6 +117,27 @@ func (da *DiscoverAction) Execute(ctx context.Context, machineCtx interface{}, d
 		}
 	} else if err != nil {
 		return machines.NoOp, eventBuilder.WithDescription(fmt.Sprintf("Unable to establish connection with context \"%s\" at %s", k8sContext.Name, k8sContext.Server)).WithMetadata(map[string]interface{}{"error": err}).Build(), err
+	}
+
+	// Apply the enriched fields and release the claim on the old cluster only
+	// after the save succeeds. Re-check under setupLock that the snapshot is
+	// still current, so a refresh racing the save does not apply stale fields.
+	machinectx.setupLock.Lock()
+	if machinectx.K8sContext.ConnectionID != k8sContext.ConnectionID ||
+		machinectx.K8sContext.Server != k8sContext.Server ||
+		machinectx.clientset != handler ||
+		!k8sContextCredentialsEqual(machinectx.K8sContext, k8sContext) {
+		machinectx.setupLock.Unlock()
+		return machines.NoOp, nil, nil
+	}
+	prev := machinectx.K8sContext
+	machinectx.K8sContext.KubernetesServerID = k8sContext.KubernetesServerID
+	machinectx.K8sContext.Version = k8sContext.Version
+	stopConnID := machinectx.applyClusterMoveLocked(prev, machinectx.K8sContext)
+	machinectx.OperatorTracker.ReleaseOperatorClaimOnRefresh(prev, machinectx.K8sContext)
+	machinectx.setupLock.Unlock()
+	if stopConnID != "" {
+		machinectx.stopMeshSyncHandler(stopConnID)
 	}
 
 	// machinectx.log.Debug("exiting execute func from discovered state", connection)

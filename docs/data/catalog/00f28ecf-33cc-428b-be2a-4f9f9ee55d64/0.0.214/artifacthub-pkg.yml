@@ -1,0 +1,20 @@
+version: 0.0.214
+name: agentic-cloud-cost-monitoring-system-
+displayName: 'Agentic Cloud Cost Monitoring System '
+createdAt: "2026-11-30T03:28:35Z"
+description: Simple demand based k8 autoscaler for Agent based Cloud optimization and cost monitoring.
+logoURL: https://raw.githubusercontent.com/meshery/meshery.io/0b8585231c6e2b3251d38f749259360491c9ee6b/assets/images/brand/meshery-logo.svg
+license: Apache-2.0
+homeURL: https://docs.meshery.io/concepts/logical/designs
+links:
+    - name: download
+      url: ../../catalog/00f28ecf-33cc-428b-be2a-4f9f9ee55d64/0.0.214/design.yml
+    - name: Meshery Catalog
+      url: https://meshery.io/catalog
+readme: "This has not been tested in Production. This is a demo project. \n ##h4 Caveats and Consideration \n"
+install: mesheryctl design import -f
+provider:
+    name: 2416a2a6-846e-466f-a2c8-e191eeaa44cc
+screenshots:
+    - title: Meshery Project
+      url: https://raw.githubusercontent.com/meshery/meshery.io/master/assets/images/logos/meshery-gradient.png
