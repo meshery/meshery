@@ -133,6 +133,8 @@ helm install meshery meshery/meshery --namespace meshery --create-namespace --se
 | testCase.enabled                                | bool | `false`                                                                                                                                                                                               |  |
 | tolerations                                     | list | `[]`                                                                                                                                                                                                  |  |
 
+Values under `env` become environment variables of the Meshery Server container. Quote marks that are part of a value are kept, except around a boolean or a number: `'"true"'` arrives as `true`, because `mesheryctl` passes booleans and numbers with quote marks of their own.
+
 ## Setup Repo Info
 
 ```console
