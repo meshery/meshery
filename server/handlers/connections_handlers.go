@@ -1214,11 +1214,15 @@ func (h *Handler) DeleteConnection(w http.ResponseWriter, req *http.Request, _ *
 		// (the local provider reaches this path too), so they must keep
 		// answering 500 below via providerStatusOrInternal.
 		_err := ErrFailToDelete(err, "connection")
-		if status, ok := httputil.ProviderStatusCode(err); ok && status == http.StatusBadGateway {
-			_err = err
-		}
 		metadata := map[string]interface{}{
 			"error": _err,
+		}
+		if status, ok := httputil.ProviderStatusCode(err); ok && status == http.StatusBadGateway {
+			_err = err
+			// The relayed provider error is a joined error chain, which
+			// marshals to {} in the persisted event; store its text so the
+			// event keeps the provider's code, causes and remediation.
+			metadata["error"] = _err.Error()
 		}
 		description := "Error deleting connection"
 		if retired {
