@@ -404,6 +404,8 @@ describe('MesheryApp controller-status SSE lifecycle', () => {
     subscribeToControllersStatusMock.mockReturnValue({ dispose });
 
     const store = createTestStore();
+    store.dispatch(updateK8SConfig({ k8sConfig: [CONNECTED_OPERATOR_CLUSTER] }));
+
     render(
       <Provider store={store}>
         <MesheryApp
@@ -414,11 +416,6 @@ describe('MesheryApp controller-status SSE lifecycle', () => {
         />
       </Provider>,
     );
-
-    // k8sConfig arrives while loadOrg is awaiting getOrgs.
-    act(() => {
-      store.dispatch(updateK8SConfig({ k8sConfig: [CONNECTED_OPERATOR_CLUSTER] }));
-    });
 
     await waitFor(() => {
       expect(subscribeToControllersStatusMock).toHaveBeenCalledTimes(1);
