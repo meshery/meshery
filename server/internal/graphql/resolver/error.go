@@ -1,6 +1,8 @@
 package resolver
 
 import (
+	"fmt"
+
 	"github.com/meshery/meshkit/errors"
 )
 
@@ -29,6 +31,7 @@ const (
 	ErrGormDatabaseCode                   = "meshery-server-1213"
 	ErrResyncClusterCode                  = "meshery-server-1369"
 	ErrOperatorControllersHelperCode      = "meshery-server-1474"
+	ErrUnsupportedDescribeKindCode        = "meshery-server-1540"
 
 	// Retired with the removal of every GraphQL subscription (subscribeConfiguration,
 	// subscribeClusterResources, subscribeMeshModelSummary, subscribePerfProfiles,
@@ -76,6 +79,17 @@ func ErrInvalidOAMType() error {
 		[]string{"invalid oam type is requested"},
 		[]string{"invalid oam type requested, supported types are workload, scope, trait "},
 		[]string{}, []string{},
+	)
+}
+
+func ErrUnsupportedDescribeKind(kind string) error {
+	return errors.New(
+		ErrUnsupportedDescribeKindCode,
+		errors.Alert,
+		[]string{fmt.Sprintf("kubectl describe does not support the resource kind %q", kind)},
+		[]string{"the requested kind is not one of the Kubernetes kinds that can be described"},
+		[]string{"The kind is a custom resource or a kind that has no describer."},
+		[]string{"Describe a built-in Kubernetes kind such as Pod, Deployment or Service."},
 	)
 }
 
