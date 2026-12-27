@@ -887,34 +887,25 @@ func (l *RemoteProvider) executePrefSync(ctx context.Context, tokenString string
 // that cannot address a remote endpoint. url.Parse accepts empty and relative
 // strings, which would otherwise only fail later in client.Do and be
 // misreported as an unreachable provider.
-func redactAuthority(rest string) string {
-	authority := rest
-	if end := strings.IndexAny(rest, "/?#"); end >= 0 {
-		authority = rest[:end]
+const redactedProviderURLPlaceholder = "<redacted-url>"
+
+func safeProviderOrigin(u *url.URL) string {
+	if u == nil {
+		return redactedProviderURLPlaceholder
 	}
-	if at := strings.LastIndex(authority, "@"); at >= 0 {
-		return rest[at+1:]
+	scheme := strings.ToLower(u.Scheme)
+	if (scheme != "http" && scheme != "https") || u.Host == "" {
+		return redactedProviderURLPlaceholder
 	}
-	return rest
+	return scheme + "://" + u.Host
 }
 
-func hasSchemeAuthority(raw string) bool {
-	scheme, _, ok := strings.Cut(raw, "://")
-	return ok && !strings.ContainsAny(scheme, "/?#@:")
-}
-
-func redactedProviderURL(raw string) string {
-	if hasSchemeAuthority(raw) {
-		scheme, rest, _ := strings.Cut(raw, "://")
-		return scheme + "://" + redactAuthority(rest)
+func redactedProviderOrigin(raw string) string {
+	parsed, err := url.Parse(raw)
+	if err != nil {
+		return redactedProviderURLPlaceholder
 	}
-	if rest, ok := strings.CutPrefix(raw, "//"); ok {
-		return "//" + redactAuthority(rest)
-	}
-	if scheme, rest, ok := strings.Cut(raw, ":"); ok && (strings.EqualFold(scheme, "http") || strings.EqualFold(scheme, "https")) {
-		return scheme + ":" + redactAuthority(rest)
-	}
-	return redactAuthority(raw)
+	return safeProviderOrigin(parsed)
 }
 
 func collectRedactedURLs(err error, replacements *[]string) {
@@ -923,13 +914,13 @@ func collectRedactedURLs(err error, replacements *[]string) {
 	}
 	if urlErr, ok := err.(*url.Error); ok && urlErr != nil {
 		orig := urlErr.URL
-		redacted := redactedProviderURL(orig)
+		redacted := redactedProviderOrigin(orig)
 		if redacted != orig {
 			urlErr.URL = redacted
-			*replacements = append(*replacements,
-				strconv.Quote(orig), strconv.Quote(redacted),
-				orig, redacted,
-			)
+			*replacements = append(*replacements, strconv.Quote(orig), strconv.Quote(redacted))
+			if orig != "" {
+				*replacements = append(*replacements, orig, redacted)
+			}
 		}
 	}
 	switch x := err.(type) {
@@ -966,18 +957,14 @@ func isLoopbackProviderHost(host string) bool {
 func resolveProviderURL(raw string) (*url.URL, error) {
 	providerURL, err := url.Parse(raw)
 	if err != nil {
-		return nil, ErrUrlParse(fmt.Errorf("provider URL %q cannot be parsed", redactedProviderURL(raw)))
+		return nil, ErrUrlParse(errors.New("provider URL cannot be parsed"))
 	}
 	providerURL.Scheme = strings.ToLower(providerURL.Scheme)
 	if providerURL.Scheme != "http" && providerURL.Scheme != "https" {
-		redacted := redactedProviderURL(raw)
-		if !hasSchemeAuthority(raw) && redacted != raw {
-			return nil, ErrUrlParse(fmt.Errorf("provider URL %q has unsupported scheme", redacted))
-		}
-		return nil, ErrUrlParse(fmt.Errorf("provider URL %q has unsupported scheme %q", redacted, providerURL.Scheme))
+		return nil, ErrUrlParse(errors.New("provider URL must use http or https"))
 	}
 	if providerURL.Hostname() == "" {
-		return nil, ErrUrlParse(fmt.Errorf("provider URL %q has no scheme or host", redactedProviderURL(raw)))
+		return nil, ErrUrlParse(errors.New("provider URL must include a host"))
 	}
 	return providerURL, nil
 }
@@ -992,7 +979,7 @@ func (l *RemoteProvider) InterceptLoginAndInitiateAnonymousUserSession(req *http
 		return
 	}
 	if providerURL.Scheme == "http" && !isLoopbackProviderHost(providerURL.Hostname()) {
-		l.Log.Warnf("anonymous login provider %q uses plaintext HTTP; the X-API-Key header is sent unencrypted. Use HTTPS for non-local providers.", redactedProviderURL(providerURL.String()))
+		l.Log.Warnf("anonymous login provider %q uses plaintext HTTP; the X-API-Key header is sent unencrypted. Use HTTPS for non-local providers.", safeProviderOrigin(providerURL))
 	}
 	ep, exists := providerProperties.Capabilities.GetEndpointForFeature(PersistAnonymousUser)
 
@@ -1026,7 +1013,7 @@ func (l *RemoteProvider) InterceptLoginAndInitiateAnonymousUserSession(req *http
 	client := &http.Client{}
 	newReq, err := http.NewRequest("POST", anonnymouseUserEp.String(), data)
 	if err != nil {
-		err = ErrDoRequest(redactURLErrors(err), http.MethodPost, redactedProviderURL(anonnymouseUserEp.String()))
+		err = ErrDoRequest(redactURLErrors(err), http.MethodPost, safeProviderOrigin(anonnymouseUserEp))
 		l.Log.Error(err)
 		http.Redirect(res, req, errorUI, http.StatusFound)
 		return

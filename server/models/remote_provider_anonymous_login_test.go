@@ -72,32 +72,36 @@ func TestResolveProviderURL(t *testing.T) {
 
 func TestResolveProviderURLRedactsUserinfoFromErrors(t *testing.T) {
 	for _, tc := range []struct {
-		name         string
-		url          string
-		secrets      []string
-		wantFragment string
+		name    string
+		url     string
+		secrets []string
 	}{
-		{name: "unsupported scheme", url: "ftp://alice:s3cret@cloud.meshery.io", wantFragment: "cloud.meshery.io"},
+		{name: "unsupported scheme", url: "ftp://alice:s3cret@cloud.meshery.io"},
 		{name: "missing host", url: "https://alice:s3cret@"},
-		{name: "unparseable", url: "https://alice:s3cret@cloud.meshery.io/\x7f", wantFragment: "cloud.meshery.io"},
-		{name: "unparseable username with at", url: "https://alice@corp.com:s3cret@cloud.meshery.io/\x7f", secrets: []string{"alice", "corp.com", "s3cret"}, wantFragment: "cloud.meshery.io"},
-		{name: "unparseable password with at", url: "https://alice:p@ssword@cloud.meshery.io/\x7f", secrets: []string{"alice", "p@ssword", "ssword"}, wantFragment: "cloud.meshery.io"},
-		{name: "opaque http", url: "http:alice:s3cret@cloud.meshery.io", wantFragment: "cloud.meshery.io"},
-		{name: "opaque ftp", url: "ftp:alice:s3cret@cloud.meshery.io", wantFragment: "cloud.meshery.io"},
-		{name: "unparseable opaque", url: "http:alice:s3cret@cloud.meshery.io/\x7f", wantFragment: "cloud.meshery.io"},
-		{name: "unparseable protocol relative", url: "//alice:s3cret@cloud.meshery.io/\x7f", wantFragment: "cloud.meshery.io"},
-		{name: "schemeless user and pass", url: "alice:s3cret@cloud.meshery.io", wantFragment: "cloud.meshery.io"},
-		{name: "unparseable schemeless user and pass", url: "alice:s3cret@cloud.meshery.io/\x7f", wantFragment: "cloud.meshery.io"},
-		{name: "schemeless user only", url: "alice@cloud.meshery.io", wantFragment: "cloud.meshery.io"},
-		{name: "unparseable schemeless user only", url: "alice@cloud.meshery.io/\x7f", wantFragment: "cloud.meshery.io"},
-		{name: "schemeless user with at", url: "alice@corp.com:s3cret@cloud.meshery.io", secrets: []string{"alice", "corp.com", "s3cret"}, wantFragment: "cloud.meshery.io"},
-		{name: "schemeless with scheme in query", url: "alice:s3cret@cloud.meshery.io?next=http://example.com", wantFragment: "cloud.meshery.io"},
-		{name: "schemeless before scheme delimiter", url: "alice:s3cret@http://example.com", wantFragment: "example.com"},
+		{name: "unparseable", url: "https://alice:s3cret@cloud.meshery.io/\x7f"},
+		{name: "unparseable username with at", url: "https://alice@corp.com:s3cret@cloud.meshery.io/\x7f", secrets: []string{"alice", "corp.com", "s3cret"}},
+		{name: "unparseable password with at", url: "https://alice:p@ssword@cloud.meshery.io/\x7f", secrets: []string{"alice", "p@ssword", "ssword"}},
+		{name: "opaque http", url: "http:alice:s3cret@cloud.meshery.io"},
+		{name: "opaque ftp", url: "ftp:alice:s3cret@cloud.meshery.io"},
+		{name: "unparseable opaque", url: "http:alice:s3cret@cloud.meshery.io/\x7f"},
+		{name: "unparseable protocol relative", url: "//alice:s3cret@cloud.meshery.io/\x7f"},
+		{name: "schemeless user and pass", url: "alice:s3cret@cloud.meshery.io"},
+		{name: "unparseable schemeless user and pass", url: "alice:s3cret@cloud.meshery.io/\x7f"},
+		{name: "schemeless user only", url: "alice@cloud.meshery.io"},
+		{name: "unparseable schemeless user only", url: "alice@cloud.meshery.io/\x7f"},
+		{name: "schemeless user with at", url: "alice@corp.com:s3cret@cloud.meshery.io", secrets: []string{"alice", "corp.com", "s3cret"}},
+		{name: "schemeless with scheme in query", url: "alice:s3cret@cloud.meshery.io?next=http://example.com"},
+		{name: "schemeless before scheme delimiter", url: "alice:s3cret@http://example.com"},
+		{name: "double scheme http https", url: "http:https://alice:s3cret@cloud.meshery.io"},
+		{name: "double scheme unknown", url: "foo:bar://alice:s3cret@cloud.meshery.io", secrets: []string{"foo", "bar", "alice", "s3cret"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			_, err := resolveProviderURL(tc.url)
 			if err == nil {
 				t.Fatalf("expected %q to be rejected", tc.url)
+			}
+			if code := mkerrors.GetCode(err); code != ErrUrlParseCode {
+				t.Fatalf("expected error code %q, got %q (%v)", ErrUrlParseCode, code, err)
 			}
 			secrets := tc.secrets
 			if len(secrets) == 0 {
@@ -108,9 +112,6 @@ func TestResolveProviderURLRedactsUserinfoFromErrors(t *testing.T) {
 				if strings.Contains(message, secret) {
 					t.Fatalf("error message %q leaked userinfo %q", message, secret)
 				}
-			}
-			if tc.wantFragment != "" && !strings.Contains(message, tc.wantFragment) {
-				t.Fatalf("error message %q should retain the non-secret host", message)
 			}
 		})
 	}
@@ -124,15 +125,15 @@ func TestRedactURLErrors(t *testing.T) {
 			t.Fatal("expected http.NewRequest to reject control character URL")
 		}
 		err = redactURLErrors(err)
-		wrapped := ErrDoRequest(err, http.MethodPost, redactedProviderURL(rawURL))
+		wrapped := ErrDoRequest(err, http.MethodPost, redactedProviderOrigin(rawURL))
 		message := wrapped.Error()
-		for _, secret := range []string{"alice", "corp.com", "s3cret"} {
+		for _, secret := range []string{"alice", "corp.com", "s3cret", "cloud.meshery.io"} {
 			if strings.Contains(message, secret) {
-				t.Fatalf("error message %q leaked userinfo %q", message, secret)
+				t.Fatalf("error message %q leaked %q", message, secret)
 			}
 		}
-		if !strings.Contains(message, "cloud.meshery.io") {
-			t.Fatalf("error message %q should retain the non-secret host", message)
+		if !strings.Contains(message, redactedProviderURLPlaceholder) {
+			t.Fatalf("error message %q should use placeholder %q", message, redactedProviderURLPlaceholder)
 		}
 	})
 
@@ -149,15 +150,46 @@ func TestRedactURLErrors(t *testing.T) {
 		}
 		wrapped := ErrUnreachableRemoteProvider(redactURLErrors(outer))
 		message := wrapped.Error()
-		for _, secret := range []string{"alice", "s3cret", "bob", "p@ssword", "ssword"} {
+		for _, secret := range []string{"alice", "s3cret", "bob", "p@ssword", "ssword", "/api/user", "/callback"} {
 			if strings.Contains(message, secret) {
-				t.Fatalf("error message %q leaked userinfo %q", message, secret)
+				t.Fatalf("error message %q leaked %q", message, secret)
 			}
 		}
-		for _, host := range []string{"outer.meshery.io", "inner.meshery.io"} {
-			if !strings.Contains(message, host) {
-				t.Fatalf("error message %q should retain host %q", message, host)
+		for _, origin := range []string{"https://outer.meshery.io", "https://inner.meshery.io"} {
+			if !strings.Contains(message, origin) {
+				t.Fatalf("error message %q should retain origin %q", message, origin)
 			}
+		}
+	})
+
+	t.Run("double scheme url drops path and userinfo", func(t *testing.T) {
+		err := &url.Error{
+			Op:  http.MethodPost,
+			URL: "https://https://alice:s3cret@cloud.meshery.io/api/user",
+			Err: errors.New("no such host"),
+		}
+		wrapped := ErrUnreachableRemoteProvider(redactURLErrors(err))
+		message := wrapped.Error()
+		for _, secret := range []string{"alice", "s3cret", "cloud.meshery.io", "/api/user"} {
+			if strings.Contains(message, secret) {
+				t.Fatalf("error message %q leaked %q", message, secret)
+			}
+		}
+		if !strings.Contains(message, "https://https") {
+			t.Fatalf("error message %q should retain parsed origin", message)
+		}
+	})
+
+	t.Run("empty url uses placeholder safely", func(t *testing.T) {
+		err := &url.Error{
+			Op:  http.MethodPost,
+			URL: "",
+			Err: errors.New("boom"),
+		}
+		got := redactURLErrors(err).Error()
+		want := `POST "<redacted-url>": boom`
+		if got != want {
+			t.Fatalf("expected %q, got %q", want, got)
 		}
 	})
 }
@@ -218,7 +250,7 @@ func TestInterceptLoginWarnsForPlaintextNonLoopbackProvider(t *testing.T) {
 		wantWarning bool
 	}{
 		{name: "remote http", providerURL: "http://provider.example.com", wantWarning: true},
-		{name: "remote http with userinfo", providerURL: "http://alice:s3cret@provider.example.com", wantWarning: true},
+		{name: "remote http with userinfo", providerURL: "http://alice:s3cret@provider.example.com/secret/path?token=xyz", wantWarning: true},
 		{name: "https remote", providerURL: "https://provider.example.com"},
 		{name: "localhost", providerURL: "http://localhost:9081"},
 		{name: "ipv4 loopback", providerURL: "http://127.0.0.1:9081"},
@@ -243,10 +275,13 @@ func TestInterceptLoginWarnsForPlaintextNonLoopbackProvider(t *testing.T) {
 				if !strings.Contains(warning, "HTTPS") {
 					t.Fatalf("warning %q should recommend HTTPS", warning)
 				}
-				for _, secret := range []string{"alice", "s3cret"} {
+				for _, secret := range []string{"alice", "s3cret", "/secret/path", "token=xyz"} {
 					if strings.Contains(warning, secret) {
-						t.Fatalf("warning %q leaked userinfo %q", warning, secret)
+						t.Fatalf("warning %q leaked %q", warning, secret)
 					}
+				}
+				if !strings.Contains(warning, "http://provider.example.com") {
+					t.Fatalf("warning %q should retain safe origin", warning)
 				}
 			}
 		})
@@ -287,10 +322,13 @@ func TestInterceptLoginRedactsUserinfoFromConnectionErrors(t *testing.T) {
 	}
 	for _, loggedErr := range log.errors {
 		message := loggedErr.Error()
-		for _, secret := range []string{"alice", "s3cret"} {
+		for _, secret := range []string{"alice", "s3cret", "/api/user"} {
 			if strings.Contains(message, secret) {
-				t.Fatalf("logged error %q leaked userinfo %q", message, secret)
+				t.Fatalf("logged error %q leaked %q", message, secret)
 			}
+		}
+		if !strings.Contains(message, "http://"+addr) {
+			t.Fatalf("logged error %q should retain safe origin %q", message, "http://"+addr)
 		}
 	}
 }
