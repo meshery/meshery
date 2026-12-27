@@ -57,21 +57,21 @@ func objectGetNested(obj interface{}, path []string, defaultValue interface{}) i
 	return current
 }
 
-// asStringInterfaceMap normalizes string-keyed maps (such as map[string]string
-// from unmarshaled or meshsync-constructed configs) into map[string]interface{}.
+// asStringInterfaceMap normalizes string-keyed maps into map[string]interface{}.
 func asStringInterfaceMap(v interface{}) (map[string]interface{}, bool) {
-	switch m := v.(type) {
-	case map[string]interface{}:
-		return m, true
-	case map[string]string:
-		out := make(map[string]interface{}, len(m))
-		for k, val := range m {
-			out[k] = val
-		}
-		return out, true
-	default:
+	value := reflect.ValueOf(v)
+	if !value.IsValid() || value.Kind() != reflect.Map || value.Type().Key().Kind() != reflect.String {
 		return nil, false
 	}
+	if value.IsNil() {
+		return nil, true
+	}
+	out := make(map[string]interface{}, value.Len())
+	iter := value.MapRange()
+	for iter.Next() {
+		out[iter.Key().String()] = iter.Value().Interface()
+	}
+	return out, true
 }
 
 func asInterfaceSlice(v interface{}) ([]interface{}, bool) {
