@@ -62,7 +62,7 @@ Type in **Filter Notifications** to search, or filter by **severity**, **status*
 
 ## Act on notifications
 
-- **Mark as read or unread:** select notifications and click **Mark selected notifications as read** or **Mark selected notifications as unread**.
+- **Mark as read or unread:** select notifications and click **Mark selected notifications as read** or **Mark selected notifications as unread**. The notification status endpoints (`PUT /api/system/events/status/{id}` and `PUT /api/system/events/status/bulk`) accept only `read` and `unread`; any other status is rejected with `400 Bad Request` and the notification is left unchanged.
 - **Delete:** select notifications and click **Delete selected notifications**, or delete a single one from its own menu.
 - **Clear all notifications:** delete every notification, including read notifications and those hidden by filters or not loaded yet. If deletion fails, use **Retry** to continue.
 - **Share:** open a notification's share menu to send it to teammates or post it.

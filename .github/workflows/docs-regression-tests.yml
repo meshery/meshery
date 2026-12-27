@@ -5,6 +5,9 @@ on:
     branches:
       - "master"
     paths:
+      - "docs/static/js/terminal.js"
+      - "docs/tests/terminal.test.js"
+      - "docs/tests/terminal-container.test.js"
       - "docs/tests/test_error_codes_shortcodes.py"
       - "docs/tests/test_version_navigation.py"
       - "docs/tests/test_pagination.py"
@@ -18,6 +21,11 @@ on:
       - "docs/layouts/compatibility-matrix/single.html"
       - "docs/layouts/shortcodes/integration-tests.html"
       - "docs/tests/integration-tests-a11y.test.js"
+      - "docs/layouts/shortcodes/vulnerabilities-table.html"
+      - "docs/layouts/shortcodes/error-codes-index.html"
+      - "docs/layouts/releases/list.html"
+      - "docs/assets/scss/_table.scss"
+      - "docs/tests/reference-tables.test.js"
       - "docs/layouts/partials/head.html"
       - "docs/tests/head-anchor-click.test.js"
       - "docs/tests/sidebar-landmarks.test.js"
@@ -41,6 +49,9 @@ on:
     branches:
       - "master"
     paths:
+      - "docs/static/js/terminal.js"
+      - "docs/tests/terminal.test.js"
+      - "docs/tests/terminal-container.test.js"
       - "docs/tests/test_error_codes_shortcodes.py"
       - "docs/tests/test_version_navigation.py"
       - "docs/tests/test_pagination.py"
@@ -54,6 +65,11 @@ on:
       - "docs/layouts/compatibility-matrix/single.html"
       - "docs/layouts/shortcodes/integration-tests.html"
       - "docs/tests/integration-tests-a11y.test.js"
+      - "docs/layouts/shortcodes/vulnerabilities-table.html"
+      - "docs/layouts/shortcodes/error-codes-index.html"
+      - "docs/layouts/releases/list.html"
+      - "docs/assets/scss/_table.scss"
+      - "docs/tests/reference-tables.test.js"
       - "docs/layouts/partials/head.html"
       - "docs/tests/head-anchor-click.test.js"
       - "docs/tests/sidebar-landmarks.test.js"
@@ -106,6 +122,7 @@ jobs:
             docs/layouts/_default
             docs/layouts/compatibility-matrix
             docs/layouts/partials
+            docs/layouts/releases
             docs/layouts/shortcodes
             docs/static/js
             docs/assets/scss
@@ -115,6 +132,9 @@ jobs:
 
       - name: Run version navigation and layout tests
         run: python3 docs/tests/test_version_navigation.py
+
+      - name: Test terminal animation and visibility
+        run: node --test docs/tests/terminal.test.js docs/tests/terminal-container.test.js
 
       - name: Test the docs sidebar toggle
         run: node --test docs/tests/sidebar-toggle.test.js
@@ -131,6 +151,8 @@ jobs:
       - name: Test integration test table accessibility
         run: node --test docs/tests/integration-tests-a11y.test.js
 
+      - name: Test reference table accessibility
+        run: node --test docs/tests/reference-tables.test.js
       - name: Test head anchor click handling
         run: node --test docs/tests/head-anchor-click.test.js
 

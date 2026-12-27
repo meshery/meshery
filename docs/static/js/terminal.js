@@ -91,6 +91,7 @@ function inView(element) {
          this.container.style.minHeight = containerStyle.height !== '0px' ? 
              containerStyle.height : undefined;
  
+         if (animatedTerminals.has(this.container)) return;
          this.container.setAttribute('data-termynal', '');
          this.container.innerHTML = '';
          if (inView(this.container)) {

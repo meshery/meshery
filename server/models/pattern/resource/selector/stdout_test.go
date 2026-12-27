@@ -6,6 +6,7 @@ import (
 	"testing"
 )
 
+// captureStdout replaces the process-wide os.Stdout, so callers must not run in parallel.
 func captureStdout(t *testing.T, fn func()) string {
 	t.Helper()
 

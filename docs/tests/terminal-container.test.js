@@ -33,6 +33,7 @@ test('a visible terminal with no ID starts immediately', () => {
     const { Terminal, started } = setup();
     const element = container(10);
     new Terminal(element);
+    new Terminal(element);
     assert.deepEqual(started, [element]);
 });
 
@@ -49,5 +50,6 @@ test('two terminals without IDs start independently and only once', () => {
     first.top = 50;
     document.body.dispatchEvent(new Event('touchmove'));
     document.dispatchEvent(new Event('scroll'));
+    document.body.dispatchEvent(new Event('touchmove'));
     assert.deepEqual(started, [second, first]);
 });
