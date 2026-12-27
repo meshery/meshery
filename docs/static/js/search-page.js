@@ -41,7 +41,7 @@
         // escaped hyphen would search for one term that is never in the index.
         return string
             .split(lunr.tokenizer.separator)
-            .filter(Boolean)
+            .filter(term => term && !/^\*+$/.test(term))
             .map(term => term.replace(/[+&|!(){}\[\]^"~*?:\\]/g, '\\$&'))
             // Match both the exact form and prefix of each term, regardless of order.
             .map(term => `${term} ${term}*`)

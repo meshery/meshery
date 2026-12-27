@@ -32,7 +32,10 @@ test('docs search announces the displayed results without moving focus', async t
 
     const prefixHrefs = ['/guide/', '/install/'];
     for (const [query, expected, links, expectedHrefs] of [
-        ['meshery', '2 results found.', 2],
+        ['meshery', '2 results found.', 2, prefixHrefs],
+        ['meshery *', '2 results found.', 2, prefixHrefs],
+        ['*', 'No results found.', 0],
+        ['** ***', 'No results found.', 0],
         ['mesh inst', '2 results found.', 2, prefixHrefs],
         ['inst mesh', '2 results found.', 2, prefixHrefs],
         ['guide', '1 result found.', 1],
@@ -66,7 +69,11 @@ test('docs search announces the displayed results without moving focus', async t
             assert.equal(await results.count(), links);
             if (expectedHrefs) {
                 const hrefs = await results.evaluateAll(anchors => anchors.map(a => a.getAttribute('href')));
-                assert.deepEqual(hrefs.sort(), expectedHrefs);
+                const root = await page.evaluate(() =>
+                    document.querySelector('a.navbar-brand, #td-section-nav a.tree-root')?.href || location.origin
+                );
+                const urls = expectedHrefs.map(path => new URL(path.slice(1), root).href);
+                assert.deepEqual(hrefs.sort(), urls.sort());
             }
             assert.equal(await page.evaluate(() => document.activeElement.id), 'search-title');
         });
