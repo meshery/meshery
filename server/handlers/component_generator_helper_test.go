@@ -1,11 +1,16 @@
 package handlers
 
 import (
+	"bytes"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"unicode/utf8"
+
+	meshkiterrors "github.com/meshery/meshkit/errors"
+	meshkitFileUtils "github.com/meshery/meshkit/files"
 )
 
 // TestCreateTemp pins the contract the model import handler relies on: the
@@ -23,8 +28,9 @@ func TestCreateTemp(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = os.Remove(path) })
 
-	if !strings.HasPrefix(filepath.Base(path), "kubecon-logo.tar") {
-		t.Errorf("temp file %q does not carry the requested name prefix", path)
+	base := filepath.Base(path)
+	if !strings.HasPrefix(base, "kubecon-logo-") || !strings.HasSuffix(base, ".tar") {
+		t.Errorf("temp file %q does not preserve the requested name prefix and .tar extension", path)
 	}
 	got, err := os.ReadFile(path)
 	if err != nil {
@@ -43,8 +49,10 @@ func TestCreateTempFailureLeavesNoFile(t *testing.T) {
 	t.Setenv("TMPDIR", dir)
 
 	// A path separator in the pattern is rejected by os.CreateTemp.
-	if _, err := CreateTemp("bad/name", []byte("x")); err == nil {
-		t.Fatal("CreateTemp with a path separator in the pattern must fail")
+	for _, badName := range []string{"bad/name", "bad/name.json", "../evil.tar.gz"} {
+		if _, err := CreateTemp(badName, []byte("x")); err == nil {
+			t.Fatalf("CreateTemp(%q) with a path separator in the pattern must fail", badName)
+		}
 	}
 	entries, err := os.ReadDir(dir)
 	if err != nil {
@@ -119,4 +127,213 @@ func TestAppendStringField(t *testing.T) {
 			t.Fatalf("unexpected missing slice: %#v", m["missing"])
 		}
 	})
+}
+
+func TestBuildTempFilePattern(t *testing.T) {
+	tests := []struct {
+		name     string
+		filename string
+		want     string
+	}{
+		{name: "json file", filename: "sample-model.json", want: "sample-model-*.json"},
+		{name: "issue repro json file", filename: "cluster_temp_import.json", want: "cluster_temp_import-*.json"},
+		{name: "yaml file", filename: "model.yaml", want: "model-*.yaml"},
+		{name: "yml file", filename: "model.yml", want: "model-*.yml"},
+		{name: "tar file", filename: "model.tar", want: "model-*.tar"},
+		{name: "gz file", filename: "model.gz", want: "model-*.gz"},
+		{name: "tgz file", filename: "model.tgz", want: "model-*.tgz"},
+		{name: "compound tar.gz", filename: "model.tar.gz", want: "model-*.tar.gz"},
+		{name: "compound tar.tgz", filename: "model.tar.tgz", want: "model-*.tar.tgz"},
+		{name: "uppercase compound tar.gz", filename: "MODEL.TAR.GZ", want: "MODEL-*.TAR.GZ"},
+		{name: "multiple dots json", filename: "my.v1.model.json", want: "my.v1.model-*.json"},
+		{name: "multiple dots tar.gz", filename: "my.v1.model.tar.gz", want: "my.v1.model-*.tar.gz"},
+		{name: "no extension", filename: "model", want: "model-*"},
+		{name: "extension only json", filename: ".json", want: "*.json"},
+		{name: "extension only tar.gz", filename: ".tar.gz", want: "*.tar.gz"},
+		{name: "empty filename", filename: "", want: "*"},
+		{name: "dot filename", filename: ".", want: "*"},
+		{name: "dotdot filename", filename: "..", want: "*"},
+		{name: "wildcard only", filename: "*", want: "*"},
+		{name: "dot wildcard", filename: ".*", want: "*"},
+		{name: "wildcard inside stem", filename: "foo*.json", want: "foo-*.json"},
+		{name: "wildcard inside compound name", filename: "*.tar.gz", want: "*.tar.gz"},
+		{name: "path separator preserved for rejection", filename: "bad/name.json", want: "bad/name-*.json"},
+		{name: "traversal path preserved for rejection", filename: "../evil.tar.gz", want: "../evil-*.tar.gz"},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := buildTempFilePattern(tc.filename); got != tc.want {
+				t.Errorf("buildTempFilePattern(%q) = %q, want %q", tc.filename, got, tc.want)
+			}
+		})
+	}
+}
+
+func TestCreateTemp_PreservesExtensionAndContent(t *testing.T) {
+	tests := []struct {
+		name       string
+		filename   string
+		wantPrefix string
+		wantSuffix string
+		data       []byte
+	}{
+		{
+			name:       "json model file",
+			filename:   "sample-model.json",
+			wantPrefix: "sample-model-",
+			wantSuffix: ".json",
+			data:       []byte(`{"schemaVersion":"models.meshery.io/v1beta1"}`),
+		},
+		{
+			name:       "issue repro filename",
+			filename:   "cluster_temp_import.json",
+			wantPrefix: "cluster_temp_import-",
+			wantSuffix: ".json",
+			data:       []byte(`{"name":"cluster"}`),
+		},
+		{
+			name:       "yaml model file",
+			filename:   "sample-model.yaml",
+			wantPrefix: "sample-model-",
+			wantSuffix: ".yaml",
+			data:       []byte("name: sample\n"),
+		},
+		{
+			name:       "yml model file",
+			filename:   "sample-model.yml",
+			wantPrefix: "sample-model-",
+			wantSuffix: ".yml",
+			data:       []byte("name: sample\n"),
+		},
+		{
+			name:       "tar archive",
+			filename:   "sample-model.tar",
+			wantPrefix: "sample-model-",
+			wantSuffix: ".tar",
+			data:       []byte("tar-bytes"),
+		},
+		{
+			name:       "gz archive",
+			filename:   "sample-model.gz",
+			wantPrefix: "sample-model-",
+			wantSuffix: ".gz",
+			data:       []byte("gz-bytes"),
+		},
+		{
+			name:       "tgz archive",
+			filename:   "sample-model.tgz",
+			wantPrefix: "sample-model-",
+			wantSuffix: ".tgz",
+			data:       []byte("tgz-bytes"),
+		},
+		{
+			name:       "tar.gz compound archive",
+			filename:   "sample-model.tar.gz",
+			wantPrefix: "sample-model-",
+			wantSuffix: ".tar.gz",
+			data:       []byte("targz-bytes"),
+		},
+		{
+			name:       "tar.tgz compound archive",
+			filename:   "sample-model.tar.tgz",
+			wantPrefix: "sample-model-",
+			wantSuffix: ".tar.tgz",
+			data:       []byte("tartgz-bytes"),
+		},
+		{
+			name:       "uppercase tar.gz compound archive",
+			filename:   "SAMPLE.TAR.GZ",
+			wantPrefix: "SAMPLE-",
+			wantSuffix: ".TAR.GZ",
+			data:       []byte("targz-bytes"),
+		},
+		{
+			name:       "extension only",
+			filename:   ".json",
+			wantPrefix: "",
+			wantSuffix: ".json",
+			data:       []byte(`{}`),
+		},
+		{
+			name:       "no extension",
+			filename:   "sample-model",
+			wantPrefix: "sample-model-",
+			wantSuffix: "",
+			data:       []byte("plain"),
+		},
+		{
+			name:       "wildcard in filename",
+			filename:   "sample*.json",
+			wantPrefix: "sample-",
+			wantSuffix: ".json",
+			data:       []byte(`{}`),
+		},
+	}
+
+	wantDir := filepath.Clean(os.TempDir())
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			path, err := CreateTemp(tc.filename, tc.data)
+			if err != nil {
+				t.Fatalf("CreateTemp(%q) unexpected error: %v", tc.filename, err)
+			}
+			t.Cleanup(func() {
+				_ = os.Remove(path)
+			})
+
+			if gotDir := filepath.Clean(filepath.Dir(path)); gotDir != wantDir {
+				t.Errorf("temp file dir = %q, want %q", gotDir, wantDir)
+			}
+
+			base := filepath.Base(path)
+			if tc.wantPrefix != "" && !strings.HasPrefix(base, tc.wantPrefix) {
+				t.Errorf("temp filename %q does not have prefix %q", base, tc.wantPrefix)
+			}
+			if tc.wantSuffix != "" && !strings.HasSuffix(base, tc.wantSuffix) {
+				t.Errorf("temp filename %q does not have suffix %q", base, tc.wantSuffix)
+			}
+			if strings.Contains(base, "*") {
+				t.Errorf("temp filename %q should not contain '*'", base)
+			}
+
+			gotData, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatalf("reading temp file %q: %v", path, err)
+			}
+			if !bytes.Equal(gotData, tc.data) {
+				t.Errorf("temp file content = %q, want %q", gotData, tc.data)
+			}
+		})
+	}
+}
+
+func TestCreateTemp_MeshkitErrInvalidModelRecognizesExtension(t *testing.T) {
+	tests := []struct {
+		filename string
+		wantCode string
+	}{
+		{filename: "cluster_temp_import.json", wantCode: meshkitFileUtils.ErrInvalidJsonCode},
+		{filename: "sample-model.yaml", wantCode: meshkitFileUtils.ErrInvalidYamlCode},
+		{filename: "sample-model.yml", wantCode: meshkitFileUtils.ErrInvalidYamlCode},
+		{filename: "sample-model.tar", wantCode: meshkitFileUtils.ErrInvalidModelArchiveCode},
+		{filename: "sample-model.tgz", wantCode: meshkitFileUtils.ErrInvalidModelArchiveCode},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.filename, func(t *testing.T) {
+			path, err := CreateTemp(tc.filename, []byte(`{}`))
+			if err != nil {
+				t.Fatalf("CreateTemp(%q) unexpected error: %v", tc.filename, err)
+			}
+			t.Cleanup(func() {
+				_ = os.Remove(path)
+			})
+
+			modelErr := meshkitFileUtils.ErrInvalidModel("import", filepath.Base(path), errors.New("missing schemaVersion"))
+			if gotCode := meshkiterrors.GetCode(modelErr); gotCode != tc.wantCode {
+				t.Errorf("ErrInvalidModel code for %q = %q, want %q (err=%v)", filepath.Base(path), gotCode, tc.wantCode, modelErr)
+			}
+		})
+	}
 }
