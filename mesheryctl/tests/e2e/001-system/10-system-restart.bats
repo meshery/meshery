@@ -5,8 +5,12 @@ setup() {
     _load_bats_libraries
 
     REAL_KUBECONFIG="${KUBECONFIG:-$HOME/.kube/config}"
+    REAL_KUBERNETES_SERVICE_HOST="${KUBERNETES_SERVICE_HOST:-}"
+    REAL_KUBERNETES_SERVICE_PORT="${KUBERNETES_SERVICE_PORT:-}"
     export HOME="$BATS_TEST_TMPDIR"
     export KUBECONFIG="$BATS_TEST_TMPDIR/missing-kubeconfig"
+    # MeshKit checks in-cluster env vars before KUBECONFIG (matching stop_test.go / check_test.go).
+    unset KUBERNETES_SERVICE_HOST KUBERNETES_SERVICE_PORT
 
     config="$BATS_TEST_TMPDIR/config.yaml"
     config_snapshot="$BATS_TEST_TMPDIR/config.snapshot.yaml"
@@ -46,8 +50,19 @@ require_live_k8s_meshery() {
     type -P kubectl >/dev/null || skip "kubectl is required for this test"
 
     export KUBECONFIG="$REAL_KUBECONFIG"
-    deployment_uid="$(meshery_deployment_uid 2>/dev/null)" \
-        || skip "Meshery deployment is unavailable in the meshery namespace"
+    if [[ -n "$REAL_KUBERNETES_SERVICE_HOST" ]]; then
+        export KUBERNETES_SERVICE_HOST="$REAL_KUBERNETES_SERVICE_HOST"
+    fi
+    if [[ -n "$REAL_KUBERNETES_SERVICE_PORT" ]]; then
+        export KUBERNETES_SERVICE_PORT="$REAL_KUBERNETES_SERVICE_PORT"
+    fi
+
+    local lookup_err_file="$BATS_TEST_TMPDIR/kubectl-lookup.err"
+    local lookup_err
+    if ! deployment_uid="$(meshery_deployment_uid 2>"$lookup_err_file")"; then
+        lookup_err="$(awk 'NF { line=$0 } END { print line }' "$lookup_err_file" | tr '\r' ' ' | sed 's/  */ /g; s/^ //; s/ $//')"
+        skip "Meshery deployment is unavailable in the meshery namespace (${lookup_err:-lookup failed})"
+    fi
     [[ -n "$deployment_uid" ]] || skip "Meshery deployment UID is unavailable"
 
     # kubectl merges path lists, but mesheryctl opens KUBECONFIG as one file.
@@ -59,7 +74,7 @@ require_live_k8s_meshery() {
 }
 
 teardown() {
-    rm -f "$BATS_TEST_TMPDIR/active-kubeconfig"
+    rm -f "$BATS_TEST_TMPDIR/active-kubeconfig" "$BATS_TEST_TMPDIR/kubectl-lookup.err"
 }
 
 meshery_deployment_uid() {
@@ -142,8 +157,8 @@ run_restart_with_stdin() {
 
 # bats test_tags=system:restart
 @test "[cut=System][tg=System Management] mesheryctl system restart rejects an unsupported platform" {
-    # Isolate in a separate file because start()'s prepareStartContext writes the
-    # context back to config before checking currCtx.GetPlatform().
+    # Isolate in a separate file because start()'s prepareStartContext rewrites
+    # the config file via UpdateContextInConfig before checking currCtx.GetPlatform().
     local unsupported_config="$BATS_TEST_TMPDIR/unsupported-config.yaml"
     cat > "$unsupported_config" <<'EOF'
 contexts:
@@ -154,7 +169,19 @@ contexts:
 current-context: local
 EOF
     run "$MESHERYCTL_BIN" --config "$unsupported_config" system restart
-    assert_restart_error "the platform invalidplatform is not supported currently"
+    assert_failure 1
+    assert_output --partial "the platform invalidplatform is not supported currently"
+    assert_config_unchanged
+
+    # prepareStartContext re-serializes YAML formatting in-place rather than leaving
+    # bytes identical, so verify the fixture still parses with its context intact.
+    assert_file_exists "$unsupported_config"
+    run "$MESHERYCTL_BIN" --config "$unsupported_config" system context view
+    assert_success
+    assert_output --partial "Current Context: local"
+    assert_output --partial "endpoint: http://localhost:9081"
+    assert_output --partial "platform: invalidplatform"
+    assert_output --partial "provider: Meshery"
 }
 
 # bats test_tags=system:restart
