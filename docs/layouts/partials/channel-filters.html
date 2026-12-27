@@ -1,0 +1,26 @@
+<script>
+  (() => {
+    const matrix = document.currentScript.closest("[data-channel-matrix]");
+    const edge = matrix.querySelector('[data-channel="edge"]');
+    const stable = matrix.querySelector('[data-channel="stable"]');
+
+    function syncChannels(event) {
+      if (!edge.checked && !stable.checked) {
+        // Keep the other channel selected even when the changed channel has no rows.
+        const other = event.target === edge ? stable : edge;
+        other.checked = true;
+      }
+
+      matrix.querySelectorAll(".test-details.edge").forEach(row => {
+        row.classList.toggle("edge_visible", edge.checked);
+      });
+      matrix.querySelectorAll(".test-details.stable").forEach(row => {
+        row.classList.toggle("stable_visible", stable.checked);
+      });
+    }
+
+    edge.addEventListener("change", syncChannels);
+    stable.addEventListener("change", syncChannels);
+    window.addEventListener("pageshow", syncChannels);
+  })();
+</script>
