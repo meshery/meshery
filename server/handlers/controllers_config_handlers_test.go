@@ -1396,3 +1396,179 @@ func TestApplyControllersConfigToConnection_EmbeddedRestartDeferredBehindSlowExi
 		t.Fatalf("expected the redrive to start run 2, got %d runs", got)
 	}
 }
+
+func assertUserUnauthorized(t *testing.T, rec *httptest.ResponseRecorder) {
+	t.Helper()
+	if rec.Code != http.StatusUnauthorized {
+		t.Fatalf("expected 401 for a nil user, got %d; body: %s", rec.Code, rec.Body.String())
+	}
+	var body map[string]string
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+		t.Fatalf("decoding error response: %v", err)
+	}
+	if body["error"] != "user unauthorized" {
+		t.Fatalf("expected %q, got %q", "user unauthorized", body["error"])
+	}
+}
+
+func assertNilProviderError(t *testing.T, rec *httptest.ResponseRecorder) {
+	t.Helper()
+	if rec.Code != http.StatusInternalServerError {
+		t.Fatalf("expected 500 for a nil provider, got %d; body: %s", rec.Code, rec.Body.String())
+	}
+	if decoded := decodeErrorBody(t, rec.Body.Bytes()); decoded.Code != ErrNilProviderCode {
+		t.Fatalf("expected error code %s, got %s", ErrNilProviderCode, decoded.Code)
+	}
+}
+
+func TestUpdateControllersDefaultConfig_NilUser_ReturnsUnauthorized(t *testing.T) {
+	h, provider := newControllersConfigTestHandler(t)
+	req := withToken(httptest.NewRequest(http.MethodPut, "/api/system/controllers/config", strings.NewReader(`{}`)))
+	rec := httptest.NewRecorder()
+
+	h.UpdateControllersDefaultConfig(rec, req, nil, nil, provider)
+
+	assertUserUnauthorized(t, rec)
+}
+
+func TestUpdateControllersDefaultConfig_NilProvider_ReturnsInternalServerError(t *testing.T) {
+	var typedNil *models.DefaultLocalProvider
+	for name, provider := range map[string]models.Provider{"untyped nil": nil, "typed nil": typedNil} {
+		t.Run(name, func(t *testing.T) {
+			h, _ := newControllersConfigTestHandler(t)
+			req := withToken(httptest.NewRequest(http.MethodPut, "/api/system/controllers/config", strings.NewReader(`{}`)))
+			rec := httptest.NewRecorder()
+
+			h.UpdateControllersDefaultConfig(rec, req, nil, testUser(), provider)
+
+			assertNilProviderError(t, rec)
+		})
+	}
+}
+
+func TestUpdateControllersDefaultConfig_NilSystemID_UsesNilUUID(t *testing.T) {
+	h, provider := newControllersConfigTestHandler(t)
+	h.SystemID = nil
+	req := withToken(httptest.NewRequest(http.MethodPut, "/api/system/controllers/config", strings.NewReader(`{}`)))
+	rec := httptest.NewRecorder()
+
+	h.UpdateControllersDefaultConfig(rec, req, nil, testUser(), provider)
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d; body: %s", rec.Code, rec.Body.String())
+	}
+	if len(provider.events) == 0 {
+		t.Fatal("expected the update event to be persisted")
+	}
+	for _, ev := range provider.events {
+		if ev.SystemID != uuid.Nil {
+			t.Fatalf("expected event SystemID to be uuid.Nil, got %s", ev.SystemID)
+		}
+	}
+}
+
+func TestGetConnectionControllersConfig_NilProvider_ReturnsInternalServerError(t *testing.T) {
+	var typedNil *models.DefaultLocalProvider
+	for name, provider := range map[string]models.Provider{"untyped nil": nil, "typed nil": typedNil} {
+		t.Run(name, func(t *testing.T) {
+			h, _ := newControllersConfigTestHandler(t)
+			connID := uuid.Must(uuid.NewV4())
+			req := withToken(httptest.NewRequest(http.MethodGet, "/api/integrations/connections/"+connID.String()+"/controllers/config", nil))
+			req = mux.SetURLVars(req, map[string]string{"connectionId": connID.String()})
+			rec := httptest.NewRecorder()
+
+			h.GetConnectionControllersConfig(rec, req, nil, testUser(), provider)
+
+			assertNilProviderError(t, rec)
+		})
+	}
+}
+
+func TestUpdateConnectionControllersConfig_NilUser_ReturnsUnauthorized(t *testing.T) {
+	h, provider := newControllersConfigTestHandler(t)
+	connID := seedKubernetesConnection(provider, nil)
+	req := withToken(httptest.NewRequest(http.MethodPut, "/api/integrations/connections/"+connID.String()+"/controllers/config", strings.NewReader(`{}`)))
+	req = mux.SetURLVars(req, map[string]string{"connectionId": connID.String()})
+	rec := httptest.NewRecorder()
+
+	h.UpdateConnectionControllersConfig(rec, req, nil, nil, provider)
+
+	assertUserUnauthorized(t, rec)
+}
+
+func TestUpdateConnectionControllersConfig_NilProvider_ReturnsInternalServerError(t *testing.T) {
+	var typedNil *models.DefaultLocalProvider
+	for name, provider := range map[string]models.Provider{"untyped nil": nil, "typed nil": typedNil} {
+		t.Run(name, func(t *testing.T) {
+			h, _ := newControllersConfigTestHandler(t)
+			connID := uuid.Must(uuid.NewV4())
+			req := withToken(httptest.NewRequest(http.MethodPut, "/api/integrations/connections/"+connID.String()+"/controllers/config", strings.NewReader(`{}`)))
+			req = mux.SetURLVars(req, map[string]string{"connectionId": connID.String()})
+			rec := httptest.NewRecorder()
+
+			h.UpdateConnectionControllersConfig(rec, req, nil, testUser(), provider)
+
+			assertNilProviderError(t, rec)
+		})
+	}
+}
+
+// A mode change with no SystemID fails reconciliation, and the failure event
+// used to dereference the nil SystemID and panic.
+func TestUpdateConnectionControllersConfig_NilSystemID_ReportsReconcileFailure(t *testing.T) {
+	h, provider := newControllersConfigTestHandler(t)
+	h.SystemID = nil
+	connID := seedKubernetesConnection(provider, nil)
+	req := withToken(httptest.NewRequest(http.MethodPut, "/api/integrations/connections/"+connID.String()+"/controllers/config", strings.NewReader(`{"operator":{"deploymentMode":"embedded"}}`)))
+	req = mux.SetURLVars(req, map[string]string{"connectionId": connID.String()})
+	rec := httptest.NewRecorder()
+
+	h.UpdateConnectionControllersConfig(rec, req, nil, testUser(), provider)
+
+	if rec.Code != http.StatusInternalServerError {
+		t.Fatalf("expected 500 from the failed reconciliation, got %d; body: %s", rec.Code, rec.Body.String())
+	}
+	if decoded := decodeErrorBody(t, rec.Body.Bytes()); decoded.Code != ErrMeshsyncReconcileCode {
+		t.Fatalf("expected error code %s, got %s", ErrMeshsyncReconcileCode, decoded.Code)
+	}
+	if len(provider.events) == 0 {
+		t.Fatal("expected the reconcile failure event to be persisted")
+	}
+	for _, ev := range provider.events {
+		if ev.SystemID != uuid.Nil {
+			t.Fatalf("expected event SystemID to be uuid.Nil, got %s", ev.SystemID)
+		}
+	}
+}
+
+// With no SystemID the inherited mode reconcile fails, and its failure event
+// used to dereference the nil SystemID inside the re-apply goroutine, where a
+// panic is not recovered and stops the server.
+func TestReapplyControllersConfigToTrackedConnections_NilSystemID_UsesNilUUID(t *testing.T) {
+	s := newTrackedControllersConfigTestSetup(t, connections.MeshsyncDeploymentModeOperator)
+	s.machineCtx.SetDisconnected(true)
+	s.handler.SystemID = nil
+
+	embeddedMode := controllersconfig.MesheryOperatorConfigDeploymentMode(connections.MeshsyncDeploymentModeEmbedded)
+	defaults := &controllersconfig.MesheryControllersConfig{
+		Operator: &controllersconfig.MesheryOperatorConfig{DeploymentMode: &embeddedMode},
+	}
+	if err := models.SaveControllersConfigDefaults(s.handler.dbHandler, defaults); err != nil {
+		t.Fatalf("failed to save server defaults: %v", err)
+	}
+	s.provider.stored[s.connID].Metadata = core.Map{
+		connections.MeshsyncDeploymentModeMetadataKey: string(connections.MeshsyncDeploymentModeOperator),
+	}
+
+	s.handler.reapplyControllersConfigToTrackedConnections("test-token", s.userID, s.provider)
+
+	persisted := s.provider.snapshot()
+	if len(persisted) == 0 {
+		t.Fatal("expected the reconcile failure event to be persisted")
+	}
+	for _, ev := range persisted {
+		if ev.SystemID != uuid.Nil {
+			t.Fatalf("expected event SystemID to be uuid.Nil, got %s", ev.SystemID)
+		}
+	}
+}
