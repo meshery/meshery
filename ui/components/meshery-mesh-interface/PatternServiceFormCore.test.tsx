@@ -51,6 +51,7 @@ vi.mock('../performance/helper', () => ({
 
 import PatternServiceFormCore from './PatternServiceFormCore';
 import { sanitizeNumericArrayItems } from './helpers';
+import { EVENT_TYPES } from '../../lib/event-types';
 
 const workloadSchema = {
   _internal: { patternAttributeName: 'attr-name' },
@@ -499,7 +500,10 @@ describe('PatternServiceFormCore', () => {
     expect(() => reference.current.submit((settings: any) => ({ settings }))).not.toThrow();
     expect(consoleError).toHaveBeenCalledWith('error while submitting form-data', failure);
     expect(notify).toHaveBeenCalledWith(
-      expect.objectContaining({ message: 'Failed to submit the form' }),
+      expect.objectContaining({
+        message: 'Failed to submit the form',
+        event_type: EVENT_TYPES.ERROR,
+      }),
     );
   });
 });
