@@ -5,12 +5,7 @@ import fetchControlPlanes from '@/graphql/queries/ControlPlanesQuery';
 import { getK8sClusterIdsFromCtxId } from '../../utils/multi-ctx';
 import { useNotification } from '../../utils/hooks/useNotification';
 import { EVENT_TYPES } from '../../lib/event-types';
-import {
-  buildPerformanceRunUrl,
-  generateTestName,
-  generateUUID,
-  isValidLoadTestDuration,
-} from './helper';
+import { buildPerformanceRunUrl, generateTestName, generateUUID } from './helper';
 
 import { Keys } from '@meshery/schemas/permissions';
 import DefaultError from '@/components/general/error-404/index';
@@ -22,7 +17,7 @@ import { getMeshModels } from '@/api/meshmodel';
 import { useDispatch, useSelector } from 'react-redux';
 import { updateProgress } from '@/store/slices/mesheryUi';
 import { updateLoadTest } from '@/store/slices/prefTest';
-import { normalizeLoadTestPrefs } from '../../lib/load-test-prefs';
+import { isValidLoadTestDuration, normalizeLoadTestPrefs } from '../../lib/load-test-prefs';
 import PerformanceForm from './PerformanceForm';
 import PerformanceFormActions from './PerformanceFormActions';
 import PerformanceTestResults from './PerformanceTestResults';
@@ -170,9 +165,9 @@ const MesheryPerformanceComponent_ = (props) => {
       return;
     }
 
+    // Keep the form open, as for a missing URL, so the duration error stays visible.
     if (!isValidLoadTestDuration(tState)) {
       setTError('error-autocomplete-value');
-      closeModal && closeModal();
       return;
     }
 
@@ -186,6 +181,12 @@ const MesheryPerformanceComponent_ = (props) => {
   };
 
   const submitProfile = (cb) => {
+    // Save Profile comes here without handleSubmit, and a profile saved with a
+    // duration the server cannot parse fails on every later run.
+    if (!isValidLoadTestDuration(tState)) {
+      setTError('error-autocomplete-value');
+      return;
+    }
     const profile = generatePerformanceProfile({
       name: profileNameState,
       loadGenerator: loadGeneratorState,
