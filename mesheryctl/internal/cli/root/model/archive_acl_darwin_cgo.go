@@ -34,12 +34,7 @@ static int archive_acl_copy(int src, int dst) {
     return ok ? 0 : -1;
 }
 static int archive_acl_delete(int fd) {
-    filesec_t sec = filesec_init();
-    if (sec == NULL) return -1;
-    int result = filesec_set_property(sec, FILESEC_ACL, FILESEC_REMOVE_ACL);
-    if (result == 0) result = fchmodx_np(fd, sec);
-    filesec_free(sec);
-    return result;
+    return acl_delete_fd_np(fd, ACL_TYPE_EXTENDED);
 }
 */
 import "C"
