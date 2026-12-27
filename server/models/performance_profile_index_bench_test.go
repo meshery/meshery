@@ -70,7 +70,7 @@ func BenchmarkPerformanceProfileIndex(b *testing.B) {
 					b.ReportAllocs()
 					b.ResetTimer()
 					for i := 0; i < b.N; i++ {
-						if _, err := results.GetResults(0, 25, ids[0], nil); err != nil {
+						if _, err := results.GetResults(0, 25, "", "", ids[0], nil); err != nil {
 							b.Fatal(err)
 						}
 					}

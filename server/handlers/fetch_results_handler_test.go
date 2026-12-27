@@ -596,3 +596,63 @@ func TestFetchSingleSmiResultHandler_Success(t *testing.T) {
 		t.Errorf("unexpected body: %s", rec.Body.String())
 	}
 }
+
+func TestFetchResultsHandler_InvalidPagination_ReturnsBadRequest(t *testing.T) {
+	cases := []struct {
+		name     string
+		query    string
+		provider error
+	}{
+		{"page", "page=-1", models.ErrPageNumber(fmt.Errorf("bad page"))},
+		{"pagesize", "pagesize=abc", models.ErrPageSize(fmt.Errorf("bad pagesize"))},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newTestHandler(t, map[string]models.Provider{}, "")
+			provider := &mockFetchResultsProvider{
+				DefaultLocalProvider: &models.DefaultLocalProvider{},
+				fetchResultsFn: func(tokenVal, page, pageSize, search, order, profileID string) ([]byte, error) {
+					return nil, tc.provider
+				},
+			}
+			validProfileID := uuid.Must(uuid.NewV4()).String()
+			req := httptest.NewRequest(http.MethodGet, "/api/user/performance/profiles/"+validProfileID+"/results?"+tc.query, nil)
+			req = mux.SetURLVars(req, map[string]string{"id": validProfileID})
+			req = req.WithContext(context.WithValue(req.Context(), models.TokenCtxKey, "valid-token"))
+			rec := httptest.NewRecorder()
+
+			h.FetchResultsHandler(rec, req, nil, nil, provider)
+
+			if rec.Code != http.StatusBadRequest {
+				t.Fatalf("expected 400 Bad Request, got %d (body: %s)", rec.Code, rec.Body.String())
+			}
+		})
+	}
+}
+
+func TestFetchResultsHandler_ForwardsSearchAndOrder(t *testing.T) {
+	h := newTestHandler(t, map[string]models.Provider{}, "")
+	var gotSearch, gotOrder string
+	provider := &mockFetchResultsProvider{
+		DefaultLocalProvider: &models.DefaultLocalProvider{},
+		fetchResultsFn: func(tokenVal, page, pageSize, search, order, profileID string) ([]byte, error) {
+			gotSearch = search
+			gotOrder = order
+			return []byte(`{"results":[],"totalCount":0}`), nil
+		},
+	}
+	validProfileID := uuid.Must(uuid.NewV4()).String()
+	req := httptest.NewRequest(http.MethodGet, "/api/user/performance/profiles/"+validProfileID+"/results?search=fortio&order=name%20desc", nil)
+	req = mux.SetURLVars(req, map[string]string{"id": validProfileID})
+	req = req.WithContext(context.WithValue(req.Context(), models.TokenCtxKey, ""))
+	rec := httptest.NewRecorder()
+
+	h.FetchResultsHandler(rec, req, nil, nil, provider)
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200 OK, got %d (body: %s)", rec.Code, rec.Body.String())
+	}
+	if gotSearch != "fortio" || gotOrder != "name desc" {
+		t.Fatalf("got search=%q order=%q, want search=%q order=%q", gotSearch, gotOrder, "fortio", "name desc")
+	}
+}
