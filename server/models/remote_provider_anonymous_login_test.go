@@ -192,6 +192,48 @@ func TestRedactURLErrors(t *testing.T) {
 			t.Fatalf("expected %q, got %q", want, got)
 		}
 	})
+
+	t.Run("longer nested url is replaced before shorter prefix", func(t *testing.T) {
+		longURL := "https://alice:s3cret@cloud.meshery.io/api/user?token=xyz"
+		shortURL := "https://alice:s3cret@cloud.meshery.io/api"
+		inner := &url.Error{
+			Op:  http.MethodGet,
+			URL: longURL,
+			Err: errors.New("failed request to " + longURL),
+		}
+		outer := &url.Error{
+			Op:  http.MethodPost,
+			URL: shortURL,
+			Err: fmt.Errorf("redirect failed: %w", inner),
+		}
+		message := ErrUnreachableRemoteProvider(redactURLErrors(outer)).Error()
+		for _, leaked := range []string{"alice", "s3cret", "/api", "/user", "token=xyz"} {
+			if strings.Contains(message, leaked) {
+				t.Fatalf("error message %q leaked %q", message, leaked)
+			}
+		}
+		if !strings.Contains(message, "https://cloud.meshery.io") {
+			t.Fatalf("error message %q should retain safe origin", message)
+		}
+	})
+
+	t.Run("port-only authority uses placeholder", func(t *testing.T) {
+		rawURL := "https://alice:s3cret@:8080/secret"
+		err := &url.Error{
+			Op:  http.MethodPost,
+			URL: rawURL,
+			Err: errors.New("dial failed for " + rawURL),
+		}
+		message := ErrUnreachableRemoteProvider(redactURLErrors(err)).Error()
+		for _, leaked := range []string{"alice", "s3cret", ":8080", "/secret", "https://:8080"} {
+			if strings.Contains(message, leaked) {
+				t.Fatalf("error message %q leaked %q", message, leaked)
+			}
+		}
+		if !strings.Contains(message, redactedProviderURLPlaceholder) {
+			t.Fatalf("error message %q should use placeholder %q", message, redactedProviderURLPlaceholder)
+		}
+	})
 }
 
 // The rejected provider URL must fail closed with the error redirect and, for

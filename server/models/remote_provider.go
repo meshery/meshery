@@ -890,7 +890,7 @@ func safeProviderOrigin(u *url.URL) string {
 		return redactedProviderURLPlaceholder
 	}
 	scheme := strings.ToLower(u.Scheme)
-	if (scheme != "http" && scheme != "https") || u.Host == "" {
+	if (scheme != "http" && scheme != "https") || u.Hostname() == "" {
 		return redactedProviderURLPlaceholder
 	}
 	return scheme + "://" + u.Host
@@ -904,7 +904,12 @@ func redactedProviderOrigin(raw string) string {
 	return safeProviderOrigin(parsed)
 }
 
-func collectRedactedURLs(err error, replacements *[]string) {
+type redactedURLReplacement struct {
+	old string
+	new string
+}
+
+func collectRedactedURLs(err error, replacements *[]redactedURLReplacement) {
 	if err == nil {
 		return
 	}
@@ -915,8 +920,8 @@ func collectRedactedURLs(err error, replacements *[]string) {
 			urlErr.URL = redacted
 			if orig != "" {
 				*replacements = append(*replacements,
-					strconv.Quote(orig), strconv.Quote(redacted),
-					orig, redacted,
+					redactedURLReplacement{old: strconv.Quote(orig), new: strconv.Quote(redacted)},
+					redactedURLReplacement{old: orig, new: redacted},
 				)
 			}
 		}
@@ -935,12 +940,19 @@ func redactURLErrors(err error) error {
 	if err == nil {
 		return nil
 	}
-	var replacements []string
+	var replacements []redactedURLReplacement
 	collectRedactedURLs(err, &replacements)
 	if len(replacements) == 0 {
 		return err
 	}
-	return errors.New(strings.NewReplacer(replacements...).Replace(err.Error()))
+	slices.SortStableFunc(replacements, func(a, b redactedURLReplacement) int {
+		return len(b.old) - len(a.old)
+	})
+	args := make([]string, 0, len(replacements)*2)
+	for _, replacement := range replacements {
+		args = append(args, replacement.old, replacement.new)
+	}
+	return errors.New(strings.NewReplacer(args...).Replace(err.Error()))
 }
 
 func isLoopbackProviderHost(host string) bool {
