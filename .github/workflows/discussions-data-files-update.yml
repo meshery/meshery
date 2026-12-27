@@ -23,10 +23,6 @@ jobs:
         with:
           ref: master
           token: ${{ secrets.MESHERY_CI }}
-      # Sync before generating so master's latest data is what the feeds are
-      # compared against; with no local changes yet, nothing needs stashing.
-      - name: Pull changes from remote
-        run: git pull --rebase origin master
 
       - name: Fetch and validate discussion tag feeds
         shell: bash
@@ -65,7 +61,10 @@ jobs:
             docs/data/discuss/mesheryctl.json
           commit-message: "[Docs] Refresh discussion feeds"
           title: "[Docs] Refresh discussion feeds"
+          labels: area/docs
           body: |
             [Docs] Refresh discussion feeds from the latest successful generation on master.
+
+            Daily scheduled runs refresh `automation/discussions` until this PR is merged; discussion feeds stay stale on `master` in the meantime.
 
             Workflow run: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
