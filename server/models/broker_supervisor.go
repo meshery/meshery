@@ -162,7 +162,7 @@ type brokerStartupRetry struct {
 	lifecycle context.Context
 	ctx       context.Context
 	cancel    context.CancelFunc
-	contextID string
+	identity  controllerHandlerIdentity
 	attach    func(*brokerStartupInputs) bool // Updated under meshsyncMutex.
 }
 
@@ -196,9 +196,9 @@ func (mch *MesheryControllersHelper) stopForeignBrokerStartupRetryLocked(lifecyc
 // becoming ready.
 // A pending retry of the same lifecycle keeps running and takes the latest attach.
 // The caller holds meshsyncMutex and has called stopForeignBrokerStartupRetryLocked.
-func (mch *MesheryControllersHelper) startBrokerStartupRetryLocked(lifecycle context.Context, contextID string, attach func(*brokerStartupInputs) bool) {
+func (mch *MesheryControllersHelper) startBrokerStartupRetryLocked(lifecycle context.Context, identity controllerHandlerIdentity, attach func(*brokerStartupInputs) bool) {
 	if pending := mch.brokerStartupRetry; pending != nil {
-		pending.contextID = contextID
+		pending.identity = identity
 		pending.attach = attach
 		return
 	}
@@ -210,7 +210,7 @@ func (mch *MesheryControllersHelper) startBrokerStartupRetryLocked(lifecycle con
 		lifecycle: lifecycle,
 		ctx:       ctx,
 		cancel:    cancel,
-		contextID: contextID,
+		identity:  identity,
 		attach:    attach,
 	}
 	mch.brokerStartupRetry = pending
@@ -251,10 +251,10 @@ func (mch *MesheryControllersHelper) retryBrokerStartup(pending *brokerStartupRe
 	}
 
 	mch.meshsyncMutex.Lock()
-	retryCtxID := pending.contextID
+	retryIdentity := pending.identity
 	mch.meshsyncMutex.Unlock()
 
-	controller := mch.attachedControllerHandlerFor(MesheryBroker, K8sContext{ID: retryCtxID})
+	controller := mch.brokerHandlerForRetry(retryIdentity)
 	if controller == nil {
 		return true
 	}
@@ -274,7 +274,7 @@ func (mch *MesheryControllersHelper) retryBrokerStartup(pending *brokerStartupRe
 	if mch.brokerStartupRetry != pending || pending.ctx.Err() != nil {
 		return false
 	}
-	if pending.contextID != retryCtxID || mch.attachedControllerHandlerFor(MesheryBroker, K8sContext{ID: retryCtxID}) != controller {
+	if !pending.identity.equal(retryIdentity) || mch.brokerHandlerForRetry(retryIdentity) != controller {
 		return true
 	}
 	if pending.attach(&inputs) {

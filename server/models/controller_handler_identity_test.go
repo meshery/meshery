@@ -267,8 +267,8 @@ func TestRemoveMeshSyncDataHandler_PreservesMismatchedBrokerStartupRetry(t *test
 	if pending == nil {
 		t.Fatal("expected brokerStartupRetry to be active for ctx-b")
 	}
-	if pending.contextID != "ctx-b" {
-		t.Fatalf("brokerStartupRetry.contextID = %q, want %q", pending.contextID, "ctx-b")
+	if pending.identity.contextID != "ctx-b" {
+		t.Fatalf("brokerStartupRetry.identity.contextID = %q, want %q", pending.identity.contextID, "ctx-b")
 	}
 
 	mch.RemoveMeshSyncDataHandler(context.Background(), "ctx-a")
@@ -297,18 +297,36 @@ func TestRemoveMeshSyncDataHandler_PreservesMismatchedBrokerStartupRetry(t *test
 }
 
 func TestRetryBrokerStartup_SkipsMismatchedClusterBrokerHandler(t *testing.T) {
+	idA := core.Uuid(uuid.Must(uuid.NewV4()))
+	idB := core.Uuid(uuid.Must(uuid.NewV4()))
+	ctxA := K8sContext{
+		ID:                 "ctx-a",
+		Name:               "cluster-a",
+		Server:             "https://cluster-a.example.invalid:6443",
+		KubernetesServerID: &idA,
+	}
+	ctxB := K8sContext{
+		ID:                 "ctx-b",
+		Name:               "cluster-b",
+		Server:             "https://cluster-b.example.invalid:6443",
+		KubernetesServerID: &idB,
+	}
+	ctxASameIDMoved := K8sContext{
+		ID:                 "ctx-a",
+		Name:               "cluster-a",
+		Server:             "https://cluster-a.example.invalid:6443",
+		KubernetesServerID: &idB,
+	}
+
 	mch, brokerA, dialer := supervisedConnection(t)
 	brokerA.recreate(oldBrokerEndpoint, "")
 	brokerB := &liveBroker{endpoint: newBrokerEndpoint, token: "ready-token", acceptedToken: "ready-token"}
-	mch.ctxControllerIdentity = controllerHandlerIdentity{
-		contextID: "ctx-a",
-		server:    "https://cluster-a.example.invalid:6443",
-	}
+	mch.ctxControllerIdentity = newControllerHandlerIdentity(ctxA)
 
 	lifecycle, stop := context.WithCancel(context.Background())
 	defer stop()
 	ctx := WithLifecycleContext(context.Background(), lifecycle)
-	mch.AddMeshsyncDataHandlers(ctx, K8sContext{ID: "ctx-a", Name: "cluster-a"}, uuid.Nil, uuid.Nil, nil)
+	mch.AddMeshsyncDataHandlers(ctx, ctxA, uuid.Nil, uuid.Nil, nil)
 
 	mch.meshsyncMutex.Lock()
 	pending := mch.brokerStartupRetry
@@ -319,10 +337,7 @@ func TestRetryBrokerStartup_SkipsMismatchedClusterBrokerHandler(t *testing.T) {
 
 	mch.ctrlMu.Lock()
 	mch.ctxControllerHandlers = map[MesheryController]controllers.IMesheryController{MesheryBroker: brokerB}
-	mch.ctxControllerIdentity = controllerHandlerIdentity{
-		contextID: "ctx-b",
-		server:    "https://cluster-b.example.invalid:6443",
-	}
+	mch.ctxControllerIdentity = newControllerHandlerIdentity(ctxB)
 	mch.ctrlMu.Unlock()
 
 	if !mch.retryBrokerStartup(pending) {
@@ -335,12 +350,65 @@ func TestRetryBrokerStartup_SkipsMismatchedClusterBrokerHandler(t *testing.T) {
 		t.Fatal("expected no MeshSync handler attached for mismatched retryBrokerStartup")
 	}
 
-	mch.AddMeshsyncDataHandlers(ctx, K8sContext{ID: "ctx-a", Name: "cluster-a"}, uuid.Nil, uuid.Nil, nil)
+	mch.ctrlMu.Lock()
+	mch.ctxControllerIdentity = newControllerHandlerIdentity(ctxASameIDMoved)
+	mch.ctrlMu.Unlock()
+	if !mch.retryBrokerStartup(pending) {
+		t.Fatal("expected same-contextID moved retryBrokerStartup to keep waiting")
+	}
 	if opened := dialer.opened(); len(opened) != 0 {
-		t.Fatalf("expected mismatched AddMeshsyncDataHandlers not to dial cluster B broker, opened %d", len(opened))
+		t.Fatalf("expected same-contextID moved retryBrokerStartup not to dial cluster B broker, opened %d", len(opened))
+	}
+
+	mch.meshsyncMutex.Lock()
+	pending.identity = controllerHandlerIdentity{}
+	mch.meshsyncMutex.Unlock()
+	if !mch.retryBrokerStartup(pending) {
+		t.Fatal("expected empty retry identity to be refused when handler identity is set")
+	}
+	if opened := dialer.opened(); len(opened) != 0 {
+		t.Fatalf("expected empty retry identity not to dial cluster B broker, opened %d", len(opened))
+	}
+
+	mch.ctrlMu.Lock()
+	mch.ctxControllerIdentity = newControllerHandlerIdentity(ctxB)
+	mch.ctrlMu.Unlock()
+	mch.meshsyncMutex.Lock()
+	pending.identity = newControllerHandlerIdentity(ctxB)
+	mch.meshsyncMutex.Unlock()
+
+	mch.AddMeshsyncDataHandlers(ctx, ctxA, uuid.Nil, uuid.Nil, nil)
+	mch.meshsyncMutex.Lock()
+	afterForeign := mch.brokerStartupRetry
+	afterIdentity := afterForeign.identity
+	mch.meshsyncMutex.Unlock()
+	if afterForeign != pending || pending.ctx.Err() != nil {
+		t.Fatal("foreign AddMeshsyncDataHandlers stopped ctx-b brokerStartupRetry")
+	}
+	if !afterIdentity.equal(newControllerHandlerIdentity(ctxB)) {
+		t.Fatalf("foreign AddMeshsyncDataHandlers overwrote pending identity: got %+v, want %+v", afterIdentity, newControllerHandlerIdentity(ctxB))
+	}
+	if opened := dialer.opened(); len(opened) != 0 {
+		t.Fatalf("expected foreign AddMeshsyncDataHandlers not to dial cluster B broker, opened %d", len(opened))
 	}
 	if mch.GetMeshSyncDataHandlersForEachContext() != nil {
-		t.Fatal("expected no MeshSync handler attached for mismatched AddMeshsyncDataHandlers")
+		t.Fatal("expected no MeshSync handler attached for foreign AddMeshsyncDataHandlers")
+	}
+
+	mch.ctrlMu.Lock()
+	mch.ctxControllerHandlers = nil
+	mch.ctxControllerIdentity = controllerHandlerIdentity{}
+	mch.ctrlMu.Unlock()
+	mch.AddMeshsyncDataHandlers(ctx, ctxA, uuid.Nil, uuid.Nil, nil)
+	mch.meshsyncMutex.Lock()
+	afterForeignNoHandlers := mch.brokerStartupRetry
+	afterNoHandlersIdentity := afterForeignNoHandlers.identity
+	mch.meshsyncMutex.Unlock()
+	if afterForeignNoHandlers != pending || pending.ctx.Err() != nil {
+		t.Fatal("foreign AddMeshsyncDataHandlers with nil handlers stopped ctx-b brokerStartupRetry")
+	}
+	if !afterNoHandlersIdentity.equal(newControllerHandlerIdentity(ctxB)) {
+		t.Fatalf("foreign AddMeshsyncDataHandlers with nil handlers overwrote pending identity: got %+v, want %+v", afterNoHandlersIdentity, newControllerHandlerIdentity(ctxB))
 	}
 }
 

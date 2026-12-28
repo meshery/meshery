@@ -110,6 +110,19 @@ func (id controllerHandlerIdentity) isEmpty() bool {
 	return id.contextID == "" && id.server == "" && id.serverID == nil
 }
 
+func (id controllerHandlerIdentity) equal(other controllerHandlerIdentity) bool {
+	if id.contextID != other.contextID || id.server != other.server {
+		return false
+	}
+	if id.serverID == nil && other.serverID == nil {
+		return true
+	}
+	if id.serverID == nil || other.serverID == nil {
+		return false
+	}
+	return *id.serverID == *other.serverID
+}
+
 func (id controllerHandlerIdentity) matches(k8sctx K8sContext) bool {
 	// Leave identity unset compatible with tests that populate
 	// ctxControllerHandlers directly without calling AddCtxControllerHandlers.
@@ -511,6 +524,26 @@ func (mch *MesheryControllersHelper) AddMeshsyncDataHandlers(ctx context.Context
 		return mch
 	}
 	mch.stopForeignBrokerStartupRetryLocked(lifecycle)
+	if mch.meshsyncDeploymentMode == connections.MeshsyncDeploymentModeOperator {
+		mch.ctrlMu.RLock()
+		handlersAttached := mch.ctxControllerHandlers != nil
+		ctrlIdentity := mch.ctxControllerIdentity
+		mch.ctrlMu.RUnlock()
+		if handlersAttached && !ctrlIdentity.matches(k8scontext) {
+			if mch.log != nil {
+				mch.log.Warnf("MesheryControllersHelper::AddMeshsyncDataHandlers skipping foreign contextID=%s server=%s (attached to contextID=%s server=%s)",
+					k8scontext.ID, k8scontext.Server, ctrlIdentity.contextID, ctrlIdentity.server)
+			}
+			return mch
+		}
+		if !handlersAttached && mch.brokerStartupRetry != nil && !mch.brokerStartupRetry.identity.isEmpty() && !mch.brokerStartupRetry.identity.matches(k8scontext) {
+			if mch.log != nil {
+				mch.log.Warnf("MesheryControllersHelper::AddMeshsyncDataHandlers skipping foreign contextID=%s server=%s (pending retry for contextID=%s server=%s)",
+					k8scontext.ID, k8scontext.Server, mch.brokerStartupRetry.identity.contextID, mch.brokerStartupRetry.identity.server)
+			}
+			return mch
+		}
+	}
 	if mch.brokerStartupRetry == nil {
 		mch.brokerStartFailureReported = false
 	}
@@ -521,7 +554,7 @@ func (mch *MesheryControllersHelper) AddMeshsyncDataHandlers(ctx context.Context
 		return mch.addMeshsyncDataHandlersLocked(detached, k8scontext, userID, mesheryInstanceID, provider, inputs)
 	}
 	if mch.addMeshsyncDataHandlersLocked(ctx, k8scontext, userID, mesheryInstanceID, provider, nil) {
-		mch.startBrokerStartupRetryLocked(lifecycle, k8scontext.ID, attach)
+		mch.startBrokerStartupRetryLocked(lifecycle, newControllerHandlerIdentity(k8scontext), attach)
 	} else {
 		// The synchronous attempt settled the attachment. Cancel the timer
 		// before it probes readiness again.
@@ -1272,10 +1305,10 @@ func (mch *MesheryControllersHelper) RemoveMeshSyncDataHandler(ctx context.Conte
 			}
 			return
 		}
-		if mch.brokerStartupRetry != nil && mch.brokerStartupRetry.contextID != "" && mch.brokerStartupRetry.contextID != contextID {
+		if mch.brokerStartupRetry != nil && mch.brokerStartupRetry.identity.contextID != "" && mch.brokerStartupRetry.identity.contextID != contextID {
 			if mch.log != nil {
 				mch.log.Warnf("MesheryControllersHelper::RemoveMeshSyncDataHandler skipping removal for contextID = %s; broker startup retry belongs to contextID = %s",
-					contextID, mch.brokerStartupRetry.contextID)
+					contextID, mch.brokerStartupRetry.identity.contextID)
 			}
 			return
 		}
@@ -1796,6 +1829,18 @@ func (mch *MesheryControllersHelper) attachedControllerHandlerFor(ctrl MesheryCo
 		return nil
 	}
 	return mch.ctxControllerHandlers[ctrl]
+}
+
+func (mch *MesheryControllersHelper) brokerHandlerForRetry(retryIdentity controllerHandlerIdentity) controllers.IMesheryController {
+	mch.ctrlMu.RLock()
+	defer mch.ctrlMu.RUnlock()
+	if mch.ctxControllerHandlers == nil {
+		return nil
+	}
+	if !mch.ctxControllerIdentity.isEmpty() && (retryIdentity.isEmpty() || !mch.ctxControllerIdentity.equal(retryIdentity)) {
+		return nil
+	}
+	return mch.ctxControllerHandlers[MesheryBroker]
 }
 
 // operatorInstallTarget returns the handler to install the Meshery Operator
