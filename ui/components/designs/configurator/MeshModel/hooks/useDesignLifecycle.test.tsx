@@ -18,7 +18,11 @@ function definition(overrides: Record<string, unknown> = {}) {
   return {
     schemaVersion: 'components.meshery.io/v1beta1',
     version: 'v1.0.0',
-    component: { kind: 'VirtualService', version: 'networking.istio.io/v1alpha3', schema: '{}' },
+    component: {
+      kind: 'VirtualService',
+      version: 'networking.istio.io/v1alpha3',
+      schema: '{}',
+    },
     model: {
       name: 'istio-base',
       registrant: { kind: 'github' },
@@ -32,12 +36,14 @@ function definition(overrides: Record<string, unknown> = {}) {
 function saveWith(componentDefinition: Record<string, unknown>) {
   const { result } = renderHook(() => useDesignLifecycle());
   const formReference = { current: { referKey: 'ref-1' } };
+
   act(() => {
     result.current.onSettingsChange(
       componentDefinition,
       formReference,
     )({ name: 'reviews', namespace: 'default', labels: {}, annotations: {}, spec: {} });
   });
+
   return result.current.designJson.components[0];
 }
 
@@ -62,6 +68,7 @@ describe('useDesignLifecycle onSettingsChange', () => {
 
     expect(saved.component).toEqual(plain.component);
   });
+
   it('preserves the component name in configuration metadata', () => {
     const saved = saveWith(definition());
 
@@ -107,6 +114,39 @@ describe('useDesignLifecycle onSettingsChange', () => {
           },
         },
       ],
+    });
+  });
+
+  it('preserves the component name when form data includes metadata', () => {
+    const { result } = renderHook(() => useDesignLifecycle());
+    const formReference = { current: { referKey: 'ref-1' } };
+
+    act(() => {
+      result.current.onSettingsChange(
+        definition(),
+        formReference,
+      )({
+        name: 'reviews',
+        namespace: 'default',
+        metadata: {
+          name: 'stale-name',
+          annotations: {
+            description: 'Reviews service',
+          },
+        },
+        spec: {},
+      });
+    });
+
+    const saved = result.current.designJson.components[0];
+
+    expect(saved.displayName).toBe('reviews');
+    expect(saved.configuration.metadata).toMatchObject({
+      name: 'reviews',
+      namespace: 'default',
+      annotations: {
+        description: 'Reviews service',
+      },
     });
   });
 });

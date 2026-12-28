@@ -81,13 +81,14 @@ export default function useDesignLifecycle() {
           registrant: modelRegistrant,
         },
         configuration: {
-          metadata: {
-            name,
-            labels,
-            annotations,
-            namespace,
-          },
           ...configuration,
+          metadata: {
+            ...configuration.metadata,
+            name,
+            labels: labels ?? configuration.metadata?.labels,
+            annotations: annotations ?? configuration.metadata?.annotations,
+            namespace: namespace ?? configuration.metadata?.namespace,
+          },
         },
       };
       setDesignJson((prev) => {
