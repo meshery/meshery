@@ -295,6 +295,32 @@ func Test_importPattern_EmptyResponseCollection(t *testing.T) {
 	t.Logf("structured error returned instead of panicking: %v", err)
 }
 
+func Test_importPatternAcceptsSavedDesignIDAndNameWithoutPatternFile(t *testing.T) {
+	testContext := utils.InitTestEnvironment(t)
+	_ = utils.SetupMeshkitLoggerTesting(t, false)
+	defer utils.StopMockery(t)
+	defer resetVariables()
+
+	utils.TokenFlag = utils.GetToken(t)
+	httpmock.RegisterResponder(
+		"POST",
+		testContext.BaseURL+"/api/pattern/import",
+		httpmock.NewStringResponder(
+			http.StatusOK,
+			`[{"id":"3817ec9a-1d83-4f6f-9154-0fd4408ba9f0","name":"standalone"}]`,
+		),
+	)
+
+	imported, err := importPattern("fixtures/sampleDesign.golden", testContext.BaseURL+"/api/pattern/import")
+	assert.NoError(t, err)
+	if assert.NotNil(t, imported) {
+		assert.Equal(t, "standalone", imported.Name)
+		if assert.NotNil(t, imported.ID) {
+			assert.Equal(t, "3817ec9a-1d83-4f6f-9154-0fd4408ba9f0", imported.ID.String())
+		}
+	}
+}
+
 func mapKeys(m map[string]interface{}) []string {
 	keys := make([]string, 0, len(m))
 	for k := range m {
