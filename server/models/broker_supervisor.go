@@ -295,6 +295,23 @@ func (mch *MesheryControllersHelper) stopBrokerStartupRetryLocked() {
 	}
 }
 
+func (mch *MesheryControllersHelper) reconcileBrokerStartupRetryIdentity(prevIdentity, newIdentity controllerHandlerIdentity) {
+	mch.meshsyncMutex.Lock()
+	defer mch.meshsyncMutex.Unlock()
+	pending := mch.brokerStartupRetry
+	if pending == nil || pending.identity.equal(newIdentity) || (!prevIdentity.isEmpty() && !prevIdentity.equal(pending.identity)) {
+		return
+	}
+	if !prevIdentity.isEmpty() && prevIdentity.equal(pending.identity) &&
+		pending.identity.contextID == newIdentity.contextID &&
+		pending.identity.server == newIdentity.server &&
+		pending.identity.serverID == nil && newIdentity.serverID != nil {
+		pending.identity = newIdentity
+		return
+	}
+	mch.stopBrokerStartupRetryLocked()
+}
+
 // superviseBroker records target as the attached connection's and starts its
 // supervisor. The caller holds meshsyncMutex.
 func (mch *MesheryControllersHelper) superviseBroker(target *brokerTarget, k8scontext K8sContext, userID core.Uuid, reattach func()) {

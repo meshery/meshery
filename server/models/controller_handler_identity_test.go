@@ -252,7 +252,13 @@ func TestRemoveMeshSyncDataHandler_PreservesMismatchedBrokerStartupRetry(t *test
 	defer stop()
 	ctx := WithLifecycleContext(context.Background(), lifecycle)
 
+	mch.ctrlMu.Lock()
+	mch.ctxControllerIdentity = controllerHandlerIdentity{contextID: "ctx-a"}
+	mch.ctrlMu.Unlock()
 	mch.AddMeshsyncDataHandlers(ctx, K8sContext{ID: "ctx-a", Name: "cluster-a"}, uuid.Nil, uuid.Nil, nil)
+	mch.ctrlMu.Lock()
+	mch.ctxControllerIdentity = controllerHandlerIdentity{contextID: "ctx-b"}
+	mch.ctrlMu.Unlock()
 	mch.AddMeshsyncDataHandlers(ctx, K8sContext{ID: "ctx-b", Name: "cluster-b"}, uuid.Nil, uuid.Nil, nil)
 
 	mch.meshsyncMutex.Lock()
@@ -409,6 +415,141 @@ func TestRetryBrokerStartup_SkipsMismatchedClusterBrokerHandler(t *testing.T) {
 	}
 	if !afterNoHandlersIdentity.equal(newControllerHandlerIdentity(ctxB)) {
 		t.Fatalf("foreign AddMeshsyncDataHandlers with nil handlers overwrote pending identity: got %+v, want %+v", afterNoHandlersIdentity, newControllerHandlerIdentity(ctxB))
+	}
+
+	mch.ctrlMu.Lock()
+	mch.ctxControllerHandlers = map[MesheryController]controllers.IMesheryController{MesheryBroker: brokerB}
+	mch.ctxControllerIdentity = controllerHandlerIdentity{}
+	mch.ctrlMu.Unlock()
+	foreignLifecycle, foreignStop := context.WithCancel(context.Background())
+	defer foreignStop()
+	mch.AddMeshsyncDataHandlers(WithLifecycleContext(context.Background(), foreignLifecycle), ctxA, uuid.Nil, uuid.Nil, nil)
+	mch.meshsyncMutex.Lock()
+	afterForeignEmptyIdentity := mch.brokerStartupRetry
+	afterEmptyIdentity := afterForeignEmptyIdentity.identity
+	mch.meshsyncMutex.Unlock()
+	if afterForeignEmptyIdentity != pending || pending.ctx.Err() != nil {
+		t.Fatal("foreign AddMeshsyncDataHandlers with empty handler identity or mismatched lifecycle stopped ctx-b brokerStartupRetry")
+	}
+	if !afterEmptyIdentity.equal(newControllerHandlerIdentity(ctxB)) {
+		t.Fatalf("foreign AddMeshsyncDataHandlers with empty handler identity overwrote pending identity: got %+v, want %+v", afterEmptyIdentity, newControllerHandlerIdentity(ctxB))
+	}
+
+	mch.ctrlMu.Lock()
+	mch.ctxControllerIdentity = newControllerHandlerIdentity(ctxB)
+	mch.ctrlMu.Unlock()
+	mch.AddMeshsyncDataHandlers(WithLifecycleContext(context.Background(), foreignLifecycle), ctxA, uuid.Nil, uuid.Nil, nil)
+	mch.meshsyncMutex.Lock()
+	afterForeignLifecycle := mch.brokerStartupRetry
+	mch.meshsyncMutex.Unlock()
+	if afterForeignLifecycle != pending || pending.ctx.Err() != nil {
+		t.Fatal("foreign AddMeshsyncDataHandlers with mismatched lifecycle canceled ctx-b brokerStartupRetry")
+	}
+}
+
+func TestBrokerStartupRetry_EnrichesNilServerIDOnReattach(t *testing.T) {
+	idA := core.Uuid(uuid.Must(uuid.NewV4()))
+	const serverURL = "https://cluster-a.example.invalid:6443"
+	makeCtx := func(serverID *core.Uuid) K8sContext {
+		return K8sContext{
+			ID:                 "ctx-1",
+			Name:               "ctx-1",
+			ConnectionID:       "conn-1",
+			Server:             serverURL,
+			KubernetesServerID: serverID,
+			Cluster: sql.Map{
+				"name":    "ctx-1",
+				"cluster": map[string]interface{}{"server": serverURL},
+			},
+			Auth: sql.Map{
+				"name": "user-ctx-1",
+				"user": map[string]interface{}{"token": "tok-1"},
+			},
+		}
+	}
+	ctxNil := makeCtx(nil)
+	ctxWithID := makeCtx(&idA)
+
+	mch, broker, dialer := supervisedConnection(t)
+	mch.chartVersions = func(_, _ string) ([]string, error) {
+		return []string{"1.0.0"}, nil
+	}
+	mch.oprDepConfig.MesheryReleaseVersion = "1.0.0"
+	broker.recreate(oldBrokerEndpoint, "")
+
+	mch.AddCtxControllerHandlers(ctxNil)
+	mch.ctrlMu.Lock()
+	mch.ctxControllerHandlers[MesheryBroker] = broker
+	mch.ctrlMu.Unlock()
+
+	lifecycle, stop := context.WithCancel(context.Background())
+	defer stop()
+	mch.AddMeshsyncDataHandlers(WithLifecycleContext(context.Background(), lifecycle), ctxNil, uuid.Nil, uuid.Nil, nil)
+
+	mch.meshsyncMutex.Lock()
+	pending := mch.brokerStartupRetry
+	mch.meshsyncMutex.Unlock()
+	if pending == nil {
+		t.Fatal("expected brokerStartupRetry to be active before serverID enrichment")
+	}
+
+	broker.recreate(oldBrokerEndpoint, "ready-token")
+	mch.AddCtxControllerHandlers(ctxWithID)
+	mch.ctrlMu.Lock()
+	mch.ctxControllerHandlers[MesheryBroker] = broker
+	mch.ctrlMu.Unlock()
+
+	mch.meshsyncMutex.Lock()
+	enriched := pending.identity
+	mch.meshsyncMutex.Unlock()
+	if !enriched.equal(newControllerHandlerIdentity(ctxWithID)) {
+		t.Fatalf("pending identity after nil->idA reattach = %+v, want %+v", enriched, newControllerHandlerIdentity(ctxWithID))
+	}
+	if mch.retryBrokerStartup(pending) {
+		t.Fatal("expected enriched brokerStartupRetry to attach instead of staying stranded")
+	}
+	if opened := dialer.opened(); len(opened) != 1 {
+		t.Fatalf("expected 1 broker connection after nil->idA enrichment, got %d", len(opened))
+	}
+}
+
+func TestAddMeshsyncDataHandlers_PartialIdentityDoesNotDowngradeRetry(t *testing.T) {
+	idA := core.Uuid(uuid.Must(uuid.NewV4()))
+	ctxFull := K8sContext{
+		ID:                 "ctx-1",
+		Name:               "cluster-1",
+		Server:             "https://cluster-1.example.invalid:6443",
+		KubernetesServerID: &idA,
+	}
+	ctxPartial := K8sContext{
+		ID:   "ctx-1",
+		Name: "cluster-1",
+	}
+
+	mch, broker, dialer := supervisedConnection(t)
+	broker.recreate(oldBrokerEndpoint, "")
+	mch.ctrlMu.Lock()
+	mch.ctxControllerIdentity = newControllerHandlerIdentity(ctxFull)
+	mch.ctrlMu.Unlock()
+
+	lifecycle, stop := context.WithCancel(context.Background())
+	defer stop()
+	mch.AddMeshsyncDataHandlers(WithLifecycleContext(context.Background(), lifecycle), ctxPartial, uuid.Nil, uuid.Nil, nil)
+
+	mch.meshsyncMutex.Lock()
+	pending := mch.brokerStartupRetry
+	gotIdentity := pending.identity
+	mch.meshsyncMutex.Unlock()
+	if !gotIdentity.equal(newControllerHandlerIdentity(ctxFull)) {
+		t.Fatalf("partial AddMeshsyncDataHandlers downgraded pending identity: got %+v, want %+v", gotIdentity, newControllerHandlerIdentity(ctxFull))
+	}
+
+	broker.recreate(oldBrokerEndpoint, "ready-token")
+	if mch.retryBrokerStartup(pending) {
+		t.Fatal("expected retryBrokerStartup with non-downgraded identity to attach")
+	}
+	if opened := dialer.opened(); len(opened) != 1 {
+		t.Fatalf("expected 1 broker connection, got %d", len(opened))
 	}
 }
 
