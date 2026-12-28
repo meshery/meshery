@@ -76,13 +76,13 @@ func (h *Handler) AdapterPingHandler(w http.ResponseWriter, req *http.Request, p
 	}
 
 	// adapterLoc := req.PostFormValue("adapter")
-	adapterLoc := req.URL.Query().Get("adapter")
+	adapterLoc := helpers.NormalizeAdapterLocation(req.URL.Query().Get("adapter"))
 	h.log.Debug("Adapter url to ping: ", adapterLoc)
 	//logrus.Debug("Adapter url to ping: ", adapterLoc)
 
 	aID := -1
 	for i, ad := range meshAdapters {
-		if adapterLoc == ad.Location {
+		if adapterLoc == helpers.NormalizeAdapterLocation(ad.Location) {
 			aID = i
 		}
 	}
@@ -337,12 +337,12 @@ func (h *Handler) MeshOpsHandler(w http.ResponseWriter, req *http.Request, prefO
 		meshAdapters = []*models.Adapter{}
 	}
 
-	adapterLoc := req.PostFormValue("adapter")
+	adapterLoc := helpers.NormalizeAdapterLocation(req.PostFormValue("adapter"))
 	h.log.Debug("Adapter URL to execute operations on: ", adapterLoc)
 
 	aID := -1
 	for i, ad := range meshAdapters {
-		if adapterLoc == ad.Location {
+		if adapterLoc == helpers.NormalizeAdapterLocation(ad.Location) {
 			aID = i
 		}
 	}
