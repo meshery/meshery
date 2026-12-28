@@ -187,7 +187,7 @@ export function parseRam(value) {
 // A Kubernetes quantity: an optionally signed decimal number (which may have a
 // fractional part, e.g. "1.5Gi" or "+1Gi"), then an exponent ("1.5e9"), a binary or decimal suffix
 // ("Ki", "k", "M"), or the milli suffix ("m").
-const QUANTITY_PATTERN = /^([+-]?(?:\d+(?:\.\d*)?|\.\d+))(?:([eE][+-]?\d+)|([BKMGTPEk])(i)?|(m))?$/;
+const QUANTITY_PATTERN = /^([+-]?(?:\d+(?:\.\d*)?|\.\d+))(?:([eE][+-]?\d+)|([KMGTPEk])(i)?|(m))?$/;
 
 function parseUnitsOfBytes(value) {
   const result = parseQuantityBytes(value);

@@ -466,4 +466,9 @@ describe('formatMemoryGiB', () => {
   it('returns N/A for invalid values', () => {
     expect(formatMemoryGiB('not-a-quantity')).toBe('N/A');
   });
+
+  it('returns N/A for suffixes Kubernetes does not accept', () => {
+    expect(formatMemoryGiB('1073741824B')).toBe('N/A');
+    expect(formatMemoryGiB('1Bi')).toBe('N/A');
+  });
 });
