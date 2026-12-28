@@ -1,53 +1,64 @@
 package models
 
 import (
+	"context"
 	"net/http"
 	"net/http/httptest"
+	"sync/atomic"
 	"testing"
 	"time"
 
-	"github.com/stretchr/testify/require"
+	"github.com/meshery/meshkit/logger"
 )
 
-func TestRemoteAuth_BoundedHTTPClient(t *testing.T) {
-	t.Run("authHTTPClient defaults to bounded timeout", func(t *testing.T) {
-		p := newTestRemoteProvider(t, "http://127.0.0.1:9999")
-		client := p.authHTTPClient()
-		require.NotNil(t, client)
-		require.Equal(t, defaultTokenIntrospectTimeout, client.Timeout)
-	})
+func TestRemoteProvider_RemoteAuthBoundedHTTPClients(t *testing.T) {
+	if defaultRemoteAuthHTTPClient == nil {
+		t.Fatal("expected non-nil defaultRemoteAuthHTTPClient")
+	}
+	if defaultRemoteAuthHTTPClient.Timeout != defaultRemoteAuthHTTPTimeout {
+		t.Fatalf("expected defaultRemoteAuthHTTPClient timeout %v, got %v", defaultRemoteAuthHTTPTimeout, defaultRemoteAuthHTTPClient.Timeout)
+	}
 
-	t.Run("UpdateJWKs times out when provider stalls", func(t *testing.T) {
-		done := make(chan struct{})
-		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			<-done
-		}))
-		defer func() {
-			close(done)
-			srv.Close()
-		}()
+	log, err := logger.New("test", logger.Options{Format: logger.SyslogLogFormat})
+	if err != nil {
+		t.Fatalf("failed to create logger: %v", err)
+	}
 
-		p := newTestRemoteProvider(t, srv.URL)
-		p.requestHTTPClient = &http.Client{Timeout: 50 * time.Millisecond}
+	var hits atomic.Int32
+	stalled := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+		select {
+		case <-time.After(250 * time.Millisecond):
+		case <-r.Context().Done():
+		}
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer stalled.Close()
 
-		err := p.UpdateJWKs()
-		require.Error(t, err)
-	})
+	provider := &RemoteProvider{
+		RemoteProviderURL: stalled.URL,
+		Log:               log,
+		refreshHTTPClient: &http.Client{Timeout: 30 * time.Millisecond},
+		requestHTTPClient: &http.Client{Timeout: 30 * time.Millisecond},
+	}
 
-	t.Run("RevokeToken times out when provider stalls", func(t *testing.T) {
-		done := make(chan struct{})
-		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			<-done
-		}))
-		defer func() {
-			close(done)
-			srv.Close()
-		}()
+	start := time.Now()
+	if _, err := provider.refreshToken(context.Background(), "token"); err == nil {
+		t.Fatal("expected refreshToken to fail when server exceeds HTTP client timeout")
+	}
+	if elapsed := time.Since(start); elapsed >= 150*time.Millisecond {
+		t.Fatalf("expected refreshToken to time out quickly, took %v", elapsed)
+	}
 
-		p := newTestRemoteProvider(t, srv.URL)
-		p.requestHTTPClient = &http.Client{Timeout: 50 * time.Millisecond}
+	start = time.Now()
+	if err := provider.introspectToken(context.Background(), "token"); err == nil {
+		t.Fatal("expected introspectToken to fail when server exceeds HTTP client timeout")
+	}
+	if elapsed := time.Since(start); elapsed >= 150*time.Millisecond {
+		t.Fatalf("expected introspectToken to time out quickly, took %v", elapsed)
+	}
 
-		err := p.revokeToken("test-refresh-token")
-		require.Error(t, err)
-	})
+	if hits.Load() < 2 {
+		t.Fatalf("expected stalled test server to receive HTTP requests, got %d", hits.Load())
+	}
 }
