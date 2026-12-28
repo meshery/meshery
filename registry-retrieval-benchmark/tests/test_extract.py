@@ -86,8 +86,9 @@ class ExtractTests(unittest.TestCase):
         git(self.src, "init", "-q")
         git(self.src, "add", "-A")
         git(self.src, "commit", "-qm", "fixture")
-        write(self.out / "config/selection.yaml",
-              {"version_policy": {"rule": "highest-semver", "include_prerelease": False}, "models": ["demo", "bare"]})
+        self.selection = {"version_policy": {"rule": "highest-semver", "include_prerelease": False},
+                          "models": ["demo", "bare"]}
+        write(self.out / "config/selection.yaml", self.selection)
         write(self.out / "config/exclusions.yaml", {"entries": [{
             "id": "excl-001", "model": "demo", "relationship_name": "Service -> Deployment",
             "from_kind": "Service", "to_kind": "Deployment", "files": ["known-broken.json"], "match": "file",
@@ -137,6 +138,17 @@ class ExtractTests(unittest.TestCase):
         second = self.run_extract()
         self.assertEqual((first["snapshot_id"], first["extracted_at"]), (second["snapshot_id"], second["extracted_at"]))
         self.assertEqual(before, (self.out / "data/normalized/relationships.jsonl").read_bytes())
+
+    def test_snapshot_id_changes_with_the_selection(self):
+        with mock.patch.object(extract, "utc_now", return_value="2026-01-01T00:00:00Z"):
+            first = self.run_extract()
+            write(self.out / "config/selection.yaml", dict(self.selection, models=["demo"]))
+            second = self.run_extract()
+            again = self.run_extract()
+        self.assertEqual(first["extracted_at"], second["extracted_at"])  # same commit, same second
+        self.assertNotEqual(first["snapshot_id"], second["snapshot_id"])
+        self.assertIn(f"-{second['selection_config_sha256'][:8]}-", second["snapshot_id"])
+        self.assertEqual(again["snapshot_id"], second["snapshot_id"])  # unchanged selection keeps its ID
 
     def test_repin_needs_expect_commit(self):
         first = self.run_extract()

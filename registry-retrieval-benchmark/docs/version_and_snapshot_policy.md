@@ -104,3 +104,8 @@ snapshot identifier. Selected versions, source references, hashes,
 ground truth, and resulting evaluation scores must be reviewed together.
 A live Registry check must never re-pin or mutate the canonical snapshot
 as a side effect.
+
+`tools/extract.py` names a new snapshot
+`meshery-<commit[:7]>-<selection_config_sha256[:8]>-<UTC time>`; running it
+again on the same commit with the same `selection.yaml` keeps the existing
+ID. The current ID predates the selection part.

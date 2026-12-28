@@ -44,6 +44,10 @@ def canon(o) -> str:
     return json.dumps(o, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
 
 
+def utc_now() -> str:
+    return dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
 def load_yaml(p: Path):
     """The parsed file and the sha256 of the bytes that were parsed."""
     raw = p.read_bytes()
@@ -334,12 +338,14 @@ def extract(src: Path, out: Path, config: Path, exclusions: Path, expect_commit=
     tree = git(src, "ls-tree", "-d", "--name-only", "HEAD", "models/").splitlines()
     model_dirs = {p.split("/", 1)[1] for p in tree if "/" in p}
     policy, selected = cfg["version_policy"], cfg["models"]
-    now = dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-    # Re-extracting the same pinned source with the same selection keeps the snapshot's identity.
+    now = utc_now()
+    # Re-extracting the same pinned source with the same selection keeps the snapshot's identity. A new ID
+    # carries the selection too, so two selections extracted at the same commit and second never share one.
     if prev.get("git_commit") == commit and prev.get("selection_config_sha256") == selection_sha:
         snapshot_id, extracted_at = prev["snapshot_id"], prev["extracted_at"]
     else:
-        snapshot_id, extracted_at = f"meshery-{commit[:7]}-{now.replace('-', '').replace(':', '')}", now
+        stamp = now.replace("-", "").replace(":", "")
+        snapshot_id, extracted_at = f"meshery-{commit[:7]}-{selection_sha[:8]}-{stamp}", now
 
     chosen, model_rows, comp_rows, rel_rows, skipped, parsed_by_key = {}, [], [], [], [], {}
     for name in selected:
