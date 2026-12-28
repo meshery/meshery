@@ -20,7 +20,7 @@ func IsMeshkitError(err error) bool {
 	return errors.As(err, &errV1) || errors.As(err, &errV2)
 }
 
-// StepError records which step of saving the model archive failed, so the error
+// StepError records which step of saving the output failed, so the error
 // shown to the user can describe it without naming the hidden temporary file.
 type StepError struct {
 	Step string
