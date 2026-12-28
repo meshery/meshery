@@ -115,9 +115,8 @@ func approveIdentifiedRelationshipsAction(rels []*relationship.RelationshipDefin
 
 // cleanupDeletedRelationshipsActions creates delete actions for relationships
 // with status "deleted", except cert-manager issuer ingress annotation edges.
-// Those edges need a retained tombstone because their target field is absent
-// after reverse cleanup; without it, absent-fill identification recreates the
-// deleted edge on the next evaluation.
+// Those edges keep a tombstone so a later evaluation cannot rediscover the
+// deleted pair while the ingress annotation still names that issuer.
 func cleanupDeletedRelationshipsActions(rels []*relationship.RelationshipDefinition) []PolicyAction {
 	var actions []PolicyAction
 	for _, rel := range rels {
@@ -932,7 +931,7 @@ func matchComponentPairs(
 			if namespaceScoped(relDef, fromSel, toSel) && inDifferentNamespaces(compFrom, compTo, design) {
 				continue
 			}
-			if !matchingMutators(compFrom, compTo, fromSel, toSel, relDef, design) {
+			if !matchingMutators(compFrom, compTo, fromSel, toSel, design) {
 				continue
 			}
 			results = append(results, buildIdentifiedRelationship(fromSel, toSel, compFrom.ID.String(), compTo.ID.String(), relDef))
@@ -1042,7 +1041,6 @@ func refsCompareNamespace(refs [][]string) bool {
 func matchingMutators(
 	compFrom, compTo *component.ComponentDefinition,
 	fromClause, toClause relationship.SelectorItem,
-	relDef *relationship.RelationshipDefinition,
 	design *pattern.PatternFile,
 ) bool {
 	if fromClause.RelationshipDefinitionSelectorsPatch == nil || toClause.RelationshipDefinitionSelectorsPatch == nil {
@@ -1078,11 +1076,6 @@ func matchingMutators(
 			for _, mutatedPath := range resolvedMutatedPaths {
 				mutatorValue := configurationForComponentAtPath(mutatorPath, mutatorComp, design)
 				mutatedValue := configurationForComponentAtPath(mutatedPath, mutatedComp, design)
-				if mutatorValue != nil && mutatedValue == nil &&
-					isCertManagerIssuerIngressAnnotationSelectorPair(relDef, fromClause, toClause) {
-					matchedAny = true
-					break
-				}
 				if matchValuesWithStrategies(mutatorValue, mutatedValue, strategy) {
 					matchedAny = true
 					break
@@ -1097,46 +1090,6 @@ func matchingMutators(
 		}
 	}
 	return true
-}
-
-func isCertManagerIssuerIngressAnnotationSelectorPair(
-	relDef *relationship.RelationshipDefinition,
-	fromClause, toClause relationship.SelectorItem,
-) bool {
-	if relDef == nil ||
-		!strings.EqualFold(relDef.Model.Name, "cert-manager") ||
-		!strings.EqualFold(string(relDef.Kind), "edge") ||
-		!strings.EqualFold(relDef.RelationshipType, "non-binding") ||
-		fromClause.Kind == nil || fromClause.Model == nil ||
-		!strings.EqualFold(fromClause.Model.Name, "cert-manager") ||
-		toClause.Kind == nil || toClause.Model == nil ||
-		!strings.EqualFold(toClause.Model.Name, "kubernetes") ||
-		!strings.EqualFold(*toClause.Kind, "Ingress") ||
-		fromClause.RelationshipDefinitionSelectorsPatch == nil ||
-		toClause.RelationshipDefinitionSelectorsPatch == nil {
-		return false
-	}
-
-	annotationKey := ""
-	switch {
-	case strings.EqualFold(*fromClause.Kind, "Issuer"):
-		annotationKey = "cert-manager.io/issuer"
-	case strings.EqualFold(*fromClause.Kind, "ClusterIssuer"):
-		annotationKey = "cert-manager.io/cluster-issuer"
-	default:
-		return false
-	}
-
-	fromPatch := fromClause.RelationshipDefinitionSelectorsPatch
-	toPatch := toClause.RelationshipDefinitionSelectorsPatch
-	return fromPatch.MutatorRef != nil &&
-		len(*fromPatch.MutatorRef) == 1 &&
-		slices.Equal((*fromPatch.MutatorRef)[0], []string{"displayName"}) &&
-		toPatch.MutatedRef != nil &&
-		len(*toPatch.MutatedRef) == 1 &&
-		slices.Equal((*toPatch.MutatedRef)[0], []string{
-			"configuration", "metadata", "annotations", annotationKey,
-		})
 }
 
 // getMatchStrategyForSelector returns the match strategy matrix from a selector item.

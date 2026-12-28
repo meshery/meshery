@@ -24,9 +24,10 @@ const (
 
 // TestCertManagerIssuerIngressAnnotationLifecycle loads the shipped cert-manager
 // Issuer/Ingress annotation relationship and drives it through GoEngine.EvaluateDesign.
-// Drawing the edge must fill the matching ingress-shim annotation from the issuer
-// display name, renaming the issuer must rewrite that annotation, and deleting the
-// edge must remove only the annotation the relationship wrote.
+// An unlinked Issuer and Ingress must stay unlinked while the annotation is
+// absent. Drawing the edge must fill the matching ingress-shim annotation from
+// the issuer display name, renaming the issuer must rewrite that annotation,
+// and deleting the edge must remove only the annotation the relationship wrote.
 func TestCertManagerIssuerIngressAnnotationLifecycle(t *testing.T) {
 	versions := []string{"v1.22.0", "v1.22.0-beta.0"}
 	cases := []struct {
@@ -72,10 +73,11 @@ func TestCertManagerIssuerIngressAnnotationLifecycle(t *testing.T) {
 						}),
 					},
 				}
-				autoFilled := evaluateCertManagerDesign(t, unlinked, registered)
-				assertIngressAnnotation(t, autoFilled, ingressID, tc.annotationKey, "issuer-a")
-				assertIngressAnnotationAbsent(t, autoFilled, ingressID, tc.otherKey)
-				assertIngressAnnotation(t, autoFilled, ingressID, ingressSiblingAnnotation, ingressSiblingAnnotationValue)
+				unlinkedEvaluated := evaluateCertManagerDesign(t, unlinked, registered)
+				assertIngressAnnotationAbsent(t, unlinkedEvaluated, ingressID, tc.annotationKey)
+				assertIngressAnnotationAbsent(t, unlinkedEvaluated, ingressID, tc.otherKey)
+				assertIngressAnnotation(t, unlinkedEvaluated, ingressID, ingressSiblingAnnotation, ingressSiblingAnnotationValue)
+				assertNoLiveIssuerIngressRelationship(t, unlinkedEvaluated, issuerID, ingressID)
 
 				design := pattern.PatternFile{
 					Components:    []*component.ComponentDefinition{issuer, ingress},
@@ -127,7 +129,8 @@ func TestCertManagerIssuerIngressAnnotationNamespaceScope(t *testing.T) {
 			ingressID := uuid.Must(uuid.NewV4())
 			issuer := certManagerIssuerComponent(issuerID, "Issuer", "issuer-a", version)
 			ingress := kubernetesIngressComponent(ingressID, map[string]interface{}{
-				ingressSiblingAnnotation: ingressSiblingAnnotationValue,
+				certManagerIssuerAnnotation: "issuer-a",
+				ingressSiblingAnnotation:    ingressSiblingAnnotationValue,
 			})
 			setComponentNamespace(issuer, "team-a")
 			setComponentNamespace(ingress, "team-a")
@@ -145,7 +148,8 @@ func TestCertManagerIssuerIngressAnnotationNamespaceScope(t *testing.T) {
 			ingressID := uuid.Must(uuid.NewV4())
 			issuer := certManagerIssuerComponent(issuerID, "Issuer", "issuer-a", version)
 			ingress := kubernetesIngressComponent(ingressID, map[string]interface{}{
-				ingressSiblingAnnotation: ingressSiblingAnnotationValue,
+				certManagerIssuerAnnotation: "issuer-a",
+				ingressSiblingAnnotation:    ingressSiblingAnnotationValue,
 			})
 			setComponentNamespace(issuer, "team-a")
 			setComponentNamespace(ingress, "team-b")
@@ -153,7 +157,7 @@ func TestCertManagerIssuerIngressAnnotationNamespaceScope(t *testing.T) {
 			evaluated := evaluateCertManagerDesign(t, pattern.PatternFile{
 				Components: []*component.ComponentDefinition{issuer, ingress},
 			}, registered)
-			assertIngressAnnotationAbsent(t, evaluated, ingressID, certManagerIssuerAnnotation)
+			assertIngressAnnotation(t, evaluated, ingressID, certManagerIssuerAnnotation, "issuer-a")
 			assertIngressAnnotationAbsent(t, evaluated, ingressID, certManagerClusterIssuerAnnotation)
 			assertIngressAnnotation(t, evaluated, ingressID, ingressSiblingAnnotation, ingressSiblingAnnotationValue)
 			assertNoLiveIssuerIngressRelationship(t, evaluated, issuerID, ingressID)
@@ -164,7 +168,8 @@ func TestCertManagerIssuerIngressAnnotationNamespaceScope(t *testing.T) {
 			ingressID := uuid.Must(uuid.NewV4())
 			issuer := certManagerIssuerComponent(issuerID, "ClusterIssuer", "issuer-a", version)
 			ingress := kubernetesIngressComponent(ingressID, map[string]interface{}{
-				ingressSiblingAnnotation: ingressSiblingAnnotationValue,
+				certManagerClusterIssuerAnnotation: "issuer-a",
+				ingressSiblingAnnotation:           ingressSiblingAnnotationValue,
 			})
 			setComponentNamespace(issuer, "team-a")
 			setComponentNamespace(ingress, "team-b")
@@ -175,6 +180,55 @@ func TestCertManagerIssuerIngressAnnotationNamespaceScope(t *testing.T) {
 			assertIngressAnnotation(t, evaluated, ingressID, certManagerClusterIssuerAnnotation, "issuer-a")
 			assertIngressAnnotationAbsent(t, evaluated, ingressID, certManagerIssuerAnnotation)
 			assertLiveIssuerIngressRelationship(t, evaluated, issuerID, ingressID)
+		})
+	}
+}
+
+// TestCertManagerIssuerIngressAnnotationDeletedEdgeStaysGone checks that deleting
+// the active Issuer edge does not rediscover a different same-kind Issuer after
+// reverse cleanup clears the annotation.
+func TestCertManagerIssuerIngressAnnotationDeletedEdgeStaysGone(t *testing.T) {
+	versions := []string{"v1.22.0", "v1.22.0-beta.0"}
+	for _, version := range versions {
+		t.Run(version, func(t *testing.T) {
+			def := loadCertManagerIssuerIngressAnnotation(t, version)
+			issuerAID := uuid.Must(uuid.NewV4())
+			issuerBID := uuid.Must(uuid.NewV4())
+			ingressID := uuid.Must(uuid.NewV4())
+			relID := uuid.Must(uuid.NewV4())
+
+			issuerA := certManagerIssuerComponent(issuerAID, "Issuer", "issuer-a", version)
+			issuerB := certManagerIssuerComponent(issuerBID, "Issuer", "issuer-b", version)
+			ingress := kubernetesIngressComponent(ingressID, map[string]interface{}{
+				ingressSiblingAnnotation: ingressSiblingAnnotationValue,
+			})
+			setComponentNamespace(issuerA, "team-a")
+			setComponentNamespace(issuerB, "team-a")
+			setComponentNamespace(ingress, "team-a")
+			rel := drawnIssuerIngressRelationship(t, def, "Issuer", issuerAID, ingressID, relID)
+
+			registered := []*relationship.RelationshipDefinition{def}
+			filled := evaluateCertManagerDesign(t, pattern.PatternFile{
+				Components:    []*component.ComponentDefinition{issuerA, issuerB, ingress},
+				Relationships: []*relationship.RelationshipDefinition{rel},
+			}, registered)
+			assertIngressAnnotation(t, filled, ingressID, certManagerIssuerAnnotation, "issuer-a")
+			assertLiveIssuerIngressRelationship(t, filled, issuerAID, ingressID)
+			assertNoLiveIssuerIngressRelationship(t, filled, issuerBID, ingressID)
+
+			deleted := filled
+			markRelationshipDeleted(t, &deleted, issuerAID, ingressID)
+			cleaned := evaluateCertManagerDesign(t, deleted, registered)
+			assertIngressAnnotationAbsent(t, cleaned, ingressID, certManagerIssuerAnnotation)
+			assertIngressAnnotation(t, cleaned, ingressID, ingressSiblingAnnotation, ingressSiblingAnnotationValue)
+			assertNoLiveIssuerIngressRelationship(t, cleaned, issuerAID, ingressID)
+			assertNoLiveIssuerIngressRelationship(t, cleaned, issuerBID, ingressID)
+
+			reevaluated := evaluateCertManagerDesign(t, cleaned, registered)
+			assertIngressAnnotationAbsent(t, reevaluated, ingressID, certManagerIssuerAnnotation)
+			assertIngressAnnotation(t, reevaluated, ingressID, ingressSiblingAnnotation, ingressSiblingAnnotationValue)
+			assertNoLiveIssuerIngressRelationship(t, reevaluated, issuerAID, ingressID)
+			assertNoLiveIssuerIngressRelationship(t, reevaluated, issuerBID, ingressID)
 		})
 	}
 }
