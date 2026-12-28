@@ -85,7 +85,7 @@ const MeshAdapterConfigComponent = () => {
   const [selectedAvailableAdapter, setSelectedAvailableAdapter] = useState();
   const { notify } = useNotification();
 
-  const { data: adapters } = useGetAdaptersQuery();
+  const { data: adapters, refetch: refetchAdapters } = useGetAdaptersQuery();
   const { data: availableAdaptersData } = useGetAvailableAdaptersQuery();
   const [pingAdapter] = useLazyPingAdapterQuery();
   const [manageAdapter] = useManageAdapterMutation();
@@ -365,6 +365,7 @@ const MeshAdapterConfigComponent = () => {
         ...prevState,
         [adapterLabel]: STATUS.DEPLOYED,
       }));
+      void refetchAdapters();
       notify({
         message: 'Adapter ' + response.adapterStatus.toLowerCase(),
         event_type: EVENT_TYPES.SUCCESS,

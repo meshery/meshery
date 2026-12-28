@@ -10,6 +10,8 @@ const pingAdapterTrigger = vi.fn();
 const notify = vi.fn();
 const updateProgress = vi.fn();
 const dispatch = vi.fn();
+const refetchAdapters = vi.fn();
+const changeAdapterStateMock = vi.fn();
 
 const makeAdapterPrefSavedLocallyError = () => ({
   status: 503,
@@ -39,12 +41,17 @@ const defaultAdapters = [
 ];
 
 vi.mock('@/rtk-query/system', () => ({
-  useGetAdaptersQuery: () => ({ data: defaultAdapters }),
+  useGetAdaptersQuery: () => ({
+    data: defaultAdapters,
+    refetch: refetchAdapters,
+  }),
   useGetAvailableAdaptersQuery: () => ({ data: [] }),
   useLazyPingAdapterQuery: () => [pingAdapterTrigger],
   useManageAdapterMutation: () => [manageAdapterMutator],
 }));
-
+vi.mock('@/graphql/mutations/AdapterStatusMutation', () => ({
+  default: (...args: any[]) => changeAdapterStateMock(...args),
+}));
 vi.mock('@/rtk-query/user', async () => {
   const { isPreferenceSavedLocallyError } = await import('@/rtk-query/preferenceSyncError');
   return {
@@ -510,6 +517,38 @@ describe('MeshAdapterConfigComponent - Adapter Configuration & Partial Save', ()
 });
 
 describe('MeshAdapterConfigComponent - Adapter Deployment', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it('refreshes adapter URLs after successful deployment', async () => {
+    const user = userEvent.setup();
+    render(<MeshAdapterConfigComponent />);
+
+    const port = document.querySelector('#deployPort') as HTMLInputElement;
+    port.after(document.createElement('label'));
+
+    fireEvent.change(screen.getByTestId('select-input-Available Adapters'), {
+      target: { value: 'meshery-istio' },
+    });
+
+    fireEvent.change(port, {
+      target: { value: '10002' },
+    });
+
+    await user.click(screen.getByTestId('adapter-deploy-button'));
+
+    expect(changeAdapterStateMock).toHaveBeenCalledTimes(1);
+    expect(refetchAdapters).not.toHaveBeenCalled();
+
+    act(() => {
+      const [callback] = changeAdapterStateMock.mock.calls[0];
+      callback({ adapterStatus: 'PROCESSING' }, null);
+    });
+
+    expect(refetchAdapters).toHaveBeenCalledTimes(1);
+  });
+
   it('keeps the adapter state when Deploy is clicked without a port', async () => {
     const user = userEvent.setup();
     render(<MeshAdapterConfigComponent />);
@@ -529,5 +568,6 @@ describe('MeshAdapterConfigComponent - Adapter Deployment', () => {
     await user.click(screen.getByTestId('adapter-deploy-button'));
 
     expect(badgeColor()).toBe(colorBeforeDeploy);
+    expect(refetchAdapters).not.toHaveBeenCalled();
   });
 });
