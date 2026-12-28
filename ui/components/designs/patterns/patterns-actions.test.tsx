@@ -302,6 +302,27 @@ describe('createPatternsActions', () => {
     });
   });
 
+  it('handleSubmit reports invalid YAML and does not touch the progress bar', async () => {
+    const deps = baseDeps();
+    const actions = createPatternsActions(deps);
+
+    await actions.handleSubmit({
+      type: 'UPDATE',
+      id: 'd1',
+      name: 'Design 1',
+      data: 'replicas: [5',
+    } as any);
+
+    expect(deps.updatePattern).not.toHaveBeenCalled();
+    // The flag is shared, so turning it off would hide the progress of another operation.
+    expect(updateProgress).not.toHaveBeenCalled();
+    expect(deps.notify).toHaveBeenCalledTimes(1);
+    expect(deps.notify).toHaveBeenCalledWith({
+      message: expect.stringMatching(/^Failed to update design file: .*\(\d+:\d+\)/),
+      event_type: 'error',
+    });
+  });
+
   it('handleImportDesign uploads file imports using the resolved file metadata', async () => {
     const deps = baseDeps();
     deps.importDesign.mockReturnValue({ unwrap: () => Promise.resolve({}) });

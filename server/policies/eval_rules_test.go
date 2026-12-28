@@ -4,6 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"os"
+	"path/filepath"
+	"reflect"
+	"sort"
 	"testing"
 
 	"github.com/gofrs/uuid"
@@ -1176,11 +1179,9 @@ func TestEdgeBindingPolicy_MultipleBindingsSharingFromAndTo(t *testing.T) {
 	makeBinding := func(name, roleName, saName string) *component.ComponentDefinition {
 		return makeComp("RoleBinding", name, map[string]any{
 			"metadata": map[string]any{"namespace": "default"},
-			"spec": map[string]any{
-				"roleRef": map[string]any{"kind": "Role", "name": roleName},
-				"subjects": []any{
-					map[string]any{"kind": "ServiceAccount", "name": saName, "namespace": "default"},
-				},
+			"roleRef":  map[string]any{"kind": "Role", "name": roleName},
+			"subjects": []any{
+				map[string]any{"kind": "ServiceAccount", "name": saName, "namespace": "default"},
 			},
 		})
 	}
@@ -1228,6 +1229,390 @@ func TestEdgeBindingPolicy_MultipleBindingsSharingFromAndTo(t *testing.T) {
 	}
 	if len(resp3.Design.Relationships) != 2 {
 		t.Fatalf("expected idempotent 2 relationships on re-evaluation, got %d", len(resp3.Design.Relationships))
+	}
+}
+
+func TestEdgeBindingHomji_PatchesTopLevelFieldsAndSubjectKind(t *testing.T) {
+	matches, err := filepath.Glob("../../models/kubernetes/*/v1.0.0/relationships/edge-binding-permission-homji.json")
+	if err != nil || len(matches) == 0 {
+		t.Fatalf("glob edge-binding-permission-homji.json: %v (matches=%d)", err, len(matches))
+	}
+	sort.Strings(matches)
+	wantRoleMutated := [][]string{
+		{"configuration", "roleRef", "kind"},
+		{"configuration", "roleRef", "name"},
+	}
+	wantSubMutated := [][]string{
+		{"configuration", "subjects", "_", "kind"},
+		{"configuration", "subjects", "_", "name"},
+		{"configuration", "subjects", "_", "namespace"},
+	}
+	wantSubMutator := [][]string{
+		{"component", "kind"},
+		{"displayName"},
+		{"configuration", "metadata", "namespace"},
+	}
+	for _, path := range matches {
+		raw, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatalf("read %s: %v", path, err)
+		}
+		var rel relationship.RelationshipDefinition
+		if err := json.Unmarshal(raw, &rel); err != nil {
+			t.Fatalf("unmarshal %s: %v", path, err)
+		}
+		sel := (*rel.Selectors)[0].Allow
+		gotRoleMutated := *(*sel.From[0].Match.To)[0].MutatedRef
+		gotSubMutated := *(*sel.To[0].Match.From)[0].MutatedRef
+		gotSubMutator := *(*sel.To[0].Match.To)[0].MutatorRef
+		if !reflect.DeepEqual(gotRoleMutated, wantRoleMutated) ||
+			!reflect.DeepEqual(gotSubMutated, wantSubMutated) ||
+			!reflect.DeepEqual(gotSubMutator, wantSubMutator) {
+			t.Fatalf("%s: unexpected refs roleMutated=%v subMutated=%v subMutator=%v", path, gotRoleMutated, gotSubMutated, gotSubMutator)
+		}
+	}
+
+	latestPath := matches[len(matches)-1]
+	raw, err := os.ReadFile(latestPath)
+	if err != nil {
+		t.Fatalf("read %s: %v", latestPath, err)
+	}
+	var relDef relationship.RelationshipDefinition
+	if err := json.Unmarshal(raw, &relDef); err != nil {
+		t.Fatalf("unmarshal %s: %v", latestPath, err)
+	}
+	modelVer := relDef.Model.Model.Version
+	makeComp := func(kind, name string, cfg map[string]any) *component.ComponentDefinition {
+		return &component.ComponentDefinition{
+			ID:             uuid.Must(uuid.NewV4()),
+			DisplayName:    name,
+			Component:      component.Component{Kind: kind, Version: "v1"},
+			ModelReference: modelv1beta1.ModelReference{Name: "kubernetes", Model: modelv1beta1.Model{Version: modelVer}},
+			Configuration:  cfg,
+		}
+	}
+	role := makeComp("Role", "role-a", map[string]any{"metadata": map[string]any{"namespace": "prod"}})
+	sa := makeComp("ServiceAccount", "sa-1", map[string]any{"metadata": map[string]any{"namespace": "prod"}})
+	rb := makeComp("RoleBinding", "rb-1", map[string]any{"metadata": map[string]any{"namespace": "prod"}})
+
+	log, err := logger.New("test", logger.Options{Format: logger.SyslogLogFormat})
+	if err != nil {
+		t.Fatalf("create logger: %v", err)
+	}
+	resp, err := NewGoEngine(log).EvaluateDesign(context.Background(), pattern.PatternFile{
+		SchemaVersion: "designs.meshery.io/v1beta1",
+		Name:          "homji-toplevel-test",
+		Components:    []*component.ComponentDefinition{role, sa, rb},
+	}, []*relationship.RelationshipDefinition{&relDef})
+	if err != nil {
+		t.Fatalf("EvaluateDesign failed: %v", err)
+	}
+
+	var got map[string]any
+	for _, c := range resp.Design.Components {
+		if c.ID == rb.ID {
+			got = c.Configuration
+		}
+	}
+	if _, hasSpec := got["spec"]; hasSpec {
+		t.Fatalf("expected no spec key on RoleBinding, got %+v", got)
+	}
+	roleRef, _ := got["roleRef"].(map[string]any)
+	if roleRef["kind"] != "Role" || roleRef["name"] != "role-a" {
+		t.Fatalf("roleRef = %+v, want kind=Role name=role-a", roleRef)
+	}
+	subjects, _ := got["subjects"].([]any)
+	if len(subjects) != 1 {
+		t.Fatalf("subjects = %+v, want 1 entry", subjects)
+	}
+	sub, _ := subjects[0].(map[string]any)
+	if sub["kind"] != "ServiceAccount" || sub["name"] != "sa-1" || sub["namespace"] != "prod" {
+		t.Fatalf("subjects[0] = %+v, want kind=ServiceAccount name=sa-1 namespace=prod", sub)
+	}
+}
+
+func TestEdgeBindingHomji_MixedSubjectsAndMultiSACleanup(t *testing.T) {
+	matches, err := filepath.Glob("../../models/kubernetes/*/v1.0.0/relationships/edge-binding-permission-homji.json")
+	if err != nil || len(matches) == 0 {
+		t.Fatalf("glob edge-binding-permission-homji.json: %v (matches=%d)", err, len(matches))
+	}
+	sort.Strings(matches)
+	raw, err := os.ReadFile(matches[len(matches)-1])
+	if err != nil {
+		t.Fatalf("read binding relationship fixture: %v", err)
+	}
+	var relDef relationship.RelationshipDefinition
+	if err := json.Unmarshal(raw, &relDef); err != nil {
+		t.Fatalf("unmarshal binding relationship fixture: %v", err)
+	}
+	modelVer := relDef.Model.Model.Version
+	makeComp := func(kind, name string, cfg map[string]any) *component.ComponentDefinition {
+		return &component.ComponentDefinition{
+			ID:             uuid.Must(uuid.NewV4()),
+			DisplayName:    name,
+			Component:      component.Component{Kind: kind, Version: "v1"},
+			ModelReference: modelv1beta1.ModelReference{Name: "kubernetes", Model: modelv1beta1.Model{Version: modelVer}},
+			Configuration:  cfg,
+		}
+	}
+	log, err := logger.New("test", logger.Options{Format: logger.SyslogLogFormat})
+	if err != nil {
+		t.Fatalf("create logger: %v", err)
+	}
+
+	// Forward mutation: User/alice must stay untouched when ServiceAccount/sa-1 matches index 1.
+	role := makeComp("Role", "role-a", map[string]any{"metadata": map[string]any{"namespace": "prod"}})
+	sa1 := makeComp("ServiceAccount", "sa-1", map[string]any{"metadata": map[string]any{"namespace": "prod"}})
+	rbMixed := makeComp("RoleBinding", "rb-mixed", map[string]any{
+		"metadata": map[string]any{"namespace": "prod"},
+		"roleRef":  map[string]any{"kind": "Role", "name": "role-a"},
+		"subjects": []any{
+			map[string]any{"kind": "User", "name": "alice"},
+			map[string]any{"kind": "ServiceAccount", "name": "sa-1", "namespace": "prod"},
+		},
+	})
+	resp, err := NewGoEngine(log).EvaluateDesign(context.Background(), pattern.PatternFile{
+		SchemaVersion: "designs.meshery.io/v1beta1",
+		Name:          "homji-mixed-subjects",
+		Components:    []*component.ComponentDefinition{role, sa1, rbMixed},
+	}, []*relationship.RelationshipDefinition{&relDef})
+	if err != nil {
+		t.Fatalf("EvaluateDesign failed: %v", err)
+	}
+	var gotSubjects []any
+	for _, c := range resp.Design.Components {
+		if c.ID == rbMixed.ID {
+			gotSubjects, _ = c.Configuration["subjects"].([]any)
+		}
+	}
+	if len(gotSubjects) != 2 {
+		t.Fatalf("subjects len = %d, want 2: %+v", len(gotSubjects), gotSubjects)
+	}
+	first, _ := gotSubjects[0].(map[string]any)
+	second, _ := gotSubjects[1].(map[string]any)
+	if first["kind"] != "User" || first["name"] != "alice" || second["kind"] != "ServiceAccount" || second["name"] != "sa-1" || second["namespace"] != "prod" {
+		t.Fatalf("mixed subjects corrupted: %+v", gotSubjects)
+	}
+
+	// Cleanup: deleting the sa-1 relationship must leave ServiceAccount/sa-2 completely intact.
+	rbTwo := makeComp("RoleBinding", "rb-two", map[string]any{
+		"metadata": map[string]any{"namespace": "prod"},
+		"roleRef":  map[string]any{"kind": "Role", "name": "role-a"},
+		"subjects": []any{
+			map[string]any{"kind": "ServiceAccount", "name": "sa-1", "namespace": "prod"},
+			map[string]any{"kind": "ServiceAccount", "name": "sa-2", "namespace": "prod"},
+		},
+	})
+	delRel := deepCopyRelDef(&relDef)
+	setRelStatus(delRel, StatusDeleted)
+	roleKind, saKind := "Role", "ServiceAccount"
+	f0 := &(*delRel.Selectors)[0].Allow.From[0]
+	t0 := &(*delRel.Selectors)[0].Allow.To[0]
+	f0.ID, f0.Kind, (*f0.Match.From)[0].ID, (*f0.Match.To)[0].ID = &role.ID, &roleKind, &role.ID, &rbTwo.ID
+	t0.ID, t0.Kind, (*t0.Match.From)[0].ID, (*t0.Match.To)[0].ID = &sa1.ID, &saKind, &rbTwo.ID, &sa1.ID
+
+	design := &pattern.PatternFile{
+		SchemaVersion: "designs.meshery.io/v1beta1",
+		Name:          "homji-cleanup",
+		Components:    []*component.ComponentDefinition{role, sa1, rbTwo},
+		Relationships: []*relationship.RelationshipDefinition{delRel},
+	}
+	actions := patchBindingMatchFields(delRel, design)
+	updated, errs := applyActionsToDesign(design, actions)
+	if len(errs) > 0 {
+		t.Fatalf("applyActionsToDesign errors: %v", errs)
+	}
+	var after []any
+	for _, c := range updated.Components {
+		if c.ID == rbTwo.ID {
+			after, _ = c.Configuration["subjects"].([]any)
+		}
+	}
+	if len(after) != 2 {
+		t.Fatalf("subjects len after cleanup = %d, want 2: %+v", len(after), after)
+	}
+	sa1After, _ := after[0].(map[string]any)
+	sa2After, _ := after[1].(map[string]any)
+	if sa2After["kind"] != "ServiceAccount" || sa2After["name"] != "sa-2" || sa2After["namespace"] != "prod" {
+		t.Fatalf("unrelated sa-2 corrupted during cleanup: %+v", after)
+	}
+	if sa1After["name"] == "sa-1" {
+		t.Fatalf("deleted sa-1 name was not cleaned up: %+v", after)
+	}
+
+	// Same-name ServiceAccounts across namespaces: identification must match kind/name/namespace on the same element.
+	saSameA := makeComp("ServiceAccount", "same", map[string]any{"metadata": map[string]any{"namespace": "a"}})
+	rbTwoNS := makeComp("RoleBinding", "rb-two-ns", map[string]any{
+		"metadata": map[string]any{"namespace": "a"},
+		"roleRef":  map[string]any{"kind": "Role", "name": "role-a"},
+		"subjects": []any{
+			map[string]any{"kind": "ServiceAccount", "name": "same", "namespace": "a"},
+			map[string]any{"kind": "ServiceAccount", "name": "same", "namespace": "b"},
+		},
+	})
+	nsResp, err := NewGoEngine(log).EvaluateDesign(context.Background(), pattern.PatternFile{
+		SchemaVersion: "designs.meshery.io/v1beta1",
+		Name:          "homji-same-name-multi-ns",
+		Components:    []*component.ComponentDefinition{role, saSameA, rbTwoNS},
+	}, []*relationship.RelationshipDefinition{&relDef})
+	if err != nil {
+		t.Fatalf("EvaluateDesign same-name multi-ns failed: %v", err)
+	}
+	if len(nsResp.Design.Relationships) != 1 {
+		t.Fatalf("expected 1 relationship for same/a, got %d", len(nsResp.Design.Relationships))
+	}
+
+	// Legacy RoleBinding subject omitting namespace must be completed in place (not duplicated) and cleaned up on delete.
+	rbLegacy := makeComp("RoleBinding", "rb-legacy", map[string]any{
+		"metadata": map[string]any{"namespace": "prod"},
+		"roleRef":  map[string]any{"kind": "Role", "name": "role-a"},
+		"subjects": []any{
+			map[string]any{"kind": "ServiceAccount", "name": "sa-1"},
+			map[string]any{"kind": "ServiceAccount", "name": "sa-1", "namespace": "dev"},
+		},
+	})
+	legResp, err := NewGoEngine(log).EvaluateDesign(context.Background(), pattern.PatternFile{
+		SchemaVersion: "designs.meshery.io/v1beta1",
+		Name:          "homji-legacy-subject",
+		Components:    []*component.ComponentDefinition{role, sa1, rbLegacy},
+	}, []*relationship.RelationshipDefinition{&relDef})
+	if err != nil {
+		t.Fatalf("EvaluateDesign legacy failed: %v", err)
+	}
+	var legSubjects []any
+	for _, c := range legResp.Design.Components {
+		if c.ID == rbLegacy.ID {
+			legSubjects, _ = c.Configuration["subjects"].([]any)
+		}
+	}
+	if len(legSubjects) != 2 {
+		t.Fatalf("legacy subjects len = %d, want 2 (in-place completion): %+v", len(legSubjects), legSubjects)
+	}
+	legFirst, _ := legSubjects[0].(map[string]any)
+	legSecond, _ := legSubjects[1].(map[string]any)
+	if legFirst["namespace"] != "prod" || legSecond["namespace"] != "dev" {
+		t.Fatalf("legacy subjects mismatch: %+v", legSubjects)
+	}
+
+	// Reverse cleanup on legacy omitted-namespace subject must clean index 0 and leave dev index 1 intact.
+	rbLegacyDel := makeComp("RoleBinding", "rb-legacy-del", map[string]any{
+		"metadata": map[string]any{"namespace": "prod"},
+		"roleRef":  map[string]any{"kind": "Role", "name": "role-a"},
+		"subjects": []any{
+			map[string]any{"kind": "ServiceAccount", "name": "sa-1"},
+			map[string]any{"kind": "ServiceAccount", "name": "sa-1", "namespace": "dev"},
+		},
+	})
+	delLeg := deepCopyRelDef(&relDef)
+	setRelStatus(delLeg, StatusDeleted)
+	df0, dt0 := &(*delLeg.Selectors)[0].Allow.From[0], &(*delLeg.Selectors)[0].Allow.To[0]
+	df0.ID, df0.Kind, (*df0.Match.From)[0].ID, (*df0.Match.To)[0].ID = &role.ID, &roleKind, &role.ID, &rbLegacyDel.ID
+	dt0.ID, dt0.Kind, (*dt0.Match.From)[0].ID, (*dt0.Match.To)[0].ID = &sa1.ID, &saKind, &rbLegacyDel.ID, &sa1.ID
+	legDesign := &pattern.PatternFile{
+		SchemaVersion: "designs.meshery.io/v1beta1",
+		Name:          "homji-legacy-del",
+		Components:    []*component.ComponentDefinition{role, sa1, rbLegacyDel},
+		Relationships: []*relationship.RelationshipDefinition{delLeg},
+	}
+	legUpd, legErrs := applyActionsToDesign(legDesign, patchBindingMatchFields(delLeg, legDesign))
+	if len(legErrs) > 0 {
+		t.Fatalf("legacy cleanup errors: %v", legErrs)
+	}
+	var legAfter []any
+	for _, c := range legUpd.Components {
+		if c.ID == rbLegacyDel.ID {
+			legAfter, _ = c.Configuration["subjects"].([]any)
+		}
+	}
+	l0, _ := legAfter[0].(map[string]any)
+	l1, _ := legAfter[1].(map[string]any)
+	if l0["name"] == "sa-1" || l1["kind"] != "ServiceAccount" || l1["name"] != "sa-1" || l1["namespace"] != "dev" {
+		t.Fatalf("legacy cleanup corrupted subjects: %+v", legAfter)
+	}
+
+	// Legacy prod RoleBinding omitting subject namespace must NOT identify sa-1 in dev or append a dev subject.
+	sa1Dev := makeComp("ServiceAccount", "sa-1", map[string]any{"metadata": map[string]any{"namespace": "dev"}})
+	rbLegacyForeign := makeComp("RoleBinding", "rb-legacy-foreign", map[string]any{
+		"metadata": map[string]any{"namespace": "prod"},
+		"roleRef":  map[string]any{"kind": "Role", "name": "role-a"},
+		"subjects": []any{
+			map[string]any{"kind": "ServiceAccount", "name": "sa-1"},
+		},
+	})
+	forResp, err := NewGoEngine(log).EvaluateDesign(context.Background(), pattern.PatternFile{
+		SchemaVersion: "designs.meshery.io/v1beta1",
+		Name:          "homji-legacy-foreign-ns",
+		Components:    []*component.ComponentDefinition{role, sa1Dev, rbLegacyForeign},
+	}, []*relationship.RelationshipDefinition{&relDef})
+	if err != nil {
+		t.Fatalf("EvaluateDesign legacy foreign ns failed: %v", err)
+	}
+	if len(forResp.Design.Relationships) != 0 {
+		t.Fatalf("legacy prod binding matched dev SA: got %d relationships", len(forResp.Design.Relationships))
+	}
+	for _, c := range forResp.Design.Components {
+		if c.ID == rbLegacyForeign.ID {
+			if subs, _ := c.Configuration["subjects"].([]any); len(subs) != 1 {
+				t.Fatalf("legacy prod binding grew subjects for dev SA: %+v", subs)
+			}
+		}
+	}
+
+	// Empty-string subject namespace behaves like omission on delete cleanup.
+	rbEmptyNSDel := makeComp("RoleBinding", "rb-empty-ns-del", map[string]any{
+		"metadata": map[string]any{"namespace": "prod"},
+		"roleRef":  map[string]any{"kind": "Role", "name": "role-a"},
+		"subjects": []any{
+			map[string]any{"kind": "ServiceAccount", "name": "sa-1", "namespace": ""},
+			map[string]any{"kind": "ServiceAccount", "name": "sa-1", "namespace": "dev"},
+		},
+	})
+	delEmpty := deepCopyRelDef(&relDef)
+	setRelStatus(delEmpty, StatusDeleted)
+	df0, dt0 = &(*delEmpty.Selectors)[0].Allow.From[0], &(*delEmpty.Selectors)[0].Allow.To[0]
+	df0.ID, df0.Kind, (*df0.Match.From)[0].ID, (*df0.Match.To)[0].ID = &role.ID, &roleKind, &role.ID, &rbEmptyNSDel.ID
+	dt0.ID, dt0.Kind, (*dt0.Match.From)[0].ID, (*dt0.Match.To)[0].ID = &sa1.ID, &saKind, &rbEmptyNSDel.ID, &sa1.ID
+	emptyDesign := &pattern.PatternFile{
+		SchemaVersion: "designs.meshery.io/v1beta1",
+		Name:          "homji-empty-ns-del",
+		Components:    []*component.ComponentDefinition{role, sa1, rbEmptyNSDel},
+		Relationships: []*relationship.RelationshipDefinition{delEmpty},
+	}
+	emptyUpd, emptyErrs := applyActionsToDesign(emptyDesign, patchBindingMatchFields(delEmpty, emptyDesign))
+	if len(emptyErrs) > 0 {
+		t.Fatalf("empty-ns cleanup errors: %v", emptyErrs)
+	}
+	var emptyAfter []any
+	for _, c := range emptyUpd.Components {
+		if c.ID == rbEmptyNSDel.ID {
+			emptyAfter, _ = c.Configuration["subjects"].([]any)
+		}
+	}
+	e0, _ := emptyAfter[0].(map[string]any)
+	e1, _ := emptyAfter[1].(map[string]any)
+	if e0["name"] == "sa-1" || e1["kind"] != "ServiceAccount" || e1["name"] != "sa-1" || e1["namespace"] != "dev" {
+		t.Fatalf("empty-ns cleanup corrupted subjects: %+v", emptyAfter)
+	}
+
+	// Empty slot before a non-matching subject must not be treated as a matching binding during discovery.
+	rbEmptySlot := makeComp("RoleBinding", "rb-empty-slot", map[string]any{
+		"metadata": map[string]any{"namespace": "prod"},
+		"roleRef":  map[string]any{"kind": "Role", "name": "role-a"},
+		"subjects": []any{
+			map[string]any{},
+			map[string]any{"kind": "User", "name": "alice"},
+		},
+	})
+	slotResp, err := NewGoEngine(log).EvaluateDesign(context.Background(), pattern.PatternFile{
+		SchemaVersion: "designs.meshery.io/v1beta1",
+		Name:          "homji-empty-slot",
+		Components:    []*component.ComponentDefinition{role, sa1, rbEmptySlot},
+	}, []*relationship.RelationshipDefinition{&relDef})
+	if err != nil {
+		t.Fatalf("EvaluateDesign empty slot failed: %v", err)
+	}
+	if len(slotResp.Design.Relationships) != 0 {
+		t.Fatalf("empty slot falsely matched sa-1: got %d relationships", len(slotResp.Design.Relationships))
 	}
 }
 

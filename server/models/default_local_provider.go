@@ -999,11 +999,15 @@ func (l *DefaultLocalProvider) PublishResults(req *http.Request, result *Meshery
 		return "", ErrMarshal(err, "meshery result for shipping")
 	}
 	user, _ := l.GetUserDetails(req)
-	pref, _ := l.ReadFromPersister(user.ID.String())
+	pref, err := l.ReadFromPersister(user.ID.String())
+	if err != nil {
+		l.Log.Warn(err)
+	}
 
 	// The preference only controls sending the result. It is always saved locally.
+	// Without a readable preference there is no consent to share, so nothing is sent.
 	var resultID string
-	if pref.AnonymousPerfResults {
+	if pref != nil && pref.AnonymousPerfResults {
 		l.Log.Debug(fmt.Sprintf("Result: %s, size: %d", data, len(data)))
 		resultID, _ = l.shipResults(req, data)
 	}
@@ -1044,7 +1048,7 @@ func (l *DefaultLocalProvider) FetchSmiResult(_ *http.Request, _, _, _, _ string
 }
 
 // PublishSmiResults - publishes results to the provider backend synchronously
-func (l *DefaultLocalProvider) PublishSmiResults(result *SmiResult) (string, error) {
+func (l *DefaultLocalProvider) PublishSmiResults(_ string, result *SmiResult) (string, error) {
 	key := uuid.Must(uuid.NewV4())
 	result.ID = key
 	data, err := json.Marshal(result)

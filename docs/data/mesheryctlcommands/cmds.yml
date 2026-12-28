@@ -497,6 +497,80 @@ system-token:
           description: View all the tokens
           usage: mesheryctl system token view --all
 
+system-signup:
+  name: system signup
+  description: Create a Layer5 Cloud account. Use the subcommands to sign up in separate steps from a script.
+  usage: mesheryctl system signup [flags]
+
+  subcommands:
+    start:
+      name: start
+      description: Start account sign-up and save the pending verification state
+      usage: mesheryctl system signup start [flags]
+      example: |
+        mesheryctl system signup start -p Meshery --email jane@example.com --first-name Jane --last-name Doe --password-file ./pw.txt -o json
+      flags:
+        provider:
+          name: --provider, -p
+          description: Create the account on the specified provider
+          usage: mesheryctl system signup start -p Meshery
+        email:
+          name: --email
+          description: Email address of the account (asked for when omitted)
+          usage: mesheryctl system signup start --email jane@example.com
+        first-name:
+          name: --first-name
+          description: First name (asked for when omitted)
+          usage: mesheryctl system signup start --first-name Jane
+        last-name:
+          name: --last-name
+          description: Last name (asked for when omitted)
+          usage: mesheryctl system signup start --last-name Doe
+        password-file:
+          name: --password-file
+          description: Path to file containing the account password
+          usage: mesheryctl system signup start --password-file ./pw.txt
+        password-stdin:
+          name: --password-stdin
+          description: Read the account password from standard input
+          usage: mesheryctl system signup start --password-stdin
+        output-format:
+          name: --output-format, -o
+          description: Output format (json)
+          usage: mesheryctl system signup start -o json
+    verify:
+      name: verify
+      description: Verify a pending account sign-up with the six-digit code sent by email
+      usage: mesheryctl system signup verify [flags]
+      example: mesheryctl system signup verify --code 123456 -o json
+      flags:
+        code:
+          name: --code
+          description: Six-digit verification code sent to your email
+          usage: mesheryctl system signup verify --code 123456
+        signup-id:
+          name: --signup-id
+          description: Sign-up ID returned by "system signup start" (optional when only one sign-up is pending)
+          usage: mesheryctl system signup verify --signup-id [sign-up ID] --code 123456
+        output-format:
+          name: --output-format, -o
+          description: Output format (json)
+          usage: mesheryctl system signup verify --code 123456 -o json
+    resend:
+      name: resend
+      description: Resend the verification code for a pending sign-up
+      usage: mesheryctl system signup resend [flags]
+      example: mesheryctl system signup resend -o json
+      flags:
+        signup-id:
+          name: --signup-id
+          description: Sign-up ID returned by "system signup start" (optional when only one sign-up is pending)
+          usage: mesheryctl system signup resend --signup-id [sign-up ID]
+        output-format:
+          name: --output-format, -o
+          description: Output format (json)
+          usage: mesheryctl system signup resend -o json
+
 perf:
   name: perf
   description: Performance Management and Benchmarking using Meshery CLI
