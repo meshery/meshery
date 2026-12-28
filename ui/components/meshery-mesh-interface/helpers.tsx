@@ -388,7 +388,7 @@ function alignPreviousItems(value, previousItems, itemSchema) {
           countMatchingNumericArrays(value[rowIndex], previousItems[availableIndex], itemSchema) ===
           sameIndexScore,
       );
-      if (tiedCandidates.length > 1) {
+      if (tiedCandidates.length > 0) {
         assignedRows.add(rowIndex);
         aligned[rowIndex] = tiedCandidates.map((availableIndex) => previousItems[availableIndex]);
         return;
