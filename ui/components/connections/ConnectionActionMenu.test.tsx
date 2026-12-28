@@ -31,7 +31,50 @@ function Harness({ onCopyLink }: { onCopyLink: (container?: HTMLElement) => Prom
   );
 }
 
+// ConnectionTable keeps the menu mounted and toggles `open`.
+function MountedHarness({
+  onCopyLink,
+  onClose,
+}: {
+  onCopyLink: (container?: HTMLElement) => Promise<void>;
+  onClose: () => void;
+}) {
+  const [open, setOpen] = React.useState(true);
+  return (
+    <SistentThemeProvider>
+      <button type="button" onClick={() => setOpen(true)}>
+        reopen
+      </button>
+      <ConnectionActionMenu
+        anchorEl={document.body}
+        open={open}
+        onClose={() => {
+          onClose();
+          setOpen(false);
+        }}
+        onCopyLink={onCopyLink}
+      />
+    </SistentThemeProvider>
+  );
+}
+
 describe('ConnectionActionMenu copy link', () => {
+  it('does not close a menu opened again while an earlier copy was pending', async () => {
+    let finishCopy: () => void = () => {};
+    const onCopyLink = vi.fn(() => new Promise<void>((resolve) => (finishCopy = resolve)));
+    const onClose = vi.fn();
+    render(<MountedHarness onCopyLink={onCopyLink} onClose={onClose} />);
+
+    fireEvent.click(screen.getByText('Copy link'));
+    fireEvent.keyDown(screen.getByRole('presentation'), { key: 'Escape' });
+    expect(onClose).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByText('reopen'));
+
+    // The pending copy from the first opening finishes while the menu is open again.
+    await act(async () => finishCopy());
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
   it('stays open until the copy has finished', async () => {
     let finishCopy: () => void = () => {};
     const onCopyLink = vi.fn(() => new Promise<void>((resolve) => (finishCopy = resolve)));
