@@ -1251,3 +1251,62 @@ func TestPatternFileHandler_RejectsOversizedBody(t *testing.T) {
 		assertMeshkitErrorBody(t, rw, ErrRequestBodyCode)
 	})
 }
+
+// TestDryRunReportsAnInvalidNamespaceName pins that every component in a namespace with an invalid name is told so, on
+// its namespace field, instead of getting the workload's "not found". The cluster is asked about the name only once.
+func TestDryRunReportsAnInvalidNamespaceName(t *testing.T) {
+	const reason = `Invalid value: "Bad_Name": a lowercase RFC 1123 label must consist of lower case alphanumeric characters or '-'`
+	cluster := newFakeCluster(t, false, func(path string, body []byte) (int, interface{}) {
+		switch path {
+		case "/apis/networking.k8s.io/v1/namespaces/Bad_Name/ingresses":
+			return http.StatusNotFound, namespaceNotFoundStatus("Bad_Name")
+		case "/api/v1/namespaces":
+			return http.StatusUnprocessableEntity, metav1.Status{
+				TypeMeta: metav1.TypeMeta{Kind: "Status", APIVersion: "v1"},
+				Status:   metav1.StatusFailure,
+				Message:  `Namespace "Bad_Name" is invalid: metadata.name: ` + reason,
+				Reason:   metav1.StatusReasonInvalid,
+				Code:     http.StatusUnprocessableEntity,
+				Details: &metav1.StatusDetails{Name: "Bad_Name", Kind: "Namespace", Causes: []metav1.StatusCause{
+					{Type: metav1.CauseTypeFieldValueInvalid, Message: reason, Field: "metadata.name"},
+				}},
+			}
+		}
+		return echoDryRun(path, body)
+	})
+	defer cluster.server.Close()
+
+	var comps []*component.ComponentDefinition
+	for _, name := range []string{"web", "api"} {
+		comps = append(comps, dryRunTestComponent(name, "Ingress", "networking.k8s.io/v1", map[string]interface{}{
+			"metadata": map[string]interface{}{"namespace": "Bad_Name"},
+		}))
+	}
+	sap := newMutateActionProvider(t)
+	sap.ctxTokubeconfig = map[string]string{"ctx-a": cluster.kubeconfig()}
+	resp, err := sap.DryRun(comps)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+
+	for _, name := range []string{"web", "api"} {
+		result := resp[name]["ctx-a"]
+		if result.Success || result.Error == nil || len(result.Error.Causes) != 1 {
+			t.Errorf("%s: result = %+v, want a failure with one cause", name, result)
+			continue
+		}
+		cause := result.Error.Causes[0]
+		if cause.FieldPath != name+".namespace" || !strings.Contains(cause.Message, reason) || strings.Contains(cause.Message, "metadata.name:") {
+			t.Errorf("%s: cause = %+v, want the invalid name on the namespace field", name, cause)
+		}
+	}
+	checks := 0
+	for _, path := range cluster.requestedPaths() {
+		if path == "/api/v1/namespaces" {
+			checks++
+		}
+	}
+	if checks != 1 {
+		t.Errorf("the namespace was checked %d times, want once", checks)
+	}
+}

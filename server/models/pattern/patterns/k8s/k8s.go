@@ -133,9 +133,9 @@ type DryRunOptions struct {
 	RESTMapper         meta.RESTMapper
 	DeclaredNamespaces map[string]bool
 	DeclaredKinds      map[schema.GroupVersionKind]bool
-	// CreatableNamespaces remembers for one cluster whether deploy could create a missing namespace, so that a design
+	// MissingNamespaces remembers for one cluster whether deploy could create a missing namespace, so that a design
 	// with many components in it asks only once. Share one map between the components of a dry run. It may be nil.
-	CreatableNamespaces map[string]bool
+	MissingNamespaces map[string]NamespaceAnswer
 }
 
 // DryRunHelper performs server-side dry-run validation for a component definition against the client's cluster,
@@ -190,12 +190,15 @@ func dryRun(rClient rest.Interface, k8sResource map[string]interface{}, namespac
 		if opts.DeclaredNamespaces[namespace] {
 			createdOnDeploy = true
 		} else {
-			state, err := checkMissingNamespace(rClient, namespace, opts)
+			answer, err := checkMissingNamespace(rClient, namespace, opts)
 			if err != nil {
 				return nil, false, err
 			}
-			createdOnDeploy = state == namespaceCreatable
-			if state == namespaceExists {
+			if answer.invalid != nil {
+				return answer.invalid, false, nil
+			}
+			createdOnDeploy = answer.state == namespaceCreatable
+			if answer.state == namespaceExists {
 				st, success, reqErr = executeDryRunRequest(rClient, k8sResource, namespace, false, opts.RESTMapper)
 			}
 		}
@@ -271,16 +274,21 @@ const (
 	namespaceExists                          // somebody created it in the meantime
 )
 
+// NamespaceAnswer is a cluster's answer to the check of a missing namespace.
+type NamespaceAnswer struct {
+	state namespaceState
+	// invalid is set when the cluster refused the namespace because its name is not valid. It is the Status to report
+	// for a component in that namespace, since "not found" would not say what to fix.
+	invalid map[string]interface{}
+}
+
 // checkMissingNamespace reports whether deploy would create the missing namespace. Deploy (meshkit's ApplyManifest)
 // creates the namespace of every namespaced resource it applies, unless the credentials do not allow it. A dry-run
 // create of the namespace gives the cluster's own answer for these credentials, and rejects an invalid name too.
 // An error means the cluster gave no clear answer, for example because of a timeout; it is not remembered.
-func checkMissingNamespace(rClient rest.Interface, namespace string, opts DryRunOptions) (namespaceState, error) {
-	if creatable, known := opts.CreatableNamespaces[namespace]; known {
-		if creatable {
-			return namespaceCreatable, nil
-		}
-		return namespaceRefused, nil
+func checkMissingNamespace(rClient rest.Interface, namespace string, opts DryRunOptions) (NamespaceAnswer, error) {
+	if answer, known := opts.MissingNamespaces[namespace]; known {
+		return answer, nil
 	}
 
 	st, created, err := executeDryRunRequest(rClient, map[string]interface{}{
@@ -290,7 +298,7 @@ func checkMissingNamespace(rClient rest.Interface, namespace string, opts DryRun
 	}, "", false, opts.RESTMapper)
 	if !created || err != nil {
 		if reason, _ := st["reason"].(string); reason == string(metav1.StatusReasonAlreadyExists) {
-			return namespaceExists, nil
+			return NamespaceAnswer{state: namespaceExists}, nil
 		}
 		if !isRefusal(st) {
 			// The Status has the cluster's own message, which the client's error leaves out for a 5xx.
@@ -300,16 +308,33 @@ func checkMissingNamespace(rClient rest.Interface, namespace string, opts DryRun
 			if err == nil {
 				err = errors.New("the cluster did not create it and gave no reason")
 			}
-			return namespaceRefused, ErrDryRun(fmt.Errorf("namespace %q does not exist, and checking whether deploy can create it failed: %w", namespace, err), "")
+			return NamespaceAnswer{}, ErrDryRun(fmt.Errorf("namespace %q does not exist, and checking whether deploy can create it failed: %w", namespace, err), "")
 		}
 	}
-	if opts.CreatableNamespaces != nil {
-		opts.CreatableNamespaces[namespace] = created
-	}
+	answer := NamespaceAnswer{state: namespaceRefused}
 	if created {
-		return namespaceCreatable, nil
+		answer.state = namespaceCreatable
+	} else if reason, _ := st["reason"].(string); reason == string(metav1.StatusReasonInvalid) {
+		answer.invalid = invalidNamespaceStatus(st)
 	}
-	return namespaceRefused, nil
+	if opts.MissingNamespaces != nil {
+		opts.MissingNamespaces[namespace] = answer
+	}
+	return answer, nil
+}
+
+// invalidNamespaceStatus turns the Status of a refused Namespace into one for a component in that namespace: what is
+// metadata.name on the Namespace is metadata.namespace on the component. st itself is not changed.
+func invalidNamespaceStatus(st map[string]interface{}) map[string]interface{} {
+	st = deepCopyMap(st)
+	details, _ := st["details"].(map[string]interface{})
+	causes, _ := details["causes"].([]interface{})
+	for _, c := range causes {
+		if cause, ok := c.(map[string]interface{}); ok && cause["field"] == "metadata.name" {
+			cause["field"] = "metadata.namespace"
+		}
+	}
+	return st
 }
 
 // isRefusal reports whether the Status is the cluster's final no (a 4xx such as Forbidden or Invalid), and not a
