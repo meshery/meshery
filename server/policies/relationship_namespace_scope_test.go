@@ -56,17 +56,22 @@ func deploymentClaiming(name, namespace, claimName string) *component.ComponentD
 	}
 }
 
-func loadDeploymentToPVCReference(t *testing.T) *relationship.RelationshipDefinition {
+func loadRelationship(t *testing.T, path string) *relationship.RelationshipDefinition {
 	t.Helper()
-	raw, err := os.ReadFile("../../models/kubernetes/v1.38.0/v1.0.0/relationships/deployment-to-pvc-reference.json")
+	raw, err := os.ReadFile("../../models/" + path)
 	if err != nil {
-		t.Fatalf("read deployment-to-pvc relationship: %v", err)
+		t.Fatalf("read relationship %s: %v", path, err)
 	}
 	var relDef relationship.RelationshipDefinition
 	if err := json.Unmarshal(raw, &relDef); err != nil {
-		t.Fatalf("unmarshal deployment-to-pvc relationship: %v", err)
+		t.Fatalf("unmarshal relationship %s: %v", path, err)
 	}
 	return &relDef
+}
+
+func loadDeploymentToPVCReference(t *testing.T) *relationship.RelationshipDefinition {
+	t.Helper()
+	return loadRelationship(t, "kubernetes/v1.38.0/v1.0.0/relationships/deployment-to-pvc-reference.json")
 }
 
 func linkedPairs(rels []*relationship.RelationshipDefinition) map[[2]string]bool {
@@ -170,6 +175,64 @@ func TestMatchComponentPairs_NamespaceScope(t *testing.T) {
 			got := matchComponentPairs(fromSel, toSel, ss.Deny, design.Components, relDef, design)
 			if len(got) != tc.wantMatches {
 				t.Fatalf("got %d matches, want %d", len(got), tc.wantMatches)
+			}
+		})
+	}
+}
+
+// Infisical references name the Secret's namespace, so they link to a Secret in
+// another namespace, and only to the one in the namespace they name.
+func TestExplicitNamespaceReference_LinksAcrossNamespaces(t *testing.T) {
+	const relationships = "infisical-operator/v0.11.12/v1.0.0/relationships/"
+	secretRef := map[string]any{"secretName": "creds", "secretNamespace": "vault"}
+
+	tests := []struct {
+		name       string
+		file       string
+		spec       map[string]any
+		secretFrom bool
+	}{
+		{
+			name: "reference to a managed secret",
+			file: "edge-non-binding-reference-infisicalsecret-managed-secret.json",
+			spec: map[string]any{"managedKubeSecretReferences": []any{secretRef}},
+		},
+		{
+			name: "reference to a credentials secret",
+			file: "edge-non-binding-reference-secret-universal-auth-credentials.json",
+			spec: map[string]any{"authentication": map[string]any{
+				"universalAuth": map[string]any{"credentialsRef": secretRef},
+			}},
+			secretFrom: true,
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			newComponent := func(kind, version, model, name, namespace string) *component.ComponentDefinition {
+				return &component.ComponentDefinition{
+					ID:             uuid.Must(uuid.NewV4()),
+					DisplayName:    name,
+					Component:      component.Component{Kind: kind, Version: version},
+					ModelReference: modelv1beta1.ModelReference{Name: model},
+					Configuration: map[string]any{
+						"metadata": map[string]any{"name": name, "namespace": namespace},
+					},
+				}
+			}
+			consumer := newComponent("InfisicalSecret", "secrets.infisical.com/v1alpha1", "infisical-operator", "app", "apps")
+			consumer.Configuration["spec"] = tc.spec
+			named := newComponent("Secret", "v1", "kubernetes", "creds", "vault")
+			other := newComponent("Secret", "v1", "kubernetes", "creds", "apps")
+
+			design := &pattern.PatternFile{Components: []*component.ComponentDefinition{consumer, named, other}}
+			pairs := linkedPairs(identifyRelationshipsBasedOnMatchingMutatorAndMutatedFields(loadRelationship(t, relationships+tc.file), design))
+
+			want := [2]string{consumer.ID.String(), named.ID.String()}
+			if tc.secretFrom {
+				want = [2]string{named.ID.String(), consumer.ID.String()}
+			}
+			if len(pairs) != 1 || !pairs[want] {
+				t.Fatalf("got links %v, want only %v", pairs, want)
 			}
 		})
 	}

@@ -780,9 +780,6 @@ func matchComponentPairs(
 			if isRelationshipDenied(compFrom, compTo, deny) {
 				continue
 			}
-			if inDifferentNamespaces(compFrom, compTo, design) {
-				continue
-			}
 			if !matchingMutators(compFrom, compTo, fromSel, toSel, design) {
 				continue
 			}
@@ -803,9 +800,8 @@ func componentNamespace(comp *component.ComponentDefinition, design *pattern.Pat
 }
 
 // inDifferentNamespaces reports whether both components set a namespace and
-// the namespaces differ. Kubernetes resolves name references between
-// namespaced resources within one namespace. A component without a namespace,
-// such as a cluster-scoped resource, can still relate to any namespace.
+// the namespaces differ. A component without a namespace, such as a
+// cluster-scoped resource, can still relate to any namespace.
 func inDifferentNamespaces(a, b *component.ComponentDefinition, design *pattern.PatternFile) bool {
 	nsA := componentNamespace(a, design)
 	nsB := componentNamespace(b, design)
@@ -849,7 +845,17 @@ func resolveMutatorMutatedRefs(
 	return nil, nil, nil, nil
 }
 
+// refsCompareNamespace reports whether any of the refs is a component's own
+// metadata.namespace.
+func refsCompareNamespace(refs [][]string) bool {
+	return slices.ContainsFunc(refs, func(ref []string) bool {
+		return slices.Equal(ref, []string{"configuration", "metadata", "namespace"})
+	})
+}
+
 // matchingMutators checks if the mutator/mutated refs of two components match.
+// Components in different namespaces match only when the compared refs include
+// metadata.namespace, as in a reference that names its target's namespace.
 func matchingMutators(
 	compFrom, compTo *component.ComponentDefinition,
 	fromClause, toClause relationship.SelectorItem,
@@ -869,6 +875,11 @@ func matchingMutators(
 		count = len(mutatedRefs)
 	}
 	if count == 0 {
+		return false
+	}
+
+	comparesNamespace := refsCompareNamespace(mutatorRefs[:count]) || refsCompareNamespace(mutatedRefs[:count])
+	if !comparesNamespace && inDifferentNamespaces(compFrom, compTo, design) {
 		return false
 	}
 
