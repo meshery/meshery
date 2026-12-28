@@ -71,13 +71,7 @@ func Test_Given_OutputFormatter_When_Display_Then_Content_Is_Displayed_Without_E
 
 func Test_Given_JSONOutputFormatterSaver_With_Filepath_When_Save_Then_File_Is_Created(t *testing.T) {
 	utils.SetupMeshkitLoggerTesting(t, false)
-	tmpFile, err := os.CreateTemp("", "meshery_output_*.json")
-	assert.NoError(t, err)
-	tmpFilePath := tmpFile.Name()
-	_ = tmpFile.Close()
-	defer func() {
-		assert.NoError(t, os.Remove(tmpFilePath))
-	}()
+	tmpFilePath := filepath.Join(t.TempDir(), "output.json")
 
 	jsonFormatter := JSONOutputFormatter[testStruct]{
 		Data: data,
@@ -89,7 +83,7 @@ func Test_Given_JSONOutputFormatterSaver_With_Filepath_When_Save_Then_File_Is_Cr
 	}
 
 	saver := NewJSONOutputFormatterSaver(jsonFormatter).WithFilePath(tmpFilePath)
-	err = saver.Save()
+	err := saver.Save()
 	assert.NoError(t, err)
 
 	content, err := os.ReadFile(tmpFilePath)
@@ -120,20 +114,14 @@ func Test_Given_JSONOutputFormatterSaver_With_NoFilepath_When_Save_Then_Error_Is
 
 func Test_Given_YAMLOutputFormatterSaver_With_Filepath_When_Save_Then_File_Is_Created(t *testing.T) {
 	utils.SetupMeshkitLoggerTesting(t, false)
-	tmpFile, err := os.CreateTemp("", "meshery_output_*.yaml")
-	assert.NoError(t, err)
-	tmpFilePath := tmpFile.Name()
-	_ = tmpFile.Close()
-	defer func() {
-		assert.NoError(t, os.Remove(tmpFilePath))
-	}()
+	tmpFilePath := filepath.Join(t.TempDir(), "output.yaml")
 
 	yamlFormatter := YAMLOutputFormatter[testStruct]{
 		Data: data,
 	}
 
 	saver := NewYAMLOutputFormatterSaver(yamlFormatter).WithFilePath(tmpFilePath)
-	err = saver.Save()
+	err := saver.Save()
 	assert.NoError(t, err)
 
 	content, err := os.ReadFile(tmpFilePath)

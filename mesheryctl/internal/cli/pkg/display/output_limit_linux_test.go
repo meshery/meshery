@@ -19,7 +19,13 @@ func TestSavePreservesExistingOutputAfterShortWrite(t *testing.T) {
 	if format := os.Getenv(childFormat); format != "" {
 		utils.SetupMeshkitLoggerTesting(t, false)
 		signal.Ignore(syscall.SIGXFSZ)
-		require.NoError(t, syscall.Setrlimit(syscall.RLIMIT_FSIZE, &syscall.Rlimit{Cur: 32, Max: 32}))
+		var originalLimit syscall.Rlimit
+		require.NoError(t, syscall.Getrlimit(syscall.RLIMIT_FSIZE, &originalLimit))
+		limit := originalLimit
+		limit.Cur = 32
+		require.NoError(t, syscall.Setrlimit(syscall.RLIMIT_FSIZE, &limit))
+		// The coverage-enabled test binary writes its metadata after this test returns.
+		t.Cleanup(func() { require.NoError(t, syscall.Setrlimit(syscall.RLIMIT_FSIZE, &originalLimit)) })
 		item := testStruct{Name: "replacement", Content: strings.Repeat("x", 4096)}
 		formats := OutputFormatterFactory[testStruct]{}
 		formatter, err := formats.New(format, item)

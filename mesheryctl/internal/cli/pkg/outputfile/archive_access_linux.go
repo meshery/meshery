@@ -58,7 +58,9 @@ func archiveAttributes(f *os.File) (map[string][]byte, error) {
 		if err != nil {
 			return nil, err
 		}
-		value := make([]byte, size)
+		// A zero-length buffer makes Fgetxattr a size query even on the second call.
+		// Supply at least one byte so a growing attribute returns data or ERANGE.
+		value := make([]byte, max(size, 1))
 		n, err := unix.Fgetxattr(int(f.Fd()), name, value)
 		if errors.Is(err, unix.ENODATA) {
 			continue
