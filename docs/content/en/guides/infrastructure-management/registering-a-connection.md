@@ -44,12 +44,12 @@ Most Connections follow the same generic flow. Each step is rendered from the co
    - **Reuse an existing credential** - the list is filtered to credentials that match the Connection's kind, or
    - **Create a new credential** - enter the token, API key, or `username:password` and give it a name (it defaults to the Connection's name).
 
-   You may also choose to **skip credential verification**, which registers the Connection without first probing reachability - useful when the target is not reachable yet but you still want it on record. This step is omitted entirely for kinds that do not define a credential (and for Kubernetes, whose kubeconfig _is_ its credential - see below).
+   You may also choose to **skip credential verification**, which moves the Connection to **Connected** without probing reachability - useful when the target is not reachable yet. This step is omitted entirely for kinds that do not define a credential (and for Kubernetes, whose kubeconfig _is_ its credential - see below).
 4. **Review & Create.** Confirm the summary and click **Create Connection**. Meshery registers the Connection and immediately attempts to connect to it.
 5. **Done.** On success, the Connection becomes a first-class resource, listed in the [Connections]({{< ref "concepts/logical/connections/index.md" >}}) table and ready to use.
 
 {{% alert color="info" title="What 'Create' actually does" %}}
-Creating a Connection performs two transitions in sequence: it **registers** the Connection (recording it and its credential) and then **connects** to it (verifying reachability and beginning management). A reachable Connection lands in the [Connected]({{< ref "concepts/logical/connections/index.md#state-connected" >}}) state; if Meshery cannot reach it - or you skipped verification - it remains [Registered]({{< ref "concepts/logical/connections/index.md#state-registered" >}}). You can drive further transitions later from the Connections table.
+Creating a Connection performs two transitions in sequence: it **registers** the Connection (recording it and its credential) and then **connects** to it (verifying reachability and beginning management). A reachable Connection lands in the [Connected]({{< ref "concepts/logical/connections/index.md#state-connected" >}}) state, and so does one you skipped verification for, without a check. If Meshery cannot reach it, it remains [Registered]({{< ref "concepts/logical/connections/index.md#state-registered" >}}); correct its details and create it again. You can drive further transitions later from the Connections table.
 {{% /alert %}}
 
 ### Credentials
@@ -106,7 +106,7 @@ Register a [GitHub](https://github.com) repository to generate models and compon
 - **Configure Connection.** Supply the **Repository URL** Meshery reads from (for example `https://github.com/meshery/meshery`); GitHub Enterprise Server URLs are accepted. Optionally set a **Branch** or tag (leave empty for the repository's default branch) and a friendly **Connection Name**.
 - **Associate Credential.** Provide an **Access Token** (a personal access token or GitHub App installation token). It is required for private repositories; for public repositories it is optional and raises the API rate limit.
 
-For both kinds you can **skip credential verification** to register the source without first probing it - useful when it is not reachable yet but you still want it on record. Once connected, a source's packages or manifests become available for [model and component generation]({{< ref "guides/configuration-management/importing-models/index.md" >}}).
+Meshery does not probe either kind when it connects, so a source moves to **Connected** whether or not you skip credential verification. Once connected, a source's packages or manifests become available for [model and component generation]({{< ref "guides/configuration-management/importing-models/index.md" >}}).
 
 ## Updating a Connection
 
