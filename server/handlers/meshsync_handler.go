@@ -134,7 +134,9 @@ func KubernetesResourceToComponentDef(resource model.KubernetesResource, stripSc
 	if resource.APIVersion == "v1" && resource.Kind == "Secret" && resource.Type != "" {
 		configuration["type"] = resource.Type
 	}
-	// MeshSync stores immutable as raw JSON text, so an explicit null arrives as "null".
+	// MeshSync stores immutable as the bare JSON token true, false or null, never quoted
+	// or padded with whitespace, in every release that stores it. Match true and false
+	// exactly and leave out null and anything unexpected.
 	if resource.APIVersion == "v1" && (resource.Kind == "Secret" || resource.Kind == "ConfigMap") &&
 		(resource.Immutable == "true" || resource.Immutable == "false") {
 		configuration["immutable"] = resource.Immutable == "true"
