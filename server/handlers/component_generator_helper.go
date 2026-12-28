@@ -26,6 +26,17 @@ import (
 	"github.com/meshery/schemas/models/v1beta3/component"
 )
 
+func (h *Handler) validateUploadedArchive(rw http.ResponseWriter, userID core.Uuid, provider models.Provider, token, path string) bool {
+	if err := validateArchiveEntries(path); err != nil {
+		err = ErrUnsafeArchive(err)
+		h.log.Error(err)
+		writeMeshkitError(rw, err, http.StatusBadRequest)
+		h.sendErrorEvent(userID, provider, "Error validating uploaded archive", err, token)
+		return false
+	}
+	return true
+}
+
 func (h *Handler) handleError(rw http.ResponseWriter, err error, logMsg string) {
 	h.log.Error(err)
 	// The caller supplies a human-readable logMsg describing what the server
@@ -308,16 +319,23 @@ func (h *Handler) handleRegistrationAndError(registrationHelper registration.Reg
 			addUnsuccessfulEntry("", response, meshkitFileUtils.ErrEmptyModel(), "Empty Model")
 		}
 
-		for _, errEntry := range regErrorStore.GetEntityRegErrors() {
-			if errEntry.EntityType == "Unknown" {
-				errEntry.EntityType = ""
-			}
-			incrementCountersOnErr(mu, errEntry.EntityType, response)
-			path := errEntry.EntityName
-			err := errEntry.Err
-			entityTypeStr := string(errEntry.EntityType)
-			addUnsuccessfulEntry(path, response, err, entityTypeStr)
+		applyEntityRegErrors(mu, response, regErrorStore.GetEntityRegErrors())
+	}
+}
+
+// applyEntityRegErrors appends the failures recorded while parsing or
+// registering definitions to response, so a caller that skips registration
+// still reports an incomplete output.
+func applyEntityRegErrors(mu *sync.Mutex, response *models.RegistryAPIResponse, errEntries []models.EntityRegError) {
+	for _, errEntry := range errEntries {
+		if errEntry.EntityType == "Unknown" {
+			errEntry.EntityType = ""
 		}
+		incrementCountersOnErr(mu, errEntry.EntityType, response)
+		path := errEntry.EntityName
+		err := errEntry.Err
+		entityTypeStr := string(errEntry.EntityType)
+		addUnsuccessfulEntry(path, response, err, entityTypeStr)
 	}
 }
 func (h *Handler) sendFileEvent(userID core.Uuid, provider models.Provider, response *models.RegistryAPIResponse, token string) {

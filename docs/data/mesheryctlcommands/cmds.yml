@@ -1259,7 +1259,7 @@ model:
           description: Specify the path to the file, directory, or URL.
         template:
           name: --template, -t
-          description: Specify the path to the template JSON file (only required for URLs).
+          description: Specify the path to the template JSON file (required for non-HTTP(S) URLs).
         model:
           name: --model, -m
           description: Specify a unique model selection from a CSV directory.

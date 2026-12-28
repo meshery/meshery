@@ -14,7 +14,8 @@ Generate models from a file
 
 ## Synopsis
 
-Generate models by specifying the directory, file, or URL. You can also provide a template JSON file and registrant name
+Generate models by specifying the directory, file, or URL. You can also provide a template JSON file and registrant name.
+A template drives generation for Kubernetes manifests and source archives (for example Helm charts). When the URL points to a Meshery model definition, the file is downloaded and imported directly, and --template is ignored.
 
 <pre class='codeblock-pre'>
 <div class='codeblock'>
@@ -37,7 +38,17 @@ mesheryctl model generate -f [path-to-csv-directory]
 </div>
 </pre> 
 
-Generate a model from a URL based on a JSON template
+Generate a model from a URL to a Meshery model definition
+<pre class='codeblock-pre'>
+<div class='codeblock'>
+<div class='clipboardjs'>
+mesheryctl model generate -f [URL]
+
+</div>
+</div>
+</pre> 
+
+Generate a model from a Kubernetes manifest or source archive using a JSON template
 <pre class='codeblock-pre'>
 <div class='codeblock'>
 <div class='clipboardjs'>

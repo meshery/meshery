@@ -1,0 +1,25 @@
+{
+  "schemaVersion": "components.meshery.io/v1beta1",
+  "apiVersion": "meshery.io/v1alpha1",
+  "kind": "Component",
+  "displayName": "Test Component",
+  "description": "A component definition that also carries top-level apiVersion and kind.",
+  "format": "JSON",
+  "version": "0.1.0",
+  "model": {
+    "name": "test-model",
+    "version": "0.1.0",
+    "displayName": "Test Model",
+    "category": "Uncategorized",
+    "subCategory": "Uncategorized",
+    "registrant": {
+      "kind": "github"
+    }
+  },
+  "component": {
+    "version": "v1",
+    "kind": "TestComponent",
+    "schema": "{}"
+  },
+  "capabilities": []
+}
