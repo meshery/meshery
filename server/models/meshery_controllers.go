@@ -148,12 +148,12 @@ type MesheryControllersHelper struct {
 	ctxMeshsyncDataHandlerContextID string
 	ctxMeshsyncDataHandlerMode      connections.MeshsyncDeploymentMode
 	ctxMeshsyncDataHandlerEpoch     uint64
-	meshsyncSessionEpoch          uint64
-	embeddedRunDone               <-chan struct{}
-	embeddedRunSignature          string
-	pendingRetiredEmbeddedRunDone <-chan struct{}
-	pendingRetiredRedriveActive   bool
-	pendingRetiredRedrive         *embeddedRedriveArgs
+	meshsyncSessionEpoch            uint64
+	embeddedRunDone                 <-chan struct{}
+	embeddedRunSignature            string
+	pendingRetiredEmbeddedRunDone   <-chan struct{}
+	pendingRetiredRedriveActive     bool
+	pendingRetiredRedrive           *embeddedRedriveArgs
 
 	// meshsyncConnectedEventEmitted tracks whether we already published the
 	// "MeshSync connected in <mode> mode" event for the current data-handler
