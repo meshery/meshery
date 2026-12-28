@@ -444,33 +444,6 @@ func (h *Handler) GetConnections(w http.ResponseWriter, req *http.Request, prefO
 		return
 	}
 
-	q := req.URL.Query()
-	page, _ := strconv.Atoi(q.Get("page"))
-	order := q.Get("order")
-	search := q.Get("search")
-	// Canonical camelCase `pageSize` (matches the schemas wire contract); fall
-	// back to legacy lowercase `pagesize` for older clients.
-	pageSizeStr := q.Get("pageSize")
-	if pageSizeStr == "" {
-		pageSizeStr = q.Get("pagesize")
-	}
-	filter := q.Get("filter")
-	name := q.Get("name")
-
-	pageSize, _ := strconv.Atoi(pageSizeStr)
-	if pageSize > 100 {
-		pageSize = 100
-	}
-	if pageSize <= 0 {
-		pageSize = 10
-	}
-	if page < 0 {
-		page = 0
-	}
-	if order == "" {
-		order = "updated_at desc"
-	}
-
 	err := req.ParseForm()
 	if err != nil {
 		if h.log != nil {
@@ -478,6 +451,56 @@ func (h *Handler) GetConnections(w http.ResponseWriter, req *http.Request, prefO
 		}
 		writeMeshkitError(w, ErrParseForm(err), http.StatusBadRequest)
 		return
+	}
+
+	q := req.URL.Query()
+	pageParam := q.Get("page")
+	page, err := strconv.Atoi(pageParam)
+	if pageParam != "" && err != nil {
+		writeMeshkitError(w, ErrInvalidPagingParam("page", pageParam), http.StatusBadRequest)
+		return
+	}
+	order := q.Get("order")
+	search := q.Get("search")
+	// Canonical camelCase `pageSize` (matches the schemas wire contract); fall
+	// back to legacy lowercase `pagesize` for older clients.
+	pageSizeStr, pageSizeName := q.Get("pageSize"), "pageSize"
+	if pageSizeStr == "" {
+		pageSizeStr, pageSizeName = q.Get("pagesize"), "pagesize"
+	}
+	filter := q.Get("filter")
+	name := q.Get("name")
+
+	var pageSize int
+	if pageSizeStr != "" && pageSizeStr != "all" {
+		pageSize, err = strconv.Atoi(pageSizeStr)
+		if err != nil {
+			writeMeshkitError(w, ErrInvalidPagingParam(pageSizeName, pageSizeStr), http.StatusBadRequest)
+			return
+		}
+	}
+	if pageSizeName == "pageSize" {
+		if alias := q.Get("pagesize"); alias != "" && alias != "all" {
+			if _, aliasErr := strconv.Atoi(alias); aliasErr != nil {
+				writeMeshkitError(w, ErrInvalidPagingParam("pagesize", alias), http.StatusBadRequest)
+				return
+			}
+		}
+	}
+
+	if pageSizeStr != "all" {
+		if pageSize > 100 {
+			pageSize = 100
+		}
+		if pageSize <= 0 {
+			pageSize = 10
+		}
+	}
+	if page < 0 {
+		page = 0
+	}
+	if order == "" {
+		order = "updated_at desc"
 	}
 
 	// Filters are passed as repeated query params — the standard convention
