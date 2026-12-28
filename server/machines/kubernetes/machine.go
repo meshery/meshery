@@ -285,6 +285,7 @@ func (m *MachineCtx) setDisconnectedLocked(disconnected bool) {
 	m.disconnected = disconnected
 	if disconnected {
 		m.lifecycleEpoch++
+		m.probeCommitGen.Add(1)
 		m.probeSetupStatus = ""
 		m.retryPending = false
 		m.setupBumpedEpoch = false
@@ -301,6 +302,7 @@ func (m *MachineCtx) setDisconnectedLocked(disconnected bool) {
 	if m.lifecycleCtx == nil || m.lifecycleCtx.Err() != nil {
 		m.lifecycleEpoch++
 		m.sessionEpoch++
+		m.probeCommitGen.Add(1)
 		m.resetLifecycleLocked()
 	}
 }
