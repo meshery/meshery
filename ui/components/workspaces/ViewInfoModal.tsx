@@ -27,7 +27,7 @@ import { useGetLoggedInUserQuery, useGetUserProfileSummaryByIdQuery } from '@/rt
 import { iconLarge } from 'css/icons.styles';
 import RJSFWrapper from '../meshery-mesh-interface/PatternService/RJSF_wrapper';
 import { MDEditor } from '../general/Markdown';
-import { useNotification } from '@/utils/hooks/useNotification';
+import { useNotification, useNotificationHandlers } from '@/utils/hooks/useNotification';
 import { EVENT_TYPES } from 'lib/event-types';
 import { handleUpdateViewVisibility, viewPath } from './SpacesSwitcher/hooks';
 import rehypeSanitize from 'rehype-sanitize';
@@ -147,6 +147,7 @@ export const ViewInfoModal_: FC<ViewInfoModalProps> = ({
     viewRes.isLoading || userRes.isLoading || viewRes.isFetching || userRes.isFetching;
   const formRef = React.useRef(null);
   const [saving, setSaving] = useState(false);
+  const { notifyApiError } = useNotificationHandlers();
   const [updateView] = useUpdateViewVisibilityMutation();
   const theme = useTheme();
 
@@ -162,7 +163,7 @@ export const ViewInfoModal_: FC<ViewInfoModalProps> = ({
       refetch && refetch();
       closeModal();
     } catch (error) {
-      console.error('Failed to update view metadata:', error);
+      notifyApiError(error, 'Failed to save view');
     } finally {
       setSaving(false);
     }
