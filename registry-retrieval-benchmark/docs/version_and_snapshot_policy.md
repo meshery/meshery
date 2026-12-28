@@ -65,6 +65,33 @@ extracted inventory, not the benchmark's expected sets (34 Components and
 expected answers. Each of the others has one reason, listed in
 `relationships_ineligible_by_reason`.
 
+Extractor 0.2.0 reads mutator and mutated references from both sides of a
+Relationship and from binding `match` blocks; 0.1.0 read only `from`
+mutators and `to` mutated paths. It also marks a Relationship that passes
+every other check ineligible (`no_mutator_mutated_pair`) when the engine
+policy for its type at the pinned commit (`server/policies`) can never
+identify or patch it: edge non-binding and hierarchical inventory
+Relationships need a `patch` mutatorRef on one side and a mutatedRef on
+the other, and edge binding ones need that or a `match` block.
+
+That reclassified eight kubernetes Relationships, none expected in any
+intent, so `relationships_eligible` went from 153 to 145:
+
+- `edge-binding-mount-hgsyx` (CSIDriver -> Node): 1 mutatorRef against 2
+  mutatedRef on its Node side, so index pairing writes the Node's name
+  into VolumeAttachment `spec.attacher`
+  (`ref_count_mismatch_not_in_manifest`).
+- The PriorityClass references to CronJob, DaemonSet, Job, ReplicaSet and
+  StatefulSet: mutatorRef on both sides and no mutatedRef.
+- `edge-sibling-matchlabels-bsxnr` (Deployment -> Pod): typed non-binding,
+  with mutatedRef only.
+- `edge-binding-firewall-kllzw` (Pod -> Pod): typed non-binding, with refs
+  only in `match` blocks, which non-binding Relationships do not use.
+
+The pinned commit and `extracted_at` are unchanged because the source is
+the same; the `semantic_signature` values changed because they now include
+all references.
+
 Exclusion entries only match Relationships of the selected Models.
 `exclusion_entries_matched` lists the ones that did. Entries for other
 Models (azure-cdn and dapr today) stay in the manifest as the record of
