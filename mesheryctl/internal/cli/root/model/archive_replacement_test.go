@@ -1,13 +1,13 @@
 package model
 
 import (
-	"errors"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
 
+	"github.com/meshery/meshery/mesheryctl/internal/cli/pkg/outputfile"
 	"github.com/stretchr/testify/require"
 )
 
@@ -29,68 +29,13 @@ func archiveRefusalMessage() string {
 	return "cannot guarantee native ACL preservation"
 }
 
-func TestArchiveReplacementCloseFailure(t *testing.T) {
-	dir := t.TempDir()
-	path := filepath.Join(dir, "archive.tar")
-	require.NoError(t, os.WriteFile(path, []byte("original"), 0o600))
-	closeErr := errors.New("delayed close failure")
-	oldClose := closeArchiveTempFile
-	closeArchiveTempFile = func(f *os.File) error {
-		if err := f.Close(); err != nil {
-			return err
-		}
-		return closeErr
-	}
-	t.Cleanup(func() { closeArchiveTempFile = oldClose })
-	writerCalled := false
-	err := saveArchiveFile(path, 0o600, func(f *os.File) error {
-		writerCalled = true
-		_, err := f.WriteString("replacement")
-		return err
-	})
-	if refusesArchiveReplacement() {
-		require.ErrorContains(t, err, archiveRefusalMessage())
-		require.False(t, writerCalled)
-	} else {
-		require.ErrorIs(t, err, closeErr)
-	}
-	got, err := os.ReadFile(path)
-	require.NoError(t, err)
-	require.Equal(t, "original", string(got))
-	entries, err := os.ReadDir(dir)
-	require.NoError(t, err)
-	require.Len(t, entries, 1)
-}
-
-func TestNewArchiveCloseFailure(t *testing.T) {
-	dir := t.TempDir()
-	path := filepath.Join(dir, "archive.tar")
-	closeErr := errors.New("delayed close failure")
-	oldClose := closeArchiveTempFile
-	closeArchiveTempFile = func(f *os.File) error {
-		if err := f.Close(); err != nil {
-			return err
-		}
-		return closeErr
-	}
-	t.Cleanup(func() { closeArchiveTempFile = oldClose })
-	err := saveArchiveFile(path, 0o600, func(f *os.File) error {
-		_, err := f.WriteString("archive")
-		return err
-	})
-	require.ErrorIs(t, err, closeErr)
-	entries, err := os.ReadDir(dir)
-	require.NoError(t, err)
-	require.Empty(t, entries)
-}
-
 func TestArchiveReplacementLongName(t *testing.T) {
 	dir := t.TempDir()
 	if runtime.GOOS == "windows" && len(dir)+245 > 260 {
 		t.Skip("temporary directory leaves insufficient room for a long path on Windows")
 	}
 	path := filepath.Join(dir, strings.Repeat("a", 240)+".tar")
-	err := saveArchiveFile(path, 0o644, func(f *os.File) error {
+	err := outputfile.Save(path, 0o644, func(f *os.File) error {
 		_, err := f.WriteString("new archive")
 		return err
 	})
@@ -108,7 +53,7 @@ func TestArchiveReplacementDetectsChangedDestination(t *testing.T) {
 	path := filepath.Join(dir, "archive.tar")
 	require.NoError(t, os.WriteFile(path, []byte("original"), 0o600))
 	writerCalled := false
-	err := saveArchiveFile(path, 0o600, func(f *os.File) error {
+	err := outputfile.Save(path, 0o600, func(f *os.File) error {
 		writerCalled = true
 		if _, err := f.WriteString("replacement"); err != nil {
 			return err
@@ -143,7 +88,7 @@ func TestArchiveReplacementDetectsChangedSymlink(t *testing.T) {
 		t.Skipf("symlinks unavailable: %v", err)
 	}
 	writerCalled := false
-	err := saveArchiveFile(link, 0o600, func(f *os.File) error {
+	err := outputfile.Save(link, 0o600, func(f *os.File) error {
 		writerCalled = true
 		if _, err := f.WriteString("replacement"); err != nil {
 			return err

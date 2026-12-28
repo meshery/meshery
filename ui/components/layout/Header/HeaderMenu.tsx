@@ -32,6 +32,7 @@ const HeaderMenu = () => {
   const [userLoaded, setUserLoaded] = useState(false);
   const [account, setAccount] = useState([]);
   const capabilitiesLoadedRef = useRef(false);
+  const lastNotifiedErrorRef = useRef(null);
   const { notify } = useNotification();
   const router = useRouter();
   const [anchorEl, setAnchorEl] = useState(null);
@@ -80,16 +81,22 @@ const HeaderMenu = () => {
 
   useEffect(() => {
     if (!userLoaded && isGetUserSuccess) {
+      lastNotifiedErrorRef.current = null;
       dispatch(updateUser({ user: userData }));
       setUserLoaded(true);
     } else if (isGetUserError) {
-      notify({
-        message: 'Error fetching user',
-        event_type: EVENT_TYPES.ERROR,
-        details: getUserError?.data,
-      });
+      if (lastNotifiedErrorRef.current !== getUserError) {
+        lastNotifiedErrorRef.current = getUserError;
+        notify({
+          message: 'Error fetching user',
+          event_type: EVENT_TYPES.ERROR,
+          details: getUserError?.data,
+        });
+      }
+    } else if (isGetUserSuccess) {
+      lastNotifiedErrorRef.current = null;
     }
-  }, [userData, isGetUserSuccess, isGetUserError]);
+  }, [userData, isGetUserSuccess, isGetUserError, getUserError, userLoaded, dispatch, notify]);
 
   // Side-effect notifications belong in useEffect — calling notify during render
   // fires on every render and triggers infinite update loops.

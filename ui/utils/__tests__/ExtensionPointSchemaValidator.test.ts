@@ -42,6 +42,17 @@ describe('ExtensionPointSchemaValidator', () => {
       expect(out[1].href).toBe('/extension/inside');
     });
 
+    it('normalizes internal hrefs with or without a leading slash', () => {
+      const out = decode([
+        { title: 'NoSlash', href: { uri: 'kanvas' } },
+        { title: 'WithSlash', href: { uri: '/kanvas' } },
+        { title: 'ExternalNoSlash', href: { external: true, uri: 'kanvas' } },
+      ]);
+      expect(out[0].href).toBe('/extension/kanvas');
+      expect(out[1].href).toBe('/extension/kanvas');
+      expect(out[2].href).toBe('kanvas');
+    });
+
     it('uses an empty string for the href when external uri is missing', () => {
       const out = decode([{ title: 'External', href: { external: true } }]);
       expect(out[0].href).toBe('');

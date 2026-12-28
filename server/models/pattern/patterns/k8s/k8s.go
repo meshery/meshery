@@ -126,14 +126,16 @@ func waitUntilServed(ctx context.Context, cluster rest.Interface, crd map[string
 }
 
 // DryRunOptions encapsulates configuration parameters for dry-run validation,
-// including a discovery RESTMapper for dynamic resource resolution and in-design declared namespaces.
+// including a discovery RESTMapper for dynamic resource resolution, in-design declared namespaces and the kinds
+// that the design's own custom resource definitions add to the cluster.
 type DryRunOptions struct {
 	RESTMapper         meta.RESTMapper
 	DeclaredNamespaces map[string]bool
+	DeclaredKinds      map[schema.GroupVersionKind]bool
 }
 
 // DryRunHelper performs server-side dry-run validation for a component definition against the client's cluster,
-// using opts for discovery-based resource resolution and in-design declared namespaces.
+// using opts for discovery-based resource resolution and in-design declared namespaces and kinds.
 func DryRunHelper(client *meshkube.Client, comp component.ComponentDefinition, isDelete bool, opts DryRunOptions) (st map[string]interface{}, success bool, err error) {
 	if client == nil || client.KubeClient == nil {
 		return nil, false, ErrDryRun(fmt.Errorf("kubernetes client is nil"), "")
@@ -149,6 +151,13 @@ func DryRunHelper(client *meshkube.Client, comp component.ComponentDefinition, i
 func dryRun(rClient rest.Interface, k8sResource map[string]interface{}, namespace string, isDelete bool, opts DryRunOptions) (st map[string]interface{}, success bool, err error) {
 	if rClient == nil {
 		return nil, false, ErrDryRun(fmt.Errorf("RESTClient is nil"), "")
+	}
+
+	// Deploy applies a definition, and waits until the cluster serves it, before the custom resources of its kind.
+	// Until then the cluster cannot validate them, and that is not a reason to fail the dry-run: pass the workload
+	// itself, as for a namespace this design creates.
+	if !isDelete && isServedOnlyAfterDeploy(k8sResource, opts) {
+		return k8sResource, true, nil
 	}
 
 	// A namespaced kind without a configured namespace is sent to the one its body carries (usually "default"), so
@@ -217,6 +226,19 @@ func dryRun(rClient rest.Interface, k8sResource map[string]interface{}, namespac
 		return st, false, nil
 	}
 	return st, success, reqErr
+}
+
+// isServedOnlyAfterDeploy reports whether the cluster does not serve the kind of k8sResource in its version yet, but
+// a custom resource definition of the design adds it. Without a RESTMapper it is not known what the cluster serves.
+func isServedOnlyAfterDeploy(k8sResource map[string]interface{}, opts DryRunOptions) bool {
+	apiVersion, _ := k8sResource["apiVersion"].(string)
+	kind, _ := k8sResource["kind"].(string)
+	gvk := schema.FromAPIVersionAndKind(apiVersion, kind)
+	if opts.RESTMapper == nil || !opts.DeclaredKinds[gvk] {
+		return false
+	}
+	_, err := opts.RESTMapper.RESTMapping(gvk.GroupKind(), gvk.Version)
+	return meta.IsNoMatchError(err)
 }
 
 // dryRunUpdate dry-runs replacing the live object with k8sResource, which is what deploy does when the object

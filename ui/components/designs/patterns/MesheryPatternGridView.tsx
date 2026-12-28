@@ -1,5 +1,5 @@
 import { Grid2, Pagination } from '@sistent/sistent';
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import MesheryPatternCard from './MesheryPatternCard';
 import DesignConfigurator from '../configurator/MeshModel';
 import { FILE_OPS } from '../../../utils/Enum';
@@ -45,7 +45,46 @@ function PatternCardGridItem({
   const [gridProps, setGridProps] = useState<{ xl: number; md: number; xs: number }>(
     INITIAL_GRID_SIZE,
   );
-  const [yaml, setYaml] = useState<string>(pattern.patternFile ?? '');
+  // The unsaved edit, or null while the card shows the stored design. Both
+  // editors display it and Save submits it, so they cannot disagree.
+  const [draft, setDraft] = useState<string | null>(null);
+  // The newest successful save of a draft: how many edits it included, and the
+  // file the server stored for it.
+  const [saved, setSaved] = useState<{ edit: number; storedFile: string } | null>(null);
+  const editCount = useRef(0);
+  const lastSaveId = useRef(0);
+  const recordedSaveId = useRef(0);
+  const designFile = draft ?? pattern.patternFile ?? '';
+
+  // Follow the stored design again only once the list shows the file that save
+  // stored. An older save, a failed save or someone else's change leaves the
+  // draft alone, and so does an edit typed after the save.
+  useEffect(() => {
+    if (!saved || pattern.patternFile !== saved.storedFile) return;
+    if (editCount.current === saved.edit) setDraft(null);
+    setSaved(null);
+  }, [pattern.patternFile, saved]);
+
+  const handleEdit = (value: string) => {
+    editCount.current += 1;
+    setDraft(value);
+  };
+
+  const handleUpdate = async () => {
+    const saveId = ++lastSaveId.current;
+    const edit = editCount.current;
+    const storedFile = await handleSubmit({
+      data: designFile,
+      id: pattern.id,
+      type: FILE_OPS.UPDATE,
+      name: pattern.name,
+      catalogData: pattern.catalogData,
+    });
+    if (draft !== null && storedFile && saveId > recordedSaveId.current) {
+      recordedSaveId.current = saveId;
+      setSaved({ edit, storedFile });
+    }
+  };
 
   return (
     <Grid2 size={gridProps}>
@@ -71,24 +110,17 @@ function PatternCardGridItem({
         handleDownload={handleDownload}
         deleteHandler={() =>
           handleSubmit({
-            data: yaml,
+            data: designFile,
             id: pattern.id,
             type: FILE_OPS.DELETE,
             name: pattern.name,
             catalogData: pattern.catalogData,
           })
         }
-        updateHandler={() =>
-          handleSubmit({
-            data: yaml,
-            id: pattern.id,
-            type: FILE_OPS.UPDATE,
-            name: pattern.name,
-            catalogData: pattern.catalogData,
-          })
-        }
+        updateHandler={handleUpdate}
         setSelectedPatterns={() => setSelectedPatterns({ pattern: pattern, show: true })}
-        setYaml={setYaml}
+        draft={draft}
+        setYaml={handleEdit}
         description={pattern.description}
         visibility={pattern.visibility}
         pattern={pattern}
@@ -241,7 +273,7 @@ function MesheryPatternGrid({
           </GridNoContainerStyles>
         </GridNoPapperStyles>
       )}
-      {patterns.length ? (
+      {patterns.length || selectedPage > 0 ? (
         <GridPaginationStyles>
           <Pagination
             count={pages}

@@ -737,3 +737,26 @@ func TestDesignPostPayload_TracksDesignFilePresence(t *testing.T) {
 		t.Errorf("designFilePresent stayed true on a reused payload without a design file")
 	}
 }
+
+func TestHandlePatternUpdate_WithoutIDDoesNotPanicWhenProviderLeavesIDUnset(t *testing.T) {
+	f := newPatternPOSTFixture(t)
+	savedID := uuid.Must(uuid.NewV4())
+	// Like the remote provider, return the saved design without setting the ID of the request's pattern.
+	provider := &failingPatternSaveProvider{
+		DefaultLocalProvider: f.provider,
+		resp:                 []byte(`[{"id":"` + savedID.String() + `","name":"demo"}]`),
+	}
+
+	body := `{"name":"envelope","patternData":{"name":"demo"}}`
+	req := httptest.NewRequest(http.MethodPut, "/api/pattern/manifest", strings.NewReader(body))
+	req = mux.SetURLVars(req, map[string]string{"sourcetype": "manifest"})
+	rec := httptest.NewRecorder()
+	f.h.handlePatternUpdate(rec, req, nil, &models.User{ID: uuid.Must(uuid.NewV4())}, provider)
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+	if !strings.Contains(rec.Body.String(), savedID.String()) {
+		t.Fatalf("body = %s, want the saved design %s", rec.Body.String(), savedID)
+	}
+}
