@@ -63,6 +63,18 @@ func TestKubernetesResourceToComponentDef_ModelFallback(t *testing.T) {
 			wantVer:   "networking.istio.io/v1beta1",
 		},
 		{
+			name: "custom k8s.io resource with empty model stays empty",
+			resource: model.KubernetesResource{
+				APIVersion:        "custom.k8s.io/v1",
+				Kind:              "CustomResource",
+				Model:             "",
+				ComponentMetadata: map[string]interface{}{},
+			},
+			wantModel: "",
+			wantKind:  "CustomResource",
+			wantVer:   "custom.k8s.io/v1",
+		},
+		{
 			name: "custom resource with explicit model preserves resource.Model",
 			resource: model.KubernetesResource{
 				APIVersion:        "networking.istio.io/v1beta1",
