@@ -46,11 +46,14 @@
               "version": ""
             },
             "patch": {
-              "mutatorRef": [
+              "mutatedRef": [
                 [
                   "configuration",
                   "spec",
-                  "subnetIds"
+                  "subnetRefs",
+                  "0",
+                  "from",
+                  "name"
                 ]
               ],
               "patchStrategy": "replace"
@@ -76,7 +79,7 @@
               "version": ""
             },
             "patch": {
-              "mutatedRef": [
+              "mutatorRef": [
                 [
                   "displayName"
                 ]
