@@ -67,8 +67,8 @@ const baseDeps = () => {
     importDesign: vi.fn(),
     updatePattern: vi.fn(),
     uploadPatternFile: vi.fn(),
-    deployPatternMutation: vi.fn().mockResolvedValue({}),
-    undeployPatternMutation: vi.fn().mockResolvedValue({}),
+    deployPatternMutation: vi.fn().mockReturnValue({ unwrap: vi.fn().mockResolvedValue({}) }),
+    undeployPatternMutation: vi.fn().mockReturnValue({ unwrap: vi.fn().mockResolvedValue({}) }),
     modalRef: { current: { show: vi.fn() } },
     meshModels: [],
     infoModal: { selectedResource: { id: 'res-1' } },
@@ -127,6 +127,23 @@ describe('createPatternsActions', () => {
       patternId: 'd1',
       selectedK8sContexts: ['ctx-1'],
     });
+    expect(updateProgress).toHaveBeenLastCalledWith({ showProgress: false });
+  });
+
+  it('handleDeploy notifies error and clears progress when deployPatternMutation rejects', async () => {
+    const deps = baseDeps();
+    deps.deployPatternMutation.mockReturnValue({
+      unwrap: vi.fn().mockRejectedValue('deploy failed'),
+    });
+    const actions = createPatternsActions(deps);
+
+    await actions.handleDeploy({ design: { id: 'd1', body: 'x' }, selectedK8sContexts: ['ctx-1'] });
+
+    expect(updateProgress).toHaveBeenLastCalledWith({ showProgress: false });
+    expect(deps.notify).toHaveBeenCalledWith({
+      message: 'Failed to deploy design file: deploy failed',
+      event_type: 'error',
+    });
   });
 
   it('handleUndeploy invokes the undeploy mutation', async () => {
@@ -139,6 +156,23 @@ describe('createPatternsActions', () => {
       patternFile: 'encoded:{"id":"d2"}',
       patternId: 'd2',
       selectedK8sContexts: ['ctx-2'],
+    });
+    expect(updateProgress).toHaveBeenLastCalledWith({ showProgress: false });
+  });
+
+  it('handleUndeploy notifies error and clears progress when undeployPatternMutation rejects', async () => {
+    const deps = baseDeps();
+    deps.undeployPatternMutation.mockReturnValue({
+      unwrap: vi.fn().mockRejectedValue('undeploy failed'),
+    });
+    const actions = createPatternsActions(deps);
+
+    await actions.handleUndeploy({ design: { id: 'd2' }, selectedK8sContexts: ['ctx-2'] });
+
+    expect(updateProgress).toHaveBeenLastCalledWith({ showProgress: false });
+    expect(deps.notify).toHaveBeenCalledWith({
+      message: 'Failed to undeploy design file: undeploy failed',
+      event_type: 'error',
     });
   });
 

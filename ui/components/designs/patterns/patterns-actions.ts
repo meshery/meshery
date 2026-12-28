@@ -61,22 +61,32 @@ export function createPatternsActions(deps) {
 
   const handleDeploy = async ({ design, selectedK8sContexts }) => {
     updateProgress({ showProgress: true });
-    await deployPatternMutation({
-      patternFile: encodeDesignFile(design),
-      patternId: design.id,
-      selectedK8sContexts,
-    });
-    updateProgress({ showProgress: false });
+    try {
+      await deployPatternMutation({
+        patternFile: encodeDesignFile(design),
+        patternId: design.id,
+        selectedK8sContexts,
+      }).unwrap();
+    } catch (error) {
+      handleError(ACTION_TYPES.DEPLOY_PATTERN)(error);
+    } finally {
+      updateProgress({ showProgress: false });
+    }
   };
 
   const handleUndeploy = async ({ design, selectedK8sContexts }) => {
     updateProgress({ showProgress: true });
-    await undeployPatternMutation({
-      patternFile: encodeDesignFile(design),
-      patternId: design.id,
-      selectedK8sContexts,
-    });
-    updateProgress({ showProgress: false });
+    try {
+      await undeployPatternMutation({
+        patternFile: encodeDesignFile(design),
+        patternId: design.id,
+        selectedK8sContexts,
+      }).unwrap();
+    } catch (error) {
+      handleError(ACTION_TYPES.UNDEPLOY_PATTERN)(error);
+    } finally {
+      updateProgress({ showProgress: false });
+    }
   };
 
   const handleUploadImport = () => {
