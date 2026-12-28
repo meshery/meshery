@@ -1,4 +1,4 @@
-# Ground-truth review record for the 15 benchmark intents.
+# Review record for the 15 benchmark intents, keyed by benchmark_id (config/intent_specs.yaml).
 #
 # This file is REVIEW METADATA, not ground truth. Expected Components and Relationships live only
 # in config/intent_specs.yaml -> data/benchmark.jsonl. Nothing here can make a record `verified`;
@@ -252,8 +252,8 @@ intents:
       Service is the endpoint of ServiceMonitor -> Service (spec.selector).
     answered_questions:
       - question: >-
-          Prometheus and ServiceMonitor are defined in many other model directories. Is an alternative
-          Model's component an acceptable answer?
+          ServiceMonitor is defined in 27 other model directories and Prometheus in 16. Is an
+          alternative Model's component an acceptable answer?
         answer: No. Only kube-prometheus-stack gets full credit; alternatives are diagnostic mismatches.
         decided_by: maintainer
     existing_resources_kept:
