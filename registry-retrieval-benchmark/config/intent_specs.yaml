@@ -6,6 +6,12 @@
 # Expected relationships are the ones the intent implies AND the Registry actually defines;
 # they are not what is merely true of Kubernetes/AWS in general.
 #
+# Every `relationships` entry is a candidate, not an expected answer by itself. The builder
+# sorts each one by eligibility at the pinned snapshot: eligible entries go to
+# expected_relationships; ineligible ones (for example a known-broken exclusion, or an endpoint
+# naming a Model that does not exist) go to ineligible_relationships and are never expected.
+# See docs/benchmark_dataset_schema.md sections 5 and 6.
+#
 # scoring_group (default "primary"):
 #   primary                  ordinary positive-retrieval scoring
 #   diagnostic_known_broken  NOT for ordinary scoring: tests handling of a known-broken relationship
@@ -104,7 +110,8 @@ intents:
     relationships:
       - {host: aws-iam-controller, from: aws-iam-controller.InstanceProfile, to: aws-iam-controller.Role}
       # Role -> Instance exists in the Registry but its selectors name the non-existent models
-      # 'iam-controller' / 'ec2-controller'. Listed here only so the builder records WHY it is not expected.
+      # 'iam-controller' / 'ec2-controller', so it is ineligible: the builder records it under
+      # ineligible_relationships to show why Role -> Instance is not expected.
       - {host: aws-iam-controller, from: iam-controller.Role, to: ec2-controller.Instance}
     reviewer_question: "Should aws-ec2-controller.Instance stay an expected component when the Registry has no valid relationship between it and Role (the only one names non-existent models)?"
     notes: "Instance has no usable relationship to Role in the Registry (dangling model names)."
@@ -159,7 +166,8 @@ intents:
       - {model: aws-iam-controller, kind: Role}
       - {model: kubernetes, kind: ServiceAccount}
     relationships:
-      # Role -> ServiceAccount is in the known-broken manifest (excl-002), so it must NOT become an expected answer.
+      # Role -> ServiceAccount is in the known-broken manifest (excl-002), so the builder records it
+      # under ineligible_relationships; it must NOT become an expected answer.
       - {host: aws-iam-controller, from: aws-iam-controller.Role, to: kubernetes.ServiceAccount}
     scoring_group: diagnostic_known_broken
     expected_behavior: retrieve_components_but_do_not_assert_known_broken_relationship
