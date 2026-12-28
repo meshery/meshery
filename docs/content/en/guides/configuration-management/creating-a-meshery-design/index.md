@@ -59,6 +59,8 @@ Expand a component's form and fill in its fields. Each form is generated from th
 
 The component's Name field is written to both `displayName` and `configuration.metadata.name` in the generated YAML. Renaming a component updates both values. If the Name field is empty, an existing nested `metadata.name` is preserved. When the schema provides a nested `metadata.namespace`, that namespace takes precedence over the top-level namespace field.
 
+Labels and annotations from the form and nested metadata are merged without losing unrelated keys. If both contain the same key, the nested metadata value takes precedence.
+
 Use these values to build the same workload as the downloaded manifest in the **mesheryctl** tab:
 
 | Component | Fields to set |
