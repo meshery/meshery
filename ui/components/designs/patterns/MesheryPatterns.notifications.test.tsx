@@ -188,7 +188,12 @@ describe('MesheryPatterns visibility', () => {
       const { findAllByRole } = render(<Page />);
 
       const cards = await findAllByRole('article');
-      expect(useGetPatternsQuery).toHaveBeenLastCalledWith(expect.objectContaining({ visibility }));
+      expect(useGetPatternsQuery).toHaveBeenLastCalledWith(
+        expect.objectContaining({ visibility }),
+        {
+          skip: false,
+        },
+      );
       expect(cards.map((card) => card.textContent)).toEqual(visible);
     },
   );
