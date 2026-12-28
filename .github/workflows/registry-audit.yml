@@ -12,6 +12,7 @@ permissions:
 jobs:
   audit:
     name: Audit registry definitions
+    if: ${{ github.event.pull_request.head.repo.full_name == github.repository }}
     runs-on: ubuntu-24.04
     defaults:
       run:
