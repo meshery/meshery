@@ -116,9 +116,12 @@ pagination while building different table rows.
    `PersistentPreRunE` calls `InitValidators` from `pkg/flags`. Tests that invoke
    the subcommand in isolation also need that validator in the command context.
 3. In `RunE`, pass a `display.DisplayDataAsync` value and a row builder to
-   `display.ListAsyncPagination` from `pkg/display`. The builder returns the rows
-   for the current page and the total count across all pages. Returning the page
-   length as the total can stop pagination after the first page.
+   `display.ListAsyncPagination` from `pkg/display`. Populate `UrlPath`,
+   `DataType`, `Header`, `Page`, and `PageSize` (plus `IsPage` and
+   `DisplayCountOnly`, covered below). The builder receives the fetched page data
+   and returns the rows for the current page along with the total count across all
+   pages. Returning the page length as the total can stop pagination after the
+   first page.
 
 Keep `Page` one-based. The helper converts it to a zero-based API request.
 Set `IsPage` from `cmd.Flags().Changed("page")` so an explicit `--page 1` is
@@ -128,7 +131,7 @@ distinct from the default.
 | --- | --- |
 | `mesheryctl model list` | Offer more pages in an interactive terminal. In a pipeline, print the first page without waiting for a keypress. |
 | `mesheryctl model list --page 1` | Print only the first page, even in an interactive terminal. |
-| `mesheryctl model list --count` | Set `DisplayCountOnly` to show the total without a table. |
+| `mesheryctl model list --count` | Print the total count without a table. |
 | `mesheryctl model list --pagesize 0` | Reject the flag before fetching data. |
 
 For examples of command tests, see `root/model/list_test.go`. The shared pagination
