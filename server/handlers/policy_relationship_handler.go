@@ -431,26 +431,25 @@ func (h *Handler) EvaluateDesign(
 	// meshkit's patternHelpers.HydratePattern is typed against
 	// v1beta3/design.PatternFile but this evaluation-engine carve-out
 	// still holds the design as v1beta1/pattern.PatternFile, so bridge
-	// via a typed shallow copy and fold the hydrated fields back onto the
-	// v1beta1 design before the policy passes run.
-	if bridged, bridgeErr := utils.PatternV1beta1ToV1beta3(&relationshipPolicyEvalPayload.Design); bridgeErr == nil && bridged != nil {
-		if h.registryManager != nil {
+	// via a typed shallow copy only when a registry manager and components exist.
+	if h.registryManager != nil && len(relationshipPolicyEvalPayload.Design.Components) > 0 {
+		if bridged, bridgeErr := utils.PatternV1beta1ToV1beta3(&relationshipPolicyEvalPayload.Design); bridgeErr == nil && bridged != nil {
 			if hydrateErrs := patternHelpers.HydratePattern(bridged, h.registryManager); len(hydrateErrs) > 0 {
 				if h.log != nil {
 					h.log.Warnf("failed to hydrate pattern for evaluation: %v", hydrateErrs)
 				}
 			}
-		}
-		if roundtripped, rtErr := utils.PatternV1beta3ToV1beta1(bridged); rtErr == nil && roundtripped != nil {
-			relationshipPolicyEvalPayload.Design = *roundtripped
-		} else if rtErr != nil {
-			if h.log != nil {
-				h.log.Warnf("failed v1beta3→v1beta1 round-trip after Hydrate; evaluation will proceed against the pre-hydration design: %v", rtErr)
+			if roundtripped, rtErr := utils.PatternV1beta3ToV1beta1(bridged); rtErr == nil && roundtripped != nil {
+				relationshipPolicyEvalPayload.Design = *roundtripped
+			} else if rtErr != nil {
+				if h.log != nil {
+					h.log.Warnf("failed v1beta3→v1beta1 round-trip after Hydrate; evaluation will proceed against the pre-hydration design: %v", rtErr)
+				}
 			}
-		}
-	} else if bridgeErr != nil {
-		if h.log != nil {
-			h.log.Warnf("failed to bridge pattern for evaluation: %v", bridgeErr)
+		} else if bridgeErr != nil {
+			if h.log != nil {
+				h.log.Warnf("failed to bridge pattern for evaluation: %v", bridgeErr)
+			}
 		}
 	}
 
@@ -472,6 +471,7 @@ func (h *Handler) EvaluateDesign(
 	}
 
 	hydratedAdditionIDs := make(map[legacycoremodel.Uuid]bool)
+	registryCache := &registry.RegistryEntityCache{}
 	// Pre-fetch and convert registered relationships once, outside the re-evaluation loop.
 	var convertedRels []*relationship.RelationshipDefinition
 	if h.registryManager != nil {
@@ -509,7 +509,7 @@ func (h *Handler) EvaluateDesign(
 		evaluationResponse.Trace = pattern.Trace{
 			ComponentsAdded: savedTrace.ComponentsAdded,
 		}
-		_ = processEvaluationResponse(h.registryManager, &evaluationResponse)
+		_ = processEvaluationResponseWithCache(h.registryManager, &evaluationResponse, registryCache)
 		if returnDiffOnly {
 			for _, comp := range evaluationResponse.Trace.ComponentsAdded {
 				hydratedAdditionIDs[comp.ID] = true
@@ -557,23 +557,9 @@ func (h *Handler) EvaluateDesign(
 		}
 	}
 
-	// dehydrate the design file components to remove unnecessary details.
-	// Same v1beta1 ↔ v1beta3 bridge rationale as the HydratePattern call
-	// above: meshkit is v1beta3-only, this carve-out is v1beta1.
-	if bridged, bridgeErr := utils.PatternV1beta1ToV1beta3(&lastEvaluationResponse.Design); bridgeErr == nil && bridged != nil {
-		patternHelpers.DehydratePattern(bridged)
-		if roundtripped, rtErr := utils.PatternV1beta3ToV1beta1(bridged); rtErr == nil && roundtripped != nil {
-			lastEvaluationResponse.Design = *roundtripped
-		} else if rtErr != nil {
-			if h.log != nil {
-				h.log.Warnf("failed v1beta3→v1beta1 round-trip after Dehydrate; response will ship un-dehydrated: %v", rtErr)
-			}
-		}
-	} else if bridgeErr != nil {
-		if h.log != nil {
-			h.log.Warnf("failed to bridge pattern for dehydration: %v", bridgeErr)
-		}
-	}
+	// Dehydrate the design file components directly on v1beta1 to remove
+	// schema, capabilities, and embedded model without a v1beta1↔v1beta3 round-trip.
+	dehydratePatternV1beta1(&lastEvaluationResponse.Design)
 
 	if err := ctx.Err(); err != nil {
 		return pattern.EvaluationResponse{}, err
@@ -662,9 +648,157 @@ func projectEvaluationDiff(response *pattern.EvaluationResponse, original []rela
 	return nil
 }
 
-func processEvaluationResponse(reg *registry.RegistryManager, evalResponse *pattern.EvaluationResponse) []*component.ComponentDefinition {
+func dehydratePatternV1beta1(design *pattern.PatternFile) {
+	if design == nil {
+		return
+	}
+	for _, comp := range design.Components {
+		if comp == nil {
+			continue
+		}
+		comp.Component.Schema = ""
+		comp.Capabilities = nil
+		if comp.Model != nil {
+			comp.ModelReference = comp.Model.ToReference()
+		}
+		comp.Model = nil
+	}
+}
 
-	registryCache := &registry.RegistryEntityCache{}
+func processEvaluationResponse(reg *registry.RegistryManager, evalResponse *pattern.EvaluationResponse) []*component.ComponentDefinition {
+	return processEvaluationResponseWithCache(reg, evalResponse, &registry.RegistryEntityCache{})
+}
+
+type componentModelKey struct {
+	modelName    string
+	modelVersion string
+}
+
+type componentKindVersionKey struct {
+	kind       string
+	apiVersion string
+}
+
+type batchedModelIndex struct {
+	byKindAndVersion map[componentKindVersionKey]interface{}
+	byKindOnly       map[string]interface{}
+}
+
+func addedComponentModelKey(cmp component.ComponentDefinition) componentModelKey {
+	if cmp.Model != nil {
+		ver := cmp.Model.Model.Version
+		if ver == "*" {
+			ver = ""
+		}
+		return componentModelKey{
+			modelName:    cmp.Model.Name,
+			modelVersion: ver,
+		}
+	}
+	return componentModelKey{
+		modelName: cmp.ModelReference.Name,
+	}
+}
+
+// lookupAddedComponents resolves registry definitions for ComponentsAdded,
+// batching into one GetEntitiesMemoized call per (modelName, modelVersion)
+// whenever multiple distinct (kind, apiVersion) components share a model.
+func lookupAddedComponents(
+	reg *registry.RegistryManager,
+	added []component.ComponentDefinition,
+	registryCache *registry.RegistryEntityCache,
+) []interface{} {
+	results := make([]interface{}, len(added))
+	if reg == nil || len(added) == 0 {
+		return results
+	}
+	if registryCache == nil {
+		registryCache = &registry.RegistryEntityCache{}
+	}
+
+	distinctByModel := make(map[componentModelKey]map[componentKindVersionKey]struct{})
+	modelKeys := make([]componentModelKey, len(added))
+	for i, cmp := range added {
+		mk := addedComponentModelKey(cmp)
+		modelKeys[i] = mk
+		if mk.modelName == "" || mk.modelName == "all" {
+			continue
+		}
+		kinds, ok := distinctByModel[mk]
+		if !ok {
+			kinds = make(map[componentKindVersionKey]struct{})
+			distinctByModel[mk] = kinds
+		}
+		kinds[componentKindVersionKey{kind: cmp.Component.Kind, apiVersion: cmp.Component.Version}] = struct{}{}
+	}
+
+	batched := make(map[componentModelKey]*batchedModelIndex)
+	for mk, kinds := range distinctByModel {
+		if len(kinds) < 2 {
+			continue
+		}
+		batchFilter := &regv1beta1.ComponentFilter{
+			ModelName: mk.modelName,
+			Version:   mk.modelVersion,
+			Trim:      true,
+		}
+		entities, _, _, _ := reg.GetEntitiesMemoized(batchFilter, registryCache)
+		idx := &batchedModelIndex{
+			byKindAndVersion: make(map[componentKindVersionKey]interface{}, len(entities)),
+			byKindOnly:       make(map[string]interface{}, len(entities)),
+		}
+		for _, entity := range entities {
+			src, ok := entity.(*componentv1beta3.ComponentDefinition)
+			if !ok || src == nil {
+				continue
+			}
+			kv := componentKindVersionKey{kind: src.Component.Kind, apiVersion: src.Component.Version}
+			if _, exists := idx.byKindAndVersion[kv]; !exists {
+				idx.byKindAndVersion[kv] = entity
+			}
+			if _, exists := idx.byKindOnly[src.Component.Kind]; !exists {
+				idx.byKindOnly[src.Component.Kind] = entity
+			}
+		}
+		batched[mk] = idx
+	}
+
+	for i, cmp := range added {
+		mk := modelKeys[i]
+		if idx, ok := batched[mk]; ok {
+			if cmp.Component.Version != "" {
+				results[i] = idx.byKindAndVersion[componentKindVersionKey{
+					kind:       cmp.Component.Kind,
+					apiVersion: cmp.Component.Version,
+				}]
+			} else {
+				results[i] = idx.byKindOnly[cmp.Component.Kind]
+			}
+			continue
+		}
+
+		compFilter := &regv1beta1.ComponentFilter{
+			Name:       cmp.Component.Kind,
+			APIVersion: cmp.Component.Version,
+			ModelName:  mk.modelName,
+			Version:    mk.modelVersion,
+			Limit:      1,
+			Trim:       true,
+		}
+		entities, _, _, _ := reg.GetEntitiesMemoized(compFilter, registryCache)
+		if len(entities) > 0 {
+			results[i] = entities[0]
+		}
+	}
+
+	return results
+}
+
+func processEvaluationResponseWithCache(
+	reg *registry.RegistryManager,
+	evalResponse *pattern.EvaluationResponse,
+	registryCache *registry.RegistryEntityCache,
+) []*component.ComponentDefinition {
 
 	compsUpdated := []component.ComponentDefinition{}
 	compsAdded := []component.ComponentDefinition{}
@@ -682,34 +816,12 @@ func processEvaluationResponse(reg *registry.RegistryManager, evalResponse *patt
 	unknownComponents := []*component.ComponentDefinition{}
 
 	// Hydrate (replace the partial definition with a complete declaration) the newly added components with the actual
-	// component definition from the registry. and add a complete component declaration to the design
-	// Refactor To make a single batch call to the registry to get all the components.
-	for _, cmp := range evalResponse.Trace.ComponentsAdded {
+	// component definition from the registry. and add a complete component declaration to the design.
+	matchedEntities := lookupAddedComponents(reg, evalResponse.Trace.ComponentsAdded, registryCache)
+	for i, cmp := range evalResponse.Trace.ComponentsAdded {
 		_c := cmp
 
-		compFilter := &regv1beta1.ComponentFilter{
-			Name:       _c.Component.Kind,
-			APIVersion: _c.Component.Version,
-			Limit:      1,
-			Trim:       true,
-		}
-
-		if _c.Model != nil {
-			compFilter.Version = _c.Model.Model.Version
-			compFilter.ModelName = _c.Model.Name
-			if _c.Model.Model.Version == "*" {
-				compFilter.Version = ""
-			}
-		} else {
-			compFilter.ModelName = _c.ModelReference.Name
-		}
-
-		entities, _, _, _ := reg.GetEntitiesMemoized(compFilter, registryCache)
-		if len(entities) == 0 {
-			unknownComponents = append(unknownComponents, &_c)
-			continue
-		}
-		_component, ok := registryComponentDefinitionToV1beta1(entities[0])
+		_component, ok := registryComponentDefinitionToV1beta1(matchedEntities[i])
 		if !ok {
 			unknownComponents = append(unknownComponents, &_c)
 			continue

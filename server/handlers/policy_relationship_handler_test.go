@@ -22,8 +22,10 @@ import (
 	"github.com/meshery/meshkit/models/events"
 	policyv1beta1 "github.com/meshery/meshkit/models/meshmodel/core/v1beta1"
 	"github.com/meshery/meshkit/models/meshmodel/registry"
+	regv1beta1 "github.com/meshery/meshkit/models/meshmodel/registry/v1beta1"
 	"github.com/meshery/schemas/models/core"
 	relationshipv1alpha3 "github.com/meshery/schemas/models/v1alpha3/relationship"
+	"github.com/meshery/schemas/models/v1beta1/capability"
 	"github.com/meshery/schemas/models/v1beta1/category"
 	"github.com/meshery/schemas/models/v1beta1/component"
 	"github.com/meshery/schemas/models/v1beta1/connection"
@@ -2422,4 +2424,105 @@ func TestEvaluateDesignStopsWhenPatchCannotApply(t *testing.T) {
 			assert.Equal(t, map[string]interface{}{"spec": map[string]interface{}{"x": "scalar"}}, c.Configuration)
 		}
 	}
+}
+
+func TestLookupAddedComponents_BatchesPerModelAndReusesCache(t *testing.T) {
+	t.Parallel()
+
+	rm, _ := newTestRegistryManager(t)
+	seedTestComponent(t, rm)      // Job (batch/v1, kubernetes)
+	seedNamespaceComponent(t, rm) // Namespace (v1, kubernetes)
+
+	cache := &registry.RegistryEntityCache{}
+	added := []component.ComponentDefinition{
+		{
+			Component:      component.Component{Kind: "Job", Version: "batch/v1"},
+			ModelReference: model.ModelReference{Name: "kubernetes"},
+		},
+		{
+			Component:      component.Component{Kind: "Namespace", Version: "v1"},
+			ModelReference: model.ModelReference{Name: "kubernetes"},
+		},
+		{
+			Component:      component.Component{Kind: "MissingKind", Version: "v1"},
+			ModelReference: model.ModelReference{Name: "other-model"},
+		},
+	}
+
+	got := lookupAddedComponents(rm, added, cache)
+	require.Len(t, got, 3)
+
+	jobDef, ok := got[0].(*v1beta3comp.ComponentDefinition)
+	require.True(t, ok)
+	assert.Equal(t, "Job", jobDef.Component.Kind)
+
+	nsDef, ok := got[1].(*v1beta3comp.ComponentDefinition)
+	require.True(t, ok)
+	assert.Equal(t, "Namespace", nsDef.Component.Kind)
+
+	assert.Nil(t, got[2])
+
+	// Multiple distinct kinds under "kubernetes" must have been fetched in a single batched model query.
+	batchCached, hasBatch := cache.Get(&regv1beta1.ComponentFilter{
+		ModelName: "kubernetes",
+		Trim:      true,
+	})
+	assert.True(t, hasBatch, "expected batched model query in cache")
+	assert.GreaterOrEqual(t, len(batchCached.Entities), 2)
+
+	_, hasJobSingle := cache.Get(&regv1beta1.ComponentFilter{
+		Name:       "Job",
+		APIVersion: "batch/v1",
+		ModelName:  "kubernetes",
+		Limit:      1,
+		Trim:       true,
+	})
+	assert.False(t, hasJobSingle, "expected no per-component Job query when batched")
+
+	_, hasNsSingle := cache.Get(&regv1beta1.ComponentFilter{
+		Name:       "Namespace",
+		APIVersion: "v1",
+		ModelName:  "kubernetes",
+		Limit:      1,
+		Trim:       true,
+	})
+	assert.False(t, hasNsSingle, "expected no per-component Namespace query when batched")
+
+	// Nil registry manager returns nil entries without panicking.
+	nilGot := lookupAddedComponents(nil, added, cache)
+	require.Len(t, nilGot, 3)
+	assert.Nil(t, nilGot[0])
+}
+
+func TestDehydratePatternV1beta1(t *testing.T) {
+	t.Parallel()
+
+	caps := []capability.Capability{{Kind: "action"}}
+
+	comp := &component.ComponentDefinition{
+		Component: component.Component{
+			Kind:   "Job",
+			Schema: `{"type":"object"}`,
+		},
+		Capabilities: &caps,
+		Model: &model.ModelDefinition{
+			Name:        "kubernetes",
+			DisplayName: "Kubernetes",
+			Version:     "1.0.0",
+		},
+	}
+
+	design := &pattern.PatternFile{
+		Components: []*component.ComponentDefinition{nil, comp},
+	}
+
+	dehydratePatternV1beta1(nil)
+	dehydratePatternV1beta1(design)
+
+	assert.Empty(t, comp.Component.Schema)
+	assert.Nil(t, comp.Capabilities)
+	assert.Nil(t, comp.Model)
+	assert.Equal(t, "kubernetes", comp.ModelReference.Name)
+	assert.Equal(t, "Kubernetes", comp.ModelReference.DisplayName)
+	assert.Equal(t, "1.0.0", comp.ModelReference.Version)
 }
