@@ -63,6 +63,19 @@ func TestCertManagerIssuerIngressAnnotationLifecycle(t *testing.T) {
 				})
 				rel := drawnIssuerIngressRelationship(t, def, tc.issuerKind, issuerID, ingressID, relID)
 
+				unlinked := pattern.PatternFile{
+					Components: []*component.ComponentDefinition{
+						certManagerIssuerComponent(issuerID, tc.issuerKind, "issuer-a", version),
+						kubernetesIngressComponent(ingressID, map[string]interface{}{
+							ingressSiblingAnnotation: ingressSiblingAnnotationValue,
+						}),
+					},
+				}
+				autoFilled := evaluateCertManagerDesign(t, unlinked, registered)
+				assertIngressAnnotation(t, autoFilled, ingressID, tc.annotationKey, "issuer-a")
+				assertIngressAnnotationAbsent(t, autoFilled, ingressID, tc.otherKey)
+				assertIngressAnnotation(t, autoFilled, ingressID, ingressSiblingAnnotation, ingressSiblingAnnotationValue)
+
 				design := pattern.PatternFile{
 					Components:    []*component.ComponentDefinition{issuer, ingress},
 					Relationships: []*relationship.RelationshipDefinition{rel},

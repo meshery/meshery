@@ -1036,6 +1036,13 @@ func matchingMutators(
 			for _, mutatedPath := range resolvedMutatedPaths {
 				mutatorValue := configurationForComponentAtPath(mutatorPath, mutatorComp, design)
 				mutatedValue := configurationForComponentAtPath(mutatedPath, mutatedComp, design)
+				// An absent target field is a fill opportunity, not a mismatch:
+				// identification should establish the edge so SideEffects can write
+				// the mutator value (for example, a cert-manager ingress annotation).
+				if mutatorValue != nil && mutatedValue == nil {
+					matchedAny = true
+					break
+				}
 				if matchValuesWithStrategies(mutatorValue, mutatedValue, strategy) {
 					matchedAny = true
 					break
