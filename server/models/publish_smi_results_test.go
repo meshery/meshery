@@ -3,6 +3,7 @@ package models
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"sync"
@@ -10,8 +11,10 @@ import (
 	"testing"
 
 	"github.com/gofrs/uuid"
+	"github.com/meshery/meshery/server/models/httputil"
 	"github.com/meshery/meshkit/errors"
 	"github.com/meshery/meshkit/logger"
+	"golang.org/x/oauth2"
 )
 
 func newTestRemoteSMIProvider(t *testing.T, baseURL string) *RemoteProvider {
@@ -40,10 +43,12 @@ func TestRemoteProviderPublishSmiResults_UsesRequestScopedToken(t *testing.T) {
 	var (
 		mu       sync.Mutex
 		gotAuths = map[string]bool{}
+		gotReqs  []string
 	)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		mu.Lock()
 		gotAuths[r.Header.Get("Authorization")] = true
+		gotReqs = append(gotReqs, r.Method+" "+r.URL.Path)
 		mu.Unlock()
 		w.WriteHeader(http.StatusCreated)
 		_ = json.NewEncoder(w).Encode(map[string]string{"id": expectedID})
@@ -80,10 +85,24 @@ func TestRemoteProviderPublishSmiResults_UsesRequestScopedToken(t *testing.T) {
 		}
 	}
 
+	wantAuths := make(map[string]bool, workers)
+	for _, tok := range tokens {
+		wantAuths["bearer "+tok] = true
+	}
+
 	mu.Lock()
 	defer mu.Unlock()
-	if len(gotAuths) != workers {
-		t.Fatalf("got %d distinct auth headers, want %d (%v)", len(gotAuths), workers, gotAuths)
+	if len(gotReqs) != workers {
+		t.Fatalf("got %d requests, want %d", len(gotReqs), workers)
+	}
+	wantReq := http.MethodPost + " /api/smi/results"
+	for _, req := range gotReqs {
+		if req != wantReq {
+			t.Fatalf("got request %q, want %q", req, wantReq)
+		}
+	}
+	if !maps.Equal(gotAuths, wantAuths) {
+		t.Fatalf("got auth headers %v, want %v", gotAuths, wantAuths)
 	}
 }
 
@@ -122,5 +141,35 @@ func TestRemoteProviderPublishSmiResults_NonCreatedStatusReturnsError(t *testing
 	}
 	if got := errors.GetCode(err); got != ErrPostCode {
 		t.Fatalf("error code = %q, want %q (err=%v)", got, ErrPostCode, err)
+	}
+}
+
+func TestRemoteProviderPublishSmiResults_PreservesRefreshMetadata(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/smi/results":
+			w.WriteHeader(http.StatusUnauthorized)
+		case "/refresh":
+			w.Header().Set("Retry-After", "29")
+			w.WriteHeader(http.StatusTooManyRequests)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	p := newTestRemoteProvider(t, srv.URL)
+	p.Capabilities = Capabilities{{Feature: PersistSMIResults, Endpoint: "/api/smi/results"}}
+	token := encodeTestToken(t, oauth2.Token{AccessToken: "expired", RefreshToken: "refreshable"})
+
+	_, err := p.PublishSmiResults(token, &SmiResult{})
+	if err == nil {
+		t.Fatal("expected error on refresh failure, got nil")
+	}
+	if got := httputil.StatusForProviderError(err, 0); got != http.StatusTooManyRequests {
+		t.Fatalf("provider status = %d, want %d", got, http.StatusTooManyRequests)
+	}
+	if got, ok := httputil.ProviderRetryAfterSeconds(err); !ok || got != "29" {
+		t.Fatalf("provider Retry-After = %q, %v; want %q, true", got, ok, "29")
 	}
 }

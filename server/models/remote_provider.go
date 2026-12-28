@@ -2288,7 +2288,7 @@ func (l *RemoteProvider) PublishSmiResults(tokenVal string, result *SmiResult) (
 	resp, err := l.DoRequest(cReq, tokenVal)
 	if err != nil {
 		if resp == nil {
-			return "", ErrUnreachableRemoteProvider(err)
+			return "", httputil.PreserveProviderResponseMetadata(ErrUnreachableRemoteProvider(err), err)
 		}
 		return "", ErrPost(err, "SMI Result", resp.StatusCode)
 	}
