@@ -110,33 +110,6 @@ func (id controllerHandlerIdentity) isEmpty() bool {
 	return id.contextID == "" && id.server == "" && id.serverID == nil
 }
 
-func (id controllerHandlerIdentity) enrichFrom(other controllerHandlerIdentity) controllerHandlerIdentity {
-	if id.contextID == "" {
-		id.contextID = other.contextID
-	}
-	if id.server == "" {
-		id.server = other.server
-	}
-	if id.serverID == nil && other.serverID != nil {
-		sid := *other.serverID
-		id.serverID = &sid
-	}
-	return id
-}
-
-func (id controllerHandlerIdentity) equal(other controllerHandlerIdentity) bool {
-	if id.contextID != other.contextID || id.server != other.server {
-		return false
-	}
-	if id.serverID == nil && other.serverID == nil {
-		return true
-	}
-	if id.serverID == nil || other.serverID == nil {
-		return false
-	}
-	return *id.serverID == *other.serverID
-}
-
 func (id controllerHandlerIdentity) matches(k8sctx K8sContext) bool {
 	// Leave identity unset compatible with tests that populate
 	// ctxControllerHandlers directly without calling AddCtxControllerHandlers.
@@ -537,33 +510,6 @@ func (mch *MesheryControllersHelper) AddMeshsyncDataHandlers(ctx context.Context
 	if lifecycle != nil && lifecycle.Err() != nil {
 		return mch
 	}
-	attachIdentity := newControllerHandlerIdentity(k8scontext)
-	retryIdentity := attachIdentity
-	if mch.meshsyncDeploymentMode == connections.MeshsyncDeploymentModeOperator {
-		mch.ctrlMu.RLock()
-		handlersAttached := mch.ctxControllerHandlers != nil
-		ctrlIdentity := mch.ctxControllerIdentity
-		mch.ctrlMu.RUnlock()
-		if handlersAttached && !ctrlIdentity.matches(k8scontext) {
-			if mch.log != nil {
-				mch.log.Warnf("MesheryControllersHelper::AddMeshsyncDataHandlers skipping foreign contextID=%s server=%s (attached to contextID=%s server=%s)",
-					k8scontext.ID, k8scontext.Server, ctrlIdentity.contextID, ctrlIdentity.server)
-			}
-			return mch
-		}
-		if (!handlersAttached || ctrlIdentity.isEmpty()) && mch.brokerStartupRetry != nil && mch.brokerStartupRetry.ctx.Err() == nil && !mch.brokerStartupRetry.identity.isEmpty() && !mch.brokerStartupRetry.identity.matches(k8scontext) {
-			if mch.log != nil {
-				mch.log.Warnf("MesheryControllersHelper::AddMeshsyncDataHandlers skipping foreign contextID=%s server=%s (pending retry for contextID=%s server=%s)",
-					k8scontext.ID, k8scontext.Server, mch.brokerStartupRetry.identity.contextID, mch.brokerStartupRetry.identity.server)
-			}
-			return mch
-		}
-		if handlersAttached && !ctrlIdentity.isEmpty() {
-			retryIdentity = ctrlIdentity
-		} else if mch.brokerStartupRetry != nil && mch.brokerStartupRetry.ctx.Err() == nil && mch.brokerStartupRetry.identity.matches(k8scontext) {
-			retryIdentity = retryIdentity.enrichFrom(mch.brokerStartupRetry.identity)
-		}
-	}
 	mch.stopForeignBrokerStartupRetryLocked(lifecycle)
 	if mch.brokerStartupRetry == nil {
 		mch.brokerStartFailureReported = false
@@ -575,7 +521,7 @@ func (mch *MesheryControllersHelper) AddMeshsyncDataHandlers(ctx context.Context
 		return mch.addMeshsyncDataHandlersLocked(detached, k8scontext, userID, mesheryInstanceID, provider, inputs)
 	}
 	if mch.addMeshsyncDataHandlersLocked(ctx, k8scontext, userID, mesheryInstanceID, provider, nil) {
-		mch.startBrokerStartupRetryLocked(lifecycle, retryIdentity, attachIdentity, attach)
+		mch.startBrokerStartupRetryLocked(lifecycle, attach)
 	} else {
 		// The synchronous attempt settled the attachment. Cancel the timer
 		// before it probes readiness again.
@@ -1326,13 +1272,6 @@ func (mch *MesheryControllersHelper) RemoveMeshSyncDataHandler(ctx context.Conte
 			}
 			return
 		}
-		if mch.brokerStartupRetry != nil && mch.brokerStartupRetry.ctx.Err() == nil && mch.brokerStartupRetry.identity.contextID != "" && mch.brokerStartupRetry.identity.contextID != contextID {
-			if mch.log != nil {
-				mch.log.Warnf("MesheryControllersHelper::RemoveMeshSyncDataHandler skipping removal for contextID = %s; broker startup retry belongs to contextID = %s",
-					contextID, mch.brokerStartupRetry.identity.contextID)
-			}
-			return
-		}
 	}
 	mch.invalidatePendingRetiredRedriveLocked()
 	mch.removeMeshSyncDataHandlerLocked(contextID)
@@ -1495,23 +1434,17 @@ func (mch *MesheryControllersHelper) AddCtxControllerHandlers(ctx K8sContext) *M
 			"requestedOperatorChartVersion": mch.operatorDeploymentConfig().MesheryReleaseVersion,
 		}, uuid.Nil)
 		ctxHandlers[MesheryOperator] = controllers.NewMesheryOperatorHandler(client, mch.operatorDeploymentConfig())
-		newIdentity := newControllerHandlerIdentity(ctx)
 		mch.ctrlMu.Lock()
-		prevHandlers := mch.ctxControllerHandlers
-		prevIdentity := mch.ctxControllerIdentity
-		if prevHandlers != nil && !prevIdentity.matches(ctx) {
+		if mch.ctxControllerHandlers != nil && !mch.ctxControllerIdentity.matches(ctx) {
 			mch.ctxOperatorStatus = controllers.Unknown
 		}
 		mch.ctxControllerHandlers = ctxHandlers
-		mch.ctxControllerIdentity = newIdentity
+		mch.ctxControllerIdentity = newControllerHandlerIdentity(ctx)
 		// The attached handler carries no installable version, so the next
 		// reconcile must not mistake a stale value for "already at the desired
 		// version".
 		mch.attachedOperatorChartVersion = ""
 		mch.ctrlMu.Unlock()
-		if !prevIdentity.equal(newIdentity) {
-			mch.reconcileBrokerStartupRetryIdentity(prevIdentity, newIdentity)
-		}
 		return mch
 	}
 	if substitution != "" {
@@ -1525,20 +1458,14 @@ func (mch *MesheryControllersHelper) AddCtxControllerHandlers(ctx K8sContext) *M
 	}
 
 	ctxHandlers[MesheryOperator] = controllers.NewMesheryOperatorHandler(client, depConfig)
-	newIdentity := newControllerHandlerIdentity(ctx)
 	mch.ctrlMu.Lock()
-	prevHandlers := mch.ctxControllerHandlers
-	prevIdentity := mch.ctxControllerIdentity
-	if prevHandlers != nil && !prevIdentity.matches(ctx) {
+	if mch.ctxControllerHandlers != nil && !mch.ctxControllerIdentity.matches(ctx) {
 		mch.ctxOperatorStatus = controllers.Unknown
 	}
 	mch.ctxControllerHandlers = ctxHandlers
-	mch.ctxControllerIdentity = newIdentity
+	mch.ctxControllerIdentity = newControllerHandlerIdentity(ctx)
 	mch.attachedOperatorChartVersion = depConfig.MesheryReleaseVersion
 	mch.ctrlMu.Unlock()
-	if !prevIdentity.equal(newIdentity) {
-		mch.reconcileBrokerStartupRetryIdentity(prevIdentity, newIdentity)
-	}
 	mch.setOperatorChartError(nil)
 
 	// }(mch)
@@ -1844,6 +1771,10 @@ func (mch *MesheryControllersHelper) attachedControllerHandler(ctrl MesheryContr
 	return mch.ctxControllerHandlers[ctrl]
 }
 
+func (mch *MesheryControllersHelper) attachedBrokerHandler() controllers.IMesheryController {
+	return mch.attachedControllerHandler(MesheryBroker)
+}
+
 func (mch *MesheryControllersHelper) attachedOperatorHandler() controllers.IMesheryController {
 	return mch.attachedControllerHandler(MesheryOperator)
 }
@@ -1862,18 +1793,6 @@ func (mch *MesheryControllersHelper) attachedControllerHandlerFor(ctrl MesheryCo
 		return nil
 	}
 	return mch.ctxControllerHandlers[ctrl]
-}
-
-func (mch *MesheryControllersHelper) brokerHandlerForRetry(retryIdentity controllerHandlerIdentity) controllers.IMesheryController {
-	mch.ctrlMu.RLock()
-	defer mch.ctrlMu.RUnlock()
-	if mch.ctxControllerHandlers == nil {
-		return nil
-	}
-	if !mch.ctxControllerIdentity.isEmpty() && (retryIdentity.isEmpty() || !mch.ctxControllerIdentity.equal(retryIdentity)) {
-		return nil
-	}
-	return mch.ctxControllerHandlers[MesheryBroker]
 }
 
 // operatorInstallTarget returns the handler to install the Meshery Operator

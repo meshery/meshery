@@ -159,12 +159,10 @@ func (mch *MesheryControllersHelper) brokerConnectWaitTimeout() time.Duration {
 }
 
 type brokerStartupRetry struct {
-	lifecycle      context.Context
-	ctx            context.Context
-	cancel         context.CancelFunc
-	identity       controllerHandlerIdentity
-	attachIdentity controllerHandlerIdentity
-	attach         func(*brokerStartupInputs) bool // Updated under meshsyncMutex.
+	lifecycle context.Context
+	ctx       context.Context
+	cancel    context.CancelFunc
+	attach    func(*brokerStartupInputs) bool // Updated under meshsyncMutex.
 }
 
 // brokerStartupInputs holds the endpoint and token read by the startup worker
@@ -197,10 +195,8 @@ func (mch *MesheryControllersHelper) stopForeignBrokerStartupRetryLocked(lifecyc
 // becoming ready.
 // A pending retry of the same lifecycle keeps running and takes the latest attach.
 // The caller holds meshsyncMutex and has called stopForeignBrokerStartupRetryLocked.
-func (mch *MesheryControllersHelper) startBrokerStartupRetryLocked(lifecycle context.Context, identity, attachIdentity controllerHandlerIdentity, attach func(*brokerStartupInputs) bool) {
+func (mch *MesheryControllersHelper) startBrokerStartupRetryLocked(lifecycle context.Context, attach func(*brokerStartupInputs) bool) {
 	if pending := mch.brokerStartupRetry; pending != nil {
-		pending.identity = identity
-		pending.attachIdentity = attachIdentity
 		pending.attach = attach
 		return
 	}
@@ -209,12 +205,10 @@ func (mch *MesheryControllersHelper) startBrokerStartupRetryLocked(lifecycle con
 	}
 	ctx, cancel := context.WithCancel(lifecycle)
 	pending := &brokerStartupRetry{
-		lifecycle:      lifecycle,
-		ctx:            ctx,
-		cancel:         cancel,
-		identity:       identity,
-		attachIdentity: attachIdentity,
-		attach:         attach,
+		lifecycle: lifecycle,
+		ctx:       ctx,
+		cancel:    cancel,
+		attach:    attach,
 	}
 	mch.brokerStartupRetry = pending
 	interval, _ := mch.brokerTimings()
@@ -253,11 +247,7 @@ func (mch *MesheryControllersHelper) retryBrokerStartup(pending *brokerStartupRe
 		return false
 	}
 
-	mch.meshsyncMutex.Lock()
-	retryIdentity := pending.identity
-	mch.meshsyncMutex.Unlock()
-
-	controller := mch.brokerHandlerForRetry(retryIdentity)
+	controller := mch.attachedBrokerHandler()
 	if controller == nil {
 		return true
 	}
@@ -277,7 +267,7 @@ func (mch *MesheryControllersHelper) retryBrokerStartup(pending *brokerStartupRe
 	if mch.brokerStartupRetry != pending || pending.ctx.Err() != nil {
 		return false
 	}
-	if !pending.identity.equal(retryIdentity) || mch.brokerHandlerForRetry(retryIdentity) != controller {
+	if mch.attachedBrokerHandler() != controller {
 		return true
 	}
 	if pending.attach(&inputs) {
@@ -296,32 +286,6 @@ func (mch *MesheryControllersHelper) stopBrokerStartupRetryLocked() {
 		mch.brokerStartupRetry.cancel()
 		mch.brokerStartupRetry = nil
 	}
-}
-
-func (mch *MesheryControllersHelper) reconcileBrokerStartupRetryIdentity(prevIdentity, newIdentity controllerHandlerIdentity) {
-	mch.meshsyncMutex.Lock()
-	defer mch.meshsyncMutex.Unlock()
-	pending := mch.brokerStartupRetry
-	if pending == nil || pending.identity.equal(newIdentity) {
-		return
-	}
-	mch.ctrlMu.RLock()
-	currentIdentity := mch.ctxControllerIdentity
-	mch.ctrlMu.RUnlock()
-	if !currentIdentity.isEmpty() && !newIdentity.equal(currentIdentity) {
-		return
-	}
-	attachCompatible := pending.attachIdentity.serverID == nil ||
-		(newIdentity.serverID != nil && *pending.attachIdentity.serverID == *newIdentity.serverID)
-	if !prevIdentity.isEmpty() && prevIdentity.equal(pending.identity) &&
-		pending.identity.contextID == newIdentity.contextID &&
-		pending.identity.server == newIdentity.server &&
-		pending.identity.serverID == nil && newIdentity.serverID != nil &&
-		attachCompatible {
-		pending.identity = newIdentity
-		return
-	}
-	mch.stopBrokerStartupRetryLocked()
 }
 
 // superviseBroker records target as the attached connection's and starts its
