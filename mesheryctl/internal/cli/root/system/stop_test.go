@@ -139,6 +139,49 @@ func TestStopCleanupPreservesDeleteErrors(t *testing.T) {
 	require.Error(t, deleteCRD(context.Background(), "brokers.meshery.io", crdClient))
 }
 
+func TestInvokeDeleteCRDsHandlesClientCreationError(t *testing.T) {
+	origForceDelete, origLogger := forceDelete, utils.Log
+	t.Cleanup(func() {
+		forceDelete, utils.Log = origForceDelete, origLogger
+	})
+	utils.SetupMeshkitLoggerTesting(t, false)
+
+	kubeconfigPath := filepath.Join(t.TempDir(), "kubeconfig")
+	kubeconfig := `apiVersion: v1
+kind: Config
+clusters:
+- name: test
+  cluster:
+    server: https://127.0.0.1:1
+    certificate-authority-data: Zm9v
+contexts:
+- name: test
+  context:
+    cluster: test
+    user: test
+current-context: test
+users:
+- name: test
+  user: {}
+`
+	require.NoError(t, os.WriteFile(kubeconfigPath, []byte(kubeconfig), 0o600))
+	t.Setenv("KUBECONFIG", kubeconfigPath)
+	t.Setenv("KUBERNETES_SERVICE_HOST", "")
+	t.Setenv("KUBERNETES_SERVICE_PORT", "")
+
+	t.Run("returns error when forceDelete is false", func(t *testing.T) {
+		forceDelete = false
+		err := invokeDeleteCRDs(context.Background())
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "cannot invoke delete CRDs")
+	})
+
+	t.Run("returns nil without panicking when forceDelete is true", func(t *testing.T) {
+		forceDelete = true
+		require.NoError(t, invokeDeleteCRDs(context.Background()))
+	})
+}
+
 func TestStopCmdArgs(t *testing.T) {
 	tests := []struct {
 		Name          string
