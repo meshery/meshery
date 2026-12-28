@@ -301,6 +301,46 @@ describe('MesheryPatternGrid unsaved edits', () => {
     expect(handleSubmit).toHaveBeenLastCalledWith(expect.objectContaining({ data: edited }));
   });
 
+  it('records an earlier save when a later one fails', async () => {
+    const { handleSubmit, refresh } = setup();
+    const first = pendingSave();
+    const second = pendingSave();
+    handleSubmit.mockReturnValueOnce(first.result).mockReturnValueOnce(second.result);
+    const stored = file('0.0.2', 'nginx:1.28');
+    const later = file('0.0.3', 'nginx:1.30');
+
+    enterFullscreen();
+    type(file('0.0.1', 'nginx:1.28'));
+    await save();
+    await save();
+    await first.finish(stored);
+    await second.finish();
+    refresh(stored);
+    refresh(later);
+
+    expect(editor()).toHaveValue(later);
+  });
+
+  it('keeps an undo made while a second save is pending', async () => {
+    const { handleSubmit, refresh } = setup();
+    const second = pendingSave();
+    const edited = file('0.0.1', 'nginx:1.28');
+    const storedFirst = file('0.0.2', 'nginx:1.28');
+    handleSubmit.mockResolvedValueOnce(storedFirst).mockReturnValueOnce(second.result);
+
+    enterFullscreen();
+    type(edited);
+    await save();
+    type(file('0.0.1', 'nginx:1.29'));
+    await save();
+    type(edited);
+    refresh(storedFirst);
+    await second.finish(file('0.0.2', 'nginx:1.29'));
+    refresh(file('0.0.2', 'nginx:1.29'));
+
+    expect(editor()).toHaveValue(edited);
+  });
+
   it('saves the refreshed design when nothing was edited', async () => {
     const { handleSubmit, refresh } = setup();
     const refreshed = file('0.0.2', 'nginx:1.28');

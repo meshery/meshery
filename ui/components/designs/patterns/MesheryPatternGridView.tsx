@@ -48,10 +48,12 @@ function PatternCardGridItem({
   // The unsaved edit, or null while the card shows the stored design. Both
   // editors display it and Save submits it, so they cannot disagree.
   const [draft, setDraft] = useState<string | null>(null);
-  // The latest successful save of a draft: the text that was sent, and the file
-  // the server stored for it.
-  const [saved, setSaved] = useState<{ draft: string; storedFile: string } | null>(null);
+  // The newest successful save of a draft: how many edits it included, and the
+  // file the server stored for it.
+  const [saved, setSaved] = useState<{ edit: number; storedFile: string } | null>(null);
+  const editCount = useRef(0);
   const lastSaveId = useRef(0);
+  const recordedSaveId = useRef(0);
   const designFile = draft ?? pattern.patternFile ?? '';
 
   // Follow the stored design again only once the list shows the file that save
@@ -59,12 +61,18 @@ function PatternCardGridItem({
   // draft alone, and so does an edit typed after the save.
   useEffect(() => {
     if (!saved || pattern.patternFile !== saved.storedFile) return;
-    setDraft((current) => (current === saved.draft ? null : current));
+    if (editCount.current === saved.edit) setDraft(null);
     setSaved(null);
   }, [pattern.patternFile, saved]);
 
+  const handleEdit = (value: string) => {
+    editCount.current += 1;
+    setDraft(value);
+  };
+
   const handleUpdate = async () => {
     const saveId = ++lastSaveId.current;
+    const edit = editCount.current;
     const storedFile = await handleSubmit({
       data: designFile,
       id: pattern.id,
@@ -72,8 +80,9 @@ function PatternCardGridItem({
       name: pattern.name,
       catalogData: pattern.catalogData,
     });
-    if (draft !== null && storedFile && saveId === lastSaveId.current) {
-      setSaved({ draft, storedFile });
+    if (draft !== null && storedFile && saveId > recordedSaveId.current) {
+      recordedSaveId.current = saveId;
+      setSaved({ edit, storedFile });
     }
   };
 
@@ -111,7 +120,7 @@ function PatternCardGridItem({
         updateHandler={handleUpdate}
         setSelectedPatterns={() => setSelectedPatterns({ pattern: pattern, show: true })}
         draft={draft}
-        setYaml={setDraft}
+        setYaml={handleEdit}
         description={pattern.description}
         visibility={pattern.visibility}
         pattern={pattern}
