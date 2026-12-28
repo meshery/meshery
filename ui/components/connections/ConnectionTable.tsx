@@ -128,7 +128,7 @@ const ConnectionTable = ({
   const kindFilter = tableState.filters.kind || null;
 
   // The connection whose menu is open, taken when it opens: the rows can change
-  // while the menu is open, and then the stored row index names another one.
+  // while the menu is open, and then its row index would name another one.
   const [menuConnectionId, setMenuConnectionId] = useState<string | null>(null);
   const [rowsExpanded, setRowsExpanded] = useState<number[]>([]);
   const [isSearchExpanded, setIsSearchExpanded] = useState(false);
