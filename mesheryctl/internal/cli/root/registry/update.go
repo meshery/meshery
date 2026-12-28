@@ -163,6 +163,19 @@ mesheryctl registry update --spreadsheet-id 1DZHnzxYWOlJ69Oguz4LkRVTFM79kC2tuvdw
 			return utils.ErrInvalidArgument(fmt.Errorf("spreadsheet is missing the required %q tab", relationshipsSheetTitle))
 		}
 
+		var sheetIndex *relationshipSheetIndex
+		if syncRelationships || hasExportCSV {
+			sheetIndex, err = loadExistingRelationshipsFromSheet(ctx, srv, spreadsheeetID, modelName)
+			if err != nil {
+				return err
+			}
+			if syncRelationships {
+				if err := validateRelationshipSheetIndex(sheetIndex, resolvedModelsDir); err != nil {
+					return err
+				}
+			}
+		}
+
 		if updateDryRun {
 			if utils.Log != nil {
 				utils.Log.Info("Dry-run mode: skipping component updates on disk and Google Spreadsheet writes")
@@ -184,6 +197,7 @@ mesheryctl registry update --spreadsheet-id 1DZHnzxYWOlJ69Oguz4LkRVTFM79kC2tuvdw
 				SyncToSheet:            syncRelationships,
 				DryRun:                 updateDryRun,
 				SheetsService:          srv,
+				SheetIndex:             sheetIndex,
 			})
 			if err != nil {
 				return err

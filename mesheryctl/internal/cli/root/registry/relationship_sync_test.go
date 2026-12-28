@@ -906,6 +906,109 @@ func TestRegistryUpdate_SyncRelationshipsEndToEndAndDryRun(t *testing.T) {
 		}
 	})
 
+	t.Run("invalid Relationships headers abort update before component writes", func(t *testing.T) {
+		saveAndResetUpdateGlobals(t)
+		root, modelsDir := setupRepo(t)
+		utils.SetupMeshkitLoggerTesting(t, false)
+		meshkitRegistryUtils.Log = utils.Log
+
+		compDir := filepath.Join(modelsDir, "alpha", "v1.0.0", "v1.0.0", "components")
+		require.NoError(t, os.MkdirAll(compDir, 0o755))
+		compPath := filepath.Join(compDir, "Pod.json")
+		originalComp := `{"metadata":{"description":"original"}}`
+		require.NoError(t, os.WriteFile(compPath, []byte(originalComp), 0o600))
+
+		compCSV := filepath.Join(root, "components.csv")
+		require.NoError(t, os.WriteFile(compCSV, []byte("ignored,ignored,ignored,ignored\nregistrant,model,component,description\nmeshery,alpha,Pod,updated\n,,,\n"), 0o600))
+		componentCSVFilePath = compCSV
+		t.Chdir(root)
+
+		cases := []struct {
+			name        string
+			headers     []interface{}
+			expectError bool
+		}{
+			{
+				name:        "missing version header",
+				headers:     []interface{}{"Model", "filename", "selector"},
+				expectError: true,
+			},
+			{
+				name:        "valid headers reuse preloaded index",
+				headers:     []interface{}{"Model", "Version", "kind", "type", "subType", "schemaVersion", "allow.from.kind", "allow.to.kind", "selector", "filename", "PublishToRegistry"},
+				expectError: false,
+			},
+		}
+
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				saveAndResetUpdateGlobals(t)
+				componentCSVFilePath = compCSV
+
+				httpmock.Activate()
+				t.Cleanup(httpmock.DeactivateAndReset)
+				httpmock.RegisterResponder(http.MethodPost, tokenURL, httpmock.NewJsonResponderOrPanic(200, map[string]string{
+					"access_token": "test-token", "token_type": "Bearer",
+				}))
+				httpmock.RegisterResponder(http.MethodGet, metadataURL, httpmock.NewJsonResponderOrPanic(200, sheets.Spreadsheet{
+					Sheets: []*sheets.Sheet{
+						{Properties: &sheets.SheetProperties{Title: "Components", SheetId: 1}},
+						{Properties: &sheets.SheetProperties{Title: "Relationships", SheetId: 2}},
+					},
+				}))
+
+				getCalls := 0
+				httpmock.RegisterResponder(http.MethodGet, relationshipsGetURL, func(req *http.Request) (*http.Response, error) {
+					getCalls++
+					return httpmock.NewJsonResponse(200, &sheets.ValueRange{
+						Values: [][]interface{}{
+							{"Notes"},
+							tc.headers,
+						},
+					})
+				})
+
+				appendCalled := false
+				httpmock.RegisterResponder(http.MethodPost, relationshipsAppendURL, func(req *http.Request) (*http.Response, error) {
+					appendCalled = true
+					var vr sheets.ValueRange
+					require.NoError(t, json.NewDecoder(req.Body).Decode(&vr))
+					return httpmock.NewJsonResponse(200, &sheets.AppendValuesResponse{
+						SpreadsheetId: sheetID,
+						Updates:       &sheets.UpdateValuesResponse{UpdatedRows: int64(len(vr.Values))},
+					})
+				})
+
+				exportCSV := filepath.Join(t.TempDir(), "export.csv")
+				RegistryCmd.SetArgs([]string{
+					"update",
+					"--input", "models",
+					"--spreadsheet-id", sheetID,
+					"--spreadsheet-cred", cred,
+					"--sync-relationships",
+					"--export-relationships-csv", exportCSV,
+				})
+				t.Cleanup(func() { RegistryCmd.SetArgs(nil) })
+
+				err := RegistryCmd.Execute()
+				assert.Equal(t, 1, getCalls)
+				if tc.expectError {
+					require.Error(t, err)
+					assert.Equal(t, utils.ErrInvalidArgumentCode, meshkiterrors.GetCode(err))
+					assert.False(t, appendCalled)
+					assert.NoFileExists(t, exportCSV)
+					gotComp, readErr := os.ReadFile(compPath)
+					require.NoError(t, readErr)
+					assert.Equal(t, originalComp, string(gotComp))
+				} else {
+					require.NoError(t, err)
+					assert.True(t, appendCalled)
+					assert.FileExists(t, exportCSV)
+				}
+			})
+		}
+	})
+
 	t.Run("rejects export-relationships-csv aliasing relationships-csv", func(t *testing.T) {
 		saveAndResetUpdateGlobals(t)
 		root, modelsDir := setupRepo(t)

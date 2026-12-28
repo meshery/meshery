@@ -143,6 +143,7 @@ type relationshipSyncOptions struct {
 	SyncToSheet            bool
 	DryRun                 bool
 	SheetsService          *sheets.Service
+	SheetIndex             *relationshipSheetIndex
 }
 
 type relationshipSheetIndex struct {
@@ -194,16 +195,16 @@ func SyncCommittedRelationships(ctx context.Context, opts relationshipSyncOption
 		}
 	}
 	if opts.SheetsService != nil && opts.SpreadsheetID != "" {
-		index, err = loadExistingRelationshipsFromSheet(ctx, opts.SheetsService, opts.SpreadsheetID, opts.ModelFilter)
-		if err != nil {
-			return nil, err
+		index = opts.SheetIndex
+		if index == nil {
+			index, err = loadExistingRelationshipsFromSheet(ctx, opts.SheetsService, opts.SpreadsheetID, opts.ModelFilter)
+			if err != nil {
+				return nil, err
+			}
 		}
 		if opts.SyncToSheet {
-			if index == nil || len(index.headers) == 0 {
-				return nil, ErrUpdateRegistry(fmt.Errorf("Relationships sheet header row is missing or unreadable"), opts.ModelsDir)
-			}
-			if !hasRelationshipIdentityHeader(index.headers) {
-				return nil, utils.ErrInvalidArgument(fmt.Errorf("Relationships sheet header row must include %q, %q, and %q so synced rows can be deduplicated", "version", "filename", "selector"))
+			if err := validateRelationshipSheetIndex(index, opts.ModelsDir); err != nil {
+				return nil, err
 			}
 		}
 	} else if strings.TrimSpace(opts.RelationshipsCSVPath) != "" {
@@ -772,6 +773,16 @@ func validateDistinctRelationshipCSVPaths(relCSVPath, exportCSVPath string) erro
 	exportAbs, exportAbsErr := filepath.Abs(exportCSVPath)
 	if relAbsErr == nil && exportAbsErr == nil && filepath.Clean(relAbs) == filepath.Clean(exportAbs) {
 		return utils.ErrInvalidArgument(fmt.Errorf("--export-relationships-csv (%s) cannot point to the same file as --relationships-csv (%s)", exportCSVPath, relCSVPath))
+	}
+	return nil
+}
+
+func validateRelationshipSheetIndex(index *relationshipSheetIndex, modelsDir string) error {
+	if index == nil || len(index.headers) == 0 {
+		return ErrUpdateRegistry(fmt.Errorf("Relationships sheet header row is missing or unreadable"), modelsDir)
+	}
+	if !hasRelationshipIdentityHeader(index.headers) {
+		return utils.ErrInvalidArgument(fmt.Errorf("Relationships sheet header row must include %q, %q, and %q so synced rows can be deduplicated", "version", "filename", "selector"))
 	}
 	return nil
 }
