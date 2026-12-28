@@ -140,6 +140,13 @@ func (m *MachineCtx) RefreshK8sContext(newCtx models.K8sContext, eventBuilder *e
 			m.K8sContext.KubernetesServerID = newCtx.KubernetesServerID
 			m.OperatorTracker.ReleaseOperatorClaimOnRefresh(prev, m.K8sContext)
 			stopConnID := m.applyClusterMoveLocked(prev, m.K8sContext)
+			if stopConnID != "" && m.MesheryCtrlsHelper != nil {
+				// Clear previous cluster's controller handlers while holding setupLock
+				// so neither status probes nor operator actions can target the old
+				// cluster after K8sContext moves. RemoveCtxControllerHandler only
+				// takes ctrlMu (no I/O).
+				m.MesheryCtrlsHelper.RemoveCtxControllerHandler(context.Background(), stopConnID)
+			}
 			m.setupLock.Unlock()
 			if stopConnID != "" {
 				m.stopMeshSyncHandler(stopConnID)
@@ -159,6 +166,9 @@ func (m *MachineCtx) RefreshK8sContext(newCtx models.K8sContext, eventBuilder *e
 	prev := m.K8sContext
 	m.OperatorTracker.ReleaseOperatorClaimOnRefresh(prev, newCtx)
 	stopConnID := m.applyClusterMoveLocked(prev, newCtx)
+	if stopConnID != "" && m.MesheryCtrlsHelper != nil {
+		m.MesheryCtrlsHelper.RemoveCtxControllerHandler(context.Background(), stopConnID)
+	}
 	m.K8sContext = newCtx
 	m.clientset = handler
 	m.setupLock.Unlock()
