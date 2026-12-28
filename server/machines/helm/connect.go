@@ -77,9 +77,12 @@ func FetchRepoCharts(ctx context.Context, repoURL, secret string) ([]string, err
 		return nil, fmt.Errorf("helm repo index returned HTTP %d", resp.StatusCode)
 	}
 
-	body, err := io.ReadAll(io.LimitReader(resp.Body, helmIndexMaxBytes))
+	body, err := io.ReadAll(io.LimitReader(resp.Body, helmIndexMaxBytes+1))
 	if err != nil {
 		return nil, err
+	}
+	if len(body) > helmIndexMaxBytes {
+		return nil, fmt.Errorf("helm repo index.yaml exceeds %d bytes", helmIndexMaxBytes)
 	}
 
 	var index helmRepoIndex

@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/meshery/meshery/server/machines"
@@ -104,5 +105,16 @@ func TestCheckHealth_RejectsFailures(t *testing.T) {
 				t.Fatalf("error code = %q, want %q", got, machines.ErrConnectionHealthCheckCode)
 			}
 		})
+	}
+}
+
+func TestFetchRepoCharts_RejectsOversizedIndex(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte("entries:\n  alpha:\n    - name: alpha\n#" + strings.Repeat("x", helmIndexMaxBytes)))
+	}))
+	defer srv.Close()
+
+	if _, err := FetchRepoCharts(context.Background(), srv.URL, ""); err == nil {
+		t.Fatal("expected oversized index error, got nil")
 	}
 }
