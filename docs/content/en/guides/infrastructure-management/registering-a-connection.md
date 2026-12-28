@@ -115,7 +115,7 @@ The wizard also reconfigures an already-registered Connection. From the [Connect
 For a Kubernetes Connection, this is where you change the [MeshSync deployment mode](#meshsync-deployment-mode). Selecting a different mode and clicking **Apply** makes Meshery tear down MeshSync for that connection and set it up again in the newly selected mode (Operator or Embedded). Moving to Embedded leaves the cluster's Meshery Operator installed, since other connections to the cluster may share it.
 
 {{% alert color="info" title="Changing a Connection's state" %}}
-Configuring a Connection is distinct from transitioning its **state** (Connected, Ignored, Disconnected, and so on). State transitions - and the rules governing which are allowed - are driven by the connection definition. To change the state, see [Change a Connection's state]({{< ref "guides/infrastructure-management/lifecycle-management/index.md#change-a-connections-state" >}}). For what each state means, see [States and the Lifecycle of Connections]({{< ref "concepts/logical/connections/index.md#states-and-the-lifecycle-of-connections" >}}).
+Configuring a Connection is distinct from transitioning its **state** (Connected, Ignored, Disconnected, and so on). State transitions - and the rules governing which are allowed - are driven by the connection definition and performed from the status control on the Connections table. See [States and the Lifecycle of Connections]({{< ref "concepts/logical/connections/index.md#states-and-the-lifecycle-of-connections" >}}).
 {{% /alert %}}
 
 ## Using Connections for Telemetry

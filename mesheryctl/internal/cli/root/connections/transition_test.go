@@ -17,7 +17,6 @@ const (
 
 	transitionTestConnection = `{"id":"` + transitionTestID + `","name":"minikube","kind":"kubernetes","status":"registered"}`
 
-	// The older copy allows a move the current definition does not.
 	transitionTestDefinitions = `{"connectionDefinitions":[{"kind":"kubernetes"},
 		{"kind":"kubernetes","createdAt":"2024-01-01T00:00:00Z","transitionMap":{"registered":[{"nextState":"deleted"}]}},
 		{"kind":"kubernetes","createdAt":"2025-01-01T00:00:00Z","transitionMap":{

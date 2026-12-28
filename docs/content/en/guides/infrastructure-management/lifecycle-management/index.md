@@ -33,25 +33,9 @@ mesheryctl connection view <connection-name|connection-id> --output-format json
 
 ## Change a Connection's state
 
-You need permission to change the state.
+In **Lifecycle → Connections**, find the Connection by name. The **Status** column shows its current state. Open the menu in that column to see which actions are available for the Connection's kind and state. You need permission to change the state. From the CLI, [`mesheryctl connection transition <connection-name|connection-id>`]({{< ref "reference/mesheryctl/connection/transition.md" >}}) lists the statuses the Connection can move to; add one of them, such as `connected`, to move it. The name must match exactly, and the change is not confirmed first.
 
-{{< tabpane text=true >}}
-{{% tab header="Meshery UI" %}}
-In **Lifecycle → Connections**, find the Connection by name. The **Status** column shows its current state. Open the menu in that column to see which actions are available for the Connection's kind and state. Before you confirm, check the Connection name and read what the action will do.
-{{% /tab %}}
-{{% tab header="mesheryctl" %}}
-Run [`mesheryctl connection transition`]({{< ref "reference/mesheryctl/connection/transition.md" >}}) without a status to see the statuses the Connection can move to, then run it again with one of them:
-
-```bash
-mesheryctl connection transition <connection-name|connection-id>
-mesheryctl connection transition <connection-name|connection-id> connected
-```
-
-The name must match the Connection's name exactly, including case. If several Connections share it, `mesheryctl` asks you to choose one. The change is sent without asking for confirmation, so check what the status does first.
-{{% /tab %}}
-{{< /tabpane >}}
-
-For Kubernetes Connections, use the table below to choose an action. With `mesheryctl`, pass the status the action leads to, such as `registered` for **Register**.
+For Kubernetes Connections, use the table below to choose an action. Before you confirm, check the Connection name and read what the action will do.
 
 | Action | Available from | Effect |
 |---|---|---|

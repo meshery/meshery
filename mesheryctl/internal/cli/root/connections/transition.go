@@ -173,7 +173,6 @@ func printConnectionTransitions(out io.Writer, label, kind, current string, tran
 		_, err := fmt.Fprintf(out, "No moves are allowed from %s for a %s connection\n", current, kind)
 		return err
 	}
-	// The command's writer, unlike utils.PrintToTable's os.Stdout.
 	w := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
 	_, _ = fmt.Fprintln(w, "NEXT STATUS\tDESCRIPTION")
 	for _, transition := range transitions {
