@@ -283,7 +283,7 @@ describe('operationsCenter machine', () => {
     actor.stop();
   });
 
-  it('rejects a failed reload so loadEvents keeps the current list', async () => {
+  it('hands a failed reload result to loadEvents, which keeps the current list', async () => {
     const { actor } = startActor();
     reconnect(actor);
     const fetchEvents = hoisted.loadEvents.mock.calls[0][0] as (args: unknown) => Promise<unknown>;
@@ -294,7 +294,7 @@ describe('operationsCenter machine', () => {
       Object.assign(Promise.resolve({ error: failure }), { unsubscribe }),
     );
 
-    await expect(fetchEvents({ page: 0, filters: {} })).rejects.toBe(failure);
+    await expect(fetchEvents({ page: 0, filters: {} })).resolves.toEqual({ error: failure });
     expect(unsubscribe).toHaveBeenCalled();
     actor.stop();
   });

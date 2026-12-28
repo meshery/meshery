@@ -80,11 +80,9 @@ export const operationsCenterActor = setup({
           notificationCenterApi.endpoints.getEvents.initiate(args, { forceRefetch: true }),
         );
         try {
-          const result = await request;
-          // A failed request resolves with `error` instead of throwing. Throw so
-          // loadEvents keeps the current list rather than treating it as empty.
-          if (result.error) throw result.error;
-          return result;
+          // A failed request resolves with `error`; loadEvents checks for it and
+          // keeps the current list.
+          return await request;
         } finally {
           request.unsubscribe();
         }
