@@ -11,6 +11,7 @@ import (
 	"github.com/gorilla/mux"
 	"github.com/meshery/meshery/server/models"
 	"github.com/meshery/meshery/server/models/connections"
+	"github.com/meshery/meshery/server/models/telemetry/prometheus"
 	meshkiterrors "github.com/meshery/meshkit/errors"
 	_events "github.com/meshery/meshkit/models/events"
 	"github.com/meshery/schemas/models/core"
@@ -21,6 +22,7 @@ type telemetrySpyProvider struct {
 	models.DefaultLocalProvider
 	persistedEvents []*_events.Event
 	getConnectionFn func(token string, connectionID core.Uuid) (*connections.Connection, int, error)
+	updateCalls     int
 }
 
 // newTelemetrySpyProvider constructs an initialized telemetrySpyProvider.
@@ -42,6 +44,16 @@ func (s *telemetrySpyProvider) GetConnectionByID(token string, connectionID core
 		return s.getConnectionFn(token, connectionID)
 	}
 	return s.DefaultLocalProvider.GetConnectionByID(token, connectionID)
+}
+
+// UpdateConnectionById stubs out persistence for telemetrySpyProvider tests.
+func (s *telemetrySpyProvider) UpdateConnectionById(token string, connection *connections.ConnectionPayload, id string) (*connections.Connection, error) {
+	s.updateCalls++
+	return &connections.Connection{
+		ID:       core.Uuid(uuid.FromStringOrNil(id)),
+		Kind:     connection.Kind,
+		Metadata: connection.MetaData,
+	}, nil
 }
 
 // TestPrometheusTelemetryHandlers_RejectsInvalidConnectionID pins that malformed,
@@ -769,6 +781,58 @@ func TestGrafanaTelemetryQueryRange_SurfacesResolvedDatasourceRetryError(t *test
 			}
 			if strings.Contains(batchResp.Results[0].Error, "was not found") || !strings.Contains(batchResp.Results[0].Error, tc.wantBatchError) {
 				t.Errorf("batch result error = %q, want error containing %q (and not datasource-not-found)", batchResp.Results[0].Error, tc.wantBatchError)
+			}
+		})
+	}
+}
+
+func TestPrometheusTelemetryPanelsHandler_PostValidation(t *testing.T) {
+	connID := uuid.Must(uuid.NewV4())
+	conn := &connections.Connection{
+		ID:   connID,
+		Kind: "prometheus",
+		Metadata: core.Map{
+			prometheus.MetadataPanelsKey: []prometheus.MetricPanel{
+				{ID: "existing", Title: "Existing Panel"},
+			},
+		},
+	}
+
+	provider := newTelemetrySpyProvider()
+	provider.getConnectionFn = func(token string, id core.Uuid) (*connections.Connection, int, error) {
+		return conn, http.StatusOK, nil
+	}
+
+	h := &Handler{log: newTestLogger(t)}
+
+	cases := []struct {
+		name        string
+		body        string
+		wantCode    int
+		wantUpdated bool
+	}{
+		{"null body rejected", `null`, http.StatusBadRequest, false},
+		{"null entry rejected", `[null]`, http.StatusBadRequest, false},
+		{"empty panel ID rejected", `[{"expr":"up"}]`, http.StatusBadRequest, false},
+		{"duplicate panel IDs rejected", `[{"id":"a","expr":"up"},{"id":"a","expr":"down"}]`, http.StatusBadRequest, false},
+		{"empty array allowed", `[]`, http.StatusOK, true},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			provider.updateCalls = 0
+			req := httptest.NewRequest(http.MethodPost, "/api/telemetry/prometheus/"+connID.String()+"/panels", strings.NewReader(tc.body))
+			req = mux.SetURLVars(req, map[string]string{"connectionID": connID.String()})
+			rec := httptest.NewRecorder()
+
+			h.PrometheusTelemetryPanelsHandler(rec, req, nil, nil, provider)
+
+			if rec.Code != tc.wantCode {
+				t.Errorf("got status %d, want %d (body=%q)", rec.Code, tc.wantCode, rec.Body.String())
+			}
+			gotUpdated := provider.updateCalls > 0
+			if gotUpdated != tc.wantUpdated {
+				t.Errorf("got updated=%v, want %v (calls=%d)", gotUpdated, tc.wantUpdated, provider.updateCalls)
 			}
 		})
 	}
