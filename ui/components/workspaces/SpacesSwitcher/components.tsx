@@ -16,6 +16,7 @@ import {
   Grid2,
   IconButton,
   InputLabel,
+  isSoftDeleted,
   ListItemText,
   MenuItem,
   OutlinedInput,
@@ -102,7 +103,7 @@ export const UserSearchAutoComplete = ({ handleAuthorChange }) => {
               </Box>
             </Grid2>
             <Grid2 size={{ sx: 12 }}>
-              {option.deletedAt?.Valid ? (
+              {isSoftDeleted(option.deletedAt) ? (
                 <Typography variant="body2" color="text.secondary">
                   {option.email} (deleted)
                 </Typography>
