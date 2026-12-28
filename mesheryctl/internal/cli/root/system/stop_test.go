@@ -149,7 +149,7 @@ func TestInvokeDeleteCRDsHandlesClientCreationError(t *testing.T) {
 	kubeconfigPath := filepath.Join(t.TempDir(), "kubeconfig")
 	// The invalid certificate-authority-data below is what makes
 	// apiextension.NewForConfig fail. The kubeconfig itself must still
-	// parse, otherwise GetConfigOrDie panics before this path is reached.
+	// parse, otherwise GetConfigOrDie logs and calls os.Exit(1) before this path is reached.
 	kubeconfig := `apiVersion: v1
 kind: Config
 clusters:
