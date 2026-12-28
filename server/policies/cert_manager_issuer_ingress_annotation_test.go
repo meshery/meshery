@@ -63,6 +63,7 @@ func TestCertManagerIssuerIngressAnnotationLifecycle(t *testing.T) {
 				})
 				rel := drawnIssuerIngressRelationship(t, def, tc.issuerKind, issuerID, ingressID, relID)
 
+				registered := []*relationship.RelationshipDefinition{def}
 				unlinked := pattern.PatternFile{
 					Components: []*component.ComponentDefinition{
 						certManagerIssuerComponent(issuerID, tc.issuerKind, "issuer-a", version),
@@ -80,7 +81,6 @@ func TestCertManagerIssuerIngressAnnotationLifecycle(t *testing.T) {
 					Components:    []*component.ComponentDefinition{issuer, ingress},
 					Relationships: []*relationship.RelationshipDefinition{rel},
 				}
-				registered := []*relationship.RelationshipDefinition{def}
 
 				filled := evaluateCertManagerDesign(t, design, registered)
 				assertIngressAnnotation(t, filled, ingressID, tc.annotationKey, "issuer-a")
@@ -112,6 +112,73 @@ func TestCertManagerIssuerIngressAnnotationLifecycle(t *testing.T) {
 	}
 }
 
+// TestCertManagerIssuerIngressAnnotationNamespaceScope checks that an Issuer
+// links only to an Ingress in the same namespace, while a ClusterIssuer still
+// links across namespaces. cert-manager.io/issuer names an Issuer in the
+// Ingress namespace; cert-manager.io/cluster-issuer names a cluster-scoped issuer.
+func TestCertManagerIssuerIngressAnnotationNamespaceScope(t *testing.T) {
+	versions := []string{"v1.22.0", "v1.22.0-beta.0"}
+	for _, version := range versions {
+		def := loadCertManagerIssuerIngressAnnotation(t, version)
+		registered := []*relationship.RelationshipDefinition{def}
+
+		t.Run(version+"/Issuer same namespace", func(t *testing.T) {
+			issuerID := uuid.Must(uuid.NewV4())
+			ingressID := uuid.Must(uuid.NewV4())
+			issuer := certManagerIssuerComponent(issuerID, "Issuer", "issuer-a", version)
+			ingress := kubernetesIngressComponent(ingressID, map[string]interface{}{
+				ingressSiblingAnnotation: ingressSiblingAnnotationValue,
+			})
+			setComponentNamespace(issuer, "team-a")
+			setComponentNamespace(ingress, "team-a")
+
+			evaluated := evaluateCertManagerDesign(t, pattern.PatternFile{
+				Components: []*component.ComponentDefinition{issuer, ingress},
+			}, registered)
+			assertIngressAnnotation(t, evaluated, ingressID, certManagerIssuerAnnotation, "issuer-a")
+			assertIngressAnnotationAbsent(t, evaluated, ingressID, certManagerClusterIssuerAnnotation)
+			assertLiveIssuerIngressRelationship(t, evaluated, issuerID, ingressID)
+		})
+
+		t.Run(version+"/Issuer different namespaces", func(t *testing.T) {
+			issuerID := uuid.Must(uuid.NewV4())
+			ingressID := uuid.Must(uuid.NewV4())
+			issuer := certManagerIssuerComponent(issuerID, "Issuer", "issuer-a", version)
+			ingress := kubernetesIngressComponent(ingressID, map[string]interface{}{
+				ingressSiblingAnnotation: ingressSiblingAnnotationValue,
+			})
+			setComponentNamespace(issuer, "team-a")
+			setComponentNamespace(ingress, "team-b")
+
+			evaluated := evaluateCertManagerDesign(t, pattern.PatternFile{
+				Components: []*component.ComponentDefinition{issuer, ingress},
+			}, registered)
+			assertIngressAnnotationAbsent(t, evaluated, ingressID, certManagerIssuerAnnotation)
+			assertIngressAnnotationAbsent(t, evaluated, ingressID, certManagerClusterIssuerAnnotation)
+			assertIngressAnnotation(t, evaluated, ingressID, ingressSiblingAnnotation, ingressSiblingAnnotationValue)
+			assertNoLiveIssuerIngressRelationship(t, evaluated, issuerID, ingressID)
+		})
+
+		t.Run(version+"/ClusterIssuer different namespaces", func(t *testing.T) {
+			issuerID := uuid.Must(uuid.NewV4())
+			ingressID := uuid.Must(uuid.NewV4())
+			issuer := certManagerIssuerComponent(issuerID, "ClusterIssuer", "issuer-a", version)
+			ingress := kubernetesIngressComponent(ingressID, map[string]interface{}{
+				ingressSiblingAnnotation: ingressSiblingAnnotationValue,
+			})
+			setComponentNamespace(issuer, "team-a")
+			setComponentNamespace(ingress, "team-b")
+
+			evaluated := evaluateCertManagerDesign(t, pattern.PatternFile{
+				Components: []*component.ComponentDefinition{issuer, ingress},
+			}, registered)
+			assertIngressAnnotation(t, evaluated, ingressID, certManagerClusterIssuerAnnotation, "issuer-a")
+			assertIngressAnnotationAbsent(t, evaluated, ingressID, certManagerIssuerAnnotation)
+			assertLiveIssuerIngressRelationship(t, evaluated, issuerID, ingressID)
+		})
+	}
+}
+
 func loadCertManagerIssuerIngressAnnotation(t *testing.T, version string) *relationship.RelationshipDefinition {
 	t.Helper()
 	path := filepath.Join(repoRoot(t), "models", "cert-manager", version, "v1.0.0", "relationships", "edge-non-binding-reference-issuer-ingress-annotation.json")
@@ -140,6 +207,10 @@ func certManagerIssuerComponent(id uuid.UUID, kind, name, version string) *compo
 	}
 	comp.ID = id
 	return comp
+}
+
+func setComponentNamespace(comp *component.ComponentDefinition, namespace string) {
+	comp.Configuration["metadata"].(map[string]interface{})["namespace"] = namespace
 }
 
 func kubernetesIngressComponent(id uuid.UUID, annotations map[string]interface{}) *component.ComponentDefinition {
@@ -245,6 +316,19 @@ func markRelationshipDeleted(t *testing.T, design *pattern.PatternFile, fromID, 
 	if marked == 0 {
 		t.Fatalf("no Issuer/Ingress relationship found for %s -> %s", fromID, toID)
 	}
+}
+
+func assertLiveIssuerIngressRelationship(t *testing.T, design pattern.PatternFile, fromID, toID uuid.UUID) {
+	t.Helper()
+	for _, rel := range design.Relationships {
+		if getRelStatus(rel) == StatusDeleted {
+			continue
+		}
+		if fromComponentID(rel) == fromID.String() && toComponentID(rel) == toID.String() {
+			return
+		}
+	}
+	t.Fatalf("expected live Issuer/Ingress relationship for %s -> %s", fromID, toID)
 }
 
 func assertNoLiveIssuerIngressRelationship(t *testing.T, design pattern.PatternFile, fromID, toID uuid.UUID) {

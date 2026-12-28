@@ -113,15 +113,47 @@ func approveIdentifiedRelationshipsAction(rels []*relationship.RelationshipDefin
 	return approveRelationshipsAction(rels, map[string]bool{StatusIdentified: true}, maxLimit)
 }
 
-// cleanupDeletedRelationshipsActions creates delete actions for relationships with status "deleted".
+// cleanupDeletedRelationshipsActions creates delete actions for relationships
+// with status "deleted", except cert-manager issuer ingress annotation edges.
+// Those edges need a retained tombstone because their target field is absent
+// after reverse cleanup; without it, absent-fill identification recreates the
+// deleted edge on the next evaluation.
 func cleanupDeletedRelationshipsActions(rels []*relationship.RelationshipDefinition) []PolicyAction {
 	var actions []PolicyAction
 	for _, rel := range rels {
 		if getRelStatus(rel) == StatusDeleted {
+			if isCertManagerIssuerIngressAnnotationRelationship(rel) {
+				continue
+			}
 			actions = append(actions, newDeleteRelationshipAction(rel.ID.String(), rel))
 		}
 	}
 	return actions
+}
+
+func isCertManagerIssuerIngressAnnotationRelationship(rel *relationship.RelationshipDefinition) bool {
+	if rel == nil || rel.Selectors == nil ||
+		!strings.EqualFold(rel.Model.Name, "cert-manager") ||
+		!strings.EqualFold(string(rel.Kind), "edge") ||
+		!strings.EqualFold(rel.RelationshipType, "non-binding") {
+		return false
+	}
+	for _, ss := range *rel.Selectors {
+		for _, sel := range append(ss.Allow.From, ss.Allow.To...) {
+			if sel.RelationshipDefinitionSelectorsPatch == nil ||
+				sel.RelationshipDefinitionSelectorsPatch.MutatedRef == nil {
+				continue
+			}
+			for _, ref := range *sel.RelationshipDefinitionSelectorsPatch.MutatedRef {
+				for _, segment := range ref {
+					if segment == "cert-manager.io/issuer" || segment == "cert-manager.io/cluster-issuer" {
+						return true
+					}
+				}
+			}
+		}
+	}
+	return false
 }
 
 // schemaDefaultAtPath walks a component's JSON schema to return the `default`
@@ -930,11 +962,20 @@ func inDifferentNamespaces(a, b *component.ComponentDefinition, design *pattern.
 
 // namespaceScoped reports whether a selector pair links components only within
 // one namespace. Kubernetes resolves name and label references between
-// namespaced resources in the namespace of the referencing resource. Other
+// namespaced resources in the namespace of the referencing resource. A
+// cert-manager Issuer is namespaced, so cert-manager.io/issuer names an Issuer
+// in the Ingress namespace; a ClusterIssuer remains cluster-scoped. Other
 // models can reference a target in another namespace, and a pair that compares
 // metadata.namespace already scopes the namespace itself.
 func namespaceScoped(relDef *relationship.RelationshipDefinition, fromSel, toSel relationship.SelectorItem) bool {
-	if relDef == nil || !strings.EqualFold(relDef.Model.Name, "kubernetes") {
+	if relDef == nil {
+		return false
+	}
+	if strings.EqualFold(relDef.Model.Name, "cert-manager") &&
+		fromSel.Kind != nil && strings.EqualFold(*fromSel.Kind, "Issuer") {
+		return true
+	}
+	if !strings.EqualFold(relDef.Model.Name, "kubernetes") {
 		return false
 	}
 	for _, sel := range []relationship.SelectorItem{fromSel, toSel} {
