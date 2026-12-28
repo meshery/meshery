@@ -321,3 +321,18 @@ export const getStatus = (status) => {
     return false;
   }
 };
+/**
+ * Formats a Kubernetes memory quantity (e.g. "16284032Ki", "512Mi", or a plain
+ * byte count) as GiB with two decimal places. Missing or invalid values are
+ * shown as "N/A" rather than a misleading 0.00 GiB.
+ */
+export function formatMemoryGiB(memory?: string | null): string {
+  if (!memory?.trim()) {
+    return 'N/A';
+  }
+  const bytes = parseRam(memory);
+  if (!bytes) {
+    return 'N/A';
+  }
+  return `${(bytes / 1024 ** 3).toFixed(2)} GiB`;
+}
