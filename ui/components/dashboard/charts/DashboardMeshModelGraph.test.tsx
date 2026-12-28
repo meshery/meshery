@@ -112,9 +112,12 @@ describe('DashboardMeshModelGraph', () => {
     categorySummary = { Networking: 5, Security: 3 };
   });
 
-  it('waits for a failed models request to recover without charting a false zero', async () => {
+  it.each([
+    { cache: 'without', data: undefined },
+    { cache: 'with', data: { totalCount: 7 } },
+  ])('shows loading during a models retry $cache cached data', async ({ data }) => {
     const refetch = vi.fn();
-    getMeshModelsSpy.mockReturnValueOnce({ isError: true, error: { status: 503 }, refetch });
+    getMeshModelsSpy.mockReturnValueOnce({ data, isError: true, error: { status: 503 }, refetch });
     const { rerender } = render(<MeshModelGraph />);
     expect(bbChartSpy).not.toHaveBeenCalledWith(
       expect.objectContaining({
@@ -125,7 +128,12 @@ describe('DashboardMeshModelGraph', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Retry' }));
     expect(refetch).toHaveBeenCalledOnce();
 
-    getMeshModelsSpy.mockReturnValueOnce({ isFetching: true, isLoading: false, isError: false });
+    getMeshModelsSpy.mockReturnValueOnce({
+      data,
+      isFetching: true,
+      isLoading: false,
+      isError: false,
+    });
     rerender(<MeshModelGraph />);
     expect(screen.getByLabelText('Loading registry counts')).toBeInTheDocument();
     expect(screen.getAllByTestId('bb-chart')).toHaveLength(1);
