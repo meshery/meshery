@@ -11,7 +11,7 @@ func isRelationshipFeasible(sel relationship.SelectorItem, comp *component.Compo
 		return false
 	}
 	selKind := selectorItemKind(sel)
-	if !matchName(comp.Component.Kind, selKind) {
+	if !matchKind(comp.Component.Kind, selKind) {
 		return false
 	}
 	if sel.Model != nil {
@@ -116,7 +116,11 @@ func selectorAndComponentKindMatches(sel relationship.SelectorItem, comp *compon
 	if comp == nil {
 		return false
 	}
-	return matchName(comp.Component.Kind, selectorItemKind(sel))
+	selKind := selectorItemKind(sel)
+	if selKind == "" {
+		return true
+	}
+	return matchKind(comp.Component.Kind, selKind)
 }
 
 func selectorAndComponentModelMatches(sel relationship.SelectorItem, comp *component.ComponentDefinition) bool {

@@ -332,6 +332,8 @@ An empty string. The property is deprecated (see the schema's deprecation notice
    wildcard `*`.
 3. Values for `kind`, `version`, and `model` are case-sensitive. For `kind` and
    `model`, exact values, `*`, and regular-expression patterns are supported.
+   Regular expressions for `kind` are anchored to the full kind name, while
+   `model.name` patterns remain unanchored for legacy model selectors.
 4. Every endpoint must satisfy both its kind and model selector. A component in
    another model cannot satisfy a model-pinned endpoint even when its kind and
    configuration values match.

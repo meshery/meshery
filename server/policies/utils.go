@@ -129,8 +129,8 @@ func compileRegexCached(pattern string) (*regexp.Regexp, error) {
 	return re, err
 }
 
-// matchName checks if a component name matches a selector pattern.
-// Supports wildcards ("*"), exact match, and regex match.
+// matchName checks if a model name matches a selector pattern.
+// Supports wildcards ("*"), exact match, and regex match (unanchored for legacy model selectors).
 func matchName(name, pattern string) bool {
 	if pattern == "*" {
 		return true
@@ -140,6 +140,22 @@ func matchName(name, pattern string) bool {
 	}
 	re, err := compileRegexCached(pattern)
 	return err == nil && re.MatchString(name)
+}
+
+// matchKind checks if a component kind matches a selector pattern.
+// Supports wildcards ("*"), exact match, and anchored regex match so prefixes
+// or suffixes like "Role" and "RoleBinding" do not substring-match "ClusterRole"
+// or "ClusterRoleBinding".
+func matchKind(kind, pattern string) bool {
+	if pattern == "*" {
+		return true
+	}
+	if kind == pattern {
+		return true
+	}
+	p := `\A(?:` + pattern + `)\z`
+	re, err := compileRegexCached(p)
+	return err == nil && re.MatchString(kind)
 }
 
 // resolvePath resolves wildcards ("_") in a path against an object.
