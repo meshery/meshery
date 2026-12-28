@@ -71,7 +71,7 @@ Like Meshery UI, <code>mesheryctl</code> is a client of Meshery Server's REST AP
 Choose one of the listed [Providers]({{< ref "reference/extensibility/providers/index.md" >}}) and sign in with it.
 
 <a href="./images/meshery-server-page.png">
-  <img class="center" style="width:min(100%,650px)" src="./images/meshery-server-page.png" />
+  <img class="center" style="width:min(100%,650px)" src="./images/meshery-server-page.png" alt="Meshery Server provider selection screen" />
 </a>
 
 ## 4. Configure Connections to your Kubernetes Clusters
@@ -85,7 +85,7 @@ If you deployed Meshery in-cluster, Meshery Server automatically connects to the
 Visit <i class="fas fa-cog"></i> Settings:
 
 <a href="./images/meshery-settings.png">
-  <img class="center" style="width:min(100%,650px);" src="./images/meshery-settings.png" />
+  <img class="center" style="width:min(100%,650px);" src="./images/meshery-settings.png" alt="Meshery UI Settings page showing environment configuration" />
 </a>
 
 If Meshery did not detect your kubeconfig, upload one or more kubeconfig files yourself. Meshery tries to connect to each reachable context in the uploaded files, using embedded mode unless you set that context's connection to operator mode. For more information, see [Kubernetes connection lifecycle]({{< ref "guides/infrastructure-management/kubernetes-connection-lifecycle.md" >}}).
@@ -96,8 +96,8 @@ Run connectivity tests to verify the health of your Meshery deployment. To check
 
 If Meshery Operator does not reach a healthy status, its status card and the connection's Diagnostics show the reason. Deploying the Operator requires outbound access to the Meshery chart repository. Meshery retries the chart lookup on each deploy, so if the repository was briefly unreachable, redeploy the Operator. See [Meshery Operator and MeshSync troubleshooting]({{< ref "guides/troubleshooting/meshery-operator-meshsync.md" >}}).
 
-<a href="./images/k8s-context-switcher.png" alt="Meshery Kubernetes Context Switcher">
-  <img class="center" style="width:min(100%,350px);" src="./images/k8s-context-switcher.png" />
+<a href="./images/k8s-context-switcher.png">
+  <img class="center" style="width:min(100%,350px);" src="./images/k8s-context-switcher.png" alt="Meshery Kubernetes Context Switcher" />
 </a>
 
 ## 6. Design and operate Kubernetes clusters and their workloads
@@ -105,7 +105,7 @@ If Meshery Operator does not reach a healthy status, its status card and the con
 You can now design and manage any infrastructure that Meshery supports. For the complete list, see all [integrations]({{< ref "extensions/models/_index.md" >}}).
 
 <a href="./images/meshery-designs.png">
-  <img class="center" style="width:min(100%,650px);" src="./images/meshery-designs.png" />
+  <img class="center" style="width:min(100%,650px);" src="./images/meshery-designs.png" alt="Meshery Designs workspace in Meshery UI" />
 </a>
 
 ## Explore Tutorials

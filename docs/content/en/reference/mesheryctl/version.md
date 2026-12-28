@@ -15,6 +15,10 @@ Show Meshery CLI and Server versions
 ## Synopsis
 
 Version of Meshery command line client - mesheryctl.
+
+If the loaded config is invalid, table output prompts to regenerate it.
+Accepting backs up and regenerates the active config file: the path passed
+with --config, or ~/.meshery/config.yaml by default.
 <pre class='codeblock-pre'>
 <div class='codeblock'>
 <div class='clipboardjs'>
@@ -44,7 +48,7 @@ mesheryctl version -o json
 
 </div>
 </div>
-</pre>
+</pre> 
 
 <pre class='codeblock-pre'>
 <div class='codeblock'>
@@ -53,7 +57,7 @@ mesheryctl version --output-format yaml
 
 </div>
 </div>
-</pre>
+</pre> 
 
 ## Options
 

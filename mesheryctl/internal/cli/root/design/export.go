@@ -16,13 +16,16 @@ package design
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"io"
+	"mime"
 	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/manifoldco/promptui"
 	"github.com/meshery/meshery/mesheryctl/internal/cli/root/config"
@@ -30,6 +33,7 @@ import (
 	"github.com/meshery/meshery/server/models"
 	encoding "github.com/meshery/meshkit/encoding"
 	meshkitutils "github.com/meshery/meshkit/utils"
+	"github.com/meshery/schemas/models/core"
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
 	"github.com/spf13/viper"
@@ -182,15 +186,8 @@ func exportDesign(baseUrl, design, designType string) error {
 		return utils.ErrReadFromBody(err)
 	}
 
-	filename := generateFilename(pattern.Name, design, designType, pattern.Type.String)
-	outputFilePath := filepath.Join(outputDir, filename)
-	outputFilePath = getUniqueFilename(outputFilePath)
-
-	if err = os.MkdirAll(filepath.Dir(outputFilePath), 0o755); err != nil {
-		return models.ErrMakeDir(err, outputFilePath)
-	}
-
-	return writeToFile(outputFilePath, buf)
+	ext := exportFileExtension(designType, pattern.Type.String, resp.Header.Get("Content-Type"))
+	return writeExportFile(outputDir, pattern.Name, design, ext, buf.Bytes())
 }
 
 func fetchPatternData(dataURL string) (*models.MesheryPattern, error) {
@@ -225,37 +222,36 @@ func makeRequest(method, url string) (*http.Response, error) {
 	return utils.MakeRequest(req)
 }
 
-// generateFilename names the exported file after what the server sends back:
+// exportFileExtension matches the exported file to what the server sends back:
 // an OCI image tarball for "oci", the uploaded source for "original" (a
-// packaged chart for Helm, YAML for Kubernetes manifests and Docker Compose),
+// packaged chart for Helm, tar for OCI archives, or YAML for text designs),
 // and a Meshery design YAML for "current".
-func generateFilename(patternName, design, designType, sourceType string) string {
-	lastPartOfID := strings.Split(design, "-")[len(strings.Split(design, "-"))-1]
-	// The design name comes from the server and may contain path separators
-	// or "..", so sanitize it to keep the file inside the output directory.
-	filename := fmt.Sprintf("%s_%s", utils.SanitizeFileName(patternName), lastPartOfID)
+func exportFileExtension(designType, sourceType, contentType string) string {
 	switch designType {
 	case "oci":
-		filename += ".tar"
+		return ".tar"
 	case "original":
-		if models.DesignType(sourceType) == models.HelmChart {
-			filename += ".tar.gz"
-		} else {
-			filename += ".yaml"
+		switch models.DesignType(sourceType) {
+		case models.HelmChart, "helmchart", models.DesignType(core.HelmChart):
+			return ".tar.gz"
 		}
-	default:
-		filename += ".yaml"
+		mediaType, _, _ := mime.ParseMediaType(contentType)
+		if (sourceType == string(core.MesheryDesign) || sourceType == string(models.Design)) &&
+			(mediaType == "application/tar" || mediaType == "application/x-tar") {
+			return ".tar"
+		}
 	}
-	return filename
+	return ".yaml"
 }
 
-func writeToFile(outputFilePath string, buf *bytes.Buffer) error {
-	err := meshkitutils.WriteToFile(outputFilePath, buf.String())
-	if err != nil {
-		return err
+func truncateExportName(name string, limit int) string {
+	if len(name) <= limit {
+		return name
 	}
-	utils.Log.Info("Design exported to ", outputFilePath)
-	return nil
+	for !utf8.RuneStart(name[limit]) {
+		limit--
+	}
+	return name[:limit]
 }
 
 func centerAlign(text string, width int) string {
@@ -291,6 +287,47 @@ func getOwnerName(ownerID string, baseURL string) (string, error) {
 	return fmt.Sprintf("%s %s", userProfile.FirstName, userProfile.LastName), nil
 }
 
+// exportOwnerNames shares profile lookups only within this selection prompt.
+func exportOwnerNames(patterns []models.MesheryPattern, baseURL string) []string {
+	names := make([]string, len(patterns))
+	byID := make(map[string]string)
+	for i, pattern := range patterns {
+		if pattern.User == nil {
+			continue
+		}
+		name := pattern.User.FirstName
+		if pattern.User.LastName != nil {
+			name += " " + *pattern.User.LastName
+		}
+		names[i] = strings.TrimSpace(name)
+		if pattern.UserID != nil && names[i] != "" {
+			byID[pattern.UserID.String()] = names[i]
+		}
+	}
+	for i, pattern := range patterns {
+		if names[i] != "" {
+			continue
+		}
+		if pattern.UserID == nil {
+			names[i] = "N/A"
+			continue
+		}
+		id := pattern.UserID.String()
+		name, ok := byID[id]
+		if !ok {
+			var err error
+			name, err = getOwnerName(id, baseURL)
+			name = strings.TrimSpace(name)
+			if err != nil || name == "" {
+				name = "N/A"
+			}
+			byID[id] = name
+		}
+		names[i] = name
+	}
+	return names
+}
+
 func selectPatternPrompt(patterns []models.MesheryPattern, baseURL string) (models.MesheryPattern, error) {
 	columns := []string{"Design Name", "Created At", "Updated At", "Type", "Owner", "Pattern ID"}
 	widths := []int{20, 20, 20, 20, 20, 10}
@@ -303,16 +340,10 @@ func selectPatternPrompt(patterns []models.MesheryPattern, baseURL string) (mode
 
 	patternInfos := make([]string, len(patterns)+1)
 	patternInfos[0] = heading
+	owners := exportOwnerNames(patterns, baseURL)
 	for i, pattern := range patterns {
 		createdAt := utils.FormatTime(pattern.CreatedAt, "2006-01-02 15:04:05", "N/A")
 		updatedAt := utils.FormatTime(pattern.UpdatedAt, "2006-01-02 15:04:05", "N/A")
-		owner := "N/A"
-		if pattern.UserID != nil {
-			ownerName, err := getOwnerName(pattern.UserID.String(), baseURL)
-			if err == nil {
-				owner = ownerName
-			}
-		}
 		id := utils.FormatUUID(pattern.ID, "N/A")
 		lastFourID := id
 		if len(id) > 4 {
@@ -324,7 +355,7 @@ func selectPatternPrompt(patterns []models.MesheryPattern, baseURL string) (mode
 			centerAlign(createdAt, widths[1]),
 			centerAlign(updatedAt, widths[2]),
 			centerAlign(pattern.Type.String, widths[3]),
-			centerAlign(owner, widths[4]),
+			centerAlign(owners[i], widths[4]),
 			centerAlign(lastFourID, widths[5]),
 		}
 		patternInfos[i+1] = strings.Join(rowParts, " ")
@@ -354,15 +385,46 @@ func selectPatternPrompt(patterns []models.MesheryPattern, baseURL string) (mode
 	}
 }
 
-func getUniqueFilename(filename string) string {
-	base, ext := filepath.Split(strings.TrimSuffix(filename, filepath.Ext(filename)))
-	for i := 1; ; i++ {
-		if _, err := os.Stat(filename); os.IsNotExist(err) {
-			break
-		}
-		filename = fmt.Sprintf("%s(%d)%s", base, i, ext)
+func writeExportFile(dir, patternName, design, ext string, content []byte) error {
+	const maxFilenameBytes = 255
+	const importTempSuffixBytes = 10
+
+	idSuffix := "_" + design[strings.LastIndexByte(design, '-')+1:]
+	nameLimit := maxFilenameBytes - len(idSuffix) - len(ext)
+	if ext == ".tar" || ext == ".tar.gz" {
+		nameLimit -= importTempSuffixBytes
 	}
-	return filename
+	// The design name comes from the server and may contain path separators
+	// or "..", so sanitize it to keep the file inside the output directory.
+	name := truncateExportName(utils.SanitizeFileName(patternName), nameLimit)
+	filename := filepath.Join(dir, name+idSuffix+ext)
+	if err := os.MkdirAll(filepath.Dir(filename), 0o755); err != nil {
+		return models.ErrMakeDir(err, filename)
+	}
+
+	for i := 1; ; i++ {
+		file, err := os.OpenFile(filename, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o666)
+		if errors.Is(err, os.ErrExist) {
+			number := fmt.Sprintf("(%d)", i)
+			stem := truncateExportName(name, nameLimit-len(number)) + idSuffix
+			if ext == ".tar" {
+				filename = filepath.Join(dir, stem+number+ext)
+			} else {
+				filename = filepath.Join(dir, number+stem+ext)
+			}
+			continue
+		}
+		if err != nil {
+			return meshkitutils.ErrCreateFile(err, filename)
+		}
+
+		_, writeErr := file.Write(content)
+		if err := errors.Join(writeErr, file.Close()); err != nil {
+			return meshkitutils.ErrWriteFile(errors.Join(err, os.Remove(filename)), filename)
+		}
+		utils.Log.Info("Design exported to ", filename)
+		return nil
+	}
 }
 
 func init() {

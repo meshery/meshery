@@ -89,6 +89,20 @@ type DefaultLocalProvider struct {
 	// extensionsRestored is true once the stored extensions were loaded, or
 	// there was nothing to load. Guarded by restoreMu.
 	extensionsRestored bool
+	httpClientOverride *http.Client
+}
+
+const defaultLocalProviderHTTPTimeout = 30 * time.Second
+
+var defaultLocalProviderHTTPClient = &http.Client{
+	Timeout: defaultLocalProviderHTTPTimeout,
+}
+
+func (l *DefaultLocalProvider) httpClient() *http.Client {
+	if l != nil && l.httpClientOverride != nil {
+		return l.httpClientOverride
+	}
+	return defaultLocalProviderHTTPClient
 }
 
 // LocalProviderName is the canonical name of the built-in local provider.
@@ -620,6 +634,7 @@ func (l *DefaultLocalProvider) SaveEnvironment(_ *http.Request, environmentPaylo
 	environment := &environment.Environment{
 		CreatedAt:      time.Now(),
 		Description:    environmentPayload.Description,
+		Metadata:       environmentPayload.Metadata,
 		Name:           environmentPayload.Name,
 		OrganizationID: orgId,
 		Owner:          &uuid.Nil, // "Meshery"
@@ -720,7 +735,44 @@ func (l *DefaultLocalProvider) HandleUnAuthenticated(w http.ResponseWriter, req 
 	http.Redirect(w, req, "/user/login", http.StatusFound)
 }
 
-func (l *DefaultLocalProvider) SaveK8sContext(_ string, k8sContext K8sContext, additionalMetadata map[string]any) (connections.Connection, error) {
+func (l *DefaultLocalProvider) SaveK8sContext(token string, k8sContext K8sContext, additionalMetadata map[string]any) (connections.Connection, error) {
+	return l.saveK8sContext(token, k8sContext, additionalMetadata, true)
+}
+
+// SaveK8sContextUnlessDeleted is SaveK8sContext for automatic discovery: a
+// context the user deleted stays deleted when background discovery finds it
+// again. Only an explicit re-import (SaveK8sContext) recreates it.
+func (l *DefaultLocalProvider) SaveK8sContextUnlessDeleted(token string, k8sContext K8sContext, additionalMetadata map[string]any) (connections.Connection, error) {
+	return l.saveK8sContext(token, k8sContext, additionalMetadata, false)
+}
+
+// SaveK8sContextUnlessDeleted saves a discovered context through the
+// provider's guarded save when it has one, so automatic discovery never
+// resurrects a deleted connection. Providers without the guarded save get a
+// deletion-record check before the ordinary save. skipped reports that the
+// context is a deletion record and was left deleted.
+func SaveK8sContextUnlessDeleted(provider Provider, token string, k8sContext K8sContext, additionalMetadata map[string]any) (conn connections.Connection, skipped bool, err error) {
+	if p, ok := provider.(interface {
+		SaveK8sContextUnlessDeleted(string, K8sContext, map[string]any) (connections.Connection, error)
+	}); ok {
+		conn, err = p.SaveK8sContextUnlessDeleted(token, k8sContext, additionalMetadata)
+		return conn, err != nil && meshkiterrors.GetCode(err) == ErrResultNotFoundCode, err
+	}
+	if p, ok := provider.(interface {
+		GetConnectionByIDIncludingDeleted(string, core.Uuid) (*connections.Connection, int, error)
+	}); ok {
+		if id, idErr := K8sContextGenerateID(k8sContext); idErr == nil {
+			if stored, _, getErr := p.GetConnectionByIDIncludingDeleted(token, uuid.FromStringOrNil(id)); getErr == nil &&
+				stored != nil && (stored.Status == connections.DELETED || stored.DeletedAt.Valid) {
+				return connections.Connection{}, true, nil
+			}
+		}
+	}
+	conn, err = provider.SaveK8sContext(token, k8sContext, additionalMetadata)
+	return conn, false, err
+}
+
+func (l *DefaultLocalProvider) saveK8sContext(_ string, k8sContext K8sContext, additionalMetadata map[string]any, resurrectDeleted bool) (connections.Connection, error) {
 
 	// KubernetesServerID is only populated when the cluster is reachable (it is
 	// derived from the kube-system namespace UID). Unreachable contexts are still
@@ -782,8 +834,13 @@ func (l *DefaultLocalProvider) SaveK8sContext(_ string, k8sContext K8sContext, a
 		MetaData:         metadata,
 		CredentialSecret: cred,
 	}
-	connectionCreated, err := l.SaveConnection(conn, "", true)
+	connectionCreated, err := l.saveConnection(conn, resurrectDeleted)
 	if err != nil {
+		if meshkiterrors.GetCode(err) == ErrResultNotFoundCode {
+			// Guarded discovery save refused a deletion record; keep the
+			// code so callers can tell "left deleted" from a real failure.
+			return connections.Connection{}, err
+		}
 		return connections.Connection{}, fmt.Errorf("error in saving k8s context %v", err)
 	}
 	if connectionCreated == nil {
@@ -942,11 +999,15 @@ func (l *DefaultLocalProvider) PublishResults(req *http.Request, result *Meshery
 		return "", ErrMarshal(err, "meshery result for shipping")
 	}
 	user, _ := l.GetUserDetails(req)
-	pref, _ := l.ReadFromPersister(user.ID.String())
+	pref, err := l.ReadFromPersister(user.ID.String())
+	if err != nil {
+		l.Log.Warn(err)
+	}
 
 	// The preference only controls sending the result. It is always saved locally.
+	// Without a readable preference there is no consent to share, so nothing is sent.
 	var resultID string
-	if pref.AnonymousPerfResults {
+	if pref != nil && pref.AnonymousPerfResults {
 		l.Log.Debug(fmt.Sprintf("Result: %s, size: %d", data, len(data)))
 		resultID, _ = l.shipResults(req, data)
 	}
@@ -987,7 +1048,7 @@ func (l *DefaultLocalProvider) FetchSmiResult(_ *http.Request, _, _, _, _ string
 }
 
 // PublishSmiResults - publishes results to the provider backend synchronously
-func (l *DefaultLocalProvider) PublishSmiResults(result *SmiResult) (string, error) {
+func (l *DefaultLocalProvider) PublishSmiResults(_ string, result *SmiResult) (string, error) {
 	key := uuid.Must(uuid.NewV4())
 	result.ID = key
 	data, err := json.Marshal(result)
@@ -1047,7 +1108,7 @@ func (l *DefaultLocalProvider) shipResults(_ *http.Request, data []byte) (string
 		return "", ErrDoRequest(err, http.MethodPost, remoteProviderURL.String())
 	}
 	cReq.Header.Set("X-API-Key", GlobalTokenForAnonymousResults)
-	c := &http.Client{}
+	c := l.httpClient()
 	resp, err := c.Do(cReq)
 	if err != nil {
 		l.Log.Warn(ErrDoRequest(err, cReq.Method, remoteProviderURL.String()))
@@ -1105,7 +1166,7 @@ func (l *DefaultLocalProvider) PublishMetrics(_ string, result *MesheryResult) e
 		return ErrDoRequest(err, http.MethodPut, remoteProviderURL.String())
 	}
 	cReq.Header.Set("X-API-Key", GlobalTokenForAnonymousResults)
-	c := &http.Client{}
+	c := l.httpClient()
 	resp, err := c.Do(cReq)
 	if err != nil {
 		l.Log.Warn(ErrDoRequest(err, cReq.Method, remoteProviderURL.String()))
@@ -1708,6 +1769,17 @@ func (l *DefaultLocalProvider) ExtensionProxy(_ *http.Request) (*ExtensionProxyR
 }
 
 func (l *DefaultLocalProvider) SaveConnection(conn *connections.ConnectionPayload, _ string, _ bool) (*connections.Connection, error) {
+	return l.saveConnection(conn, true)
+}
+
+// SaveConnectionUnlessDeleted is the background-writer save: it refuses to
+// recreate a connection the user deleted (see
+// ConnectionPersister.SaveConnectionUnlessDeleted).
+func (l *DefaultLocalProvider) SaveConnectionUnlessDeleted(conn *connections.ConnectionPayload, _ string) (*connections.Connection, error) {
+	return l.saveConnection(conn, false)
+}
+
+func (l *DefaultLocalProvider) saveConnection(conn *connections.ConnectionPayload, resurrectDeleted bool) (*connections.Connection, error) {
 	id := uuid.Nil
 	if conn.ID != uuid.Nil {
 		id = conn.ID
@@ -1725,7 +1797,13 @@ func (l *DefaultLocalProvider) SaveConnection(conn *connections.ConnectionPayloa
 		CreatedAt:      time.Now(),
 		UpdatedAt:      time.Now(),
 	}
-	connectionCreated, err := l.ConnectionPersister.SaveConnection(connection)
+	var connectionCreated *connections.Connection
+	var err error
+	if resurrectDeleted {
+		connectionCreated, err = l.ConnectionPersister.SaveConnection(connection)
+	} else {
+		connectionCreated, err = l.ConnectionPersister.SaveConnectionUnlessDeleted(connection)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -1749,6 +1827,21 @@ func (l *DefaultLocalProvider) GetConnections(_ *http.Request, userID string, pa
 
 func (l *DefaultLocalProvider) GetConnectionByID(token string, connectionID core.Uuid) (*connections.Connection, int, error) {
 	connection, err := l.ConnectionPersister.GetConnection(connectionID, "")
+	if err != nil {
+		if err == gorm.ErrRecordNotFound {
+			return nil, http.StatusNotFound, err
+		}
+		return nil, http.StatusInternalServerError, err
+	}
+	return connection, http.StatusOK, err
+}
+
+// GetConnectionByIDIncludingDeleted returns the stored connection even when
+// it is a deletion record. Only auto-registration uses it, to leave a
+// deleted connection deleted on rediscovery; every operational lookup goes
+// through GetConnectionByID, where a deleted connection is not found.
+func (l *DefaultLocalProvider) GetConnectionByIDIncludingDeleted(token string, connectionID core.Uuid) (*connections.Connection, int, error) {
+	connection, err := l.ConnectionPersister.GetConnectionIncludingDeleted(connectionID, "")
 	if err != nil {
 		if err == gorm.ErrRecordNotFound {
 			return nil, http.StatusNotFound, err
@@ -1813,7 +1906,7 @@ func (l *DefaultLocalProvider) UpdateConnectionById(token string, conn *connecti
 	// FSM status transition sending only {kind, metadata, status}) must not
 	// clobber the columns it omits — UpdateConnection writes every column.
 	// Backfill omitted fields and immutable row metadata from the persisted row.
-	existing, gerr := l.ConnectionPersister.GetConnection(id, "")
+	existing, gerr := l.ConnectionPersister.GetConnectionIncludingDeleted(id, "")
 	if gerr != nil {
 		if stderrors.Is(gerr, gorm.ErrRecordNotFound) {
 			return nil, ErrResultNotFound(gerr)
@@ -1892,23 +1985,6 @@ func (l *DefaultLocalProvider) SeedContent(log logger.Handler) {
 
 	// Use the relative directory for patterns
 	catalogDir := filepath.Join("..", "..", "docs", "data", "catalog")
-
-	// Every pass mints a fresh uuid.NewV4() per catalog file and
-	// SaveMesheryPattern has no dedupe, so seeding into a table that already
-	// holds designs duplicates the whole catalog. Cleanup() drops
-	// meshery_patterns on a clean shutdown, which normally hides this - but not
-	// after an unclean exit, and not on the reset path, which re-migrates the
-	// table while the process keeps running.
-	//
-	// Published designs are exactly the seeded catalog on the built-in provider:
-	// PublishCatalogPattern returns ErrLocalProviderSupport, so a local user
-	// cannot create one. Private, user-authored designs are never touched.
-	if err := l.MesheryPatternPersister.DB.
-		Where("visibility = ?", Published).
-		Delete(&MesheryPattern{}).Error; err != nil {
-		log.Error(ErrGettingSeededComponents(err, "Patterns"))
-		return
-	}
 
 	for _, seedContent := range seedContents {
 		switch seedContent {
@@ -2244,6 +2320,7 @@ func (l *DefaultLocalProvider) SaveWorkspace(_ *http.Request, workspacePayload *
 	ws := &workspace.Workspace{
 		CreatedAt:      time.Now(),
 		Description:    workspacePayload.Description,
+		Metadata:       workspacePayload.Metadata,
 		Name:           workspacePayload.Name,
 		OrganizationID: orgID,
 		UpdatedAt:      time.Now(),
@@ -2556,6 +2633,17 @@ func genericHTTPFilterFile(fileURL string, _ logger.Handler) ([]MesheryFilter, e
 
 // Events
 
+// eventSortColumns are the columns of meshkit's events table a caller may sort
+// on. SanitizeOrderInput passes an allow-listed name straight into ORDER BY, so
+// every entry must be a real column: one the table lacks fails the whole query.
+var eventSortColumns = []string{"created_at", "updated_at", "severity", "category", "action", "status"}
+
+// defaultEventSort orders events newest first when the caller names a sort
+// column outside eventSortColumns, matching what the UI requests. Note the
+// HTTP layer defaults a missing sort to updated_at, so over HTTP this
+// fallback fires only for unknown columns.
+const defaultEventSort = "created_at desc"
+
 func (l *DefaultLocalProvider) GetEvents(token string, eventsFilter *events.EventsFilter, page int, userID core.Uuid, sysID core.Uuid) (*EventsResponse, error) {
 	e := l.EventsPersister
 	eventsDB := []*events.Event{}
@@ -2585,7 +2673,10 @@ func (l *DefaultLocalProvider) GetEvents(token string, eventsFilter *events.Even
 		finder = finder.Where("acted_upon in ?", eventsFilter.ActedUpon)
 	}
 
-	sortOn := SanitizeOrderInput(fmt.Sprintf("%s %s", eventsFilter.SortOn, eventsFilter.Order), []string{"created_at", "updated_at", "name"})
+	sortOn := SanitizeOrderInput(fmt.Sprintf("%s %s", eventsFilter.SortOn, eventsFilter.Order), eventSortColumns)
+	if sortOn == "" {
+		sortOn = defaultEventSort
+	}
 	finder = finder.Order(sortOn)
 
 	var count int64
@@ -2650,9 +2741,14 @@ func (l *DefaultLocalProvider) GetEventTypes(token string, userID core.Uuid, sys
 
 func (l *DefaultLocalProvider) UpdateEventStatus(token string, eventID core.Uuid, status string) error {
 	e := l.EventsPersister
-	err := e.DB.Model(&events.Event{ID: eventID, Status: events.EventStatus(status)}).Update("status", status).Error
-	if err != nil {
-		return err
+	result := e.DB.Model(&events.Event{ID: eventID, Status: events.EventStatus(status)}).Update("status", status)
+	if result.Error != nil {
+		return result.Error
+	}
+	// An UPDATE that matches no rows is not a database error, so a missing event
+	// has to be detected from the affected row count.
+	if result.RowsAffected == 0 {
+		return ErrResultNotFound(fmt.Errorf("event with id %s not found", eventID))
 	}
 
 	return nil

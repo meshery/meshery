@@ -222,9 +222,15 @@ export const ValidateDesign = ({
     0,
   );
 
+  const hasRequestedValidationRef = useRef(false);
+
   useEffect(() => {
+    if (hasRequestedValidationRef.current) {
+      return;
+    }
+    hasRequestedValidationRef.current = true;
     validationMachine.send(designValidatorCommands.validateDesignSchema({ design, returnAddress }));
-  }, []);
+  }, [design, validationMachine, returnAddress]);
 
   if (isValidating || !validationResults) {
     return <Loading message={isValidating ? 'Validating Design' : 'Loading validation form'} />;

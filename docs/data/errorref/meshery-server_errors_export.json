@@ -783,8 +783,8 @@
         "severity": "Alert",
         "long_description": "",
         "short_description": "Unable to open this design",
-        "probable_cause": "The design ID in the URL is malformed or does not exist.\nThe design has been deleted by its owner.\nYour account does not have permission to view this design — it may belong to another organization or be set to private.\nYour session has expired or the remote provider is currently unreachable.",
-        "suggested_remediation": "Verify the design link — confirm the full design ID is intact, with no missing or extra characters.\nOpen My Designs and confirm the design still exists; if it was shared with you, ask the owner to re-share or grant access.\nSign out and sign back in to refresh your session, then retry."
+        "probable_cause": "The design ID in the URL is malformed or does not exist.\nThe design has been deleted by its owner.\nYour account does not have permission to view this design \u2014 it may belong to another organization or be set to private.\nYour session has expired or the remote provider is currently unreachable.",
+        "suggested_remediation": "Verify the design link \u2014 confirm the full design ID is intact, with no missing or extra characters.\nOpen My Designs and confirm the design still exists; if it was shared with you, ask the owner to re-share or grant access.\nSign out and sign back in to refresh your session, then retry."
       },
       "1088": {
         "name": "ErrDeletePatternCode",
@@ -792,7 +792,7 @@
         "severity": "Alert",
         "long_description": "",
         "short_description": "Unable to delete this design",
-        "probable_cause": "The design ID is malformed or no longer exists — it may already have been deleted.\nYour account does not have permission to delete this design — only authorized users (such as the owner) can delete it.\nYour session has expired or the remote provider is currently unreachable.",
+        "probable_cause": "The design ID is malformed or no longer exists \u2014 it may already have been deleted.\nYour account does not have permission to delete this design \u2014 only authorized users (such as the owner) can delete it.\nYour session has expired or the remote provider is currently unreachable.",
         "suggested_remediation": "Refresh the designs list to confirm the design still exists before retrying.\nIf the design was shared with you, ask its owner to delete it.\nSign out and sign back in to refresh your session, then retry."
       },
       "1089": {
@@ -1313,7 +1313,7 @@
         "code": "1148",
         "severity": "Alert",
         "long_description": "",
-        "short_description": "Unable to get deployments in the \nnamespace",
+        "short_description": "Unable to get deployments in the namespace",
         "probable_cause": "Kubernetes API server might not be reachable from the Meshery server\nRequested resource might not be available",
         "suggested_remediation": "Make sure kubernetes API server is reachable from meshery server\nMake sure you are requesting for a valid resource"
       },
@@ -1323,7 +1323,7 @@
         "severity": "Alert",
         "long_description": "",
         "short_description": "Unable to get services from the cluster with the name given in names parameter",
-        "probable_cause": "Kubernetes API server might not be reachable from the Meshery server\nRequested resource might not reachable from Meshery server",
+        "probable_cause": "Kubernetes API server might not be reachable from the Meshery server\nRequested resource might not be reachable from Meshery server",
         "suggested_remediation": "Make sure kubernetes API server is reachable from meshery server\nMake sure the network connectivity is up between meshery server and the service endpoint"
       },
       "1150": {
@@ -1448,7 +1448,7 @@
         "code": "1165",
         "severity": "Critical",
         "long_description": "",
-        "short_description": "Unable to deploy adapter in k8s env",
+        "short_description": "Unable to deploy adapter in Docker environment",
         "probable_cause": "Possible issues with Docker configuration, container networking, or resource availability.",
         "suggested_remediation": "Check Docker configuration settings, ensure containers have proper networking access, and verify available resources."
       },
@@ -1457,7 +1457,7 @@
         "code": "1166",
         "severity": "Critical",
         "long_description": "",
-        "short_description": "Unable to undeploy Meshery Adapter in Kubernetes environment",
+        "short_description": "Unable to undeploy Meshery Adapter in Docker environment",
         "probable_cause": "Possible issues with Docker configuration, container networking, or resource availability.",
         "suggested_remediation": "Check Docker configuration settings, ensure containers have proper networking access, and verify available resources."
       },
@@ -2051,7 +2051,7 @@
         "code": "1244",
         "severity": "Alert",
         "long_description": "",
-        "short_description": "Unable to obtain read lock from bitcask store",
+        "short_description": "Unable to obtain read lock from the database",
         "probable_cause": "",
         "suggested_remediation": ""
       },
@@ -2060,7 +2060,7 @@
         "code": "1245",
         "severity": "Alert",
         "long_description": "",
-        "short_description": "Unable to obtain write lock from bitcask store",
+        "short_description": "Unable to obtain write lock from the database",
         "probable_cause": "",
         "suggested_remediation": ""
       },
@@ -2069,7 +2069,7 @@
         "code": "1246",
         "severity": "Alert",
         "long_description": "",
-        "short_description": "Unable to read data from bitcast store",
+        "short_description": "Unable to read data from the database",
         "probable_cause": "",
         "suggested_remediation": ""
       },
@@ -3515,7 +3515,7 @@
         "severity": "Alert",
         "long_description": "",
         "short_description": "Cannot drop table from database",
-        "probable_cause": "Migrator could not drop an existing table — schema or connection issue",
+        "probable_cause": "Migrator could not drop an existing table \u2014 schema or connection issue",
         "suggested_remediation": "Check server logs for details and verify database integrity"
       },
       "1404": {
@@ -3686,7 +3686,7 @@
         "severity": "Alert",
         "long_description": "",
         "short_description": "Invalid design import request",
-        "probable_cause": "The request body did not match exactly one variant of the import oneOf — the File variant requires `file` and `fileName`, the URL variant requires `url`.\nBoth variants were provided, or neither was.",
+        "probable_cause": "The request body did not match exactly one variant of the import oneOf \u2014 the File variant requires `file` and `fileName`, the URL variant requires `url`.\nBoth variants were provided, or neither was.",
         "suggested_remediation": "Send a request body with exactly one variant set: either {\"file\": <bytes>, \"fileName\": \"design.yml\"} or {\"url\": \"https://...\"}."
       },
       "1423": {
@@ -3722,7 +3722,7 @@
         "severity": "Alert",
         "long_description": "",
         "short_description": "Failed to update entity status",
-        "probable_cause": "The entity ID does not exist in the registry.\nThe registry's persistence layer rejected the status update — typically a database connection or transaction failure.",
+        "probable_cause": "The entity ID does not exist in the registry.\nThe registry's persistence layer rejected the status update \u2014 typically a database connection or transaction failure.",
         "suggested_remediation": "Verify the entity ID exists by listing the entities of the same type. If it does, retry the request and inspect server logs for the underlying registry error."
       },
       "1427": {
@@ -4631,8 +4631,8 @@
         "severity": "Alert",
         "long_description": "",
         "short_description": "An ignored component depends on a component being removed",
-        "probable_cause": "The component you are removing is still in the dependsOn list of the ignored component",
-        "suggested_remediation": "If you want to remove both components, enable the ignored one before you undeploy. Only remove the dependency if the ignored component can run on its own."
+        "probable_cause": "The component you are removing is still in the dependsOn list of the ignored component\nThe component you are removing is the CustomResourceDefinition of the ignored component",
+        "suggested_remediation": "If you want to remove both components, enable the ignored one before you undeploy. Only remove the dependency if the ignored component can run on its own.\nIf you want to keep an ignored custom resource, ignore its CustomResourceDefinition too."
       },
       "1529": {
         "name": "ErrResultsProfileIndexCode",
@@ -4668,7 +4668,7 @@
         "long_description": "",
         "short_description": "error waiting for the design component to become ready",
         "probable_cause": "",
-        "suggested_remediation": "Check the component's status and events in the cluster, or retry without wait to deploy without waiting for readiness"
+        "suggested_remediation": "Check the component's status and events in the cluster, or retry without wait to deploy without waiting for readiness\nFor a custom resource definition, run `kubectl describe crd` and check that its names are accepted. Meshery always waits until the cluster serves its kind, so deploy the design again once it does."
       },
       "1533": {
         "name": "ErrInvalidWaitTimeoutCode",
@@ -4697,6 +4697,33 @@
         "probable_cause": "The save was called with a nil pattern",
         "suggested_remediation": "Pass a pattern to the save"
       },
+      "1536": {
+        "name": "ErrRelationshipModelNotRegisteredCode",
+        "code": "1536",
+        "severity": "Alert",
+        "long_description": "",
+        "short_description": "The relationship's model is not registered",
+        "probable_cause": "The model has not been registered with this Meshery Server\nThe model reference has neither the ID of a registered model nor both a name and a model version\nThe model is registered under a different version or by a different kind of registrant\nThe model is registered but ignored",
+        "suggested_remediation": "Register the model before registering its relationships\nSet the relationship's model to the id, or the name and model.version, of a model listed by GET /api/registry/models\nIf the model is ignored, enable it in the registry"
+      },
+      "1537": {
+        "name": "ErrRegisterRelationshipCode",
+        "code": "1537",
+        "severity": "Alert",
+        "long_description": "The relationship could not be written to the registry",
+        "short_description": "Could not register the relationship",
+        "probable_cause": "The registry datastore could not be written",
+        "suggested_remediation": "Check that the Meshery datastore is reachable and not locked, then retry\nIf the failure persists, check the Meshery server logs for the underlying database error"
+      },
+      "1538": {
+        "name": "ErrExportModelEntityTypeCode",
+        "code": "1538",
+        "severity": "Alert",
+        "long_description": "Unexpected entity value type returned by registry",
+        "short_description": "Failed to export model due to an unexpected registry entity type",
+        "probable_cause": "The registry returned an unexpected entity type for the requested model.",
+        "suggested_remediation": "Check the Meshery server logs and verify the model record in the registry datastore."
+      },
       "1539": {
         "name": "ErrConnectionKindConflictCode",
         "code": "1539",
@@ -4705,6 +4732,78 @@
         "short_description": "A connection cannot be saved under the ID of a connection of another kind",
         "probable_cause": "The connection ID is already used by a connection of another kind",
         "suggested_remediation": "Register the connection under a new ID, or delete the existing connection first"
+      },
+      "1540": {
+        "name": "ErrUnsupportedDescribeKindCode",
+        "code": "1540",
+        "severity": "Alert",
+        "long_description": "Meshery's describe query only supports built-in Kubernetes kinds",
+        "short_description": "Unsupported resource kind for Meshery's describe",
+        "probable_cause": "The kind is a custom resource or another kind that Meshery has no describer for.",
+        "suggested_remediation": "Describe a built-in Kubernetes kind such as Pod, Deployment or Service. For a custom resource, run kubectl describe directly."
+      },
+      "1541": {
+        "name": "ErrInvalidPagingParamCode",
+        "code": "1541",
+        "severity": "Alert",
+        "long_description": "",
+        "short_description": "Invalid paging query parameter",
+        "probable_cause": "The value is not a base-10 integer",
+        "suggested_remediation": "Omit the parameter to use its default, or pass a non-negative whole number"
+      },
+      "1542": {
+        "name": "ErrInvalidComponentIDCode",
+        "code": "1542",
+        "severity": "Alert",
+        "long_description": "",
+        "short_description": "A design contains nil component entries or components with missing or duplicate identifiers",
+        "probable_cause": "The design contains a nil component entry, was hand-edited without component ids, or had a component block copied without assigning a fresh UUID",
+        "suggested_remediation": "Remove any nil component entries, ensure every component in the design has a unique non-empty id, and try again"
+      },
+      "1543": {
+        "name": "ErrWorkspaceEnvironmentMappingIndexCode",
+        "code": "1543",
+        "severity": "Alert",
+        "long_description": "",
+        "short_description": "Meshery Server could not index workspace environment mappings",
+        "probable_cause": "The database is read-only, locked by another process or not reachable",
+        "suggested_remediation": "Make sure Meshery Server can write to its database, then restart Meshery Server"
+      },
+      "1544": {
+        "name": "ErrTelemetryPrometheusQueryCode",
+        "code": "1544",
+        "severity": "Alert",
+        "long_description": "Prometheus rejected the query",
+        "short_description": "Prometheus rejected the query",
+        "probable_cause": "The PromQL expression is invalid.\nPrometheus cannot run the query for the requested time range and step.",
+        "suggested_remediation": "Correct the query, time range, or step that the message describes, then retry."
+      },
+      "1545": {
+        "name": "ErrUnsupportedTargetStatusCode",
+        "code": "1545",
+        "severity": "Alert",
+        "long_description": "A status change can only ask for ENABLED or DISABLED",
+        "short_description": "Unsupported target status",
+        "probable_cause": "The request asked for a status that is reported by Meshery, not one that can be set.",
+        "suggested_remediation": "Send targetStatus ENABLED to install or DISABLED to remove."
+      },
+      "1546": {
+        "name": "ErrReadStoredConnectionCode",
+        "code": "1546",
+        "severity": "Alert",
+        "long_description": "",
+        "short_description": "Unable to read the stored connection to check it before connecting",
+        "probable_cause": "The connection was not registered, was deleted, or its credential could not be read",
+        "suggested_remediation": "Register the connection again, then connect it"
+      },
+      "1547": {
+        "name": "ErrConnectionHealthCheckCode",
+        "code": "1547",
+        "severity": "Alert",
+        "long_description": "",
+        "short_description": "The connection's health check failed",
+        "probable_cause": "The URL is incorrect or not reachable from Meshery\nThe service rejected the linked credential",
+        "suggested_remediation": "Check the connection's URL and credential, register the connection again with the corrected details, then connect it"
       }
     }
   }

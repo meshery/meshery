@@ -94,7 +94,7 @@ Codify relationships using your domain expertise. The `kind`, `type`, and `subTy
 
 #### Kind, type, and subType
 
-`kind` is a schema enum: `hierarchical`, `edge`, or `sibling`. `type` and `subType` are open strings. Use an established combination rather than inventing one.
+`kind` is a schema enum: `hierarchical`, `edge`, or `sibling`. `type` and `subType` are open strings. Use an established combination rather than inventing one. All three are case-insensitive: Meshery lowercases them on registration and in registry filters, so `Edge` and `edge` are the same kind.
 
 | kind | type | subType | Meaning |
 |---|---|---|---|

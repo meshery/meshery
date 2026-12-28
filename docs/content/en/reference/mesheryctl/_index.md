@@ -56,6 +56,10 @@ Installation, troubleshooting and debugging of Meshery and its adapters
 
 {{< mesheryctl-command-table command="system-token" >}}
 
+### Account Sign-up
+
+{{< mesheryctl-command-table command="system-signup" >}}
+
 ## Service Performance Management
 
 {{< mesheryctl-command-table command="perf" >}}
@@ -112,6 +116,10 @@ Installation, troubleshooting and debugging of Meshery and its adapters
 
 {{< mesheryctl-command-table command="workspace" >}}
 
+### Workspace Environments
+
+{{< mesheryctl-command-table command="workspace-environment" >}}
+
 ## Experimental Features(exp)
 
 {{< mesheryctl-command-table command="exp" >}}
@@ -119,6 +127,21 @@ Installation, troubleshooting and debugging of Meshery and its adapters
 ## Developer Workflows
 
 {{< mesheryctl-command-table command="dev" >}}
+
+## Replacing saved output
+
+When a command such as `view --save` or `relationship generate --output` saves JSON or YAML to an existing regular file, `mesheryctl` stages the new output beside the destination. It writes, syncs, and closes the staged file before replacing the original. A failure during staging leaves the existing file intact. `model build` and `model export` also stage their archives, including new archives.
+
+An existing file must be writable, and its directory must allow staging and renaming. For a symbolic link to a regular file, `mesheryctl` follows the link and stages the replacement beside its target. An existing model archive destination must resolve to a regular file. When saving formatted JSON or YAML output, `mesheryctl` writes new files and stream destinations such as named pipes and file descriptor paths directly. A failed direct write can leave partial output.
+
+- **Linux.** Replacement requires exactly one hard link and preserves the owner, group, mode, and extended attributes visible to the CLI. If the CLI cannot copy an attribute, including a security namespace attribute, replacement fails.
+- **macOS.** Replacement requires exactly one hard link and preserves the owner, group, and POSIX mode. Builds with cgo refuse replacement if the existing file has a native access control list (ACL) or its ACL cannot be inspected. Builds without cgo refuse replacement of existing files. For new model archives, builds with cgo apply the destination directory's inherited ACL before publication. Builds without cgo create the staged archive directly in that directory so it inherits the ACL while being written.
+- **FreeBSD, OpenBSD, NetBSD, DragonFly BSD, AIX, and Solaris.** Replacement of an existing file is refused because the CLI cannot guarantee preservation of native ACLs.
+- **Windows.** Replacement requires exactly one hard link and an existing owner that matches the staged file's owner. Replacement preserves the destination's discretionary ACL (DACL). Audit ACL preservation is not guaranteed. While writing, staging is restricted to the current user and SYSTEM. A new model archive inherits permissions from the destination directory after publication. A crash between publication and enabling inheritance can leave the archive with restrictive permissions.
+
+On failure, the CLI removes the staged file where possible. On Windows, if replacement fails and the CLI cannot restore the original, the error reports the retained backup's location. If replacement succeeds but backup cleanup fails, the CLI prints a warning with that location.
+
+The CLI rechecks the destination before publishing. Avoid changing the destination, its symbolic links, or its permissions concurrently with a save, since changes can still occur between the final checks and replacement. The CLI syncs the staged file before replacement. The containing directory is not synced, so a crash may affect rename durability.
 
 ## Frequently Asked Questions for Meshery CLI
 

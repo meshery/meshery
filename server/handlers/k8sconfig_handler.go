@@ -755,7 +755,11 @@ func (h *Handler) DiscoverK8SContextFromKubeConfig(userID string, token string, 
 			return contexts, nilContextErr
 		}
 		cc.DeploymentType = "in_cluster"
-		conn, err := prov.SaveK8sContext(token, *cc, nil)
+		conn, skippedDeleted, err := models.SaveK8sContextUnlessDeleted(prov, token, *cc, nil)
+		if skippedDeleted {
+			log.Debug("in-cluster context was deleted; leaving it deleted on rediscovery")
+			return contexts, nil
+		}
 		if err != nil {
 			metadata["description"] = fmt.Sprintf("Unable to establish connection with context \"%s\" at %s", cc.Name, cc.Server)
 			metadata["error"] = err
@@ -789,7 +793,11 @@ func (h *Handler) DiscoverK8SContextFromKubeConfig(userID string, token string, 
 		metadata["description"] = fmt.Sprintf("K8S context \"%s\" discovered with cluster at %s", ctx.Name, ctx.Server)
 		metadata["description"] = fmt.Sprintf("Connection established with context \"%s\" at %s", ctx.Name, ctx.Server)
 		ctx.DeploymentType = "out_of_cluster"
-		conn, err := prov.SaveK8sContext(token, *ctx, nil)
+		conn, skippedDeleted, err := models.SaveK8sContextUnlessDeleted(prov, token, *ctx, nil)
+		if skippedDeleted {
+			log.Debugf("context %q was deleted; leaving it deleted on rediscovery", ctx.Name)
+			continue
+		}
 		if err != nil {
 			log.Warn(ErrFailToSaveContext(err))
 			metadata["description"] = fmt.Sprintf("Unable to establish connection with context \"%s\" at %s", ctx.Name, ctx.Server)

@@ -11,10 +11,9 @@ vi.mock('@/utils/can', () => ({
 
 vi.mock('@sistent/sistent', () => ({
   Grid2: ({ children }: any) => <div data-testid="grid">{children}</div>,
-  // aria-label must be forwarded: it overrides the visible text as the button's
-  // accessible name, so dropping it here hid a wrong "Add Application" label.
-  Button: ({ children, onClick, disabled, 'aria-label': ariaLabel }: any) => (
-    <button onClick={onClick} disabled={disabled} aria-label={ariaLabel}>
+  // Forward ...rest (including aria-label) so wrong accessible names are caught.
+  Button: ({ children, onClick, disabled, permissionKey: _permissionKey, ...rest }: any) => (
+    <button onClick={onClick} disabled={disabled} {...rest}>
       {children}
     </button>
   ),
@@ -205,8 +204,11 @@ describe('FiltersGrid', () => {
     const user = userEvent.setup();
     const handleUploadImport = vi.fn();
     renderComponent({ filters: [], handleUploadImport });
-    await user.click(screen.getByRole('button', { name: 'Import Filter' }));
+    const importBtn = screen.getByRole('button', { name: 'Import Filter' });
     expect(screen.queryByRole('button', { name: 'Add Application' })).not.toBeInTheDocument();
+    expect(importBtn.parentElement?.style.marginRight).toBe('');
+    expect(importBtn.parentElement?.parentElement).toBe(screen.getByTestId('empty-paper'));
+    await user.click(importBtn);
     expect(handleUploadImport).toHaveBeenCalledTimes(1);
   });
 

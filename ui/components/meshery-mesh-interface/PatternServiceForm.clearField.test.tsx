@@ -354,6 +354,75 @@ describe('clearing a component settings field', () => {
     );
   });
 
+  it('omits a cleared numeric array item instead of emitting null or an empty string', async () => {
+    const user = userEvent.setup();
+    const onSettingsChange = vi.fn();
+    await mountForm(
+      {
+        type: 'object',
+        properties: {
+          ports: {
+            type: 'array',
+            items: { type: 'integer' },
+            default: [8080, 9090],
+          },
+        },
+      },
+      onSettingsChange,
+    );
+
+    const input = document.querySelector('input[id$="_ports_0"]') as HTMLInputElement;
+    expect(input.value).toBe('8080');
+
+    await clearField(user, input);
+    expect(input.value).toBe('');
+
+    await user.tab();
+    await waitFor(
+      () => {
+        const settings = onSettingsChange.mock.calls.at(-1)?.[0];
+        expect(settings).toMatchObject({ ports: [9090] });
+        expect(settings.ports).not.toContain(null);
+        expect(settings.ports).not.toContain('');
+        expect(JSON.stringify(settings)).not.toContain('null');
+      },
+      { timeout: 3000 },
+    );
+  });
+
+  it('accepts a replacement value after clearing a numeric array item', async () => {
+    const user = userEvent.setup();
+    const onSettingsChange = vi.fn();
+    await mountForm(
+      {
+        type: 'object',
+        properties: {
+          ports: {
+            type: 'array',
+            items: { type: 'integer' },
+            default: [8080],
+          },
+        },
+      },
+      onSettingsChange,
+    );
+
+    const input = document.querySelector('input[id$="_ports_0"]') as HTMLInputElement;
+    await clearField(user, input);
+    await user.keyboard('90');
+    expect(input.value).toBe('90');
+
+    await user.tab();
+    await waitFor(
+      () => {
+        const settings = onSettingsChange.mock.calls.at(-1)?.[0];
+        expect(settings).toMatchObject({ ports: [90] });
+        expect(typeof settings.ports[0]).toBe('number');
+      },
+      { timeout: 5000 },
+    );
+  });
+
   it('still clears a field that has no default', async () => {
     const user = userEvent.setup();
     // ConfigMap exposes no plain string field without a default, so use a

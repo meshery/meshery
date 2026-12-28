@@ -37,6 +37,13 @@ const loadTestDurationPattern = /^(?:(?:\d+(?:\.\d*)?|\.\d+)(?:ms|h|m|s))+$/;
 export const isValidLoadTestDuration = (value: string) =>
   loadTestDurationPattern.test(value) && /[1-9]/.test(value);
 
+// The run endpoint takes the duration as a whole number (t) and one unit (dur),
+// so only values like 90s, 5m or 2h can run from the performance form. Compound
+// or decimal values such as 1h30m or 1.5m pass isValidLoadTestDuration but fail
+// the run. The server lowercases the unit, so any case is accepted.
+export const isRunnableLoadTestDuration = (value: string | null | undefined) =>
+  typeof value === 'string' && /^0*[1-9]\d*[hms]$/i.test(value);
+
 export const isZeroLoadTestDuration = (value: string) =>
   loadTestDurationPattern.test(value) && !/[1-9]/.test(value);
 

@@ -1410,11 +1410,11 @@
       "probableCause": [
         "The design ID in the URL is malformed or does not exist.",
         "The design has been deleted by its owner.",
-        "Your account does not have permission to view this design — it may belong to another organization or be set to private.",
+        "Your account does not have permission to view this design \u2014 it may belong to another organization or be set to private.",
         "Your session has expired or the remote provider is currently unreachable."
       ],
       "suggestedRemediation": [
-        "Verify the design link — confirm the full design ID is intact, with no missing or extra characters.",
+        "Verify the design link \u2014 confirm the full design ID is intact, with no missing or extra characters.",
         "Open My Designs and confirm the design still exists; if it was shared with you, ask the owner to re-share or grant access.",
         "Sign out and sign back in to refresh your session, then retry."
       ]
@@ -1430,8 +1430,8 @@
       "severity": "alert",
       "shortDescription": "Unable to delete this design",
       "probableCause": [
-        "The design ID is malformed or no longer exists — it may already have been deleted.",
-        "Your account does not have permission to delete this design — only authorized users (such as the owner) can delete it.",
+        "The design ID is malformed or no longer exists \u2014 it may already have been deleted.",
+        "Your account does not have permission to delete this design \u2014 only authorized users (such as the owner) can delete it.",
         "Your session has expired or the remote provider is currently unreachable."
       ],
       "suggestedRemediation": [
@@ -2448,7 +2448,7 @@
       },
       "numericCode": "1148",
       "severity": "alert",
-      "shortDescription": "Unable to get deployments in the. namespace",
+      "shortDescription": "Unable to get deployments in the namespace",
       "probableCause": [
         "Kubernetes API server might not be reachable from the Meshery server",
         "Requested resource might not be available"
@@ -2470,7 +2470,7 @@
       "shortDescription": "Unable to get services from the cluster with the name given in names parameter",
       "probableCause": [
         "Kubernetes API server might not be reachable from the Meshery server",
-        "Requested resource might not reachable from Meshery server"
+        "Requested resource might not be reachable from Meshery server"
       ],
       "suggestedRemediation": [
         "Make sure kubernetes API server is reachable from meshery server",
@@ -2641,7 +2641,7 @@
       },
       "numericCode": "1165",
       "severity": "critical",
-      "shortDescription": "Unable to deploy adapter in k8s env",
+      "shortDescription": "Unable to deploy adapter in Docker environment",
       "probableCause": [
         "Possible issues with Docker configuration, container networking, or resource availability."
       ],
@@ -2658,7 +2658,7 @@
       },
       "numericCode": "1166",
       "severity": "critical",
-      "shortDescription": "Unable to undeploy Meshery Adapter in Kubernetes environment",
+      "shortDescription": "Unable to undeploy Meshery Adapter in Docker environment",
       "probableCause": [
         "Possible issues with Docker configuration, container networking, or resource availability."
       ],
@@ -3624,7 +3624,7 @@
       },
       "numericCode": "1244",
       "severity": "alert",
-      "shortDescription": "Unable to obtain read lock from bitcask store"
+      "shortDescription": "Unable to obtain read lock from the database"
     },
     {
       "code": "meshery-server-1245",
@@ -3635,7 +3635,7 @@
       },
       "numericCode": "1245",
       "severity": "alert",
-      "shortDescription": "Unable to obtain write lock from bitcask store"
+      "shortDescription": "Unable to obtain write lock from the database"
     },
     {
       "code": "meshery-server-1246",
@@ -3646,7 +3646,7 @@
       },
       "numericCode": "1246",
       "severity": "alert",
-      "shortDescription": "Unable to read data from bitcast store"
+      "shortDescription": "Unable to read data from the database"
     },
     {
       "code": "meshery-server-1247",
@@ -5986,7 +5986,7 @@
       "severity": "alert",
       "shortDescription": "Cannot drop table from database",
       "probableCause": [
-        "Migrator could not drop an existing table — schema or connection issue"
+        "Migrator could not drop an existing table \u2014 schema or connection issue"
       ],
       "suggestedRemediation": [
         "Check server logs for details and verify database integrity"
@@ -6309,7 +6309,7 @@
       "severity": "alert",
       "shortDescription": "Invalid design import request",
       "probableCause": [
-        "The request body did not match exactly one variant of the import oneOf — the File variant requires `file` and `fileName`, the URL variant requires `url`.",
+        "The request body did not match exactly one variant of the import oneOf \u2014 the File variant requires `file` and `fileName`, the URL variant requires `url`.",
         "Both variants were provided, or neither was."
       ],
       "suggestedRemediation": [
@@ -6384,7 +6384,7 @@
       "shortDescription": "Failed to update entity status",
       "probableCause": [
         "The entity ID does not exist in the registry.",
-        "The registry's persistence layer rejected the status update — typically a database connection or transaction failure."
+        "The registry's persistence layer rejected the status update \u2014 typically a database connection or transaction failure."
       ],
       "suggestedRemediation": [
         "Verify the entity ID exists by listing the entities of the same type. If it does, retry the request and inspect server logs for the underlying registry error."
@@ -8191,10 +8191,12 @@
       "severity": "alert",
       "shortDescription": "An ignored component depends on a component being removed",
       "probableCause": [
-        "The component you are removing is still in the dependsOn list of the ignored component"
+        "The component you are removing is still in the dependsOn list of the ignored component",
+        "The component you are removing is the CustomResourceDefinition of the ignored component"
       ],
       "suggestedRemediation": [
-        "If you want to remove both components, enable the ignored one before you undeploy. Only remove the dependency if the ignored component can run on its own."
+        "If you want to remove both components, enable the ignored one before you undeploy. Only remove the dependency if the ignored component can run on its own.",
+        "If you want to keep an ignored custom resource, ignore its CustomResourceDefinition too."
       ]
     },
     {
@@ -8259,7 +8261,8 @@
       "severity": "alert",
       "shortDescription": "error waiting for the design component to become ready",
       "suggestedRemediation": [
-        "Check the component's status and events in the cluster, or retry without wait to deploy without waiting for readiness"
+        "Check the component's status and events in the cluster, or retry without wait to deploy without waiting for readiness",
+        "For a custom resource definition, run `kubectl describe crd` and check that its names are accepted. Meshery always waits until the cluster serves its kind, so deploy the design again once it does."
       ]
     },
     {
@@ -8316,6 +8319,65 @@
       ]
     },
     {
+      "code": "meshery-server-1536",
+      "moniker": "ErrRelationshipModelNotRegisteredCode",
+      "component": {
+        "name": "meshery-server",
+        "type": "component"
+      },
+      "numericCode": "1536",
+      "severity": "alert",
+      "shortDescription": "The relationship's model is not registered",
+      "probableCause": [
+        "The model has not been registered with this Meshery Server",
+        "The model reference has neither the ID of a registered model nor both a name and a model version",
+        "The model is registered under a different version or by a different kind of registrant",
+        "The model is registered but ignored"
+      ],
+      "suggestedRemediation": [
+        "Register the model before registering its relationships",
+        "Set the relationship's model to the id, or the name and model.version, of a model listed by GET /api/registry/models",
+        "If the model is ignored, enable it in the registry"
+      ]
+    },
+    {
+      "code": "meshery-server-1537",
+      "moniker": "ErrRegisterRelationshipCode",
+      "component": {
+        "name": "meshery-server",
+        "type": "component"
+      },
+      "numericCode": "1537",
+      "severity": "alert",
+      "shortDescription": "Could not register the relationship",
+      "longDescription": "The relationship could not be written to the registry",
+      "probableCause": [
+        "The registry datastore could not be written"
+      ],
+      "suggestedRemediation": [
+        "Check that the Meshery datastore is reachable and not locked, then retry",
+        "If the failure persists, check the Meshery server logs for the underlying database error"
+      ]
+    },
+    {
+      "code": "meshery-server-1538",
+      "moniker": "ErrExportModelEntityTypeCode",
+      "component": {
+        "name": "meshery-server",
+        "type": "component"
+      },
+      "numericCode": "1538",
+      "severity": "alert",
+      "shortDescription": "Failed to export model due to an unexpected registry entity type",
+      "longDescription": "Unexpected entity value type returned by registry",
+      "probableCause": [
+        "The registry returned an unexpected entity type for the requested model."
+      ],
+      "suggestedRemediation": [
+        "Check the Meshery server logs and verify the model record in the registry datastore."
+      ]
+    },
+    {
       "code": "meshery-server-1539",
       "moniker": "ErrConnectionKindConflictCode",
       "component": {
@@ -8330,6 +8392,112 @@
       ],
       "suggestedRemediation": [
         "Register the connection under a new ID, or delete the existing connection first"
+      ]
+    },
+    {
+      "code": "meshery-server-1540",
+      "moniker": "ErrUnsupportedDescribeKindCode",
+      "component": {
+        "name": "meshery-server",
+        "type": "component"
+      },
+      "numericCode": "1540",
+      "severity": "alert",
+      "shortDescription": "Unsupported resource kind for Meshery's describe",
+      "longDescription": "Meshery's describe query only supports built-in Kubernetes kinds",
+      "probableCause": [
+        "The kind is a custom resource or another kind that Meshery has no describer for."
+      ],
+      "suggestedRemediation": [
+        "Describe a built-in Kubernetes kind such as Pod, Deployment or Service. For a custom resource, run kubectl describe directly."
+      ]
+    },
+    {
+      "code": "meshery-server-1541",
+      "moniker": "ErrInvalidPagingParamCode",
+      "component": {
+        "name": "meshery-server",
+        "type": "component"
+      },
+      "numericCode": "1541",
+      "severity": "alert",
+      "shortDescription": "Invalid paging query parameter",
+      "probableCause": [
+        "The value is not a base-10 integer"
+      ],
+      "suggestedRemediation": [
+        "Omit the parameter to use its default, or pass a non-negative whole number"
+      ]
+    },
+    {
+      "code": "meshery-server-1542",
+      "moniker": "ErrInvalidComponentIDCode",
+      "component": {
+        "name": "meshery-server",
+        "type": "component"
+      },
+      "numericCode": "1542",
+      "severity": "alert",
+      "shortDescription": "A design contains nil component entries or components with missing or duplicate identifiers",
+      "probableCause": [
+        "The design contains a nil component entry, was hand-edited without component ids, or had a component block copied without assigning a fresh UUID"
+      ],
+      "suggestedRemediation": [
+        "Remove any nil component entries, ensure every component in the design has a unique non-empty id, and try again"
+      ]
+    },
+    {
+      "code": "meshery-server-1543",
+      "moniker": "ErrWorkspaceEnvironmentMappingIndexCode",
+      "component": {
+        "name": "meshery-server",
+        "type": "component"
+      },
+      "numericCode": "1543",
+      "severity": "alert",
+      "shortDescription": "Meshery Server could not index workspace environment mappings",
+      "probableCause": [
+        "The database is read-only, locked by another process or not reachable"
+      ],
+      "suggestedRemediation": [
+        "Make sure Meshery Server can write to its database, then restart Meshery Server"
+      ]
+    },
+    {
+      "code": "meshery-server-1544",
+      "moniker": "ErrTelemetryPrometheusQueryCode",
+      "component": {
+        "name": "meshery-server",
+        "type": "component"
+      },
+      "numericCode": "1544",
+      "severity": "alert",
+      "shortDescription": "Prometheus rejected the query",
+      "longDescription": "Prometheus rejected the query",
+      "probableCause": [
+        "The PromQL expression is invalid.",
+        "Prometheus cannot run the query for the requested time range and step."
+      ],
+      "suggestedRemediation": [
+        "Correct the query, time range, or step that the message describes, then retry."
+      ]
+    },
+    {
+      "code": "meshery-server-1545",
+      "moniker": "ErrUnsupportedTargetStatusCode",
+      "component": {
+        "name": "meshery-server",
+        "type": "component"
+      },
+      "numericCode": "1545",
+      "severity": "alert",
+      "shortDescription": "Unsupported target status",
+      "longDescription": "A status change can only ask for ENABLED or DISABLED",
+      "probableCause": [
+        "The request asked for a status that is reported by Meshery, not one that can be set."
+      ],
+      "suggestedRemediation": [
+        "Send targetStatus ENABLED to install or DISABLED to remove."
       ]
     }
   ],
