@@ -67,21 +67,6 @@ func collectPublishSlugs(sys string, modelList []meshkitRegistryUtils.ModelCSV) 
 	return slugs, nil
 }
 
-func resolveMesheryIOPagesRoot(modelsOut string) (string, error) {
-	cleaned := filepath.Clean(modelsOut)
-	segments := strings.Split(filepath.ToSlash(cleaned), "/")
-	for i, seg := range segments {
-		if seg == "meshery.io" {
-			prefix := strings.Join(segments[:i], string(filepath.Separator))
-			if filepath.IsAbs(cleaned) && prefix == "" {
-				prefix = string(filepath.Separator)
-			}
-			return filepath.Abs(filepath.Join(prefix, "meshery.io", "collections", "_models"))
-		}
-	}
-	return "", fmt.Errorf("website output format %q requires models output path %q to contain a %q path segment", "js", modelsOut, "meshery.io")
-}
-
 func resolvePublishLayout(sys, format, modelsOut, imgsOut string) (publishLayout, error) {
 	layout := publishLayout{
 		system: sys,
@@ -94,7 +79,7 @@ func resolvePublishLayout(sys, format, modelsOut, imgsOut string) (publishLayout
 		if err != nil {
 			return publishLayout{}, err
 		}
-		layout.pagesRoot, err = resolveMesheryIOPagesRoot(modelsOut)
+		layout.pagesRoot, err = utils.ResolveMesheryIOPagesRoot(modelsOut)
 		if err != nil {
 			return publishLayout{}, err
 		}

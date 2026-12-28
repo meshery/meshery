@@ -289,6 +289,52 @@ func TestWebsiteSystem_JSFormatPruneAndDryRun(t *testing.T) {
 	assert.FileExists(t, filepath.Join(collectionsModelsDir, "meshery-arrows", "meshery-arrows.md"))
 }
 
+func TestWebsiteSystem_JSFormatSubstringParentMatchesSegment(t *testing.T) {
+	var logBuf bytes.Buffer
+	utils.SetupMeshkitLoggerTesting(t, false)
+	utils.Log.UpdateLogOutput(&logBuf)
+	savePublishGlobals(t)
+
+	root := t.TempDir()
+	workDir := filepath.Join(root, "work")
+	parentWithSubstring := filepath.Join(root, "my-meshery.io")
+	siteRoot := filepath.Join(parentWithSubstring, "meshery.io")
+	integrationsDir := filepath.Join(siteRoot, "integrations")
+	collectionsModelsDir := filepath.Join(siteRoot, "collections", "_models")
+	imgsDir := filepath.Join(siteRoot, "assets", "images", "integration")
+	require.NoError(t, os.MkdirAll(workDir, 0o755))
+	require.NoError(t, os.MkdirAll(integrationsDir, 0o755))
+	require.NoError(t, os.MkdirAll(collectionsModelsDir, 0o755))
+	require.NoError(t, os.MkdirAll(imgsDir, 0o755))
+	t.Chdir(workDir)
+
+	outputFormat = "js"
+	modelsOutputPath = integrationsDir
+	imgsOutputPath = filepath.Join("my-meshery.io", "meshery.io", "assets", "images", "integration")
+	components = map[string]map[string][]meshkitRegistryUtils.ComponentCSV{}
+	relationships = nil
+	publishDryRun = false
+	publishPrune = true
+
+	models = minimalPublishModels("model-one", "model-two")
+	require.NoError(t, websiteSystem())
+	assert.FileExists(t, filepath.Join(collectionsModelsDir, "model-one", "model-one.md"))
+	assert.FileExists(t, filepath.Join(collectionsModelsDir, "model-two", "model-two.md"))
+	assert.NoDirExists(t, filepath.Join(root, "my-", "meshery.io"))
+
+	logBuf.Reset()
+	publishDryRun = true
+	models = minimalPublishModels("model-one")
+	require.NoError(t, websiteSystem())
+	assert.Contains(t, logBuf.String(), "Models to update:  1")
+	assert.Contains(t, logBuf.String(), "model-two")
+
+	publishDryRun = false
+	require.NoError(t, websiteSystem())
+	assert.NoDirExists(t, filepath.Join(collectionsModelsDir, "model-two"))
+	assert.FileExists(t, filepath.Join(collectionsModelsDir, "model-one", "model-one.md"))
+}
+
 func TestRemoteProviderSystem_PruneAndRejectUnsafeSlug(t *testing.T) {
 	utils.SetupMeshkitLoggerTesting(t, false)
 	savePublishGlobals(t)
