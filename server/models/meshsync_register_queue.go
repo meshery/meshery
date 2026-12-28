@@ -6,6 +6,7 @@ import (
 
 	"github.com/meshery/meshkit/logger"
 	meshsyncmodel "github.com/meshery/meshsync/pkg/model"
+	"github.com/meshery/schemas/models/core"
 )
 
 var (
@@ -31,9 +32,40 @@ type MeshSyncRegistrationQueue struct {
 	closeOnce sync.Once
 }
 
+// MeshSyncRegistrationContext is an immutable snapshot of the
+// MeshsyncDataHandler fields that registration handling reads after the
+// registration is queued.
+type MeshSyncRegistrationContext struct {
+	Provider     Provider
+	UserID       core.Uuid
+	ConnectionID core.Uuid
+	Token        string
+	log          logger.Handler
+}
+
 type MeshSyncRegistrationData struct {
-	MeshsyncDataHandler MeshsyncDataHandler
-	Obj                 meshsyncmodel.KubernetesResource
+	Handler MeshSyncRegistrationContext
+	Obj     meshsyncmodel.KubernetesResource
+}
+
+// NewMeshSyncRegistrationData snapshots handler's registration fields into a
+// MeshSyncRegistrationData. Queued work reads the snapshot instead of the
+// handler, so concurrent handler mutation (for example PauseSubscriptions on
+// the broker supervisor goroutine) cannot race with registration handling.
+func NewMeshSyncRegistrationData(
+	handler *MeshsyncDataHandler,
+	obj meshsyncmodel.KubernetesResource,
+) MeshSyncRegistrationData {
+	data := MeshSyncRegistrationData{Obj: obj}
+	data.Handler = MeshSyncRegistrationContext{
+		Provider:     handler.Provider,
+		UserID:       handler.UserID,
+		ConnectionID: handler.ConnectionID,
+		Token:        handler.Token,
+		log:          handler.log,
+	}
+
+	return data
 }
 
 // InitMeshSyncRegistrationQueue initializes the registration queue singleton.
@@ -138,8 +170,8 @@ func (mrq *MeshSyncRegistrationQueue) Send(data MeshSyncRegistrationData) bool {
 	if resKind == "" {
 		resKind = "resource"
 	}
-	if data.MeshsyncDataHandler.log != nil {
-		data.MeshsyncDataHandler.log.Warnf("MeshSync registration queue is full (capacity %d); dropping registration event for %s %s/%s", cap(mrq.RegChan), resKind, resNamespace, resName)
+	if data.Handler.log != nil {
+		data.Handler.log.Warnf("MeshSync registration queue is full (capacity %d); dropping registration event for %s %s/%s", cap(mrq.RegChan), resKind, resNamespace, resName)
 	} else if mrq.log != nil {
 		mrq.log.Warnf("MeshSync registration queue is full (capacity %d); dropping registration event for %s %s/%s", cap(mrq.RegChan), resKind, resNamespace, resName)
 	}

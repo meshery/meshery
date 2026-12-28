@@ -22,6 +22,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"strings"
 
 	mesheryctlflags "github.com/meshery/meshery/mesheryctl/internal/cli/pkg/flags"
 	"github.com/meshery/meshery/mesheryctl/internal/cli/root/config"
@@ -138,7 +139,11 @@ func isConnectionFailure(err error) bool {
 		stderrors.Is(err, io.ErrUnexpectedEOF) ||
 		stderrors.Is(err, http.ErrSchemeMismatch) ||
 		stderrors.As(err, &certErr) ||
-		stderrors.As(err, &recordErr)
+		stderrors.As(err, &recordErr) ||
+		// net/http returns this unexported sentinel when a server closes a
+		// connection before answering the request on it. It is not a
+		// net.Error and does not wrap io.EOF.
+		strings.Contains(err.Error(), "http: server closed idle connection")
 }
 
 func init() {

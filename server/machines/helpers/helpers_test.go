@@ -106,7 +106,7 @@ func TestKindWithoutCheckRegistersThenConnects(t *testing.T) {
 		t.Run(kind, func(t *testing.T) {
 			f := newDiscoveryFlow(t)
 			id := core.Uuid(uuid.Must(uuid.NewV4()))
-			userID := f.data.MeshsyncDataHandler.UserID
+			userID := f.data.Handler.UserID
 			ctx := context.WithValue(context.Background(), models.UserCtxKey, &models.User{ID: userID})
 			ctx = context.WithValue(ctx, models.TokenCtxKey, "")
 			inst, err := InitializeMachineWithContext(nil, ctx, id, userID, nil, f.log, f.provider, machines.DISCOVERED, kind, nil)

@@ -60,14 +60,11 @@ type MeshsyncDataHandler struct {
 	// listener goroutines are still running, but the broker delivers nothing
 	// to them until ResumeSubscriptions re-subscribes. PauseSubscriptions and
 	// ResumeSubscriptions are called only from the broker supervisor's
-	// rebuild path, one goroutine, so no lock guards it - and none can be
-	// added: MeshsyncDataHandler is copied by value into
-	// MeshSyncRegistrationData, and a lock value in it trips the vet
-	// copylocks check on those copies.
+	// rebuild path, one goroutine, so no lock guards it.
 	paused bool
 
-	// Pointer so value copies of MeshsyncDataHandler (e.g. MeshSyncRegistrationData)
-	// do not copy a mutex and trip vet copylocks.
+	// Pointer so value copies of MeshsyncDataHandler do not copy the cache's
+	// mutex and trip vet copylocks.
 	componentMetadataCache *componentMetadataCache
 }
 
@@ -305,7 +302,7 @@ func (mh *MeshsyncDataHandler) meshsyncEventsAccumulator(event *broker.Message) 
 				return ErrDBPut(err)
 			}
 		}
-		go regQueue.Send(MeshSyncRegistrationData{MeshsyncDataHandler: *mh, Obj: obj})
+		go regQueue.Send(NewMeshSyncRegistrationData(mh, obj))
 	case broker.Update:
 		stale, err := mh.isStaleEvent(&obj)
 		if err != nil {
@@ -429,7 +426,7 @@ func (mh *MeshsyncDataHandler) persistStoreUpdate(object *meshsyncmodel.Kubernet
 		return ErrDBPut(err)
 	}
 
-	go GetMeshSyncRegistrationQueue().Send(MeshSyncRegistrationData{MeshsyncDataHandler: *mh, Obj: *object})
+	go GetMeshSyncRegistrationQueue().Send(NewMeshSyncRegistrationData(mh, *object))
 	mh.log.Info(action, " object: ", incoming.Name, "/", incoming.Namespace, " of kind: ", object.Kind, " in the database")
 	return nil
 }

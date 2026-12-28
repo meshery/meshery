@@ -77,7 +77,7 @@ func newDiscoveryFlow(t *testing.T) *discoveryFlow {
 		grafana:  grafana,
 		id:       id,
 		data: models.MeshSyncRegistrationData{
-			MeshsyncDataHandler: models.MeshsyncDataHandler{Provider: provider, UserID: userID},
+			Handler: models.MeshSyncRegistrationContext{Provider: provider, UserID: userID},
 			Obj: meshsyncmodel.KubernetesResource{
 				ID:                     "obj-1",
 				Kind:                   "Service",
@@ -315,7 +315,7 @@ func TestHandleRegistrationSkipsTheCredentialOfAnIgnoredConnection(t *testing.T)
 
 	credential, err := f.provider.SaveUserCredential("", &models.Credential{
 		Name:   "grafana-key",
-		UserId: uuid.UUID(f.data.MeshsyncDataHandler.UserID),
+		UserId: uuid.UUID(f.data.Handler.UserID),
 		Type:   "grafana",
 		Secret: core.Map{"secret": "token"},
 	})
@@ -336,7 +336,7 @@ func TestHandleRegistrationSkipsTheCredentialOfAnIgnoredConnection(t *testing.T)
 	}
 
 	counter := &credentialReadCounter{Provider: f.provider}
-	f.data.MeshsyncDataHandler.Provider = counter
+	f.data.Handler.Provider = counter
 	f.discover()
 
 	if got := counter.reads.Load(); got != 0 {
