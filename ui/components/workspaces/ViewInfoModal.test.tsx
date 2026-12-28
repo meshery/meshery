@@ -290,6 +290,7 @@ describe('ViewInfoModal_', () => {
 
     expect(notifyApiError).toHaveBeenCalledWith(error, 'Failed to save view');
     expect(closeModal).not.toHaveBeenCalled();
+    expect(screen.getByTestId('save-button')).toBeEnabled();
   });
 
   it('refreshes the views list after changing visibility from the modal', async () => {
