@@ -400,7 +400,11 @@ func (mpp *MesheryPatternPersister) saveParsedPattern(pattern *MesheryPattern, p
 		}
 		if len(stored) > 0 {
 			exists = true
-			raiseToStoredVersion(pf, stored[0].PatternFile)
+			// A save without a design file does not write it, so there is no
+			// version to move up.
+			if !pattern.PatternFileOmitted {
+				raiseToStoredVersion(pf, stored[0].PatternFile)
+			}
 		}
 	}
 

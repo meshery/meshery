@@ -2129,6 +2129,26 @@ func TestSaveMesheryPattern_VersionDoesNotWrapAround(t *testing.T) {
 	}
 }
 
+// A save without a design file does not write it, so the highest patch number
+// must not get it refused.
+func TestSaveMesheryPattern_OmittedFileAtHighestPatchNumber(t *testing.T) {
+	highest := designWithVersion("0.0.18446744073709551615")
+	db, mpp := newPatternPersisterTestDB(t)
+	id, _ := seedImportedPattern(t, db)
+	if err := db.Model(&MesheryPattern{}).Where("id = ?", id).Update("pattern_file", highest).Error; err != nil {
+		t.Fatalf("set stored design: %v", err)
+	}
+
+	if _, err := mpp.SaveMesheryPattern(&MesheryPattern{ID: &id, Name: "renamed", PatternFileOmitted: true}); err != nil {
+		t.Fatalf("save: %v", err)
+	}
+
+	got := loadPattern(t, db, id)
+	if got.Name != "renamed" || got.PatternFile != highest {
+		t.Errorf("name = %q, pattern_file = %q, want the new name and the stored file", got.Name, got.PatternFile)
+	}
+}
+
 // A concurrent first save can insert the same ID between the existence check
 // and the insert. The losing save must then update the winner's row like any
 // existing row: no zero-valued overwrite and no visibility default.
