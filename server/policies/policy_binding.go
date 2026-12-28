@@ -271,7 +271,7 @@ func pairedWildcardTargets(mutatorRefs, mutatedRefs [][]string, count int, match
 		}
 		wants := make(map[int][]interface{}, len(group))
 		tupleCount := 1
-		for _, i := range group {
+		for gi, i := range group {
 			mps := resolveComponentPaths(mutatorRefs[i], matchComp, design)
 			if reverse {
 				vals := make([]interface{}, 0, len(mps))
@@ -282,7 +282,7 @@ func pairedWildcardTargets(mutatorRefs, mutatedRefs [][]string, count int, match
 					vals = []interface{}{defaultServiceAccountSourceNS(nil, matchComp, mutatorRefs[i])}
 				}
 				wants[i] = vals
-				if len(vals) > tupleCount {
+				if gi == 0 || len(vals) < tupleCount {
 					tupleCount = len(vals)
 				}
 			} else {
@@ -309,7 +309,7 @@ func pairedWildcardTargets(mutatorRefs, mutatedRefs [][]string, count int, match
 				}
 				cmpGot := legacyRoleBindingSubjectNS(got, otherComp, ep, idx, design)
 				cmpVals[i] = cmpGot
-				if !reverse && wants[i][0] != nil && cmpGot != nil && !deepEqual(wants[i][0], cmpGot) {
+				if !reverse && wants[i][0] != nil && cmpGot != nil && cmpGot != "" && !deepEqual(wants[i][0], cmpGot) {
 					allCompat = false
 				}
 			}
@@ -317,12 +317,7 @@ func pairedWildcardTargets(mutatorRefs, mutatedRefs [][]string, count int, match
 			for k := range tupleCount {
 				ok := true
 				for _, i := range group {
-					vals := wants[i]
-					wantVal := vals[0]
-					if k < len(vals) {
-						wantVal = vals[k]
-					}
-					if !deepEqual(wantVal, cmpVals[i]) {
+					if !deepEqual(wants[i][k], cmpVals[i]) {
 						ok = false
 						break
 					}
@@ -835,13 +830,15 @@ func isValidBinding(comp1, comp2 *component.ComponentDefinition, sel relationshi
 					elem := make([]string, len(mutatedPaths[i]))
 					copy(elem, mutatedPaths[i])
 					elem[w] = strconv.Itoa(idx)
-					val1 := defaultServiceAccountSourceNS(valueForComponentAtPath(resolvedFrom, mutatorComp, design, maps), mutatorComp, resolvedFrom)
+					rawVal1 := valueForComponentAtPath(resolvedFrom, mutatorComp, design, maps)
+					val1 := defaultServiceAccountSourceNS(rawVal1, mutatorComp, resolvedFrom)
+					defaulted := !deepEqual(rawVal1, val1)
 					val2 := valueForComponentAtPath(elem, mutatedComp, design, maps)
 					if val2 != nil {
 						allNil = false
 					}
 					cmpVal2 := legacyRoleBindingSubjectNS(val2, mutatedComp, elem, idx, design)
-					if val1 != nil && cmpVal2 != nil && !deepEqual(val1, cmpVal2) {
+					if val1 != nil && cmpVal2 != nil && (!defaulted || cmpVal2 != "") && !deepEqual(val1, cmpVal2) {
 						ok = false
 						break
 					}
@@ -863,9 +860,11 @@ func isValidBinding(comp1, comp2 *component.ComponentDefinition, sel relationshi
 		}
 		resolvedFrom := resolveComponentPath(mutatorPaths[i], mutatorComp, maps)
 		resolvedTo := resolveComponentPath(mutatedPaths[i], mutatedComp, maps)
-		val1 := defaultServiceAccountSourceNS(valueForComponentAtPath(resolvedFrom, mutatorComp, design, maps), mutatorComp, resolvedFrom)
+		rawVal1 := valueForComponentAtPath(resolvedFrom, mutatorComp, design, maps)
+		val1 := defaultServiceAccountSourceNS(rawVal1, mutatorComp, resolvedFrom)
+		defaulted := !deepEqual(rawVal1, val1)
 		val2 := valueForComponentAtPath(resolvedTo, mutatedComp, design, maps)
-		if val1 != nil && val2 != nil && !deepEqual(val1, val2) {
+		if val1 != nil && val2 != nil && (!defaulted || val2 != "") && !deepEqual(val1, val2) {
 			return false
 		}
 	}

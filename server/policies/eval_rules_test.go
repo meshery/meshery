@@ -1739,6 +1739,7 @@ func TestEdgeBindingHomji_MixedSubjectsAndMultiSACleanup(t *testing.T) {
 			map[string]any{"kind": "A", "name": "a"},
 			map[string]any{"kind": "B", "name": "b"},
 			map[string]any{"kind": "C", "name": "c"},
+			map[string]any{"kind": "A", "name": "b"},
 		},
 	})
 	targets := pairedWildcardTargets(
@@ -1789,6 +1790,85 @@ func TestEdgeBindingHomji_MixedSubjectsAndMultiSACleanup(t *testing.T) {
 	}
 	if acts := nonSubjDel(dstProd); len(acts) != 0 {
 		t.Fatalf("non-subject mismatched namespace should not clean up, got %+v", acts)
+	}
+
+	// #27330 review (1): Unequal-length mutator paths must not synthesize a reverse tuple using vals[0].
+	saUnequal := makeComp("ServiceAccount", "sa-unequal", map[string]any{
+		"items": []any{
+			map[string]any{"ns": "prod", "tag": "zzz"},
+			map[string]any{"ns": ""},
+		},
+	})
+	dstUnequal := makeComp("Dest", "dst-unequal", map[string]any{
+		"entries": []any{
+			map[string]any{"ns": "", "tag": "zzz"},
+		},
+	})
+	uneqTargets := pairedWildcardTargets(
+		[][]string{
+			{"configuration", "items", "_", "ns"},
+			{"configuration", "items", "_", "tag"},
+		},
+		[][]string{
+			{"configuration", "entries", "_", "ns"},
+			{"configuration", "entries", "_", "tag"},
+		},
+		2, saUnequal, dstUnequal, &pattern.PatternFile{Components: []*component.ComponentDefinition{saUnequal, dstUnequal}}, true,
+	)
+	if len(uneqTargets[0]) != 0 || len(uneqTargets[1]) != 0 {
+		t.Fatalf("unequal-length mutators synthesized phantom reverse tuple: %+v", uneqTargets)
+	}
+
+	// #27330 review (2): Namespace-less ServiceAccount still matches a blank non-subject destination in isValidBinding.
+	saNilNS := makeComp("ServiceAccount", "sa-nil-ns", map[string]any{"metadata": map[string]any{}})
+	dstBlankNS := makeComp("ConfigMap", "cm-blank", map[string]any{"metadata": map[string]any{"namespace": ""}})
+	blankSel := relationship.SelectorItem{
+		ID:   &saNilNS.ID,
+		Kind: &saKind,
+		Match: &relationship.MatchSelector{
+			From: &[]relationship.MatchSelectorItem{{ID: &saNilNS.ID, MutatorRef: &[][]string{nsPath}}},
+			To:   &[]relationship.MatchSelectorItem{{ID: &dstBlankNS.ID, MutatedRef: &[][]string{nsPath}}},
+		},
+	}
+	if !isValidBindingTyped(saNilNS, dstBlankNS, blankSel, &pattern.PatternFile{Components: []*component.ComponentDefinition{saNilNS, dstBlankNS}}) {
+		t.Fatal("namespace-less ServiceAccount should accept blank non-subject destination namespace")
+	}
+
+	// #27330 catalog feedback: cleanup leaving subjects[].name == "" must refill index 0 instead of appending.
+	rbClearedName := makeComp("RoleBinding", "rb-cleared-name", map[string]any{
+		"metadata": map[string]any{"namespace": "prod"},
+		"roleRef":  map[string]any{"kind": "Role", "name": "role-a"},
+		"subjects": []any{
+			map[string]any{"kind": "ServiceAccount", "name": "", "namespace": "prod"},
+		},
+	})
+	clearedTargets := pairedWildcardTargets(
+		[][]string{
+			{"component", "kind"},
+			{"displayName"},
+			{"configuration", "metadata", "namespace"},
+		},
+		[][]string{
+			{"configuration", "subjects", "_", "kind"},
+			{"configuration", "subjects", "_", "name"},
+			{"configuration", "subjects", "_", "namespace"},
+		},
+		3, sa1, rbClearedName, &pattern.PatternFile{Components: []*component.ComponentDefinition{sa1, rbClearedName}}, false,
+	)
+	if !reflect.DeepEqual(clearedTargets[0], []int{0}) || !reflect.DeepEqual(clearedTargets[1], []int{0}) || !reflect.DeepEqual(clearedTargets[2], []int{0}) {
+		t.Fatalf("cleared subject name should refill index 0, got %+v", clearedTargets)
+	}
+	saExplicitNS := makeComp("ServiceAccount", "sa-exp-ns", map[string]any{"metadata": map[string]any{"namespace": "prod"}})
+	expSel := relationship.SelectorItem{
+		ID:   &saExplicitNS.ID,
+		Kind: &saKind,
+		Match: &relationship.MatchSelector{
+			From: &[]relationship.MatchSelectorItem{{ID: &saExplicitNS.ID, MutatorRef: &[][]string{nsPath}}},
+			To:   &[]relationship.MatchSelectorItem{{ID: &dstBlankNS.ID, MutatedRef: &[][]string{nsPath}}},
+		},
+	}
+	if isValidBindingTyped(saExplicitNS, dstBlankNS, expSel, &pattern.PatternFile{Components: []*component.ComponentDefinition{saExplicitNS, dstBlankNS}}) {
+		t.Fatal("explicit ServiceAccount namespace must still reject blank non-subject destination namespace")
 	}
 }
 
