@@ -780,6 +780,9 @@ func matchComponentPairs(
 			if isRelationshipDenied(compFrom, compTo, deny) {
 				continue
 			}
+			if namespaceScoped(relDef, fromSel, toSel) && inDifferentNamespaces(compFrom, compTo, design) {
+				continue
+			}
 			if !matchingMutators(compFrom, compTo, fromSel, toSel, design) {
 				continue
 			}
@@ -806,6 +809,30 @@ func inDifferentNamespaces(a, b *component.ComponentDefinition, design *pattern.
 	nsA := componentNamespace(a, design)
 	nsB := componentNamespace(b, design)
 	return nsA != "" && nsB != "" && nsA != nsB
+}
+
+// namespaceScoped reports whether a selector pair links components only within
+// one namespace. Kubernetes resolves name and label references between
+// namespaced resources in the namespace of the referencing resource. Other
+// models can reference a target in another namespace, and a pair that compares
+// metadata.namespace already scopes the namespace itself.
+func namespaceScoped(relDef *relationship.RelationshipDefinition, fromSel, toSel relationship.SelectorItem) bool {
+	if relDef == nil || !strings.EqualFold(relDef.Model.Name, "kubernetes") {
+		return false
+	}
+	for _, sel := range []relationship.SelectorItem{fromSel, toSel} {
+		patch := sel.RelationshipDefinitionSelectorsPatch
+		if patch == nil {
+			continue
+		}
+		if patch.MutatorRef != nil && refsCompareNamespace(*patch.MutatorRef) {
+			return false
+		}
+		if patch.MutatedRef != nil && refsCompareNamespace(*patch.MutatedRef) {
+			return false
+		}
+	}
+	return true
 }
 
 // identifyRelationshipsBasedOnMatchingMutatorAndMutatedFields identifies relationships
@@ -854,8 +881,6 @@ func refsCompareNamespace(refs [][]string) bool {
 }
 
 // matchingMutators checks if the mutator/mutated refs of two components match.
-// Components in different namespaces match only when the compared refs include
-// metadata.namespace, as in a reference that names its target's namespace.
 func matchingMutators(
 	compFrom, compTo *component.ComponentDefinition,
 	fromClause, toClause relationship.SelectorItem,
@@ -875,11 +900,6 @@ func matchingMutators(
 		count = len(mutatedRefs)
 	}
 	if count == 0 {
-		return false
-	}
-
-	comparesNamespace := refsCompareNamespace(mutatorRefs[:count]) || refsCompareNamespace(mutatedRefs[:count])
-	if !comparesNamespace && inDifferentNamespaces(compFrom, compTo, design) {
 		return false
 	}
 

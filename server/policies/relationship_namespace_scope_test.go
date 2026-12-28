@@ -237,3 +237,38 @@ func TestExplicitNamespaceReference_LinksAcrossNamespaces(t *testing.T) {
 		})
 	}
 }
+
+// Only Kubernetes relationships are kept within one namespace. An InfisicalAuth
+// names its connection's namespace in a field the definition does not compare,
+// so the name match still links it to a connection in another namespace.
+func TestNonKubernetesReference_NotNamespaceScoped(t *testing.T) {
+	relDef := loadRelationship(t, "infisical-operator/v0.11.12/v1.0.0/relationships/edge-non-binding-reference-infisicalconnection-infisicalauth.json")
+
+	conn := &component.ComponentDefinition{
+		ID:             uuid.Must(uuid.NewV4()),
+		DisplayName:    "conn",
+		Component:      component.Component{Kind: "InfisicalConnection"},
+		ModelReference: modelv1beta1.ModelReference{Name: "infisical-operator"},
+		Configuration: map[string]any{
+			"metadata": map[string]any{"name": "conn", "namespace": "infra"},
+		},
+	}
+	auth := &component.ComponentDefinition{
+		ID:             uuid.Must(uuid.NewV4()),
+		DisplayName:    "auth",
+		Component:      component.Component{Kind: "InfisicalAuth"},
+		ModelReference: modelv1beta1.ModelReference{Name: "infisical-operator"},
+		Configuration: map[string]any{
+			"metadata": map[string]any{"name": "auth", "namespace": "apps"},
+			"spec": map[string]any{
+				"infisicalConnectionRef": map[string]any{"name": "conn", "namespace": "infra"},
+			},
+		},
+	}
+
+	design := &pattern.PatternFile{Components: []*component.ComponentDefinition{conn, auth}}
+	pairs := linkedPairs(identifyRelationshipsBasedOnMatchingMutatorAndMutatedFields(relDef, design))
+	if !pairs[[2]string{conn.ID.String(), auth.ID.String()}] {
+		t.Fatalf("expected infra/conn to be linked to apps/auth, got %v", pairs)
+	}
+}
