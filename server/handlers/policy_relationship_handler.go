@@ -502,7 +502,7 @@ func (h *Handler) EvaluateDesign(
 			return pattern.EvaluationResponse{}, err
 		}
 
-		// Save trace and clear it before processEvaluationResponse to prevent
+		// Save trace and clear it before processEvaluationResponseWithCache to prevent
 		// it from replacing components with pre-patch versions from trace.
 		// ComponentsAdded is kept for hydration (styles/icons).
 		savedTrace := evaluationResponse.Trace
@@ -702,7 +702,9 @@ func addedComponentModelKey(cmp component.ComponentDefinition) componentModelKey
 
 // lookupAddedComponents resolves registry definitions for ComponentsAdded,
 // batching into one GetEntitiesMemoized call per (modelName, modelVersion)
-// whenever multiple distinct (kind, apiVersion) components share a model.
+// whenever multiple distinct (kind, apiVersion) components share a model,
+// and reusing a non-empty cached model batch for single-component lookups
+// before falling back to a per-component query.
 func lookupAddedComponents(
 	reg *registry.RegistryManager,
 	added []component.ComponentDefinition,
@@ -848,6 +850,8 @@ func processEvaluationResponseWithCache(
 		_component.Configuration = _c.Configuration
 		_component.Capabilities = &defaultCapabilities
 		if originalStyles != nil && originalStyles.Position != nil {
+			// Shallow-copy Styles so assigning Position does not mutate the
+			// cached registry entity aliased by registryComponentDefinitionToV1beta1.
 			var stylesCopy legacycoremodel.ComponentStyles
 			if _component.Styles != nil {
 				stylesCopy = *_component.Styles
