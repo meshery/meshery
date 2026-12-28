@@ -1,7 +1,6 @@
 package policies
 
 import (
-	"regexp"
 	"regexp/syntax"
 	"slices"
 	"sort"
@@ -693,8 +692,8 @@ func matchBindingKind(kind, pattern string) bool {
 	if kind == pattern {
 		return true
 	}
-	matched, err := regexp.MatchString("^("+pattern+")$", kind)
-	return err == nil && matched
+	re, err := compileRegexCached("^(" + pattern + ")$")
+	return err == nil && re.MatchString(kind)
 }
 
 // filterComponentsByKindTyped returns components matching the given kind.
