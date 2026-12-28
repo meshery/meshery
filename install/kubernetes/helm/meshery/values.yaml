@@ -19,9 +19,9 @@ env:
   KEYS_PATH: "../../server/permissions/keys.csv"
   MESHERY_SERVER_CALLBACK_URL: ""
   MESHSYNC_DEFAULT_DEPLOYMENT_MODE: "embedded"
-  # OTEL_CONFIG: set a YAML block with service_name/endpoint to enable distributed tracing.
-  # Left empty by default so tracing stays disabled unless explicitly configured.
-  OTEL_CONFIG: ""
+  # OTEL_CONFIG: uncomment and set a YAML block with service_name and endpoint
+  # to enable distributed tracing. Tracing is disabled when unset.
+  # OTEL_CONFIG: ""
 
 probe:
   # Liveness probe checks if the Meshery server is alive and responsive
