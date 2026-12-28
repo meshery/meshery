@@ -125,15 +125,15 @@ func (l *RemoteProvider) DoRequest(req *http.Request, tokenString string) (*http
 	return resp, err
 }
 
-// refreshToken takes a context and tokenString and returns a new tokenString.
-// Only one refresh per token is sent at a time, while callers waiting on that
-// refresh remain independently cancellable.
 const defaultRemoteAuthHTTPTimeout = 30 * time.Second
 
 var defaultRemoteAuthHTTPClient = &http.Client{
 	Timeout: defaultRemoteAuthHTTPTimeout,
 }
 
+// refreshToken takes a context and tokenString and returns a new tokenString.
+// Only one refresh per token is sent at a time, while callers waiting on that
+// refresh remain independently cancellable.
 func (l *RemoteProvider) refreshToken(ctx context.Context, tokenString string) (string, error) {
 	return l.refreshTokenWithContext(ctx, tokenString)
 }
@@ -755,10 +755,7 @@ func (l *RemoteProvider) introspectToken(ctx context.Context, tokenString string
 	}
 	req.Header.Set("Content-Type", "application/json")
 
-	client := l.requestHTTPClient
-	if client == nil {
-		client = defaultRemoteAuthHTTPClient
-	}
+	client := l.authHTTPClient()
 	r, err := client.Do(req)
 	if err != nil {
 		err = ErrTokenIntrospect(err)
