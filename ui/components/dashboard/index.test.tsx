@@ -197,6 +197,37 @@ describe('Dashboard layout', () => {
     expect(saved.lg.find(({ i }) => i === 'HELP_CENTER')!.x).not.toBe(beforeLg.x);
   });
 
+  it('follows the grid width again after leaving the tab mid drag', async () => {
+    const { rerender } = render(dashboard());
+    await resizeTo(LG);
+    fireEvent.click(screen.getByText('Edit'));
+
+    const item = screen.getByTestId('HELP_CENTER').closest('.react-grid-item') as HTMLElement;
+    Object.defineProperty(item, 'offsetParent', {
+      value: item.parentElement,
+      configurable: true,
+    });
+    const handle = item.querySelector('.react-grid-dragHandleExample') as HTMLElement;
+    await act(async () => {
+      fireEvent.mouseDown(handle, { clientX: 0, clientY: 0, button: 0 });
+    });
+    await act(async () => {
+      fireEvent.mouseMove(document, { clientX: 400, clientY: 0 });
+    });
+
+    mocks.query = { resourceCategory: 'Node' };
+    rerender(dashboard());
+    fireEvent.mouseUp(document, { clientX: 400, clientY: 0 });
+    mocks.query = {};
+    rerender(dashboard());
+    await resizeTo(MD);
+
+    expect(placement('HELP_CENTER')).toEqual({ left: 606, top: 418, width: 293, height: 310 });
+
+    const saved = await save();
+    expect(saved.lg.find(({ i }) => i === 'HELP_CENTER')).toMatchObject({ x: 0, w: 3, h: 2 });
+  });
+
   it('falls back to the default breakpoint layout when saved preferences only include some breakpoints', async () => {
     mocks.prefs.dashboardPreferences = {
       lg: removeWidgetFromLayout(DEFAULT_LAYOUT, 'lg', 'HELP_CENTER').lg,

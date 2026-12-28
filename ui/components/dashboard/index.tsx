@@ -350,6 +350,15 @@ const Dashboard = () => {
     }
   }, [interactionEndCount]);
 
+  useEffect(
+    () => () => {
+      isInteractingRef.current = false;
+      allowLayoutSyncRef.current = false;
+      pendingWidthRef.current = null;
+    },
+    [resourceCategory],
+  );
+
   useEffect(() => {
     setDashboardLayout(orgDashboardLayout);
   }, [orgDashboardLayout]);
