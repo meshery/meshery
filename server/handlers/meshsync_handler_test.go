@@ -529,18 +529,18 @@ func TestGetMeshSyncResources_OrderBy(t *testing.T) {
 // The MeshSync table offers Cluster ID and Pattern resources as sortable
 // columns, so both must reach the ORDER BY. cluster_id also exists on the joined
 // metadata table and must not be ambiguous there.
-func TestGetMeshSyncResources_OrderByClusterAndPatternResource(t *testing.T) {
+func TestGetMeshSyncResources_OrderByResourceColumns(t *testing.T) {
 	h, provider, db := newMeshSyncTestFixture(t)
 
 	// Seeded out of order, so no case passes on insertion order. The pattern
 	// resources run opposite to the clusters, so sorting by one is not sorting
 	// by the other, and the metadata's cluster_id is constant. cluster-4 has no
 	// pattern resource: such rows sort first ascending and last descending.
-	for _, seed := range []struct{ cluster, patternResource string }{
-		{"cluster-2", "00000000-0000-4000-8000-000000000002"},
-		{"cluster-4", ""},
-		{"cluster-1", "00000000-0000-4000-8000-000000000003"},
-		{"cluster-3", "00000000-0000-4000-8000-000000000001"},
+	for _, seed := range []struct{ cluster, patternResource, resourceType string }{
+		{"cluster-2", "00000000-0000-4000-8000-000000000002", "kubernetes.io/dockerconfigjson"},
+		{"cluster-4", "", "kubernetes.io/tls"},
+		{"cluster-1", "00000000-0000-4000-8000-000000000003", "helm.sh/release.v1"},
+		{"cluster-3", "00000000-0000-4000-8000-000000000001", "Opaque"},
 	} {
 		id := uuid.Must(uuid.NewV4()).String()
 		meta := model.KubernetesResourceObjectMeta{ID: id, Name: seed.cluster, UID: id, ClusterID: "same"}
@@ -556,6 +556,7 @@ func TestGetMeshSyncResources_OrderByClusterAndPatternResource(t *testing.T) {
 			ID:                id,
 			ClusterID:         seed.cluster,
 			PatternResource:   patternResource,
+			Type:              seed.resourceType,
 			ComponentMetadata: map[string]interface{}{"name": seed.cluster},
 		}
 		if err := db.Table("kubernetes_resources").Create(&res).Error; err != nil {
@@ -568,6 +569,8 @@ func TestGetMeshSyncResources_OrderByClusterAndPatternResource(t *testing.T) {
 		{"cluster_id desc", "cluster-4,cluster-3,cluster-2,cluster-1"},
 		{"pattern_resource asc", "cluster-4,cluster-3,cluster-2,cluster-1"},
 		{"pattern_resource desc", "cluster-1,cluster-2,cluster-3,cluster-4"},
+		{"type asc", "cluster-3,cluster-1,cluster-2,cluster-4"},
+		{"type desc", "cluster-4,cluster-2,cluster-1,cluster-3"},
 	} {
 		t.Run(tc.order, func(t *testing.T) {
 			q := url.Values{
@@ -599,7 +602,7 @@ func TestGetMeshSyncResources_OrderByClusterAndPatternResource(t *testing.T) {
 // TestMeshSyncResources_OrderInputSanitization verifies that allowed sorting columns
 // are safely translated to snake_case while invalid columns and injection attempts are rejected.
 func TestMeshSyncResources_OrderInputSanitization(t *testing.T) {
-	validColumns := []string{"creation_timestamp", "name", "kind", "model", "api_version", "namespace", "cluster_id", "pattern_resource"}
+	validColumns := []string{"creation_timestamp", "name", "kind", "model", "api_version", "namespace", "cluster_id", "pattern_resource", "type"}
 
 	tests := []struct {
 		input    string
@@ -633,48 +636,65 @@ func TestMeshSyncResources_OrderInputSanitization(t *testing.T) {
 // deleted, and the orphaned labels reattached to the resource when MeshSync
 // discovered it again under the same deterministic id.
 func TestDeleteMeshSyncResource_RemovesChildRows(t *testing.T) {
-	h, provider, db := newMeshSyncTestFixture(t)
-
-	resID := base64.StdEncoding.EncodeToString([]byte("test-cluster.Pod.v1.default.web"))
-	rows := []interface{}{
-		&model.KubernetesResourceObjectMeta{ID: resID, Name: "web", UID: resID},
-		&model.KubernetesResourceSpec{ID: resID, Attribute: `{"containers":[]}`},
-		&model.KubernetesResourceStatus{ID: resID, Attribute: `{"phase":"Running"}`},
-		&model.KubernetesKeyValue{ID: resID, UniqueID: resID + "-label", Kind: model.KindLabel, Key: "app", Value: "web"},
-		&model.KubernetesKeyValue{ID: resID, UniqueID: resID + "-annotation", Kind: model.KindAnnotation, Key: "owner", Value: "team-a"},
-	}
-	for _, row := range rows {
-		if err := db.Create(row).Error; err != nil {
-			t.Fatalf("failed to seed %T: %v", row, err)
-		}
-	}
-	if err := db.Table("kubernetes_resources").Create(&model.KubernetesResource{ID: resID, ClusterID: "test-cluster"}).Error; err != nil {
-		t.Fatalf("failed to seed resource: %v", err)
-	}
-
-	req := httptest.NewRequest(http.MethodDelete, "/api/system/meshsync/resources/"+resID, nil)
-	req = mux.SetURLVars(req, map[string]string{"id": resID})
-	rec := httptest.NewRecorder()
-
-	h.DeleteMeshSyncResource(rec, req, nil, nil, provider)
-
-	if rec.Code != http.StatusOK {
-		t.Fatalf("expected status 200, got %d (body=%q)", rec.Code, rec.Body.String())
-	}
-
-	for name, table := range map[string]interface{}{
-		"resource":           &model.KubernetesResource{},
-		"object meta":        &model.KubernetesResourceObjectMeta{},
-		"spec":               &model.KubernetesResourceSpec{},
-		"status":             &model.KubernetesResourceStatus{},
-		"labels/annotations": &model.KubernetesKeyValue{},
+	for _, tc := range []struct {
+		name         string
+		parentExists bool
+		wantStatus   int
+	}{
+		{name: "existing resource", parentExists: true, wantStatus: http.StatusOK},
+		{name: "orphaned child rows", wantStatus: http.StatusNotFound},
 	} {
-		var n int64
-		if err := db.Model(table).Where("id = ?", resID).Count(&n).Error; err != nil {
-			t.Fatalf("counting %s rows: %v", name, err)
-		}
-		if n != 0 {
-			t.Errorf("%s rows left after delete: got %d, want 0", name, n)
-		}
+		t.Run(tc.name, func(t *testing.T) {
+			h, provider, db := newMeshSyncTestFixture(t)
+
+			resID := base64.StdEncoding.EncodeToString([]byte("test-cluster.Pod.v1.default.web"))
+			rows := []interface{}{
+				&model.KubernetesResourceObjectMeta{ID: resID, Name: "web", UID: resID},
+				&model.KubernetesResourceSpec{ID: resID, Attribute: `{"containers":[]}`},
+				&model.KubernetesResourceStatus{ID: resID, Attribute: `{"phase":"Running"}`},
+				&model.KubernetesKeyValue{ID: resID, UniqueID: resID + "-label", Kind: model.KindLabel, Key: "app", Value: "web"},
+				&model.KubernetesKeyValue{ID: resID, UniqueID: resID + "-annotation", Kind: model.KindAnnotation, Key: "owner", Value: "team-a"},
+			}
+			for _, row := range rows {
+				if err := db.Create(row).Error; err != nil {
+					t.Fatalf("failed to seed %T: %v", row, err)
+				}
+			}
+			if tc.parentExists {
+				if err := db.Table("kubernetes_resources").Create(&model.KubernetesResource{ID: resID, ClusterID: "test-cluster"}).Error; err != nil {
+					t.Fatalf("failed to seed resource: %v", err)
+				}
+			}
+
+			req := httptest.NewRequest(http.MethodDelete, "/api/system/meshsync/resources/"+resID, nil)
+			req = mux.SetURLVars(req, map[string]string{"id": resID})
+			rec := httptest.NewRecorder()
+
+			h.DeleteMeshSyncResource(rec, req, nil, nil, provider)
+
+			if rec.Code != tc.wantStatus {
+				t.Fatalf("DELETE status = %d, want %d (body=%q)", rec.Code, tc.wantStatus, rec.Body.String())
+			}
+
+			for table, orphanedRows := range map[any]int64{
+				&model.KubernetesResource{}:           0,
+				&model.KubernetesResourceObjectMeta{}: 1,
+				&model.KubernetesResourceSpec{}:       1,
+				&model.KubernetesResourceStatus{}:     1,
+				&model.KubernetesKeyValue{}:           2,
+			} {
+				var count int64
+				if err := db.Model(table).Where("id = ?", resID).Count(&count).Error; err != nil {
+					t.Fatalf("counting %T rows: %v", table, err)
+				}
+				want := orphanedRows
+				if tc.parentExists {
+					want = 0
+				}
+				if count != want {
+					t.Errorf("%T rows after DELETE = %d, want %d", table, count, want)
+				}
+			}
+		})
 	}
 }

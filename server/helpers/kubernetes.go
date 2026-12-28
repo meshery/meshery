@@ -7,6 +7,7 @@ import (
 
 	"github.com/meshery/meshery/server/models"
 	"github.com/meshery/meshkit/logger"
+	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/rest"
@@ -40,6 +41,13 @@ func getK8SClientSet(kubeconfig []byte, contextName string) (*kubernetes.Clients
 		return nil, ErrClientSet(err)
 	}
 	return clientset, nil
+}
+
+// kubeProxyVersionOf returns the kube-proxy version the node reports, which is
+// not the kubelet version. Newer kubelets may leave it empty, and then it stays
+// empty here.
+func kubeProxyVersionOf(info corev1.NodeSystemInfo) string {
+	return info.KubeProxyVersion //nolint:staticcheck // deprecated upstream, but it is the node's own kube-proxy version
 }
 
 // FetchKubernetesNodes - function used to fetch nodes metadata
@@ -88,8 +96,9 @@ func FetchKubernetesNodes(kubeconfig []byte, contextName string, log logger.Hand
 		node.OperatingSystem = nodeInfo.OperatingSystem
 		log.Debug("Kubelet version: ", nodeInfo.KubeletVersion)
 		node.KubeletVersion = nodeInfo.KubeletVersion
-		log.Debug("Kubeproxy version: ", nodeInfo.KubeletVersion)
-		node.KubeProxyVersion = nodeInfo.KubeletVersion
+		kubeProxyVersion := kubeProxyVersionOf(nodeInfo)
+		log.Debug("Kubeproxy version: ", kubeProxyVersion)
+		node.KubeProxyVersion = kubeProxyVersion
 		log.Debug("Container runtime version: ", nodeInfo.ContainerRuntimeVersion)
 		node.ContainerRuntimeVersion = nodeInfo.ContainerRuntimeVersion
 		log.Debug("Architecture: ", nodeInfo.Architecture)

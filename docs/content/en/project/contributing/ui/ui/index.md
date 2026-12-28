@@ -77,7 +77,12 @@ See <a href='{{< ref "project/contributing/meshery-windows/index.md" >}}'>Settin
 
 ### Required Node Version
 
-Node 22 LTS
+Meshery UI and Provider UI require Node.js `^22.13.0 || >=24`: 22.13.0 or later within 22.x, or 24 or later.
+
+From the repository root, you can check your Node.js version before running `make ui-setup` (which also runs this check):
+
+{{< code code=`node --version
+make dep-check-node` >}}
 
 ### Linting-UI
 

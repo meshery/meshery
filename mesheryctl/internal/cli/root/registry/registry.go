@@ -76,7 +76,7 @@ mesheryctl registry audit --spreadsheet-id [spreadsheet-id] --spreadsheet-cred [
 			return cmd.Help()
 		}
 		if ok := utils.IsValidSubcommand(availableSubcommands, args[0]); !ok {
-			return errors.New(utils.RegistryError(fmt.Sprintf("'%s' is an invalid command.  Use 'mesheryctl registry --help' to display usage guide.\n", args[0]), "registry"))
+			return utils.ErrInvalidArgument(errors.New(utils.RegistryError(fmt.Sprintf("'%s' is an invalid command. Use 'mesheryctl registry --help' to display usage guide.", args[0]), "registry")))
 		}
 		return nil
 	},

@@ -59,7 +59,8 @@ For example, to import a Kubernetes manifest:
 mesheryctl design import -f ./app-deployment.yaml -n my-app
 ```
 
-`mesheryctl` prints the new design's name and ID.
+`mesheryctl` prints the new design's name and an ID shortened to eight characters.
+Run `mesheryctl design list` to find the full design ID.
 {{< /tabs >}}
 
 ### Disabled resources in a Helm chart
@@ -92,7 +93,9 @@ as well. Deleting shop will take the worker down with it.
 **I've imported the chart and there's no worker. Will it show up if I open
 the design again?**
 
-No. Look for `metadata.helmDiscoveryIncomplete` in the design.
+No. Did the import end with a warning that some disabled resources
+may be missing? Open the notification to see why. You can also look
+for `metadata.helmDiscoveryIncomplete` in the design.
 Did you get `true` there? See how far you get with `helm template`
 and the same settings in the values file. Say you can turn on
 the worker but as soon as you set `debugging.enabled` to `true`
@@ -254,9 +257,15 @@ mesheryctl design export <design-name-or-ID> [--type <type>] [-o <directory>]
 
 - `--type` is one of:
     - `current` (default): the design as Meshery stores it now.
-    - `original`: the file you originally imported, such as the Helm chart or manifest.
+    - `original`: the file you originally imported, such as a Helm chart, a manifest, or an OCI image archive.
     - `oci`: the design as an OCI image.
 - `-o` is the directory to save the file in. The default is the current directory.
+
+If your design name matches multiple results, `mesheryctl` prompts you to choose a design. The **Owner** column shows the owner's name when available and `N/A` when the name is missing or the owner profile lookup fails.
+
+For `--type original`, `mesheryctl` saves the original OCI archive bytes as a `.tar` file when Meshery Server responds with `application/tar` or `application/x-tar`. Both `--type original` and `--type oci` use numbered `.tar` filenames such as `my-app_ef1234567890(1).tar` when a name is already taken. Long design names may be shortened in the filename so you can reimport the archive directly.
+
+If an older Meshery Server reports the archive as YAML, `mesheryctl` saves the same bytes with a `.yaml` extension. Rename the file to a short `.tar` filename such as `source.tar` before reimporting it.
 
 Run the command for the format you need:
 
@@ -271,7 +280,13 @@ mesheryctl design export my-app --type oci
 mesheryctl design export my-helm-design --type original
 ```
 
-To generate a Helm chart or a Kubernetes manifest from your current design, use the Meshery UI.
+To reimport a numbered export, put single quotes around the path. Use the same quoting for numbered Helm (`.tar.gz`) and YAML (`.yaml`) exports.
+
+```bash
+mesheryctl design import -f './exports/my-app_ef1234567890(1).tar'
+```
+
+To export a design as a Helm chart or a Kubernetes manifest, use Meshery UI.
 {{< /tabs >}}
 
 ## See also

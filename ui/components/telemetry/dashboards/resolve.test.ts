@@ -1,7 +1,7 @@
 /* eslint-disable max-lines */
 import { describe, expect, it } from 'vitest';
 import { buildVarValues, resolveDatasource, resolveDatasourceUid, resolveExpr } from './resolve';
-import { variableReferences } from '../common/promql';
+import { type RenderCustomAll, variableReferences } from '../common/promql';
 import type { Datasource, TemplateVar, TimeWindow } from './types';
 
 const win: TimeWindow = { start: 1000, end: 4600, step: 15 };
@@ -27,6 +27,249 @@ describe('buildVarValues', () => {
       env: '.*',
       empty: '.*',
     });
+  });
+
+  it.each<[Omit<TemplateVar, 'name'>, string]>([
+    [{ type: 'textbox', current: [''] }, 'api'],
+    [{ type: 'textbox', current: ['-blue'] }, 'api-blue'],
+    [{ type: 'textbox' }, 'api.*'],
+    [{ type: 'query', current: [''] }, 'api.*'],
+  ])('resolves a saved suffix %j to %s', (variable, matcher) => {
+    const values = buildVarValues([{ name: 'suffix', ...variable }]);
+    expect(resolveExpr('sum(up{job=~"api${suffix}"})', values, win)).toBe(
+      `sum(up{job=~"${matcher}"})`,
+    );
+  });
+
+  it.each(['=', '!=', '=~', '!~'])(
+    'preserves adjacent variable boundaries in %s matchers in either declaration order',
+    (op) => {
+      const vars: TemplateVar[] = [
+        { name: 'suffix', type: 'textbox', current: [''] },
+        { name: 'job', type: 'query', current: ['api'] },
+        { name: 'scope', current: ['$__all'], allValue: 'prod' },
+      ];
+      for (const ordered of [vars, [...vars].reverse()]) {
+        const values = buildVarValues(ordered);
+        for (const quote of ['"', "'", '`']) {
+          for (const suffix of ['${suffix}', '[[suffix]]']) {
+            const query = (label: string, body: string) =>
+              `up{${label}${op}${quote}${body}${quote}}`;
+            expect(resolveExpr(query('job', `$job${suffix}_blue`), values, win)).toBe(
+              query('job', 'api_blue'),
+            );
+            expect(resolveExpr(query('job', `$job${suffix}_blue-$scope`), values, win)).toBe(
+              query('job', 'api_blue-prod'),
+            );
+          }
+        }
+      }
+    },
+  );
+
+  it('keeps reference boundaries inside saved aliases in either declaration order', () => {
+    const vars: TemplateVar[] = [
+      { name: 'alias', current: ['$job${suffix}'] },
+      { name: 'suffix', type: 'textbox', current: [''] },
+      { name: 'job', type: 'query', current: ['api'] },
+    ];
+    for (const ordered of [vars, [...vars].reverse()]) {
+      expect(
+        resolveExpr('up{"$job${suffix}_label"="${alias}_blue"}', buildVarValues(ordered), win),
+      ).toBe('up{"api_label"="api_blue"}');
+    }
+  });
+
+  it.each(['=', '!='])('keeps unset and empty suffixes distinct through aliases with %s', (op) => {
+    const regexOp = op === '=' ? '=~' : '!~';
+    for (const [current, expected] of [
+      [undefined, `up{job${regexOp}"api.*"}`],
+      [[''], `up{job${op}"api"}`],
+    ] as const) {
+      const vars: TemplateVar[] = [
+        { name: 'suffix', type: 'textbox', current: current ? [...current] : undefined },
+        { name: 'alias', current: ['api${suffix}'] },
+        { name: 'saved', current: ['[[alias]]'] },
+      ];
+      for (const ordered of [vars, [...vars].reverse()]) {
+        expect(resolveExpr(`up{job${op}"$saved"}`, buildVarValues(ordered), win)).toBe(expected);
+      }
+    }
+  });
+
+  it.each(['=', '!='])('keeps fixed text literal in an alias promoted from %s', (op) => {
+    const query = `up{job${op}"$alias"}`;
+    const alias = { name: 'alias', current: ['api.v1${suffix}'] };
+    const values = buildVarValues([alias, { name: 'suffix', type: 'textbox' }]);
+    const resolved = resolveExpr(query, values, win);
+    const pattern = JSON.parse(resolved.slice(resolved.indexOf('"'), -1));
+    const re = new RegExp(`^(?:${pattern})$`);
+    expect(resolved).toContain(op === '=' ? '=~' : '!~');
+    expect(['api.v1', 'api.v1-blue', 'apiXv1'].filter((name) => re.test(name))).toEqual([
+      'api.v1',
+      'api.v1-blue',
+    ]);
+    expect(resolveExpr('up{job=~"$alias"}', values, win)).toBe('up{job=~"api.v1.*"}');
+    const empty = buildVarValues([alias, { name: 'suffix', type: 'textbox', current: [''] }]);
+    expect(resolveExpr(query, empty, win)).toBe(`up{job${op}"api.v1"}`);
+  });
+
+  it.each(['east|west', '.*'])(
+    'keeps a saved text box value of %s literal in exact aliases',
+    (text) => {
+      const vars: TemplateVar[] = [
+        { name: 'alias', current: ['region-${suffix}'] },
+        { name: 'suffix', type: 'textbox', current: [text] },
+        { name: 'scope', current: ['$__all'], allValue: '-prod' },
+        { name: 'regions', current: ['east', 'west'], multi: true },
+      ];
+      for (const ordered of [vars, [...vars].reverse()]) {
+        const values = buildVarValues(ordered);
+        for (const op of ['=', '!=']) {
+          expect(resolveExpr(`up{job${op}"$alias",env${op}"$alias$scope"}`, values, win)).toBe(
+            `up{job${op}"region-${text}",env${op}"region-${text}-prod"}`,
+          );
+          const regexOp = op === '=' ? '=~' : '!~';
+          expect(resolveExpr(`up{job${regexOp}"$alias",env${op}"$regions"}`, values, win)).toBe(
+            `up{job${regexOp}"region-${text}",env${regexOp}"east|west"}`,
+          );
+        }
+      }
+    },
+  );
+
+  it.each(['=', '!='])('keeps saved backslashes literal when promoting %s', (op) => {
+    const saved = String.raw`C:\x2e`;
+    const values = buildVarValues([
+      { name: 'alias', type: 'textbox', current: [saved + '${suffix}'] },
+      { name: 'suffix', type: 'textbox' },
+      { name: 'scope', current: ['$__all'], allValue: '-prod.*' },
+    ]);
+    const regexOp = op === '=' ? '=~' : '!~';
+    for (const scope of ['', '$scope']) {
+      const query = resolveExpr(String.raw`up{job${op}"\x41${'$alias' + scope}"}`, values, win);
+      expect(query.startsWith(`up{job${regexOp}"`)).toBe(true);
+      const pattern = JSON.parse(query.slice(query.indexOf('"'), -1));
+      const re = new RegExp(`^(?:${pattern})$`);
+      const labels = ['A' + saved + '-prod-1', 'AC:.-prod-1'];
+      expect(labels.filter((label) => re.test(label) === (op === '='))).toEqual([
+        labels[op === '=' ? 0 : 1],
+      ]);
+    }
+  });
+
+  it('reuses a shared acyclic alias in a query', () => {
+    let reads = 0;
+    const vars = {
+      get suffix() {
+        reads++;
+        return '';
+      },
+      left: 'left${suffix}',
+      right: 'right${suffix}',
+    };
+    expect(resolveExpr('up{job="${left}-${right}"}', vars, win)).toBe('up{job="left-right"}');
+    // One read classifies the variable and one expands it for both branches.
+    expect(reads).toBe(2);
+  });
+
+  it('keeps ordinary alias cycles local to each matcher', () => {
+    const vars = { a: 'pre${b}', b: 'post${a}' };
+    expect(resolveExpr('up{first=~"$a",second!~"$b"}', vars, win)).toBe(
+      'up{first=~"prepost.*",second!~"postpre.*"}',
+    );
+  });
+
+  it('checks the full alias depth in either matcher order', () => {
+    const vars: Record<string, string> = { a0: 'api' };
+    for (let i = 1; i < 130; i++) vars['a' + i] = '$a' + (i - 1);
+    expect(resolveExpr('up{job="$a127"}', vars, win)).toBe('up{job="api"}');
+    for (const first of ['$a119', '$a129']) {
+      const second = first === '$a119' ? '$a129' : '$a119';
+      expect(() => resolveExpr(`up{job="${first}",old!="${second}"}`, vars, win)).toThrow(
+        'Grafana variable expansion exceeds the query limit',
+      );
+    }
+  });
+
+  it('counts escape growth from both saved and inline literals only on promotion', () => {
+    // Leave a small allowance so this exercises the real counter with short inputs.
+    const reserve: RenderCustomAll = (_quote, _window, charge) => {
+      charge(0, 1_048_576 - 100, 0);
+      return { value: 'ok', regex: 'ok', pattern: false };
+    };
+    const dots = '.'.repeat(60);
+    const vars = { reserve, alias: dots, jobs: 'api|web' };
+    const query = (body: string) => `up{first="$reserve",job="${body}"}`;
+    expect(resolveExpr(query('$alias'), vars, win)).toBe(`up{first="ok",job="${dots}"}`);
+    for (const body of ['$alias$jobs', dots + '$jobs']) {
+      expect(() => resolveExpr(query(body), vars, win)).toThrow(
+        'expansion exceeds the query limit',
+      );
+    }
+  });
+
+  it('renders large Custom All literals within the budget when no promotion is needed', () => {
+    const dots = '.'.repeat(210_000);
+    const values = buildVarValues([
+      { name: 'scope', current: ['$__all'], allValue: '$selected' },
+      { name: 'selected', current: [dots] },
+    ]);
+    for (const op of ['=', '!=', '=~', '!~']) {
+      expect(resolveExpr(`up{job${op}"$scope"}`, values, win)).toBe(`up{job${op}"${dots}"}`);
+    }
+    expect(resolveExpr('"$scope"', values, win)).toBe(`"${dots}"`);
+    expect(resolveExpr('label_replace(up, "scope", "$scope", "job", ".*")', values, win)).toBe(
+      `label_replace(up, "scope", "${dots}", "job", ".*")`,
+    );
+  });
+
+  it('charges Custom All literal escape growth when promoting an exact matcher', () => {
+    const values = buildVarValues([
+      { name: 'scope', current: ['$__all'], allValue: '${selected}.*' },
+      { name: 'selected', current: ['.'.repeat(300_000)] },
+    ]);
+    expect(() => resolveExpr('up{job="$scope"}', values, win)).toThrow(
+      'Grafana variable expansion exceeds the query limit',
+    );
+  });
+
+  it('counts terminal unset and cyclic Custom All substitutions', () => {
+    const { scope } = buildVarValues([
+      { name: 'scope', current: ['$__all'], allValue: '${unset}${scope}' },
+      { name: 'unset', current: [] },
+    ]);
+    if (typeof scope !== 'function') throw new Error('Expected a Custom All renderer');
+    let work = 0;
+    scope(
+      '"',
+      (text) => text,
+      (_depth, _size, units = 1) => {
+        work += units;
+      },
+    );
+    expect(work).toBeGreaterThanOrEqual(3); // Template entry and both terminal references.
+  });
+
+  it('charges a quoted exact matcher name once', () => {
+    const label = 'a'.repeat(550_000);
+    expect(resolveExpr('up{"$label"="api"}', { label }, win)).toBe(`up{"${label}"="api"}`);
+  });
+
+  it.each([
+    'up{job="$alias"}',
+    'up{job=~"$scope"}',
+    'label_replace(up, "service", "$alias", "job", ".*")',
+    'label_replace(up, "service", $alias, "job", ".*")',
+    'label_replace(up, "service", "$scope", "job", ".*")',
+  ])('reports a query error for oversized alias expansion in %s', (query) => {
+    const values = buildVarValues([
+      { name: 'alias', current: ['a'.repeat(1_048_577)] },
+      { name: 'scope', current: ['$__all'], allValue: '$alias' },
+    ]);
+    expect(() => resolveExpr(query, values, win)).toThrow(
+      'Grafana variable expansion exceeds the query limit',
+    );
   });
 
   it('keeps the caller’s variable order when building references', () => {
@@ -365,7 +608,7 @@ describe('buildVarValues', () => {
       const values = buildVarValues(selections);
       const regexOp = op === '=' ? '=~' : '!~';
       expect(resolveExpr(`up{job${op}"^$jobs$"}`, values, win)).toBe(
-        `up{job${regexOp}"^api|worker$"}`,
+        `up{job${regexOp}"\\\\^(api|worker)\\\\$"}`,
       );
       for (const quote of ["'", '`']) {
         expect(resolveExpr(`up{$dimension${op}${quote}$jobs${quote}}`, values, win)).toBe(
