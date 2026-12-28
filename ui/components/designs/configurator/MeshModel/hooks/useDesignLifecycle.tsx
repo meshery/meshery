@@ -11,7 +11,16 @@ import {
 function isPlainObject(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
+function mergeMetadataMap(
+  formValues: Record<string, string> | null | undefined,
+  nestedValues: Record<string, string> | null | undefined,
+) {
+  if (formValues && nestedValues) {
+    return { ...formValues, ...nestedValues };
+  }
 
+  return formValues ?? nestedValues;
+}
 export default function useDesignLifecycle() {
   const [designId, setDesignId] = useState();
   const [designJson, setDesignJson] = useState({
@@ -86,8 +95,8 @@ export default function useDesignLifecycle() {
           metadata: {
             ...configuration.metadata,
             name: componentName,
-            labels: labels ?? configuration.metadata?.labels,
-            annotations: annotations ?? configuration.metadata?.annotations,
+            labels: mergeMetadataMap(labels, configuration.metadata?.labels),
+            annotations: mergeMetadataMap(annotations, configuration.metadata?.annotations),
             namespace: configuration.metadata?.namespace ?? namespace,
           },
         },

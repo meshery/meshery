@@ -200,4 +200,97 @@ describe('useDesignLifecycle onSettingsChange', () => {
     expect(saved.configuration.metadata.name).toBe('reviews');
     expect(saved.configuration.metadata.namespace).toBe('production');
   });
+  it.each([
+    {
+      description: 'merges form and nested metadata without losing keys',
+      formData: {
+        labels: { app: 'reviews', team: 'frontend' },
+        annotations: { owner: 'platform', description: 'Reviews service' },
+        metadata: {
+          labels: { team: 'backend', environment: 'production' },
+          annotations: { owner: 'operations', version: 'v1' },
+        },
+      },
+      expected: {
+        labels: {
+          app: 'reviews',
+          team: 'backend',
+          environment: 'production',
+        },
+        annotations: {
+          owner: 'operations',
+          description: 'Reviews service',
+          version: 'v1',
+        },
+      },
+    },
+    {
+      description: 'preserves nested metadata when form maps are empty',
+      formData: {
+        labels: {},
+        annotations: {},
+        metadata: {
+          labels: { environment: 'production' },
+          annotations: { owner: 'operations' },
+        },
+      },
+      expected: {
+        labels: { environment: 'production' },
+        annotations: { owner: 'operations' },
+      },
+    },
+    {
+      description: 'preserves metadata when only nested maps are provided',
+      formData: {
+        metadata: {
+          labels: { app: 'reviews' },
+          annotations: { owner: 'platform' },
+        },
+      },
+      expected: {
+        labels: { app: 'reviews' },
+        annotations: { owner: 'platform' },
+      },
+    },
+    {
+      description: 'preserves metadata when only form maps are provided',
+      formData: {
+        labels: { app: 'reviews' },
+        annotations: { owner: 'platform' },
+      },
+      expected: {
+        labels: { app: 'reviews' },
+        annotations: { owner: 'platform' },
+      },
+    },
+  ])('$description', ({ formData, expected }) => {
+    const { result } = renderHook(() => useDesignLifecycle());
+    const formReference = { current: { referKey: 'ref-1' } };
+
+    act(() => {
+      result.current.onSettingsChange(
+        definition(),
+        formReference,
+      )({
+        name: 'reviews',
+        namespace: 'default',
+        spec: {},
+        ...formData,
+      });
+    });
+
+    const saved = result.current.designJson.components[0];
+
+    expect(saved.configuration.metadata).toMatchObject(expected);
+
+    expect(jsYaml.load(result.current.designYaml)).toMatchObject({
+      components: [
+        {
+          configuration: {
+            metadata: expected,
+          },
+        },
+      ],
+    });
+  });
 });
