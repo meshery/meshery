@@ -48,7 +48,7 @@ const { tableState, updateTableState, setPageSize, copyRowDeepLink } = useTableU
 
 #### `useColumnVisibilityPreference` — localStorage-backed column visibility
 
-Located at `utils/hooks/useColumnVisibilityPreference.ts`. User-initiated column toggles are persisted to `localStorage` under a `meshery_cols_<tableKey>` key. Responsive-layout updates (e.g. hiding columns at narrow widths) are applied on top without overwriting saved preferences.
+Located at `utils/hooks/useColumnVisibilityPreference.ts`. User-initiated column toggles are persisted to `localStorage` under a `meshery_cols_v2_<tableKey>` key. Only the columns the user toggled are stored. Responsive-layout updates (e.g. hiding columns at narrow widths) are applied on top without overwriting saved preferences.
 
 ```tsx
 const { columnVisibility, setColumnVisibilityByUser, setColumnVisibilityByResponsive } =
