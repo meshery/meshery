@@ -25,12 +25,12 @@ func TestRefreshK8sContext_ClusterMoveClearsControllerHandlers(t *testing.T) {
 	var clusterAHits atomic.Int64
 	clusterA := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		clusterAHits.Add(1)
-		http.Error(w, "cluster-a mock", http.StatusNotFound)
+		http.NotFound(w, r)
 	}))
 	defer clusterA.Close()
 
 	clusterB := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		http.Error(w, "cluster-b mock", http.StatusNotFound)
+		http.NotFound(w, r)
 	}))
 	defer clusterB.Close()
 
