@@ -32,9 +32,6 @@ mesheryctl connection transition [connection-name|connection-id]
 
 // Connect a registered connection
 mesheryctl connection transition [connection-name|connection-id] connected
-
-// Disconnect a connection
-mesheryctl connection transition [connection-name|connection-id] disconnected
 `,
 	Args: func(cmd *cobra.Command, args []string) error {
 		if len(args) == 0 || strings.TrimSpace(args[0]) == "" {
@@ -56,7 +53,7 @@ mesheryctl connection transition [connection-name|connection-id] disconnected
 		if isArgumentUUID(nameOrID) {
 			selected, err = fetchConnectionByID(nameOrID)
 		} else {
-			selected, err = fetchConnectionByName(nameOrID)
+			selected, err = fetchConnectionByExactName(nameOrID)
 		}
 		if err != nil {
 			return err
@@ -80,7 +77,7 @@ mesheryctl connection transition [connection-name|connection-id] disconnected
 		target, ok := matchTransition(transitions, args[1])
 		if !ok {
 			return utils.ErrInvalidArgument(fmt.Errorf("a %s connection cannot move from %q to %q\n%s",
-				selected.Kind, current, strings.TrimSpace(args[1]), allowedTransitionsText(transitions)))
+				selected.Kind, current, args[1], allowedTransitionsText(transitions)))
 		}
 
 		body, err := json.Marshal(map[string]string{"status": target})
@@ -98,31 +95,60 @@ mesheryctl connection transition [connection-name|connection-id] disconnected
 	},
 }
 
-// fetchConnectionTransitions returns the moves allowed from status. Like the
-// Connections page it uses one definition per kind: the first with a transitionMap.
+// fetchConnectionByExactName finds a connection by its exact name. The server's
+// search is a substring match, and a write must not land on a connection the
+// user did not name.
+func fetchConnectionByExactName(name string) (*connection.Connection, error) {
+	query := url.Values{"search": {name}, "pagesize": {"all"}}
+	page, err := api.Fetch[connection.ConnectionPage](fmt.Sprintf("%s?%s", connectionApiPath, query.Encode()))
+	if err != nil || page == nil {
+		return nil, err
+	}
+	var exact []*connection.Connection
+	for _, c := range filterNonNilConnections(page.Connections) {
+		if c.Name == name {
+			exact = append(exact, c)
+		}
+	}
+	switch len(exact) {
+	case 0:
+		return nil, nil
+	case 1:
+		return exact[0], nil
+	default:
+		return selectConnectionPrompt(exact)
+	}
+}
+
+// fetchConnectionTransitions returns the moves allowed from status. The registry
+// keeps a copy of a definition per boot, so the newest copy with a transitionMap
+// wins, as it does when the server seeds connections.
 func fetchConnectionTransitions(kind, status string) ([]connection.ConnectionStateTransition, error) {
-	query := url.Values{}
-	query.Set("kind", kind)
-	query.Set("pagesize", "all")
+	query := url.Values{"kind": {kind}, "pagesize": {"all"}}
 	page, err := api.Fetch[connection.ConnectionDefinitionPage](fmt.Sprintf("%s?%s", connectionDefinitionApiPath, query.Encode()))
 	if err != nil {
 		return nil, err
 	}
+	var newest *connection.ConnectionDefinition
 	for _, definition := range page.ConnectionDefinitions {
 		if definition == nil || len(definition.TransitionMap) == 0 {
 			continue
 		}
-		return definition.TransitionMap[status], nil
+		if newest == nil || definition.CreatedAt.After(newest.CreatedAt) {
+			newest = definition
+		}
 	}
-	return nil, utils.ErrNotFound(fmt.Errorf("no connection definition with status transitions is registered for kind %q", kind))
+	if newest == nil {
+		return nil, utils.ErrNotFound(fmt.Errorf("no connection definition with status transitions is registered for kind %q", kind))
+	}
+	return newest.TransitionMap[status], nil
 }
 
-// matchTransition matches status ignoring case and spaces, spelled as the definition spells it.
+// matchTransition finds requested among the moves, spelled as the definition spells it.
 func matchTransition(transitions []connection.ConnectionStateTransition, requested string) (string, bool) {
-	requested = strings.TrimSpace(requested)
 	for _, transition := range transitions {
-		if strings.EqualFold(string(transition.NextState), requested) {
-			return string(transition.NextState), true
+		if string(transition.NextState) == requested {
+			return requested, true
 		}
 	}
 	return "", false

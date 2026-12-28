@@ -17,7 +17,10 @@ const (
 
 	transitionTestConnection = `{"id":"` + transitionTestID + `","name":"minikube","kind":"kubernetes","status":"registered"}`
 
-	transitionTestDefinitions = `{"connectionDefinitions":[{"kind":"kubernetes"},{"kind":"kubernetes","transitionMap":{
+	// The older copy allows a move the current definition does not.
+	transitionTestDefinitions = `{"connectionDefinitions":[{"kind":"kubernetes"},
+		{"kind":"kubernetes","createdAt":"2024-01-01T00:00:00Z","transitionMap":{"registered":[{"nextState":"deleted"}]}},
+		{"kind":"kubernetes","createdAt":"2025-01-01T00:00:00Z","transitionMap":{
 		"registered":[{"nextState":"connected","description":"Connects to the cluster."},{"nextState":"ignored"}],"maintenance":[]}}]}`
 )
 
@@ -53,8 +56,8 @@ func TestConnectionTransition(t *testing.T) {
 			},
 		},
 		{
-			name: "moves to an allowed status, matched without case or spaces",
-			args: []string{"transition", transitionTestID, " Connected "},
+			name: "moves to an allowed status",
+			args: []string{"transition", transitionTestID, "connected"},
 			responders: map[string]answer{
 				"GET " + connectionURL:  {200, transitionTestConnection},
 				"GET " + definitionsURL: {200, transitionTestDefinitions},
@@ -73,6 +76,17 @@ func TestConnectionTransition(t *testing.T) {
 			},
 			wantPut: `{"status":"ignored"}`,
 			wantOut: []string{"Connection minikube moved from registered to ignored"},
+		},
+		{
+			name: "a name that only contains the given text is not changed",
+			args: []string{"transition", "mini", "ignored"},
+			responders: map[string]answer{
+				"GET /" + connectionApiPath + "?pagesize=all&search=mini": {200, `{"connections":[` + transitionTestConnection + `]}`},
+				"GET " + definitionsURL:                                   {200, transitionTestDefinitions},
+				"PUT " + connectionURL:                                    {200, ""},
+			},
+			wantCode:  utils.ErrNotFoundCode,
+			wantError: []string{"no connection found for the given name or ID: mini"},
 		},
 		{
 			name: "a status the definition does not allow is refused before any update",

@@ -48,16 +48,6 @@ mesheryctl connection transition [connection-name|connection-id] connected
 </div>
 </pre> 
 
-Disconnect a connection
-<pre class='codeblock-pre'>
-<div class='codeblock'>
-<div class='clipboardjs'>
-mesheryctl connection transition [connection-name|connection-id] disconnected
-
-</div>
-</div>
-</pre> 
-
 ## Options
 
 <pre class='codeblock-pre'>
