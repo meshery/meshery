@@ -51,6 +51,18 @@ func TestKubernetesResourceToComponentDef_ModelFallback(t *testing.T) {
 			wantVer:   "networking.k8s.io/v1",
 		},
 		{
+			name: "built-in storage migration resource with empty model defaults to kubernetes",
+			resource: model.KubernetesResource{
+				APIVersion:        "storagemigration.k8s.io/v1alpha1",
+				Kind:              "StorageVersionMigration",
+				Model:             "",
+				ComponentMetadata: map[string]interface{}{},
+			},
+			wantModel: "kubernetes",
+			wantKind:  "StorageVersionMigration",
+			wantVer:   "storagemigration.k8s.io/v1alpha1",
+		},
+		{
 			name: "custom resource with empty model stays empty",
 			resource: model.KubernetesResource{
 				APIVersion:        "networking.istio.io/v1beta1",

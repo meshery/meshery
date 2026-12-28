@@ -103,7 +103,8 @@ func isBuiltInK8sAPIGroup(apiVersion string) bool {
 		"rbac.authorization.k8s.io",
 		"resource.k8s.io",
 		"scheduling.k8s.io",
-		"storage.k8s.io":
+		"storage.k8s.io",
+		"storagemigration.k8s.io":
 		return true
 	default:
 		return false
