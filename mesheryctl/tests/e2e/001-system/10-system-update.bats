@@ -23,7 +23,7 @@ YAML
     run "$MESHERYCTL_BIN" --config "$config" system update --help
     assert_success
     assert_output --partial "mesheryctl system update [flags]"
-    assert_output --partial "--skip-reset"
+    assert_line --regexp '^[[:space:]]+--skip-reset[[:space:]]'
     assert_files_equal "$config" "$HOME/config.snapshot"
 }
 
