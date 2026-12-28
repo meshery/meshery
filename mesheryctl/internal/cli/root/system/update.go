@@ -17,6 +17,7 @@ package system
 import (
 	"context"
 	"fmt"
+	"strconv"
 
 	"github.com/meshery/meshery/mesheryctl/internal/cli/root/config"
 	"github.com/meshery/meshery/mesheryctl/internal/cli/root/constants"
@@ -26,6 +27,7 @@ import (
 	"github.com/pkg/errors"
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
+	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes"
 )
@@ -180,10 +182,10 @@ func upgradeMesheryHelmCharts(kubeClient *meshkitkube.Client, currCtx *config.Co
 
 // Tests replace these to run without a cluster.
 var (
-	startFn                = start
-	componentsRunningFn    = utils.AreMesheryComponentsRunning
-	helmReleasesDeployedFn = func(kubeClient *meshkitkube.Client) (bool, error) {
-		return helmReleasesDeployed(kubeClient.KubeClient)
+	startFn                  = start
+	componentsRunningFn      = utils.AreMesheryComponentsRunning
+	helmReleasesUpgradableFn = func(kubeClient *meshkitkube.Client) (bool, error) {
+		return helmReleasesUpgradable(kubeClient.KubeClient)
 	}
 )
 
@@ -200,7 +202,7 @@ func updateKubernetesDeployment(kubeClient *meshkitkube.Client, currCtx *config.
 		// The releases can still be installed when their deployments were
 		// deleted. Helm refuses to install them again, but an upgrade brings
 		// the deployments back.
-		installed, err = helmReleasesDeployedFn(kubeClient)
+		installed, err = helmReleasesUpgradableFn(kubeClient)
 		if err != nil {
 			return err
 		}
@@ -258,22 +260,38 @@ func saveContextVersion(contextName, version string) (string, error) {
 	return previous, config.UpdateContextInConfig(ctx, contextName)
 }
 
-// helmReleasesDeployed reports whether Helm has a deployed revision of both
-// Meshery releases, which is what an upgrade needs. Helm keeps each revision in
-// a secret with these labels.
-func helmReleasesDeployed(client kubernetes.Interface) (bool, error) {
+// helmReleasesUpgradable reports whether Helm can upgrade both Meshery releases.
+// Helm keeps each revision in a secret with these labels.
+func helmReleasesUpgradable(client kubernetes.Interface) (bool, error) {
 	for _, release := range []string{"meshery", "meshery-operator"} {
 		secrets, err := client.CoreV1().Secrets(utils.MesheryNamespace).List(context.TODO(), metav1.ListOptions{
-			LabelSelector: "owner=helm,status=deployed,name=" + release,
+			LabelSelector: "owner=helm,name=" + release,
 		})
 		if err != nil {
 			return false, err
 		}
-		if len(secrets.Items) == 0 {
+		if !revisionsUpgradable(secrets.Items) {
 			return false, nil
 		}
 	}
 	return true, nil
+}
+
+// revisionsUpgradable follows the rule of helm upgrade: it needs a deployed
+// revision, or a latest revision that failed or was superseded. Installing is no
+// way out of a failed release, because Helm refuses a name that is still in use.
+func revisionsUpgradable(revisions []corev1.Secret) bool {
+	latest, latestStatus := 0, ""
+	for _, revision := range revisions {
+		status := revision.Labels["status"]
+		if status == "deployed" {
+			return true
+		}
+		if version, err := strconv.Atoi(revision.Labels["version"]); err == nil && version > latest {
+			latest, latestStatus = version, status
+		}
+	}
+	return latestStatus == "failed" || latestStatus == "superseded"
 }
 
 func init() {

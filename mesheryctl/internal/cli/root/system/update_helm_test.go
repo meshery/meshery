@@ -2,9 +2,11 @@ package system
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -79,15 +81,15 @@ func (f *updateFixture) install(t *testing.T) {
 	}
 
 	prevFolder, prevSkipReset := utils.MesheryFolder, utils.SkipResetFlag
-	prevHelm, prevStart, prevRunning, prevDeployed := applyHelmChartsFn, startFn, componentsRunningFn, helmReleasesDeployedFn
+	prevHelm, prevStart, prevRunning, prevUpgradable := applyHelmChartsFn, startFn, componentsRunningFn, helmReleasesUpgradableFn
 	t.Cleanup(func() {
 		utils.MesheryFolder, utils.SkipResetFlag = prevFolder, prevSkipReset
-		applyHelmChartsFn, startFn, componentsRunningFn, helmReleasesDeployedFn = prevHelm, prevStart, prevRunning, prevDeployed
+		applyHelmChartsFn, startFn, componentsRunningFn, helmReleasesUpgradableFn = prevHelm, prevStart, prevRunning, prevUpgradable
 	})
 	utils.MesheryFolder = t.TempDir()
 
 	componentsRunningFn = func(string) (bool, error) { return f.running, f.runningErr }
-	helmReleasesDeployedFn = func(*meshkitkube.Client) (bool, error) { return f.deployed, nil }
+	helmReleasesUpgradableFn = func(*meshkitkube.Client) (bool, error) { return f.deployed, nil }
 	applyHelmChartsFn = func(_ *meshkitkube.Client, _ *config.Context, version string, _ bool, _ meshkitkube.HelmChartAction, _, _ string) error {
 		if _, err := os.Stat(filepath.Join(utils.MesheryFolder, utils.ManifestsFolder)); err != nil {
 			t.Errorf("the charts cannot be downloaded: %v", err)
@@ -214,33 +216,38 @@ func TestUpdateKubernetesDeploymentRunningCheckFails(t *testing.T) {
 	}
 }
 
-// TestHelmReleasesDeployed verifies that both Meshery releases need a deployed
-// revision, as an upgrade does.
-func TestHelmReleasesDeployed(t *testing.T) {
-	revision := func(namespace, release, status string) *corev1.Secret {
+// TestHelmReleasesUpgradable verifies that both Meshery releases need a revision
+// that Helm can upgrade: a deployed one, or a latest one that failed or was superseded.
+func TestHelmReleasesUpgradable(t *testing.T) {
+	revision := func(namespace, release string, version int, status string) *corev1.Secret {
 		return &corev1.Secret{ObjectMeta: metav1.ObjectMeta{
 			Namespace: namespace,
-			Name:      "sh.helm.release.v1." + release + ".v1",
-			Labels:    map[string]string{"owner": "helm", "name": release, "status": status},
+			Name:      fmt.Sprintf("sh.helm.release.v1.%s.v%d", release, version),
+			Labels:    map[string]string{"owner": "helm", "name": release, "version": strconv.Itoa(version), "status": status},
 		}}
 	}
 	ns := utils.MesheryNamespace
+	operator := revision(ns, "meshery-operator", 1, "deployed")
 	tests := []struct {
 		name    string
 		secrets []runtime.Object
 		want    bool
 	}{
 		{"none", nil, false},
-		{"both", []runtime.Object{revision(ns, "meshery", "deployed"), revision(ns, "meshery-operator", "deployed")}, true},
-		{"server only", []runtime.Object{revision(ns, "meshery", "deployed")}, false},
-		{"operator only", []runtime.Object{revision(ns, "meshery-operator", "deployed")}, false},
-		{"one failed", []runtime.Object{revision(ns, "meshery", "failed"), revision(ns, "meshery-operator", "deployed")}, false},
-		{"other namespace", []runtime.Object{revision("default", "meshery", "deployed"), revision("default", "meshery-operator", "deployed")}, false},
+		{"both", []runtime.Object{revision(ns, "meshery", 1, "deployed"), operator}, true},
+		{"server only", []runtime.Object{revision(ns, "meshery", 1, "deployed")}, false},
+		{"operator only", []runtime.Object{operator}, false},
+		{"only a failed revision", []runtime.Object{revision(ns, "meshery", 1, "failed"), operator}, true},
+		{"only a superseded revision", []runtime.Object{revision(ns, "meshery", 1, "superseded"), operator}, true},
+		{"failed after deployed", []runtime.Object{revision(ns, "meshery", 1, "deployed"), revision(ns, "meshery", 2, "failed"), operator}, true},
+		{"uninstalled after failed", []runtime.Object{revision(ns, "meshery", 9, "failed"), revision(ns, "meshery", 10, "uninstalled"), operator}, false},
+		{"pending", []runtime.Object{revision(ns, "meshery", 1, "pending-install"), operator}, false},
+		{"other namespace", []runtime.Object{revision("default", "meshery", 1, "deployed"), revision("default", "meshery-operator", 1, "deployed")}, false},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got, err := helmReleasesDeployed(k8sfake.NewSimpleClientset(tt.secrets...))
+			got, err := helmReleasesUpgradable(k8sfake.NewSimpleClientset(tt.secrets...))
 			if err != nil {
 				t.Fatalf("unexpected error: %v", err)
 			}
