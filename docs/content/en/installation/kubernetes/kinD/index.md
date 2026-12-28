@@ -83,6 +83,25 @@ See [Helm Installation]({{< ref "installation/kubernetes/helm.md" >}}) guide.
 
 Meshery creates its service as type `LoadBalancer` by default, and KinD does not assign external addresses to `LoadBalancer` services on its own. The simplest option is `mesheryctl system dashboard --port-forward`. A KinD-specific option is [Cloud Provider KIND](https://kind.sigs.k8s.io/docs/user/loadbalancer/), a standalone binary that runs on your host, connects to your KinD cluster, and provisions load balancer containers for your services.
 
+<details>
+<summary>Use Cloud Provider KIND to give Meshery an external address</summary>
+
+<p>Install Cloud Provider KIND (requires Go):</p>
+
+{{< code code="go install sigs.k8s.io/cloud-provider-kind@latest" >}}
+
+<p>In a separate terminal, run it and leave it running. It needs permission to add IP addresses and listen on privileged ports, so on Linux run it with <code>sudo</code>. On macOS and WSL2 run it with <code>sudo</code>, and on Windows run it from a terminal opened with <i>Run as administrator</i>.</p>
+
+{{< code code="sudo ~/go/bin/cloud-provider-kind" >}}
+
+<p>Check that the <code>meshery</code> service now has an external IP:</p>
+
+{{< code code="kubectl get svc meshery --namespace meshery" >}}
+
+<p>Open Meshery UI at <code>http://&lt;EXTERNAL-IP&gt;:9081</code>. See the <a href="https://github.com/kubernetes-sigs/cloud-provider-kind">Cloud Provider KIND README</a> for other install options and for rootless or macOS setups that need <code>--enable-lb-port-mapping</code>.</p>
+
+</details>
+
 {{% mesheryctl/system-dashboard %}}
 
 Optionally, verify the health of your Meshery deployment with <a href='{{< ref "reference/mesheryctl/system/check.md" >}}'>mesheryctl system check</a>.
