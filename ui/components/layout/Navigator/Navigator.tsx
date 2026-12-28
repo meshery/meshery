@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import {
   CustomTooltip,
@@ -29,6 +29,7 @@ import {
   CONFIGURATION,
   DASHBOARD,
   CATALOG,
+  DESIGN,
   LIFECYCLE,
   SERVICE_MESH,
   TOGGLER,
@@ -76,6 +77,14 @@ import { useRouter } from 'next/router';
 import { setAdapter } from '@/store/slices/adapter';
 import { getNavigatorComponents } from './navigatorComponents';
 import MinimizedConsoles from '@/components/console/MinimizedConsoles';
+import usePinnedNavItems from '@/utils/hooks/usePinnedNavItems';
+import NavigatorFavorites, {
+  buildParentIdMap,
+  restoreFocusToMainNav,
+  setElementMapRef,
+} from './NavigatorFavorites';
+import PinToggleButton, { NavRowWrapper } from './PinToggleButton';
+import { isRouteActive } from './routeMatching';
 
 const externalLinkIconStyle = { width: '17.76px', fontSize: '1.11rem' };
 
@@ -91,7 +100,7 @@ const defaultVersionDetail = {
 
 const findNavigatorItemByPath = (items, path) => {
   for (const item of items) {
-    if (item.href === path) {
+    if (isRouteActive(path, item.href)) {
       return item;
     }
 
@@ -106,19 +115,46 @@ const findNavigatorItemByPath = (items, path) => {
   return null;
 };
 
+const getLeafNavigatorItems = (items) => {
+  const leaves = [];
+  const traverse = (list) => {
+    for (const item of list) {
+      if (item.show === false) continue;
+      const hasChildren = Array.isArray(item.children) && item.children.length > 0;
+      if (!hasChildren && item.href && item.link) {
+        leaves.push(item);
+      }
+      if (hasChildren && item.children) {
+        traverse(item.children);
+      }
+    }
+  };
+  traverse(items);
+  return leaves;
+};
+
 const buildAdapterChildren = (meshAdapters, category) => {
+  if (!Array.isArray(meshAdapters) || typeof category !== 'string') {
+    return [];
+  }
   const normalizedCategory = category.toLowerCase();
 
   return meshAdapters.reduce((children, adapter) => {
-    if (adapter.name.toLowerCase() !== normalizedCategory) {
+    if (typeof adapter?.name !== 'string' || adapter.name.toLowerCase() !== normalizedCategory) {
+      return children;
+    }
+
+    const adapterLocation =
+      typeof adapter.adapterLocation === 'string' ? adapter.adapterLocation : '';
+    if (!adapterLocation.trim()) {
       return children;
     }
 
     children.push({
-      id: adapter.adapter_location,
+      id: adapterLocation,
       icon: <RemoveIcon />,
-      href: `/management?adapter=${adapter.adapter_location}`,
-      title: `Management - ${adapter.adapter_location}`,
+      href: `/management/adapter?adapter=${encodeURIComponent(adapterLocation)}`,
+      title: `Management - ${adapterLocation}`,
       link: true,
       show: true,
     });
@@ -137,7 +173,7 @@ const buildLifecycleIcon = (adapterName, href, currentPath) => {
     <img
       src={image}
       style={{
-        filter: currentPath === href ? activeIconFilter : '',
+        filter: isRouteActive(currentPath, href) ? activeIconFilter : '',
         width: '20px',
       }}
     />
@@ -152,7 +188,7 @@ const resolveNavigatorComponents = ({
   currentPath,
 }) => {
   const designPersistenceEnabled = Boolean(
-    providerUiAccessControl?.providerPayload?.providerCapabilities?.some(
+    providerUiAccessControl?.providerCapabilities?.some(
       (capability) => capability.feature === 'persist-meshery-patterns',
     ),
   );
@@ -177,10 +213,10 @@ const resolveNavigatorComponents = ({
 
     if (category.id === CONFIGURATION) {
       const children = category.children?.map((child) => {
-        if (child.id === 'Designs') {
+        if (child.id === DESIGN) {
           return {
             ...child,
-            show: designPersistenceEnabled,
+            show: child.show !== false && designPersistenceEnabled,
           };
         }
 
@@ -211,7 +247,7 @@ const NavigatorContent = () => {
   const { catalogVisibility } = useSelector((state) => state.ui);
   const theme = useTheme();
   const router = useRouter();
-  const currentPath = useMemo(() => (router.asPath || '').split('?')[0], [router.asPath]);
+  const currentPath = useMemo(() => router.asPath || '/', [router.asPath]);
   const [navigatorExtensions, setNavigatorExtensions] = useState(() =>
     ExtensionPointSchemaValidator('navigator')(),
   );
@@ -221,6 +257,9 @@ const NavigatorContent = () => {
   const [providerUiAccessControl, setProviderUiAccessControl] =
     useState<ProviderUiAccessControl | null>(null);
   const [versionDetail, setVersionDetail] = useState(defaultVersionDetail);
+  const { pinnedItemIds, togglePin, isPinned } = usePinnedNavItems();
+  const mainNavItemRefs = useRef<Map<string, HTMLElement>>(new Map());
+  const mainNavPinRefs = useRef<Map<string, HTMLButtonElement>>(new Map());
   const navigatorComponents = useMemo(() => {
     if (!providerUiAccessControl) {
       return [];
@@ -234,6 +273,43 @@ const NavigatorContent = () => {
       currentPath,
     });
   }, [providerUiAccessControl, catalogVisibility, currentPath, meshAdapters, theme]);
+
+  const leafItems = useMemo(
+    () => getLeafNavigatorItems(navigatorComponents),
+    [navigatorComponents],
+  );
+
+  const leafItemsById = useMemo(() => {
+    const map = new Map();
+    for (const item of leafItems) {
+      map.set(item.id, item);
+    }
+    return map;
+  }, [leafItems]);
+
+  const resolvedPinnedItems = useMemo(() => {
+    const resolved = [];
+    for (const id of pinnedItemIds) {
+      const item = leafItemsById.get(id);
+      if (item) {
+        resolved.push(item);
+      }
+    }
+    return resolved;
+  }, [pinnedItemIds, leafItemsById]);
+
+  const parentIdByItemId = useMemo(
+    () => buildParentIdMap(navigatorComponents),
+    [navigatorComponents],
+  );
+  const restoreFocusAfterLastRemoved = (removedId: string) =>
+    restoreFocusToMainNav({
+      removedId,
+      parentIdByItemId,
+      openItems,
+      itemRefs: mainNavItemRefs.current,
+      pinRefs: mainNavPinRefs.current,
+    });
 
   const isMobile = useMediaQuery(theme.breakpoints.down('sm'));
 
@@ -478,7 +554,7 @@ const NavigatorContent = () => {
           return null;
         }
 
-        const isActive = currentPath === href;
+        const isActive = isRouteActive(currentPath, href);
         const childExtensions = renderNavigatorExtensions(subItems, depth + 1);
 
         return (
@@ -529,7 +605,7 @@ const NavigatorContent = () => {
                 alt={`${name} icon`}
                 style={{
                   width: '20px',
-                  filter: currentPath === href ? activeIconFilter : '',
+                  filter: isRouteActive(currentPath, href) ? activeIconFilter : '',
                 }}
               />
             </MainListIcon>
@@ -578,11 +654,22 @@ const NavigatorContent = () => {
               return null;
             }
 
-            const isActive = currentPath === hrefc;
+            const isActive = isRouteActive(currentPath, hrefc);
+            const isPinnableChild =
+              Boolean(linkc) &&
+              Boolean(hrefc) &&
+              (!childrenc || childrenc.length === 0) &&
+              showc !== false;
 
             return (
-              <div key={idc}>
+              <NavRowWrapper
+                key={idc}
+                show={showc}
+                data-nav-row-wrapper
+                data-testid={`nav-row-${idc}`}
+              >
                 <ListItemComponent
+                  ref={setElementMapRef(mainNavItemRefs, idc)}
                   {...(isLifecycleGroup
                     ? {
                         component: 'a',
@@ -608,8 +695,17 @@ const NavigatorContent = () => {
                 >
                   {linkContent(iconc, titlec, hrefc, false, isDrawerCollapsed)}
                 </ListItemComponent>
+                {!isDrawerCollapsed && isPinnableChild && (
+                  <PinToggleButton
+                    ref={setElementMapRef(mainNavPinRefs, idc)}
+                    id={idc}
+                    title={titlec}
+                    pinned={isPinned(idc)}
+                    onToggle={togglePin}
+                  />
+                )}
                 {renderChildren(idname, childrenc, depth + 1)}
-              </div>
+              </NavRowWrapper>
             );
           },
         )}
@@ -621,7 +717,9 @@ const NavigatorContent = () => {
     const updatedIcon =
       React.isValidElement(iconc) && typeof iconc.type !== 'string'
         ? React.cloneElement(iconc, {
-            fill: currentPath === hrefc ? theme.palette.icon.brand : theme.palette.common.white,
+            fill: isRouteActive(currentPath, hrefc)
+              ? theme.palette.icon.brand
+              : theme.palette.common.white,
           })
         : iconc;
     let linkContent = (
@@ -690,6 +788,17 @@ const NavigatorContent = () => {
   const Menu = (
     <>
       <HideScrollbar disablePadding>
+        {providerUiAccessControl && (
+          <NavigatorFavorites
+            resolvedPinnedItems={resolvedPinnedItems}
+            isDrawerCollapsed={isDrawerCollapsed}
+            hoveredId={hoveredId}
+            setHoveredId={setHoveredId}
+            currentPath={currentPath}
+            onTogglePin={togglePin}
+            onRestoreFocusAfterLastRemoved={restoreFocusAfterLastRemoved}
+          />
+        )}
         {navigatorComponents.map(
           ({
             id: childId,
@@ -704,13 +813,20 @@ const NavigatorContent = () => {
             permissionKey,
           }) => {
             const hasChildren = Array.isArray(children) && children.length > 0;
+            const isPinnable = !hasChildren && Boolean(link) && Boolean(href) && show !== false;
             return (
-              <RootDiv key={childId}>
+              <NavRowWrapper
+                key={childId}
+                show={show}
+                data-nav-row-wrapper
+                data-testid={`nav-row-${childId}`}
+              >
                 <SideBarListItem
+                  ref={setElementMapRef(mainNavItemRefs, childId)}
                   dense
                   key={childId}
                   link={!!link}
-                  isActive={currentPath === href}
+                  isActive={isRouteActive(currentPath, href)}
                   isShow={!show}
                   onClick={() => {
                     // Leaf items navigate via their link; there is nothing to expand/collapse,
@@ -767,6 +883,15 @@ const NavigatorContent = () => {
                     />
                   )}
                 </SideBarListItem>
+                {!isDrawerCollapsed && isPinnable && (
+                  <PinToggleButton
+                    ref={setElementMapRef(mainNavPinRefs, childId)}
+                    id={childId}
+                    title={title}
+                    pinned={isPinned(childId)}
+                    onToggle={togglePin}
+                  />
+                )}
                 <Collapse
                   in={openItems.includes(childId)}
                   style={{
@@ -776,7 +901,7 @@ const NavigatorContent = () => {
                 >
                   {renderChildren(childId, children, 1)}
                 </Collapse>
-              </RootDiv>
+              </NavRowWrapper>
             );
           },
         )}
