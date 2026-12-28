@@ -45,6 +45,9 @@ func (h *Handler) grafanaClientForConnection(token string, connectionID uuid.UUI
 	if connection.Kind != "grafana" {
 		return nil, connection, http.StatusBadRequest, ErrInvalidConnectionKind(connection.Kind, "grafana")
 	}
+	if err := telemetryConnectionStatusError(connection); err != nil {
+		return nil, connection, http.StatusConflict, err
+	}
 
 	baseURL, _ := connection.Metadata["url"].(string)
 	secret := ""
@@ -60,6 +63,16 @@ func (h *Handler) grafanaClientForConnection(token string, connectionID uuid.UUI
 		}
 	}
 	return grafana.New(baseURL, secret, h.log), connection, http.StatusOK, nil
+}
+
+// telemetryConnectionStatusError enforces that telemetry only uses connections
+// whose status is connected. Telemetry must not read credentials or make
+// upstream requests for registered, disconnected, or maintenance connections.
+func telemetryConnectionStatusError(connection *connections.Connection) error {
+	if connection.Status == connections.CONNECTED {
+		return nil
+	}
+	return ErrTelemetryConnectionNotConnected(connection.Status)
 }
 
 // maxTelemetryPayloadSize bounds request bodies accepted by telemetry
@@ -421,6 +434,10 @@ func (h *Handler) GrafanaTelemetryPinnedBoardsHandler(w http.ResponseWriter, req
 	}
 	if connection.Kind != "grafana" {
 		writeMeshkitError(w, ErrInvalidConnectionKind(connection.Kind, "grafana"), http.StatusBadRequest)
+		return
+	}
+	if err := telemetryConnectionStatusError(connection); err != nil {
+		writeMeshkitError(w, err, http.StatusConflict)
 		return
 	}
 

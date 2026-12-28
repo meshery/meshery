@@ -47,6 +47,9 @@ func (h *Handler) prometheusTelemetryClientForConnection(token string, connectio
 	if connection.Kind != "prometheus" {
 		return nil, connection, http.StatusBadRequest, ErrInvalidConnectionKind(connection.Kind, "prometheus")
 	}
+	if err := telemetryConnectionStatusError(connection); err != nil {
+		return nil, connection, http.StatusConflict, err
+	}
 
 	baseURL, _ := connection.Metadata["url"].(string)
 	secret := ""
@@ -429,6 +432,10 @@ func (h *Handler) PrometheusTelemetryPanelsHandler(w http.ResponseWriter, req *h
 	}
 	if connection.Kind != "prometheus" {
 		writeMeshkitError(w, ErrInvalidConnectionKind(connection.Kind, "prometheus"), http.StatusBadRequest)
+		return
+	}
+	if err := telemetryConnectionStatusError(connection); err != nil {
+		writeMeshkitError(w, err, http.StatusConflict)
 		return
 	}
 

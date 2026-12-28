@@ -42,7 +42,7 @@ func TestGrafanaPinnedBoardsValidateBeforeSaving(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			id := uuid.Must(uuid.NewV4())
 			original := []grafana.PinnedBoard{{UID: "", Title: "Old invalid"}, {UID: "first", Title: "First"}}
-			conn := &connections.Connection{Kind: "grafana", Metadata: core.Map{grafana.MetadataPinnedBoardsKey: original, "url": "https://grafana.example"}}
+			conn := &connections.Connection{Kind: "grafana", Status: connections.CONNECTED, Metadata: core.Map{grafana.MetadataPinnedBoardsKey: original, "url": "https://grafana.example"}}
 			provider := &pinSaveProvider{telemetrySpyProvider: newTelemetrySpyProvider()}
 			provider.getConnectionFn = func(string, core.Uuid) (*connections.Connection, int, error) { return conn, 200, nil }
 			h := &Handler{log: newTestLogger(t)}

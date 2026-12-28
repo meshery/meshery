@@ -51,11 +51,11 @@ func TestTelemetryHandlers_NilAndOversizedBody(t *testing.T) {
 
 	promProvider := newTelemetrySpyProvider()
 	promProvider.getConnectionFn = func(_ string, id core.Uuid) (*connections.Connection, int, error) {
-		return &connections.Connection{ID: id, Kind: "prometheus", Name: "prom"}, http.StatusOK, nil
+		return &connections.Connection{ID: id, Kind: "prometheus", Name: "prom", Status: connections.CONNECTED}, http.StatusOK, nil
 	}
 	grafProvider := newTelemetrySpyProvider()
 	grafProvider.getConnectionFn = func(_ string, id core.Uuid) (*connections.Connection, int, error) {
-		return &connections.Connection{ID: id, Kind: "grafana", Name: "graf"}, http.StatusOK, nil
+		return &connections.Connection{ID: id, Kind: "grafana", Name: "graf", Status: connections.CONNECTED}, http.StatusOK, nil
 	}
 
 	h := &Handler{}

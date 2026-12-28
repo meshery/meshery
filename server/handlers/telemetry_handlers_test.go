@@ -399,9 +399,10 @@ func TestTelemetryPingHandlers_NilSystemID_DoesNotPanic(t *testing.T) {
 	provider := newTelemetrySpyProvider()
 	provider.getConnectionFn = func(_ string, _ core.Uuid) (*connections.Connection, int, error) {
 		return &connections.Connection{
-			ID:   connUUID,
-			Kind: "grafana",
-			Name: "test-grafana",
+			ID:     connUUID,
+			Kind:   "grafana",
+			Name:   "test-grafana",
+			Status: connections.CONNECTED,
 		}, http.StatusOK, nil
 	}
 
@@ -421,9 +422,10 @@ func TestTelemetryPingHandlers_NilSystemID_DoesNotPanic(t *testing.T) {
 	promProvider := newTelemetrySpyProvider()
 	promProvider.getConnectionFn = func(_ string, _ core.Uuid) (*connections.Connection, int, error) {
 		return &connections.Connection{
-			ID:   connUUID,
-			Kind: "prometheus",
-			Name: "test-prometheus",
+			ID:     connUUID,
+			Kind:   "prometheus",
+			Name:   "test-prometheus",
+			Status: connections.CONNECTED,
 		}, http.StatusOK, nil
 	}
 	pReq := httptest.NewRequest(http.MethodGet, "/api/telemetry/prometheus/"+connID+"/ping", nil)
@@ -724,6 +726,7 @@ func TestGrafanaTelemetryQueryRange_SurfacesResolvedDatasourceRetryError(t *test
 					ID:       connUUID,
 					Name:     "test-grafana",
 					Kind:     "grafana",
+					Status:   connections.CONNECTED,
 					Metadata: core.Map{"url": grafanaSrv.URL},
 				}, http.StatusOK, nil
 			}
