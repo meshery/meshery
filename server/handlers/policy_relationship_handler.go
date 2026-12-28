@@ -659,7 +659,9 @@ func dehydratePatternV1beta1(design *pattern.PatternFile) {
 		comp.Component.Schema = ""
 		comp.Capabilities = nil
 		if comp.Model != nil {
-			comp.ModelReference = comp.Model.ToReference()
+			if ref := comp.Model.ToReference(); ref.Name != "" {
+				comp.ModelReference = ref
+			}
 		}
 		comp.Model = nil
 	}
@@ -695,8 +697,15 @@ func addedComponentModelKey(cmp component.ComponentDefinition) componentModelKey
 			modelVersion: ver,
 		}
 	}
+	// Use ModelReference.Model.Version (the registrant model version queried by
+	// ComponentFilter.Version) rather than ModelReference.Version (schema version).
+	ver := cmp.ModelReference.Model.Version
+	if ver == "*" {
+		ver = ""
+	}
 	return componentModelKey{
-		modelName: cmp.ModelReference.Name,
+		modelName:    cmp.ModelReference.Name,
+		modelVersion: ver,
 	}
 }
 
@@ -746,7 +755,11 @@ func lookupAddedComponents(
 			if len(kinds) < 2 {
 				continue
 			}
-			cached.Entities, _, _, _ = reg.GetEntitiesMemoized(batchFilter, registryCache)
+			var err error
+			cached.Entities, _, _, err = reg.GetEntitiesMemoized(batchFilter, registryCache)
+			if err != nil {
+				continue
+			}
 		}
 		entities := cached.Entities
 		idx := &batchedModelIndex{
@@ -772,15 +785,19 @@ func lookupAddedComponents(
 	for i, cmp := range added {
 		mk := modelKeys[i]
 		if idx, ok := batched[mk]; ok {
+			var matched interface{}
 			if cmp.Component.Version != "" {
-				results[i] = idx.byKindAndVersion[componentKindVersionKey{
+				matched = idx.byKindAndVersion[componentKindVersionKey{
 					kind:       cmp.Component.Kind,
 					apiVersion: cmp.Component.Version,
 				}]
 			} else {
-				results[i] = idx.byKindOnly[cmp.Component.Kind]
+				matched = idx.byKindOnly[cmp.Component.Kind]
 			}
-			continue
+			if matched != nil {
+				results[i] = matched
+				continue
+			}
 		}
 
 		compFilter := &regv1beta1.ComponentFilter{

@@ -2679,4 +2679,53 @@ func TestDehydratePatternV1beta1(t *testing.T) {
 	assert.Equal(t, "kubernetes", comp.ModelReference.Name)
 	assert.Equal(t, "Kubernetes", comp.ModelReference.DisplayName)
 	assert.Equal(t, "1.0.0", comp.ModelReference.Version)
+
+	sparse := &component.ComponentDefinition{
+		Component:      component.Component{Kind: "Job", Schema: `{}`},
+		Model:          &model.ModelDefinition{DisplayName: "SparseOnly"},
+		ModelReference: model.ModelReference{Name: "preserved-model", Version: "2.0.0"},
+	}
+	dehydratePatternV1beta1(&pattern.PatternFile{Components: []*component.ComponentDefinition{sparse}})
+	assert.Nil(t, sparse.Model)
+	assert.Equal(t, "preserved-model", sparse.ModelReference.Name)
+	assert.Equal(t, "2.0.0", string(sparse.ModelReference.Version))
+}
+
+func TestLookupAddedComponents_BatchMissFallsBackToSingleQuery(t *testing.T) {
+	t.Parallel()
+
+	rm, _ := newTestRegistryManager(t)
+	seedTestComponent(t, rm)      // Job (batch/v1, kubernetes)
+	seedNamespaceComponent(t, rm) // Namespace (v1, kubernetes)
+
+	cache := &registry.RegistryEntityCache{}
+	initial := []component.ComponentDefinition{
+		{Component: component.Component{Kind: "Job", Version: "batch/v1"}, ModelReference: model.ModelReference{Name: "kubernetes"}},
+		{Component: component.Component{Kind: "Namespace", Version: "v1"}, ModelReference: model.ModelReference{Name: "kubernetes"}},
+	}
+	got := lookupAddedComponents(rm, initial, cache)
+	require.Len(t, got, 2)
+	require.NotNil(t, got[0])
+	require.NotNil(t, got[1])
+
+	// Register a new component after the model batch is already cached.
+	seedKubernetesComponent(t, rm, "ConfigMap")
+
+	// Reusing the stale model batch misses ConfigMap, so it must fall back to a per-component query.
+	followUp := []component.ComponentDefinition{
+		{Component: component.Component{Kind: "ConfigMap", Version: "v1"}, ModelReference: model.ModelReference{Name: "kubernetes"}},
+	}
+	followUpGot := lookupAddedComponents(rm, followUp, cache)
+	require.Len(t, followUpGot, 1)
+	resolved, ok := followUpGot[0].(*v1beta3comp.ComponentDefinition)
+	require.True(t, ok)
+	assert.Equal(t, "ConfigMap", resolved.Component.Kind)
+
+	// Also verify addedComponentModelKey preserves ModelReference.Model.Version and normalizes "*".
+	assert.Equal(t, componentModelKey{modelName: "kubernetes", modelVersion: "1.28.0"}, addedComponentModelKey(component.ComponentDefinition{
+		ModelReference: model.ModelReference{Name: "kubernetes", Model: model.Model{Version: "1.28.0"}},
+	}))
+	assert.Equal(t, componentModelKey{modelName: "kubernetes", modelVersion: ""}, addedComponentModelKey(component.ComponentDefinition{
+		ModelReference: model.ModelReference{Name: "kubernetes", Model: model.Model{Version: "*"}},
+	}))
 }
