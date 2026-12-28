@@ -1614,6 +1614,14 @@ func (h *Handler) ExportModel(rw http.ResponseWriter, r *http.Request) {
 	if outputFormat == "" {
 		outputFormat = "json"
 	}
+	if outputFormat != "json" && outputFormat != "yaml" {
+		writeJSONError(rw, fmt.Sprintf("invalid outputFormat %q: expected \"json\" or \"yaml\"", outputFormat), http.StatusBadRequest)
+		return
+	}
+	if fileTypes != "oci" && fileTypes != "tar" {
+		writeJSONError(rw, fmt.Sprintf("invalid fileType %q: expected \"oci\" or \"tar\"", fileTypes), http.StatusBadRequest)
+		return
+	}
 	hasComponents, err := parseOptionalBoolQueryParam(r, "components", true)
 	if err != nil {
 		writeMeshkitError(rw, err, http.StatusBadRequest)

@@ -352,6 +352,78 @@ func TestExportModel_OCI(t *testing.T) {
 	assert.NotEmpty(t, rw.Body.Bytes())
 }
 
+func TestExportModelValidatesFormatAndFileType(t *testing.T) {
+	t.Run("rejects invalid output format", func(t *testing.T) {
+		for _, query := range []string{"outputFormat=yml", "output_format=JSON"} {
+			t.Run(query, func(t *testing.T) {
+				rm, _ := newTestRegistryDB(t)
+				seedTestExportModel(t, rm, "model")
+				log, err := logger.New("component_handler_test", logger.Options{})
+				require.NoError(t, err)
+				h := &Handler{registryManager: rm, log: log}
+				req := httptest.NewRequest(http.MethodGet, "/api/registry/export?name=model&"+query, nil)
+				rw := httptest.NewRecorder()
+
+				h.ExportModel(rw, req)
+
+				assert.Equal(t, http.StatusBadRequest, rw.Code)
+				assert.Contains(t, rw.Header().Get("Content-Type"), "application/json")
+				var body map[string]json.RawMessage
+				require.NoError(t, json.Unmarshal(rw.Body.Bytes(), &body))
+				assert.Contains(t, rw.Body.String(), "outputFormat")
+			})
+		}
+	})
+
+	t.Run("rejects invalid file type", func(t *testing.T) {
+		for _, query := range []string{"fileType=zip", "file_type=OCI"} {
+			t.Run(query, func(t *testing.T) {
+				rm, _ := newTestRegistryDB(t)
+				seedTestExportModel(t, rm, "model")
+				log, err := logger.New("component_handler_test", logger.Options{})
+				require.NoError(t, err)
+				h := &Handler{registryManager: rm, log: log}
+				req := httptest.NewRequest(http.MethodGet, "/api/registry/export?name=model&"+query, nil)
+				rw := httptest.NewRecorder()
+
+				h.ExportModel(rw, req)
+
+				assert.Equal(t, http.StatusBadRequest, rw.Code)
+				assert.Contains(t, rw.Header().Get("Content-Type"), "application/json")
+				var body map[string]json.RawMessage
+				require.NoError(t, json.Unmarshal(rw.Body.Bytes(), &body))
+				assert.Contains(t, rw.Body.String(), "fileType")
+			})
+		}
+	})
+
+	t.Run("accepts supported combinations", func(t *testing.T) {
+		for _, format := range []string{"json", "yaml"} {
+			for _, fileType := range []string{"oci", "tar"} {
+				t.Run(format+"/"+fileType, func(t *testing.T) {
+					rm, _ := newTestRegistryDB(t)
+					seedTestExportModel(t, rm, "valid-export-model")
+					log, err := logger.New("component_handler_test", logger.Options{})
+					require.NoError(t, err)
+					h := &Handler{registryManager: rm, log: log}
+
+					req := httptest.NewRequest(http.MethodGet, "/api/registry/export?name=valid-export-model&outputFormat="+format+"&fileType="+fileType, nil)
+					rw := httptest.NewRecorder()
+					h.ExportModel(rw, req)
+
+					assert.Equal(t, http.StatusOK, rw.Code)
+					assert.NotEmpty(t, rw.Body.Bytes())
+					if fileType == "oci" {
+						assert.Equal(t, "application/x-tar", rw.Header().Get("Content-Type"))
+					} else {
+						assert.Equal(t, "application/gzip", rw.Header().Get("Content-Type"))
+					}
+				})
+			}
+		}
+	})
+}
+
 // exportedModelName reads the model name from the model.json inside a
 // tar.gz export response.
 func exportedModelName(t *testing.T, rw *httptest.ResponseRecorder) string {
