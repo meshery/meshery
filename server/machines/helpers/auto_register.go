@@ -285,7 +285,7 @@ func (arh *AutoRegistrationHelper) handleRegistration(sysID *core.Uuid, data mod
 			}
 
 			connectionPayload, id := getConnectionPayload(connType, data.Obj.KubernetesResourceMeta.Name, data.Obj.ID, url, userID, &connectionDef, connMetadata)
-			stored, err := storedConnection(data.MeshsyncDataHandler.Provider, data.MeshsyncDataHandler.Token, id)
+			stored, err := storedConnection(data.Handler.Provider, data.Handler.Token, id)
 			if err != nil {
 				if arh.log != nil {
 					arh.log.Error(ErrAutoRegister(err, connType))
