@@ -49,17 +49,20 @@ func TestServerLoadBalancerNotes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	ingress := func(entries ...any) map[string]any { return map[string]any{"ingress": entries} }
 	for name, tc := range map[string]struct {
-		ingress map[string]any
-		want    string
+		loadBalancer map[string]any
+		want         string
 	}{
-		"ip and ipMode": {map[string]any{"ip": "203.0.113.7", "ipMode": "VIP"}, "203.0.113.7"},
-		"hostname":      {map[string]any{"hostname": "lb.example.com"}, "lb.example.com"},
-		"neither":       {map[string]any{"ipMode": "VIP"}, ""},
+		"ip and ipMode": {ingress(map[string]any{"ip": "203.0.113.7", "ipMode": "VIP"}), "203.0.113.7"},
+		"hostname":      {ingress(map[string]any{"hostname": "lb.example.com"}), "lb.example.com"},
+		"neither":       {ingress(map[string]any{"ipMode": "VIP"}), ""},
+		"pending":       {map[string]any{}, ""},
+		"empty ingress": {ingress(), ""},
 	} {
 		t.Run(name, func(t *testing.T) {
 			var out strings.Builder
-			service := map[string]any{"status": map[string]any{"loadBalancer": map[string]any{"ingress": []any{tc.ingress}}}}
+			service := map[string]any{"status": map[string]any{"loadBalancer": tc.loadBalancer}}
 			if err := tmpl.Execute(&out, service); err != nil {
 				t.Fatal(err)
 			}
