@@ -104,6 +104,10 @@ Installation, troubleshooting and debugging of Meshery and its adapters
 
 {{< mesheryctl-command-table command="connection" >}}
 
+### Connection MeshSync
+
+{{< mesheryctl-command-table command="connection-meshsync" >}}
+
 ## Meshery Organization
 
 {{< mesheryctl-command-table command="organization" >}}

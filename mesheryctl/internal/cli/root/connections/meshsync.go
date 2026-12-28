@@ -1,24 +1,12 @@
-// Copyright Meshery Authors
-//
-// Licensed under the Apache License, Version 2.0 (the "License");
-// you may not use this file except in compliance with the License.
-// You may obtain a copy of the License at
-//
-//     http://www.apache.org/licenses/LICENSE-2.0
-//
-// Unless required by applicable law or agreed to in writing, software
-// distributed under the License is distributed on an "AS IS" BASIS,
-// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-// See the License for the specific language governing permissions and
-// limitations under the License.
-
 package connections
 
 import (
+	"encoding/json"
 	"fmt"
 	"net/url"
 	"strings"
 
+	"github.com/meshery/meshery/mesheryctl/internal/cli/pkg/api"
 	"github.com/meshery/meshery/mesheryctl/internal/cli/pkg/display"
 	mesheryctlflags "github.com/meshery/meshery/mesheryctl/internal/cli/pkg/flags"
 	"github.com/meshery/meshery/mesheryctl/pkg/utils"
@@ -26,7 +14,11 @@ import (
 	"github.com/spf13/cobra"
 )
 
-const meshsyncResourcesApiPath = "api/system/meshsync/resources"
+const (
+	meshsyncResourcesApiPath = "api/system/meshsync/resources"
+	k8sContextsApiPath       = "api/system/kubernetes/contexts"
+	k8sContextsPageSize      = 100
+)
 
 type meshsyncListFlags struct {
 	Count     bool     `json:"count" validate:"boolean"`
@@ -87,8 +79,12 @@ mesheryctl connection meshsync list --count
 		return mesheryctlflags.ValidateCmdFlags(cmd, &meshsyncListFlagsProvided)
 	},
 	RunE: func(cmd *cobra.Command, args []string) error {
+		clusterIDs, err := meshsyncClusterIDs()
+		if err != nil {
+			return err
+		}
 		data := display.DisplayDataAsync{
-			UrlPath:          meshsyncResourcesPath(meshsyncListFlagsProvided),
+			UrlPath:          meshsyncResourcesPath(meshsyncListFlagsProvided, clusterIDs),
 			DataType:         "resource",
 			Header:           []string{"ID", "Name", "Namespace", "Kind", "API Version"},
 			Page:             meshsyncListFlagsProvided.Page,
@@ -101,11 +97,37 @@ mesheryctl connection meshsync list --count
 	},
 }
 
-// meshsyncResourcesPath adds the filters as repeated query parameters
-// (kind=a&kind=b), which is how the server reads them; paging and search
-// are added by the pagination helper.
-func meshsyncResourcesPath(flags meshsyncListFlags) string {
-	query := url.Values{}
+// meshsyncClusterIDs returns the server IDs of the registered Kubernetes contexts
+// as a JSON array. The server lists only the resources of the clusterIds it is
+// sent, so like the UI the command asks for every cluster Meshery knows.
+func meshsyncClusterIDs() (string, error) {
+	ids := []string{}
+	for page := 0; ; page++ {
+		contexts, err := api.Fetch[models.MesheryK8sContextPage](fmt.Sprintf("%s?page=%d&pagesize=%d", k8sContextsApiPath, page, k8sContextsPageSize))
+		if err != nil {
+			return "", err
+		}
+		if contexts == nil || len(contexts.Contexts) == 0 {
+			break
+		}
+		for _, ctx := range contexts.Contexts {
+			if ctx != nil && ctx.KubernetesServerID != nil {
+				ids = append(ids, ctx.KubernetesServerID.String())
+			}
+		}
+		if (page+1)*k8sContextsPageSize >= contexts.TotalCount {
+			break
+		}
+	}
+	data, err := json.Marshal(ids)
+	return string(data), err
+}
+
+// meshsyncResourcesPath adds the clusters and the filters as query parameters,
+// repeated for each filter value (kind=a&kind=b) as the server reads them;
+// paging and search are added by the pagination helper.
+func meshsyncResourcesPath(flags meshsyncListFlags, clusterIDs string) string {
+	query := url.Values{"clusterIds": {clusterIDs}}
 	for _, kind := range flags.Kind {
 		query.Add("kind", kind)
 	}
@@ -114,9 +136,6 @@ func meshsyncResourcesPath(flags meshsyncListFlags) string {
 	}
 	for _, model := range flags.Model {
 		query.Add("model", model)
-	}
-	if len(query) == 0 {
-		return meshsyncResourcesApiPath
 	}
 	return meshsyncResourcesApiPath + "?" + query.Encode()
 }
