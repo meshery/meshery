@@ -84,9 +84,9 @@ func TestMeshsyncList(t *testing.T) {
 	for _, tt := range tests {
 		// Slice flags append on a reused command, so clear them per case.
 		clearFilters()
-		// One of the two contexts has no server ID yet and is left out.
-		httpmock.RegisterResponder("GET", utils.MesheryEndpoint+"/"+k8sContextsApiPath+"?page=0&pagesize=100", httpmock.NewStringResponder(200,
-			`{"totalCount":2,"contexts":[{"name":"kind","kubernetesServerId":"a1b2c3d4-0000-4000-8000-000000000001"},{"name":"new"}]}`))
+		// One of the two connections has no server ID yet and is left out.
+		httpmock.RegisterResponder("GET", utils.MesheryEndpoint+"/"+connectionApiPath+"?kind=kubernetes&pagesize=all", httpmock.NewStringResponder(200,
+			`{"connections":[{"name":"kind","metadata":{"kubernetesServerId":"a1b2c3d4-0000-4000-8000-000000000001"}},{"name":"new","metadata":{}}]}`))
 		utils.InvokeMesheryctlTestListCommand(t, update, ConnectionsCmd, []utils.MesheryListCommandTest{tt}, currDir, "connection")
 	}
 }

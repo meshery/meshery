@@ -11,14 +11,11 @@ import (
 	mesheryctlflags "github.com/meshery/meshery/mesheryctl/internal/cli/pkg/flags"
 	"github.com/meshery/meshery/mesheryctl/pkg/utils"
 	"github.com/meshery/meshery/server/models"
+	"github.com/meshery/schemas/models/v1beta3/connection"
 	"github.com/spf13/cobra"
 )
 
-const (
-	meshsyncResourcesApiPath = "api/system/meshsync/resources"
-	k8sContextsApiPath       = "api/system/kubernetes/contexts"
-	k8sContextsPageSize      = 100
-)
+const meshsyncResourcesApiPath = "api/system/meshsync/resources"
 
 type meshsyncListFlags struct {
 	Count     bool     `json:"count" validate:"boolean"`
@@ -97,26 +94,20 @@ mesheryctl connection meshsync list --count
 	},
 }
 
-// meshsyncClusterIDs returns the server IDs of the registered Kubernetes contexts
-// as a JSON array. The server lists only the resources of the clusterIds it is
-// sent, so like the UI the command asks for every cluster Meshery knows.
+// meshsyncClusterIDs returns the server IDs of the Kubernetes connections as a
+// JSON array. The server lists only the resources of the clusterIds it is sent,
+// so like the UI the command asks for every Kubernetes connection.
 func meshsyncClusterIDs() (string, error) {
+	page, err := api.Fetch[connection.ConnectionPage](connectionApiPath + "?kind=kubernetes&pagesize=all")
+	if err != nil {
+		return "", err
+	}
 	ids := []string{}
-	for page := 0; ; page++ {
-		contexts, err := api.Fetch[models.MesheryK8sContextPage](fmt.Sprintf("%s?page=%d&pagesize=%d", k8sContextsApiPath, page, k8sContextsPageSize))
-		if err != nil {
-			return "", err
-		}
-		if contexts == nil || len(contexts.Contexts) == 0 {
-			break
-		}
-		for _, ctx := range contexts.Contexts {
-			if ctx != nil && ctx.KubernetesServerID != nil {
-				ids = append(ids, ctx.KubernetesServerID.String())
+	if page != nil {
+		for _, c := range filterNonNilConnections(page.Connections) {
+			if id, ok := c.Metadata["kubernetesServerId"].(string); ok && id != "" {
+				ids = append(ids, id)
 			}
-		}
-		if (page+1)*k8sContextsPageSize >= contexts.TotalCount {
-			break
 		}
 	}
 	data, err := json.Marshal(ids)
