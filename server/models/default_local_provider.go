@@ -1048,7 +1048,7 @@ func (l *DefaultLocalProvider) FetchSmiResult(_ *http.Request, _, _, _, _ string
 }
 
 // PublishSmiResults - publishes results to the provider backend synchronously
-func (l *DefaultLocalProvider) PublishSmiResults(result *SmiResult) (string, error) {
+func (l *DefaultLocalProvider) PublishSmiResults(_ string, result *SmiResult) (string, error) {
 	key := uuid.Must(uuid.NewV4())
 	result.ID = key
 	data, err := json.Marshal(result)

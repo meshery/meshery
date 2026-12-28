@@ -57,8 +57,10 @@ main() {
    export BATS_LIB_PATH="$(pwd)/helpers/bats-libs"
    export BATS_TEST_DIRNAME=""
 
-   # Tests read and write files in TEMP_DATA_DIR, so don't reuse one set by the caller
-   unset TEMP_DATA_DIR
+   # Own the directory for this run; never delete a caller-provided path.
+   temp_data_dir=$(mktemp -d) || exit 1
+   export TEMP_DATA_DIR="$temp_data_dir"
+   trap 'rm -rf -- "$temp_data_dir"' EXIT
 
    # Run suite setup
    source ./setup_suite.bash
@@ -84,8 +86,6 @@ main() {
    fi
 
    test_result=$?
-
-   # Run suite teardown (always)
 
    exit $test_result
 }

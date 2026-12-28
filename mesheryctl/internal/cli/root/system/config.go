@@ -402,6 +402,16 @@ func init() {
 	configCmd.AddCommand(availableSubcommands...)
 }
 
+// chooseContextIndex validates a 1-based user choice against the number of
+// available contexts and returns the 0-based slice index. It returns an
+// error if choice is outside [1, numContexts].
+func chooseContextIndex(choice, numContexts int) (int, error) {
+	if choice < 1 || choice > numContexts {
+		return 0, fmt.Errorf("choice must be between 1 and %d, got %d", numContexts, choice)
+	}
+	return choice - 1, nil
+}
+
 // Given the token path, get the context and set the token in the chosen context
 func setToken() error {
 	utils.Log.Debugf("Token path: %s", utils.TokenFlag)
@@ -424,7 +434,11 @@ func setToken() error {
 		if err != nil {
 			return ErrSetCurrentContext(fmt.Errorf("error reading input: %s", err.Error()))
 		}
-		choosenCtx = contexts[choice-1]
+		idx, err := chooseContextIndex(choice, len(contexts))
+		if err != nil {
+			return ErrSetCurrentContext(err)
+		}
+		choosenCtx = contexts[idx]
 	}
 
 	utils.Log.Debugf("Chosen context : %s out of the %d available contexts", choosenCtx, len(contexts))

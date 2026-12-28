@@ -12,6 +12,7 @@ import (
 	"github.com/meshery/meshery/mesheryctl/pkg/utils"
 	meshkiterrors "github.com/meshery/meshkit/errors"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	"gopkg.in/yaml.v3"
 )
 
@@ -70,13 +71,7 @@ func Test_Given_OutputFormatter_When_Display_Then_Content_Is_Displayed_Without_E
 
 func Test_Given_JSONOutputFormatterSaver_With_Filepath_When_Save_Then_File_Is_Created(t *testing.T) {
 	utils.SetupMeshkitLoggerTesting(t, false)
-	tmpFile, err := os.CreateTemp("", "meshery_output_*.json")
-	assert.NoError(t, err)
-	tmpFilePath := tmpFile.Name()
-	_ = tmpFile.Close()
-	defer func() {
-		assert.NoError(t, os.Remove(tmpFilePath))
-	}()
+	tmpFilePath := filepath.Join(t.TempDir(), "output.json")
 
 	jsonFormatter := JSONOutputFormatter[testStruct]{
 		Data: data,
@@ -88,7 +83,7 @@ func Test_Given_JSONOutputFormatterSaver_With_Filepath_When_Save_Then_File_Is_Cr
 	}
 
 	saver := NewJSONOutputFormatterSaver(jsonFormatter).WithFilePath(tmpFilePath)
-	err = saver.Save()
+	err := saver.Save()
 	assert.NoError(t, err)
 
 	content, err := os.ReadFile(tmpFilePath)
@@ -119,20 +114,14 @@ func Test_Given_JSONOutputFormatterSaver_With_NoFilepath_When_Save_Then_Error_Is
 
 func Test_Given_YAMLOutputFormatterSaver_With_Filepath_When_Save_Then_File_Is_Created(t *testing.T) {
 	utils.SetupMeshkitLoggerTesting(t, false)
-	tmpFile, err := os.CreateTemp("", "meshery_output_*.yaml")
-	assert.NoError(t, err)
-	tmpFilePath := tmpFile.Name()
-	_ = tmpFile.Close()
-	defer func() {
-		assert.NoError(t, os.Remove(tmpFilePath))
-	}()
+	tmpFilePath := filepath.Join(t.TempDir(), "output.yaml")
 
 	yamlFormatter := YAMLOutputFormatter[testStruct]{
 		Data: data,
 	}
 
 	saver := NewYAMLOutputFormatterSaver(yamlFormatter).WithFilePath(tmpFilePath)
-	err = saver.Save()
+	err := saver.Save()
 	assert.NoError(t, err)
 
 	content, err := os.ReadFile(tmpFilePath)
@@ -174,7 +163,12 @@ func TestYAMLOutputFormatterSaver_Save_WriteError(t *testing.T) {
 
 func Test_Given_UnwritablePath_When_Save_Then_File_Error_Is_Reported_Once(t *testing.T) {
 	utils.SetupMeshkitLoggerTesting(t, false)
-	path := filepath.Join(t.TempDir(), "missing", "out")
+	parent := filepath.Join(t.TempDir(), "missing")
+	path := filepath.Join(parent, "out")
+	_, missing := os.Lstat(parent)
+	require.True(t, os.IsNotExist(missing))
+	var pathErr *os.PathError
+	require.ErrorAs(t, missing, &pathErr)
 
 	savers := map[string]OutputFormatterSaver[testStruct]{
 		"json": NewJSONOutputFormatterSaver(JSONOutputFormatter[testStruct]{Data: data}),
@@ -191,7 +185,8 @@ func Test_Given_UnwritablePath_When_Save_Then_File_Error_Is_Reported_Once(t *tes
 			err := saver.WithFilePath(path).Save()
 
 			assert.Equal(t, utils.ErrCreateFileCode, meshkiterrors.GetCode(err))
-			assert.ErrorContains(t, err, "open "+path)
+			assert.ErrorContains(t, err, path)
+			assert.ErrorContains(t, err, pathErr.Err.Error())
 			assert.ErrorContains(t, err, wrapMessages[format])
 			assert.Equal(t, 1, strings.Count(err.Error(), "Failed to create the file at path"), err.Error())
 		})

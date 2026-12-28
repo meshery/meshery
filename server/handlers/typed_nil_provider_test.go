@@ -57,6 +57,7 @@ func TestHandlers_NilAndTypedNilProvider(t *testing.T) {
 				name     string
 				req      *http.Request
 				wantBody string
+				wantMsg  string
 				invoke   func(w http.ResponseWriter, req *http.Request, p models.Provider)
 			}{
 				{
@@ -118,7 +119,8 @@ func TestHandlers_NilAndTypedNilProvider(t *testing.T) {
 				{
 					name:     "PerformConnectionAction/setMeshsyncMode",
 					req:      newReq(http.MethodPost, "/api/integrations/connections/"+connID.String()+"/actions", []byte(`{"action":"setMeshsyncMode"}`), idVars),
-					wantBody: "provider not initialized",
+					wantBody: ErrNilProviderCode,
+					wantMsg:  "Provider not initialized",
 					invoke: func(w http.ResponseWriter, req *http.Request, p models.Provider) {
 						h.PerformConnectionAction(w, req, nil, &models.User{}, p)
 					},
@@ -126,7 +128,8 @@ func TestHandlers_NilAndTypedNilProvider(t *testing.T) {
 				{
 					name:     "PerformConnectionAction/flushMeshsync",
 					req:      newReq(http.MethodPost, "/api/integrations/connections/"+connID.String()+"/actions", []byte(`{"action":"flushMeshsync"}`), idVars),
-					wantBody: "provider not initialized",
+					wantBody: ErrNilProviderCode,
+					wantMsg:  "Provider not initialized",
 					invoke: func(w http.ResponseWriter, req *http.Request, p models.Provider) {
 						h.PerformConnectionAction(w, req, nil, &models.User{}, p)
 					},
@@ -190,6 +193,9 @@ func TestHandlers_NilAndTypedNilProvider(t *testing.T) {
 					}
 					if !strings.Contains(rr.Body.String(), cc.wantBody) {
 						t.Fatalf("expected body to contain %q, got %s", cc.wantBody, rr.Body.String())
+					}
+					if cc.wantMsg != "" && !strings.Contains(rr.Body.String(), cc.wantMsg) {
+						t.Fatalf("expected body to contain %q, got %s", cc.wantMsg, rr.Body.String())
 					}
 				})
 			}
@@ -780,8 +786,11 @@ func TestIssue26982_PNamedNilAndTypedNilProvider(t *testing.T) {
 					if rr.Code != http.StatusInternalServerError {
 						t.Fatalf("expected status %d, got %d (body: %s)", http.StatusInternalServerError, rr.Code, rr.Body.String())
 					}
-					if !strings.Contains(rr.Body.String(), "provider not initialized") {
-						t.Fatalf("expected body to contain %q, got %s", "provider not initialized", rr.Body.String())
+					if !strings.Contains(rr.Body.String(), ErrNilProviderCode) {
+						t.Fatalf("expected body to contain %q, got %s", ErrNilProviderCode, rr.Body.String())
+					}
+					if !strings.Contains(rr.Body.String(), "Provider not initialized") {
+						t.Fatalf("expected body to contain %q, got %s", "Provider not initialized", rr.Body.String())
 					}
 				})
 			}

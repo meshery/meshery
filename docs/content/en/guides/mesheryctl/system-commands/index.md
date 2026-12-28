@@ -135,6 +135,8 @@ platform-appropriate health checks.
 | `mesheryctl system channel set <channel>` | Sets the channel for the current context. The channel is `stable`, `stable-<version>` (for example `stable-v0.9.2`), `edge`, or `edge-latest`. |
 | `mesheryctl system channel switch <channel>` | Sets the channel and redeploys Meshery on it. |
 
+Both `set` and `switch` require exactly one release channel argument.
+
 <a href="images/channel set.png"><img class="content-image" alt="mesheryctl system channel set" src="images/channel set.png" /></a>
 
 <a href="images/channel view.png"><img class="content-image" alt="mesheryctl system channel view" src="images/channel view.png" /></a>
