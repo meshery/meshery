@@ -327,11 +327,12 @@ export const getStatus = (status) => {
  * shown as "N/A" rather than a misleading 0.00 GiB.
  */
 export function formatMemoryGiB(memory?: string | null): string {
-  if (!memory?.trim()) {
+  const quantity = memory?.trim();
+  if (!quantity || !QUANTITY_PATTERN.test(quantity)) {
     return 'N/A';
   }
-  const bytes = parseRam(memory);
-  if (!bytes) {
+  const bytes = parseQuantityBytes(quantity);
+  if (!Number.isFinite(bytes)) {
     return 'N/A';
   }
   return `${(bytes / 1024 ** 3).toFixed(2)} GiB`;

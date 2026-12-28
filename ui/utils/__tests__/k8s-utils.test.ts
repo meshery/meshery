@@ -452,6 +452,11 @@ describe('formatMemoryGiB', () => {
     expect(formatMemoryGiB('8589934592')).toBe('8.00 GiB');
   });
 
+  it('formats valid zero quantities as GiB', () => {
+    expect(formatMemoryGiB('0')).toBe('0.00 GiB');
+    expect(formatMemoryGiB('0Ki')).toBe('0.00 GiB');
+  });
+
   it('returns N/A for missing values', () => {
     expect(formatMemoryGiB(undefined)).toBe('N/A');
     expect(formatMemoryGiB(null)).toBe('N/A');
