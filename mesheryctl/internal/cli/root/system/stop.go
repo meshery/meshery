@@ -328,7 +328,7 @@ func invokeDeleteCRs(ctx context.Context, client *meshkitkube.Client) error {
 	return ctx.Err()
 }
 
-// deleteCRs delete the specified CR instance in the clusters
+// deleteCR deletes the specified CR instance in the cluster
 func deleteCR(ctx context.Context, resourceName, instanceName string, client *meshkitkube.Client) error {
 	err := client.DynamicKubeClient.Resource(schema.GroupVersionResource{
 		Group:    v1alpha1.GroupVersion.Group,
@@ -341,7 +341,7 @@ func deleteCR(ctx context.Context, resourceName, instanceName string, client *me
 	return err
 }
 
-// invokeDeleteCRs is a wrapper of deleteCRD to delete CRDs (brokers and meshsyncs)
+// invokeDeleteCRDs is a wrapper of deleteCRD to delete CRDs (brokers and meshsyncs)
 func invokeDeleteCRDs(ctx context.Context) error {
 	if err := ctx.Err(); err != nil {
 		return err
@@ -361,6 +361,7 @@ func invokeDeleteCRDs(ctx context.Context) error {
 		}
 
 		utils.Log.Debug(err)
+		return ctx.Err()
 	}
 
 	if err = deleteCRD(ctx, brokerCRDName, client); err != nil {
@@ -384,7 +385,7 @@ func invokeDeleteCRDs(ctx context.Context) error {
 	return ctx.Err()
 }
 
-// deleteCRs delete the specified CRD in the clusters
+// deleteCRD deletes the specified CRD in the cluster
 func deleteCRD(ctx context.Context, name string, client *apiextension.Clientset) error {
 	err := client.ApiextensionsV1().CustomResourceDefinitions().Delete(ctx, name, metav1.DeleteOptions{})
 	if apierrors.IsNotFound(err) {
