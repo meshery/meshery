@@ -1,6 +1,6 @@
 //go:build darwin && cgo
 
-package model
+package outputfile
 
 /*
 #include <sys/types.h>

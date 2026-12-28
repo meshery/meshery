@@ -1,6 +1,6 @@
 //go:build !darwin && !freebsd && !openbsd && !netbsd && !dragonfly && !aix && !solaris
 
-package model
+package outputfile
 
 import "os"
 

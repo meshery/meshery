@@ -28,7 +28,6 @@ import (
 	"github.com/meshery/meshery/mesheryctl/internal/cli/root/config"
 	"github.com/meshery/meshery/mesheryctl/pkg/utils"
 	"github.com/meshery/meshery/server/models"
-	"github.com/meshery/meshkit/models/patterns"
 	pattern "github.com/meshery/schemas/models/v1beta3/design"
 
 	"github.com/spf13/cobra"
@@ -258,7 +257,7 @@ func readPatternFromFile(filePath string) (*pattern.PatternFile, error) {
 		return nil, utils.ErrFileRead(err)
 	}
 
-	patternFile, err := patterns.GetPatternFormat(string(fileContent))
+	patternFile, err := parsePatternForDeploy(string(fileContent))
 	if err != nil {
 		return nil, err
 	}

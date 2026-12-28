@@ -88,8 +88,11 @@ func TestPerformConnectionAction_NilProvider_ReturnsInternalServerError(t *testi
 	if rec.Code != http.StatusInternalServerError {
 		t.Fatalf("status = %d, want 500 for nil provider; body: %s", rec.Code, rec.Body.String())
 	}
-	if !strings.Contains(rec.Body.String(), "provider not initialized") {
-		t.Errorf("expected 'provider not initialized', got: %s", rec.Body.String())
+	if !strings.Contains(rec.Body.String(), ErrNilProviderCode) {
+		t.Errorf("expected error body to contain %q, got: %s", ErrNilProviderCode, rec.Body.String())
+	}
+	if !strings.Contains(rec.Body.String(), "Provider not initialized") {
+		t.Errorf("expected error body to contain %q, got: %s", "Provider not initialized", rec.Body.String())
 	}
 }
 
@@ -107,8 +110,11 @@ func TestPerformConnectionAction_FlushMeshsync_NilProvider_ReturnsInternalServer
 	if rec.Code != http.StatusInternalServerError {
 		t.Fatalf("status = %d, want 500 for nil provider; body: %s", rec.Code, rec.Body.String())
 	}
-	if !strings.Contains(rec.Body.String(), "provider not initialized") {
-		t.Errorf("expected 'provider not initialized', got: %s", rec.Body.String())
+	if !strings.Contains(rec.Body.String(), ErrNilProviderCode) {
+		t.Errorf("expected error body to contain %q, got: %s", ErrNilProviderCode, rec.Body.String())
+	}
+	if !strings.Contains(rec.Body.String(), "Provider not initialized") {
+		t.Errorf("expected error body to contain %q, got: %s", "Provider not initialized", rec.Body.String())
 	}
 }
 

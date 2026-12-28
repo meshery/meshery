@@ -423,7 +423,7 @@ export const MesheryApp = ({ Component, pageProps, relayEnvironment, emotionCach
             updateAbility();
           }
         } catch (err) {
-          console.log('There was an error fetching user keys:', err);
+          console.error('There was an error fetching user keys:', err);
         }
       }
     },
@@ -463,7 +463,7 @@ export const MesheryApp = ({ Component, pageProps, relayEnvironment, emotionCach
         setCurrentOrganization(organizationToSet);
       }
     } catch (err) {
-      console.log('There was an error fetching available orgs:', err);
+      console.error('There was an error fetching available orgs:', err);
     }
   }, [loadAbility, setCurrentOrganization, fetchOrganizations]);
 
@@ -480,7 +480,7 @@ export const MesheryApp = ({ Component, pageProps, relayEnvironment, emotionCach
         }
       }
     } catch (error) {
-      console.log(`there was an error fetching user config data: ${error}`);
+      console.error(`there was an error fetching user config data: ${error}`);
     }
   }, [dispatch, fetchSystemSync]);
 

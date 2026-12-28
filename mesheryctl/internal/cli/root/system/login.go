@@ -130,6 +130,9 @@ mesheryctl system login -p Meshery
 // from the server: a network failure, a connection closed before the response,
 // a failed TLS handshake, or an https endpoint served over plain HTTP.
 func isConnectionFailure(err error) bool {
+	if err == nil {
+		return false
+	}
 	var netErr net.Error
 	var certErr *tls.CertificateVerificationError
 	var recordErr tls.RecordHeaderError
@@ -138,7 +141,9 @@ func isConnectionFailure(err error) bool {
 		stderrors.Is(err, io.ErrUnexpectedEOF) ||
 		stderrors.Is(err, http.ErrSchemeMismatch) ||
 		stderrors.As(err, &certErr) ||
-		stderrors.As(err, &recordErr)
+		stderrors.As(err, &recordErr) ||
+		// net/http's errServerClosedIdle is unexported and does not wrap io.EOF.
+		err.Error() == "http: server closed idle connection"
 }
 
 func init() {
