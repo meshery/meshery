@@ -208,18 +208,19 @@ func (h *Handler) PrometheusTelemetryLabelsHandler(w http.ResponseWriter, req *h
 //
 // GET /api/telemetry/prometheus/{connectionID}/label_values?label=&match=
 func (h *Handler) PrometheusTelemetryLabelValuesHandler(w http.ResponseWriter, req *http.Request, _ *models.Preference, _ *models.User, p models.Provider) {
+	q := req.URL.Query()
+	label := strings.TrimSpace(q.Get("label"))
+	if label == "" {
+		writeMeshkitError(w, ErrRequestBody(fmt.Errorf("label query parameter is required")), http.StatusBadRequest)
+		return
+	}
+
 	token, _ := req.Context().Value(models.TokenCtxKey).(string)
 	connectionID := uuid.FromStringOrNil(mux.Vars(req)["connectionID"])
 
 	client, _, statusCode, err := h.prometheusTelemetryClientForConnection(token, connectionID, p)
 	if err != nil {
 		writeMeshkitError(w, err, statusCode)
-		return
-	}
-	q := req.URL.Query()
-	label := q.Get("label")
-	if strings.TrimSpace(label) == "" {
-		writeMeshkitError(w, ErrQueryGet("label"), http.StatusBadRequest)
 		return
 	}
 	values, err := client.LabelValues(req.Context(), label, q.Get("match"))

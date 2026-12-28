@@ -314,17 +314,18 @@ func (h *Handler) GrafanaTelemetryBoardsHandler(w http.ResponseWriter, req *http
 //
 // GET /api/telemetry/grafana/{connectionID}/boards/{uid}
 func (h *Handler) GrafanaTelemetryBoardHandler(w http.ResponseWriter, req *http.Request, _ *models.Preference, _ *models.User, p models.Provider) {
+	uid := strings.TrimSpace(mux.Vars(req)["uid"])
+	if uid == "" {
+		writeMeshkitError(w, ErrRequestBody(fmt.Errorf("board uid path parameter is required")), http.StatusBadRequest)
+		return
+	}
+
 	token, _ := req.Context().Value(models.TokenCtxKey).(string)
 	connectionID := uuid.FromStringOrNil(mux.Vars(req)["connectionID"])
 
 	client, _, statusCode, err := h.grafanaClientForConnection(token, connectionID, p)
 	if err != nil {
 		writeMeshkitError(w, err, statusCode)
-		return
-	}
-	uid := mux.Vars(req)["uid"]
-	if strings.TrimSpace(uid) == "" {
-		writeMeshkitError(w, ErrMissingRouteVariable("uid"), http.StatusBadRequest)
 		return
 	}
 	board, err := client.GetBoard(req.Context(), uid)
@@ -361,6 +362,13 @@ func (h *Handler) GrafanaTelemetryDatasourcesHandler(w http.ResponseWriter, req 
 //
 // GET /api/telemetry/grafana/{connectionID}/query_range?ds=&query=&start=&end=&step=
 func (h *Handler) GrafanaTelemetryQueryRangeHandler(w http.ResponseWriter, req *http.Request, _ *models.Preference, _ *models.User, p models.Provider) {
+	q := req.URL.Query()
+	dsUID := strings.TrimSpace(q.Get("ds"))
+	if dsUID == "" {
+		writeMeshkitError(w, ErrRequestBody(fmt.Errorf("ds query parameter is required")), http.StatusBadRequest)
+		return
+	}
+
 	token, _ := req.Context().Value(models.TokenCtxKey).(string)
 	connectionID := uuid.FromStringOrNil(mux.Vars(req)["connectionID"])
 
@@ -370,12 +378,6 @@ func (h *Handler) GrafanaTelemetryQueryRangeHandler(w http.ResponseWriter, req *
 		return
 	}
 
-	q := req.URL.Query()
-	dsUID := q.Get("ds")
-	if strings.TrimSpace(dsUID) == "" {
-		writeMeshkitError(w, ErrQueryGet("ds"), http.StatusBadRequest)
-		return
-	}
 	params := url.Values{}
 	params.Set("query", q.Get("query"))
 	params.Set("start", q.Get("start"))
