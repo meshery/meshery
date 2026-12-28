@@ -15,13 +15,15 @@
 package system
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/meshery/meshery/mesheryctl/internal/cli/pkg/api"
+	"github.com/meshery/meshery/mesheryctl/internal/cli/root/connections"
 	"io"
 	"os"
 	"os/exec"
-
-	"github.com/meshery/meshery/mesheryctl/internal/cli/pkg/api"
+	"time"
 
 	"github.com/meshery/meshery/mesheryctl/internal/cli/root/config"
 	"github.com/meshery/meshery/mesheryctl/pkg/utils"
@@ -200,6 +202,63 @@ mesheryctl system config aks
 	},
 }
 
+// createEKSConnection delegates the deprecated command to the shared EKS
+// connection workflow while preserving its existing prompts and registration.
+var createEKSConnection = func(ctx context.Context) error {
+	utils.Log.Info("Configuring Meshery to access EKS...")
+
+	var regionName, clusterName string
+
+	// Prompt user for AWS region name.
+	utils.Log.Info("Please enter the AWS region name:")
+	_, err := fmt.Scanf("%s", &regionName)
+	if err != nil {
+		utils.Log.Warnf("Error reading AWS region name: %v", err)
+		utils.Log.Info("Let's try again. Please enter the AWS region name:")
+		_, err = fmt.Scanf("%s", &regionName)
+		if err != nil {
+			return ErrSystemEksGetCredentials(
+				fmt.Errorf("error reading AWS region name: %w", err),
+			)
+		}
+	}
+
+	// Prompt user for EKS cluster name.
+	utils.Log.Info("Please enter the EKS cluster name:")
+	_, err = fmt.Scanf("%s", &clusterName)
+	if err != nil {
+		utils.Log.Warnf("Error reading EKS cluster name: %v", err)
+		utils.Log.Info("Let's try again. Please enter the EKS cluster name:")
+		_, err = fmt.Scanf("%s", &clusterName)
+		if err != nil {
+			return ErrSystemEksGetCredentials(
+				fmt.Errorf("error reading EKS cluster name: %w", err),
+			)
+		}
+	}
+
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	if requestedContext, err := utils.ProvisionEKSCluster(
+		ctx,
+		regionName,
+		clusterName,
+		utils.ConfigPath,
+	); err != nil {
+		if errors.Is(err, exec.ErrNotFound) {
+			return ErrSystemAwsCliNotFound(err)
+		}
+		return ErrSystemEksGetCredentials(
+			fmt.Errorf("error generating kubeconfig: %w", err),
+		)
+	} else {
+		utils.Log.Debugf("EKS configuration is written to: %s", utils.ConfigPath)
+		_, err := connections.RegisterEKSContext(utils.ConfigPath, requestedContext)
+		return err
+	}
+
+}
+
 var eksConfigCmd = &cobra.Command{
 	Use:   "eks",
 	Short: "Configure Meshery to use EKS cluster",
@@ -218,53 +277,7 @@ mesheryctl system config eks
 		return nil
 	},
 	RunE: func(cmd *cobra.Command, args []string) error {
-		eksCheck := exec.Command("aws", "--version")
-		eksCheck.Stdout = os.Stdout
-		eksCheck.Stderr = os.Stderr
-		err := eksCheck.Run()
-		if err != nil {
-			return ErrSystemAwsCliNotFound(fmt.Errorf("aws CLI not found. Please install AWS CLI and try again"))
-		}
-		utils.Log.Info("Configuring Meshery to access EKS...")
-		var regionName, clusterName string
-
-		// Prompt user for AWS region name
-		utils.Log.Info("Please enter the AWS region name:")
-		_, err = fmt.Scanf("%s", &regionName)
-		if err != nil {
-			utils.Log.Warn(fmt.Errorf("error reading AWS region name: %s", err.Error()))
-			utils.Log.Info("Let's try again. Please enter the AWS region name:")
-			_, err = fmt.Scanf("%s", &regionName)
-			if err != nil {
-				return ErrSystemEksGetCredentials(fmt.Errorf("error reading AWS region name: %w", err))
-			}
-		}
-
-		// Prompt user for AWS cluster name
-		utils.Log.Info("Please enter the AWS cluster name:")
-		_, err = fmt.Scanf("%s", &clusterName)
-		if err != nil {
-			utils.Log.Warn(fmt.Errorf("error reading AWS cluster name: %s", err.Error()))
-			utils.Log.Info("Let's try again. Please enter the AWS cluster name:")
-			_, err = fmt.Scanf("%s", &clusterName)
-			if err != nil {
-				return ErrSystemEksGetCredentials(fmt.Errorf("error reading AWS cluster name: %w", err))
-			}
-		}
-
-		// Build the aws CLI syntax to fetch cluster config in kubeconfig.yaml file
-		eksCmd := exec.Command("aws", "eks", "--region", regionName, "update-kubeconfig", "--name", clusterName, "--kubeconfig", utils.ConfigPath)
-		eksCmd.Stdout = os.Stdout
-		eksCmd.Stderr = os.Stderr
-		// Write EKS compatible config to the filesystem
-		err = eksCmd.Run()
-		if err != nil {
-			return ErrSystemEksGetCredentials(fmt.Errorf("error generating kubeconfig: %w", err))
-		}
-		utils.Log.Debugf("EKS configuration is written to: %s", utils.ConfigPath)
-
-		// set the token in the chosen context
-		return setToken()
+		return createEKSConnection(cmd.Context())
 	},
 }
 
@@ -389,6 +402,16 @@ func init() {
 	configCmd.AddCommand(availableSubcommands...)
 }
 
+// chooseContextIndex validates a 1-based user choice against the number of
+// available contexts and returns the 0-based slice index. It returns an
+// error if choice is outside [1, numContexts].
+func chooseContextIndex(choice, numContexts int) (int, error) {
+	if choice < 1 || choice > numContexts {
+		return 0, fmt.Errorf("choice must be between 1 and %d, got %d", numContexts, choice)
+	}
+	return choice - 1, nil
+}
+
 // Given the token path, get the context and set the token in the chosen context
 func setToken() error {
 	utils.Log.Debugf("Token path: %s", utils.TokenFlag)
@@ -411,7 +434,11 @@ func setToken() error {
 		if err != nil {
 			return ErrSetCurrentContext(fmt.Errorf("error reading input: %s", err.Error()))
 		}
-		choosenCtx = contexts[choice-1]
+		idx, err := chooseContextIndex(choice, len(contexts))
+		if err != nil {
+			return ErrSetCurrentContext(err)
+		}
+		choosenCtx = contexts[idx]
 	}
 
 	utils.Log.Debugf("Chosen context : %s out of the %d available contexts", choosenCtx, len(contexts))

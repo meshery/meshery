@@ -33,7 +33,7 @@ func (h *Handler) grafanaClientForConnection(token string, connectionID uuid.UUI
 		return nil, nil, http.StatusBadRequest, models.ErrInvalidUUID(fmt.Errorf("connectionID must be a valid UUID"))
 	}
 	if isNilProvider(p) {
-		return nil, nil, http.StatusInternalServerError, errors.New("provider not initialized")
+		return nil, nil, http.StatusInternalServerError, ErrNilProvider()
 	}
 	connection, statusCode, err := p.GetConnectionByID(token, connectionID)
 	if err != nil {
@@ -104,8 +104,7 @@ func (h *Handler) GrafanaTelemetryPingHandler(w http.ResponseWriter, req *http.R
 		writeJSONError(w, "user unauthorized", http.StatusUnauthorized)
 		return
 	}
-	if isNilProvider(p) {
-		writeJSONError(w, "provider not initialized", http.StatusInternalServerError)
+	if !h.requireProvider(w, p) {
 		return
 	}
 	token, _ := req.Context().Value(models.TokenCtxKey).(string)
@@ -200,7 +199,7 @@ func (h *Handler) GrafanaTelemetryBoardsHandler(w http.ResponseWriter, req *http
 	}
 	boards, err := client.SearchBoards(req.Context(), req.URL.Query().Get("search"))
 	if err != nil {
-		writeMeshkitError(w, ErrTelemetryGrafana(err, "board search"), http.StatusBadGateway)
+		writeMeshkitError(w, ErrTelemetryGrafana(err, grafanaBoardSearchOp), http.StatusBadGateway)
 		return
 	}
 	h.writeJSON(w, boards)
@@ -407,8 +406,7 @@ func (h *Handler) GrafanaTelemetryPinnedBoardsHandler(w http.ResponseWriter, req
 		writeMeshkitError(w, invalidID, http.StatusBadRequest)
 		return
 	}
-	if isNilProvider(p) {
-		writeJSONError(w, "provider not initialized", http.StatusInternalServerError)
+	if !h.requireProvider(w, p) {
 		return
 	}
 

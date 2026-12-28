@@ -60,6 +60,7 @@ import {
 } from './MesheryPatterns.columns';
 import { buildDesignLifecycleHandlers } from './design-lifecycle-handlers';
 import { createPatternsActions } from './patterns-actions';
+import { useDesignView } from './useDesignView';
 
 function MesheryPatterns({
   disableCreateImportDesignButton = false,
@@ -112,7 +113,17 @@ function MesheryPatterns({
   const [selectedRowData, setSelectedRowData] = useState(null);
   const [selectedPattern, setSelectedPattern] = useState(resetSelectedPattern());
   const [meshModels, setMeshModels] = useState([]);
-  const [selectedFilters, setSelectedFilters] = useState(initialFilters);
+  const [selectedFilters, setSelectedFilters] = useState(() => ({
+    ...initialFilters,
+    visibility: visibilityFilter || 'All',
+  }));
+
+  useEffect(() => {
+    setSelectedFilters((prev) => {
+      const nextVisibility = visibilityFilter || 'All';
+      return prev.visibility === nextVisibility ? prev : { ...prev, visibility: nextVisibility };
+    });
+  }, [visibilityFilter]);
   const [canPublishPattern, setCanPublishPattern] = useState(false);
   const [publishSchema, setPublishSchema] = useState({});
   const [infoModal, setInfoModal] = useState({
@@ -121,8 +132,7 @@ function MesheryPatterns({
     selectedResource: {},
   });
   const [isSearchExpanded, setIsSearchExpanded] = useState(false);
-  const { view } = router.query;
-  const [viewType, setViewType] = useState(view === 'table' ? 'table' : 'grid');
+  const { viewType, setViewType } = useDesignView();
   const { notify } = useNotification();
   const { selectedK8sContexts, catalogVisibility, user } = useSelector((state) => state.ui);
   const [deployPatternMutation] = useDeployPatternMutation();
@@ -259,7 +269,7 @@ function MesheryPatterns({
       );
       if (patternsCatalogueCapability?.length > 0) setCanPublishPattern(true);
     }
-  }, []);
+  }, [capabilitiesData]);
 
   const searchTimeout = useRef(null);
   /**
@@ -271,20 +281,6 @@ function MesheryPatterns({
       document.body.style.overflowX = 'auto';
     };
   }, []);
-
-  useEffect(() => {
-    if (viewType === 'grid') {
-      setSearch('');
-    }
-    router.push(
-      {
-        pathname: router.pathname,
-        query: { ...router.query, view: viewType },
-      },
-      undefined,
-      { shallow: true },
-    );
-  }, [viewType]);
 
   useEffect(() => {
     const fetchMeshModels = async () => {

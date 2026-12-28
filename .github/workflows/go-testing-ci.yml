@@ -40,6 +40,42 @@ permissions:
   contents: read
 
 jobs:
+  model-archive-platforms:
+    name: Model archive tests (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - name: Test model archive replacement
+        env:
+          CGO_ENABLED: ${{ matrix.os == 'macos-latest' && '1' || '0' }}
+        run: go test -short ./mesheryctl/internal/cli/root/model -run '^(TestArchiveDarwinCommands|TestArchiveReplacement|TestExport|TestModelBuildSaveArchive|TestSaveModelArchive)' -count=1
+      - name: Test shared output file replacement
+        env:
+          CGO_ENABLED: ${{ matrix.os == 'macos-latest' && '1' || '0' }}
+        run: go test -short ./mesheryctl/internal/cli/pkg/outputfile -count=1
+
+  model-archive-macos-no-cgo:
+    name: Model archive tests (macOS without cgo)
+    runs-on: macos-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - name: Test model archive replacement without cgo
+        env:
+          CGO_ENABLED: 0
+        run: go test -short ./mesheryctl/internal/cli/pkg/outputfile -count=1
+
   token-file-windows:
     name: Windows token file tests
     runs-on: windows-latest

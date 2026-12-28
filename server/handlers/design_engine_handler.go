@@ -38,6 +38,8 @@ import (
 	kubeerror "k8s.io/apimachinery/pkg/api/errors"
 	meta "k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/client-go/restmapper"
 
 	patternHelpers "github.com/meshery/meshkit/models/patterns"
@@ -192,6 +194,10 @@ func (h *Handler) PatternFileHandler(
 
 	if err != nil {
 		err := ErrPatternDeploy(err, patternFile.Name)
+		// No outcome counts here: the response that comes with an error can
+		// omit targets (a cluster whose client could not be created is skipped
+		// without an outcome), so counts could report a component as succeeded
+		// that never reached every target.
 		metadata := patternErrorEventMetadata(r, patternID, patternFile.Name, string(patternFile.Version), err)
 
 		event := eventBuilder.WithSeverity(events.Error).WithDescription(fmt.Sprintf("Failed to %s design '%s'.", action, patternFile.Name)).WithMetadata(metadata).Build()
@@ -204,18 +210,20 @@ func (h *Handler) PatternFileHandler(
 
 	// The raw response embeds every component, so the event carries only its
 	// status and per-component errors.
-	metadata := buildPatternProcessEventMetadata(response, models.ServerURLFromRequest(r), patternID, patternFile.Name, string(patternFile.Version))
+	summary := summarizePatternProcessResponse(response)
+	metadata := buildPatternProcessEventMetadata(summary, models.ServerURLFromRequest(r), patternID, patternFile.Name, string(patternFile.Version))
 	description = fmt.Sprintf("%s.", description)
 	if isDelete {
 		description += ignoredUndeployNotice(patternFile.Components, metadata)
 	}
 
-	var event *events.Event
-	if action == "deploy" || action == "dry-run" {
-		event = eventBuilder.WithSeverity(events.Informational).WithDescription(description).WithMetadata(metadata).Build()
-	} else {
-		event = eventBuilder.WithSeverity(events.Success).WithDescription(description).WithMetadata(metadata).Build()
+	// action is deploy, undeploy or dry-run; a dry-run event stays Informational.
+	severity := events.Informational
+	if action == "deploy" || action == "undeploy" {
+		addOutcomeCounts(metadata, summary)
+		severity, description = deploymentOutcomeEvent(action, summary, patternFile.Name, description)
 	}
+	event := eventBuilder.WithSeverity(severity).WithDescription(description).WithMetadata(metadata).Build()
 
 	h.persistAndPublish(provider, token, userID, event)
 
@@ -436,11 +444,12 @@ func (sap *serviceActionProvider) Mutate(p *pattern.PatternFile) {
 }
 
 // DryRun executes server-side dry-run validation of the specified components across all target Kubernetes contexts.
-// It pre-scans declared namespaces in the design to handle dependencies and initializes discovery RESTMappers per cluster.
+// It pre-scans declared namespaces and kinds in the design to handle dependencies and initializes discovery RESTMappers per cluster.
 // Returns ComponentName -> ContextID -> Response.
 func (sap *serviceActionProvider) DryRun(comps []*component.ComponentDefinition) (resp map[string]map[string]patterncore.DryRunResponseWrapper, err error) {
-	// 1. Scan all components in the design/pattern and collect declared namespaces
+	// 1. Scan all components in the design/pattern and collect declared namespaces and kinds
 	declaredNamespaces := collectDeclaredNamespaces(comps)
+	declaredKinds := collectDeclaredKinds(comps)
 
 	// 2. Initialize meshkube.Client and DiscoveryRESTMapper ONCE per target cluster before looping over components
 	type clusterContext struct {
@@ -469,7 +478,11 @@ func (sap *serviceActionProvider) DryRun(comps []*component.ComponentDefinition)
 	// 3. Loop over components and dry-run them across initialized clusters
 	for _, cmp := range comps {
 		for ctxID, cluster := range clusters {
-			dResp, err := dryRunComponent(cluster.client, cmp, sap.opIsDelete, cluster.mapper, declaredNamespaces)
+			dResp, err := dryRunComponent(cluster.client, cmp, sap.opIsDelete, k8s.DryRunOptions{
+				RESTMapper:         cluster.mapper,
+				DeclaredNamespaces: declaredNamespaces,
+				DeclaredKinds:      declaredKinds,
+			})
 			if err != nil {
 				return resp, err
 			}
@@ -499,6 +512,29 @@ func collectDeclaredNamespaces(comps []*component.ComponentDefinition) map[strin
 	return declaredNamespaces
 }
 
+// collectDeclaredKinds returns the kinds, in each version served, that the custom resource definitions of the design
+// add to the cluster on deploy.
+func collectDeclaredKinds(comps []*component.ComponentDefinition) map[schema.GroupVersionKind]bool {
+	declaredKinds := make(map[schema.GroupVersionKind]bool)
+	for _, cmp := range comps {
+		if cmp == nil || cmp.Component.Kind != "CustomResourceDefinition" {
+			continue
+		}
+		group, _, _ := unstructured.NestedString(cmp.Configuration, "spec", "group")
+		kind, _, _ := unstructured.NestedString(cmp.Configuration, "spec", "names", "kind")
+		spec, _ := cmp.Configuration["spec"].(map[string]interface{})
+		versions, _ := spec["versions"].([]interface{})
+		for _, v := range versions {
+			version, _ := v.(map[string]interface{})
+			name, _ := version["name"].(string)
+			if served, _ := version["served"].(bool); served && group != "" && kind != "" && name != "" {
+				declaredKinds[schema.GroupVersionKind{Group: group, Version: name, Kind: kind}] = true
+			}
+		}
+	}
+	return declaredKinds
+}
+
 // getNamespaceNameFromComponent returns the name a Namespace component is created with on deploy.
 // meshkit's converter.CreateK8sResourceStructure sets metadata.name to the component's DisplayName and
 // ignores metadata.name in the configuration, so DisplayName is the only name dry-run may register.
@@ -510,12 +546,9 @@ func getNamespaceNameFromComponent(cmp *component.ComponentDefinition) string {
 }
 
 // dryRunComponent executes dry-run validation for a single component against a Kubernetes cluster client,
-// applying discovery REST mapping and in-design declared namespace suppression options.
-func dryRunComponent(cl *meshkube.Client, cmd *component.ComponentDefinition, isDelete bool, mapper meta.RESTMapper, declaredNamespaces map[string]bool) (patterncore.DryRunResponseWrapper, error) {
-	st, ok, err := k8s.DryRunHelper(cl, *cmd, isDelete, k8s.DryRunOptions{
-		RESTMapper:         mapper,
-		DeclaredNamespaces: declaredNamespaces,
-	})
+// applying the discovery REST mapping and the namespaces and kinds declared in the design from opts.
+func dryRunComponent(cl *meshkube.Client, cmd *component.ComponentDefinition, isDelete bool, opts k8s.DryRunOptions) (patterncore.DryRunResponseWrapper, error) {
+	st, ok, err := k8s.DryRunHelper(cl, *cmd, isDelete, opts)
 	cmpCopy := *cmd
 	dResp := patterncore.DryRunResponseWrapper{Success: ok, Component: &cmpCopy}
 	if ok {

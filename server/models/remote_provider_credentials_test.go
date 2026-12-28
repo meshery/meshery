@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
 
 	"github.com/gofrs/uuid"
 	"github.com/stretchr/testify/assert"
@@ -139,4 +140,34 @@ func TestGetCredentialByID_ErrorHandling(t *testing.T) {
 		assert.Equal(t, http.StatusBadGateway, status)
 		assert.Contains(t, err.Error(), readErr.Error())
 	})
+}
+
+// Connect and auto-registration read the linked credential while they hold the
+// connection's machine, so a provider that never answers must not hold it.
+func TestGetCredentialByIDTimesOutOnAStalledProvider(t *testing.T) {
+	release := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case <-r.Context().Done():
+		case <-release:
+		}
+	}))
+	t.Cleanup(func() {
+		close(release)
+		srv.Close()
+	})
+	p := newTestCredentialsProvider(t, srv.URL, nil)
+	p.saveConnectionTimeout = 50 * time.Millisecond
+
+	done := make(chan error, 1)
+	go func() {
+		_, _, err := p.GetCredentialByID("tok", uuid.Must(uuid.NewV4()))
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		require.Error(t, err)
+	case <-time.After(3 * time.Second):
+		t.Fatal("GetCredentialByID did not give up on a provider that never answers")
+	}
 }

@@ -28,7 +28,6 @@ import (
 	"github.com/meshery/meshery/mesheryctl/internal/cli/root/config"
 	"github.com/meshery/meshery/mesheryctl/pkg/utils"
 	"github.com/meshery/meshery/server/models"
-	"github.com/meshery/meshkit/models/patterns"
 	pattern "github.com/meshery/schemas/models/v1beta3/design"
 
 	"github.com/spf13/cobra"
@@ -50,7 +49,14 @@ var importCmd = &cobra.Command{
 		its value is ignored and the source type is detected automatically. It will be removed in
 		a future release.
 
-		YAML and TGZ (with helm only) format of file is accepted, if you are importing Meshery Design OCI file format is also supported
+		YAML files and Meshery Design JSON files are accepted. Helm charts are
+		accepted as TGZ archives, and Meshery Design OCI images as TAR archives.
+		A gzip-compressed design archive (.tar.gz) is not supported; export it as
+		a plain TAR with 'mesheryctl design export --type oci'. ZIP archives are
+		supported for Kustomize packages.
+
+		The legacy 'mesheryctl app import' command is no longer available. Use this command to
+		import a Docker Compose application as a design.
 
 		If you are providing remote URL, it should be a direct URL to a downloadable file.
 		For example, if the file is stored on GitHub, the URL should be 'https://raw.githubusercontent.com/path-to-file'.
@@ -58,6 +64,12 @@ var importCmd = &cobra.Command{
 	Example: `
 // Import design manifest
 mesheryctl design import -f [file/URL] -n [name]
+
+// Import a Docker Compose application
+mesheryctl design import -f docker-compose.yaml -n my-app
+
+// Import a Kubernetes manifest
+mesheryctl design import -f deployment.yaml -n my-app
 
 mesheryctl design import -f design.tar
 mesheryctl design import -f design.yml -n design-name
@@ -245,7 +257,7 @@ func readPatternFromFile(filePath string) (*pattern.PatternFile, error) {
 		return nil, utils.ErrFileRead(err)
 	}
 
-	patternFile, err := patterns.GetPatternFormat(string(fileContent))
+	patternFile, err := parsePatternForDeploy(string(fileContent))
 	if err != nil {
 		return nil, err
 	}

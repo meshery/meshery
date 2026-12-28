@@ -429,6 +429,67 @@ func TestIsMesheryRunningContextRespectsCancelledContextDocker(t *testing.T) {
 	}
 }
 
+type listedContainersCompose struct {
+	api.Compose
+	containers []api.ContainerSummary
+}
+
+func (c listedContainersCompose) Ps(context.Context, string, api.PsOptions) ([]api.ContainerSummary, error) {
+	return c.containers, nil
+}
+
+func TestIsMesheryRunningChecksDockerContainerState(t *testing.T) {
+	_ = SetupMeshkitLoggerTesting(t, false)
+
+	endpointSrv := httptest.NewServer(http.NotFoundHandler())
+	endpointSrv.Close()
+
+	composePath := filepath.Join(t.TempDir(), "docker-compose.yaml")
+	if err := os.WriteFile(composePath, []byte("services:\n  meshery:\n    image: meshery/meshery:latest\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	origComposeFile := DockerComposeFile
+	DockerComposeFile = composePath
+	t.Cleanup(func() { DockerComposeFile = origComposeFile })
+	origNewCompose := newComposeClientFunc
+	t.Cleanup(func() { newComposeClientFunc = origNewCompose })
+
+	meshery := func(state string) api.ContainerSummary {
+		return api.ContainerSummary{Name: "meshery-meshery-1", Service: "meshery", State: state}
+	}
+	watchtower := func(state string) api.ContainerSummary {
+		return api.ContainerSummary{Name: "meshery-watchtower-1", Service: "watchtower", State: state}
+	}
+
+	tests := []struct {
+		name       string
+		containers []api.ContainerSummary
+		want       bool
+	}{
+		{name: "running", containers: []api.ContainerSummary{watchtower("running"), meshery("running")}, want: true},
+		{name: "running next to a stopped one-off container", containers: []api.ContainerSummary{meshery("exited"), meshery("running")}, want: true},
+		{name: "stopped", containers: []api.ContainerSummary{meshery("exited"), watchtower("exited")}},
+		{name: "only another service is running", containers: []api.ContainerSummary{meshery("exited"), watchtower("running")}},
+		{name: "no containers"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			newComposeClientFunc = func() (*ComposeClient, error) {
+				return &ComposeClient{service: listedContainersCompose{containers: tt.containers}}, nil
+			}
+
+			got, err := IsMesheryRunning(&config.Context{Endpoint: endpointSrv.URL, Platform: "docker"})
+			if err != nil {
+				t.Fatalf("unexpected error from IsMesheryRunning: %v", err)
+			}
+			if got != tt.want {
+				t.Errorf("IsMesheryRunning() = %v, want %v", got, tt.want)
+			}
+		})
+	}
+}
+
 func TestIsMesheryRunningContextRespectsCancelledContextKubernetes(t *testing.T) {
 	_ = SetupMeshkitLoggerTesting(t, false)
 	endpointCalled := false

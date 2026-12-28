@@ -71,7 +71,11 @@ This also means a component's fulfiller has to still be there. A model registere
 
 ## What this means when you deploy
 
+**Every application component in the execution plan needs a unique ID.** Meshery plans and tracks each planned component by its `id`, so every non-annotation application component included in a design's execution plan must carry a unique, non-empty UUID (annotation components are separated before planning). Before anything is deployed or undeployed, Meshery rejects a design whose planned components have a missing or nil `id` or share a duplicate `id` (planner error `meshery-server-1542`, wrapped in `meshery-server-1073` on the HTTP deploy/undeploy endpoint), without dispatching any component.
+
 **Deployment order still holds across paths.** A component that declares a dependency on another component is deployed only once that component has been deployed; everything else is deployed concurrently. A dependency names another component of the same design by its name, and Meshery does not treat it differently because the two components are fulfilled by different paths. Before anything is deployed, Meshery rejects a design whose dependencies name a component the design does not contain, name a component whose name is shared by more than one component, or form a cycle.
+
+**A custom resource waits for its definition.** When a design contains a `CustomResourceDefinition` and custom resources of the kind it defines, those resources depend on it without declaring so. Meshery Server applies the definition, waits until the cluster serves the new kind, and only then deploys the resources. If the cluster does not serve the kind within 30 seconds, the definition is reported as failed and its custom resources are withheld. The rest of the design does not wait for it. Meshery Server does this for definitions it applies itself; for a definition that an adapter applies, only the order holds. On undeploy the custom resources are removed first. If one of them is ignored while its definition would be removed, Meshery rejects the undeploy, because removing the definition would remove that resource too.
 
 **Failure is scoped to a dependency chain, not to a path.** A component whose declared dependency failed to deploy is not dispatched to either path, and is reported as withheld, naming the dependency that failed. What counts here is whether the dependency itself was applied - not whether everything around it went perfectly. Withholding propagates along the chain: whatever depended on the withheld component is withheld in turn. Components that declared no dependency on the failed component are deployed as usual, whichever path fulfills them.
 
@@ -86,6 +90,8 @@ The deploy endpoint's `dryRun`, `skipCRD`, `verify`, and `upgrade` query paramet
 **Undeploy uses exactly the same routing, in reverse.** Each component is resolved to its registrant the same way and returned to the same fulfiller, with the dependency order inverted so that dependents are removed before what they depend on. Withholding inverts along with it: if a component cannot be removed, whatever it depends on is left in place rather than pulled out from under it. This is the same conservative choice as on deploy, and it has a consequence worth knowing before you rely on it - a removal that fails partway leaves part of the design still running. The summary names what was held back and which failure held it back.
 
 **A dry run does not exercise the adapter path.** Dry runs are performed against the Kubernetes API server of each selected cluster, for every component. This makes a dry run a check of your Kubernetes objects, not a rehearsal of an adapter's behavior.
+
+**A dry run cannot check a custom resource before its kind exists.** When a design contains a `CustomResourceDefinition` and the cluster does not serve the kind yet, the custom resources of that kind pass the dry run without a check of their values. The deployment applies the definition first, and the cluster then validates them. Once the kind is served, a dry run checks them like any other component.
 
 ## Related reading
 

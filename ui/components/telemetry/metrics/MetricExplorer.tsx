@@ -73,6 +73,9 @@ function MetricExplorer({ connectionID, timeWindow, saving = false, onAdd }: Met
   const [type, setType] = useState<string>('timeseries');
   const [unit, setUnit] = useState('');
   const [preview, setPreview] = useState<ChartSeries[] | null>(null);
+  // The expression last sent for preview. Its result or error is hidden while the text differs.
+  const [previewExpr, setPreviewExpr] = useState<string | null>(null);
+  const previewIsStale = previewExpr !== null && previewExpr !== expr;
 
   // Debounce the metric-name search so we don't query on every keystroke.
   useEffect(() => {
@@ -114,6 +117,8 @@ function MetricExplorer({ connectionID, timeWindow, saving = false, onAdd }: Met
 
   const runPreview = async () => {
     if (!expr.trim()) return;
+    if (previewIsStale) setPreview(null);
+    setPreviewExpr(expr);
     try {
       const resp = await triggerPreview({
         connectionID,
@@ -220,11 +225,11 @@ function MetricExplorer({ connectionID, timeWindow, saving = false, onAdd }: Met
         >
           {previewLoading ? 'Previewing…' : 'Preview'}
         </Button>
-        {previewError && (
+        {previewError && !previewIsStale && (
           <TelemetryError error={previewError} fallback="Query failed" variant="caption" />
         )}
       </Box>
-      {preview !== null && (
+      {preview !== null && !previewIsStale && (
         <PreviewBox>
           {preview.length === 0 ? (
             <Box

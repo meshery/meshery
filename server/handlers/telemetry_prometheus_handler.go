@@ -2,7 +2,6 @@ package handlers
 
 import (
 	"encoding/json"
-	"errors"
 	"fmt"
 	"net/http"
 	"strconv"
@@ -36,7 +35,7 @@ func (h *Handler) prometheusTelemetryClientForConnection(token string, connectio
 		return nil, nil, http.StatusBadRequest, models.ErrInvalidUUID(fmt.Errorf("connectionID must be a valid UUID"))
 	}
 	if isNilProvider(p) {
-		return nil, nil, http.StatusInternalServerError, errors.New("provider not initialized")
+		return nil, nil, http.StatusInternalServerError, ErrNilProvider()
 	}
 	connection, statusCode, err := p.GetConnectionByID(token, connectionID)
 	if err != nil {
@@ -74,8 +73,7 @@ func (h *Handler) PrometheusTelemetryPingHandler(w http.ResponseWriter, req *htt
 		writeJSONError(w, "user unauthorized", http.StatusUnauthorized)
 		return
 	}
-	if isNilProvider(p) {
-		writeJSONError(w, "provider not initialized", http.StatusInternalServerError)
+	if !h.requireProvider(w, p) {
 		return
 	}
 	token, _ := req.Context().Value(models.TokenCtxKey).(string)
@@ -379,7 +377,8 @@ func (h *Handler) PrometheusTelemetryQueryRangeBatchHandler(w http.ResponseWrite
 	for i, r := range results {
 		item := prometheusBatchResultItem{ID: r.ID}
 		if r.Err != nil {
-			item.Error = ErrTelemetryPrometheus(r.Err, "datasource query").Error()
+			_, merr := prometheusQueryError(r.Err)
+			item.Error = merr.Error()
 		} else {
 			item.Response = r.Body
 		}
@@ -394,6 +393,9 @@ func prometheusQueryError(err error) (int, error) {
 	switch prometheus.StatusCode(err) {
 	case http.StatusUnauthorized, http.StatusForbidden:
 		return http.StatusBadGateway, ErrTelemetryPrometheusAuth(err)
+	}
+	if queryErr := prometheus.QueryError(err); queryErr != nil {
+		return http.StatusBadRequest, ErrTelemetryPrometheusQuery(queryErr)
 	}
 	return http.StatusBadGateway, ErrTelemetryPrometheus(err, "datasource query")
 }
@@ -412,8 +414,7 @@ func (h *Handler) PrometheusTelemetryPanelsHandler(w http.ResponseWriter, req *h
 		writeMeshkitError(w, invalidID, http.StatusBadRequest)
 		return
 	}
-	if isNilProvider(p) {
-		writeJSONError(w, "provider not initialized", http.StatusInternalServerError)
+	if !h.requireProvider(w, p) {
 		return
 	}
 

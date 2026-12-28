@@ -221,6 +221,7 @@ const (
 	ErrUnsafeFilePathCode                  = "meshery-server-1443"
 	ErrModelNotFoundCode                   = "meshery-server-1485"
 	ErrTelemetrySizeCode                   = "meshery-server-1493"
+	ErrTelemetryPrometheusQueryCode        = "meshery-server-1544"
 	// Environment, workspace, organization, user and key operations previously
 	// reported every failure as ErrGetResult ("unable to get result", probable
 	// cause "Result Identifier provided is not valid") - a performance-results
@@ -251,6 +252,7 @@ const (
 	ErrRequestTooLargeCode        = "meshery-server-1494"
 	ErrInvalidBoolQueryParamCode  = "meshery-server-1506"
 	ErrInvalidEventIDCode         = "meshery-server-1525"
+	ErrInvalidPagingParamCode     = "meshery-server-1541"
 	ErrInvalidWaitTimeoutCode     = "meshery-server-1533"
 
 	ErrRelationshipModelNotRegisteredCode = "meshery-server-1536"
@@ -1028,14 +1030,22 @@ func ErrUpdateConnection(err error) error {
 	return errors.New(ErrUpdateConnectionCode, errors.Alert, []string{"Could not update the connection"}, []string{err.Error()}, []string{"Remote provider is unreachable.", "Connection has been deleted since it was loaded.", "Persisted metadata is corrupt."}, []string{"Verify provider connectivity and that the connection still exists, then retry."})
 }
 
+const grafanaBoardSearchOp = "board search"
+
 // ErrTelemetryGrafana wraps failures talking to a Grafana telemetry connection
 // (health, board search/fetch, datasource listing, or datasource query proxy).
 // The op string identifies the operation that failed. Emitted with HTTP 502.
 func ErrTelemetryGrafana(err error, op string) error {
-	if status := grafana.StatusCode(err); status == http.StatusUnauthorized || status == http.StatusForbidden {
+	status := grafana.StatusCode(err)
+	if status == http.StatusUnauthorized || status == http.StatusForbidden {
 		return ErrTelemetryGrafanaAuth(err)
 	}
 	if stderrors.Is(err, grafana.ErrResponseTooLarge) {
+		if op == grafanaBoardSearchOp && status == 0 {
+			sizeErr := telemetrySizeError(err)
+			sizeErr.SuggestedRemediation = []string{"Narrow the dashboard name filter, then retry."}
+			return sizeErr
+		}
 		return ErrTelemetrySize(err)
 	}
 	return errors.New(ErrTelemetryGrafanaCode, errors.Alert, []string{fmt.Sprintf("Grafana telemetry request failed during %s", op)}, []string{err.Error()}, []string{"The Grafana instance is unreachable or returned an error.", "The stored credential (API key / basic auth) is missing, expired, or lacks permission.", "The connection's URL is incorrect."}, []string{"Verify the Grafana URL is reachable from the Meshery server and that the connection's credential is valid, then retry."})
@@ -1074,6 +1084,10 @@ func ErrTelemetryPrometheus(err error, op string) error {
 
 // ErrTelemetrySize gives users a useful error when an upstream telemetry response exceeds the limit.
 func ErrTelemetrySize(err error) error {
+	return telemetrySizeError(err)
+}
+
+func telemetrySizeError(err error) *errors.Error {
 	return errors.New(ErrTelemetrySizeCode, errors.Alert,
 		[]string{"Telemetry response exceeds Meshery's 16 MiB limit"},
 		[]string{err.Error()},
@@ -1085,6 +1099,16 @@ func ErrTelemetrySize(err error) error {
 // credential (HTTP 401/403). Emitted with HTTP 502.
 func ErrTelemetryPrometheusAuth(err error) error {
 	return errors.New(ErrTelemetryPrometheusAuthCode, errors.Alert, []string{"Prometheus rejected the connection's credential"}, []string{err.Error()}, []string{"The API key / token is missing, expired, or invalid.", "The credential lacks permission for this operation."}, []string{"Update the connection with a valid Prometheus credential that has the required permissions, then retry."})
+}
+
+// ErrTelemetryPrometheusQuery reports that Prometheus rejected the query itself.
+// The UI renders the short description, so it carries Prometheus' message.
+// Emitted with HTTP 400.
+func ErrTelemetryPrometheusQuery(err error) error {
+	queryErr := errors.New(ErrTelemetryPrometheusQueryCode, errors.Alert, []string{"Prometheus rejected the query"}, []string{"Prometheus rejected the query"}, []string{"The PromQL expression is invalid.", "Prometheus cannot run the query for the requested time range and step."}, []string{"Correct the query, time range, or step that the message describes, then retry."})
+	queryErr.ShortDescription = []string{fmt.Sprintf("Prometheus rejected the query: %s", err)}
+	queryErr.LongDescription = []string{fmt.Sprintf("Prometheus rejected the query: %s", err)}
+	return queryErr
 }
 
 // ErrExportModel wraps failures in the ExportModel pipeline — building the
@@ -1372,6 +1396,24 @@ func ErrRequestTooLarge(maxSize int) error {
 		[]string{msg},
 		[]string{"Request payload exceeds maximum allowed size"},
 		[]string{"Reduce request payload size to within acceptable limits"},
+	)
+}
+
+// ErrInvalidPagingParam is returned when the page, pageSize, pagesize or
+// page_size query parameter is present but is not an integer. The parameter
+// name and the rejected value are reported so the caller can tell which query
+// parameter was malformed.
+func ErrInvalidPagingParam(param, value string) error {
+	if len(value) > 32 {
+		value = value[:32] + "..."
+	}
+	return errors.New(
+		ErrInvalidPagingParamCode,
+		errors.Alert,
+		[]string{"Invalid paging query parameter"},
+		[]string{fmt.Sprintf("query parameter %q must be an integer, got %q", param, value)},
+		[]string{"The value is not a base-10 integer"},
+		[]string{"Omit the parameter to use its default, or pass a non-negative whole number"},
 	)
 }
 

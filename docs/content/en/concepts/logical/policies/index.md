@@ -20,6 +20,8 @@ Meshery Server has a built-in policy engine implemented natively in Go. Currentl
 Each evaluation cycle visits every registered policy and applies it to the current design in three phases:
 
 - **Identify** — propose new relationships from the policy's selectors and the matching component configuration. The hierarchical parent-child policy, for example, connects a Pod that declares `namespace: production` to the `Namespace/production` declaration in the same design.
+  For hierarchical parent-child, wallet, and edge non-binding relationships, definitions in the Kubernetes model
+  do not link two components that set different `metadata.namespace` values. A Deployment, for example, is not linked to a PersistentVolumeClaim of the same name in another namespace. A component that sets no namespace can still be linked. This check does not apply to definitions that compare `metadata.namespace` themselves, or to definitions in other models.
 - **Validate** — mark existing relationships deleted when their endpoints no
   longer satisfy the policy (the from or to component was removed, or its kind /
   labels no longer match).

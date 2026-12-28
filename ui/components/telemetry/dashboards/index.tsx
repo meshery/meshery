@@ -92,10 +92,17 @@ const TelemetryDashboards: React.FC = () => {
   // kind is a plain repeated query param (?kind=grafana) — never JSON-encoded.
   // JSON.stringify(['grafana']) becomes kind=["grafana"] and matches nothing.
   // Use CoreConnectionKinds (schemas) so literals stay single-sourced after #20949.
-  const { data: connectionsData, isLoading: connectionsLoading } = useGetConnectionsQuery(
+  const {
+    data: connectionsData,
+    isFetching: connectionsFetching,
+    isError: connectionsError,
+    refetch: retryConnections,
+  } = useGetConnectionsQuery(
     {
       kind: CoreConnectionKinds.grafana,
-      pageSize: 100,
+      // Fetch all matching connections so every connection is selectable.
+      // This trades bounded response size for completeness in the picker.
+      pageSize: 'all',
     },
     { skip: !canViewMetrics },
   );
@@ -244,10 +251,21 @@ const TelemetryDashboards: React.FC = () => {
     return <DefaultError permissionKey={Keys.MesherySystemViewMetrics} />;
   }
 
-  if (connectionsLoading) {
+  if (connectionsFetching && connections.length === 0) {
     return (
       <Centered>
         <CircularProgress />
+      </Centered>
+    );
+  }
+
+  if (connectionsError && connections.length === 0) {
+    return (
+      <Centered>
+        <Typography role="alert" variant="body2" color="error">
+          Could not load Grafana connections
+        </Typography>
+        <Button onClick={() => retryConnections()}>Retry</Button>
       </Centered>
     );
   }
