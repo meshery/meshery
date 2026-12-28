@@ -14,7 +14,7 @@ func (r *Resolver) getDataPlanes(ctx context.Context, provider models.GenericPer
 		return nil, ErrInvalidRequest
 	}
 	selectors := make([]model.MeshType, 0)
-	if filter.Type == nil {
+	if filter.Type == nil || *filter.Type == model.MeshTypeAllMesh {
 		selectors = append(selectors, model.AllMeshType...)
 	} else {
 		selectors = append(selectors, *filter.Type)

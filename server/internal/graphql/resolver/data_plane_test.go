@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync"
 	"testing"
 
@@ -260,4 +261,84 @@ func TestGetDataPlanes_ConcurrentWithDataLoader(t *testing.T) {
 	ready.Wait()
 	close(start)
 	wg.Wait()
+}
+
+func TestGetDataPlanes_AllMeshExpandsIndividualTypes(t *testing.T) {
+	db := setupResolverTestDB(t)
+	t.Cleanup(func() {
+		_ = db.DBClose()
+	})
+
+	seedPod := func(id, clusterID, name, ns, proxyName, image string) {
+		specBytes, err := encoding.Marshal(corev1.PodSpec{
+			Containers: []corev1.Container{{Name: proxyName, Image: image}},
+		})
+		require.NoError(t, err)
+		started := true
+		statusBytes, err := encoding.Marshal(corev1.PodStatus{
+			ContainerStatuses: []corev1.ContainerStatus{{
+				Name:    proxyName,
+				Image:   image,
+				Started: &started,
+				Ready:   true,
+			}},
+		})
+		require.NoError(t, err)
+		require.NoError(t, db.Create(&meshsyncmodel.KubernetesResource{
+			ID:        id,
+			Kind:      "Pod",
+			ClusterID: clusterID,
+			KubernetesResourceMeta: &meshsyncmodel.KubernetesResourceObjectMeta{
+				ID:        id,
+				Name:      name,
+				Namespace: ns,
+				UID:       "uid-" + id,
+				ClusterID: clusterID,
+			},
+			Spec:   &meshsyncmodel.KubernetesResourceSpec{ID: id, Attribute: string(specBytes)},
+			Status: &meshsyncmodel.KubernetesResourceStatus{ID: id, Attribute: string(statusBytes)},
+		}).Error)
+	}
+
+	seedPod("dp-all-1", "all-c-1", "gw-1", "istio-system", "istio-proxy", "docker.io/istio/proxyv2:1.20.0")
+	seedPod("dp-all-2", "all-c-1", "web-1", "linkerd-system", "linkerd-proxy", "cr.l5d.io/linkerd/proxy:stable-2.14")
+
+	provider := &mockResolverProvider{dbHandler: db}
+	mw := dataloader.Middleware(func(ctx context.Context) models.GenericPersisterGetter {
+		return provider
+	})
+	var reqCtx context.Context
+	mw(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		reqCtx = r.Context()
+	})).ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodPost, "/graphql", nil))
+
+	r := &Resolver{}
+	allMesh := model.MeshTypeAllMesh
+	res, err := r.getDataPlanes(reqCtx, provider, &model.ServiceMeshFilter{
+		Type:          &allMesh,
+		K8sClusterIDs: []string{"all-c-1"},
+	})
+	require.NoError(t, err)
+	require.Len(t, res, len(model.AllMeshType))
+
+	expectedNames := make([]string, 0, len(model.AllMeshType))
+	for _, mt := range model.AllMeshType {
+		expectedNames = append(expectedNames, strings.ToLower(mt.String()))
+	}
+
+	byName := make(map[string]*model.DataPlane, len(res))
+	actualNames := make([]string, 0, len(res))
+	for _, dp := range res {
+		actualNames = append(actualNames, dp.Name)
+		byName[dp.Name] = dp
+	}
+	assert.ElementsMatch(t, expectedNames, actualNames)
+
+	require.Contains(t, byName, "istio")
+	require.Len(t, byName["istio"].Proxies, 1)
+	assert.Equal(t, "gw-1", byName["istio"].Proxies[0].ControlPlaneMemberName)
+
+	require.Contains(t, byName, "linkerd")
+	require.Len(t, byName["linkerd"].Proxies, 1)
+	assert.Equal(t, "web-1", byName["linkerd"].Proxies[0].ControlPlaneMemberName)
 }
