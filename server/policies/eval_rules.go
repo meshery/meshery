@@ -780,6 +780,9 @@ func matchComponentPairs(
 			if isRelationshipDenied(compFrom, compTo, deny) {
 				continue
 			}
+			if inDifferentNamespaces(compFrom, compTo, design) {
+				continue
+			}
 			if !matchingMutators(compFrom, compTo, fromSel, toSel, design) {
 				continue
 			}
@@ -787,6 +790,26 @@ func matchComponentPairs(
 		}
 	}
 	return results
+}
+
+// componentNamespace returns the configured metadata.namespace of a component.
+// An alias reports the namespace of the component it resolves to.
+func componentNamespace(comp *component.ComponentDefinition, design *pattern.PatternFile) string {
+	if parent, _ := resolveComponentAlias(comp.ID.String(), design); parent != nil {
+		comp = parent
+	}
+	namespace, _ := objectGetNested(comp.Configuration, []string{"metadata", "namespace"}, nil).(string)
+	return namespace
+}
+
+// inDifferentNamespaces reports whether both components set a namespace and
+// the namespaces differ. Kubernetes resolves name references between
+// namespaced resources within one namespace. A component without a namespace,
+// such as a cluster-scoped resource, can still relate to any namespace.
+func inDifferentNamespaces(a, b *component.ComponentDefinition, design *pattern.PatternFile) bool {
+	nsA := componentNamespace(a, design)
+	nsB := componentNamespace(b, design)
+	return nsA != "" && nsB != "" && nsA != nsB
 }
 
 // identifyRelationshipsBasedOnMatchingMutatorAndMutatedFields identifies relationships
