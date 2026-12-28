@@ -14,6 +14,7 @@ interface AddonRequest {
 const addonRequests: AddonRequest[] = [];
 const namespaceRequests: AddonRequest[] = [];
 const notify = vi.hoisted(() => vi.fn());
+const triggerPingAdapter = vi.hoisted(() => vi.fn());
 
 let mockUi: any = {};
 
@@ -65,7 +66,7 @@ vi.mock('@/graphql/queries/NamespaceQuery', () => ({
 
 vi.mock('../rtk-query/system', () => ({
   useAdapterOperationMutation: () => [vi.fn()],
-  useLazyPingAdapterQuery: () => [vi.fn()],
+  useLazyPingAdapterQuery: () => [triggerPingAdapter],
   useLazyGetSmiResultsQuery: () => [vi.fn()],
 }));
 
@@ -82,7 +83,12 @@ vi.mock('@/store/slices/mesheryUi', () => ({ updateProgress: vi.fn() }));
 vi.mock('./adapter-play-styled', () => {
   const Box = ({ children }: any) => <div>{children}</div>;
   return {
-    AdapterChip: Box,
+    AdapterChip: ({ children, label, onClick, 'data-cy': dataCy }: any) => (
+      <button type="button" onClick={onClick} data-cy={dataCy}>
+        {label}
+        {children}
+      </button>
+    ),
     AdapterSmWrapper: Box,
     ChipNamespaceContainer: Box,
     InputWrapper: Box,
@@ -376,5 +382,36 @@ describe('MesheryAdapterPlayComponent namespace subscription lifecycle', () => {
     });
     expect(logSpy).not.toHaveBeenCalled();
     logSpy.mockRestore();
+  });
+});
+
+describe('MesheryAdapterPlayComponent adapter ping errors', () => {
+  beforeEach(() => {
+    addonRequests.length = 0;
+    namespaceRequests.length = 0;
+    notify.mockClear();
+    triggerPingAdapter.mockReset();
+    mockUi = { k8sConfig: baseK8sConfig, selectedK8sContexts: ['ctx-a'] };
+  });
+
+  it('surfaces formatted error message when adapter ping fails', async () => {
+    triggerPingAdapter.mockReturnValue({
+      unwrap: () => Promise.reject({ status: 500, data: 'unreachable' }),
+    });
+
+    render(<MesheryAdapterPlayComponent adapter={adapter} />);
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: adapter.adapterLocation }));
+    });
+
+    expect(triggerPingAdapter).toHaveBeenCalledWith(adapter.adapterLocation);
+    expect(notify).toHaveBeenCalledWith({
+      message: 'unreachable',
+      event_type: EVENT_TYPES.ERROR,
+    });
+    const [{ message }] = notify.mock.calls[0];
+    expect(message).not.toContain('Operation submission failed:');
+    expect(message).not.toContain('[object Object]');
   });
 });
