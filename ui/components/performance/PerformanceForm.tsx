@@ -307,12 +307,9 @@ const PerformanceForm: React.FC<PerformanceFormProps> = ({
                     fullWidth
                     error={jsonError}
                     helperText={jsonError ? 'Please enter a valid JSON string' : ''}
-                    value={
-                      additionalOptions.length > 150
-                        ? `${additionalOptions.slice(0, 150)} .....`
-                        : additionalOptions
-                    }
+                    value={additionalOptions}
                     multiline
+                    maxRows={6}
                     margin="normal"
                     variant="outlined"
                     size="small"

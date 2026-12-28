@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { fireEvent, render, screen } from '@testing-library/react';
 import { SistentThemeProvider } from '@sistent/sistent';
 import { describe, expect, it, vi } from 'vitest';
@@ -9,42 +9,45 @@ vi.mock('../meshery-mesh-interface/PatternService/CustomTextTooltip', () => ({
 }));
 
 import PerformanceForm from './PerformanceForm';
+import { createPerformanceFormChangeHandler } from './performance-handlers';
 
-const renderForm = () =>
-  render(
-    <SistentThemeProvider initialMode="light">
-      <PerformanceForm
-        profileName=""
-        meshName=""
-        selectedMesh=""
-        meshModels={[]}
-        url=""
-        urlError={false}
-        c={0}
-        qps={0}
-        t="30s"
-        tValue="30s"
-        tError=""
-        headers=""
-        cookies=""
-        contentType=""
-        reqBody=""
-        additionalOptions=""
-        jsonError={false}
-        caCertificate={{}}
-        metadata={{ ca_certificate: { name: '' } }}
-        loadGenerator="fortio"
-        handleChange={() => vi.fn()}
-        handleDurationChange={vi.fn()}
-        handleInputDurationChange={vi.fn()}
-        handleCertificateUpload={vi.fn()}
-      />
-    </SistentThemeProvider>,
-  );
+type FormProps = React.ComponentProps<typeof PerformanceForm>;
+
+const TestForm = (props: Partial<FormProps>) => (
+  <SistentThemeProvider initialMode="light">
+    <PerformanceForm
+      profileName=""
+      meshName=""
+      selectedMesh=""
+      meshModels={[]}
+      url=""
+      urlError={false}
+      c={0}
+      qps={0}
+      t="30s"
+      tValue="30s"
+      tError=""
+      headers=""
+      cookies=""
+      contentType=""
+      reqBody=""
+      additionalOptions=""
+      jsonError={false}
+      caCertificate={{}}
+      metadata={{ ca_certificate: { name: '' } }}
+      loadGenerator="fortio"
+      handleChange={() => vi.fn()}
+      handleDurationChange={vi.fn()}
+      handleInputDurationChange={vi.fn()}
+      handleCertificateUpload={vi.fn()}
+      {...props}
+    />
+  </SistentThemeProvider>
+);
 
 describe('PerformanceForm upload controls', () => {
   it('gives the options-file and certificate pickers distinct accessible names', () => {
-    renderForm();
+    render(<TestForm />);
     // The pickers live in the collapsed Advanced Options accordion, which hides
     // them from the accessibility tree until it is expanded.
     fireEvent.click(screen.getByRole('button', { name: 'Advanced Options' }));
@@ -60,5 +63,38 @@ describe('PerformanceForm upload controls', () => {
     expect(optionsUpload.querySelector('input[type="file"]')).toHaveAttribute('accept', '.json');
     expect(certificateUpload.querySelector('input[type="file"]')).toHaveAttribute('accept', '.crt');
     expect(screen.queryByRole('button', { name: 'Upload Button' })).toBeNull();
+  });
+});
+
+describe('PerformanceForm Additional Options', () => {
+  it('keeps the whole value when options longer than 150 characters are edited', () => {
+    const options = JSON.stringify({ labels: 'x'.repeat(300) });
+    const setAdditionalOptions = vi.fn();
+    const setJsonError = vi.fn();
+
+    const StatefulForm = () => {
+      const [additionalOptions, setOptions] = useState(options);
+      const handleChange = createPerformanceFormChangeHandler({
+        setAdditionalOptions: (value: string) => {
+          setAdditionalOptions(value);
+          setOptions(value);
+        },
+        setJsonError,
+        setDisableTest: vi.fn(),
+        url: 'http://example.com',
+        additionalOptions,
+      } as unknown as Parameters<typeof createPerformanceFormChangeHandler>[0]);
+      return <TestForm additionalOptions={additionalOptions} handleChange={handleChange} />;
+    };
+    render(<StatefulForm />);
+
+    const field = screen.getByLabelText<HTMLTextAreaElement>(/^Additional Options/);
+    expect(field.value).toBe(options);
+
+    fireEvent.change(field, { target: { value: `${field.value} ` } });
+
+    expect(setAdditionalOptions).toHaveBeenLastCalledWith(`${options} `);
+    expect(setJsonError).toHaveBeenLastCalledWith(false);
+    expect(field.value).toBe(`${options} `);
   });
 });
