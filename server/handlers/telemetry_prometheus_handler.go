@@ -11,6 +11,7 @@ import (
 	"github.com/meshery/meshery/server/models"
 	"github.com/meshery/meshery/server/models/connections"
 	prometheus "github.com/meshery/meshery/server/models/telemetry/prometheus"
+	meshkiterrors "github.com/meshery/meshkit/errors"
 	"github.com/meshery/meshkit/models/events"
 	"github.com/meshery/schemas/models/core"
 )
@@ -102,7 +103,9 @@ func (h *Handler) PrometheusTelemetryPingHandler(w http.ResponseWriter, req *htt
 
 	client, connection, statusCode, err := h.prometheusTelemetryClientForConnection(token, connectionID, p)
 	if err != nil {
-		h.emitPrometheusPingFailure(p, token, userID, eventBuilder, connectionLabel(connection, connectionID), err)
+		if meshkiterrors.GetCode(err) != ErrTelemetryConnectionNotConnectedCode {
+			h.emitPrometheusPingFailure(p, token, userID, eventBuilder, connectionLabel(connection, connectionID), err)
+		}
 		writeMeshkitError(w, err, statusCode)
 		return
 	}

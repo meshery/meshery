@@ -311,6 +311,11 @@ func TestTelemetryHandlers_RejectNonConnectedConnection(t *testing.T) {
 					if got := upstreamHits.Load(); got != 0 {
 						t.Fatalf("upstream received %d request(s), want 0", got)
 					}
+					if spy, ok := tc.p.(*telemetrySpyProvider); ok {
+						if len(spy.persistedEvents) != 0 {
+							t.Fatalf("unexpected events persisted for non-connected connection: %+v", spy.persistedEvents)
+						}
+					}
 				})
 			}
 		})

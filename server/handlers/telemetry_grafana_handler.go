@@ -14,6 +14,7 @@ import (
 	"github.com/meshery/meshery/server/models"
 	"github.com/meshery/meshery/server/models/connections"
 	grafana "github.com/meshery/meshery/server/models/telemetry/grafana"
+	meshkiterrors "github.com/meshery/meshkit/errors"
 	"github.com/meshery/meshkit/models/events"
 	"github.com/meshery/schemas/models/core"
 )
@@ -143,7 +144,9 @@ func (h *Handler) GrafanaTelemetryPingHandler(w http.ResponseWriter, req *http.R
 
 	client, connection, statusCode, err := h.grafanaClientForConnection(token, connectionID, p)
 	if err != nil {
-		h.emitGrafanaPingFailure(p, token, userID, eventBuilder, connectionLabel(connection, connectionID), err)
+		if meshkiterrors.GetCode(err) != ErrTelemetryConnectionNotConnectedCode {
+			h.emitGrafanaPingFailure(p, token, userID, eventBuilder, connectionLabel(connection, connectionID), err)
+		}
 		writeMeshkitError(w, err, statusCode)
 		return
 	}
