@@ -75,6 +75,9 @@ mesheryctl system token create my-token -f [token-path] --set
 	`,
 	Args: checkTokenName(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
+		if tokenPath != "" && strings.TrimSpace(tokenPath) == "" {
+			return utils.ErrInvalidArgument(errors.New("token file path must not contain only whitespace"))
+		}
 		tokenName := args[0]
 		configPath := utils.GetActiveConfigPath()
 		resolvedTokenPath := resolveCreateTokenLocation(tokenPath)
