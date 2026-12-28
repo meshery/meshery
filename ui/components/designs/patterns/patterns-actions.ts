@@ -253,7 +253,11 @@ export function createPatternsActions(deps) {
       try {
         design = yaml.load(data);
       } catch (error) {
-        handleError(ACTION_TYPES.UPDATE_PATTERN)(error);
+        // Not handleError: it turns off the shared progress bar, which this save never started.
+        notify({
+          message: `${ACTION_TYPES.UPDATE_PATTERN.error_msg}: ${error}`,
+          event_type: EVENT_TYPES.ERROR,
+        });
         return;
       }
       updateProgress({ showProgress: true });

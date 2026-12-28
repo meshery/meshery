@@ -302,7 +302,7 @@ describe('createPatternsActions', () => {
     });
   });
 
-  it('handleSubmit reports invalid YAML and leaves the progress bar off', async () => {
+  it('handleSubmit reports invalid YAML and does not touch the progress bar', async () => {
     const deps = baseDeps();
     const actions = createPatternsActions(deps);
 
@@ -314,8 +314,13 @@ describe('createPatternsActions', () => {
     } as any);
 
     expect(deps.updatePattern).not.toHaveBeenCalled();
-    expect(updateProgress).toHaveBeenLastCalledWith({ showProgress: false });
-    expect(deps.notify).toHaveBeenCalledWith(expect.objectContaining({ event_type: 'error' }));
+    // The flag is shared, so turning it off would hide the progress of another operation.
+    expect(updateProgress).not.toHaveBeenCalled();
+    expect(deps.notify).toHaveBeenCalledTimes(1);
+    expect(deps.notify).toHaveBeenCalledWith({
+      message: expect.stringMatching(/^Failed to update design file: .*\(\d+:\d+\)/),
+      event_type: 'error',
+    });
   });
 
   it('handleImportDesign uploads file imports using the resolved file metadata', async () => {
