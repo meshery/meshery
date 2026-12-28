@@ -181,6 +181,8 @@ describe('TelemetryMetrics', () => {
       {},
       { data: undefined, isFetching: true, isError: false, refetch: retry },
     );
+    expect(screen.getByRole('progressbar')).toBeInTheDocument();
+    expect(screen.queryByLabelText('Loading saved panels')).not.toBeInTheDocument();
     expect(screen.queryByTestId('telemetry-prometheus-empty')).not.toBeInTheDocument();
     expect(screen.queryByText('Could not load Prometheus connections')).not.toBeInTheDocument();
 

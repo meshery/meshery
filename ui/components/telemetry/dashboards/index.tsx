@@ -100,6 +100,8 @@ const TelemetryDashboards: React.FC = () => {
   } = useGetConnectionsQuery(
     {
       kind: CoreConnectionKinds.grafana,
+      // Fetch all matching connections so every connection is selectable.
+      // This trades bounded response size for completeness in the picker.
       pageSize: 'all',
     },
     { skip: !canViewMetrics },
