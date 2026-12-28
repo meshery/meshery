@@ -4,6 +4,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/meshery/meshery/mesheryctl/pkg/utils"
 	meshkiterrors "github.com/meshery/meshkit/errors"
 )
 
@@ -12,6 +13,21 @@ import (
 // through Sprintf, so meshName was appended as a stray slice element and the
 // literal "%s" surfaced to the user. The probable cause must now contain the
 // interpolated meshName and no literal format verb.
+func TestAdapterErrorWrappersPreserveInactiveToken(t *testing.T) {
+	cause := utils.ErrInactiveToken("remote", "token expired")
+	for name, got := range map[string]error{
+		"ErrGettingSessionData": ErrGettingSessionData(cause),
+		"ErrValidatingAdapters": ErrValidatingAdapters(cause),
+	} {
+		if meshkiterrors.GetCode(got) != utils.ErrInactiveTokenCode {
+			t.Errorf("%s: code = %q, want %q", name, meshkiterrors.GetCode(got), utils.ErrInactiveTokenCode)
+		}
+		if got != cause {
+			t.Errorf("%s: got %v, want the inactive token error", name, got)
+		}
+	}
+}
+
 func TestErrValidMeshNameFormat(t *testing.T) {
 	const meshName = "bogus-mesh"
 

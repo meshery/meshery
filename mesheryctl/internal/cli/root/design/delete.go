@@ -93,6 +93,9 @@ mesheryctl design delete -f [file | URL]
 			} else {
 				pattern, isID, err = resolveDesignTarget(mctlCfg.GetBaseMesheryURL(), target)
 				if err != nil {
+					if errors.GetCode(err) == utils.ErrInactiveTokenCode {
+						return err
+					}
 					if errors.GetCode(err) == utils.ErrNotFoundCode {
 						return ErrDesignNotFound(target)
 					}

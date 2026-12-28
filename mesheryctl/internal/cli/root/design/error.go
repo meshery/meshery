@@ -132,6 +132,9 @@ func ErrParseDesignFile(err error) error {
 }
 
 func ErrDeleteDesign(err error, designName string) error {
+	if errors.GetCode(err) == utils.ErrInactiveTokenCode {
+		return err
+	}
 	return errors.New(ErrDeleteDesignCode, errors.Alert,
 		[]string{"Unable to delete design"},
 		[]string{fmt.Sprintf("%s: %s", utils.DesignError(fmt.Sprintf("failed to delete design %s", designName)), err.Error())},
@@ -201,6 +204,9 @@ func ErrEvaluateDesignResponse(err error) error {
 // ErrCloneDesign keeps the message the server or the request sent back
 // (carried by cause), such as a missing design.
 func ErrCloneDesign(cause error, design string) error {
+	if errors.GetCode(cause) == utils.ErrInactiveTokenCode {
+		return cause
+	}
 	// MeshKit joins the parts of each list with "." and no space, so the
 	// later parts start with a space and the details go into the first part.
 	e := errors.New(ErrCloneDesignCode, errors.Alert,

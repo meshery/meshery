@@ -97,6 +97,7 @@ var (
 	ErrAcquireTokenFileLockCode       = "mesheryctl-1266"
 	ErrReplaceTokenFileCode           = "mesheryctl-1267"
 	ErrVerifyTokenFileACLCode         = "mesheryctl-1283"
+	ErrInactiveTokenCode              = "mesheryctl-1306"
 )
 
 // RootError returns a formatted error message with a link to 'root' command usage page at
@@ -424,6 +425,28 @@ func ErrInvalidToken() error {
 		[]string{"Provide a valid user token by logging in with `mesheryctl system login`."})
 }
 
+// ErrInactiveToken reports that the Meshery Server (or the provider in front
+// of it) rejected the stored token with 401 Unauthorized. contextName is the
+// active mesheryctl context, so the user knows which token to replace; it may
+// be empty when the meshconfig could not be read. serverDetail is the server's
+// own explanation when the response carried one, and may be empty.
+func ErrInactiveToken(contextName, serverDetail string) error {
+	contextDetail := "the current context"
+	if contextName != "" {
+		contextDetail = fmt.Sprintf("context %q", contextName)
+	}
+	detail := fmt.Sprintf("The server rejected the authentication token for %s with 401 Unauthorized.", contextDetail)
+	if serverDetail != "" {
+		detail = fmt.Sprintf("%s Server response: %s", detail, serverDetail)
+	}
+	return errors.New(ErrInactiveTokenCode, errors.Alert,
+		[]string{"Authentication token rejected"},
+		[]string{detail},
+		[]string{"The token may be inactive, expired or revoked, or the provider may no longer accept it."},
+		[]string{"Re-authenticate with `mesheryctl system login`.",
+			"To use a different environment instead, list or switch contexts with `mesheryctl system context`."})
+}
+
 func ErrUnmarshal(err error) error {
 	return errors.New(ErrUnmarshalCode, errors.Alert,
 		[]string{"Error unmarshalling response"},
@@ -441,6 +464,9 @@ func ErrFileRead(err error) error {
 }
 
 func ErrCreatingRequest(err error) error {
+	if errors.GetCode(err) == ErrInactiveTokenCode {
+		return err
+	}
 	return errors.New(ErrCreatingRequestCode, errors.Fatal,
 		[]string{"Error occurred while making an HTTP request."},
 		[]string{err.Error()},
@@ -489,6 +515,9 @@ func ErrInvalidFile(err error) error {
 }
 
 func ErrInvalidNameOrID(err error) error {
+	if errors.GetCode(err) == ErrInactiveTokenCode {
+		return err
+	}
 	return errors.New(ErrInvalidNameOrIDCode, errors.Fatal,
 		[]string{"Invalid Name or ID Provided"},
 		[]string{err.Error()},
@@ -723,6 +752,9 @@ func ErrReadToken(err error) error {
 }
 
 func ErrRequestResponse(err error) error {
+	if errors.GetCode(err) == ErrInactiveTokenCode {
+		return err
+	}
 	return errors.New(ErrRequestResponseCode, errors.Alert,
 		[]string{"Failed to handle request"},
 		[]string{"Unable to create a response from request: " + err.Error()},
@@ -874,6 +906,9 @@ func ErrReadFromBody(err error) error {
 }
 
 func ErrGetKubernetesContexts(err error) error {
+	if errors.GetCode(err) == ErrInactiveTokenCode {
+		return err
+	}
 	return errors.New(
 		ErrGetKubernetesContextsCode,
 		errors.Fatal,
@@ -884,6 +919,9 @@ func ErrGetKubernetesContexts(err error) error {
 }
 
 func ErrSetKubernetesContext(err error) error {
+	if errors.GetCode(err) == ErrInactiveTokenCode {
+		return err
+	}
 	return errors.New(
 		ErrSetKubernetesContextCode,
 		errors.Fatal,

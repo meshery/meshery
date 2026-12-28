@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"math/rand"
+	"mime"
 	"mime/multipart"
 	"net/http"
 	"net/url"
@@ -571,14 +572,13 @@ func SubcommandNames(available []*cobra.Command) string {
 
 // ContentTypeIsHTML Checks if the response is an HTML resposnse
 func ContentTypeIsHTML(resp *http.Response) bool {
-	ctString := strings.Split(resp.Header.Get("Content-Type"), ";")
-	if len(ctString) < 1 {
-		return false
+	ct := resp.Header.Get("Content-Type")
+	mediaType, _, err := mime.ParseMediaType(ct)
+	if err != nil {
+		mediaType, _, _ = strings.Cut(ct, ";")
+		mediaType = strings.TrimSpace(mediaType)
 	}
-	if ctString[0] == "text/html" {
-		return true
-	}
-	return false
+	return strings.EqualFold(mediaType, "text/html")
 }
 
 // UpdateMesheryContainers runs the update command for meshery client

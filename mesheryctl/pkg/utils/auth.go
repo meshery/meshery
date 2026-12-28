@@ -132,6 +132,15 @@ func MakeRequest(req *http.Request) (*http.Response, error) {
 		return nil, ErrInvalidToken()
 	}
 
+	// A 401 means the server rejected the stored token. Report it with the
+	// active context and the server's own explanation when it sent one, instead
+	// of a generic failed-request error.
+	if resp.StatusCode == http.StatusUnauthorized {
+		serverDetail := responseErrorDetail(resp)
+		SafeClose(resp.Body)
+		return nil, ErrInactiveToken(currentContextName(), serverDetail)
+	}
+
 	if refused != nil {
 		SafeClose(resp.Body)
 		return nil, ErrRedirectChangesMethod(req.Method, resp.Request.URL.String(), resp.StatusCode, refused.URL.String())
@@ -185,6 +194,110 @@ func MakeRequest(req *http.Request) (*http.Response, error) {
 	return resp, nil
 }
 
+// Limits for the server explanation quoted in an error. The body is only
+// supporting detail, so it is read and shown in a bounded amount.
+const (
+	maxErrorDetailBytes = 64 << 10
+	maxErrorDetailRunes = 200
+)
+
+// responseErrorDetail returns the server's explanation from an error response
+// body: the "error" or "message" field of a JSON object, or short plain text.
+// It returns "" when the body carries no explanation (an HTML page is skipped
+// unread), so callers can fall back to their own wording. The body is consumed
+// but not closed.
+func responseErrorDetail(resp *http.Response) string {
+	// An HTML body is a login or proxy page, not an explanation, so it is
+	// skipped before the body is read: the byte limit bounds how much is read,
+	// not how long the read waits, and a proxy can flush the headers and then
+	// stall.
+	if ContentTypeIsHTML(resp) {
+		return ""
+	}
+
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxErrorDetailBytes))
+	if err != nil {
+		return ""
+	}
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 {
+		return ""
+	}
+
+	if trimmed[0] == '{' {
+		return jsonErrorDetail(trimmed)
+	}
+	if trimmed[0] == '[' {
+		return ""
+	}
+
+	// Valid JSON that is not a message object (a string, a number, ...) says
+	// nothing about the failure.
+	if json.Valid(trimmed) {
+		return ""
+	}
+
+	return boundedErrorDetail(string(trimmed))
+}
+
+// jsonErrorDetail decodes the fields independently: a server may send a
+// numeric "error" (an HTTP-like status) beside a string "message", and
+// decoding both into one struct would fail on the first type mismatch and
+// discard the other. It tolerates a body truncated by the read limit by
+// returning a field decoded before the truncation.
+func jsonErrorDetail(trimmed []byte) string {
+	dec := json.NewDecoder(bytes.NewReader(trimmed))
+	tok, err := dec.Token()
+	if err != nil {
+		return ""
+	}
+	if delim, ok := tok.(json.Delim); !ok || delim != '{' {
+		return ""
+	}
+
+	var message string
+	for dec.More() {
+		keyTok, err := dec.Token()
+		if err != nil {
+			return message
+		}
+		key, ok := keyTok.(string)
+		if !ok {
+			return message
+		}
+		var value json.RawMessage
+		if err := dec.Decode(&value); err != nil {
+			return message
+		}
+		if key != "error" && key != "message" {
+			continue
+		}
+		var text string
+		if json.Unmarshal(value, &text) != nil {
+			continue
+		}
+		detail := boundedErrorDetail(text)
+		if detail == "" {
+			continue
+		}
+		if key == "error" {
+			return detail
+		}
+		if message == "" {
+			message = detail
+		}
+	}
+	return message
+}
+
+func boundedErrorDetail(text string) string {
+	detail := []rune(printable(text))
+	if len(detail) > maxErrorDetailRunes {
+		detail = append(detail[:maxErrorDetailRunes], '…')
+	}
+	return string(detail)
+}
+
 // GetTokenLocation returns the path of the file a meshconfig token entry names.
 // Absolute and "~/" locations resolve through config.Token.GetLocation, so
 // requests read the same file system login and logout write. A bare file name
@@ -219,6 +332,17 @@ func EnsureContextToken(mctlCfg *config.MesheryCtlConfig, contextName string) (c
 		return config.Token{}, err
 	}
 	return token, nil
+}
+
+// currentContextName returns the name of the active mesheryctl context, or ""
+// when the meshconfig cannot be read. Auth errors use it so the user knows
+// which context's token was rejected.
+func currentContextName() string {
+	mctlCfg, err := config.GetMesheryCtl(viper.GetViper())
+	if err != nil {
+		return ""
+	}
+	return mctlCfg.CurrentContext
 }
 
 // GetCurrentAuthToken returns location of current context token

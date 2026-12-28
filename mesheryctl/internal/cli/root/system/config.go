@@ -27,6 +27,7 @@ import (
 
 	"github.com/meshery/meshery/mesheryctl/internal/cli/root/config"
 	"github.com/meshery/meshery/mesheryctl/pkg/utils"
+	meshkiterrors "github.com/meshery/meshkit/errors"
 	"github.com/pkg/errors"
 
 	"github.com/spf13/cobra"
@@ -444,6 +445,9 @@ func setToken() error {
 	utils.Log.Debugf("Chosen context : %s out of the %d available contexts", choosenCtx, len(contexts))
 	err = setContext(utils.ConfigPath, choosenCtx)
 	if err != nil {
+		if meshkiterrors.GetCode(err) == utils.ErrInactiveTokenCode {
+			return err
+		}
 		return ErrSetCurrentContext(fmt.Errorf("error setting context: %s", err.Error()))
 	}
 	return nil

@@ -291,8 +291,6 @@ func createMinikubeConnection() error {
 }
 
 func getContexts(configFile string) ([]string, error) {
-	client := &http.Client{}
-
 	mctlCfg, err := config.GetMesheryCtl(viper.GetViper())
 	if err != nil {
 		return nil, err
@@ -306,7 +304,7 @@ func getContexts(configFile string) ([]string, error) {
 		return nil, errors.Wrap(err, "failed to upload file with parameters")
 	}
 
-	res, err := client.Do(req)
+	res, err := utils.MakeRequest(req)
 	if err != nil {
 		return nil, utils.ErrRequestResponse(err)
 	}

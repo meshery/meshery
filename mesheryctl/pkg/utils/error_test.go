@@ -32,6 +32,25 @@ func TestErrorDescriptionsSeparateCause(t *testing.T) {
 	}
 }
 
+func TestWrappersPreserveInactiveToken(t *testing.T) {
+	cause := ErrInactiveToken("remote", "token expired")
+	wrappers := map[string]func(error) error{
+		"ErrCreatingRequest":       ErrCreatingRequest,
+		"ErrRequestResponse":       ErrRequestResponse,
+		"ErrInvalidNameOrID":       ErrInvalidNameOrID,
+		"ErrGetKubernetesContexts": ErrGetKubernetesContexts,
+		"ErrSetKubernetesContext":  ErrSetKubernetesContext,
+	}
+
+	for name, wrap := range wrappers {
+		t.Run(name, func(t *testing.T) {
+			got := wrap(cause)
+			assert.Equal(t, ErrInactiveTokenCode, errors.GetCode(got))
+			assert.Equal(t, cause, got)
+		})
+	}
+}
+
 func TestTokenFileMeshKitErrorsUnwrapAndCode(t *testing.T) {
 	nativeErr := stdErrors.New("access denied: 0x5")
 

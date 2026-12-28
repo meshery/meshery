@@ -3,6 +3,7 @@ package perf
 import (
 	"fmt"
 
+	"github.com/meshery/meshery/mesheryctl/pkg/utils"
 	"github.com/meshery/meshkit/errors"
 )
 
@@ -157,6 +158,9 @@ func ErrHealthChecker(err error) error {
 }
 
 func ErrPerformanceProfileResult(err error) error {
+	if errors.GetCode(err) == utils.ErrInactiveTokenCode {
+		return err
+	}
 	return errors.New(ErrPerformanceProfileResultCode, errors.Alert,
 		[]string{"Error displaying performance"},
 		[]string{"Unable to display performance Profile: " + err.Error()},
