@@ -316,7 +316,7 @@ func (h *Handler) GrafanaTelemetryBoardsHandler(w http.ResponseWriter, req *http
 func (h *Handler) GrafanaTelemetryBoardHandler(w http.ResponseWriter, req *http.Request, _ *models.Preference, _ *models.User, p models.Provider) {
 	uid := strings.TrimSpace(mux.Vars(req)["uid"])
 	if uid == "" {
-		writeMeshkitError(w, ErrRequestBody(fmt.Errorf("board uid path parameter is required")), http.StatusBadRequest)
+		writeMeshkitError(w, ErrMissingRouteVariable("uid"), http.StatusBadRequest)
 		return
 	}
 
@@ -365,7 +365,7 @@ func (h *Handler) GrafanaTelemetryQueryRangeHandler(w http.ResponseWriter, req *
 	q := req.URL.Query()
 	dsUID := strings.TrimSpace(q.Get("ds"))
 	if dsUID == "" {
-		writeMeshkitError(w, ErrRequestBody(fmt.Errorf("ds query parameter is required")), http.StatusBadRequest)
+		writeMeshkitError(w, ErrQueryGet("ds"), http.StatusBadRequest)
 		return
 	}
 
