@@ -194,6 +194,7 @@ const (
 	ErrPublishedVisibilityCode            = "meshery-server-1534"
 	ErrNilPatternCode                     = "meshery-server-1535"
 	ErrConnectionKindConflictCode         = "meshery-server-1539"
+	ErrDesignChangedCode                  = "meshery-server-1548"
 )
 
 const ErrWorkspaceEnvironmentMappingIndexCode = "meshery-server-1543"
@@ -1208,6 +1209,19 @@ func ErrInvalidDesignVersion(version string, err error) error {
 		[]string{fmt.Sprintf("The design version %q is not a valid semantic version: %v", version, err)},
 		[]string{"The design file's version is not semver, so a next version cannot be computed from it", "Older tooling wrote arbitrary version strings into design files", "The patch number is already the highest possible"},
 		[]string{"Set the design file's version to a semver string such as 0.0.1 and save again", "If the patch number is the highest possible, set a higher minor or major version"},
+	)
+}
+
+// ErrDesignChanged reports a save that expected the design as it was at an
+// earlier time. The stored design is left untouched.
+func ErrDesignChanged(id core.Uuid) error {
+	return errors.New(
+		ErrDesignChangedCode,
+		errors.Alert,
+		[]string{"The design has changed since you opened it, so your save was not applied"},
+		[]string{fmt.Sprintf("The stored design %s was saved or deleted after the copy this save started from", id)},
+		[]string{"The design was saved from another tab, by another client or by another person", "The design was deleted"},
+		[]string{"Copy your edit, reload the design, then make the change again and save"},
 	)
 }
 
