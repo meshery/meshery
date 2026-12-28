@@ -361,7 +361,14 @@ func (h *Handler) handleProviderPatternGetError(rw http.ResponseWriter, eventBui
 	}
 
 	if errorParsingToMeshkitError == nil {
-		rw.WriteHeader(http.StatusBadRequest)
+		// A remote provider's status rides on err (a design it reports missing
+		// is a 404); answer with it, and with 400 when err carries none. A 429
+		// must carry Retry-After, as writeMeshkitError sets on the other branch.
+		status := httputil.StatusForProviderError(err, http.StatusBadRequest)
+		if status == http.StatusTooManyRequests {
+			forwardProviderRetryAfter(rw, err)
+		}
+		rw.WriteHeader(status)
 		_, _ = rw.Write(body)
 		if h.log != nil {
 			h.log.Error(&meshkitErr)
@@ -376,7 +383,8 @@ func (h *Handler) handleProviderPatternGetError(rw http.ResponseWriter, eventBui
 		if h.log != nil {
 			h.log.Error(getErr)
 		}
-		writeMeshkitError(rw, getErr, providerStatusOrInternal(err))
+		// ErrGetPattern builds a fresh error, so carry the provider's Retry-After over.
+		writeMeshkitError(rw, httputil.PreserveProviderResponseMetadata(getErr, err), providerStatusOrInternal(err))
 		if eventBuilder != nil {
 			event = eventBuilder.WithSeverity(events.Error).WithMetadata(map[string]interface{}{
 				"error": getErr,
@@ -1086,7 +1094,8 @@ func (h *Handler) DownloadMesheryPatternHandler(
 		}).WithDescription(fmt.Sprintf("Failed to fetch design file for ID: %s.", patternID)).Build()
 		h.persistAndPublish(provider, token, userID, event)
 
-		writeMeshkitError(rw, ErrGetPattern(err), providerStatusOrInternal(err))
+		// ErrGetPattern builds a fresh error, so carry the provider's Retry-After over.
+		writeMeshkitError(rw, httputil.PreserveProviderResponseMetadata(ErrGetPattern(err), err), providerStatusOrInternal(err))
 		return
 	}
 	pattern := &models.MesheryPattern{}
