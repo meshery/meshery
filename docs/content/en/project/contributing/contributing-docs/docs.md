@@ -78,6 +78,8 @@ To avoid this, use a small local copy of the module. Run these commands from the
 
 ```bash
 # Get only the needed folders, at the commit pinned in go.mod
+# (if go.mod pins a tagged release, such as v1.2.0, replace the checkout
+# line below with: git -C "$HOME/layer5-docs" checkout v1.2.0)
 git clone --filter=tree:0 --no-checkout https://github.com/layer5io/docs "$HOME/layer5-docs"
 git -C "$HOME/layer5-docs" sparse-checkout set assets/scss layouts
 git -C "$HOME/layer5-docs" checkout "$(awk '/layer5io\/docs/ {print $2}' go.mod | cut -d- -f3)"
@@ -86,6 +88,7 @@ git -C "$HOME/layer5-docs" checkout "$(awk '/layer5io\/docs/ {print $2}' go.mod 
 export GOWORK="$HOME/layer5-docs/go.work"
 go work init .
 go work edit -replace github.com/layer5io/docs="$HOME/layer5-docs"
+unset GOWORK
 ```
 
 Then set this variable in each terminal where you build or serve the site:
