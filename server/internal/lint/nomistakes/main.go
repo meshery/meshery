@@ -47,9 +47,7 @@ func main() {
 	// newer toolchain installed. golangci-lint's type checker cannot read the
 	// export data produced by a newer Go, so force the toolchain used by the
 	// lint/format subprocesses to the module's declared version.
-	if toolchain := os.Getenv("GOTOOLCHAIN"); toolchain == "" || toolchain == "auto" {
-		_ = os.Setenv("GOTOOLCHAIN", "go1.26.4")
-	}
+	_ = os.Setenv("GOTOOLCHAIN", "go1.26.4")
 	if err := runCLI(os.Args[1:], execRunner{}, os.Stdout); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
