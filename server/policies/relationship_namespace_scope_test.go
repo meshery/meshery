@@ -272,3 +272,28 @@ func TestNonKubernetesReference_NotNamespaceScoped(t *testing.T) {
 		t.Fatalf("expected infra/conn to be linked to apps/auth, got %v", pairs)
 	}
 }
+
+// A Namespace is cluster-scoped, so a metadata.namespace set on it does not
+// change which components it contains.
+func TestNamespaceInventory_IgnoresNamespaceOwnNamespace(t *testing.T) {
+	relDef := loadRelationship(t, "kubernetes/v1.38.0/v1.0.0/relationships/hierarchical-parent-inventory-kmjea.json")
+
+	blue := &component.ComponentDefinition{
+		ID:             uuid.Must(uuid.NewV4()),
+		DisplayName:    "blue",
+		Component:      component.Component{Kind: "Namespace", Version: "v1"},
+		ModelReference: modelv1beta1.ModelReference{Name: "kubernetes"},
+		Configuration: map[string]any{
+			"metadata": map[string]any{"name": "blue", "namespace": "default"},
+		},
+	}
+	inBlue := namespacedPVC("in-blue", "blue")
+	inDefault := namespacedPVC("in-default", "default")
+
+	design := &pattern.PatternFile{Components: []*component.ComponentDefinition{blue, inBlue, inDefault}}
+	pairs := linkedPairs(identifyRelationshipsBasedOnMatchingMutatorAndMutatedFields(relDef, design))
+	want := [2]string{inBlue.ID.String(), blue.ID.String()}
+	if len(pairs) != 1 || !pairs[want] {
+		t.Fatalf("got links %v, want only %v", pairs, want)
+	}
+}
