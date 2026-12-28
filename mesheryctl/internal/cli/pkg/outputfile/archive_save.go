@@ -11,6 +11,8 @@ import (
 // closeArchiveTempFile is replaceable in tests to simulate a delayed write failure.
 var closeArchiveTempFile = (*os.File).Close
 
+var errArchiveAccessChanged = errors.New("archive access controls changed during replacement")
+
 // IsMeshkitError reports whether err is a MeshKit error, directly or wrapped with %w.
 func IsMeshkitError(err error) bool {
 	var errV1 *meshkiterrors.Error
@@ -141,8 +143,9 @@ func save(archivePath string, mode os.FileMode, write func(*os.File) error, disp
 	if err = tmp.Sync(); err != nil {
 		return wrapStep("syncing the archive", err)
 	}
+	var checkAccess func() error
 	if existing {
-		if err = preserveArchiveAccess(f, tmp); err != nil {
+		if checkAccess, err = preserveArchiveAccess(f, tmp); err != nil {
 			return wrapStep("preserving the archive access controls", err)
 		}
 	}
@@ -167,6 +170,9 @@ func save(archivePath string, mode os.FileMode, write func(*os.File) error, disp
 			return errors.New("archive changed during replacement")
 		}
 		if err = checkArchiveReplacement(f, current); err != nil {
+			return wrapStep("checking the existing archive", err)
+		}
+		if err = checkAccess(); err != nil {
 			return wrapStep("checking the existing archive", err)
 		}
 		// Windows does not allow replacing a file while this handle is open.

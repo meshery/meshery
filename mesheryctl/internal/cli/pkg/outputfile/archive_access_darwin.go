@@ -23,35 +23,43 @@ func checkArchiveReplacement(_ *os.File, info os.FileInfo) error {
 	return nil
 }
 
-func preserveArchiveAccess(src, dst *os.File) error {
+func preserveArchiveAccess(src, dst *os.File) (func() error, error) {
 	if err := checkArchiveACL(dst); err != nil {
-		return err
+		return nil, err
 	}
 	if err := checkArchiveACL(src); err != nil {
-		return err
+		return nil, err
 	}
 	info, err := src.Stat()
 	if err != nil {
-		return err
+		return nil, err
 	}
 	srcStat, ok := info.Sys().(*syscall.Stat_t)
 	if !ok {
-		return errors.New("cannot inspect archive ownership")
+		return nil, errors.New("cannot inspect archive ownership")
 	}
 	dstInfo, err := dst.Stat()
 	if err != nil {
-		return err
+		return nil, err
 	}
 	dstStat, ok := dstInfo.Sys().(*syscall.Stat_t)
 	if !ok {
-		return errors.New("cannot inspect staged archive ownership")
+		return nil, errors.New("cannot inspect staged archive ownership")
 	}
 	if srcStat.Uid != dstStat.Uid || srcStat.Gid != dstStat.Gid {
 		if err := dst.Chown(int(srcStat.Uid), int(srcStat.Gid)); err != nil {
-			return fmt.Errorf("cannot preserve archive ownership: %w", err)
+			return nil, fmt.Errorf("cannot preserve archive ownership: %w", err)
 		}
 	}
-	return dst.Chmod(info.Mode() & (os.ModePerm | os.ModeSetuid | os.ModeSetgid | os.ModeSticky))
+	if err := dst.Chmod(info.Mode() & archiveAccessMode); err != nil {
+		return nil, err
+	}
+	return func() error {
+		if err := checkUnixArchiveAccess(src, info); err != nil {
+			return err
+		}
+		return checkArchiveACL(src)
+	}, nil
 }
 
 func openArchiveForWrite(path string) (*os.File, error) {

@@ -13,3 +13,7 @@ func checkArchiveReplacement(_ *os.File, info os.FileInfo) error {
 	}
 	return nil
 }
+
+func preserveArchiveAccess(src, dst *os.File) (func() error, error) {
+	return preserveArchiveMode(src, dst)
+}
