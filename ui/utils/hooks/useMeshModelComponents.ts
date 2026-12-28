@@ -175,14 +175,10 @@ export function useMeshModelComponents({ groupVersions = true } = {}) {
       if (!meshmodelComponents[modelName]) {
         const modelData = await getComponentFromModelApi(modelName);
 
-        setMeshModelComponents(
-          Object.assign(
-            { ...meshmodelComponents },
-            {
-              [modelName]: getProcessedComponentsData(modelData.components),
-            },
-          ),
-        );
+        setMeshModelComponents((previous) => ({
+          ...previous,
+          [modelName]: getProcessedComponentsData(modelData.components),
+        }));
       }
       return;
     }
@@ -194,14 +190,10 @@ export function useMeshModelComponents({ groupVersions = true } = {}) {
       )
     ) {
       const modelData = await getVersionedComponentFromModel(modelName, version);
-      setMeshModelComponents(
-        Object.assign(
-          { ...meshmodelComponents },
-          {
-            [modelName]: getProcessedComponentsData(modelData.components),
-          },
-        ),
-      );
+      setMeshModelComponents((previous) => ({
+        ...previous,
+        [modelName]: getProcessedComponentsData(modelData.components),
+      }));
     }
   }
 
