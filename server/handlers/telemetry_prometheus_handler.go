@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"strconv"
+	"strings"
 
 	"github.com/gofrs/uuid"
 	"github.com/gorilla/mux"
@@ -216,7 +217,12 @@ func (h *Handler) PrometheusTelemetryLabelValuesHandler(w http.ResponseWriter, r
 		return
 	}
 	q := req.URL.Query()
-	values, err := client.LabelValues(req.Context(), q.Get("label"), q.Get("match"))
+	label := q.Get("label")
+	if strings.TrimSpace(label) == "" {
+		writeMeshkitError(w, ErrRequestBody(fmt.Errorf("label query parameter is required")), http.StatusBadRequest)
+		return
+	}
+	values, err := client.LabelValues(req.Context(), label, q.Get("match"))
 	if err != nil {
 		writeMeshkitError(w, ErrTelemetryPrometheus(err, "label value discovery"), http.StatusBadGateway)
 		return

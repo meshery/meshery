@@ -322,7 +322,12 @@ func (h *Handler) GrafanaTelemetryBoardHandler(w http.ResponseWriter, req *http.
 		writeMeshkitError(w, err, statusCode)
 		return
 	}
-	board, err := client.GetBoard(req.Context(), mux.Vars(req)["uid"])
+	uid := mux.Vars(req)["uid"]
+	if strings.TrimSpace(uid) == "" {
+		writeMeshkitError(w, ErrRequestBody(fmt.Errorf("board uid path parameter is required")), http.StatusBadRequest)
+		return
+	}
+	board, err := client.GetBoard(req.Context(), uid)
 	if err != nil {
 		writeMeshkitError(w, ErrTelemetryGrafana(err, "board fetch"), http.StatusBadGateway)
 		return
@@ -367,6 +372,10 @@ func (h *Handler) GrafanaTelemetryQueryRangeHandler(w http.ResponseWriter, req *
 
 	q := req.URL.Query()
 	dsUID := q.Get("ds")
+	if strings.TrimSpace(dsUID) == "" {
+		writeMeshkitError(w, ErrRequestBody(fmt.Errorf("ds query parameter is required")), http.StatusBadRequest)
+		return
+	}
 	params := url.Values{}
 	params.Set("query", q.Get("query"))
 	params.Set("start", q.Get("start"))

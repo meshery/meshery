@@ -787,3 +787,84 @@ func TestGrafanaTelemetryQueryRange_SurfacesResolvedDatasourceRetryError(t *test
 		})
 	}
 }
+
+// TestTelemetryHandlers_RejectsBlankRequiredParams ensures missing or
+// whitespace-only required query/path parameters return 400 Bad Request
+// instead of reaching the telemetry client and mapping to 502 Bad Gateway.
+func TestTelemetryHandlers_RejectsBlankRequiredParams(t *testing.T) {
+	connID := uuid.Must(uuid.NewV4())
+	connUUID := core.Uuid(connID)
+	newProvider := func(kind string) *telemetrySpyProvider {
+		p := newTelemetrySpyProvider()
+		p.getConnectionFn = func(_ string, _ core.Uuid) (*connections.Connection, int, error) {
+			return &connections.Connection{
+				ID:       connUUID,
+				Name:     "test-" + kind,
+				Kind:     kind,
+				Metadata: map[string]interface{}{"url": "http://127.0.0.1:1"},
+			}, http.StatusOK, nil
+		}
+		return p
+	}
+	h := &Handler{log: newTestLogger(t)}
+
+	t.Run("prometheus label_values missing label", func(t *testing.T) {
+		req := httptest.NewRequest(http.MethodGet, "/api/telemetry/prometheus/"+connID.String()+"/label_values", nil)
+		req = mux.SetURLVars(req, map[string]string{"connectionID": connID.String()})
+		rec := httptest.NewRecorder()
+		h.PrometheusTelemetryLabelValuesHandler(rec, req, nil, nil, newProvider("prometheus"))
+		if rec.Code != http.StatusBadRequest {
+			t.Fatalf("status = %d, want %d (body=%s)", rec.Code, http.StatusBadRequest, rec.Body.String())
+		}
+	})
+
+	t.Run("prometheus label_values whitespace label", func(t *testing.T) {
+		req := httptest.NewRequest(http.MethodGet, "/api/telemetry/prometheus/"+connID.String()+"/label_values?label=%20%20%20", nil)
+		req = mux.SetURLVars(req, map[string]string{"connectionID": connID.String()})
+		rec := httptest.NewRecorder()
+		h.PrometheusTelemetryLabelValuesHandler(rec, req, nil, nil, newProvider("prometheus"))
+		if rec.Code != http.StatusBadRequest {
+			t.Fatalf("status = %d, want %d (body=%s)", rec.Code, http.StatusBadRequest, rec.Body.String())
+		}
+	})
+
+	t.Run("grafana board missing uid", func(t *testing.T) {
+		req := httptest.NewRequest(http.MethodGet, "/api/telemetry/grafana/"+connID.String()+"/boards/", nil)
+		req = mux.SetURLVars(req, map[string]string{"connectionID": connID.String()})
+		rec := httptest.NewRecorder()
+		h.GrafanaTelemetryBoardHandler(rec, req, nil, nil, newProvider("grafana"))
+		if rec.Code != http.StatusBadRequest {
+			t.Fatalf("status = %d, want %d (body=%s)", rec.Code, http.StatusBadRequest, rec.Body.String())
+		}
+	})
+
+	t.Run("grafana board whitespace uid", func(t *testing.T) {
+		req := httptest.NewRequest(http.MethodGet, "/api/telemetry/grafana/"+connID.String()+"/boards/%20%20", nil)
+		req = mux.SetURLVars(req, map[string]string{"connectionID": connID.String(), "uid": "   "})
+		rec := httptest.NewRecorder()
+		h.GrafanaTelemetryBoardHandler(rec, req, nil, nil, newProvider("grafana"))
+		if rec.Code != http.StatusBadRequest {
+			t.Fatalf("status = %d, want %d (body=%s)", rec.Code, http.StatusBadRequest, rec.Body.String())
+		}
+	})
+
+	t.Run("grafana query_range missing ds", func(t *testing.T) {
+		req := httptest.NewRequest(http.MethodGet, "/api/telemetry/grafana/"+connID.String()+"/query_range?query=up", nil)
+		req = mux.SetURLVars(req, map[string]string{"connectionID": connID.String()})
+		rec := httptest.NewRecorder()
+		h.GrafanaTelemetryQueryRangeHandler(rec, req, nil, nil, newProvider("grafana"))
+		if rec.Code != http.StatusBadRequest {
+			t.Fatalf("status = %d, want %d (body=%s)", rec.Code, http.StatusBadRequest, rec.Body.String())
+		}
+	})
+
+	t.Run("grafana query_range whitespace ds", func(t *testing.T) {
+		req := httptest.NewRequest(http.MethodGet, "/api/telemetry/grafana/"+connID.String()+"/query_range?ds=%20%20&query=up", nil)
+		req = mux.SetURLVars(req, map[string]string{"connectionID": connID.String()})
+		rec := httptest.NewRecorder()
+		h.GrafanaTelemetryQueryRangeHandler(rec, req, nil, nil, newProvider("grafana"))
+		if rec.Code != http.StatusBadRequest {
+			t.Fatalf("status = %d, want %d (body=%s)", rec.Code, http.StatusBadRequest, rec.Body.String())
+		}
+	})
+}
