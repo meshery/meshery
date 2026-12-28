@@ -709,6 +709,11 @@ func deletedRelationshipCoversIdentified(design *pattern.PatternFile, identified
 			!sameStringSet(relationshipBindingComponentIDs(existing, existingFrom, existingTo), relationshipBindingComponentIDs(identified, fromIDs, toIDs)) {
 			continue
 		}
+		existingField, _, existingIsTagSet := tagSetLabelAndMembers(existing)
+		identifiedField, _, identifiedIsTagSet := tagSetLabelAndMembers(identified)
+		if existingIsTagSet && identifiedIsTagSet && existingField != identifiedField {
+			continue
+		}
 		return true
 	}
 	return false

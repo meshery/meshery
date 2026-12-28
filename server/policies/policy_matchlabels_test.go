@@ -165,6 +165,13 @@ func TestTagSetsFollowLabelChanges(t *testing.T) {
 			want:       []string{"approved app: a,b"},
 		},
 		{
+			name:       "all members replace the label key",
+			before:     configs{"a": appLabel("web"), "b": appLabel("web")},
+			after:      configs{"a": labelsConfig(map[string]interface{}{"tier": "api"}), "b": labelsConfig(map[string]interface{}{"tier": "api"})},
+			wantBefore: []string{"approved app: a,b"},
+			want:       []string{"approved tier: a,b"},
+		},
+		{
 			name:       "all members moved into an existing group",
 			before:     configs{"a": appLabel("web"), "b": appLabel("web"), "c": appLabel("api"), "d": appLabel("api")},
 			after:      configs{"a": appLabel("api"), "b": appLabel("api"), "c": appLabel("api"), "d": appLabel("api")},

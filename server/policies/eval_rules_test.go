@@ -88,6 +88,47 @@ func TestDeletedRelationshipCoversIdentifiedBindingComponent(t *testing.T) {
 	}
 }
 
+func TestDeletedRelationshipCoversIdentifiedTagSetLabel(t *testing.T) {
+	fromID := uuid.Must(uuid.NewV4())
+	toID := uuid.Must(uuid.NewV4())
+	makeTagSet := func(field string) *relationship.RelationshipDefinition {
+		mutatorRef := relationship.MutatorRef{[]string{field}}
+		selector := relationship.SelectorItem{
+			RelationshipDefinitionSelectorsPatch: &relationship.RelationshipDefinitionSelectorsPatch{
+				MutatorRef: &mutatorRef,
+			},
+		}
+		fromSel := selector
+		fromSel.ID = &fromID
+		toSel := selector
+		toSel.ID = &toID
+		return &relationship.RelationshipDefinition{
+			Kind:             relationship.RelationshipDefinitionKind("hierarchical"),
+			RelationshipType: "sibling",
+			SubType:          "matchlabels",
+			Selectors: &relationship.SelectorSet{
+				{
+					Allow: relationship.Selector{
+						From: []relationship.SelectorItem{fromSel, toSel},
+						To:   []relationship.SelectorItem{fromSel, toSel},
+					},
+				},
+			},
+		}
+	}
+
+	deleted := makeTagSet("app")
+	setRelStatus(deleted, StatusDeleted)
+	design := &pattern.PatternFile{Relationships: []*relationship.RelationshipDefinition{deleted}}
+
+	if !deletedRelationshipCoversIdentified(design, makeTagSet("app")) {
+		t.Fatal("expected a deleted TagSet with the same label and members to cover identification")
+	}
+	if deletedRelationshipCoversIdentified(design, makeTagSet("tier")) {
+		t.Fatal("a deleted TagSet must not cover a TagSet with a different label")
+	}
+}
+
 func TestMatchComponentPairsRequiresSelectorModels(t *testing.T) {
 	fromComp := newTestComponent("pod-a", "Pod")
 	fromComp.Configuration = map[string]interface{}{
