@@ -127,6 +127,7 @@ type RelationshipSyncSummary struct {
 	Scanned          int
 	ExistingMatched  int
 	Missing          int
+	Updated          int
 	Appended         int
 	SkippedOversized int
 	OversizedFiles   []string
@@ -146,10 +147,21 @@ type relationshipSyncOptions struct {
 	SheetIndex             *relationshipSheetIndex
 }
 
+type existingRelationshipRow struct {
+	rowNum int
+	values []string
+}
+
+type relationshipRowUpdate struct {
+	rowNum int
+	record RelationshipSyncRecord
+}
+
 type relationshipSheetIndex struct {
 	headers      []string
 	headerRowIdx int
 	exactKeys    map[string]struct{}
+	exactRows    map[string]existingRelationshipRow
 	wildcardKeys map[string]struct{}
 	fallbackKeys map[string]struct{}
 }
@@ -214,24 +226,29 @@ func SyncCommittedRelationships(ctx context.Context, opts relationshipSyncOption
 		}
 	}
 
-	toSync, matched := FilterMissingRelationships(scanned, index)
+	missing, updates, toExport, matched := reconcileRelationships(scanned, index)
 	if index != nil {
 		summary.ExistingMatched = matched
 	}
-	summary.Missing = len(toSync)
+	summary.Missing = len(missing)
 
 	if strings.TrimSpace(opts.ExportRelationshipsCSV) != "" {
-		if err := ExportRelationshipsCSV(opts.ExportRelationshipsCSV, toSync); err != nil {
+		if err := ExportRelationshipsCSV(opts.ExportRelationshipsCSV, toExport); err != nil {
 			return nil, err
 		}
 		summary.ExportedPath = opts.ExportRelationshipsCSV
-		logSyncInfo(fmt.Sprintf("Exported %d relationship definitions to %s", len(toSync), opts.ExportRelationshipsCSV))
+		logSyncInfo(fmt.Sprintf("Exported %d relationship definitions to %s", len(toExport), opts.ExportRelationshipsCSV))
 	}
 
 	if opts.SyncToSheet {
 		if opts.DryRun {
-			logSyncInfo(fmt.Sprintf("Dry-run: %d committed relationships scanned, %d already present, %d missing would be synced",
-				summary.Scanned, summary.ExistingMatched, summary.Missing))
+			if len(updates) > 0 {
+				logSyncInfo(fmt.Sprintf("Dry-run: %d committed relationships scanned, %d already present, %d missing would be synced, %d existing would be updated",
+					summary.Scanned, summary.ExistingMatched, summary.Missing, len(updates)))
+			} else {
+				logSyncInfo(fmt.Sprintf("Dry-run: %d committed relationships scanned, %d already present, %d missing would be synced",
+					summary.Scanned, summary.ExistingMatched, summary.Missing))
+			}
 			return summary, nil
 		}
 
@@ -239,17 +256,26 @@ func SyncCommittedRelationships(ctx context.Context, opts relationshipSyncOption
 			return nil, ErrUpdateRegistry(fmt.Errorf("spreadsheet service and ID are required when syncing relationships to Google Sheets"), opts.ModelsDir)
 		}
 
-		dataStartRow := index.headerRowIdx + 2 // 1-based row immediately after header row
-		appended, oversized, err := AppendRelationshipsToSheet(ctx, opts.SheetsService, opts.SpreadsheetID, index.headers, dataStartRow, toSync)
-		summary.Appended = appended
-		summary.OversizedFiles = oversized
-		summary.SkippedOversized = len(oversized)
+		updated, updateOversized, err := UpdateRelationshipsInSheet(ctx, opts.SheetsService, opts.SpreadsheetID, index.headers, updates)
+		summary.Updated = updated
+		summary.OversizedFiles = append(summary.OversizedFiles, updateOversized...)
+		summary.SkippedOversized = len(summary.OversizedFiles)
 		if err != nil {
-			logSyncWarn("Relationship sync failed after appended=%d, skipped_oversized=%d: %v", appended, len(oversized), err)
-			return summary, ErrUpdateRegistry(fmt.Errorf("appended %d rows and skipped %d oversized rows before failure: %v", appended, len(oversized), err), opts.ModelsDir)
+			logSyncWarn("Relationship sync failed after updated=%d, appended=%d, skipped_oversized=%d: %v", updated, 0, len(summary.OversizedFiles), err)
+			return summary, ErrUpdateRegistry(fmt.Errorf("updated %d rows, appended %d rows and skipped %d oversized rows before failure: %v", updated, 0, len(summary.OversizedFiles), err), opts.ModelsDir)
 		}
-		logSyncInfo(fmt.Sprintf("Relationship sync complete: scanned=%d, already_present=%d, missing=%d, appended=%d, skipped_oversized=%d",
-			summary.Scanned, summary.ExistingMatched, summary.Missing, summary.Appended, summary.SkippedOversized))
+
+		dataStartRow := index.headerRowIdx + 2 // 1-based row immediately after header row
+		appended, appendOversized, err := AppendRelationshipsToSheet(ctx, opts.SheetsService, opts.SpreadsheetID, index.headers, dataStartRow, missing)
+		summary.Appended = appended
+		summary.OversizedFiles = append(summary.OversizedFiles, appendOversized...)
+		summary.SkippedOversized = len(summary.OversizedFiles)
+		if err != nil {
+			logSyncWarn("Relationship sync failed after updated=%d, appended=%d, skipped_oversized=%d: %v", updated, appended, len(summary.OversizedFiles), err)
+			return summary, ErrUpdateRegistry(fmt.Errorf("updated %d rows, appended %d rows and skipped %d oversized rows before failure: %v", updated, appended, len(summary.OversizedFiles), err), opts.ModelsDir)
+		}
+		logSyncInfo(fmt.Sprintf("Relationship sync complete: scanned=%d, already_present=%d, missing=%d, updated=%d, appended=%d, skipped_oversized=%d",
+			summary.Scanned, summary.ExistingMatched, summary.Missing, summary.Updated, summary.Appended, summary.SkippedOversized))
 	}
 
 	return summary, nil
@@ -680,6 +706,7 @@ func buildRelationshipSheetIndex(rows [][]string, modelFilter string) (*relation
 		headers:      headers,
 		headerRowIdx: headerIdx,
 		exactKeys:    make(map[string]struct{}),
+		exactRows:    make(map[string]existingRelationshipRow),
 		wildcardKeys: make(map[string]struct{}),
 		fallbackKeys: make(map[string]struct{}),
 	}
@@ -694,7 +721,7 @@ func buildRelationshipSheetIndex(rows [][]string, modelFilter string) (*relation
 	}
 
 	modelFilter = strings.TrimSpace(modelFilter)
-	for _, row := range rows[headerIdx+1:] {
+	for offset, row := range rows[headerIdx+1:] {
 		model := getCell(row, "model")
 		if model == "" {
 			continue
@@ -709,7 +736,14 @@ func buildRelationshipSheetIndex(rows [][]string, modelFilter string) (*relation
 			if version == "*" {
 				idx.wildcardKeys[wildcardRelationshipKey(model, filename)] = struct{}{}
 			} else {
-				idx.exactKeys[exactRelationshipKey(model, version, filename)] = struct{}{}
+				key := exactRelationshipKey(model, version, filename)
+				idx.exactKeys[key] = struct{}{}
+				if _, exists := idx.exactRows[key]; !exists {
+					idx.exactRows[key] = existingRelationshipRow{
+						rowNum: headerIdx + 2 + offset,
+						values: row,
+					}
+				}
 			}
 			continue
 		}
@@ -749,12 +783,13 @@ func detectRelationshipHeaderRow(rows [][]string) (int, []string, bool) {
 		return false
 	}
 
-	// Standard Meshery spreadsheets have notes on row 0 and headers on row 1.
-	if len(rows) > 1 && isHeaderRow(rows[1]) {
-		return 1, rows[1], true
-	}
+	// Check row 0 first so an actual header row wins over a header-like data row
+	// at row 1; otherwise fall back to row 1 for notes-plus-header sheets.
 	if len(rows) > 0 && isHeaderRow(rows[0]) {
 		return 0, rows[0], true
+	}
+	if len(rows) > 1 && isHeaderRow(rows[1]) {
+		return 1, rows[1], true
 	}
 	return -1, nil, false
 }
@@ -777,31 +812,44 @@ func validateDistinctRelationshipCSVPaths(relCSVPath, exportCSVPath string) erro
 	return nil
 }
 
+var requiredRelationshipSyncHeaders = []string{
+	"version",
+	"kind",
+	"type",
+	"subtype",
+	"schemaversion",
+	"allow.from.kind",
+	"allow.to.kind",
+	"selector",
+	"filename",
+}
+
 func validateRelationshipSheetIndex(index *relationshipSheetIndex, modelsDir string) error {
 	if index == nil || len(index.headers) == 0 {
 		return ErrUpdateRegistry(fmt.Errorf("Relationships sheet header row is missing or unreadable"), modelsDir)
 	}
-	if !hasRelationshipIdentityHeader(index.headers) {
-		return utils.ErrInvalidArgument(fmt.Errorf("Relationships sheet header row must include %q, %q, and %q so synced rows can be deduplicated", "version", "filename", "selector"))
+	if missing := missingRelationshipSyncHeaders(index.headers); len(missing) > 0 {
+		return utils.ErrInvalidArgument(fmt.Errorf("Relationships sheet header row must include %s (missing: %s) so synced rows remain complete and deduplicable",
+			strings.Join(requiredRelationshipSyncHeaders, ", "),
+			strings.Join(missing, ", ")))
 	}
 	return nil
 }
 
-func hasRelationshipIdentityHeader(headers []string) bool {
-	hasVersion := false
-	hasFilename := false
-	hasSelector := false
+func missingRelationshipSyncHeaders(headers []string) []string {
+	present := make(map[string]struct{}, len(headers))
 	for _, h := range headers {
-		switch normalizeRelationshipHeader(h) {
-		case "version":
-			hasVersion = true
-		case "filename":
-			hasFilename = true
-		case "selector":
-			hasSelector = true
+		if norm := normalizeRelationshipHeader(h); norm != "" {
+			present[norm] = struct{}{}
 		}
 	}
-	return hasVersion && hasFilename && hasSelector
+	var missing []string
+	for _, req := range requiredRelationshipSyncHeaders {
+		if _, ok := present[req]; !ok {
+			missing = append(missing, req)
+		}
+	}
+	return missing
 }
 
 func normalizeRelationshipFilename(filename string) string {
@@ -853,11 +901,15 @@ func fallbackRelationshipKey(model, version, kind, relType, subType, evalPolicy,
 	}, "\x00")
 }
 
-// FilterMissingRelationships filters scanned records against existing sheet keys
-// and also deduplicates identical keys within scanned itself without mutating idx.
+// FilterMissingRelationships filters scanned records against existing sheet keys,
+// includes exact-key matches whose mapped columns changed, and deduplicates
+// identical keys within scanned itself without mutating idx.
 func FilterMissingRelationships(scanned []RelationshipSyncRecord, idx *relationshipSheetIndex) ([]RelationshipSyncRecord, int) {
-	var missing []RelationshipSyncRecord
-	matched := 0
+	_, _, toExport, matched := reconcileRelationships(scanned, idx)
+	return toExport, matched
+}
+
+func reconcileRelationships(scanned []RelationshipSyncRecord, idx *relationshipSheetIndex) (missing []RelationshipSyncRecord, updates []relationshipRowUpdate, toExport []RelationshipSyncRecord, matched int) {
 	seen := make(map[string]struct{}, len(scanned))
 
 	for _, rec := range scanned {
@@ -868,8 +920,21 @@ func FilterMissingRelationships(scanned []RelationshipSyncRecord, idx *relations
 				matched++
 				continue
 			}
-			if _, ok := idx.exactKeys[exact]; ok {
-				matched++
+			if existing, ok := idx.exactRows[exact]; ok {
+				if relationshipsMatchForSheet(rec, existing, idx.headers) {
+					matched++
+					continue
+				}
+				if _, dup := seen[exact]; dup {
+					matched++
+					continue
+				}
+				seen[exact] = struct{}{}
+				updates = append(updates, relationshipRowUpdate{
+					rowNum: existing.rowNum,
+					record: rec,
+				})
+				toExport = append(toExport, rec)
 				continue
 			}
 			if isNonNullJSON([]byte(rec.Selector)) {
@@ -903,9 +968,154 @@ func FilterMissingRelationships(scanned []RelationshipSyncRecord, idx *relations
 		}
 		seen[exact] = struct{}{}
 		missing = append(missing, rec)
+		toExport = append(toExport, rec)
 	}
 
-	return missing, matched
+	return missing, updates, toExport, matched
+}
+
+func relationshipsMatchForSheet(rec RelationshipSyncRecord, existing existingRelationshipRow, headers []string) bool {
+	valuesByHeader := recordValuesByHeader(rec)
+	for i, header := range headers {
+		norm := normalizeRelationshipHeader(header)
+		expected, mapped := valuesByHeader[norm]
+		if !mapped {
+			continue
+		}
+		actual := ""
+		if i < len(existing.values) {
+			actual = existing.values[i]
+		}
+		if !sheetCellValuesEqual(norm, actual, expected) {
+			return false
+		}
+	}
+	return true
+}
+
+func sheetCellValuesEqual(normHeader, actual, expected string) bool {
+	switch normHeader {
+	case "model":
+		return strings.EqualFold(strings.TrimSpace(actual), strings.TrimSpace(expected))
+	case "filename":
+		return normalizeRelationshipFilename(actual) == normalizeRelationshipFilename(expected)
+	case "selector",
+		"metadata.styles",
+		"selectors.deny.from",
+		"selectors.deny.to",
+		"selectors.allow.from",
+		"selectors.allow.to",
+		"complete definition":
+		return canonicalizeSelectorJSON(actual) == canonicalizeSelectorJSON(expected)
+	default:
+		return strings.TrimSpace(actual) == strings.TrimSpace(expected)
+	}
+}
+
+// UpdateRelationshipsInSheet updates changed relationship rows in place using
+// Values.BatchUpdate with RAW input mode, writing only contiguous runs of
+// mapped header columns so unmapped tracking/formula columns stay untouched.
+// Rows containing any mapped cell over 50,000 characters are skipped with a warning.
+func UpdateRelationshipsInSheet(ctx context.Context, srv *sheets.Service, spreadsheetID string, sheetHeaders []string, updates []relationshipRowUpdate) (int, []string, error) {
+	if len(updates) == 0 {
+		return 0, nil, nil
+	}
+
+	var prepared [][]*sheets.ValueRange
+	var oversized []string
+
+	for _, upd := range updates {
+		ranges, tooLargeCol := buildMappedColumnUpdateRanges(upd.rowNum, upd.record, sheetHeaders)
+		if tooLargeCol != "" {
+			logSyncWarn("Skipping relationship update %s: column %q exceeds Google Sheets %d-character cell limit", upd.record.RelativePath, tooLargeCol, maxSheetCellLength)
+			oversized = append(oversized, upd.record.RelativePath)
+			continue
+		}
+		if len(ranges) == 0 {
+			continue
+		}
+		prepared = append(prepared, ranges)
+	}
+
+	if len(prepared) == 0 {
+		return 0, oversized, nil
+	}
+
+	updated := 0
+	for start := 0; start < len(prepared); start += relationshipAppendBatchSize {
+		end := start + relationshipAppendBatchSize
+		if end > len(prepared) {
+			end = len(prepared)
+		}
+		var data []*sheets.ValueRange
+		for _, ranges := range prepared[start:end] {
+			data = append(data, ranges...)
+		}
+		resp, err := srv.Spreadsheets.Values.BatchUpdate(spreadsheetID, &sheets.BatchUpdateValuesRequest{
+			ValueInputOption: "RAW",
+			Data:             data,
+		}).Context(ctx).Do()
+		if err != nil {
+			return updated, oversized, ErrUpdateRegistry(err, relationshipsSheetTitle)
+		}
+		if resp != nil && resp.HTTPStatusCode != 0 && resp.HTTPStatusCode != 200 {
+			return updated, oversized, ErrUpdateRegistry(fmt.Errorf("Google Sheets batchUpdate returned HTTP status %d", resp.HTTPStatusCode), relationshipsSheetTitle)
+		}
+		updated += end - start
+	}
+
+	return updated, oversized, nil
+}
+
+func buildMappedColumnUpdateRanges(rowNum int, rec RelationshipSyncRecord, headers []string) ([]*sheets.ValueRange, string) {
+	valuesByHeader := recordValuesByHeader(rec)
+	var ranges []*sheets.ValueRange
+	var runStart int
+	var runVals []interface{}
+
+	flush := func() {
+		if len(runVals) == 0 {
+			return
+		}
+		startCol := columnIndexToA1(runStart)
+		endCol := columnIndexToA1(runStart + len(runVals) - 1)
+		rng := fmt.Sprintf("%s!%s%d:%s%d", relationshipsSheetTitle, startCol, rowNum, endCol, rowNum)
+		ranges = append(ranges, &sheets.ValueRange{
+			Range:          rng,
+			MajorDimension: "ROWS",
+			Values:         [][]interface{}{runVals},
+		})
+		runVals = nil
+	}
+
+	for i, header := range headers {
+		norm := normalizeRelationshipHeader(header)
+		val, mapped := valuesByHeader[norm]
+		if !mapped {
+			flush()
+			continue
+		}
+		if utf8.RuneCountInString(val) > maxSheetCellLength {
+			return nil, header
+		}
+		if len(runVals) == 0 {
+			runStart = i
+		}
+		runVals = append(runVals, val)
+	}
+	flush()
+	return ranges, ""
+}
+
+func columnIndexToA1(idx int) string {
+	var buf []byte
+	for n := idx + 1; n > 0; n = (n - 1) / 26 {
+		buf = append(buf, byte('A'+(n-1)%26))
+	}
+	for i, j := 0, len(buf)-1; i < j; i, j = i+1, j-1 {
+		buf[i], buf[j] = buf[j], buf[i]
+	}
+	return string(buf)
 }
 
 // AppendRelationshipsToSheet maps each missing relationship record onto the
@@ -965,8 +1175,8 @@ func AppendRelationshipsToSheet(ctx context.Context, srv *sheets.Service, spread
 	return appended, oversized, nil
 }
 
-func mapRecordToSheetHeaders(rec RelationshipSyncRecord, headers []string) ([]interface{}, string) {
-	valuesByHeader := map[string]string{
+func recordValuesByHeader(rec RelationshipSyncRecord) map[string]string {
+	return map[string]string{
 		"model":                 rec.Model,
 		"version":               rec.Version,
 		"kind":                  rec.Kind,
@@ -990,6 +1200,10 @@ func mapRecordToSheetHeaders(rec RelationshipSyncRecord, headers []string) ([]in
 		"status":                rec.Status,
 		"publishtoregistry":     rec.PublishToRegistry,
 	}
+}
+
+func mapRecordToSheetHeaders(rec RelationshipSyncRecord, headers []string) ([]interface{}, string) {
+	valuesByHeader := recordValuesByHeader(rec)
 
 	row := make([]interface{}, len(headers))
 	lastNonEmpty := -1

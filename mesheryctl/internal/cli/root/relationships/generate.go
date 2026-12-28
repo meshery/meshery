@@ -121,7 +121,7 @@ mesheryctl relationship generate --spreadsheet-id [Spreadsheet ID] --spreadsheet
 			return ErrEmptySheetData(fmt.Errorf("request to Google Spreadsheet returned HTTP status %d", resp.HTTPStatusCode))
 		}
 
-		if len(resp.Values) <= 2 {
+		if len(resp.Values) <= 1 || (len(resp.Values) == 2 && len(buildRelationshipGeneratorColIndex(interfaceRowToStrings(resp.Values[0]))) == 0) {
 			return ErrEmptySheetData(fmt.Errorf("no relationship data found in sheet"))
 		}
 
@@ -156,9 +156,10 @@ func generateRelationshipsFromCSV(filePath string) ([]CustomValueRange, error) {
 		return nil, utils.ErrFileRead(err)
 	}
 
-	// First two rows are headers, data starts at row 3
-	if len(records) <= 2 {
-		return nil, ErrEmptyCSVData(fmt.Errorf("no relationship data found in CSV file: %s. CSV must contain two header rows followed by at least one data row with a minimum of 15 columns", filePath))
+	// Allow single-header CSVs starting at row 0; otherwise require two header rows.
+	headerIdx, _ := detectRelationshipGeneratorHeader(records)
+	if len(records) <= 1 || (headerIdx != 0 && len(records) <= 2) {
+		return nil, ErrEmptyCSVData(fmt.Errorf("no relationship data found in CSV file: %s. CSV must contain a header row followed by at least one data row", filePath))
 	}
 
 	customResp := parseCustomValueRanges(records)
@@ -171,17 +172,16 @@ func generateRelationshipsFromCSV(filePath string) ([]CustomValueRange, error) {
 }
 
 func parseCustomValueRanges(records [][]string) []CustomValueRange {
-	if len(records) <= 2 {
-		return nil
-	}
-
-	// Resolve by header name when row 1 is a recognizable relationship header row
-	// so CSVs with extra columns (such as schemaVersion, allow.from.kind, selector,
-	// filename) map accurately without shifting fixed positional indices.
-	colIndex := buildRelationshipGeneratorColIndex(records[1])
+	// Check row 0 first so an actual header row wins over a header-like data row
+	// at row 1; otherwise fall back to row 1 for notes-plus-header tables, and
+	// to legacy positional parsing starting at row 2 when no header row exists.
+	headerIdx, colIndex := detectRelationshipGeneratorHeader(records)
 
 	var customResp []CustomValueRange
 	if len(colIndex) > 0 {
+		if len(records) <= headerIdx+1 {
+			return nil
+		}
 		getCell := func(row []string, keys ...string) string {
 			for _, key := range keys {
 				if idx, ok := colIndex[key]; ok && idx < len(row) {
@@ -190,7 +190,7 @@ func parseCustomValueRanges(records [][]string) []CustomValueRange {
 			}
 			return ""
 		}
-		for _, row := range records[2:] {
+		for _, row := range records[headerIdx+1:] {
 			model := getCell(row, "model")
 			if strings.TrimSpace(model) == "" {
 				continue
@@ -216,6 +216,9 @@ func parseCustomValueRanges(records [][]string) []CustomValueRange {
 		return customResp
 	}
 
+	if len(records) <= 2 {
+		return nil
+	}
 	for _, row := range records[2:] {
 		if len(row) >= minRelationshipCSVColumns && row[0] != "" {
 			customResp = append(customResp, CustomValueRange{
@@ -279,13 +282,32 @@ func cellToString(val interface{}) string {
 	}
 }
 
+func detectRelationshipGeneratorHeader(records [][]string) (int, map[string]int) {
+	if len(records) > 0 {
+		if colIndex := buildRelationshipGeneratorColIndex(records[0]); len(colIndex) > 0 {
+			return 0, colIndex
+		}
+	}
+	if len(records) > 1 {
+		if colIndex := buildRelationshipGeneratorColIndex(records[1]); len(colIndex) > 0 {
+			return 1, colIndex
+		}
+	}
+	return -1, nil
+}
+
+func interfaceRowToStrings(rawRow []interface{}) []string {
+	strRow := make([]string, len(rawRow))
+	for j, cell := range rawRow {
+		strRow[j] = cellToString(cell)
+	}
+	return strRow
+}
+
 func processSheetData(resp *sheets.ValueRange, jsonFilePath string) error {
 	rows := make([][]string, len(resp.Values))
 	for i, rawRow := range resp.Values {
-		strRow := make([]string, len(rawRow))
-		for j, cell := range rawRow {
-			strRow[j] = cellToString(cell)
-		}
+		strRow := interfaceRowToStrings(rawRow)
 		// The Sheets API leaves out trailing empty cells, so a row with an empty
 		// VisualizationExample arrives one cell short in positional mode.
 		if i >= 2 && len(strRow) == minRelationshipCSVColumns-1 {

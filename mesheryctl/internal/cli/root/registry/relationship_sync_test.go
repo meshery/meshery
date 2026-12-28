@@ -322,6 +322,24 @@ func TestFilterMissingRelationships_VersionAndWildcardDeduplication(t *testing.T
 	// Verify selector JSON key order is preserved verbatim on records written out.
 	assert.Equal(t, `[{"allow":{"from":[{"kind":"Role"}],"to":[{"kind":"Bus"}]}}]`, missing[0].Selector)
 
+	t.Run("prefers row 0 header over header-like row 1 data", func(t *testing.T) {
+		row0HeaderRows := [][]string{
+			{"Model", "Version", "kind", "type", "subType", "filename"},
+			{"model", "version", "edge", "binding", "mount", "header-like.json"},
+		}
+		headerIdx, err := buildRelationshipSheetIndex(row0HeaderRows, "")
+		require.NoError(t, err)
+		assert.Equal(t, 0, headerIdx.headerRowIdx)
+
+		missingRows, matchedCount := FilterMissingRelationships([]RelationshipSyncRecord{
+			{Model: "model", Version: "version", Kind: "edge", Type: "binding", SubType: "mount", Filename: "header-like.json"},
+			{Model: "model", Version: "v2.0.0", Kind: "edge", Type: "binding", SubType: "mount", Filename: "new.json"},
+		}, headerIdx)
+		assert.Equal(t, 1, matchedCount)
+		require.Len(t, missingRows, 1)
+		assert.Equal(t, "new.json", missingRows[0].Filename)
+	})
+
 	t.Run("distinguishes header row from a model named model", func(t *testing.T) {
 		singleHeaderRows := [][]string{
 			{"Model", "Version", "filename"},
@@ -390,7 +408,8 @@ func TestExportRelationshipsCSV_CompatibleWithMeshkitParser(t *testing.T) {
 }`)
 
 	existingCSV := filepath.Join(root, "existing.csv")
-	require.NoError(t, os.WriteFile(existingCSV, []byte("notes,,,,,,,,,\nModel,Version,kind,type,subType,selector,filename\nkubernetes,v1.31.0,edge,binding,permission,[],edge-binding-existing.json\n"), 0o600))
+	existingRow := "notes,,,,,,,,,\nModel,Version,kind,type,subType,selector,filename\nkubernetes,v1.31.0,edge,binding,permission,\"[{\"\"allow\"\":{\"\"from\"\":[{\"\"kind\"\":\"\"ServiceAccount\"\"}],\"\"to\"\":[{\"\"kind\"\":\"\"Role\"\"}]}}]\",edge-binding-existing.json\n"
+	require.NoError(t, os.WriteFile(existingCSV, []byte(existingRow), 0o600))
 
 	outCSV := filepath.Join(root, "out", "missing-relationships.csv")
 	utils.SetupMeshkitLoggerTesting(t, false)
@@ -590,7 +609,7 @@ func TestRegistryUpdate_SyncRelationshipsEndToEndAndDryRun(t *testing.T) {
 			Values: [][]interface{}{
 				{"Notes row"},
 				{"Model", "Version", "kind", "type", "subType", "schemaVersion", "allow.from.kind", "allow.to.kind", "selector", "filename", "PublishToRegistry"},
-				{"alpha", "v1.0.0", "edge", "binding", "mount", "relationships.meshery.io/v1beta2", "Pod", "ConfigMap", `[]`, "existing.json", "true"},
+				{"alpha", "v1.0.0", "edge", "binding", "mount", "relationships.meshery.io/v1beta2", "Pod", "ConfigMap", `[{"allow":{"from":[{"kind":"Pod"}],"to":[{"kind":"ConfigMap"}]}}]`, "existing.json", "true"},
 				{"beta", "*", "hierarchical", "parent", "inventory", "relationships.meshery.io/v1beta2", "Container", "Deployment", `[]`, "wildcard.json", "true"},
 			},
 		}))
@@ -802,7 +821,7 @@ func TestRegistryUpdate_SyncRelationshipsEndToEndAndDryRun(t *testing.T) {
 		httpmock.RegisterResponder(http.MethodGet, relationshipsGetURL, httpmock.NewJsonResponderOrPanic(200, &sheets.ValueRange{
 			Values: [][]interface{}{
 				{"Notes"},
-				{"Model", "Version", "metadata.description", "selector", "filename"},
+				{"Model", "Version", "kind", "type", "subType", "schemaVersion", "allow.from.kind", "allow.to.kind", "metadata.description", "selector", "filename"},
 			},
 		}))
 		callCount := 0
@@ -845,16 +864,29 @@ func TestRegistryUpdate_SyncRelationshipsEndToEndAndDryRun(t *testing.T) {
 }`)
 
 		cases := []struct {
-			name    string
-			headers []interface{}
+			name        string
+			headers     []interface{}
+			expectTerms []string
 		}{
 			{
-				name:    "missing filename and selector",
-				headers: []interface{}{"Model", "Version"},
+				name:        "missing filename and selector",
+				headers:     []interface{}{"Model", "Version"},
+				expectTerms: []string{"version", "filename", "selector"},
 			},
 			{
-				name:    "missing version",
-				headers: []interface{}{"Model", "filename", "selector"},
+				name:        "missing version",
+				headers:     []interface{}{"Model", "kind", "type", "subType", "schemaVersion", "allow.from.kind", "allow.to.kind", "filename", "selector"},
+				expectTerms: []string{"version", "filename", "selector"},
+			},
+			{
+				name:        "missing metadata columns",
+				headers:     []interface{}{"Model", "Version", "filename", "selector"},
+				expectTerms: []string{"kind", "type", "subtype", "schemaversion", "allow.from.kind", "allow.to.kind"},
+			},
+			{
+				name:        "missing allow.to.kind",
+				headers:     []interface{}{"Model", "Version", "kind", "type", "subType", "schemaVersion", "allow.from.kind", "filename", "selector"},
+				expectTerms: []string{"allow.to.kind"},
 			},
 		}
 
@@ -881,6 +913,12 @@ func TestRegistryUpdate_SyncRelationshipsEndToEndAndDryRun(t *testing.T) {
 						appendCalled = true
 						return httpmock.NewStringResponse(500, "should not append"), nil
 					})
+					batchUpdateURL := fmt.Sprintf("https://sheets.googleapis.com/v4/spreadsheets/%s/values:batchUpdate", sheetID)
+					batchUpdateCalled := false
+					httpmock.RegisterResponder(http.MethodPost, batchUpdateURL, func(req *http.Request) (*http.Response, error) {
+						batchUpdateCalled = true
+						return httpmock.NewStringResponse(500, "should not batchUpdate"), nil
+					})
 
 					srv, err := mutils.NewSheetSRV(cred)
 					require.NoError(t, err)
@@ -896,11 +934,12 @@ func TestRegistryUpdate_SyncRelationshipsEndToEndAndDryRun(t *testing.T) {
 					})
 					require.Error(t, err)
 					assert.False(t, appendCalled)
+					assert.False(t, batchUpdateCalled)
 					assert.NoFileExists(t, exportCSV)
 					assert.Equal(t, utils.ErrInvalidArgumentCode, meshkiterrors.GetCode(err))
-					assert.Contains(t, err.Error(), "version")
-					assert.Contains(t, err.Error(), "filename")
-					assert.Contains(t, err.Error(), "selector")
+					for _, term := range tc.expectTerms {
+						assert.Contains(t, err.Error(), term)
+					}
 				})
 			}
 		}
@@ -1035,5 +1074,233 @@ func TestRegistryUpdate_SyncRelationshipsEndToEndAndDryRun(t *testing.T) {
 		gotBytes, readErr := os.ReadFile(relCSV)
 		require.NoError(t, readErr)
 		assert.Equal(t, originalContent, string(gotBytes))
+	})
+}
+
+func TestSyncCommittedRelationships_ReconcileExistingRows(t *testing.T) {
+	const tokenURL = "https://oauth.example/token"
+	const sheetID = "reconcile-sheet-1"
+	relationshipsGetURL := fmt.Sprintf("https://sheets.googleapis.com/v4/spreadsheets/%s/values/Relationships", sheetID)
+	relationshipsAppendURL := fmt.Sprintf("https://sheets.googleapis.com/v4/spreadsheets/%s/values/Relationships%%21A3:append", sheetID)
+	relationshipsBatchUpdateURL := fmt.Sprintf("https://sheets.googleapis.com/v4/spreadsheets/%s/values:batchUpdate", sheetID)
+
+	cred := newTestSheetServiceCred(t, tokenURL)
+
+	// Header layout deliberately places an unmapped column ("OwnerNotes") in the
+	// middle (column G) and trailing tracking columns ("Component", "Constraints")
+	// at the end (columns N, O) to prove BatchUpdate only touches mapped columns.
+	headers := []interface{}{
+		"Model",                // A (0)
+		"Version",              // B (1)
+		"kind",                 // C (2)
+		"type",                 // D (3)
+		"subType",              // E (4)
+		"schemaVersion",        // F (5)
+		"OwnerNotes",           // G (6) - unmapped
+		"allow.from.kind",      // H (7)
+		"allow.to.kind",        // I (8)
+		"metadata.description", // J (9)
+		"metadata.styles",      // K (10)
+		"selector",             // L (11)
+		"filename",             // M (12)
+		"status",               // N (13)
+		"Component",            // O (14) - unmapped
+		"Constraints",          // P (15) - unmapped
+	}
+
+	root := t.TempDir()
+	modelsDir := filepath.Join(root, "models")
+	// Identical to row 3 except selector/styles key order and whitespace differ.
+	writeRelationshipJSONFixture(t, modelsDir, "alpha", "v1.0.0", "unchanged.json", `{
+  "kind": "edge", "type": "binding", "subType": "mount", "schemaVersion": "relationships.meshery.io/v1beta2",
+  "status": "enabled",
+  "metadata": {"description": "unchanged desc", "styles": {"lineColor": "#00B39F", "lineStyle": "solid"}},
+  "model": {"name": "alpha", "model": {"version": "v1.0.0"}},
+  "selectors": [{"allow": {"from": [{"kind": "Pod"}], "to": [{"kind": "ConfigMap"}]}, "deny": {"from": [], "to": []}}]
+}`)
+	// Changed selector (row 4).
+	writeRelationshipJSONFixture(t, modelsDir, "alpha", "v1.0.0", "changed-selector.json", `{
+  "kind": "edge", "type": "binding", "subType": "mount", "schemaVersion": "relationships.meshery.io/v1beta2",
+  "status": "enabled",
+  "metadata": {"description": "sel desc", "styles": {"lineColor": "#111111"}},
+  "model": {"name": "alpha", "model": {"version": "v1.0.0"}},
+  "selectors": [{"allow": {"from": [{"kind": "Deployment"}], "to": [{"kind": "Secret"}]}}]
+}`)
+	// Changed description (row 5).
+	writeRelationshipJSONFixture(t, modelsDir, "alpha", "v1.0.0", "changed-desc.json", `{
+  "kind": "edge", "type": "binding", "subType": "mount", "schemaVersion": "relationships.meshery.io/v1beta2",
+  "status": "enabled",
+  "metadata": {"description": "updated description"},
+  "model": {"name": "alpha", "model": {"version": "v1.0.0"}},
+  "selectors": [{"allow": {"from": [{"kind": "Pod"}], "to": [{"kind": "Service"}]}}]
+}`)
+	// Changed status (row 6).
+	writeRelationshipJSONFixture(t, modelsDir, "alpha", "v1.0.0", "changed-status.json", `{
+  "kind": "edge", "type": "binding", "subType": "mount", "schemaVersion": "relationships.meshery.io/v1beta2",
+  "status": "disabled",
+  "metadata": {"description": "status desc"},
+  "model": {"name": "alpha", "model": {"version": "v1.0.0"}},
+  "selectors": [{"allow": {"from": [{"kind": "Pod"}], "to": [{"kind": "Service"}]}}]
+}`)
+	// Oversized description on an existing row (row 7) -> skipped with warning.
+	writeRelationshipJSONFixture(t, modelsDir, "alpha", "v1.0.0", "changed-oversized.json", fmt.Sprintf(`{
+  "kind": "edge", "type": "binding", "subType": "mount", "schemaVersion": "relationships.meshery.io/v1beta2",
+  "status": "enabled",
+  "metadata": {"description": %q},
+  "model": {"name": "alpha", "model": {"version": "v1.0.0"}},
+  "selectors": [{"allow": {"from": [{"kind": "Pod"}], "to": [{"kind": "Service"}]}}]
+}`, strings.Repeat("z", maxSheetCellLength+1)))
+
+	sheetValues := [][]interface{}{
+		{"Notes row"},
+		headers,
+		// Row 3: identical (different key order/whitespace in styles and selector).
+		{"Alpha", "v1.0.0", "edge", "binding", "mount", "relationships.meshery.io/v1beta2", "keep-note-3", "Pod", "ConfigMap", "unchanged desc", `{"lineStyle": "solid", "lineColor": "#00B39F"}`, `[ { "deny": { "to": [], "from": [] }, "allow": { "to": [ { "kind": "ConfigMap" } ], "from": [ { "kind": "Pod" } ] } } ]`, "unchanged.json", "enabled", "keep-comp-3", "keep-const-3"},
+		// Row 4: stale selector & allow.from/to kinds.
+		{"alpha", "v1.0.0", "edge", "binding", "mount", "relationships.meshery.io/v1beta2", "keep-note-4", "Pod", "ConfigMap", "sel desc", `{"lineColor":"#111111"}`, `[{"allow":{"from":[{"kind":"Pod"}],"to":[{"kind":"ConfigMap"}]}}]`, "changed-selector.json", "enabled", "keep-comp-4", "keep-const-4"},
+		// Row 5: stale metadata.description.
+		{"alpha", "v1.0.0", "edge", "binding", "mount", "relationships.meshery.io/v1beta2", "keep-note-5", "Pod", "Service", "old description", "", `[{"allow":{"from":[{"kind":"Pod"}],"to":[{"kind":"Service"}]}}]`, "changed-desc.json", "enabled", "keep-comp-5", "keep-const-5"},
+		// Row 6: stale status.
+		{"alpha", "v1.0.0", "edge", "binding", "mount", "relationships.meshery.io/v1beta2", "keep-note-6", "Pod", "Service", "status desc", "", `[{"allow":{"from":[{"kind":"Pod"}],"to":[{"kind":"Service"}]}}]`, "changed-status.json", "enabled", "keep-comp-6", "keep-const-6"},
+		// Row 7: stale description, committed value exceeds 50k chars.
+		{"alpha", "v1.0.0", "edge", "binding", "mount", "relationships.meshery.io/v1beta2", "keep-note-7", "Pod", "Service", "short", "", `[{"allow":{"from":[{"kind":"Pod"}],"to":[{"kind":"Service"}]}}]`, "changed-oversized.json", "enabled", "keep-comp-7", "keep-const-7"},
+	}
+
+	t.Run("updates only changed rows in place and preserves unmapped columns", func(t *testing.T) {
+		oldLog := utils.Log
+		logBuf := utils.SetupMeshkitLoggerTesting(t, false)
+		t.Cleanup(func() { utils.Log = oldLog })
+
+		httpmock.Activate()
+		t.Cleanup(httpmock.DeactivateAndReset)
+		httpmock.RegisterResponder(http.MethodPost, tokenURL, httpmock.NewJsonResponderOrPanic(200, map[string]string{
+			"access_token": "test-token", "token_type": "Bearer",
+		}))
+		httpmock.RegisterResponder(http.MethodGet, relationshipsGetURL, httpmock.NewJsonResponderOrPanic(200, &sheets.ValueRange{
+			Values: sheetValues,
+		}))
+
+		appendCalled := false
+		httpmock.RegisterResponder(http.MethodPost, relationshipsAppendURL, func(req *http.Request) (*http.Response, error) {
+			appendCalled = true
+			return httpmock.NewStringResponse(500, "unexpected append"), nil
+		})
+
+		var batchReq *sheets.BatchUpdateValuesRequest
+		httpmock.RegisterResponder(http.MethodPost, relationshipsBatchUpdateURL, func(req *http.Request) (*http.Response, error) {
+			var decoded sheets.BatchUpdateValuesRequest
+			require.NoError(t, json.NewDecoder(req.Body).Decode(&decoded))
+			batchReq = &decoded
+			return httpmock.NewJsonResponse(200, &sheets.BatchUpdateValuesResponse{
+				SpreadsheetId: sheetID,
+			})
+		})
+
+		srv, err := mutils.NewSheetSRV(cred)
+		require.NoError(t, err)
+
+		exportCSV := filepath.Join(t.TempDir(), "reconciled.csv")
+		summary, err := SyncCommittedRelationships(context.Background(), relationshipSyncOptions{
+			ModelsDir:              modelsDir,
+			SpreadsheetID:          sheetID,
+			ExportRelationshipsCSV: exportCSV,
+			SyncToSheet:            true,
+			SheetsService:          srv,
+		})
+		require.NoError(t, err)
+		assert.False(t, appendCalled)
+		assert.Equal(t, 5, summary.Scanned)
+		assert.Equal(t, 1, summary.ExistingMatched)
+		assert.Equal(t, 0, summary.Missing)
+		assert.Equal(t, 3, summary.Updated)
+		assert.Equal(t, 1, summary.SkippedOversized)
+		assert.Contains(t, logBuf.String(), "exceeds Google Sheets 50000-character cell limit")
+
+		require.NotNil(t, batchReq)
+		assert.Equal(t, "RAW", batchReq.ValueInputOption)
+
+		// Each of the 3 updated rows (4, 5, 6) produces exactly 2 contiguous mapped
+		// column ranges: A..F and H..N, skipping unmapped G ("OwnerNotes") and O..P
+		// ("Component", "Constraints").
+		gotByRange := make(map[string][]interface{}, len(batchReq.Data))
+		for _, vr := range batchReq.Data {
+			require.Len(t, vr.Values, 1)
+			gotByRange[vr.Range] = vr.Values[0]
+		}
+		assert.Len(t, gotByRange, 6)
+		assert.Contains(t, gotByRange, "Relationships!A4:F4")
+		assert.Contains(t, gotByRange, "Relationships!H4:N4")
+		assert.Contains(t, gotByRange, "Relationships!A5:F5")
+		assert.Contains(t, gotByRange, "Relationships!H5:N5")
+		assert.Contains(t, gotByRange, "Relationships!A6:F6")
+		assert.Contains(t, gotByRange, "Relationships!H6:N6")
+
+		assert.Equal(t, "Deployment", gotByRange["Relationships!H4:N4"][0])
+		assert.Equal(t, "Secret", gotByRange["Relationships!H4:N4"][1])
+		assert.Equal(t, "updated description", gotByRange["Relationships!H5:N5"][2])
+		assert.Equal(t, "disabled", gotByRange["Relationships!H6:N6"][6])
+
+		// CSV export includes all 4 changed rows (not the unchanged row 3).
+		f, err := os.Open(exportCSV)
+		require.NoError(t, err)
+		defer func() { _ = f.Close() }()
+		rows, err := csv.NewReader(f).ReadAll()
+		require.NoError(t, err)
+		require.Len(t, rows, 6) // 2 header rows + 4 changed rows
+		colIdx := make(map[string]int, len(rows[1]))
+		for i, name := range rows[1] {
+			colIdx[name] = i
+		}
+		var exportedFiles []string
+		for _, r := range rows[2:] {
+			exportedFiles = append(exportedFiles, r[colIdx["filename"]])
+		}
+		assert.Equal(t, []string{
+			"changed-desc.json",
+			"changed-oversized.json",
+			"changed-selector.json",
+			"changed-status.json",
+		}, exportedFiles)
+	})
+
+	t.Run("dry-run skips batchUpdate while exporting changed rows", func(t *testing.T) {
+		oldLog := utils.Log
+		logBuf := utils.SetupMeshkitLoggerTesting(t, false)
+		t.Cleanup(func() { utils.Log = oldLog })
+
+		httpmock.Activate()
+		t.Cleanup(httpmock.DeactivateAndReset)
+		httpmock.RegisterResponder(http.MethodPost, tokenURL, httpmock.NewJsonResponderOrPanic(200, map[string]string{
+			"access_token": "test-token", "token_type": "Bearer",
+		}))
+		httpmock.RegisterResponder(http.MethodGet, relationshipsGetURL, httpmock.NewJsonResponderOrPanic(200, &sheets.ValueRange{
+			Values: sheetValues,
+		}))
+
+		batchUpdateCalled := false
+		httpmock.RegisterResponder(http.MethodPost, relationshipsBatchUpdateURL, func(req *http.Request) (*http.Response, error) {
+			batchUpdateCalled = true
+			return httpmock.NewStringResponse(500, "should not batchUpdate"), nil
+		})
+
+		srv, err := mutils.NewSheetSRV(cred)
+		require.NoError(t, err)
+
+		exportCSV := filepath.Join(t.TempDir(), "reconciled-dry-run.csv")
+		summary, err := SyncCommittedRelationships(context.Background(), relationshipSyncOptions{
+			ModelsDir:              modelsDir,
+			SpreadsheetID:          sheetID,
+			ExportRelationshipsCSV: exportCSV,
+			SyncToSheet:            true,
+			DryRun:                 true,
+			SheetsService:          srv,
+		})
+		require.NoError(t, err)
+		assert.False(t, batchUpdateCalled)
+		assert.Equal(t, 1, summary.ExistingMatched)
+		assert.Equal(t, 0, summary.Missing)
+		assert.Equal(t, 0, summary.Updated)
+		assert.Contains(t, logBuf.String(), "4 existing would be updated")
+		assert.FileExists(t, exportCSV)
 	})
 }
