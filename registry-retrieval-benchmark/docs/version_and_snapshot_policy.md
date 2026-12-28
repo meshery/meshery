@@ -65,6 +65,18 @@ extracted inventory, not the benchmark's expected sets (34 Components and
 expected answers. Each of the others has one reason, listed in
 `relationships_ineligible_by_reason`.
 
+Extractor 0.2.0 reads mutator and mutated references from both sides of a
+Relationship and from binding `match` blocks; 0.1.0 read only `from`
+mutators and `to` mutated paths. That reclassified one Relationship:
+kubernetes `edge-binding-mount-hgsyx` (CSIDriver -> Node) has 1 mutatorRef
+against 2 mutatedRef on its Node side, so index pairing writes the Node's
+name into VolumeAttachment `spec.attacher`. It is now ineligible
+(`ref_count_mismatch_not_in_manifest`) and `relationships_eligible` went
+from 153 to 152. It is not expected in any intent. The pinned commit and
+`extracted_at` are unchanged because the source is the same; the
+`semantic_signature` values changed because they now include these
+references.
+
 Exclusion entries only match Relationships of the selected Models.
 `exclusion_entries_matched` lists the ones that did. Entries for other
 Models (azure-cdn and dapr today) stay in the manifest as the record of

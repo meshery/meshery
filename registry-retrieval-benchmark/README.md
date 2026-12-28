@@ -4,14 +4,14 @@ This directory defines a reproducible benchmark specification for
 natural-language intents over Meshery Models, Components, and Relationships
 for [meshery/meshery#20995](https://github.com/meshery/meshery/issues/20995).
 
-The benchmark lands in staged PRs (sequence below). The first added this
+The benchmark lands in stages, in the sequence below. Stage 1 added this
 README, the dataset schema, the version/snapshot policy, and ignore rules.
-The second added the Model selection config (`config/selection.yaml`), the
-Relationship exclusion manifest (`config/exclusions.yaml`), and the snapshot
-record (`data/snapshot.json`). The third added intent specs and ground-truth
-review metadata (`config/`). The fourth adds the records
-(`data/benchmark.jsonl`) and the normalized Registry data
-(`data/normalized/`). Tooling, evaluation, and reports follow.
+Stage 2 came in two PRs: the Model selection config
+(`config/selection.yaml`), the Relationship exclusion manifest
+(`config/exclusions.yaml`) and the snapshot record (`data/snapshot.json`),
+then the intent specs and ground-truth review metadata (`config/`).
+Stage 3 adds the records (`data/benchmark.jsonl`) and the normalized
+Registry data (`data/normalized/`). Tooling, evaluation, and reports follow.
 
 ## Why this directory is outside `models/`
 
