@@ -869,12 +869,24 @@ func (h *Handler) GetAllMeshmodelComponents(rw http.ResponseWriter, r *http.Requ
 	}
 }
 
+const (
+	maxRegistryRegistrationPayloadSize = 10 << 20 // 10 MiB
+	maxEntityStatusPayloadSize         = 1 << 20  // 1 MiB
+)
+
 // RegisterMeshmodelComponents expects the request body to be JSON, decoded into a registry.MeshModelRegistrantData.
 func (h *Handler) RegisterMeshmodelComponents(rw http.ResponseWriter, r *http.Request) {
+	r.Body = http.MaxBytesReader(rw, r.Body, maxRegistryRegistrationPayloadSize)
 	dec := json.NewDecoder(r.Body)
 	var cc registry.MeshModelRegistrantData
 	err := dec.Decode(&cc)
 	if err != nil {
+		var maxBytesErr *http.MaxBytesError
+		if errors.As(err, &maxBytesErr) {
+			h.log.Error(ErrRequestBody(err))
+			writeMeshkitError(rw, ErrRequestBody(err), http.StatusRequestEntityTooLarge)
+			return
+		}
 		h.log.Error(ErrRequestBody(err))
 		writeMeshkitError(rw, ErrRequestBody(err), http.StatusBadRequest)
 		return
@@ -890,11 +902,16 @@ func (h *Handler) RegisterMeshmodelComponents(rw http.ResponseWriter, r *http.Re
 			writeMeshkitError(rw, models.ErrUnmarshal(err, "component definition"), http.StatusBadRequest)
 			return
 		}
-		// Reject a model version that could escape the export working
-		// directory. Registration is unauthenticated, so a hostile version
-		// planted here would otherwise reach ExportModel (CWE-22).
-		if c.Model != nil && (!isSafePathComponent(c.Model.Version) || !isSafePathComponent(c.Model.Model.Version)) {
-			err := fmt.Errorf("invalid model version: must be a single path component")
+		// Reject model metadata or component kind values that could escape the
+		// registry or SVG directories (CWE-22).
+		if c.Model != nil && (!isSafePathComponent(c.Model.Name) || !isSafePathComponent(c.Model.Version) || !isSafePathComponent(c.Model.Model.Version)) {
+			err := fmt.Errorf("invalid model name or version: must be a single path component")
+			h.log.Error(ErrRequestBody(err))
+			writeMeshkitError(rw, ErrRequestBody(err), http.StatusBadRequest)
+			return
+		}
+		if !isSafePathComponent(c.Component.Kind) {
+			err := fmt.Errorf("invalid component kind: must be a single path component")
 			h.log.Error(ErrRequestBody(err))
 			writeMeshkitError(rw, ErrRequestBody(err), http.StatusBadRequest)
 			return
@@ -965,6 +982,7 @@ func (h *Handler) GetMeshmodelRegistrants(rw http.ResponseWriter, r *http.Reques
 
 // UpdateEntityStatus expects the request body to be a JSON object with id, status, displayName (and legacy displayname) fields.
 func (h *Handler) UpdateEntityStatus(rw http.ResponseWriter, r *http.Request, _ *models.Preference, user *models.User, provider models.Provider) {
+	r.Body = http.MaxBytesReader(rw, r.Body, maxEntityStatusPayloadSize)
 	dec := json.NewDecoder(r.Body)
 	userID := user.ID
 	token, err := provider.GetProviderToken(r)
@@ -985,6 +1003,12 @@ func (h *Handler) UpdateEntityStatus(rw http.ResponseWriter, r *http.Request, _ 
 	}
 	err = dec.Decode(&updateData)
 	if err != nil {
+		var maxBytesErr *http.MaxBytesError
+		if errors.As(err, &maxBytesErr) {
+			h.log.Error(ErrRequestBody(err))
+			writeMeshkitError(rw, ErrRequestBody(err), http.StatusRequestEntityTooLarge)
+			return
+		}
 		h.log.Error(ErrRequestBody(err))
 		writeMeshkitError(rw, ErrRequestBody(err), http.StatusBadRequest)
 		return
@@ -1249,13 +1273,35 @@ func (h *Handler) RegisterMeshmodels(rw http.ResponseWriter, r *http.Request, _ 
 			PublishToRegistry: strconv.FormatBool(importRequest.ImportBody.Model.PublishToRegistry),
 		}
 		setDefaultValues(model)
-		//Model generation strats from here
-		model.Model = strings.ToLower(model.Model)
+		//Model generation starts from here
+		model.Model = strings.ToLower(strings.TrimSpace(model.Model))
+
+		if _, err := utils.ValidateSafeURL(importRequest.ImportBody.Url); err != nil {
+			reqErr := models.ErrDoRequest(err, "GET", importRequest.ImportBody.Url)
+			h.log.Error(reqErr)
+			writeMeshkitError(rw, reqErr, http.StatusBadRequest)
+			h.sendErrorEvent(userID, provider, "Invalid URL for model generation", reqErr, token)
+			return
+		}
+		if model.Model == "" || !isSafePathComponent(model.Model) {
+			pathErr := fmt.Errorf("invalid model name: must be a non-empty single path component")
+			h.log.Error(ErrRequestBody(pathErr))
+			writeMeshkitError(rw, ErrRequestBody(pathErr), http.StatusBadRequest)
+			h.sendErrorEvent(userID, provider, "Invalid model name", pathErr, token)
+			return
+		}
 
 		pkg, version, err := meshkitRegistryUtils.GenerateModels(model.Registrant, importRequest.ImportBody.Url, model.Model)
 		if err != nil {
 			h.handleError(rw, err, "Error generating model")
 			h.sendErrorEvent(userID, provider, "Error generating model", err, token)
+			return
+		}
+		if strings.TrimSpace(version) == "" || !isSafePathComponent(version) {
+			verErr := fmt.Errorf("invalid model version: must be a non-empty single path component")
+			h.log.Error(ErrRequestBody(verErr))
+			writeMeshkitError(rw, ErrRequestBody(verErr), http.StatusBadRequest)
+			h.sendErrorEvent(userID, provider, "Invalid model version", verErr, token)
 			return
 		}
 		modelDirPath, compDirPath, err := utils.CreateVersionedDirectoryForModelAndComp(version, model.Model)
@@ -1291,6 +1337,13 @@ func (h *Handler) RegisterMeshmodels(rw http.ResponseWriter, r *http.Request, _ 
 		}
 
 	case "file":
+		if importRequest.ImportBody.FileName != "" && !isSafePathComponent(importRequest.ImportBody.FileName) {
+			fnErr := fmt.Errorf("invalid file name: must be a single path component")
+			h.log.Error(ErrRequestBody(fnErr))
+			writeMeshkitError(rw, ErrRequestBody(fnErr), http.StatusBadRequest)
+			h.sendErrorEvent(userID, provider, "Invalid file name", fnErr, token)
+			return
+		}
 		base64Data, err := json.Marshal(importRequest.ImportBody.ModelFile)
 		if err != nil {
 			h.log.Error(models.ErrMarshal(err, "model file"))
@@ -1298,7 +1351,13 @@ func (h *Handler) RegisterMeshmodels(rw http.ResponseWriter, r *http.Request, _ 
 			return
 		}
 		base64String := string(base64Data)
-		// Remove double quotes
+		// Remove surrounding JSON string quotes safely
+		if len(base64String) < 2 || base64String[0] != '"' || base64String[len(base64String)-1] != '"' {
+			invalidErr := fmt.Errorf("model file must be a base64-encoded string")
+			h.log.Error(invalidErr)
+			writeMeshkitError(rw, ErrInvalidBase64Data(invalidErr), http.StatusBadRequest)
+			return
+		}
 		base64String = base64String[1 : len(base64String)-1]
 
 		decodedBytes, err := base64.StdEncoding.DecodeString(base64String)
@@ -1448,7 +1507,7 @@ func isSafePathComponent(s string) bool {
 	if s == "" {
 		return true
 	}
-	return s != "." && s != ".." && filepath.Base(s) == s
+	return s != "." && s != ".." && !strings.ContainsAny(s, "/\\") && filepath.Base(s) == s
 }
 
 func parseOptionalBoolQueryParam(r *http.Request, key string, defaultVal bool) (bool, error) {
