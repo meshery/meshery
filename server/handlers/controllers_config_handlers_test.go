@@ -949,8 +949,188 @@ func TestApplyControllersConfigToConnection_EmbeddedSkipsDisconnectedAndSuppress
 	if got := s.ctrlHelper.GetMeshSyncDataHandlersForEachContext(); got != nil {
 		t.Fatalf("expected UpdateConnectionControllersConfig not to attach handler on disconnected connection, got %v", got)
 	}
-	if persisted := s.provider.snapshot(); len(persisted) != 0 {
-		t.Fatalf("expected no restart events from UpdateConnectionControllersConfig on disconnected connection, got %+v", persisted)
+	for _, event := range s.provider.snapshot() {
+		if strings.Contains(event.Description, "restarted") {
+			t.Fatalf("unexpected restart event from UpdateConnectionControllersConfig on disconnected connection: %+v", event)
+		}
+	}
+}
+
+// savedNamespacesRunner records the output namespaces every embedded MeshSync run
+// is started with.
+func savedNamespacesRunner(s *trackedControllersConfigTestSetup) <-chan []string {
+	started := make(chan []string, 8)
+	s.ctrlHelper.SetLibMeshsyncRunner(func(ctx context.Context, _ logger.Handler, setters ...libmeshsync.OptionsSetter) error {
+		options := libmeshsync.Options{}
+		for _, set := range setters {
+			set(&options)
+		}
+		started <- options.OnlyK8sNamespaces
+		<-ctx.Done()
+		return nil
+	})
+	return started
+}
+
+// A PUT that was held up can reach the restart with metadata from before a newer
+// save. Embedded MeshSync has to run with what is saved, and keep running as it is
+// when that can't be read or the newer save moved the connection to operator mode.
+func TestApplyControllersConfigToConnection_EmbeddedRestartsWithWhatIsSavedNow(t *testing.T) {
+	embedded := string(connections.MeshsyncDeploymentModeEmbedded)
+	config := func(mode, namespace string) core.Map {
+		return core.Map{
+			connections.MeshsyncDeploymentModeMetadataKey: mode,
+			connections.ControllersConfigMetadataKey:      `{"operator":{"deploymentMode":"` + mode + `"},"meshsync":{"outputNamespaces":["` + namespace + `"]}}`,
+		}
+	}
+	for _, tt := range []struct {
+		name        string
+		saved       core.Map
+		wantRestart bool
+		wantError   bool
+	}{
+		{name: "newer save", saved: config(embedded, "team-b"), wantRestart: true},
+		{name: "newer save left embedded mode", saved: config("operator", "team-b")},
+		{name: "connection can't be read", wantError: true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			s := newTrackedControllersConfigTestSetup(t, connections.MeshsyncDeploymentModeEmbedded)
+			started := savedNamespacesRunner(s)
+			s.provider.stored[s.connID].Metadata = tt.saved
+			if tt.saved == nil {
+				delete(s.provider.stored, s.connID)
+			}
+
+			deferred := s.handler.applyControllersConfigToConnection(context.Background(), s.connID, config(embedded, "team-a"), "test-token", s.userID, s.provider, s.newEventBuilder())
+			if deferred {
+				t.Error("a connected connection reported its settings as deferred")
+			}
+
+			persisted := s.provider.snapshot()
+			if tt.wantError {
+				if len(persisted) != 1 || persisted[0].Severity != events.Error {
+					t.Errorf("events = %+v, want one error", persisted)
+				}
+			} else if tt.wantRestart != (len(persisted) == 1) {
+				t.Errorf("events = %+v, want a restart event: %v", persisted, tt.wantRestart)
+			}
+			if !tt.wantRestart {
+				if s.ctrlHelper.GetMeshSyncDataHandlersForEachContext() != nil {
+					t.Fatal("embedded MeshSync was restarted")
+				}
+				return
+			}
+			select {
+			case namespaces := <-started:
+				if len(namespaces) != 1 || namespaces[0] != "team-b" {
+					t.Fatalf("restarted with namespaces %v, want the saved team-b", namespaces)
+				}
+			case <-time.After(5 * time.Second):
+				t.Fatal("embedded MeshSync was not restarted")
+			}
+		})
+	}
+}
+
+// Two overlapping saves: the first request reads the saved settings and is held
+// up, the second one is saved and applied meanwhile. Whatever the order, the last
+// run has to use the settings of the second save.
+func TestApplyControllersConfigToConnection_EmbeddedOverlappingSavesEndWithTheNewest(t *testing.T) {
+	s := newTrackedControllersConfigTestSetup(t, connections.MeshsyncDeploymentModeEmbedded)
+	started := savedNamespacesRunner(s)
+	settings := func(namespace string) core.Map {
+		return core.Map{
+			connections.MeshsyncDeploymentModeMetadataKey: string(connections.MeshsyncDeploymentModeEmbedded),
+			connections.ControllersConfigMetadataKey:      `{"operator":{"deploymentMode":"embedded"},"meshsync":{"outputNamespaces":["` + namespace + `"]}}`,
+		}
+	}
+	apply := func(provider models.Provider, namespace string) {
+		s.handler.applyControllersConfigToConnection(context.Background(), s.connID, settings(namespace), "test-token", s.userID, provider, s.newEventBuilder())
+	}
+
+	s.provider.stored[s.connID].Metadata = settings("team-a")
+	firstRead, secondDone := make(chan struct{}), make(chan struct{})
+	held := &heldReadProvider{lockedEventsProvider: s.provider, afterRead: func() {
+		close(firstRead)
+		// The second save must wait for this restart, so it can't finish here.
+		select {
+		case <-secondDone:
+			t.Error("the second restart overtook the first one")
+		case <-time.After(200 * time.Millisecond):
+		}
+	}}
+	firstDone := make(chan struct{})
+	go func() { defer close(firstDone); apply(held, "team-a") }()
+	<-firstRead
+	s.provider.stored[s.connID].Metadata = settings("team-b")
+	go func() { defer close(secondDone); apply(s.provider, "team-b") }()
+	for _, done := range []chan struct{}{firstDone, secondDone} {
+		select {
+		case <-done:
+		case <-time.After(10 * time.Second):
+			t.Fatal("an apply did not finish")
+		}
+	}
+
+	var last []string
+	for range 2 {
+		select {
+		case last = <-started:
+		case <-time.After(5 * time.Second):
+			t.Fatal("expected two embedded MeshSync runs")
+		}
+	}
+	if len(last) != 1 || last[0] != "team-b" {
+		t.Fatalf("the last run uses namespaces %v, want team-b", last)
+	}
+}
+
+// heldReadProvider runs afterRead once a connection has been read.
+type heldReadProvider struct {
+	*lockedEventsProvider
+	afterRead func()
+}
+
+func (p *heldReadProvider) GetConnectionByID(token string, id core.Uuid) (*connections.Connection, int, error) {
+	connection, status, err := p.lockedEventsProvider.GetConnectionByID(token, id)
+	p.afterRead()
+	return connection, status, err
+}
+
+// The response of a save looks the same whether or not the cluster got the
+// settings, so a deferred one has to be told by one event.
+func TestUpdateConnectionControllersConfig_DeferredSaveEmitsOneEvent(t *testing.T) {
+	for _, mode := range []connections.MeshsyncDeploymentMode{connections.MeshsyncDeploymentModeOperator, connections.MeshsyncDeploymentModeEmbedded} {
+		for state, defers := range map[string]func(*trackedControllersConfigTestSetup){
+			"disconnected": func(s *trackedControllersConfigTestSetup) { s.machineCtx.SetDisconnected(true) },
+			"not tracked": func(s *trackedControllersConfigTestSetup) {
+				s.handler.ConnectionToStateMachineInstanceTracker = &machines.ConnectionToStateMachineInstanceTracker{}
+			},
+		} {
+			for change, body := range map[string]string{
+				"settings":           `{"meshsync":{"outputNamespaces":["default"]}}`,
+				"mode to embedded":   `{"operator":{"deploymentMode":"embedded"}}`,
+				"mode to operator":   `{"operator":{"deploymentMode":"operator"}}`,
+				"override withdrawn": `{}`,
+			} {
+				t.Run(string(mode)+"/"+state+"/"+change, func(t *testing.T) {
+					s := newTrackedControllersConfigTestSetup(t, mode)
+					defers(s)
+					rec := putConnectionConfig(s.handler, s.provider, s.connID.String(), body)
+					if rec.Code != http.StatusOK {
+						t.Fatalf("status = %d, want 200: %s", rec.Code, rec.Body.String())
+					}
+					requireDeferredEvent(t, s.provider.snapshot())
+				})
+			}
+		}
+	}
+}
+
+func requireDeferredEvent(t *testing.T, persisted []events.Event) {
+	t.Helper()
+	if len(persisted) != 1 || persisted[0].Severity != events.Informational || !strings.Contains(persisted[0].Description, "saved for connection test-cluster") || !strings.Contains(persisted[0].Description, "next connects") {
+		t.Fatalf("events = %+v, want only the deferred save", persisted)
 	}
 }
 
@@ -1281,9 +1461,7 @@ func TestModeReconciliation_DisconnectedDoesNotAttachMeshsyncHandler(t *testing.
 		if err := s.ctrlHelper.ResyncMeshsync(context.Background()); err == nil {
 			t.Fatal("expected ResyncMeshsync to fail when disconnected")
 		}
-		if persisted := s.provider.snapshot(); len(persisted) != 0 {
-			t.Fatalf("expected no events for disconnected mode-change update, got %+v", persisted)
-		}
+		requireDeferredEvent(t, s.provider.snapshot())
 	})
 
 	t.Run("concurrent disconnect during mode reconciliation", func(t *testing.T) {

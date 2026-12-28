@@ -218,7 +218,14 @@ func (h *Handler) UpdateConnectionControllersConfig(w http.ResponseWriter, req *
 
 	// Apply the resolved configuration to this connection's cluster (or
 	// restart the embedded run so it picks the new knobs up).
-	h.applyControllersConfigToConnection(req.Context(), connectionID, metadata, token, userID, provider, newEvent)
+	deferred := h.applyControllersConfigToConnection(req.Context(), connectionID, metadata, token, userID, provider, newEvent)
+	if deferred {
+		// The response only says that the settings were saved. Tell the user that
+		// the cluster does not run with them yet.
+		h.emitControllersConfigApplyEvent(newEvent, provider, token, userID, events.Informational,
+			fmt.Sprintf("Controllers configuration saved for connection %s. It will be applied when Meshery Server next connects to the cluster.", connection.Name),
+			map[string]interface{}{"connectionId": connectionID})
+	}
 
 	connection.Metadata = metadata
 	response, err := h.buildConnectionControllersConfig(connection)
@@ -314,6 +321,10 @@ func (h *Handler) buildConnectionControllersConfig(connection *connections.Conne
 // MeshSync run so it picks up the new knobs. Failures are surfaced as events
 // rather than failing the request: the override is already persisted and
 // re-applies on the next connect.
+//
+// It returns true when nothing was applied because the connection is not tracked
+// or is disconnected, so the settings wait for the next connect. It emits no event
+// for that: whether to tell the user is up to the caller.
 func (h *Handler) applyControllersConfigToConnection(
 	ctx context.Context,
 	connectionID core.Uuid,
@@ -322,30 +333,30 @@ func (h *Handler) applyControllersConfigToConnection(
 	userID core.Uuid,
 	provider models.Provider,
 	newEvent func() *events.EventBuilder,
-) {
+) (deferred bool) {
 	if h.ConnectionToStateMachineInstanceTracker == nil {
-		return
+		return true
 	}
 	machine, ok := h.ConnectionToStateMachineInstanceTracker.Get(connectionID)
 	if !ok || machine == nil {
 		// Not currently tracked (never connected in this server session):
 		// nothing to apply now; ConnectAction applies on connect.
-		return
+		return true
 	}
 	machineCtx, err := kubernetes.GetMachineCtx(machine.GetContext(), nil)
 	if err != nil || machineCtx == nil {
 		h.log.Warnf("controllers config: no machine context for connection %s; configuration applies on next connect", connectionID)
-		return
+		return true
 	}
 	ctrlHelper := machineCtx.MesheryCtrlsHelper
 	if ctrlHelper == nil {
-		return
+		return true
 	}
 
 	merged, _, err := ctrlHelper.ResolveControllersConfigForConnection(metadata)
 	if err != nil {
 		h.emitControllersConfigApplyEvent(newEvent, provider, token, userID, events.Error, "Failed to resolve the connection's controllers configuration.", map[string]interface{}{"error": err, "connectionId": connectionID})
-		return
+		return false
 	}
 
 	// The layered document outranks the materialized meshsync_deployment_mode
@@ -363,18 +374,47 @@ func (h *Handler) applyControllersConfigToConnection(
 		// filters) and, when the target cluster carries a MeshSync CR, the
 		// watch-list are re-read. Serialize the restart with disconnect so
 		// a config reapply cannot attach a new handler after teardown.
-		handlerRestarted := false
-		restarted := restartEmbeddedMeshSyncIfConnected(machineCtx, func(k8sCtx models.K8sContext) {
-			restartCtx := models.WithLifecycleContext(ctx, machineCtx.LifecycleContext())
-			handlerRestarted = ctrlHelper.RestartMeshSyncDataHandlers(restartCtx, k8sCtx, merged, userID, systemID, provider)
+		var (
+			restarted, handlerRestarted, leftEmbedded bool
+			readErr                                   error
+		)
+		machineCtx.RunEmbeddedRestart(func() {
+			if machineCtx.IsDisconnected() {
+				return
+			}
+			// metadata may be older than what is saved by now, so read the
+			// connection again. Restarting with older settings would undo a newer
+			// save that has already been applied.
+			saved, savedMode, err := h.savedControllersConfig(provider, token, connectionID, ctrlHelper)
+			if err != nil {
+				readErr = err
+				return
+			}
+			if savedMode != connections.MeshsyncDeploymentModeEmbedded {
+				leftEmbedded = true
+				return
+			}
+			restarted = restartEmbeddedMeshSyncIfConnected(machineCtx, func(k8sCtx models.K8sContext) {
+				restartCtx := models.WithLifecycleContext(ctx, machineCtx.LifecycleContext())
+				handlerRestarted = ctrlHelper.RestartMeshSyncDataHandlers(restartCtx, k8sCtx, saved, userID, systemID, provider)
+			})
 		})
+		if readErr != nil {
+			h.emitControllersConfigApplyEvent(newEvent, provider, token, userID, events.Error, "Failed to read the saved controllers configuration. Embedded MeshSync keeps running with its current configuration.", map[string]interface{}{"error": readErr, "connectionId": connectionID})
+			return false
+		}
+		if leftEmbedded {
+			// The save that changed the mode applies its own settings.
+			h.log.Debugf("controllers config: skipped embedded MeshSync restart for connection %s, which left embedded mode", connectionID)
+			return false
+		}
 		if !restarted {
 			h.log.Debugf("controllers config: skipped embedded MeshSync restart for disconnected connection %s; configuration applies on next connect", connectionID)
-			return
+			return true
 		}
 		if !handlerRestarted {
 			h.log.Debugf("controllers config: embedded MeshSync restart deferred or failed for connected connection %s; handler is not yet attached", connectionID)
-			return
+			return false
 		}
 		h.emitControllersConfigApplyEvent(newEvent, provider, token, userID, events.Informational, "Controllers configuration applied: embedded MeshSync restarted with the updated configuration.", map[string]interface{}{"connectionId": connectionID})
 	case connections.MeshsyncDeploymentModeOperator:
@@ -424,11 +464,11 @@ func (h *Handler) applyControllersConfigToConnection(
 		result, err := machineCtx.ApplyControllersConfig(context.Background(), lifecycleCtx, prepare, readSaved, h.applyControllersConfigToCluster)
 		if err != nil {
 			h.emitControllersConfigApplyEvent(newEvent, provider, token, userID, events.Error, failure, map[string]interface{}{"error": err, "connectionId": connectionID, "result": result})
-			return
+			return false
 		}
 		if result == nil {
 			h.log.Debugf("controllers config: skipped operator controllers config apply for connection %s, which was disconnected or left operator mode", connectionID)
-			return
+			return machineCtx.IsDisconnected()
 		}
 		// Cluster apply intentionally runs outside the lifecycle lock. Guard
 		// success publication separately so a disconnect during the apply
@@ -443,12 +483,35 @@ func (h *Handler) applyControllersConfigToConnection(
 		})
 		if guardErr != nil {
 			h.log.Errorf("controllers config: failed to publish cluster apply success event for connection %s: %v", connectionID, guardErr)
-			return
+			return false
 		}
 		if !stillConnected {
 			h.log.Debugf("controllers config: cluster apply completed after disconnect for connection %s; configuration will be reconciled on next connect", connectionID)
 		}
 	}
+	return false
+}
+
+// savedControllersConfig reads the connection again and returns the settings and
+// the deployment mode that are saved on it now.
+func (h *Handler) savedControllersConfig(
+	provider models.Provider,
+	token string,
+	connectionID core.Uuid,
+	ctrlHelper *models.MesheryControllersHelper,
+) (*controllersconfig.MesheryControllersConfig, connections.MeshsyncDeploymentMode, error) {
+	connection, _, err := provider.GetConnectionByID(token, connectionID)
+	if err != nil {
+		return nil, connections.MeshsyncDeploymentModeUndefined, err
+	}
+	if connection == nil {
+		return nil, connections.MeshsyncDeploymentModeUndefined, fmt.Errorf("connection %s not found", connectionID)
+	}
+	merged, _, err := ctrlHelper.ResolveControllersConfigForConnection(connection.Metadata)
+	if err != nil {
+		return nil, connections.MeshsyncDeploymentModeUndefined, err
+	}
+	return merged, connections.ResolveDeploymentMode(merged, connection.Metadata, h.MeshsyncDefaultDeploymentMode).Mode, nil
 }
 
 // restartEmbeddedMeshSyncIfConnected prevents a config reapply from
@@ -497,7 +560,9 @@ func (h *Handler) reapplyControllersConfigToTrackedConnections(token string, use
 		// never uninstalling it) and re-attaches the MeshSync data pipeline. Reconcile it first so the subsequent apply targets the
 		// cluster shape the new mode implies.
 		h.reconcileInheritedDeploymentMode(connection, serverDefaults, token, userID, provider, newEvent)
-		h.applyControllersConfigToConnection(context.Background(), connectionID, connection.Metadata, token, userID, provider, newEvent)
+		// No event for a deferred apply here, it would be one per disconnected
+		// connection for a single change of the defaults.
+		_ = h.applyControllersConfigToConnection(context.Background(), connectionID, connection.Metadata, token, userID, provider, newEvent)
 		return true
 	})
 }

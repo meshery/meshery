@@ -686,7 +686,15 @@ failed attachment). `reconcileMeshsyncDeploymentMode` callers
 (`setMeshsyncDeploymentModeAction`, `UpdateConnectionControllersConfig`, and
 `reconcileInheritedDeploymentMode`) suppress their mode-changed event when
 reconciliation is skipped (or fails) and defer reconciliation to the next
-connect. Operator-mode `MachineCtx.ApplyControllersConfig` runs
+connect. A deferred save is not silent: `UpdateConnectionControllersConfig` and
+`setMeshsyncDeploymentModeAction` emit an informational event saying that the
+settings are saved and will be applied when Meshery Server next connects to the
+cluster. The fan-out after a change of the server-wide defaults stays quiet, as it
+would send one event per disconnected connection. Embedded restarts for one
+connection run one after another (`MachineCtx.RunEmbeddedRestart`), and each reads
+the saved settings when its turn comes, so a request that was held up cannot put
+older discovery filters back. If they can't be read, MeshSync keeps running as it
+is and an error event is sent. Operator-mode `MachineCtx.ApplyControllersConfig` runs
 outside that lifecycle lock because it can take up to two minutes; the
 two-minute limit covers only the cluster write. It starts after the apply has
 had its turn, read the saved settings, prepared the cluster and stopped the old
@@ -837,7 +845,7 @@ Unit coverage that exists today:
   in progress can finish after disconnect without publishing its success event.
   The tests also exercise context snapshots under concurrent refreshes.
 - `server/handlers/connection_action_handler_test.go` - `setMeshsyncMode`
-  event suppression when redeploy fails or the connection is disconnected, and
+  events when redeploy fails or is deferred to the next connect, and
   applying the saved settings after a switch to `operator`.
 - `server/machines/kubernetes/controllers_config_test.go` - the retry for a
   missing target or a failed settings read: it applies once the target exists,

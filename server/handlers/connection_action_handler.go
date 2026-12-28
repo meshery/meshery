@@ -233,8 +233,13 @@ func (h *Handler) setMeshsyncDeploymentModeAction(
 		}
 
 		// A disconnected or untracked connection is a successful skip, not a
-		// completed redeploy.
+		// completed redeploy. The response only says that the mode was saved, so
+		// tell the user that the cluster still runs in the old one.
 		if !reconciled {
+			event := eventBuilder.WithSeverity(events.Informational).
+				WithDescription(fmt.Sprintf("MeshSync deployment mode saved as '%s' for connection %s. It will be applied when Meshery Server next connects to the cluster.", newMode, updated.Name)).
+				WithMetadata(map[string]any{"connectionId": connectionID}).Build()
+			h.persistAndPublish(provider, token, userID, event)
 			return
 		}
 

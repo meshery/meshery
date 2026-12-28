@@ -241,11 +241,23 @@ func TestSetMeshsyncMode_FailedRedeployEmitsOnlyErrorEvent(t *testing.T) {
 	}
 }
 
-// A disconnected connection skips mode reconciliation and must not emit a
-// success event for work that was not performed.
-func TestSetMeshsyncMode_DisconnectedSkipsSuccessEvent(t *testing.T) {
+// A disconnected or untracked connection skips mode reconciliation. It must not
+// emit a success event for work that was not performed, but say that the saved
+// mode waits for the next connect.
+func TestSetMeshsyncMode_DeferredEmitsOnlyDeferredEvent(t *testing.T) {
+	for name, defers := range map[string]func(*trackedControllersConfigTestSetup){
+		"disconnected": func(s *trackedControllersConfigTestSetup) { s.machineCtx.SetDisconnected(true) },
+		"not tracked": func(s *trackedControllersConfigTestSetup) {
+			s.handler.ConnectionToStateMachineInstanceTracker = &machines.ConnectionToStateMachineInstanceTracker{}
+		},
+	} {
+		t.Run(name, func(t *testing.T) { testSetMeshsyncModeDeferred(t, defers) })
+	}
+}
+
+func testSetMeshsyncModeDeferred(t *testing.T, defers func(*trackedControllersConfigTestSetup)) {
 	s := newTrackedControllersConfigTestSetup(t, connections.MeshsyncDeploymentModeEmbedded)
-	s.machineCtx.SetDisconnected(true)
+	defers(s)
 
 	sub, unsubscribe := s.handler.config.EventBroadcaster.Subscribe(s.userID)
 	defer unsubscribe()
@@ -261,14 +273,21 @@ func TestSetMeshsyncMode_DisconnectedSkipsSuccessEvent(t *testing.T) {
 	}
 
 	select {
-	case event := <-sub:
-		t.Fatalf("unexpected event for disconnected mode reconciliation: severity=%s description=%q",
-			event.(*events.Event).Severity, event.(*events.Event).Description)
-	case <-time.After(2 * time.Second):
+	case msg := <-sub:
+		event, ok := msg.(*events.Event)
+		if !ok {
+			t.Fatalf("broadcast %T, want an event", msg)
+		}
+		if event.Severity != events.Informational || !strings.Contains(event.Description, "saved as 'operator'") || !strings.Contains(event.Description, "next connects") {
+			t.Fatalf("event = %s %q, want the deferred mode change", event.Severity, event.Description)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("no event for the deferred mode change")
 	}
-
-	if persisted := s.provider.snapshot(); len(persisted) != 0 {
-		t.Fatalf("persisted %d events for disconnected mode reconciliation, want 0", len(persisted))
+	select {
+	case msg := <-sub:
+		t.Fatalf("unexpected second event: %+v", msg)
+	case <-time.After(200 * time.Millisecond):
 	}
 }
 

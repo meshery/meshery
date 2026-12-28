@@ -48,7 +48,9 @@ export default function ConnectionControllersConfigModal({
     messages: {
       loadError: 'Failed to load the controllers configuration for this connection.',
       saveError: 'Failed to apply the controllers configuration override.',
-      saveSuccess: `Controllers configuration applied to ${connectionName || 'connection'}.`,
+      // The response confirms the save only. Whether the cluster runs with the
+      // settings yet is reported by the server's events.
+      saveSuccess: `Controllers configuration saved for ${connectionName || 'connection'}.`,
     },
     onSaved: onClose,
   });
@@ -95,7 +97,8 @@ export default function ConnectionControllersConfigModal({
       <Typography variant="body2" color="text.secondary" sx={{ marginBottom: '1.5rem' }}>
         Overrides apply to this connection only. Fields left on Inherit follow the server-wide
         defaults from Settings, then the controllers&apos; built-in defaults. Changes are applied to
-        the cluster immediately; restart-required changes restart MeshSync automatically.
+        the cluster immediately, or on the next connect if the cluster is not connected;
+        restart-required changes restart MeshSync automatically.
       </Typography>
       <ControllersConfigForm
         value={draft}
