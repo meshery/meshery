@@ -943,3 +943,43 @@ func BenchmarkIdentifyBindingWildcard(b *testing.B) {
 		})
 	}
 }
+
+func TestMatchBindingKindUsesRegexCache(t *testing.T) {
+	regexCacheMu.Lock()
+	regexCache = make(map[string]compiledRegexEntry, regexCacheMaxEntries)
+	regexCacheMu.Unlock()
+
+	t.Cleanup(func() {
+		regexCacheMu.Lock()
+		regexCache = make(map[string]compiledRegexEntry, regexCacheMaxEntries)
+		regexCacheMu.Unlock()
+	})
+
+	if !matchBindingKind("RoleBinding", "*") {
+		t.Fatal("expected wildcard pattern to match")
+	}
+	if !matchBindingKind("RoleBinding", "RoleBinding") {
+		t.Fatal("expected exact kind to match")
+	}
+	if !matchBindingKind("RoleBinding", "Role(Binding)?") {
+		t.Fatal("expected anchored regex pattern to match RoleBinding")
+	}
+	if matchBindingKind("ClusterRoleBinding", "Role(Binding)?") {
+		t.Fatal("expected anchored regex pattern not to substring-match ClusterRoleBinding")
+	}
+	if matchBindingKind("RoleBinding", "[invalid") {
+		t.Fatal("expected invalid regex pattern not to match")
+	}
+
+	regexCacheMu.Lock()
+	validEntry, hasValid := regexCache["^(Role(Binding)?)$"]
+	invalidEntry, hasInvalid := regexCache["^([invalid)$"]
+	regexCacheMu.Unlock()
+
+	if !hasValid || validEntry.err != nil || validEntry.re == nil {
+		t.Fatalf("expected valid anchored regex to be cached, got has=%v entry=%+v", hasValid, validEntry)
+	}
+	if !hasInvalid || invalidEntry.err == nil || invalidEntry.re != nil {
+		t.Fatalf("expected invalid anchored regex error to be cached, got has=%v entry=%+v", hasInvalid, invalidEntry)
+	}
+}
