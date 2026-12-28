@@ -1,7 +1,6 @@
 package policies
 
 import (
-	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -22,20 +21,20 @@ func TestSageMakerTrainingJobSetsModelDataURL(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if len(versionDirs) == 0 {
+		t.Fatal("no aws-sagemaker-controller version directories found")
+	}
 
 	loader := newComponentSchemaLoader(root)
-	covered := 0
 	for _, modelDir := range versionDirs {
-		path := filepath.Join(modelDir, "relationships", file)
-		if _, err := os.Stat(path); os.IsNotExist(err) {
-			continue
-		}
-		covered++
 		version := filepath.Base(filepath.Dir(modelDir))
 
-		definition, err := loadRelationshipDefinition(path)
+		// Every version ships this relationship, so a missing file is a failure.
+		// Skipping it would let a regeneration drop the file unnoticed.
+		definition, err := loadRelationshipDefinition(filepath.Join(modelDir, "relationships", file))
 		if err != nil {
-			t.Fatal(err)
+			t.Errorf("%s: %v", version, err)
+			continue
 		}
 
 		var read, written []string
@@ -71,9 +70,5 @@ func TestSageMakerTrainingJobSetsModelDataURL(t *testing.T) {
 		if got, want := strings.Join(written, ", "), "Model "+wantWritten; got != want {
 			t.Errorf("%s: writes %q, want %q", version, got, want)
 		}
-	}
-
-	if covered == 0 {
-		t.Fatalf("%s is absent from every aws-sagemaker-controller version directory", file)
 	}
 }
