@@ -428,6 +428,9 @@ func TestRebindContextID_TransfersOwnershipForDisconnectCleanup(t *testing.T) {
 	}
 
 	// Disconnect with the rotated context ID must stop and clear both.
+	if got := mch.attachedControllerHandlerFor(MesheryOperator, ctx2); got == nil {
+		t.Fatal("rotated context ID was refused by attachedControllerHandlerFor")
+	}
 	mch.RemoveMeshSyncDataHandler(context.Background(), ctx2.ID)
 	mch.RemoveCtxControllerHandler(context.Background(), ctx2.ID)
 	if mch.GetMeshSyncDataHandlersForEachContext() != nil || stopCalls.Load() != 1 {
@@ -437,4 +440,61 @@ func TestRebindContextID_TransfersOwnershipForDisconnectCleanup(t *testing.T) {
 	if mch.GetControllerHandlersForEachContext() != nil {
 		t.Fatal("rotated context ID failed to clear retained controller handlers")
 	}
+}
+
+func TestRemoveMeshSyncDataHandler_ScopesGuardsPerResource(t *testing.T) {
+	log, err := logger.New("test", logger.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	t.Run("clears own handler while preserving foreign pending redrive", func(t *testing.T) {
+		mch := NewMesheryControllersHelper(log, controllers.OperatorDeploymentConfig{}, nil, nil, nil, nil)
+		var stopCalls atomic.Int64
+		mch.ctxMeshsyncDataHandler = NewMeshsyncDataHandler(nil, database.Handler{}, log, nil, uuid.Nil, uuid.Nil, uuid.Nil, "", func() {
+			stopCalls.Add(1)
+		})
+		mch.ctxMeshsyncDataHandlerContextID = "ctx-a"
+		mch.pendingRetiredRedrive = &embeddedRedriveArgs{
+			ctx: context.Background(),
+			k8s: K8sContext{ID: "ctx-b"},
+		}
+
+		mch.RemoveMeshSyncDataHandler(context.Background(), "ctx-a")
+		if mch.GetMeshSyncDataHandlersForEachContext() != nil || stopCalls.Load() != 1 {
+			t.Fatalf("expected own handler to be stopped: attached=%v stopCalls=%d",
+				mch.GetMeshSyncDataHandlersForEachContext() != nil, stopCalls.Load())
+		}
+		mch.meshsyncMutex.Lock()
+		redrive := mch.pendingRetiredRedrive
+		mch.meshsyncMutex.Unlock()
+		if redrive == nil || redrive.k8s.ID != "ctx-b" {
+			t.Fatalf("expected ctx-b pendingRetiredRedrive to be preserved, got %+v", redrive)
+		}
+	})
+
+	t.Run("clears own pending redrive while preserving foreign attached handler", func(t *testing.T) {
+		mch := NewMesheryControllersHelper(log, controllers.OperatorDeploymentConfig{}, nil, nil, nil, nil)
+		var stopCalls atomic.Int64
+		mch.ctxMeshsyncDataHandler = NewMeshsyncDataHandler(nil, database.Handler{}, log, nil, uuid.Nil, uuid.Nil, uuid.Nil, "", func() {
+			stopCalls.Add(1)
+		})
+		mch.ctxMeshsyncDataHandlerContextID = "ctx-b"
+		mch.pendingRetiredRedrive = &embeddedRedriveArgs{
+			ctx: context.Background(),
+			k8s: K8sContext{ID: "ctx-a"},
+		}
+
+		mch.RemoveMeshSyncDataHandler(context.Background(), "ctx-a")
+		if mch.GetMeshSyncDataHandlersForEachContext() == nil || stopCalls.Load() != 0 {
+			t.Fatalf("expected ctx-b attached handler to be preserved: attached=%v stopCalls=%d",
+				mch.GetMeshSyncDataHandlersForEachContext() != nil, stopCalls.Load())
+		}
+		mch.meshsyncMutex.Lock()
+		redrive := mch.pendingRetiredRedrive
+		mch.meshsyncMutex.Unlock()
+		if redrive != nil {
+			t.Fatalf("expected own ctx-a pendingRetiredRedrive to be cleared, got %+v", redrive)
+		}
+	})
 }

@@ -1257,23 +1257,36 @@ func (mch *MesheryControllersHelper) meshsyncDataHandlersStartLibMeshsyncRun(
 func (mch *MesheryControllersHelper) RemoveMeshSyncDataHandler(ctx context.Context, contextID string) {
 	mch.meshsyncMutex.Lock()
 	defer mch.meshsyncMutex.Unlock()
-	if contextID != "" {
-		if mch.ctxMeshsyncDataHandler != nil && mch.ctxMeshsyncDataHandlerContextID != "" && mch.ctxMeshsyncDataHandlerContextID != contextID {
-			if mch.log != nil {
-				mch.log.Warnf("MesheryControllersHelper::RemoveMeshSyncDataHandler skipping removal for contextID = %s; attached handler belongs to contextID = %s",
-					contextID, mch.ctxMeshsyncDataHandlerContextID)
-			}
-			return
+	handlerMismatch := contextID != "" &&
+		mch.ctxMeshsyncDataHandler != nil &&
+		mch.ctxMeshsyncDataHandlerContextID != "" &&
+		mch.ctxMeshsyncDataHandlerContextID != contextID
+	redriveMismatch := contextID != "" &&
+		mch.pendingRetiredRedrive != nil &&
+		mch.pendingRetiredRedrive.k8s.ID != "" &&
+		mch.pendingRetiredRedrive.k8s.ID != contextID
+
+	if redriveMismatch {
+		if mch.log != nil {
+			mch.log.Warnf("MesheryControllersHelper::RemoveMeshSyncDataHandler skipping pending retired redrive clear for contextID = %s; belongs to contextID = %s",
+				contextID, mch.pendingRetiredRedrive.k8s.ID)
 		}
-		if mch.pendingRetiredRedrive != nil && mch.pendingRetiredRedrive.k8s.ID != "" && mch.pendingRetiredRedrive.k8s.ID != contextID {
-			if mch.log != nil {
-				mch.log.Warnf("MesheryControllersHelper::RemoveMeshSyncDataHandler skipping removal for contextID = %s; pending retired redrive belongs to contextID = %s",
-					contextID, mch.pendingRetiredRedrive.k8s.ID)
-			}
-			return
-		}
+	} else {
+		mch.invalidatePendingRetiredRedriveLocked()
 	}
-	mch.invalidatePendingRetiredRedriveLocked()
+
+	if handlerMismatch {
+		if mch.log != nil {
+			mch.log.Warnf("MesheryControllersHelper::RemoveMeshSyncDataHandler skipping handler removal for contextID = %s; attached handler belongs to contextID = %s",
+				contextID, mch.ctxMeshsyncDataHandlerContextID)
+		}
+		return
+	}
+	if redriveMismatch && mch.ctxMeshsyncDataHandler == nil {
+		// Keep brokerStartupRetry/brokerPortForward untouched when a delayed
+		// cleanup targets an older context than the queued redrive.
+		return
+	}
 	mch.removeMeshSyncDataHandlerLocked(contextID)
 }
 
