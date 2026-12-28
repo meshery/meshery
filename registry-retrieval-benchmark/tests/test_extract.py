@@ -47,7 +47,8 @@ class VersionTests(unittest.TestCase):
         cases = {"v1.37.1": (1, 37, 1, None), "94.5.0": (94, 5, 0, None), "1.2.3+build.07": (1, 2, 3, None),
                  "v1.38.0-rc.1": (1, 38, 0, "rc.1"), "1.2.3-0a": (1, 2, 3, "0a"), "foo1.2.3bar": None,
                  "1.2": None, "": None, "01.2.3": None, "1.2.3-01": None, "1.2.3-rc..1": None,
-                 "1.2.3-rc.": None, "1.2.3+": None, "\u0661.\u0662.\u0663": None}
+                 "1.2.3-rc.": None, "1.2.3+": None, "\u0661.\u0662.\u0663": None,
+                 "1.2.3+build+extra": None, "1.2.3\n": None}  # nothing may trail the version
         for text, want in cases.items():
             self.assertEqual(extract.parse_semver(text), want, text)
 

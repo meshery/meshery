@@ -70,7 +70,8 @@ def jsonl_text(rows) -> str:
 
 def publish(files: list) -> None:
     """Write every (path, text) to a temporary file of this run next to its path, then move them into place in
-    order, so a failed write leaves the existing outputs untouched. Callers put snapshot.json last."""
+    order, so a failed write leaves the existing outputs untouched. Callers put snapshot.json last. Each move
+    is a rename within the output's own directory; the moves together are not one transaction."""
     staged = []
     try:
         for path, text in files:
