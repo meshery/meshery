@@ -30,6 +30,7 @@ const BaseInput = (props) => {
   const focused = props.options?.focused; // true for datetime-local
   const isRequired = props?.required;
   const prettifiedName = name || 'Enter a value';
+  const accessibleFieldName = (typeof name === 'string' ? name.trim() : '') || 'field';
   // `ui:placeholder` reaches widgets as `props.placeholder`; some templates
   // surface it under `options.placeholder`. Honor either so a schema can hint
   // the expected input (e.g. an example URL) inside the empty field.
@@ -123,7 +124,12 @@ const BaseInput = (props) => {
                     title={errorTitle}
                     interactive={true}
                   >
-                    <IconButton component="span" size="small" tabIndex={-1}>
+                    <IconButton
+                      component="span"
+                      size="small"
+                      tabIndex={-1}
+                      aria-label={`Validation errors for ${accessibleFieldName}`}
+                    >
                       <ErrorOutlineIcon
                         width="14px"
                         height="14px"
@@ -139,7 +145,12 @@ const BaseInput = (props) => {
                     title={descriptionTitle}
                     interactive={true}
                   >
-                    <IconButton component="span" size="small" tabIndex={-1}>
+                    <IconButton
+                      component="span"
+                      size="small"
+                      tabIndex={-1}
+                      aria-label={`Help for ${accessibleFieldName}`}
+                    >
                       <HelpOutlineIcon
                         width="14px"
                         height="14px"
