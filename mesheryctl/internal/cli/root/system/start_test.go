@@ -400,7 +400,27 @@ tokens:
 			t.Cleanup(func() { fetchManifestsFunc = previousFetch })
 			utils.SetupMeshkitLoggerTesting(t, false)
 
-			fetchManifestsFunc = func(*config.MesheryCtlConfig) error { return nil }
+			// Write a distinct endpoint during manifest fetch because resetContextInConfig
+			// resets endpoint back to utils.TemplateContext.Endpoint (while preserving
+			// platform "docker", which already differs from TemplateContext.Platform "kubernetes").
+			fetchManifestsFunc = func(*config.MesheryCtlConfig) error {
+				v := viper.New()
+				v.SetConfigFile(configPath)
+				if err := v.ReadInConfig(); err != nil {
+					return err
+				}
+				cfg, err := config.GetMesheryCtl(v)
+				if err != nil {
+					return err
+				}
+				localCtx := cfg.Contexts["local"]
+				localCtx.Endpoint = "http://reloaded.example.com:9081"
+				cfg.Contexts["local"] = localCtx
+				v.Set("contexts", cfg.Contexts)
+				v.Set("current-context", cfg.CurrentContext)
+				v.Set("tokens", cfg.Tokens)
+				return v.WriteConfigAs(configPath)
+			}
 			for name, value := range tt.env {
 				t.Setenv(name, value)
 			}
@@ -416,7 +436,7 @@ tokens:
 			require.NotNil(t, mctlCfg)
 			require.NotNil(t, currCtx)
 			assert.Equal(t, "local", mctlCfg.GetCurrentContextName())
-			assert.Equal(t, utils.TemplateContext.Endpoint, currCtx.GetEndpoint())
+			assert.Equal(t, "http://reloaded.example.com:9081", currCtx.GetEndpoint())
 			assert.Equal(t, platformDocker, currCtx.GetPlatform())
 			assert.Equal(t, []config.Token{{Name: "default", Location: "auth.json"}}, mctlCfg.Tokens)
 			// Documented variables are still read from the environment.
