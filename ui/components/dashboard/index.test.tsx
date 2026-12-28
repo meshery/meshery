@@ -93,6 +93,23 @@ const placement = (key: string) => {
   };
 };
 
+const dragHandleOf = (key: string) => {
+  const item = screen.getByTestId(key).closest('.react-grid-item') as HTMLElement;
+  const { left, top } = placement(key);
+  Object.defineProperty(item, 'offsetParent', {
+    value: item.parentElement,
+    configurable: true,
+  });
+  item.getBoundingClientRect = () => ({ left, top }) as DOMRect;
+  return item.querySelector('.react-grid-dragHandleExample') as HTMLElement;
+};
+
+const warnsBeforeLeaving = () => {
+  const event = new Event('beforeunload', { cancelable: true });
+  window.dispatchEvent(event);
+  return event.defaultPrevented;
+};
+
 const save = async () => {
   await act(async () => fireEvent.click(screen.getByText('Save')));
   return mocks.updateUserPref.mock.calls.at(-1)![0].dashboardPreferences;
@@ -168,12 +185,7 @@ describe('Dashboard layout', () => {
     await resizeTo(LG);
     fireEvent.click(screen.getByText('Edit'));
 
-    const item = screen.getByTestId('HELP_CENTER').closest('.react-grid-item') as HTMLElement;
-    Object.defineProperty(item, 'offsetParent', {
-      value: item.parentElement,
-      configurable: true,
-    });
-    const handle = item.querySelector('.react-grid-dragHandleExample') as HTMLElement;
+    const handle = dragHandleOf('HELP_CENTER');
     const beforeLg = DEFAULT_LAYOUT.lg.find(({ i }) => i === 'HELP_CENTER')!;
 
     await act(async () => {
@@ -197,17 +209,43 @@ describe('Dashboard layout', () => {
     expect(saved.lg.find(({ i }) => i === 'HELP_CENTER')!.x).not.toBe(beforeLg.x);
   });
 
+  it('treats a click on the drag handle as no edit, but a drag as an edit', async () => {
+    render(dashboard());
+    await resizeTo(LG);
+    fireEvent.click(screen.getByText('Edit'));
+
+    const handle = dragHandleOf('GETTING_STARTED');
+    const before = placement('GETTING_STARTED');
+
+    await act(async () => {
+      fireEvent.mouseDown(handle, { clientX: 0, clientY: 0, button: 0 });
+    });
+    await act(async () => {
+      fireEvent.mouseUp(document, { clientX: 0, clientY: 0 });
+    });
+
+    expect(warnsBeforeLeaving()).toBe(false);
+    expect(placement('GETTING_STARTED')).toEqual(before);
+
+    await act(async () => {
+      fireEvent.mouseDown(handle, { clientX: 0, clientY: 0, button: 0 });
+    });
+    await act(async () => {
+      fireEvent.mouseMove(document, { clientX: 400, clientY: 0 });
+    });
+    await act(async () => {
+      fireEvent.mouseUp(document, { clientX: 400, clientY: 0 });
+    });
+
+    expect(warnsBeforeLeaving()).toBe(true);
+  });
+
   it('follows the grid width again after leaving the tab mid drag', async () => {
     const { rerender } = render(dashboard());
     await resizeTo(LG);
     fireEvent.click(screen.getByText('Edit'));
 
-    const item = screen.getByTestId('HELP_CENTER').closest('.react-grid-item') as HTMLElement;
-    Object.defineProperty(item, 'offsetParent', {
-      value: item.parentElement,
-      configurable: true,
-    });
-    const handle = item.querySelector('.react-grid-dragHandleExample') as HTMLElement;
+    const handle = dragHandleOf('HELP_CENTER');
     await act(async () => {
       fireEvent.mouseDown(handle, { clientX: 0, clientY: 0, button: 0 });
     });
