@@ -199,7 +199,7 @@ func prepareStartContext() (*config.MesheryCtlConfig, *config.Context, string, s
 		configPath := viper.ConfigFileUsed()
 		viper.Reset()
 		viper.SetConfigFile(configPath)
-		viper.AutomaticEnv()
+		config.ConfigureViperEnv(viper.GetViper())
 		if err := viper.ReadInConfig(); err != nil {
 			return nil, nil, "", "", "", errors.Wrap(err, "error reloading config after reset")
 		}

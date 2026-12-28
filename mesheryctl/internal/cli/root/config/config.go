@@ -77,6 +77,16 @@ type Context struct {
 	EnvVars    map[string]any `yaml:"env,omitempty" mapstructure:"env,omitempty"`
 }
 
+// ConfigureViperEnv makes v read environment overrides while keeping the
+// meshconfig's own top-level keys from being replaced. CONTEXTS and TOKENS are
+// common names, and either would replace the whole section. viper passes each
+// key through this replacer before the lookup, and no variable name can contain
+// "=", so these keys and the ones nested under them never match.
+func ConfigureViperEnv(v *viper.Viper) {
+	v.SetEnvKeyReplacer(strings.NewReplacer("CONTEXTS", "CONTEXTS=", "TOKENS", "TOKENS="))
+	v.AutomaticEnv()
+}
+
 // GetMesheryCtl returns a reference to the mesheryctl configuration object
 func GetMesheryCtl(v *viper.Viper) (*MesheryCtlConfig, error) {
 	c := &MesheryCtlConfig{}
