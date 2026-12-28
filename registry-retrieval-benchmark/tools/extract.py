@@ -170,10 +170,33 @@ def match_refs(e: dict) -> tuple:
     return mu, md
 
 
+def engine_match_pairs(e: dict) -> list:
+    """The pairs the pinned engine forms inside one entry's binding `match` block
+    (patchBindingMatchFieldsForSelector): items on one side pair with items on the other by index, a lone
+    item pairs with every item opposite, and two longer lists stop at the shorter. Only an item with a
+    mutatorRef pairs with one that has a mutatedRef."""
+    m = e.get("match") or {}
+    frm, to = m.get("from") or [], m.get("to") or []
+    pairs = []
+    for mine, other in ((frm, to), (to, frm)):
+        if not mine or not other:
+            continue
+        n = min(len(mine), len(other)) if len(mine) > 1 and len(other) > 1 else max(len(mine), len(other))
+        for i in range(n):
+            a, b = mine[i if i < len(mine) else 0], other[i if i < len(other) else 0]
+            if not isinstance(a, dict) or not isinstance(b, dict) or a.get("mutatorRef") is None \
+                    or b.get("mutatedRef") is None:
+                continue
+            mu, md = len(_ref_paths(a["mutatorRef"])), len(_ref_paths(b["mutatedRef"]))
+            pairs.append({"mismatch": bool(mu) and bool(md) and mu != md, "mutator_count": mu,
+                          "mutated_count": md, "resolvable": bool(mu) and bool(md)})
+    return pairs
+
+
 def parse_relationship(r: dict) -> dict:
     """The parts of a Relationship the benchmark needs. The engine pairs mutatorRef[i] with mutatedRef[i]
-    and drops extras (#24616), so counts are compared per from/to pair for `patch` and per entry for
-    `match` blocks; one-sided patches are not mismatches."""
+    and drops extras (#24616), so counts are compared per from/to pair for `patch` and per engine pair
+    inside `match` blocks; one-sided patches are not mismatches."""
     selectors, mismatch = [], False
     for s in r.get("selectors") or []:
         allow = s.get("allow") or {}
@@ -188,11 +211,8 @@ def parse_relationship(r: dict) -> dict:
                 pairs.append({"mismatch": bad, "mutator_count": len(mu), "mutated_count": len(md),
                               "resolvable": bool((fmu and tmd) or (tmu and fmd))})
         for e in frm + to:
-            if e.get("match"):
-                mu, md = match_refs(e)
-                bad = bool(mu) and bool(md) and len(mu) != len(md)
-                mismatch = mismatch or bad
-                match_pairs.append({"mismatch": bad, "mutator_count": len(mu), "mutated_count": len(md)})
+            match_pairs += engine_match_pairs(e)
+        mismatch = mismatch or any(p["mismatch"] for p in match_pairs)
         selectors.append({
             "from": [ep(e) for e in frm],
             "to": [ep(e) for e in to],
@@ -209,7 +229,7 @@ def parse_relationship(r: dict) -> dict:
         "declared_model_version": ((r.get("model") or {}).get("model") or {}).get("version"),
         "selectors": selectors, "ref_count_mismatch": mismatch,
         "has_resolvable_pair": any(p["resolvable"] for s in selectors for p in s["pairs"]),
-        "has_match": any(s["match_pairs"] for s in selectors),
+        "has_match": any(p["resolvable"] for s in selectors for p in s["match_pairs"]),
     }
 
 

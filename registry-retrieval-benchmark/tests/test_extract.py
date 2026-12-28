@@ -51,6 +51,36 @@ class VersionTests(unittest.TestCase):
         self.assertEqual((best["version"], highest["version"]), ("v1.10.0", "v1.10.1-rc.10"))
 
 
+class MatchPairTests(unittest.TestCase):
+    """Binding `match` blocks are read the way the pinned engine pairs them."""
+
+    @staticmethod
+    def binding(match):
+        return {"kind": "edge", "type": "binding", "selectors": [{"allow": {
+            "from": [{"kind": "Service", "model": {"name": "demo"}, "match": match}],
+            "to": [{"kind": "Deployment", "model": {"name": "demo"}}]}}]}
+
+    def test_match_refs_are_compared_per_engine_pair(self):
+        a, b, c = ["spec", "a"], ["spec", "b"], ["spec", "c"]
+        cases = [  # (mutatorRef of each match.from item, mutatedRef of each match.to item, mismatch)
+            ([[a], [a, b, c]], [[a, b], [a, b]], True),  # totals agree, but the pairs are 1:2 and 3:2
+            ([[a, b]], [[a, b], [c, a]], False),  # a lone item pairs with every item opposite
+            ([[a, b]], [[a, b], [c]], True),  # ... including a short one
+        ]
+        for mutators, mutateds, want in cases:
+            match = {"from": [{"kind": "self", "mutatorRef": m} for m in mutators],
+                     "to": [{"kind": "Secret", "mutatedRef": m} for m in mutateds]}
+            self.assertEqual(extract.parse_relationship(self.binding(match))["ref_count_mismatch"], want, match)
+
+    def test_match_without_usable_refs_cannot_be_paired(self):
+        kinds_only = {"from": [{"kind": "self"}], "to": [{"kind": "Secret"}]}
+        empty_ref = {"from": [{"kind": "self", "mutatorRef": []}], "to": [{"kind": "Secret", "mutatedRef": [["a"]]}]}
+        for match in (kinds_only, empty_ref):
+            parsed = extract.parse_relationship(self.binding(match))
+            self.assertFalse(parsed["has_match"], match)
+            self.assertTrue(extract.engine_cannot_pair(parsed), match)
+
+
 class SignatureTests(unittest.TestCase):
     def test_signature_handles_missing_names_in_any_order(self):
         named, unnamed = end("Service"), {"kind": "Pod"}
