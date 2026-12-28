@@ -14,13 +14,13 @@
 # unsupported entries and proceeds to the platform prompt with supported ones.
 #
 # The published installer runs unmodified. Only its side effects outside the
-# test are replaced: the release download is served from a local archive, the
-# binary goes to a temporary install directory, and `mesheryctl system start`
-# is recorded instead of deploying Meshery. Every other mesheryctl call goes to
-# the CLI built from this checkout, so it validates the components the
-# installer passes to `system context create`. Each run gets its own HOME and
-# install directory, so no context leaks into the next run or the rest of the
-# suite.
+# test are replaced: the release download and checksums.txt are served from
+# local artifacts, the binary goes to a temporary install directory, and
+# `mesheryctl system start` is recorded instead of deploying Meshery. Every
+# other mesheryctl call goes to the CLI built from this checkout, so it
+# validates the components the installer passes to `system context create`.
+# Each run gets its own HOME and install directory, so no context leaks into
+# the next run or the rest of the suite.
 
 setup_file() {
     export INSTALL_SCRIPT="$BATS_FILE_TMPDIR/install.sh"
@@ -45,20 +45,50 @@ EOF
     export RELEASE_ARCHIVE="$BATS_FILE_TMPDIR/mesheryctl.tar.gz"
     tar -czf "$RELEASE_ARCHIVE" -C "$archive_dir" mesheryctl
 
-    # curl stand-in for the installer: logs the URL, writes the archive to -o.
+    # Sidecar checksums.txt matching the digest checked by the installer before
+    # extracting mesheryctl (covering all supported OS/arch release targets).
+    local digest=""
+    if command -v sha256sum > /dev/null 2>&1; then
+        digest="$(sha256sum < "$RELEASE_ARCHIVE")"
+    elif command -v shasum > /dev/null 2>&1; then
+        digest="$(shasum -a 256 < "$RELEASE_ARCHIVE")"
+    fi
+    digest="${digest%% *}"
+    export RELEASE_CHECKSUMS="$BATS_FILE_TMPDIR/checksums.txt"
+    : > "$RELEASE_CHECKSUMS"
+    if [ -n "$digest" ]; then
+        local target
+        for target in Linux_x86_64 Linux_arm64 Linux_armv6 Darwin_x86_64 Darwin_arm64; do
+            printf '%s  mesheryctl_0.0.0-e2e_%s.tar.gz\n' "$digest" "$target" >> "$RELEASE_CHECKSUMS"
+        done
+    fi
+
+    # curl stand-in for the installer: logs the URL and serves the matching
+    # local archive or checksums.txt to -o.
     export STUB_BIN_DIR="$BATS_FILE_TMPDIR/stub-bin"
     mkdir -p "$STUB_BIN_DIR"
     cat > "$STUB_BIN_DIR/curl" <<'EOF'
 #!/usr/bin/env bash
 out=
+url=
 while [ $# -gt 0 ]; do
     case "$1" in
-        -o) out="$2"; shift ;;
-        http*) echo "$1" >> "$CURL_CALL_LOG" ;;
+        -o|--output) out="$2"; shift ;;
+        -o*) out="${1#-o}" ;;
+        --output=*) out="${1#--output=}" ;;
+        http*) url="$1"; echo "$1" >> "$CURL_CALL_LOG" ;;
     esac
     shift
 done
-cp "$RELEASE_ARCHIVE" "$out"
+src="$RELEASE_ARCHIVE"
+if [[ "$url" == */checksums.txt ]]; then
+    src="$RELEASE_CHECKSUMS"
+fi
+if [ -n "$out" ]; then
+    cp "$src" "$out"
+else
+    cat "$src"
+fi
 EOF
     chmod +x "$STUB_BIN_DIR/curl"
 }
