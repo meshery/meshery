@@ -1,4 +1,4 @@
-//go:build !darwin && !freebsd && !openbsd && !netbsd && !dragonfly && !aix && !solaris
+//go:build !windows && !darwin && !freebsd && !openbsd && !netbsd && !dragonfly && !aix && !solaris
 
 package outputfile
 

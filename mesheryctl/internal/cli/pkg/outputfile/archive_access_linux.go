@@ -1,9 +1,11 @@
 package outputfile
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 	"syscall"
 
@@ -49,7 +51,7 @@ func archiveAttributes(f *os.File) (map[string][]byte, error) {
 			continue
 		}
 		size, err := unix.Fgetxattr(int(f.Fd()), name, nil)
-		if errors.Is(err, unix.ENOTSUP) || errors.Is(err, unix.ENODATA) {
+		if errors.Is(err, unix.ENODATA) {
 			continue
 		}
 		if err != nil {
@@ -57,7 +59,7 @@ func archiveAttributes(f *os.File) (map[string][]byte, error) {
 		}
 		value := make([]byte, size)
 		n, err := unix.Fgetxattr(int(f.Fd()), name, value)
-		if errors.Is(err, unix.ENOTSUP) || errors.Is(err, unix.ENODATA) {
+		if errors.Is(err, unix.ENODATA) {
 			continue
 		}
 		if err != nil {
@@ -78,10 +80,6 @@ func preserveArchiveAccess(src, dst *os.File) error {
 	if err != nil {
 		return err
 	}
-	inherited, err := archiveAttributes(dst)
-	if err != nil {
-		return err
-	}
 	dstInfo, err := dst.Stat()
 	if err != nil {
 		return err
@@ -98,18 +96,22 @@ func preserveArchiveAccess(src, dst *os.File) error {
 	if err := dst.Chmod(info.Mode() & (os.ModePerm | os.ModeSetuid | os.ModeSetgid | os.ModeSticky)); err != nil {
 		return err
 	}
+	inherited, err := archiveAttributes(dst)
+	if err != nil {
+		return err
+	}
 	for name := range inherited {
 		if _, ok := attrs[name]; !ok {
-			if err := unix.Fremovexattr(int(dst.Fd()), name); err != nil && !errors.Is(err, unix.ENODATA) && !errors.Is(err, unix.ENOTSUP) && !strings.HasPrefix(name, "security.") {
+			if err := unix.Fremovexattr(int(dst.Fd()), name); err != nil && !errors.Is(err, unix.ENODATA) {
 				return fmt.Errorf("remove attribute %s: %w", name, err)
 			}
 		}
 	}
 	for name, value := range attrs {
+		if current, ok := inherited[name]; ok && bytes.Equal(current, value) {
+			continue
+		}
 		if err := unix.Fsetxattr(int(dst.Fd()), name, value, 0); err != nil {
-			if errors.Is(err, unix.ENOTSUP) || errors.Is(err, unix.ENODATA) || strings.HasPrefix(name, "security.") {
-				continue
-			}
 			return fmt.Errorf("preserve attribute %s: %w", name, err)
 		}
 	}
@@ -122,4 +124,12 @@ func openArchiveForWrite(path string) (*os.File, error) {
 		return nil, err
 	}
 	return os.NewFile(uintptr(fd), path), nil
+}
+
+func isProcDescriptorDir(path string) bool {
+	if filepath.Base(path) != "fd" {
+		return false
+	}
+	var info unix.Statfs_t
+	return unix.Statfs(path, &info) == nil && info.Type == unix.PROC_SUPER_MAGIC
 }

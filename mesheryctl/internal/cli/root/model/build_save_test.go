@@ -12,7 +12,6 @@ import (
 	gcrv1 "github.com/google/go-containerregistry/pkg/v1"
 	"github.com/google/go-containerregistry/pkg/v1/tarball"
 	"github.com/google/go-containerregistry/pkg/v1/validate"
-	"github.com/meshery/meshery/mesheryctl/internal/cli/pkg/outputfile"
 	"github.com/meshery/meshery/mesheryctl/pkg/utils"
 	meshkiterrors "github.com/meshery/meshkit/errors"
 	"github.com/stretchr/testify/require"
@@ -117,35 +116,34 @@ func TestModelBuildSaveArchive(t *testing.T) {
 		// Existing is what the working directory holds before the build: "file" for an
 		// archive from an earlier build, or empty for nothing
 		Existing string
-		// RenameFails marks the case where the rename onto the archive fails; its error text
-		// depends on the platform, so only the error code is compared
+		// RenameFails marks the case where publication is blocked by a directory.
 		RenameFails bool
 		// Save replaces the archive save; nil uses meshkitOci.SaveOCIArtifact
 		Save func(gcrv1.Image, *os.File, string) error
-		// ExpectedError is the expected error; nil if the build must succeed
-		ExpectedError error
+		// ExpectedDescription is empty if the build must succeed.
+		ExpectedDescription string
 		// ExpectedFiles lists the names left in the working directory
 		ExpectedFiles []string
 	}{
 		{
-			Name:          "given failing save and existing archive when model build then existing archive is unchanged and no temporary file is left",
-			Existing:      "file",
-			Save:          failAfterWriting,
-			ExpectedError: ErrModelArchiveSave(outputfile.WrapStep("writing the archive", errSave), saveTestArchiveName),
-			ExpectedFiles: []string{saveTestArchiveName},
+			Name:                "given failing save and existing archive when model build then existing archive is unchanged and no temporary file is left",
+			Existing:            "file",
+			Save:                failAfterWriting,
+			ExpectedDescription: "Unable to save the model archive demo.tar: simulated save failure (writing the archive)",
+			ExpectedFiles:       []string{saveTestArchiveName},
 		},
 		{
-			Name:          "given failing save and no existing archive when model build then no archive or temporary file is left",
-			Save:          failAfterWriting,
-			ExpectedError: ErrModelArchiveSave(outputfile.WrapStep("writing the archive", errSave), saveTestArchiveName),
-			ExpectedFiles: []string{},
+			Name:                "given failing save and no existing archive when model build then no archive or temporary file is left",
+			Save:                failAfterWriting,
+			ExpectedDescription: "Unable to save the model archive demo.tar: simulated save failure (writing the archive)",
+			ExpectedFiles:       []string{},
 		},
 		{
-			Name:          "given rename that fails when model build then no temporary file is left",
-			Save:          blockRename,
-			RenameFails:   true,
-			ExpectedError: ErrModelArchiveSave(outputfile.WrapStep("replacing the archive", errors.New("rename fails")), saveTestArchiveName),
-			ExpectedFiles: []string{saveTestArchiveName},
+			Name:                "given rename that fails when model build then no temporary file is left",
+			Save:                blockRename,
+			RenameFails:         true,
+			ExpectedDescription: "Unable to save the model archive demo.tar: archive appeared during replacement",
+			ExpectedFiles:       []string{saveTestArchiveName},
 		},
 		{
 			Name:          "given successful save and existing archive when model build then archive is replaced",
@@ -184,14 +182,13 @@ func TestModelBuildSaveArchive(t *testing.T) {
 				return
 			}
 
-			if tc.ExpectedError != nil {
+			if tc.ExpectedDescription != "" {
 				require.Error(t, err)
+				require.Equal(t, ErrModelArchiveSaveCode, meshkiterrors.GetCode(err))
+				require.Equal(t, tc.ExpectedDescription, meshkiterrors.GetLDescription(err))
 				if tc.RenameFails {
 					require.True(t, tempFileWritten, "the temporary file must be written before the rename")
-					require.Equal(t, ErrModelArchiveSaveCode, meshkiterrors.GetCode(err))
 					require.DirExists(t, filepath.Join(archivePath, "keep"))
-				} else {
-					utils.AssertMeshkitErrorsEqual(t, err, tc.ExpectedError)
 				}
 				if tc.Existing == "file" {
 					content, readErr := os.ReadFile(archivePath)

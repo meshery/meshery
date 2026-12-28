@@ -29,9 +29,9 @@ func (e *StepError) Error() string { return e.Step + ": " + e.Err.Error() }
 
 func (e *StepError) Unwrap() error { return e.Err }
 
-// WrapStep marks err as having happened while doing step. A MeshKit error is returned
+// wrapStep marks err as having happened while doing step. A MeshKit error is returned
 // unchanged, so it is still shown as it is.
-func WrapStep(step string, err error) error {
+func wrapStep(step string, err error) error {
 	if err == nil {
 		return nil
 	}
@@ -43,11 +43,22 @@ func WrapStep(step string, err error) error {
 
 // Save stages a regular-file replacement beside the destination, preserves its access controls,
 // and publishes it only after writing, syncing, and closing succeed. The mode applies to new files.
-func Save(archivePath string, mode os.FileMode, write func(*os.File) error) (err error) {
+func Save(archivePath string, mode os.FileMode, write func(*os.File) error) error {
+	return save(archivePath, mode, write, false)
+}
+
+func WriteFile(path string, data []byte, mode os.FileMode) error {
+	return save(path, mode, func(f *os.File) error {
+		_, err := f.Write(data)
+		return err
+	}, true)
+}
+
+func save(archivePath string, mode os.FileMode, write func(*os.File) error, allowStreams bool) (err error) {
 	originalPath := archivePath
-	archivePath, err = resolveArchivePath(archivePath)
+	archivePath, descriptor, err := resolveArchivePath(archivePath)
 	if err != nil {
-		return WrapStep("resolving the archive path", err)
+		return wrapStep("resolving the archive path", err)
 	}
 
 	// renaming over a read-only archive would replace it, where writing in place was refused.
@@ -57,8 +68,17 @@ func Save(archivePath string, mode os.FileMode, write func(*os.File) error) (err
 	if err != nil && !os.IsNotExist(err) {
 		return err
 	}
-	if err == nil && !pathInfo.Mode().IsRegular() {
-		return errors.New("cannot safely replace a non-regular archive")
+	if descriptor || (err == nil && !pathInfo.Mode().IsRegular()) {
+		if !allowStreams {
+			return errors.New("cannot safely replace a non-regular archive")
+		}
+		if descriptor {
+			pathInfo, err = os.Stat(archivePath)
+			if err != nil {
+				return err
+			}
+		}
+		return writeStream(originalPath, pathInfo, write)
 	}
 	f, err := openArchiveForWrite(archivePath)
 	if err != nil && !os.IsNotExist(err) {
@@ -70,16 +90,16 @@ func Save(archivePath string, mode os.FileMode, write func(*os.File) error) (err
 		// writing in place kept the existing archive's mode; the rename would replace it
 		info, statErr := f.Stat()
 		if statErr != nil {
-			return WrapStep("reading the existing archive", statErr)
+			return wrapStep("reading the existing archive", statErr)
 		}
 		if pathInfo == nil || !os.SameFile(pathInfo, info) {
 			return errors.New("archive changed while opening it")
 		}
 		if err = checkArchiveReplacement(info); err != nil {
-			return WrapStep("checking the existing archive", err)
+			return wrapStep("checking the existing archive", err)
 		}
 		if err = checkExistingArchiveBeforeStaging(f); err != nil {
-			return WrapStep("checking the existing archive", err)
+			return wrapStep("checking the existing archive", err)
 		}
 	}
 
@@ -92,7 +112,7 @@ func Save(archivePath string, mode os.FileMode, write func(*os.File) error) (err
 	}
 	tmp, err := createModelArchiveTempFile(archivePath, createMode)
 	if err != nil {
-		return WrapStep("creating a temporary file in the output folder", err)
+		return wrapStep("creating a temporary file in the output folder", err)
 	}
 	tmpPath := tmp.Name()
 	defer func() {
@@ -104,33 +124,33 @@ func Save(archivePath string, mode os.FileMode, write func(*os.File) error) (err
 	}()
 
 	if err = write(tmp); err != nil {
-		return WrapStep("writing the archive", err)
+		return wrapStep("writing the archive", err)
 	}
 	if err = tmp.Sync(); err != nil {
-		return WrapStep("syncing the archive", err)
+		return wrapStep("syncing the archive", err)
 	}
 	if existing {
 		if err = preserveArchiveAccess(f, tmp); err != nil {
-			return WrapStep("preserving the archive access controls", err)
+			return wrapStep("preserving the archive access controls", err)
 		}
 		// Windows does not allow replacing a file while this handle is open.
 		if err = f.Close(); err != nil {
-			return WrapStep("closing the existing archive", err)
+			return wrapStep("closing the existing archive", err)
 		}
 	}
 	if !existing {
 		if err = inheritNewArchiveAccess(tmp, archivePath); err != nil {
-			return WrapStep("inheriting archive access controls", err)
+			return wrapStep("inheriting archive access controls", err)
 		}
 	}
 	if err = tmp.Sync(); err != nil {
-		return WrapStep("syncing the archive metadata", err)
+		return wrapStep("syncing the archive metadata", err)
 	}
 	if err = closeArchiveTempFile(tmp); err != nil {
-		return WrapStep("closing the archive", err)
+		return wrapStep("closing the archive", err)
 	}
-	resolved, err := resolveArchivePath(originalPath)
-	if err != nil || resolved != archivePath {
+	resolved, descriptor, err := resolveArchivePath(originalPath)
+	if err != nil || descriptor || resolved != archivePath {
 		return errors.New("archive path changed during replacement")
 	}
 	current, statErr := os.Lstat(archivePath)
@@ -141,55 +161,88 @@ func Save(archivePath string, mode os.FileMode, write func(*os.File) error) (err
 	} else if !os.IsNotExist(statErr) {
 		return errors.New("archive appeared during replacement")
 	}
-	return WrapStep("replacing the archive", replaceArchive(tmpPath, archivePath, existing))
+	return wrapStep("replacing the archive", replaceArchive(tmpPath, archivePath, existing))
+}
+
+func writeStream(path string, info os.FileInfo, write func(*os.File) error) (err error) {
+	f, err := os.OpenFile(path, os.O_WRONLY, 0)
+	if err != nil {
+		return err
+	}
+	defer func() {
+		closeErr := f.Close()
+		if err == nil {
+			err = closeErr
+		}
+	}()
+	current, err := f.Stat()
+	if err != nil {
+		return err
+	}
+	if !os.SameFile(info, current) {
+		return errors.New("output changed while opening it")
+	}
+	if current.Mode().IsRegular() {
+		if err := f.Truncate(0); err != nil {
+			return err
+		}
+	}
+	return write(f)
 }
 
 // maxArchiveSymlinks bounds how many symlinks resolveArchivePath follows, so a symlink loop fails
 const maxArchiveSymlinks = 255
 
-// resolveArchivePath returns the file an archive at archivePath is written to: archivePath
-// itself, or the file a symlink there points to. Writing the archive in place followed the
-// symlink, so renaming over the symlink itself would replace it with a regular file and leave
-// its target stale. For a dangling symlink it returns the missing target, which os.Create
-// creates when it follows the symlink.
-func resolveArchivePath(archivePath string) (string, error) {
-	info, err := os.Lstat(archivePath)
-	if os.IsNotExist(err) {
-		return archivePath, nil
-	}
-	if err != nil {
-		return "", err
-	}
-	if info.Mode()&os.ModeSymlink == 0 {
-		return archivePath, nil
-	}
-
-	resolved, err := filepath.EvalSymlinks(archivePath)
-	if err == nil {
-		return resolved, nil
-	}
-	if !os.IsNotExist(err) {
-		return "", err
-	}
-
-	// dangling symlink: follow the links one at a time to the missing target
-	path := archivePath
+func resolveArchivePath(path string) (string, bool, error) {
+	original := path
 	for range maxArchiveSymlinks {
+		parent, leaf := filepath.Split(path)
+		if leaf == "" || leaf == "." || leaf == ".." {
+			return "", false, &os.PathError{Op: "resolve", Path: original, Err: os.ErrInvalid}
+		}
+		if parent == "" {
+			parent = "."
+		}
+		parent, err := filepath.EvalSymlinks(parent)
+		if err != nil {
+			return "", false, err
+		}
+		path = filepath.Join(parent, leaf)
+		if isDescriptorPath(parent, leaf) {
+			return path, true, nil
+		}
+		info, err := os.Lstat(path)
+		if os.IsNotExist(err) || (err == nil && info.Mode()&os.ModeSymlink == 0) {
+			return path, false, nil
+		}
+		if err != nil {
+			return "", false, err
+		}
 		target, err := os.Readlink(path)
 		if err != nil {
-			return "", err
+			return "", false, err
 		}
-		if !filepath.IsAbs(target) {
-			target = filepath.Join(filepath.Dir(path), target)
+		switch {
+		case filepath.IsAbs(target):
+			path = target
+		case filepath.VolumeName(target) != "":
+			return "", false, &os.PathError{Op: "resolve", Path: original, Err: os.ErrInvalid}
+		case os.IsPathSeparator(target[0]):
+			path = filepath.VolumeName(parent) + target
+		default:
+			prefix, _ := filepath.Split(path)
+			path = prefix + target
 		}
-		info, err := os.Lstat(target)
-		if os.IsNotExist(err) || (err == nil && info.Mode()&os.ModeSymlink == 0) {
-			return target, nil
-		}
-		if err != nil {
-			return "", err
-		}
-		path = target
 	}
-	return "", &os.PathError{Op: "resolve", Path: archivePath, Err: errors.New("too many levels of symbolic links")}
+	return "", false, &os.PathError{Op: "resolve", Path: original, Err: errors.New("too many levels of symbolic links")}
+}
+
+func isDescriptorPath(parent, leaf string) bool {
+	switch parent {
+	case "/dev/fd":
+		return true
+	case "/dev":
+		return leaf == "stdin" || leaf == "stdout" || leaf == "stderr"
+	}
+	return isProcDescriptorDir(parent)
 }

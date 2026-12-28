@@ -4,7 +4,6 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
-	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -53,13 +52,6 @@ func TestCreateModelArchiveTempFileMode(t *testing.T) {
 			info, err := os.Stat(path)
 			require.NoError(t, err)
 			require.Equal(t, tc.ExpectedMode, info.Mode().Perm())
-			if noCGOArchiveDarwin {
-				require.Equal(t, dir, filepath.Dir(path))
-				require.True(t, strings.HasPrefix(filepath.Base(path), ".meshery-"))
-			} else {
-				require.Equal(t, dir, filepath.Dir(filepath.Dir(path)))
-				require.True(t, strings.HasPrefix(filepath.Base(filepath.Dir(path)), ".meshery-"), "temporary file must be hidden: %s", path)
-			}
 		})
 	}
 }

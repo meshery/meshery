@@ -1,6 +1,7 @@
 package display
 
 import (
+	"fmt"
 	"os"
 	"os/exec"
 	"os/signal"
@@ -49,6 +50,41 @@ func TestSavePreservesExistingOutputAfterShortWrite(t *testing.T) {
 			entries, err := os.ReadDir(dir)
 			require.NoError(t, err)
 			require.Len(t, entries, 1)
+		})
+	}
+}
+
+func TestSaveWritesThroughDescriptorAlias(t *testing.T) {
+	utils.SetupMeshkitLoggerTesting(t, false)
+	for _, format := range []string{"json", "yaml"} {
+		t.Run(format, func(t *testing.T) {
+			dir := t.TempDir()
+			path := filepath.Join(dir, "redirected")
+			f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
+			require.NoError(t, err)
+			defer f.Close()
+			_, err = f.WriteString("old output")
+			require.NoError(t, err)
+			require.NoError(t, os.Symlink("/proc/self/fd", filepath.Join(dir, "descriptors")))
+			alias := filepath.Join(dir, "save."+format)
+			require.NoError(t, os.Symlink(fmt.Sprintf("descriptors/%d", f.Fd()), alias))
+
+			item := testStruct{Name: "replacement"}
+			formats := OutputFormatterFactory[testStruct]{}
+			formatter, err := formats.New(format, item)
+			require.NoError(t, err)
+			factory := OutputFormatterSaverFactory[testStruct]{}
+			saver, err := factory.New(format, formatter)
+			require.NoError(t, err)
+			require.NoError(t, saver.WithFilePath(alias).Save())
+
+			_, err = f.WriteString("later descriptor write")
+			require.NoError(t, err)
+			data, err := os.ReadFile(path)
+			require.NoError(t, err)
+			require.Contains(t, string(data), "replacement")
+			require.True(t, strings.HasSuffix(string(data), "later descriptor write"))
+			require.NotContains(t, string(data), "old output")
 		})
 	}
 }
