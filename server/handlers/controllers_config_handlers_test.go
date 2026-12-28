@@ -1085,6 +1085,41 @@ func TestApplyControllersConfigToConnection_EmbeddedOverlappingSavesEndWithTheNe
 	}
 }
 
+// A mode switch that arrives while an embedded restart is in flight has to wait
+// for it. The restart has already read "embedded", so running the switch first
+// would let the restart apply the older settings on top of the new mode.
+func TestApplyControllersConfigToConnection_ModeSwitchWaitsForEmbeddedRestart(t *testing.T) {
+	s := newTrackedControllersConfigTestSetup(t, connections.MeshsyncDeploymentModeEmbedded)
+	savedNamespacesRunner(s)
+	metadata := s.provider.stored[s.connID].Metadata
+
+	switched := make(chan struct{})
+	held := &heldReadProvider{lockedEventsProvider: s.provider, afterRead: func() {
+		go func() {
+			defer close(switched)
+			reconciled, err := s.handler.reconcileMeshsyncDeploymentMode(context.Background(), s.connID, connections.MeshsyncDeploymentModeOperator, &controllersconfig.MesheryControllersConfig{}, s.userID, s.provider)
+			if err != nil || !reconciled {
+				t.Errorf("mode switch: reconciled = %v, err = %v", reconciled, err)
+			}
+		}()
+		select {
+		case <-switched:
+			t.Error("the mode switch overtook the embedded restart")
+		case <-time.After(time.Second):
+		}
+	}}
+	s.handler.applyControllersConfigToConnection(context.Background(), s.connID, metadata, "test-token", s.userID, held, s.newEventBuilder())
+
+	select {
+	case <-switched:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the mode switch did not finish")
+	}
+	if mode := s.ctrlHelper.GetMeshsyncDeploymentMode(); mode != connections.MeshsyncDeploymentModeOperator {
+		t.Errorf("mode = %q, want operator", mode)
+	}
+}
+
 // heldReadProvider runs afterRead once a connection has been read.
 type heldReadProvider struct {
 	*lockedEventsProvider

@@ -124,8 +124,10 @@ func (m *MachineCtx) ApplyControllersConfig(
 
 // RunEmbeddedRestart runs restart once the earlier restarts of this connection
 // have finished. A restart that reads the saved settings inside restart can
-// therefore not be followed by one that read older settings. It does not hold the
-// lifecycle lock, so a slow read does not block a disconnect.
+// therefore not be followed by one that read older settings. A mode switch runs
+// its reconciliation here too, so no restart that read the earlier mode runs
+// after it. It does not hold the lifecycle lock, so a slow read does not block a
+// disconnect.
 func (m *MachineCtx) RunEmbeddedRestart(restart func()) {
 	m.embeddedRestartLock.Lock()
 	defer m.embeddedRestartLock.Unlock()

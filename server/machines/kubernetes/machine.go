@@ -158,8 +158,8 @@ type MachineCtx struct {
 	// take it.
 	controllersConfigApplyLock sync.Mutex
 
-	// embeddedRestartLock makes embedded MeshSync restarts for new settings run
-	// one after another. It is taken before lifecycleLock.
+	// embeddedRestartLock makes embedded MeshSync restarts for new settings and
+	// mode switches run one after another. It is taken before lifecycleLock.
 	embeddedRestartLock sync.Mutex
 
 	// controllersConfigRetryLock guards the pending controllers configuration
