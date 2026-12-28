@@ -313,6 +313,41 @@ func Test_Given_YAML_Unsafe_Runes_When_YAML_Display_Then_Values_Round_Trip(t *te
 	assert.Equal(t, input, got)
 }
 
+// Integers outside the signed and unsigned 64-bit ranges must keep their
+// digits in YAML output instead of being rounded through float64.
+func Test_Given_YAML_With_Integers_Beyond_64_Bits_When_Display_Then_Digits_Are_Preserved(t *testing.T) {
+	utils.SetupMeshkitLoggerTesting(t, false)
+
+	input := map[string]any{
+		"build":        json.Number("9007199254740993"),
+		"beyondInt64":  json.Number("-9223372036854775809"),
+		"beyondUint64": json.Number("18446744073709551617"),
+		"page":         json.Number("0"),
+		"metadata": map[string]any{
+			"name": "nel\u0085del\u007fc1\u0090nonchar\uffff<&>",
+		},
+	}
+
+	var buf bytes.Buffer
+	assert.NoError(t, NewYAMLOutputFormatter(input).WithOutput(&buf).Display())
+
+	output := buf.String()
+	assert.Contains(t, output, "build: 9007199254740993\n")
+	assert.Contains(t, output, "beyondInt64: -9223372036854775809\n")
+	assert.Contains(t, output, "beyondUint64: 18446744073709551617\n")
+	assert.Contains(t, output, "page: 0\n")
+	assert.Less(t, strings.Index(output, "beyondInt64:"), strings.Index(output, "beyondUint64:"))
+	assert.Less(t, strings.Index(output, "beyondUint64:"), strings.Index(output, "build:"))
+	assert.NotContains(t, output, "e+19")
+	assert.NotContains(t, output, "e+18")
+
+	var got map[string]any
+	assert.NoError(t, yaml.Unmarshal(buf.Bytes(), &got))
+	metadata, ok := got["metadata"].(map[string]any)
+	assert.True(t, ok)
+	assert.Equal(t, "nel\u0085del\u007fc1\u0090nonchar\uffff<&>", metadata["name"])
+}
+
 func Test_JSONOutputFormatter_VerboseLoggerDoesNotCorruptOutput(t *testing.T) {
 	buf := utils.SetupMeshkitLoggerTesting(t, true)
 	err := NewJSONOutputFormatter(data).WithOutput(buf).Display()

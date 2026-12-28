@@ -778,7 +778,7 @@ type Provider interface {
 	PublishResults(req *http.Request, result *MesheryResult, profileID string) (string, error)
 	FetchSmiResults(req *http.Request, page, pageSize, search, order string) ([]byte, error)
 	FetchSmiResult(req *http.Request, page, pageSize, search, order string, resultID core.Uuid) ([]byte, error)
-	PublishSmiResults(result *SmiResult) (string, error)
+	PublishSmiResults(tokenVal string, result *SmiResult) (string, error)
 	PublishMetrics(tokenVal string, data *MesheryResult) error
 	GetResult(tokenVal string, resultID core.Uuid) (*MesheryResult, error)
 	RecordPreferences(req *http.Request, userID string, data *Preference) error

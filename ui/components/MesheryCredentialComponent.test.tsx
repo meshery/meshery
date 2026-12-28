@@ -404,6 +404,7 @@ describe('MesheryCredentialComponent schema forms and toolbar actions', () => {
 
     const createBtn = screen.getByRole('button', { name: /create/i });
     expect(createBtn).toBeInTheDocument();
+    expect(createBtn.style.marginRight).toBe('');
 
     fireEvent.click(createBtn);
 

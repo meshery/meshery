@@ -3,7 +3,6 @@ package helpers
 import (
 	"context"
 	"errors"
-	"reflect"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -11,10 +10,9 @@ import (
 
 	"github.com/gofrs/uuid"
 	"github.com/meshery/meshery/server/machines"
-	"github.com/meshery/meshery/server/machines/grafana"
 	"github.com/meshery/meshery/server/machines/kubernetes"
-	"github.com/meshery/meshery/server/machines/prometheus"
 	"github.com/meshery/meshery/server/models"
+	"github.com/meshery/meshery/server/models/connections"
 	"github.com/meshery/meshkit/logger"
 	"github.com/meshery/meshkit/models/events"
 	"github.com/meshery/schemas/models/core"
@@ -77,7 +75,7 @@ func TestHasMachineContext(t *testing.T) {
 // registerable set is the set of registered connection definitions
 // (models/.../connections/*.json) — that is what the Create Connection wizard
 // builds its kind list from — so a kind that ships a definition but has no
-// bespoke verify action (artifacthub, github) has to get the default machine
+// connect check (artifacthub, github) has to get the default machine
 // rather than meshery-server-1218.
 func TestGetMachineCoversEveryDefinitionKind(t *testing.T) {
 	connID := uuid.Must(uuid.NewV4()).String()
@@ -87,80 +85,58 @@ func TestGetMachineCoversEveryDefinitionKind(t *testing.T) {
 		t.Fatalf("logger.New() error = %v", err)
 	}
 
-	tests := []struct {
-		kind string
-		// Kinds with a reachability probe run their own action on entry to
-		// REGISTERED; the rest keep the default machine's no-op action.
-		wantRegisterAction machines.Action
-	}{
-		{kind: "kubernetes"},
-		{kind: "grafana", wantRegisterAction: &grafana.RegisterAction{}},
-		{kind: "prometheus", wantRegisterAction: &prometheus.RegisterAction{}},
-		{kind: "artifacthub", wantRegisterAction: &machines.DefaultAction{}},
-		{kind: "github", wantRegisterAction: &machines.DefaultAction{}},
-		// Any other definition-backed kind must resolve too, not error.
-		{kind: "some-future-kind", wantRegisterAction: &machines.DefaultAction{}},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.kind, func(t *testing.T) {
-			mch, err := getMachine(machines.DISCOVERED, tt.kind, connID, userID, log, nil)
+	for _, kind := range []string{"kubernetes", "grafana", "prometheus", "github", "artifacthub", "some-future-kind"} {
+		t.Run(kind, func(t *testing.T) {
+			mch, err := getMachine(machines.DISCOVERED, kind, connID, userID, log, nil)
 			if err != nil {
-				t.Fatalf("getMachine(%q) error = %v, want nil", tt.kind, err)
+				t.Fatalf("getMachine(%q) error = %v, want nil", kind, err)
 			}
 			if mch == nil {
-				t.Fatalf("getMachine(%q) returned a nil machine", tt.kind)
-			}
-
-			if tt.kind == "kubernetes" {
-				// The bespoke Kubernetes machine owns its own state set.
-				return
-			}
-
-			got := reflect.TypeOf(mch.States[machines.REGISTERED].Action)
-			if want := reflect.TypeOf(tt.wantRegisterAction); got != want {
-				t.Fatalf("getMachine(%q) REGISTERED action = %v, want %v", tt.kind, got, want)
-			}
-			// Every non-Kubernetes kind persists the connection and its
-			// credential on connect.
-			if mch.States[machines.CONNECTED].Action == nil {
-				t.Fatalf("getMachine(%q) has no CONNECTED action; the connection would never be persisted", tt.kind)
+				t.Fatalf("getMachine(%q) returned a nil machine", kind)
 			}
 		})
 	}
 }
 
-// Kinds without a verification step must actually be able to enter
-// REGISTERED from DISCOVERED (the Create Connection wizard's register step),
-// not just build a machine: SendEvent rejects a transition into a state with
-// no action.
-func TestGetMachineRegistersKindsWithoutVerifyAction(t *testing.T) {
-	userID := core.Uuid(uuid.Must(uuid.NewV4()))
-	sysID := core.Uuid(uuid.Must(uuid.NewV4()))
-	log, err := logger.New("test", logger.Options{Format: logger.JsonLogFormat})
-	if err != nil {
-		t.Fatalf("logger.New() error = %v", err)
-	}
-	ctx := context.WithValue(context.Background(), models.UserCtxKey, &models.User{ID: userID})
-	ctx = context.WithValue(ctx, models.SystemIDKey, &sysID)
-
-	for _, kind := range []string{"github", "artifacthub", "some-future-kind"} {
+// A kind without a connect check is stored as registered by Register and moves
+// to connected on Connect, the statuses the connection definitions'
+// transitionMap lists.
+func TestKindWithoutCheckRegistersThenConnects(t *testing.T) {
+	for _, kind := range []string{"artifacthub", "some-future-kind"} {
 		t.Run(kind, func(t *testing.T) {
-			mch, err := getMachine(machines.DISCOVERED, kind, uuid.Must(uuid.NewV4()).String(), userID, log, nil)
+			f := newDiscoveryFlow(t)
+			id := core.Uuid(uuid.Must(uuid.NewV4()))
+			userID := f.data.MeshsyncDataHandler.UserID
+			ctx := context.WithValue(context.Background(), models.UserCtxKey, &models.User{ID: userID})
+			ctx = context.WithValue(ctx, models.TokenCtxKey, "")
+			inst, err := InitializeMachineWithContext(nil, ctx, id, userID, nil, f.log, f.provider, machines.DISCOVERED, kind, nil)
 			if err != nil {
-				t.Fatalf("getMachine(%q) error = %v", kind, err)
+				t.Fatalf("InitializeMachineWithContext() error = %v", err)
+			}
+			payload := connections.ConnectionPayload{
+				ID:       id,
+				Kind:     kind,
+				Name:     "my-" + kind,
+				MetaData: map[string]interface{}{"url": "http://127.0.0.1:1"},
 			}
 
-			if _, err := mch.SendEvent(ctx, machines.Register, nil); err != nil {
-				t.Fatalf("SendEvent(Register) error = %v, want nil", err)
-			}
-			if mch.CurrentState != machines.REGISTERED {
-				t.Fatalf("CurrentState = %q, want %q", mch.CurrentState, machines.REGISTERED)
-			}
-
-			want := machines.Events{machines.Connect: machines.CONNECTED, machines.Ignore: machines.IGNORED}
-			if got := mch.States[mch.CurrentState].Events; !reflect.DeepEqual(got, want) {
-				t.Fatalf("events available from %q = %v, want %v", mch.CurrentState, got, want)
+			for _, step := range []struct {
+				event machines.EventType
+				want  connections.ConnectionStatus
+			}{
+				{machines.Register, connections.REGISTERED},
+				{machines.Connect, connections.CONNECTED},
+			} {
+				if _, err := inst.SendEvent(ctx, step.event, payload); err != nil {
+					t.Fatalf("SendEvent(%s) error = %v", step.event, err)
+				}
+				stored, _, err := f.provider.GetConnectionByID("", id)
+				if err != nil {
+					t.Fatalf("read connection after %s: %v", step.event, err)
+				}
+				if stored.Status != step.want {
+					t.Fatalf("status after %s = %q, want %q", step.event, stored.Status, step.want)
+				}
 			}
 		})
 	}

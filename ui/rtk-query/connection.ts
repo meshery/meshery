@@ -189,6 +189,12 @@ export const useLazyPingKubernetesQuery = wrapConnectionIdLazyQuery(
 export const useGetControllerDiagnosticsQuery = (connectionId, options = {}) =>
   useSchemasGetControllerDiagnosticsQuery({ connectionId }, { skip: !connectionId, ...options });
 
+export const useGetBrokerStatusQuery = (connectionId: string, options = {}) =>
+  mesheryApi.endpoints.getBrokerControllerStatus.useQuery(
+    { connectionId },
+    { skip: !connectionId, ...options },
+  );
+
 export const useGetConnectionsQuery = (queryArg, options) =>
   useSchemasGetConnectionsQuery(
     {

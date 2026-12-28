@@ -2,6 +2,7 @@ package utils
 
 import (
 	"bytes"
+	stderrors "errors"
 	"fmt"
 	"io"
 	"net"
@@ -502,12 +503,28 @@ func formatToTabs(data string) string {
 	return s
 }
 
-// AssertMeshkitErrorsEqual compares relevant fields of two meshkit errors
+// AssertMeshkitErrorsEqual compares relevant fields of two meshkit errors.
+// An error that carries the server's advice wraps a MeshKit error, so both
+// sides are compared by the MeshKit error they contain.
 func AssertMeshkitErrorsEqual(t *testing.T, got, expected error) {
 	t.Helper()
-	assert.Equal(t, reflect.TypeOf(got), reflect.TypeOf(expected), "error type mismatch")
+	assert.Equal(t, meshkitErrorType(got), meshkitErrorType(expected), "error type mismatch")
 	assert.Equal(t, errors.GetCode(got), errors.GetCode(expected), "error code mismatch")
 	assert.Equal(t, errors.GetLDescription(got), errors.GetLDescription(expected), "long description mismatch")
+}
+
+// meshkitErrorType returns the type of the MeshKit error err contains, or the
+// type of err itself when it carries none.
+func meshkitErrorType(err error) reflect.Type {
+	var errV2 *errors.ErrorV2
+	if stderrors.As(err, &errV2) {
+		return reflect.TypeOf(errV2)
+	}
+	var errV1 *errors.Error
+	if stderrors.As(err, &errV1) {
+		return reflect.TypeOf(errV1)
+	}
+	return reflect.TypeOf(err)
 }
 
 type MesheryListCommandTest struct {

@@ -529,18 +529,18 @@ func TestGetMeshSyncResources_OrderBy(t *testing.T) {
 // The MeshSync table offers Cluster ID and Pattern resources as sortable
 // columns, so both must reach the ORDER BY. cluster_id also exists on the joined
 // metadata table and must not be ambiguous there.
-func TestGetMeshSyncResources_OrderByClusterAndPatternResource(t *testing.T) {
+func TestGetMeshSyncResources_OrderByResourceColumns(t *testing.T) {
 	h, provider, db := newMeshSyncTestFixture(t)
 
 	// Seeded out of order, so no case passes on insertion order. The pattern
 	// resources run opposite to the clusters, so sorting by one is not sorting
 	// by the other, and the metadata's cluster_id is constant. cluster-4 has no
 	// pattern resource: such rows sort first ascending and last descending.
-	for _, seed := range []struct{ cluster, patternResource string }{
-		{"cluster-2", "00000000-0000-4000-8000-000000000002"},
-		{"cluster-4", ""},
-		{"cluster-1", "00000000-0000-4000-8000-000000000003"},
-		{"cluster-3", "00000000-0000-4000-8000-000000000001"},
+	for _, seed := range []struct{ cluster, patternResource, resourceType string }{
+		{"cluster-2", "00000000-0000-4000-8000-000000000002", "kubernetes.io/dockerconfigjson"},
+		{"cluster-4", "", "kubernetes.io/tls"},
+		{"cluster-1", "00000000-0000-4000-8000-000000000003", "helm.sh/release.v1"},
+		{"cluster-3", "00000000-0000-4000-8000-000000000001", "Opaque"},
 	} {
 		id := uuid.Must(uuid.NewV4()).String()
 		meta := model.KubernetesResourceObjectMeta{ID: id, Name: seed.cluster, UID: id, ClusterID: "same"}
@@ -556,6 +556,7 @@ func TestGetMeshSyncResources_OrderByClusterAndPatternResource(t *testing.T) {
 			ID:                id,
 			ClusterID:         seed.cluster,
 			PatternResource:   patternResource,
+			Type:              seed.resourceType,
 			ComponentMetadata: map[string]interface{}{"name": seed.cluster},
 		}
 		if err := db.Table("kubernetes_resources").Create(&res).Error; err != nil {
@@ -568,6 +569,8 @@ func TestGetMeshSyncResources_OrderByClusterAndPatternResource(t *testing.T) {
 		{"cluster_id desc", "cluster-4,cluster-3,cluster-2,cluster-1"},
 		{"pattern_resource asc", "cluster-4,cluster-3,cluster-2,cluster-1"},
 		{"pattern_resource desc", "cluster-1,cluster-2,cluster-3,cluster-4"},
+		{"type asc", "cluster-3,cluster-1,cluster-2,cluster-4"},
+		{"type desc", "cluster-4,cluster-2,cluster-1,cluster-3"},
 	} {
 		t.Run(tc.order, func(t *testing.T) {
 			q := url.Values{
@@ -599,7 +602,7 @@ func TestGetMeshSyncResources_OrderByClusterAndPatternResource(t *testing.T) {
 // TestMeshSyncResources_OrderInputSanitization verifies that allowed sorting columns
 // are safely translated to snake_case while invalid columns and injection attempts are rejected.
 func TestMeshSyncResources_OrderInputSanitization(t *testing.T) {
-	validColumns := []string{"creation_timestamp", "name", "kind", "model", "api_version", "namespace", "cluster_id", "pattern_resource"}
+	validColumns := []string{"creation_timestamp", "name", "kind", "model", "api_version", "namespace", "cluster_id", "pattern_resource", "type"}
 
 	tests := []struct {
 		input    string
