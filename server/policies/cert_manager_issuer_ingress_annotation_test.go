@@ -1,0 +1,260 @@
+package policies
+
+import (
+	"context"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"testing"
+
+	"github.com/gofrs/uuid"
+	"github.com/meshery/meshkit/logger"
+	"github.com/meshery/schemas/models/v1beta1/component"
+	modelv1beta1 "github.com/meshery/schemas/models/v1beta1/model"
+	"github.com/meshery/schemas/models/v1beta1/pattern"
+	"github.com/meshery/schemas/models/v1beta2/relationship"
+)
+
+const (
+	certManagerIssuerAnnotation        = "cert-manager.io/issuer"
+	certManagerClusterIssuerAnnotation = "cert-manager.io/cluster-issuer"
+	ingressSiblingAnnotation           = "nginx.ingress.kubernetes.io/rewrite-target"
+	ingressSiblingAnnotationValue      = "/"
+)
+
+// TestCertManagerIssuerIngressAnnotationLifecycle loads the shipped cert-manager
+// Issuer/Ingress annotation relationship and drives it through GoEngine.EvaluateDesign.
+// Drawing the edge must fill the matching ingress-shim annotation from the issuer
+// display name, renaming the issuer must rewrite that annotation, and deleting the
+// edge must remove only the annotation the relationship wrote.
+func TestCertManagerIssuerIngressAnnotationLifecycle(t *testing.T) {
+	versions := []string{"v1.22.0", "v1.22.0-beta.0"}
+	cases := []struct {
+		name          string
+		issuerKind    string
+		annotationKey string
+		otherKey      string
+	}{
+		{
+			name:          "Issuer writes cert-manager.io/issuer",
+			issuerKind:    "Issuer",
+			annotationKey: certManagerIssuerAnnotation,
+			otherKey:      certManagerClusterIssuerAnnotation,
+		},
+		{
+			name:          "ClusterIssuer writes cert-manager.io/cluster-issuer",
+			issuerKind:    "ClusterIssuer",
+			annotationKey: certManagerClusterIssuerAnnotation,
+			otherKey:      certManagerIssuerAnnotation,
+		},
+	}
+
+	for _, version := range versions {
+		def := loadCertManagerIssuerIngressAnnotation(t, version)
+		for _, tc := range cases {
+			t.Run(version+"/"+tc.name, func(t *testing.T) {
+				issuerID := uuid.Must(uuid.NewV4())
+				ingressID := uuid.Must(uuid.NewV4())
+				relID := uuid.Must(uuid.NewV4())
+
+				issuer := certManagerIssuerComponent(issuerID, tc.issuerKind, "issuer-a", version)
+				ingress := kubernetesIngressComponent(ingressID, map[string]interface{}{
+					ingressSiblingAnnotation: ingressSiblingAnnotationValue,
+				})
+				rel := drawnIssuerIngressRelationship(t, def, tc.issuerKind, issuerID, ingressID, relID)
+
+				design := pattern.PatternFile{
+					Components:    []*component.ComponentDefinition{issuer, ingress},
+					Relationships: []*relationship.RelationshipDefinition{rel},
+				}
+				registered := []*relationship.RelationshipDefinition{def}
+
+				filled := evaluateCertManagerDesign(t, design, registered)
+				assertIngressAnnotation(t, filled, ingressID, tc.annotationKey, "issuer-a")
+				assertIngressAnnotationAbsent(t, filled, ingressID, tc.otherKey)
+				assertIngressAnnotation(t, filled, ingressID, ingressSiblingAnnotation, ingressSiblingAnnotationValue)
+
+				renamed := filled
+				renameComponent(t, &renamed, issuerID, "issuer-b")
+				rewritten := evaluateCertManagerDesign(t, renamed, registered)
+				assertIngressAnnotation(t, rewritten, ingressID, tc.annotationKey, "issuer-b")
+				assertIngressAnnotationAbsent(t, rewritten, ingressID, tc.otherKey)
+				assertIngressAnnotation(t, rewritten, ingressID, ingressSiblingAnnotation, ingressSiblingAnnotationValue)
+
+				deleted := rewritten
+				markRelationshipDeleted(t, &deleted, relID)
+				cleaned := evaluateCertManagerDesign(t, deleted, registered)
+				assertIngressAnnotationAbsent(t, cleaned, ingressID, tc.annotationKey)
+				assertIngressAnnotationAbsent(t, cleaned, ingressID, tc.otherKey)
+				assertIngressAnnotation(t, cleaned, ingressID, ingressSiblingAnnotation, ingressSiblingAnnotationValue)
+			})
+		}
+	}
+}
+
+func loadCertManagerIssuerIngressAnnotation(t *testing.T, version string) *relationship.RelationshipDefinition {
+	t.Helper()
+	path := filepath.Join(repoRoot(t), "models", "cert-manager", version, "v1.0.0", "relationships", "edge-non-binding-reference-issuer-ingress-annotation.json")
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read %s: %v", path, err)
+	}
+	var def relationship.RelationshipDefinition
+	if err := json.Unmarshal(raw, &def); err != nil {
+		t.Fatalf("parse %s: %v", path, err)
+	}
+	return &def
+}
+
+func certManagerIssuerComponent(id uuid.UUID, kind, name, version string) *component.ComponentDefinition {
+	comp := &component.ComponentDefinition{
+		DisplayName: name,
+		Component:   component.Component{Kind: kind, Version: version},
+		ModelReference: modelv1beta1.ModelReference{
+			Name:  "cert-manager",
+			Model: modelv1beta1.Model{Version: version},
+		},
+		Configuration: map[string]interface{}{
+			"metadata": map[string]interface{}{"name": name},
+		},
+	}
+	comp.ID = id
+	return comp
+}
+
+func kubernetesIngressComponent(id uuid.UUID, annotations map[string]interface{}) *component.ComponentDefinition {
+	comp := &component.ComponentDefinition{
+		DisplayName: "web",
+		Component:   component.Component{Kind: "Ingress", Version: "v1"},
+		ModelReference: modelv1beta1.ModelReference{
+			Name:  "kubernetes",
+			Model: modelv1beta1.Model{Version: "v1.38.0"},
+		},
+		Configuration: map[string]interface{}{
+			"metadata": map[string]interface{}{
+				"name":        "web",
+				"annotations": annotations,
+			},
+		},
+	}
+	comp.ID = id
+	return comp
+}
+
+func drawnIssuerIngressRelationship(
+	t *testing.T,
+	def *relationship.RelationshipDefinition,
+	issuerKind string,
+	fromID, toID, relID uuid.UUID,
+) *relationship.RelationshipDefinition {
+	t.Helper()
+	raw, err := json.Marshal(def)
+	if err != nil {
+		t.Fatalf("copy relationship definition: %v", err)
+	}
+	var rel relationship.RelationshipDefinition
+	if err := json.Unmarshal(raw, &rel); err != nil {
+		t.Fatalf("copy relationship definition: %v", err)
+	}
+	if rel.Selectors == nil {
+		t.Fatal("relationship definition has no selectors")
+	}
+
+	var matched relationship.SelectorSet
+	for _, item := range *rel.Selectors {
+		if len(item.Allow.From) == 0 || item.Allow.From[0].Kind == nil {
+			continue
+		}
+		if *item.Allow.From[0].Kind != issuerKind {
+			continue
+		}
+		from := item.Allow.From[0]
+		to := item.Allow.To[0]
+		from.ID = &fromID
+		to.ID = &toID
+		item.Allow.From = []relationship.SelectorItem{from}
+		item.Allow.To = []relationship.SelectorItem{to}
+		matched = append(matched, item)
+	}
+	if len(matched) != 1 {
+		t.Fatalf("expected one %s selector in shipped definition, got %d", issuerKind, len(matched))
+	}
+
+	status := relationship.RelationshipDefinitionStatus(StatusApproved)
+	rel.ID = relID
+	rel.Selectors = &matched
+	rel.Status = &status
+	return &rel
+}
+
+func evaluateCertManagerDesign(
+	t *testing.T,
+	design pattern.PatternFile,
+	registered []*relationship.RelationshipDefinition,
+) pattern.PatternFile {
+	t.Helper()
+	log, err := logger.New("test", logger.Options{Format: logger.SyslogLogFormat})
+	if err != nil {
+		t.Fatalf("create logger: %v", err)
+	}
+	resp, err := NewGoEngine(log).EvaluateDesign(context.Background(), design, registered)
+	if err != nil {
+		t.Fatalf("EvaluateDesign failed: %v", err)
+	}
+	return resp.Design
+}
+
+func renameComponent(t *testing.T, design *pattern.PatternFile, id uuid.UUID, name string) {
+	t.Helper()
+	comp := componentByID(design, id)
+	if comp == nil {
+		t.Fatalf("component %s missing after evaluation", id)
+	}
+	comp.DisplayName = name
+}
+
+func markRelationshipDeleted(t *testing.T, design *pattern.PatternFile, id uuid.UUID) {
+	t.Helper()
+	for _, rel := range design.Relationships {
+		if rel.ID == id {
+			setRelStatus(rel, StatusDeleted)
+			return
+		}
+	}
+	t.Fatalf("relationship %s missing after evaluation", id)
+}
+
+func ingressAnnotations(t *testing.T, design pattern.PatternFile, ingressID uuid.UUID) map[string]interface{} {
+	t.Helper()
+	comp := componentByID(&design, ingressID)
+	if comp == nil {
+		t.Fatal("Ingress missing after evaluation")
+	}
+	meta, ok := comp.Configuration["metadata"].(map[string]interface{})
+	if !ok {
+		t.Fatal("Ingress metadata missing after evaluation")
+	}
+	annotations, ok := meta["annotations"].(map[string]interface{})
+	if !ok {
+		return map[string]interface{}{}
+	}
+	return annotations
+}
+
+func assertIngressAnnotation(t *testing.T, design pattern.PatternFile, ingressID uuid.UUID, key, want string) {
+	t.Helper()
+	got, present := ingressAnnotations(t, design, ingressID)[key]
+	if !present {
+		t.Fatalf("expected annotation %q to be %q, but it was absent", key, want)
+	}
+	if got != want {
+		t.Fatalf("annotation %q = %v, want %q", key, got, want)
+	}
+}
+
+func assertIngressAnnotationAbsent(t *testing.T, design pattern.PatternFile, ingressID uuid.UUID, key string) {
+	t.Helper()
+	if got, present := ingressAnnotations(t, design, ingressID)[key]; present {
+		t.Fatalf("expected annotation %q to be absent, still holds %v", key, got)
+	}
+}
