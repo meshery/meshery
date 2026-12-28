@@ -1774,6 +1774,88 @@ describe('sanitizeNumericArrayItems', () => {
     expect(value).toEqual(snapshot);
   });
 
+  it('does not let scored fallback reassign tied candidates to a new row', () => {
+    const schema = {
+      type: 'object',
+      properties: {
+        items: {
+          type: 'array',
+          items: {
+            type: 'object',
+            properties: {
+              name: { type: 'string' },
+              ports: { type: 'array', items: { type: 'integer' } },
+              codes: { type: 'array', items: { type: 'integer' } },
+            },
+          },
+        },
+      },
+    };
+    const previous = {
+      items: [
+        { name: 't', ports: [null, 1], codes: [10] },
+        { name: 'u', ports: [null, 20], codes: [null, 1] },
+      ],
+    };
+    const value = {
+      items: [
+        { name: 'renamed', ports: [null, 1], codes: [null, 1] },
+        { name: 'other', ports: [99], codes: [88] },
+        { name: 'new', ports: [null, 20], codes: [99] },
+      ],
+    };
+    const snapshot = structuredClone(value);
+
+    expect(sanitizeNumericArrayItems(value, schema, previous)).toEqual({
+      items: [
+        { name: 'renamed', ports: [null, 1], codes: [null, 1] },
+        { name: 'other', ports: [99], codes: [88] },
+        { name: 'new', ports: [20], codes: [99] },
+      ],
+    });
+    expect(value).toEqual(snapshot);
+  });
+
+  it('lets a later in-range row claim its same-index candidate without stealing it from a tied row', () => {
+    const schema = {
+      type: 'object',
+      properties: {
+        items: {
+          type: 'array',
+          items: {
+            type: 'object',
+            properties: {
+              name: { type: 'string' },
+              ports: { type: 'array', items: { type: 'integer' } },
+              codes: { type: 'array', items: { type: 'integer' } },
+            },
+          },
+        },
+      },
+    };
+    const previous = {
+      items: [
+        { name: 't', ports: [null, 1], codes: [10] },
+        { name: 'u', ports: [20], codes: [null, 1] },
+      ],
+    };
+    const value = {
+      items: [
+        { name: 'renamed', ports: [null, 1], codes: [null, 1] },
+        { name: 'u2', ports: [20], codes: [99] },
+      ],
+    };
+    const snapshot = structuredClone(value);
+
+    expect(sanitizeNumericArrayItems(value, schema, previous)).toEqual({
+      items: [
+        { name: 'renamed', ports: [null, 1], codes: [null, 1] },
+        { name: 'u2', ports: [20], codes: [99] },
+      ],
+    });
+    expect(value).toEqual(snapshot);
+  });
+
   it('selects the matching oneOf branch for the current object', () => {
     const schema = {
       type: 'object',

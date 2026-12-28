@@ -354,6 +354,7 @@ function alignPreviousItems(value, previousItems, itemSchema) {
     previousItems.map((_, index) => index).filter((index) => !claimed.has(index)),
   );
   const assignedRows = new Set();
+  const reservedCandidates = new Set();
 
   unresolvedRows.forEach((rowIndex) => {
     if (rowIndex >= previousItems.length) return;
@@ -389,6 +390,7 @@ function alignPreviousItems(value, previousItems, itemSchema) {
           sameIndexScore,
       );
       if (tiedCandidates.length > 0) {
+        tiedCandidates.forEach((candidateIndex) => reservedCandidates.add(candidateIndex));
         assignedRows.add(rowIndex);
         aligned[rowIndex] = tiedCandidates.map((availableIndex) => previousItems[availableIndex]);
         return;
@@ -429,6 +431,7 @@ function alignPreviousItems(value, previousItems, itemSchema) {
     const scoredPairs = [];
     rows.forEach((rowIndex) => {
       availableCandidates.forEach((candidateIndex) => {
+        if (reservedCandidates.has(candidateIndex)) return;
         const score = countMatchingNumericArrays(
           value[rowIndex],
           previousItems[candidateIndex],
