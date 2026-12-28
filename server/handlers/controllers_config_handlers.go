@@ -213,7 +213,7 @@ func (h *Handler) UpdateConnectionControllersConfig(w http.ResponseWriter, req *
 				}).Build()
 			h.persistAndPublish(provider, token, userID, event)
 		} else {
-			h.log.Debugf("controllers config: persisted MeshSync deployment mode for connection %s, which is not connected; reconciliation deferred until next connect", connectionID)
+			h.log.Debugf("controllers config: persisted MeshSync deployment mode for connection %s, which is disconnected or not tracked yet; reconciliation deferred until next connect", connectionID)
 		}
 	}
 
