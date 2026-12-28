@@ -61,4 +61,14 @@ describe('useDesignLifecycle onSettingsChange', () => {
 
     expect(saved.component).toEqual(plain.component);
   });
+
+  it('includes the component name in configuration.metadata.name', () => {
+    const saved = saveWith(definition());
+
+    expect(saved.displayName).toBe('reviews');
+    expect(saved.configuration.metadata).toMatchObject({
+      name: 'reviews',
+      namespace: 'default',
+    });
+  });
 });
