@@ -1,3 +1,4 @@
+import * as jsYaml from 'js-yaml';
 import { act, renderHook } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 
@@ -60,5 +61,52 @@ describe('useDesignLifecycle onSettingsChange', () => {
     const saved = saveWith(plain);
 
     expect(saved.component).toEqual(plain.component);
+  });
+  it('preserves the component name in configuration metadata', () => {
+    const saved = saveWith(definition());
+
+    expect(saved.displayName).toBe('reviews');
+    expect(saved.configuration.metadata.name).toBe('reviews');
+    expect(saved.configuration.metadata.namespace).toBe('default');
+  });
+
+  it('updates the metadata name when a component is renamed', () => {
+    const { result } = renderHook(() => useDesignLifecycle());
+    const formReference = { current: { referKey: 'ref-1' } };
+    const componentDefinition = definition();
+
+    act(() => {
+      result.current.onSettingsChange(
+        componentDefinition,
+        formReference,
+      )({ name: 'reviews', namespace: 'default', spec: {} });
+    });
+
+    act(() => {
+      result.current.onSettingsChange(
+        componentDefinition,
+        formReference,
+      )({ name: 'reviews-updated', namespace: 'default', spec: {} });
+    });
+
+    const components = result.current.designJson.components;
+
+    expect(components).toHaveLength(1);
+    expect(components[0].displayName).toBe('reviews-updated');
+    expect(components[0].configuration.metadata.name).toBe('reviews-updated');
+
+    expect(jsYaml.load(result.current.designYaml)).toMatchObject({
+      components: [
+        {
+          displayName: 'reviews-updated',
+          configuration: {
+            metadata: {
+              name: 'reviews-updated',
+              namespace: 'default',
+            },
+          },
+        },
+      ],
+    });
   });
 });
