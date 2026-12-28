@@ -93,7 +93,7 @@ const HeaderMenu = () => {
           details: getUserError?.data,
         });
       }
-    } else {
+    } else if (isGetUserSuccess) {
       lastNotifiedErrorRef.current = null;
     }
   }, [userData, isGetUserSuccess, isGetUserError, getUserError, userLoaded, dispatch, notify]);

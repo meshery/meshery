@@ -58,7 +58,6 @@ describe('ConnectionWizardModal', () => {
       isTransitioning: false,
       completedSteps: new Set(),
       reset: () => {},
-      resetWizard: () => {},
     });
   });
 
@@ -88,7 +87,6 @@ describe('ConnectionWizardModal', () => {
       isTransitioning: false,
       completedSteps: new Set(),
       reset: resetSpy,
-      resetWizard: () => {},
     });
 
     const { rerender } = render(<ConnectionWizardModal isOpen={true} onClose={() => {}} />);

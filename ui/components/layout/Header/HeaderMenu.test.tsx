@@ -264,6 +264,15 @@ describe('HeaderMenu', () => {
     rerender(<HeaderMenu />);
     expect(notifyMock).toHaveBeenCalledTimes(1);
 
+    // A loading state between an error and its retry must not clear lastNotifiedErrorRef.
+    getLoggedInUserState.isError = false;
+    getLoggedInUserState.isSuccess = false;
+    rerender(<HeaderMenu />);
+    getLoggedInUserState.isError = true;
+    getLoggedInUserState.error = firstError;
+    rerender(<HeaderMenu />);
+    expect(notifyMock).toHaveBeenCalledTimes(1);
+
     // A distinct error object triggers a new notification.
     const secondError = { data: 'second failure' };
     getLoggedInUserState.error = secondError;
