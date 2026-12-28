@@ -87,12 +87,23 @@ mesheryctl model import --file [path-to-csv-directory]
 </div>
 </pre> 
 
+### JSON registration summary
+
+```sh
+mesheryctl model import --file ./model.tar.gz --output-format json
+```
+
+Use JSON output to read the result of this registration from stdout. The summary includes the model's `name` and release `version`, `componentCount`, `components`, `totalErrCount`, `failures`, and `help`. If the import registers multiple models, their names and releases appear in `models`. Each successful component row includes `name`, `kind`, and its resource API `version`. The component's `version` is empty when the server does not report it.
+
+If the server reports any registration failures, the command writes the summary and then exits nonzero, including when part of the import succeeds. The default table output continues to return success for partial imports that registered a model. Use the same flag with a directory, a file, an archive, a URL, or an OCI artifact archive.
+
 ## Options
 
 <pre class='codeblock-pre'>
 <div class='codeblock'>
-  -f, --file string   Specify path to the file or directory
-  -h, --help          help for import
+  -f, --file string            Specify path to the file or directory
+  -h, --help                   help for import
+  -o, --output-format string   Print the registration summary as json
 
 </div>
 </pre>

@@ -781,6 +781,14 @@ func ErrUpdateComponent(err error, modelName, compName string) error {
 	return errors.New(ErrUpdateComponentsCode, errors.Alert, []string{fmt.Sprintf("error updating component %s of model %s ", compName, modelName)}, []string{err.Error()}, []string{"Component does not exist", "Component definition is corrupted"}, []string{"Ensure existence of component, check for typo in component name", "Regenerate corrupted component"})
 }
 
+func ErrModelRegistration(count int) error {
+	return errors.New(ErrInvalidModelCode, errors.Alert,
+		[]string{fmt.Sprintf("Model import reported %d registration errors", count)},
+		[]string{"The registry could not register all submitted entities."},
+		[]string{"One or more model definitions, components or relationships may be invalid."},
+		[]string{"Review the failures in the JSON summary and correct the affected entities before retrying."})
+}
+
 func ErrInvalidModel() error {
 	return errors.New(ErrInvalidModelCode, errors.Alert, []string{"No valid component or relationship found in the model provided"}, []string{"No valid component or relationship found in the Model provided. A Model can be only imported if it contains at least one valid Component or Relationship."}, []string{"Provided components or relationships might have incorrect format", "Folder structure might be incorrect"}, []string{"Know about Meshery Models and Importing instructions here: https://docs.meshery.io/guides/configuration-management/importing-models"})
 }

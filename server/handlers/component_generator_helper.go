@@ -84,6 +84,9 @@ func addSuccessfulEntry(content []byte, entityType entity.EntityType, response *
 				"DisplayName": c.DisplayName,
 				"Version":     c.Model.Version,
 			}
+			if c.Component.Version != "" {
+				entry["apiVersion"] = c.Component.Version
+			}
 			response.EntityTypeSummary.SuccessfulComponents = append(response.EntityTypeSummary.SuccessfulComponents, entry)
 			if !isDisplayNamePresent(c.Model.Name) {
 				response.ModelName = append(response.ModelName, c.Model.Name)

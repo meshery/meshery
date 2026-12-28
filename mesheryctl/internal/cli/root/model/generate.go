@@ -145,7 +145,7 @@ func (u *UrlModelGenerator) Generate() error {
 		return utils.ErrFileRead(err)
 	}
 
-	err = registerModel(fileData, nil, nil, "", "url", u.Url, "", !u.SkipRegister)
+	err = registerModel(fileData, nil, nil, "", "url", u.Url, "", !u.SkipRegister, nil)
 	if err != nil {
 		return err
 	}
@@ -178,7 +178,7 @@ func (c *CsvModelGenerator) Generate() error {
 		}
 	}
 
-	err = registerModel(modelData, componentData, relationshipData, "model.csv", "csv", "", c.ModelName, !c.SkipRegister)
+	err = registerModel(modelData, componentData, relationshipData, "model.csv", "csv", "", c.ModelName, !c.SkipRegister, nil)
 	if err != nil {
 		if c.ModelName != "" && strings.Contains(err.Error(), "not found in CSV input") {
 			return ErrModelNotFound(c.ModelName)

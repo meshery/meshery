@@ -32,7 +32,12 @@ func TestStructuredOutputRequested(t *testing.T) {
 	const child = "MESHERYCTL_VERBOSE_STDERR_TEST_CHILD"
 	const marker = "verbose output routing probe"
 	if os.Getenv(child) == "1" {
-		os.Args = append([]string{"mesheryctl", "--verbose", "--config", os.Getenv(child + "_CONFIG")}, flag.Args()...)
+		configPath := os.Getenv(child + "_CONFIG")
+		if os.Getenv(child+"_FIRST_RUN") == "1" {
+			utils.DefaultConfigPath = configPath
+			utils.MesheryFolder = filepath.Dir(configPath)
+		}
+		os.Args = append([]string{"mesheryctl", "--verbose", "--config", configPath}, flag.Args()...)
 		// Run after setupLogger and initConfig, before any command can issue a request.
 		cobra.OnInitialize(func() {
 			utils.Log.Debug(marker)
@@ -46,6 +51,7 @@ func TestStructuredOutputRequested(t *testing.T) {
 		args       []string
 		wantStderr bool
 	}{
+		{"model import JSON on first run", []string{"model", "import", "--file", "model.tar.gz", "--output-format", "json"}, true},
 		{"version JSON", []string{"version", "-ojson"}, true},
 		{"version YAML", []string{"version", "--output-format=yaml"}, true},
 		{"version table", []string{"version", "-o", "table"}, false},
@@ -82,12 +88,23 @@ func TestStructuredOutputRequested(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			args := append([]string{"-test.run=^TestStructuredOutputRequested$", "--"}, tt.args...)
 			cmd := exec.Command(os.Args[0], args...)
-			cmd.Env = append(os.Environ(), child+"=1", child+"_CONFIG="+config)
+			firstRun := tt.args[0] == "model"
+			configPath := config
+			if firstRun {
+				configPath = filepath.Join(t.TempDir(), "config.yaml")
+				cmd.Env = append(os.Environ(), child+"_FIRST_RUN=1")
+			} else {
+				cmd.Env = os.Environ()
+			}
+			cmd.Env = append(cmd.Env, child+"=1", child+"_CONFIG="+configPath)
 			var stderr bytes.Buffer
 			cmd.Stderr = &stderr
 			stdout, err := cmd.Output()
 			if err != nil {
 				t.Fatalf("command failed: %v\nstdout: %s\nstderr: %s", err, stdout, stderr.Bytes())
+			}
+			if firstRun && (len(stdout) != 0 || !strings.Contains(stderr.String(), "Default config file created")) {
+				t.Fatalf("expected config creation diagnostics only on stderr, got stdout=%q stderr=%q", stdout, stderr.String())
 			}
 			onStdout := bytes.Contains(stdout, []byte(marker))
 			onStderr := strings.Contains(stderr.String(), marker)
