@@ -550,7 +550,9 @@ func (mch *MesheryControllersHelper) addMeshsyncDataHandlersLocked(ctx context.C
 		return false
 	}
 	mch.ownershipMu.Lock()
-	if mch.ctxMeshsyncDataHandler == nil && mch.ctxMeshsyncDataHandlerContextID != "" {
+	if mch.inFlightMeshsyncContextID != "" {
+		k8scontext.ID = mch.inFlightMeshsyncContextID
+	} else if mch.ctxMeshsyncDataHandler == nil && mch.ctxMeshsyncDataHandlerContextID != "" {
 		k8scontext.ID = mch.ctxMeshsyncDataHandlerContextID
 	}
 	mch.inFlightMeshsyncContextID = k8scontext.ID
@@ -623,9 +625,20 @@ func (mch *MesheryControllersHelper) addMeshsyncDataHandlersLocked(ctx context.C
 							mch.ownershipMu.Lock()
 							args := mch.pendingRetiredRedrive
 							mch.pendingRetiredRedrive = nil
+							shouldAttach := args != nil &&
+								mch.ctxMeshsyncDataHandler == nil &&
+								mch.meshsyncDeploymentMode == connections.MeshsyncDeploymentModeEmbedded
+							if shouldAttach {
+								mch.inFlightMeshsyncContextID = args.k8s.ID
+							}
 							mch.ownershipMu.Unlock()
 							mch.clearPendingRetiredEmbeddedRunLocked()
-							if args != nil && mch.ctxMeshsyncDataHandler == nil && mch.meshsyncDeploymentMode == connections.MeshsyncDeploymentModeEmbedded {
+							if shouldAttach {
+								defer func() {
+									mch.ownershipMu.Lock()
+									mch.inFlightMeshsyncContextID = ""
+									mch.ownershipMu.Unlock()
+								}()
 								if lc := lifecycleContextFrom(args.ctx); lc != nil && lc.Err() != nil {
 									return
 								}
@@ -847,9 +860,6 @@ func (mch *MesheryControllersHelper) meshsyncDataHandlersNatsBroker(
 	userID core.Uuid,
 	inputs *brokerStartupInputs,
 ) (broker.Handler, *brokerTarget, bool) {
-	k8scontext = mch.liveAttachContext(k8scontext)
-	ctxID := k8scontext.ID
-
 	// The broker controller handler is only populated by AddCtxControllerHandlers,
 	// which bails early (leaving ctxControllerHandlers empty) when it can't read
 	// the kubeconfig or build a Kubernetes client for this context. Guard against a
@@ -857,10 +867,12 @@ func (mch *MesheryControllersHelper) meshsyncDataHandlersNatsBroker(
 	// of a nil-pointer panic when we go to read the broker's endpoint below.
 	var brokerController controllers.IMesheryController
 	if inputs == nil {
-		brokerController = mch.attachedControllerHandlerFor(MesheryBroker, k8scontext)
+		brokerController, k8scontext = mch.attachedControllerHandlerForContext(MesheryBroker, k8scontext, true)
 	} else {
+		k8scontext = mch.liveAttachContext(k8scontext)
 		brokerController = inputs.controller
 	}
+	ctxID := k8scontext.ID
 	if brokerController == nil {
 		if mch.brokerStartupRetry != nil {
 			return nil, nil, true
@@ -1903,12 +1915,21 @@ func (mch *MesheryControllersHelper) attachedOperatorHandler() controllers.IMesh
 }
 
 func (mch *MesheryControllersHelper) attachedControllerHandlerFor(ctrl MesheryController, k8sctx K8sContext) controllers.IMesheryController {
+	handler, _ := mch.attachedControllerHandlerForContext(ctrl, k8sctx, false)
+	return handler
+}
+
+func (mch *MesheryControllersHelper) attachedControllerHandlerForContext(ctrl MesheryController, k8sctx K8sContext, useInFlight bool) (controllers.IMesheryController, K8sContext) {
 	mch.ctrlMu.RLock()
 	defer mch.ctrlMu.RUnlock()
-	if mch.ctxControllerHandlers == nil {
-		return nil
-	}
 	mch.ownershipMu.Lock()
+	if useInFlight && mch.inFlightMeshsyncContextID != "" {
+		k8sctx.ID = mch.inFlightMeshsyncContextID
+	}
+	if mch.ctxControllerHandlers == nil {
+		mch.ownershipMu.Unlock()
+		return nil, k8sctx
+	}
 	matches := mch.ctxControllerIdentity.matches(k8sctx)
 	ownerID := mch.ctxControllerIdentity.contextID
 	ownerServer := mch.ctxControllerIdentity.server
@@ -1918,9 +1939,9 @@ func (mch *MesheryControllersHelper) attachedControllerHandlerFor(ctrl MesheryCo
 			mch.log.Warnf("MesheryControllersHelper: refusing to use controller handler (%d) for contextID=%s server=%s (attached to contextID=%s server=%s)",
 				ctrl, k8sctx.ID, k8sctx.Server, ownerID, ownerServer)
 		}
-		return nil
+		return nil, k8sctx
 	}
-	return mch.ctxControllerHandlers[ctrl]
+	return mch.ctxControllerHandlers[ctrl], k8sctx
 }
 
 // operatorInstallTarget delegates to operatorInstallTargetFor using only a

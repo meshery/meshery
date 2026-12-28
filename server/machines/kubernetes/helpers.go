@@ -143,8 +143,8 @@ func (m *MachineCtx) RefreshK8sContext(newCtx models.K8sContext, eventBuilder *e
 			if stopConnID != "" && m.MesheryCtrlsHelper != nil {
 				// Clear previous cluster's controller handlers while holding setupLock
 				// so neither status probes nor operator actions can target the old
-				// cluster after K8sContext moves. RemoveCtxControllerHandler only
-				// takes ctrlMu (no I/O).
+				// cluster after K8sContext moves. RemoveCtxControllerHandler acquires
+				// ctrlMu followed by the leaf ownershipMu (no I/O).
 				m.MesheryCtrlsHelper.RemoveCtxControllerHandler(context.Background(), stopConnID)
 			}
 			m.setupLock.Unlock()
