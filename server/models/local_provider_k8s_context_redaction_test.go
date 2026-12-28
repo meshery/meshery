@@ -8,8 +8,8 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/meshery/meshkit/database"
 	"github.com/meshery/meshery/server/internal/sql"
+	"github.com/meshery/meshkit/database"
 	"github.com/stretchr/testify/require"
 	"gorm.io/driver/sqlite"
 	"gorm.io/gorm"
