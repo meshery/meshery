@@ -307,9 +307,9 @@ func TestFilterMissingRelationships_VersionAndWildcardDeduplication(t *testing.T
 		{Model: "no-version", Version: "v1.0.0", Kind: "edge", Type: "binding", SubType: "mount", Filename: "nv.json"},
 	}
 
-	beforeExactLen := len(idx.exactKeys)
+	beforeExactLen := len(idx.exactRows)
 	missing, matched := FilterMissingRelationships(scanned, idx)
-	assert.Equal(t, beforeExactLen, len(idx.exactKeys), "FilterMissingRelationships must not mutate caller index")
+	assert.Equal(t, beforeExactLen, len(idx.exactRows), "FilterMissingRelationships must not mutate caller index")
 	assert.Equal(t, 5, matched)
 	require.Len(t, missing, 2)
 	assert.Equal(t, "aws-eb", missing[0].Model)
@@ -1301,6 +1301,114 @@ func TestSyncCommittedRelationships_ReconcileExistingRows(t *testing.T) {
 		assert.Equal(t, 0, summary.Missing)
 		assert.Equal(t, 0, summary.Updated)
 		assert.Contains(t, logBuf.String(), "4 existing would be updated")
-		assert.FileExists(t, exportCSV)
+
+		f, err := os.Open(exportCSV)
+		require.NoError(t, err)
+		defer func() { _ = f.Close() }()
+		rows, err := csv.NewReader(f).ReadAll()
+		require.NoError(t, err)
+		require.Len(t, rows, 6)
+		colIdx := make(map[string]int, len(rows[1]))
+		for i, name := range rows[1] {
+			colIdx[name] = i
+		}
+		var exportedFiles []string
+		for _, r := range rows[2:] {
+			exportedFiles = append(exportedFiles, r[colIdx["filename"]])
+		}
+		assert.Equal(t, []string{
+			"changed-desc.json",
+			"changed-oversized.json",
+			"changed-selector.json",
+			"changed-status.json",
+		}, exportedFiles)
+	})
+
+	t.Run("preserves curated docs column and matches uppercase boolean cells", func(t *testing.T) {
+		caseRoot := t.TempDir()
+		caseModelsDir := filepath.Join(caseRoot, "models")
+		writeRelationshipJSONFixture(t, caseModelsDir, "alpha", "v1.0.0", "unchanged-bools.json", `{
+  "kind": "edge", "type": "binding", "subType": "mount", "schemaVersion": "relationships.meshery.io/v1beta2",
+  "status": "enabled",
+  "metadata": {"description": "same desc", "isAnnotation": true},
+  "model": {"name": "alpha", "model": {"version": "v1.0.0"}},
+  "selectors": [{"allow": {"from": [{"kind": "Pod"}], "to": [{"kind": "ConfigMap"}]}}]
+}`)
+		writeRelationshipJSONFixture(t, caseModelsDir, "alpha", "v1.0.0", "changed-with-docs.json", `{
+  "kind": "edge", "type": "binding", "subType": "mount", "schemaVersion": "relationships.meshery.io/v1beta2",
+  "status": "disabled",
+  "metadata": {"description": "new desc", "isAnnotation": false},
+  "model": {"name": "alpha", "model": {"version": "v1.0.0"}},
+  "selectors": [{"allow": {"from": [{"kind": "Pod"}], "to": [{"kind": "Secret"}]}}]
+}`)
+
+		caseHeaders := []interface{}{
+			"Model",                 // A
+			"Version",               // B
+			"kind",                  // C
+			"type",                  // D
+			"subType",               // E
+			"schemaVersion",         // F
+			"allow.from.kind",       // G
+			"allow.to.kind",         // H
+			"metadata.description",  // I
+			"docs",                  // J - human-curated, not in relationship JSON
+			"selector",              // K
+			"filename",              // L
+			"metadata.isAnnotation", // M
+			"status",                // N
+			"PublishToRegistry",     // O
+		}
+		caseValues := [][]interface{}{
+			{"Notes row"},
+			caseHeaders,
+			{"alpha", "v1.0.0", "edge", "binding", "mount", "relationships.meshery.io/v1beta2", "Pod", "ConfigMap", "same desc", "https://docs.meshery.io/keep-unchanged", `[{"allow":{"from":[{"kind":"Pod"}],"to":[{"kind":"ConfigMap"}]}}]`, "unchanged-bools.json", "TRUE", "enabled", "TRUE"},
+			{"alpha", "v1.0.0", "edge", "binding", "mount", "relationships.meshery.io/v1beta2", "Pod", "Secret", "old desc", "https://docs.meshery.io/keep-updated", `[{"allow":{"from":[{"kind":"Pod"}],"to":[{"kind":"Secret"}]}}]`, "changed-with-docs.json", "FALSE", "disabled", "FALSE"},
+		}
+
+		httpmock.Activate()
+		t.Cleanup(httpmock.DeactivateAndReset)
+		httpmock.RegisterResponder(http.MethodPost, tokenURL, httpmock.NewJsonResponderOrPanic(200, map[string]string{
+			"access_token": "test-token", "token_type": "Bearer",
+		}))
+		httpmock.RegisterResponder(http.MethodGet, relationshipsGetURL, httpmock.NewJsonResponderOrPanic(200, &sheets.ValueRange{
+			Values: caseValues,
+		}))
+
+		var batchReq *sheets.BatchUpdateValuesRequest
+		httpmock.RegisterResponder(http.MethodPost, relationshipsBatchUpdateURL, func(req *http.Request) (*http.Response, error) {
+			var decoded sheets.BatchUpdateValuesRequest
+			require.NoError(t, json.NewDecoder(req.Body).Decode(&decoded))
+			batchReq = &decoded
+			return httpmock.NewJsonResponse(200, &sheets.BatchUpdateValuesResponse{
+				SpreadsheetId: sheetID,
+			})
+		})
+
+		srv, err := mutils.NewSheetSRV(cred)
+		require.NoError(t, err)
+
+		summary, err := SyncCommittedRelationships(context.Background(), relationshipSyncOptions{
+			ModelsDir:     caseModelsDir,
+			SpreadsheetID: sheetID,
+			SyncToSheet:   true,
+			SheetsService: srv,
+		})
+		require.NoError(t, err)
+		assert.Equal(t, 2, summary.Scanned)
+		assert.Equal(t, 1, summary.ExistingMatched)
+		assert.Equal(t, 0, summary.Missing)
+		assert.Equal(t, 1, summary.Updated)
+
+		require.NotNil(t, batchReq)
+		gotByRange := make(map[string][]interface{}, len(batchReq.Data))
+		for _, vr := range batchReq.Data {
+			require.Len(t, vr.Values, 1)
+			gotByRange[vr.Range] = vr.Values[0]
+		}
+		assert.Len(t, gotByRange, 2)
+		assert.Contains(t, gotByRange, "Relationships!A4:I4")
+		assert.Contains(t, gotByRange, "Relationships!K4:O4")
+		assert.Equal(t, "new desc", gotByRange["Relationships!A4:I4"][8])
 	})
 }

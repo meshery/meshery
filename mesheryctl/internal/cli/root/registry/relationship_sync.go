@@ -160,7 +160,6 @@ type relationshipRowUpdate struct {
 type relationshipSheetIndex struct {
 	headers      []string
 	headerRowIdx int
-	exactKeys    map[string]struct{}
 	exactRows    map[string]existingRelationshipRow
 	wildcardKeys map[string]struct{}
 	fallbackKeys map[string]struct{}
@@ -705,7 +704,6 @@ func buildRelationshipSheetIndex(rows [][]string, modelFilter string) (*relation
 	idx := &relationshipSheetIndex{
 		headers:      headers,
 		headerRowIdx: headerIdx,
-		exactKeys:    make(map[string]struct{}),
 		exactRows:    make(map[string]existingRelationshipRow),
 		wildcardKeys: make(map[string]struct{}),
 		fallbackKeys: make(map[string]struct{}),
@@ -737,7 +735,6 @@ func buildRelationshipSheetIndex(rows [][]string, modelFilter string) (*relation
 				idx.wildcardKeys[wildcardRelationshipKey(model, filename)] = struct{}{}
 			} else {
 				key := exactRelationshipKey(model, version, filename)
-				idx.exactKeys[key] = struct{}{}
 				if _, exists := idx.exactRows[key]; !exists {
 					idx.exactRows[key] = existingRelationshipRow{
 						rowNum: headerIdx + 2 + offset,
@@ -995,7 +992,7 @@ func relationshipsMatchForSheet(rec RelationshipSyncRecord, existing existingRel
 
 func sheetCellValuesEqual(normHeader, actual, expected string) bool {
 	switch normHeader {
-	case "model":
+	case "model", "metadata.isannotation", "publishtoregistry":
 		return strings.EqualFold(strings.TrimSpace(actual), strings.TrimSpace(expected))
 	case "filename":
 		return normalizeRelationshipFilename(actual) == normalizeRelationshipFilename(expected)
@@ -1186,7 +1183,6 @@ func recordValuesByHeader(rec RelationshipSyncRecord) map[string]string {
 		"allow.from.kind":       rec.AllowFromKinds,
 		"allow.to.kind":         rec.AllowToKinds,
 		"metadata.description":  rec.Description,
-		"docs":                  rec.Docs,
 		"metadata.styles":       rec.Styles,
 		"evalpolicy":            rec.EvalPolicy,
 		"selectors.deny.from":   rec.SelectorsDenyFrom,
