@@ -1,6 +1,7 @@
 import React from 'react';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import userEvent from '@testing-library/user-event';
+import { beforeEach, describe, expect, it, vi, type Mock } from 'vitest';
 
 const { notify, importDesign, assignDesignToWorkspace } = vi.hoisted(() => ({
   notify: vi.fn(),
@@ -28,7 +29,8 @@ vi.mock('@/components/designs/ImportDesignModal', () => ({
 }));
 
 import { SistentThemeProvider } from '@sistent/sistent';
-import { ImportButton } from './components';
+import { getAllUsers } from '@/rtk-query/user';
+import { ImportButton, UserSearchAutoComplete } from './components';
 
 // Mirrors an RTK Query mutation: the returned promise never rejects, only unwrap() does.
 const mutationResult = (result: { data?: unknown; error?: unknown }) =>
@@ -121,5 +123,45 @@ describe('ImportButton', () => {
       designId: 'design-1',
     });
     expect(errorMessages()).toEqual([]);
+  });
+});
+
+describe('UserSearchAutoComplete', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it.each([
+    [
+      'an ISO timestamp string',
+      '2026-01-15T12:00:00Z',
+      'ada@example.com (deleted)',
+      'Ada Lovelace',
+    ],
+    ['null', null, 'Ada Lovelace', 'ada@example.com (deleted)'],
+  ])('shows the matching label when deletedAt is %s', async (_name, deletedAt, shown, hidden) => {
+    (getAllUsers as Mock).mockResolvedValue({
+      data: {
+        data: [
+          {
+            id: 'user-1',
+            firstName: 'Ada',
+            lastName: 'Lovelace',
+            email: 'ada@example.com',
+            deletedAt,
+          },
+        ],
+      },
+    });
+
+    render(
+      <SistentThemeProvider>
+        <UserSearchAutoComplete handleAuthorChange={() => {}} />
+      </SistentThemeProvider>,
+    );
+    await userEvent.type(screen.getByRole('combobox', { name: 'Author' }), 'ada');
+
+    expect(await screen.findByText(shown)).toBeInTheDocument();
+    expect(screen.queryByText(hidden)).not.toBeInTheDocument();
   });
 });

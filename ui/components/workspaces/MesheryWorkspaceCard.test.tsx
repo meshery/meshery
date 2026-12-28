@@ -93,6 +93,15 @@ describe('MesheryWorkspaceCard', () => {
     });
   };
 
+  const expectResourceCountAlwaysSkipped = () => {
+    resourceCountQueries.forEach((query) => {
+      expect(query).toHaveBeenCalled();
+      query.mock.calls.forEach((args) => {
+        expect(args).toEqual([{ workspaceId: 'ws-1', pagesize: 1 }, { skip: true }]);
+      });
+    });
+  };
+
   it('renders and fetches resource counts when deletedAt is null', () => {
     expect(() => renderComponent({ ...baseWorkspace, deletedAt: null })).not.toThrow();
 
@@ -123,7 +132,7 @@ describe('MesheryWorkspaceCard', () => {
     expect(() => renderComponent({ ...baseWorkspace, deletedAt })).not.toThrow();
 
     expect(screen.getByTestId('workspace-card')).toBeInTheDocument();
-    expectResourceCountSkip(true);
+    expectResourceCountAlwaysSkipped();
   });
 
   it('treats an ISO timestamp string deletedAt as deleted', () => {
@@ -131,6 +140,14 @@ describe('MesheryWorkspaceCard', () => {
     expect(() => renderComponent({ ...baseWorkspace, deletedAt })).not.toThrow();
 
     expect(screen.getByTestId('workspace-card')).toBeInTheDocument();
-    expectResourceCountSkip(true);
+    expectResourceCountAlwaysSkipped();
+  });
+
+  it('treats a zero-time string deletedAt as deleted', () => {
+    const deletedAt = '0001-01-01T00:00:00Z';
+    expect(() => renderComponent({ ...baseWorkspace, deletedAt })).not.toThrow();
+
+    expect(screen.getByTestId('workspace-card')).toBeInTheDocument();
+    expectResourceCountAlwaysSkipped();
   });
 });
