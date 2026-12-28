@@ -1876,12 +1876,11 @@ func (l *DefaultLocalProvider) UpdateConnectionStatusIf(token string, connection
 	return applied, updatedConnection, nil
 }
 
-// UpdateConnectionMetadataIfConnected replaces a connection's metadata only
-// while its stored status is connected, in a single conditional UPDATE, and
-// reports whether the write applied. Zero rows affected means the connection
-// left the connected status (or was deleted) since the caller read it.
-func (l *DefaultLocalProvider) UpdateConnectionMetadataIfConnected(token string, connectionID core.Uuid, metadata core.Map) (bool, *connections.Connection, error) {
-	return l.ConnectionPersister.UpdateConnectionMetadataIfConnected(connectionID, metadata)
+// UpdateConnectionMetadataFieldIfConnected sets or removes one metadata field
+// only while the connection is still connected, preserving the latest stored
+// endpoint and credential, and reports whether the write applied.
+func (l *DefaultLocalProvider) UpdateConnectionMetadataFieldIfConnected(token string, connectionID core.Uuid, field string, value any) (bool, *connections.Connection, error) {
+	return l.ConnectionPersister.UpdateConnectionMetadataFieldIfConnected(connectionID, field, value)
 }
 
 // UpdateConnectionById updates an existing connection identified by connId (or

@@ -461,16 +461,11 @@ func (h *Handler) PrometheusTelemetryPanelsHandler(w http.ResponseWriter, req *h
 		return
 	}
 
-	nextMetadata := core.Map{}
-	for key, value := range connection.Metadata {
-		nextMetadata[key] = value
-	}
+	var savedPanels any
 	if len(panels) > 0 {
-		nextMetadata[prometheus.MetadataPanelsKey] = panels
-	} else {
-		delete(nextMetadata, prometheus.MetadataPanelsKey)
+		savedPanels = panels
 	}
-	if !persistTelemetryConnectionMetadata(w, token, p, connection, connectionID, nextMetadata) {
+	if !persistTelemetryConnectionMetadata(w, token, p, connection, connectionID, prometheus.MetadataPanelsKey, savedPanels) {
 		return
 	}
 	h.writeJSON(w, panels)

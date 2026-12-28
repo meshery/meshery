@@ -51,8 +51,7 @@ describe.each([
     });
 
     expect(notify).toHaveBeenCalledWith({
-      message: 'Not connected: staging',
-      details: `Connect staging from Lifecycle → Connections, then retry.`,
+      message: `Not connected: staging. Connect staging from Lifecycle → Connections, then retry.`,
       event_type: EVENT_TYPES.ERROR,
     });
     expect(notify.mock.calls[0][0].message).not.toContain('unable to reach');

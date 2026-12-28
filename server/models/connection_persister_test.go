@@ -13,7 +13,7 @@ import (
 // TestGetConnectionsFiltersByConnectionType checks that the `type` query
 // filter matches connections saved through SaveConnection, which store the type
 // in the `type` column that schemas v1.3.152 maps ConnectionType onto.
-func TestUpdateConnectionMetadataIfConnected(t *testing.T) {
+func TestUpdateConnectionMetadataFieldIfConnected(t *testing.T) {
 	db := newMigratedDB(t)
 	cp := &ConnectionPersister{DB: db}
 	provider := &DefaultLocalProvider{ConnectionPersister: cp}
@@ -29,12 +29,9 @@ func TestUpdateConnectionMetadataIfConnected(t *testing.T) {
 		t.Fatalf("save connection: %v", err)
 	}
 
-	applied, updated, err := cp.UpdateConnectionMetadataIfConnected(saved.ID, core.Map{
-		"url":          "https://grafana.example",
-		"pinnedBoards": []string{"board-a"},
-	})
+	applied, updated, err := cp.UpdateConnectionMetadataFieldIfConnected(saved.ID, "pinnedBoards", []string{"board-a"})
 	if err != nil || !applied || updated == nil {
-		t.Fatalf("connected metadata update = (applied=%v, updated=%v, err=%v), want applied", applied, updated, err)
+		t.Fatalf("connected metadata field update = (applied=%v, updated=%v, err=%v), want applied", applied, updated, err)
 	}
 	if updated.Status != connections.CONNECTED {
 		t.Fatalf("updated status = %q, want %q", updated.Status, connections.CONNECTED)
@@ -50,10 +47,40 @@ func TestUpdateConnectionMetadataIfConnected(t *testing.T) {
 		t.Fatalf("stored metadata missing pinnedBoards: %v", stored.Metadata)
 	}
 
+	// A concurrent endpoint and credential change must survive the field save:
+	// the save updates only its own field on the latest stored metadata.
+	newCredential := mustUUID(t)
+	latest, err := cp.GetConnection(saved.ID, "")
+	if err != nil {
+		t.Fatalf("read connection for endpoint update: %v", err)
+	}
+	latest.Metadata = core.Map{"url": "https://grafana-new.example"}
+	latest.CredentialID = &newCredential
+	if _, err := cp.UpdateConnectionByID(latest); err != nil {
+		t.Fatalf("update endpoint and credential: %v", err)
+	}
+	applied, updated, err = cp.UpdateConnectionMetadataFieldIfConnected(saved.ID, "pinnedBoards", []string{"board-b"})
+	if err != nil || !applied || updated == nil {
+		t.Fatalf("field update after endpoint change = (applied=%v, updated=%v, err=%v), want applied", applied, updated, err)
+	}
+	stored, err = cp.GetConnection(saved.ID, "")
+	if err != nil {
+		t.Fatalf("read connection after endpoint change: %v", err)
+	}
+	if stored.Metadata["url"] != "https://grafana-new.example" {
+		t.Fatalf("stored metadata url = %v, want latest endpoint preserved", stored.Metadata["url"])
+	}
+	if stored.CredentialID == nil || *stored.CredentialID != newCredential {
+		t.Fatalf("stored credential = %v, want latest credential %s", stored.CredentialID, newCredential)
+	}
+	if _, ok := stored.Metadata["pinnedBoards"]; !ok {
+		t.Fatalf("stored metadata missing updated pinnedBoards: %v", stored.Metadata)
+	}
+
 	if _, err := cp.UpdateConnectionStatusByID(saved.ID, connections.DISCONNECTED); err != nil {
 		t.Fatalf("disconnect connection: %v", err)
 	}
-	applied, updated, err = provider.UpdateConnectionMetadataIfConnected("", saved.ID, core.Map{"url": "https://grafana.example"})
+	applied, updated, err = provider.UpdateConnectionMetadataFieldIfConnected("", saved.ID, "pinnedBoards", []string{"board-c"})
 	if err != nil || applied {
 		t.Fatalf("stale metadata update = (applied=%v, updated=%v, err=%v), want not applied without error", applied, updated, err)
 	}
@@ -67,11 +94,11 @@ func TestUpdateConnectionMetadataIfConnected(t *testing.T) {
 	if stored.Status != connections.DISCONNECTED {
 		t.Fatalf("stored status = %q, want %q", stored.Status, connections.DISCONNECTED)
 	}
-	if _, ok := stored.Metadata["pinnedBoards"]; !ok {
-		t.Fatalf("stale metadata update changed stored metadata: %v", stored.Metadata)
+	if stored.Metadata["url"] != "https://grafana-new.example" {
+		t.Fatalf("stale metadata update changed stored url: %v", stored.Metadata)
 	}
 
-	if _, _, err := cp.UpdateConnectionMetadataIfConnected(mustUUID(t), core.Map{}); mkerrors.GetCode(err) != ErrResultNotFoundCode {
+	if _, _, err := cp.UpdateConnectionMetadataFieldIfConnected(mustUUID(t), "pinnedBoards", []string{"board-a"}); mkerrors.GetCode(err) != ErrResultNotFoundCode {
 		t.Fatalf("unknown connection metadata update error code = %q, want %q (err: %v)", mkerrors.GetCode(err), ErrResultNotFoundCode, err)
 	}
 }

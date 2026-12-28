@@ -68,20 +68,34 @@ func (h *Handler) grafanaClientForConnection(token string, connectionID uuid.UUI
 }
 
 // telemetryConnectionMetadataUpdater is implemented by providers that can
-// persist connection metadata conditionally while the connection is still
-// connected, leaving lifecycle status untouched.
+// persist a single metadata field conditionally while the connection is still
+// connected, leaving lifecycle status and all other metadata untouched.
 type telemetryConnectionMetadataUpdater interface {
-	UpdateConnectionMetadataIfConnected(token string, connectionID core.Uuid, metadata core.Map) (bool, *connections.Connection, error)
+	UpdateConnectionMetadataFieldIfConnected(token string, connectionID core.Uuid, field string, value any) (bool, *connections.Connection, error)
 }
 
-// persistTelemetryConnectionMetadata replaces a connection's metadata without
-// taking ownership of its lifecycle status. Providers supporting a conditional
+func applyConnectionMetadataField(metadata core.Map, field string, value any) core.Map {
+	next := core.Map{}
+	for key, existing := range metadata {
+		next[key] = existing
+	}
+	if value == nil {
+		delete(next, field)
+	} else {
+		next[field] = value
+	}
+	return next
+}
+
+// persistTelemetryConnectionMetadata updates one metadata field without taking
+// ownership of the connection's lifecycle status or overwriting endpoint and
+// credential fields saved concurrently. Providers supporting a conditional
 // write apply it only while the connection is still connected; otherwise the
-// payload omits status so the provider backfills the stored status instead of
-// restoring the one read earlier.
-func persistTelemetryConnectionMetadata(w http.ResponseWriter, token string, p models.Provider, connection *connections.Connection, connectionID uuid.UUID, metadata core.Map) bool {
+// latest stored row is re-read and the payload carries only that updated
+// metadata so the provider backfills the rest instead of restoring stale values.
+func persistTelemetryConnectionMetadata(w http.ResponseWriter, token string, p models.Provider, connection *connections.Connection, connectionID uuid.UUID, field string, value any) bool {
 	if updater, ok := p.(telemetryConnectionMetadataUpdater); ok {
-		applied, current, err := updater.UpdateConnectionMetadataIfConnected(token, connectionID, metadata)
+		applied, current, err := updater.UpdateConnectionMetadataFieldIfConnected(token, connectionID, field, value)
 		if err != nil {
 			if meshkiterrors.GetCode(err) == models.ErrResultNotFoundCode {
 				writeMeshkitError(w, models.ErrResultNotFound(fmt.Errorf("connection not found")), http.StatusNotFound)
@@ -102,11 +116,25 @@ func persistTelemetryConnectionMetadata(w http.ResponseWriter, token string, p m
 			}
 			return false
 		}
-		connection.Metadata = metadata
+		connection.Metadata = applyConnectionMetadataField(connection.Metadata, field, value)
 		return true
 	}
 
-	payload := &connections.ConnectionPayload{ID: connection.ID, MetaData: metadata}
+	latest, statusCode, err := p.GetConnectionByID(token, connectionID)
+	if err != nil {
+		writeMeshkitError(w, err, statusCode)
+		return false
+	}
+	if latest == nil {
+		writeMeshkitError(w, models.ErrResultNotFound(fmt.Errorf("connection not found")), http.StatusNotFound)
+		return false
+	}
+	if statusErr := telemetryConnectionStatusError(latest); statusErr != nil {
+		writeMeshkitError(w, statusErr, http.StatusConflict)
+		return false
+	}
+	nextMetadata := applyConnectionMetadataField(latest.Metadata, field, value)
+	payload := &connections.ConnectionPayload{ID: latest.ID, MetaData: nextMetadata}
 	updated, err := p.UpdateConnectionById(token, payload, connectionID.String())
 	if err != nil {
 		writeMeshkitError(w, ErrUpdateConnection(err), http.StatusInternalServerError)
@@ -116,7 +144,7 @@ func persistTelemetryConnectionMetadata(w http.ResponseWriter, token string, p m
 		writeMeshkitError(w, telemetryConnectionStatusError(updated), http.StatusConflict)
 		return false
 	}
-	connection.Metadata = metadata
+	connection.Metadata = applyConnectionMetadataField(connection.Metadata, field, value)
 	return true
 }
 
@@ -523,16 +551,11 @@ func (h *Handler) GrafanaTelemetryPinnedBoardsHandler(w http.ResponseWriter, req
 		}
 	}
 
-	nextMetadata := core.Map{}
-	for key, value := range connection.Metadata {
-		nextMetadata[key] = value
-	}
+	var pinnedBoards any
 	if len(boards) > 0 {
-		nextMetadata[grafana.MetadataPinnedBoardsKey] = boards
-	} else {
-		delete(nextMetadata, grafana.MetadataPinnedBoardsKey)
+		pinnedBoards = boards
 	}
-	if !persistTelemetryConnectionMetadata(w, token, p, connection, connectionID, nextMetadata) {
+	if !persistTelemetryConnectionMetadata(w, token, p, connection, connectionID, grafana.MetadataPinnedBoardsKey, pinnedBoards) {
 		return
 	}
 	h.writeJSON(w, boards)

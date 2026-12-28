@@ -37,8 +37,7 @@ export default function useGrafanaPingHook() {
       } catch (err) {
         if (isTelemetryNotConnectedError(err)) {
           notify({
-            message: `Not connected: ${label}`,
-            details: `Connect ${label} from Lifecycle → Connections, then retry.`,
+            message: `Not connected: ${label}. Connect ${label} from Lifecycle → Connections, then retry.`,
             event_type: EVENT_TYPES.ERROR,
           });
         } else {

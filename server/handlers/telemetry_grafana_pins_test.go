@@ -17,16 +17,22 @@ import (
 
 type pinSaveProvider struct {
 	*telemetrySpyProvider
-	updates      int
-	lastMetadata core.Map
-	updateFn     func(metadata core.Map) (bool, *connections.Connection, error)
+	updates   int
+	lastField string
+	lastValue any
+	updateFn  func(field string, value any) (bool, *connections.Connection, error)
 }
 
-func (p *pinSaveProvider) UpdateConnectionMetadataIfConnected(_ string, _ core.Uuid, metadata core.Map) (bool, *connections.Connection, error) {
+func (p *pinSaveProvider) UpdateConnectionMetadataFieldIfConnected(_ string, _ core.Uuid, field string, value any) (bool, *connections.Connection, error) {
 	p.updates++
-	p.lastMetadata = metadata
+	p.lastField = field
+	p.lastValue = value
 	if p.updateFn != nil {
-		return p.updateFn(metadata)
+		return p.updateFn(field, value)
+	}
+	metadata := core.Map{}
+	if value != nil {
+		metadata[field] = value
 	}
 	return true, &connections.Connection{Status: connections.CONNECTED, Metadata: metadata}, nil
 }
@@ -37,7 +43,7 @@ func TestGrafanaPinnedBoardsRejectsConnectionDisconnectedDuringSave(t *testing.T
 	conn := &connections.Connection{ID: id, Kind: "grafana", Status: connections.CONNECTED, Metadata: core.Map{grafana.MetadataPinnedBoardsKey: original, "url": "https://grafana.example"}}
 	provider := &pinSaveProvider{telemetrySpyProvider: newTelemetrySpyProvider()}
 	provider.getConnectionFn = func(string, core.Uuid) (*connections.Connection, int, error) { return conn, 200, nil }
-	provider.updateFn = func(core.Map) (bool, *connections.Connection, error) {
+	provider.updateFn = func(string, any) (bool, *connections.Connection, error) {
 		return false, &connections.Connection{ID: id, Kind: "grafana", Status: connections.DISCONNECTED}, nil
 	}
 	h := &Handler{log: newTestLogger(t)}
@@ -100,12 +106,23 @@ func TestGrafanaPinnedBoardsValidateBeforeSaving(t *testing.T) {
 				if provider.updates != 1 {
 					t.Fatal("valid replacement was not saved")
 				}
+				if provider.lastField != grafana.MetadataPinnedBoardsKey {
+					t.Fatalf("saved metadata field = %q, want %q", provider.lastField, grafana.MetadataPinnedBoardsKey)
+				}
 				if len(tc.wantBoards) == 0 {
+					if provider.lastValue != nil {
+						t.Fatalf("empty replacement sent value %v, want delete", provider.lastValue)
+					}
 					if _, ok := conn.Metadata[grafana.MetadataPinnedBoardsKey]; ok {
 						t.Fatal("empty replacement did not clear pins")
 					}
-				} else if !reflect.DeepEqual(conn.Metadata[grafana.MetadataPinnedBoardsKey], tc.wantBoards) {
-					t.Fatal("valid pins changed or reordered")
+				} else {
+					if !reflect.DeepEqual(provider.lastValue, tc.wantBoards) {
+						t.Fatalf("saved pinned boards = %v, want %v", provider.lastValue, tc.wantBoards)
+					}
+					if !reflect.DeepEqual(conn.Metadata[grafana.MetadataPinnedBoardsKey], tc.wantBoards) {
+						t.Fatal("valid pins changed or reordered")
+					}
 				}
 			}
 		})

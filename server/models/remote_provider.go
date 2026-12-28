@@ -5901,16 +5901,22 @@ func (l *RemoteProvider) UpdateConnection(req *http.Request, connection *connect
 	return nil, ErrFetch(fmt.Errorf("failed to update the connection"), string(bdr), resp.StatusCode)
 }
 
-// UpdateConnectionMetadataIfConnected replaces a connection's metadata only
-// when the stored connection is connected, and reports whether the write
+// UpdateConnectionMetadataFieldIfConnected sets or removes one metadata field
+// only when the stored connection is connected, and reports whether the write
 // applied. The remote provider has no conditional-update API, so this is
-// best-effort: the stored status is read and compared immediately before the
-// PUT, and a status change landing between the read and the PUT can still slip
-// through. Only metadata is sent, so the PUT carries the status it read, and a
-// connection already disconnected is not written at all.
-func (l *RemoteProvider) UpdateConnectionMetadataIfConnected(token string, connectionID core.Uuid, metadata core.Map) (bool, *connections.Connection, error) {
-	stored, _, err := l.GetConnectionByID(token, connectionID)
+// best-effort: the stored connection is read immediately before the PUT, the
+// field is merged into that latest metadata so the endpoint and linked
+// credential stay paired, and a status change landing between the read and
+// the PUT can still slip through.
+func (l *RemoteProvider) UpdateConnectionMetadataFieldIfConnected(token string, connectionID core.Uuid, field string, value any) (bool, *connections.Connection, error) {
+	if strings.TrimSpace(field) == "" {
+		return false, nil, ErrDBPut(errors.New("connection metadata field must not be blank"))
+	}
+	stored, statusCode, err := l.GetConnectionByID(token, connectionID)
 	if err != nil {
+		if statusCode == http.StatusNotFound {
+			return false, nil, nil
+		}
 		return false, nil, err
 	}
 	if stored == nil {
@@ -5919,7 +5925,16 @@ func (l *RemoteProvider) UpdateConnectionMetadataIfConnected(token string, conne
 	if stored.Status != connections.CONNECTED {
 		return false, stored, nil
 	}
-	updated, _, err := l.putConnection(token, &connections.ConnectionPayload{ID: connectionID, MetaData: metadata}, stored)
+	nextMetadata := core.Map{}
+	for key, existing := range stored.Metadata {
+		nextMetadata[key] = existing
+	}
+	if value == nil {
+		delete(nextMetadata, field)
+	} else {
+		nextMetadata[field] = value
+	}
+	updated, _, err := l.putConnection(token, &connections.ConnectionPayload{ID: connectionID, MetaData: nextMetadata}, stored)
 	if err != nil {
 		return false, nil, err
 	}
