@@ -200,6 +200,88 @@ func TestApplyRejectsImportWithNilSavedDesignID(t *testing.T) {
 	assert.Empty(t, requests.deployBody)
 }
 
+// TestApplyRejectsImportWithEmptySavedDesignFile verifies that an import response
+// without a normalized design file fails before deploy.
+func TestApplyRejectsImportWithEmptySavedDesignFile(t *testing.T) {
+	testContext := utils.InitTestEnvironment(t)
+	defer utils.StopMockery(t)
+	_ = utils.SetupMeshkitLoggerTesting(t, false)
+	utils.TokenFlag = utils.GetToken(t)
+
+	content := sampleDesign(t)
+	requests := mockDesignServer(t, testContext.BaseURL, content)
+	httpmock.RegisterResponder("POST", testContext.BaseURL+"/api/pattern/import",
+		func(req *http.Request) (*http.Response, error) {
+			requests.calls = append(requests.calls, "import")
+			return httpmock.NewStringResponse(http.StatusOK,
+				`[{"id":"`+savedDesignID+`","name":"saved","patternFile":""}]`), nil
+		})
+
+	_, filename, _, _ := runtime.Caller(0)
+	localFile := filepath.Join(filepath.Dir(filename), "fixtures", "sampleDesign.golden")
+	originalFile, originalSkipSave := file, skipSave
+	defer func() { file, skipSave = originalFile, originalSkipSave }()
+	file, skipSave = localFile, false
+
+	require.Error(t, applyCmd.RunE(applyCmd, nil))
+	assert.Equal(t, []string{"import"}, requests.calls)
+	assert.Empty(t, requests.deployBody)
+}
+
+// TestApplyByNameDeploysSavedDesignID verifies that applying a saved design by
+// name sends that design's ID in the deploy payload.
+func TestApplyByNameDeploysSavedDesignID(t *testing.T) {
+	testContext := utils.InitTestEnvironment(t)
+	defer utils.StopMockery(t)
+	_ = utils.SetupMeshkitLoggerTesting(t, false)
+	utils.TokenFlag = utils.GetToken(t)
+
+	searchURL := testContext.BaseURL + "/api/pattern?populate=pattern_file&search=nginx"
+	deployURL := testContext.BaseURL + "/api/pattern/deploy?verify=true"
+	requests := &designRequests{}
+	httpmock.RegisterResponder("GET", searchURL, func(req *http.Request) (*http.Response, error) {
+		requests.calls = append(requests.calls, "search")
+		body, err := json.Marshal(map[string]any{
+			"page":       0,
+			"pageSize":   10,
+			"totalCount": 1,
+			"patterns": []map[string]any{{
+				"id":          savedDesignID,
+				"name":        "nginx",
+				"patternFile": savedDesignFile,
+			}},
+		})
+		if err != nil {
+			return nil, err
+		}
+		return httpmock.NewStringResponse(http.StatusOK, string(body)), nil
+	})
+	httpmock.RegisterResponder("POST", deployURL, func(req *http.Request) (*http.Response, error) {
+		requests.calls = append(requests.calls, "deploy")
+		payload, err := io.ReadAll(req.Body)
+		if err != nil {
+			return nil, err
+		}
+		requests.deployBody = payload
+		return httpmock.NewStringResponse(http.StatusOK, `{}`), nil
+	})
+
+	originalFile, originalSkipSave := file, skipSave
+	defer func() { file, skipSave = originalFile, originalSkipSave }()
+	file, skipSave = "", false
+
+	require.NoError(t, applyCmd.RunE(applyCmd, []string{"nginx"}))
+
+	assert.Equal(t, []string{"search", "deploy"}, requests.calls)
+	var deployed struct {
+		PatternFile string `json:"patternFile"`
+		PatternID   string `json:"patternId"`
+	}
+	require.NoError(t, json.Unmarshal(requests.deployBody, &deployed))
+	assert.Equal(t, savedDesignFile, deployed.PatternFile)
+	assert.Equal(t, savedDesignID, deployed.PatternID)
+}
+
 // TestDeleteWithGithubURLUndeploysTheDownloadedDesign verifies that a design
 // given by URL is undeployed from its content, without saving anything.
 func TestDeleteWithGithubURLUndeploysTheDownloadedDesign(t *testing.T) {

@@ -143,19 +143,22 @@ func runApply(newSpinner func(string) applySpinner) func(*cobra.Command, []strin
 				return err
 			}
 
-			index := 0
 			matches := exactNameMatches(allPatterns, patternName)
 			if len(matches) == 0 {
 				return ErrDesignNotFound(patternName)
-			} else if len(matches) == 1 {
-				designFile = matches[0].PatternFile
-			} else {
+			}
+			selectedIndex := 0
+			if len(matches) > 1 {
 				// Multiple patterns with same name
-				index, err = multiplePatternsConfirmation(matches)
+				chosenIndex, err := multiplePatternsConfirmation(matches)
 				if err != nil {
 					return utils.ErrInvalidArgument(fmt.Errorf("no design selected: %w", err))
 				}
-				designFile = matches[index].PatternFile
+				selectedIndex = chosenIndex
+			}
+			designFile = matches[selectedIndex].PatternFile
+			if id := matches[selectedIndex].ID; id != nil && !id.IsNil() {
+				deployPatternID = *id
 			}
 		} else {
 			var content []byte
@@ -178,8 +181,7 @@ func runApply(newSpinner func(string) applySpinner) func(*cobra.Command, []strin
 				if err != nil {
 					return err
 				}
-				if imported.ID == nil ||
-					imported.ID.String() == "00000000-0000-0000-0000-000000000000" ||
+				if imported.ID == nil || imported.ID.IsNil() ||
 					strings.TrimSpace(imported.PatternFile) == "" {
 					return ErrDesignInvalidApiResponse("design import returned no saved design ID or design file")
 				}
