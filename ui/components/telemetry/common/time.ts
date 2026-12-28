@@ -217,7 +217,8 @@ export function formatValue(value: number, unit?: string, showInfinity = false):
     case 's':
       return formatSeconds(value);
     case 'ms':
-      return formatSeconds(value / 1000);
+      // Zero keeps the panel's own unit rather than falling through to seconds.
+      return value === 0 ? '0.00 ms' : formatSeconds(value / 1000);
     case 'reqps':
       return `${formatShort(value)} req/s`;
     case 'ops':

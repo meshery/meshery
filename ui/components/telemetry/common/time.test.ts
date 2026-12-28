@@ -217,6 +217,9 @@ describe('formatValue', () => {
   it('scales milliseconds', () => {
     expect(formatValue(250, 'ms')).toBe('250.00 ms');
     expect(formatValue(1500, 'ms')).toBe('1.50 s');
+    expect(formatValue(0, 'ms')).toBe('0.00 ms');
+    expect(formatValue(-0, 'ms')).toBe('0.00 ms');
+    expect(formatValue(0, 's')).toBe('0.00 s');
   });
 
   it('moves from milliseconds to seconds when rounding reaches 1000 ms', () => {
