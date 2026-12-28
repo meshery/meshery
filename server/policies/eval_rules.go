@@ -711,8 +711,8 @@ func objectSubset(toValue, fromValue interface{}) bool {
 	if fromValue == nil {
 		return true
 	}
-	fromMap, fromOk := fromValue.(map[string]interface{})
-	toMap, toOk := toValue.(map[string]interface{})
+	fromMap, fromOk := asStringInterfaceMap(fromValue)
+	toMap, toOk := asStringInterfaceMap(toValue)
 	if fromOk && toOk {
 		for k, fv := range fromMap {
 			tv, exists := toMap[k]
