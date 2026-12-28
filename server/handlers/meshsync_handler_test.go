@@ -257,6 +257,216 @@ func TestMeshSyncConfigMapBinaryDataResponses(t *testing.T) {
 	}
 }
 
+func TestMeshSyncSecretTypeAndImmutableResponses(t *testing.T) {
+	const (
+		tlsData          = `{"tls.crt":"ZHVtbXk=","tls.key":"ZHVtbXk="}`
+		dockerConfigData = `{".dockerconfigjson":"e30="}`
+		dummyData        = `{"key":"ZHVtbXk="}`
+		configMapData    = `{"mode":"demo"}`
+	)
+
+	// An empty wantType or wantImmutable means the field must be absent.
+	for _, tc := range []struct {
+		name          string
+		apiVersion    string
+		kind          string
+		data          string
+		storedType    string
+		immutable     string
+		wantType      string
+		wantImmutable string
+	}{
+		{name: "tls-secret", kind: "Secret", data: tlsData, storedType: "kubernetes.io/tls", wantType: "kubernetes.io/tls"},
+		{name: "dockerconfigjson-secret", kind: "Secret", data: dockerConfigData, storedType: "kubernetes.io/dockerconfigjson", wantType: "kubernetes.io/dockerconfigjson"},
+		{name: "opaque-secret", kind: "Secret", data: dummyData, storedType: "Opaque", wantType: "Opaque"},
+		{name: "secret-without-type", kind: "Secret", data: dummyData},
+		{name: "secret-immutable-true", kind: "Secret", data: dummyData, storedType: "Opaque", immutable: "true", wantType: "Opaque", wantImmutable: "true"},
+		{name: "secret-immutable-false", kind: "Secret", data: dummyData, storedType: "Opaque", immutable: "false", wantType: "Opaque", wantImmutable: "false"},
+		{name: "secret-immutable-null", kind: "Secret", data: dummyData, storedType: "Opaque", immutable: "null", wantType: "Opaque"},
+		{name: "secret-immutable-invalid", kind: "Secret", data: dummyData, storedType: "Opaque", immutable: "1", wantType: "Opaque"},
+		{name: "configmap-immutable-true", kind: "ConfigMap", data: configMapData, immutable: "true", wantImmutable: "true"},
+		{name: "configmap-immutable-false", kind: "ConfigMap", data: configMapData, immutable: "false", wantImmutable: "false"},
+		{name: "configmap-immutable-null", kind: "ConfigMap", data: configMapData, immutable: "null"},
+		{name: "configmap-immutable-invalid", kind: "ConfigMap", data: configMapData, immutable: "invalid"},
+		{name: "configmap-with-type", kind: "ConfigMap", data: configMapData, storedType: "kubernetes.io/tls"},
+		{name: "non-v1-secret", apiVersion: "v2", kind: "Secret", data: dummyData, storedType: "kubernetes.io/tls", immutable: "true"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h, provider, db := newMeshSyncTestFixture(t)
+			h.GoEngine = gopolicies.NewGoEngine(h.log)
+			apiVersion := tc.apiVersion
+			if apiVersion == "" {
+				apiVersion = "v1"
+			}
+
+			resource := model.KubernetesResource{
+				APIVersion: apiVersion,
+				Kind:       tc.kind,
+				ClusterID:  "test-cluster",
+				Data:       tc.data,
+				Type:       tc.storedType,
+				Immutable:  tc.immutable,
+				KubernetesResourceMeta: &model.KubernetesResourceObjectMeta{
+					Name:      "demo",
+					Namespace: "default",
+					UID:       uuid.Must(uuid.NewV4()).String(),
+				},
+				ComponentMetadata: map[string]interface{}{
+					"component": map[string]interface{}{"kind": tc.kind, "version": apiVersion},
+				},
+			}
+			require.NoError(t, db.Create(&resource).Error)
+
+			assertConfiguration := func(t *testing.T, configuration map[string]json.RawMessage) {
+				t.Helper()
+				require.JSONEq(t, tc.data, string(configuration["data"]))
+				if tc.wantType == "" {
+					require.NotContains(t, configuration, "type")
+				} else {
+					require.Contains(t, configuration, "type")
+					require.JSONEq(t, `"`+tc.wantType+`"`, string(configuration["type"]))
+				}
+				if tc.wantImmutable == "" {
+					require.NotContains(t, configuration, "immutable")
+				} else {
+					require.Contains(t, configuration, "immutable")
+					// The raw JSON is unquoted only for a boolean, not for a string.
+					require.Equal(t, tc.wantImmutable, string(configuration["immutable"]))
+				}
+			}
+
+			type componentResponse struct {
+				Configuration map[string]json.RawMessage
+			}
+
+			t.Run("asDesign", func(t *testing.T) {
+				query := url.Values{"asDesign": {"true"}, "clusterIds": {`["test-cluster"]`}, "kind": {tc.kind}}
+				req := httptest.NewRequest(http.MethodGet, "/api/system/meshsync/resources?"+query.Encode(), nil)
+				rec := httptest.NewRecorder()
+				h.GetMeshSyncResources(rec, req, nil, nil, provider)
+
+				require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+				var response struct {
+					Design struct {
+						Components []componentResponse
+					}
+				}
+				require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &response))
+				require.Len(t, response.Design.Components, 1)
+				assertConfiguration(t, response.Design.Components[0].Configuration)
+			})
+
+			t.Run("detail", func(t *testing.T) {
+				req := httptest.NewRequest(http.MethodGet, "/api/system/meshsync/resources/"+resource.ID, nil)
+				req = mux.SetURLVars(req, map[string]string{"id": resource.ID})
+				rec := httptest.NewRecorder()
+				h.GetMeshSyncResourceByID(rec, req, nil, nil, provider)
+
+				require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+				var response componentResponse
+				require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &response))
+				assertConfiguration(t, response.Configuration)
+			})
+		})
+	}
+}
+
+// The expected values follow the Kubernetes token controller: it deletes a token Secret
+// whose UID annotation does not match the ServiceAccount, and only issues a token when
+// the Secret has none and is not immutable.
+func TestMeshSyncServiceAccountTokenSecretResponses(t *testing.T) {
+	const (
+		tokenType = "kubernetes.io/service-account-token"
+		nameKey   = "kubernetes.io/service-account.name"
+		uidKey    = "kubernetes.io/service-account.uid"
+		data      = `{"token":"ZHVtbXk=","ca.crt":"ZHVtbXk=","namespace":"ZGVmYXVsdA==","extra":"ZHVtbXk="}`
+	)
+
+	h, provider, db := newMeshSyncTestFixture(t)
+	h.GoEngine = gopolicies.NewGoEngine(h.log)
+
+	id := uuid.Must(uuid.NewV4()).String()
+	resource := model.KubernetesResource{
+		ID:         id,
+		APIVersion: "v1",
+		Kind:       "Secret",
+		ClusterID:  "test-cluster",
+		Data:       data,
+		Type:       tokenType,
+		Immutable:  "true",
+		KubernetesResourceMeta: &model.KubernetesResourceObjectMeta{
+			Name:      "demo-token",
+			Namespace: "default",
+			UID:       uuid.Must(uuid.NewV4()).String(),
+			Annotations: []*model.KubernetesKeyValue{
+				{Kind: model.KindAnnotation, Key: nameKey, Value: "demo"},
+				{Kind: model.KindAnnotation, Key: uidKey, Value: "source-cluster-uid"},
+				{Kind: model.KindAnnotation, Key: "example.com/keep", Value: "yes"},
+			},
+		},
+		ComponentMetadata: map[string]interface{}{
+			"component": map[string]interface{}{"kind": "Secret", "version": "v1"},
+		},
+	}
+	require.NoError(t, db.Create(&resource).Error)
+
+	type componentResponse struct {
+		Configuration struct {
+			Type      *string
+			Immutable *bool
+			Data      json.RawMessage
+			Metadata  struct{ Annotations map[string]string }
+		}
+	}
+
+	getDesignSecret := func(t *testing.T, annotations string) componentResponse {
+		t.Helper()
+		query := url.Values{"asDesign": {"true"}, "clusterIds": {`["test-cluster"]`}, "annotations": {annotations}}
+		req := httptest.NewRequest(http.MethodGet, "/api/system/meshsync/resources?"+query.Encode(), nil)
+		rec := httptest.NewRecorder()
+		h.GetMeshSyncResources(rec, req, nil, nil, provider)
+
+		require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+		var response struct {
+			Design struct{ Components []componentResponse }
+		}
+		require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &response))
+		require.Len(t, response.Design.Components, 1)
+		return response.Design.Components[0]
+	}
+
+	t.Run("design leaves out what the source cluster generated", func(t *testing.T) {
+		configuration := getDesignSecret(t, "true").Configuration
+		require.NotNil(t, configuration.Type)
+		require.Equal(t, tokenType, *configuration.Type)
+		require.Nil(t, configuration.Immutable)
+		require.JSONEq(t, `{"extra":"ZHVtbXk="}`, string(configuration.Data))
+		require.Equal(t, map[string]string{nameKey: "demo", "example.com/keep": "yes"}, configuration.Metadata.Annotations)
+	})
+
+	t.Run("design without annotations leaves out the type", func(t *testing.T) {
+		configuration := getDesignSecret(t, "false").Configuration
+		require.Nil(t, configuration.Type)
+		require.Nil(t, configuration.Immutable)
+		require.JSONEq(t, data, string(configuration.Data))
+	})
+
+	t.Run("detail shows the live Secret", func(t *testing.T) {
+		req := httptest.NewRequest(http.MethodGet, "/api/system/meshsync/resources/"+resource.ID, nil)
+		req = mux.SetURLVars(req, map[string]string{"id": resource.ID})
+		rec := httptest.NewRecorder()
+		h.GetMeshSyncResourceByID(rec, req, nil, nil, provider)
+
+		require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+		var response componentResponse
+		require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &response))
+		require.NotNil(t, response.Configuration.Type)
+		require.Equal(t, tokenType, *response.Configuration.Type)
+		require.JSONEq(t, data, string(response.Configuration.Data))
+		require.Equal(t, "source-cluster-uid", response.Configuration.Metadata.Annotations[uidKey])
+	})
+}
+
 // TestDeleteMeshSyncResource_InvalidUUID verifies that passing an invalid resource ID returns HTTP 400 Bad Request.
 func TestDeleteMeshSyncResource_InvalidUUID(t *testing.T) {
 	h := newMockHandler(t)
