@@ -62,6 +62,7 @@ export default function useDesignLifecycle() {
     return function handledesignJsonChange(formData) {
       const referKey = formReference.current.referKey;
       const { name, namespace, labels, annotations, ...configuration } = formData;
+      const componentName = name || configuration.metadata?.name;
       const newInput = {
         id: referKey,
         schemaVersion,
@@ -73,7 +74,7 @@ export default function useDesignLifecycle() {
           ...component,
           version: componentDefinition.apiVersion || component?.version,
         },
-        displayName: name,
+        displayName: componentName,
         model: {
           name: modelName,
           version: modelVersion,
@@ -84,10 +85,10 @@ export default function useDesignLifecycle() {
           ...configuration,
           metadata: {
             ...configuration.metadata,
-            name,
+            name: componentName,
             labels: labels ?? configuration.metadata?.labels,
             annotations: annotations ?? configuration.metadata?.annotations,
-            namespace: namespace ?? configuration.metadata?.namespace,
+            namespace: configuration.metadata?.namespace ?? namespace,
           },
         },
       };

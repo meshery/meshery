@@ -149,4 +149,55 @@ describe('useDesignLifecycle onSettingsChange', () => {
       },
     });
   });
+
+  it.each([undefined, ''])(
+    'preserves the nested metadata name when the form name is %s',
+    (name) => {
+      const { result } = renderHook(() => useDesignLifecycle());
+      const formReference = { current: { referKey: 'ref-1' } };
+
+      act(() => {
+        result.current.onSettingsChange(
+          definition(),
+          formReference,
+        )({
+          name,
+          namespace: 'default',
+          metadata: {
+            name: 'reviews',
+          },
+          spec: {},
+        });
+      });
+
+      const saved = result.current.designJson.components[0];
+
+      expect(saved.displayName).toBe('reviews');
+      expect(saved.configuration.metadata.name).toBe('reviews');
+    },
+  );
+
+  it('preserves the nested namespace instead of the form default', () => {
+    const { result } = renderHook(() => useDesignLifecycle());
+    const formReference = { current: { referKey: 'ref-1' } };
+
+    act(() => {
+      result.current.onSettingsChange(
+        definition(),
+        formReference,
+      )({
+        name: 'reviews',
+        namespace: 'default',
+        metadata: {
+          namespace: 'production',
+        },
+        spec: {},
+      });
+    });
+
+    const saved = result.current.designJson.components[0];
+
+    expect(saved.configuration.metadata.name).toBe('reviews');
+    expect(saved.configuration.metadata.namespace).toBe('production');
+  });
 });
