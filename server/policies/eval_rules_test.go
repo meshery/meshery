@@ -1439,6 +1439,96 @@ func TestEdgeBindingHomji_MixedSubjectsAndMultiSACleanup(t *testing.T) {
 	if sa1After["name"] == "sa-1" {
 		t.Fatalf("deleted sa-1 name was not cleaned up: %+v", after)
 	}
+
+	// Same-name ServiceAccounts across namespaces: identification must match kind/name/namespace on the same element.
+	saSameA := makeComp("ServiceAccount", "same", map[string]any{"metadata": map[string]any{"namespace": "a"}})
+	rbTwoNS := makeComp("RoleBinding", "rb-two-ns", map[string]any{
+		"metadata": map[string]any{"namespace": "a"},
+		"roleRef":  map[string]any{"kind": "Role", "name": "role-a"},
+		"subjects": []any{
+			map[string]any{"kind": "ServiceAccount", "name": "same", "namespace": "a"},
+			map[string]any{"kind": "ServiceAccount", "name": "same", "namespace": "b"},
+		},
+	})
+	nsResp, err := NewGoEngine(log).EvaluateDesign(context.Background(), pattern.PatternFile{
+		SchemaVersion: "designs.meshery.io/v1beta1",
+		Name:          "homji-same-name-multi-ns",
+		Components:    []*component.ComponentDefinition{role, saSameA, rbTwoNS},
+	}, []*relationship.RelationshipDefinition{&relDef})
+	if err != nil {
+		t.Fatalf("EvaluateDesign same-name multi-ns failed: %v", err)
+	}
+	if len(nsResp.Design.Relationships) != 1 {
+		t.Fatalf("expected 1 relationship for same/a, got %d", len(nsResp.Design.Relationships))
+	}
+
+	// Legacy RoleBinding subject omitting namespace must be completed in place (not duplicated) and cleaned up on delete.
+	rbLegacy := makeComp("RoleBinding", "rb-legacy", map[string]any{
+		"metadata": map[string]any{"namespace": "prod"},
+		"roleRef":  map[string]any{"kind": "Role", "name": "role-a"},
+		"subjects": []any{
+			map[string]any{"kind": "ServiceAccount", "name": "sa-1"},
+			map[string]any{"kind": "ServiceAccount", "name": "sa-1", "namespace": "dev"},
+		},
+	})
+	legResp, err := NewGoEngine(log).EvaluateDesign(context.Background(), pattern.PatternFile{
+		SchemaVersion: "designs.meshery.io/v1beta1",
+		Name:          "homji-legacy-subject",
+		Components:    []*component.ComponentDefinition{role, sa1, rbLegacy},
+	}, []*relationship.RelationshipDefinition{&relDef})
+	if err != nil {
+		t.Fatalf("EvaluateDesign legacy failed: %v", err)
+	}
+	var legSubjects []any
+	for _, c := range legResp.Design.Components {
+		if c.ID == rbLegacy.ID {
+			legSubjects, _ = c.Configuration["subjects"].([]any)
+		}
+	}
+	if len(legSubjects) != 2 {
+		t.Fatalf("legacy subjects len = %d, want 2 (in-place completion): %+v", len(legSubjects), legSubjects)
+	}
+	legFirst, _ := legSubjects[0].(map[string]any)
+	legSecond, _ := legSubjects[1].(map[string]any)
+	if legFirst["namespace"] != "prod" || legSecond["namespace"] != "dev" {
+		t.Fatalf("legacy subjects mismatch: %+v", legSubjects)
+	}
+
+	// Reverse cleanup on legacy omitted-namespace subject must clean index 0 and leave dev index 1 intact.
+	rbLegacyDel := makeComp("RoleBinding", "rb-legacy-del", map[string]any{
+		"metadata": map[string]any{"namespace": "prod"},
+		"roleRef":  map[string]any{"kind": "Role", "name": "role-a"},
+		"subjects": []any{
+			map[string]any{"kind": "ServiceAccount", "name": "sa-1"},
+			map[string]any{"kind": "ServiceAccount", "name": "sa-1", "namespace": "dev"},
+		},
+	})
+	delLeg := deepCopyRelDef(&relDef)
+	setRelStatus(delLeg, StatusDeleted)
+	df0, dt0 := &(*delLeg.Selectors)[0].Allow.From[0], &(*delLeg.Selectors)[0].Allow.To[0]
+	df0.ID, df0.Kind, (*df0.Match.From)[0].ID, (*df0.Match.To)[0].ID = &role.ID, &roleKind, &role.ID, &rbLegacyDel.ID
+	dt0.ID, dt0.Kind, (*dt0.Match.From)[0].ID, (*dt0.Match.To)[0].ID = &sa1.ID, &saKind, &rbLegacyDel.ID, &sa1.ID
+	legDesign := &pattern.PatternFile{
+		SchemaVersion: "designs.meshery.io/v1beta1",
+		Name:          "homji-legacy-del",
+		Components:    []*component.ComponentDefinition{role, sa1, rbLegacyDel},
+		Relationships: []*relationship.RelationshipDefinition{delLeg},
+	}
+	legUpd, legErrs := applyActionsToDesign(legDesign, patchBindingMatchFields(delLeg, legDesign))
+	if len(legErrs) > 0 {
+		t.Fatalf("legacy cleanup errors: %v", legErrs)
+	}
+	var legAfter []any
+	for _, c := range legUpd.Components {
+		if c.ID == rbLegacyDel.ID {
+			legAfter, _ = c.Configuration["subjects"].([]any)
+		}
+	}
+	l0, _ := legAfter[0].(map[string]any)
+	l1, _ := legAfter[1].(map[string]any)
+	if l0["name"] == "sa-1" || l1["kind"] != "ServiceAccount" || l1["name"] != "sa-1" || l1["namespace"] != "dev" {
+		t.Fatalf("legacy cleanup corrupted subjects: %+v", legAfter)
+	}
 }
 
 func TestRelationshipsAreSame_NilVsEmptyMatchSelector(t *testing.T) {

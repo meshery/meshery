@@ -184,10 +184,7 @@ func patchBindingMatchFieldsForSelector(match *relationship.MatchSelector, _ *co
 	return actions
 }
 
-// pairedWildcardTargets scopes mutatedRef paths that share the same "_" array
-// prefix (such as subjects._.kind and subjects._.name) to matching element
-// indices instead of expanding each field independently across every entry.
-func pairedWildcardTargets(mutatorRefs, mutatedRefs [][]string, count int, matchComp, otherComp *component.ComponentDefinition, design *pattern.PatternFile, reverse bool) map[int][]int {
+func pairedWildcardGroups(mutatedRefs [][]string, count int) map[string][]int {
 	groups := map[string][]int{}
 	for i := range count {
 		if w := slices.Index(mutatedRefs[i], "_"); w > 0 {
@@ -195,11 +192,39 @@ func pairedWildcardTargets(mutatorRefs, mutatedRefs [][]string, count int, match
 			groups[key] = append(groups[key], i)
 		}
 	}
+	for k, g := range groups {
+		if len(g) < 2 {
+			delete(groups, k)
+		}
+	}
+	return groups
+}
+
+// legacyRoleBindingSubjectNS returns the RoleBinding's namespace when a
+// ServiceAccount subject omits subjects[idx].namespace, leaving other kinds
+// and explicit namespaces untouched.
+func legacyRoleBindingSubjectNS(otherComp *component.ComponentDefinition, elem []string, idx int, design *pattern.PatternFile) interface{} {
+	if otherComp.Component.Kind != "RoleBinding" || len(elem) != 4 ||
+		elem[0] != "configuration" || elem[1] != "subjects" || elem[3] != "namespace" {
+		return nil
+	}
+	kind := configurationForComponentAtPath([]string{"configuration", "subjects", strconv.Itoa(idx), "kind"}, otherComp, design)
+	if kind != "ServiceAccount" {
+		return nil
+	}
+	if ns, ok := configurationForComponentAtPath([]string{"configuration", "metadata", "namespace"}, otherComp, design).(string); ok && ns != "" {
+		return ns
+	}
+	return "default"
+}
+
+// pairedWildcardTargets scopes mutatedRef paths that share the same "_" array
+// prefix (such as subjects._.kind and subjects._.name) to matching element
+// indices instead of expanding each field independently across every entry.
+func pairedWildcardTargets(mutatorRefs, mutatedRefs [][]string, count int, matchComp, otherComp *component.ComponentDefinition, design *pattern.PatternFile, reverse bool) map[int][]int {
+	groups := pairedWildcardGroups(mutatedRefs, count)
 	out := map[int][]int{}
 	for _, group := range groups {
-		if len(group) < 2 {
-			continue
-		}
 		w := slices.Index(mutatedRefs[group[0]], "_")
 		prefix := mutatedRefs[group[0]][:w]
 		arr, _ := configurationForComponentAtPath(prefix, otherComp, design).([]interface{})
@@ -228,11 +253,18 @@ func pairedWildcardTargets(mutatorRefs, mutatedRefs [][]string, count int, match
 		for idx := range arr {
 			allMatch, allNil := true, true
 			for _, i := range group {
-				got := configurationForComponentAtPath(elemPath(idx, i), otherComp, design)
+				ep := elemPath(idx, i)
+				got := configurationForComponentAtPath(ep, otherComp, design)
 				if got != nil {
 					allNil = false
 				}
-				if !deepEqual(want[i], got) {
+				cmpGot := got
+				if cmpGot == nil {
+					if defNS := legacyRoleBindingSubjectNS(otherComp, ep, idx, design); defNS != nil {
+						cmpGot = defNS
+					}
+				}
+				if !deepEqual(want[i], cmpGot) {
 					allMatch = false
 				}
 			}
@@ -717,8 +749,46 @@ func isValidBinding(comp1, comp2 *component.ComponentDefinition, sel relationshi
 	}
 
 	count := min(len(mutatorPaths), len(mutatedPaths))
+	groups := pairedWildcardGroups(mutatedPaths, count)
+	grouped := map[int]bool{}
+	for _, g := range groups {
+		w := slices.Index(mutatedPaths[g[0]], "_")
+		prefix := mutatedPaths[g[0]][:w]
+		arr, _ := valueForComponentAtPath(prefix, mutatedComp, design, maps).([]interface{})
+		if len(arr) > 0 {
+			for _, i := range g {
+				grouped[i] = true
+			}
+			anyElem := false
+			for idx := range arr {
+				ok := true
+				for _, i := range g {
+					resolvedFrom := resolveComponentPath(mutatorPaths[i], mutatorComp, maps)
+					elem := make([]string, len(mutatedPaths[i]))
+					copy(elem, mutatedPaths[i])
+					elem[w] = strconv.Itoa(idx)
+					val1 := valueForComponentAtPath(resolvedFrom, mutatorComp, design, maps)
+					val2 := valueForComponentAtPath(elem, mutatedComp, design, maps)
+					if val1 != nil && val2 != nil && !deepEqual(val1, val2) {
+						ok = false
+						break
+					}
+				}
+				if ok {
+					anyElem = true
+					break
+				}
+			}
+			if !anyElem {
+				return false
+			}
+		}
+	}
 
 	for i := range count {
+		if grouped[i] {
+			continue
+		}
 		resolvedFrom := resolveComponentPath(mutatorPaths[i], mutatorComp, maps)
 		resolvedTo := resolveComponentPath(mutatedPaths[i], mutatedComp, maps)
 		val1 := valueForComponentAtPath(resolvedFrom, mutatorComp, design, maps)
