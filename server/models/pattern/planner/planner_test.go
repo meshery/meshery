@@ -673,3 +673,72 @@ func TestCreatePlanAcceptsAnIncompleteDefinition(t *testing.T) {
 		t.Errorf("edges %v, want none", plan.Edges)
 	}
 }
+
+func newPod(displayName, namespace string, spec map[string]interface{}) *component.ComponentDefinition {
+	comp := newResource(displayName, "v1", "Pod")
+	comp.Configuration = map[string]interface{}{"spec": spec}
+	if namespace != "" {
+		comp.Configuration["metadata"] = map[string]interface{}{"namespace": namespace}
+	}
+
+	return comp
+}
+
+func ofKind(comp *component.ComponentDefinition, apiVersion, kind string) *component.ComponentDefinition {
+	comp.Component = component.Component{Kind: kind, Version: apiVersion}
+
+	return comp
+}
+
+func inNamespace(comp *component.ComponentDefinition, namespace string) *component.ComponentDefinition {
+	comp.Configuration = map[string]interface{}{"metadata": map[string]interface{}{"namespace": namespace}}
+
+	return comp
+}
+
+// The cluster refuses a Pod until the resources it names exist, so the order
+// holds without a declared dependency. An undeploy runs in reverse.
+func TestCreatePlanOrdersPodsBehindWhatTheirAdmissionNeeds(t *testing.T) {
+	for _, tc := range []struct {
+		name         string
+		prerequisite *component.ComponentDefinition
+		pod          *component.ComponentDefinition
+		ordered      bool
+	}{
+		{"service account", newResource("web", "v1", "ServiceAccount"), newPod("web", "", map[string]interface{}{"serviceAccountName": "web"}), true},
+		{"deprecated service account field", newResource("web", "v1", "ServiceAccount"), newPod("app", "", map[string]interface{}{"serviceAccount": "web"}), true},
+		{"no namespace is the default one", newResource("web", "v1", "ServiceAccount"), newPod("app", "default", map[string]interface{}{"serviceAccountName": "web"}), true},
+		{"same namespace", inNamespace(newResource("web", "v1", "ServiceAccount"), "prod"), newPod("app", "prod", map[string]interface{}{"serviceAccountName": "web"}), true},
+		{"priority class", newResource("high", "scheduling.k8s.io/v1", "PriorityClass"), newPod("app", "prod", map[string]interface{}{"priorityClassName": "high"}), true},
+		{"runtime class", newResource("gvisor", "node.k8s.io/v1", "RuntimeClass"), newPod("app", "prod", map[string]interface{}{"runtimeClassName": "gvisor"}), true},
+		{"service account of another namespace", inNamespace(newResource("web", "v1", "ServiceAccount"), "dev"), newPod("app", "prod", map[string]interface{}{"serviceAccountName": "web"}), false},
+		{"service account of another name", newResource("api", "v1", "ServiceAccount"), newPod("app", "", map[string]interface{}{"serviceAccountName": "web"}), false},
+		{"kind of another group", newResource("web", "example.com/v1", "ServiceAccount"), newPod("app", "", map[string]interface{}{"serviceAccountName": "web"}), false},
+		{"pod without a spec", newResource("web", "v1", "ServiceAccount"), newResource("app", "v1", "Pod"), false},
+		{"another kind with the same field", newResource("web", "v1", "ServiceAccount"), ofKind(newPod("app", "", map[string]interface{}{"serviceAccountName": "web"}), "example.com/v1", "Widget"), false},
+		{"workload with a controller", newResource("web", "v1", "ServiceAccount"), ofKind(newPod("app", "", map[string]interface{}{"template": map[string]interface{}{"spec": map[string]interface{}{"serviceAccountName": "web"}}}), "apps/v1", "Deployment"), false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			for _, invert := range []bool{false, true} {
+				plan, err := CreatePlan(newDesign("pods", tc.pod, tc.prerequisite), nil, invert)
+				if err != nil {
+					t.Fatalf("CreatePlan() returned an unexpected error: %v", err)
+				}
+
+				from, to := tc.prerequisite.ID.String(), tc.pod.ID.String()
+				if invert {
+					from, to = to, from
+				}
+				if !tc.ordered {
+					if len(plan.Edges) != 0 {
+						t.Errorf("invert=%v: edges %v, want none", invert, plan.Edges)
+					}
+					continue
+				}
+				if len(plan.Edges) != 1 || len(plan.Edges[from]) != 1 || plan.Edges[from][0] != to {
+					t.Errorf("invert=%v: edges %v, want only %s to %s", invert, plan.Edges, from, to)
+				}
+			}
+		})
+	}
+}

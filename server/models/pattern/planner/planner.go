@@ -171,6 +171,61 @@ func groupKind(c *component.ComponentDefinition) string {
 	return group + "/" + c.Component.Kind
 }
 
+// resourceKey names a component the way another component refers to it. The
+// name of a component is the name of its resource in the cluster.
+func resourceKey(kind, namespace, name string) string {
+	return kind + "/" + namespace + "/" + name
+}
+
+// admissionPrerequisites returns the keys of the resources the cluster looks up
+// before it accepts a Pod, and nil for any other component. A workload such as
+// a Deployment needs none: its controller creates the Pods, and tries again.
+func admissionPrerequisites(c *component.ComponentDefinition) []string {
+	if groupKind(c) != "v1/Pod" {
+		return nil
+	}
+
+	spec, _ := c.Configuration["spec"].(map[string]interface{})
+	var keys []string
+	if name, _ := spec["serviceAccountName"].(string); name != "" {
+		keys = append(keys, resourceKey("v1/ServiceAccount", componentNamespace(c), name))
+	} else if name, _ := spec["serviceAccount"].(string); name != "" {
+		// The deprecated alias of serviceAccountName.
+		keys = append(keys, resourceKey("v1/ServiceAccount", componentNamespace(c), name))
+	}
+	if name, _ := spec["priorityClassName"].(string); name != "" {
+		keys = append(keys, resourceKey("scheduling.k8s.io/PriorityClass", "", name))
+	}
+	if name, _ := spec["runtimeClassName"].(string); name != "" {
+		keys = append(keys, resourceKey("node.k8s.io/RuntimeClass", "", name))
+	}
+
+	return keys
+}
+
+// admissionPrerequisiteKey returns the key of a component that a Pod can need
+// at admission, and false for any other component.
+func admissionPrerequisiteKey(c *component.ComponentDefinition) (string, bool) {
+	switch kind := groupKind(c); kind {
+	case "v1/ServiceAccount":
+		return resourceKey(kind, componentNamespace(c), c.DisplayName), true
+	case "scheduling.k8s.io/PriorityClass", "node.k8s.io/RuntimeClass":
+		return resourceKey(kind, "", c.DisplayName), true
+	default:
+		return "", false
+	}
+}
+
+// componentNamespace returns the namespace a namespaced component is deployed to.
+func componentNamespace(c *component.ComponentDefinition) string {
+	metadata, _ := c.Configuration["metadata"].(map[string]interface{})
+	if namespace, _ := metadata["namespace"].(string); namespace != "" {
+		return namespace
+	}
+
+	return "default"
+}
+
 // CreatePlan takes in the application components and creates a plan of execution for it.
 // It returns ErrInvalidComponentID if any entry in design.Components is nil, has a
 // nil UUID, or shares a duplicate ID; annotations are not validated for IDs.
@@ -181,7 +236,8 @@ func groupKind(c *component.ComponentDefinition) string {
 //
 // A custom resource also depends on the definition of its kind when the design
 // carries it, whether or not it declares so: the cluster refuses a kind it does
-// not know.
+// not know. In the same way a Pod depends on the ServiceAccount, PriorityClass
+// and RuntimeClass it names, because the cluster refuses a Pod without them.
 //
 // annotations carries the components that were set aside before planning: the
 // non-semantic ones and, on undeploy, the ignored ones. They are not acted on,
@@ -196,11 +252,15 @@ func CreatePlan(design pattern.PatternFile, annotations []*component.ComponentDe
 
 	idsByName := map[string][]string{}
 	definitions := map[string][]*component.ComponentDefinition{}
+	prerequisites := map[string][]*component.ComponentDefinition{}
 	for _, component := range design.Components {
 		g.AddNode(component.ID.String(), *component)
 		idsByName[component.DisplayName] = append(idsByName[component.DisplayName], component.ID.String())
 		if kind, ok := definedKind(component); ok {
 			definitions[kind] = append(definitions[kind], component)
+		}
+		if key, ok := admissionPrerequisiteKey(component); ok {
+			prerequisites[key] = append(prerequisites[key], component)
 		}
 	}
 
@@ -262,6 +322,12 @@ func CreatePlan(design pattern.PatternFile, annotations []*component.ComponentDe
 
 		for _, definition := range definitions[groupKind(component)] {
 			addDependency(definition.ID.String(), component.ID.String())
+		}
+
+		for _, key := range admissionPrerequisites(component) {
+			for _, prerequisite := range prerequisites[key] {
+				addDependency(prerequisite.ID.String(), component.ID.String())
+			}
 		}
 	}
 
