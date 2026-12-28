@@ -489,6 +489,25 @@ describe('FormatConnectionMetadata', () => {
     expect(screen.queryByText('0')).toBeNull();
   });
 
+  it('treats zero reachableReplicas with positive desiredReplicas as Unavailable even when partial is omitted', () => {
+    getBrokerStatus.mockReturnValue({
+      data: {
+        connections: {
+          totalClients: 0,
+          reachableReplicas: 0,
+          desiredReplicas: 3,
+        },
+      },
+    });
+    render(
+      <FormatConnectionMetadata meshsyncControllerState={{}} connection={kubernetesConnection()} />,
+    );
+
+    expect(screen.getByText('Broker Clients')).toBeInTheDocument();
+    expect(screen.getByText('Unavailable')).toBeInTheDocument();
+    expect(screen.queryByText('0')).toBeNull();
+  });
+
   it('omits Broker Clients when connections summary is absent', () => {
     getBrokerStatus.mockReturnValue({ data: { name: 'MesheryBroker', status: 'Connected' } });
     render(

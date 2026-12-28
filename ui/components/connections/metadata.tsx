@@ -211,7 +211,8 @@ export const formatBrokerConnections = (
   const totalClients = connections.totalClients ?? 0;
   const reachableReplicas = connections.reachableReplicas ?? 0;
   const desiredReplicas = connections.desiredReplicas ?? 0;
-  if (connections.partial) {
+  const isPartial = Boolean(connections.partial) || reachableReplicas < desiredReplicas;
+  if (isPartial) {
     if (reachableReplicas === 0) {
       return 'Unavailable';
     }

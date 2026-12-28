@@ -473,6 +473,21 @@ func TestBrokerConnectionSummary(t *testing.T) {
 		}
 	})
 
+	t.Run("derives partial when partial field is omitted from status.connections", func(t *testing.T) {
+		ctx := makeMachineCtx(makeBrokerCR(map[string]interface{}{
+			"totalClients":      int64(0),
+			"reachableReplicas": int64(0),
+			"desiredReplicas":   int64(3),
+		}))
+		got := h.brokerConnectionSummary(context.Background(), ctx)
+		if got == nil {
+			t.Fatal("expected non-nil BrokerConnectionSummary")
+		}
+		if got.Partial == nil || !*got.Partial {
+			t.Fatalf("expected derived Partial=true when reachableReplicas < desiredReplicas, got %v", got.Partial)
+		}
+	})
+
 	t.Run("nil connections when older operator omits status.connections", func(t *testing.T) {
 		ctx := makeMachineCtx(makeBrokerCR(nil))
 		if got := h.brokerConnectionSummary(context.Background(), ctx); got != nil {

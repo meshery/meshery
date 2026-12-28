@@ -438,8 +438,10 @@ var brokerGVR = schema.GroupVersionResource{
 }
 
 // brokerConnectionSummary reads status.connections from the meshery-broker CR
-// when available. Returns nil when the client is unavailable, the CR is absent,
-// or the deployed operator does not populate status.connections.
+// when available. Meshery Server always deploys the managed Broker CR as
+// "meshery-broker" in namespace "meshery" (matching models.controllersNamespace
+// and models.brokerCRName). Returns nil when the client is unavailable, the CR
+// is absent, or the deployed operator does not populate status.connections.
 func (h *Handler) brokerConnectionSummary(ctx context.Context, machinectx *kubernetes.MachineCtx) *system.BrokerConnectionSummary {
 	k8sClient := machinectx.Clientset()
 	if k8sClient == nil || k8sClient.DynamicKubeClient == nil {
@@ -479,6 +481,9 @@ func parseBrokerConnectionSummary(obj map[string]interface{}) *system.BrokerConn
 	if partial, hasPartial, err := unstructured.NestedBool(connMap, "partial"); err == nil && hasPartial {
 		p := partial
 		summary.Partial = &p
+	} else {
+		derived := summary.ReachableReplicas < summary.DesiredReplicas
+		summary.Partial = &derived
 	}
 	return summary
 }
