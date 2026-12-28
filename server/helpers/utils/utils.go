@@ -162,7 +162,7 @@ func writeSVGHelper(svgColor, svgWhite, svgComplete string, dirname, filename st
 	}()
 	if svgColor != "" {
 		path := filepath.Join(UI, dirname, "color")
-		err := os.MkdirAll(path, 0777)
+		err := os.MkdirAll(path, 0755)
 		if err != nil {
 			fmt.Println(err)
 			return
@@ -180,7 +180,7 @@ func writeSVGHelper(svgColor, svgWhite, svgComplete string, dirname, filename st
 
 	if svgWhite != "" {
 		path := filepath.Join(UI, dirname, "white")
-		err := os.MkdirAll(path, 0777)
+		err := os.MkdirAll(path, 0755)
 		if err != nil {
 			fmt.Println(err)
 			return
@@ -197,7 +197,7 @@ func writeSVGHelper(svgColor, svgWhite, svgComplete string, dirname, filename st
 	}
 	if svgComplete != "" {
 		path := filepath.Join(UI, dirname, "complete")
-		err := os.MkdirAll(path, 0777)
+		err := os.MkdirAll(path, 0755)
 		if err != nil {
 			fmt.Println(err)
 			return

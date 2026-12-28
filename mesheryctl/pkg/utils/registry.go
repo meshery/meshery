@@ -51,7 +51,7 @@ func GenerateMDXStyleDocs(model meshkitRegistryUtils.ModelCSV, components []mesh
 	modelName := utils.FormatName(model.Model)
 	// create dir for model
 	modelDir, _ := filepath.Abs(filepath.Join("../", modelPath, modelName))
-	err := os.MkdirAll(modelDir, 0777)
+	err := os.MkdirAll(modelDir, 0755)
 	if err != nil {
 		return err
 	}
@@ -59,14 +59,14 @@ func GenerateMDXStyleDocs(model meshkitRegistryUtils.ModelCSV, components []mesh
 	// create img for model
 	imgsOutputPath, _ := filepath.Abs(filepath.Join("../", imgPath))
 	imgDir := filepath.Join(imgsOutputPath, modelName)
-	err = os.MkdirAll(imgDir, 0777)
+	err = os.MkdirAll(imgDir, 0755)
 	if err != nil {
 		return err
 	}
 
 	// create dir for color model icons
 	iconsDir := filepath.Join(imgDir, "icons", "color")
-	err = os.MkdirAll(iconsDir, 0777)
+	err = os.MkdirAll(iconsDir, 0755)
 	if err != nil {
 		return err
 	}
@@ -78,7 +78,7 @@ func GenerateMDXStyleDocs(model meshkitRegistryUtils.ModelCSV, components []mesh
 
 	// create dir for white model icons
 	iconsDir = filepath.Join(modelDir, "icons", "white")
-	err = os.MkdirAll(iconsDir, 0777)
+	err = os.MkdirAll(iconsDir, 0755)
 	if err != nil {
 		return err
 	}
@@ -121,7 +121,7 @@ func GenerateJSStyleDocs(model meshkitRegistryUtils.ModelCSV, docsJSON string, c
 	imgsOutputPath, _ := filepath.Abs(filepath.Join("../", imgPath, modelName))
 	colorIconsDir := filepath.Join(imgsOutputPath, "icons", "color")
 	// create svg dir
-	err := os.MkdirAll(colorIconsDir, 0777)
+	err := os.MkdirAll(colorIconsDir, 0755)
 	if err != nil {
 		return "", err
 	}
@@ -135,7 +135,7 @@ func GenerateJSStyleDocs(model meshkitRegistryUtils.ModelCSV, docsJSON string, c
 	// create white dir for icons
 	whiteIconsDir := filepath.Join(imgsOutputPath, "icons", "white")
 	// create svg dir
-	err = os.MkdirAll(whiteIconsDir, 0777)
+	err = os.MkdirAll(whiteIconsDir, 0755)
 	if err != nil {
 		return "", err
 	}
@@ -149,7 +149,7 @@ func GenerateJSStyleDocs(model meshkitRegistryUtils.ModelCSV, docsJSON string, c
 	parts := strings.Split(modelPath, "meshery.io")
 	modelCollections := filepath.Join(parts[0], "meshery.io", "collections", "_models", modelName)
 
-	err = os.MkdirAll(modelCollections, 0777)
+	err = os.MkdirAll(modelCollections, 0755)
 	if err != nil {
 		return "", err
 	}
@@ -190,7 +190,7 @@ func GenerateMDStyleDocs(model meshkitRegistryUtils.ModelCSV, components []meshk
 	// dir for markdown
 	modelsOutputPath, _ := filepath.Abs(filepath.Join("../", modelPath))
 	mdDir := filepath.Join(modelsOutputPath) // path, "extensions", "models"
-	err := os.MkdirAll(mdDir, 0777)
+	err := os.MkdirAll(mdDir, 0755)
 	if err != nil {
 		return err
 	}
@@ -198,14 +198,14 @@ func GenerateMDStyleDocs(model meshkitRegistryUtils.ModelCSV, components []meshk
 	// dir for icons
 	imgsOutputPath, _ := filepath.Abs(filepath.Join("../", imgPath, modelName))
 	iconsDir := filepath.Join(imgsOutputPath)
-	err = os.MkdirAll(iconsDir, 0777)
+	err = os.MkdirAll(iconsDir, 0755)
 	if err != nil {
 		return err
 	}
 
 	// for color icons
 	colorIconsDir := filepath.Join(iconsDir, "icons", "color")
-	err = os.MkdirAll(colorIconsDir, 0777)
+	err = os.MkdirAll(colorIconsDir, 0755)
 	if err != nil {
 		return err
 	}
@@ -217,7 +217,7 @@ func GenerateMDStyleDocs(model meshkitRegistryUtils.ModelCSV, components []meshk
 
 	// for white icons
 	whiteIconsDir := filepath.Join(iconsDir, "icons", "white")
-	err = os.MkdirAll(whiteIconsDir, 0777)
+	err = os.MkdirAll(whiteIconsDir, 0755)
 	if err != nil {
 		return err
 	}
@@ -261,14 +261,14 @@ func GenerateIcons(model meshkitRegistryUtils.ModelCSV, components []meshkitRegi
 	// Dir for icons
 	imgsOutputPath, _ := filepath.Abs(filepath.Join("../", imgPath, modelName))
 	iconsDir := filepath.Join(imgsOutputPath)
-	err := os.MkdirAll(iconsDir, 0777)
+	err := os.MkdirAll(iconsDir, 0755)
 	if err != nil {
 		return err
 	}
 
 	// For color icons
 	colorIconsDir := filepath.Join(iconsDir, "icons", "color")
-	err = os.MkdirAll(colorIconsDir, 0777)
+	err = os.MkdirAll(colorIconsDir, 0755)
 	if err != nil {
 		return err
 	}
@@ -280,7 +280,7 @@ func GenerateIcons(model meshkitRegistryUtils.ModelCSV, components []meshkitRegi
 
 	// For white icons
 	whiteIconsDir := filepath.Join(iconsDir, "icons", "white")
-	err = os.MkdirAll(whiteIconsDir, 0777)
+	err = os.MkdirAll(whiteIconsDir, 0755)
 	if err != nil {
 		return err
 	}
