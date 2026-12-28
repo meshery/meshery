@@ -130,4 +130,18 @@ describe('useMeshModelComponents getComponentsFromModel', () => {
       'slow-model',
     ]);
   });
+
+  it('does not refetch when the same model version is requested again', async () => {
+    getVersionedComponentFromModel.mockResolvedValue(componentData('Kind'));
+
+    const { result } = renderHook(() => useMeshModelComponents());
+    await act(async () => {
+      await result.current.getComponentsFromModel('model', '1.0.0');
+    });
+    await act(async () => {
+      await result.current.getComponentsFromModel('model', '1.0.0');
+    });
+
+    expect(getVersionedComponentFromModel).toHaveBeenCalledTimes(1);
+  });
 });
