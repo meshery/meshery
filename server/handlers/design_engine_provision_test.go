@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"context"
+	"encoding/json"
 	"net"
 	"strings"
 	"sync/atomic"
@@ -245,5 +246,82 @@ func TestRejectAdapterComponentsForWait(t *testing.T) {
 	data.Pattern.Components = []*component.ComponentDefinition{local}
 	if err := sap.rejectAdapterComponentsForWait(data); err != nil {
 		t.Fatalf("rejectAdapterComponentsForWait with only local components: %v", err)
+	}
+}
+
+// A host persisted in the registry and read back has had its metadata through
+// JSON, so the port is a float64. Provision must dial it just like the int
+// built in memory.
+func TestProvisionReadsAdapterPortFromRegistryMetadata(t *testing.T) {
+	log, err := logger.New("provision-test", logger.Options{})
+	if err != nil {
+		t.Fatalf("failed to build a logger: %v", err)
+	}
+
+	adapter, host := startProvisionAdapter(t)
+	var provisioned atomic.Int32
+	adapter.onProvision = func() { provisioned.Add(1) }
+
+	raw, err := json.Marshal(host.Metadata)
+	if err != nil {
+		t.Fatalf("marshal host metadata: %v", err)
+	}
+	var decoded map[string]interface{}
+	if err := json.Unmarshal(raw, &decoded); err != nil {
+		t.Fatalf("unmarshal host metadata: %v", err)
+	}
+	if _, ok := decoded["port"].(float64); !ok {
+		t.Fatalf("port after JSON round-trip = %T, want float64", decoded["port"])
+	}
+	host.Metadata = decoded
+
+	comp := mutateTestComponent("workload", "Deployment")
+	comp.Model = &modelv1beta2.ModelDefinition{Name: "kubernetes"}
+	sap := &serviceActionProvider{log: log, userID: "user", patternName: "design"}
+	if _, err := sap.Provision(stages.CompConfigPair{
+		Component: *comp,
+		Hosts:     []connection.Connection{host},
+	}); err != nil {
+		t.Fatalf("Provision: %v", err)
+	}
+	if got := provisioned.Load(); got != 1 {
+		t.Errorf("the adapter was provisioned on %d time(s), want 1", got)
+	}
+}
+
+func TestAdapterHostPort(t *testing.T) {
+	tests := []struct {
+		name  string
+		value interface{}
+		want  int
+		err   bool
+	}{
+		{name: "int", value: 5432, want: 5432},
+		{name: "int32", value: int32(5432), want: 5432},
+		{name: "int64", value: int64(5432), want: 5432},
+		{name: "float64 from JSON", value: float64(5432), want: 5432},
+		{name: "zero port", value: float64(0), want: 0},
+		{name: "fractional", value: 5432.5, err: true},
+		{name: "negative", value: float64(-1), err: true},
+		{name: "too large", value: float64(65536), err: true},
+		{name: "string", value: "5432", err: true},
+		{name: "nil", value: nil, err: true},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := adapterHostPort(tc.value)
+			if tc.err {
+				if err == nil {
+					t.Fatalf("adapterHostPort(%v) = %d, want an error", tc.value, got)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("adapterHostPort(%v): %v", tc.value, err)
+			}
+			if got != tc.want {
+				t.Errorf("adapterHostPort(%v) = %d, want %d", tc.value, got, tc.want)
+			}
+		})
 	}
 }

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"net/url"
 	"slices"
@@ -771,7 +772,7 @@ func (sap *serviceActionProvider) Provision(ccp stages.CompConfigPair) ([]patter
 			return nil, fmt.Errorf("error execute operation on %v: %v", host, err)
 		}
 
-		hostPort, err := utils.Cast[int](_hostPort)
+		hostPort, err := adapterHostPort(_hostPort)
 		if err != nil {
 			return nil, fmt.Errorf("error execute operation on %v: %v", host, err)
 		}
@@ -788,6 +789,34 @@ func (sap *serviceActionProvider) Provision(ccp stages.CompConfigPair) ([]patter
 	}
 
 	return msgs, nil
+}
+
+// adapterHostPort coerces the port stored in an adapter host's metadata into
+// an int. In memory the port is an int, but metadata read back from the
+// registry has been through JSON and decodes to float64, so a plain
+// utils.Cast[int] rejects a port that was just persisted.
+func adapterHostPort(value interface{}) (int, error) {
+	switch port := value.(type) {
+	case int:
+		return port, nil
+	case int32:
+		return int(port), nil
+	case int64:
+		return int(port), nil
+	case float64:
+		if port != math.Trunc(port) || port < 0 || port > 65535 {
+			return 0, fmt.Errorf("port %v is not a valid TCP port", port)
+		}
+		return int(port), nil
+	case json.Number:
+		n, err := port.Int64()
+		if err != nil || n < 0 || n > 65535 {
+			return 0, fmt.Errorf("port %v is not a valid TCP port", port)
+		}
+		return int(n), nil
+	default:
+		return 0, fmt.Errorf("port %v (%T) is not a number", value, value)
+	}
 }
 
 // provisionOnAdapter provisions comp through one gRPC adapter, closing its client
