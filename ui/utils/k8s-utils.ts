@@ -329,7 +329,7 @@ export const getStatus = (status) => {
  */
 export function formatMemoryGiB(memory?: string | null): string {
   const quantity = memory?.trim();
-  if (!quantity || quantity.endsWith('B') || !QUANTITY_PATTERN.test(quantity)) {
+  if (!quantity || /^[+-]?(?:[0-9]+(?:[.][0-9]*)?|[.][0-9]+)Bi?$/.test(quantity) || !QUANTITY_PATTERN.test(quantity)) {
     return 'N/A';
   }
   const bytes = parseQuantityBytes(quantity);

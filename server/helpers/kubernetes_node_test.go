@@ -84,7 +84,7 @@ users:
 			hostName:          "node-with-proxy-version",
 			kubeletVersion:    "v1.31.2",
 			kubeProxyVersion:  "v1.30.9",
-			allocatableMemory: "16384000Ki",
+			allocatableMemory: "16000Mi",
 		},
 		{
 			hostName:         "node-without-proxy-version",
