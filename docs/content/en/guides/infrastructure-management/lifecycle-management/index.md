@@ -58,7 +58,7 @@ Every Connection kind is an integration, and every integration moves through the
 
 | Integration (kind) | State machine | What moves it |
 |---|---|---|
-| `kubernetes` | Kubernetes machine (`server/machines/kubernetes`) | Kubeconfig import, status changes, and background discovery. It adds the **Not Found** state, and **Connected** attaches the cluster's Operator, Broker, and MeshSync. |
+| `kubernetes` | Kubernetes machine (`server/machines/kubernetes`) | Kubeconfig import, status changes, and background reachability probing. It adds the **Not Found** state, and **Connected** attaches the cluster's Operator, Broker, and MeshSync. |
 | `grafana`, `prometheus` | Default machine (`server/machines`) | The [Connection Wizard]({{< ref "guides/infrastructure-management/registering-a-connection.md" >}}), or auto-registration from a Service that MeshSync discovers. **Registered** stores the Connection. The wizard then verifies the stored endpoint and credential before **Connected**, unless you skip verification; auto-registration checks the Service first. |
 | `artifacthub`, `github` | Default machine | The [Connection Wizard]({{< ref "guides/infrastructure-management/registering-a-connection.md" >}}). Neither **Registered** nor **Connected** runs a reachability probe. |
 | `meshery` | Self-transitioning | Meshery Server's own registration with a remote provider moves itself to a valid state. |
@@ -68,7 +68,7 @@ The set of kinds is registry-driven, not hard-coded: a registered connection def
 Two flows cut across kinds:
 
 - **Auto-registration.** MeshSync marks a discovered Kubernetes resource that a Connection can be made from - a Grafana or Prometheus `Service`, for example - with a `connection` capability. Meshery queues it and first checks that it can reach the service. A service that Meshery cannot reach is not saved, an existing Connection for it is left as it is, and no error notification is created: make the service reachable, or add it yourself with the Connection Wizard. For a reachable service, Meshery drives a Connection through `Discovered → Registered → Connected`. When a discovered Connection is saved again, its stored metadata is kept: pinned dashboards, and a URL you changed, which is also the URL Meshery checks. A Connection you moved to **Ignored**, **Disconnected**, **Maintenance** or **Deleted** keeps that status when its service is discovered again. After a successful upgrade, Meshery removes its inventory record (`KubernetesResource`) from the Kubernetes inventory. The Service in the cluster is not deleted.
-- **Background discovery.** On each request to `/api/system/sync`, Meshery re-runs discovery for connected Kubernetes contexts and re-probes Connections in **Not Found**, subject to the probe interval. A cluster that goes away and comes back can therefore move through the states without a manual reconnect.
+- **Background reachability probing.** On each request to `/api/system/sync`, Meshery probes connected Kubernetes contexts and re-probes Connections in **Not Found**, subject to the probe interval. A cluster that goes away and comes back can therefore move between **Not Found** and **Connected** without a manual reconnect.
 
 The next three sections follow a Kubernetes Connection end to end. The sections after them apply to every kind.
 
@@ -85,7 +85,7 @@ A Kubernetes Connection is both a Connection and the source of the resources Mes
    - **Discovered** resolves the server ID and version again, persists them, then sends `register`.
    - **Registered** pings the API server (`GET /livez`, one-second timeout), registers the cluster's Kubernetes components - its API groups and CRDs - into the [Registry]({{< ref "concepts/logical/registry.md" >}}), then sends `connect`.
    - **Connected** starts attaching the controllers helper, which starts the Operator, Broker, and MeshSync in operator mode, or the in-process MeshSync in embedded mode. Attachment is asynchronous; the Connection can reach Connected while setup is still pending or has failed. Selecting **Connected** directly as a status saves it without running the Registered `/livez` check, and initialization can fail before attachment starts.
-5. **Unreachable contexts.** When Meshery can build a client but the API server does not answer, the discovery step fails its server-ID lookup and the Connection moves to **Not Found**, where request-triggered discovery retries it. If Meshery cannot build a client for the context, the machine is not driven and the Connection stays in **Discovered** until a client exists.
+5. **Unreachable contexts.** When Meshery can build a client but the API server does not answer, the discovery step fails its server-ID lookup and the Connection moves to **Not Found**, where request-triggered reachability probing retries it. If Meshery cannot build a client for the context, the machine is not driven and the Connection stays in **Discovered** until a client exists.
 
 ```
 You / mesheryctl           Meshery Server                  Kubernetes API server
@@ -148,7 +148,7 @@ A Kubernetes Connection's state is stored as its **Status**. The [states diagram
 | **Ignored** | The Connection stays on record. Existing MeshSync data handlers keep running. | You set the status to Ignored. |
 | **Maintenance** | A Connection status, but not part of the Kubernetes machine. | Nothing: no Kubernetes transition enters it. |
 | **Disconnected** | Previously connected; MeshSync data handlers and controllers are torn down, and the cluster's Operator stays installed. | You disconnect the Connection. |
-| **Not Found** | A required Kubernetes API check failed (unreachable server, permission error, or failed ping or discovery). | The server-ID lookup, the registration `/livez` ping, or a `/api/system/sync` discovery fails. |
+| **Not Found** | A required Kubernetes API check failed (unreachable server, permission error, or failed ping or discovery). | The server-ID lookup, the registration `/livez` ping, or a `/api/system/sync` reachability probe fails. |
 | **Deleted** | Meshery starts disconnecting the cluster. On the local provider, a status change alone leaves the Connection and Kubernetes context records in place. | You choose **Delete**. |
 
 The Kubernetes state machine (`server/machines/kubernetes`) also handles internal events. For example, a failed check can move a Connection to **Not Found**. For the actions you can choose in the UI, see [Change a Connection's state](#change-a-connections-state).
