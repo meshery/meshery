@@ -85,6 +85,11 @@ registry_gaps:
       The EC2 Instance schema has an iamInstanceProfile field, but the selected Models define no
       Instance <-> InstanceProfile relationship, so the natural link for "assume a role through an
       instance profile" cannot be expected.
+  - intent: mrb-011
+    from: {model: aws-ec2-controller, kind: SecurityGroup}
+    to: {model: aws-ec2-controller, kind: SecurityGroup}
+    schema_field: configuration.spec.ingressRules._.userIDGroupPairs._.groupID
+    note: "The rule is an ingress rule on the database's group sourced from the application's group; no SecurityGroup <-> SecurityGroup relationship exists."
 
 intents:
   mrb-001:
@@ -221,9 +226,9 @@ intents:
     proposed_change: none
     decision_basis: contributor_proposal
     rationale: >-
-      The capability is the access rule between the database and the application's security group; both
-      are described as existing but both are endpoints of the only expressing relationship
-      (DBInstance -> SecurityGroup via vpcSecurityGroupIDs).
+      DBInstance -> SecurityGroup (hqxuo, vpcSecurityGroupIDs) only attaches a group to the database. It
+      stays expected as the attachment the access rule depends on, but it does not express the rule; the
+      rule itself (ingress from the application's group) is a Registry gap, see registry_gaps.
     existing_resources_kept:
       - kind: DBInstance
         why: endpoint of the expected relationship

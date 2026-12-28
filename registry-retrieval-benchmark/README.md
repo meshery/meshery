@@ -8,10 +8,8 @@ The benchmark lands in staged PRs (sequence below). The first added this
 README, the dataset schema, the version/snapshot policy, and ignore rules.
 The second added the Model selection config (`config/selection.yaml`), the
 Relationship exclusion manifest (`config/exclusions.yaml`), and the snapshot
-record (`data/snapshot.json`). The third adds the intent specifications
-(`config/intent_specs.yaml`) and ground-truth review metadata
-(`config/ground_truth_review.yaml`). Data, tooling, evaluation, and reports
-follow.
+record (`data/snapshot.json`). The third adds intent specs and ground-truth
+review metadata (`config/`). Data, tooling, evaluation, and reports follow.
 
 ## Why this directory is outside `models/`
 

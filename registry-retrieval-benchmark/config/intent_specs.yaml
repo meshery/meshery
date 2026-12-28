@@ -150,6 +150,7 @@ intents:
       - {model: aws-ec2-controller, kind: SecurityGroup}
     relationships:
       - {host: aws-rds-controller, from: aws-rds-controller.DBInstance, to: aws-ec2-controller.SecurityGroup}
+    notes: "DBInstance -> SecurityGroup only attaches the group; the ingress rule that admits the application's group is a Registry gap (see ground_truth_review.yaml)."
 
   - benchmark_id: mrb-012
     query: "Run a serverless function inside my VPC with controlled network access."
