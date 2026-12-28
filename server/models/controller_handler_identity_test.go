@@ -553,6 +553,96 @@ func TestAddMeshsyncDataHandlers_PartialIdentityDoesNotDowngradeRetry(t *testing
 	}
 }
 
+func TestAddMeshsyncDataHandlers_PartialCtrlIdentityWithFullerContext(t *testing.T) {
+	idA := core.Uuid(uuid.Must(uuid.NewV4()))
+	idB := core.Uuid(uuid.Must(uuid.NewV4()))
+	ctxNil := K8sContext{
+		ID:     "ctx-1",
+		Name:   "cluster-1",
+		Server: "https://cluster-1.example.invalid:6443",
+	}
+	ctxFull := K8sContext{
+		ID:                 "ctx-1",
+		Name:               "cluster-1",
+		Server:             "https://cluster-1.example.invalid:6443",
+		KubernetesServerID: &idA,
+	}
+	ctxB := K8sContext{
+		ID:                 "ctx-b",
+		Name:               "cluster-b",
+		ConnectionID:       "conn-1",
+		Server:             "https://cluster-b.example.invalid:6443",
+		KubernetesServerID: &idB,
+		Cluster: sql.Map{
+			"name":    "ctx-b",
+			"cluster": map[string]interface{}{"server": "https://cluster-b.example.invalid:6443"},
+		},
+		Auth: sql.Map{
+			"name": "user-ctx-b",
+			"user": map[string]interface{}{"token": "tok-b"},
+		},
+	}
+
+	t.Run("retry identity stays aligned with partial ctrlIdentity", func(t *testing.T) {
+		mch, broker, dialer := supervisedConnection(t)
+		broker.recreate(oldBrokerEndpoint, "")
+		mch.ctrlMu.Lock()
+		mch.ctxControllerIdentity = newControllerHandlerIdentity(ctxNil)
+		mch.ctrlMu.Unlock()
+
+		lifecycle, stop := context.WithCancel(context.Background())
+		defer stop()
+		mch.AddMeshsyncDataHandlers(WithLifecycleContext(context.Background(), lifecycle), ctxFull, uuid.Nil, uuid.Nil, nil)
+
+		mch.meshsyncMutex.Lock()
+		pending := mch.brokerStartupRetry
+		gotIdentity := pending.identity
+		mch.meshsyncMutex.Unlock()
+		if !gotIdentity.equal(newControllerHandlerIdentity(ctxNil)) {
+			t.Fatalf("pending identity = %+v, want %+v", gotIdentity, newControllerHandlerIdentity(ctxNil))
+		}
+
+		broker.recreate(oldBrokerEndpoint, "ready-token")
+		if mch.retryBrokerStartup(pending) {
+			t.Fatal("expected retryBrokerStartup aligned with partial ctrlIdentity to attach")
+		}
+		if opened := dialer.opened(); len(opened) != 1 {
+			t.Fatalf("expected 1 broker connection, got %d", len(opened))
+		}
+	})
+
+	t.Run("reattach stops diverged retry even when handlers were cleared", func(t *testing.T) {
+		mch, broker, _ := supervisedConnection(t)
+		mch.chartVersions = func(_, _ string) ([]string, error) {
+			return []string{"1.0.0"}, nil
+		}
+		mch.oprDepConfig.MesheryReleaseVersion = "1.0.0"
+		broker.recreate(oldBrokerEndpoint, "")
+		mch.ctrlMu.Lock()
+		mch.ctxControllerIdentity = newControllerHandlerIdentity(ctxNil)
+		mch.ctrlMu.Unlock()
+
+		lifecycle, stop := context.WithCancel(context.Background())
+		defer stop()
+		mch.AddMeshsyncDataHandlers(WithLifecycleContext(context.Background(), lifecycle), ctxNil, uuid.Nil, uuid.Nil, nil)
+
+		mch.meshsyncMutex.Lock()
+		pending := mch.brokerStartupRetry
+		pending.identity = newControllerHandlerIdentity(ctxFull)
+		mch.meshsyncMutex.Unlock()
+
+		mch.RemoveCtxControllerHandler(context.Background(), ctxNil.ID)
+		mch.AddCtxControllerHandlers(ctxB)
+
+		mch.meshsyncMutex.Lock()
+		after := mch.brokerStartupRetry
+		mch.meshsyncMutex.Unlock()
+		if after != nil || pending.ctx.Err() == nil {
+			t.Fatal("expected AddCtxControllerHandlers for cluster B to stop diverged retry after handler clear")
+		}
+	})
+}
+
 func TestAddCtxControllerHandlers_ResetsOperatorStatusOnForeignReplace(t *testing.T) {
 	log, err := logger.New("test", logger.Options{})
 	if err != nil {

@@ -299,7 +299,7 @@ func (mch *MesheryControllersHelper) reconcileBrokerStartupRetryIdentity(prevIde
 	mch.meshsyncMutex.Lock()
 	defer mch.meshsyncMutex.Unlock()
 	pending := mch.brokerStartupRetry
-	if pending == nil || pending.identity.equal(newIdentity) || (!prevIdentity.isEmpty() && !prevIdentity.equal(pending.identity)) {
+	if pending == nil || pending.identity.equal(newIdentity) {
 		return
 	}
 	if !prevIdentity.isEmpty() && prevIdentity.equal(pending.identity) &&
@@ -307,6 +307,12 @@ func (mch *MesheryControllersHelper) reconcileBrokerStartupRetryIdentity(prevIde
 		pending.identity.server == newIdentity.server &&
 		pending.identity.serverID == nil && newIdentity.serverID != nil {
 		pending.identity = newIdentity
+		return
+	}
+	mch.ctrlMu.RLock()
+	currentIdentity := mch.ctxControllerIdentity
+	mch.ctrlMu.RUnlock()
+	if !currentIdentity.isEmpty() && !newIdentity.equal(currentIdentity) {
 		return
 	}
 	mch.stopBrokerStartupRetryLocked()

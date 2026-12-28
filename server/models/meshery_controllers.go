@@ -558,9 +558,8 @@ func (mch *MesheryControllersHelper) AddMeshsyncDataHandlers(ctx context.Context
 			return mch
 		}
 		if handlersAttached && !ctrlIdentity.isEmpty() {
-			retryIdentity = retryIdentity.enrichFrom(ctrlIdentity)
-		}
-		if mch.brokerStartupRetry != nil && mch.brokerStartupRetry.identity.matches(k8scontext) {
+			retryIdentity = ctrlIdentity
+		} else if mch.brokerStartupRetry != nil && mch.brokerStartupRetry.identity.matches(k8scontext) {
 			retryIdentity = retryIdentity.enrichFrom(mch.brokerStartupRetry.identity)
 		}
 	}
@@ -1509,7 +1508,7 @@ func (mch *MesheryControllersHelper) AddCtxControllerHandlers(ctx K8sContext) *M
 		// version".
 		mch.attachedOperatorChartVersion = ""
 		mch.ctrlMu.Unlock()
-		if prevHandlers != nil && !prevIdentity.equal(newIdentity) {
+		if !prevIdentity.equal(newIdentity) {
 			mch.reconcileBrokerStartupRetryIdentity(prevIdentity, newIdentity)
 		}
 		return mch
@@ -1536,7 +1535,7 @@ func (mch *MesheryControllersHelper) AddCtxControllerHandlers(ctx K8sContext) *M
 	mch.ctxControllerIdentity = newIdentity
 	mch.attachedOperatorChartVersion = depConfig.MesheryReleaseVersion
 	mch.ctrlMu.Unlock()
-	if prevHandlers != nil && !prevIdentity.equal(newIdentity) {
+	if !prevIdentity.equal(newIdentity) {
 		mch.reconcileBrokerStartupRetryIdentity(prevIdentity, newIdentity)
 	}
 	mch.setOperatorChartError(nil)
