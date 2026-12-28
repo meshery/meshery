@@ -2,6 +2,7 @@ package connections
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
 )
 
@@ -181,6 +182,91 @@ func TestCreateConnectionArgs(t *testing.T) {
 			err := createConnectionCmd.Args(createConnectionCmd, tt.args)
 			if (err != nil) != tt.wantErr {
 				t.Fatalf("Args() error = %v, wantErr = %v", err, tt.wantErr)
+			}
+		})
+	}
+}
+
+func TestRegisterEKSContext(t *testing.T) {
+	const requested = "arn:aws:eks:us-east-1:123456789012:cluster/test"
+
+	tests := []struct {
+		name         string
+		requested    string
+		contexts     []string
+		connectionID string
+		wantError    string
+		wantRegister bool
+	}{
+		{
+			name:         "requested context registered",
+			requested:    requested,
+			contexts:     []string{"unrelated", requested},
+			connectionID: "connection-123",
+			wantRegister: true,
+		},
+		{
+			name:      "requested context skipped",
+			requested: requested,
+			contexts:  []string{"unrelated"},
+			wantError: "not available",
+		},
+		{
+			name:      "no available contexts",
+			requested: requested,
+			wantError: "not available",
+		},
+		{
+			name:         "registration not confirmed",
+			requested:    requested,
+			contexts:     []string{requested},
+			wantRegister: true,
+			wantError:    "did not confirm registration",
+		},
+		{
+			name:      "missing current context",
+			wantError: "no current context",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			registered := false
+
+			discover := func(string) ([]string, error) {
+				return tt.contexts, nil
+			}
+
+			register := func(_, context string) (string, error) {
+				registered = true
+
+				if context != requested {
+					t.Fatalf("unexpected registered context: %q", context)
+				}
+
+				return tt.connectionID, nil
+			}
+
+			id, err := registerEKSContext(
+				"kubeconfig.yaml",
+				tt.requested,
+				discover,
+				register,
+			)
+
+			if tt.wantError != "" {
+				if err == nil ||
+					!strings.Contains(err.Error(), tt.wantError) {
+					t.Fatalf("expected error containing %q, got %v",
+						tt.wantError, err)
+				}
+			} else if err != nil || id != tt.connectionID {
+				t.Fatalf("unexpected result: id=%q err=%v", id, err)
+			}
+
+			if registered != tt.wantRegister {
+				t.Fatalf("registered=%v, want %v",
+					registered, tt.wantRegister)
 			}
 		})
 	}

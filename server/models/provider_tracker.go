@@ -55,6 +55,12 @@ func NewProviderTracker(providers map[string]Provider, log logger.Handler) *Prov
 		subs:      map[chan ProviderStatusEvent]struct{}{},
 	}
 	for key, p := range providers {
+		if isNilProviderValue(p) {
+			if log != nil {
+				log.Warnf("provider %q is nil and is not tracked", key)
+			}
+			continue
+		}
 		status := ProviderStatusOnline
 		if p.GetProviderType() == RemoteProviderType {
 			status = ProviderStatusChecking
@@ -173,6 +179,9 @@ func (t *ProviderTracker) VerifyAll(ctx context.Context) {
 	}
 	work := make([]item, 0, len(t.providers))
 	for k, p := range t.providers {
+		if isNilProviderValue(p) {
+			continue
+		}
 		work = append(work, item{k, p})
 	}
 	t.mu.RUnlock()

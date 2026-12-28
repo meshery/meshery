@@ -22,6 +22,6 @@ dependencies:
   version: 0.7.0
 - name: meshery-operator
   repository: file://../meshery-operator
-  version: 1.0.6
-digest: sha256:0e11cf9f75ad13714dbf2b3659fca3dfeb291622e6548cf772e35b866f8cecd4
-generated: "2026-10-19T18:50:32.608391303Z"
+  version: 1.0.7
+digest: sha256:4d7026e95a2ebcdc81fcc8881409a60474e70ffc5348f31d90217c6c9e9d6c01
+generated: "2026-12-20T21:47:52.281911918+05:30"

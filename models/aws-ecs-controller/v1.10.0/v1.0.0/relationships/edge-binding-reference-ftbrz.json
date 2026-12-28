@@ -51,7 +51,7 @@
         "to": [
           {
             "id": null,
-            "kind": "TaskDefinition",
+            "kind": "Taskdefination",
             "match": {},
             "match_strategy_matrix": null,
             "model": {

@@ -25,13 +25,11 @@ setup() {
   assert_output --partial "Invalid value for --file '$TESTDATA_DIR/nonexistent.yaml'"
 }
 
-@test "given an invalid source type when mesheryctl design deploy --file file-path --source invalid-source-type then an error message is displayed" {
+@test "given an ignored source type when mesheryctl design deploy --file file-path --source invalid-source-type then design is deployed with a deprecation message" {
   run $MESHERYCTL_BIN design deploy -f "$SHARED_FIXTURES_DIR/nginx.yaml" -s "InvalidSourceType"
 
-  assert_failure
-  assert_output --partial "Invalid value for --source-type 'InvalidSourceType'"
-  assert_output --partial "Invalid flag(s) provided"
-  assert_output --partial "Provide valid flag value and try again"
+  assert_success
+  assert_output --partial "Flag --source-type has been deprecated"
 }
 
 @test "given no required flags when mesheryctl design deploy then an appropriate error is displayed" {

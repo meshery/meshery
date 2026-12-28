@@ -5,6 +5,7 @@ import { iconMedium } from '../../css/icons.styles';
 
 import { Keys } from '@meshery/schemas/permissions';
 import FormatConnectionMetadata from './metadata';
+import type { ConnectionMetadataMap } from '@/utils/fallback';
 import type { ConnectionRow, ExpansionFlags, SelectedRows } from './ConnectionTable.types';
 
 type UseConnectionTableOptionsArgs = {
@@ -20,6 +21,7 @@ type UseConnectionTableOptionsArgs = {
   columns: Array<{ name: string }>;
   filteredConnections: ConnectionRow[];
   meshsyncControllerState: unknown;
+  connectionMetadataState?: ConnectionMetadataMap;
   selectedConnectionId?: string;
   updateUrlWithConnectionId?: (connectionId: string) => void;
   expansionFlags: React.MutableRefObject<ExpansionFlags>;
@@ -39,6 +41,7 @@ export const useConnectionTableOptions = ({
   columns,
   filteredConnections,
   meshsyncControllerState,
+  connectionMetadataState,
   selectedConnectionId,
   updateUrlWithConnectionId,
   expansionFlags,
@@ -176,6 +179,7 @@ export const useConnectionTableOptions = ({
                         <FormatConnectionMetadata
                           connection={connection}
                           meshsyncControllerState={meshsyncControllerState}
+                          connectionMetadataState={connectionMetadataState}
                         />
                       </ContentContainer>
                     </Grid2>
@@ -190,6 +194,7 @@ export const useConnectionTableOptions = ({
     [
       columns,
       expansionFlags,
+      connectionMetadataState,
       filteredConnections,
       handleDeleteConnections,
       meshsyncControllerState,

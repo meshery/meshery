@@ -56,8 +56,15 @@ function getRawResultUrl(rawdata) {
   return rawResult?.runnerResults?.URL || rawResult?.runner_results?.URL;
 }
 
+const LABEL_DELIMITER = ' -_- ';
+
+// The server joins labels as "<name> -_- <url>". Only the name can contain the
+// delimiter, so split on the last one.
 function getLabels(res) {
-  return res.Labels?.split(' -_- ') || [];
+  const labels = res.Labels;
+  if (!labels) return [];
+  const end = labels.lastIndexOf(LABEL_DELIMITER);
+  return end < 0 ? [labels] : [labels.slice(0, end), labels.slice(end + LABEL_DELIMITER.length)];
 }
 
 function formatErrorRate(res, noErrors: string): string {
@@ -664,7 +671,8 @@ export function makeMultiChart(rawdata, results) {
     options: {
       responsive: true,
       maintainAspectRatio: false,
-      metadata: results?.metadata,
+      // rawdata describes only one result, so each result uses its own labels.
+      metadata: results.map((res) => getMetadata(undefined, res)),
       title: {
         display: true,
         fontStyle: 'normal',
@@ -705,18 +713,8 @@ export function makeMultiChart(rawdata, results) {
 
   const multiLabel = (res) => {
     var l = formatDate(res.StartTime);
-    if (res.Labels !== '') {
-      if (res.Labels.indexOf(' -_- ') > -1) {
-        const ls = res.Labels.split('-_-'); // trying to match this with server side in fortio.go
-        if (ls.length > 0) {
-          l += ' - ' + ls[0];
-        } else {
-          l += ' - ' + res.Labels;
-        }
-      } else {
-        l += ' - ' + res.Labels;
-      }
-    }
+    const [name] = getLabels(res);
+    if (name) l += ' - ' + name;
     return label_trunc(l);
   };
 

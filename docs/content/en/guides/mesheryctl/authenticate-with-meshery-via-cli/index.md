@@ -4,7 +4,7 @@ categories: [mesheryctl]
 description: Log in to Meshery Server from mesheryctl and get an authentication token.
 ---
 
-`mesheryctl` needs a token to call Meshery Server on your behalf. Run `mesheryctl system login` to get one. Meshery Server must be running first, so start it with `mesheryctl system start` if it is not.
+`mesheryctl` needs a token to call Meshery Server on your behalf. Run `mesheryctl system login` to get one. Meshery Server must be running first, so start it with `mesheryctl system start` if it is not. Login uses the endpoint of the current context and does not need access to Docker or Kubernetes. If that endpoint cannot be reached, `mesheryctl` reports the endpoint it tried. Start the server or correct the context's endpoint, then run `mesheryctl system check`.
 
 ## Log in from a machine with a browser
 
@@ -85,7 +85,9 @@ mesheryctl system signup -p Meshery
 
 The token is a Layer5 Cloud API token that Cloud names after the client, `mesheryctl`. The sign-up contract does not set an expiry for it: a Cloud API token expires only if it carries an `expiresAt`, and one without it never expires. Cloud API tokens can be revoked; manage your tokens on the Cloud [tokens page](https://cloud.meshery.io/security/tokens). `mesheryctl system logout` only empties the local token file; it does not revoke the token.
 
-If an account already exists for the email address, the command stops and tells you to run `mesheryctl system login`. If the command stops after the code was sent, finish through the link in the verification email and then run `mesheryctl system login`; starting `signup` again for the same address is refused.
+If an account already exists for the email address, the command stops and tells you to run `mesheryctl system login`. If the interactive command stops after the code was sent, finish through the link in the verification email and then run `mesheryctl system login`; starting `signup` again for the same address is refused.
+
+For non-interactive scripts or automation, use the split-step subcommands [`mesheryctl system signup start`]({{< ref "reference/mesheryctl/system/signup/start.md" >}}) (which accepts `--password-file` or `--password-stdin` and `-o json`), [`verify`]({{< ref "reference/mesheryctl/system/signup/verify.md" >}}), and [`resend`]({{< ref "reference/mesheryctl/system/signup/resend.md" >}}). See the [`mesheryctl system signup` reference]({{< ref "reference/mesheryctl/system/signup/_index.md" >}}) for all flags and examples.
 
 ## Log out
 

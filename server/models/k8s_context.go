@@ -111,18 +111,16 @@ type KubeconfigDiscovery struct {
 // Remote providers now return connections directly, but Meshery still expects K8sContext shapes in a few APIs.
 // token is the user auth token
 func K8sContextFromConnection(provider Provider, token string, connection *connections.Connection) (K8sContext, error) {
+	return K8sContextFromConnectionWithCredentials(provider, token, connection, true)
+}
+
+// K8sContextFromConnectionWithCredentials converts a kubernetes connection into a K8sContext.
+// When withCredentials is false, only connection metadata is converted and credentials
+// are neither fetched nor validated.
+func K8sContextFromConnectionWithCredentials(provider Provider, token string, connection *connections.Connection, withCredentials bool) (K8sContext, error) {
 	ctx := K8sContext{}
 	if connection == nil {
 		return ctx, fmt.Errorf("failed to convert connection to k8s context: connection is nil")
-	}
-
-	if connection.CredentialID == nil {
-		return ctx, fmt.Errorf("failed to convert connection to k8s context: missing credential_id")
-	}
-
-	credential, _, err := provider.GetCredentialByID(token, *connection.CredentialID)
-	if err != nil {
-		return ctx, fmt.Errorf("failed to convert connection to k8s context: failed to fetch credential: %w", err)
 	}
 
 	data, err := json.Marshal(connection.Metadata)
@@ -134,6 +132,24 @@ func K8sContextFromConnection(provider Provider, token string, connection *conne
 	}
 
 	ctx.ConnectionID = connection.ID.String()
+	ctx.CreatedAt = &connection.CreatedAt
+	ctx.UpdatedAt = &connection.UpdatedAt
+
+	// Metadata-only callers (context deletion snapshot) must not depend on the
+	// credential: a missing or unsafe one cannot block unrelated work.
+	if !withCredentials {
+		return ctx, nil
+	}
+
+	if connection.CredentialID == nil {
+		return ctx, fmt.Errorf("failed to convert connection to k8s context: missing credential_id")
+	}
+
+	credential, _, err := provider.GetCredentialByID(token, *connection.CredentialID)
+	if err != nil {
+		return ctx, fmt.Errorf("failed to convert connection to k8s context: failed to fetch credential: %w", err)
+	}
+
 	// Kubernetes credentials are persisted with the secret map as the payload
 	// ({auth, cluster}), while the credential form writes a double-nested wrapper
 	// one level up. CredentialPayload unwraps both to the payload. The form's
@@ -150,8 +166,6 @@ func K8sContextFromConnection(provider Provider, token string, connection *conne
 	if fields := UntrustedKubeCredentialFields(ctx.Auth, ctx.Cluster); len(fields) > 0 {
 		return K8sContext{}, ErrUnsafeKubeCredential(fields)
 	}
-	ctx.CreatedAt = &connection.CreatedAt
-	ctx.UpdatedAt = &connection.UpdatedAt
 
 	return ctx, nil
 }
@@ -972,9 +986,7 @@ func meshSyncResourceChildModels() []any {
 
 // DeleteMeshSyncResourceByID removes one MeshSync resource and every child row
 // that shares its id, in a single transaction. It reports whether the resource
-// existed; when it did not, nothing is deleted. Leaving the children behind would
-// orphan them, and because MeshSync ids are deterministic they would reattach to
-// the resource the next time it is discovered.
+// was deleted. If the resource row is absent, child rows are left intact.
 //
 // The children are deleted before the parent, as in
 // FlushMeshSyncResourcesForCluster: their foreign keys are ON DELETE SET NULL on
@@ -982,18 +994,25 @@ func meshSyncResourceChildModels() []any {
 // always enforces foreign keys, and nulls the child ids on SQLite when foreign
 // keys are enabled.
 func DeleteMeshSyncResourceByID(db *database.Handler, id string) (bool, error) {
+	return deleteMeshSyncResourceByID(db, id, false)
+}
+
+func deleteMeshSyncResourceByID(db *database.Handler, id string, deleteOrphans bool) (bool, error) {
 	if db == nil || db.DB == nil {
 		return false, ErrEmptyMeshSyncHandler()
 	}
 
+	parentDisappeared := stderrors.New("MeshSync resource disappeared during deletion")
 	deleted := false
 	err := db.Transaction(func(tx *gorm.DB) error {
-		var exists int64
-		if err := tx.Model(&meshsyncmodel.KubernetesResource{}).Where("id = ?", id).Count(&exists).Error; err != nil {
-			return err
-		}
-		if exists == 0 {
-			return nil
+		if !deleteOrphans {
+			var exists int64
+			if err := tx.Model(&meshsyncmodel.KubernetesResource{}).Where("id = ?", id).Count(&exists).Error; err != nil {
+				return err
+			}
+			if exists == 0 {
+				return nil
+			}
 		}
 		for _, child := range meshSyncResourceChildModels() {
 			if err := tx.Where("id = ?", id).Delete(child).Error; err != nil {
@@ -1005,8 +1024,14 @@ func DeleteMeshSyncResourceByID(db *database.Handler, id string) (bool, error) {
 			return res.Error
 		}
 		deleted = res.RowsAffected > 0
+		if !deleted && !deleteOrphans {
+			return parentDisappeared
+		}
 		return nil
 	})
+	if err == parentDisappeared {
+		return false, nil
+	}
 	if err != nil {
 		return false, err
 	}
@@ -1015,24 +1040,24 @@ func DeleteMeshSyncResourceByID(db *database.Handler, id string) (bool, error) {
 
 // RedactCredentials removes sensitive client authentication data and cluster
 // secrets in-place, while preserving context identifiers and public endpoint metadata.
-func (c *K8sContext) RedactCredentials() {
-	if c == nil {
+func (kc *K8sContext) RedactCredentials() {
+	if kc == nil {
 		return
 	}
-	c.Auth = sql.Map{}
-	c.Cluster = sql.Map{}
+	kc.Auth = sql.Map{}
+	kc.Cluster = sql.Map{}
 }
 
 // Redacted returns a shallow copy of the context with sensitive credentials
 // redacted, preserving context identifiers and public endpoint metadata.
-func (c *K8sContext) Redacted() K8sContext {
-	if c == nil {
+func (kc *K8sContext) Redacted() K8sContext {
+	if kc == nil {
 		return K8sContext{
 			Auth:    sql.Map{},
 			Cluster: sql.Map{},
 		}
 	}
-	cp := *c
+	cp := *kc
 	cp.RedactCredentials()
 	return cp
 }

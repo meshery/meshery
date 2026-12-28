@@ -80,8 +80,9 @@ func validTime(s string) error {
 	return nil
 }
 
-// schemePrefix matches the scheme that an absolute URI starts with.
-var schemePrefix = regexp.MustCompile(`^[^:]+:`)
+// schemePrefix matches the RFC 3986 §3.1 scheme that an absolute URI starts with:
+// ALPHA *( ALPHA / DIGIT / "+" / "-" / "." ) followed by ":".
+var schemePrefix = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9+.-]*:`)
 
 func validURI(s string) error {
 	if _, err := url.Parse(s); err != nil {

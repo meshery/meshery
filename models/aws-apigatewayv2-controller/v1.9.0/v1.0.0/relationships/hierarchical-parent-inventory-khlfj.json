@@ -30,7 +30,7 @@
         "from": [
           {
             "id": null,
-            "kind": "API",
+            "kind": "Api",
             "match": {
               "from": [
                 {
@@ -105,7 +105,7 @@
               "to": [
                 {
                   "id": null,
-                  "kind": "API",
+                  "kind": "Api",
                   "mutatorRef": [
                     [
                       "displayName"

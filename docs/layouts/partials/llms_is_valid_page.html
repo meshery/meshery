@@ -1,0 +1,51 @@
+{{- /*
+  Overrides the include/exclude matcher that layer5io/docs defines inline in
+  layouts/index.llms (index.llmsfull calls it through
+  llms_full_is_valid_page.html). The rules are the module's, except that the
+  page URL and every pattern are first made relative to the site's base
+  path. Exclusions such as "/search/" in hugo.toml then also match when the
+  site is built under a sub-path, as PR previews are. With the base URL at a
+  domain root, as in production, nothing is rewritten and the result is the
+  module's.
+
+  Context: dict of url (a RelPermalink), includeList, excludeList.
+*/ -}}
+{{- $base := site.Home.RelPermalink -}}
+{{- $includeList := slice -}}
+{{- $excludeList := slice -}}
+{{- range $list, $patterns := dict "include" (.includeList | default slice) "exclude" (.excludeList | default slice) -}}
+  {{- range $patterns -}}
+    {{- $p := . -}}
+    {{- if and (ne $base "/") (strings.HasPrefix $p $base) -}}
+      {{- $p = printf "/%s" (strings.TrimPrefix $base $p) -}}
+    {{- end -}}
+    {{- if eq $list "include" -}}
+      {{- $includeList = $includeList | append $p -}}
+    {{- else -}}
+      {{- $excludeList = $excludeList | append $p -}}
+    {{- end -}}
+  {{- end -}}
+{{- end -}}
+{{- $url := .url -}}
+{{- if and (ne $base "/") (strings.HasPrefix $url $base) -}}
+  {{- $url = printf "/%s" (strings.TrimPrefix $base $url) -}}
+{{- end -}}
+
+{{- /* From here on, the module's matching rules unchanged. */ -}}
+{{- $isIncluded := false -}}
+{{- if eq (len $includeList) 0 }}{{ $isIncluded = true }}{{ else -}}
+{{- range $includeList -}}
+  {{- if strings.HasSuffix . "/**" }}{{ if strings.HasPrefix $url (strings.TrimSuffix "/**" .) }}{{ $isIncluded = true }}{{ end -}}
+  {{- else if strings.HasSuffix . "/*" }}{{ $dir := strings.TrimSuffix "*" . }}{{ if and (strings.HasPrefix $url $dir) (ne $url $dir) (not (strings.Contains (strings.TrimSuffix "/" (strings.TrimPrefix $dir $url)) "/")) }}{{ $isIncluded = true }}{{ end -}}
+  {{- else }}{{ if eq $url . }}{{ $isIncluded = true }}{{ end -}}
+  {{- end -}}
+{{- end -}}
+{{- end -}}
+{{- $isExcluded := false -}}
+{{- range $excludeList -}}
+  {{- if strings.HasSuffix . "/**" }}{{ if strings.HasPrefix $url (strings.TrimSuffix "/**" .) }}{{ $isExcluded = true }}{{ end -}}
+  {{- else if strings.HasSuffix . "/*" }}{{ $dir := strings.TrimSuffix "*" . }}{{ if and (strings.HasPrefix $url $dir) (ne $url $dir) (not (strings.Contains (strings.TrimSuffix "/" (strings.TrimPrefix $dir $url)) "/")) }}{{ $isExcluded = true }}{{ end -}}
+  {{- else }}{{ if eq $url . }}{{ $isExcluded = true }}{{ end -}}
+  {{- end -}}
+{{- end -}}
+{{- return (and $isIncluded (not $isExcluded)) -}}

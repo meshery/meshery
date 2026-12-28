@@ -17,10 +17,12 @@ import (
 	"time"
 
 	"github.com/gofrs/uuid"
+	"github.com/gorilla/mux"
 	"github.com/meshery/meshery/server/meshes"
 	"github.com/meshery/meshery/server/models"
 	"github.com/meshery/meshery/server/models/httputil"
 	"github.com/meshery/meshkit/database"
+	meshkiterrors "github.com/meshery/meshkit/errors"
 	"github.com/meshery/meshkit/logger"
 	"github.com/meshery/meshkit/models/events"
 	_events "github.com/meshery/meshkit/utils/events"
@@ -39,6 +41,15 @@ type markAllEventsReadErrorProvider struct {
 }
 
 func (p *markAllEventsReadErrorProvider) MarkAllEventsRead(context.Context, string, core.Uuid) error {
+	return p.err
+}
+
+type updateEventStatusErrorProvider struct {
+	*models.DefaultLocalProvider
+	err error
+}
+
+func (p *updateEventStatusErrorProvider) UpdateEventStatus(string, core.Uuid, string) error {
 	return p.err
 }
 
@@ -266,6 +277,88 @@ func TestMarkAllEventsReadRejectsMissingDependencies(t *testing.T) {
 
 			if recorder.Code != http.StatusInternalServerError {
 				t.Fatalf("status = %d, want 500; body=%s", recorder.Code, recorder.Body.String())
+			}
+		})
+	}
+}
+
+func TestUpdateEventStatusRespondsNotFoundOnlyForMissingEvent(t *testing.T) {
+	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+	if err != nil {
+		t.Fatalf("failed to open in-memory database: %v", err)
+	}
+	if err := db.AutoMigrate(&events.Event{}); err != nil {
+		t.Fatalf("failed to migrate event schema: %v", err)
+	}
+	seeded := events.Event{Status: events.Unread}
+	if err := db.Create(&seeded).Error; err != nil {
+		t.Fatalf("failed to seed event: %v", err)
+	}
+
+	provider := &models.DefaultLocalProvider{
+		EventsPersister: &models.EventsPersister{DB: &database.Handler{DB: db}},
+	}
+	handler := &Handler{log: newTestLogger(t)}
+
+	tests := []struct {
+		name       string
+		eventID    core.Uuid
+		wantStatus int
+	}{
+		{name: "missing event", eventID: uuid.Must(uuid.NewV4()), wantStatus: http.StatusNotFound},
+		{name: "existing event", eventID: seeded.ID, wantStatus: http.StatusOK},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			id := tc.eventID.String()
+			req := httptest.NewRequest(http.MethodPut, "/api/system/events/status/"+id, strings.NewReader(`{"status":"read"}`))
+			req = mux.SetURLVars(req, map[string]string{"id": id})
+			recorder := httptest.NewRecorder()
+
+			handler.UpdateEventStatus(recorder, req, nil, &models.User{}, provider)
+
+			if recorder.Code != tc.wantStatus {
+				t.Fatalf("status = %d, want %d; body=%s", recorder.Code, tc.wantStatus, recorder.Body.String())
+			}
+		})
+	}
+}
+
+func TestUpdateEventStatusPropagatesProviderStatus(t *testing.T) {
+	tests := []struct {
+		name        string
+		providerErr error
+		wantStatus  int
+	}{
+		{
+			name:        "remote unauthorized",
+			providerErr: models.ErrPost(stderrors.New("unauthorized"), "event status", http.StatusUnauthorized),
+			wantStatus:  http.StatusUnauthorized,
+		},
+		{
+			name:        "error without a status",
+			providerErr: stderrors.New("database unavailable"),
+			wantStatus:  http.StatusInternalServerError,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			provider := &updateEventStatusErrorProvider{
+				DefaultLocalProvider: &models.DefaultLocalProvider{},
+				err:                  tc.providerErr,
+			}
+			handler := &Handler{log: newTestLogger(t)}
+			id := uuid.Must(uuid.NewV4()).String()
+			req := httptest.NewRequest(http.MethodPut, "/api/system/events/status/"+id, strings.NewReader(`{"status":"read"}`))
+			req = mux.SetURLVars(req, map[string]string{"id": id})
+			recorder := httptest.NewRecorder()
+
+			handler.UpdateEventStatus(recorder, req, nil, &models.User{}, provider)
+
+			if recorder.Code != tc.wantStatus {
+				t.Fatalf("status = %d, want %d; body=%s", recorder.Code, tc.wantStatus, recorder.Body.String())
 			}
 		})
 	}
@@ -695,6 +788,8 @@ type eventsSpyProvider struct {
 
 	lastUserID core.Uuid
 	lastSysID  core.Uuid
+
+	getEventsFn func(token string, filter *events.EventsFilter, page int, userID core.Uuid, sysID core.Uuid) (*models.EventsResponse, error)
 }
 
 // newEventsSpyProvider instantiates a new eventsSpyProvider with an embedded DefaultLocalProvider.
@@ -708,6 +803,9 @@ func (s *eventsSpyProvider) GetEvents(token string, filter *events.EventsFilter,
 	s.getEventsCalled.Store(true)
 	s.lastUserID = userID
 	s.lastSysID = sysID
+	if s.getEventsFn != nil {
+		return s.getEventsFn(token, filter, page, userID, sysID)
+	}
 	return &models.EventsResponse{Events: []*events.Event{}}, nil
 }
 
@@ -902,6 +1000,48 @@ func TestUpdateEventStatus_MissingStatus(t *testing.T) {
 	}
 }
 
+// TestUpdateEventStatus_UnsupportedStatus verifies that UpdateEventStatus returns
+// 400 and saves nothing when the status is neither "read" nor "unread".
+func TestUpdateEventStatus_UnsupportedStatus(t *testing.T) {
+	h := &Handler{log: newTestLogger(t)}
+	spy := newEventsSpyProvider()
+	eventID := uuid.Must(uuid.NewV4()).String()
+	req := httptest.NewRequest(http.MethodPut, "/api/system/events/status/"+eventID, bytes.NewBufferString(`{"status":"banana"}`))
+	req = mux.SetURLVars(req, map[string]string{"id": eventID})
+	rec := httptest.NewRecorder()
+
+	h.UpdateEventStatus(rec, req, nil, nil, spy)
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 for unsupported status, got %d (body=%q)", rec.Code, rec.Body.String())
+	}
+	if spy.updateEventStatusCalled.Load() {
+		t.Fatal("provider.UpdateEventStatus should not be called on unsupported status")
+	}
+}
+
+// TestUpdateEventStatus_SupportedStatuses verifies that both statuses understood
+// by the read/unread filters are forwarded to the provider.
+func TestUpdateEventStatus_SupportedStatuses(t *testing.T) {
+	for _, status := range []string{"read", "unread"} {
+		t.Run(status, func(t *testing.T) {
+			h := &Handler{log: newTestLogger(t)}
+			spy := newEventsSpyProvider()
+			eventID := uuid.Must(uuid.NewV4()).String()
+			req := httptest.NewRequest(http.MethodPut, "/api/system/events/status/"+eventID, bytes.NewBufferString(fmt.Sprintf(`{"status":%q}`, status)))
+			req = mux.SetURLVars(req, map[string]string{"id": eventID})
+			rec := httptest.NewRecorder()
+
+			h.UpdateEventStatus(rec, req, nil, nil, spy)
+			if rec.Code != http.StatusOK {
+				t.Fatalf("expected 200 for %q, got %d (body=%q)", status, rec.Code, rec.Body.String())
+			}
+			if !spy.updateEventStatusCalled.Load() {
+				t.Fatalf("provider.UpdateEventStatus should be called for %q", status)
+			}
+		})
+	}
+}
+
 // TestBulkUpdateEventStatus_NilProvider verifies that BulkUpdateEventStatus returns 500 when provider is nil.
 func TestBulkUpdateEventStatus_NilProvider(t *testing.T) {
 	h := &Handler{log: newTestLogger(t)}
@@ -945,6 +1085,24 @@ func TestBulkUpdateEventStatus_EmptyOrMalformed(t *testing.T) {
 	}
 	if spy.bulkUpdateCalled.Load() {
 		t.Fatal("provider.BulkUpdateEventStatus should not be called on invalid input")
+	}
+}
+
+// TestBulkUpdateEventStatus_UnsupportedStatus verifies that BulkUpdateEventStatus
+// rejects statuses the read/unread filters do not understand.
+func TestBulkUpdateEventStatus_UnsupportedStatus(t *testing.T) {
+	h := &Handler{log: newTestLogger(t)}
+	spy := newEventsSpyProvider()
+	validID := uuid.Must(uuid.NewV4()).String()
+	req := httptest.NewRequest(http.MethodPut, "/api/system/events/status/bulk", bytes.NewBufferString(fmt.Sprintf(`{"status":"banana","ids":["%s"]}`, validID)))
+	rec := httptest.NewRecorder()
+
+	h.BulkUpdateEventStatus(rec, req, nil, nil, spy)
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 for unsupported status, got %d (body=%q)", rec.Code, rec.Body.String())
+	}
+	if spy.bulkUpdateCalled.Load() {
+		t.Fatal("provider.BulkUpdateEventStatus should not be called on unsupported status")
 	}
 }
 
@@ -1259,5 +1417,50 @@ func TestEventStreamHandler_WriteErrorStopsCoreProducer(t *testing.T) {
 	waitForSignal(t, writeFailed, "core event causes HTTP writer failure")
 	if _, err := io.Copy(io.Discard, response.Body); err != nil {
 		t.Fatalf("read completed event stream response: %v", err)
+	}
+}
+
+func TestErrGetEventsAndFailToSave_NilError_DoNotPanic(t *testing.T) {
+	if err := ErrGetEvents(nil); err == nil {
+		t.Fatal("ErrGetEvents(nil) returned nil, want non-nil error")
+	} else if got := meshkiterrors.GetCode(err); got != ErrGetEventsCode {
+		t.Fatalf("ErrGetEvents(nil) code = %q, want %q", got, ErrGetEventsCode)
+	}
+
+	if err := ErrFailToSave(nil, "connection"); err == nil {
+		t.Fatal("ErrFailToSave(nil, ...) returned nil, want non-nil error")
+	} else if got := meshkiterrors.GetCode(err); got != ErrFailToSaveCode {
+		t.Fatalf("ErrFailToSave(nil, ...) code = %q, want %q", got, ErrFailToSaveCode)
+	}
+}
+
+func TestGetAllEvents_ProviderReturnsNilEventsAndNilError_DoesNotPanic(t *testing.T) {
+	for _, withLogger := range []bool{true, false} {
+		name := "with_logger"
+		if !withLogger {
+			name = "nil_logger"
+		}
+		t.Run(name, func(t *testing.T) {
+			h := &Handler{}
+			if withLogger {
+				h.log = newTestLogger(t)
+			}
+			spy := newEventsSpyProvider()
+			spy.getEventsFn = func(string, *events.EventsFilter, int, core.Uuid, core.Uuid) (*models.EventsResponse, error) {
+				return nil, nil
+			}
+			user := &models.User{ID: uuid.Must(uuid.NewV4())}
+			req := httptest.NewRequest(http.MethodGet, "/api/system/events", nil)
+			rec := httptest.NewRecorder()
+
+			h.GetAllEvents(rec, req, nil, user, spy)
+
+			if rec.Code != http.StatusInternalServerError {
+				t.Fatalf("status = %d, want 500; body=%s", rec.Code, rec.Body.String())
+			}
+			if !strings.Contains(rec.Body.String(), ErrGetEventsCode) {
+				t.Errorf("expected response body to contain %s, got: %s", ErrGetEventsCode, rec.Body.String())
+			}
+		})
 	}
 }
