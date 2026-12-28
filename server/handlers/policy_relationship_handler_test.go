@@ -2488,10 +2488,164 @@ func TestLookupAddedComponents_BatchesPerModelAndReusesCache(t *testing.T) {
 	})
 	assert.False(t, hasNsSingle, "expected no per-component Namespace query when batched")
 
+	// A subsequent single-kind lookup for the same model must reuse the cached batch entry.
+	singleJob := []component.ComponentDefinition{
+		{
+			Component:      component.Component{Kind: "Job", Version: "batch/v1"},
+			ModelReference: model.ModelReference{Name: "kubernetes"},
+		},
+	}
+	singleGot := lookupAddedComponents(rm, singleJob, cache)
+	require.Len(t, singleGot, 1)
+	singleJobDef, ok := singleGot[0].(*v1beta3comp.ComponentDefinition)
+	require.True(t, ok)
+	assert.Equal(t, "Job", singleJobDef.Component.Kind)
+
+	_, hasJobSingleAfterReuse := cache.Get(&regv1beta1.ComponentFilter{
+		Name:       "Job",
+		APIVersion: "batch/v1",
+		ModelName:  "kubernetes",
+		Limit:      1,
+		Trim:       true,
+	})
+	assert.False(t, hasJobSingleAfterReuse, "expected single-kind lookup to reuse cached model batch")
+
 	// Nil registry manager returns nil entries without panicking.
 	nilGot := lookupAddedComponents(nil, added, cache)
 	require.Len(t, nilGot, 3)
 	assert.Nil(t, nilGot[0])
+}
+
+func TestProcessEvaluationResponseWithCache_DoesNotMutateCachedStyles(t *testing.T) {
+	t.Parallel()
+
+	rm, _ := newTestRegistryManager(t)
+	seedTestComponent(t, rm)
+
+	cache := &registry.RegistryEntityCache{}
+	pos := func(x, y float64) *core.ComponentStyles {
+		return &core.ComponentStyles{
+			Position: &struct {
+				X float64 `json:"x" yaml:"x"`
+				Y float64 `json:"y" yaml:"y"`
+			}{X: x, Y: y},
+		}
+	}
+
+	idA, err := uuid.NewV4()
+	require.NoError(t, err)
+	idB, err := uuid.NewV4()
+	require.NoError(t, err)
+	idC, err := uuid.NewV4()
+	require.NoError(t, err)
+	idD, err := uuid.NewV4()
+	require.NoError(t, err)
+
+	compA := &component.ComponentDefinition{
+		ID:             idA,
+		Component:      component.Component{Kind: "Job", Version: "batch/v1"},
+		DisplayName:    "job-a",
+		ModelReference: model.ModelReference{Name: "kubernetes"},
+		Styles:         pos(10, 20),
+	}
+	compB := &component.ComponentDefinition{
+		ID:             idB,
+		Component:      component.Component{Kind: "Job", Version: "batch/v1"},
+		DisplayName:    "job-b",
+		ModelReference: model.ModelReference{Name: "kubernetes"},
+		Styles:         pos(50, 60),
+	}
+	pass0 := &pattern.EvaluationResponse{
+		Design: pattern.PatternFile{
+			Version:    "0.0.1",
+			Components: []*component.ComponentDefinition{compA, compB},
+		},
+		Trace: pattern.Trace{
+			ComponentsAdded: []component.ComponentDefinition{*compA, *compB},
+		},
+		Actions: []pattern.Action{
+			{Op: "add_component", Value: map[string]interface{}{"item": map[string]interface{}{"id": idA.String()}}},
+			{Op: "add_component", Value: map[string]interface{}{"item": map[string]interface{}{"id": idB.String()}}},
+		},
+	}
+
+	unknown0 := processEvaluationResponseWithCache(rm, pass0, cache)
+	require.Empty(t, unknown0)
+
+	compC := &component.ComponentDefinition{
+		ID:             idC,
+		Component:      component.Component{Kind: "Job", Version: "batch/v1"},
+		DisplayName:    "job-c",
+		ModelReference: model.ModelReference{Name: "kubernetes"},
+	}
+	compD := &component.ComponentDefinition{
+		ID:             idD,
+		Component:      component.Component{Kind: "Job", Version: "batch/v1"},
+		DisplayName:    "job-d",
+		ModelReference: model.ModelReference{Name: "kubernetes"},
+		Styles:         pos(90, 100),
+	}
+	pass1 := &pattern.EvaluationResponse{
+		Design: pattern.PatternFile{
+			Version:    "0.0.1",
+			Components: []*component.ComponentDefinition{compC, compD},
+		},
+		Trace: pattern.Trace{
+			ComponentsAdded: []component.ComponentDefinition{*compC, *compD},
+		},
+	}
+
+	unknown1 := processEvaluationResponseWithCache(rm, pass1, cache)
+	require.Empty(t, unknown1)
+
+	byID := map[core.Uuid]*component.ComponentDefinition{}
+	for _, c := range append(pass0.Design.Components, pass1.Design.Components...) {
+		byID[c.ID] = c
+	}
+
+	require.NotNil(t, byID[idA].Styles)
+	require.NotNil(t, byID[idA].Styles.Position)
+	assert.Equal(t, float64(10), byID[idA].Styles.Position.X)
+	assert.Equal(t, float64(20), byID[idA].Styles.Position.Y)
+
+	require.NotNil(t, byID[idB].Styles)
+	require.NotNil(t, byID[idB].Styles.Position)
+	assert.Equal(t, float64(50), byID[idB].Styles.Position.X)
+	assert.Equal(t, float64(60), byID[idB].Styles.Position.Y)
+
+	require.NotNil(t, byID[idC].Styles)
+	assert.Nil(t, byID[idC].Styles.Position)
+	require.NotNil(t, byID[idC].Styles.BackgroundColor)
+	assert.Equal(t, "#123456", *byID[idC].Styles.BackgroundColor)
+
+	require.NotNil(t, byID[idD].Styles)
+	require.NotNil(t, byID[idD].Styles.Position)
+	assert.Equal(t, float64(90), byID[idD].Styles.Position.X)
+	assert.Equal(t, float64(100), byID[idD].Styles.Position.Y)
+
+	itemA := pass0.Actions[0].Value["item"].(map[string]interface{})
+	posA := itemA["styles"].(map[string]interface{})["position"].(map[string]interface{})
+	assert.Equal(t, float64(10), posA["x"])
+	assert.Equal(t, float64(20), posA["y"])
+
+	itemB := pass0.Actions[1].Value["item"].(map[string]interface{})
+	posB := itemB["styles"].(map[string]interface{})["position"].(map[string]interface{})
+	assert.Equal(t, float64(50), posB["x"])
+	assert.Equal(t, float64(60), posB["y"])
+
+	cached, ok := cache.Get(&regv1beta1.ComponentFilter{
+		Name:       "Job",
+		APIVersion: "batch/v1",
+		ModelName:  "kubernetes",
+		Limit:      1,
+		Trim:       true,
+	})
+	require.True(t, ok)
+	require.Len(t, cached.Entities, 1)
+	cachedJob, ok := cached.Entities[0].(*v1beta3comp.ComponentDefinition)
+	require.True(t, ok)
+	require.NotNil(t, cachedJob.Styles)
+	assert.Nil(t, cachedJob.Styles.Position)
 }
 
 func TestDehydratePatternV1beta1(t *testing.T) {

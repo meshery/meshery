@@ -734,15 +734,19 @@ func lookupAddedComponents(
 
 	batched := make(map[componentModelKey]*batchedModelIndex)
 	for mk, kinds := range distinctByModel {
-		if len(kinds) < 2 {
-			continue
-		}
 		batchFilter := &regv1beta1.ComponentFilter{
 			ModelName: mk.modelName,
 			Version:   mk.modelVersion,
 			Trim:      true,
 		}
-		entities, _, _, _ := reg.GetEntitiesMemoized(batchFilter, registryCache)
+		cached, ok := registryCache.Get(batchFilter)
+		if !ok || len(cached.Entities) == 0 {
+			if len(kinds) < 2 {
+				continue
+			}
+			cached.Entities, _, _, _ = reg.GetEntitiesMemoized(batchFilter, registryCache)
+		}
+		entities := cached.Entities
 		idx := &batchedModelIndex{
 			byKindAndVersion: make(map[componentKindVersionKey]interface{}, len(entities)),
 			byKindOnly:       make(map[string]interface{}, len(entities)),
@@ -844,10 +848,12 @@ func processEvaluationResponseWithCache(
 		_component.Configuration = _c.Configuration
 		_component.Capabilities = &defaultCapabilities
 		if originalStyles != nil && originalStyles.Position != nil {
-			if _component.Styles == nil {
-				_component.Styles = &legacycoremodel.ComponentStyles{}
+			var stylesCopy legacycoremodel.ComponentStyles
+			if _component.Styles != nil {
+				stylesCopy = *_component.Styles
 			}
-			_component.Styles.Position = originalStyles.Position
+			stylesCopy.Position = originalStyles.Position
+			_component.Styles = &stylesCopy
 		}
 		compsAdded = append(compsAdded, *_component)
 	}
