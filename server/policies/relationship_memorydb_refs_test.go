@@ -60,6 +60,9 @@ func TestMemoryDBNetworkEdgesWriteResourceRefs(t *testing.T) {
 				from := newComponent("memorydb-resource", test.fromKind, "aws-memorydb-controller")
 				to := newComponent("ec2-resource", test.toKind, "aws-ec2-controller")
 
+				if rel.Selectors == nil || len(*rel.Selectors) == 0 || len((*rel.Selectors)[0].Allow.From) == 0 || len((*rel.Selectors)[0].Allow.To) == 0 {
+					t.Fatalf("%s %s: relationship has no usable selector", version, test.file)
+				}
 				allow := (*rel.Selectors)[0].Allow
 				allow.From[0].ID = &from.ID
 				allow.To[0].ID = &to.ID
