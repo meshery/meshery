@@ -111,6 +111,7 @@ resources:
 
 nodeSelector: {}
 
+# -- Tolerations applied to the operator manager and its Helm hook Jobs.
 tolerations: []
 
 affinity: {}

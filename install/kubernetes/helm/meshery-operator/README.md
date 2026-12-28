@@ -208,6 +208,6 @@ to opt out.
 | service.type | string | `"ClusterIP"` |  |
 | serviceAccount.create | bool | `true` |  |
 | serviceAccount.name | string | `"meshery-operator"` |  |
-| tolerations | list | `[]` |  |
+| tolerations | list | `[]` | Tolerations applied to the operator manager and its Helm hook Jobs. |
 | webhook.certManager.enabled | bool | `false` | Issue the webhook serving cert with cert-manager (cert-manager.io/v1) + CA injection instead of the chart-generated self-signed certificate |
 | webhook.enabled | bool | `false` | Serve v1alpha1<->v1alpha2 CRD conversion through the operator's webhook; not required while the schemas are field-identical |
