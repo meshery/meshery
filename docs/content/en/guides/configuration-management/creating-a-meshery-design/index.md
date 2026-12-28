@@ -57,14 +57,14 @@ The configurator lists a form for each component of the model, such as _Deployme
 
 Expand a component's form and fill in its fields. Each form is generated from the component's schema, so it marks required fields and shows nested properties you can expand. As you fill in a form, the configurator adds the component to the design and updates the YAML.
 
-The component name is written to `configuration.metadata.name` in the generated YAML. Renaming a component updates that metadata name as well.
+The component's Name field is written to both `displayName` and `configuration.metadata.name` in the generated YAML. Renaming a component updates both values. If the Name field is empty, an existing nested `metadata.name` is preserved. When the schema provides a nested `metadata.namespace`, that namespace takes precedence over the top-level namespace field.
 
 Use these values to build the same workload as the downloaded manifest in the **mesheryctl** tab:
 
 | Component | Fields to set |
 | --- | --- |
-| Deployment | Set `metadata.name` to `kubecon-demo` and `spec.replicas` to `1`. Set both `spec.selector.matchLabels` and `spec.template.metadata.labels` to `app: kubecon-demo`. In the pod template, add a container named `meshery-milestone` with image `meshery/meshery-milestone:latest` and container port `80`. |
-| Service | Set `metadata.name` to `kubecon-demo`, `spec.type` to `ClusterIP`, and `spec.selector` to `app: kubecon-demo`. Add a port with `port: 80` and numeric `targetPort: 80`. |
+| Deployment | Set the **Name** field to `kubecon-demo` and `spec.replicas` to `1`. Set both `spec.selector.matchLabels` and `spec.template.metadata.labels` to `app: kubecon-demo`. In the pod template, add a container named `meshery-milestone` with image `meshery/meshery-milestone:latest` and container port `80`. |
+| Service | Set the **Name** field to `kubecon-demo`, `spec.type` to `ClusterIP`, and `spec.selector` to `app: kubecon-demo`. Add a port with `port: 80` and numeric `targetPort: 80`. |
 
 Use the same namespace for both components if you set one. The Service selects the Deployment's pods by their matching label.
 
