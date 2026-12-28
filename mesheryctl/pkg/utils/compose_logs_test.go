@@ -127,6 +127,7 @@ func TestComposeClientLogsPassesLimits(t *testing.T) {
 		{name: "tail 0 is sent, not dropped", opts: LogsOptions{Tail: tail(0)}, want: api.LogOptions{Tail: "0"}},
 		{name: "tail", opts: LogsOptions{Tail: tail(100)}, want: api.LogOptions{Tail: "100"}},
 		{name: "since", opts: LogsOptions{Since: 10 * time.Minute}, want: api.LogOptions{Since: "10m0s"}},
+		{name: "since over an hour", opts: LogsOptions{Since: 90 * time.Minute}, want: api.LogOptions{Since: "1h30m0s"}},
 		{name: "since below a second", opts: LogsOptions{Since: 500 * time.Millisecond}, want: api.LogOptions{Since: "500ms"}},
 		{
 			name:     "tail, since, follow and a service",

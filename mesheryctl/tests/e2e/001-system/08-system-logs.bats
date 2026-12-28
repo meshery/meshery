@@ -162,6 +162,12 @@ log_source_pods() {
     printf '%s\n' "$output" | awk -F'\t' '$2 == "|" { split($1, source, "/"); print source[1] }' | sort -u
 }
 
+# Prints "<count> <pod>/<container>" for each container with more than $1 log
+# lines in $output.
+containers_over_limit() {
+    printf '%s\n' "$output" | awk -F'\t' -v limit="$1" '$2 == "|" { n[$1]++ } END { for (s in n) if (n[s] > limit) print n[s], s }'
+}
+
 @test "[cut=System][tg=System Management] mesheryctl system logs prints Meshery logs" {
     local check_pods=false server_pod expected_pods restarts_before restarts_observed attempt
     if [[ "$PLATFORM_UNDER_TEST" == "kubernetes" ]] && type -P kubectl >/dev/null; then
@@ -285,16 +291,21 @@ log_source_pods() {
 @test "[cut=System][tg=System Management] mesheryctl system logs --tail limits the lines of each container" {
     skip_unless_kubernetes
 
-    local expected counts
+    local expected
     expected="$(deployment_pods meshery)"
+
+    # Without --tail there must be more lines than the limit, or the check
+    # below would also pass if --tail were ignored.
+    run "$MESHERYCTL_BIN" system logs meshery --since 8760h
+    assert_success
+    if [[ -z "$(containers_over_limit 2)" ]]; then
+        fail "precondition: expected a container with more than 2 log lines, got:"$'\n'"$output"
+    fi
 
     run "$MESHERYCTL_BIN" system logs meshery --tail 2 --since 8760h
     assert_success
     assert_equal "$(log_source_pods)" "$expected"
-
-    # One "<count> <pod>/<container>" line for each container over the limit.
-    counts="$(printf '%s\n' "$output" | awk -F'\t' '$2 == "|" { n[$1]++ } END { for (s in n) if (n[s] > 2) print n[s], s }')"
-    assert_equal "$counts" ""
+    assert_equal "$(containers_over_limit 2)" ""
 }
 
 @test "[cut=System][tg=System Management] mesheryctl system logs rejects invalid --tail and --since values" {

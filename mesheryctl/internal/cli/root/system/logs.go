@@ -19,6 +19,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"math"
 	"os"
 	"strings"
 	"sync"
@@ -95,6 +96,10 @@ var systemLogsFlags cmdSystemLogsFlags
 // allLogLines is the --tail value that prints every line.
 const allLogLines = -1
 
+// maxSinceSeconds is the most whole seconds that fit in a time.Duration.
+// Kubernetes converts SinceSeconds back to one, so more would overflow.
+const maxSinceSeconds = int64(math.MaxInt64 / time.Second)
+
 // validateLogsFlags rejects --tail and --since values that cannot limit the
 // logs. sinceSet tells an explicit --since 0s, which is an error, from an unset
 // flag, which means no time limit.
@@ -136,7 +141,7 @@ func podLogOptions(containerName string, flags cmdSystemLogsFlags) *apiCorev1.Po
 	if flags.Since > 0 {
 		// The API takes whole seconds. Round up so that 500ms does not become 0.
 		seconds := int64(flags.Since / time.Second)
-		if flags.Since%time.Second > 0 {
+		if flags.Since%time.Second > 0 && seconds < maxSinceSeconds {
 			seconds++
 		}
 		opts.SinceSeconds = &seconds

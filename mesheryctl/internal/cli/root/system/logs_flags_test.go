@@ -83,6 +83,12 @@ func TestSystemLogsFlags(t *testing.T) {
 			wantPod:     apiCorev1.PodLogOptions{SinceSeconds: int64Ptr(2)},
 		},
 		{
+			name:        "the longest since does not round up past what a duration can hold",
+			args:        []string{"--since", "2562047h47m16.000000001s"},
+			wantCompose: utils.LogsOptions{Since: 2562047*time.Hour + 47*time.Minute + 16*time.Second + 1},
+			wantPod:     apiCorev1.PodLogOptions{SinceSeconds: int64Ptr(9223372036)},
+		},
+		{
 			name:        "tail and since",
 			args:        []string{"--tail", "100", "--since", "10m"},
 			wantCompose: utils.LogsOptions{Tail: int64Ptr(100), Since: 10 * time.Minute},
