@@ -798,10 +798,19 @@ func (sap *serviceActionProvider) Provision(ccp stages.CompConfigPair) ([]patter
 func adapterHostPort(value interface{}) (int, error) {
 	switch port := value.(type) {
 	case int:
+		if port < 0 || port > 65535 {
+			return 0, fmt.Errorf("port %v is not a valid TCP port", port)
+		}
 		return port, nil
 	case int32:
+		if port < 0 || port > 65535 {
+			return 0, fmt.Errorf("port %v is not a valid TCP port", port)
+		}
 		return int(port), nil
 	case int64:
+		if port < 0 || port > 65535 {
+			return 0, fmt.Errorf("port %v is not a valid TCP port", port)
+		}
 		return int(port), nil
 	case float64:
 		if port != math.Trunc(port) || port < 0 || port > 65535 {
