@@ -378,4 +378,49 @@ describe('ModelImportedSection', () => {
 
     expect(screen.getByAltText('Item')).toHaveAttribute('src', urlB);
   });
+
+  it('resets the icon to the fallback when model or kind changes and all new candidates miss', async () => {
+    const urlA = '/ui/public/static/img/meshmodels/model-a/color/kinda-color.svg';
+    (global as any).fetch = vi.fn((url: string) => Promise.resolve({ ok: url === urlA }));
+
+    const { rerender } = render(
+      <ModelImportedSection
+        modelDetails={{
+          m: {
+            Components: [{ DisplayName: 'Item', Metadata: 'KindA', Model: 'model-a' }],
+            Relationships: [],
+            Errors: [],
+          },
+        }}
+      />,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByAltText('Item')).toHaveAttribute('src', urlA);
+    });
+
+    rerender(
+      <ModelImportedSection
+        modelDetails={{
+          m: {
+            Components: [{ DisplayName: 'Item', Metadata: 'KindB', Model: 'model-b' }],
+            Relationships: [],
+            Errors: [],
+          },
+        }}
+      />,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByAltText('Item')).toHaveAttribute('src', '/fallback.png');
+    });
+
+    // Confirm all four fallback candidates for model-b were attempted before settling on fallback.
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect((global as any).fetch).toHaveBeenCalledTimes(5);
+    expect(screen.getByAltText('Item')).toHaveAttribute('src', '/fallback.png');
+  });
 });

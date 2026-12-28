@@ -79,6 +79,7 @@ const ComponentWithIcon = ({ component }: { component: ModelComponent }) => {
   useEffect(() => {
     const controller = new AbortController();
     const { signal } = controller;
+    setFinalPath(defaultPath);
     const paths = [
       `/ui/public/static/img/meshmodels/${modelname}/color/${kind}-color.svg`,
       `/ui/public/static/img/meshmodels/${modelname}/white/${kind}-white.svg`,
@@ -107,7 +108,7 @@ const ComponentWithIcon = ({ component }: { component: ModelComponent }) => {
     return () => {
       controller.abort();
     };
-  }, [modelname, kind]);
+  }, [modelname, kind, defaultPath]);
 
   const version = Version
     ? Version.startsWith('v')
