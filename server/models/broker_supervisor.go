@@ -257,7 +257,10 @@ func (mch *MesheryControllersHelper) retryBrokerStartup(pending *brokerStartupRe
 		return false
 	}
 
-	controller := mch.attachedBrokerHandler()
+	mch.ownershipMu.Lock()
+	contextID := pending.contextID
+	mch.ownershipMu.Unlock()
+	controller := mch.attachedControllerHandlerFor(MesheryBroker, K8sContext{ID: contextID})
 	if controller == nil {
 		return true
 	}
@@ -277,11 +280,8 @@ func (mch *MesheryControllersHelper) retryBrokerStartup(pending *brokerStartupRe
 	if mch.brokerStartupRetry != pending || pending.ctx.Err() != nil {
 		return false
 	}
-	if mch.attachedBrokerHandler() != controller {
-		return true
-	}
 	mch.ownershipMu.Lock()
-	contextID := pending.contextID
+	contextID = pending.contextID
 	mch.inFlightMeshsyncContextID = contextID
 	mch.ownershipMu.Unlock()
 	defer func() {
@@ -289,6 +289,10 @@ func (mch *MesheryControllersHelper) retryBrokerStartup(pending *brokerStartupRe
 		mch.inFlightMeshsyncContextID = ""
 		mch.ownershipMu.Unlock()
 	}()
+	matched, _, _ := mch.attachedControllerHandlerForContext(MesheryBroker, K8sContext{ID: contextID}, true)
+	if matched != controller {
+		return true
+	}
 	if pending.attach(contextID, &inputs) {
 		return true
 	}

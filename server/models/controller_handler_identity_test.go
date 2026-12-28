@@ -18,6 +18,7 @@ import (
 	"github.com/meshery/meshkit/models/controllers"
 	mesherykube "github.com/meshery/meshkit/utils/kubernetes"
 	"github.com/meshery/schemas/models/core"
+	k8sclient "k8s.io/client-go/kubernetes"
 )
 
 func TestSetOperatorDeployment_RefusesMismatchedClusterHandler(t *testing.T) {
@@ -845,6 +846,96 @@ func TestBrokerStartupRetry_AdmittedContextReplacesStaleRetryOnSameLifecycle(t *
 	if target == nil || mch.brokerTargetContext(target).ID != ctxB.ID {
 		t.Fatalf("expected brokerTarget context ID %s, got %+v", ctxB.ID, target)
 	}
+}
+
+func TestBrokerStartupRetry_OwnershipAndLivenessGuards(t *testing.T) {
+	t.Run("clears stale retry when handlers are absent instead of refused", func(t *testing.T) {
+		mch, broker, _ := supervisedConnection(t)
+		broker.recreate(oldBrokerEndpoint, "")
+		ctxA := K8sContext{ID: "ctx-a", Name: "cluster-a", ConnectionID: "conn-1"}
+		ctxB := K8sContext{ID: "ctx-b", Name: "cluster-b", ConnectionID: "conn-1"}
+		mch.ownershipMu.Lock()
+		mch.ctxControllerIdentity = newControllerHandlerIdentity(ctxA)
+		mch.ownershipMu.Unlock()
+		mch.AddMeshsyncDataHandlers(context.Background(), ctxA, core.Uuid(uuid.Nil), core.Uuid(uuid.Nil), nil)
+
+		mch.RemoveCtxControllerHandler(context.Background(), ctxA.ID)
+		mch.AddMeshsyncDataHandlers(context.Background(), ctxB, core.Uuid(uuid.Nil), core.Uuid(uuid.Nil), nil)
+
+		mch.meshsyncMutex.Lock()
+		pending := mch.brokerStartupRetry
+		mch.meshsyncMutex.Unlock()
+		if pending != nil {
+			t.Fatalf("expected orphaned retry to stop when handlers are absent, got %+v", pending)
+		}
+	})
+
+	t.Run("retryBrokerStartup skips broker controller belonging to another context", func(t *testing.T) {
+		mch, broker, _ := supervisedConnection(t)
+		broker.recreate(oldBrokerEndpoint, "")
+		ctxA := K8sContext{ID: "ctx-a", Name: "cluster-a", ConnectionID: "conn-1"}
+		ctxB := K8sContext{ID: "ctx-b", Name: "cluster-b", ConnectionID: "conn-1"}
+		mch.ownershipMu.Lock()
+		mch.ctxControllerIdentity = newControllerHandlerIdentity(ctxA)
+		mch.ownershipMu.Unlock()
+		mch.AddMeshsyncDataHandlers(context.Background(), ctxA, core.Uuid(uuid.Nil), core.Uuid(uuid.Nil), nil)
+		mch.meshsyncMutex.Lock()
+		pending := mch.brokerStartupRetry
+		mch.meshsyncMutex.Unlock()
+		if pending == nil {
+			t.Fatal("expected pending retry for ctx-a")
+		}
+
+		mch.ownershipMu.Lock()
+		mch.ctxControllerIdentity = newControllerHandlerIdentity(ctxB)
+		mch.ownershipMu.Unlock()
+		broker.recreate(oldBrokerEndpoint, "ready-token")
+
+		if !mch.retryBrokerStartup(pending) {
+			t.Fatal("expected retryBrokerStartup to skip mismatched ctx-b controller")
+		}
+		if mch.GetMeshSyncDataHandlersForEachContext() != nil {
+			t.Fatal("retryBrokerStartup attached ctx-b broker under ctx-a")
+		}
+	})
+
+	t.Run("canceled retry does not block RemoveMeshSyncDataHandler cleanup", func(t *testing.T) {
+		mch, _, _ := supervisedConnection(t)
+		canceled, cancel := context.WithCancel(context.Background())
+		cancel()
+		pf, err := mesherykube.NewPortForwarder(
+			&mesherykube.Client{KubeClient: &k8sclient.Clientset{}},
+			mesherykube.PortForwardTarget{PodName: "nats", RemotePort: 4222},
+			nil,
+		)
+		if err != nil {
+			t.Fatalf("NewPortForwarder: %v", err)
+		}
+		mch.meshsyncMutex.Lock()
+		mch.brokerStartupRetry = &brokerStartupRetry{
+			lifecycle: canceled,
+			ctx:       canceled,
+			cancel:    cancel,
+			contextID: "ctx-a",
+		}
+		mch.brokerPortForward = pf
+		mch.meshsyncMutex.Unlock()
+		t.Cleanup(func() {
+			mch.meshsyncMutex.Lock()
+			mch.brokerPortForward = nil
+			mch.meshsyncMutex.Unlock()
+		})
+
+		mch.RemoveMeshSyncDataHandler(context.Background(), "ctx-b")
+
+		mch.meshsyncMutex.Lock()
+		pending := mch.brokerStartupRetry
+		pfAfter := mch.brokerPortForward
+		mch.meshsyncMutex.Unlock()
+		if pending != nil || pfAfter != nil {
+			t.Fatalf("expected canceled retry and port-forward to be cleared, got pending=%v pf=%v", pending, pfAfter)
+		}
+	})
 }
 
 func TestRemoveMeshSyncDataHandler_ScopesGuardsPerResource(t *testing.T) {

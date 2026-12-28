@@ -891,15 +891,16 @@ func (mch *MesheryControllersHelper) meshsyncDataHandlersNatsBroker(
 	// nil handler here so that failure surfaces as an actionable diagnostic instead
 	// of a nil-pointer panic when we go to read the broker's endpoint below.
 	var brokerController controllers.IMesheryController
+	var refused bool
 	if inputs == nil {
-		brokerController, k8scontext = mch.attachedControllerHandlerForContext(MesheryBroker, k8scontext, true)
+		brokerController, k8scontext, refused = mch.attachedControllerHandlerForContext(MesheryBroker, k8scontext, true)
 	} else {
 		k8scontext = mch.liveAttachContext(k8scontext)
 		brokerController = inputs.controller
 	}
 	ctxID := k8scontext.ID
 	if brokerController == nil {
-		if mch.brokerStartupRetry != nil {
+		if refused && mch.brokerStartupRetry != nil {
 			return nil, nil, brokerStartupKeepExisting
 		}
 		opErr := mch.GetOperatorError()
@@ -1347,8 +1348,10 @@ func (mch *MesheryControllersHelper) RemoveMeshSyncDataHandler(ctx context.Conte
 		redriveCtxID = mch.pendingRetiredRedrive.k8s.ID
 	}
 	var retryCtxID string
+	var retryCtx context.Context
 	if mch.brokerStartupRetry != nil {
 		retryCtxID = mch.brokerStartupRetry.contextID
+		retryCtx = mch.brokerStartupRetry.ctx
 	}
 	handlerMismatch := contextID != "" &&
 		mch.ctxMeshsyncDataHandler != nil &&
@@ -1358,14 +1361,14 @@ func (mch *MesheryControllersHelper) RemoveMeshSyncDataHandler(ctx context.Conte
 		mch.pendingRetiredRedrive != nil &&
 		redriveCtxID != "" &&
 		redriveCtxID != contextID
-	retryMismatch := contextID != "" &&
-		mch.brokerStartupRetry != nil &&
-		retryCtxID != "" &&
-		retryCtxID != contextID
 	if !redriveMismatch {
 		mch.pendingRetiredRedrive = nil
 	}
 	mch.ownershipMu.Unlock()
+	retryMismatch := contextID != "" &&
+		retryCtxID != "" &&
+		retryCtxID != contextID &&
+		(retryCtx == nil || retryCtx.Err() == nil)
 
 	if redriveMismatch {
 		if mch.log != nil {
@@ -1952,20 +1955,16 @@ func (mch *MesheryControllersHelper) attachedControllerHandler(ctrl MesheryContr
 	return mch.ctxControllerHandlers[ctrl]
 }
 
-func (mch *MesheryControllersHelper) attachedBrokerHandler() controllers.IMesheryController {
-	return mch.attachedControllerHandler(MesheryBroker)
-}
-
 func (mch *MesheryControllersHelper) attachedOperatorHandler() controllers.IMesheryController {
 	return mch.attachedControllerHandler(MesheryOperator)
 }
 
 func (mch *MesheryControllersHelper) attachedControllerHandlerFor(ctrl MesheryController, k8sctx K8sContext) controllers.IMesheryController {
-	handler, _ := mch.attachedControllerHandlerForContext(ctrl, k8sctx, false)
+	handler, _, _ := mch.attachedControllerHandlerForContext(ctrl, k8sctx, false)
 	return handler
 }
 
-func (mch *MesheryControllersHelper) attachedControllerHandlerForContext(ctrl MesheryController, k8sctx K8sContext, useInFlight bool) (controllers.IMesheryController, K8sContext) {
+func (mch *MesheryControllersHelper) attachedControllerHandlerForContext(ctrl MesheryController, k8sctx K8sContext, useInFlight bool) (controllers.IMesheryController, K8sContext, bool) {
 	mch.ctrlMu.RLock()
 	defer mch.ctrlMu.RUnlock()
 	mch.ownershipMu.Lock()
@@ -1974,7 +1973,7 @@ func (mch *MesheryControllersHelper) attachedControllerHandlerForContext(ctrl Me
 	}
 	if mch.ctxControllerHandlers == nil {
 		mch.ownershipMu.Unlock()
-		return nil, k8sctx
+		return nil, k8sctx, false
 	}
 	matches := mch.ctxControllerIdentity.matches(k8sctx)
 	ownerID := mch.ctxControllerIdentity.contextID
@@ -1985,9 +1984,9 @@ func (mch *MesheryControllersHelper) attachedControllerHandlerForContext(ctrl Me
 			mch.log.Warnf("MesheryControllersHelper: refusing to use controller handler (%d) for contextID=%s server=%s (attached to contextID=%s server=%s)",
 				ctrl, k8sctx.ID, k8sctx.Server, ownerID, ownerServer)
 		}
-		return nil, k8sctx
+		return nil, k8sctx, true
 	}
-	return mch.ctxControllerHandlers[ctrl], k8sctx
+	return mch.ctxControllerHandlers[ctrl], k8sctx, false
 }
 
 // operatorInstallTarget delegates to operatorInstallTargetFor using only a
