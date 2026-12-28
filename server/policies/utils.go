@@ -113,6 +113,11 @@ func canonicalSeed(seed interface{}) string {
 	case string:
 		return v
 	}
+	if rv := reflect.ValueOf(seed); rv.IsValid() && rv.Kind() == reflect.String {
+		if _, ok := seed.(json.Marshaler); !ok {
+			return rv.String()
+		}
+	}
 	if b, err := json.Marshal(seed); err == nil {
 		return string(b)
 	}

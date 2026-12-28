@@ -125,3 +125,53 @@ func TestObjectSubsetPreservesTypedMaps(t *testing.T) {
 		t.Fatal("expected typed string map superset not to match smaller map")
 	}
 }
+
+func TestBuildInventoryParentCandidateDoesNotMutateSourceConfig(t *testing.T) {
+	data := map[string]interface{}{"name": "old"}
+	child := &component.ComponentDefinition{
+		Component: component.Component{Kind: "Pod"},
+		Configuration: map[string]interface{}{
+			"data":   data,
+			"wanted": "new",
+		},
+	}
+	values, ok := extractValuesAtPaths(child, [][]string{
+		{"configuration", "data"},
+		{"configuration", "wanted"},
+	}, &pattern.PatternFile{})
+	if !ok {
+		t.Fatal("expected values to be extracted")
+	}
+	candidate := buildInventoryParentCandidate(
+		relationship.SelectorItem{Kind: strPtr("Namespace")},
+		[][]string{{"configuration", "spec"}, {"configuration", "spec", "name"}},
+		values,
+	)
+	if candidate == nil {
+		t.Fatal("expected non-nil candidate")
+	}
+	if data["name"] != "old" {
+		t.Fatalf("source child configuration mutated: got %v, want old", data["name"])
+	}
+}
+
+func TestMatchLabelsNormalizesNamedStringValues(t *testing.T) {
+	type labelValue string
+	relDef := loadTagSetsDefinition(t)
+	compA := tagSetComponent("a", map[string]interface{}{
+		"metadata": map[string]interface{}{
+			"labels": map[string]interface{}{"app": labelValue("web")},
+		},
+	})
+	compB := tagSetComponent("b", map[string]interface{}{
+		"metadata": map[string]interface{}{
+			"labels": map[string]string{"app": "web"},
+		},
+	})
+	actions := identifyMatchlabelRelationships(relDef, &pattern.PatternFile{
+		Components: []*component.ComponentDefinition{compA, compB},
+	})
+	if len(actions) == 0 {
+		t.Fatal("expected named string label value and string label value to share a bucket")
+	}
+}
