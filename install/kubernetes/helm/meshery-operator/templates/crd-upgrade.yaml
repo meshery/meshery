@@ -12,7 +12,7 @@ apiVersion: v1
 kind: ServiceAccount
 metadata:
   name: {{ $fullname }}-crd-update
-  namespace: {{ .Release.Namespace }}
+  namespace: {{ .Release.Namespace | quote }}
   labels:
     {{- include "meshery-operator.labels" . | nindent 4 }}
   annotations:
@@ -58,13 +58,13 @@ roleRef:
 subjects:
 - kind: ServiceAccount
   name: {{ $fullname }}-crd-update
-  namespace: {{ .Release.Namespace }}
+  namespace: {{ .Release.Namespace | quote }}
 ---
 apiVersion: v1
 kind: ConfigMap
 metadata:
   name: {{ $fullname }}-crds
-  namespace: {{ .Release.Namespace }}
+  namespace: {{ .Release.Namespace | quote }}
   labels:
     {{- include "meshery-operator.labels" . | nindent 4 }}
   annotations:
@@ -79,7 +79,7 @@ apiVersion: batch/v1
 kind: Job
 metadata:
   name: {{ include "meshery-operator.hookJobName" (dict "fullname" $fullname "hook" "crd-update") }}
-  namespace: {{ .Release.Namespace }}
+  namespace: {{ .Release.Namespace | quote }}
   labels:
     {{- include "meshery-operator.labels" . | nindent 4 }}
   annotations:

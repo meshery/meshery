@@ -5,7 +5,7 @@ apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata:
   name: meshery-leader-election-role
-  namespace: {{ .Release.Namespace }}
+  namespace: {{ .Release.Namespace | quote }}
   labels:
 {{- include "meshery-operator.labels" . | nindent 4 }}
 rules:
@@ -45,7 +45,7 @@ apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
 metadata:
   name: meshery-leader-election-rolebinding
-  namespace: {{ .Release.Namespace }}
+  namespace: {{ .Release.Namespace | quote }}
   labels:
 {{- include "meshery-operator.labels" . | nindent 4 }}
 roleRef:
@@ -55,5 +55,5 @@ roleRef:
 subjects:
 - kind: ServiceAccount
   name: {{ include "meshery-operator.serviceAccountName" . }}
-  namespace: {{ .Release.Namespace }}
+  namespace: {{ .Release.Namespace | quote }}
 {{- end }}
