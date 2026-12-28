@@ -304,8 +304,9 @@ release. The cluster-scoped rules live in `server/models/operator_cluster_lifecy
   `UndeployDeployedOperators` no longer exists; do not reintroduce an implicit
   `Undeploy`.
 - **Context refresh releases claims on prior clusters.** When
-  `RefreshK8sContext` or `DiscoverAction.Execute` updates a connection's
-  context, `ReleaseOperatorClaimOnRefresh` drops the connection's claim on
+  `RefreshK8sContext`, `DiscoverAction.Execute`, or `ProbeReachability` updates
+  a connection's context, `ReleaseOperatorClaimOnRefresh` drops the connection's
+  claim on
   cluster keys the refreshed context no longer reaches (retaining a
   `kubernetes-server-id:` claim across a same-URL refresh without an ID until a
   URL/ID change, explicit uninstall via `releaseOperatorClaim`, or detach) and
