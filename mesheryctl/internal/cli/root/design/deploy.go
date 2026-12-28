@@ -25,16 +25,18 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/ghodss/yaml"
 	"github.com/meshery/meshery/mesheryctl/internal/cli/pkg/api"
 	mesheryctlflags "github.com/meshery/meshery/mesheryctl/internal/cli/pkg/flags"
 	"github.com/meshery/meshery/mesheryctl/internal/cli/root/config"
 	"github.com/meshery/meshery/mesheryctl/pkg/utils"
 	"github.com/meshery/meshery/server/models"
+	encoding "github.com/meshery/meshkit/encoding"
 	"github.com/meshery/meshkit/models/patterns"
 	pattern "github.com/meshery/schemas/models/v1beta3/design"
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
-	"gopkg.in/yaml.v2"
+	yamlv3 "gopkg.in/yaml.v3"
 )
 
 type cmdDesignDeployFlags struct {
@@ -128,7 +130,7 @@ mesheryctl design deploy [design-name]
 			if len(matches) == 0 {
 				return ErrDesignNotFound(patternName)
 			} else if len(matches) == 1 {
-				patternFile, err = patterns.GetPatternFormat(matches[0].PatternFile)
+				patternFile, err = parsePatternForDeploy(matches[0].PatternFile)
 				if err != nil {
 					return ErrParseDesignFile(err)
 				}
@@ -138,7 +140,7 @@ mesheryctl design deploy [design-name]
 				if err != nil {
 					return utils.ErrInvalidArgument(fmt.Errorf("no design selected: %w", err))
 				}
-				patternFile, err = patterns.GetPatternFormat(matches[index].PatternFile)
+				patternFile, err = parsePatternForDeploy(matches[index].PatternFile)
 				if err != nil {
 					return ErrParseDesignFile(err)
 				}
@@ -159,13 +161,13 @@ mesheryctl design deploy [design-name]
 				return err
 			}
 
-			patternFile, err = patterns.GetPatternFormat(pattern.PatternFile)
+			patternFile, err = parsePatternForDeploy(pattern.PatternFile)
 			if err != nil {
 				return ErrParseDesignFile(err)
 			}
 		}
 
-		patternFileByt, err := yaml.Marshal(patternFile)
+		patternFileByt, err := marshalPatternYAML(patternFile)
 		if err != nil {
 			return utils.ErrMarshal(err)
 		}
@@ -198,6 +200,160 @@ mesheryctl design deploy [design-name]
 		return nil
 
 	},
+}
+
+// marshalPatternYAML encodes patternFile as YAML while keeping schema
+// AdditionalProperties (metadata.dependsOn, styles.*, ...), which yaml.v2/v3
+// skip because they are tagged yaml:"-" (matches evaluate.go).
+func marshalPatternYAML(pf *pattern.PatternFile) ([]byte, error) {
+	content, err := encoding.Marshal(pf)
+	if err != nil {
+		return nil, err
+	}
+	var escaped bytes.Buffer
+	for _, r := range string(content) {
+		if (r >= 0x7f && r <= 0x9f) || r == 0xfffe || r == 0xffff {
+			fmt.Fprintf(&escaped, `\u%04x`, r)
+		} else {
+			escaped.WriteRune(r)
+		}
+	}
+	return yaml.JSONToYAML(escaped.Bytes())
+}
+
+// parsePatternForDeploy rewrites YAML tags on yaml.Node in place (without
+// following aliases) so yaml.v3's own decoder handles merges, aliases, binary
+// scalars, numbers, and duplicate keys while preserving exact timestamp text,
+// distinct mapping key text, and schema string version fields such as 1.20.
+func parsePatternForDeploy(raw string) (*pattern.PatternFile, error) {
+	data := []byte(raw)
+	if !json.Valid(data) {
+		var root yamlv3.Node
+		if err := yamlv3.Unmarshal(data, &root); err != nil {
+			return patterns.GetPatternFormat(raw)
+		}
+		if root.Kind != 0 {
+			rewriteYAMLTags(&root, nil)
+			var decoded any
+			if err := root.Decode(&decoded); err != nil {
+				if strings.Contains(err.Error(), "already defined") {
+					return nil, ErrParseDesignFile(fmt.Errorf("duplicate YAML key: %w", err))
+				}
+				return patterns.GetPatternFormat(raw)
+			}
+			jsonData, err := json.Marshal(decoded)
+			if err != nil {
+				return nil, ErrParseDesignFile(err)
+			}
+			data = jsonData
+		}
+	}
+
+	pf, err := patterns.GetPatternFormat(string(data))
+	if err != nil {
+		return nil, err
+	}
+
+	// Preserve exact integer precision (e.g. > 2^53) in open-ended maps,
+	// which encoding.Unmarshal decodes as float64.
+	var doc struct {
+		Components []struct {
+			Configuration map[string]any `json:"configuration"`
+			Metadata      map[string]any `json:"metadata"`
+			Styles        map[string]any `json:"styles"`
+		} `json:"components"`
+	}
+	dec := json.NewDecoder(bytes.NewReader(data))
+	dec.UseNumber()
+	if err := dec.Decode(&doc); err == nil && len(doc.Components) == len(pf.Components) {
+		for i := range pf.Components {
+			if pf.Components[i] == nil {
+				continue
+			}
+			if doc.Components[i].Configuration != nil {
+				pf.Components[i].Configuration = doc.Components[i].Configuration
+			}
+			if doc.Components[i].Metadata != nil {
+				pf.Components[i].Metadata.AdditionalProperties = mergeAdditionalProperties(doc.Components[i].Metadata, pf.Components[i].Metadata.AdditionalProperties)
+			}
+			if doc.Components[i].Styles != nil && pf.Components[i].Styles != nil {
+				pf.Components[i].Styles.AdditionalProperties = mergeAdditionalProperties(doc.Components[i].Styles, pf.Components[i].Styles.AdditionalProperties)
+			}
+		}
+	}
+
+	return pf, nil
+}
+
+func mergeAdditionalProperties(raw, existing map[string]any) map[string]any {
+	if len(existing) == 0 {
+		return existing
+	}
+	for k := range existing {
+		if v, ok := raw[k]; ok {
+			existing[k] = v
+		}
+	}
+	return existing
+}
+
+func rewriteYAMLTags(node *yamlv3.Node, path []string) {
+	if node == nil {
+		return
+	}
+	switch node.Kind {
+	case yamlv3.DocumentNode:
+		for _, child := range node.Content {
+			rewriteYAMLTags(child, path)
+		}
+	case yamlv3.MappingNode:
+		for i := 0; i+1 < len(node.Content); i += 2 {
+			keyNode := node.Content[i]
+			valNode := node.Content[i+1]
+			if keyNode.Kind == yamlv3.ScalarNode && keyNode.ShortTag() != "!!merge" {
+				keyNode.Tag = "!!str"
+			}
+			childPath := append(path, keyNode.Value)
+			rewriteYAMLTags(valNode, childPath)
+		}
+	case yamlv3.SequenceNode:
+		for _, item := range node.Content {
+			rewriteYAMLTags(item, append(path, "[]"))
+		}
+	case yamlv3.ScalarNode:
+		if node.ShortTag() == "!!timestamp" {
+			node.Tag = "!!str"
+			return
+		}
+		if isSchemaStringPath(path) && node.ShortTag() != "!!null" {
+			node.Tag = "!!str"
+		}
+	}
+}
+
+func isSchemaStringPath(path []string) bool {
+	switch len(path) {
+	case 1:
+		switch path[0] {
+		case "name", "version", "schemaVersion":
+			return true
+		}
+	case 3:
+		if path[0] == "components" && path[1] == "[]" {
+			switch path[2] {
+			case "version", "displayName", "description", "format", "schemaVersion":
+				return true
+			}
+		}
+	case 4:
+		if path[0] == "components" && path[1] == "[]" && path[2] == "component" {
+			switch path[3] {
+			case "version", "kind", "schema":
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func multiplepatternsConfirmation(profiles []models.MesheryPattern) (int, error) {
