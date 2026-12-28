@@ -583,7 +583,7 @@ func (mch *MesheryControllersHelper) addMeshsyncDataHandlersLocked(ctx context.C
 			"MesheryControllersHelper::addMeshsyncDataHandlersLocked retiring stale MeshSync data handler for contextID = %s (old mode = %s, new mode = %s)",
 			ctxID, mch.ctxMeshsyncDataHandlerMode, mch.meshsyncDeploymentMode,
 		)
-		mch.removeMeshSyncDataHandlerLocked(ctxID)
+		mch.removeMeshSyncDataHandlerLocked(ctxID, true)
 	}
 	if mch.ctxMeshsyncDataHandler == nil {
 		var brokerHandler broker.Handler
@@ -1336,6 +1336,10 @@ func (mch *MesheryControllersHelper) RemoveMeshSyncDataHandler(ctx context.Conte
 	if mch.pendingRetiredRedrive != nil {
 		redriveCtxID = mch.pendingRetiredRedrive.k8s.ID
 	}
+	var retryCtxID string
+	if mch.brokerStartupRetry != nil {
+		retryCtxID = mch.brokerStartupRetry.contextID
+	}
 	handlerMismatch := contextID != "" &&
 		mch.ctxMeshsyncDataHandler != nil &&
 		handlerCtxID != "" &&
@@ -1344,6 +1348,10 @@ func (mch *MesheryControllersHelper) RemoveMeshSyncDataHandler(ctx context.Conte
 		mch.pendingRetiredRedrive != nil &&
 		redriveCtxID != "" &&
 		redriveCtxID != contextID
+	retryMismatch := contextID != "" &&
+		mch.brokerStartupRetry != nil &&
+		retryCtxID != "" &&
+		retryCtxID != contextID
 	if !redriveMismatch {
 		mch.pendingRetiredRedrive = nil
 	}
@@ -1355,6 +1363,12 @@ func (mch *MesheryControllersHelper) RemoveMeshSyncDataHandler(ctx context.Conte
 				contextID, redriveCtxID)
 		}
 	}
+	if retryMismatch {
+		if mch.log != nil {
+			mch.log.Warnf("MesheryControllersHelper::RemoveMeshSyncDataHandler skipping broker startup retry cancel for contextID = %s; pending retry belongs to contextID = %s",
+				contextID, retryCtxID)
+		}
+	}
 
 	if handlerMismatch {
 		if mch.log != nil {
@@ -1363,16 +1377,18 @@ func (mch *MesheryControllersHelper) RemoveMeshSyncDataHandler(ctx context.Conte
 		}
 		return
 	}
-	if redriveMismatch && mch.ctxMeshsyncDataHandler == nil {
+	if (redriveMismatch || retryMismatch) && mch.ctxMeshsyncDataHandler == nil {
 		// Keep brokerStartupRetry/brokerPortForward untouched when a delayed
-		// cleanup targets an older context than the queued redrive.
+		// cleanup targets an older context than the queued redrive or retry.
 		return
 	}
-	mch.removeMeshSyncDataHandlerLocked(contextID)
+	mch.removeMeshSyncDataHandlerLocked(contextID, !retryMismatch)
 }
 
-func (mch *MesheryControllersHelper) removeMeshSyncDataHandlerLocked(contextID string) {
-	mch.stopBrokerStartupRetryLocked()
+func (mch *MesheryControllersHelper) removeMeshSyncDataHandlerLocked(contextID string, stopRetry bool) {
+	if stopRetry {
+		mch.stopBrokerStartupRetryLocked()
+	}
 	mch.stopBrokerSupervisorLocked()
 	// A rebuild may be waiting for its replacement to connect while its old
 	// handler is still alive: cancel the wait and stop the old handler here,

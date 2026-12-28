@@ -733,6 +733,24 @@ func TestRebindContextID_UpdatesPendingBrokerStartupRetry(t *testing.T) {
 		t.Fatalf("expected pending brokerStartupRetry contextID %s after rebind, got %s", ctx2.ID, retryCtxID)
 	}
 
+	mch.RemoveMeshSyncDataHandler(context.Background(), ctx1.ID)
+	mch.meshsyncMutex.Lock()
+	stillPending := mch.brokerStartupRetry
+	mch.meshsyncMutex.Unlock()
+	if stillPending != pending || pending.ctx.Err() != nil {
+		t.Fatalf("old context ID cancelled rebound brokerStartupRetry: current=%v err=%v", stillPending, pending.ctx.Err())
+	}
+
+	// A stale ctx1 call refused by attachedControllerHandlerForContext must not
+	// overwrite or stop the rebound pending retry.
+	mch.AddMeshsyncDataHandlers(context.Background(), ctx1, core.Uuid(uuid.Nil), core.Uuid(uuid.Nil), nil)
+	mch.ownershipMu.Lock()
+	retryCtxID = pending.contextID
+	mch.ownershipMu.Unlock()
+	if retryCtxID != ctx2.ID || pending.ctx.Err() != nil {
+		t.Fatalf("stale ctx1 call overwrote or cancelled rebound brokerStartupRetry: contextID=%s err=%v", retryCtxID, pending.ctx.Err())
+	}
+
 	broker.recreate(oldBrokerEndpoint, "ready-token")
 	if mch.retryBrokerStartup(pending) {
 		t.Fatal("expected broker startup retry to attach once token became available")
