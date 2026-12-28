@@ -65,7 +65,7 @@ func checkTokenName(n int) cobra.PositionalArgs {
 var createTokenCmd = &cobra.Command{
 	Use:   "create <token-name>",
 	Short: "Create a token in your meshconfig",
-	Long: `Create the token with provided token name (optionally token path) to your meshconfig tokens. The token name must not be empty or contain only whitespace, and it is stored exactly as typed, so surrounding spaces become part of the name. When -f specifies a relative path to an existing file in the current working directory, it is stored as an absolute path; a bare filename with no matching file in the current directory still resolves under ~/.meshery (so a same-named file in the current working directory takes precedence over ~/.meshery).
+	Long: `Create the token with provided token name (optionally token path) to your meshconfig tokens. The token name must not be empty or contain only whitespace, and it is stored exactly as typed, so surrounding spaces become part of the name. The -f path must not contain only whitespace; an empty value uses the default auth.json. When -f specifies a relative path to an existing file in the current working directory, it is stored as an absolute path; a bare filename with no matching file in the current directory still resolves under ~/.meshery (so a same-named file in the current working directory takes precedence over ~/.meshery).
 	Find more information at: https://docs.meshery.io/reference/mesheryctl/system/token/create`,
 	Example: `
 mesheryctl system token create my-token -f [token-path]
