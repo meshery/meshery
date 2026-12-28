@@ -219,7 +219,7 @@ func (h *Handler) PrometheusTelemetryLabelValuesHandler(w http.ResponseWriter, r
 	q := req.URL.Query()
 	label := q.Get("label")
 	if strings.TrimSpace(label) == "" {
-		writeMeshkitError(w, ErrRequestBody(fmt.Errorf("label query parameter is required")), http.StatusBadRequest)
+		writeMeshkitError(w, ErrQueryGet("label"), http.StatusBadRequest)
 		return
 	}
 	values, err := client.LabelValues(req.Context(), label, q.Get("match"))

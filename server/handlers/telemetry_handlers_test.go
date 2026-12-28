@@ -808,14 +808,29 @@ func TestTelemetryHandlers_RejectsBlankRequiredParams(t *testing.T) {
 	}
 	h := &Handler{log: newTestLogger(t)}
 
+	assertBadParam := func(t *testing.T, rec *httptest.ResponseRecorder, wantCode, wantParam string) {
+		t.Helper()
+		if rec.Code != http.StatusBadRequest {
+			t.Fatalf("status = %d, want %d (body=%s)", rec.Code, http.StatusBadRequest, rec.Body.String())
+		}
+		decoded := decodeErrorBody(t, rec.Body.Bytes())
+		if decoded.Code != wantCode {
+			t.Errorf("error code = %q, want %q (body=%s)", decoded.Code, wantCode, rec.Body.String())
+		}
+		if !strings.Contains(decoded.Error, wantParam) {
+			t.Errorf("error message = %q, want it to contain %q", decoded.Error, wantParam)
+		}
+		if strings.Contains(strings.ToLower(decoded.Error), "request body") {
+			t.Errorf("error message = %q, must not refer to request body", decoded.Error)
+		}
+	}
+
 	t.Run("prometheus label_values missing label", func(t *testing.T) {
 		req := httptest.NewRequest(http.MethodGet, "/api/telemetry/prometheus/"+connID.String()+"/label_values", nil)
 		req = mux.SetURLVars(req, map[string]string{"connectionID": connID.String()})
 		rec := httptest.NewRecorder()
 		h.PrometheusTelemetryLabelValuesHandler(rec, req, nil, nil, newProvider("prometheus"))
-		if rec.Code != http.StatusBadRequest {
-			t.Fatalf("status = %d, want %d (body=%s)", rec.Code, http.StatusBadRequest, rec.Body.String())
-		}
+		assertBadParam(t, rec, ErrQueryGetCode, "label")
 	})
 
 	t.Run("prometheus label_values whitespace label", func(t *testing.T) {
@@ -823,9 +838,7 @@ func TestTelemetryHandlers_RejectsBlankRequiredParams(t *testing.T) {
 		req = mux.SetURLVars(req, map[string]string{"connectionID": connID.String()})
 		rec := httptest.NewRecorder()
 		h.PrometheusTelemetryLabelValuesHandler(rec, req, nil, nil, newProvider("prometheus"))
-		if rec.Code != http.StatusBadRequest {
-			t.Fatalf("status = %d, want %d (body=%s)", rec.Code, http.StatusBadRequest, rec.Body.String())
-		}
+		assertBadParam(t, rec, ErrQueryGetCode, "label")
 	})
 
 	t.Run("grafana board missing uid", func(t *testing.T) {
@@ -833,9 +846,7 @@ func TestTelemetryHandlers_RejectsBlankRequiredParams(t *testing.T) {
 		req = mux.SetURLVars(req, map[string]string{"connectionID": connID.String()})
 		rec := httptest.NewRecorder()
 		h.GrafanaTelemetryBoardHandler(rec, req, nil, nil, newProvider("grafana"))
-		if rec.Code != http.StatusBadRequest {
-			t.Fatalf("status = %d, want %d (body=%s)", rec.Code, http.StatusBadRequest, rec.Body.String())
-		}
+		assertBadParam(t, rec, ErrMissingRouteVariableCode, "uid")
 	})
 
 	t.Run("grafana board whitespace uid", func(t *testing.T) {
@@ -843,9 +854,7 @@ func TestTelemetryHandlers_RejectsBlankRequiredParams(t *testing.T) {
 		req = mux.SetURLVars(req, map[string]string{"connectionID": connID.String(), "uid": "   "})
 		rec := httptest.NewRecorder()
 		h.GrafanaTelemetryBoardHandler(rec, req, nil, nil, newProvider("grafana"))
-		if rec.Code != http.StatusBadRequest {
-			t.Fatalf("status = %d, want %d (body=%s)", rec.Code, http.StatusBadRequest, rec.Body.String())
-		}
+		assertBadParam(t, rec, ErrMissingRouteVariableCode, "uid")
 	})
 
 	t.Run("grafana query_range missing ds", func(t *testing.T) {
@@ -853,9 +862,7 @@ func TestTelemetryHandlers_RejectsBlankRequiredParams(t *testing.T) {
 		req = mux.SetURLVars(req, map[string]string{"connectionID": connID.String()})
 		rec := httptest.NewRecorder()
 		h.GrafanaTelemetryQueryRangeHandler(rec, req, nil, nil, newProvider("grafana"))
-		if rec.Code != http.StatusBadRequest {
-			t.Fatalf("status = %d, want %d (body=%s)", rec.Code, http.StatusBadRequest, rec.Body.String())
-		}
+		assertBadParam(t, rec, ErrQueryGetCode, "ds")
 	})
 
 	t.Run("grafana query_range whitespace ds", func(t *testing.T) {
@@ -863,8 +870,6 @@ func TestTelemetryHandlers_RejectsBlankRequiredParams(t *testing.T) {
 		req = mux.SetURLVars(req, map[string]string{"connectionID": connID.String()})
 		rec := httptest.NewRecorder()
 		h.GrafanaTelemetryQueryRangeHandler(rec, req, nil, nil, newProvider("grafana"))
-		if rec.Code != http.StatusBadRequest {
-			t.Fatalf("status = %d, want %d (body=%s)", rec.Code, http.StatusBadRequest, rec.Body.String())
-		}
+		assertBadParam(t, rec, ErrQueryGetCode, "ds")
 	})
 }
