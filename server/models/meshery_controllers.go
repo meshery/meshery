@@ -520,9 +520,21 @@ func (mch *MesheryControllersHelper) AddMeshsyncDataHandlers(ctx context.Context
 	if lifecycle != nil && lifecycle.Err() != nil {
 		return mch
 	}
-	mch.stopForeignBrokerStartupRetryLocked(lifecycle)
-	if mch.brokerStartupRetry == nil {
-		mch.brokerStartFailureReported = false
+	pendingLive := mch.brokerStartupRetry != nil &&
+		(mch.brokerStartupRetry.ctx == nil || mch.brokerStartupRetry.ctx.Err() == nil)
+	refusedByAttached := false
+	if pendingLive {
+		mch.ctrlMu.RLock()
+		mch.ownershipMu.Lock()
+		refusedByAttached = mch.ctxControllerHandlers != nil && !mch.ctxControllerIdentity.matches(k8scontext)
+		mch.ownershipMu.Unlock()
+		mch.ctrlMu.RUnlock()
+	}
+	if !refusedByAttached {
+		mch.stopForeignBrokerStartupRetryLocked(lifecycle)
+		if mch.brokerStartupRetry == nil {
+			mch.brokerStartFailureReported = false
+		}
 	}
 	// The HTTP request can finish while the operator is still provisioning
 	// the broker. Keep its values and use the connection lifetime to stop.

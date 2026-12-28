@@ -718,7 +718,11 @@ func TestRebindContextID_UpdatesPendingBrokerStartupRetry(t *testing.T) {
 	mch.ctxControllerIdentity = newControllerHandlerIdentity(ctx1)
 	mch.ownershipMu.Unlock()
 
-	mch.AddMeshsyncDataHandlers(context.Background(), ctx1, core.Uuid(uuid.Nil), core.Uuid(uuid.Nil), nil)
+	lifecycle, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	ctxWithLifecycle := WithLifecycleContext(context.Background(), lifecycle)
+
+	mch.AddMeshsyncDataHandlers(ctxWithLifecycle, ctx1, core.Uuid(uuid.Nil), core.Uuid(uuid.Nil), nil)
 	mch.meshsyncMutex.Lock()
 	pending := mch.brokerStartupRetry
 	mch.meshsyncMutex.Unlock()
@@ -742,8 +746,8 @@ func TestRebindContextID_UpdatesPendingBrokerStartupRetry(t *testing.T) {
 		t.Fatalf("old context ID cancelled rebound brokerStartupRetry: current=%v err=%v", stillPending, pending.ctx.Err())
 	}
 
-	// A stale ctx1 call refused by attachedControllerHandlerForContext must not
-	// overwrite or stop the rebound pending retry.
+	// A stale ctx1 call with a different lifecycle refused by attachedControllerHandlerForContext
+	// must not overwrite or stop the rebound pending retry.
 	mch.AddMeshsyncDataHandlers(context.Background(), ctx1, core.Uuid(uuid.Nil), core.Uuid(uuid.Nil), nil)
 	mch.ownershipMu.Lock()
 	retryCtxID = pending.contextID
