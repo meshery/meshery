@@ -37,6 +37,57 @@ func newTestComponent(name, kind string) *component.ComponentDefinition {
 	}
 }
 
+func TestDeletedRelationshipCoversIdentifiedBindingComponent(t *testing.T) {
+	fromID := uuid.Must(uuid.NewV4())
+	toID := uuid.Must(uuid.NewV4())
+	bindingID := uuid.Must(uuid.NewV4())
+	otherBindingID := uuid.Must(uuid.NewV4())
+	makeBindingRelationship := func(bindingID uuid.UUID) *relationship.RelationshipDefinition {
+		bindingKind := "RoleBinding"
+		return &relationship.RelationshipDefinition{
+			Kind:             relationship.RelationshipDefinitionKind("edge"),
+			RelationshipType: "binding",
+			SubType:          "permission",
+			Selectors: &relationship.SelectorSet{
+				{
+					Allow: relationship.Selector{
+						From: []relationship.SelectorItem{
+							{
+								ID: &fromID,
+								Match: &relationship.MatchSelector{
+									To: &[]relationship.MatchSelectorItem{{ID: &bindingID, Kind: bindingKind}},
+								},
+							},
+						},
+						To: []relationship.SelectorItem{
+							{
+								ID: &toID,
+								Match: &relationship.MatchSelector{
+									From: &[]relationship.MatchSelectorItem{{ID: &bindingID, Kind: bindingKind}},
+								},
+							},
+						},
+					},
+				},
+			},
+		}
+	}
+	deleted := makeBindingRelationship(bindingID)
+	setRelStatus(deleted, StatusDeleted)
+	design := &pattern.PatternFile{Relationships: []*relationship.RelationshipDefinition{deleted}}
+
+	if !deletedRelationshipCoversIdentified(design, makeBindingRelationship(bindingID)) {
+		t.Fatal("expected a deleted binding edge with the same participants to cover identification")
+	}
+	*deleted.Selectors = append(*deleted.Selectors, (*deleted.Selectors)[0])
+	if !deletedRelationshipCoversIdentified(design, makeBindingRelationship(bindingID)) {
+		t.Fatal("duplicate selector membership must not change the participant ID sets")
+	}
+	if deletedRelationshipCoversIdentified(design, makeBindingRelationship(otherBindingID)) {
+		t.Fatal("a deleted binding edge must not cover an edge with a different binding component")
+	}
+}
+
 func TestMatchComponentPairsRequiresSelectorModels(t *testing.T) {
 	fromComp := newTestComponent("pod-a", "Pod")
 	fromComp.Configuration = map[string]interface{}{

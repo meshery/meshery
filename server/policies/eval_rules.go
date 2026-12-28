@@ -701,11 +701,56 @@ func deletedRelationshipCoversIdentified(design *pattern.PatternFile, identified
 			continue
 		}
 		existingFrom, existingTo := relationshipEndpointIDs(existing)
-		if sameStringSet(existingFrom, fromIDs) && sameStringSet(existingTo, toIDs) {
-			return true
+		if !sameStringSet(existingFrom, fromIDs) || !sameStringSet(existingTo, toIDs) {
+			continue
 		}
+		if strings.EqualFold(string(identified.Kind), "edge") &&
+			strings.EqualFold(identified.RelationshipType, "binding") &&
+			!sameStringSet(relationshipBindingComponentIDs(existing, existingFrom, existingTo), relationshipBindingComponentIDs(identified, fromIDs, toIDs)) {
+			continue
+		}
+		return true
 	}
 	return false
+}
+
+func relationshipBindingComponentIDs(rel *relationship.RelationshipDefinition, fromIDs, toIDs []string) []string {
+	if rel == nil || rel.Selectors == nil {
+		return nil
+	}
+	endpointIDs := make(map[string]struct{}, len(fromIDs)+len(toIDs))
+	for _, id := range fromIDs {
+		endpointIDs[id] = struct{}{}
+	}
+	for _, id := range toIDs {
+		endpointIDs[id] = struct{}{}
+	}
+
+	var bindingIDs []string
+	for _, ss := range *rel.Selectors {
+		for _, selectors := range [][]relationship.SelectorItem{ss.Allow.From, ss.Allow.To} {
+			for _, selector := range selectors {
+				if selector.Match == nil {
+					continue
+				}
+				for _, matchItems := range []*[]relationship.MatchSelectorItem{selector.Match.From, selector.Match.To} {
+					if matchItems == nil {
+						continue
+					}
+					for _, item := range *matchItems {
+						if item.ID == nil || item.ID.String() == "" {
+							continue
+						}
+						id := item.ID.String()
+						if _, isEndpoint := endpointIDs[id]; !isEndpoint {
+							bindingIDs = append(bindingIDs, id)
+						}
+					}
+				}
+			}
+		}
+	}
+	return bindingIDs
 }
 
 func relationshipEndpointIDs(rel *relationship.RelationshipDefinition) (fromIDs, toIDs []string) {
@@ -728,18 +773,21 @@ func relationshipEndpointIDs(rel *relationship.RelationshipDefinition) (fromIDs,
 }
 
 func sameStringSet(a, b []string) bool {
-	if len(a) != len(b) {
+	values := make(map[string]struct{}, len(a))
+	for _, value := range a {
+		values[value] = struct{}{}
+	}
+	otherValues := make(map[string]struct{}, len(b))
+	for _, value := range b {
+		otherValues[value] = struct{}{}
+	}
+	if len(values) != len(otherValues) {
 		return false
 	}
-	counts := make(map[string]int, len(a))
-	for _, value := range a {
-		counts[value]++
-	}
-	for _, value := range b {
-		if counts[value] == 0 {
+	for value := range values {
+		if _, exists := otherValues[value]; !exists {
 			return false
 		}
-		counts[value]--
 	}
 	return true
 }
