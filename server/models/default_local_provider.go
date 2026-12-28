@@ -873,7 +873,22 @@ func (l *DefaultLocalProvider) GetK8sContexts(_, page, pageSize, search, order s
 		return nil, ErrPageSize(err)
 	}
 
-	return l.MesheryK8sContextPersister.GetMesheryK8sContextsWithStatus(search, order, pg, pgs, withStatus)
+	resp, err := l.MesheryK8sContextPersister.GetMesheryK8sContextsWithStatus(search, order, pg, pgs, withStatus)
+	if err != nil || withCredentials {
+		return resp, err
+	}
+	var pageData MesheryK8sContextPage
+	if err := json.Unmarshal(resp, &pageData); err != nil {
+		return nil, ErrUnmarshal(err, "k8s context page")
+	}
+	for _, ctx := range pageData.Contexts {
+		ctx.RedactCredentials()
+	}
+	redacted, err := json.Marshal(pageData)
+	if err != nil {
+		return nil, ErrMarshal(err, "k8s context page")
+	}
+	return redacted, nil
 }
 
 // GetK8sContext returns the Kubernetes context associated with the given ID or ConnectionID.
