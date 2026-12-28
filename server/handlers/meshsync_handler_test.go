@@ -371,6 +371,101 @@ func TestMeshSyncSecretTypeAndImmutableResponses(t *testing.T) {
 	}
 }
 
+// The expected values follow the Kubernetes token controller: it deletes a token Secret
+// whose UID annotation does not match the ServiceAccount, and only issues a token when
+// the Secret has none and is not immutable.
+func TestMeshSyncServiceAccountTokenSecretResponses(t *testing.T) {
+	const (
+		tokenType = "kubernetes.io/service-account-token"
+		nameKey   = "kubernetes.io/service-account.name"
+		uidKey    = "kubernetes.io/service-account.uid"
+		data      = `{"token":"ZHVtbXk=","ca.crt":"ZHVtbXk=","namespace":"ZGVmYXVsdA==","extra":"ZHVtbXk="}`
+	)
+
+	h, provider, db := newMeshSyncTestFixture(t)
+	h.GoEngine = gopolicies.NewGoEngine(h.log)
+
+	id := uuid.Must(uuid.NewV4()).String()
+	resource := model.KubernetesResource{
+		ID:         id,
+		APIVersion: "v1",
+		Kind:       "Secret",
+		ClusterID:  "test-cluster",
+		Data:       data,
+		Type:       tokenType,
+		Immutable:  "true",
+		KubernetesResourceMeta: &model.KubernetesResourceObjectMeta{
+			Name:      "demo-token",
+			Namespace: "default",
+			UID:       uuid.Must(uuid.NewV4()).String(),
+			Annotations: []*model.KubernetesKeyValue{
+				{Kind: model.KindAnnotation, Key: nameKey, Value: "demo"},
+				{Kind: model.KindAnnotation, Key: uidKey, Value: "source-cluster-uid"},
+				{Kind: model.KindAnnotation, Key: "example.com/keep", Value: "yes"},
+			},
+		},
+		ComponentMetadata: map[string]interface{}{
+			"component": map[string]interface{}{"kind": "Secret", "version": "v1"},
+		},
+	}
+	require.NoError(t, db.Create(&resource).Error)
+
+	type componentResponse struct {
+		Configuration struct {
+			Type      *string
+			Immutable *bool
+			Data      json.RawMessage
+			Metadata  struct{ Annotations map[string]string }
+		}
+	}
+
+	getDesignSecret := func(t *testing.T, annotations string) componentResponse {
+		t.Helper()
+		query := url.Values{"asDesign": {"true"}, "clusterIds": {`["test-cluster"]`}, "annotations": {annotations}}
+		req := httptest.NewRequest(http.MethodGet, "/api/system/meshsync/resources?"+query.Encode(), nil)
+		rec := httptest.NewRecorder()
+		h.GetMeshSyncResources(rec, req, nil, nil, provider)
+
+		require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+		var response struct {
+			Design struct{ Components []componentResponse }
+		}
+		require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &response))
+		require.Len(t, response.Design.Components, 1)
+		return response.Design.Components[0]
+	}
+
+	t.Run("design leaves out what the source cluster generated", func(t *testing.T) {
+		configuration := getDesignSecret(t, "true").Configuration
+		require.NotNil(t, configuration.Type)
+		require.Equal(t, tokenType, *configuration.Type)
+		require.Nil(t, configuration.Immutable)
+		require.JSONEq(t, `{"extra":"ZHVtbXk="}`, string(configuration.Data))
+		require.Equal(t, map[string]string{nameKey: "demo", "example.com/keep": "yes"}, configuration.Metadata.Annotations)
+	})
+
+	t.Run("design without annotations leaves out the type", func(t *testing.T) {
+		configuration := getDesignSecret(t, "false").Configuration
+		require.Nil(t, configuration.Type)
+		require.JSONEq(t, data, string(configuration.Data))
+	})
+
+	t.Run("detail shows the live Secret", func(t *testing.T) {
+		req := httptest.NewRequest(http.MethodGet, "/api/system/meshsync/resources/"+resource.ID, nil)
+		req = mux.SetURLVars(req, map[string]string{"id": resource.ID})
+		rec := httptest.NewRecorder()
+		h.GetMeshSyncResourceByID(rec, req, nil, nil, provider)
+
+		require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+		var response componentResponse
+		require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &response))
+		require.NotNil(t, response.Configuration.Type)
+		require.Equal(t, tokenType, *response.Configuration.Type)
+		require.JSONEq(t, data, string(response.Configuration.Data))
+		require.Equal(t, "source-cluster-uid", response.Configuration.Metadata.Annotations[uidKey])
+	})
+}
+
 // TestDeleteMeshSyncResource_InvalidUUID verifies that passing an invalid resource ID returns HTTP 400 Bad Request.
 func TestDeleteMeshSyncResource_InvalidUUID(t *testing.T) {
 	h := newMockHandler(t)
