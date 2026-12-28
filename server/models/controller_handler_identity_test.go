@@ -680,6 +680,91 @@ func TestRebindContextID_MidAttachRebindIsNotReverted(t *testing.T) {
 	}
 }
 
+func TestRebindContextID_UpdatesPendingBrokerStartupRetry(t *testing.T) {
+	mch, broker, _ := supervisedConnection(t)
+	broker.recreate(oldBrokerEndpoint, "")
+	idA := core.Uuid(uuid.Must(uuid.NewV4()))
+	makeCtx := func(token string) K8sContext {
+		kc := K8sContext{
+			Name:               "remote",
+			ConnectionID:       "conn-1",
+			Server:             "https://cluster-a.example.invalid:6443",
+			KubernetesServerID: &idA,
+			Cluster: sql.Map{
+				"name":    "cluster-a",
+				"cluster": map[string]interface{}{"server": "https://cluster-a.example.invalid:6443"},
+			},
+			Auth: sql.Map{
+				"name": "user-a",
+				"user": map[string]interface{}{"token": token},
+			},
+		}
+		id, err := K8sContextGenerateID(kc)
+		if err != nil {
+			t.Fatalf("K8sContextGenerateID: %v", err)
+		}
+		kc.ID = id
+		return kc
+	}
+	ctx1 := makeCtx("token-1")
+	ctx2 := makeCtx("token-2")
+	t.Cleanup(func() {
+		mch.RemoveMeshSyncDataHandler(context.Background(), ctx1.ID)
+		mch.RemoveMeshSyncDataHandler(context.Background(), ctx2.ID)
+	})
+
+	mch.ownershipMu.Lock()
+	mch.ctxControllerIdentity = newControllerHandlerIdentity(ctx1)
+	mch.ownershipMu.Unlock()
+
+	mch.AddMeshsyncDataHandlers(context.Background(), ctx1, core.Uuid(uuid.Nil), core.Uuid(uuid.Nil), nil)
+	mch.meshsyncMutex.Lock()
+	pending := mch.brokerStartupRetry
+	mch.meshsyncMutex.Unlock()
+	if pending == nil {
+		t.Fatal("expected brokerStartupRetry to be pending while token is missing")
+	}
+
+	mch.RebindContextID(ctx1.ID, ctx2.ID)
+	mch.ownershipMu.Lock()
+	retryCtxID := pending.contextID
+	mch.ownershipMu.Unlock()
+	if retryCtxID != ctx2.ID {
+		t.Fatalf("expected pending brokerStartupRetry contextID %s after rebind, got %s", ctx2.ID, retryCtxID)
+	}
+
+	broker.recreate(oldBrokerEndpoint, "ready-token")
+	if mch.retryBrokerStartup(pending) {
+		t.Fatal("expected broker startup retry to attach once token became available")
+	}
+
+	mch.meshsyncMutex.Lock()
+	attached := mch.ctxMeshsyncDataHandler != nil
+	target := mch.brokerTarget
+	mch.meshsyncMutex.Unlock()
+	mch.ownershipMu.Lock()
+	handlerCtxID := mch.ctxMeshsyncDataHandlerContextID
+	mch.ownershipMu.Unlock()
+	if !attached || target == nil {
+		t.Fatalf("expected attached handler and brokerTarget, got attached=%v target=%v", attached, target)
+	}
+	if handlerCtxID != ctx2.ID {
+		t.Fatalf("expected ctxMeshsyncDataHandlerContextID %s, got %s", ctx2.ID, handlerCtxID)
+	}
+	if got := mch.brokerTargetContext(target).ID; got != ctx2.ID {
+		t.Fatalf("expected brokerTarget context ID %s, got %s", ctx2.ID, got)
+	}
+
+	mch.RemoveMeshSyncDataHandler(context.Background(), ctx1.ID)
+	if mch.GetMeshSyncDataHandlersForEachContext() == nil {
+		t.Fatal("old context ID removed handler attached via rebound retry")
+	}
+	mch.RemoveMeshSyncDataHandler(context.Background(), ctx2.ID)
+	if mch.GetMeshSyncDataHandlersForEachContext() != nil {
+		t.Fatal("rotated context ID failed to remove handler attached via rebound retry")
+	}
+}
+
 func TestRemoveMeshSyncDataHandler_ScopesGuardsPerResource(t *testing.T) {
 	log, err := logger.New("test", logger.Options{})
 	if err != nil {

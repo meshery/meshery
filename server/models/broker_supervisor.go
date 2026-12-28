@@ -162,7 +162,8 @@ type brokerStartupRetry struct {
 	lifecycle context.Context
 	ctx       context.Context
 	cancel    context.CancelFunc
-	attach    func(*brokerStartupInputs) bool // Updated under meshsyncMutex.
+	contextID string                               // Guarded by ownershipMu.
+	attach    func(string, *brokerStartupInputs) bool // Updated under meshsyncMutex.
 }
 
 // brokerStartupInputs holds the endpoint and token read by the startup worker
@@ -195,11 +196,16 @@ func (mch *MesheryControllersHelper) stopForeignBrokerStartupRetryLocked(lifecyc
 // becoming ready.
 // A pending retry of the same lifecycle keeps running and takes the latest attach.
 // The caller holds meshsyncMutex and has called stopForeignBrokerStartupRetryLocked.
-func (mch *MesheryControllersHelper) startBrokerStartupRetryLocked(lifecycle context.Context, attach func(*brokerStartupInputs) bool) {
+func (mch *MesheryControllersHelper) startBrokerStartupRetryLocked(lifecycle context.Context, attach func(string, *brokerStartupInputs) bool) {
+	mch.ownershipMu.Lock()
+	contextID := mch.inFlightMeshsyncContextID
 	if pending := mch.brokerStartupRetry; pending != nil {
+		pending.contextID = contextID
 		pending.attach = attach
+		mch.ownershipMu.Unlock()
 		return
 	}
+	mch.ownershipMu.Unlock()
 	if lifecycle == nil {
 		lifecycle = context.Background()
 	}
@@ -208,9 +214,13 @@ func (mch *MesheryControllersHelper) startBrokerStartupRetryLocked(lifecycle con
 		lifecycle: lifecycle,
 		ctx:       ctx,
 		cancel:    cancel,
+		contextID: contextID,
 		attach:    attach,
 	}
+	mch.ownershipMu.Lock()
+	pending.contextID = mch.inFlightMeshsyncContextID
 	mch.brokerStartupRetry = pending
+	mch.ownershipMu.Unlock()
 	interval, _ := mch.brokerTimings()
 	go func() {
 		ticker := time.NewTicker(interval)
@@ -270,7 +280,16 @@ func (mch *MesheryControllersHelper) retryBrokerStartup(pending *brokerStartupRe
 	if mch.attachedBrokerHandler() != controller {
 		return true
 	}
-	if pending.attach(&inputs) {
+	mch.ownershipMu.Lock()
+	contextID := pending.contextID
+	mch.inFlightMeshsyncContextID = contextID
+	mch.ownershipMu.Unlock()
+	defer func() {
+		mch.ownershipMu.Lock()
+		mch.inFlightMeshsyncContextID = ""
+		mch.ownershipMu.Unlock()
+	}()
+	if pending.attach(contextID, &inputs) {
 		return true
 	}
 	// Clear the slot before releasing the locks so a new caller cannot refresh
@@ -282,9 +301,11 @@ func (mch *MesheryControllersHelper) retryBrokerStartup(pending *brokerStartupRe
 // stopBrokerStartupRetryLocked invalidates any pending attachment retry.
 // The caller holds meshsyncMutex.
 func (mch *MesheryControllersHelper) stopBrokerStartupRetryLocked() {
-	if mch.brokerStartupRetry != nil {
-		mch.brokerStartupRetry.cancel()
+	if pending := mch.brokerStartupRetry; pending != nil {
+		mch.ownershipMu.Lock()
 		mch.brokerStartupRetry = nil
+		mch.ownershipMu.Unlock()
+		pending.cancel()
 	}
 }
 

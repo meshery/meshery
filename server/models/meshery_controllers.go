@@ -519,9 +519,19 @@ func (mch *MesheryControllersHelper) AddMeshsyncDataHandlers(ctx context.Context
 	// The HTTP request can finish while the operator is still provisioning
 	// the broker. Keep its values and use the connection lifetime to stop.
 	detached := context.WithoutCancel(ctx)
-	attach := func(inputs *brokerStartupInputs) bool {
-		return mch.addMeshsyncDataHandlersLocked(detached, k8scontext, userID, mesheryInstanceID, provider, inputs)
+	attach := func(contextID string, inputs *brokerStartupInputs) bool {
+		retryCtx := k8scontext
+		retryCtx.ID = contextID
+		return mch.addMeshsyncDataHandlersLocked(detached, retryCtx, userID, mesheryInstanceID, provider, inputs)
 	}
+	mch.ownershipMu.Lock()
+	mch.inFlightMeshsyncContextID = k8scontext.ID
+	mch.ownershipMu.Unlock()
+	defer func() {
+		mch.ownershipMu.Lock()
+		mch.inFlightMeshsyncContextID = ""
+		mch.ownershipMu.Unlock()
+	}()
 	if mch.addMeshsyncDataHandlersLocked(ctx, k8scontext, userID, mesheryInstanceID, provider, nil) {
 		mch.startBrokerStartupRetryLocked(lifecycle, attach)
 	} else {
@@ -550,18 +560,23 @@ func (mch *MesheryControllersHelper) addMeshsyncDataHandlersLocked(ctx context.C
 		return false
 	}
 	mch.ownershipMu.Lock()
-	if mch.inFlightMeshsyncContextID != "" {
+	ownsInFlight := mch.inFlightMeshsyncContextID == ""
+	if !ownsInFlight {
 		k8scontext.ID = mch.inFlightMeshsyncContextID
-	} else if mch.ctxMeshsyncDataHandler == nil && mch.ctxMeshsyncDataHandlerContextID != "" {
-		k8scontext.ID = mch.ctxMeshsyncDataHandlerContextID
+	} else {
+		if mch.ctxMeshsyncDataHandler == nil && mch.ctxMeshsyncDataHandlerContextID != "" {
+			k8scontext.ID = mch.ctxMeshsyncDataHandlerContextID
+		}
+		mch.inFlightMeshsyncContextID = k8scontext.ID
 	}
-	mch.inFlightMeshsyncContextID = k8scontext.ID
 	mch.ownershipMu.Unlock()
-	defer func() {
-		mch.ownershipMu.Lock()
-		mch.inFlightMeshsyncContextID = ""
-		mch.ownershipMu.Unlock()
-	}()
+	if ownsInFlight {
+		defer func() {
+			mch.ownershipMu.Lock()
+			mch.inFlightMeshsyncContextID = ""
+			mch.ownershipMu.Unlock()
+		}()
+	}
 	ctxID := k8scontext.ID
 	if mch.ctxMeshsyncDataHandler != nil && mch.shouldRetireMeshsyncDataHandlerLocked(k8scontext, userID) {
 		mch.log.Infof(
@@ -1780,6 +1795,9 @@ func (mch *MesheryControllersHelper) RebindContextID(prevID, nextID string) {
 	defer mch.ownershipMu.Unlock()
 	if mch.inFlightMeshsyncContextID == prevID {
 		mch.inFlightMeshsyncContextID = nextID
+	}
+	if mch.brokerStartupRetry != nil && mch.brokerStartupRetry.contextID == prevID {
+		mch.brokerStartupRetry.contextID = nextID
 	}
 	if mch.ctxMeshsyncDataHandlerContextID == prevID {
 		mch.ctxMeshsyncDataHandlerContextID = nextID
