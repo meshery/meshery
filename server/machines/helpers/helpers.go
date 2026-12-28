@@ -49,7 +49,7 @@ func StatusToEvent(status connections.ConnectionStatus) machines.EventType {
 // not a status change, so the definitions do not list it.
 //
 // Register stores the connection and its credential for every kind. Connect
-// checks the stored connection where the kind has a check: Grafana and
+// checks the stored connection where the kind has a check: Grafana, Helm, and
 // Prometheus verify their endpoint is reachable with the stored credential.
 // Kinds without a check (e.g. artifacthub, github) move to connected.
 //
