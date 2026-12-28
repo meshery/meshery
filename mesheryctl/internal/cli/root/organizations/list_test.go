@@ -32,8 +32,8 @@ func TestListOrganizations(t *testing.T) {
 			Name:             "given --search when organization list then the search is sent trimmed",
 			Args:             []string{"list", "--search", " lay "},
 			URL:              fmt.Sprintf("/%s?page=0&pagesize=10&search=lay", organizationsApiPath),
-			Fixture:          "list.organization.response.golden",
-			ExpectedResponse: "list.organization.golden",
+			Fixture:          "list.organization.search.response.golden",
+			ExpectedResponse: "list.organization.search.golden",
 		},
 		{
 			Name:             "given extra positional arguments when organization list then throw error",

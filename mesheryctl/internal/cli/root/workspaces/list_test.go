@@ -45,8 +45,8 @@ func TestListWorkspaces(t *testing.T) {
 			Name:             "given --search when workspace list then the search is sent trimmed",
 			Args:             []string{"list", "--orgId", testOrgId, "--search", " work "},
 			URL:              fmt.Sprintf("/%s?orgId=%s&page=0&pagesize=10&search=work", workspacesApiPath, testOrgId),
-			Fixture:          "list.workspace.api.response.golden",
-			ExpectedResponse: "list.workspace.output.golden",
+			Fixture:          "list.workspace.search.api.response.golden",
+			ExpectedResponse: "list.workspace.search.output.golden",
 			ExpectError:      false,
 		},
 		{
