@@ -157,9 +157,11 @@ func runApply(newSpinner func(string) applySpinner) func(*cobra.Command, []strin
 				selectedIndex = chosenIndex
 			}
 			designFile = matches[selectedIndex].PatternFile
-			if id := matches[selectedIndex].ID; id != nil && !id.IsNil() {
-				deployPatternID = *id
+			if matches[selectedIndex].ID == nil || matches[selectedIndex].ID.IsNil() ||
+				strings.TrimSpace(designFile) == "" {
+				return ErrDesignInvalidApiResponse("saved design returned no design ID or design file")
 			}
+			deployPatternID = *matches[selectedIndex].ID
 		} else {
 			var content []byte
 			if utils.IsValidUrl(file) {
