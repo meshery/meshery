@@ -153,6 +153,9 @@ mesheryctl system logs meshery
 		}
 
 		currPlatform := currCtx.GetPlatform()
+		if err := validatePlatform(currPlatform); err != nil {
+			return err
+		}
 
 		// switch statement for multiple platform
 		switch currPlatform {
