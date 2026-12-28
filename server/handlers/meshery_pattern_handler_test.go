@@ -1268,11 +1268,24 @@ func TestHandleProviderPatternGetError_KeepsProviderStatus(t *testing.T) {
 	}
 
 	tests := []struct {
-		name       string
-		err        error
-		wantStatus int
+		name           string
+		err            error
+		wantStatus     int
+		wantRetryAfter string
 	}{
 		{name: "remote not found", err: httputil.WithProviderStatus(getErr, http.StatusNotFound), wantStatus: http.StatusNotFound},
+		{
+			name:           "remote rate limited",
+			err:            httputil.WithProviderRetryAfter(httputil.WithProviderStatus(getErr, http.StatusTooManyRequests), "7"),
+			wantStatus:     http.StatusTooManyRequests,
+			wantRetryAfter: "7",
+		},
+		{
+			name:           "remote rate limited without a delay",
+			err:            httputil.WithProviderStatus(getErr, http.StatusTooManyRequests),
+			wantStatus:     http.StatusTooManyRequests,
+			wantRetryAfter: defaultProviderRetryAfterSeconds,
+		},
 		{name: "remote forbidden", err: httputil.WithProviderStatus(getErr, http.StatusForbidden), wantStatus: http.StatusForbidden},
 		{name: "no provider status", err: getErr, wantStatus: http.StatusBadRequest},
 	}
@@ -1289,6 +1302,9 @@ func TestHandleProviderPatternGetError_KeepsProviderStatus(t *testing.T) {
 			}
 			if rec.Body.String() != string(meshkitBody) {
 				t.Errorf("expected the provider body unchanged, got %s", rec.Body.String())
+			}
+			if got := rec.Header().Get("Retry-After"); got != tc.wantRetryAfter {
+				t.Errorf("Retry-After = %q, want %q", got, tc.wantRetryAfter)
 			}
 		})
 	}
