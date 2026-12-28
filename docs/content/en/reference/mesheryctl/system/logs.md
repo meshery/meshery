@@ -18,6 +18,9 @@ Print existing Meshery logs. Use --follow to continue streaming new log entries.
 
 Pass a component name to print only that component's logs.
 If a component name matches multiple Kubernetes pods, use the full pod name.
+
+Use --tail to limit the number of existing lines and --since to print only recent logs.
+The --tail limit applies to each container, not to the whole output.
 <pre class='codeblock-pre'>
 <div class='codeblock'>
 <div class='clipboardjs'>
@@ -59,12 +62,54 @@ mesheryctl system logs meshery
 </div>
 </pre> 
 
+Print the last 100 lines of each container
+<pre class='codeblock-pre'>
+<div class='codeblock'>
+<div class='clipboardjs'>
+mesheryctl system logs --tail 100
+
+</div>
+</div>
+</pre> 
+
+Print the logs of the last 10 minutes
+<pre class='codeblock-pre'>
+<div class='codeblock'>
+<div class='clipboardjs'>
+mesheryctl system logs --since 10m
+
+</div>
+</div>
+</pre> 
+
+Print the last 100 lines of each container from the last 10 minutes
+<pre class='codeblock-pre'>
+<div class='codeblock'>
+<div class='clipboardjs'>
+mesheryctl system logs --tail 100 --since 10m
+
+</div>
+</div>
+</pre> 
+
+Print the last 20 lines of the named component, then continue streaming new log entries
+<pre class='codeblock-pre'>
+<div class='codeblock'>
+<div class='clipboardjs'>
+mesheryctl system logs --tail 20 --follow meshery
+
+</div>
+</div>
+</pre> 
+
 ## Options
 
 <pre class='codeblock-pre'>
 <div class='codeblock'>
-  -f, --follow   (Optional) Follow the stream of the Meshery's logs. Defaults to false.
-  -h, --help     help for logs
+  -f, --follow           (Optional) Follow the stream of the Meshery's logs. Defaults to false.
+  -h, --help             help for logs
+      --since duration   (Optional) Print only logs newer than this duration, such as 30s, 10m or 1h. Defaults to no time limit.
+      --tail int         (Optional) Number of most recent log lines to print per container. Use 0 for no existing lines and -1 for all lines. (default -1)
 
 </div>
 </pre>

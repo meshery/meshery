@@ -282,6 +282,40 @@ log_source_pods() {
     assert_equal "$(log_source_pods)" "$server_pod"
 }
 
+@test "[cut=System][tg=System Management] mesheryctl system logs --tail limits the lines of each container" {
+    skip_unless_kubernetes
+
+    local expected counts
+    expected="$(deployment_pods meshery)"
+
+    run "$MESHERYCTL_BIN" system logs meshery --tail 2 --since 8760h
+    assert_success
+    assert_equal "$(log_source_pods)" "$expected"
+
+    # One "<count> <pod>/<container>" line for each container over the limit.
+    counts="$(printf '%s\n' "$output" | awk -F'\t' '$2 == "|" { n[$1]++ } END { for (s in n) if (n[s] > 2) print n[s], s }')"
+    assert_equal "$counts" ""
+}
+
+@test "[cut=System][tg=System Management] mesheryctl system logs rejects invalid --tail and --since values" {
+    run "$MESHERYCTL_BIN" system logs --tail -5
+    assert_failure
+    assert_output --partial "Invalid value for --tail '-5'"
+    refute_output --partial "Starting Meshery logging..."
+
+    local since
+    for since in 0s -5m; do
+        run "$MESHERYCTL_BIN" system logs --since "$since"
+        assert_failure
+        assert_output --partial "Invalid value for --since"
+        refute_output --partial "Starting Meshery logging..."
+    done
+
+    run "$MESHERYCTL_BIN" system logs --since abc
+    assert_failure
+    assert_output --partial 'invalid argument "abc" for "--since" flag'
+}
+
 @test "[cut=System][tg=System Management] mesheryctl system logs rejects a nonexistent component" {
     skip_unless_kubernetes
 
