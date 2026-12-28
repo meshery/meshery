@@ -15,11 +15,13 @@
 package registry
 
 import (
+	"context"
 	// "bytes"
 	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/meshery/meshery/mesheryctl/pkg/utils"
 	meshkitRegistryUtils "github.com/meshery/meshkit/registry"
@@ -37,14 +39,20 @@ var (
 	sheetGID                 int64
 	totalAggregateComponents int
 	logDirPath               = filepath.Join(mutils.GetHome(), ".meshery", "logs", "registry")
+
+	syncRelationships      bool
+	exportRelationshipsCSV string
+	relationshipsCSVPath   string
+	updateDryRun           bool
 )
 
-// This command is used for retreving the information of components based on the sheet. It updates the components with the actual values of the fetched for sheet.
-// Look the utils.ComponentCSV to see the values fetched.
+// This command updates component metadata from a Google Spreadsheet and can export
+// or sync committed relationship definitions from models/ back into the Relationships tab.
+// See meshkit's registry.ComponentCSV for the component values fetched.
 var updateCmd = &cobra.Command{
 	Use:   "update",
 	Short: "Update the registry with latest data.",
-	Long: `Updates the component metadata (SVGs, shapes, styles and other) by referring from a Google Spreadsheet.
+	Long: `Updates component metadata (SVGs, shapes, styles and other) from a Google Spreadsheet, and can export or sync committed relationship definitions from models/ back into the Relationships tab.
 Find more information at: https://docs.meshery.io/reference/mesheryctl/registry/update`,
 	Example: `
 // Update models from Meshery Integration Spreadsheet
@@ -52,6 +60,12 @@ mesheryctl registry update --spreadsheet-id [id] --spreadsheet-cred "$CRED" -i [
 
 // Updating models in the meshery/meshery repository based on the spreadsheet
 mesheryctl registry update --spreadsheet-id 1DZHnzxYWOlJ69Oguz4LkRVTFM79kC2tuvdwizOJmeMw --spreadsheet-cred "$CRED"
+
+// Updating models and syncing committed relationship definitions into the spreadsheet
+mesheryctl registry update --spreadsheet-id 1DZHnzxYWOlJ69Oguz4LkRVTFM79kC2tuvdwizOJmeMw --spreadsheet-cred "$CRED" --sync-relationships
+
+// Exporting committed relationship definitions to CSV locally without spreadsheet credentials
+mesheryctl registry update --export-relationships-csv /tmp/relationships.csv -i ./models
 
 // Updating models in the meshery/meshery repository based on flag
 mesheryctl registry update --spreadsheet-id 1DZHnzxYWOlJ69Oguz4LkRVTFM79kC2tuvdwizOJmeMw --spreadsheet-cred "$CRED" --model "[model-name]"
@@ -80,6 +94,7 @@ mesheryctl registry update --spreadsheet-id 1DZHnzxYWOlJ69Oguz4LkRVTFM79kC2tuvdw
 		return nil
 	},
 	RunE: func(cmd *cobra.Command, args []string) error {
+		defer closeUpdateLogFile()
 
 		// When the user did not pass --input explicitly, auto-detect the
 		// repo-root models directory so the command works whether it is run
@@ -87,6 +102,43 @@ mesheryctl registry update --spreadsheet-id 1DZHnzxYWOlJ69Oguz4LkRVTFM79kC2tuvdw
 		// subdirectory such as mesheryctl/.
 		if !cmd.Flags().Changed("input") {
 			modelLocation = defaultModelsLocation()
+		}
+
+		ctx := context.Background()
+		if cmd != nil && cmd.Context() != nil {
+			ctx = cmd.Context()
+		}
+		cwd, _ := os.Getwd()
+		resolvedModelsDir := resolveOutputLocation(cwd, modelLocation)
+		hasSpreadsheet := spreadsheeetID != "" || spreadsheeetCred != ""
+		hasRelCSV := strings.TrimSpace(relationshipsCSVPath) != ""
+		hasExportCSV := strings.TrimSpace(exportRelationshipsCSV) != ""
+
+		if hasRelCSV && hasSpreadsheet {
+			return utils.ErrInvalidArgument(fmt.Errorf("--relationships-csv cannot be used with --spreadsheet-id or --spreadsheet-cred; omit spreadsheet flags to deduplicate locally against the CSV"))
+		}
+		if syncRelationships && !updateDryRun && !hasSpreadsheet {
+			return ErrUpdateRegistry(fmt.Errorf("--spreadsheet-id and --spreadsheet-cred are required when --sync-relationships is set; pass --dry-run or omit --sync-relationships when exporting CSV offline"), modelLocation)
+		}
+		if hasRelCSV && !hasExportCSV && (!syncRelationships || !updateDryRun) {
+			return utils.ErrInvalidArgument(fmt.Errorf("--relationships-csv requires --export-relationships-csv or --sync-relationships --dry-run"))
+		}
+		if hasRelCSV && hasExportCSV {
+			if err := validateDistinctRelationshipCSVPaths(relationshipsCSVPath, exportRelationshipsCSV); err != nil {
+				return err
+			}
+		}
+
+		if !hasSpreadsheet && (hasExportCSV || (syncRelationships && updateDryRun)) {
+			_, err := SyncCommittedRelationships(ctx, relationshipSyncOptions{
+				ModelsDir:              resolvedModelsDir,
+				ModelFilter:            modelName,
+				RelationshipsCSVPath:   relationshipsCSVPath,
+				ExportRelationshipsCSV: exportRelationshipsCSV,
+				SyncToSheet:            syncRelationships,
+				DryRun:                 updateDryRun,
+			})
+			return err
 		}
 
 		srv, err := mutils.NewSheetSRV(spreadsheeetCred)
@@ -107,10 +159,49 @@ mesheryctl registry update --spreadsheet-id 1DZHnzxYWOlJ69Oguz4LkRVTFM79kC2tuvdw
 
 		sheetGID = GetSheetIDFromTitle(resp, "Components")
 
-		err = InvokeCompUpdate()
-		if err != nil {
-			utils.Log.Error(err)
-			return err
+		if (syncRelationships || hasExportCSV) && GetSheetIDFromTitle(resp, relationshipsSheetTitle) < 0 {
+			return utils.ErrInvalidArgument(fmt.Errorf("spreadsheet is missing the required %q tab", relationshipsSheetTitle))
+		}
+
+		var sheetIndex *relationshipSheetIndex
+		if syncRelationships || hasExportCSV {
+			sheetIndex, err = loadExistingRelationshipsFromSheet(ctx, srv, spreadsheeetID, modelName)
+			if err != nil {
+				return err
+			}
+			if syncRelationships {
+				if err := validateRelationshipSheetIndex(sheetIndex, resolvedModelsDir); err != nil {
+					return err
+				}
+			}
+		}
+
+		if updateDryRun {
+			if utils.Log != nil {
+				utils.Log.Info("Dry-run mode: skipping component updates on disk and Google Spreadsheet writes")
+			}
+		} else {
+			err = InvokeCompUpdate()
+			if err != nil {
+				utils.Log.Error(err)
+				return err
+			}
+		}
+
+		if syncRelationships || hasExportCSV {
+			_, err = SyncCommittedRelationships(ctx, relationshipSyncOptions{
+				ModelsDir:              resolvedModelsDir,
+				ModelFilter:            modelName,
+				SpreadsheetID:          spreadsheeetID,
+				ExportRelationshipsCSV: exportRelationshipsCSV,
+				SyncToSheet:            syncRelationships,
+				DryRun:                 updateDryRun,
+				SheetsService:          srv,
+				SheetIndex:             sheetIndex,
+			})
+			if err != nil {
+				return err
+			}
 		}
 
 		return nil
@@ -132,12 +223,7 @@ func InvokeCompUpdate() (err error) {
 	}
 
 	defer func() {
-		if logFile != nil {
-			_ = logFile.Close()
-			if utils.Log != nil {
-				utils.Log.UpdateLogOutput(os.Stdout)
-			}
-		}
+		closeUpdateLogFile()
 
 		if err == nil && utils.Log != nil {
 			// Additionally log the summary to the terminal
@@ -292,6 +378,16 @@ func logModelUpdateSummary(modelToCompUpdateTracker *store.GenerticThreadSafeSto
 	utils.Log.Info(fmt.Sprintf("For %d models updated %d components", totalAggregateModel, totalAggregateComponents))
 }
 
+func closeUpdateLogFile() {
+	if logFile != nil {
+		_ = logFile.Close()
+		logFile = nil
+		if utils.Log != nil {
+			utils.Log.UpdateLogOutput(os.Stdout)
+		}
+	}
+}
+
 func init() {
 	updateCmd.PersistentFlags().StringVarP(&modelLocation, "input", "i", "./models", "relative or absolute input path to the models directory; when unset, the repo-root models directory is auto-detected (models from the repo root, ../models from a subdirectory)")
 	// NOTE: `input` is intentionally not marked required - it has a default and is
@@ -302,6 +398,10 @@ func init() {
 	updateCmd.PersistentFlags().StringVar(&spreadsheeetID, "spreadsheet-id", "", "spreadsheet ID for the integration spreadsheet")
 	updateCmd.PersistentFlags().StringVar(&spreadsheeetCred, "spreadsheet-cred", "", "base64 encoded credential to download the spreadsheet")
 	updateCmd.PersistentFlags().StringVarP(&modelName, "model", "m", "", "specific model name to be generated")
+	updateCmd.PersistentFlags().BoolVar(&syncRelationships, "sync-relationships", false, "sync committed relationship definitions from the models directory into the Relationships tab of the Google Spreadsheet")
+	updateCmd.PersistentFlags().StringVar(&exportRelationshipsCSV, "export-relationships-csv", "", "export committed relationship definitions to a CSV file (works without spreadsheet credentials)")
+	updateCmd.PersistentFlags().StringVar(&relationshipsCSVPath, "relationships-csv", "", "path to an existing Relationships CSV file to deduplicate against during offline --export-relationships-csv or --sync-relationships --dry-run (cannot be used with --spreadsheet-id/--spreadsheet-cred)")
+	updateCmd.PersistentFlags().BoolVar(&updateDryRun, "dry-run", false, "preview relationship sync actions without modifying component files or the Google Spreadsheet")
 
 	updateCmd.MarkFlagsRequiredTogether("spreadsheet-id", "spreadsheet-cred")
 
