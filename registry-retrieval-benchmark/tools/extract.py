@@ -27,7 +27,7 @@ import yaml
 TOOL_VERSION = "0.2.0"
 ID_UNAVAILABLE = "not_available_in_source_snapshot"
 REPO_URL = "https://github.com/meshery/meshery"
-SEMVER_RE = re.compile(r"(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?")
+SEMVER_RE = re.compile(r"v?(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?")
 BENCH_DIR = Path(__file__).resolve().parent.parent
 
 
@@ -70,7 +70,8 @@ def git(src: Path, *args: str) -> str:
 
 # ---------------------------------------------------------------------------- versions
 def parse_semver(text):
-    m = SEMVER_RE.search(text or "")
+    """The whole value must be a version (optional "v", pre-release and build metadata), not just contain one."""
+    m = SEMVER_RE.fullmatch(text or "")
     return (int(m[1]), int(m[2]), int(m[3]), m[4]) if m else None
 
 
@@ -82,8 +83,8 @@ def version_key(sv):
 
 
 def discover_versions(src: Path, model: str) -> list:
-    """Every (model.version, directory) of a Model. The version comes from model.json, not the directory
-    name: some Models (azure-cdn, for one) name their directories after source files."""
+    """Every (model.version, directory) of a Model. The version comes from model.json; directory names are
+    not trusted, and some Models name them after source files."""
     out, mdir = [], src / "models" / model
     if not mdir.is_dir():
         return out
@@ -112,6 +113,8 @@ def select_version(cands: list, include_prerelease: bool):
 
 def list_defs(d: Path) -> list:
     """Every file in a definitions directory as (path, clean); clean = *.json with no control characters."""
+    if not d.is_dir():
+        return []
     return [(f, f.name.endswith(".json") and not any(unicodedata.category(c).startswith("C") for c in f.name))
             for f in sorted(p for p in d.iterdir() if p.is_file())]
 
@@ -299,19 +302,23 @@ def recheck_exclusions(src: Path, manifest: dict) -> list:
 
 
 # ---------------------------------------------------------------------------- extract
-def extract(src: Path, out: Path, config: Path, exclusions: Path, expect_commit: str = "") -> dict:
+def extract(src: Path, out: Path, config: Path, exclusions: Path, expect_commit=None) -> dict:
     cfg, manifest = load_yaml(config), load_yaml(exclusions)
     if not (src / "models").is_dir():
         die(f"{src}/models not found")
     commit = git(src, "rev-parse", "HEAD").strip()
     snap_path = out / "data/snapshot.json"
     prev = json.loads(snap_path.read_text(encoding="utf-8")) if snap_path.exists() else {}
-    if expect_commit and not commit.startswith(expect_commit):
+    if expect_commit is not None and not re.fullmatch(r"[0-9a-f]{7,40}", expect_commit.lower()):
+        die("--expect-commit needs 7 to 40 hex characters of the commit")
+    if expect_commit and not commit.startswith(expect_commit.lower()):
         die(f"checkout is at {commit[:10]}, expected {expect_commit}")
-    if not expect_commit and prev.get("git_commit", commit) != commit:
+    if expect_commit is None and prev.get("git_commit", commit) != commit:
         die(f"checkout is at {commit[:10]} but data/snapshot.json is pinned to {prev['git_commit'][:10]}; "
             f"re-pinning must be explicit: pass --expect-commit {commit[:10]}")
     # Parsed from %ci, whose format is stable; %cI prints UTC as "Z" in newer git and "+00:00" in older.
+    if git(src, "status", "--porcelain", "--", "models/").strip():
+        die(f"{src} has local changes under models/; extract from a clean checkout of the commit")
     commit_date = dt.datetime.strptime(git(src, "log", "-1", "--format=%ci").strip(),
                                        "%Y-%m-%d %H:%M:%S %z").isoformat()
     tree = git(src, "ls-tree", "-d", "--name-only", "HEAD", "models/").splitlines()
@@ -330,7 +337,7 @@ def extract(src: Path, out: Path, config: Path, exclusions: Path, expect_commit:
         cands = discover_versions(src, name)
         best, highest = select_version(cands, policy["include_prerelease"])
         if not best:
-            die(f"no usable version of {name!r} under {src}/models (is it in your checkout?)")
+            die(f"no version of {name!r} under {src}/models fits the version policy")
         d = src / best["dir"]
         mj_bytes = (d / "model.json").read_bytes()
         m = json.loads(mj_bytes)
@@ -452,7 +459,7 @@ def main() -> None:
     ap.add_argument("--out", default=str(BENCH_DIR), help="benchmark directory (default: this one)")
     ap.add_argument("--config", help="selection config (default: <out>/config/selection.yaml)")
     ap.add_argument("--exclusions", help="exclusion manifest (default: <out>/config/exclusions.yaml)")
-    ap.add_argument("--expect-commit", default="", help="stop unless the checkout is at this commit (prefix is fine)")
+    ap.add_argument("--expect-commit", help="the checkout's commit, 7 to 40 hex characters; required to re-pin")
     a = ap.parse_args()
     out = Path(a.out).resolve()
     extract(Path(a.src).resolve(), out, Path(a.config or out / "config/selection.yaml"),
