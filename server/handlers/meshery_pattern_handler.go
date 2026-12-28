@@ -2306,7 +2306,12 @@ func (h *Handler) handlePatternUpdate(
 		return
 	}
 
-	eventBuilder = eventBuilder.WithSeverity(events.Informational).ActedUpon(*mesheryPattern.ID)
+	// Remote providers return the saved design without setting mesheryPattern.ID.
+	savedID, ok := extractSavedDesignID(resp, mesheryPattern)
+	if !ok {
+		savedID = userID
+	}
+	eventBuilder = eventBuilder.WithSeverity(events.Informational).ActedUpon(savedID)
 
 	h.formatPatternOutput(rw, resp, format, sourcetype, eventBuilder, parsedBody.URL, models.Update)
 	event := eventBuilder.Build()
