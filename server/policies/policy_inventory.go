@@ -332,7 +332,26 @@ func applyPathToCandidate(comp *component.ComponentDefinition, path []string, va
 		if comp.Configuration == nil {
 			comp.Configuration = map[string]interface{}{}
 		}
-		setNestedConfigValue(comp.Configuration, path[1:], value)
+		setNestedConfigValue(comp.Configuration, path[1:], cloneConfigValue(value))
+	}
+}
+
+func cloneConfigValue(v interface{}) interface{} {
+	switch val := v.(type) {
+	case map[string]interface{}:
+		cp := make(map[string]interface{}, len(val))
+		for k, item := range val {
+			cp[k] = cloneConfigValue(item)
+		}
+		return cp
+	case []interface{}:
+		cp := make([]interface{}, len(val))
+		for i, item := range val {
+			cp[i] = cloneConfigValue(item)
+		}
+		return cp
+	default:
+		return v
 	}
 }
 

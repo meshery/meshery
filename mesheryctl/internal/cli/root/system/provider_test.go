@@ -343,6 +343,7 @@ func TestListProviderCmdServerErrors(t *testing.T) {
 	}{
 		"unreachable server":   {httpmock.NewErrorResponder(errors.New("connection refused")), utils.ErrFailRequestCode, "connection refused"},
 		"response is not JSON": {httpmock.NewStringResponder(http.StatusOK, "<html>"), utils.ErrUnmarshalCode, "Unable to process JSON response"},
+		"error page":           {httpmock.NewStringResponder(http.StatusServiceUnavailable, "<html>503 Service Temporarily Unavailable</html>"), utils.ErrFailReqStatusCode, "Response Status Code 503"},
 		"body read times out": {func(*http.Request) (*http.Response, error) {
 			return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(iotest.ErrReader(bodyTimeoutError{})), Header: http.Header{}}, nil
 		}, utils.ErrFailRequestCode, "body read timed out"},

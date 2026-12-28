@@ -61,7 +61,7 @@ func isOutdatedTagSet(rel *relationship.RelationshipDefinition, design *pattern.
 	sharedKnown := false
 	otherValues := make(map[string]bool)
 	for _, comp := range design.Components {
-		labels, _ := configurationForComponentAtPath(tagSetLabelsPath, comp, design).(map[string]interface{})
+		labels, _ := asStringInterfaceMap(configurationForComponentAtPath(tagSetLabelsPath, comp, design))
 		value, hasLabel := labels[field]
 		valueKey := canonicalSeed(value)
 		if !members[comp.ID] {
@@ -147,7 +147,7 @@ func identifyMatchlabels(design *pattern.PatternFile, relDef *relationship.Relat
 		touched := make(map[bucketKey]bool)
 		for _, path := range *sel.Match.Refs {
 			cfg := configurationForComponentAtPath(path, comp, design)
-			cfgMap, ok := cfg.(map[string]interface{})
+			cfgMap, ok := asStringInterfaceMap(cfg)
 			if !ok {
 				continue
 			}

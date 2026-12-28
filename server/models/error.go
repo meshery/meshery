@@ -196,6 +196,8 @@ const (
 	ErrConnectionKindConflictCode         = "meshery-server-1539"
 )
 
+const ErrWorkspaceEnvironmentMappingIndexCode = "meshery-server-1543"
+
 var (
 	// ErrKubeconfigUnreadable is returned when discovery is given bytes that
 	// are not a kubeconfig. A valid kubeconfig that simply lists no contexts
@@ -1153,6 +1155,17 @@ func ErrWorkspaceDesignMappingIndex(err error) error {
 		ErrWorkspaceDesignMappingIndexCode,
 		errors.Alert,
 		[]string{"Meshery Server could not index workspace design mappings"},
+		[]string{err.Error()},
+		[]string{"The database is read-only, locked by another process or not reachable"},
+		[]string{"Make sure Meshery Server can write to its database, then restart Meshery Server"},
+	)
+}
+
+func ErrWorkspaceEnvironmentMappingIndex(err error) error {
+	return errors.New(
+		ErrWorkspaceEnvironmentMappingIndexCode,
+		errors.Alert,
+		[]string{"Meshery Server could not index workspace environment mappings"},
 		[]string{err.Error()},
 		[]string{"The database is read-only, locked by another process or not reachable"},
 		[]string{"Make sure Meshery Server can write to its database, then restart Meshery Server"},

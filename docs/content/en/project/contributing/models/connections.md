@@ -141,8 +141,8 @@ What must stay in step between the two files is the **resolution rules**, not th
 
 The helpers resolve the wrapper, not the field names inside it. A Kubernetes credential created through the credential form describes its cluster with `clusterName`/`clusterServerURL` rather than the kubeconfig-style `cluster` block `K8sContextFromConnection` reads, so it yields an auth block but no cluster; which side moves is tracked in [meshery/meshery#21336](https://github.com/meshery/meshery/issues/21336).
 
-{{% alert color="warning" title="The registration payload's `secret` is a string" %}}
-The server rehydrates `credentialSecret.secret` into `PromCred`/`GrafanaCred`, whose `secret` field is a plain string. Handing it an object fails the `register` (verify) step outright, which is why the wizard sends `resolveCredentialAuthSecret(...)` rather than the payload object.
+{{% alert color="info" title="What registration does with `credentialSecret`" %}}
+When `credentialSecret` carries an `id`, `register` links that existing credential and ignores the other fields; otherwise it stores a non-empty `credentialSecret` as a new credential. With neither, a connection registered again keeps the credential already linked. `connect` checks the stored credential, read through `models.CredentialAuthSecret`, not the one in the request. If a linked credential cannot be read, for example because it was deleted, the check fails and the connection stays **Registered**; Meshery does not check without it.
 {{% /alert %}}
 
 ### Visual identity: `styles`
@@ -180,9 +180,13 @@ For example, the shipped definitions live under [`models/meshery-core/.../connec
 
 2. **Consumption.** The [Connection Wizard]({{< ref "guides/infrastructure-management/registering-a-connection.md" >}}) lists every registered definition as a creatable kind and renders its `connectionSchema` and `credentialSchema` as wizard steps. **Register your definition and it appears in the wizard automatically** - no UI changes required.
 
-3. **Lifecycle.** Registration drives the default connection state machine, which implements these transitions: `discovered → registered | ignored`, `registered → connected | ignored`, `connected → disconnected | deleted`, and `disconnected → connected | deleted`. Connecting persists the Connection and its credential. **No server code is required** - add a kind-specific action only when the kind needs a reachability probe before it may advance to `connected` (Grafana and Prometheus verify their endpoint; Kubernetes has a bespoke machine altogether). Keep the [`transitionMap`](#lifecycle-status-and-transitionmap) you author in step with this machine: it is the copy the UI shows for each transition.
+3. **Lifecycle.** Registration drives the default connection state machine, which implements these transitions: `discovered → registered | ignored`, `registered → connected | ignored`, `connected → disconnected | deleted`, and `disconnected → connected | deleted`. Registering stores the Connection and its credential, and registering a **Registered** Connection again saves new details over it. Connecting checks the stored Connection where its kind has a check, and a failed check leaves it **Registered**. **No server code is required** - add a health check for the kind to `healthCheckForKind` in `server/machines/helpers/helpers.go` only when it needs a reachability probe before it may advance to `connected`; connecting and auto-registration both run it (Grafana and Prometheus verify their stored endpoint with the stored credential; Kubernetes has a bespoke machine altogether). Keep the [`transitionMap`](#lifecycle-status-and-transitionmap) you author in step with this machine: it is the copy the UI shows for each transition.
 
 4. **Seeding.** Most Connections are created by a user through the wizard. A few, though, describe something Meshery itself uses, and Meshery seeds those for itself at boot so they are present out of the box - see [System-owned Connections](#system-owned-connections) below.
+
+{{% alert color="warning" title="Updating a stored Connection replaces all of it" %}}
+A Remote Provider stores the body of `PUT /api/integrations/connections/{connectionId}` as the Connection, so a field missing from the body is stored empty. Server code must not send that request itself. Pass only what changes to `UpdateConnectionById`, `UpdateConnectionStatusByID` or `UpdateConnectionStatusIf`, and the provider carries the rest over from the stored Connection. A field added to `ConnectionPayload` in `meshery/schemas` must also be added to `ConnectionPayload` and `MergePayloadOntoExisting` in `server/models/connections/connections.go`; a test in `server/models` fails until it is.
+{{% /alert %}}
 
 {{% alert color="info" title="Verify it appears" %}}
 After registering, open the Connection Wizard (**Connections → Create Connection**) and confirm your kind is listed with its icon, that the Configure and Associate Credential steps render your schemas, and that creating a Connection drives the states you declared in the `transitionMap`.
@@ -278,7 +282,7 @@ Raw keys and tokens are write-only inputs. After save, credential responses must
 
 **Current behavior:** write-only credential responses are not implemented yet. The Local provider's credential detail and list APIs currently serialize stored credentials with their `secret` field. This PR defines the requirement; it does not change the existing API behavior. Track and complete the required API and response-redaction work in [#23096](https://github.com/meshery/meshery/issues/23096) before shipping AI provider clients. Remote provider response behavior must also be covered by that work.
 
-Before redacting existing credential responses, migrate current consumers that read returned secrets. In particular, connection verification must pass the selected `credentialId` to the server and let the server resolve the secret for the verification operation; it must not send the secret back to the UI. Complete this consumer migration before enforcing write-only responses, so existing credential reuse continues to work.
+Before redacting existing credential responses, migrate current consumers that read returned secrets. Connection verification no longer needs them: the server [links the credential by `credentialSecret.id` and reads the stored secret itself](#how-a-credentials-secret-is-persisted---and-read). The wizard still sends the selected credential's secret alongside its `id`; `register` ignores it, so remove it from the request. Complete this consumer migration before enforcing write-only responses, so existing credential reuse continues to work.
 
 ### Health and lifecycle
 

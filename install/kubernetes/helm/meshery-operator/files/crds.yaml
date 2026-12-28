@@ -195,6 +195,42 @@ spec:
                   - type
                   type: object
                 type: array
+              connections:
+                description: |-
+                  BrokerConnectionSummary summarizes live NATS client connectivity across
+                  broker replicas.
+                properties:
+                  desiredReplicas:
+                    description: DesiredReplicas is the expected NATS replica count
+                      (spec.size).
+                    format: int32
+                    type: integer
+                  partial:
+                    description: |-
+                      Partial is true whenever ReachableReplicas < DesiredReplicas (including 0),
+                      indicating that at least one replica could not be reached and TotalClients
+                      is incomplete or unavailable.
+                    type: boolean
+                  reachableReplicas:
+                    description: |-
+                      ReachableReplicas is the number of NATS replicas whose monitoring
+                      endpoint responded.
+                    format: int32
+                    type: integer
+                  totalClients:
+                    description: |-
+                      TotalClients is the sum of active client connections (num_connections)
+                      reported by reachable NATS replicas. This count is only authoritative
+                      when Partial is false; when Partial is true (including when
+                      ReachableReplicas is 0), consumers should treat the total as partial or
+                      unavailable rather than an exact zero.
+                    format: int32
+                    type: integer
+                required:
+                - desiredReplicas
+                - reachableReplicas
+                - totalClients
+                type: object
               endpoint:
                 properties:
                   external:
@@ -378,6 +414,42 @@ spec:
                   - type
                   type: object
                 type: array
+              connections:
+                description: |-
+                  BrokerConnectionSummary summarizes live NATS client connectivity across
+                  broker replicas.
+                properties:
+                  desiredReplicas:
+                    description: DesiredReplicas is the expected NATS replica count
+                      (spec.size).
+                    format: int32
+                    type: integer
+                  partial:
+                    description: |-
+                      Partial is true whenever ReachableReplicas < DesiredReplicas (including 0),
+                      indicating that at least one replica could not be reached and TotalClients
+                      is incomplete or unavailable.
+                    type: boolean
+                  reachableReplicas:
+                    description: |-
+                      ReachableReplicas is the number of NATS replicas whose monitoring
+                      endpoint responded.
+                    format: int32
+                    type: integer
+                  totalClients:
+                    description: |-
+                      TotalClients is the sum of active client connections (num_connections)
+                      reported by reachable NATS replicas. This count is only authoritative
+                      when Partial is false; when Partial is true (including when
+                      ReachableReplicas is 0), consumers should treat the total as partial or
+                      unavailable rather than an exact zero.
+                    format: int32
+                    type: integer
+                required:
+                - desiredReplicas
+                - reachableReplicas
+                - totalClients
+                type: object
               endpoint:
                 properties:
                   external:

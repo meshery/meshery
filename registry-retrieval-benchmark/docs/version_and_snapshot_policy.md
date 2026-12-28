@@ -48,8 +48,27 @@ does not become the benchmark's stable expected version.
 A later live cross-check may report the server build, registered Model
 versions, and matching Registry identities. It must remain separate from
 the canonical benchmark and must not write live versions or IDs back into
-the pinned records. Live-check tooling, captured results, and reports are
-outside this documentation-and-layout PR.
+the pinned records. Live-check tooling, captured results, and reports
+come in a later stage.
+
+## Snapshot record
+
+`data/snapshot.json` records the pinned commit, the selected versions,
+and the SHA-256 of `config/selection.yaml` and `config/exclusions.yaml`.
+
+Its `counts` cover every definition in the selected Model versions at the
+pinned commit: 222 Components and 178 Relationships. They are the
+extracted inventory, not the benchmark's expected sets (34 Components and
+18 Relationships), which live in `data/benchmark.jsonl`.
+
+`relationships_eligible` counts the Relationships that may appear in
+expected answers. Each of the others has one reason, listed in
+`relationships_ineligible_by_reason`.
+
+Exclusion entries only match Relationships of the selected Models.
+`exclusion_entries_matched` lists the ones that did. Entries for other
+Models (azure-cdn and dapr today) stay in the manifest as the record of
+the reported breakage and match nothing in this snapshot.
 
 ## Re-pinning
 

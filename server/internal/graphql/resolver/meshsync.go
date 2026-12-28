@@ -188,13 +188,14 @@ func (r *Resolver) resyncCluster(ctx context.Context, provider models.Provider, 
 				// re-create only a stale subset of tables.
 				err = models.AutoMigrateSystemTables(dbHandler)
 				if err != nil {
-					if mkerrors.GetCode(err) != models.ErrWorkspaceDesignMappingIndexCode {
+					code := mkerrors.GetCode(err)
+					if code != models.ErrWorkspaceDesignMappingIndexCode && code != models.ErrWorkspaceEnvironmentMappingIndexCode {
 						if r.Log != nil {
 							r.Log.Error(err)
 						}
 						return err
 					}
-					// This optional lookup index must not prevent reset completion.
+					// These optional lookup indexes must not prevent reset completion.
 					if r.Log != nil {
 						r.Log.Error(err)
 					}

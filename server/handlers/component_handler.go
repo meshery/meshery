@@ -1473,6 +1473,35 @@ func parseOptionalBoolQueryParam(r *http.Request, key string, defaultVal bool) (
 // t.Cleanup.
 var readExportFile = os.ReadFile
 
+// uniqueExportModels keeps only model definitions and drops registry rows that
+// repeat the same model, preserving the registry's order.
+func uniqueExportModels(entities []entity.Entity) []*_model.ModelDefinition {
+	seen := make(map[uuid.UUID]struct{}, len(entities))
+	models := make([]*_model.ModelDefinition, 0, len(entities))
+	for _, e := range entities {
+		def, ok := e.(*_model.ModelDefinition)
+		if !ok || def == nil {
+			continue
+		}
+		if _, ok := seen[def.ID]; ok {
+			continue
+		}
+		seen[def.ID] = struct{}{}
+		models = append(models, def)
+	}
+	return models
+}
+
+// ambiguousExportModelMessage lists every candidate so the caller can retry
+// with an exact model name, a version, or a model ID.
+func ambiguousExportModelMessage(name string, models []*_model.ModelDefinition) string {
+	candidates := make([]string, 0, len(models))
+	for _, m := range models {
+		candidates = append(candidates, fmt.Sprintf("%s (id: %s, version: %s)", m.Name, m.ID, m.Model.Version))
+	}
+	return fmt.Sprintf("multiple models match name %q: %s; retry with the exact model name, a version, or by model ID", name, strings.Join(candidates, ", "))
+}
+
 func (h *Handler) ExportModel(rw http.ResponseWriter, r *http.Request) {
 	modelId := r.URL.Query().Get("id")
 	name := r.URL.Query().Get("name")
@@ -1506,13 +1535,28 @@ func (h *Handler) ExportModel(rw http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// 1. Get the model data
+	// id and name are two ways to select the same model; combining them
+	// filters on both and would also leave the ambiguity message without a
+	// coherent name context. The CLI enforces the same contract, so reject it
+	// here for direct API callers too.
+	if modelId != "" && name != "" {
+		writeJSONError(rw, "only one of model id or model name may be specified", http.StatusBadRequest)
+		return
+	}
+	if modelId == "" && name == "" {
+		writeJSONError(rw, "either model id or model name is required", http.StatusBadRequest)
+		return
+	}
+
+	// 1. Get the model data. An exact name match wins over partial ones: a
+	// greedy filter for "kubernetes" also matches
+	// "aerospike-kubernetes-operator", and taking the first row exported
+	// whichever model the registry happened to order first.
 	modelFilter := &regv1beta1.ModelFilter{
 		Id:            modelId,
 		Name:          name,
 		Components:    hasComponents,
 		Relationships: hasRelationships,
-		Greedy:        true,
 		Version:       version,
 	}
 	e, _, _, err := h.registryManager.GetEntities(modelFilter)
@@ -1521,12 +1565,37 @@ func (h *Handler) ExportModel(rw http.ResponseWriter, r *http.Request) {
 		writeMeshkitError(rw, ErrGetMeshModels(err), http.StatusInternalServerError)
 		return
 	}
+	if len(e) == 0 && modelId == "" {
+		// No exact name match: fall back to a partial match only when no model
+		// carries the exact name at all. A missing requested version must not
+		// select a different model whose name partially matches the request.
+		exactNameExists := false
+		if version != "" {
+			exactNameMatches, _, _, err := h.registryManager.GetEntities(&regv1beta1.ModelFilter{Name: name})
+			if err != nil {
+				h.log.Error(ErrGetMeshModels(err))
+				writeMeshkitError(rw, ErrGetMeshModels(err), http.StatusInternalServerError)
+				return
+			}
+			exactNameExists = len(exactNameMatches) > 0
+		}
+		if !exactNameExists {
+			modelFilter.Greedy = true
+			e, _, _, err = h.registryManager.GetEntities(modelFilter)
+			if err != nil {
+				h.log.Error(ErrGetMeshModels(err))
+				writeMeshkitError(rw, ErrGetMeshModels(err), http.StatusInternalServerError)
+				return
+			}
+		}
+	}
 
 	// No entities found for the given filter
 	// This can happen if the model is not found or if the model is not registered
 	// or if the model is not in the registry
 	// In this case, we return a 404 error
-	if len(e) == 0 {
+	models := uniqueExportModels(e)
+	if len(models) == 0 {
 		message := "model with "
 		if modelId != "" {
 			message += fmt.Sprintf("id %s ", modelId)
@@ -1542,13 +1611,16 @@ func (h *Handler) ExportModel(rw http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	model, ok := e[0].(*_model.ModelDefinition)
-	if !ok || model == nil {
-		err = ErrExportModelEntityType("model", e[0])
-		h.log.Error(err)
-		writeMeshkitError(rw, err, http.StatusInternalServerError)
+	// More than one match is ambiguous: exporting the first one would be a
+	// guess. List the candidates so the caller can pick an exact name, a
+	// version or a model ID.
+	if len(models) > 1 {
+		writeJSONError(rw, ambiguousExportModelMessage(name, models), http.StatusConflict)
 		return
 	}
+
+	model := models[0]
+	var ok bool
 	//This path is used to so that the function can be aware of where the svg file is
 	//This is for relative path as we are inside meshery/server/cmd/main.go
 	//File is stored in Ui folder so we need to move 2 directories back
