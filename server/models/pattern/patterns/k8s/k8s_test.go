@@ -29,6 +29,13 @@ import (
 	"k8s.io/client-go/util/flowcontrol"
 )
 
+// brokenRESTMapper stands for a cluster whose discovery fails, so it is not known which kinds it serves.
+type brokenRESTMapper struct{ meta.RESTMapper }
+
+func (brokenRESTMapper) RESTMapping(schema.GroupKind, ...string) (*meta.RESTMapping, error) {
+	return nil, fmt.Errorf("discovery failed")
+}
+
 // newTestRESTMapper constructs a mock meta.RESTMapper configured with irregular plural Kubernetes resources for unit testing.
 func newTestRESTMapper() meta.RESTMapper {
 	groupVersions := []schema.GroupVersion{
@@ -547,6 +554,61 @@ func TestDryRun_InDesignNamespaces_DefaultAlsoNotFound(t *testing.T) {
 	metadata, _ := st["metadata"].(map[string]interface{})
 	if metadata["namespace"] != "my-custom-ns" {
 		t.Errorf("expected the original namespace to be kept, got: %v", metadata["namespace"])
+	}
+}
+
+// TestDryRun_InDesignKinds covers custom resources whose definition is part of the same design: the cluster serves
+// their kind only after deploy has applied the definition.
+func TestDryRun_InDesignKinds(t *testing.T) {
+	const group = "example.com"
+	declared := map[schema.GroupVersionKind]bool{{Group: group, Version: "v2", Kind: "Widget"}: true}
+	servesV1 := meta.NewDefaultRESTMapper(nil)
+	servesV1.Add(schema.GroupVersionKind{Group: group, Version: "v1", Kind: "Widget"}, meta.RESTScopeNamespace)
+	servesV2 := meta.NewDefaultRESTMapper(nil)
+	servesV2.Add(schema.GroupVersionKind{Group: group, Version: "v2", Kind: "Widget"}, meta.RESTScopeNamespace)
+
+	for _, tt := range []struct {
+		name         string
+		version      string
+		isDelete     bool
+		opts         DryRunOptions
+		wantSuccess  bool
+		wantRequests int
+	}{
+		{name: "the design defines the kind", version: "v2", opts: DryRunOptions{RESTMapper: newTestRESTMapper(), DeclaredKinds: declared}, wantSuccess: true},
+		{name: "the design adds a version to a kind the cluster serves", version: "v2", opts: DryRunOptions{RESTMapper: servesV1, DeclaredKinds: declared}, wantSuccess: true},
+		{name: "nothing defines the kind", version: "v2", opts: DryRunOptions{RESTMapper: newTestRESTMapper()}, wantRequests: 1},
+		{name: "the definition does not serve the version", version: "v3", opts: DryRunOptions{RESTMapper: newTestRESTMapper(), DeclaredKinds: declared}, wantRequests: 1},
+		{name: "the cluster serves the kind already and refuses the resource", version: "v2", opts: DryRunOptions{RESTMapper: servesV2, DeclaredKinds: declared}, wantRequests: 1},
+		{name: "it is not known what the cluster serves", version: "v2", opts: DryRunOptions{DeclaredKinds: declared}, wantRequests: 1},
+		{name: "discovery fails", version: "v2", opts: DryRunOptions{RESTMapper: brokenRESTMapper{newTestRESTMapper()}, DeclaredKinds: declared}, wantRequests: 1},
+		{name: "undeploy", version: "v2", isDelete: true, opts: DryRunOptions{RESTMapper: newTestRESTMapper(), DeclaredKinds: declared}, wantRequests: 1},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			requests := 0
+			rClient := newFakeRESTClient(func(*http.Request) (*http.Response, error) {
+				requests++
+				return jsonResponse(http.StatusNotFound, map[string]interface{}{
+					"kind": "Status", "apiVersion": "v1", "status": "Failure", "reason": "NotFound", "code": 404,
+					"message": "the server could not find the requested resource",
+				})
+			})
+			resource := map[string]interface{}{
+				"apiVersion": group + "/" + tt.version,
+				"kind":       "Widget",
+				"metadata":   map[string]interface{}{"name": "my-widget", "namespace": "default"},
+				"spec":       map[string]interface{}{"size": 3},
+			}
+
+			st, success, err := dryRun(rClient, resource, "default", tt.isDelete, tt.opts)
+
+			if success != tt.wantSuccess || requests != tt.wantRequests {
+				t.Fatalf("got success=%v after %d requests (err=%v, st=%v), want success=%v after %d", success, requests, err, st, tt.wantSuccess, tt.wantRequests)
+			}
+			if tt.wantSuccess && (err != nil || !reflect.DeepEqual(st, resource)) {
+				t.Errorf("got st=%v err=%v, want the custom resource itself", st, err)
+			}
+		})
 	}
 }
 

@@ -57,8 +57,7 @@ func (h *Handler) GetAllEvents(w http.ResponseWriter, req *http.Request, prefObj
 		writeJSONError(w, "user unauthorized", http.StatusUnauthorized)
 		return
 	}
-	if isNilProvider(provider) {
-		writeJSONError(w, "provider not initialized", http.StatusInternalServerError)
+	if !h.requireProvider(w, provider) {
 		return
 	}
 	userID := user.ID

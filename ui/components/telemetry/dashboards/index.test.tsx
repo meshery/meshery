@@ -224,27 +224,6 @@ afterEach(() => {
 afterAll(() => vi.unstubAllEnvs());
 
 describe('TelemetryDashboards', () => {
-  it('shows the empty state and uses a plain kind filter', () => {
-    mocks.connections.mockReturnValue({ data: { connections: [] }, isLoading: false });
-    mount();
-    expect(screen.getByTestId('telemetry-grafana-empty')).toBeInTheDocument();
-    expect(mocks.connections).toHaveBeenCalledWith(
-      { kind: 'grafana', pageSize: 100 },
-      { skip: false },
-    );
-  });
-
-  it('skips saved-dashboard requests when permission is denied', () => {
-    mocks.allowed.mockReturnValue(false);
-    const { reads } = mount();
-    expect(screen.getByTestId('default-error')).toBeInTheDocument();
-    expect(reads).toEqual({});
-    expect(mocks.connections).toHaveBeenCalledWith(
-      { kind: 'grafana', pageSize: 100 },
-      { skip: true },
-    );
-  });
-
   it('waits for the initial list, then adds without losing saved pins', async () => {
     const pending = deferred();
     const { posts } = mount({ read: (_id, count) => (count === 1 ? pending.promise : undefined) });

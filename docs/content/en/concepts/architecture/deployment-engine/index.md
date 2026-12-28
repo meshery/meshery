@@ -91,6 +91,8 @@ The deploy endpoint's `dryRun`, `skipCRD`, `verify`, and `upgrade` query paramet
 
 **A dry run does not exercise the adapter path.** Dry runs are performed against the Kubernetes API server of each selected cluster, for every component. This makes a dry run a check of your Kubernetes objects, not a rehearsal of an adapter's behavior.
 
+**A dry run cannot check a custom resource before its kind exists.** When a design contains a `CustomResourceDefinition` and the cluster does not serve the kind yet, the custom resources of that kind pass the dry run without a check of their values. The deployment applies the definition first, and the cluster then validates them. Once the kind is served, a dry run checks them like any other component.
+
 ## Related reading
 
 - [Designs]({{< ref "concepts/logical/designs.md" >}}) - the deployable unit

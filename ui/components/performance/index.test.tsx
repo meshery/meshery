@@ -15,6 +15,7 @@ const {
   notifySpy,
   fetchControlPlanesSpy,
   performanceFormSpy,
+  savePerformanceProfileSpy,
   USER_PREF_RESULT,
   REDUX_STATE,
 } = vi.hoisted(() => ({
@@ -23,6 +24,7 @@ const {
   notifySpy: vi.fn(),
   fetchControlPlanesSpy: vi.fn(() => ({ subscribe: vi.fn() })),
   performanceFormSpy: vi.fn(),
+  savePerformanceProfileSpy: vi.fn(),
   USER_PREF_RESULT: { data: {}, isSuccess: true },
   REDUX_STATE: {
     ui: {
@@ -56,7 +58,7 @@ vi.mock('@/rtk-query/user', () => ({
 }));
 
 vi.mock('@/rtk-query/performance-profile', () => ({
-  useSavePerformanceProfileMutation: () => [vi.fn()],
+  useSavePerformanceProfileMutation: () => [savePerformanceProfileSpy],
 }));
 
 vi.mock('@/api/meshmodel', () => ({
@@ -94,6 +96,9 @@ vi.mock('./PerformanceFormActions', () => ({
         onClick={props.onRunTest}
       >
         Run Test
+      </button>
+      <button data-testid="save-profile-btn" onClick={props.onSaveProfile}>
+        Save Profile
       </button>
       {props.hasTestResult ? (
         <button data-testid="show-results-btn" onClick={props.onShowResults}>
@@ -154,6 +159,7 @@ describe('MesheryPerformanceComponent permission and query skipping', () => {
     fetchControlPlanesSpy.mockReset();
     fetchControlPlanesSpy.mockReturnValue({ subscribe: vi.fn() });
     performanceFormSpy.mockClear();
+    savePerformanceProfileSpy.mockReset();
     vi.mocked(getMeshModels).mockClear();
     vi.mocked(getMeshModels).mockResolvedValue({ models: [] });
     eventSources.length = 0;
@@ -186,6 +192,95 @@ describe('MesheryPerformanceComponent permission and query skipping', () => {
     );
     expect(getMeshModels).toHaveBeenCalled();
     expect(fetchControlPlanesSpy).not.toHaveBeenCalled();
+  });
+
+  it.each(['abcm', 'xs', '0s', '30', '1.5m', '1h30m'])(
+    'refuses to run the duration %s and keeps the form open',
+    async (duration) => {
+      const closeModal = vi.fn();
+      render(
+        <MesheryPerformanceComponent
+          url="https://example.com"
+          performanceProfileID="profile-1"
+          t={duration}
+          closeModal={closeModal}
+          runTestOnMount
+        />,
+      );
+
+      await waitFor(() =>
+        expect(performanceFormSpy).toHaveBeenLastCalledWith(
+          expect.objectContaining({ tError: 'error-autocomplete-value' }),
+        ),
+      );
+      expect(eventSources).toHaveLength(0);
+      expect(closeModal).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each(['90s', '5M', '2h'])('runs the duration %s', async (duration) => {
+    render(
+      <MesheryPerformanceComponent
+        url="https://example.com"
+        performanceProfileID="profile-1"
+        t={duration}
+        runTestOnMount
+      />,
+    );
+
+    await waitFor(() => expect(eventSources).toHaveLength(1));
+  });
+
+  it('does not save a profile with an invalid duration', () => {
+    render(
+      <MesheryPerformanceComponent
+        url="https://example.com"
+        performanceProfileID="profile-1"
+        t="abcm"
+      />,
+    );
+
+    fireEvent.click(screen.getByTestId('save-profile-btn'));
+
+    expect(savePerformanceProfileSpy).not.toHaveBeenCalled();
+    expect(performanceFormSpy).toHaveBeenLastCalledWith(
+      expect.objectContaining({ tError: 'error-autocomplete-value' }),
+    );
+  });
+
+  it('clears the duration error once the duration is edited', async () => {
+    render(
+      <MesheryPerformanceComponent
+        url="https://example.com"
+        performanceProfileID="profile-1"
+        t="abcm"
+      />,
+    );
+
+    fireEvent.click(screen.getByTestId('save-profile-btn'));
+    expect(performanceFormSpy).toHaveBeenLastCalledWith(
+      expect.objectContaining({ tError: 'error-autocomplete-value' }),
+    );
+
+    act(() => {
+      performanceFormSpy.mock.lastCall[0].handleInputDurationChange(null, '90s');
+    });
+    expect(performanceFormSpy).toHaveBeenLastCalledWith(expect.objectContaining({ tError: '' }));
+  });
+
+  it('saves a profile with a valid duration', () => {
+    savePerformanceProfileSpy.mockReturnValue({ unwrap: () => new Promise(() => {}) });
+    render(
+      <MesheryPerformanceComponent
+        url="https://example.com"
+        performanceProfileID="profile-1"
+        t="90s"
+      />,
+    );
+
+    fireEvent.click(screen.getByTestId('save-profile-btn'));
+
+    expect(savePerformanceProfileSpy).toHaveBeenCalledTimes(1);
   });
 
   it('accumulates every success event from a run and opens them together on complete', async () => {

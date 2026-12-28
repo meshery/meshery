@@ -13,6 +13,7 @@ import (
 
 	"github.com/jarcoal/httpmock"
 	mesheryctlflags "github.com/meshery/meshery/mesheryctl/internal/cli/pkg/flags"
+	"github.com/meshery/meshery/mesheryctl/internal/cli/pkg/outputfile"
 	"github.com/meshery/meshery/mesheryctl/pkg/utils"
 	"github.com/stretchr/testify/require"
 )
@@ -119,7 +120,7 @@ func TestArchiveReplacementPreservesLinksAndAttributes(t *testing.T) {
 				target = filepath.Join(dir, "symlink.tar")
 				require.NoError(t, os.Symlink(path, target))
 			}
-			err := saveArchiveFile(target, 0o644, func(f *os.File) error { _, err := f.WriteString("replacement"); return err })
+			err := outputfile.Save(target, 0o644, func(f *os.File) error { _, err := f.WriteString("replacement"); return err })
 			require.ErrorContains(t, err, "hard links")
 			for _, name := range []string{path, link} {
 				got, err := os.ReadFile(name)
@@ -138,7 +139,7 @@ func TestArchiveReplacementPreservesLinksAndAttributes(t *testing.T) {
 		require.NoError(t, err)
 		before, err := os.Stat(path)
 		require.NoError(t, err)
-		require.NoError(t, saveArchiveFile(path, 0o644, func(f *os.File) error { _, err := f.WriteString("replacement"); return err }))
+		require.NoError(t, outputfile.Save(path, 0o644, func(f *os.File) error { _, err := f.WriteString("replacement"); return err }))
 		after, err := os.Stat(path)
 		require.NoError(t, err)
 		require.Equal(t, before.Mode(), after.Mode())
@@ -165,7 +166,7 @@ func TestArchiveReplacementDropsInheritedACL(t *testing.T) {
 		t.Skip("filesystem does not support POSIX ACLs")
 	}
 	require.NoError(t, err)
-	require.NoError(t, saveArchiveFile(path, 0o644, func(f *os.File) error {
+	require.NoError(t, outputfile.Save(path, 0o644, func(f *os.File) error {
 		size, err := syscall.Getxattr(f.Name(), "system.posix_acl_access", nil)
 		require.NoError(t, err)
 		require.Positive(t, size)

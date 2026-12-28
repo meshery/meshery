@@ -45,7 +45,10 @@ func IsBetaOrStable(str string) bool {
 // before any PreRunE health checks or confirmation prompts are executed.
 func validateChannelArgs(subcommand string) func(cmd *cobra.Command, args []string) error {
 	return func(_ *cobra.Command, args []string) error {
-		if len(args) != 1 {
+		if len(args) == 0 {
+			return utils.ErrInvalidArgument(errors.New(utils.SystemChannelSubError("A release channel is required.\n", subcommand)))
+		}
+		if len(args) > 1 {
 			return utils.ErrInvalidArgument(errors.New(utils.SystemChannelSubError("Only one release channel can be specified as an argument.\n", subcommand)))
 		}
 
