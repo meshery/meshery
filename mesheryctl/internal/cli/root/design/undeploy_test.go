@@ -433,7 +433,7 @@ func TestUndeployByID(t *testing.T) {
 		httpmock.RegisterResponder(http.MethodGet, idListURL,
 			httpmock.NewStringResponder(http.StatusOK, idListBody))
 		httpmock.RegisterResponder(http.MethodGet, testContext.BaseURL+"/api/pattern?pagesize=10000",
-			httpmock.NewStringResponder(http.StatusOK, `{"patterns":[],"totalCount":0}`))
+			httpmock.NewStringResponder(http.StatusOK, idListBody))
 		return utils.SetupMeshkitLoggerTesting(t, false)
 	}
 
@@ -490,7 +490,7 @@ func TestUndeployByID(t *testing.T) {
 			return httpmock.NewStringResponse(http.StatusOK, "undeployed"), nil
 		})
 
-		httpmock.RegisterResponder(http.MethodGet, `=~pattern.pagesize=10000`, httpmock.NewStringResponder(http.StatusOK, `{"patterns":[]}`))
+		httpmock.RegisterResponder(http.MethodGet, `=~pattern.pagesize=10000`, httpmock.NewStringResponder(http.StatusOK, idListBody))
 		DesignCmd.SetArgs([]string{"undeploy", "a12b3c4d"})
 		require.NoError(t, DesignCmd.Execute())
 
@@ -611,6 +611,8 @@ func TestUndeployByID(t *testing.T) {
 			t.Run(tc.name, func(t *testing.T) {
 				setup(t)
 				httpmock.RegisterResponder(http.MethodGet, idListURL,
+					httpmock.NewStringResponder(tc.status, tc.body))
+				httpmock.RegisterResponder(http.MethodGet, testContext.BaseURL+"/api/pattern?pagesize=10000",
 					httpmock.NewStringResponder(tc.status, tc.body))
 
 				DesignCmd.SetArgs([]string{"undeploy", tc.arg})

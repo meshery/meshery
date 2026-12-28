@@ -1,6 +1,10 @@
 package utils
 
-import "strings"
+import (
+	"regexp"
+	"sort"
+	"strings"
+)
 
 // ResolveDesignTarget resolves a design for delete and undeploy.
 // Order: full ID, then exact name (spaces kept), then ID prefix.
@@ -37,5 +41,23 @@ func ResolveDesignTarget(baseURL, target string) (string, bool, error) {
 		}
 		return ids[0], true, nil
 	}
-	return ValidId(baseURL, trimmed, "pattern")
+	// Match ID prefixes in the same list, with the input's spaces kept.
+	var matches []string
+	for _, ids := range names {
+		for _, id := range ids {
+			if strings.HasPrefix(id, target) {
+				matches = append(matches, id)
+			}
+		}
+	}
+	sort.Strings(matches)
+	if len(matches) > 1 {
+		return "", false, ErrAmbiguousID(target, matches)
+	}
+	if len(matches) == 1 {
+		return matches[0], true, nil
+	}
+	return target, designUUID.MatchString(target), nil
 }
+
+var designUUID = regexp.MustCompile("^[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-4[a-fA-F0-9]{3}-[89aAbB][a-fA-F0-9]{3}-[a-fA-F0-9]{12}$")

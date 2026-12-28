@@ -40,3 +40,16 @@ func TestResolveDesignTarget(t *testing.T) {
 		t.Error("a name prefix must not resolve")
 	}
 }
+
+func TestResolveDesignTargetTrailingSpace(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = fmt.Fprint(w, `{"patterns":[{"id":"7b2e9c10-0000-4000-8000-000000000001","name":"cafe"},{"id":"cafe1234-0000-4000-8000-000000000002","name":"logger"}]}`)
+	}))
+	defer server.Close()
+	setupAuthenticatedContext(t, server.URL)
+
+	_, isID, err := ResolveDesignTarget(server.URL, "cafe ")
+	if err != nil || isID {
+		t.Errorf("\"cafe \" must not resolve, got isID=%v err=%v", isID, err)
+	}
+}
