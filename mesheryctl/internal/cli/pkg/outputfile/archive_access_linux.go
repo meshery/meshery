@@ -1,16 +1,19 @@
-package model
+package outputfile
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
+	"path/filepath"
 	"strings"
 	"syscall"
 
 	"golang.org/x/sys/unix"
 )
 
-func checkArchiveReplacement(info os.FileInfo) error {
+func checkArchiveReplacement(_ *os.File, info os.FileInfo) error {
 	st, ok := info.Sys().(*syscall.Stat_t)
 	if !info.Mode().IsRegular() {
 		return errors.New("cannot safely replace a non-regular archive")
@@ -49,15 +52,17 @@ func archiveAttributes(f *os.File) (map[string][]byte, error) {
 			continue
 		}
 		size, err := unix.Fgetxattr(int(f.Fd()), name, nil)
-		if errors.Is(err, unix.ENOTSUP) || errors.Is(err, unix.ENODATA) {
+		if errors.Is(err, unix.ENODATA) {
 			continue
 		}
 		if err != nil {
 			return nil, err
 		}
-		value := make([]byte, size)
+		// A zero-length buffer makes Fgetxattr a size query even on the second call.
+		// Supply at least one byte so a growing attribute returns data or ERANGE.
+		value := make([]byte, max(size, 1))
 		n, err := unix.Fgetxattr(int(f.Fd()), name, value)
-		if errors.Is(err, unix.ENOTSUP) || errors.Is(err, unix.ENODATA) {
+		if errors.Is(err, unix.ENODATA) {
 			continue
 		}
 		if err != nil {
@@ -68,52 +73,64 @@ func archiveAttributes(f *os.File) (map[string][]byte, error) {
 	return attrs, nil
 }
 
-func preserveArchiveAccess(src, dst *os.File) error {
+func preserveArchiveAccess(src, dst *os.File) (func() error, error) {
 	info, err := src.Stat()
 	if err != nil {
-		return err
+		return nil, err
 	}
 	st := info.Sys().(*syscall.Stat_t)
 	attrs, err := archiveAttributes(src)
 	if err != nil {
-		return err
-	}
-	inherited, err := archiveAttributes(dst)
-	if err != nil {
-		return err
+		return nil, err
 	}
 	dstInfo, err := dst.Stat()
 	if err != nil {
-		return err
+		return nil, err
 	}
 	dstStat, ok := dstInfo.Sys().(*syscall.Stat_t)
 	if !ok {
-		return errors.New("cannot inspect temporary archive ownership")
+		return nil, errors.New("cannot inspect temporary archive ownership")
 	}
 	if st.Uid != dstStat.Uid || st.Gid != dstStat.Gid {
 		if err := dst.Chown(int(st.Uid), int(st.Gid)); err != nil {
-			return err
+			return nil, err
 		}
 	}
-	if err := dst.Chmod(info.Mode() & (os.ModePerm | os.ModeSetuid | os.ModeSetgid | os.ModeSticky)); err != nil {
-		return err
+	if err := dst.Chmod(info.Mode() & archiveAccessMode); err != nil {
+		return nil, err
+	}
+	inherited, err := archiveAttributes(dst)
+	if err != nil {
+		return nil, err
 	}
 	for name := range inherited {
 		if _, ok := attrs[name]; !ok {
-			if err := unix.Fremovexattr(int(dst.Fd()), name); err != nil && !errors.Is(err, unix.ENODATA) && !errors.Is(err, unix.ENOTSUP) && !strings.HasPrefix(name, "security.") {
-				return fmt.Errorf("remove attribute %s: %w", name, err)
+			if err := unix.Fremovexattr(int(dst.Fd()), name); err != nil && !errors.Is(err, unix.ENODATA) {
+				return nil, fmt.Errorf("remove attribute %s: %w", name, err)
 			}
 		}
 	}
 	for name, value := range attrs {
+		if current, ok := inherited[name]; ok && bytes.Equal(current, value) {
+			continue
+		}
 		if err := unix.Fsetxattr(int(dst.Fd()), name, value, 0); err != nil {
-			if errors.Is(err, unix.ENOTSUP) || errors.Is(err, unix.ENODATA) || strings.HasPrefix(name, "security.") {
-				continue
-			}
-			return fmt.Errorf("preserve attribute %s: %w", name, err)
+			return nil, fmt.Errorf("preserve attribute %s: %w", name, err)
 		}
 	}
-	return nil
+	return func() error {
+		if err := checkUnixArchiveAccess(src, info); err != nil {
+			return err
+		}
+		current, err := archiveAttributes(src)
+		if err != nil {
+			return err
+		}
+		if !maps.EqualFunc(attrs, current, bytes.Equal) {
+			return errArchiveAccessChanged
+		}
+		return nil
+	}, nil
 }
 
 func openArchiveForWrite(path string) (*os.File, error) {
@@ -122,4 +139,12 @@ func openArchiveForWrite(path string) (*os.File, error) {
 		return nil, err
 	}
 	return os.NewFile(uintptr(fd), path), nil
+}
+
+func isProcDescriptorDir(path string) bool {
+	if filepath.Base(path) != "fd" {
+		return false
+	}
+	var info unix.Statfs_t
+	return unix.Statfs(path, &info) == nil && info.Type == unix.PROC_SUPER_MAGIC
 }

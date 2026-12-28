@@ -17,6 +17,7 @@ import (
 	gcrv1 "github.com/google/go-containerregistry/pkg/v1"
 	"github.com/google/go-containerregistry/pkg/v1/tarball"
 	mesheryctlflags "github.com/meshery/meshery/mesheryctl/internal/cli/pkg/flags"
+	"github.com/meshery/meshery/mesheryctl/internal/cli/pkg/outputfile"
 	"github.com/meshery/meshery/mesheryctl/pkg/utils"
 	meshkitOci "github.com/meshery/meshkit/models/oci"
 	"github.com/spf13/cobra"
@@ -415,7 +416,7 @@ func defaultSaveOCIArtifact(img gcrv1.Image, f *os.File, repositoryName string) 
 // another MeshKit error. Any other error is passed to wrap, which gives it a code, cause and
 // remediation that fit the step that failed.
 func meshkitErrorOr(err error, wrap func(error) error) error {
-	if isMeshkitError(err) {
+	if outputfile.IsMeshkitError(err) {
 		return err
 	}
 	return wrap(err)
@@ -427,9 +428,9 @@ func meshkitErrorOr(err error, wrap func(error) error) error {
 func describeArchiveSaveError(err error) string {
 	cause := err
 	step := ""
-	var stepErr *archiveSaveStepError
+	var stepErr *outputfile.StepError
 	if errors.As(err, &stepErr) {
-		cause, step = stepErr.err, stepErr.step
+		cause, step = stepErr.Err, stepErr.Step
 	}
 	var pathErr *os.PathError
 	var linkErr *os.LinkError
@@ -449,7 +450,7 @@ func describeArchiveSaveError(err error) string {
 // writing, syncing, and closing succeed. The destination is rechecked before replacement;
 // concurrent path changes between that check and rename cannot be excluded.
 func saveModelArchive(img gcrv1.Image, archivePath, repositoryName string) (err error) {
-	return saveArchiveFile(archivePath, 0o666, func(f *os.File) error {
+	return outputfile.Save(archivePath, 0o666, func(f *os.File) error {
 		return saveOCIArtifact(img, f, repositoryName)
 	})
 }
