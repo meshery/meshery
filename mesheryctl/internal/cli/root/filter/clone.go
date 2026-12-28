@@ -76,7 +76,7 @@ mesheryctl filter clone [filter-id] --name [new-name]
 
 		filterID, isValidID, err := utils.ValidId(baseURL, args[0], "filter")
 		if err != nil {
-			return utils.ErrInvalidNameOrID(err)
+			return err
 		}
 
 		var sourceName string
@@ -84,7 +84,7 @@ mesheryctl filter clone [filter-id] --name [new-name]
 			var isValidName bool
 			sourceName, filterID, isValidName, err = utils.ValidName(baseURL, args[0], "filter")
 			if err != nil {
-				return utils.ErrInvalidNameOrID(err)
+				return err
 			}
 			if !isValidName {
 				return ErrFilterNotFound(args[0], subCmdUsed)

@@ -73,7 +73,7 @@ mesheryctl design clone [design-id] --name [new-name]
 
 		designID, isID, err := utils.ValidId(baseURL, args[0], "pattern")
 		if err != nil {
-			return utils.ErrInvalidNameOrID(err)
+			return err
 		}
 
 		var sourceName string
@@ -81,7 +81,7 @@ mesheryctl design clone [design-id] --name [new-name]
 			var found bool
 			sourceName, designID, found, err = utils.ValidName(baseURL, args[0], "pattern")
 			if err != nil {
-				return utils.ErrInvalidNameOrID(err)
+				return err
 			}
 			if !found {
 				return ErrDesignNotFound(args[0])

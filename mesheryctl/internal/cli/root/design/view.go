@@ -105,7 +105,7 @@ mesheryctl design view [design-name | ID]
 		if len(args) > 0 { // if design name or ID is provided
 			design, isID, err = utils.ValidId(mctlCfg.GetBaseMesheryURL(), args[0], "pattern")
 			if err != nil {
-				return utils.ErrInvalidNameOrID(err)
+				return err
 			}
 		}
 
