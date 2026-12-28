@@ -114,10 +114,12 @@ describe('Panel visualization', () => {
       const rectangles = Array.from(bars(container)).sort(
         (a, b) => Number(a.getAttribute('x')) - Number(b.getAttribute('x')),
       );
+      const barWidth = Number(rectangles[0].getAttribute('width'));
       for (const rectangle of rectangles) {
         const x = Number(rectangle.getAttribute('x'));
         const width = Number(rectangle.getAttribute('width'));
         expect(width).toBeGreaterThan(0);
+        expect(width).toBeCloseTo(barWidth, 2);
         expect(x).toBeGreaterThanOrEqual(left - 0.01);
         expect(x + width).toBeLessThanOrEqual(right + 0.01);
       }
