@@ -521,7 +521,7 @@ func (mch *MesheryControllersHelper) AddMeshsyncDataHandlers(ctx context.Context
 		return mch.addMeshsyncDataHandlersLocked(detached, k8scontext, userID, mesheryInstanceID, provider, inputs)
 	}
 	if mch.addMeshsyncDataHandlersLocked(ctx, k8scontext, userID, mesheryInstanceID, provider, nil) {
-		mch.startBrokerStartupRetryLocked(lifecycle, attach)
+		mch.startBrokerStartupRetryLocked(lifecycle, k8scontext.ID, attach)
 	} else {
 		// The synchronous attempt settled the attachment. Cancel the timer
 		// before it probes readiness again.
@@ -1257,12 +1257,28 @@ func (mch *MesheryControllersHelper) meshsyncDataHandlersStartLibMeshsyncRun(
 func (mch *MesheryControllersHelper) RemoveMeshSyncDataHandler(ctx context.Context, contextID string) {
 	mch.meshsyncMutex.Lock()
 	defer mch.meshsyncMutex.Unlock()
-	if contextID != "" && mch.ctxMeshsyncDataHandler != nil && mch.ctxMeshsyncDataHandlerContextID != "" && mch.ctxMeshsyncDataHandlerContextID != contextID {
-		if mch.log != nil {
-			mch.log.Warnf("MesheryControllersHelper::RemoveMeshSyncDataHandler skipping removal for contextID = %s; attached handler belongs to contextID = %s",
-				contextID, mch.ctxMeshsyncDataHandlerContextID)
+	if contextID != "" {
+		if mch.ctxMeshsyncDataHandler != nil && mch.ctxMeshsyncDataHandlerContextID != "" && mch.ctxMeshsyncDataHandlerContextID != contextID {
+			if mch.log != nil {
+				mch.log.Warnf("MesheryControllersHelper::RemoveMeshSyncDataHandler skipping removal for contextID = %s; attached handler belongs to contextID = %s",
+					contextID, mch.ctxMeshsyncDataHandlerContextID)
+			}
+			return
 		}
-		return
+		if mch.pendingRetiredRedrive != nil && mch.pendingRetiredRedrive.k8s.ID != "" && mch.pendingRetiredRedrive.k8s.ID != contextID {
+			if mch.log != nil {
+				mch.log.Warnf("MesheryControllersHelper::RemoveMeshSyncDataHandler skipping removal for contextID = %s; pending retired redrive belongs to contextID = %s",
+					contextID, mch.pendingRetiredRedrive.k8s.ID)
+			}
+			return
+		}
+		if mch.brokerStartupRetry != nil && mch.brokerStartupRetry.contextID != "" && mch.brokerStartupRetry.contextID != contextID {
+			if mch.log != nil {
+				mch.log.Warnf("MesheryControllersHelper::RemoveMeshSyncDataHandler skipping removal for contextID = %s; broker startup retry belongs to contextID = %s",
+					contextID, mch.brokerStartupRetry.contextID)
+			}
+			return
+		}
 	}
 	mch.invalidatePendingRetiredRedriveLocked()
 	mch.removeMeshSyncDataHandlerLocked(contextID)
@@ -1633,6 +1649,7 @@ func (mch *MesheryControllersHelper) clearForeignControllerHandlers(ctx K8sConte
 		mch.ctxControllerHandlers = nil
 		mch.attachedOperatorChartVersion = ""
 		mch.ctxControllerIdentity = controllerHandlerIdentity{}
+		mch.ctxOperatorStatus = controllers.Unknown
 	}
 }
 
@@ -1649,6 +1666,7 @@ func (mch *MesheryControllersHelper) RemoveCtxControllerHandler(ctx context.Cont
 	mch.ctxControllerHandlers = nil
 	mch.attachedOperatorChartVersion = ""
 	mch.ctxControllerIdentity = controllerHandlerIdentity{}
+	mch.ctxOperatorStatus = controllers.Unknown
 }
 
 // UpdateOperatorsStatusMap records the Meshery Operator status for k8sctx's
@@ -1670,10 +1688,10 @@ func (mch *MesheryControllersHelper) UpdateOperatorsStatusMap(ot *OperatorTracke
 
 	if ot.IsUndeployed(k8sctx.ConnectionID) {
 		mch.setOperatorStatus(controllers.Undeployed)
+	} else if operatorHandler := mch.attachedOperatorHandlerFor(k8sctx); operatorHandler != nil {
+		mch.setOperatorStatus(operatorHandler.GetStatus())
 	} else {
-		if operatorHandler := mch.attachedOperatorHandlerFor(k8sctx); operatorHandler != nil {
-			mch.setOperatorStatus(operatorHandler.GetStatus())
-		}
+		mch.setOperatorStatus(controllers.Unknown)
 	}
 
 	// }(mch)

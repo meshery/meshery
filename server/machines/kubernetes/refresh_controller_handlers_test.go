@@ -2,6 +2,7 @@ package kubernetes
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"sync/atomic"
@@ -10,6 +11,7 @@ import (
 	"github.com/gofrs/uuid"
 	"github.com/meshery/meshery/server/models"
 	"github.com/meshery/meshkit/logger"
+	"github.com/meshery/meshkit/models/controllers"
 	"github.com/meshery/meshkit/models/events"
 	"github.com/meshery/schemas/models/core"
 )
@@ -70,8 +72,87 @@ func TestRefreshK8sContext_ClusterMoveClearsControllerHandlers(t *testing.T) {
 	if len(stopped) != 1 || stopped[0] != ctxA.ID {
 		t.Fatalf("stopped = %v, want [%s]", stopped, ctxA.ID)
 	}
+	mch.UpdateOperatorsStatusMap(ot, ctxB)
+	if got := mch.GetOperatorsStatusMap(); got != controllers.Unknown {
+		t.Fatalf("expected operator status %v after move, got %v", controllers.Unknown, got)
+	}
+	if err := mch.SetOperatorDeployment(ot, ctxB, false); err == nil {
+		t.Fatal("expected uninstall against detached controller handlers to fail")
+	}
 	if hits := clusterAHits.Load(); hits != 0 {
-		t.Fatalf("expected no API hits to Cluster A after move, got %d", hits)
+		t.Fatalf("expected no API hits to Cluster A on post-move probes/actions, got %d", hits)
+	}
+}
+
+func TestDiscoverAction_ClusterMoveClearsControllerHandlers(t *testing.T) {
+	log, err := logger.New("test", logger.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	idA := core.Uuid(uuid.Must(uuid.NewV4()))
+	idB := core.Uuid(uuid.Must(uuid.NewV4()))
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/api/v1/namespaces/kube-system":
+			_ = json.NewEncoder(w).Encode(map[string]interface{}{
+				"metadata": map[string]string{"uid": idB.String()},
+			})
+		case "/version":
+			_ = json.NewEncoder(w).Encode(map[string]string{
+				"major":      "1",
+				"minor":      "30",
+				"gitVersion": "v1.30.0",
+			})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+
+	ctxA := buildCtx("moved-discover", server.URL, "t1", idA)
+	ctxNil := buildCtx("moved-discover", server.URL, "t2", idA)
+	ctxNil.KubernetesServerID = nil
+
+	ot := models.NewOperatorTracker(false)
+	mch := models.NewMesheryControllersHelper(log, models.NewOperatorDeploymentConfig(nil), nil, nil, nil, nil)
+	mch.AddCtxControllerHandlers(ctxA)
+	if mch.GetControllerHandlersForEachContext() == nil {
+		t.Fatal("expected Cluster A controller handlers to be attached before discovery")
+	}
+
+	var stopped []string
+	m := &MachineCtx{
+		K8sContext:         ctxA,
+		OperatorTracker:    ot,
+		MesheryCtrlsHelper: mch,
+		log:                log,
+		stopMeshSyncFn: func(_ context.Context, connID string) {
+			stopped = append(stopped, connID)
+		},
+	}
+
+	if _, err := m.RefreshK8sContext(ctxNil, events.NewEvent(), log); err != nil {
+		t.Fatalf("RefreshK8sContext: %v", err)
+	}
+	if mch.GetControllerHandlersForEachContext() == nil {
+		t.Fatal("expected handlers to remain attached until discovery observes the new server ID")
+	}
+
+	ctx := context.WithValue(context.Background(), models.ProviderCtxKey, &mockProviderForDiscoverTest{})
+	ctx = context.WithValue(ctx, models.TokenCtxKey, "test-token")
+	if _, _, err := (&DiscoverAction{}).Execute(ctx, m, nil); err != nil {
+		t.Fatalf("DiscoverAction.Execute: %v", err)
+	}
+	if handlers := mch.GetControllerHandlersForEachContext(); handlers != nil {
+		t.Fatalf("expected controller handlers to be cleared on DiscoverAction cluster move, got %v", handlers)
+	}
+	if got := mch.GetOperatorsStatusMap(); got != controllers.Unknown {
+		t.Fatalf("expected operator status %v after DiscoverAction cluster move, got %v", controllers.Unknown, got)
+	}
+	if len(stopped) != 1 || stopped[0] != ctxA.ID {
+		t.Fatalf("stopped = %v, want [%s]", stopped, ctxA.ID)
 	}
 }
 

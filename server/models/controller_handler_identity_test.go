@@ -11,6 +11,7 @@ import (
 	"github.com/meshery/meshkit/database"
 	"github.com/meshery/meshkit/logger"
 	"github.com/meshery/meshkit/models/controllers"
+	mesherykube "github.com/meshery/meshkit/utils/kubernetes"
 	"github.com/meshery/schemas/models/core"
 )
 
@@ -107,10 +108,14 @@ func TestAddCtxControllerHandlers_ClearsForeignHandlersOnEarlyFailure(t *testing
 	if mch.GetControllerHandlersForEachContext() == nil {
 		t.Fatal("expected Cluster A handlers to be attached")
 	}
+	mch.ctxOperatorStatus = controllers.Deployed
 
 	mch.AddCtxControllerHandlers(badCtxB)
 	if got := mch.GetControllerHandlersForEachContext(); got != nil {
 		t.Fatalf("expected foreign Cluster A handlers to be cleared on Cluster B failure, got %v", got)
+	}
+	if got := mch.GetOperatorsStatusMap(); got != controllers.Unknown {
+		t.Fatalf("expected operator status to reset to %v on foreign handler clear, got %v", controllers.Unknown, got)
 	}
 }
 
@@ -154,15 +159,22 @@ func TestRemoveCtxControllerHandler_SkipsMismatchedContextID(t *testing.T) {
 		contextID: "ctx-b",
 		server:    "https://cluster-b.example.invalid:6443",
 	}
+	mch.ctxOperatorStatus = controllers.Deployed
 
 	mch.RemoveCtxControllerHandler(context.Background(), "ctx-a")
 	if mch.GetControllerHandlersForEachContext() == nil {
 		t.Fatal("mismatched RemoveCtxControllerHandler cleared Cluster B's handlers")
 	}
+	if got := mch.GetOperatorsStatusMap(); got != controllers.Deployed {
+		t.Fatalf("mismatched RemoveCtxControllerHandler reset operator status: got %v, want %v", got, controllers.Deployed)
+	}
 
 	mch.RemoveCtxControllerHandler(context.Background(), "ctx-b")
 	if mch.GetControllerHandlersForEachContext() != nil {
 		t.Fatal("matching RemoveCtxControllerHandler did not clear Cluster B's handlers")
+	}
+	if got := mch.GetOperatorsStatusMap(); got != controllers.Unknown {
+		t.Fatalf("matching RemoveCtxControllerHandler did not reset operator status: got %v, want %v", got, controllers.Unknown)
 	}
 }
 
@@ -178,7 +190,7 @@ func TestUpdateOperatorsStatusMap_IgnoresMismatchedClusterHandler(t *testing.T) 
 	mch := operatorModeConsumer(t, clusterA)
 	mch.log = log
 	mch.SetMeshsyncDeploymentMode(connections.MeshsyncDeploymentModeOperator)
-	mch.ctxOperatorStatus = controllers.Unknown
+	mch.ctxOperatorStatus = controllers.Deployed
 	mch.ctxControllerIdentity = controllerHandlerIdentity{
 		contextID: "ctx-a",
 		server:    "https://cluster-a.example.invalid:6443",
@@ -188,5 +200,97 @@ func TestUpdateOperatorsStatusMap_IgnoresMismatchedClusterHandler(t *testing.T) 
 	mch.UpdateOperatorsStatusMap(NewOperatorTracker(false), ctxB)
 	if got := mch.GetOperatorsStatusMap(); got != controllers.Unknown {
 		t.Fatalf("status leaked from Cluster A to Cluster B: got %v, want %v", got, controllers.Unknown)
+	}
+}
+
+func TestRemoveMeshSyncDataHandler_PreservesMismatchedPendingRetiredRedrive(t *testing.T) {
+	log, err := logger.New("test", logger.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	mch := NewMesheryControllersHelper(log, controllers.OperatorDeploymentConfig{}, nil, nil, nil, nil)
+	mch.SetMeshsyncDeploymentMode(connections.MeshsyncDeploymentModeEmbedded)
+	mch.pendingRetiredRedrive = &embeddedRedriveArgs{
+		ctx: context.Background(),
+		k8s: K8sContext{ID: "ctx-b"},
+	}
+	mch.brokerPortForward = &mesherykube.PortForwarder{}
+	t.Cleanup(func() { mch.brokerPortForward = nil })
+
+	mch.RemoveMeshSyncDataHandler(context.Background(), "ctx-a")
+	mch.meshsyncMutex.Lock()
+	redrive := mch.pendingRetiredRedrive
+	pf := mch.brokerPortForward
+	mch.meshsyncMutex.Unlock()
+	if redrive == nil {
+		t.Fatal("mismatched RemoveMeshSyncDataHandler cleared ctx-b pendingRetiredRedrive")
+	}
+	if pf == nil {
+		t.Fatal("mismatched RemoveMeshSyncDataHandler cleared brokerPortForward")
+	}
+
+	mch.meshsyncMutex.Lock()
+	mch.brokerPortForward = nil
+	mch.meshsyncMutex.Unlock()
+
+	mch.RemoveMeshSyncDataHandler(context.Background(), "ctx-b")
+	mch.meshsyncMutex.Lock()
+	redrive = mch.pendingRetiredRedrive
+	mch.meshsyncMutex.Unlock()
+	if redrive != nil {
+		t.Fatal("matching RemoveMeshSyncDataHandler did not clear ctx-b pendingRetiredRedrive")
+	}
+}
+
+func TestRemoveMeshSyncDataHandler_PreservesMismatchedBrokerStartupRetry(t *testing.T) {
+	mch, broker, _ := supervisedConnection(t)
+	broker.recreate(oldBrokerEndpoint, "")
+
+	lifecycle, stop := context.WithCancel(context.Background())
+	defer stop()
+	ctx := WithLifecycleContext(context.Background(), lifecycle)
+
+	mch.AddMeshsyncDataHandlers(ctx, K8sContext{ID: "ctx-a", Name: "cluster-a"}, uuid.Nil, uuid.Nil, nil)
+	mch.AddMeshsyncDataHandlers(ctx, K8sContext{ID: "ctx-b", Name: "cluster-b"}, uuid.Nil, uuid.Nil, nil)
+
+	mch.meshsyncMutex.Lock()
+	pending := mch.brokerStartupRetry
+	mch.brokerPortForward = &mesherykube.PortForwarder{}
+	mch.meshsyncMutex.Unlock()
+	t.Cleanup(func() {
+		mch.meshsyncMutex.Lock()
+		mch.brokerPortForward = nil
+		mch.meshsyncMutex.Unlock()
+	})
+	if pending == nil {
+		t.Fatal("expected brokerStartupRetry to be active for ctx-b")
+	}
+	if pending.contextID != "ctx-b" {
+		t.Fatalf("brokerStartupRetry.contextID = %q, want %q", pending.contextID, "ctx-b")
+	}
+
+	mch.RemoveMeshSyncDataHandler(context.Background(), "ctx-a")
+	mch.meshsyncMutex.Lock()
+	stillPending := mch.brokerStartupRetry
+	pf := mch.brokerPortForward
+	mch.meshsyncMutex.Unlock()
+	if stillPending != pending || pending.ctx.Err() != nil {
+		t.Fatal("mismatched RemoveMeshSyncDataHandler stopped ctx-b brokerStartupRetry")
+	}
+	if pf == nil {
+		t.Fatal("mismatched RemoveMeshSyncDataHandler cleared brokerPortForward")
+	}
+
+	mch.meshsyncMutex.Lock()
+	mch.brokerPortForward = nil
+	mch.meshsyncMutex.Unlock()
+
+	mch.RemoveMeshSyncDataHandler(context.Background(), "ctx-b")
+	mch.meshsyncMutex.Lock()
+	afterMatch := mch.brokerStartupRetry
+	mch.meshsyncMutex.Unlock()
+	if afterMatch != nil || pending.ctx.Err() == nil {
+		t.Fatal("matching RemoveMeshSyncDataHandler did not stop ctx-b brokerStartupRetry")
 	}
 }

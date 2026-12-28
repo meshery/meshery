@@ -162,6 +162,7 @@ type brokerStartupRetry struct {
 	lifecycle context.Context
 	ctx       context.Context
 	cancel    context.CancelFunc
+	contextID string
 	attach    func(*brokerStartupInputs) bool // Updated under meshsyncMutex.
 }
 
@@ -195,8 +196,9 @@ func (mch *MesheryControllersHelper) stopForeignBrokerStartupRetryLocked(lifecyc
 // becoming ready.
 // A pending retry of the same lifecycle keeps running and takes the latest attach.
 // The caller holds meshsyncMutex and has called stopForeignBrokerStartupRetryLocked.
-func (mch *MesheryControllersHelper) startBrokerStartupRetryLocked(lifecycle context.Context, attach func(*brokerStartupInputs) bool) {
+func (mch *MesheryControllersHelper) startBrokerStartupRetryLocked(lifecycle context.Context, contextID string, attach func(*brokerStartupInputs) bool) {
 	if pending := mch.brokerStartupRetry; pending != nil {
+		pending.contextID = contextID
 		pending.attach = attach
 		return
 	}
@@ -208,6 +210,7 @@ func (mch *MesheryControllersHelper) startBrokerStartupRetryLocked(lifecycle con
 		lifecycle: lifecycle,
 		ctx:       ctx,
 		cancel:    cancel,
+		contextID: contextID,
 		attach:    attach,
 	}
 	mch.brokerStartupRetry = pending
