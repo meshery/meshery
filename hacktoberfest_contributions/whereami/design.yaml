@@ -1,7 +1,7 @@
 id: 2eaa09ae-7037-4af9-8895-b24a81f16fd5
 name: whereami
 schemaVersion: designs.meshery.io/v1beta3
-version: 0.0.3
+version: 0.0.4
 components:
   - id: 06e2b7dd-12db-4b91-9fe9-2cfb4b4dcdd8
     schemaVersion: components.meshery.io/v1beta2
@@ -111,7 +111,7 @@ components:
     schemaVersion: components.meshery.io/v1beta2
     version: v1.0.0
     displayName: whereami
-    description: ""
+    description: whereami sample app from GoogleCloudPlatform/kubernetes-engine-samples (quickstarts/whereami). Each request returns the pod, node, namespace and zone that served it, which makes it easy to see how a Service spreads traffic across pods. Outside GKE, the GKE metadata fields (zone, cluster, project) come back empty. Pods spread across zones where zones exist (ScheduleAnyway), so the sample also runs on single-zone and local clusters.
     format: ""
     model: null
     modelReference:
@@ -269,7 +269,7 @@ components:
                     app: whereami
                 maxSkew: 1
                 topologyKey: topology.kubernetes.io/zone
-                whenUnsatisfiable: DoNotSchedule
+                whenUnsatisfiable: ScheduleAnyway
     component:
       version: apps/v1
       kind: Deployment
@@ -280,7 +280,7 @@ components:
     schemaVersion: components.meshery.io/v1beta2
     version: v1.0.0
     displayName: whereami
-    description: ""
+    description: 'type: LoadBalancer is kept to match the upstream GKE sample, where it gets an external IP. On clusters without a load balancer (kind, minikube), the external IP stays pending; use kubectl port-forward svc/whereami 8080:80 and open http://localhost:8080 instead.'
     format: ""
     model: null
     modelReference:
