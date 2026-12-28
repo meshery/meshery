@@ -2278,7 +2278,7 @@ func (h *Handler) handlePatternUpdate(
 	}
 
 	actedUpon := &userID
-	if parsedBody.PatternData.ID != nil {
+	if parsedBody.PatternData.ID != nil && *parsedBody.PatternData.ID != uuid.Nil {
 		actedUpon = parsedBody.PatternData.ID
 	}
 
