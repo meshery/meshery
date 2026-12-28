@@ -178,9 +178,11 @@ func logSyncWarn(format string, args ...interface{}) {
 }
 
 // SyncCommittedRelationships scans committed relationship JSON files under
-// opts.ModelsDir, deduplicates them against either the live Google Spreadsheet
-// or a local CSV export when supplied, optionally writes an export CSV, and
-// optionally appends missing entries to the Relationships tab.
+// opts.ModelsDir, reconciles them against either the live Google Spreadsheet
+// (reusing opts.SheetIndex when provided) or a local CSV export when supplied,
+// optionally writes missing and changed rows to an export CSV, and optionally
+// updates changed existing rows in place and appends missing entries to the
+// Relationships tab.
 func SyncCommittedRelationships(ctx context.Context, opts relationshipSyncOptions) (*RelationshipSyncSummary, error) {
 	if ctx == nil {
 		ctx = context.Background()
