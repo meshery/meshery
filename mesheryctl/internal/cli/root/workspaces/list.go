@@ -16,13 +16,17 @@ package workspaces
 import (
 	"fmt"
 	"net/url"
+	"strings"
 
 	"github.com/meshery/meshery/mesheryctl/internal/cli/pkg/display"
 	mesheryctlflags "github.com/meshery/meshery/mesheryctl/internal/cli/pkg/flags"
+	"github.com/meshery/meshery/mesheryctl/pkg/utils"
 	"github.com/meshery/schemas/models/v1beta3/workspace"
 
 	"github.com/spf13/cobra"
 )
+
+var listUsageMsg = "Usage: mesheryctl workspace list --orgId [orgId]\nRun 'mesheryctl workspace list --help' to see detailed help message"
 
 type cmdWorkspaceListFlags struct {
 	Page     int    `json:"page" validate:"min=1"`
@@ -37,18 +41,27 @@ var listWorkspaceCmd = &cobra.Command{
 	Use:   "list",
 	Short: "List registered workspaces",
 	Long: `List name of all registered workspaces
-Find more information at: https://docs.meshery.io/reference/references/mesheryctl/workspace/list`,
+Find more information at: https://docs.meshery.io/reference/mesheryctl/workspace/list`,
 	Example: `
-// List of workspace under a specific organization
+// List of workspaces under a specific organization
 mesheryctl workspace list --orgId [orgId]
 
-// List of workspace under a specific organization for a specified page
+// List of workspaces under a specific organization for a specified page
 mesheryctl workspace list --orgId [orgId] --page [page-number]
 
-// Display number of available  workspace under a specific organization
+// Display number of available workspaces under a specific organization
 mesheryctl workspace list --orgId [orgId] --count
 `,
+	Args: func(cmd *cobra.Command, args []string) error {
+		if len(args) != 0 {
+			return utils.ErrInvalidArgument(fmt.Errorf("too many arguments specified\n\n%s", listUsageMsg))
+		}
+		return nil
+	},
 	PreRunE: func(cmd *cobra.Command, args []string) error {
+		// Accept an organization ID padded with surrounding whitespace by
+		// trimming it before validation and before it reaches the query.
+		workspaceListFlags.OrgId = strings.TrimSpace(workspaceListFlags.OrgId)
 		return mesheryctlflags.ValidateCmdFlags(cmd, &workspaceListFlags)
 	},
 	RunE: func(cmd *cobra.Command, args []string) error {
@@ -88,6 +101,10 @@ func init() {
 }
 
 func processDataToDisplay(workspaceResponse *workspace.WorkspacePage) ([][]string, int64) {
+	if workspaceResponse == nil {
+		return [][]string{}, 0
+	}
+
 	rows := [][]string{}
 
 	for _, workspace := range workspaceResponse.Workspaces {
@@ -95,7 +112,14 @@ func processDataToDisplay(workspaceResponse *workspace.WorkspacePage) ([][]strin
 		if workspace.Description != "" {
 			description = workspace.Description
 		}
-		rows = append(rows, []string{workspace.ID.String(), workspace.Name, workspace.OrganizationID.String(), description, workspace.CreatedAt.String(), workspace.UpdatedAt.String()})
+		rows = append(rows, []string{
+			workspace.ID.String(),
+			workspace.Name,
+			utils.FormatUUID(workspace.OrganizationID, "N/A"),
+			description,
+			utils.FormatTime(&workspace.CreatedAt, "2006-01-02 15:04:05", "N/A"),
+			utils.FormatTime(&workspace.UpdatedAt, "2006-01-02 15:04:05", "N/A"),
+		})
 	}
 
 	return rows, int64(workspaceResponse.TotalCount)

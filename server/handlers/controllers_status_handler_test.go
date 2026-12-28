@@ -13,8 +13,12 @@ import (
 	"github.com/meshery/meshery/server/machines"
 	"github.com/meshery/meshery/server/machines/kubernetes"
 	"github.com/meshery/meshery/server/models"
+	mesherykube "github.com/meshery/meshkit/utils/kubernetes"
 	"github.com/meshery/schemas/models/core"
 	system "github.com/meshery/schemas/models/v1beta1/system"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime"
+	dynamicfake "k8s.io/client-go/dynamic/fake"
 )
 
 // trackerWith builds an instance tracker holding a single connection->machine
@@ -299,32 +303,204 @@ func TestOperatorStatusHandler_UnknownForUnresolvedConnection(t *testing.T) {
 	}
 }
 
-// A malformed connectionId must be rejected with 400 rather than falling back
-// to uuid.Nil and echoing a zero UUID. Covers all three one-shot status
-// handlers, which share the same validation.
+// A malformed, missing, or zero connectionId must be rejected with 400 rather than
+// falling back to uuid.Nil and echoing a zero UUID. Covers all four controller status
+// and diagnostics handlers, which share the same query validation.
 func TestControllerStatusHandlers_RejectInvalidConnectionID(t *testing.T) {
 	h := newControllersStatusTestHandler(t)
 
 	handlers := map[string]func(http.ResponseWriter, *http.Request, *models.Preference, *models.User, models.Provider){
-		"operator": h.OperatorStatusHandler,
-		"meshsync": h.MeshsyncStatusHandler,
-		"broker":   h.BrokerStatusHandler,
+		"operator":    h.OperatorStatusHandler,
+		"meshsync":    h.MeshsyncStatusHandler,
+		"broker":      h.BrokerStatusHandler,
+		"diagnostics": h.ControllerDiagnosticsHandler,
 	}
 
-	for name, handler := range handlers {
-		t.Run(name, func(t *testing.T) {
+	invalidCases := []struct {
+		name string
+		url  string
+	}{
+		{name: "malformed UUID", url: "?connectionId=not-a-uuid"},
+		{name: "nil zero UUID", url: "?connectionId=" + uuid.Nil.String()},
+		{name: "empty parameter", url: "?connectionId="},
+		{name: "missing parameter", url: ""},
+	}
+
+	for handlerName, handler := range handlers {
+		for _, tc := range invalidCases {
+			t.Run(handlerName+"/"+tc.name, func(t *testing.T) {
+				req := httptest.NewRequest(http.MethodGet,
+					"/api/system/controllers/"+handlerName+"/status"+tc.url, nil)
+				rec := httptest.NewRecorder()
+
+				handler(rec, req, nil, nil, nil)
+
+				if rec.Code != http.StatusBadRequest {
+					t.Fatalf("status = %d, want 400 for invalid connectionId (%s)", rec.Code, tc.name)
+				}
+				if !strings.Contains(rec.Body.String(), models.ErrInvalidUUIDValueCode) {
+					t.Fatalf("expected ErrInvalidUUID code %q in error response, got: %s", models.ErrInvalidUUIDValueCode, rec.Body.String())
+				}
+			})
+		}
+	}
+}
+
+// TestControllerStatusHandlers_ValidConnectionIDAcceptsRequest verifies that a
+// valid, non-nil UUID parameter passes validation across all four handlers.
+func TestControllerStatusHandlers_ValidConnectionIDAcceptsRequest(t *testing.T) {
+	h := newControllersStatusTestHandler(t)
+	validID := uuid.Must(uuid.NewV4()).String()
+
+	handlers := map[string]func(http.ResponseWriter, *http.Request, *models.Preference, *models.User, models.Provider){
+		"operator":    h.OperatorStatusHandler,
+		"meshsync":    h.MeshsyncStatusHandler,
+		"broker":      h.BrokerStatusHandler,
+		"diagnostics": h.ControllerDiagnosticsHandler,
+	}
+
+	for handlerName, handler := range handlers {
+		t.Run(handlerName, func(t *testing.T) {
 			req := httptest.NewRequest(http.MethodGet,
-				"/api/system/controllers/"+name+"/status?connectionId=not-a-uuid", nil)
+				"/api/system/controllers/"+handlerName+"/status?connectionId="+validID, nil)
 			rec := httptest.NewRecorder()
 
 			handler(rec, req, nil, nil, nil)
 
-			if rec.Code != http.StatusBadRequest {
-				t.Fatalf("status = %d, want 400 for a malformed connectionId", rec.Code)
+			if rec.Code != http.StatusOK {
+				t.Fatalf("status = %d, want 200 for valid connectionId; body: %s", rec.Code, rec.Body.String())
 			}
-			if strings.Contains(rec.Body.String(), uuid.Nil.String()) {
-				t.Fatalf("response must not echo the zero UUID, got: %q", rec.Body.String())
+			if !strings.Contains(rec.Body.String(), validID) {
+				t.Fatalf("expected response to reference valid connectionId %s, got: %s", validID, rec.Body.String())
 			}
 		})
 	}
+}
+
+func TestBrokerConnectionSummary(t *testing.T) {
+	h := newControllersStatusTestHandler(t)
+	scheme := runtime.NewScheme()
+
+	makeMachineCtx := func(brokerObj *unstructured.Unstructured) *kubernetes.MachineCtx {
+		var objects []runtime.Object
+		if brokerObj != nil {
+			objects = append(objects, brokerObj)
+		}
+		dynClient := dynamicfake.NewSimpleDynamicClient(scheme, objects...)
+		mctx := &kubernetes.MachineCtx{}
+		mctx.SetClientset(&mesherykube.Client{
+			DynamicKubeClient: dynClient,
+		})
+		return mctx
+	}
+
+	makeBrokerCR := func(connections map[string]interface{}) *unstructured.Unstructured {
+		status := map[string]interface{}{
+			"endpoint": map[string]interface{}{
+				"internal": "meshery-broker.meshery.svc:4222",
+			},
+		}
+		if connections != nil {
+			status["connections"] = connections
+		}
+		return &unstructured.Unstructured{
+			Object: map[string]interface{}{
+				"apiVersion": "meshery.io/v1alpha1",
+				"kind":       "Broker",
+				"metadata": map[string]interface{}{
+					"name":      "meshery-broker",
+					"namespace": "meshery",
+				},
+				"status": status,
+			},
+		}
+	}
+
+	t.Run("populated connections with partial false", func(t *testing.T) {
+		ctx := makeMachineCtx(makeBrokerCR(map[string]interface{}{
+			"totalClients":      int64(5),
+			"reachableReplicas": int64(3),
+			"desiredReplicas":   int64(3),
+			"partial":           false,
+		}))
+		got := h.brokerConnectionSummary(context.Background(), ctx)
+		if got == nil {
+			t.Fatal("expected non-nil BrokerConnectionSummary")
+		}
+		if got.TotalClients != 5 || got.ReachableReplicas != 3 || got.DesiredReplicas != 3 {
+			t.Fatalf("unexpected counts: %+v", got)
+		}
+		if got.Partial == nil || *got.Partial {
+			t.Fatalf("expected Partial=false, got %v", got.Partial)
+		}
+	})
+
+	t.Run("partial connections when some replicas unreachable", func(t *testing.T) {
+		ctx := makeMachineCtx(makeBrokerCR(map[string]interface{}{
+			"totalClients":      int64(4),
+			"reachableReplicas": int64(2),
+			"desiredReplicas":   int64(3),
+			"partial":           true,
+		}))
+		got := h.brokerConnectionSummary(context.Background(), ctx)
+		if got == nil {
+			t.Fatal("expected non-nil BrokerConnectionSummary")
+		}
+		if got.TotalClients != 4 || got.ReachableReplicas != 2 || got.DesiredReplicas != 3 {
+			t.Fatalf("unexpected counts: %+v", got)
+		}
+		if got.Partial == nil || !*got.Partial {
+			t.Fatalf("expected Partial=true, got %v", got.Partial)
+		}
+	})
+
+	t.Run("total failure when zero replicas reachable", func(t *testing.T) {
+		ctx := makeMachineCtx(makeBrokerCR(map[string]interface{}{
+			"totalClients":      int64(0),
+			"reachableReplicas": int64(0),
+			"desiredReplicas":   int64(3),
+			"partial":           true,
+		}))
+		got := h.brokerConnectionSummary(context.Background(), ctx)
+		if got == nil {
+			t.Fatal("expected non-nil BrokerConnectionSummary")
+		}
+		if got.TotalClients != 0 || got.ReachableReplicas != 0 || got.DesiredReplicas != 3 {
+			t.Fatalf("unexpected counts: %+v", got)
+		}
+		if got.Partial == nil || !*got.Partial {
+			t.Fatalf("expected Partial=true, got %v", got.Partial)
+		}
+	})
+
+	t.Run("derives partial when partial field is omitted from status.connections", func(t *testing.T) {
+		ctx := makeMachineCtx(makeBrokerCR(map[string]interface{}{
+			"totalClients":      int64(0),
+			"reachableReplicas": int64(0),
+			"desiredReplicas":   int64(3),
+		}))
+		got := h.brokerConnectionSummary(context.Background(), ctx)
+		if got == nil {
+			t.Fatal("expected non-nil BrokerConnectionSummary")
+		}
+		if got.Partial == nil || !*got.Partial {
+			t.Fatalf("expected derived Partial=true when reachableReplicas < desiredReplicas, got %v", got.Partial)
+		}
+	})
+
+	t.Run("nil connections when older operator omits status.connections", func(t *testing.T) {
+		ctx := makeMachineCtx(makeBrokerCR(nil))
+		if got := h.brokerConnectionSummary(context.Background(), ctx); got != nil {
+			t.Fatalf("expected nil summary for older operator, got %+v", got)
+		}
+	})
+
+	t.Run("nil connections when machineCtx or client is nil", func(t *testing.T) {
+		if got := h.brokerConnectionSummary(context.Background(), nil); got != nil {
+			t.Fatalf("expected nil summary for nil MachineCtx, got %+v", got)
+		}
+		if got := h.brokerConnectionSummary(context.Background(), &kubernetes.MachineCtx{}); got != nil {
+			t.Fatalf("expected nil summary for nil K8sClient, got %+v", got)
+		}
+	})
 }

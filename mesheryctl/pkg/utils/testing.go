@@ -2,11 +2,13 @@ package utils
 
 import (
 	"bytes"
+	stderrors "errors"
 	"fmt"
 	"io"
 	"net"
 	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"reflect"
 	"regexp"
@@ -501,12 +503,28 @@ func formatToTabs(data string) string {
 	return s
 }
 
-// AssertMeshkitErrorsEqual compares relevant fields of two meshkit errors
+// AssertMeshkitErrorsEqual compares relevant fields of two meshkit errors.
+// An error that carries the server's advice wraps a MeshKit error, so both
+// sides are compared by the MeshKit error they contain.
 func AssertMeshkitErrorsEqual(t *testing.T, got, expected error) {
 	t.Helper()
-	assert.Equal(t, reflect.TypeOf(got), reflect.TypeOf(expected), "error type mismatch")
+	assert.Equal(t, meshkitErrorType(got), meshkitErrorType(expected), "error type mismatch")
 	assert.Equal(t, errors.GetCode(got), errors.GetCode(expected), "error code mismatch")
 	assert.Equal(t, errors.GetLDescription(got), errors.GetLDescription(expected), "long description mismatch")
+}
+
+// meshkitErrorType returns the type of the MeshKit error err contains, or the
+// type of err itself when it carries none.
+func meshkitErrorType(err error) reflect.Type {
+	var errV2 *errors.ErrorV2
+	if stderrors.As(err, &errV2) {
+		return reflect.TypeOf(errV2)
+	}
+	var errV1 *errors.Error
+	if stderrors.As(err, &errV1) {
+		return reflect.TypeOf(errV1)
+	}
+	return reflect.TypeOf(err)
 }
 
 type MesheryListCommandTest struct {
@@ -554,6 +572,15 @@ func InvokeMesheryctlTestListCommand(t *testing.T, updateGoldenFile *bool, cmd *
 			// Properly save and restore stdout using defer
 			originalStdout := os.Stdout
 			r, w, _ := os.Pipe()
+			defer func() {
+				_ = r.Close()
+			}()
+
+			drained := make(chan error, 1)
+			go func() {
+				_, copyErr := io.Copy(&buf, r)
+				drained <- copyErr
+			}()
 			os.Stdout = w
 
 			// Ensure stdout is always restored
@@ -568,6 +595,9 @@ func InvokeMesheryctlTestListCommand(t *testing.T, updateGoldenFile *bool, cmd *
 
 			// Close write end before reading
 			_ = w.Close()
+			if copyErr := <-drained; copyErr != nil {
+				t.Fatal(copyErr)
+			}
 
 			if err != nil {
 				// if we're supposed to get an error
@@ -587,11 +617,6 @@ func InvokeMesheryctlTestListCommand(t *testing.T, updateGoldenFile *bool, cmd *
 					return
 				}
 				t.Fatal(err)
-			}
-
-			_, errCopy := io.Copy(&buf, r)
-			if errCopy != nil {
-				t.Fatal(errCopy)
 			}
 
 			if tt.ExpectError {
@@ -832,6 +857,16 @@ func RunMesheryctlMultipleURLsListTests(t *testing.T, updateGoldenFile *bool, cm
 			// Properly save and restore stdout using defer
 			originalStdout := os.Stdout
 			r, w, _ := os.Pipe()
+			defer func() {
+				_ = r.Close()
+			}()
+
+			drained := make(chan error, 1)
+			go func() {
+				_, copyErr := io.Copy(&buf, r)
+				drained <- copyErr
+			}()
+
 			os.Stdout = w
 
 			// Ensure stdout is always restored
@@ -847,6 +882,9 @@ func RunMesheryctlMultipleURLsListTests(t *testing.T, updateGoldenFile *bool, cm
 
 			// Close write end before reading
 			assert.NoError(t, w.Close())
+			if copyErr := <-drained; copyErr != nil {
+				t.Fatal(copyErr)
+			}
 
 			if err != nil {
 				// if we're supposed to get an error
@@ -871,11 +909,6 @@ func RunMesheryctlMultipleURLsListTests(t *testing.T, updateGoldenFile *bool, cm
 
 			if tt.ExpectError {
 				t.Fatalf("expected an error but command succeeded")
-			}
-
-			_, errCopy := io.Copy(&buf, r)
-			if errCopy != nil {
-				t.Fatal(errCopy)
 			}
 
 			actualResponse := buf.String()
@@ -912,4 +945,133 @@ func ResetCommandFlags(c *cobra.Command, t *testing.T) {
 	for _, sub := range c.Commands() {
 		ResetCommandFlags(sub, t)
 	}
+}
+
+type MesheryCommandRun struct {
+	Cmd *cobra.Command
+
+	Args []string
+
+	CommandDir string
+
+	Mocks []MockURL
+
+	Token string
+}
+
+func RunMesheryctlCommand(t *testing.T, run MesheryCommandRun) (string, error) {
+	t.Helper()
+
+	if run.Cmd == nil {
+		t.Fatal("RunMesheryctlCommand: Cmd is required")
+	}
+
+	testContext := InitTestEnvironment(t)
+	t.Cleanup(func() { StopMockery(t) })
+	t.Cleanup(func() { ResetCommandFlags(run.Cmd, t) })
+
+	if run.Token != "" {
+		TokenFlag = run.Token
+	} else {
+		TokenFlag = GetToken(t)
+	}
+
+	fixturesDir := filepath.Join(run.CommandDir, "fixtures")
+	for _, mock := range run.Mocks {
+		url := mock.URL
+		if strings.HasPrefix(url, "/") {
+			url = testContext.BaseURL + url
+		}
+
+		method := mock.Method
+		if method == "" {
+			method = http.MethodGet
+		}
+
+		code := mock.ResponseCode
+		if code == 0 {
+			code = http.StatusOK
+		}
+
+		apiResponse := NewGoldenFile(t, mock.Response, fixturesDir).Load()
+		httpmock.RegisterResponder(method, url, httpmock.NewStringResponder(code, apiResponse))
+	}
+
+	buf := &bytes.Buffer{}
+	_ = SetupMeshkitLoggerTesting(t, false)
+	run.Cmd.SetOut(buf)
+	run.Cmd.SetErr(buf)
+	run.Cmd.SetArgs(run.Args)
+
+	err := run.Cmd.Execute()
+	return buf.String(), err
+}
+
+func IsolateMesheryHome(t *testing.T) string {
+	t.Helper()
+
+	tmpHome := t.TempDir()
+	t.Setenv("HOME", tmpHome)
+	t.Setenv("USERPROFILE", tmpHome)
+
+	mesheryDir := filepath.Join(tmpHome, ".meshery")
+	if err := os.MkdirAll(mesheryDir, 0755); err != nil {
+		t.Fatalf("unable to create %s: %v", mesheryDir, err)
+	}
+
+	original := MesheryFolder
+	MesheryFolder = mesheryDir
+	t.Cleanup(func() { MesheryFolder = original })
+
+	return mesheryDir
+}
+
+func AssertFileExists(t *testing.T, path string) {
+	t.Helper()
+
+	_, err := os.Stat(path)
+	if err == nil {
+		return
+	}
+	if !os.IsNotExist(err) {
+		t.Fatalf("unable to stat %s: %v", path, err)
+	}
+
+	dir := filepath.Dir(path)
+	entries, readErr := os.ReadDir(dir)
+	if readErr != nil {
+		t.Fatalf("expected %s to exist; %s could not be read: %v", path, dir, readErr)
+	}
+
+	names := make([]string, 0, len(entries))
+	for _, entry := range entries {
+		names = append(names, entry.Name())
+	}
+	t.Fatalf("expected %s to exist; %s contains %v", path, dir, names)
+}
+
+func CallerDir(t *testing.T) string {
+	t.Helper()
+
+	_, filename, _, ok := runtime.Caller(1)
+	if !ok {
+		t.Fatal("unable to determine the calling file's directory")
+	}
+	return filepath.Dir(filename)
+}
+
+// RerunWithoutDockerTLSEnv reruns the calling top-level test in a child process
+// when Docker TLS variables are set, and reports whether it did. The docker CLI
+// reads them when the process starts, so t.Setenv is too late to clear them.
+func RerunWithoutDockerTLSEnv(t *testing.T) bool {
+	t.Helper()
+	if os.Getenv("DOCKER_TLS") == "" && os.Getenv("DOCKER_TLS_VERIFY") == "" && os.Getenv("DOCKER_CERT_PATH") == "" {
+		return false
+	}
+	child := exec.Command(os.Args[0], "-test.run=^"+t.Name()+"$")
+	child.Env = append(os.Environ(), "DOCKER_TLS=", "DOCKER_TLS_VERIFY=", "DOCKER_CERT_PATH=")
+	if out, err := child.CombinedOutput(); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	return true
 }

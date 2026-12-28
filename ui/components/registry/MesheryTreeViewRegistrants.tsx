@@ -35,7 +35,7 @@ const MesheryTreeViewRegistrants = ({
 }: MesheryTreeViewRegistrantsProps) => {
   return (
     <SimpleTreeView
-      aria-label="controlled"
+      aria-label="Registrants"
       slots={{ collapseIcon: MinusSquare, expandIcon: PlusSquare, endIcon: DotSquare }}
       onExpandedItemsChange={handleToggle}
       onSelectedItemsChange={handleSelect}

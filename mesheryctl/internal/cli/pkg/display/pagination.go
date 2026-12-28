@@ -70,7 +70,8 @@ func HandlePaginationAsync[T any](
 				return err
 			}
 
-			return ErrPagination(err, currentPage)
+			// currentPage is zero-based for the API; report the page as the user counts it.
+			return ErrPagination(err, currentPage+1)
 		}
 
 		// Process the fetched data

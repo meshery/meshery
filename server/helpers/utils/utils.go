@@ -169,12 +169,7 @@ func writeSVGHelper(svgColor, svgWhite, svgComplete string, dirname, filename st
 		}
 		successCreatingDirectory = true
 
-		f, err := os.Create(filepath.Join(path, filename+"-color.svg"))
-		if err != nil {
-			fmt.Println(err)
-			return
-		}
-		_, err = f.WriteString(svgColor)
+		err = os.WriteFile(filepath.Join(path, filename+"-color.svg"), []byte(svgColor), 0644)
 		if err != nil {
 			fmt.Println(err)
 			return
@@ -192,12 +187,7 @@ func writeSVGHelper(svgColor, svgWhite, svgComplete string, dirname, filename st
 		}
 		successCreatingDirectory = true
 
-		f, err := os.Create(filepath.Join(path, filename+"-white.svg"))
-		if err != nil {
-			fmt.Println(err)
-			return
-		}
-		_, err = f.WriteString(svgWhite)
+		err = os.WriteFile(filepath.Join(path, filename+"-white.svg"), []byte(svgWhite), 0644)
 		if err != nil {
 			fmt.Println(err)
 			return
@@ -214,12 +204,7 @@ func writeSVGHelper(svgColor, svgWhite, svgComplete string, dirname, filename st
 		}
 		successCreatingDirectory = true
 
-		f, err := os.Create(filepath.Join(path, filename+"-complete.svg"))
-		if err != nil {
-			fmt.Println(err)
-			return
-		}
-		_, err = f.WriteString(svgComplete)
+		err = os.WriteFile(filepath.Join(path, filename+"-complete.svg"), []byte(svgComplete), 0644)
 		if err != nil {
 			fmt.Println(err)
 			return
@@ -302,14 +287,21 @@ func isRunningInContainer() bool {
 	return !os.IsNotExist(err)
 }
 
+// SanitizeFileName strips any directory components and inserts a "-*"
+// temp-file wildcard before the final file extension (or appends "-*" when no
+// extension is present) for use as an os.CreateTemp pattern.
 func SanitizeFileName(fileName string) string {
-	extensionIndex := strings.LastIndex(fileName, ".")
-	tempPath := strings.Split(fileName, "")
+	fileName = filepath.Base(fileName)
+	if fileName == "." || fileName == ".." || fileName == string(filepath.Separator) {
+		fileName = ""
+	}
 
-	finalPath := tempPath[:extensionIndex]
-	suffixPath := strings.Join(tempPath[(extensionIndex+1):len(fileName)], "")
-	finalPath = append(finalPath, "-*.", suffixPath)
-	return strings.Join(finalPath, "")
+	extensionIndex := strings.LastIndex(fileName, ".")
+	if extensionIndex < 0 {
+		return fileName + "-*"
+	}
+
+	return fileName[:extensionIndex] + "-*." + fileName[extensionIndex+1:]
 }
 
 func GetComponentFieldPathFromK8sFieldPath(path string) (newpath string) {

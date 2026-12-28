@@ -7,6 +7,7 @@ import { TooltipWrappedConnectionChip } from '../../../connections/ConnectionChi
 import { DefaultTableCell, SortableTableCell } from '../sortable-table-cell';
 import { CoreConnectionKinds } from '../../../../utils/Enum';
 import { FormatId } from '@/components/data-formatter';
+import { safeJsonParse } from '../../../../utils/json-utils';
 
 export const buildNetworkPolicyColumns = ({
   switchView,
@@ -74,27 +75,16 @@ export const buildNetworkPolicyColumns = ({
     },
     {
       name: 'spec.attribute',
-      label: 'Ports',
+      label: 'Policy Types',
       options: {
         sort: false,
         customHeadRender: function CustomHead({ ...column }) {
           return <DefaultTableCell columnData={column} />;
         },
         customBodyRender: function CustomBody(val) {
-          let attribute = JSON.parse(val);
+          let attribute = safeJsonParse(val);
           let policyTypes = attribute?.policyTypes;
-          return (
-            <>
-              {policyTypes?.map((policy, i) => {
-                return (
-                  <>
-                    {`${policy}`}
-                    {i < policyTypes.length - 1 && ','}
-                  </>
-                );
-              })}
-            </>
-          );
+          return <>{policyTypes?.join(', ')}</>;
         },
       },
     },

@@ -21,6 +21,8 @@ import {
   usePrometheusMetricMetadataQuery,
 } from '@/rtk-query/telemetryPrometheus';
 import TimeSeriesChart from '../common/TimeSeriesChart';
+import TelemetryError from '../common/TelemetryError';
+import { expandTimeMacros } from '../common/promql';
 import { parsePromMatrix } from '../common/time';
 import type { ChartSeries, TimeWindow } from '../common/types';
 import { PANEL_TYPES, type MetricMetadata, type MetricPanel } from './types';
@@ -28,7 +30,8 @@ import { PANEL_TYPES, type MetricMetadata, type MetricPanel } from './types';
 interface MetricExplorerProps {
   connectionID: string;
   timeWindow: TimeWindow;
-  onAdd: (draft: Omit<MetricPanel, 'id' | 'gridPos'>) => void;
+  saving?: boolean;
+  onAdd: ((draft: Omit<MetricPanel, 'id' | 'gridPos'>) => void) | undefined;
 }
 
 const Section = styled(Box)(({ theme }) => ({
@@ -61,12 +64,12 @@ const firstMetadata = (resp: any, metric: string): MetricMetadata | undefined =>
  * MetricExplorer lets a user search Prometheus metric names, inspect a metric's
  * metadata, compose a PromQL expression, preview it live, and save it as a panel.
  */
-const MetricExplorer: React.FC<MetricExplorerProps> = ({ connectionID, timeWindow, onAdd }) => {
+function MetricExplorer({ connectionID, timeWindow, saving = false, onAdd }: MetricExplorerProps) {
   const [search, setSearch] = useState('');
   const [debounced, setDebounced] = useState('');
   const [metric, setMetric] = useState('');
   const [expr, setExpr] = useState('');
-  const [title, setTitle] = useState('');
+  const [title, setTitle] = useState({ value: '', fromDiscovery: false });
   const [type, setType] = useState<string>('timeseries');
   const [unit, setUnit] = useState('');
   const [preview, setPreview] = useState<ChartSeries[] | null>(null);
@@ -77,7 +80,11 @@ const MetricExplorer: React.FC<MetricExplorerProps> = ({ connectionID, timeWindo
     return () => clearTimeout(id);
   }, [search]);
 
-  const { data: metricsData, isFetching: metricsLoading } = useListPrometheusMetricsQuery(
+  const {
+    data: metricsData,
+    isFetching: metricsLoading,
+    error: metricsError,
+  } = useListPrometheusMetricsQuery(
     { connectionID, search: debounced, limit: 50 },
     { skip: !connectionID },
   );
@@ -97,8 +104,12 @@ const MetricExplorer: React.FC<MetricExplorerProps> = ({ connectionID, timeWindo
 
   const pickMetric = (name: string) => {
     setMetric(name);
-    if (!expr) setExpr(name);
-    if (!title) setTitle(name);
+    if (!expr) {
+      // A discovered name is literal data, including any Meshery time-macro spelling.
+      const literal = JSON.stringify(name).replaceAll('$', '\\u0024');
+      setExpr(`{__name__=${literal}}`);
+    }
+    if (!title.value) setTitle({ value: name, fromDiscovery: true });
   };
 
   const runPreview = async () => {
@@ -106,27 +117,28 @@ const MetricExplorer: React.FC<MetricExplorerProps> = ({ connectionID, timeWindo
     try {
       const resp = await triggerPreview({
         connectionID,
-        query: expr,
+        query: expandTimeMacros(expr, timeWindow),
         start: String(timeWindow.start),
         end: String(timeWindow.end),
         step: String(timeWindow.step),
       }).unwrap();
       setPreview(parsePromMatrix(resp));
     } catch {
-      setPreview([]);
+      setPreview(null);
     }
   };
 
-  const canAdd = expr.trim() !== '' && title.trim() !== '';
+  const canAdd = !!onAdd && expr.trim() !== '' && title.value.trim() !== '';
+  const addButtonState = saving ? { 'aria-disabled': true } : { disabled: !canAdd };
 
   const handleAdd = () => {
     if (!canAdd) return;
-    onAdd({ title: title.trim(), expr: expr.trim(), type, unit: unit.trim() || undefined });
-    // Reset the query-specific fields, keep the metric list state.
-    setExpr('');
-    setTitle('');
-    setUnit('');
-    setPreview(null);
+    onAdd({
+      title: title.fromDiscovery ? title.value : title.value.trim(),
+      expr: expr.trim(),
+      type,
+      unit: unit.trim() || undefined,
+    });
   };
 
   return (
@@ -140,7 +152,15 @@ const MetricExplorer: React.FC<MetricExplorerProps> = ({ connectionID, timeWindo
         fullWidth
       />
       <MetricList>
-        {metricsLoading ? (
+        {metricsError ? (
+          <Box sx={{ p: 2 }}>
+            <TelemetryError
+              error={metricsError}
+              fallback="Could not load metrics"
+              variant="caption"
+            />
+          </Box>
+        ) : metricsLoading ? (
           <Box sx={{ p: 2, display: 'flex', justifyContent: 'center' }}>
             <CircularProgress size={18} />
           </Box>
@@ -155,6 +175,7 @@ const MetricExplorer: React.FC<MetricExplorerProps> = ({ connectionID, timeWindo
             <ListItemButton
               key={name}
               selected={name === metric}
+              disabled={saving}
               onClick={() => pickMetric(name)}
               dense
             >
@@ -183,6 +204,7 @@ const MetricExplorer: React.FC<MetricExplorerProps> = ({ connectionID, timeWindo
       <TextField
         size="small"
         placeholder="PromQL expression"
+        disabled={saving}
         value={expr}
         onChange={(e) => setExpr(e.target.value)}
         multiline
@@ -199,9 +221,7 @@ const MetricExplorer: React.FC<MetricExplorerProps> = ({ connectionID, timeWindo
           {previewLoading ? 'Previewing…' : 'Preview'}
         </Button>
         {previewError && (
-          <Typography variant="caption" color="error">
-            {(previewError as any)?.data?.error || 'Query failed'}
-          </Typography>
+          <TelemetryError error={previewError} fallback="Query failed" variant="caption" />
         )}
       </Box>
       {preview !== null && (
@@ -231,12 +251,13 @@ const MetricExplorer: React.FC<MetricExplorerProps> = ({ connectionID, timeWindo
       <TextField
         size="small"
         label="Panel title"
-        value={title}
-        onChange={(e) => setTitle(e.target.value)}
+        disabled={saving}
+        value={title.value}
+        onChange={(e) => setTitle({ value: e.target.value, fromDiscovery: false })}
         fullWidth
       />
       <Box sx={{ display: 'flex', gap: 1 }}>
-        <FormControl size="small" sx={{ minWidth: 140 }}>
+        <FormControl size="small" disabled={saving} sx={{ minWidth: 140 }}>
           <InputLabel id="metric-panel-type">Visualization</InputLabel>
           <Select
             labelId="metric-panel-type"
@@ -254,17 +275,18 @@ const MetricExplorer: React.FC<MetricExplorerProps> = ({ connectionID, timeWindo
         <TextField
           size="small"
           label="Unit (optional)"
+          disabled={saving}
           placeholder="bytes, percent, s…"
           value={unit}
           onChange={(e) => setUnit(e.target.value)}
           sx={{ flex: 1 }}
         />
       </Box>
-      <Button variant="contained" onClick={handleAdd} disabled={!canAdd}>
+      <Button variant="contained" onClick={handleAdd} {...addButtonState}>
         Add panel
       </Button>
     </Section>
   );
-};
+}
 
 export default MetricExplorer;
