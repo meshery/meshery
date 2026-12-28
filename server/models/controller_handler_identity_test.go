@@ -5,6 +5,7 @@ import (
 	"errors"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/gofrs/uuid"
 	"github.com/meshery/meshery/server/internal/sql"
@@ -409,6 +410,10 @@ func TestRebindContextID_TransfersOwnershipForDisconnectCleanup(t *testing.T) {
 		stopCalls.Add(1)
 	})
 	mch.ctxMeshsyncDataHandlerContextID = ctx1.ID
+	mch.pendingRetiredRedrive = &embeddedRedriveArgs{
+		ctx: context.Background(),
+		k8s: ctx1,
+	}
 	mch.ctxControllerHandlers = map[MesheryController]controllers.IMesheryController{
 		MesheryOperator: &clusterOperator{cluster: newFakeCluster()},
 	}
@@ -422,6 +427,12 @@ func TestRebindContextID_TransfersOwnershipForDisconnectCleanup(t *testing.T) {
 	if mch.GetMeshSyncDataHandlersForEachContext() == nil || stopCalls.Load() != 0 {
 		t.Fatalf("old context ID stopped rebound MeshSync handler: attached=%v stopCalls=%d",
 			mch.GetMeshSyncDataHandlersForEachContext() != nil, stopCalls.Load())
+	}
+	mch.ownershipMu.Lock()
+	redrive := mch.pendingRetiredRedrive
+	mch.ownershipMu.Unlock()
+	if redrive == nil || redrive.k8s.ID != ctx2.ID {
+		t.Fatalf("old context ID cleared or failed to rebind pendingRetiredRedrive: got %+v, want ID %s", redrive, ctx2.ID)
 	}
 	if mch.GetControllerHandlersForEachContext() == nil {
 		t.Fatal("old context ID cleared rebound controller handlers")
@@ -437,8 +448,106 @@ func TestRebindContextID_TransfersOwnershipForDisconnectCleanup(t *testing.T) {
 		t.Fatalf("rotated context ID failed to stop retained MeshSync handler: attached=%v stopCalls=%d",
 			mch.GetMeshSyncDataHandlersForEachContext() != nil, stopCalls.Load())
 	}
+	mch.ownershipMu.Lock()
+	redrive = mch.pendingRetiredRedrive
+	mch.ownershipMu.Unlock()
+	if redrive != nil {
+		t.Fatalf("rotated context ID failed to clear rebound pendingRetiredRedrive: got %+v", redrive)
+	}
 	if mch.GetControllerHandlersForEachContext() != nil {
 		t.Fatal("rotated context ID failed to clear retained controller handlers")
+	}
+}
+
+func TestRebindContextID_RebuildsSupervisedBrokerAfterRotation(t *testing.T) {
+	mch, broker, dialer := supervisedConnection(t)
+	idA := core.Uuid(uuid.Must(uuid.NewV4()))
+	makeCtx := func(token string) K8sContext {
+		kc := K8sContext{
+			Name:               "remote",
+			ConnectionID:       "conn-1",
+			Server:             "https://cluster-a.example.invalid:6443",
+			KubernetesServerID: &idA,
+			Cluster: sql.Map{
+				"name":    "cluster-a",
+				"cluster": map[string]interface{}{"server": "https://cluster-a.example.invalid:6443"},
+			},
+			Auth: sql.Map{
+				"name": "user-a",
+				"user": map[string]interface{}{"token": token},
+			},
+		}
+		id, err := K8sContextGenerateID(kc)
+		if err != nil {
+			t.Fatalf("K8sContextGenerateID: %v", err)
+		}
+		kc.ID = id
+		return kc
+	}
+	ctx1 := makeCtx("token-1")
+	ctx2 := makeCtx("token-2")
+	if ctx1.ID == ctx2.ID {
+		t.Fatalf("expected distinct context IDs after credential rotation, got %q", ctx1.ID)
+	}
+	t.Cleanup(func() {
+		mch.RemoveMeshSyncDataHandler(context.Background(), ctx1.ID)
+		mch.RemoveMeshSyncDataHandler(context.Background(), ctx2.ID)
+	})
+
+	mch.ownershipMu.Lock()
+	mch.ctxControllerIdentity = newControllerHandlerIdentity(ctx1)
+	mch.ownershipMu.Unlock()
+
+	mch.AddMeshsyncDataHandlers(context.Background(), ctx1, core.Uuid(uuid.Nil), core.Uuid(uuid.Nil), nil)
+	mch.meshsyncMutex.Lock()
+	target := mch.brokerTarget
+	mch.meshsyncMutex.Unlock()
+	if target == nil {
+		t.Fatal("expected supervised brokerTarget to be attached")
+	}
+
+	mch.RebindContextID(ctx1.ID, ctx2.ID)
+	if got := mch.brokerTargetContext(target).ID; got != ctx2.ID {
+		t.Fatalf("expected brokerTarget context ID %s after rebind, got %s", ctx2.ID, got)
+	}
+
+	opened := dialer.opened()
+	if len(opened) != 1 {
+		t.Fatalf("expected 1 initial broker connection, got %d", len(opened))
+	}
+	opened[0].setConnected(false)
+	broker.recreate(newBrokerEndpoint, "new-token")
+
+	var disconnectedSince time.Time
+	now := time.Now()
+	if mch.recheckBroker(target, now, &disconnectedSince) {
+		t.Fatal("first down tick unexpectedly finished supervisor")
+	}
+	if !mch.recheckBroker(target, now.Add(2*time.Minute), &disconnectedSince) {
+		t.Fatal("expected broker rebuild to succeed after RebindContextID")
+	}
+
+	mch.meshsyncMutex.Lock()
+	rebuiltTarget := mch.brokerTarget
+	handlerCtxID := mch.ctxMeshsyncDataHandlerContextID
+	mch.meshsyncMutex.Unlock()
+	if rebuiltTarget == nil || rebuiltTarget == target || rebuiltTarget.token != "new-token" {
+		t.Fatalf("expected new brokerTarget with new-token after rebuild, got %+v", rebuiltTarget)
+	}
+	if got := mch.brokerTargetContext(rebuiltTarget).ID; got != ctx2.ID {
+		t.Fatalf("expected rebuilt brokerTarget context ID %s, got %s", ctx2.ID, got)
+	}
+	if handlerCtxID != ctx2.ID {
+		t.Fatalf("expected rebuilt handler context ID %s, got %s", ctx2.ID, handlerCtxID)
+	}
+
+	mch.RemoveMeshSyncDataHandler(context.Background(), ctx1.ID)
+	if mch.GetMeshSyncDataHandlersForEachContext() == nil {
+		t.Fatal("old context ID removed rebuilt handler")
+	}
+	mch.RemoveMeshSyncDataHandler(context.Background(), ctx2.ID)
+	if mch.GetMeshSyncDataHandlersForEachContext() != nil {
+		t.Fatal("rotated context ID failed to remove rebuilt handler")
 	}
 }
 

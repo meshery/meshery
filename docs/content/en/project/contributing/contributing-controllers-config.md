@@ -327,9 +327,17 @@ release. The cluster-scoped rules live in `server/models/operator_cluster_lifecy
   `RemoveCtxControllerHandler` while holding `setupLock` (taking only `ctrlMu`,
   no I/O) before calling `stopMeshSyncHandler` after releasing the lock, so
   neither status probes nor operator actions can target the previous cluster.
-  Both `RemoveCtxControllerHandler` and `RemoveMeshSyncDataHandler` skip removal
-  when the attached handler (or pending retired redrive) belongs to a different
-  context ID.
+  `RemoveCtxControllerHandler` skips removal when the attached controller
+  handlers belong to a different context ID. `RemoveMeshSyncDataHandler` checks
+  the attached handler and pending retired redrive ownership independently, so a
+  mismatch on one resource does not block cleanup of the other when it belongs
+  to the calling context (while still preserving `brokerStartupRetry` and
+  `brokerPortForward` when no handler is attached and the queued redrive belongs
+  to a different context). On a same-cluster credential rotation that changes
+  the credential-derived context ID (`K8sContextGenerateID`), `RefreshK8sContext`
+  calls `RebindContextID` while holding `setupLock` (under the leaf
+  `ownershipMu`, no I/O) to transfer ownership of retained handlers, any pending
+  retired redrive, and the supervised `brokerTarget` to the new context ID.
 - **The only uninstall is `SetOperatorDeployment(ot, k8sctx, false)`**, reached
   from the GraphQL `changeOperatorStatus` mutation. It reports its blast radius:
   when other connections on this server hold a claim on the cluster, it emits a
