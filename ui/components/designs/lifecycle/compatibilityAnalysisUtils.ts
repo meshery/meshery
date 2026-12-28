@@ -93,8 +93,18 @@ function generateGeneralPossibleFix(lowerMsg: string, kind: string, clusterName:
   // Kubernetes rejects quota and LimitRange violations as "<resource> is forbidden: ...",
   // so recognize them before the general namespace/forbidden check.
   if (
+    /\bminimum \S+ usage per \S+ is /.test(lowerMsg) ||
+    /\bno (?:request|limit) is specified\b/.test(lowerMsg) ||
+    /\bfailed quota: \S+ must specify /.test(lowerMsg) ||
+    /\bmax limit to request ratio per \S+ is /.test(lowerMsg)
+  ) {
+    return `The resource requests or limits do not satisfy the ResourceQuota or LimitRange on ${clusterName}. Set or adjust them to the values required by the error.`;
+  }
+
+  if (
     lowerMsg.includes('exceeded quota') ||
-    /\b(?:minimum|maximum) \S+ usage per \S+ is /.test(lowerMsg)
+    lowerMsg.includes('insufficient quota') ||
+    /\bmaximum \S+ usage per \S+ is /.test(lowerMsg)
   ) {
     return `Resource limits or quota exceeded on ${clusterName}. Reduce resource requests or increase cluster quota limits.`;
   }
