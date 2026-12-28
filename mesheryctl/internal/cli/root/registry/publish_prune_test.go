@@ -687,3 +687,131 @@ func TestPruneSharedRootsAndSymlinkContainment(t *testing.T) {
 		assert.Equal(t, []string{"beta"}, got)
 	})
 }
+
+func TestCollectPublishSlugs_RejectsDuplicateSlugs(t *testing.T) {
+	t.Run("website formatting collision", func(t *testing.T) {
+		utils.SetupMeshkitLoggerTesting(t, false)
+		savePublishGlobals(t)
+
+		root := t.TempDir()
+		workDir := filepath.Join(root, "work")
+		modelsDir := filepath.Join(root, "models")
+		imgsDir := filepath.Join(root, "imgs")
+		require.NoError(t, os.MkdirAll(workDir, 0o755))
+		require.NoError(t, os.MkdirAll(modelsDir, 0o755))
+		require.NoError(t, os.MkdirAll(imgsDir, 0o755))
+		t.Chdir(workDir)
+
+		outputFormat = "md"
+		modelsOutputPath = "models"
+		imgsOutputPath = "imgs"
+		models = minimalPublishModels("AWS EC2", "aws-ec2")
+		components = map[string]map[string][]meshkitRegistryUtils.ComponentCSV{}
+		relationships = nil
+		publishDryRun = false
+		publishPrune = false
+
+		err := websiteSystem()
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "aws-ec2")
+		assert.Contains(t, err.Error(), "AWS EC2")
+		_, statErr := os.Stat(filepath.Join(modelsDir, "aws-ec2"))
+		assert.True(t, os.IsNotExist(statErr), "colliding models must not be written")
+	})
+
+	t.Run("remote-provider duplicate model name", func(t *testing.T) {
+		_, err := collectPublishSlugs("remote-provider", minimalPublishModels("dup-model", "dup-model"))
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "dup-model")
+	})
+}
+
+func TestResolvePublishLayout_JSRequiresMesheryIOSegment(t *testing.T) {
+	for _, invalidPath := range []string{
+		"arbitrary/integrations",
+		"my-meshery.io/integrations",
+		"/tmp/not-meshery.io/integrations",
+	} {
+		t.Run(invalidPath, func(t *testing.T) {
+			utils.SetupMeshkitLoggerTesting(t, false)
+			savePublishGlobals(t)
+
+			outputFormat = "js"
+			modelsOutputPath = invalidPath
+			imgsOutputPath = "imgs"
+			models = minimalPublishModels("alpha")
+			components = map[string]map[string][]meshkitRegistryUtils.ComponentCSV{}
+			relationships = nil
+			publishDryRun = true
+			publishPrune = true
+
+			err := websiteSystem()
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), "meshery.io")
+		})
+	}
+}
+
+func TestPruneFirstRun_LogsManifestSeedingNotice(t *testing.T) {
+	t.Run("dry-run with prune and no manifest", func(t *testing.T) {
+		var logBuf bytes.Buffer
+		utils.SetupMeshkitLoggerTesting(t, false)
+		utils.Log.UpdateLogOutput(&logBuf)
+		savePublishGlobals(t)
+
+		root := t.TempDir()
+		workDir := filepath.Join(root, "work")
+		modelsDir := filepath.Join(root, "models")
+		imgsDir := filepath.Join(root, "imgs")
+		require.NoError(t, os.MkdirAll(workDir, 0o755))
+		require.NoError(t, os.MkdirAll(modelsDir, 0o755))
+		require.NoError(t, os.MkdirAll(imgsDir, 0o755))
+		t.Chdir(workDir)
+
+		outputFormat = "md"
+		modelsOutputPath = "models"
+		imgsOutputPath = "imgs"
+		models = minimalPublishModels("alpha")
+		components = map[string]map[string][]meshkitRegistryUtils.ComponentCSV{}
+		relationships = nil
+		publishDryRun = true
+		publishPrune = true
+
+		require.NoError(t, websiteSystem())
+		out := logBuf.String()
+		assert.Contains(t, out, "Models to remove:  unknown")
+		assert.Contains(t, out, publishedModelsManifestFile)
+		assert.Contains(t, out, "subsequent runs")
+	})
+
+	t.Run("real prune run with no manifest", func(t *testing.T) {
+		var logBuf bytes.Buffer
+		utils.SetupMeshkitLoggerTesting(t, false)
+		utils.Log.UpdateLogOutput(&logBuf)
+		savePublishGlobals(t)
+
+		root := t.TempDir()
+		workDir := filepath.Join(root, "work")
+		modelsDir := filepath.Join(root, "models")
+		imgsDir := filepath.Join(root, "imgs")
+		require.NoError(t, os.MkdirAll(workDir, 0o755))
+		require.NoError(t, os.MkdirAll(modelsDir, 0o755))
+		require.NoError(t, os.MkdirAll(imgsDir, 0o755))
+		t.Chdir(workDir)
+
+		outputFormat = "md"
+		modelsOutputPath = "models"
+		imgsOutputPath = "imgs"
+		models = minimalPublishModels("alpha")
+		components = map[string]map[string][]meshkitRegistryUtils.ComponentCSV{}
+		relationships = nil
+		publishDryRun = false
+		publishPrune = true
+
+		require.NoError(t, websiteSystem())
+		out := logBuf.String()
+		assert.Contains(t, out, "No "+publishedModelsManifestFile+" manifest found yet")
+		assert.Contains(t, out, "seeding manifest")
+		assert.FileExists(t, filepath.Join(modelsDir, publishedModelsManifestFile))
+	})
+}

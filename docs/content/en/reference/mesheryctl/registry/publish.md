@@ -118,6 +118,14 @@ mesheryctl registry publish website "$CRED" 1DZHnzxYWOlJ69Oguz4LkRVTFM79kC2tuvdw
 </div>
 </pre>
 
+## Manifest and Pruning
+
+Each non-dry-run publish writes a `.published-models.json` manifest in the models output directory (`[models-output-path]`) containing the sorted list of model slugs published by `mesheryctl registry publish`.
+
+- When `--prune` is set, only models recorded in `.published-models.json` that are no longer present in the source spreadsheet are removed (along with their generated icon directories). Hand-authored pages that are not tracked in `.published-models.json` are preserved.
+- On a first run when `.published-models.json` does not yet exist, `mesheryctl registry publish` seeds the manifest without deleting any existing files; pruning takes effect on subsequent runs.
+- When `--dry-run` is set, `mesheryctl registry publish` previews the models to add, update, and (with `--prune`) remove without writing files, deleting directories, or updating `.published-models.json`.
+
 ## See Also
 
 Go back to [command reference index]({{< ref "reference/mesheryctl/_index.md" >}}), if you want to add content manually to the CLI documentation, please refer to the [instruction]({{< ref "project/contributing/cli/cli.md#documenting" >}}) for guidance.

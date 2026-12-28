@@ -50,21 +50,36 @@ func publishSlugForModel(sys string, m meshkitRegistryUtils.ModelCSV) string {
 }
 
 func collectPublishSlugs(sys string, modelList []meshkitRegistryUtils.ModelCSV) ([]string, error) {
-	seen := make(map[string]struct{}, len(modelList))
+	seen := make(map[string]string, len(modelList))
 	slugs := make([]string, 0, len(modelList))
 	for _, m := range modelList {
 		slug := publishSlugForModel(sys, m)
 		if !isSafeModelSlug(slug) {
 			return nil, fmt.Errorf("unsafe model slug %q", slug)
 		}
-		if _, ok := seen[slug]; ok {
-			continue
+		if prevModel, ok := seen[slug]; ok {
+			return nil, fmt.Errorf("duplicate model slug %q for models %q and %q", slug, prevModel, m.Model)
 		}
-		seen[slug] = struct{}{}
+		seen[slug] = m.Model
 		slugs = append(slugs, slug)
 	}
 	sort.Strings(slugs)
 	return slugs, nil
+}
+
+func resolveMesheryIOPagesRoot(modelsOut string) (string, error) {
+	cleaned := filepath.Clean(modelsOut)
+	segments := strings.Split(filepath.ToSlash(cleaned), "/")
+	for i, seg := range segments {
+		if seg == "meshery.io" {
+			prefix := strings.Join(segments[:i], string(filepath.Separator))
+			if filepath.IsAbs(cleaned) && prefix == "" {
+				prefix = string(filepath.Separator)
+			}
+			return filepath.Abs(filepath.Join(prefix, "meshery.io", "collections", "_models"))
+		}
+	}
+	return "", fmt.Errorf("website output format %q requires models output path %q to contain a %q path segment", "js", modelsOut, "meshery.io")
 }
 
 func resolvePublishLayout(sys, format, modelsOut, imgsOut string) (publishLayout, error) {
@@ -79,15 +94,18 @@ func resolvePublishLayout(sys, format, modelsOut, imgsOut string) (publishLayout
 		if err != nil {
 			return publishLayout{}, err
 		}
-		parts := strings.Split(modelsOut, "meshery.io")
-		layout.pagesRoot, err = filepath.Abs(filepath.Join(parts[0], "meshery.io", "collections", "_models"))
+		layout.pagesRoot, err = resolveMesheryIOPagesRoot(modelsOut)
 		if err != nil {
 			return publishLayout{}, err
 		}
 	} else {
-		layout.manifestDir, err = filepath.Abs(filepath.Join("../", modelsOut))
-		if err != nil {
-			return publishLayout{}, err
+		if sys == "remote-provider" && filepath.IsAbs(modelsOut) {
+			layout.manifestDir = filepath.Clean(modelsOut)
+		} else {
+			layout.manifestDir, err = filepath.Abs(filepath.Join("../", modelsOut))
+			if err != nil {
+				return publishLayout{}, err
+			}
 		}
 		layout.pagesRoot = layout.manifestDir
 	}
@@ -276,7 +294,11 @@ func logPublishPlan(plan publishPlan, prune bool) {
 	}
 	utils.Log.Info(fmt.Sprintf("Models to add:     %d%s", len(plan.add), formatDryRunSlugs(plan.add)))
 	utils.Log.Info(fmt.Sprintf("Models to update:  %d", len(plan.update)))
-	utils.Log.Info(fmt.Sprintf("Models to remove:  %d%s", len(toRemove), formatDryRunSlugs(toRemove)))
+	if prune && !plan.hasManifest {
+		utils.Log.Info(fmt.Sprintf("Models to remove:  unknown (no %s manifest yet; this publish will seed it and pruning will take effect on subsequent runs)", publishedModelsManifestFile))
+	} else {
+		utils.Log.Info(fmt.Sprintf("Models to remove:  %d%s", len(toRemove), formatDryRunSlugs(toRemove)))
+	}
 	utils.Log.Info("Dry run: no files were written or removed.")
 }
 
@@ -411,6 +433,9 @@ func pruneOrphanedModels(layout publishLayout, removeSlugs, currentSlugs []strin
 }
 
 func finalizePublishState(layout publishLayout, plan publishPlan, prune bool) error {
+	if prune && !plan.hasManifest {
+		utils.Log.Infof("No %s manifest found yet; seeding manifest with %d models (pruning will take effect on subsequent runs).", publishedModelsManifestFile, len(plan.current))
+	}
 	if prune && len(plan.remove) > 0 {
 		if err := pruneOrphanedModels(layout, plan.remove, plan.current); err != nil {
 			return err
