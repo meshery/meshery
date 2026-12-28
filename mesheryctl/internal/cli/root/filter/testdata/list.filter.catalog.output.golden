@@ -1,4 +1,3 @@
-FILTER ID  OWNER     NAME             CREATED     UPDATED     
-c0c6035a   user1234  Kuma-Test        01-01-2025  01-01-2025  
-d0e09134   user1234  RolloutAndIstio  01-02-2025  01-02-2025  
- Total      5                                                 
+FILTER ID  OWNER     NAME                 CREATED     UPDATED     
+7d3f4b60   user1234  Catalog WASM Filter  01-01-2025  01-01-2025  
+ Total      1                                                     
