@@ -40,6 +40,7 @@ func TestGetConnectionsPagingRejectsNonNumeric(t *testing.T) {
 		wantValue string
 	}{
 		{"non-numeric page", "page=abc", "page", "abc"},
+		{"non-numeric page=all", "page=all", "page", "all"},
 		{"non-numeric pageSize", "pageSize=xyz", "pageSize", "xyz"},
 		{"non-numeric pagesize", "pagesize=xyz", "pagesize", "xyz"},
 		{"non-numeric pagesize next to pageSize=all", "pageSize=all&pagesize=oops", "pagesize", "oops"},
@@ -86,6 +87,8 @@ func TestGetConnectionsPagingValidAndDefaults(t *testing.T) {
 		{"valid page and pageSize", "page=2&pageSize=25", 2, 25, "updated_at desc"},
 		{"omitted paging uses defaults", "", 0, 10, "updated_at desc"},
 		{"pageSize above cap is clamped to 100", "pageSize=200", 0, 100, "updated_at desc"},
+		{"zero pageSize defaults to 10", "pageSize=0", 0, 10, "updated_at desc"},
+		{"negative pageSize defaults to 10", "pageSize=-5", 0, 10, "updated_at desc"},
 		{"negative page is clamped to 0", "page=-1", 0, 10, "updated_at desc"},
 		{"pageSize=all uses getAllConnections walk", "pageSize=all", 0, 100, "created_at asc"},
 		{"pagesize=all uses getAllConnections walk", "pagesize=all", 0, 100, "created_at asc"},
