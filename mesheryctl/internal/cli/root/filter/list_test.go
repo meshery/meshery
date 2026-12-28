@@ -154,8 +154,8 @@ func TestListCmdCount(t *testing.T) {
 		{
 			Name:             "Search the catalog for a filter",
 			Args:             []string{"list", "Test", "--catalog", "--page", "1"},
-			ExpectedResponse: "list.filter.catalog.output.golden",
-			Fixture:          "filter.catalog.list.api.response.golden",
+			ExpectedResponse: "list.filter.catalog.search.output.golden",
+			Fixture:          "filter.catalog.search.api.response.golden",
 			URL:              "/api/filter/catalog?pagesize=25&page=0&search=Test",
 			ExpectError:      false,
 		},
