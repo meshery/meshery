@@ -113,7 +113,7 @@ function MeshModelContructs() {
   const failed = queries.filter((query) => query.isError);
   if (
     canViewRegistry &&
-    (queries.some((query) => query.isLoading) || failed.some((query) => query.isFetching))
+    queries.some((query) => query.isLoading || (query.isFetching && query.data === undefined))
   ) {
     return (
       <DashboardSection>

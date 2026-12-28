@@ -112,10 +112,10 @@ describe('DashboardMeshModelGraph', () => {
     categorySummary = { Networking: 5, Security: 3 };
   });
 
-  it('does not chart a failed request as zero models', async () => {
+  it('waits for a failed models request to recover without charting a false zero', async () => {
     const refetch = vi.fn();
     getMeshModelsSpy.mockReturnValueOnce({ isError: true, error: { status: 503 }, refetch });
-    render(<MeshModelGraph />);
+    const { rerender } = render(<MeshModelGraph />);
     expect(bbChartSpy).not.toHaveBeenCalledWith(
       expect.objectContaining({
         data: expect.objectContaining({ columns: expect.arrayContaining([['Models', 0]]) }),
@@ -124,6 +124,20 @@ describe('DashboardMeshModelGraph', () => {
     expect(screen.getByRole('alert')).toHaveTextContent('Could not load registry counts');
     await userEvent.click(screen.getByRole('button', { name: 'Retry' }));
     expect(refetch).toHaveBeenCalledOnce();
+
+    getMeshModelsSpy.mockReturnValueOnce({ isFetching: true, isLoading: false, isError: false });
+    rerender(<MeshModelGraph />);
+    expect(screen.getByLabelText('Loading registry counts')).toBeInTheDocument();
+    expect(screen.getAllByTestId('bb-chart')).toHaveLength(1);
+
+    rerender(<MeshModelGraph />);
+    expect(screen.queryByLabelText('Loading registry counts')).not.toBeInTheDocument();
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    expect(bbChartSpy).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({ columns: expect.arrayContaining([['Models', 1]]) }),
+      }),
+    );
   });
 
   it('waits for the models count and accepts a successful zero', () => {
