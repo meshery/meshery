@@ -493,3 +493,72 @@ func TestDiffDesigns_IdenticalComponentsSwappedUUIDsWithIgnoreIDs(t *testing.T) 
 	require.NoError(t, err)
 	assert.False(t, diff.HasChanges, "regenerating UUIDs on identical components must not flip tie-breaking, got %+v", diff)
 }
+
+func TestDiffDesigns_IdenticalComponentsDifferentNeighborsReversedOrderWithIgnoreIDs(t *testing.T) {
+	w1 := uuid.FromStringOrNil("11111111-1111-4111-8111-111111111111")
+	w2 := uuid.FromStringOrNil("22222222-2222-4222-8222-222222222222")
+	svcA := uuid.FromStringOrNil("33333333-3333-4333-8333-333333333333")
+	svcB := uuid.FromStringOrNil("44444444-4444-4444-8444-444444444444")
+
+	worker1 := makeTestComp(w1, "kubernetes", "Deployment", "default", "worker", 1, 0, 0)
+	worker2 := makeTestComp(w2, "kubernetes", "Deployment", "default", "worker", 1, 0, 0)
+	serviceA := makeTestComp(svcA, "kubernetes", "Service", "default", "svc-a", 1, 0, 0)
+	serviceB := makeTestComp(svcB, "kubernetes", "Service", "default", "svc-b", 1, 0, 0)
+
+	rels := []*relationship.RelationshipDefinition{
+		makeTestRel(uuid.FromStringOrNil("55555555-5555-4555-8555-555555555555"), "edge", "binding", "network", svcA, w1),
+		makeTestRel(uuid.FromStringOrNil("66666666-6666-4666-8666-666666666666"), "edge", "binding", "network", svcB, w2),
+	}
+
+	left := pattern.PatternFile{
+		Components:    []*component.ComponentDefinition{worker1, worker2, serviceA, serviceB},
+		Relationships: rels,
+	}
+	right := pattern.PatternFile{
+		// Only component order is reversed; worker1 still links to svc-a and worker2 to svc-b.
+		Components:    []*component.ComponentDefinition{worker2, worker1, serviceB, serviceA},
+		Relationships: rels,
+	}
+
+	diff, err := diffDesigns("l", left, "r", right, DiffOptions{IgnoreIDs: true})
+	require.NoError(t, err)
+	assert.False(t, diff.HasChanges, "reversing identical workers linked to different services must not report a diff under IgnoreIDs, got %+v", diff)
+}
+
+func TestDiffDesigns_DuplicateRelationshipsReversedOrderWithResolvedAliases(t *testing.T) {
+	aliasID := uuid.FromStringOrNil("11111111-1111-4111-8111-111111111111")
+	parentID := uuid.FromStringOrNil("22222222-2222-4222-8222-222222222222")
+	rel1ID := uuid.FromStringOrNil("33333333-3333-4333-8333-333333333333")
+	rel2ID := uuid.FromStringOrNil("44444444-4444-4444-8444-444444444444")
+
+	comps := []*component.ComponentDefinition{
+		makeTestComp(aliasID, "kubernetes", "Container", "default", "c", 1, 0, 0),
+		makeTestComp(parentID, "kubernetes", "Deployment", "default", "d", 1, 0, 0),
+	}
+	aliases := map[string]core.ResolvedAlias{
+		aliasID.String(): {
+			AliasComponentId:      aliasID,
+			ImmediateParentId:     parentID,
+			ResolvedParentId:      parentID,
+			RelationshipId:        rel1ID,
+			ImmediateRefFieldPath: []string{"spec", "containers"},
+		},
+	}
+	r1 := makeTestRel(rel1ID, "hierarchical", "parent", "alias", aliasID, parentID)
+	r2 := makeTestRel(rel2ID, "hierarchical", "parent", "alias", aliasID, parentID)
+
+	left := pattern.PatternFile{
+		Metadata:      &pattern.PatternFile_Metadata{ResolvedAliases: &aliases},
+		Components:    comps,
+		Relationships: []*relationship.RelationshipDefinition{r1, r2},
+	}
+	right := pattern.PatternFile{
+		Metadata:      &pattern.PatternFile_Metadata{ResolvedAliases: &aliases},
+		Components:    comps,
+		Relationships: []*relationship.RelationshipDefinition{r2, r1},
+	}
+
+	diff, err := diffDesigns("l", left, "r", right, DiffOptions{IgnoreIDs: true})
+	require.NoError(t, err)
+	assert.False(t, diff.HasChanges, "reversing duplicate relationships referenced by resolvedAliases must not report a diff under IgnoreIDs, got %+v", diff)
+}

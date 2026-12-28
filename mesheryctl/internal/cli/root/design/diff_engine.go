@@ -451,11 +451,26 @@ func sortSliceByJSON(items []any) {
 }
 
 // buildComponentRelContext computes a UUID-independent relationship signature
-// for each component UUID so identical components under --ignore-ids break ties
-// using their relationship roles rather than their regenerated UUIDs.
-func buildComponentRelContext(rels []*relationship.RelationshipDefinition) map[string]string {
+// (including opposite-endpoint neighbor base keys) for each component UUID so
+// identical components under --ignore-ids break ties by their relationship roles
+// and neighbors rather than their regenerated UUIDs or input order.
+func buildComponentRelContext(comps []*component.ComponentDefinition, rels []*relationship.RelationshipDefinition) map[string]string {
+	idToBaseKey := make(map[string]string, len(comps))
+	for _, c := range comps {
+		if c == nil || c.ID == uuid.Nil {
+			continue
+		}
+		modelName := componentModelName(c)
+		kind := c.Component.Kind
+		namespace := componentNamespace(c)
+		name := componentDisplayName(c)
+		idToBaseKey[c.ID.String()] = buildComponentBaseKey(c, modelName, kind, namespace, name)
+	}
+
 	tokensByID := make(map[string][]string)
-	addItems := func(items []relationship.SelectorItem, token string) {
+	addItems := func(items, opposite []relationship.SelectorItem, role string) {
+		neighbors := strings.Join(selectorTokens(opposite, idToBaseKey), ",")
+		token := fmt.Sprintf("%s:[%s]", role, neighbors)
 		for _, item := range items {
 			if item.ID == nil || *item.ID == uuid.Nil {
 				continue
@@ -470,16 +485,54 @@ func buildComponentRelContext(rels []*relationship.RelationshipDefinition) map[s
 		}
 		base := fmt.Sprintf("%s/%s/%s", r.Kind, r.RelationshipType, r.SubType)
 		for _, sel := range *r.Selectors {
-			addItems(sel.Allow.From, base+":allow:from")
-			addItems(sel.Allow.To, base+":allow:to")
+			addItems(sel.Allow.From, sel.Allow.To, base+":allow:from")
+			addItems(sel.Allow.To, sel.Allow.From, base+":allow:to")
 			if sel.Deny != nil {
-				addItems(sel.Deny.From, base+":deny:from")
-				addItems(sel.Deny.To, base+":deny:to")
+				addItems(sel.Deny.From, sel.Deny.To, base+":deny:from")
+				addItems(sel.Deny.To, sel.Deny.From, base+":deny:to")
 			}
 		}
 	}
 	sigs := make(map[string]string, len(tokensByID))
 	for id, toks := range tokensByID {
+		sort.Strings(toks)
+		sigs[id] = strings.Join(toks, "|")
+	}
+	return sigs
+}
+
+// buildRelationshipAliasContext computes a UUID-independent alias-reference
+// signature for each relationship UUID from metadata.resolvedAliases so
+// duplicate relationships under --ignore-ids break ties by alias usage rather
+// than input position.
+func buildRelationshipAliasContext(meta *pattern.PatternFile_Metadata, compIDToKey map[string]string) map[string]string {
+	if meta == nil || meta.ResolvedAliases == nil {
+		return nil
+	}
+	tokensByRelID := make(map[string][]string)
+	for rawKey, alias := range *meta.ResolvedAliases {
+		if alias.RelationshipId == uuid.Nil {
+			continue
+		}
+		relID := alias.RelationshipId.String()
+		keyToken := rawKey
+		if mapped, ok := compIDToKey[rawKey]; ok {
+			keyToken = mapped
+		} else if rawKey == relID {
+			keyToken = "<self>"
+		}
+		tok := fmt.Sprintf("k=%s;a=%s;ip=%s;rp=%s;ir=%s;rr=%s",
+			keyToken,
+			remapID(alias.AliasComponentId.String(), compIDToKey, nil),
+			remapID(alias.ImmediateParentId.String(), compIDToKey, nil),
+			remapID(alias.ResolvedParentId.String(), compIDToKey, nil),
+			strings.Join(alias.ImmediateRefFieldPath, "/"),
+			strings.Join(alias.ResolvedRefFieldPath, "/"),
+		)
+		tokensByRelID[relID] = append(tokensByRelID[relID], tok)
+	}
+	sigs := make(map[string]string, len(tokensByRelID))
+	for id, toks := range tokensByRelID {
 		sort.Strings(toks)
 		sigs[id] = strings.Join(toks, "|")
 	}
@@ -539,7 +592,7 @@ func indexComponents(comps []*component.ComponentDefinition, rels []*relationshi
 	items := make([]indexedEntity, 0, len(comps))
 	var relCtx map[string]string
 	if opts.IgnoreIDs {
-		relCtx = buildComponentRelContext(rels)
+		relCtx = buildComponentRelContext(comps, rels)
 	}
 
 	for _, c := range comps {
@@ -596,8 +649,12 @@ func indexComponents(comps []*component.ComponentDefinition, rels []*relationshi
 	return indexed, idToFinalKey, nil
 }
 
-func indexRelationships(rels []*relationship.RelationshipDefinition, compIDToKey map[string]string, opts DiffOptions) (map[string]indexedEntity, map[string]string, error) {
+func indexRelationships(rels []*relationship.RelationshipDefinition, compIDToKey map[string]string, meta *pattern.PatternFile_Metadata, opts DiffOptions) (map[string]indexedEntity, map[string]string, error) {
 	items := make([]indexedEntity, 0, len(rels))
+	var aliasCtx map[string]string
+	if opts.IgnoreIDs {
+		aliasCtx = buildRelationshipAliasContext(meta, compIDToKey)
+	}
 
 	for _, r := range rels {
 		if r == nil {
@@ -624,7 +681,7 @@ func indexRelationships(rels []*relationship.RelationshipDefinition, compIDToKey
 		}
 		tieBreak := sourceID
 		if opts.IgnoreIDs {
-			tieBreak = ""
+			tieBreak = aliasCtx[sourceID]
 		}
 
 		items = append(items, indexedEntity{
@@ -799,11 +856,11 @@ func diffDesigns(leftSource string, left pattern.PatternFile, rightSource string
 		return nil, err
 	}
 
-	leftRels, leftRelIDToKey, err := indexRelationships(left.Relationships, leftIDToKey, opts)
+	leftRels, leftRelIDToKey, err := indexRelationships(left.Relationships, leftIDToKey, left.Metadata, opts)
 	if err != nil {
 		return nil, err
 	}
-	rightRels, rightRelIDToKey, err := indexRelationships(right.Relationships, rightIDToKey, opts)
+	rightRels, rightRelIDToKey, err := indexRelationships(right.Relationships, rightIDToKey, right.Metadata, opts)
 	if err != nil {
 		return nil, err
 	}
