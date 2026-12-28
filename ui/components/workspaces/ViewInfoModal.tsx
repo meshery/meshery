@@ -145,7 +145,7 @@ export const ViewInfoModal_: FC<ViewInfoModalProps> = ({
 
   const isLoading =
     viewRes.isLoading || userRes.isLoading || viewRes.isFetching || userRes.isFetching;
-  const formRef = React.useRef(null);
+  const formRef = React.useRef<{ state: { formData: unknown } } | null>(null);
   const [saving, setSaving] = useState(false);
   const [updateView] = useUpdateViewVisibilityMutation();
   const theme = useTheme();
@@ -156,7 +156,8 @@ export const ViewInfoModal_: FC<ViewInfoModalProps> = ({
       await updateView({
         id: view?.id,
         body: {
-          metadata: formState,
+          // `formState` lags behind the form by the RJSFWrapper debounce.
+          metadata: formRef.current?.state.formData ?? formState,
         },
       }).unwrap();
       refetch && refetch();
