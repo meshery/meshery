@@ -28,9 +28,10 @@ const defaultMetricNamesLimit = 2000
 
 // prometheusTelemetryClientForConnection resolves a Prometheus connection and its
 // credential into a ready-to-use prometheus.Client. It enforces that the
-// connection is of kind "prometheus" and tolerates connections without a
-// credential (anonymous Prometheus). The returned int is an HTTP status to use
-// when err is non-nil.
+// connection is of kind "prometheus" and in the connected status (returning HTTP
+// 409 Conflict otherwise), and tolerates connections without a credential
+// (anonymous Prometheus). The returned int is an HTTP status to use when err is
+// non-nil.
 func (h *Handler) prometheusTelemetryClientForConnection(token string, connectionID uuid.UUID, p models.Provider) (*prometheus.Client, *connections.Connection, int, error) {
 	if connectionID.IsNil() {
 		return nil, nil, http.StatusBadRequest, models.ErrInvalidUUID(fmt.Errorf("connectionID must be a valid UUID"))
@@ -68,8 +69,10 @@ func (h *Handler) prometheusTelemetryClientForConnection(token string, connectio
 	return prometheus.New(baseURL, secret, h.log), connection, http.StatusOK, nil
 }
 
-// PrometheusTelemetryPingHandler verifies a Prometheus connection is reachable
-// and its credential is accepted, emitting a notification event with the outcome.
+// PrometheusTelemetryPingHandler verifies a connected Prometheus connection is
+// reachable and its credential is accepted, emitting a notification event with
+// the outcome (skipping failure events when rejected for a non-connected
+// status).
 //
 // GET /api/telemetry/prometheus/{connectionID}/ping
 func (h *Handler) PrometheusTelemetryPingHandler(w http.ResponseWriter, req *http.Request, _ *models.Preference, user *models.User, p models.Provider) {

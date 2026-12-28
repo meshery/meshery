@@ -27,7 +27,8 @@ import (
 
 // grafanaClientForConnection resolves a Grafana connection and its credential
 // into a ready-to-use grafana.Client. It enforces that the connection is of
-// kind "grafana" and tolerates connections without a credential (anonymous
+// kind "grafana" and in the connected status (returning HTTP 409 Conflict
+// otherwise), and tolerates connections without a credential (anonymous
 // Grafana). The returned int is an HTTP status to use when err is non-nil.
 func (h *Handler) grafanaClientForConnection(token string, connectionID uuid.UUID, p models.Provider) (*grafana.Client, *connections.Connection, int, error) {
 	if connectionID.IsNil() {
@@ -109,8 +110,10 @@ func (h *Handler) writeJSON(w http.ResponseWriter, v interface{}) {
 	}
 }
 
-// GrafanaTelemetryPingHandler verifies a Grafana connection is reachable and its
-// credential is accepted, emitting a notification event with the outcome.
+// GrafanaTelemetryPingHandler verifies a connected Grafana connection is
+// reachable and its credential is accepted, emitting a notification event with
+// the outcome (skipping failure events when rejected for a non-connected
+// status).
 //
 // GET /api/telemetry/grafana/{connectionID}/ping
 func (h *Handler) GrafanaTelemetryPingHandler(w http.ResponseWriter, req *http.Request, _ *models.Preference, user *models.User, p models.Provider) {
