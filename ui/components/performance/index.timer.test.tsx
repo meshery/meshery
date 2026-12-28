@@ -124,6 +124,23 @@ describe('countdown timer of a saved profile', () => {
     expect(screen.getByTestId('timer')).toBeInTheDocument();
   });
 
+  it('does not start the timer when the run endpoint cannot run the duration', () => {
+    const onRunStart = vi.fn();
+    render(
+      <MesheryPerformanceComponent
+        url="https://example.com"
+        t="1h30m"
+        performanceProfileID="p-1"
+        onRunStart={onRunStart}
+      />,
+    );
+    fireEvent.click(screen.getByTestId('run-test'));
+
+    expect(onRunStart).not.toHaveBeenCalled();
+    expect(MockEventSource.instances).toHaveLength(0);
+    expect(screen.queryByTestId('timer')).toBeNull();
+  });
+
   it.each([
     ['completes without results', (stream: MockEventSource) => stream.send({ status: 'complete' })],
     ['disconnects', (stream: MockEventSource) => stream.onerror?.(new Event('error'))],
