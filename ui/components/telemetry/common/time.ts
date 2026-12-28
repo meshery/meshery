@@ -180,10 +180,15 @@ function formatSeconds(seconds: number): string {
   const abs = Math.abs(seconds);
   const ms = fixed(seconds * 1000, 2);
   if (abs > 0 && Math.abs(Number(ms)) < 1000) return `${ms} ms`;
-  for (const [size, label] of TIME_UNITS) {
-    if (Number((abs / size).toFixed(2)) >= 1) return `${fixed(seconds / size, 2)} ${label}`;
+  let i = TIME_UNITS.findIndex(([size]) => abs >= size);
+  if (i === -1) i = TIME_UNITS.length - 1;
+  // Move up a unit only when rounding reaches it: 59.999 s is 1.00 min, 59.8 s is not.
+  if (i > 0) {
+    const [size] = TIME_UNITS[i];
+    if (Number((abs / size).toFixed(2)) * size >= TIME_UNITS[i - 1][0]) i--;
   }
-  return `${fixed(seconds, 2)} s`;
+  const [size, label] = TIME_UNITS[i];
+  return `${fixed(seconds / size, 2)} ${label}`;
 }
 
 // formatValue renders a numeric metric value for chart axes, tooltips and stat

@@ -222,6 +222,15 @@ describe('formatValue', () => {
     expect(formatValue(0, 's')).toBe('0.00 s');
   });
 
+  it('moves to a larger time unit only when rounding reaches it', () => {
+    expect(formatValue(59.8, 's')).toBe('59.80 s');
+    expect(formatValue(-59.8, 's')).toBe('-59.80 s');
+    expect(formatValue(59800, 'ms')).toBe('59.80 s');
+    expect(formatValue(3585, 's')).toBe('59.75 min');
+    expect(formatValue(59.999, 's')).toBe('1.00 min');
+    expect(formatValue(3599.9, 's')).toBe('1.00 hour');
+  });
+
   it('moves from milliseconds to seconds when rounding reaches 1000 ms', () => {
     expect(formatValue(0.999999, 's')).toBe('1.00 s');
     expect(formatValue(-0.999999, 's')).toBe('-1.00 s');
