@@ -47,21 +47,24 @@ EOF
 
     # Sidecar checksums.txt matching the digest checked by the installer before
     # extracting mesheryctl (covering all supported OS/arch release targets).
-    local digest=""
+    local digest target
     if command -v sha256sum > /dev/null 2>&1; then
         digest="$(sha256sum < "$RELEASE_ARCHIVE")"
     elif command -v shasum > /dev/null 2>&1; then
         digest="$(shasum -a 256 < "$RELEASE_ARCHIVE")"
+    else
+        echo "Installer tests require sha256sum or shasum." >&2
+        exit 1
     fi
     digest="${digest%% *}"
-    export RELEASE_CHECKSUMS="$BATS_FILE_TMPDIR/checksums.txt"
-    : > "$RELEASE_CHECKSUMS"
-    if [ -n "$digest" ]; then
-        local target
-        for target in Linux_x86_64 Linux_arm64 Linux_armv6 Darwin_x86_64 Darwin_arm64; do
-            printf '%s  mesheryctl_0.0.0-e2e_%s.tar.gz\n' "$digest" "$target" >> "$RELEASE_CHECKSUMS"
-        done
+    if [ -z "$digest" ]; then
+        echo "Empty SHA-256 digest for $RELEASE_ARCHIVE." >&2
+        exit 1
     fi
+    export RELEASE_CHECKSUMS="$BATS_FILE_TMPDIR/checksums.txt"
+    for target in Linux_x86_64 Linux_arm64 Linux_armv6 Darwin_x86_64 Darwin_arm64; do
+        printf '%s  mesheryctl_0.0.0-e2e_%s.tar.gz\n' "$digest" "$target"
+    done > "$RELEASE_CHECKSUMS"
 
     # curl stand-in for the installer: logs the URL and serves the matching
     # local archive or checksums.txt to -o.
@@ -74,8 +77,6 @@ url=
 while [ $# -gt 0 ]; do
     case "$1" in
         -o|--output) out="$2"; shift ;;
-        -o*) out="${1#-o}" ;;
-        --output=*) out="${1#--output=}" ;;
         http*) url="$1"; echo "$1" >> "$CURL_CALL_LOG" ;;
     esac
     shift
