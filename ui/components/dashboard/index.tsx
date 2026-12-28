@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useRouter } from 'next/router';
 import { useNotificationHandlers } from '../../utils/hooks/useNotification';
 import { ResourcesConfig } from './resources/config';
@@ -154,8 +154,12 @@ const Dashboard = () => {
   );
   const availableHandles = ['s', 'w', 'e', 'n', 'sw', 'nw', 'se', 'ne'];
 
+  const getBreakpointLayout = (layout, breakpoint) => {
+    return layout?.[breakpoint] ?? defaultLayout[breakpoint] ?? [];
+  };
+
   const isWidgetAlreadyAdded = (key, layout, breakpoint) => {
-    return Boolean(layout[breakpoint].find((item) => item.i == key));
+    return Boolean(getBreakpointLayout(layout, breakpoint).find((item) => item.i == key));
   };
 
   const getWidgetsAvailableToBeAdded = (layout, breakpoint) => {
@@ -166,13 +170,16 @@ const Dashboard = () => {
       );
   };
   // Memoized: the effect that copies this into dashboardLayout depends on its identity.
-  const orgDashboardLayout = useMemo(
-    () =>
-      userData?.dashboardPreferences
-        ? dedupeLayoutWidgets(userData.dashboardPreferences)
-        : defaultLayout,
-    [userData?.dashboardPreferences, defaultLayout],
-  );
+  const orgDashboardLayout = useMemo(() => {
+    if (!userData?.dashboardPreferences) {
+      return defaultLayout;
+    }
+    const saved = dedupeLayoutWidgets(userData.dashboardPreferences);
+    const validSaved = Object.fromEntries(
+      Object.entries(saved).filter(([, items]) => Array.isArray(items)),
+    );
+    return { ...defaultLayout, ...validSaved };
+  }, [userData?.dashboardPreferences, defaultLayout]);
   const [dashboardLayout, setDashboardLayout] = useState(orgDashboardLayout);
 
   const {
@@ -307,22 +314,55 @@ const Dashboard = () => {
     .filter(([, action]) => action.isShown)
     .map(([key, layoutAction]) => ({ key, ...layoutAction }));
 
+  const isInteractingRef = useRef(false);
+  const allowLayoutSyncRef = useRef(false);
+  const pendingWidthRef = useRef<number | null>(null);
+  const [interactionEndCount, setInteractionEndCount] = useState(0);
+
+  const onInteractionStart = useCallback(() => {
+    isInteractingRef.current = true;
+    allowLayoutSyncRef.current = true;
+  }, []);
+
+  const onInteractionStop = useCallback(() => {
+    isInteractingRef.current = false;
+    setInteractionEndCount((count) => count + 1);
+  }, []);
+
   const onWidthChange = useCallback((gridWidth) => {
+    if (isInteractingRef.current || allowLayoutSyncRef.current) {
+      pendingWidthRef.current = gridWidth;
+      return;
+    }
+    pendingWidthRef.current = null;
     setCurrentBreakpoint(getBreakpointFromWidth(breakpoints, gridWidth));
   }, []);
+
+  useEffect(() => {
+    if (interactionEndCount === 0 || isInteractingRef.current) {
+      return;
+    }
+    allowLayoutSyncRef.current = false;
+    if (pendingWidthRef.current !== null) {
+      const widthToApply = pendingWidthRef.current;
+      pendingWidthRef.current = null;
+      setCurrentBreakpoint(getBreakpointFromWidth(breakpoints, widthToApply));
+    }
+  }, [interactionEndCount]);
+
   useEffect(() => {
     setDashboardLayout(orgDashboardLayout);
   }, [orgDashboardLayout]);
 
   const onLayoutChange = (layout) => {
-    if (!isEditMode) {
+    if (!isEditMode || !allowLayoutSyncRef.current) {
       return;
     }
     setDashboardLayout((currentLayouts) => ({ ...currentLayouts, [currentBreakPoint]: layout }));
   };
 
   const widgetsToRenderForLayout = (layout, breakpoint) => {
-    return layout[breakpoint]
+    return getBreakpointLayout(layout, breakpoint)
       .map((layoutItem) => ({
         key: layoutItem.i,
         ...(widgets[layoutItem.i] || {}), // old widgets might still be in the layout and now no longer available
@@ -417,13 +457,17 @@ const Dashboard = () => {
             <Box sx={{ padding: 0, width: '100%' }}>
               {/* Keep these on the same breakpoint, or the grid shrinks and misplaces widgets. */}
               <DashboardGrid
-                layout={constrainedLayouts[currentBreakPoint]}
+                layout={getBreakpointLayout(constrainedLayouts, currentBreakPoint)}
                 resizeHandles={availableHandles}
                 isResizable={isEditMode}
                 isDraggable={isEditMode}
                 cols={cols[currentBreakPoint]}
                 draggableHandle=".react-grid-dragHandleExample"
                 onWidthChange={onWidthChange}
+                onDragStart={onInteractionStart}
+                onDragStop={onInteractionStop}
+                onResizeStart={onInteractionStart}
+                onResizeStop={onInteractionStop}
                 onLayoutChange={onLayoutChange}
                 measureBeforeMount={false}
                 style={{

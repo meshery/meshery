@@ -53,7 +53,9 @@ export const applyMinSizeConstraints = (
     });
 
     // The grid does this on render too, so what we save matches what's on screen.
-    constrained[bp] = verticalCompactor.compact(correctBounds(sized, { cols: maxCols }), maxCols);
+    constrained[bp] = [
+      ...verticalCompactor.compact(correctBounds(sized, { cols: maxCols }), maxCols),
+    ];
   }
 
   return constrained;

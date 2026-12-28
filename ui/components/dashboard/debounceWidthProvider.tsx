@@ -29,6 +29,8 @@ const debounceWidthProvider = <P extends object>(
     const rafIdRef = useRef<number | null>(null);
     const debounceTimerRef = useRef<number | null>(null);
     const hasMeasuredRef = useRef(false);
+    const onWidthChangeRef = useRef(onWidthChange);
+    onWidthChangeRef.current = onWidthChange;
 
     useEffect(() => {
       const node = elementRef.current;
@@ -39,6 +41,7 @@ const debounceWidthProvider = <P extends object>(
           setWidth(newWidth);
           setMounted(true);
           hasMeasuredRef.current = true;
+          onWidthChangeRef.current?.(newWidth);
         };
 
         if (hasMeasuredRef.current && debounceTimeout > 0) {
@@ -69,10 +72,6 @@ const debounceWidthProvider = <P extends object>(
         observer.disconnect();
       };
     }, [debounceTimeout]);
-
-    useEffect(() => {
-      onWidthChange?.(width);
-    }, [width, onWidthChange]);
 
     return (
       <div className={className} style={style} ref={elementRef}>

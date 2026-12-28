@@ -163,4 +163,49 @@ describe('Dashboard layout', () => {
 
     expect(placement('HELP_CENTER')).toEqual({ left: 0, top: 738, width: 313, height: 310 });
   });
+  it('keeps the target breakpoint layout intact when a resize crosses a breakpoint mid drag', async () => {
+    render(dashboard());
+    await resizeTo(LG);
+    fireEvent.click(screen.getByText('Edit'));
+
+    const item = screen.getByTestId('HELP_CENTER').closest('.react-grid-item') as HTMLElement;
+    Object.defineProperty(item, 'offsetParent', {
+      value: item.parentElement,
+      configurable: true,
+    });
+    const handle = item.querySelector('.react-grid-dragHandleExample') as HTMLElement;
+    const beforeLg = DEFAULT_LAYOUT.lg.find(({ i }) => i === 'HELP_CENTER')!;
+
+    await act(async () => {
+      fireEvent.mouseDown(handle, { clientX: 0, clientY: 0, button: 0 });
+    });
+    await act(async () => {
+      fireEvent.mouseMove(document, { clientX: 400, clientY: 0 });
+    });
+
+    await resizeTo(MD);
+
+    await act(async () => {
+      fireEvent.mouseUp(document, { clientX: 400, clientY: 0 });
+    });
+
+    expect(placement('HELP_CENTER')).toEqual({ left: 606, top: 418, width: 293, height: 310 });
+
+    const saved = await save();
+    expect(saved.md.find(({ i }) => i === 'HELP_CENTER')).toMatchObject({ x: 6, w: 3, h: 2 });
+    expect(keysOf(saved.md)).toEqual(keysOf(DEFAULT_LAYOUT.md));
+    expect(saved.lg.find(({ i }) => i === 'HELP_CENTER')!.x).not.toBe(beforeLg.x);
+  });
+
+  it('falls back to the default breakpoint layout when saved preferences only include some breakpoints', async () => {
+    mocks.prefs.dashboardPreferences = {
+      lg: removeWidgetFromLayout(DEFAULT_LAYOUT, 'lg', 'HELP_CENTER').lg,
+    };
+    render(dashboard());
+    await resizeTo(LG);
+    expect(screen.queryByTestId('HELP_CENTER')).not.toBeInTheDocument();
+
+    await resizeTo(MD);
+    expect(placement('HELP_CENTER')).toEqual({ left: 606, top: 418, width: 293, height: 310 });
+  });
 });
