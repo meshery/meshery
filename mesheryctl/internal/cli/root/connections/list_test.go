@@ -177,6 +177,20 @@ func TestConnectionListOutputFormats(t *testing.T) {
 			ExpectedResponse: "list.connection.yaml.golden",
 		},
 		{
+			Name:             "a blank --search is not sent",
+			Args:             []string{"list", "--search", "   "},
+			URL:              "/api/integrations/connections?page=0&pagesize=10",
+			Fixture:          "list.connection.api.response.golden",
+			ExpectedResponse: "list.connection.output.golden",
+		},
+		{
+			Name:             "--count counts only the connections matching --search",
+			Args:             []string{"list", "--count", "--search", "prod"},
+			URL:              "/api/integrations/connections?page=0&pagesize=10&search=prod",
+			Fixture:          "list.connection.search.api.response.golden",
+			ExpectedResponse: "list.count.connection.search.output.golden",
+		},
+		{
 			Name:             "count takes precedence over structured output",
 			Args:             []string{"list", "--count", "--output-format", "json"},
 			URL:              "/api/integrations/connections?page=0&pagesize=10",
