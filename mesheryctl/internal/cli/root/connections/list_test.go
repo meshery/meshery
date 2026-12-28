@@ -198,6 +198,13 @@ func TestConnectionListOutputFormats(t *testing.T) {
 			ExpectedResponse: "list.connection.json.golden",
 		},
 		{
+			Name:             "comma-separated filters are trimmed one by one",
+			Args:             []string{"list", "--output-format", "json", "--kind", "kubernetes, prometheus"},
+			URL:              "/api/integrations/connections?kind=kubernetes&kind=prometheus&page=0&pagesize=10",
+			Fixture:          "list.connection.api.empty.response.golden",
+			ExpectedResponse: "list.connection.json.golden",
+		},
+		{
 			Name:             "count takes precedence over structured output",
 			Args:             []string{"list", "--count", "--output-format", "json"},
 			URL:              "/api/integrations/connections?page=0&pagesize=10",
