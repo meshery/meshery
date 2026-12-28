@@ -43,7 +43,7 @@ func TestRemoteProviderPublishSmiResultsDoesNotUseGlobalOptToken(t *testing.T) {
 		},
 	}
 
-	_, err = p.PublishSmiResults(&SmiResult{})
+	_, err = p.PublishSmiResults("", &SmiResult{})
 	if err == nil {
 		t.Fatal("expected error when PublishSmiResults has no per-request token, got nil")
 	}

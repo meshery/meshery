@@ -2254,22 +2254,68 @@ func (l *RemoteProvider) PublishResults(req *http.Request, result *MesheryResult
 	return "", err
 }
 
-// PublishSmiResults returns ErrInvalidCapability when PersistSMIResults is not
-// configured and otherwise returns ErrGetToken, because the Provider interface
-// has no request-scoped token parameter and this method no longer reads the
-// removed process-global viper "opt-token".
-//
-// TODO(#27198): Before re-enabling remote SMI result publishing (currently has no
-// callers in this repository), extend models.Provider.PublishSmiResults to
-// accept a request-scoped token (or *http.Request) instead of using global state.
-func (l *RemoteProvider) PublishSmiResults(_ *SmiResult) (string, error) {
-	_, hasCapability := l.endpointForFeature(PersistSMIResults)
+// PublishSmiResults publishes SMI results to the remote provider synchronously
+// using the supplied request-scoped auth token.
+func (l *RemoteProvider) PublishSmiResults(tokenVal string, result *SmiResult) (string, error) {
+	ep, hasCapability := l.endpointForFeature(PersistSMIResults)
 	if !hasCapability {
 		l.Log.Error(ErrOperationNotAvailable)
 		return "", ErrInvalidCapability("PersistSMIResults", l.Name())
 	}
 
-	return "", ErrGetToken(fmt.Errorf("PublishSmiResults requires a per-request token; global opt-token is no longer supported"))
+	tokenVal = strings.TrimSpace(tokenVal)
+	if tokenVal == "" {
+		return "", ErrGetToken(fmt.Errorf("provider token is required to publish SMI results"))
+	}
+
+	data, err := json.Marshal(result)
+	if err != nil {
+		return "", ErrMarshal(err, "meshery metrics for shipping")
+	}
+
+	l.Log.Debug(fmt.Sprintf("Result: %s, size: %d", data, len(data)))
+	l.Log.Info("attempting to publish results to remote provider")
+	bf := bytes.NewReader(data)
+
+	remoteProviderURL, err := url.Parse(l.RemoteProviderURL + ep)
+	if err != nil {
+		return "", ErrUrlParse(err)
+	}
+	cReq, err := http.NewRequest(http.MethodPost, remoteProviderURL.String(), bf)
+	if err != nil {
+		return "", ErrDoRequest(err, http.MethodPost, remoteProviderURL.String())
+	}
+	resp, err := l.DoRequest(cReq, tokenVal)
+	if err != nil {
+		if resp == nil {
+			return "", httputil.PreserveProviderResponseMetadata(ErrUnreachableRemoteProvider(err), err)
+		}
+		return "", ErrPost(err, "SMI Result", resp.StatusCode)
+	}
+	if resp == nil {
+		return "", ErrUnreachableRemoteProvider(fmt.Errorf("remote provider returned an empty response"))
+	}
+	defer func() {
+		_ = resp.Body.Close()
+	}()
+
+	bdr, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return "", ErrDataRead(err, "SMI Result")
+	}
+	if resp.StatusCode == http.StatusCreated {
+		l.Log.Info("results published to remote provider")
+		idMap := map[string]string{}
+		if err = json.Unmarshal(bdr, &idMap); err != nil {
+			return "", ErrUnmarshal(err, "idMap")
+		}
+		resultID, ok := idMap["id"]
+		if ok {
+			return resultID, nil
+		}
+		return "", nil
+	}
+	return "", ErrPost(fmt.Errorf("unexpected status code %d", resp.StatusCode), string(bdr), resp.StatusCode)
 }
 
 // PersistEvent persists a user-initiated event to the remote provider.
