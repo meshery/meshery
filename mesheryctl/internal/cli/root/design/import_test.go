@@ -508,7 +508,7 @@ func TestParseDesignImportURLRequiresHostname(t *testing.T) {
 // The server saves a Helm chart it could only partly read and says so in a
 // Warning header. Every command that imports goes through postDesignImport.
 func TestPostDesignImportPrintsServerWarnings(t *testing.T) {
-	const warning = "Some of the chart's disabled resources may be missing from it. set logPath"
+	const warning = "Some of the chart's disabled resources may be missing from it. Open the import notification in Meshery to see why."
 	const saved = `[{"id":"3817ec9a-1d83-4f6f-9154-0fd4408ba9f0","name":"shop"}]`
 	for _, tc := range []struct {
 		name    string

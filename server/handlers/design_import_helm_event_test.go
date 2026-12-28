@@ -70,8 +70,8 @@ func TestImportHelmChartEvent(t *testing.T) {
 				warnings, errs := utilnet.ParseWarningHeaders(header.Values("Warning"))
 				require.Empty(t, errs)
 				require.Len(t, warnings, 1)
-				assert.True(t, strings.HasPrefix(warnings[0].Text, helmIncompleteMessage), warnings[0].Text)
-				assert.Contains(t, warnings[0].Text, tc.reason)
+				assert.Equal(t, helmIncompleteWarning, warnings[0].Text)
+				assert.NotContains(t, header.Get("Warning"), tc.reason)
 			}
 		})
 	}
@@ -221,23 +221,4 @@ func postImportWithHeader(t *testing.T, f patternPOSTFixture, body design.Mesher
 	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &saved))
 	require.Len(t, saved, 1)
 	return saved[0], rec.Result().Header
-}
-
-func TestSetWarningHeaderKeepsTextOnOneLine(t *testing.T) {
-	header := http.Header{}
-	setWarningHeader(header, "missing \"api\":\n\tline two\x00\xff")
-	warnings, errs := utilnet.ParseWarningHeaders(header.Values("Warning"))
-	require.Empty(t, errs)
-	require.Len(t, warnings, 1)
-	assert.Equal(t, `missing "api": line two`, warnings[0].Text)
-}
-
-func TestSetWarningHeaderIsShort(t *testing.T) {
-	header := http.Header{}
-	setWarningHeader(header, strings.Repeat(`"é`, 2000))
-	assert.Less(t, len(header.Get("Warning")), 1024+16)
-	warnings, errs := utilnet.ParseWarningHeaders(header.Values("Warning"))
-	require.Empty(t, errs)
-	require.Len(t, warnings, 1)
-	assert.True(t, strings.HasSuffix(warnings[0].Text, "... (truncated)"), warnings[0].Text)
 }
