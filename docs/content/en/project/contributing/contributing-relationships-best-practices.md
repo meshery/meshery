@@ -397,5 +397,5 @@ Once validated and tested:
 - [Contributing to Model Relationships]({{< ref "project/contributing/models/relationships.md" >}})
 - [Meshery Relationship Schema](https://github.com/meshery/schemas/tree/master/schemas/constructs/v1alpha3/relationship)
 - [Existing Relationships](https://github.com/meshery/meshery/tree/master/models)
-- [OPA Policies](https://github.com/meshery/meshery/tree/master/models/meshery-core)
+- [Relationship policies](https://github.com/meshery/meshery/tree/master/server/policies)
 - [Issue #17096: AWS Relationships Epic](https://github.com/meshery/meshery/issues/17096)

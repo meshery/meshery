@@ -326,6 +326,24 @@
         "short_description": "Invalid pipeline request data",
         "probable_cause": "Previous pipeline stage produced an unexpected data type",
         "suggested_remediation": "Ensure upstream pipeline steps pass a map[string]cache.Store in Request.Data"
+      },
+      "1036": {
+        "name": "ErrNilYAMLWriterCode",
+        "code": "1036",
+        "severity": "Alert",
+        "long_description": "YAMLWriter was invoked with a nil receiver, nil writeCloser, or after Close",
+        "short_description": "YAML writer is nil",
+        "probable_cause": "YAMLWriter was not initialized via NewYAMLWriter or was already closed",
+        "suggested_remediation": "Construct YAMLWriter via NewYAMLWriter and avoid calling Write or Close after Close"
+      },
+      "1037": {
+        "name": "ErrEmptyPipelineCode",
+        "code": "1037",
+        "severity": "Alert",
+        "long_description": "",
+        "short_description": "Empty pipeline configuration",
+        "probable_cause": "Pipeline execution was invoked with zero stages or a stage containing zero steps",
+        "suggested_remediation": "Populate at least one stage and step before calling Pipeline.Run"
       }
     }
   }

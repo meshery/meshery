@@ -1,0 +1,33 @@
+name: Release Notes Tests
+
+# Runs the unit tests for the Markdown preparation in the Release Notes
+# Publisher workflow on every change to the script or that workflow.
+
+on:
+  pull_request:
+    paths:
+      - ".github/scripts/release-notes-markdown.js"
+      - ".github/scripts/release-notes-markdown.test.js"
+      - ".github/workflows/release-notes.yml"
+      - ".github/workflows/release-notes-test.yml"
+  push:
+    branches:
+      - master
+    paths:
+      - ".github/scripts/release-notes-markdown.js"
+      - ".github/scripts/release-notes-markdown.test.js"
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Unit test release notes Markdown
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+      - name: Run release notes unit tests
+        run: node --test .github/scripts/release-notes-markdown.test.js

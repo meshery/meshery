@@ -52,7 +52,7 @@ func (ppp *PerformanceProfilePersister) GetPerformanceProfiles(_, search, order 
 		// COALESCE(owner, nilUUIDString) preserves old local rows that were
 		// saved before the schema-native PerformanceProfile introduced owner.
 		Select(`
-			id, name, COALESCE(owner, ?) as owner, load_generators,
+			id, name, COALESCE(owner, ?) as owner, schedule, load_generators,
 			endpoints, service_mesh, concurrent_request, qps,
 			duration, request_headers, request_cookies,
 			request_body, content_type, metadata, created_at,

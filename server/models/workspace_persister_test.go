@@ -39,6 +39,70 @@ func newWorkspaceTestDB(t *testing.T) *database.Handler {
 	return &database.Handler{DB: db}
 }
 
+func TestWorkspaceDesignMappingIndexPreservesListings(t *testing.T) {
+	db := newWorkspaceTestDB(t)
+	if err := db.AutoMigrate(&MesheryPattern{}, &workspace.WorkspacesDesignsMapping{}); err != nil {
+		t.Fatal(err)
+	}
+	ws, otherWS := mustUUID(t), mustUUID(t)
+	type mapping struct {
+		workspace uuid.UUID
+		deleted   interface{}
+	}
+	for _, name := range []string{"alpha", "beta", "gamma"} {
+		id := mustUUID(t)
+		if err := db.Create(&MesheryPattern{ID: &id, Name: name}).Error; err != nil {
+			t.Fatal(err)
+		}
+		var mappings []mapping
+		switch name {
+		case "alpha":
+			mappings = []mapping{{ws, nil}, {ws, nil}}
+		case "beta":
+			mappings = []mapping{{ws, "2026-01-01 00:00:00"}}
+		case "gamma":
+			mappings = []mapping{{otherWS, nil}}
+		}
+		for _, mapping := range mappings {
+			if err := db.Exec("INSERT INTO workspaces_designs_mappings (id, workspace_id, design_id, deleted_at) VALUES (?, ?, ?, ?)",
+				mustUUID(t), mapping.workspace, id, mapping.deleted).Error; err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	wp := &WorkspacePersister{DB: db}
+	list := func() []string {
+		t.Helper()
+		var pages []string
+		for _, filter := range []string{`{"assigned":true}`, `{"assigned":false}`} {
+			for _, search := range []string{"", "beta"} {
+				for _, page := range []string{"0", "1"} {
+					raw, err := wp.GetWorkspaceDesigns(ws, search, "name asc", page, "1", filter, nil)
+					if err != nil {
+						t.Fatal(err)
+					}
+					pages = append(pages, string(raw))
+				}
+			}
+		}
+		return pages
+	}
+	before := list()
+	if err := migrateWorkspaceDesignMappingIndex(db); err != nil {
+		t.Fatal(err)
+	}
+	for _, step := range []string{"indexed", "analyzed"} {
+		if step == "analyzed" {
+			if err := db.Exec("ANALYZE").Error; err != nil {
+				t.Fatal(err)
+			}
+		}
+		if after := list(); !reflect.DeepEqual(after, before) {
+			t.Fatalf("workspace design pages changed (%s):\nbefore: %v\nafter: %v", step, before, after)
+		}
+	}
+}
+
 func TestSchemasWorkspaceAutoMigrateAndPersistMetadata(t *testing.T) {
 	dbHandler := newWorkspaceTestDB(t)
 	if err := dbHandler.AutoMigrate(&workspace.Workspace{}); err != nil {
@@ -908,5 +972,137 @@ func TestWorkspacePersisterAssignUnassignLifecycle(t *testing.T) {
 			}
 			assertWorkspaceResourcePage(t, rawUnassignedAfter, spec.itemsKey, resourceID)
 		})
+	}
+}
+
+// TestDefaultLocalProviderSaveWorkspace_PersistsMetadata verifies that the
+// metadata supplied in the create payload is persisted (regression for #25968).
+func TestDefaultLocalProviderSaveWorkspace_PersistsMetadata(t *testing.T) {
+	dbHandler := newWorkspaceTestDB(t)
+	if err := dbHandler.AutoMigrate(&workspace.Workspace{}); err != nil {
+		t.Fatalf("failed to auto-migrate schemas workspace: %v", err)
+	}
+
+	organizationID := uuid.Must(uuid.NewV4())
+	provider := &DefaultLocalProvider{WorkspacePersister: &WorkspacePersister{DB: dbHandler}}
+
+	raw, err := provider.SaveWorkspace(nil, &workspace.WorkspacePayload{
+		Name:           "demo",
+		OrganizationID: organizationID,
+		Metadata:       core.Map{"team": "blue"},
+	}, "", false)
+	if err != nil {
+		t.Fatalf("expected SaveWorkspace to succeed, got %v", err)
+	}
+
+	saved := workspace.Workspace{}
+	if err := json.Unmarshal(raw, &saved); err != nil {
+		t.Fatalf("failed to unmarshal saved workspace: %v", err)
+	}
+	if got := saved.Metadata["team"]; got != "blue" {
+		t.Fatalf("response metadata[team]: got %v, want %q", got, "blue")
+	}
+
+	stored := workspace.Workspace{}
+	if err := dbHandler.First(&stored, "id = ?", saved.ID).Error; err != nil {
+		t.Fatalf("failed to read persisted workspace: %v", err)
+	}
+	if got := stored.Metadata["team"]; got != "blue" {
+		t.Fatalf("persisted metadata[team]: got %v, want %q", got, "blue")
+	}
+}
+
+// TestWorkspacePersisterUpdateWorkspace_Metadata verifies that an update replaces
+// metadata when supplied and preserves the stored value when omitted (#25968).
+func TestWorkspacePersisterUpdateWorkspace_Metadata(t *testing.T) {
+	dbHandler := newWorkspaceTestDB(t)
+	if err := dbHandler.AutoMigrate(&workspace.Workspace{}); err != nil {
+		t.Fatalf("failed to auto-migrate schemas workspace: %v", err)
+	}
+
+	workspaceID := uuid.Must(uuid.NewV4())
+	now := time.Now().UTC().Round(time.Second)
+	ws := workspace.Workspace{
+		ID:             workspaceID,
+		CreatedAt:      now,
+		UpdatedAt:      now,
+		Name:           "Original Workspace",
+		Metadata:       core.Map{"team": "green", "region": "east"},
+		OrganizationID: uuid.Must(uuid.NewV4()),
+	}
+	if err := dbHandler.Create(&ws).Error; err != nil {
+		t.Fatalf("failed to persist schemas workspace: %v", err)
+	}
+
+	persister := &WorkspacePersister{DB: dbHandler}
+
+	// Metadata supplied -> replaced wholesale, not merged. The payload omits the
+	// stored "region" key, so a replace drops it while a merge would keep it.
+	updated, err := persister.UpdateWorkspace(workspaceID, &workspace.WorkspaceUpdatePayload{
+		Name:     "renamed",
+		Metadata: core.Map{"team": "red"},
+	})
+	if err != nil {
+		t.Fatalf("expected update to succeed, got %v", err)
+	}
+	if got := updated.Metadata["team"]; got != "red" {
+		t.Fatalf("after update with metadata: got %v, want %q", got, "red")
+	}
+	if _, ok := updated.Metadata["region"]; ok {
+		t.Fatalf("after update with metadata: %q should be absent (replace, not merge), got %v", "region", updated.Metadata["region"])
+	}
+
+	// Metadata omitted -> preserved.
+	preserved, err := persister.UpdateWorkspace(workspaceID, &workspace.WorkspaceUpdatePayload{
+		Name: "renamed again",
+	})
+	if err != nil {
+		t.Fatalf("expected update to succeed, got %v", err)
+	}
+	if got := preserved.Metadata["team"]; got != "red" {
+		t.Fatalf("after update without metadata: got %v, want %q (should be preserved)", got, "red")
+	}
+	if _, ok := preserved.Metadata["region"]; ok {
+		t.Fatalf("after update without metadata: %q should still be absent, got %v", "region", preserved.Metadata["region"])
+	}
+}
+
+// TestWorkspacePersisterGetWorkspaces_ReturnsMetadata verifies that the listing
+// conversion carries metadata into each AvailableWorkspace (#25968).
+func TestWorkspacePersisterGetWorkspaces_ReturnsMetadata(t *testing.T) {
+	dbHandler := newWorkspaceTestDB(t)
+	if err := dbHandler.AutoMigrate(&workspace.Workspace{}); err != nil {
+		t.Fatalf("failed to auto-migrate schemas workspace: %v", err)
+	}
+
+	organizationID := uuid.Must(uuid.NewV4())
+	now := time.Now().UTC().Round(time.Second)
+	ws := workspace.Workspace{
+		ID:             uuid.Must(uuid.NewV4()),
+		CreatedAt:      now,
+		UpdatedAt:      now,
+		Name:           "demo",
+		Metadata:       core.Map{"team": "blue"},
+		OrganizationID: organizationID,
+	}
+	if err := dbHandler.Create(&ws).Error; err != nil {
+		t.Fatalf("failed to persist schemas workspace: %v", err)
+	}
+
+	persister := &WorkspacePersister{DB: dbHandler}
+	raw, err := persister.GetWorkspaces(organizationID.String(), "", "", "0", "10", "")
+	if err != nil {
+		t.Fatalf("expected GetWorkspaces to succeed, got %v", err)
+	}
+
+	page := workspace.WorkspacePage{}
+	if err := json.Unmarshal(raw, &page); err != nil {
+		t.Fatalf("failed to unmarshal workspace page: %v", err)
+	}
+	if len(page.Workspaces) != 1 {
+		t.Fatalf("expected 1 workspace in listing, got %d", len(page.Workspaces))
+	}
+	if got := page.Workspaces[0].Metadata["team"]; got != "blue" {
+		t.Fatalf("listing metadata[team]: got %v, want %q", got, "blue")
 	}
 }

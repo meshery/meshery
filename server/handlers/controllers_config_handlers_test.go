@@ -1330,3 +1330,69 @@ func TestModeReconciliation_DisconnectedDoesNotAttachMeshsyncHandler(t *testing.
 		}
 	})
 }
+
+// When the embedded restart cannot start because the prior run is still
+// exiting, applyControllersConfigToConnection must not announce that MeshSync
+// was restarted. The restart is deferred, and the helper attaches the
+// replacement on its own once the prior run has exited.
+func TestApplyControllersConfigToConnection_EmbeddedRestartDeferredBehindSlowExitSuppressesEvent(t *testing.T) {
+	s := newTrackedControllersConfigTestSetup(t, connections.MeshsyncDeploymentModeEmbedded)
+
+	var mu sync.Mutex
+	runs := 0
+	releaseRun1 := make(chan struct{})
+	var releaseOnce sync.Once
+	release := func() { releaseOnce.Do(func() { close(releaseRun1) }) }
+	t.Cleanup(release)
+	s.ctrlHelper.SetLibMeshsyncRunner(func(ctx context.Context, _ logger.Handler, _ ...libmeshsync.OptionsSetter) error {
+		mu.Lock()
+		runs++
+		n := runs
+		mu.Unlock()
+		<-ctx.Done()
+		if n == 1 {
+			// Outlive the helper's stop wait, like a run that is slow to wind down.
+			<-releaseRun1
+		}
+		return nil
+	})
+	runCount := func() int {
+		mu.Lock()
+		defer mu.Unlock()
+		return runs
+	}
+
+	s.ctrlHelper.AddMeshsyncDataHandlers(context.Background(), s.k8sCtx, s.userID, *s.handler.SystemID, s.provider)
+	if s.ctrlHelper.GetMeshSyncDataHandlersForEachContext() == nil {
+		t.Fatal("precondition: expected initial embedded MeshSync data handler to be attached")
+	}
+
+	s.handler.applyControllersConfigToConnection(
+		context.Background(),
+		s.connID,
+		s.provider.stored[s.connID].Metadata,
+		"test-token",
+		s.userID,
+		s.provider,
+		s.newEventBuilder(),
+	)
+
+	if got := s.ctrlHelper.GetMeshSyncDataHandlersForEachContext(); got != nil {
+		t.Fatalf("expected no handler while the prior run is still exiting, got %v", got)
+	}
+	if persisted := s.provider.snapshot(); len(persisted) != 0 {
+		t.Fatalf("expected no apply event when the restart was deferred, got %+v", persisted)
+	}
+
+	release()
+	deadline := time.Now().Add(2 * time.Second)
+	for s.ctrlHelper.GetMeshSyncDataHandlersForEachContext() == nil && time.Now().Before(deadline) {
+		time.Sleep(5 * time.Millisecond)
+	}
+	if s.ctrlHelper.GetMeshSyncDataHandlersForEachContext() == nil {
+		t.Fatal("expected the deferred restart to attach a handler once the prior run exited")
+	}
+	if got := runCount(); got != 2 {
+		t.Fatalf("expected the redrive to start run 2, got %d runs", got)
+	}
+}

@@ -100,6 +100,9 @@ const AvatarStack = ({ avatars, direction }) => {
 const BasicMenu = ({ event }) => {
   const [anchorEl, setAnchorEl] = React.useState(null);
   const open = Boolean(anchorEl);
+  // Every notification renders its own menu, so the ids must be unique per instance.
+  const menuId = React.useId();
+  const buttonId = `${menuId}-button`;
 
   const handleClick = (event) => {
     event.stopPropagation();
@@ -123,8 +126,9 @@ const BasicMenu = ({ event }) => {
   return (
     <div className="mui-fixed" onClick={(e) => e.stopPropagation()}>
       <IconButton
-        id="basic-button"
-        aria-controls={open ? 'basic-menu' : undefined}
+        id={buttonId}
+        aria-label="Notification actions"
+        aria-controls={open ? menuId : undefined}
         aria-haspopup="true"
         aria-expanded={open ? 'true' : undefined}
         onClick={handleClick}
@@ -132,6 +136,7 @@ const BasicMenu = ({ event }) => {
         <MoreVertIcon />
       </IconButton>
       <Popover
+        id={menuId}
         open={open}
         anchorEl={anchorEl}
         onClose={handleClose}
@@ -299,8 +304,8 @@ export const getErrorCodesFromEvent = (event) => {
 };
 export const Notification = ({ event_id }) => {
   const event = useSelector((state) => selectEventById(state, event_id));
-  const isVisible = useSelector((state) => selectIsEventVisible(state, event.id));
-  const severityStyles = SEVERITY_STYLE[event.severity] || SEVERITY_STYLE[SEVERITY.INFO];
+  const isVisible = useSelector((state) => selectIsEventVisible(state, event?.id));
+  const severityStyles = SEVERITY_STYLE[event?.severity] || SEVERITY_STYLE[SEVERITY.INFO];
   const eventStyle = SEVERITY_STYLE[event?.severity] || {};
   const notificationColor = severityStyles?.color;
   const theme = useTheme();
@@ -316,7 +321,11 @@ export const Notification = ({ event_id }) => {
   // MeshKit's events.Event names the acting user `owner` and the Meshery
   // instance `systemId` (schemas v1beta3 Event); `userID` / `systemID` were
   // the spellings of an older MeshKit and are never sent.
-  const { data: user } = useGetUserByIdQuery(event.owner);
+  const { data: user } = useGetUserByIdQuery(event?.owner);
+
+  if (!event) {
+    return null;
+  }
 
   const userName = `${user?.firstName || ''} ${user?.lastName || ''}`;
   const userAvatarUrl = user?.avatarUrl || '';

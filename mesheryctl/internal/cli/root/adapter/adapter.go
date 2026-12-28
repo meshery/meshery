@@ -56,12 +56,21 @@ mesheryctl adapter validate [mesh-name] --adapter [adapter-name] --spec smi
 // Remove deployed infrastructure
 mesheryctl adapter remove [mesh-name]
 `,
-		PersistentPreRunE: func(cmd *cobra.Command, args []string) error {
-			// if `adapter` command is run without any subcommands, show Help and exit
-			if cmd.HasSubCommands() {
+		// Without RunE, cobra prints the help and exits 0 for any arguments,
+		// so an unknown subcommand such as "adapter deplyo" looked like success.
+		RunE: func(cmd *cobra.Command, args []string) error {
+			if len(args) == 0 {
 				return cmd.Help()
 			}
-			return nil
+			msg := fmt.Sprintf("'%s' is an invalid subcommand. Use 'mesheryctl adapter --help' to display usage guide", args[0])
+			// SuggestionsFor does not apply cobra's default distance itself.
+			if cmd.SuggestionsMinimumDistance <= 0 {
+				cmd.SuggestionsMinimumDistance = 2
+			}
+			if suggestions := cmd.SuggestionsFor(args[0]); len(suggestions) > 0 {
+				msg += fmt.Sprintf(". Did you mean '%s'?", strings.Join(suggestions, "' or '"))
+			}
+			return utils.ErrInvalidArgument(errors.New(msg))
 		},
 	}
 )

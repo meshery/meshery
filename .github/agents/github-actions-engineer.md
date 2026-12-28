@@ -72,7 +72,7 @@ You are an **Expert-Level Software Engineer** specializing in DevOps, CI/CD, and
 When generating or modifying GitHub Actions workflows (YAML), you must adhere to the following strict standards:
 
 ### 1. Triggers and Inputs
-* **Manual Dispatch:** Every workflow **must** include the `workflow_dispatch:` trigger to facilitate manual testing and operations.
+* **Manual Dispatch:** Every workflow **must** include the `workflow_dispatch:` trigger to facilitate manual testing and operations, **except** a workflow that runs with privileged credentials or secrets on an untrusted event such as `pull_request_target`. `workflow_dispatch` accepts a `ref`, so on such a workflow a dispatcher could run a non-default branch's workflow definition with the base repository's token and secrets. Gate those workflows on trusted events only and do not add `workflow_dispatch`.
 * **Input Introspection:** The first step of every job must be a debugging step that prints all inputs and relevant context variables to the logs for introspection.
     * *Note:* Ensure secrets are masked, but print non-sensitive inputs clearly.
 

@@ -3,6 +3,7 @@ package design
 import (
 	"encoding/json"
 	"fmt"
+	"net/http"
 	"path/filepath"
 	"runtime"
 	"testing"
@@ -40,7 +41,7 @@ func TestApplyCmd(t *testing.T) {
 				},
 				{
 					Method:       "POST",
-					URL:          testContext.BaseURL + "/api/pattern/deploy",
+					URL:          testContext.BaseURL + "/api/pattern/deploy?verify=true",
 					Response:     "apply.designDeploy.response.golden",
 					ResponseCode: 200,
 				},
@@ -55,7 +56,7 @@ func TestApplyCmd(t *testing.T) {
 			URLs: []utils.MockURL{
 				{
 					Method:       "POST",
-					URL:          testContext.BaseURL + "/api/pattern/deploy",
+					URL:          testContext.BaseURL + "/api/pattern/deploy?verify=true",
 					Response:     "apply.designDeploy.response.golden",
 					ResponseCode: 200,
 				},
@@ -154,7 +155,7 @@ func TestApplyCmd(t *testing.T) {
 				},
 				{
 					Method:       "POST",
-					URL:          testContext.BaseURL + "/api/pattern/deploy",
+					URL:          testContext.BaseURL + "/api/pattern/deploy?verify=true",
 					Response:     "apply.designDeploy.response.golden",
 					ResponseCode: 200,
 				},
@@ -175,7 +176,7 @@ func TestApplyCmd(t *testing.T) {
 				},
 				{
 					Method:       "POST",
-					URL:          testContext.BaseURL + "/api/pattern/deploy",
+					URL:          testContext.BaseURL + "/api/pattern/deploy?verify=true",
 					Response:     "apply.designDeploy.response.golden",
 					ResponseCode: 200,
 				},
@@ -236,8 +237,84 @@ func TestApplyCmd(t *testing.T) {
 			IsOutputGolden: false,
 			ExpectedError:  ErrDesignNotFound("missing-design"),
 		},
+		{
+			Name:             "given valid file when design apply uses --skip-validation then design is applied",
+			Args:             []string{"apply", "-f", filepath.Join(fixturesDir, "sampleDesign.golden"), "--skip-validation"},
+			ExpectedResponse: "apply.output.golden",
+			URLs: []utils.MockURL{
+				{
+					Method:       "POST",
+					URL:          testContext.BaseURL + "/api/pattern/import",
+					Response:     "apply.designSave.response.golden",
+					ResponseCode: 200,
+				},
+				{
+					Method:       "POST",
+					URL:          testContext.BaseURL + "/api/pattern/deploy",
+					Response:     "apply.designDeploy.response.golden",
+					ResponseCode: 200,
+				},
+				// Override the responder from the default cases to catch an unexpected query.
+				{
+					Method:       "POST",
+					URL:          testContext.BaseURL + "/api/pattern/deploy?verify=true",
+					Response:     "apply.designDeploy.response.golden",
+					ResponseCode: 400,
+				},
+			},
+			Token:       filepath.Join(fixturesDir, "token.golden"),
+			ExpectError: false,
+		},
 	}
 
 	// Run tests
 	utils.RunMesheryctlMultiURLTests(t, update, DesignCmd, tests, currDir, "design", resetVariables)
+}
+
+type applyTestSpinner struct {
+	started bool
+	active  bool
+	stops   int
+}
+
+func (s *applyTestSpinner) Start() {
+	s.started = true
+	s.active = true
+}
+
+func (s *applyTestSpinner) Stop() {
+	s.stops++
+	s.active = false
+}
+
+func TestApplyCmdDeploymentError(t *testing.T) {
+	spinner := &applyTestSpinner{}
+	originalRunE := applyCmd.RunE
+	t.Cleanup(func() { applyCmd.RunE = originalRunE })
+	applyCmd.RunE = runApply(func(string) applySpinner { return spinner })
+
+	testContext := utils.NewTestHelper(t)
+	fixturesDir := "fixtures"
+	tests := []utils.MesheryMultiURLCommamdTest{
+		{
+			Name: "given a deployment returns HTTP 500 when design apply then a validation error is returned",
+			Args: []string{"apply", "-f", filepath.Join(fixturesDir, "sampleDesign.golden"), "--skip-save"},
+			URLs: []utils.MockURL{
+				{
+					Method:       http.MethodPost,
+					URL:          testContext.BaseURL + "/api/pattern/deploy?verify=true",
+					Response:     "apply.designDeploy.error.golden",
+					ResponseCode: http.StatusInternalServerError,
+				},
+			},
+			Token:         filepath.Join(fixturesDir, "token.golden"),
+			ExpectError:   true,
+			ExpectedError: ErrDesignValidationFailed(utils.ErrMesheryServerInternalError(errors.New("deployment failed\n"))),
+		},
+	}
+
+	utils.RunMesheryctlMultiURLTests(t, update, DesignCmd, tests, ".", "design", resetVariables)
+	if !spinner.started || spinner.active || spinner.stops != 1 {
+		t.Errorf("deployment spinner after HTTP 500: started=%t, active=%t, stops=%d, want started and stopped exactly once", spinner.started, spinner.active, spinner.stops)
+	}
 }

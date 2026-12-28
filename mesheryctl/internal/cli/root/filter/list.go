@@ -19,6 +19,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 
@@ -75,7 +76,7 @@ mesheryctl filter list 'Test Filter'
 		}
 		var searchString string
 		if len(args) > 0 {
-			searchString = strings.ReplaceAll(args[0], " ", "%20")
+			searchString = args[0]
 		}
 
 		response, err := fetchFilters(mctlCfg.GetBaseMesheryURL(), searchString, filterListFlagsProvided.PageSize, filterListFlagsProvided.Page-1)
@@ -128,14 +129,14 @@ func fetchFilters(baseURL, searchString string, pageSize, pageNumber int) (*mode
 	// an empty page, but would leave a pointer nil for the callers to crash on.
 	var response models.FiltersAPIResponse
 
-	url := baseURL + "/api/filter"
+	endpoint := baseURL + "/api/filter"
 
-	url = fmt.Sprintf("%s?pagesize=%d&page=%d", url, pageSize, pageNumber)
+	endpoint = fmt.Sprintf("%s?pagesize=%d&page=%d", endpoint, pageSize, pageNumber)
 	if searchString != "" {
-		url = url + "&search=" + searchString
+		endpoint = endpoint + "&search=" + url.QueryEscape(searchString)
 	}
 
-	req, err := utils.NewRequest("GET", url, nil)
+	req, err := utils.NewRequest("GET", endpoint, nil)
 	if err != nil {
 		if meshkiterrors.GetCode(err) == utils.ErrUnauthenticatedCode {
 			return nil, err
@@ -184,7 +185,8 @@ func processFilterData(response *models.FiltersAPIResponse, isVerbose, isLocal b
 		if !isVerbose {
 			filterID = utils.TruncateID(filterID)
 		}
-		filterName := utils.TrimFileExtension(v.Name)
+		// Hide only a filter-file suffix; other dots belong to the name.
+		filterName := utils.TrimKnownExtension(v.Name, ".wasm", ".yaml", ".yml", ".json")
 		createdAt := formatFilterTime(v.CreatedAt, isVerbose)
 		updatedAt := formatFilterTime(v.UpdatedAt, isVerbose)
 
@@ -214,12 +216,12 @@ func processFilterData(response *models.FiltersAPIResponse, isVerbose, isLocal b
 	return header, data, footer
 }
 
+// formatFilterTime uses the same zero-padded layouts as design list, so a time
+// such as 10:05:03 is not shown as 10:5:3.
 func formatFilterTime(t *time.Time, isVerbose bool) string {
-	if t == nil {
-		return "N/A"
-	}
+	layout := "01-02-2006"
 	if isVerbose {
-		return fmt.Sprintf("%d-%d-%d %d:%d:%d", int(t.Month()), t.Day(), t.Year(), t.Hour(), t.Minute(), t.Second())
+		layout = "01-02-2006 15:04:05"
 	}
-	return fmt.Sprintf("%d-%d-%d", int(t.Month()), t.Day(), t.Year())
+	return utils.FormatTime(t, layout, "N/A")
 }

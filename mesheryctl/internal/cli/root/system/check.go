@@ -16,19 +16,20 @@ package system
 
 import (
 	"context"
+	"crypto/tls"
 	"encoding/json"
 	"fmt"
 	"io"
+	"io/fs"
+	"net"
 	"net/http"
 	"net/url"
-	"runtime"
 	"slices"
 	"strings"
 	"time"
 
 	"github.com/pkg/errors"
 
-	dockerclient "github.com/docker/docker/client"
 	mesheryctlflags "github.com/meshery/meshery/mesheryctl/internal/cli/pkg/flags"
 	"github.com/meshery/meshery/mesheryctl/internal/cli/root/config"
 	"github.com/meshery/meshery/mesheryctl/internal/cli/root/constants"
@@ -37,11 +38,12 @@ import (
 	"github.com/meshery/meshery/server/handlers"
 	"github.com/meshery/meshery/server/models"
 	meshkitkube "github.com/meshery/meshkit/utils/kubernetes"
-	v1core "k8s.io/api/core/v1"
+	corev1 "k8s.io/api/core/v1"
 	v1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 
+	dockerclient "github.com/docker/docker/client"
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
 )
@@ -69,6 +71,9 @@ type HealthCheckOptions struct {
 
 	// the command under which the healthchecks are being triggered
 	Subcommand string
+	// Platform overrides the current context platform for preflight checks when set.
+	// When empty, NewHealthChecker falls back to utils.PlatformFlag.
+	Platform string
 	// if RunDockerChecks is true we run docker checks
 	RunDockerChecks bool
 	// if RunKubernetesChecks is true we run k8s checks
@@ -114,11 +119,15 @@ func NewHealthChecker(options *HealthCheckOptions) (*HealthChecker, error) {
 	if err != nil {
 		return nil, ErrGetCurrentContext(err)
 	}
-	if utils.PlatformFlag != "" {
-		if utils.PlatformFlag == platformDocker || utils.PlatformFlag == platformKubernetes {
-			currCtx.SetPlatform(utils.PlatformFlag)
+	platform := utils.PlatformFlag
+	if options != nil && options.Platform != "" {
+		platform = options.Platform
+	}
+	if platform != "" {
+		if platform == platformDocker || platform == platformKubernetes {
+			currCtx.SetPlatform(platform)
 		} else {
-			return nil, ErrUnsupportedPlatform(utils.PlatformFlag, utils.CfgFile)
+			return nil, ErrUnsupportedPlatform(platform, utils.CfgFile)
 		}
 	}
 
@@ -316,12 +325,37 @@ func wrapDockerContextError(err error, hc *HealthChecker) error {
 	return ErrDockerContext(errors.Wrapf(err, "Meshery is not running locally, please ensure that the appropriate Docker context is selected for Meshery endpoint: %s. To list all configured contexts use `docker context ls`", hc.context.GetEndpoint()))
 }
 
-func wrapDockerNotRunningError(err error, hc *HealthChecker) error {
-	return ErrDockerNotRunning(errors.Wrapf(err, "Please start Docker. Run `mesheryctl system %s` once Docker is started ", hc.Options.Subcommand))
-}
+var startDockerDaemonForHealthCheck = utils.Startdockerdaemon
 
 func wrapDockerStartError(err error) error {
 	return ErrDockerStart(errors.Wrapf(err, "failed to start Docker "))
+}
+
+// dockerPingTimeout keeps an unresponsive remote daemon from blocking the check.
+var dockerPingTimeout = 5 * time.Second
+
+// isDockerAccessError reports a permission or certificate error. The Docker client
+// calls these connection failures too, the same as when Docker is stopped.
+func isDockerAccessError(err error) bool {
+	if errors.Is(err, fs.ErrPermission) {
+		return true
+	}
+	var certErr *tls.CertificateVerificationError
+	if errors.As(err, &certErr) {
+		return true
+	}
+	// crypto/tls sets this when the server rejects the certificate.
+	for err != nil {
+		var opErr *net.OpError
+		if !errors.As(err, &opErr) {
+			return false
+		}
+		if opErr.Op == "remote error" {
+			return true
+		}
+		err = opErr.Err
+	}
+	return false
 }
 
 // Run healthchecks to verify if docker is running and active
@@ -332,52 +366,51 @@ func (hc *HealthChecker) runDockerHealthChecks() error {
 	isLocalhost := isLocalhostEndpoint(hc.context.GetEndpoint())
 
 	// Check whether docker daemon is running using Docker client API
-	dockerCli, err := dockerclient.NewClientWithOpts(dockerclient.FromEnv, dockerclient.WithAPIVersionNegotiation())
+	dockerCli, err := utils.NewDockerAPIClient()
 	if err != nil {
-		if !isLocalhost {
-			return wrapDockerContextError(err, hc)
+		// Bad Docker settings, like a missing context. Starting Docker won't fix that.
+		if hc.Options.IsPreRunE || !hc.Options.PrintLogs {
+			return ErrDockerContext(err)
 		}
-		if hc.Options.IsPreRunE { // if this is PreRunExec we trigger self installation
-			utils.Log.Warn(fmt.Errorf("!! Docker is not running"))
-			//If preRunExecution and the current platform is docker then we trigger docker installation
-			//No auto installation of docker for windows
-			if runtime.GOOS == "windows" {
-				return wrapDockerNotRunningError(err, hc)
-			}
-			err = utils.Startdockerdaemon(hc.Options.Subcommand)
-			if err != nil {
-				return wrapDockerStartError(err)
-			}
-		} else if hc.Options.PrintLogs { // warn incase of printing logs
-			utils.Log.Warn(fmt.Errorf("!! Docker is not running"))
-		} else { // else we're supposed to grab errors
-			return ErrDockerUnknown(err)
-		}
+		utils.Log.Warn(fmt.Errorf("!! Docker is not reachable: %w", err))
 		if hc.context.Platform == platformDocker {
 			failure++
 		}
 	} else {
+		defer func() { _ = dockerCli.Close() }()
+
 		// Try to ping the Docker daemon to verify it's actually running
-		_, err = dockerCli.Ping(context.Background())
+		ctx, cancel := context.WithTimeout(context.Background(), dockerPingTimeout)
+		defer cancel()
+		_, err = dockerCli.Ping(ctx)
 		if err != nil {
-			if !isLocalhost {
+			dockerStarted := false
+			connFailed := dockerclient.IsErrConnectionFailed(err)
+			// Docker answered with an error, timed out or refused access, so starting it won't help
+			startWontHelp := !connFailed || isDockerAccessError(err)
+			if hc.Options.IsPreRunE && startWontHelp {
+				return ErrDockerContext(err)
+			}
+			if !isLocalhost && (!hc.Options.PrintLogs || connFailed) {
 				return wrapDockerContextError(err, hc)
 			}
 			if hc.Options.IsPreRunE { // if this is PreRunExec we trigger self installation
 				utils.Log.Warn(fmt.Errorf("!! Docker is not running"))
-				if runtime.GOOS == "windows" {
-					return wrapDockerNotRunningError(err, hc)
-				}
-				err = utils.Startdockerdaemon(hc.Options.Subcommand)
+				err = startDockerDaemonForHealthCheck(hc.Options.Subcommand)
 				if err != nil {
 					return wrapDockerStartError(err)
 				}
+				dockerStarted = true
 			} else if hc.Options.PrintLogs { // warn incase of printing logs
-				utils.Log.Warn(fmt.Errorf("!! Docker is not running"))
+				if startWontHelp {
+					utils.Log.Warn(fmt.Errorf("!! Docker is not reachable: %w", err))
+				} else {
+					utils.Log.Warn(fmt.Errorf("!! Docker is not running"))
+				}
 			} else { // else we're supposed to grab errors
 				return ErrDockerUnknown(err)
 			}
-			if hc.context.Platform == platformDocker {
+			if hc.context.Platform == platformDocker && !dockerStarted {
 				failure++
 			}
 		} else { // if not error we check if we are supposed to print logs
@@ -403,7 +436,9 @@ func isLocalhostEndpoint(endpoint string) bool {
 	if err != nil {
 		return false
 	}
-	return u.Hostname() == "localhost"
+	// A loopback IP (127.0.0.0/8, ::1) is as local as localhost, so it must not
+	// be treated as a remote Docker endpoint.
+	return isLoopbackHost(u.Hostname())
 }
 
 // Run healthchecks to verify if kubernetes client can be initialized and can be queried
@@ -676,36 +711,78 @@ func isBrokerPodName(cleanedName string) bool {
 
 // isPodHealthy reports whether a pod is Running with a true Ready condition.
 // Presence of a pod is not enough: a Pending or Failed pod is not healthy.
-func isPodHealthy(pod v1core.Pod) bool {
-	if pod.Status.Phase != v1core.PodRunning {
+func isPodHealthy(pod corev1.Pod) bool {
+	if pod.Status.Phase != corev1.PodRunning {
 		return false
 	}
 	for _, cond := range pod.Status.Conditions {
-		if cond.Type == v1core.PodReady {
-			return cond.Status == v1core.ConditionTrue
+		if cond.Type == corev1.PodReady {
+			return cond.Status == corev1.ConditionTrue
 		}
 	}
 	return false
 }
 
-// componentPodStatus reports whether the Meshery operator, broker and meshsync
-// each have a healthy pod. A component is only counted when its pod is Running
-// and Ready, so a Pending or Failed pod never yields a healthy verdict.
-func componentPodStatus(pods []v1core.Pod) (operator, broker, meshsync bool) {
-	for i := range pods {
-		if !isPodHealthy(pods[i]) {
+func isMesheryOperatorPod(pod *corev1.Pod, owner *v1.OwnerReference, cleanName string) bool {
+	if owner == nil || owner.APIVersion != "apps/v1" || owner.Kind != "ReplicaSet" {
+		return false
+	}
+
+	const operatorRepository = "meshery/meshery-operator"
+	hasOperatorName := cleanName == operatorPod || pod.Labels["app.kubernetes.io/name"] == operatorPod
+
+	return slices.ContainsFunc(pod.Spec.Containers, func(container corev1.Container) bool {
+		repository, _, _ := strings.Cut(container.Image, "@")
+		if tag := strings.LastIndex(repository, ":"); tag > strings.LastIndex(repository, "/") {
+			repository = repository[:tag]
+		}
+
+		mirroredImage := strings.HasSuffix(repository, "/"+operatorRepository)
+		if strings.TrimPrefix(repository, "docker.io/") == operatorRepository ||
+			(hasOperatorName && mirroredImage) {
+			return true
+		}
+
+		return slices.Equal(container.Command, []string{"/manager"}) &&
+			(hasOperatorName || (container.Name == "manager" && mirroredImage))
+	})
+}
+
+const (
+	operatorPod = "meshery-operator"
+	meshSyncPod = "meshery-meshsync"
+	brokerPod   = "meshery-broker"
+)
+
+func componentPodStatus(pods []corev1.Pod) map[string]bool {
+	// A missing key means no pod matched. Keep a component ready if any of its
+	// replicas is ready, regardless of the order in which the pods are listed.
+	podReadiness := make(map[string]bool)
+	for _, pod := range pods {
+		owner := v1.GetControllerOfNoCopy(&pod)
+		if owner != nil && owner.Kind == "Job" {
 			continue
 		}
-		switch name := utils.GetCleanPodName(pods[i].GetName()); {
-		case name == "meshery-operator":
-			operator = true
+
+		name := utils.GetCleanPodName(pod.GetName())
+		switch {
+		case isMesheryOperatorPod(&pod, owner, name):
+			name = operatorPod
+		case slices.ContainsFunc(pod.Spec.Containers, func(container corev1.Container) bool {
+			return container.Name == "meshery"
+		}):
+			continue
 		case isBrokerPodName(name):
-			broker = true
-		case name == "meshery-meshsync":
-			meshsync = true
+			name = brokerPod
+		case name == meshSyncPod:
+		default:
+			continue
+		}
+		if !podReadiness[name] {
+			podReadiness[name] = pod.DeletionTimestamp == nil && isPodHealthy(pod)
 		}
 	}
-	return operator, broker, meshsync
+	return podReadiness
 }
 
 // runOperatorHealthChecks executes health-checks for Operators
@@ -724,30 +801,32 @@ func (hc *HealthChecker) runOperatorHealthChecks() error {
 		return err
 	}
 
-	// Presence of a pod by name is not proof of health: a Pending or Failed pod
-	// must not be reported as running. componentPodStatus only counts a
-	// component whose pod is Running with a Ready condition.
-	operatorCheck, brokerCheck, meshsyncCheck := componentPodStatus(podList.Items)
-
-	if !operatorCheck {
-		utils.Log.Info("!! Meshery Operator is not running")
-	} else {
-		utils.Log.Info("✓ Meshery Operator is running")
+	podReadiness := componentPodStatus(podList.Items)
+	if ready, found := podReadiness[operatorPod]; !ready {
+		if found {
+			return ErrOperatorPodsUnready()
+		}
+		return ErrOperatorPodsMissing()
 	}
+	utils.Log.Info("✓ Meshery Operator is running")
 
-	if !meshsyncCheck {
-		failure++
-		utils.Log.Info("!! Meshsync is not running")
-	} else {
-		utils.Log.Info("✓ Meshsync is running")
+	checkDependency := func(name, component string) bool {
+		ready, found := podReadiness[name]
+		switch {
+		case ready:
+			utils.Log.Infof("✓ %s is running", component)
+		case found:
+			utils.Log.Infof("!! %s has no ready pods", component)
+		default:
+			utils.Log.Infof("!! %s is not running", component)
+		}
+		if !ready {
+			failure++
+		}
+		return ready
 	}
-
-	if !brokerCheck {
-		failure++
-		utils.Log.Info("!! Meshery Broker is not running")
-	} else {
-		utils.Log.Info("✓ Meshery Broker is running")
-
+	checkDependency(meshSyncPod, "Meshsync")
+	if checkDependency(brokerPod, "Meshery Broker") {
 		// Check if broker CR contains Status.Endpoint object with External and Internal parts
 		const (
 			brokerGroup    = "meshery.io"
@@ -804,20 +883,13 @@ func (hc *HealthChecker) runOperatorHealthChecks() error {
 		}
 	}
 
-	// Return an error at the system check boundary so `mesheryctl system check`
-	// and `--operator` still exit non-zero when the operator is absent. doctor
-	// collects this single error (it does not also increment failure), so the
-	// issue is counted exactly once there.
-	if !operatorCheck {
-		return errors.New("!! Meshery Operator is not running")
-	}
 	return nil
 }
 
 // runAdapterHealthChecks executes health-checks for Adapters
 // If no adapter is specified all the adapters are checked
 func (hc *HealthChecker) runAdapterHealthChecks(adapterName string) error {
-	url := hc.mctlCfg.GetBaseMesheryURL()
+	baseURL := hc.mctlCfg.GetBaseMesheryURL()
 	client := &http.Client{Timeout: 10 * time.Second}
 	var adapters []*models.Adapter
 	// Bound session discovery so a server that accepts the connection but never
@@ -850,7 +922,7 @@ func (hc *HealthChecker) runAdapterHealthChecks(adapterName string) error {
 	}
 	for _, adapter := range adapters {
 		name := adapter.Location
-		req, err := utils.NewRequest("GET", fmt.Sprintf("%s/api/system/adapters?adapter=%s", url, name), nil)
+		req, err := utils.NewRequest("GET", fmt.Sprintf("%s/api/system/adapters?adapter=%s", baseURL, url.QueryEscape(name)), nil)
 		if err != nil {
 			return err
 		}

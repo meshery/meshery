@@ -116,7 +116,7 @@ mesheryctl perf result saturday-profile --view
 
 	RunE: func(cmd *cobra.Command, args []string) error {
 		// used for searching performance profile
-		var searchString, profileID string
+		var profileID string
 		// setting up for error formatting
 		cmdUsed = cmd.Name()
 
@@ -132,14 +132,7 @@ mesheryctl perf result saturday-profile --view
 
 		rawProfileName := strings.Join(args, " ")
 
-		// handles spaces in args if quoted args passed
-		for i, arg := range args {
-			args[i] = strings.ReplaceAll(arg, " ", "%20")
-		}
-		// Merge args to get profile-name
-		searchString = strings.Join(args, "%20")
-
-		profiles, err := fetchAllPerformanceProfiles(mctlCfg.GetBaseMesheryURL(), searchString)
+		profiles, err := fetchAllPerformanceProfiles(mctlCfg.GetBaseMesheryURL(), rawProfileName)
 		if err != nil {
 			utils.Log.Error(err)
 			return err
@@ -172,8 +165,14 @@ mesheryctl perf result saturday-profile --view
 		}
 
 		if len(results) == 0 {
-			utils.Log.Info("No test results to display")
-			return nil
+			// Only the human-readable path short-circuits. With -o json/yaml an empty
+			// list is still a valid document, so fall through to the formatter.
+			if outputFormatFlag == "" {
+				utils.Log.Info("No test results to display")
+				return nil
+			}
+			// A nil slice would serialise as null rather than [].
+			results = []models.PerformanceResult{}
 		}
 
 		// get performance results in format of string arrays and resultStruct

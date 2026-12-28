@@ -45,7 +45,7 @@ func TestImportAndViewDesignSummary(t *testing.T) {
 	page := map[string]any{"patterns": []any{design}, "totalCount": 1}
 	httpmock.RegisterResponder("GET", base+"?populate=pattern_file&pagesize=10000", httpmock.NewJsonResponderOrPanic(http.StatusOK, page))
 	httpmock.RegisterResponder("GET", base+"/"+id, httpmock.NewJsonResponderOrPanic(http.StatusOK, design))
-	httpmock.RegisterResponder("GET", base+"?populate=pattern_file&search=sample", httpmock.NewJsonResponderOrPanic(http.StatusOK, page))
+	httpmock.RegisterResponder("GET", base+"?page=0&pagesize=10000&populate=pattern_file&search=sample", httpmock.NewJsonResponderOrPanic(http.StatusOK, page))
 
 	for _, tc := range []struct {
 		name   string

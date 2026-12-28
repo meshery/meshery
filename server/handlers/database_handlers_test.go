@@ -230,6 +230,72 @@ func TestGetSystemDatabase_Ordering(t *testing.T) {
 	}
 }
 
+// TestGetSystemDatabase_PageSizeReportsReturnedTables is the regression
+// test for pageSize misreporting the size of the returned page: with
+// pageSize=all the handler reported 0 (the no-limit sentinel), and on a
+// partial last page or with an oversized pageSize it reported the
+// requested limit instead of the number of tables actually returned.
+// pageSize must always equal len(tables) in the response.
+func TestGetSystemDatabase_PageSizeReportsReturnedTables(t *testing.T) {
+	h := &Handler{
+		config:    &models.HandlerConfig{},
+		log:       newTestLogger(t),
+		dbHandler: newSystemDatabaseTestDB(t),
+	}
+
+	tests := []struct {
+		name             string
+		query            string
+		expectedTables   int
+		expectedPageSize int
+	}{
+		{
+			name:             "pageSize=all reports every returned table, not 0",
+			query:            "?search=test_&pageSize=all",
+			expectedTables:   3,
+			expectedPageSize: 3,
+		},
+		{
+			name:             "oversized pageSize reports tables returned, not the requested limit",
+			query:            "?search=test_&pageSize=25",
+			expectedTables:   3,
+			expectedPageSize: 3,
+		},
+		{
+			name:             "partial last page reports remaining tables",
+			query:            "?search=test_&page=1&pageSize=2",
+			expectedTables:   1,
+			expectedPageSize: 1,
+		},
+		{
+			name:             "full page still reports the requested page size",
+			query:            "?search=test_&page=0&pageSize=2",
+			expectedTables:   2,
+			expectedPageSize: 2,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodGet, "/api/system/database"+tc.query, nil)
+			rw := httptest.NewRecorder()
+
+			h.GetSystemDatabase(rw, req, nil, nil, nil)
+
+			require.Equal(t, http.StatusOK, rw.Code, rw.Body.String())
+
+			var summary system.SystemDatabaseSummary
+			require.NoError(t, json.Unmarshal(rw.Body.Bytes(), &summary))
+
+			assert.Len(t, summary.Tables, tc.expectedTables)
+			assert.Equal(t, tc.expectedPageSize, summary.PageSize,
+				"pageSize must equal the number of tables returned for query %s", tc.query)
+			assert.Equal(t, len(summary.Tables), summary.PageSize)
+			assert.Equal(t, 3, summary.TotalTables)
+		})
+	}
+}
+
 // resetAuthProvider is a remote provider for the reset authorization tests.
 // It records whether the handler reached the database persister, so a denied
 // reset can be shown never to have touched the database.
@@ -531,4 +597,92 @@ func TestAdminActionPredicates_PanickingProviderFailsClosed(t *testing.T) {
 	var typedNilLocal *models.DefaultLocalProvider
 	assert.False(t, CanResetSystemDatabase(admin, typedNilLocal), "typed-nil local provider is not exempt")
 	assert.False(t, CanFlushMeshSyncData(admin, typedNilLocal), "typed-nil local provider is not exempt")
+}
+
+func TestGetSystemDatabase_NilGuards(t *testing.T) {
+	t.Run("nil handler receiver returns 500 without panicking", func(t *testing.T) {
+		var h *Handler
+		req := httptest.NewRequest(http.MethodGet, "/api/system/database", nil)
+		w := httptest.NewRecorder()
+
+		h.GetSystemDatabase(w, req, nil, nil, nil)
+
+		if w.Code != http.StatusInternalServerError {
+			t.Fatalf("Expected status %d, got %d", http.StatusInternalServerError, w.Code)
+		}
+	})
+
+	t.Run("nil dbHandler returns 500 without panicking", func(t *testing.T) {
+		h := &Handler{}
+		req := httptest.NewRequest(http.MethodGet, "/api/system/database", nil)
+		w := httptest.NewRecorder()
+
+		h.GetSystemDatabase(w, req, nil, nil, nil)
+
+		if w.Code != http.StatusInternalServerError {
+			t.Fatalf("Expected status %d, got %d", http.StatusInternalServerError, w.Code)
+		}
+	})
+
+	t.Run("nil dbHandler.DB returns 500 without panicking", func(t *testing.T) {
+		h := &Handler{dbHandler: &database.Handler{}}
+		req := httptest.NewRequest(http.MethodGet, "/api/system/database", nil)
+		w := httptest.NewRecorder()
+
+		h.GetSystemDatabase(w, req, nil, nil, nil)
+
+		if w.Code != http.StatusInternalServerError {
+			t.Fatalf("Expected status %d, got %d", http.StatusInternalServerError, w.Code)
+		}
+	})
+
+	t.Run("nil request returns 400 without panicking", func(t *testing.T) {
+		h := &Handler{dbHandler: newSystemDatabaseTestDB(t)}
+		w := httptest.NewRecorder()
+
+		h.GetSystemDatabase(w, nil, nil, nil, nil)
+
+		if w.Code != http.StatusBadRequest {
+			t.Fatalf("Expected status %d, got %d", http.StatusBadRequest, w.Code)
+		}
+	})
+
+	t.Run("request with nil URL returns 400 without panicking", func(t *testing.T) {
+		h := &Handler{dbHandler: newSystemDatabaseTestDB(t)}
+		w := httptest.NewRecorder()
+
+		h.GetSystemDatabase(w, &http.Request{}, nil, nil, nil)
+
+		if w.Code != http.StatusBadRequest {
+			t.Fatalf("Expected status %d, got %d", http.StatusBadRequest, w.Code)
+		}
+	})
+
+	t.Run("nil logger with failing ResponseWriter does not panic", func(t *testing.T) {
+		h := &Handler{dbHandler: newSystemDatabaseTestDB(t)}
+		req := httptest.NewRequest(http.MethodGet, "/api/system/database", nil)
+		w := &failingDBResponseWriter{header: make(http.Header)}
+
+		h.GetSystemDatabase(w, req, nil, nil, nil)
+
+		if w.writes < 1 {
+			t.Fatalf("Expected handler to attempt writing the response body at least once, got %d writes", w.writes)
+		}
+	})
+}
+
+type failingDBResponseWriter struct {
+	header http.Header
+	writes int
+}
+
+func (f *failingDBResponseWriter) Header() http.Header {
+	return f.header
+}
+
+func (f *failingDBResponseWriter) WriteHeader(int) {}
+
+func (f *failingDBResponseWriter) Write(_ []byte) (int, error) {
+	f.writes++
+	return 0, http.ErrHandlerTimeout
 }
