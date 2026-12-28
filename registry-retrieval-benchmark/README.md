@@ -120,8 +120,9 @@ It needs Python 3.9+, PyYAML and git, and its tests run with
 `python3 -m unittest discover -s registry-retrieval-benchmark/tests`. On
 the pinned commit the normalized files come out byte-identical, and
 `snapshot.json` keeps its ID and `extracted_at`; only `exclusion_recheck_at`
-changes. Re-pinning to another commit requires `--expect-commit`. The
-exclusion recheck details go to the git-ignored `data/raw/`.
+changes. With `MESHERY_PINNED_CHECKOUT=<pinned-worktree>` set, the tests
+check that too. Re-pinning to another commit requires `--expect-commit`.
+The exclusion recheck details go to the git-ignored `data/raw/`.
 
 ## Provenance and planned layout
 

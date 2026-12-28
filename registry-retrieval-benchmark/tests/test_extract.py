@@ -2,6 +2,8 @@
 import contextlib
 import io
 import json
+import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -13,6 +15,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "tools"))
 import extract  # noqa: E402
 
 MODEL = "models/demo/v1.0.0/v1.0.0"
+PINNED_CHECKOUT = os.environ.get("MESHERY_PINNED_CHECKOUT")
 
 
 def write(path: Path, obj) -> None:
@@ -216,6 +219,21 @@ class ExtractTests(unittest.TestCase):
             git(self.src, "clean", "-fdxq")
         self.run_extract()
 
+    def test_failed_write_leaves_the_previous_outputs(self):
+        with mock.patch.object(extract, "utc_now", side_effect=["2026-01-01T00:00:00Z", "2026-01-02T00:00:00Z"]):
+            self.run_extract()
+            before = {p: p.read_bytes() for p in (self.out / "data").rglob("*") if p.is_file()}
+            write_text = Path.write_text
+
+            def full_disk_at_relationships(path, *args, **kwargs):
+                if "relationships.jsonl" in path.name:
+                    raise OSError("No space left on device")
+                return write_text(path, *args, **kwargs)
+
+            with mock.patch.object(Path, "write_text", full_disk_at_relationships), self.assertRaises(OSError):
+                self.run_extract()
+        self.assertEqual(before, {p: p.read_bytes() for p in (self.out / "data").rglob("*") if p.is_file()})
+
     def assert_refused_mid_run(self, change):
         """Apply `change` to the checkout while the extractor is reading it: the run must stop before writing."""
         recheck = extract.recheck_exclusions
@@ -238,6 +256,29 @@ class ExtractTests(unittest.TestCase):
             git(self.src, "commit", "-qm", "moved on")
 
         self.assert_refused_mid_run(commit_more)
+
+
+@unittest.skipUnless(PINNED_CHECKOUT, "set MESHERY_PINNED_CHECKOUT to a clean meshery checkout at the pinned commit")
+class PinnedCheckoutTests(unittest.TestCase):
+    """The committed data, rebuilt from the pinned checkout: normalized files byte for byte, the snapshot apart
+    from its recheck time."""
+
+    def test_reproduces_the_committed_data(self):
+        bench = extract.BENCH_DIR
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp)
+            shutil.copytree(bench / "config", out / "config")
+            (out / "data").mkdir()
+            shutil.copy(bench / "data/snapshot.json", out / "data/snapshot.json")
+            with contextlib.redirect_stdout(io.StringIO()):
+                extract.extract(Path(PINNED_CHECKOUT), out, out / "config/selection.yaml",
+                                out / "config/exclusions.yaml")
+            for name in ("models.jsonl", "components.jsonl", "relationships.jsonl"):
+                self.assertEqual((out / "data/normalized" / name).read_bytes(),
+                                 (bench / "data/normalized" / name).read_bytes(), name)
+            new, old = (json.loads((d / "data/snapshot.json").read_text(encoding="utf-8")) for d in (out, bench))
+        del new["exclusion_recheck_at"], old["exclusion_recheck_at"]
+        self.assertEqual(new, old)
 
 
 if __name__ == "__main__":

@@ -70,9 +70,12 @@ Relationship and from binding `match` blocks; 0.1.0 read only `from`
 mutators and `to` mutated paths. It also marks a Relationship that passes
 every other check ineligible (`no_mutator_mutated_pair`) when the engine
 policy for its type at the pinned commit (`server/policies`) can never
-identify or patch it: edge non-binding and hierarchical inventory
-Relationships need a `patch` mutatorRef on one side and a mutatedRef on
-the other, and edge binding ones need that or a `match` block.
+patch it: edge non-binding and hierarchical inventory Relationships need a
+`patch` mutatorRef on one side and a mutatedRef on the other, and edge
+binding ones need that or a `match` block in which an item with a
+mutatorRef pairs with one on the other side that has a mutatedRef. The
+engine can still identify a binding whose `match` refs all sit on one
+side, but it never patches one.
 
 That reclassified eight kubernetes Relationships, none expected in any
 intent, so `relationships_eligible` went from 153 to 145:

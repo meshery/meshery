@@ -15,6 +15,7 @@ import argparse
 import datetime as dt
 import hashlib
 import json
+import os
 import re
 import subprocess
 import sys
@@ -59,16 +60,28 @@ def load_yaml(p: Path):
     return yaml.safe_load(raw), sha256_bytes(raw)
 
 
-def write_json(p: Path, obj) -> None:
-    p.parent.mkdir(parents=True, exist_ok=True)
-    p.write_text(json.dumps(obj, indent=2, sort_keys=True, ensure_ascii=False) + "\n", encoding="utf-8")
+def json_text(obj) -> str:
+    return json.dumps(obj, indent=2, sort_keys=True, ensure_ascii=False) + "\n"
 
 
-def write_jsonl(p: Path, rows) -> None:
-    p.parent.mkdir(parents=True, exist_ok=True)
-    with open(p, "w", encoding="utf-8") as f:
-        for r in rows:
-            f.write(json.dumps(r, sort_keys=True, ensure_ascii=False) + "\n")
+def jsonl_text(rows) -> str:
+    return "".join(json.dumps(r, sort_keys=True, ensure_ascii=False) + "\n" for r in rows)
+
+
+def publish(files: list) -> None:
+    """Write every (path, text) to a temporary file next to its path, then move them into place in order, so
+    a failed write leaves the existing outputs untouched. Callers put snapshot.json last."""
+    staged = []
+    try:
+        for path, text in files:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            staged.append((path.with_name(f".{path.name}.tmp"), path))
+            staged[-1][0].write_text(text, encoding="utf-8")
+        for tmp, path in staged:
+            os.replace(tmp, path)
+    finally:
+        for tmp, _ in staged:
+            tmp.unlink(missing_ok=True)
 
 
 def git(src: Path, *args: str) -> str:
@@ -234,9 +247,11 @@ def parse_relationship(r: dict) -> dict:
 
 
 def engine_cannot_pair(parsed: dict) -> bool:
-    """True when the engine policy for this type (server/policies at the pinned commit) can neither
-    identify nor patch it. Edge non-binding and hierarchical parent/inventory need a `patch` mutatorRef
-    on one side and a mutatedRef on the other; edge binding needs that or a `match` block."""
+    """True when the engine policy for this type (server/policies at the pinned commit) can never patch it.
+    Edge non-binding and hierarchical parent/inventory need a `patch` mutatorRef on one side and a mutatedRef
+    on the other; edge binding needs that or a `match` block in which an item with a mutatorRef pairs with
+    one on the other side that has a mutatedRef. The engine can still identify a binding whose `match` refs
+    all sit on one side, but it never patches one."""
     k, t, sub = ((parsed.get(x) or "").lower() for x in ("kind", "type", "sub_type"))
     if (k, t) == ("edge", "non-binding") or (k, t, sub) == ("hierarchical", "parent", "inventory"):
         return not parsed["has_resolvable_pair"]
@@ -447,7 +462,7 @@ def extract(src: Path, out: Path, config: Path, exclusions: Path, expect_commit=
         if extra:
             r["ineligible_reasons"] = sorted(set(r["ineligible_reasons"] + extra))
             r["eligible_for_expected"] = False
-    # Last, and only for definitions that pass every check above: the engine can never act on it.
+    # Last, and only for definitions that pass every check above: the engine can never patch it.
     for r in rel_rows:
         if not r["ineligible_reasons"] and engine_cannot_pair(parsed_by_key[r["entity_key"]]):
             r["ineligible_reasons"] = ["no_mutator_mutated_pair"]
@@ -460,11 +475,6 @@ def extract(src: Path, out: Path, config: Path, exclusions: Path, expect_commit=
     # Everything above was read from disk; make sure it still matches the commit it is labelled with.
     if git(src, "rev-parse", "HEAD").strip() != commit or local_changes(src):
         die(f"{src} changed while it was being read; nothing was written, run the extraction again")
-    write_json(out / "data/raw/exclusion_recheck.json",
-               {"checked_at": now, "git_commit": commit, "tool_version": TOOL_VERSION, "entries": recheck})
-    write_jsonl(out / "data/normalized/models.jsonl", model_rows)
-    write_jsonl(out / "data/normalized/components.jsonl", comp_rows)
-    write_jsonl(out / "data/normalized/relationships.jsonl", rel_rows)
     ineligible = [r for r in rel_rows if not r["eligible_for_expected"]]
     snapshot = {
         "snapshot_id": snapshot_id, "source": "meshery/meshery working tree, models/ directory",
@@ -485,7 +495,12 @@ def extract(src: Path, out: Path, config: Path, exclusions: Path, expect_commit=
         "skipped_files": skipped,
         "nonstandard_file_names": [r["source_path"] for r in rel_rows + comp_rows if not r["file_name_clean"]],
     }
-    write_json(snap_path, snapshot)
+    publish([(out / "data/raw/exclusion_recheck.json", json_text(
+                 {"checked_at": now, "git_commit": commit, "tool_version": TOOL_VERSION, "entries": recheck})),
+             (out / "data/normalized/models.jsonl", jsonl_text(model_rows)),
+             (out / "data/normalized/components.jsonl", jsonl_text(comp_rows)),
+             (out / "data/normalized/relationships.jsonl", jsonl_text(rel_rows)),
+             (snap_path, json_text(snapshot))])
 
     print(f"snapshot {snapshot_id}, commit {commit[:10]} ({commit_date})")
     for m in model_rows:
