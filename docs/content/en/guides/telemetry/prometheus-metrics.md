@@ -15,7 +15,7 @@ expression, and save it as a panel in your grid.
 
 - A registered **Prometheus**
   [Connection]({{< ref "concepts/logical/connections/index.md" >}})
-  in the **Connected** or **Registered** state. Add a
+  in the **Connected** state. Add a
   [Credential]({{< ref "concepts/logical/credentials.md" >}})
   if your Prometheus requires authentication. See
   [Telemetry prerequisites]({{< ref "guides/telemetry/_index.md" >}}).

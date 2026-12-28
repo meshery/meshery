@@ -33,7 +33,7 @@ Before using Telemetry, register at least one Grafana or Prometheus connection:
 1. Create a [Credential]({{< ref "concepts/logical/credentials.md" >}}) holding your Grafana API key / service-account token, or your Prometheus token (if your Prometheus requires authentication).
 2. [Register the connection]({{< ref "guides/infrastructure-management/registering-a-connection.md" >}}) of kind **Grafana** or **Prometheus**, pointing at the instance URL and selecting the credential.
 
-Once a connection reaches the **Connected** or **Registered** state, it becomes selectable in the Telemetry connection picker. If Charts or Metrics cannot load the connection list, select **Retry** to request it again.
+A connection must be in the **Connected** state to be used by Telemetry (non-connected connections, such as **Registered**, **Disconnected**, or **Maintenance**, are rejected). If Charts or Metrics cannot load the connection list, select **Retry** to request it again.
 
 ## Shared controls
 
