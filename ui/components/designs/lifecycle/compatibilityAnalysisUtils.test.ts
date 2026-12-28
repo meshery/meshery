@@ -101,6 +101,104 @@ describe('compatibilityAnalysisUtils', () => {
       expect(fix).toContain('quota');
     });
 
+    it.each([
+      [
+        'quota',
+        '[Status Code: 403] pods "web" is forbidden: exceeded quota: compute-quota, requested: requests.cpu=2, used: requests.cpu=3, limited: requests.cpu=4',
+      ],
+      [
+        'uncovered quota',
+        '[Status Code: 403] pods "web" is forbidden: insufficient quota to consume: requests.cpu',
+      ],
+      [
+        'LimitRange maximum request',
+        '[Status Code: 403] persistentvolumeclaims "data" is forbidden: maximum storage usage per PersistentVolumeClaim is 1Gi, but request is 2Gi',
+      ],
+    ])('detects a Kubernetes %s rejection before namespace/forbidden check', (_, message) => {
+      const fix = generatePossibleFix(message, 'Pod', 'prod-cluster');
+      expect(fix).toContain('quota exceeded on prod-cluster');
+      expect(fix).not.toContain('target namespace may be missing');
+    });
+
+    it.each([
+      [
+        'request below the minimum',
+        'pods "web" is forbidden: minimum cpu usage per Container is 100m, but request is 50m',
+      ],
+      [
+        'limit above the maximum',
+        'pods "web" is forbidden: maximum cpu usage per Container is 1, but limit is 2',
+      ],
+      [
+        'missing request for a minimum',
+        'pods "web" is forbidden: minimum cpu usage per Container is 100m.  No request is specified',
+      ],
+      [
+        'missing limit for a maximum',
+        'pods "web" is forbidden: maximum cpu usage per Container is 1.  No limit is specified',
+      ],
+      [
+        'missing value required by a quota',
+        'pods "web" is forbidden: failed quota: compute-quota: must specify limits.cpu for: web',
+      ],
+      [
+        'limit to request ratio above the maximum',
+        'pods "web" is forbidden: cpu max limit to request ratio per Container is 2, but provided ratio is 4.000000',
+      ],
+      [
+        'combination of minimum and maximum violations',
+        'pods "web" is forbidden: [maximum cpu usage per Container is 1, but limit is 2, minimum memory usage per Container is 64Mi, but request is 32Mi]',
+      ],
+    ])('advises setting or adjusting requests and limits for a %s', (_, message) => {
+      expect(generatePossibleFix(`[Status Code: 403] ${message}`, 'Pod', 'prod-cluster')).toBe(
+        'The resource requests or limits do not satisfy the ResourceQuota or LimitRange on prod-cluster. Set or adjust them to the values required by the error.',
+      );
+    });
+
+    it.each(['crdb-0', 'immutable-app'])(
+      'detects quota and LimitRange rejections for a pod named "%s"',
+      (name) => {
+        expect(
+          generatePossibleFix(
+            `[Status Code: 403] pods "${name}" is forbidden: exceeded quota: compute-quota, requested: requests.cpu=2, used: requests.cpu=3, limited: requests.cpu=4`,
+            'Pod',
+            'prod-cluster',
+          ),
+        ).toContain('quota exceeded on prod-cluster');
+        expect(
+          generatePossibleFix(
+            `[Status Code: 403] pods "${name}" is forbidden: maximum cpu usage per Container is 1, but limit is 2`,
+            'Pod',
+            'prod-cluster',
+          ),
+        ).toContain('Set or adjust them to the values required by the error');
+      },
+    );
+
+    it('keeps namespace guidance for other forbidden errors', () => {
+      const fix = generatePossibleFix(
+        'pods is forbidden: User "dev" cannot create resource "pods" in API group "" in the namespace "limits"',
+        'Pod',
+        'prod-cluster',
+      );
+      expect(fix).toContain('target namespace may be missing or unauthorized');
+    });
+
+    it.each([
+      'exceeded quota: compute-quota, requested: limits.cpu=2, used: limits.cpu=4, limited: limits.cpu=4',
+      'minimum cpu usage per Container is 100m, but request is 50m',
+    ])(
+      'keeps namespace guidance when the default namespace fallback rejects with "%s"',
+      (reason) => {
+        const fix = generatePossibleFix(
+          `[Status Code: 403] namespace "staging" declared by this design does not exist on the cluster, so the dry-run was retried and rejected in namespace "default": pods "web" is forbidden: ${reason}`,
+          'Pod',
+          'prod-cluster',
+        );
+        expect(fix).toContain('target namespace may be missing or unauthorized');
+      },
+    );
+
     it('detects immutable field errors before namespace/forbidden check', () => {
       const fix = generatePossibleFix(
         'forbidden: field is immutable: spec.clusterIP',
