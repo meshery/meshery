@@ -487,7 +487,7 @@ func TestDryRunPreservesFailureCausesOverHTTP(t *testing.T) {
 				Code:     http.StatusForbidden,
 			},
 			want: []patterncore.DryRunFailureCause{
-				{Type: "Failure", FieldPath: "unknown", Message: "denied"},
+				{Type: string(metav1.StatusReasonForbidden), FieldPath: "unknown", Message: "denied"},
 			},
 		},
 		{
@@ -501,7 +501,7 @@ func TestDryRunPreservesFailureCausesOverHTTP(t *testing.T) {
 				Details:  &metav1.StatusDetails{Causes: []metav1.StatusCause{}},
 			},
 			want: []patterncore.DryRunFailureCause{
-				{Type: "Failure", FieldPath: "unknown"},
+				{Type: string(metav1.StatusReasonInvalid), FieldPath: "unknown"},
 			},
 		},
 	}
@@ -810,6 +810,8 @@ func TestParseDryRunFailure(t *testing.T) {
 		}},
 		{"no details", map[string]interface{}{"status": "Failure", "message": "denied", "code": 403},
 			[]patterncore.DryRunFailureCause{{Type: "Failure", FieldPath: "unknown", Message: "denied"}}},
+		{"no details but a reason", map[string]interface{}{"status": "Failure", "reason": "Forbidden", "message": "denied", "code": 403},
+			[]patterncore.DryRunFailureCause{{Type: "Forbidden", FieldPath: "unknown", Message: "denied"}}},
 		{"empty causes", map[string]interface{}{"status": "Failure", "details": map[string]interface{}{"causes": []interface{}{}}},
 			[]patterncore.DryRunFailureCause{{Type: "Failure", FieldPath: "unknown"}}},
 		{"empty cause message preserves field name", map[string]interface{}{
