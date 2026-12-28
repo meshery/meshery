@@ -82,3 +82,56 @@ func TestRemoteProviderGetMesheryPatternKeepsProviderStatus(t *testing.T) {
 		})
 	}
 }
+
+// TestRemoteProviderGetMesheryPatternKeepsProviderRetryAfter pins that a remote
+// 429 keeps the backend's Retry-After on the error, so the design view handler
+// forwards the backend's delay instead of the default.
+func TestRemoteProviderGetMesheryPatternKeepsProviderRetryAfter(t *testing.T) {
+	const patternID = "11111111-1111-1111-1111-111111111111"
+
+	cases := []struct {
+		name       string
+		body       string
+		retryAfter string
+		wantDelay  string
+		wantOK     bool
+	}{
+		{name: "rate limited with a body", body: `{"error":"slow down"}`, retryAfter: "7", wantDelay: "7", wantOK: true},
+		{name: "rate limited without a body", retryAfter: "7", wantDelay: "7", wantOK: true},
+		{name: "rate limited without a delay", body: `{"error":"slow down"}`},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				if tc.retryAfter != "" {
+					w.Header().Set("Retry-After", tc.retryAfter)
+				}
+				w.WriteHeader(http.StatusTooManyRequests)
+				_, _ = w.Write([]byte(tc.body))
+			}))
+			defer server.Close()
+
+			remote := newTestRemoteProvider(t, server.URL)
+			remote.Capabilities = Capabilities{{Feature: PersistMesheryPatterns, Endpoint: "/api/content/patterns"}}
+
+			req := httptest.NewRequest(http.MethodGet, "/api/pattern/x", nil)
+			req.AddCookie(&http.Cookie{Name: TokenCookieName, Value: "token"})
+
+			body, err := remote.GetMesheryPattern(req, patternID, "false")
+			if err == nil {
+				t.Fatal("expected an error for a remote 429")
+			}
+			if got := httputil.StatusForProviderError(err, http.StatusInternalServerError); got != http.StatusTooManyRequests {
+				t.Errorf("error maps to status %d, want 429 (err: %v)", got, err)
+			}
+			if string(body) != tc.body {
+				t.Errorf("body = %q, want %q", body, tc.body)
+			}
+			delay, ok := httputil.ProviderRetryAfterSeconds(err)
+			if ok != tc.wantOK || delay != tc.wantDelay {
+				t.Errorf("retry after = %q (%v), want %q (%v)", delay, ok, tc.wantDelay, tc.wantOK)
+			}
+		})
+	}
+}

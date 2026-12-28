@@ -3476,12 +3476,20 @@ func (l *RemoteProvider) GetMesheryPattern(req *http.Request, patternID string, 
 	}
 
 	// Keep the backend's status on the error, so a design it reports missing
-	// is answered 404, as the local provider answers it.
+	// is answered 404, as the local provider answers it. A 429 also keeps the
+	// backend's Retry-After, so the handler forwards its delay, not the default.
+	withProviderMetadata := func(e error) error {
+		e = httputil.WithProviderStatus(e, resp.StatusCode)
+		if resp.StatusCode == http.StatusTooManyRequests {
+			e = httputil.WithProviderRetryAfter(e, resp.Header.Get("Retry-After"))
+		}
+		return e
+	}
 	if string(bdr) != "null" && string(bdr) != "" {
-		return bdr, httputil.WithProviderStatus(errors.New(string(bdr)), resp.StatusCode)
+		return bdr, withProviderMetadata(errors.New(string(bdr)))
 	}
 
-	err = httputil.WithProviderStatus(fmt.Errorf("failed to get the design with id %s: %s", patternID, bdr), resp.StatusCode)
+	err = withProviderMetadata(fmt.Errorf("failed to get the design with id %s: %s", patternID, bdr))
 	l.Log.Error(err)
 	return bdr, err
 }
