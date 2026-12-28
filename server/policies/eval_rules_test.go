@@ -1755,6 +1755,41 @@ func TestEdgeBindingHomji_MixedSubjectsAndMultiSACleanup(t *testing.T) {
 	if !reflect.DeepEqual(targets[0], []int{0, 1}) || !reflect.DeepEqual(targets[1], []int{0, 1}) {
 		t.Fatalf("multi-valued wildcard reverse targets = %+v, want [0 1] for both fields", targets)
 	}
+
+	// #27330 review: defaulted ServiceAccount namespace also cleans up on non-subject destinations (e.g. configuration.metadata.namespace).
+	saEmptyNS := makeComp("ServiceAccount", "sa-empty", map[string]any{"metadata": map[string]any{"namespace": ""}})
+	dstDefault := makeComp("ConfigMap", "cm-default", map[string]any{"metadata": map[string]any{"namespace": "default"}})
+	dstProd := makeComp("ConfigMap", "cm-prod", map[string]any{"metadata": map[string]any{"namespace": "prod"}})
+	nsPath := []string{"configuration", "metadata", "namespace"}
+	nonSubjDel := func(dstComp *component.ComponentDefinition) []PolicyAction {
+		rel := &relationship.RelationshipDefinition{
+			Selectors: &relationship.SelectorSet{{
+				Allow: relationship.Selector{
+					From: []relationship.SelectorItem{{
+						ID:   &saEmptyNS.ID,
+						Kind: &saKind,
+						Match: &relationship.MatchSelector{
+							From: &[]relationship.MatchSelectorItem{{ID: &saEmptyNS.ID, MutatorRef: &[][]string{nsPath}}},
+							To:   &[]relationship.MatchSelectorItem{{ID: &dstComp.ID, MutatedRef: &[][]string{nsPath}}},
+						},
+					}},
+					To: []relationship.SelectorItem{{ID: &dstComp.ID}},
+				},
+			}},
+		}
+		setRelStatus(rel, StatusDeleted)
+		design := &pattern.PatternFile{
+			Components:    []*component.ComponentDefinition{saEmptyNS, dstComp},
+			Relationships: []*relationship.RelationshipDefinition{rel},
+		}
+		return patchBindingMatchFields(rel, design)
+	}
+	if acts := nonSubjDel(dstDefault); len(acts) != 1 || !reflect.DeepEqual(acts[0].UpdatePath, nsPath) {
+		t.Fatalf("non-subject defaulted namespace cleanup = %+v, want 1 action on %v", acts, nsPath)
+	}
+	if acts := nonSubjDel(dstProd); len(acts) != 0 {
+		t.Fatalf("non-subject mismatched namespace should not clean up, got %+v", acts)
+	}
 }
 
 func TestRelationshipsAreSame_NilVsEmptyMatchSelector(t *testing.T) {

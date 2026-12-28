@@ -163,11 +163,18 @@ func patchBindingMatchFieldsForSelector(match *relationship.MatchSelector, _ *co
 						if !matchesAnyMutatorValue(oldValue, resolvedMutatorPaths, matchComp, design) {
 							raw := selectMutatorValue(resolvedMutatorPaths, j, len(resolvedMutatedPaths), matchComp, design)
 							defNS := defaultServiceAccountSourceNS(raw, matchComp, origMutatorPath)
-							if deepEqual(raw, defNS) || oldValue == nil || len(mutatedPath) != 4 {
+							if deepEqual(raw, defNS) || oldValue == nil {
 								continue
 							}
-							idx, err := strconv.Atoi(mutatedPath[2])
-							if err != nil || !deepEqual(legacyRoleBindingSubjectNS(oldValue, otherComp, mutatedPath, idx, design), defNS) {
+							cmpOld := oldValue
+							if len(mutatedPath) == 4 && mutatedPath[0] == "configuration" && mutatedPath[1] == "subjects" && mutatedPath[3] == "namespace" {
+								idx, err := strconv.Atoi(mutatedPath[2])
+								if err != nil {
+									continue
+								}
+								cmpOld = legacyRoleBindingSubjectNS(oldValue, otherComp, mutatedPath, idx, design)
+							}
+							if !deepEqual(cmpOld, defNS) {
 								continue
 							}
 						}
