@@ -680,7 +680,17 @@ func (cp *ConnectionPersister) UpdateConnectionMetadataFieldIfConnected(connecti
 			return true, &updatedConnection, nil
 		}
 	}
-	return false, nil, ErrDBPut(errors.New("connection metadata update conflicted with a concurrent connection update"))
+	current := connections.Connection{}
+	if err := cp.DB.Model(&current).Where("id = ? AND deleted_at IS NULL", connectionID).First(&current).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return false, nil, ErrResultNotFound(err)
+		}
+		return false, nil, ErrDBRead(err)
+	}
+	if current.Status != connections.CONNECTED {
+		return false, &current, nil
+	}
+	return false, &current, ErrDBPut(errors.New("connection metadata update conflicted with a concurrent connection update"))
 }
 
 // UpdateConnectionByID persists updates to an existing connection while

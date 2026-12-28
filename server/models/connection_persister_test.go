@@ -1,6 +1,8 @@
 package models
 
 import (
+	"encoding/json"
+	"reflect"
 	"testing"
 	"time"
 
@@ -17,6 +19,20 @@ func TestUpdateConnectionMetadataFieldIfConnected(t *testing.T) {
 	db := newMigratedDB(t)
 	cp := &ConnectionPersister{DB: db}
 	provider := &DefaultLocalProvider{ConnectionPersister: cp}
+	assertPinnedBoards := func(t *testing.T, metadata core.Map, want []string) {
+		t.Helper()
+		raw, err := json.Marshal(metadata["pinnedBoards"])
+		if err != nil {
+			t.Fatalf("marshal pinnedBoards: %v", err)
+		}
+		var got []string
+		if err := json.Unmarshal(raw, &got); err != nil {
+			t.Fatalf("unmarshal pinnedBoards: %v", err)
+		}
+		if !reflect.DeepEqual(got, want) {
+			t.Fatalf("stored pinnedBoards = %v, want %v", got, want)
+		}
+	}
 
 	saved, err := cp.SaveConnection(&connections.Connection{
 		ID:       mustUUID(t),
@@ -43,9 +59,7 @@ func TestUpdateConnectionMetadataFieldIfConnected(t *testing.T) {
 	if stored.Metadata["url"] != "https://grafana.example" {
 		t.Fatalf("stored metadata url = %v, want preserved url", stored.Metadata["url"])
 	}
-	if _, ok := stored.Metadata["pinnedBoards"]; !ok {
-		t.Fatalf("stored metadata missing pinnedBoards: %v", stored.Metadata)
-	}
+	assertPinnedBoards(t, stored.Metadata, []string{"board-a"})
 
 	// A concurrent endpoint and credential change must survive the field save:
 	// the save updates only its own field on the latest stored metadata.
@@ -73,9 +87,7 @@ func TestUpdateConnectionMetadataFieldIfConnected(t *testing.T) {
 	if stored.CredentialID == nil || *stored.CredentialID != newCredential {
 		t.Fatalf("stored credential = %v, want latest credential %s", stored.CredentialID, newCredential)
 	}
-	if _, ok := stored.Metadata["pinnedBoards"]; !ok {
-		t.Fatalf("stored metadata missing updated pinnedBoards: %v", stored.Metadata)
-	}
+	assertPinnedBoards(t, stored.Metadata, []string{"board-b"})
 
 	if _, err := cp.UpdateConnectionStatusByID(saved.ID, connections.DISCONNECTED); err != nil {
 		t.Fatalf("disconnect connection: %v", err)
@@ -97,6 +109,7 @@ func TestUpdateConnectionMetadataFieldIfConnected(t *testing.T) {
 	if stored.Metadata["url"] != "https://grafana-new.example" {
 		t.Fatalf("stale metadata update changed stored url: %v", stored.Metadata)
 	}
+	assertPinnedBoards(t, stored.Metadata, []string{"board-b"})
 
 	if _, _, err := cp.UpdateConnectionMetadataFieldIfConnected(mustUUID(t), "pinnedBoards", []string{"board-a"}); mkerrors.GetCode(err) != ErrResultNotFoundCode {
 		t.Fatalf("unknown connection metadata update error code = %q, want %q (err: %v)", mkerrors.GetCode(err), ErrResultNotFoundCode, err)
