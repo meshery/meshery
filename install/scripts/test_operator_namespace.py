@@ -23,8 +23,11 @@ class OperatorNamespaceTest(unittest.TestCase):
                 docs = [doc for doc in yaml.safe_load_all(output) if doc]
                 for doc in docs:
                     meta = doc["metadata"]
-                    if "namespace" in meta:
-                        self.assertEqual(meta["namespace"], namespace, meta["name"])
+                    if doc["kind"] in {"ClusterRole", "ClusterRoleBinding"}:
+                        self.assertNotIn("namespace", meta, meta["name"])
+                    else:
+                        self.assertEqual(meta.get("namespace"), namespace,
+                                         f'{doc["kind"]}/{meta["name"]}')
                     for subject in doc.get("subjects", []):
                         if subject["kind"] == "ServiceAccount":
                             self.assertEqual(subject["namespace"], namespace, meta["name"])
