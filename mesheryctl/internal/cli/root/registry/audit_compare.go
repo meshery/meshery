@@ -1164,22 +1164,6 @@ func auditModelPublishText(repo map[string]interface{}) string {
 	return strconv.FormatBool(strings.EqualFold(strings.TrimSpace(status), "enabled"))
 }
 
-func auditRegistrantText(repo map[string]interface{}) string {
-	kind := auditJSONTextAt(repo, "registrant.kind")
-	switch strings.ToLower(strings.TrimSpace(kind)) {
-	case "artifacthub":
-		return "Artifact Hub"
-	case "github":
-		return "GitHub"
-	case "meshery":
-		return "meshery"
-	case "kubernetes":
-		return "Kubernetes"
-	default:
-		return kind
-	}
-}
-
 func auditModelSyncValues(repo map[string]interface{}) map[string]string {
 	values := map[string]string{
 		"modelDisplayName":  auditJSONTextAt(repo, "displayName"),
@@ -1195,7 +1179,6 @@ func auditModelSyncValues(repo map[string]interface{}) map[string]string {
 		"svgWhite":          auditJSONTextAt(repo, "metadata.svgWhite"),
 		"svgComplete":       auditJSONTextAt(repo, "metadata.svgComplete"),
 		"publishToRegistry": auditModelPublishText(repo),
-		"registrant":        auditRegistrantText(repo),
 	}
 	if isAnnotation, ok := auditBoolTextAt(repo, "metadata.isAnnotation"); ok {
 		values["isAnnotation"] = isAnnotation
@@ -1547,6 +1530,19 @@ func planAuditSync(src *auditSource, entries []auditEntry, modelsDir string) aud
 				uncovered = true
 				continue
 			}
+			if entry.Kind == auditKindModel && column == "registrant" {
+				// Component rows are scoped to the spreadsheet registrant that
+				// owns the model row. Rewriting only the model's registrant
+				// would orphan those component rows, so ownership transfer is
+				// intentionally excluded from one-way sync.
+				plan.Skipped = append(plan.Skipped, auditSyncSkip{
+					Kind: entry.Kind, Model: entry.Model, Name: entry.Name, Row: row.Row, Field: diff.Field,
+					Reason: "changing a model's registrant is not supported by one-way sync because component rows are scoped to the current registrant",
+				})
+				plan.Unresolved++
+				uncovered = true
+				continue
+			}
 			desired, ok := syncValues[column]
 			if !ok {
 				plan.Skipped = append(plan.Skipped, auditSyncSkip{
@@ -1606,17 +1602,19 @@ func planAuditSync(src *auditSource, entries []auditEntry, modelsDir string) aud
 				continue
 			}
 			update := auditSyncUpdate{
-				Kind:     entry.Kind,
-				Model:    entry.Model,
-				Name:     entry.Name,
-				Sheet:    sheet.Name,
-				Row:      row.Row,
-				Column:   auditColumnLetters(colIndex),
-				Cell:     auditCellReference(sheet.Name, row.Row, colIndex),
-				Field:    diff.Field,
-				Current:  current,
-				New:      desired,
-				colIndex: colIndex,
+				Kind:        entry.Kind,
+				Model:       entry.Model,
+				Name:        entry.Name,
+				Sheet:       sheet.Name,
+				Row:         row.Row,
+				Column:      auditColumnLetters(colIndex),
+				Cell:        auditCellReference(sheet.Name, row.Row, colIndex),
+				Field:       diff.Field,
+				Current:     current,
+				New:         desired,
+				colIndex:    colIndex,
+				columnName:  column,
+				snapshotRow: append([]string(nil), row.Cells...),
 			}
 			seenCells[cellKey] = len(plan.Updates)
 			plan.Updates = append(plan.Updates, update)

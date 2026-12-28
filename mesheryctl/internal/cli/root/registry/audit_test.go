@@ -1082,16 +1082,20 @@ func TestAuditSyncAppliesOneWayGitHubToSpreadsheetUpdates(t *testing.T) {
 	require.NotNil(t, report.Sync)
 	assert.Equal(t, auditSyncModeGitHubToSpreadsheet, report.Sync.Mode)
 	assert.True(t, report.Sync.Applied)
-	assert.Equal(t, 0, report.Sync.Unresolved)
-	assert.Empty(t, report.Sync.Skipped, "every drifted field in this fixture maps to a spreadsheet column")
+	require.Len(t, report.Sync.Skipped, 1, "model registrant changes must stay unresolved")
+	assert.Equal(t, "registrant.kind", report.Sync.Skipped[0].Field)
+	assert.Contains(t, report.Sync.Skipped[0].Reason, "registrant")
+	assert.Equal(t, 1, report.Sync.Unresolved)
 	assert.Equal(t, 1, writer.calls)
 	assert.Equal(t, "sheet-123", writer.spreadsheetID)
 	assert.Equal(t, report.Sync.Updates, writer.updates)
-	assert.False(t, report.unresolvedDrift(), "sync resolves all drift when all fields map to columns")
+	assert.True(t, report.unresolvedDrift(), "ownership drift remains unresolved after sync")
 	assert.Contains(t, output, `"mode": "github-to-spreadsheet"`)
 	assert.Contains(t, output, `"applied": true`)
 
 	updates := syncUpdatesByCell(report)
+	_, hasRegistrantUpdate := updates["'Models'!A3"]
+	assert.False(t, hasRegistrantUpdate, "sync must never rewrite the model registrant cell")
 	assertUpdate := func(cell, field, current, want string) auditSyncUpdate {
 		t.Helper()
 		update, ok := updates[cell]
@@ -1105,7 +1109,6 @@ func TestAuditSyncAppliesOneWayGitHubToSpreadsheetUpdates(t *testing.T) {
 	// Model sheet columns: A registrant, B modelDisplayName, D category,
 	// E subCategory, F description, G shape, H primaryColor, I secondaryColor,
 	// L svgColor, M svgWhite, N svgComplete, O isAnnotation, P publishToRegistry.
-	assertUpdate("'Models'!A3", "registrant.kind", "GitHub", "Artifact Hub")
 	assertUpdate("'Models'!B3", "displayName", "Alpha Model", "Repo Display")
 	assertUpdate("'Models'!D3", "category.name", "Uncategorized", "Observability")
 	assertUpdate("'Models'!E3", "subCategory", "Uncategorized", "Monitoring")
@@ -1974,4 +1977,159 @@ func TestAuditSyncRefusesComponentForUnpublishedModel(t *testing.T) {
 	assert.False(t, report.Sync.Applied)
 	assert.Empty(t, report.Sync.Updates)
 	assert.Equal(t, 0, writer.calls)
+}
+
+func auditTestLiveValues(sheet *auditSheet) [][]string {
+	values := [][]string{{"notes"}, append([]string(nil), sheet.Header...)}
+	for _, row := range sheet.Rows {
+		values = append(values, append([]string(nil), row.Cells...))
+	}
+	return values
+}
+
+func TestAuditSyncRefusesModelRegistrantTransfer(t *testing.T) {
+	fx := defaultAuditTestFixture(t)
+	fx.writeRepo("1.0.0")
+	modelPath := auditTestModelPath(fx.modelsDir, "alpha", "1.0.0")
+	model := readAuditTestJSON(t, modelPath)
+	auditTestNestedMap(t, model, "registrant")["kind"] = "artifacthub"
+	writeAuditTestJSON(t, modelPath, model)
+
+	writer := &fakeAuditSheetWriter{}
+	report, _, err := fx.runSync(t, writer, auditOptions{})
+	require.NoError(t, err)
+	require.NotNil(t, report.Sync)
+	assert.False(t, report.Sync.Applied)
+	assert.Empty(t, report.Sync.Updates)
+	assert.Equal(t, 0, writer.calls)
+	assert.True(t, report.unresolvedDrift())
+	require.Len(t, report.Sync.Skipped, 1)
+	assert.Equal(t, "registrant.kind", report.Sync.Skipped[0].Field)
+	assert.Contains(t, report.Sync.Skipped[0].Reason, "registrant")
+}
+
+func TestAuditSyncVerifiesLiveRowPreconditions(t *testing.T) {
+	newFixture := func() *auditTestFixture {
+		fx := defaultAuditTestFixture(t)
+		fx.writeRepo("1.0.0")
+		modelPath := auditTestModelPath(fx.modelsDir, "alpha", "1.0.0")
+		model := readAuditTestJSON(t, modelPath)
+		model["description"] = "Repo model description"
+		writeAuditTestJSON(t, modelPath, model)
+		return fx
+	}
+	installLiveReader := func(fx *auditTestFixture, mutate func(values [][]string)) {
+		fx.src.readSheetValues = func(_ context.Context, sheetName string) ([][]string, error) {
+			var sheet *auditSheet
+			switch sheetName {
+			case "Models":
+				sheet = fx.src.modelSheet
+			case "Components":
+				sheet = fx.src.componentSheet
+			case "Relationships":
+				sheet = fx.src.relationshipSheet
+			default:
+				return nil, errors.New("unexpected sheet " + sheetName)
+			}
+			values := auditTestLiveValues(sheet)
+			if mutate != nil {
+				mutate(values)
+			}
+			return values, nil
+		}
+	}
+
+	t.Run("unchanged live sheet applies", func(t *testing.T) {
+		fx := newFixture()
+		installLiveReader(fx, nil)
+		writer := &fakeAuditSheetWriter{}
+		report, _, err := fx.runSync(t, writer, auditOptions{})
+		require.NoError(t, err)
+		require.NotNil(t, report.Sync)
+		assert.True(t, report.Sync.Applied)
+		assert.Equal(t, 1, writer.calls)
+	})
+
+	t.Run("changed target cell refuses to overwrite", func(t *testing.T) {
+		fx := newFixture()
+		installLiveReader(fx, func(values [][]string) {
+			values[2][5] = "Concurrent description edit"
+		})
+		writer := &fakeAuditSheetWriter{}
+		report, _, err := fx.runSync(t, writer, auditOptions{})
+		require.Error(t, err)
+		assert.Nil(t, report)
+		assert.Contains(t, err.Error(), "changed from")
+		assert.Equal(t, 0, writer.calls)
+	})
+
+	t.Run("unrelated edit on target row refuses", func(t *testing.T) {
+		fx := newFixture()
+		installLiveReader(fx, func(values [][]string) {
+			values[2][1] = "Concurrent display edit"
+		})
+		writer := &fakeAuditSheetWriter{}
+		report, _, err := fx.runSync(t, writer, auditOptions{})
+		require.Error(t, err)
+		assert.Nil(t, report)
+		assert.Contains(t, err.Error(), "row 3 in the Models sheet changed")
+		assert.Equal(t, 0, writer.calls)
+	})
+
+	t.Run("moved row refuses", func(t *testing.T) {
+		fx := newFixture()
+		installLiveReader(fx, func(values [][]string) {
+			moved := append([]string(nil), values[2]...)
+			moved[0] = "other"
+			moved[1] = "moved"
+			values[2] = moved
+		})
+		writer := &fakeAuditSheetWriter{}
+		_, _, err := fx.runSync(t, writer, auditOptions{})
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "row 3 in the Models sheet changed")
+		assert.Equal(t, 0, writer.calls)
+	})
+}
+
+type failingAuditReportWriter struct{}
+
+func (failingAuditReportWriter) Write([]byte) (int, error) {
+	return 0, errors.New("report output closed")
+}
+
+func TestAuditRunIncludesCommittedSyncInOutputError(t *testing.T) {
+	fx := defaultAuditTestFixture(t)
+	fx.writeRepo("1.0.0")
+	modelPath := auditTestModelPath(fx.modelsDir, "alpha", "1.0.0")
+	model := readAuditTestJSON(t, modelPath)
+	model["description"] = "Repo model description"
+	writeAuditTestJSON(t, modelPath, model)
+
+	writer := &fakeAuditSheetWriter{}
+	opts := auditOptions{
+		SpreadsheetID:   "sheet-123",
+		SpreadsheetCred: "cred",
+		Input:           fx.modelsDir,
+		Format:          auditFormatJSON,
+		Sync:            true,
+	}
+	report, err := runAudit(context.Background(), opts, failingAuditReportWriter{}, auditDeps{
+		loadSource: func(_ context.Context, _ auditOptions) (*auditSource, error) {
+			src := *fx.src
+			src.origin = "spreadsheet:sheet-123"
+			src.spreadsheetID = "sheet-123"
+			src.writer = writer
+			return &src, nil
+		},
+	})
+	require.Error(t, err)
+	require.NotNil(t, report)
+	require.NotNil(t, report.Sync)
+	assert.True(t, report.Sync.Applied)
+	assert.Equal(t, 1, writer.calls)
+	assert.Contains(t, err.Error(), "spreadsheet updates were already applied")
+	assert.Contains(t, err.Error(), "committed sync result")
+	assert.Contains(t, err.Error(), "'Models'!F3")
+	assert.Contains(t, err.Error(), "Repo model description")
 }

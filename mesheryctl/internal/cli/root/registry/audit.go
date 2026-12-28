@@ -15,6 +15,7 @@
 package registry
 
 import (
+	"bytes"
 	"context"
 	"encoding/csv"
 	"encoding/json"
@@ -103,7 +104,9 @@ type auditSyncUpdate struct {
 	Current string `json:"current"`
 	New     string `json:"new"`
 
-	colIndex int
+	colIndex    int
+	columnName  string
+	snapshotRow []string
 }
 
 // auditSyncSkip records a drift entry that --sync cannot resolve on its own.
@@ -339,7 +342,7 @@ type sheetsAuditWriter struct {
 
 func (w *sheetsAuditWriter) UpdateCells(ctx context.Context, spreadsheetID string, updates []auditSyncUpdate) error {
 	if w == nil || w.srv == nil {
-		return errors.New("Google Sheets service is not initialized")
+		return errors.New("google sheets service is not initialized")
 	}
 	data := make([]*sheets.ValueRange, 0, len(updates))
 	for _, update := range updates {
@@ -378,6 +381,10 @@ type auditSource struct {
 	modelLookup        map[string]meshkitRegistryUtils.ModelCSV
 	componentLookup    map[string]meshkitRegistryUtils.ComponentCSV
 	relationshipLookup map[string]meshkitRegistryUtils.RelationshipCSV
+
+	// readSheetValues re-reads a live spreadsheet tab immediately before sync
+	// writes so updates are bound to the audited rows and cell values.
+	readSheetValues func(ctx context.Context, sheetName string) ([][]string, error)
 }
 
 func (s *auditSource) sheetFor(kind string) *auditSheet {
@@ -641,8 +648,24 @@ func loadAuditSourceFromDirectory(directory, modelFilter string) (*auditSource, 
 	return loadAuditSourceFromCSVPaths(origin, "", nil, modelPath, componentPath, relationshipPath, modelFilter)
 }
 
-func downloadSpreadsheetTabCSV(ctx context.Context, srv *sheets.Service, spreadsheetID, tab string) (string, error) {
+func fetchSpreadsheetTabValues(ctx context.Context, srv *sheets.Service, spreadsheetID, tab string) ([][]string, error) {
 	resp, err := srv.Spreadsheets.Values.Get(spreadsheetID, tab).Context(ctx).Do()
+	if err != nil {
+		return nil, err
+	}
+	values := make([][]string, len(resp.Values))
+	for i, row := range resp.Values {
+		record := make([]string, len(row))
+		for j, cell := range row {
+			record[j] = fmt.Sprint(cell)
+		}
+		values[i] = record
+	}
+	return values, nil
+}
+
+func downloadSpreadsheetTabCSV(ctx context.Context, srv *sheets.Service, spreadsheetID, tab string) (string, error) {
+	values, err := fetchSpreadsheetTabValues(ctx, srv, spreadsheetID, tab)
 	if err != nil {
 		return "", err
 	}
@@ -652,11 +675,7 @@ func downloadSpreadsheetTabCSV(ctx context.Context, srv *sheets.Service, spreads
 	}
 	path := file.Name()
 	w := csv.NewWriter(file)
-	for _, row := range resp.Values {
-		record := make([]string, len(row))
-		for i, cell := range row {
-			record[i] = fmt.Sprint(cell)
-		}
+	for _, record := range values {
 		if err := w.Write(record); err != nil {
 			_ = file.Close()
 			_ = os.Remove(path)
@@ -705,7 +724,7 @@ func loadAuditSourceFromSpreadsheet(ctx context.Context, opts auditOptions) (*au
 	if err != nil {
 		return nil, ErrAudit(err, "downloading the Models CSV")
 	}
-	defer os.Remove(modelCSVPath)
+	defer func() { _ = os.Remove(modelCSVPath) }()
 
 	modelHelper, err := meshkitRegistryUtils.NewModelCSVHelper(sheetURL, "Models", tabs.models, modelCSVPath)
 	if err != nil {
@@ -731,7 +750,7 @@ func loadAuditSourceFromSpreadsheet(ctx context.Context, opts auditOptions) (*au
 		return nil, ErrAudit(err, "parsing the Relationships CSV")
 	}
 
-	return buildAuditSource(
+	src, err := buildAuditSource(
 		"spreadsheet:"+opts.SpreadsheetID,
 		opts.SpreadsheetID,
 		&sheetsAuditWriter{srv: srv},
@@ -742,6 +761,13 @@ func loadAuditSourceFromSpreadsheet(ctx context.Context, opts auditOptions) (*au
 		componentHelper.CSVPath,
 		relationshipHelper.CSVPath,
 	)
+	if err != nil {
+		return nil, err
+	}
+	src.readSheetValues = func(ctx context.Context, sheetName string) ([][]string, error) {
+		return fetchSpreadsheetTabValues(ctx, srv, opts.SpreadsheetID, sheetName)
+	}
+	return src, nil
 }
 
 func loadAuditSourceFromCSVPaths(origin, spreadsheetID string, writer auditSheetWriter, modelPath, componentPath, relationshipPath, modelFilter string) (*auditSource, error) {
@@ -962,6 +988,90 @@ func summarizeAuditEntries(entries []auditEntry) auditSummary {
 	return summary
 }
 
+func auditRowChanged(snapshot, live []string) bool {
+	length := len(snapshot)
+	if len(live) > length {
+		length = len(live)
+	}
+	for i := 0; i < length; i++ {
+		var expected, actual string
+		if i < len(snapshot) {
+			expected = snapshot[i]
+		}
+		if i < len(live) {
+			actual = live[i]
+		}
+		if expected != actual {
+			return true
+		}
+	}
+	return false
+}
+
+// verifyAuditSyncPreconditions re-reads every sheet targeted by the sync plan
+// immediately before writing and refuses to proceed when a column moved, a row
+// shifted or disappeared, or any cell on a target row changed since the audit
+// snapshot. The Google Sheets values API has no conditional cell writes, so
+// this check narrows the window in which concurrent edits could be overwritten.
+func verifyAuditSyncPreconditions(ctx context.Context, src *auditSource, updates []auditSyncUpdate) error {
+	if src == nil || src.readSheetValues == nil || len(updates) == 0 {
+		return nil
+	}
+	updatesBySheet := make(map[string][]auditSyncUpdate)
+	var sheetOrder []string
+	for _, update := range updates {
+		if _, seen := updatesBySheet[update.Sheet]; !seen {
+			sheetOrder = append(sheetOrder, update.Sheet)
+		}
+		updatesBySheet[update.Sheet] = append(updatesBySheet[update.Sheet], update)
+	}
+	for _, sheetName := range sheetOrder {
+		rows, err := src.readSheetValues(ctx, sheetName)
+		if err != nil {
+			return fmt.Errorf("re-reading the %s sheet: %w", sheetName, err)
+		}
+		if len(rows) < 2 {
+			return fmt.Errorf("the %s sheet no longer has a header row; refusing to apply updates", sheetName)
+		}
+		header := rows[1]
+		for _, update := range updatesBySheet[sheetName] {
+			if update.colIndex < 0 || update.colIndex >= len(header) || normalizeAuditHeader(header[update.colIndex]) != normalizeAuditHeader(update.columnName) {
+				return fmt.Errorf("column %s in the %s sheet moved or changed since the audit; refusing to write %s", update.Column, sheetName, update.Cell)
+			}
+			if update.Row < 3 || update.Row > len(rows) {
+				return fmt.Errorf("row %d in the %s sheet no longer exists; refusing to write %s", update.Row, sheetName, update.Cell)
+			}
+			liveRow := rows[update.Row-1]
+			if !auditRowChanged(update.snapshotRow, liveRow) {
+				continue
+			}
+			current := ""
+			if update.colIndex < len(liveRow) {
+				current = liveRow[update.colIndex]
+			}
+			if current != update.Current {
+				return fmt.Errorf("cell %s changed from %q to %q since the audit; refusing to overwrite concurrent edits; re-run the audit", update.Cell, update.Current, current)
+			}
+			return fmt.Errorf("row %d in the %s sheet changed since the audit; refusing to overwrite concurrent edits in %s; re-run the audit", update.Row, sheetName, update.Cell)
+		}
+	}
+	return nil
+}
+
+func auditReportOutputError(err error, report *auditReport) error {
+	if err == nil {
+		return nil
+	}
+	if report == nil || report.Sync == nil || !report.Sync.Applied {
+		return err
+	}
+	record, marshalErr := json.Marshal(report.Sync)
+	if marshalErr != nil {
+		return fmt.Errorf("%w (spreadsheet updates were already applied: %d cell update(s))", err, len(report.Sync.Updates))
+	}
+	return fmt.Errorf("%w (spreadsheet updates were already applied; committed sync result: %s)", err, record)
+}
+
 func runAudit(ctx context.Context, opts auditOptions, out io.Writer, deps auditDeps) (*auditReport, error) {
 	if err := opts.validate(); err != nil {
 		return nil, err
@@ -1009,6 +1119,9 @@ func runAudit(ctx context.Context, opts auditOptions, out io.Writer, deps auditD
 		}
 		plan := planAuditSync(src, report.Entries, modelsDir)
 		if len(plan.Updates) > 0 {
+			if err := verifyAuditSyncPreconditions(ctx, src, plan.Updates); err != nil {
+				return nil, ErrAudit(err, fmt.Sprintf("verifying spreadsheet state before applying %d cell update(s) to %s", len(plan.Updates), src.spreadsheetID))
+			}
 			if err := src.writer.UpdateCells(ctx, src.spreadsheetID, plan.Updates); err != nil {
 				return nil, ErrAudit(err, fmt.Sprintf("applying %d cell update(s) to spreadsheet %s", len(plan.Updates), src.spreadsheetID))
 			}
@@ -1022,8 +1135,12 @@ func runAudit(ctx context.Context, opts auditOptions, out io.Writer, deps auditD
 		}
 	}
 
-	if err := renderAuditReport(out, report, opts.normalizedFormat()); err != nil {
-		return nil, ErrAudit(err, "writing the audit report")
+	var rendered bytes.Buffer
+	if err := renderAuditReport(&rendered, report, opts.normalizedFormat()); err != nil {
+		return report, ErrAudit(auditReportOutputError(err, report), "writing the audit report")
+	}
+	if _, err := out.Write(rendered.Bytes()); err != nil {
+		return report, ErrAudit(auditReportOutputError(err, report), "writing the audit report")
 	}
 	return report, nil
 }
