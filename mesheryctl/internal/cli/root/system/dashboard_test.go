@@ -105,8 +105,9 @@ func TestKeepConnectionAlive_Failure(t *testing.T) {
 func TestKeepConnectionAlive_Timeout(t *testing.T) {
 	buf := utils.SetupMeshkitLoggerTesting(t, true)
 
-	if keepAliveClient == nil || keepAliveClient.Timeout != keepAliveTimeout {
-		t.Fatalf("expected default keepAliveClient timeout %v, got %v", keepAliveTimeout, keepAliveClient)
+	const wantTimeout = 5 * time.Second
+	if keepAliveClient == nil || keepAliveClient.Timeout != wantTimeout {
+		t.Fatalf("expected default keepAliveClient timeout %v, got %v", wantTimeout, keepAliveClient)
 	}
 
 	origClient := keepAliveClient
@@ -240,7 +241,8 @@ func TestKeepConnectionAlive_DrainsBody(t *testing.T) {
 		}
 		defer func() { http.DefaultTransport = origTransport }()
 
-		oversized := strings.Repeat("x", keepAliveMaxDrainBytes+4096)
+		const wantMaxDrainBytes = 64 * 1024
+		oversized := strings.Repeat("x", wantMaxDrainBytes+4096)
 		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			w.WriteHeader(http.StatusOK)
 			_, _ = w.Write([]byte(oversized))
@@ -252,8 +254,8 @@ func TestKeepConnectionAlive_DrainsBody(t *testing.T) {
 		if !closed {
 			t.Fatal("expected response body to be closed")
 		}
-		if bytesRead != keepAliveMaxDrainBytes {
-			t.Fatalf("expected drain to stop at %d bytes, got %d", keepAliveMaxDrainBytes, bytesRead)
+		if bytesRead != wantMaxDrainBytes {
+			t.Fatalf("expected drain to stop at %d bytes, got %d", wantMaxDrainBytes, bytesRead)
 		}
 	})
 }
