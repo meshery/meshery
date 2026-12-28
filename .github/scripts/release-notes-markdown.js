@@ -25,4 +25,18 @@ function releaseDate(existingNotes, publishedAt) {
   return (publishedAt || new Date().toISOString()).slice(0, 10);
 }
 
-module.exports = { escapeBrackets, releaseDate };
+async function readPendingNotes(github, repo, branch, file) {
+  try {
+    const { data } = await github.rest.repos.getContent({
+      ...repo,
+      ref: branch,
+      path: file,
+    });
+    return Buffer.from(data.content, 'base64').toString('utf8');
+  } catch (error) {
+    if (error.status === 404) return '';
+    throw error;
+  }
+}
+
+module.exports = { escapeBrackets, releaseDate, readPendingNotes };

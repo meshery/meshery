@@ -78,7 +78,7 @@ jobs:
           script: |
             const fs = require('fs');
             const path = require('path');
-            const { escapeBrackets, releaseDate } = require(path.join(process.env.GITHUB_WORKSPACE, '.github', 'scripts', 'release-notes-markdown.js'));
+            const { escapeBrackets, releaseDate, readPendingNotes } = require(path.join(process.env.GITHUB_WORKSPACE, '.github', 'scripts', 'release-notes-markdown.js'));
 
             const isManual = context.eventName === 'workflow_dispatch';
             const tag = isManual ? process.env.MANUAL_RELEASE_TAG : context.payload.release?.tag_name || '';
@@ -107,7 +107,13 @@ jobs:
               return;
             }
 
-            const existingNotes = fs.existsSync(releaseFile) ? fs.readFileSync(releaseFile, 'utf8') : '';
+            const branch = `automation/release-${tag}-notes`;
+            const file = path.relative(process.env.GITHUB_WORKSPACE, releaseFile);
+            let existingNotes = fs.existsSync(releaseFile) ? fs.readFileSync(releaseFile, 'utf8') : '';
+            // A manual rerun before merge has neither a file on master nor a publication date.
+            if (isManual && !existingNotes) {
+              existingNotes = await readPendingNotes(github, context.repo, branch, file);
+            }
             const processedBody = escapeBrackets(body);
             const content = [
               '---',
@@ -126,7 +132,8 @@ jobs:
 
             core.info(`Prepared release notes for ${tag} at ${releaseFile}`);
             core.setOutput('release_tag', tag);
-            core.setOutput('release_file', path.relative(process.env.GITHUB_WORKSPACE, releaseFile));
+            core.setOutput('release_file', file);
+            core.setOutput('branch', branch);
 
       - name: Open or update the release notes pull request
         uses: peter-evans/create-pull-request@197560e40247a4a511e4a792e6dbcfbcabd37b03 # v8.1.4
@@ -134,7 +141,7 @@ jobs:
           token: ${{ secrets.GH_ACCESS_TOKEN }}
           base: master
           # Keep each release separate while reusing its branch on reruns.
-          branch: automation/release-${{ steps.prepare_release_notes.outputs.release_tag }}-notes
+          branch: ${{ steps.prepare_release_notes.outputs.branch }}
           delete-branch: true
           add-paths: ${{ steps.prepare_release_notes.outputs.release_file }}
           author: l5io <ci@meshery.io>
