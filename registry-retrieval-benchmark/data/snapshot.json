@@ -20,6 +20,7 @@
     "excl-002"
   ],
   "exclusion_manifest_sha256": "4a9dd5452ddb47962cacb4393a221ad53d0a5eb148a47a3108cd2dbc05a3f4c1",
+  "exclusion_recheck_at": "2026-12-13T13:10:04Z",
   "extracted_at": "2026-12-13T13:10:04Z",
   "git_commit": "7034966103560a3ef00ae0b2ff5787c59c5ee5b3",
   "model_directories_in_source_snapshot": 479,
