@@ -21,6 +21,7 @@ import {
   CLUSTER_ACTION_GRACE_PERIOD,
   compareUnits,
   formatDuration,
+  formatMemoryGiB,
   getPercentStr,
   getReadyReplicas,
   getResourceStr,
@@ -436,5 +437,28 @@ describe('getStatus', () => {
 
   afterEach(() => {
     vi.restoreAllMocks();
+  });
+});
+describe('formatMemoryGiB', () => {
+  it('formats Ki quantities as GiB', () => {
+    expect(formatMemoryGiB('16284032Ki')).toBe('15.53 GiB');
+  });
+
+  it('formats Mi quantities as GiB', () => {
+    expect(formatMemoryGiB('512Mi')).toBe('0.50 GiB');
+  });
+
+  it('formats plain byte counts as GiB', () => {
+    expect(formatMemoryGiB('8589934592')).toBe('8.00 GiB');
+  });
+
+  it('returns N/A for missing values', () => {
+    expect(formatMemoryGiB(undefined)).toBe('N/A');
+    expect(formatMemoryGiB(null)).toBe('N/A');
+    expect(formatMemoryGiB('')).toBe('N/A');
+  });
+
+  it('returns N/A for invalid values', () => {
+    expect(formatMemoryGiB('not-a-quantity')).toBe('N/A');
   });
 });
