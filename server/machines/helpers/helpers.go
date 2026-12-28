@@ -6,6 +6,7 @@ import (
 
 	"github.com/meshery/meshery/server/machines"
 	"github.com/meshery/meshery/server/machines/grafana"
+	"github.com/meshery/meshery/server/machines/helm"
 	"github.com/meshery/meshery/server/machines/kubernetes"
 	"github.com/meshery/meshery/server/machines/prometheus"
 	"github.com/meshery/meshery/server/models"
@@ -87,6 +88,8 @@ func healthCheckForKind(mtype string) machines.HealthCheck {
 	switch mtype {
 	case "grafana":
 		return grafana.CheckHealth
+	case "helm":
+		return helm.CheckHealth
 	case "prometheus":
 		return prometheus.CheckHealth
 	}
