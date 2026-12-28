@@ -118,7 +118,7 @@ func TestHandlers_NilAndTypedNilProvider(t *testing.T) {
 				{
 					name:     "PerformConnectionAction/setMeshsyncMode",
 					req:      newReq(http.MethodPost, "/api/integrations/connections/"+connID.String()+"/actions", []byte(`{"action":"setMeshsyncMode"}`), idVars),
-					wantBody: "provider not initialized",
+					wantBody: ErrNilProviderCode,
 					invoke: func(w http.ResponseWriter, req *http.Request, p models.Provider) {
 						h.PerformConnectionAction(w, req, nil, &models.User{}, p)
 					},
@@ -126,7 +126,7 @@ func TestHandlers_NilAndTypedNilProvider(t *testing.T) {
 				{
 					name:     "PerformConnectionAction/flushMeshsync",
 					req:      newReq(http.MethodPost, "/api/integrations/connections/"+connID.String()+"/actions", []byte(`{"action":"flushMeshsync"}`), idVars),
-					wantBody: "provider not initialized",
+					wantBody: ErrNilProviderCode,
 					invoke: func(w http.ResponseWriter, req *http.Request, p models.Provider) {
 						h.PerformConnectionAction(w, req, nil, &models.User{}, p)
 					},
