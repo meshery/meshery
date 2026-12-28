@@ -1366,12 +1366,13 @@ func (mch *MesheryControllersHelper) AddCtxControllerHandlers(ctx K8sContext) *M
 	//
 	// operatorChartError is deliberately NOT cleared here. It is the refusal that
 	// keeps an unresolved chart version away from Helm, and the two paths below
-	// return without reaching resolution while leaving the previously attached
-	// operator handler - which still carries that unresolved version - in place.
-	// Clearing it up here therefore produced the one state the install guard
-	// cannot see: a stale handler with no refusal against it. It is cleared on
-	// the success path instead, so it lifts only when a resolution actually
-	// succeeded.
+	// return without reaching resolution while leaving a same-cluster previously
+	// attached operator handler - which still carries that unresolved version -
+	// in place (foreign-cluster handlers are cleared via
+	// clearForeignControllerHandlers). Clearing it up here therefore produced the
+	// one state the install guard cannot see: a stale handler with no refusal
+	// against it. It is cleared on the success path instead, so it lifts only
+	// when a resolution actually succeeded.
 	mch.setOperatorError(nil)
 
 	cfg, err := ctx.GenerateKubeConfig()
@@ -1795,16 +1796,20 @@ func (mch *MesheryControllersHelper) attachedControllerHandlerFor(ctrl MesheryCo
 	return mch.ctxControllerHandlers[ctrl]
 }
 
-// operatorInstallTarget returns the handler to install the Meshery Operator
-// through, or a structured error naming why installation may not proceed.
-// attached reports whether a handler was present at all, which is the one
-// condition callers report differently (see setOperatorErrorIfUnset).
+// operatorInstallTarget delegates to operatorInstallTargetFor using only a
+// context ID.
 //
-// This is the single guard every install path goes through. There are exactly
-// three, and all three call this: the FSM's DeployUndeployedOperators, the
-// user-initiated SetOperatorDeployment, and ReconcileOperatorChartVersion. They
-// are the only callers of Deploy on an operator handler in this repository, so
-// none of them can drift into handing Helm an unpublishable chart version while
+// operatorInstallTargetFor is the single guard every install path goes through
+// and returns the handler to install the Meshery Operator through, or a
+// structured error naming why installation may not proceed. attached reports
+// whether a matching handler was present at all, which is the one condition
+// callers report differently (see setOperatorErrorIfUnset).
+//
+// There are exactly three callers of Deploy on an operator handler in this
+// repository, and all three call operatorInstallTargetFor: the FSM's
+// DeployUndeployedOperators, the user-initiated SetOperatorDeployment, and
+// ReconcileOperatorChartVersion. None of them can drift into handing Helm an
+// unpublishable chart version or targeting a mismatched cluster handler while
 // the others refuse it.
 //
 // Installing is the one operator action that needs a chart version. The handler

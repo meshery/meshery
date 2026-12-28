@@ -183,7 +183,9 @@ func (m *MachineCtx) RefreshK8sContext(newCtx models.K8sContext, eventBuilder *e
 // non-uuid.Nil server ID from next. Returns the connection ID of the handler
 // to stop if a cluster move occurred, or empty string if no stop is needed.
 // Callers must hold setupLock and must call stopMeshSyncHandler with the
-// returned ID after releasing the lock.
+// returned ID after releasing the lock. When stopConnID is non-empty and
+// MesheryCtrlsHelper is non-nil, callers also clear stale controller handlers
+// via RemoveCtxControllerHandler while holding setupLock (memory-only, no I/O).
 func (m *MachineCtx) applyClusterMoveLocked(prev, next models.K8sContext) string {
 	if m.lastKnownServerID == nil && prev.KubernetesServerID != nil && *prev.KubernetesServerID != uuid.Nil {
 		m.lastKnownServerID = prev.KubernetesServerID
