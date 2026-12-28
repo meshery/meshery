@@ -95,7 +95,7 @@ func CheckKubectlVersion() error {
 	cmd := exec.Command("kubectl", "version", "--client")
 	bytes, err := cmd.Output()
 	if err != nil {
-		return err
+		return fmt.Errorf("kubectl version --client: %w", err)
 	}
 
 	clientVersion := fmt.Sprintf("%s\n", bytes)
