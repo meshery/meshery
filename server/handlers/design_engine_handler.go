@@ -795,6 +795,10 @@ func (sap *serviceActionProvider) Provision(ccp stages.CompConfigPair) ([]patter
 // an int. In memory the port is an int, but metadata read back from the
 // registry has been through JSON and decodes to float64, so a plain
 // utils.Cast[int] rejects a port that was just persisted.
+//
+// A port of 0 is accepted and means "no port": provisionOnAdapter dials the
+// bare host name without a port suffix when hostPort is 0 (the returned
+// Location still records host:0).
 func adapterHostPort(value interface{}) (int, error) {
 	switch port := value.(type) {
 	case int:
