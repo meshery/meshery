@@ -82,7 +82,12 @@ import { useThemePreference } from '@/theme/hooks';
 import { CssBaseline, NoSsr, SistentThemeProvider } from '@/theme';
 import { ErrorBoundary } from '@sistent/sistent';
 import { LoadSessionGuard } from '@/rtk-query/ability';
-import { useGetLoggedInUserQuery, useGetSelectedOrganization } from '@/rtk-query/user';
+import {
+  resolveSelectedOrganization,
+  useGetLoggedInUserQuery,
+  useGetSelectedOrganization,
+  useLazyGetUserPrefQuery,
+} from '@/rtk-query/user';
 import CustomErrorFallback from '@/components/shared/ErrorBoundary/ErrorBoundary';
 import { normalizeLoadTestPrefs } from '../lib/load-test-prefs';
 import {
@@ -131,6 +136,7 @@ export const MesheryApp = ({ Component, pageProps, relayEnvironment, emotionCach
   const [fetchKubernetesContexts] = useLazyGetKubernetesContextsQuery();
   const [fetchOrganizations] = api.endpoints.getOrgs.useLazyQuery();
   const [fetchUserKeys] = api.endpoints.getUserKeys.useLazyQuery();
+  const [fetchUserPref] = useLazyGetUserPrefQuery();
   useSyncCatalogContentPreference();
   const dispatch = useDispatch();
   const [state, setState] = useState({
@@ -448,25 +454,30 @@ export const MesheryApp = ({ Component, pageProps, relayEnvironment, emotionCach
       const result = await fetchOrganizations({ pageSize: 'all' }).unwrap();
       let organizationToSet;
       const sessionOrg = currentOrg ? JSON.parse(currentOrg) : null;
+      const shouldResolveFromServer =
+        !currentOrg || result.organizations.findIndex((org) => org.id === sessionOrg.id) === -1;
 
-      if (currentOrg) {
-        const indx = result.organizations.findIndex((org) => org.id === sessionOrg.id);
-        if (indx === -1) {
-          organizationToSet = result.organizations[0];
+      if (shouldResolveFromServer) {
+        let userPrefs = null;
+        try {
+          userPrefs = await fetchUserPref().unwrap();
+        } catch (err) {
+          console.log('There was an error fetching user preferences:', err);
+        }
+        organizationToSet = resolveSelectedOrganization(
+          result.organizations,
+          userPrefs,
+        ).selectedOrganization;
+        if (organizationToSet) {
           reFetchKeys = true;
           await loadAbility(organizationToSet.id, reFetchKeys);
           setCurrentOrganization(organizationToSet);
         }
-      } else {
-        organizationToSet = result.organizations[0];
-        reFetchKeys = true;
-        await loadAbility(organizationToSet.id, reFetchKeys);
-        setCurrentOrganization(organizationToSet);
       }
     } catch (err) {
       console.log('There was an error fetching available orgs:', err);
     }
-  }, [loadAbility, setCurrentOrganization, fetchOrganizations]);
+  }, [loadAbility, setCurrentOrganization, fetchOrganizations, fetchUserPref]);
 
   const loadConfigFromServer = useCallback(async () => {
     try {
