@@ -27,7 +27,12 @@ import yaml
 TOOL_VERSION = "0.2.0"
 ID_UNAVAILABLE = "not_available_in_source_snapshot"
 REPO_URL = "https://github.com/meshery/meshery"
-SEMVER_RE = re.compile(r"v?(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?")
+# SemVer 2.0.0 (semver.org) with an optional "v": no leading zeros in numbers and no empty identifiers.
+_NUM = r"(?:0|[1-9][0-9]*)"
+_PRE = r"(?:0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*)"
+SEMVER_RE = re.compile(rf"v?({_NUM})\.({_NUM})\.({_NUM})"
+                       rf"(?:-({_PRE}(?:\.{_PRE})*))?"
+                       r"(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?")
 BENCH_DIR = Path(__file__).resolve().parent.parent
 
 
@@ -80,7 +85,8 @@ def local_changes(src: Path) -> list:
 
 # ---------------------------------------------------------------------------- versions
 def parse_semver(text):
-    """The whole value must be a version (optional "v", pre-release and build metadata), not just contain one."""
+    """The whole value must be a valid version (optional "v", pre-release and build metadata), not just contain
+    one. Build metadata does not count for precedence."""
     m = SEMVER_RE.fullmatch(text or "")
     return (int(m[1]), int(m[2]), int(m[3]), m[4]) if m else None
 
