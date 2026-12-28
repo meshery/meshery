@@ -495,7 +495,7 @@ type Query {
 
   # Query Data Plane information for a Service Mesh (or all) in your cluster
   getDataPlanes(
-    # Filter Control Plane Query
+    # Filter Data Plane Query
     filter: ServiceMeshFilter
   ): [DataPlane!]!
 

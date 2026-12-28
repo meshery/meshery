@@ -1,0 +1,10 @@
+=== RUN   TestGetDataPlanes_NilContainerStarted
+--- PASS: TestGetDataPlanes_NilContainerStarted (0.01s)
+=== RUN   TestGetDataPlanes_WithDataLoader_MultiClusterAndSelectorIsolation
+--- PASS: TestGetDataPlanes_WithDataLoader_MultiClusterAndSelectorIsolation (0.01s)
+=== RUN   TestGetDataPlanes_ConcurrentWithDataLoader
+--- PASS: TestGetDataPlanes_ConcurrentWithDataLoader (0.01s)
+=== RUN   TestGetDataPlanes_AllMeshExpandsIndividualTypes
+--- PASS: TestGetDataPlanes_AllMeshExpandsIndividualTypes (0.01s)
+PASS
+ok  	github.com/meshery/meshery/server/internal/graphql/resolver	1.156s
