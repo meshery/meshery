@@ -313,3 +313,128 @@ func TestAddCtxControllerHandlers_ResetsOperatorStatusOnForeignReplace(t *testin
 		})
 	}
 }
+
+type blockingStatusOperator struct {
+	clusterOperator
+	started chan struct{}
+	release chan struct{}
+	status  controllers.MesheryControllerStatus
+}
+
+func (b *blockingStatusOperator) GetStatus() controllers.MesheryControllerStatus {
+	close(b.started)
+	<-b.release
+	return b.status
+}
+
+func TestUpdateOperatorsStatusMap_DoesNotOverwriteResetDuringGetStatus(t *testing.T) {
+	log, err := logger.New("test", logger.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	op := &blockingStatusOperator{
+		started: make(chan struct{}),
+		release: make(chan struct{}),
+		status:  controllers.Deployed,
+	}
+	mch := NewMesheryControllersHelper(log, controllers.OperatorDeploymentConfig{}, nil, nil, nil, nil)
+	mch.SetMeshsyncDeploymentMode(connections.MeshsyncDeploymentModeOperator)
+	mch.ctxControllerHandlers = map[MesheryController]controllers.IMesheryController{
+		MesheryOperator: op,
+	}
+	mch.ctxControllerIdentity = controllerHandlerIdentity{
+		contextID: "ctx-a",
+		server:    "https://cluster-a.example.invalid:6443",
+	}
+	mch.ctxOperatorStatus = controllers.Deployed
+
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		mch.UpdateOperatorsStatusMap(NewOperatorTracker(false), K8sContext{
+			ID:           "ctx-a",
+			Server:       "https://cluster-a.example.invalid:6443",
+			ConnectionID: "conn-a",
+		})
+	}()
+
+	<-op.started
+	mch.RemoveCtxControllerHandler(context.Background(), "ctx-a")
+	close(op.release)
+	<-done
+
+	if got := mch.GetOperatorsStatusMap(); got != controllers.Unknown {
+		t.Fatalf("stale GetStatus overwrote reset: got %v, want %v", got, controllers.Unknown)
+	}
+}
+
+func TestRebindContextID_TransfersOwnershipForDisconnectCleanup(t *testing.T) {
+	log, err := logger.New("test", logger.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	idA := core.Uuid(uuid.Must(uuid.NewV4()))
+	makeCtx := func(token string) K8sContext {
+		kc := K8sContext{
+			ConnectionID:       "conn-1",
+			Server:             "https://cluster-a.example.invalid:6443",
+			KubernetesServerID: &idA,
+			Cluster: sql.Map{
+				"name":    "cluster-a",
+				"cluster": map[string]interface{}{"server": "https://cluster-a.example.invalid:6443"},
+			},
+			Auth: sql.Map{
+				"name": "user-a",
+				"user": map[string]interface{}{"token": token},
+			},
+		}
+		id, genErr := K8sContextGenerateID(kc)
+		if genErr != nil {
+			t.Fatalf("K8sContextGenerateID: %v", genErr)
+		}
+		kc.ID = id
+		return kc
+	}
+	ctx1 := makeCtx("token-1")
+	ctx2 := makeCtx("token-2")
+	if ctx1.ID == ctx2.ID {
+		t.Fatalf("expected distinct context IDs after credential rotation, got %q", ctx1.ID)
+	}
+
+	mch := NewMesheryControllersHelper(log, controllers.OperatorDeploymentConfig{}, nil, nil, nil, nil)
+	var stopCalls atomic.Int64
+	mch.ctxMeshsyncDataHandler = NewMeshsyncDataHandler(nil, database.Handler{}, log, nil, uuid.Nil, uuid.Nil, uuid.Nil, "", func() {
+		stopCalls.Add(1)
+	})
+	mch.ctxMeshsyncDataHandlerContextID = ctx1.ID
+	mch.ctxControllerHandlers = map[MesheryController]controllers.IMesheryController{
+		MesheryOperator: &clusterOperator{cluster: newFakeCluster()},
+	}
+	mch.ctxControllerIdentity = newControllerHandlerIdentity(ctx1)
+
+	mch.RebindContextID(ctx1.ID, ctx2.ID)
+
+	// Old or foreign IDs must not stop the rebound handler.
+	mch.RemoveMeshSyncDataHandler(context.Background(), ctx1.ID)
+	mch.RemoveCtxControllerHandler(context.Background(), ctx1.ID)
+	if mch.GetMeshSyncDataHandlersForEachContext() == nil || stopCalls.Load() != 0 {
+		t.Fatalf("old context ID stopped rebound MeshSync handler: attached=%v stopCalls=%d",
+			mch.GetMeshSyncDataHandlersForEachContext() != nil, stopCalls.Load())
+	}
+	if mch.GetControllerHandlersForEachContext() == nil {
+		t.Fatal("old context ID cleared rebound controller handlers")
+	}
+
+	// Disconnect with the rotated context ID must stop and clear both.
+	mch.RemoveMeshSyncDataHandler(context.Background(), ctx2.ID)
+	mch.RemoveCtxControllerHandler(context.Background(), ctx2.ID)
+	if mch.GetMeshSyncDataHandlersForEachContext() != nil || stopCalls.Load() != 1 {
+		t.Fatalf("rotated context ID failed to stop retained MeshSync handler: attached=%v stopCalls=%d",
+			mch.GetMeshSyncDataHandlersForEachContext() != nil, stopCalls.Load())
+	}
+	if mch.GetControllerHandlersForEachContext() != nil {
+		t.Fatal("rotated context ID failed to clear retained controller handlers")
+	}
+}

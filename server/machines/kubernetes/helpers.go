@@ -174,6 +174,11 @@ func (m *MachineCtx) RefreshK8sContext(newCtx models.K8sContext, eventBuilder *e
 	m.setupLock.Unlock()
 	if stopConnID != "" {
 		m.stopMeshSyncHandler(stopConnID)
+	} else if prev.ID != "" && newCtx.ID != "" && prev.ID != newCtx.ID && m.MesheryCtrlsHelper != nil {
+		// Same-cluster credential rotation changes K8sContextGenerateID while
+		// retaining existing handlers; transfer ownership so disconnect teardown
+		// using the new context ID still stops them.
+		m.MesheryCtrlsHelper.RebindContextID(prev.ID, newCtx.ID)
 	}
 	return true, nil
 }

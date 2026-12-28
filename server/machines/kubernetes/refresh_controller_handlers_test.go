@@ -216,6 +216,19 @@ func TestRefreshK8sContext_SameClusterTokenRotationKeepsControllerHandlers(t *te
 	const url = "https://cluster-a.example.invalid:6443"
 	ctx1 := buildCtx("same-cluster", url, "token-1", idA)
 	ctx2 := buildCtx("same-cluster", url, "token-2", idA)
+	genID1, err := models.K8sContextGenerateID(ctx1)
+	if err != nil {
+		t.Fatalf("K8sContextGenerateID(ctx1): %v", err)
+	}
+	genID2, err := models.K8sContextGenerateID(ctx2)
+	if err != nil {
+		t.Fatalf("K8sContextGenerateID(ctx2): %v", err)
+	}
+	if genID1 == genID2 {
+		t.Fatalf("expected credential rotation to produce distinct context IDs, both were %q", genID1)
+	}
+	ctx1.ID = genID1
+	ctx2.ID = genID2
 
 	ot := models.NewOperatorTracker(false)
 	mch := models.NewMesheryControllersHelper(log, models.NewOperatorDeploymentConfig(nil), nil, nil, nil, nil)
@@ -240,5 +253,15 @@ func TestRefreshK8sContext_SameClusterTokenRotationKeepsControllerHandlers(t *te
 	}
 	if mch.GetControllerHandlersForEachContext() == nil {
 		t.Fatal("expected same-cluster token rotation to keep controller handlers until reconnect")
+	}
+
+	// Foreign context ID must still be refused, while the rotated ID must tear down cleanly.
+	mch.RemoveCtxControllerHandler(context.Background(), "foreign-ctx")
+	if mch.GetControllerHandlersForEachContext() == nil {
+		t.Fatal("foreign context ID cleared retained controller handlers")
+	}
+	mch.RemoveCtxControllerHandler(context.Background(), ctx2.ID)
+	if mch.GetControllerHandlersForEachContext() != nil {
+		t.Fatal("rotated context ID failed to clear retained controller handlers on disconnect")
 	}
 }

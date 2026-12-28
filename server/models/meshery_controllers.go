@@ -1669,6 +1669,29 @@ func (mch *MesheryControllersHelper) RemoveCtxControllerHandler(ctx context.Cont
 	mch.ctxOperatorStatus = controllers.Unknown
 }
 
+// RebindContextID transfers ownership of retained handlers and any pending
+// retired embedded redrive from prevID to nextID after a validated same-cluster
+// credential refresh changes the credential-derived context ID.
+func (mch *MesheryControllersHelper) RebindContextID(prevID, nextID string) {
+	if prevID == "" || nextID == "" || prevID == nextID {
+		return
+	}
+	mch.meshsyncMutex.Lock()
+	if mch.ctxMeshsyncDataHandler != nil && mch.ctxMeshsyncDataHandlerContextID == prevID {
+		mch.ctxMeshsyncDataHandlerContextID = nextID
+	}
+	if mch.pendingRetiredRedrive != nil && mch.pendingRetiredRedrive.k8s.ID == prevID {
+		mch.pendingRetiredRedrive.k8s.ID = nextID
+	}
+	mch.meshsyncMutex.Unlock()
+
+	mch.ctrlMu.Lock()
+	if mch.ctxControllerIdentity.contextID == prevID {
+		mch.ctxControllerIdentity.contextID = nextID
+	}
+	mch.ctrlMu.Unlock()
+}
+
 // UpdateOperatorsStatusMap records the Meshery Operator status for k8sctx's
 // connection. It should be called after AddCtxControllerHandlers.
 //
@@ -1689,7 +1712,12 @@ func (mch *MesheryControllersHelper) UpdateOperatorsStatusMap(ot *OperatorTracke
 	if ot.IsUndeployed(k8sctx.ConnectionID) {
 		mch.setOperatorStatus(controllers.Undeployed)
 	} else if operatorHandler := mch.attachedControllerHandlerFor(MesheryOperator, k8sctx); operatorHandler != nil {
-		mch.setOperatorStatus(operatorHandler.GetStatus())
+		status := operatorHandler.GetStatus()
+		mch.ctrlMu.Lock()
+		if mch.ctxControllerHandlers != nil && mch.ctxControllerHandlers[MesheryOperator] == operatorHandler && mch.ctxControllerIdentity.matches(k8sctx) {
+			mch.ctxOperatorStatus = status
+		}
+		mch.ctrlMu.Unlock()
 	} else {
 		mch.setOperatorStatus(controllers.Unknown)
 	}
