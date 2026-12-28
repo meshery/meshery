@@ -945,6 +945,40 @@ describe('ConnectionTable', () => {
     },
   );
 
+  it('opens neither modal when the connection whose menu was opened is removed', async () => {
+    const { rerender } = render(<ConnectionTable />);
+    await waitFor(() => expect(dataTableProps).toBeDefined());
+
+    const actionsColumn = dataTableProps.tableCols.find((col) => col.name === 'Actions');
+    const rowData = dataTableProps.tableCols.map((col) =>
+      col.name === 'kind' ? 'kubernetes' : undefined,
+    );
+    const cell = render(
+      <>{actionsColumn.options.customBodyRender(undefined, { rowIndex: 1, rowData })}</>,
+    );
+    fireEvent.click(cell.getByLabelText('more'));
+    cell.unmount();
+    expect(await screen.findByText('Configure Controllers')).toBeInTheDocument();
+
+    // Drop connection-2 and put another kubernetes connection at its old index.
+    getConnectionsQuery.mockReturnValue({
+      data: {
+        connections: [makeConnection(), makeConnection({ id: 'connection-3', name: 'cluster-c' })],
+        totalCount: 2,
+      },
+      isError: false,
+      error: undefined,
+      refetch: refetchConnections,
+      isLoading: false,
+    });
+    rerender(<ConnectionTable />);
+
+    expect(screen.queryByText('Configure Controllers')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByText('Configure'));
+    expect(screen.queryByTestId('configure-modal')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('controllers-modal')).not.toBeInTheDocument();
+  });
+
   it('keeps Configure Controllers shown for the kubernetes connection whose menu was opened, even if the rows change', async () => {
     const github = makeConnection({ id: 'connection-gh', name: 'repo-a', kind: 'github' });
     const kubernetes = makeConnection();
