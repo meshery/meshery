@@ -3,6 +3,7 @@ package models
 import (
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"path/filepath"
 	"slices"
@@ -2051,9 +2052,80 @@ func TestSaveMesheryPattern_DatabaseErrorIsMeshKitError(t *testing.T) {
 	}
 	_ = sqlDB.Close()
 
+	// The save opens with a write, so nothing was read yet.
 	_, err = mpp.SaveMesheryPattern(postStylePattern(id))
+	if code := mkerrors.GetCode(err); code != ErrDBPutCode {
+		t.Errorf("error code = %q, want %q (err: %v)", code, ErrDBPutCode, err)
+	}
+}
+
+func TestSaveMesheryPattern_FailedReadIsReadError(t *testing.T) {
+	db, mpp := newPatternPersisterTestDB(t)
+	id, _ := seedImportedPattern(t, db)
+	if err := db.Callback().Query().Before("gorm:query").Register("test:fail_read", func(tx *gorm.DB) {
+		_ = tx.AddError(errors.New("read failed"))
+	}); err != nil {
+		t.Fatalf("register callback: %v", err)
+	}
+
+	_, err := mpp.SaveMesheryPattern(postStylePattern(id))
 	if code := mkerrors.GetCode(err); code != ErrDBReadCode {
 		t.Errorf("error code = %q, want %q (err: %v)", code, ErrDBReadCode, err)
+	}
+}
+
+// Only a save that has a stored version to compare with takes the write lock
+// early, and only once its file is known to parse.
+func TestSaveMesheryPattern_TakesWriteLockOnlyForAnID(t *testing.T) {
+	id := uuid.Must(uuid.NewV4())
+	for _, tc := range []struct {
+		name    string
+		pattern *MesheryPattern
+		want    int
+		wantErr bool
+	}{
+		{"new design", &MesheryPattern{Name: "new", PatternFile: persisterTestDesign}, 0, false},
+		{"design with an ID", postStylePattern(id), 1, false},
+		{"file does not parse", &MesheryPattern{ID: &id, PatternFile: "name: ["}, 0, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			db, mpp := newPatternPersisterTestDB(t)
+			locks := 0
+			if err := db.Callback().Raw().After("gorm:raw").Register("test:count_locks", func(tx *gorm.DB) {
+				if strings.Contains(tx.Statement.SQL.String(), "WHERE 1 = 0") {
+					locks++
+				}
+			}); err != nil {
+				t.Fatalf("register callback: %v", err)
+			}
+			if _, err := mpp.SaveMesheryPattern(tc.pattern); (err != nil) != tc.wantErr {
+				t.Fatalf("save error = %v, want an error: %v", err, tc.wantErr)
+			}
+			if locks != tc.want {
+				t.Errorf("early write locks = %d, want %d", locks, tc.want)
+			}
+		})
+	}
+}
+
+// The highest patch number cannot be bumped. It would wrap around to 0.0.0.
+func TestSaveMesheryPattern_VersionDoesNotWrapAround(t *testing.T) {
+	highest := designWithVersion("0.0.18446744073709551615")
+	for name, submitted := range map[string]string{"older copy": designWithVersion("0.0.1"), "same copy": highest} {
+		t.Run(name, func(t *testing.T) {
+			db, mpp := newPatternPersisterTestDB(t)
+			id, _ := seedImportedPattern(t, db)
+			if err := db.Model(&MesheryPattern{}).Where("id = ?", id).Update("pattern_file", highest).Error; err != nil {
+				t.Fatalf("set stored design: %v", err)
+			}
+			_, err := mpp.SaveMesheryPattern(&MesheryPattern{ID: &id, Name: "persister-test", PatternFile: submitted})
+			if code := mkerrors.GetCode(err); code != ErrInvalidDesignVersionCode {
+				t.Errorf("error code = %q, want %q (err: %v)", code, ErrInvalidDesignVersionCode, err)
+			}
+			if got := loadPattern(t, db, id).PatternFile; got != highest {
+				t.Errorf("pattern_file = %q, want the stored file left unchanged", got)
+			}
+		})
 	}
 }
 

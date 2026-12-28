@@ -282,6 +282,23 @@ func buildDesignSavedEventMetadata(designFile design.PatternFile, serverURL stri
 	return metadata
 }
 
+// savedDesignVersion returns the version in the design a save returned, which
+// can differ from the submitted one. It falls back to submitted when the
+// response has none, for example from a provider that omits the design file.
+func savedDesignVersion(saved []byte, submitted string) string {
+	var designs []models.MesheryPattern
+	if err := json.Unmarshal(saved, &designs); err != nil || len(designs) == 0 {
+		return submitted
+	}
+	var file struct {
+		Version string `json:"version" yaml:"version"`
+	}
+	if err := encoding.Unmarshal([]byte(designs[0].PatternFile), &file); err != nil || file.Version == "" {
+		return submitted
+	}
+	return file.Version
+}
+
 // designSaveError renders a failed design save as the MeshKit error and HTTP
 // status to answer with. A provider's tagged status is preserved, the response
 // body's MeshKit error is preferred when the provider sent one, and an
@@ -474,6 +491,7 @@ func (h *Handler) handlePatternPOST(
 	} else {
 		eventBuilder = eventBuilder.WithAction(models.Create)
 	}
+	requestPayload.DesignFile.Version = savedDesignVersion(savedDesignByt, requestPayload.DesignFile.Version)
 	description := fmt.Sprintf("Design %s saved at version %s", requestPayload.DesignFile.Name, requestPayload.DesignFile.Version)
 	event := eventBuilder.
 		WithDescription(description).
