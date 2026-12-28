@@ -1,4 +1,5 @@
 import React, { useRef, useEffect } from 'react';
+import type { AnyActorRef } from 'xstate';
 import { List, ListItemText, ListItemIcon, Typography, Collapse } from '@sistent/sistent';
 import { ExpandLess, ExpandMore } from '@/assets/icons';
 import { ComponentIcon, Loading, getSvgWhiteForComponent, processDesign } from './common';
@@ -178,6 +179,14 @@ const ValidationResults_ = (props) => {
 
 export const ValidationResults = ValidationResults_;
 
+type ValidateDesignProps = {
+  design: any;
+  currentNodeId: any;
+  validationMachine: any;
+  canNavigateToErrors?: boolean;
+  returnAddress?: AnyActorRef | string;
+};
+
 /**
  * ValidateDesign validates a design's component configurations against their
  * schemas and lists the failures per component.
@@ -191,14 +200,17 @@ export const ValidationResults = ValidationResults_;
  *   extension is Kanvas Designer, which handles TAP_ON_ERROR. A surface with no designer
  *   to navigate into - every Meshery UI page - passes false so errors do not look
  *   clickable. Never derive this from the validator's returnAddress: that names who
- *   receives validation replies, and this component's own validation request clears it.
+ *   receives validation replies, not who handles taps.
+ * @param returnAddress the actor ref, or registered system id, that receives the
+ *   validation reply
  */
 export const ValidateDesign = ({
   design,
   currentNodeId,
   validationMachine,
   canNavigateToErrors = true,
-}) => {
+  returnAddress = undefined,
+}: ValidateDesignProps) => {
   const validationResults = useDesignSchemaValidationResults(validationMachine);
   const isValidating = useIsValidatingDesignSchema(validationMachine);
 
@@ -217,8 +229,8 @@ export const ValidateDesign = ({
       return;
     }
     hasRequestedValidationRef.current = true;
-    validationMachine.send(designValidatorCommands.validateDesignSchema({ design }));
-  }, [design, validationMachine]);
+    validationMachine.send(designValidatorCommands.validateDesignSchema({ design, returnAddress }));
+  }, [design, validationMachine, returnAddress]);
 
   if (isValidating || !validationResults) {
     return <Loading message={isValidating ? 'Validating Design' : 'Loading validation form'} />;

@@ -1,6 +1,7 @@
 import React from 'react';
 import { fireEvent, render, screen } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { createActor, createMachine } from 'xstate';
 
 const processDesignMock = vi.fn(() => ({
   configurableComponents: [{ id: 'c1' }, { id: 'c2' }],
@@ -322,5 +323,39 @@ describe('ValidateDesign error deep links', () => {
     );
     expect(send).toHaveBeenCalledTimes(1);
     expect(designValidatorCommands.validateDesignSchema).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('ValidateDesign mount-time request', () => {
+  it('puts the returnAddress prop on its validation request', () => {
+    useDesignSchemaValidationResultsMock.mockReturnValue({});
+    const design = { name: 'D1' };
+    const returnAddress = createActor(createMachine({ id: 'designValidationManager' }));
+    const send = vi.fn();
+    render(
+      <ValidateDesign
+        design={design}
+        currentNodeId="n1"
+        validationMachine={{ send }}
+        returnAddress={returnAddress}
+      />,
+    );
+    expect(designValidatorCommands.validateDesignSchema).toHaveBeenCalledWith({
+      design,
+      returnAddress,
+    });
+    expect(send).toHaveBeenCalledWith({ type: 'VALIDATE' });
+  });
+
+  it('still requests validation when no returnAddress is given', () => {
+    useDesignSchemaValidationResultsMock.mockReturnValue({});
+    const design = { name: 'D1' };
+    const send = vi.fn();
+    render(<ValidateDesign design={design} currentNodeId="n1" validationMachine={{ send }} />);
+    expect(designValidatorCommands.validateDesignSchema).toHaveBeenCalledWith({
+      design,
+      returnAddress: undefined,
+    });
+    expect(send).toHaveBeenCalledTimes(1);
   });
 });
