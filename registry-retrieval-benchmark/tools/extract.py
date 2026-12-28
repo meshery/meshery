@@ -285,11 +285,11 @@ def recheck_exclusions(src: Path, manifest: dict) -> list:
                 parsed = parse_relationship(doc) if doc is not None else None
                 how = parsed and entry_match(e, f.name, parsed)
                 if how:
+                    counts = [(p["mutator_count"], p["mutated_count"])
+                              for s in parsed["selectors"] for p in s["pairs"] + s["match_pairs"]]
                     found.append({"path": str(f.relative_to(src)), "matched_by": how,
                                   "ref_count_mismatch": parsed["ref_count_mismatch"],
-                                  "ref_counts_mutator_mutated": [(p["mutator_count"], p["mutated_count"])
-                                                                 for s in parsed["selectors"]
-                                                                 for p in s["pairs"] + s["match_pairs"]]})
+                                  "ref_counts_mutator_mutated": counts})
         if not (src / "models" / e["model"]).is_dir():
             observed = "not_checked_model_not_in_checkout"
         elif not found:

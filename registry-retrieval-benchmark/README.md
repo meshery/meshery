@@ -107,7 +107,7 @@ to human and maintainer review.
 ## Regenerating the Registry data
 
 `tools/extract.py` rebuilds `data/normalized/` and `data/snapshot.json`
-from a meshery/meshery checkout at the pinned commit. The benchmark
+from a clean meshery/meshery checkout at the pinned commit. The benchmark
 directory does not exist at that commit, so check it out in a second
 treehouse worktree and run the tool from your branch:
 
@@ -116,11 +116,12 @@ git -C <pinned-worktree> checkout --detach 7034966103560a3ef00ae0b2ff5787c59c5ee
 python3 registry-retrieval-benchmark/tools/extract.py --src <pinned-worktree>
 ```
 
-It needs Python 3.9+, PyYAML and git. On the pinned commit the normalized
-files come out byte-identical, and `snapshot.json` keeps its ID and
-`extracted_at`; only `exclusion_recheck_at` changes. Re-pinning to another
-commit requires `--expect-commit`. The exclusion recheck details go to the
-git-ignored `data/raw/`.
+It needs Python 3.9+, PyYAML and git, and its tests run with
+`python3 -m unittest discover -s registry-retrieval-benchmark/tests`. On
+the pinned commit the normalized files come out byte-identical, and
+`snapshot.json` keeps its ID and `extracted_at`; only `exclusion_recheck_at`
+changes. Re-pinning to another commit requires `--expect-commit`. The
+exclusion recheck details go to the git-ignored `data/raw/`.
 
 ## Provenance and planned layout
 
@@ -154,6 +155,7 @@ registry-retrieval-benchmark/
 ├── tools/
 │   └── extract.py
 ├── tests/
+│   └── test_extract.py
 └── reports/
 ```
 
