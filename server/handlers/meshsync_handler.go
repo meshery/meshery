@@ -70,6 +70,30 @@ func JsonParse(input *string, allowEmpty bool, defaultValue interface{}) interfa
 	return result
 }
 
+// isBuiltInK8sAPIGroup reports whether apiVersion belongs to a built-in
+// Kubernetes API group (core v1, *.k8s.io, or the standard non-suffixed groups).
+func isBuiltInK8sAPIGroup(apiVersion string) bool {
+	if apiVersion == "" {
+		return false
+	}
+	group := ""
+	if idx := strings.IndexByte(apiVersion, '/'); idx >= 0 {
+		group = apiVersion[:idx]
+	}
+	if group == "" {
+		return true
+	}
+	if strings.HasSuffix(group, ".k8s.io") {
+		return true
+	}
+	switch group {
+	case "apps", "autoscaling", "batch", "extensions", "policy":
+		return true
+	default:
+		return false
+	}
+}
+
 func KubernetesResourceToComponentDef(resource model.KubernetesResource, stripSchema bool, stripInstanceDetails bool) (*component.ComponentDefinition, error) {
 
 	var componentDef component.ComponentDefinition
@@ -91,7 +115,7 @@ func KubernetesResourceToComponentDef(resource model.KubernetesResource, stripSc
 	if componentDef.ModelReference.Name == "" {
 		if resource.Model != "" {
 			componentDef.ModelReference.Name = resource.Model
-		} else {
+		} else if isBuiltInK8sAPIGroup(resource.APIVersion) {
 			componentDef.ModelReference.Name = "kubernetes"
 		}
 	}
