@@ -31,7 +31,8 @@ permissions:
 
 concurrency:
   group: release-notes-publisher-${{ github.event.release.tag_name || inputs['release-tag'] }}
-  cancel-in-progress: false
+  # Tags differing only in case share a concurrency group. Keep pending releases.
+  queue: max
 
 jobs:
   update_release_notes_docs:
@@ -77,7 +78,7 @@ jobs:
           script: |
             const fs = require('fs');
             const path = require('path');
-            const { escapeBrackets } = require(path.join(process.env.GITHUB_WORKSPACE, '.github', 'scripts', 'release-notes-markdown.js'));
+            const { escapeBrackets, releaseDate } = require(path.join(process.env.GITHUB_WORKSPACE, '.github', 'scripts', 'release-notes-markdown.js'));
 
             const isManual = context.eventName === 'workflow_dispatch';
             const tag = isManual ? process.env.MANUAL_RELEASE_TAG : context.payload.release?.tag_name || '';
@@ -99,11 +100,19 @@ jobs:
               return;
             }
 
+            const releasesDir = path.resolve(process.env.GITHUB_WORKSPACE, 'docs', 'content', 'en', 'project', 'releases');
+            const releaseFile = path.resolve(releasesDir, `${tag}.md`);
+            if (!releaseFile.startsWith(releasesDir + path.sep)) {
+              core.setFailed(`Resolved release file escapes releases directory: ${releaseFile}`);
+              return;
+            }
+
+            const existingNotes = fs.existsSync(releaseFile) ? fs.readFileSync(releaseFile, 'utf8') : '';
             const processedBody = escapeBrackets(body);
             const content = [
               '---',
               `title: ${JSON.stringify(tag)}`,
-              `date: ${new Date().toISOString().slice(0, 10)}`,
+              `date: ${releaseDate(existingNotes, context.payload.release?.published_at)}`,
               `tag: ${JSON.stringify(tag)}`,
               `prerelease: ${prerelease}`,
               '---',
@@ -111,13 +120,6 @@ jobs:
               processedBody,
               '',
             ].join('\n');
-
-            const releasesDir = path.resolve(process.env.GITHUB_WORKSPACE, 'docs', 'content', 'en', 'project', 'releases');
-            const releaseFile = path.resolve(releasesDir, `${tag}.md`);
-            if (!releaseFile.startsWith(releasesDir + path.sep)) {
-              core.setFailed(`Resolved release file escapes releases directory: ${releaseFile}`);
-              return;
-            }
 
             fs.mkdirSync(releasesDir, { recursive: true });
             fs.writeFileSync(releaseFile, content, 'utf8');

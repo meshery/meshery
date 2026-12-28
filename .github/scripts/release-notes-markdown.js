@@ -16,4 +16,13 @@ function escapeBrackets(body) {
   return body.replace(KEEP_OR_BRACKET, (match, keep) => keep ?? `\\${match}`);
 }
 
-module.exports = { escapeBrackets };
+function releaseDate(existingNotes, publishedAt) {
+  const [prefix, frontMatter] = existingNotes.split(/^---\r?$/m, 2);
+  if (prefix === '') {
+    const date = frontMatter?.match(/^date: (\d{4}-\d{2}-\d{2})$/m);
+    if (date) return date[1];
+  }
+  return (publishedAt || new Date().toISOString()).slice(0, 10);
+}
+
+module.exports = { escapeBrackets, releaseDate };
