@@ -780,8 +780,11 @@ func TestIssue26982_PNamedNilAndTypedNilProvider(t *testing.T) {
 					if rr.Code != http.StatusInternalServerError {
 						t.Fatalf("expected status %d, got %d (body: %s)", http.StatusInternalServerError, rr.Code, rr.Body.String())
 					}
-					if !strings.Contains(rr.Body.String(), "provider not initialized") {
-						t.Fatalf("expected body to contain %q, got %s", "provider not initialized", rr.Body.String())
+					if !strings.Contains(rr.Body.String(), ErrNilProviderCode) {
+						t.Fatalf("expected body to contain %q, got %s", ErrNilProviderCode, rr.Body.String())
+					}
+					if !strings.Contains(rr.Body.String(), "Provider not initialized") {
+						t.Fatalf("expected body to contain %q, got %s", "Provider not initialized", rr.Body.String())
 					}
 				})
 			}
