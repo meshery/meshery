@@ -144,21 +144,56 @@ func newAddRelationshipAction(rel *relationship.RelationshipDefinition) PolicyAc
 }
 
 // isConfigurationPath reports whether a mutator/mutated reference addresses the
-// component's configuration rather than the component envelope. A reference is a
-// literal path into the component object, so only a leading "configuration"
-// segment descends into Configuration; every other path (displayName,
-// metadata.labels, component.kind) addresses the envelope. This is the rule
-// configurationForComponentAtPath reads through, and the one
-// applyComponentConfigPatches must write through, so a mutated value lands in
-// the object it is read back from.
-func isConfigurationPath(path []string) bool {
-	return len(path) > 0 && path[0] == "configuration"
+// component's effective configuration rather than the component envelope. A
+// leading "configuration" segment descends into Configuration; an unprefixed
+// path addresses Configuration when the envelope has no value at the leaf and
+// either Configuration has a value there or Configuration's deepest existing
+// prefix is at least as deep as the envelope's (ties go to Configuration). This
+// matches the target configurationForComponentAtPath reads through so
+// applyComponentConfigPatches writes and removes from the same object.
+func isConfigurationPath(path []string, comp *component.ComponentDefinition, design *pattern.PatternFile) bool {
+	if len(path) == 0 {
+		return false
+	}
+	if path[0] == "configuration" {
+		return true
+	}
+	if comp == nil {
+		return false
+	}
+	var envelope map[string]interface{}
+	if projected, err := toGenericMap(comp); err == nil {
+		envelope = projected
+	}
+	config := componentConfigMap(getComponentConfiguration(comp, design))
+	if objectGetNested(envelope, path, nil) != nil {
+		return false
+	}
+	if objectGetNested(config, path, nil) != nil {
+		return true
+	}
+	configDepth := deepestExistingPrefix(config, path)
+	if configDepth == 0 {
+		return false
+	}
+	return configDepth >= deepestExistingPrefix(envelope, path)
+}
+
+// deepestExistingPrefix returns the length of the longest proper prefix of path
+// that resolves to a non-nil value in obj.
+func deepestExistingPrefix(obj map[string]interface{}, path []string) int {
+	for depth := len(path) - 1; depth > 0; depth-- {
+		if objectGetNested(obj, path[:depth], nil) != nil {
+			return depth
+		}
+	}
+	return 0
 }
 
 // getComponentUpdateOp returns the appropriate update op based on whether the
 // path addresses the component configuration or the component envelope.
-func getComponentUpdateOp(path []string) string {
-	if isConfigurationPath(path) {
+func getComponentUpdateOp(path []string, comp *component.ComponentDefinition, design *pattern.PatternFile) string {
+	if isConfigurationPath(path, comp, design) {
 		return UpdateComponentConfigurationOp
 	}
 	return UpdateComponentOp
@@ -291,20 +326,31 @@ func applyComponentConfigPatches(design *pattern.PatternFile, actions []PolicyAc
 	var errs []error
 
 	for _, comp := range design.Components {
-		// A reference is a literal path into the component object: a
-		// "configuration"-prefixed path patches Configuration, any other path
-		// patches the envelope. Splitting here keeps the write target identical
-		// to the read target in configurationForComponentAtPath.
 		var configPatches, envelopePatches []patching.Patch
+		var configRemoves, envelopeRemoves []PolicyAction
 		for _, up := range updates {
 			if up.id != comp.ID.String() {
 				continue
 			}
-			if isConfigurationPath(up.path) {
-				configPatches = append(configPatches, patching.Patch{Path: up.path[1:], Value: up.value})
+			if isConfigurationPath(up.path, comp, design) {
+				configPath := up.path
+				if configPath[0] == "configuration" {
+					configPath = configPath[1:]
+				}
+				configPatches = append(configPatches, patching.Patch{Path: configPath, Value: up.value})
 				continue
 			}
 			envelopePatches = append(envelopePatches, patching.Patch{Path: up.path, Value: up.value})
+		}
+		for _, rm := range removes {
+			if rm.ID != comp.ID.String() {
+				continue
+			}
+			if isConfigurationPath(rm.UpdatePath, comp, design) {
+				configRemoves = append(configRemoves, rm)
+				continue
+			}
+			envelopeRemoves = append(envelopeRemoves, rm)
 		}
 		if len(configPatches) > 0 {
 			updated, err := patching.ApplyPatches(comp.Configuration, configPatches)
@@ -314,22 +360,9 @@ func applyComponentConfigPatches(design *pattern.PatternFile, actions []PolicyAc
 				comp.Configuration = updated
 			}
 		}
-
-		var configRemoves, envelopeRemoves []PolicyAction
-		for _, rm := range removes {
-			if rm.ID != comp.ID.String() {
-				continue
-			}
-			if isConfigurationPath(rm.UpdatePath) {
-				configRemoves = append(configRemoves, rm)
-				continue
-			}
-			envelopeRemoves = append(envelopeRemoves, rm)
-		}
 		if len(configRemoves) > 0 {
 			comp.Configuration = applyConfigRemoves(comp.Configuration, orderCleanupActions(configRemoves))
 		}
-
 		if len(envelopePatches) > 0 || len(envelopeRemoves) > 0 {
 			if err := patchComponentEnvelope(comp, envelopePatches, orderCleanupActions(envelopeRemoves)); err != nil {
 				errs = append(errs, fmt.Errorf("patching envelope of component %s: %w", comp.ID, err))
@@ -349,10 +382,13 @@ func dropUnholdableEnvelopeUpdates(design *pattern.PatternFile, actions []Policy
 	kept := make([]PolicyAction, 0, len(actions))
 	var errs []error
 	for _, a := range actions {
-		if (a.Op == UpdateComponentOp || a.Op == UpdateComponentConfigurationOp) && !isConfigurationPath(a.UpdatePath) {
-			if err := checkEnvelopeHolds(design, a); err != nil {
-				errs = append(errs, err)
-				continue
+		if a.Op == UpdateComponentOp || a.Op == UpdateComponentConfigurationOp {
+			comp := componentDeclarationByID(design, a.ID)
+			if !isConfigurationPath(a.UpdatePath, comp, design) {
+				if err := checkEnvelopeHolds(design, a); err != nil {
+					errs = append(errs, err)
+					continue
+				}
 			}
 		}
 		kept = append(kept, a)
