@@ -262,7 +262,8 @@ export function createPatternsActions(deps) {
       }
       updateProgress({ showProgress: true });
 
-      updatePattern({
+      // Resolves to the file the server stored, or undefined when the save failed.
+      return updatePattern({
         updateBody: JSON.stringify({
           id,
           name,
@@ -271,9 +272,10 @@ export function createPatternsActions(deps) {
         }),
       })
         .unwrap()
-        .then(() => {
+        .then((savedDesigns) => {
           updateProgress({ showProgress: false });
           notify({ message: `"${name}" Design updated`, event_type: EVENT_TYPES.SUCCESS });
+          return savedDesigns?.[0]?.patternFile;
         })
         .catch((error) => {
           updateProgress({ showProgress: false });
