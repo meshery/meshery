@@ -1287,6 +1287,110 @@ func TestEdgeBindingHomji_PatchesTopLevelFieldsAndSubjectKind(t *testing.T) {
 	}
 }
 
+func TestEdgeBindingHomji_MixedSubjectsAndMultiSACleanup(t *testing.T) {
+	raw, err := os.ReadFile("../../models/kubernetes/v1.38.0-rc.1/v1.0.0/relationships/edge-binding-permission-homji.json")
+	if err != nil {
+		t.Fatalf("read binding relationship fixture: %v", err)
+	}
+	var relDef relationship.RelationshipDefinition
+	if err := json.Unmarshal(raw, &relDef); err != nil {
+		t.Fatalf("unmarshal binding relationship fixture: %v", err)
+	}
+	makeComp := func(kind, name string, cfg map[string]any) *component.ComponentDefinition {
+		return &component.ComponentDefinition{
+			ID:             uuid.Must(uuid.NewV4()),
+			DisplayName:    name,
+			Component:      component.Component{Kind: kind, Version: "v1"},
+			ModelReference: modelv1beta1.ModelReference{Name: "kubernetes", Model: modelv1beta1.Model{Version: "v1.38.0-rc.1"}},
+			Configuration:  cfg,
+		}
+	}
+	log, err := logger.New("test", logger.Options{Format: logger.SyslogLogFormat})
+	if err != nil {
+		t.Fatalf("create logger: %v", err)
+	}
+
+	// Forward mutation: User/alice must stay untouched when ServiceAccount/sa-1 matches index 1.
+	role := makeComp("Role", "role-a", map[string]any{"metadata": map[string]any{"namespace": "prod"}})
+	sa1 := makeComp("ServiceAccount", "sa-1", map[string]any{"metadata": map[string]any{"namespace": "prod"}})
+	rbMixed := makeComp("RoleBinding", "rb-mixed", map[string]any{
+		"metadata": map[string]any{"namespace": "prod"},
+		"roleRef":  map[string]any{"kind": "Role", "name": "role-a"},
+		"subjects": []any{
+			map[string]any{"kind": "User", "name": "alice"},
+			map[string]any{"kind": "ServiceAccount", "name": "sa-1"},
+		},
+	})
+	resp, err := NewGoEngine(log).EvaluateDesign(context.Background(), pattern.PatternFile{
+		SchemaVersion: "designs.meshery.io/v1beta1",
+		Name:          "homji-mixed-subjects",
+		Components:    []*component.ComponentDefinition{role, sa1, rbMixed},
+	}, []*relationship.RelationshipDefinition{&relDef})
+	if err != nil {
+		t.Fatalf("EvaluateDesign failed: %v", err)
+	}
+	var gotSubjects []any
+	for _, c := range resp.Design.Components {
+		if c.ID == rbMixed.ID {
+			gotSubjects, _ = c.Configuration["subjects"].([]any)
+		}
+	}
+	if len(gotSubjects) != 2 {
+		t.Fatalf("subjects len = %d, want 2: %+v", len(gotSubjects), gotSubjects)
+	}
+	first, _ := gotSubjects[0].(map[string]any)
+	second, _ := gotSubjects[1].(map[string]any)
+	if first["kind"] != "User" || first["name"] != "alice" || second["kind"] != "ServiceAccount" || second["name"] != "sa-1" {
+		t.Fatalf("mixed subjects corrupted: %+v", gotSubjects)
+	}
+
+	// Cleanup: deleting the sa-1 relationship must leave ServiceAccount/sa-2 completely intact.
+	rbTwo := makeComp("RoleBinding", "rb-two", map[string]any{
+		"metadata": map[string]any{"namespace": "prod"},
+		"roleRef":  map[string]any{"kind": "Role", "name": "role-a"},
+		"subjects": []any{
+			map[string]any{"kind": "ServiceAccount", "name": "sa-1"},
+			map[string]any{"kind": "ServiceAccount", "name": "sa-2"},
+		},
+	})
+	delRel := deepCopyRelDef(&relDef)
+	setRelStatus(delRel, StatusDeleted)
+	roleKind, saKind := "Role", "ServiceAccount"
+	f0 := &(*delRel.Selectors)[0].Allow.From[0]
+	t0 := &(*delRel.Selectors)[0].Allow.To[0]
+	f0.ID, f0.Kind, (*f0.Match.From)[0].ID, (*f0.Match.To)[0].ID = &role.ID, &roleKind, &role.ID, &rbTwo.ID
+	t0.ID, t0.Kind, (*t0.Match.From)[0].ID, (*t0.Match.To)[0].ID = &sa1.ID, &saKind, &rbTwo.ID, &sa1.ID
+
+	design := &pattern.PatternFile{
+		SchemaVersion: "designs.meshery.io/v1beta1",
+		Name:          "homji-cleanup",
+		Components:    []*component.ComponentDefinition{role, sa1, rbTwo},
+		Relationships: []*relationship.RelationshipDefinition{delRel},
+	}
+	actions := patchBindingMatchFields(delRel, design)
+	updated, errs := applyActionsToDesign(design, actions)
+	if len(errs) > 0 {
+		t.Fatalf("applyActionsToDesign errors: %v", errs)
+	}
+	var after []any
+	for _, c := range updated.Components {
+		if c.ID == rbTwo.ID {
+			after, _ = c.Configuration["subjects"].([]any)
+		}
+	}
+	if len(after) != 2 {
+		t.Fatalf("subjects len after cleanup = %d, want 2: %+v", len(after), after)
+	}
+	sa1After, _ := after[0].(map[string]any)
+	sa2After, _ := after[1].(map[string]any)
+	if sa2After["kind"] != "ServiceAccount" || sa2After["name"] != "sa-2" {
+		t.Fatalf("unrelated sa-2 corrupted during cleanup: %+v", after)
+	}
+	if sa1After["name"] == "sa-1" {
+		t.Fatalf("deleted sa-1 name was not cleaned up: %+v", after)
+	}
+}
+
 func TestRelationshipsAreSame_NilVsEmptyMatchSelector(t *testing.T) {
 	fromID := uuid.Must(uuid.NewV4())
 	toID := uuid.Must(uuid.NewV4())

@@ -4,6 +4,7 @@ import (
 	"regexp/syntax"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/gofrs/uuid"
@@ -129,6 +130,7 @@ func patchBindingMatchFieldsForSelector(match *relationship.MatchSelector, _ *co
 			}
 
 			count := min(len(*mSel.MutatorRef), len(*otherSel.MutatedRef))
+			pairedTargets := pairedWildcardTargets(*mSel.MutatorRef, *otherSel.MutatedRef, count, matchComp, otherComp, design, reverse)
 
 			for i := range count {
 				origMutatorPath := (*mSel.MutatorRef)[i]
@@ -136,6 +138,16 @@ func patchBindingMatchFieldsForSelector(match *relationship.MatchSelector, _ *co
 
 				resolvedMutatorPaths := resolveComponentPaths(origMutatorPath, matchComp, design)
 				resolvedMutatedPaths := resolveComponentPaths(origMutatedPath, otherComp, design)
+				if targets, ok := pairedTargets[i]; ok {
+					w := slices.Index(origMutatedPath, "_")
+					resolvedMutatedPaths = make([][]string, 0, len(targets))
+					for _, idx := range targets {
+						p := make([]string, len(origMutatedPath))
+						copy(p, origMutatedPath)
+						p[w] = strconv.Itoa(idx)
+						resolvedMutatedPaths = append(resolvedMutatedPaths, p)
+					}
+				}
 
 				for j, mutatedPath := range resolvedMutatedPaths {
 					oldValue := configurationForComponentAtPath(mutatedPath, otherComp, design)
@@ -170,6 +182,81 @@ func patchBindingMatchFieldsForSelector(match *relationship.MatchSelector, _ *co
 		actions = orderCleanupActions(actions)
 	}
 	return actions
+}
+
+// pairedWildcardTargets scopes mutatedRef paths that share the same "_" array
+// prefix (such as subjects._.kind and subjects._.name) to matching element
+// indices instead of expanding each field independently across every entry.
+func pairedWildcardTargets(mutatorRefs, mutatedRefs [][]string, count int, matchComp, otherComp *component.ComponentDefinition, design *pattern.PatternFile, reverse bool) map[int][]int {
+	groups := map[string][]int{}
+	for i := range count {
+		if w := slices.Index(mutatedRefs[i], "_"); w > 0 {
+			key := strings.Join(mutatedRefs[i][:w], "\x00")
+			groups[key] = append(groups[key], i)
+		}
+	}
+	out := map[int][]int{}
+	for _, group := range groups {
+		if len(group) < 2 {
+			continue
+		}
+		w := slices.Index(mutatedRefs[group[0]], "_")
+		prefix := mutatedRefs[group[0]][:w]
+		arr, _ := configurationForComponentAtPath(prefix, otherComp, design).([]interface{})
+		if len(arr) == 0 {
+			var targets []int
+			if !reverse {
+				targets = []int{0}
+			}
+			for _, i := range group {
+				out[i] = targets
+			}
+			continue
+		}
+		want := make(map[int]interface{}, len(group))
+		for _, i := range group {
+			want[i] = selectMutatorValue(resolveComponentPaths(mutatorRefs[i], matchComp, design), 0, 1, matchComp, design)
+		}
+		elemPath := func(idx, i int) []string {
+			p := make([]string, len(mutatedRefs[i]))
+			copy(p, mutatedRefs[i])
+			p[w] = strconv.Itoa(idx)
+			return p
+		}
+		var matched []int
+		emptyIdx := -1
+		for idx := range arr {
+			allMatch, allNil := true, true
+			for _, i := range group {
+				got := configurationForComponentAtPath(elemPath(idx, i), otherComp, design)
+				if got != nil {
+					allNil = false
+				}
+				if !deepEqual(want[i], got) {
+					allMatch = false
+				}
+			}
+			if allMatch {
+				matched = append(matched, idx)
+			}
+			if allNil && emptyIdx == -1 {
+				emptyIdx = idx
+			}
+		}
+		var targets []int
+		switch {
+		case reverse || len(matched) > 0:
+			targets = matched
+		case emptyIdx >= 0:
+			targets = []int{emptyIdx}
+		default:
+			targets = []int{len(arr)}
+		}
+		for _, i := range group {
+			out[i] = targets
+		}
+	}
+	return out
 }
 
 // findMatchSelectorComponent finds the component referenced by a MatchSelectorItem.
