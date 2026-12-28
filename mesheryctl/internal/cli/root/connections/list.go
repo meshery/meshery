@@ -69,6 +69,10 @@ mesheryctl connection list --output-format yaml --page 2 --pagesize 5
 	},
 
 	PreRunE: func(cmd *cobra.Command, args []string) error {
+		// A blank filter is no filter, and padding would be sent to the
+		// server as part of the value.
+		connectionListFlagsProvided.Kind = trimFilterValues(connectionListFlagsProvided.Kind)
+		connectionListFlagsProvided.Status = trimFilterValues(connectionListFlagsProvided.Status)
 		if err := mesheryctlflags.ValidateCmdFlags(cmd, &connectionListFlagsProvided); err != nil {
 			return err
 		}
@@ -138,6 +142,17 @@ mesheryctl connection list --output-format yaml --page 2 --pagesize 5
 
 		return display.ListAsyncPagination(data, processConnectionData)
 	},
+}
+
+// trimFilterValues trims each value and drops the blank ones.
+func trimFilterValues(values []string) []string {
+	trimmed := make([]string, 0, len(values))
+	for _, value := range values {
+		if value = strings.TrimSpace(value); value != "" {
+			trimmed = append(trimmed, value)
+		}
+	}
+	return trimmed
 }
 
 func processConnectionData(connectionsResponse *connection.ConnectionPage) ([][]string, int64) {

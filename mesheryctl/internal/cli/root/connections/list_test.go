@@ -191,6 +191,13 @@ func TestConnectionListOutputFormats(t *testing.T) {
 			ExpectedResponse: "list.count.connection.search.output.golden",
 		},
 		{
+			Name:             "filters are trimmed and blank ones are left out",
+			Args:             []string{"list", "--output-format", "json", "--kind", " kubernetes ", "--status", "  "},
+			URL:              "/api/integrations/connections?kind=kubernetes&page=0&pagesize=10",
+			Fixture:          "list.connection.api.empty.response.golden",
+			ExpectedResponse: "list.connection.json.golden",
+		},
+		{
 			Name:             "count takes precedence over structured output",
 			Args:             []string{"list", "--count", "--output-format", "json"},
 			URL:              "/api/integrations/connections?page=0&pagesize=10",
