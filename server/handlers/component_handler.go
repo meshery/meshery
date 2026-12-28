@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -1276,7 +1277,7 @@ func (h *Handler) RegisterMeshmodels(rw http.ResponseWriter, r *http.Request, _ 
 		//Model generation starts from here
 		model.Model = strings.ToLower(strings.TrimSpace(model.Model))
 
-		if _, err := utils.ValidateSafeURL(importRequest.ImportBody.Url); err != nil {
+		if err := validateModelSourceURL(importRequest.ImportBody.Url); err != nil {
 			reqErr := models.ErrDoRequest(err, "GET", importRequest.ImportBody.Url)
 			h.log.Error(reqErr)
 			writeMeshkitError(rw, reqErr, http.StatusBadRequest)
@@ -1504,10 +1505,18 @@ func ociRepositoryNameOr(name, fallback string) string {
 // path as a single component without escaping its parent directory. An empty
 // string is harmless (filepath.Join drops it) and is accepted.
 func isSafePathComponent(s string) bool {
-	if s == "" {
-		return true
+	return s == "" || utils.IsSafePathSegment(s)
+}
+
+// validateModelSourceURL reports whether rawURL may be used as a model
+// generation source: an http(s) URL accepted by ValidateSafeURL, or a
+// git://github.com URL, which the GitHub generator consumes.
+func validateModelSourceURL(rawURL string) error {
+	if parsed, err := url.Parse(rawURL); err == nil && parsed.Scheme == "git" && parsed.Host == "github.com" && parsed.User == nil {
+		return nil
 	}
-	return s != "." && s != ".." && !strings.ContainsAny(s, "/\\") && filepath.Base(s) == s
+	_, err := utils.ValidateSafeURL(rawURL)
+	return err
 }
 
 func parseOptionalBoolQueryParam(r *http.Request, key string, defaultVal bool) (bool, error) {

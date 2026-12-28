@@ -140,6 +140,25 @@ func TestRegisterMeshmodelComponentsRejectsTraversalModelNameAndKind(t *testing.
 	}
 }
 
+// The accepted git form is the one the UI's URL import wizard requires for
+// GitHub sources.
+func TestValidateModelSourceURL(t *testing.T) {
+	require.NoError(t, validateModelSourceURL("git://github.com/cert-manager/cert-manager/master/deploy/crds"))
+	require.NoError(t, validateModelSourceURL("https://example.com/chart.tgz"))
+
+	for _, rawURL := range []string{
+		"git://169.254.169.254/latest/meta-data",
+		"git://evil.example/owner/repo",
+		"git://github.com.evil.example/owner/repo",
+		"git://user@github.com/owner/repo",
+		"git://github.com:9418/owner/repo",
+		"file:///etc/passwd",
+		"http://169.254.169.254/latest/meta-data/",
+	} {
+		require.Error(t, validateModelSourceURL(rawURL), rawURL)
+	}
+}
+
 func TestRegisterMeshmodelsHardening(t *testing.T) {
 	h, provider := newDeleteConnectionFixture(t)
 	sysID := uuid.Must(uuid.NewV4())

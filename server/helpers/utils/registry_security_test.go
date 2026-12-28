@@ -6,7 +6,6 @@ import (
 	"path/filepath"
 	"testing"
 
-	meshkitutils "github.com/meshery/meshkit/utils"
 	"github.com/meshery/schemas/models/v1beta3/component"
 	"github.com/stretchr/testify/require"
 )
@@ -70,6 +69,7 @@ func TestWriteSVGsOnFileSystemRejectsTraversalAndProtectsShutdownDelete(t *testi
 }
 
 func TestCreateVersionedDirectoryForModelAndCompRejectsTraversal(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
 
 	for _, tc := range []struct {
 		name      string
@@ -89,10 +89,8 @@ func TestCreateVersionedDirectoryForModelAndCompRejectsTraversal(t *testing.T) {
 		})
 	}
 
-	baseDir := filepath.Join(meshkitutils.GetHome(), RegistryLocation)
-	testModel := "safemodel-test-regression"
-	t.Cleanup(func() { _ = os.RemoveAll(filepath.Join(baseDir, testModel)) })
-	modelDir, compDir, err := CreateVersionedDirectoryForModelAndComp("1.2.3", testModel)
+	baseDir := filepath.Join(os.Getenv("HOME"), RegistryLocation)
+	modelDir, compDir, err := CreateVersionedDirectoryForModelAndComp("1.2.3", "safemodel")
 	require.NoError(t, err)
 	require.DirExists(t, modelDir)
 	require.DirExists(t, compDir)

@@ -156,7 +156,7 @@ var (
 	UISVGPaths   []string
 )
 
-func isSafeSinglePathSegment(s string) bool {
+func IsSafePathSegment(s string) bool {
 	return s != "" && s != "." && s != ".." && !strings.ContainsAny(s, "/\\") && filepath.Base(s) == s
 }
 
@@ -171,7 +171,7 @@ func isPathWithinBase(base, target string) bool {
 }
 
 func writeSVGHelper(svgColor, svgWhite, svgComplete string, dirname, filename string) (svgColorPath, svgWhitePath, svgCompletePath string) {
-	if !isSafeSinglePathSegment(dirname) || !isSafeSinglePathSegment(filename) {
+	if !IsSafePathSegment(dirname) || !IsSafePathSegment(filename) {
 		return "", "", ""
 	}
 	targetDir := filepath.Join(UI, dirname)
@@ -516,13 +516,13 @@ func ReplaceSVGData(model *model.ModelDefinition) error {
 	return nil
 }
 func CreateVersionedDirectoryForModelAndComp(version, modelName string) (string, string, error) {
-	if !isSafeSinglePathSegment(modelName) {
+	if !IsSafePathSegment(modelName) {
 		return "", "", fmt.Errorf("invalid model name %q: must be a single path component", modelName)
 	}
-	if !isSafeSinglePathSegment(version) {
+	if !IsSafePathSegment(version) {
 		return "", "", fmt.Errorf("invalid model version %q: must be a single path component", version)
 	}
-	modelLocation := filepath.Join(utils.GetHome(), RegistryLocation)
+	modelLocation := filepath.Join(os.Getenv("HOME"), RegistryLocation)
 	modelDirPath := filepath.Join(modelLocation, modelName, version, DefVersion)
 	if !isPathWithinBase(modelLocation, modelDirPath) {
 		return "", "", fmt.Errorf("invalid model path: escapes registry directory")
