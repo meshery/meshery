@@ -53,8 +53,7 @@ vi.mock('@/components/meshery-mesh-interface/PatternService/CustomTextTooltip', 
 
 vi.mock('@/rtk-query/meshModel', () => ({
   useGetMeshModelsQuery: (...args: unknown[]) => {
-    getMeshModelsSpy(...args);
-    return { data: { totalCount: modelsCount } };
+    return getMeshModelsSpy(...args) ?? { data: { totalCount: modelsCount } };
   },
   useGetComponentsQuery: (...args: unknown[]) => {
     getComponentsSpy(...args);
@@ -81,6 +80,8 @@ vi.mock('../style', () => ({
 }));
 
 vi.mock('@sistent/sistent', () => ({
+  Button: 'button',
+  CircularProgress: 'progress',
   Grid2: ({ children }: { children?: React.ReactNode }) => <div>{children}</div>,
   InfoOutlinedIcon: () => <svg data-testid="info-icon" />,
   Typography: ({ children }: { children?: React.ReactNode }) => <p>{children}</p>,
@@ -111,6 +112,30 @@ describe('DashboardMeshModelGraph', () => {
     categorySummary = { Networking: 5, Security: 3 };
   });
 
+  it('does not chart a failed request as zero models', async () => {
+    const refetch = vi.fn();
+    getMeshModelsSpy.mockReturnValueOnce({ isError: true, error: { status: 503 }, refetch });
+    render(<MeshModelGraph />);
+    expect(bbChartSpy).not.toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({ columns: expect.arrayContaining([['Models', 0]]) }),
+      }),
+    );
+    expect(screen.getByRole('alert')).toHaveTextContent('Could not load registry counts');
+    await userEvent.click(screen.getByRole('button', { name: 'Retry' }));
+    expect(refetch).toHaveBeenCalledOnce();
+  });
+
+  it('waits for the models count and accepts a successful zero', () => {
+    getMeshModelsSpy.mockReturnValueOnce({ isLoading: true });
+    const { rerender } = render(<MeshModelGraph />);
+    expect(screen.getByLabelText('Loading registry counts')).toBeInTheDocument();
+    modelsCount = 0;
+    rerender(<MeshModelGraph />);
+    expect(screen.queryByLabelText('Loading registry counts')).not.toBeInTheDocument();
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    expect(screen.getAllByTestId('bb-chart')).toHaveLength(2);
+  });
   it('authorizes the Registry link against MesherySystemViewRegistry', () => {
     render(<MeshModelGraph />);
     expect(canSpy).toHaveBeenCalledWith(Keys.MesherySystemViewRegistry);

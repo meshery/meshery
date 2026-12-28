@@ -15,7 +15,15 @@ import {
 import { DashboardSection } from '../style';
 import { Keys } from '@meshery/schemas/permissions';
 import { useRouter } from 'next/router';
-import { Grid2, InfoOutlinedIcon, Typography, useHasPermission, useTheme } from '@sistent/sistent';
+import {
+  Button,
+  CircularProgress,
+  Grid2,
+  InfoOutlinedIcon,
+  Typography,
+  useHasPermission,
+  useTheme,
+} from '@sistent/sistent';
 
 /**
  * Renders a Next.js Link only when `enabled` is true so denied users cannot focus or activate it via keyboard.
@@ -100,6 +108,29 @@ function MeshModelContructs() {
     }),
     [data, theme, canViewRegistry, router],
   );
+
+  const queries = [modelsQuery, componentsQuery, relationshipsQuery, registrantsQuery];
+  const failed = queries.filter((query) => query.isError);
+  if (
+    canViewRegistry &&
+    (queries.some((query) => query.isLoading) || failed.some((query) => query.isFetching))
+  ) {
+    return (
+      <DashboardSection>
+        <CircularProgress aria-label="Loading registry counts" />
+      </DashboardSection>
+    );
+  }
+
+  if (canViewRegistry && failed.length > 0) {
+    return (
+      <DashboardSection>
+        <Typography variant="h6">Registry</Typography>
+        <div role="alert">Could not load registry counts.</div>
+        <Button onClick={() => failed.forEach((query) => query.refetch())}>Retry</Button>
+      </DashboardSection>
+    );
+  }
 
   return (
     <OptionalRegistryLink enabled={canViewRegistry} href="/settings?settingsCategory=Registry">
