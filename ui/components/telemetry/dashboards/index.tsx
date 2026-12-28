@@ -100,7 +100,7 @@ const TelemetryDashboards: React.FC = () => {
   } = useGetConnectionsQuery(
     {
       kind: CoreConnectionKinds.grafana,
-      pageSize: 100,
+      pageSize: 'all',
     },
     { skip: !canViewMetrics },
   );

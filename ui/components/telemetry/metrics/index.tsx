@@ -108,7 +108,7 @@ const TelemetryMetrics: React.FC = () => {
   } = useGetConnectionsQuery(
     {
       kind: CoreConnectionKinds.prometheus,
-      pageSize: 100,
+      pageSize: 'all',
     },
     { skip: !canViewMetrics },
   );

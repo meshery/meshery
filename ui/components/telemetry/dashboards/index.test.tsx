@@ -1,3 +1,4 @@
+/* eslint-disable max-lines */
 import React from 'react';
 import { configureStore } from '@reduxjs/toolkit';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
@@ -21,10 +22,21 @@ vi.mock('../../general/error-404/index', () => ({
   default: () => <div data-testid="default-error" />,
 }));
 vi.mock('../common/ConnectionPicker', () => ({
-  default: ({ value, onChange }: { value: string; onChange: (id: string) => void }) => (
+  default: ({
+    connections,
+    value,
+    onChange,
+  }: {
+    connections: { id: string; name: string }[];
+    value: string;
+    onChange: (id: string) => void;
+  }) => (
     <select aria-label="Connection" value={value} onChange={(e) => onChange(e.target.value)}>
-      <option value="a">A</option>
-      <option value="b">B</option>
+      {connections.map((connection) => (
+        <option key={connection.id} value={connection.id}>
+          {connection.name}
+        </option>
+      ))}
     </select>
   ),
 }));
@@ -229,7 +241,7 @@ describe('TelemetryDashboards', () => {
     mount();
     expect(screen.getByTestId('telemetry-grafana-empty')).toBeInTheDocument();
     expect(mocks.connections).toHaveBeenCalledWith(
-      { kind: 'grafana', pageSize: 100 },
+      { kind: 'grafana', pageSize: 'all' },
       { skip: false },
     );
   });
@@ -240,8 +252,56 @@ describe('TelemetryDashboards', () => {
     expect(screen.getByTestId('default-error')).toBeInTheDocument();
     expect(reads).toEqual({});
     expect(mocks.connections).toHaveBeenCalledWith(
-      { kind: 'grafana', pageSize: 100 },
+      { kind: 'grafana', pageSize: 'all' },
       { skip: true },
+    );
+  });
+
+  it('shows connection loading and error states and retries the connection query', () => {
+    const retry = vi.fn();
+    mocks.connections.mockReturnValue({
+      data: undefined,
+      isFetching: true,
+      isError: false,
+      refetch: retry,
+    });
+    const { rerender } = mount();
+    expect(screen.queryByTestId('telemetry-grafana-empty')).not.toBeInTheDocument();
+    expect(screen.queryByText('Could not load Grafana connections')).not.toBeInTheDocument();
+
+    mocks.connections.mockReturnValue({
+      data: undefined,
+      isFetching: false,
+      isError: true,
+      refetch: retry,
+    });
+    rerender();
+    expect(screen.getByText('Could not load Grafana connections')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+    expect(retry).toHaveBeenCalledTimes(1);
+  });
+
+  it('offers connections beyond the first 100 for selection', async () => {
+    const connections = Array.from({ length: 101 }, (_, index) => ({
+      id: `conn-${index + 1}`,
+      name: `Connection ${index + 1}`,
+      kind: 'grafana',
+      status: 'connected',
+      metadata: { url: 'https://grafana.example' },
+    }));
+    mocks.connections.mockReturnValue({ data: { connections }, isLoading: false });
+    const { reads } = mount();
+
+    const select = screen.getByLabelText('Connection') as HTMLSelectElement;
+    expect(select.options).toHaveLength(101);
+    await waitFor(() => expect(select.value).toBe('conn-1'));
+
+    fireEvent.change(select, { target: { value: 'conn-101' } });
+    await waitFor(() => expect(reads['conn-101']).toBeGreaterThan(0));
+    expect(select.value).toBe('conn-101');
+    expect(mocks.connections).toHaveBeenCalledWith(
+      { kind: 'grafana', pageSize: 'all' },
+      { skip: false },
     );
   });
 
