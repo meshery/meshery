@@ -91,7 +91,7 @@ const InfoModal_: FC<InfoModalProps> = React.memo((props) => {
 
   const [updatePattern] = useUpdatePatternFileMutation();
   const currentUserID = currentUser?.id;
-  const isAdmin = currentUser?.roleNames?.includes('admin') || false;
+  const isAdmin = Array.isArray(currentUser?.roleNames) && currentUser.roleNames.includes('admin');
   const { owner: resourceUserProfile, hasCloudProfile } = useResourceOwner(
     resourceOwnerID,
     selectedResource?.user,
@@ -267,7 +267,7 @@ const InfoModal_: FC<InfoModalProps> = React.memo((props) => {
       .then(() => {
         updateProgress({ showProgress: false });
         setSaveFormLoading(false);
-        if (currentUser.roleNames.includes('admin')) {
+        if (isAdmin) {
           notify({
             message: `${selectedResource.name} Design Published`,
             event_type: EVENT_TYPES.SUCCESS,
