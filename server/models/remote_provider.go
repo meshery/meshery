@@ -6058,6 +6058,12 @@ var providerPackageStallTimeout = 30 * time.Second
 // shorten them.
 var providerPackageDownloadTimeout = 10 * time.Minute
 
+func providerPackageDownloadClient() *http.Client {
+	return &http.Client{
+		Timeout: providerPackageDownloadTimeout,
+	}
+}
+
 // stalePartialInstallAge is how old a leftover staging directory must be before
 // the next install sweeps it. A process killed mid-extraction leaves its
 // ".<name>.partial-*" directory behind; the age keeps the sweep away from the
@@ -6112,7 +6118,7 @@ func TarXZF(srcURL, destination string, log logger.Handler) error {
 	if err != nil {
 		return fmt.Errorf("invalid package url %v: %w", srcURL, err)
 	}
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := providerPackageDownloadClient().Do(req)
 	if err != nil {
 		return downloadError(fmt.Errorf("could not reach %v: %w", srcURL, err))
 	}
