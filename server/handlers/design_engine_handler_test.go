@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/meshery/meshery/server/models/pattern/patterns/k8s"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -17,7 +18,6 @@ import (
 	"github.com/google/go-cmp/cmp/cmpopts"
 	"github.com/meshery/meshery/server/models"
 	patterncore "github.com/meshery/meshery/server/models/pattern/core"
-	"github.com/meshery/meshery/server/models/pattern/patterns/k8s"
 	"github.com/meshery/meshery/server/models/pattern/planner"
 	"github.com/meshery/meshery/server/models/pattern/stages"
 	"github.com/meshery/meshkit/database"
@@ -326,13 +326,14 @@ func dryRunTestComponent(displayName, kind, version string, configuration map[st
 	return cmp
 }
 
-// TestDryRunCreateFallsBackOnlyForDeclaredNamespaces runs DryRun end to end on the create path: a workload
-// in a Namespace the design declares is validated against default, while a workload in a namespace the
-// design does not create fails with the original NotFound.
-func TestDryRunCreateFallsBackOnlyForDeclaredNamespaces(t *testing.T) {
+// TestDryRunCreateFallsBackOnlyForNamespacesDeployCreates runs DryRun end to end on the create path: a workload
+// in a Namespace the design declares, or in one the credentials may create, is validated against default, while a
+// workload in a namespace that deploy could not create fails with the original NotFound.
+func TestDryRunCreateFallsBackOnlyForNamespacesDeployCreates(t *testing.T) {
 	const (
 		stagingPath    = "/apis/networking.k8s.io/v1/namespaces/staging/ingresses"
 		productionPath = "/apis/networking.k8s.io/v1/namespaces/production/ingresses"
+		teamPath       = "/apis/networking.k8s.io/v1/namespaces/team/ingresses"
 		defaultPath    = "/apis/networking.k8s.io/v1/namespaces/default/ingresses"
 	)
 	cluster := newFakeCluster(t, false, func(path string, body []byte) (int, interface{}) {
@@ -341,6 +342,14 @@ func TestDryRunCreateFallsBackOnlyForDeclaredNamespaces(t *testing.T) {
 			return http.StatusNotFound, namespaceNotFoundStatus("staging")
 		case productionPath:
 			return http.StatusNotFound, namespaceNotFoundStatus("production")
+		case teamPath:
+			return http.StatusNotFound, namespaceNotFoundStatus("team")
+		case "/api/v1/namespaces":
+			if bytes.Contains(body, []byte(`"production"`)) {
+				status := kubeerror.NewForbidden(schema.GroupResource{Resource: "namespaces"}, "production", nil).ErrStatus
+				status.TypeMeta = metav1.TypeMeta{Kind: "Status", APIVersion: "v1"}
+				return http.StatusForbidden, status
+			}
 		}
 		return echoDryRun(path, body)
 	})
@@ -352,6 +361,12 @@ func TestDryRunCreateFallsBackOnlyForDeclaredNamespaces(t *testing.T) {
 	inDeclared := dryRunTestComponent("web", "Ingress", "networking.k8s.io/v1", map[string]interface{}{
 		"metadata": map[string]interface{}{"namespace": "staging"},
 	})
+	inCreatable := dryRunTestComponent("jobs", "Ingress", "networking.k8s.io/v1", map[string]interface{}{
+		"metadata": map[string]interface{}{"namespace": "team"},
+	})
+	alsoCreatable := dryRunTestComponent("reports", "Ingress", "networking.k8s.io/v1", map[string]interface{}{
+		"metadata": map[string]interface{}{"namespace": "team"},
+	})
 	inUndeclared := dryRunTestComponent("api", "Ingress", "networking.k8s.io/v1", map[string]interface{}{
 		"metadata": map[string]interface{}{"namespace": "production"},
 	})
@@ -359,7 +374,7 @@ func TestDryRunCreateFallsBackOnlyForDeclaredNamespaces(t *testing.T) {
 	sap := newMutateActionProvider(t)
 	sap.ctxTokubeconfig = map[string]string{"ctx-a": cluster.kubeconfig()}
 
-	resp, err := sap.DryRun([]*component.ComponentDefinition{namespace, inDeclared, inUndeclared})
+	resp, err := sap.DryRun([]*component.ComponentDefinition{namespace, inDeclared, inCreatable, alsoCreatable, inUndeclared})
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -370,18 +385,30 @@ func TestDryRunCreateFallsBackOnlyForDeclaredNamespaces(t *testing.T) {
 	if !resp["web"]["ctx-a"].Success {
 		t.Errorf("expected the workload in the declared namespace to pass against default, got %+v", resp["web"]["ctx-a"].Error)
 	}
+	if !resp["jobs"]["ctx-a"].Success {
+		t.Errorf("expected the workload in the namespace deploy creates to pass, got %+v", resp["jobs"]["ctx-a"].Error)
+	}
+	if !resp["reports"]["ctx-a"].Success {
+		t.Errorf("expected the second workload in that namespace to pass, got %+v", resp["reports"]["ctx-a"].Error)
+	}
 	if resp["api"]["ctx-a"].Success {
-		t.Errorf("expected the workload in the undeclared namespace to fail")
+		t.Errorf("expected the workload in the namespace deploy cannot create to fail")
 	}
 
-	defaultRetries := 0
+	defaultRetries, namespaceCreates := 0, 0
 	for _, path := range cluster.requestedPaths() {
-		if path == defaultPath {
+		switch path {
+		case defaultPath:
 			defaultRetries++
+		case "/api/v1/namespaces":
+			namespaceCreates++
 		}
 	}
-	if defaultRetries != 1 {
-		t.Errorf("expected exactly one retry against default (for web only), got %d in %v", defaultRetries, cluster.requestedPaths())
+	if namespaceCreates != 3 {
+		t.Errorf("expected three namespace creates (the declared one, and one check each for team and production), got %d in %v", namespaceCreates, cluster.requestedPaths())
+	}
+	if defaultRetries != 3 {
+		t.Errorf("expected exactly three retries against default (for web, jobs and reports), got %d in %v", defaultRetries, cluster.requestedPaths())
 	}
 }
 

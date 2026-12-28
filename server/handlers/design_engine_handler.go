@@ -454,7 +454,7 @@ func (sap *serviceActionProvider) DryRun(comps []*component.ComponentDefinition)
 	// 2. Initialize meshkube.Client and DiscoveryRESTMapper ONCE per target cluster before looping over components
 	type clusterContext struct {
 		client *meshkube.Client
-		mapper meta.RESTMapper
+		opts   k8s.DryRunOptions
 	}
 	clusters := make(map[string]clusterContext, len(sap.ctxTokubeconfig))
 	for ctxID, kc := range sap.ctxTokubeconfig {
@@ -472,17 +472,18 @@ func (sap *serviceActionProvider) DryRun(comps []*component.ComponentDefinition)
 				sap.log.Warn(fmt.Errorf("discovery RESTMapper failed on context %s, falling back to default mapping: %w", ctxID, err))
 			}
 		}
-		clusters[ctxID] = clusterContext{client: cl, mapper: mapper}
+		clusters[ctxID] = clusterContext{client: cl, opts: k8s.DryRunOptions{
+			RESTMapper:          mapper,
+			DeclaredNamespaces:  declaredNamespaces,
+			DeclaredKinds:       declaredKinds,
+			CreatableNamespaces: make(map[string]bool),
+		}}
 	}
 
 	// 3. Loop over components and dry-run them across initialized clusters
 	for _, cmp := range comps {
 		for ctxID, cluster := range clusters {
-			dResp, err := dryRunComponent(cluster.client, cmp, sap.opIsDelete, k8s.DryRunOptions{
-				RESTMapper:         cluster.mapper,
-				DeclaredNamespaces: declaredNamespaces,
-				DeclaredKinds:      declaredKinds,
-			})
+			dResp, err := dryRunComponent(cluster.client, cmp, sap.opIsDelete, cluster.opts)
 			if err != nil {
 				return resp, err
 			}
