@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"testing"
 	"unsafe"
@@ -106,11 +107,18 @@ func TestArchiveWindowsPrivateStaging(t *testing.T) {
 		return 0, 0, syscall.Errno(1177)
 	}
 	err = Save(path, 0600, write)
-	require.ErrorContains(t, err, retained)
+	require.Error(t, err)
+	_, reported, ok := strings.Cut(err.Error(), "; backup retained at ")
+	require.True(t, ok, "missing recovery path in %v", err)
 	require.NotEmpty(t, retained)
 	t.Cleanup(func() { _ = os.Remove(retained); _ = os.Remove(filepath.Dir(retained)) })
-	require.False(t, archivePrincipalCanRead(t, retained))
-	data, err := os.ReadFile(retained)
+	expected, err := os.Stat(retained)
+	require.NoError(t, err)
+	actual, err := os.Stat(reported)
+	require.NoError(t, err)
+	require.True(t, os.SameFile(expected, actual), "reported backup %q does not identify %q", reported, retained)
+	require.False(t, archivePrincipalCanRead(t, reported))
+	data, err := os.ReadFile(reported)
 	require.NoError(t, err)
 	require.Equal(t, "private archive", string(data))
 }
