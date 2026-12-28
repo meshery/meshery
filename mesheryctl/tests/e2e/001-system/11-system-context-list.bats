@@ -20,7 +20,7 @@ YAML
 
 list_contexts() {
     cp "$config" "$HOME/config.snapshot"
-    run "$MESHERYCTL_BIN" --config "$config" system context list "$@"
+    run "$MESHERYCTL_BIN" --config "$config" system context list
     assert_files_equal "$config" "$HOME/config.snapshot"
 }
 
@@ -29,6 +29,8 @@ list_contexts() {
     echo "current-context: zebra" >> "$config"
     list_contexts
     assert_success
+    refute_output --partial "mesheryctl system context switch <context name>"
+    refute_output --partial "mesheryctl system context create <name>"
     assert_line "Current context: zebra"
     assert_line "Available contexts:"
     listed=$(printf "%s\n" "$output" | grep "^- ")
@@ -43,6 +45,7 @@ list_contexts() {
     assert_line -- "- alpha"
     assert_line -- "- zebra"
     assert_output --partial "mesheryctl system context switch <context name>"
+    refute_output --partial "mesheryctl system context create <name>"
 }
 
 # bats test_tags=system:context
@@ -52,4 +55,5 @@ list_contexts() {
     assert_success
     assert_output --partial "No contexts available"
     assert_output --partial "mesheryctl system context create <name>"
+    refute_output --partial "mesheryctl system context switch <context name>"
 }
