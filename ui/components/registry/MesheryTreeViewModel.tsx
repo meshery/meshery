@@ -31,7 +31,7 @@ const MesheryTreeViewModel = ({
 }: MesheryTreeViewModelProps) => {
   return (
     <SimpleTreeView
-      aria-label="controlled"
+      aria-label="Models"
       slots={{ collapseIcon: MinusSquare, expandIcon: PlusSquare, endIcon: DotSquare }}
       onExpandedItemsChange={handleToggle}
       onSelectedItemsChange={handleSelect}

@@ -40,3 +40,21 @@ describe('documentation lightbox links', () => {
     dom.window.close();
   });
 });
+
+describe('responsive documentation images', () => {
+  it.each([
+    ['', '/fallback.png'],
+    ['https://docs.example.test/large.png', 'https://docs.example.test/large.png'],
+  ])('opens the selected image when currentSrc is "%s"', (currentSrc, expected) => {
+    const dom = new JSDOM('<main><img width="100" height="100" src="/fallback.png"></main>', {
+      url: 'https://docs.example.test/',
+      runScripts: 'outside-only',
+    });
+    const image = dom.window.document.querySelector('img')!;
+    Object.defineProperty(image, 'currentSrc', { value: currentSrc });
+    dom.window.eval(script);
+    image.click();
+    expect(dom.window.document.getElementById('lightbox-img')!.getAttribute('src')).toBe(expected);
+    dom.window.close();
+  });
+});

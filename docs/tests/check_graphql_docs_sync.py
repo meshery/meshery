@@ -48,7 +48,7 @@ def _parse_args(arg_blob: str) -> dict[str, str]:
     if not arg_blob:
         return args
     for raw in arg_blob.splitlines():
-        line = raw.split("#", 1)[0].strip().rstrip(",")
+        line = raw.strip().rstrip(",")
         if not line:
             continue
         if "=" in line:
@@ -81,7 +81,7 @@ def _parse_args(arg_blob: str) -> dict[str, str]:
 
 def _parse_operations(body: str) -> dict[str, tuple[str, dict[str, str]]]:
     ops: dict[str, tuple[str, dict[str, str]]] = {}
-    lines = [l.split("#", 1)[0].strip() for l in body.splitlines()]
+    lines = [line.strip() for line in body.splitlines()]
     joined = "\n".join(l for l in lines if l)
     pattern = re.compile(
         r"([A-Za-z0-9_]+)\s*(?:\(([^)]*)\))?\s*:\s*([^\n]+)",
@@ -105,7 +105,7 @@ def _parse_operations(body: str) -> dict[str, tuple[str, dict[str, str]]]:
 def _parse_fields(body: str) -> dict[str, str]:
     fields: dict[str, str] = {}
     for raw in body.splitlines():
-        line = raw.split("#", 1)[0].strip().rstrip(",")
+        line = raw.strip().rstrip(",")
         if not line:
             continue
         m = re.match(r"^([A-Za-z0-9_]+)\s*:\s*(.+)$", line)
@@ -125,11 +125,17 @@ def parse_schema(schema_text: str) -> GraphQLSchema:
     queries: dict[str, tuple[str, dict[str, str]]] = {}
     mutations: dict[str, tuple[str, dict[str, str]]] = {}
 
-    uncommented = "\n".join(
-        l for l in schema_text.splitlines() if not l.lstrip().startswith("#")
+    # Match block strings before ordinary strings so delimiters and comments
+    # inside either form stay hidden. Within a block, \""" is literal text.
+    uncommented = re.sub(
+        r'("""(?:\\"""|[\s\S])*?"""|"(?:\\.|[^"\\\n])*")|#[^\n]*',
+        lambda m: '""' if m.group(1) else "",
+        "\n".join(schema_text.splitlines()),
     )
-    for raw in uncommented.splitlines():
-        line = raw.split("#", 1)[0]
+    # Remove descriptions before names so the field and enum parsers don't
+    # treat them as entries. Keep string markers in directives and defaults.
+    uncommented = re.sub(r'""(?=\s*[_A-Za-z])', " ", uncommented)
+    for line in uncommented.splitlines():
         if not _SCALAR_DECL_RE.match(line):
             continue
         sm = _SCALAR_LINE_RE.fullmatch(line)
@@ -148,17 +154,24 @@ def parse_schema(schema_text: str) -> GraphQLSchema:
         )
 
     block_re = re.compile(
-        r"^\s*(type|input|enum)\s+([A-Za-z0-9_]+)\s*\{([^}]*)\}",
-        re.M | re.S,
+        r"^\s*(type|input|enum)\s+([A-Za-z0-9_]+)\s*\{([^}]*)\}([^\n]*)",
+        re.M,
     )
     consumed: set[str] = set()
     for m in block_re.finditer(uncommented):
-        kind, name, body = m.group(1), m.group(2), m.group(3)
+        kind, name, body, tail = m.groups()
+        # Declarations are matched at line starts, so a second one would be skipped.
+        trailing = tail.strip(" \t,")
+        if trailing:
+            raise ValueError(
+                f"GraphQL docs parity check cannot parse text after {kind} {name}: "
+                f"{trailing!r}. Put each definition on its own line."
+            )
         consumed.add(name)
         if kind == "enum":
             vals = set()
             for raw in body.splitlines():
-                val = raw.split("#", 1)[0].strip().rstrip(",")
+                val = raw.strip().rstrip(",")
                 if val:
                     vals.add(val)
             enums[name] = vals

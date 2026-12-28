@@ -58,6 +58,9 @@ dependencies:
   - name: meshery-cilium
     version: 0.7.0
     condition: meshery-cilium.enabled
+    import-values:
+      - child: exports.bundled
+        parent: meshery-cilium
   - name: meshery-operator
     version: 1.0.7
     repository: "file://../meshery-operator"

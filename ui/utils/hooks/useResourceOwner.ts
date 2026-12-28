@@ -1,12 +1,8 @@
 import { useGetProviderCapabilitiesQuery, useGetUserByIdQuery } from '@/rtk-query/user';
 import { isRemoteProvider } from '@/utils/provider';
+import type { OwnerProfile } from '../../types/patterns';
 
-export type OwnerProfile = {
-  id?: string;
-  firstName?: string;
-  lastName?: string;
-  avatarUrl?: string;
-};
+export type { OwnerProfile };
 
 type UseResourceOwnerResult = {
   /** The resolved owner profile, or undefined while unresolvable. */

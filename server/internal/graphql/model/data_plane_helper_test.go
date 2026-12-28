@@ -10,6 +10,7 @@ import (
 	meshsyncmodel "github.com/meshery/meshsync/pkg/model"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"gorm.io/gorm"
 	corev1 "k8s.io/api/core/v1"
 )
 
@@ -466,4 +467,68 @@ func TestGetDataPlaneState_MatchedPodsWithNoExtractedProxiesEmitSingleEmptyEntry
 		assert.Equal(t, "istio", res[0].Name)
 		assert.Empty(t, res[0].Proxies)
 	})
+}
+
+func TestGetDataPlaneState_BatchedSingleQueryAndSQLPushdown(t *testing.T) {
+	db := setupTestDB(t)
+	t.Cleanup(func() {
+		_ = db.DBClose()
+	})
+
+	istioSpec := corev1.PodSpec{
+		Containers: []corev1.Container{
+			{Name: "istio-proxy", Image: "docker.io/istio/proxyv2:1.20.0"},
+		},
+	}
+	istioStatus := corev1.PodStatus{
+		ContainerStatuses: []corev1.ContainerStatus{
+			{Name: "istio-proxy", Image: "docker.io/istio/proxyv2:1.20.0", Started: boolPtr(true), Ready: true},
+		},
+	}
+	linkerdSpec := corev1.PodSpec{
+		Containers: []corev1.Container{
+			{Name: "linkerd-proxy", Image: "cr.l5d.io/linkerd/proxy:stable-2.14"},
+		},
+	}
+	linkerdStatus := corev1.PodStatus{
+		ContainerStatuses: []corev1.ContainerStatus{
+			{Name: "linkerd-proxy", Image: "cr.l5d.io/linkerd/proxy:stable-2.14", Started: boolPtr(true), Ready: true},
+		},
+	}
+
+	seedDataPlanePod(t, db, "pod-istio-c1", "cluster-1", "app-istio", "istio-system", istioSpec, istioStatus)
+	seedDataPlanePod(t, db, "pod-linkerd-c1", "cluster-1", "app-linkerd", "linkerd-system", linkerdSpec, linkerdStatus)
+	seedDataPlanePod(t, db, "pod-default-c1", "cluster-1", "app-default", "default", istioSpec, istioStatus)
+	seedDataPlanePod(t, db, "pod-istio-c2", "cluster-2", "app-other", "istio-system", istioSpec, istioStatus)
+
+	var expectedIstioID, expectedLinkerdID string
+	require.NoError(t, db.Table("kubernetes_resource_object_meta").Select("id").Where("name = ?", "app-istio").Scan(&expectedIstioID).Error)
+	require.NoError(t, db.Table("kubernetes_resource_object_meta").Select("id").Where("name = ?", "app-linkerd").Scan(&expectedLinkerdID).Error)
+	require.NotEmpty(t, expectedIstioID)
+	require.NotEmpty(t, expectedLinkerdID)
+
+	var outerQueries int
+	var sqlFetchedIDs []string
+	require.NoError(t, db.Callback().Query().After("gorm:query").Register("test:dataplane_pushdown", func(tx *gorm.DB) {
+		if tx.Statement != nil && tx.Statement.Table == "kubernetes_resources" {
+			if rows, ok := tx.Statement.Dest.(*[]meshsyncmodel.KubernetesResource); ok {
+				outerQueries++
+				for _, r := range *rows {
+					sqlFetchedIDs = append(sqlFetchedIDs, r.ID)
+				}
+			}
+		}
+	}))
+
+	provider := &mockPersister{dbHandler: db}
+	res, err := model.GetDataPlaneState(context.Background(), model.AllMeshType, provider, []string{"cluster-1"})
+	require.NoError(t, err)
+	assert.Equal(t, 1, outerQueries, "GetDataPlaneState must issue a single batched outer Pod query across all selectors")
+	assert.ElementsMatch(t, []string{expectedIstioID, expectedLinkerdID}, sqlFetchedIDs, "SQL cluster_id and namespace pushdown must exclude non-matching pods")
+
+	names := make([]string, 0, len(res))
+	for _, dp := range res {
+		names = append(names, dp.Name)
+	}
+	assert.ElementsMatch(t, []string{"all_mesh", "istio", "linkerd"}, names)
 }

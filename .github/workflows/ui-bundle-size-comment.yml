@@ -1,0 +1,152 @@
+name: UI Bundle Size Comment
+
+# Posts the result of "UI Bundle Size" on its pull request, in one comment that
+# later runs update.
+#
+# Security: this runs on workflow_run, from the default branch, so it can comment
+# on pull requests from forks, whose own runs get a read-only token. It never
+# checks out or runs pull request code. The report artifact is untrusted: the
+# default branch's audit-bundle.js validates it, renders only its numbers and
+# checks them against the default branch's budget. The pull request is looked up
+# from the triggering run, not read from the report.
+
+on:
+  workflow_run:
+    workflows: ["UI Bundle Size"]
+    types: [completed]
+
+permissions:
+  actions: read
+  contents: read
+  pull-requests: write
+
+concurrency:
+  group: ui-bundle-size-comment-${{ github.event.workflow_run.head_repository.full_name }}-${{ github.event.workflow_run.head_branch }}
+  cancel-in-progress: false
+
+jobs:
+  comment:
+    if: >-
+      github.repository == 'meshery/meshery' &&
+      github.event.workflow_run.event == 'pull_request' &&
+      (github.event.workflow_run.conclusion == 'cancelled' ||
+       github.event.workflow_run.conclusion == 'failure' ||
+       github.event.workflow_run.conclusion == 'timed_out' ||
+       github.event.workflow_run.conclusion == 'success')
+    runs-on: ubuntu-24.04
+    steps:
+      # workflow_run does not list fork pull requests, so look the pull request up
+      # by head owner and branch. Requiring its current head to be the commit that
+      # was measured keeps a stale run from overwriting a newer result.
+      - name: Find the pull request and its report
+        id: find
+        uses: actions/github-script@60a0d83039c74a4aee543508d2ffcb1c3799cdea # v7.0.1
+        with:
+          script: |
+            const run = context.payload.workflow_run;
+            const { owner, repo } = context.repo;
+            const headOwner = run.head_repository?.owner?.login;
+            if (!headOwner || !run.head_branch) {
+              core.info('Run has no head repository or branch; nothing to do.');
+              return;
+            }
+            const { data: pulls } = await github.rest.pulls.list({
+              owner, repo, state: 'open', head: `${headOwner}:${run.head_branch}`, per_page: 10,
+            });
+            const matches = pulls.filter((p) => p.head.sha === run.head_sha);
+            if (matches.length > 1) {
+              // The run does not say which of them it measured.
+              core.notice(`${matches.length} open pull requests have head ${run.head_sha}; not commenting.`);
+              return;
+            }
+            const [pr] = matches;
+            if (!pr) {
+              core.info(`No open pull request has head ${run.head_sha}; the run is stale or the PR closed.`);
+              return;
+            }
+            // Runs for the same commit (for example, after reopening the pull request)
+            // can finish out of order, so let only the newest one write the comment.
+            const { data: sameCommit } = await github.rest.actions.listWorkflowRuns({
+              owner, repo, workflow_id: run.workflow_id, head_sha: run.head_sha, event: 'pull_request', per_page: 50,
+            });
+            const newer = sameCommit.workflow_runs.find(
+              (r) => r.run_number > run.run_number && r.head_branch === run.head_branch
+                && r.head_repository?.full_name === run.head_repository.full_name,
+            );
+            if (newer) {
+              core.info(`Run ${run.id} is superseded by newer run ${newer.id} for ${run.head_sha}; skipping.`);
+              return;
+            }
+            const { data } = await github.rest.actions.listWorkflowRunArtifacts({
+              owner, repo, run_id: run.id, name: 'ui-bundle-report',
+            });
+            core.setOutput('pr-number', pr.number);
+            core.setOutput('measured', data.artifacts.length > 0);
+
+      - name: Check out the audit script and budget from the default branch
+        if: steps.find.outputs.measured == 'true'
+        uses: actions/checkout@v6
+        with:
+          sparse-checkout: |
+            /ui/scripts/
+            /ui/bundle-budget.json
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+
+      - name: Download the report
+        if: steps.find.outputs.measured == 'true'
+        continue-on-error: true
+        uses: actions/download-artifact@v6
+        with:
+          name: ui-bundle-report
+          path: ${{ runner.temp }}/ui-bundle-report
+          run-id: ${{ github.event.workflow_run.id }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Render the comment
+        if: steps.find.outputs.pr-number != ''
+        env:
+          MEASURED: ${{ steps.find.outputs.measured }}
+          REPORT: ${{ runner.temp }}/ui-bundle-report/bundle-report.json
+          RESULT: ${{ runner.temp }}/result.md
+          COMMENT: ${{ runner.temp }}/comment.md
+          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+          CONCLUSION: ${{ github.event.workflow_run.conclusion }}
+          RUN_URL: ${{ github.event.workflow_run.html_url }}
+        # A run that stopped before measuring (for example, a failed build) still
+        # replaces the comment, so it never shows an earlier commit's result.
+        run: |
+          if [ "$MEASURED" != 'true' ] ||
+            ! node ui/scripts/audit-bundle.js --render "$REPORT" --budget ui/bundle-budget.json > "$RESULT"; then
+            {
+              echo '### UI Bundle Size Audit'
+              echo
+              echo 'Status: **NOT MEASURED**'
+              echo
+              echo 'The latest run has no usable bundle measurement: a UI build failed, the run was cancelled or timed out, or its report could not be read.'
+            } > "$RESULT"
+          fi
+          {
+            echo '<!-- meshery-ui-bundle-audit -->'
+            cat "$RESULT"
+            echo
+            echo "Commit ${HEAD_SHA}, [workflow run](${RUN_URL}): ${CONCLUSION}. [What to do when this fails](https://docs.meshery.io/project/contributing/ui/ui/#ui-bundle-size-audit)."
+          } > "$COMMENT"
+
+      - name: Find existing bundle audit comment
+        if: steps.find.outputs.pr-number != ''
+        id: find-comment
+        uses: peter-evans/find-comment@3eae4d37986fb5a8592848f6a574fdf654e61f9e # v3.1.0
+        with:
+          issue-number: ${{ steps.find.outputs.pr-number }}
+          comment-author: 'github-actions[bot]'
+          body-includes: '<!-- meshery-ui-bundle-audit -->'
+
+      - name: Post or update PR comment
+        if: steps.find.outputs.pr-number != ''
+        uses: peter-evans/create-or-update-comment@71345be0265236311c031f5c7866368bd1eff043 # v4.0.0
+        with:
+          comment-id: ${{ steps.find-comment.outputs.comment-id }}
+          issue-number: ${{ steps.find.outputs.pr-number }}
+          edit-mode: replace
+          body-path: ${{ runner.temp }}/comment.md

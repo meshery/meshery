@@ -280,3 +280,131 @@ func TestDesignFileImportHandler_RejectedToken_NilError_ReturnsInternalServerErr
 		t.Fatalf("expected error code %s, got %s", ErrRetrieveUserTokenCode, decoded.Code)
 	}
 }
+
+func TestExtractSavedDesignID(t *testing.T) {
+	sliceID := uuid.Must(uuid.NewV4())
+	singleID := uuid.Must(uuid.NewV4())
+	fallbackID := uuid.Must(uuid.NewV4())
+
+	sliceByt, err := json.Marshal([]models.MesheryPattern{{ID: &sliceID}})
+	if err != nil {
+		t.Fatalf("marshal slice: %v", err)
+	}
+	if got, ok := extractSavedDesignID(sliceByt, nil); !ok || got != sliceID {
+		t.Fatalf("expected slice ID %s, got %s (ok=%v)", sliceID, got, ok)
+	}
+
+	singleByt, err := json.Marshal(models.MesheryPattern{ID: &singleID})
+	if err != nil {
+		t.Fatalf("marshal single: %v", err)
+	}
+	if got, ok := extractSavedDesignID(singleByt, nil); !ok || got != singleID {
+		t.Fatalf("expected single ID %s, got %s (ok=%v)", singleID, got, ok)
+	}
+
+	if got, ok := extractSavedDesignID([]byte("invalid"), &models.MesheryPattern{ID: &fallbackID}); !ok || got != fallbackID {
+		t.Fatalf("expected fallback ID %s, got %s (ok=%v)", fallbackID, got, ok)
+	}
+
+	if got, ok := extractSavedDesignID([]byte("{}"), nil); ok || got != uuid.Nil {
+		t.Fatalf("expected no ID, got %s (ok=%v)", got, ok)
+	}
+
+	if got, ok := extractSavedDesignID([]byte("[]"), nil); ok || got != uuid.Nil {
+		t.Fatalf("expected no ID for empty slice, got %s (ok=%v)", got, ok)
+	}
+
+	nilFirstByt, err := json.Marshal([]models.MesheryPattern{{}, {ID: &sliceID}})
+	if err != nil {
+		t.Fatalf("marshal nil-first slice: %v", err)
+	}
+	if got, ok := extractSavedDesignID(nilFirstByt, nil); !ok || got != sliceID {
+		t.Fatalf("expected second element ID %s when first is nil, got %s (ok=%v)", sliceID, got, ok)
+	}
+}
+
+func TestDesignFileImportHandler_SuccessEventUsesSavedDesignIDAsActedUpon(t *testing.T) {
+	rm, _ := newTestRegistryDB(t)
+	seedTestComponentOfKind(t, rm, "Deployment", "apps/v1")
+
+	systemID := uuid.Must(uuid.NewV4())
+	user := &models.User{ID: uuid.Must(uuid.NewV4())}
+	h := &Handler{
+		SystemID:        &systemID,
+		registryManager: rm,
+		config:          &models.HandlerConfig{EventBroadcaster: &models.Broadcast{}},
+	}
+
+	responseID := uuid.Must(uuid.NewV4())
+	mutatedID := uuid.Must(uuid.NewV4())
+	var persistedEvents []*events.Event
+	provider := &recordingImportProvider{
+		responseID: responseID,
+		mutatedID:  mutatedID,
+		onPersist: func(e *events.Event) {
+			persistedEvents = append(persistedEvents, e)
+		},
+	}
+
+	chartBytes := packageHelmChart(t, map[string]string{
+		"Chart.yaml":          "apiVersion: v2\nname: shop\nversion: 0.1.0\n",
+		"templates/shop.yaml": deploymentTemplate("api", "api:1"),
+	})
+	designName := "one"
+	fileName := "a.tgz"
+	var body pattern.MesheryPatternImportRequestBody
+	if err := body.FromMesheryPatternImportFilePayload(pattern.MesheryPatternImportFilePayload{
+		Name:     &designName,
+		FileName: fileName,
+		File:     chartBytes,
+	}); err != nil {
+		t.Fatalf("build import payload: %v", err)
+	}
+	payload, err := json.Marshal(body)
+	if err != nil {
+		t.Fatalf("marshal payload: %v", err)
+	}
+
+	req := httptest.NewRequest(http.MethodPost, "/api/pattern/import", bytes.NewReader(payload))
+	rec := httptest.NewRecorder()
+	h.DesignFileImportHandler(rec, req, nil, user, provider)
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200 OK, got %d: %s", rec.Code, rec.Body.String())
+	}
+	if len(persistedEvents) != 1 {
+		t.Fatalf("expected 1 persisted event, got %d", len(persistedEvents))
+	}
+	ev := persistedEvents[0]
+	if ev.ActedUpon != responseID {
+		t.Fatalf("expected ActedUpon %s (response ID), got %s", responseID, ev.ActedUpon)
+	}
+	if ev.Owner == nil || *ev.Owner != user.ID {
+		t.Fatalf("expected owner %s, got %v", user.ID, ev.Owner)
+	}
+}
+
+type recordingImportProvider struct {
+	mockImportProvider
+	responseID uuid.UUID
+	mutatedID  uuid.UUID
+	onPersist  func(*events.Event)
+}
+
+func (p *recordingImportProvider) GetProviderToken(_ *http.Request) (string, error) {
+	return "test-token", nil
+}
+
+func (p *recordingImportProvider) SaveMesheryPattern(_ string, pat *models.MesheryPattern) ([]byte, error) {
+	respPattern := *pat
+	respPattern.ID = &p.responseID
+	pat.ID = &p.mutatedID
+	return json.Marshal([]models.MesheryPattern{respPattern})
+}
+
+func (p *recordingImportProvider) PersistEvent(event events.Event, _ string) (models.PersistedEvent, error) {
+	if p.onPersist != nil {
+		p.onPersist(&event)
+	}
+	return models.PersistedEvent{}, nil
+}

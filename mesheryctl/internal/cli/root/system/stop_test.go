@@ -28,6 +28,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/meshery/meshery/mesheryctl/internal/cli/root/config"
 	"github.com/meshery/meshery/mesheryctl/pkg/utils"
 	meshkitkube "github.com/meshery/meshkit/utils/kubernetes"
 	"github.com/spf13/cobra"
@@ -56,13 +57,13 @@ func TestStopCmdArgs(t *testing.T) {
 			Name:          "invalid with unexpected positional argument",
 			Args:          []string{"unexpected-arg"},
 			ExpectError:   true,
-			ExpectedError: utils.ErrInvalidArgument(fmt.Errorf("stop does not accept positional arguments\n\n%s", stopUsageMsg)),
+			ExpectedError: utils.ErrInvalidArgument(fmt.Errorf("too many arguments specified\n\n%s", stopUsageMsg)),
 		},
 		{
 			Name:          "invalid with multiple unexpected positional arguments",
 			Args:          []string{"arg1", "arg2"},
 			ExpectError:   true,
-			ExpectedError: utils.ErrInvalidArgument(fmt.Errorf("stop does not accept positional arguments\n\n%s", stopUsageMsg)),
+			ExpectedError: utils.ErrInvalidArgument(fmt.Errorf("too many arguments specified\n\n%s", stopUsageMsg)),
 		},
 	}
 
@@ -312,5 +313,139 @@ users:
 	case <-canceled:
 	case <-time.After(3 * time.Second):
 		t.Fatal("the Kubernetes API did not observe the canceled request")
+	}
+}
+
+// TestStopResetWhenMesheryIsNotRunning verifies that --reset still resets the
+// meshconfig when there is nothing to stop, and that without --reset the
+// meshconfig is left as it is.
+// This test changes package-level state (utils.CfgFile, utils.DefaultConfigPath,
+// utils.ResetFlag, utils.SilentFlag, utils.KeepNamespace, forceDelete,
+// fetchManifestsFunc and the global viper instance), so it must not run in
+// parallel with other tests.
+func TestStopResetWhenMesheryIsNotRunning(t *testing.T) {
+	// A Kubernetes API with no Meshery resources, so Meshery is not running:
+	// every list is empty and every delete finds nothing.
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if r.Method == http.MethodDelete {
+			w.WriteHeader(http.StatusNotFound)
+			_, _ = w.Write([]byte(`{"kind":"Status","apiVersion":"v1","status":"Failure","reason":"NotFound","code":404}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{"metadata":{},"items":[]}`))
+	}))
+	t.Cleanup(server.Close)
+	kubeconfigPath := filepath.Join(t.TempDir(), "kubeconfig")
+	kubeconfig := fmt.Sprintf(`apiVersion: v1
+kind: Config
+clusters:
+- name: test
+  cluster:
+    server: %s
+contexts:
+- name: test
+  context:
+    cluster: test
+    user: test
+current-context: test
+users:
+- name: test
+  user: {}
+`, server.URL)
+	require.NoError(t, os.WriteFile(kubeconfigPath, []byte(kubeconfig), 0o600))
+	t.Setenv("KUBECONFIG", kubeconfigPath)
+	// MeshKit tries the in-cluster config before KUBECONFIG.
+	t.Setenv("KUBERNETES_SERVICE_HOST", "")
+	t.Setenv("KUBERNETES_SERVICE_PORT", "")
+
+	tests := []struct {
+		name      string
+		reset     bool
+		force     bool
+		wantReset bool
+	}{
+		{name: "with --reset the meshconfig is reset", reset: true, wantReset: true},
+		{name: "without --reset the meshconfig is unchanged", reset: false, wantReset: false},
+		// --force skips the not-running early return and runs the forced
+		// cleanup, which finds nothing to delete, then resets.
+		{name: "with --force --reset the meshconfig is reset", reset: true, force: true, wantReset: true},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			configPath := filepath.Join(t.TempDir(), "config.yaml")
+			meshconfig := `contexts:
+    local:
+        endpoint: http://custom-local:9081
+        token: default
+        platform: kubernetes
+        channel: edge
+        version: v0.8.0
+current-context: local
+tokens:
+    - location: auth.json
+      name: default
+`
+			require.NoError(t, os.WriteFile(configPath, []byte(meshconfig), 0o600))
+
+			prevCfgFile, prevDefaultPath := utils.CfgFile, utils.DefaultConfigPath
+			utils.CfgFile, utils.DefaultConfigPath = configPath, configPath
+			prevReset, prevSilent := utils.ResetFlag, utils.SilentFlag
+			utils.ResetFlag, utils.SilentFlag = tt.reset, true
+			prevForce, prevKeepNs := forceDelete, utils.KeepNamespace
+			// Keeping the namespace skips the wait for its deletion.
+			forceDelete, utils.KeepNamespace = tt.force, true
+			fetched := false
+			prevFetch := fetchManifestsFunc
+			fetchManifestsFunc = func(*config.MesheryCtlConfig) error {
+				fetched = true
+				return nil
+			}
+			t.Cleanup(func() {
+				utils.CfgFile, utils.DefaultConfigPath = prevCfgFile, prevDefaultPath
+				utils.ResetFlag, utils.SilentFlag = prevReset, prevSilent
+				forceDelete, utils.KeepNamespace = prevForce, prevKeepNs
+				fetchManifestsFunc = prevFetch
+				viper.Reset()
+			})
+			viper.Reset()
+			viper.SetConfigFile(configPath)
+			require.NoError(t, viper.ReadInConfig())
+
+			buf := utils.SetupMeshkitLoggerTesting(t, false)
+			require.NoError(t, stopContext(context.Background()))
+			if tt.force {
+				assert.Contains(t, buf.String(), "Stopping Meshery resources")
+			} else {
+				assert.Contains(t, buf.String(), "Nothing to stop")
+			}
+			// The user is told when the meshconfig is reset. The final
+			// "reset to default settings" line comes from fetchManifests,
+			// which is stubbed here.
+			if tt.wantReset {
+				assert.Contains(t, buf.String(), "Meshery resetting")
+			} else {
+				assert.NotContains(t, buf.String(), "Meshery resetting")
+			}
+
+			v := viper.New()
+			v.SetConfigFile(configPath)
+			require.NoError(t, v.ReadInConfig())
+			persisted, err := config.GetMesheryCtl(v)
+			require.NoError(t, err)
+			local := persisted.Contexts["local"]
+			if tt.wantReset {
+				assert.Equal(t, utils.TemplateContext.Endpoint, local.Endpoint)
+				assert.Equal(t, utils.TemplateContext.Channel, local.Channel)
+				assert.Equal(t, utils.TemplateContext.Version, local.Version)
+				assert.Equal(t, "kubernetes", local.Platform)
+			} else {
+				assert.Equal(t, "http://custom-local:9081", local.Endpoint)
+				assert.Equal(t, "edge", local.Channel)
+				assert.Equal(t, "v0.8.0", local.Version)
+			}
+			assert.Equal(t, tt.wantReset, fetched, "manifests are fetched only by a reset")
+		})
 	}
 }

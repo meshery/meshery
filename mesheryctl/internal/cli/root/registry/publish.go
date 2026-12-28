@@ -95,7 +95,7 @@ mesheryctl registry publish website "$CRED" 1DZHnzxYWOlJ69Oguz4LkRVTFM79kC2tuvdw
 
 		srv, err := meshkitUtils.NewSheetSRV(googleSheetCredential)
 		if err != nil {
-			return errors.New(utils.RegistryError("Invalid JWT Token: Ensure the provided token is a base64-encoded, valid Google Spreadsheets API token.", "publish"))
+			return ErrSheetCredential(err)
 		}
 		resp, err := srv.Spreadsheets.Get(sheetID).Fields().Do()
 		if err != nil || resp == nil || resp.HTTPStatusCode != 200 {
@@ -210,8 +210,16 @@ func mesherySystem() error {
 // and add models icons to image output path
 func remoteProviderSystem() error {
 	// Construct absolute path to store models
-	outputPath, _ := filepath.Abs(filepath.Join("../", modelsOutputPath))
-	modelDir := filepath.Join(outputPath)
+	var modelDir string
+	if filepath.IsAbs(modelsOutputPath) {
+		modelDir = filepath.Clean(modelsOutputPath)
+	} else {
+		outputPath, err := filepath.Abs(filepath.Join("../", modelsOutputPath))
+		if err != nil {
+			return fmt.Errorf("resolving models output path %q: %w", modelsOutputPath, err)
+		}
+		modelDir = outputPath
+	}
 	totalModelsPublished := 0
 	for _, model := range models {
 		comps, ok := components[model.Registrant][model.Model]

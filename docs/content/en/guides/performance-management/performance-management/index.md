@@ -40,7 +40,7 @@ Use this guide to measure the latency and throughput of a service with Meshery. 
 
     <a href="images/running-tests-spinner.png"><img alt="Running a performance test" src="images/running-tests-spinner.png" /></a>
 
-5. When the test finishes, click **Results** to see the latency histogram and percentiles.
+5. When the test finishes, Meshery opens its results. If multiple tests finish while results are open, Meshery shows each completed run in turn after you dismiss the current results. The chart shows the latency histogram and percentiles.
 
     <a href="images/result-chart.png"><img alt="Performance test results" src="images/result-chart.png" /></a>
 
@@ -56,7 +56,7 @@ Open a profile's results, select two or more runs, and click **Compare selected*
 
 ## Run a test from mesheryctl
 
-`mesheryctl perf apply` takes a profile name. If the profile exists, Meshery runs it. If it doesn't, Meshery creates it from your flags, and `--url` is required:
+`mesheryctl perf apply` takes a profile name. If the profile exists, Meshery runs it. If it doesn't, Meshery creates it from your flags, and `--url` is required unless a [test configuration file](#use-a-test-configuration-file) sets the URL:
 
 ```bash
 mesheryctl perf apply "istio soak test" --url http://localhost:2323/productpage \

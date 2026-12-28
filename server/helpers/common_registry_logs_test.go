@@ -15,6 +15,7 @@ import (
 	"github.com/meshery/schemas/models/v1alpha3/relationship"
 	"github.com/meshery/schemas/models/v1beta1/connection"
 	"github.com/meshery/schemas/models/v1beta1/model"
+	modelv1beta2 "github.com/meshery/schemas/models/v1beta2/model"
 	"github.com/meshery/schemas/models/v1beta3/component"
 	"github.com/spf13/viper"
 )
@@ -38,9 +39,9 @@ func resetLogHandler(t *testing.T) {
 func testComponent(name string) *component.ComponentDefinition {
 	return &component.ComponentDefinition{
 		DisplayName: name,
-		Model: &model.ModelDefinition{
+		Model: &modelv1beta2.ModelDefinition{
 			Name:  "kubernetes",
-			Model: model.Model{Version: "v1.32.0"},
+			Model: modelv1beta2.Model{Version: "v1.32.0"},
 		},
 		Component: component.Component{Schema: "{}"},
 	}

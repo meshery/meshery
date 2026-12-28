@@ -2,9 +2,11 @@ package relationships
 
 import (
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 
 	"github.com/google/go-cmp/cmp"
@@ -13,6 +15,7 @@ import (
 	meshkiterrors "github.com/meshery/meshkit/errors"
 	"github.com/spf13/pflag"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	"google.golang.org/api/googleapi"
 	"google.golang.org/api/sheets/v4"
 )
@@ -29,6 +32,12 @@ func TestGenerateErrorOutput(t *testing.T) {
 		ErrorSubstring string
 		ExpectedError  error
 	}{
+		{
+			Name:          "rejects positional arguments before processing the CSV",
+			Args:          []string{"generate", "extra", "--file", "relationships.csv"},
+			ExpectError:   true,
+			ExpectedError: utils.ErrInvalidArgument(errors.New("too many arguments specified\n\nUsage: mesheryctl relationship generate [flags]\nRun 'mesheryctl relationship generate --help' to see detailed help message")),
+		},
 		{
 			Name:           "Given no input flags, when generate runs, then it errors with missing required flag",
 			Args:           []string{"generate"},
@@ -289,6 +298,33 @@ func TestGenerateCSVDataOutput(t *testing.T) {
 	}
 }
 
+func TestGenerateDefaultOutputPath(t *testing.T) {
+	header := strings.Repeat("column,", 14) + "column\n"
+	csvData := header + header + "aws" + strings.Repeat(",value", 14) + "\n"
+
+	for _, dir := range []string{".", "mesheryctl"} {
+		t.Run("run from "+dir, func(t *testing.T) {
+			root := t.TempDir()
+			require.NoError(t, os.MkdirAll(filepath.Join(root, "docs", "data"), 0o755))
+			require.NoError(t, os.MkdirAll(filepath.Join(root, "mesheryctl"), 0o755))
+			csvPath := filepath.Join(root, "relationships.csv")
+			require.NoError(t, os.WriteFile(csvPath, []byte(csvData), 0o600))
+
+			t.Chdir(filepath.Join(root, dir))
+			utils.SetupMeshkitLoggerTesting(t, false)
+			utils.ResetCommandFlags(RelationshipCmd, t)
+			defer utils.ResetCommandFlags(RelationshipCmd, t)
+			mesheryctlflags.InitValidators(RelationshipCmd)
+			RelationshipCmd.SetArgs([]string{"generate", "--file", csvPath})
+			require.NoError(t, RelationshipCmd.Execute())
+
+			data, err := os.ReadFile(filepath.Join(root, "docs", "data", "RelationshipsData.json"))
+			require.NoError(t, err)
+			assert.Contains(t, string(data), `"aws"`)
+		})
+	}
+}
+
 func TestCellToString(t *testing.T) {
 	tests := []struct {
 		name     string
@@ -463,6 +499,31 @@ func TestProcessSheetData_MixedTypesAndEmpty(t *testing.T) {
 		assert.Equal(t, "true", parsed[0].EvalPolicy)
 		assert.Equal(t, "123", parsed[0].CompleteDefinition)
 		assert.Equal(t, "false", parsed[0].VisualizationExample)
+	})
+
+	t.Run("Row with an empty last column is kept", func(t *testing.T) {
+		sheet := &sheets.ValueRange{
+			Values: [][]interface{}{
+				{"header1"},
+				{"header2"},
+				{"modelA", "v1", "edge", "binding", "mount", "desc", "docs", "", "", "", "", "from", "to", "definitionA"},
+				{"modelB", "v1", "edge", "binding", "mount", "desc", "docs", "", "", "", "", "from", "to", "definitionB", "example"},
+			},
+		}
+
+		outputPath := filepath.Join(t.TempDir(), "relationships.json")
+		assert.NoError(t, processSheetData(sheet, outputPath))
+
+		data, err := os.ReadFile(outputPath)
+		assert.NoError(t, err)
+		var parsed []CustomValueRange
+		assert.NoError(t, json.Unmarshal(data, &parsed))
+		if assert.Len(t, parsed, 2) {
+			assert.Equal(t, "modelA", parsed[0].Model)
+			assert.Equal(t, "definitionA", parsed[0].CompleteDefinition)
+			assert.Empty(t, parsed[0].VisualizationExample)
+			assert.Equal(t, "example", parsed[1].VisualizationExample)
+		}
 	})
 
 	t.Run("Sheet with only invalid/short rows returns ErrEmptySheetData", func(t *testing.T) {

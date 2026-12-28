@@ -27,6 +27,71 @@ describe('compatibilityAnalysisUtils', () => {
       expect(fix).toContain('dev-cluster');
     });
 
+    it('does not infer an API version issue from a deprecated field', () => {
+      expect(generatePossibleFix('configuration uses a deprecated field')).not.toContain(
+        'apiVersion',
+      );
+    });
+
+    it('detects a Kubernetes label error from its structured field path', () => {
+      const fix = generatePossibleFix(
+        'Invalid value: "deprecated!": a valid label must be an empty string or consist of alphanumeric characters',
+        'Deployment',
+        'dev-cluster',
+        'metadata.labels',
+      );
+
+      expect(fix).toContain('label value');
+      expect(fix).not.toContain('apiVersion');
+    });
+
+    it('detects indexed Kubernetes label paths without matching label-like fields', () => {
+      const fix = generatePossibleFix(
+        'Invalid value: "deprecated!": a valid label must be an empty string or consist of alphanumeric characters',
+        'Deployment',
+        'dev-cluster',
+        'Deployment.metadata.labels[deprecated!]',
+      );
+      const unrelatedFix = generatePossibleFix(
+        'Invalid value: "deprecated!": a valid label must be an empty string or consist of alphanumeric characters',
+        'Deployment',
+        'dev-cluster',
+        'metadata.labelsSelector',
+      );
+
+      expect(fix).toContain('label value');
+      expect(unrelatedFix).not.toContain('label value');
+    });
+
+    it('detects dot-separated Kubernetes label paths without matching unrelated fields', () => {
+      const message =
+        'Invalid value: "deprecated!": a valid label must be an empty string or consist of alphanumeric characters';
+      expect(
+        generatePossibleFix(message, 'Deployment', 'dev-cluster', 'metadata.labels.app'),
+      ).toContain('label value');
+      expect(
+        generatePossibleFix(message, 'Deployment', 'dev-cluster', 'metadata.labelsSelector'),
+      ).not.toContain('label value');
+      expect(
+        generatePossibleFix(message, 'Deployment', 'dev-cluster', 'spec.selector'),
+      ).not.toContain('label value');
+      expect(
+        generatePossibleFix(message, 'Deployment', 'dev-cluster', 'metadata.name'),
+      ).not.toContain('label value');
+    });
+
+    it('does not give label-value guidance for an overlong label key', () => {
+      const longKey = 'k'.repeat(64);
+      const fix = generatePossibleFix(
+        `Invalid value: "${longKey}": name part must be no more than 63 characters`,
+        'Deployment',
+        'dev-cluster',
+        'metadata.labels[app]',
+      );
+
+      expect(fix).not.toContain('label value');
+    });
+
     it('detects quota limit errors', () => {
       const fix = generatePossibleFix(
         'exceeded quota: pods-quota exceeded',
@@ -115,8 +180,8 @@ describe('compatibilityAnalysisUtils', () => {
       expect(analysis.metrics.totalClusters).toBe(3);
       expect(analysis.metrics.totalResources).toBe(3);
       expect(analysis.metrics.succeededCount).toBe(1); // frontend
-      expect(analysis.metrics.warningCount).toBe(1); // ingress
-      expect(analysis.metrics.failedCount).toBe(1); // postgres
+      expect(analysis.metrics.warningCount).toBe(0);
+      expect(analysis.metrics.failedCount).toBe(2); // postgres and ingress
 
       // Check prod-cluster status on postgres
       const postgresProd = analysis.resources.find((r) => r.resourceName === 'postgres')
@@ -128,7 +193,7 @@ describe('compatibilityAnalysisUtils', () => {
       // Check staging-cluster status on ingress
       const ingressStaging = analysis.resources.find((r) => r.resourceName === 'ingress')
         ?.clusterResults['cluster-2'];
-      expect(ingressStaging?.status).toBe('warning');
+      expect(ingressStaging?.status).toBe('failed');
 
       // Check cluster summaries
       expect(analysis.clusterSummaries).toHaveLength(3);
@@ -227,6 +292,244 @@ describe('compatibilityAnalysisUtils', () => {
 
       expect(analysis.clusters[0].version).toBe('Unknown');
       expect(analysis.clusters[0].status).toBe('unknown');
+    });
+
+    it('suggests correcting an invalid label even when its value contains deprecated', () => {
+      const message =
+        'Field \'metadata.labels\': Invalid value: "deprecated!": a valid label must be an empty string or consist of alphanumeric characters';
+      const analysis = buildCompatibilityAnalysis({
+        dryRunResponse: {
+          web: {
+            'cluster-1': {
+              success: false,
+              error: {
+                Status: 'Failure',
+                Causes: [{ Type: 'FieldValueInvalid', FieldPath: 'web.labels', Message: message }],
+              },
+            },
+          },
+        },
+      });
+
+      const result = analysis.resources[0].clusterResults['cluster-1'];
+      expect(result.status).toBe('failed');
+      expect(result.possibleFix).toContain('label value');
+      expect(result.possibleFix).not.toContain('apiVersion');
+    });
+
+    it('does not infer label guidance from an unrelated invalid field', () => {
+      const analysis = buildCompatibilityAnalysis({
+        dryRunResponse: {
+          web: {
+            'cluster-1': {
+              success: false,
+              error: {
+                Status: 'Failure',
+                Causes: [
+                  {
+                    Type: 'FieldValueInvalid',
+                    FieldPath: 'spec.selector',
+                    Message:
+                      'Invalid value: "deprecated!": a valid label must be an empty string or consist of alphanumeric characters',
+                  },
+                ],
+              },
+            },
+          },
+        },
+      });
+
+      expect(analysis.resources[0].clusterResults['cluster-1']?.possibleFix).not.toContain(
+        'label value',
+      );
+    });
+
+    it('recognizes indexed labels in the Meshery field-prefixed message format', () => {
+      const analysis = buildCompatibilityAnalysis({
+        dryRunResponse: {
+          web: {
+            'cluster-1': {
+              success: false,
+              error: {
+                Causes: [
+                  {
+                    FieldPath: 'metadata.labels[deprecated!]',
+                    Message:
+                      'Field \'metadata.labels[deprecated!]\': Invalid value: "deprecated!": a valid label must be an empty string',
+                  },
+                ],
+              },
+            },
+          },
+        },
+      });
+
+      expect(analysis.resources[0].clusterResults['cluster-1']?.possibleFix).toContain(
+        'label value',
+      );
+    });
+
+    it('recognizes field-prefixed indexed labels when FieldPath lacks labels', () => {
+      const analysis = buildCompatibilityAnalysis({
+        dryRunResponse: {
+          web: {
+            'cluster-1': {
+              success: false,
+              error: {
+                Causes: [
+                  {
+                    FieldPath: 'web.',
+                    Message:
+                      'Field \'metadata.labels[deprecated!]\': Invalid value: "deprecated!": a valid label must be an empty string',
+                  },
+                ],
+              },
+            },
+          },
+        },
+      });
+
+      expect(analysis.resources[0].clusterResults['cluster-1']?.possibleFix).toContain(
+        'label value',
+      );
+    });
+
+    it('does not misattribute label guidance across multiple causes', () => {
+      const longValue = 'a'.repeat(64);
+      const analysis = buildCompatibilityAnalysis({
+        dryRunResponse: {
+          web: {
+            'cluster-1': {
+              success: false,
+              error: {
+                Status: 'Failure',
+                Causes: [
+                  {
+                    Type: 'FieldValueInvalid',
+                    FieldPath: 'metadata.labels[app]',
+                    Message: "Field 'metadata.labels[app]': must not be empty",
+                  },
+                  {
+                    Type: 'FieldValueInvalid',
+                    FieldPath: 'metadata.name',
+                    Message: `Invalid value: "${longValue}": must be no more than 63 characters`,
+                  },
+                ],
+              },
+            },
+          },
+        },
+      });
+
+      expect(analysis.resources[0].clusterResults['cluster-1']?.possibleFix).not.toContain(
+        'label value',
+      );
+    });
+
+    it('finds label guidance when a label cause follows another cause', () => {
+      const analysis = buildCompatibilityAnalysis({
+        dryRunResponse: {
+          web: {
+            'cluster-1': {
+              success: false,
+              error: {
+                Status: 'Failure',
+                Causes: [
+                  {
+                    Type: 'FieldValueInvalid',
+                    FieldPath: 'spec.replicas',
+                    Message: 'must be positive',
+                  },
+                  {
+                    Type: 'FieldValueInvalid',
+                    FieldPath: 'metadata.labels[app]',
+                    Message: 'Invalid value: "deprecated!": a valid label must be an empty string',
+                  },
+                ],
+              },
+            },
+          },
+        },
+      });
+
+      expect(analysis.resources[0].clusterResults['cluster-1']?.possibleFix).toContain(
+        'label value',
+      );
+    });
+
+    it('gives label guidance for a valid-charset label value exceeding 63 characters', () => {
+      const longValue = 'a'.repeat(64);
+      const analysis = buildCompatibilityAnalysis({
+        dryRunResponse: {
+          web: {
+            'cluster-1': {
+              success: false,
+              error: {
+                Status: 'Failure',
+                Causes: [
+                  {
+                    Type: 'FieldValueInvalid',
+                    FieldPath: 'metadata.labels[app]',
+                    Message: `Invalid value: "${longValue}": must be no more than 63 characters`,
+                  },
+                ],
+              },
+            },
+          },
+        },
+      });
+
+      const result = analysis.resources[0].clusterResults['cluster-1'];
+      expect(result.status).toBe('failed');
+      expect(result.possibleFix).toContain('label value');
+      expect(result.possibleFix).toContain('63 characters');
+    });
+
+    it('does not give label guidance when a non-label field exceeds 63 characters', () => {
+      const longValue = 'a'.repeat(64);
+      const analysis = buildCompatibilityAnalysis({
+        dryRunResponse: {
+          web: {
+            'cluster-1': {
+              success: false,
+              error: {
+                Status: 'Failure',
+                Causes: [
+                  {
+                    Type: 'FieldValueInvalid',
+                    FieldPath: 'metadata.name',
+                    Message: `Invalid value: "${longValue}": must be no more than 63 characters`,
+                  },
+                ],
+              },
+            },
+          },
+        },
+      });
+
+      expect(analysis.resources[0].clusterResults['cluster-1']?.possibleFix).not.toContain(
+        'label value',
+      );
+    });
+
+    it.each([
+      'configuration uses a deprecated field and is invalid',
+      'Warning: invalid configuration',
+    ])('keeps an explicit dry-run failure blocking for "%s"', (message) => {
+      const analysis = buildCompatibilityAnalysis({
+        dryRunResponse: {
+          web: { 'cluster-1': { success: false, error: { Status: message } } },
+        },
+        selectedK8sConnections: [{ id: 'cluster-1', metadata: { name: 'dev-cluster' } }],
+      });
+
+      expect(analysis.resources[0].clusterResults['cluster-1']).toMatchObject({
+        status: 'failed',
+        errorMessage: message,
+      });
+      expect(analysis.metrics).toMatchObject({ failedCount: 1, warningCount: 0 });
+      expect(analysis.clusterSummaries[0]).toMatchObject({ failed: 1, warnings: 0, passed: 0 });
+      expect(analysis.nextSteps).toContain('Resolve the failed resource (web) on dev-cluster.');
     });
 
     it('does not classify errors containing warning substring in field names as warnings', () => {

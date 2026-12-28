@@ -13,6 +13,7 @@ import (
 	"github.com/meshery/schemas/models/v1alpha3/relationship"
 	"github.com/meshery/schemas/models/v1beta1/category"
 	modelv1beta1 "github.com/meshery/schemas/models/v1beta1/model"
+	modelv1beta2 "github.com/meshery/schemas/models/v1beta2/model"
 	"github.com/meshery/schemas/models/v1beta3/component"
 	connectionv1beta3 "github.com/meshery/schemas/models/v1beta3/connection"
 )
@@ -153,42 +154,42 @@ func TestSummarizeEntities_DefensiveGuardsAndAggregation(t *testing.T) {
 				},
 			},
 			&component.ComponentDefinition{
-				Model: &modelv1beta1.ModelDefinition{
+				Model: &modelv1beta2.ModelDefinition{
 					Name:    "kubernetes",
 					Version: "v1.29.0",
 				},
 			},
 			&component.ComponentDefinition{
-				Model: &modelv1beta1.ModelDefinition{
+				Model: &modelv1beta2.ModelDefinition{
 					Name:    "kubernetes",
 					Version: "v1.29.0",
 				},
 			},
 			&component.ComponentDefinition{
-				Model: &modelv1beta1.ModelDefinition{
+				Model: &modelv1beta2.ModelDefinition{
 					Name:    "kubernetes",
 					Version: "v1.30.0",
 				},
 			},
 			&component.ComponentDefinition{
-				Model: &modelv1beta1.ModelDefinition{
+				Model: &modelv1beta2.ModelDefinition{
 					Name:    "cilium",
 					Version: "v1.0.0",
-					Model:   modelv1beta1.Model{Version: "1.14.0"},
+					Model:   modelv1beta2.Model{Version: "1.14.0"},
 				},
 			},
 			&component.ComponentDefinition{
-				Model: &modelv1beta1.ModelDefinition{
+				Model: &modelv1beta2.ModelDefinition{
 					Name:    "cilium",
 					Version: "v1.0.0",
-					Model:   modelv1beta1.Model{Version: "1.14.0"},
+					Model:   modelv1beta2.Model{Version: "1.14.0"},
 				},
 			},
 			&component.ComponentDefinition{
-				Model: &modelv1beta1.ModelDefinition{
+				Model: &modelv1beta2.ModelDefinition{
 					Name:    "cilium",
 					Version: "v1.0.0",
-					Model:   modelv1beta1.Model{Version: "1.15.0"},
+					Model:   modelv1beta2.Model{Version: "1.15.0"},
 				},
 			},
 		}
@@ -221,7 +222,7 @@ func TestSummarizeEntities_DefensiveGuardsAndAggregation(t *testing.T) {
 		entities := []entity.Entity{
 			nil,
 			typedNilRel,
-			&component.ComponentDefinition{Model: &modelv1beta1.ModelDefinition{Name: "kubernetes"}},
+			&component.ComponentDefinition{Model: &modelv1beta2.ModelDefinition{Name: "kubernetes"}},
 			&relationship.RelationshipDefinition{Kind: "edge", SubType: "mount"},
 			&relationship.RelationshipDefinition{Kind: "edge", SubType: "mount"},
 			&relationship.RelationshipDefinition{Kind: "edge", SubType: "network"},
@@ -261,14 +262,14 @@ func TestGetMeshModelSummary_ValidEntities(t *testing.T) {
 	compStatus := component.ComponentDefinitionStatus("enabled")
 	relStatus := relationship.RelationshipDefinitionStatus("enabled")
 
-	mV130 := &modelv1beta1.ModelDefinition{
+	mV130 := &modelv1beta2.ModelDefinition{
 		ID:            uuid.Must(uuid.NewV4()),
 		SchemaVersion: "models.meshery.io/v1beta1",
 		Version:       "v1.0.0",
 		Name:          "kubernetes",
 		DisplayName:   "Kubernetes",
-		Status:        modelv1beta1.Enabled,
-		Model: modelv1beta1.Model{
+		Status:        modelv1beta2.Enabled,
+		Model: modelv1beta2.Model{
 			Version: "v1.30.0",
 		},
 		Category: category.CategoryDefinition{
@@ -276,14 +277,14 @@ func TestGetMeshModelSummary_ValidEntities(t *testing.T) {
 		},
 	}
 
-	mV131 := &modelv1beta1.ModelDefinition{
+	mV131 := &modelv1beta2.ModelDefinition{
 		ID:            uuid.Must(uuid.NewV4()),
 		SchemaVersion: "models.meshery.io/v1beta1",
 		Version:       "v1.0.0",
 		Name:          "kubernetes",
 		DisplayName:   "Kubernetes",
-		Status:        modelv1beta1.Enabled,
-		Model: modelv1beta1.Model{
+		Status:        modelv1beta2.Enabled,
+		Model: modelv1beta2.Model{
 			Version: "v1.31.0",
 		},
 		Category: category.CategoryDefinition{

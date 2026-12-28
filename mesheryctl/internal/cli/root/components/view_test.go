@@ -1,13 +1,19 @@
 package components
 
 import (
+	"bytes"
 	"fmt"
+	"net/http"
+	"os"
 	"path/filepath"
 	"runtime"
 	"testing"
 
+	"github.com/ghodss/yaml"
+	"github.com/jarcoal/httpmock"
 	mesheryctlflags "github.com/meshery/meshery/mesheryctl/internal/cli/pkg/flags"
 	"github.com/meshery/meshery/mesheryctl/pkg/utils"
+	"github.com/meshery/schemas/models/v1beta3/component"
 )
 
 // expectedViewFlagError generates the expected error for an invalid view flag
@@ -154,5 +160,143 @@ func TestComponentViewSaveFlattensSeparatorsInName(t *testing.T) {
 		t.Fatalf("unexpected error: %v", err)
 	}
 
-	utils.AssertFileExists(t, filepath.Join(mesheryDir, "component_apps_v1_Deployment_test.yaml"))
+	utils.AssertFileExists(t, filepath.Join(mesheryDir, "component_apps_v1_Deployment_test_fda1c4e7.yaml"))
+}
+
+func TestComponentViewSaveDoesNotOverwriteDifferentVersions(t *testing.T) {
+	mesheryctlflags.InitValidators(ComponentCmd)
+	mesheryDir := utils.IsolateMesheryHome(t)
+	testContext := utils.InitTestEnvironment(t)
+	t.Cleanup(func() { utils.StopMockery(t) })
+	t.Cleanup(func() { utils.ResetCommandFlags(ComponentCmd, t) })
+	origToken := utils.TokenFlag
+	utils.TokenFlag = utils.GetToken(t)
+	t.Cleanup(func() { utils.TokenFlag = origToken })
+	_ = utils.SetupMeshkitLoggerTesting(t, false)
+
+	cases := []struct {
+		id           string
+		displayName  string
+		version      string
+		compVersion  string
+		expectedFile string
+	}{
+		{
+			id:           "11111111-1111-1111-1111-111111111111",
+			displayName:  "Deployment",
+			version:      "v1.0.0",
+			compVersion:  "apps/v1",
+			expectedFile: "component_Deployment_11111111.yaml",
+		},
+		{
+			id:           "22222222-2222-2222-2222-222222222222",
+			displayName:  "Deployment",
+			version:      "v2.0.0",
+			compVersion:  "apps/v2",
+			expectedFile: "component_Deployment_22222222.yaml",
+		},
+		{
+			id:           "11111111-1111-4111-8111-111111111111",
+			displayName:  "",
+			version:      "v1.0.0",
+			compVersion:  "apps/v1",
+			expectedFile: "component_11111111-1111-4111-8111-111111111111.yaml",
+		},
+		{
+			id:           "11111111-2222-4222-8222-222222222222",
+			displayName:  "   ",
+			version:      "v2.0.0",
+			compVersion:  "apps/v2",
+			expectedFile: "component_11111111-2222-4222-8222-222222222222.yaml",
+		},
+		{
+			id:           "00000000-0000-0000-0000-000000000000",
+			displayName:  "Deployment",
+			version:      "v1.0.0",
+			compVersion:  "apps/v1",
+			expectedFile: "component_Deployment_unknown.yaml",
+		},
+		{
+			id:           "00000000-0000-0000-0000-000000000000",
+			displayName:  "",
+			version:      "v1.0.0",
+			compVersion:  "apps/v1",
+			expectedFile: "component_unknown.yaml",
+		},
+		{
+			id:           "00000000-1111-4111-8111-111111111111",
+			displayName:  "",
+			version:      "v1.0.0",
+			compVersion:  "apps/v1",
+			expectedFile: "component_00000000-1111-4111-8111-111111111111.yaml",
+		},
+		{
+			id:           "00000000-2222-4222-8222-222222222222",
+			displayName:  "",
+			version:      "v2.0.0",
+			compVersion:  "apps/v2",
+			expectedFile: "component_00000000-2222-4222-8222-222222222222.yaml",
+		},
+		{
+			id:           "00000000-1111-4111-8111-111111111111",
+			displayName:  "Deployment",
+			version:      "v1.0.0",
+			compVersion:  "apps/v1",
+			expectedFile: "component_Deployment_00000000.yaml",
+		},
+	}
+
+	for _, tc := range cases {
+		body := fmt.Sprintf(`{
+			"page": 0,
+			"page_size": 1,
+			"total_count": 1,
+			"components": [{
+				"id": %q,
+				"schemaVersion": "components.meshery.io/v1beta1",
+				"version": %q,
+				"displayName": %q,
+				"format": "JSON",
+				"component": {
+					"kind": "Deployment",
+					"version": %q
+				}
+			}]
+		}`, tc.id, tc.version, tc.displayName, tc.compVersion)
+
+		mockURL := fmt.Sprintf("%s/%s?id=%s&page=0&pagesize=10", testContext.BaseURL, componentApiPath, tc.id)
+		httpmock.RegisterResponder(http.MethodGet, mockURL, httpmock.NewStringResponder(http.StatusOK, body))
+
+		buf := &bytes.Buffer{}
+		ComponentCmd.SetOut(buf)
+		ComponentCmd.SetErr(buf)
+		ComponentCmd.SetArgs([]string{"view", tc.id, "--save"})
+		if err := ComponentCmd.Execute(); err != nil {
+			t.Fatalf("unexpected error for %s: %v", tc.id, err)
+		}
+	}
+
+	matches, err := filepath.Glob(filepath.Join(mesheryDir, "component_*.yaml"))
+	if err != nil {
+		t.Fatalf("failed to glob %s: %v", mesheryDir, err)
+	}
+	if len(matches) != len(cases) {
+		t.Fatalf("want %d saved component files, got %d (%v)", len(cases), len(matches), matches)
+	}
+
+	for _, tc := range cases {
+		expectedPath := filepath.Join(mesheryDir, tc.expectedFile)
+		data, err := os.ReadFile(expectedPath)
+		if err != nil {
+			t.Fatalf("expected saved file %s: %v", expectedPath, err)
+		}
+		var got component.ComponentDefinition
+		if err := yaml.Unmarshal(data, &got); err != nil {
+			t.Fatalf("failed to unmarshal %s: %v", expectedPath, err)
+		}
+		if got.ID.String() != tc.id || got.Version != tc.version || got.Component.Version != tc.compVersion {
+			t.Fatalf("saved file %s = {id:%s version:%s compVersion:%s}, want {id:%s version:%s compVersion:%s}",
+				expectedPath, got.ID, got.Version, got.Component.Version, tc.id, tc.version, tc.compVersion)
+		}
+	}
 }

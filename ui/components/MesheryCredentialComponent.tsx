@@ -552,11 +552,7 @@ const MesheryCredentialComponent: React.FC = () => {
             color="primary"
             size="large"
             onClick={handleCreateCredential}
-            style={{
-              padding: '0.5rem',
-              borderRadius: 5,
-              marginRight: '2rem',
-            }}
+            style={{ padding: '0.5rem', borderRadius: 5 }}
             permissionKey={Keys.SecurityManagementCreateCredential}
             data-cy="btnCreateCredential"
           >
