@@ -4781,6 +4781,49 @@
       "suggestedRemediation": [
         "If the server is stopped, run `mesheryctl system start`. Verify the endpoint in the selected context and run `mesheryctl system check`"
       ]
+    },
+    {
+      "code": "mesheryctl-1304",
+      "moniker": "ErrAuditCode",
+      "component": {
+        "name": "mesheryctl",
+        "type": "client"
+      },
+      "numericCode": "1304",
+      "severity": "alert",
+      "shortDescription": "Unable to audit registry definitions",
+      "probableCause": [
+        "The registry spreadsheet or local CSV export could not be read",
+        "The models directory is missing or unreadable",
+        "The Google Sheets credential or API access is invalid",
+        "A --sync cell update could not be applied"
+      ],
+      "suggestedRemediation": [
+        "Check the --spreadsheet-id, --spreadsheet-cred, --directory, and --input values",
+        "Export the Models, Components, and Relationships tabs as CSV when auditing offline",
+        "Re-run the audit after fixing the reported source error"
+      ]
+    },
+    {
+      "code": "mesheryctl-1305",
+      "moniker": "ErrAuditDriftCode",
+      "component": {
+        "name": "mesheryctl",
+        "type": "client"
+      },
+      "numericCode": "1305",
+      "severity": "alert",
+      "shortDescription": "Registry definitions are out of sync with the spreadsheet",
+      "probableCause": [
+        "Repository definitions under models/ differ from the registry spreadsheet",
+        "Spreadsheet-backed definitions are missing from the repository",
+        "Pull request changes are not backed by spreadsheet rows"
+      ],
+      "suggestedRemediation": [
+        "Run `mesheryctl registry audit` to see the difference details",
+        "Update the spreadsheet rows or the repository files so both sources agree",
+        "Re-run `mesheryctl registry audit --sync` to apply one-way GitHub-to-spreadsheet updates where supported"
+      ]
     }
   ],
   "schemaVersion": 2
