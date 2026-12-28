@@ -712,8 +712,8 @@ func addedComponentModelKey(cmp component.ComponentDefinition) componentModelKey
 // lookupAddedComponents resolves registry definitions for ComponentsAdded,
 // batching into one GetEntitiesMemoized call per (modelName, modelVersion)
 // whenever multiple distinct (kind, apiVersion) components share a model,
-// and reusing a non-empty cached model batch for single-component lookups
-// before falling back to a per-component query.
+// and reusing a non-empty cached model batch for single-component lookups.
+// Batch errors and misses fall back to a per-component query.
 func lookupAddedComponents(
 	reg *registry.RegistryManager,
 	added []component.ComponentDefinition,
