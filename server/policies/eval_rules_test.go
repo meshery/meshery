@@ -4,6 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"os"
+	"path/filepath"
+	"reflect"
+	"sort"
 	"testing"
 
 	"github.com/gofrs/uuid"
@@ -1230,20 +1233,61 @@ func TestEdgeBindingPolicy_MultipleBindingsSharingFromAndTo(t *testing.T) {
 }
 
 func TestEdgeBindingHomji_PatchesTopLevelFieldsAndSubjectKind(t *testing.T) {
-	raw, err := os.ReadFile("../../models/kubernetes/v1.38.0-rc.1/v1.0.0/relationships/edge-binding-permission-homji.json")
+	matches, err := filepath.Glob("../../models/kubernetes/*/v1.0.0/relationships/edge-binding-permission-homji.json")
+	if err != nil || len(matches) == 0 {
+		t.Fatalf("glob edge-binding-permission-homji.json: %v (matches=%d)", err, len(matches))
+	}
+	sort.Strings(matches)
+	wantRoleMutated := [][]string{
+		{"configuration", "roleRef", "kind"},
+		{"configuration", "roleRef", "name"},
+	}
+	wantSubMutated := [][]string{
+		{"configuration", "subjects", "_", "kind"},
+		{"configuration", "subjects", "_", "name"},
+		{"configuration", "subjects", "_", "namespace"},
+	}
+	wantSubMutator := [][]string{
+		{"component", "kind"},
+		{"displayName"},
+		{"configuration", "metadata", "namespace"},
+	}
+	for _, path := range matches {
+		raw, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatalf("read %s: %v", path, err)
+		}
+		var rel relationship.RelationshipDefinition
+		if err := json.Unmarshal(raw, &rel); err != nil {
+			t.Fatalf("unmarshal %s: %v", path, err)
+		}
+		sel := (*rel.Selectors)[0].Allow
+		gotRoleMutated := *(*sel.From[0].Match.To)[0].MutatedRef
+		gotSubMutated := *(*sel.To[0].Match.From)[0].MutatedRef
+		gotSubMutator := *(*sel.To[0].Match.To)[0].MutatorRef
+		if !reflect.DeepEqual(gotRoleMutated, wantRoleMutated) ||
+			!reflect.DeepEqual(gotSubMutated, wantSubMutated) ||
+			!reflect.DeepEqual(gotSubMutator, wantSubMutator) {
+			t.Fatalf("%s: unexpected refs roleMutated=%v subMutated=%v subMutator=%v", path, gotRoleMutated, gotSubMutated, gotSubMutator)
+		}
+	}
+
+	latestPath := matches[len(matches)-1]
+	raw, err := os.ReadFile(latestPath)
 	if err != nil {
-		t.Fatalf("read binding relationship fixture: %v", err)
+		t.Fatalf("read %s: %v", latestPath, err)
 	}
 	var relDef relationship.RelationshipDefinition
 	if err := json.Unmarshal(raw, &relDef); err != nil {
-		t.Fatalf("unmarshal binding relationship fixture: %v", err)
+		t.Fatalf("unmarshal %s: %v", latestPath, err)
 	}
+	modelVer := relDef.Model.Model.Version
 	makeComp := func(kind, name string, cfg map[string]any) *component.ComponentDefinition {
 		return &component.ComponentDefinition{
 			ID:             uuid.Must(uuid.NewV4()),
 			DisplayName:    name,
 			Component:      component.Component{Kind: kind, Version: "v1"},
-			ModelReference: modelv1beta1.ModelReference{Name: "kubernetes", Model: modelv1beta1.Model{Version: "v1.38.0-rc.1"}},
+			ModelReference: modelv1beta1.ModelReference{Name: "kubernetes", Model: modelv1beta1.Model{Version: modelVer}},
 			Configuration:  cfg,
 		}
 	}
@@ -1282,13 +1326,18 @@ func TestEdgeBindingHomji_PatchesTopLevelFieldsAndSubjectKind(t *testing.T) {
 		t.Fatalf("subjects = %+v, want 1 entry", subjects)
 	}
 	sub, _ := subjects[0].(map[string]any)
-	if sub["kind"] != "ServiceAccount" || sub["name"] != "sa-1" {
-		t.Fatalf("subjects[0] = %+v, want kind=ServiceAccount name=sa-1", sub)
+	if sub["kind"] != "ServiceAccount" || sub["name"] != "sa-1" || sub["namespace"] != "prod" {
+		t.Fatalf("subjects[0] = %+v, want kind=ServiceAccount name=sa-1 namespace=prod", sub)
 	}
 }
 
 func TestEdgeBindingHomji_MixedSubjectsAndMultiSACleanup(t *testing.T) {
-	raw, err := os.ReadFile("../../models/kubernetes/v1.38.0-rc.1/v1.0.0/relationships/edge-binding-permission-homji.json")
+	matches, err := filepath.Glob("../../models/kubernetes/*/v1.0.0/relationships/edge-binding-permission-homji.json")
+	if err != nil || len(matches) == 0 {
+		t.Fatalf("glob edge-binding-permission-homji.json: %v (matches=%d)", err, len(matches))
+	}
+	sort.Strings(matches)
+	raw, err := os.ReadFile(matches[len(matches)-1])
 	if err != nil {
 		t.Fatalf("read binding relationship fixture: %v", err)
 	}
@@ -1296,12 +1345,13 @@ func TestEdgeBindingHomji_MixedSubjectsAndMultiSACleanup(t *testing.T) {
 	if err := json.Unmarshal(raw, &relDef); err != nil {
 		t.Fatalf("unmarshal binding relationship fixture: %v", err)
 	}
+	modelVer := relDef.Model.Model.Version
 	makeComp := func(kind, name string, cfg map[string]any) *component.ComponentDefinition {
 		return &component.ComponentDefinition{
 			ID:             uuid.Must(uuid.NewV4()),
 			DisplayName:    name,
 			Component:      component.Component{Kind: kind, Version: "v1"},
-			ModelReference: modelv1beta1.ModelReference{Name: "kubernetes", Model: modelv1beta1.Model{Version: "v1.38.0-rc.1"}},
+			ModelReference: modelv1beta1.ModelReference{Name: "kubernetes", Model: modelv1beta1.Model{Version: modelVer}},
 			Configuration:  cfg,
 		}
 	}
@@ -1318,7 +1368,7 @@ func TestEdgeBindingHomji_MixedSubjectsAndMultiSACleanup(t *testing.T) {
 		"roleRef":  map[string]any{"kind": "Role", "name": "role-a"},
 		"subjects": []any{
 			map[string]any{"kind": "User", "name": "alice"},
-			map[string]any{"kind": "ServiceAccount", "name": "sa-1"},
+			map[string]any{"kind": "ServiceAccount", "name": "sa-1", "namespace": "prod"},
 		},
 	})
 	resp, err := NewGoEngine(log).EvaluateDesign(context.Background(), pattern.PatternFile{
@@ -1340,7 +1390,7 @@ func TestEdgeBindingHomji_MixedSubjectsAndMultiSACleanup(t *testing.T) {
 	}
 	first, _ := gotSubjects[0].(map[string]any)
 	second, _ := gotSubjects[1].(map[string]any)
-	if first["kind"] != "User" || first["name"] != "alice" || second["kind"] != "ServiceAccount" || second["name"] != "sa-1" {
+	if first["kind"] != "User" || first["name"] != "alice" || second["kind"] != "ServiceAccount" || second["name"] != "sa-1" || second["namespace"] != "prod" {
 		t.Fatalf("mixed subjects corrupted: %+v", gotSubjects)
 	}
 
@@ -1349,8 +1399,8 @@ func TestEdgeBindingHomji_MixedSubjectsAndMultiSACleanup(t *testing.T) {
 		"metadata": map[string]any{"namespace": "prod"},
 		"roleRef":  map[string]any{"kind": "Role", "name": "role-a"},
 		"subjects": []any{
-			map[string]any{"kind": "ServiceAccount", "name": "sa-1"},
-			map[string]any{"kind": "ServiceAccount", "name": "sa-2"},
+			map[string]any{"kind": "ServiceAccount", "name": "sa-1", "namespace": "prod"},
+			map[string]any{"kind": "ServiceAccount", "name": "sa-2", "namespace": "prod"},
 		},
 	})
 	delRel := deepCopyRelDef(&relDef)
@@ -1383,7 +1433,7 @@ func TestEdgeBindingHomji_MixedSubjectsAndMultiSACleanup(t *testing.T) {
 	}
 	sa1After, _ := after[0].(map[string]any)
 	sa2After, _ := after[1].(map[string]any)
-	if sa2After["kind"] != "ServiceAccount" || sa2After["name"] != "sa-2" {
+	if sa2After["kind"] != "ServiceAccount" || sa2After["name"] != "sa-2" || sa2After["namespace"] != "prod" {
 		t.Fatalf("unrelated sa-2 corrupted during cleanup: %+v", after)
 	}
 	if sa1After["name"] == "sa-1" {
