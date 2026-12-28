@@ -2400,7 +2400,10 @@ func (l *RemoteProvider) persistEventRemote(event events.Event, tokenString stri
 	bf := bytes.NewBuffer(data)
 	remoteProviderURL, _ := url.Parse(l.RemoteProviderURL + ep)
 
-	cReq, _ := http.NewRequest(http.MethodPost, remoteProviderURL.String(), bf)
+	// Some handlers wait for this save, so don't wait forever for an answer.
+	ctx, cancel := l.connectionRequestContext()
+	defer cancel()
+	cReq, _ := http.NewRequestWithContext(ctx, http.MethodPost, remoteProviderURL.String(), bf)
 
 	resp, err := l.DoRequest(cReq, tokenString)
 	if err != nil {
