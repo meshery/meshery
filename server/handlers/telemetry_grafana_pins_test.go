@@ -6,6 +6,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/gofrs/uuid"
 	"github.com/gorilla/mux"
@@ -23,7 +24,7 @@ type pinSaveProvider struct {
 	updateFn  func(field string, value any) (bool, *connections.Connection, error)
 }
 
-func (p *pinSaveProvider) UpdateConnectionMetadataFieldIfConnected(_ string, _ core.Uuid, field string, value any) (bool, *connections.Connection, error) {
+func (p *pinSaveProvider) UpdateConnectionMetadataFieldIfConnected(_ string, _ core.Uuid, _ time.Time, field string, value any) (bool, *connections.Connection, error) {
 	p.updates++
 	p.lastField = field
 	p.lastValue = value
@@ -64,6 +65,39 @@ func TestGrafanaPinnedBoardsRejectsConnectionDisconnectedDuringSave(t *testing.T
 		t.Fatal("stale save mutated saved pins")
 	}
 	if conn.Metadata["url"] != "https://grafana.example" {
+		t.Fatal("stale save mutated unrelated metadata")
+	}
+}
+
+func TestGrafanaPinnedBoardsRejectsConnectionRepointedDuringSave(t *testing.T) {
+	id := uuid.Must(uuid.NewV4())
+	loadedAt := time.Date(2026, 12, 28, 20, 0, 0, 0, time.UTC)
+	repointedAt := loadedAt.Add(time.Second)
+	original := []grafana.PinnedBoard{{UID: "first", Title: "First"}}
+	conn := &connections.Connection{ID: id, Kind: "grafana", Status: connections.CONNECTED, UpdatedAt: loadedAt, Metadata: core.Map{grafana.MetadataPinnedBoardsKey: original, "url": "https://grafana-old.example"}}
+	provider := &pinSaveProvider{telemetrySpyProvider: newTelemetrySpyProvider()}
+	provider.getConnectionFn = func(string, core.Uuid) (*connections.Connection, int, error) { return conn, 200, nil }
+	provider.updateFn = func(string, any) (bool, *connections.Connection, error) {
+		return false, &connections.Connection{ID: id, Kind: "grafana", Status: connections.CONNECTED, UpdatedAt: repointedAt, Metadata: core.Map{"url": "https://grafana-new.example"}}, nil
+	}
+	h := &Handler{log: newTestLogger(t)}
+	req := mux.SetURLVars(httptest.NewRequest(http.MethodPost, "/pinned", strings.NewReader(`[{"uid":"new","title":"New"}]`)), map[string]string{"connectionID": id.String()})
+	rec := httptest.NewRecorder()
+	h.GrafanaTelemetryPinnedBoardsHandler(rec, req, nil, &models.User{}, provider)
+
+	if rec.Code != http.StatusConflict {
+		t.Fatalf("status=%d body=%s, want 409", rec.Code, rec.Body.String())
+	}
+	if decoded := decodeErrorBody(t, rec.Body.Bytes()); decoded.Code != ErrUpdateConnectionCode {
+		t.Fatalf("error code=%q, want %q", decoded.Code, ErrUpdateConnectionCode)
+	}
+	if provider.updates != 1 {
+		t.Fatalf("metadata update attempts=%d, want 1", provider.updates)
+	}
+	if !reflect.DeepEqual(conn.Metadata[grafana.MetadataPinnedBoardsKey], original) {
+		t.Fatal("stale save mutated saved pins")
+	}
+	if conn.Metadata["url"] != "https://grafana-old.example" {
 		t.Fatal("stale save mutated unrelated metadata")
 	}
 }

@@ -5902,13 +5902,14 @@ func (l *RemoteProvider) UpdateConnection(req *http.Request, connection *connect
 }
 
 // UpdateConnectionMetadataFieldIfConnected sets or removes one metadata field
-// only when the stored connection is connected, and reports whether the write
-// applied. The remote provider has no conditional-update API, so this is
-// best-effort: the stored connection is read immediately before the PUT, the
-// field is merged into that latest metadata so the endpoint and linked
-// credential stay paired, and a status change landing between the read and
-// the PUT can still slip through.
-func (l *RemoteProvider) UpdateConnectionMetadataFieldIfConnected(token string, connectionID core.Uuid, field string, value any) (bool, *connections.Connection, error) {
+// only when the stored connection is connected and still matches the caller's
+// snapshot, and reports whether the write applied. The remote provider has no
+// conditional-update API, so this is best-effort: the stored connection is
+// read immediately before the PUT, the field is merged into that latest
+// metadata so the endpoint and linked credential stay paired, and a
+// configuration or status change landing between the read and the PUT can
+// still slip through.
+func (l *RemoteProvider) UpdateConnectionMetadataFieldIfConnected(token string, connectionID core.Uuid, expectedUpdatedAt time.Time, field string, value any) (bool, *connections.Connection, error) {
 	if strings.TrimSpace(field) == "" {
 		return false, nil, ErrDBPut(errors.New("connection metadata field must not be blank"))
 	}
@@ -5923,6 +5924,9 @@ func (l *RemoteProvider) UpdateConnectionMetadataFieldIfConnected(token string, 
 		return false, nil, nil
 	}
 	if stored.Status != connections.CONNECTED {
+		return false, stored, nil
+	}
+	if !expectedUpdatedAt.IsZero() && !stored.UpdatedAt.Equal(expectedUpdatedAt) {
 		return false, stored, nil
 	}
 	nextMetadata := core.Map{}

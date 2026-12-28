@@ -615,13 +615,14 @@ func (cp *ConnectionPersister) UpdateConnectionStatusIf(connectionID core.Uuid, 
 }
 
 // UpdateConnectionMetadataFieldIfConnected sets or removes one metadata key
-// only while the connection is still connected, preserving every other
-// metadata field from the latest stored row so a save cannot overwrite a
-// concurrently changed endpoint while keeping its new credential. The
-// write is conditioned on status and the read updated_at, and a lost race is
-// retried against the latest row; zero rows affected or a non-connected
-// status leaves metadata untouched.
-func (cp *ConnectionPersister) UpdateConnectionMetadataFieldIfConnected(connectionID core.Uuid, field string, value any) (bool, *connections.Connection, error) {
+// only while the connection is still connected and has not changed since the
+// caller loaded it, preserving every other metadata field from the latest
+// stored row so a save cannot overwrite a concurrently changed endpoint while
+// keeping its new credential. The write is conditioned on status and the read
+// updated_at, and a lost race is retried against the latest row; zero rows
+// affected, a non-connected status, or a configuration changed since the
+// caller's snapshot leaves metadata untouched.
+func (cp *ConnectionPersister) UpdateConnectionMetadataFieldIfConnected(connectionID core.Uuid, expectedUpdatedAt time.Time, field string, value any) (bool, *connections.Connection, error) {
 	if cp == nil || cp.DB == nil {
 		return false, nil, ErrDBConnection
 	}
@@ -639,6 +640,9 @@ func (cp *ConnectionPersister) UpdateConnectionMetadataFieldIfConnected(connecti
 			return false, nil, ErrDBRead(err)
 		}
 		if current.Status != connections.CONNECTED {
+			return false, &current, nil
+		}
+		if !expectedUpdatedAt.IsZero() && !current.UpdatedAt.Equal(expectedUpdatedAt) {
 			return false, &current, nil
 		}
 
@@ -688,6 +692,9 @@ func (cp *ConnectionPersister) UpdateConnectionMetadataFieldIfConnected(connecti
 		return false, nil, ErrDBRead(err)
 	}
 	if current.Status != connections.CONNECTED {
+		return false, &current, nil
+	}
+	if !expectedUpdatedAt.IsZero() && !current.UpdatedAt.Equal(expectedUpdatedAt) {
 		return false, &current, nil
 	}
 	return false, &current, ErrDBPut(errors.New("connection metadata update conflicted with a concurrent connection update"))

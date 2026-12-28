@@ -45,7 +45,11 @@ func TestUpdateConnectionMetadataFieldIfConnected(t *testing.T) {
 		t.Fatalf("save connection: %v", err)
 	}
 
-	applied, updated, err := cp.UpdateConnectionMetadataFieldIfConnected(saved.ID, "pinnedBoards", []string{"board-a"})
+	connection, err := cp.GetConnection(saved.ID, "")
+	if err != nil {
+		t.Fatalf("read saved connection: %v", err)
+	}
+	applied, updated, err := cp.UpdateConnectionMetadataFieldIfConnected(saved.ID, connection.UpdatedAt, "pinnedBoards", []string{"board-a"})
 	if err != nil || !applied || updated == nil {
 		t.Fatalf("connected metadata field update = (applied=%v, updated=%v, err=%v), want applied", applied, updated, err)
 	}
@@ -73,7 +77,11 @@ func TestUpdateConnectionMetadataFieldIfConnected(t *testing.T) {
 	if _, err := cp.UpdateConnectionByID(latest); err != nil {
 		t.Fatalf("update endpoint and credential: %v", err)
 	}
-	applied, updated, err = cp.UpdateConnectionMetadataFieldIfConnected(saved.ID, "pinnedBoards", []string{"board-b"})
+	repointed, err := cp.GetConnection(saved.ID, "")
+	if err != nil {
+		t.Fatalf("read repointed connection: %v", err)
+	}
+	applied, updated, err = cp.UpdateConnectionMetadataFieldIfConnected(saved.ID, repointed.UpdatedAt, "pinnedBoards", []string{"board-b"})
 	if err != nil || !applied || updated == nil {
 		t.Fatalf("field update after endpoint change = (applied=%v, updated=%v, err=%v), want applied", applied, updated, err)
 	}
@@ -89,10 +97,49 @@ func TestUpdateConnectionMetadataFieldIfConnected(t *testing.T) {
 	}
 	assertPinnedBoards(t, stored.Metadata, []string{"board-b"})
 
+	// A save bound to an older configuration snapshot must not apply its
+	// endpoint-specific settings to a connection repointed after that snapshot.
+	snapshot, err := cp.GetConnection(saved.ID, "")
+	if err != nil {
+		t.Fatalf("read configuration snapshot: %v", err)
+	}
+	newerCredential := mustUUID(t)
+	replacement, err := cp.GetConnection(saved.ID, "")
+	if err != nil {
+		t.Fatalf("read connection for second endpoint update: %v", err)
+	}
+	replacement.Metadata = core.Map{"url": "https://grafana-replacement.example", "pinnedBoards": replacement.Metadata["pinnedBoards"]}
+	replacement.CredentialID = &newerCredential
+	if _, err := cp.UpdateConnectionByID(replacement); err != nil {
+		t.Fatalf("repoint connection: %v", err)
+	}
+	applied, updated, err = cp.UpdateConnectionMetadataFieldIfConnected(saved.ID, snapshot.UpdatedAt, "pinnedBoards", []string{"board-stale"})
+	if err != nil || applied {
+		t.Fatalf("stale configuration update = (applied=%v, updated=%v, err=%v), want not applied without error", applied, updated, err)
+	}
+	if updated == nil || updated.Status != connections.CONNECTED {
+		t.Fatalf("stale configuration update current connection = %+v, want connected status", updated)
+	}
+	stored, err = cp.GetConnection(saved.ID, "")
+	if err != nil {
+		t.Fatalf("read connection after stale update: %v", err)
+	}
+	if stored.Metadata["url"] != "https://grafana-replacement.example" {
+		t.Fatalf("stale configuration update changed stored url: %v", stored.Metadata["url"])
+	}
+	if stored.CredentialID == nil || *stored.CredentialID != newerCredential {
+		t.Fatalf("stale configuration update changed stored credential: %v", stored.CredentialID)
+	}
+	assertPinnedBoards(t, stored.Metadata, []string{"board-b"})
+
 	if _, err := cp.UpdateConnectionStatusByID(saved.ID, connections.DISCONNECTED); err != nil {
 		t.Fatalf("disconnect connection: %v", err)
 	}
-	applied, updated, err = provider.UpdateConnectionMetadataFieldIfConnected("", saved.ID, "pinnedBoards", []string{"board-c"})
+	disconnected, err := cp.GetConnection(saved.ID, "")
+	if err != nil {
+		t.Fatalf("read disconnected connection: %v", err)
+	}
+	applied, updated, err = provider.UpdateConnectionMetadataFieldIfConnected("", saved.ID, disconnected.UpdatedAt, "pinnedBoards", []string{"board-c"})
 	if err != nil || applied {
 		t.Fatalf("stale metadata update = (applied=%v, updated=%v, err=%v), want not applied without error", applied, updated, err)
 	}
@@ -106,12 +153,12 @@ func TestUpdateConnectionMetadataFieldIfConnected(t *testing.T) {
 	if stored.Status != connections.DISCONNECTED {
 		t.Fatalf("stored status = %q, want %q", stored.Status, connections.DISCONNECTED)
 	}
-	if stored.Metadata["url"] != "https://grafana-new.example" {
-		t.Fatalf("stale metadata update changed stored url: %v", stored.Metadata)
+	if stored.Metadata["url"] != "https://grafana-replacement.example" {
+		t.Fatalf("stale metadata update changed stored url: %v", stored.Metadata["url"])
 	}
 	assertPinnedBoards(t, stored.Metadata, []string{"board-b"})
 
-	if _, _, err := cp.UpdateConnectionMetadataFieldIfConnected(mustUUID(t), "pinnedBoards", []string{"board-a"}); mkerrors.GetCode(err) != ErrResultNotFoundCode {
+	if _, _, err := cp.UpdateConnectionMetadataFieldIfConnected(mustUUID(t), time.Now(), "pinnedBoards", []string{"board-a"}); mkerrors.GetCode(err) != ErrResultNotFoundCode {
 		t.Fatalf("unknown connection metadata update error code = %q, want %q (err: %v)", mkerrors.GetCode(err), ErrResultNotFoundCode, err)
 	}
 }

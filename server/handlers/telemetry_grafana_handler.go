@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"time"
 
 	"github.com/gofrs/uuid"
 	"github.com/gorilla/mux"
@@ -71,7 +72,7 @@ func (h *Handler) grafanaClientForConnection(token string, connectionID uuid.UUI
 // persist a single metadata field conditionally while the connection is still
 // connected, leaving lifecycle status and all other metadata untouched.
 type telemetryConnectionMetadataUpdater interface {
-	UpdateConnectionMetadataFieldIfConnected(token string, connectionID core.Uuid, field string, value any) (bool, *connections.Connection, error)
+	UpdateConnectionMetadataFieldIfConnected(token string, connectionID core.Uuid, expectedUpdatedAt time.Time, field string, value any) (bool, *connections.Connection, error)
 }
 
 func applyConnectionMetadataField(metadata core.Map, field string, value any) core.Map {
@@ -95,7 +96,7 @@ func applyConnectionMetadataField(metadata core.Map, field string, value any) co
 // metadata so the provider backfills the rest instead of restoring stale values.
 func persistTelemetryConnectionMetadata(w http.ResponseWriter, token string, p models.Provider, connection *connections.Connection, connectionID uuid.UUID, field string, value any) bool {
 	if updater, ok := p.(telemetryConnectionMetadataUpdater); ok {
-		applied, current, err := updater.UpdateConnectionMetadataFieldIfConnected(token, connectionID, field, value)
+		applied, current, err := updater.UpdateConnectionMetadataFieldIfConnected(token, connectionID, connection.UpdatedAt, field, value)
 		if err != nil {
 			if meshkiterrors.GetCode(err) == models.ErrResultNotFoundCode {
 				writeMeshkitError(w, models.ErrResultNotFound(fmt.Errorf("connection not found")), http.StatusNotFound)
@@ -112,7 +113,7 @@ func persistTelemetryConnectionMetadata(w http.ResponseWriter, token string, p m
 			if statusErr := telemetryConnectionStatusError(current); statusErr != nil {
 				writeMeshkitError(w, statusErr, http.StatusConflict)
 			} else {
-				writeMeshkitError(w, ErrUpdateConnection(fmt.Errorf("connection metadata update did not apply")), http.StatusInternalServerError)
+				writeMeshkitError(w, ErrUpdateConnection(fmt.Errorf("connection configuration changed since it was loaded; refresh and retry")), http.StatusConflict)
 			}
 			return false
 		}
@@ -131,6 +132,10 @@ func persistTelemetryConnectionMetadata(w http.ResponseWriter, token string, p m
 	}
 	if statusErr := telemetryConnectionStatusError(latest); statusErr != nil {
 		writeMeshkitError(w, statusErr, http.StatusConflict)
+		return false
+	}
+	if !connection.UpdatedAt.IsZero() && !latest.UpdatedAt.Equal(connection.UpdatedAt) {
+		writeMeshkitError(w, ErrUpdateConnection(fmt.Errorf("connection configuration changed since it was loaded; refresh and retry")), http.StatusConflict)
 		return false
 	}
 	nextMetadata := applyConnectionMetadataField(latest.Metadata, field, value)
