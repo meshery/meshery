@@ -7,6 +7,7 @@ on:
 
 permissions:
   contents: write
+  pull-requests: write
 
 jobs:
   update-meeting-minutes:
@@ -17,23 +18,27 @@ jobs:
         uses: actions/checkout@v6
         with:
           token: ${{ secrets.COMMUNITY_MANAGER_TOKEN }}
-      
+
       - name: Fetch latest meeting minutes
         env:
           DISCOURSE_URL: ${{ secrets.DISCOURSE_URL }}
         run: |
           bash .github/scripts/fetch_meeting_minutes.sh
-      
-      - name: Pull changes from remote
-        run: git pull origin master
-      
-      - name: Commit changes
-        uses: stefanzweifel/git-auto-commit-action@v7
+
+      - name: Open or update meeting minutes pull request
+        uses: peter-evans/create-pull-request@v8
         with:
-          file_pattern: .github/meetings/archive/*.md
-          commit_user_name: Meeting Minutes Bot
-          commit_user_email: meetings@meshery.io
-          commit_author: ${{ github.actor }} <${{ github.actor }}@users.noreply.github.com>
-          commit_options: "--signoff"
-          commit_message: "Updated meeting minutes from Discourse"
-          branch: master
+          token: ${{ secrets.COMMUNITY_MANAGER_TOKEN }}
+          committer: Meeting Minutes Bot <meetings@meshery.io>
+          author: ${{ github.actor }} <${{ github.actor }}@users.noreply.github.com>
+          signoff: true
+          add-paths: .github/meetings/archive/*.md
+          branch: ci/meeting-minutes-update
+          delete-branch: true
+          base: master
+          commit-message: "[Docs] Updated meeting minutes from Discourse"
+          title: "[Docs] Update meeting minutes from Discourse"
+          body: |
+            Automated update of meeting minutes from Discourse.
+
+            [Workflow run](${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }})
