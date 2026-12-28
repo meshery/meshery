@@ -3,6 +3,7 @@ package models
 import (
 	"context"
 	"errors"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -10,6 +11,8 @@ import (
 	"github.com/gofrs/uuid"
 	"github.com/meshery/meshery/server/internal/sql"
 	"github.com/meshery/meshery/server/models/connections"
+	meshkitBroker "github.com/meshery/meshkit/broker"
+	"github.com/meshery/meshkit/broker/nats"
 	"github.com/meshery/meshkit/database"
 	"github.com/meshery/meshkit/logger"
 	"github.com/meshery/meshkit/models/controllers"
@@ -548,6 +551,132 @@ func TestRebindContextID_RebuildsSupervisedBrokerAfterRotation(t *testing.T) {
 	mch.RemoveMeshSyncDataHandler(context.Background(), ctx2.ID)
 	if mch.GetMeshSyncDataHandlersForEachContext() != nil {
 		t.Fatal("rotated context ID failed to remove rebuilt handler")
+	}
+}
+
+type blockingSubscribeBroker struct {
+	meshkitBroker.Handler
+	once    sync.Once
+	entered chan struct{}
+	release <-chan struct{}
+}
+
+func (b *blockingSubscribeBroker) SubscribeWithChannel(subject, queue string, subscription chan *meshkitBroker.Message) error {
+	b.once.Do(func() {
+		close(b.entered)
+		<-b.release
+	})
+	return b.Handler.SubscribeWithChannel(subject, queue, subscription)
+}
+
+func TestRebindContextID_MidAttachRebindIsNotReverted(t *testing.T) {
+	mch, broker, dialer := supervisedConnection(t)
+	idA := core.Uuid(uuid.Must(uuid.NewV4()))
+	makeCtx := func(token string) K8sContext {
+		kc := K8sContext{
+			Name:               "remote",
+			ConnectionID:       "conn-1",
+			Server:             "https://cluster-a.example.invalid:6443",
+			KubernetesServerID: &idA,
+			Cluster: sql.Map{
+				"name":    "cluster-a",
+				"cluster": map[string]interface{}{"server": "https://cluster-a.example.invalid:6443"},
+			},
+			Auth: sql.Map{
+				"name": "user-a",
+				"user": map[string]interface{}{"token": token},
+			},
+		}
+		id, err := K8sContextGenerateID(kc)
+		if err != nil {
+			t.Fatalf("K8sContextGenerateID: %v", err)
+		}
+		kc.ID = id
+		return kc
+	}
+	ctx1 := makeCtx("token-1")
+	ctx2 := makeCtx("token-2")
+	t.Cleanup(func() {
+		mch.RemoveMeshSyncDataHandler(context.Background(), ctx1.ID)
+		mch.RemoveMeshSyncDataHandler(context.Background(), ctx2.ID)
+	})
+
+	mch.ownershipMu.Lock()
+	mch.ctxControllerIdentity = newControllerHandlerIdentity(ctx1)
+	mch.ownershipMu.Unlock()
+
+	mch.AddMeshsyncDataHandlers(context.Background(), ctx1, core.Uuid(uuid.Nil), core.Uuid(uuid.Nil), nil)
+	mch.meshsyncMutex.Lock()
+	target := mch.brokerTarget
+	mch.meshsyncMutex.Unlock()
+	if target == nil {
+		t.Fatal("expected supervised brokerTarget to be attached")
+	}
+
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	origDial := mch.newBrokerConnection
+	mch.newBrokerConnection = func(opts nats.Options) (meshkitBroker.Handler, error) {
+		conn, err := origDial(opts)
+		if err != nil {
+			return nil, err
+		}
+		return &blockingSubscribeBroker{
+			Handler: conn,
+			entered: entered,
+			release: release,
+		}, nil
+	}
+
+	opened := dialer.opened()
+	if len(opened) != 1 {
+		t.Fatalf("expected 1 initial broker connection, got %d", len(opened))
+	}
+	opened[0].setConnected(false)
+	broker.recreate(newBrokerEndpoint, "new-token")
+
+	var disconnectedSince time.Time
+	now := time.Now()
+	if mch.recheckBroker(target, now, &disconnectedSince) {
+		t.Fatal("first down tick unexpectedly finished supervisor")
+	}
+
+	finishedCh := make(chan bool, 1)
+	go func() {
+		finishedCh <- mch.recheckBroker(target, now.Add(2*time.Minute), &disconnectedSince)
+	}()
+
+	<-entered
+	mch.RebindContextID(ctx1.ID, ctx2.ID)
+	close(release)
+
+	if !<-finishedCh {
+		t.Fatal("expected broker rebuild to succeed while rebinding mid-attach")
+	}
+
+	mch.meshsyncMutex.Lock()
+	rebuiltTarget := mch.brokerTarget
+	mch.meshsyncMutex.Unlock()
+	mch.ownershipMu.Lock()
+	handlerCtxID := mch.ctxMeshsyncDataHandlerContextID
+	mch.ownershipMu.Unlock()
+	if rebuiltTarget == nil || rebuiltTarget == target {
+		t.Fatalf("expected rebuilt brokerTarget, got %+v", rebuiltTarget)
+	}
+	if handlerCtxID != ctx2.ID {
+		t.Fatalf("mid-attach RebindContextID was reverted on ctxMeshsyncDataHandlerContextID: got %s, want %s", handlerCtxID, ctx2.ID)
+	}
+	if got := mch.brokerTargetContext(rebuiltTarget).ID; got != ctx2.ID {
+		t.Fatalf("mid-attach RebindContextID was reverted on brokerTarget: got %s, want %s", got, ctx2.ID)
+	}
+
+	mch.RemoveMeshSyncDataHandler(context.Background(), ctx1.ID)
+	if mch.GetMeshSyncDataHandlersForEachContext() == nil {
+		t.Fatal("old context ID removed handler after mid-attach rebind")
+	}
+	mch.RemoveMeshSyncDataHandler(context.Background(), ctx2.ID)
+	if mch.GetMeshSyncDataHandlersForEachContext() != nil {
+		t.Fatal("rotated context ID failed to remove handler after mid-attach rebind")
 	}
 }
 

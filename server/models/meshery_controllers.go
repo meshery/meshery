@@ -147,6 +147,7 @@ type MesheryControllersHelper struct {
 	// meshsync data handler for a particular context
 	ctxMeshsyncDataHandler          *MeshsyncDataHandler
 	ctxMeshsyncDataHandlerContextID string
+	inFlightMeshsyncContextID       string
 	ctxMeshsyncDataHandlerMode      connections.MeshsyncDeploymentMode
 	ctxMeshsyncDataHandlerEpoch     uint64
 	meshsyncSessionEpoch            uint64
@@ -531,6 +532,15 @@ func (mch *MesheryControllersHelper) AddMeshsyncDataHandlers(ctx context.Context
 	return mch
 }
 
+func (mch *MesheryControllersHelper) liveAttachContext(k8scontext K8sContext) K8sContext {
+	mch.ownershipMu.Lock()
+	if mch.inFlightMeshsyncContextID != "" {
+		k8scontext.ID = mch.inFlightMeshsyncContextID
+	}
+	mch.ownershipMu.Unlock()
+	return k8scontext
+}
+
 // addMeshsyncDataHandlersLocked is AddMeshsyncDataHandlers for a caller that
 // already holds meshsyncMutex - the broker supervisor, when it rebuilds a
 // connection in place. It reports whether a startup retry should keep waiting.
@@ -539,6 +549,17 @@ func (mch *MesheryControllersHelper) addMeshsyncDataHandlersLocked(ctx context.C
 	if lc := lifecycleContextFrom(ctx); lc != nil && lc.Err() != nil {
 		return false
 	}
+	mch.ownershipMu.Lock()
+	if mch.ctxMeshsyncDataHandler == nil && mch.ctxMeshsyncDataHandlerContextID != "" {
+		k8scontext.ID = mch.ctxMeshsyncDataHandlerContextID
+	}
+	mch.inFlightMeshsyncContextID = k8scontext.ID
+	mch.ownershipMu.Unlock()
+	defer func() {
+		mch.ownershipMu.Lock()
+		mch.inFlightMeshsyncContextID = ""
+		mch.ownershipMu.Unlock()
+	}()
 	ctxID := k8scontext.ID
 	if mch.ctxMeshsyncDataHandler != nil && mch.shouldRetireMeshsyncDataHandlerLocked(k8scontext, userID) {
 		mch.log.Infof(
@@ -576,9 +597,13 @@ func (mch *MesheryControllersHelper) addMeshsyncDataHandlersLocked(ctx context.C
 						return false
 					}
 					mch.ownershipMu.Lock()
+					redriveCtx := k8scontext
+					if mch.inFlightMeshsyncContextID != "" {
+						redriveCtx.ID = mch.inFlightMeshsyncContextID
+					}
 					mch.pendingRetiredRedrive = &embeddedRedriveArgs{
 						ctx:               context.WithoutCancel(ctx),
-						k8s:               k8scontext,
+						k8s:               redriveCtx,
 						userID:            userID,
 						mesheryInstanceID: mesheryInstanceID,
 						provider:          provider,
@@ -714,8 +739,14 @@ func (mch *MesheryControllersHelper) addMeshsyncDataHandlersLocked(ctx context.C
 		}
 		mch.ctxMeshsyncDataHandler = msDataHandler
 		mch.ownershipMu.Lock()
-		mch.ctxMeshsyncDataHandlerContextID = ctxID
+		liveCtxID := ctxID
+		if mch.inFlightMeshsyncContextID != "" {
+			liveCtxID = mch.inFlightMeshsyncContextID
+		}
+		mch.ctxMeshsyncDataHandlerContextID = liveCtxID
 		mch.ownershipMu.Unlock()
+		ctxID = liveCtxID
+		k8scontext.ID = liveCtxID
 		mch.ctxMeshsyncDataHandlerMode = mch.meshsyncDeploymentMode
 		mch.ctxMeshsyncDataHandlerEpoch = mch.meshsyncSessionEpoch
 		mch.embeddedRunDone = runDone
@@ -737,7 +768,7 @@ func (mch *MesheryControllersHelper) addMeshsyncDataHandlersLocked(ctx context.C
 	// connecting in the background; in that case meshsyncDataHandlersNatsBroker has
 	// already surfaced the "unreachable, retrying" warning + remediation, and a
 	// later AddMeshsyncDataHandlers call (once IsConnected) emits the event once.
-	mch.emitMeshsyncConnectedEventLocked(k8scontext, userID)
+	mch.emitMeshsyncConnectedEventLocked(mch.liveAttachContext(k8scontext), userID)
 	return false
 }
 
@@ -816,6 +847,7 @@ func (mch *MesheryControllersHelper) meshsyncDataHandlersNatsBroker(
 	userID core.Uuid,
 	inputs *brokerStartupInputs,
 ) (broker.Handler, *brokerTarget, bool) {
+	k8scontext = mch.liveAttachContext(k8scontext)
 	ctxID := k8scontext.ID
 
 	// The broker controller handler is only populated by AddCtxControllerHandlers,
@@ -1734,6 +1766,9 @@ func (mch *MesheryControllersHelper) RebindContextID(prevID, nextID string) {
 	}
 	mch.ownershipMu.Lock()
 	defer mch.ownershipMu.Unlock()
+	if mch.inFlightMeshsyncContextID == prevID {
+		mch.inFlightMeshsyncContextID = nextID
+	}
 	if mch.ctxMeshsyncDataHandlerContextID == prevID {
 		mch.ctxMeshsyncDataHandlerContextID = nextID
 	}

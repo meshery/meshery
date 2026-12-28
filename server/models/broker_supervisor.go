@@ -314,6 +314,9 @@ func (mch *MesheryControllersHelper) superviseBroker(target *brokerTarget, k8sco
 	target.reattach = reattach
 	target.userID = userID
 	mch.ownershipMu.Lock()
+	if mch.inFlightMeshsyncContextID != "" {
+		k8scontext.ID = mch.inFlightMeshsyncContextID
+	}
 	target.k8scontext = k8scontext
 	mch.brokerTarget = target
 	mch.ownershipMu.Unlock()
@@ -481,6 +484,11 @@ func (mch *MesheryControllersHelper) recheckBrokerWithWait(
 		stale.Stop()
 		return true
 	}
+	refreshTarget := target
+	if replacementTarget != nil {
+		refreshTarget = replacementTarget
+	}
+	k8scontext = mch.brokerTargetContext(refreshTarget)
 	if !replacement.IsConnected() {
 		// The replacement never connected - the broker rejected its token, or
 		// its endpoint never came up. Discard it and keep the old handler and

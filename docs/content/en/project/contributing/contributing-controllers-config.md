@@ -324,8 +324,8 @@ release. The cluster-scoped rules live in `server/models/operator_cluster_lifecy
   reaches those keys again or `ReleaseOperator` clears the record via
   `forgetDeparted` on detach. When `applyClusterMoveLocked` detects a cluster
   move, `RefreshK8sContext` and `DiscoverAction.Execute` also call
-  `RemoveCtxControllerHandler` while holding `setupLock` (taking only `ctrlMu`,
-  no I/O) before calling `stopMeshSyncHandler` after releasing the lock, so
+  `RemoveCtxControllerHandler` while holding `setupLock` (acquiring `ctrlMu`
+  followed by the leaf `ownershipMu`, no I/O) before calling `stopMeshSyncHandler` after releasing the lock, so
   neither status probes nor operator actions can target the previous cluster.
   `RemoveCtxControllerHandler` skips removal when the attached controller
   handlers belong to a different context ID. `RemoveMeshSyncDataHandler` checks
