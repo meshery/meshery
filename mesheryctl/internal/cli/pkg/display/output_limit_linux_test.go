@@ -62,7 +62,9 @@ func TestSaveWritesThroughDescriptorAlias(t *testing.T) {
 			path := filepath.Join(dir, "redirected")
 			f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
 			require.NoError(t, err)
-			defer f.Close()
+			t.Cleanup(func() {
+				require.NoError(t, f.Close())
+			})
 			_, err = f.WriteString("old output")
 			require.NoError(t, err)
 			require.NoError(t, os.Symlink("/proc/self/fd", filepath.Join(dir, "descriptors")))
