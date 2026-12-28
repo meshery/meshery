@@ -39,6 +39,7 @@ import { iconMedium, iconSmall } from '../../../../css/icons.styles';
 import { EVENT_TYPES } from '../../../../lib/event-types';
 import { useResourceOwner } from '@/utils/hooks/useResourceOwner';
 import { useNotification } from '../../../../utils/hooks/useNotification';
+import { copyTextToClipboard } from '../../../../utils/clipboard';
 import {
   getDesignVersion,
   getSharableCommonHostAndprotocolLink,
@@ -196,8 +197,16 @@ const InfoModal_: FC<InfoModalProps> = React.memo((props) => {
     },
   };
 
-  const handleCopy = () => {
-    navigator.clipboard.writeText(getSharableCommonHostAndprotocolLink(selectedResource));
+  const handleCopy = async (event: React.MouseEvent<HTMLElement>) => {
+    try {
+      await copyTextToClipboard(
+        getSharableCommonHostAndprotocolLink(selectedResource),
+        event.currentTarget.parentElement ?? undefined,
+      );
+    } catch {
+      notify({ message: 'Failed to copy link', event_type: EVENT_TYPES.ERROR });
+      return;
+    }
     enqueueSnackbar(`Link to "${selectedResource.name}" is copied to clipboard`, {
       variant: 'info',
       action: (key) => (
