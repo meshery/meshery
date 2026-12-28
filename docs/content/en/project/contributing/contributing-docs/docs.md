@@ -70,6 +70,30 @@ In case of any installation issues, use the [discussion forum](https://discuss.m
 
   This runs `npm install`, which installs Hugo Extended and all other required dependencies.
 
+### Reduce the first download (optional)
+
+The first time you serve the site, Hugo downloads the full Git history of [layer5io/docs](https://github.com/layer5io/docs), which is about 2.3 GB. It shows only `downloading modules` while this runs, so it can look stuck.
+
+To avoid this, use a small local copy of the module. Run these commands from the _docs_ folder:
+
+```bash
+# Get only the needed folders, at the commit pinned in go.mod
+git clone --filter=tree:0 --no-checkout https://github.com/layer5io/docs "$HOME/layer5-docs"
+git -C "$HOME/layer5-docs" sparse-checkout set assets/scss layouts
+git -C "$HOME/layer5-docs" checkout "$(awk '/layer5io\/docs/ {print $2}' go.mod | cut -d- -f3)"
+
+# Use the local copy, without changing go.mod
+export GOWORK="$HOME/layer5-docs/go.work"
+go work init .
+go work edit -replace github.com/layer5io/docs="$HOME/layer5-docs"
+```
+
+Then set this variable in each terminal where you build or serve the site:
+
+```bash
+export HUGO_MODULE_WORKSPACE="$HOME/layer5-docs/go.work"
+```
+
 ### Serve the site
 
 - Serve the site locally.
