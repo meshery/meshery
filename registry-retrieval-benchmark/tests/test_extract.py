@@ -15,6 +15,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "tools"))
 import extract  # noqa: E402
 
 MODEL = "models/demo/v1.0.0/v1.0.0"
+# Variables that point git at a repository; fixture commands drop them so they can only touch the fixture.
+GIT_REPO_VARS = subprocess.run(["git", "rev-parse", "--local-env-vars"], check=True, capture_output=True,
+                               text=True).stdout.split()
 PINNED_CHECKOUT = os.environ.get("MESHERY_PINNED_CHECKOUT")
 
 
@@ -35,7 +38,8 @@ def edge(frm, to):
 def git(repo: Path, *args: str) -> str:
     cmd = ["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@example.com",
            "-c", "commit.gpgsign=false", *args]
-    return subprocess.run(cmd, check=True, capture_output=True, text=True).stdout.strip()
+    env = {k: v for k, v in os.environ.items() if k not in GIT_REPO_VARS}
+    return subprocess.run(cmd, check=True, capture_output=True, text=True, env=env).stdout.strip()
 
 
 class VersionTests(unittest.TestCase):
@@ -233,6 +237,33 @@ class ExtractTests(unittest.TestCase):
             with mock.patch.object(Path, "write_text", full_disk_at_relationships), self.assertRaises(OSError):
                 self.run_extract()
         self.assertEqual(before, {p: p.read_bytes() for p in (self.out / "data").rglob("*") if p.is_file()})
+
+    def test_each_run_stages_under_its_own_names(self):
+        names, replace = [], os.replace
+
+        def record(tmp, dst):
+            names.append(Path(tmp).name)
+            return replace(tmp, dst)
+
+        with mock.patch.object(extract.os, "replace", record):
+            self.run_extract()
+            self.run_extract()
+        self.assertEqual(len(set(names)), 10)  # five outputs per run, no name shared within or across runs
+
+    def test_inherited_git_variables_are_ignored(self):
+        other = self.src.parent / "other"  # a checkout the caller's environment points at, as in a git hook
+        write(other / "keep.json", {})
+        git(other, "init", "-q")
+        git(other, "add", "-A")
+        git(other, "commit", "-qm", "other")
+        write(other / "uncommitted.json", {})
+        before = git(other, "rev-parse", "HEAD"), git(other, "status", "--porcelain")
+        env = {"GIT_DIR": str(other / ".git"), "GIT_WORK_TREE": str(other), "GIT_INDEX_FILE": str(other / ".git/index")}
+        with mock.patch.dict(os.environ, env):
+            git(self.src, "commit", "-qm", "second", "--allow-empty")
+            snap = self.run_extract()
+        self.assertEqual(snap["git_commit"], git(self.src, "rev-parse", "HEAD"))
+        self.assertEqual((git(other, "rev-parse", "HEAD"), git(other, "status", "--porcelain")), before)
 
     def assert_refused_mid_run(self, change):
         """Apply `change` to the checkout while the extractor is reading it: the run must stop before writing."""

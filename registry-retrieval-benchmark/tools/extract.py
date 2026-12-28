@@ -69,13 +69,13 @@ def jsonl_text(rows) -> str:
 
 
 def publish(files: list) -> None:
-    """Write every (path, text) to a temporary file next to its path, then move them into place in order, so
-    a failed write leaves the existing outputs untouched. Callers put snapshot.json last."""
+    """Write every (path, text) to a temporary file of this run next to its path, then move them into place in
+    order, so a failed write leaves the existing outputs untouched. Callers put snapshot.json last."""
     staged = []
     try:
         for path, text in files:
             path.parent.mkdir(parents=True, exist_ok=True)
-            staged.append((path.with_name(f".{path.name}.tmp"), path))
+            staged.append((path.with_name(f".{path.name}.{os.getpid()}.{os.urandom(4).hex()}.tmp"), path))
             staged[-1][0].write_text(text, encoding="utf-8")
         for tmp, path in staged:
             os.replace(tmp, path)
@@ -84,9 +84,18 @@ def publish(files: list) -> None:
             tmp.unlink(missing_ok=True)
 
 
+def git_env() -> dict:
+    """The environment without the variables that point git at a repository (`git rev-parse --local-env-vars`).
+    A hook or a parent git process sets them, and left in they make `git -C src` read another checkout."""
+    local = subprocess.run(["git", "rev-parse", "--local-env-vars"], check=True, capture_output=True,
+                           text=True).stdout.split()
+    return {k: v for k, v in os.environ.items() if k not in local}
+
+
 def git(src: Path, *args: str) -> str:
     try:
-        return subprocess.run(["git", "-C", str(src), *args], check=True, capture_output=True, text=True).stdout
+        return subprocess.run(["git", "-C", str(src), *args], check=True, capture_output=True, text=True,
+                              env=git_env()).stdout
     except (subprocess.CalledProcessError, FileNotFoundError) as e:
         die(f"git {' '.join(args)} failed in {src}: {getattr(e, 'stderr', e)}")
 
