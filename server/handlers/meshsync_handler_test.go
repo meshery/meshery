@@ -447,6 +447,7 @@ func TestMeshSyncServiceAccountTokenSecretResponses(t *testing.T) {
 	t.Run("design without annotations leaves out the type", func(t *testing.T) {
 		configuration := getDesignSecret(t, "false").Configuration
 		require.Nil(t, configuration.Type)
+		require.Nil(t, configuration.Immutable)
 		require.JSONEq(t, data, string(configuration.Data))
 	})
 

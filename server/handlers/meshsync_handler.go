@@ -172,6 +172,8 @@ const (
 // UID annotation does not match the ServiceAccount, keeps any token already in data,
 // and cannot fill in an immutable Secret.
 func makeServiceAccountTokenPortable(configuration map[string]interface{}) {
+	delete(configuration, "immutable")
+
 	metadata, _ := configuration["metadata"].(map[string]interface{})
 	annotations, _ := metadata["annotations"].(map[string]string)
 	if annotations[serviceAccountNameAnnotation] == "" {
@@ -182,7 +184,6 @@ func makeServiceAccountTokenPortable(configuration map[string]interface{}) {
 	}
 
 	delete(annotations, serviceAccountUIDAnnotation)
-	delete(configuration, "immutable")
 	if data, ok := configuration["data"].(map[string]interface{}); ok {
 		for _, key := range []string{"token", "ca.crt", "namespace"} {
 			delete(data, key)
