@@ -10,10 +10,7 @@
  * which leaves the copy with nothing selected. A container no longer in the
  * document, such as a popover that closed before the copy ran, is ignored.
  */
-export async function copyTextToClipboard(
-  text: string,
-  container?: HTMLElement,
-): Promise<void> {
+export async function copyTextToClipboard(text: string, container?: HTMLElement): Promise<void> {
   try {
     await navigator.clipboard.writeText(text);
     return;
@@ -24,6 +21,10 @@ export async function copyTextToClipboard(
   const previouslyFocused = document.activeElement as HTMLElement | null;
   const textarea = document.createElement('textarea');
   textarea.value = text;
+  // Read-only and invisible, so it neither opens a keyboard nor shifts the layout.
+  textarea.readOnly = true;
+  textarea.style.position = 'fixed';
+  textarea.style.opacity = '0';
   (container?.isConnected ? container : document.body).appendChild(textarea);
   try {
     textarea.select();

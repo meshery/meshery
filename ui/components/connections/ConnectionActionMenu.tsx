@@ -10,7 +10,7 @@ type ConnectionActionMenuProps = {
   onClose: () => void;
   onConfigure?: () => void;
   onConfigureControllers?: () => void;
-  onCopyLink?: (container?: HTMLElement) => void;
+  onCopyLink?: (container?: HTMLElement) => Promise<void> | void;
 };
 
 export const ConnectionActionMenu = ({
@@ -65,9 +65,14 @@ export const ConnectionActionMenu = ({
         <ActionListItem>
           <ActionButton
             type="button"
-            onClick={(event: MouseEvent<HTMLElement>) => {
-              onCopyLink(event.currentTarget.parentElement ?? undefined);
-              onClose();
+            onClick={async (event: MouseEvent<HTMLElement>) => {
+              // Close only once the copy has finished: its fallback needs this
+              // menu still on the page, inside the popover's focus trap.
+              try {
+                await onCopyLink(event.currentTarget.parentElement ?? undefined);
+              } finally {
+                onClose();
+              }
             }}
             data-cy="btnCopyConnectionLink"
           >

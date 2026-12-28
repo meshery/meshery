@@ -734,7 +734,7 @@ const ConnectionTable = ({
           rowData?.rowIndex != null
             ? (container) => {
                 const connection = filteredConnections[rowData.rowIndex];
-                if (connection?.id) copyRowDeepLink(connection.id, container);
+                if (connection?.id) return copyRowDeepLink(connection.id, container);
               }
             : undefined
         }
