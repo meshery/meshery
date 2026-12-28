@@ -209,12 +209,18 @@ describe('parseDiskSpace / parseRam (parseUnitsOfBytes)', () => {
     expect(parseRam('16777217k')).toBe(16_777_217_000);
     expect(parseRam('1k')).toBe(1000);
     expect(parseRam('1B')).toBe(1);
+    expect(parseDiskSpace('1B')).toBe(1);
   });
 
   it('parses binary-suffix bytes', () => {
     expect(parseRam('1Ki')).toBe(1024);
     expect(parseRam('1Mi')).toBe(1024 * 1024);
     expect(parseRam('1Gi')).toBe(1024 ** 3);
+  });
+
+  it('rejects malformed binary suffixes', () => {
+    expect(parseRam('1ki')).toBe(0);
+    expect(parseRam('1Bi')).toBe(0);
   });
 
   it('parses exponent notation', () => {
@@ -472,5 +478,6 @@ describe('formatMemoryGiB', () => {
   it('returns N/A for suffixes Kubernetes does not accept', () => {
     expect(formatMemoryGiB('1073741824B')).toBe('N/A');
     expect(formatMemoryGiB('1Bi')).toBe('N/A');
+    expect(formatMemoryGiB('1ki')).toBe('N/A');
   });
 });

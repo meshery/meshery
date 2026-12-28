@@ -186,8 +186,9 @@ export function parseRam(value) {
 
 // A Kubernetes quantity: an optionally signed decimal number (which may have a
 // fractional part, e.g. "1.5Gi" or "+1Gi"), then an exponent ("1.5e9"), a binary or decimal suffix
-// ("Ki", "k", "M"), or the milli suffix ("m").
-const QUANTITY_PATTERN = /^([+-]?(?:\d+(?:\.\d*)?|\.\d+))(?:([eE][+-]?\d+)|([KMGTPEBk])(i)?|(m))?$/;
+// ("Ki", "k", "M"), a byte suffix ("B"), or the milli suffix ("m").
+const QUANTITY_PATTERN =
+  /^([+-]?(?:\d+(?:\.\d*)?|\.\d+))(?:([eE][+-]?\d+)|((?:[KMGTPE]i|[KMGTPEkB]))|(m))?$/;
 
 function parseUnitsOfBytes(value) {
   const result = parseQuantityBytes(value);
@@ -202,7 +203,7 @@ function parseQuantityBytes(value) {
   const groups = String(value).trim().match(QUANTITY_PATTERN);
   if (!groups) return 0;
 
-  const [, rawNumber, exponent, unit, binary, milli] = groups;
+  const [, rawNumber, exponent, suffix, milli] = groups;
   const number = parseFloat(rawNumber);
 
   // number with exponent ex. 1e3, 1.5e9
@@ -216,14 +217,20 @@ function parseQuantityBytes(value) {
   }
 
   // number ex. 1000
-  if (unit === undefined) {
+  if (suffix === undefined) {
+    return number;
+  }
+
+  const binary = suffix.endsWith('i');
+  const unit = binary ? suffix.slice(0, -1) : suffix;
+  if (unit === 'B') {
     return number;
   }
 
   const unitIndex = _.indexOf(UNITS, unit === 'k' ? 'K' : unit);
 
   // Unit + i ex. 1Ki, 1.5Gi
-  if (binary !== undefined) {
+  if (binary) {
     return number * 1024 ** unitIndex;
   }
 
@@ -329,7 +336,7 @@ export const getStatus = (status) => {
  */
 export function formatMemoryGiB(memory?: string | null): string {
   const quantity = memory?.trim();
-  if (!quantity || /^[+-]?(?:[0-9]+(?:[.][0-9]*)?|[.][0-9]+)Bi?$/.test(quantity) || !QUANTITY_PATTERN.test(quantity)) {
+  if (!quantity || quantity.endsWith('B') || !QUANTITY_PATTERN.test(quantity)) {
     return 'N/A';
   }
   const bytes = parseQuantityBytes(quantity);
