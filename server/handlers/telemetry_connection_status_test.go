@@ -43,15 +43,21 @@ func TestTelemetryClientForConnection_RequiresConnectedStatus(t *testing.T) {
 				defer upstream.Close()
 
 				connID := uuid.Must(uuid.NewV4())
+				credID := uuid.Must(uuid.NewV4())
 				provider := newTelemetrySpyProvider()
 				provider.getConnectionFn = func(_ string, _ core.Uuid) (*connections.Connection, int, error) {
 					return &connections.Connection{
-						ID:       connID,
-						Kind:     kind,
-						Name:     kind + "-test",
-						Status:   status,
-						Metadata: core.Map{"url": upstream.URL},
+						ID:           connID,
+						Kind:         kind,
+						Name:         kind + "-test",
+						Status:       status,
+						CredentialID: &credID,
+						Metadata:     core.Map{"url": upstream.URL},
 					}, http.StatusOK, nil
+				}
+				provider.getCredentialFn = func(_ string, _ core.Uuid) (*models.Credential, int, error) {
+					t.Fatal("credential lookup must not run for a non-connected connection")
+					return nil, http.StatusInternalServerError, nil
 				}
 				h := &Handler{log: newTestLogger(t)}
 
@@ -91,6 +97,9 @@ func TestTelemetryClientForConnection_RequiresConnectedStatus(t *testing.T) {
 				if !strings.Contains(err.Error(), statusLabel) {
 					t.Fatalf("error %q does not name connection status %q", err, statusLabel)
 				}
+				if provider.credentialLookups != 0 {
+					t.Fatalf("credential lookups = %d, want 0", provider.credentialLookups)
+				}
 				if got := upstreamHits.Load(); got != 0 {
 					t.Fatalf("upstream received %d request(s), want 0", got)
 				}
@@ -103,15 +112,23 @@ func TestTelemetryClientForConnection_AllowsConnected(t *testing.T) {
 	for _, kind := range []string{"grafana", "prometheus"} {
 		t.Run(kind, func(t *testing.T) {
 			connID := uuid.Must(uuid.NewV4())
+			credID := uuid.Must(uuid.NewV4())
 			provider := newTelemetrySpyProvider()
 			provider.getConnectionFn = func(_ string, _ core.Uuid) (*connections.Connection, int, error) {
 				return &connections.Connection{
-					ID:       connID,
-					Kind:     kind,
-					Name:     kind + "-test",
-					Status:   connections.CONNECTED,
-					Metadata: core.Map{"url": "http://127.0.0.1:1"},
+					ID:           connID,
+					Kind:         kind,
+					Name:         kind + "-test",
+					Status:       connections.CONNECTED,
+					CredentialID: &credID,
+					Metadata:     core.Map{"url": "http://127.0.0.1:1"},
 				}, http.StatusOK, nil
+			}
+			provider.getCredentialFn = func(_ string, credentialID core.Uuid) (*models.Credential, int, error) {
+				if credentialID != credID {
+					t.Fatalf("credential lookup id = %s, want %s", credentialID, credID)
+				}
+				return &models.Credential{ID: credID, Secret: core.Map{"secret": "token"}}, http.StatusOK, nil
 			}
 			h := &Handler{log: newTestLogger(t)}
 
@@ -120,12 +137,18 @@ func TestTelemetryClientForConnection_AllowsConnected(t *testing.T) {
 				if err != nil || code != http.StatusOK || client == nil {
 					t.Fatalf("grafana resolver = (client=%v, code=%d, err=%v), want connected client", client, code, err)
 				}
+				if provider.credentialLookups != 1 {
+					t.Fatalf("credential lookups = %d, want 1", provider.credentialLookups)
+				}
 				return
 			}
 
 			client, _, code, err := h.prometheusTelemetryClientForConnection("", connID, provider)
 			if err != nil || code != http.StatusOK || client == nil {
 				t.Fatalf("prometheus resolver = (client=%v, code=%d, err=%v), want connected client", client, code, err)
+			}
+			if provider.credentialLookups != 1 {
+				t.Fatalf("credential lookups = %d, want 1", provider.credentialLookups)
 			}
 		})
 	}

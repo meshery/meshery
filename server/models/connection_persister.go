@@ -614,6 +614,32 @@ func (cp *ConnectionPersister) UpdateConnectionStatusIf(connectionID core.Uuid, 
 	return true, &updatedConnection, nil
 }
 
+// UpdateConnectionMetadataIfConnected replaces a connection's metadata only
+// while it is still connected, and reports whether the write applied. The
+// status check and the write are one UPDATE ... WHERE status = 'connected'
+// statement, so metadata saved from a stale connected read can never reopen a
+// connection the user has since disconnected or modified lifecycle-wise.
+func (cp *ConnectionPersister) UpdateConnectionMetadataIfConnected(connectionID core.Uuid, metadata core.Map) (bool, *connections.Connection, error) {
+	if cp == nil || cp.DB == nil {
+		return false, nil, ErrDBConnection
+	}
+	res := cp.DB.Model(&connections.Connection{}).
+		Where("id = ? AND deleted_at IS NULL AND status = ?", connectionID, connections.CONNECTED).
+		UpdateColumns(map[string]any{"metadata": metadata, "updated_at": time.Now()})
+	if res.Error != nil {
+		return false, nil, ErrDBPut(res.Error)
+	}
+
+	currentConnection := connections.Connection{}
+	if err := cp.DB.Model(&currentConnection).Where("id = ? AND deleted_at IS NULL", connectionID).First(&currentConnection).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return false, nil, ErrResultNotFound(err)
+		}
+		return false, nil, ErrDBRead(err)
+	}
+	return res.RowsAffected > 0, &currentConnection, nil
+}
+
 // UpdateConnectionByID persists updates to an existing connection while
 // preserving its original created_at timestamp (and stored owner when omitted),
 // returning ErrResultNotFound if no matching row exists.

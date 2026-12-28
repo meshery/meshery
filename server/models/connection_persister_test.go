@@ -7,11 +7,75 @@ import (
 	"github.com/gofrs/uuid"
 	"github.com/meshery/meshery/server/models/connections"
 	mkerrors "github.com/meshery/meshkit/errors"
+	"github.com/meshery/schemas/models/core"
 )
 
 // TestGetConnectionsFiltersByConnectionType checks that the `type` query
 // filter matches connections saved through SaveConnection, which store the type
 // in the `type` column that schemas v1.3.152 maps ConnectionType onto.
+func TestUpdateConnectionMetadataIfConnected(t *testing.T) {
+	db := newMigratedDB(t)
+	cp := &ConnectionPersister{DB: db}
+	provider := &DefaultLocalProvider{ConnectionPersister: cp}
+
+	saved, err := cp.SaveConnection(&connections.Connection{
+		ID:       mustUUID(t),
+		Name:     "grafana",
+		Kind:     "grafana",
+		Status:   connections.CONNECTED,
+		Metadata: core.Map{"url": "https://grafana.example"},
+	})
+	if err != nil {
+		t.Fatalf("save connection: %v", err)
+	}
+
+	applied, updated, err := cp.UpdateConnectionMetadataIfConnected(saved.ID, core.Map{
+		"url":          "https://grafana.example",
+		"pinnedBoards": []string{"board-a"},
+	})
+	if err != nil || !applied || updated == nil {
+		t.Fatalf("connected metadata update = (applied=%v, updated=%v, err=%v), want applied", applied, updated, err)
+	}
+	if updated.Status != connections.CONNECTED {
+		t.Fatalf("updated status = %q, want %q", updated.Status, connections.CONNECTED)
+	}
+	stored, err := cp.GetConnection(saved.ID, "")
+	if err != nil {
+		t.Fatalf("read updated connection: %v", err)
+	}
+	if stored.Metadata["url"] != "https://grafana.example" {
+		t.Fatalf("stored metadata url = %v, want preserved url", stored.Metadata["url"])
+	}
+	if _, ok := stored.Metadata["pinnedBoards"]; !ok {
+		t.Fatalf("stored metadata missing pinnedBoards: %v", stored.Metadata)
+	}
+
+	if _, err := cp.UpdateConnectionStatusByID(saved.ID, connections.DISCONNECTED); err != nil {
+		t.Fatalf("disconnect connection: %v", err)
+	}
+	applied, updated, err = provider.UpdateConnectionMetadataIfConnected("", saved.ID, core.Map{"url": "https://grafana.example"})
+	if err != nil || applied {
+		t.Fatalf("stale metadata update = (applied=%v, updated=%v, err=%v), want not applied without error", applied, updated, err)
+	}
+	if updated == nil || updated.Status != connections.DISCONNECTED {
+		t.Fatalf("stale metadata update current connection = %+v, want disconnected status", updated)
+	}
+	stored, err = cp.GetConnection(saved.ID, "")
+	if err != nil {
+		t.Fatalf("read disconnected connection: %v", err)
+	}
+	if stored.Status != connections.DISCONNECTED {
+		t.Fatalf("stored status = %q, want %q", stored.Status, connections.DISCONNECTED)
+	}
+	if _, ok := stored.Metadata["pinnedBoards"]; !ok {
+		t.Fatalf("stale metadata update changed stored metadata: %v", stored.Metadata)
+	}
+
+	if _, _, err := cp.UpdateConnectionMetadataIfConnected(mustUUID(t), core.Map{}); mkerrors.GetCode(err) != ErrResultNotFoundCode {
+		t.Fatalf("unknown connection metadata update error code = %q, want %q (err: %v)", mkerrors.GetCode(err), ErrResultNotFoundCode, err)
+	}
+}
+
 func TestGetConnectionsFiltersByConnectionType(t *testing.T) {
 	db := newMigratedDB(t)
 	cp := &ConnectionPersister{DB: db}

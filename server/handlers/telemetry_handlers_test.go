@@ -19,8 +19,10 @@ import (
 // telemetrySpyProvider is a mock provider used for testing telemetry handlers.
 type telemetrySpyProvider struct {
 	models.DefaultLocalProvider
-	persistedEvents []*_events.Event
-	getConnectionFn func(token string, connectionID core.Uuid) (*connections.Connection, int, error)
+	persistedEvents   []*_events.Event
+	getConnectionFn   func(token string, connectionID core.Uuid) (*connections.Connection, int, error)
+	credentialLookups int
+	getCredentialFn   func(token string, credentialID core.Uuid) (*models.Credential, int, error)
 }
 
 // newTelemetrySpyProvider constructs an initialized telemetrySpyProvider.
@@ -42,6 +44,15 @@ func (s *telemetrySpyProvider) GetConnectionByID(token string, connectionID core
 		return s.getConnectionFn(token, connectionID)
 	}
 	return s.DefaultLocalProvider.GetConnectionByID(token, connectionID)
+}
+
+// GetCredentialByID counts credential reads and dispatches to getCredentialFn when non-nil.
+func (s *telemetrySpyProvider) GetCredentialByID(token string, credentialID core.Uuid) (*models.Credential, int, error) {
+	s.credentialLookups++
+	if s.getCredentialFn != nil {
+		return s.getCredentialFn(token, credentialID)
+	}
+	return s.DefaultLocalProvider.GetCredentialByID(token, credentialID)
 }
 
 // TestPrometheusTelemetryHandlers_RejectsInvalidConnectionID pins that malformed,

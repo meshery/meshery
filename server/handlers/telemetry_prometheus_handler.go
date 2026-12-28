@@ -461,30 +461,16 @@ func (h *Handler) PrometheusTelemetryPanelsHandler(w http.ResponseWriter, req *h
 		return
 	}
 
-	if connection.Metadata == nil {
-		connection.Metadata = core.Map{}
+	nextMetadata := core.Map{}
+	for key, value := range connection.Metadata {
+		nextMetadata[key] = value
 	}
 	if len(panels) > 0 {
-		connection.Metadata[prometheus.MetadataPanelsKey] = panels
+		nextMetadata[prometheus.MetadataPanelsKey] = panels
 	} else {
-		delete(connection.Metadata, prometheus.MetadataPanelsKey)
+		delete(nextMetadata, prometheus.MetadataPanelsKey)
 	}
-
-	// Persist via the id-based update (mirrors the connections UI). The
-	// kind-based provider.UpdateConnection puts connection.Kind in the remote
-	// URL where a UUID is expected, which 500s on remote providers.
-	payload := &connections.ConnectionPayload{
-		ID:           connection.ID,
-		Kind:         connection.Kind,
-		SubType:      connection.SubType,
-		Type:         connection.ConnectionType,
-		Name:         connection.Name,
-		Status:       connection.Status,
-		MetaData:     connection.Metadata,
-		CredentialID: connection.CredentialID,
-	}
-	if _, err := p.UpdateConnectionById(token, payload, connectionID.String()); err != nil {
-		writeMeshkitError(w, ErrUpdateConnection(err), http.StatusInternalServerError)
+	if !persistTelemetryConnectionMetadata(w, token, p, connection, connectionID, nextMetadata) {
 		return
 	}
 	h.writeJSON(w, panels)

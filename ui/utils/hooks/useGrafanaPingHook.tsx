@@ -5,6 +5,7 @@ import { getErrorMessage } from '../../components/connections/ConnectionTable.co
 import { useLazyPingGrafanaConnectionQuery } from '@/rtk-query/telemetryGrafana';
 import { EVENT_TYPES } from '../../lib/event-types';
 import { updateProgressAction } from '@/store/slices/mesheryUi';
+import { isTelemetryNotConnectedError } from '@/utils/helpers/meshkitError';
 
 /**
  * useGrafanaPingHook returns an imperative `ping(connectionID, name)` that checks
@@ -33,11 +34,19 @@ export default function useGrafanaPingHook() {
           event_type: EVENT_TYPES.SUCCESS,
         });
       } catch (err) {
-        notify({
-          message: `Connection failed for ${label} — unable to reach Grafana`,
-          details: getErrorMessage(err, 'Unable to reach Grafana'),
-          event_type: EVENT_TYPES.ERROR,
-        });
+        if (isTelemetryNotConnectedError(err)) {
+          notify({
+            message: `Not connected: ${label}`,
+            details: `Connect ${label} from Lifecycle → Connections, then retry.`,
+            event_type: EVENT_TYPES.ERROR,
+          });
+        } else {
+          notify({
+            message: `Connection failed for ${label} — unable to reach Grafana`,
+            details: getErrorMessage(err, 'Unable to reach Grafana'),
+            event_type: EVENT_TYPES.ERROR,
+          });
+        }
       } finally {
         dispatch(updateProgressAction({ showProgress: false }));
       }

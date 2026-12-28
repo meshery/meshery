@@ -5901,6 +5901,31 @@ func (l *RemoteProvider) UpdateConnection(req *http.Request, connection *connect
 	return nil, ErrFetch(fmt.Errorf("failed to update the connection"), string(bdr), resp.StatusCode)
 }
 
+// UpdateConnectionMetadataIfConnected replaces a connection's metadata only
+// when the stored connection is connected, and reports whether the write
+// applied. The remote provider has no conditional-update API, so this is
+// best-effort: the stored status is read and compared immediately before the
+// PUT, and a status change landing between the read and the PUT can still slip
+// through. Only metadata is sent, so the PUT carries the status it read, and a
+// connection already disconnected is not written at all.
+func (l *RemoteProvider) UpdateConnectionMetadataIfConnected(token string, connectionID core.Uuid, metadata core.Map) (bool, *connections.Connection, error) {
+	stored, _, err := l.GetConnectionByID(token, connectionID)
+	if err != nil {
+		return false, nil, err
+	}
+	if stored == nil {
+		return false, nil, nil
+	}
+	if stored.Status != connections.CONNECTED {
+		return false, stored, nil
+	}
+	updated, _, err := l.putConnection(token, &connections.ConnectionPayload{ID: connectionID, MetaData: metadata}, stored)
+	if err != nil {
+		return false, nil, err
+	}
+	return true, updated, nil
+}
+
 // UpdateConnectionById - to update an existing connection using the connection id
 func (l *RemoteProvider) UpdateConnectionById(token string, connection *connections.ConnectionPayload, connId string) (*connections.Connection, error) {
 	// Ensure the payload carries the URL id so the remote provider keys the
