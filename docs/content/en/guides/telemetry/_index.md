@@ -39,7 +39,7 @@ A connection must be in the **Connected** state to be used by Telemetry (non-con
 
 Both Telemetry modes share a common set of controls:
 
-- **Connection picker** - choose which registered Grafana/Prometheus connection to view.
+- **Connection picker** - choose which connected Grafana/Prometheus connection to view.
 - **Connection status** - a live indicator pings the connection and shows whether it is reachable, along with the detected server version.
 - **Time range** - a relative time-range selector (from the last 5 minutes up to the last 7 days) applied to every panel.
 - **Refresh** - refresh on demand, or set an auto-refresh interval.

@@ -9,9 +9,10 @@ import { isTelemetryNotConnectedError } from '@/utils/helpers/meshkitError';
 
 /**
  * useGrafanaPingHook returns an imperative `ping(connectionID, name)` that checks
- * a registered Grafana connection's reachability via the telemetry ping endpoint
- * and surfaces the outcome as a notification. The server additionally emits a
- * persisted connection event for the result.
+ * a connected Grafana connection's reachability via the telemetry ping endpoint
+ * and surfaces the outcome as a notification (showing "Not connected" when
+ * rejected with meshery-server-1548). The server additionally emits a persisted
+ * connection event for reachability outcomes.
  */
 export default function useGrafanaPingHook() {
   const { notify } = useNotification();

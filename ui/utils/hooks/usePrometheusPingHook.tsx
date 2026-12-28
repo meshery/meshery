@@ -8,9 +8,10 @@ import { updateProgressAction } from '@/store/slices/mesheryUi';
 import { isTelemetryNotConnectedError } from '@/utils/helpers/meshkitError';
 
 /**
- * Imperative `ping(connectionID, name)` for a registered Prometheus connection.
+ * Imperative `ping(connectionID, name)` for a connected Prometheus connection.
  * Mirrors useGrafanaPingHook; hits GET /api/telemetry/prometheus/{id}/ping and
- * surfaces reachability (+ version when returned) as a notification.
+ * surfaces reachability (+ version when returned, or "Not connected" on
+ * meshery-server-1548) as a notification.
  */
 export default function usePrometheusPingHook() {
   const { notify } = useNotification();
