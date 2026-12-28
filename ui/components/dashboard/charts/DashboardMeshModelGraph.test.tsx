@@ -143,15 +143,23 @@ describe('DashboardMeshModelGraph', () => {
     );
   });
 
-  it('keeps cached counts after a background request fails', () => {
-    getMeshModelsSpy.mockReturnValueOnce({ data: { totalCount: 7 }, isError: true });
-    render(<MeshModelGraph />);
+  it('keeps cached counts visible during a refresh and after it fails', () => {
+    const data = { totalCount: 7 };
+    const cachedChart = expect.objectContaining({
+      data: expect.objectContaining({ columns: expect.arrayContaining([['Models', 7]]) }),
+    });
+    getMeshModelsSpy.mockReturnValueOnce({ data, isFetching: true });
+    const { rerender } = render(<MeshModelGraph />);
+    expect(screen.getByLabelText('Loading registry counts')).toBeVisible();
+    expect(screen.getAllByTestId('bb-chart')).toHaveLength(2);
+    expect(bbChartSpy).toHaveBeenCalledWith(cachedChart);
+
+    bbChartSpy.mockClear();
+    getMeshModelsSpy.mockReturnValueOnce({ data, isError: true });
+    rerender(<MeshModelGraph />);
+    expect(screen.queryByLabelText('Loading registry counts')).not.toBeInTheDocument();
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
-    expect(bbChartSpy).toHaveBeenCalledWith(
-      expect.objectContaining({
-        data: expect.objectContaining({ columns: expect.arrayContaining([['Models', 7]]) }),
-      }),
-    );
+    expect(bbChartSpy).toHaveBeenCalledWith(cachedChart);
   });
 
   it('retries exactly the two failed requests', async () => {

@@ -110,8 +110,9 @@ function MeshModelContructs() {
   );
 
   const queries = [modelsQuery, componentsQuery, relationshipsQuery, registrantsQuery];
+  const pending = queries.filter((query) => query.isFetching);
   const failed = queries.filter((query) => query.isError && query.data === undefined);
-  if (canViewRegistry && queries.some((query) => query.isFetching && query.data === undefined)) {
+  if (canViewRegistry && pending.some((query) => query.data === undefined)) {
     return (
       <DashboardSection>
         <CircularProgress aria-label="Loading registry counts" />
@@ -119,10 +120,19 @@ function MeshModelContructs() {
     );
   }
 
+  const title = (
+    <Typography variant="h6" gutterBottom>
+      Registry
+      {canViewRegistry && pending.length > 0 && (
+        <CircularProgress size={16} aria-label="Loading registry counts" />
+      )}
+    </Typography>
+  );
+
   if (canViewRegistry && failed.length > 0) {
     return (
       <DashboardSection>
-        <Typography variant="h6">Registry</Typography>
+        {title}
         <div role="alert">Could not load registry counts.</div>
         <Button onClick={() => failed.forEach((query) => query.refetch())}>Retry</Button>
       </DashboardSection>
@@ -133,9 +143,7 @@ function MeshModelContructs() {
     <OptionalRegistryLink enabled={canViewRegistry} href="/settings?settingsCategory=Registry">
       <DashboardSection>
         <div style={{ display: 'flex', justifyContent: 'space-between' }}>
-          <Typography variant="h6" gutterBottom>
-            Registry
-          </Typography>
+          {title}
 
           <div onClick={(e) => e.stopPropagation()}>
             <CustomTextTooltip
