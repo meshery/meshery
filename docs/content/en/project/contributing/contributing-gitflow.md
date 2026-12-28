@@ -130,8 +130,7 @@ Lint, gofmt and DCO only look at your changes, so `make verify` passes on a clea
 To catch formatting and lint errors before committing, install Bash, Go and the
 `golangci-lint` version listed above. Run the following once from the root of a
 clone that uses Git's default hooks directory. It leaves existing hooks alone.
-If you use Husky or another hook manager, run the checks inside the heredoc
-through that manager instead. Changing `core.hooksPath` can disable the DCO hook.
+Changing `core.hooksPath` can disable the DCO hook.
 
 ```bash
 (
@@ -149,43 +148,123 @@ through that manager instead. Changing `core.hooksPath` can disable the DCO hook
   cat > "$hook" <<'HOOK'
 #!/usr/bin/env bash
 set -eo pipefail
+
+repo_root=$(git rev-parse --show-toplevel)
+cd "$repo_root"
+
 if git diff --cached --quiet -- '*.go'; then
   exit 0
 fi
 
 # Both tools read the working tree. Avoid checking a different version.
 if ! git diff --quiet -- '*.go'; then
-  echo "Stash unstaged Go edits or stage the changes you intend to commit."
+  echo "Stash unstaged Go edits or stage the changes you intend to commit." >&2
   exit 1
 fi
 
-config="$PWD/.github/.golangci.yml"
-previous=
+config="$repo_root/.github/.golangci.yml"
+
+# Format only existing added, copied, modified, or renamed Go files (including testdata fixtures).
 git diff --cached --name-only -z --diff-filter=ACMR -- '*.go' |
   while IFS= read -r -d '' file; do
-    unformatted=$(gofmt -l "./$file")
-    if [ -n "$unformatted" ]; then
-      echo "Run gofmt on $file and stage it again." >&2
+    if [ -f "./$file" ] && [ ! -L "./$file" ]; then
+      unformatted=$(gofmt -l "./$file")
+      if [ -n "$unformatted" ]; then
+        echo "Run gofmt on $file and stage it again." >&2
+        exit 1
+      fi
+    fi
+  done
+
+# Collect affected packages across additions, modifications, deletions, and both sides of renames.
+seen=$'\n'
+git diff --cached --no-renames --name-only -z --diff-filter=ACDMRT -- '*.go' |
+  while IFS= read -r -d '' file; do
+    case "$file" in
+      */*) package=${file%/*} ;;
+      *) package=. ;;
+    esac
+    case "$seen" in
+      *$'\n'"$package"$'\n'*) continue ;;
+    esac
+    seen="${seen}${package}"$'\n'
+
+    # Analyzer fixtures under testdata keep formatting checks above, not ordinary package linting.
+    case "$package" in
+      testdata|testdata/*|*/testdata|*/testdata/*) continue ;;
+    esac
+
+    if [ ! -d "$package" ]; then
+      continue
+    fi
+    has_go=0
+    for candidate in "$package"/*.go; do
+      if [ -e "$candidate" ] || [ -L "$candidate" ]; then
+        has_go=1
+        break
+      fi
+    done
+    if [ "$has_go" -eq 0 ]; then
+      continue
+    fi
+
+    # Reject untracked Go files in affected packages so they cannot mask missing committed sources.
+    untracked=$(
+      git ls-files --others --exclude-standard -z -- "$package" |
+        while IFS= read -r -d '' u; do
+          if [ "${u%/*}" != "$u" ]; then
+            udir=${u%/*}
+          else
+            udir=.
+          fi
+          if [ "$udir" = "$package" ] && [[ "$u" == *.go ]]; then
+            printf '%s\n' "$u"
+          fi
+        done
+    )
+    if [ -n "$untracked" ]; then
+      echo "Stage, remove, or move untracked Go files in $package before committing:" >&2
+      printf '%s\n' "$untracked" >&2
       exit 1
     fi
-    path="./$file"
-    package=${path%/*}
-    if [ "$package" != "$previous" ]; then
-      (cd "$package" && golangci-lint run --config="$config" .)
-      previous=$package
-    fi
+
+    (cd "$package" && golangci-lint run --config="$config" .)
   done
 HOOK
   chmod +x "$hook"
 )
 ```
 
+If you use Husky (which sets `core.hooksPath` and runs `cd ui && npx lint-staged`
+from `ui/.husky/pre-commit`), do not paste the script directly after `cd ui`,
+because that skips staged Go files outside `ui/`. Instead, save the script body
+between `<<'HOOK'` and `HOOK` to `$(git rev-parse --git-common-dir)/hooks/go-pre-commit`
+(inside `.git/`, not `ui/.husky/`), run `chmod +x` on it, and invoke it in a
+separate Bash process from the repository root in your local `ui/.husky/pre-commit`
+before `lint-staged`:
+
+```sh
+(
+  cd "$(git rev-parse --show-toplevel)" &&
+  bash "$(git rev-parse --git-common-dir)/hooks/go-pre-commit"
+) || exit 1
+cd ui && npx lint-staged
+```
+
+Keep that local edit to `ui/.husky/pre-commit` out of your commits, and do not
+change `core.hooksPath`.
+
 The hook skips commits without Go changes. For Go commits it checks formatting
-on added or modified files and lints affected packages using the
-repository configuration. This can flag pre-existing issues in those packages.
-Neither check stages edits.
-To remove the hook, delete only the `pre-commit` file you created above.
-Linked worktrees normally share this file. CI still runs its own checks.
+on added or modified files (including `testdata` fixtures), rejects unstaged Go
+edits and untracked Go files in affected packages, and lints affected non-`testdata`
+packages across additions, modifications, deletions, and both sides of renames
+using the repository configuration. This can flag pre-existing issues in those
+packages. Untracked Go files in other packages and cross-package breakage from
+deletions are still caught by `make verify` and CI. Neither check stages edits.
+To remove the standalone hook, delete only the `pre-commit` file you created
+above (or `hooks/go-pre-commit` inside `$(git rev-parse --git-common-dir)` if you
+used Husky). Linked worktrees normally share `hooks/` files. CI still runs its
+own checks.
 
 ## Validate with the Quality Gate (No-Mistakes)
 
