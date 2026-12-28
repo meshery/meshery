@@ -184,17 +184,45 @@ export function OrgMenu(props) {
     const selected = uniqueOrgs.find((org) => org.id === id);
     try {
       await updateSelectedOrg(id).unwrap();
-      if (selected && typeof window !== 'undefined' && window.sessionStorage) {
-        sessionStorage.setItem('currentOrg', JSON.stringify(selected));
-        sessionStorage.removeItem('keys');
-        sessionStorage.removeItem('currentWorkspace');
-      }
-      window.location.reload();
-    } catch (err) {
+    } catch {
       notify({
         message: 'Failed to switch organization. Please try again.',
         event_type: EVENT_TYPES.ERROR,
       });
+      return;
+    }
+
+    if (typeof window !== 'undefined') {
+      let storage: Storage | null = null;
+      try {
+        storage = window.sessionStorage;
+      } catch {
+        storage = null;
+      }
+      if (storage) {
+        if (selected) {
+          try {
+            storage.setItem('currentOrg', JSON.stringify(selected));
+          } catch {
+            try {
+              storage.removeItem('currentOrg');
+            } catch {
+              // Storage unavailable; reload will hydrate the active org from server.
+            }
+          }
+        }
+        try {
+          storage.removeItem('keys');
+        } catch {
+          // Storage unavailable; reload will refetch keys for the active org.
+        }
+        try {
+          storage.removeItem('currentWorkspace');
+        } catch {
+          // Storage unavailable; reload will reset workspace from server.
+        }
+      }
+      window.location.reload();
     }
   };
 
