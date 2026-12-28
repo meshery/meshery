@@ -554,6 +554,9 @@ func (mch *MesheryControllersHelper) AddMeshsyncDataHandlers(ctx context.Context
 	}()
 	switch mch.addMeshsyncDataHandlersLocked(ctx, k8scontext, userID, mesheryInstanceID, provider, nil) {
 	case brokerStartupRetryWait:
+		if refusedByAttached {
+			mch.stopForeignBrokerStartupRetryLocked(lifecycle)
+		}
 		mch.startBrokerStartupRetryLocked(lifecycle, attach)
 	case brokerStartupKeepExisting:
 	default:
