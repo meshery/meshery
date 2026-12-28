@@ -31,6 +31,7 @@ func TestSeededModelsRetainRelationships(t *testing.T) {
 		"cert-manager": 3,
 		"chaos-mesh":   48,
 		"dapr":         1,
+		"kubernetes":   105,
 	}
 
 	for model, want := range wantRelationships {
