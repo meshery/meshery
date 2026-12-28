@@ -26,6 +26,7 @@ import getPageContext from '../components/PageContext';
 import { subscribeToControllersStatus } from 'lib/controllersStatusSubscription';
 import { useLazyGetSystemSyncQuery, useLazyGetKubernetesContextsQuery } from '../rtk-query/system';
 import { useSyncCatalogContentPreference } from '@/utils/hooks/useSyncCatalogContentPreference';
+import { getSessionStorageItem } from '@/utils/sessionStorage';
 import { api } from '../rtk-query';
 import 'react-grid-layout/css/styles.css';
 import 'react-resizable/css/styles.css';
@@ -410,7 +411,7 @@ export const MesheryApp = ({ Component, pageProps, relayEnvironment, emotionCach
 
   const loadAbility = useCallback(
     async (orgID, reFetchKeys) => {
-      const storedKeys = sessionStorage.getItem('keys');
+      const storedKeys = getSessionStorageItem('keys');
       if (storedKeys !== null && !reFetchKeys && storedKeys !== 'undefined') {
         setState((prevState) => ({ ...prevState, keys: JSON.parse(storedKeys) }));
         updateAbility();
@@ -431,7 +432,7 @@ export const MesheryApp = ({ Component, pageProps, relayEnvironment, emotionCach
   );
 
   const loadOrg = useCallback(async () => {
-    const currentOrg = sessionStorage.getItem('currentOrg');
+    const currentOrg = getSessionStorageItem('currentOrg');
     let reFetchKeys = false;
 
     if (currentOrg && currentOrg !== 'undefined') {

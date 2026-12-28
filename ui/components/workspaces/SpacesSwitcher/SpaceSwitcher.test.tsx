@@ -132,6 +132,7 @@ vi.mock('@sistent/sistent', () => ({
 }));
 
 import { OrgMenu } from './SpaceSwitcher';
+import { getSessionStorageItem } from '@/utils/sessionStorage';
 import { EVENT_TYPES } from 'lib/event-types';
 
 describe('OrgMenu organization switch sessionStorage handling', () => {
@@ -227,6 +228,9 @@ describe('OrgMenu organization switch sessionStorage handling', () => {
       expect(reloadMock).toHaveBeenCalledTimes(1);
     });
     expect(mockNotify).not.toHaveBeenCalled();
+    // On reload, _app.tsx reads through getSessionStorageItem so SecurityError falls back to server hydration.
+    expect(getSessionStorageItem('currentOrg')).toBeNull();
+    expect(getSessionStorageItem('keys')).toBeNull();
   });
 
   it('shows an error notification, skips reload, and preserves sessionStorage when updateSelectedOrg fails', async () => {

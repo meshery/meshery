@@ -36,6 +36,7 @@ import { MobileOrgWksSwither } from './MobileViewSwitcher';
 import WorkspaceFormModal from '../WorkspaceFormModal';
 import { WorkspaceModalContext } from '@/utils/context/WorkspaceModalContextProvider';
 import { BottomSheetInlineSelect } from './BottomSheetInlineSelect';
+import { removeSessionStorageItem, setSessionStorageItem } from '@/utils/sessionStorage';
 
 export const SlideInMenu = styled('div')(() => ({
   width: 0,
@@ -193,35 +194,13 @@ export function OrgMenu(props) {
     }
 
     if (typeof window !== 'undefined') {
-      let storage: Storage | null = null;
-      try {
-        storage = window.sessionStorage;
-      } catch {
-        storage = null;
-      }
-      if (storage) {
-        if (selected) {
-          try {
-            storage.setItem('currentOrg', JSON.stringify(selected));
-          } catch {
-            try {
-              storage.removeItem('currentOrg');
-            } catch {
-              // Storage unavailable; reload will hydrate the active org from server.
-            }
-          }
-        }
-        try {
-          storage.removeItem('keys');
-        } catch {
-          // Storage unavailable; reload will refetch keys for the active org.
-        }
-        try {
-          storage.removeItem('currentWorkspace');
-        } catch {
-          // Storage unavailable; reload will reset workspace from server.
+      if (selected) {
+        if (!setSessionStorageItem('currentOrg', JSON.stringify(selected))) {
+          removeSessionStorageItem('currentOrg');
         }
       }
+      removeSessionStorageItem('keys');
+      removeSessionStorageItem('currentWorkspace');
       window.location.reload();
     }
   };
