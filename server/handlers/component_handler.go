@@ -1600,26 +1600,35 @@ func (h *Handler) ExportModel(rw http.ResponseWriter, r *http.Request) {
 	// outputFormat/fileType are the canonical camelCase wire params (schemas
 	// registry construct); the snake_case spellings are the legacy forms
 	// still sent by pre-/api/registry clients.
-	outputFormat := r.URL.Query().Get("outputFormat")
-	if outputFormat == "" {
-		outputFormat = r.URL.Query().Get("output_format")
+	query := r.URL.Query()
+	outputFormat, hasOutputFormat := query["outputFormat"]
+	if !hasOutputFormat {
+		outputFormat = query["output_format"]
 	}
-	fileTypes := r.URL.Query().Get("fileType")
-	if fileTypes == "" {
-		fileTypes = r.URL.Query().Get("file_type")
+	selectedOutputFormat := ""
+	if len(outputFormat) > 0 {
+		selectedOutputFormat = outputFormat[0]
 	}
-	if fileTypes == "" {
-		fileTypes = "oci"
+	fileTypes, hasFileType := query["fileType"]
+	if !hasFileType {
+		fileTypes = query["file_type"]
 	}
-	if outputFormat == "" {
-		outputFormat = "json"
+	selectedFileType := ""
+	if len(fileTypes) > 0 {
+		selectedFileType = fileTypes[0]
 	}
-	if outputFormat != "json" && outputFormat != "yaml" {
-		writeJSONError(rw, fmt.Sprintf("invalid outputFormat %q: expected \"json\" or \"yaml\"", outputFormat), http.StatusBadRequest)
+	if selectedFileType == "" {
+		selectedFileType = "oci"
+	}
+	if selectedOutputFormat == "" {
+		selectedOutputFormat = "json"
+	}
+	if selectedOutputFormat != "json" && selectedOutputFormat != "yaml" {
+		writeJSONError(rw, fmt.Sprintf("invalid outputFormat %q: expected \"json\" or \"yaml\"", selectedOutputFormat), http.StatusBadRequest)
 		return
 	}
-	if fileTypes != "oci" && fileTypes != "tar" {
-		writeJSONError(rw, fmt.Sprintf("invalid fileType %q: expected \"oci\" or \"tar\"", fileTypes), http.StatusBadRequest)
+	if selectedFileType != "oci" && selectedFileType != "tar" {
+		writeJSONError(rw, fmt.Sprintf("invalid fileType %q: expected \"oci\" or \"tar\"", selectedFileType), http.StatusBadRequest)
 		return
 	}
 	hasComponents, err := parseOptionalBoolQueryParam(r, "components", true)
@@ -1820,7 +1829,7 @@ func (h *Handler) ExportModel(rw http.ResponseWriter, r *http.Request) {
 	model.Relationships = nil
 	model.Components = nil
 	// Write model.json to {modelname}/v1.0.0/1.0.0/model.json
-	err = model.WriteModelDefinition(filepath.Join(versionDir, fmt.Sprintf("model.%s", outputFormat)), outputFormat)
+	err = model.WriteModelDefinition(filepath.Join(versionDir, fmt.Sprintf("model.%s", selectedOutputFormat)), selectedOutputFormat)
 	if err != nil {
 		h.log.Error(err)
 		writeMeshkitError(rw, ErrExportModel(err, "model definition write"), http.StatusInternalServerError)
@@ -1832,7 +1841,7 @@ func (h *Handler) ExportModel(rw http.ResponseWriter, r *http.Request) {
 	for _, comp := range components {
 		_ = comp.ReplaceSVGData("../../")
 		comp.Model = patternutils.ModelV1beta1ToV1beta2(model)
-		_, err := comp.WriteComponentDefinition(componentsDir, outputFormat)
+		_, err := comp.WriteComponentDefinition(componentsDir, selectedOutputFormat)
 		if err != nil {
 			exportErr := ErrExportModel(err, "component definition write")
 			h.log.Error(exportErr)
@@ -1843,7 +1852,7 @@ func (h *Handler) ExportModel(rw http.ResponseWriter, r *http.Request) {
 	}
 	for _, rel := range relationships {
 		rel.Model = model.ToReference()
-		err := rel.WriteRelationshipDefinition(relationshipsDir, outputFormat)
+		err := rel.WriteRelationshipDefinition(relationshipsDir, selectedOutputFormat)
 		if err != nil {
 			exportErr := ErrExportModel(err, "relationship definition write")
 			h.log.Error(exportErr)
@@ -1862,7 +1871,7 @@ func (h *Handler) ExportModel(rw http.ResponseWriter, r *http.Request) {
 
 	// Build OCI image for the model from the modelDir
 	var byt []byte
-	if fileTypes == "oci" {
+	if selectedFileType == "oci" {
 		img, err := meshkitOci.BuildImage(modelDir)
 		if err != nil {
 			h.log.Error(err)

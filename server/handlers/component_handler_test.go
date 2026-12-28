@@ -422,6 +422,21 @@ func TestExportModelValidatesFormatAndFileType(t *testing.T) {
 			}
 		}
 	})
+
+	t.Run("empty canonical values take precedence and default", func(t *testing.T) {
+		rm, _ := newTestRegistryDB(t)
+		seedTestExportModel(t, rm, "empty-canonical-model")
+		log, err := logger.New("component_handler_test", logger.Options{})
+		require.NoError(t, err)
+		h := &Handler{registryManager: rm, log: log}
+		req := httptest.NewRequest(http.MethodGet, "/api/registry/export?name=empty-canonical-model&outputFormat=&output_format=yaml&fileType=&file_type=tar", nil)
+		rw := httptest.NewRecorder()
+
+		h.ExportModel(rw, req)
+
+		assert.Equal(t, http.StatusOK, rw.Code)
+		assert.Equal(t, "application/x-tar", rw.Header().Get("Content-Type"))
+	})
 }
 
 // exportedModelName reads the model name from the model.json inside a
