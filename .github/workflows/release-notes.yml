@@ -80,7 +80,7 @@ jobs:
             const { escapeBrackets } = require(path.join(process.env.GITHUB_WORKSPACE, '.github', 'scripts', 'release-notes-markdown.js'));
 
             const isManual = context.eventName === 'workflow_dispatch';
-            const tag = (isManual ? process.env.MANUAL_RELEASE_TAG : context.payload.release?.tag_name || '').trim();
+            const tag = isManual ? process.env.MANUAL_RELEASE_TAG : context.payload.release?.tag_name || '';
             const prerelease = isManual
               ? `${process.env.MANUAL_PRERELEASE}`.toLowerCase() === 'true'
               : Boolean(context.payload.release?.prerelease);
@@ -127,7 +127,7 @@ jobs:
             core.setOutput('release_file', path.relative(process.env.GITHUB_WORKSPACE, releaseFile));
 
       - name: Open or update the release notes pull request
-        uses: peter-evans/create-pull-request@v8
+        uses: peter-evans/create-pull-request@197560e40247a4a511e4a792e6dbcfbcabd37b03 # v8.1.4
         with:
           token: ${{ secrets.GH_ACCESS_TOKEN }}
           base: master
@@ -138,6 +138,7 @@ jobs:
           author: l5io <ci@meshery.io>
           committer: l5io <ci@meshery.io>
           signoff: true
+          labels: area/docs
           commit-message: "[Docs] Release notes for Meshery ${{ steps.prepare_release_notes.outputs.release_tag }}"
           title: "[Docs] Release notes for Meshery ${{ steps.prepare_release_notes.outputs.release_tag }}"
           body: |
