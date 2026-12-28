@@ -5,14 +5,14 @@ import { Provider } from 'react-redux';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const {
-  subscribeToControllersStatusMock,
+  watchControllersStatusMock,
   mockRouterPush,
   mockFetchOrgs,
   mockFetchUserKeys,
   mockFetchSystemSync,
   mockFetchKubernetesContexts,
 } = vi.hoisted(() => ({
-  subscribeToControllersStatusMock: vi.fn(),
+  watchControllersStatusMock: vi.fn(),
   mockRouterPush: vi.fn(),
   mockFetchOrgs: vi.fn(() => ({
     unwrap: () => Promise.resolve({ organizations: [{ id: 'org-1', name: 'Org 1' }] }),
@@ -23,7 +23,7 @@ const {
 }));
 
 vi.mock('lib/controllersStatusSubscription', () => ({
-  subscribeToControllersStatus: subscribeToControllersStatusMock,
+  watchControllersStatus: watchControllersStatusMock,
 }));
 
 vi.mock('next/router', () => ({
@@ -245,7 +245,7 @@ describe('MesheryApp controller-status SSE lifecycle', () => {
     const dispose = vi.fn();
     let emitFrame: ((items: unknown[]) => void) | undefined;
 
-    subscribeToControllersStatusMock.mockImplementation((_ids, onNext) => {
+    watchControllersStatusMock.mockImplementation((_ids, onNext) => {
       emitFrame = onNext;
       return { dispose };
     });
@@ -262,18 +262,15 @@ describe('MesheryApp controller-status SSE lifecycle', () => {
       </Provider>,
     );
 
-    expect(subscribeToControllersStatusMock).not.toHaveBeenCalled();
+    expect(watchControllersStatusMock).not.toHaveBeenCalled();
 
     act(() => {
       store.dispatch(updateK8SConfig({ k8sConfig: [CONNECTED_OPERATOR_CLUSTER] }));
     });
 
     await waitFor(() => {
-      expect(subscribeToControllersStatusMock).toHaveBeenCalledTimes(1);
-      expect(subscribeToControllersStatusMock).toHaveBeenCalledWith(
-        ['conn-1'],
-        expect.any(Function),
-      );
+      expect(watchControllersStatusMock).toHaveBeenCalledTimes(1);
+      expect(watchControllersStatusMock).toHaveBeenCalledWith(['conn-1'], expect.any(Function));
     });
 
     const statusPayload = [
@@ -306,7 +303,7 @@ describe('MesheryApp controller-status SSE lifecycle', () => {
     const dispose = vi.fn();
     let emitFrame: ((items: unknown[]) => void) | undefined;
 
-    subscribeToControllersStatusMock.mockImplementation((_ids, onNext) => {
+    watchControllersStatusMock.mockImplementation((_ids, onNext) => {
       emitFrame = onNext;
       return { dispose };
     });
@@ -328,7 +325,7 @@ describe('MesheryApp controller-status SSE lifecycle', () => {
     });
 
     await waitFor(() => {
-      expect(subscribeToControllersStatusMock).toHaveBeenCalledTimes(1);
+      expect(watchControllersStatusMock).toHaveBeenCalledTimes(1);
     });
 
     act(() => {
@@ -350,7 +347,7 @@ describe('MesheryApp controller-status SSE lifecycle', () => {
 
   it('does not reopen the SSE stream when providerCapabilities updates', async () => {
     const dispose = vi.fn();
-    subscribeToControllersStatusMock.mockReturnValue({ dispose });
+    watchControllersStatusMock.mockReturnValue({ dispose });
 
     const store = createTestStore();
     render(
@@ -369,7 +366,7 @@ describe('MesheryApp controller-status SSE lifecycle', () => {
     });
 
     await waitFor(() => {
-      expect(subscribeToControllersStatusMock).toHaveBeenCalledTimes(1);
+      expect(watchControllersStatusMock).toHaveBeenCalledTimes(1);
     });
 
     act(() => {
@@ -387,7 +384,7 @@ describe('MesheryApp controller-status SSE lifecycle', () => {
       });
     });
 
-    expect(subscribeToControllersStatusMock).toHaveBeenCalledTimes(1);
+    expect(watchControllersStatusMock).toHaveBeenCalledTimes(1);
     expect(dispose).not.toHaveBeenCalled();
   });
 
@@ -401,7 +398,7 @@ describe('MesheryApp controller-status SSE lifecycle', () => {
     }));
 
     const dispose = vi.fn();
-    subscribeToControllersStatusMock.mockReturnValue({ dispose });
+    watchControllersStatusMock.mockReturnValue({ dispose });
 
     const store = createTestStore();
     store.dispatch(updateK8SConfig({ k8sConfig: [CONNECTED_OPERATOR_CLUSTER] }));
@@ -418,7 +415,7 @@ describe('MesheryApp controller-status SSE lifecycle', () => {
     );
 
     await waitFor(() => {
-      expect(subscribeToControllersStatusMock).toHaveBeenCalledTimes(1);
+      expect(watchControllersStatusMock).toHaveBeenCalledTimes(1);
     });
 
     await act(async () => {
@@ -426,6 +423,6 @@ describe('MesheryApp controller-status SSE lifecycle', () => {
     });
 
     expect(dispose).not.toHaveBeenCalled();
-    expect(subscribeToControllersStatusMock).toHaveBeenCalledTimes(1);
+    expect(watchControllersStatusMock).toHaveBeenCalledTimes(1);
   });
 });
