@@ -45,8 +45,9 @@ def canon(o) -> str:
 
 
 def load_yaml(p: Path):
-    with open(p, encoding="utf-8") as f:
-        return yaml.safe_load(f)
+    """The parsed file and the sha256 of the bytes that were parsed."""
+    raw = p.read_bytes()
+    return yaml.safe_load(raw), sha256_bytes(raw)
 
 
 def write_json(p: Path, obj) -> None:
@@ -66,6 +67,11 @@ def git(src: Path, *args: str) -> str:
         return subprocess.run(["git", "-C", str(src), *args], check=True, capture_output=True, text=True).stdout
     except (subprocess.CalledProcessError, FileNotFoundError) as e:
         die(f"git {' '.join(args)} failed in {src}: {getattr(e, 'stderr', e)}")
+
+
+def local_changes(src: Path) -> list:
+    """`git status` lines for models/. It is read from disk, so untracked and ignored files count too."""
+    return git(src, "status", "--porcelain", "--untracked-files=all", "--ignored", "--", "models/").splitlines()
 
 
 # ---------------------------------------------------------------------------- versions
@@ -212,8 +218,9 @@ def engine_cannot_pair(parsed: dict) -> bool:
 def semantic_signature(rel: dict) -> str:
     """Fingerprint of the semantic fields, so one definition matches in a repo file and a server response."""
     def side(lst):
-        return sorted(((e.get("model") or {}).get("name"), e.get("kind"),
-                       canon(list(patch_refs(e))), canon(list(match_refs(e)))) for e in lst or [])
+        rows = (((e.get("model") or {}).get("name"), e.get("kind"),
+                 canon(list(patch_refs(e))), canon(list(match_refs(e)))) for e in lst or [])
+        return sorted(rows, key=lambda t: tuple("" if v is None else v for v in t))  # a missing name sorts as ""
 
     sels = [(side((s.get("allow") or {}).get("from")), side((s.get("allow") or {}).get("to")))
             for s in rel.get("selectors") or []]
@@ -264,12 +271,13 @@ def relationship_reasons(host, fname, clean, parsed, manifest, model_dirs, selec
     return excl, sorted(set(reasons))
 
 
-def kind_reasons(selectors: list, kinds_by_model: dict) -> list:
-    """An endpoint names an extracted Model but a kind that Model does not define."""
+def kind_reasons(selectors: list, kinds_by_model: dict, extracted: set) -> list:
+    """An endpoint names an extracted Model but a kind that Model does not define (a Model with no
+    components defines none)."""
     return sorted({f"endpoint_kind_not_in_model:{e['model']}.{e['kind']}"
                    for s in selectors for e in s["from"] + s["to"]
-                   if e["model"] in kinds_by_model and e["kind"] not in (None, "*")
-                   and e["kind"] not in kinds_by_model[e["model"]]})
+                   if e["model"] in extracted and e["kind"] not in (None, "*")
+                   and e["kind"] not in kinds_by_model.get(e["model"], set())})
 
 
 def recheck_exclusions(src: Path, manifest: dict) -> list:
@@ -303,7 +311,7 @@ def recheck_exclusions(src: Path, manifest: dict) -> list:
 
 # ---------------------------------------------------------------------------- extract
 def extract(src: Path, out: Path, config: Path, exclusions: Path, expect_commit=None) -> dict:
-    cfg, manifest = load_yaml(config), load_yaml(exclusions)
+    (cfg, selection_sha), (manifest, manifest_sha) = load_yaml(config), load_yaml(exclusions)
     if not (src / "models").is_dir():
         die(f"{src}/models not found")
     commit = git(src, "rev-parse", "HEAD").strip()
@@ -316,15 +324,16 @@ def extract(src: Path, out: Path, config: Path, exclusions: Path, expect_commit=
     if expect_commit is None and prev.get("git_commit", commit) != commit:
         die(f"checkout is at {commit[:10]} but data/snapshot.json is pinned to {prev['git_commit'][:10]}; "
             f"re-pinning must be explicit: pass --expect-commit {commit[:10]}")
+    status = local_changes(src)
+    if status:
+        die(f"{src} has local changes under models/ (e.g. {status[0][3:]}); "
+            "extract from a clean checkout of the commit")
     # Parsed from %ci, whose format is stable; %cI prints UTC as "Z" in newer git and "+00:00" in older.
-    if git(src, "status", "--porcelain", "--", "models/").strip():
-        die(f"{src} has local changes under models/; extract from a clean checkout of the commit")
     commit_date = dt.datetime.strptime(git(src, "log", "-1", "--format=%ci").strip(),
                                        "%Y-%m-%d %H:%M:%S %z").isoformat()
     tree = git(src, "ls-tree", "-d", "--name-only", "HEAD", "models/").splitlines()
     model_dirs = {p.split("/", 1)[1] for p in tree if "/" in p}
     policy, selected = cfg["version_policy"], cfg["models"]
-    selection_sha = sha256_bytes(config.read_bytes())
     now = dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     # Re-extracting the same pinned source with the same selection keeps the snapshot's identity.
     if prev.get("git_commit") == commit and prev.get("selection_config_sha256") == selection_sha:
@@ -398,11 +407,11 @@ def extract(src: Path, out: Path, config: Path, exclusions: Path, expect_commit=
                 "ineligible_reasons": reasons, "eligible_for_expected": not reasons,
                 "source_id": r.get("id"), "registry_id": None, "registry_id_status": ID_UNAVAILABLE})
 
-    kinds_by_model = defaultdict(set)
+    kinds_by_model, extracted = defaultdict(set), set(selected)
     for c in comp_rows:
         kinds_by_model[c["model"]].add(c["kind"])
     for r in rel_rows:
-        extra = kind_reasons(r["selectors"], kinds_by_model)
+        extra = kind_reasons(r["selectors"], kinds_by_model, extracted)
         if extra:
             r["ineligible_reasons"] = sorted(set(r["ineligible_reasons"] + extra))
             r["eligible_for_expected"] = False
@@ -416,6 +425,9 @@ def extract(src: Path, out: Path, config: Path, exclusions: Path, expect_commit=
                           "relationships": sum(1 for r in rel_rows if r["host_model"] == mrow["name"])}
 
     recheck = recheck_exclusions(src, manifest)
+    # Everything above was read from disk; make sure it still matches the commit it is labelled with.
+    if git(src, "rev-parse", "HEAD").strip() != commit or local_changes(src):
+        die(f"{src} changed while it was being read; nothing was written, run the extraction again")
     write_json(out / "data/raw/exclusion_recheck.json",
                {"checked_at": now, "git_commit": commit, "tool_version": TOOL_VERSION, "entries": recheck})
     write_jsonl(out / "data/normalized/models.jsonl", model_rows)
@@ -427,7 +439,7 @@ def extract(src: Path, out: Path, config: Path, exclusions: Path, expect_commit=
         "repo": REPO_URL, "git_commit": commit, "commit_date": commit_date, "extracted_at": extracted_at,
         "exclusion_recheck_at": now, "tool_version": TOOL_VERSION, "version_policy": policy,
         "selected_models": chosen, "selection_config_sha256": selection_sha,
-        "exclusion_manifest_sha256": sha256_bytes(exclusions.read_bytes()),
+        "exclusion_manifest_sha256": manifest_sha,
         "exclusion_entries_matched": sorted({r["exclusion"]["id"] for r in rel_rows if r["exclusion"]}),
         "registry_ids": "Definition files carry the placeholder UUID 00000000-0000-0000-0000-000000000000; "
                         "real IDs exist only in a running Meshery server and are recorded separately by the "

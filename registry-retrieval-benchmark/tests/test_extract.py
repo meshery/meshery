@@ -7,6 +7,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "tools"))
 import extract  # noqa: E402
@@ -29,13 +30,9 @@ def edge(frm, to):
 
 
 def git(repo: Path, *args: str) -> str:
-    cmd = ["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@example.com", *args]
+    cmd = ["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@example.com",
+           "-c", "commit.gpgsign=false", *args]
     return subprocess.run(cmd, check=True, capture_output=True, text=True).stdout.strip()
-
-
-def quiet(fn, *args, **kwargs):
-    with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
-        return fn(*args, **kwargs)
 
 
 class VersionTests(unittest.TestCase):
@@ -52,8 +49,16 @@ class VersionTests(unittest.TestCase):
         self.assertEqual((best["version"], highest["version"]), ("v1.10.0", "v1.10.1-rc.10"))
 
 
+class SignatureTests(unittest.TestCase):
+    def test_signature_handles_missing_names_in_any_order(self):
+        named, unnamed = end("Service"), {"kind": "Pod"}
+        sigs = {extract.semantic_signature({"selectors": [{"allow": {"from": side, "to": [named]}}]})
+                for side in ([named, unnamed], [unnamed, named])}
+        self.assertEqual(len(sigs), 1)
+
+
 class ExtractTests(unittest.TestCase):
-    """Extraction from a small git repository: one Model, one Relationship per eligibility outcome."""
+    """Extraction from a small git repository with one Relationship per eligibility outcome."""
 
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
@@ -61,6 +66,7 @@ class ExtractTests(unittest.TestCase):
         self.src, self.out = Path(tmp.name) / "meshery", Path(tmp.name) / "bench"
         write(self.src / MODEL / "model.json", {"model": {"version": "v1.0.0"}, "displayName": "Demo"})
         write(self.src / "models/demo/v1.1.0-rc.1/v1.0.0/model.json", {"model": {"version": "v1.1.0-rc.1"}})
+        write(self.src / "models/bare/v1.0.0/v1.0.0/model.json", {"model": {"version": "v1.0.0"}})  # no components
         for kind in ("Service", "Deployment"):
             write(self.src / MODEL / f"components/{kind}.json",
                   {"component": {"kind": kind, "version": "v1", "schema": "{}"}, "displayName": kind})
@@ -73,6 +79,7 @@ class ExtractTests(unittest.TestCase):
             "wrong-kind.json": edge(end("Service", mutatorRef=one), end("Ingress", mutatedRef=one)),
             "inert.json": edge(end("Service", mutatorRef=one), end("Deployment", mutatorRef=one)),
             "self-ref.json": edge(end("Deployment", mutatorRef=one), end("Deployment", mutatedRef=one)),
+            "bare-kind.json": edge(end("Service", mutatorRef=one), end("Thing", "bare", mutatedRef=one)),
         }
         for name, doc in rels.items():
             write(self.src / MODEL / f"relationships/{name}", doc)
@@ -80,7 +87,7 @@ class ExtractTests(unittest.TestCase):
         git(self.src, "add", "-A")
         git(self.src, "commit", "-qm", "fixture")
         write(self.out / "config/selection.yaml",
-              {"version_policy": {"rule": "highest-semver", "include_prerelease": False}, "models": ["demo"]})
+              {"version_policy": {"rule": "highest-semver", "include_prerelease": False}, "models": ["demo", "bare"]})
         write(self.out / "config/exclusions.yaml", {"entries": [{
             "id": "excl-001", "model": "demo", "relationship_name": "Service -> Deployment",
             "from_kind": "Service", "to_kind": "Deployment", "files": ["known-broken.json"], "match": "file",
@@ -90,12 +97,22 @@ class ExtractTests(unittest.TestCase):
             "issue_ref": "https://example.com/issue", "reason": "matched by kind pair", "status": "active"}]})
 
     def run_extract(self, expect_commit=None):
-        return quiet(extract.extract, self.src, self.out, self.out / "config/selection.yaml",
-                     self.out / "config/exclusions.yaml", expect_commit)
+        self.err = io.StringIO()
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(self.err):
+            return extract.extract(self.src, self.out, self.out / "config/selection.yaml",
+                                   self.out / "config/exclusions.yaml", expect_commit)
+
+    def assert_refused(self, message, expect_commit=None):
+        with self.assertRaises(SystemExit):
+            self.run_extract(expect_commit)
+        self.assertIn(message, self.err.getvalue())
+
+    def jsonl(self, name):
+        lines = (self.out / "data/normalized" / name).read_text(encoding="utf-8").splitlines()
+        return list(map(json.loads, lines))
 
     def rows(self):
-        lines = (self.out / "data/normalized/relationships.jsonl").read_text(encoding="utf-8").splitlines()
-        return {r["file"]: r for r in map(json.loads, lines)}
+        return {r["file"]: r for r in self.jsonl("relationships.jsonl")}
 
     def test_eligibility_reasons(self):
         snap = self.run_extract()
@@ -105,13 +122,14 @@ class ExtractTests(unittest.TestCase):
             "mismatch.json": ["ref_count_mismatch_not_in_manifest"],
             "elsewhere.json": ["endpoint_model_dir_missing_in_snapshot:ghost"],
             "wrong-kind.json": ["endpoint_kind_not_in_model:demo.Ingress"], "inert.json": ["no_mutator_mutated_pair"],
-            "self-ref.json": ["excluded_known_broken:excl-002"]})
+            "self-ref.json": ["excluded_known_broken:excl-002"],
+            "bare-kind.json": ["endpoint_kind_not_in_model:bare.Thing"]})
         self.assertEqual(self.rows()["self-ref.json"]["exclusion"]["matched_by"], "kind_pair")
         self.assertEqual(snap["counts"]["relationships_eligible"], 1)
         self.assertEqual(snap["exclusion_entries_matched"], ["excl-001", "excl-002"])
         self.assertEqual(snap["selected_models"]["demo"]["version"], "v1.0.0")
-        model = json.loads((self.out / "data/normalized/models.jsonl").read_text(encoding="utf-8"))
-        self.assertEqual(model["version_selection"]["highest_including_prerelease"], "v1.1.0-rc.1")
+        models = {m["name"]: m for m in self.jsonl("models.jsonl")}
+        self.assertEqual(models["demo"]["version_selection"]["highest_including_prerelease"], "v1.1.0-rc.1")
 
     def test_rerun_keeps_snapshot_identity_and_output(self):
         first = self.run_extract()
@@ -125,21 +143,38 @@ class ExtractTests(unittest.TestCase):
         write(self.src / "README.json", {})
         git(self.src, "add", "-A")
         git(self.src, "commit", "-qm", "next")
-        with self.assertRaises(SystemExit):
-            self.run_extract()
+        self.assert_refused("re-pinning must be explicit")
         repinned = self.run_extract(git(self.src, "rev-parse", "HEAD")[:10])
         self.assertNotEqual(repinned["git_commit"], first["git_commit"])
         self.assertNotEqual(repinned["snapshot_id"], first["snapshot_id"])
 
     def test_expect_commit_must_be_a_hex_prefix(self):
         for bad in ("", "HEAD", "abc12"):
-            with self.assertRaises(SystemExit, msg=bad):
-                self.run_extract(bad)
+            self.assert_refused("--expect-commit needs 7 to 40 hex characters", bad)
 
     def test_dirty_models_directory_is_refused(self):
-        write(self.src / MODEL / "relationships/untracked.json", {})
-        with self.assertRaises(SystemExit):
-            self.run_extract()
+        git(self.src, "config", "status.showUntrackedFiles", "no")  # untracked files must count anyway
+        (self.src / ".git/info").mkdir(exist_ok=True)
+        (self.src / ".git/info/exclude").write_text("*.bak\n", encoding="utf-8")
+        rels = self.src / MODEL / "relationships"
+        good = (rels / "good.json").read_text(encoding="utf-8")
+        for name, text in (("untracked.json", good), ("good.json.bak", good), ("good.json", good + "\n")):
+            (rels / name).write_text(text, encoding="utf-8")
+            self.assert_refused(f"(e.g. {MODEL}/relationships/{name})")
+            git(self.src, "checkout", "--", ".")
+            git(self.src, "clean", "-fdxq")
+        self.run_extract()
+
+    def test_changes_during_extraction_are_refused(self):
+        recheck = extract.recheck_exclusions
+
+        def edit_then_recheck(src, manifest):
+            write(self.src / MODEL / "relationships/late.json", {})
+            return recheck(src, manifest)
+
+        with mock.patch.object(extract, "recheck_exclusions", edit_then_recheck):
+            self.assert_refused("changed while it was being read")
+        self.assertFalse((self.out / "data").exists())
 
 
 if __name__ == "__main__":
