@@ -101,6 +101,30 @@ describe('compatibilityAnalysisUtils', () => {
       expect(fix).toContain('quota');
     });
 
+    it.each([
+      [
+        'quota',
+        '[Status Code: 403] pods "web" is forbidden: exceeded quota: compute-quota, requested: requests.cpu=2, used: requests.cpu=3, limited: requests.cpu=4',
+      ],
+      [
+        'LimitRange',
+        '[Status Code: 403] pods "web" is forbidden: maximum cpu usage per Container is 1, but limit is 2',
+      ],
+    ])('detects a Kubernetes %s rejection before namespace/forbidden check', (_, message) => {
+      const fix = generatePossibleFix(message, 'Pod', 'prod-cluster');
+      expect(fix).toContain('quota exceeded on prod-cluster');
+      expect(fix).not.toContain('target namespace may be missing');
+    });
+
+    it('keeps namespace guidance for other forbidden errors', () => {
+      const fix = generatePossibleFix(
+        'pods is forbidden: User "dev" cannot create resource "pods" in API group "" in the namespace "limits"',
+        'Pod',
+        'prod-cluster',
+      );
+      expect(fix).toContain('target namespace may be missing or unauthorized');
+    });
+
     it('detects immutable field errors before namespace/forbidden check', () => {
       const fix = generatePossibleFix(
         'forbidden: field is immutable: spec.clusterIP',

@@ -90,6 +90,15 @@ function generateGeneralPossibleFix(lowerMsg: string, kind: string, clusterName:
     return `An immutable field change was attempted. Recreate the resource or retain the original immutable field values.`;
   }
 
+  // Kubernetes rejects quota and LimitRange violations as "<resource> is forbidden: ...",
+  // so recognize them before the general namespace/forbidden check.
+  if (
+    lowerMsg.includes('exceeded quota') ||
+    /\b(?:minimum|maximum) \S+ usage per \S+ is /.test(lowerMsg)
+  ) {
+    return `Resource limits or quota exceeded on ${clusterName}. Reduce resource requests or increase cluster quota limits.`;
+  }
+
   if (
     lowerMsg.includes('namespace') ||
     lowerMsg.includes('namespaces') ||
