@@ -1834,3 +1834,144 @@ func TestAuditRepoPath(t *testing.T) {
 	// Paths outside the models directory fall back to a slash-separated path.
 	assert.Equal(t, "/elsewhere/file.json", auditRepoPath("/repo/models", "/elsewhere/file.json"))
 }
+
+func TestAuditChangedFilesReportsAllConflictingDuplicatePublishedRows(t *testing.T) {
+	duplicateModel := defaultAuditTestModelRow()
+	duplicateModel["description"] = "Duplicate model description"
+	duplicateComponent := defaultAuditTestComponentRow()
+	duplicateComponent["description"] = "Duplicate component description"
+	duplicateRelationship := defaultAuditTestRelationshipRow()
+	duplicateRelationship["kind"] = "network"
+
+	fx := newAuditTestFixture(t, auditTestModelHeader, auditTestComponentHeader, auditTestRelationshipHeader,
+		[]map[string]string{defaultAuditTestModelRow(), duplicateModel},
+		[]map[string]string{defaultAuditTestComponentRow(), duplicateComponent},
+		[]map[string]string{defaultAuditTestRelationshipRow(), duplicateRelationship})
+	fx.writeModel("alpha", "1.0.0")
+	fx.writeComponent("alpha", "AlphaComponent", "1.0.0")
+	fx.writeRelationship("alpha", "alpha-rel.json", "1.0.0")
+
+	changedPath := filepath.Join(fx.root, "changed-files.txt")
+	require.NoError(t, os.WriteFile(changedPath, []byte(strings.Join([]string{
+		"models/alpha/1.0.0/v1.0.0/model.json",
+		"models/alpha/1.0.0/v1.0.0/components/AlphaComponent.json",
+		"models/alpha/1.0.0/v1.0.0/relationships/alpha-rel.json",
+	}, "\n")), 0o600))
+
+	report, _, err := fx.run(t, auditOptions{ChangedFiles: changedPath, Format: auditFormatJSON})
+	require.NoError(t, err)
+	require.NotNil(t, report)
+	assert.Equal(t, auditSummary{Scanned: 6, InSync: 3, OutOfSync: 3}, report.Summary)
+
+	for _, kind := range []string{auditKindModel, auditKindComponent, auditKindRelationship} {
+		entries := filterAuditEntries(report.Entries, func(entry auditEntry) bool { return entry.Kind == kind })
+		require.Len(t, entries, 2, "every duplicate published %s row must be compared", kind)
+		assert.Equal(t, auditStatusInSync, entries[0].Status)
+		assert.Equal(t, 3, entries[0].SheetRow)
+		assert.Equal(t, auditStatusOutOfSync, entries[1].Status)
+		assert.Equal(t, 4, entries[1].SheetRow)
+	}
+}
+
+func TestAuditSyncKeepsUnrepresentableBooleanDiffUnresolved(t *testing.T) {
+	row := defaultAuditTestRelationshipRow()
+	row["metadata.isAnnotation"] = "true"
+	fx := newAuditTestFixture(t, auditTestModelHeader, auditTestComponentHeader, auditTestRelationshipHeader,
+		[]map[string]string{defaultAuditTestModelRow()},
+		[]map[string]string{defaultAuditTestComponentRow()},
+		[]map[string]string{row})
+	fx.writeRepo("1.0.0")
+
+	relationshipPath := auditTestRelationshipPath(fx.modelsDir, "alpha", "1.0.0", "alpha-rel.json")
+	relationship := readAuditTestJSON(t, relationshipPath)
+	auditTestNestedMap(t, relationship, "metadata")["isAnnotation"] = nil
+	writeAuditTestJSON(t, relationshipPath, relationship)
+
+	writer := &fakeAuditSheetWriter{}
+	report, _, err := fx.runSync(t, writer, auditOptions{})
+	require.NoError(t, err)
+	require.NotNil(t, report.Sync)
+	assert.False(t, report.Sync.Applied)
+	assert.Empty(t, report.Sync.Updates)
+	assert.Equal(t, 0, writer.calls)
+	assert.True(t, report.unresolvedDrift())
+	require.Len(t, report.Sync.Skipped, 1)
+	assert.Equal(t, "metadata.isAnnotation", report.Sync.Skipped[0].Field)
+	assert.Contains(t, report.Sync.Skipped[0].Reason, "not representable")
+}
+
+func TestAuditSyncRejectsSharedCellUpdateAgainstInSyncVersion(t *testing.T) {
+	fx := newAuditTestFixture(t, auditTestModelHeader, auditTestComponentHeader, auditTestRelationshipHeader,
+		[]map[string]string{defaultAuditTestModelRow()}, nil, nil)
+	fx.writeModel("alpha", "1.0.0")
+	versionTwo := fx.writeModel("alpha", "2.0.0")
+	model := readAuditTestJSON(t, versionTwo)
+	model["description"] = "Repo drift on version two"
+	writeAuditTestJSON(t, versionTwo, model)
+
+	writer := &fakeAuditSheetWriter{}
+	report, _, err := fx.runSync(t, writer, auditOptions{})
+	require.NoError(t, err)
+	require.NotNil(t, report.Sync)
+	assert.False(t, report.Sync.Applied)
+	assert.Empty(t, report.Sync.Updates)
+	assert.Equal(t, 0, writer.calls)
+	assert.True(t, report.unresolvedDrift())
+	foundConflict := false
+	for _, skip := range report.Sync.Skipped {
+		if skip.Field == "description" && strings.Contains(skip.Reason, "conflicting repository values") {
+			foundConflict = true
+		}
+	}
+	assert.True(t, foundConflict, "shared spreadsheet cell must reject conflicting values from in-sync version; got %+v", report.Sync.Skipped)
+}
+
+func TestAuditSyncConflictedCellStaysExcludedAcrossThreeVersions(t *testing.T) {
+	fx := newAuditTestFixture(t, auditTestModelHeader, auditTestComponentHeader, auditTestRelationshipHeader,
+		[]map[string]string{defaultAuditTestModelRow()}, nil, nil)
+	for i, description := range []string{"Repo version one", "Repo version two", "Repo version three"} {
+		version := []string{"1.0.0", "2.0.0", "3.0.0"}[i]
+		path := fx.writeModel("alpha", version)
+		model := readAuditTestJSON(t, path)
+		model["description"] = description
+		writeAuditTestJSON(t, path, model)
+	}
+
+	writer := &fakeAuditSheetWriter{}
+	report, _, err := fx.runSync(t, writer, auditOptions{})
+	require.NoError(t, err)
+	require.NotNil(t, report.Sync)
+	assert.False(t, report.Sync.Applied)
+	assert.Empty(t, report.Sync.Updates, "a conflicted shared cell must stay excluded for the entire plan")
+	assert.Equal(t, 0, writer.calls)
+	assert.True(t, report.unresolvedDrift())
+	conflictSkips := 0
+	for _, skip := range report.Sync.Skipped {
+		if strings.Contains(skip.Reason, "conflicting repository values") {
+			conflictSkips++
+		}
+	}
+	assert.Equal(t, 3, conflictSkips)
+}
+
+func TestAuditSyncRefusesComponentForUnpublishedModel(t *testing.T) {
+	modelRow := defaultAuditTestModelRow()
+	modelRow["publishToRegistry"] = "FALSE"
+	fx := newAuditTestFixture(t, auditTestModelHeader, auditTestComponentHeader, auditTestRelationshipHeader,
+		[]map[string]string{modelRow}, []map[string]string{defaultAuditTestComponentRow()}, nil)
+	fx.writeModel("alpha", "1.0.0")
+	fx.writeComponent("alpha", "AlphaComponent", "1.0.0")
+
+	changedPath := filepath.Join(fx.root, "changed.txt")
+	require.NoError(t, os.WriteFile(changedPath, []byte("models/alpha/1.0.0/v1.0.0/components/AlphaComponent.json\n"), 0o600))
+
+	writer := &fakeAuditSheetWriter{}
+	report, _, err := fx.runSync(t, writer, auditOptions{ChangedFiles: changedPath})
+	require.NoError(t, err)
+	require.NotNil(t, report)
+	require.Len(t, report.Entries, 1)
+	assert.Equal(t, auditStatusNotInSpreadsheet, report.Entries[0].Status)
+	assert.False(t, report.Sync.Applied)
+	assert.Empty(t, report.Sync.Updates)
+	assert.Equal(t, 0, writer.calls)
+}

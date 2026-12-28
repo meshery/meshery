@@ -50,7 +50,7 @@ Audit only the files changed by a pull request
 <pre class='codeblock-pre'>
 <div class='codeblock'>
 <div class='clipboardjs'>
-git diff --name-only origin/master...HEAD -- models > changed.txt
+git -c core.quotePath=false diff --no-renames --name-only origin/master...HEAD -- models > changed.txt
 mesheryctl registry audit --spreadsheet-id "1DZHnzxYWOlJ69Oguz4LkRVTFM79kC2tuvdwizOJmeMw" --spreadsheet-cred "$CRED" --changed-files changed.txt
 
 </div>

@@ -32,7 +32,6 @@ import (
 	"github.com/meshery/meshkit/schema"
 	mutils "github.com/meshery/meshkit/utils"
 	_rel "github.com/meshery/schemas/models/v1alpha3/relationship"
-	modelv1beta1 "github.com/meshery/schemas/models/v1beta1/model"
 	comp "github.com/meshery/schemas/models/v1beta3/component"
 )
 
@@ -309,7 +308,10 @@ func (s *auditSource) publishedModelRegistrant(model string) string {
 func (s *auditSource) componentRowsForPublished(model string, rows []*auditSheetRow) []*auditSheetRow {
 	preferred := s.publishedModelRegistrant(model)
 	if preferred == "" || s.componentSheet == nil {
-		return rows
+		// A component is owned by the registrant of its published model row.
+		// Without a published model row there is no owner to match, so never
+		// fall back to another registrant's component rows.
+		return nil
 	}
 	matched := make([]*auditSheetRow, 0, len(rows))
 	for _, row := range rows {
@@ -397,71 +399,94 @@ func auditChangedFiles(src *auditSource, modelsDir string, changed []string, mod
 
 		switch target.kind {
 		case auditKindModel:
-			rows := src.modelRows.all(auditModelKey(target.model))
-			if len(rows) == 0 {
+			rows := filterPublishedAuditModelRows(src.modelSheet, src.modelRows.all(auditModelKey(target.model)))
+			models := matchingAuditModelCSVs(src.models, target.model)
+			if len(rows) == 0 && len(models) == 0 {
 				if exists {
 					entries = append(entries, auditNotInSpreadsheetEntry(target, repoPath, "no spreadsheet row matches this model"))
 				}
 				continue
 			}
-			modelCSV, found := src.modelLookup[auditModelKey(target.model)]
-			if !found {
-				entries = append(entries, auditOutOfSyncEntry(target, repoPath, rows[0].Row, "spreadsheet row could not be parsed as a model definition"))
+			if len(models) == 0 {
+				for _, row := range rows {
+					entries = append(entries, auditOutOfSyncEntry(target, repoPath, row.Row, "spreadsheet row could not be parsed as a model definition"))
+				}
 				continue
 			}
-			result := auditCompareModel(modelCSV, target.version, diskPath)
-			entries = append(entries, auditEntryForCompare(
-				auditKindModel, target.model, target.version, modelCSV.ModelDisplayName,
-				repoPath, rows[0].Row, result,
-			))
+			for i, modelCSV := range models {
+				sheetRow := 0
+				if i < len(rows) {
+					sheetRow = rows[i].Row
+				}
+				result := auditCompareModel(modelCSV, target.version, diskPath)
+				entries = append(entries, auditEntryForCompare(
+					auditKindModel, target.model, target.version, modelCSV.ModelDisplayName,
+					repoPath, sheetRow, result,
+				))
+			}
+			for _, row := range rows[minAuditInt(len(rows), len(models)):] {
+				entries = append(entries, auditOutOfSyncEntry(target, repoPath, row.Row, "spreadsheet row could not be parsed as a model definition"))
+			}
 
 		case auditKindComponent:
 			rows := src.componentRowsForPublished(target.model, src.componentRows.all(auditComponentKey(target.model, target.name)))
-			if len(rows) == 0 {
+			components := matchingAuditComponentCSVs(src, target.model, target.name)
+			if len(rows) == 0 && len(components) == 0 {
 				if exists {
 					entries = append(entries, auditNotInSpreadsheetEntry(target, repoPath, "no spreadsheet row matches this component"))
 				}
 				continue
 			}
-			componentCSV, found := src.componentLookup[auditComponentKey(target.model, target.name)]
-			if !found {
-				entries = append(entries, auditOutOfSyncEntry(target, repoPath, rows[0].Row, "spreadsheet row could not be parsed as a component definition"))
+			if len(components) == 0 {
+				for _, row := range rows {
+					entries = append(entries, auditOutOfSyncEntry(target, repoPath, row.Row, "spreadsheet row could not be parsed as a component definition"))
+				}
 				continue
 			}
-			result := auditCompareComponent(componentCSV, diskPath)
-			entries = append(entries, auditEntryForCompare(
-				auditKindComponent, target.model, target.version, target.name,
-				repoPath, rows[0].Row, result,
-			))
+			for i, componentCSV := range components {
+				sheetRow := 0
+				if i < len(rows) {
+					sheetRow = rows[i].Row
+				}
+				result := auditCompareComponent(componentCSV, diskPath)
+				entries = append(entries, auditEntryForCompare(
+					auditKindComponent, target.model, target.version, target.name,
+					repoPath, sheetRow, result,
+				))
+			}
+			for _, row := range rows[minAuditInt(len(rows), len(components)):] {
+				entries = append(entries, auditOutOfSyncEntry(target, repoPath, row.Row, "spreadsheet row could not be parsed as a component definition"))
+			}
 
 		case auditKindRelationship:
-			rows := src.relationshipRows.all(auditRelationshipKey(target.model, target.name))
-			var matched []*auditSheetRow
-			for _, row := range rows {
-				if !auditRelationshipRowPublished(src.relationshipSheet, row) {
-					continue
-				}
-				rowVersion := strings.TrimSpace(auditSheetValue(src.relationshipSheet, row, "version"))
-				if rowVersion == "*" || rowVersion == target.version {
-					matched = append(matched, row)
-				}
-			}
-			if len(matched) == 0 {
+			rows := matchingAuditRelationshipRows(src.relationshipSheet, src.relationshipRows.all(auditRelationshipKey(target.model, target.name)), target.version)
+			relationships := matchingAuditRelationshipCSVs(src.relationships, target.model, target.name, target.version)
+			if len(rows) == 0 && len(relationships) == 0 {
 				if exists {
 					entries = append(entries, auditNotInSpreadsheetEntry(target, repoPath, "no published spreadsheet row matches this relationship version"))
 				}
 				continue
 			}
-			relationshipCSV, found := findAuditRelationshipCSV(src.relationships, target.model, target.name, target.version)
-			if !found {
-				entries = append(entries, auditOutOfSyncEntry(target, repoPath, matched[0].Row, "spreadsheet row could not be parsed as a relationship definition"))
+			if len(relationships) == 0 {
+				for _, row := range rows {
+					entries = append(entries, auditOutOfSyncEntry(target, repoPath, row.Row, "spreadsheet row could not be parsed as a relationship definition"))
+				}
 				continue
 			}
-			result := auditCompareRelationship(relationshipCSV, target.version, diskPath)
-			entries = append(entries, auditEntryForCompare(
-				auditKindRelationship, target.model, target.version, target.name,
-				repoPath, matched[0].Row, result,
-			))
+			for i, relationshipCSV := range relationships {
+				sheetRow := 0
+				if i < len(rows) {
+					sheetRow = rows[i].Row
+				}
+				result := auditCompareRelationship(relationshipCSV, target.version, diskPath)
+				entries = append(entries, auditEntryForCompare(
+					auditKindRelationship, target.model, target.version, target.name,
+					repoPath, sheetRow, result,
+				))
+			}
+			for _, row := range rows[minAuditInt(len(rows), len(relationships)):] {
+				entries = append(entries, auditOutOfSyncEntry(target, repoPath, row.Row, "spreadsheet row could not be parsed as a relationship definition"))
+			}
 		}
 	}
 	return entries
@@ -507,8 +532,90 @@ func parseAuditChangedPath(repoPath string) (auditChangedTarget, bool) {
 	}
 }
 
-func findAuditRelationshipCSV(relationships []meshkitRegistryUtils.RelationshipCSV, modelName, filename, version string) (meshkitRegistryUtils.RelationshipCSV, bool) {
+func minAuditInt(left, right int) int {
+	if left < right {
+		return left
+	}
+	return right
+}
+
+func filterPublishedAuditModelRows(sheet *auditSheet, rows []*auditSheetRow) []*auditSheetRow {
+	matched := make([]*auditSheetRow, 0, len(rows))
+	for _, row := range rows {
+		if strings.EqualFold(strings.TrimSpace(auditSheetValue(sheet, row, "publishToRegistry")), "true") {
+			matched = append(matched, row)
+		}
+	}
+	return matched
+}
+
+func matchingAuditModelCSVs(models []meshkitRegistryUtils.ModelCSV, model string) []meshkitRegistryUtils.ModelCSV {
+	key := auditModelKey(model)
+	var matched []meshkitRegistryUtils.ModelCSV
+	for _, modelCSV := range models {
+		if auditModelKey(modelCSV.Model) != key {
+			continue
+		}
+		if !strings.EqualFold(strings.TrimSpace(modelCSV.PublishToRegistry), "true") {
+			continue
+		}
+		matched = append(matched, modelCSV)
+	}
+	return matched
+}
+
+func matchingAuditComponentCSVs(src *auditSource, model, component string) []meshkitRegistryUtils.ComponentCSV {
+	preferred := src.publishedModelRegistrant(model)
+	if preferred == "" || src.components == nil {
+		return nil
+	}
+	key := auditComponentKey(model, component)
+	registrants := make([]string, 0, len(src.components))
+	for registrant := range src.components {
+		registrants = append(registrants, registrant)
+	}
+	sort.Strings(registrants)
+
+	var matched []meshkitRegistryUtils.ComponentCSV
+	for _, registrant := range registrants {
+		components := src.components[registrant]
+		modelNames := make([]string, 0, len(components))
+		for modelName := range components {
+			modelNames = append(modelNames, modelName)
+		}
+		sort.Strings(modelNames)
+		for _, modelName := range modelNames {
+			for _, componentCSV := range components[modelName] {
+				if auditComponentKey(componentCSV.Model, componentCSV.Component) != key {
+					continue
+				}
+				if auditRegistrantKey(componentCSV.Registrant) != preferred {
+					continue
+				}
+				matched = append(matched, componentCSV)
+			}
+		}
+	}
+	return matched
+}
+
+func matchingAuditRelationshipRows(sheet *auditSheet, rows []*auditSheetRow, version string) []*auditSheetRow {
+	var matched []*auditSheetRow
+	for _, row := range rows {
+		if !auditRelationshipRowPublished(sheet, row) {
+			continue
+		}
+		rowVersion := strings.TrimSpace(auditSheetValue(sheet, row, "version"))
+		if rowVersion == "*" || rowVersion == version {
+			matched = append(matched, row)
+		}
+	}
+	return matched
+}
+
+func matchingAuditRelationshipCSVs(relationships []meshkitRegistryUtils.RelationshipCSV, modelName, filename, version string) []meshkitRegistryUtils.RelationshipCSV {
 	key := auditRelationshipKey(modelName, filename)
+	var matched []meshkitRegistryUtils.RelationshipCSV
 	for _, relationshipCSV := range relationships {
 		if !auditRelationshipPublishedCSV(relationshipCSV) {
 			continue
@@ -518,10 +625,18 @@ func findAuditRelationshipCSV(relationships []meshkitRegistryUtils.RelationshipC
 		}
 		rowVersion := strings.TrimSpace(relationshipCSV.Version)
 		if rowVersion == "*" || rowVersion == version {
-			return relationshipCSV, true
+			matched = append(matched, relationshipCSV)
 		}
 	}
-	return meshkitRegistryUtils.RelationshipCSV{}, false
+	return matched
+}
+
+func findAuditRelationshipCSV(relationships []meshkitRegistryUtils.RelationshipCSV, modelName, filename, version string) (meshkitRegistryUtils.RelationshipCSV, bool) {
+	matched := matchingAuditRelationshipCSVs(relationships, modelName, filename, version)
+	if len(matched) == 0 {
+		return meshkitRegistryUtils.RelationshipCSV{}, false
+	}
+	return matched[0], true
 }
 
 func auditNotInSpreadsheetEntry(target auditChangedTarget, repoPath, message string) auditEntry {
@@ -969,9 +1084,18 @@ func auditRelationshipFromCSV(relationshipCSV meshkitRegistryUtils.RelationshipC
 	status := relationshipCSV.Status
 	relationship.Status = (*_rel.RelationshipDefinitionStatus)(&status)
 	relationship.Version = "v1.0.0"
-	relationship.Model = modelv1beta1.ModelReference{
-		Name:  relationshipCSV.Model,
-		Model: modelv1beta1.Model{Version: version},
+	// Populate the existing relationship.Model reference through its JSON
+	// shape so this code does not need to import the deprecated v1beta1 model
+	// package directly.
+	modelReference, err := json.Marshal(map[string]interface{}{
+		"name":  relationshipCSV.Model,
+		"model": map[string]string{"version": version},
+	})
+	if err != nil {
+		return relationship, fmt.Errorf("building relationship model reference: %w", err)
+	}
+	if err := json.Unmarshal(modelReference, &relationship.Model); err != nil {
+		return relationship, fmt.Errorf("decoding relationship model reference: %w", err)
 	}
 
 	var styles _rel.RelationshipDefinitionMetadataStyles
@@ -1019,19 +1143,20 @@ func auditJSONCellAt(repo map[string]interface{}, path string) string {
 	return auditCanonicalJSONValue(value)
 }
 
-func auditBoolTextAt(repo map[string]interface{}, path string) string {
+// auditBoolTextAt returns the spreadsheet text for a repository Boolean.
+// Values that are not JSON Booleans (absent, null, strings, numbers) cannot be
+// reproduced by reading the spreadsheet Boolean back, so they are reported as
+// not derivable and sync leaves them unresolved.
+func auditBoolTextAt(repo map[string]interface{}, path string) (string, bool) {
 	value, ok := auditGetPath(repo, path)
-	if !ok || value == nil {
-		return "false"
+	if !ok {
+		return "", false
 	}
-	switch typed := value.(type) {
-	case bool:
-		return strconv.FormatBool(typed)
-	case string:
-		return strconv.FormatBool(strings.EqualFold(strings.TrimSpace(typed), "true"))
-	default:
-		return "false"
+	typed, ok := value.(bool)
+	if !ok {
+		return "", false
 	}
+	return strconv.FormatBool(typed), true
 }
 
 func auditModelPublishText(repo map[string]interface{}) string {
@@ -1056,7 +1181,7 @@ func auditRegistrantText(repo map[string]interface{}) string {
 }
 
 func auditModelSyncValues(repo map[string]interface{}) map[string]string {
-	return map[string]string{
+	values := map[string]string{
 		"modelDisplayName":  auditJSONTextAt(repo, "displayName"),
 		"category":          auditJSONTextAt(repo, "category.name"),
 		"subCategory":       auditJSONTextAt(repo, "subCategory"),
@@ -1066,13 +1191,16 @@ func auditModelSyncValues(repo map[string]interface{}) map[string]string {
 		"secondaryColor":    auditJSONTextAt(repo, "metadata.secondaryColor"),
 		"styleOverrides":    auditJSONCellAt(repo, "metadata.styleOverrides"),
 		"capabilities":      auditJSONCellAt(repo, "metadata.capabilities"),
-		"isAnnotation":      auditBoolTextAt(repo, "metadata.isAnnotation"),
 		"svgColor":          auditJSONTextAt(repo, "metadata.svgColor"),
 		"svgWhite":          auditJSONTextAt(repo, "metadata.svgWhite"),
 		"svgComplete":       auditJSONTextAt(repo, "metadata.svgComplete"),
 		"publishToRegistry": auditModelPublishText(repo),
 		"registrant":        auditRegistrantText(repo),
 	}
+	if isAnnotation, ok := auditBoolTextAt(repo, "metadata.isAnnotation"); ok {
+		values["isAnnotation"] = isAnnotation
+	}
+	return values
 }
 
 func auditComponentSyncValues(repo map[string]interface{}) map[string]string {
@@ -1089,7 +1217,9 @@ func auditComponentSyncValues(repo map[string]interface{}) map[string]string {
 		"svgComplete":    auditJSONTextAt(repo, "styles.svgComplete"),
 		"capabilities":   auditJSONCellAt(repo, "capabilities"),
 		"genealogy":      auditJSONTextAt(repo, "metadata.genealogy"),
-		"isAnnotation":   auditBoolTextAt(repo, "metadata.isAnnotation"),
+	}
+	if isAnnotation, ok := auditBoolTextAt(repo, "metadata.isAnnotation"); ok {
+		values["isAnnotation"] = isAnnotation
 	}
 	if stylesValue, ok := auditGetPath(repo, "styles"); ok {
 		if styles, ok := stylesValue.(map[string]interface{}); ok {
@@ -1123,17 +1253,20 @@ func auditComponentBasicStyleKey(key string) bool {
 }
 
 func auditRelationshipSyncValues(repo map[string]interface{}) map[string]string {
-	return map[string]string{
-		"kind":                  auditJSONTextAt(repo, "kind"),
-		"type":                  auditJSONTextAt(repo, "type"),
-		"subType":               auditJSONTextAt(repo, "subType"),
-		"status":                auditJSONTextAt(repo, "status"),
-		"evalPolicy":            auditJSONTextAt(repo, "evaluationQuery"),
-		"metadata.description":  auditJSONTextAt(repo, "metadata.description"),
-		"metadata.isAnnotation": auditBoolTextAt(repo, "metadata.isAnnotation"),
-		"metadata.styles":       auditJSONCellAt(repo, "metadata.styles"),
-		"selector":              auditJSONCellAt(repo, "selectors"),
+	values := map[string]string{
+		"kind":                 auditJSONTextAt(repo, "kind"),
+		"type":                 auditJSONTextAt(repo, "type"),
+		"subType":              auditJSONTextAt(repo, "subType"),
+		"status":               auditJSONTextAt(repo, "status"),
+		"evalPolicy":           auditJSONTextAt(repo, "evaluationQuery"),
+		"metadata.description": auditJSONTextAt(repo, "metadata.description"),
+		"metadata.styles":      auditJSONCellAt(repo, "metadata.styles"),
+		"selector":             auditJSONCellAt(repo, "selectors"),
 	}
+	if isAnnotation, ok := auditBoolTextAt(repo, "metadata.isAnnotation"); ok {
+		values["metadata.isAnnotation"] = isAnnotation
+	}
+	return values
 }
 
 func auditColumnForField(kind, field string) (string, bool) {
@@ -1250,9 +1383,91 @@ func auditRepoRelativePath(entryPath, modelsDir string) (string, error) {
 	return "", fmt.Errorf("path %q is not inside the models directory", entryPath)
 }
 
+type auditSyncTarget struct {
+	sheet  *auditSheet
+	row    *auditSheetRow
+	reason string
+}
+
+func resolveAuditSyncTarget(src *auditSource, entry auditEntry) auditSyncTarget {
+	sheet := src.sheetFor(entry.Kind)
+	rowIndex := src.rowIndexFor(entry.Kind)
+	if sheet == nil || rowIndex == nil {
+		return auditSyncTarget{reason: "spreadsheet data is not available for this entry kind"}
+	}
+	rows := rowIndex.all(auditEntrySyncKey(entry))
+	if entry.Kind == auditKindComponent {
+		rows = src.componentRowsForPublished(entry.Model, rows)
+	}
+	if len(rows) == 0 {
+		return auditSyncTarget{sheet: sheet, reason: "no matching spreadsheet row was found"}
+	}
+	if len(rows) > 1 {
+		return auditSyncTarget{sheet: sheet, reason: "multiple spreadsheet rows match this entry; refusing to guess which row to update"}
+	}
+	row := rows[0]
+	if entry.Kind == auditKindRelationship {
+		rowVersion := strings.TrimSpace(sheet.rowValue(row, "version"))
+		if rowVersion != "" && rowVersion != "*" && strings.TrimSpace(entry.Version) != "" && rowVersion != strings.TrimSpace(entry.Version) {
+			return auditSyncTarget{sheet: sheet, row: row, reason: "spreadsheet relationship version does not match the audited version"}
+		}
+	}
+	return auditSyncTarget{sheet: sheet, row: row}
+}
+
+func auditSyncCellKey(sheetName string, row, colIndex int) string {
+	return fmt.Sprintf("%s\x00%d\x00%d", sheetName, row, colIndex)
+}
+
+// auditCollectSyncDesiredValues gathers the repository value every audited
+// version wants to write into each spreadsheet cell. In-sync entries are
+// included so a proposed update cannot silently break another version that
+// shares the same spreadsheet row.
+func auditCollectSyncDesiredValues(src *auditSource, entries []auditEntry, modelsDir string) map[string]map[string]struct{} {
+	valuesByCell := make(map[string]map[string]struct{})
+	for _, entry := range entries {
+		if entry.Status != auditStatusInSync && entry.Status != auditStatusOutOfSync {
+			continue
+		}
+		target := resolveAuditSyncTarget(src, entry)
+		if target.reason != "" || target.sheet == nil || target.row == nil {
+			continue
+		}
+		syncValues, err := auditSyncValuesForEntry(entry, modelsDir)
+		if err != nil {
+			continue
+		}
+		for column, desired := range syncValues {
+			colIndex, ok := target.sheet.Column(column)
+			if !ok {
+				continue
+			}
+			cellKey := auditSyncCellKey(target.sheet.Name, target.row.Row, colIndex)
+			values := valuesByCell[cellKey]
+			if values == nil {
+				values = make(map[string]struct{})
+				valuesByCell[cellKey] = values
+			}
+			values[desired] = struct{}{}
+		}
+	}
+	return valuesByCell
+}
+
+func auditConflictingCellValue(values map[string]struct{}, desired string) bool {
+	for value := range values {
+		if value != desired {
+			return true
+		}
+	}
+	return false
+}
+
 func planAuditSync(src *auditSource, entries []auditEntry, modelsDir string) auditSyncPlan {
 	plan := auditSyncPlan{Updates: []auditSyncUpdate{}}
 	seenCells := make(map[string]int)
+	conflictedCells := make(map[string]bool)
+	desiredByCell := auditCollectSyncDesiredValues(src, entries, modelsDir)
 
 	for _, entry := range entries {
 		if !entry.isDrift() {
@@ -1274,47 +1489,20 @@ func planAuditSync(src *auditSource, entries []auditEntry, modelsDir string) aud
 			continue
 		}
 
-		sheet := src.sheetFor(entry.Kind)
-		rowIndex := src.rowIndexFor(entry.Kind)
-		if sheet == nil || rowIndex == nil {
+		target := resolveAuditSyncTarget(src, entry)
+		if target.reason != "" {
 			skip := skipBase
-			skip.Reason = "spreadsheet data is not available for this entry kind"
-			plan.Skipped = append(plan.Skipped, skip)
-			plan.Unresolved++
-			continue
-		}
-		rows := rowIndex.all(auditEntrySyncKey(entry))
-		if entry.Kind == auditKindComponent {
-			rows = src.componentRowsForPublished(entry.Model, rows)
-		}
-		if len(rows) == 0 {
-			skip := skipBase
-			skip.Reason = "no matching spreadsheet row was found"
-			plan.Skipped = append(plan.Skipped, skip)
-			plan.Unresolved++
-			continue
-		}
-		if len(rows) > 1 {
-			skip := skipBase
-			skip.Reason = "multiple spreadsheet rows match this entry; refusing to guess which row to update"
-			plan.Skipped = append(plan.Skipped, skip)
-			plan.Unresolved++
-			continue
-		}
-		row := rows[0]
-		skipBase.Row = row.Row
-
-		if entry.Kind == auditKindRelationship {
-			rowVersion := strings.TrimSpace(sheet.rowValue(row, "version"))
-			if rowVersion != "" && rowVersion != "*" && strings.TrimSpace(entry.Version) != "" && rowVersion != strings.TrimSpace(entry.Version) {
-				plan.Skipped = append(plan.Skipped, auditSyncSkip{
-					Kind: entry.Kind, Model: entry.Model, Name: entry.Name, Row: row.Row,
-					Reason: "spreadsheet relationship version does not match the audited version",
-				})
-				plan.Unresolved++
-				continue
+			if target.row != nil {
+				skip.Row = target.row.Row
 			}
+			skip.Reason = target.reason
+			plan.Skipped = append(plan.Skipped, skip)
+			plan.Unresolved++
+			continue
 		}
+		sheet := target.sheet
+		row := target.row
+		skipBase.Row = row.Row
 
 		syncValues, err := auditSyncValuesForEntry(entry, modelsDir)
 		if err != nil {
@@ -1329,7 +1517,16 @@ func planAuditSync(src *auditSource, entries []auditEntry, modelsDir string) aud
 		claimed := make(map[string]string)
 		added := 0
 		coveredByQueued := 0
-		conflictedCells := make(map[string]bool)
+		conflicted := false
+		removeQueuedUpdate := func(cellKey string, existingIndex int) {
+			plan.Updates = append(plan.Updates[:existingIndex], plan.Updates[existingIndex+1:]...)
+			for k, idx := range seenCells {
+				if idx > existingIndex {
+					seenCells[k] = idx - 1
+				}
+			}
+			delete(seenCells, cellKey)
+		}
 		for _, diff := range entry.Differences {
 			column, ok := auditColumnForField(entry.Kind, diff.Field)
 			if !ok {
@@ -1354,7 +1551,7 @@ func planAuditSync(src *auditSource, entries []auditEntry, modelsDir string) aud
 			if !ok {
 				plan.Skipped = append(plan.Skipped, auditSyncSkip{
 					Kind: entry.Kind, Model: entry.Model, Name: entry.Name, Row: row.Row, Field: diff.Field,
-					Reason: fmt.Sprintf("repository value for column %q could not be derived", column),
+					Reason: fmt.Sprintf("repository value for column %q could not be derived or is not representable in the spreadsheet", column),
 				})
 				plan.Unresolved++
 				uncovered = true
@@ -1376,6 +1573,38 @@ func planAuditSync(src *auditSource, entries []auditEntry, modelsDir string) aud
 			if desired == current {
 				continue
 			}
+			cellKey := auditSyncCellKey(sheet.Name, row.Row, colIndex)
+			if conflictedCells[cellKey] || auditConflictingCellValue(desiredByCell[cellKey], desired) {
+				conflictedCells[cellKey] = true
+				if existingIndex, exists := seenCells[cellKey]; exists {
+					removeQueuedUpdate(cellKey, existingIndex)
+					plan.Unresolved++
+				}
+				plan.Skipped = append(plan.Skipped, auditSyncSkip{
+					Kind: entry.Kind, Model: entry.Model, Name: entry.Name, Row: row.Row, Field: diff.Field,
+					Reason: "conflicting repository values target the same spreadsheet cell",
+				})
+				plan.Unresolved++
+				conflicted = true
+				continue
+			}
+			if existingIndex, exists := seenCells[cellKey]; exists {
+				if plan.Updates[existingIndex].New != desired {
+					conflictedCells[cellKey] = true
+					removeQueuedUpdate(cellKey, existingIndex)
+					plan.Unresolved++
+					plan.Skipped = append(plan.Skipped, auditSyncSkip{
+						Kind: entry.Kind, Model: entry.Model, Name: entry.Name, Row: row.Row, Field: diff.Field,
+						Reason: "conflicting repository values target the same spreadsheet cell",
+					})
+					plan.Unresolved++
+					conflicted = true
+					continue
+				}
+				// Equal queued update already covers this entry.
+				coveredByQueued++
+				continue
+			}
 			update := auditSyncUpdate{
 				Kind:     entry.Kind,
 				Model:    entry.Model,
@@ -1389,44 +1618,12 @@ func planAuditSync(src *auditSource, entries []auditEntry, modelsDir string) aud
 				New:      desired,
 				colIndex: colIndex,
 			}
-			cellKey := fmt.Sprintf("%s\x00%d\x00%d", sheet.Name, row.Row, colIndex)
-			if conflictedCells[cellKey] {
-				plan.Skipped = append(plan.Skipped, auditSyncSkip{
-					Kind: entry.Kind, Model: entry.Model, Name: entry.Name, Row: row.Row, Field: diff.Field,
-					Reason: "conflicting repository values target the same spreadsheet cell",
-				})
-				plan.Unresolved++
-				continue
-			}
-			if existingIndex, exists := seenCells[cellKey]; exists {
-				if plan.Updates[existingIndex].New != desired {
-					conflictedCells[cellKey] = true
-					// Remove the previously queued ambiguous update.
-					plan.Updates = append(plan.Updates[:existingIndex], plan.Updates[existingIndex+1:]...)
-					for k, idx := range seenCells {
-						if idx > existingIndex {
-							seenCells[k] = idx - 1
-						}
-					}
-					delete(seenCells, cellKey)
-					added--
-					plan.Unresolved++
-					plan.Skipped = append(plan.Skipped, auditSyncSkip{
-						Kind: entry.Kind, Model: entry.Model, Name: entry.Name, Row: row.Row, Field: diff.Field,
-						Reason: "conflicting repository values target the same spreadsheet cell",
-					})
-					plan.Unresolved++
-				}
-				// Equal queued update already covers this entry.
-				coveredByQueued++
-				continue
-			}
 			seenCells[cellKey] = len(plan.Updates)
 			plan.Updates = append(plan.Updates, update)
 			added++
 		}
 
-		if added == 0 && coveredByQueued == 0 && !uncovered {
+		if added == 0 && coveredByQueued == 0 && !uncovered && !conflicted {
 			skip := skipBase
 			skip.Reason = "no spreadsheet cell change is required to resolve the reported differences"
 			plan.Skipped = append(plan.Skipped, skip)

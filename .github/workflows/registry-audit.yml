@@ -33,16 +33,29 @@ jobs:
         run: |
           # pull_request checkouts are merge commits: HEAD^1 is the base commit
           # and HEAD is the merge result, so this diff contains the PR changes.
-          git diff --name-only HEAD^1 HEAD -- models > "$RUNNER_TEMP/changed-files.txt"
+          # Disable rename detection so both the old and new paths of a rename
+          # are audited, and emit unquoted UTF-8 paths.
+          git -c core.quotePath=false diff --no-renames --name-only HEAD^1 HEAD -- models > "$RUNNER_TEMP/changed-files.txt"
           echo "Changed files under models/:"
           cat "$RUNNER_TEMP/changed-files.txt"
+
+      - name: Check out trusted base code
+        if: github.event_name == 'pull_request'
+        uses: actions/checkout@v6
+        with:
+          # Build mesheryctl from the base branch on pull requests so code from
+          # the PR never executes with INTEGRATION_SPREADSHEET_CRED. Fork PRs
+          # do not receive the secret and skip the audit with a warning below.
+          ref: ${{ github.event.pull_request.base.sha }}
+          path: trusted-base
+          fetch-depth: 1
 
       - name: Setup Go
         uses: actions/setup-go@v6
         with:
-          go-version-file: go.mod
+          go-version-file: ${{ github.event_name == 'pull_request' && 'trusted-base/go.mod' || 'go.mod' }}
           cache: true
-          cache-dependency-path: mesheryctl/go.sum
+          cache-dependency-path: ${{ github.event_name == 'pull_request' && 'trusted-base/go.sum' || 'go.sum' }}
 
       - name: Check registry spreadsheet credential
         id: credential
@@ -53,26 +66,38 @@ jobs:
             echo "available=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          if [ "${{ github.event_name }}" = "pull_request" ]; then
-            echo "available=false" >> "$GITHUB_OUTPUT"
-            {
-              echo "## Registry audit skipped"
-              echo
+          echo "available=false" >> "$GITHUB_OUTPUT"
+          {
+            echo "## Registry audit skipped"
+            echo
+            if [ "${{ github.event_name }}" = "pull_request" ]; then
               echo "\`INTEGRATION_SPREADSHEET_CRED\` is not available for this run. Fork pull requests do not receive repository secrets, so the audit cannot read the registry spreadsheet."
-              echo
-              echo "A maintainer with access to the spreadsheet can run the audit locally:"
-              echo
-              echo '```bash'
-              echo 'mesheryctl registry audit --spreadsheet-id "<spreadsheet-id>" --spreadsheet-cred "<credential>" --changed-files changed.txt'
-              echo '```'
-            } >> "$GITHUB_STEP_SUMMARY"
+            else
+              echo "\`INTEGRATION_SPREADSHEET_CRED\` is not configured for this repository. Configure the secret to run the registry audit."
+            fi
+            echo
+            echo "A maintainer with access to the spreadsheet can run the audit locally:"
+            echo
+            echo '```bash'
+            echo 'mesheryctl registry audit --spreadsheet-id "<spreadsheet-id>" --spreadsheet-cred "<credential>" --changed-files changed.txt'
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          if [ "${{ github.event_name }}" != "pull_request" ]; then
+            echo "::error::INTEGRATION_SPREADSHEET_CRED is not configured; the registry audit cannot run."
+            exit 1
           fi
 
-      - name: Build mesheryctl
-        if: steps.credential.outputs.available == 'true'
+      - name: Build mesheryctl (from trusted base on PR)
+        if: steps.credential.outputs.available == 'true' && github.event_name == 'pull_request'
+        run: |
+          cd trusted-base/mesheryctl
+          go build -o "$RUNNER_TEMP/mesheryctl" ./cmd/mesheryctl
+
+      - name: Build mesheryctl (from PR checkout)
+        if: steps.credential.outputs.available == 'true' && github.event_name != 'pull_request'
         run: |
           cd mesheryctl
-          go build -o "$RUNNER_TEMP/mesheryctl" .
+          go build -o "$RUNNER_TEMP/mesheryctl" ./cmd/mesheryctl
 
       - name: Audit registry definitions
         if: steps.credential.outputs.available == 'true'

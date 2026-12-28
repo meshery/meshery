@@ -203,7 +203,7 @@ Find more information at: https://docs.meshery.io/reference/mesheryctl/registry/
 mesheryctl registry audit --spreadsheet-id "1DZHnzxYWOlJ69Oguz4LkRVTFM79kC2tuvdwizOJmeMw" --spreadsheet-cred "$CRED"
 
 // Audit only the files changed by a pull request
-git diff --name-only origin/master...HEAD -- models > changed.txt
+git -c core.quotePath=false diff --no-renames --name-only origin/master...HEAD -- models > changed.txt
 mesheryctl registry audit --spreadsheet-id "1DZHnzxYWOlJ69Oguz4LkRVTFM79kC2tuvdwizOJmeMw" --spreadsheet-cred "$CRED" --changed-files changed.txt
 
 // Audit against locally exported spreadsheet CSVs without network access
