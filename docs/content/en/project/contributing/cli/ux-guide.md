@@ -117,8 +117,8 @@ pagination while building different table rows.
    the subcommand in isolation also need that validator in the command context.
 3. In `RunE`, pass a `display.DisplayDataAsync` value and a row builder to
    `display.ListAsyncPagination` from `pkg/display`. Populate `UrlPath`,
-   `DataType`, `Header`, `Page`, and `PageSize` (plus `IsPage` and
-   `DisplayCountOnly`, covered below). The builder receives the fetched page data
+   `DataType`, `Header`, `Page`, and `PageSize`. In `model list`, set
+   `DisplayCountOnly` from the `--count` flag. The builder receives the fetched page data
    and returns the rows for the current page along with the total count across all
    pages. Returning the page length as the total can stop pagination after the
    first page.
