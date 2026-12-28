@@ -617,11 +617,17 @@ func parseDryRunFailure(settings map[string]interface{}, name string) *patternco
 			dResp.Causes = append(dResp.Causes, failureCase)
 		}
 	} else {
+		// Without per-cause details, the status reason (e.g. Forbidden) is what
+		// tells the user why Kubernetes rejected the component.
+		typ := "Failure"
+		if kubeStatus.Reason != "" {
+			typ = string(kubeStatus.Reason)
+		}
 		for _, msg := range longDescription {
 			failureCase := patterncore.DryRunFailureCause{
 				Message:   msg,
 				FieldPath: "unknown",
-				Type:      "Failure",
+				Type:      typ,
 			}
 			dResp.Causes = append(dResp.Causes, failureCase)
 		}

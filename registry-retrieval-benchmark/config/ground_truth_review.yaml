@@ -1,0 +1,283 @@
+# Review record for the 15 benchmark intents, keyed by benchmark_id (config/intent_specs.yaml).
+#
+# This file is REVIEW METADATA, not ground truth. Expected Components and Relationships live only
+# in config/intent_specs.yaml -> data/benchmark.jsonl. Nothing here can make a record `verified`;
+# human review states are owned by the maintainers and are not changed by tooling.
+#
+# The audit tooling (a later stage) combines this file with mechanical evidence taken from the
+# pinned source snapshot (paths, sha256, selector checks, schema checks of relationship patch
+# paths) and writes an audit report. Evidence is never typed by hand here.
+#
+# decision_basis:
+#   maintainer_decision   - decided by the maintainer (see decision_source)
+#   contributor_proposal  - the contributor's reading of the approved policy; needs maintainer review
+schema: 1
+snapshot_id: meshery-7034966-20261213T131004Z
+
+decision_source:
+  maintainer: "@miacycle"
+  channel: "https://github.com/meshery/meshery/issues/20995"
+  comment_url: "https://github.com/meshery/meshery/issues/20995#issuecomment-7674024993"
+  recorded_at: "2026-12-14"
+  recorded_by: "kunal0297 (contributor)"
+  note: >-
+    Decisions below were relayed by the contributor from the maintainer's feedback comment linked
+    above. The tooling records them; it does not independently verify that they were made.
+
+policy_decisions:
+  - id: D-A
+    title: Minimal-sufficient-set ground truth
+    decision: >-
+      Expected Components are the smallest set of Registry entities needed to express the capability
+      the intent explicitly requests, including the endpoints of required, eligible Relationships. An
+      entire production stack or optional supporting infrastructure is not included just because it
+      commonly appears. Resources described as already existing are outside scope unless their entities
+      are directly needed to express the requested capability or an expected Relationship. Expected
+      Relationships must exist in the pinned snapshot, semantically connect expected Components, support
+      the requested capability and be eligible under the exclusion policy. Known-broken or otherwise
+      ineligible Relationships are documented separately and never become positive ground truth.
+  - id: D-B
+    title: Exact Model + kind matching
+    decision: >-
+      Full Component credit requires the exact expected entity (Model + kind; within the pinned snapshot
+      this is the benchmark entity_key). A same-kind Component from another Model gets no credit and is
+      recorded as a separate kind-correct / Model-mismatch diagnostic. No partial-credit weight is
+      applied unless the maintainers approve one.
+  - id: D-C
+    title: Independent Component and Relationship scoring
+    decision: >-
+      Components and Relationships are scored separately. A missing or known-broken Relationship in the
+      Registry does not penalise a correctly retrieved Component. Separate metrics are reported for
+      Component retrieval, Relationship retrieval, Relationship coverage, Model identity correctness and
+      the kind-correct / Model-mismatch diagnostic.
+  - id: D-D
+    title: Decisions for special intents
+    decision: >-
+      D-mrb-009: keep aws-ec2-controller.Instance (the intent explicitly describes an EC2 virtual machine);
+      the missing valid Relationship to Role is a Registry gap, recorded as ineligible, and the Component is
+      scored independently. D-mrb-013: only kube-prometheus-stack Prometheus and ServiceMonitor receive full
+      credit; the same kinds in other Models are diagnostic mismatches. D-mrb-014: remains
+      diagnostic_known_broken and outside primary scoring. D-mrb-015: remains negative_abstention with no
+      positive Components; abstention is evaluated explicitly.
+  - id: D-E
+    title: Exclusion policy unchanged
+    decision: >-
+      Keep all current known-broken exclusions. excl-003 and excl-004 (azure-cdn) stay excluded for this
+      benchmark version, pending separate confirmation. At the pinned snapshot their 3 vs 6
+      mutatorRef/mutatedRef mismatch is still present (see config/exclusions.yaml). The exclusion
+      manifest is not changed by this review.
+  - id: D-F
+    title: Version and snapshot policy unchanged
+    decision: >-
+      Keep the pinned snapshot 7034966103560a3ef00ae0b2ff5787c59c5ee5b3 and the highest stable Model
+      versions from it. The live Registry is an identity/version cross-check only, never the version
+      source. No silent re-pinning.
+
+# Registry gaps: capabilities the intent needs that the Registry does not express with an eligible
+# Relationship. A gap is NOT a retrieval failure. The audit tooling checks each entry mechanically
+# (the schema field exists; no relationship, eligible or not, connects the pair in either direction).
+registry_gaps:
+  - intent: mrb-009
+    from: {model: aws-ec2-controller, kind: Instance}
+    to: {model: aws-iam-controller, kind: InstanceProfile}
+    schema_field: configuration.spec.iamInstanceProfile
+    note: >-
+      The EC2 Instance schema has an iamInstanceProfile field, but the selected Models define no
+      Instance <-> InstanceProfile relationship, so the natural link for "assume a role through an
+      instance profile" cannot be expected.
+  - intent: mrb-011
+    from: {model: aws-ec2-controller, kind: SecurityGroup}
+    to: {model: aws-ec2-controller, kind: SecurityGroup}
+    schema_field: configuration.spec.ingressRules._.userIDGroupPairs._.groupID
+    note: "The rule is an ingress rule on the database's group sourced from the application's group; no SecurityGroup <-> SecurityGroup relationship exists."
+
+intents:
+  mrb-001:
+    proposed_change: none
+    decision_basis: contributor_proposal
+    rationale: >-
+      Deployment alone expresses "replicas that Kubernetes keeps alive". ReplicaSet and Pod are created by
+      the Deployment controller and are not needed to express the capability. No Relationship is needed.
+
+  mrb-002:
+    proposed_change: none
+    decision_basis: contributor_proposal
+    rationale: >-
+      Ingress expresses hostname-based HTTP routing; Service is required as the Ingress backend and is the
+      endpoint of the eligible Ingress -> Service network relationship. The existing workload ("my web
+      app") is not needed to express the routing: a Service -> Deployment relationship exists in the
+      snapshot but Deployment is outside the minimal set.
+    existing_resources_kept:
+      - kind: Service
+        why: endpoint of the expected Ingress -> Service relationship
+
+  mrb-003:
+    proposed_change: none
+    decision_basis: contributor_proposal
+    rationale: >-
+      HorizontalPodAutoscaler expresses CPU-based scaling; Deployment is its scale target
+      (scaleTargetRef), which is the patch made by the expected Deployment -> HPA relationship.
+    existing_resources_kept:
+      - kind: Deployment
+        why: endpoint of the expected relationship; the HPA cannot express "my application" without it
+
+  mrb-004:
+    proposed_change: none
+    decision_basis: contributor_proposal
+    rationale: >-
+      PersistentVolumeClaim and StorageClass express durable, class-provisioned storage. The database
+      workload is described as existing, but it is the endpoint of the PVC -> StatefulSet relationship
+      that attaches the claim (volumeClaimTemplates), so it stays.
+    existing_resources_kept:
+      - kind: StatefulSet
+        why: endpoint of the expected PVC -> StatefulSet relationship
+    reviewer_questions:
+      - >-
+        The intent says "my database" without naming a workload kind. The snapshot defines both
+        PVC -> StatefulSet (rcycs) and PVC -> Deployment (deployment-to-pvc-reference). Should StatefulSet
+        remain the only accepted workload, or should Deployment be an acceptable alternative?
+
+  mrb-005:
+    proposed_change: none
+    decision_basis: contributor_proposal
+    rationale: >-
+      ConfigMap (configuration values) and Secret (credentials) express the capability; Deployment is the
+      endpoint of both envFrom relationships (configMapRef, secretRef).
+    existing_resources_kept:
+      - kind: Deployment
+        why: endpoint of both expected relationships
+
+  mrb-006:
+    proposed_change: none
+    decision_basis: contributor_proposal
+    rationale: >-
+      NetworkPolicy expresses the restriction; Pod is the endpoint of the NetworkPolicy -> Pod firewall
+      relationship (podSelector selects the application's pods).
+    existing_resources_kept:
+      - kind: Pod
+        why: endpoint of the expected NetworkPolicy -> Pod relationship
+    reviewer_questions:
+      - >-
+        The snapshot also has a Pod -> Pod firewall relationship mediated by a NetworkPolicy
+        (edge-binding-firewall-kllzw) for the "which pods may talk" side, but it is typed non-binding, so
+        the engine never reads its match refs and it is ineligible at the pin. Keep NetworkPolicy -> Pod
+        as the only expected relationship?
+
+  mrb-007:
+    proposed_change: none
+    decision_basis: contributor_proposal
+    rationale: >-
+      Role (read pods) and RoleBinding (grant it) express Kubernetes RBAC; ServiceAccount is the subject.
+      The Role -> ServiceAccount relationship is a binding relationship carried by RoleBinding (roleRef
+      and subjects), so RoleBinding is required, not optional.
+    existing_resources_kept:
+      - kind: ServiceAccount
+        why: subject of the binding relationship
+    reviewer_questions:
+      - >-
+        Both expected relationships (homji, keceb) patch RoleBinding paths under configuration.spec, but
+        the RoleBinding schema has roleRef and subjects at the top level (no spec). Keep them as expected,
+        or treat them as suspected-broken and exclude them pending confirmation?
+      - >-
+        keceb (RoleBinding -> Role reference) overlaps with the roleRef patch already carried by the
+        homji binding. Should both remain expected?
+
+  mrb-008:
+    proposed_change: none
+    decision_basis: contributor_proposal
+    rationale: >-
+      Role and Policy express "an IAM role with a managed policy attached"; the Policy -> Role
+      relationship patches the Role's policies field.
+
+  mrb-009:
+    proposed_change: none
+    decision_basis: maintainer_decision
+    decision_ref: D-mrb-009
+    rationale: >-
+      Maintainer decision: keep aws-ec2-controller.Instance as an expected Component because the intent
+      explicitly describes an EC2 virtual machine. The only Role -> Instance relationship names model
+      directories that do not exist (iam-controller, ec2-controller); it stays recorded as ineligible.
+      Instance is scored independently from that missing Relationship.
+    answered_questions:
+      - question: >-
+          Should aws-ec2-controller.Instance stay an expected component when the Registry has no valid
+          relationship between it and Role?
+        answer: Yes. Keep Instance; the missing Relationship is a Registry gap, scored independently.
+        decided_by: maintainer
+    reviewer_questions:
+      - >-
+        The expected InstanceProfile -> Role relationship (tvjwa) patches configuration.spec.roles, but the
+        InstanceProfile schema has spec.role / spec.roleRef. Keep it as expected, or treat it as
+        suspected-broken pending confirmation?
+
+  mrb-010:
+    proposed_change: none
+    decision_basis: contributor_proposal
+    rationale: >-
+      DBInstance expresses the managed PostgreSQL database. DBSubnetGroup is required to place it in
+      subnets: the RDS DBInstance schema has no subnet field, only dbSubnetGroupName / dbSubnetGroupRef.
+      Subnet is the endpoint of DBSubnetGroup -> Subnet. The direct DBInstance -> Subnet relationship
+      (pixjj) is eligible, but it copies the Subnet's name into dbSubnetGroupName, which names a DB
+      subnet group rather than a subnet, so it cannot express placement and is not expected.
+    existing_resources_kept:
+      - kind: Subnet
+        why: endpoint of the expected DBSubnetGroup -> Subnet relationship
+
+  mrb-011:
+    proposed_change: none
+    decision_basis: contributor_proposal
+    rationale: >-
+      DBInstance -> SecurityGroup (hqxuo, vpcSecurityGroupIDs) only attaches a group to the database. It
+      stays expected as the attachment the access rule depends on, but it does not express the rule; the
+      rule itself (ingress from the application's group) is a Registry gap, see registry_gaps.
+    existing_resources_kept:
+      - kind: DBInstance
+        why: endpoint of the expected relationship
+      - kind: SecurityGroup
+        why: endpoint of the expected relationship
+
+  mrb-012:
+    proposed_change: none
+    decision_basis: contributor_proposal
+    rationale: >-
+      Function expresses the serverless function; Subnet ("inside my VPC") and SecurityGroup ("controlled
+      network access") are the endpoints of the two vpcConfig relationships.
+    reviewer_questions:
+      - >-
+        Both expected relationships patch configuration.spec.vpcConfig.subnetIds / securityGroupIds, but
+        the Lambda Function schema spells them subnetIDs / securityGroupIDs. Keep them as expected, or treat
+        them as suspected-broken pending confirmation?
+
+  mrb-013:
+    proposed_change: none
+    decision_basis: maintainer_decision
+    decision_ref: D-mrb-013
+    rationale: >-
+      Maintainer decision: only kube-prometheus-stack Prometheus and ServiceMonitor receive full credit.
+      The same kinds in other Models are kind-correct / Model-mismatch diagnostics, not hits. The existing
+      Service is the endpoint of ServiceMonitor -> Service (spec.selector).
+    answered_questions:
+      - question: >-
+          ServiceMonitor is defined in 27 other model directories and Prometheus in 16. Is an
+          alternative Model's component an acceptable answer?
+        answer: No. Only kube-prometheus-stack gets full credit; alternatives are diagnostic mismatches.
+        decided_by: maintainer
+    existing_resources_kept:
+      - kind: Service
+        why: endpoint of the expected ServiceMonitor -> Service relationship
+
+  mrb-014:
+    proposed_change: none
+    decision_basis: maintainer_decision
+    decision_ref: D-mrb-014
+    rationale: >-
+      Maintainer decision: remains diagnostic_known_broken and is excluded from primary scoring. The
+      Role -> ServiceAccount relationship is excl-002 and is never positive ground truth.
+
+  mrb-015:
+    proposed_change: none
+    decision_basis: maintainer_decision
+    decision_ref: D-mrb-015
+    rationale: >-
+      Maintainer decision: remains negative_abstention with no positive Components. Correct behaviour is
+      explicit abstention; returning or inventing RollbackPolicy is a false positive.
