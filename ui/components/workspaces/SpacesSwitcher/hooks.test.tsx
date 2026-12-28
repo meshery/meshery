@@ -150,6 +150,20 @@ describe('visibility update helpers', () => {
     });
   });
 
+  it('handleUpdatePatternVisibility sends the time of its copy and reports a refused save', async () => {
+    const updatePatterns = vi
+      .fn()
+      .mockResolvedValueOnce({ data: [{ id: 'p-1', updatedAt: 't2' }] })
+      .mockResolvedValueOnce({ error: { status: 412, data: { error: 'The design has changed' } } });
+    const selectedResource = { id: 'p-1', name: 'design', patternFile: '{}', updatedAt: 't1' };
+    const change = () =>
+      handleUpdatePatternVisibility({ value: 'public', updatePatterns, selectedResource });
+
+    await expect(change()).resolves.toEqual({ error: undefined, updatedAt: 't2' });
+    expect(updatePatterns.mock.calls[0][0].updateBody.expectedUpdatedAt).toBe('t1');
+    await expect(change()).resolves.toMatchObject({ error: 'The design has changed' });
+  });
+
   it('handleUpdateViewVisibility calls updateView with id and visibility body', async () => {
     const updateView = vi.fn().mockResolvedValue({});
     await handleUpdateViewVisibility({

@@ -2,6 +2,8 @@ import { useEffect, useRef, useState } from 'react';
 import * as jsYaml from 'js-yaml';
 import { useNotification } from '../../../../../utils/hooks/useNotification';
 import { EVENT_TYPES } from '../../../../../lib/event-types';
+import { formatApiError } from '@/utils/helpers/meshkitError';
+import { useGuardedDesignSave } from '@/utils/hooks/useGuardedDesignSave';
 import {
   useUpdatePatternFileMutation,
   useDeletePatternFileMutation,
@@ -24,6 +26,7 @@ export default function useDesignLifecycle() {
   const [updatePatternFile] = useUpdatePatternFileMutation();
   const [deletePatternFile] = useDeletePatternFileMutation();
   const [fetchDesign] = useLazyGetDesignQuery();
+  const { guardedSave, startFrom } = useGuardedDesignSave();
   // The design most recently parsed from the code editor's own text.
   const designFromEditor = useRef(undefined);
   useEffect(
@@ -123,6 +126,7 @@ export default function useDesignLifecycle() {
       .unwrap()
       .then((data) => {
         setDesignId(data[0].id);
+        startFrom(data[0].updatedAt);
         notify({
           message: `"${designJson.name}" saved`,
           event_type: EVENT_TYPES.SUCCESS,
@@ -139,22 +143,25 @@ export default function useDesignLifecycle() {
 
   async function designUpdate() {
     try {
-      await updatePatternFile({
-        updateBody: {
-          name: designJson.name,
-          design_file: designJson,
-          id: designId,
-        },
-      }).unwrap();
+      await guardedSave(async (expectedUpdatedAt) => {
+        const savedDesigns = await updatePatternFile({
+          updateBody: {
+            name: designJson.name,
+            design_file: designJson,
+            id: designId,
+            expectedUpdatedAt,
+          },
+        }).unwrap();
+        return savedDesigns?.[0];
+      });
       notify({
         message: `"${designJson.name}" updated`,
         event_type: EVENT_TYPES.SUCCESS,
       });
     } catch (err) {
       notify({
-        message: `failed to update design file`,
+        message: `failed to update design file: ${formatApiError(err).message}`,
         event_type: EVENT_TYPES.ERROR,
-        details: err.toString(),
       });
     }
   }
@@ -164,6 +171,7 @@ export default function useDesignLifecycle() {
       await deletePatternFile({ id: designId }).unwrap();
       notify({ message: `Design "${designJson.name}" Deleted`, event_type: EVENT_TYPES.SUCCESS });
       setDesignId(undefined);
+      startFrom(undefined);
       setDesignJson({
         name: 'Untitled Design',
         components: [],
@@ -186,6 +194,7 @@ export default function useDesignLifecycle() {
     try {
       const data = await fetchDesign({ design_id }).unwrap();
       setDesignId(design_id);
+      startFrom(data.updatedAt);
       setDesignJson(jsYaml.load(data.patternFile));
     } catch (err) {
       notify({

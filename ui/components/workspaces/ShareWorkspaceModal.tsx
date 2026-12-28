@@ -21,6 +21,7 @@ import {
 } from '@/rtk-query/user';
 import { useUpdateViewVisibilityMutation } from '@/rtk-query/view';
 import { useNotification } from '@/utils/hooks/useNotification';
+import { useGuardedDesignSave } from '@/utils/hooks/useGuardedDesignSave';
 import {
   getShareableResourceRoute,
   handleUpdatePatternVisibility,
@@ -73,6 +74,7 @@ export const ShareWorkspaceModal_: FC<ShareWorkspaceModalInternalProps> = ({
   const [updatePatterns] = useUpdatePatternFileMutation();
   const [handleResourceShare] = useCreateAndRevokeResourceAccessRecordMutation();
   const [updateView] = useUpdateViewVisibilityMutation();
+  const { guardedSave } = useGuardedDesignSave(firstSelectedResource);
 
   const fetchAccessActors = () => {
     if (accessActorsFetched && isOwnerDataFetched) {
@@ -92,11 +94,13 @@ export const ShareWorkspaceModal_: FC<ShareWorkspaceModalInternalProps> = ({
       return Promise.resolve({ error: 'No resource selected' });
     }
     if (dataName === RESOURCE_TYPE.DESIGN) {
-      return handleUpdatePatternVisibility({
-        value,
-        updatePatterns,
-        selectedResource: firstSelectedResource,
-      });
+      return guardedSave((expectedUpdatedAt) =>
+        handleUpdatePatternVisibility({
+          value,
+          updatePatterns,
+          selectedResource: { ...firstSelectedResource, updatedAt: expectedUpdatedAt },
+        }),
+      );
     }
     if (dataName === RESOURCE_TYPE.VIEW) {
       return handleUpdateViewVisibility({

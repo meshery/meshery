@@ -102,6 +102,23 @@ describe('ShareWorkspaceModal visibility updates', () => {
     expect(updateView).not.toHaveBeenCalled();
   });
 
+  it('changes the visibility twice while it stays open', async () => {
+    updatePatterns.mockResolvedValueOnce({ data: [{ id: 'p-1', updatedAt: 't2' }] });
+    render(
+      <ShareWorkspaceModal
+        resource={{ ...design, updatedAt: 't1' }}
+        type="design"
+        handleClose={vi.fn()}
+      />,
+    );
+
+    await shareModalProps.handleUpdateVisibility('public');
+    await shareModalProps.handleUpdateVisibility('private');
+
+    const sent = updatePatterns.mock.calls.map(([request]) => request.updateBody.expectedUpdatedAt);
+    expect(sent).toEqual(['t1', 't2']);
+  });
+
   it('sends a view visibility change through the view mutation', async () => {
     render(<ShareWorkspaceModal resource={{ id: 'v-1' }} type="view" handleClose={vi.fn()} />);
 
