@@ -39,3 +39,13 @@ func isTerminal(f *os.File) bool {
 	}
 	return term.IsTerminal(int(f.Fd()))
 }
+
+// IsStdoutTerminal reports whether stdout is attached to a terminal.
+// Callers use it before writing terminal-only control sequences (such as
+// clearing the screen) so redirected output and minimal CI environments
+// without clear are not polluted or broken.
+//
+// It is a var so tests can state which environment they are describing.
+var IsStdoutTerminal = func() bool {
+	return isTerminal(os.Stdout)
+}

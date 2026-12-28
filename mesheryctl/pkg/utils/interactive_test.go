@@ -1,7 +1,10 @@
 package utils
 
 import (
+	"io"
 	"os"
+	"path/filepath"
+	"runtime"
 	"testing"
 )
 
@@ -52,5 +55,95 @@ func TestIsTerminal(t *testing.T) {
 				t.Errorf("isTerminal(%s) = %v, want %v", tc.name, got, tc.want)
 			}
 		})
+	}
+}
+
+func TestClearLineSkipsWhenStdoutIsNotTerminal(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("fake clear shell script is POSIX-only")
+	}
+
+	_ = SetupMeshkitLoggerTesting(t, false)
+
+	origStdout := os.Stdout
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatalf("open stdout pipe: %v", err)
+	}
+	os.Stdout = w
+	t.Cleanup(func() {
+		os.Stdout = origStdout
+		_ = r.Close()
+		_ = w.Close()
+	})
+
+	binDir := t.TempDir()
+	marker := filepath.Join(binDir, "clear-called")
+	fakeClear := filepath.Join(binDir, "clear")
+	script := "#!/bin/sh\n: > \"" + marker + "\"\nprintf \"CLEARED\"\n"
+	if err := os.WriteFile(fakeClear, []byte(script), 0o755); err != nil {
+		t.Fatalf("write fake clear: %v", err)
+	}
+	t.Setenv("PATH", binDir)
+
+	ClearLine()
+
+	_ = w.Close()
+	out, readErr := io.ReadAll(r)
+	if readErr != nil {
+		t.Fatalf("read stdout pipe: %v", readErr)
+	}
+	if len(out) != 0 {
+		t.Errorf("ClearLine wrote %q to non-terminal stdout; expected empty output", string(out))
+	}
+	if _, statErr := os.Stat(marker); statErr == nil {
+		t.Errorf("ClearLine invoked clear binary when stdout is not a terminal")
+	}
+}
+
+func TestClearLineRunsWhenStdoutIsTerminal(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("fake clear shell script is POSIX-only")
+	}
+
+	_ = SetupMeshkitLoggerTesting(t, false)
+
+	origIsStdoutTerminal := IsStdoutTerminal
+	IsStdoutTerminal = func() bool { return true }
+	t.Cleanup(func() { IsStdoutTerminal = origIsStdoutTerminal })
+
+	origStdout := os.Stdout
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatalf("open stdout pipe: %v", err)
+	}
+	os.Stdout = w
+	t.Cleanup(func() {
+		os.Stdout = origStdout
+		_ = r.Close()
+		_ = w.Close()
+	})
+
+	binDir := t.TempDir()
+	marker := filepath.Join(binDir, "clear-called")
+	fakeClear := filepath.Join(binDir, "clear")
+	script := "#!/bin/sh\n: > \"" + marker + "\"\nprintf \"CLEARED\"\n"
+	if err := os.WriteFile(fakeClear, []byte(script), 0o755); err != nil {
+		t.Fatalf("write fake clear: %v", err)
+	}
+	t.Setenv("PATH", binDir)
+
+	ClearLine()
+
+	_ = w.Close()
+	out, readErr := io.ReadAll(r)
+	if readErr != nil {
+		t.Fatalf("read stdout pipe: %v", readErr)
+	}
+	if string(out) != "CLEARED" {
+		t.Errorf("ClearLine wrote %q; want %q when stdout is a terminal", string(out), "CLEARED")
+	}
+	if _, statErr := os.Stat(marker); statErr != nil {
+		t.Errorf("expected clear binary to be invoked when stdout is a terminal: %v", statErr)
 	}
 }
