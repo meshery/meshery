@@ -18,10 +18,15 @@ Run:
 mesheryctl model export <model-name>
 ```
 
+To select a model by ID instead, run `mesheryctl model export --model-id <model-id>`. Provide either a model name or `--model-id`, not both.
+
+A model name matches exactly first; partial matching is used only when no model has that exact name. If more than one model matches, the command fails and lists every candidate, so you can retry with an exact name, `--version`, or `--model-id`.
+
 By default, `mesheryctl` writes an OCI image with YAML definitions to the current directory. Change that with these flags:
 
 | Flag | What it does |
 | --- | --- |
+| `--model-id <model-id>` | Export the model with this ID instead of selecting it by name. Mutually exclusive with `<model-name>`. |
 | `-o, --output-type <oci\|tar>` | Package as an OCI image (`oci`, the default) or a compressed archive (`tar`). |
 | `-t, --output-format <yaml\|json>` | Write the definitions as YAML (the default) or JSON. |
 | `-l, --output-location <dir>` | Write the file to this directory instead of the current one. |

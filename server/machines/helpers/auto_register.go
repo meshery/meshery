@@ -285,18 +285,46 @@ func (arh *AutoRegistrationHelper) handleRegistration(sysID *core.Uuid, data mod
 			}
 
 			connectionPayload, id := getConnectionPayload(connType, data.Obj.KubernetesResourceMeta.Name, data.Obj.ID, url, userID, &connectionDef, connMetadata)
-			deleted, err := keepStoredMetadata(data.MeshsyncDataHandler.Provider, data.MeshsyncDataHandler.Token, &connectionPayload)
+			stored, err := storedConnection(data.MeshsyncDataHandler.Provider, data.MeshsyncDataHandler.Token, id)
 			if err != nil {
 				if arh.log != nil {
 					arh.log.Error(ErrAutoRegister(err, connType))
 				}
 				continue
 			}
-			if deleted {
-				// The user deleted this connection; rediscovering its
-				// service must not register and connect it again.
+			var secret map[string]interface{}
+			if stored != nil {
+				// Discovery must not undo what the user set, and has no
+				// reason to read the credential of a connection it skips.
+				if discoveryLeavesAlone(stored) {
+					continue
+				}
+				secret, err = machines.LinkedSecret(data.MeshsyncDataHandler.Provider, data.MeshsyncDataHandler.Token, stored)
+				if err != nil {
+					if arh.log != nil {
+						arh.log.Error(ErrAutoRegister(err, connType))
+					}
+					continue
+				}
+				keepStoredMetadata(stored, &connectionPayload)
+				url = connectionPayload.MetaData["url"]
+			}
+
+			// The cluster is managed outside Meshery, so a service Meshery
+			// cannot reach is not an error to report: nothing is stored,
+			// changed or published for it. Discovery tries it again.
+			if check := healthCheckForKind(connType); check != nil && check(ctx, connectionPayload.MetaData, secret) != nil {
+				if arh.log != nil {
+					arh.log.Infof("not registering discovered %s connection at %s: its health check failed", connType, machines.URLOrigin(url))
+				}
 				continue
 			}
+			if arh.isStopping() {
+				return
+			}
+			// Connecting must not repeat the check: a failure there would
+			// leave the connection registered and report an error.
+			connectionPayload.SkipCredentialVerification = true
 
 			machineInst, err := InitializeMachineWithContext(connectionPayload, ctx, id, data.MeshsyncDataHandler.UserID, arh.smInstanceTracker, arh.log, data.MeshsyncDataHandler.Provider, machines.DISCOVERED, connType, nil)
 			if err != nil {
@@ -312,7 +340,6 @@ func (arh *AutoRegistrationHelper) handleRegistration(sysID *core.Uuid, data mod
 				// do not proceed to Connect or any success effect.
 				continue
 			}
-			// If connection does not exist, transition to next states because in the "connect" event the connection will get created.
 			if err != nil && !IsConnectionUpdateErr(err) {
 				continue
 			}
@@ -330,7 +357,7 @@ func (arh *AutoRegistrationHelper) handleRegistration(sysID *core.Uuid, data mod
 					return
 				}
 				if event != nil {
-					event.Description = fmt.Sprintf("Failed to auto register \"%s\" connection at %s", connectionName, url)
+					event.Description = fmt.Sprintf("Failed to auto register \"%s\" connection at %s", connectionName, machines.URLOrigin(url))
 					// Do not publish the event if auto registration fails.
 					if data.MeshsyncDataHandler.Provider != nil {
 						_, _ = data.MeshsyncDataHandler.Provider.PersistSystemEvent(*event)
@@ -344,7 +371,7 @@ func (arh *AutoRegistrationHelper) handleRegistration(sysID *core.Uuid, data mod
 				_ = arh.dbHandler.Model(&meshsyncmodel.KubernetesResource{}).Delete(&meshsyncmodel.KubernetesResource{ID: data.Obj.ID})
 			}
 
-			event = events.NewEvent().WithCategory("connection").WithAction("register").FromOwner(data.MeshsyncDataHandler.UserID).ActedUpon(data.MeshsyncDataHandler.ConnectionID).WithDescription(fmt.Sprintf("Auto Registered connection of type \"%s\" at %s", connectionName, url)).Build()
+			event = events.NewEvent().WithCategory("connection").WithAction("register").FromOwner(data.MeshsyncDataHandler.UserID).ActedUpon(data.MeshsyncDataHandler.ConnectionID).WithDescription(fmt.Sprintf("Auto Registered connection of type \"%s\" at %s", connectionName, machines.URLOrigin(url))).Build()
 
 			var persister models.SystemEventPersister
 			if data.MeshsyncDataHandler.Provider != nil {
@@ -358,54 +385,57 @@ func (arh *AutoRegistrationHelper) handleRegistration(sysID *core.Uuid, data mod
 	}
 }
 
-// keepStoredMetadata adds the metadata of the stored connection with
-// payload's ID to payload's metadata, so that saving a discovered connection
-// again updates its name and URL and keeps every other key, such as pinned
-// Grafana dashboards. A connection that is not stored yet keeps payload's
-// metadata. Any other read failure is returned: saving without the stored
-// metadata would erase it.
-//
-// It also reports whether the stored connection was deleted by the user,
-// whether through the API (soft-deleted, deleted_at set) or from the
-// Connections table (status "deleted"): rediscovery must leave such a
-// connection deleted instead of registering and connecting it again.
-func keepStoredMetadata(provider models.Provider, token string, payload *connections.ConnectionPayload) (bool, error) {
+// storedConnection returns the stored connection with the given id, deleted
+// ones included, or nil when no such connection is stored. Any other read failure is returned:
+// registering without knowing what is stored could overwrite the user's
+// changes.
+func storedConnection(provider models.Provider, token string, id core.Uuid) (*connections.Connection, error) {
 	if provider == nil {
-		return false, nil
+		return nil, nil
 	}
-	// Rediscovery must see the deletion record itself, so it uses the
-	// including-deleted lookup when the provider has one; operational
-	// lookups (GetConnectionByID) treat a deleted connection as not found.
+	// Discovery must see a deleted connection to leave it deleted, while
+	// GetConnectionByID treats one as not found.
 	var stored *connections.Connection
 	var status int
 	var err error
 	if p, ok := provider.(interface {
 		GetConnectionByIDIncludingDeleted(string, core.Uuid) (*connections.Connection, int, error)
 	}); ok {
-		stored, status, err = p.GetConnectionByIDIncludingDeleted(token, payload.ID)
+		stored, status, err = p.GetConnectionByIDIncludingDeleted(token, id)
 	} else {
-		stored, status, err = provider.GetConnectionByID(token, payload.ID)
+		stored, status, err = provider.GetConnectionByID(token, id)
 	}
 	if err != nil {
 		if status == http.StatusNotFound {
-			return false, nil
+			return nil, nil
 		}
-		return false, err
+		return nil, err
 	}
-	if stored == nil {
-		return false, nil
+	return stored, nil
+}
+
+// discoveryLeavesAlone reports whether discovery must leave stored as the
+// user set it: deleted, ignored, disconnected or in maintenance. A connection
+// with an empty status, which re-creating one without a status stores, is
+// registered like a new one.
+func discoveryLeavesAlone(stored *connections.Connection) bool {
+	if stored.DeletedAt.Valid || stored.Status == connections.DELETED {
+		return true
 	}
-	if stored.Status == connections.DELETED || stored.DeletedAt.Valid {
-		return true, nil
-	}
-	if len(stored.Metadata) == 0 {
-		return false, nil
-	}
+	return stored.Status != "" && !connections.ShouldConnectionBeManaged(*stored)
+}
+
+// keepStoredMetadata puts stored's metadata over payload's, so that saving a
+// discovered connection again keeps every stored key, such as pinned Grafana
+// dashboards, and adds only keys the stored connection lacks. The discovered
+// name and URL make up the connection's ID, so a stored value differs from
+// them only when the user changed it, and the user's value is kept. The
+// reachability check then runs against the URL that will be saved.
+func keepStoredMetadata(stored *connections.Connection, payload *connections.ConnectionPayload) {
 	metadata := make(map[string]interface{}, len(stored.Metadata)+len(payload.MetaData))
-	maps.Copy(metadata, stored.Metadata)
 	maps.Copy(metadata, payload.MetaData)
+	maps.Copy(metadata, stored.Metadata)
 	payload.MetaData = metadata
-	return false, nil
 }
 
 func getConnectionPayload(connType, objName, objID string, identifier interface{}, userID core.Uuid, connectionDef *component.ComponentDefinition, connMetadata map[string]interface{}) (connections.ConnectionPayload, core.Uuid) {

@@ -113,7 +113,17 @@ function MesheryPatterns({
   const [selectedRowData, setSelectedRowData] = useState(null);
   const [selectedPattern, setSelectedPattern] = useState(resetSelectedPattern());
   const [meshModels, setMeshModels] = useState([]);
-  const [selectedFilters, setSelectedFilters] = useState(initialFilters);
+  const [selectedFilters, setSelectedFilters] = useState(() => ({
+    ...initialFilters,
+    visibility: visibilityFilter || 'All',
+  }));
+
+  useEffect(() => {
+    setSelectedFilters((prev) => {
+      const nextVisibility = visibilityFilter || 'All';
+      return prev.visibility === nextVisibility ? prev : { ...prev, visibility: nextVisibility };
+    });
+  }, [visibilityFilter]);
   const [canPublishPattern, setCanPublishPattern] = useState(false);
   const [publishSchema, setPublishSchema] = useState({});
   const [infoModal, setInfoModal] = useState({

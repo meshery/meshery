@@ -4786,6 +4786,24 @@
         "short_description": "Unsupported target status",
         "probable_cause": "The request asked for a status that is reported by Meshery, not one that can be set.",
         "suggested_remediation": "Send targetStatus ENABLED to install or DISABLED to remove."
+      },
+      "1546": {
+        "name": "ErrReadStoredConnectionCode",
+        "code": "1546",
+        "severity": "Alert",
+        "long_description": "",
+        "short_description": "Unable to read the stored connection to check it before connecting",
+        "probable_cause": "The connection was not registered, was deleted, or its credential could not be read",
+        "suggested_remediation": "Register the connection again, then connect it"
+      },
+      "1547": {
+        "name": "ErrConnectionHealthCheckCode",
+        "code": "1547",
+        "severity": "Alert",
+        "long_description": "",
+        "short_description": "The connection's health check failed",
+        "probable_cause": "The URL is incorrect or not reachable from Meshery\nThe service rejected the linked credential",
+        "suggested_remediation": "Check the connection's URL and credential, register the connection again with the corrected details, then connect it"
       }
     }
   }
