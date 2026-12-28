@@ -122,7 +122,9 @@ the pinned commit the normalized files come out byte-identical, and
 `snapshot.json` keeps its ID and `extracted_at`; only `exclusion_recheck_at`
 changes. With `MESHERY_PINNED_CHECKOUT=<pinned-worktree>` set, the tests
 check that too. Re-pinning to another commit requires `--expect-commit`.
-The exclusion recheck details go to the git-ignored `data/raw/`.
+Every file it reads must match the commit byte for byte, so a checkout
+that converts line endings is refused. The exclusion recheck details go to
+the git-ignored `data/raw/`.
 
 ## Provenance and planned layout
 

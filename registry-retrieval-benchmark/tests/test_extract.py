@@ -89,12 +89,51 @@ class MatchPairTests(unittest.TestCase):
             self.assertTrue(extract.engine_cannot_pair(parsed), match)
 
 
+class PatchPairTests(unittest.TestCase):
+    """`patch` refs are paired in the one direction the pinned engine takes for each from/to pair."""
+
+    def test_patch_refs_are_paired_in_the_engine_direction(self):
+        a, b = ["spec", "a"], ["spec", "b"]
+        cases = [  # (from patch, to patch, mismatch, (mutator count, mutated count), resolvable)
+            ({"mutatorRef": [a]}, {"mutatorRef": [b], "mutatedRef": [a]}, False, (1, 1), True),  # from -> to first
+            ({"mutatorRef": [a], "mutatedRef": [a, b]}, {"mutatedRef": [b]}, False, (1, 1), True),  # ditto
+            ({"mutatorRef": [a], "mutatedRef": [a, b]}, {"mutatorRef": [b]}, True, (1, 2), True),  # else to -> from
+            # from's mutatorRef is set, though empty, so the engine takes from -> to and patches nothing
+            ({"mutatorRef": [], "mutatedRef": [a]}, {"mutatorRef": [a], "mutatedRef": [b]}, False, (0, 1), False),
+            ({"mutatorRef": [a]}, {"mutatorRef": [b]}, False, (2, 0), False),  # neither direction: refs as found
+            ({"mutatorRef": [a], "mutatedRef": [a, b]}, {}, False, (1, 2), False),  # an entry never pairs with itself
+        ]
+        for frm, to, mismatch, counts, resolvable in cases:
+            parsed = extract.parse_relationship(edge(end("Service", **frm), end("Deployment", **to)))
+            pair = parsed["selectors"][0]["pairs"][0]
+            self.assertEqual((parsed["ref_count_mismatch"], (pair["mutator_count"], pair["mutated_count"]),
+                              pair["resolvable"]), (mismatch, counts, resolvable), (frm, to))
+
+
 class SignatureTests(unittest.TestCase):
     def test_signature_handles_missing_names_in_any_order(self):
         named, unnamed = end("Service"), {"kind": "Pod"}
         sigs = {extract.semantic_signature({"selectors": [{"allow": {"from": side, "to": [named]}}]})
                 for side in ([named, unnamed], [unnamed, named])}
         self.assertEqual(len(sigs), 1)
+
+    def test_signature_covers_deny_entries_and_binding_match_items(self):
+        def binding(kind="PersistentVolumeClaim", swap=False, strategy=None, deny=None, item_id=None):
+            own = {"id": item_id, "kind": "self", "mutatedRef": [["displayName"]]}
+            other = {"id": item_id, "kind": kind, "mutatorRef": [["configuration", "spec", "storageClassName"]]}
+            match = {"from": [other], "to": [own]} if swap else {"from": [own], "to": [other]}
+            frm = dict(end("StorageClass"), patch=None, match=match, match_strategy_matrix=strategy)
+            return {"kind": "edge", "type": "binding", "subType": "mount", "selectors": [
+                {"allow": {"from": [frm], "to": [end("PersistentVolume")]}, "deny": deny or {"from": [], "to": []}}]}
+
+        base = extract.semantic_signature(binding())
+        variants = [binding(kind="Secret"), binding(swap=True), binding(strategy=[["equal", "not_null"]]),
+                    binding(deny={"from": [end("StorageClass")], "to": [end("PersistentVolume")]})]
+        self.assertEqual(len({base, *map(extract.semantic_signature, variants)}), 5)
+        self.assertEqual(extract.semantic_signature(binding(item_id="00000000-0000-0000-0000-000000000001")), base)
+        # Without match items, strategies or deny entries a definition keeps its extractor 0.2.0 signature.
+        plain = edge(end("Service", mutatorRef=[["spec", "a"]]), end("Deployment", mutatedRef=[["spec", "a"]]))
+        self.assertEqual(extract.semantic_signature(plain), "08e7a5c288a74f9a")
 
 
 class ExtractTests(unittest.TestCase):
@@ -270,13 +309,38 @@ class ExtractTests(unittest.TestCase):
         """Apply `change` to the checkout while the extractor is reading it: the run must stop before writing."""
         recheck = extract.recheck_exclusions
 
-        def change_then_recheck(src, manifest):
+        def change_then_recheck(co, manifest):
             change()
-            return recheck(src, manifest)
+            return recheck(co, manifest)
 
         with mock.patch.object(extract, "recheck_exclusions", change_then_recheck):
             self.assert_refused("changed while it was being read")
         self.assertFalse((self.out / "data").exists())
+
+    def assert_refused_when_read(self, change):
+        """Apply `change` to relationships/good.json as the extractor reads it and undo it right after, so the
+        checkout is back to the commit by the end: the run must still stop before writing."""
+        good = self.src / MODEL / "relationships/good.json"
+        original, read_def = good.read_bytes(), extract.read_def
+
+        def change_while_read(co, f, skipped):
+            if f.name != good.name:
+                return read_def(co, f, skipped)
+            change(good)
+            try:
+                return read_def(co, f, skipped)
+            finally:
+                good.write_bytes(original)
+
+        with mock.patch.object(extract, "read_def", change_while_read):
+            self.assert_refused(f"{MODEL}/relationships/good.json in {self.src} does not match commit")
+        self.assertFalse((self.out / "data").exists())
+
+    def test_file_edited_and_restored_during_extraction_is_refused(self):
+        self.assert_refused_when_read(lambda f: f.write_bytes(f.read_bytes().replace(b"Deployment", b"Service")))
+
+    def test_file_removed_and_restored_during_extraction_is_refused(self):
+        self.assert_refused_when_read(Path.unlink)
 
     def test_new_file_during_extraction_is_refused(self):
         self.assert_refused_mid_run(lambda: write(self.src / MODEL / "relationships/late.json", {}))
