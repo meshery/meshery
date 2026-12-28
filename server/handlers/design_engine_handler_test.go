@@ -17,6 +17,7 @@ import (
 	"github.com/google/go-cmp/cmp/cmpopts"
 	"github.com/meshery/meshery/server/models"
 	patterncore "github.com/meshery/meshery/server/models/pattern/core"
+	"github.com/meshery/meshery/server/models/pattern/patterns/k8s"
 	"github.com/meshery/meshery/server/models/pattern/planner"
 	"github.com/meshery/meshery/server/models/pattern/stages"
 	"github.com/meshery/meshkit/database"
@@ -187,6 +188,32 @@ func TestCollectDeclaredNamespaces(t *testing.T) {
 	}
 	if got["production"] {
 		t.Errorf("metadata.name %q must not be registered; deploy creates the Namespace as %q", "production", "staging")
+	}
+}
+
+// TestCollectDeclaredKinds pins that only what a custom resource definition will serve counts as declared.
+func TestCollectDeclaredKinds(t *testing.T) {
+	crd := func(group string) *component.ComponentDefinition {
+		c := mutateTestComponent("widgets.example.com", "CustomResourceDefinition")
+		c.Configuration = map[string]interface{}{"spec": map[string]interface{}{
+			"group": group,
+			"names": map[string]interface{}{"kind": "Widget", "plural": "widgets"},
+			"versions": []interface{}{
+				map[string]interface{}{"name": "v1", "served": true},
+				map[string]interface{}{"name": "v1beta1", "served": false},
+			},
+		}}
+		return c
+	}
+	empty := mutateTestComponent("empty", "CustomResourceDefinition")
+	otherKind := crd("other.example.com")
+	otherKind.Component.Kind = "Deployment"
+
+	got := collectDeclaredKinds([]*component.ComponentDefinition{crd("example.com"), crd(""), empty, otherKind, nil})
+
+	want := schema.GroupVersionKind{Group: "example.com", Version: "v1", Kind: "Widget"}
+	if len(got) != 1 || !got[want] {
+		t.Fatalf("got %v, want only %v declared", got, want)
 	}
 }
 
@@ -570,7 +597,7 @@ func TestDryRunComponent_PreservesComponentOnDelete(t *testing.T) {
 		KubeClient: kubernetes.New(rClient),
 	}
 
-	dResp, err := dryRunComponent(fakeClient, cmp, true, nil, nil)
+	dResp, err := dryRunComponent(fakeClient, cmp, true, k8s.DryRunOptions{})
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
