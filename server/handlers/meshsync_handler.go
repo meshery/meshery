@@ -341,7 +341,7 @@ func (h *Handler) GetMeshSyncResources(rw http.ResponseWriter, r *http.Request, 
 		query = query.Offset(offset)
 	}
 
-	order = models.SanitizeOrderInput(order, []string{"creation_timestamp", "name", "kind", "model", "api_version", "namespace", "cluster_id", "pattern_resource"})
+	order = models.SanitizeOrderInput(order, []string{"creation_timestamp", "name", "kind", "model", "api_version", "namespace", "cluster_id", "pattern_resource", "type"})
 	// The joined metadata table has a cluster_id too, so name the resource's.
 	switch order {
 	case "cluster_id asc":

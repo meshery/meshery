@@ -40,6 +40,39 @@ permissions:
   contents: read
 
 jobs:
+  model-archive-platforms:
+    name: Model archive tests (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - name: Test model archive replacement
+        env:
+          CGO_ENABLED: ${{ matrix.os == 'macos-latest' && '1' || '0' }}
+        run: go test -short ./mesheryctl/internal/cli/root/model -run '^(TestArchiveDarwinCommands|TestArchiveDarwinACL|TestArchiveDarwinInheritedStagingACL|TestArchiveDarwinNewArchiveInheritsACL|TestArchiveReplacement|TestArchiveWindowsPrivateStaging|TestReplaceArchive|TestExport|TestModelBuildSaveArchive|TestSaveModelArchive)' -count=1
+
+  model-archive-macos-no-cgo:
+    name: Model archive tests (macOS without cgo)
+    runs-on: macos-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - name: Test model archive replacement without cgo
+        env:
+          CGO_ENABLED: 0
+        working-directory: mesheryctl/internal/cli/root/model
+        run: go test -short archive_save.go archive_access_darwin.go archive_acl_darwin_nocgo.go archive_precheck_darwin.go archive_temp_darwin_nocgo.go archive_inherit_other.go archive_replace_other.go archive_acl_darwin_nocgo_test.go -count=1
+
   token-file-windows:
     name: Windows token file tests
     runs-on: windows-latest

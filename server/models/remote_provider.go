@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"maps"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -48,6 +49,13 @@ const (
 	PROVIDER_CAPABILITIES_FILEPATH_ENV = "PROVIDER_CAPABILITIES_FILEPATH"
 	SKIP_DOWNLOAD_EXTENSIONS_ENV       = "SKIP_DOWNLOAD_EXTENSIONS"
 )
+
+// maxShareRequestBodySize is a provisional server-side safeguard for #26699,
+// not a confirmed remote-provider payload limit. No published provider cap
+// was verified; raising this limit requires provider-side validation.
+const maxShareRequestBodySize = 4 << 20
+
+const shareRequestTimeout = 30 * time.Second
 
 // statusOf reports the HTTP status carried by resp, or 0 when there is no
 // response to read one from.
@@ -882,10 +890,118 @@ func (l *RemoteProvider) executePrefSync(ctx context.Context, tokenString string
 	return true
 }
 
+const redactedProviderURLPlaceholder = "<redacted-url>"
+
+func safeProviderOrigin(u *url.URL) string {
+	if u == nil {
+		return redactedProviderURLPlaceholder
+	}
+	scheme := strings.ToLower(u.Scheme)
+	if (scheme != "http" && scheme != "https") || u.Hostname() == "" {
+		return redactedProviderURLPlaceholder
+	}
+	return scheme + "://" + u.Host
+}
+
+func redactedProviderOrigin(raw string) string {
+	parsed, err := url.Parse(raw)
+	if err != nil {
+		return redactedProviderURLPlaceholder
+	}
+	return safeProviderOrigin(parsed)
+}
+
+type redactedURLReplacement struct {
+	old string
+	new string
+}
+
+func collectRedactedURLs(err error, replacements *[]redactedURLReplacement) {
+	if err == nil {
+		return
+	}
+	if urlErr, ok := err.(*url.Error); ok && urlErr != nil {
+		orig := urlErr.URL
+		redacted := redactedProviderOrigin(orig)
+		if redacted != orig {
+			urlErr.URL = redacted
+			if orig != "" {
+				*replacements = append(*replacements,
+					redactedURLReplacement{old: strconv.Quote(orig), new: strconv.Quote(redacted)},
+					redactedURLReplacement{old: orig, new: redacted},
+				)
+			}
+		}
+	}
+	switch x := err.(type) {
+	case interface{ Unwrap() error }:
+		collectRedactedURLs(x.Unwrap(), replacements)
+	case interface{ Unwrap() []error }:
+		for _, inner := range x.Unwrap() {
+			collectRedactedURLs(inner, replacements)
+		}
+	}
+}
+
+func redactURLErrors(err error) error {
+	if err == nil {
+		return nil
+	}
+	var replacements []redactedURLReplacement
+	collectRedactedURLs(err, &replacements)
+	if len(replacements) == 0 {
+		return err
+	}
+	slices.SortStableFunc(replacements, func(a, b redactedURLReplacement) int {
+		return len(b.old) - len(a.old)
+	})
+	args := make([]string, 0, len(replacements)*2)
+	for _, replacement := range replacements {
+		args = append(args, replacement.old, replacement.new)
+	}
+	return errors.New(strings.NewReplacer(args...).Replace(err.Error()))
+}
+
+func isLoopbackProviderHost(host string) bool {
+	host = strings.TrimSuffix(strings.ToLower(host), ".")
+	if host == "localhost" {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
+}
+
+// resolveProviderURL parses the configured provider URL and rejects values
+// that cannot address a remote endpoint. url.Parse accepts empty and relative
+// strings, which would otherwise only fail later in client.Do and be
+// misreported as an unreachable provider.
+func resolveProviderURL(raw string) (*url.URL, error) {
+	providerURL, err := url.Parse(raw)
+	if err != nil {
+		return nil, ErrUrlParse(errors.New("provider URL cannot be parsed"))
+	}
+	providerURL.Scheme = strings.ToLower(providerURL.Scheme)
+	if providerURL.Scheme != "http" && providerURL.Scheme != "https" {
+		return nil, ErrUrlParse(errors.New("provider URL must use http or https"))
+	}
+	if providerURL.Hostname() == "" {
+		return nil, ErrUrlParse(errors.New("provider URL must include a host"))
+	}
+	return providerURL, nil
+}
+
 func (l *RemoteProvider) InterceptLoginAndInitiateAnonymousUserSession(req *http.Request, res http.ResponseWriter) {
 	providerProperties := l.GetProviderProperties()
-	providerURL, _ := url.Parse(providerProperties.ProviderURL)
 	errorUI := "/error"
+	providerURL, err := resolveProviderURL(providerProperties.ProviderURL)
+	if err != nil {
+		l.Log.Error(err)
+		http.Redirect(res, req, errorUI, http.StatusFound)
+		return
+	}
+	if providerURL.Scheme == "http" && !isLoopbackProviderHost(providerURL.Hostname()) {
+		l.Log.Warnf("anonymous login provider %q uses plaintext HTTP; the X-API-Key header is sent unencrypted. Use HTTPS for non-local providers.", safeProviderOrigin(providerURL))
+	}
 	ep, exists := providerProperties.Capabilities.GetEndpointForFeature(PersistAnonymousUser)
 
 	if !exists {
@@ -916,13 +1032,19 @@ func (l *RemoteProvider) InterceptLoginAndInitiateAnonymousUserSession(req *http
 	data := bytes.NewReader(buf)
 
 	client := &http.Client{}
-	newReq, _ := http.NewRequest("POST", anonnymouseUserEp.String(), data)
+	newReq, err := http.NewRequest("POST", anonnymouseUserEp.String(), data)
+	if err != nil {
+		err = ErrDoRequest(redactURLErrors(err), http.MethodPost, safeProviderOrigin(anonnymouseUserEp))
+		l.Log.Error(err)
+		http.Redirect(res, req, errorUI, http.StatusFound)
+		return
+	}
 
 	newReq.Header.Set("X-API-Key", GlobalTokenForAnonymousResults)
 
 	resp, err := client.Do(newReq)
 	if err != nil {
-		err = ErrUnreachableRemoteProvider(err)
+		err = ErrUnreachableRemoteProvider(redactURLErrors(err))
 		l.Log.Error(err)
 		http.Redirect(res, req, errorUI, http.StatusFound)
 		return
@@ -2132,54 +2254,22 @@ func (l *RemoteProvider) PublishResults(req *http.Request, result *MesheryResult
 	return "", err
 }
 
-// PublishSmiResults - publishes results to the provider backend synchronously
-func (l *RemoteProvider) PublishSmiResults(result *SmiResult) (string, error) {
-	ep, hasCapability := l.endpointForFeature(PersistSMIResults)
+// PublishSmiResults returns ErrInvalidCapability when PersistSMIResults is not
+// configured and otherwise returns ErrGetToken, because the Provider interface
+// has no request-scoped token parameter and this method no longer reads the
+// removed process-global viper "opt-token".
+//
+// TODO(#27198): Before re-enabling remote SMI result publishing (currently has no
+// callers in this repository), extend models.Provider.PublishSmiResults to
+// accept a request-scoped token (or *http.Request) instead of using global state.
+func (l *RemoteProvider) PublishSmiResults(_ *SmiResult) (string, error) {
+	_, hasCapability := l.endpointForFeature(PersistSMIResults)
 	if !hasCapability {
 		l.Log.Error(ErrOperationNotAvailable)
 		return "", ErrInvalidCapability("PersistSMIResults", l.Name())
 	}
 
-	data, err := json.Marshal(result)
-	if err != nil {
-		return "", ErrMarshal(err, "meshery metrics for shipping")
-	}
-
-	l.Log.Debug(fmt.Sprintf("Result: %s, size: %d", data, len(data)))
-	l.Log.Info("attempting to publish results to remote provider")
-	bf := bytes.NewBuffer(data)
-
-	remoteProviderURL, _ := url.Parse(l.RemoteProviderURL + ep)
-	cReq, _ := http.NewRequest(http.MethodPost, remoteProviderURL.String(), bf)
-	tokenString := viper.GetString("opt-token")
-	resp, err := l.DoRequest(cReq, tokenString)
-	if err != nil {
-		if resp == nil {
-			return "", ErrUnreachableRemoteProvider(err)
-		}
-		return "", ErrPost(err, "SMI Result", resp.StatusCode)
-	}
-	defer func() {
-		_ = resp.Body.Close()
-	}()
-
-	bdr, err := io.ReadAll(resp.Body)
-	if err != nil {
-		return "", ErrDataRead(err, "SMI Result")
-	}
-	if resp.StatusCode == http.StatusCreated {
-		l.Log.Info("results published to remote provider")
-		idMap := map[string]string{}
-		if err = json.Unmarshal(bdr, &idMap); err != nil {
-			return "", ErrUnmarshal(err, "idMap")
-		}
-		resultID, ok := idMap["id"]
-		if ok {
-			return resultID, nil
-		}
-		return "", nil
-	}
-	return "", ErrPost(err, string(bdr), resp.StatusCode)
+	return "", ErrGetToken(fmt.Errorf("PublishSmiResults requires a per-request token; global opt-token is no longer supported"))
 }
 
 // PersistEvent persists a user-initiated event to the remote provider.
@@ -4415,13 +4505,43 @@ func (l *RemoteProvider) ShareDesign(req *http.Request) (int, error) {
 		return http.StatusForbidden, ErrInvalidCapability("ShareDesigns", l.Name())
 	}
 
-	remoteProviderURL, _ := url.Parse(fmt.Sprintf("%s%s", l.RemoteProviderURL, ep))
-	bd, _ := io.ReadAll(req.Body)
 	defer func() {
 		_ = req.Body.Close()
 	}()
-	bf := bytes.NewBuffer(bd)
-	cReq, _ := http.NewRequest(http.MethodPost, remoteProviderURL.String(), bf)
+
+	rawURL := fmt.Sprintf("%s%s", l.RemoteProviderURL, ep)
+	remoteProviderURL, err := parseAbsoluteHTTPURL(rawURL)
+	if err != nil {
+		return http.StatusInternalServerError, ErrUrlParse(err)
+	}
+
+	bd, err := io.ReadAll(
+		io.LimitReader(req.Body, maxShareRequestBodySize+1),
+	)
+	if err != nil {
+		return http.StatusBadRequest, ErrDataRead(err, "Share Design Request Body")
+	}
+
+	if len(bd) > maxShareRequestBodySize {
+		return http.StatusRequestEntityTooLarge,
+			ErrShareDesign(fmt.Errorf("share design request body exceeds maximum allowed size of %d bytes", maxShareRequestBodySize))
+	}
+
+	bf := bytes.NewReader(bd)
+	outboundCtx, cancel := context.WithTimeout(req.Context(), shareRequestTimeout)
+	defer cancel()
+
+	cReq, err := http.NewRequestWithContext(
+		outboundCtx,
+		http.MethodPost,
+		remoteProviderURL.String(),
+		bf,
+	)
+	if err != nil {
+		return http.StatusInternalServerError,
+			ErrDoRequest(err, http.MethodPost, remoteProviderURL.String())
+	}
+
 	tokenString, err := l.GetToken(req)
 	if err != nil {
 		return http.StatusInternalServerError, err
@@ -4435,9 +4555,21 @@ func (l *RemoteProvider) ShareDesign(req *http.Request) (int, error) {
 		return http.StatusInternalServerError, ErrShareDesign(err)
 	}
 
+	if resp == nil {
+		return http.StatusInternalServerError,
+			ErrShareDesign(fmt.Errorf("remote provider returned an empty response"))
+	}
+
+	if resp.Body != nil {
+		defer func() {
+			_ = resp.Body.Close()
+		}()
+	}
+
 	if resp.StatusCode != http.StatusOK {
 		return resp.StatusCode, ErrShareDesign(fmt.Errorf("unable to share design"))
 	}
+
 	return resp.StatusCode, nil
 }
 
@@ -6312,7 +6444,12 @@ func (l *RemoteProvider) GetCredentialByID(token string, credentialID core.Uuid)
 	if err != nil {
 		return nil, http.StatusInternalServerError, ErrUrlParse(err)
 	}
-	cReq, err := http.NewRequest(http.MethodGet, remoteProviderURL.String(), nil)
+	// Connect and auto-registration read the linked credential while they
+	// hold the connection's machine, so a stalled provider must not hold it
+	// forever. The deadline stays active until the body has been read.
+	reqCtx, cancelReq := l.connectionRequestContext()
+	defer cancelReq()
+	cReq, err := http.NewRequestWithContext(reqCtx, http.MethodGet, remoteProviderURL.String(), nil)
 	if err != nil {
 		return nil, http.StatusInternalServerError, ErrFetch(err, "Credential", http.StatusInternalServerError)
 	}
@@ -6449,13 +6586,43 @@ func (l *RemoteProvider) ShareFilter(req *http.Request) (int, error) {
 		return http.StatusForbidden, ErrInvalidCapability("ShareFilters", l.Name())
 	}
 
-	remoteProviderURL, _ := url.Parse(fmt.Sprintf("%s%s", l.RemoteProviderURL, ep))
-	bd, _ := io.ReadAll(req.Body)
 	defer func() {
 		_ = req.Body.Close()
 	}()
-	bf := bytes.NewBuffer(bd)
-	cReq, _ := http.NewRequest(http.MethodPost, remoteProviderURL.String(), bf)
+
+	rawURL := fmt.Sprintf("%s%s", l.RemoteProviderURL, ep)
+	remoteProviderURL, err := parseAbsoluteHTTPURL(rawURL)
+	if err != nil {
+		return http.StatusInternalServerError, ErrUrlParse(err)
+	}
+
+	bd, err := io.ReadAll(
+		io.LimitReader(req.Body, maxShareRequestBodySize+1),
+	)
+	if err != nil {
+		return http.StatusBadRequest, ErrDataRead(err, "Share Filter Request Body")
+	}
+
+	if len(bd) > maxShareRequestBodySize {
+		return http.StatusRequestEntityTooLarge,
+			ErrShareFilter(fmt.Errorf("share filter request body exceeds maximum allowed size of %d bytes", maxShareRequestBodySize))
+	}
+
+	bf := bytes.NewReader(bd)
+	outboundCtx, cancel := context.WithTimeout(req.Context(), shareRequestTimeout)
+	defer cancel()
+
+	cReq, err := http.NewRequestWithContext(
+		outboundCtx,
+		http.MethodPost,
+		remoteProviderURL.String(),
+		bf,
+	)
+	if err != nil {
+		return http.StatusInternalServerError,
+			ErrDoRequest(err, http.MethodPost, remoteProviderURL.String())
+	}
+
 	tokenString, err := l.GetToken(req)
 	if err != nil {
 		return http.StatusInternalServerError, err
@@ -6463,12 +6630,27 @@ func (l *RemoteProvider) ShareFilter(req *http.Request) (int, error) {
 
 	resp, err := l.DoRequest(cReq, tokenString)
 	if err != nil {
+		if resp == nil {
+			return http.StatusInternalServerError, ErrUnreachableRemoteProvider(err)
+		}
 		return http.StatusInternalServerError, ErrShareFilter(err)
+	}
+
+	if resp == nil {
+		return http.StatusInternalServerError,
+			ErrShareFilter(fmt.Errorf("remote provider returned an empty response"))
+	}
+
+	if resp.Body != nil {
+		defer func() {
+			_ = resp.Body.Close()
+		}()
 	}
 
 	if resp.StatusCode != http.StatusOK {
 		return resp.StatusCode, ErrShareFilter(fmt.Errorf("unable to share filter"))
 	}
+
 	return resp.StatusCode, nil
 }
 
