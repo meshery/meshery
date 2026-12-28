@@ -103,3 +103,17 @@ func TestConnectionToStateMachineInstanceTracker_CompareAndDelete(t *testing.T) 
 		assert.False(t, ok)
 	})
 }
+
+func TestConnectionToStateMachineInstanceTracker_AddInitializesNilMap(t *testing.T) {
+	connID := core.Uuid(uuid.Must(uuid.NewV4()))
+	inst := &StateMachine{ID: connID}
+
+	var tracker ConnectionToStateMachineInstanceTracker
+	require.Nil(t, tracker.ConnectToInstanceMap)
+
+	tracker.Add(connID, inst)
+
+	got, ok := tracker.Get(connID)
+	require.True(t, ok)
+	assert.Same(t, inst, got)
+}
