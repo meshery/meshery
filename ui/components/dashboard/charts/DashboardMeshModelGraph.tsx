@@ -110,8 +110,8 @@ function MeshModelContructs() {
   );
 
   const queries = [modelsQuery, componentsQuery, relationshipsQuery, registrantsQuery];
-  const failed = queries.filter((query) => query.isError);
-  if (canViewRegistry && queries.some((query) => query.isLoading || query.isFetching)) {
+  const failed = queries.filter((query) => query.isError && query.data === undefined);
+  if (canViewRegistry && queries.some((query) => query.isFetching && query.data === undefined)) {
     return (
       <DashboardSection>
         <CircularProgress aria-label="Loading registry counts" />

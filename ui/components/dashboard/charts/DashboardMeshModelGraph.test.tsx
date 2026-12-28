@@ -56,16 +56,13 @@ vi.mock('@/rtk-query/meshModel', () => ({
     return getMeshModelsSpy(...args) ?? { data: { totalCount: modelsCount } };
   },
   useGetComponentsQuery: (...args: unknown[]) => {
-    getComponentsSpy(...args);
-    return { data: { totalCount: componentsCount } };
+    return getComponentsSpy(...args) ?? { data: { totalCount: componentsCount } };
   },
   useGetRelationshipsQuery: (...args: unknown[]) => {
-    getRelationshipsSpy(...args);
-    return { data: { totalCount: relationshipsCount } };
+    return getRelationshipsSpy(...args) ?? { data: { totalCount: relationshipsCount } };
   },
   useGetRegistrantsQuery: (...args: unknown[]) => {
-    getRegistrantsSpy(...args);
-    return { data: { totalCount: registrantsCount } };
+    return getRegistrantsSpy(...args) ?? { data: { totalCount: registrantsCount } };
   },
   useGetCategoriesSummary: (...args: unknown[]) => {
     getCategoriesSummarySpy(...args);
@@ -112,10 +109,8 @@ describe('DashboardMeshModelGraph', () => {
     categorySummary = { Networking: 5, Security: 3 };
   });
 
-  it.each([
-    { cache: 'without', data: undefined },
-    { cache: 'with', data: { totalCount: 7 } },
-  ])('shows loading during a models retry $cache cached data', async ({ data }) => {
+  it('shows loading while retrying a missing count', async () => {
+    const data = undefined;
     const refetch = vi.fn();
     getMeshModelsSpy.mockReturnValueOnce({ data, isError: true, error: { status: 503 }, refetch });
     const { rerender } = render(<MeshModelGraph />);
@@ -148,8 +143,36 @@ describe('DashboardMeshModelGraph', () => {
     );
   });
 
+  it('keeps cached counts after a background request fails', () => {
+    getMeshModelsSpy.mockReturnValueOnce({ data: { totalCount: 7 }, isError: true });
+    render(<MeshModelGraph />);
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    expect(bbChartSpy).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({ columns: expect.arrayContaining([['Models', 7]]) }),
+      }),
+    );
+  });
+
+  it('retries exactly the two failed requests', async () => {
+    const models = vi.fn();
+    const components = vi.fn();
+    const relationships = vi.fn();
+    const registrants = vi.fn();
+    getMeshModelsSpy.mockReturnValueOnce({ isError: true, refetch: models });
+    getComponentsSpy.mockReturnValueOnce({ data: { totalCount: 2 }, refetch: components });
+    getRelationshipsSpy.mockReturnValueOnce({ isError: true, refetch: relationships });
+    getRegistrantsSpy.mockReturnValueOnce({ data: { totalCount: 4 }, refetch: registrants });
+
+    render(<MeshModelGraph />);
+    await userEvent.click(screen.getByRole('button', { name: 'Retry' }));
+    expect(models).toHaveBeenCalledOnce();
+    expect(relationships).toHaveBeenCalledOnce();
+    expect(components).not.toHaveBeenCalled();
+    expect(registrants).not.toHaveBeenCalled();
+  });
   it('waits for the models count and accepts a successful zero', () => {
-    getMeshModelsSpy.mockReturnValueOnce({ isLoading: true });
+    getMeshModelsSpy.mockReturnValueOnce({ isFetching: true });
     const { rerender } = render(<MeshModelGraph />);
     expect(screen.getByLabelText('Loading registry counts')).toBeInTheDocument();
     modelsCount = 0;
