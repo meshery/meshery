@@ -164,6 +164,21 @@ describe('compatibilityAnalysisUtils', () => {
       expect(fix).toContain('target namespace may be missing or unauthorized');
     });
 
+    it.each([
+      'exceeded quota: compute-quota, requested: limits.cpu=2, used: limits.cpu=4, limited: limits.cpu=4',
+      'minimum cpu usage per Container is 100m, but request is 50m',
+    ])(
+      'keeps namespace guidance when the default namespace fallback rejects with "%s"',
+      (reason) => {
+        const fix = generatePossibleFix(
+          `[Status Code: 403] namespace "staging" declared by this design does not exist on the cluster, so the dry-run was retried and rejected in namespace "default": pods "web" is forbidden: ${reason}`,
+          'Pod',
+          'prod-cluster',
+        );
+        expect(fix).toContain('target namespace may be missing or unauthorized');
+      },
+    );
+
     it('detects immutable field errors before namespace/forbidden check', () => {
       const fix = generatePossibleFix(
         'forbidden: field is immutable: spec.clusterIP',
