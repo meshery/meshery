@@ -452,7 +452,10 @@ const MesheryAdapterPlayComponent: React.FC<MesheryAdapterPlayComponentProps> = 
       notify({ message: 'Adapter pinged!', event_type: EVENT_TYPES.SUCCESS });
     } catch (err) {
       updateProgress({ showProgress: false });
-      handleError('Could not ping adapter.')(err);
+      notify({
+        message: formatApiError(err, 'Could not ping adapter.').message,
+        event_type: EVENT_TYPES.ERROR,
+      });
     }
   };
 
