@@ -82,11 +82,18 @@ func TestCertManagerIssuerIngressAnnotationLifecycle(t *testing.T) {
 				assertIngressAnnotation(t, rewritten, ingressID, ingressSiblingAnnotation, ingressSiblingAnnotationValue)
 
 				deleted := rewritten
-				markRelationshipDeleted(t, &deleted, relID)
+				markRelationshipDeleted(t, &deleted, issuerID, ingressID)
 				cleaned := evaluateCertManagerDesign(t, deleted, registered)
 				assertIngressAnnotationAbsent(t, cleaned, ingressID, tc.annotationKey)
 				assertIngressAnnotationAbsent(t, cleaned, ingressID, tc.otherKey)
 				assertIngressAnnotation(t, cleaned, ingressID, ingressSiblingAnnotation, ingressSiblingAnnotationValue)
+				assertNoLiveIssuerIngressRelationship(t, cleaned, issuerID, ingressID)
+
+				reevaluated := evaluateCertManagerDesign(t, cleaned, registered)
+				assertIngressAnnotationAbsent(t, reevaluated, ingressID, tc.annotationKey)
+				assertIngressAnnotationAbsent(t, reevaluated, ingressID, tc.otherKey)
+				assertIngressAnnotation(t, reevaluated, ingressID, ingressSiblingAnnotation, ingressSiblingAnnotationValue)
+				assertNoLiveIssuerIngressRelationship(t, reevaluated, issuerID, ingressID)
 			})
 		}
 	}
@@ -213,15 +220,30 @@ func renameComponent(t *testing.T, design *pattern.PatternFile, id uuid.UUID, na
 	comp.DisplayName = name
 }
 
-func markRelationshipDeleted(t *testing.T, design *pattern.PatternFile, id uuid.UUID) {
+func markRelationshipDeleted(t *testing.T, design *pattern.PatternFile, fromID, toID uuid.UUID) {
 	t.Helper()
+	marked := 0
 	for _, rel := range design.Relationships {
-		if rel.ID == id {
+		if fromComponentID(rel) == fromID.String() && toComponentID(rel) == toID.String() {
 			setRelStatus(rel, StatusDeleted)
-			return
+			marked++
 		}
 	}
-	t.Fatalf("relationship %s missing after evaluation", id)
+	if marked == 0 {
+		t.Fatalf("no Issuer/Ingress relationship found for %s -> %s", fromID, toID)
+	}
+}
+
+func assertNoLiveIssuerIngressRelationship(t *testing.T, design pattern.PatternFile, fromID, toID uuid.UUID) {
+	t.Helper()
+	for _, rel := range design.Relationships {
+		if getRelStatus(rel) == StatusDeleted {
+			continue
+		}
+		if fromComponentID(rel) == fromID.String() && toComponentID(rel) == toID.String() {
+			t.Fatalf("expected deleted issuer edge to stay gone, found relationship %s with status %s", rel.ID, getRelStatus(rel))
+		}
+	}
 }
 
 func ingressAnnotations(t *testing.T, design pattern.PatternFile, ingressID uuid.UUID) map[string]interface{} {

@@ -680,6 +680,70 @@ func relationshipAlreadyExists(design *pattern.PatternFile, rel *relationship.Re
 	return false
 }
 
+// deletedRelationshipCoversIdentified reports whether a relationship already
+// marked deleted connects the same endpoints as a newly identified one.
+// Identification runs before reverse cleanup, and relationshipAlreadyExists
+// ignores deleted relationships, so without this check discovery recreates the
+// edge the user just removed.
+func deletedRelationshipCoversIdentified(design *pattern.PatternFile, identified *relationship.RelationshipDefinition) bool {
+	if design == nil || identified == nil {
+		return false
+	}
+	fromIDs, toIDs := relationshipEndpointIDs(identified)
+	if len(fromIDs) == 0 || len(toIDs) == 0 {
+		return false
+	}
+	for _, existing := range design.Relationships {
+		if getRelStatus(existing) != StatusDeleted {
+			continue
+		}
+		if !sameRelationshipIdentifier(existing, identified) {
+			continue
+		}
+		existingFrom, existingTo := relationshipEndpointIDs(existing)
+		if sameStringSet(existingFrom, fromIDs) && sameStringSet(existingTo, toIDs) {
+			return true
+		}
+	}
+	return false
+}
+
+func relationshipEndpointIDs(rel *relationship.RelationshipDefinition) (fromIDs, toIDs []string) {
+	if rel == nil || rel.Selectors == nil {
+		return nil, nil
+	}
+	for _, ss := range *rel.Selectors {
+		for _, item := range ss.Allow.From {
+			if id := selectorItemID(item); id != "" {
+				fromIDs = append(fromIDs, id)
+			}
+		}
+		for _, item := range ss.Allow.To {
+			if id := selectorItemID(item); id != "" {
+				toIDs = append(toIDs, id)
+			}
+		}
+	}
+	return fromIDs, toIDs
+}
+
+func sameStringSet(a, b []string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	counts := make(map[string]int, len(a))
+	for _, value := range a {
+		counts[value]++
+	}
+	for _, value := range b {
+		if counts[value] == 0 {
+			return false
+		}
+		counts[value]--
+	}
+	return true
+}
+
 // matchValues checks if two values match according to a strategy.
 func matchValues(fromValue, toValue interface{}, strategy string) bool {
 	switch strategy {
