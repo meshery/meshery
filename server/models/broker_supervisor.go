@@ -200,10 +200,8 @@ func (mch *MesheryControllersHelper) startBrokerStartupRetryLocked(lifecycle con
 	mch.ownershipMu.Lock()
 	contextID := mch.inFlightMeshsyncContextID
 	if pending := mch.brokerStartupRetry; pending != nil {
-		if pending.contextID == "" || pending.contextID == contextID {
-			pending.contextID = contextID
-			pending.attach = attach
-		}
+		pending.contextID = contextID
+		pending.attach = attach
 		mch.ownershipMu.Unlock()
 		return
 	}
