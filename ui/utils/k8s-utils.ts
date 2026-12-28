@@ -187,7 +187,7 @@ export function parseRam(value) {
 // A Kubernetes quantity: an optionally signed decimal number (which may have a
 // fractional part, e.g. "1.5Gi" or "+1Gi"), then an exponent ("1.5e9"), a binary or decimal suffix
 // ("Ki", "k", "M"), or the milli suffix ("m").
-const QUANTITY_PATTERN = /^([+-]?(?:\d+(?:\.\d*)?|\.\d+))(?:([eE][+-]?\d+)|([KMGTPEk])(i)?|(m))?$/;
+const QUANTITY_PATTERN = /^([+-]?(?:\d+(?:\.\d*)?|\.\d+))(?:([eE][+-]?\d+)|([KMGTPEBk])(i)?|(m))?$/;
 
 function parseUnitsOfBytes(value) {
   const result = parseQuantityBytes(value);
@@ -321,6 +321,7 @@ export const getStatus = (status) => {
     return false;
   }
 };
+
 /**
  * Formats a Kubernetes memory quantity (e.g. "16284032Ki", "512Mi", or a plain
  * byte count) as GiB with two decimal places. Missing or invalid values are
@@ -328,7 +329,7 @@ export const getStatus = (status) => {
  */
 export function formatMemoryGiB(memory?: string | null): string {
   const quantity = memory?.trim();
-  if (!quantity || !QUANTITY_PATTERN.test(quantity)) {
+  if (!quantity || quantity.endsWith('B') || !QUANTITY_PATTERN.test(quantity)) {
     return 'N/A';
   }
   const bytes = parseQuantityBytes(quantity);

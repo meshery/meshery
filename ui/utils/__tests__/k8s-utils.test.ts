@@ -208,6 +208,7 @@ describe('parseDiskSpace / parseRam (parseUnitsOfBytes)', () => {
   it('parses lowercase k decimal-suffix bytes', () => {
     expect(parseRam('16777217k')).toBe(16_777_217_000);
     expect(parseRam('1k')).toBe(1000);
+    expect(parseRam('1B')).toBe(1);
   });
 
   it('parses binary-suffix bytes', () => {
@@ -439,6 +440,7 @@ describe('getStatus', () => {
     vi.restoreAllMocks();
   });
 });
+
 describe('formatMemoryGiB', () => {
   it('formats Ki quantities as GiB', () => {
     expect(formatMemoryGiB('16284032Ki')).toBe('15.53 GiB');
