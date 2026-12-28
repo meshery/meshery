@@ -75,15 +75,27 @@ describe('PerformanceForm Additional Options', () => {
     const StatefulForm = () => {
       const [additionalOptions, setOptions] = useState(options);
       const handleChange = createPerformanceFormChangeHandler({
+        setProfileName: vi.fn(),
+        setMeshName: vi.fn(),
+        setC: vi.fn(),
+        setQps: vi.fn(),
+        setHeaders: vi.fn(),
+        setCookies: vi.fn(),
+        setContentType: vi.fn(),
+        setReqBody: vi.fn(),
+        setLoadGenerator: vi.fn(),
+        setUrl: vi.fn(),
+        setCaCertificate: vi.fn(),
         setAdditionalOptions: (value: string) => {
           setAdditionalOptions(value);
           setOptions(value);
         },
         setJsonError,
         setDisableTest: vi.fn(),
+        setUrlError: vi.fn(),
         url: 'http://example.com',
         additionalOptions,
-      } as unknown as Parameters<typeof createPerformanceFormChangeHandler>[0]);
+      });
       return <TestForm additionalOptions={additionalOptions} handleChange={handleChange} />;
     };
     render(<StatefulForm />);
