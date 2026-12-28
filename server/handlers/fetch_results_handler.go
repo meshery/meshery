@@ -30,7 +30,7 @@ func (h *Handler) FetchResultsHandler(w http.ResponseWriter, req *http.Request, 
 	}
 	q := req.Form
 
-	if p == nil {
+	if isNilProvider(p) {
 		writeJSONError(w, "provider not initialized", http.StatusInternalServerError)
 		return
 	}
@@ -69,7 +69,7 @@ func (h *Handler) FetchAllResultsHandler(w http.ResponseWriter, req *http.Reques
 	}
 	q := req.Form
 
-	if p == nil {
+	if isNilProvider(p) {
 		writeJSONError(w, "provider not initialized", http.StatusInternalServerError)
 		return
 	}
@@ -119,7 +119,7 @@ func (h *Handler) GetResultHandler(w http.ResponseWriter, req *http.Request, _ *
 		return
 	}
 
-	if p == nil {
+	if isNilProvider(p) {
 		writeJSONError(w, "provider not initialized", http.StatusInternalServerError)
 		return
 	}
@@ -191,7 +191,7 @@ func (h *Handler) FetchSmiResultsHandler(w http.ResponseWriter, req *http.Reques
 	}
 	q := req.Form
 
-	if p == nil {
+	if isNilProvider(p) {
 		writeJSONError(w, "provider not initialized", http.StatusInternalServerError)
 		return
 	}
@@ -220,7 +220,7 @@ func (h *Handler) FetchSingleSmiResultHandler(w http.ResponseWriter, req *http.R
 	}
 	q := req.Form
 
-	if p == nil {
+	if isNilProvider(p) {
 		writeJSONError(w, "provider not initialized", http.StatusInternalServerError)
 		return
 	}

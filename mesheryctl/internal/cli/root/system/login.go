@@ -15,14 +15,18 @@
 package system
 
 import (
+	"crypto/tls"
 	stderrors "errors"
 	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"net/url"
 
 	mesheryctlflags "github.com/meshery/meshery/mesheryctl/internal/cli/pkg/flags"
 	"github.com/meshery/meshery/mesheryctl/internal/cli/root/config"
 	"github.com/meshery/meshery/mesheryctl/pkg/utils"
 	meshkitErrors "github.com/meshery/meshkit/errors"
-	"github.com/pkg/errors"
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
 )
@@ -74,15 +78,6 @@ mesheryctl system login -p Meshery
 			return ErrGetCurrentContext(err)
 		}
 
-		isRunning, err := utils.IsMesheryRunning(currCtx)
-		if err != nil {
-			return utils.ErrMesheryCheckRunningStatus(err)
-		}
-
-		if !isRunning {
-			return utils.ErrMesheryServerNotRunning(currCtx.GetPlatform())
-		}
-
 		var tokenData []byte
 		if systemLoginFlags.Provider != "" {
 			var provider = systemLoginFlags.Provider
@@ -100,7 +95,21 @@ mesheryctl system login -p Meshery
 			if stderrors.As(err, &structured) {
 				return err
 			}
-			return errors.Wrap(err, "authentication failed: Unable to reach Meshery Server. Verify system readiness with `mesheryctl system check`.")
+			var transportErr *url.Error
+			if stderrors.As(err, &transportErr) {
+				// A malformed endpoint or provider URL never reached the network.
+				// Report only the cause, because the URL can hold a password.
+				if transportErr.Op == "parse" {
+					return utils.ErrParsingUrl(transportErr.Err)
+				}
+				// Only a failed connection means the server could not be reached.
+				// Other request errors, such as a malformed redirect from a
+				// reachable server, are returned as they are.
+				if isConnectionFailure(transportErr.Err) {
+					return ErrLoginEndpoint(err, currCtx.GetEndpoint())
+				}
+			}
+			return err
 		}
 
 		token, err := utils.EnsureContextToken(mctlCfg, mctlCfg.GetCurrentContextName())
@@ -115,6 +124,21 @@ mesheryctl system login -p Meshery
 		utils.Log.Info("authenticated")
 		return nil
 	},
+}
+
+// isConnectionFailure reports whether a request error means no answer came back
+// from the server: a network failure, a connection closed before the response,
+// a failed TLS handshake, or an https endpoint served over plain HTTP.
+func isConnectionFailure(err error) bool {
+	var netErr net.Error
+	var certErr *tls.CertificateVerificationError
+	var recordErr tls.RecordHeaderError
+	return stderrors.As(err, &netErr) ||
+		stderrors.Is(err, io.EOF) ||
+		stderrors.Is(err, io.ErrUnexpectedEOF) ||
+		stderrors.Is(err, http.ErrSchemeMismatch) ||
+		stderrors.As(err, &certErr) ||
+		stderrors.As(err, &recordErr)
 }
 
 func init() {

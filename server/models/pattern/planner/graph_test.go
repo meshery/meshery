@@ -19,7 +19,7 @@ func TestGraph_DetectCycle(t *testing.T) {
 		want   bool
 	}{
 		{
-			name: "Cycle does not exists when the graph is disconnected",
+			name: "Cycle does not exist when the graph is disconnected",
 			fields: fields{
 				Nodes: map[string]*Node{
 					"1": {},
@@ -32,7 +32,7 @@ func TestGraph_DetectCycle(t *testing.T) {
 			want: false,
 		},
 		{
-			name: "Cycle does not exists when the graph is connected",
+			name: "Cycle does not exist when the graph is connected",
 			fields: fields{
 				Nodes: map[string]*Node{
 					"1": {},

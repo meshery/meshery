@@ -790,11 +790,7 @@ func (h *Handler) GetMesheryPatternsHandler(
 	_ *models.User,
 	provider models.Provider,
 ) {
-	if provider == nil {
-		if h.log != nil {
-			h.log.Error(ErrNilProvider())
-		}
-		writeMeshkitError(rw, ErrNilProvider(), http.StatusInternalServerError)
+	if !h.requireProvider(rw, provider) {
 		return
 	}
 
@@ -864,11 +860,7 @@ func (h *Handler) GetCatalogMesheryPatternsHandler(
 	_ *models.User,
 	provider models.Provider,
 ) {
-	if provider == nil {
-		if h.log != nil {
-			h.log.Error(ErrNilProvider())
-		}
-		writeMeshkitError(rw, ErrNilProvider(), http.StatusInternalServerError)
+	if !h.requireProvider(rw, provider) {
 		return
 	}
 
@@ -914,11 +906,7 @@ func (h *Handler) DeleteMesheryPatternHandler(
 		writeJSONError(rw, "user unauthorized", http.StatusUnauthorized)
 		return
 	}
-	if provider == nil {
-		if h.log != nil {
-			h.log.Error(ErrNilProvider())
-		}
-		writeMeshkitError(rw, ErrNilProvider(), http.StatusInternalServerError)
+	if !h.requireProvider(rw, provider) {
 		return
 	}
 
@@ -1022,11 +1010,7 @@ func (h *Handler) DownloadMesheryPatternHandler(
 		writeJSONError(rw, "user unauthorized", http.StatusUnauthorized)
 		return
 	}
-	if provider == nil {
-		if h.log != nil {
-			h.log.Error(ErrNilProvider())
-		}
-		writeMeshkitError(rw, ErrNilProvider(), http.StatusInternalServerError)
+	if !h.requireProvider(rw, provider) {
 		return
 	}
 
@@ -1507,11 +1491,7 @@ func (h *Handler) CloneMesheryPatternHandler(
 	user *models.User,
 	provider models.Provider,
 ) {
-	if provider == nil {
-		if h.log != nil {
-			h.log.Error(ErrNilProvider())
-		}
-		writeMeshkitError(rw, ErrNilProvider(), http.StatusInternalServerError)
+	if !h.requireProvider(rw, provider) {
 		return
 	}
 
@@ -1677,11 +1657,7 @@ func (h *Handler) PublishCatalogPatternHandler(
 		writeJSONError(rw, "user unauthorized", http.StatusUnauthorized)
 		return
 	}
-	if provider == nil {
-		if h.log != nil {
-			h.log.Error(ErrNilProvider())
-		}
-		writeMeshkitError(rw, ErrNilProvider(), http.StatusInternalServerError)
+	if !h.requireProvider(rw, provider) {
 		return
 	}
 
@@ -1784,11 +1760,7 @@ func (h *Handler) UnPublishCatalogPatternHandler(
 		writeJSONError(rw, "user unauthorized", http.StatusUnauthorized)
 		return
 	}
-	if provider == nil {
-		if h.log != nil {
-			h.log.Error(ErrNilProvider())
-		}
-		writeMeshkitError(rw, ErrNilProvider(), http.StatusInternalServerError)
+	if !h.requireProvider(rw, provider) {
 		return
 	}
 
@@ -1895,11 +1867,7 @@ func (h *Handler) DeleteMultiMesheryPatternsHandler(
 		writeJSONError(rw, "user unauthorized", http.StatusUnauthorized)
 		return
 	}
-	if provider == nil {
-		if h != nil && h.log != nil {
-			h.log.Error(ErrNilProvider())
-		}
-		writeMeshkitError(rw, ErrNilProvider(), http.StatusInternalServerError)
+	if !h.requireProvider(rw, provider) {
 		return
 	}
 
@@ -2004,11 +1972,7 @@ func (h *Handler) GetMesheryPatternHandler(
 		writeJSONError(rw, "user unauthorized", http.StatusUnauthorized)
 		return
 	}
-	if provider == nil {
-		if h.log != nil {
-			h.log.Error(ErrNilProvider())
-		}
-		writeMeshkitError(rw, ErrNilProvider(), http.StatusInternalServerError)
+	if !h.requireProvider(rw, provider) {
 		return
 	}
 
@@ -2228,11 +2192,7 @@ func (h *Handler) handlePatternUpdate(
 		writeJSONError(rw, "user unauthorized", http.StatusUnauthorized)
 		return
 	}
-	if provider == nil {
-		if h.log != nil {
-			h.log.Error(ErrNilProvider())
-		}
-		writeMeshkitError(rw, ErrNilProvider(), http.StatusInternalServerError)
+	if !h.requireProvider(rw, provider) {
 		return
 	}
 
@@ -2480,11 +2440,7 @@ func (h *Handler) GetMesheryPatternSourceHandler(
 		writeJSONError(rw, "user unauthorized", http.StatusUnauthorized)
 		return
 	}
-	if provider == nil {
-		if h.log != nil {
-			h.log.Error(ErrNilProvider())
-		}
-		writeMeshkitError(rw, ErrNilProvider(), http.StatusInternalServerError)
+	if !h.requireProvider(rw, provider) {
 		return
 	}
 

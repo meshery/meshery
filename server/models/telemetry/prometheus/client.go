@@ -91,6 +91,24 @@ func StatusCode(err error) int {
 	return 0
 }
 
+// QueryError returns the message Prometheus gave for rejecting a query, or nil
+// when err is any other failure, such as a 400 from a proxy or TLS listener.
+func QueryError(err error) error {
+	var apiErr *apiError
+	if !errors.As(err, &apiErr) || (apiErr.StatusCode != http.StatusBadRequest && apiErr.StatusCode != http.StatusUnprocessableEntity) {
+		return nil
+	}
+	var resp struct {
+		Status    string `json:"status"`
+		ErrorType string `json:"errorType"`
+		Error     string `json:"error"`
+	}
+	if json.Unmarshal([]byte(apiErr.Body), &resp) != nil || resp.Status != "error" || resp.ErrorType == "" || resp.Error == "" {
+		return nil
+	}
+	return errors.New(resp.Error)
+}
+
 // do issues a request against the Prometheus API and returns the response body.
 // Non-2xx responses are surfaced as *apiError carrying the status and a trimmed body.
 func (c *Client) do(ctx context.Context, method, path string, query url.Values) ([]byte, error) {

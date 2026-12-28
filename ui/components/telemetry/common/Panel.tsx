@@ -143,7 +143,12 @@ const Panel: React.FC<PanelProps> = ({ panel, series, loading, error, showDataOn
   } else {
     body = (
       <ChartFill>
-        <TimeSeriesChart series={series} unit={panel.unit} filled={FILLED_TYPES.has(panel.type)} />
+        <TimeSeriesChart
+          series={series}
+          unit={panel.unit}
+          filled={FILLED_TYPES.has(panel.type)}
+          bar={panel.type === 'bar'}
+        />
       </ChartFill>
     );
   }

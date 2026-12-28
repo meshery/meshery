@@ -266,6 +266,22 @@ describe('WorkspaceDataTable column wiring', () => {
     return { columns, ownerCell };
   };
 
+  it('names the Environments information button', () => {
+    const { columns } = renderWithRow(WORKSPACE_ROW);
+    const column = columns.find((item: { name: string }) => item.name === 'environments');
+    render(
+      <SistentThemeProvider initialMode="light">
+        <table>
+          <thead>
+            <tr>{column.options.customHeadRender(column)}</tr>
+          </thead>
+        </table>
+      </SistentThemeProvider>,
+    );
+
+    expect(screen.getByRole('button', { name: 'About environments' })).toBeInTheDocument();
+  });
+
   it('names every column after a field of the camelCase workspace row', () => {
     const { columns } = renderWithRow(WORKSPACE_ROW);
     expect(columns.map((c: any) => c.name)).toEqual([

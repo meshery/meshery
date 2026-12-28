@@ -219,19 +219,17 @@ function FiltersGrid({
             <GridNoTextStyles align="center" color="textSecondary">
               No Filters Found
             </GridNoTextStyles>
-            <div style={{ marginRight: '2rem' }}>
-              <Button
-                variant="contained"
-                color="primary"
-                permissionKey={Keys.CatalogManagementImportFilter}
-                size="large"
-                // @ts-ignore
-                onClick={handleUploadImport}
-              >
-                <GridAddIconStyles />
-                Import Filter
-              </Button>
-            </div>
+            <Button
+              variant="contained"
+              color="primary"
+              permissionKey={Keys.CatalogManagementImportFilter}
+              size="large"
+              // @ts-ignore
+              onClick={handleUploadImport}
+            >
+              <GridAddIconStyles />
+              Import Filter
+            </Button>
           </GridNoContainerStyles>
         </GridNoPapperStyles>
       )}

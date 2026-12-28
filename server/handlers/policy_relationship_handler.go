@@ -1001,11 +1001,7 @@ func (h *Handler) EvaluateRelationshipPolicy(
 		writeJSONError(rw, "user unauthorized", http.StatusUnauthorized)
 		return
 	}
-	if provider == nil {
-		if h.log != nil {
-			h.log.Error(ErrNilProvider())
-		}
-		writeMeshkitError(rw, ErrNilProvider(), http.StatusInternalServerError)
+	if !h.requireProvider(rw, provider) {
 		return
 	}
 
@@ -1122,7 +1118,7 @@ func (h *Handler) EvaluateRelationshipPolicy(
 			evalRespChan,
 			evalErrChan,
 		)
-		if published.err != nil || provider == nil {
+		if published.err != nil || isNilProvider(provider) {
 			return
 		}
 

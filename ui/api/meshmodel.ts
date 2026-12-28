@@ -38,7 +38,8 @@ export async function getComponentFromModelApi(model, pageSize = 'all', trim = t
 }
 
 export async function getDuplicateModels(model, version) {
-  return await promisifiedDataFetch(`${REGISTRY_MODELS_ENDPOINT}/${model}?version=${version}`);
+  const query = new URLSearchParams({ version }).toString();
+  return await promisifiedDataFetch(`${REGISTRY_MODELS_ENDPOINT}/${model}?${query}`);
 }
 
 export async function getDuplicateComponents(componentKind, apiVersion, modelName) {
@@ -56,9 +57,12 @@ export async function getVersionedComponentFromModel(
   pageSize = 'all',
   trim = true,
 ) {
-  return await promisifiedDataFetch(
-    `${REGISTRY_MODELS_ENDPOINT}/${model}/components?version=${version}&pagesize=${pageSize}&trim=${trim}`,
-  );
+  const query = new URLSearchParams({
+    version,
+    pagesize: `${pageSize}`,
+    trim: `${trim}`,
+  }).toString();
+  return await promisifiedDataFetch(`${REGISTRY_MODELS_ENDPOINT}/${model}/components?${query}`);
 }
 
 export async function getComponentsDetail(page) {
@@ -70,15 +74,17 @@ export async function getRelationshipsDetail(page) {
 }
 
 export async function getMeshModelComponent(model, component, version, apiVersion) {
-  const versionQueryString = !version ? '' : `?version=${version}`;
-  const apiVersionQueryString = !apiVersion
-    ? ''
-    : !version
-      ? `?apiVersion=${apiVersion}`
-      : `&apiVersion=${apiVersion}`;
+  const params = new URLSearchParams();
+  if (version) {
+    params.append('version', version);
+  }
+  if (apiVersion) {
+    params.append('apiVersion', apiVersion);
+  }
+  const query = params.toString();
 
   return promisifiedDataFetch(
-    `${REGISTRY_MODELS_ENDPOINT}/${model}/components/${component}${versionQueryString}${apiVersionQueryString}`,
+    `${REGISTRY_MODELS_ENDPOINT}/${model}/components/${component}${query ? `?${query}` : ''}`,
   );
 }
 

@@ -204,17 +204,9 @@ export const useNodeTableConfig = (
         name: 'status.attribute',
         label: 'Conditions',
         options: {
-          sort: true,
-          sortThirdClickReset: true,
-          customHeadRender: function CustomHead({ index, ...column }, sortColumn, columnMeta) {
-            return (
-              <SortableTableCell
-                index={index}
-                columnData={column}
-                columnMeta={columnMeta}
-                onSort={() => sortColumn(index)}
-              />
-            );
+          sort: false,
+          customHeadRender: function CustomHead({ ...column }) {
+            return <DefaultTableCell columnData={column} />;
           },
           customBodyRender: function CustomBody(val) {
             let status = getStatus(val);
