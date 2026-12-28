@@ -228,7 +228,8 @@ func (h *Handler) ProcessConnectionRegistration(w http.ResponseWriter, req *http
 
 // registrationEventToConnectionPayload converts the schemas wire event into the
 // internal payload the connection state machines consume
-// (machines/*/register.go casts the event data to connections.ConnectionPayload).
+// (machines.DefaultRegisterAction and machines.HealthCheckedConnectAction cast
+// the event data to connections.ConnectionPayload).
 // The two shapes share the same wire fields; only the Go types differ.
 func registrationEventToConnectionPayload(event *connectionv1beta3.ConnectionRegistrationEvent) connections.ConnectionPayload {
 	payload := connections.ConnectionPayload{
@@ -271,7 +272,8 @@ func (h *Handler) handleProcessTermination(w http.ResponseWriter, req *http.Requ
 // CancelConnectionRegister discards the in-progress registration state machine
 // tracked by the {registrationId} path parameter
 // (DELETE /api/integrations/connections/register/{registrationId}). Idempotent:
-// unknown ids are ignored. Nothing is persisted for the abandoned process.
+// unknown ids are ignored. It only ends the in-memory process: a connection
+// already registered stays stored, as after a register without connect.
 func (h *Handler) CancelConnectionRegister(w http.ResponseWriter, req *http.Request, _ *models.Preference, _ *models.User, _ models.Provider) {
 	rawID, ok := h.requirePathUUID(w, req, "registrationId")
 	if !ok {
@@ -471,8 +473,10 @@ func (h *Handler) GetConnections(w http.ResponseWriter, req *http.Request, prefO
 
 	err := req.ParseForm()
 	if err != nil {
-		h.log.Error(ErrGetConnections(err))
-		writeMeshkitError(w, ErrGetConnections(err), http.StatusInternalServerError)
+		if h.log != nil {
+			h.log.Error(ErrParseForm(err))
+		}
+		writeMeshkitError(w, ErrParseForm(err), http.StatusBadRequest)
 		return
 	}
 
@@ -499,14 +503,18 @@ func (h *Handler) GetConnections(w http.ResponseWriter, req *http.Request, prefO
 	obj := "connections"
 
 	if err != nil {
-		h.log.Error(err)
-		h.log.Error(ErrQueryGet(obj))
+		if h.log != nil {
+			h.log.Error(err)
+			h.log.Error(ErrQueryGet(obj))
+		}
 		writeMeshkitError(w, ErrQueryGet(obj), http.StatusInternalServerError)
 		return
 	}
 
 	if err := json.NewEncoder(w).Encode(connectionsPage); err != nil {
-		h.log.Error(models.ErrEncoding(err, obj))
+		if h.log != nil {
+			h.log.Error(models.ErrEncoding(err, obj))
+		}
 		writeMeshkitError(w, models.ErrEncoding(err, obj), http.StatusInternalServerError)
 		return
 	}

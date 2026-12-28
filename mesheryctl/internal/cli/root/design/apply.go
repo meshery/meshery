@@ -36,6 +36,7 @@ import (
 
 var (
 	skipSave        bool // skip saving a design
+	skipValidation  bool // skip server-side validation of the design
 	designFile      string
 	designApplyOpts designDeployOptions
 )
@@ -97,7 +98,12 @@ func runApply(newSpinner func(string) applySpinner) func(*cobra.Command, []strin
 			return err
 		}
 
-		deployURL := designApplyOpts.applyQueryParams(mctlCfg.GetBaseMesheryURL() + "/api/pattern/deploy")
+		// By default, the CLI relies on the server to validate component configuration.
+		deployURL := mctlCfg.GetBaseMesheryURL() + "/api/pattern/deploy"
+		if !skipValidation {
+			deployURL += "?verify=true"
+		}
+		deployURL = designApplyOpts.applyQueryParams(deployURL)
 		patternURL := mctlCfg.GetBaseMesheryURL() + "/api/pattern"
 
 		// pattern name has been passed
@@ -209,7 +215,7 @@ func runApply(newSpinner func(string) applySpinner) func(*cobra.Command, []strin
 		s := newSpinner(spinnerMsg)
 		body, statusCode, err := requestDesignDeployment(req, s)
 		if err != nil {
-			return err
+			return designDeployRequestError(err, skipValidation)
 		}
 
 		if statusCode == http.StatusOK {
@@ -264,5 +270,6 @@ func multiplePatternsConfirmation(profiles []models.MesheryPattern) (int, error)
 func init() {
 	applyCmd.Flags().StringVarP(&file, "file", "f", "", "Path to design file")
 	applyCmd.Flags().BoolVarP(&skipSave, "skip-save", "", false, "Skip saving a design")
+	applyCmd.Flags().BoolVarP(&skipValidation, "skip-validation", "", false, "Skip server-side validation of the design before deploying")
 	designApplyOpts.registerFlags(applyCmd)
 }

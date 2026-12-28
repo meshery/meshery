@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"strings"
 
 	"github.com/gorilla/mux"
 	"github.com/meshery/meshery/server/helpers"
@@ -31,7 +32,7 @@ func (h *Handler) GetMeshmodelRelationshipByName(rw http.ResponseWriter, r *http
 	order, sort = sanitizeRegistryOrder(order, sort, relationshipOrderColumns)
 	entities, count, _, err := h.registryManager.GetEntities(&regv1alpha3.RelationshipFilter{
 		Version:   r.URL.Query().Get("version"),
-		Kind:      name,
+		Kind:      strings.ToLower(name),
 		ModelName: typ,
 		Greedy:    greedy,
 		Limit:     limit,
@@ -84,9 +85,9 @@ func (h *Handler) GetAllMeshmodelRelationships(rw http.ResponseWriter, r *http.R
 		Offset:           offset,
 		OrderOn:          order,
 		Sort:             sort,
-		Kind:             r.URL.Query().Get("kind"),
-		SubType:          r.URL.Query().Get("subType"),
-		RelationshipType: r.URL.Query().Get("type"),
+		Kind:             strings.ToLower(r.URL.Query().Get("kind")),
+		SubType:          strings.ToLower(r.URL.Query().Get("subType")),
+		RelationshipType: strings.ToLower(r.URL.Query().Get("type")),
 	})
 	if err != nil {
 		wrappedErr := ErrGetMeshModels(err)
@@ -193,6 +194,7 @@ func (h *Handler) RegisterMeshmodelRelationships(rw http.ResponseWriter, r *http
 		r.ModelId = &registeredModel.ID
 		r.Model = registeredModel.ToReference()
 		r.Model.ID = registeredModel.ID
+		models.NormalizeRelationshipCase(&r)
 		isRegistranError, isModelError, registrationErr = h.registryManager.RegisterEntity(cc.Connection, &r)
 		helpers.HandleError(registry.RegistrantHostToV1beta1(cc.Connection), &r, registrationErr, isModelError, isRegistranError)
 	}

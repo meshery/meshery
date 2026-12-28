@@ -61,10 +61,6 @@ func (o *designDeployOptions) waitTimeoutSupplied(cmd *cobra.Command) bool {
 	return o.WaitTimeout != ""
 }
 
-func (o *designDeployOptions) anySet(cmd *cobra.Command) bool {
-	return o.Wait || o.waitTimeoutSupplied(cmd) || o.DryRun
-}
-
 func (o *designDeployOptions) validate(cmd *cobra.Command) error {
 	timeoutSet := o.waitTimeoutSupplied(cmd)
 	trimmedWaitTimeout := strings.TrimSpace(o.WaitTimeout)
@@ -107,7 +103,11 @@ func (o *designDeployOptions) applyQueryParams(baseURL string) string {
 	if len(params) == 0 {
 		return baseURL
 	}
-	return baseURL + "?" + params.Encode()
+	sep := "?"
+	if strings.Contains(baseURL, "?") {
+		sep = "&"
+	}
+	return baseURL + sep + params.Encode()
 }
 
 // checkWaitResponse inspects the HTTP 200 JSON payload returned by

@@ -32,8 +32,8 @@ When a connection has been discovered, it will be listed in the MeshSync browser
 
 ### State: Registered
 
-The connection in this state has been verified for its use and reachability but is not yet being used. Almost all reachable connections will auto transition to Registered state from [Discovered](#state-discovered) state and it is up to the user what to do with this connection (i.e. User needs to administratively process the connection). It can be transitioned to [Connected](#state-connected) and [Maintenance](#state-maintenance).<br>
-Auto transition to [Not Found](#state-not-found) will occur if registration fails or Meshery can no longer reach the connection.
+The connection in this state is saved but is not yet being used. A Kubernetes cluster has been verified as reachable by this point; for any other kind, this state does not mean the connection was checked. Creating a connection checks it, if its kind has a check, before it moves to [Connected](#state-connected). Almost all reachable connections will auto transition to Registered state from [Discovered](#state-discovered) state and it is up to the user what to do with this connection (i.e. User needs to administratively process the connection). It can be transitioned to [Connected](#state-connected) and [Maintenance](#state-maintenance).<br>
+For a Kubernetes cluster, auto transition to [Not Found](#state-not-found) will occur if registration fails or Meshery can no longer reach the cluster.
 
 > Example: User manually selects the registered Prometheus connection and transition to the [connected](#state-connected) state (i.e. User administratively processes the connection).
 
@@ -101,7 +101,7 @@ To register a connection with a remote provider, you need to follow these steps:
 4. In **Configure Connection** (or **Import Kubeconfig** for Kubernetes), fill in the connection details, and in **Associate Credential** (when applicable), select an existing credential or create a new one.
 5. In **Review & Create** (or **Review Contexts** for Kubernetes), review your details and click **Create Connection** (or **Import** for Kubernetes).
 
-When you click **Create Connection**, Meshery registers the connection and then immediately attempts to connect to it (verifying reachability and credentials unless **Bypass credential verification** is enabled). On success, the connection transitions to the **Connected** state; if verification was bypassed or connecting fails after registration, it remains **Registered**, and if an error occurs during creation, the wizard displays the error on **Review & Create** so you can retry. For Kubernetes (**Import**), reachable clusters connect when selected, while unreachable or failed contexts remain unconnected or report import errors on **Review Contexts**.
+When you click **Create Connection**, Meshery registers the connection and then immediately attempts to connect to it (verifying reachability and credentials unless **Bypass credential verification** is enabled). On success, or when verification is bypassed, the connection transitions to the **Connected** state; if connecting fails after registration, it remains **Registered**, and if an error occurs during creation, the wizard displays the error on **Review & Create** so you can retry. For Kubernetes (**Import**), reachable clusters connect when selected, while unreachable or failed contexts remain unconnected or report import errors on **Review Contexts**.
 
 Note that some connections, such as the registration of Meshery server with remote providers, can self-transition to valid states.
 

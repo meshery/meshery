@@ -142,7 +142,7 @@ func TestDesignCommandsWaitAndDryRun(t *testing.T) {
 		out := captureLogger(t)
 		DesignCmd.SetArgs([]string{"deploy", "-f", samplePath, "--skip-save", "--wait", "--wait-timeout", "2m"})
 		require.NoError(t, DesignCmd.Execute())
-		assert.Equal(t, "wait=true&waitTimeout=2m", gotQuery)
+		assert.Equal(t, "verify=true&wait=true&waitTimeout=2m", gotQuery)
 		assert.Contains(t, out.String(), "design deployed")
 	})
 
@@ -167,7 +167,7 @@ func TestDesignCommandsWaitAndDryRun(t *testing.T) {
 		out := captureLogger(t)
 		DesignCmd.SetArgs([]string{"deploy", "-f", samplePath, "--skip-save", "--dry-run"})
 		require.NoError(t, DesignCmd.Execute())
-		assert.Equal(t, "dryRun=true", gotQuery)
+		assert.Equal(t, "verify=true&dryRun=true", gotQuery)
 		assert.Contains(t, out.String(), "design deploy dry-run completed")
 		assert.NotContains(t, out.String(), "design deployed")
 	})
@@ -241,7 +241,7 @@ func TestDesignCommandsWaitAndDryRun(t *testing.T) {
 		out := captureLogger(t)
 		DesignCmd.SetArgs([]string{"apply", "-f", samplePath, "--skip-save", "--wait", "--wait-timeout", "2m"})
 		require.NoError(t, DesignCmd.Execute())
-		assert.Equal(t, "wait=true&waitTimeout=2m", gotQuery)
+		assert.Equal(t, "verify=true&wait=true&waitTimeout=2m", gotQuery)
 		assert.Contains(t, out.String(), "design applied")
 	})
 
@@ -270,7 +270,7 @@ func TestDesignCommandsWaitAndDryRun(t *testing.T) {
 		out := captureLogger(t)
 		DesignCmd.SetArgs([]string{"apply", "-f", samplePath, "--skip-save", "--dry-run"})
 		require.NoError(t, DesignCmd.Execute())
-		assert.Equal(t, "dryRun=true", gotQuery)
+		assert.Equal(t, "verify=true&dryRun=true", gotQuery)
 		assert.Contains(t, out.String(), "design apply dry-run completed")
 		assert.NotContains(t, out.String(), "design applied")
 	})
@@ -328,24 +328,28 @@ func TestDesignCommandsWaitAndDryRun(t *testing.T) {
 
 	t.Run("default invocations send no extra query params", func(t *testing.T) {
 		cases := []struct {
-			name   string
-			method string
-			args   []string
+			name      string
+			method    string
+			args      []string
+			wantQuery string
 		}{
 			{
-				name:   "deploy default",
-				method: http.MethodPost,
-				args:   []string{"deploy", "-f", samplePath, "--skip-save"},
+				name:      "deploy default",
+				method:    http.MethodPost,
+				args:      []string{"deploy", "-f", samplePath, "--skip-save"},
+				wantQuery: "verify=true",
 			},
 			{
-				name:   "apply default",
-				method: http.MethodPost,
-				args:   []string{"apply", "-f", samplePath, "--skip-save"},
+				name:      "apply default",
+				method:    http.MethodPost,
+				args:      []string{"apply", "-f", samplePath, "--skip-save"},
+				wantQuery: "verify=true",
 			},
 			{
-				name:   "undeploy default",
-				method: http.MethodDelete,
-				args:   []string{"undeploy", "-f", samplePath},
+				name:      "undeploy default",
+				method:    http.MethodDelete,
+				args:      []string{"undeploy", "-f", samplePath},
+				wantQuery: "",
 			},
 		}
 
@@ -378,28 +382,36 @@ func TestDesignCommandsWaitAndDryRun(t *testing.T) {
 				DesignCmd.SetArgs(tc.args)
 				require.NoError(t, DesignCmd.Execute())
 				assert.True(t, called)
-				assert.Empty(t, gotQuery)
+				assert.Equal(t, tc.wantQuery, gotQuery)
 			})
 		}
 	})
 
-	t.Run("undeploy by saved design ID rejects wait and dry-run flags without deleting", func(t *testing.T) {
+	t.Run("undeploy by saved design ID forwards wait and dry-run flags to deploy endpoint", func(t *testing.T) {
 		const designID = "11111111-2222-4333-8444-555555555555"
 		cases := []struct {
-			name string
-			args []string
+			name      string
+			args      []string
+			wantQuery string
+			wantLog   string
 		}{
 			{
-				name: "undeploy id with --wait",
-				args: []string{"undeploy", designID, "--wait"},
+				name:      "undeploy id with --wait",
+				args:      []string{"undeploy", designID, "--wait"},
+				wantQuery: "wait=true",
+				wantLog:   "design undeployed",
 			},
 			{
-				name: "undeploy id with --wait and --wait-timeout",
-				args: []string{"undeploy", designID, "--wait", "--wait-timeout", "2m"},
+				name:      "undeploy id with --wait and --wait-timeout",
+				args:      []string{"undeploy", designID, "--wait", "--wait-timeout", "2m"},
+				wantQuery: "wait=true&waitTimeout=2m",
+				wantLog:   "design undeployed",
 			},
 			{
-				name: "undeploy id with --dry-run",
-				args: []string{"undeploy", designID, "--dry-run"},
+				name:      "undeploy id with --dry-run",
+				args:      []string{"undeploy", designID, "--dry-run"},
+				wantQuery: "dryRun=true",
+				wantLog:   "design undeploy dry-run completed",
 			},
 		}
 
@@ -417,17 +429,26 @@ func TestDesignCommandsWaitAndDryRun(t *testing.T) {
 
 				httpmock.RegisterResponder(http.MethodGet, testContext.BaseURL+"/api/pattern?populate=pattern_file&pagesize=10000",
 					httpmock.NewStringResponder(http.StatusOK, `{"patterns":[{"id":"`+designID+`","name":"saved"}],"page":0,"page_size":10,"total_count":1}`))
+				httpmock.RegisterResponder(http.MethodGet, testContext.BaseURL+"/api/pattern/"+designID,
+					httpmock.NewStringResponder(http.StatusOK, `{"id":"`+designID+`","name":"saved","patternFile":"name: saved\n"}`))
 				httpmock.RegisterResponder(http.MethodDelete, testContext.BaseURL+"/api/pattern/"+designID,
 					func(_ *http.Request) (*http.Response, error) {
-						t.Fatal("unexpected DELETE /api/pattern/{id} when wait/dry-run flags are set")
+						t.Fatal("unexpected DELETE /api/pattern/{id}")
 						return nil, nil
 					})
 
-				_ = captureLogger(t)
+				var gotQuery string
+				httpmock.RegisterResponder(http.MethodDelete, testContext.BaseURL+"/api/pattern/deploy",
+					func(req *http.Request) (*http.Response, error) {
+						gotQuery = req.URL.RawQuery
+						return httpmock.NewStringResponse(http.StatusOK, `{}`), nil
+					})
+
+				out := captureLogger(t)
 				DesignCmd.SetArgs(tc.args)
-				err := DesignCmd.Execute()
-				require.Error(t, err)
-				assert.Contains(t, err.Error(), "not supported when deleting a saved design by ID")
+				require.NoError(t, DesignCmd.Execute())
+				assert.Equal(t, tc.wantQuery, gotQuery)
+				assert.Contains(t, out.String(), tc.wantLog)
 			})
 		}
 	})
@@ -459,7 +480,7 @@ func TestDesignCommandsWaitAndDryRun(t *testing.T) {
 		out := captureLogger(t)
 		DesignCmd.SetArgs([]string{"deploy", "-f", samplePath, "--dry-run"})
 		require.NoError(t, DesignCmd.Execute())
-		assert.Equal(t, "dryRun=true", gotQuery)
+		assert.Equal(t, "verify=true&dryRun=true", gotQuery)
 		assert.Contains(t, out.String(), "design deploy dry-run completed")
 		assert.NotContains(t, out.String(), "design deployed")
 		assert.Zero(t, httpmock.GetCallCountInfo()["POST "+testContext.BaseURL+"/api/pattern/import"])
@@ -496,7 +517,7 @@ func TestDesignCommandsWaitAndDryRun(t *testing.T) {
 		out := captureLogger(t)
 		DesignCmd.SetArgs([]string{"apply", "-f", samplePath, "--dry-run"})
 		require.NoError(t, DesignCmd.Execute())
-		assert.Equal(t, "dryRun=true", gotQuery)
+		assert.Equal(t, "verify=true&dryRun=true", gotQuery)
 		assert.Contains(t, out.String(), "design apply dry-run completed")
 		assert.NotContains(t, out.String(), "design applied")
 		assert.Zero(t, httpmock.GetCallCountInfo()["POST "+testContext.BaseURL+"/api/pattern/import"])

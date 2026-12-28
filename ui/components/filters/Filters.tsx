@@ -327,6 +327,9 @@ function MesheryFilters() {
 
   useEffect(() => {
     catalogVisibilityRef.current = catalogVisibility;
+  }, [catalogVisibility]);
+
+  useEffect(() => {
     const fetchCatalogFilters = fetchCatalogFilter({
       selector: {
         search: '',

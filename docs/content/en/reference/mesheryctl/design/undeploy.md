@@ -14,18 +14,28 @@ Undeploy design
 
 ## Synopsis
 
-Undeploy design will trigger undeploy of design.
+Undeploy design will trigger undeploy of design by ID or from a file or URL.
 	
 <pre class='codeblock-pre'>
 <div class='codeblock'>
 <div class='clipboardjs'>
-mesheryctl design undeploy [flags]
+mesheryctl design undeploy [design-id] [flags]
 
 </div>
 </div>
 </pre> 
 
 ## Examples
+
+Undeploy design by providing its ID (or unique ID prefix)
+<pre class='codeblock-pre'>
+<div class='codeblock'>
+<div class='clipboardjs'>
+mesheryctl design undeploy [design-id]
+
+</div>
+</div>
+</pre> 
 
 Undeploy design by providing file path or URL
 <pre class='codeblock-pre'>

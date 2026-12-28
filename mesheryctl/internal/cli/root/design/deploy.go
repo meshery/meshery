@@ -38,9 +38,10 @@ import (
 )
 
 type cmdDesignDeployFlags struct {
-	File       string `json:"file" validate:"omitempty,file"`
-	SourceType string `json:"source-type"`
-	SkipSave   bool   `json:"skip-save" validate:"boolean"`
+	File           string `json:"file" validate:"omitempty,file"`
+	SourceType     string `json:"source-type"`
+	SkipSave       bool   `json:"skip-save" validate:"boolean"`
+	SkipValidation bool   `json:"skip-validation" validate:"boolean"`
 }
 
 var (
@@ -100,7 +101,12 @@ mesheryctl design deploy -f [filepath] --dry-run
 		var err error
 		var patternFile *pattern.PatternFile
 
-		deployURLPath := designDeployOpts.applyQueryParams("api/pattern/deploy")
+		// By default, the CLI relies on the server to validate component configuration.
+		deployURLPath := "api/pattern/deploy"
+		if !designDeployFlags.SkipValidation {
+			deployURLPath += "?verify=true"
+		}
+		deployURLPath = designDeployOpts.applyQueryParams(deployURLPath)
 		patternURLPath := "api/pattern"
 
 		// pattern name has been passed
@@ -185,7 +191,7 @@ mesheryctl design deploy -f [filepath] --dry-run
 
 		res, err := api.Add(deployURLPath, bytes.NewBuffer(payloadBytes), nil)
 		if err != nil {
-			return err
+			return designDeployRequestError(err, designDeployFlags.SkipValidation)
 		}
 
 		defer func() { _ = res.Body.Close() }()
@@ -231,6 +237,7 @@ func multiplepatternsConfirmation(profiles []models.MesheryPattern) (int, error)
 func init() {
 	deployDesignCmd.Flags().StringVarP(&designDeployFlags.File, "file", "f", "", "Path to design file")
 	deployDesignCmd.Flags().BoolVarP(&designDeployFlags.SkipSave, "skip-save", "", false, "Skip saving a design")
+	deployDesignCmd.Flags().BoolVarP(&designDeployFlags.SkipValidation, "skip-validation", "", false, "Skip server-side validation of the design before deploying")
 	deployDesignCmd.Flags().StringVarP(&designDeployFlags.SourceType, "source-type", "s", "", "Type of source file")
 	designDeployOpts.registerFlags(deployDesignCmd)
 	_ = deployDesignCmd.Flags().MarkDeprecated("source-type", "the source type is now detected automatically; this flag is ignored and will be removed in a future release")

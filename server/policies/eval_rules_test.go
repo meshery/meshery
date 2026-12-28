@@ -1176,11 +1176,9 @@ func TestEdgeBindingPolicy_MultipleBindingsSharingFromAndTo(t *testing.T) {
 	makeBinding := func(name, roleName, saName string) *component.ComponentDefinition {
 		return makeComp("RoleBinding", name, map[string]any{
 			"metadata": map[string]any{"namespace": "default"},
-			"spec": map[string]any{
-				"roleRef": map[string]any{"kind": "Role", "name": roleName},
-				"subjects": []any{
-					map[string]any{"kind": "ServiceAccount", "name": saName, "namespace": "default"},
-				},
+			"roleRef":  map[string]any{"kind": "Role", "name": roleName},
+			"subjects": []any{
+				map[string]any{"kind": "ServiceAccount", "name": saName, "namespace": "default"},
 			},
 		})
 	}
@@ -1228,6 +1226,64 @@ func TestEdgeBindingPolicy_MultipleBindingsSharingFromAndTo(t *testing.T) {
 	}
 	if len(resp3.Design.Relationships) != 2 {
 		t.Fatalf("expected idempotent 2 relationships on re-evaluation, got %d", len(resp3.Design.Relationships))
+	}
+}
+
+func TestEdgeBindingHomji_PatchesTopLevelFieldsAndSubjectKind(t *testing.T) {
+	raw, err := os.ReadFile("../../models/kubernetes/v1.38.0-rc.1/v1.0.0/relationships/edge-binding-permission-homji.json")
+	if err != nil {
+		t.Fatalf("read binding relationship fixture: %v", err)
+	}
+	var relDef relationship.RelationshipDefinition
+	if err := json.Unmarshal(raw, &relDef); err != nil {
+		t.Fatalf("unmarshal binding relationship fixture: %v", err)
+	}
+	makeComp := func(kind, name string, cfg map[string]any) *component.ComponentDefinition {
+		return &component.ComponentDefinition{
+			ID:             uuid.Must(uuid.NewV4()),
+			DisplayName:    name,
+			Component:      component.Component{Kind: kind, Version: "v1"},
+			ModelReference: modelv1beta1.ModelReference{Name: "kubernetes", Model: modelv1beta1.Model{Version: "v1.38.0-rc.1"}},
+			Configuration:  cfg,
+		}
+	}
+	role := makeComp("Role", "role-a", map[string]any{"metadata": map[string]any{"namespace": "prod"}})
+	sa := makeComp("ServiceAccount", "sa-1", map[string]any{"metadata": map[string]any{"namespace": "prod"}})
+	rb := makeComp("RoleBinding", "rb-1", map[string]any{"metadata": map[string]any{"namespace": "prod"}})
+
+	log, err := logger.New("test", logger.Options{Format: logger.SyslogLogFormat})
+	if err != nil {
+		t.Fatalf("create logger: %v", err)
+	}
+	resp, err := NewGoEngine(log).EvaluateDesign(context.Background(), pattern.PatternFile{
+		SchemaVersion: "designs.meshery.io/v1beta1",
+		Name:          "homji-toplevel-test",
+		Components:    []*component.ComponentDefinition{role, sa, rb},
+	}, []*relationship.RelationshipDefinition{&relDef})
+	if err != nil {
+		t.Fatalf("EvaluateDesign failed: %v", err)
+	}
+
+	var got map[string]any
+	for _, c := range resp.Design.Components {
+		if c.ID == rb.ID {
+			got = c.Configuration
+		}
+	}
+	if _, hasSpec := got["spec"]; hasSpec {
+		t.Fatalf("expected no spec key on RoleBinding, got %+v", got)
+	}
+	roleRef, _ := got["roleRef"].(map[string]any)
+	if roleRef["kind"] != "Role" || roleRef["name"] != "role-a" {
+		t.Fatalf("roleRef = %+v, want kind=Role name=role-a", roleRef)
+	}
+	subjects, _ := got["subjects"].([]any)
+	if len(subjects) != 1 {
+		t.Fatalf("subjects = %+v, want 1 entry", subjects)
+	}
+	sub, _ := subjects[0].(map[string]any)
+	if sub["kind"] != "ServiceAccount" || sub["name"] != "sa-1" {
+		t.Fatalf("subjects[0] = %+v, want kind=ServiceAccount name=sa-1", sub)
 	}
 }
 

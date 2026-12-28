@@ -155,7 +155,9 @@ func MakeRequest(req *http.Request) (*http.Response, error) {
 		if err != nil {
 			return nil, ErrReadResponseBody(err)
 		}
-		return nil, ErrMesheryServerInternalError(errors.New(string(bodyBytes)))
+		return nil, errFromServer(bodyBytes, func(message string) error {
+			return ErrMesheryServerInternalError(errors.New(message))
+		})
 	}
 
 	// failsafe for not being authenticated
@@ -172,7 +174,9 @@ func MakeRequest(req *http.Request) (*http.Response, error) {
 			return nil, ErrReadResponseBody(err)
 		}
 		Log.Debugf("Response body for 404 Not Found: %s", string(bodyBytes))
-		return nil, ErrNotFound(errors.New(string(bodyBytes)))
+		return nil, errFromServer(bodyBytes, func(message string) error {
+			return ErrNotFound(errors.New(message))
+		})
 	}
 
 	// failsafe for bad api call
@@ -185,7 +189,9 @@ func MakeRequest(req *http.Request) (*http.Response, error) {
 		if err != nil {
 			return nil, ErrReadResponseBody(err)
 		}
-		return nil, ErrFailReqStatus(resp.StatusCode, string(bodyBytes))
+		return nil, errFromServer(bodyBytes, func(message string) error {
+			return ErrFailReqStatus(resp.StatusCode, message)
+		})
 	}
 
 	return resp, nil
@@ -646,6 +652,18 @@ func GetProviderInfoContext(ctx context.Context, mctCfg *config.MesheryCtlConfig
 	}
 	defer SafeClose(resp.Body)
 
+	// A proxy or ingress in front of a stopped server can answer with an HTML
+	// error page, which would otherwise fail below as invalid JSON.
+	if resp.StatusCode != http.StatusOK {
+		body, err := io.ReadAll(io.LimitReader(resp.Body, maxServerErrorBytes))
+		if err != nil {
+			return nil, ErrReadResponseBody(err)
+		}
+		return nil, errFromServer(body, func(message string) error {
+			return ErrFailReqStatus(resp.StatusCode, message)
+		})
+	}
+
 	if err := json.NewDecoder(resp.Body).Decode(&res); err != nil {
 		return nil, err
 	}
@@ -850,9 +868,6 @@ func getTokenObjFromMesheryServer(mctl *config.MesheryCtlConfig, provider, token
 // maxTokenResponseBytes bounds how much of the /api/token response is read.
 const maxTokenResponseBytes = 1 << 20
 
-// maxErrorBodyBytes bounds how much of an error response is echoed back to the user.
-const maxErrorBodyBytes = 512
-
 // parseTokenResponse validates the /api/token response and returns the token
 // object to persist. Anything other than a 200 JSON body carrying a provider
 // name and a string token is rejected, so a failed login can never replace
@@ -870,10 +885,9 @@ func parseTokenResponse(resp *http.Response) ([]byte, error) {
 		return nil, ErrInvalidToken()
 	}
 	if resp.StatusCode != http.StatusOK {
-		if len(body) > maxErrorBodyBytes {
-			body = body[:maxErrorBodyBytes]
-		}
-		return nil, ErrFailReqStatus(resp.StatusCode, string(body))
+		return nil, errFromServer(body, func(message string) error {
+			return ErrFailReqStatus(resp.StatusCode, message)
+		})
 	}
 	if ContentTypeIsHTML(resp) {
 		return nil, ErrUnauthenticated()

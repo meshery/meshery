@@ -80,6 +80,7 @@ mesheryctl design deploy -f [filepath] --dry-run
   -f, --file string           Path to design file
   -h, --help                  help for deploy
       --skip-save             Skip saving a design
+      --skip-validation       Skip server-side validation of the design before deploying
       --wait                  Wait for design resources to reach the desired state
       --wait-timeout string   Maximum time to wait per resource when --wait is set (Go duration, e.g. 90s, 2m; max 30m)
 
