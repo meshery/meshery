@@ -23,8 +23,7 @@ var transitionUsageMsg = "Usage: mesheryctl connection transition [connection-na
 var transitionConnectionCmd = &cobra.Command{
 	Use:   "transition [connection-name|connection-id] [status]",
 	Short: "Show or change the status of a connection",
-	Long: `Show the statuses a connection can move to from its current status, or move it to one of them.
-The allowed moves come from the connection definition of the connection's kind, the same ones the Connections page offers.
+	Long: `Show the statuses a connection can move to from its current status, as its kind's connection definition allows, or move it to one of them.
 Find more information at: https://docs.meshery.io/reference/mesheryctl/connection/transition`,
 	Example: `
 // Show the statuses a connection can move to
@@ -74,10 +73,11 @@ mesheryctl connection transition [connection-name|connection-id] connected
 			return printConnectionTransitions(out, label, selected.Kind, current, transitions)
 		}
 
-		target, ok := matchTransition(transitions, args[1])
+		requested := strings.TrimSpace(args[1])
+		target, ok := matchTransition(transitions, requested)
 		if !ok {
 			return utils.ErrInvalidArgument(fmt.Errorf("a %s connection cannot move from %q to %q\n%s",
-				selected.Kind, current, args[1], allowedTransitionsText(transitions)))
+				selected.Kind, current, requested, allowedTransitionsText(transitions)))
 		}
 
 		body, err := json.Marshal(map[string]string{"status": target})
@@ -95,9 +95,8 @@ mesheryctl connection transition [connection-name|connection-id] connected
 	},
 }
 
-// fetchConnectionByExactName finds a connection by its exact name. The server's
-// search is a substring match, and a write must not land on a connection the
-// user did not name.
+// fetchConnectionByExactName finds a connection by its exact name: the server's search
+// matches substrings, and a write must not land on a connection the user did not name.
 func fetchConnectionByExactName(name string) (*connection.Connection, error) {
 	query := url.Values{"search": {name}, "pagesize": {"all"}}
 	page, err := api.Fetch[connection.ConnectionPage](fmt.Sprintf("%s?%s", connectionApiPath, query.Encode()))
@@ -120,14 +119,16 @@ func fetchConnectionByExactName(name string) (*connection.Connection, error) {
 	}
 }
 
-// fetchConnectionTransitions returns the moves allowed from status. The registry
-// keeps a copy of a definition per boot, so the newest copy with a transitionMap
-// wins, as it does when the server seeds connections.
+// fetchConnectionTransitions returns the moves allowed from status. The registry keeps
+// a copy of a definition per boot, so the newest copy with a transitionMap wins.
 func fetchConnectionTransitions(kind, status string) ([]connection.ConnectionStateTransition, error) {
 	query := url.Values{"kind": {kind}, "pagesize": {"all"}}
 	page, err := api.Fetch[connection.ConnectionDefinitionPage](fmt.Sprintf("%s?%s", connectionDefinitionApiPath, query.Encode()))
 	if err != nil {
 		return nil, err
+	}
+	if page == nil {
+		page = &connection.ConnectionDefinitionPage{}
 	}
 	var newest *connection.ConnectionDefinition
 	for _, definition := range page.ConnectionDefinitions {

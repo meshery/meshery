@@ -55,8 +55,8 @@ func TestConnectionTransition(t *testing.T) {
 			},
 		},
 		{
-			name: "moves to an allowed status",
-			args: []string{"transition", transitionTestID, "connected"},
+			name: "moves to an allowed status given with surrounding spaces",
+			args: []string{"transition", transitionTestID, " connected "},
 			responders: map[string]answer{
 				"GET " + connectionURL:  {200, transitionTestConnection},
 				"GET " + definitionsURL: {200, transitionTestDefinitions},

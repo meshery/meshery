@@ -14,8 +14,7 @@ Show or change the status of a connection
 
 ## Synopsis
 
-Show the statuses a connection can move to from its current status, or move it to one of them.
-The allowed moves come from the connection definition of the connection's kind, the same ones the Connections page offers.
+Show the statuses a connection can move to from its current status, as its kind's connection definition allows, or move it to one of them.
 
 <pre class='codeblock-pre'>
 <div class='codeblock'>
