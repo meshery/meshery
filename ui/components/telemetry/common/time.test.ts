@@ -219,6 +219,14 @@ describe('formatValue', () => {
     expect(formatValue(1500, 'ms')).toBe('1.50 s');
   });
 
+  it('moves from milliseconds to seconds when rounding reaches 1000 ms', () => {
+    expect(formatValue(0.999999, 's')).toBe('1.00 s');
+    expect(formatValue(-0.999999, 's')).toBe('-1.00 s');
+    expect(formatValue(999.999, 'ms')).toBe('1.00 s');
+    expect(formatValue(-999.999, 'ms')).toBe('-1.00 s');
+    expect(formatValue(0.99999, 's')).toBe('999.99 ms');
+  });
+
   it('keeps rate units', () => {
     expect(formatValue(1500, 'reqps')).toBe('1.50K req/s');
     expect(formatValue(12, 'ops')).toBe('12.00 ops/s');

@@ -178,7 +178,8 @@ function formatPrefixed(value: number, base: number, prefixes: string[], unit: s
 
 function formatSeconds(seconds: number): string {
   const abs = Math.abs(seconds);
-  if (abs > 0 && abs < 1) return `${fixed(seconds * 1000, 2)} ms`;
+  const ms = fixed(seconds * 1000, 2);
+  if (abs > 0 && Math.abs(Number(ms)) < 1000) return `${ms} ms`;
   for (const [size, label] of TIME_UNITS) {
     if (Number((abs / size).toFixed(2)) >= 1) return `${fixed(seconds / size, 2)} ${label}`;
   }
