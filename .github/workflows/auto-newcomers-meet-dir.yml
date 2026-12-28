@@ -6,7 +6,7 @@
 #
 # The year comes from the meeting date. A new year folder is created
 # automatically when the meeting falls in a new year.
-# The new file is added through a PR against master, merged via the merge queue.
+# The new file is added through a PR against master. It enters the merge queue once approved.
 
 name: Create Newcomers Meeting Directory
 
@@ -91,7 +91,11 @@ jobs:
           branch="meeting-dir/$NAME"
 
           # Stop if a PR for this week is already open
-          if [ -n "$(gh pr list --head "$branch" --state open --json number --jq '.[].number')" ]; then
+          # Looked up on its own line so a failed lookup stops the script (set -e)
+          # Only PRs from this repository into master count, not fork PRs
+          open_prs=$(gh pr list --head "$branch" --base master --state open \
+            --json isCrossRepository --jq '[.[] | select(.isCrossRepository == false)] | length')
+          if [ "$open_prs" -gt 0 ]; then
             echo "A PR for $branch is already open. Nothing to do."
             exit 0
           fi
@@ -107,3 +111,6 @@ jobs:
           gh pr create --base master --head "$branch" \
             --title "Add newcomers meeting directory: $NAME" \
             --body "Creates \`$FILE\` for this week's Newcomers Meeting."
+
+          # Add the PR to the merge queue once approvals and checks pass
+          gh pr merge "$branch" --auto
