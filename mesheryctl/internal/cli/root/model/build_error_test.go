@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	gcrv1 "github.com/google/go-containerregistry/pkg/v1"
+	"github.com/meshery/meshery/mesheryctl/internal/cli/pkg/outputfile"
 	"github.com/meshery/meshery/mesheryctl/pkg/utils"
 	meshkiterrors "github.com/meshery/meshkit/errors"
 	meshkitOci "github.com/meshery/meshkit/models/oci"
@@ -89,7 +90,7 @@ func TestModelBuildSaveErrors(t *testing.T) {
 		{
 			Name:         "given a plain error from the save when model build then ErrModelArchiveSave keeps its text",
 			SaveErr:      plainErr,
-			Expected:     ErrModelArchiveSave(archiveSaveStep("writing the archive", plainErr), saveTestArchiveName),
+			Expected:     ErrModelArchiveSave(outputfile.WrapStep("writing the archive", plainErr), saveTestArchiveName),
 			ExpectedCode: ErrModelArchiveSaveCode,
 		},
 	}
@@ -317,17 +318,17 @@ func TestDescribeArchiveSaveError(t *testing.T) {
 		},
 		{
 			Name:     "given a path error during a step then the temporary file is not named and the step is",
-			Err:      archiveSaveStep("creating a temporary file in the output folder", &os.PathError{Op: "open", Path: ".demo-123.tar", Err: os.ErrPermission}),
+			Err:      outputfile.WrapStep("creating a temporary file in the output folder", &os.PathError{Op: "open", Path: ".demo-123.tar", Err: os.ErrPermission}),
 			Expected: "permission denied (creating a temporary file in the output folder)",
 		},
 		{
 			Name:     "given a failed rename then only its cause and the step are kept",
-			Err:      archiveSaveStep("replacing the archive", &os.LinkError{Op: "rename", Old: ".demo-123.tar", New: "demo.tar", Err: errors.New("file exists")}),
+			Err:      outputfile.WrapStep("replacing the archive", &os.LinkError{Op: "rename", Old: ".demo-123.tar", New: "demo.tar", Err: errors.New("file exists")}),
 			Expected: "file exists (replacing the archive)",
 		},
 		{
 			Name:     "given a plain error during a step then it is kept with the step",
-			Err:      archiveSaveStep("writing the archive", errors.New("no space left on device")),
+			Err:      outputfile.WrapStep("writing the archive", errors.New("no space left on device")),
 			Expected: "no space left on device (writing the archive)",
 		},
 		{
@@ -346,6 +347,6 @@ func TestDescribeArchiveSaveError(t *testing.T) {
 
 func TestArchiveSaveStepKeepsMeshkitErrors(t *testing.T) {
 	meshkitErr := meshkitOci.ErrSavingImage(errors.New("no space left on device"))
-	require.Same(t, meshkitErr, archiveSaveStep("writing the archive", meshkitErr))
-	require.NoError(t, archiveSaveStep("writing the archive", nil))
+	require.Same(t, meshkitErr, outputfile.WrapStep("writing the archive", meshkitErr))
+	require.NoError(t, outputfile.WrapStep("writing the archive", nil))
 }

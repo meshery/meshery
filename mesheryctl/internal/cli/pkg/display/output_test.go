@@ -191,7 +191,7 @@ func Test_Given_UnwritablePath_When_Save_Then_File_Error_Is_Reported_Once(t *tes
 			err := saver.WithFilePath(path).Save()
 
 			assert.Equal(t, utils.ErrCreateFileCode, meshkiterrors.GetCode(err))
-			assert.ErrorContains(t, err, "open "+path)
+			assert.ErrorContains(t, err, path)
 			assert.ErrorContains(t, err, wrapMessages[format])
 			assert.Equal(t, 1, strings.Count(err.Error(), "Failed to create the file at path"), err.Error())
 		})

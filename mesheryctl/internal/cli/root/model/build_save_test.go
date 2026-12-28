@@ -12,6 +12,7 @@ import (
 	gcrv1 "github.com/google/go-containerregistry/pkg/v1"
 	"github.com/google/go-containerregistry/pkg/v1/tarball"
 	"github.com/google/go-containerregistry/pkg/v1/validate"
+	"github.com/meshery/meshery/mesheryctl/internal/cli/pkg/outputfile"
 	"github.com/meshery/meshery/mesheryctl/pkg/utils"
 	meshkiterrors "github.com/meshery/meshkit/errors"
 	"github.com/stretchr/testify/require"
@@ -130,20 +131,20 @@ func TestModelBuildSaveArchive(t *testing.T) {
 			Name:          "given failing save and existing archive when model build then existing archive is unchanged and no temporary file is left",
 			Existing:      "file",
 			Save:          failAfterWriting,
-			ExpectedError: ErrModelArchiveSave(archiveSaveStep("writing the archive", errSave), saveTestArchiveName),
+			ExpectedError: ErrModelArchiveSave(outputfile.WrapStep("writing the archive", errSave), saveTestArchiveName),
 			ExpectedFiles: []string{saveTestArchiveName},
 		},
 		{
 			Name:          "given failing save and no existing archive when model build then no archive or temporary file is left",
 			Save:          failAfterWriting,
-			ExpectedError: ErrModelArchiveSave(archiveSaveStep("writing the archive", errSave), saveTestArchiveName),
+			ExpectedError: ErrModelArchiveSave(outputfile.WrapStep("writing the archive", errSave), saveTestArchiveName),
 			ExpectedFiles: []string{},
 		},
 		{
 			Name:          "given rename that fails when model build then no temporary file is left",
 			Save:          blockRename,
 			RenameFails:   true,
-			ExpectedError: ErrModelArchiveSave(archiveSaveStep("replacing the archive", errors.New("rename fails")), saveTestArchiveName),
+			ExpectedError: ErrModelArchiveSave(outputfile.WrapStep("replacing the archive", errors.New("rename fails")), saveTestArchiveName),
 			ExpectedFiles: []string{saveTestArchiveName},
 		},
 		{
@@ -371,60 +372,6 @@ func TestSaveModelArchiveFolderPart(t *testing.T) {
 			require.ErrorIs(t, err, tc.SaveError)
 			require.Equal(t, tc.ExpectedFiles, dirNames(t, outDir))
 			require.Equal(t, []string{"sub"}, dirNames(t, "out"))
-		})
-	}
-}
-
-// TestCreateModelArchiveTempFileMode checks the temporary file has its mode from the moment it
-// is created. Permissions are checked when a file is opened, so a file created wider and narrowed
-// afterwards stays readable through a descriptor opened in between.
-func TestCreateModelArchiveTempFileMode(t *testing.T) {
-	reference := filepath.Join(t.TempDir(), "reference.tar")
-	f, err := os.Create(reference)
-	require.NoError(t, err)
-	require.NoError(t, f.Close())
-	referenceInfo, err := os.Stat(reference)
-	require.NoError(t, err)
-
-	tests := []struct {
-		Name         string
-		Mode         os.FileMode
-		ExpectedMode os.FileMode
-	}{
-		{
-			Name:         "given mode 0666 when creating the temporary file then it gets the os.Create mode",
-			Mode:         0o666,
-			ExpectedMode: referenceInfo.Mode().Perm(),
-		},
-		{
-			Name:         "given mode 0600 when creating the temporary file then it is created at 0600",
-			Mode:         0o600,
-			ExpectedMode: 0o600,
-		},
-	}
-
-	for _, tc := range tests {
-		t.Run(tc.Name, func(t *testing.T) {
-			if tc.Mode != 0o666 && runtime.GOOS == "windows" {
-				t.Skip("Windows file modes only carry the read-only flag")
-			}
-			dir := t.TempDir()
-
-			file, err := createModelArchiveTempFile(filepath.Join(dir, saveTestArchiveName), tc.Mode)
-
-			require.NoError(t, err)
-			t.Cleanup(func() { require.NoError(t, file.Close()) })
-			path := file.Name()
-			info, err := os.Stat(path)
-			require.NoError(t, err)
-			require.Equal(t, tc.ExpectedMode, info.Mode().Perm())
-			if noCGOArchiveDarwin {
-				require.Equal(t, dir, filepath.Dir(path))
-				require.True(t, strings.HasPrefix(filepath.Base(path), ".meshery-"))
-			} else {
-				require.Equal(t, dir, filepath.Dir(filepath.Dir(path)))
-				require.True(t, strings.HasPrefix(filepath.Base(filepath.Dir(path)), ".meshery-"), "temporary file must be hidden: %s", path)
-			}
 		})
 	}
 }

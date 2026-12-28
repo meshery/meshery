@@ -13,10 +13,10 @@ import (
 	"unicode/utf8"
 
 	"github.com/ghodss/yaml"
+	"github.com/meshery/meshery/mesheryctl/internal/cli/pkg/outputfile"
+	"github.com/meshery/meshery/mesheryctl/pkg/utils"
 	"github.com/pkg/errors"
 	yamlv3 "go.yaml.in/yaml/v3"
-
-	"github.com/meshery/meshery/mesheryctl/pkg/utils"
 )
 
 type OutputFormatter[T any] interface {
@@ -210,7 +210,30 @@ func (y *YAMLOutputFormatterSaver[T]) Save() error {
 
 // writeFile returns the plain error; Save wraps it in ErrCreateFile.
 func writeFile(filePath string, data []byte) error {
-	err := os.WriteFile(filePath, data, 0644)
+	// Devices and pipes are streams: replacing their directory entry would change their meaning.
+	info, err := os.Stat(filePath)
+	if err == nil && !info.Mode().IsRegular() {
+		f, err := os.OpenFile(filePath, os.O_WRONLY, 0)
+		if err != nil {
+			return err
+		}
+		current, err := f.Stat()
+		if err == nil && !os.SameFile(info, current) {
+			err = errors.New("output changed while opening it")
+		}
+		if err == nil {
+			_, err = f.Write(data)
+		}
+		closeErr := f.Close()
+		if err != nil {
+			return err
+		}
+		return closeErr
+	}
+	err = outputfile.Save(filePath, 0644, func(f *os.File) error {
+		_, err := f.Write(data)
+		return err
+	})
 	if err != nil {
 		return errors.Wrap(err, "failed to write data to file")
 	}

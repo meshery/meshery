@@ -1,6 +1,6 @@
 //go:build darwin && cgo
 
-package model
+package outputfile
 
 import "os"
 

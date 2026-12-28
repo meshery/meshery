@@ -1,6 +1,6 @@
 //go:build darwin && cgo
 
-package model
+package outputfile
 
 import (
 	"os"
@@ -16,13 +16,13 @@ func TestArchiveDarwinACL(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "archive.tar")
 	write := func(f *os.File) error { _, err := f.WriteString("replacement"); return err }
-	require.NoError(t, saveArchiveFile(path, 0600, write))
-	require.NoError(t, saveArchiveFile(path, 0600, write))
+	require.NoError(t, Save(path, 0600, write))
+	require.NoError(t, Save(path, 0600, write))
 	u, err := user.Current()
 	require.NoError(t, err)
 	output, err := exec.Command("chmod", "+a", u.Username+" deny read", path).CombinedOutput()
 	require.NoError(t, err, string(output))
-	err = saveArchiveFile(path, 0600, func(f *os.File) error { _, err := f.WriteString("changed"); return err })
+	err = Save(path, 0600, func(f *os.File) error { _, err := f.WriteString("changed"); return err })
 	require.ErrorContains(t, err, "native ACL")
 	output, err = exec.Command("chmod", "-N", path).CombinedOutput()
 	require.NoError(t, err, string(output))
@@ -45,7 +45,7 @@ func TestArchiveDarwinInheritedStagingACL(t *testing.T) {
 	require.NoError(t, err)
 	output, err := exec.Command("chmod", "+a", u.Username+" allow read,execute,file_inherit,directory_inherit", dir).CombinedOutput()
 	require.NoError(t, err, string(output))
-	err = saveArchiveFile(path, 0600, func(f *os.File) error {
+	err = Save(path, 0600, func(f *os.File) error {
 		staging, err := os.Open(filepath.Dir(f.Name()))
 		if err != nil {
 			return err
@@ -80,7 +80,7 @@ func TestArchiveDarwinNewArchiveInheritsACL(t *testing.T) {
 	output, err := exec.Command("chmod", "+a", u.Username+" deny read,file_inherit", dir).CombinedOutput()
 	require.NoError(t, err, string(output))
 	path := filepath.Join(dir, "archive.tar")
-	err = saveArchiveFile(path, 0600, func(f *os.File) error {
+	err = Save(path, 0600, func(f *os.File) error {
 		require.NoError(t, checkArchiveACL(f))
 		_, err := f.WriteString("archive")
 		return err
