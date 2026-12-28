@@ -57,3 +57,15 @@ list_contexts() {
     assert_output --partial "mesheryctl system context create <name>"
     refute_output --partial "mesheryctl system context switch <context name>"
 }
+
+# bats test_tags=system:context
+@test "[cut=System][tg=Context] list keeps a stale selection separate from available contexts" {
+    echo "current-context: gone" >> "$config"
+    list_contexts
+    assert_success
+    assert_line "Current context: gone"
+    assert_line "Available contexts:"
+    assert_line -- "- alpha"
+    assert_line -- "- zebra"
+    refute_line -- "- gone"
+}
