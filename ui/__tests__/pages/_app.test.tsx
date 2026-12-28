@@ -265,10 +265,7 @@ describe('MesheryApp controller-status SSE lifecycle', () => {
     );
 
     await waitFor(() => {
-      expect(consoleError).toHaveBeenCalledWith(
-        'There was an error fetching user keys:',
-        keyError,
-      );
+      expect(consoleError).toHaveBeenCalledWith('There was an error fetching user keys:', keyError);
       expect(consoleError).toHaveBeenCalledWith(
         `there was an error fetching user config data: ${syncError}`,
       );
