@@ -2,17 +2,7 @@
 
 package outputfile
 
-import (
-	"errors"
-	"os"
-)
-
-func checkArchiveReplacement(info os.FileInfo) error {
-	if !info.Mode().IsRegular() {
-		return errors.New("cannot safely replace a non-regular archive")
-	}
-	return nil
-}
+import "os"
 
 func preserveArchiveAccess(src, dst *os.File) error {
 	info, err := src.Stat()

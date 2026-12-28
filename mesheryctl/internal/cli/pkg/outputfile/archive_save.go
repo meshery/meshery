@@ -54,7 +54,7 @@ func WriteFile(path string, data []byte, mode os.FileMode) error {
 	}, true)
 }
 
-func save(archivePath string, mode os.FileMode, write func(*os.File) error, allowStreams bool) (err error) {
+func save(archivePath string, mode os.FileMode, write func(*os.File) error, displayOutput bool) (err error) {
 	originalPath := archivePath
 	archivePath, descriptor, err := resolveArchivePath(archivePath)
 	if err != nil {
@@ -69,7 +69,7 @@ func save(archivePath string, mode os.FileMode, write func(*os.File) error, allo
 		return err
 	}
 	if descriptor || (err == nil && !pathInfo.Mode().IsRegular()) {
-		if !allowStreams {
+		if !displayOutput {
 			return errors.New("cannot safely replace a non-regular archive")
 		}
 		if descriptor {
@@ -80,8 +80,20 @@ func save(archivePath string, mode os.FileMode, write func(*os.File) error, allo
 		}
 		return writeStream(originalPath, pathInfo, write)
 	}
+	if displayOutput && os.IsNotExist(err) {
+		f, err := os.OpenFile(archivePath, os.O_WRONLY|os.O_CREATE|os.O_EXCL, mode)
+		if err != nil {
+			return err
+		}
+		writeErr := write(f)
+		closeErr := f.Close()
+		if writeErr != nil {
+			return writeErr
+		}
+		return closeErr
+	}
 	f, err := openArchiveForWrite(archivePath)
-	if err != nil && !os.IsNotExist(err) {
+	if err != nil && (displayOutput || !os.IsNotExist(err)) {
 		return err
 	}
 	existing := err == nil
@@ -95,7 +107,7 @@ func save(archivePath string, mode os.FileMode, write func(*os.File) error, allo
 		if pathInfo == nil || !os.SameFile(pathInfo, info) {
 			return errors.New("archive changed while opening it")
 		}
-		if err = checkArchiveReplacement(info); err != nil {
+		if err = checkArchiveReplacement(f, info); err != nil {
 			return wrapStep("checking the existing archive", err)
 		}
 		if err = checkExistingArchiveBeforeStaging(f); err != nil {
@@ -133,10 +145,6 @@ func save(archivePath string, mode os.FileMode, write func(*os.File) error, allo
 		if err = preserveArchiveAccess(f, tmp); err != nil {
 			return wrapStep("preserving the archive access controls", err)
 		}
-		// Windows does not allow replacing a file while this handle is open.
-		if err = f.Close(); err != nil {
-			return wrapStep("closing the existing archive", err)
-		}
 	}
 	if !existing {
 		if err = inheritNewArchiveAccess(tmp, archivePath); err != nil {
@@ -157,6 +165,13 @@ func save(archivePath string, mode os.FileMode, write func(*os.File) error, allo
 	if existing {
 		if statErr != nil || !os.SameFile(pathInfo, current) {
 			return errors.New("archive changed during replacement")
+		}
+		if err = checkArchiveReplacement(f, current); err != nil {
+			return wrapStep("checking the existing archive", err)
+		}
+		// Windows does not allow replacing a file while this handle is open.
+		if err = f.Close(); err != nil {
+			return wrapStep("closing the existing archive", err)
 		}
 	} else if !os.IsNotExist(statErr) {
 		return errors.New("archive appeared during replacement")

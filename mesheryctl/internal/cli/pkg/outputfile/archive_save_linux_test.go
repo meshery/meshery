@@ -33,3 +33,27 @@ func TestArchiveSaveFollowsDanglingSymlinkInFilesystemOrder(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, "redirect/../out.yaml", target)
 }
+
+func TestArchiveSaveRefusesHardLinkAddedDuringWrite(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "archive.tar")
+	link := filepath.Join(dir, "snapshot.tar")
+	require.NoError(t, os.WriteFile(path, []byte("original"), 0o600))
+
+	err := Save(path, 0o600, func(f *os.File) error {
+		_, err := f.WriteString("replacement")
+		require.NoError(t, err)
+		require.NoError(t, os.Link(path, link))
+		return nil
+	})
+
+	require.ErrorContains(t, err, "multiple hard links")
+	for _, name := range []string{path, link} {
+		data, err := os.ReadFile(name)
+		require.NoError(t, err)
+		require.Equal(t, "original", string(data))
+	}
+	entries, err := os.ReadDir(dir)
+	require.NoError(t, err)
+	require.Len(t, entries, 2)
+}

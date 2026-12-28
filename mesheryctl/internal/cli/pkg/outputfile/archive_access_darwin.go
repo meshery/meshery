@@ -9,7 +9,7 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-func checkArchiveReplacement(info os.FileInfo) error {
+func checkArchiveReplacement(_ *os.File, info os.FileInfo) error {
 	if !info.Mode().IsRegular() {
 		return errors.New("cannot safely replace a non-regular archive")
 	}
