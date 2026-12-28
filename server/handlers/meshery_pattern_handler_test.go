@@ -15,7 +15,6 @@ import (
 	"github.com/gorilla/mux"
 	"github.com/meshery/meshery/server/models"
 	"github.com/meshery/meshery/server/models/httputil"
-	"github.com/meshery/meshery/server/models/httputil"
 	"github.com/meshery/meshkit/encoding"
 	"github.com/meshery/meshkit/errors"
 	_events "github.com/meshery/meshkit/models/events"
