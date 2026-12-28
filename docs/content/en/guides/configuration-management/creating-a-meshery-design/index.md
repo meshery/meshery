@@ -57,6 +57,8 @@ The configurator lists a form for each component of the model, such as _Deployme
 
 Expand a component's form and fill in its fields. Each form is generated from the component's schema, so it marks required fields and shows nested properties you can expand. As you fill in a form, the configurator adds the component to the design and updates the YAML.
 
+The component name is written to `configuration.metadata.name` in the generated YAML. Renaming a component updates that metadata name as well.
+
 Use these values to build the same workload as the downloaded manifest in the **mesheryctl** tab:
 
 | Component | Fields to set |
