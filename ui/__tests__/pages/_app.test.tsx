@@ -241,6 +241,68 @@ describe('MesheryApp controller-status SSE lifecycle', () => {
     sessionStorage.clear();
   });
 
+  it('logs user key and system sync fetch failures through console.error', async () => {
+    const keyError = new Error('keys unavailable');
+    const syncError = new Error('sync unavailable');
+    mockFetchUserKeys.mockImplementationOnce(() => ({
+      unwrap: () => Promise.reject(keyError),
+    }));
+    mockFetchSystemSync.mockImplementationOnce(() => ({
+      unwrap: () => Promise.reject(syncError),
+    }));
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
+
+    const store = createTestStore();
+    render(
+      <Provider store={store}>
+        <MesheryApp
+          Component={() => <div data-testid="page" />}
+          pageProps={{}}
+          relayEnvironment={{}}
+          emotionCache={{}}
+        />
+      </Provider>,
+    );
+
+    await waitFor(() => {
+      expect(consoleError).toHaveBeenCalledWith('There was an error fetching user keys:', keyError);
+      expect(consoleError).toHaveBeenCalledWith(
+        `there was an error fetching user config data: ${syncError}`,
+      );
+    });
+
+    consoleError.mockRestore();
+  });
+
+  it('logs organization fetch failures through console.error', async () => {
+    const orgError = new Error('organizations unavailable');
+    mockFetchOrgs.mockImplementationOnce(() => ({
+      unwrap: () => Promise.reject(orgError),
+    }));
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
+
+    const store = createTestStore();
+    render(
+      <Provider store={store}>
+        <MesheryApp
+          Component={() => <div data-testid="page" />}
+          pageProps={{}}
+          relayEnvironment={{}}
+          emotionCache={{}}
+        />
+      </Provider>,
+    );
+
+    await waitFor(() => {
+      expect(consoleError).toHaveBeenCalledWith(
+        'There was an error fetching available orgs:',
+        orgError,
+      );
+    });
+
+    consoleError.mockRestore();
+  });
+
   it('disposes the active stream, resets controllerState, and ignores late frames when k8sConfig becomes empty', async () => {
     const dispose = vi.fn();
     let emitFrame: ((items: unknown[]) => void) | undefined;
