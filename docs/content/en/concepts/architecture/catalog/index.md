@@ -17,11 +17,10 @@ Meshery Catalog supports a collaborative environment, where DevOps engineers can
 Sign in to Meshery with the Meshery Cloud provider. Save or import a design you own and make sure you have the **Publish Design** permission. You submit the saved design directly from Meshery UI.
 If you are using Meshery Playground, you can reopen a saved design from **My Recent Designs** on the Dashboard. If a design is not visible in your Layer5 Cloud profile, check the selected organization and the workspace where the design was saved. Design counts can vary depending on the selected organization.
 
-
 1. Go to **Configuration** > **Designs**. If your design includes deployable components, use **Validate Design** in its action menu and resolve any reported issues.
 2. Open **Design Information** from the design's action menu in table view or from its info icon in grid view. If your design is already open in Kanvas, open the File menu and select **Details** instead.
-3. Fill in **Type**, **Technology**, **Description**, and **Caveats**. Select at least one technology, describe what the design shows or deploys, and note any setup the reader needs.
-4. Click **Publish to Catalog**.
+3. In either dialog, fill in **Type**, **Technology**, **Description**, and **Caveats And Considerations**. Select at least one technology, describe what the design shows or deploys, and note any setup the reader needs.
+4. Click **Publish To Catalog**.
 
 For a hands-on example using Kanvas, follow Path A in the [KubeCon workshop]({{< ref "/guides/tutorials/playground/kubecon-build-your-own-model-and-design/index.md" >}}).
 
