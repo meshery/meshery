@@ -174,6 +174,19 @@ type RemoteProvider struct {
 	MeshsyncDefaultDeploymentMode connections.MeshsyncDeploymentMode
 }
 
+const defaultRemoteProviderHTTPTimeout = 30 * time.Second
+
+var defaultRemoteProviderHTTPClient = &http.Client{
+	Timeout: defaultRemoteProviderHTTPTimeout,
+}
+
+func (l *RemoteProvider) anonymousLoginHTTPClient() *http.Client {
+	if l != nil && l.requestHTTPClient != nil {
+		return l.requestHTTPClient
+	}
+	return defaultRemoteProviderHTTPClient
+}
+
 // AnonymousFlowResponse is the remote provider's reply to the anonymous-user
 // mint. It is a CONSUMED contract - the provider produces it, Meshery Server
 // only decodes it - so it is the schemas construct itself, never a local
@@ -1031,7 +1044,7 @@ func (l *RemoteProvider) InterceptLoginAndInitiateAnonymousUserSession(req *http
 	buf, _ := encoding.Marshal(connectionPayload)
 	data := bytes.NewReader(buf)
 
-	client := &http.Client{}
+	client := l.anonymousLoginHTTPClient()
 	newReq, err := http.NewRequest("POST", anonnymouseUserEp.String(), data)
 	if err != nil {
 		err = ErrDoRequest(redactURLErrors(err), http.MethodPost, safeProviderOrigin(anonnymouseUserEp))
