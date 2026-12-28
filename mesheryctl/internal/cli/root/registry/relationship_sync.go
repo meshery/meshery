@@ -198,6 +198,14 @@ func SyncCommittedRelationships(ctx context.Context, opts relationshipSyncOption
 		if err != nil {
 			return nil, err
 		}
+		if opts.SyncToSheet {
+			if index == nil || len(index.headers) == 0 {
+				return nil, ErrUpdateRegistry(fmt.Errorf("Relationships sheet header row is missing or unreadable"), opts.ModelsDir)
+			}
+			if !hasRelationshipIdentityHeader(index.headers) {
+				return nil, utils.ErrInvalidArgument(fmt.Errorf("Relationships sheet header row must include %q, %q, and %q so synced rows can be deduplicated", "version", "filename", "selector"))
+			}
+		}
 	} else if strings.TrimSpace(opts.RelationshipsCSVPath) != "" {
 		index, err = loadExistingRelationshipsFromCSV(opts.RelationshipsCSVPath, opts.ModelFilter)
 		if err != nil {
@@ -228,12 +236,6 @@ func SyncCommittedRelationships(ctx context.Context, opts relationshipSyncOption
 
 		if opts.SheetsService == nil || opts.SpreadsheetID == "" {
 			return nil, ErrUpdateRegistry(fmt.Errorf("spreadsheet service and ID are required when syncing relationships to Google Sheets"), opts.ModelsDir)
-		}
-		if index == nil || len(index.headers) == 0 {
-			return nil, ErrUpdateRegistry(fmt.Errorf("Relationships sheet header row is missing or unreadable"), opts.ModelsDir)
-		}
-		if !hasRelationshipIdentityHeader(index.headers) {
-			return nil, utils.ErrInvalidArgument(fmt.Errorf("Relationships sheet header row must include %q, %q, and %q so synced rows can be deduplicated", "version", "filename", "selector"))
 		}
 
 		dataStartRow := index.headerRowIdx + 2 // 1-based row immediately after header row
