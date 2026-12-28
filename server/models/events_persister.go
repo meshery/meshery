@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/gofrs/uuid"
+	"github.com/meshery/meshery/server/models/connections"
 	"github.com/meshery/meshkit/database"
 	"github.com/meshery/meshkit/logger"
 	"github.com/meshery/meshkit/models/events"
@@ -123,6 +124,16 @@ func (e *EventsPersister) CorrelatesConditions() bool {
 }
 
 func (e *EventsPersister) persist(event events.Event) (PersistedEvent, error) {
+	return e.persistWithConnectionCheck(event, false)
+}
+
+// PersistConnectionOutage records a local Discovery failure only while the
+// connection remains unreachable. This covers reports queued before recovery.
+func (l *DefaultLocalProvider) PersistConnectionOutage(event events.Event) (PersistedEvent, error) {
+	return l.EventsPersister.persistWithConnectionCheck(withServerSource(event), true)
+}
+
+func (e *EventsPersister) persistWithConnectionCheck(event events.Event, checkConnection bool) (PersistedEvent, error) {
 	event = PrepareEventForPersistence(event, e.Log)
 	// Replay runs first: a create carrying an idempotencyKey its caller
 	// already used records nothing and is answered with the bound event. A
@@ -156,7 +167,7 @@ func (e *EventsPersister) persist(event events.Event) (PersistedEvent, error) {
 		return PersistedEvent{Event: &event, Disposition: EventCreated}, nil
 	}
 
-	persisted, err := e.persistCorrelatedEvent(event)
+	persisted, err := e.persistCorrelatedEvent(event, checkConnection)
 	if err != nil && isUniqueViolation(err) {
 		// Either this event was already recorded (a retry of the same event,
 		// whose ID is taken), or a concurrent create opened the condition
@@ -168,7 +179,7 @@ func (e *EventsPersister) persist(event events.Event) (PersistedEvent, error) {
 		} else if ok {
 			return replayed, nil
 		}
-		persisted, err = e.persistCorrelatedEvent(event)
+		persisted, err = e.persistCorrelatedEvent(event, checkConnection)
 	}
 	if err != nil {
 		return PersistedEvent{}, ErrPersistEvent(err)
@@ -290,7 +301,7 @@ var correlatedEventsMu sync.Mutex
 // persistCorrelatedEvent applies the createEvent correlation steps to an event
 // for which correlatesEvent holds, in one transaction, and returns the event as
 // stored.
-func (e *EventsPersister) persistCorrelatedEvent(event events.Event) (PersistedEvent, error) {
+func (e *EventsPersister) persistCorrelatedEvent(event events.Event, checkConnection bool) (PersistedEvent, error) {
 	isSQLite := e.DB != nil && e.DB.Dialector != nil && e.DB.Name() == "sqlite"
 	if isSQLite {
 		correlatedEventsMu.Lock()
@@ -328,6 +339,20 @@ func (e *EventsPersister) persistCorrelatedEvent(event events.Event) (PersistedE
 			return nil
 		}
 
+		if checkConnection {
+			var connection connections.Connection
+			query := tx.Select("id").Where("id = ? AND status = ? AND deleted_at IS NULL", event.ActedUpon, connections.NOTFOUND)
+			if tx.Name() == "postgres" {
+				// Recovery cannot change this status while the outage row is
+				// being recorded. Its subsequent event write will see the row.
+				query = query.Clauses(clause.Locking{Strength: "SHARE"})
+			}
+			found := query.Find(&connection)
+			if found.Error != nil || found.RowsAffected == 0 {
+				return found.Error
+			}
+		}
+
 		var open events.Event
 		found := openCorrelatedEventQuery(tx, *event.Owner, *event.CorrelationKey).Find(&open)
 		if found.Error != nil {
@@ -362,60 +387,11 @@ func (e *EventsPersister) persistCorrelatedEvent(event events.Event) (PersistedE
 		// The update runs on the stored row, whose status is valid, so the
 		// event's BeforeUpdate status check passes.
 		if event.ResolvedAt != nil {
-			resolvedAt := event.ResolvedAt.UTC()
-			// The resolution is the condition's latest observation, and it
-			// says what cleared: the closed event takes its time, severity and
-			// description (for example success, "Connection restored").
-			lastSeen := resolvedAt
-			if event.LastSeenAt != nil {
-				lastSeen = event.LastSeenAt.UTC()
-			}
-			if open.LastSeenAt != nil && open.LastSeenAt.After(lastSeen) {
-				lastSeen = open.LastSeenAt.UTC()
-			}
-			updates := map[string]interface{}{
-				"resolved_at":  resolvedAt,
-				"last_seen_at": lastSeen,
-				"updated_at":   now,
-			}
-			if event.Severity != "" {
-				updates["severity"] = event.Severity
-			}
-			if event.Description != "" {
-				updates["description"] = event.Description
-			}
-			// The open row's metadata says why the condition opened; the
-			// resolution's says what cleared it. Both matter, so they are
-			// merged rather than one replacing the other: a resolution
-			// reporting a failed teardown would otherwise be stored without
-			// its reason, because this branch updates the open row instead of
-			// recording the resolution as its own event. A resolution that
-			// carries no metadata leaves the stored metadata untouched.
-			if len(event.Metadata) > 0 {
-				merged := make(map[string]interface{}, len(open.Metadata)+len(event.Metadata))
-				for key, value := range open.Metadata {
-					merged[key] = value
-				}
-				for key, value := range event.Metadata {
-					merged[key] = value
-				}
-				// Each map passed the size limit on its own, but their union
-				// may not, so the merge is bounded by the same policy.
-				merged = GuardEventMetadataSize(events.Event{Category: event.Category, Action: event.Action, Metadata: merged}, e.Log).Metadata
-				// Metadata is a gorm `serializer:json` field, and that
-				// serializer runs for a struct field, not for a column named
-				// in an Updates map - handing the map over directly fails the
-				// statement with "unsupported type map[string]interface {}".
-				// Encode it here, exactly as the serializer would.
-				encoded, err := json.Marshal(merged)
-				if err != nil {
-					return err
-				}
-				updates["metadata"] = encoded
-			}
-			if err := updateOpenEvent(tx, &open, updates, EventResolved, &persisted); err != nil {
+			resolved, err := e.resolveOpenEvent(tx, &open, event, now)
+			if err != nil {
 				return err
 			}
+			persisted = resolved
 			return bindIdempotencyKey(tx, event, open.ID)
 		}
 
@@ -442,6 +418,95 @@ func (e *EventsPersister) persistCorrelatedEvent(event events.Event) (PersistedE
 		return PersistedEvent{}, err
 	}
 	return persisted, nil
+}
+
+func (e *EventsPersister) resolveOpenEvent(tx *gorm.DB, open *events.Event, resolution events.Event, now time.Time) (PersistedEvent, error) {
+	resolvedAt := resolution.ResolvedAt.UTC()
+	lastSeen := resolvedAt
+	if resolution.LastSeenAt != nil {
+		lastSeen = resolution.LastSeenAt.UTC()
+	}
+	if open.LastSeenAt != nil && open.LastSeenAt.After(lastSeen) {
+		lastSeen = open.LastSeenAt.UTC()
+	}
+	updates := map[string]interface{}{
+		"resolved_at":  resolvedAt,
+		"last_seen_at": lastSeen,
+		"updated_at":   now,
+	}
+	if resolution.Severity != "" {
+		updates["severity"] = resolution.Severity
+	}
+	if resolution.Description != "" {
+		updates["description"] = resolution.Description
+	}
+	// Keep the details of the failure and the recovery. Updates maps bypass
+	// the GORM JSON serializer, so encode the bounded merge before writing.
+	if len(resolution.Metadata) > 0 {
+		merged := make(map[string]interface{}, len(open.Metadata)+len(resolution.Metadata))
+		for key, value := range open.Metadata {
+			merged[key] = value
+		}
+		for key, value := range resolution.Metadata {
+			merged[key] = value
+		}
+		merged = GuardEventMetadataSize(events.Event{Category: resolution.Category, Action: resolution.Action, Metadata: merged}, e.Log).Metadata
+		encoded, err := json.Marshal(merged)
+		if err != nil {
+			return PersistedEvent{}, err
+		}
+		updates["metadata"] = encoded
+	}
+	var persisted PersistedEvent
+	err := updateOpenEvent(tx, open, updates, EventResolved, &persisted)
+	return persisted, err
+}
+
+// ResolveOpenConnectionConditions closes the local, server-generated
+// unreachable condition for each owner who has an eligible open row.
+// A recovery with no matching row changes nothing.
+func (l *DefaultLocalProvider) ResolveOpenConnectionConditions(resolution events.Event) ([]events.Event, error) {
+	persister := l.EventsPersister
+	if persister == nil || persister.DB == nil || !IsKubernetesUnreachableCondition(resolution) || resolution.ResolvedAt == nil {
+		return nil, ErrPersistEvent(errors.New("invalid local connection condition resolution"))
+	}
+	resolution = PrepareEventForPersistence(resolution, persister.Log)
+	if persister.DB.Name() == "sqlite" {
+		correlatedEventsMu.Lock()
+		defer correlatedEventsMu.Unlock()
+	}
+	var closed []events.Event
+	err := persister.DB.Transaction(func(tx *gorm.DB) error {
+		var open []events.Event
+		query := tx.Where("correlation_key = ? AND resolved_at IS NULL AND owner IS NOT NULL AND owner <> ? AND source = ? AND category = ? AND acted_upon = ?",
+			*resolution.CorrelationKey, uuid.Nil, EventSourceServer, resolution.Category, resolution.ActedUpon)
+		if tx.Name() == "postgres" {
+			query = query.Clauses(clause.Locking{Strength: "UPDATE"})
+		}
+		if err := query.Find(&open).Error; err != nil {
+			return err
+		}
+		now := time.Now().UTC()
+		for i := range open {
+			lastSeen := open[i].CreatedAt
+			if open[i].LastSeenAt != nil {
+				lastSeen = *open[i].LastSeenAt
+			}
+			if lastSeen.After(*resolution.ResolvedAt) {
+				continue
+			}
+			persisted, err := persister.resolveOpenEvent(tx, &open[i], resolution, now)
+			if err != nil {
+				return err
+			}
+			closed = append(closed, *persisted.Event)
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, ErrPersistEvent(err)
+	}
+	return closed, nil
 }
 
 func openCorrelatedEventQuery(tx *gorm.DB, owner core.Uuid, correlationKey string) *gorm.DB {

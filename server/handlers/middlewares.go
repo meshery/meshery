@@ -638,8 +638,24 @@ func KubernetesMiddleware(ctx context.Context, h *Handler, provider models.Provi
 // Recurrence: it is counted on the open condition without notifying anyone. A
 // routine successful Discovery reports nothing.
 func (h *Handler) reportBackgroundDiscovery(provider models.Provider, token string, userUUID core.Uuid, event *events.Event, err error) {
-	if isNilProvider(provider) || event == nil || (err == nil && event.ResolvedAt == nil && !machines.IsRecurrence(event, err)) {
+	if isNilProvider(provider) || event == nil {
 		return
+	}
+	if err == nil && event.ResolvedAt == nil && !machines.IsRecurrence(event, err) {
+		// The status can have moved to CONNECTED even if the notification
+		// update failed. Healthy local probes retry closing any older rows.
+		_, local := provider.(*models.DefaultLocalProvider)
+		settled, hasStatus := eventCurrentStatus(event)
+		if !local || !hasStatus || settled != machines.CONNECTED || event.ActedUpon.IsNil() || event.Category != "connection" {
+			return
+		}
+		recovery := *event
+		key := kubernetes.UnreachableConditionKey(event.ActedUpon)
+		observed := event.CreatedAt
+		recovery.CorrelationKey, recovery.ResolvedAt = &key, &observed
+		recovery.Description = "Kubernetes connection is reachable again."
+		recovery.Severity = events.Success
+		event = &recovery
 	}
 	// A Discovery resolution is reported only while the connection is
 	// still in the state the Discovery settled it in. SendEvent's
@@ -734,7 +750,7 @@ func (h *Handler) reportMachineOutcome(provider models.Provider, token string, u
 		if !provider.CorrelatesConditions() {
 			return
 		}
-		if _, perr := provider.PersistEvent(*event, token); perr != nil {
+		if _, perr := persistObservedEvent(provider, token, *event); perr != nil {
 			if h.log != nil {
 				h.log.Error(perr)
 			}
@@ -773,11 +789,36 @@ func persistAndPublishEvent(log logger.Handler, provider models.Provider, token 
 	if isNilProvider(provider) || event == nil {
 		return
 	}
+	if local, ok := provider.(*models.DefaultLocalProvider); ok && event.ResolvedAt != nil && models.IsKubernetesUnreachableCondition(*event) {
+		closed, err := local.ResolveOpenConnectionConditions(*event)
+		if err != nil {
+			if log != nil {
+				log.Error(err)
+			}
+			return
+		}
+		resolvedForObserver := false
+		for i := range closed {
+			owner := *closed[i].Owner
+			if broadcaster != nil {
+				broadcaster.Publish(owner, &closed[i])
+			}
+			resolvedForObserver = resolvedForObserver || owner == userID
+		}
+		if event.Action != "delete" || resolvedForObserver {
+			return
+		}
+		// A successful deletion is also a standalone operation. Record it
+		// for the requester if none of the rows just closed belonged to them.
+		deletion := *event
+		deletion.CorrelationKey, deletion.ResolvedAt = nil, nil
+		event = &deletion
+	}
 	// Prepare the event here, not only on the provider's copy, so the
 	// preparation mints the ID for the persisted copy.
 	prepared := models.PrepareEventForPersistence(*event, log)
 	event = &prepared
-	persisted, err := provider.PersistEvent(*event, token)
+	persisted, err := persistObservedEvent(provider, token, *event)
 	if err != nil {
 		if log != nil {
 			log.Error(err)
@@ -792,6 +833,13 @@ func persistAndPublishEvent(log logger.Handler, provider models.Provider, token 
 	if broadcaster != nil {
 		broadcaster.Publish(userID, event)
 	}
+}
+
+func persistObservedEvent(provider models.Provider, token string, event events.Event) (models.PersistedEvent, error) {
+	if local, ok := provider.(*models.DefaultLocalProvider); ok && event.ResolvedAt == nil && models.IsKubernetesUnreachableCondition(event) {
+		return local.PersistConnectionOutage(event)
+	}
+	return provider.PersistEvent(event, token)
 }
 
 // K8sFSMMiddleware wraps an HTTP handler function with Kubernetes finite state machine

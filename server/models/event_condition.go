@@ -57,6 +57,23 @@ type PersistedEvent struct {
 // instance.
 const EventSourceServer = "meshery-server"
 
+const KubernetesConnectionConditionComponent = "k8s-connection"
+const KubernetesUnreachableCondition = "unreachable"
+
+// IsKubernetesUnreachableCondition identifies an event about the connection
+// named in its key. Only server producers may report this condition.
+func IsKubernetesUnreachableCondition(event events.Event) bool {
+	return event.Category == "connection" && !event.ActedUpon.IsNil() && event.CorrelationKey != nil &&
+		*event.CorrelationKey == ConditionKey(KubernetesConnectionConditionComponent, event.ActedUpon.String(), KubernetesUnreachableCondition)
+}
+
+// UsesReservedConnectionConditionKey reports whether a client supplied a key
+// in the server's Kubernetes connection condition namespace.
+func UsesReservedConnectionConditionKey(event events.Event) bool {
+	return event.CorrelationKey != nil &&
+		strings.HasPrefix(*event.CorrelationKey, EventSourceServer+"/"+KubernetesConnectionConditionComponent+"/")
+}
+
 // ApplyClientEventFields copies the optional idempotency, correlation,
 // provenance and trace fields of an event a client sent (the schemas EventPayload) onto the event
 // the server records for it, so a condition a client reports correlates as it

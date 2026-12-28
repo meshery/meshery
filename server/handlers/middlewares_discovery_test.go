@@ -10,12 +10,110 @@ import (
 	"time"
 
 	"github.com/gofrs/uuid"
+	"github.com/meshery/meshery/server/machines/kubernetes"
 	"github.com/meshery/meshery/server/models"
+	"github.com/meshery/meshery/server/models/connections"
 	"github.com/meshery/meshkit/database"
 	"github.com/meshery/meshkit/models/events"
 	"gorm.io/driver/sqlite"
 	"gorm.io/gorm"
 )
+
+func TestReportBackgroundDiscoveryResolvesAllLocalOwners(t *testing.T) {
+	h, provider := newDeleteConnectionFixture(t)
+	broadcaster := models.NewBroadcaster("test")
+	h.config.EventBroadcaster = broadcaster
+	conn, err := provider.ConnectionPersister.SaveConnection(&connections.Connection{
+		Name: "shared", Kind: "kubernetes", Status: connections.NOTFOUND,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	key := kubernetes.UnreachableConditionKey(conn.ID)
+	observer := uuid.Must(uuid.NewV4())
+	observerEvents, unsubscribeObserver := broadcaster.Subscribe(observer)
+	defer unsubscribeObserver()
+
+	now := time.Now().UTC()
+	open := func(owner uuid.UUID, seen time.Time) uuid.UUID {
+		t.Helper()
+		failure := events.NewEvent().ActedUpon(conn.ID).FromOwner(owner).WithCategory("connection").
+			WithAction("update").WithSeverity(events.Error).WithCorrelationKey(key).WithLastSeenAt(seen).Build()
+		result, err := provider.PersistEvent(*failure, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return result.Event.ID
+	}
+	owners := []struct {
+		id      uuid.UUID
+		eventID uuid.UUID
+		updates chan interface{}
+	}{{id: uuid.Must(uuid.NewV4())}, {id: uuid.Must(uuid.NewV4())}}
+	for i := range owners {
+		updates, unsubscribe := broadcaster.Subscribe(owners[i].id)
+		defer unsubscribe()
+		owners[i].updates = updates
+		owners[i].eventID = open(owners[i].id, now.Add(-time.Second))
+	}
+	newer := open(uuid.Must(uuid.NewV4()), now.Add(time.Second))
+	// An older server allowed a client to report this key. An unrelated
+	// client event should stay open even if it used the same correlation key.
+	client := events.NewEvent().ActedUpon(conn.ID).FromOwner(uuid.Must(uuid.NewV4())).WithCategory("connection").
+		WithAction("update").WithSeverity(events.Error).WithCorrelationKey(key).WithLastSeenAt(now.Add(-time.Second)).Build()
+	if _, err := provider.PersistClientEvent(*client, ""); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := provider.ConnectionPersister.UpdateConnectionStatusByID(conn.ID, connections.CONNECTED); err != nil {
+		t.Fatal(err)
+	}
+	recovery := events.NewEvent().ActedUpon(conn.ID).FromOwner(observer).WithCategory("connection").
+		WithAction("update").WithSeverity(events.Success).WithDescription("reachable again").
+		WithMetadata(map[string]interface{}{"currentStatus": string(connections.CONNECTED)}).
+		Resolves(key, now).Build()
+	h.reportBackgroundDiscovery(provider, "", observer, recovery, nil)
+	h.reportBackgroundDiscovery(provider, "", observer, recovery, nil)
+	delayed := events.NewEvent().ActedUpon(conn.ID).FromOwner(observer).WithCategory("connection").
+		WithAction("update").WithSeverity(events.Error).WithCorrelationKey(key).WithLastSeenAt(now.Add(-time.Second)).Build()
+	h.reportBackgroundDiscovery(provider, "", observer, delayed, errors.New("delayed discovery failure"))
+
+	for _, owner := range owners {
+		select {
+		case value := <-owner.updates:
+			resolved, ok := value.(*events.Event)
+			if !ok || resolved.ID != owner.eventID || resolved.Owner == nil || *resolved.Owner != owner.id || resolved.ResolvedAt == nil {
+				t.Errorf("owner %s got unexpected resolution %#v", owner.id, value)
+			}
+		default:
+			t.Errorf("owner %s got no resolution", owner.id)
+		}
+		select {
+		case value := <-owner.updates:
+			t.Errorf("owner %s got a duplicate resolution %#v", owner.id, value)
+		default:
+		}
+	}
+
+	select {
+	case value := <-observerEvents:
+		t.Errorf("observer got a notification without an open condition: %#v", value)
+	default:
+	}
+	var rows []events.Event
+	if err := provider.EventsPersister.DB.Find(&rows).Error; err != nil {
+		t.Fatal(err)
+	}
+	if len(rows) != 4 {
+		t.Fatalf("stored %d events, want the four original rows", len(rows))
+	}
+	for _, row := range rows {
+		wantResolved := row.ID != newer && row.ID != client.ID
+		if resolved := row.ResolvedAt != nil; resolved != wantResolved {
+			t.Errorf("event %s resolved = %v, want %v", row.ID, resolved, wantResolved)
+		}
+	}
+}
 
 // recordingEventsProvider records the events persisted through it. It answers
 // with stored when set, as a persister does for an occurrence counted on, or

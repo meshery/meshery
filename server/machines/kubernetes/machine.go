@@ -357,7 +357,7 @@ const (
 	// conditionComponent is the component segment of the correlationKey of a
 	// Kubernetes connection's conditions, for example
 	// meshery-server/k8s-connection/<connectionId>/unreachable.
-	conditionComponent = "k8s-connection"
+	conditionComponent = models.KubernetesConnectionConditionComponent
 )
 
 // UnreachableConditionKey is the correlationKey of a Kubernetes connection's

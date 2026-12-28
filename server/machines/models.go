@@ -97,7 +97,7 @@ type StateMachine struct {
 
 // ConditionUnreachable is the condition a connection is in while background
 // Discovery cannot reach it and its status is NOTFOUND.
-const ConditionUnreachable = "unreachable"
+const ConditionUnreachable = models.KubernetesUnreachableCondition
 
 type priorStatusCtxKey struct{}
 
@@ -670,6 +670,8 @@ func (sm *StateMachine) SendEvent(ctx context.Context, eventType EventType, payl
 			if persistedStatusKnown && sm.CurrentState == NOTFOUND {
 				if key := sm.conditionKey(ConditionUnreachable); key != "" {
 					failureEvent.CorrelationKey = &key
+					observedAt := time.Now().UTC()
+					failureEvent.LastSeenAt = &observedAt
 					return failureEvent, nil
 				}
 			}
@@ -682,6 +684,8 @@ func (sm *StateMachine) SendEvent(ctx context.Context, eventType EventType, payl
 		if originalEventType == Discovery && sm.CurrentState == NOTFOUND {
 			if key := sm.conditionKey(ConditionUnreachable); key != "" {
 				failureEvent.CorrelationKey = &key
+				observedAt := time.Now().UTC()
+				failureEvent.LastSeenAt = &observedAt
 			}
 		}
 		return failureEvent, failureErr
