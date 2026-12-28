@@ -195,7 +195,7 @@ const MesheryPerformanceComponent_ = (props) => {
 
     beginRun();
     if (!performanceProfileIDState) {
-      submitProfile(({ id }) => submitLoadTest(id), endRun);
+      submitProfile(({ id }) => submitLoadTest(id));
       closeModal && closeModal();
       return;
     }
@@ -203,7 +203,7 @@ const MesheryPerformanceComponent_ = (props) => {
     closeModal && closeModal();
   };
 
-  const submitProfile = (cb, onFailure) => {
+  const submitProfile = (cb) => {
     const profile = generatePerformanceProfile({
       name: profileNameState,
       loadGenerator: loadGeneratorState,
@@ -222,7 +222,7 @@ const MesheryPerformanceComponent_ = (props) => {
       id: performanceProfileIDState,
     });
 
-    handleProfileUpload(profile, true, cb, onFailure);
+    handleProfileUpload(profile, true, cb);
   };
 
   const handleAbort = () => {
@@ -244,7 +244,8 @@ const MesheryPerformanceComponent_ = (props) => {
     return;
   };
 
-  const handleProfileUpload = (body, generateNotif, cb, onFailure) => {
+  // Only Run Test passes cb, so a failed save with cb also ends the run.
+  const handleProfileUpload = (body, generateNotif, cb) => {
     if (generateNotif) updateProgress({ showProgress: true });
     savePerformanceProfile({ body: body })
       .unwrap()
@@ -259,8 +260,8 @@ const MesheryPerformanceComponent_ = (props) => {
               event_type: EVENT_TYPES.SUCCESS,
             });
           }
-        } else {
-          onFailure?.();
+        } else if (cb) {
+          endRun();
         }
       })
       .catch((err) => {
@@ -271,7 +272,7 @@ const MesheryPerformanceComponent_ = (props) => {
           event_type: EVENT_TYPES.ERROR,
           details: err.toString(),
         });
-        onFailure?.();
+        if (cb) endRun();
       });
   };
 
