@@ -219,7 +219,8 @@ func (h *Handler) setMeshsyncDeploymentModeAction(
 			return
 		}
 
-		// A disconnected connection is a successful skip, not a completed redeploy.
+		// A disconnected or untracked connection is a successful skip, not a
+		// completed redeploy.
 		if !reconciled {
 			return
 		}
