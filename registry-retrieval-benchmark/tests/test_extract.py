@@ -132,12 +132,19 @@ class ExtractTests(unittest.TestCase):
         models = {m["name"]: m for m in self.jsonl("models.jsonl")}
         self.assertEqual(models["demo"]["version_selection"]["highest_including_prerelease"], "v1.1.0-rc.1")
 
+    def normalized(self):
+        return {p.name: p.read_bytes() for p in sorted((self.out / "data/normalized").iterdir())}
+
     def test_rerun_keeps_snapshot_identity_and_output(self):
-        first = self.run_extract()
-        before = (self.out / "data/normalized/relationships.jsonl").read_bytes()
-        second = self.run_extract()
-        self.assertEqual((first["snapshot_id"], first["extracted_at"]), (second["snapshot_id"], second["extracted_at"]))
-        self.assertEqual(before, (self.out / "data/normalized/relationships.jsonl").read_bytes())
+        with mock.patch.object(extract, "utc_now", side_effect=["2026-01-01T00:00:00Z", "2026-01-02T00:00:00Z"]):
+            first = self.run_extract()
+            before = self.normalized()
+            second = self.run_extract()
+        self.assertEqual(sorted(before), ["components.jsonl", "models.jsonl", "relationships.jsonl"])
+        self.assertEqual(before, self.normalized())  # every normalized file, byte for byte
+        self.assertEqual(second["exclusion_recheck_at"], "2026-01-02T00:00:00Z")
+        del first["exclusion_recheck_at"], second["exclusion_recheck_at"]
+        self.assertEqual(first, second)  # the rest of the snapshot, ID and extracted_at included
 
     def test_snapshot_id_changes_with_the_selection(self):
         with mock.patch.object(extract, "utc_now", return_value="2026-01-01T00:00:00Z"):
@@ -177,16 +184,28 @@ class ExtractTests(unittest.TestCase):
             git(self.src, "clean", "-fdxq")
         self.run_extract()
 
-    def test_changes_during_extraction_are_refused(self):
+    def assert_refused_mid_run(self, change):
+        """Apply `change` to the checkout while the extractor is reading it: the run must stop before writing."""
         recheck = extract.recheck_exclusions
 
-        def edit_then_recheck(src, manifest):
-            write(self.src / MODEL / "relationships/late.json", {})
+        def change_then_recheck(src, manifest):
+            change()
             return recheck(src, manifest)
 
-        with mock.patch.object(extract, "recheck_exclusions", edit_then_recheck):
+        with mock.patch.object(extract, "recheck_exclusions", change_then_recheck):
             self.assert_refused("changed while it was being read")
         self.assertFalse((self.out / "data").exists())
+
+    def test_new_file_during_extraction_is_refused(self):
+        self.assert_refused_mid_run(lambda: write(self.src / MODEL / "relationships/late.json", {}))
+
+    def test_head_moving_during_extraction_is_refused(self):
+        def commit_more():  # the checkout ends up clean, but on another commit
+            write(self.src / MODEL / "relationships/late.json", {})
+            git(self.src, "add", "-A")
+            git(self.src, "commit", "-qm", "moved on")
+
+        self.assert_refused_mid_run(commit_more)
 
 
 if __name__ == "__main__":
