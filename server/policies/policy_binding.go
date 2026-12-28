@@ -200,17 +200,20 @@ func pairedWildcardGroups(mutatedRefs [][]string, count int) map[string][]int {
 	return groups
 }
 
-// legacyRoleBindingSubjectNS returns the RoleBinding's namespace when a
-// ServiceAccount subject omits subjects[idx].namespace, leaving other kinds
-// and explicit namespaces untouched.
-func legacyRoleBindingSubjectNS(otherComp *component.ComponentDefinition, elem []string, idx int, design *pattern.PatternFile) interface{} {
+// legacyRoleBindingSubjectNS returns raw when present and non-empty, or the
+// RoleBinding's namespace when a ServiceAccount subject omits or blanks
+// subjects[idx].namespace. Other kinds and paths are returned unchanged.
+func legacyRoleBindingSubjectNS(raw interface{}, otherComp *component.ComponentDefinition, elem []string, idx int, design *pattern.PatternFile) interface{} {
+	if raw != nil && raw != "" {
+		return raw
+	}
 	if otherComp.Component.Kind != "RoleBinding" || len(elem) != 4 ||
 		elem[0] != "configuration" || elem[1] != "subjects" || elem[3] != "namespace" {
-		return nil
+		return raw
 	}
 	kind := configurationForComponentAtPath([]string{"configuration", "subjects", strconv.Itoa(idx), "kind"}, otherComp, design)
 	if kind != "ServiceAccount" {
-		return nil
+		return raw
 	}
 	if ns, ok := configurationForComponentAtPath([]string{"configuration", "metadata", "namespace"}, otherComp, design).(string); ok && ns != "" {
 		return ns
@@ -258,12 +261,7 @@ func pairedWildcardTargets(mutatorRefs, mutatedRefs [][]string, count int, match
 				if got != nil {
 					allNil = false
 				}
-				cmpGot := got
-				if cmpGot == nil {
-					if defNS := legacyRoleBindingSubjectNS(otherComp, ep, idx, design); defNS != nil {
-						cmpGot = defNS
-					}
-				}
+				cmpGot := legacyRoleBindingSubjectNS(got, otherComp, ep, idx, design)
 				if !deepEqual(want[i], cmpGot) {
 					allMatch = false
 				}
@@ -761,7 +759,7 @@ func isValidBinding(comp1, comp2 *component.ComponentDefinition, sel relationshi
 			}
 			anyElem := false
 			for idx := range arr {
-				ok := true
+				ok, allNil := true, true
 				for _, i := range g {
 					resolvedFrom := resolveComponentPath(mutatorPaths[i], mutatorComp, maps)
 					elem := make([]string, len(mutatedPaths[i]))
@@ -769,12 +767,16 @@ func isValidBinding(comp1, comp2 *component.ComponentDefinition, sel relationshi
 					elem[w] = strconv.Itoa(idx)
 					val1 := valueForComponentAtPath(resolvedFrom, mutatorComp, design, maps)
 					val2 := valueForComponentAtPath(elem, mutatedComp, design, maps)
-					if val1 != nil && val2 != nil && !deepEqual(val1, val2) {
+					if val2 != nil {
+						allNil = false
+					}
+					cmpVal2 := legacyRoleBindingSubjectNS(val2, mutatedComp, elem, idx, design)
+					if val1 != nil && cmpVal2 != nil && !deepEqual(val1, cmpVal2) {
 						ok = false
 						break
 					}
 				}
-				if ok {
+				if ok && !allNil {
 					anyElem = true
 					break
 				}

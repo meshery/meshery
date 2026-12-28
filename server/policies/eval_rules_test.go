@@ -1529,6 +1529,91 @@ func TestEdgeBindingHomji_MixedSubjectsAndMultiSACleanup(t *testing.T) {
 	if l0["name"] == "sa-1" || l1["kind"] != "ServiceAccount" || l1["name"] != "sa-1" || l1["namespace"] != "dev" {
 		t.Fatalf("legacy cleanup corrupted subjects: %+v", legAfter)
 	}
+
+	// Legacy prod RoleBinding omitting subject namespace must NOT identify sa-1 in dev or append a dev subject.
+	sa1Dev := makeComp("ServiceAccount", "sa-1", map[string]any{"metadata": map[string]any{"namespace": "dev"}})
+	rbLegacyForeign := makeComp("RoleBinding", "rb-legacy-foreign", map[string]any{
+		"metadata": map[string]any{"namespace": "prod"},
+		"roleRef":  map[string]any{"kind": "Role", "name": "role-a"},
+		"subjects": []any{
+			map[string]any{"kind": "ServiceAccount", "name": "sa-1"},
+		},
+	})
+	forResp, err := NewGoEngine(log).EvaluateDesign(context.Background(), pattern.PatternFile{
+		SchemaVersion: "designs.meshery.io/v1beta1",
+		Name:          "homji-legacy-foreign-ns",
+		Components:    []*component.ComponentDefinition{role, sa1Dev, rbLegacyForeign},
+	}, []*relationship.RelationshipDefinition{&relDef})
+	if err != nil {
+		t.Fatalf("EvaluateDesign legacy foreign ns failed: %v", err)
+	}
+	if len(forResp.Design.Relationships) != 0 {
+		t.Fatalf("legacy prod binding matched dev SA: got %d relationships", len(forResp.Design.Relationships))
+	}
+	for _, c := range forResp.Design.Components {
+		if c.ID == rbLegacyForeign.ID {
+			if subs, _ := c.Configuration["subjects"].([]any); len(subs) != 1 {
+				t.Fatalf("legacy prod binding grew subjects for dev SA: %+v", subs)
+			}
+		}
+	}
+
+	// Empty-string subject namespace behaves like omission on delete cleanup.
+	rbEmptyNSDel := makeComp("RoleBinding", "rb-empty-ns-del", map[string]any{
+		"metadata": map[string]any{"namespace": "prod"},
+		"roleRef":  map[string]any{"kind": "Role", "name": "role-a"},
+		"subjects": []any{
+			map[string]any{"kind": "ServiceAccount", "name": "sa-1", "namespace": ""},
+			map[string]any{"kind": "ServiceAccount", "name": "sa-1", "namespace": "dev"},
+		},
+	})
+	delEmpty := deepCopyRelDef(&relDef)
+	setRelStatus(delEmpty, StatusDeleted)
+	df0, dt0 = &(*delEmpty.Selectors)[0].Allow.From[0], &(*delEmpty.Selectors)[0].Allow.To[0]
+	df0.ID, df0.Kind, (*df0.Match.From)[0].ID, (*df0.Match.To)[0].ID = &role.ID, &roleKind, &role.ID, &rbEmptyNSDel.ID
+	dt0.ID, dt0.Kind, (*dt0.Match.From)[0].ID, (*dt0.Match.To)[0].ID = &sa1.ID, &saKind, &rbEmptyNSDel.ID, &sa1.ID
+	emptyDesign := &pattern.PatternFile{
+		SchemaVersion: "designs.meshery.io/v1beta1",
+		Name:          "homji-empty-ns-del",
+		Components:    []*component.ComponentDefinition{role, sa1, rbEmptyNSDel},
+		Relationships: []*relationship.RelationshipDefinition{delEmpty},
+	}
+	emptyUpd, emptyErrs := applyActionsToDesign(emptyDesign, patchBindingMatchFields(delEmpty, emptyDesign))
+	if len(emptyErrs) > 0 {
+		t.Fatalf("empty-ns cleanup errors: %v", emptyErrs)
+	}
+	var emptyAfter []any
+	for _, c := range emptyUpd.Components {
+		if c.ID == rbEmptyNSDel.ID {
+			emptyAfter, _ = c.Configuration["subjects"].([]any)
+		}
+	}
+	e0, _ := emptyAfter[0].(map[string]any)
+	e1, _ := emptyAfter[1].(map[string]any)
+	if e0["name"] == "sa-1" || e1["kind"] != "ServiceAccount" || e1["name"] != "sa-1" || e1["namespace"] != "dev" {
+		t.Fatalf("empty-ns cleanup corrupted subjects: %+v", emptyAfter)
+	}
+
+	// Empty slot before a non-matching subject must not be treated as a matching binding during discovery.
+	rbEmptySlot := makeComp("RoleBinding", "rb-empty-slot", map[string]any{
+		"metadata": map[string]any{"namespace": "prod"},
+		"roleRef":  map[string]any{"kind": "Role", "name": "role-a"},
+		"subjects": []any{
+			map[string]any{},
+			map[string]any{"kind": "User", "name": "alice"},
+		},
+	})
+	slotResp, err := NewGoEngine(log).EvaluateDesign(context.Background(), pattern.PatternFile{
+		SchemaVersion: "designs.meshery.io/v1beta1",
+		Name:          "homji-empty-slot",
+		Components:    []*component.ComponentDefinition{role, sa1, rbEmptySlot},
+	}, []*relationship.RelationshipDefinition{&relDef})
+	if err != nil {
+		t.Fatalf("EvaluateDesign empty slot failed: %v", err)
+	}
+	if len(slotResp.Design.Relationships) != 0 {
+		t.Fatalf("empty slot falsely matched sa-1: got %d relationships", len(slotResp.Design.Relationships))
+	}
 }
 
 func TestRelationshipsAreSame_NilVsEmptyMatchSelector(t *testing.T) {
