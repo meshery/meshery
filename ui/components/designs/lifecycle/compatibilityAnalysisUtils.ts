@@ -74,27 +74,12 @@ function isInvalidLabelValueError(errorMessage: string, fieldPath: string): bool
 }
 
 function generateGeneralPossibleFix(lowerMsg: string, kind: string, clusterName: string): string {
-  if (
-    lowerMsg.includes('no matches for kind') ||
-    lowerMsg.includes('crd') ||
-    lowerMsg.includes('the server could not find the requested resource')
-  ) {
-    return `The required Custom Resource Definition (CRD) for ${kind} is not installed on ${clusterName}. Install the CRD on this cluster or use a supported resource alternative.`;
-  }
-
-  if (lowerMsg.includes('apiversion') || lowerMsg.includes('no matches for version')) {
-    return `The specified apiVersion is unavailable or deprecated on Kubernetes ${clusterName}. Verify the cluster Kubernetes version and update the apiVersion in your design.`;
-  }
-
-  if (lowerMsg.includes('immutable')) {
-    return `An immutable field change was attempted. Recreate the resource or retain the original immutable field values.`;
-  }
-
   // Kubernetes rejects quota and LimitRange violations as "<resource> is forbidden: ...",
-  // so recognize them before the general namespace/forbidden check.
+  // so recognize them before the checks below, which can match the resource name or "forbidden".
   if (!lowerMsg.includes('retried and rejected in namespace "default"')) {
     if (
       /\bminimum \S+ usage per \S+ is /.test(lowerMsg) ||
+      /\bmaximum \S+ usage per \S+ is \S+, but limit is /.test(lowerMsg) ||
       /\bno (?:request|limit) is specified\b/.test(lowerMsg) ||
       /\bfailed quota: \S+ must specify /.test(lowerMsg) ||
       /\bmax limit to request ratio per \S+ is /.test(lowerMsg)
@@ -109,6 +94,22 @@ function generateGeneralPossibleFix(lowerMsg: string, kind: string, clusterName:
     ) {
       return `Resource limits or quota exceeded on ${clusterName}. Reduce resource requests or increase cluster quota limits.`;
     }
+  }
+
+  if (
+    lowerMsg.includes('no matches for kind') ||
+    lowerMsg.includes('crd') ||
+    lowerMsg.includes('the server could not find the requested resource')
+  ) {
+    return `The required Custom Resource Definition (CRD) for ${kind} is not installed on ${clusterName}. Install the CRD on this cluster or use a supported resource alternative.`;
+  }
+
+  if (lowerMsg.includes('apiversion') || lowerMsg.includes('no matches for version')) {
+    return `The specified apiVersion is unavailable or deprecated on Kubernetes ${clusterName}. Verify the cluster Kubernetes version and update the apiVersion in your design.`;
+  }
+
+  if (lowerMsg.includes('immutable')) {
+    return `An immutable field change was attempted. Recreate the resource or retain the original immutable field values.`;
   }
 
   if (

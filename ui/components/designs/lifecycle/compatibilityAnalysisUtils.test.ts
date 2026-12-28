@@ -111,10 +111,6 @@ describe('compatibilityAnalysisUtils', () => {
         '[Status Code: 403] pods "web" is forbidden: insufficient quota to consume: requests.cpu',
       ],
       [
-        'LimitRange maximum limit',
-        '[Status Code: 403] pods "web" is forbidden: maximum cpu usage per Container is 1, but limit is 2',
-      ],
-      [
         'LimitRange maximum request',
         '[Status Code: 403] persistentvolumeclaims "data" is forbidden: maximum storage usage per PersistentVolumeClaim is 1Gi, but request is 2Gi',
       ],
@@ -128,6 +124,10 @@ describe('compatibilityAnalysisUtils', () => {
       [
         'request below the minimum',
         'pods "web" is forbidden: minimum cpu usage per Container is 100m, but request is 50m',
+      ],
+      [
+        'limit above the maximum',
+        'pods "web" is forbidden: maximum cpu usage per Container is 1, but limit is 2',
       ],
       [
         'missing request for a minimum',
@@ -154,6 +154,26 @@ describe('compatibilityAnalysisUtils', () => {
         'The resource requests or limits do not satisfy the ResourceQuota or LimitRange on prod-cluster. Set or adjust them to the values required by the error.',
       );
     });
+
+    it.each(['crdb-0', 'immutable-app'])(
+      'detects quota and LimitRange rejections for a pod named "%s"',
+      (name) => {
+        expect(
+          generatePossibleFix(
+            `[Status Code: 403] pods "${name}" is forbidden: exceeded quota: compute-quota, requested: requests.cpu=2, used: requests.cpu=3, limited: requests.cpu=4`,
+            'Pod',
+            'prod-cluster',
+          ),
+        ).toContain('quota exceeded on prod-cluster');
+        expect(
+          generatePossibleFix(
+            `[Status Code: 403] pods "${name}" is forbidden: maximum cpu usage per Container is 1, but limit is 2`,
+            'Pod',
+            'prod-cluster',
+          ),
+        ).toContain('Set or adjust them to the values required by the error');
+      },
+    );
 
     it('keeps namespace guidance for other forbidden errors', () => {
       const fix = generatePossibleFix(
