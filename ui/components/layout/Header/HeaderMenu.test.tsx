@@ -290,5 +290,26 @@ describe('HeaderMenu', () => {
     getLoggedInUserState.error = secondError;
     rerender(<HeaderMenu />);
     expect(notifyMock).toHaveBeenCalledTimes(3);
+
+    getLoggedInUserState.isError = false;
+    getLoggedInUserState.isSuccess = false;
+    getLoggedInUserState.error = null;
+    rerender(<HeaderMenu />);
+
+    getLoggedInUserState.isError = true;
+    getLoggedInUserState.error = secondError;
+    rerender(<HeaderMenu />);
+    expect(notifyMock).toHaveBeenCalledTimes(3);
+
+    getLoggedInUserState.isError = false;
+    getLoggedInUserState.isSuccess = true;
+    getLoggedInUserState.error = null;
+    rerender(<HeaderMenu />);
+
+    getLoggedInUserState.isSuccess = false;
+    getLoggedInUserState.isError = true;
+    getLoggedInUserState.error = secondError;
+    rerender(<HeaderMenu />);
+    expect(notifyMock).toHaveBeenCalledTimes(4);
   });
 });
