@@ -130,6 +130,15 @@ func KubernetesResourceToComponentDef(resource model.KubernetesResource, stripSc
 			configuration["binaryData"] = binaryData
 		}
 	}
+	// Kubernetes defaults a Secret without a type to Opaque.
+	if resource.APIVersion == "v1" && resource.Kind == "Secret" && resource.Type != "" {
+		configuration["type"] = resource.Type
+	}
+	// MeshSync stores immutable as raw JSON text, so an explicit null arrives as "null".
+	if resource.APIVersion == "v1" && (resource.Kind == "Secret" || resource.Kind == "ConfigMap") &&
+		(resource.Immutable == "true" || resource.Immutable == "false") {
+		configuration["immutable"] = resource.Immutable == "true"
+	}
 	componentDef.Configuration = configuration
 
 	if componentDef.Metadata.AdditionalProperties == nil {
