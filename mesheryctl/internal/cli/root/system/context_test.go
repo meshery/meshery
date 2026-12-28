@@ -229,6 +229,19 @@ func TestContextSubcommandBindsParentContextFlag(t *testing.T) {
 	utils.SetupCustomContextEnv(t, currDir+"/fixtures/.meshery/TestContext.yaml")
 	mesheryctlflags.InitValidators(SystemCmd)
 
+	originalOut := SystemCmd.OutOrStdout()
+	originalErr := SystemCmd.ErrOrStderr()
+	t.Cleanup(func() {
+		tempContext = ""
+		SystemCmd.SetOut(originalOut)
+		SystemCmd.SetErr(originalErr)
+		SystemCmd.SetArgs(nil)
+		if f := SystemCmd.PersistentFlags().Lookup("context"); f != nil {
+			_ = f.Value.Set("")
+			f.Changed = false
+		}
+	})
+
 	for _, tc := range []struct {
 		name string
 		flag string
@@ -248,14 +261,6 @@ func TestContextSubcommandBindsParentContextFlag(t *testing.T) {
 			require.Equal(t, "local2", tempContext)
 		})
 	}
-
-	t.Cleanup(func() {
-		tempContext = ""
-		if f := SystemCmd.PersistentFlags().Lookup("context"); f != nil {
-			_ = f.Value.Set("")
-			f.Changed = false
-		}
-	})
 }
 
 func TestContextDeleteCmd(t *testing.T) {
