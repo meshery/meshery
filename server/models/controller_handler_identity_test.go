@@ -2,6 +2,7 @@ package models
 
 import (
 	"context"
+	"errors"
 	"sync/atomic"
 	"testing"
 
@@ -292,5 +293,123 @@ func TestRemoveMeshSyncDataHandler_PreservesMismatchedBrokerStartupRetry(t *test
 	mch.meshsyncMutex.Unlock()
 	if afterMatch != nil || pending.ctx.Err() == nil {
 		t.Fatal("matching RemoveMeshSyncDataHandler did not stop ctx-b brokerStartupRetry")
+	}
+}
+
+func TestRetryBrokerStartup_SkipsMismatchedClusterBrokerHandler(t *testing.T) {
+	mch, brokerA, dialer := supervisedConnection(t)
+	brokerA.recreate(oldBrokerEndpoint, "")
+	brokerB := &liveBroker{endpoint: newBrokerEndpoint, token: "ready-token", acceptedToken: "ready-token"}
+	mch.ctxControllerIdentity = controllerHandlerIdentity{
+		contextID: "ctx-a",
+		server:    "https://cluster-a.example.invalid:6443",
+	}
+
+	lifecycle, stop := context.WithCancel(context.Background())
+	defer stop()
+	ctx := WithLifecycleContext(context.Background(), lifecycle)
+	mch.AddMeshsyncDataHandlers(ctx, K8sContext{ID: "ctx-a", Name: "cluster-a"}, uuid.Nil, uuid.Nil, nil)
+
+	mch.meshsyncMutex.Lock()
+	pending := mch.brokerStartupRetry
+	mch.meshsyncMutex.Unlock()
+	if pending == nil {
+		t.Fatal("expected brokerStartupRetry to be active for ctx-a")
+	}
+
+	mch.ctrlMu.Lock()
+	mch.ctxControllerHandlers = map[MesheryController]controllers.IMesheryController{MesheryBroker: brokerB}
+	mch.ctxControllerIdentity = controllerHandlerIdentity{
+		contextID: "ctx-b",
+		server:    "https://cluster-b.example.invalid:6443",
+	}
+	mch.ctrlMu.Unlock()
+
+	if !mch.retryBrokerStartup(pending) {
+		t.Fatal("expected mismatched retryBrokerStartup to keep waiting rather than exit")
+	}
+	if opened := dialer.opened(); len(opened) != 0 {
+		t.Fatalf("expected mismatched retryBrokerStartup not to dial cluster B broker, opened %d", len(opened))
+	}
+	if mch.GetMeshSyncDataHandlersForEachContext() != nil {
+		t.Fatal("expected no MeshSync handler attached for mismatched retryBrokerStartup")
+	}
+
+	mch.AddMeshsyncDataHandlers(ctx, K8sContext{ID: "ctx-a", Name: "cluster-a"}, uuid.Nil, uuid.Nil, nil)
+	if opened := dialer.opened(); len(opened) != 0 {
+		t.Fatalf("expected mismatched AddMeshsyncDataHandlers not to dial cluster B broker, opened %d", len(opened))
+	}
+	if mch.GetMeshSyncDataHandlersForEachContext() != nil {
+		t.Fatal("expected no MeshSync handler attached for mismatched AddMeshsyncDataHandlers")
+	}
+}
+
+func TestAddCtxControllerHandlers_ResetsOperatorStatusOnForeignReplace(t *testing.T) {
+	log, err := logger.New("test", logger.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	idA := core.Uuid(uuid.Must(uuid.NewV4()))
+	idB := core.Uuid(uuid.Must(uuid.NewV4()))
+	makeCtx := func(id, server string, serverID *core.Uuid) K8sContext {
+		return K8sContext{
+			ID:                 id,
+			Name:               id,
+			ConnectionID:       "conn-1",
+			Server:             server,
+			KubernetesServerID: serverID,
+			Cluster: sql.Map{
+				"name":    id,
+				"cluster": map[string]interface{}{"server": server},
+			},
+			Auth: sql.Map{
+				"name": "user-" + id,
+				"user": map[string]interface{}{"token": "tok-" + id},
+			},
+		}
+	}
+	ctxA := makeCtx("ctx-a", "https://cluster-a.example.invalid:6443", &idA)
+	ctxB := makeCtx("ctx-b", "https://cluster-b.example.invalid:6443", &idB)
+
+	tests := []struct {
+		name          string
+		chartVersions func(repo, chart string) ([]string, error)
+	}{
+		{
+			name: "normal attach path",
+			chartVersions: func(_, _ string) ([]string, error) {
+				return []string{"1.0.0"}, nil
+			},
+		},
+		{
+			name: "chart resolution error path",
+			chartVersions: func(_, _ string) ([]string, error) {
+				return nil, errors.New("chart lookup failed")
+			},
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			depCfg := NewOperatorDeploymentConfig(nil)
+			depCfg.MesheryReleaseVersion = "1.0.0"
+			mch := NewMesheryControllersHelper(log, depCfg, nil, nil, nil, nil)
+			mch.chartVersions = tc.chartVersions
+
+			mch.AddCtxControllerHandlers(ctxA)
+			mch.ctxOperatorStatus = controllers.Deployed
+
+			mch.AddCtxControllerHandlers(ctxB)
+			if got := mch.GetOperatorsStatusMap(); got != controllers.Unknown {
+				t.Fatalf("expected operator status %v after replacing foreign handlers, got %v", controllers.Unknown, got)
+			}
+
+			mch.ctxOperatorStatus = controllers.Deployed
+			mch.AddCtxControllerHandlers(ctxB)
+			if got := mch.GetOperatorsStatusMap(); got != controllers.Deployed {
+				t.Fatalf("expected same-cluster reattach to preserve operator status %v, got %v", controllers.Deployed, got)
+			}
+		})
 	}
 }

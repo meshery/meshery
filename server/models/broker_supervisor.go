@@ -250,7 +250,11 @@ func (mch *MesheryControllersHelper) retryBrokerStartup(pending *brokerStartupRe
 		return false
 	}
 
-	controller := mch.attachedBrokerHandler()
+	mch.meshsyncMutex.Lock()
+	retryCtxID := pending.contextID
+	mch.meshsyncMutex.Unlock()
+
+	controller := mch.attachedControllerHandlerFor(MesheryBroker, K8sContext{ID: retryCtxID})
 	if controller == nil {
 		return true
 	}
@@ -270,7 +274,7 @@ func (mch *MesheryControllersHelper) retryBrokerStartup(pending *brokerStartupRe
 	if mch.brokerStartupRetry != pending || pending.ctx.Err() != nil {
 		return false
 	}
-	if mch.attachedBrokerHandler() != controller {
+	if pending.contextID != retryCtxID || mch.attachedControllerHandlerFor(MesheryBroker, K8sContext{ID: retryCtxID}) != controller {
 		return true
 	}
 	if pending.attach(&inputs) {

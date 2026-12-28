@@ -121,6 +121,11 @@ func TestDiscoverAction_ClusterMoveClearsControllerHandlers(t *testing.T) {
 	if mch.GetControllerHandlersForEachContext() == nil {
 		t.Fatal("expected Cluster A controller handlers to be attached before discovery")
 	}
+	ot.Undeployed(ctxA.ConnectionID, true)
+	mch.UpdateOperatorsStatusMap(ot, ctxA)
+	if got := mch.GetOperatorsStatusMap(); got != controllers.Undeployed {
+		t.Fatalf("expected non-Unknown operator status before discovery, got %v", got)
+	}
 
 	var stopped []string
 	m := &MachineCtx{

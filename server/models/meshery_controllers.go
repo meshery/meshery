@@ -817,7 +817,7 @@ func (mch *MesheryControllersHelper) meshsyncDataHandlersNatsBroker(
 	// of a nil-pointer panic when we go to read the broker's endpoint below.
 	var brokerController controllers.IMesheryController
 	if inputs == nil {
-		brokerController = mch.attachedBrokerHandler()
+		brokerController = mch.attachedControllerHandlerFor(MesheryBroker, k8scontext)
 	} else {
 		brokerController = inputs.controller
 	}
@@ -1442,6 +1442,9 @@ func (mch *MesheryControllersHelper) AddCtxControllerHandlers(ctx K8sContext) *M
 		}, uuid.Nil)
 		ctxHandlers[MesheryOperator] = controllers.NewMesheryOperatorHandler(client, mch.operatorDeploymentConfig())
 		mch.ctrlMu.Lock()
+		if mch.ctxControllerHandlers != nil && !mch.ctxControllerIdentity.matches(ctx) {
+			mch.ctxOperatorStatus = controllers.Unknown
+		}
 		mch.ctxControllerHandlers = ctxHandlers
 		mch.ctxControllerIdentity = newControllerHandlerIdentity(ctx)
 		// The attached handler carries no installable version, so the next
@@ -1463,6 +1466,9 @@ func (mch *MesheryControllersHelper) AddCtxControllerHandlers(ctx K8sContext) *M
 
 	ctxHandlers[MesheryOperator] = controllers.NewMesheryOperatorHandler(client, depConfig)
 	mch.ctrlMu.Lock()
+	if mch.ctxControllerHandlers != nil && !mch.ctxControllerIdentity.matches(ctx) {
+		mch.ctxOperatorStatus = controllers.Unknown
+	}
 	mch.ctxControllerHandlers = ctxHandlers
 	mch.ctxControllerIdentity = newControllerHandlerIdentity(ctx)
 	mch.attachedOperatorChartVersion = depConfig.MesheryReleaseVersion
@@ -1688,7 +1694,7 @@ func (mch *MesheryControllersHelper) UpdateOperatorsStatusMap(ot *OperatorTracke
 
 	if ot.IsUndeployed(k8sctx.ConnectionID) {
 		mch.setOperatorStatus(controllers.Undeployed)
-	} else if operatorHandler := mch.attachedOperatorHandlerFor(k8sctx); operatorHandler != nil {
+	} else if operatorHandler := mch.attachedControllerHandlerFor(MesheryOperator, k8sctx); operatorHandler != nil {
 		mch.setOperatorStatus(operatorHandler.GetStatus())
 	} else {
 		mch.setOperatorStatus(controllers.Unknown)
@@ -1772,18 +1778,11 @@ func (mch *MesheryControllersHelper) attachedControllerHandler(ctrl MesheryContr
 	return mch.ctxControllerHandlers[ctrl]
 }
 
-func (mch *MesheryControllersHelper) attachedBrokerHandler() controllers.IMesheryController {
-	return mch.attachedControllerHandler(MesheryBroker)
-}
-
 func (mch *MesheryControllersHelper) attachedOperatorHandler() controllers.IMesheryController {
 	return mch.attachedControllerHandler(MesheryOperator)
 }
 
-// attachedOperatorHandlerFor returns the attached Meshery Operator handler only
-// if its recorded identity matches k8sctx, preventing actions or status reads
-// against a stale handler from a different cluster or context.
-func (mch *MesheryControllersHelper) attachedOperatorHandlerFor(k8sctx K8sContext) controllers.IMesheryController {
+func (mch *MesheryControllersHelper) attachedControllerHandlerFor(ctrl MesheryController, k8sctx K8sContext) controllers.IMesheryController {
 	mch.ctrlMu.RLock()
 	defer mch.ctrlMu.RUnlock()
 	if mch.ctxControllerHandlers == nil {
@@ -1791,12 +1790,12 @@ func (mch *MesheryControllersHelper) attachedOperatorHandlerFor(k8sctx K8sContex
 	}
 	if !mch.ctxControllerIdentity.matches(k8sctx) {
 		if mch.log != nil {
-			mch.log.Warnf("MesheryControllersHelper: refusing to use controller handler for contextID=%s server=%s (attached to contextID=%s server=%s)",
-				k8sctx.ID, k8sctx.Server, mch.ctxControllerIdentity.contextID, mch.ctxControllerIdentity.server)
+			mch.log.Warnf("MesheryControllersHelper: refusing to use controller handler (%d) for contextID=%s server=%s (attached to contextID=%s server=%s)",
+				ctrl, k8sctx.ID, k8sctx.Server, mch.ctxControllerIdentity.contextID, mch.ctxControllerIdentity.server)
 		}
 		return nil
 	}
-	return mch.ctxControllerHandlers[MesheryOperator]
+	return mch.ctxControllerHandlers[ctrl]
 }
 
 // operatorInstallTarget returns the handler to install the Meshery Operator
@@ -1820,7 +1819,7 @@ func (mch *MesheryControllersHelper) operatorInstallTarget(contextID string) (ha
 }
 
 func (mch *MesheryControllersHelper) operatorInstallTargetFor(k8sctx K8sContext) (handler controllers.IMesheryController, attached bool, err error) {
-	operatorHandler := mch.attachedOperatorHandlerFor(k8sctx)
+	operatorHandler := mch.attachedControllerHandlerFor(MesheryOperator, k8sctx)
 	if operatorHandler == nil {
 		return nil, false, ErrOperatorHandlerNotAttached(k8sctx.ID)
 	}
@@ -1935,7 +1934,7 @@ var OperatorSharedRemovalRemediation = []string{
 // named in a warning event. Other Meshery Servers are invisible from here; the
 // event says so.
 func (mch *MesheryControllersHelper) uninstallOperator(ot *OperatorTracker, k8sctx K8sContext) error {
-	operatorHandler := mch.attachedOperatorHandlerFor(k8sctx)
+	operatorHandler := mch.attachedControllerHandlerFor(MesheryOperator, k8sctx)
 	if operatorHandler == nil {
 		err := ErrOperatorHandlerNotAttached(k8sctx.ID)
 		mch.setOperatorErrorIfUnset(err)
