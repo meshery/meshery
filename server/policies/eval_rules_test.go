@@ -37,6 +37,46 @@ func newTestComponent(name, kind string) *component.ComponentDefinition {
 	}
 }
 
+func TestMatchComponentPairsDoesNotFillAbsentNonAnnotationTarget(t *testing.T) {
+	from := newTestComponent("parent", "Deployment")
+	from.Configuration["metadata"].(map[string]interface{})["namespace"] = "parent-namespace"
+	to := newTestComponent("child", "Service")
+
+	mutatorRef := relationship.MutatorRef{{"configuration", "metadata", "namespace"}}
+	mutatedRef := relationship.MutatedRef{{"configuration", "metadata", "namespace"}}
+	fromKind, toKind := "Deployment", "Service"
+	fromSelector := relationship.SelectorItem{
+		Kind: &fromKind,
+		RelationshipDefinitionSelectorsPatch: &relationship.RelationshipDefinitionSelectorsPatch{
+			MutatorRef: &mutatorRef,
+		},
+	}
+	toSelector := relationship.SelectorItem{
+		Kind: &toKind,
+		RelationshipDefinitionSelectorsPatch: &relationship.RelationshipDefinitionSelectorsPatch{
+			MutatedRef: &mutatedRef,
+		},
+	}
+	relDef := &relationship.RelationshipDefinition{
+		Kind:             relationship.RelationshipDefinitionKind("edge"),
+		RelationshipType: "non-binding",
+		Model:            modelv1beta1.ModelReference{Name: "kubernetes"},
+		Selectors: &relationship.SelectorSet{
+			{
+				Allow: relationship.Selector{
+					From: []relationship.SelectorItem{fromSelector},
+					To:   []relationship.SelectorItem{toSelector},
+				},
+			},
+		},
+	}
+	design := &pattern.PatternFile{Components: []*component.ComponentDefinition{from, to}}
+
+	if matches := matchComponentPairs(fromSelector, toSelector, nil, design.Components, relDef, design); len(matches) != 0 {
+		t.Fatalf("an absent non-annotation target must not create a relationship, got %d", len(matches))
+	}
+}
+
 func TestDeletedRelationshipCoversIdentifiedBindingComponent(t *testing.T) {
 	fromID := uuid.Must(uuid.NewV4())
 	toID := uuid.Must(uuid.NewV4())
