@@ -106,7 +106,7 @@ func TestPrometheusTelemetryHandlers_RejectsInvalidConnectionID(t *testing.T) {
 				{"Labels", "/labels", func(w http.ResponseWriter, req *http.Request) {
 					h.PrometheusTelemetryLabelsHandler(w, req, nil, &models.User{}, provider)
 				}},
-				{"LabelValues", "/label_values", func(w http.ResponseWriter, req *http.Request) {
+				{"LabelValues", "/label_values?label=test-label", func(w http.ResponseWriter, req *http.Request) {
 					h.PrometheusTelemetryLabelValuesHandler(w, req, nil, &models.User{}, provider)
 				}},
 				{"Metadata", "/metadata", func(w http.ResponseWriter, req *http.Request) {
@@ -200,7 +200,7 @@ func TestGrafanaTelemetryHandlers_RejectsInvalidConnectionID(t *testing.T) {
 				{"Datasources", "/datasources", nil, func(w http.ResponseWriter, req *http.Request) {
 					h.GrafanaTelemetryDatasourcesHandler(w, req, nil, &models.User{}, provider)
 				}},
-				{"QueryRange", "/query_range", nil, func(w http.ResponseWriter, req *http.Request) {
+				{"QueryRange", "/query_range?ds=test-ds", nil, func(w http.ResponseWriter, req *http.Request) {
 					h.GrafanaTelemetryQueryRangeHandler(w, req, nil, &models.User{}, provider)
 				}},
 				{"PinnedBoards", "/pinned", nil, func(w http.ResponseWriter, req *http.Request) {
@@ -484,7 +484,7 @@ func TestTelemetryHandlers_NilProvider_ReturnsServerError(t *testing.T) {
 		{"Datasources", "/datasources", nil, func(w http.ResponseWriter, req *http.Request) {
 			h.GrafanaTelemetryDatasourcesHandler(w, req, nil, user, nil)
 		}},
-		{"QueryRange", "/query_range", nil, func(w http.ResponseWriter, req *http.Request) {
+		{"QueryRange", "/query_range?ds=test-ds", nil, func(w http.ResponseWriter, req *http.Request) {
 			h.GrafanaTelemetryQueryRangeHandler(w, req, nil, user, nil)
 		}},
 		{"PinnedBoards", "/pinned", nil, func(w http.ResponseWriter, req *http.Request) {
@@ -523,7 +523,7 @@ func TestTelemetryHandlers_NilProvider_ReturnsServerError(t *testing.T) {
 		{"Labels", "/labels", func(w http.ResponseWriter, req *http.Request) {
 			h.PrometheusTelemetryLabelsHandler(w, req, nil, user, nil)
 		}},
-		{"LabelValues", "/label_values", func(w http.ResponseWriter, req *http.Request) {
+		{"LabelValues", "/label_values?label=test-label", func(w http.ResponseWriter, req *http.Request) {
 			h.PrometheusTelemetryLabelValuesHandler(w, req, nil, user, nil)
 		}},
 		{"Metadata", "/metadata", func(w http.ResponseWriter, req *http.Request) {
@@ -602,7 +602,7 @@ func TestTelemetryHandlers_NilConnection_ReturnsNotFound(t *testing.T) {
 		{"Datasources", "/datasources", nil, func(w http.ResponseWriter, req *http.Request) {
 			h.GrafanaTelemetryDatasourcesHandler(w, req, nil, user, provider)
 		}},
-		{"QueryRange", "/query_range", nil, func(w http.ResponseWriter, req *http.Request) {
+		{"QueryRange", "/query_range?ds=test-ds", nil, func(w http.ResponseWriter, req *http.Request) {
 			h.GrafanaTelemetryQueryRangeHandler(w, req, nil, user, provider)
 		}},
 		{"PinnedBoards", "/pinned", nil, func(w http.ResponseWriter, req *http.Request) {
@@ -641,7 +641,7 @@ func TestTelemetryHandlers_NilConnection_ReturnsNotFound(t *testing.T) {
 		{"Labels", "/labels", func(w http.ResponseWriter, req *http.Request) {
 			h.PrometheusTelemetryLabelsHandler(w, req, nil, user, provider)
 		}},
-		{"LabelValues", "/label_values", func(w http.ResponseWriter, req *http.Request) {
+		{"LabelValues", "/label_values?label=test-label", func(w http.ResponseWriter, req *http.Request) {
 			h.PrometheusTelemetryLabelValuesHandler(w, req, nil, user, provider)
 		}},
 		{"Metadata", "/metadata", func(w http.ResponseWriter, req *http.Request) {
