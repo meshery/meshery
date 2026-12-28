@@ -172,7 +172,7 @@ func messageForContext(msgs []patterns.DeploymentMessagePerContext, contextID st
 func TestProvisionPerContextDeploysHealthyClusterWhenDependencyFailsElsewhere(t *testing.T) {
 	act := newPerContextStub(t)
 	act.onProvision = func(ccp CompConfigPair) ([]patterns.DeploymentMessagePerContext, error) {
-		ok := !(ccp.Component.DisplayName == "config" && ccp.ContextID == "cluster-b")
+		ok := ccp.Component.DisplayName != "config" || ccp.ContextID != "cluster-b"
 		return []patterns.DeploymentMessagePerContext{
 			{
 				SystemName: ccp.ContextID,
@@ -227,7 +227,7 @@ func TestProvisionPerContextDeploysHealthyClusterWhenDependencyFailsElsewhere(t 
 func TestProvisionPerContextBlocksDownstreamDependentsOnlyOnAffectedContext(t *testing.T) {
 	act := newPerContextStub(t)
 	act.onProvision = func(ccp CompConfigPair) ([]patterns.DeploymentMessagePerContext, error) {
-		ok := !(ccp.Component.DisplayName == "a" && ccp.ContextID == "cluster-b")
+		ok := ccp.Component.DisplayName != "a" || ccp.ContextID != "cluster-b"
 		return []patterns.DeploymentMessagePerContext{
 			{
 				SystemName: ccp.ContextID,
@@ -365,7 +365,7 @@ func TestProvisionPerContextIgnoresPrerequisiteFailure(t *testing.T) {
 func TestProvisionPerContextUndeployPreservesDependencyOnFailedContext(t *testing.T) {
 	act := newPerContextStub(t)
 	act.onProvision = func(ccp CompConfigPair) ([]patterns.DeploymentMessagePerContext, error) {
-		ok := !(ccp.Component.DisplayName == "web" && ccp.ContextID == "cluster-b")
+		ok := ccp.Component.DisplayName != "web" || ccp.ContextID != "cluster-b"
 		return []patterns.DeploymentMessagePerContext{
 			{
 				SystemName: ccp.ContextID,
