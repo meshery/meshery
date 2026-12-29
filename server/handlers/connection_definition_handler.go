@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 
 	"github.com/gofrs/uuid"
@@ -18,6 +19,40 @@ import (
 	connectionv1beta1 "github.com/meshery/schemas/models/v1beta1/connection"
 	connectionv1beta3 "github.com/meshery/schemas/models/v1beta3/connection"
 )
+
+const maxConnectionDefinitionPayloadSize = 4 << 20 // 4MB
+
+func (h *Handler) decodeConnectionDefinition(rw http.ResponseWriter, r *http.Request) (connectionv1beta3.ConnectionDefinition, bool) {
+	obj := "connection definition"
+	def := connectionv1beta3.ConnectionDefinition{}
+
+	body, err := io.ReadAll(http.MaxBytesReader(rw, r.Body, maxConnectionDefinitionPayloadSize))
+	if err != nil {
+		var maxBytesErr *http.MaxBytesError
+		errToReport := models.ErrUnmarshal(err, obj)
+		status := http.StatusBadRequest
+		if errors.As(err, &maxBytesErr) {
+			errToReport = ErrRequestBody(err)
+			status = http.StatusRequestEntityTooLarge
+		}
+		if h != nil && h.log != nil {
+			h.log.Error(errToReport)
+		}
+		writeMeshkitError(rw, errToReport, status)
+		return def, false
+	}
+
+	if err := json.Unmarshal(body, &def); err != nil {
+		errToReport := models.ErrUnmarshal(err, obj)
+		if h != nil && h.log != nil {
+			h.log.Error(errToReport)
+		}
+		writeMeshkitError(rw, errToReport, http.StatusBadRequest)
+		return def, false
+	}
+
+	return def, true
+}
 
 // connectionDefinitionsFromEntities narrows the polymorphic registry entities
 // returned by the registry manager into concrete connection definitions.
@@ -146,12 +181,8 @@ func (h *Handler) GetConnectionDefinitionByID(rw http.ResponseWriter, r *http.Re
 func (h *Handler) RegisterConnectionDefinition(rw http.ResponseWriter, r *http.Request, _ *models.Preference, _ *models.User, _ models.Provider) {
 	obj := "connection definition"
 
-	def := connectionv1beta3.ConnectionDefinition{}
-	if err := json.NewDecoder(r.Body).Decode(&def); err != nil {
-		if h != nil && h.log != nil {
-			h.log.Error(models.ErrUnmarshal(err, obj))
-		}
-		writeMeshkitError(rw, models.ErrUnmarshal(err, obj), http.StatusBadRequest)
+	def, ok := h.decodeConnectionDefinition(rw, r)
+	if !ok {
 		return
 	}
 
@@ -207,12 +238,8 @@ func (h *Handler) UpdateConnectionDefinition(rw http.ResponseWriter, r *http.Req
 		return
 	}
 
-	def := connectionv1beta3.ConnectionDefinition{}
-	if err := json.NewDecoder(r.Body).Decode(&def); err != nil {
-		if h != nil && h.log != nil {
-			h.log.Error(models.ErrUnmarshal(err, obj))
-		}
-		writeMeshkitError(rw, models.ErrUnmarshal(err, obj), http.StatusBadRequest)
+	def, ok := h.decodeConnectionDefinition(rw, r)
+	if !ok {
 		return
 	}
 	def.ID = id
