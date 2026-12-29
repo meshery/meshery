@@ -132,8 +132,10 @@ func TestModelInitOutputFormatIsCaseInsensitive(t *testing.T) {
 		}
 	}
 
-	// Control: an unsupported format must still be rejected, so the check bites.
-	if _, err := runOutputFormatPreRun(t, initModelCmd, set, get, "xml", nil); !isOutputFormatError(err) {
-		t.Fatalf("-o xml should be rejected as an invalid --output-format, got %v", err)
+	// Control: unsupported formats must still be rejected, so the check bites.
+	for _, unsupported := range []string{"xml", "csv"} {
+		if _, err := runOutputFormatPreRun(t, initModelCmd, set, get, unsupported, nil); !isOutputFormatError(err) {
+			t.Fatalf("-o %s should be rejected as an invalid --output-format, got %v", unsupported, err)
+		}
 	}
 }

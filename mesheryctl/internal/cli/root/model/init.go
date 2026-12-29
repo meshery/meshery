@@ -388,7 +388,7 @@ func getTemplateInOutputFormat(templatePath string, outputFormat string) ([]byte
 	}
 
 	// impossible to reach here, as outputFormat is validated in prerun
-	return nil, ErrModelUnsupportedOutputFormat("unsupported output format")
+	return nil, ErrModelUnsupportedOutputFormat("unsupported output format: " + outputFormat)
 }
 
 func initModelReplacePlaceholders(input string, replacements map[string]string) string {
