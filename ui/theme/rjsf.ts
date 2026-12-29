@@ -27,10 +27,6 @@ export const rjsfTheme = createTheme({
       },
     },
     MuiSelect: {
-      defaultProps: {
-        variant: 'outlined',
-        margin: 'dense',
-      },
       styleOverrides: {
         root: {
           width: '100%',

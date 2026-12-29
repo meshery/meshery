@@ -128,8 +128,8 @@ describe('calculateGrid', () => {
     expect(grid.lg).toBe(4);
   });
 
-  it('ignores out-of-range or non-numeric x-rjsf-grid-area values', () => {
-    for (const invalid of [0, -2, 13, Number.NaN, '6']) {
+  it('ignores out-of-range, fractional, or non-numeric x-rjsf-grid-area values', () => {
+    for (const invalid of [0, -2, 6.5, 13, Number.NaN, '6']) {
       const grid = calculateGrid({
         type: 'string',
         content: { props: { schema: { 'x-rjsf-grid-area': invalid } } },

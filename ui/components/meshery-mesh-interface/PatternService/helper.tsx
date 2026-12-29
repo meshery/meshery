@@ -380,7 +380,7 @@ export const calculateGrid = (element) => {
   const gridArea = schema?.['x-rjsf-grid-area'];
   if (
     typeof gridArea === 'number' &&
-    Number.isFinite(gridArea) &&
+    Number.isInteger(gridArea) &&
     gridArea >= 1 &&
     gridArea <= 12
   ) {

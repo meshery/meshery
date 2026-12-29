@@ -208,6 +208,8 @@ const ObjectFieldTemplate = ({
         return element.hidden ? (
           element.content
         ) : (
+          // Use index so renaming an additional property (which mutates element.name)
+          // does not remount the row and drop input focus or local state.
           <Grid2 size={calculateGrid(element)} key={index} sx={{ minWidth: 0 }}>
             {element.content}
           </Grid2>
