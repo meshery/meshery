@@ -76,7 +76,7 @@ mesheryctl filter list --catalog
   -c, --count          (optional) Display count only
   -h, --help           help for list
   -p, --page int       (optional) List next set of filters with --page (default = 1) (default 1)
-  -s, --pagesize int   (optional) List next set of filters with --pagesize (default = 25) (default 25)
+  -s, --pagesize int   (optional) Number of filters per page (default = 25) (default 25)
   -v, --verbose        Display full length user and filter file identifiers
 
 </div>

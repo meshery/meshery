@@ -179,7 +179,7 @@ func fetchFilters(baseURL string, catalog bool, searchString string, pageSize, p
 func init() {
 	listCmd.Flags().BoolVarP(&filterListFlagsProvided.Count, "count", "c", false, "(optional) Display count only")
 	listCmd.Flags().IntVarP(&filterListFlagsProvided.Page, "page", "p", 1, "(optional) List next set of filters with --page (default = 1)")
-	listCmd.Flags().IntVarP(&filterListFlagsProvided.PageSize, "pagesize", "s", 25, "(optional) List next set of filters with --pagesize (default = 25)")
+	listCmd.Flags().IntVarP(&filterListFlagsProvided.PageSize, "pagesize", "s", 25, "(optional) Number of filters per page (default = 25)")
 	listCmd.Flags().BoolVarP(&filterListFlagsProvided.Verbose, "verbose", "v", false, "Display full length user and filter file identifiers")
 	listCmd.Flags().BoolVarP(&filterListFlagsProvided.Catalog, "catalog", "", false, "(optional) List the filters published to the catalog instead of your own")
 }
