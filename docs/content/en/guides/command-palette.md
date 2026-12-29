@@ -79,4 +79,4 @@ The command palette adheres to standard accessibility guidelines:
 If you are developing or contributing new features to Meshery UI:
 
 - **Navigation Commands**: Navigation commands are derived from the sidebar configuration in [`ui/components/layout/Navigator/Navigator.tsx`](https://github.com/meshery/meshery/blob/master/ui/components/layout/Navigator/Navigator.tsx) so new pages appear automatically.
-- **Action Commands**: Action commands are defined in [`ui/components/command-palette/commands.ts`](https://github.com/meshery/meshery/blob/master/ui/components/command-palette/commands.ts) with a title, destination, and permission specification (no icon). Permission keys come from `Keys` in `@meshery/schemas/permissions`.
+- **Action Commands**: Action commands are defined in [`ui/components/command-palette/commands.ts`](https://github.com/meshery/meshery/blob/master/ui/components/command-palette/commands.ts) with a title, destination, optional icon, and permission specification. Permission keys come from `Keys` in `@meshery/schemas/permissions`.
