@@ -34,9 +34,6 @@ func (r *Resolver) getPerfResult(ctx context.Context, provider models.Provider, 
 		return nil, err
 	}
 
-	if bdr == nil {
-		return nil, nil
-	}
 	// Map the result as fetchResults and fetchAllResults do. Formatting the
 	// fields with %v printed Go syntax for the JSON fields and read the
 	// profile ID from PerformanceProfileInfo, which no provider fills.
