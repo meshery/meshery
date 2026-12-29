@@ -461,7 +461,7 @@ const UserPreference: React.FC<UserPreferenceProps> = (props) => {
                               <IconButton
                                 aria-label={
                                   copied === providerName
-                                    ? 'Copied'
+                                    ? `Copied ${convertToTitleCase(providerName)}`
                                     : `Copy ${convertToTitleCase(providerName)}`
                                 }
                                 onClick={() => copyToClipboard(provider, providerName)}

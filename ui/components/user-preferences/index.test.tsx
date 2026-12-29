@@ -39,12 +39,10 @@ vi.mock('@sistent/sistent', () => ({
     <div
       data-testid="tabs"
       data-value={value}
-      onClick={(e) =>
-        onChange?.(
-          e,
-          Array.from(e.currentTarget.children).indexOf((e.target as Element).closest('button')!),
-        )
-      }
+      onClick={(e) => {
+        const tab = (e.target as Element).closest('button');
+        if (tab) onChange?.(e, Array.from(e.currentTarget.children).indexOf(tab));
+      }}
     >
       {children}
     </div>
@@ -571,7 +569,7 @@ describe('UserPreference', () => {
       expect(screen.getByRole('button', { name: 'Copy PackageUrl' })).toBeInTheDocument();
       fireEvent.click(screen.getByRole('button', { name: 'Copy ProviderUrl' }));
 
-      expect(await screen.findByRole('button', { name: 'Copied' })).toBeInTheDocument();
+      expect(await screen.findByRole('button', { name: 'Copied ProviderUrl' })).toBeInTheDocument();
       expect(writeText).toHaveBeenCalledWith('https://example.com');
       expect(screen.queryByRole('button', { name: 'Copy ProviderUrl' })).not.toBeInTheDocument();
       expect(screen.getByRole('button', { name: 'Copy PackageUrl' })).toBeInTheDocument();
