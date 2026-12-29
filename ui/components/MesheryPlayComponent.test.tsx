@@ -145,4 +145,15 @@ describe('MesheryPlayComponent', () => {
     expect(screen.getByLabelText('Select Meshery Adapter')).toBeInTheDocument();
     expect(screen.getByTestId('meshery-adapter-play')).toHaveTextContent('Istio');
   });
+
+  it('unregisters the previous routeChangeComplete handler when meshAdapters updates', () => {
+    const { rerender } = render(<MesheryPlayComponent />);
+    const firstHandler = mockRouter.events.on.mock.calls[0]?.[1];
+    expect(firstHandler).toBeDefined();
+
+    mockAdapters = [...mockAdapters];
+    rerender(<MesheryPlayComponent />);
+
+    expect(mockRouter.events.off).toHaveBeenCalledWith('routeChangeComplete', firstHandler);
+  });
 });
