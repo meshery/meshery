@@ -42,7 +42,10 @@ var modelGenerateFlags cmdModelGenerateFlags
 var generateModelCmd = &cobra.Command{
 	Use:   "generate",
 	Short: "Generate models from a file",
-	Long: `Generate models by specifying the directory, file, or URL. You can also provide a template JSON file and registrant name
+	Long: `Generate models by specifying the directory, file, or URL. You can also provide a template JSON file and registrant name.
+
+For CSV input, omit --model to generate all publishable models. To generate one model,
+pass its name with --model or -m. Empty or whitespace-only names are rejected.
 Find more information at: https://docs.meshery.io/reference/mesheryctl/model/generate`,
 	Example: ` 
 // Generate a model from a CSV directory
