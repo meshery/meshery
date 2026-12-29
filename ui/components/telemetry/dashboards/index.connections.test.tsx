@@ -115,6 +115,57 @@ describe('TelemetryDashboards connections', () => {
     expect(connectionRequests(requests)).toHaveLength(2);
   });
 
+  it('shows a connect-first empty state when Grafana connections exist but none are connected', async () => {
+    const { requests } = renderDashboards(() =>
+      Response.json({
+        connections: [
+          { id: 'reg', name: 'Registered Grafana', kind: 'grafana', status: 'registered' },
+        ],
+      }),
+    );
+
+    expect(await screen.findByTestId('telemetry-grafana-no-connected')).toBeInTheDocument();
+    expect(screen.getByText('No connected Grafana connections')).toBeInTheDocument();
+    expect(screen.queryByTestId('telemetry-grafana-empty')).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole('button', { name: 'Add a Grafana connection' }),
+    ).not.toBeInTheDocument();
+    expect(requests.some((url) => url.pathname.startsWith('/api/telemetry/grafana/reg/'))).toBe(
+      false,
+    );
+  });
+
+  it('offers only connected Grafana connections in the picker', async () => {
+    const { requests } = renderDashboards(() =>
+      Response.json({
+        connections: [
+          { id: 'reg', name: 'Registered Grafana', kind: 'grafana', status: 'registered' },
+          {
+            id: 'prod',
+            name: 'Production',
+            kind: 'grafana',
+            status: 'connected',
+            metadata: { url: 'https://grafana.example' },
+          },
+        ],
+      }),
+    );
+
+    const picker = await screen.findByRole('combobox', { name: /Grafana connection/ });
+    expect(picker).toHaveTextContent('Production');
+    fireEvent.mouseDown(picker);
+    expect(await screen.findByRole('option', { name: 'Production' })).toBeInTheDocument();
+    expect(screen.queryByRole('option', { name: 'Registered Grafana' })).not.toBeInTheDocument();
+    await waitFor(() =>
+      expect(
+        requests.some((url) => url.pathname.endsWith('/api/telemetry/grafana/prod/pinned')),
+      ).toBe(true),
+    );
+    expect(requests.some((url) => url.pathname.startsWith('/api/telemetry/grafana/reg/'))).toBe(
+      false,
+    );
+  });
+
   it('offers connections beyond the first 100 for selection', async () => {
     const connections = Array.from({ length: 101 }, (_, index) => ({
       id: `conn-${index + 1}`,

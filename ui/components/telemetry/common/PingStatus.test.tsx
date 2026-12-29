@@ -1,5 +1,5 @@
 import React from 'react';
-import { cleanup, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { SistentThemeProvider, useTheme } from '@sistent/sistent';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import PingStatus from './PingStatus';
@@ -126,5 +126,52 @@ describe('PingStatus', () => {
     });
 
     expect(screen.getByText('Connected')).toBeInTheDocument();
+  });
+
+  it.each([
+    ['raw data code', { data: { code: 'meshery-server-1548', error: 'not connected' } }],
+    ['meshkit envelope', { meshkit: { code: 'meshery-server-1548', message: 'not connected' } }],
+  ])('shows Not connected with connect-first guidance for %s', async (_, error) => {
+    const usePingQuery = vi.fn(() => ({
+      isFetching: false,
+      isError: true,
+      isUninitialized: false,
+      error,
+    }));
+
+    renderPingStatus({
+      connectionID: 'conn-1',
+      usePingQuery,
+      productName: 'Grafana',
+    });
+
+    const label = screen.getByText('Not connected');
+    expect(label).toBeInTheDocument();
+    expect(screen.queryByText('Unreachable')).not.toBeInTheDocument();
+    fireEvent.mouseOver(label);
+    expect(await screen.findByRole('tooltip')).toHaveTextContent(
+      /Connect it from Lifecycle → Connections/,
+    );
+  });
+
+  it('keeps Unreachable tooltip for reachability failures', async () => {
+    const usePingQuery = vi.fn(() => ({
+      isFetching: false,
+      isError: true,
+      isUninitialized: false,
+      error: { data: { code: 'meshery-server-1500', error: 'connection refused' } },
+    }));
+
+    renderPingStatus({
+      connectionID: 'conn-1',
+      usePingQuery,
+      productName: 'Grafana',
+    });
+
+    const label = screen.getByText('Unreachable');
+    expect(label).toBeInTheDocument();
+    expect(screen.queryByText('Not connected')).not.toBeInTheDocument();
+    fireEvent.mouseOver(label);
+    expect(await screen.findByRole('tooltip')).toHaveTextContent('connection refused');
   });
 });

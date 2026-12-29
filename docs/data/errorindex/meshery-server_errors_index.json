@@ -8499,6 +8499,24 @@
       "suggestedRemediation": [
         "Send targetStatus ENABLED to install or DISABLED to remove."
       ]
+    },
+    {
+      "code": "meshery-server-1548",
+      "moniker": "ErrTelemetryConnectionNotConnectedCode",
+      "component": {
+        "name": "meshery-server",
+        "type": "component"
+      },
+      "numericCode": "1548",
+      "severity": "alert",
+      "shortDescription": "Connection is not connected",
+      "longDescription": "Telemetry requires a connected connection.",
+      "probableCause": [
+        "The connection has not been connected yet, is disconnected, or is in maintenance."
+      ],
+      "suggestedRemediation": [
+        "Connect the connection from the Connections page, wait for it to reach the connected state, then retry."
+      ]
     }
   ],
   "schemaVersion": 2
