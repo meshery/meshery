@@ -253,7 +253,28 @@ func TestDockerAdapterURLsFromContextEnvDoNotDuplicate(t *testing.T) {
 // so buildAllowedDockerServices must keep edge-latest for them even on the
 // stable channel while other adapters still follow the context channel.
 func TestBuildAllowedDockerServicesEdgeOnlyAdapters(t *testing.T) {
-	restoreDockerServicesAfterTest(t, "meshery", "watchtower", "meshery-consul", "meshery-nsm", "meshery-istio")
+	origServices := utils.Services
+	t.Cleanup(func() {
+		utils.Services = origServices
+	})
+
+	utils.Services = map[string]utils.Service{
+		"meshery": {
+			Image: "meshery/meshery:edge-latest",
+		},
+		"watchtower": {
+			Image: "containrrr/watchtower:latest",
+		},
+		"meshery-consul": {
+			Image: "meshery/meshery-consul:stable-latest",
+		},
+		"meshery-nsm": {
+			Image: "meshery/meshery-nsm:stable-latest",
+		},
+		"meshery-istio": {
+			Image: "meshery/meshery-istio:edge-latest",
+		},
+	}
 
 	ctx := &config.Context{
 		Endpoint:   "http://localhost:9081",

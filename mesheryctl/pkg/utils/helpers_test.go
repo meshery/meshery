@@ -1998,3 +1998,15 @@ func TestTrimKnownExtension(t *testing.T) {
 		}
 	}
 }
+
+func TestDefaultServicesEdgeOnlyAdapters(t *testing.T) {
+	wantImages := map[string]string{
+		"meshery-consul": "meshery/meshery-consul:edge-latest",
+		"meshery-nsm":    "meshery/meshery-nsm:edge-latest",
+	}
+	for name, want := range wantImages {
+		if got := Services[name].Image; got != want {
+			t.Errorf("Services[%q].Image = %q, want %q", name, got, want)
+		}
+	}
+}
