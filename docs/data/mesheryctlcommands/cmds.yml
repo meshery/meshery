@@ -1406,6 +1406,10 @@ environment:
         output-format:
           name: -o, --output-format
           description: (optional) format to display in [table|json|yaml] (default "table")
+        search:
+          name: --search
+          description: (optional) list only the environments whose name contains this text
+          usage: mesheryctl environment list --orgId [orgId] --search [text]
     view:
       name: view
       description: view a environments registered in Meshery Server
@@ -1528,6 +1532,10 @@ connection:
           name: --pagesize
           description: "(optional) Number of connections per page (max 100, default=10)."
           usage: mesheryctl connection list --pagesize [page size]
+        search:
+          name: --search
+          description: (optional) list only the connections whose name contains this text
+          usage: mesheryctl connection list --search [text]
         status:
           name: -s, --status
           description: (optional) Filter by status (repeatable)
@@ -1613,6 +1621,10 @@ organization:
         count:
           name: --count
           description: (optional) Get the total of registered organizations
+        search:
+          name: --search
+          description: (optional) list only the organizations whose name contains this text
+          usage: mesheryctl organization list --search [text]
 
 relationship:
   name: relationship
@@ -1693,6 +1705,10 @@ workspace:
         org:
           name: -o, --orgId
           description: organization id
+        search:
+          name: --search
+          description: (optional) list only the workspaces whose name contains this text
+          usage: mesheryctl workspace list --orgId [orgId] --search [text]
     view:
       name: view
       description: view a workspace by its ID or name
