@@ -62,17 +62,16 @@ const (
 	LoginStateCookieDuration = 10 * time.Minute
 )
 
-// remoteAuthTimeout bounds each call Meshery makes to the remote provider for token
-// refresh, key retrieval, revocation and introspection.
+// remoteAuthTimeout bounds token refresh calls Meshery makes to the remote provider.
 const remoteAuthTimeout = 30 * time.Second
 
-// remoteAuthClient is the HTTP client for those calls. http.DefaultClient has no
-// timeout, so an unresponsive provider would otherwise block the caller indefinitely.
-// Its transport is wrapped for tracing, as in doRequestHelper, so these calls are traced
-// and send trace headers. Token refresh, revocation and introspection build their
-// requests from the caller context so they continue an incoming trace when one is
-// present; callers without a request context (such as UpdateJWKs and
-// LogoutMesheryServer) start their own trace.
+// remoteAuthClient provides the default timeout and traced transport for remote
+// provider auth calls. http.DefaultClient has no timeout, so an unresponsive provider
+// would otherwise block the caller indefinitely. Its transport is wrapped for tracing,
+// as in doRequestHelper, so these calls are traced and send trace headers. Token
+// refresh, revocation and introspection build their requests from the caller context so
+// they continue an incoming trace when one is present; callers without a request context
+// (such as UpdateJWKs and LogoutMesheryServer) start their own trace.
 var remoteAuthClient = &http.Client{
 	Timeout:   remoteAuthTimeout,
 	Transport: tracing.NewTransport(http.DefaultTransport),
@@ -139,12 +138,6 @@ func (l *RemoteProvider) DoRequest(req *http.Request, tokenString string) (*http
 		return resp, nil
 	}
 	return resp, err
-}
-
-const defaultRemoteAuthHTTPTimeout = 30 * time.Second
-
-var defaultRemoteAuthHTTPClient = &http.Client{
-	Timeout: defaultRemoteAuthHTTPTimeout,
 }
 
 // refreshToken takes a context and tokenString and returns a new tokenString.
@@ -741,7 +734,11 @@ func (l *RemoteProvider) authHTTPClient() *http.Client {
 	if l != nil && l.requestHTTPClient != nil {
 		return l.requestHTTPClient
 	}
-	return remoteAuthClient
+	client := *remoteAuthClient
+	if client.Timeout <= 0 || client.Timeout > defaultTokenIntrospectTimeout {
+		client.Timeout = defaultTokenIntrospectTimeout
+	}
+	return &client
 }
 
 func (l *RemoteProvider) introspectToken(ctx context.Context, tokenString string) error {
