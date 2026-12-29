@@ -102,6 +102,9 @@ func TestKubernetesResourceToComponentDef_ModelFallback(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			if tt.resource.KubernetesResourceMeta == nil {
+				tt.resource.KubernetesResourceMeta = &model.KubernetesResourceMeta{}
+			}
 			def, err := KubernetesResourceToComponentDef(tt.resource, false, false)
 			if err != nil {
 				t.Fatalf("KubernetesResourceToComponentDef returned error: %v", err)
