@@ -23,7 +23,8 @@ function inView(element) {
 
     // Start when any part of the terminal intersects the viewport. Requiring
     // its bottom to be visible leaves a partially visible terminal blank.
-    return rect.height > 0 && rect.top < window.innerHeight && rect.bottom > 0;
+    return rect.height > 0 && rect.top < window.innerHeight && rect.bottom > 0
+        && getComputedStyle(element).visibility === 'visible';
 }
 
 
