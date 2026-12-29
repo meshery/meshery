@@ -66,6 +66,7 @@ assert_context_error() {
 @test "[cut=System][tg=System Management] mesheryctl system context create rejects an invalid component" {
     run_context create new --components not-a-component
     assert_context_error \
+        "The component 'not-a-component' is not a valid Meshery component" \
         "mesheryctl-1243"
 }
 
@@ -84,6 +85,7 @@ assert_context_error() {
 }
 
 @test "[cut=System][tg=System Management] mesheryctl system context delete --yes requires --set for the current context" {
+    # The available contexts are sorted by the command, so their order is stable.
     run_context delete local --yes
     assert_context_error \
         "--set <context> is required with --yes" \
