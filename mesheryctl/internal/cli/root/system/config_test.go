@@ -200,8 +200,8 @@ clusters:
 		{name: "save failed", status: http.StatusOK, body: `{"registeredContexts":[{"name":"other"}],"erroredContexts":[{"name":"minikube"}]}`, wantError: true},
 		{name: "ignored", status: http.StatusOK, body: `{"ignoredContexts":[{"name":"minikube"}]}`, wantError: true},
 		{name: "already connected", status: http.StatusOK, body: `{"connectedContexts":[{"name":"minikube"}]}`},
-		{name: "missing outcome", status: http.StatusOK, body: `{"registeredContexts":[{"name":"other"}]}`},
-		{name: "invalid JSON", status: http.StatusOK, body: `not-json`},
+		{name: "missing outcome", status: http.StatusOK, body: `{"registeredContexts":[{"name":"other"}]}`, wantError: true},
+		{name: "invalid JSON", status: http.StatusOK, body: `not-json`, wantError: true},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			log := utils.SetupMeshkitLoggerTesting(t, false)
@@ -220,6 +220,74 @@ clusters:
 			} else {
 				assert.NotContains(t, log.String(), registeredMsg)
 			}
+		})
+	}
+}
+
+// TestContextImportError covers the outcome check behind `system config`:
+// the server answers 200 even when it did not import the chosen context, so
+// the command must fail for a context listed under erroredContexts or
+// ignoredContexts (carrying the server's reason), and succeed only when the
+// chosen context is reported as registered or connected.
+func TestContextImportError(t *testing.T) {
+	tests := []struct {
+		name     string
+		body     string
+		parseErr bool
+		wantErr  string
+	}{
+		{
+			name:    "chosen context errored with reason",
+			body:    `{"registeredContexts":[],"connectedContexts":[],"ignoredContexts":[],"erroredContexts":[{"name":"minikube","error":"failed to save connection"}]}`,
+			wantErr: `context "minikube" was not imported: failed to save connection`,
+		},
+		{
+			name:    "chosen context ignored with reason",
+			body:    `{"registeredContexts":[],"connectedContexts":[],"ignoredContexts":[{"name":"minikube","error":"Kubernetes context \"minikube\" is ignored."}],"erroredContexts":[]}`,
+			wantErr: `context "minikube" was not imported: Kubernetes context "minikube" is ignored.`,
+		},
+		{
+			name:    "chosen context errored without reason",
+			body:    `{"registeredContexts":[],"connectedContexts":[],"ignoredContexts":[],"erroredContexts":[{"name":"minikube"}]}`,
+			wantErr: `context "minikube" was not imported`,
+		},
+		{
+			name: "chosen context registered, other context errored",
+			body: `{"registeredContexts":[{"name":"minikube","connectionId":"11111111-1111-1111-1111-111111111111"}],` +
+				`"connectedContexts":[],"ignoredContexts":[],"erroredContexts":[{"name":"staging","error":"failed to save connection"}]}`,
+		},
+		{
+			name: "chosen context connected",
+			body: `{"registeredContexts":[],"connectedContexts":[{"name":"minikube","connectionId":"11111111-1111-1111-1111-111111111111"}],` +
+				`"ignoredContexts":[],"erroredContexts":[]}`,
+		},
+		{
+			name:    "chosen context in none of the lists",
+			body:    `{"registeredContexts":[{"name":"other"}],"connectedContexts":[],"ignoredContexts":[],"erroredContexts":[]}`,
+			wantErr: `the server did not report context "minikube" as registered or connected`,
+		},
+		{
+			name:     "unreadable answer",
+			body:     `not-json`,
+			parseErr: true,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			response, err := parseK8sContextImportResponse([]byte(tt.body))
+			if tt.parseErr {
+				require.Error(t, err)
+				return
+			}
+			require.NoError(t, err)
+			err = contextImportError(response, "minikube")
+			if tt.wantErr == "" {
+				assert.NoError(t, err)
+				return
+			}
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), tt.wantErr)
 		})
 	}
 }
