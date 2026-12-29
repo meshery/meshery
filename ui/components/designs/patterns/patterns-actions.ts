@@ -47,8 +47,19 @@ export function createPatternsActions(deps) {
   const handleError = (action) => (error) => {
     updateProgress({ showProgress: false });
 
+    const errorMessage =
+      typeof error === 'string'
+        ? error
+        : (error?.data?.message ??
+          error?.message ??
+          (typeof error?.data === 'string' ? error.data : undefined) ??
+          (error && typeof error === 'object' ? undefined : error));
+
     notify({
-      message: `${action.error_msg}: ${error}`,
+      message:
+        errorMessage != null && errorMessage !== ''
+          ? `${action.error_msg}: ${errorMessage}`
+          : action.error_msg,
       event_type: EVENT_TYPES.ERROR,
     });
   };

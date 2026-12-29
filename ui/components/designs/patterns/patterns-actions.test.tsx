@@ -336,6 +336,58 @@ describe('createPatternsActions', () => {
     });
   });
 
+  it('handleError formats object-shaped RTK Query errors cleanly', () => {
+    const deps = baseDeps();
+    const actions = createPatternsActions(deps);
+    const action = { name: 'DEPLOY', error_msg: 'Failed to deploy design file' };
+
+    actions.handleError(action)({ data: { message: 'Cluster unreachable' } });
+    expect(deps.notify).toHaveBeenLastCalledWith({
+      message: 'Failed to deploy design file: Cluster unreachable',
+      event_type: 'error',
+    });
+
+    actions.handleError(action)({ message: 'Network error' });
+    expect(deps.notify).toHaveBeenLastCalledWith({
+      message: 'Failed to deploy design file: Network error',
+      event_type: 'error',
+    });
+
+    actions.handleError(action)({ data: 'Bad request' });
+    expect(deps.notify).toHaveBeenLastCalledWith({
+      message: 'Failed to deploy design file: Bad request',
+      event_type: 'error',
+    });
+
+    actions.handleError(action)({ status: 500 });
+    expect(deps.notify).toHaveBeenLastCalledWith({
+      message: 'Failed to deploy design file',
+      event_type: 'error',
+    });
+
+    actions.handleError(action)(null);
+    expect(deps.notify).toHaveBeenLastCalledWith({
+      message: 'Failed to deploy design file',
+      event_type: 'error',
+    });
+  });
+
+  it('handleDeploy formats object-shaped mutation rejections', async () => {
+    const deps = baseDeps();
+    deps.deployPatternMutation.mockReturnValue({
+      unwrap: vi.fn().mockRejectedValue({ data: { message: 'Deployment timed out' } }),
+    });
+    const actions = createPatternsActions(deps);
+
+    await actions.handleDeploy({ design: { id: 'd1', body: 'x' }, selectedK8sContexts: ['ctx-1'] });
+
+    expect(updateProgress).toHaveBeenLastCalledWith({ showProgress: false });
+    expect(deps.notify).toHaveBeenCalledWith({
+      message: 'Failed to deploy design file: Deployment timed out',
+      event_type: 'error',
+    });
+  });
+
   it('handleSubmit reports invalid YAML and does not touch the progress bar', async () => {
     const deps = baseDeps();
     const actions = createPatternsActions(deps);
