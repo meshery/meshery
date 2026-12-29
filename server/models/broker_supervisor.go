@@ -162,7 +162,7 @@ type brokerStartupRetry struct {
 	lifecycle context.Context
 	ctx       context.Context
 	cancel    context.CancelFunc
-	contextID string                               // Guarded by ownershipMu.
+	contextID string                                  // Guarded by ownershipMu.
 	attach    func(string, *brokerStartupInputs) bool // Updated under meshsyncMutex.
 }
 
