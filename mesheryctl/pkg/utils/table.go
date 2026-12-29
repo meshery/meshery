@@ -1,6 +1,7 @@
 package utils
 
 import (
+	"io"
 	"os"
 
 	"github.com/fatih/color"
@@ -108,9 +109,14 @@ func renderTable(table *tablewriter.Table, data [][]string, header, footer []str
 
 // PrintToTable prints the given data into a table format
 func PrintToTable(header []string, data [][]string, footer []string) {
+	FprintTable(os.Stdout, header, data, footer)
+}
+
+// FprintTable writes the given data to out in a table format
+func FprintTable(out io.Writer, header []string, data [][]string, footer []string) {
 	options := generateTableOptions()
 
-	table := tablewriter.NewTable(os.Stdout,
+	table := tablewriter.NewTable(out,
 		options...,
 	)
 

@@ -97,6 +97,16 @@ mesheryctl design clone [design-name | ID] --name [new-name]
 </div>
 </pre> 
 
+Detect drift between a deployed design and its clusters:
+<pre class='codeblock-pre'>
+<div class='codeblock'>
+<div class='clipboardjs'>
+mesheryctl design drift [design-name | ID]
+
+</div>
+</div>
+</pre> 
+
 ## Options
 
 <pre class='codeblock-pre'>
