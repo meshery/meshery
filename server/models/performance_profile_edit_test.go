@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	mkerrors "github.com/meshery/meshkit/errors"
 	"github.com/meshery/schemas/models/core"
 )
 
@@ -133,5 +134,65 @@ func TestSavePerformanceProfileEditPreservesCACertificateFileWhenOmitted(t *test
 	clearedCert, _ := gotCleared.Metadata["ca_certificate"].(map[string]interface{})
 	if _, exists := clearedCert["file"]; exists {
 		t.Fatalf("expected cleared ca_certificate not to keep old file, got %+v", clearedCert)
+	}
+}
+
+func TestSavePerformanceProfileLookupFailureAbortsUpdate(t *testing.T) {
+	db := newMigratedDB(t)
+	provider := &DefaultLocalProvider{PerformanceProfilesPersister: &PerformanceProfilePersister{DB: db}}
+
+	if err := db.Exec("DROP TABLE performance_profiles").Error; err != nil {
+		t.Fatalf("drop performance_profiles: %v", err)
+	}
+
+	id := mustUUID(t)
+	edit := &PerformanceProfile{
+		ID:   id,
+		Name: "tls-profile",
+		Metadata: core.Map{
+			"ca_certificate": map[string]interface{}{
+				"name": "ca.crt",
+			},
+		},
+	}
+
+	_, err := provider.SavePerformanceProfile("", edit)
+	if err == nil {
+		t.Fatal("expected lookup failure to abort the save")
+	}
+	if code := mkerrors.GetCode(err); code != ErrDBReadCode {
+		t.Fatalf("error code = %q, want %q (err: %v)", code, ErrDBReadCode, err)
+	}
+}
+
+func TestSavePerformanceProfileCreatesWhenLookupReportsNotFound(t *testing.T) {
+	db := newMigratedDB(t)
+	provider := &DefaultLocalProvider{PerformanceProfilesPersister: &PerformanceProfilePersister{DB: db}}
+
+	id := mustUUID(t)
+	newProfile := &PerformanceProfile{
+		ID:   id,
+		Name: "new-tls-profile",
+		Metadata: core.Map{
+			"ca_certificate": map[string]interface{}{
+				"name": "ca.crt",
+			},
+		},
+	}
+
+	if _, err := provider.SavePerformanceProfile("", newProfile); err != nil {
+		t.Fatalf("save new profile: %v", err)
+	}
+
+	got, err := provider.PerformanceProfilesPersister.GetPerformanceProfile(id)
+	if err != nil {
+		t.Fatalf("read new profile: %v", err)
+	}
+	caCert, _ := got.Metadata["ca_certificate"].(map[string]interface{})
+	if caCert["name"] != "ca.crt" {
+		t.Fatalf("certificate name = %v, want ca.crt", caCert["name"])
+	}
+	if _, exists := caCert["file"]; exists {
+		t.Fatalf("unexpected certificate file on newly created profile: %+v", caCert)
 	}
 }

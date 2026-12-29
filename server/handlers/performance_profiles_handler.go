@@ -368,14 +368,21 @@ func redactJSONValueCertData(v interface{}) bool {
 // unrelated fields (including 64-bit integers via UseNumber) are preserved, and
 // malformed JSON fails closed by returning an error rather than forwarding raw bytes.
 func sanitizePerformanceProfileCertData(raw []byte, includeCertData bool) ([]byte, error) {
-	if includeCertData {
-		return raw, nil
-	}
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.UseNumber()
 	var doc interface{}
 	if err := dec.Decode(&doc); err != nil {
 		return nil, err
+	}
+	var trailing interface{}
+	if err := dec.Decode(&trailing); !errors.Is(err, io.EOF) {
+		if err == nil {
+			return nil, fmt.Errorf("performance profile response contains multiple JSON values")
+		}
+		return nil, err
+	}
+	if includeCertData {
+		return raw, nil
 	}
 	if !redactJSONValueCertData(doc) {
 		return raw, nil

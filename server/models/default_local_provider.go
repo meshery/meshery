@@ -1682,7 +1682,12 @@ func (l *DefaultLocalProvider) SavePerformanceProfile(_ string, performanceProfi
 			incomingName, _ := caCert["name"].(string)
 			incomingFile, _ := caCert["file"].(string)
 			if incomingName != "" && incomingFile == "" {
-				if existing, err := l.PerformanceProfilesPersister.GetPerformanceProfile(performanceProfile.ID); err == nil && existing != nil {
+				existing, err := l.PerformanceProfilesPersister.GetPerformanceProfile(performanceProfile.ID)
+				if err != nil {
+					if meshkiterrors.GetCode(err) != ErrResultNotFoundCode {
+						return nil, err
+					}
+				} else if existing != nil {
 					if existingCert, ok := existing.Metadata["ca_certificate"].(map[string]interface{}); ok {
 						existingName, _ := existingCert["name"].(string)
 						existingFile, _ := existingCert["file"].(string)

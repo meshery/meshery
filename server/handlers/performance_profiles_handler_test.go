@@ -13,8 +13,8 @@ import (
 	"github.com/gofrs/uuid"
 	"github.com/gorilla/mux"
 	"github.com/meshery/meshery/server/models"
-	"github.com/meshery/meshkit/logger"
 	mkerrors "github.com/meshery/meshkit/errors"
+	"github.com/meshery/meshkit/logger"
 	"gorm.io/gorm"
 )
 
@@ -878,6 +878,25 @@ func TestPerformanceProfileCertSanitizationHelpers(t *testing.T) {
 
 		if _, err := sanitizePerformanceProfileCertData([]byte(`{not-json`), false); err == nil {
 			t.Fatalf("expected error on malformed JSON")
+		}
+	})
+
+	t.Run("sanitizePerformanceProfileCertData rejects trailing JSON with certificate data", func(t *testing.T) {
+		trailing := []byte(`{} {"metadata":{"ca_certificate":{"name":"ca.crt","file":"SECRET"}}}`)
+		if _, err := sanitizePerformanceProfileCertData(trailing, false); err == nil {
+			t.Fatal("expected trailing JSON values to be rejected")
+		}
+		if _, err := sanitizePerformanceProfileCertData(trailing, true); err == nil {
+			t.Fatal("expected trailing JSON values to be rejected even when certificate data is requested")
+		}
+
+		valid := []byte(`{"metadata":{"ca_certificate":{"name":"ca.crt","file":"SECRET"}}}`)
+		sanitized, err := sanitizePerformanceProfileCertData(valid, false)
+		if err != nil {
+			t.Fatalf("unexpected error for valid single-object JSON: %v", err)
+		}
+		if strings.Contains(string(sanitized), "SECRET") {
+			t.Fatalf("expected certificate file removed from valid single-object JSON, got %s", sanitized)
 		}
 	})
 }
