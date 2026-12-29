@@ -132,6 +132,38 @@ func TestServerEventConfiguration_SetsAndGetsLevel(t *testing.T) {
 		}
 	})
 
+	t.Run("PUT body just under cap succeeds and applies level", func(t *testing.T) {
+		h := &Handler{log: newTestLogger(t)}
+		h.log.SetLevel(logrus.InfoLevel)
+
+		base := `{"eventLogLevel":"debug"}`
+		body := base + strings.Repeat(" ", maxServerEventConfigurationPayloadSize-len(base)-1)
+		req := httptest.NewRequest(http.MethodPut, "/api/system/event/level", strings.NewReader(body))
+		rec := httptest.NewRecorder()
+		h.ServerEventConfigurationHandler(rec, req, nil, nil, nil)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("status = %d, want 200; body: %s", rec.Code, rec.Body.String())
+		}
+		if h.log.GetLevel() != logrus.DebugLevel {
+			t.Fatalf("logger level = %v, want %v", h.log.GetLevel(), logrus.DebugLevel)
+		}
+	})
+
+	t.Run("PUT trailing JSON data returns 400 and leaves level unchanged", func(t *testing.T) {
+		h := &Handler{log: newTestLogger(t)}
+		h.log.SetLevel(logrus.InfoLevel)
+
+		req := httptest.NewRequest(http.MethodPut, "/api/system/event/level", strings.NewReader(`{"eventLogLevel":"debug"}{"eventLogLevel":"warn"}`))
+		rec := httptest.NewRecorder()
+		h.ServerEventConfigurationHandler(rec, req, nil, nil, nil)
+		if rec.Code != http.StatusBadRequest {
+			t.Fatalf("status = %d, want 400; body: %s", rec.Code, rec.Body.String())
+		}
+		if h.log.GetLevel() != logrus.InfoLevel {
+			t.Fatalf("logger level = %v, want %v", h.log.GetLevel(), logrus.InfoLevel)
+		}
+	})
+
 	t.Run("GET returns configured level", func(t *testing.T) {
 		h := &Handler{log: newTestLogger(t)}
 		h.log.SetLevel(logrus.DebugLevel)
