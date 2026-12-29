@@ -80,8 +80,18 @@ mesheryctl connection meshsync list --count
 		if err != nil {
 			return err
 		}
+		// With no cluster to ask for, the server would answer with an empty
+		// list that looks like a cluster with nothing discovered yet.
+		if len(clusterIDs) == 0 {
+			_, err := fmt.Fprintln(cmd.OutOrStdout(), "No Kubernetes connection with a discovered cluster is registered yet. Connect a cluster to Meshery and try again.")
+			return err
+		}
+		path, err := meshsyncResourcesPath(meshsyncListFlagsProvided, clusterIDs)
+		if err != nil {
+			return err
+		}
 		data := display.DisplayDataAsync{
-			UrlPath:          meshsyncResourcesPath(meshsyncListFlagsProvided, clusterIDs),
+			UrlPath:          path,
 			DataType:         "resource",
 			Header:           []string{"ID", "Name", "Namespace", "Kind", "API Version"},
 			Page:             meshsyncListFlagsProvided.Page,
@@ -94,41 +104,46 @@ mesheryctl connection meshsync list --count
 	},
 }
 
-// meshsyncClusterIDs returns the server IDs of the Kubernetes connections as a
-// JSON array. The server lists only the resources of the clusterIds it is sent,
-// so like the UI the command asks for every Kubernetes connection.
-func meshsyncClusterIDs() (string, error) {
+// meshsyncClusterIDs returns the server IDs of the Kubernetes connections,
+// each once: the same cluster can be registered as more than one connection.
+// The server lists only the resources of the clusterIds it is sent, so like the
+// UI the command asks for every Kubernetes connection.
+func meshsyncClusterIDs() ([]string, error) {
 	page, err := api.Fetch[connection.ConnectionPage](connectionApiPath + "?kind=kubernetes&pagesize=all")
 	if err != nil {
-		return "", err
+		return nil, err
 	}
 	ids := []string{}
 	if page != nil {
+		seen := map[string]bool{}
 		for _, c := range filterNonNilConnections(page.Connections) {
-			if id, ok := c.Metadata["kubernetesServerId"].(string); ok && id != "" {
+			if id, ok := c.Metadata["kubernetesServerId"].(string); ok && id != "" && !seen[id] {
+				seen[id] = true
 				ids = append(ids, id)
 			}
 		}
 	}
-	data, err := json.Marshal(ids)
-	return string(data), err
+	return ids, nil
 }
 
-// meshsyncResourcesPath adds the clusters and the filters as query parameters,
-// repeated for each filter value (kind=a&kind=b) as the server reads them;
-// paging and search are added by the pagination helper.
-func meshsyncResourcesPath(flags meshsyncListFlags, clusterIDs string) string {
-	query := url.Values{"clusterIds": {clusterIDs}}
-	for _, kind := range flags.Kind {
-		query.Add("kind", kind)
+// meshsyncResourcesPath adds the clusters (a JSON array) and the filters as
+// query parameters, repeated for each filter value (kind=a&kind=b) as the
+// server reads them; paging and search are added by the pagination helper.
+// Filter values are trimmed, and empty ones are skipped, like --search.
+func meshsyncResourcesPath(flags meshsyncListFlags, clusterIDs []string) (string, error) {
+	ids, err := json.Marshal(clusterIDs)
+	if err != nil {
+		return "", err
 	}
-	for _, namespace := range flags.Namespace {
-		query.Add("namespace", namespace)
+	query := url.Values{"clusterIds": {string(ids)}}
+	for key, values := range map[string][]string{"kind": flags.Kind, "namespace": flags.Namespace, "model": flags.Model} {
+		for _, value := range values {
+			if value = strings.TrimSpace(value); value != "" {
+				query.Add(key, value)
+			}
+		}
 	}
-	for _, model := range flags.Model {
-		query.Add("model", model)
-	}
-	return meshsyncResourcesApiPath + "?" + query.Encode()
+	return meshsyncResourcesApiPath + "?" + query.Encode(), nil
 }
 
 func meshsyncResourceRows(page *models.MeshSyncResourcesAPIResponse) ([][]string, int64) {
