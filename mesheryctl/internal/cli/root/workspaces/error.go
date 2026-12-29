@@ -51,6 +51,36 @@ func errWorkspaceEnvironment(action, workspaceID, environmentID string, cause er
 	return e
 }
 
+var ErrWorkspaceDesignCode = "mesheryctl-1305"
+
+// errWorkspaceDesign keeps the message the server sent back (carried by
+// cause), such as an unknown workspace or design. action reads like
+// "add design to"; designID is empty for list.
+func errWorkspaceDesign(action, workspaceID, designID string, cause error) error {
+	// The error reference is generated from the literals below, so the action
+	// and the IDs replace them afterwards.
+	e := errors.New(ErrWorkspaceDesignCode, errors.Alert,
+		[]string{"Failed to list or change the designs of a workspace"},
+		[]string{"Meshery Server refused to list, add or remove a design of a workspace"},
+		[]string{"The workspace or design does not exist or is not visible to you", " Meshery Server refused the request; its message is shown above"},
+		[]string{"Check the IDs with `mesheryctl workspace list --orgId [orgId]` and `mesheryctl design list`", " Act on the server's message and try again"},
+	)
+	e.ShortDescription = []string{"Failed to " + action + " workspace"}
+
+	description := "Meshery Server could not " + action + " workspace " + workspaceID
+	if designID != "" {
+		description += " (design " + designID + ")"
+	}
+	// GetLDescription answers "None" for an error that is not a MeshKit one.
+	if message := errors.GetLDescription(cause); message != "" && message != "None" {
+		description += ": " + serverMessage(message)
+	} else if cause != nil {
+		description += ": " + serverMessage(cause.Error())
+	}
+	e.LongDescription = []string{description}
+	return e
+}
+
 // serverMessage replaces the JSON error body at the end of a request error's
 // text with the message inside it. Meshery Server answers a refused request
 // with {"error": ..., "longDescription": [...]}. Any other text is kept as is.
