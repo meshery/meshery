@@ -25,7 +25,7 @@ import { useSelector, useDispatch } from 'react-redux';
 import { updateProgress } from '@/store/slices/mesheryUi';
 import { updateLoadTestPref } from '@/store/slices/prefTest';
 import {
-  isValidLoadTestDuration,
+  isRunnableLoadTestDuration,
   isZeroLoadTestDuration,
   normalizeLoadTestPrefs,
 } from '../../lib/load-test-prefs';
@@ -116,7 +116,7 @@ const MesherySettingsPerformanceComponent = () => {
     }
     const unchangedStoredZero =
       !durationEdited && t === storedDuration && isZeroLoadTestDuration(t);
-    if (!isValidLoadTestDuration(t) && !unchangedStoredZero) {
+    if (!isRunnableLoadTestDuration(t) && !unchangedStoredZero) {
       setTError('error-autocomplete-value');
       return;
     }
@@ -224,7 +224,9 @@ const MesherySettingsPerformanceComponent = () => {
                       variant="outlined"
                       error={!!tError}
                       helperText={
-                        tError ? 'Use lowercase h, m or s, for example 24h or 1h30m.' : ''
+                        tError
+                          ? 'Use a whole number with h, m or s, for example 90s, 5m or 2h.'
+                          : ''
                       }
                     />
                   )}
