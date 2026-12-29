@@ -132,19 +132,38 @@ func (h *Handler) GetEnvironmentByIDHandler(w http.ResponseWriter, r *http.Reque
 	}
 }
 
+// maxEnvironmentPayloadSize caps environment create/update request bodies at
+// 4 MiB, matching other JSON payload handlers in this package (e.g.
+// performance_profiles_handler.go) while leaving ample room for environments
+// with many connections or metadata fields.
+const maxEnvironmentPayloadSize = 4 << 20 // 4 MiB
+
+func (h *Handler) readEnvironmentPayload(w http.ResponseWriter, req *http.Request) ([]byte, bool) {
+	bd, err := io.ReadAll(http.MaxBytesReader(w, req.Body, maxEnvironmentPayloadSize))
+	if err != nil {
+		h.logErr(ErrRequestBody(err))
+		var maxBytesErr *http.MaxBytesError
+		if errors.As(err, &maxBytesErr) {
+			writeMeshkitError(w, ErrRequestBody(err), http.StatusRequestEntityTooLarge)
+			return nil, false
+		}
+		writeMeshkitError(w, ErrRequestBody(err), http.StatusBadRequest)
+		return nil, false
+	}
+	return bd, true
+}
+
 func (h *Handler) SaveEnvironment(w http.ResponseWriter, req *http.Request, _ *models.Preference, user *models.User, provider models.Provider) {
 	if !h.requireProvider(w, provider) {
 		return
 	}
-	bd, err := io.ReadAll(req.Body)
-	if err != nil {
-		h.logErr(ErrRequestBody(err))
-		writeMeshkitError(w, ErrRequestBody(err), http.StatusInternalServerError)
+	bd, ok := h.readEnvironmentPayload(w, req)
+	if !ok {
 		return
 	}
 
 	wire := environmentPayloadWire{}
-	err = json.Unmarshal(bd, &wire)
+	err := json.Unmarshal(bd, &wire)
 	obj := "environment"
 
 	if err != nil {
@@ -214,15 +233,13 @@ func (h *Handler) UpdateEnvironmentHandler(w http.ResponseWriter, req *http.Requ
 	if !ok {
 		return
 	}
-	bd, err := io.ReadAll(req.Body)
-	if err != nil {
-		h.logErr(ErrRequestBody(err))
-		writeMeshkitError(w, ErrRequestBody(err), http.StatusInternalServerError)
+	bd, ok := h.readEnvironmentPayload(w, req)
+	if !ok {
 		return
 	}
 
 	wire := environmentPayloadWire{}
-	err = json.Unmarshal(bd, &wire)
+	err := json.Unmarshal(bd, &wire)
 	obj := "environment"
 
 	if err != nil {
