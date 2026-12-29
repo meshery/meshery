@@ -669,6 +669,7 @@ func (sm *StateMachine) SendEvent(ctx context.Context, eventType EventType, payl
 			// a Recurrence, for the caller to count without notifying.
 			if persistedStatusKnown && sm.CurrentState == NOTFOUND {
 				if key := sm.conditionKey(ConditionUnreachable); key != "" {
+					failureEvent.ActedUpon = sm.ID
 					failureEvent.CorrelationKey = &key
 					observedAt := time.Now().UTC()
 					failureEvent.LastSeenAt = &observedAt
@@ -683,6 +684,7 @@ func (sm *StateMachine) SendEvent(ctx context.Context, eventType EventType, payl
 		// that left the status unchanged are Recurrences, returned above.
 		if originalEventType == Discovery && sm.CurrentState == NOTFOUND {
 			if key := sm.conditionKey(ConditionUnreachable); key != "" {
+				failureEvent.ActedUpon = sm.ID
 				failureEvent.CorrelationKey = &key
 				observedAt := time.Now().UTC()
 				failureEvent.LastSeenAt = &observedAt

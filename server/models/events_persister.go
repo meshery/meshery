@@ -130,7 +130,7 @@ func (e *EventsPersister) persist(event events.Event) (PersistedEvent, error) {
 // PersistConnectionOutage records a local Discovery failure only while the
 // connection remains unreachable. This covers reports queued before recovery.
 func (l *DefaultLocalProvider) PersistConnectionOutage(event events.Event) (PersistedEvent, error) {
-	return l.EventsPersister.persistWithConnectionCheck(withServerSource(event), true)
+	return l.persistWithConnectionCheck(withServerSource(event), true)
 }
 
 func (e *EventsPersister) persistWithConnectionCheck(event events.Event, checkConnection bool) (PersistedEvent, error) {

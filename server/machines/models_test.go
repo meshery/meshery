@@ -741,6 +741,9 @@ func TestSendEvent_DiscoveryFailureReportsUnreachableCondition(t *testing.T) {
 		t.Fatalf("got event %v, err %v; want the failure", event, err)
 	}
 	want := models.ConditionKey("k8s-connection", sm.ID.String(), ConditionUnreachable)
+	if event.ActedUpon != sm.ID {
+		t.Fatalf("outage acted upon %v, want connection %v", event.ActedUpon, sm.ID)
+	}
 	if event.CorrelationKey == nil || *event.CorrelationKey != want {
 		t.Fatalf("correlationKey = %v, want %q", event.CorrelationKey, want)
 	}
@@ -756,6 +759,9 @@ func TestSendEvent_DiscoveryFailureReportsUnreachableCondition(t *testing.T) {
 	event, err = sm.SendEvent(ctx, Discovery, nil)
 	if !IsRecurrence(event, err) {
 		t.Fatalf("repeat failure = event %v, err %v; want a Recurrence", event, err)
+	}
+	if event.ActedUpon != sm.ID {
+		t.Fatalf("recurrence acted upon %v, want connection %v", event.ActedUpon, sm.ID)
 	}
 	if *event.CorrelationKey != want {
 		t.Fatalf("recurrence key = %q, want %q", *event.CorrelationKey, want)

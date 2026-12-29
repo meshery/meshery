@@ -88,6 +88,11 @@ func TestReportBackgroundDiscoveryResolvesAllLocalOwners(t *testing.T) {
 	h.reportBackgroundDiscovery(provider, "", observer, recovery, nil)
 	delayed := events.NewEvent().ActedUpon(conn.ID).FromOwner(observer).WithCategory("connection").
 		WithAction("update").WithSeverity(events.Error).WithCorrelationKey(key).WithLastSeenAt(now.Add(-time.Second)).Build()
+	select {
+	case value := <-observerEvents:
+		t.Fatalf("observer got a recovery without an open condition: %#v", value)
+	default:
+	}
 	h.reportBackgroundDiscovery(provider, "", observer, delayed, errors.New("delayed discovery failure"))
 
 	for _, owner := range owners {
@@ -109,7 +114,7 @@ func TestReportBackgroundDiscoveryResolvesAllLocalOwners(t *testing.T) {
 
 	select {
 	case value := <-observerEvents:
-		t.Errorf("observer got a notification without an open condition: %#v", value)
+		t.Errorf("delayed outage published after recovery: %#v", value)
 	default:
 	}
 	var rows []events.Event
