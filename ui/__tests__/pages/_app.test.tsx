@@ -158,19 +158,12 @@ vi.mock('@/rtk-query/ability', () => ({
   LoadSessionGuard: ({ children }: { children: React.ReactNode }) => <>{children}</>,
 }));
 
-vi.mock('@/rtk-query/user', () => ({
+vi.mock('@/rtk-query/user', async () => ({
   resolveSelectedOrganization: (
-    organizations: Array<{ id: string }>,
-    userPrefs?: { selectedOrganizationId?: string; selectedOrganizationID?: string } | null,
-  ) => {
-    const orgList = Array.isArray(organizations) ? organizations : [];
-    const selectedId = userPrefs?.selectedOrganizationId ?? userPrefs?.selectedOrganizationID;
-    const match = orgList.find((org) => org.id === selectedId);
-    return {
-      selectedOrganization: match ?? orgList[0],
-      didFallback: !match,
-    };
-  },
+    await vi.importActual<typeof import('@/rtk-query/organizationSelection')>(
+      '@/rtk-query/organizationSelection',
+    )
+  ).resolveSelectedOrganization,
   useGetLoggedInUserQuery: () => ({ data: null }),
   useGetSelectedOrganization: () => ({ selectedOrganization: null }),
   useLazyGetUserPrefQuery: () => [mockFetchUserPref],
@@ -228,6 +221,7 @@ import mesheryUiReducer, {
   updateK8SConfig,
   updateProviderCapabilities,
 } from '@/store/slices/mesheryUi';
+import { resolveSelectedOrganization } from '@/rtk-query/user';
 import { MesheryApp } from '../../pages/_app';
 
 const CONNECTED_OPERATOR_CLUSTER = {
@@ -493,5 +487,15 @@ describe('MesheryApp controller-status SSE lifecycle', () => {
         Object.defineProperty(window, 'sessionStorage', originalDescriptor);
       }
     }
+  });
+
+  it('resolves legacy server organization preferences through the production resolver', () => {
+    const orgA = { id: 'org-a', name: 'Org A' };
+    const orgB = { id: 'org-b', name: 'Org B' };
+
+    expect(
+      resolveSelectedOrganization([orgA, orgB], { selectedOrganizationID: 'org-b' })
+        .selectedOrganization,
+    ).toEqual(orgB);
   });
 });
