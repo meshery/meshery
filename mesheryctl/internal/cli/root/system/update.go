@@ -19,6 +19,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"strings"
 
 	"github.com/meshery/meshery/mesheryctl/internal/cli/root/config"
 	"github.com/meshery/meshery/mesheryctl/internal/cli/root/constants"
@@ -228,9 +229,10 @@ func updateDockerComposeFile(currCtx *config.Context) error {
 	return err
 }
 
-// updateDockerComposeImages sets the images of the given services that the
-// compose file already has. It edits the YAML nodes, because Viper would drop
-// comments and lowercase the names of environment variables.
+// updateDockerComposeImages sets the image tags of the given services that the
+// compose file already has, and keeps the file's own registry and repository.
+// It edits the YAML nodes, because Viper would drop comments and lowercase the
+// names of environment variables.
 func updateDockerComposeImages(path string, services map[string]utils.Service) error {
 	content, err := os.ReadFile(path)
 	if err != nil {
@@ -253,8 +255,11 @@ func updateDockerComposeImages(path string, services map[string]utils.Service) e
 			composeServices := mappingValue(document.Content[0], "services")
 			for name, service := range services {
 				image := mappingValue(mappingValue(composeServices, name), "image")
-				if image != nil && image.Value != service.Image {
-					image.SetString(service.Image)
+				if image == nil {
+					continue
+				}
+				if newImage := withImageTag(image, service.Image); newImage != "" {
+					image.SetString(newImage)
 					changed = true
 				}
 			}
@@ -274,6 +279,22 @@ func updateDockerComposeImages(path string, services map[string]utils.Service) e
 		return ErrWriteConfig(err)
 	}
 	return nil
+}
+
+// withImageTag returns the image of a compose file with the tag of newImage, or
+// "" when it has to stay as it is: newImage has no tag, the image already has
+// that tag, or it contains a variable, whose value may have the tag.
+func withImageTag(image *yaml.Node, newImage string) string {
+	current := image.Value
+	if image.Kind == yaml.AliasNode {
+		current = image.Alias.Value
+	}
+	tag := strings.TrimPrefix(newImage, imageRepository(newImage))
+	updated := imageRepository(current) + tag
+	if tag == "" || current == "" || strings.Contains(current, "$") || updated == current {
+		return ""
+	}
+	return updated
 }
 
 // mappingValue returns the value of a key in a YAML mapping, or nil.

@@ -43,6 +43,10 @@ volumes:
     meshery-config:
 `
 
+const pinnedWatchtower = `    watchtower:
+        image: containrrr/watchtower:1.7.1
+`
+
 // startImagePullRecorder points the Docker client at a server that accepts every
 // request, and returns a function that lists the images it was asked to pull.
 func startImagePullRecorder(t *testing.T) func() []string {
@@ -84,6 +88,7 @@ func TestUpdateDockerPullsLatestImages(t *testing.T) {
 		skipReset      bool
 		downloadStatus int
 		wantDownloads  int
+		wantPulled     []string // the latest Meshery image when not set
 		wantErrCode    string
 		wantErr        string
 		wantVersion    string
@@ -106,6 +111,36 @@ func TestUpdateDockerPullsLatestImages(t *testing.T) {
 			wantDownloads:  0,
 			wantVersion:    "latest",
 			wantCompose:    strings.Replace(editedCompose, "stable-v1.0.80", "stable-latest", 1),
+		},
+		{
+			name:           "--skip-reset keeps a private registry",
+			context:        "pinned",
+			compose:        strings.Replace(editedCompose, "meshery/meshery:", "registry.example:5000/fork/meshery:", 1),
+			skipReset:      true,
+			downloadStatus: http.StatusOK,
+			wantPulled:     []string{"registry.example:5000/fork/meshery:stable-latest", "docker.io/library/postgres:16"},
+			wantVersion:    "latest",
+			wantCompose:    strings.Replace(editedCompose, "meshery/meshery:stable-v1.0.80", "registry.example:5000/fork/meshery:stable-latest", 1),
+		},
+		{
+			name:           "--skip-reset keeps a pinned watchtower",
+			context:        "pinned",
+			compose:        strings.Replace(editedCompose, "volumes:\n", pinnedWatchtower+"volumes:\n", 1),
+			skipReset:      true,
+			downloadStatus: http.StatusOK,
+			wantPulled:     []string{"docker.io/meshery/meshery:stable-latest", "docker.io/library/postgres:16", "docker.io/containrrr/watchtower:1.7.1"},
+			wantVersion:    "latest",
+			wantCompose:    strings.NewReplacer("stable-v1.0.80", "stable-latest", "volumes:\n", pinnedWatchtower+"volumes:\n").Replace(editedCompose),
+		},
+		{
+			name:           "--skip-reset keeps an image with a variable",
+			context:        "pinned",
+			compose:        strings.Replace(editedCompose, "stable-v1.0.80", "${TAG:-stable-v1.0.80}", 1),
+			skipReset:      true,
+			downloadStatus: http.StatusOK,
+			wantPulled:     []string{"docker.io/meshery/meshery:stable-v1.0.80", "docker.io/library/postgres:16"},
+			wantVersion:    "latest",
+			wantCompose:    strings.Replace(editedCompose, "stable-v1.0.80", "${TAG:-stable-v1.0.80}", 1),
 		},
 		{
 			name:           "--skip-reset without a compose file downloads it",
@@ -186,8 +221,12 @@ func TestUpdateDockerPullsLatestImages(t *testing.T) {
 				require.Empty(t, pulledImages())
 			} else if tt.wantErrCode == "" {
 				require.NoError(t, err)
-				require.Contains(t, pulledImages(), "docker.io/meshery/meshery:stable-latest")
-				require.NotContains(t, pulledImages(), "docker.io/meshery/meshery:stable-v1.0.80")
+				if tt.wantPulled != nil {
+					require.ElementsMatch(t, tt.wantPulled, pulledImages())
+				} else {
+					require.Contains(t, pulledImages(), "docker.io/meshery/meshery:stable-latest")
+					require.NotContains(t, pulledImages(), "docker.io/meshery/meshery:stable-v1.0.80")
+				}
 			} else {
 				require.Equal(t, tt.wantErrCode, meshkiterrors.GetCode(err))
 				require.Empty(t, pulledImages())
