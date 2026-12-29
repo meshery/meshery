@@ -527,8 +527,6 @@ func (mch *MesheryControllersHelper) recheckBrokerWithWait(
 	}
 	replacement := mch.ctxMeshsyncDataHandler
 	replacementTarget := mch.brokerTarget
-	mch.ownershipMu.Lock()
-	mch.ownershipMu.Unlock()
 
 	// The replacement attaches before it connects: Run returns once the
 	// subscriptions are set up, without waiting for the broker connection, and

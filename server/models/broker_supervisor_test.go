@@ -1499,3 +1499,49 @@ func TestModeSwitchDuringRebuildWaitStopsStaleWithoutRollbackOrEvent(t *testing.
 		t.Fatal("mode switch during wait rolled back to the stale operator handler")
 	}
 }
+
+func TestFailedRebuildRollbackPreservesMidReattachRebind(t *testing.T) {
+	mch, broker, dialer := supervisedConnection(t)
+	target := attach(t, mch)
+	first := dialer.opened()[0]
+	t.Cleanup(func() { mch.RemoveMeshSyncDataHandler(context.Background(), "ctx-2") })
+
+	broker.recreate(newBrokerEndpoint, "new-token")
+	broker.setAcceptedToken("old-token")
+	first.setConnected(false)
+
+	var since time.Time
+	t0 := time.Unix(1000, 0)
+	if mch.recheckBroker(target, t0, &since) {
+		t.Fatal("supervisor finished on the initial down tick")
+	}
+
+	mch.newBrokerConnection = func(opts nats.Options) (meshkitBroker.Handler, error) {
+		mch.RebindContextID("ctx-1", "ctx-2")
+		return dialer.dial(opts)
+	}
+
+	if mch.recheckBroker(target, t0.Add(mch.brokerStaleAfter), &since) {
+		t.Fatal("supervisor finished despite failed rebuild")
+	}
+
+	mch.ownershipMu.Lock()
+	gotCtxID := mch.ctxMeshsyncDataHandlerContextID
+	mch.ownershipMu.Unlock()
+	if gotCtxID != "ctx-2" {
+		t.Fatalf("ctxMeshsyncDataHandlerContextID = %q after rollback, want %q", gotCtxID, "ctx-2")
+	}
+	if got := mch.brokerTargetContext(target).ID; got != "ctx-2" {
+		t.Fatalf("brokerTargetContext(target).ID = %q after rollback, want %q", got, "ctx-2")
+	}
+
+	mch.RemoveMeshSyncDataHandler(context.Background(), "ctx-1")
+	if mch.GetMeshSyncDataHandlersForEachContext() == nil || first.isClosed() {
+		t.Fatal("old context ID removed rebound handler after failed rebuild rollback")
+	}
+
+	mch.RemoveMeshSyncDataHandler(context.Background(), "ctx-2")
+	if mch.GetMeshSyncDataHandlersForEachContext() != nil || !first.isClosed() {
+		t.Fatal("rebound context ID failed to remove handler after failed rebuild rollback")
+	}
+}
