@@ -1,4 +1,5 @@
 import React from 'react';
+import { SistentThemeProvider } from '@sistent/sistent';
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -11,13 +12,22 @@ const { useGetPerformanceProfileResultsQuery, tableProps } = vi.hoisted(() => ({
       error: undefined,
     }),
   ),
-  tableProps: { current: null as any },
+  tableProps: { current: null as any, shareRow: undefined as number | undefined },
 }));
 
 vi.mock('@meshery/schemas/mesheryApi', () => ({ useGetPerformanceProfileResultsQuery }));
 vi.mock('@sistent/mui-datatables', () => ({
   default: (props: any) => {
     tableProps.current = props;
+    const rowIndex = tableProps.shareRow;
+    if (rowIndex !== undefined && props.data[rowIndex]) {
+      const row = props.data[rowIndex];
+      const column = props.columns.find((col) => col.name === 'Share Results');
+      return column.options.customBodyRender(null, {
+        rowIndex,
+        rowData: props.columns.map((col) => row[col.name]),
+      });
+    }
     return <div data-testid="results-table" />;
   },
 }));
@@ -39,6 +49,11 @@ vi.mock('../shared/Modal/GenericModal', () => ({
       </div>
     ) : null,
 }));
+vi.mock('react-share', () => ({
+  TwitterShareButton: ({ title }) => <output>{title}</output>,
+  FacebookShareButton: () => null,
+  LinkedinShareButton: () => null,
+}));
 vi.mock('../MesheryChart', () => ({
   default: () => <div data-testid="mock-meshery-chart" />,
 }));
@@ -56,10 +71,49 @@ describe('PerformanceResults', () => {
     vi.useFakeTimers();
     useGetPerformanceProfileResultsQuery.mockClear();
     tableProps.current = null;
+    tableProps.shareRow = undefined;
   });
 
   afterEach(() => {
     vi.useRealTimers();
+  });
+
+  it.each([
+    [0.25, '250'],
+    [0.0004, '0.4'],
+    [0, '0'],
+  ])('shares the selected row’s raw P99.9 of %s seconds as %s ms', async (seconds, expected) => {
+    vi.useRealTimers();
+    tableProps.shareRow = 1;
+    useGetPerformanceProfileResultsQuery.mockReturnValue({
+      data: {
+        totalCount: 2,
+        pageSize: 10,
+        results: [1, seconds].map((value) => ({
+          runnerResults: {
+            ActualQPS: 100,
+            DurationHistogram: {
+              Percentiles: [
+                { Percentile: 99.9, Value: value },
+                { Percentile: 50, Value: 0.1 },
+              ],
+            },
+          },
+        })),
+      },
+      isFetching: false,
+      isError: false,
+      error: undefined,
+    });
+    render(
+      <SistentThemeProvider initialMode="light">
+        <MesheryResults endpoint="/api/user/performance/profiles/profile-1/results" />
+      </SistentThemeProvider>,
+    );
+    fireEvent.click(await screen.findByRole('button', { name: 'Share' }));
+    expect(await screen.findByRole('status')).toHaveTextContent(
+      `100.0 RPS running my service at a P99.9 of ${expected} ms`,
+    );
   });
 
   it('goes back to the first page when searching from a later page', () => {

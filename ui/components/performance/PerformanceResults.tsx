@@ -13,6 +13,7 @@ import { iconMedium, iconLarge } from '../../css/icons.styles';
 import { TwitterShareButton, LinkedinShareButton, FacebookShareButton } from 'react-share';
 import { useNotification } from '../../utils/hooks/useNotification';
 import { EVENT_TYPES } from '../../lib/event-types';
+import { myRound } from '../../lib/chartjs-formatter';
 import {
   Tab,
   Tabs,
@@ -33,11 +34,6 @@ import { updateProgressAction } from '@/store/slices/mesheryUi';
 import { updateResultsSelection } from '@/store/slices/prefTest';
 import { useGetPerformanceProfileResultsQuery } from '@meshery/schemas/mesheryApi';
 import { formatApiError } from '@/utils/helpers/meshkitError';
-
-const COL_MAPPING = {
-  QPS: 3,
-  P99: 6,
-};
 
 function generateResultsForDisplay(results) {
   if (Array.isArray(results)) {
@@ -318,8 +314,15 @@ function generateColumnsForDisplay(
   });
 }
 
-function getSocialMessageForPerformanceTest(rps, percentile) {
-  return `I achieved ${rps.trim()} RPS running my service at a P99.9 of ${percentile} ms using @mesheryio with @smp_spec! Find out how fast your service is with`;
+function getSocialMessageForPerformanceTest(runnerResults) {
+  const rps = runnerResults?.ActualQPS;
+  const seconds = runnerResults?.DurationHistogram?.Percentiles?.find(
+    (entry) => entry?.Percentile === 99.9,
+  )?.Value;
+  if (!Number.isFinite(rps) || !Number.isFinite(seconds)) {
+    return 'I ran a performance test on my service using @mesheryio with @smp_spec! Find out how fast your service is with';
+  }
+  return `I achieved ${rps.toFixed(1)} RPS running my service at a P99.9 of ${myRound(seconds * 1000, 2)} ms using @mesheryio with @smp_spec! Find out how fast your service is with`;
 }
 
 function generateSelectedRows(results_selection, page, pageSize) {
@@ -513,10 +516,7 @@ function MesheryResults({ endpoint, CustomHeader = <div />, elevation = 4 }) {
     anchorElUpdate[tableMeta.rowIndex] = e.currentTarget;
     setAnchorEl(anchorElUpdate);
     setSocialMessage(
-      getSocialMessageForPerformanceTest(
-        tableMeta.rowData[COL_MAPPING.QPS],
-        tableMeta.rowData[COL_MAPPING.P99],
-      ),
+      getSocialMessageForPerformanceTest(results[tableMeta.rowIndex]?.runnerResults),
     );
   };
 
