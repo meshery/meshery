@@ -82,6 +82,36 @@ func errWorkspaceDesign(action, workspaceID, designID string, cause error) error
 	return utils.WithServerAdvice(e, cause)
 }
 
+var ErrWorkspaceTeamCode = "mesheryctl-1306"
+
+// errWorkspaceTeam keeps the message the server sent back (carried by
+// cause), such as an unknown workspace or team. action reads like
+// "add team to"; teamID is empty for list.
+func errWorkspaceTeam(action, workspaceID, teamID string, cause error) error {
+	// The error reference is generated from the literals below, so the action
+	// and the IDs replace them afterwards.
+	e := errors.New(ErrWorkspaceTeamCode, errors.Alert,
+		[]string{"Failed to list or change the teams of a workspace"},
+		[]string{"Meshery Server refused to list, add or remove a team of a workspace"},
+		[]string{"The workspace or team does not exist or is not visible to you", " Meshery Server refused the request; its message is shown above"},
+		[]string{"Check the workspace ID with `mesheryctl workspace list --orgId [orgId]` and the team ID with your Remote Provider, which manages teams", " Act on the server's message and try again"},
+	)
+	e.ShortDescription = []string{"Failed to " + action + " workspace"}
+
+	description := "Meshery Server could not " + action + " workspace " + workspaceID
+	if teamID != "" {
+		description += " (team " + teamID + ")"
+	}
+	// GetLDescription answers "None" for an error that is not a MeshKit one.
+	if message := errors.GetLDescription(cause); message != "" && message != "None" {
+		description += ": " + serverMessage(message)
+	} else if cause != nil {
+		description += ": " + serverMessage(cause.Error())
+	}
+	e.LongDescription = []string{description}
+	return utils.WithServerAdvice(e, cause)
+}
+
 // serverMessage replaces the JSON error body at the end of a request error's
 // text with the message inside it. Meshery Server answers a refused request
 // with {"error": ..., "longDescription": [...]}. Any other text is kept as is.

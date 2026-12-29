@@ -282,6 +282,60 @@ func TestCreateK8sResourceContextPropagation(t *testing.T) {
 	})
 }
 
+// TestCreateK8sResource_ForceRecreateReturnsSuccess verifies that force recreate
+// returns nil (success) instead of falling through to the error handler.
+// Regression test for issue #27481.
+func TestCreateK8sResource_ForceRecreateReturnsSuccess(t *testing.T) {
+	log, err := logger.New("test", logger.Options{})
+	if err != nil {
+		t.Fatalf("failed to create logger: %v", err)
+	}
+
+	resource := map[string]interface{}{
+		"apiVersion": "v1",
+		"kind":       "ConfigMap",
+		"metadata": map[string]interface{}{
+			"name":      "test-cm",
+			"namespace": "default",
+		},
+	}
+
+	// Existing resource without meshery label
+	existing := &unstructured.Unstructured{
+		Object: map[string]interface{}{
+			"apiVersion": "v1",
+			"kind":       "ConfigMap",
+			"metadata": map[string]interface{}{
+				"name":      "test-cm",
+				"namespace": "default",
+				// No "controller: meshery" label
+			},
+		},
+	}
+
+	fakeClient, _ := newRecordingFakeClient(existing)
+	createAttempts := 0
+	fakeClient.PrependReactor("create", "configmaps", func(action k8stesting.Action) (bool, runtime.Object, error) {
+		createAttempts++
+		if createAttempts == 1 {
+			// First create fails because resource already exists
+			return true, nil, apierrors.NewAlreadyExists(schema.GroupResource{Resource: "configmaps"}, "test-cm")
+		}
+		// Second create (after force delete) succeeds
+		return true, existing, nil
+	})
+
+	// Call with force=true - should succeed without error
+	err = CreateK8sResource(context.Background(), fakeClient, "", "v1", "configmaps", resource, true, log)
+	if err != nil {
+		t.Fatalf("CreateK8sResource with force=true should return nil after successful recreate, got error: %v", err)
+	}
+
+	if createAttempts != 2 {
+		t.Fatalf("expected 2 create attempts (initial + recreate), got %d", createAttempts)
+	}
+}
+
 func TestDeleteK8sResourceContextPropagation(t *testing.T) {
 	t.Run("default 30s timeout", func(t *testing.T) {
 		_, client := newRecordingFakeClient()

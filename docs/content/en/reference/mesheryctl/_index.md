@@ -128,6 +128,10 @@ Installation, troubleshooting and debugging of Meshery and its adapters
 
 {{< mesheryctl-command-table command="workspace-design" >}}
 
+### Workspace Teams
+
+{{< mesheryctl-command-table command="workspace-team" >}}
+
 ## Experimental Features(exp)
 
 {{< mesheryctl-command-table command="exp" >}}
