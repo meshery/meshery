@@ -91,10 +91,10 @@ func TestMeshsyncList(t *testing.T) {
 	for _, tt := range tests {
 		// Slice flags append on a reused command, so clear them per case.
 		clearFilters()
-		// One connection has no server ID yet and is left out; the cluster
-		// registered twice is asked for once.
+		// The connections with no server ID or the all-zero one are left out;
+		// the cluster registered twice is asked for once.
 		httpmock.RegisterResponder("GET", utils.MesheryEndpoint+"/"+connectionApiPath+"?kind=kubernetes&pagesize=all", httpmock.NewStringResponder(200,
-			`{"connections":[{"name":"kind","metadata":{"kubernetesServerId":"a1b2c3d4-0000-4000-8000-000000000001"}},{"name":"new","metadata":{}},{"name":"kind-again","metadata":{"kubernetesServerId":"a1b2c3d4-0000-4000-8000-000000000001"}}]}`))
+			`{"connections":[{"name":"kind","metadata":{"kubernetesServerId":"a1b2c3d4-0000-4000-8000-000000000001"}},{"name":"new","metadata":{}},{"name":"unreachable","metadata":{"kubernetesServerId":"00000000-0000-0000-0000-000000000000"}},{"name":"kind-again","metadata":{"kubernetesServerId":"a1b2c3d4-0000-4000-8000-000000000001"}}]}`))
 		utils.InvokeMesheryctlTestListCommand(t, update, ConnectionsCmd, []utils.MesheryListCommandTest{tt}, currDir, "connection")
 	}
 }
@@ -110,7 +110,7 @@ func TestMeshsyncListWithoutClusters(t *testing.T) {
 
 	mesheryctlflags.InitValidators(ConnectionsCmd)
 	httpmock.RegisterResponder("GET", utils.MesheryEndpoint+"/"+connectionApiPath+"?kind=kubernetes&pagesize=all", httpmock.NewStringResponder(200,
-		`{"connections":[{"name":"new","metadata":{}}]}`))
+		`{"connections":[{"name":"new","metadata":{}},{"name":"unreachable","metadata":{"kubernetesServerId":"00000000-0000-0000-0000-000000000000"}}]}`))
 	utils.InvokeMesheryctlTestListCommand(t, update, ConnectionsCmd, []utils.MesheryListCommandTest{{
 		Name:             "no cluster registered yet",
 		Args:             []string{"meshsync", "list"},

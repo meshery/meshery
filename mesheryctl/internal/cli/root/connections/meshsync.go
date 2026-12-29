@@ -6,6 +6,7 @@ import (
 	"net/url"
 	"strings"
 
+	"github.com/gofrs/uuid"
 	"github.com/meshery/meshery/mesheryctl/internal/cli/pkg/api"
 	"github.com/meshery/meshery/mesheryctl/internal/cli/pkg/display"
 	mesheryctlflags "github.com/meshery/meshery/mesheryctl/internal/cli/pkg/flags"
@@ -106,6 +107,8 @@ mesheryctl connection meshsync list --count
 
 // meshsyncClusterIDs returns the server IDs of the Kubernetes connections,
 // each once: the same cluster can be registered as more than one connection.
+// A cluster that was unreachable when it was registered has an empty or all-zero
+// server ID, and is left out.
 // The server lists only the resources of the clusterIds it is sent, so like the
 // UI the command asks for every Kubernetes connection.
 func meshsyncClusterIDs() ([]string, error) {
@@ -117,7 +120,7 @@ func meshsyncClusterIDs() ([]string, error) {
 	if page != nil {
 		seen := map[string]bool{}
 		for _, c := range filterNonNilConnections(page.Connections) {
-			if id, ok := c.Metadata["kubernetesServerId"].(string); ok && id != "" && !seen[id] {
+			if id, ok := c.Metadata["kubernetesServerId"].(string); ok && id != "" && id != uuid.Nil.String() && !seen[id] {
 				seen[id] = true
 				ids = append(ids, id)
 			}
