@@ -855,18 +855,18 @@ func TestPerformanceProfileCertDataGatedByTestRunFlag(t *testing.T) {
 
 func TestPerformanceProfileCertSanitizationHelpers(t *testing.T) {
 	t.Run("redactMetadataCertData handles nil metadata and missing file", func(t *testing.T) {
-		if got, changed := redactMetadataCertData(nil); changed || got != nil {
+		if got, changed := models.RedactPerformanceProfileCertMetadata(nil); changed || got != nil {
 			t.Fatalf("expected (nil, false), got (%v, %v)", got, changed)
 		}
 		metaNoFile := map[string]interface{}{"ca_certificate": map[string]interface{}{"name": "ca.crt"}}
-		if got, changed := redactMetadataCertData(metaNoFile); changed || got == nil {
+		if got, changed := models.RedactPerformanceProfileCertMetadata(metaNoFile); changed || got == nil {
 			t.Fatalf("expected unchanged when file absent, got (%v, %v)", got, changed)
 		}
 	})
 
 	t.Run("sanitizePerformanceProfileCertData handles arrays, 64-bit numbers, and malformed JSON", func(t *testing.T) {
 		arrayJSON := []byte(`[{"id":"1","qps":9007199254740993,"metadata":{"ca_certificate":{"name":"ca.crt","file":"SECRET"}}}]`)
-		sanitized, err := sanitizePerformanceProfileCertData(arrayJSON, false)
+		sanitized, err := models.SanitizePerformanceProfileCertData(arrayJSON, false)
 		if err != nil {
 			t.Fatalf("sanitize array unexpected error: %v", err)
 		}
@@ -880,22 +880,22 @@ func TestPerformanceProfileCertSanitizationHelpers(t *testing.T) {
 			t.Fatalf("expected certificate name preserved in array payload, got %s", sanitized)
 		}
 
-		if _, err := sanitizePerformanceProfileCertData([]byte(`{not-json`), false); err == nil {
+		if _, err := models.SanitizePerformanceProfileCertData([]byte(`{not-json`), false); err == nil {
 			t.Fatalf("expected error on malformed JSON")
 		}
 	})
 
 	t.Run("sanitizePerformanceProfileCertData rejects trailing JSON with certificate data", func(t *testing.T) {
 		trailing := []byte(`{} {"metadata":{"ca_certificate":{"name":"ca.crt","file":"SECRET"}}}`)
-		if _, err := sanitizePerformanceProfileCertData(trailing, false); err == nil {
+		if _, err := models.SanitizePerformanceProfileCertData(trailing, false); err == nil {
 			t.Fatal("expected trailing JSON values to be rejected")
 		}
-		if _, err := sanitizePerformanceProfileCertData(trailing, true); err == nil {
+		if _, err := models.SanitizePerformanceProfileCertData(trailing, true); err == nil {
 			t.Fatal("expected trailing JSON values to be rejected even when certificate data is requested")
 		}
 
 		valid := []byte(`{"metadata":{"ca_certificate":{"name":"ca.crt","file":"SECRET"}}}`)
-		sanitized, err := sanitizePerformanceProfileCertData(valid, false)
+		sanitized, err := models.SanitizePerformanceProfileCertData(valid, false)
 		if err != nil {
 			t.Fatalf("unexpected error for valid single-object JSON: %v", err)
 		}
