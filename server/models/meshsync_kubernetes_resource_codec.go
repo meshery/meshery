@@ -1,88 +1,110 @@
 package models
 
 import (
-	"github.com/google/uuid"
+	"bytes"
+	"encoding/json"
+
 	"github.com/meshery/meshkit/encoding"
 	meshsyncmodel "github.com/meshery/meshsync/pkg/model"
 )
 
-type kubernetesKeyValueWireOverlay struct {
-	UniqueIDCamel *string `json:"uniqueId"`
-	UniqueIDSnake *string `json:"unique_id"`
-}
-
-type kubernetesResourceMetaWireOverlay struct {
-	ClusterIDCamel *string                         `json:"clusterId"`
-	ClusterIDSnake *string                         `json:"cluster_id"`
-	Labels         []kubernetesKeyValueWireOverlay `json:"labels"`
-	Annotations    []kubernetesKeyValueWireOverlay `json:"annotations"`
-}
-
-type kubernetesResourceWireOverlay struct {
-	ClusterIDCamel         *string                            `json:"clusterId"`
-	ClusterIDSnake         *string                            `json:"cluster_id"`
-	PatternResourceCamel   *uuid.UUID                         `json:"patternResource"`
-	PatternResourceSnake   *uuid.UUID                         `json:"pattern_resource"`
-	ComponentMetadataCamel map[string]interface{}             `json:"componentMetadata"`
-	ComponentMetadataSnake map[string]interface{}             `json:"component_metadata"`
-	Metadata               *kubernetesResourceMetaWireOverlay `json:"metadata"`
-}
+// Exhaustive set of wire fields renamed from snake_case to camelCase in
+// meshery/schemas#1646 (models/v1beta3/kubernetes_resource):
+//   - KubernetesResource: clusterId (cluster_id), patternResource (pattern_resource),
+//     componentMetadata (component_metadata)
+//   - KubernetesResourceObjectMeta: clusterId (cluster_id)
+//   - KubernetesKeyValue (labels, annotations): uniqueId (unique_id)
+var (
+	topLevelResourceAliases = [][2]string{
+		{"clusterId", "cluster_id"},
+		{"patternResource", "pattern_resource"},
+		{"componentMetadata", "component_metadata"},
+	}
+	metaAliases = [][2]string{
+		{"clusterId", "cluster_id"},
+	}
+	keyValueAliases = [][2]string{
+		{"uniqueId", "unique_id"},
+	}
+)
 
 // UnmarshalKubernetesResource decodes a KubernetesResource JSON payload using a
 // tolerant-reader strategy that accepts both legacy snake_case keys and canonical
-// camelCase keys (preferring camelCase deterministically when both are present).
+// camelCase keys. When both spellings appear in the same JSON object, camelCase
+// takes precedence (including explicit null values) before typed decoding.
 func UnmarshalKubernetesResource(data []byte) (meshsyncmodel.KubernetesResource, error) {
 	var obj meshsyncmodel.KubernetesResource
-	if err := encoding.Unmarshal(data, &obj); err != nil {
+	normalized, err := normalizeKubernetesResourceJSON(data)
+	if err != nil {
 		return obj, err
 	}
-
-	var overlay kubernetesResourceWireOverlay
-	if err := encoding.Unmarshal(data, &overlay); err != nil {
+	if err := encoding.Unmarshal(normalized, &obj); err != nil {
 		return obj, err
 	}
-
-	if overlay.ClusterIDCamel != nil {
-		obj.ClusterID = *overlay.ClusterIDCamel
-	} else if overlay.ClusterIDSnake != nil {
-		obj.ClusterID = *overlay.ClusterIDSnake
-	}
-
-	if overlay.PatternResourceCamel != nil {
-		obj.PatternResource = overlay.PatternResourceCamel
-	} else if overlay.PatternResourceSnake != nil {
-		obj.PatternResource = overlay.PatternResourceSnake
-	}
-
-	if overlay.ComponentMetadataCamel != nil {
-		obj.ComponentMetadata = overlay.ComponentMetadataCamel
-	} else if overlay.ComponentMetadataSnake != nil {
-		obj.ComponentMetadata = overlay.ComponentMetadataSnake
-	}
-
-	if obj.KubernetesResourceMeta != nil && overlay.Metadata != nil {
-		if overlay.Metadata.ClusterIDCamel != nil {
-			obj.KubernetesResourceMeta.ClusterID = *overlay.Metadata.ClusterIDCamel
-		} else if overlay.Metadata.ClusterIDSnake != nil {
-			obj.KubernetesResourceMeta.ClusterID = *overlay.Metadata.ClusterIDSnake
-		}
-
-		applyKeyValueOverlay(obj.KubernetesResourceMeta.Labels, overlay.Metadata.Labels)
-		applyKeyValueOverlay(obj.KubernetesResourceMeta.Annotations, overlay.Metadata.Annotations)
-	}
-
 	return obj, nil
 }
 
-func applyKeyValueOverlay(items []*meshsyncmodel.KubernetesKeyValue, overlays []kubernetesKeyValueWireOverlay) {
-	for i := 0; i < len(items) && i < len(overlays); i++ {
-		if items[i] == nil {
-			continue
-		}
-		if overlays[i].UniqueIDCamel != nil {
-			items[i].UniqueID = *overlays[i].UniqueIDCamel
-		} else if overlays[i].UniqueIDSnake != nil {
-			items[i].UniqueID = *overlays[i].UniqueIDSnake
+func normalizeKubernetesResourceJSON(data []byte) ([]byte, error) {
+	trimmed := bytes.TrimSpace(data)
+	if len(trimmed) == 0 || trimmed[0] != '{' {
+		return data, nil
+	}
+
+	var root map[string]json.RawMessage
+	if err := json.Unmarshal(trimmed, &root); err != nil {
+		return nil, err
+	}
+
+	applyCanonicalAliases(root, topLevelResourceAliases)
+
+	if rawMeta, ok := root["metadata"]; ok && !isJSONNull(rawMeta) {
+		var meta map[string]json.RawMessage
+		if err := json.Unmarshal(rawMeta, &meta); err == nil && meta != nil {
+			applyCanonicalAliases(meta, metaAliases)
+			normalizeKeyValueSlice(meta, "labels")
+			normalizeKeyValueSlice(meta, "annotations")
+			if updatedMeta, err := json.Marshal(meta); err == nil {
+				root["metadata"] = updatedMeta
+			}
 		}
 	}
+
+	return json.Marshal(root)
+}
+
+func normalizeKeyValueSlice(meta map[string]json.RawMessage, field string) {
+	rawSlice, ok := meta[field]
+	if !ok || isJSONNull(rawSlice) {
+		return
+	}
+	var items []map[string]json.RawMessage
+	if err := json.Unmarshal(rawSlice, &items); err != nil {
+		return
+	}
+	for _, item := range items {
+		if item == nil {
+			continue
+		}
+		applyCanonicalAliases(item, keyValueAliases)
+	}
+	if updatedSlice, err := json.Marshal(items); err == nil {
+		meta[field] = updatedSlice
+	}
+}
+
+// applyCanonicalAliases copies each present camelCase key's raw JSON value (even
+// when explicitly null) onto the corresponding snake_case key so downstream typed
+// decoding sees the canonical value and ignores any stale or malformed snake_case
+// sibling.
+func applyCanonicalAliases(obj map[string]json.RawMessage, pairs [][2]string) {
+	for _, pair := range pairs {
+		camelKey, snakeKey := pair[0], pair[1]
+		if rawVal, ok := obj[camelKey]; ok {
+			obj[snakeKey] = rawVal
+		}
+	}
+}
+
+func isJSONNull(raw json.RawMessage) bool {
+	return bytes.Equal(bytes.TrimSpace(raw), []byte("null"))
 }

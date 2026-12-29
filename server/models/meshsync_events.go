@@ -265,7 +265,13 @@ func (mh *MeshsyncDataHandler) stopSignal() <-chan struct{} {
 }
 
 func (mh *MeshsyncDataHandler) Unmarshal(object interface{}) (meshsyncmodel.KubernetesResource, error) {
-	objectJSON, _ := utils.Marshal(object)
+	objectJSON, err := utils.Marshal(object)
+	if err != nil {
+		if mh != nil && mh.log != nil {
+			mh.log.Error(ErrUnmarshal(err, objectJSON))
+		}
+		return meshsyncmodel.KubernetesResource{}, ErrUnmarshal(err, objectJSON)
+	}
 	obj, err := UnmarshalKubernetesResource([]byte(objectJSON))
 	if err != nil {
 		if mh != nil && mh.log != nil {

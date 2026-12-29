@@ -258,3 +258,50 @@ func TestMeshsyncDataHandler_UnmarshalTolerantReader(t *testing.T) {
 		t.Fatalf("Labels[0].UniqueID mismatch: %+v", got.KubernetesResourceMeta.Labels)
 	}
 }
+
+func TestUnmarshalKubernetesResource_MixedExplicitNullCamelCaseClearsSnakeCase(t *testing.T) {
+	payload := []byte(`{
+		"id": "res-mixed-null",
+		"kind": "Deployment",
+		"pattern_resource": "` + testSnakePatternID + `",
+		"patternResource": null,
+		"component_metadata": {"source": "snake"},
+		"componentMetadata": null
+	}`)
+
+	got, err := UnmarshalKubernetesResource(payload)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if got.PatternResource != nil {
+		t.Fatalf("expected nil PatternResource when camelCase patternResource is explicitly null, got %v", got.PatternResource)
+	}
+	if got.ComponentMetadata != nil {
+		t.Fatalf("expected nil ComponentMetadata when camelCase componentMetadata is explicitly null, got %v", got.ComponentMetadata)
+	}
+}
+
+func TestUnmarshalKubernetesResource_MalformedLosingSnakeCaseWithValidCamelCase(t *testing.T) {
+	payload := []byte(`{
+		"id": "res-malformed-losing",
+		"kind": "Pod",
+		"pattern_resource": "not-a-valid-uuid",
+		"patternResource": "` + testCamelPatternID + `"
+	}`)
+
+	got, err := UnmarshalKubernetesResource(payload)
+	if err != nil {
+		t.Fatalf("unexpected error when valid camelCase alias is present: %v", err)
+	}
+	if got.PatternResource == nil || *got.PatternResource != uuid.MustParse(testCamelPatternID) {
+		t.Fatalf("PatternResource = %v, want %s", got.PatternResource, testCamelPatternID)
+	}
+}
+
+func TestMeshsyncDataHandler_UnmarshalMarshalError(t *testing.T) {
+	mh := &MeshsyncDataHandler{}
+	_, err := mh.Unmarshal(make(chan int))
+	if err == nil {
+		t.Fatal("expected error when utils.Marshal fails on unsupported channel value, got nil")
+	}
+}
