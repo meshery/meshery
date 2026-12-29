@@ -23,14 +23,14 @@ import (
 )
 
 var (
-	availableSubcommands = []*cobra.Command{listWorkspaceCmd, createWorkspaceCmd, viewWorkspaceCmd, workspaceEnvironmentCmd, workspaceDesignCmd}
+	availableSubcommands = []*cobra.Command{listWorkspaceCmd, createWorkspaceCmd, viewWorkspaceCmd, workspaceEnvironmentCmd, workspaceDesignCmd, workspaceTeamCmd}
 	workspacesApiPath    = "api/workspaces"
 )
 
 var WorkSpaceCmd = &cobra.Command{
 	Use:   "workspace",
 	Short: "Manage workspaces under an organization",
-	Long: `Create, list, and view workspaces under an organization, and manage the environments and designs of a workspace
+	Long: `Create, list, and view workspaces under an organization, and manage the environments, designs and teams of a workspace
 Find more information at: https://docs.meshery.io/reference/mesheryctl/workspace`,
 	Example: `
 
@@ -51,6 +51,9 @@ mesheryctl workspace environment list [workspaceId]
 
 // List the designs of a workspace
 mesheryctl workspace design list [workspaceId]
+
+// List the teams of a workspace
+mesheryctl workspace team list [workspaceId]
 	`,
 	Args: func(cmd *cobra.Command, args []string) error {
 		// Extra arguments after an unknown subcommand are reported in RunE,
