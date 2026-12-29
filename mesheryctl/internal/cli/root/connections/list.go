@@ -22,6 +22,7 @@ type connectionListFlags struct {
 	PageSize     int      `json:"pagesize" validate:"gte=1,lte=100"`
 	Page         int      `json:"page" validate:"gte=1"`
 	OutputFormat string   `json:"outputFormat"`
+	Search       string   `json:"search"`
 }
 
 var connectionListFlagsProvided connectionListFlags
@@ -45,6 +46,9 @@ mesheryctl connection list --kind [kind] --status [status]
 
 // List all the connections matching a set of kinds and statuses
 mesheryctl connection list --kind [kind] --kind [kind] --status [status] --status [status]
+
+// List only the connections whose name contains a text
+mesheryctl connection list --search [text]
 
 // List all the connections matching a set of kinds using comma-separated values (whitespace is trimmed)
 mesheryctl connection list --kind "kubernetes, prometheus"
@@ -92,6 +96,10 @@ mesheryctl connection list --output-format yaml --page 2 --pagesize 5
 		}
 		for _, status := range connectionListFlagsProvided.Status {
 			querySearch.Add("status", status)
+		}
+		search := strings.TrimSpace(connectionListFlagsProvided.Search)
+		if search != "" {
+			querySearch.Set("search", search)
 		}
 
 		format := connectionListFlagsProvided.OutputFormat
@@ -190,4 +198,5 @@ func init() {
 	listConnectionsCmd.Flags().IntVarP(&connectionListFlagsProvided.PageSize, "pagesize", "", 10, "Number of connections per page (max 100)")
 	listConnectionsCmd.Flags().StringSliceVarP(&connectionListFlagsProvided.Status, "status", "s", []string{}, "Filter connections by status")
 	listConnectionsCmd.Flags().StringVarP(&connectionListFlagsProvided.OutputFormat, "output-format", "o", "table", "Display format [table|json|yaml]")
+	listConnectionsCmd.Flags().StringVarP(&connectionListFlagsProvided.Search, "search", "", "", "List only the connections whose name contains this text")
 }
