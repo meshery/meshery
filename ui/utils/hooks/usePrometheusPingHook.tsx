@@ -5,11 +5,13 @@ import { getErrorMessage } from '../../components/connections/ConnectionTable.co
 import { useLazyPingPrometheusConnectionQuery } from '@/rtk-query/telemetryPrometheus';
 import { EVENT_TYPES } from '../../lib/event-types';
 import { updateProgressAction } from '@/store/slices/mesheryUi';
+import { isTelemetryNotConnectedError } from '@/utils/helpers/meshkitError';
 
 /**
- * Imperative `ping(connectionID, name)` for a registered Prometheus connection.
+ * Imperative `ping(connectionID, name)` for a connected Prometheus connection.
  * Mirrors useGrafanaPingHook; hits GET /api/telemetry/prometheus/{id}/ping and
- * surfaces reachability (+ version when returned) as a notification.
+ * surfaces reachability (+ version when returned, or "Not connected" on
+ * meshery-server-1548) as a notification.
  */
 export default function usePrometheusPingHook() {
   const { notify } = useNotification();
@@ -30,11 +32,18 @@ export default function usePrometheusPingHook() {
           event_type: EVENT_TYPES.SUCCESS,
         });
       } catch (err) {
-        notify({
-          message: `Connection failed for ${label} — unable to reach Prometheus`,
-          details: getErrorMessage(err, 'Unable to reach Prometheus'),
-          event_type: EVENT_TYPES.ERROR,
-        });
+        if (isTelemetryNotConnectedError(err)) {
+          notify({
+            message: `Not connected: ${label}. Connect ${label} from Lifecycle → Connections, then retry.`,
+            event_type: EVENT_TYPES.ERROR,
+          });
+        } else {
+          notify({
+            message: `Connection failed for ${label} — unable to reach Prometheus`,
+            details: getErrorMessage(err, 'Unable to reach Prometheus'),
+            event_type: EVENT_TYPES.ERROR,
+          });
+        }
       } finally {
         dispatch(updateProgressAction({ showProgress: false }));
       }

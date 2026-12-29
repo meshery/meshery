@@ -85,6 +85,16 @@ mesheryctl environment list --orgId [orgId] --output-format json
 </div>
 </pre> 
 
+List only the environments whose name contains a text
+<pre class='codeblock-pre'>
+<div class='codeblock'>
+<div class='clipboardjs'>
+mesheryctl environment list --orgId [orgId] --search [text]
+
+</div>
+</div>
+</pre> 
+
 ## Options
 
 <pre class='codeblock-pre'>
@@ -95,6 +105,7 @@ mesheryctl environment list --orgId [orgId] --output-format json
   -o, --output-format string   (optional) format to display in [table|json|yaml] (default "table")
       --page int               (optional) Page number of paginated results (default 1)
       --pagesize int           (optional) Number of results per page (default 10)
+      --search string          (optional) list only the environments whose name contains this text
 
 </div>
 </pre>

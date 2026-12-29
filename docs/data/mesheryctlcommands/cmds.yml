@@ -165,6 +165,14 @@ system:
           name: --follow, -f
           description: (Optional) Follow the stream of the Meshery's logs. Defaults to false.
           usage: mesheryctl system logs --follow
+        tail:
+          name: --tail
+          description: (Optional) Number of most recent log lines to print per container. Use 0 for no existing lines and -1 for all lines.
+          usage: mesheryctl system logs --tail 100
+        since:
+          name: --since
+          description: (Optional) Print only logs newer than this duration, such as 30s, 10m or 1h. Defaults to no time limit.
+          usage: mesheryctl system logs --since 10m
 
     reset:
       name: reset
@@ -950,6 +958,11 @@ design:
           description: display the total number of available designs
           usage: mesheryctl design list --count
           example: mesheryctl design list --count
+        catalog:
+          name: --catalog
+          description: list the designs published to the catalog instead of your own
+          usage: mesheryctl design list --catalog
+          example: mesheryctl design list --catalog --count
     undeploy:
       name: undeploy
       description: Undeploy application
@@ -1025,6 +1038,11 @@ filter:
           description: Display full length user and filter file identifiers
           usage: mesheryctl filter list --verbose
           example: mesheryctl filter list -v
+        catalog:
+          name: --catalog
+          description: List the filters published to the catalog instead of your own
+          usage: mesheryctl filter list --catalog
+          example: mesheryctl filter list 'Test Filter' --catalog
     view:
       name: view
       description: View the specified WASM filter
@@ -1406,6 +1424,10 @@ environment:
         output-format:
           name: -o, --output-format
           description: (optional) format to display in [table|json|yaml] (default "table")
+        search:
+          name: --search
+          description: (optional) list only the environments whose name contains this text
+          usage: mesheryctl environment list --orgId [orgId] --search [text]
     view:
       name: view
       description: view a environments registered in Meshery Server
@@ -1528,6 +1550,10 @@ connection:
           name: --pagesize
           description: "(optional) Number of connections per page (max 100, default=10)."
           usage: mesheryctl connection list --pagesize [page size]
+        search:
+          name: --search
+          description: (optional) list only the connections whose name contains this text
+          usage: mesheryctl connection list --search [text]
         status:
           name: -s, --status
           description: (optional) Filter by status (repeatable)
@@ -1545,6 +1571,11 @@ connection:
           name: -s, --save
           description: (optional) save output as a JSON/YAML file
           usage: mesheryctl connection view --output-format [json|yaml] --save
+    transition:
+      name: transition
+      description: Show the statuses a connection can move to from its current status, or move it to one of them
+      usage: mesheryctl connection transition [connection-name|connection-id] [status]
+      example: mesheryctl connection transition [connection-name|connection-id] connected
 event:
   name: event
   description: View the events recorded by Meshery
@@ -1608,6 +1639,10 @@ organization:
         count:
           name: --count
           description: (optional) Get the total of registered organizations
+        search:
+          name: --search
+          description: (optional) list only the organizations whose name contains this text
+          usage: mesheryctl organization list --search [text]
 
 relationship:
   name: relationship
@@ -1688,6 +1723,10 @@ workspace:
         org:
           name: -o, --orgId
           description: organization id
+        search:
+          name: --search
+          description: (optional) list only the workspaces whose name contains this text
+          usage: mesheryctl workspace list --orgId [orgId] --search [text]
     view:
       name: view
       description: view a workspace by its ID or name

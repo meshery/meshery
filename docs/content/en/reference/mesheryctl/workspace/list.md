@@ -57,15 +57,26 @@ mesheryctl workspace list --orgId [orgId] --count
 </div>
 </pre> 
 
+List only the workspaces whose name contains a text
+<pre class='codeblock-pre'>
+<div class='codeblock'>
+<div class='clipboardjs'>
+mesheryctl workspace list --orgId [orgId] --search [text]
+
+</div>
+</div>
+</pre> 
+
 ## Options
 
 <pre class='codeblock-pre'>
 <div class='codeblock'>
-      --count          total number of registered workspaces
-  -h, --help           help for list
-  -o, --orgId string   Organization ID
-      --page int       page number for paginated results. (default: 1) (default 1)
-      --pagesize int   number of items to be displayed per page for paginated results. (default: 10, max limit: 100) (default 10)
+      --count           total number of registered workspaces
+  -h, --help            help for list
+  -o, --orgId string    Organization ID
+      --page int        page number for paginated results. (default: 1) (default 1)
+      --pagesize int    number of items to be displayed per page for paginated results. (default: 10, max limit: 100) (default 10)
+      --search string   (optional) list only the workspaces whose name contains this text
 
 </div>
 </pre>
