@@ -228,7 +228,9 @@ func updateKubernetesDeployment(kubeClient *meshkitkube.Client, currCtx *config.
 // startNewVersion starts Meshery with the given version. start reads the version
 // from the meshconfig, which can still hold the pinned one that the user agreed
 // to supersede, so the new version is saved first. When start fails, the update
-// did not complete and the previous version is put back.
+// did not complete and the previous version is put back. The charts can be
+// installed by then, and the next update only upgrades them, so the user is told
+// how to save the endpoint that start did not get to.
 func startNewVersion(contextName, version string) error {
 	previous, err := saveContextVersion(contextName, version)
 	if err != nil {
@@ -238,6 +240,7 @@ func startNewVersion(contextName, version string) error {
 		if _, restoreErr := saveContextVersion(contextName, previous); restoreErr != nil {
 			utils.Log.Warnf("Could not set the version of context %q back to %q: %v", contextName, previous, restoreErr)
 		}
+		utils.Log.Warnf("Meshery may be installed without its endpoint in the meshconfig. When it is running, `mesheryctl system dashboard` saves the endpoint.")
 		return ErrRestartMeshery(err)
 	}
 	return nil
@@ -268,7 +271,7 @@ func helmReleasesUpgradable(client kubernetes.Interface) (bool, error) {
 			LabelSelector: "owner=helm,name=" + release,
 		})
 		if err != nil {
-			return false, err
+			return false, ErrK8SQuery(err)
 		}
 		if !revisionsUpgradable(secrets.Items) {
 			return false, nil

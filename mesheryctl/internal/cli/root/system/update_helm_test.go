@@ -20,6 +20,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	k8sfake "k8s.io/client-go/kubernetes/fake"
+	k8stesting "k8s.io/client-go/testing"
 )
 
 // TestUpgradeMesheryHelmChartsPassesCallbackURL verifies that system update on
@@ -178,6 +179,7 @@ func TestUpdateKubernetesDeployment(t *testing.T) {
 func TestUpdateKubernetesDeploymentStartFails(t *testing.T) {
 	f := &updateFixture{startErr: errors.New("image pull failed")}
 	f.install(t)
+	logs := utils.SetupMeshkitLoggerTesting(t, false)
 
 	ctx := &config.Context{Platform: "kubernetes", Channel: "stable", Version: "latest"}
 	err := updateKubernetesDeployment(nil, ctx, "local")
@@ -187,6 +189,9 @@ func TestUpdateKubernetesDeploymentStartFails(t *testing.T) {
 	if err == nil || !strings.Contains(meshkiterrors.GetLDescription(err), "image pull failed") {
 		t.Errorf("the error does not give the cause: %v", err)
 	}
+	if !strings.Contains(logs.String(), "mesheryctl system dashboard") {
+		t.Errorf("the log does not say how to save the endpoint: %q", logs.String())
+	}
 	if want := []string{"start latest"}; !slices.Equal(f.calls, want) {
 		t.Errorf("expected calls %q, got %q", want, f.calls)
 	}
@@ -195,6 +200,62 @@ func TestUpdateKubernetesDeploymentStartFails(t *testing.T) {
 	}
 	if got := savedSetting(t, "endpoint"); got != startedEndpoint {
 		t.Errorf("expected the meshconfig to have endpoint %q, got %q", startedEndpoint, got)
+	}
+}
+
+// TestUpdateKubernetesDeploymentFollowsHelmHistory verifies that a release which
+// Helm still knows is upgraded, because Helm refuses to install it again.
+func TestUpdateKubernetesDeploymentFollowsHelmHistory(t *testing.T) {
+	for status, want := range map[string]string{
+		"deployed":    "upgrade latest",
+		"failed":      "upgrade latest",
+		"superseded":  "upgrade latest",
+		"uninstalled": "start latest",
+	} {
+		t.Run(status, func(t *testing.T) {
+			f := &updateFixture{}
+			f.install(t)
+			client := k8sfake.NewSimpleClientset(
+				helmRevision(utils.MesheryNamespace, "meshery", 1, status),
+				helmRevision(utils.MesheryNamespace, "meshery-operator", 1, status),
+			)
+			helmReleasesUpgradableFn = func(*meshkitkube.Client) (bool, error) { return helmReleasesUpgradable(client) }
+
+			ctx := &config.Context{Platform: "kubernetes", Channel: "stable", Version: "latest"}
+			if err := updateKubernetesDeployment(nil, ctx, "local"); err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			if !slices.Equal(f.calls, []string{want}) {
+				t.Errorf("expected call %q, got %q", want, f.calls)
+			}
+		})
+	}
+}
+
+// TestUpdateKubernetesDeploymentHelmLookupFails verifies that nothing is changed
+// when the Helm releases cannot be read, and that the error says why.
+func TestUpdateKubernetesDeploymentHelmLookupFails(t *testing.T) {
+	f := &updateFixture{}
+	f.install(t)
+	client := k8sfake.NewSimpleClientset()
+	client.PrependReactor("list", "secrets", func(k8stesting.Action) (bool, runtime.Object, error) {
+		return true, nil, errors.New("secrets is forbidden")
+	})
+	helmReleasesUpgradableFn = func(*meshkitkube.Client) (bool, error) { return helmReleasesUpgradable(client) }
+
+	ctx := &config.Context{Platform: "kubernetes", Channel: "stable", Version: "latest"}
+	err := updateKubernetesDeployment(nil, ctx, "local")
+	if code := meshkiterrors.GetCode(err); code != ErrK8sQueryCode {
+		t.Errorf("expected error code %s, got %s: %v", ErrK8sQueryCode, code, err)
+	}
+	if err == nil || !strings.Contains(meshkiterrors.GetLDescription(err), "secrets is forbidden") {
+		t.Errorf("the error does not give the cause: %v", err)
+	}
+	if len(f.calls) != 0 {
+		t.Errorf("expected no calls, got %q", f.calls)
+	}
+	if got := savedSetting(t, "version"); got != "v1.0.80" {
+		t.Errorf("expected the meshconfig to keep v1.0.80, got %q", got)
 	}
 }
 
@@ -216,16 +277,19 @@ func TestUpdateKubernetesDeploymentRunningCheckFails(t *testing.T) {
 	}
 }
 
+// helmRevision returns the secret in which Helm keeps a revision of a release.
+func helmRevision(namespace, release string, version int, status string) *corev1.Secret {
+	return &corev1.Secret{ObjectMeta: metav1.ObjectMeta{
+		Namespace: namespace,
+		Name:      fmt.Sprintf("sh.helm.release.v1.%s.v%d", release, version),
+		Labels:    map[string]string{"owner": "helm", "name": release, "version": strconv.Itoa(version), "status": status},
+	}}
+}
+
 // TestHelmReleasesUpgradable verifies that both Meshery releases need a revision
 // that Helm can upgrade: a deployed one, or a latest one that failed or was superseded.
 func TestHelmReleasesUpgradable(t *testing.T) {
-	revision := func(namespace, release string, version int, status string) *corev1.Secret {
-		return &corev1.Secret{ObjectMeta: metav1.ObjectMeta{
-			Namespace: namespace,
-			Name:      fmt.Sprintf("sh.helm.release.v1.%s.v%d", release, version),
-			Labels:    map[string]string{"owner": "helm", "name": release, "version": strconv.Itoa(version), "status": status},
-		}}
-	}
+	revision := helmRevision
 	ns := utils.MesheryNamespace
 	operator := revision(ns, "meshery-operator", 1, "deployed")
 	tests := []struct {
