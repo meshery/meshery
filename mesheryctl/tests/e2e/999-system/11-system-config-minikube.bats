@@ -21,7 +21,7 @@ setup() {
 }
 
 @test "[TC-1013][cut=Kubernetes Connection][tg=Connection Lifecycle] given no kubeconfig when running mesheryctl system config minikube then an error is displayed" {
-    run env KUBECONFIG="$BATS_TEST_TMPDIR/missing" "$MESHERYCTL_BIN" system config minikube
+    run env HOME="$BATS_TEST_TMPDIR" KUBECONFIG="$BATS_TEST_TMPDIR/missing" "$MESHERYCTL_BIN" system config minikube
 
     assert_failure
     assert_output --partial "could not find the default kube config"

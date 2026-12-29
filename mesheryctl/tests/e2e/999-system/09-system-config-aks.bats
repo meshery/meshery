@@ -28,7 +28,8 @@ setup() {
     assert_output --partial "mesheryctl-1235"
 }
 
-@test "[TC-1013][cut=Kubernetes Connection][tg=Connection Lifecycle] given a failing azure CLI when running mesheryctl system config aks then an error is displayed" {
+@test "[TC-1013][cut=Kubernetes Connection][tg=Connection Lifecycle] given a failing azure CLI when running mesheryctl system config aks then it is currently reported as not found" {
+    # Pins current behavior: any "az version" failure is reported as a missing CLI.
     printf '#!/bin/sh\nexit 1\n' > "$BATS_TEST_TMPDIR/az"
     chmod +x "$BATS_TEST_TMPDIR/az"
     run env PATH="$BATS_TEST_TMPDIR" "$MESHERYCTL_BIN" system config aks
