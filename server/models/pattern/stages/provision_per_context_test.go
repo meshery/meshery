@@ -473,6 +473,14 @@ func TestProvisionPerContextHonorsSharedConcurrencyLimit(t *testing.T) {
 		newDesignComponent("c4"),
 	)
 
+	for _, comp := range []string{"c1", "c2", "c3", "c4"} {
+		for _, ctxID := range []string{"cluster-a", "cluster-b"} {
+			if got := act.count(comp, ctxID); got != 1 {
+				t.Errorf("%s on %s dispatched %d times, want 1", comp, ctxID, got)
+			}
+		}
+	}
+
 	if got := maxInFlight.Load(); got > limit {
 		t.Errorf("max concurrent dispatches across all contexts = %d, want <= %d", got, limit)
 	}
