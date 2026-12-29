@@ -120,35 +120,23 @@ export function parsePromMatrix(
 
   return result.map((s: any) => {
     const metric: Record<string, string> = s.metric ?? {};
+    const name = renderLegend(legendFormat, metric);
+    if (Array.isArray(s.histograms) && s.histograms.length > 0) {
+      return { name, points: [], hasNativeHistograms: true };
+    }
     let points: Array<[number, number]> = [];
     if (resultType === 'vector' && Array.isArray(s.value)) {
       points = [parsePoint(s.value)];
     } else if (Array.isArray(s.values)) {
       points = s.values.map(parsePoint);
     }
-    const name = renderLegend(legendFormat, metric);
-    if (Array.isArray(s.histograms) && s.histograms.length > 0) {
-      const histogramTimestamps = s.histograms.flatMap((sample: unknown) =>
-        Array.isArray(sample) && Number.isFinite(sample[0]) ? [sample[0]] : [],
-      );
-      return {
-        name,
-        points: [],
-        unsupportedTimestamps: [...points.map(([ts]) => ts), ...histogramTimestamps],
-      };
-    }
     return { name, points };
   });
 }
 
 export function partitionChartSeries(series: ChartSeries[]) {
-  const numericSeries: ChartSeries[] = [];
-  const unsupportedSeriesTimestamps: number[][] = [];
-  for (const item of series) {
-    if (item.unsupportedTimestamps) unsupportedSeriesTimestamps.push(item.unsupportedTimestamps);
-    else numericSeries.push(item);
-  }
-  return { numericSeries, unsupportedSeriesTimestamps };
+  const numericSeries = series.filter((item) => !item.hasNativeHistograms);
+  return { numericSeries, hasHistograms: numericSeries.length !== series.length };
 }
 
 // formatValue renders a numeric metric value with light unit awareness for
