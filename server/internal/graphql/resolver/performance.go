@@ -113,14 +113,67 @@ func (r *Resolver) getPerformanceProfiles(ctx context.Context, provider models.P
 		return nil, err
 	}
 
-	profiles := &model.PerfPageProfiles{}
-
-	if err := json.Unmarshal(bdr, profiles); err != nil {
+	profiles, err := decodePerformanceProfiles(bdr)
+	if err != nil {
 		obj := "performance profiles data"
 		return nil, models.ErrUnmarshal(err, obj)
 	}
 
 	return profiles, nil
+}
+
+// decodePerformanceProfiles decodes the provider's REST profiles page into its
+// schemas type and maps it to the GraphQL model. The two use different field
+// names, so decoding straight into the GraphQL model drops most fields.
+func decodePerformanceProfiles(body []byte) (*model.PerfPageProfiles, error) {
+	var page models.PerformanceProfilePage
+	if err := json.Unmarshal(body, &page); err != nil {
+		return nil, err
+	}
+	result := &model.PerfPageProfiles{
+		Page:       page.Page,
+		PageSize:   page.PageSize,
+		TotalCount: page.TotalCount,
+	}
+	for _, p := range page.Profiles {
+		profile := &model.PerfProfile{
+			ID:                p.ID.String(),
+			Name:              &p.Name,
+			Owner:             p.Owner.String(),
+			LoadGenerators:    stringPtrs(p.LoadGenerators),
+			Endpoints:         stringPtrs(p.Endpoints),
+			ServiceMesh:       &p.ServiceMesh,
+			ConcurrentRequest: p.ConcurrentRequest,
+			QPS:               &p.QPS,
+			Duration:          p.Duration,
+			RequestHeaders:    &p.RequestHeaders,
+			RequestCookies:    &p.RequestCookies,
+			RequestBody:       &p.RequestBody,
+			ContentType:       &p.ContentType,
+			TotalResults:      &p.TotalResults,
+			CreatedAt:         catalogTimestamp(p.CreatedAt),
+			UpdatedAt:         catalogTimestamp(p.UpdatedAt),
+		}
+		if p.Metadata != nil {
+			profile.Metadata = map[string]any(p.Metadata)
+		}
+		if p.LastRun.Valid {
+			profile.LastRun = catalogTimestamp(p.LastRun.Time)
+		}
+		result.Profiles = append(result.Profiles, profile)
+	}
+	return result, nil
+}
+
+func stringPtrs(values []string) []*string {
+	if values == nil {
+		return nil
+	}
+	ptrs := make([]*string, len(values))
+	for i := range values {
+		ptrs[i] = &values[i]
+	}
+	return ptrs
 }
 
 func (r *Resolver) fetchAllResults(ctx context.Context, provider models.Provider, selector model.PageFilter) (*model.PerfPageResult, error) {
