@@ -25,7 +25,9 @@ function container(top) {
     return {
         id: '', style: {}, clientHeight: 100, top,
         getAttribute: () => null, setAttribute() {}, querySelectorAll: () => [],
-        getBoundingClientRect() { return { top: this.top }; },
+        getBoundingClientRect() {
+            return { top: this.top, height: 100, bottom: this.top + 100 };
+        },
     };
 }
 
