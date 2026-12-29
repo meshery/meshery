@@ -50,6 +50,9 @@ mesheryctl connection list --kind [kind] --kind [kind] --status [status] --statu
 // List only the connections whose name contains a text
 mesheryctl connection list --search [text]
 
+// List all the connections matching a set of kinds using comma-separated values (whitespace is trimmed)
+mesheryctl connection list --kind "kubernetes, prometheus"
+
 // Display total count of all available connections
 mesheryctl connection list --count
 
