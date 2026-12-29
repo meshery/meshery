@@ -1845,6 +1845,38 @@ workspace-design:
       usage: mesheryctl workspace design remove [workspaceId] [designId]
       example: mesheryctl workspace design remove 3f6b1c2d-8e4a-4b5c-9d7e-1a2b3c4d5e6f a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d
 
+workspace-team:
+  name: workspace team
+  description: List the teams of a workspace, add a team to it, or remove one from it
+  usage: mesheryctl workspace team [command]
+  subcommands:
+    list:
+      name: list
+      description: List the teams of a workspace
+      usage: mesheryctl workspace team list [workspaceId] [flags]
+      example: mesheryctl workspace team list 3f6b1c2d-8e4a-4b5c-9d7e-1a2b3c4d5e6f
+      flags:
+        page:
+          name: -p, --page
+          description: Page number (default 1)
+          usage: mesheryctl workspace team list [workspaceId] --page [page-number]
+          example: mesheryctl workspace team list 3f6b1c2d-8e4a-4b5c-9d7e-1a2b3c4d5e6f --page 2
+        pagesize:
+          name: --pagesize
+          description: Number of teams per page (max 100) (default 10)
+          usage: mesheryctl workspace team list [workspaceId] --pagesize [number]
+          example: mesheryctl workspace team list 3f6b1c2d-8e4a-4b5c-9d7e-1a2b3c4d5e6f --pagesize 5
+    add:
+      name: add
+      description: Add a team to a workspace
+      usage: mesheryctl workspace team add [workspaceId] [teamId]
+      example: mesheryctl workspace team add 3f6b1c2d-8e4a-4b5c-9d7e-1a2b3c4d5e6f c3d4e5f6-a7b8-4c9d-8e0f-1a2b3c4d5e6f
+    remove:
+      name: remove
+      description: Remove a team from a workspace; the team itself is not deleted
+      usage: mesheryctl workspace team remove [workspaceId] [teamId]
+      example: mesheryctl workspace team remove 3f6b1c2d-8e4a-4b5c-9d7e-1a2b3c4d5e6f c3d4e5f6-a7b8-4c9d-8e0f-1a2b3c4d5e6f
+
 exp:
   name: exp
   description: Preview experimental commands
