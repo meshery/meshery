@@ -75,6 +75,11 @@ mesheryctl model generate -f [path-to-csv-directory] -m [model-name]
 			return utils.ErrInvalidArgument(fmt.Errorf("too many arguments\n\n%s", errGenerateUsageMsg))
 		}
 
+		// An empty selector would generate every publishable model in the CSV.
+		if cmd.Flags().Changed("model") && strings.TrimSpace(modelGenerateFlags.Model) == "" {
+			return utils.ErrInvalidArgument(fmt.Errorf("--model must not be blank"))
+		}
+
 		return nil
 	},
 	RunE: func(cmd *cobra.Command, args []string) error {
