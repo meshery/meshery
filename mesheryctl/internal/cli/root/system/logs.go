@@ -159,7 +159,8 @@ Pass a component name to print only that component's logs.
 If a component name matches multiple Kubernetes pods, use the full pod name.
 
 Use --tail to limit the number of existing lines and --since to print only recent logs.
-The --tail limit applies to each container, not to the whole output.`,
+The --tail limit applies to each container, not to the whole output.
+The --since limit works in whole seconds, so it can also print lines up to a second older.`,
 	Args: cobra.ArbitraryArgs,
 	Example: `
 // Print existing Meshery logs
