@@ -85,7 +85,13 @@ describe('Panel visualization', () => {
   it('shows only the float-only series in the standalone preview chart', async () => {
     const result = [
       { metric: { __name__: 'mixed' }, values: [[60, '7']], histograms: [sample] },
-      { metric: { __name__: 'float_only' }, values: [[60, '8'], [120, '9']] },
+      {
+        metric: { __name__: 'float_only' },
+        values: [
+          [60, '8'],
+          [120, '9'],
+        ],
+      },
     ];
     render(
       <SistentThemeProvider initialMode="light">
