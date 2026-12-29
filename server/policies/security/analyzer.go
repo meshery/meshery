@@ -1,6 +1,6 @@
-// Package security runs deterministic, pre-deploy RBAC checks over a Meshery
-// Design (v1beta3 PatternFile). It uses only stdlib and generated schema types
-// so the same package builds for native Go and js/wasm.
+// Package security runs deterministic, pre-deploy RBAC and network checks over
+// a Meshery Design (v1beta3 PatternFile). It uses only stdlib and generated
+// schema types so the same package builds for native Go and js/wasm.
 package security
 
 import (
@@ -44,8 +44,8 @@ type Report struct {
 	Findings   []Finding `json:"findings"`
 }
 
-// Analyze evaluates d for wildcard RBAC permissions (SEC-RBAC-001) in deterministic order.
-// Annotation-only components and relationships are ignored.
+// Analyze evaluates d for pre-deploy security risks (SEC-RBAC-001, SEC-NET-001) in
+// deterministic order. Annotation-only components and relationships are ignored.
 func Analyze(d design.PatternFile) Report {
 	var comps []*component.ComponentDefinition
 	byID := make(map[string]*component.ComponentDefinition, len(d.Components))
@@ -68,12 +68,17 @@ func Analyze(d design.PatternFile) Report {
 		}
 	}
 
+	findings = append(findings, findNetworkFindings(comps)...)
+
 	sort.SliceStable(findings, func(i, j int) bool {
 		if findings[i].Severity != findings[j].Severity {
 			return findings[i].Severity == SeverityCritical
 		}
 		if findings[i].Scope != findings[j].Scope {
 			return findings[i].Scope < findings[j].Scope
+		}
+		if findings[i].RuleID != findings[j].RuleID {
+			return findings[i].RuleID < findings[j].RuleID
 		}
 		return strings.Join(findings[i].ComponentIDs, ",") < strings.Join(findings[j].ComponentIDs, ",")
 	})
