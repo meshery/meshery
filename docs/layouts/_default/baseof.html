@@ -66,17 +66,12 @@
           (function () {
             const leftContainer = document.querySelector(".left-container");
                 
-            if (!leftContainer) return
+            if (!leftContainer) return;
 
-            let state = localStorage.getItem('leftContainer-state');
-
-            if (!state) {  
-              const isDesktop = window.matchMedia("(min-width: 75em)").matches;
-              state =  isDesktop ? 'active' : 'inactive';
-              localStorage.setItem('leftContainer-state', state);
-            }
-                
-            leftContainer.classList.toggle('left-container--active', state === 'active')
+            // Only the toggle saves a choice. Otherwise use the current layout on each page.
+            const state = localStorage.getItem('leftContainer-state');
+            const open = state ? state === 'active' : !window.matchMedia("(max-width: 75em)").matches;
+            leftContainer.classList.toggle('left-container--active', open);
           })();
         </script>
         <div class="sidebar-container-wrapper">
