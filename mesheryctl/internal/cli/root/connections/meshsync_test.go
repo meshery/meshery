@@ -45,8 +45,15 @@ func TestMeshsyncList(t *testing.T) {
 		},
 		{
 			Name:             "filters are trimmed and empty ones skipped",
-			Args:             []string{"meshsync", "list", "--kind", " Pod ", "--kind", "", "--namespace", "default "},
+			Args:             []string{"meshsync", "list", "--kind", " Pod ", "--kind", " ", "--namespace", "default "},
 			URL:              "/api/system/meshsync/resources?clusterIds=%5B%22a1b2c3d4-0000-4000-8000-000000000001%22%5D&kind=Pod&namespace=default&page=0&pagesize=10",
+			Fixture:          "meshsync.list.api.response.golden",
+			ExpectedResponse: "meshsync.list.output.golden",
+		},
+		{
+			Name:             "an empty element of a comma-separated filter is skipped",
+			Args:             []string{"meshsync", "list", "--kind", "Pod,,Service"},
+			URL:              "/api/system/meshsync/resources?clusterIds=%5B%22a1b2c3d4-0000-4000-8000-000000000001%22%5D&kind=Pod&kind=Service&page=0&pagesize=10",
 			Fixture:          "meshsync.list.api.response.golden",
 			ExpectedResponse: "meshsync.list.output.golden",
 		},
