@@ -134,8 +134,14 @@ func init() {
 		log.Fatal(err)
 	}
 
-	cobra.OnInitialize(setupLogger)
-	cobra.OnInitialize(initConfig)
+	cobra.OnInitialize(func() {
+		// Exec plugins must work without a meshconfig and reserve stdout for client-go.
+		if cmd, _, _ := RootCmd.Find(os.Args[1:]); cmd == eksGetTokenCmd {
+			return
+		}
+		setupLogger()
+		initConfig()
+	})
 
 	RootCmd.PersistentFlags().StringVar(&cfgFile, "config", utils.DefaultConfigPath, "path to config file")
 
@@ -161,6 +167,7 @@ func init() {
 		environments.EnvironmentCmd,
 		events.EventCmd,
 		connections.ConnectionsCmd,
+		eksCmd,
 		organizations.OrgCmd,
 		relationships.RelationshipCmd,
 		workspaces.WorkSpaceCmd,
@@ -314,7 +321,7 @@ func checkExplicitConfig(cmd *cobra.Command) error {
 // Without a subcommand, mesheryctl only prints help. Shell completion
 // (__complete) disables flag parsing, so --config never reaches it.
 func configFreeCommand(cmd *cobra.Command) bool {
-	return !cmd.HasParent() || cmd.Name() == "help" || cmd.Name() == "completion"
+	return cmd == eksGetTokenCmd || !cmd.HasParent() || cmd.Name() == "help" || cmd.Name() == "completion"
 }
 
 // checkConfigInOwnHooks makes commands under c that define their own
