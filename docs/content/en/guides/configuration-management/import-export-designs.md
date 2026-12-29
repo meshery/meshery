@@ -257,7 +257,7 @@ mesheryctl design export <design-name-or-ID> [--type <type>] [-o <directory>]
 
 - `--type` is one of:
     - `current` (default): the design as Meshery stores it now.
-    - `original`: the file you originally imported, such as a Helm chart, a manifest, or an OCI image archive.
+    - `original`: the file you originally imported, such as a Helm chart, a manifest, or an OCI image archive. A design you created in Meshery has no imported file, so you get the Meshery design YAML instead.
     - `oci`: the design as an OCI image.
 - `-o` is the directory to save the file in. The default is the current directory.
 
