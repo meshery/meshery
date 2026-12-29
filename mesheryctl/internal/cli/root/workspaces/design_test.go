@@ -76,6 +76,17 @@ func TestWorkspaceDesign(t *testing.T) {
 			ExpectedResponse: "workspace.design.add.success.golden",
 		},
 		{
+			Name:             "add failure keeps the server's message",
+			Args:             []string{"design", "add", workspaceTestID, workspaceTestDesignID},
+			HttpMethod:       "POST",
+			HttpStatusCode:   404,
+			URL:              pairPath,
+			Fixture:          "workspace.design.add.error.response.golden",
+			ExpectedResponse: "workspace.design.add.error.golden",
+			ExpectError:      true,
+			IsOutputGolden:   true,
+		},
+		{
 			Name:          "add without a design ID",
 			Args:          []string{"design", "add", workspaceTestID},
 			ExpectError:   true,
