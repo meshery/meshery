@@ -35,7 +35,7 @@
   },
   "devDependencies": {
     "autoprefixer": "^10.4.27",
-    "hugo-extended": "0.158.0",
+    "hugo-extended": "0.172.2",
     "jquery": "3.7.1",
     "lunr": "2.3.9",
     "markdownlint-cli2": "^0.18.1",
