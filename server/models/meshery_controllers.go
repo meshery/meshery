@@ -421,6 +421,7 @@ func (mch *MesheryControllersHelper) SetMeshsyncDeploymentMode(value connections
 	defer mch.meshsyncMutex.Unlock()
 	if mch.meshsyncDeploymentMode != value {
 		mch.stopBrokerStartupRetryLocked()
+		mch.stopBrokerSupervisorLocked()
 	}
 	mch.meshsyncDeploymentMode = value
 	mch.meshsyncDeploymentModeSet = value != ""
