@@ -1163,22 +1163,27 @@ func TestPatternFileHandler_RejectsOversizedBody(t *testing.T) {
 	// request before the handler starts processing the design.
 	h := &Handler{log: log}
 
+	const maxBytes = 4 << 20
+
 	tests := []struct {
-		name       string
-		bodySize   int
-		wantStatus int
+		name        string
+		bodySize    int
+		wantStatus  int
+		wantErrCode string
 	}{
 		{
-			name:       "body over the limit is rejected with 413",
-			bodySize:   maxDesignEnginePayloadSize + 1,
-			wantStatus: http.StatusRequestEntityTooLarge,
+			name:        "body over the limit is rejected with 413",
+			bodySize:    maxBytes + 1,
+			wantStatus:  http.StatusRequestEntityTooLarge,
+			wantErrCode: ErrRequestBodyCode,
 		},
 		{
 			// Exactly at the limit the body is read in full, then fails
 			// JSON decoding like any other malformed payload.
-			name:       "body at exactly the limit is not rejected for size",
-			bodySize:   maxDesignEnginePayloadSize,
-			wantStatus: http.StatusBadRequest,
+			name:        "body at exactly the limit is not rejected for size",
+			bodySize:    maxBytes,
+			wantStatus:  http.StatusBadRequest,
+			wantErrCode: ErrDecodingCode,
 		},
 	}
 
@@ -1194,6 +1199,7 @@ func TestPatternFileHandler_RejectsOversizedBody(t *testing.T) {
 			if rw.Code != tc.wantStatus {
 				t.Fatalf("status = %d, want %d; body: %s", rw.Code, tc.wantStatus, rw.Body.String())
 			}
+			assertMeshkitErrorBody(t, rw, tc.wantErrCode)
 		})
 	}
 
@@ -1207,5 +1213,6 @@ func TestPatternFileHandler_RejectsOversizedBody(t *testing.T) {
 		if rw.Code != http.StatusBadRequest {
 			t.Fatalf("status = %d, want %d; body: %s", rw.Code, http.StatusBadRequest, rw.Body.String())
 		}
+		assertMeshkitErrorBody(t, rw, ErrRequestBodyCode)
 	})
 }
