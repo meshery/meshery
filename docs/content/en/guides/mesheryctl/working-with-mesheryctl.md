@@ -8,7 +8,7 @@ description: Guides for common tasks while using Meshery's CLI, mesheryctl.
 
 - `mesheryctl` - global flags (`--config`, `--verbose`), `version`, and `completion`
 - `mesheryctl system` - Meshery lifecycle, contexts, providers, tokens, and troubleshooting
-- `mesheryctl design` - design import, export, deployment, and evaluation
+- `mesheryctl design` - design import, export, deployment, evaluation, and offline linting
 - `mesheryctl model` - model management and registry operations
 - `mesheryctl component` - component lookup
 - `mesheryctl relationship` - relationship management

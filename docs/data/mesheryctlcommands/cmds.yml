@@ -914,6 +914,22 @@ design:
           description: Path/URL to app file
           usage: mesheryctl design import -f [file/URL]
           example: mesheryctl design import -f "bookInfo.yaml"
+    lint:
+      name: lint
+      description: Check a design file for problems without a Meshery Server
+      usage: mesheryctl design lint [file] [flags]
+      example: mesheryctl design lint design.yaml
+      flags:
+        output-format:
+          name: --output-format, -o
+          description: (optional) format to display in [text|json] (default "text")
+          usage: mesheryctl design lint [file] --output-format [text|json]
+          example: mesheryctl design lint design.yaml --output-format json
+        strict:
+          name: --strict
+          description: (optional) exit 1 on warnings too
+          usage: mesheryctl design lint [file] --strict
+          example: mesheryctl design lint design.yaml --strict
     list:
       name: list
       description: Displays a list of available design files
