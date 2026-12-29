@@ -14,7 +14,7 @@ import (
 // the nil-persister guard inside the flush helper used by the flushMeshsync
 // connection action. Without the guard, FlushMeshSyncResourcesForCluster would
 // panic on a gorm call against a nil DB handle instead of returning a clean
-// meshkit error that names the k8s context and server.
+// meshkit error that names the k8s context and server. Regression for #27464.
 func TestFlushMeshSyncForContext_NilPersisterReturnsErrObtainDatabaseHandler(t *testing.T) {
 	provider := &mockNilPersisterProvider{}
 	serverID := uuid.Must(uuid.NewV4())
