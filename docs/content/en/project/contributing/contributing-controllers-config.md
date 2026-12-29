@@ -733,7 +733,8 @@ Unit coverage that exists today:
   rebuild (merely down, live connection, token not provisioned, no endpoint),
   the outage clock resetting on reconnect, a removed handler ending its
   supervisor, the real ticker driving a rebuild, a failed rebuild keeping the
-  old handler and retrying, the live `IsConnected()` check deciding whether to
+  old handler and retrying, rollback preserving a context rebind that occurs
+  during reattachment, the live `IsConnected()` check deciding whether to
   accept or roll back a replacement after re-acquiring `meshsyncMutex`, a
   handler that fails to start closing its broker connection, and the startup
   token wait (`TestBrokerStartup*`): attaching once the token appears,
