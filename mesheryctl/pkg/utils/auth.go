@@ -250,7 +250,7 @@ func AddAuthDetails(req *http.Request, filepath string) error {
 			return ErrUnauthenticated()
 		}
 		err = errors.Wrap(err, "could not read token: ")
-		return err
+		return ErrFileRead(err)
 	}
 
 	var tokenObj map[string]string

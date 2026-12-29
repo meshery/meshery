@@ -1515,17 +1515,17 @@ func TestAddAuthDetailsFileErrors(t *testing.T) {
 	tests := []struct {
 		name         string
 		path         string
-		expectUnauth bool
+		expectedCode string
 	}{
 		{
 			name:         "missing auth file maps to unauthenticated",
 			path:         filepath.Join(tmpDir, "auth.json"), // never created
-			expectUnauth: true,
+			expectedCode: ErrUnauthenticatedCode,
 		},
 		{
-			name:         "unreadable path is not reported as unauthenticated",
+			name:         "unreadable path maps to file read error",
 			path:         tmpDir, // a directory, so ReadFile fails but not with "not exist"
-			expectUnauth: false,
+			expectedCode: ErrFileReadCode,
 		},
 	}
 
@@ -1540,10 +1540,8 @@ func TestAddAuthDetailsFileErrors(t *testing.T) {
 			if err == nil {
 				t.Fatal("expected an error, got nil")
 			}
-
-			isUnauth := errors.GetCode(err) == ErrUnauthenticatedCode
-			if isUnauth != tt.expectUnauth {
-				t.Errorf("expected unauthenticated=%v, got code %q", tt.expectUnauth, errors.GetCode(err))
+			if got := errors.GetCode(err); got != tt.expectedCode {
+				t.Errorf("expected error code %s, got %s", tt.expectedCode, got)
 			}
 			if len(req.Cookies()) != 0 {
 				t.Errorf("expected no cookies on the request, got %d", len(req.Cookies()))
