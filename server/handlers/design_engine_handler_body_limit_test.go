@@ -1,3 +1,4 @@
+// Package handlers contains HTTP handlers and tests for Meshery server.
 package handlers
 
 import (
