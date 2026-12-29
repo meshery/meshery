@@ -102,3 +102,40 @@ func TestRemoteProvider_RefreshAndIntrospectNilClientFallbacks(t *testing.T) {
 		t.Fatal("expected stalled test server to receive HTTP request")
 	}
 }
+
+// TestRemoteProvider_IntrospectNilClientFallbackTimesOut verifies that a
+// stalled introspection endpoint is bounded even when no custom HTTP client
+// is configured on the provider (issue #27273).
+func TestRemoteProvider_IntrospectNilClientFallbackTimesOut(t *testing.T) {
+	log, err := logger.New("test", logger.Options{Format: logger.SyslogLogFormat})
+	require.NoError(t, err)
+
+	var hits atomic.Int32
+	stalled := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+		if r.URL.Path != "/introspect" {
+			http.NotFound(w, r)
+			return
+		}
+		select {
+		case <-r.Context().Done():
+		case <-time.After(250 * time.Millisecond):
+		}
+	}))
+	defer stalled.Close()
+
+	provider := &RemoteProvider{
+		RemoteProviderURL: stalled.URL,
+		Log:               log,
+		introspectTimeout: 100 * time.Millisecond,
+	}
+	require.Nil(t, provider.requestHTTPClient)
+
+	start := time.Now()
+	err = provider.introspectToken(context.Background(), "test-token")
+	elapsed := time.Since(start)
+
+	require.Error(t, err)
+	require.Less(t, elapsed, 200*time.Millisecond, "introspection took %v; expected the timeout to bound the stalled request", elapsed)
+	require.Equal(t, int32(1), hits.Load())
+}
