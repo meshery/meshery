@@ -161,9 +161,8 @@ func (h *Handler) registeredModel(ref model.ModelReference) (*model.ModelDefinit
 
 func (h *Handler) RegisterMeshmodelRelationships(rw http.ResponseWriter, r *http.Request) {
 	r.Body = http.MaxBytesReader(rw, r.Body, maxRegistryRegistrationPayloadSize)
-	dec := json.NewDecoder(r.Body)
 	var cc registry.MeshModelRegistrantData
-	err := dec.Decode(&cc)
+	err := decodeBoundedRegistryBody(r.Body, &cc)
 	if err != nil {
 		var maxBytesErr *http.MaxBytesError
 		if errors.As(err, &maxBytesErr) {

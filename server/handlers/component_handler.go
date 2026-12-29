@@ -875,12 +875,22 @@ const (
 	maxEntityStatusPayloadSize         = 1 << 20  // 1 MiB
 )
 
+// decodeBoundedRegistryBody decodes the first JSON value and then consumes the
+// remainder, preserving any MaxBytesError even when only trailing data exceeds
+// the limit.
+func decodeBoundedRegistryBody(body io.Reader, dst any) error {
+	if err := json.NewDecoder(body).Decode(dst); err != nil {
+		return err
+	}
+	_, err := io.Copy(io.Discard, body)
+	return err
+}
+
 // RegisterMeshmodelComponents expects the request body to be JSON, decoded into a registry.MeshModelRegistrantData.
 func (h *Handler) RegisterMeshmodelComponents(rw http.ResponseWriter, r *http.Request) {
 	r.Body = http.MaxBytesReader(rw, r.Body, maxRegistryRegistrationPayloadSize)
-	dec := json.NewDecoder(r.Body)
 	var cc registry.MeshModelRegistrantData
-	err := dec.Decode(&cc)
+	err := decodeBoundedRegistryBody(r.Body, &cc)
 	if err != nil {
 		var maxBytesErr *http.MaxBytesError
 		if errors.As(err, &maxBytesErr) {
@@ -984,7 +994,6 @@ func (h *Handler) GetMeshmodelRegistrants(rw http.ResponseWriter, r *http.Reques
 // UpdateEntityStatus expects the request body to be a JSON object with id, status, displayName (and legacy displayname) fields.
 func (h *Handler) UpdateEntityStatus(rw http.ResponseWriter, r *http.Request, _ *models.Preference, user *models.User, provider models.Provider) {
 	r.Body = http.MaxBytesReader(rw, r.Body, maxEntityStatusPayloadSize)
-	dec := json.NewDecoder(r.Body)
 	userID := user.ID
 	token, err := provider.GetProviderToken(r)
 	if err != nil {
@@ -1002,7 +1011,7 @@ func (h *Handler) UpdateEntityStatus(rw http.ResponseWriter, r *http.Request, _ 
 		DisplayName       string `json:"displayName"`
 		DisplayNameLegacy string `json:"displayname"`
 	}
-	err = dec.Decode(&updateData)
+	err = decodeBoundedRegistryBody(r.Body, &updateData)
 	if err != nil {
 		var maxBytesErr *http.MaxBytesError
 		if errors.As(err, &maxBytesErr) {
@@ -1275,7 +1284,7 @@ func (h *Handler) RegisterMeshmodels(rw http.ResponseWriter, r *http.Request, _ 
 		}
 		setDefaultValues(model)
 		//Model generation starts from here
-		model.Model = strings.ToLower(strings.TrimSpace(model.Model))
+		model.Model = strings.ToLower(model.Model)
 
 		if err := validateModelSourceURL(importRequest.ImportBody.Url); err != nil {
 			reqErr := models.ErrDoRequest(err, "GET", importRequest.ImportBody.Url)
@@ -1284,8 +1293,10 @@ func (h *Handler) RegisterMeshmodels(rw http.ResponseWriter, r *http.Request, _ 
 			h.sendErrorEvent(userID, provider, "Invalid URL for model generation", reqErr, token)
 			return
 		}
-		if model.Model == "" || !isSafePathComponent(model.Model) {
-			pathErr := fmt.Errorf("invalid model name: must be a non-empty single path component")
+		// Reject surrounding whitespace rather than silently sharing the workspace
+		// of the model with the same name without that whitespace.
+		if model.Model == "" || !isSafePathComponent(model.Model) || strings.TrimSpace(model.Model) != model.Model {
+			pathErr := fmt.Errorf("invalid model name: must be a non-empty single path component without leading or trailing whitespace")
 			h.log.Error(ErrRequestBody(pathErr))
 			writeMeshkitError(rw, ErrRequestBody(pathErr), http.StatusBadRequest)
 			h.sendErrorEvent(userID, provider, "Invalid model name", pathErr, token)
@@ -1354,9 +1365,9 @@ func (h *Handler) RegisterMeshmodels(rw http.ResponseWriter, r *http.Request, _ 
 		base64String := string(base64Data)
 		// Remove surrounding JSON string quotes safely
 		if len(base64String) < 2 || base64String[0] != '"' || base64String[len(base64String)-1] != '"' {
-			invalidErr := fmt.Errorf("model file must be a base64-encoded string")
+			invalidErr := ErrInvalidBase64Data(fmt.Errorf("model file must be a base64-encoded string"))
 			h.log.Error(invalidErr)
-			writeMeshkitError(rw, ErrInvalidBase64Data(invalidErr), http.StatusBadRequest)
+			writeMeshkitError(rw, invalidErr, http.StatusBadRequest)
 			return
 		}
 		base64String = base64String[1 : len(base64String)-1]

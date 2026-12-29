@@ -517,15 +517,15 @@ func ReplaceSVGData(model *model.ModelDefinition) error {
 }
 func CreateVersionedDirectoryForModelAndComp(version, modelName string) (string, string, error) {
 	if !IsSafePathSegment(modelName) {
-		return "", "", fmt.Errorf("invalid model name %q: must be a single path component", modelName)
+		return "", "", ErrInvalidModelPath(fmt.Sprintf("invalid model name %q: must be a single path component", modelName))
 	}
 	if !IsSafePathSegment(version) {
-		return "", "", fmt.Errorf("invalid model version %q: must be a single path component", version)
+		return "", "", ErrInvalidModelPath(fmt.Sprintf("invalid model version %q: must be a single path component", version))
 	}
 	modelLocation := filepath.Join(os.Getenv("HOME"), RegistryLocation)
 	modelDirPath := filepath.Join(modelLocation, modelName, version, DefVersion)
 	if !isPathWithinBase(modelLocation, modelDirPath) {
-		return "", "", fmt.Errorf("invalid model path: escapes registry directory")
+		return "", "", ErrInvalidModelPath("invalid model path: escapes registry directory")
 	}
 	err := utils.CreateDirectory(modelDirPath)
 	if err != nil {

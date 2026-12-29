@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -198,5 +199,77 @@ func TestRegisterMeshmodelsHardening(t *testing.T) {
 			h.RegisterMeshmodels(rw, req, nil, user, provider)
 			require.Equal(t, http.StatusBadRequest, rw.Code, rw.Body.String())
 		})
+	}
+}
+
+func TestRegistryHandlersEnforceBodyLimitAfterJSON(t *testing.T) {
+	h := &Handler{
+		config: &models.HandlerConfig{},
+		log:    newTestLogger(t),
+	}
+
+	handlers := []struct {
+		name  string
+		limit int
+		call  func(http.ResponseWriter, *http.Request)
+	}{
+		{"RegisterMeshmodelComponents", maxRegistryRegistrationPayloadSize, h.RegisterMeshmodelComponents},
+		{"RegisterMeshmodelRelationships", maxRegistryRegistrationPayloadSize, h.RegisterMeshmodelRelationships},
+		{"UpdateEntityStatus", maxEntityStatusPayloadSize, func(rw http.ResponseWriter, r *http.Request) {
+			r = mux.SetURLVars(r, map[string]string{"entityType": "models"})
+			h.UpdateEntityStatus(rw, r, nil, &models.User{ID: uuid.Must(uuid.NewV4())}, &models.DefaultLocalProvider{})
+		}},
+	}
+
+	const object = `{}`
+	setViperForTest(t, "REGISTRY_LOG_FILE", filepath.Join(t.TempDir(), "registry.log"))
+	for _, tc := range handlers {
+		for _, size := range []struct {
+			name string
+			n    int
+		}{
+			{"one byte over limit", tc.limit + 1},
+			{"excess trailing whitespace", tc.limit + 1024},
+		} {
+			t.Run(tc.name+"/"+size.name, func(t *testing.T) {
+				body := object + strings.Repeat(" ", size.n-len(object))
+				req := httptest.NewRequest(http.MethodPost, "/api/registry", strings.NewReader(body))
+				rw := httptest.NewRecorder()
+				tc.call(rw, req)
+				require.Equal(t, http.StatusRequestEntityTooLarge, rw.Code, rw.Body.String())
+			})
+		}
+
+		if tc.name != "UpdateEntityStatus" {
+			t.Run(tc.name+"/exact limit", func(t *testing.T) {
+				body := object + strings.Repeat(" ", tc.limit-len(object))
+				req := httptest.NewRequest(http.MethodPost, "/api/registry", strings.NewReader(body))
+				rw := httptest.NewRecorder()
+				tc.call(rw, req)
+				require.Equal(t, http.StatusOK, rw.Code, rw.Body.String())
+			})
+		}
+	}
+}
+
+func TestRegisterMeshmodelsRejectsAmbiguousModelNameWhitespace(t *testing.T) {
+	h, provider := newDeleteConnectionFixture(t)
+	sysID := uuid.Must(uuid.NewV4())
+	h.SystemID = &sysID
+	user := &models.User{ID: uuid.Must(uuid.NewV4())}
+
+	for _, name := range []string{" safemodel", "safemodel ", "\tsafemodel"} {
+		body, err := json.Marshal(map[string]any{
+			"uploadType": "url",
+			"importBody": map[string]any{
+				"url":   "https://example.com/chart.tgz",
+				"model": map[string]any{"model": name, "registrant": "artifacthub"},
+			},
+		})
+		require.NoError(t, err)
+		req := httptest.NewRequest(http.MethodPost, "/api/registry/register", bytes.NewReader(body))
+		rw := httptest.NewRecorder()
+		h.RegisterMeshmodels(rw, req, nil, user, provider)
+		require.Equal(t, http.StatusBadRequest, rw.Code, rw.Body.String())
 	}
 }
