@@ -29,14 +29,6 @@ type prettifier bool
 
 /*
 This function is deprecated and will be removed in the future. Dont Rely on this function or prettification of schema
-*/
-func (p prettifier) Prettify(m map[string]interface{}, isSchema bool) map[string]interface{} {
-	return m
-
-}
-
-/*
-This function is deprecated and will be removed in the future. Dont Rely on this function or prettification of schema
 Note: We are keeping this function for backward compatibility with older designs
 */
 func (p prettifier) DePrettify(m map[string]interface{}, isSchema bool) map[string]interface{} {
@@ -595,7 +587,6 @@ func createPatternDeclarationFromK8s(manifest map[string]interface{}, regManager
 		return component.ComponentDefinition{}, ErrCreatePatternService(fmt.Errorf("cannot cast to the component-definition for APIVersion: %s Kind: %s", apiVersion, kind))
 	}
 
-	rest = Format.Prettify(rest, false)
 	uuidV4 := uuid.Must(uuid.NewV4())
 	defaultCapabilities := []capability.Capability{} // only assign empty capabilities for component declarations
 	status := (*component.ComponentDefinitionStatus)(nil)

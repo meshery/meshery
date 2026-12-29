@@ -9,7 +9,6 @@ import (
 
 	"github.com/meshery/meshkit/broker"
 	"github.com/meshery/meshkit/database"
-	"github.com/meshery/meshkit/encoding"
 	"github.com/meshery/meshkit/logger"
 	"github.com/meshery/meshkit/utils"
 	"github.com/meshery/schemas/models/core"
@@ -266,11 +265,18 @@ func (mh *MeshsyncDataHandler) stopSignal() <-chan struct{} {
 }
 
 func (mh *MeshsyncDataHandler) Unmarshal(object interface{}) (meshsyncmodel.KubernetesResource, error) {
-	objectJSON, _ := utils.Marshal(object)
-	obj := meshsyncmodel.KubernetesResource{}
-	err := encoding.Unmarshal([]byte(objectJSON), &obj)
+	objectJSON, err := utils.Marshal(object)
 	if err != nil {
-		mh.log.Error(ErrUnmarshal(err, objectJSON))
+		if mh != nil && mh.log != nil {
+			mh.log.Error(ErrUnmarshal(err, objectJSON))
+		}
+		return meshsyncmodel.KubernetesResource{}, ErrUnmarshal(err, objectJSON)
+	}
+	obj, err := UnmarshalKubernetesResource([]byte(objectJSON))
+	if err != nil {
+		if mh != nil && mh.log != nil {
+			mh.log.Error(ErrUnmarshal(err, objectJSON))
+		}
 		return obj, ErrUnmarshal(err, objectJSON)
 	}
 	return obj, nil

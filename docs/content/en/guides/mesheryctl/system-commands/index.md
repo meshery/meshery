@@ -85,7 +85,7 @@ On Docker, `stop`, `delete` and `uninstall` keep the `meshery-config` volume, wh
 
 ### logs
 
-`mesheryctl system logs` prints existing Meshery logs. Add `-f` (`--follow`) to continue streaming new entries, or pass a component name to see only its logs. If a component name matches multiple Kubernetes pods, use the full pod name. For example, on a default Docker installation, run `mesheryctl system logs meshery`.
+`mesheryctl system logs` prints existing Meshery logs. Add `-f` (`--follow`) to continue streaming new entries, or pass a component name to see only its logs. If a component name matches multiple Kubernetes pods, use the full pod name. For example, on a default Docker installation, run `mesheryctl system logs meshery`. To see less output, add `--tail 100` for the last 100 lines of each container, `--since 10m` for the last 10 minutes, or both.
 
 ### dashboard
 

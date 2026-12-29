@@ -4766,13 +4766,13 @@
       ]
     },
     {
-      "code": "mesheryctl-1304",
+      "code": "mesheryctl-1307",
       "moniker": "ErrModelRegistrationCode",
       "component": {
         "name": "mesheryctl",
         "type": "client"
       },
-      "numericCode": "1304",
+      "numericCode": "1307",
       "severity": "alert",
       "longDescription": "The registry could not register all submitted entities.",
       "probableCause": [

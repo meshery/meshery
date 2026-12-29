@@ -52,6 +52,7 @@ func TestStructuredOutputRequested(t *testing.T) {
 		wantStderr bool
 	}{
 		{"model import JSON on first run", []string{"model", "import", "--file", "model.tar.gz", "--output-format", "json"}, true},
+		{"model import padded JSON", []string{"model", "import", "--file", "model.tar.gz", "--output-format", " JSON "}, true},
 		{"version JSON", []string{"version", "-ojson"}, true},
 		{"version YAML", []string{"version", "--output-format=yaml"}, true},
 		{"version table", []string{"version", "-o", "table"}, false},

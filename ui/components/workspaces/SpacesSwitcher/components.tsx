@@ -49,30 +49,63 @@ export const UserSearchAutoComplete = ({ handleAuthorChange }) => {
   const [options, setOptions] = React.useState([]);
   const [inputValue, setInputValue] = React.useState('');
   const [loading, setLoading] = React.useState(false);
+  const requestIdRef = React.useRef(0);
+  const inputValueRef = React.useRef('');
+  const activeSearchRef = React.useRef<string | null>(null);
+
+  React.useEffect(() => {
+    return () => {
+      requestIdRef.current += 1;
+      activeSearchRef.current = null;
+    };
+  }, []);
 
   const fetchUsers = async (search) => {
+    const requestId = ++requestIdRef.current;
+    activeSearchRef.current = search;
     setLoading(true);
     try {
-      const { data } = await getAllUsers({ page: 0, pagesize: 10, search });
-      setOptions(data.data || []);
+      const result = await getAllUsers({ page: 0, pagesize: 10, search });
+      if (requestId !== requestIdRef.current) {
+        return;
+      }
+      if (result?.error || result?.isError) {
+        console.error('Failed to fetch users', result.error);
+        setOptions([]);
+        return;
+      }
+      setOptions(Array.isArray(result?.data?.data) ? result.data.data : []);
     } catch (err) {
+      if (requestId !== requestIdRef.current) {
+        return;
+      }
       console.error('Failed to fetch users', err);
       setOptions([]);
     } finally {
-      setLoading(false);
+      if (requestId === requestIdRef.current) {
+        setLoading(false);
+      }
     }
   };
 
   const handleInputChange = (event, value) => {
+    inputValueRef.current = value;
     setInputValue(value);
     fetchUsers(value);
   };
 
   const handleOpen = () => {
-    fetchUsers(inputValue);
     setOpen(true);
+    // MUI invokes onOpen synchronously after onInputChange when typing into a
+    // closed input; skip fetching a second time (or with a stale inputValue).
+    if (activeSearchRef.current !== inputValueRef.current) {
+      fetchUsers(inputValueRef.current);
+    }
   };
   const handleClose = () => {
+    requestIdRef.current += 1;
+    activeSearchRef.current = null;
+    setLoading(false);
     setOpen(false);
     setOptions([]);
   };

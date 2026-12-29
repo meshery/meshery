@@ -1,5 +1,6 @@
 import React from 'react';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import MeshSyncTable from './index';
 
@@ -42,7 +43,46 @@ vi.mock('@sistent/sistent', () => ({
   },
   UniversalFilter: (props) => {
     filterProps = props;
-    return <div />;
+    const { selectedFilters, setSelectedFilters, handleApplyFilter } = props;
+    const apply = (patch: Record<string, string>) => {
+      const next = { ...selectedFilters, ...patch };
+      setSelectedFilters(next);
+      handleApplyFilter(next);
+    };
+    return (
+      <div data-testid="universal-filter">
+        <button type="button" data-testid="apply-kind-pod" onClick={() => apply({ kind: 'Pod' })}>
+          Apply Pod
+        </button>
+        <button type="button" data-testid="apply-kind-all" onClick={() => apply({ kind: 'All' })}>
+          Apply kind All
+        </button>
+        <button
+          type="button"
+          data-testid="apply-model-core"
+          onClick={() => apply({ model: 'core' })}
+        >
+          Apply model core
+        </button>
+        <button type="button" data-testid="apply-model-all" onClick={() => apply({ model: 'All' })}>
+          Apply model All
+        </button>
+        <button
+          type="button"
+          data-testid="apply-namespace-default"
+          onClick={() => apply({ namespace: 'default' })}
+        >
+          Apply namespace default
+        </button>
+        <button
+          type="button"
+          data-testid="apply-namespace-all"
+          onClick={() => apply({ namespace: 'All' })}
+        >
+          Apply namespace All
+        </button>
+      </div>
+    );
   },
   TableCell: ({ children }) => <div>{children}</div>,
   TableRow: ({ children }) => <div>{children}</div>,
@@ -357,6 +397,75 @@ describe('MeshSyncTable', () => {
         clusterIds: JSON.stringify(['cluster-c']),
       }),
     );
+  });
+
+  it('clears kind from the MeshSync query when kind is reset to All', async () => {
+    const user = userEvent.setup();
+    const { rerender } = render(<MeshSyncTable />);
+
+    await user.click(screen.getByTestId('apply-kind-pod'));
+    rerender(<MeshSyncTable />);
+
+    await waitFor(() => {
+      expect(useGetMeshSyncResourcesQuery).toHaveBeenLastCalledWith(
+        expect.objectContaining({ kind: 'Pod' }),
+      );
+    });
+
+    await user.click(screen.getByTestId('apply-kind-all'));
+    rerender(<MeshSyncTable />);
+
+    await waitFor(() => {
+      expect(useGetMeshSyncResourcesQuery).toHaveBeenLastCalledWith(
+        expect.objectContaining({ kind: null }),
+      );
+    });
+  });
+
+  it('clears model from the MeshSync query when model is reset to All', async () => {
+    const user = userEvent.setup();
+    const { rerender } = render(<MeshSyncTable />);
+
+    await user.click(screen.getByTestId('apply-model-core'));
+    rerender(<MeshSyncTable />);
+
+    await waitFor(() => {
+      expect(useGetMeshSyncResourcesQuery).toHaveBeenLastCalledWith(
+        expect.objectContaining({ model: 'core' }),
+      );
+    });
+
+    await user.click(screen.getByTestId('apply-model-all'));
+    rerender(<MeshSyncTable />);
+
+    await waitFor(() => {
+      expect(useGetMeshSyncResourcesQuery).toHaveBeenLastCalledWith(
+        expect.objectContaining({ model: null }),
+      );
+    });
+  });
+
+  it('clears namespace from the MeshSync query when namespace is reset to All', async () => {
+    const user = userEvent.setup();
+    const { rerender } = render(<MeshSyncTable />);
+
+    await user.click(screen.getByTestId('apply-namespace-default'));
+    rerender(<MeshSyncTable />);
+
+    await waitFor(() => {
+      expect(useGetMeshSyncResourcesQuery).toHaveBeenLastCalledWith(
+        expect.objectContaining({ namespace: 'default' }),
+      );
+    });
+
+    await user.click(screen.getByTestId('apply-namespace-all'));
+    rerender(<MeshSyncTable />);
+
+    await waitFor(() => {
+      expect(useGetMeshSyncResourcesQuery).toHaveBeenLastCalledWith(
+        expect.objectContaining({ namespace: null }),
+      );
+    });
   });
 
   it('notifies when fetching mesh sync resources fails', () => {
