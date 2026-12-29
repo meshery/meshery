@@ -344,6 +344,7 @@ func (mh *MeshsyncDataHandler) meshsyncEventsAccumulator(event *broker.Message) 
 		}
 	}
 
+	// Delete with an explicit ID can reach here without metadata.
 	if obj.KubernetesResourceMeta != nil {
 		mh.log.Info("Updated database in response to ", event.EventType, " event of object: ", obj.KubernetesResourceMeta.Name, " in namespace: ", obj.KubernetesResourceMeta.Namespace, " of kind: ", obj.Kind)
 	} else {
