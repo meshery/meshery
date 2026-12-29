@@ -130,4 +130,42 @@ func TestGetPerformanceProfilesLeavesUnsetLastRunEmpty(t *testing.T) {
 	}
 }
 
+func TestGetPerformanceProfilesKeepsEmptyListsNonNil(t *testing.T) {
+	tests := []struct {
+		name     string
+		profiles []models.PerformanceProfile
+	}{
+		{name: "page without profiles", profiles: []models.PerformanceProfile{}},
+		{name: "profile with empty lists", profiles: []models.PerformanceProfile{{
+			LoadGenerators: []string{},
+			Endpoints:      []string{},
+		}}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			body, err := json.Marshal(models.PerformanceProfilePage{Profiles: tt.profiles})
+			if err != nil {
+				t.Fatalf("marshal provider page: %v", err)
+			}
+			log, err := logger.New("test", logger.Options{Format: logger.TerminalLogFormat, LogLevel: int(logrus.ErrorLevel)})
+			if err != nil {
+				t.Fatalf("logger: %v", err)
+			}
+			r := &Resolver{Log: log}
+			got, err := r.getPerformanceProfiles(catalogTestContext(nil), &perfStubProvider{profiles: body}, model.PageFilter{})
+			if err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			if got.Profiles == nil || len(got.Profiles) != len(tt.profiles) {
+				t.Fatalf("got profiles %#v, want a non-nil list of %d", got.Profiles, len(tt.profiles))
+			}
+			for _, p := range got.Profiles {
+				if p.LoadGenerators == nil || p.Endpoints == nil {
+					t.Errorf("empty lists became nil: loadGenerators=%#v endpoints=%#v", p.LoadGenerators, p.Endpoints)
+				}
+			}
+		})
+	}
+}
+
 func intPtr(i int) *int { return &i }

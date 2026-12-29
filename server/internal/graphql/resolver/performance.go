@@ -134,6 +134,7 @@ func decodePerformanceProfiles(body []byte) (*model.PerfPageProfiles, error) {
 		Page:       page.Page,
 		PageSize:   page.PageSize,
 		TotalCount: page.TotalCount,
+		Profiles:   make([]*model.PerfProfile, 0, len(page.Profiles)),
 	}
 	for _, p := range page.Profiles {
 		profile := &model.PerfProfile{
