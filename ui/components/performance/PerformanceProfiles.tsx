@@ -386,8 +386,8 @@ function PerformanceProfile() {
     print: false,
     download: false,
     sortOrder: {
-      name: 'updatedAt',
-      direction: 'desc',
+      name: sortOrder.split(' ')[0],
+      direction: sortOrder.split(' ')[1],
     },
     textLabels: {
       selectedRows: {
