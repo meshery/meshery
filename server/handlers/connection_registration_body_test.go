@@ -41,6 +41,24 @@ func TestProcessConnectionRegistration_RequestBodyErrors(t *testing.T) {
 			wantCode: ErrRequestBodyCode,
 		},
 		{
+			name: "over the limit with trailing bytes",
+			body: func() io.Reader {
+				prefix := `{"id":"00000000-0000-0000-0000-000000000000"}`
+				return strings.NewReader(prefix + strings.Repeat(" ", (4<<20)-len(prefix)+1))
+			},
+			want:     http.StatusRequestEntityTooLarge,
+			wantCode: ErrRequestBodyCode,
+		},
+		{
+			name: "over the limit after boundary JSON",
+			body: func() io.Reader {
+				doc := `{"id":"00000000-0000-0000-0000-000000000000"}`
+				return strings.NewReader(strings.Repeat(" ", (4<<20)-len(doc)) + doc + " ")
+			},
+			want:     http.StatusRequestEntityTooLarge,
+			wantCode: ErrRequestBodyCode,
+		},
+		{
 			name: "read error",
 			body: func() io.Reader {
 				return iotest.ErrReader(errors.New("connection reset"))

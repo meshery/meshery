@@ -377,7 +377,7 @@ func (h *Handler) readConnectionPayload(w http.ResponseWriter, req *http.Request
 // (413 when the body is over the cap, 400 for any other read or decode error)
 // and returns false. what names the payload in the decode error message.
 func (h *Handler) decodeConnectionJSON(w http.ResponseWriter, req *http.Request, v any, what string) bool {
-	err := json.NewDecoder(http.MaxBytesReader(w, req.Body, maxConnectionPayloadSize)).Decode(v)
+	err := decodeBoundedRegistryBody(http.MaxBytesReader(w, req.Body, maxConnectionPayloadSize), v)
 	if err == nil {
 		return true
 	}
