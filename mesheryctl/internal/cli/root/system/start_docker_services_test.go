@@ -248,3 +248,41 @@ func TestDockerAdapterURLsFromContextEnvDoNotDuplicate(t *testing.T) {
 		t.Errorf("ADAPTER_URLS = %q, want %q (derived from the started adapter)", got, "meshery-istio:10000")
 	}
 }
+
+// meshery-consul and meshery-nsm only publish edge-latest images on Docker Hub,
+// so buildAllowedDockerServices must keep edge-latest for them even on the
+// stable channel while other adapters still follow the context channel.
+func TestBuildAllowedDockerServicesEdgeOnlyAdapters(t *testing.T) {
+	restoreDockerServicesAfterTest(t, "meshery", "watchtower", "meshery-consul", "meshery-nsm", "meshery-istio")
+
+	if got := utils.Services["meshery-consul"].Image; got != "meshery/meshery-consul:edge-latest" {
+		t.Errorf("default meshery-consul image = %q, want %q", got, "meshery/meshery-consul:edge-latest")
+	}
+	if got := utils.Services["meshery-nsm"].Image; got != "meshery/meshery-nsm:edge-latest" {
+		t.Errorf("default meshery-nsm image = %q, want %q", got, "meshery/meshery-nsm:edge-latest")
+	}
+
+	ctx := &config.Context{
+		Endpoint:   "http://localhost:9081",
+		Platform:   "docker",
+		Channel:    "stable",
+		Version:    "latest",
+		Components: []string{"meshery-consul", "meshery-nsm", "meshery-istio"},
+	}
+	services, err := buildAllowedDockerServices(ctx, "latest", "")
+	if err != nil {
+		t.Fatalf("buildAllowedDockerServices: %v", err)
+	}
+
+	wantImages := map[string]string{
+		"meshery":        "meshery/meshery:stable-latest",
+		"meshery-consul": "meshery/meshery-consul:edge-latest",
+		"meshery-nsm":    "meshery/meshery-nsm:edge-latest",
+		"meshery-istio":  "meshery/meshery-istio:stable-latest",
+	}
+	for name, want := range wantImages {
+		if got := services[name].Image; got != want {
+			t.Errorf("%s image = %q, want %q", name, got, want)
+		}
+	}
+}
