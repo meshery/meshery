@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"reflect"
 	"sort"
 	"strings"
 	"testing"
@@ -190,5 +191,66 @@ func TestRelationshipSelectorKindsExistInTheirModel(t *testing.T) {
 				break
 			}
 		}
+	}
+}
+
+func TestAPIGatewayV190RouteInventoryUsesExactAPIKind(t *testing.T) {
+	root := repoRoot(t)
+	path := filepath.Join(
+		root,
+		"models",
+		"aws-apigatewayv2-controller",
+		"v1.9.0",
+		"v1.0.0",
+		"relationships",
+		"hierarchical-parent-inventory-figxk.json",
+	)
+
+	definition, err := loadRelationshipDefinition(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if definition.Selectors == nil || len(*definition.Selectors) != 1 {
+		t.Fatalf("expected one selector set, got %v", definition.Selectors)
+	}
+
+	selector := (*definition.Selectors)[0]
+	if len(selector.Allow.From) != 1 || len(selector.Allow.To) != 1 {
+		t.Fatalf("expected one from and one to selector")
+	}
+
+	api := selector.Allow.From[0]
+	route := selector.Allow.To[0]
+
+	if got := selectorItemKind(api); got != "^API$" {
+		t.Fatalf("API selector kind = %q, want %q", got, "^API$")
+	}
+	if !matchName("API", selectorItemKind(api)) {
+		t.Fatal("API selector should match API")
+	}
+	if matchName("APIMapping", selectorItemKind(api)) {
+		t.Fatal("API selector must not match APIMapping")
+	}
+
+	if got := selectorItemKind(route); got != "Route" {
+		t.Fatalf("Route selector kind = %q, want Route", got)
+	}
+
+	if api.RelationshipDefinitionSelectorsPatch == nil || api.RelationshipDefinitionSelectorsPatch.MutatedRef == nil {
+		t.Fatal("API selector must have a mutatedRef")
+	}
+	if route.RelationshipDefinitionSelectorsPatch == nil || route.RelationshipDefinitionSelectorsPatch.MutatorRef == nil {
+		t.Fatal("Route selector must have a mutatorRef")
+	}
+
+	wantDisplayName := [][]string{{"displayName"}}
+	wantAPIID := [][]string{{"configuration", "spec", "apiID"}}
+
+	if !reflect.DeepEqual(*api.RelationshipDefinitionSelectorsPatch.MutatedRef, wantDisplayName) {
+		t.Errorf("API mutatedRef = %v, want %v", *api.RelationshipDefinitionSelectorsPatch.MutatedRef, wantDisplayName)
+	}
+	if !reflect.DeepEqual(*route.RelationshipDefinitionSelectorsPatch.MutatorRef, wantAPIID) {
+		t.Errorf("Route mutatorRef = %v, want %v", *route.RelationshipDefinitionSelectorsPatch.MutatorRef, wantAPIID)
 	}
 }

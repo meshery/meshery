@@ -891,6 +891,58 @@ func buildIdentifiedRelationship(
 	return decl
 }
 
+// certManagerComponentsMatch checks cert-manager-specific reference and namespace constraints.
+func certManagerComponentsMatch(
+	compFrom, compTo *component.ComponentDefinition,
+	relDef *relationship.RelationshipDefinition,
+	design *pattern.PatternFile,
+) bool {
+	if relDef.Model.Name != "cert-manager" {
+		return true
+	}
+
+	// Namespaced components must belong to the same namespace.
+	if compFrom.Metadata.IsNamespaced && compTo.Metadata.IsNamespaced {
+		fromNamespace := configurationForComponentAtPath(
+			[]string{"configuration", "metadata", "namespace"}, compFrom, design,
+		)
+		toNamespace := configurationForComponentAtPath(
+			[]string{"configuration", "metadata", "namespace"}, compTo, design,
+		)
+
+		if fromNamespace != toNamespace {
+			return false
+		}
+	}
+
+	// Validate Certificate issuer references.
+	if (compFrom.Component.Kind == "Issuer" || compFrom.Component.Kind == "ClusterIssuer") &&
+		compTo.Component.Kind == "Certificate" {
+
+		group := configurationForComponentAtPath(
+			[]string{"configuration", "spec", "issuerRef", "group"}, compTo, design,
+		)
+		if group == nil {
+			group = "cert-manager.io"
+		}
+		if group != "cert-manager.io" {
+			return false
+		}
+
+		kind := configurationForComponentAtPath(
+			[]string{"configuration", "spec", "issuerRef", "kind"}, compTo, design,
+		)
+		if kind == nil {
+			kind = "Issuer"
+		}
+		if kind != compFrom.Component.Kind {
+			return false
+		}
+	}
+
+	return true
+}
+
 // matchComponentPairs finds all matching component pairs for a given from/to selector pair,
 // leaving out the pairs that the selector set's deny selectors exclude.
 func matchComponentPairs(
@@ -917,6 +969,9 @@ func matchComponentPairs(
 				continue
 			}
 			if namespaceScoped(relDef, fromSel, toSel) && !namespacesAllowRelationship(relDef, fromSel, compFrom, compTo, design) {
+				continue
+			}
+			if !certManagerComponentsMatch(compFrom, compTo, relDef, design) {
 				continue
 			}
 			if !matchingMutators(compFrom, compTo, fromSel, toSel, design) {

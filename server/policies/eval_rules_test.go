@@ -2896,3 +2896,122 @@ func TestGoEngineEvaluateDesign_PopulatesModelReferenceRegistrantAndAppliesDeny(
 		t.Errorf("expected Service(github)->Pod(existing ModelReference=artifacthub) to be identified during EvaluateDesign")
 	}
 }
+func TestCertManagerComponentsMatchIssuerDefaults(t *testing.T) {
+	issuer := newTestComponent("issuer", "Issuer")
+	issuer.ModelReference.Name = "cert-manager"
+	issuer.Metadata.IsNamespaced = true
+
+	certificate := newTestComponent("certificate", "Certificate")
+	certificate.ModelReference.Name = "cert-manager"
+	certificate.Metadata.IsNamespaced = true
+	certificate.Configuration = map[string]interface{}{
+		"metadata": map[string]interface{}{"namespace": "team-a"},
+		"spec": map[string]interface{}{
+			"issuerRef": map[string]interface{}{
+				"name": "issuer",
+			},
+		},
+	}
+	issuer.Configuration = map[string]interface{}{
+		"metadata": map[string]interface{}{"namespace": "team-a"},
+	}
+
+	relDef := &relationship.RelationshipDefinition{
+		Model: modelv1beta1.ModelReference{Name: "cert-manager"},
+	}
+	design := &pattern.PatternFile{
+		Components: []*component.ComponentDefinition{issuer, certificate},
+	}
+
+	if !certManagerComponentsMatch(issuer, certificate, relDef, design) {
+		t.Fatal("Issuer should match Certificate when group and kind are omitted")
+	}
+	certificate.Configuration["spec"].(map[string]interface{})["issuerRef"].(map[string]interface{})["group"] = "example.com"
+
+	if certManagerComponentsMatch(issuer, certificate, relDef, design) {
+		t.Fatal("Issuer must not match when issuerRef.group is not cert-manager.io")
+	}
+
+	delete(certificate.Configuration["spec"].(map[string]interface{})["issuerRef"].(map[string]interface{}), "group")
+
+	clusterIssuer := newTestComponent("cluster-issuer", "ClusterIssuer")
+	clusterIssuer.ModelReference.Name = "cert-manager"
+	clusterIssuer.Metadata.IsNamespaced = false
+
+	if certManagerComponentsMatch(clusterIssuer, certificate, relDef, design) {
+		t.Fatal("ClusterIssuer must not match when issuerRef.kind defaults to Issuer")
+	}
+
+	certificate.Configuration["spec"].(map[string]interface{})["issuerRef"].(map[string]interface{})["kind"] = "ClusterIssuer"
+
+	if !certManagerComponentsMatch(clusterIssuer, certificate, relDef, design) {
+		t.Fatal("ClusterIssuer should match when explicitly referenced")
+	}
+}
+
+func TestCertManagerComponentsMatchNamespace(t *testing.T) {
+	issuer := newTestComponent("issuer", "Issuer")
+	issuer.Metadata.IsNamespaced = true
+	issuer.Configuration = map[string]interface{}{
+		"metadata": map[string]interface{}{"namespace": "team-a"},
+	}
+
+	certificate := newTestComponent("certificate", "Certificate")
+	certificate.Metadata.IsNamespaced = true
+	certificate.Configuration = map[string]interface{}{
+		"metadata": map[string]interface{}{"namespace": "team-b"},
+		"spec": map[string]interface{}{
+			"issuerRef": map[string]interface{}{
+				"kind": "ClusterIssuer",
+			},
+		},
+	}
+
+	relDef := &relationship.RelationshipDefinition{
+		Model: modelv1beta1.ModelReference{Name: "cert-manager"},
+	}
+	design := &pattern.PatternFile{
+		Components: []*component.ComponentDefinition{issuer, certificate},
+	}
+
+	if certManagerComponentsMatch(issuer, certificate, relDef, design) {
+		t.Fatal("namespaced components in different namespaces must not match")
+	}
+
+	clusterIssuer := newTestComponent("cluster-issuer", "ClusterIssuer")
+	clusterIssuer.Metadata.IsNamespaced = false
+
+	if !certManagerComponentsMatch(clusterIssuer, certificate, relDef, design) {
+		t.Fatal("ClusterIssuer should not be restricted by Certificate namespace")
+	}
+}
+func TestCertManagerCertificateIngressNamespaceMatch(t *testing.T) {
+	certificate := newTestComponent("certificate", "Certificate")
+	certificate.Metadata.IsNamespaced = true
+	certificate.Configuration = map[string]interface{}{
+		"metadata": map[string]interface{}{"namespace": "team-a"},
+	}
+
+	ingress := newTestComponent("ingress", "Ingress")
+	ingress.Metadata.IsNamespaced = true
+	ingress.Configuration = map[string]interface{}{
+		"metadata": map[string]interface{}{"namespace": "team-b"},
+	}
+
+	relDef := &relationship.RelationshipDefinition{
+		Model: modelv1beta1.ModelReference{Name: "cert-manager"},
+	}
+	design := &pattern.PatternFile{
+		Components: []*component.ComponentDefinition{certificate, ingress},
+	}
+
+	if certManagerComponentsMatch(certificate, ingress, relDef, design) {
+		t.Fatal("Certificate and Ingress in different namespaces must not match")
+	}
+
+	ingress.Configuration["metadata"].(map[string]interface{})["namespace"] = "team-a"
+
+	if !certManagerComponentsMatch(certificate, ingress, relDef, design) {
+		t.Fatal("Certificate and Ingress in the same namespace should match")
+	}
+}
