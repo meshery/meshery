@@ -31,7 +31,7 @@ These elements are visual annotations. See [Canvas Objects](https://docs.layer5.
 1. Open Kanvas in Designer mode.
 2. Click the Kubernetes icon in the dock.
 3. Drag a **Deployment** and a **Service** onto the canvas.
-4. Wait for the cloud with a check mark beside the design name.
+4. Wait for the cloud with a check mark beside the design name. It indicates that Kanvas saved your changes.
 
 Shapes are visual annotations only, while components hold configuration.
 
