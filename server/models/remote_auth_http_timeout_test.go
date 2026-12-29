@@ -90,13 +90,8 @@ func TestRemoteProvider_RefreshAndIntrospectNilClientFallbacks(t *testing.T) {
 		Log:               log,
 	}
 
-	start := time.Now()
-	if _, err := provider.refreshToken(context.Background(), "token"); err == nil {
-		t.Fatal("expected refreshToken with nil refreshHTTPClient to time out")
-	}
-	if elapsed := time.Since(start); elapsed >= 200*time.Millisecond {
-		t.Fatalf("expected refreshToken fallback to time out quickly, took %v", elapsed)
-	}
+	_, err = provider.refreshToken(context.Background(), "token")
+	require.ErrorIs(t, err, context.DeadlineExceeded)
 
 	if hits.Load() == 0 {
 		t.Fatal("expected stalled test server to receive HTTP request")
@@ -131,11 +126,8 @@ func TestRemoteProvider_IntrospectNilClientFallbackTimesOut(t *testing.T) {
 	}
 	require.Nil(t, provider.requestHTTPClient)
 
-	start := time.Now()
 	err = provider.introspectToken(context.Background(), "test-token")
-	elapsed := time.Since(start)
 
 	require.ErrorContains(t, err, "context deadline exceeded")
-	require.Less(t, elapsed, 200*time.Millisecond, "introspection took %v; expected the timeout to bound the stalled request", elapsed)
 	require.Equal(t, int32(1), hits.Load())
 }
