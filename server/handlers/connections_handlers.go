@@ -347,9 +347,10 @@ func (h *Handler) handleRegistrationInitEvent(w http.ResponseWriter, event *conn
 	}
 }
 
-// maxConnectionPayloadSize caps the request bodies of the connection and
-// controllers configuration write endpoints at 4 MiB, matching the other JSON
-// payload handlers in this package.
+// maxConnectionPayloadSize caps the request bodies of the connection write,
+// registration (including its legacy cancel path), and controllers
+// configuration write endpoints at 4 MiB, matching the other JSON payload
+// handlers in this package.
 const maxConnectionPayloadSize = 4 << 20 // 4 MiB
 
 // readConnectionPayload reads a connection write body. On failure it writes the
