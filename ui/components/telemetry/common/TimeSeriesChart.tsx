@@ -15,7 +15,7 @@ import {
 } from 'recharts';
 import { Box, Typography, useTheme } from '@sistent/sistent';
 import type { ChartSeries } from './types';
-import { formatValue } from './time';
+import { formatValue, partitionChartSeries } from './time';
 
 interface TimeSeriesChartProps {
   series: ChartSeries[];
@@ -55,8 +55,8 @@ const TimeSeriesChart: React.FC<TimeSeriesChartProps> = ({
   bar = false,
 }) => {
   const theme = useTheme();
-  const numericSeries = useMemo(() => series.filter((s) => !s.hasNativeHistograms), [series]);
-  const hasHistograms = numericSeries.length < series.length;
+  const { numericSeries, histogramSeries } = useMemo(() => partitionChartSeries(series), [series]);
+  const hasHistograms = histogramSeries.length > 0;
 
   const palette = useMemo(
     () => [
@@ -85,8 +85,15 @@ const TimeSeriesChart: React.FC<TimeSeriesChartProps> = ({
         if (isFinite(val)) row[key] = val;
       });
     });
+    if (byTs.size > 0) {
+      for (const { points } of histogramSeries) {
+        for (const [ts] of points) {
+          if (!byTs.has(ts)) byTs.set(ts, { ts });
+        }
+      }
+    }
     return Array.from(byTs.values()).sort((a, b) => a.ts - b.ts);
-  }, [numericSeries]);
+  }, [numericSeries, histogramSeries]);
 
   const showLegend = numericSeries.length > 0 && numericSeries.length <= 12;
   const Chart = bar ? BarChart : filled ? AreaChart : LineChart;

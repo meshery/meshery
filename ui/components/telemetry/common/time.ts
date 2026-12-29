@@ -135,6 +135,16 @@ export function parsePromMatrix(
   });
 }
 
+export function partitionChartSeries(series: ChartSeries[]) {
+  const numericSeries: ChartSeries[] = [];
+  const histogramSeries: ChartSeries[] = [];
+  for (const item of series) {
+    if (item.hasNativeHistograms) histogramSeries.push(item);
+    else numericSeries.push(item);
+  }
+  return { numericSeries, histogramSeries };
+}
+
 // formatValue renders a numeric metric value with light unit awareness for
 // stat panels.
 export function formatValue(value: number, unit?: string, showInfinity = false): string {

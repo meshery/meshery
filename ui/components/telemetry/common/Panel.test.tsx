@@ -75,35 +75,51 @@ afterEach(() => {
 describe('Panel visualization', () => {
   const sample = [120, { count: '2', sum: '3', buckets: [[0, '0', '2', '2']] }];
 
-  it('distinguishes native histogram data from an empty range result', () => {
-    const result = [{ histograms: [sample] }];
-    renderPanel('timeseries', parsePromMatrix({ data: { resultType: 'matrix', result } }));
+  it.each([
+    { kind: 'histogram-only', result: [{ histograms: [sample] }] },
+    { kind: 'mixed', result: [{ values: [[60, '7']], histograms: [sample] }] },
+  ])('distinguishes $kind histogram data from an empty range result', ({ result }) => {
+    const { container } = renderPanel(
+      'timeseries',
+      parsePromMatrix({ data: { resultType: 'matrix', result } }),
+    );
     expect(screen.getByRole('status')).toHaveTextContent('native histogram');
     expect(screen.queryByText('No data')).toBeNull();
+    expect(container.querySelector('.recharts-responsive-container')).toBeNull();
   });
 
-  it('shows only the float-only series in the standalone preview chart', async () => {
+  it.each([
+    { chart: 'filled preview', curve: '.recharts-area-curve' },
+    { chart: 'line panel', curve: '.recharts-line-curve' },
+  ])('preserves gaps in the float-only series in the $chart', async ({ chart, curve }) => {
     const result = [
-      { metric: { __name__: 'mixed' }, values: [[60, '7']], histograms: [sample] },
+      { metric: { __name__: 'mixed' }, values: [[180, '7']], histograms: [sample] },
       {
         metric: { __name__: 'float_only' },
         values: [
           [60, '8'],
           [120, '9'],
+          [240, '10'],
+          [300, '11'],
         ],
       },
     ];
-    render(
-      <SistentThemeProvider initialMode="light">
-        <TimeSeriesChart
-          series={parsePromMatrix({ data: { resultType: 'matrix', result } })}
-          filled
-        />
-      </SistentThemeProvider>,
-    );
+    const data = parsePromMatrix({ data: { resultType: 'matrix', result } });
+    const { container } =
+      chart === 'line panel'
+        ? renderPanel('line', data)
+        : render(
+            <SistentThemeProvider initialMode="light">
+              <TimeSeriesChart series={data} filled />
+            </SistentThemeProvider>,
+          );
     expect(screen.getByRole('status')).toHaveTextContent('native histogram');
     expect(await screen.findByText('float_only')).toBeInTheDocument();
     expect(screen.queryByText('mixed')).toBeNull();
+    await waitFor(() => {
+      const path = container.querySelector(curve)?.getAttribute('d');
+      expect(path?.match(/M/g)).toHaveLength(2);
+    });
   });
 
   it('skips an incomplete Last stat while preserving a float-only sibling', () => {

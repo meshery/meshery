@@ -13,7 +13,7 @@ import {
 } from '@sistent/sistent';
 import TimeSeriesChart, { NativeHistogramNotice } from './TimeSeriesChart';
 import { reduceStat } from './stat';
-import { formatValue } from './time';
+import { formatValue, partitionChartSeries } from './time';
 import type { ChartSeries, PanelMeta } from './types';
 
 interface PanelProps {
@@ -77,9 +77,8 @@ const Panel: React.FC<PanelProps> = ({ panel, series, loading, error, showDataOn
 
   const isStat = STAT_TYPES.has(panel.type);
   const calc = panel.statCalculation;
-  const hasHistograms = series.some((s) => s.hasNativeHistograms);
-  // A numeric reduction over just the float samples can misreport a mixed series.
-  const numericSeries = hasHistograms ? series.filter((s) => !s.hasNativeHistograms) : series;
+  const { numericSeries, histogramSeries } = partitionChartSeries(series);
+  const hasHistograms = histogramSeries.length > 0;
   const firstWithData = numericSeries.find((s) => s.points.length > 0);
   const partialFailure = error && showDataOnError && !!firstWithData;
   const showLoading = loading && series.length === 0;
