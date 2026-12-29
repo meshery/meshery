@@ -3410,4 +3410,78 @@ func TestCertManagerEvaluateDesignIssuerDiscoveryAndEditPreservation(t *testing.
 			t.Fatalf("matched Ingress ID = %s, want %s", got, ingressSame.ID.String())
 		}
 	})
+
+	t.Run("stale Issuer selector pointing to ClusterIssuer is removed without erasing issuerRef", func(t *testing.T) {
+		clusterIssuer := newTestComponent("shared-cluster-issuer", "ClusterIssuer")
+		clusterIssuer.ModelReference.Name = "cert-manager"
+		clusterIssuer.Metadata.IsNamespaced = false
+
+		cert := makeCert("team-a", map[string]interface{}{
+			"name": "shared-cluster-issuer",
+			"kind": "ClusterIssuer",
+		})
+
+		// Build a stale approved relationship using the Issuer selector (second selector set)
+		// pointing to the ClusterIssuer component, as older unanchored matching could produce.
+		staleSelSet := (*issuerRelDef.Selectors)[1]
+		staleFrom := staleSelSet.Allow.From[0]
+		staleTo := staleSelSet.Allow.To[0]
+		staleRel := buildIdentifiedRelationship(staleFrom, staleTo, clusterIssuer.ID.String(), cert.ID.String(), issuerRelDef)
+		setRelStatus(staleRel, StatusApproved)
+
+		resp, err := engine.EvaluateDesign(
+			context.Background(),
+			pattern.PatternFile{
+				Components:    []*component.ComponentDefinition{clusterIssuer, cert},
+				Relationships: []*relationship.RelationshipDefinition{staleRel},
+			},
+			[]*relationship.RelationshipDefinition{issuerRelDef},
+		)
+		if err != nil {
+			t.Fatalf("EvaluateDesign failed: %v", err)
+		}
+		if len(resp.Design.Relationships) != 1 {
+			t.Fatalf("expected 1 valid ClusterIssuer relationship, got %d", len(resp.Design.Relationships))
+		}
+		if gotKind := selectorItemKind((*resp.Design.Relationships[0].Selectors)[0].Allow.From[0]); gotKind != "ClusterIssuer" {
+			t.Fatalf("remaining relationship from selector kind = %q, want ClusterIssuer", gotKind)
+		}
+		finalCert := componentByID(&resp.Design, cert.ID)
+		ref := finalCert.Configuration["spec"].(map[string]interface{})["issuerRef"].(map[string]interface{})
+		if ref["name"] != "shared-cluster-issuer" || ref["kind"] != "ClusterIssuer" {
+			t.Fatalf("issuerRef was modified by stale cleanup: %v", ref)
+		}
+	})
+
+	t.Run("certManagerRelationshipMatches pairs multi-item selectors positionally", func(t *testing.T) {
+		issuerA := newTestComponent("issuer-a", "Issuer")
+		issuerA.Metadata.IsNamespaced = true
+		issuerA.Configuration = map[string]interface{}{"metadata": map[string]interface{}{"namespace": "ns-a"}}
+		issuerB := newTestComponent("issuer-b", "Issuer")
+		issuerB.Metadata.IsNamespaced = true
+		issuerB.Configuration = map[string]interface{}{"metadata": map[string]interface{}{"namespace": "ns-b"}}
+
+		certA := makeCert("ns-a", map[string]interface{}{"name": "issuer-a", "kind": "Issuer"})
+		certB := makeCert("ns-b", map[string]interface{}{"name": "issuer-b", "kind": "Issuer"})
+
+		multiRel := &relationship.RelationshipDefinition{
+			Model: modelv1beta1.ModelReference{Name: "cert-manager"},
+			Selectors: &relationship.SelectorSet{{
+				Allow: relationship.Selector{
+					From: []relationship.SelectorItem{
+						{ID: &issuerA.ID, Kind: strPtr("Issuer")},
+						{ID: &issuerB.ID, Kind: strPtr("Issuer")},
+					},
+					To: []relationship.SelectorItem{
+						{ID: &certA.ID, Kind: strPtr("Certificate")},
+						{ID: &certB.ID, Kind: strPtr("Certificate")},
+					},
+				},
+			}},
+		}
+		design := &pattern.PatternFile{Components: []*component.ComponentDefinition{issuerA, issuerB, certA, certB}}
+		if !certManagerRelationshipMatches(multiRel, design) {
+			t.Fatal("valid positional pairs (A->A, B->B) should match without cross-pair rejection")
+		}
+	})
 }

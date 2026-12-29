@@ -191,6 +191,40 @@ func patchMutatorsAction(rel *relationship.RelationshipDefinition, design *patte
 	return actions
 }
 
+type selectorPair struct {
+	fromSel relationship.SelectorItem
+	toSel   relationship.SelectorItem
+}
+
+// selectorAllowPairs pairs allow.from and allow.to items positionally with 1-to-N fan-out.
+func selectorAllowPairs(ss relationship.SelectorSetItem) []selectorPair {
+	fromCount := len(ss.Allow.From)
+	toCount := len(ss.Allow.To)
+	if fromCount == 0 || toCount == 0 {
+		return nil
+	}
+	pairCount := min(fromCount, toCount)
+	if fromCount == 1 || toCount == 1 {
+		pairCount = max(fromCount, toCount)
+	}
+	pairs := make([]selectorPair, 0, pairCount)
+	for p := 0; p < pairCount; p++ {
+		fromIdx := p
+		if fromIdx >= fromCount {
+			fromIdx = 0
+		}
+		toIdx := p
+		if toIdx >= toCount {
+			toIdx = 0
+		}
+		pairs = append(pairs, selectorPair{
+			fromSel: ss.Allow.From[fromIdx],
+			toSel:   ss.Allow.To[toIdx],
+		})
+	}
+	return pairs
+}
+
 // patchMutatorsActionWithHandled behaves like patchMutatorsAction and also reports
 // whether a reverse-cleanup skip for configuration.metadata.name matched a mutator
 // value. Callers with a fallback path (such as EdgeBindingPolicy.SideEffects) use
@@ -205,31 +239,9 @@ func patchMutatorsActionWithHandled(rel *relationship.RelationshipDefinition, de
 	handledByPatch := false
 
 	for _, ss := range *rel.Selectors {
-		fromCount := len(ss.Allow.From)
-		toCount := len(ss.Allow.To)
-		if fromCount == 0 || toCount == 0 {
-			continue
-		}
-		pairCount := fromCount
-		if toCount < pairCount {
-			pairCount = toCount
-		}
-		// If one side has 1 element and the other side has N elements, fan out across all N targets.
-		if fromCount == 1 || toCount == 1 {
-			pairCount = max(fromCount, toCount)
-		}
-
-		for p := 0; p < pairCount; p++ {
-			fromIdx := p
-			if fromIdx >= fromCount {
-				fromIdx = 0
-			}
-			toIdx := p
-			if toIdx >= toCount {
-				toIdx = 0
-			}
-			fromSel := ss.Allow.From[fromIdx]
-			toSel := ss.Allow.To[toIdx]
+		for _, pair := range selectorAllowPairs(ss) {
+			fromSel := pair.fromSel
+			toSel := pair.toSel
 			if fromSel.RelationshipDefinitionSelectorsPatch == nil || toSel.RelationshipDefinitionSelectorsPatch == nil {
 				continue
 			}
@@ -242,7 +254,8 @@ func patchMutatorsActionWithHandled(rel *relationship.RelationshipDefinition, de
 				continue
 			}
 
-			if !certManagerComponentsMatch(fromComp, toComp, rel, design) {
+			if !certManagerSelectorKindMatches(fromSel, toSel, fromComp, toComp, rel) ||
+				!certManagerComponentsMatch(fromComp, toComp, rel, design) {
 				continue
 			}
 
@@ -1009,8 +1022,8 @@ func certManagerSelectorKindMatches(
 	return true
 }
 
-// certManagerRelationshipMatches verifies that every component pair referenced by
-// an existing cert-manager relationship still satisfies certManagerComponentsMatch.
+// certManagerRelationshipMatches verifies that every paired component tuple referenced
+// by an existing cert-manager relationship still satisfies certManagerComponentsMatch.
 func certManagerRelationshipMatches(
 	rel *relationship.RelationshipDefinition,
 	design *pattern.PatternFile,
@@ -1019,20 +1032,15 @@ func certManagerRelationshipMatches(
 		return true
 	}
 	for _, ss := range *rel.Selectors {
-		for _, fromSel := range ss.Allow.From {
-			fromComp := componentDeclarationByID(design, selectorItemID(fromSel))
-			if fromComp == nil {
+		for _, pair := range selectorAllowPairs(ss) {
+			fromComp := componentDeclarationByID(design, selectorItemID(pair.fromSel))
+			toComp := componentDeclarationByID(design, selectorItemID(pair.toSel))
+			if fromComp == nil || toComp == nil {
 				continue
 			}
-			for _, toSel := range ss.Allow.To {
-				toComp := componentDeclarationByID(design, selectorItemID(toSel))
-				if toComp == nil {
-					continue
-				}
-				if !certManagerSelectorKindMatches(fromSel, toSel, fromComp, toComp, rel) ||
-					!certManagerComponentsMatch(fromComp, toComp, rel, design) {
-					return false
-				}
+			if !certManagerSelectorKindMatches(pair.fromSel, pair.toSel, fromComp, toComp, rel) ||
+				!certManagerComponentsMatch(fromComp, toComp, rel, design) {
+				return false
 			}
 		}
 	}
