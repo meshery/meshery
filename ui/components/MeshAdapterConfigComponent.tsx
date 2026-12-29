@@ -71,6 +71,7 @@ const MeshAdapterConfigComponent = () => {
   const labelRef = useRef(null);
   const modalRef = useRef<PromptRef>(null);
   const isDeletingRef = useRef(false);
+  const isMountedRef = useRef(true);
   const isRefreshingAdaptersRef = useRef(false);
   const refreshAdaptersAgainRef = useRef(false);
   const { meshAdapters: globalAdapters, meshAdaptersts: meshAdapterStates } = useSelector(
@@ -89,6 +90,10 @@ const MeshAdapterConfigComponent = () => {
 
   const { data: adapters, refetch: refetchAdapters } = useGetAdaptersQuery();
   const refreshAdapterURLs = async () => {
+    if (!isMountedRef.current) {
+      return;
+    }
+
     if (isRefreshingAdaptersRef.current) {
       refreshAdaptersAgainRef.current = true;
       return;
@@ -100,7 +105,7 @@ const MeshAdapterConfigComponent = () => {
       do {
         refreshAdaptersAgainRef.current = false;
         await refetchAdapters();
-      } while (refreshAdaptersAgainRef.current);
+      } while (isMountedRef.current && refreshAdaptersAgainRef.current);
     } finally {
       isRefreshingAdaptersRef.current = false;
     }
@@ -110,6 +115,14 @@ const MeshAdapterConfigComponent = () => {
   const [manageAdapter] = useManageAdapterMutation();
   const [getUserPref] = useLazyGetUserPrefQuery();
   const dispatch = useDispatch();
+
+  useEffect(() => {
+    isMountedRef.current = true;
+
+    return () => {
+      isMountedRef.current = false;
+    };
+  }, []);
 
   const setAdapterURLs =
     adapters?.map((res) => ({
@@ -398,6 +411,7 @@ const MeshAdapterConfigComponent = () => {
       return;
     }
 
+    const submittedURL = meshLocationURL.value;
     updateProgress({ showProgress: true });
 
     const targetPort = (() => {
@@ -463,7 +477,7 @@ const MeshAdapterConfigComponent = () => {
         ...prevState,
         [adapterLabel]: STATUS.UNDEPLOYED,
       }));
-      setMeshLocationURL('');
+      setMeshLocationURL((currentURL) => (currentURL?.value === submittedURL ? '' : currentURL));
       void refreshAdapterURLs();
     }, variables);
   };

@@ -538,155 +538,155 @@ describe('MeshAdapterConfigComponent - Adapter Deployment', () => {
     vi.clearAllMocks();
   });
 
+  const selectURL = (value: string) => {
+    fireEvent.change(screen.getByTestId('select-input-Mesh Adapter URL'), {
+      target: { value },
+    });
+  };
+
+  const prepareDeployment = (adapter: string, value: string) => {
+    const port = document.querySelector('#deployPort') as HTMLInputElement;
+    port.after(document.createElement('label'));
+    fireEvent.change(screen.getByTestId('select-input-Available Adapters'), {
+      target: { value: adapter },
+    });
+    fireEvent.change(port, { target: { value } });
+  };
+
+  const undeploy = async (user: ReturnType<typeof userEvent.setup>, url: string) => {
+    selectURL(url);
+    await user.click(screen.getByTestId('adapter-undeploy-button'));
+  };
+
+  const completeOperation = async (index: number) => {
+    await act(async () => {
+      changeAdapterStateMock.mock.calls[index][0]({ adapterStatus: 'PROCESSING' }, null);
+    });
+  };
+
   it('refreshes adapter URLs after successful deployment', async () => {
     const user = userEvent.setup();
     render(<MeshAdapterConfigComponent />);
-
-    const urlOptions = within(screen.getByTestId('select-Mesh Adapter URL'));
+    const options = within(screen.getByTestId('select-Mesh Adapter URL'));
     const newUrl = 'meshery-istio:10002';
 
-    expect(urlOptions.queryByRole('option', { name: newUrl })).not.toBeInTheDocument();
-
-    const port = document.querySelector('#deployPort') as HTMLInputElement;
-    port.after(document.createElement('label'));
-
-    fireEvent.change(screen.getByTestId('select-input-Available Adapters'), {
-      target: { value: 'meshery-istio' },
-    });
-
-    fireEvent.change(port, {
-      target: { value: '10002' },
-    });
-
+    expect(options.queryByRole('option', { name: newUrl })).not.toBeInTheDocument();
+    prepareDeployment('meshery-istio', '10002');
     await user.click(screen.getByTestId('adapter-deploy-button'));
-
     expect(changeAdapterStateMock).toHaveBeenCalledTimes(1);
     expect(refetchAdapters).not.toHaveBeenCalled();
 
     refetchAdapters.mockResolvedValueOnce([
       ...defaultAdapters,
-      {
-        name: 'ISTIO',
-        adapterLocation: newUrl,
-        uniqueID: 'adapter-istio-new',
-      },
+      { name: 'ISTIO', adapterLocation: newUrl, uniqueID: 'adapter-istio-new' },
     ]);
-
-    await act(async () => {
-      const [callback] = changeAdapterStateMock.mock.calls[0];
-      callback({ adapterStatus: 'PROCESSING' }, null);
-    });
+    await completeOperation(0);
 
     expect(refetchAdapters).toHaveBeenCalledTimes(1);
-    expect(urlOptions.getByRole('option', { name: newUrl })).toBeInTheDocument();
+    expect(options.getByRole('option', { name: newUrl })).toBeInTheDocument();
   });
 
   it('refreshes adapter URLs after successful undeployment', async () => {
     const user = userEvent.setup();
     render(<MeshAdapterConfigComponent />);
-
-    const urlOptions = within(screen.getByTestId('select-Mesh Adapter URL'));
+    const options = within(screen.getByTestId('select-Mesh Adapter URL'));
     const removedUrl = 'localhost:10000';
 
-    expect(urlOptions.getByRole('option', { name: removedUrl })).toBeInTheDocument();
-
-    fireEvent.change(screen.getByTestId('select-input-Mesh Adapter URL'), {
-      target: { value: removedUrl },
-    });
-
-    await user.click(screen.getByTestId('adapter-undeploy-button'));
-
+    expect(options.getByRole('option', { name: removedUrl })).toBeInTheDocument();
+    await undeploy(user, removedUrl);
     expect(changeAdapterStateMock).toHaveBeenCalledTimes(1);
     expect(refetchAdapters).not.toHaveBeenCalled();
 
-    refetchAdapters.mockResolvedValueOnce(
-      defaultAdapters.filter((adapter) => adapter.adapterLocation !== removedUrl),
-    );
-
-    await act(async () => {
-      const [callback] = changeAdapterStateMock.mock.calls[0];
-      callback({ adapterStatus: 'PROCESSING' }, null);
-    });
+    refetchAdapters.mockResolvedValueOnce([defaultAdapters[1]]);
+    await completeOperation(0);
 
     expect(refetchAdapters).toHaveBeenCalledTimes(1);
-    expect(urlOptions.queryByRole('option', { name: removedUrl })).not.toBeInTheDocument();
-    expect(urlOptions.getByRole('option', { name: 'localhost:10001' })).toBeInTheDocument();
+    expect(options.queryByRole('option', { name: removedUrl })).not.toBeInTheDocument();
+    expect(options.getByRole('option', { name: 'localhost:10001' })).toBeInTheDocument();
     expect(screen.getByTestId('select-input-Mesh Adapter URL')).toHaveValue('');
   });
 
   it('queues another adapter refresh when a refresh is already pending', async () => {
-    let resolveFirstRefresh!: (value: typeof defaultAdapters) => void;
-
+    let resolveRefresh!: (value: typeof defaultAdapters) => void;
     refetchAdapters
-      .mockImplementationOnce(
-        () =>
-          new Promise<typeof defaultAdapters>((resolve) => {
-            resolveFirstRefresh = resolve;
-          }),
+      .mockReturnValueOnce(
+        new Promise<typeof defaultAdapters>((resolve) => {
+          resolveRefresh = resolve;
+        }),
       )
       .mockResolvedValueOnce(defaultAdapters);
 
     const user = userEvent.setup();
     render(<MeshAdapterConfigComponent />);
-
-    const port = document.querySelector('#deployPort') as HTMLInputElement;
-    port.after(document.createElement('label'));
-
-    fireEvent.change(screen.getByTestId('select-input-Available Adapters'), {
-      target: { value: 'meshery-istio' },
-    });
-
-    fireEvent.change(port, {
-      target: { value: '10002' },
-    });
+    prepareDeployment('meshery-istio', '10002');
 
     await user.click(screen.getByTestId('adapter-deploy-button'));
-
-    await act(async () => {
-      const [callback] = changeAdapterStateMock.mock.calls[0];
-      callback({ adapterStatus: 'PROCESSING' }, null);
-    });
-
+    await completeOperation(0);
     expect(refetchAdapters).toHaveBeenCalledTimes(1);
 
     await user.click(screen.getByTestId('adapter-deploy-button'));
-
-    await act(async () => {
-      const [callback] = changeAdapterStateMock.mock.calls[1];
-      callback({ adapterStatus: 'PROCESSING' }, null);
-    });
-
-    // The second refresh is queued, not started concurrently.
+    await completeOperation(1);
     expect(refetchAdapters).toHaveBeenCalledTimes(1);
 
-    await act(async () => {
-      resolveFirstRefresh(defaultAdapters);
-    });
-
-    // The queued refresh starts after the first one finishes.
+    await act(async () => resolveRefresh(defaultAdapters));
     expect(refetchAdapters).toHaveBeenCalledTimes(2);
+  });
+
+  it('preserves a different URL selected during undeployment', async () => {
+    const user = userEvent.setup();
+    render(<MeshAdapterConfigComponent />);
+    await undeploy(user, 'localhost:10000');
+    selectURL('localhost:10001');
+    refetchAdapters.mockResolvedValueOnce([defaultAdapters[1]]);
+    await completeOperation(0);
+
+    expect(screen.getByTestId('select-input-Mesh Adapter URL')).toHaveValue('localhost:10001');
+    expect(refetchAdapters).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([false, true])('prevents refresh after unmount (queued: %s)', async (queued) => {
+    const user = userEvent.setup();
+    let resolveRefresh!: (value: typeof defaultAdapters) => void;
+
+    if (queued) {
+      refetchAdapters.mockReturnValueOnce(
+        new Promise<typeof defaultAdapters>((resolve) => {
+          resolveRefresh = resolve;
+        }),
+      );
+    }
+
+    const { unmount } = render(<MeshAdapterConfigComponent />);
+    await undeploy(user, 'localhost:10000');
+
+    if (queued) {
+      await completeOperation(0);
+      await undeploy(user, 'localhost:10001');
+      await completeOperation(1);
+    }
+
+    expect(refetchAdapters).toHaveBeenCalledTimes(Number(queued));
+    unmount();
+
+    if (queued) {
+      await act(async () => resolveRefresh(defaultAdapters));
+    } else {
+      await completeOperation(0);
+    }
+
+    expect(refetchAdapters).toHaveBeenCalledTimes(Number(queued));
   });
 
   it('keeps the adapter state when Deploy is clicked without a port', async () => {
     const user = userEvent.setup();
     render(<MeshAdapterConfigComponent />);
-
     const badgeColor = () =>
       within(screen.getByTestId('adapter-chip-localhost:10000')).getByTestId('adapter-badge')
         .dataset.color;
 
-    const port = document.querySelector('#deployPort') as HTMLInputElement;
-    port.after(document.createElement('label'));
-
-    fireEvent.change(screen.getByTestId('select-input-Available Adapters'), {
-      target: { value: 'ISTIO' },
-    });
-
-    fireEvent.change(port, { target: { value: '' } });
-
+    prepareDeployment('ISTIO', '');
     const colorBeforeDeploy = badgeColor();
     expect(colorBeforeDeploy).toBeTruthy();
-
     await user.click(screen.getByTestId('adapter-deploy-button'));
 
     expect(badgeColor()).toBe(colorBeforeDeploy);
