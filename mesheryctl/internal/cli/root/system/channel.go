@@ -216,13 +216,30 @@ mesheryctl system channel switch [stable|stable-version|edge|edge-version]
 			return ErrSwitchChannelResponse()
 		}
 
+		// backup the old channel
+		old := mctlCfg.Contexts[focusedContext]
+		previous := old.Channel
+		if old.Version != "" {
+			previous += "-" + old.Version
+		}
+
+		// save the new channel
 		err = setCmd.RunE(cmd, args)
 		if err != nil {
 			return err
 		}
-		err = restartCmd.RunE(cmd, args)
-		if err != nil {
-			return err
+
+		// restart
+		restartErr := withRestartStartFlags(restart)
+		if restartErr != nil {
+			// said no or failed: put the old channel back
+			if restoreErr := setCmd.RunE(cmd, []string{previous}); restoreErr != nil {
+				return restoreErr
+			}
+			if errors.Is(restartErr, errRestartAborted) {
+				return nil
+			}
+			return restartErr
 		}
 		return nil
 	},

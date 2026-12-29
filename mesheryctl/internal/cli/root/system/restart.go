@@ -15,6 +15,7 @@
 package system
 
 import (
+	"errors"
 	"fmt"
 
 	mesheryctlflags "github.com/meshery/meshery/mesheryctl/internal/cli/pkg/flags"
@@ -83,7 +84,11 @@ mesheryctl system restart --skip-update
 		return err
 	},
 	RunE: func(cmd *cobra.Command, args []string) error {
-		return withRestartStartFlags(restart)
+		err := withRestartStartFlags(restart)
+		if errors.Is(err, errRestartAborted) {
+			return nil
+		}
+		return err
 	},
 }
 
@@ -99,6 +104,8 @@ func withRestartStartFlags(run func() error) error {
 	}()
 	return run()
 }
+
+var errRestartAborted = errors.New("restart aborted")
 
 func restart() error {
 	// Get viper instance used for context
@@ -145,7 +152,7 @@ func restart() error {
 			}
 			if !userResponse {
 				utils.Log.Info("Restart aborted.")
-				return nil
+				return errRestartAborted
 			}
 			// skips asking for confirmation in the stop() function
 			utils.SilentFlag = true
