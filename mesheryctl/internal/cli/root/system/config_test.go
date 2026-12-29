@@ -2,12 +2,17 @@ package system
 
 import (
 	"fmt"
+	"net/http"
+	"os"
+	"path/filepath"
 	"testing"
 
+	"github.com/jarcoal/httpmock"
 	"github.com/meshery/meshery/mesheryctl/pkg/utils"
 	"github.com/meshery/meshkit/errors"
 	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func TestConfigSubcommandsArgs(t *testing.T) {
@@ -145,6 +150,56 @@ func TestChooseContextIndex(t *testing.T) {
 			}
 			assert.NoError(t, err)
 			assert.Equal(t, tt.expectedIdx, idx)
+		})
+	}
+}
+
+func TestMinikubeConnectionMessage(t *testing.T) {
+	utils.SetupContextEnv(t)
+	utils.StartMockery(t)
+	defer utils.StopMockery(t)
+
+	kubeConfig, configPath, logger := utils.KubeConfig, utils.ConfigPath, utils.Log
+	t.Cleanup(func() {
+		utils.KubeConfig, utils.ConfigPath, utils.Log = kubeConfig, configPath, logger
+	})
+	dir := t.TempDir()
+	token := utils.TokenFlag
+	t.Cleanup(func() { utils.TokenFlag = token })
+	utils.TokenFlag = filepath.Join(dir, "auth.json")
+	require.NoError(t, os.WriteFile(utils.TokenFlag, []byte(`{"meshery-provider":"None","token":"test-token"}`), 0600))
+	utils.KubeConfig = filepath.Join(dir, "config")
+	utils.ConfigPath = filepath.Join(dir, "flattened.yaml")
+	require.NoError(t, os.WriteFile(utils.KubeConfig, []byte(`apiVersion: v1
+kind: Config
+current-context: minikube
+contexts:
+- name: minikube
+  context: {cluster: minikube, user: minikube}
+users:
+- name: minikube
+  user: {token: test}
+clusters:
+- name: minikube
+  cluster: {server: https://localhost:8443}
+`), 0600))
+
+	endpoint := utils.NewTestHelper(t).BaseURL + "/api/system/kubernetes"
+	httpmock.RegisterResponder(http.MethodPost, endpoint+"/contexts", httpmock.NewStringResponder(http.StatusOK, `[{"name":"minikube"}]`))
+	const success = "A new Meshery connection has been created"
+	for _, status := range []int{http.StatusInternalServerError, http.StatusOK} {
+		t.Run(http.StatusText(status), func(t *testing.T) {
+			log := utils.SetupMeshkitLoggerTesting(t, false)
+			httpmock.RegisterResponder(http.MethodPost, endpoint, httpmock.NewStringResponder(status, "{}"))
+			err := minikubeConfigCmd.RunE(minikubeConfigCmd, nil)
+			assert.Equal(t, 1, httpmock.GetCallCountInfo()["POST "+endpoint])
+			if status == http.StatusOK {
+				require.NoError(t, err)
+				assert.Contains(t, log.String(), success)
+			} else {
+				require.Error(t, err)
+				assert.NotContains(t, log.String(), success)
+			}
 		})
 	}
 }

@@ -343,10 +343,12 @@ mesheryctl system config minikube
 		}
 
 		utils.Log.Infof("A flattened Minikube kubeconfig file available at: %s", utils.ConfigPath)
-		utils.Log.Info("A new Meshery connection has been created. Run `mesheryctl connection list` for details.")
+		if err := setToken(); err != nil {
+			return err
+		}
 
-		// set the token in the chosen context
-		return setToken()
+		utils.Log.Info("A new Meshery connection has been created. Run `mesheryctl connection list` for details.")
+		return nil
 	},
 }
 
