@@ -64,9 +64,10 @@ The dashboard library remains available for browsing while pin edits are disable
   position, Meshery uses the saved panel order and leaves one grid row between
   the end of the preceding content and the start of that group. Empty row
   separators take up no space. Meshery moves later panels down as needed.
-- In Grafana stat panels, Meshery applies a single saved Minimum, Maximum,
-  Last, or Last (not null) calculation to each series returned by range queries
-  in Calculate mode. Samples of `3 → 0 → 3` show `0` for Minimum and `3` for Last.
+- In Grafana stat panels in Calculate mode, Meshery applies a single saved
+  Minimum, Maximum, Last, or Last (not null) calculation to each float-only
+  series with samples returned by range queries. Samples of `3 → 0 → 3` show
+  `0` for Minimum and `3` for Last.
   Minimum, Maximum, and Last (not null) skip `NaN` samples. If the result is
   `NaN`, Meshery displays a dash. Signed infinities display as `+∞` or `−∞`.
   Meshery treats a legacy target saved with `range: false` and no `instant`
@@ -78,8 +79,11 @@ The dashboard library remains available for browsing while pin edits are disable
   The unsupported calculation message appears even when a successful query
   returns no samples. Calculate mode without a saved calculation keeps the
   single latest-sample display.
-- Series containing native histogram samples are omitted with a notice. Float-only
-  series in the same panel remain available.
+- Grafana panels, saved Prometheus panels, and Prometheus query previews show
+  a notice when a range result contains native histogram samples. Meshery
+  excludes the entire affected series from charts and stat calculations,
+  including any float samples in that series. Float-only series in the same
+  result remain available for display.
 - Meshery skips hidden Prometheus queries and keeps visible queries in their
   saved order. Boards with more than 200 visible queries load in batches.
   A panel stays on the dashboard even when all its queries are hidden.
@@ -149,19 +153,20 @@ The dashboard library remains available for browsing while pin edits are disable
   example, if `region` contains `$primary` and `eu`, and `primary` is `us`, then
   `$region` inside the custom value expands to `{us,eu}`. Use `${region:regex}`
   to match either region as `(us|eu)`.
-- If a query fails or its result is missing, the panel shows any available
-  data points alongside “Some panel queries failed.” followed by the error
-  detail, including every distinct target datasource- or expression-resolution
-  error. “Grafana variable expansion exceeds the query limit” identifies a
+- If a query fails or its result is missing, the panel displays available
+  float-only data alongside “Some panel queries failed.” and the error detail,
+  including every distinct target datasource- or expression-resolution error.
+  “Grafana variable expansion exceeds the query limit” identifies a
   target that exceeded the limit while expanding saved variables. The limit
   counts references in Custom all values even when they point to unset variables
   or repeat a variable in a cycle. It also covers `label_replace` replacement
   strings and the extra escaping added when an exact matcher becomes a regex
   matcher. An unsupported stat panel with available points shows its calculation
   message alongside that warning.
-  If a query fails and the panel has no data points, it shows the full query
-  error when available, or “Failed to load panel data” otherwise. This error takes
-  precedence over the calculation message in that state.
+  If a query fails and the panel has no samples from a float-only series, it
+  shows the full query error when available, or “Failed to load panel data”
+  otherwise. This error takes precedence over the calculation message in that
+  state.
 
 Meshery keeps the first result for each dashboard UID in the order Grafana
 returns them. Grafana paginates a live catalog, so changes between page requests
