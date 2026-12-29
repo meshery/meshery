@@ -62,6 +62,7 @@ vi.mock('../meshery-mesh-interface/PatternService/CustomTextTooltip', () => ({
   CustomTextTooltip: ({ children }: any) => <div>{children}</div>,
 }));
 
+// Intentional: only the header icon matters here, so the real cells are not rendered in this file.
 vi.mock('./common', () => ({
   SortableTableCell: ({ icon }: any) => <div>{icon}</div>,
   DefaultTableCell: ({ icon }: any) => <div>{icon}</div>,
