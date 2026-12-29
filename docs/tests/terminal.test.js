@@ -142,3 +142,26 @@ test('lineDataToElements skips value-only objects without emitting a bare prefix
   assert.equal(el.attributes.size, 0);
   assert.equal(el.textContent, 'hello world');
 });
+
+const inView = vm.runInNewContext(source + '\n inView', {
+    document: {},
+    window: { innerHeight: 150, scrollY: 0, pageYOffset: 0 },
+});
+
+const terminal = (top, clientHeight = 200) => ({
+    clientHeight,
+    getBoundingClientRect: () => ({ top }),
+});
+
+test('partially visible and taller-than-viewport terminals can start', () => {
+    assert.equal(inView(terminal(100)), true);
+    assert.equal(inView(terminal(0)), true);
+    assert.equal(inView(terminal(-50)), true);
+});
+
+test('terminals outside the viewport do not start', () => {
+    assert.equal(inView(terminal(150)), false);
+    assert.equal(inView(terminal(-200)), false);
+    assert.equal(inView(terminal(-201)), false);
+    assert.equal(inView(terminal(10, 0)), false);
+});
