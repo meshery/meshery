@@ -1113,7 +1113,7 @@ func getMatchStrategyForSelector(sel relationship.SelectorItem) [][]string {
 
 // getStrategyForValueAt returns the match strategy for a specific index.
 func getStrategyForValueAt(strategies [][]string, index int) []string {
-	if index < len(strategies) && strategies[index] != nil {
+	if index < len(strategies) && len(strategies[index]) > 0 {
 		return strategies[index]
 	}
 	return []string{"equal"}
