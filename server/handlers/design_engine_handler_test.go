@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -1150,4 +1151,61 @@ func TestPatternFileHandler_RejectsMalformedPatternFile(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestPatternFileHandler_RejectsOversizedBody(t *testing.T) {
+	log, err := logger.New("design-engine-oversized-test", logger.Options{})
+	if err != nil {
+		t.Fatalf("failed to build a logger: %v", err)
+	}
+
+	// SystemID is deliberately left nil: the size check must stop the
+	// request before the handler starts processing the design.
+	h := &Handler{log: log}
+
+	tests := []struct {
+		name       string
+		bodySize   int
+		wantStatus int
+	}{
+		{
+			name:       "body over the limit is rejected with 413",
+			bodySize:   maxDesignEnginePayloadSize + 1,
+			wantStatus: http.StatusRequestEntityTooLarge,
+		},
+		{
+			// Exactly at the limit the body is read in full, then fails
+			// JSON decoding like any other malformed payload.
+			name:       "body at exactly the limit is not rejected for size",
+			bodySize:   maxDesignEnginePayloadSize,
+			wantStatus: http.StatusBadRequest,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			body := strings.Repeat("a", tc.bodySize)
+			req := httptest.NewRequest(http.MethodPost, "/api/pattern/deploy", strings.NewReader(body))
+			req = req.WithContext(context.WithValue(req.Context(), models.TokenCtxKey, "test-token"))
+			rw := httptest.NewRecorder()
+
+			h.PatternFileHandler(rw, req, &models.Preference{}, &models.User{}, nil)
+
+			if rw.Code != tc.wantStatus {
+				t.Fatalf("status = %d, want %d; body: %s", rw.Code, tc.wantStatus, rw.Body.String())
+			}
+		})
+	}
+
+	t.Run("body read error returns 400", func(t *testing.T) {
+		req := httptest.NewRequest(http.MethodPost, "/api/pattern/deploy", failingReadCloser{err: errors.New("read failed")})
+		req = req.WithContext(context.WithValue(req.Context(), models.TokenCtxKey, "test-token"))
+		rw := httptest.NewRecorder()
+
+		h.PatternFileHandler(rw, req, &models.Preference{}, &models.User{}, nil)
+
+		if rw.Code != http.StatusBadRequest {
+			t.Fatalf("status = %d, want %d; body: %s", rw.Code, http.StatusBadRequest, rw.Body.String())
+		}
+	})
 }
