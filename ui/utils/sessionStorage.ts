@@ -30,6 +30,7 @@ export function setSessionStorageItem(key: string, value: string): boolean {
     storage.setItem(key, value);
     return true;
   } catch {
+    removeSessionStorageItem(key);
     return false;
   }
 }

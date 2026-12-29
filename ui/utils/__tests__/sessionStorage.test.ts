@@ -59,4 +59,16 @@ describe('sessionStorage helpers', () => {
     expect(setSessionStorageItem('currentOrg', '{"id":"org-1"}')).toBe(false);
     expect(removeSessionStorageItem('keys')).toBe(false);
   });
+
+  it('evicts a stale value when a write fails', () => {
+    window.sessionStorage.setItem('currentOrg', '{"id":"old-org"}');
+    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+      const err = new Error('Quota exceeded');
+      err.name = 'QuotaExceededError';
+      throw err;
+    });
+
+    expect(setSessionStorageItem('currentOrg', '{"id":"new-org"}')).toBe(false);
+    expect(window.sessionStorage.getItem('currentOrg')).toBeNull();
+  });
 });
