@@ -478,10 +478,10 @@ func TestIngressToServiceEdgeUsesNetworkingV1BackendShape(t *testing.T) {
 	}
 }
 
-var azureBatchVersions = []string{
-	"azureserviceoperator_customresourcedefinitions_v2.13.0.yaml",
-	"azureserviceoperator_customresourcedefinitions_v2.14.0.yaml",
-}
+// azureBatchVersions are the model version directories of azure-batch that ship
+// the edge. Upstream normalised the Azure seeded directories to the release they
+// were generated from, so v2.13.0 no longer exists as a model version.
+var azureBatchVersions = []string{"v2.14.0"}
 
 // TestAzureBatchStorageReferenceTargetsKubernetesName pins the BatchAccount ->
 // StorageAccount edge (meshery/meshery#21403). BatchAccount's
@@ -566,17 +566,15 @@ func TestAzureBatchStorageReferenceTargetsKubernetesName(t *testing.T) {
 
 // TestAzureBatchStorageReferenceSchemaConformance decides the BatchAccount ->
 // StorageAccount edge against the component schemas the model ships
-// (meshery/meshery#21403). The shared conformance test above resolves paths
-// against the schema found in the relationship's own version directory, but
-// azure-batch ships its relationship definitions in the ASO seed directories and
-// its component schemas in the generated v2.14.0 directory, so this edge is
-// checked here instead.
+// (meshery/meshery#21403). The shared conformance test above holds only the
+// kubernetes-family models to their schemas, so the Azure edge is decided here,
+// against the schemas that share its own model version directory.
 //
 // Two things are pinned. First the premise: the StorageAccount schema defines
 // spec.azureName (the Azure resource name) and no spec.name, so metadata.name is
 // the only identifier the edge can read as the Kubernetes name. Second the
 // consequence: every configuration-rooted mutation path the edge declares
-// resolves in the schema of the component it names, in both seed directories.
+// resolves in the schema of the component it names.
 func TestAzureBatchStorageReferenceSchemaConformance(t *testing.T) {
 	root := repoRoot(t)
 	loader := newComponentSchemaLoader(root)
