@@ -117,3 +117,34 @@ func TestConfigSubcommandsArgs(t *testing.T) {
 		})
 	}
 }
+
+func TestChooseContextIndex(t *testing.T) {
+	tests := []struct {
+		name        string
+		choice      int
+		numContexts int
+		expectedIdx int
+		expectError bool
+	}{
+		{"valid first", 1, 3, 0, false},
+		{"valid middle", 2, 3, 1, false},
+		{"valid last", 3, 3, 2, false},
+		{"zero choice", 0, 3, 0, true},
+		{"negative choice", -1, 3, 0, true},
+		{"choice above range", 4, 3, 0, true},
+		{"single context valid", 1, 1, 0, false},
+		{"single context out of range", 2, 1, 0, true},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			idx, err := chooseContextIndex(tt.choice, tt.numContexts)
+			if tt.expectError {
+				assert.Error(t, err)
+				return
+			}
+			assert.NoError(t, err)
+			assert.Equal(t, tt.expectedIdx, idx)
+		})
+	}
+}

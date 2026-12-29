@@ -124,7 +124,7 @@ describe('View', () => {
     const { container } = render(<View setView={setView} resource={null} k8sConfig={{}} />);
     expect(container.firstChild).toBeNull();
     expect(useGetConnectionsQuery).toHaveBeenCalledWith(
-      expect.objectContaining({ kind: 'kubernetes', pageSize: 100 }),
+      expect.objectContaining({ kind: 'kubernetes', pageSize: 'all' }),
       { skip: true },
     );
   });
@@ -151,7 +151,7 @@ describe('View', () => {
     expect(canSpy).toHaveBeenCalledWith(Keys.WorkspaceManagementViewConnections);
     // #20617: plain ?kind=kubernetes, not JSON.stringify(['kubernetes'])
     expect(useGetConnectionsQuery).toHaveBeenCalledWith(
-      expect.objectContaining({ kind: 'kubernetes', pageSize: 100 }),
+      expect.objectContaining({ kind: 'kubernetes', pageSize: 'all' }),
       { skip: false },
     );
   });
@@ -241,6 +241,38 @@ describe('View', () => {
     );
   });
 
+  it('shows the actual connection status when the cluster is past the first 100 connections', () => {
+    const connections = Array.from({ length: 101 }, (_, index) => ({
+      id: index === 100 ? 'conn' : `other-${index}`,
+      kind: 'kubernetes',
+      status: index === 100 ? CONNECTION_STATES.CONNECTED : CONNECTION_STATES.DISCONNECTED,
+    }));
+    // Page the list the way the server does: only "all" returns every connection.
+    useGetConnectionsQuery.mockImplementation(({ pageSize }: { pageSize: number | 'all' }) => ({
+      data: {
+        connections: pageSize === 'all' ? connections : connections.slice(0, pageSize),
+      },
+    }));
+
+    render(
+      <View
+        setView={setView}
+        resource={{
+          kind: 'Pod',
+          cluster_id: 'cluster-1',
+          metadata: { name: 'pod-1' },
+          component_metadata: { styles: {} },
+        }}
+        k8sConfig={{}}
+      />,
+    );
+
+    expect(screen.getByTestId('connection-chip')).toHaveAttribute(
+      'data-status',
+      CONNECTION_STATES.CONNECTED,
+    );
+  });
+
   it('renders cleanly without ping handler when resolved cluster context is undefined or empty', () => {
     for (const resolved of [undefined, {}]) {
       getK8sContextFromClusterId.mockReturnValueOnce(resolved as never);
@@ -284,7 +316,7 @@ describe('View', () => {
     );
 
     expect(useGetConnectionsQuery).toHaveBeenCalledWith(
-      expect.objectContaining({ kind: 'kubernetes', pageSize: 100 }),
+      expect.objectContaining({ kind: 'kubernetes', pageSize: 'all' }),
       { skip: true },
     );
     expect(screen.getByTestId('connection-chip')).toHaveAttribute(

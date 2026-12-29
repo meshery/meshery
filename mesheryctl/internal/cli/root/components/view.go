@@ -100,18 +100,25 @@ mesheryctl component view [component-name | component-id] -o [json|yaml] --save
 		savePath := ""
 
 		if cmdComponentViewFlags.Save {
+			rawID := utils.SanitizeFileName(selectedComponent.ID.String())
+			isZeroID := rawID == "" || rawID == "00000000-0000-0000-0000-000000000000"
+			shortID := utils.TruncateID(rawID)
+			if isZeroID {
+				shortID = "unknown"
+			}
 			componentString := utils.SanitizeFileName(fmt.Sprintf("%v", selectedComponent.DisplayName))
+			var fileName string
 			if componentString == "" {
-				componentString = utils.SanitizeFileName(selectedComponent.ID.String())
-				if componentString == "" {
-					componentString = "unknown"
+				if isZeroID {
+					fileName = fmt.Sprintf("component_unknown.%s", cmdComponentViewFlags.OutputFormat)
+				} else {
+					fileName = fmt.Sprintf("component_%s.%s", rawID, cmdComponentViewFlags.OutputFormat)
 				}
+			} else {
+				fileName = fmt.Sprintf("component_%s_%s.%s", componentString, shortID, cmdComponentViewFlags.OutputFormat)
 			}
 
-			savePath = filepath.Join(
-				utils.MesheryFolder,
-				fmt.Sprintf("component_%s.%s", componentString, cmdComponentViewFlags.OutputFormat),
-			)
+			savePath = filepath.Join(utils.MesheryFolder, fileName)
 		}
 
 		return viewoutput.HandleViewOutput(

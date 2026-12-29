@@ -107,7 +107,8 @@ source &lt;(mesheryctl completion zsh)
 </div>
 </pre> 
 
-To load mesheryctl completions in every new session, execute once, after the compinit line above so that compinit runs before the source line:
+To load mesheryctl completions in every new session, execute once, after the
+compinit line above so that compinit runs before the source line:
 <pre class='codeblock-pre'>
 <div class='codeblock'>
 <div class='clipboardjs'>
@@ -142,6 +143,14 @@ To load fish shell completions for each session, execute once:
 <div class='codeblock'>
 <div class='clipboardjs'>
 mkdir -p ~/.config/fish/completions
+
+</div>
+</div>
+</pre> 
+
+<pre class='codeblock-pre'>
+<div class='codeblock'>
+<div class='clipboardjs'>
 mesheryctl completion fish &gt; ~/.config/fish/completions/mesheryctl.fish
 
 </div>

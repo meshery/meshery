@@ -160,7 +160,7 @@ Query for getting kubectl describe details with meshkit.
 | Name | Type | Description |
 | ---- | ---- | ----------- |
 | <a id="querygetkubectldescribek8scontextid"></a>`k8scontextID` | [`String`](#string) |  |
-| <a id="querygetkubectldescribekind"></a>`kind` | [`String!`](#string) |  |
+| <a id="querygetkubectldescribekind"></a>`kind` | [`String!`](#string) | Built-in Kubernetes kind, case-insensitive (for example `Pod`). Custom resources and other unsupported kinds return an error; for causes and remediation, see [`ErrUnsupportedDescribeKind`]({{< ref "reference/error-codes.md#meshery-server-1540" >}}). |
 | <a id="querygetkubectldescribename"></a>`name` | [`String!`](#string) |  |
 | <a id="querygetkubectldescribenamespace"></a>`namespace` | [`String!`](#string) |  |
 
@@ -231,7 +231,7 @@ Change the Adapter Status.
 | ---- | ---- | ----------- |
 | <a id="mutationchangeadapterstatusadapter"></a>`adapter` | [`String!`](#string) | Name of the adapter to be deployed. |
 | <a id="mutationchangeadapterstatustargetport"></a>`targetPort` | [`String!`](#string) | The port on which adapter will be deployed. |
-| <a id="mutationchangeadapterstatustargetstatus"></a>`targetStatus` | [`Status!`](#status) | Desired status for Meshery Operator. |
+| <a id="mutationchangeadapterstatustargetstatus"></a>`targetStatus` | [`Status!`](#status) | Desired status for the adapter: `ENABLED` deploys it, `DISABLED` undeploys it. Any other value is rejected with an error and changes nothing. |
 
 ###### **Returns** [`Status!`](#status).
 
@@ -254,7 +254,7 @@ them in `affectedConnectionIDs`. See
 | Name | Type | Description |
 | ---- | ---- | ----------- |
 | <a id="mutationchangeoperatorstatuscontextid"></a>`contextID` | [`String!`](#string) |  |
-| <a id="mutationchangeoperatorstatustargetstatus"></a>`targetStatus` | [`Status!`](#status) | Desired status for Meshery Operator. |
+| <a id="mutationchangeoperatorstatustargetstatus"></a>`targetStatus` | [`Status!`](#status) | Desired status for Meshery Operator: `ENABLED` installs it, `DISABLED` uninstalls it. Any other value is rejected with an error and changes nothing. |
 
 ###### **Returns** [`Status!`](#status).
 

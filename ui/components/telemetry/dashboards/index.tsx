@@ -21,7 +21,7 @@ import grafanaApi, {
   usePingGrafanaConnectionQuery,
   useUpdatePinnedBoardsMutation,
 } from '@/rtk-query/telemetryGrafana';
-import { CoreConnectionKinds } from '@/utils/Enum';
+import { CONNECTION_STATES, CoreConnectionKinds } from '@/utils/Enum';
 import { Keys } from '@meshery/schemas/permissions';
 import DefaultError from '../../general/error-404/index';
 import { useConnectionWizardModal } from '@/utils/context/ConnectionWizardContextProvider';
@@ -79,7 +79,7 @@ const DrawerBody = styled(Box)(({ theme }) => ({
 
 /**
  * TelemetryDashboards is the root of the Telemetry section. It lets a user pick
- * a registered Grafana connection, browse and add its dashboards, and render
+ * a connected Grafana connection, browse and add its dashboards, and render
  * the added dashboards' panels live with a shared time range and refresh.
  */
 const TelemetryDashboards: React.FC = () => {
@@ -92,20 +92,36 @@ const TelemetryDashboards: React.FC = () => {
   // kind is a plain repeated query param (?kind=grafana) — never JSON-encoded.
   // JSON.stringify(['grafana']) becomes kind=["grafana"] and matches nothing.
   // Use CoreConnectionKinds (schemas) so literals stay single-sourced after #20949.
-  const { data: connectionsData, isLoading: connectionsLoading } = useGetConnectionsQuery(
+  const {
+    data: connectionsData,
+    isFetching: connectionsFetching,
+    isError: connectionsError,
+    refetch: retryConnections,
+  } = useGetConnectionsQuery(
     {
       kind: CoreConnectionKinds.grafana,
-      pageSize: 100,
+      // Fetch all matching connections so every connection is selectable.
+      // This trades bounded response size for completeness in the picker.
+      pageSize: 'all',
     },
     { skip: !canViewMetrics },
   );
 
+  const matchingConnections: any[] = useMemo(
+    () =>
+      ((connectionsData as any)?.connections ?? []).filter(
+        (c: any) =>
+          c.kind === CoreConnectionKinds.grafana && c.status !== CONNECTION_STATES.DELETED,
+      ),
+    [connectionsData],
+  );
+
   const connections: TelemetryConnection[] = useMemo(
     () =>
-      ((connectionsData as any)?.connections ?? [])
-        .filter((c: any) => c.kind === CoreConnectionKinds.grafana && c.status !== 'deleted')
+      matchingConnections
+        .filter((c: any) => c.status === CONNECTION_STATES.CONNECTED)
         .map((c: any) => ({ id: c.id, name: c.name, kind: c.kind, metadata: c.metadata })),
-    [connectionsData],
+    [matchingConnections],
   );
 
   const [connectionID, setConnectionID] = useState('');
@@ -244,7 +260,7 @@ const TelemetryDashboards: React.FC = () => {
     return <DefaultError permissionKey={Keys.MesherySystemViewMetrics} />;
   }
 
-  if (connectionsLoading) {
+  if (connectionsFetching && connections.length === 0) {
     return (
       <Centered>
         <CircularProgress />
@@ -252,7 +268,34 @@ const TelemetryDashboards: React.FC = () => {
     );
   }
 
+  if (connectionsError && connections.length === 0) {
+    return (
+      <Centered>
+        <Typography role="alert" variant="body2" color="error">
+          Could not load Grafana connections
+        </Typography>
+        <Button onClick={() => retryConnections()}>Retry</Button>
+      </Centered>
+    );
+  }
+
   if (connections.length === 0) {
+    if (matchingConnections.length > 0) {
+      return (
+        <Centered data-testid="telemetry-grafana-no-connected">
+          <InsertChartIcon style={{ width: 56, height: 56, fill: theme.palette.icon.secondary }} />
+          <Box>
+            <Typography variant="h6" gutterBottom>
+              No connected Grafana connections
+            </Typography>
+            <Typography color="textSecondary" sx={{ maxWidth: 460 }}>
+              Connect an existing Grafana connection from Lifecycle → Connections to browse and
+              render its dashboards here.
+            </Typography>
+          </Box>
+        </Centered>
+      );
+    }
     return (
       <Centered data-testid="telemetry-grafana-empty">
         <InsertChartIcon style={{ width: 56, height: 56, fill: theme.palette.icon.secondary }} />

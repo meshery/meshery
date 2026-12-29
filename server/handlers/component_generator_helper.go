@@ -234,11 +234,38 @@ func ModelNames(response *models.RegistryAPIResponse) string {
 	return builder.String()
 }
 
+func buildTempFilePattern(filename string) string {
+	clean := strings.ReplaceAll(filename, "*", "")
+	if clean == "" || clean == "." || clean == ".." {
+		return "*"
+	}
+
+	var ext string
+	lower := strings.ToLower(clean)
+	for _, compoundExt := range []string{".tar.gz", ".tar.tgz"} {
+		if strings.HasSuffix(lower, compoundExt) {
+			ext = clean[len(clean)-len(compoundExt):]
+			break
+		}
+	}
+	if ext == "" {
+		ext = filepath.Ext(clean)
+	}
+
+	name := strings.TrimSuffix(clean, ext)
+	if name == "" {
+		return "*" + ext
+	}
+	return name + "-*" + ext
+}
+
 // CreateTemp writes data to a new temporary file whose name is derived from
-// filename and returns the file's path. The file is closed before returning, so
-// callers own only its removal; on any failure the partial file is removed.
+// filename (preserving its extension, including .tar.gz and .tar.tgz) and
+// returns the file's path. Path separators are left intact so os.CreateTemp
+// rejects them. The file is closed before returning, so callers own only its
+// removal; on any failure the partial file is removed.
 func CreateTemp(filename string, data []byte) (string, error) {
-	tempFile, err := os.CreateTemp("", filename)
+	tempFile, err := os.CreateTemp("", buildTempFilePattern(filename))
 	if err != nil {
 		return "", meshkitutils.ErrCreateFile(err, "Error creating temp file")
 	}

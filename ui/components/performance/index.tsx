@@ -17,7 +17,7 @@ import { getMeshModels } from '@/api/meshmodel';
 import { useDispatch, useSelector } from 'react-redux';
 import { updateProgress } from '@/store/slices/mesheryUi';
 import { updateLoadTest } from '@/store/slices/prefTest';
-import { normalizeLoadTestPrefs } from '../../lib/load-test-prefs';
+import { isRunnableLoadTestDuration, normalizeLoadTestPrefs } from '../../lib/load-test-prefs';
 import PerformanceForm from './PerformanceForm';
 import PerformanceFormActions from './PerformanceFormActions';
 import PerformanceTestResults from './PerformanceTestResults';
@@ -157,6 +157,7 @@ const MesheryPerformanceComponent_ = (props) => {
 
   const handleInputDurationChange = (event, newValue) => {
     setT(newValue);
+    setTError('');
   };
 
   const handleSubmit = () => {
@@ -165,27 +166,9 @@ const MesheryPerformanceComponent_ = (props) => {
       return;
     }
 
-    let err = false;
-    let tNum = 0;
-    try {
-      tNum = parseInt(tState.substring(0, tState.length - 1));
-    } catch {
-      err = true;
-    }
-
-    if (
-      tState === '' ||
-      tState === null ||
-      !(
-        tState.toLowerCase().endsWith('h') ||
-        tState.toLowerCase().endsWith('m') ||
-        tState.toLowerCase().endsWith('s')
-      ) ||
-      err ||
-      tNum <= 0
-    ) {
+    // Keep the form open, as for a missing URL, so the duration error stays visible.
+    if (!isRunnableLoadTestDuration(tState)) {
       setTError('error-autocomplete-value');
-      closeModal && closeModal();
       return;
     }
 
@@ -199,6 +182,12 @@ const MesheryPerformanceComponent_ = (props) => {
   };
 
   const submitProfile = (cb) => {
+    // Save Profile comes here without handleSubmit, and a profile saved with a
+    // duration the run endpoint cannot parse fails on every later run.
+    if (!isRunnableLoadTestDuration(tState)) {
+      setTError('error-autocomplete-value');
+      return;
+    }
     const profile = generatePerformanceProfile({
       name: profileNameState,
       loadGenerator: loadGeneratorState,
@@ -221,6 +210,7 @@ const MesheryPerformanceComponent_ = (props) => {
   };
 
   const handleAbort = () => {
+    setTError('');
     setProfileName('');
     setLoadGenerator('');
     setAdditionalOptions('');
@@ -361,7 +351,16 @@ const MesheryPerformanceComponent_ = (props) => {
     let track = 0;
     return (e) => {
       if (!runActiveRef.current) return;
-      const data = JSON.parse(e.data);
+      let data;
+      try {
+        data = JSON.parse(e.data);
+      } catch (err) {
+        handleTransportError(err);
+        return;
+      }
+      if (!data || typeof data !== 'object') {
+        return;
+      }
 
       switch (data.status) {
         case 'info':

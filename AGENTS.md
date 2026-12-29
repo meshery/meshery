@@ -8,7 +8,7 @@ no-mistakes axi run --intent "<goal>"
 git push no-mistakes <branch>
 ```
 
-A clone without a `no-mistakes` remote needs `no-mistakes init` once. Website-only, documentation-only, and CI-only pull requests are exempt (every changed path must belong to those sets; see [Build & Release (CI)](./docs/content/en/project/contributing/build-and-release.md#no-mistakes-merge-gate)). Drive the pipeline with `.agents/skills/no-mistakes/SKILL.md`.
+A clone without a `no-mistakes` remote needs `no-mistakes init` once. Website-only, documentation-only, and CI-only pull requests are exempt (every changed path must belong to those sets, and the gate's own files never do; see [Build & Release (CI)](./docs/content/en/project/contributing/build-and-release.md#no-mistakes-merge-gate)). Drive the pipeline with `.agents/skills/no-mistakes/SKILL.md`.
 
 # Project Overview
 
@@ -133,7 +133,7 @@ More: [build environment gotchas](./docs/content/en/project/contributing/contrib
 ### Commits
 
 - Format `[component] descriptive message` (e.g. `[UI] Add workspace filter dropdown`); reference issues with `Fixes #1234`.
-- Always `git commit -s`. The Husky `commit-msg` hook (`ui/.husky/`, from `make ui-setup`) is not a safeguard: a clone without it, or a tool that repoints `core.hooksPath`, bypasses it. To repair a pushed commit with no sign-off, prefer a signed-off remediation commit, which rewrites no history and is the usual repair for the no-mistakes pipeline's own fix commits; see [Contributing](./docs/content/en/project/contributing/_index.md).
+- Always `git commit -s`. The Husky `commit-msg` hook (`ui/.husky/`, from `make ui-setup`) is not a safeguard: a clone without it, or a tool that repoints `core.hooksPath`, bypasses it. To repair a pushed commit with no sign-off, prefer a signed-off remediation commit, which rewrites no history and is the usual repair for the no-mistakes pipeline's own fix commits; see [Contributing](./docs/content/en/project/contributing/_index.md). The pipeline signs those commits itself once the contributor has [configured their sign-off](./docs/content/en/project/contributing/_index.md#no-mistakes-signoff); suggest that, and leave the choice to them, because a sign-off is theirs to give.
 
 ## Testing
 
@@ -146,7 +146,7 @@ More: [build environment gotchas](./docs/content/en/project/contributing/contrib
 
 ### UI
 
-- E2E (Playwright): `make ui-integration-tests` or `npm run test:e2e` in `ui/`; setup `make test-setup-ui`. Read [UI End-to-End Tests](./docs/content/en/project/contributing/ui/tests.md) before changing the workflow or setup projects.
+- E2E (Playwright): `make ui-integration-tests` or `npm run test:e2e` in `ui/`; setup `make test-setup-ui`. Read [UI End-to-End Tests](./docs/content/en/project/contributing/ui/tests/index.md) before changing the workflow or setup projects.
 - The job gates on `steps.playwright-tests.outcome`, never `.conclusion`. Never re-disarm it to turn a build green; fix the test or `test.fixme` it with the tracking issue.
 - The credential is the `REMOTE_PROVIDER_TEST_USER_TOKEN` org secret, spelled identically in caller and reusable workflow. Never alias it.
 - A missing credential must fail, never `setup.skip()`.
@@ -174,7 +174,7 @@ Before committing: `make golangci` (Go), `make ui-lint` (UI).
 
 - **Providers:** interface in `server/models/provider.go`.
 - **Adapters (gRPC):** `server/meshes/meshops.proto`; adapters self-register.
-- **UI extensions:** loaded via `@paciolan/remote-component`. A bundle MUST expose `module.exports = { default: Component, __esModule: true }` (`output.library.type = "commonjs2"`), and every event literal and capability key comes from `@sistent/sistent`'s `mesheryExtensionContract`, with `ui/utils/eventBus.ts` typed `EventBus<MesheryExtensionEvent>`. See [UI Extensions](./docs/content/en/project/contributing/ui/ui.md).
+- **UI extensions:** loaded via `@paciolan/remote-component`. A bundle MUST expose `module.exports = { default: Component, __esModule: true }` (`output.library.type = "commonjs2"`), and every event literal and capability key comes from `@sistent/sistent`'s `mesheryExtensionContract`, with `ui/utils/eventBus.ts` typed `EventBus<MesheryExtensionEvent>`. See [UI Extensions](./docs/content/en/project/contributing/ui/ui/index.md).
 - **GraphQL:** `server/internal/graphql/schema.graphql`, then `make graphql-build`.
 - **Config:** env vars `PLAYGROUND`, `DEBUG`, `SKIP_COMP_GEN`; runtime config `~/.meshery/config.yaml`. NATS topics: `meshsync.request`, `meshery.broker`. Build: extend `Makefile` or `install/Makefile.core.mk`.
 
@@ -191,7 +191,8 @@ Before committing: `make golangci` (Go), `make ui-lint` (UI).
 
 - **Work in a treehouse worktree, never in the main clone.** Other agent sessions and the no-mistakes pipeline share the main clone. Take one with `treehouse get --lease -b <branch>` (`--base <branch>` to start elsewhere), release it with `treehouse return <path>` once merged; `treehouse status` lists the pool. Never use `git worktree add` or a second clone.
 - **Land every change through no-mistakes.** Commit in the worktree, then `no-mistakes axi run --intent "<goal>"` (a clone without a `no-mistakes` remote needs `no-mistakes init` once). `no-mistakes axi status` shows the step and findings; `no-mistakes axi respond` answers a review gate. The pipeline reviews, tests, pushes and opens the pull request. Drive it with the vendored skill at `.agents/skills/no-mistakes/SKILL.md`. Re-running the pipeline does not waive the merge gate; if issues remain unresolved, review the findings, make the necessary corrections, rerun the pipeline, and coordinate with a maintainer if further guidance is needed.
-- **A pull request that changes any path outside documentation, the docs website, and CI merges only with a green no-mistakes run on its current head.** Documentation and the docs website are `docs/**`, the root `CNAME`, and markdown (`*.md` / `*.markdown`) outside the product code trees (`server/`, `ui/`, `provider-ui/`, `mesheryctl/`, `install/`, `models/`). CI is `.github/workflows/**`, `.github/actions/**`, `.github/scripts/**`, and CI config files directly under `.github/`. The check is `PR must be raised via no-mistakes`: `review`, `test`, and `document` must each be `completed` in a head-bound attestation. Detail: [Build & Release (CI)](./docs/content/en/project/contributing/build-and-release.md#no-mistakes-merge-gate).
+- **A pull request that changes any path outside documentation, the docs website, and CI merges only with a green no-mistakes run on its current head.** Documentation and the docs website are `docs/**`, the root `CNAME`, and markdown (`*.md` / `*.markdown`) outside the product code trees (`server/`, `ui/`, `provider-ui/`, `mesheryctl/`, `install/`, `models/`). CI is `.github/workflows/**`, `.github/actions/**`, `.github/scripts/**`, and CI config files directly under `.github/`, except the gate's own workflows and classifier (`no-mistakes-*.yml`, `no_mistakes_exemption*.py`). The check is `PR must be raised via no-mistakes`: `review`, `test`, and `document` must each be `completed` in a head-bound attestation. Detail: [Build & Release (CI)](./docs/content/en/project/contributing/build-and-release.md#no-mistakes-merge-gate).
+- **Never go around the gate.** MUST NOT: publish a non-exempt change with `git push` to any remote but `no-mistakes`, `gh pr create`, GitHub's **Update branch**, or a GitHub API or MCP call; write, copy, or edit the attestation by hand; pass `--no-verify` or repoint `core.hooksPath`; merge with `--admin`. If the pipeline cannot run where you are (no runnable agent, no network, usage limit), leave the work committed, stop, and tell the person you work for what is missing.
 
 ## Reusable Workflows Consumed by Other Repos
 
@@ -210,7 +211,7 @@ The rules above are complete on their own. Open the file that matches your work:
 |---|---|
 | A schema, an API contract, or a consumer of one | [Contributing to Meshery Schemas](./docs/content/en/project/contributing/contributing-schemas.md) |
 | RTK Query, generated hooks, cache tags | [Schema-Driven UI Development](./docs/content/en/project/contributing/ui/schemas.md) |
-| Playwright E2E, the E2E CI job, its credentials | [UI End-to-End Tests](./docs/content/en/project/contributing/ui/tests.md) |
+| Playwright E2E, the E2E CI job, its credentials | [UI End-to-End Tests](./docs/content/en/project/contributing/ui/tests/index.md) |
 | A build that fails for an unrelated-looking reason | [Build Environment Gotchas](./docs/content/en/project/contributing/contributing-build-environment.md) |
 | MeshKit error codes | [How to write MeshKit compatible errors](./docs/content/en/project/contributing/contributing-error.md) |
 | A Go lint rule firing, or adding one | [Go Lint Rules](./docs/content/en/project/contributing/contributing-lint.md) |
@@ -219,7 +220,7 @@ The rules above are complete on their own. Open the file that matches your work:
 | Connections and credential secrets | [Connections](./docs/content/en/project/contributing/models/connections.md) |
 | A permission-gated page, control or key | [Extensibility: Authorization](./docs/content/en/reference/extensibility/authorization/index.md) |
 | Providers, `PROVIDER` enforcement, boot-time seeding | [Extensibility: Providers](./docs/content/en/reference/extensibility/providers/index.md) |
-| UI extensions, Remote Components | [Contributing to Meshery UI](./docs/content/en/project/contributing/ui/ui.md) |
+| UI extensions, Remote Components | [Contributing to Meshery UI](./docs/content/en/project/contributing/ui/ui/index.md) |
 | `mesheryctl`, golden files | [Contributing to Meshery CLI](./docs/content/en/project/contributing/cli/cli.md) |
 | A docs page, its assets or shortcodes | [Contributing to Meshery Docs](./docs/content/en/project/contributing/contributing-docs/docs.md) |
 | Commit hooks, repairing a missing sign-off | [Contributing](./docs/content/en/project/contributing/_index.md) |
