@@ -388,6 +388,11 @@ Remote Providers must fulfill the following endpoints:
 1. `/logout` - invalidate token
 1. `/capabilities` - return capabilities.json
 
+Meshery Server URL-encodes the `os` and `playground` query parameters on both
+`/<BUILD>/capabilities` and `/capabilities`. After decoding the query, the provider
+receives the full configured `OS` and `PLAYGROUND` values, including reserved URL
+characters and surrounding whitespace.
+
 ## UI Extension Points
 
 All UI extensions will be hosted under the endpoint `<mesheryserver:port/provider>`.
