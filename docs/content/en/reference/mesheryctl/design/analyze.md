@@ -16,7 +16,7 @@ Run offline security checks on a design
 
 Run offline pre-deploy security analysis on a local Meshery design file without connecting to Meshery Server or a Kubernetes cluster.
 
-Currently runs rule SEC-RBAC-001 (wildcard RBAC permissions on Roles and ClusterRoles).
+Runs the pre-deploy security rules in server/policies/security (currently SEC-RBAC-001 and SEC-NET-001).
 
 Exits 0 when no findings are reported and non-zero when one or more findings are detected or the command fails.
 

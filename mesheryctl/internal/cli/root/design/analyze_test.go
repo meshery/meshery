@@ -17,12 +17,14 @@ package design
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
 
 	"github.com/ghodss/yaml"
 	"github.com/meshery/meshery/mesheryctl/internal/cli/pkg/display"
+	"github.com/meshery/meshery/mesheryctl/pkg/utils"
 	"github.com/meshery/meshery/server/policies/security"
 	meshkiterrors "github.com/meshery/meshkit/errors"
 	"github.com/stretchr/testify/assert"
@@ -159,7 +161,7 @@ func TestDesignAnalyzeWildcardFindings(t *testing.T) {
 	t.Run("table format", func(t *testing.T) {
 		out, err := runAnalyzeCmd(t, path, "table")
 		require.Error(t, err)
-		assert.Equal(t, ErrDesignAnalysisFindingsCode, meshkiterrors.GetCode(err))
+		utils.AssertMeshkitErrorsEqual(t, err, ErrDesignAnalysisFindings(1))
 		assert.Contains(t, out, "RULE")
 		assert.Contains(t, out, "SEC-RBAC-001")
 		assert.Contains(t, out, "critical")
@@ -172,7 +174,7 @@ func TestDesignAnalyzeWildcardFindings(t *testing.T) {
 	t.Run("json format", func(t *testing.T) {
 		out, err := runAnalyzeCmd(t, path, "json")
 		require.Error(t, err)
-		assert.Equal(t, ErrDesignAnalysisFindingsCode, meshkiterrors.GetCode(err))
+		utils.AssertMeshkitErrorsEqual(t, err, ErrDesignAnalysisFindings(1))
 		var report security.Report
 		require.NoError(t, json.Unmarshal([]byte(out), &report))
 		assert.Equal(t, "wildcard-rbac-demo", report.DesignName)
@@ -181,10 +183,20 @@ func TestDesignAnalyzeWildcardFindings(t *testing.T) {
 		assert.Equal(t, security.SeverityCritical, report.Findings[0].Severity)
 	})
 
+	t.Run("uppercase and padded json format", func(t *testing.T) {
+		out, err := runAnalyzeCmd(t, path, " JSON ")
+		require.Error(t, err)
+		utils.AssertMeshkitErrorsEqual(t, err, ErrDesignAnalysisFindings(1))
+		var report security.Report
+		require.NoError(t, json.Unmarshal([]byte(out), &report))
+		assert.Equal(t, "wildcard-rbac-demo", report.DesignName)
+		require.Len(t, report.Findings, 1)
+	})
+
 	t.Run("yaml format", func(t *testing.T) {
 		out, err := runAnalyzeCmd(t, path, "yaml")
 		require.Error(t, err)
-		assert.Equal(t, ErrDesignAnalysisFindingsCode, meshkiterrors.GetCode(err))
+		utils.AssertMeshkitErrorsEqual(t, err, ErrDesignAnalysisFindings(1))
 		var report security.Report
 		require.NoError(t, yaml.Unmarshal([]byte(out), &report))
 		assert.Equal(t, "wildcard-rbac-demo", report.DesignName)
@@ -225,18 +237,19 @@ func TestDesignAnalyzeRejectsInvalidInputs(t *testing.T) {
 		content  string
 		format   string
 		wantCode string
+		wantErr  error
 	}{
 		{
-			name:     "empty file",
-			content:  "",
-			format:   "table",
-			wantCode: ErrInvalidDesignFileCode,
+			name:    "empty file",
+			content: "",
+			format:  "table",
+			wantErr: ErrInvalidDesignFile(errors.New("design file is empty")),
 		},
 		{
-			name:     "whitespace-only file",
-			content:  "   \n\t\n",
-			format:   "table",
-			wantCode: ErrInvalidDesignFileCode,
+			name:    "whitespace-only file",
+			content: "   \n\t\n",
+			format:  "table",
+			wantErr: ErrInvalidDesignFile(errors.New("design file is empty")),
 		},
 		{
 			name:     "invalid yaml",
@@ -245,10 +258,47 @@ func TestDesignAnalyzeRejectsInvalidInputs(t *testing.T) {
 			wantCode: ErrParseDesignFileCode,
 		},
 		{
-			name:     "zero components",
-			content:  "name: empty\nschemaVersion: designs.meshery.io/v1beta3\ncomponents: []\n",
+			name:    "zero components",
+			content: "name: empty\nschemaVersion: designs.meshery.io/v1beta3\ncomponents: []\n",
+			format:  "table",
+			wantErr: ErrInvalidDesignFile(errors.New("design contains no components; expected a Meshery design file with at least one component")),
+		},
+		{
+			name:    "nil-only components",
+			content: "name: nil-only\nschemaVersion: designs.meshery.io/v1beta3\ncomponents:\n  - null\n",
+			format:  "table",
+			wantErr: ErrInvalidDesignFile(errors.New("design contains no components; expected a Meshery design file with at least one component")),
+		},
+		{
+			name: "annotation-only components",
+			content: `name: annotations-only
+schemaVersion: designs.meshery.io/v1beta3
+components:
+  - id: 22222222-2222-4222-8222-222222222222
+    schemaVersion: components.meshery.io/v1beta1
+    version: v1.0.0
+    displayName: note
+    component:
+      kind: Annotation
+      version: core.meshery.io/v1alpha1
+    metadata:
+      isAnnotation: true
+    configuration: {}
+`,
+			format:  "table",
+			wantErr: ErrInvalidDesignFile(errors.New("design contains no components; expected a Meshery design file with at least one component")),
+		},
+		{
+			name:     "multiple yaml documents",
+			content:  cleanDesignYAML + "\n---\n" + wildcardDesignYAML,
 			format:   "table",
-			wantCode: ErrInvalidDesignFileCode,
+			wantCode: ErrParseDesignFileCode,
+		},
+		{
+			name:     "trailing invalid yaml after document separator",
+			content:  cleanDesignYAML + "\n---\ncomponents: [unterminated\n",
+			format:   "table",
+			wantCode: ErrParseDesignFileCode,
 		},
 		{
 			name: "raw kubernetes manifest",
@@ -261,14 +311,15 @@ spec:
     - name: nginx
       image: nginx:latest
 `,
-			format:   "table",
-			wantCode: ErrInvalidDesignFileCode,
+			format:  "table",
+			wantErr: ErrInvalidDesignFile(errors.New("design contains no components; expected a Meshery design file with at least one component")),
 		},
 		{
 			name:     "unsupported output format",
 			content:  cleanDesignYAML,
 			format:   "sarif",
 			wantCode: display.ErrUnsupportedFormatCode,
+			wantErr:  errAnalyzeUnsupportedFormat("sarif"),
 		},
 	}
 
@@ -277,14 +328,24 @@ spec:
 			path := writeTempDesign(t, "input.yaml", tc.content)
 			_, err := runAnalyzeCmd(t, path, tc.format)
 			require.Error(t, err)
-			assert.Equal(t, tc.wantCode, meshkiterrors.GetCode(err))
+			if tc.wantCode != "" {
+				assert.Equal(t, tc.wantCode, meshkiterrors.GetCode(err))
+			}
+			if tc.wantErr != nil {
+				utils.AssertMeshkitErrorsEqual(t, err, tc.wantErr)
+				if tc.format == "sarif" {
+					assert.Contains(t, err.Error(), "'table', 'json', or 'yaml'")
+				}
+			}
 		})
 	}
 
 	t.Run("missing file flag", func(t *testing.T) {
 		_, err := runAnalyzeCmd(t, "", "table")
 		require.Error(t, err)
-		assert.Equal(t, ErrDesignFileNotProvidedCode, meshkiterrors.GetCode(err))
+		utils.AssertMeshkitErrorsEqual(t, err, errAnalyzeFileNotProvided())
+		assert.Contains(t, err.Error(), "mesheryctl design analyze")
+		assert.NotContains(t, err.Error(), "design import")
 	})
 
 	t.Run("unexpected positional argument", func(t *testing.T) {
@@ -293,13 +354,26 @@ spec:
 	})
 }
 
+type failingWriter struct {
+	err error
+}
+
+func (w failingWriter) Write(_ []byte) (int, error) {
+	return 0, w.err
+}
+
+func TestRenderAnalysisReportWrapsTableWriteError(t *testing.T) {
+	writeErr := errors.New("broken pipe")
+	err := renderAnalysisReport(failingWriter{err: writeErr}, "table", security.Report{})
+	require.Error(t, err)
+	utils.AssertMeshkitErrorsEqual(t, err, utils.ErrTableRender(writeErr))
+}
+
 func TestDesignCmdExecuteAnalyzeJSON(t *testing.T) {
 	path := writeTempDesign(t, "wildcard.yaml", wildcardDesignYAML)
 	prev := designAnalyzeFlagsProvided
-	prevSilence := analyzeDesignCmd.SilenceUsage
 	t.Cleanup(func() {
 		designAnalyzeFlagsProvided = prev
-		analyzeDesignCmd.SilenceUsage = prevSilence
 		DesignCmd.SetArgs(nil)
 		DesignCmd.SetOut(nil)
 		DesignCmd.SetErr(nil)
@@ -312,7 +386,7 @@ func TestDesignCmdExecuteAnalyzeJSON(t *testing.T) {
 
 	err := DesignCmd.Execute()
 	require.Error(t, err)
-	assert.Equal(t, ErrDesignAnalysisFindingsCode, meshkiterrors.GetCode(err))
+	utils.AssertMeshkitErrorsEqual(t, err, ErrDesignAnalysisFindings(1))
 
 	var report security.Report
 	require.NoError(t, json.Unmarshal(stdout.Bytes(), &report))

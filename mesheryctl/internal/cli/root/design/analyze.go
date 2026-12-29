@@ -15,6 +15,7 @@
 package design
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"io"
@@ -25,7 +26,10 @@ import (
 	"github.com/meshery/meshery/mesheryctl/internal/cli/pkg/display"
 	"github.com/meshery/meshery/mesheryctl/pkg/utils"
 	"github.com/meshery/meshery/server/policies/security"
+	meshkiterrors "github.com/meshery/meshkit/errors"
+	"github.com/meshery/schemas/models/v1beta2/component"
 	"github.com/spf13/cobra"
+	"gopkg.in/yaml.v3"
 )
 
 type cmdDesignAnalyzeFlags struct {
@@ -36,11 +40,12 @@ type cmdDesignAnalyzeFlags struct {
 var designAnalyzeFlagsProvided cmdDesignAnalyzeFlags
 
 var analyzeDesignCmd = &cobra.Command{
-	Use:   "analyze",
-	Short: "Run offline security checks on a design",
+	SilenceUsage: true,
+	Use:          "analyze",
+	Short:        "Run offline security checks on a design",
 	Long: `Run offline pre-deploy security analysis on a local Meshery design file without connecting to Meshery Server or a Kubernetes cluster.
 
-Currently runs rule SEC-RBAC-001 (wildcard RBAC permissions on Roles and ClusterRoles).
+Runs the pre-deploy security rules in server/policies/security (currently SEC-RBAC-001 and SEC-NET-001).
 
 Exits 0 when no findings are reported and non-zero when one or more findings are detected or the command fails.
 
@@ -62,17 +67,19 @@ mesheryctl design analyze -f ./my-design.yaml -o yaml
 		return nil
 	},
 	PreRunE: func(_ *cobra.Command, _ []string) error {
-		format := strings.ToLower(strings.TrimSpace(designAnalyzeFlagsProvided.OutputFormat))
+		format := normalizeAnalyzeOutputFormat(designAnalyzeFlagsProvided.OutputFormat)
 		if format == "table" {
 			return nil
 		}
-		_, err := (&display.OutputFormatterFactory[security.Report]{}).New(designAnalyzeFlagsProvided.OutputFormat, security.Report{})
-		return err
+		if _, err := (&display.OutputFormatterFactory[security.Report]{}).New(format, security.Report{}); err != nil {
+			return errAnalyzeUnsupportedFormat(format)
+		}
+		return nil
 	},
 	RunE: func(cmd *cobra.Command, _ []string) error {
 		filePath := strings.TrimSpace(designAnalyzeFlagsProvided.File)
 		if filePath == "" {
-			return ErrDesignFileNotProvided()
+			return errAnalyzeFileNotProvided()
 		}
 
 		raw, err := os.ReadFile(filePath)
@@ -82,12 +89,15 @@ mesheryctl design analyze -f ./my-design.yaml -o yaml
 		if strings.TrimSpace(string(raw)) == "" {
 			return ErrInvalidDesignFile(errors.New("design file is empty"))
 		}
+		if err := ensureSingleYAMLDocument(raw); err != nil {
+			return ErrParseDesignFile(err)
+		}
 
 		pf, err := parsePatternForDeploy(string(raw))
 		if err != nil {
 			return ErrParseDesignFile(err)
 		}
-		if pf == nil || len(pf.Components) == 0 {
+		if pf == nil || !hasAnalyzableComponent(pf.Components) {
 			return ErrInvalidDesignFile(errors.New("design contains no components; expected a Meshery design file with at least one component"))
 		}
 
@@ -97,23 +107,29 @@ mesheryctl design analyze -f ./my-design.yaml -o yaml
 		}
 
 		if len(report.Findings) > 0 {
-			cmd.SilenceUsage = true
 			return ErrDesignAnalysisFindings(len(report.Findings))
 		}
 		return nil
 	},
 }
 
+func normalizeAnalyzeOutputFormat(raw string) string {
+	return strings.ToLower(strings.TrimSpace(raw))
+}
+
 func renderAnalysisReport(out io.Writer, format string, report security.Report) error {
-	switch strings.ToLower(strings.TrimSpace(format)) {
+	normalized := normalizeAnalyzeOutputFormat(format)
+	switch normalized {
 	case "table":
 		if len(report.Findings) == 0 {
-			_, err := fmt.Fprintln(out, "No security findings.")
-			return err
+			if _, err := fmt.Fprintln(out, "No security findings."); err != nil {
+				return utils.ErrTableRender(err)
+			}
+			return nil
 		}
 		tw := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
 		if _, err := fmt.Fprintln(tw, "RULE\tSEVERITY\tSCOPE\tBLAST RADIUS\tPATH"); err != nil {
-			return err
+			return utils.ErrTableRender(err)
 		}
 		seenRem := make(map[string]bool)
 		var remediations []struct {
@@ -126,7 +142,7 @@ func renderAnalysisReport(out io.Writer, format string, report security.Report) 
 				path = strings.Join(f.ComponentIDs, ", ")
 			}
 			if _, err := fmt.Fprintf(tw, "%s\t%s\t%s\t%d\t%s\n", f.RuleID, f.Severity, f.Scope, f.BlastRadius, path); err != nil {
-				return err
+				return utils.ErrTableRender(err)
 			}
 			if f.Remediation != "" {
 				key := f.RuleID + "\x00" + f.Remediation
@@ -140,26 +156,77 @@ func renderAnalysisReport(out io.Writer, format string, report security.Report) 
 			}
 		}
 		if err := tw.Flush(); err != nil {
-			return err
+			return utils.ErrTableRender(err)
 		}
 		if len(remediations) > 0 {
 			if _, err := fmt.Fprintln(out, "\nRemediations:"); err != nil {
-				return err
+				return utils.ErrTableRender(err)
 			}
 			for _, r := range remediations {
 				if _, err := fmt.Fprintf(out, "- %s: %s\n", r.ruleID, r.text); err != nil {
-					return err
+					return utils.ErrTableRender(err)
 				}
 			}
 		}
 		return nil
 	default:
-		formatter, err := (&display.OutputFormatterFactory[security.Report]{}).New(format, report)
+		formatter, err := (&display.OutputFormatterFactory[security.Report]{}).New(normalized, report)
 		if err != nil {
-			return err
+			return errAnalyzeUnsupportedFormat(normalized)
 		}
 		return formatter.WithOutput(out).Display()
 	}
+}
+
+func ensureSingleYAMLDocument(raw []byte) error {
+	dec := yaml.NewDecoder(bytes.NewReader(raw))
+	var first yaml.Node
+	if err := dec.Decode(&first); err != nil {
+		if errors.Is(err, io.EOF) {
+			return errors.New("design file is empty")
+		}
+		return err
+	}
+	var extra yaml.Node
+	if err := dec.Decode(&extra); err != nil {
+		if errors.Is(err, io.EOF) {
+			return nil
+		}
+		return fmt.Errorf("unexpected trailing YAML content: %w", err)
+	}
+	return errors.New("multiple YAML documents are not supported; provide a single Meshery design document")
+}
+
+func hasAnalyzableComponent(components []*component.ComponentDefinition) bool {
+	for _, c := range components {
+		if c != nil && !c.Metadata.IsAnnotation {
+			return true
+		}
+	}
+	return false
+}
+
+func errAnalyzeFileNotProvided() error {
+	err := ErrDesignFileNotProvided()
+	var mErr *meshkiterrors.Error
+	if errors.As(err, &mErr) {
+		mErr.LongDescription = []string{"Local design file path isn't specified"}
+		mErr.ProbableCause = []string{"The '-f' flag is missing or empty in the 'mesheryctl design analyze' command"}
+		mErr.SuggestedRemediation = []string{
+			"Provide the path to a local Meshery design file using the '-f' flag.",
+			"Usage: mesheryctl design analyze -f <design> [-o table|json|yaml]\nExample: mesheryctl design analyze -f ./my-design.yaml",
+		}
+	}
+	return err
+}
+
+func errAnalyzeUnsupportedFormat(format string) error {
+	err := display.ErrUnsupportedFormat(format)
+	var mErr *meshkiterrors.Error
+	if errors.As(err, &mErr) {
+		mErr.SuggestedRemediation = []string{"Specify a supported output format. Choices are 'table', 'json', or 'yaml'."}
+	}
+	return err
 }
 
 func init() {
