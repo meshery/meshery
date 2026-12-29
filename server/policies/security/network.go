@@ -157,10 +157,9 @@ func policyRestrictsIngress(spec map[string]interface{}) bool {
 		return true
 	}
 	for _, item := range rules {
-		r := asMap(item)
-		ports := asSlice(r["ports"])
-		from := asSlice(r["from"])
-		if len(ports) == 0 && len(from) == 0 {
+		// In Kubernetes, an ingress rule with empty or omitted from allows every source
+		// on the listed ports (or all ports when ports is empty).
+		if len(asSlice(asMap(item)["from"])) == 0 {
 			return false
 		}
 	}

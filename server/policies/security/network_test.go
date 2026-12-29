@@ -163,9 +163,61 @@ func TestAnalyze_NetworkExposureAndPolicyTypes(t *testing.T) {
 			wantPath: []string{"Service/web-svc", "Deployment/web"},
 		},
 		{
-			name: "matchExpressions protects matching workload",
+			name: "ports-only ingress rule does not restrict sources",
 			comps: []*component.ComponentDefinition{
 				webWorkload(wID, "prod"), webService(sID, "prod", "LoadBalancer"),
+				makeComp(npID, "NetworkPolicy", "ports-only", map[string]interface{}{
+					"metadata": map[string]interface{}{"name": "ports-only", "namespace": "prod"},
+					"spec": map[string]interface{}{
+						"podSelector": map[string]interface{}{"matchLabels": map[string]interface{}{"app": "web"}},
+						"policyTypes": []interface{}{"Ingress"},
+						"ingress":     []interface{}{map[string]interface{}{"ports": []interface{}{map[string]interface{}{"port": 8080}}}},
+					},
+				}, false),
+			},
+			wantPath: []string{"Service/web-svc", "Deployment/web"},
+		},
+		{
+			name: "ports-only protocol wildcard overrides deny-all policy",
+			comps: []*component.ComponentDefinition{
+				webWorkload(wID, "prod"), webService(sID, "prod", "LoadBalancer"),
+				makeComp(npID, "NetworkPolicy", "deny-all", map[string]interface{}{
+					"metadata": map[string]interface{}{"name": "deny-all", "namespace": "prod"},
+					"spec":     map[string]interface{}{"podSelector": map[string]interface{}{}, "policyTypes": []interface{}{"Ingress"}},
+				}, false),
+				makeComp(np2ID, "NetworkPolicy", "proto-wildcard", map[string]interface{}{
+					"metadata": map[string]interface{}{"name": "proto-wildcard", "namespace": "prod"},
+					"spec": map[string]interface{}{
+						"podSelector": map[string]interface{}{"matchLabels": map[string]interface{}{"app": "web"}},
+						"policyTypes": []interface{}{"Ingress"},
+						"ingress": []interface{}{map[string]interface{}{
+							"ports": []interface{}{
+								map[string]interface{}{"protocol": "TCP"},
+								map[string]interface{}{"protocol": "UDP"},
+								map[string]interface{}{"protocol": "SCTP"},
+							},
+						}},
+					},
+				}, false),
+			},
+			wantPath: []string{"Service/web-svc", "Deployment/web"},
+		},
+		{
+			name: "matchExpressions protects matching workload and flags non-matching workload",
+			comps: []*component.ComponentDefinition{
+				webWorkload(wID, "prod"), webService(sID, "prod", "LoadBalancer"),
+				makeComp("00000000-0000-4000-8000-000000000106", "Deployment", "backend", map[string]interface{}{
+					"metadata": map[string]interface{}{"name": "backend", "namespace": "prod"},
+					"spec": map[string]interface{}{
+						"template": map[string]interface{}{
+							"metadata": map[string]interface{}{"labels": map[string]interface{}{"app": "backend", "tier": "backend"}},
+						},
+					},
+				}, false),
+				makeComp("00000000-0000-4000-8000-000000000107", "Service", "backend-svc", map[string]interface{}{
+					"metadata": map[string]interface{}{"name": "backend-svc", "namespace": "prod"},
+					"spec":     map[string]interface{}{"type": "LoadBalancer", "selector": map[string]interface{}{"app": "backend"}},
+				}, false),
 				makeComp(npID, "NetworkPolicy", "expr-allow", map[string]interface{}{
 					"metadata": map[string]interface{}{"name": "expr-allow", "namespace": "prod"},
 					"spec": map[string]interface{}{
@@ -174,10 +226,14 @@ func TestAnalyze_NetworkExposureAndPolicyTypes(t *testing.T) {
 								map[string]interface{}{"key": "tier", "operator": "In", "values": []interface{}{"frontend", "edge"}},
 							},
 						},
-						"ingress": []interface{}{map[string]interface{}{"ports": []interface{}{map[string]interface{}{"port": 443}}}},
+						"ingress": []interface{}{map[string]interface{}{
+							"from":  []interface{}{map[string]interface{}{"podSelector": map[string]interface{}{"matchLabels": map[string]interface{}{"role": "ingress"}}}},
+							"ports": []interface{}{map[string]interface{}{"port": 443}},
+						}},
 					},
 				}, false),
 			},
+			wantPath: []string{"Service/backend-svc", "Deployment/backend"},
 		},
 		{
 			name: "annotation-only Ingress is ignored",
