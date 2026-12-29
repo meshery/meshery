@@ -127,7 +127,7 @@ mesheryctl model import --file [path-to-csv-directory]
 		// if directory doesn't have CSVs, then process it as a meshery model
 		info, err := os.Stat(path)
 		if err != nil {
-			return models.ErrFolderStat(err, path)
+			return utils.ErrFileRead(err)
 		}
 
 		var tarData []byte

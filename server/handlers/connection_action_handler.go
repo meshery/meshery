@@ -69,14 +69,12 @@ func (h *Handler) PerformConnectionAction(w http.ResponseWriter, req *http.Reque
 
 	switch actionReq.Action {
 	case schemasConnection.SetMeshsyncMode:
-		if provider == nil {
-			writeJSONError(w, "provider not initialized", http.StatusInternalServerError)
+		if !h.requireProvider(w, provider) {
 			return
 		}
 		h.setMeshsyncDeploymentModeAction(w, req, connectionID, actionReq, user, provider)
 	case flushMeshsyncAction:
-		if provider == nil {
-			writeJSONError(w, "provider not initialized", http.StatusInternalServerError)
+		if !h.requireProvider(w, provider) {
 			return
 		}
 		h.flushMeshsyncAction(w, req, connectionID, user, provider)
@@ -234,6 +232,20 @@ func (h *Handler) setMeshsyncDeploymentModeAction(
 		}).Build()
 		h.persistAndPublish(provider, token, userID, event)
 		h.log.Info(description)
+
+		// Embedded MeshSync was started with the saved settings. In operator
+		// mode they still have to be written to the cluster. Settings may have
+		// been saved while the mode switch ran, so read the connection again.
+		if newMode == connections.MeshsyncDeploymentModeOperator {
+			if current, _, err := provider.GetConnectionByID(token, connectionID); err != nil {
+				h.log.Warnf("controllers config: could not re-read connection %s after the mode switch: %v", connectionID, err)
+			} else if current != nil {
+				metadata = current.Metadata
+			}
+			h.applyControllersConfigToConnection(detachedCtx, connectionID, metadata, token, userID, provider, func() *events.EventBuilder {
+				return events.NewEvent().ActedUpon(connectionID).FromOwner(userID).FromSystem(*h.SystemID).WithCategory("connection").WithAction("update")
+			})
+		}
 	}()
 
 	writeJSONMessage(w, updated, http.StatusOK)
@@ -406,6 +418,9 @@ func (h *Handler) reconcileMeshsyncDeploymentMode(ctx context.Context, connectio
 	if machineCtx == nil || machineCtx.MesheryCtrlsHelper == nil {
 		return false, ErrMeshsyncReconcile(fmt.Sprintf("machine context or controllers helper is nil for connection %s", connectionID))
 	}
+
+	// A retry left from the previous mode must not write to the cluster anymore.
+	machineCtx.StopControllersConfigRetry()
 
 	ctrlHelper := machineCtx.MesheryCtrlsHelper
 	connected, err := machineCtx.WithConnectedK8sContext(func(k8sCtx models.K8sContext) error {

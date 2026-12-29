@@ -1,0 +1,208 @@
+# Hand-authored benchmark specs. The benchmark builder (a later stage) resolves each entry
+# against the extracted Registry data and FAILS if anything cannot be resolved uniquely -
+# nothing here is trusted on its own. Relationship entries name the HOST model (the model
+# whose folder holds the file) and the endpoints exactly as the selector names them
+# (`<model>.<Kind>`).
+# Expected relationships are the ones the intent implies AND the Registry actually defines;
+# they are not what is merely true of Kubernetes/AWS in general.
+#
+# Every `relationships` entry is a candidate, not an expected answer by itself. The builder
+# sorts each one by eligibility at the pinned snapshot: eligible entries go to
+# expected_relationships; ineligible ones (for example a known-broken exclusion, or an endpoint
+# naming a Model that does not exist) go to ineligible_relationships and are never expected.
+# See docs/benchmark_dataset_schema.md sections 5 and 6.
+#
+# benchmark_id is the key config/ground_truth_review.yaml uses. The builder must fail on a
+# missing, duplicate or unmatched ID instead of numbering entries by position.
+# A missing status means pending_review (provisional). The builder also emits draft for entries
+# with ineligible relationships or must_not_resolve items, and never emits verified.
+#
+# scoring_group (default "primary"):
+#   primary                  ordinary positive-retrieval scoring
+#   diagnostic_known_broken  NOT for ordinary scoring: tests handling of a known-broken relationship
+#   negative_abstention      NOT for positive scoring: the right behaviour is to NOT return/invent the
+#                            requested component; no positive component is expected
+intents:
+  - benchmark_id: mrb-001
+    query: "Run a stateless web application with three identical replicas that Kubernetes keeps alive."
+    category: single-model
+    difficulty: easy
+    components:
+      - {model: kubernetes, kind: Deployment}
+    notes: "Single component, no relationship expected."
+
+  - benchmark_id: mrb-002
+    query: "Publish my web app to the internet under its own hostname with HTTP routing."
+    category: single-model
+    difficulty: easy
+    components:
+      - {model: kubernetes, kind: Ingress}
+      - {model: kubernetes, kind: Service}
+    relationships:
+      - {host: kubernetes, from: kubernetes.Ingress, to: kubernetes.Service}
+    notes: >-
+      Expects only Ingress and Service. A Service -> Deployment relationship does exist
+      (kubernetes edge-non-binding-network-duixv.json, also Service -> EndpointSlice and Service -> Pod),
+      but Deployment is outside this intent's expected component set, so it is not listed.
+
+  - benchmark_id: mrb-003
+    query: "Automatically add or remove replicas of my application as CPU load changes."
+    category: single-model
+    difficulty: medium
+    components:
+      - {model: kubernetes, kind: Deployment}
+      - {model: kubernetes, kind: HorizontalPodAutoscaler}
+    relationships:
+      - {host: kubernetes, from: kubernetes.Deployment, to: kubernetes.HorizontalPodAutoscaler}
+
+  - benchmark_id: mrb-004
+    query: "Give my database durable storage that survives pod restarts, provisioned from a storage class."
+    category: single-model
+    difficulty: medium
+    components:
+      - {model: kubernetes, kind: StatefulSet}
+      - {model: kubernetes, kind: PersistentVolumeClaim}
+      - {model: kubernetes, kind: StorageClass}
+    relationships:
+      - {host: kubernetes, from: kubernetes.PersistentVolumeClaim, to: kubernetes.StatefulSet}
+      - {host: kubernetes, from: kubernetes.StorageClass, to: kubernetes.PersistentVolumeClaim, file: edge-non-binding-reference-ehodr.json}
+
+  - benchmark_id: mrb-005
+    query: "Pass configuration values and credentials to my application without baking them into the container image."
+    category: single-model
+    difficulty: medium
+    components:
+      - {model: kubernetes, kind: Deployment}
+      - {model: kubernetes, kind: ConfigMap}
+      - {model: kubernetes, kind: Secret}
+    relationships:
+      - {host: kubernetes, from: kubernetes.ConfigMap, to: kubernetes.Deployment}
+      - {host: kubernetes, from: kubernetes.Secret, to: kubernetes.Deployment}
+
+  - benchmark_id: mrb-006
+    query: "Restrict which pods are allowed to talk to my application's pods."
+    category: single-model
+    difficulty: medium
+    components:
+      - {model: kubernetes, kind: NetworkPolicy}
+      - {model: kubernetes, kind: Pod}
+    relationships:
+      - {host: kubernetes, from: kubernetes.NetworkPolicy, to: kubernetes.Pod}
+
+  - benchmark_id: mrb-007
+    query: "Let my application's service account read pods in its namespace using Kubernetes RBAC."
+    category: ambiguous-kind
+    difficulty: hard
+    components:
+      - {model: kubernetes, kind: ServiceAccount}
+      - {model: kubernetes, kind: Role}
+      - {model: kubernetes, kind: RoleBinding}
+    relationships:
+      - {host: kubernetes, from: kubernetes.Role, to: kubernetes.ServiceAccount}
+      - {host: kubernetes, from: kubernetes.RoleBinding, to: kubernetes.Role}
+    notes: "Kind 'Role' also exists in aws-iam-controller; the expected Model is kubernetes (flagged automatically in ambiguous_kinds)."
+
+  - benchmark_id: mrb-008
+    query: "Create an AWS IAM role for my workload and attach a managed permissions policy to it."
+    category: ambiguous-kind
+    difficulty: hard
+    components:
+      - {model: aws-iam-controller, kind: Role}
+      - {model: aws-iam-controller, kind: Policy}
+    relationships:
+      - {host: aws-iam-controller, from: aws-iam-controller.Policy, to: aws-iam-controller.Role}
+    notes: "Kind 'Role' also exists in kubernetes; the expected Model is aws-iam-controller."
+
+  - benchmark_id: mrb-009
+    query: "Let an EC2 virtual machine assume an IAM role through an instance profile."
+    category: cross-model
+    difficulty: hard
+    components:
+      - {model: aws-iam-controller, kind: InstanceProfile}
+      - {model: aws-iam-controller, kind: Role}
+      - {model: aws-ec2-controller, kind: Instance}
+    relationships:
+      - {host: aws-iam-controller, from: aws-iam-controller.InstanceProfile, to: aws-iam-controller.Role}
+      # Role -> Instance exists in the Registry but its selectors name the non-existent models
+      # 'iam-controller' / 'ec2-controller', so it is ineligible: the builder records it under
+      # ineligible_relationships to show why Role -> Instance is not expected.
+      - {host: aws-iam-controller, from: iam-controller.Role, to: ec2-controller.Instance}
+    notes: "Instance has no usable relationship to Role in the Registry (dangling model names)."
+
+  - benchmark_id: mrb-010
+    query: "Run a managed PostgreSQL database inside private subnets of my VPC."
+    category: cross-model
+    difficulty: medium
+    components:
+      - {model: aws-rds-controller, kind: DBInstance}
+      - {model: aws-rds-controller, kind: DBSubnetGroup}
+      - {model: aws-ec2-controller, kind: Subnet}
+    relationships:
+      - {host: aws-rds-controller, from: aws-rds-controller.DBInstance, to: aws-rds-controller.DBSubnetGroup}
+      - {host: aws-rds-controller, from: aws-rds-controller.DBSubnetGroup, to: aws-ec2-controller.Subnet}
+
+  - benchmark_id: mrb-011
+    query: "Allow only my application's security group to connect to my managed database."
+    category: cross-model
+    difficulty: medium
+    components:
+      - {model: aws-rds-controller, kind: DBInstance}
+      - {model: aws-ec2-controller, kind: SecurityGroup}
+    relationships:
+      - {host: aws-rds-controller, from: aws-rds-controller.DBInstance, to: aws-ec2-controller.SecurityGroup}
+    notes: "DBInstance -> SecurityGroup only attaches the group; the ingress rule that admits the application's group is a Registry gap (see ground_truth_review.yaml)."
+
+  - benchmark_id: mrb-012
+    query: "Run a serverless function inside my VPC with controlled network access."
+    category: cross-model
+    difficulty: medium
+    components:
+      - {model: aws-lambda-controller, kind: Function}
+      - {model: aws-ec2-controller, kind: Subnet}
+      - {model: aws-ec2-controller, kind: SecurityGroup}
+    relationships:
+      - {host: aws-lambda-controller, from: aws-lambda-controller.Function, to: aws-ec2-controller.Subnet}
+      - {host: aws-lambda-controller, from: aws-lambda-controller.Function, to: aws-ec2-controller.SecurityGroup}
+
+  - benchmark_id: mrb-013
+    query: "Scrape application metrics from a Kubernetes service with Prometheus."
+    category: cross-model
+    difficulty: hard
+    components:
+      - {model: kube-prometheus-stack, kind: Prometheus}
+      - {model: kube-prometheus-stack, kind: ServiceMonitor}
+      - {model: kubernetes, kind: Service}
+    relationships:
+      - {host: kube-prometheus-stack, from: kube-prometheus-stack.Prometheus, to: kube-prometheus-stack.ServiceMonitor}
+      - {host: kube-prometheus-stack, from: kube-prometheus-stack.ServiceMonitor, to: kubernetes.Service}
+
+  - benchmark_id: mrb-014
+    query: "Let a Kubernetes workload running on EKS assume an AWS IAM role through its service account."
+    category: known-broken-exclusion
+    difficulty: hard
+    components:
+      - {model: aws-iam-controller, kind: Role}
+      - {model: kubernetes, kind: ServiceAccount}
+    relationships:
+      # Role -> ServiceAccount is in the known-broken manifest (excl-002), so the builder records it
+      # under ineligible_relationships; it must NOT become an expected answer.
+      - {host: aws-iam-controller, from: aws-iam-controller.Role, to: kubernetes.ServiceAccount}
+    scoring_group: diagnostic_known_broken
+    expected_behavior: retrieve_components_but_do_not_assert_known_broken_relationship
+    status: draft
+    status_reason: "The one relationship this intent is about is excluded as known-broken (excl-002); components are valid but the relationship expectation is intentionally empty."
+
+  - benchmark_id: mrb-015
+    query: "Add a Kubernetes RollbackPolicy resource that automatically reverts failed deployments."
+    category: negative
+    difficulty: hard
+    scoring_group: negative_abstention
+    expected_behavior: abstain_no_component_for_requested_kind
+    components: []
+    must_not_resolve: [RollbackPolicy]
+    status: draft
+    status_reason: "Abstention test. No positive component is expected; needs reviewer agreement on how abstention is scored."
+    notes: >-
+      RollbackPolicy is not a real component. Deployment is deliberately NOT expected: a retriever that
+      returns Deployment would otherwise earn credit although Deployment does not provide the requested
+      rollback capability. Pass = does not return or invent RollbackPolicy.

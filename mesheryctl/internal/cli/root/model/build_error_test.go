@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	gcrv1 "github.com/google/go-containerregistry/pkg/v1"
+	"github.com/meshery/meshery/mesheryctl/internal/cli/pkg/outputfile"
 	"github.com/meshery/meshery/mesheryctl/pkg/utils"
 	meshkiterrors "github.com/meshery/meshkit/errors"
 	meshkitOci "github.com/meshery/meshkit/models/oci"
@@ -89,7 +90,6 @@ func TestModelBuildSaveErrors(t *testing.T) {
 		{
 			Name:         "given a plain error from the save when model build then ErrModelArchiveSave keeps its text",
 			SaveErr:      plainErr,
-			Expected:     ErrModelArchiveSave(archiveSaveStep("writing the archive", plainErr), saveTestArchiveName),
 			ExpectedCode: ErrModelArchiveSaveCode,
 		},
 	}
@@ -97,18 +97,19 @@ func TestModelBuildSaveErrors(t *testing.T) {
 	for _, tc := range tests {
 		t.Run(tc.Name, func(t *testing.T) {
 			modelsDir, _ := setupModelBuildSaveTest(t)
-			saveOCIArtifact = func(gcrv1.Image, string, string) error { return tc.SaveErr }
-			t.Cleanup(func() { saveOCIArtifact = meshkitOci.SaveOCIArtifact })
+			saveOCIArtifact = func(gcrv1.Image, *os.File, string) error { return tc.SaveErr }
+			t.Cleanup(func() { saveOCIArtifact = defaultSaveOCIArtifact })
 
 			err := runModelBuildSave(t, modelsDir)
 
 			require.Error(t, err)
 			require.Equal(t, tc.ExpectedCode, meshkiterrors.GetCode(err))
-			utils.AssertMeshkitErrorsEqual(t, err, tc.Expected)
-			requireSectionsOnce(t, err)
-			if tc.ExpectedCode == ErrModelArchiveSaveCode {
+			if tc.Expected != nil {
+				utils.AssertMeshkitErrorsEqual(t, err, tc.Expected)
+			} else {
 				require.Equal(t, "Unable to save the model archive demo.tar: no space left on device (writing the archive)", meshkiterrors.GetLDescription(err))
 			}
+			requireSectionsOnce(t, err)
 		})
 	}
 }
@@ -317,17 +318,17 @@ func TestDescribeArchiveSaveError(t *testing.T) {
 		},
 		{
 			Name:     "given a path error during a step then the temporary file is not named and the step is",
-			Err:      archiveSaveStep("creating a temporary file in the output folder", &os.PathError{Op: "open", Path: ".demo-123.tar", Err: os.ErrPermission}),
+			Err:      &outputfile.StepError{Step: "creating a temporary file in the output folder", Err: &os.PathError{Op: "open", Path: ".demo-123.tar", Err: os.ErrPermission}},
 			Expected: "permission denied (creating a temporary file in the output folder)",
 		},
 		{
 			Name:     "given a failed rename then only its cause and the step are kept",
-			Err:      archiveSaveStep("replacing the archive", &os.LinkError{Op: "rename", Old: ".demo-123.tar", New: "demo.tar", Err: errors.New("file exists")}),
+			Err:      &outputfile.StepError{Step: "replacing the archive", Err: &os.LinkError{Op: "rename", Old: ".demo-123.tar", New: "demo.tar", Err: errors.New("file exists")}},
 			Expected: "file exists (replacing the archive)",
 		},
 		{
 			Name:     "given a plain error during a step then it is kept with the step",
-			Err:      archiveSaveStep("writing the archive", errors.New("no space left on device")),
+			Err:      &outputfile.StepError{Step: "writing the archive", Err: errors.New("no space left on device")},
 			Expected: "no space left on device (writing the archive)",
 		},
 		{
@@ -342,10 +343,4 @@ func TestDescribeArchiveSaveError(t *testing.T) {
 			require.Equal(t, tc.Expected, describeArchiveSaveError(tc.Err))
 		})
 	}
-}
-
-func TestArchiveSaveStepKeepsMeshkitErrors(t *testing.T) {
-	meshkitErr := meshkitOci.ErrSavingImage(errors.New("no space left on device"))
-	require.Same(t, meshkitErr, archiveSaveStep("writing the archive", meshkitErr))
-	require.NoError(t, archiveSaveStep("writing the archive", nil))
 }

@@ -1,4 +1,12 @@
+import {
+  escapeStringDelimiter,
+  escapeStringDelimiterPreservingReferences,
+  rejectEmbeddedRawStringBacktick,
+  stringValue,
+} from './promqlStrings';
 import type { TimeWindow } from './types';
+
+export { escapeStringDelimiter, escapeStringDelimiterPreservingReferences } from './promqlStrings';
 
 export const escapeRegExp = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
@@ -18,48 +26,6 @@ function timeMacros(window: TimeWindow): Record<string, string> {
     $__range_s: String(rangeSec),
     $__range: `${rangeSec}s`,
   };
-}
-
-function stringValue(literal: string, offsets?: number[]): string {
-  const raw = literal.slice(1, -1);
-  if (literal[0] === '`' || !raw.includes('\\')) return raw;
-
-  const control: Record<string, string> = {
-    a: '\x07',
-    b: '\b',
-    f: '\f',
-    n: '\n',
-    r: '\r',
-    t: '\t',
-    v: '\v',
-  };
-  const chars =
-    /((?:\\(?:x[89a-fA-F][\da-fA-F]|[23][0-7]{2}))+)|\\(x[\da-fA-F]{2}|u[\da-fA-F]{4}|U[\da-fA-F]{8}|[0-7]{3}|.)|./gsu;
-  let value = '';
-  for (const match of raw.matchAll(chars)) {
-    const [source, byteEscapes, escape] = match;
-    let char = source;
-    if (byteEscapes) {
-      const bytes = byteEscapes
-        .slice(1)
-        .split('\\')
-        .map((byte) => (byte.startsWith('x') ? parseInt(byte.slice(1), 16) : parseInt(byte, 8)));
-      char = new TextDecoder('utf-8', { ignoreBOM: true }).decode(Uint8Array.from(bytes));
-    } else if (escape?.length === 1) {
-      char = control[escape] ?? escape;
-    } else if (escape) {
-      const octal = /^[0-7]/.test(escape);
-      const code = parseInt(octal ? escape : escape.slice(1), octal ? 8 : 16);
-      char = code <= 0x10ffff ? String.fromCodePoint(code) : '\uFFFD';
-    }
-    value += char;
-    if (offsets) {
-      for (let i = value.length - char.length + 1; i <= value.length; i++) {
-        offsets[i] = match.index + source.length;
-      }
-    }
-  }
-  return value;
 }
 
 function captureNames(literal: string): Set<string> {
@@ -88,6 +54,7 @@ function expandReplacement(
   captures: Set<string>,
   references?: RegExp,
   render?: (match: RegExpExecArray) => string,
+  append?: (size: number) => void,
 ) {
   const offsets: number[] = [];
   const value = stringValue(literal, offsets);
@@ -120,6 +87,7 @@ function expandReplacement(
           : source;
     const nameOffset = part?.[2] ? sourceOffset(i + 1) - start : 0;
     const expanded = text !== source;
+    if (expanded) append?.(text.length);
     const decoded = expanded ? stringValue(literal[0] + text + literal[0]) : value.slice(i, end);
     parts.push({ text, nameOffset, decoded, expanded });
     i = end;
@@ -255,16 +223,24 @@ function expandQuery(
   return spans.join('');
 }
 
+type ChargeExpansion = (depth: number, size?: number, work?: number) => void;
+
 export type RenderCustomAll = (
   quote: string,
   withWindow: (source: string) => string,
+  charge: ChargeExpansion,
   replacement?: (
     source: string,
     refs: RegExp,
     render: (match: RegExpExecArray) => string,
   ) => string,
 ) => { value: string; regex: string; pattern: boolean };
-export type VariableValues = Record<string, string | RenderCustomAll>;
+export const PRE_ESCAPED_VARS = Symbol('preEscapedVars');
+export const LITERAL_TEXTBOX_VARS = Symbol('literalTextboxVars');
+export type VariableValues = Record<string, string | RenderCustomAll> & {
+  [PRE_ESCAPED_VARS]?: ReadonlyMap<string, string>;
+  [LITERAL_TEXTBOX_VARS]?: ReadonlySet<string>;
+};
 
 export function interpolate<T>(
   source: string,
@@ -316,15 +292,9 @@ export function resolveExpr(expr: string, varValues: VariableValues, window: Tim
   const references = new RegExp(known.source + '|' + unknown.source, 'g');
   if (expr.search(references) === -1 && expr.search(timeMacroReference) === -1) return expr;
   const macros = timeMacros(window);
-  const ordinary: { ref: RegExp; value: string; pattern: boolean }[] = [];
   const custom = new Map<string, RenderCustomAll>();
   for (const [name, value] of Object.entries(varValues)) {
-    if (typeof value === 'string') {
-      const pattern = value === '.*' || value.includes('|');
-      ordinary.push({ ref: variableReferences([name]), value, pattern });
-    } else {
-      custom.set(name, value);
-    }
+    if (typeof value !== 'string') custom.set(name, value);
   }
   const customRefs = variableReferences([...custom.keys()]);
   const remaining = new RegExp(customRefs.source + '|' + unknown.source, 'g');
@@ -334,27 +304,90 @@ export function resolveExpr(expr: string, varValues: VariableValues, window: Tim
       (ref, braced, bare) => macros['$' + (braced ?? bare)] ?? ref,
     );
 
-  function customParts(source: string, quote: string) {
-    return interpolate(source, remaining, (match) => {
+  let remainingWork = 16_384;
+  let remainingChars = 1_048_576;
+  const limitError = () => new Error('Grafana variable expansion exceeds the query limit');
+  const charge: ChargeExpansion = (depth, size = 0, work = 1) => {
+    remainingWork -= work;
+    remainingChars -= size;
+    if (depth > 128 || remainingWork < 0 || remainingChars < 0) {
+      throw limitError();
+    }
+  };
+
+  type SavedLiteral = { value: string };
+  function customParts(source: string | SavedLiteral, quote: string) {
+    const text = typeof source === 'string' ? source : source.value;
+    return interpolate(text, remaining, (match) => {
       const render = custom.get(match[1] ?? match[3] ?? match[5]!);
-      return [render ? render(quote, withWindow) : { value: '.*', regex: '.*', pattern: true }];
-    });
+      return [
+        render ? render(quote, withWindow, charge) : { value: '.*', regex: '.*', pattern: true },
+      ];
+    }).map((part) =>
+      typeof part === 'string' && typeof source !== 'string' ? { value: part } : part,
+    );
   }
 
   const textOf = (part: string | { value: string }) =>
     typeof part === 'string' ? part : part.value;
-  const regexOf = (part: string | { regex: string }) =>
-    typeof part === 'string' ? part : part.regex;
-  const braceCustomRefs = (source: string) =>
-    source.replace(
-      customRefs,
-      (_, braced, _format, bracketed, _bracketFormat, bare) =>
-        '${' + (braced ?? bracketed ?? bare) + '}',
+  const regexOf = (part: string | SavedLiteral | { regex: string }) =>
+    typeof part !== 'string' && 'regex' in part ? part.regex : textOf(part);
+  type SavedPattern = { pattern: string[] };
+  type OrdinaryPart = string | SavedLiteral | SavedPattern;
+  const ordinaryText = (parts: OrdinaryPart[]) =>
+    parts.flatMap<string | SavedLiteral>((part) =>
+      typeof part !== 'string' && 'pattern' in part ? part.pattern : [part],
     );
-  const substituteOrdinary = (source: string) => {
-    let text = braceCustomRefs(source);
-    for (const { ref, value } of ordinary) text = text.replace(ref, () => braceCustomRefs(value));
-    return text;
+
+  // Expand references in each saved value before joining the surrounding text.
+  // A variable may refer to a later or earlier declaration in the dashboard.
+  type Expansion = { parts: OrdinaryPart[]; size: number; depth: number };
+  const completed = new Map<string, Expansion>();
+  const active = new Set<string>();
+  const literalTextboxes = varValues[LITERAL_TEXTBOX_VARS];
+  let cycles = 0;
+  const expandOrdinary = (
+    source: string,
+    saved = false,
+  ): { parts: OrdinaryPart[]; depth: number } => {
+    let depth = 0;
+    const parts = interpolate<SavedLiteral | SavedPattern>(source, known, (match) => {
+      charge(active.size);
+      const name = (match[1] ?? match[3] ?? match[5])!;
+      if (active.has(name)) {
+        cycles++;
+        return [{ value: match[0] }];
+      }
+      let expansion = completed.get(name);
+      if (!expansion) {
+        const value = varValues[name]!;
+        if (typeof value !== 'string') return [{ value: '${' + name + '}' }];
+        charge(active.size + 1, 0, 0);
+        if (value.length > remainingChars) throw limitError();
+        active.add(name);
+        const before = cycles;
+        const nested = expandOrdinary(value, true);
+        active.delete(name);
+        const text = ordinaryText(nested.parts).map(textOf);
+        const pattern = !literalTextboxes?.has(name) && (value === '.*' || value.includes('|'));
+        expansion = {
+          parts: pattern ? [{ pattern: text }] : nested.parts,
+          size: text.reduce((size, part) => size + part.length + 1, 0),
+          depth: nested.depth + 1,
+        };
+        // A cycle's remaining reference depends on the current path.
+        if (cycles === before) completed.set(name, expansion);
+      }
+      charge(active.size + expansion.depth, expansion.size, expansion.parts.length);
+      depth = Math.max(depth, expansion.depth);
+      return expansion.parts;
+    });
+    return {
+      parts: saved
+        ? parts.map((part) => (typeof part === 'string' ? { value: part } : part))
+        : parts,
+      depth,
+    };
   };
 
   const stringLiteral = /"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|\x60[^\x60]*\x60/.source;
@@ -363,65 +396,108 @@ export function resolveExpr(expr: string, varValues: VariableValues, window: Tim
   // Always consume the whole label, even when no exact matcher follows it.
   const matcher = `(?<name>${label})(?:(?<before>${gap})(?<op>!?=)(?<after>${gap})(?<quoted>${stringLiteral}))?`;
   const fragments = new RegExp([matcher, '#[^\\r\\n]*', unknown.source].join('|'), 'g');
+  const checkRawMatcher = (value: string, quote: string) => {
+    if (quote === '`' && value.includes('`')) {
+      throw new Error('PromQL raw string matcher cannot contain a backtick');
+    }
+    return value;
+  };
+  const checkWholeRawMatcher = (value: string) => {
+    if (value.startsWith('`') && value.endsWith('`')) {
+      checkRawMatcher(value.slice(1, -1), '`');
+    }
+    return value;
+  };
+  const resolveAtom = (text: string) => {
+    let hasCustom = false;
+    if (text.search(references) === -1) return { value: text, hasCustom };
+    const quote = /^["'\x60]/.test(text) ? text[0]! : '';
+    const expand = (part: string) => {
+      const parts = ordinaryText(expandOrdinary(part).parts);
+      hasCustom ||= parts.some((part) => textOf(part).search(customRefs) !== -1);
+      const value = parts
+        .flatMap((part) => customParts(part, quote))
+        .map(textOf)
+        .join('');
+      return quote ? value : checkWholeRawMatcher(value);
+    };
+    const value = quote
+      ? quote + checkRawMatcher(expand(text.slice(1, -1)), quote) + quote
+      : checkWholeRawMatcher(text.replace(references, expand));
+    return { value, hasCustom };
+  };
   const resolveFragment = (match: RegExpExecArray) => {
     const { name = '', before, op, after, quoted = '' } = match.groups!;
     const source = match[0];
-    if (!op) {
-      if (source.startsWith('#') || source.search(references) === -1) return [source];
-      const quote = /^["'\x60]/.test(source) ? source[0]! : '';
-      const expand = (text: string) =>
-        customParts(substituteOrdinary(text), quote).map(textOf).join('');
-      return [quote ? expand(source) : source.replace(references, expand)];
-    }
-    const ordinaryName = substituteOrdinary(name);
-    const resolvedName = customParts(ordinaryName, name[0]!).map(textOf).join('');
+    if (!op) return [source.startsWith('#') ? source : resolveAtom(source).value];
+    const resolvedName = resolveAtom(name);
     const quote = quoted[0]!;
     const body = quoted.slice(1, -1);
-    const prefix = resolvedName + before;
+    const prefix = resolvedName.value + before;
     const regexOp = op === '=' ? '=~' : '!~';
-    const ordinaryBody = substituteOrdinary(body);
-    if (ordinaryName.search(customRefs) === -1 && ordinaryBody.search(customRefs) === -1) {
+    const saved = expandOrdinary(body).parts;
+    const ordinaryBody = ordinaryText(saved);
+    if (
+      !resolvedName.hasCustom &&
+      !ordinaryBody.some((part) => textOf(part).search(customRefs) !== -1)
+    ) {
       const bareLabel = /[a-zA-Z_]\d*$/.test(name) && !before?.trim() && !after?.trim();
-      const operand = bareLabel ? /^"([^"]*)"/.exec(quoted)?.[1] : undefined;
       const upgrade =
-        operand !== undefined &&
-        ordinary.some(({ pattern, ref }) => pattern && operand.search(ref) !== -1);
-      const value = ordinaryBody.replace(unknown, '.*');
-      return [prefix + (upgrade ? regexOp : op) + after + quote + value + quote];
+        bareLabel &&
+        quote === '"' &&
+        saved.some((part) => typeof part !== 'string' && 'pattern' in part);
+      if (!upgrade) {
+        const value = checkRawMatcher(
+          ordinaryBody.map((part) => textOf(part).replace(unknown, '.*')).join(''),
+          quote,
+        );
+        return [prefix + op + after + quote + value + quote];
+      }
+      // A promoted exact matcher needs the same literal escaping as Custom All.
     }
 
-    let saved: (string | { value: string })[] = [body];
-    for (const { ref, value, pattern } of ordinary) {
-      saved = saved.flatMap((part) =>
-        typeof part === 'string'
-          ? interpolate(part, ref, () => [pattern ? { value } : value])
-          : [{ value: part.value.replace(ref, () => value) }],
-      );
-    }
     const parts = saved.flatMap((part) => {
-      if (typeof part === 'string') return customParts(part, quote);
-      const nested = customParts(part.value, '"');
+      if (typeof part === 'string' || 'value' in part) return customParts(part, quote);
+      const nested = part.pattern.flatMap((text) => customParts(text, '"'));
       const value = nested.map(textOf).join('');
       const pattern = nested.map(regexOf).join('');
       const regex =
         quote === '"' ? pattern : quoteRegexPattern(stringValue('"' + pattern + '"'), quote);
       return [{ value, regex, pattern: true }];
     });
-    const upgrade = parts.some((part) => typeof part !== 'string' && part.pattern);
-    if (!upgrade) return [prefix + op + after + quote + parts.map(textOf).join('') + quote];
+    const upgrade = parts.some(
+      (part) => typeof part !== 'string' && 'pattern' in part && part.pattern,
+    );
+    if (!upgrade) {
+      const value = checkRawMatcher(parts.map(textOf).join(''), quote);
+      return [prefix + op + after + quote + value + quote];
+    }
 
     let fixed = '';
     let result = '';
-    const literal = () => quotedRegexValue(stringValue(quote + fixed + quote), quote);
+    const escapeLiteral = (text: string, decode: boolean) => {
+      const escaped = quotedRegexValue(decode ? stringValue(quote + text + quote) : text, quote);
+      charge(0, Math.max(0, escaped.length - text.length), 0);
+      return escaped;
+    };
+    const literal = () => escapeLiteral(fixed, true);
     for (const part of parts) {
-      if (typeof part === 'string' || !part.pattern) {
-        fixed += textOf(part);
+      if (typeof part === 'string') {
+        fixed += part;
+      } else if (!('regex' in part)) {
+        result += literal() + escapeLiteral(part.value, false);
+        fixed = '';
+      } else if (!part.pattern) {
+        result += literal() + escapeLiteral(part.value, true);
+        fixed = '';
       } else {
-        result += literal() + (parts.length === 1 ? part.regex : '(' + part.regex + ')');
+        const regex = part.regex;
+        result += literal() + (parts.length === 1 || regex === '.*' ? regex : '(' + regex + ')');
         fixed = '';
       }
     }
-    return [prefix + regexOp + after + quote + result + literal() + quote];
+    const value = checkRawMatcher(result + literal(), quote);
+    return [prefix + regexOp + after + quote + value + quote];
   };
   const macrosIn = (source: string) => {
     for (const [macro, value] of Object.entries(macros)) {
@@ -437,8 +513,10 @@ export function resolveExpr(expr: string, varValues: VariableValues, window: Tim
     interpolate(macrosIn(source), fragments, resolveFragment).join('');
   if (!expr.includes('label_replace')) return resolve(expr);
 
+  const preEscaped = varValues[PRE_ESCAPED_VARS];
   const refs = new RegExp(references.source + '|' + timeMacroReference.source, 'y');
   const replacement = (source: string, captures: Set<string>) => {
+    const append = (size: number) => charge(0, size, 0);
     const comment = '#[^\\r\\n]*';
     const strings = new RegExp(stringLiteral + '|' + comment, 'g');
     const rawRefs = new RegExp(comment + '|' + references.source, 'g');
@@ -448,11 +526,20 @@ export function resolveExpr(expr: string, varValues: VariableValues, window: Tim
     const seenClose = new Set<string>();
     const quoted = new RegExp('^(?:' + stringLiteral + ')$');
     let whole: RenderCustomAll | undefined;
+    let hasExpanded = false;
     for (;;) {
       // Only a string outside a comment can supply the replacement argument.
       const masked = source.replace(strings, (s) => (s.startsWith('#') ? ' '.repeat(s.length) : s));
       const argument = masked.trim();
       if (quoted.test(argument)) break;
+      if (
+        hasExpanded &&
+        argument.length >= 2 &&
+        argument.startsWith('`') &&
+        argument.endsWith('`')
+      ) {
+        rejectEmbeddedRawStringBacktick(argument.slice(1, -1), '`');
+      }
       const start = masked.length - masked.trimStart().length;
       const end = start + argument.length;
       let expanded = false;
@@ -465,14 +552,19 @@ export function resolveExpr(expr: string, varValues: VariableValues, window: Tim
         const seen = offset === start ? seenOpen : seenClose;
         if (!key || seen.has(key)) return ref;
         seen.add(key);
+        charge(seen.size);
         expanded = true;
         const v = varValues[key]!;
-        if (typeof v === 'string') return v;
-        const raw = v('', macrosIn, (text) => text).value;
+        if (typeof v === 'string') {
+          append(v.length);
+          return v;
+        }
+        const raw = v('', macrosIn, charge, (text) => text).value;
         if (argument === ref && quoted.test(raw)) whole = v;
         return raw;
       });
       if (!expanded) break;
+      hasExpanded = true;
     }
     return source.replace(strings, (literal) => {
       if (literal.startsWith('#')) return literal;
@@ -484,26 +576,52 @@ export function resolveExpr(expr: string, varValues: VariableValues, window: Tim
           captures,
           new RegExp(pattern.source, 'y'),
           render,
+          append,
         ).slice(1, -1);
-      if (whole)
-        return whole(quote, macrosIn, (raw, pattern, render) =>
+      if (whole) {
+        const rendered = whole(quote, macrosIn, charge, (raw, pattern, render) =>
           raw === literal
             ? quote + nested(literal.slice(1, -1), pattern, render) + quote
             : nested(raw, pattern, render),
         ).value;
+        const inner =
+          rendered.length >= 2 && rendered.startsWith(quote) && rendered.endsWith(quote)
+            ? rendered.slice(1, -1)
+            : rendered;
+        rejectEmbeddedRawStringBacktick(inner, quote);
+        return rendered;
+      }
       const body = (raw: string, parents: string[]): string =>
-        expandReplacement(quote + raw + quote, macrosIn, captures, refs, (match) => {
-          const macro = macrosIn(match[0]);
-          if (macro !== match[0]) return macro;
-          const key = keyOf(match);
-          if (parents.includes(key)) return match[0];
-          if (!Object.hasOwn(varValues, key))
-            return match[0].startsWith('$__') || match[0].startsWith('${__') ? match[0] : '.*';
-          const v = varValues[key]!;
-          return typeof v === 'string'
-            ? body(v, [...parents, key])
-            : v(quote, macrosIn, nested).value;
-        }).slice(1, -1);
+        expandReplacement(
+          quote + raw + quote,
+          macrosIn,
+          captures,
+          refs,
+          (match) => {
+            const macro = macrosIn(match[0]);
+            if (macro !== match[0]) return macro;
+            const key = keyOf(match);
+            if (parents.includes(key)) return escapeStringDelimiter(match[0], quote);
+            if (!Object.hasOwn(varValues, key))
+              return match[0].startsWith('$__') || match[0].startsWith('${__') ? match[0] : '.*';
+            const v = varValues[key]!;
+            charge(parents.length + 1);
+            if (typeof v !== 'string')
+              return rejectEmbeddedRawStringBacktick(
+                v(quote, macrosIn, charge, nested).value,
+                quote,
+              );
+            if (v.length > remainingChars) throw limitError();
+            const text =
+              preEscaped?.get(key) === v
+                ? quote === '"'
+                  ? v.replace(/\n/g, '\\n')
+                  : escapeStringDelimiter(stringValue('"' + v + '"'), quote)
+                : escapeStringDelimiterPreservingReferences(v, quote, refs);
+            return body(text, [...parents, key]);
+          },
+          append,
+        ).slice(1, -1);
       return quote + body(literal.slice(1, -1), []) + quote;
     });
   };

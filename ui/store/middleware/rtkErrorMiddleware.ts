@@ -1,5 +1,6 @@
 import { isRejectedWithValue, Middleware } from '@reduxjs/toolkit';
 import { api } from '../../rtk-query';
+import { createLocalEventId } from '../../utils/localEvents';
 import { pushEvent } from '../slices/events';
 
 const ENDPOINT_RESOURCE_LABELS: Record<string, string> = {
@@ -118,7 +119,7 @@ export const rtkErrorMiddleware: Middleware = (storeApi) => (next) => (action) =
 
     storeApi.dispatch(
       pushEvent({
-        id: `rtk-error-${Date.now()}`,
+        id: createLocalEventId(),
         severity: 'error',
         description,
         action: 'api_error',

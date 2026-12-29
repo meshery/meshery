@@ -11,6 +11,8 @@ Meshery Databases function as repositories for [MeshSync]({{< ref "concepts/arch
 
 Docker deployments started with `mesheryctl` are an exception: the database is stored in the `meshery-config` volume. Performance profiles and results, credentials, environments, workspaces and events are kept when Meshery is stopped and started again. Local provider designs, filters and connections are still removed when Meshery Server shuts down.
 
+Helm deployments can also keep the database, in a PersistentVolumeClaim. This is off by default. See [Keeping the Database in a Persistent Volume]({{< ref "installation/kubernetes/helm.md#keeping-the-database-in-a-persistent-volume" >}}).
+
 See the figure below for additional details of the data formats supported and type of data stored.
 
 [![Architecture Diagram](./images/meshery-database.webp)](./images/meshery-database.webp)

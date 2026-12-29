@@ -16,12 +16,14 @@ package system
 
 import (
 	"context"
+	"crypto/tls"
 	"encoding/json"
 	"fmt"
 	"io"
+	"io/fs"
+	"net"
 	"net/http"
 	"net/url"
-	"runtime"
 	"slices"
 	"strings"
 	"time"
@@ -69,6 +71,9 @@ type HealthCheckOptions struct {
 
 	// the command under which the healthchecks are being triggered
 	Subcommand string
+	// Platform overrides the current context platform for preflight checks when set.
+	// When empty, NewHealthChecker falls back to utils.PlatformFlag.
+	Platform string
 	// if RunDockerChecks is true we run docker checks
 	RunDockerChecks bool
 	// if RunKubernetesChecks is true we run k8s checks
@@ -114,11 +119,15 @@ func NewHealthChecker(options *HealthCheckOptions) (*HealthChecker, error) {
 	if err != nil {
 		return nil, ErrGetCurrentContext(err)
 	}
-	if utils.PlatformFlag != "" {
-		if utils.PlatformFlag == platformDocker || utils.PlatformFlag == platformKubernetes {
-			currCtx.SetPlatform(utils.PlatformFlag)
+	platform := utils.PlatformFlag
+	if options != nil && options.Platform != "" {
+		platform = options.Platform
+	}
+	if platform != "" {
+		if platform == platformDocker || platform == platformKubernetes {
+			currCtx.SetPlatform(platform)
 		} else {
-			return nil, ErrUnsupportedPlatform(utils.PlatformFlag, utils.CfgFile)
+			return nil, ErrUnsupportedPlatform(platform, utils.CfgFile)
 		}
 	}
 
@@ -316,9 +325,7 @@ func wrapDockerContextError(err error, hc *HealthChecker) error {
 	return ErrDockerContext(errors.Wrapf(err, "Meshery is not running locally, please ensure that the appropriate Docker context is selected for Meshery endpoint: %s. To list all configured contexts use `docker context ls`", hc.context.GetEndpoint()))
 }
 
-func wrapDockerNotRunningError(err error, hc *HealthChecker) error {
-	return ErrDockerNotRunning(errors.Wrapf(err, "Please start Docker. Run `mesheryctl system %s` once Docker is started ", hc.Options.Subcommand))
-}
+var startDockerDaemonForHealthCheck = utils.Startdockerdaemon
 
 func wrapDockerStartError(err error) error {
 	return ErrDockerStart(errors.Wrapf(err, "failed to start Docker "))
@@ -326,6 +333,30 @@ func wrapDockerStartError(err error) error {
 
 // dockerPingTimeout keeps an unresponsive remote daemon from blocking the check.
 var dockerPingTimeout = 5 * time.Second
+
+// isDockerAccessError reports a permission or certificate error. The Docker client
+// calls these connection failures too, the same as when Docker is stopped.
+func isDockerAccessError(err error) bool {
+	if errors.Is(err, fs.ErrPermission) {
+		return true
+	}
+	var certErr *tls.CertificateVerificationError
+	if errors.As(err, &certErr) {
+		return true
+	}
+	// crypto/tls sets this when the server rejects the certificate.
+	for err != nil {
+		var opErr *net.OpError
+		if !errors.As(err, &opErr) {
+			return false
+		}
+		if opErr.Op == "remote error" {
+			return true
+		}
+		err = opErr.Err
+	}
+	return false
+}
 
 // Run healthchecks to verify if docker is running and active
 func (hc *HealthChecker) runDockerHealthChecks() error {
@@ -353,23 +384,23 @@ func (hc *HealthChecker) runDockerHealthChecks() error {
 		defer cancel()
 		_, err = dockerCli.Ping(ctx)
 		if err != nil {
-			// Docker answered with an error or timed out, so starting it won't help
-			startWontHelp := !dockerclient.IsErrConnectionFailed(err)
+			dockerStarted := false
+			connFailed := dockerclient.IsErrConnectionFailed(err)
+			// Docker answered with an error, timed out or refused access, so starting it won't help
+			startWontHelp := !connFailed || isDockerAccessError(err)
 			if hc.Options.IsPreRunE && startWontHelp {
 				return ErrDockerContext(err)
 			}
-			if !isLocalhost && (!hc.Options.PrintLogs || !startWontHelp) {
+			if !isLocalhost && (!hc.Options.PrintLogs || connFailed) {
 				return wrapDockerContextError(err, hc)
 			}
 			if hc.Options.IsPreRunE { // if this is PreRunExec we trigger self installation
 				utils.Log.Warn(fmt.Errorf("!! Docker is not running"))
-				if runtime.GOOS == "windows" {
-					return wrapDockerNotRunningError(err, hc)
-				}
-				err = utils.Startdockerdaemon(hc.Options.Subcommand)
+				err = startDockerDaemonForHealthCheck(hc.Options.Subcommand)
 				if err != nil {
 					return wrapDockerStartError(err)
 				}
+				dockerStarted = true
 			} else if hc.Options.PrintLogs { // warn incase of printing logs
 				if startWontHelp {
 					utils.Log.Warn(fmt.Errorf("!! Docker is not reachable: %w", err))
@@ -379,7 +410,7 @@ func (hc *HealthChecker) runDockerHealthChecks() error {
 			} else { // else we're supposed to grab errors
 				return ErrDockerUnknown(err)
 			}
-			if hc.context.Platform == platformDocker {
+			if hc.context.Platform == platformDocker && !dockerStarted {
 				failure++
 			}
 		} else { // if not error we check if we are supposed to print logs
@@ -405,7 +436,9 @@ func isLocalhostEndpoint(endpoint string) bool {
 	if err != nil {
 		return false
 	}
-	return u.Hostname() == "localhost"
+	// A loopback IP (127.0.0.0/8, ::1) is as local as localhost, so it must not
+	// be treated as a remote Docker endpoint.
+	return isLoopbackHost(u.Hostname())
 }
 
 // Run healthchecks to verify if kubernetes client can be initialized and can be queried

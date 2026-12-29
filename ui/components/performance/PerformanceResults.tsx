@@ -207,7 +207,7 @@ function generateColumnsForDisplay(
         customBodyRender: function CustomBody(value, tableMeta) {
           return (
             <IconButton
-              aria-label="more"
+              aria-label="View results chart"
               data-testid="open-performance-result-bar-chart"
               color="inherit"
               onClick={() => setSelectedProfileIdxForChart(tableMeta.rowIndex)}
@@ -231,7 +231,7 @@ function generateColumnsForDisplay(
         customBodyRender: function CustomBody(value, tableMeta) {
           return (
             <IconButton
-              aria-label="more"
+              aria-label="View node details"
               color="inherit"
               onClick={() => setSelectedProfileIdxForNodeDetails(tableMeta.rowIndex)}
             >

@@ -39,7 +39,7 @@ const config = [
   js.configs.recommended,
   ...patchedNextConfig,
   {
-    files: ['**/*.{js,jsx,ts,tsx}'],
+    files: ['**/*.{js,jsx,mjs,ts,tsx}'],
     languageOptions: {
       ecmaVersion: 'latest',
       sourceType: 'module',

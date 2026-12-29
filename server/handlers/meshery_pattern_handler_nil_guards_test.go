@@ -11,6 +11,7 @@ import (
 	"github.com/gofrs/uuid"
 	"github.com/gorilla/mux"
 	"github.com/meshery/meshery/server/models"
+	"github.com/meshery/meshkit/models/events"
 )
 
 func TestPatternPOST_NilUser_ReturnsUnauthorized(t *testing.T) {
@@ -513,4 +514,163 @@ func TestUnPublishCatalogPatternHandler_NullBody_ReturnsBadRequest(t *testing.T)
 	if rec.Code != http.StatusBadRequest {
 		t.Fatalf("expected 400 Bad Request, got %d", rec.Code)
 	}
+}
+
+type stubRawPatternProvider struct {
+	*models.DefaultLocalProvider
+	resp            []byte
+	persistedEvents []events.Event
+}
+
+func (s *stubRawPatternProvider) GetProviderToken(*http.Request) (string, error) {
+	return "test-token", nil
+}
+
+func (s *stubRawPatternProvider) GetMesheryPattern(*http.Request, string, string) ([]byte, error) {
+	return s.resp, nil
+}
+
+func (s *stubRawPatternProvider) PersistEvent(event events.Event, _ string) (models.PersistedEvent, error) {
+	s.persistedEvents = append(s.persistedEvents, event)
+	return models.PersistedEvent{}, nil
+}
+
+func TestDownloadMesheryPatternHandler_NullAndMissingID(t *testing.T) {
+	t.Run("json null returns 404 without panic", func(t *testing.T) {
+		h, base := newDeleteConnectionFixture(t)
+		prov := &stubRawPatternProvider{DefaultLocalProvider: base, resp: []byte("null")}
+		authUser := &models.User{ID: uuid.Must(uuid.NewV4())}
+		patID := uuid.Must(uuid.NewV4())
+
+		req := httptest.NewRequest(http.MethodGet, "/api/pattern/download/"+patID.String(), nil)
+		req = mux.SetURLVars(req, map[string]string{"id": patID.String()})
+		rec := httptest.NewRecorder()
+
+		h.DownloadMesheryPatternHandler(rec, req, nil, authUser, prov)
+
+		if rec.Code != http.StatusNotFound {
+			t.Fatalf("expected 404 Not Found for null pattern, got %d (body: %s)", rec.Code, rec.Body.String())
+		}
+		decoded := decodeErrorBody(t, rec.Body.Bytes())
+		if decoded.Code != ErrGetPatternCode {
+			t.Fatalf("expected %s, got %s", ErrGetPatternCode, decoded.Code)
+		}
+		if len(prov.persistedEvents) != 0 {
+			t.Fatalf("expected no persisted events on early 404, got %d", len(prov.persistedEvents))
+		}
+	})
+
+	t.Run("json null with nil logger returns 404 without panic", func(t *testing.T) {
+		h, base := newDeleteConnectionFixture(t)
+		h.log = nil
+		prov := &stubRawPatternProvider{DefaultLocalProvider: base, resp: []byte("null")}
+		authUser := &models.User{ID: uuid.Must(uuid.NewV4())}
+		patID := uuid.Must(uuid.NewV4())
+
+		req := httptest.NewRequest(http.MethodGet, "/api/pattern/download/"+patID.String(), nil)
+		req = mux.SetURLVars(req, map[string]string{"id": patID.String()})
+		rec := httptest.NewRecorder()
+
+		h.DownloadMesheryPatternHandler(rec, req, nil, authUser, prov)
+
+		if rec.Code != http.StatusNotFound {
+			t.Fatalf("expected 404 Not Found for null pattern with nil logger, got %d (body: %s)", rec.Code, rec.Body.String())
+		}
+		decoded := decodeErrorBody(t, rec.Body.Bytes())
+		if decoded.Code != ErrGetPatternCode {
+			t.Fatalf("expected %s, got %s", ErrGetPatternCode, decoded.Code)
+		}
+	})
+
+	t.Run("empty object missing id falls back to path uuid", func(t *testing.T) {
+		h, base := newDeleteConnectionFixture(t)
+		prov := &stubRawPatternProvider{DefaultLocalProvider: base, resp: []byte("{}")}
+		authUser := &models.User{ID: uuid.Must(uuid.NewV4())}
+		patID := uuid.Must(uuid.NewV4())
+
+		req := httptest.NewRequest(http.MethodGet, "/api/pattern/download/"+patID.String(), nil)
+		req = mux.SetURLVars(req, map[string]string{"id": patID.String()})
+		rec := httptest.NewRecorder()
+
+		h.DownloadMesheryPatternHandler(rec, req, nil, authUser, prov)
+
+		if len(prov.persistedEvents) == 0 {
+			t.Fatalf("expected download event to be persisted using fallback path UUID")
+		}
+		if prov.persistedEvents[0].ActedUpon != patID {
+			t.Fatalf("expected download event ActedUpon to fall back to %s, got %s", patID, prov.persistedEvents[0].ActedUpon)
+		}
+	})
+}
+
+func TestGetMesheryPatternHandler_NullAndMissingID(t *testing.T) {
+	t.Run("json null returns 404 without panic", func(t *testing.T) {
+		h, base := newDeleteConnectionFixture(t)
+		prov := &stubRawPatternProvider{DefaultLocalProvider: base, resp: []byte("null")}
+		authUser := &models.User{ID: uuid.Must(uuid.NewV4())}
+		patID := uuid.Must(uuid.NewV4())
+
+		req := httptest.NewRequest(http.MethodGet, "/api/pattern/"+patID.String(), nil)
+		req = mux.SetURLVars(req, map[string]string{"id": patID.String()})
+		rec := httptest.NewRecorder()
+
+		h.GetMesheryPatternHandler(rec, req, nil, authUser, prov)
+
+		if rec.Code != http.StatusNotFound {
+			t.Fatalf("expected 404 Not Found for null pattern, got %d (body: %s)", rec.Code, rec.Body.String())
+		}
+		decoded := decodeErrorBody(t, rec.Body.Bytes())
+		if decoded.Code != ErrGetPatternCode {
+			t.Fatalf("expected %s, got %s", ErrGetPatternCode, decoded.Code)
+		}
+		if len(prov.persistedEvents) != 0 {
+			t.Fatalf("expected no persisted events on early 404, got %d", len(prov.persistedEvents))
+		}
+	})
+
+	t.Run("json null with nil logger returns 404 without panic", func(t *testing.T) {
+		h, base := newDeleteConnectionFixture(t)
+		h.log = nil
+		prov := &stubRawPatternProvider{DefaultLocalProvider: base, resp: []byte("null")}
+		authUser := &models.User{ID: uuid.Must(uuid.NewV4())}
+		patID := uuid.Must(uuid.NewV4())
+
+		req := httptest.NewRequest(http.MethodGet, "/api/pattern/"+patID.String(), nil)
+		req = mux.SetURLVars(req, map[string]string{"id": patID.String()})
+		rec := httptest.NewRecorder()
+
+		h.GetMesheryPatternHandler(rec, req, nil, authUser, prov)
+
+		if rec.Code != http.StatusNotFound {
+			t.Fatalf("expected 404 Not Found for null pattern with nil logger, got %d (body: %s)", rec.Code, rec.Body.String())
+		}
+		decoded := decodeErrorBody(t, rec.Body.Bytes())
+		if decoded.Code != ErrGetPatternCode {
+			t.Fatalf("expected %s, got %s", ErrGetPatternCode, decoded.Code)
+		}
+	})
+
+	t.Run("empty object missing id falls back to path uuid", func(t *testing.T) {
+		h, base := newDeleteConnectionFixture(t)
+		prov := &stubRawPatternProvider{DefaultLocalProvider: base, resp: []byte("{}")}
+		authUser := &models.User{ID: uuid.Must(uuid.NewV4())}
+		patID := uuid.Must(uuid.NewV4())
+
+		req := httptest.NewRequest(http.MethodGet, "/api/pattern/"+patID.String(), nil)
+		req = mux.SetURLVars(req, map[string]string{"id": patID.String()})
+		rec := httptest.NewRecorder()
+
+		h.GetMesheryPatternHandler(rec, req, nil, authUser, prov)
+
+		if rec.Code != http.StatusOK {
+			t.Fatalf("expected 200 OK for empty pattern object, got %d (body: %s)", rec.Code, rec.Body.String())
+		}
+		var got models.MesheryPattern
+		if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+			t.Fatalf("unmarshaling response body: %v", err)
+		}
+		if got.ID == nil || *got.ID != patID {
+			t.Fatalf("expected response pattern ID to fall back to %s, got %v", patID, got.ID)
+		}
+	})
 }
