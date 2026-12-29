@@ -815,20 +815,6 @@ func isValidBinding(comp1, comp2 *component.ComponentDefinition, sel relationshi
 		return false
 	}
 
-	sourceValue := func(srcPath, dstPath []string) interface{} {
-		if !slices.Contains(srcPath, "_") {
-			return valueForComponentAtPath(srcPath, mutatorComp, design, maps)
-		}
-		srcPaths := resolveComponentPaths(srcPath, mutatorComp, design)
-		dstCount := 1
-		if slices.Contains(dstPath, "_") {
-			if dstPaths := resolveComponentPaths(dstPath, mutatedComp, design); len(dstPaths) > 0 {
-				dstCount = len(dstPaths)
-			}
-		}
-		return selectMutatorValue(srcPaths, dstCount-1, dstCount, mutatorComp, design)
-	}
-
 	count := min(len(mutatorPaths), len(mutatedPaths))
 	groups := pairedWildcardGroups(mutatedPaths, count)
 	grouped := map[int]bool{}
@@ -844,11 +830,12 @@ func isValidBinding(comp1, comp2 *component.ComponentDefinition, sel relationshi
 			for idx := range arr {
 				ok, allNil := true, true
 				for _, i := range g {
+					resolvedFrom := resolveComponentPath(mutatorPaths[i], mutatorComp, maps)
 					elem := make([]string, len(mutatedPaths[i]))
 					copy(elem, mutatedPaths[i])
 					elem[w] = strconv.Itoa(idx)
-					rawVal1 := sourceValue(mutatorPaths[i], elem)
-					val1 := defaultServiceAccountSourceNS(rawVal1, mutatorComp, mutatorPaths[i])
+					rawVal1 := valueForComponentAtPath(resolvedFrom, mutatorComp, design, maps)
+					val1 := defaultServiceAccountSourceNS(rawVal1, mutatorComp, resolvedFrom)
 					defaulted := !deepEqual(rawVal1, val1)
 					val2 := valueForComponentAtPath(elem, mutatedComp, design, maps)
 					if val2 != nil {
@@ -875,9 +862,10 @@ func isValidBinding(comp1, comp2 *component.ComponentDefinition, sel relationshi
 		if grouped[i] {
 			continue
 		}
+		resolvedFrom := resolveComponentPath(mutatorPaths[i], mutatorComp, maps)
 		resolvedTo := resolveComponentPath(mutatedPaths[i], mutatedComp, maps)
-		rawVal1 := sourceValue(mutatorPaths[i], mutatedPaths[i])
-		val1 := defaultServiceAccountSourceNS(rawVal1, mutatorComp, mutatorPaths[i])
+		rawVal1 := valueForComponentAtPath(resolvedFrom, mutatorComp, design, maps)
+		val1 := defaultServiceAccountSourceNS(rawVal1, mutatorComp, resolvedFrom)
 		defaulted := !deepEqual(rawVal1, val1)
 		val2 := valueForComponentAtPath(resolvedTo, mutatedComp, design, maps)
 		cmpVal2 := val2

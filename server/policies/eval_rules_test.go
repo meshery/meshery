@@ -1929,33 +1929,6 @@ func TestEdgeBindingHomji_MixedSubjectsAndMultiSACleanup(t *testing.T) {
 	if len(wrongNSResp.Design.Relationships) != 0 {
 		t.Fatalf("cleared subject name in wrong namespace matched: got %d relationships", len(wrongNSResp.Design.Relationships))
 	}
-
-	// #27330 review (multi-valued wildcard source): validation must use the same tuple mapping as selectMutatorValue.
-	srcTags := makeComp("Source", "src-tags", map[string]any{
-		"tags": []any{
-			map[string]any{"tag": "aaa"},
-			map[string]any{"tag": "zzz"},
-		},
-	})
-	dstSingleTag := makeComp("Dest", "dst-single-tag", map[string]any{"tag": "aaa"})
-	dstLastTag := makeComp("Dest", "dst-last-tag", map[string]any{"tag": "zzz"})
-	srcTagKind := "Source"
-	makeTagSel := func(dstID uuid.UUID) relationship.SelectorItem {
-		return relationship.SelectorItem{
-			ID:   &srcTags.ID,
-			Kind: &srcTagKind,
-			Match: &relationship.MatchSelector{
-				From: &[]relationship.MatchSelectorItem{{ID: &srcTags.ID, MutatorRef: &[][]string{{"configuration", "tags", "_", "tag"}}}},
-				To:   &[]relationship.MatchSelectorItem{{ID: &dstID, MutatedRef: &[][]string{{"configuration", "tag"}}}},
-			},
-		}
-	}
-	if !isValidBindingTyped(srcTags, dstSingleTag, makeTagSel(dstSingleTag.ID), &pattern.PatternFile{Components: []*component.ComponentDefinition{srcTags, dstSingleTag}}) {
-		t.Fatal("multi-valued wildcard source [aaa, zzz] should match single destination aaa via selectMutatorValue(0, 1)")
-	}
-	if isValidBindingTyped(srcTags, dstLastTag, makeTagSel(dstLastTag.ID), &pattern.PatternFile{Components: []*component.ComponentDefinition{srcTags, dstLastTag}}) {
-		t.Fatal("multi-valued wildcard source [aaa, zzz] must not match single destination zzz")
-	}
 	saExplicitNS := makeComp("ServiceAccount", "sa-exp-ns", map[string]any{"metadata": map[string]any{"namespace": "prod"}})
 	expSel := relationship.SelectorItem{
 		ID:   &saExplicitNS.ID,
