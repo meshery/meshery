@@ -118,9 +118,20 @@ func TestMatchValues(t *testing.T) {
 	}{
 		{"equal_match", "test", "test", "equal", true},
 		{"equal_mismatch", "test", "other", "equal", false},
+		{"equal_both_nil", nil, nil, "equal", false},
+		{"equal_from_nil", nil, "test", "equal", false},
+		{"equal_to_nil", "test", nil, "equal", false},
 		{"equal_as_strings", 42, "42", "equal_as_strings", true},
+		{"equal_as_strings_both_nil", nil, nil, "equal_as_strings", false},
+		{"to_contains_from_nil_from", nil, "existing", "to_contains_from", false},
+		{"to_contains_from_nil_to", "existing", nil, "to_contains_from", false},
+		{"to_contains_from_subset", map[string]interface{}{"app": "web"}, map[string]interface{}{"app": "web", "tier": "fe"}, "to_contains_from", true},
+		{"to_contains_from_nested_nil_mismatch", map[string]interface{}{"app": nil}, map[string]interface{}{"app": "web"}, "to_contains_from", false},
 		{"not_null_both", "a", "b", "not_null", true},
 		{"not_null_nil", nil, "b", "not_null", false},
+		{"not_null_both_nil", nil, nil, "not_null", false},
+		{"unknown_strategy_equal_values", "a", "a", "not_nul", false},
+		{"unknown_strategy_nil_values", nil, nil, "not_nul", false},
 	}
 
 	for _, tt := range tests {
