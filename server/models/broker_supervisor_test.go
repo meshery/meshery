@@ -1545,3 +1545,91 @@ func TestFailedRebuildRollbackPreservesMidReattachRebind(t *testing.T) {
 		t.Fatal("rebound context ID failed to remove handler after failed rebuild rollback")
 	}
 }
+
+func TestCancelledModeSwitchDuringAddCtxRestartsOperatorSupervision(t *testing.T) {
+	mch, broker, dialer := supervisedConnection(t)
+	k8sctx := K8sContext{
+		ID:           "ctx-1",
+		Name:         "remote",
+		ConnectionID: uuid.Must(uuid.NewV4()).String(),
+		Server:       "https://cluster.example.invalid:6443",
+		Cluster: map[string]interface{}{
+			"name":    "remote",
+			"cluster": map[string]interface{}{"server": "https://cluster.example.invalid:6443"},
+		},
+		Auth: map[string]interface{}{
+			"name": "user",
+			"user": map[string]interface{}{"token": "kube-token"},
+		},
+	}
+
+	mch.AddMeshsyncDataHandlers(context.Background(), k8sctx, core.Uuid(uuid.Nil), core.Uuid(uuid.Nil), nil)
+	mch.meshsyncMutex.Lock()
+	oldHandler := mch.ctxMeshsyncDataHandler
+	oldTarget := mch.brokerTarget
+	mch.meshsyncMutex.Unlock()
+	if oldHandler == nil || oldTarget == nil {
+		t.Fatal("expected initial operator handler and supervisor to be attached")
+	}
+	first := dialer.opened()[0]
+
+	// Cancel the Embedded AttachCluster lifecycle during AddCtxControllerHandlers,
+	// after SetMeshsyncDeploymentMode(Embedded) halted oldTarget and before
+	// AddMeshsyncDataHandlers can retire oldHandler.
+	embedLifecycleCtx, cancelEmbed := context.WithCancel(context.Background())
+	mch.chartVersions = func(_, _ string) ([]string, error) {
+		cancelEmbed()
+		return nil, errors.New("canceled during chart resolution")
+	}
+	mch.AttachCluster(
+		WithLifecycleContext(context.Background(), embedLifecycleCtx),
+		NewOperatorTracker(false),
+		k8sctx,
+		nil,
+		connections.MeshsyncDeploymentModeEmbedded,
+		core.Uuid(uuid.Nil),
+		core.Uuid(uuid.Nil),
+		nil,
+	)
+
+	if !stopped(oldTarget) {
+		t.Fatal("expected canceled embedded mode switch to have stopped old broker supervisor")
+	}
+	mch.meshsyncMutex.Lock()
+	stillAttached := mch.ctxMeshsyncDataHandler == oldHandler
+	noTarget := mch.brokerTarget == nil
+	mch.meshsyncMutex.Unlock()
+	if !stillAttached || !noTarget {
+		t.Fatalf("expected canceled embedded attach to leave old handler without supervisor, got stillAttached=%v noTarget=%v",
+			stillAttached, noTarget)
+	}
+
+	// Re-attach the broker stub (AddCtxControllerHandlers replaced it above) and
+	// run a subsequent Operator attach.
+	mch.ctrlMu.Lock()
+	mch.ctxControllerHandlers = map[MesheryController]controllers.IMesheryController{MesheryBroker: broker}
+	mch.ctxControllerIdentity = newControllerHandlerIdentity(k8sctx)
+	mch.ctrlMu.Unlock()
+
+	mch.SetMeshsyncDeploymentMode(connections.MeshsyncDeploymentModeOperator)
+	mch.AddMeshsyncDataHandlers(context.Background(), k8sctx, core.Uuid(uuid.Nil), core.Uuid(uuid.Nil), nil)
+
+	mch.meshsyncMutex.Lock()
+	newHandler := mch.ctxMeshsyncDataHandler
+	newTarget := mch.brokerTarget
+	invalidated := mch.operatorSupervisorInvalidated
+	mch.meshsyncMutex.Unlock()
+
+	if newHandler == nil || newHandler == oldHandler {
+		t.Fatal("expected operator attach to recreate the unsupervised handler")
+	}
+	if !first.isClosed() {
+		t.Fatal("expected previous unsupervised handler connection to be closed")
+	}
+	if newTarget == nil || newTarget == oldTarget || stopped(newTarget) {
+		t.Fatalf("expected fresh active broker supervisor after operator attach, got %+v", newTarget)
+	}
+	if invalidated {
+		t.Fatal("expected operatorSupervisorInvalidated to be cleared after re-attaching")
+	}
+}

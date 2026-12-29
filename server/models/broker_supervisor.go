@@ -397,16 +397,19 @@ func (mch *MesheryControllersHelper) superviseBroker(target *brokerTarget, k8sco
 }
 
 // stopBrokerSupervisorLocked ends the attached connection's supervisor, if
-// any. The caller holds meshsyncMutex. It does not wait for the supervisor to
-// exit - the supervisor takes meshsyncMutex itself - but a stopped supervisor
-// never acts: every action is re-checked under the mutex against brokerTarget.
-func (mch *MesheryControllersHelper) stopBrokerSupervisorLocked() {
+// any, and reports whether one was stopped. The caller holds meshsyncMutex. It
+// does not wait for the supervisor to exit - the supervisor takes
+// meshsyncMutex itself - but a stopped supervisor never acts: every action is
+// re-checked under the mutex against brokerTarget.
+func (mch *MesheryControllersHelper) stopBrokerSupervisorLocked() bool {
 	if target := mch.brokerTarget; target != nil {
 		mch.ownershipMu.Lock()
 		mch.brokerTarget = nil
 		mch.ownershipMu.Unlock()
 		target.halt()
+		return true
 	}
+	return false
 }
 
 // recheckBroker is one supervisor tick. disconnectedSince carries how long the
