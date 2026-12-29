@@ -102,22 +102,20 @@ describe('Panel visualization', () => {
   it.each([
     { chart: 'filled preview', curve: '.recharts-area-curve' },
     { chart: 'line panel', curve: '.recharts-line-curve' },
-  ])('preserves gaps in the float-only series in the $chart', async ({ chart, curve }) => {
+  ])('keeps the float curve connected across an excluded series’ offset samples in the $chart', async ({ chart, curve }) => {
     const result = [
       {
         metric: { __name__: 'mixed' },
-        values: [[360, '7']],
-        histograms: [sample, [180, histogram]],
+        values: [[90, '7']],
+        histograms: [[150, histogram], [210, histogram]],
       },
       {
         metric: { __name__: 'float_only' },
         values: [
           [60, '8'],
           [120, '9'],
-          [240, '10'],
-          [300, '11'],
-          [420, '12'],
-          [480, '13'],
+          [180, '10'],
+          [240, '11'],
         ],
       },
     ];
@@ -135,7 +133,8 @@ describe('Panel visualization', () => {
     expect(screen.queryByText('mixed')).toBeNull();
     await waitFor(() => {
       const path = container.querySelector(curve)?.getAttribute('d');
-      expect(path?.match(/M/g)).toHaveLength(3);
+      expect(path?.match(/M/g)).toHaveLength(1);
+      expect(path).toMatch(/[LC]/);
     });
   });
 

@@ -55,11 +55,10 @@ const TimeSeriesChart: React.FC<TimeSeriesChartProps> = ({
   bar = false,
 }) => {
   const theme = useTheme();
-  const { numericSeries, unsupportedSeriesTimestamps } = useMemo(
+  const { numericSeries, hasHistograms } = useMemo(
     () => partitionChartSeries(series),
     [series],
   );
-  const hasHistograms = unsupportedSeriesTimestamps.length > 0;
 
   const palette = useMemo(
     () => [
@@ -73,7 +72,7 @@ const TimeSeriesChart: React.FC<TimeSeriesChartProps> = ({
     [theme],
   );
 
-  // Align all series on the union of their timestamps so recharts can render
+  // Align the displayed series on the union of their timestamps so recharts can render
   // them against one shared X scale.
   const data = useMemo<Row[]>(() => {
     const byTs = new Map<number, Row>();
@@ -88,15 +87,8 @@ const TimeSeriesChart: React.FC<TimeSeriesChartProps> = ({
         if (isFinite(val)) row[key] = val;
       });
     });
-    if (byTs.size > 0) {
-      for (const timestamps of unsupportedSeriesTimestamps) {
-        for (const ts of timestamps) {
-          if (!byTs.has(ts)) byTs.set(ts, { ts });
-        }
-      }
-    }
     return Array.from(byTs.values()).sort((a, b) => a.ts - b.ts);
-  }, [numericSeries, unsupportedSeriesTimestamps]);
+  }, [numericSeries]);
 
   const showLegend = numericSeries.length > 0 && numericSeries.length <= 12;
   const Chart = bar ? BarChart : filled ? AreaChart : LineChart;

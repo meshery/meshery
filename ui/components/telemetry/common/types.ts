@@ -19,7 +19,7 @@ export interface TimeWindow {
 
 // A single rendered series for a chart.
 export interface ChartSeries {
-  unsupportedTimestamps?: number[];
+  hasNativeHistograms?: boolean;
   name: string;
   // points are [epochSeconds, value]; value may be NaN for gaps.
   points: Array<[number, number]>;
