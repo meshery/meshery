@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import Panel from './Panel';
 import TimeSeriesChart from './TimeSeriesChart';
 import { parsePromMatrix } from './time';
-import type { ChartSeries } from './types';
+import type { ChartSeries, PanelMeta } from './types';
 
 const series: ChartSeries[] = [
   {
@@ -26,11 +26,21 @@ const series: ChartSeries[] = [
 
 let responsiveWidth = 640;
 
-const renderPanel = (type: string, data = series, width = 640) => {
+const renderPanel = (
+  type: string,
+  data = series,
+  width = 640,
+  statCalculation?: PanelMeta['statCalculation'],
+) => {
   responsiveWidth = width;
   return render(
     <SistentThemeProvider initialMode="light">
-      <Panel panel={{ title: 'Requests', type }} series={data} loading={false} error={null} />
+      <Panel
+        panel={{ title: 'Requests', type, statCalculation }}
+        series={data}
+        loading={false}
+        error={null}
+      />
     </SistentThemeProvider>,
   );
 };
@@ -73,7 +83,8 @@ afterEach(() => {
 });
 
 describe('Panel visualization', () => {
-  const sample = [120, { count: '2', sum: '3', buckets: [[0, '0', '2', '2']] }];
+  const histogram = { count: '2', sum: '3', buckets: [[0, '0', '2', '2']] };
+  const sample = [120, histogram];
 
   it.each([
     { kind: 'histogram-only', result: [{ histograms: [sample] }] },
@@ -93,7 +104,11 @@ describe('Panel visualization', () => {
     { chart: 'line panel', curve: '.recharts-line-curve' },
   ])('preserves gaps in the float-only series in the $chart', async ({ chart, curve }) => {
     const result = [
-      { metric: { __name__: 'mixed' }, values: [[180, '7']], histograms: [sample] },
+      {
+        metric: { __name__: 'mixed' },
+        values: [[360, '7']],
+        histograms: [sample, [180, histogram]],
+      },
       {
         metric: { __name__: 'float_only' },
         values: [
@@ -101,6 +116,8 @@ describe('Panel visualization', () => {
           [120, '9'],
           [240, '10'],
           [300, '11'],
+          [420, '12'],
+          [480, '13'],
         ],
       },
     ];
@@ -118,17 +135,22 @@ describe('Panel visualization', () => {
     expect(screen.queryByText('mixed')).toBeNull();
     await waitFor(() => {
       const path = container.querySelector(curve)?.getAttribute('d');
-      expect(path?.match(/M/g)).toHaveLength(2);
+      expect(path?.match(/M/g)).toHaveLength(3);
     });
   });
 
-  it('skips an incomplete Last stat while preserving a float-only sibling', () => {
+  it.each([
+    { mode: 'default display', statCalculation: undefined },
+    { mode: 'saved Calculate mode', statCalculation: 'last' as const },
+  ])('excludes mixed series from the Last stat in $mode', ({ statCalculation }) => {
     const result = [
-      { metric: { job: 'mixed' }, values: [[60, '7']], histograms: [sample] },
-      { metric: { job: 'float' }, values: [[120, '9']] },
+      { metric: { __name__: 'mixed' }, values: [[60, '7']], histograms: [sample] },
+      { metric: { __name__: 'float_only' }, values: [[120, '9']] },
     ];
-    renderPanel('stat', parsePromMatrix({ data: { resultType: 'matrix', result } }));
+    const data = parsePromMatrix({ data: { resultType: 'matrix', result } });
+    renderPanel('stat', data, 640, statCalculation);
     expect(screen.getByRole('status')).toHaveTextContent('native histogram');
+    expect(screen.queryByText('mixed')).toBeNull();
     expect(screen.queryByText('7.00')).toBeNull();
     expect(screen.getByText('9.00')).toBeInTheDocument();
   });

@@ -126,23 +126,29 @@ export function parsePromMatrix(
     } else if (Array.isArray(s.values)) {
       points = s.values.map(parsePoint);
     }
-    const hasNativeHistograms = Array.isArray(s.histograms) && s.histograms.length > 0;
-    return {
-      name: renderLegend(legendFormat, metric),
-      points,
-      ...(hasNativeHistograms && { hasNativeHistograms: true }),
-    };
+    const name = renderLegend(legendFormat, metric);
+    if (Array.isArray(s.histograms) && s.histograms.length > 0) {
+      const histogramTimestamps = s.histograms.flatMap((sample: unknown) =>
+        Array.isArray(sample) && Number.isFinite(sample[0]) ? [sample[0]] : [],
+      );
+      return {
+        name,
+        points: [],
+        unsupportedTimestamps: [...points.map(([ts]) => ts), ...histogramTimestamps],
+      };
+    }
+    return { name, points };
   });
 }
 
 export function partitionChartSeries(series: ChartSeries[]) {
   const numericSeries: ChartSeries[] = [];
-  const histogramSeries: ChartSeries[] = [];
+  const unsupportedSeriesTimestamps: number[][] = [];
   for (const item of series) {
-    if (item.hasNativeHistograms) histogramSeries.push(item);
+    if (item.unsupportedTimestamps) unsupportedSeriesTimestamps.push(item.unsupportedTimestamps);
     else numericSeries.push(item);
   }
-  return { numericSeries, histogramSeries };
+  return { numericSeries, unsupportedSeriesTimestamps };
 }
 
 // formatValue renders a numeric metric value with light unit awareness for

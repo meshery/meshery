@@ -55,8 +55,11 @@ const TimeSeriesChart: React.FC<TimeSeriesChartProps> = ({
   bar = false,
 }) => {
   const theme = useTheme();
-  const { numericSeries, histogramSeries } = useMemo(() => partitionChartSeries(series), [series]);
-  const hasHistograms = histogramSeries.length > 0;
+  const { numericSeries, unsupportedSeriesTimestamps } = useMemo(
+    () => partitionChartSeries(series),
+    [series],
+  );
+  const hasHistograms = unsupportedSeriesTimestamps.length > 0;
 
   const palette = useMemo(
     () => [
@@ -86,14 +89,14 @@ const TimeSeriesChart: React.FC<TimeSeriesChartProps> = ({
       });
     });
     if (byTs.size > 0) {
-      for (const { points } of histogramSeries) {
-        for (const [ts] of points) {
+      for (const timestamps of unsupportedSeriesTimestamps) {
+        for (const ts of timestamps) {
           if (!byTs.has(ts)) byTs.set(ts, { ts });
         }
       }
     }
     return Array.from(byTs.values()).sort((a, b) => a.ts - b.ts);
-  }, [numericSeries, histogramSeries]);
+  }, [numericSeries, unsupportedSeriesTimestamps]);
 
   const showLegend = numericSeries.length > 0 && numericSeries.length <= 12;
   const Chart = bar ? BarChart : filled ? AreaChart : LineChart;
