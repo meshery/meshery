@@ -86,19 +86,29 @@ Meshery creates its service as type `LoadBalancer` by default, and KinD does not
 <details>
 <summary>Use Cloud Provider KIND to give Meshery an external address</summary>
 
-<p>Install Cloud Provider KIND (requires Go):</p>
+<p>Install Cloud Provider KIND (requires Go). <code>go install</code> puts the binary in <code>$(go env GOPATH)/bin</code>, or in <code>$GOBIN</code> if you have set it:</p>
 
 {{< code code="go install sigs.k8s.io/cloud-provider-kind@latest" >}}
 
-<p>In a separate terminal, run it and leave it running. It needs permission to add IP addresses and listen on privileged ports, so on Linux run it with <code>sudo</code>. On macOS and WSL2 run it with <code>sudo</code>, and on Windows run it from a terminal opened with <i>Run as administrator</i>.</p>
+<p>In a separate terminal, run it and leave it running. It needs permission to add IP addresses and listen on privileged ports. On Linux, macOS and WSL2, run it with <code>sudo</code>:</p>
 
-{{< code code="sudo ~/go/bin/cloud-provider-kind" >}}
+{{< code code=`sudo "$(go env GOPATH)/bin/cloud-provider-kind"` >}}
+
+<p>On Windows, open PowerShell with <i>Run as administrator</i> and run:</p>
+
+{{< code code=`& "$(go env GOPATH)\bin\cloud-provider-kind.exe"` >}}
 
 <p>Check that the <code>meshery</code> service now has an external IP:</p>
 
 {{< code code="kubectl get svc meshery --namespace meshery" >}}
 
-<p>Open Meshery UI at <code>http://&lt;EXTERNAL-IP&gt;:9081</code>. See the <a href="https://github.com/kubernetes-sigs/cloud-provider-kind">Cloud Provider KIND README</a> for other install options and for rootless or macOS setups that need <code>--enable-lb-port-mapping</code>.</p>
+<p>On Linux and WSL2, open Meshery UI at <code>http://&lt;EXTERNAL-IP&gt;:9081</code>.</p>
+
+<p>On macOS and Windows, the KinD nodes run inside a VM, so the external IP is not reachable from your host. Cloud Provider KIND instead maps the service to a port on <code>localhost</code> through a container whose name starts with <code>kindccm-</code>. Find that port with:</p>
+
+{{< code code="docker ps --filter name=kindccm" >}}
+
+<p>The <code>PORTS</code> column shows a mapping such as <code>0.0.0.0:54321-&gt;9081/tcp</code>. Open Meshery UI at <code>http://localhost:&lt;that port&gt;</code>. See the <a href="https://github.com/kubernetes-sigs/cloud-provider-kind">Cloud Provider KIND README</a> for other install options and for rootless setups.</p>
 
 </details>
 
