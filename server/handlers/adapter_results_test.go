@@ -478,6 +478,44 @@ func TestAdapterResultWithSlowSubscription(t *testing.T) {
 	}
 }
 
+// TestAdapterResultWithMissingSubscriptionAck verifies that a confirming
+// adapter cannot accept an operation when the stream never confirms its
+// subscription within the wait limit.
+func TestAdapterResultWithMissingSubscriptionAck(t *testing.T) {
+	adapter := newResultAdapter(meshes.EventType_INFO, "done")
+	started := make(chan struct{})
+	release := make(chan struct{})
+	adapter.onStream = func(_ int, _ func()) {
+		close(started)
+		<-release
+	}
+	location, stop := adapter.serve(t, "127.0.0.1:0")
+	defer stop()
+	h, p := newResultHandler(t)
+	user := &models.User{ID: uuid.Must(uuid.NewV4())}
+
+	code := make(chan int, 1)
+	go func() { code <- runAdapterOperation(h, p, user, location) }()
+	select {
+	case <-started:
+	case <-time.After(5 * testTimeout):
+		t.Fatal("timed out waiting for the event stream")
+	}
+
+	select {
+	case got := <-code:
+		if got != http.StatusInternalServerError {
+			t.Fatalf("operation status = %d, want 500", got)
+		}
+	case <-time.After(6 * time.Second):
+		t.Fatal("operation did not fail after the subscription acknowledgment timeout")
+	}
+	if got := adapter.acceptedCount(); got != 0 {
+		t.Fatalf("adapter accepted %d operations, want 0", got)
+	}
+	close(release)
+}
+
 // TestAdapterResultAfterReconnect verifies that a late confirmation of a lost
 // stream doesn't count for the stream that replaced it.
 func TestAdapterResultAfterReconnect(t *testing.T) {
