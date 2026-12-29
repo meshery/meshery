@@ -138,7 +138,7 @@ function MesheryFilters() {
   const {
     data: filtersData,
     isLoading: isFiltersLoading,
-    refetch: getFilters,
+    refetch: refetchFilters,
   } = useGetFiltersQuery(
     {
       page: page,
@@ -150,6 +150,13 @@ function MesheryFilters() {
     // A denied viewer sees DefaultError; don't fetch the filters it hides.
     { skip: !canViewFilters },
   );
+  // Refetching a skipped query throws, so an action that finishes after the view
+  // permission is lost must not refetch. The ref gives it the current permission.
+  const canViewFiltersRef = useRef(canViewFilters);
+  canViewFiltersRef.current = canViewFilters;
+  const getFilters = useCallback(() => {
+    if (canViewFiltersRef.current) refetchFilters();
+  }, [refetchFilters]);
 
   const { data: capabilitiesData } = useGetProviderCapabilitiesQuery();
 

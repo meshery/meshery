@@ -8,6 +8,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 const hoisted = vi.hoisted(() => ({
   canView: true,
   filtersQuery: vi.fn(),
+  getFilters: undefined as undefined | (() => unknown),
 }));
 
 vi.mock('@sistent/sistent', async (importOriginal) => ({
@@ -62,6 +63,13 @@ vi.mock('../general/error-404/index', () => ({
 vi.mock('./FiltersGrid', () => ({ default: () => null }));
 vi.mock('./Filters.columns', () => ({ buildFiltersColumns: () => [] }));
 vi.mock('./Filters.tableOptions', () => ({ buildFiltersTableOptions: () => ({}) }));
+vi.mock('./Filters.fileActions', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('./Filters.fileActions')>()),
+  createHandleImportFilter: (deps: { getFilters: () => unknown }) => {
+    hoisted.getFilters = deps.getFilters;
+    return vi.fn();
+  },
+}));
 vi.mock('./YAMLEditor', () => ({ default: () => null }));
 vi.mock('./ImportModal', () => ({ default: () => null }));
 vi.mock('./PublishModal', () => ({ default: () => null }));
@@ -105,5 +113,27 @@ describe('Filters access gate', () => {
 
     expect(screen.queryByTestId('default-error')).not.toBeInTheDocument();
     expect(hoisted.filtersQuery).toHaveBeenCalledWith(expect.anything(), { skip: false });
+  });
+
+  it('ignores a refetch from an action that outlives the view permission', () => {
+    // RTK Query throws when a skipped query is refetched.
+    const refetch = vi.fn();
+    hoisted.filtersQuery.mockReturnValue({ data: undefined, isLoading: false, refetch });
+    hoisted.canView = true;
+    const { rerender } = renderFilters();
+    const getFiltersFromStartedAction = hoisted.getFilters!;
+
+    getFiltersFromStartedAction();
+    expect(refetch).toHaveBeenCalledTimes(1);
+
+    hoisted.canView = false;
+    rerender(
+      <SistentThemeProvider>
+        <Filters />
+      </SistentThemeProvider>,
+    );
+    getFiltersFromStartedAction();
+
+    expect(refetch).toHaveBeenCalledTimes(1);
   });
 });

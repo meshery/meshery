@@ -8,6 +8,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 const hoisted = vi.hoisted(() => ({
   permissions: {} as Record<string, boolean>,
   patternsQuery: vi.fn(),
+  getPatterns: undefined as undefined | (() => unknown),
 }));
 
 vi.mock('@sistent/sistent', async (importOriginal) => ({
@@ -78,7 +79,10 @@ vi.mock('./design-lifecycle-handlers', () => ({
   buildDesignLifecycleHandlers: () => new Proxy({}, { get: () => vi.fn() }),
 }));
 vi.mock('./patterns-actions', () => ({
-  createPatternsActions: () => new Proxy({}, { get: () => vi.fn() }),
+  createPatternsActions: (deps: { getPatterns: () => unknown }) => {
+    hoisted.getPatterns = deps.getPatterns;
+    return new Proxy({}, { get: () => vi.fn() });
+  },
 }));
 vi.mock('./MesheryPatternsToolbar', () => ({ default: () => null }));
 vi.mock('./YAMLEditor', () => ({ default: () => null }));
@@ -147,5 +151,27 @@ describe('MesheryPatterns access gate', () => {
 
     expect(screen.queryByTestId('default-error')).not.toBeInTheDocument();
     expect(hoisted.patternsQuery).toHaveBeenCalledWith(expect.anything(), { skip: false });
+  });
+
+  it('ignores a refetch from an action that outlives the view permission', () => {
+    // RTK Query throws when a skipped query is refetched.
+    const refetch = vi.fn();
+    hoisted.patternsQuery.mockReturnValue({ data: undefined, isLoading: false, refetch });
+    allow(Keys.CatalogManagementViewDesigns);
+    const { rerender } = renderPatterns();
+    const getPatternsFromStartedAction = hoisted.getPatterns!;
+
+    getPatternsFromStartedAction();
+    expect(refetch).toHaveBeenCalledTimes(1);
+
+    allow();
+    rerender(
+      <SistentThemeProvider>
+        <MesheryPatterns />
+      </SistentThemeProvider>,
+    );
+    getPatternsFromStartedAction();
+
+    expect(refetch).toHaveBeenCalledTimes(1);
   });
 });
