@@ -478,7 +478,7 @@ func TestDesignCommandsWaitAndDryRun(t *testing.T) {
 				utils.TokenFlag = utils.GetToken(t)
 				t.Cleanup(func() { utils.TokenFlag = previousToken })
 
-				httpmock.RegisterResponder(http.MethodGet, testContext.BaseURL+"/api/pattern?populate=pattern_file&pagesize=10000",
+				httpmock.RegisterResponder(http.MethodGet, testContext.BaseURL+"/api/pattern?pagesize=10000",
 					httpmock.NewStringResponder(http.StatusOK, `{"patterns":[{"id":"`+designID+`","name":"saved"}],"page":0,"page_size":10,"total_count":1}`))
 				httpmock.RegisterResponder(http.MethodGet, testContext.BaseURL+"/api/pattern/"+designID,
 					httpmock.NewStringResponder(http.StatusOK, `{"id":"`+designID+`","name":"saved","patternFile":"name: saved\n"}`))
