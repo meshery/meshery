@@ -521,7 +521,6 @@ func TestNewRouter_EventStreamHandler_FlushErrorTearsDown(t *testing.T) {
 			nil,
 			"",
 			nil,
-			nil,
 			connections.MeshsyncDeploymentModeDefault,
 		)
 
