@@ -77,7 +77,8 @@ const Panel: React.FC<PanelProps> = ({ panel, series, loading, error, showDataOn
 
   const isStat = STAT_TYPES.has(panel.type);
   const calc = panel.statCalculation;
-  const { numericSeries, hasHistograms } = partitionChartSeries(series);
+  const { numericSeries, unsupportedSeriesTimestamps } = partitionChartSeries(series);
+  const hasHistograms = unsupportedSeriesTimestamps.length > 0;
   const firstWithData = numericSeries.find((s) => s.points.length > 0);
   const partialFailure = error && showDataOnError && !!firstWithData;
   const showLoading = loading && series.length === 0;
