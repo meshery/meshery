@@ -35,9 +35,10 @@ import (
 )
 
 var (
-	skipSave       bool // skip saving a design
-	skipValidation bool // skip server-side validation of the design
-	designFile     string
+	skipSave        bool // skip saving a design
+	skipValidation  bool // skip server-side validation of the design
+	designFile      string
+	designApplyOpts designDeployOptions
 )
 
 var linkDocPatternApply = map[string]string{
@@ -56,6 +57,12 @@ mesheryctl design apply -f [file | URL]
 
 // deploy a saved design
 mesheryctl design apply [design-name]
+
+// apply a design and wait up to 2 minutes per resource for resources to become ready
+mesheryctl design apply -f [file | URL] --wait --wait-timeout 2m
+
+// preview applying a design using a server-side dry run
+mesheryctl design apply -f [file | URL] --dry-run
 	`,
 	Annotations: linkDocPatternApply,
 	Args: func(cmd *cobra.Command, args []string) error {
@@ -71,7 +78,7 @@ mesheryctl design apply [design-name]
 		if len(args) > 0 && hasFile {
 			return utils.ErrInvalidArgument(fmt.Errorf("cannot specify both a design name and the --file flag"))
 		}
-		return nil
+		return designApplyOpts.validate(cmd)
 	},
 	RunE: runApply(func(suffix string) applySpinner {
 		return utils.CreateDefaultSpinner(suffix, "")
@@ -96,6 +103,7 @@ func runApply(newSpinner func(string) applySpinner) func(*cobra.Command, []strin
 		if !skipValidation {
 			deployURL += "?verify=true"
 		}
+		deployURL = designApplyOpts.applyQueryParams(deployURL)
 		patternURL := mctlCfg.GetBaseMesheryURL() + "/api/pattern"
 
 		// pattern name has been passed
@@ -169,10 +177,14 @@ func runApply(newSpinner func(string) applySpinner) func(*cobra.Command, []strin
 				}
 			}
 
-			// if --skip-save is not passed we save the pattern first
-			if !skipSave {
+			// if --skip-save or --dry-run is not passed we save the pattern first
+			if !skipSave && !designApplyOpts.DryRun {
 				fileName := designFileName(file)
 				if _, err := importDesignFile(patternURL+"/import", fileName, fileName, content); err != nil {
+					return err
+				}
+			} else if designApplyOpts.DryRun {
+				if err := validateDryRunDesignContent(file, content); err != nil {
 					return err
 				}
 			}
@@ -200,14 +212,27 @@ func runApply(newSpinner func(string) applySpinner) func(*cobra.Command, []strin
 			return ErrParseDesignFile(err)
 		}
 
-		s := newSpinner("Applying design " + pf.Name)
+		spinnerMsg := "Applying design " + pf.Name
+		if designApplyOpts.DryRun {
+			spinnerMsg = "Dry-running design " + pf.Name
+		}
+		s := newSpinner(spinnerMsg)
 		body, statusCode, err := requestDesignDeployment(req, s)
 		if err != nil {
 			return designDeployRequestError(err, skipValidation)
 		}
 
 		if statusCode == http.StatusOK {
-			utils.Log.Info("design applied")
+			if designApplyOpts.Wait {
+				if err := checkWaitResponse("apply", body); err != nil {
+					return err
+				}
+			}
+			if designApplyOpts.DryRun {
+				utils.Log.Info("design apply dry-run completed")
+			} else {
+				utils.Log.Info("design applied")
+			}
 		}
 		utils.Log.Info(string(body))
 		return nil
@@ -250,4 +275,5 @@ func init() {
 	applyCmd.Flags().StringVarP(&file, "file", "f", "", "Path to design file")
 	applyCmd.Flags().BoolVarP(&skipSave, "skip-save", "", false, "Skip saving a design")
 	applyCmd.Flags().BoolVarP(&skipValidation, "skip-validation", "", false, "Skip server-side validation of the design before deploying")
+	designApplyOpts.registerFlags(applyCmd)
 }

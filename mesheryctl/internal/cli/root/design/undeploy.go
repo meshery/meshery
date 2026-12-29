@@ -32,6 +32,8 @@ import (
 	"github.com/spf13/viper"
 )
 
+var designUndeployOpts designDeployOptions
+
 var designUndeployCmd = &cobra.Command{
 	Use:   "undeploy [design-id | design-name]",
 	Short: "Undeploy design",
@@ -43,6 +45,12 @@ mesheryctl design undeploy [design-id | design-name]
 
 // Undeploy design by providing file path or URL
 mesheryctl design undeploy -f [file | URL]
+
+// Undeploy a design and wait up to 2 minutes per resource for resources to be deleted
+mesheryctl design undeploy -f [file | URL] --wait --wait-timeout 2m
+
+// Preview undeploying a design using a server-side dry run
+mesheryctl design undeploy -f [file | URL] --dry-run
 	`,
 
 	Args: func(cmd *cobra.Command, args []string) error {
@@ -69,7 +77,7 @@ mesheryctl design undeploy -f [file | URL]
 			return utils.ErrInvalidArgument(fmt.Errorf("cannot specify both a positional argument and the --file flag"))
 		}
 
-		return nil
+		return designUndeployOpts.validate(cmd)
 	},
 	RunE: func(cmd *cobra.Command, args []string) error {
 		mctlCfg, err := config.GetMesheryCtl(viper.GetViper())
@@ -127,7 +135,7 @@ mesheryctl design undeploy -f [file | URL]
 			}
 		}
 
-		deployURL := mctlCfg.GetBaseMesheryURL() + "/api/pattern/deploy"
+		deployURL := designUndeployOpts.applyQueryParams(mctlCfg.GetBaseMesheryURL() + "/api/pattern/deploy")
 		payloadBytes, err := json.Marshal(payload)
 		if err != nil {
 			return utils.ErrMarshal(err)
@@ -153,7 +161,18 @@ mesheryctl design undeploy -f [file | URL]
 			return utils.ErrReadFromBody(err)
 		}
 
-		utils.Log.Info("design undeployed")
+		if res.StatusCode == 200 {
+			if designUndeployOpts.Wait {
+				if err := checkWaitResponse("undeploy", body); err != nil {
+					return err
+				}
+			}
+			if designUndeployOpts.DryRun {
+				utils.Log.Info("design undeploy dry-run completed")
+			} else {
+				utils.Log.Info("design undeployed")
+			}
+		}
 		utils.Log.Info(string(body))
 
 		return nil
@@ -162,4 +181,5 @@ mesheryctl design undeploy -f [file | URL]
 
 func init() {
 	designUndeployCmd.Flags().StringVarP(&file, "file", "f", "", "Path to design file or URL")
+	designUndeployOpts.registerFlags(designUndeployCmd)
 }

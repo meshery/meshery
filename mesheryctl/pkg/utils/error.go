@@ -94,6 +94,7 @@ var (
 	ErrIDLookupIncompleteCode         = "mesheryctl-1261"
 	ErrIDLookupPageLimitCode          = "mesheryctl-1262"
 	ErrRedirectChangesMethodCode      = "mesheryctl-1263"
+	ErrRedirectDropsDryRunCode        = "mesheryctl-1305"
 	ErrAcquireTokenFileLockCode       = "mesheryctl-1266"
 	ErrReplaceTokenFileCode           = "mesheryctl-1267"
 	ErrVerifyTokenFileACLCode         = "mesheryctl-1283"
@@ -1120,6 +1121,17 @@ func ErrRedirectChangesMethod(method, from string, statusCode int, to string) er
 		[]string{fmt.Sprintf("The server answered %s %s with %d %s, redirecting to %s. Following it would re-send the request as a GET without its body, so it was not followed.", method, from, statusCode, http.StatusText(statusCode), to)},
 		[]string{"The current context's endpoint is not the address Meshery Server answers on directly (for example an http:// endpoint behind a proxy that redirects to https), or the request path is not in the form the server routes (for example it contains a doubled slash)"},
 		[]string{"Set the current context's endpoint to the Meshery server base URL (scheme, host, and port), not the redirected resource path; check it with `mesheryctl system context view`"})
+}
+
+// ErrRedirectDropsDryRun is returned when a redirect drops or alters
+// dryRun=true on a dry-run request. Following it could perform a live mutation
+// instead of a preview, so the redirect is not followed.
+func ErrRedirectDropsDryRun(method, from string, statusCode int, to string) error {
+	return errors.New(ErrRedirectDropsDryRunCode, errors.Alert,
+		[]string{"Redirect would drop dryRun=true"},
+		[]string{fmt.Sprintf("The server answered %s %s with %d %s, redirecting to %s, which dropped or altered dryRun=true. Following it could apply live changes instead of running a dry run, so it was not followed.", method, from, statusCode, http.StatusText(statusCode), to)},
+		[]string{"The current context's endpoint or a proxy in front of Meshery Server rewrites query parameters during redirect"},
+		[]string{"Set the current context's endpoint to the Meshery server base URL directly (check with `mesheryctl system context view`), or configure the proxy to preserve the dryRun=true query parameter"})
 }
 
 // ErrGenerateModelDocs is returned when generating the Markdown docs of a model fails

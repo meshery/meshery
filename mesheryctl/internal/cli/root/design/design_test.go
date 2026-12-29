@@ -21,4 +21,7 @@ func resetVariables() {
 		OutputFormat: "yaml",
 	}
 	sourceType = ""
+	designDeployOpts = designDeployOptions{}
+	designApplyOpts = designDeployOptions{}
+	designUndeployOpts = designDeployOptions{}
 }

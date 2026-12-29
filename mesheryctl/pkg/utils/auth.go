@@ -94,6 +94,15 @@ func NewRequest(method string, url string, body io.Reader) (*http.Request, error
 // because MakeRequest replaces that policy.
 const maxRedirects = 10
 
+func hasStrictDryRun(rawQuery string) bool {
+	vals, err := url.ParseQuery(rawQuery)
+	if err != nil {
+		return false
+	}
+	dryRun := vals["dryRun"]
+	return len(dryRun) == 1 && dryRun[0] == "true"
+}
+
 // MakeRequest sends an HTTP request, validates the response, and returns the response or an error.
 func MakeRequest(req *http.Request) (*http.Response, error) {
 	// net/http follows a 301, 302 or 303 answer to a request other than GET or
@@ -102,6 +111,7 @@ func MakeRequest(req *http.Request) (*http.Response, error) {
 	// never happened. Such a redirect is not followed; the redirect response
 	// itself is handled below. Redirects that keep the method are followed.
 	var refused *http.Request
+	var refusedDryRunFrom, refusedDryRunTo string
 	client := &http.Client{
 		CheckRedirect: func(next *http.Request, via []*http.Request) error {
 			if len(via) >= maxRedirects {
@@ -109,6 +119,11 @@ func MakeRequest(req *http.Request) (*http.Response, error) {
 			}
 			if next.Method != via[0].Method {
 				refused = next
+				return http.ErrUseLastResponse
+			}
+			if hasStrictDryRun(via[0].URL.RawQuery) && !hasStrictDryRun(next.URL.RawQuery) {
+				refusedDryRunFrom = via[0].URL.String()
+				refusedDryRunTo = next.URL.String()
 				return http.ErrUseLastResponse
 			}
 			return nil
@@ -135,6 +150,11 @@ func MakeRequest(req *http.Request) (*http.Response, error) {
 	if refused != nil {
 		SafeClose(resp.Body)
 		return nil, ErrRedirectChangesMethod(req.Method, resp.Request.URL.String(), resp.StatusCode, refused.URL.String())
+	}
+
+	if refusedDryRunFrom != "" {
+		SafeClose(resp.Body)
+		return nil, ErrRedirectDropsDryRun(req.Method, refusedDryRunFrom, resp.StatusCode, refusedDryRunTo)
 	}
 
 	if resp.StatusCode == http.StatusInternalServerError {

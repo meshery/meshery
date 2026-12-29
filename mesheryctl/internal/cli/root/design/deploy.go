@@ -46,7 +46,10 @@ type cmdDesignDeployFlags struct {
 	SkipValidation bool   `json:"skip-validation" validate:"boolean"`
 }
 
-var designDeployFlags cmdDesignDeployFlags
+var (
+	designDeployFlags cmdDesignDeployFlags
+	designDeployOpts  designDeployOptions
+)
 
 var linkDocDesignDeploy = map[string]string{
 	"link":    "![pattern-onboard-usage](../../../images/app-onboard.png)",
@@ -69,12 +72,18 @@ mesheryctl design deploy -f [filepath]
 
 // Deploy a saved design by name
 mesheryctl design deploy [design-name]
+
+// Deploy a design and wait up to 2 minutes per resource for resources to become ready
+mesheryctl design deploy -f [filepath] --wait --wait-timeout 2m
+
+// Preview a deployment using a server-side dry run
+mesheryctl design deploy -f [filepath] --dry-run
 	`,
 	Annotations: linkDocDesignDeploy,
 	PreRunE: func(cmd *cobra.Command, args []string) error {
 		return mesheryctlflags.GetFlagValidator().Validate(&designDeployFlags)
 	},
-	Args: func(_ *cobra.Command, args []string) error {
+	Args: func(cmd *cobra.Command, args []string) error {
 		designDeployFlags.File = strings.TrimSpace(designDeployFlags.File)
 		hasFile := designDeployFlags.File != ""
 		hasDesignName := strings.TrimSpace(strings.Join(args, " ")) != ""
@@ -88,7 +97,7 @@ mesheryctl design deploy [design-name]
 		if len(args) > 0 && hasFile {
 			return utils.ErrInvalidArgument(fmt.Errorf("cannot specify both a design name and the --file flag"))
 		}
-		return nil
+		return designDeployOpts.validate(cmd)
 	},
 	RunE: func(cmd *cobra.Command, args []string) error {
 		var err error
@@ -99,6 +108,7 @@ mesheryctl design deploy [design-name]
 		if !designDeployFlags.SkipValidation {
 			deployURLPath += "?verify=true"
 		}
+		deployURLPath = designDeployOpts.applyQueryParams(deployURLPath)
 		patternURLPath := "api/pattern"
 
 		// pattern name has been passed
@@ -145,10 +155,24 @@ mesheryctl design deploy [design-name]
 					return ErrParseDesignFile(err)
 				}
 			}
-		} else if designDeployFlags.SkipSave {
-			patternFile, err = readPatternFromFile(designDeployFlags.File)
-			if err != nil {
-				return err
+		} else if designDeployFlags.SkipSave || designDeployOpts.DryRun {
+			if designDeployOpts.DryRun {
+				rawContent, err := os.ReadFile(designDeployFlags.File)
+				if err != nil {
+					return utils.ErrFileRead(err)
+				}
+				if err := validateDryRunDesignContent(designDeployFlags.File, rawContent); err != nil {
+					return err
+				}
+				patternFile, err = patterns.GetPatternFormat(string(rawContent))
+				if err != nil {
+					return err
+				}
+			} else {
+				patternFile, err = readPatternFromFile(designDeployFlags.File)
+				if err != nil {
+					return err
+				}
 			}
 		} else {
 			mctlCfg, err := config.GetMesheryCtl(viper.GetViper())
@@ -194,7 +218,16 @@ mesheryctl design deploy [design-name]
 		}
 
 		if res.StatusCode == 200 {
-			utils.Log.Info("design deployed")
+			if designDeployOpts.Wait {
+				if err := checkWaitResponse("deploy", body); err != nil {
+					return err
+				}
+			}
+			if designDeployOpts.DryRun {
+				utils.Log.Info("design deploy dry-run completed")
+			} else {
+				utils.Log.Info("design deployed")
+			}
 		}
 		utils.Log.Info(string(body))
 		return nil
@@ -376,5 +409,6 @@ func init() {
 	deployDesignCmd.Flags().BoolVarP(&designDeployFlags.SkipSave, "skip-save", "", false, "Skip saving a design")
 	deployDesignCmd.Flags().BoolVarP(&designDeployFlags.SkipValidation, "skip-validation", "", false, "Skip server-side validation of the design before deploying")
 	deployDesignCmd.Flags().StringVarP(&designDeployFlags.SourceType, "source-type", "s", "", "Type of source file")
+	designDeployOpts.registerFlags(deployDesignCmd)
 	_ = deployDesignCmd.Flags().MarkDeprecated("source-type", "the source type is now detected automatically; this flag is ignored and will be removed in a future release")
 }
