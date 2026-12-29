@@ -621,12 +621,19 @@ describe('user endpoints', () => {
     fetchMock.mockResolvedValue(okResponse({ users: [] }));
     const { api, store } = await setupStore();
     const sub = store.dispatch(
-      api.endpoints.getUsersForOrg.initiate({ orgId: 'org-1', page: 0, pagesize: 10 }),
+      api.endpoints.getOrgUsers.initiate({
+        orgId: 'org-1',
+        page: '0',
+        pageSize: '10',
+        teamId: 't',
+      }),
     );
     await sub;
     const orgCalls = () =>
-      fetchMock.mock.calls.filter(([req]) =>
-        /\/orgs\/org-1\/users(\?|$)/.test((req as Request).url),
+      fetchMock.mock.calls.filter(
+        ([req]) =>
+          new URL((req as Request).url).pathname ===
+          '/api/extensions/api/identity/orgs/org-1/users',
       ).length;
     expect(orgCalls()).toBe(1);
     await store.dispatch(
@@ -711,6 +718,46 @@ describe('user endpoints', () => {
     rerender();
     expect(result.current[0]).toBe(firstTrigger);
   });
+
+  it.each([10, 20, 25])(
+    'useGetUsersForOrgQuery GETs the team members through the extensions proxy (page size %i)',
+    async (pagesize) => {
+      // Meshery Server has no /api/identity/orgs/{orgId}/users route; the
+      // provider's endpoint is reached under /api/extensions.
+      const { renderHook, waitFor } = await import('@testing-library/react');
+      const React = await import('react');
+      const { Provider } = await import('react-redux');
+      const { store, userMod } = await setupStore();
+      fetchMock.mockResolvedValue(okResponse({ data: [], totalCount: 0 }));
+
+      const wrapper = ({ children }: { children: React.ReactNode }) =>
+        React.createElement(Provider, { store, children });
+      // The arguments Sistent's team members table passes.
+      renderHook(
+        () =>
+          userMod.useGetUsersForOrgQuery(
+            {
+              page: 0,
+              pagesize,
+              search: '',
+              order: 'lastLoginTime desc',
+              teamId: 'team-1',
+              orgId: 'org-1',
+            },
+            undefined,
+          ),
+        { wrapper },
+      );
+      await waitFor(() => expect(fetchMock).toHaveBeenCalled());
+      const url = new URL((fetchMock.mock.calls[0][0] as Request).url);
+      expect(url.pathname).toBe('/api/extensions/api/identity/orgs/org-1/users');
+      expect(url.searchParams.get('teamId')).toBe('team-1');
+      expect(url.searchParams.get('pageSize')).toBe(String(pagesize));
+      expect(url.searchParams.has('pagesize')).toBe(false);
+      expect(url.searchParams.get('page')).toBe('0');
+      expect(url.searchParams.get('order')).toBe('lastLoginTime desc');
+    },
+  );
 
   it('getProviderCapabilities helper delegates to initiateQuery against userApi.endpoints.getProviderCapabilities', async () => {
     const utilsMod = await import('../utils');

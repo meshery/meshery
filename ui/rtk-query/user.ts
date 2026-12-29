@@ -1,6 +1,5 @@
 import { useCallback } from 'react';
 import { ctxUrl } from '../utils/multi-ctx';
-import { useGetUsersForOrgQuery as useSchemasGetUsersForOrgQuery } from '@meshery/schemas/mesheryApi';
 import { api, mesheryApiPath } from './index';
 import { initiateQuery } from './utils';
 import { useGetOrgsQuery } from './organization';
@@ -266,6 +265,26 @@ export const userApi = api
         }),
         providesTags: ['teams'],
       }),
+      // The users of an organization (or of one of its teams) come from the
+      // provider. Meshery Server serves no /api/identity/orgs/{orgId}/users
+      // route, the path of the generated getUsersForOrg query, so this query
+      // goes through the server's /api/extensions proxy like the other team
+      // calls here, with the provider's parameter names. It provides
+      // User_users, the tag the user and team mutations below invalidate.
+      getOrgUsers: builder.query({
+        query: (queryArg) => ({
+          url: mesheryApiPath(`extensions/api/identity/orgs/${queryArg.orgId}/users`),
+          params: {
+            page: queryArg.page,
+            pageSize: queryArg.pageSize,
+            search: queryArg.search,
+            order: queryArg.order,
+            filter: queryArg.filter,
+            teamId: queryArg.teamId,
+          },
+        }),
+        providesTags: ['User_users'],
+      }),
       removeUserFromTeam: builder.mutation({
         query: (queryArg) => ({
           url: mesheryApiPath(
@@ -281,7 +300,7 @@ export const userApi = api
           method: 'POST',
           body: queryArg.userInvite,
         }),
-        // User_users comes from the generated getUsersForOrg query (@meshery/schemas)
+        // User_users is provided by getOrgUsers above
         invalidatesTags: ['users', 'User_users'],
       }),
       getAccessToken: builder.query({
@@ -335,7 +354,7 @@ export const useGetUserByIdQuery = (id, options = {}) =>
   );
 
 export const useGetUsersForOrgQuery = (queryArg, options) =>
-  useSchemasGetUsersForOrgQuery(
+  userApi.endpoints.getOrgUsers.useQuery(
     {
       orgId: queryArg?.orgId,
       page: queryArg?.page?.toString(),
