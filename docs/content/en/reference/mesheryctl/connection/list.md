@@ -125,12 +125,12 @@ mesheryctl connection list --output-format yaml --page 2 --pagesize 5
 <div class='codeblock'>
   -c, --count                  Display the count of total available connections
   -h, --help                   help for list
-  -k, --kind strings           Filter connections by kind
+  -k, --kind strings           Filter connections by kind (comma-separated values; whitespace is trimmed)
   -o, --output-format string   Display format [table|json|yaml] (default "table")
   -p, --page int               Page number (default 1)
       --pagesize int           Number of connections per page (max 100) (default 10)
       --search string          List only the connections whose name contains this text
-  -s, --status strings         Filter connections by status
+  -s, --status strings         Filter connections by status (comma-separated values; whitespace is trimmed)
 
 </div>
 </pre>
