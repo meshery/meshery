@@ -19,22 +19,13 @@ function inView(element) {
         return false;
     }
 
-    var elementHeight = element.clientHeight;
+    const height = element.clientHeight;
+    const top = element.getBoundingClientRect().top;
 
-    var windowHeight = window.innerHeight;
-
-    var scrollY = window.scrollY || window.pageYOffset;
-
-    var scrollPosition = scrollY + windowHeight;
-
-    var elementPosition = element.getBoundingClientRect().top + scrollY + elementHeight;
- 
-    if (scrollPosition > elementPosition) {
-        return true;
-      }
-      
-      return false;
-      }
+    // Start when any part of the terminal intersects the viewport. Requiring
+    // its bottom to be visible leaves a partially visible terminal blank.
+    return height > 0 && top < window.innerHeight && top + height > 0;
+}
 
 
  class Termynal {
