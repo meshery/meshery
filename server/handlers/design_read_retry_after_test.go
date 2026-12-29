@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/gofrs/uuid"
@@ -92,5 +93,56 @@ func TestDownloadMesheryPatternHandler_ForwardsProviderRetryAfter(t *testing.T) 
 	}
 	if got := rec.Header().Get("Retry-After"); got != "7" {
 		t.Errorf("Retry-After = %q, want the provider's 7", got)
+	}
+}
+
+// TestCloneMesheryPatternHandler_KeepsProviderReadStatus pins that cloning
+// answers a failed design read with the provider's status instead of a fixed
+// 404, and keeps 404 for an error that carries no status, such as the local
+// provider's missing design.
+func TestCloneMesheryPatternHandler_KeepsProviderReadStatus(t *testing.T) {
+	log, err := logger.New("test", logger.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	db, err := database.New(database.Options{Engine: database.SQLITE, Filename: t.TempDir() + "/clone.db"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.DBClose() })
+	if err := db.AutoMigrate(events.Event{}, models.MesheryPattern{}); err != nil {
+		t.Fatal(err)
+	}
+	systemID, userID := uuid.Must(uuid.NewV4()), uuid.Must(uuid.NewV4())
+	h := &Handler{config: &models.HandlerConfig{EventBroadcaster: models.NewBroadcaster("Events")}, log: log, SystemID: &systemID}
+	base := &models.DefaultLocalProvider{EventsPersister: &models.EventsPersister{DB: &db}, GenericPersister: &db}
+
+	for _, tc := range []struct {
+		name           string
+		err            error
+		wantStatus     int
+		wantRetryAfter string
+	}{
+		{"rate limited", rateLimitedReadErr(), http.StatusTooManyRequests, "7"},
+		{"forbidden", httputil.WithProviderStatus(fmt.Errorf("forbidden"), http.StatusForbidden), http.StatusForbidden, ""},
+		{"bad gateway", httputil.WithProviderStatus(fmt.Errorf("bad gateway"), http.StatusBadGateway), http.StatusBadGateway, ""},
+		{"no provider status", fmt.Errorf("record not found"), http.StatusNotFound, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			provider := &rateLimitedPatternProvider{DefaultLocalProvider: base, err: tc.err}
+			patternID := uuid.Must(uuid.NewV4())
+			req := httptest.NewRequest(http.MethodPost, "/api/pattern/clone/"+patternID.String(), strings.NewReader(`{"name":"copy"}`))
+			req = mux.SetURLVars(req, map[string]string{"id": patternID.String()})
+			req.Header.Set("token", "test-token")
+			rec := httptest.NewRecorder()
+			h.CloneMesheryPatternHandler(rec, req, nil, &models.User{ID: userID}, provider)
+
+			if rec.Code != tc.wantStatus {
+				t.Fatalf("status = %d, want %d (body: %s)", rec.Code, tc.wantStatus, rec.Body.String())
+			}
+			if got := rec.Header().Get("Retry-After"); got != tc.wantRetryAfter {
+				t.Errorf("Retry-After = %q, want %q", got, tc.wantRetryAfter)
+			}
+		})
 	}
 }
