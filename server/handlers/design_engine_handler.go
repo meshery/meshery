@@ -53,11 +53,21 @@ func (h *Handler) PatternFileHandler(
 	user *models.User,
 	provider models.Provider,
 ) {
+	if user == nil {
+		writeJSONError(rw, "user unauthorized", http.StatusUnauthorized)
+		return
+	}
 	userID := user.ID
+	var systemID uuid.UUID
+	if h.SystemID != nil {
+		systemID = *h.SystemID
+	}
 	token, ok := r.Context().Value(models.TokenCtxKey).(string)
 	if !ok {
 		tokenErr := ErrRetrieveUserToken(fmt.Errorf("failed to retrieve user token"))
-		h.log.Error(tokenErr)
+		if h.log != nil {
+			h.log.Error(tokenErr)
+		}
 		writeMeshkitError(rw, tokenErr, http.StatusInternalServerError)
 		return
 	}
@@ -67,13 +77,17 @@ func (h *Handler) PatternFileHandler(
 	// Read the PatternFile
 	body, err := io.ReadAll(r.Body)
 	if err != nil {
-		h.log.Error(ErrRequestBody(err))
+		if h.log != nil {
+			h.log.Error(ErrRequestBody(err))
+		}
 		writeMeshkitError(rw, ErrRequestBody(err), http.StatusBadRequest)
 		return
 	}
 
 	if err := json.Unmarshal(body, &payload); err != nil {
-		h.log.Error(ErrRequestBody(err))
+		if h.log != nil {
+			h.log.Error(ErrRequestBody(err))
+		}
 		writeMeshkitError(rw, ErrDecoding(err, "design engine request"), http.StatusBadRequest)
 		return
 	}
@@ -82,7 +96,9 @@ func (h *Handler) PatternFileHandler(
 
 	queryParams, err := extractBoolQueryParams(r, "dryRun", "skipCRD", "verify", "upgrade", "wait", "perContextDependencies")
 	if err != nil {
-		h.log.Error(err)
+		if h.log != nil {
+			h.log.Error(err)
+		}
 		writeMeshkitError(rw, err, http.StatusBadRequest)
 		return
 	}
@@ -98,7 +114,9 @@ func (h *Handler) PatternFileHandler(
 	perContextDependencies := queryParams["perContextDependencies"]
 	waitTimeout, err := extractWaitTimeout(r, waitForReady)
 	if err != nil {
-		h.log.Error(err)
+		if h.log != nil {
+			h.log.Error(err)
+		}
 		writeMeshkitError(rw, err, http.StatusBadRequest)
 		return
 	}
@@ -113,15 +131,17 @@ func (h *Handler) PatternFileHandler(
 	isDesignInAlpha2Format, err := patternutils.IsDesignInAlpha2Format(payload.PatternFile)
 	if err != nil {
 		err = ErrPatternFile(err)
-		event := events.NewEvent().ActedUpon(payload.PatternID).FromSystem(*h.SystemID).FromOwner(userID).WithCategory("pattern").WithAction("view").WithDescription("Failed to parse design").WithMetadata(patternErrorEventMetadata(r, payload.PatternID, "", "", err)).Build()
+		event := events.NewEvent().ActedUpon(payload.PatternID).FromSystem(systemID).FromOwner(userID).WithCategory("pattern").WithAction("view").WithDescription("Failed to parse design").WithMetadata(patternErrorEventMetadata(r, payload.PatternID, "", "", err)).Build()
 		h.persistAndPublish(provider, token, userID, event)
-		h.log.Error(err)
+		if h.log != nil {
+			h.log.Error(err)
+		}
 		writeMeshkitError(rw, err, http.StatusBadRequest)
 		return
 	}
 
 	if isDesignInAlpha2Format {
-		eventBuilder := events.NewEvent().ActedUpon(patternID).FromSystem(*h.SystemID).FromOwner(userID).WithCategory("pattern").WithAction("convert")
+		eventBuilder := events.NewEvent().ActedUpon(patternID).FromSystem(systemID).FromOwner(userID).WithCategory("pattern").WithAction("convert")
 
 		_, patternFileStr, err := h.convertV1alpha2ToV1beta3(&models.MesheryPattern{
 			ID:          &patternID,
@@ -132,7 +152,9 @@ func (h *Handler) PatternFileHandler(
 		h.persistAndPublish(provider, token, userID, event)
 
 		if err != nil {
-			h.log.Error(err)
+			if h.log != nil {
+				h.log.Error(err)
+			}
 			status := http.StatusInternalServerError
 			switch meshkiterrors.GetCode(err) {
 			case ErrParsePatternCode, ErrConvertPatternCode:
@@ -146,14 +168,18 @@ func (h *Handler) PatternFileHandler(
 
 	patternFile, err := patterncore.NewPatternFile(patternFileByte)
 	if err != nil {
-		h.log.Error(ErrPatternFile(err))
+		if h.log != nil {
+			h.log.Error(ErrPatternFile(err))
+		}
 		writeMeshkitError(rw, ErrPatternFile(err), http.StatusBadRequest)
 		return
 	}
 
 	// hydrate pattern before processing to fill in any missing details
-	if errs := patternHelpers.HydratePattern(&patternFile, h.registryManager); errs != nil {
-		h.log.Warnf("failed to hydrate pattern: %v", errs)
+	if errs := patternHelpers.HydratePattern(&patternFile, h.registryManager); errs != nil && h.log != nil {
+		if h.log != nil {
+			h.log.Warnf("failed to hydrate pattern: %v", errs)
+		}
 	}
 
 	if patternID == uuid.Nil {
@@ -173,6 +199,17 @@ func (h *Handler) PatternFileHandler(
 		description = fmt.Sprintf("Deployment completed for design '%s'", patternFile.Name)
 	}
 
+	var eventBroadcaster *models.Broadcast
+	if h.config != nil {
+		eventBroadcaster = h.config.EventBroadcaster
+	}
+
+	// Checked once the request is validated, so a malformed request still gets
+	// a 400 whatever the provider state: everything above only reaches the
+	// provider through persistAndPublish, which skips a nil one.
+	if !h.requireProvider(rw, provider) {
+		return
+	}
 	opts := &patterncore.ProcessPatternOptions{
 		Context:                r.Context(),
 		Provider:               provider,
@@ -189,12 +226,12 @@ func (h *Handler) PatternFileHandler(
 		PerContextDependencies: perContextDependencies,
 		SkipPrintLogs:          viper.GetBool("DEBUG"),
 		Registry:               h.registryManager,
-		EventBroadcaster:       h.config.EventBroadcaster,
+		EventBroadcaster:       eventBroadcaster,
 		Log:                    h.log,
 	}
 	response, err := _processPattern(opts)
 
-	eventBuilder := events.NewEvent().ActedUpon(patternID).FromOwner(userID).FromSystem(*h.SystemID).WithCategory("pattern").WithAction(action)
+	eventBuilder := events.NewEvent().ActedUpon(patternID).FromOwner(userID).FromSystem(systemID).WithCategory("pattern").WithAction(action)
 
 	if err != nil {
 		err := ErrPatternDeploy(err, patternFile.Name)
@@ -207,7 +244,9 @@ func (h *Handler) PatternFileHandler(
 		event := eventBuilder.WithSeverity(events.Error).WithDescription(fmt.Sprintf("Failed to %s design '%s'.", action, patternFile.Name)).WithMetadata(metadata).Build()
 		h.persistAndPublish(provider, token, userID, event)
 
-		h.log.Error(err)
+		if h.log != nil {
+			h.log.Error(err)
+		}
 		writeMeshkitError(rw, err, http.StatusInternalServerError)
 		return
 	}
