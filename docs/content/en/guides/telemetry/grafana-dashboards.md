@@ -82,9 +82,11 @@ The dashboard library remains available for browsing while pin edits are disable
 - Grafana panels, saved Prometheus panels, and Prometheus query previews show
   a notice when a range result contains native histogram samples. Meshery
   excludes the entire affected series from charts and stat calculations,
-  including any float samples in that series. Float-only series in the same
-  result remain available for display. Charts keep the excluded timestamps on
-  the time axis, leaving gaps where a displayed series has no float sample.
+  including any float samples in that series. When a successful result has no
+  samples from float-only series, the notice replaces the empty-result message.
+  When a chart displays float-only series, it keeps the excluded series' float
+  and histogram sample timestamps on the time axis. Each displayed series has
+  a gap at those timestamps where it has no sample.
 - Meshery skips hidden Prometheus queries and keeps visible queries in their
   saved order. Boards with more than 200 visible queries load in batches.
   A panel stays on the dashboard even when all its queries are hidden.
