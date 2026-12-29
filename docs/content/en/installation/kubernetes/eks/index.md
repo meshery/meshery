@@ -81,7 +81,7 @@ Install Meshery on Docker (out-of-cluster) and connect it to your EKS cluster.
 
 After signing in, run `mesheryctl connection create --type eks` and enter the region and cluster name. The command merges the cluster into `~/.meshery/kubeconfig.yaml`, replaces matching entries, and selects the new context. Meshery Server may skip uploaded exec-auth contexts. If registration fails, the local kubeconfig remains available.
 
-By default, Kubernetes clients run `mesheryctl eks get-token` to obtain short-lived credentials. Keep `mesheryctl` on their `PATH`. Your AWS identity needs `eks:DescribeCluster` for setup and permission to access the cluster. The AWS SDK uses the selected shared profile (`AWS_PROFILE` takes precedence over `AWS_DEFAULT_PROFILE`) or its default credential chain. Unset environment access keys such as `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY`. Meshery rejects complete key pairs from the environment. Renew SSO sessions separately and use a pre-authenticated session when MFA input is unavailable.
+By default, Kubernetes clients run `mesheryctl eks get-token` to obtain short-lived credentials. Keep `mesheryctl` on their `PATH`. Your AWS identity needs `eks:DescribeCluster` for setup and permission to access the cluster. The AWS SDK uses the selected shared profile (`AWS_PROFILE` takes precedence over `AWS_DEFAULT_PROFILE`) or other default-chain sources. Complete `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` pairs are rejected. Without a shared profile, incomplete canonical key variables are also rejected. Renew SSO sessions separately and use a pre-authenticated session when MFA input is unavailable.
 
 **Use only trusted AWS configurations.** Profiles with `credential_process` run an external program to obtain credentials.
 

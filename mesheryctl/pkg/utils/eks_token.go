@@ -26,6 +26,9 @@ func EKSExecCredential(ctx context.Context, region, id, profile, clusterHash str
 	if err != nil || !ok {
 		return nil, ErrInvalidArgument(errors.New("expected a v1 ExecCredential with cluster information in KUBERNETES_EXEC_INFO"))
 	}
+	if cluster == nil {
+		return nil, ErrInvalidArgument(errors.New("EKS exec credential requires cluster information in KUBERNETES_EXEC_INFO"))
+	}
 	if clusterHash != eksClusterHash(region, id, cluster.Host, cluster.CAData) ||
 		!x509.NewCertPool().AppendCertsFromPEM(cluster.CAData) {
 		return nil, ErrInvalidArgument(errors.New("EKS cluster information does not match the provisioned cluster"))

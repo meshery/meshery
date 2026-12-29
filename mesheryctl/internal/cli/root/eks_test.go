@@ -141,6 +141,7 @@ func TestEKSExec(t *testing.T) {
 	require.NoDirExists(t, filepath.Join(dir, ".meshery"))
 	run(t, "sensitive", "", false)
 	for _, bad := range []string{
+		`{"kind":"ExecCredential","apiVersion":"client.authentication.k8s.io/v1","spec":{}}`,
 		strings.Replace(info(), "ABCDEF", "sensitive", 1),
 		strings.Replace(info(), "v1", "v1beta1", 1),
 		strings.Replace(info(), `"cluster":{`, `"cluster":{"insecure-skip-tls-verify":true,`, 1),
