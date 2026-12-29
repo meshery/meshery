@@ -983,8 +983,8 @@ func TestDefaultLocalProviderSaveWorkspace_PersistsMetadata(t *testing.T) {
 		t.Fatalf("failed to auto-migrate schemas workspace: %v", err)
 	}
 
-	organizationID := uuid.Must(uuid.NewV4())
-	provider := &DefaultLocalProvider{WorkspacePersister: &WorkspacePersister{DB: dbHandler}}
+	organizationID := seedOrganization(t, dbHandler)
+	provider := &DefaultLocalProvider{WorkspacePersister: &WorkspacePersister{DB: dbHandler}, OrganizationPersister: &OrganizationPersister{DB: dbHandler}}
 
 	raw, err := provider.SaveWorkspace(nil, &workspace.WorkspacePayload{
 		Name:           "demo",

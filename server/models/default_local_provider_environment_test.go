@@ -30,8 +30,9 @@ func newTestLocalProviderWithEnvironmentDB(t *testing.T) *DefaultLocalProvider {
 
 	envPersister := &EnvironmentPersister{DB: dbHandler}
 	return &DefaultLocalProvider{
-		GenericPersister:     dbHandler,
-		EnvironmentPersister: envPersister,
+		GenericPersister:      dbHandler,
+		EnvironmentPersister:  envPersister,
+		OrganizationPersister: &OrganizationPersister{DB: dbHandler},
 	}
 }
 
@@ -41,7 +42,7 @@ func newTestLocalProviderWithEnvironmentDB(t *testing.T) *DefaultLocalProvider {
 func TestDefaultLocalProvider_SaveEnvironmentDefaultsToUserPurpose(t *testing.T) {
 	provider := newTestLocalProviderWithEnvironmentDB(t)
 
-	orgID := uuid.Must(uuid.NewV4())
+	orgID := seedOrganization(t, provider.GenericPersister)
 	payload := &environment.EnvironmentPayload{
 		Name:        "dev-env",
 		Description: "test environment description",
@@ -83,7 +84,7 @@ func TestDefaultLocalProvider_SaveEnvironmentMetadata(t *testing.T) {
 			provider := newTestLocalProviderWithEnvironmentDB(t)
 			payload := &environment.EnvironmentPayload{
 				Name:     "dev-env",
-				OrgID:    uuid.Must(uuid.NewV4()),
+				OrgID:    seedOrganization(t, provider.GenericPersister),
 				Metadata: tc.metadata,
 			}
 			data, err := provider.SaveEnvironment(nil, payload, "", false)

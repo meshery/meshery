@@ -9,7 +9,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/gofrs/uuid"
 	"github.com/meshery/meshkit/database"
 	"github.com/meshery/schemas/models/v1beta3/environment"
 )
@@ -209,10 +208,10 @@ func environmentNames(t *testing.T, raw []byte) []string {
 }
 
 func TestProviderParity_GetEnvironments_Local(t *testing.T) {
-	orgID := uuid.Must(uuid.NewV4())
 	runLocalParity(t, func(t *testing.T, tc listParityCase) []string {
 		db := newMigratedDB(t)
-		local := &DefaultLocalProvider{GenericPersister: db, EnvironmentPersister: &EnvironmentPersister{DB: db}}
+		orgID := seedOrganization(t, db)
+		local := &DefaultLocalProvider{GenericPersister: db, EnvironmentPersister: &EnvironmentPersister{DB: db}, OrganizationPersister: &OrganizationPersister{DB: db}}
 		for _, name := range tc.seed {
 			if _, err := local.SaveEnvironment(nil, &environment.EnvironmentPayload{Name: name, OrgID: orgID}, "", false); err != nil {
 				t.Fatalf("seed environment %q: %v", name, err)
