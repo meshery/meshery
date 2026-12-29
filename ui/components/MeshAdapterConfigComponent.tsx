@@ -444,6 +444,7 @@ const MeshAdapterConfigComponent = () => {
         ...prevState,
         [adapterLabel]: STATUS.UNDEPLOYED,
       }));
+      void refetchAdapters();
     }, variables);
   };
 

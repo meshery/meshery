@@ -41,10 +41,20 @@ const defaultAdapters = [
 ];
 
 vi.mock('@/rtk-query/system', () => ({
-  useGetAdaptersQuery: () => ({
-    data: defaultAdapters,
-    refetch: refetchAdapters,
-  }),
+  useGetAdaptersQuery: () => {
+    const [data, setData] = React.useState(defaultAdapters);
+
+    return {
+      data,
+      refetch: async () => {
+        const updatedAdapters = await refetchAdapters();
+
+        if (updatedAdapters !== undefined) {
+          setData(updatedAdapters);
+        }
+      },
+    };
+  },
   useGetAvailableAdaptersQuery: () => ({ data: [] }),
   useLazyPingAdapterQuery: () => [pingAdapterTrigger],
   useManageAdapterMutation: () => [manageAdapterMutator],
@@ -91,13 +101,20 @@ vi.mock('./general/PromptComponent', () => ({
 }));
 
 vi.mock('./general/ReactSelectWrapper', () => ({
-  default: ({ label, value, onChange }: any) => (
+  default: ({ label, value, onChange, options }: any) => (
     <div data-testid={`select-${label}`}>
       <input
         data-testid={`select-input-${label}`}
         value={value?.value ?? value ?? ''}
         onChange={(e) => onChange?.({ value: e.target.value, label: e.target.value })}
       />
+      <div role="listbox" aria-label={label}>
+        {options?.map((option: { label: string; value: string }) => (
+          <div key={option.value} role="option" aria-selected={value?.value === option.value}>
+            {option.label}
+          </div>
+        ))}
+      </div>
     </div>
   ),
 }));
@@ -525,6 +542,11 @@ describe('MeshAdapterConfigComponent - Adapter Deployment', () => {
     const user = userEvent.setup();
     render(<MeshAdapterConfigComponent />);
 
+    const urlOptions = within(screen.getByTestId('select-Mesh Adapter URL'));
+    const newUrl = 'meshery-istio:10002';
+
+    expect(urlOptions.queryByRole('option', { name: newUrl })).not.toBeInTheDocument();
+
     const port = document.querySelector('#deployPort') as HTMLInputElement;
     port.after(document.createElement('label'));
 
@@ -541,12 +563,54 @@ describe('MeshAdapterConfigComponent - Adapter Deployment', () => {
     expect(changeAdapterStateMock).toHaveBeenCalledTimes(1);
     expect(refetchAdapters).not.toHaveBeenCalled();
 
-    act(() => {
+    refetchAdapters.mockResolvedValueOnce([
+      ...defaultAdapters,
+      {
+        name: 'ISTIO',
+        adapterLocation: newUrl,
+        uniqueID: 'adapter-istio-new',
+      },
+    ]);
+
+    await act(async () => {
       const [callback] = changeAdapterStateMock.mock.calls[0];
       callback({ adapterStatus: 'PROCESSING' }, null);
     });
 
     expect(refetchAdapters).toHaveBeenCalledTimes(1);
+    expect(urlOptions.getByRole('option', { name: newUrl })).toBeInTheDocument();
+  });
+
+  it('refreshes adapter URLs after successful undeployment', async () => {
+    const user = userEvent.setup();
+    render(<MeshAdapterConfigComponent />);
+
+    const urlOptions = within(screen.getByTestId('select-Mesh Adapter URL'));
+    const removedUrl = 'localhost:10000';
+
+    expect(urlOptions.getByRole('option', { name: removedUrl })).toBeInTheDocument();
+
+    fireEvent.change(screen.getByTestId('select-input-Mesh Adapter URL'), {
+      target: { value: removedUrl },
+    });
+
+    await user.click(screen.getByTestId('adapter-undeploy-button'));
+
+    expect(changeAdapterStateMock).toHaveBeenCalledTimes(1);
+    expect(refetchAdapters).not.toHaveBeenCalled();
+
+    refetchAdapters.mockResolvedValueOnce(
+      defaultAdapters.filter((adapter) => adapter.adapterLocation !== removedUrl),
+    );
+
+    await act(async () => {
+      const [callback] = changeAdapterStateMock.mock.calls[0];
+      callback({ adapterStatus: 'PROCESSING' }, null);
+    });
+
+    expect(refetchAdapters).toHaveBeenCalledTimes(1);
+    expect(urlOptions.queryByRole('option', { name: removedUrl })).not.toBeInTheDocument();
+    expect(urlOptions.getByRole('option', { name: 'localhost:10001' })).toBeInTheDocument();
   });
 
   it('keeps the adapter state when Deploy is clicked without a port', async () => {
