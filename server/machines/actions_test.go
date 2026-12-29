@@ -396,6 +396,7 @@ func TestStoredConnection_NilContextAndTypedNilProviderReturnsError(t *testing.T
 }
 
 func TestHealthCheckedConnectAction_NilContextReturnsErrorInsteadOfPanicking(t *testing.T) {
+	//nolint:staticcheck // SA1012: intentionally testing nil context fallback
 	nextEvent, ev, err := (&HealthCheckedConnectAction{}).Execute(nil, nil, nil)
 	if err == nil {
 		t.Fatalf("expected error for nil context, got nil")
