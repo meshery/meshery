@@ -19,19 +19,25 @@ func TestConnectionHandlers_RejectInvalidPayload(t *testing.T) {
 	provider := &struct{ models.Provider }{}
 	user := &models.User{}
 	id := uuid.Must(uuid.NewV4()).String()
+	assertRejected := func(name string, rec *httptest.ResponseRecorder) {
+		t.Helper()
+		if rec.Code != http.StatusBadRequest {
+			t.Errorf("%s = %d, want 400", name, rec.Code)
+			return
+		}
+		if got := decodeErrorBody(t, rec.Body.Bytes()); got.Code != ErrInvalidRequestObjectCode {
+			t.Errorf("%s: error code = %q, want %q", name, got.Code, ErrInvalidRequestObjectCode)
+		}
+	}
 
 	for _, body := range []string{`{}`, `{"kind":" "}`, `{"kind":"kubernetes","status":"bogus"}`} {
 		rec := httptest.NewRecorder()
 		h.SaveConnection(rec, httptest.NewRequest(http.MethodPost, "/api/integrations/connections", strings.NewReader(body)), nil, user, provider)
-		if rec.Code != http.StatusBadRequest {
-			t.Errorf("create %s = %d, want 400", body, rec.Code)
-		}
+		assertRejected("create "+body, rec)
 	}
 
 	req := httptest.NewRequest(http.MethodPut, "/api/integrations/connections/"+id, strings.NewReader(`{"status":"bogus"}`))
 	rec := httptest.NewRecorder()
 	h.UpdateConnectionById(rec, mux.SetURLVars(req, map[string]string{"connectionId": id}), nil, user, provider)
-	if rec.Code != http.StatusBadRequest {
-		t.Errorf("update with unknown status = %d, want 400", rec.Code)
-	}
+	assertRejected("update with unknown status", rec)
 }
