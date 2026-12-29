@@ -253,21 +253,7 @@ func resolveMesheryImageVersion(currCtx *config.Context) string {
 }
 
 func startDockerDeployment(mctlCfg *config.MesheryCtlConfig, currCtx *config.Context, mesheryImageVersion, callbackURL string) error {
-	if err := utils.DownloadDockerComposeFile(currCtx, true); err != nil {
-		return utils.ErrDownloadFile(err, utils.DockerComposeFile)
-	}
-
-	utils.ViperCompose.SetConfigFile(utils.DockerComposeFile)
-	if err := utils.ViperCompose.ReadInConfig(); err != nil {
-		return err
-	}
-
-	compose := &utils.DockerCompose{}
-	if err := utils.ViperCompose.Unmarshal(&compose); err != nil {
-		return ErrUnmarshalDockerCompose(err, utils.DockerComposeFile)
-	}
-
-	host, port, err := configureDockerServices(currCtx, mesheryImageVersion, callbackURL)
+	host, port, err := writeDockerComposeFile(currCtx, mesheryImageVersion, callbackURL, true)
 	if err != nil {
 		return err
 	}
@@ -298,6 +284,28 @@ func startDockerDeployment(mctlCfg *config.MesheryCtlConfig, currCtx *config.Con
 
 	waitForMesheryEndpoint(endpoint)
 	return nil
+}
+
+// writeDockerComposeFile writes the services of the context into the compose
+// file, with their image tags and settings. With download set, it fetches the
+// file for the context's version first. Otherwise it keeps the existing file,
+// and only fetches one when there is none.
+func writeDockerComposeFile(currCtx *config.Context, mesheryImageVersion, callbackURL string, download bool) (string, string, error) {
+	if err := utils.DownloadDockerComposeFile(currCtx, download); err != nil {
+		return "", "", utils.ErrDownloadFile(err, utils.DockerComposeFile)
+	}
+
+	utils.ViperCompose.SetConfigFile(utils.DockerComposeFile)
+	if err := utils.ViperCompose.ReadInConfig(); err != nil {
+		return "", "", err
+	}
+
+	compose := &utils.DockerCompose{}
+	if err := utils.ViperCompose.Unmarshal(&compose); err != nil {
+		return "", "", ErrUnmarshalDockerCompose(err, utils.DockerComposeFile)
+	}
+
+	return configureDockerServices(currCtx, mesheryImageVersion, callbackURL)
 }
 
 func configureDockerServices(currCtx *config.Context, mesheryImageVersion, callbackURL string) (string, string, error) {

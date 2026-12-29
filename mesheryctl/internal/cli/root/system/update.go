@@ -113,6 +113,13 @@ mesheryctl system update --skip-reset
 
 		switch currCtx.GetPlatform() {
 		case platformDocker:
+			// The compose file still has the image tags of the last start, so
+			// write the tags of the new version before pulling.
+			callbackURL := viper.GetString(c.CallbackURLENV)
+			if _, _, err = writeDockerComposeFile(currCtx, resolveMesheryImageVersion(currCtx), callbackURL, !utils.SkipResetFlag); err != nil {
+				return err
+			}
+
 			utils.Log.Info("Updating Meshery containers")
 			err = utils.UpdateMesheryContainers()
 			if err != nil {
