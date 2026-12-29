@@ -104,7 +104,13 @@ vi.mock('./MesheryTreeViewModel', () => ({
 }));
 
 vi.mock('./MesheryTreeViewRegistrants', () => ({
-  default: (props: any) => <div data-testid="registrants-tree" data-len={props.data.length} />,
+  default: (props: any) => (
+    <div
+      data-testid="registrants-tree"
+      data-len={props.data.length}
+      data-expanded={JSON.stringify(props.expanded)}
+    />
+  ),
 }));
 
 vi.mock('./ComponentTree', () => ({
@@ -210,6 +216,20 @@ describe('MesheryTreeView', () => {
     const buttons = screen.getAllByRole('button');
     const expand = buttons.find((b) => b.querySelector('[data-testid="expand-all"]'));
     expect(expand).toBeDisabled();
+  });
+
+  it('expands and collapses from the labeled toolbar buttons', async () => {
+    const user = userEvent.setup();
+    render(<MesheryTreeView {...makeProps({ view: 'Registrants' })} />);
+
+    await user.click(screen.getByRole('button', { name: 'Expand All' }));
+    expect(screen.getByTestId('registrants-tree')).toHaveAttribute(
+      'data-expanded',
+      '["m1","m1.1"]',
+    );
+
+    await user.click(screen.getByRole('button', { name: 'Collapse All' }));
+    expect(screen.getByTestId('registrants-tree')).toHaveAttribute('data-expanded', '[]');
   });
 
   it('routes via setSearchText when the search input changes', async () => {

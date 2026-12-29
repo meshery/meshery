@@ -3,11 +3,12 @@ import { useGetUsersForOrgQuery as useSchemasGetUsersForOrgQuery } from '@mesher
 import { api, mesheryApiPath } from './index';
 import { initiateQuery } from './utils';
 import { useGetOrgsQuery } from './organization';
-import { useGetWorkspacesQuery } from './workspace';
+import { isResolvableOwnerId, useGetWorkspacesQuery } from './workspace';
 import { normalizeLoadTestPrefs } from '../lib/load-test-prefs';
 import { normalizeLoggedInUser, normalizeProviderCapabilities } from './transforms';
 import { normalizeUserProfileSummary } from './userProfile';
 import { isPreferenceSavedLocallyError } from './preferenceSyncError';
+import { resolveSelectedOrganization } from './organizationSelection';
 
 export { isPreferenceSavedLocallyError };
 
@@ -269,7 +270,7 @@ export const userApi = api
           ),
           method: 'DELETE',
         }),
-        invalidatesTags: ['teams'],
+        invalidatesTags: ['teams', 'User_users'],
       }),
       handleUserInvite: builder.mutation({
         query: (queryArg) => ({
@@ -277,7 +278,8 @@ export const userApi = api
           method: 'POST',
           body: queryArg.userInvite,
         }),
-        invalidatesTags: ['users'],
+        // User_users comes from the generated getUsersForOrg query (@meshery/schemas)
+        invalidatesTags: ['users', 'User_users'],
       }),
       getAccessToken: builder.query({
         query: () => ({
@@ -321,12 +323,12 @@ export const useGetUserByIdQuery = (id, options = {}) =>
     {
       id,
     },
-    // Falsy id must always skip — a caller's explicit skip can tighten but
-    // not loosen that invariant. Merging options first and forcing skip last
-    // prevents `{skip: false}` in options from re-enabling the query with an
-    // empty/invalid UUID and reintroducing the 400/404 loop this wrapper
+    // Absent or nil-UUID ids must always skip - a caller's explicit skip can
+    // tighten but not loosen that invariant. Merging options first and forcing
+    // skip last prevents `{skip: false}` in options from re-enabling the query
+    // with an empty/zero UUID and reintroducing the 400/404 loop this wrapper
     // exists to prevent.
-    { ...options, skip: !id || options?.skip },
+    { ...options, skip: !isResolvableOwnerId(id) || options?.skip },
   );
 
 export const useGetUsersForOrgQuery = (queryArg, options) =>
@@ -411,6 +413,8 @@ export const getAllUsers = async ({ page, pagesize, search }) => {
   return users;
 };
 
+export { resolveSelectedOrganization };
+
 export const useGetSelectedOrganization = () => {
   const {
     data: userPrefs,
@@ -425,23 +429,15 @@ export const useGetSelectedOrganization = () => {
     error: errorLoadingAllOrgs,
   } = useGetOrgsQuery({ pagesize: 'all' });
 
-  // `selectedOrganizationId` is the canonical key (schemas v1beta1
-  // user.Preference, and what meshery-cloud reads and writes). Meshery Server
-  // used to spell it `selectedOrganizationID`; the legacy read below keeps
-  // preferences persisted under that spelling resolving until they are
-  // rewritten on the next selection.
-  const selectedOrganizationId =
-    userPrefs?.selectedOrganizationId ?? userPrefs?.selectedOrganizationID;
-  const existingSelectedOrganization = allOrgs?.organizations?.find(
-    (org) => org.id === selectedOrganizationId,
+  const { selectedOrganization, didFallback } = resolveSelectedOrganization(
+    allOrgs?.organizations,
+    userPrefs,
   );
-
-  const selectedOrganization = existingSelectedOrganization ?? allOrgs?.organizations?.[0];
 
   return {
     selectedOrganization,
     allOrganizations: allOrgs?.organizations || [],
-    didFallback: !existingSelectedOrganization,
+    didFallback,
     isLoading: isLoadingUserPrefs || isLoadingAllOrgs,
     isError: errorLoadingUserPrefs || errorLoadingAllOrgs,
     error: errorLoadingUserPrefs || errorLoadingAllOrgs,

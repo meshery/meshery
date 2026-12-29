@@ -92,7 +92,7 @@ Might need to start a new shell for this setup to take effect.
 <pre class='codeblock-pre'>
 <div class='codeblock'>
 <div class='clipboardjs'>
-$ echo "autoload -U compinit; compinit" &gt;&gt; ~/.zshrc
+printf '\n%s\n' 'autoload -U compinit; compinit' &gt;&gt; ~/.zshrc
 
 </div>
 </div>
@@ -102,6 +102,17 @@ $ echo "autoload -U compinit; compinit" &gt;&gt; ~/.zshrc
 <div class='codeblock'>
 <div class='clipboardjs'>
 source &lt;(mesheryctl completion zsh)
+
+</div>
+</div>
+</pre> 
+
+To load mesheryctl completions in every new session, execute once, after the
+compinit line above so that compinit runs before the source line:
+<pre class='codeblock-pre'>
+<div class='codeblock'>
+<div class='clipboardjs'>
+printf '\n%s\n' 'source &lt;(mesheryctl completion zsh)' &gt;&gt; ~/.zshrc
 
 </div>
 </div>
@@ -128,6 +139,15 @@ mesheryctl completion fish | source
 </pre> 
 
 To load fish shell completions for each session, execute once:
+<pre class='codeblock-pre'>
+<div class='codeblock'>
+<div class='clipboardjs'>
+mkdir -p ~/.config/fish/completions
+
+</div>
+</div>
+</pre> 
+
 <pre class='codeblock-pre'>
 <div class='codeblock'>
 <div class='clipboardjs'>

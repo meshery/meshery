@@ -5,6 +5,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"reflect"
 	"sort"
 	"strings"
 	"sync"
@@ -516,6 +517,15 @@ func ResolveProviderKey(provider string, supportedProviders map[string]Provider)
 	return keys[0], true
 }
 
+// isNilProviderValue reports whether a provider interface contains a nil pointer.
+func isNilProviderValue(provider Provider) bool {
+	if provider == nil {
+		return true
+	}
+	value := reflect.ValueOf(provider)
+	return value.Kind() == reflect.Pointer && value.IsNil()
+}
+
 // matchProviderKeys returns, sorted, the registration keys provider names. After
 // an exact map-key lookup, it tries four tiers and the first with any match
 // decides: a case-sensitive path match against the normalized configured base
@@ -534,12 +544,15 @@ func matchProviderKeys(provider string, supportedProviders map[string]Provider) 
 	if provider == "" {
 		return nil
 	}
-	if _, ok := supportedProviders[provider]; ok {
+	if p, ok := supportedProviders[provider]; ok && !isNilProviderValue(p) {
 		return []string{provider}
 	}
 	trimmedCandidate := NormalizeRemoteProviderURL(provider)
 	var configuredExact, configured, advertised, named []string
 	for key, p := range supportedProviders {
+		if isNilProviderValue(p) {
+			continue
+		}
 		props := p.GetProviderProperties()
 		configuredURL, advertisedURL := remoteAddresses(p)
 		trimmedConfigured := NormalizeRemoteProviderURL(configuredURL)
@@ -765,7 +778,7 @@ type Provider interface {
 	PublishResults(req *http.Request, result *MesheryResult, profileID string) (string, error)
 	FetchSmiResults(req *http.Request, page, pageSize, search, order string) ([]byte, error)
 	FetchSmiResult(req *http.Request, page, pageSize, search, order string, resultID core.Uuid) ([]byte, error)
-	PublishSmiResults(result *SmiResult) (string, error)
+	PublishSmiResults(tokenVal string, result *SmiResult) (string, error)
 	PublishMetrics(tokenVal string, data *MesheryResult) error
 	GetResult(tokenVal string, resultID core.Uuid) (*MesheryResult, error)
 	RecordPreferences(req *http.Request, userID string, data *Preference) error
@@ -858,7 +871,10 @@ type Provider interface {
 	GetConnections(req *http.Request, userID string, page, pageSize int, search, order string, filter string, status []string, kind []string, connType []string, name string) (*connections.ConnectionPage, error)
 	GetConnectionByID(token string, connectionID core.Uuid) (*connections.Connection, int, error)
 	UpdateConnection(req *http.Request, conn *connections.Connection) (*connections.Connection, error)
+	// UpdateConnectionById applies the fields set in conn to the stored
+	// connection. A field conn leaves empty keeps its stored value.
 	UpdateConnectionById(token string, conn *connections.ConnectionPayload, connId string) (*connections.Connection, error)
+	// UpdateConnectionStatusByID changes a connection's status and nothing else.
 	UpdateConnectionStatusByID(token string, connectionID core.Uuid, connectionStatus connections.ConnectionStatus) (*connections.Connection, int, error)
 
 	// UpdateConnectionStatusIf updates a connection's status to newStatus

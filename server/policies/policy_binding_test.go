@@ -1,6 +1,7 @@
 package policies
 
 import (
+	"context"
 	"fmt"
 	"sort"
 	"testing"
@@ -672,6 +673,7 @@ func evaluateBindingFixture(
 	relDef.Model.Name = "kubernetes"
 
 	resp, err := NewGoEngine(bindingPolicyTestLogger{}).EvaluateDesign(
+		context.Background(),
 		*design,
 		[]*relationship.RelationshipDefinition{relDef},
 	)
@@ -939,5 +941,63 @@ func BenchmarkIdentifyBindingWildcard(b *testing.B) {
 				_ = identifyBindingRelationships(relDef, design)
 			}
 		})
+	}
+}
+
+func TestMatchBindingKindUsesRegexCache(t *testing.T) {
+	regexCacheMu.Lock()
+	regexCache = make(map[string]compiledRegexEntry, regexCacheMaxEntries)
+	regexCacheMu.Unlock()
+
+	t.Cleanup(func() {
+		regexCacheMu.Lock()
+		regexCache = make(map[string]compiledRegexEntry, regexCacheMaxEntries)
+		regexCacheMu.Unlock()
+	})
+
+	if !matchBindingKind("RoleBinding", "*") {
+		t.Fatal("expected wildcard pattern to match")
+	}
+	if !matchBindingKind("RoleBinding", "RoleBinding") {
+		t.Fatal("expected exact kind to match")
+	}
+	if !matchBindingKind("RoleBinding", "Role(Binding)?") {
+		t.Fatal("expected anchored regex pattern to match RoleBinding")
+	}
+	if matchBindingKind("ClusterRoleBinding", "Role(Binding)?") {
+		t.Fatal("expected anchored regex pattern not to substring-match ClusterRoleBinding")
+	}
+	if matchBindingKind("RoleBinding", "[invalid") {
+		t.Fatal("expected invalid regex pattern not to match")
+	}
+
+	regexCacheMu.Lock()
+	validEntry, hasValid := regexCache["^(Role(Binding)?)$"]
+	invalidEntry, hasInvalid := regexCache["^([invalid)$"]
+	_, hasWildcard := regexCache["^(*)$"]
+	_, hasExact := regexCache["^(RoleBinding)$"]
+	regexCacheMu.Unlock()
+
+	if !hasValid || validEntry.err != nil || validEntry.re == nil {
+		t.Fatalf("expected valid anchored regex to be cached, got has=%v entry=%+v", hasValid, validEntry)
+	}
+	if !hasInvalid || invalidEntry.err == nil || invalidEntry.re != nil {
+		t.Fatalf("expected invalid anchored regex error to be cached, got has=%v entry=%+v", hasInvalid, invalidEntry)
+	}
+	if hasWildcard || hasExact {
+		t.Fatalf("expected early-return patterns not to be cached, got hasWildcard=%v hasExact=%v", hasWildcard, hasExact)
+	}
+
+	firstRe := validEntry.re
+	if !matchBindingKind("RoleBinding", "Role(Binding)?") {
+		t.Fatal("expected repeated anchored regex pattern to match RoleBinding")
+	}
+
+	regexCacheMu.Lock()
+	reusedEntry, hasReused := regexCache["^(Role(Binding)?)$"]
+	regexCacheMu.Unlock()
+
+	if !hasReused || reusedEntry.re != firstRe {
+		t.Fatalf("expected second matchBindingKind call to reuse cached *regexp.Regexp pointer %p, got has=%v ptr=%p", firstRe, hasReused, reusedEntry.re)
 	}
 }

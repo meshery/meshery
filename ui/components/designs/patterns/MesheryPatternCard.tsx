@@ -30,7 +30,6 @@ import {
   CatalogCardButtons,
   UpdateDeleteButtons,
   CardBackGrid,
-  YamlDialogTitleGrid,
   CardHeaderRight,
   GridBtnText,
   GridCloneBtnText,
@@ -53,7 +52,7 @@ import { asObject } from '@/utils/objects';
 import PatternIcon from '@/assets/icons/Pattern';
 import { iconLarge, iconMedium } from 'css/icons.styles';
 import { VIEW_VISIBILITY } from '../../shared/Modal/Information/InfoModal';
-const INITIAL_GRID_SIZE = { xl: 4, md: 6, xs: 12 };
+import type { MesheryPatternCardProps, PatternDescription } from '../../../types/patterns';
 
 function MesheryPatternCard_({
   id,
@@ -61,6 +60,7 @@ function MesheryPatternCard_({
   updatedAt,
   createdAt,
   patternFile,
+  draft = null,
   handleVerify,
   handleDryRun,
   handleUnpublishModal,
@@ -80,23 +80,23 @@ function MesheryPatternCard_({
   handleEvaluate,
   hideVisibility = false,
   isReadOnly = false,
-}) {
+}: MesheryPatternCardProps) {
   const router = useRouter();
 
-  const genericClickHandler = (ev, fn) => {
+  const genericClickHandler = (ev: React.MouseEvent, fn?: (ev: React.MouseEvent) => void) => {
     ev.stopPropagation();
-    fn(ev);
+    fn?.(ev);
   };
-  const [gridProps, setGridProps] = useState(INITIAL_GRID_SIZE);
   const [fullScreen, setFullScreen] = useState(false);
   const [showCode, setShowCode] = useState(false);
+  const fullscreenLabel = fullScreen ? 'Exit Fullscreen' : 'Enter Fullscreen';
 
   const toggleFullScreen = () => {
     setFullScreen(!fullScreen);
   };
 
   const { owner, hasCloudProfile } = useResourceOwner(pattern.userId, pattern.user);
-  const safeDescription = asObject(description);
+  const safeDescription = asObject<PatternDescription>(description);
   const catalogContentKeys = Object.keys(safeDescription);
   const catalogContentValues = Object.values(safeDescription);
   const theme = useTheme();
@@ -107,7 +107,10 @@ function MesheryPatternCard_({
   const hasEditPermission = useHasPermission(Keys.CatalogManagementEditDesign);
   const userCanEdit = canEditDesign(user, pattern, hasEditPermission);
 
-  const formatPatternFile = (file) => {
+  const formatPatternFile = (file?: string): string => {
+    if (!file) {
+      return '';
+    }
     try {
       const jsonData = JSON.parse(file);
       return JSON.stringify(jsonData, null, 1);
@@ -116,7 +119,8 @@ function MesheryPatternCard_({
     }
   };
 
-  const formattedPatternFile = formatPatternFile(patternFile);
+  // A draft is shown as typed; reformatting it would move the cursor.
+  const editorContent = draft ?? formatPatternFile(patternFile);
   return (
     <div data-testid="meshery-pattern-card-item">
       {fullScreen && (
@@ -125,7 +129,7 @@ function MesheryPatternCard_({
           name={name}
           toggleFullScreen={toggleFullScreen}
           onClose={toggleFullScreen}
-          config_file={formattedPatternFile}
+          config_file={editorContent}
           setYaml={setYaml}
           updateHandler={updateHandler}
           deleteHandler={deleteHandler}
@@ -136,10 +140,6 @@ function MesheryPatternCard_({
         />
       )}
       <FlipCard
-        onClick={() => {
-          console.log(gridProps);
-          setGridProps(INITIAL_GRID_SIZE);
-        }}
         duration={600}
         onShow={() =>
           setTimeout(() => setShowCode((currentCodeVisibilty) => !currentCodeVisibilty), 500)
@@ -209,7 +209,7 @@ function MesheryPatternCard_({
                     padding: '6px 9px',
                     borderRadius: '8px',
                   }}
-                  onClick={(ev) => genericClickHandler(ev, handleUnpublishModal)}
+                  onClick={(ev: React.MouseEvent) => genericClickHandler(ev, handleUnpublishModal)}
                   permissionKey={Keys.CatalogManagementUnpublishDesign}
                   data-testid="pattern-btn-unpublish"
                 >
@@ -218,41 +218,41 @@ function MesheryPatternCard_({
                 </TooltipButton>
               )}
               <ActionButton
-                defaultActionClick={(e) => genericClickHandler(e, handleVerify)}
+                defaultActionClick={(e: React.MouseEvent) => genericClickHandler(e, handleVerify)}
                 permissionKey={Keys.CatalogManagementValidateDesign}
                 options={[
                   {
                     label: 'Validate',
                     icon: <CheckIcon style={iconMedium} />,
-                    onClick: (e) => genericClickHandler(e, handleVerify),
+                    onClick: (e: React.MouseEvent) => genericClickHandler(e, handleVerify),
                     permissionKey: Keys.CatalogManagementValidateDesign,
                     'data-testid': 'pattern-btn-validate',
                   },
                   {
                     label: 'Dry Run',
                     icon: <DryRunIcon style={iconMedium} />,
-                    onClick: (e) => genericClickHandler(e, handleDryRun),
+                    onClick: (e: React.MouseEvent) => genericClickHandler(e, handleDryRun),
                     permissionKey: Keys.CatalogManagementValidateDesign,
                     'data-testid': 'pattern-btn-dryrun',
                   },
                   {
                     label: 'Deploy',
                     icon: <DoneAllIcon fill="currentColor" style={iconMedium} />,
-                    onClick: (e) => genericClickHandler(e, handleDeploy),
+                    onClick: (e: React.MouseEvent) => genericClickHandler(e, handleDeploy),
                     permissionKey: Keys.CatalogManagementDeployDesign,
                     'data-testid': 'pattern-btn-deploy',
                   },
                   {
                     label: 'Undeploy',
                     icon: <UndeployIcon fill={crimson[40]} style={iconMedium} />,
-                    onClick: (e) => genericClickHandler(e, handleUnDeploy),
+                    onClick: (e: React.MouseEvent) => genericClickHandler(e, handleUnDeploy),
                     permissionKey: Keys.CatalogManagementUndeployDesign,
                     'data-testid': 'pattern-btn-undeploy',
                   },
                   {
                     label: 'Evaluate',
                     icon: <AccountTreeIcon fill={'currentColor'} style={iconMedium} />,
-                    onClick: (e) => genericClickHandler(e, handleEvaluate),
+                    onClick: (e: React.MouseEvent) => genericClickHandler(e, handleEvaluate),
                     permissionKey: Keys.CatalogManagementEvaluateRelationships,
                     'data-testid': 'pattern-btn-evaluate',
                   },
@@ -262,7 +262,7 @@ function MesheryPatternCard_({
                         {
                           label: 'Delete',
                           icon: <DeleteIcon fill={crimson[40]} style={iconMedium} />,
-                          onClick: (e) => genericClickHandler(e, deleteHandler),
+                          onClick: (e: React.MouseEvent) => genericClickHandler(e, deleteHandler),
                           permissionKey: Keys.CatalogManagementDeleteADesign,
                           'data-testid': 'pattern-btn-action-delete',
                         },
@@ -282,7 +282,7 @@ function MesheryPatternCard_({
                 data-testid="pattern-btn-download"
               >
                 <GetAppIcon
-                  fill={theme.palette.background.constant.white}
+                  fill={theme.palette.background?.constant?.white || ''}
                   data-cy="download-button"
                 />
                 <GridBtnText> Download </GridBtnText>
@@ -292,7 +292,7 @@ function MesheryPatternCard_({
                   title="Design"
                   variant="contained"
                   color="primary"
-                  onClick={(ev) => genericClickHandler(ev, setSelectedPatterns)}
+                  onClick={(ev: React.MouseEvent) => genericClickHandler(ev, setSelectedPatterns)}
                   style={{
                     padding: '6px 9px',
                     borderRadius: '8px',
@@ -312,7 +312,7 @@ function MesheryPatternCard_({
                   title="Clone"
                   variant="contained"
                   color="primary"
-                  onClick={(ev) => genericClickHandler(ev, handleClone)}
+                  onClick={(ev: React.MouseEvent) => genericClickHandler(ev, handleClone)}
                   style={{
                     padding: '6px 9px',
                     borderRadius: '8px',
@@ -320,7 +320,7 @@ function MesheryPatternCard_({
                   permissionKey={Keys.CatalogManagementCloneDesign}
                   data-testid="pattern-btn-clone"
                 >
-                  <CloneIcon fill={theme.palette.background.constant.white} style={iconMedium} />
+                  <CloneIcon fill={theme.palette.background?.constant?.white} style={iconMedium} />
                   <GridCloneBtnText> Clone </GridCloneBtnText>
                 </TooltipButton>
               )}
@@ -330,12 +330,14 @@ function MesheryPatternCard_({
                   title="Edit In Configurator"
                   variant="contained"
                   color="primary"
-                  onClick={(ev) => genericClickHandler(ev, editInConfigurator)}
+                  onClick={(ev: React.MouseEvent) => genericClickHandler(ev, editInConfigurator)}
                   permissionKey={Keys.CatalogManagementEditDesign}
                   style={{ padding: '6px 9px', borderRadius: '8px' }}
                   data-testid="pattern-btn-edit"
                 >
-                  <Edit style={{ fill: theme.palette.background.constant.white, ...iconMedium }} />
+                  <Edit
+                    style={{ fill: theme.palette.background?.constant?.white, ...iconMedium }}
+                  />
                   <GridCloneBtnText> Edit </GridCloneBtnText>
                 </TooltipButton>
               )}
@@ -343,7 +345,7 @@ function MesheryPatternCard_({
                 title="Pattern Information"
                 variant="contained"
                 color="primary"
-                onClick={(ev) => genericClickHandler(ev, handleInfoModal)}
+                onClick={(ev: React.MouseEvent) => genericClickHandler(ev, handleInfoModal)}
                 style={{
                   padding: '6px 9px',
                   borderRadius: '8px',
@@ -352,7 +354,7 @@ function MesheryPatternCard_({
                 data-testid="pattern-btn-info"
               >
                 <InfoOutlinedIcon
-                  style={{ fill: theme.palette.background.constant.white, ...iconMedium }}
+                  style={{ fill: theme.palette.background?.constant?.white, ...iconMedium }}
                 />
                 <GridBtnText> Info </GridBtnText>
               </TooltipButton>
@@ -369,8 +371,22 @@ function MesheryPatternCard_({
             alignItems="center"
             data-testid="pattern-card-back"
           >
-            <YamlDialogTitleGrid item xs={12}>
-              <Typography variant="h6" data-testid="pattern-card-back-title">
+            <Grid2
+              size={{ xs: 12 }}
+              sx={{
+                display: 'grid',
+                gridTemplateColumns: 'minmax(0, 1fr) auto',
+                alignItems: 'center',
+                gap: 1,
+              }}
+            >
+              <Typography
+                variant="h6"
+                noWrap
+                title={name}
+                sx={{ minWidth: 0 }}
+                data-testid="pattern-card-back-title"
+              >
                 {name}
               </Typography>
               <CardHeaderRight>
@@ -385,15 +401,10 @@ function MesheryPatternCard_({
                 ) : (
                   <Avatar alt="profile-avatar" src={owner?.avatarUrl} />
                 )}
-                <CustomTooltip title="Enter Fullscreen" arrow interactive placement="top">
+                <CustomTooltip title={fullscreenLabel} arrow interactive placement="top">
                   <IconButton
-                    onClick={(ev) =>
-                      genericClickHandler(ev, () => {
-                        {
-                          toggleFullScreen();
-                        }
-                      })
-                    }
+                    aria-label={fullscreenLabel}
+                    onClick={(ev: React.MouseEvent) => genericClickHandler(ev, toggleFullScreen)}
                   >
                     {fullScreen ? (
                       <FullScreenExitIcon fill="currentColor" />
@@ -403,24 +414,28 @@ function MesheryPatternCard_({
                   </IconButton>
                 </CustomTooltip>
               </CardHeaderRight>
-            </YamlDialogTitleGrid>
-            <Grid2 size={{ xs: 12 }} onClick={(ev) => genericClickHandler(ev, () => {})}>
+            </Grid2>
+            <Grid2
+              size={{ xs: 12 }}
+              onClick={(ev: React.MouseEvent) => genericClickHandler(ev, () => {})}
+            >
               <Divider variant="fullWidth" light />
               {catalogContentKeys.length === 0 ? (
-                <StyledCodeMirrorWrapper fullScreen={fullScreen}>
+                <StyledCodeMirrorWrapper style={{ contain: 'inline-size' }}>
                   <CodeMirror
-                    value={showCode && formattedPatternFile}
+                    height="300px"
+                    value={showCode && editorContent}
                     options={{
                       theme: 'material',
                       lineNumbers: true,
-                      lineWrapping: true,
+                      lineWrapping: false,
                       gutters: ['CodeMirror-lint-markers'],
                       // @ts-ignore
                       lint: true,
                       mode: 'text/x-yaml',
                       readOnly: isReadOnly,
                     }}
-                    onChange={(_, data, val) => setYaml(val)}
+                    onChange={(_: unknown, _data: unknown, val: string) => setYaml(val)}
                   />
                 </StyledCodeMirrorWrapper>
               ) : (
@@ -458,7 +473,7 @@ function MesheryPatternCard_({
                   <CustomTooltip title="Save" arrow interactive placement="bottom">
                     <IconButton
                       permissionKey={Keys.CatalogManagementEditDesign}
-                      onClick={(ev) => genericClickHandler(ev, updateHandler)}
+                      onClick={(ev: React.MouseEvent) => genericClickHandler(ev, updateHandler)}
                       data-testid="pattern-btn-save"
                     >
                       <Save fill={theme.palette.icon.default} />
@@ -469,7 +484,7 @@ function MesheryPatternCard_({
                   <CustomTooltip title="Delete" arrow interactive placement="bottom">
                     <IconButton
                       permissionKey={Keys.CatalogManagementDeleteADesign}
-                      onClick={(ev) => genericClickHandler(ev, deleteHandler)}
+                      onClick={(ev: React.MouseEvent) => genericClickHandler(ev, deleteHandler)}
                       data-testid="pattern-btn-delete"
                     >
                       <DeleteIcon fill={theme.palette.icon.default} />
@@ -485,7 +500,7 @@ function MesheryPatternCard_({
   );
 }
 
-export const MesheryPatternCard = (props) => {
+export const MesheryPatternCard = (props: MesheryPatternCardProps) => {
   return <MesheryPatternCard_ {...props} />;
 };
 

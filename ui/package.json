@@ -31,8 +31,9 @@
     "audit:mui": "node scripts/audit-mui.js",
     "audit:hex": "node scripts/audit-hex.js",
     "audit:size": "node scripts/audit-size.js",
+    "audit:bundle": "node scripts/audit-bundle.js",
     "audit:all": "node scripts/audit-mui.js && node scripts/audit-hex.js && node scripts/audit-size.js",
-    "test:scripts": "node --test scripts/audit-size.test.js scripts/audit-mui.test.js scripts/audit-hex.test.js"
+    "test:scripts": "node --test scripts/audit-size.test.js scripts/audit-mui.test.js scripts/audit-hex.test.js scripts/audit-bundle.test.js"
   },
   "keywords": [],
   "author": "Meshery Authors",
@@ -102,7 +103,7 @@
     "js-yaml": "^5.2.2",
     "lodash": "^4.18.1",
     "moment": "^2.30.1",
-    "next": "^16.4.3",
+    "next": "^16.4.6",
     "notistack": "^3.0.2",
     "patch-package": "^8.0.1",
     "pluralize": "^8.0.0",

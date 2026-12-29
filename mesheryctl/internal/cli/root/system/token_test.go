@@ -83,6 +83,46 @@ tokens:
 	assert.Equal(t, original, string(after), "whitespace-only create must leave the meshconfig unchanged")
 }
 
+func TestTokenCreateWhitespaceFilepathLeavesConfigUnchanged(t *testing.T) {
+	for _, path := range []string{" ", "   ", " \t\n "} {
+		t.Run(path, func(t *testing.T) {
+			configPath := filepath.Join(t.TempDir(), "config.yaml")
+			original := `contexts:
+  local:
+    endpoint: http://localhost:9081
+    token: default
+current-context: local
+tokens:
+  - location: auth.json
+    name: default
+`
+			require.NoError(t, os.WriteFile(configPath, []byte(original), 0o644))
+
+			originalCfgFile := utils.CfgFile
+			originalDefaultConfigPath := utils.DefaultConfigPath
+			t.Cleanup(func() {
+				utils.CfgFile = originalCfgFile
+				utils.DefaultConfigPath = originalDefaultConfigPath
+				tokenPath = ""
+				viper.Reset()
+				BreakupFunc()
+			})
+
+			utils.SetupCustomContextEnv(t, configPath)
+
+			SystemCmd.SetOut(utils.SetupMeshkitLoggerTesting(t, false))
+			SystemCmd.SetArgs([]string{"token", "create", "my-token", "-f", path})
+			err := SystemCmd.Execute()
+			require.Error(t, err)
+			assert.Equal(t, utils.ErrInvalidArgumentCode, meshkiterrors.GetCode(err))
+
+			after, readErr := os.ReadFile(configPath)
+			require.NoError(t, readErr)
+			assert.Equal(t, original, string(after), "a whitespace-only path must leave the meshconfig unchanged")
+		})
+	}
+}
+
 func TestTokenCreateCmd(t *testing.T) {
 	// get current directory
 	_, filename, _, ok := runtime.Caller(0)
@@ -839,8 +879,10 @@ tokens:
 				if tc.wantErr {
 					assert.Error(t, err)
 					assert.Equal(t, ErrAssignTokenCode, meshkiterrors.GetCode(err))
-					assert.Contains(t, errBuf.String(), "Short Description: Unable to assign token to context")
-					assert.Contains(t, errBuf.String(), "Suggested Remediation:")
+					// Returned for the root command to print once, not logged as well.
+					assert.Contains(t, err.Error(), "Short Description: Unable to assign token to context")
+					assert.Contains(t, err.Error(), "Suggested Remediation:")
+					assert.NotContains(t, errBuf.String(), "Short Description: Unable to assign token to context")
 					cfg := readMeshConfig(t, configPath)
 					assert.Equal(t, "token-local", cfg.Contexts["local"].Token)
 					assert.Equal(t, "token-local2", cfg.Contexts["local2"].Token)
@@ -897,8 +939,10 @@ tokens:
 			err := SystemCmd.Execute()
 			assert.Error(t, err)
 			assert.Equal(t, ErrAssignTokenCode, meshkiterrors.GetCode(err))
-			assert.Contains(t, errBuf.String(), "Short Description: Unable to assign token to context")
-			assert.Contains(t, errBuf.String(), "Suggested Remediation:")
+			assert.Contains(t, err.Error(), "Short Description: Unable to assign token to context")
+			assert.Contains(t, err.Error(), "Suggested Remediation:")
+			assert.NotContains(t, errBuf.String(), "Short Description: Unable to assign token to context")
+			assert.NotContains(t, b.String(), "Token orphan-tok created.", "a token that was rolled back must not be reported as created")
 			assert.Contains(t, err.Error(), "orphan-tok")
 			assert.Contains(t, err.Error(), "missing-ctx")
 			cfg := readMeshConfig(t, configPath)
@@ -1091,7 +1135,7 @@ tokens:
 		require.Error(t, err)
 		assert.Equal(t, ErrAssignTokenCode, meshkiterrors.GetCode(err))
 		assert.Contains(t, err.Error(), `token "token-prodd" does not exist`)
-		assert.Contains(t, out, "Short Description: Unable to assign token to context")
+		assert.NotContains(t, out, "Short Description: Unable to assign token to context")
 		assert.Equal(t, "token-prod", cfg.Contexts["prod"].Token)
 		assert.Len(t, cfg.Tokens, 3)
 	})

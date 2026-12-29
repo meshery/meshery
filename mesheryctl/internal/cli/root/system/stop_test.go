@@ -17,6 +17,7 @@ package system
 import (
 	"bufio"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -24,22 +25,172 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/meshery/meshery/mesheryctl/internal/cli/root/config"
 	"github.com/meshery/meshery/mesheryctl/pkg/utils"
+	meshkiterrors "github.com/meshery/meshkit/errors"
 	meshkitkube "github.com/meshery/meshkit/utils/kubernetes"
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	apiextensionsv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
 	apiextension "k8s.io/apiextensions-apiserver/pkg/client/clientset/clientset"
+	apiextensionfake "k8s.io/apiextensions-apiserver/pkg/client/clientset/clientset/fake"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/rest"
+	k8stesting "k8s.io/client-go/testing"
 )
+
+func TestStopCleanupTreatsNotFoundAsSuccess(t *testing.T) {
+	var mu sync.Mutex
+	var deletes []string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if r.Method == http.MethodDelete {
+			mu.Lock()
+			deletes = append(deletes, r.URL.Path)
+			mu.Unlock()
+		}
+		if r.Method == http.MethodDelete && strings.HasSuffix(r.URL.Path, "/namespaces/meshery/brokers/meshery-broker") ||
+			r.Method == http.MethodDelete && strings.HasSuffix(r.URL.Path, "/customresourcedefinitions/brokers.meshery.io") {
+			w.WriteHeader(http.StatusNotFound)
+			_, _ = w.Write([]byte(`{"kind":"Status","apiVersion":"v1","status":"Failure","reason":"NotFound","code":404}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{"kind":"Status","apiVersion":"v1","status":"Success"}`))
+	}))
+	t.Cleanup(server.Close)
+
+	cfg := &rest.Config{Host: server.URL}
+	dynamicClient, err := dynamic.NewForConfig(cfg)
+	require.NoError(t, err)
+	meshkitClient := &meshkitkube.Client{DynamicKubeClient: dynamicClient}
+
+	t.Run("missing broker CR does not stop meshsync CR cleanup", func(t *testing.T) {
+		mu.Lock()
+		deletes = nil
+		mu.Unlock()
+
+		require.NoError(t, invokeDeleteCRs(context.Background(), meshkitClient))
+
+		mu.Lock()
+		got := append([]string(nil), deletes...)
+		mu.Unlock()
+		require.Len(t, got, 2)
+		assert.True(t, strings.HasSuffix(got[0], "/namespaces/meshery/brokers/meshery-broker"))
+		assert.True(t, strings.HasSuffix(got[1], "/namespaces/meshery/meshsyncs/meshery-meshsync"))
+	})
+
+	t.Run("missing broker CRD does not stop meshsync CRD cleanup", func(t *testing.T) {
+		kubeconfigPath := filepath.Join(t.TempDir(), "kubeconfig")
+		kubeconfig := fmt.Sprintf(`apiVersion: v1
+kind: Config
+clusters:
+- name: test
+  cluster:
+    server: %s
+contexts:
+- name: test
+  context:
+    cluster: test
+    user: test
+current-context: test
+users:
+- name: test
+  user: {}
+`, server.URL)
+		require.NoError(t, os.WriteFile(kubeconfigPath, []byte(kubeconfig), 0o600))
+		t.Setenv("KUBECONFIG", kubeconfigPath)
+		t.Setenv("KUBERNETES_SERVICE_HOST", "")
+		t.Setenv("KUBERNETES_SERVICE_PORT", "")
+
+		mu.Lock()
+		deletes = nil
+		mu.Unlock()
+
+		require.NoError(t, invokeDeleteCRDs(context.Background()))
+
+		mu.Lock()
+		got := append([]string(nil), deletes...)
+		mu.Unlock()
+		require.Len(t, got, 2)
+		assert.True(t, strings.HasSuffix(got[0], "/customresourcedefinitions/brokers.meshery.io"))
+		assert.True(t, strings.HasSuffix(got[1], "/customresourcedefinitions/meshsyncs.meshery.io"))
+	})
+}
+
+func TestStopCleanupPreservesDeleteErrors(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusInternalServerError)
+		_, _ = w.Write([]byte(`{"kind":"Status","apiVersion":"v1","status":"Failure","reason":"InternalError","message":"delete failed","code":500}`))
+	}))
+	t.Cleanup(server.Close)
+
+	cfg := &rest.Config{Host: server.URL}
+	dynamicClient, err := dynamic.NewForConfig(cfg)
+	require.NoError(t, err)
+	crdClient, err := apiextension.NewForConfig(cfg)
+	require.NoError(t, err)
+	meshkitClient := &meshkitkube.Client{DynamicKubeClient: dynamicClient}
+
+	require.Error(t, deleteCR(context.Background(), "brokers", "meshery-broker", meshkitClient))
+	require.Error(t, deleteCRD(context.Background(), "brokers.meshery.io", crdClient))
+}
+
+func TestInvokeDeleteCRDsHandlesClientCreationError(t *testing.T) {
+	origForceDelete, origLogger := forceDelete, utils.Log
+	t.Cleanup(func() {
+		forceDelete, utils.Log = origForceDelete, origLogger
+	})
+	utils.SetupMeshkitLoggerTesting(t, false)
+
+	kubeconfigPath := filepath.Join(t.TempDir(), "kubeconfig")
+	// The invalid certificate-authority-data below is what makes
+	// apiextension.NewForConfig fail. The kubeconfig itself must still
+	// parse, otherwise GetConfigOrDie logs and calls os.Exit(1) before this path is reached.
+	kubeconfig := `apiVersion: v1
+kind: Config
+clusters:
+- name: test
+  cluster:
+    server: https://127.0.0.1:1
+    certificate-authority-data: Zm9v
+contexts:
+- name: test
+  context:
+    cluster: test
+    user: test
+current-context: test
+users:
+- name: test
+  user: {}
+`
+	require.NoError(t, os.WriteFile(kubeconfigPath, []byte(kubeconfig), 0o600))
+	t.Setenv("KUBECONFIG", kubeconfigPath)
+	t.Setenv("KUBERNETES_SERVICE_HOST", "")
+	t.Setenv("KUBERNETES_SERVICE_PORT", "")
+
+	t.Run("returns error when forceDelete is false", func(t *testing.T) {
+		forceDelete = false
+		err := invokeDeleteCRDs(context.Background())
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "cannot invoke delete CRDs")
+	})
+
+	t.Run("returns nil without panicking when forceDelete is true", func(t *testing.T) {
+		forceDelete = true
+		require.NoError(t, invokeDeleteCRDs(context.Background()))
+	})
+}
 
 func TestStopCmdArgs(t *testing.T) {
 	tests := []struct {
@@ -57,13 +208,13 @@ func TestStopCmdArgs(t *testing.T) {
 			Name:          "invalid with unexpected positional argument",
 			Args:          []string{"unexpected-arg"},
 			ExpectError:   true,
-			ExpectedError: utils.ErrInvalidArgument(fmt.Errorf("stop does not accept positional arguments\n\n%s", stopUsageMsg)),
+			ExpectedError: utils.ErrInvalidArgument(fmt.Errorf("too many arguments specified\n\n%s", stopUsageMsg)),
 		},
 		{
 			Name:          "invalid with multiple unexpected positional arguments",
 			Args:          []string{"arg1", "arg2"},
 			ExpectError:   true,
-			ExpectedError: utils.ErrInvalidArgument(fmt.Errorf("stop does not accept positional arguments\n\n%s", stopUsageMsg)),
+			ExpectedError: utils.ErrInvalidArgument(fmt.Errorf("too many arguments specified\n\n%s", stopUsageMsg)),
 		},
 	}
 
@@ -446,6 +597,225 @@ tokens:
 				assert.Equal(t, "v0.8.0", local.Version)
 			}
 			assert.Equal(t, tt.wantReset, fetched, "manifests are fetched only by a reset")
+		})
+	}
+}
+
+func TestInvokeDeleteCRDsWith(t *testing.T) {
+	utils.SetupMeshkitLoggerTesting(t, false)
+
+	makeCRD := func(name string) *apiextensionsv1.CustomResourceDefinition {
+		return &apiextensionsv1.CustomResourceDefinition{
+			ObjectMeta: metav1.ObjectMeta{Name: name},
+		}
+	}
+
+	tests := []struct {
+		name            string
+		force           bool
+		getConfig       func() (*rest.Config, error)
+		setupClient     func() apiextension.Interface
+		clientErr       error
+		wantErr         bool
+		wantErrContains string
+		verifyClient    func(t *testing.T, client apiextension.Interface)
+	}{
+		{
+			name:  "config error without force returns error",
+			force: false,
+			getConfig: func() (*rest.Config, error) {
+				return nil, errors.New("no kubeconfig")
+			},
+			wantErr:         true,
+			wantErrContains: "cannot invoke delete CRDs",
+		},
+		{
+			name:  "config error with force returns nil",
+			force: true,
+			getConfig: func() (*rest.Config, error) {
+				return nil, errors.New("no kubeconfig")
+			},
+			wantErr: false,
+		},
+		{
+			name:  "client error without force returns error",
+			force: false,
+			getConfig: func() (*rest.Config, error) {
+				return &rest.Config{}, nil
+			},
+			clientErr:       errors.New("client init failed"),
+			wantErr:         true,
+			wantErrContains: "cannot invoke delete CRDs",
+		},
+		{
+			name:  "client error with force returns nil without nil-pointer panic",
+			force: true,
+			getConfig: func() (*rest.Config, error) {
+				return &rest.Config{}, nil
+			},
+			clientErr: errors.New("client init failed"),
+			wantErr:   false,
+		},
+		{
+			name:  "nil config without error and without force returns error",
+			force: false,
+			getConfig: func() (*rest.Config, error) {
+				return nil, nil
+			},
+			wantErr:         true,
+			wantErrContains: "kubeconfig is nil",
+		},
+		{
+			name:  "nil config without error and with force returns nil",
+			force: true,
+			getConfig: func() (*rest.Config, error) {
+				return nil, nil
+			},
+			wantErr: false,
+		},
+		{
+			name:  "nil client without error and without force returns error",
+			force: false,
+			getConfig: func() (*rest.Config, error) {
+				return &rest.Config{}, nil
+			},
+			wantErr:         true,
+			wantErrContains: "apiextensions client is nil",
+		},
+		{
+			name:  "nil client without error and with force returns nil",
+			force: true,
+			getConfig: func() (*rest.Config, error) {
+				return &rest.Config{}, nil
+			},
+			wantErr: false,
+		},
+		{
+			name:  "already-absent CRDs succeed idempotently",
+			force: false,
+			getConfig: func() (*rest.Config, error) {
+				return &rest.Config{}, nil
+			},
+			setupClient: func() apiextension.Interface {
+				return apiextensionfake.NewClientset()
+			},
+			wantErr: false,
+		},
+		{
+			name:  "delete CRD error without force returns error",
+			force: false,
+			getConfig: func() (*rest.Config, error) {
+				return &rest.Config{}, nil
+			},
+			setupClient: func() apiextension.Interface {
+				fc := apiextensionfake.NewClientset(
+					makeCRD("brokers.meshery.io"),
+					makeCRD("meshsyncs.meshery.io"),
+				)
+				fc.PrependReactor("delete", "customresourcedefinitions", func(action k8stesting.Action) (bool, runtime.Object, error) {
+					return true, nil, errors.New("simulated delete error")
+				})
+				return fc
+			},
+			wantErr:         true,
+			wantErrContains: "cannot delete CRD brokers.meshery.io",
+		},
+		{
+			name:  "delete CRD error with force continues to delete remaining CRD",
+			force: true,
+			getConfig: func() (*rest.Config, error) {
+				return &rest.Config{}, nil
+			},
+			setupClient: func() apiextension.Interface {
+				fc := apiextensionfake.NewClientset(makeCRD("meshsyncs.meshery.io"))
+				fc.PrependReactor("delete", "customresourcedefinitions", func(action k8stesting.Action) (bool, runtime.Object, error) {
+					delAction := action.(k8stesting.DeleteAction)
+					if delAction.GetName() == "brokers.meshery.io" {
+						return true, nil, errors.New("simulated delete error")
+					}
+					return false, nil, nil
+				})
+				return fc
+			},
+			wantErr: false,
+			verifyClient: func(t *testing.T, client apiextension.Interface) {
+				list, err := client.ApiextensionsV1().CustomResourceDefinitions().List(context.Background(), metav1.ListOptions{})
+				require.NoError(t, err)
+				assert.Empty(t, list.Items)
+			},
+		},
+		{
+			name:  "deletes both broker and meshsync CRDs",
+			force: false,
+			getConfig: func() (*rest.Config, error) {
+				return &rest.Config{}, nil
+			},
+			setupClient: func() apiextension.Interface {
+				return apiextensionfake.NewClientset(
+					makeCRD("brokers.meshery.io"),
+					makeCRD("meshsyncs.meshery.io"),
+				)
+			},
+			wantErr: false,
+			verifyClient: func(t *testing.T, client apiextension.Interface) {
+				list, err := client.ApiextensionsV1().CustomResourceDefinitions().List(context.Background(), metav1.ListOptions{})
+				require.NoError(t, err)
+				assert.Empty(t, list.Items)
+			},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			origForce := forceDelete
+			forceDelete = tt.force
+			t.Cleanup(func() { forceDelete = origForce })
+
+			var fakeClient apiextension.Interface
+			if tt.setupClient != nil {
+				fakeClient = tt.setupClient()
+			}
+
+			err := invokeDeleteCRDsWith(context.Background(),
+				tt.getConfig,
+				func(_ *rest.Config) (apiextension.Interface, error) {
+					return fakeClient, tt.clientErr
+				},
+			)
+
+			if tt.wantErr {
+				require.Error(t, err)
+				assert.Contains(t, err.Error(), tt.wantErrContains)
+				return
+			}
+			require.NoError(t, err)
+			if tt.verifyClient != nil {
+				tt.verifyClient(t, fakeClient)
+			}
+		})
+	}
+}
+
+func TestDeleteCRDNilClient(t *testing.T) {
+	err := deleteCRD(context.Background(), "brokers.meshery.io", nil)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "apiextensions client is nil")
+}
+
+func TestNilClientErrorsCarryMeshKitCode(t *testing.T) {
+	tests := []struct {
+		name string
+		run  func() error
+	}{
+		{"invokeDeleteCRs", func() error { return invokeDeleteCRs(context.Background(), nil) }},
+		{"deleteNs", func() error { return deleteNs(context.Background(), "meshery", nil) }},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			err := tt.run()
+			require.Error(t, err)
+			assert.Equal(t, ErrStopMesheryCode, meshkiterrors.GetCode(err))
+			assert.Contains(t, err.Error(), "client is nil")
 		})
 	}
 }

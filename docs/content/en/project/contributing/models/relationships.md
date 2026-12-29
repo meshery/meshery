@@ -94,7 +94,7 @@ Codify relationships using your domain expertise. The `kind`, `type`, and `subTy
 
 #### Kind, type, and subType
 
-`kind` is a schema enum: `hierarchical`, `edge`, or `sibling`. `type` and `subType` are open strings. Use an established combination rather than inventing one.
+`kind` is a schema enum: `hierarchical`, `edge`, or `sibling`. `type` and `subType` are open strings. Use an established combination rather than inventing one. All three are case-insensitive: Meshery lowercases them on registration and in registry filters, so `Edge` and `edge` are the same kind.
 
 | kind | type | subType | Meaning |
 |---|---|---|---|
@@ -302,6 +302,10 @@ The WASMFilter example is hierarchical parent **wallet** (child config patched i
 #### Understanding Relationship Policies and their Evaluation
 
 Meshery evaluates designs with a built-in policy engine, written in Go. The engine and its policies are in [`server/policies`](https://github.com/meshery/meshery/tree/master/server/policies). It selects the policy for each definition by `kind`, `type`, and `subType`. To change the engine or add a policy, see [Contributing to Meshery Policies]({{< ref "project/contributing/contributing-policies.md" >}}).
+
+For `POST /api/registry/relationships/evaluate`, setting `options.returnDiffOnly` to `true` returns the net changes in `design.relationships`. Meshery evaluates the complete design on each pass and matches active relationships by ID. It compares the public JSON captured before evaluation with the final public JSON, including metadata such as styles and descriptions. Changes confined to internal fields have no effect on the diff. Added and updated relationships use their final state. Relationships that were active in the submitted design and are no longer active are returned with `status: deleted`. Unchanged relationships and deletion markers for relationships that were already inactive are omitted.
+
+In diff mode, `design.components` contains only newly added components that were successfully hydrated from the registry and are present in the final design. Omit `options.returnDiffOnly` or set it to `false` to return the complete evaluated design.
 
 **What value should `evaluationQuery` carry?**
 

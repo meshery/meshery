@@ -52,7 +52,7 @@ mesheryctl system restart --skip-update
 	`,
 	Args: func(_ *cobra.Command, args []string) error {
 		if len(args) != 0 {
-			return utils.ErrInvalidArgument(fmt.Errorf("restart does not accept positional arguments\n\n%s", restartUsageMsg))
+			return utils.ErrInvalidArgument(fmt.Errorf("too many arguments specified\n\n%s", restartUsageMsg))
 		}
 		return nil
 	},
@@ -83,10 +83,21 @@ mesheryctl system restart --skip-update
 		return err
 	},
 	RunE: func(cmd *cobra.Command, args []string) error {
-		skipUpdateFlag = systemRestartFlags.SkipUpdate
-		providerFlag = systemRestartFlags.Provider
-		return restart()
+		return withRestartStartFlags(restart)
 	},
+}
+
+// withRestartStartFlags scopes the restart flags to the nested start call so
+// they do not leak through the shared systemStart state.
+func withRestartStartFlags(run func() error) error {
+	previousSkipUpdate, previousProvider := systemStart.SkipUpdate, systemStart.Provider
+	systemStart.SkipUpdate = systemRestartFlags.SkipUpdate
+	systemStart.Provider = systemRestartFlags.Provider
+	defer func() {
+		systemStart.SkipUpdate = previousSkipUpdate
+		systemStart.Provider = previousProvider
+	}()
+	return run()
 }
 
 func restart() error {

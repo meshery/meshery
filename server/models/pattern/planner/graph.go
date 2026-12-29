@@ -176,3 +176,132 @@ func (g *Graph) Visit(fn VisitFn) error {
 
 	return nil
 }
+
+// FindCycle returns the components that form a dependency cycle, as an ordered
+// path with the first component repeated at the end (for example A -> B -> C ->
+// A), or nil when the graph is acyclic. DetectCycle stays the fast yes/no
+// check; FindCycle is used to explain a detected cycle to the user. Unknown
+// dependency targets are skipped here because topologicalSort already reports
+// them separately.
+func (g *Graph) FindCycle() []string {
+	g.RLock()
+	defer g.RUnlock()
+
+	const (
+		white = 0
+		gray  = 1
+		black = 2
+	)
+	color := make(map[string]int, len(g.Nodes))
+	parent := make(map[string]string, len(g.Nodes))
+
+	var cycle []string
+	var visit func(u string) bool
+	visit = func(u string) bool {
+		color[u] = gray
+		for _, v := range g.Edges[u] {
+			if _, known := g.Nodes[v]; !known {
+				continue
+			}
+			switch color[v] {
+			case white:
+				parent[v] = u
+				if visit(v) {
+					return true
+				}
+			case gray:
+				// Back edge u -> v closes the cycle v -> ... -> u -> v.
+				path := []string{u}
+				for x := u; x != v; x = parent[x] {
+					path = append(path, parent[x])
+				}
+				for i, j := 0, len(path)-1; i < j; i, j = i+1, j-1 {
+					path[i], path[j] = path[j], path[i]
+				}
+				cycle = append(path, v)
+				return true
+			}
+		}
+		color[u] = black
+		return false
+	}
+
+	for node := range g.Nodes {
+		if color[node] == white && visit(node) {
+			return cycle
+		}
+	}
+	return nil
+}
+
+// FindCycleLabels returns the detected dependency cycle rendered with each
+// component's display name instead of its internal node ID, so the error names
+// what the user sees in the design rather than an opaque UUID. It falls back to
+// the node ID when a component has no display name, and when two components in
+// the cycle share a display name it appends a short node ID so they remain
+// distinguishable. It returns nil when there is no cycle.
+func (g *Graph) FindCycleLabels() []string {
+	cycle := g.FindCycle()
+	if cycle == nil {
+		return nil
+	}
+
+	g.RLock()
+	defer g.RUnlock()
+
+	// The cycle is a closed path with the first node repeated at the end;
+	// count each distinct node once so a unique starting name is not treated
+	// as a duplicate and wrongly given a short-ID suffix.
+	counts := make(map[string]int, len(cycle))
+	idsByName := make(map[string][]string, len(cycle))
+	for _, id := range cycle[:len(cycle)-1] {
+		if name := g.displayName(id); name != "" {
+			counts[name]++
+			idsByName[name] = append(idsByName[name], id)
+		}
+	}
+
+	labels := make([]string, len(cycle))
+	for i, id := range cycle {
+		name := g.displayName(id)
+		switch {
+		case name == "":
+			labels[i] = id
+		case counts[name] > 1:
+			labels[i] = fmt.Sprintf("%s (%s)", name, distinctShortID(id, idsByName[name]))
+		default:
+			labels[i] = name
+		}
+	}
+	return labels
+}
+
+// displayName returns the display name recorded for node id, or an empty string
+// when the node is unknown or carries no display name. Callers must hold at
+// least a read lock on the graph.
+func (g *Graph) displayName(id string) string {
+	if n, ok := g.Nodes[id]; ok {
+		return string(n.Data.DisplayName)
+	}
+	return ""
+}
+
+// shortID returns a short, stable prefix of a node ID, used to tell apart two
+// components in a cycle that share a display name.
+func distinctShortID(id string, ids []string) string {
+	length := 8
+	for length < len(id) {
+		unique := true
+		for _, other := range ids {
+			if other != id && len(other) >= length && other[:length] == id[:length] {
+				unique = false
+				break
+			}
+		}
+		if unique {
+			return id[:length]
+		}
+		length++
+	}
+	return id
+}

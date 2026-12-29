@@ -65,15 +65,19 @@ func checkTokenName(n int) cobra.PositionalArgs {
 var createTokenCmd = &cobra.Command{
 	Use:   "create <token-name>",
 	Short: "Create a token in your meshconfig",
-	Long: `Create the token with provided token name (optionally token path) to your meshconfig tokens. The token name must not be empty or contain only whitespace, and it is stored exactly as typed, so surrounding spaces become part of the name. When -f specifies a relative path to an existing file in the current working directory, it is stored as an absolute path; a bare filename with no matching file in the current directory still resolves under ~/.meshery (so a same-named file in the current working directory takes precedence over ~/.meshery).
+	Long: `Create the token with provided token name (optionally token path) to your meshconfig tokens. The token name must not be empty or contain only whitespace, and it is stored exactly as typed, so surrounding spaces become part of the name. The -f path must not contain only whitespace; an empty value uses the default auth.json. When -f specifies a relative path to an existing file in the current working directory, it is stored as an absolute path; a bare filename with no matching file in the current directory still resolves under ~/.meshery (so a same-named file in the current working directory takes precedence over ~/.meshery).
 	Find more information at: https://docs.meshery.io/reference/mesheryctl/system/token/create`,
 	Example: `
 mesheryctl system token create my-token -f [token-path]
-mesheryctl system token create my-token (default path is auth.json)
+// Create a token using the default path, auth.json
+mesheryctl system token create my-token
 mesheryctl system token create my-token -f [token-path] --set
 	`,
 	Args: checkTokenName(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
+		if tokenPath != "" && strings.TrimSpace(tokenPath) == "" {
+			return utils.ErrInvalidArgument(errors.New("token file path must not contain only whitespace"))
+		}
 		tokenName := args[0]
 		configPath := utils.GetActiveConfigPath()
 		resolvedTokenPath := resolveCreateTokenLocation(tokenPath)
@@ -85,15 +89,18 @@ mesheryctl system token create my-token -f [token-path] --set
 		if err := config.AddTokenToConfig(token, configPath); err != nil {
 			return errors.Wrap(err, "Could not create specified token to config")
 		}
-		utils.Log.Info(fmt.Sprintf("Token %s created.", tokenName))
-		if set {
-			targetContext := resolveTokenTargetContext(cmd, configPath)
-			if err = assignTokenWithRollback(tokenName, configPath, targetContext, config.SetTokenToConfig, config.DeleteTokenFromConfig); err != nil {
-				utils.Log.Error(err)
-				return err
-			}
-			utils.Log.Info(fmt.Sprintf("Token: %s set on context %s.", tokenName, targetContext))
+		if !set {
+			utils.Log.Info(fmt.Sprintf("Token %s created.", tokenName))
+			return nil
 		}
+		// A failed --set removes the token again, so report it as created
+		// only once it is set.
+		targetContext := resolveTokenTargetContext(cmd, configPath)
+		if err = assignTokenWithRollback(tokenName, configPath, targetContext, config.SetTokenToConfig, config.DeleteTokenFromConfig); err != nil {
+			return err
+		}
+		utils.Log.Info(fmt.Sprintf("Token %s created.", tokenName))
+		utils.Log.Info(fmt.Sprintf("Token: %s set on context %s.", tokenName, targetContext))
 		return nil
 	},
 }
@@ -130,9 +137,7 @@ mesheryctl system token set my-token
 		targetContext := resolveTokenTargetContext(cmd, configPath)
 
 		if err = config.SetTokenToConfig(tokenName, configPath, targetContext); err != nil {
-			assignErr := ErrAssignToken(err, tokenName, targetContext)
-			utils.Log.Error(assignErr)
-			return assignErr
+			return ErrAssignToken(err, tokenName, targetContext)
 		}
 		utils.Log.Infof("Token %s set for context %s", tokenName, targetContext)
 		return nil
@@ -321,7 +326,7 @@ func resolveCreateTokenLocation(rawPath string) string {
 
 func init() {
 	tokenCmd.AddCommand(createTokenCmd, deleteTokenCmd, setTokenCmd, listTokenCmd, viewTokenCmd)
-	createTokenCmd.Flags().StringVarP(&tokenPath, "filepath", "f", "", "Add the token location")
+	createTokenCmd.Flags().StringVarP(&tokenPath, "filepath", "f", "", "Path to the token file. A relative path is looked up in the current directory first, then in ~/.meshery (default auth.json in ~/.meshery)")
 	createTokenCmd.Flags().BoolVarP(&set, "set", "s", false, "Set as current token")
 	viewTokenCmd.Flags().BoolVar(&viewAllTokens, "all", false, "set the flag to view all the tokens.")
 }

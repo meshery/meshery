@@ -89,6 +89,13 @@ describe('api/meshmodel', () => {
       const arg = promisifiedDataFetch.mock.calls[0][0] as string;
       expect(arg).toBe('/api/registry/models/istio?version=1.0.0');
     });
+
+    it('encodes a plus sign in the version', async () => {
+      await getDuplicateModels('newrelic-operator', '0.3.4+f2ca803');
+      expect(promisifiedDataFetch).toHaveBeenCalledWith(
+        '/api/registry/models/newrelic-operator?version=0.3.4%2Bf2ca803',
+      );
+    });
   });
 
   describe('getDuplicateComponents', () => {
@@ -137,6 +144,13 @@ describe('api/meshmodel', () => {
         '/api/registry/models/istio/components?version=1.18&pagesize=all&trim=true',
       );
     });
+
+    it('encodes a plus sign in the version', async () => {
+      await getVersionedComponentFromModel('newrelic-operator', '0.3.4+f2ca803');
+      expect(promisifiedDataFetch).toHaveBeenCalledWith(
+        '/api/registry/models/newrelic-operator/components?version=0.3.4%2Bf2ca803&pagesize=all&trim=true',
+      );
+    });
   });
 
   describe('paginated detail endpoints', () => {
@@ -178,6 +192,22 @@ describe('api/meshmodel', () => {
       expect(promisifiedDataFetch).toHaveBeenCalledWith(
         '/api/registry/models/istio/components/Service?version=1.0&apiVersion=v1',
       );
+    });
+
+    it('preserves the exact version and apiVersion when they contain reserved characters', async () => {
+      await getMeshModelComponent(
+        'newrelic-operator',
+        'AlertChannel',
+        '0.3.4+f2ca803',
+        'nr.k8s.newrelic.com/v1',
+      );
+      const url = promisifiedDataFetch.mock.calls[0][0] as string;
+      expect(url).toContain('version=0.3.4%2Bf2ca803');
+
+      const { pathname, searchParams } = new URL(url, 'http://localhost');
+      expect(pathname).toBe('/api/registry/models/newrelic-operator/components/AlertChannel');
+      expect(searchParams.get('version')).toBe('0.3.4+f2ca803');
+      expect(searchParams.get('apiVersion')).toBe('nr.k8s.newrelic.com/v1');
     });
   });
 

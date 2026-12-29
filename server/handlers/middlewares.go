@@ -236,6 +236,9 @@ func (h *Handler) ProviderMiddleware(next http.Handler) http.Handler {
 		if providerName != "" {
 			if providerKey, ok := models.ResolveProviderKey(providerName, h.config.Providers); ok {
 				provider = h.config.Providers[providerKey]
+				if isNilProvider(provider) {
+					provider = nil
+				}
 			}
 			if provider == nil && h.Provider != "" && providerName == models.NormalizeProviderName(h.Provider) {
 				h.log.Errorf("enforced provider %q is not registered in h.config.Providers; ProviderUIHandler will degrade to serving the provider-selection UI instead of auto-login. %s", h.Provider, models.UnregisteredEnforcedProviderRemedy)
@@ -307,7 +310,9 @@ func (h *Handler) AuthMiddleware(next http.Handler, auth models.AuthenticationMe
 			providerI := req.Context().Value(models.ProviderCtxKey)
 			// logrus.Debugf("models.ProviderCtxKey %s", models.ProviderCtxKey)
 			provider, ok := providerI.(models.Provider)
-			if !ok {
+			// A typed-nil provider still satisfies the type assertion (ok is
+			// true), so check for nil as well before calling any method on it.
+			if !ok || isNilProvider(provider) {
 				http.Redirect(w, req, fmt.Sprintf("/provider?%s", queryParams.Encode()), http.StatusFound)
 				return
 			}
@@ -401,7 +406,7 @@ func (h *Handler) SessionInjectorMiddleware(next func(http.ResponseWriter, *http
 	return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 		providerI := req.Context().Value(models.ProviderCtxKey)
 		provider, ok := providerI.(models.Provider)
-		if !ok {
+		if !ok || isNilProvider(provider) {
 			http.Redirect(w, req, "/provider", http.StatusFound)
 			return
 		}
@@ -449,9 +454,10 @@ func (h *Handler) SessionInjectorMiddleware(next func(http.ResponseWriter, *http
 			writeMeshkitError(w, ErrGetUserDetails(err), http.StatusUnauthorized)
 			return
 		}
-		// Keep adapter preference commits and tracker updates in the same
-		// order across session sync and adapter management requests.
-		if req.URL.Path == "/api/system/sync" || req.URL.Path == "/api/system/adapter/manage" {
+		// Serialize read-modify-write preference operations per user across
+		// session sync, adapter management, and /api/user/prefs writes so
+		// concurrent updates do not overwrite each other with stale snapshots.
+		if shouldLockUserPreferences(req) {
 			unlock := h.adapterPreferenceLocks.lock(user.ID.String())
 			defer unlock()
 		}
@@ -509,7 +515,7 @@ func KubernetesMiddleware(ctx context.Context, h *Handler, provider models.Provi
 		}
 		return nil, err
 	}
-	if provider == nil {
+	if isNilProvider(provider) {
 		err := fmt.Errorf("provider is required for KubernetesMiddleware")
 		if h != nil && h.log != nil {
 			h.log.Error(err)
@@ -632,7 +638,7 @@ func KubernetesMiddleware(ctx context.Context, h *Handler, provider models.Provi
 // Recurrence: it is counted on the open condition without notifying anyone. A
 // routine successful Discovery reports nothing.
 func (h *Handler) reportBackgroundDiscovery(provider models.Provider, token string, userUUID core.Uuid, event *events.Event, err error) {
-	if provider == nil || event == nil || (err == nil && event.ResolvedAt == nil && !machines.IsRecurrence(event, err)) {
+	if isNilProvider(provider) || event == nil || (err == nil && event.ResolvedAt == nil && !machines.IsRecurrence(event, err)) {
 		return
 	}
 	// A Discovery resolution is reported only while the connection is
@@ -721,7 +727,7 @@ func eventCurrentStatus(event *events.Event) (machines.StateType, bool) {
 // (Provider.CorrelatesConditions); any other would record it as a new event,
 // so it is dropped, as before condition correlation.
 func (h *Handler) reportMachineOutcome(provider models.Provider, token string, userID core.Uuid, event *events.Event, err error) {
-	if provider == nil || event == nil {
+	if isNilProvider(provider) || event == nil {
 		return
 	}
 	if machines.IsRecurrence(event, err) {
@@ -749,7 +755,7 @@ func (h *Handler) reportMachineOutcome(provider models.Provider, token string, u
 // through models.PersistAndPublishSystemEvent), never publishing its own copy
 // after PersistEvent: that copy carries no stored ID.
 func (h *Handler) persistAndPublish(provider models.Provider, token string, userID core.Uuid, event *events.Event) {
-	if h == nil || provider == nil || event == nil {
+	if h == nil || isNilProvider(provider) || event == nil {
 		return
 	}
 	var broadcaster *models.Broadcast
@@ -764,7 +770,7 @@ func (h *Handler) persistAndPublish(provider models.Provider, token string, user
 // A nil event reports nothing: SendEvent returns none for a background
 // Discovery whose failure it suppressed.
 func persistAndPublishEvent(log logger.Handler, provider models.Provider, token string, broadcaster *models.Broadcast, userID core.Uuid, event *events.Event) {
-	if provider == nil || event == nil {
+	if isNilProvider(provider) || event == nil {
 		return
 	}
 	// Prepare the event here, not only on the provider's copy, so the
@@ -805,7 +811,7 @@ type dataHandlerToClusterID struct {
 // K8sFSMMiddleware re-runs background discovery across connected Kubernetes contexts and registers meshsync handlers.
 // It defensively extracts cluster contexts and guards against nil user or provider values to prevent runtime panics.
 func K8sFSMMiddleware(ctx context.Context, h *Handler, provider models.Provider, user *models.User) {
-	if h == nil {
+	if h == nil || isNilProvider(provider) {
 		return
 	}
 
@@ -860,7 +866,7 @@ func K8sFSMMiddleware(ctx context.Context, h *Handler, provider models.Provider,
 	// separately and are never added to AllKubeClusterKey.
 	h.probeNotFoundK8sContexts(ctx, provider, token, userUUID, connectedK8sContexts)
 
-	if provider == nil || len(clusterIDs) == 0 {
+	if len(clusterIDs) == 0 {
 		return
 	}
 	genericPersister := provider.GetGenericPersister()
@@ -1038,7 +1044,7 @@ func loadNotFoundK8sContexts(provider models.Provider, token string) ([]*models.
 // stay out of AllKubeClusterKey: only the Discovery event can move them back
 // to CONNECTED, through the state machine, exactly like a connected context.
 func (h *Handler) probeNotFoundK8sContexts(ctx context.Context, provider models.Provider, token string, userUUID uuid.UUID, connectedK8sContexts []*models.K8sContext) {
-	if provider == nil {
+	if isNilProvider(provider) {
 		return
 	}
 

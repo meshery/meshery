@@ -2,6 +2,7 @@ package relationships
 
 import (
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -31,6 +32,12 @@ func TestGenerateErrorOutput(t *testing.T) {
 		ErrorSubstring string
 		ExpectedError  error
 	}{
+		{
+			Name:          "rejects positional arguments before processing the CSV",
+			Args:          []string{"generate", "extra", "--file", "relationships.csv"},
+			ExpectError:   true,
+			ExpectedError: utils.ErrInvalidArgument(errors.New("too many arguments specified\n\nUsage: mesheryctl relationship generate [flags]\nRun 'mesheryctl relationship generate --help' to see detailed help message")),
+		},
 		{
 			Name:           "Given no input flags, when generate runs, then it errors with missing required flag",
 			Args:           []string{"generate"},
@@ -494,6 +501,31 @@ func TestProcessSheetData_MixedTypesAndEmpty(t *testing.T) {
 		assert.Equal(t, "false", parsed[0].VisualizationExample)
 	})
 
+	t.Run("Row with an empty last column is kept", func(t *testing.T) {
+		sheet := &sheets.ValueRange{
+			Values: [][]interface{}{
+				{"header1"},
+				{"header2"},
+				{"modelA", "v1", "edge", "binding", "mount", "desc", "docs", "", "", "", "", "from", "to", "definitionA"},
+				{"modelB", "v1", "edge", "binding", "mount", "desc", "docs", "", "", "", "", "from", "to", "definitionB", "example"},
+			},
+		}
+
+		outputPath := filepath.Join(t.TempDir(), "relationships.json")
+		assert.NoError(t, processSheetData(sheet, outputPath))
+
+		data, err := os.ReadFile(outputPath)
+		assert.NoError(t, err)
+		var parsed []CustomValueRange
+		assert.NoError(t, json.Unmarshal(data, &parsed))
+		if assert.Len(t, parsed, 2) {
+			assert.Equal(t, "modelA", parsed[0].Model)
+			assert.Equal(t, "definitionA", parsed[0].CompleteDefinition)
+			assert.Empty(t, parsed[0].VisualizationExample)
+			assert.Equal(t, "example", parsed[1].VisualizationExample)
+		}
+	})
+
 	t.Run("Sheet with only invalid/short rows returns ErrEmptySheetData", func(t *testing.T) {
 		sheet := &sheets.ValueRange{
 			Values: [][]interface{}{
@@ -526,5 +558,102 @@ func TestRelationshipsErrors_NilErrorPanicGuards(t *testing.T) {
 			assert.Error(t, err)
 			assert.Equal(t, ErrEmptyCSVDataCode, meshkiterrors.GetCode(err))
 		})
+	})
+}
+
+func TestGenerateRelationshipsFromCSV_ResolvesExtraColumnsByHeaderName(t *testing.T) {
+	csvPath := filepath.Join(t.TempDir(), "exported-relationships.csv")
+	csvContent := strings.Join([]string{
+		"Meshery Relationship Definitions,Notes,,,,,,,,,,,,,,,,,,,,",
+		"Model,Version,kind,type,subType,schemaVersion,allow.from.kind,allow.to.kind,metadata.description,docs,metadata.styles,evalPolicy,selectors.deny.from,selectors.deny.to,selectors.allow.from,selectors.allow.to,selector,filename,Complete Definition,metadata.isAnnotation,status,PublishToRegistry",
+		`kubernetes,v1.31.0,edge,binding,mount,relationships.meshery.io/v1beta2,Pod,PersistentVolumeClaim,Pod mounts PVC,,"{""lineColor"":""#00D3A9""}",mount_eval,,,podAllow,pvcAllow,selectorsJSON,edge-binding-mount-pvc.json,fullDefJSON,false,enabled,true`,
+	}, "\n") + "\n"
+	require.NoError(t, os.WriteFile(csvPath, []byte(csvContent), 0o600))
+
+	got, err := generateRelationshipsFromCSV(csvPath)
+	require.NoError(t, err)
+	require.Len(t, got, 1)
+	assert.Equal(t, "kubernetes", got[0].Model)
+	assert.Equal(t, "v1.31.0", got[0].Version)
+	assert.Equal(t, "Pod mounts PVC", got[0].MetadataDescription)
+	assert.Equal(t, `{"lineColor":"#00D3A9"}`, got[0].MetadataStyles)
+	assert.Equal(t, "mount_eval", got[0].EvalPolicy)
+	assert.Equal(t, "podAllow", got[0].SelectorsAllowFrom)
+	assert.Equal(t, "pvcAllow", got[0].SelectorsAllowTo)
+	assert.Equal(t, "fullDefJSON", got[0].CompleteDefinition)
+}
+
+func TestGenerateRelationshipsFromCSV_Row0Header(t *testing.T) {
+	t.Run("two-line CSV with header on row 0", func(t *testing.T) {
+		csvPath := filepath.Join(t.TempDir(), "row0.csv")
+		csvContent := strings.Join([]string{
+			"Model,Version,kind,type,subType,metadata.description,docs,metadata.styles,evalPolicy,selectors.deny.from,selectors.deny.to,selectors.allow.from,selectors.allow.to,Complete Definition,Visualization Example",
+			"kubernetes,v1.31.0,edge,binding,mount,Pod mounts PVC,,{},mount_eval,,,fromSel,toSel,defJSON,vizExample",
+		}, "\n") + "\n"
+		require.NoError(t, os.WriteFile(csvPath, []byte(csvContent), 0o600))
+
+		got, err := generateRelationshipsFromCSV(csvPath)
+		require.NoError(t, err)
+		require.Len(t, got, 1)
+		assert.Equal(t, "kubernetes", got[0].Model)
+		assert.Equal(t, "v1.31.0", got[0].Version)
+		assert.Equal(t, "Pod mounts PVC", got[0].MetadataDescription)
+		assert.Equal(t, "mount_eval", got[0].EvalPolicy)
+		assert.Equal(t, "defJSON", got[0].CompleteDefinition)
+		assert.Equal(t, "vizExample", got[0].VisualizationExample)
+	})
+
+	t.Run("row 0 header wins over header-like row 1 data", func(t *testing.T) {
+		csvPath := filepath.Join(t.TempDir(), "row0-header-like-data.csv")
+		csvContent := strings.Join([]string{
+			"Model,Version,kind,type,subType,metadata.description,docs,metadata.styles,evalPolicy,selectors.deny.from,selectors.deny.to,selectors.allow.from,selectors.allow.to,Complete Definition,Visualization Example",
+			"model,version,edge,binding,mount,first row desc,,{},eval1,,,f1,t1,def1,viz1",
+			"istio,v1.22.0,edge,network,firewall,second row desc,,{},eval2,,,f2,t2,def2,viz2",
+		}, "\n") + "\n"
+		require.NoError(t, os.WriteFile(csvPath, []byte(csvContent), 0o600))
+
+		got, err := generateRelationshipsFromCSV(csvPath)
+		require.NoError(t, err)
+		require.Len(t, got, 2)
+		assert.Equal(t, "model", got[0].Model)
+		assert.Equal(t, "version", got[0].Version)
+		assert.Equal(t, "first row desc", got[0].MetadataDescription)
+		assert.Equal(t, "istio", got[1].Model)
+		assert.Equal(t, "v1.22.0", got[1].Version)
+	})
+
+	t.Run("sheet with header on row 0 and single data row", func(t *testing.T) {
+		origFetch := fetchSheetValues
+		defer func() { fetchSheetValues = origFetch }()
+
+		outputPath := filepath.Join(t.TempDir(), "sheet-row0.json")
+		fetchSheetValues = func(id, cred string) (*sheets.ValueRange, error) {
+			r := &sheets.ValueRange{
+				Values: [][]interface{}{
+					{"Model", "Version", "kind", "type", "subType", "metadata.description"},
+					{"kubernetes", "v1.31.0", "edge", "binding", "mount", "row0 sheet desc"},
+				},
+			}
+			r.HTTPStatusCode = 200
+			return r, nil
+		}
+
+		origFlags := relationshipGenerateFlag
+		defer func() { relationshipGenerateFlag = origFlags }()
+		relationshipGenerateFlag = cmdRelationshipGenerateFlag{
+			SpreadsheetID:   "test-id",
+			SpreadsheetCred: "test-cred",
+			Output:          outputPath,
+		}
+
+		require.NoError(t, generateCmd.RunE(generateCmd, []string{}))
+		data, err := os.ReadFile(outputPath)
+		require.NoError(t, err)
+		var parsed []CustomValueRange
+		require.NoError(t, json.Unmarshal(data, &parsed))
+		require.Len(t, parsed, 1)
+		assert.Equal(t, "kubernetes", parsed[0].Model)
+		assert.Equal(t, "v1.31.0", parsed[0].Version)
+		assert.Equal(t, "row0 sheet desc", parsed[0].MetadataDescription)
 	})
 }

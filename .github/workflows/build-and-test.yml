@@ -63,6 +63,7 @@ jobs:
     if: ${{ !cancelled() && github.event_name == 'pull_request' && needs.tests-e2e.result != 'cancelled' && needs.tests-e2e.result != 'skipped' }}
     needs: [tests-e2e]
     runs-on: ubuntu-24.04
+    timeout-minutes: 10
     permissions:
       contents: read
     steps:
@@ -103,6 +104,7 @@ jobs:
     if: ${{ !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/master' && needs.tests-e2e.result != 'cancelled' && needs.tests-e2e.result != 'skipped' }}
     needs: [tests-e2e]
     runs-on: ubuntu-24.04
+    timeout-minutes: 10
     permissions:
       contents: read
     steps:

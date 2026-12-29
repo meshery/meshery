@@ -17,6 +17,10 @@ type Data struct {
 	// Other is for passing metadata across different stages
 	Lock  sync.Mutex
 	Other map[string]interface{}
+
+	// declared holds the design's components as declared, before Format
+	// excluded the ignored ones, so that references keep their indexes.
+	declared []*component.ComponentDefinition
 }
 
 // ChainStageFunction is the type for function that will be invoked on each stage of the chain
