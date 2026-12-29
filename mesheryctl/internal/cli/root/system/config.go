@@ -121,7 +121,7 @@ func parseK8sContextImportResponse(body []byte) (k8sContextImportResponse, error
 }
 
 // contextImportError returns an error unless the server reports the chosen
-// context as registered or connected. The server answers 200 either way: it
+// context as registered or connected without an error. The server answers 200 either way: it
 // lists a context it did not import under erroredContexts or
 // ignoredContexts, and a context whose connection is in any other state
 // (for example disconnected) under none of the four lists, so the status
@@ -149,11 +149,17 @@ func contextImportError(response k8sContextImportResponse, cname string) error {
 	}
 	for _, ctx := range response.RegisteredContexts {
 		if ctx.Name == cname {
+			if ctx.Error != "" {
+				return fmt.Errorf("context %q was not imported: %s", cname, ctx.Error)
+			}
 			return nil
 		}
 	}
 	for _, ctx := range response.ConnectedContexts {
 		if ctx.Name == cname {
+			if ctx.Error != "" {
+				return fmt.Errorf("context %q was not imported: %s", cname, ctx.Error)
+			}
 			return nil
 		}
 	}

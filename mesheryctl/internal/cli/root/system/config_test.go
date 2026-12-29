@@ -262,6 +262,16 @@ func TestContextImportError(t *testing.T) {
 				`"ignoredContexts":[],"erroredContexts":[]}`,
 		},
 		{
+			name:    "chosen context registered with error",
+			body:    `{"registeredContexts":[{"name":"minikube","error":"failed to save connection"}],"connectedContexts":[],"ignoredContexts":[],"erroredContexts":[]}`,
+			wantErr: `context "minikube" was not imported: failed to save connection`,
+		},
+		{
+			name:    "chosen context connected with error",
+			body:    `{"registeredContexts":[],"connectedContexts":[{"name":"minikube","error":"failed to save connection"}],"ignoredContexts":[],"erroredContexts":[]}`,
+			wantErr: `context "minikube" was not imported: failed to save connection`,
+		},
+		{
 			name:    "chosen context in none of the lists",
 			body:    `{"registeredContexts":[{"name":"other"}],"connectedContexts":[],"ignoredContexts":[],"erroredContexts":[]}`,
 			wantErr: `the server did not report context "minikube" as registered or connected`,
