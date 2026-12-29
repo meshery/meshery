@@ -903,18 +903,32 @@ func certManagerComponentsMatch(
 
 	// Namespaced components must belong to the same namespace.
 	if compFrom.Metadata.IsNamespaced && compTo.Metadata.IsNamespaced {
-		fromNamespace := configurationForComponentAtPath(
+		fromNamespaceValue := configurationForComponentAtPath(
 			[]string{"configuration", "metadata", "namespace"}, compFrom, design,
 		)
-		toNamespace := configurationForComponentAtPath(
+		toNamespaceValue := configurationForComponentAtPath(
 			[]string{"configuration", "metadata", "namespace"}, compTo, design,
 		)
+
+		fromNamespace, fromOK := fromNamespaceValue.(string)
+		toNamespace, toOK := toNamespaceValue.(string)
+
+		if (fromNamespaceValue != nil && !fromOK) ||
+			(toNamespaceValue != nil && !toOK) {
+			return false
+		}
+
+		if fromNamespace == "" {
+			fromNamespace = "default"
+		}
+		if toNamespace == "" {
+			toNamespace = "default"
+		}
 
 		if fromNamespace != toNamespace {
 			return false
 		}
 	}
-
 	// Validate Certificate issuer references.
 	if (compFrom.Component.Kind == "Issuer" || compFrom.Component.Kind == "ClusterIssuer") &&
 		compTo.Component.Kind == "Certificate" {
@@ -922,7 +936,7 @@ func certManagerComponentsMatch(
 		group := configurationForComponentAtPath(
 			[]string{"configuration", "spec", "issuerRef", "group"}, compTo, design,
 		)
-		if group == nil {
+		if group == nil || group == "" {
 			group = "cert-manager.io"
 		}
 		if group != "cert-manager.io" {
@@ -932,7 +946,7 @@ func certManagerComponentsMatch(
 		kind := configurationForComponentAtPath(
 			[]string{"configuration", "spec", "issuerRef", "kind"}, compTo, design,
 		)
-		if kind == nil {
+		if kind == nil || kind == "" {
 			kind = "Issuer"
 		}
 		if kind != compFrom.Component.Kind {

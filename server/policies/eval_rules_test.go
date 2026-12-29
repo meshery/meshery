@@ -2926,6 +2926,17 @@ func TestCertManagerComponentsMatchIssuerDefaults(t *testing.T) {
 	if !certManagerComponentsMatch(issuer, certificate, relDef, design) {
 		t.Fatal("Issuer should match Certificate when group and kind are omitted")
 	}
+	issuerRef := certificate.Configuration["spec"].(map[string]interface{})["issuerRef"].(map[string]interface{})
+
+	issuerRef["group"] = ""
+	issuerRef["kind"] = ""
+
+	if !certManagerComponentsMatch(issuer, certificate, relDef, design) {
+		t.Fatal("Issuer should match when issuerRef group and kind are empty")
+	}
+
+	delete(issuerRef, "group")
+	delete(issuerRef, "kind")
 	certificate.Configuration["spec"].(map[string]interface{})["issuerRef"].(map[string]interface{})["group"] = "example.com"
 
 	if certManagerComponentsMatch(issuer, certificate, relDef, design) {
@@ -2937,11 +2948,9 @@ func TestCertManagerComponentsMatchIssuerDefaults(t *testing.T) {
 	clusterIssuer := newTestComponent("cluster-issuer", "ClusterIssuer")
 	clusterIssuer.ModelReference.Name = "cert-manager"
 	clusterIssuer.Metadata.IsNamespaced = false
-
 	if certManagerComponentsMatch(clusterIssuer, certificate, relDef, design) {
 		t.Fatal("ClusterIssuer must not match when issuerRef.kind defaults to Issuer")
 	}
-
 	certificate.Configuration["spec"].(map[string]interface{})["issuerRef"].(map[string]interface{})["kind"] = "ClusterIssuer"
 
 	if !certManagerComponentsMatch(clusterIssuer, certificate, relDef, design) {
@@ -2962,7 +2971,7 @@ func TestCertManagerComponentsMatchNamespace(t *testing.T) {
 		"metadata": map[string]interface{}{"namespace": "team-b"},
 		"spec": map[string]interface{}{
 			"issuerRef": map[string]interface{}{
-				"kind": "ClusterIssuer",
+				"kind": "Issuer",
 			},
 		},
 	}
@@ -2973,7 +2982,6 @@ func TestCertManagerComponentsMatchNamespace(t *testing.T) {
 	design := &pattern.PatternFile{
 		Components: []*component.ComponentDefinition{issuer, certificate},
 	}
-
 	if certManagerComponentsMatch(issuer, certificate, relDef, design) {
 		t.Fatal("namespaced components in different namespaces must not match")
 	}
@@ -2981,8 +2989,109 @@ func TestCertManagerComponentsMatchNamespace(t *testing.T) {
 	clusterIssuer := newTestComponent("cluster-issuer", "ClusterIssuer")
 	clusterIssuer.Metadata.IsNamespaced = false
 
+	certificate.Configuration["spec"].(map[string]interface{})["issuerRef"].(map[string]interface{})["kind"] = "ClusterIssuer"
+
 	if !certManagerComponentsMatch(clusterIssuer, certificate, relDef, design) {
 		t.Fatal("ClusterIssuer should not be restricted by Certificate namespace")
+	}
+}
+func TestCertManagerComponentsMatchDefaultNamespace(t *testing.T) {
+	testCases := []struct {
+		name          string
+		fromNamespace interface{}
+		toNamespace   interface{}
+	}{
+		{
+			name:          "missing and default namespace",
+			fromNamespace: nil,
+			toNamespace:   "default",
+		},
+		{
+			name:          "both namespaces missing",
+			fromNamespace: nil,
+			toNamespace:   nil,
+		},
+		{
+			name:          "empty and default namespace",
+			fromNamespace: "",
+			toNamespace:   "default",
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			issuer := newTestComponent("issuer", "Issuer")
+			issuer.Metadata.IsNamespaced = true
+			issuer.Configuration = map[string]interface{}{
+				"metadata": map[string]interface{}{"namespace": tc.fromNamespace},
+			}
+
+			certificate := newTestComponent("certificate", "Certificate")
+			certificate.Metadata.IsNamespaced = true
+			certificate.Configuration = map[string]interface{}{
+				"metadata": map[string]interface{}{"namespace": tc.toNamespace},
+				"spec": map[string]interface{}{
+					"issuerRef": map[string]interface{}{"kind": "Issuer"},
+				},
+			}
+
+			relDef := &relationship.RelationshipDefinition{
+				Model: modelv1beta1.ModelReference{Name: "cert-manager"},
+			}
+			design := &pattern.PatternFile{
+				Components: []*component.ComponentDefinition{issuer, certificate},
+			}
+
+			if !certManagerComponentsMatch(issuer, certificate, relDef, design) {
+				t.Fatal("missing or empty namespace should be treated as default")
+			}
+		})
+	}
+}
+func TestCertManagerComponentsMatchMalformedNamespace(t *testing.T) {
+	testCases := []struct {
+		name          string
+		fromNamespace interface{}
+		toNamespace   interface{}
+	}{
+		{
+			name:          "object namespaces",
+			fromNamespace: map[string]interface{}{"name": "team-a"},
+			toNamespace:   map[string]interface{}{"name": "team-a"},
+		},
+		{
+			name:          "array namespaces",
+			fromNamespace: []interface{}{"team-a"},
+			toNamespace:   []interface{}{"team-a"},
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			issuer := newTestComponent("issuer", "Issuer")
+			issuer.Metadata.IsNamespaced = true
+			issuer.Configuration = map[string]interface{}{
+				"metadata": map[string]interface{}{"namespace": tc.fromNamespace},
+			}
+
+			certificate := newTestComponent("certificate", "Certificate")
+			certificate.Metadata.IsNamespaced = true
+			certificate.Configuration = map[string]interface{}{
+				"metadata": map[string]interface{}{"namespace": tc.toNamespace},
+			}
+
+			relDef := &relationship.RelationshipDefinition{
+				Model: modelv1beta1.ModelReference{Name: "cert-manager"},
+			}
+
+			design := &pattern.PatternFile{
+				Components: []*component.ComponentDefinition{issuer, certificate},
+			}
+
+			if certManagerComponentsMatch(issuer, certificate, relDef, design) {
+				t.Fatal("components with malformed namespace values must not match")
+			}
+		})
 	}
 }
 func TestCertManagerCertificateIngressNamespaceMatch(t *testing.T) {
