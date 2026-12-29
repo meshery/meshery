@@ -18,6 +18,7 @@ import (
 	"encoding/json"
 	"strings"
 
+	"github.com/meshery/meshery/mesheryctl/pkg/utils"
 	"github.com/meshery/meshkit/errors"
 )
 
@@ -78,7 +79,7 @@ func errWorkspaceDesign(action, workspaceID, designID string, cause error) error
 		description += ": " + serverMessage(cause.Error())
 	}
 	e.LongDescription = []string{description}
-	return e
+	return utils.WithServerAdvice(e, cause)
 }
 
 // serverMessage replaces the JSON error body at the end of a request error's
