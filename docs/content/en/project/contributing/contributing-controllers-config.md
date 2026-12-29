@@ -337,11 +337,14 @@ release. The cluster-scoped rules live in `server/models/operator_cluster_lifecy
   different context). On a same-cluster
   credential rotation that changes the credential-derived context ID
   (`K8sContextGenerateID`), `RefreshK8sContext` calls `RebindContextID` while
-  holding `setupLock` (under the leaf `ownershipMu`, no I/O) to transfer
+  holding `setupLock` (under the leaf `ownershipMu`, no I/O) only when the
+  machine is connected (`!m.disconnected`) to transfer
   ownership of retained handlers, any pending retired redrive, the supervised
   `brokerTarget`, any in-flight controller attach context ID
   (`inFlightControllerContextID`), any in-flight MeshSync attach context ID, and
-  any pending `brokerStartupRetry` context ID to the new context ID.
+  any pending `brokerStartupRetry` context ID to the new context ID. Skipping
+  the rebind while disconnected preserves cleanup ownership for a queued
+  disconnect holding the previous context ID.
 - **The only uninstall is `SetOperatorDeployment(ot, k8sctx, false)`**, reached
   from the GraphQL `changeOperatorStatus` mutation. It reports its blast radius:
   when other connections on this server hold a claim on the cluster, it emits a

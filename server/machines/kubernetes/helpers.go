@@ -168,7 +168,11 @@ func (m *MachineCtx) RefreshK8sContext(newCtx models.K8sContext, eventBuilder *e
 	stopConnID := m.applyClusterMoveLocked(prev, newCtx)
 	if stopConnID != "" && m.MesheryCtrlsHelper != nil {
 		m.MesheryCtrlsHelper.RemoveCtxControllerHandler(context.Background(), stopConnID)
-	} else if prev.ID != "" && newCtx.ID != "" && prev.ID != newCtx.ID && m.MesheryCtrlsHelper != nil {
+	} else if !m.disconnected && prev.ID != "" && newCtx.ID != "" && prev.ID != newCtx.ID && m.MesheryCtrlsHelper != nil {
+		// Preserve cleanup ownership while disconnected so a queued disconnect
+		// holding prev.ID can still remove both handler sets and stop MeshSync.
+		// If a reconnect supersedes the queued disconnect instead, its attach
+		// replaces the controller handlers and retires the old MeshSync handler.
 		m.MesheryCtrlsHelper.RebindContextID(prev.ID, newCtx.ID)
 	}
 	m.K8sContext = newCtx

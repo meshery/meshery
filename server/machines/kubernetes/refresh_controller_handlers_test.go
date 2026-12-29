@@ -5,15 +5,22 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/gofrs/uuid"
 	"github.com/meshery/meshery/server/models"
+	"github.com/meshery/meshery/server/models/connections"
+	"github.com/meshery/meshkit/database"
 	"github.com/meshery/meshkit/logger"
 	"github.com/meshery/meshkit/models/controllers"
 	"github.com/meshery/meshkit/models/events"
+	libmeshsync "github.com/meshery/meshsync/pkg/lib/meshsync"
 	"github.com/meshery/schemas/models/core"
+	"gorm.io/driver/sqlite"
+	"gorm.io/gorm"
 )
 
 func TestRefreshK8sContext_ClusterMoveClearsControllerHandlers(t *testing.T) {
@@ -263,5 +270,122 @@ func TestRefreshK8sContext_SameClusterTokenRotationKeepsControllerHandlers(t *te
 	mch.RemoveCtxControllerHandler(context.Background(), ctx2.ID)
 	if mch.GetControllerHandlersForEachContext() != nil {
 		t.Fatal("rotated context ID failed to clear retained controller handlers on disconnect")
+	}
+}
+
+func TestRefreshK8sContext_QueuedDisconnectRemovesHandlersAfterCredentialRotation(t *testing.T) {
+	log, err := logger.New("test", logger.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	idA := core.Uuid(uuid.Must(uuid.NewV4()))
+	const url = "https://cluster-a.example.invalid:6443"
+	ctx1 := buildCtx("same-cluster", url, "token-1", idA)
+	ctx2 := buildCtx("same-cluster", url, "token-2", idA)
+	genID1, err := models.K8sContextGenerateID(ctx1)
+	if err != nil {
+		t.Fatalf("K8sContextGenerateID(ctx1): %v", err)
+	}
+	genID2, err := models.K8sContextGenerateID(ctx2)
+	if err != nil {
+		t.Fatalf("K8sContextGenerateID(ctx2): %v", err)
+	}
+	if genID1 == genID2 {
+		t.Fatalf("expected credential rotation to produce distinct context IDs, both were %q", genID1)
+	}
+	ctx1.ID = genID1
+	ctx2.ID = genID2
+	ctx1.Name = genID1
+	ctx2.Name = genID2
+
+	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+	if err != nil {
+		t.Fatalf("failed to open in-memory database: %v", err)
+	}
+	if err := db.AutoMigrate(&models.SystemSetting{}); err != nil {
+		t.Fatalf("failed to migrate system_settings: %v", err)
+	}
+
+	ot := models.NewOperatorTracker(false)
+	mch := models.NewMesheryControllersHelper(
+		log,
+		models.NewOperatorDeploymentConfig(nil),
+		&database.Handler{DB: db, Mutex: &sync.Mutex{}},
+		nil,
+		&mockConnectProvider{},
+		nil,
+	)
+	mch.SetMeshsyncDeploymentMode(connections.MeshsyncDeploymentModeEmbedded)
+
+	libStarted := make(chan struct{}, 1)
+	libStopped := make(chan struct{}, 1)
+	mch.SetLibMeshsyncRunner(func(ctx context.Context, _ logger.Handler, _ ...libmeshsync.OptionsSetter) error {
+		libStarted <- struct{}{}
+		<-ctx.Done()
+		libStopped <- struct{}{}
+		return nil
+	})
+
+	mch.AddCtxControllerHandlers(ctx1)
+	if mch.GetControllerHandlersForEachContext() == nil {
+		t.Fatal("expected controller handlers to be attached before disconnect")
+	}
+	mch.AddMeshsyncDataHandlers(context.Background(), ctx1, core.Uuid(uuid.Nil), core.Uuid(uuid.Nil), nil)
+	if mch.GetMeshSyncDataHandlersForEachContext() == nil {
+		t.Fatal("expected MeshSync data handler to be attached before disconnect")
+	}
+	select {
+	case <-libStarted:
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for embedded MeshSync runner to start")
+	}
+
+	m := &MachineCtx{
+		K8sContext:         ctx1,
+		OperatorTracker:    ot,
+		MesheryCtrlsHelper: mch,
+		log:                log,
+	}
+	m.SetDisconnected(false)
+
+	// Block the queued disconnect teardown so the credential refresh lands in between.
+	m.controllerLock.Lock()
+	if _, _, err := (&DisconnectAction{}).Execute(context.Background(), m, nil); err != nil {
+		m.controllerLock.Unlock()
+		t.Fatalf("DisconnectAction.Execute: %v", err)
+	}
+
+	changed, err := m.RefreshK8sContext(ctx2, events.NewEvent(), log)
+	if err != nil {
+		m.controllerLock.Unlock()
+		m.detachWG.Wait()
+		t.Fatalf("RefreshK8sContext: %v", err)
+	}
+	if !changed {
+		m.controllerLock.Unlock()
+		m.detachWG.Wait()
+		t.Fatal("expected RefreshK8sContext to report change")
+	}
+	if got := m.K8sContextSnapshot().ID; got != ctx2.ID {
+		m.controllerLock.Unlock()
+		m.detachWG.Wait()
+		t.Fatalf("K8sContext.ID = %q, want %q", got, ctx2.ID)
+	}
+
+	// Let the queued teardown run with its snapshotted ctx1.ID.
+	m.controllerLock.Unlock()
+	m.detachWG.Wait()
+
+	if handlers := mch.GetControllerHandlersForEachContext(); handlers != nil {
+		t.Fatalf("expected queued disconnect to remove controller handlers after disconnected refresh, got %v", handlers)
+	}
+	if ms := mch.GetMeshSyncDataHandlersForEachContext(); ms != nil {
+		t.Fatal("expected queued disconnect to remove MeshSync data handler after disconnected refresh")
+	}
+	select {
+	case <-libStopped:
+	case <-time.After(2 * time.Second):
+		t.Fatal("expected queued disconnect to stop MeshSync handler after disconnected refresh")
 	}
 }
