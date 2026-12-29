@@ -3,6 +3,7 @@ package policies
 import (
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 
 	patching "github.com/meshery/meshkit/utils/patching"
@@ -172,7 +173,37 @@ func applyActionsToDesign(design *pattern.PatternFile, actions []PolicyAction) (
 	if len(actions) == 0 {
 		return design, nil
 	}
-	result := deepCopyDesign(design)
+	// Copy the design and its slices, then copy only the objects that actions
+	// modify. Configuration patches and envelope patches replace their values
+	// rather than mutating the shared nested data.
+	resultCopy := *design
+	result := &resultCopy
+	result.Components = slices.Clone(design.Components)
+	result.Relationships = slices.Clone(design.Relationships)
+	updatedComponents := make(map[string]bool)
+	updatedRelationships := make(map[string]bool)
+	for _, action := range actions {
+		switch action.Op {
+		case UpdateComponentOp, UpdateComponentConfigurationOp, RemoveComponentConfigurationOp:
+			updatedComponents[action.ID] = true
+		case UpdateRelationshipOp:
+			if action.Path == "/status" {
+				updatedRelationships[action.ID] = true
+			}
+		}
+	}
+	for i, comp := range result.Components {
+		if comp != nil && updatedComponents[comp.ID.String()] {
+			compCopy := *comp
+			result.Components[i] = &compCopy
+		}
+	}
+	for i, rel := range result.Relationships {
+		if rel != nil && updatedRelationships[rel.ID.String()] {
+			relCopy := *rel
+			result.Relationships[i] = &relCopy
+		}
+	}
 
 	deleteCompIDs := make(map[string]bool)
 	deleteRelIDs := make(map[string]bool)

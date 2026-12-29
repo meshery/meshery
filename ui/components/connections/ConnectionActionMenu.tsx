@@ -1,3 +1,4 @@
+import { useEffect, useRef, type MouseEvent } from 'react';
 import { Popover, Typography, SettingsIcon, CopyLinkIcon } from '@sistent/sistent';
 import { ActionButton, ActionListItem } from './styles';
 import { Keys } from '@meshery/schemas/permissions';
@@ -9,7 +10,7 @@ type ConnectionActionMenuProps = {
   onClose: () => void;
   onConfigure?: () => void;
   onConfigureControllers?: () => void;
-  onCopyLink?: () => void;
+  onCopyLink?: (container?: HTMLElement) => Promise<void> | void;
 };
 
 export const ConnectionActionMenu = ({
@@ -20,6 +21,13 @@ export const ConnectionActionMenu = ({
   onConfigureControllers,
   onCopyLink,
 }: ConnectionActionMenuProps) => {
+  // Counts each opening of the menu, so a copy that finishes after the menu was
+  // closed and opened again does not close the newer one.
+  const session = useRef(0);
+  useEffect(() => {
+    if (open) session.current += 1;
+  }, [open, anchorEl]);
+
   return (
     <Popover
       open={open}
@@ -64,9 +72,15 @@ export const ConnectionActionMenu = ({
         <ActionListItem>
           <ActionButton
             type="button"
-            onClick={() => {
-              onCopyLink();
-              onClose();
+            onClick={async (event: MouseEvent<HTMLElement>) => {
+              // Close only once the copy has finished: its fallback needs this
+              // menu still on the page, inside the popover's focus trap.
+              const openedIn = session.current;
+              try {
+                await onCopyLink(event.currentTarget.parentElement ?? undefined);
+              } finally {
+                if (session.current === openedIn) onClose();
+              }
             }}
             data-cy="btnCopyConnectionLink"
           >

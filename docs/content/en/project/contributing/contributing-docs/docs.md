@@ -26,7 +26,7 @@ Meshery documentation is built using the following components:
 ## Set up your development environment
 
 {{% alert color="info" title="Hugo" %}}
-The Meshery Docs site is built using Hugo - a fast static site generator. Hugo is installed automatically as an npm dependency, so you only need Node.js and Go installed on your system.
+The Meshery Docs site is built using Hugo - a fast static site generator. Hugo is installed automatically as an npm dependency, so you only need Node.js, Go, and Dart Sass installed on your system.
 {{% /alert %}}
 
 ### Prerequisites
@@ -36,6 +36,10 @@ The following tools are required to build and run the Meshery documentation site
 - [Node.js](https://nodejs.org/) (LTS recommended)
 - [Go](https://go.dev/dl/) (required for Hugo modules)
 - [Dart Sass](https://gohugo.io/functions/css/sass/#dart-sass) (required to transpile the site's stylesheets)
+
+{{% alert color="light" title="Note" %}}
+The commands below use `make`. If `make` is not available on your system (for example, on Windows), run `npm install` in place of `make setup` and `npm run site` in place of `make site`.
+{{% /alert %}}
 
 {{% alert color="light" title="Note" %}}
 In case of any installation issues, use the [discussion forum](https://discuss.meshery.io/).
@@ -65,6 +69,33 @@ In case of any installation issues, use the [discussion forum](https://discuss.m
   </div></pre>
 
   This runs `npm install`, which installs Hugo Extended and all other required dependencies.
+
+### Reduce the first download (optional)
+
+The first time you serve the site, Hugo downloads the full Git history of [layer5io/docs](https://github.com/layer5io/docs), which is about 2.3 GB. It shows only `downloading modules` while this runs, so it can look stuck.
+
+To avoid this, use a small local copy of the module. Run these commands from the _docs_ folder:
+
+```bash
+# Get only the needed folders, at the commit pinned in go.mod
+# (if go.mod pins a tagged release, such as v1.2.0, replace the checkout
+# line below with: git -C "$HOME/layer5-docs" checkout v1.2.0)
+git clone --filter=tree:0 --no-checkout https://github.com/layer5io/docs "$HOME/layer5-docs"
+git -C "$HOME/layer5-docs" sparse-checkout set assets/scss layouts
+git -C "$HOME/layer5-docs" checkout "$(awk '/layer5io\/docs/ {print $2}' go.mod | cut -d- -f3)"
+
+# Use the local copy, without changing go.mod
+export GOWORK="$HOME/layer5-docs/go.work"
+go work init .
+go work edit -replace github.com/layer5io/docs="$HOME/layer5-docs"
+unset GOWORK
+```
+
+Then set this variable in each terminal where you build or serve the site:
+
+```bash
+export HUGO_MODULE_WORKSPACE="$HOME/layer5-docs/go.work"
+```
 
 ### Serve the site
 
@@ -126,13 +157,13 @@ Gitpod will automatically clone and open the repository for you in a browser-bas
   </code>
   </div></pre>
 
-You should be able to access the site on port `1313`. If you want to access it in your localhost read the [docs for port-forwarding using ssh](https://www.gitpod.io/docs/configure/workspaces/ports#local-port-forwarding-via-ssh).
+You should be able to access the site on port `1313`. If you want to access it in your localhost, read the [docs for port-forwarding using ssh](https://www.gitpod.io/docs/configure/workspaces/ports#local-port-forwarding-via-ssh).
 
 ### Using GitHub Codespaces
 
 - Ensure you have an account on <a href="https://www.github.com/" class="meshery-light">GitHub</a>
 - Open your forked Meshery repository on GitHub.
-- Click on the "**Code**" button of your forked repository it will give you the option to open the project in GitHub Codespaces.
+- Click on the "**Code**" button of your forked repository; it will give you the option to open the project in GitHub Codespaces.
 
 {{% alert color="dark" title="About GitHub Codespaces" %}}
 GitHub Codespaces will automatically clone and open the repository for you in a browser-based version of Visual Studio Code. It comes with pre-installed tools which are quite helpful to spin up the development environment for [Meshery](https://github.com/meshery/meshery).
@@ -153,7 +184,7 @@ GitHub Codespaces will automatically clone and open the repository for you in a 
   </code>
   </div></pre>
 
-You should be able to access the site on port `1313`. If you want to access it in your localhost just click the `code` button on your forked repository and select open with Visual Studio Code under your GitHub Codespace this will launch a GitHub Codespace instance in your local machine and connects with the remote GitHub Codespace environment after that run `cd docs` then `make setup && make site` and it will start the development server on port `1313`.
+You should be able to access the site on port `1313`. If you want to access it in your localhost, click the `code` button on your forked repository and select open with Visual Studio Code under your GitHub Codespace. This launches a GitHub Codespace instance on your local machine and connects it to the remote GitHub Codespace environment. After that, run `cd docs` and then `make setup && make site` to start the development server on port `1313`.
 
 ### Make Necessary Changes
 - Make changes as required based on the issue you are solving.

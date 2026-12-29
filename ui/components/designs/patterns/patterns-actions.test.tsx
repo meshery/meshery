@@ -302,6 +302,27 @@ describe('createPatternsActions', () => {
     });
   });
 
+  it('handleSubmit reports invalid YAML and does not touch the progress bar', async () => {
+    const deps = baseDeps();
+    const actions = createPatternsActions(deps);
+
+    await actions.handleSubmit({
+      type: 'UPDATE',
+      id: 'd1',
+      name: 'Design 1',
+      data: 'replicas: [5',
+    } as any);
+
+    expect(deps.updatePattern).not.toHaveBeenCalled();
+    // The flag is shared, so turning it off would hide the progress of another operation.
+    expect(updateProgress).not.toHaveBeenCalled();
+    expect(deps.notify).toHaveBeenCalledTimes(1);
+    expect(deps.notify).toHaveBeenCalledWith({
+      message: expect.stringMatching(/^Failed to update design file: .*\(\d+:\d+\)/),
+      event_type: 'error',
+    });
+  });
+
   it('handleImportDesign uploads file imports using the resolved file metadata', async () => {
     const deps = baseDeps();
     deps.importDesign.mockReturnValue({ unwrap: () => Promise.resolve({}) });
@@ -332,6 +353,20 @@ describe('createPatternsActions', () => {
         file: [1, 2, 3],
       },
     });
+  });
+
+  it('handleSubmit resolves to the stored file only when the update succeeds', async () => {
+    const deps = baseDeps();
+    const update = { type: 'UPDATE', id: 'd1', name: 'Design 1', data: 'name: web' } as any;
+    const actions = createPatternsActions(deps);
+
+    deps.updatePattern.mockReturnValueOnce({
+      unwrap: () => Promise.resolve([{ id: 'd1', patternFile: 'stored' }]),
+    });
+    await expect(actions.handleSubmit(update)).resolves.toBe('stored');
+
+    deps.updatePattern.mockReturnValueOnce({ unwrap: () => Promise.reject(new Error('boom')) });
+    await expect(actions.handleSubmit(update)).resolves.toBeUndefined();
   });
 
   it('handleImportDesign surfaces a missing file instead of dereferencing a null input', async () => {

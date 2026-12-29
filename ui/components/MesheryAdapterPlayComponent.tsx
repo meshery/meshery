@@ -17,6 +17,7 @@ import { ACTIONS } from '../utils/Enum';
 import { getModelByName } from '../api/meshmodel';
 import { EVENT_TYPES } from '../lib/event-types';
 import { useNotification } from '../utils/hooks/useNotification';
+import { formatApiError } from '../utils/helpers/meshkitError';
 import { useSelector } from 'react-redux';
 import { updateProgress } from '@/store/slices/mesheryUi';
 import {
@@ -162,7 +163,11 @@ const MesheryAdapterPlayComponent: React.FC<MesheryAdapterPlayComponentProps> = 
       next: (res) => {
         setAddonsState(res);
       },
-      error: (err) => console.log('error at addon fetch: ' + err),
+      error: (err) =>
+        notify({
+          message: `Could not fetch add-ons: ${formatApiError(err).message}`,
+          event_type: EVENT_TYPES.ERROR,
+        }),
     });
 
     return () => {
@@ -180,6 +185,12 @@ const MesheryAdapterPlayComponent: React.FC<MesheryAdapterPlayComponentProps> = 
     };
   }, [adapter.name, clusterIdsKey]);
 
+  useEffect(() => {
+    if (!clusterIdsKey && !modalOpen) {
+      setNamespace({ value: 'default', label: 'default' });
+    }
+  }, [clusterIdsKey, modalOpen]);
+
   // Equivalent to componentDidUpdate for adapter.name
   useEffect(() => {
     getMeshVersions();
@@ -188,8 +199,14 @@ const MesheryAdapterPlayComponent: React.FC<MesheryAdapterPlayComponentProps> = 
   const initSubscription = () => {
     disposeSubscriptions();
 
+    const k8sClusterIDs = getK8sClusterIds();
+    if (k8sClusterIDs.length === 0) {
+      setNamespaceList([{ value: 'default', label: 'default' }]);
+      return;
+    }
+
     namespaceSubscriptionRef.current = fetchAvailableNamespaces({
-      k8sClusterIDs: getK8sClusterIds(),
+      k8sClusterIDs,
     }).subscribe({
       next: (res) => {
         let namespaces = [];
@@ -208,7 +225,11 @@ const MesheryAdapterPlayComponent: React.FC<MesheryAdapterPlayComponentProps> = 
         namespaces.sort((a, b) => (a.value > b.value ? 1 : -1));
         setNamespaceList(namespaces);
       },
-      error: (err) => console.log('error at namespace fetch: ' + err),
+      error: (err) =>
+        notify({
+          message: `Could not fetch namespaces: ${formatApiError(err).message}`,
+          event_type: EVENT_TYPES.ERROR,
+        }),
     });
   };
 
@@ -223,7 +244,7 @@ const MesheryAdapterPlayComponent: React.FC<MesheryAdapterPlayComponentProps> = 
 
   const mapAdapterNameToMeshName = (name) => {
     if (name?.toLowerCase() === 'istio') return 'ISTIO';
-    return 'ALL';
+    return 'ALL_MESH';
   };
 
   const getMeshVersions = () => {
@@ -336,14 +357,24 @@ const MesheryAdapterPlayComponent: React.FC<MesheryAdapterPlayComponentProps> = 
   //   setDeployModalOpen(false);
   // };
 
+  const rejectOperation = (message) => {
+    notify({ message, event_type: EVENT_TYPES.ERROR });
+  };
+
+  const hasNamespace = () => {
+    if (namespace?.value) return true;
+    setNamespaceError(true);
+    rejectOperation('Select a namespace');
+    return false;
+  };
+
   const handleSubmit =
     (cat, op, deleteOp = false) =>
     () => {
-      handleOpen();
-
       const filteredOp = adapter.ops.filter(({ key }) => key === op);
       if (op === '' || typeof filteredOp === 'undefined' || filteredOp.length === 0) {
         setSelectionError(true);
+        rejectOperation('Select an operation');
         return;
       }
 
@@ -351,21 +382,22 @@ const MesheryAdapterPlayComponent: React.FC<MesheryAdapterPlayComponentProps> = 
         if (op === 'custom' && !isYamlValid(cmEditorValDel)) {
           setCmEditorValDelError(true);
           setSelectionError(true);
+          rejectOperation('Enter valid YAML');
           return;
         }
       } else if (op === 'custom' && !isYamlValid(cmEditorValAdd)) {
         setCmEditorValAddError(true);
         setSelectionError(true);
+        rejectOperation('Enter valid YAML');
         return;
       }
 
-      if (namespace.value === '') {
-        setNamespaceError(true);
-        return;
-      }
+      if (!hasNamespace()) return;
 
-      if (version?.value === '') {
+      // The registry may not have any versions. The adapter then uses its own.
+      if (!version?.value && versionList.some(({ value }) => value)) {
         setVersionError(true);
+        rejectOperation('Select a version');
         return;
       }
 
@@ -379,6 +411,7 @@ const MesheryAdapterPlayComponent: React.FC<MesheryAdapterPlayComponentProps> = 
       setSelectedOp(op);
       setIsDeleteOp(deleteOp);
       setOperationName(opName);
+      handleOpen();
     };
 
   const submitOp = (cat, op, deleteOp = false) => {
@@ -388,7 +421,7 @@ const MesheryAdapterPlayComponent: React.FC<MesheryAdapterPlayComponentProps> = 
       namespace: namespace.value,
       customBody: deleteOp ? cmEditorValDel : cmEditorValAdd,
       deleteOp: deleteOp ? 'on' : '',
-      version: version.value,
+      version: version?.value ?? '',
     };
 
     const params = Object.keys(data)
@@ -431,7 +464,10 @@ const MesheryAdapterPlayComponent: React.FC<MesheryAdapterPlayComponentProps> = 
       notify({ message: 'Adapter pinged!', event_type: EVENT_TYPES.SUCCESS });
     } catch (err) {
       updateProgress({ showProgress: false });
-      handleError('Could not ping adapter.')(err);
+      notify({
+        message: formatApiError(err, 'Could not ping adapter.').message,
+        event_type: EVENT_TYPES.ERROR,
+      });
     }
   };
 
@@ -458,7 +494,10 @@ const MesheryAdapterPlayComponent: React.FC<MesheryAdapterPlayComponentProps> = 
         setSmiResult({ ...result, results: results, totalCount: results.length });
       }
     } catch (error) {
-      console.log('Could not fetch SMI results.', error);
+      notify({
+        message: `Could not fetch SMI results. ${formatApiError(error).message}`,
+        event_type: EVENT_TYPES.ERROR,
+      });
     }
   };
 
@@ -556,6 +595,7 @@ const MesheryAdapterPlayComponent: React.FC<MesheryAdapterPlayComponentProps> = 
   };
 
   const handleAddonSwitchChange = (name, checked, ops) => {
+    if (!hasNamespace()) return;
     setAddonSwitchGroup({ ...addonSwitchGroup, [name]: checked });
     submitOp(ops.category, ops.key, !checked);
   };

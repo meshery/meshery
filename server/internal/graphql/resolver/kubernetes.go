@@ -113,10 +113,21 @@ func (r *Resolver) getKubectlDescribe(ctx context.Context, name, kind, namespace
 		"endpointslice":             describe.EndpointSlice,
 	}
 
+	// A missing kind would otherwise fall back to the zero DescribeType, which
+	// is describe.Service, and describe a Service that shares the name.
+	describeType, ok := ResourceMap[strings.ToLower(kind)]
+	if !ok {
+		err := ErrUnsupportedDescribeKind(kind)
+		if r.Log != nil {
+			r.Log.Error(err)
+		}
+		return nil, err
+	}
+
 	options := describe.DescriberOptions{
 		Name:      name,
 		Namespace: namespace,
-		Type:      ResourceMap[strings.ToLower(kind)],
+		Type:      describeType,
 	}
 
 	k8scontext, err := resolveKubectlDescribeContext(ctx, k8scontextID)

@@ -70,7 +70,7 @@
       </div>
 
       <div class="rest-api-results">
-        <p class="rest-api-results__text" data-rest-api-results-text>Showing all {{ len $operations }} endpoints.</p>
+        <p class="rest-api-results__text" role="status" data-rest-api-results-text>Showing all {{ len $operations }} endpoints.</p>
       </div>
     </section>
 
@@ -956,6 +956,10 @@ document.addEventListener("DOMContentLoaded", function () {
     resultsText.textContent = "Showing " + visibleCount + " endpoint" + (visibleCount === 1 ? "" : "s") + " in " + label + ".";
   }
 
+  function matchesSearch(link, query) {
+    return !query || (link.dataset.search || "").toLowerCase().indexOf(query) !== -1;
+  }
+
   function applyFilter(options) {
     options = options || {};
 
@@ -964,10 +968,8 @@ document.addEventListener("DOMContentLoaded", function () {
 
     links.forEach(function (link) {
       var item = link.closest(".rest-api-nav-item");
-      var haystack = (link.dataset.search || "").toLowerCase();
       var matchesTag = activeTag === "all" || link.dataset.tagName === activeTag;
-      var matchesQuery = !query || haystack.indexOf(query) !== -1;
-      var visible = matchesTag && matchesQuery;
+      var visible = matchesTag && matchesSearch(link, query);
 
       item.hidden = !visible;
       if (visible) {
@@ -1026,13 +1028,20 @@ document.addEventListener("DOMContentLoaded", function () {
     }
   }
 
+  function revealHashLink(link) {
+    if (searchInput && !matchesSearch(link, searchInput.value.trim().toLowerCase())) {
+      searchInput.value = "";
+    }
+    setActiveTag(link.dataset.tagName, { updateHash: false, autoSelect: false });
+  }
+
   function activateHashTarget(targetId, options) {
     options = options || {};
 
     if (isOperationTarget(targetId)) {
       var link = findLink(targetId);
       if (link) {
-        setActiveTag(link.dataset.tagName, { updateHash: false, autoSelect: false });
+        revealHashLink(link);
       }
       setActive(targetId, options);
       return true;
@@ -1040,7 +1049,7 @@ document.addEventListener("DOMContentLoaded", function () {
 
     var nestedTarget = findNestedTarget(targetId);
     if (nestedTarget && nestedTarget.link) {
-      setActiveTag(nestedTarget.link.dataset.tagName, { updateHash: false, autoSelect: false });
+      revealHashLink(nestedTarget.link);
       setActive(nestedTarget.panel.dataset.operationId, { scroll: false, updateHash: false });
 
       if (options.scroll) {
