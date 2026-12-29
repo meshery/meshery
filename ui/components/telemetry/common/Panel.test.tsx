@@ -102,41 +102,47 @@ describe('Panel visualization', () => {
   it.each([
     { chart: 'filled preview', curve: '.recharts-area-curve' },
     { chart: 'line panel', curve: '.recharts-line-curve' },
-  ])('keeps the float curve connected across an excluded series’ offset samples in the $chart', async ({ chart, curve }) => {
-    const result = [
-      {
-        metric: { __name__: 'mixed' },
-        values: [[90, '7']],
-        histograms: [[150, histogram], [210, histogram]],
-      },
-      {
-        metric: { __name__: 'float_only' },
-        values: [
-          [60, '8'],
-          [120, '9'],
-          [180, '10'],
-          [240, '11'],
-        ],
-      },
-    ];
-    const data = parsePromMatrix({ data: { resultType: 'matrix', result } });
-    const { container } =
-      chart === 'line panel'
-        ? renderPanel('line', data)
-        : render(
-            <SistentThemeProvider initialMode="light">
-              <TimeSeriesChart series={data} filled />
-            </SistentThemeProvider>,
-          );
-    expect(screen.getByRole('status')).toHaveTextContent('native histogram');
-    expect(await screen.findByText('float_only')).toBeInTheDocument();
-    expect(screen.queryByText('mixed')).toBeNull();
-    await waitFor(() => {
-      const path = container.querySelector(curve)?.getAttribute('d');
-      expect(path?.match(/M/g)).toHaveLength(1);
-      expect(path).toMatch(/[LC]/);
-    });
-  });
+  ])(
+    'keeps the float curve connected across an excluded series’ offset samples in the $chart',
+    async ({ chart, curve }) => {
+      const result = [
+        {
+          metric: { __name__: 'mixed' },
+          values: [[90, '7']],
+          histograms: [
+            [150, histogram],
+            [210, histogram],
+          ],
+        },
+        {
+          metric: { __name__: 'float_only' },
+          values: [
+            [60, '8'],
+            [120, '9'],
+            [180, '10'],
+            [240, '11'],
+          ],
+        },
+      ];
+      const data = parsePromMatrix({ data: { resultType: 'matrix', result } });
+      const { container } =
+        chart === 'line panel'
+          ? renderPanel('line', data)
+          : render(
+              <SistentThemeProvider initialMode="light">
+                <TimeSeriesChart series={data} filled />
+              </SistentThemeProvider>,
+            );
+      expect(screen.getByRole('status')).toHaveTextContent('native histogram');
+      expect(await screen.findByText('float_only')).toBeInTheDocument();
+      expect(screen.queryByText('mixed')).toBeNull();
+      await waitFor(() => {
+        const path = container.querySelector(curve)?.getAttribute('d');
+        expect(path?.match(/M/g)).toHaveLength(1);
+        expect(path).toMatch(/[LC]/);
+      });
+    },
+  );
 
   it.each([
     { mode: 'default display', statCalculation: undefined },

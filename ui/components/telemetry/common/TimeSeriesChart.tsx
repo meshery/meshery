@@ -55,10 +55,7 @@ const TimeSeriesChart: React.FC<TimeSeriesChartProps> = ({
   bar = false,
 }) => {
   const theme = useTheme();
-  const { numericSeries, hasHistograms } = useMemo(
-    () => partitionChartSeries(series),
-    [series],
-  );
+  const { numericSeries, hasHistograms } = useMemo(() => partitionChartSeries(series), [series]);
 
   const palette = useMemo(
     () => [
