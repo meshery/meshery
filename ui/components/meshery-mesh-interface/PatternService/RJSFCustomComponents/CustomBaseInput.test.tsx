@@ -421,4 +421,19 @@ describe('CustomBaseInput', () => {
       '0px 4px 0px 0px',
     );
   });
+
+  it('does not render a stray "0" or external label when x-rjsf-grid-area is 0', () => {
+    const { container } = render(
+      <BaseInput
+        id="grid-zero-input"
+        label="GridZero"
+        value="hello"
+        schema={{ 'x-rjsf-grid-area': 0 }}
+        options={{}}
+        onChange={vi.fn()}
+      />,
+    );
+    expect(container.textContent).not.toContain('0');
+    expect(screen.getByTestId('textfield')).toHaveAttribute('data-label', 'GridZero');
+  });
 });
