@@ -347,15 +347,14 @@ func (mch *MesheryControllersHelper) snapshotMeshsyncHandlerLocked() meshsyncHan
 	}
 }
 
-func (mch *MesheryControllersHelper) restoreMeshsyncHandlerLocked(prev meshsyncHandlerSnapshot, replacementContextID string, target *brokerTarget) {
+func (mch *MesheryControllersHelper) restoreMeshsyncHandlerLocked(prev meshsyncHandlerSnapshot, target *brokerTarget) {
 	mch.ctxMeshsyncDataHandler = prev.handler
 	mch.ctxMeshsyncDataHandlerMode = prev.mode
 	mch.ctxMeshsyncDataHandlerEpoch = prev.epoch
 	mch.embeddedRunDone = prev.embeddedRunDone
 	mch.embeddedRunSignature = prev.embeddedRunSignature
 	mch.ownershipMu.Lock()
-	if mch.ctxMeshsyncDataHandlerContextID == "" ||
-		(replacementContextID != "" && mch.ctxMeshsyncDataHandlerContextID == replacementContextID) {
+	if mch.ctxMeshsyncDataHandlerContextID == "" {
 		mch.ctxMeshsyncDataHandlerContextID = prev.contextID
 	}
 	if mch.ctxMeshsyncDataHandlerContextID != "" {
@@ -521,7 +520,7 @@ func (mch *MesheryControllersHelper) recheckBrokerWithWait(
 	target.reattach()
 	if mch.ctxMeshsyncDataHandler == nil {
 		stale.ResumeSubscriptions()
-		mch.restoreMeshsyncHandlerLocked(prev, "", target)
+		mch.restoreMeshsyncHandlerLocked(prev, target)
 		mch.meshsyncMutex.Unlock()
 		mch.lifecycleMu.Unlock()
 		return false
@@ -529,7 +528,6 @@ func (mch *MesheryControllersHelper) recheckBrokerWithWait(
 	replacement := mch.ctxMeshsyncDataHandler
 	replacementTarget := mch.brokerTarget
 	mch.ownershipMu.Lock()
-	replacementContextID := mch.ctxMeshsyncDataHandlerContextID
 	mch.ownershipMu.Unlock()
 
 	// The replacement attaches before it connects: Run returns once the
@@ -583,7 +581,7 @@ func (mch *MesheryControllersHelper) recheckBrokerWithWait(
 			replacementTarget.halt()
 		}
 		stale.ResumeSubscriptions()
-		mch.restoreMeshsyncHandlerLocked(prev, replacementContextID, target)
+		mch.restoreMeshsyncHandlerLocked(prev, target)
 		return false
 	}
 	// Only a rebuild that actually replaced the handler announces itself:
