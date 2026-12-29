@@ -65,13 +65,16 @@ const (
 // remoteAuthTimeout bounds token refresh calls Meshery makes to the remote provider.
 const remoteAuthTimeout = 30 * time.Second
 
-// remoteAuthClient provides the default timeout and traced transport for remote
-// provider auth calls. http.DefaultClient has no timeout, so an unresponsive provider
-// would otherwise block the caller indefinitely. Its transport is wrapped for tracing,
-// as in doRequestHelper, so these calls are traced and send trace headers. Token
-// refresh, revocation and introspection build their requests from the caller context so
-// they continue an incoming trace when one is present; callers without a request context
-// (such as UpdateJWKs and LogoutMesheryServer) start their own trace.
+// remoteAuthClient provides the 30s default timeout for performTokenRefresh and the
+// shared tracing.NewTransport(http.DefaultTransport) for remote provider auth calls;
+// authHTTPClient() (used by UpdateJWKs, revokeToken, and introspectToken) reuses this
+// transport while capping its timeout at defaultTokenIntrospectTimeout (10s).
+// http.DefaultClient has no timeout, so an unresponsive provider would otherwise block
+// the caller indefinitely. Its transport is wrapped for tracing, as in doRequestHelper,
+// so these calls are traced and send trace headers. Token refresh, revocation and
+// introspection build their requests from the caller context so they continue an
+// incoming trace when one is present; callers without a request context (such as
+// UpdateJWKs and LogoutMesheryServer) start their own trace.
 var remoteAuthClient = &http.Client{
 	Timeout:   remoteAuthTimeout,
 	Transport: tracing.NewTransport(http.DefaultTransport),
@@ -723,7 +726,8 @@ func (l *RemoteProvider) revokeToken(ctx context.Context, tokenString string) er
 	return nil
 }
 
-// defaultTokenIntrospectTimeout bounds a single token introspection call.
+// defaultTokenIntrospectTimeout bounds authHTTPClient() calls (UpdateJWKs,
+// revokeToken, and introspectToken).
 // Introspection sits on request paths (GetSession, the login callback), so
 // a provider that accepts the connection and never responds must not hang
 // the handler goroutine indefinitely. It sits between the 3s capabilities
