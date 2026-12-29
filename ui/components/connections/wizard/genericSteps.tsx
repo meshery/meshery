@@ -188,7 +188,8 @@ const RegisterStepBody = ({ ctx }: { ctx: WizardContext }) => {
     ctx.data.connectionFormData,
   );
   const selectedCredential = existingCredentialsFor(ctx).find(
-    (credential) => credential.id === ctx.data.selectedCredentialId,
+    (credential) =>
+      ctx.data.credentialMode === 'existing' && credential.id === ctx.data.selectedCredentialId,
   );
   const credentialName =
     selectedCredential?.name || ctx.data.credentialName.trim() || connectionName;
@@ -219,7 +220,8 @@ const buildGenericPayload = (ctx: WizardContext) => {
   const connectionType = kindConfig?.type;
   const connectionSubType = kindConfig?.subType;
   const selectedCredential = existingCredentialsFor(ctx).find(
-    (credential) => credential.id === ctx.data.selectedCredentialId,
+    (credential) =>
+      ctx.data.credentialMode === 'existing' && credential.id === ctx.data.selectedCredentialId,
   );
   const connectionName = resolveConnectionName(
     kindConfig?.kind || 'connection',
