@@ -174,7 +174,7 @@ func TestConnectionViewSaveCreatesFile(t *testing.T) {
 		t.Fatalf("unexpected error: %v", err)
 	}
 
-	utils.AssertFileExists(t, filepath.Join(mesheryDir, "connection_minikube.yaml"))
+	utils.AssertFileExists(t, filepath.Join(mesheryDir, "connection_minikube_11111111.yaml"))
 }
 
 // TestConnectionViewSaveWithUppercaseOutputFormat verifies that an uppercase
@@ -187,7 +187,7 @@ func TestConnectionViewSaveWithUppercaseOutputFormat(t *testing.T) {
 		t.Fatalf("unexpected error: %v", err)
 	}
 
-	utils.AssertFileExists(t, filepath.Join(mesheryDir, "connection_minikube.json"))
+	utils.AssertFileExists(t, filepath.Join(mesheryDir, "connection_minikube_11111111.json"))
 }
 
 // TestConnectionViewNoSaveWithBrokenHome verifies that view without --save
@@ -604,4 +604,26 @@ func TestConnectionViewNotFoundOutput(t *testing.T) {
 			t.Fatalf("expected error on 500 server error, got nil")
 		}
 	})
+}
+
+// TestFormatConnectionSaveFileNameSameName verifies two different
+// same-named connections save to different files.
+func TestFormatConnectionSaveFileNameSameName(t *testing.T) {
+	first := formatConnectionSaveFileName("prod", "11111111-1111-1111-1111-111111111111", "yaml")
+	second := formatConnectionSaveFileName("prod", "22222222-2222-2222-2222-222222222222", "yaml")
+	if first != "connection_prod_11111111.yaml" {
+		t.Fatalf("unexpected first filename: %s", first)
+	}
+	if second != "connection_prod_22222222.yaml" {
+		t.Fatalf("unexpected second filename: %s", second)
+	}
+	if first == second {
+		t.Fatalf("same-named connections must not share a filename: %s", first)
+	}
+	if got := formatConnectionSaveFileName("", "11111111-1111-1111-1111-111111111111", "yaml"); got != "connection_11111111-1111-1111-1111-111111111111.yaml" {
+		t.Fatalf("empty name should fall back to full ID, got: %s", got)
+	}
+	if got := formatConnectionSaveFileName("", "00000000-0000-0000-0000-000000000000", "yaml"); got != "connection_unknown.yaml" {
+		t.Fatalf("zero ID should fall back to unknown, got: %s", got)
+	}
 }

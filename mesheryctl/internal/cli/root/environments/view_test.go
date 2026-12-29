@@ -47,7 +47,7 @@ func TestEnvironmentViewSaveCreatesFile(t *testing.T) {
 		t.Fatalf("unexpected error: %v", err)
 	}
 
-	utils.AssertFileExists(t, filepath.Join(mesheryDir, "environment_test-environment.yaml"))
+	utils.AssertFileExists(t, filepath.Join(mesheryDir, "environment_test-environment_2d2c0b60.yaml"))
 }
 
 func TestEnvironmentViewExtraArgsFails(t *testing.T) {
@@ -198,4 +198,20 @@ func TestEnvironmentViewWhitespaceOrgID(t *testing.T) {
 			t.Fatalf("expected whitespace-padded orgId to succeed, got: %v", err)
 		}
 	})
+}
+
+// TestFormatEnvironmentSaveFileNameSameName verifies two different
+// same-named environments save to different files.
+func TestFormatEnvironmentSaveFileNameSameName(t *testing.T) {
+	first := formatEnvironmentSaveFileName("prod", "11111111-1111-1111-1111-111111111111", "yaml")
+	second := formatEnvironmentSaveFileName("prod", "22222222-2222-2222-2222-222222222222", "yaml")
+	if first != "environment_prod_11111111.yaml" || second != "environment_prod_22222222.yaml" {
+		t.Fatalf("unexpected filenames: %s, %s", first, second)
+	}
+	if first == second {
+		t.Fatalf("same-named environments must not share a filename: %s", first)
+	}
+	if got := formatEnvironmentSaveFileName("", "00000000-0000-0000-0000-000000000000", "yaml"); got != "environment_unknown.yaml" {
+		t.Fatalf("zero ID should fall back to unknown, got: %s", got)
+	}
 }

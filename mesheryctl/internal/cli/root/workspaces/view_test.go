@@ -758,3 +758,43 @@ func TestViewWorkspace_UUIDShapedNameDeduplicatesSameWorkspaceAcrossPages(t *tes
 		t.Fatal("expected details to be fetched for the deduplicated workspace")
 	}
 }
+
+// TestFormatWorkspaceSaveFileNameSameName verifies two different
+// same-named workspaces save to different files.
+func TestFormatWorkspaceSaveFileNameSameName(t *testing.T) {
+	first := formatWorkspaceSaveFileName("prod", "11111111-1111-1111-1111-111111111111", "yaml")
+	second := formatWorkspaceSaveFileName("prod", "22222222-2222-2222-2222-222222222222", "yaml")
+	if first != "workspace_prod_11111111.yaml" || second != "workspace_prod_22222222.yaml" {
+		t.Fatalf("unexpected filenames: %s, %s", first, second)
+	}
+	if first == second {
+		t.Fatalf("same-named workspaces must not share a filename: %s", first)
+	}
+	if got := formatWorkspaceSaveFileName("", "00000000-0000-0000-0000-000000000000", "yaml"); got != "workspace_unknown.yaml" {
+		t.Fatalf("zero ID should fall back to unknown, got: %s", got)
+	}
+}
+
+// TestWorkspaceViewSaveCreatesFile verifies that --save writes a file named
+// for the workspace, its short ID and the output format.
+func TestWorkspaceViewSaveCreatesFile(t *testing.T) {
+	mesheryDir := utils.IsolateMesheryHome(t)
+	mesheryctlflags.InitValidators(WorkSpaceCmd)
+
+	run := utils.MesheryCommandRun{
+		Cmd:        WorkSpaceCmd,
+		Args:       []string{"view", "0dd47d1a-d1c9-47dc-897c-40bf4a71d96b", "--orgId", "da154170-4582-46d7-8c0f-ea5f1964776d", "--save"},
+		CommandDir: utils.CallerDir(t),
+		Mocks: []utils.MockURL{
+			{
+				URL:      "/api/workspaces/0dd47d1a-d1c9-47dc-897c-40bf4a71d96b?orgId=da154170-4582-46d7-8c0f-ea5f1964776d",
+				Response: "view.workspace.api.response.golden",
+			},
+		},
+	}
+	if _, err := utils.RunMesheryctlCommand(t, run); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+
+	utils.AssertFileExists(t, filepath.Join(mesheryDir, "workspace_workspace-0_0dd47d1a.yaml"))
+}

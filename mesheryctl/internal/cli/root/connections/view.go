@@ -123,22 +123,10 @@ mesheryctl connection view [connection-name|connection-id] --diagnostics --outpu
 				)
 			}
 
-			// Connections from local providers can exist without a name.
-			connectionString := func(c connection.Connection) string {
-				name := utils.SanitizeFileName(fmt.Sprintf("%v", c.Name))
-				if name == "" {
-					name = utils.SanitizeFileName(c.ID.String())
-				}
-				if name == "" {
-					name = "unknown"
-				}
-				return name
-			}(*selectedConnection)
-
-			fileName := fmt.Sprintf(
-				"connection_%s.%s",
-				connectionString,
-				strings.ToLower(connectionViewFlagsProvided.outputFormat),
+			fileName := formatConnectionSaveFileName(
+				fmt.Sprintf("%v", selectedConnection.Name),
+				selectedConnection.ID.String(),
+				connectionViewFlagsProvided.outputFormat,
 			)
 
 			savePath = filepath.Join(homeDir, ".meshery", fileName)
@@ -151,6 +139,27 @@ mesheryctl connection view [connection-name|connection-id] --diagnostics --outpu
 			savePath,
 		)
 	},
+}
+
+// formatConnectionSaveFileName includes the short ID so two different
+// same-named connections save to different files instead of overwriting
+// each other. Connections from local providers can exist without a name;
+// then the full ID is used, and a zero ID falls back to "unknown".
+func formatConnectionSaveFileName(name string, id string, outputFormat string) string {
+	rawID := utils.SanitizeFileName(id)
+	isZeroID := rawID == "" || rawID == "00000000-0000-0000-0000-000000000000"
+	shortID := utils.TruncateID(rawID)
+	if isZeroID {
+		shortID = "unknown"
+	}
+	sanitizedName := utils.SanitizeFileName(name)
+	if sanitizedName == "" {
+		if isZeroID {
+			return fmt.Sprintf("connection_unknown.%s", strings.ToLower(outputFormat))
+		}
+		return fmt.Sprintf("connection_%s.%s", rawID, strings.ToLower(outputFormat))
+	}
+	return fmt.Sprintf("connection_%s_%s.%s", sanitizedName, shortID, strings.ToLower(outputFormat))
 }
 
 var runSelectPrompt = utils.RunSelectPrompt

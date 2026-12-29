@@ -230,20 +230,11 @@ mesheryctl workspace view [workspace-id] --orgId [orgId] --output-format json --
 		savePath := ""
 
 		if workspaceViewFlagsProvided.Save {
-			workspaceString := utils.SanitizeFileName(selectedWorkspace.Name)
-
-			if workspaceString == "" {
-				workspaceString = utils.SanitizeFileName(selectedWorkspace.ID.String())
-				if workspaceString == "" {
-					workspaceString = "unknown"
-				}
-			}
-
 			fileName := filepath.Join(
 				utils.MesheryFolder,
-				fmt.Sprintf(
-					"workspace_%s.%s",
-					workspaceString,
+				formatWorkspaceSaveFileName(
+					selectedWorkspace.Name,
+					selectedWorkspace.ID.String(),
 					workspaceViewFlagsProvided.OutputFormat,
 				),
 			)
@@ -264,4 +255,25 @@ func init() {
 	viewWorkspaceCmd.Flags().StringVarP(&workspaceViewFlagsProvided.OutputFormat, "output-format", "o", "yaml", "(optional) format to display in [json|yaml]")
 	viewWorkspaceCmd.Flags().BoolVarP(&workspaceViewFlagsProvided.Save, "save", "s", false, "(optional) save output as a JSON/YAML file")
 	viewWorkspaceCmd.Flags().StringVarP(&workspaceViewFlagsProvided.OrgID, "orgId", "", "", "(required) organization ID")
+}
+
+// formatWorkspaceSaveFileName includes the short ID so two different
+// same-named workspaces save to different files instead of overwriting
+// each other. An empty name falls back to the full ID, and a zero ID
+// falls back to "unknown".
+func formatWorkspaceSaveFileName(name string, id string, outputFormat string) string {
+	rawID := utils.SanitizeFileName(id)
+	isZeroID := rawID == "" || rawID == "00000000-0000-0000-0000-000000000000"
+	shortID := utils.TruncateID(rawID)
+	if isZeroID {
+		shortID = "unknown"
+	}
+	sanitizedName := utils.SanitizeFileName(name)
+	if sanitizedName == "" {
+		if isZeroID {
+			return fmt.Sprintf("workspace_unknown.%s", outputFormat)
+		}
+		return fmt.Sprintf("workspace_%s.%s", rawID, outputFormat)
+	}
+	return fmt.Sprintf("workspace_%s_%s.%s", sanitizedName, shortID, outputFormat)
 }

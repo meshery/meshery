@@ -113,14 +113,11 @@ mesheryctl environment view --orgId [orgId]
 				return utils.ErrRetrieveHomeDir(errors.Wrap(err, "failed to determine user home directory"))
 			}
 
-			environmentString := utils.SanitizeFileName(fmt.Sprintf("%v", selectedEnvironment.Name))
-			if environmentString == "" {
-				environmentString = utils.SanitizeFileName(selectedEnvironment.ID.String())
-				if environmentString == "" {
-					environmentString = "unknown"
-				}
-			}
-			fileName := fmt.Sprintf("environment_%s.%s", environmentString, strings.ToLower(environmentViewFlagsProvided.outputFormat))
+			fileName := formatEnvironmentSaveFileName(
+				fmt.Sprintf("%v", selectedEnvironment.Name),
+				selectedEnvironment.ID.String(),
+				environmentViewFlagsProvided.outputFormat,
+			)
 			file := filepath.Join(homeDir, ".meshery", fileName)
 			outputFormatterSaverFactory := display.OutputFormatterSaverFactory[environment.Environment]{}
 			outputFormatterSaver, err := outputFormatterSaverFactory.New(environmentViewFlagsProvided.outputFormat, outputFormatter)
@@ -143,4 +140,25 @@ func init() {
 	viewEnvironmentCmd.Flags().StringVarP(&environmentViewFlagsProvided.outputFormat, "output-format", "o", "yaml", "(optional) format to display in [json|yaml]")
 	viewEnvironmentCmd.Flags().BoolVarP(&environmentViewFlagsProvided.save, "save", "s", false, "(optional) save output as a JSON/YAML file")
 	viewEnvironmentCmd.Flags().StringVarP(&environmentViewFlagsProvided.orgId, "orgId", "", "", "Organization ID")
+}
+
+// formatEnvironmentSaveFileName includes the short ID so two different
+// same-named environments save to different files instead of overwriting
+// each other. An empty name falls back to the full ID, and a zero ID
+// falls back to "unknown".
+func formatEnvironmentSaveFileName(name string, id string, outputFormat string) string {
+	rawID := utils.SanitizeFileName(id)
+	isZeroID := rawID == "" || rawID == "00000000-0000-0000-0000-000000000000"
+	shortID := utils.TruncateID(rawID)
+	if isZeroID {
+		shortID = "unknown"
+	}
+	sanitizedName := utils.SanitizeFileName(name)
+	if sanitizedName == "" {
+		if isZeroID {
+			return fmt.Sprintf("environment_unknown.%s", strings.ToLower(outputFormat))
+		}
+		return fmt.Sprintf("environment_%s.%s", rawID, strings.ToLower(outputFormat))
+	}
+	return fmt.Sprintf("environment_%s_%s.%s", sanitizedName, shortID, strings.ToLower(outputFormat))
 }
