@@ -30,10 +30,10 @@ vi.mock('@sistent/sistent', () => {
         {children}
       </div>
     ),
-    Checkbox: ({ value, onChange, disabled, slotProps }: any) => (
+    Checkbox: ({ checked, onChange, disabled, slotProps }: any) => (
       <input
         type="checkbox"
-        checked={!!value}
+        checked={checked}
         onChange={onChange}
         disabled={disabled}
         data-testid={slotProps?.input?.['data-testid']}
