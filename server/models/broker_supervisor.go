@@ -162,7 +162,8 @@ type brokerStartupRetry struct {
 	lifecycle context.Context
 	ctx       context.Context
 	cancel    context.CancelFunc
-	attach    func(*brokerStartupInputs) bool // Updated under meshsyncMutex.
+	contextID string                                  // Guarded by ownershipMu.
+	attach    func(string, *brokerStartupInputs) bool // Updated under meshsyncMutex.
 }
 
 // brokerStartupInputs holds the endpoint and token read by the startup worker
@@ -195,11 +196,16 @@ func (mch *MesheryControllersHelper) stopForeignBrokerStartupRetryLocked(lifecyc
 // becoming ready.
 // A pending retry of the same lifecycle keeps running and takes the latest attach.
 // The caller holds meshsyncMutex and has called stopForeignBrokerStartupRetryLocked.
-func (mch *MesheryControllersHelper) startBrokerStartupRetryLocked(lifecycle context.Context, attach func(*brokerStartupInputs) bool) {
+func (mch *MesheryControllersHelper) startBrokerStartupRetryLocked(lifecycle context.Context, attach func(string, *brokerStartupInputs) bool) {
+	mch.ownershipMu.Lock()
+	contextID := mch.inFlightMeshsyncContextID
 	if pending := mch.brokerStartupRetry; pending != nil {
+		pending.contextID = contextID
 		pending.attach = attach
+		mch.ownershipMu.Unlock()
 		return
 	}
+	mch.ownershipMu.Unlock()
 	if lifecycle == nil {
 		lifecycle = context.Background()
 	}
@@ -208,9 +214,13 @@ func (mch *MesheryControllersHelper) startBrokerStartupRetryLocked(lifecycle con
 		lifecycle: lifecycle,
 		ctx:       ctx,
 		cancel:    cancel,
+		contextID: contextID,
 		attach:    attach,
 	}
+	mch.ownershipMu.Lock()
+	pending.contextID = mch.inFlightMeshsyncContextID
 	mch.brokerStartupRetry = pending
+	mch.ownershipMu.Unlock()
 	interval, _ := mch.brokerTimings()
 	go func() {
 		ticker := time.NewTicker(interval)
@@ -247,7 +257,10 @@ func (mch *MesheryControllersHelper) retryBrokerStartup(pending *brokerStartupRe
 		return false
 	}
 
-	controller := mch.attachedBrokerHandler()
+	mch.ownershipMu.Lock()
+	contextID := pending.contextID
+	mch.ownershipMu.Unlock()
+	controller := mch.attachedControllerHandlerFor(MesheryBroker, K8sContext{ID: contextID})
 	if controller == nil {
 		return true
 	}
@@ -267,10 +280,20 @@ func (mch *MesheryControllersHelper) retryBrokerStartup(pending *brokerStartupRe
 	if mch.brokerStartupRetry != pending || pending.ctx.Err() != nil {
 		return false
 	}
-	if mch.attachedBrokerHandler() != controller {
+	mch.ownershipMu.Lock()
+	contextID = pending.contextID
+	mch.inFlightMeshsyncContextID = contextID
+	mch.ownershipMu.Unlock()
+	defer func() {
+		mch.ownershipMu.Lock()
+		mch.inFlightMeshsyncContextID = ""
+		mch.ownershipMu.Unlock()
+	}()
+	matched, _, _ := mch.attachedControllerHandlerForContext(MesheryBroker, K8sContext{ID: contextID}, true)
+	if matched != controller {
 		return true
 	}
-	if pending.attach(&inputs) {
+	if pending.attach(contextID, &inputs) {
 		return true
 	}
 	// Clear the slot before releasing the locks so a new caller cannot refresh
@@ -282,10 +305,31 @@ func (mch *MesheryControllersHelper) retryBrokerStartup(pending *brokerStartupRe
 // stopBrokerStartupRetryLocked invalidates any pending attachment retry.
 // The caller holds meshsyncMutex.
 func (mch *MesheryControllersHelper) stopBrokerStartupRetryLocked() {
-	if mch.brokerStartupRetry != nil {
-		mch.brokerStartupRetry.cancel()
+	if pending := mch.brokerStartupRetry; pending != nil {
+		mch.ownershipMu.Lock()
 		mch.brokerStartupRetry = nil
+		mch.ownershipMu.Unlock()
+		pending.cancel()
 	}
+}
+
+func (mch *MesheryControllersHelper) brokerTargetContext(target *brokerTarget) K8sContext {
+	mch.ownershipMu.Lock()
+	k8scontext := target.k8scontext
+	if mch.ctxMeshsyncDataHandlerContextID != "" {
+		k8scontext.ID = mch.ctxMeshsyncDataHandlerContextID
+	}
+	mch.ownershipMu.Unlock()
+	return k8scontext
+}
+
+func (mch *MesheryControllersHelper) restoreBrokerTargetLocked(target *brokerTarget) {
+	mch.ownershipMu.Lock()
+	if mch.ctxMeshsyncDataHandlerContextID != "" {
+		target.k8scontext.ID = mch.ctxMeshsyncDataHandlerContextID
+	}
+	mch.brokerTarget = target
+	mch.ownershipMu.Unlock()
 }
 
 // superviseBroker records target as the attached connection's and starts its
@@ -293,9 +337,14 @@ func (mch *MesheryControllersHelper) stopBrokerStartupRetryLocked() {
 func (mch *MesheryControllersHelper) superviseBroker(target *brokerTarget, k8scontext K8sContext, userID core.Uuid, reattach func()) {
 	mch.stopBrokerSupervisorLocked()
 	target.reattach = reattach
-	target.k8scontext = k8scontext
 	target.userID = userID
+	mch.ownershipMu.Lock()
+	if mch.inFlightMeshsyncContextID != "" {
+		k8scontext.ID = mch.inFlightMeshsyncContextID
+	}
+	target.k8scontext = k8scontext
 	mch.brokerTarget = target
+	mch.ownershipMu.Unlock()
 
 	interval, _ := mch.brokerTimings()
 	go func() {
@@ -320,9 +369,11 @@ func (mch *MesheryControllersHelper) superviseBroker(target *brokerTarget, k8sco
 // exit - the supervisor takes meshsyncMutex itself - but a stopped supervisor
 // never acts: every action is re-checked under the mutex against brokerTarget.
 func (mch *MesheryControllersHelper) stopBrokerSupervisorLocked() {
-	if mch.brokerTarget != nil {
-		mch.brokerTarget.halt()
+	if target := mch.brokerTarget; target != nil {
+		mch.ownershipMu.Lock()
 		mch.brokerTarget = nil
+		mch.ownershipMu.Unlock()
+		target.halt()
 	}
 }
 
@@ -360,7 +411,7 @@ func (mch *MesheryControllersHelper) recheckBrokerWithWait(
 				mch.meshsyncMutex.Unlock()
 				return true
 			}
-			mch.emitMeshsyncConnectedEventLocked(target.k8scontext, target.userID)
+			mch.emitMeshsyncConnectedEventLocked(mch.brokerTargetContext(target), target.userID)
 			mch.meshsyncMutex.Unlock()
 		}
 		*disconnectedSince = time.Time{}
@@ -403,14 +454,16 @@ func (mch *MesheryControllersHelper) recheckBrokerWithWait(
 		mch.meshsyncMutex.Unlock()
 		return false
 	}
-	k8scontext := target.k8scontext
+	k8scontext := mch.brokerTargetContext(target)
 	mch.log.Info(fmt.Sprintf("Meshery Broker for Kubernetes context (%s) was recreated with a new endpoint or token; rebuilding the MeshSync data connection", k8scontext.ID))
 
 	// The managed port-forward is kept: it re-resolves the NATS pod by label,
 	// so it already follows a recreated broker.
 	stale := mch.ctxMeshsyncDataHandler
 	mch.ctxMeshsyncDataHandler = nil
+	mch.ownershipMu.Lock()
 	mch.brokerTarget = nil
+	mch.ownershipMu.Unlock()
 	// Pause the old handler's subscriptions now, before the replacement is
 	// built: the old handler stays alive until the replacement connects, and
 	// its NATS client reconnects forever, so while the rebuild waits it would
@@ -422,7 +475,7 @@ func (mch *MesheryControllersHelper) recheckBrokerWithWait(
 	if mch.ctxMeshsyncDataHandler == nil {
 		stale.ResumeSubscriptions()
 		mch.ctxMeshsyncDataHandler = stale
-		mch.brokerTarget = target
+		mch.restoreBrokerTargetLocked(target)
 		mch.meshsyncMutex.Unlock()
 		return false
 	}
@@ -456,6 +509,11 @@ func (mch *MesheryControllersHelper) recheckBrokerWithWait(
 		stale.Stop()
 		return true
 	}
+	refreshTarget := target
+	if replacementTarget != nil {
+		refreshTarget = replacementTarget
+	}
+	k8scontext = mch.brokerTargetContext(refreshTarget)
 	if !replacement.IsConnected() {
 		// The replacement never connected - the broker rejected its token, or
 		// its endpoint never came up. Discard it and keep the old handler and
@@ -468,7 +526,7 @@ func (mch *MesheryControllersHelper) recheckBrokerWithWait(
 		}
 		stale.ResumeSubscriptions()
 		mch.ctxMeshsyncDataHandler = stale
-		mch.brokerTarget = target
+		mch.restoreBrokerTargetLocked(target)
 		return false
 	}
 	// Only a rebuild that actually replaced the handler announces itself:

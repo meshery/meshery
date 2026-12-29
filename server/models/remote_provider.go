@@ -3475,11 +3475,21 @@ func (l *RemoteProvider) GetMesheryPattern(req *http.Request, patternID string, 
 		return bdr, nil
 	}
 
+	// Keep the backend's status on the error, so a design it reports missing
+	// is answered 404, as the local provider answers it. A 429 also keeps the
+	// backend's Retry-After, so the handler forwards its delay, not the default.
+	withProviderMetadata := func(e error) error {
+		e = httputil.WithProviderStatus(e, resp.StatusCode)
+		if resp.StatusCode == http.StatusTooManyRequests {
+			e = httputil.WithProviderRetryAfter(e, resp.Header.Get("Retry-After"))
+		}
+		return e
+	}
 	if string(bdr) != "null" && string(bdr) != "" {
-		return bdr, errors.New(string(bdr))
+		return bdr, withProviderMetadata(errors.New(string(bdr)))
 	}
 
-	err = fmt.Errorf("failed to get the design with id %s: %s", patternID, bdr)
+	err = withProviderMetadata(fmt.Errorf("failed to get the design with id %s: %s", patternID, bdr))
 	l.Log.Error(err)
 	return bdr, err
 }
@@ -5889,6 +5899,50 @@ func (l *RemoteProvider) UpdateConnection(req *http.Request, connection *connect
 	}
 
 	return nil, ErrFetch(fmt.Errorf("failed to update the connection"), string(bdr), resp.StatusCode)
+}
+
+// UpdateConnectionMetadataFieldIfConnected sets or removes one metadata field
+// only when the stored connection is connected and still matches the caller's
+// snapshot, and reports whether the write applied. The remote provider has no
+// conditional-update API, so this is best-effort: the stored connection is
+// read immediately before the PUT, the field is merged into that latest
+// metadata so the endpoint and linked credential stay paired, and a
+// configuration or status change landing between the read and the PUT can
+// still slip through.
+func (l *RemoteProvider) UpdateConnectionMetadataFieldIfConnected(token string, connectionID core.Uuid, expectedUpdatedAt time.Time, field string, value any) (bool, *connections.Connection, error) {
+	if strings.TrimSpace(field) == "" {
+		return false, nil, ErrDBPut(errors.New("connection metadata field must not be blank"))
+	}
+	stored, statusCode, err := l.GetConnectionByID(token, connectionID)
+	if err != nil {
+		if statusCode == http.StatusNotFound {
+			return false, nil, nil
+		}
+		return false, nil, err
+	}
+	if stored == nil {
+		return false, nil, nil
+	}
+	if stored.Status != connections.CONNECTED {
+		return false, stored, nil
+	}
+	if !expectedUpdatedAt.IsZero() && !stored.UpdatedAt.Equal(expectedUpdatedAt) {
+		return false, stored, nil
+	}
+	nextMetadata := core.Map{}
+	for key, existing := range stored.Metadata {
+		nextMetadata[key] = existing
+	}
+	if value == nil {
+		delete(nextMetadata, field)
+	} else {
+		nextMetadata[field] = value
+	}
+	updated, _, err := l.putConnection(token, &connections.ConnectionPayload{ID: connectionID, MetaData: nextMetadata}, stored)
+	if err != nil {
+		return false, nil, err
+	}
+	return true, updated, nil
 }
 
 // UpdateConnectionById - to update an existing connection using the connection id

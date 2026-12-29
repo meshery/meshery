@@ -8499,6 +8499,41 @@
       "suggestedRemediation": [
         "Send targetStatus ENABLED to install or DISABLED to remove."
       ]
+    },
+    {
+      "code": "meshery-server-1548",
+      "moniker": "ErrTelemetryConnectionNotConnectedCode",
+      "component": {
+        "name": "meshery-server",
+        "type": "component"
+      },
+      "numericCode": "1548",
+      "severity": "alert",
+      "shortDescription": "Connection is not connected",
+      "longDescription": "Telemetry requires a connected connection.",
+      "probableCause": [
+        "The connection has not been connected yet, is disconnected, or is in maintenance."
+      ],
+      "suggestedRemediation": [
+        "Connect the connection from the Connections page, wait for it to reach the connected state, then retry."
+      ]
+    },
+    {
+      "code": "meshery-server-1549",
+      "moniker": "ErrProviderNotFoundCode",
+      "component": {
+        "name": "meshery-server",
+        "type": "component"
+      },
+      "numericCode": "1549",
+      "severity": "alert",
+      "shortDescription": "Failed to retrieve provider from context",
+      "probableCause": [
+        "Provider is not set or is nil in the execution context."
+      ],
+      "suggestedRemediation": [
+        "Ensure a valid provider is attached to the context before running the state machine action."
+      ]
     }
   ],
   "schemaVersion": 2

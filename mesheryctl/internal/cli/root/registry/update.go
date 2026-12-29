@@ -397,7 +397,7 @@ func init() {
 
 	updateCmd.PersistentFlags().StringVar(&spreadsheeetID, "spreadsheet-id", "", "spreadsheet ID for the integration spreadsheet")
 	updateCmd.PersistentFlags().StringVar(&spreadsheeetCred, "spreadsheet-cred", "", "base64 encoded credential to download the spreadsheet")
-	updateCmd.PersistentFlags().StringVarP(&modelName, "model", "m", "", "specific model name to be generated")
+	updateCmd.PersistentFlags().StringVarP(&modelName, "model", "m", "", "specific model name to be updated")
 	updateCmd.PersistentFlags().BoolVar(&syncRelationships, "sync-relationships", false, "sync committed relationship definitions from the models directory into the Relationships tab of the Google Spreadsheet")
 	updateCmd.PersistentFlags().StringVar(&exportRelationshipsCSV, "export-relationships-csv", "", "export committed relationship definitions to a CSV file (works without spreadsheet credentials)")
 	updateCmd.PersistentFlags().StringVar(&relationshipsCSVPath, "relationships-csv", "", "path to an existing Relationships CSV file to deduplicate against during offline --export-relationships-csv or --sync-relationships --dry-run (cannot be used with --spreadsheet-id/--spreadsheet-cred)")

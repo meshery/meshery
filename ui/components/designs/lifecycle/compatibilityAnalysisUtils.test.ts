@@ -1,9 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import {
-  buildCompatibilityAnalysis,
-  generateDependencyImpact,
-  generatePossibleFix,
-} from './compatibilityAnalysisUtils';
+import { buildCompatibilityAnalysis, generatePossibleFix } from './compatibilityAnalysisUtils';
 
 describe('compatibilityAnalysisUtils', () => {
   describe('generatePossibleFix', () => {
@@ -207,27 +203,6 @@ describe('compatibilityAnalysisUtils', () => {
       );
       expect(fix).toContain('immutable field change was attempted');
       expect(fix).not.toContain('target namespace may be missing');
-    });
-  });
-
-  describe('generateDependencyImpact', () => {
-    it('identifies dependent workloads for database failures', () => {
-      const impact = generateDependencyImpact('postgres', 'StatefulSet', [
-        'frontend',
-        'backend',
-        'postgres',
-        'redis',
-      ]);
-      expect(impact).toContain('database connectivity');
-      expect(impact).toContain('frontend, backend, redis');
-    });
-
-    it('identifies external ingress disruption for ingress failures', () => {
-      const impact = generateDependencyImpact('app-ingress', 'Ingress', [
-        'frontend',
-        'app-ingress',
-      ]);
-      expect(impact).toContain('External ingress routing');
     });
   });
 

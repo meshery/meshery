@@ -26,6 +26,7 @@ import getPageContext from '../components/PageContext';
 import { subscribeToControllersStatus } from 'lib/controllersStatusSubscription';
 import { useLazyGetSystemSyncQuery, useLazyGetKubernetesContextsQuery } from '../rtk-query/system';
 import { useSyncCatalogContentPreference } from '@/utils/hooks/useSyncCatalogContentPreference';
+import { getSessionStorageItem } from '@/utils/sessionStorage';
 import { api } from '../rtk-query';
 import 'react-grid-layout/css/styles.css';
 import 'react-resizable/css/styles.css';
@@ -81,7 +82,12 @@ import { useThemePreference } from '@/theme/hooks';
 import { CssBaseline, NoSsr, SistentThemeProvider } from '@/theme';
 import { ErrorBoundary } from '@sistent/sistent';
 import { LoadSessionGuard } from '@/rtk-query/ability';
-import { useGetLoggedInUserQuery, useGetSelectedOrganization } from '@/rtk-query/user';
+import {
+  resolveSelectedOrganization,
+  useGetLoggedInUserQuery,
+  useGetSelectedOrganization,
+  useLazyGetUserPrefQuery,
+} from '@/rtk-query/user';
 import CustomErrorFallback from '@/components/shared/ErrorBoundary/ErrorBoundary';
 import { normalizeLoadTestPrefs } from '../lib/load-test-prefs';
 import {
@@ -130,6 +136,7 @@ export const MesheryApp = ({ Component, pageProps, relayEnvironment, emotionCach
   const [fetchKubernetesContexts] = useLazyGetKubernetesContextsQuery();
   const [fetchOrganizations] = api.endpoints.getOrgs.useLazyQuery();
   const [fetchUserKeys] = api.endpoints.getUserKeys.useLazyQuery();
+  const [fetchUserPref] = useLazyGetUserPrefQuery();
   useSyncCatalogContentPreference();
   const dispatch = useDispatch();
   const [state, setState] = useState({
@@ -401,26 +408,29 @@ export const MesheryApp = ({ Component, pageProps, relayEnvironment, emotionCach
     [dispatch],
   );
 
-  const updateAbility = useCallback(() => {
-    ability.update(
-      state.keys?.map((key) => ({ action: key.id, subject: _.lowerCase(key.function) })),
-    );
+  const updateAbility = useCallback((keys = state.keys) => {
+    ability.update(keys?.map((key) => ({ action: key.id, subject: _.lowerCase(key.function) })));
     setState((prevState) => ({ ...prevState, abilityUpdated: true }));
-  }, [state.keys]);
+  }, []);
 
   const loadAbility = useCallback(
     async (orgID, reFetchKeys) => {
-      const storedKeys = sessionStorage.getItem('keys');
+      const storedKeys = getSessionStorageItem('keys');
       if (storedKeys !== null && !reFetchKeys && storedKeys !== 'undefined') {
-        setState((prevState) => ({ ...prevState, keys: JSON.parse(storedKeys) }));
-        updateAbility();
+        try {
+          const parsedKeys = JSON.parse(storedKeys);
+          setState((prevState) => ({ ...prevState, keys: parsedKeys }));
+          updateAbility(parsedKeys);
+        } catch (err) {
+          console.log('There was an error parsing stored user keys:', err);
+        }
       } else {
         try {
           const result = await fetchUserKeys({ orgId: orgID }).unwrap();
           if (result) {
             setState((prevState) => ({ ...prevState, keys: result.keys }));
             dispatch(setKeys({ keys: result.keys }));
-            updateAbility();
+            updateAbility(result.keys);
           }
         } catch (err) {
           console.error('There was an error fetching user keys:', err);
@@ -431,7 +441,7 @@ export const MesheryApp = ({ Component, pageProps, relayEnvironment, emotionCach
   );
 
   const loadOrg = useCallback(async () => {
-    const currentOrg = sessionStorage.getItem('currentOrg');
+    const currentOrg = getSessionStorageItem('currentOrg');
     let reFetchKeys = false;
 
     if (currentOrg && currentOrg !== 'undefined') {
@@ -447,25 +457,30 @@ export const MesheryApp = ({ Component, pageProps, relayEnvironment, emotionCach
       const result = await fetchOrganizations({ pageSize: 'all' }).unwrap();
       let organizationToSet;
       const sessionOrg = currentOrg ? JSON.parse(currentOrg) : null;
+      const shouldResolveFromServer =
+        !currentOrg || result.organizations.findIndex((org) => org.id === sessionOrg.id) === -1;
 
-      if (currentOrg) {
-        const indx = result.organizations.findIndex((org) => org.id === sessionOrg.id);
-        if (indx === -1) {
-          organizationToSet = result.organizations[0];
+      if (shouldResolveFromServer) {
+        let userPrefs = null;
+        try {
+          userPrefs = await fetchUserPref().unwrap();
+        } catch (err) {
+          console.log('There was an error fetching user preferences:', err);
+        }
+        organizationToSet = resolveSelectedOrganization(
+          result.organizations,
+          userPrefs,
+        ).selectedOrganization;
+        if (organizationToSet) {
           reFetchKeys = true;
           await loadAbility(organizationToSet.id, reFetchKeys);
           setCurrentOrganization(organizationToSet);
         }
-      } else {
-        organizationToSet = result.organizations[0];
-        reFetchKeys = true;
-        await loadAbility(organizationToSet.id, reFetchKeys);
-        setCurrentOrganization(organizationToSet);
       }
     } catch (err) {
       console.error('There was an error fetching available orgs:', err);
     }
-  }, [loadAbility, setCurrentOrganization, fetchOrganizations]);
+  }, [loadAbility, setCurrentOrganization, fetchOrganizations, fetchUserPref]);
 
   const loadConfigFromServer = useCallback(async () => {
     try {

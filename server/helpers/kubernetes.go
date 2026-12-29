@@ -83,7 +83,9 @@ func FetchKubernetesNodes(kubeconfig []byte, contextName string, log logger.Hand
 		log.Debug("Allocatable CPU: ", n.Status.Allocatable.Cpu())
 		node.AllocatableCPU = n.Status.Allocatable.Cpu().String()
 		log.Debug("Allocatable CPU: ", n.Status.Allocatable.Memory())
-		node.AllocatableMemory = n.Status.Allocatable.Memory().String()
+		if allocatableMemory, ok := n.Status.Allocatable[corev1.ResourceMemory]; ok {
+			node.AllocatableMemory = allocatableMemory.String()
+		}
 		log.Debug("Capacity CPU: ", n.Status.Capacity.Cpu())
 		node.CapacityCPU = n.Status.Capacity.Cpu().String()
 		log.Debug("Capacity CPU: ", n.Status.Capacity.Memory())

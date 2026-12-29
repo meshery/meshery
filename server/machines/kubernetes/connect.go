@@ -239,6 +239,13 @@ func (ca *ConnectAction) Execute(ctx context.Context, machineCtx interface{}, da
 					// resolves to (operator.version), and captures it there.
 					attachCtx := models.WithLifecycleContext(ctx, lifecycleCtx)
 					ctrlsHelper.AttachClusterAtEpoch(attachCtx, operatorTracker, k8sCtx, mergedControllersConfig, controllersConfigResolved, meshsyncDeploymentMode, sessionEpoch, userUUID, systemID, provider)
+					// If a context refresh changed the context ID during attach, schedule
+					// another pass so setup converges on the live context.
+					machinectx.setupLock.Lock()
+					if !machinectx.disconnected && machinectx.K8sContext.ID != k8sCtx.ID {
+						machinectx.retryPending = true
+					}
+					machinectx.setupLock.Unlock()
 				}
 			}()
 			if shouldExit {
