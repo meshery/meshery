@@ -13,12 +13,12 @@ func TestPerfCmd(t *testing.T) {
 	tests := []struct {
 		Name        string
 		Args        []string
-		ExpectError bool
+		ExpectError string
 		ExpectHelp  bool
 	}{
-		{"No arguments displays help", []string{}, false, true},
-		{"Invalid command", []string{"invalid"}, true, false},
-		{"Empty command argument", []string{""}, true, false},
+		{"No arguments displays help", []string{}, "", true},
+		{"Invalid command", []string{"invalid"}, `unknown command "invalid" for "perf"`, false},
+		{"Empty command argument", []string{""}, "'' is an invalid command for 'perf'", false},
 	}
 
 	for _, tt := range tests {
@@ -36,12 +36,12 @@ func TestPerfCmd(t *testing.T) {
 			PerfCmd.SetArgs(tt.Args)
 			err := PerfCmd.Execute()
 
-			if tt.ExpectError {
+			if tt.ExpectError != "" {
 				if err == nil {
 					t.Fatalf("expected an error for args %v, got nil", tt.Args)
 				}
-				if !strings.Contains(err.Error(), "invalid") {
-					t.Fatalf("expected an invalid-command error for args %v, got %v", tt.Args, err)
+				if !strings.Contains(err.Error(), tt.ExpectError) {
+					t.Fatalf("expected error containing %q for args %v, got %v", tt.ExpectError, tt.Args, err)
 				}
 				return
 			}
