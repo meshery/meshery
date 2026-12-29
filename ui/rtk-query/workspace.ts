@@ -365,6 +365,16 @@ export const {
   useGetEventsOfWorkspaceQuery,
 } = workspacesApi;
 
+// Sistent's WorkspaceContentMoveModal, which moves designs and views to another
+// workspace, calls the workspaces query it is given with the organization as
+// `orgID`. The generated getWorkspaces query sends only `orgId`, so the list
+// was requested with no organization, the server rejected it, and the modal
+// offered no workspace to move to. Pass this adapter to that modal instead.
+export const useGetWorkspacesForMoveModalQuery = (queryArg?: any, options?: any) => {
+  const { orgID, ...rest } = queryArg ?? {};
+  return useGetWorkspacesQuery({ ...rest, orgId: rest.orgId ?? orgID }, options);
+};
+
 // Re-exported straight from the schemas client: identical path, method and
 // args, so there is nothing for this module to add beyond the cache tags
 // attached via `enhanceEndpoints` above. Callers keep importing from here so
