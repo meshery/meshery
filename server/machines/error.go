@@ -13,6 +13,7 @@ const (
 	ErrAssetMachineCtxCode        = "meshery-server-1217"
 	ErrInvalidTypeCode            = "meshery-server-1218"
 	ErrConnectionNotFoundCode     = "meshery-server-1444"
+	ErrProviderNotFoundCode       = "meshery-server-1532"
 	ErrReadStoredConnectionCode   = "meshery-server-1546"
 	ErrConnectionHealthCheckCode  = "meshery-server-1547"
 )
@@ -54,4 +55,16 @@ func ErrReadStoredConnection(id string, err error) error {
 
 func ErrConnectionHealthCheck(origin string) error {
 	return errors.New(ErrConnectionHealthCheckCode, errors.Alert, []string{"The connection's health check failed"}, []string{fmt.Sprintf("The health check of %s failed", origin)}, []string{"The URL is incorrect or not reachable from Meshery", "The service rejected the linked credential"}, []string{"Check the connection's URL and credential, register the connection again with the corrected details, then connect it"})
+}
+
+// ErrProviderNotFound constructs a MeshKit error when a provider cannot be retrieved from context.
+func ErrProviderNotFound(err error) error {
+	return errors.New(
+		ErrProviderNotFoundCode,
+		errors.Alert,
+		[]string{"Failed to retrieve provider from context"},
+		[]string{errorMessageOrFallback(err)},
+		[]string{"Provider is not set or is nil in the execution context."},
+		[]string{"Ensure a valid provider is attached to the context before running the state machine action."},
+	)
 }

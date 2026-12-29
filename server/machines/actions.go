@@ -57,6 +57,9 @@ func (da *DefaultRegisterAction) ExecuteOnEntry(ctx context.Context, machineCtx 
 // credentialSecret.id links an existing credential; a secret without an id
 // creates one; no secret keeps the credential already linked.
 func (da *DefaultRegisterAction) Execute(ctx context.Context, machineCtx interface{}, data interface{}) (EventType, *events.Event, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 
 	userUUID, systemID := ResolveUserAndSystemID(ctx)
 
@@ -70,9 +73,14 @@ func (da *DefaultRegisterAction) Execute(ctx context.Context, machineCtx interfa
 	}
 
 	provider, _ := ctx.Value(models.ProviderCtxKey).(models.Provider)
-	if provider == nil {
-		_err := models.ErrPersistConnection(fmt.Errorf("no provider to store the connection %s", payload.Name))
-		return NoOp, eventBuilder.WithSeverity(events.Error).WithMetadata(map[string]interface{}{"error": _err}).Build(), _err
+	if utils.IsInterfaceNil(provider) {
+		_err := ErrProviderNotFound(fmt.Errorf("failed to retrieve provider from context"))
+		desc := "Unable to retrieve provider for connection"
+		if payload.Name != "" {
+			desc = fmt.Sprintf("Unable to retrieve provider for connection %q", payload.Name)
+		}
+		return NoOp, eventBuilder.WithDescription(desc).
+			WithSeverity(events.Error).WithMetadata(map[string]interface{}{"error": _err}).Build(), _err
 	}
 
 	var credentialID *core.Uuid
@@ -112,6 +120,11 @@ func (da *DefaultRegisterAction) Execute(ctx context.Context, machineCtx interfa
 			_err := models.ErrPersistCredential(err)
 			return NoOp, eventBuilder.WithDescription(fmt.Sprintf("Unable to persist credential information for the connection %s", payload.Name)).
 				WithSeverity(events.Error).WithMetadata(map[string]interface{}{"error": err}).Build(), _err
+		}
+		if credential == nil || credential.ID == uuid.Nil {
+			_err := models.ErrPersistCredential(fmt.Errorf("provider returned empty credential for connection %s", payload.Name))
+			return NoOp, eventBuilder.WithDescription(fmt.Sprintf("Unable to persist credential information for the connection %s", payload.Name)).
+				WithSeverity(events.Error).WithMetadata(map[string]interface{}{"error": _err}).Build(), _err
 		}
 		credentialID = &credential.ID
 	}
@@ -166,6 +179,10 @@ func (ca *HealthCheckedConnectAction) ExecuteOnEntry(ctx context.Context, machin
 }
 
 func (ca *HealthCheckedConnectAction) Execute(ctx context.Context, machineCtx interface{}, data interface{}) (EventType, *events.Event, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+
 	userUUID, systemID := ResolveUserAndSystemID(ctx)
 
 	eventBuilder := events.NewEvent().ActedUpon(userUUID).WithCategory("connection").WithAction("update").FromSystem(systemID).FromOwner(userUUID).WithDescription("Failed to interact with the connection.").WithSeverity(events.Error)
@@ -216,9 +233,12 @@ func URLOrigin(rawURL interface{}) string {
 // rather than what the connect request carries. The secret is nil when no
 // credential is linked.
 func StoredConnection(ctx context.Context, id core.Uuid) (*connections.Connection, map[string]interface{}, error) {
+	if ctx == nil {
+		return nil, nil, ErrReadStoredConnection(id.String(), fmt.Errorf("no provider to read it from"))
+	}
 	token, _ := ctx.Value(models.TokenCtxKey).(string)
 	provider, _ := ctx.Value(models.ProviderCtxKey).(models.Provider)
-	if provider == nil {
+	if utils.IsInterfaceNil(provider) {
 		return nil, nil, ErrReadStoredConnection(id.String(), fmt.Errorf("no provider to read it from"))
 	}
 

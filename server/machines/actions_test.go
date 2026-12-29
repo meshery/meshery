@@ -2,6 +2,7 @@ package machines
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"path/filepath"
 	"strings"
@@ -12,6 +13,7 @@ import (
 	"github.com/meshery/meshery/server/models/connections"
 	"github.com/meshery/meshkit/database"
 	"github.com/meshery/meshkit/errors"
+	"github.com/meshery/meshkit/models/events"
 	"github.com/meshery/schemas/models/core"
 )
 
@@ -183,5 +185,199 @@ func TestURLOriginNamesTheSchemeAndHost(t *testing.T) {
 		if got := URLOrigin(rawURL); got != want {
 			t.Errorf("URLOrigin(%q) = %q, want %q", rawURL, got, want)
 		}
+	}
+}
+
+type registerStubProvider struct {
+	models.Provider
+	saveCredentialFn    func(token string, credential *models.Credential) (*models.Credential, error)
+	saveCredentialCalls int
+	saveConnectionCalls int
+}
+
+func (s *registerStubProvider) SaveUserCredential(token string, credential *models.Credential) (*models.Credential, error) {
+	s.saveCredentialCalls++
+	if s.saveCredentialFn != nil {
+		return s.saveCredentialFn(token, credential)
+	}
+	return &models.Credential{ID: core.Uuid(uuid.Must(uuid.NewV4()))}, nil
+}
+
+func (s *registerStubProvider) SaveConnection(payload *connections.ConnectionPayload, _ string, _ bool) (*connections.Connection, error) {
+	s.saveConnectionCalls++
+	return &connections.Connection{ID: payload.ID}, nil
+}
+
+func TestDefaultRegisterAction_NilOrTypedNilProviderReturnsError(t *testing.T) {
+	var typedNil *models.RemoteProvider
+
+	contexts := []struct {
+		name  string
+		build func() context.Context
+	}{
+		{name: "nil context", build: func() context.Context { return nil }},
+		{name: "missing provider in context", build: context.Background},
+		{
+			name: "untyped nil provider in context",
+			build: func() context.Context {
+				return context.WithValue(context.Background(), models.ProviderCtxKey, nil)
+			},
+		},
+		{
+			name: "typed nil provider in context",
+			build: func() context.Context {
+				return context.WithValue(context.Background(), models.ProviderCtxKey, models.Provider(typedNil))
+			},
+		},
+	}
+
+	payloads := []struct {
+		name    string
+		payload connections.ConnectionPayload
+	}{
+		{
+			name: "new credential",
+			payload: connections.ConnectionPayload{
+				Name:             "prom-conn",
+				Kind:             "prometheus",
+				Type:             "observability",
+				CredentialSecret: map[string]interface{}{"url": "http://prometheus:9090"},
+			},
+		},
+		{
+			name: "existing credential id",
+			payload: connections.ConnectionPayload{
+				Name:             "graf-conn",
+				Kind:             "grafana",
+				Type:             "observability",
+				CredentialSecret: map[string]interface{}{"id": uuid.Must(uuid.NewV4()).String()},
+			},
+		},
+		{
+			name: "empty connection name",
+			payload: connections.ConnectionPayload{
+				Kind:             "prometheus",
+				Type:             "observability",
+				CredentialSecret: map[string]interface{}{"url": "http://prometheus:9090"},
+			},
+		},
+	}
+
+	action := &DefaultRegisterAction{}
+	for _, p := range payloads {
+		for _, c := range contexts {
+			t.Run(p.name+"/"+c.name, func(t *testing.T) {
+				nextEvent, ev, err := action.Execute(c.build(), nil, p.payload)
+				if err == nil {
+					t.Fatalf("expected error for %s with %s, got nil", p.name, c.name)
+				}
+				if nextEvent != NoOp {
+					t.Fatalf("expected next event %q, got %q", NoOp, nextEvent)
+				}
+				if got := errors.GetCode(err); got != ErrProviderNotFoundCode {
+					t.Fatalf("expected error code %q, got %q (err=%v)", ErrProviderNotFoundCode, got, err)
+				}
+				if ev == nil {
+					t.Fatalf("expected non-nil error event")
+				}
+				wantDesc := "Unable to retrieve provider for connection"
+				if p.payload.Name != "" {
+					wantDesc = fmt.Sprintf("Unable to retrieve provider for connection %q", p.payload.Name)
+				}
+				if ev.Description != wantDesc {
+					t.Fatalf("expected event description %q, got %q", wantDesc, ev.Description)
+				}
+				if ev.Severity != events.Error {
+					t.Fatalf("expected severity %q, got %q", events.Error, ev.Severity)
+				}
+				if ev.Metadata == nil || ev.Metadata["error"] == nil {
+					t.Fatalf("expected error metadata on event, got %v", ev.Metadata)
+				}
+			})
+		}
+	}
+}
+
+func TestDefaultRegisterAction_EmptyCredentialFromProviderReturnsError(t *testing.T) {
+	cases := []struct {
+		name string
+		cred *models.Credential
+	}{
+		{name: "nil credential", cred: nil},
+		{name: "zero credential ID", cred: &models.Credential{}},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			provider := &registerStubProvider{
+				saveCredentialFn: func(string, *models.Credential) (*models.Credential, error) {
+					return tc.cred, nil
+				},
+			}
+
+			ctx := context.WithValue(context.Background(), models.ProviderCtxKey, models.Provider(provider))
+			ctx = context.WithValue(ctx, models.TokenCtxKey, "tok")
+
+			payload := connections.ConnectionPayload{
+				Name:             "github-conn",
+				Kind:             "github",
+				Type:             "registry",
+				CredentialSecret: map[string]interface{}{"name": "pat"},
+			}
+
+			nextEvent, ev, err := (&DefaultRegisterAction{}).Execute(ctx, nil, payload)
+			if err == nil {
+				t.Fatalf("expected error when SaveUserCredential returns %s, got nil", tc.name)
+			}
+			if nextEvent != NoOp {
+				t.Fatalf("expected next event %q, got %q", NoOp, nextEvent)
+			}
+			if got := errors.GetCode(err); got != models.ErrPersistCredentialCode {
+				t.Fatalf("expected error code %q, got %q (err=%v)", models.ErrPersistCredentialCode, got, err)
+			}
+			if ev == nil || ev.Severity != events.Error {
+				t.Fatalf("expected error-severity event, got %+v", ev)
+			}
+			if provider.saveConnectionCalls != 0 {
+				t.Fatalf("expected SaveConnection not to be called for %s, got %d calls", tc.name, provider.saveConnectionCalls)
+			}
+		})
+	}
+}
+
+func TestStoredConnection_NilContextAndTypedNilProviderReturnsError(t *testing.T) {
+	var typedNil *models.RemoteProvider
+	connID := core.Uuid(uuid.Must(uuid.NewV4()))
+
+	for name, ctx := range map[string]context.Context{
+		"nil context": nil,
+		"typed nil provider": context.WithValue(
+			context.Background(),
+			models.ProviderCtxKey,
+			models.Provider(typedNil),
+		),
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, _, err := StoredConnection(ctx, connID)
+			if err == nil {
+				t.Fatalf("expected error for %s, got nil", name)
+			}
+			if got := errors.GetCode(err); got != ErrReadStoredConnectionCode {
+				t.Fatalf("StoredConnection() error = %v, code %q; want code %q", err, got, ErrReadStoredConnectionCode)
+			}
+		})
+	}
+}
+
+func TestHealthCheckedConnectAction_NilContextReturnsErrorInsteadOfPanicking(t *testing.T) {
+	nextEvent, ev, err := (&HealthCheckedConnectAction{}).Execute(nil, nil, nil)
+	if err == nil {
+		t.Fatalf("expected error for nil context, got nil")
+	}
+	if nextEvent != NoOp {
+		t.Fatalf("expected next event %q, got %q", NoOp, nextEvent)
+	}
+	if ev == nil || ev.Severity != events.Error {
+		t.Fatalf("expected error-severity event, got %+v", ev)
 	}
 }
