@@ -18,6 +18,10 @@ Meshery's [Deployment Engine]({{< ref "concepts/architecture/deployment-engine/i
 
 See [Creating a Meshery Design]({{< ref "guides/configuration-management/creating-a-meshery-design/index.md" >}}) for both workflows.
 
+{{% alert color="info" title="Designs, Applications, and Patterns" %}}
+**Design** is the current name for this construct. **Application** is an earlier name that still appears in older documentation and URLs, and **Pattern** is the name used by the API and the stored file format, as well as for a Design kept as a reusable template. They are names for the same underlying object, not three different formats. See [Patterns]({{< ref "concepts/logical/patterns.md" >}}) for the full explanation.
+{{% /alert %}}
+
 ### Constraints on Designs
 
 - Designs belong to only one Workspace at any given time. Designs can be transferred between Workspaces.
