@@ -29,6 +29,20 @@ volumes:
 `
 }
 
+// editedCompose is a compose file for v1.0.80 with changes made by hand.
+const editedCompose = `# my changes
+services:
+    meshery:
+        image: meshery/meshery:stable-v1.0.80 # pinned
+        restart: always
+        ports: ["9081:9081"]
+    database:
+        image: postgres:16
+        environment: {POSTGRES_PASSWORD: x}
+volumes:
+    meshery-config:
+`
+
 // startImagePullRecorder points the Docker client at a server that accepts every
 // request, and returns a function that lists the images it was asked to pull.
 func startImagePullRecorder(t *testing.T) func() []string {
@@ -66,17 +80,19 @@ func TestUpdateDockerPullsLatestImages(t *testing.T) {
 	tests := []struct {
 		name           string
 		context        string
-		composeTag     string // image tag that the last start left behind
+		compose        string // file that the last start left behind, if any
 		skipReset      bool
 		downloadStatus int
 		wantDownloads  int
 		wantErrCode    string
+		wantErr        string
 		wantVersion    string
+		wantCompose    string // checked when set
 	}{
 		{
 			name:           "pinned version",
 			context:        "pinned",
-			composeTag:     "stable-v1.0.80",
+			compose:        composeFor("stable-v1.0.80"),
 			downloadStatus: http.StatusOK,
 			wantDownloads:  1,
 			wantVersion:    "latest",
@@ -84,16 +100,36 @@ func TestUpdateDockerPullsLatestImages(t *testing.T) {
 		{
 			name:           "pinned version with --skip-reset keeps the compose file",
 			context:        "pinned",
-			composeTag:     "stable-v1.0.80",
+			compose:        editedCompose,
 			skipReset:      true,
 			downloadStatus: http.StatusOK,
 			wantDownloads:  0,
 			wantVersion:    "latest",
+			wantCompose:    strings.Replace(editedCompose, "stable-v1.0.80", "stable-latest", 1),
+		},
+		{
+			name:           "--skip-reset without a compose file downloads it",
+			context:        "pinned",
+			skipReset:      true,
+			downloadStatus: http.StatusOK,
+			wantDownloads:  1,
+			wantVersion:    "latest",
+		},
+		{
+			name:           "--skip-reset leaves a broken compose file unchanged",
+			context:        "pinned",
+			compose:        "services: [\n",
+			skipReset:      true,
+			downloadStatus: http.StatusOK,
+			wantDownloads:  0,
+			wantErr:        "yaml: ",
+			wantVersion:    "v1.0.80",
+			wantCompose:    "services: [\n",
 		},
 		{
 			name:           "already on latest",
 			context:        "latest",
-			composeTag:     "stable-latest",
+			compose:        composeFor("stable-latest"),
 			downloadStatus: http.StatusOK,
 			wantDownloads:  1,
 			wantVersion:    "latest",
@@ -101,7 +137,7 @@ func TestUpdateDockerPullsLatestImages(t *testing.T) {
 		{
 			name:           "compose file cannot be downloaded",
 			context:        "pinned",
-			composeTag:     "stable-v1.0.80",
+			compose:        composeFor("stable-v1.0.80"),
 			downloadStatus: http.StatusNotFound,
 			wantDownloads:  1,
 			wantErrCode:    utils.ErrDownloadFileCode,
@@ -126,7 +162,9 @@ func TestUpdateDockerPullsLatestImages(t *testing.T) {
 			utils.SetupCustomContextEnv(t, configPath)
 			utils.SetupMeshkitLoggerTesting(t, false)
 			utils.DockerComposeFile = filepath.Join(t.TempDir(), "meshery.yaml")
-			require.NoError(t, os.WriteFile(utils.DockerComposeFile, []byte(composeFor(tt.composeTag)), 0o600))
+			if tt.compose != "" {
+				require.NoError(t, os.WriteFile(utils.DockerComposeFile, []byte(tt.compose), 0o600))
+			}
 			utils.SilentFlag, utils.SkipResetFlag, tempContext = true, tt.skipReset, tt.context
 
 			pulledImages := startImagePullRecorder(t)
@@ -143,7 +181,10 @@ func TestUpdateDockerPullsLatestImages(t *testing.T) {
 
 			err := updateCmd.RunE(updateCmd, nil)
 
-			if tt.wantErrCode == "" {
+			if tt.wantErr != "" {
+				require.ErrorContains(t, err, tt.wantErr)
+				require.Empty(t, pulledImages())
+			} else if tt.wantErrCode == "" {
 				require.NoError(t, err)
 				require.Contains(t, pulledImages(), "docker.io/meshery/meshery:stable-latest")
 				require.NotContains(t, pulledImages(), "docker.io/meshery/meshery:stable-v1.0.80")
@@ -152,6 +193,12 @@ func TestUpdateDockerPullsLatestImages(t *testing.T) {
 				require.Empty(t, pulledImages())
 			}
 			require.Equal(t, tt.wantDownloads, httpmock.GetCallCountInfo()[http.MethodGet+" "+composeURL])
+
+			if tt.wantCompose != "" {
+				compose, err := os.ReadFile(utils.DockerComposeFile)
+				require.NoError(t, err)
+				require.Equal(t, tt.wantCompose, string(compose))
+			}
 
 			saved := viper.New()
 			saved.SetConfigFile(configPath)

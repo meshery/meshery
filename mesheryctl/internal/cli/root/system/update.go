@@ -15,7 +15,10 @@
 package system
 
 import (
+	"bytes"
 	"fmt"
+	"io"
+	"os"
 
 	"github.com/meshery/meshery/mesheryctl/internal/cli/root/config"
 	"github.com/meshery/meshery/mesheryctl/internal/cli/root/constants"
@@ -25,6 +28,7 @@ import (
 	"github.com/pkg/errors"
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
+	"gopkg.in/yaml.v3"
 )
 
 var linkDocUpdate = map[string]string{
@@ -115,8 +119,7 @@ mesheryctl system update --skip-reset
 		case platformDocker:
 			// The compose file still has the image tags of the last start, so
 			// write the tags of the new version before pulling.
-			callbackURL := viper.GetString(c.CallbackURLENV)
-			if _, _, err = writeDockerComposeFile(currCtx, resolveMesheryImageVersion(currCtx), callbackURL, !utils.SkipResetFlag); err != nil {
+			if err = updateDockerComposeFile(currCtx); err != nil {
 				return err
 			}
 
@@ -203,6 +206,87 @@ func upgradeMesheryHelmCharts(kubeClient *meshkitkube.Client, currCtx *config.Co
 	callbackURL := viper.GetString(c.CallbackURLENV)
 	providerURL := viper.GetString(c.ProviderURLsENV)
 	return applyHelmChartsFn(kubeClient, currCtx, mesheryImageVersion, false, meshkitkube.UPGRADE, callbackURL, providerURL)
+}
+
+// updateDockerComposeFile prepares the compose file for the context's version.
+// With --skip-reset, an existing file is kept and only its image tags change.
+func updateDockerComposeFile(currCtx *config.Context) error {
+	imageVersion := resolveMesheryImageVersion(currCtx)
+	callbackURL := viper.GetString(c.CallbackURLENV)
+
+	if utils.SkipResetFlag {
+		if _, err := os.Stat(utils.DockerComposeFile); !os.IsNotExist(err) {
+			services, err := buildAllowedDockerServices(currCtx, imageVersion, callbackURL)
+			if err != nil {
+				return err
+			}
+			return updateDockerComposeImages(utils.DockerComposeFile, services)
+		}
+	}
+
+	_, _, err := writeDockerComposeFile(currCtx, imageVersion, callbackURL, !utils.SkipResetFlag)
+	return err
+}
+
+// updateDockerComposeImages sets the images of the given services that the
+// compose file already has. It edits the YAML nodes, because Viper would drop
+// comments and lowercase the names of environment variables.
+func updateDockerComposeImages(path string, services map[string]utils.Service) error {
+	content, err := os.ReadFile(path)
+	if err != nil {
+		return err
+	}
+
+	var updated bytes.Buffer
+	encoder := yaml.NewEncoder(&updated)
+	changed := false
+	decoder := yaml.NewDecoder(bytes.NewReader(content))
+	for {
+		var document yaml.Node
+		if err := decoder.Decode(&document); errors.Is(err, io.EOF) {
+			break
+		} else if err != nil {
+			return err
+		}
+
+		if len(document.Content) > 0 {
+			composeServices := mappingValue(document.Content[0], "services")
+			for name, service := range services {
+				image := mappingValue(mappingValue(composeServices, name), "image")
+				if image != nil && image.Value != service.Image {
+					image.SetString(service.Image)
+					changed = true
+				}
+			}
+		}
+		if err := encoder.Encode(&document); err != nil {
+			return err
+		}
+	}
+	if err := encoder.Close(); err != nil {
+		return err
+	}
+	if !changed {
+		return nil
+	}
+
+	if err := os.WriteFile(path, updated.Bytes(), 0o600); err != nil {
+		return ErrWriteConfig(err)
+	}
+	return nil
+}
+
+// mappingValue returns the value of a key in a YAML mapping, or nil.
+func mappingValue(mapping *yaml.Node, key string) *yaml.Node {
+	if mapping == nil || mapping.Kind != yaml.MappingNode {
+		return nil
+	}
+	for i := 0; i+1 < len(mapping.Content); i += 2 {
+		if mapping.Content[i].Value == key {
+			return mapping.Content[i+1]
+		}
+	}
+	return nil
 }
 
 func init() {

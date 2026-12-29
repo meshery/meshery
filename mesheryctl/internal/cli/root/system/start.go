@@ -288,8 +288,8 @@ func startDockerDeployment(mctlCfg *config.MesheryCtlConfig, currCtx *config.Con
 
 // writeDockerComposeFile writes the services of the context into the compose
 // file, with their image tags and settings. With download set, it fetches the
-// file for the context's version first. Otherwise it keeps the existing file,
-// and only fetches one when there is none.
+// file for the context's version first. Otherwise it only fetches the file when
+// there is none. To keep the user's changes, see updateDockerComposeImages.
 func writeDockerComposeFile(currCtx *config.Context, mesheryImageVersion, callbackURL string, download bool) (string, string, error) {
 	if err := utils.DownloadDockerComposeFile(currCtx, download); err != nil {
 		return "", "", utils.ErrDownloadFile(err, utils.DockerComposeFile)
