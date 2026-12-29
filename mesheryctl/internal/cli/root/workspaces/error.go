@@ -94,7 +94,7 @@ func errWorkspaceTeam(action, workspaceID, teamID string, cause error) error {
 		[]string{"Failed to list or change the teams of a workspace"},
 		[]string{"Meshery Server refused to list, add or remove a team of a workspace"},
 		[]string{"The workspace or team does not exist or is not visible to you", " Meshery Server refused the request; its message is shown above"},
-		[]string{"Check the workspace ID with `mesheryctl workspace list --orgId [orgId]` and the team ID in Meshery UI", " Act on the server's message and try again"},
+		[]string{"Check the workspace ID with `mesheryctl workspace list --orgId [orgId]` and the team ID with your Remote Provider, which manages teams", " Act on the server's message and try again"},
 	)
 	e.ShortDescription = []string{"Failed to " + action + " workspace"}
 

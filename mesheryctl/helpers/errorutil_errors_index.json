@@ -4837,7 +4837,7 @@
         "Meshery Server refused the request; its message is shown above"
       ],
       "suggestedRemediation": [
-        "Check the workspace ID with `mesheryctl workspace list --orgId [orgId]` and the team ID in Meshery UI",
+        "Check the workspace ID with `mesheryctl workspace list --orgId [orgId]` and the team ID with your Remote Provider, which manages teams",
         "Act on the server's message and try again"
       ]
     }
