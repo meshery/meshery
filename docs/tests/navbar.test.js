@@ -36,10 +36,22 @@ test('slash focuses search only for an unhandled shortcut', () => {
 const mainSource = readFileSync(join(__dirname, '../static/js/main.js'), 'utf8');
 
 function setupPrimaryNav(isMobile) {
+    const document = new EventTarget();
+    document.body = {};
+    document.activeElement = document.body;
+    const link = {};
     const classes = new Set();
+    let inert = false;
     const panel = {
         id: 'main_navbar',
-        inert: false,
+        get inert() { return inert; },
+        set inert(value) {
+            inert = value;
+            // Simulate focus being lost if a focused descendant becomes inert.
+            if (value && this.contains(document.activeElement)) {
+                document.activeElement = document.body;
+            }
+        },
         classList: {
             contains: name => classes.has(name),
             toggle(name, force) {
@@ -50,15 +62,17 @@ function setupPrimaryNav(isMobile) {
             },
             remove: name => classes.delete(name),
         },
-        contains: element => element === panel,
+        contains: element => element === panel || element === link,
     };
     const attributes = new Map();
     const button = new EventTarget();
     button.setAttribute = (name, value) => attributes.set(name, String(value));
     button.contains = element => element === button;
     let focused = false;
-    button.focus = () => { focused = true; };
-    const document = new EventTarget();
+    button.focus = () => {
+        focused = true;
+        document.activeElement = button;
+    };
     document.querySelector = selector => selector === '.nav-toggle-btn--main' ? button : null;
     document.getElementById = id => id === panel.id ? panel : null;
     const media = new EventTarget();
@@ -70,7 +84,7 @@ function setupPrimaryNav(isMobile) {
         Clipboard: class { on() {} },
     });
     const clickOutside = () => document.dispatchEvent(new Event('click'));
-    return { panel, button, attributes, document, media, clickOutside, focused: () => focused };
+    return { panel, button, link, attributes, document, media, clickOutside, focused: () => focused };
 }
 
 test('collapsed mobile primary navigation is inert and reports its state', () => {
@@ -115,4 +129,44 @@ test('desktop links remain available when resizing from or to mobile', () => {
     media.matches = true;
     media.dispatchEvent(new Event('change'));
     assert.equal(panel.inert, true);
+});
+
+test('Escape when mobile navigation is closed does not move focus', () => {
+    const { panel, attributes, document, focused } = setupPrimaryNav(true);
+    const before = document.activeElement;
+    const event = new Event('keydown');
+    event.key = 'Escape';
+    document.dispatchEvent(event);
+    assert.equal(attributes.get('aria-expanded'), 'false');
+    assert.equal(panel.inert, true);
+    assert.equal(focused(), false);
+    assert.equal(document.activeElement, before);
+});
+
+test('resizing to mobile returns focus from the now-inert navigation to its toggle', () => {
+    const { panel, button, link, document, media, focused } = setupPrimaryNav(false);
+    document.activeElement = link;
+    media.matches = true;
+    media.dispatchEvent(new Event('change'));
+    assert.equal(panel.inert, true);
+    assert.equal(focused(), true);
+    assert.equal(document.activeElement, button);
+});
+
+test('resizing does not steal focus outside the panel or when returning to desktop', () => {
+    const { panel, button, link, document, media, focused } = setupPrimaryNav(false);
+    const before = document.activeElement;
+    media.matches = true;
+    media.dispatchEvent(new Event('change'));
+    assert.equal(panel.inert, true);
+    assert.equal(document.activeElement, before);
+    assert.equal(focused(), false);
+
+    button.dispatchEvent(new Event('click'));
+    document.activeElement = link;
+    media.matches = false;
+    media.dispatchEvent(new Event('change'));
+    assert.equal(panel.inert, false);
+    assert.equal(document.activeElement, link);
+    assert.equal(focused(), false);
 });
