@@ -109,7 +109,7 @@ export default function ConnectionStatsChart() {
           height: '100%',
         }}
       >
-        {canViewConnections && isError ? (
+        {canViewConnections && isError && chartData.length === 0 ? (
           <WidgetErrorFallback
             widgetTitle="Connections"
             message="Unable to load your connections. Please try again later."
