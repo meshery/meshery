@@ -329,11 +329,12 @@ release. The cluster-scoped rules live in `server/models/operator_cluster_lifecy
   neither status probes nor operator actions can target the previous cluster.
   `RemoveCtxControllerHandler` skips removal when the attached controller
   handlers belong to a different context ID. `RemoveMeshSyncDataHandler` checks
-  the attached handler, pending retired redrive, and pending `brokerStartupRetry`
-  ownership independently, so a mismatch on one resource does not block cleanup
-  of the other when it belongs to the calling context (while still preserving
-  `brokerStartupRetry` and `brokerPortForward` when no handler is attached and
-  the queued redrive or retry belongs to a different context). On a same-cluster
+  the attached handler, pending retired redrive, and live pending
+  `brokerStartupRetry` ownership independently, so a mismatch on one resource
+  does not block cleanup of the other when it belongs to the calling context
+  (while still preserving `brokerStartupRetry` and `brokerPortForward` when no
+  handler is attached and the queued redrive or live retry belongs to a
+  different context). On a same-cluster
   credential rotation that changes the credential-derived context ID
   (`K8sContextGenerateID`), `RefreshK8sContext` calls `RebindContextID` while
   holding `setupLock` (under the leaf `ownershipMu`, no I/O) to transfer
@@ -497,10 +498,13 @@ rules govern it:
   once both the token and a route to the broker are available, using the latest
   inputs of the same live session. The retry stops when its lifecycle ends, a new
   session starts, the deployment mode changes, the connection is removed, or an
-  attachment fails with a terminal error. A new lifecycle that arrives while the
-  token is still missing stops the pending retry and starts its own, so MeshSync
-  attaches once under that lifecycle with its own provider token. A stale token
-  read that finishes after teardown is discarded.
+  attachment fails with a terminal error. A new lifecycle for the attached
+  context that arrives while the token is still missing stops the pending retry
+  and starts its own, so MeshSync attaches once under that lifecycle with its
+  own provider token; a call refused by the currently attached controller
+  handlers leaves the live retry intact instead (stopping the foreign retry only
+  if the context is concurrently admitted and re-enters retry wait). A stale
+  token read that finishes after teardown is discarded.
 
 ## What each deployment mode can apply
 

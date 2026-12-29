@@ -251,8 +251,9 @@ type MesheryControllersHelper struct {
 	//
 	// Specifically, AddCtxControllerHandlers clears operatorChartError exactly
 	// where it resolves a version, so it can never return having both succeeded
-	// and left a refusal standing. That is the state operatorInstallTarget guards
-	// the install sites against, and without this seam the guard is unreachable -
+	// and left a refusal standing. That is the state operatorInstallTargetFor
+	// guards the install sites against (with operatorInstallTarget delegating to
+	// it), and without this seam the guard is unreachable -
 	// so nothing would notice an install site that stopped consulting it, which is
 	// how this gap survived once already. Never nil once constructed.
 	reattachControllerHandlers func(K8sContext)
@@ -499,12 +500,6 @@ func (mch *MesheryControllersHelper) ResolveControllersConfigForConnection(metad
 	return merged, effective, nil
 }
 
-// AddMeshsyncDataHandlers ensures a MeshSync data handler is attached for the
-// given context, retiring a stale handler when the deployment mode changes or,
-// in embedded mode, when the session epoch, run liveness, or input signature
-// changes. It returns early without mutating state if ctx carries a cancelled
-// lifecycle context, and defers an embedded restart with a single waiter
-// goroutine while a previously retired embedded run is still exiting.
 type brokerStartupResult uint8
 
 const (
@@ -513,6 +508,12 @@ const (
 	brokerStartupKeepExisting
 )
 
+// AddMeshsyncDataHandlers ensures a MeshSync data handler is attached for the
+// given context, retiring a stale handler when the deployment mode changes or,
+// in embedded mode, when the session epoch, run liveness, or input signature
+// changes. It returns early without mutating state if ctx carries a cancelled
+// lifecycle context, and defers an embedded restart with a single waiter
+// goroutine while a previously retired embedded run is still exiting.
 func (mch *MesheryControllersHelper) AddMeshsyncDataHandlers(ctx context.Context, k8scontext K8sContext, userID, mesheryInstanceID core.Uuid, provider Provider) *MesheryControllersHelper {
 	mch.meshsyncMutex.Lock()
 	defer mch.meshsyncMutex.Unlock()
@@ -578,8 +579,10 @@ func (mch *MesheryControllersHelper) liveAttachContext(k8scontext K8sContext) K8
 
 // addMeshsyncDataHandlersLocked is AddMeshsyncDataHandlers for a caller that
 // already holds meshsyncMutex - the broker supervisor, when it rebuilds a
-// connection in place. It reports whether a startup retry should keep waiting.
-// A startup worker supplies its broker reads via inputs.
+// connection in place. It returns brokerStartupRetryWait when a startup retry
+// should keep waiting, brokerStartupKeepExisting when a refused call leaves a
+// live retry intact, or brokerStartupSettled otherwise. A startup worker
+// supplies its broker reads via inputs.
 func (mch *MesheryControllersHelper) addMeshsyncDataHandlersLocked(ctx context.Context, k8scontext K8sContext, userID, mesheryInstanceID core.Uuid, provider Provider, inputs *brokerStartupInputs) brokerStartupResult {
 	if lc := lifecycleContextFrom(ctx); lc != nil && lc.Err() != nil {
 		return brokerStartupSettled
