@@ -32,7 +32,7 @@ func TestWorkspaceHandlers_RequestBodyErrors(t *testing.T) {
 		want int
 	}{
 		{"too large", func() io.Reader {
-			return strings.NewReader(strings.Repeat("a", maxWorkspacePayloadSize+1))
+			return strings.NewReader(strings.Repeat("a", (4<<20)+1))
 		}, http.StatusRequestEntityTooLarge},
 		{"read error", func() io.Reader {
 			return iotest.ErrReader(errors.New("connection reset"))
