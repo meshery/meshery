@@ -204,6 +204,37 @@ func TestIdentifyInventoryAdditions_MatchesParentFromDifferentRegistrant(t *test
 	assert.Empty(t, actions, "must match existing kubernetes Namespace regardless of registrant difference")
 }
 
+func TestIdentifyInventoryAdditions_MatchesParentWhenSelectorHasNoModel(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name  string
+		model *modelv1beta1.ModelReference
+	}{
+		{name: "nil model", model: nil},
+		{name: "empty model name", model: &modelv1beta1.ModelReference{}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			design, _ := makePodWithNamespace(t, "default")
+			nsID, err := uuid.NewV4()
+			require.NoError(t, err)
+			design.Components = append(design.Components, &component.ComponentDefinition{
+				ID:             nsID,
+				Component:      component.Component{Kind: "Namespace", Version: "v1"},
+				DisplayName:    "default",
+				Model:          &modelv1beta1.ModelDefinition{Name: "kubernetes"},
+				ModelReference: modelv1beta1.ModelReference{Name: "kubernetes"},
+			})
+
+			rel := kubernetesInventoryRelationship()
+			(*rel.Selectors)[0].Allow.To[0].Model = tc.model
+
+			actions := identifyInventoryAdditions(design, []*relationship.RelationshipDefinition{rel})
+			assert.Empty(t, actions, "must match existing parent by kind when mutator selector has no model name")
+		})
+	}
+}
+
 // makeDeploymentInNamespace builds a Deployment with metadata.namespace set
 // to the given value, for designs where several children share one parent.
 func makeDeploymentInNamespace(t *testing.T, ns string) *component.ComponentDefinition {
