@@ -66,10 +66,9 @@ func redactJSONValueCertData(v interface{}) bool {
 
 // SanitizePerformanceProfileCertData removes metadata.ca_certificate.file from
 // single profile objects, paginated {profiles: [...]} objects, and top-level
-// profile JSON arrays unless includeCertData is true. Certificate names and
-// unrelated fields (including 64-bit integers via UseNumber) are preserved, and
-// malformed JSON fails closed by returning an error rather than forwarding raw bytes.
-func SanitizePerformanceProfileCertData(raw []byte, includeCertData bool) ([]byte, error) {
+// profile JSON arrays. It rejects malformed or trailing JSON and preserves
+// certificate names and unrelated fields, including 64-bit numbers via UseNumber.
+func SanitizePerformanceProfileCertData(raw []byte) ([]byte, error) {
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.UseNumber()
 	var doc interface{}
@@ -82,9 +81,6 @@ func SanitizePerformanceProfileCertData(raw []byte, includeCertData bool) ([]byt
 			return nil, fmt.Errorf("performance profile response contains multiple JSON values")
 		}
 		return nil, err
-	}
-	if includeCertData {
-		return raw, nil
 	}
 	if !redactJSONValueCertData(doc) {
 		return raw, nil

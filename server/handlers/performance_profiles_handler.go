@@ -106,7 +106,7 @@ func (h *Handler) SavePerformanceProfileHandler(
 		return
 	}
 
-	resp, err = models.SanitizePerformanceProfileCertData(resp, r.URL.Query().Get("cert") == queryParamTrue)
+	resp, err = models.SanitizePerformanceProfileCertData(resp)
 	if err != nil {
 		sanitizeErr := ErrFailToSave(err, "performance profile")
 		if h != nil && h.log != nil {
@@ -126,8 +126,7 @@ func (h *Handler) SavePerformanceProfileHandler(
 
 // GetPerformanceProfilesHandler returns the list of all the performance profiles
 // saved by the current user. Certificate file data (`metadata.ca_certificate.file`)
-// is stripped from responses unless the `cert=true` query flag is provided for a
-// test run.
+// is always stripped from the response; the load test handler reads it directly.
 func (h *Handler) GetPerformanceProfilesHandler(
 	rw http.ResponseWriter,
 	r *http.Request,
@@ -164,7 +163,7 @@ func (h *Handler) GetPerformanceProfilesHandler(
 		return
 	}
 
-	resp, err = models.SanitizePerformanceProfileCertData(resp, q.Get("cert") == queryParamTrue)
+	resp, err = models.SanitizePerformanceProfileCertData(resp)
 	if err != nil {
 		fetchErr := ErrFetchProfiles(err)
 		if h != nil && h.log != nil {
@@ -242,8 +241,7 @@ func (h *Handler) DeletePerformanceProfileHandler(
 
 // GetPerformanceProfileHandler fetches a performance profile with the given id from
 // the current provider. Certificate file data (`metadata.ca_certificate.file`) is
-// stripped from the response unless the `cert=true` query flag is provided for a
-// test run.
+// always stripped from the response; the load test handler reads it directly.
 func (h *Handler) GetPerformanceProfileHandler(
 	rw http.ResponseWriter,
 	r *http.Request,
@@ -290,7 +288,7 @@ func (h *Handler) GetPerformanceProfileHandler(
 		return
 	}
 
-	resp, err = models.SanitizePerformanceProfileCertData(resp, r.URL.Query().Get("cert") == queryParamTrue)
+	resp, err = models.SanitizePerformanceProfileCertData(resp)
 	if err != nil {
 		fetchErr := ErrFetchProfile(err)
 		if h != nil && h.log != nil {

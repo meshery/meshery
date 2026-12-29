@@ -710,7 +710,7 @@ func TestPerformanceProfileCertDataGatedByTestRunFlag(t *testing.T) {
 		})
 	}
 
-	t.Run("list forwards cert file with cert=true", func(t *testing.T) {
+	t.Run("list redacts cert file even with cert=true", func(t *testing.T) {
 		h := newTestHandler(t, map[string]models.Provider{}, "")
 		req := httptest.NewRequest(http.MethodGet, "/api/user/performance/profiles?cert=true", nil)
 		req = req.WithContext(context.WithValue(req.Context(), models.TokenCtxKey, "valid-token"))
@@ -720,12 +720,12 @@ func TestPerformanceProfileCertDataGatedByTestRunFlag(t *testing.T) {
 		if rec.Code != http.StatusOK {
 			t.Fatalf("status = %d, want 200 (body=%s)", rec.Code, rec.Body.String())
 		}
-		if !strings.Contains(rec.Body.String(), "SECRET-CERT-DATA") {
-			t.Fatalf("expected certificate file data when cert=true, got: %s", rec.Body.String())
+		if strings.Contains(rec.Body.String(), "SECRET-CERT-DATA") {
+			t.Fatalf("expected certificate file data redacted with cert=true, got: %s", rec.Body.String())
 		}
 	})
 
-	t.Run("single profile gates cert file behind cert=true", func(t *testing.T) {
+	t.Run("single profile redacts cert file even with cert=true", func(t *testing.T) {
 		h := newTestHandler(t, map[string]models.Provider{}, "")
 		provider := newProvider(t)
 
@@ -750,8 +750,8 @@ func TestPerformanceProfileCertDataGatedByTestRunFlag(t *testing.T) {
 		if recCert.Code != http.StatusOK {
 			t.Fatalf("cert=true status = %d, want 200", recCert.Code)
 		}
-		if !strings.Contains(recCert.Body.String(), "SECRET-CERT-DATA") {
-			t.Fatalf("expected certificate file data when cert=true, got: %s", recCert.Body.String())
+		if strings.Contains(recCert.Body.String(), "SECRET-CERT-DATA") {
+			t.Fatalf("expected certificate file data redacted with cert=true, got: %s", recCert.Body.String())
 		}
 	})
 
@@ -805,8 +805,8 @@ func TestPerformanceProfileCertDataGatedByTestRunFlag(t *testing.T) {
 		if recCert.Code != http.StatusOK {
 			t.Fatalf("save ?cert=true status = %d, want 200 (body=%s)", recCert.Code, recCert.Body.String())
 		}
-		if !strings.Contains(recCert.Body.String(), "SECRET-CERT-DATA") {
-			t.Fatalf("expected save response with ?cert=true to preserve certificate file, got: %s", recCert.Body.String())
+		if strings.Contains(recCert.Body.String(), "SECRET-CERT-DATA") {
+			t.Fatalf("expected save response with ?cert=true to redact certificate file, got: %s", recCert.Body.String())
 		}
 	})
 
@@ -866,7 +866,7 @@ func TestPerformanceProfileCertSanitizationHelpers(t *testing.T) {
 
 	t.Run("sanitizePerformanceProfileCertData handles arrays, 64-bit numbers, and malformed JSON", func(t *testing.T) {
 		arrayJSON := []byte(`[{"id":"1","qps":9007199254740993,"metadata":{"ca_certificate":{"name":"ca.crt","file":"SECRET"}}}]`)
-		sanitized, err := models.SanitizePerformanceProfileCertData(arrayJSON, false)
+		sanitized, err := models.SanitizePerformanceProfileCertData(arrayJSON)
 		if err != nil {
 			t.Fatalf("sanitize array unexpected error: %v", err)
 		}
@@ -880,22 +880,19 @@ func TestPerformanceProfileCertSanitizationHelpers(t *testing.T) {
 			t.Fatalf("expected certificate name preserved in array payload, got %s", sanitized)
 		}
 
-		if _, err := models.SanitizePerformanceProfileCertData([]byte(`{not-json`), false); err == nil {
+		if _, err := models.SanitizePerformanceProfileCertData([]byte(`{not-json`)); err == nil {
 			t.Fatalf("expected error on malformed JSON")
 		}
 	})
 
 	t.Run("sanitizePerformanceProfileCertData rejects trailing JSON with certificate data", func(t *testing.T) {
 		trailing := []byte(`{} {"metadata":{"ca_certificate":{"name":"ca.crt","file":"SECRET"}}}`)
-		if _, err := models.SanitizePerformanceProfileCertData(trailing, false); err == nil {
+		if _, err := models.SanitizePerformanceProfileCertData(trailing); err == nil {
 			t.Fatal("expected trailing JSON values to be rejected")
-		}
-		if _, err := models.SanitizePerformanceProfileCertData(trailing, true); err == nil {
-			t.Fatal("expected trailing JSON values to be rejected even when certificate data is requested")
 		}
 
 		valid := []byte(`{"metadata":{"ca_certificate":{"name":"ca.crt","file":"SECRET"}}}`)
-		sanitized, err := models.SanitizePerformanceProfileCertData(valid, false)
+		sanitized, err := models.SanitizePerformanceProfileCertData(valid)
 		if err != nil {
 			t.Fatalf("unexpected error for valid single-object JSON: %v", err)
 		}

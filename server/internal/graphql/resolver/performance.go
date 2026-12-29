@@ -95,7 +95,7 @@ func (r *Resolver) getPerformanceProfiles(ctx context.Context, provider models.P
 		return nil, err
 	}
 
-	bdr, err = models.SanitizePerformanceProfileCertData(bdr, false)
+	bdr, err = models.SanitizePerformanceProfileCertData(bdr)
 	if err != nil {
 		obj := "performance profiles data"
 		return nil, models.ErrUnmarshal(err, obj)
