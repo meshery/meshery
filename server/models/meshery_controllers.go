@@ -1530,6 +1530,7 @@ func (mch *MesheryControllersHelper) AddCtxControllerHandlers(ctx K8sContext) *M
 	cfg, err := ctx.GenerateKubeConfig()
 	if err != nil {
 		mch.clearForeignControllerHandlers(ctx)
+		ctx.ID = mch.liveInFlightControllerContextID(ctx.ID)
 		mch.setOperatorError(err)
 		mch.log.Error(err)
 		mch.emitErrorEvent("Failed to generate kubeconfig", err, map[string]any{
@@ -1544,6 +1545,7 @@ func (mch *MesheryControllersHelper) AddCtxControllerHandlers(ctx K8sContext) *M
 	// means that the config is invalid
 	if err != nil {
 		mch.clearForeignControllerHandlers(ctx)
+		ctx.ID = mch.liveInFlightControllerContextID(ctx.ID)
 		mch.setOperatorError(err)
 		mch.log.Error(err)
 		mch.emitErrorEvent("Failed to create Kubernetes client", err, map[string]any{
@@ -1580,6 +1582,7 @@ func (mch *MesheryControllersHelper) AddCtxControllerHandlers(ctx K8sContext) *M
 		mch.setOperatorChartError(err)
 		mch.setOperatorError(err)
 		mch.log.Error(err)
+		ctx.ID = mch.liveInFlightControllerContextID(ctx.ID)
 		mch.emitErrorEvent("Failed to resolve the Meshery Operator chart version", err, map[string]any{
 			"k8sContextID":                  ctx.ID,
 			"k8sContextName":                ctx.Name,
@@ -1608,6 +1611,7 @@ func (mch *MesheryControllersHelper) AddCtxControllerHandlers(ctx K8sContext) *M
 	}
 	if substitution != "" {
 		mch.log.Warn(ErrOperatorChartSubstituted(substitution))
+		ctx.ID = mch.liveInFlightControllerContextID(ctx.ID)
 		mch.emitWarningEvent("Meshery Operator chart version adjusted", ErrOperatorChartSubstituted(substitution), map[string]any{
 			"k8sContextID":         ctx.ID,
 			"k8sContextName":       ctx.Name,
@@ -1773,6 +1777,7 @@ func (mch *MesheryControllersHelper) ReconcileOperatorChartVersion(k8sctx K8sCon
 	// would withhold operator lifecycle until the connection is rebuilt.
 	previousChartVersion := mch.getAttachedOperatorChartVersion()
 	mch.reattach(k8sctx)
+	k8sctx = mch.adoptPublishedControllerContextID(k8sctx)
 	if setupErr := mch.GetOperatorError(); setupErr != nil {
 		if mch.getAttachedOperatorChartVersion() != "" {
 			mch.setAttachedOperatorChartVersion(previousChartVersion)
@@ -1806,11 +1811,38 @@ func (mch *MesheryControllersHelper) ReconcileOperatorChartVersion(k8sctx K8sCon
 	return desired, true, nil
 }
 
+func (mch *MesheryControllersHelper) liveInFlightControllerContextID(fallback string) string {
+	mch.ownershipMu.Lock()
+	defer mch.ownershipMu.Unlock()
+	if mch.inFlightControllerContextID != "" {
+		return mch.inFlightControllerContextID
+	}
+	return fallback
+}
+
+func (mch *MesheryControllersHelper) adoptPublishedControllerContextID(k8sctx K8sContext) K8sContext {
+	mch.ctrlMu.RLock()
+	mch.ownershipMu.Lock()
+	if mch.ctxControllerHandlers != nil &&
+		mch.ctxControllerIdentity.contextID != "" &&
+		mch.ctxControllerIdentity.server == k8sctx.Server &&
+		((mch.ctxControllerIdentity.serverID == nil && (k8sctx.KubernetesServerID == nil || *k8sctx.KubernetesServerID == uuid.Nil)) ||
+			(mch.ctxControllerIdentity.serverID != nil && k8sctx.KubernetesServerID != nil && *mch.ctxControllerIdentity.serverID == *k8sctx.KubernetesServerID)) {
+		k8sctx.ID = mch.ctxControllerIdentity.contextID
+	}
+	mch.ownershipMu.Unlock()
+	mch.ctrlMu.RUnlock()
+	return k8sctx
+}
+
 func (mch *MesheryControllersHelper) clearForeignControllerHandlers(ctx K8sContext) {
 	mch.ctrlMu.Lock()
 	defer mch.ctrlMu.Unlock()
 	if mch.ctxControllerHandlers != nil {
 		mch.ownershipMu.Lock()
+		if mch.inFlightControllerContextID != "" {
+			ctx.ID = mch.inFlightControllerContextID
+		}
 		matches := mch.ctxControllerIdentity.matches(ctx)
 		if !matches {
 			mch.ctxControllerIdentity = controllerHandlerIdentity{}
@@ -1847,10 +1879,11 @@ func (mch *MesheryControllersHelper) RemoveCtxControllerHandler(ctx context.Cont
 }
 
 // RebindContextID transfers ownership of retained handlers, any pending
-// retired embedded redrive, the supervised brokerTarget, any in-flight MeshSync
-// attach context ID, and any pending brokerStartupRetry context ID from prevID
-// to nextID after a validated same-cluster credential refresh changes the
-// credential-derived context ID.
+// retired embedded redrive, the supervised brokerTarget, any in-flight
+// controller attach context ID, any in-flight MeshSync attach context ID, and
+// any pending brokerStartupRetry context ID from prevID to nextID after a
+// validated same-cluster credential refresh changes the credential-derived
+// context ID.
 func (mch *MesheryControllersHelper) RebindContextID(prevID, nextID string) {
 	if prevID == "" || nextID == "" || prevID == nextID {
 		return
@@ -2114,6 +2147,7 @@ func (mch *MesheryControllersHelper) SetOperatorDeployment(ot *OperatorTracker, 
 
 	if mch.GetOperatorChartError() != nil {
 		mch.reattach(k8sctx)
+		k8sctx = mch.adoptPublishedControllerContextID(k8sctx)
 	}
 
 	operatorHandler, attached, err := mch.operatorInstallTargetFor(k8sctx)
@@ -2313,17 +2347,7 @@ func (mch *MesheryControllersHelper) attachLocked(
 	// A same-cluster credential refresh during AddCtxControllerHandlers may have
 	// rebound the in-flight context ID before publication; adopt the live ID so
 	// downstream status, deploy, and MeshSync ownership match it.
-	mch.ctrlMu.RLock()
-	mch.ownershipMu.Lock()
-	if mch.ctxControllerHandlers != nil &&
-		mch.ctxControllerIdentity.contextID != "" &&
-		mch.ctxControllerIdentity.server == k8sctx.Server &&
-		((mch.ctxControllerIdentity.serverID == nil && (k8sctx.KubernetesServerID == nil || *k8sctx.KubernetesServerID == uuid.Nil)) ||
-			(mch.ctxControllerIdentity.serverID != nil && k8sctx.KubernetesServerID != nil && *mch.ctxControllerIdentity.serverID == *k8sctx.KubernetesServerID)) {
-		k8sctx.ID = mch.ctxControllerIdentity.contextID
-	}
-	mch.ownershipMu.Unlock()
-	mch.ctrlMu.RUnlock()
+	k8sctx = mch.adoptPublishedControllerContextID(k8sctx)
 	mch.UpdateOperatorsStatusMap(ot, k8sctx).
 		DeployUndeployedOperators(ot, k8sctx).
 		AddMeshsyncDataHandlers(ctx, k8sctx, userID, mesheryInstanceID, provider)

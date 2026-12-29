@@ -16,6 +16,7 @@ import (
 	"github.com/meshery/meshkit/database"
 	"github.com/meshery/meshkit/logger"
 	"github.com/meshery/meshkit/models/controllers"
+	"github.com/meshery/meshkit/models/events"
 	mesherykube "github.com/meshery/meshkit/utils/kubernetes"
 	"github.com/meshery/schemas/models/core"
 	k8sclient "k8s.io/client-go/kubernetes"
@@ -539,6 +540,205 @@ func TestAttachCluster_RebindDuringChartResolutionPublishesNewContextID(t *testi
 	if mch.GetControllerHandlersForEachContext() != nil {
 		t.Fatal("disconnect with rotated context ID failed to remove handlers published after chart resolution")
 	}
+}
+
+func TestAddCtxControllerHandlers_ChartResolutionErrorEmitsReboundContextID(t *testing.T) {
+	log, err := logger.New("test", logger.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	idA := core.Uuid(uuid.Must(uuid.NewV4()))
+	makeCtx := func(token string) K8sContext {
+		kc := K8sContext{
+			ConnectionID:       "conn-rotate",
+			Server:             "https://cluster-a.example.invalid:6443",
+			KubernetesServerID: &idA,
+			Cluster: sql.Map{
+				"name":    "cluster-a",
+				"cluster": map[string]interface{}{"server": "https://cluster-a.example.invalid:6443"},
+			},
+			Auth: sql.Map{
+				"name": "user-a",
+				"user": map[string]interface{}{"token": token},
+			},
+		}
+		id, genErr := K8sContextGenerateID(kc)
+		if genErr != nil {
+			t.Fatalf("K8sContextGenerateID: %v", genErr)
+		}
+		kc.ID = id
+		kc.Name = id
+		return kc
+	}
+	ctxA := makeCtx("token-a")
+	ctxB := makeCtx("token-b")
+
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	depCfg := NewOperatorDeploymentConfig(nil)
+	depCfg.MesheryReleaseVersion = "1.0.0"
+	mch := NewMesheryControllersHelper(log, depCfg, nil, nil, nil, nil)
+	published := subscribeSystemEvents(t, mch)
+	mch.chartVersions = func(_, _ string) ([]string, error) {
+		close(entered)
+		<-release
+		return nil, errors.New("chart repository unavailable")
+	}
+
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		mch.AddCtxControllerHandlers(ctxA)
+	}()
+
+	select {
+	case <-entered:
+	case <-done:
+		t.Fatalf("chartVersions was never called; operatorError=%v", mch.GetOperatorError())
+	}
+	mch.RebindContextID(ctxA.ID, ctxB.ID)
+	close(release)
+	<-done
+
+	select {
+	case msg := <-published:
+		evt, ok := msg.(*events.Event)
+		if !ok {
+			t.Fatalf("published %T, want *events.Event", msg)
+		}
+		gotID, _ := evt.Metadata["k8sContextID"].(string)
+		if gotID != ctxB.ID {
+			t.Fatalf("chart-resolution error event k8sContextID = %q, want rebound %q", gotID, ctxB.ID)
+		}
+	default:
+		t.Fatal("expected chart-resolution error event")
+	}
+}
+
+func TestClearForeignControllerHandlers_AdoptsReboundInFlightContextID(t *testing.T) {
+	log, err := logger.New("test", logger.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	idA := core.Uuid(uuid.Must(uuid.NewV4()))
+	ctxA := K8sContext{
+		ID:                 "ctx-a",
+		Name:               "ctx-a",
+		ConnectionID:       "conn-1",
+		Server:             "https://cluster-a.example.invalid:6443",
+		KubernetesServerID: &idA,
+	}
+	ctxB := ctxA
+	ctxB.ID = "ctx-b"
+	ctxB.Name = "ctx-b"
+
+	stub := &stubController{status: controllers.Deployed}
+	mch := NewMesheryControllersHelper(log, NewOperatorDeploymentConfig(nil), nil, nil, nil, nil)
+	mch.ctxControllerHandlers = map[MesheryController]controllers.IMesheryController{MesheryOperator: stub}
+	mch.ctxControllerIdentity = newControllerHandlerIdentity(ctxA)
+	mch.attachedOperatorChartVersion = "v1.0.0"
+	mch.ctxOperatorStatus = controllers.Deployed
+	mch.inFlightControllerContextID = ctxA.ID
+
+	mch.RebindContextID(ctxA.ID, ctxB.ID)
+	mch.clearForeignControllerHandlers(ctxA)
+
+	if mch.GetControllerHandlersForEachContext() == nil {
+		t.Fatal("expected retained same-cluster handlers to be preserved after rebind")
+	}
+	if got := mch.getAttachedOperatorChartVersion(); got != "v1.0.0" {
+		t.Fatalf("attachedOperatorChartVersion = %q, want %q", got, "v1.0.0")
+	}
+	if got := mch.GetOperatorsStatusMap(); got != controllers.Deployed {
+		t.Fatalf("ctxOperatorStatus = %v, want %v", got, controllers.Deployed)
+	}
+}
+
+func TestReattachCallers_AdoptReboundContextID(t *testing.T) {
+	idA := core.Uuid(uuid.Must(uuid.NewV4()))
+	ctxA := K8sContext{
+		ID:                 "ctx-a",
+		Name:               "ctx-a",
+		ConnectionID:       "conn-1",
+		Server:             "https://cluster-a.example.invalid:6443",
+		KubernetesServerID: &idA,
+	}
+	ctxB := ctxA
+	ctxB.ID = "ctx-b"
+	ctxB.Name = "ctx-b"
+
+	t.Run("ReconcileOperatorChartVersion", func(t *testing.T) {
+		mch := newTestControllersHelper(t)
+		mch.SetMeshsyncDeploymentMode(connections.MeshsyncDeploymentModeOperator)
+		mch.SetControllersConfig(operatorVersionConfig("v1.0.52", connections.MeshsyncDeploymentModeOperator))
+		mch.attachedOperatorChartVersion = "v1.0.51"
+		mch.chartVersions = func(_, _ string) ([]string, error) {
+			return []string{"v1.0.52"}, nil
+		}
+
+		stub := &stubController{status: controllers.NotDeployed}
+		mch.reattachControllerHandlers = func(ctx K8sContext) {
+			mch.ownershipMu.Lock()
+			mch.inFlightControllerContextID = ctx.ID
+			mch.ownershipMu.Unlock()
+			mch.RebindContextID(ctxA.ID, ctxB.ID)
+			mch.ctrlMu.Lock()
+			mch.ownershipMu.Lock()
+			ctx.ID = mch.inFlightControllerContextID
+			mch.ctxControllerIdentity = newControllerHandlerIdentity(ctx)
+			mch.inFlightControllerContextID = ""
+			mch.ownershipMu.Unlock()
+			mch.ctxControllerHandlers = map[MesheryController]controllers.IMesheryController{MesheryOperator: stub}
+			mch.attachedOperatorChartVersion = "v1.0.52"
+			mch.ctrlMu.Unlock()
+			mch.setOperatorError(nil)
+			mch.setOperatorChartError(nil)
+		}
+
+		_, redeployed, err := mch.ReconcileOperatorChartVersion(ctxA, NewOperatorTracker(false))
+		if err != nil {
+			t.Fatalf("ReconcileOperatorChartVersion returned unexpected error: %v", err)
+		}
+		if !redeployed {
+			t.Fatal("expected ReconcileOperatorChartVersion to report redeployed=true")
+		}
+		if stub.deploys != 1 {
+			t.Fatalf("Deploy calls = %d, want 1", stub.deploys)
+		}
+	})
+
+	t.Run("SetOperatorDeployment", func(t *testing.T) {
+		mch := newTestControllersHelper(t)
+		mch.SetMeshsyncDeploymentMode(connections.MeshsyncDeploymentModeOperator)
+		mch.setOperatorChartError(ErrNoOperatorChartPublished(OperatorChartName, testChartRepo))
+
+		stub := &stubController{status: controllers.NotDeployed}
+		mch.reattachControllerHandlers = func(ctx K8sContext) {
+			mch.ownershipMu.Lock()
+			mch.inFlightControllerContextID = ctx.ID
+			mch.ownershipMu.Unlock()
+			mch.RebindContextID(ctxA.ID, ctxB.ID)
+			mch.ctrlMu.Lock()
+			mch.ownershipMu.Lock()
+			ctx.ID = mch.inFlightControllerContextID
+			mch.ctxControllerIdentity = newControllerHandlerIdentity(ctx)
+			mch.inFlightControllerContextID = ""
+			mch.ownershipMu.Unlock()
+			mch.ctxControllerHandlers = map[MesheryController]controllers.IMesheryController{MesheryOperator: stub}
+			mch.ctrlMu.Unlock()
+			mch.setOperatorError(nil)
+			mch.setOperatorChartError(nil)
+		}
+
+		if err := mch.SetOperatorDeployment(NewOperatorTracker(false), ctxA, true); err != nil {
+			t.Fatalf("SetOperatorDeployment returned unexpected error: %v", err)
+		}
+		if stub.deploys != 1 {
+			t.Fatalf("Deploy calls = %d, want 1", stub.deploys)
+		}
+	})
 }
 
 func TestRebindContextID_RebuildsSupervisedBrokerAfterRotation(t *testing.T) {
