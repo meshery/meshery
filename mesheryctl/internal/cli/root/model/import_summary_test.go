@@ -74,6 +74,16 @@ func TestImportModelSummary(t *testing.T) {
 	}
 }
 
+func TestImportModelJSONRejection(t *testing.T) {
+	ctx, out := setupModelImportTest(t)
+	httpmock.RegisterResponder("POST", ctx.BaseURL+"/api/registry/register",
+		httpmock.NewStringResponder(http.StatusBadRequest, "unsupported URL scheme"))
+	ModelCmd.SetArgs([]string{"import", "--file", "oci://example.com/model:v1", "--output-format", "json"})
+	err := ModelCmd.Execute()
+	require.ErrorContains(t, err, "unsupported URL scheme")
+	require.NotContains(t, out.String(), "totalErrCount")
+}
+
 func TestImportModelJSONSources(t *testing.T) {
 	dir, csv := t.TempDir(), t.TempDir()
 	file := filepath.Join(dir, "model.json")

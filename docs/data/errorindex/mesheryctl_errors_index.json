@@ -4774,7 +4774,8 @@
       },
       "numericCode": "1307",
       "severity": "alert",
-      "longDescription": "The registry could not register all submitted entities.",
+      "shortDescription": "Model registration failed for one or more entities",
+      "longDescription": "The registry could not register all submitted entities",
       "probableCause": [
         "One or more model definitions, components or relationships may be invalid."
       ],

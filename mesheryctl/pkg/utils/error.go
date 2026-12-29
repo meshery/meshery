@@ -789,8 +789,8 @@ func ErrModelRegistration(count int) error {
 		noun = "error"
 	}
 	return errors.New(ErrModelRegistrationCode, errors.Alert,
-		[]string{fmt.Sprintf("Model import reported %d registration %s", count, noun)},
-		[]string{"The registry could not register all submitted entities."},
+		[]string{"Model registration failed for one or more entities"},
+		[]string{"The registry could not register all submitted entities", fmt.Sprintf(" Model import reported %d registration %s", count, noun)},
 		[]string{"One or more model definitions, components or relationships may be invalid."},
 		[]string{"Review the failures in the JSON summary and correct the affected entities before retrying."})
 }

@@ -2527,8 +2527,8 @@
         "name": "ErrModelRegistrationCode",
         "code": "1307",
         "severity": "Alert",
-        "long_description": "The registry could not register all submitted entities.",
-        "short_description": "",
+        "long_description": "The registry could not register all submitted entities",
+        "short_description": "Model registration failed for one or more entities",
         "probable_cause": "One or more model definitions, components or relationships may be invalid.",
         "suggested_remediation": "Review the failures in the JSON summary and correct the affected entities before retrying."
       }
