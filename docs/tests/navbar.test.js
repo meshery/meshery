@@ -32,3 +32,87 @@ test('slash focuses search only for an unhandled shortcut', () => {
     assert.equal(pressSlash('BODY', { handled: true }).focused, false);
     assert.deepEqual(pressSlash('BODY'), { focused: true, prevented: true });
 });
+
+const mainSource = readFileSync(join(__dirname, '../static/js/main.js'), 'utf8');
+
+function setupPrimaryNav(isMobile) {
+    const classes = new Set();
+    const panel = {
+        id: 'main_navbar',
+        inert: false,
+        classList: {
+            contains: name => classes.has(name),
+            toggle(name, force) {
+                const active = force === undefined ? !classes.has(name) : force;
+                if (active) classes.add(name);
+                else classes.delete(name);
+                return active;
+            },
+            remove: name => classes.delete(name),
+        },
+        contains: element => element === panel,
+    };
+    const attributes = new Map();
+    const button = new EventTarget();
+    button.setAttribute = (name, value) => attributes.set(name, String(value));
+    button.contains = element => element === button;
+    let focused = false;
+    button.focus = () => { focused = true; };
+    const document = new EventTarget();
+    document.querySelector = selector => selector === '.nav-toggle-btn--main' ? button : null;
+    document.getElementById = id => id === panel.id ? panel : null;
+    const media = new EventTarget();
+    media.matches = isMobile;
+    const jQuery = () => ({ each() {} });
+    vm.runInNewContext(mainSource, {
+        $: jQuery, jQuery, document,
+        window: { matchMedia: () => media },
+        Clipboard: class { on() {} },
+    });
+    const clickOutside = () => document.dispatchEvent(new Event('click'));
+    return { panel, button, attributes, document, media, clickOutside, focused: () => focused };
+}
+
+test('collapsed mobile primary navigation is inert and reports its state', () => {
+    const { panel, button, attributes, clickOutside } = setupPrimaryNav(true);
+    assert.equal(attributes.get('aria-controls'), panel.id);
+    assert.equal(attributes.get('aria-expanded'), 'false');
+    assert.equal(panel.inert, true);
+    button.dispatchEvent(new Event('click'));
+    assert.equal(attributes.get('aria-expanded'), 'true');
+    assert.equal(panel.inert, false);
+    button.dispatchEvent(new Event('click'));
+    assert.equal(attributes.get('aria-expanded'), 'false');
+    assert.equal(panel.inert, true);
+    button.dispatchEvent(new Event('click'));
+    clickOutside();
+    assert.equal(attributes.get('aria-expanded'), 'false');
+    assert.equal(panel.inert, true);
+});
+
+test('Escape closes mobile primary navigation and returns focus to its toggle', () => {
+    const { panel, button, attributes, document, focused } = setupPrimaryNav(true);
+    button.dispatchEvent(new Event('click'));
+    const event = new Event('keydown');
+    event.key = 'Escape';
+    document.dispatchEvent(event);
+    assert.equal(attributes.get('aria-expanded'), 'false');
+    assert.equal(panel.inert, true);
+    assert.equal(focused(), true);
+});
+
+test('desktop links remain available when resizing from or to mobile', () => {
+    const { panel, button, attributes, media } = setupPrimaryNav(false);
+    assert.equal(panel.inert, false);
+    media.matches = true;
+    media.dispatchEvent(new Event('change'));
+    assert.equal(panel.inert, true);
+    button.dispatchEvent(new Event('click'));
+    media.matches = false;
+    media.dispatchEvent(new Event('change'));
+    assert.equal(panel.inert, false);
+    assert.equal(attributes.get('aria-expanded'), 'false');
+    media.matches = true;
+    media.dispatchEvent(new Event('change'));
+    assert.equal(panel.inert, true);
+});
