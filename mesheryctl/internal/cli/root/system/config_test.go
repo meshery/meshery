@@ -186,19 +186,39 @@ clusters:
 
 	endpoint := utils.NewTestHelper(t).BaseURL + "/api/system/kubernetes"
 	httpmock.RegisterResponder(http.MethodPost, endpoint+"/contexts", httpmock.NewStringResponder(http.StatusOK, `[{"name":"minikube"}]`))
-	const success = "A new Meshery connection has been created"
-	for _, status := range []int{http.StatusInternalServerError, http.StatusOK} {
-		t.Run(http.StatusText(status), func(t *testing.T) {
+	const registeredMsg = "Kubernetes context registered with Meshery."
+	const createdMsg = "A new Meshery connection has been created"
+	for _, test := range []struct {
+		name       string
+		status     int
+		body       string
+		registered bool
+		wantError  bool
+	}{
+		{name: "HTTP failure", status: http.StatusInternalServerError, body: `{}`, wantError: true},
+		{name: "registered", status: http.StatusOK, body: `{"registeredContexts":[{"name":"minikube","connectionId":"89323196-647a-45ec-a4ad-ef71cabace2c"}]}`, registered: true},
+		{name: "save failed", status: http.StatusOK, body: `{"registeredContexts":[{"name":"other"}],"erroredContexts":[{"name":"minikube"}]}`, wantError: true},
+		{name: "ignored", status: http.StatusOK, body: `{"ignoredContexts":[{"name":"minikube"}]}`, wantError: true},
+		{name: "already connected", status: http.StatusOK, body: `{"connectedContexts":[{"name":"minikube"}]}`},
+		{name: "missing outcome", status: http.StatusOK, body: `{"registeredContexts":[{"name":"other"}]}`},
+		{name: "invalid JSON", status: http.StatusOK, body: `not-json`},
+	} {
+		t.Run(test.name, func(t *testing.T) {
 			log := utils.SetupMeshkitLoggerTesting(t, false)
-			httpmock.RegisterResponder(http.MethodPost, endpoint, httpmock.NewStringResponder(status, "{}"))
+			httpmock.RegisterResponder(http.MethodPost, endpoint, httpmock.NewStringResponder(test.status, test.body))
+			before := httpmock.GetCallCountInfo()["POST "+endpoint]
 			err := minikubeConfigCmd.RunE(minikubeConfigCmd, nil)
-			assert.Equal(t, 1, httpmock.GetCallCountInfo()["POST "+endpoint])
-			if status == http.StatusOK {
-				require.NoError(t, err)
-				assert.Contains(t, log.String(), success)
-			} else {
+			assert.Equal(t, before+1, httpmock.GetCallCountInfo()["POST "+endpoint])
+			if test.wantError {
 				require.Error(t, err)
-				assert.NotContains(t, log.String(), success)
+			} else {
+				require.NoError(t, err)
+			}
+			assert.NotContains(t, log.String(), createdMsg)
+			if test.registered {
+				assert.Contains(t, log.String(), registeredMsg)
+			} else {
+				assert.NotContains(t, log.String(), registeredMsg)
 			}
 		})
 	}
