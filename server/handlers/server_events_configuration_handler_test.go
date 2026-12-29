@@ -120,7 +120,8 @@ func TestServerEventConfiguration_SetsAndGetsLevel(t *testing.T) {
 		h := &Handler{log: newTestLogger(t)}
 		h.log.SetLevel(logrus.InfoLevel)
 
-		body := `{"eventLogLevel":"` + strings.Repeat("a", maxServerEventConfigurationPayloadSize) + `"}`
+		base := `{"eventLogLevel":"debug"}`
+		body := base + strings.Repeat(" ", maxServerEventConfigurationPayloadSize-len(base)+1)
 		req := httptest.NewRequest(http.MethodPut, "/api/system/event/level", strings.NewReader(body))
 		rec := httptest.NewRecorder()
 		h.ServerEventConfigurationHandler(rec, req, nil, nil, nil)
