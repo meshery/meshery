@@ -1,3 +1,4 @@
+import { useCallback } from 'react';
 import { ctxUrl } from '../utils/multi-ctx';
 import { useGetUsersForOrgQuery as useSchemasGetUsersForOrgQuery } from '@meshery/schemas/mesheryApi';
 import { api, mesheryApiPath } from './index';
@@ -249,11 +250,13 @@ export const userApi = api
       // Hand-written since @meshery/schemas 1.3.25: the teams endpoints were
       // reclassified as cloud-only in the schemas spec (meshery/schemas#1015),
       // which removed getTeams from the generated mesheryApi surface. Meshery
-      // Server still proxies the endpoint for providers that serve it, so the
-      // query lives here now, mirroring the generated hook's argument shape.
+      // Server serves no /api/identity/orgs/{orgId}/teams route; it proxies the
+      // provider's endpoint under /api/extensions, as for the other team calls
+      // below, so the query lives here now, mirroring the generated hook's
+      // argument shape.
       getTeams: builder.query({
         query: (queryArg) => ({
-          url: `/api/identity/orgs/${queryArg.orgId}/teams`,
+          url: mesheryApiPath(`extensions/api/identity/orgs/${queryArg.orgId}/teams`),
           params: {
             search: queryArg.search,
             order: queryArg.order,
@@ -360,17 +363,23 @@ export const useGetTeamsQuery = (queryArg, options) =>
 export const useLazyGetTeamsQuery = () => {
   const [trigger, result, lastPromiseInfo] = userApi.endpoints.getTeams.useLazyQuery();
 
-  const wrappedTrigger = (queryArg, preferCacheValue) =>
-    trigger(
-      {
-        orgId: queryArg?.orgId,
-        search: queryArg?.search,
-        order: queryArg?.order,
-        page: queryArg?.page?.toString(),
-        pagesize: queryArg?.pagesize?.toString(),
-      },
-      preferCacheValue,
-    );
+  // Keep the trigger's identity across renders: Sistent's team search field
+  // rebuilds its debounced search from it and runs an empty search whenever it
+  // changes, which would replace each search's results with the unfiltered list.
+  const wrappedTrigger = useCallback(
+    (queryArg, preferCacheValue?: boolean) =>
+      trigger(
+        {
+          orgId: queryArg?.orgId,
+          search: queryArg?.search,
+          order: queryArg?.order,
+          page: queryArg?.page?.toString(),
+          pagesize: queryArg?.pagesize?.toString(),
+        },
+        preferCacheValue,
+      ),
+    [trigger],
+  );
 
   return [wrappedTrigger, result, lastPromiseInfo] as const;
 };

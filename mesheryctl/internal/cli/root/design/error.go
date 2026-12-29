@@ -42,6 +42,7 @@ const (
 	ErrDesignInvalidSelectionCode     = "mesheryctl-1282"
 	ErrCloneDesignCode                = "mesheryctl-1297"
 	ErrDesignValidationFailedCode     = "mesheryctl-1302"
+	ErrDesignAnalysisFindingsCode     = "mesheryctl-1307"
 )
 
 const (
@@ -242,4 +243,12 @@ func designDeployRequestError(err error, skipValidation bool) error {
 		return ErrDesignValidationFailed(err)
 	}
 	return err
+}
+
+func ErrDesignAnalysisFindings(count int) error {
+	return errors.New(ErrDesignAnalysisFindingsCode, errors.Alert,
+		[]string{"Design security analysis reported findings"},
+		[]string{fmt.Sprintf("Security analysis reported %d finding(s)", count)},
+		[]string{"One or more components or evaluated relationships in the design matched a pre-deploy security rule"},
+		[]string{"Review the reported findings and remediations, update the design, and re-run `mesheryctl design analyze -f <design>`"})
 }

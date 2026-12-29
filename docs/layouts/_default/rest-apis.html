@@ -723,6 +723,11 @@ document.addEventListener("DOMContentLoaded", function () {
     return window.location.hash.replace(/^#/, "");
   }
 
+  function hasEndpointHash() {
+    var targetId = getTargetFromHash();
+    return isOperationTarget(targetId) || Boolean(findNestedTarget(targetId));
+  }
+
   function setSubgroupOpen(subgroup, isOpen) {
     if (!subgroup) {
       return;
@@ -1023,7 +1028,7 @@ document.addEventListener("DOMContentLoaded", function () {
           scroll: false
         });
       } else {
-        clearActive();
+        clearActive({ clearHash: options.updateHash === true });
       }
     }
   }
@@ -1098,7 +1103,8 @@ document.addEventListener("DOMContentLoaded", function () {
 
   tagButtons.forEach(function (button) {
     button.addEventListener("click", function () {
-      setActiveTag(button.dataset.tagFilter, { updateHash: false });
+      // Keep an existing endpoint permalink in sync without changing unrelated anchors.
+      setActiveTag(button.dataset.tagFilter, { updateHash: hasEndpointHash() });
     });
   });
 
@@ -1107,7 +1113,7 @@ document.addEventListener("DOMContentLoaded", function () {
     searchInput.addEventListener("input", function () {
       window.clearTimeout(searchTimeout);
       searchTimeout = window.setTimeout(function () {
-        applyFilter({ updateHash: false });
+        applyFilter({ updateHash: hasEndpointHash() });
       }, 250);
     });
   }

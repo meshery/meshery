@@ -581,6 +581,16 @@ describe('user endpoints', () => {
     expect(req.url).toContain('filter=role%3Dadmin');
   });
 
+  it('getTeams GETs the extensions teams URL', async () => {
+    fetchMock.mockResolvedValue(okResponse({ teams: [] }));
+    const { api, store } = await setupStore();
+    await store.dispatch(api.endpoints.getTeams.initiate({ orgId: 'org-1', search: 'ops' }));
+    const req = fetchMock.mock.calls[0][0] as Request;
+    expect(req.method).toBe('GET');
+    expect(new URL(req.url).pathname).toBe('/api/extensions/api/identity/orgs/org-1/teams');
+    expect(req.url).toContain('search=ops');
+  });
+
   it('removeUserFromTeam DELETEs the extensions team-user URL', async () => {
     fetchMock.mockResolvedValue(okResponse({}));
     const { api, store } = await setupStore();
@@ -683,6 +693,23 @@ describe('user endpoints', () => {
       React.createElement(Provider, { store, children });
     renderHook(() => userMod.useGetUserByIdQuery('id-1', { skip: true }), { wrapper });
     expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('useLazyGetTeamsQuery returns the same trigger on every render', async () => {
+    // Sistent's team search re-runs an empty search whenever this trigger
+    // changes, so a new one per render replaces every search's results.
+    const { renderHook } = await import('@testing-library/react');
+    const React = await import('react');
+    const { Provider } = await import('react-redux');
+    const { store, userMod } = await setupStore();
+    fetchMock.mockResolvedValue(okResponse({ teams: [] }));
+
+    const wrapper = ({ children }: { children: React.ReactNode }) =>
+      React.createElement(Provider, { store, children });
+    const { result, rerender } = renderHook(() => userMod.useLazyGetTeamsQuery(), { wrapper });
+    const [firstTrigger] = result.current;
+    rerender();
+    expect(result.current[0]).toBe(firstTrigger);
   });
 
   it('getProviderCapabilities helper delegates to initiateQuery against userApi.endpoints.getProviderCapabilities', async () => {
