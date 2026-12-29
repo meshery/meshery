@@ -16,6 +16,7 @@ package design
 
 import (
 	"bytes"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -179,6 +180,9 @@ func renderAnalysisReport(out io.Writer, format string, report security.Report) 
 }
 
 func ensureSingleYAMLDocument(raw []byte) error {
+	if json.Valid(raw) {
+		return nil
+	}
 	dec := yaml.NewDecoder(bytes.NewReader(raw))
 	var first yaml.Node
 	if err := dec.Decode(&first); err != nil {

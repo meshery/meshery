@@ -205,6 +205,50 @@ func TestDesignAnalyzeWildcardFindings(t *testing.T) {
 	})
 }
 
+func TestDesignAnalyzeAcceptsValidJSONInvalidForYAML(t *testing.T) {
+	const escapedJSONDesign = `{
+  "id": "11111111-1111-4111-8111-111111111111",
+  "name": "a\/b \ud83d\ude00",
+  "schemaVersion": "designs.meshery.io/v1beta3",
+  "version": "0.0.1",
+  "components": [
+    {
+      "id": "22222222-2222-4222-8222-222222222222",
+      "schemaVersion": "components.meshery.io/v1beta1",
+      "version": "v1.0.0",
+      "displayName": "pod-reader",
+      "component": {
+        "kind": "Role",
+        "version": "rbac.authorization.k8s.io/v1"
+      },
+      "metadata": {},
+      "configuration": {
+        "metadata": {
+          "name": "pod-reader",
+          "namespace": "default"
+        },
+        "rules": [
+          {
+            "apiGroups": [""],
+            "resources": ["pods"],
+            "verbs": ["get", "list"]
+          }
+        ]
+      }
+    }
+  ],
+  "relationships": []
+}`
+	path := writeTempDesign(t, "escaped.json", escapedJSONDesign)
+
+	out, err := runAnalyzeCmd(t, path, "json")
+	require.NoError(t, err)
+	var report security.Report
+	require.NoError(t, json.Unmarshal([]byte(out), &report))
+	assert.Equal(t, "a/b 😀", report.DesignName)
+	assert.Empty(t, report.Findings)
+}
+
 func TestDesignAnalyzeCleanDesign(t *testing.T) {
 	path := writeTempDesign(t, "clean.yaml", cleanDesignYAML)
 
@@ -252,10 +296,10 @@ func TestDesignAnalyzeRejectsInvalidInputs(t *testing.T) {
 			wantErr: ErrInvalidDesignFile(errors.New("design file is empty")),
 		},
 		{
-			name:     "invalid yaml",
-			content:  "components: [unterminated",
-			format:   "table",
-			wantCode: ErrParseDesignFileCode,
+			name:    "invalid yaml",
+			content: "components: [unterminated",
+			format:  "table",
+			wantErr: ErrParseDesignFile(errors.New("yaml: line 1: did not find expected ',' or ']'")),
 		},
 		{
 			name:    "zero components",
@@ -289,16 +333,16 @@ components:
 			wantErr: ErrInvalidDesignFile(errors.New("design contains no components; expected a Meshery design file with at least one component")),
 		},
 		{
-			name:     "multiple yaml documents",
-			content:  cleanDesignYAML + "\n---\n" + wildcardDesignYAML,
-			format:   "table",
-			wantCode: ErrParseDesignFileCode,
+			name:    "multiple yaml documents",
+			content: cleanDesignYAML + "\n---\n" + wildcardDesignYAML,
+			format:  "table",
+			wantErr: ErrParseDesignFile(errors.New("multiple YAML documents are not supported; provide a single Meshery design document")),
 		},
 		{
-			name:     "trailing invalid yaml after document separator",
-			content:  cleanDesignYAML + "\n---\ncomponents: [unterminated\n",
-			format:   "table",
-			wantCode: ErrParseDesignFileCode,
+			name:    "trailing invalid yaml after document separator",
+			content: cleanDesignYAML + "\n---\ncomponents: [unterminated\n",
+			format:  "table",
+			wantErr: ErrParseDesignFile(errors.New("unexpected trailing YAML content: yaml: line 24: did not find expected ',' or ']'")),
 		},
 		{
 			name: "raw kubernetes manifest",
