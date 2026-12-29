@@ -1320,7 +1320,7 @@ func TestReplacementConnectionDecisionUsesLiveState(t *testing.T) {
 
 func TestModeSwitchToEmbeddedStopsBrokerSupervisorAndPreventsHijack(t *testing.T) {
 	mch, broker, dialer := supervisedConnection(t)
-	if err := mch.dbHandler.DB.AutoMigrate(&SystemSetting{}); err != nil {
+	if err := mch.dbHandler.AutoMigrate(&SystemSetting{}); err != nil {
 		t.Fatalf("failed to migrate system_settings: %v", err)
 	}
 
