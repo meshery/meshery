@@ -84,8 +84,9 @@ The dashboard library remains available for browsing while pin edits are disable
   excludes the entire affected series from charts and stat calculations,
   including any float samples in that series. When a successful result has no
   samples from float-only series, the notice replaces the empty-result message.
-  Only displayed series contribute timestamps to the chart, so an excluded
-  series sampled at a different interval cannot introduce gaps in a float curve.
+  The chart builds its time axis from the timestamps of the displayed
+  float-only series. Line and area charts leave a gap when a displayed
+  series has a missing or non-finite value at one of those timestamps.
 - Meshery skips hidden Prometheus queries and keeps visible queries in their
   saved order. Boards with more than 200 visible queries load in batches.
   A panel stays on the dashboard even when all its queries are hidden.
