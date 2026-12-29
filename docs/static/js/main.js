@@ -199,5 +199,11 @@ if (toggleBtnMainNav && mainNavbar) {
         }
     });
 
-    mobileNav.addEventListener("change", () => setMainNavOpen(false));
+    mobileNav.addEventListener("change", () => {
+        const restoreFocus = mobileNav.matches && mainNavbar.contains(document.activeElement);
+        setMainNavOpen(false);
+        if (restoreFocus) {
+            toggleBtnMainNav.focus();
+        }
+    });
 }
