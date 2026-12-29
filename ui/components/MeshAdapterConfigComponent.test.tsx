@@ -511,6 +511,7 @@ describe('MeshAdapterConfigComponent - Adapter Configuration & Partial Save', ()
       status: 503,
       data: { error: 'service unavailable' },
     };
+
     manageAdapterMutator.mockReturnValue({
       unwrap: () => Promise.reject(err),
     });
@@ -532,7 +533,6 @@ describe('MeshAdapterConfigComponent - Adapter Configuration & Partial Save', ()
     expect(screen.queryByTestId('adapter-chip-localhost:10012')).not.toBeInTheDocument();
   });
 });
-
 describe('MeshAdapterConfigComponent - Adapter Deployment', () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -611,21 +611,79 @@ describe('MeshAdapterConfigComponent - Adapter Deployment', () => {
     expect(refetchAdapters).toHaveBeenCalledTimes(1);
     expect(urlOptions.queryByRole('option', { name: removedUrl })).not.toBeInTheDocument();
     expect(urlOptions.getByRole('option', { name: 'localhost:10001' })).toBeInTheDocument();
+    expect(screen.getByTestId('select-input-Mesh Adapter URL')).toHaveValue('');
+  });
+
+  it('queues another adapter refresh when a refresh is already pending', async () => {
+    let resolveFirstRefresh!: (value: typeof defaultAdapters) => void;
+
+    refetchAdapters
+      .mockImplementationOnce(
+        () =>
+          new Promise<typeof defaultAdapters>((resolve) => {
+            resolveFirstRefresh = resolve;
+          }),
+      )
+      .mockResolvedValueOnce(defaultAdapters);
+
+    const user = userEvent.setup();
+    render(<MeshAdapterConfigComponent />);
+
+    const port = document.querySelector('#deployPort') as HTMLInputElement;
+    port.after(document.createElement('label'));
+
+    fireEvent.change(screen.getByTestId('select-input-Available Adapters'), {
+      target: { value: 'meshery-istio' },
+    });
+
+    fireEvent.change(port, {
+      target: { value: '10002' },
+    });
+
+    await user.click(screen.getByTestId('adapter-deploy-button'));
+
+    await act(async () => {
+      const [callback] = changeAdapterStateMock.mock.calls[0];
+      callback({ adapterStatus: 'PROCESSING' }, null);
+    });
+
+    expect(refetchAdapters).toHaveBeenCalledTimes(1);
+
+    await user.click(screen.getByTestId('adapter-deploy-button'));
+
+    await act(async () => {
+      const [callback] = changeAdapterStateMock.mock.calls[1];
+      callback({ adapterStatus: 'PROCESSING' }, null);
+    });
+
+    // The second refresh is queued, not started concurrently.
+    expect(refetchAdapters).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      resolveFirstRefresh(defaultAdapters);
+    });
+
+    // The queued refresh starts after the first one finishes.
+    expect(refetchAdapters).toHaveBeenCalledTimes(2);
   });
 
   it('keeps the adapter state when Deploy is clicked without a port', async () => {
     const user = userEvent.setup();
     render(<MeshAdapterConfigComponent />);
+
     const badgeColor = () =>
       within(screen.getByTestId('adapter-chip-localhost:10000')).getByTestId('adapter-badge')
         .dataset.color;
+
     const port = document.querySelector('#deployPort') as HTMLInputElement;
-    // The component animates the label that the mocked TextField does not render.
     port.after(document.createElement('label'));
+
     fireEvent.change(screen.getByTestId('select-input-Available Adapters'), {
       target: { value: 'ISTIO' },
     });
+
     fireEvent.change(port, { target: { value: '' } });
+
     const colorBeforeDeploy = badgeColor();
     expect(colorBeforeDeploy).toBeTruthy();
 

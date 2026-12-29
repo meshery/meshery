@@ -71,6 +71,8 @@ const MeshAdapterConfigComponent = () => {
   const labelRef = useRef(null);
   const modalRef = useRef<PromptRef>(null);
   const isDeletingRef = useRef(false);
+  const isRefreshingAdaptersRef = useRef(false);
+  const refreshAdaptersAgainRef = useRef(false);
   const { meshAdapters: globalAdapters, meshAdaptersts: meshAdapterStates } = useSelector(
     (state) => state.adapter,
   );
@@ -86,6 +88,23 @@ const MeshAdapterConfigComponent = () => {
   const { notify } = useNotification();
 
   const { data: adapters, refetch: refetchAdapters } = useGetAdaptersQuery();
+  const refreshAdapterURLs = async () => {
+    if (isRefreshingAdaptersRef.current) {
+      refreshAdaptersAgainRef.current = true;
+      return;
+    }
+
+    isRefreshingAdaptersRef.current = true;
+
+    try {
+      do {
+        refreshAdaptersAgainRef.current = false;
+        await refetchAdapters();
+      } while (refreshAdaptersAgainRef.current);
+    } finally {
+      isRefreshingAdaptersRef.current = false;
+    }
+  };
   const { data: availableAdaptersData } = useGetAvailableAdaptersQuery();
   const [pingAdapter] = useLazyPingAdapterQuery();
   const [manageAdapter] = useManageAdapterMutation();
@@ -365,7 +384,7 @@ const MeshAdapterConfigComponent = () => {
         ...prevState,
         [adapterLabel]: STATUS.DEPLOYED,
       }));
-      void refetchAdapters();
+      void refreshAdapterURLs();
       notify({
         message: 'Adapter ' + response.adapterStatus.toLowerCase(),
         event_type: EVENT_TYPES.SUCCESS,
@@ -444,7 +463,8 @@ const MeshAdapterConfigComponent = () => {
         ...prevState,
         [adapterLabel]: STATUS.UNDEPLOYED,
       }));
-      void refetchAdapters();
+      setMeshLocationURL('');
+      void refreshAdapterURLs();
     }, variables);
   };
 
