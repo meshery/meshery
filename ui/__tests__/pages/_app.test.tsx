@@ -12,6 +12,7 @@ const {
   mockFetchUserPref,
   mockFetchSystemSync,
   mockFetchKubernetesContexts,
+  mockAbilityUpdate,
 } = vi.hoisted(() => ({
   subscribeToControllersStatusMock: vi.fn(),
   mockRouterPush: vi.fn(),
@@ -22,6 +23,7 @@ const {
   mockFetchUserPref: vi.fn(() => ({ unwrap: () => Promise.resolve({}) })),
   mockFetchSystemSync: vi.fn(() => ({ unwrap: () => Promise.resolve(null) })),
   mockFetchKubernetesContexts: vi.fn(() => ({ unwrap: () => Promise.resolve({ contexts: [] }) })),
+  mockAbilityUpdate: vi.fn(),
 }));
 
 vi.mock('lib/controllersStatusSubscription', () => ({
@@ -137,7 +139,7 @@ vi.mock('../../api/meshmodel', () => ({
 }));
 
 vi.mock('../../utils/can', () => ({
-  ability: { can: () => true, update: vi.fn() },
+  ability: { can: () => true, update: mockAbilityUpdate },
 }));
 
 vi.mock('@/utils/context/dynamicContext', () => ({
@@ -439,6 +441,7 @@ describe('MesheryApp controller-status SSE lifecycle', () => {
   });
 
   it('hydrates the server-selected organization and keys when sessionStorage throws SecurityError', async () => {
+    mockAbilityUpdate.mockClear();
     const originalDescriptor = Object.getOwnPropertyDescriptor(window, 'sessionStorage');
     const orgA = { id: 'org-a', name: 'Org A' };
     const orgB = { id: 'org-b', name: 'Org B' };
@@ -482,6 +485,9 @@ describe('MesheryApp controller-status SSE lifecycle', () => {
       expect(mockFetchUserPref).toHaveBeenCalled();
       expect(mockFetchUserKeys).toHaveBeenCalledWith({ orgId: 'org-b' });
       expect(store.getState().ui.keys).toEqual(orgBKeys);
+      expect(mockAbilityUpdate).toHaveBeenCalledWith([
+        { action: 'key-b', subject: 'view' },
+      ]);
     } finally {
       if (originalDescriptor) {
         Object.defineProperty(window, 'sessionStorage', originalDescriptor);

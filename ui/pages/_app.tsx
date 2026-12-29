@@ -408,26 +408,31 @@ export const MesheryApp = ({ Component, pageProps, relayEnvironment, emotionCach
     [dispatch],
   );
 
-  const updateAbility = useCallback(() => {
+  const updateAbility = useCallback((keys = state.keys) => {
     ability.update(
-      state.keys?.map((key) => ({ action: key.id, subject: _.lowerCase(key.function) })),
+      keys?.map((key) => ({ action: key.id, subject: _.lowerCase(key.function) })),
     );
     setState((prevState) => ({ ...prevState, abilityUpdated: true }));
-  }, [state.keys]);
+  }, []);
 
   const loadAbility = useCallback(
     async (orgID, reFetchKeys) => {
       const storedKeys = getSessionStorageItem('keys');
       if (storedKeys !== null && !reFetchKeys && storedKeys !== 'undefined') {
-        setState((prevState) => ({ ...prevState, keys: JSON.parse(storedKeys) }));
-        updateAbility();
+        try {
+          const parsedKeys = JSON.parse(storedKeys);
+          setState((prevState) => ({ ...prevState, keys: parsedKeys }));
+          updateAbility(parsedKeys);
+        } catch (err) {
+          console.log('There was an error parsing stored user keys:', err);
+        }
       } else {
         try {
           const result = await fetchUserKeys({ orgId: orgID }).unwrap();
           if (result) {
             setState((prevState) => ({ ...prevState, keys: result.keys }));
             dispatch(setKeys({ keys: result.keys }));
-            updateAbility();
+            updateAbility(result.keys);
           }
         } catch (err) {
           console.log('There was an error fetching user keys:', err);
