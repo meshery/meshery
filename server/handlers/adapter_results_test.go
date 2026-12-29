@@ -485,8 +485,11 @@ func TestAdapterResultWithMissingSubscriptionAck(t *testing.T) {
 	adapter := newResultAdapter(meshes.EventType_INFO, "done")
 	started := make(chan struct{})
 	release := make(chan struct{})
-	adapter.onStream = func(_ int, _ func()) {
-		close(started)
+	defer close(release)
+	adapter.onStream = func(n int, _ func()) {
+		if n == 1 {
+			close(started)
+		}
 		<-release
 	}
 	location, stop := adapter.serve(t, "127.0.0.1:0")
@@ -513,7 +516,6 @@ func TestAdapterResultWithMissingSubscriptionAck(t *testing.T) {
 	if got := adapter.acceptedCount(); got != 0 {
 		t.Fatalf("adapter accepted %d operations, want 0", got)
 	}
-	close(release)
 }
 
 // TestAdapterResultAfterReconnect verifies that a late confirmation of a lost
