@@ -1,3 +1,4 @@
+import { isSoftDeleted } from '../../utils/isSoftDeleted';
 import {
   useGetEventsOfWorkspaceQuery,
   useAssignDesignToWorkspaceMutation,
@@ -71,7 +72,7 @@ const MesheryWorkspaceCard = ({
   const isAssignViewsAllowed = useHasPermission(Keys.KanvasAssignViewsToWorkspace);
   const isRemoveViewsAllowed = useHasPermission(Keys.KanvasUnassignViewsFromWorkspace);
   const isViewAllowed = isAssignViewsAllowed || isRemoveViewsAllowed;
-  const deleted = workspaceDetails.deletedAt.Valid;
+  const deleted = isSoftDeleted(workspaceDetails.deletedAt);
 
   const { data: teamsOfWorkspace } = useGetTeamsOfWorkspaceQuery(
     {
