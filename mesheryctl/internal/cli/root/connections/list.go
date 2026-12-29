@@ -144,12 +144,14 @@ mesheryctl connection list --output-format yaml --page 2 --pagesize 5
 	},
 }
 
-// trimFilterValues trims each value and drops the blank ones.
+// trimFilterValues splits on commas, trims each part, and drops blank ones.
 func trimFilterValues(values []string) []string {
 	trimmed := make([]string, 0, len(values))
 	for _, value := range values {
-		if value = strings.TrimSpace(value); value != "" {
-			trimmed = append(trimmed, value)
+		for _, part := range strings.Split(value, ",") {
+			if part = strings.TrimSpace(part); part != "" {
+				trimmed = append(trimmed, part)
+			}
 		}
 	}
 	return trimmed
