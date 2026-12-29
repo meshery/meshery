@@ -51,7 +51,7 @@ describe('useImportDesignQueryAction', () => {
     );
   });
 
-  it('does NOT open when permission denied but still strips action', () => {
+  it('preserves the import action while permission denied', () => {
     mockRouter.query = { action: 'import' };
     const openImportModal = vi.fn();
 
@@ -63,6 +63,30 @@ describe('useImportDesignQueryAction', () => {
     );
 
     expect(openImportModal).not.toHaveBeenCalled();
+    expect(mockRouter.replace).not.toHaveBeenCalled();
+  });
+
+  it('opens and strips the import action after permission becomes available', () => {
+    mockRouter.query = { action: 'import' };
+    const openImportModal = vi.fn();
+
+    const { rerender } = renderHook(
+      ({ canImport }) =>
+        useImportDesignQueryAction({
+          canImport,
+          openImportModal,
+        }),
+      {
+        initialProps: { canImport: false },
+      },
+    );
+
+    expect(openImportModal).not.toHaveBeenCalled();
+    expect(mockRouter.replace).not.toHaveBeenCalled();
+
+    rerender({ canImport: true });
+
+    expect(openImportModal).toHaveBeenCalledTimes(1);
     expect(mockRouter.replace).toHaveBeenCalledTimes(1);
     expect(mockRouter.replace).toHaveBeenCalledWith(
       {

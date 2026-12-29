@@ -32,11 +32,13 @@ export function useImportDesignQueryAction({
       return;
     }
 
+    if (!canImport) {
+      return;
+    }
+
     if (!modalOpenedRef.current) {
       modalOpenedRef.current = true;
-      if (canImport) {
-        openImportModal();
-      }
+      openImportModal();
     }
 
     if (lastReplacedQueryRef.current === router.query) {
