@@ -38,6 +38,8 @@ import (
 	kubeerror "k8s.io/apimachinery/pkg/api/errors"
 	meta "k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/client-go/restmapper"
 
 	patternHelpers "github.com/meshery/meshkit/models/patterns"
@@ -78,7 +80,7 @@ func (h *Handler) PatternFileHandler(
 
 	patternFileByte = []byte(payload.PatternFile)
 
-	queryParams, err := extractBoolQueryParams(r, "dryRun", "skipCRD", "verify", "upgrade", "wait")
+	queryParams, err := extractBoolQueryParams(r, "dryRun", "skipCRD", "verify", "upgrade", "wait", "perContextDependencies")
 	if err != nil {
 		h.log.Error(err)
 		writeMeshkitError(rw, err, http.StatusBadRequest)
@@ -91,6 +93,9 @@ func (h *Handler) PatternFileHandler(
 	// wait is opt-in and off by default: without it deploy/undeploy succeed
 	// when the API server accepts each component, as before.
 	waitForReady := queryParams["wait"]
+	// perContextDependencies is opt-in and off by default: without it a
+	// dependency failure on one cluster withholds dependents on every cluster.
+	perContextDependencies := queryParams["perContextDependencies"]
 	waitTimeout, err := extractWaitTimeout(r, waitForReady)
 	if err != nil {
 		h.log.Error(err)
@@ -181,6 +186,7 @@ func (h *Handler) PatternFileHandler(
 		UpgradeExistingRelease: upgradeExistingRelease,
 		WaitForReady:           waitForReady,
 		WaitTimeout:            waitTimeout,
+		PerContextDependencies: perContextDependencies,
 		SkipPrintLogs:          viper.GetBool("DEBUG"),
 		Registry:               h.registryManager,
 		EventBroadcaster:       h.config.EventBroadcaster,
@@ -254,12 +260,14 @@ func _processPattern(opts *patterncore.ProcessPatternOptions) (map[string]interf
 	}
 
 	var ctxToconfig = make(map[string]string)
+	contextIDs := make([]string, 0, len(k8scontexts))
 	for _, ctx := range k8scontexts {
 		cfg, err := ctx.GenerateKubeConfig()
 		if err != nil {
 			return nil, ErrInvalidKubeConfig(fmt.Errorf("failed to find Kubernetes config"), "_processPattern couldn't find a valid Kubernetes config")
 		}
 		ctxToconfig[ctx.ID] = string(cfg)
+		contextIDs = append(contextIDs, ctx.ID)
 	}
 
 	internal := func(mk8scontext []models.K8sContext) (map[string]interface{}, error) {
@@ -280,6 +288,7 @@ func _processPattern(opts *patterncore.ProcessPatternOptions) (map[string]interf
 			upgradeExistingRelease: opts.UpgradeExistingRelease,
 			waitForReady:           opts.WaitForReady,
 			waitTimeout:            opts.WaitTimeout,
+			perContextDependencies: opts.PerContextDependencies,
 			ctxTokubeconfig:        ctxToconfig,
 			accumulatedMsgs:        []string{},
 			err:                    nil,
@@ -309,8 +318,17 @@ func _processPattern(opts *patterncore.ProcessPatternOptions) (map[string]interf
 				// earlier components have already been applied.
 				chain.Add(sap.rejectAdapterComponentsForWaitStage())
 			}
+			if opts.PerContextDependencies {
+				// Reject adapter-provisioned components before anything
+				// is provisioned because adapter outcomes cannot reliably
+				// be attributed to each selected context.
+				chain.Add(sap.rejectAdapterComponentsForPerContextDependenciesStage())
+			}
 			chain.
-				Add(stages.Provision(sip, sap, sap.log))
+				Add(stages.ProvisionWithOptions(sip, sap, sap.log, stages.ProvisionOptions{
+					PerContextDependencies: opts.PerContextDependencies,
+					ContextIDs:             contextIDs,
+				}))
 			// Removed Persist stage
 			// Add(stages.Persist(sip, sap, sap.log))
 		}
@@ -381,6 +399,7 @@ type serviceActionProvider struct {
 	upgradeExistingRelease bool
 	waitForReady           bool
 	waitTimeout            time.Duration
+	perContextDependencies bool
 	skipPrintLogs          bool
 	accumulatedMsgs        []string
 	err                    error
@@ -442,11 +461,12 @@ func (sap *serviceActionProvider) Mutate(p *pattern.PatternFile) {
 }
 
 // DryRun executes server-side dry-run validation of the specified components across all target Kubernetes contexts.
-// It pre-scans declared namespaces in the design to handle dependencies and initializes discovery RESTMappers per cluster.
+// It pre-scans declared namespaces and kinds in the design to handle dependencies and initializes discovery RESTMappers per cluster.
 // Returns ComponentName -> ContextID -> Response.
 func (sap *serviceActionProvider) DryRun(comps []*component.ComponentDefinition) (resp map[string]map[string]patterncore.DryRunResponseWrapper, err error) {
-	// 1. Scan all components in the design/pattern and collect declared namespaces
+	// 1. Scan all components in the design/pattern and collect declared namespaces and kinds
 	declaredNamespaces := collectDeclaredNamespaces(comps)
+	declaredKinds := collectDeclaredKinds(comps)
 
 	// 2. Initialize meshkube.Client and DiscoveryRESTMapper ONCE per target cluster before looping over components
 	type clusterContext struct {
@@ -475,7 +495,11 @@ func (sap *serviceActionProvider) DryRun(comps []*component.ComponentDefinition)
 	// 3. Loop over components and dry-run them across initialized clusters
 	for _, cmp := range comps {
 		for ctxID, cluster := range clusters {
-			dResp, err := dryRunComponent(cluster.client, cmp, sap.opIsDelete, cluster.mapper, declaredNamespaces)
+			dResp, err := dryRunComponent(cluster.client, cmp, sap.opIsDelete, k8s.DryRunOptions{
+				RESTMapper:         cluster.mapper,
+				DeclaredNamespaces: declaredNamespaces,
+				DeclaredKinds:      declaredKinds,
+			})
 			if err != nil {
 				return resp, err
 			}
@@ -505,6 +529,29 @@ func collectDeclaredNamespaces(comps []*component.ComponentDefinition) map[strin
 	return declaredNamespaces
 }
 
+// collectDeclaredKinds returns the kinds, in each version served, that the custom resource definitions of the design
+// add to the cluster on deploy.
+func collectDeclaredKinds(comps []*component.ComponentDefinition) map[schema.GroupVersionKind]bool {
+	declaredKinds := make(map[schema.GroupVersionKind]bool)
+	for _, cmp := range comps {
+		if cmp == nil || cmp.Component.Kind != "CustomResourceDefinition" {
+			continue
+		}
+		group, _, _ := unstructured.NestedString(cmp.Configuration, "spec", "group")
+		kind, _, _ := unstructured.NestedString(cmp.Configuration, "spec", "names", "kind")
+		spec, _ := cmp.Configuration["spec"].(map[string]interface{})
+		versions, _ := spec["versions"].([]interface{})
+		for _, v := range versions {
+			version, _ := v.(map[string]interface{})
+			name, _ := version["name"].(string)
+			if served, _ := version["served"].(bool); served && group != "" && kind != "" && name != "" {
+				declaredKinds[schema.GroupVersionKind{Group: group, Version: name, Kind: kind}] = true
+			}
+		}
+	}
+	return declaredKinds
+}
+
 // getNamespaceNameFromComponent returns the name a Namespace component is created with on deploy.
 // meshkit's converter.CreateK8sResourceStructure sets metadata.name to the component's DisplayName and
 // ignores metadata.name in the configuration, so DisplayName is the only name dry-run may register.
@@ -516,12 +563,9 @@ func getNamespaceNameFromComponent(cmp *component.ComponentDefinition) string {
 }
 
 // dryRunComponent executes dry-run validation for a single component against a Kubernetes cluster client,
-// applying discovery REST mapping and in-design declared namespace suppression options.
-func dryRunComponent(cl *meshkube.Client, cmd *component.ComponentDefinition, isDelete bool, mapper meta.RESTMapper, declaredNamespaces map[string]bool) (patterncore.DryRunResponseWrapper, error) {
-	st, ok, err := k8s.DryRunHelper(cl, *cmd, isDelete, k8s.DryRunOptions{
-		RESTMapper:         mapper,
-		DeclaredNamespaces: declaredNamespaces,
-	})
+// applying the discovery REST mapping and the namespaces and kinds declared in the design from opts.
+func dryRunComponent(cl *meshkube.Client, cmd *component.ComponentDefinition, isDelete bool, opts k8s.DryRunOptions) (patterncore.DryRunResponseWrapper, error) {
+	st, ok, err := k8s.DryRunHelper(cl, *cmd, isDelete, opts)
 	cmpCopy := *cmd
 	dResp := patterncore.DryRunResponseWrapper{Success: ok, Component: &cmpCopy}
 	if ok {
@@ -590,11 +634,17 @@ func parseDryRunFailure(settings map[string]interface{}, name string) *patternco
 			dResp.Causes = append(dResp.Causes, failureCase)
 		}
 	} else {
+		// Without per-cause details, the status reason (e.g. Forbidden) is what
+		// tells the user why Kubernetes rejected the component.
+		typ := "Failure"
+		if kubeStatus.Reason != "" {
+			typ = string(kubeStatus.Reason)
+		}
 		for _, msg := range longDescription {
 			failureCase := patterncore.DryRunFailureCause{
 				Message:   msg,
 				FieldPath: "unknown",
-				Type:      "Failure",
+				Type:      typ,
 			}
 			dResp.Causes = append(dResp.Causes, failureCase)
 		}
@@ -644,8 +694,35 @@ func (sap *serviceActionProvider) rejectAdapterComponentsForWaitStage() stages.C
 // stage would dispatch it to carries a port, mirroring how Provision itself
 // tells the two fulfillment paths apart.
 func (sap *serviceActionProvider) rejectAdapterComponentsForWait(data *stages.Data) error {
+	return sap.rejectAdapterComponentsForFeature(data, "wait-for-ready")
+}
+
+// rejectAdapterComponentsForPerContextDependenciesStage rejects a design
+// containing adapter-provisioned components before provisioning starts when
+// per-context dependency evaluation is enabled.
+func (sap *serviceActionProvider) rejectAdapterComponentsForPerContextDependenciesStage() stages.ChainStageFunction {
+	return func(data *stages.Data, err error, next stages.ChainStageNextFunction) {
+		if err != nil {
+			sap.Terminate(err)
+			return
+		}
+		if err := sap.rejectAdapterComponentsForPerContextDependencies(data); err != nil {
+			sap.Terminate(err)
+			return
+		}
+		if next != nil {
+			next(data, nil)
+		}
+	}
+}
+
+func (sap *serviceActionProvider) rejectAdapterComponentsForPerContextDependencies(data *stages.Data) error {
+	return sap.rejectAdapterComponentsForFeature(data, "per-context dependency evaluation")
+}
+
+func (sap *serviceActionProvider) rejectAdapterComponentsForFeature(data *stages.Data, feature string) error {
 	if sap.registry == nil {
-		return fmt.Errorf("wait-for-ready cannot be checked for adapter-provisioned components without the registry")
+		return fmt.Errorf("%s cannot be checked for adapter-provisioned components without the registry", feature)
 	}
 	var adapterComponents []string
 	for _, comp := range data.Pattern.Components {
@@ -664,7 +741,7 @@ func (sap *serviceActionProvider) rejectAdapterComponentsForWait(data *stages.Da
 		}
 	}
 	if len(adapterComponents) > 0 {
-		return fmt.Errorf("wait-for-ready is not supported for adapter-provisioned components: %s", strings.Join(adapterComponents, ", "))
+		return fmt.Errorf("%s is not supported for adapter-provisioned components: %s", feature, strings.Join(adapterComponents, ", "))
 	}
 	return nil
 }
@@ -697,6 +774,14 @@ func (sap *serviceActionProvider) Provision(ccp stages.CompConfigPair) ([]patter
 		}
 	}
 
+	if sap.perContextDependencies {
+		for _, host := range ccp.Hosts {
+			if _, isAdapter := host.Metadata["port"]; isAdapter {
+				return nil, fmt.Errorf("per-context dependency evaluation is not supported for adapter-provisioned component %s", ccp.Component.DisplayName)
+			}
+		}
+	}
+
 	msgs := []patterns.DeploymentMessagePerContext{}
 	for _, host := range ccp.Hosts {
 		// Hack until adapters fix the concurrent client
@@ -707,10 +792,17 @@ func (sap *serviceActionProvider) Provision(ccp stages.CompConfigPair) ([]patter
 		_hostPort, ok := host.Metadata["port"]
 		// Local call
 		if !ok {
-			//TODO: Accommodate internal calls to use context mapping with kubeconfig
 			var kconfigs []string
-			for _, v := range sap.ctxTokubeconfig {
-				kconfigs = append(kconfigs, v)
+			if ccp.ContextID != "" {
+				kc, exists := sap.ctxTokubeconfig[ccp.ContextID]
+				if !exists {
+					return nil, fmt.Errorf("kubeconfig not found for context %s", ccp.ContextID)
+				}
+				kconfigs = []string{kc}
+			} else {
+				for _, v := range sap.ctxTokubeconfig {
+					kconfigs = append(kconfigs, v)
+				}
 			}
 			ctx := ccp.Context
 			if ctx == nil {
@@ -730,6 +822,13 @@ func (sap *serviceActionProvider) Provision(ccp stages.CompConfigPair) ([]patter
 				sap.upgradeExistingRelease,
 				k8s.DeployOptions{WaitForReady: sap.waitForReady, WaitTimeout: sap.waitTimeout},
 			)
+			if ccp.ContextID != "" {
+				for i := range resp {
+					if resp[i].SystemName == "" {
+						resp[i].SystemName = ccp.ContextID
+					}
+				}
+			}
 			return resp, err
 		}
 

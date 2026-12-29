@@ -1876,6 +1876,14 @@ func (l *DefaultLocalProvider) UpdateConnectionStatusIf(token string, connection
 	return applied, updatedConnection, nil
 }
 
+// UpdateConnectionMetadataFieldIfConnected sets or removes one metadata field
+// only while the connection is still connected and matches the caller's
+// snapshot, preserving the latest stored endpoint and credential, and reports
+// whether the write applied.
+func (l *DefaultLocalProvider) UpdateConnectionMetadataFieldIfConnected(token string, connectionID core.Uuid, expectedUpdatedAt time.Time, field string, value any) (bool, *connections.Connection, error) {
+	return l.ConnectionPersister.UpdateConnectionMetadataFieldIfConnected(connectionID, expectedUpdatedAt, field, value)
+}
+
 // UpdateConnectionById updates an existing connection identified by connId (or
 // conn.ID when connId is not set), backfilling any fields omitted by the
 // partial payload and preserving the connection's original creation time and

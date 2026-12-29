@@ -9,6 +9,7 @@ import (
 
 	"github.com/meshery/meshery/mesheryctl/internal/cli/pkg/api"
 	mesheryctlflags "github.com/meshery/meshery/mesheryctl/internal/cli/pkg/flags"
+	"github.com/meshery/meshery/mesheryctl/internal/cli/pkg/outputfile"
 	"github.com/meshery/meshery/mesheryctl/pkg/utils"
 	"github.com/pkg/errors"
 	"github.com/spf13/cobra"
@@ -132,7 +133,7 @@ mesheryctl model export meshery-core --version 0.7.2
 		}
 		exportedModelPath = filepath.Join(output.Path, buildModelCompileImageName(exportName, exportModelFlagsProvided.Version, extension))
 
-		err = saveArchiveFile(exportedModelPath, 0o644, func(f *os.File) error {
+		err = outputfile.Save(exportedModelPath, 0o644, func(f *os.File) error {
 			_, err := f.Write(exportedModelData)
 			return err
 		})

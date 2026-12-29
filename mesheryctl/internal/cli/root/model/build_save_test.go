@@ -116,35 +116,34 @@ func TestModelBuildSaveArchive(t *testing.T) {
 		// Existing is what the working directory holds before the build: "file" for an
 		// archive from an earlier build, or empty for nothing
 		Existing string
-		// RenameFails marks the case where the rename onto the archive fails; its error text
-		// depends on the platform, so only the error code is compared
+		// RenameFails marks the case where publication is blocked by a directory.
 		RenameFails bool
 		// Save replaces the archive save; nil uses meshkitOci.SaveOCIArtifact
 		Save func(gcrv1.Image, *os.File, string) error
-		// ExpectedError is the expected error; nil if the build must succeed
-		ExpectedError error
+		// ExpectedDescription is empty if the build must succeed.
+		ExpectedDescription string
 		// ExpectedFiles lists the names left in the working directory
 		ExpectedFiles []string
 	}{
 		{
-			Name:          "given failing save and existing archive when model build then existing archive is unchanged and no temporary file is left",
-			Existing:      "file",
-			Save:          failAfterWriting,
-			ExpectedError: ErrModelArchiveSave(archiveSaveStep("writing the archive", errSave), saveTestArchiveName),
-			ExpectedFiles: []string{saveTestArchiveName},
+			Name:                "given failing save and existing archive when model build then existing archive is unchanged and no temporary file is left",
+			Existing:            "file",
+			Save:                failAfterWriting,
+			ExpectedDescription: "Unable to save the model archive demo.tar: simulated save failure (writing the archive)",
+			ExpectedFiles:       []string{saveTestArchiveName},
 		},
 		{
-			Name:          "given failing save and no existing archive when model build then no archive or temporary file is left",
-			Save:          failAfterWriting,
-			ExpectedError: ErrModelArchiveSave(archiveSaveStep("writing the archive", errSave), saveTestArchiveName),
-			ExpectedFiles: []string{},
+			Name:                "given failing save and no existing archive when model build then no archive or temporary file is left",
+			Save:                failAfterWriting,
+			ExpectedDescription: "Unable to save the model archive demo.tar: simulated save failure (writing the archive)",
+			ExpectedFiles:       []string{},
 		},
 		{
-			Name:          "given rename that fails when model build then no temporary file is left",
-			Save:          blockRename,
-			RenameFails:   true,
-			ExpectedError: ErrModelArchiveSave(archiveSaveStep("replacing the archive", errors.New("rename fails")), saveTestArchiveName),
-			ExpectedFiles: []string{saveTestArchiveName},
+			Name:                "given rename that fails when model build then no temporary file is left",
+			Save:                blockRename,
+			RenameFails:         true,
+			ExpectedDescription: "Unable to save the model archive demo.tar: archive appeared during replacement",
+			ExpectedFiles:       []string{saveTestArchiveName},
 		},
 		{
 			Name:          "given successful save and existing archive when model build then archive is replaced",
@@ -183,14 +182,13 @@ func TestModelBuildSaveArchive(t *testing.T) {
 				return
 			}
 
-			if tc.ExpectedError != nil {
+			if tc.ExpectedDescription != "" {
 				require.Error(t, err)
+				require.Equal(t, ErrModelArchiveSaveCode, meshkiterrors.GetCode(err))
+				require.Equal(t, tc.ExpectedDescription, meshkiterrors.GetLDescription(err))
 				if tc.RenameFails {
 					require.True(t, tempFileWritten, "the temporary file must be written before the rename")
-					require.Equal(t, ErrModelArchiveSaveCode, meshkiterrors.GetCode(err))
 					require.DirExists(t, filepath.Join(archivePath, "keep"))
-				} else {
-					utils.AssertMeshkitErrorsEqual(t, err, tc.ExpectedError)
 				}
 				if tc.Existing == "file" {
 					content, readErr := os.ReadFile(archivePath)
@@ -371,60 +369,6 @@ func TestSaveModelArchiveFolderPart(t *testing.T) {
 			require.ErrorIs(t, err, tc.SaveError)
 			require.Equal(t, tc.ExpectedFiles, dirNames(t, outDir))
 			require.Equal(t, []string{"sub"}, dirNames(t, "out"))
-		})
-	}
-}
-
-// TestCreateModelArchiveTempFileMode checks the temporary file has its mode from the moment it
-// is created. Permissions are checked when a file is opened, so a file created wider and narrowed
-// afterwards stays readable through a descriptor opened in between.
-func TestCreateModelArchiveTempFileMode(t *testing.T) {
-	reference := filepath.Join(t.TempDir(), "reference.tar")
-	f, err := os.Create(reference)
-	require.NoError(t, err)
-	require.NoError(t, f.Close())
-	referenceInfo, err := os.Stat(reference)
-	require.NoError(t, err)
-
-	tests := []struct {
-		Name         string
-		Mode         os.FileMode
-		ExpectedMode os.FileMode
-	}{
-		{
-			Name:         "given mode 0666 when creating the temporary file then it gets the os.Create mode",
-			Mode:         0o666,
-			ExpectedMode: referenceInfo.Mode().Perm(),
-		},
-		{
-			Name:         "given mode 0600 when creating the temporary file then it is created at 0600",
-			Mode:         0o600,
-			ExpectedMode: 0o600,
-		},
-	}
-
-	for _, tc := range tests {
-		t.Run(tc.Name, func(t *testing.T) {
-			if tc.Mode != 0o666 && runtime.GOOS == "windows" {
-				t.Skip("Windows file modes only carry the read-only flag")
-			}
-			dir := t.TempDir()
-
-			file, err := createModelArchiveTempFile(filepath.Join(dir, saveTestArchiveName), tc.Mode)
-
-			require.NoError(t, err)
-			t.Cleanup(func() { require.NoError(t, file.Close()) })
-			path := file.Name()
-			info, err := os.Stat(path)
-			require.NoError(t, err)
-			require.Equal(t, tc.ExpectedMode, info.Mode().Perm())
-			if noCGOArchiveDarwin {
-				require.Equal(t, dir, filepath.Dir(path))
-				require.True(t, strings.HasPrefix(filepath.Base(path), ".meshery-"))
-			} else {
-				require.Equal(t, dir, filepath.Dir(filepath.Dir(path)))
-				require.True(t, strings.HasPrefix(filepath.Base(filepath.Dir(path)), ".meshery-"), "temporary file must be hidden: %s", path)
-			}
 		})
 	}
 }

@@ -543,7 +543,7 @@ var sleepFn = time.Sleep
 type dockerComposeClient interface {
 	Up(ctx context.Context, composefile string) error
 	Ps(ctx context.Context, composefile string) ([]api.ContainerSummary, error)
-	Logs(ctx context.Context, composefile string, follow bool, out io.Writer, services ...string) error
+	Logs(ctx context.Context, composefile string, opts utils.LogsOptions, out io.Writer, services ...string) error
 }
 
 func startDockerCompose(client dockerComposeClient) error {
@@ -607,7 +607,7 @@ func waitForMesheryContainer(client dockerComposeClient) error {
 	}
 
 	utils.Log.Info("\nShowing Meshery logs:")
-	if err := client.Logs(context.Background(), utils.DockerComposeFile, false, os.Stdout); err != nil {
+	if err := client.Logs(context.Background(), utils.DockerComposeFile, utils.LogsOptions{}, os.Stdout); err != nil {
 		return errors.Wrap(err, utils.SystemError("failed to get logs"))
 	}
 

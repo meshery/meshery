@@ -94,10 +94,11 @@ var (
 	ErrIDLookupIncompleteCode         = "mesheryctl-1261"
 	ErrIDLookupPageLimitCode          = "mesheryctl-1262"
 	ErrRedirectChangesMethodCode      = "mesheryctl-1263"
-	ErrRedirectDropsDryRunCode        = "mesheryctl-1304"
+	ErrRedirectDropsDryRunCode        = "mesheryctl-1305"
 	ErrAcquireTokenFileLockCode       = "mesheryctl-1266"
 	ErrReplaceTokenFileCode           = "mesheryctl-1267"
 	ErrVerifyTokenFileACLCode         = "mesheryctl-1283"
+	ErrGenerateModelDocsCode          = "mesheryctl-1304"
 )
 
 // RootError returns a formatted error message with a link to 'root' command usage page at
@@ -1131,6 +1132,21 @@ func ErrRedirectDropsDryRun(method, from string, statusCode int, to string) erro
 		[]string{fmt.Sprintf("The server answered %s %s with %d %s, redirecting to %s, which dropped or altered dryRun=true. Following it could apply live changes instead of running a dry run, so it was not followed.", method, from, statusCode, http.StatusText(statusCode), to)},
 		[]string{"The current context's endpoint or a proxy in front of Meshery Server rewrites query parameters during redirect"},
 		[]string{"Set the current context's endpoint to the Meshery server base URL directly (check with `mesheryctl system context view`), or configure the proxy to preserve the dryRun=true query parameter"})
+}
+
+// ErrGenerateModelDocs is returned when generating the Markdown docs of a model fails
+// on a filesystem step. It keeps the failed operation, the path and the underlying cause.
+func ErrGenerateModelDocs(operation, path string, err error) error {
+	errMsg := "unknown error"
+	if err != nil {
+		errMsg = err.Error()
+	}
+	meshErr := errors.New(ErrGenerateModelDocsCode, errors.Alert,
+		[]string{"Failed to generate the model docs"},
+		[]string{fmt.Sprintf("%s %q failed: %s", operation, path, errMsg)},
+		[]string{"The output path may not exist or may not be writable", "The path may not be resolvable from the current working directory"},
+		[]string{"Check the permissions of the output path", "Run the command from the directory the output paths are relative to"})
+	return &meshkitWrappedError{meshErr: meshErr, cause: err}
 }
 
 // meshkitWrappedError pairs a structured MeshKit *errors.Error with the original

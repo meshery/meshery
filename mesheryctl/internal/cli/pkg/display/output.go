@@ -13,10 +13,10 @@ import (
 	"unicode/utf8"
 
 	"github.com/ghodss/yaml"
+	"github.com/meshery/meshery/mesheryctl/internal/cli/pkg/outputfile"
+	"github.com/meshery/meshery/mesheryctl/pkg/utils"
 	"github.com/pkg/errors"
 	yamlv3 "go.yaml.in/yaml/v3"
-
-	"github.com/meshery/meshery/mesheryctl/pkg/utils"
 )
 
 type OutputFormatter[T any] interface {
@@ -210,7 +210,7 @@ func (y *YAMLOutputFormatterSaver[T]) Save() error {
 
 // writeFile returns the plain error; Save wraps it in ErrCreateFile.
 func writeFile(filePath string, data []byte) error {
-	err := os.WriteFile(filePath, data, 0644)
+	err := outputfile.WriteFile(filePath, data, 0o644)
 	if err != nil {
 		return errors.Wrap(err, "failed to write data to file")
 	}

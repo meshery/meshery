@@ -43,6 +43,7 @@ func (h *Handler) GetConnectionDefinitions(rw http.ResponseWriter, r *http.Reque
 	enc := json.NewEncoder(rw)
 
 	page, offset, limit, search, order, sort, _ := getPaginationParams(r)
+	order, sort = sanitizeRegistryOrder(order, sort, connectionDefinitionOrderColumns)
 	q := r.URL.Query()
 
 	entities, count, _, err := h.registryManager.GetEntities(&regv1beta1.ConnectionFilter{

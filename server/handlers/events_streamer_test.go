@@ -882,6 +882,12 @@ func TestGetAllEvents_NilProvider(t *testing.T) {
 	if rec.Code != http.StatusInternalServerError {
 		t.Fatalf("expected 500 InternalServerError for nil provider, got %d", rec.Code)
 	}
+	if !strings.Contains(rec.Body.String(), ErrNilProviderCode) {
+		t.Errorf("expected error body to contain %q, got %s", ErrNilProviderCode, rec.Body.String())
+	}
+	if !strings.Contains(rec.Body.String(), "Provider not initialized") {
+		t.Errorf("expected error body to contain %q, got %s", "Provider not initialized", rec.Body.String())
+	}
 }
 
 // TestGetAllEvents_NilSystemID verifies that GetAllEvents safely defaults to uuid.Nil when h.SystemID is nil.
