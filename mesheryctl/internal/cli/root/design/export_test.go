@@ -327,6 +327,7 @@ func TestExportDesignFileExtension(t *testing.T) {
 		{"original Design archive is a tar", "original", string(models.Design), "/Design", "my-design_ef1234567890.tar", "application/x-tar", "my-design_ef1234567890(%d).tar", ""},
 		{"original text design is yaml", "original", "meshery-design", "/meshery-design", "my-design_ef1234567890.yaml", "application/x-yaml", "(%d)my-design_ef1234567890.yaml", ""},
 		{"original legacy text design is yaml", "original", string(models.Design), "/Design", "my-design_ef1234567890.yaml", "application/x-yaml", "(%d)my-design_ef1234567890.yaml", ""},
+		{"original of a design created in Meshery is the design yaml", "original", "", "", "my-design_ef1234567890.yaml", "application/x-yaml", "(%d)my-design_ef1234567890.yaml", ""},
 		{"long original OCI archive can be reimported", "original", "meshery-design", "/meshery-design", longFirst, "application/tar", longRepeated, longName},
 		{"long generated OCI archive can be reimported", "oci", "meshery-design", "?oci=true", longFirst, "application/tar", longRepeated, longName},
 	}
@@ -337,7 +338,7 @@ func TestExportDesignFileExtension(t *testing.T) {
 			if tt.displayName != "" {
 				pattern.Name = tt.displayName
 			}
-			pattern.Type.String, pattern.Type.Valid = tt.sourceType, true
+			pattern.Type.String, pattern.Type.Valid = tt.sourceType, tt.sourceType != ""
 
 			patternBytes, err := json.Marshal(pattern)
 			if err != nil {
