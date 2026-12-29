@@ -1,4 +1,4 @@
-import React, { useCallback, useState, useEffect } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Button,
   Divider,
@@ -67,6 +67,8 @@ const MesheryPlayComponent = () => {
     return {};
   });
 
+  const prevAdaptersLengthRef = useRef<number | undefined>(undefined);
+
   const handleRouteChange = useCallback(() => {
     const queryParam = router?.query?.adapter;
     if (queryParam) {
@@ -82,7 +84,7 @@ const MesheryPlayComponent = () => {
     if (meshAdapters && meshAdapters.length > 0) {
       setAdapterState(meshAdapters[0]);
     }
-  }, [router, meshAdapters]);
+  }, [router?.query?.adapter, meshAdapters]);
 
   useEffect(() => {
     router.events.on('routeChangeComplete', handleRouteChange);
@@ -93,7 +95,12 @@ const MesheryPlayComponent = () => {
   }, [router.events, handleRouteChange]);
 
   useEffect(() => {
-    if (meshAdapters?.length > 0) {
+    const currentLength = meshAdapters?.length;
+    if (prevAdaptersLengthRef.current === currentLength) {
+      return;
+    }
+    prevAdaptersLengthRef.current = currentLength;
+    if (currentLength > 0) {
       handleRouteChange();
     }
   }, [meshAdapters?.length, handleRouteChange]);
