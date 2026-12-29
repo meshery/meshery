@@ -75,6 +75,9 @@ mesheryctl system context create [context-name] --components [meshery-nsm] --pla
 		if len(args) != 1 {
 			return utils.ErrInvalidArgument(fmt.Errorf("%s\n%s", errArgMsg, contextCreateUsageMsg))
 		}
+		if strings.TrimSpace(args[0]) == "" {
+			return utils.ErrInvalidArgument(fmt.Errorf("context name cannot be blank\n%s", contextCreateUsageMsg))
+		}
 
 		return nil
 	},
