@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"io"
 	"net/http"
 
 	"github.com/meshery/meshery/server/machines"
@@ -238,10 +237,8 @@ func (h *Handler) UpdateConnectionControllersConfig(w http.ResponseWriter, req *
 // configuration write payload. On failure it writes the HTTP error response
 // and returns ok=false.
 func (h *Handler) readControllersConfigPayload(w http.ResponseWriter, req *http.Request) (*controllersconfig.MesheryControllersConfig, bool) {
-	body, err := io.ReadAll(req.Body)
-	if err != nil {
-		h.log.Error(ErrRequestBody(err))
-		writeMeshkitError(w, ErrRequestBody(err), http.StatusInternalServerError)
+	body, ok := h.readConnectionPayload(w, req)
+	if !ok {
 		return nil, false
 	}
 	payload := &controllersconfig.MesheryControllersConfigPayload{}

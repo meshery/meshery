@@ -3,6 +3,7 @@ package handlers
 import (
 	"context"
 	"encoding/json"
+	stderrors "errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -352,6 +353,31 @@ func (h *Handler) handleRegistrationInitEvent(w http.ResponseWriter, event *conn
 	}
 }
 
+// maxConnectionPayloadSize caps the request bodies of the connection and
+// controllers configuration write endpoints at 4 MiB, matching the other JSON
+// payload handlers in this package.
+const maxConnectionPayloadSize = 4 << 20 // 4 MiB
+
+// readConnectionPayload reads a connection write body. On failure it writes the
+// error response (413 when the body is over the cap, 400 for any other read
+// error) and returns false.
+func (h *Handler) readConnectionPayload(w http.ResponseWriter, req *http.Request) ([]byte, bool) {
+	bd, err := io.ReadAll(http.MaxBytesReader(w, req.Body, maxConnectionPayloadSize))
+	if err != nil {
+		if h.log != nil {
+			h.log.Error(ErrRequestBody(err))
+		}
+		status := http.StatusBadRequest
+		var tooLarge *http.MaxBytesError
+		if stderrors.As(err, &tooLarge) {
+			status = http.StatusRequestEntityTooLarge
+		}
+		writeMeshkitError(w, ErrRequestBody(err), status)
+		return nil, false
+	}
+	return bd, true
+}
+
 func (h *Handler) SaveConnection(w http.ResponseWriter, req *http.Request, _ *models.Preference, user *models.User, provider models.Provider) {
 	if user == nil {
 		writeJSONError(w, "user unauthorized", http.StatusUnauthorized)
@@ -365,18 +391,14 @@ func (h *Handler) SaveConnection(w http.ResponseWriter, req *http.Request, _ *mo
 		return
 	}
 
-	bd, err := io.ReadAll(req.Body)
-	userID := user.ID
-	if err != nil {
-		if h.log != nil {
-			h.log.Error(ErrRequestBody(err))
-		}
-		writeMeshkitError(w, ErrRequestBody(err), http.StatusInternalServerError)
+	bd, ok := h.readConnectionPayload(w, req)
+	if !ok {
 		return
 	}
+	userID := user.ID
 
 	connection := connections.ConnectionPayload{}
-	err = json.Unmarshal(bd, &connection)
+	err := json.Unmarshal(bd, &connection)
 	obj := "connection"
 
 	if err != nil {
@@ -758,12 +780,8 @@ func (h *Handler) UpdateConnectionById(w http.ResponseWriter, req *http.Request,
 	}
 	userID := user.ID
 
-	bd, err := io.ReadAll(req.Body)
-	if err != nil {
-		if h.log != nil {
-			h.log.Error(ErrRequestBody(err))
-		}
-		writeMeshkitError(w, ErrRequestBody(err), http.StatusInternalServerError)
+	bd, ok := h.readConnectionPayload(w, req)
+	if !ok {
 		return
 	}
 

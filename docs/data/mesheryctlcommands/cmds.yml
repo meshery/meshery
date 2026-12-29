@@ -130,27 +130,6 @@ system:
           description: Pull the latest manifest files
           usage: mesheryctl system update --skip-reset
 
-    config:
-      name: config
-      description: Configures Meshery to use a Kubernetes cluster.
-      usage: mesheryctl system config [minikube | gke | aks | eks] [flags]
-      example: |
-        mesheryctl system config minikube
-          mesheryctl system config eks
-      examples:
-        aks:
-          name: aks
-          description: To configure Meshery to use Azure Kubernetes Service
-          usage: mesheryctl system config aks --token [path-to-token]
-        eks:
-          name: eks
-          description: To configure Meshery to use Elastic Kubernetes Service
-          usage: mesheryctl system config eks --token [path-to-token]
-        gke:
-          name: gke
-          description: To configure Meshery to use Google Kubernetes Engine
-          usage: mesheryctl system config gke --token [path-to-token]
-
     logs:
       name: logs
       description: Prints existing Meshery logs; use --follow to stream new entries
