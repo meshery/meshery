@@ -950,6 +950,11 @@ design:
           description: display the total number of available designs
           usage: mesheryctl design list --count
           example: mesheryctl design list --count
+        catalog:
+          name: --catalog
+          description: list the designs published to the catalog instead of your own
+          usage: mesheryctl design list --catalog
+          example: mesheryctl design list --catalog --count
     undeploy:
       name: undeploy
       description: Undeploy application
@@ -1025,6 +1030,11 @@ filter:
           description: Display full length user and filter file identifiers
           usage: mesheryctl filter list --verbose
           example: mesheryctl filter list -v
+        catalog:
+          name: --catalog
+          description: List the filters published to the catalog instead of your own
+          usage: mesheryctl filter list --catalog
+          example: mesheryctl filter list 'Test Filter' --catalog
     view:
       name: view
       description: View the specified WASM filter
