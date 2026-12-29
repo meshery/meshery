@@ -1159,37 +1159,45 @@ func TestPatternFileHandler_RejectsOversizedBody(t *testing.T) {
 		t.Fatalf("failed to build a logger: %v", err)
 	}
 
-	// SystemID is deliberately left nil: the size check must stop the
-	// request before the handler starts processing the design.
-	h := &Handler{log: log}
+	systemID := uuid.Must(uuid.NewV4())
+	h := &Handler{log: log, SystemID: &systemID}
 
-	const maxBytes = 4 << 20
+	const maxBytes = maxDesignEnginePayloadSize
+
+	// Valid JSON padded inside the patternFile string to exactly the
+	// limit, with the closing brace as the final byte. The decoded
+	// patternFile is malformed YAML, so a body read in full fails
+	// design-format validation with ErrPatternFileCode; a truncated
+	// read would instead fail JSON decoding with ErrDecodingCode.
+	exactLimitPrefix := "{\"patternFile\":\"invalid: ["
+	exactLimitSuffix := "\"}"
+	exactLimitBody := exactLimitPrefix +
+		strings.Repeat("a", maxBytes-len(exactLimitPrefix)-len(exactLimitSuffix)) +
+		exactLimitSuffix
 
 	tests := []struct {
 		name        string
-		bodySize    int
+		body        string
 		wantStatus  int
 		wantErrCode string
 	}{
 		{
 			name:        "body over the limit is rejected with 413",
-			bodySize:    maxBytes + 1,
+			body:        strings.Repeat("a", maxBytes+1),
 			wantStatus:  http.StatusRequestEntityTooLarge,
 			wantErrCode: ErrRequestBodyCode,
 		},
 		{
-			// Exactly at the limit the body is read in full, then fails
-			// JSON decoding like any other malformed payload.
-			name:        "body at exactly the limit is not rejected for size",
-			bodySize:    maxBytes,
+			name:        "body at exactly the limit is read in full",
+			body:        exactLimitBody,
 			wantStatus:  http.StatusBadRequest,
-			wantErrCode: ErrDecodingCode,
+			wantErrCode: ErrPatternFileCode,
 		},
 	}
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			body := strings.Repeat("a", tc.bodySize)
+			body := tc.body
 			req := httptest.NewRequest(http.MethodPost, "/api/pattern/deploy", strings.NewReader(body))
 			req = req.WithContext(context.WithValue(req.Context(), models.TokenCtxKey, "test-token"))
 			rw := httptest.NewRecorder()
