@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net/url"
+	"reflect"
 	"strings"
 
 	"github.com/meshery/schemas/models/core"
@@ -73,7 +74,7 @@ func (da *DefaultRegisterAction) Execute(ctx context.Context, machineCtx interfa
 	}
 
 	provider, _ := ctx.Value(models.ProviderCtxKey).(models.Provider)
-	if utils.IsInterfaceNil(provider) {
+	if isNilProvider(provider) {
 		_err := ErrProviderNotFound(fmt.Errorf("failed to retrieve provider from context"))
 		desc := "Unable to retrieve provider for connection"
 		if payload.Name != "" {
@@ -238,7 +239,7 @@ func StoredConnection(ctx context.Context, id core.Uuid) (*connections.Connectio
 	}
 	token, _ := ctx.Value(models.TokenCtxKey).(string)
 	provider, _ := ctx.Value(models.ProviderCtxKey).(models.Provider)
-	if utils.IsInterfaceNil(provider) {
+	if isNilProvider(provider) {
 		return nil, nil, ErrReadStoredConnection(id.String(), fmt.Errorf("no provider to read it from"))
 	}
 
@@ -272,4 +273,17 @@ func LinkedSecret(provider models.Provider, token string, connection *connection
 		return nil, ErrReadStoredConnection(connection.ID.String(), fmt.Errorf("the provider returned no credential %s", *connection.CredentialID))
 	}
 	return credential.Secret, nil
+}
+
+func isNilProvider(provider models.Provider) bool {
+	if provider == nil {
+		return true
+	}
+	rv := reflect.ValueOf(provider)
+	switch rv.Kind() {
+	case reflect.Ptr, reflect.Interface, reflect.Map, reflect.Slice, reflect.Chan, reflect.Func:
+		return rv.IsNil()
+	default:
+		return false
+	}
 }

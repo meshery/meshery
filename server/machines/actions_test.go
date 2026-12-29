@@ -155,6 +155,9 @@ func TestStoredConnectionRejectsAConnectionThatComesBackEmpty(t *testing.T) {
 	if got := errors.GetCode(err); got != ErrReadStoredConnectionCode {
 		t.Fatalf("StoredConnection() error = %v, code %q; want code %q", err, got, ErrReadStoredConnectionCode)
 	}
+	if !strings.Contains(err.Error(), "the provider returned no connection") {
+		t.Fatalf("StoredConnection() error = %v; want detail %q", err, "the provider returned no connection")
+	}
 }
 
 // RFC 3986 ends a URL's authority at the first "/", "?" or "#", so a password
@@ -295,6 +298,29 @@ func TestDefaultRegisterAction_NilOrTypedNilProviderReturnsError(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+type zeroValueRegisterProvider struct{ models.Provider }
+
+func (zeroValueRegisterProvider) SaveConnection(payload *connections.ConnectionPayload, _ string, _ bool) (*connections.Connection, error) {
+	return &connections.Connection{ID: payload.ID}, nil
+}
+
+func TestDefaultRegisterAction_ZeroValueStructProviderIsNotNil(t *testing.T) {
+	ctx := context.WithValue(context.Background(), models.ProviderCtxKey, models.Provider(zeroValueRegisterProvider{}))
+	payload := connections.ConnectionPayload{
+		Name: "zero-struct-conn",
+		Kind: "grafana",
+		Type: "observability",
+	}
+
+	nextEvent, ev, err := (&DefaultRegisterAction{}).Execute(ctx, nil, payload)
+	if err != nil {
+		t.Fatalf("expected zero-value struct provider to execute, got err=%v", err)
+	}
+	if nextEvent != NoOp || ev != nil {
+		t.Fatalf("expected (%q, nil), got (%q, %+v)", NoOp, nextEvent, ev)
 	}
 }
 

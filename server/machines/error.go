@@ -13,7 +13,7 @@ const (
 	ErrAssetMachineCtxCode        = "meshery-server-1217"
 	ErrInvalidTypeCode            = "meshery-server-1218"
 	ErrConnectionNotFoundCode     = "meshery-server-1444"
-	ErrProviderNotFoundCode       = "meshery-server-1532"
+	ErrProviderNotFoundCode       = "meshery-server-1549"
 	ErrReadStoredConnectionCode   = "meshery-server-1546"
 	ErrConnectionHealthCheckCode  = "meshery-server-1547"
 )
