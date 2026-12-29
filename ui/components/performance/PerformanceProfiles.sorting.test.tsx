@@ -77,6 +77,7 @@ const clickHeader = (label: string) => fireEvent.click(screen.getByText(label));
 describe('PerformanceProfiles table sorting', () => {
   beforeEach(() => {
     getProfilesQuery.mockClear();
+    for (const order of Object.keys(resultsByOrder)) delete resultsByOrder[order];
   });
 
   it('starts sorted by most recently updated', () => {
