@@ -59,6 +59,10 @@ func TestDefaultLocalProviderGetK8sContextsRedactsCredentials(t *testing.T) {
 	require.Len(t, redactedPage.Contexts, 1)
 	require.Equal(t, "ctx-1", redactedPage.Contexts[0].ID)
 	require.Equal(t, "kind-test", redactedPage.Contexts[0].Name)
+	require.Equal(t, "https://127.0.0.1:6443", redactedPage.Contexts[0].Server)
+	require.Equal(t, uint64(0), redactedPage.Page)
+	require.Equal(t, uint64(10), redactedPage.PageSize)
+	require.Equal(t, 1, redactedPage.TotalCount)
 	require.Empty(t, redactedPage.Contexts[0].Auth)
 	require.Empty(t, redactedPage.Contexts[0].Cluster)
 
@@ -96,4 +100,31 @@ func TestRemoteProviderUpdateJWKsBoundsResponseBody(t *testing.T) {
 	require.NoError(t, rp.UpdateJWKs())
 	require.Len(t, rp.Keys, 1)
 	require.Equal(t, "k1", rp.Keys[0]["kid"])
+}
+
+func TestRemoteProviderUpdateJWKsExactLimitAndRetainsKeys(t *testing.T) {
+	const prefix = `{"keys":[{"kid":"exact","kty":"RSA"}]}`
+	exact := prefix + strings.Repeat(" ", maxJWKSResponseBytes-len(prefix))
+	oversized := `{"keys":[{"kid":"replacement","kty":"RSA"}]}`
+	oversized += strings.Repeat(" ", maxJWKSResponseBytes+1-len(oversized))
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(exact))
+	}))
+	defer srv.Close()
+
+	rp := &RemoteProvider{RemoteProviderURL: srv.URL, Log: testKubeLogger(t)}
+	require.NoError(t, rp.UpdateJWKs())
+	require.Len(t, rp.Keys, 1)
+	require.Equal(t, "exact", rp.Keys[0]["kid"])
+	previous := rp.Keys
+
+	oversizedSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(oversized))
+	}))
+	defer oversizedSrv.Close()
+
+	rp.RemoteProviderURL = oversizedSrv.URL
+	require.Error(t, rp.UpdateJWKs())
+	require.Equal(t, previous, rp.Keys)
 }
