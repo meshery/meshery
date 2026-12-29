@@ -17,7 +17,8 @@ for (const trigger of ['initial', 'scroll', 'touchmove']) {
             getAttribute: () => null, setAttribute() {}, querySelectorAll: () => [],
             getBoundingClientRect() {
                 reads++;
-                return { top: visible ? 10 : 800 };
+                const top = visible ? 10 : 800;
+                return { top, height: 50, bottom: top + 50 };
             },
         };
         const document = new EventTarget();
@@ -148,9 +149,9 @@ const inView = vm.runInNewContext(source + '\n inView', {
     window: { innerHeight: 150, scrollY: 0, pageYOffset: 0 },
 });
 
-const terminal = (top, clientHeight = 200) => ({
+const terminal = (top, height = 200, clientHeight = height) => ({
     clientHeight,
-    getBoundingClientRect: () => ({ top }),
+    getBoundingClientRect: () => ({ top, height, bottom: top + height }),
 });
 
 test('partially visible and taller-than-viewport terminals can start', () => {
@@ -164,4 +165,9 @@ test('terminals outside the viewport do not start', () => {
     assert.equal(inView(terminal(-200)), false);
     assert.equal(inView(terminal(-201)), false);
     assert.equal(inView(terminal(10, 0)), false);
+});
+
+test('visibility uses rendered bounds rather than the layout height', () => {
+    assert.equal(inView(terminal(-100, 120, 80)), true);
+    assert.equal(inView(terminal(-100, 80, 120)), false);
 });
