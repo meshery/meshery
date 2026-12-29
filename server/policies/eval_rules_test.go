@@ -1614,6 +1614,333 @@ func TestEdgeBindingHomji_MixedSubjectsAndMultiSACleanup(t *testing.T) {
 	if len(slotResp.Design.Relationships) != 0 {
 		t.Fatalf("empty slot falsely matched sa-1: got %d relationships", len(slotResp.Design.Relationships))
 	}
+
+	// #27325 (1): ServiceAccount omitting metadata.namespace defaults to "default" in discovery, forward match, and reverse cleanup.
+	saNoNS := makeComp("ServiceAccount", "sa-def", map[string]any{"metadata": map[string]any{}})
+	rbDef := makeComp("RoleBinding", "rb-def", map[string]any{
+		"metadata": map[string]any{"namespace": "default"},
+		"roleRef":  map[string]any{"kind": "Role", "name": "role-a"},
+		"subjects": []any{
+			map[string]any{"kind": "ServiceAccount", "name": "sa-def", "namespace": "default"},
+			map[string]any{"kind": "ServiceAccount", "name": "sa-def", "namespace": "dev"},
+		},
+	})
+	defResp, err := NewGoEngine(log).EvaluateDesign(context.Background(), pattern.PatternFile{
+		SchemaVersion: "designs.meshery.io/v1beta1",
+		Name:          "homji-sa-no-ns",
+		Components:    []*component.ComponentDefinition{role, saNoNS, rbDef},
+	}, []*relationship.RelationshipDefinition{&relDef})
+	if err != nil {
+		t.Fatalf("EvaluateDesign sa without namespace failed: %v", err)
+	}
+	if len(defResp.Design.Relationships) != 1 {
+		t.Fatalf("sa without namespace relationships = %d, want 1", len(defResp.Design.Relationships))
+	}
+	for _, c := range defResp.Design.Components {
+		if c.ID == rbDef.ID {
+			if subs, _ := c.Configuration["subjects"].([]any); len(subs) != 2 {
+				t.Fatalf("sa without namespace appended duplicate subject: %+v", subs)
+			}
+		}
+	}
+	delDef := deepCopyRelDef(&relDef)
+	setRelStatus(delDef, StatusDeleted)
+	df0, dt0 = &(*delDef.Selectors)[0].Allow.From[0], &(*delDef.Selectors)[0].Allow.To[0]
+	df0.ID, df0.Kind, (*df0.Match.From)[0].ID, (*df0.Match.To)[0].ID = &role.ID, &roleKind, &role.ID, &rbDef.ID
+	dt0.ID, dt0.Kind, (*dt0.Match.From)[0].ID, (*dt0.Match.To)[0].ID = &saNoNS.ID, &saKind, &rbDef.ID, &saNoNS.ID
+	defDesign := &pattern.PatternFile{
+		SchemaVersion: "designs.meshery.io/v1beta1",
+		Name:          "homji-sa-no-ns-del",
+		Components:    []*component.ComponentDefinition{role, saNoNS, rbDef},
+		Relationships: []*relationship.RelationshipDefinition{delDef},
+	}
+	defUpd, defErrs := applyActionsToDesign(defDesign, patchBindingMatchFields(delDef, defDesign))
+	if len(defErrs) > 0 {
+		t.Fatalf("sa without namespace cleanup errors: %v", defErrs)
+	}
+	for _, c := range defUpd.Components {
+		if c.ID == rbDef.ID {
+			subs, _ := c.Configuration["subjects"].([]any)
+			s0, _ := subs[0].(map[string]any)
+			s1, _ := subs[1].(map[string]any)
+			if s0["name"] == "sa-def" || s0["namespace"] == "default" || s1["name"] != "sa-def" || s1["namespace"] != "dev" {
+				t.Fatalf("sa without namespace cleanup wrong: %+v", subs)
+			}
+		}
+	}
+
+	// #27325 (2): Forward mutation completes compatible partial subjects in place; reverse cleanup stays strict.
+	for _, tc := range []struct {
+		name    string
+		subject map[string]any
+	}{
+		{"missing kind", map[string]any{"name": "sa-1", "namespace": "prod"}},
+		{"missing name", map[string]any{"kind": "ServiceAccount", "namespace": "prod"}},
+	} {
+		t.Run("partial/"+tc.name, func(t *testing.T) {
+			rbPartial := makeComp("RoleBinding", "rb-partial", map[string]any{
+				"metadata": map[string]any{"namespace": "prod"},
+				"roleRef":  map[string]any{"kind": "Role", "name": "role-a"},
+				"subjects": []any{tc.subject},
+			})
+			pResp, err := NewGoEngine(log).EvaluateDesign(context.Background(), pattern.PatternFile{
+				SchemaVersion: "designs.meshery.io/v1beta1",
+				Name:          "homji-partial",
+				Components:    []*component.ComponentDefinition{role, sa1, rbPartial},
+			}, []*relationship.RelationshipDefinition{&relDef})
+			if err != nil {
+				t.Fatalf("EvaluateDesign partial failed: %v", err)
+			}
+			found := false
+			for _, c := range pResp.Design.Components {
+				if c.ID == rbPartial.ID {
+					found = true
+					subs, _ := c.Configuration["subjects"].([]any)
+					if len(subs) != 1 {
+						t.Fatalf("partial subject len = %d, want 1: %+v", len(subs), subs)
+					}
+					s0, _ := subs[0].(map[string]any)
+					if s0["kind"] != "ServiceAccount" || s0["name"] != "sa-1" || s0["namespace"] != "prod" {
+						t.Fatalf("partial subject not completed: %+v", s0)
+					}
+				}
+			}
+			if !found {
+				t.Fatalf("RoleBinding %s missing from EvaluateDesign response", rbPartial.ID)
+			}
+			rbPartialDel := makeComp("RoleBinding", "rb-partial-del", map[string]any{
+				"metadata": map[string]any{"namespace": "prod"},
+				"roleRef":  map[string]any{"kind": "Role", "name": "role-a"},
+				"subjects": []any{tc.subject},
+			})
+			delP := deepCopyRelDef(&relDef)
+			setRelStatus(delP, StatusDeleted)
+			pdf0, pdt0 := &(*delP.Selectors)[0].Allow.From[0], &(*delP.Selectors)[0].Allow.To[0]
+			pdf0.ID, pdf0.Kind, (*pdf0.Match.From)[0].ID, (*pdf0.Match.To)[0].ID = &role.ID, &roleKind, &role.ID, &rbPartialDel.ID
+			pdt0.ID, pdt0.Kind, (*pdt0.Match.From)[0].ID, (*pdt0.Match.To)[0].ID = &sa1.ID, &saKind, &rbPartialDel.ID, &sa1.ID
+			pDelDesign := &pattern.PatternFile{
+				SchemaVersion: "designs.meshery.io/v1beta1",
+				Name:          "homji-partial-del",
+				Components:    []*component.ComponentDefinition{role, sa1, rbPartialDel},
+				Relationships: []*relationship.RelationshipDefinition{delP},
+			}
+			for _, act := range patchBindingMatchFields(delP, pDelDesign) {
+				if len(act.UpdatePath) > 1 && act.UpdatePath[1] == "subjects" {
+					t.Fatalf("reverse cleanup should stay strict on partial subject, got %+v", act)
+				}
+			}
+		})
+	}
+
+	// #27325 (3): Multi-valued wildcard mutators preserve every tuple during reverse cleanup.
+	src := makeComp("Source", "src", map[string]any{
+		"entries": []any{
+			map[string]any{"kind": "A", "name": "a"},
+			map[string]any{"kind": "B", "name": "b"},
+		},
+	})
+	dst := makeComp("Dest", "dst", map[string]any{
+		"entries": []any{
+			map[string]any{"kind": "A", "name": "a"},
+			map[string]any{"kind": "B", "name": "b"},
+			map[string]any{"kind": "C", "name": "c"},
+			map[string]any{"kind": "A", "name": "b"},
+		},
+	})
+	targets := pairedWildcardTargets(
+		[][]string{
+			{"configuration", "entries", "_", "kind"},
+			{"configuration", "entries", "_", "name"},
+		},
+		[][]string{
+			{"configuration", "entries", "_", "kind"},
+			{"configuration", "entries", "_", "name"},
+		},
+		2, src, dst, &pattern.PatternFile{Components: []*component.ComponentDefinition{src, dst}}, true,
+	)
+	if !reflect.DeepEqual(targets[0], []int{0, 1}) || !reflect.DeepEqual(targets[1], []int{0, 1}) {
+		t.Fatalf("multi-valued wildcard reverse targets = %+v, want [0 1] for both fields", targets)
+	}
+
+	// #27330 review: defaulted ServiceAccount namespace also cleans up on non-subject destinations (e.g. configuration.metadata.namespace).
+	saEmptyNS := makeComp("ServiceAccount", "sa-empty", map[string]any{"metadata": map[string]any{"namespace": ""}})
+	dstDefault := makeComp("ConfigMap", "cm-default", map[string]any{"metadata": map[string]any{"namespace": "default"}})
+	dstProd := makeComp("ConfigMap", "cm-prod", map[string]any{"metadata": map[string]any{"namespace": "prod"}})
+	nsPath := []string{"configuration", "metadata", "namespace"}
+	nonSubjDel := func(dstComp *component.ComponentDefinition) []PolicyAction {
+		rel := &relationship.RelationshipDefinition{
+			Selectors: &relationship.SelectorSet{{
+				Allow: relationship.Selector{
+					From: []relationship.SelectorItem{{
+						ID:   &saEmptyNS.ID,
+						Kind: &saKind,
+						Match: &relationship.MatchSelector{
+							From: &[]relationship.MatchSelectorItem{{ID: &saEmptyNS.ID, MutatorRef: &[][]string{nsPath}}},
+							To:   &[]relationship.MatchSelectorItem{{ID: &dstComp.ID, MutatedRef: &[][]string{nsPath}}},
+						},
+					}},
+					To: []relationship.SelectorItem{{ID: &dstComp.ID}},
+				},
+			}},
+		}
+		setRelStatus(rel, StatusDeleted)
+		design := &pattern.PatternFile{
+			Components:    []*component.ComponentDefinition{saEmptyNS, dstComp},
+			Relationships: []*relationship.RelationshipDefinition{rel},
+		}
+		return patchBindingMatchFields(rel, design)
+	}
+	if acts := nonSubjDel(dstDefault); len(acts) != 1 || !reflect.DeepEqual(acts[0].UpdatePath, nsPath) {
+		t.Fatalf("non-subject defaulted namespace cleanup = %+v, want 1 action on %v", acts, nsPath)
+	}
+	if acts := nonSubjDel(dstProd); len(acts) != 0 {
+		t.Fatalf("non-subject mismatched namespace should not clean up, got %+v", acts)
+	}
+
+	// #27330 review (1): Unequal-length mutator paths (blank metadata.namespace len 1 vs tags._.tag len 2)
+	// must not reuse vals[0] ("default") to match the second wildcard value ("zzz").
+	saUnequal := makeComp("ServiceAccount", "sa-unequal", map[string]any{
+		"metadata": map[string]any{"namespace": ""},
+		"tags": []any{
+			map[string]any{"tag": "aaa"},
+			map[string]any{"tag": "zzz"},
+		},
+	})
+	dstUnequal := makeComp("Dest", "dst-unequal", map[string]any{
+		"entries": []any{
+			map[string]any{"ns": "default", "tag": "zzz"},
+		},
+	})
+	uneqTargets := pairedWildcardTargets(
+		[][]string{
+			{"configuration", "metadata", "namespace"},
+			{"configuration", "tags", "_", "tag"},
+		},
+		[][]string{
+			{"configuration", "entries", "_", "ns"},
+			{"configuration", "entries", "_", "tag"},
+		},
+		2, saUnequal, dstUnequal, &pattern.PatternFile{Components: []*component.ComponentDefinition{saUnequal, dstUnequal}}, true,
+	)
+	if len(uneqTargets[0]) != 0 || len(uneqTargets[1]) != 0 {
+		t.Fatalf("unequal-length mutators synthesized phantom reverse tuple: %+v", uneqTargets)
+	}
+
+	// #27330 review (fixed-index): namespace-less ServiceAccount must not match a prod RoleBinding subject with omitted/blank namespace.
+	rbFixedIdx := makeComp("RoleBinding", "rb-fixed-idx", map[string]any{
+		"metadata": map[string]any{"namespace": "prod"},
+		"subjects": []any{map[string]any{"kind": "ServiceAccount", "name": "sa-nil-ns"}},
+	})
+	saNilNSFixed := makeComp("ServiceAccount", "sa-nil-ns", map[string]any{"metadata": map[string]any{}})
+	fixedSel := relationship.SelectorItem{
+		ID:   &saNilNSFixed.ID,
+		Kind: &saKind,
+		Match: &relationship.MatchSelector{
+			From: &[]relationship.MatchSelectorItem{{ID: &saNilNSFixed.ID, MutatorRef: &[][]string{nsPath}}},
+			To:   &[]relationship.MatchSelectorItem{{ID: &rbFixedIdx.ID, MutatedRef: &[][]string{{"configuration", "subjects", "0", "namespace"}}}},
+		},
+	}
+	if isValidBindingTyped(saNilNSFixed, rbFixedIdx, fixedSel, &pattern.PatternFile{Components: []*component.ComponentDefinition{saNilNSFixed, rbFixedIdx}}) {
+		t.Fatal("fixed-index subject comparison should inherit RoleBinding prod namespace and reject namespace-less ServiceAccount")
+	}
+
+	// #27330 review (2): Namespace-less ServiceAccount still matches a blank non-subject destination in isValidBinding.
+	saNilNS := makeComp("ServiceAccount", "sa-nil-ns", map[string]any{"metadata": map[string]any{}})
+	dstBlankNS := makeComp("ConfigMap", "cm-blank", map[string]any{"metadata": map[string]any{"namespace": ""}})
+	blankSel := relationship.SelectorItem{
+		ID:   &saNilNS.ID,
+		Kind: &saKind,
+		Match: &relationship.MatchSelector{
+			From: &[]relationship.MatchSelectorItem{{ID: &saNilNS.ID, MutatorRef: &[][]string{nsPath}}},
+			To:   &[]relationship.MatchSelectorItem{{ID: &dstBlankNS.ID, MutatedRef: &[][]string{nsPath}}},
+		},
+	}
+	if !isValidBindingTyped(saNilNS, dstBlankNS, blankSel, &pattern.PatternFile{Components: []*component.ComponentDefinition{saNilNS, dstBlankNS}}) {
+		t.Fatal("namespace-less ServiceAccount should accept blank non-subject destination namespace")
+	}
+
+	// #27330 catalog feedback: cleanup leaving subjects[].name == "" must refill index 0 instead of appending.
+	rbClearedName := makeComp("RoleBinding", "rb-cleared-name", map[string]any{
+		"metadata": map[string]any{"namespace": "prod"},
+		"roleRef":  map[string]any{"kind": "Role", "name": "role-a"},
+		"subjects": []any{
+			map[string]any{"kind": "ServiceAccount", "name": "", "namespace": "prod"},
+		},
+	})
+	clearedTargets := pairedWildcardTargets(
+		[][]string{
+			{"component", "kind"},
+			{"displayName"},
+			{"configuration", "metadata", "namespace"},
+		},
+		[][]string{
+			{"configuration", "subjects", "_", "kind"},
+			{"configuration", "subjects", "_", "name"},
+			{"configuration", "subjects", "_", "namespace"},
+		},
+		3, sa1, rbClearedName, &pattern.PatternFile{Components: []*component.ComponentDefinition{sa1, rbClearedName}}, false,
+	)
+	if !reflect.DeepEqual(clearedTargets[0], []int{0}) || !reflect.DeepEqual(clearedTargets[1], []int{0}) || !reflect.DeepEqual(clearedTargets[2], []int{0}) {
+		t.Fatalf("cleared subject name should refill index 0, got %+v", clearedTargets)
+	}
+	clearedResp, err := NewGoEngine(log).EvaluateDesign(context.Background(), pattern.PatternFile{
+		SchemaVersion: "designs.meshery.io/v1beta1",
+		Name:          "homji-cleared-name-eval",
+		Components:    []*component.ComponentDefinition{role, sa1, rbClearedName},
+	}, []*relationship.RelationshipDefinition{&relDef})
+	if err != nil {
+		t.Fatalf("EvaluateDesign cleared subject name failed: %v", err)
+	}
+	if len(clearedResp.Design.Relationships) != 1 {
+		t.Fatalf("cleared subject name relationships = %d, want 1", len(clearedResp.Design.Relationships))
+	}
+	foundCleared := false
+	for _, c := range clearedResp.Design.Components {
+		if c.ID == rbClearedName.ID {
+			foundCleared = true
+			subs, _ := c.Configuration["subjects"].([]any)
+			if len(subs) != 1 {
+				t.Fatalf("cleared subject name len = %d, want 1: %+v", len(subs), subs)
+			}
+			s0, _ := subs[0].(map[string]any)
+			if s0["kind"] != "ServiceAccount" || s0["name"] != "sa-1" || s0["namespace"] != "prod" {
+				t.Fatalf("cleared subject name not refilled: %+v", s0)
+			}
+		}
+	}
+	if !foundCleared {
+		t.Fatalf("RoleBinding %s missing from cleared-name EvaluateDesign response", rbClearedName.ID)
+	}
+	rbClearedWrongNS := makeComp("RoleBinding", "rb-cleared-wrong-ns", map[string]any{
+		"metadata": map[string]any{"namespace": "prod"},
+		"roleRef":  map[string]any{"kind": "Role", "name": "role-a"},
+		"subjects": []any{
+			map[string]any{"kind": "ServiceAccount", "name": "", "namespace": "dev"},
+		},
+	})
+	wrongNSResp, err := NewGoEngine(log).EvaluateDesign(context.Background(), pattern.PatternFile{
+		SchemaVersion: "designs.meshery.io/v1beta1",
+		Name:          "homji-cleared-wrong-ns",
+		Components:    []*component.ComponentDefinition{role, sa1, rbClearedWrongNS},
+	}, []*relationship.RelationshipDefinition{&relDef})
+	if err != nil {
+		t.Fatalf("EvaluateDesign cleared wrong ns failed: %v", err)
+	}
+	if len(wrongNSResp.Design.Relationships) != 0 {
+		t.Fatalf("cleared subject name in wrong namespace matched: got %d relationships", len(wrongNSResp.Design.Relationships))
+	}
+	saExplicitNS := makeComp("ServiceAccount", "sa-exp-ns", map[string]any{"metadata": map[string]any{"namespace": "prod"}})
+	expSel := relationship.SelectorItem{
+		ID:   &saExplicitNS.ID,
+		Kind: &saKind,
+		Match: &relationship.MatchSelector{
+			From: &[]relationship.MatchSelectorItem{{ID: &saExplicitNS.ID, MutatorRef: &[][]string{nsPath}}},
+			To:   &[]relationship.MatchSelectorItem{{ID: &dstBlankNS.ID, MutatedRef: &[][]string{nsPath}}},
+		},
+	}
+	if isValidBindingTyped(saExplicitNS, dstBlankNS, expSel, &pattern.PatternFile{Components: []*component.ComponentDefinition{saExplicitNS, dstBlankNS}}) {
+		t.Fatal("explicit ServiceAccount namespace must still reject blank non-subject destination namespace")
+	}
 }
 
 func TestRelationshipsAreSame_NilVsEmptyMatchSelector(t *testing.T) {

@@ -8,6 +8,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/docker/compose/v2/pkg/api"
 )
@@ -38,7 +39,7 @@ func TestComposeClientLogsPassesFollow(t *testing.T) {
 		recorder := &logsRecorder{}
 		client := &ComposeClient{service: recorder}
 
-		if err := client.Logs(context.Background(), composeFile, follow, io.Discard); err != nil {
+		if err := client.Logs(context.Background(), composeFile, LogsOptions{Follow: follow}, io.Discard); err != nil {
 			t.Fatalf("Logs(follow=%v) returned error: %v", follow, err)
 		}
 		if recorder.options.Follow != follow {
@@ -81,7 +82,7 @@ func TestComposeClientLogsPassesServices(t *testing.T) {
 			recorder := &logsRecorder{}
 			client := &ComposeClient{service: recorder}
 
-			if err := client.Logs(context.Background(), composeFile, false, io.Discard, tt.services...); err != nil {
+			if err := client.Logs(context.Background(), composeFile, LogsOptions{}, io.Discard, tt.services...); err != nil {
 				t.Fatalf("Logs returned error: %v", err)
 			}
 			if !reflect.DeepEqual(recorder.options.Services, tt.services) {
@@ -98,7 +99,7 @@ func TestComposeClientLogsRejectsUnknownService(t *testing.T) {
 	recorder := &logsRecorder{}
 	client := &ComposeClient{service: recorder}
 
-	err := client.Logs(context.Background(), composeFile, false, io.Discard, "meshery-linkerd")
+	err := client.Logs(context.Background(), composeFile, LogsOptions{}, io.Discard, "meshery-linkerd")
 	if err == nil {
 		t.Fatal("expected an unknown service to be rejected")
 	}
@@ -107,5 +108,44 @@ func TestComposeClientLogsRejectsUnknownService(t *testing.T) {
 	}
 	if recorder.called {
 		t.Error("expected no logs to be requested for an unknown service")
+	}
+}
+
+// TestComposeClientLogsPassesLimits verifies that Tail and Since reach compose,
+// and that leaving them out sends the same options as before they existed.
+func TestComposeClientLogsPassesLimits(t *testing.T) {
+	composeFile := writeTestComposeFile(t)
+	tail := func(n int64) *int64 { return &n }
+
+	tests := []struct {
+		name     string
+		opts     LogsOptions
+		services []string
+		want     api.LogOptions
+	}{
+		{name: "no limits", opts: LogsOptions{}, want: api.LogOptions{}},
+		{name: "tail 0 is sent, not dropped", opts: LogsOptions{Tail: tail(0)}, want: api.LogOptions{Tail: "0"}},
+		{name: "tail", opts: LogsOptions{Tail: tail(100)}, want: api.LogOptions{Tail: "100"}},
+		{name: "since", opts: LogsOptions{Since: 10 * time.Minute}, want: api.LogOptions{Since: "10m0s"}},
+		{name: "since over an hour", opts: LogsOptions{Since: 90 * time.Minute}, want: api.LogOptions{Since: "1h30m0s"}},
+		{name: "since below a second", opts: LogsOptions{Since: 500 * time.Millisecond}, want: api.LogOptions{Since: "500ms"}},
+		{
+			name:     "tail, since, follow and a service",
+			opts:     LogsOptions{Follow: true, Tail: tail(20), Since: time.Hour},
+			services: []string{"meshery"},
+			want:     api.LogOptions{Follow: true, Tail: "20", Since: "1h0m0s", Services: []string{"meshery"}},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			recorder := &logsRecorder{}
+			client := &ComposeClient{service: recorder}
+			if err := client.Logs(context.Background(), composeFile, tt.opts, io.Discard, tt.services...); err != nil {
+				t.Fatalf("Logs returned error: %v", err)
+			}
+			if !reflect.DeepEqual(recorder.options, tt.want) {
+				t.Errorf("Logs sent %+v to compose, want %+v", recorder.options, tt.want)
+			}
+		})
 	}
 }

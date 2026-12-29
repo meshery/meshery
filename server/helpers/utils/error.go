@@ -26,7 +26,7 @@ func ErrHelmChartIndex(url, cause string) error {
 	)
 }
 
-const ErrInvalidModelPathCode = "meshery-server-1548"
+const ErrInvalidModelPathCode = "meshery-server-1550"
 
 // ErrInvalidModelPath reports a model name or version that would resolve
 // outside its registry directory.

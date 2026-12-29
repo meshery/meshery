@@ -16,7 +16,7 @@ the same dashboards you have in Grafana and draws their panels natively.
 
 - A registered **Grafana**
   [Connection]({{< ref "concepts/logical/connections/index.md" >}}) in the
-  **Connected** or **Registered** state, with a
+  **Connected** state, with a
   [Credential]({{< ref "concepts/logical/credentials.md" >}}) holding a Grafana
   API key or service-account token. See
   [Telemetry prerequisites]({{< ref "guides/telemetry/_index.md" >}}).

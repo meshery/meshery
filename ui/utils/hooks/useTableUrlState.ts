@@ -2,6 +2,7 @@ import { useCallback, useMemo, useRef } from 'react';
 import { useRouter } from 'next/router';
 import { useNotification } from './useNotification';
 import { EVENT_TYPES } from '../../lib/event-types';
+import { copyTextToClipboard } from '../clipboard';
 
 /**
  * Persistent table state backed by URL query parameters.
@@ -192,31 +193,13 @@ export function useTableUrlState<F extends Record<string, string> = Record<strin
    * Copies a deeplink for the given row to the clipboard.
    */
   const copyRowDeepLink = useCallback(
-    async (rowId: string) => {
+    async (rowId: string, container?: HTMLElement) => {
       const url = buildRowDeepLink(rowId);
       try {
-        await navigator.clipboard.writeText(url);
+        await copyTextToClipboard(url, container);
         notify({ message: 'Link copied to clipboard', event_type: EVENT_TYPES.SUCCESS });
-      } catch (err: unknown) {
-        // Fallback for non-secure contexts (http in dev)
-        let ta: HTMLTextAreaElement | null = null;
-        try {
-          ta = document.createElement('textarea');
-          ta.value = url;
-          document.body.appendChild(ta);
-          ta.select();
-          const copied = document.execCommand('copy');
-          if (!copied) {
-            throw new Error('execCommand copy returned false');
-          }
-          notify({ message: 'Link copied to clipboard', event_type: EVENT_TYPES.SUCCESS });
-        } catch (fallbackErr: unknown) {
-          notify({ message: 'Failed to copy link', event_type: EVENT_TYPES.ERROR });
-        } finally {
-          if (ta?.parentNode) {
-            ta.parentNode.removeChild(ta);
-          }
-        }
+      } catch {
+        notify({ message: 'Failed to copy link', event_type: EVENT_TYPES.ERROR });
       }
     },
     [buildRowDeepLink, notify],

@@ -9,8 +9,10 @@ const {
   mockRouterPush,
   mockFetchOrgs,
   mockFetchUserKeys,
+  mockFetchUserPref,
   mockFetchSystemSync,
   mockFetchKubernetesContexts,
+  mockAbilityUpdate,
 } = vi.hoisted(() => ({
   subscribeToControllersStatusMock: vi.fn(),
   mockRouterPush: vi.fn(),
@@ -18,8 +20,10 @@ const {
     unwrap: () => Promise.resolve({ organizations: [{ id: 'org-1', name: 'Org 1' }] }),
   })),
   mockFetchUserKeys: vi.fn(() => ({ unwrap: () => Promise.resolve({ keys: [] }) })),
+  mockFetchUserPref: vi.fn(() => ({ unwrap: () => Promise.resolve({}) })),
   mockFetchSystemSync: vi.fn(() => ({ unwrap: () => Promise.resolve(null) })),
   mockFetchKubernetesContexts: vi.fn(() => ({ unwrap: () => Promise.resolve({ contexts: [] }) })),
+  mockAbilityUpdate: vi.fn(),
 }));
 
 vi.mock('lib/controllersStatusSubscription', () => ({
@@ -135,7 +139,7 @@ vi.mock('../../api/meshmodel', () => ({
 }));
 
 vi.mock('../../utils/can', () => ({
-  ability: { can: () => true, update: vi.fn() },
+  ability: { can: () => true, update: mockAbilityUpdate },
 }));
 
 vi.mock('@/utils/context/dynamicContext', () => ({
@@ -156,9 +160,15 @@ vi.mock('@/rtk-query/ability', () => ({
   LoadSessionGuard: ({ children }: { children: React.ReactNode }) => <>{children}</>,
 }));
 
-vi.mock('@/rtk-query/user', () => ({
+vi.mock('@/rtk-query/user', async () => ({
+  resolveSelectedOrganization: (
+    await vi.importActual<typeof import('@/rtk-query/organizationSelection')>(
+      '@/rtk-query/organizationSelection',
+    )
+  ).resolveSelectedOrganization,
   useGetLoggedInUserQuery: () => ({ data: null }),
   useGetSelectedOrganization: () => ({ selectedOrganization: null }),
+  useLazyGetUserPrefQuery: () => [mockFetchUserPref],
 }));
 
 vi.mock('@/components/shared/ErrorBoundary/ErrorBoundary', () => ({
@@ -213,6 +223,7 @@ import mesheryUiReducer, {
   updateK8SConfig,
   updateProviderCapabilities,
 } from '@/store/slices/mesheryUi';
+import { resolveSelectedOrganization } from '@/rtk-query/user';
 import { MesheryApp } from '../../pages/_app';
 
 const CONNECTED_OPERATOR_CLUSTER = {
@@ -489,5 +500,68 @@ describe('MesheryApp controller-status SSE lifecycle', () => {
 
     expect(dispose).not.toHaveBeenCalled();
     expect(subscribeToControllersStatusMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('hydrates the server-selected organization and keys when sessionStorage throws SecurityError', async () => {
+    mockAbilityUpdate.mockClear();
+    const originalDescriptor = Object.getOwnPropertyDescriptor(window, 'sessionStorage');
+    const orgA = { id: 'org-a', name: 'Org A' };
+    const orgB = { id: 'org-b', name: 'Org B' };
+    const orgBKeys = [{ id: 'key-b', function: 'View' }];
+
+    mockFetchOrgs.mockReturnValue({
+      unwrap: () => Promise.resolve({ organizations: [orgA, orgB] }),
+    });
+    mockFetchUserPref.mockReturnValue({
+      unwrap: () => Promise.resolve({ selectedOrganizationId: 'org-b' }),
+    });
+    mockFetchUserKeys.mockReturnValue({
+      unwrap: () => Promise.resolve({ keys: orgBKeys }),
+    });
+
+    Object.defineProperty(window, 'sessionStorage', {
+      configurable: true,
+      get() {
+        const err = new Error('Access denied');
+        err.name = 'SecurityError';
+        throw err;
+      },
+    });
+
+    try {
+      const store = createTestStore();
+      render(
+        <Provider store={store}>
+          <MesheryApp
+            Component={() => <div data-testid="page" />}
+            pageProps={{}}
+            relayEnvironment={{}}
+            emotionCache={{}}
+          />
+        </Provider>,
+      );
+
+      await waitFor(() => {
+        expect(store.getState().ui.organization).toEqual(orgB);
+      });
+      expect(mockFetchUserPref).toHaveBeenCalled();
+      expect(mockFetchUserKeys).toHaveBeenCalledWith({ orgId: 'org-b' });
+      expect(store.getState().ui.keys).toEqual(orgBKeys);
+      expect(mockAbilityUpdate).toHaveBeenCalledWith([{ action: 'key-b', subject: 'view' }]);
+    } finally {
+      if (originalDescriptor) {
+        Object.defineProperty(window, 'sessionStorage', originalDescriptor);
+      }
+    }
+  });
+
+  it('resolves legacy server organization preferences through the production resolver', () => {
+    const orgA = { id: 'org-a', name: 'Org A' };
+    const orgB = { id: 'org-b', name: 'Org B' };
+
+    expect(
+      resolveSelectedOrganization([orgA, orgB], { selectedOrganizationID: 'org-b' })
+        .selectedOrganization,
+    ).toEqual(orgB);
   });
 });

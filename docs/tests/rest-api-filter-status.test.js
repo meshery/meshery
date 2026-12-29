@@ -19,9 +19,9 @@ for (const layout of ['_default/rest-apis.html', 'rest-apis/single.html']) {
                 ${summary}
                 ${['pods', 'nodes'].map(id => `
                     <div class="rest-api-nav-item">
-                        <a data-operation-link data-operation-id="${id}" data-search="${id}">${id}</a>
+                        <a data-operation-link data-operation-id="${id}" data-tag-name="cluster" data-search="${id} cluster">${id}</a>
                     </div>
-                    <section data-operation-panel data-operation-id="${id}"></section>
+                    <section data-operation-panel data-operation-id="${id}"><h3 id="${id}-response">Response</h3></section>
                 `).join('')}
             </main>${script}`);
 
@@ -37,6 +37,25 @@ for (const layout of ['_default/rest-apis.html', 'rest-apis/single.html']) {
             await status.filter({ hasText: expected }).waitFor({ timeout: 3000 });
             assert.equal(await status.textContent(), expected);
             assert.ok(await search.evaluate(input => input === document.activeElement));
+        }
+
+        // Fragment navigation must reveal the active link as well as the panel.
+        for (const [query, hash, id, retained] of [
+            ['pods', 'nodes', 'nodes', ''],
+            ['nodes', 'pods-response', 'pods', ''],
+            ['cluster', 'nodes-response', 'nodes', 'cluster'],
+        ]) {
+            await search.fill(query);
+            await status.filter({ hasText: `for "${query}"` }).waitFor({ timeout: 3000 });
+            await page.evaluate(target => new Promise(resolve => {
+                window.addEventListener('hashchange', () => resolve(), { once: true });
+                location.hash = target;
+            }), hash);
+            assert.equal(await search.inputValue(), retained);
+            const active = page.locator(`[data-operation-link][data-operation-id="${id}"]`);
+            assert.equal(await active.getAttribute('aria-current'), 'true');
+            assert.ok(await active.isVisible());
+            assert.ok(await page.locator(`[data-operation-panel][data-operation-id="${id}"]`).isVisible());
         }
     });
 }
