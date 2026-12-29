@@ -18,6 +18,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -393,8 +394,10 @@ spec:
 	})
 
 	t.Run("unexpected positional argument", func(t *testing.T) {
-		err := analyzeDesignCmd.Args(analyzeDesignCmd, []string{"extra"})
+		args := []string{"extra"}
+		err := analyzeDesignCmd.Args(analyzeDesignCmd, args)
 		require.Error(t, err)
+		utils.AssertMeshkitErrorsEqual(t, err, utils.ErrInvalidArgument(fmt.Errorf("unexpected argument(s): %q\n\nUsage: mesheryctl design analyze -f [file] [-o table|json|yaml]", args)))
 	})
 }
 
