@@ -374,7 +374,7 @@ func userPrompt(key string, label string, data [][]string) (int, error) {
 
 func init() {
 	profileCmd.Flags().BoolVarP(&viewSingleProfile, "view", "", false, "(optional) View single performance profile with more info")
-	profileCmd.Flags().IntVarP(&pageNumber, "page", "p", 1, "(optional) List next set of performance results with --page (default = 1)")
+	profileCmd.Flags().IntVarP(&pageNumber, "page", "p", 1, "(optional) List next set of performance profiles with --page (default = 1)")
 	profileCmd.Flags().IntVarP(&pageSize, "pagesize", "s", 25, "(optional) Number of performance profiles to be displayed per page (default = 25)")
 	profileCmd.Flags().IntVar(&pageSize, "page-size", 25, "(optional) Number of performance profiles to be displayed per page")
 	_ = profileCmd.Flags().MarkHidden("page-size")
