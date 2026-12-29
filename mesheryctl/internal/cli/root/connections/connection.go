@@ -14,7 +14,7 @@ import (
 
 const connectionApiPath = "api/integrations/connections"
 
-var availableSubcommands = []*cobra.Command{listConnectionsCmd, deleteConnectionCmd, viewConnectionCmd, createConnectionCmd}
+var availableSubcommands = []*cobra.Command{listConnectionsCmd, deleteConnectionCmd, viewConnectionCmd, createConnectionCmd, transitionConnectionCmd}
 
 var ConnectionsCmd = &cobra.Command{
 	Use:   "connection",

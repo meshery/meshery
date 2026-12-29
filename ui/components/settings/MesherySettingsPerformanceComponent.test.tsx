@@ -121,8 +121,7 @@ vi.mock('../../lib/load-test-prefs', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../lib/load-test-prefs')>();
   return {
     normalizeLoadTestPrefs: (p: any) => p,
-    isValidLoadTestDuration: actual.isValidLoadTestDuration,
-    isZeroLoadTestDuration: actual.isZeroLoadTestDuration,
+    isRunnableLoadTestDuration: actual.isRunnableLoadTestDuration,
   };
 });
 
@@ -195,17 +194,27 @@ describe('MesherySettingsPerformanceComponent', () => {
     expect(updateLoadTestPrefs).not.toHaveBeenCalled();
   });
 
-  it.each(['1d', '1d1h', '24H', '1H30m', '0s', '0h0m'])(
-    'does not submit an unsupported duration (%s)',
-    (duration) => {
-      render(<MesherySettingsPerformanceComponent />);
+  it.each([
+    '1d',
+    '1d1h',
+    '1H30m',
+    '0s',
+    '0h0m',
+    '1h30m',
+    '0h45m',
+    '1.5h',
+    '500ms',
+    '1s500ms',
+    '1h.5m',
+    '0h30m',
+  ])('does not submit an unsupported duration (%s)', (duration) => {
+    render(<MesherySettingsPerformanceComponent />);
 
-      fireEvent.change(screen.getByTestId('duration-input'), { target: { value: duration } });
-      fireEvent.click(screen.getByRole('button', { name: /Save/ }));
+    fireEvent.change(screen.getByTestId('duration-input'), { target: { value: duration } });
+    fireEvent.click(screen.getByRole('button', { name: /Save/ }));
 
-      expect(updateLoadTestPrefs).not.toHaveBeenCalled();
-    },
-  );
+    expect(updateLoadTestPrefs).not.toHaveBeenCalled();
+  });
 
   it('saves other changes with an unchanged stored zero duration', () => {
     selectedStore.prefTest.loadTestPref.t = '0s';
@@ -216,6 +225,18 @@ describe('MesherySettingsPerformanceComponent', () => {
 
     expect(updateLoadTestPrefs).toHaveBeenCalledWith(
       expect.objectContaining({ loadTestPrefs: expect.objectContaining({ t: '0s', qps: 20 }) }),
+    );
+  });
+
+  it('saves other changes with an unchanged stored compound duration', () => {
+    selectedStore.prefTest.loadTestPref.t = '1h30m';
+    render(<MesherySettingsPerformanceComponent />);
+
+    fireEvent.change(screen.getByTestId('textfield-qps'), { target: { value: '20' } });
+    fireEvent.click(screen.getByRole('button', { name: /Save/ }));
+
+    expect(updateLoadTestPrefs).toHaveBeenCalledWith(
+      expect.objectContaining({ loadTestPrefs: expect.objectContaining({ t: '1h30m', qps: 20 }) }),
     );
   });
 
@@ -230,7 +251,7 @@ describe('MesherySettingsPerformanceComponent', () => {
     expect(updateLoadTestPrefs).not.toHaveBeenCalled();
   });
 
-  it.each(['30s', '500ms', '1s500ms', '5m', '1h', '24h', '1h30m', '1h.5m', '0h30m', '1.5h'])(
+  it.each(['30s', '90s', '5m', '1h', '2h', '24h'])(
     'submits the supported duration %s',
     (duration) => {
       render(<MesherySettingsPerformanceComponent />);
@@ -245,6 +266,19 @@ describe('MesherySettingsPerformanceComponent', () => {
       );
     },
   );
+
+  it('lowercases an uppercase duration before saving', () => {
+    render(<MesherySettingsPerformanceComponent />);
+
+    fireEvent.change(screen.getByTestId('duration-input'), { target: { value: '24H' } });
+    fireEvent.click(screen.getByRole('button', { name: /Save/ }));
+
+    expect(updateLoadTestPrefs).toHaveBeenCalledWith(
+      expect.objectContaining({
+        loadTestPrefs: expect.objectContaining({ t: '24h' }),
+      }),
+    );
+  });
 
   it('clears progress indicator when saving preferences fails', async () => {
     updateLoadTestPrefs.mockImplementationOnce(() => ({

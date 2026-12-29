@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"strings"
 
+	"github.com/meshery/meshery/server/models/connections"
 	"github.com/meshery/meshery/server/models/telemetry/grafana"
 	"github.com/meshery/meshery/server/models/telemetry/prometheus"
 	"github.com/meshery/meshkit/errors"
@@ -222,6 +223,7 @@ const (
 	ErrModelNotFoundCode                   = "meshery-server-1485"
 	ErrTelemetrySizeCode                   = "meshery-server-1493"
 	ErrTelemetryPrometheusQueryCode        = "meshery-server-1544"
+	ErrTelemetryConnectionNotConnectedCode = "meshery-server-1548"
 	// Environment, workspace, organization, user and key operations previously
 	// reported every failure as ErrGetResult ("unable to get result", probable
 	// cause "Result Identifier provided is not valid") - a performance-results
@@ -1109,6 +1111,29 @@ func ErrTelemetryPrometheusQuery(err error) error {
 	queryErr.ShortDescription = []string{fmt.Sprintf("Prometheus rejected the query: %s", err)}
 	queryErr.LongDescription = []string{fmt.Sprintf("Prometheus rejected the query: %s", err)}
 	return queryErr
+}
+
+// ErrTelemetryConnectionNotConnected is returned when a telemetry request
+// targets a Grafana or Prometheus connection that is not in the connected
+// state. Emitted with HTTP 409 Conflict.
+func ErrTelemetryConnectionNotConnected(status connections.ConnectionStatus) error {
+	statusLabel := string(status)
+	if statusLabel == "" {
+		statusLabel = "unknown"
+	}
+	e := errors.New(
+		ErrTelemetryConnectionNotConnectedCode,
+		errors.Alert,
+		[]string{"Connection is not connected"},
+		[]string{"Telemetry requires a connected connection."},
+		[]string{"The connection has not been connected yet, is disconnected, or is in maintenance."},
+		[]string{"Connect the connection from the Connections page, wait for it to reach the connected state, then retry."},
+	)
+	// errorutil lifts only static literals into docs/data/errorref, so include
+	// the actual status here while keeping the constructor's text static.
+	e.ShortDescription = []string{fmt.Sprintf("Connection is not connected (status: %s)", statusLabel)}
+	e.LongDescription = []string{fmt.Sprintf("The connection is in status %q; telemetry requires a connected connection.", statusLabel)}
+	return e
 }
 
 // ErrExportModel wraps failures in the ExportModel pipeline — building the

@@ -8,6 +8,7 @@ import {
   Typography,
   useTheme,
 } from '@sistent/sistent';
+import { isTelemetryNotConnectedError } from '@/utils/helpers/meshkitError';
 
 // The RTK Query ping hook shape both telemetry modules expose. Kept loose so
 // either module's generated hook satisfies it.
@@ -53,9 +54,15 @@ const PingStatus: React.FC<PingStatusProps> = ({
     tip = `Checking ${productName} reachability`;
   } else if (isError) {
     icon = <ErrorIcon style={{ color: theme.palette.error.main, fontSize: 16 }} />;
-    label = 'Unreachable';
-    tip =
-      (error as any)?.data?.error || `${productName} is unreachable or the credential was rejected`;
+    if (isTelemetryNotConnectedError(error)) {
+      label = 'Not connected';
+      tip = `${productName} connection is not connected. Connect it from Lifecycle → Connections, then retry.`;
+    } else {
+      label = 'Unreachable';
+      tip =
+        (error as any)?.data?.error ||
+        `${productName} is unreachable or the credential was rejected`;
+    }
   } else {
     icon = <CheckCircleIcon style={{ color: theme.palette.success.main, fontSize: 16 }} />;
     label = 'Connected';

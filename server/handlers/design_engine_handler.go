@@ -81,7 +81,7 @@ func (h *Handler) PatternFileHandler(
 
 	patternFileByte = []byte(payload.PatternFile)
 
-	queryParams, err := extractBoolQueryParams(r, "dryRun", "skipCRD", "verify", "upgrade", "wait")
+	queryParams, err := extractBoolQueryParams(r, "dryRun", "skipCRD", "verify", "upgrade", "wait", "perContextDependencies")
 	if err != nil {
 		h.log.Error(err)
 		writeMeshkitError(rw, err, http.StatusBadRequest)
@@ -94,6 +94,9 @@ func (h *Handler) PatternFileHandler(
 	// wait is opt-in and off by default: without it deploy/undeploy succeed
 	// when the API server accepts each component, as before.
 	waitForReady := queryParams["wait"]
+	// perContextDependencies is opt-in and off by default: without it a
+	// dependency failure on one cluster withholds dependents on every cluster.
+	perContextDependencies := queryParams["perContextDependencies"]
 	waitTimeout, err := extractWaitTimeout(r, waitForReady)
 	if err != nil {
 		h.log.Error(err)
@@ -184,6 +187,7 @@ func (h *Handler) PatternFileHandler(
 		UpgradeExistingRelease: upgradeExistingRelease,
 		WaitForReady:           waitForReady,
 		WaitTimeout:            waitTimeout,
+		PerContextDependencies: perContextDependencies,
 		SkipPrintLogs:          viper.GetBool("DEBUG"),
 		Registry:               h.registryManager,
 		EventBroadcaster:       h.config.EventBroadcaster,
@@ -257,12 +261,14 @@ func _processPattern(opts *patterncore.ProcessPatternOptions) (map[string]interf
 	}
 
 	var ctxToconfig = make(map[string]string)
+	contextIDs := make([]string, 0, len(k8scontexts))
 	for _, ctx := range k8scontexts {
 		cfg, err := ctx.GenerateKubeConfig()
 		if err != nil {
 			return nil, ErrInvalidKubeConfig(fmt.Errorf("failed to find Kubernetes config"), "_processPattern couldn't find a valid Kubernetes config")
 		}
 		ctxToconfig[ctx.ID] = string(cfg)
+		contextIDs = append(contextIDs, ctx.ID)
 	}
 
 	internal := func(mk8scontext []models.K8sContext) (map[string]interface{}, error) {
@@ -283,6 +289,7 @@ func _processPattern(opts *patterncore.ProcessPatternOptions) (map[string]interf
 			upgradeExistingRelease: opts.UpgradeExistingRelease,
 			waitForReady:           opts.WaitForReady,
 			waitTimeout:            opts.WaitTimeout,
+			perContextDependencies: opts.PerContextDependencies,
 			ctxTokubeconfig:        ctxToconfig,
 			accumulatedMsgs:        []string{},
 			err:                    nil,
@@ -312,8 +319,17 @@ func _processPattern(opts *patterncore.ProcessPatternOptions) (map[string]interf
 				// earlier components have already been applied.
 				chain.Add(sap.rejectAdapterComponentsForWaitStage())
 			}
+			if opts.PerContextDependencies {
+				// Reject adapter-provisioned components before anything
+				// is provisioned because adapter outcomes cannot reliably
+				// be attributed to each selected context.
+				chain.Add(sap.rejectAdapterComponentsForPerContextDependenciesStage())
+			}
 			chain.
-				Add(stages.Provision(sip, sap, sap.log))
+				Add(stages.ProvisionWithOptions(sip, sap, sap.log, stages.ProvisionOptions{
+					PerContextDependencies: opts.PerContextDependencies,
+					ContextIDs:             contextIDs,
+				}))
 			// Removed Persist stage
 			// Add(stages.Persist(sip, sap, sap.log))
 		}
@@ -384,6 +400,7 @@ type serviceActionProvider struct {
 	upgradeExistingRelease bool
 	waitForReady           bool
 	waitTimeout            time.Duration
+	perContextDependencies bool
 	skipPrintLogs          bool
 	accumulatedMsgs        []string
 	err                    error
@@ -678,8 +695,35 @@ func (sap *serviceActionProvider) rejectAdapterComponentsForWaitStage() stages.C
 // stage would dispatch it to carries a port, mirroring how Provision itself
 // tells the two fulfillment paths apart.
 func (sap *serviceActionProvider) rejectAdapterComponentsForWait(data *stages.Data) error {
+	return sap.rejectAdapterComponentsForFeature(data, "wait-for-ready")
+}
+
+// rejectAdapterComponentsForPerContextDependenciesStage rejects a design
+// containing adapter-provisioned components before provisioning starts when
+// per-context dependency evaluation is enabled.
+func (sap *serviceActionProvider) rejectAdapterComponentsForPerContextDependenciesStage() stages.ChainStageFunction {
+	return func(data *stages.Data, err error, next stages.ChainStageNextFunction) {
+		if err != nil {
+			sap.Terminate(err)
+			return
+		}
+		if err := sap.rejectAdapterComponentsForPerContextDependencies(data); err != nil {
+			sap.Terminate(err)
+			return
+		}
+		if next != nil {
+			next(data, nil)
+		}
+	}
+}
+
+func (sap *serviceActionProvider) rejectAdapterComponentsForPerContextDependencies(data *stages.Data) error {
+	return sap.rejectAdapterComponentsForFeature(data, "per-context dependency evaluation")
+}
+
+func (sap *serviceActionProvider) rejectAdapterComponentsForFeature(data *stages.Data, feature string) error {
 	if sap.registry == nil {
-		return fmt.Errorf("wait-for-ready cannot be checked for adapter-provisioned components without the registry")
+		return fmt.Errorf("%s cannot be checked for adapter-provisioned components without the registry", feature)
 	}
 	var adapterComponents []string
 	for _, comp := range data.Pattern.Components {
@@ -698,7 +742,7 @@ func (sap *serviceActionProvider) rejectAdapterComponentsForWait(data *stages.Da
 		}
 	}
 	if len(adapterComponents) > 0 {
-		return fmt.Errorf("wait-for-ready is not supported for adapter-provisioned components: %s", strings.Join(adapterComponents, ", "))
+		return fmt.Errorf("%s is not supported for adapter-provisioned components: %s", feature, strings.Join(adapterComponents, ", "))
 	}
 	return nil
 }
@@ -731,6 +775,14 @@ func (sap *serviceActionProvider) Provision(ccp stages.CompConfigPair) ([]patter
 		}
 	}
 
+	if sap.perContextDependencies {
+		for _, host := range ccp.Hosts {
+			if _, isAdapter := host.Metadata["port"]; isAdapter {
+				return nil, fmt.Errorf("per-context dependency evaluation is not supported for adapter-provisioned component %s", ccp.Component.DisplayName)
+			}
+		}
+	}
+
 	msgs := []patterns.DeploymentMessagePerContext{}
 	for _, host := range ccp.Hosts {
 		// Hack until adapters fix the concurrent client
@@ -741,10 +793,17 @@ func (sap *serviceActionProvider) Provision(ccp stages.CompConfigPair) ([]patter
 		_hostPort, ok := host.Metadata["port"]
 		// Local call
 		if !ok {
-			//TODO: Accommodate internal calls to use context mapping with kubeconfig
 			var kconfigs []string
-			for _, v := range sap.ctxTokubeconfig {
-				kconfigs = append(kconfigs, v)
+			if ccp.ContextID != "" {
+				kc, exists := sap.ctxTokubeconfig[ccp.ContextID]
+				if !exists {
+					return nil, fmt.Errorf("kubeconfig not found for context %s", ccp.ContextID)
+				}
+				kconfigs = []string{kc}
+			} else {
+				for _, v := range sap.ctxTokubeconfig {
+					kconfigs = append(kconfigs, v)
+				}
 			}
 			ctx := ccp.Context
 			if ctx == nil {
@@ -764,6 +823,13 @@ func (sap *serviceActionProvider) Provision(ccp stages.CompConfigPair) ([]patter
 				sap.upgradeExistingRelease,
 				k8s.DeployOptions{WaitForReady: sap.waitForReady, WaitTimeout: sap.waitTimeout},
 			)
+			if ccp.ContextID != "" {
+				for i := range resp {
+					if resp[i].SystemName == "" {
+						resp[i].SystemName = ccp.ContextID
+					}
+				}
+			}
 			return resp, err
 		}
 
