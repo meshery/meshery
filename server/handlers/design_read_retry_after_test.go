@@ -125,6 +125,7 @@ func TestCloneMesheryPatternHandler_KeepsProviderReadStatus(t *testing.T) {
 	}{
 		{"rate limited", rateLimitedReadErr(), http.StatusTooManyRequests, "7"},
 		{"forbidden", httputil.WithProviderStatus(fmt.Errorf("forbidden"), http.StatusForbidden), http.StatusForbidden, ""},
+		{"bad gateway", httputil.WithProviderStatus(fmt.Errorf("bad gateway"), http.StatusBadGateway), http.StatusBadGateway, ""},
 		{"no provider status", fmt.Errorf("record not found"), http.StatusNotFound, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
