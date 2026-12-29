@@ -102,7 +102,7 @@ describe('Panel visualization', () => {
   it.each([
     { chart: 'filled preview', curve: '.recharts-area-curve' },
     { chart: 'line panel', curve: '.recharts-line-curve' },
-  ])('preserves gaps in the float-only series in the $chart', async ({ chart, curve }) => {
+  ])('preserves interior gaps and the float time range in the $chart', async ({ chart, curve }) => {
     const result = [
       {
         metric: { __name__: 'mixed' },
@@ -121,23 +121,60 @@ describe('Panel visualization', () => {
         ],
       },
     ];
-    const data = parsePromMatrix({ data: { resultType: 'matrix', result } });
-    const { container } =
-      chart === 'line panel'
-        ? renderPanel('line', data)
-        : render(
-            <SistentThemeProvider initialMode="light">
-              <TimeSeriesChart series={data} filled />
-            </SistentThemeProvider>,
-          );
+    const view = (data: ChartSeries[]) => (
+      <SistentThemeProvider initialMode="light">
+        {chart === 'line panel' ? (
+          <Panel
+            panel={{ title: 'Requests', type: 'line' }}
+            series={data}
+            loading={false}
+            error={null}
+          />
+        ) : (
+          <TimeSeriesChart series={data} filled />
+        )}
+      </SistentThemeProvider>
+    );
+    const { container, rerender } = render(
+      view(parsePromMatrix({ data: { resultType: 'matrix', result } })),
+    );
     expect(screen.getByRole('status')).toHaveTextContent('native histogram');
     expect(await screen.findByText('float_only')).toBeInTheDocument();
     expect(screen.queryByText('mixed')).toBeNull();
-    await waitFor(() => {
-      const path = container.querySelector(curve)?.getAttribute('d');
-      expect(path?.match(/M/g)).toHaveLength(3);
-    });
+    const curvePath = () => container.querySelector(curve)?.getAttribute('d');
+    await waitFor(() => expect(curvePath()?.match(/M/g)).toHaveLength(3));
+    const interiorPath = curvePath();
+
+    const withOutliers = [...result, { histograms: [[0, histogram], [600, histogram]] }];
+    rerender(view(parsePromMatrix({ data: { resultType: 'matrix', result: withOutliers } })));
+    await waitFor(() => expect(curvePath()).toBe(interiorPath));
   });
+
+  it.each([
+    { values: [[60, '2']] },
+    { values: [[60, '2'], [120, '3']] },
+  ])(
+    'keeps bar geometry when a range contains excluded samples $values',
+    async ({ values }) => {
+      const float = { metric: { __name__: 'A' }, values };
+      const parse = (result: unknown[]) =>
+        parsePromMatrix({ data: { resultType: 'matrix', result } });
+      const captureGeometry = async (data: ChartSeries[]) => {
+        const { container, unmount } = renderPanel('bar', data);
+        await waitFor(() => expect(bars(container)).toHaveLength(values.length));
+        const geometry = Array.from(bars(container), (bar) => [
+          bar.getAttribute('x'),
+          bar.getAttribute('width'),
+        ]);
+        unmount();
+        return geometry;
+      };
+
+      const floatGeometry = await captureGeometry(parse([float]));
+      const mixed = { values: [[90, '7']], histograms: [[0, histogram], [180, histogram]] };
+      expect(await captureGeometry(parse([float, mixed]))).toEqual(floatGeometry);
+    },
+  );
 
   it.each([
     { mode: 'default display', statCalculation: undefined },
