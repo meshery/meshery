@@ -2,11 +2,14 @@ package config
 
 import (
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
+	meshkiterrors "github.com/meshery/meshkit/errors"
 	"github.com/spf13/viper"
 )
 
@@ -948,6 +951,133 @@ func TestDeleteTokenFromConfigRefusesTokenInUse(t *testing.T) {
 		err := DeleteTokenFromConfig("missing", configPath)
 		if err == nil || !strings.Contains(err.Error(), "no such token exists") {
 			t.Errorf("DeleteTokenFromConfig() error = %v, want \"no such token exists\"", err)
+		}
+	})
+}
+
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) {
+	return f(r)
+}
+
+func TestValidateVersion(t *testing.T) {
+	origClient := validateVersionClient
+	t.Cleanup(func() {
+		validateVersionClient = origClient
+	})
+
+	setTransport := func(rt http.RoundTripper) {
+		t.Helper()
+		validateVersionClient = &http.Client{Transport: rt}
+	}
+
+	t.Run("empty version defaults to latest", func(t *testing.T) {
+		ctx := &Context{Version: ""}
+		if err := ctx.ValidateVersion(); err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if ctx.Version != "latest" {
+			t.Fatalf("got version %q, want %q", ctx.Version, "latest")
+		}
+	})
+
+	t.Run("latest version returns nil without HTTP request", func(t *testing.T) {
+		setTransport(roundTripFunc(func(*http.Request) (*http.Response, error) {
+			t.Fatal("unexpected HTTP request for latest version")
+			return nil, nil
+		}))
+		ctx := &Context{Version: "latest"}
+		if err := ctx.ValidateVersion(); err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+	})
+
+	t.Run("valid release returns nil on HTTP 200", func(t *testing.T) {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(http.StatusOK)
+		}))
+		t.Cleanup(srv.Close)
+		setTransport(roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			return srv.Client().Get(srv.URL + r.URL.Path)
+		}))
+
+		ctx := &Context{Version: "v1.0.0"}
+		if err := ctx.ValidateVersion(); err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+	})
+
+	t.Run("HTTP 404 returns ErrInvalidVersion instead of exiting", func(t *testing.T) {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(http.StatusNotFound)
+		}))
+		t.Cleanup(srv.Close)
+		setTransport(roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			return srv.Client().Get(srv.URL + r.URL.Path)
+		}))
+
+		ctx := &Context{Version: "v999.0.0"}
+		err := ctx.ValidateVersion()
+		if err == nil {
+			t.Fatal("expected error for HTTP 404, got nil")
+		}
+		if got := meshkiterrors.GetCode(err); got != ErrInvalidVersionCode {
+			t.Fatalf("got error code %q, want %q", got, ErrInvalidVersionCode)
+		}
+		if !strings.Contains(err.Error(), "v999.0.0") {
+			t.Fatalf("expected error %q to mention version", err.Error())
+		}
+	})
+
+	t.Run("HTTP 500 returns ErrValidateVersionFailRequest with status code", func(t *testing.T) {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(http.StatusInternalServerError)
+		}))
+		t.Cleanup(srv.Close)
+		setTransport(roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			return srv.Client().Get(srv.URL + r.URL.Path)
+		}))
+
+		ctx := &Context{Version: "v1.0.0"}
+		err := ctx.ValidateVersion()
+		if err == nil {
+			t.Fatal("expected error for HTTP 500, got nil")
+		}
+		if got := meshkiterrors.GetCode(err); got != ErrValidateVersionFailRequestCode {
+			t.Fatalf("got error code %q, want %q", got, ErrValidateVersionFailRequestCode)
+		}
+		if !strings.Contains(err.Error(), "HTTP 500") {
+			t.Fatalf("expected error %q to include HTTP status", err.Error())
+		}
+	})
+
+	t.Run("transport error returns ErrValidateVersionFailRequest", func(t *testing.T) {
+		setTransport(roundTripFunc(func(*http.Request) (*http.Response, error) {
+			return nil, errors.New("network unreachable")
+		}))
+
+		ctx := &Context{Version: "v1.0.0"}
+		err := ctx.ValidateVersion()
+		if err == nil {
+			t.Fatal("expected error for transport failure, got nil")
+		}
+		if got := meshkiterrors.GetCode(err); got != ErrValidateVersionFailRequestCode {
+			t.Fatalf("got error code %q, want %q", got, ErrValidateVersionFailRequestCode)
+		}
+		if !strings.Contains(err.Error(), "network unreachable") {
+			t.Fatalf("expected error %q to include cause", err.Error())
+		}
+	})
+
+	t.Run("invalid request URL returns ErrValidateVersionRequest", func(t *testing.T) {
+		ctx := &Context{Version: "v1.0.0\x7f"}
+		err := ctx.ValidateVersion()
+		if err == nil {
+			t.Fatal("expected error for invalid URL, got nil")
+		}
+		if got := meshkiterrors.GetCode(err); got != ErrValidateVersionRequestCode {
+			t.Fatalf("got error code %q, want %q", got, ErrValidateVersionRequestCode)
 		}
 	})
 }

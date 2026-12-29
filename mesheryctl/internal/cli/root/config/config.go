@@ -267,6 +267,11 @@ func (ctx *Context) SetVersion(version string) {
 	ctx.Version = version
 }
 
+// validateVersionClient is a package-level HTTP client so tests can stub
+// version validation requests without calling GitHub. Tests that swap it must
+// restore the original with t.Cleanup and must not call t.Parallel.
+var validateVersionClient = &http.Client{Timeout: 10 * time.Second}
+
 // ValidateVersion checks if the version is valid, if empty sets it to default value latest. Returns an error if the version is invalid.
 func (ctx *Context) ValidateVersion() error {
 	if ctx.Version == "" {
@@ -281,12 +286,11 @@ func (ctx *Context) ValidateVersion() error {
 	url := "https://github.com/" + constants.GetMesheryGitHubOrg() + "/" + constants.GetMesheryGitHubRepo() + "/releases/tag/" + ctx.Version
 	req, err := http.NewRequest("GET", url, nil)
 	if err != nil {
-		return err
+		return ErrValidateVersionRequest(err)
 	}
-	client := &http.Client{Timeout: 10 * time.Second}
-	resp, err := client.Do(req)
+	resp, err := validateVersionClient.Do(req)
 	if err != nil {
-		return errors.Wrapf(err, "failed to make GET request to %s", url)
+		return ErrValidateVersionFailRequest(errors.Wrapf(err, "failed to make GET request to %s", url))
 	}
 
 	defer func() {
@@ -295,12 +299,12 @@ func (ctx *Context) ValidateVersion() error {
 		}
 	}()
 
-	if resp.StatusCode == 404 {
-		mesheryctllogger.Log.Fatal(fmt.Errorf("version '%s' is not a valid Meshery release", ctx.Version))
+	if resp.StatusCode == http.StatusNotFound {
+		return ErrInvalidVersion(fmt.Errorf("version '%s' is not a valid Meshery release", ctx.Version))
 	}
 
 	if resp.StatusCode != http.StatusOK {
-		mesheryctllogger.Log.Fatal(fmt.Errorf("failed to validate Meshery release version %s", ctx.Version))
+		return ErrValidateVersionFailRequest(fmt.Errorf("failed to validate Meshery release version %s (server returned HTTP %d)", ctx.Version, resp.StatusCode))
 	}
 
 	return nil

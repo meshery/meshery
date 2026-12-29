@@ -14,14 +14,19 @@
 
 package config
 
-import "github.com/meshery/meshkit/errors"
+import (
+	"github.com/meshery/meshkit/errors"
+)
 
 const (
-	ErrInvalidMeshConfigCode = "mesheryctl-1008"
-	ErrUpdateConfigCode      = "mesheryctl-1009"
-	ErrReadMesheryConfigCode = "mesheryctl-1220"
-	ErrDuplicateContextCode  = "mesheryctl-1221"
-	ErrWriteMeshConfigCode   = "mesheryctl-1222"
+	ErrInvalidMeshConfigCode          = "mesheryctl-1008"
+	ErrUpdateConfigCode               = "mesheryctl-1009"
+	ErrReadMesheryConfigCode          = "mesheryctl-1220"
+	ErrDuplicateContextCode           = "mesheryctl-1221"
+	ErrWriteMeshConfigCode            = "mesheryctl-1222"
+	ErrInvalidVersionCode             = "mesheryctl-1307"
+	ErrValidateVersionRequestCode     = "mesheryctl-1308"
+	ErrValidateVersionFailRequestCode = "mesheryctl-1309"
 )
 
 func ErrInvalidMeshConfig(err error) error {
@@ -59,4 +64,37 @@ func ErrWriteMeshConfig(err error) error {
 		[]string{err.Error()},
 		[]string{"Unable to write to config file"},
 		[]string{"Ensure that you have the correct permissions to write to the config file at `$HOME/.meshery/config.yaml`."})
+}
+
+func ErrInvalidVersion(err error) error {
+	e := errors.New(ErrInvalidVersionCode, errors.Alert,
+		[]string{"Invalid Meshery version"},
+		[]string{"The specified version is not a valid Meshery release."},
+		[]string{"The version does not match any published Meshery release tag."},
+		[]string{"Verify the version tag exists at https://github.com/meshery/meshery/releases or set version to 'latest'."})
+	// Keep descriptions literal for errorutil; append the runtime error after.
+	e.LongDescription = append(e.LongDescription, err.Error())
+	return e
+}
+
+func ErrValidateVersionRequest(err error) error {
+	e := errors.New(ErrValidateVersionRequestCode, errors.Alert,
+		[]string{"Error creating version validation request"},
+		[]string{"Failed to build the HTTP request to validate the Meshery release version."},
+		[]string{"The configured version contains invalid characters for a URL."},
+		[]string{"Verify the version in your meshconfig is a valid release tag or 'latest'."})
+	// Keep descriptions literal for errorutil; append the runtime error after.
+	e.LongDescription = append(e.LongDescription, err.Error())
+	return e
+}
+
+func ErrValidateVersionFailRequest(err error) error {
+	e := errors.New(ErrValidateVersionFailRequestCode, errors.Alert,
+		[]string{"Error validating Meshery release version"},
+		[]string{"Failed to complete the HTTP request to validate the Meshery release version."},
+		[]string{"GitHub releases could not be reached or returned an unexpected HTTP status."},
+		[]string{"Check your network connection and retry, or verify GitHub availability."})
+	// Keep descriptions literal for errorutil; append the runtime error after.
+	e.LongDescription = append(e.LongDescription, err.Error())
+	return e
 }
