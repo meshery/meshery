@@ -51,7 +51,7 @@ mesheryctl design apply [design-name]
 
 <pre class='codeblock-pre'>
 <div class='codeblock'>
-  -f, --file string       Path to design file
+  -f, --file string       Path to design file or remote URL (http/https/github)
   -h, --help              help for apply
       --skip-save         Skip saving a design
       --skip-validation   Skip server-side validation of the design before deploying

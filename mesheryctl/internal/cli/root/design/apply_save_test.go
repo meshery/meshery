@@ -265,6 +265,13 @@ func TestFetchDesignFile_GithubURL(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "authed raw content", string(authedContent))
 
+	escapedBlobURL := "https://github.com/acme/designs/blob/main/design%23prod.yaml"
+	escapedRawURL := "https://raw.githubusercontent.com/acme/designs/main/design%23prod.yaml"
+	httpmock.RegisterResponder("GET", escapedRawURL, httpmock.NewStringResponder(http.StatusOK, "escaped github content"))
+	escapedContent, err := fetchDesignFile(escapedBlobURL)
+	require.NoError(t, err)
+	assert.Equal(t, "escaped github content", string(escapedContent))
+
 	_, err = fetchDesignFile("https://github.com:8443/meshery/meshery/blob/master/sample.yaml")
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "only github urls are supported")

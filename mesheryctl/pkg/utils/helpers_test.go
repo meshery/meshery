@@ -1892,6 +1892,12 @@ func TestParseURLGithub(t *testing.T) {
 			wantFilePath: "design.yaml",
 		},
 		{
+			name:         "github blob URL preserves escaped hash in filename",
+			url:          "https://github.com/acme/designs/blob/main/design%23prod.yaml",
+			wantRepoURL:  "https://github.com/acme/designs/main",
+			wantFilePath: "design%23prod.yaml",
+		},
+		{
 			name:         "raw github URL",
 			url:          "https://raw.githubusercontent.com/meshery/meshery/master/design.yaml",
 			wantRepoURL:  "https://raw.githubusercontent.com/meshery/meshery/master/design.yaml",
