@@ -48,7 +48,7 @@ var updateCmd = &cobra.Command{
 // Pull new Meshery images from Docker Hub. This does not update mesheryctl. This command may be executed while Meshery is running.
 mesheryctl system update
 
-// Pull the latest manifest files alone
+// Update Meshery, but keep the current manifest files
 mesheryctl system update --skip-reset
 	`,
 	Annotations: linkDocUpdate,
