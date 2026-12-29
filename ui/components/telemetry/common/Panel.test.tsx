@@ -3,7 +3,9 @@ import { cleanup, render, screen, waitFor } from '@testing-library/react';
 import { SistentThemeProvider } from '@sistent/sistent';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import Panel from './Panel';
-import type { ChartSeries } from './types';
+import TimeSeriesChart from './TimeSeriesChart';
+import { parsePromMatrix } from './time';
+import type { ChartSeries, PanelMeta } from './types';
 
 const series: ChartSeries[] = [
   {
@@ -24,11 +26,21 @@ const series: ChartSeries[] = [
 
 let responsiveWidth = 640;
 
-const renderPanel = (type: string, data = series, width = 640) => {
+const renderPanel = (
+  type: string,
+  data = series,
+  width = 640,
+  statCalculation?: PanelMeta['statCalculation'],
+) => {
   responsiveWidth = width;
   return render(
     <SistentThemeProvider initialMode="light">
-      <Panel panel={{ title: 'Requests', type }} series={data} loading={false} error={null} />
+      <Panel
+        panel={{ title: 'Requests', type, statCalculation }}
+        series={data}
+        loading={false}
+        error={null}
+      />
     </SistentThemeProvider>,
   );
 };
@@ -71,6 +83,83 @@ afterEach(() => {
 });
 
 describe('Panel visualization', () => {
+  const histogram = { count: '2', sum: '3', buckets: [[0, '0', '2', '2']] };
+  const sample = [120, histogram];
+
+  it.each([
+    { kind: 'histogram-only', result: [{ histograms: [sample] }] },
+    { kind: 'mixed', result: [{ values: [[60, '7']], histograms: [sample] }] },
+  ])('distinguishes $kind histogram data from an empty range result', ({ result }) => {
+    const { container } = renderPanel(
+      'timeseries',
+      parsePromMatrix({ data: { resultType: 'matrix', result } }),
+    );
+    expect(screen.getByRole('status')).toHaveTextContent('native histogram');
+    expect(screen.queryByText('No data')).toBeNull();
+    expect(container.querySelector('.recharts-responsive-container')).toBeNull();
+  });
+
+  it.each([
+    { chart: 'filled preview', curve: '.recharts-area-curve' },
+    { chart: 'line panel', curve: '.recharts-line-curve' },
+  ])(
+    'keeps the float curve connected across an excluded series’ offset samples in the $chart',
+    async ({ chart, curve }) => {
+      const result = [
+        {
+          metric: { __name__: 'mixed' },
+          values: [[90, '7']],
+          histograms: [
+            [150, histogram],
+            [210, histogram],
+          ],
+        },
+        {
+          metric: { __name__: 'float_only' },
+          values: [
+            [60, '8'],
+            [120, '9'],
+            [180, '10'],
+            [240, '11'],
+          ],
+        },
+      ];
+      const data = parsePromMatrix({ data: { resultType: 'matrix', result } });
+      const { container } =
+        chart === 'line panel'
+          ? renderPanel('line', data)
+          : render(
+              <SistentThemeProvider initialMode="light">
+                <TimeSeriesChart series={data} filled />
+              </SistentThemeProvider>,
+            );
+      expect(screen.getByRole('status')).toHaveTextContent('native histogram');
+      expect(await screen.findByText('float_only')).toBeInTheDocument();
+      expect(screen.queryByText('mixed')).toBeNull();
+      await waitFor(() => {
+        const path = container.querySelector(curve)?.getAttribute('d');
+        expect(path?.match(/M/g)).toHaveLength(1);
+        expect(path).toMatch(/[LC]/);
+      });
+    },
+  );
+
+  it.each([
+    { mode: 'default display', statCalculation: undefined },
+    { mode: 'saved Calculate mode', statCalculation: 'last' as const },
+  ])('excludes mixed series from the Last stat in $mode', ({ statCalculation }) => {
+    const result = [
+      { metric: { __name__: 'mixed' }, values: [[60, '7']], histograms: [sample] },
+      { metric: { __name__: 'float_only' }, values: [[120, '9']] },
+    ];
+    const data = parsePromMatrix({ data: { resultType: 'matrix', result } });
+    renderPanel('stat', data, 640, statCalculation);
+    expect(screen.getByRole('status')).toHaveTextContent('native histogram');
+    expect(screen.queryByText('mixed')).toBeNull();
+    expect(screen.queryByText('7.00')).toBeNull();
+    expect(screen.getByText('9.00')).toBeInTheDocument();
+  });
+
   it('renders bars for each series and timestamp when the saved type is bar', async () => {
     const { container } = renderPanel('bar');
     await waitFor(() => expect(bars(container)).toHaveLength(4));
