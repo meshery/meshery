@@ -46,6 +46,11 @@ import (
 )
 
 // PatternFileHandler handles the requested related to pattern files
+// maxDesignEnginePayloadSize caps design engine deploy/undeploy request bodies
+// at 4 MiB, matching other JSON payload handlers in this package (e.g.
+// performance_profiles_handler.go) while leaving ample room for large designs.
+const maxDesignEnginePayloadSize = 4 << 20 // 4 MiB
+
 func (h *Handler) PatternFileHandler(
 	rw http.ResponseWriter,
 	r *http.Request,
@@ -65,9 +70,16 @@ func (h *Handler) PatternFileHandler(
 	var patternFileByte []byte
 
 	// Read the PatternFile
-	body, err := io.ReadAll(r.Body)
+	body, err := io.ReadAll(http.MaxBytesReader(rw, r.Body, maxDesignEnginePayloadSize))
 	if err != nil {
-		h.log.Error(ErrRequestBody(err))
+		if h != nil && h.log != nil {
+			h.log.Error(ErrRequestBody(err))
+		}
+		var maxBytesErr *http.MaxBytesError
+		if errors.As(err, &maxBytesErr) {
+			writeMeshkitError(rw, ErrRequestBody(err), http.StatusRequestEntityTooLarge)
+			return
+		}
 		writeMeshkitError(rw, ErrRequestBody(err), http.StatusBadRequest)
 		return
 	}
