@@ -2,7 +2,6 @@ package security
 
 import (
 	"fmt"
-	"slices"
 	"sort"
 
 	"github.com/meshery/schemas/models/v1beta2/component"
@@ -13,6 +12,29 @@ import (
 const RuleSecretShared = "SEC-SECRET-001"
 
 func findSecretFindings(comps []*component.ComponentDefinition) []Finding {
+	type secretKey struct{ ns, name string }
+	type workloadRef struct {
+		comp   *component.ComponentDefinition
+		id     string
+		appKey string
+	}
+	bySecret := map[secretKey][]workloadRef{}
+	for _, w := range comps {
+		if !isWorkload(w) {
+			continue
+		}
+		refs := workloadSecretRefs(w)
+		if len(refs) == 0 {
+			continue
+		}
+		wr := workloadRef{comp: w, id: w.ID.String(), appKey: logicalAppKey(w)}
+		ns := compNamespace(w)
+		for _, refName := range refs {
+			k := secretKey{ns: ns, name: refName}
+			bySecret[k] = append(bySecret[k], wr)
+		}
+	}
+
 	var findings []Finding
 	for _, secret := range comps {
 		if secret.Component.Kind != "Secret" {
@@ -22,41 +44,35 @@ func findSecretFindings(comps []*component.ComponentDefinition) []Finding {
 			continue
 		}
 		ns := compNamespace(secret)
-		name := compName(secret)
-
-		var refs []*component.ComponentDefinition
+		refs := bySecret[secretKey{ns: ns, name: compName(secret)}]
+		if len(refs) < 2 {
+			continue
+		}
 		apps := map[string]bool{}
-		for _, w := range comps {
-			if !isWorkload(w) || compNamespace(w) != ns {
-				continue
-			}
-			if slices.Contains(workloadSecretRefs(w), name) {
-				refs = append(refs, w)
-				apps[logicalAppKey(w)] = true
-			}
+		for _, wr := range refs {
+			apps[wr.appKey] = true
 		}
 		if len(apps) < 2 {
 			continue
 		}
 
-		sort.Slice(refs, func(i, j int) bool { return refs[i].ID.String() < refs[j].ID.String() })
+		sort.Slice(refs, func(i, j int) bool { return refs[i].id < refs[j].id })
 		compIDs := make([]string, 0, len(refs)+1)
 		compIDs = append(compIDs, secret.ID.String())
-		for _, w := range refs {
-			compIDs = append(compIDs, w.ID.String())
+		for _, wr := range refs {
+			compIDs = append(compIDs, wr.id)
 		}
 		sort.Strings(compIDs)
 
 		// Pick the first two workloads belonging to distinct logical apps for the witness path.
 		path := []string{compLabel(secret)}
 		var firstApp string
-		for _, w := range refs {
-			app := logicalAppKey(w)
+		for _, wr := range refs {
 			if len(path) == 1 {
-				firstApp = app
-				path = append(path, compLabel(w))
-			} else if app != firstApp {
-				path = append(path, compLabel(w))
+				firstApp = wr.appKey
+				path = append(path, compLabel(wr.comp))
+			} else if wr.appKey != firstApp {
+				path = append(path, compLabel(wr.comp))
 				break
 			}
 		}
@@ -112,9 +128,25 @@ func workloadSecretRefs(w *component.ComponentDefinition) []string {
 	return sortedKeys(seen)
 }
 
+func actualPodLabels(w *component.ComponentDefinition) map[string]string {
+	if w.Component.Kind == "Pod" {
+		labels, _ := asStringMap(asMap(w.Configuration["metadata"])["labels"])
+		return labels
+	}
+	spec := asMap(w.Configuration["spec"])
+	var tmpl map[string]interface{}
+	if w.Component.Kind == "CronJob" {
+		tmpl = asMap(asMap(asMap(spec["jobTemplate"])["spec"])["template"])
+	} else {
+		tmpl = asMap(spec["template"])
+	}
+	labels, _ := asStringMap(asMap(tmpl["metadata"])["labels"])
+	return labels
+}
+
 func logicalAppKey(w *component.ComponentDefinition) string {
 	metaLabels, _ := asStringMap(asMap(w.Configuration["metadata"])["labels"])
-	for _, labels := range []map[string]string{workloadPodLabels(w), metaLabels} {
+	for _, labels := range []map[string]string{actualPodLabels(w), metaLabels} {
 		for _, k := range []string{"app.kubernetes.io/name", "app"} {
 			if v := labels[k]; v != "" {
 				return "app:" + v

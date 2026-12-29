@@ -51,6 +51,7 @@ func envFromSecret(secretName string) map[string]interface{} {
 
 func TestAnalyze_SharedSecretRules(t *testing.T) {
 	secID := "00000000-0000-4000-8000-000000000201"
+	secHighID := "00000000-0000-4000-8000-000000000299"
 	aID := "00000000-0000-4000-8000-000000000202"
 	bID := "00000000-0000-4000-8000-000000000203"
 	cID := "00000000-0000-4000-8000-000000000204"
@@ -60,6 +61,7 @@ func TestAnalyze_SharedSecretRules(t *testing.T) {
 		comps     []*component.ComponentDefinition
 		wantBlast int
 		wantPath  []string
+		wantIDs   []string
 	}{
 		{
 			name: "two versions of the same app sharing a Secret are not flagged",
@@ -86,6 +88,7 @@ func TestAnalyze_SharedSecretRules(t *testing.T) {
 			},
 			wantBlast: 2,
 			wantPath:  []string{"Secret/db-creds", "Deployment/auth", "Deployment/billing"},
+			wantIDs:   []string{secID, aID, bID},
 		},
 		{
 			name: "two versions of one app plus a second app counts blast radius as 2",
@@ -97,6 +100,30 @@ func TestAnalyze_SharedSecretRules(t *testing.T) {
 			},
 			wantBlast: 2,
 			wantPath:  []string{"Secret/db-creds", "Deployment/api-v1", "Deployment/worker"},
+			wantIDs:   []string{secID, aID, bID, cID},
+		},
+		{
+			name: "shared selector labels do not override distinct metadata app labels",
+			comps: []*component.ComponentDefinition{
+				secretComp(secHighID, "prod", "db-creds", ""),
+				makeComp(aID, "Deployment", "auth", map[string]interface{}{
+					"metadata": map[string]interface{}{"name": "auth", "namespace": "prod", "labels": map[string]interface{}{"app": "auth"}},
+					"spec": map[string]interface{}{
+						"selector": map[string]interface{}{"matchLabels": map[string]interface{}{"app": "backend"}},
+						"template": map[string]interface{}{"spec": envFromSecret("db-creds")},
+					},
+				}, false),
+				makeComp(bID, "Deployment", "billing", map[string]interface{}{
+					"metadata": map[string]interface{}{"name": "billing", "namespace": "prod", "labels": map[string]interface{}{"app": "billing"}},
+					"spec": map[string]interface{}{
+						"selector": map[string]interface{}{"matchLabels": map[string]interface{}{"app": "backend"}},
+						"template": map[string]interface{}{"spec": envFromSecret("db-creds")},
+					},
+				}, false),
+			},
+			wantBlast: 2,
+			wantPath:  []string{"Secret/db-creds", "Deployment/auth", "Deployment/billing"},
+			wantIDs:   []string{aID, bID, secHighID},
 		},
 		{
 			name: "volume and secretKeyRef references are detected",
@@ -114,6 +141,7 @@ func TestAnalyze_SharedSecretRules(t *testing.T) {
 			},
 			wantBlast: 2,
 			wantPath:  []string{"Secret/api-key", "Deployment/svc-a", "Deployment/svc-b"},
+			wantIDs:   []string{secID, aID, bID},
 		},
 		{
 			name: "projected volume secret reference is detected",
@@ -128,6 +156,7 @@ func TestAnalyze_SharedSecretRules(t *testing.T) {
 			},
 			wantBlast: 2,
 			wantPath:  []string{"Secret/tls", "Deployment/svc-a", "Deployment/svc-b"},
+			wantIDs:   []string{secID, aID, bID},
 		},
 		{
 			name: "dockerconfigjson pull secrets are ignored",
@@ -156,8 +185,8 @@ func TestAnalyze_SharedSecretRules(t *testing.T) {
 				}
 				return
 			}
-			if len(got.Findings) != 1 || got.Findings[0].RuleID != RuleSecretShared || got.Findings[0].Severity != SeverityHigh || got.Findings[0].BlastRadius != tc.wantBlast || !reflect.DeepEqual(got.Findings[0].Path, tc.wantPath) {
-				t.Fatalf("got %+v, want rule=%s blast=%d path=%v", got.Findings, RuleSecretShared, tc.wantBlast, tc.wantPath)
+			if len(got.Findings) != 1 || got.Findings[0].RuleID != RuleSecretShared || got.Findings[0].Severity != SeverityHigh || got.Findings[0].BlastRadius != tc.wantBlast || !reflect.DeepEqual(got.Findings[0].Path, tc.wantPath) || !reflect.DeepEqual(got.Findings[0].ComponentIDs, tc.wantIDs) {
+				t.Fatalf("got %+v, want rule=%s blast=%d path=%v ids=%v", got.Findings, RuleSecretShared, tc.wantBlast, tc.wantPath, tc.wantIDs)
 			}
 		})
 	}
@@ -234,7 +263,8 @@ func TestAnalyze_GoEngineSecretExposureChain(t *testing.T) {
 	}
 	got := Analyze(out)
 	wantPath := []string{"Secret/shared-db", "Deployment/auth", "Deployment/billing"}
-	if len(got.Findings) != 1 || got.Findings[0].RuleID != RuleSecretShared || got.Findings[0].BlastRadius != 2 || !reflect.DeepEqual(got.Findings[0].Path, wantPath) {
-		t.Fatalf("got findings %+v, want rule=%s blast=2 path=%v", got.Findings, RuleSecretShared, wantPath)
+	wantIDs := []string{secID.String(), depAID.String(), depBID.String()}
+	if len(got.Findings) != 1 || got.Findings[0].RuleID != RuleSecretShared || got.Findings[0].BlastRadius != 2 || !reflect.DeepEqual(got.Findings[0].Path, wantPath) || !reflect.DeepEqual(got.Findings[0].ComponentIDs, wantIDs) {
+		t.Fatalf("got findings %+v, want rule=%s blast=2 path=%v ids=%v", got.Findings, RuleSecretShared, wantPath, wantIDs)
 	}
 }
