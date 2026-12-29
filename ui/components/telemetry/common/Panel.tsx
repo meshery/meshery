@@ -77,7 +77,10 @@ const Panel: React.FC<PanelProps> = ({ panel, series, loading, error, showDataOn
 
   const isStat = STAT_TYPES.has(panel.type);
   const calc = panel.statCalculation;
-  const firstWithData = series.find((s) => s.points.length > 0);
+  const hasHistograms = series.some((s) => s.hasNativeHistograms);
+  // A numeric reduction over just the float samples can misreport a mixed series.
+  const numericSeries = hasHistograms ? series.filter((s) => !s.hasNativeHistograms) : series;
+  const firstWithData = numericSeries.find((s) => s.points.length > 0);
   const partialFailure = error && showDataOnError && !!firstWithData;
 
   let body: React.ReactNode;
@@ -110,6 +113,8 @@ const Panel: React.FC<PanelProps> = ({ panel, series, loading, error, showDataOn
         </Typography>
       </Center>
     );
+  } else if (!firstWithData && hasHistograms) {
+    body = null;
   } else if (!firstWithData) {
     body = (
       <Center>
@@ -120,8 +125,8 @@ const Panel: React.FC<PanelProps> = ({ panel, series, loading, error, showDataOn
     );
   } else if (isStat) {
     const stats = calc
-      ? series.filter((s) => s.points.length > 0)
-      : [partialFailure ? firstWithData : series[0]];
+      ? numericSeries.filter((s) => s.points.length > 0)
+      : [partialFailure ? firstWithData : numericSeries[0]];
     body = (
       <Center>
         <Box sx={{ overflow: 'auto', maxHeight: '100%' }}>
@@ -144,7 +149,7 @@ const Panel: React.FC<PanelProps> = ({ panel, series, loading, error, showDataOn
     body = (
       <ChartFill>
         <TimeSeriesChart
-          series={series}
+          series={numericSeries}
           unit={panel.unit}
           filled={FILLED_TYPES.has(panel.type)}
           bar={panel.type === 'bar'}
@@ -167,6 +172,11 @@ const Panel: React.FC<PanelProps> = ({ panel, series, loading, error, showDataOn
         sx={{ py: 1, px: 2 }}
       />
       <Body>
+        {hasHistograms && (
+          <Typography role="status" variant="caption">
+            Series containing native histogram samples cannot be displayed.
+          </Typography>
+        )}
         {partialFailure && (
           <Typography
             role="alert"

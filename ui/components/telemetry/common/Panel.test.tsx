@@ -3,6 +3,7 @@ import { cleanup, render, screen, waitFor } from '@testing-library/react';
 import { SistentThemeProvider } from '@sistent/sistent';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import Panel from './Panel';
+import { parsePromMatrix } from './time';
 import type { ChartSeries } from './types';
 
 const series: ChartSeries[] = [
@@ -71,6 +72,28 @@ afterEach(() => {
 });
 
 describe('Panel visualization', () => {
+  const sample = [120, { count: '2', sum: '3', buckets: [[0, '0', '2', '2']] }];
+
+  it.each([
+    ['matrix', { histograms: [sample] }],
+    ['vector', { histogram: sample }],
+  ])('distinguishes native histogram data from an empty %s result', (resultType, entry) => {
+    renderPanel('timeseries', parsePromMatrix({ data: { resultType, result: [entry] } }));
+    expect(screen.getByRole('status')).toHaveTextContent('native histogram');
+    expect(screen.queryByText('No data')).toBeNull();
+  });
+
+  it('skips an incomplete Last stat while preserving a float-only sibling', () => {
+    const result = [
+      { metric: { job: 'mixed' }, values: [[60, '7']], histograms: [sample] },
+      { metric: { job: 'float' }, values: [[120, '9']] },
+    ];
+    renderPanel('stat', parsePromMatrix({ data: { resultType: 'matrix', result } }));
+    expect(screen.getByRole('status')).toHaveTextContent('native histogram');
+    expect(screen.queryByText('7.00')).toBeNull();
+    expect(screen.getByText('9.00')).toBeInTheDocument();
+  });
+
   it('renders bars for each series and timestamp when the saved type is bar', async () => {
     const { container } = renderPanel('bar');
     await waitFor(() => expect(bars(container)).toHaveLength(4));
