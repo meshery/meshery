@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"encoding/json"
+	stderrors "errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -157,19 +158,38 @@ func (h *Handler) GetWorkspaceByIdHandler(w http.ResponseWriter, r *http.Request
 	}
 }
 
+// maxWorkspacePayloadSize caps workspace create/update request bodies at
+// 4 MiB, matching other JSON payload handlers in this package (e.g.
+// performance_profiles_handler.go and environments_handlers.go) while leaving
+// ample room for workspaces with many environments or metadata fields.
+const maxWorkspacePayloadSize = 4 << 20 // 4 MiB
+
+func (h *Handler) readWorkspacePayload(w http.ResponseWriter, req *http.Request) ([]byte, bool) {
+	bd, err := io.ReadAll(http.MaxBytesReader(w, req.Body, maxWorkspacePayloadSize))
+	if err != nil {
+		h.workspaceLogError(ErrRequestBody(err))
+		var maxBytesErr *http.MaxBytesError
+		if stderrors.As(err, &maxBytesErr) {
+			writeMeshkitError(w, ErrRequestBody(err), http.StatusRequestEntityTooLarge)
+			return nil, false
+		}
+		writeMeshkitError(w, ErrRequestBody(err), http.StatusBadRequest)
+		return nil, false
+	}
+	return bd, true
+}
+
 func (h *Handler) SaveWorkspaceHandler(w http.ResponseWriter, req *http.Request, _ *models.Preference, user *models.User, provider models.Provider) {
 	if !h.requireProvider(w, provider) {
 		return
 	}
-	bd, err := io.ReadAll(req.Body)
-	if err != nil {
-		h.workspaceLogError(ErrRequestBody(err))
-		writeMeshkitError(w, ErrRequestBody(err), http.StatusInternalServerError)
+	bd, ok := h.readWorkspacePayload(w, req)
+	if !ok {
 		return
 	}
 
 	wire := workspacePayloadWire{}
-	err = json.Unmarshal(bd, &wire)
+	err := json.Unmarshal(bd, &wire)
 	obj := "workspace"
 
 	if err != nil {
@@ -244,15 +264,13 @@ func (h *Handler) UpdateWorkspaceHandler(w http.ResponseWriter, req *http.Reques
 	if !ok {
 		return
 	}
-	bd, err := io.ReadAll(req.Body)
-	if err != nil {
-		h.workspaceLogError(ErrRequestBody(err))
-		writeMeshkitError(w, ErrRequestBody(err), http.StatusInternalServerError)
+	bd, ok := h.readWorkspacePayload(w, req)
+	if !ok {
 		return
 	}
 
 	wire := workspaceUpdatePayloadWire{}
-	err = json.Unmarshal(bd, &wire)
+	err := json.Unmarshal(bd, &wire)
 	obj := "workspace"
 
 	if err != nil {
