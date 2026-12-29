@@ -12,21 +12,25 @@ const { useGetPerformanceProfileResultsQuery, tableProps } = vi.hoisted(() => ({
       error: undefined,
     }),
   ),
-  tableProps: { current: null as any, shareRow: undefined as number | undefined },
+  tableProps: { current: null as any, renderShare: false },
 }));
 
 vi.mock('@meshery/schemas/mesheryApi', () => ({ useGetPerformanceProfileResultsQuery }));
 vi.mock('@sistent/mui-datatables', () => ({
   default: (props: any) => {
     tableProps.current = props;
-    const rowIndex = tableProps.shareRow;
-    if (rowIndex !== undefined && props.data[rowIndex]) {
-      const row = props.data[rowIndex];
+    if (tableProps.renderShare) {
       const column = props.columns.find((col) => col.name === 'Share Results');
-      return column.options.customBodyRender(null, {
-        rowIndex,
-        rowData: props.columns.map((col) => row[col.name]),
-      });
+      return props.data.map((row, dataIndex) => (
+        <div key={dataIndex}>
+          {column.options.customBodyRenderLite
+            ? column.options.customBodyRenderLite(dataIndex, dataIndex)
+            : column.options.customBodyRender(null, {
+                rowIndex: dataIndex,
+                rowData: props.columns.map((col) => row[col.name]),
+              })}
+        </div>
+      ));
     }
     return <div data-testid="results-table" />;
   },
@@ -51,8 +55,8 @@ vi.mock('../shared/Modal/GenericModal', () => ({
 }));
 vi.mock('react-share', () => ({
   TwitterShareButton: ({ title }) => <output>{title}</output>,
-  FacebookShareButton: () => null,
-  LinkedinShareButton: () => null,
+  FacebookShareButton: ({ quote }) => <output>{quote}</output>,
+  LinkedinShareButton: ({ summary }) => <output>{summary}</output>,
 }));
 vi.mock('../MesheryChart', () => ({
   default: () => <div data-testid="mock-meshery-chart" />,
@@ -66,54 +70,96 @@ import MesheryResults from './PerformanceResults';
 
 const lastQueryArgs = () => useGetPerformanceProfileResultsQuery.mock.calls.at(-1)![0];
 
+const resultsEndpoint = '/api/user/performance/profiles/profile-1/results';
+
+function mockResults(page: number, ...metrics: [number | undefined, number | undefined][]) {
+  useGetPerformanceProfileResultsQuery.mockReturnValue({
+    data: {
+      page,
+      totalCount: 12,
+      pageSize: 10,
+      results: metrics.map(([qps, seconds]) => ({
+        runnerResults: {
+          ActualQPS: qps,
+          DurationHistogram: {
+            Percentiles: [
+              { Percentile: 50, Value: 0.1 },
+              ...(seconds === undefined ? [] : [{ Percentile: 99.9, Value: seconds }]),
+            ],
+          },
+        },
+      })),
+    },
+    isFetching: false,
+    isError: false,
+    error: undefined,
+  });
+}
+
+function ShareResults() {
+  return (
+    <SistentThemeProvider initialMode="light">
+      <div onClick={(event) => event.stopPropagation()}>
+        <MesheryResults endpoint={resultsEndpoint} />
+      </div>
+    </SistentThemeProvider>
+  );
+}
+
+function expectShareMessage(claim: string) {
+  const messages = screen.getAllByRole('status');
+  expect(messages).toHaveLength(3);
+  for (const message of messages) {
+    expect(message).toHaveTextContent(`${claim} using @mesheryio`);
+  }
+}
+
 describe('PerformanceResults', () => {
   beforeEach(() => {
     vi.useFakeTimers();
-    useGetPerformanceProfileResultsQuery.mockClear();
+    useGetPerformanceProfileResultsQuery.mockReset();
     tableProps.current = null;
-    tableProps.shareRow = undefined;
+    tableProps.renderShare = false;
   });
 
   afterEach(() => {
     vi.useRealTimers();
   });
 
-  it.each([
-    [0.25, '250'],
-    [0.0004, '0.4'],
-    [0, '0'],
-  ])('shares the selected row’s raw P99.9 of %s seconds as %s ms', async (seconds, expected) => {
+  it('shares only the selected result and closes the menu when that result leaves the table', async () => {
     vi.useRealTimers();
-    tableProps.shareRow = 1;
-    useGetPerformanceProfileResultsQuery.mockReturnValue({
-      data: {
-        totalCount: 2,
-        pageSize: 10,
-        results: [1, seconds].map((value) => ({
-          runnerResults: {
-            ActualQPS: 100,
-            DurationHistogram: {
-              Percentiles: [
-                { Percentile: 99.9, Value: value },
-                { Percentile: 50, Value: 0.1 },
-              ],
-            },
-          },
-        })),
-      },
-      isFetching: false,
-      isError: false,
-      error: undefined,
-    });
-    render(
-      <SistentThemeProvider initialMode="light">
-        <MesheryResults endpoint="/api/user/performance/profiles/profile-1/results" />
-      </SistentThemeProvider>,
-    );
+    tableProps.renderShare = true;
+    mockResults(0, [100, 0.25], [200, 0.0004]);
+
+    render(<ShareResults />);
+    const [firstShare, secondShare] = await screen.findAllByRole('button', { name: 'Share' });
+
+    fireEvent.click(firstShare);
+    expectShareMessage('I achieved 100.0 RPS running my service at a P99.9 of 250 ms');
+
+    fireEvent.click(secondShare);
+    expectShareMessage('I achieved 200.0 RPS running my service at a P99.9 of 0.4 ms');
+
+    mockResults(1, [300, 0.5], [400, 0.75]);
+    act(() => tableProps.current.options.onTableChange('changePage', { page: 1 }));
+    expect(screen.queryAllByRole('status')).toHaveLength(0);
+
+    fireEvent.click(screen.getAllByRole('button', { name: 'Share' })[1]);
+    expectShareMessage('I achieved 400.0 RPS running my service at a P99.9 of 750 ms');
+  });
+
+  it.each([
+    [100, 0, 'I achieved 100.0 RPS running my service at a P99.9 of 0 ms'],
+    [100, undefined, 'I achieved 100.0 RPS running my service'],
+    [undefined, 0.25, 'I ran my service at a P99.9 of 250 ms'],
+  ])('shares available metrics for %s RPS and %s seconds', async (qps, seconds, claim) => {
+    vi.useRealTimers();
+    tableProps.renderShare = true;
+    mockResults(0, [qps, seconds]);
+    render(<ShareResults />);
+
     fireEvent.click(await screen.findByRole('button', { name: 'Share' }));
-    expect(await screen.findByRole('status')).toHaveTextContent(
-      `100.0 RPS running my service at a P99.9 of ${expected} ms`,
-    );
+    expectShareMessage(claim);
   });
 
   it('goes back to the first page when searching from a later page', () => {
