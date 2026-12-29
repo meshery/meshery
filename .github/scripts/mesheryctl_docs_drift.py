@@ -6,9 +6,10 @@ by `make docs`. This script compares the generated pages with cmds.yml on the
 base and on the head of a pull request and reports only the drift that the pull
 request adds, so drift already on master does not warn on every pull request.
 
-The check is advisory: it prints warnings and a job summary and always exits 0.
-A `docs-drift-ok` label, or a line starting with `docs-drift-ok` in the pull
-request body, silences it.
+The check is advisory: it prints warnings and a job summary and always exits 0,
+even on bad input, which it reports as a skipped check. A `docs-drift-ok`
+label, or a line starting with `docs-drift-ok` in the pull request body,
+silences it.
 
 Usage:
   mesheryctl_docs_drift.py BASE_PAGES BASE_CMDS_JSON HEAD_PAGES HEAD_CMDS_JSON
@@ -68,12 +69,20 @@ def read_pages(root):
     return pages
 
 
-def long_flags(entries):
+def mapping(value, where):
+    if value is None:
+        return {}
+    if not isinstance(value, dict):
+        raise ValueError(f"{where} in {CMDS_FILE} is not a mapping")
+    return value
+
+
+def long_flags(entries, where):
     flags = set()
-    for key, entry in (entries or {}).items():
+    for key, entry in mapping(entries, where).items():
         name = entry.get("name") if isinstance(entry, dict) else None
-        for part in str(name or "--" + key).split(","):
-            part = part.strip()
+        # Names are written as "--kind, -k" and sometimes as "-k --kind".
+        for part in re.split(r"[\s,]+", str(name or "--" + key)):
             if part.startswith("--") and part != "--help":
                 flags.add(part)
     return flags
@@ -82,32 +91,44 @@ def long_flags(entries):
 def documented(cmds):
     """Map each command in cmds.yml to the long flags it documents."""
     commands = {}
-    for key, section in (cmds or {}).items():
+    for key, section in mapping(cmds, "the top level").items():
         if not isinstance(section, dict):
             continue
         # The root command's page is written by hand, not generated.
         base = "" if key == "global" else str(section.get("name", key))
         if base:
-            commands.setdefault(base, set()).update(long_flags(section.get("flags")))
-        for sub_key, sub in (section.get("subcommands") or {}).items():
+            commands.setdefault(base, set()).update(long_flags(section.get("flags"), f"{key}.flags"))
+        for sub_key, sub in mapping(section.get("subcommands"), f"{key}.subcommands").items():
             if not isinstance(sub, dict):
                 continue
             command = f"{base} {sub.get('name', sub_key)}".strip()
-            commands.setdefault(command, set()).update(long_flags(sub.get("flags")))
+            commands.setdefault(command, set()).update(long_flags(sub.get("flags"), f"{key}.subcommands.{sub_key}.flags"))
     return commands
 
 
 def drift(pages, docs):
-    """Return every difference between the generated pages and cmds.yml."""
+    """Return every difference between the generated pages and cmds.yml.
+
+    Flags are compared even when their command is missing on one side, so a
+    flag added to an undocumented command still counts as new drift.
+    """
     items = set()
-    for command in pages.keys() - docs.keys():
-        items.add((MISSING_COMMAND, command, ""))
-    for command in docs.keys() - pages.keys():
-        items.add((STALE_COMMAND, command, ""))
-    for command in pages.keys() & docs.keys():
-        items.update((MISSING_FLAG, command, flag) for flag in pages[command] - docs[command])
-        items.update((STALE_FLAG, command, flag) for flag in docs[command] - pages[command])
+    for command in pages.keys() | docs.keys():
+        have, written = pages.get(command), docs.get(command)
+        if have is None:
+            items.add((STALE_COMMAND, command, ""))
+        elif written is None:
+            items.add((MISSING_COMMAND, command, ""))
+        items.update((MISSING_FLAG, command, flag) for flag in (have or set()) - (written or set()))
+        items.update((STALE_FLAG, command, flag) for flag in (written or set()) - (have or set()))
     return items
+
+
+def condense(items):
+    """Sort items and drop the flags of a command that is itself reported."""
+    commands = {(kind, command) for kind, command, _ in items if kind in (MISSING_COMMAND, STALE_COMMAND)}
+    parent = {MISSING_FLAG: MISSING_COMMAND, STALE_FLAG: STALE_COMMAND}
+    return sorted(item for item in items if (parent.get(item[0]), item[1]) not in commands)
 
 
 def describe(item):
@@ -167,28 +188,31 @@ def load_side(pages_dir, cmds_path):
 
 
 def main(argv, env):
+    """Report the drift and return 0, whatever goes wrong."""
+    try:
+        report(argv, env)
+    except Exception as error:  # The check is advisory: never fail the job.
+        print(f"::warning title=mesheryctl docs drift::Check skipped: {escape_data(str(error))}")
+    return 0
+
+
+def report(argv, env):
     if len(argv) != 5:
-        print(__doc__, file=sys.stderr)
-        return 2
+        raise ValueError("expected BASE_PAGES BASE_CMDS_JSON HEAD_PAGES HEAD_CMDS_JSON")
     if is_silenced(env.get("DOCS_DRIFT_OK_LABEL"), env.get("PR_BODY")):
         print(f"::notice title=mesheryctl docs drift::Silenced by {SILENCE}.")
-        return 0
-    try:
-        base = load_side(argv[1], argv[2])
-        head = load_side(argv[3], argv[4])
-    except (OSError, ValueError) as error:
-        print(f"::warning title=mesheryctl docs drift::Check skipped: {escape_data(str(error))}")
-        return 0
-    new = sorted(head - base)
-    fixed = sorted(base - head)
+        return
+    base = load_side(argv[1], argv[2])
+    head = load_side(argv[3], argv[4])
+    new = condense(head - base)
+    fixed = condense(base - head)
     for item in new:
         print(annotate(item))
-    summary = summarize(new, fixed, len(base & head))
+    summary = summarize(new, fixed, len(condense(base & head)))
     print(summary)
     if env.get("GITHUB_STEP_SUMMARY"):
         with open(env["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as out:
             out.write(summary)
-    return 0
 
 
 if __name__ == "__main__":

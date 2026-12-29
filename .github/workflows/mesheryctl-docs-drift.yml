@@ -4,10 +4,11 @@ name: mesheryctl docs drift
 # docs/data/mesheryctlcommands/cmds.yml is written by hand, so commands and
 # flags added to mesheryctl can be left out of it. This generates the
 # reference pages with `make docs` for the base and the head of the pull
-# request and warns only about drift the pull request adds. It never fails:
-# a false positive must not block anyone. Silence it with the
-# `docs-drift-ok` label or a line starting with `docs-drift-ok` in the pull
-# request description.
+# request and warns only about drift the pull request adds. It never fails
+# a pull request over drift: a false positive must not block anyone. Silence
+# it with the `docs-drift-ok` label or a line starting with `docs-drift-ok`
+# in the pull request description. The one failure is on purpose: a pull
+# request that changes this check itself must pass the check's unit tests.
 #
 # Runs on pull_request, so a fork's run gets a read-only token and no
 # secrets. It posts no comment; results are warnings and the job summary.
@@ -50,7 +51,16 @@ jobs:
       # as this pull request's.
       - name: Find base commit
         id: base
-        run: echo "sha=$(git -C head rev-parse HEAD^1)" >> "$GITHUB_OUTPUT"
+        run: |
+          echo "sha=$(git -C head rev-parse HEAD^1)" >> "$GITHUB_OUTPUT"
+          if git -C head diff --quiet HEAD^1 HEAD -- \
+              .github/scripts/mesheryctl_docs_drift.py \
+              .github/scripts/mesheryctl_docs_drift_test.py \
+              .github/workflows/mesheryctl-docs-drift.yml; then
+            echo "check-changed=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "check-changed=true" >> "$GITHUB_OUTPUT"
+          fi
 
       - name: Check out base branch
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
@@ -65,7 +75,10 @@ jobs:
           go-version-file: head/go.mod
           cache-dependency-path: head/go.sum
 
+      # Runs only when this pull request changes the check, so a broken
+      # script never fails unrelated mesheryctl pull requests.
       - name: Run drift check unit tests
+        if: steps.base.outputs.check-changed == 'true'
         working-directory: head/.github/scripts
         run: python3 -m unittest mesheryctl_docs_drift_test.py -v
 

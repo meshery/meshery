@@ -48,6 +48,23 @@ class ParseTest(unittest.TestCase):
     def test_skips_files_without_a_command_heading(self):
         self.assertIsNone(drift_check.parse_page("---\ntitle: Command Line Reference\n---\n"))
 
+    def test_flag_names_split_on_spaces_and_commas(self):
+        cmds = {"rel": {"name": "relationship", "subcommands": {"search": {"name": "search", "flags": {
+            "kind": {"name": "-k --kind"},
+            "page": {"name": "--page,-p"},
+            "help": {"name": "--help, -h"},
+        }}}}}
+        self.assertEqual(drift_check.documented(cmds)["relationship search"], {"--kind", "--page"})
+
+    def test_rejects_badly_shaped_entries(self):
+        for cmds in (
+            {"x": {"name": "x", "flags": ["--old"]}},
+            {"x": {"name": "x", "subcommands": ["a"]}},
+            ["x"],
+        ):
+            with self.subTest(cmds=cmds), self.assertRaises(ValueError):
+                drift_check.documented(cmds)
+
     def test_documented_commands_and_long_flags(self):
         self.assertEqual(
             drift_check.documented(CMDS),
@@ -89,6 +106,13 @@ class DriftTest(unittest.TestCase):
             },
         )
 
+    def test_compares_flags_of_a_missing_command(self):
+        self.pages["system stop"] = {"--force"}
+        items = drift_check.drift(self.pages, self.docs)
+        self.assertIn((drift_check.MISSING_FLAG, "system stop", "--force"), items)
+        # The flag is folded into its missing command when both are reported.
+        self.assertEqual(drift_check.condense(items), [(drift_check.MISSING_COMMAND, "system stop", "")])
+
 
 class SilenceTest(unittest.TestCase):
     def test_label_or_body_line(self):
@@ -111,16 +135,18 @@ class MainTest(unittest.TestCase):
             json.dump(cmds, out)
         return pages_dir, cmds_path
 
-    def run_main(self, base_pages, head_pages, env=None):
+    def run_main(self, base_pages, head_pages, env=None, base_cmds=CMDS, head_cmds=CMDS, summary_is_dir=False):
         with tempfile.TemporaryDirectory() as tmp:
-            base = self.side(os.path.join(tmp, "base"), base_pages, CMDS)
-            head = self.side(os.path.join(tmp, "head"), head_pages, CMDS)
+            base = self.side(os.path.join(tmp, "base"), base_pages, base_cmds)
+            head = self.side(os.path.join(tmp, "head"), head_pages, head_cmds)
             summary = os.path.join(tmp, "summary.md")
+            if summary_is_dir:
+                os.mkdir(summary)
             out = io.StringIO()
             with contextlib.redirect_stdout(out):
                 code = drift_check.main(["x", *base, *head], {"GITHUB_STEP_SUMMARY": summary, **(env or {})})
             written = ""
-            if os.path.exists(summary):
+            if os.path.isfile(summary):
                 with open(summary, encoding="utf-8") as source:
                     written = source.read()
             return code, out.getvalue(), written
@@ -156,6 +182,40 @@ class MainTest(unittest.TestCase):
         code, out, _ = self.run_main({}, {"system": set()})
         self.assertEqual(code, 0)
         self.assertIn("Check skipped", out)
+
+    def test_flag_added_to_an_undocumented_command(self):
+        base = {"system": {"--context"}, "system stop": set()}
+        head = {"system": {"--context"}, "system stop": {"--force"}}
+        _, out, _ = self.run_main(base, head)
+        self.assertIn("mesheryctl system stop --force", out)
+
+    def test_documenting_a_command_without_its_old_flag_is_not_new_drift(self):
+        pages = {"system": {"--context"}, "system stop": {"--old"}}
+        head_cmds = json.loads(json.dumps(CMDS))
+        head_cmds["system"]["subcommands"]["stop"] = {"name": "stop"}
+        _, out, summary = self.run_main(pages, pages, head_cmds=head_cmds)
+        self.assertNotIn("::warning", out)
+        self.assertIn("fixes 1 item(s)", summary)
+
+    def test_new_command_is_one_warning(self):
+        _, out, _ = self.run_main({"system": {"--context"}}, {"system": {"--context"}, "system stop": {"--force", "--yes"}})
+        warnings = [line for line in out.splitlines() if line.startswith("::warning")]
+        self.assertEqual(len(warnings), 1, out)
+        self.assertIn("`mesheryctl system stop` is not in", warnings[0])
+
+    def test_always_exits_zero(self):
+        bad_cmds = {"x": {"name": "x", "flags": ["--old"]}}
+        for name, kwargs in (
+            ("bad cmds.yml shape", {"head_cmds": bad_cmds}),
+            ("summary not writable", {"summary_is_dir": True}),
+        ):
+            with self.subTest(name):
+                code, out, _ = self.run_main({"system": set()}, {"system": {"--new"}}, **kwargs)
+                self.assertEqual(code, 0)
+                self.assertIn("Check skipped", out)
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            self.assertEqual(drift_check.main(["x"], {}), 0)
+        self.assertIn("Check skipped", out.getvalue())
 
     def test_escapes_annotation_text(self):
         line = drift_check.annotate((drift_check.MISSING_FLAG, "a\nb", "--x%"))
