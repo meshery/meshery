@@ -172,12 +172,10 @@ describe('MesheryPlayComponent', () => {
         .filter((call: any) => call[0] === 'routeChangeComplete')
         .map((call: any) => call[1]);
 
-    const { container, rerender } = render(<MesheryPlayComponent />);
+    mockRouter.query = { adapter: 'meshery-linkerd:10001' };
+    const { rerender } = render(<MesheryPlayComponent />);
     const firstHandler = getRouteChangeHandlers()[0];
     expect(firstHandler).toBeDefined();
-
-    const input = container.querySelector('input[name="adapter_name"]') as HTMLInputElement;
-    fireEvent.change(input, { target: { value: 'meshery-linkerd:10001' } });
     expect(screen.getByTestId('meshery-adapter-play')).toHaveTextContent('Linkerd');
 
     mockRouter = {
@@ -190,7 +188,14 @@ describe('MesheryPlayComponent', () => {
     const secondHandler = getRouteChangeHandlers()[1];
     expect(secondHandler).toBeDefined();
     expect(secondHandler).not.toBe(firstHandler);
+    expect(screen.getByLabelText('Select Meshery Adapter')).toBeInTheDocument();
     expect(screen.getByTestId('meshery-adapter-play')).toHaveTextContent('Linkerd');
+
+    act(() => {
+      secondHandler();
+    });
+
+    expect(screen.getByTestId('meshery-adapter-play')).toHaveTextContent('Istio');
 
     mockAdapters = [
       { name: 'Consul', adapterLocation: 'meshery-consul:10002' },
@@ -202,7 +207,7 @@ describe('MesheryPlayComponent', () => {
     const thirdHandler = getRouteChangeHandlers()[2];
     expect(thirdHandler).toBeDefined();
     expect(thirdHandler).not.toBe(secondHandler);
-    expect(screen.getByTestId('meshery-adapter-play')).toHaveTextContent('Linkerd');
+    expect(screen.getByTestId('meshery-adapter-play')).toHaveTextContent('Istio');
 
     act(() => {
       thirdHandler();
