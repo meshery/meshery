@@ -126,10 +126,7 @@ export function parsePromMatrix(
     } else if (Array.isArray(s.values)) {
       points = s.values.map(parsePoint);
     }
-    const hasNativeHistograms =
-      resultType === 'vector'
-        ? Array.isArray(s.histogram) && s.histogram.length > 0
-        : Array.isArray(s.histograms) && s.histograms.length > 0;
+    const hasNativeHistograms = Array.isArray(s.histograms) && s.histograms.length > 0;
     return {
       name: renderLegend(legendFormat, metric),
       points,

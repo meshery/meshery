@@ -11,7 +11,7 @@ import {
   styled,
   useTheme,
 } from '@sistent/sistent';
-import TimeSeriesChart from './TimeSeriesChart';
+import TimeSeriesChart, { NativeHistogramNotice } from './TimeSeriesChart';
 import { reduceStat } from './stat';
 import { formatValue } from './time';
 import type { ChartSeries, PanelMeta } from './types';
@@ -82,15 +82,18 @@ const Panel: React.FC<PanelProps> = ({ panel, series, loading, error, showDataOn
   const numericSeries = hasHistograms ? series.filter((s) => !s.hasNativeHistograms) : series;
   const firstWithData = numericSeries.find((s) => s.points.length > 0);
   const partialFailure = error && showDataOnError && !!firstWithData;
+  const showLoading = loading && series.length === 0;
+  const showError = error && !partialFailure;
+  const showChart = !isStat && !showLoading && !showError && calc !== 'unsupported';
 
   let body: React.ReactNode;
-  if (loading && series.length === 0) {
+  if (showLoading) {
     body = (
       <Center>
         <CircularProgress size={22} />
       </Center>
     );
-  } else if (error && !partialFailure) {
+  } else if (showError) {
     body = (
       <Center sx={{ overflow: 'auto' }}>
         <Box role="alert" sx={{ maxHeight: '100%', overflowY: 'auto', px: 1 }}>
@@ -113,6 +116,17 @@ const Panel: React.FC<PanelProps> = ({ panel, series, loading, error, showDataOn
         </Typography>
       </Center>
     );
+  } else if (showChart) {
+    body = (
+      <ChartFill>
+        <TimeSeriesChart
+          series={series}
+          unit={panel.unit}
+          filled={FILLED_TYPES.has(panel.type)}
+          bar={panel.type === 'bar'}
+        />
+      </ChartFill>
+    );
   } else if (!firstWithData && hasHistograms) {
     body = null;
   } else if (!firstWithData) {
@@ -123,7 +137,7 @@ const Panel: React.FC<PanelProps> = ({ panel, series, loading, error, showDataOn
         </Typography>
       </Center>
     );
-  } else if (isStat) {
+  } else {
     const stats = calc
       ? numericSeries.filter((s) => s.points.length > 0)
       : [partialFailure ? firstWithData : numericSeries[0]];
@@ -145,17 +159,6 @@ const Panel: React.FC<PanelProps> = ({ panel, series, loading, error, showDataOn
         </Box>
       </Center>
     );
-  } else {
-    body = (
-      <ChartFill>
-        <TimeSeriesChart
-          series={numericSeries}
-          unit={panel.unit}
-          filled={FILLED_TYPES.has(panel.type)}
-          bar={panel.type === 'bar'}
-        />
-      </ChartFill>
-    );
   }
 
   return (
@@ -172,11 +175,7 @@ const Panel: React.FC<PanelProps> = ({ panel, series, loading, error, showDataOn
         sx={{ py: 1, px: 2 }}
       />
       <Body>
-        {hasHistograms && (
-          <Typography role="status" variant="caption">
-            Series containing native histogram samples cannot be displayed.
-          </Typography>
-        )}
+        {!showChart && hasHistograms && <NativeHistogramNotice />}
         {partialFailure && (
           <Typography
             role="alert"

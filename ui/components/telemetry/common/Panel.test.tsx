@@ -3,6 +3,7 @@ import { cleanup, render, screen, waitFor } from '@testing-library/react';
 import { SistentThemeProvider } from '@sistent/sistent';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import Panel from './Panel';
+import TimeSeriesChart from './TimeSeriesChart';
 import { parsePromMatrix } from './time';
 import type { ChartSeries } from './types';
 
@@ -74,13 +75,29 @@ afterEach(() => {
 describe('Panel visualization', () => {
   const sample = [120, { count: '2', sum: '3', buckets: [[0, '0', '2', '2']] }];
 
-  it.each([
-    ['matrix', { histograms: [sample] }],
-    ['vector', { histogram: sample }],
-  ])('distinguishes native histogram data from an empty %s result', (resultType, entry) => {
-    renderPanel('timeseries', parsePromMatrix({ data: { resultType, result: [entry] } }));
+  it('distinguishes native histogram data from an empty range result', () => {
+    const result = [{ histograms: [sample] }];
+    renderPanel('timeseries', parsePromMatrix({ data: { resultType: 'matrix', result } }));
     expect(screen.getByRole('status')).toHaveTextContent('native histogram');
     expect(screen.queryByText('No data')).toBeNull();
+  });
+
+  it('shows only the float-only series in the standalone preview chart', async () => {
+    const result = [
+      { metric: { __name__: 'mixed' }, values: [[60, '7']], histograms: [sample] },
+      { metric: { __name__: 'float_only' }, values: [[60, '8'], [120, '9']] },
+    ];
+    render(
+      <SistentThemeProvider initialMode="light">
+        <TimeSeriesChart
+          series={parsePromMatrix({ data: { resultType: 'matrix', result } })}
+          filled
+        />
+      </SistentThemeProvider>,
+    );
+    expect(screen.getByRole('status')).toHaveTextContent('native histogram');
+    expect(await screen.findByText('float_only')).toBeInTheDocument();
+    expect(screen.queryByText('mixed')).toBeNull();
   });
 
   it('skips an incomplete Last stat while preserving a float-only sibling', () => {
