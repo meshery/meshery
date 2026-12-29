@@ -1691,8 +1691,10 @@ func TestEdgeBindingHomji_MixedSubjectsAndMultiSACleanup(t *testing.T) {
 			if err != nil {
 				t.Fatalf("EvaluateDesign partial failed: %v", err)
 			}
+			found := false
 			for _, c := range pResp.Design.Components {
 				if c.ID == rbPartial.ID {
+					found = true
 					subs, _ := c.Configuration["subjects"].([]any)
 					if len(subs) != 1 {
 						t.Fatalf("partial subject len = %d, want 1: %+v", len(subs), subs)
@@ -1702,6 +1704,9 @@ func TestEdgeBindingHomji_MixedSubjectsAndMultiSACleanup(t *testing.T) {
 						t.Fatalf("partial subject not completed: %+v", s0)
 					}
 				}
+			}
+			if !found {
+				t.Fatalf("RoleBinding %s missing from EvaluateDesign response", rbPartial.ID)
 			}
 			rbPartialDel := makeComp("RoleBinding", "rb-partial-del", map[string]any{
 				"metadata": map[string]any{"namespace": "prod"},
@@ -1792,24 +1797,23 @@ func TestEdgeBindingHomji_MixedSubjectsAndMultiSACleanup(t *testing.T) {
 		t.Fatalf("non-subject mismatched namespace should not clean up, got %+v", acts)
 	}
 
-	// #27330 review (1): Unequal-length mutator paths must not synthesize a reverse tuple using vals[0].
+	// #27330 review (1): Unequal-length mutator paths (blank metadata.namespace len 1 vs tags._.tag len 2)
+	// must not reuse vals[0] ("default") to match the second wildcard value ("zzz").
 	saUnequal := makeComp("ServiceAccount", "sa-unequal", map[string]any{
-		"items": []any{
-			map[string]any{"ns": "prod"},
-			map[string]any{"ns": ""},
-		},
+		"metadata": map[string]any{"namespace": ""},
 		"tags": []any{
+			map[string]any{"tag": "aaa"},
 			map[string]any{"tag": "zzz"},
 		},
 	})
 	dstUnequal := makeComp("Dest", "dst-unequal", map[string]any{
 		"entries": []any{
-			map[string]any{"ns": "", "tag": "zzz"},
+			map[string]any{"ns": "default", "tag": "zzz"},
 		},
 	})
 	uneqTargets := pairedWildcardTargets(
 		[][]string{
-			{"configuration", "items", "_", "ns"},
+			{"configuration", "metadata", "namespace"},
 			{"configuration", "tags", "_", "tag"},
 		},
 		[][]string{
@@ -1820,6 +1824,24 @@ func TestEdgeBindingHomji_MixedSubjectsAndMultiSACleanup(t *testing.T) {
 	)
 	if len(uneqTargets[0]) != 0 || len(uneqTargets[1]) != 0 {
 		t.Fatalf("unequal-length mutators synthesized phantom reverse tuple: %+v", uneqTargets)
+	}
+
+	// #27330 review (fixed-index): namespace-less ServiceAccount must not match a prod RoleBinding subject with omitted/blank namespace.
+	rbFixedIdx := makeComp("RoleBinding", "rb-fixed-idx", map[string]any{
+		"metadata": map[string]any{"namespace": "prod"},
+		"subjects": []any{map[string]any{"kind": "ServiceAccount", "name": "sa-nil-ns"}},
+	})
+	saNilNSFixed := makeComp("ServiceAccount", "sa-nil-ns", map[string]any{"metadata": map[string]any{}})
+	fixedSel := relationship.SelectorItem{
+		ID:   &saNilNSFixed.ID,
+		Kind: &saKind,
+		Match: &relationship.MatchSelector{
+			From: &[]relationship.MatchSelectorItem{{ID: &saNilNSFixed.ID, MutatorRef: &[][]string{nsPath}}},
+			To:   &[]relationship.MatchSelectorItem{{ID: &rbFixedIdx.ID, MutatedRef: &[][]string{{"configuration", "subjects", "0", "namespace"}}}},
+		},
+	}
+	if isValidBindingTyped(saNilNSFixed, rbFixedIdx, fixedSel, &pattern.PatternFile{Components: []*component.ComponentDefinition{saNilNSFixed, rbFixedIdx}}) {
+		t.Fatal("fixed-index subject comparison should inherit RoleBinding prod namespace and reject namespace-less ServiceAccount")
 	}
 
 	// #27330 review (2): Namespace-less ServiceAccount still matches a blank non-subject destination in isValidBinding.

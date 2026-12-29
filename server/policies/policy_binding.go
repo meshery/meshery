@@ -868,7 +868,13 @@ func isValidBinding(comp1, comp2 *component.ComponentDefinition, sel relationshi
 		val1 := defaultServiceAccountSourceNS(rawVal1, mutatorComp, resolvedFrom)
 		defaulted := !deepEqual(rawVal1, val1)
 		val2 := valueForComponentAtPath(resolvedTo, mutatedComp, design, maps)
-		if val1 != nil && val2 != nil && !isClearedSubjectName(resolvedTo, val2) && (!defaulted || val2 != "") && !deepEqual(val1, val2) {
+		cmpVal2 := val2
+		if len(resolvedTo) == 4 && resolvedTo[0] == "configuration" && resolvedTo[1] == "subjects" && resolvedTo[3] == "namespace" {
+			if idx, err := strconv.Atoi(resolvedTo[2]); err == nil {
+				cmpVal2 = legacyRoleBindingSubjectNS(val2, mutatedComp, resolvedTo, idx, design)
+			}
+		}
+		if val1 != nil && cmpVal2 != nil && !isClearedSubjectName(resolvedTo, cmpVal2) && (!defaulted || cmpVal2 != "") && !deepEqual(val1, cmpVal2) {
 			return false
 		}
 	}
