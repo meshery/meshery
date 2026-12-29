@@ -442,7 +442,7 @@ func (h *Handler) handlePatternPOST(
 	}
 
 	// Set the event builder with the pattern ID if available
-	if requestPayload.ID != nil {
+	if requestPayload.ID != nil && *requestPayload.ID != uuid.Nil {
 		eventBuilder = eventBuilder.ActedUpon(*requestPayload.ID)
 	}
 
@@ -2116,7 +2116,7 @@ func (h *Handler) formatPatternOutput(rw http.ResponseWriter, content []byte, fo
 	result := []models.MesheryPattern{}
 	names := []string{}
 	for _, content := range contentMesheryPatternSlice {
-		if content.ID != nil {
+		if content.ID != nil && *content.ID != uuid.Nil {
 			eventBuilder.ActedUpon(*content.ID)
 		}
 
