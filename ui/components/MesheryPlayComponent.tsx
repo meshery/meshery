@@ -69,6 +69,7 @@ const MesheryPlayComponent = () => {
 
   const prevAdaptersLengthRef = useRef<number | undefined>(undefined);
 
+  // Only `?adapter=` query navigations are supported (not hash-only deep links).
   const handleRouteChange = useCallback(() => {
     const queryParam = router?.query?.adapter;
     if (queryParam) {
