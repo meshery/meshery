@@ -201,6 +201,11 @@ vi.mock('@/utils/context/ConnectionWizardContextProvider', () => ({
   ConnectionWizardHost: () => null,
 }));
 
+vi.mock('@/utils/context/CommandPaletteContextProvider', () => ({
+  default: ({ children }: { children: React.ReactNode }) => <>{children}</>,
+  CommandPaletteHost: () => null,
+}));
+
 vi.mock('@/components/shared/LoadingState/DynamicFullscreenLoader', () => ({
   DynamicFullScreenLoader: ({ children }: { children: React.ReactNode }) => <>{children}</>,
 }));

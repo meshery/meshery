@@ -60,6 +60,7 @@ import {
 } from './MesheryPatterns.columns';
 import { buildDesignLifecycleHandlers } from './design-lifecycle-handlers';
 import { createPatternsActions } from './patterns-actions';
+import { useImportDesignQueryAction } from './useImportDesignQueryAction';
 import { useDesignView } from './useDesignView';
 
 function MesheryPatterns({
@@ -169,6 +170,11 @@ function MesheryPatterns({
 
   const [importModal, setImportModal] = useState({
     open: false,
+  });
+
+  useImportDesignQueryAction({
+    canImport: canImportDesign,
+    openImportModal: () => setImportModal({ open: true }),
   });
   const [publishModal, setPublishModal] = useState({
     open: false,
