@@ -223,6 +223,9 @@ func TreePath() *cobra.Command {
 // initConfig reads in config file and ENV variables if set.
 func initConfig() {
 	utils.CfgFile = cfgFile
+	if cmd, _, err := RootCmd.Find(os.Args[1:]); err == nil && isLocalDesignDiffCommand(cmd) {
+		return
+	}
 	// initialize the path to the kubeconfig file
 	utils.SetKubeConfig()
 	// Allow user to override config file with use of --config global flag
@@ -314,7 +317,21 @@ func checkExplicitConfig(cmd *cobra.Command) error {
 // Without a subcommand, mesheryctl only prints help. Shell completion
 // (__complete) disables flag parsing, so --config never reaches it.
 func configFreeCommand(cmd *cobra.Command) bool {
-	return !cmd.HasParent() || cmd.Name() == "help" || cmd.Name() == "completion"
+	return !cmd.HasParent() || cmd.Name() == "help" || cmd.Name() == "completion" || isLocalDesignDiffCommand(cmd)
+}
+
+// isLocalDesignDiffCommand reports whether cmd is the offline local-vs-local
+// form of `mesheryctl design diff` (no -f, --against, or --evaluated flags).
+func isLocalDesignDiffCommand(cmd *cobra.Command) bool {
+	if cmd == nil || cmd.CommandPath() != "mesheryctl design diff" {
+		return false
+	}
+	for _, name := range []string{"file", "against", "evaluated"} {
+		if f := cmd.Flags().Lookup(name); f != nil && f.Changed {
+			return false
+		}
+	}
+	return true
 }
 
 // checkConfigInOwnHooks makes commands under c that define their own
@@ -352,7 +369,7 @@ func structuredOutputRequested(args []string) bool {
 	if output == nil || !output.Changed {
 		return false
 	}
-	format := output.Value.String()
+	format := strings.TrimSpace(output.Value.String())
 	return strings.EqualFold(format, "json") || strings.EqualFold(format, "yaml")
 }
 

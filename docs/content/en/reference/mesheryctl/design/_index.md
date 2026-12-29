@@ -97,6 +97,16 @@ mesheryctl design clone [design-name | ID] --name [new-name]
 </div>
 </pre> 
 
+Compare two designs:
+<pre class='codeblock-pre'>
+<div class='codeblock'>
+<div class='clipboardjs'>
+mesheryctl design diff [left-file] [right-file]
+
+</div>
+</div>
+</pre> 
+
 ## Options
 
 <pre class='codeblock-pre'>
