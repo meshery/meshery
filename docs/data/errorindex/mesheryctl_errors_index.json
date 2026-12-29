@@ -4764,6 +4764,23 @@
         "Fix the reported component configuration, or rerun with --skip-validation to deploy without server-side validation",
         "Check `mesheryctl system logs` if the design configuration is valid, since the server may have failed while deploying it"
       ]
+    },
+    {
+      "code": "mesheryctl-1304",
+      "moniker": "ErrModelRegistrationCode",
+      "component": {
+        "name": "mesheryctl",
+        "type": "client"
+      },
+      "numericCode": "1304",
+      "severity": "alert",
+      "longDescription": "The registry could not register all submitted entities.",
+      "probableCause": [
+        "One or more model definitions, components or relationships may be invalid."
+      ],
+      "suggestedRemediation": [
+        "Review the failures in the JSON summary and correct the affected entities before retrying."
+      ]
     }
   ],
   "schemaVersion": 2

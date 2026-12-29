@@ -62,6 +62,7 @@ mesheryctl model import --file ./model.tar.gz --output-format json
 	`,
 	PreRunE: func(cmd *cobra.Command, args []string) error {
 		modelImportFlags.File = strings.TrimSpace(modelImportFlags.File)
+		modelImportFlags.OutputFormat = strings.ToLower(strings.TrimSpace(modelImportFlags.OutputFormat))
 		return mesheryctlflags.ValidateCmdFlags(cmd, &modelImportFlags)
 	},
 	Args: func(cmd *cobra.Command, args []string) error {

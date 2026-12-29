@@ -4781,6 +4781,23 @@
       "suggestedRemediation": [
         "If the server is stopped, run `mesheryctl system start`. Verify the endpoint in the selected context and run `mesheryctl system check`"
       ]
+    },
+    {
+      "code": "mesheryctl-1304",
+      "moniker": "ErrModelRegistrationCode",
+      "component": {
+        "name": "mesheryctl",
+        "type": "client"
+      },
+      "numericCode": "1304",
+      "severity": "alert",
+      "longDescription": "The registry could not register all submitted entities.",
+      "probableCause": [
+        "One or more model definitions, components or relationships may be invalid."
+      ],
+      "suggestedRemediation": [
+        "Review the failures in the JSON summary and correct the affected entities before retrying."
+      ]
     }
   ],
   "schemaVersion": 2

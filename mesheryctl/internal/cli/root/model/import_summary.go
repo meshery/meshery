@@ -32,6 +32,7 @@ func newImportSummary(response *models.RegistryAPIResponse) importSummary {
 		TotalErrCount:  response.EntityCount.TotalErrCount,
 		Failures:       append([]any{}, entities.UnsuccessfulEntityNameWithError...),
 	}
+	helpModels := make(map[string]bool)
 	for _, entry := range entities.SuccessfulModels {
 		name, _ := entry["Model"].(string)
 		version, _ := entry["Version"].(string)
@@ -40,8 +41,9 @@ func newImportSummary(response *models.RegistryAPIResponse) importSummary {
 		} else {
 			summary.Models = append(summary.Models, importedModel{Name: name, Version: version})
 		}
-		if name != "" {
+		if name != "" && !helpModels[name] {
 			summary.Help = append(summary.Help, "mesheryctl model view "+name)
+			helpModels[name] = true
 		}
 	}
 	if len(summary.Help) == 0 {

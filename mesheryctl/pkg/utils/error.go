@@ -54,6 +54,7 @@ var (
 	ErrWalkManifestsCode              = "mesheryctl-1144"
 	ErrGetChannelVersionCode          = "mesheryctl-1145"
 	ErrInvalidModelCode               = "mesheryctl-1150"
+	ErrModelRegistrationCode          = "mesheryctl-1304"
 	ErrInvalidUUIDCode                = "mesheryctl-1152"
 	ErrFetchEnvironmentsCode          = "mesheryctl-1153"
 	ErrTableRenderCode                = "mesheryctl-1154"
@@ -782,8 +783,12 @@ func ErrUpdateComponent(err error, modelName, compName string) error {
 }
 
 func ErrModelRegistration(count int) error {
-	return errors.New(ErrInvalidModelCode, errors.Alert,
-		[]string{fmt.Sprintf("Model import reported %d registration errors", count)},
+	noun := "errors"
+	if count == 1 {
+		noun = "error"
+	}
+	return errors.New(ErrModelRegistrationCode, errors.Alert,
+		[]string{fmt.Sprintf("Model import reported %d registration %s", count, noun)},
 		[]string{"The registry could not register all submitted entities."},
 		[]string{"One or more model definitions, components or relationships may be invalid."},
 		[]string{"Review the failures in the JSON summary and correct the affected entities before retrying."})

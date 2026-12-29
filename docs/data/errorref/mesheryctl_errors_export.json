@@ -2522,6 +2522,15 @@
         "short_description": "Meshery Server could not deploy the design",
         "probable_cause": "Meshery Server rejected the design during validation, or hit an internal error while deploying it",
         "suggested_remediation": "Fix the reported component configuration, or rerun with --skip-validation to deploy without server-side validation\nCheck `mesheryctl system logs` if the design configuration is valid, since the server may have failed while deploying it"
+      },
+      "1304": {
+        "name": "ErrModelRegistrationCode",
+        "code": "1304",
+        "severity": "Alert",
+        "long_description": "The registry could not register all submitted entities.",
+        "short_description": "",
+        "probable_cause": "One or more model definitions, components or relationships may be invalid.",
+        "suggested_remediation": "Review the failures in the JSON summary and correct the affected entities before retrying."
       }
     }
   }
