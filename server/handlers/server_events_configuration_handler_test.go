@@ -116,6 +116,22 @@ func TestServerEventConfiguration_SetsAndGetsLevel(t *testing.T) {
 		}
 	})
 
+	t.Run("PUT oversized body returns 413 and leaves level unchanged", func(t *testing.T) {
+		h := &Handler{log: newTestLogger(t)}
+		h.log.SetLevel(logrus.InfoLevel)
+
+		body := `{"eventLogLevel":"` + strings.Repeat("a", maxServerEventConfigurationPayloadSize) + `"}`
+		req := httptest.NewRequest(http.MethodPut, "/api/system/event/level", strings.NewReader(body))
+		rec := httptest.NewRecorder()
+		h.ServerEventConfigurationHandler(rec, req, nil, nil, nil)
+		if rec.Code != http.StatusRequestEntityTooLarge {
+			t.Fatalf("status = %d, want 413; body: %s", rec.Code, rec.Body.String())
+		}
+		if h.log.GetLevel() != logrus.InfoLevel {
+			t.Fatalf("logger level = %v, want %v", h.log.GetLevel(), logrus.InfoLevel)
+		}
+	})
+
 	t.Run("GET returns configured level", func(t *testing.T) {
 		h := &Handler{log: newTestLogger(t)}
 		h.log.SetLevel(logrus.DebugLevel)
