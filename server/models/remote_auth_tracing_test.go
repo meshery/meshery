@@ -77,7 +77,7 @@ func TestUpdateJWKs_PropagatesTraceContext(t *testing.T) {
 	}
 }
 
-// refreshToken carries the caller's context into remoteAuthClient.Do, so the
+// refreshToken carries the caller's context into a copy of remoteAuthClient, so the
 // outbound /refresh request must continue the incoming trace rather than starting
 // an unrelated root span.
 func TestRefreshToken_PropagatesCallerTraceContext(t *testing.T) {
@@ -107,7 +107,7 @@ func TestRefreshToken_PropagatesCallerTraceContext(t *testing.T) {
 	}
 }
 
-// revokeToken carries the caller's context into remoteAuthClient.Do, so the
+// revokeToken carries the caller's context into authHTTPClient().Do, so the
 // outbound /revoke request must continue the incoming trace.
 func TestRevokeToken_PropagatesCallerTraceContext(t *testing.T) {
 	tp := initTestTracer(t)
@@ -136,7 +136,7 @@ func TestRevokeToken_PropagatesCallerTraceContext(t *testing.T) {
 	}
 }
 
-// introspectToken carries the caller's context into remoteAuthClient.Do, so the
+// introspectToken carries the caller's context into authHTTPClient().Do, so the
 // outbound /introspect request must continue the incoming trace.
 func TestIntrospectToken_PropagatesCallerTraceContext(t *testing.T) {
 	tp := initTestTracer(t)
