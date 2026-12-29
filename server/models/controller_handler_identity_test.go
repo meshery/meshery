@@ -1334,3 +1334,95 @@ func TestAddMeshsyncDataHandlers_AdmittedContextRetiresStaleOperatorHandler(t *t
 		t.Fatal("disconnecting ctx-b failed to stop its MeshSync handler")
 	}
 }
+
+func TestAddMeshsyncDataHandlers_ForeignCallDoesNotEmitConnectedEventOrStopRetry(t *testing.T) {
+	mch, broker, dialer := supervisedConnection(t)
+	broker.recreate(oldBrokerEndpoint, "ready-token")
+	dialer.acceptToken = func(string) bool { return false }
+
+	userA := core.Uuid(uuid.Must(uuid.NewV4()))
+	userB := core.Uuid(uuid.Must(uuid.NewV4()))
+	ctxA := K8sContext{ID: "ctx-a", Name: "cluster-a", ConnectionID: "conn-a", Server: "https://cluster-a.example.invalid:6443"}
+	ctxB := K8sContext{ID: "ctx-b", Name: "cluster-b", ConnectionID: "conn-b", Server: "https://cluster-b.example.invalid:6443"}
+	t.Cleanup(func() {
+		mch.RemoveMeshSyncDataHandler(context.Background(), ctxA.ID)
+		mch.RemoveMeshSyncDataHandler(context.Background(), ctxB.ID)
+	})
+
+	mch.ownershipMu.Lock()
+	mch.ctxControllerIdentity = newControllerHandlerIdentity(ctxB)
+	mch.ownershipMu.Unlock()
+
+	mch.AddMeshsyncDataHandlers(context.Background(), ctxB, userB, core.Uuid(uuid.Nil), nil)
+	opened := dialer.opened()
+	if len(opened) != 1 {
+		t.Fatalf("expected 1 broker connection for ctx-b, got %d", len(opened))
+	}
+	if mch.meshsyncConnectedEventEmitted.Load() {
+		t.Fatal("expected connected event to remain pending while broker connection is disconnected")
+	}
+	opened[0].setConnected(true)
+
+	published := subscribeSystemEvents(t, mch)
+	publishedA, unsubA := mch.eventBroadcaster.Subscribe(userA)
+	t.Cleanup(unsubA)
+	publishedB, unsubB := mch.eventBroadcaster.Subscribe(userB)
+	t.Cleanup(unsubB)
+
+	retryCtx, retryCancel := context.WithCancel(context.Background())
+	t.Cleanup(retryCancel)
+	pending := &brokerStartupRetry{
+		lifecycle: retryCtx,
+		ctx:       retryCtx,
+		cancel:    retryCancel,
+		contextID: ctxB.ID,
+	}
+	mch.meshsyncMutex.Lock()
+	mch.brokerStartupRetry = pending
+	mch.meshsyncMutex.Unlock()
+
+	mch.AddMeshsyncDataHandlers(context.Background(), ctxA, userA, core.Uuid(uuid.Nil), nil)
+
+	select {
+	case msg := <-published:
+		t.Fatalf("foreign ctx-a call emitted unexpected system event: %v", msg)
+	case msg := <-publishedA:
+		t.Fatalf("foreign ctx-a call emitted unexpected userA event: %v", msg)
+	case msg := <-publishedB:
+		t.Fatalf("foreign ctx-a call emitted unexpected userB event: %v", msg)
+	default:
+	}
+	if mch.meshsyncConnectedEventEmitted.Load() {
+		t.Fatal("foreign ctx-a call consumed ctx-b's connected event flag")
+	}
+	mch.meshsyncMutex.Lock()
+	stillPending := mch.brokerStartupRetry
+	mch.meshsyncMutex.Unlock()
+	if stillPending != pending || pending.ctx.Err() != nil {
+		t.Fatalf("foreign ctx-a call stopped pending retry: current=%v err=%v", stillPending, pending.ctx.Err())
+	}
+
+	mch.AddMeshsyncDataHandlers(context.Background(), ctxB, userB, core.Uuid(uuid.Nil), nil)
+
+	select {
+	case msg := <-publishedB:
+		evt, ok := msg.(*events.Event)
+		if !ok {
+			t.Fatalf("published %T, want *events.Event", msg)
+		}
+		if gotID, _ := evt.Metadata["k8sContextID"].(string); gotID != ctxB.ID {
+			t.Fatalf("connected event k8sContextID = %q, want %q", gotID, ctxB.ID)
+		}
+		if gotName, _ := evt.Metadata["k8sContextName"].(string); gotName != ctxB.Name {
+			t.Fatalf("connected event k8sContextName = %q, want %q", gotName, ctxB.Name)
+		}
+		if gotConn, _ := evt.Metadata["connectionID"].(string); gotConn != ctxB.ConnectionID {
+			t.Fatalf("connected event connectionID = %q, want %q", gotConn, ctxB.ConnectionID)
+		}
+		if evt.Owner == nil || *evt.Owner != userB {
+			t.Fatalf("connected event owner = %v, want %s", evt.Owner, userB)
+		}
+	default:
+		t.Fatal("expected ctx-b connected event after foreign call was ignored")
+	}
+}

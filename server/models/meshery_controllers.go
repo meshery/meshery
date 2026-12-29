@@ -607,12 +607,24 @@ func (mch *MesheryControllersHelper) addMeshsyncDataHandlersLocked(ctx context.C
 		}()
 	}
 	ctxID := k8scontext.ID
-	if mch.ctxMeshsyncDataHandler != nil && mch.shouldRetireMeshsyncDataHandlerLocked(k8scontext, userID) {
-		mch.log.Infof(
-			"MesheryControllersHelper::addMeshsyncDataHandlersLocked retiring stale MeshSync data handler for contextID = %s (old mode = %s, new mode = %s)",
-			ctxID, mch.ctxMeshsyncDataHandlerMode, mch.meshsyncDeploymentMode,
-		)
-		mch.removeMeshSyncDataHandlerLocked(ctxID, true)
+	if mch.ctxMeshsyncDataHandler != nil {
+		if mch.shouldRetireMeshsyncDataHandlerLocked(k8scontext, userID) {
+			mch.log.Infof(
+				"MesheryControllersHelper::addMeshsyncDataHandlersLocked retiring stale MeshSync data handler for contextID = %s (old mode = %s, new mode = %s)",
+				ctxID, mch.ctxMeshsyncDataHandlerMode, mch.meshsyncDeploymentMode,
+			)
+			mch.removeMeshSyncDataHandlerLocked(ctxID, true)
+		} else {
+			mch.ownershipMu.Lock()
+			if mch.inFlightMeshsyncContextID != "" {
+				k8scontext.ID = mch.inFlightMeshsyncContextID
+			}
+			ownerMismatch := mch.ctxMeshsyncDataHandlerContextID != "" && mch.ctxMeshsyncDataHandlerContextID != k8scontext.ID
+			mch.ownershipMu.Unlock()
+			if ownerMismatch {
+				return brokerStartupKeepExisting
+			}
+		}
 	}
 	if mch.ctxMeshsyncDataHandler == nil {
 		var brokerHandler broker.Handler
