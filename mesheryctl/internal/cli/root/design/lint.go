@@ -138,7 +138,9 @@ func lintDesign(pf *designv1beta3.PatternFile) lintReport {
 	report := lintReport{Findings: []lintFinding{}}
 
 	componentIDs := map[uuid.UUID]int{}
-	names := map[string]int{}
+	// Keyed by the pair, so a kind or name containing a separator cannot collide.
+	type kindName struct{ kind, name string }
+	names := map[kindName]int{}
 	for i, c := range pf.Components {
 		path := fmt.Sprintf("/components/%d", i)
 		label := fmt.Sprintf("component %q", c.DisplayName)
@@ -153,7 +155,7 @@ func lintDesign(pf *designv1beta3.PatternFile) lintReport {
 		if c.Component.Kind == "" {
 			report.add(lintSeverityError, "missing-field", path+"/component/kind", "%s has no kind", label)
 		} else {
-			key := c.Component.Kind + "/" + c.DisplayName
+			key := kindName{kind: c.Component.Kind, name: c.DisplayName}
 			if first, seen := names[key]; seen {
 				report.add(lintSeverityWarning, "duplicate-name", path+"/displayName", "%s of kind %s has the same name as /components/%d", label, c.Component.Kind, first)
 			} else {

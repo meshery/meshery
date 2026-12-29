@@ -199,6 +199,28 @@ func TestDesignLintComponentChecks(t *testing.T) {
 	}
 }
 
+func TestDesignLintDuplicateNameNeedsTheSameKindAndName(t *testing.T) {
+	// Joined with "/", kind "A/B" with name "C" and kind "A" with name "B/C"
+	// would look the same. They are different components, so no warning.
+	design := `components:
+  - id: ` + lintServiceID + `
+    displayName: C
+    component:
+      kind: A/B
+    model:
+      name: kubernetes
+  - id: ` + lintDeploymentID + `
+    displayName: B/C
+    component:
+      kind: A
+    model:
+      name: kubernetes
+`
+	out, err := runLint(t, design, "json", true)
+	require.NoError(t, err, out)
+	require.Contains(t, out, `"findings": []`)
+}
+
 func TestDesignLintJSONOutput(t *testing.T) {
 	out, err := runLint(t, lintTestDesign("TARGET_ID", lintMissingID), "JSON", false)
 	require.ErrorIs(t, err, errLintFailed)
