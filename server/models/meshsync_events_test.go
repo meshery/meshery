@@ -1577,3 +1577,42 @@ func TestPersistStoreUpdateRecoversMissingRegistryMetadata(t *testing.T) {
 	require.NoError(t, newHandler().persistStoreUpdate(resource("101", "snapshot")))
 	assert.Equal(t, recovered, read(), "an equal replay must preserve existing enrichment")
 }
+
+func TestMeshsyncEventsAccumulatorNilMetadata(t *testing.T) {
+	t.Run("AddWithOmittedMetadata", func(t *testing.T) {
+		mh := newMeshsyncEventsTestHandler(t)
+		err := mh.meshsyncEventsAccumulator(&meshkitBroker.Message{
+			EventType: meshkitBroker.Add,
+			Object:    map[string]any{"apiVersion": "v1", "kind": "Pod"},
+		})
+		require.ErrorContains(t, err, "resource metadata")
+		var count int64
+		require.NoError(t, mh.dbHandler.Model(&meshsyncmodel.KubernetesResource{}).Count(&count).Error)
+		assert.Zero(t, count)
+	})
+
+	t.Run("AddWithNullMetadata", func(t *testing.T) {
+		mh := newMeshsyncEventsTestHandler(t)
+		err := mh.meshsyncEventsAccumulator(&meshkitBroker.Message{
+			EventType: meshkitBroker.Add,
+			Object:    map[string]any{"apiVersion": "v1", "kind": "Pod", "metadata": nil},
+		})
+		require.ErrorContains(t, err, "resource metadata")
+		var count int64
+		require.NoError(t, mh.dbHandler.Model(&meshsyncmodel.KubernetesResource{}).Count(&count).Error)
+		assert.Zero(t, count)
+	})
+
+	t.Run("DeleteWithExplicitIDAndNilMetadata", func(t *testing.T) {
+		mh := newMeshsyncEventsTestHandler(t)
+		id := configMapID(t, "web")
+		sendMeshsyncEvent(t, mh, meshkitBroker.Add, configMapObject("web", "v1"))
+
+		err := mh.meshsyncEventsAccumulator(&meshkitBroker.Message{
+			EventType: meshkitBroker.Delete,
+			Object:    map[string]any{"id": id, "apiVersion": "v1", "kind": "ConfigMap"},
+		})
+		require.NoError(t, err)
+		assertMeshSyncRows(t, &mh.dbHandler, id, 0)
+	})
+}
