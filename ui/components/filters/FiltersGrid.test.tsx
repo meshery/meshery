@@ -11,13 +11,17 @@ vi.mock('@/utils/can', () => ({
 
 vi.mock('@sistent/sistent', () => ({
   Grid2: ({ children }: any) => <div data-testid="grid">{children}</div>,
-  Button: ({ children, onClick, disabled }: any) => (
-    <button onClick={onClick} disabled={disabled}>
+  // Forward ...rest (including aria-label) so wrong accessible names are caught.
+  Button: ({ children, onClick, disabled, permissionKey: _permissionKey, ...rest }: any) => (
+    <button onClick={onClick} disabled={disabled} {...rest}>
       {children}
     </button>
   ),
   Pagination: ({ count, page, onChange }: any) => (
     <div data-testid="pagination">
+      <button data-testid="pagination-prev" onClick={(e) => onChange(e, page - 1)}>
+        prev
+      </button>
       <button data-testid="pagination-next" onClick={(e) => onChange(e, page + 1)}>
         {`${page}/${count}`}
       </button>
@@ -82,6 +86,14 @@ vi.mock('../../utils/Enum', () => ({
   FILE_OPS: { DELETE: 'DELETE', UPDATE: 'UPDATE' },
 }));
 
+vi.mock('@/store/slices/mesheryUi', () => ({
+  updateProgress: vi.fn(),
+}));
+
+vi.mock('../../utils/utils', () => ({
+  getUnit8ArrayDecodedFile: vi.fn(),
+}));
+
 vi.mock('../designs/patterns/Grid.styles', () => ({
   GridAddIconStyles: () => <svg data-testid="grid-add-icon" />,
   GridNoContainerStyles: ({ children }: any) => <div>{children}</div>,
@@ -106,6 +118,7 @@ vi.mock('../../public/static/img/drawer-icons/filter_svg', () => ({
 }));
 
 import FiltersGrid from './FiltersGrid';
+import { createHandleUnpublishModal } from './Filters.fileActions';
 
 const filtersData = [
   {
@@ -194,13 +207,28 @@ describe('FiltersGrid', () => {
     const user = userEvent.setup();
     const handleUploadImport = vi.fn();
     renderComponent({ filters: [], handleUploadImport });
-    await user.click(screen.getByRole('button', { name: /import filter/i }));
+    const importBtn = screen.getByRole('button', { name: 'Import Filter' });
+    expect(screen.queryByRole('button', { name: 'Add Application' })).not.toBeInTheDocument();
+    expect(importBtn.parentElement?.style.marginRight).toBe('');
+    expect(importBtn.parentElement?.parentElement).toBe(screen.getByTestId('empty-paper'));
+    await user.click(importBtn);
     expect(handleUploadImport).toHaveBeenCalledTimes(1);
   });
 
   it('renders pagination when there are filters', () => {
     renderComponent();
     expect(screen.getByTestId('pagination')).toBeInTheDocument();
+  });
+
+  // Deleting the last item on the last page (or opening a stale URL) leaves an
+  // empty page past the end; pagination must stay so the user can go back.
+  it('keeps pagination when an empty page is beyond the first page', async () => {
+    const user = userEvent.setup();
+    renderComponent({ filters: [], pages: 2, selectedPage: 2 });
+    expect(screen.getByTestId('no-text')).toHaveTextContent('No Filters Found');
+    await user.click(screen.getByTestId('pagination-prev'));
+    // page 3 (1-indexed) goes back to page 2 (1-indexed), i.e. index 1
+    expect(setPage).toHaveBeenCalledWith(1);
   });
 
   it('calls setPage when pagination changes', async () => {
@@ -227,6 +255,27 @@ describe('FiltersGrid', () => {
     renderComponent({ canPublishFilter: false });
     await user.click(screen.getByTestId('publish-one'));
     expect(setPublishModal).not.toHaveBeenCalled();
+  });
+
+  // Exercises the real createHandleUnpublishModal factory so returning undefined fails with TypeError.
+  it('invokes handleUnpublishModal safely as a callable no-op when canPublishFilter is false', async () => {
+    const user = userEvent.setup();
+    const showMock = vi.fn().mockResolvedValue('Yes');
+    const unpublishFilter = vi.fn(() => ({ unwrap: () => Promise.resolve({}) }));
+    const notify = vi.fn();
+    const handleError = vi.fn(() => vi.fn());
+    const handleUnpublishModal = createHandleUnpublishModal({
+      canPublishFilter: false,
+      modalRef: { current: { show: showMock } },
+      unpublishFilter,
+      notify,
+      handleError,
+    });
+    renderComponent({ canPublishFilter: false, handleUnpublishModal });
+    await user.click(screen.getByTestId('unpublish-one'));
+    expect(showMock).not.toHaveBeenCalled();
+    expect(unpublishFilter).not.toHaveBeenCalled();
+    expect(notify).not.toHaveBeenCalled();
   });
 
   it('renders the publish RJSF modal when publishModal.open is true', () => {

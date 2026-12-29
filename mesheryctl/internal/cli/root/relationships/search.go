@@ -51,6 +51,14 @@ mesheryctl relationship search [--kind <kind>] [--type <type>] [--subtype <subty
 // Search a relationship for a specified page
 mesheryctl relationship search [--kind <kind>] [--page <int>]`,
 	PreRunE: func(cmd *cobra.Command, args []string) error {
+		// A blank filter is no filter, and padding would be sent to the
+		// server as part of the value.
+		f := &searchRelationshipFlagsProvided
+		f.Kind = strings.TrimSpace(f.Kind)
+		f.SubType = strings.TrimSpace(f.SubType)
+		f.Type = strings.TrimSpace(f.Type)
+		f.Model = strings.TrimSpace(f.Model)
+
 		err := mesheryctlflags.ValidateCmdFlags(cmd, &searchRelationshipFlagsProvided)
 		if err != nil {
 			return err

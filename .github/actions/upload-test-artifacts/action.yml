@@ -1,6 +1,12 @@
 name: "Upload Test Artifacts"
 description: "Upload test reports, allure results, traces, and HTML report"
 
+inputs:
+  artifact-suffix:
+    description: "Suffix appended to each uploaded artifact name (e.g. a per-shard '-1'); empty for a single unsharded upload."
+    required: false
+    default: ""
+
 runs:
   using: "composite"
   steps:
@@ -15,7 +21,7 @@ runs:
     - name: Upload Test Report
       uses: actions/upload-artifact@v6
       with:
-        name: e2e-test-report
+        name: e2e-test-report${{ inputs.artifact-suffix }}
         path: |
           ui/test-report.md
           ${{ github.event_name == 'pull_request' && 'pr/' || '' }}
@@ -25,7 +31,7 @@ runs:
     - name: Upload Allure Results
       uses: actions/upload-artifact@v6
       with:
-        name: allure-results
+        name: allure-results${{ inputs.artifact-suffix }}
         path: ui/allure-results/
         retention-days: 14
         if-no-files-found: ignore
@@ -33,7 +39,7 @@ runs:
     - name: Upload Playwright Traces
       uses: actions/upload-artifact@v6
       with:
-        name: playwright-traces
+        name: playwright-traces${{ inputs.artifact-suffix }}
         path: ui/test-results/
         retention-days: 14
         if-no-files-found: ignore
@@ -41,7 +47,7 @@ runs:
     - name: Upload Playwright HTML Report
       uses: actions/upload-artifact@v6
       with:
-        name: playwright-report
+        name: playwright-report${{ inputs.artifact-suffix }}
         path: ui/playwright-report/
         retention-days: 14
         if-no-files-found: ignore

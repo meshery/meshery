@@ -27,7 +27,7 @@ type cmdModelInitFlags struct {
 var modelInitFlags cmdModelInitFlags
 
 var initModelCmd = &cobra.Command{
-	Use:   "init",
+	Use:   "init <model-name>",
 	Short: "Generates scaffolding for convenient model creation",
 	Long: `Generates a folder structure and guides user on model creation
 Find more information at: https://docs.meshery.io/reference/mesheryctl/model/init`,
@@ -35,16 +35,19 @@ Find more information at: https://docs.meshery.io/reference/mesheryctl/model/ini
 // generates a folder structure
 mesheryctl model init [model-name]
 
-// generates a folder structure and sets up model version
-mesheryctl model init [model-name] --version [version] (default is v0.1.0)
+// generates a folder structure and sets up model version (default is v0.1.0)
+mesheryctl model init [model-name] --version [version]
 
-// generates a folder structure under specified path
-mesheryctl model init [model-name] --path [path-to-location] (default is current folder)
+// generates a folder structure under specified path (default is current folder)
+mesheryctl model init [model-name] --path [path-to-location]
 
-// generate a folder structure in json format
-mesheryctl model init [model-name] --output-format [json|yaml] (default is json)
+// generate a folder structure in json format (default is json)
+mesheryctl model init [model-name] --output-format [json|yaml]
     `,
 	PreRunE: func(cmd *cobra.Command, args []string) error {
+		// The output format is case-insensitive, as in the rest of the CLI;
+		// the oneof tag below is not, so normalize the value first.
+		modelInitFlags.OutputFormat = strings.ToLower(strings.TrimSpace(modelInitFlags.OutputFormat))
 		return mesheryctlflags.ValidateCmdFlags(cmd, &modelInitFlags)
 	},
 	Args: func(cmd *cobra.Command, args []string) error {
@@ -70,11 +73,8 @@ mesheryctl model init [model-name] --output-format [json|yaml] (default is json)
 	RunE: func(cmd *cobra.Command, args []string) error {
 		// validation done above that args contains exactly one argument
 		modelName := args[0]
-		path := modelInitFlags.Path
-		// immediately remove trailing folder separator
-		path = strings.TrimRight(path, string(os.PathSeparator))
-		// this will make it in one format
-		path = filepath.Join(path)
+		// Clean drops a trailing separator but keeps a root such as "/".
+		path := filepath.Clean(modelInitFlags.Path)
 
 		utils.Log.Infof("Creating new Meshery model: %s", modelName)
 
@@ -84,7 +84,13 @@ mesheryctl model init [model-name] --output-format [json|yaml] (default is json)
 		{
 			// if model/version folder already exists return with error
 			info, err := os.Stat(modelVersionFolder)
-			if !os.IsNotExist(err) && info.IsDir() {
+			// os.IsNotExist only covers ENOENT. A --path that is a regular file,
+			// or that points below one, makes Stat fail with ENOTDIR and return a
+			// nil FileInfo. Report the invalid target instead of dereferencing it.
+			if err != nil && !os.IsNotExist(err) {
+				return ErrModelInit(fmt.Errorf("cannot use %s as a model version folder: %w", modelVersionFolder, err))
+			}
+			if err == nil && info.IsDir() {
 				return ErrModelInitFromString(
 					fmt.Sprintf(
 						errInitFolderExists,
@@ -95,9 +101,12 @@ mesheryctl model init [model-name] --output-format [json|yaml] (default is json)
 		}
 
 		infoOnModelFolder, err := os.Stat(modelFolder)
+		if err != nil && !os.IsNotExist(err) {
+			return ErrModelInit(fmt.Errorf("cannot use %s as a model folder: %w", modelFolder, err))
+		}
 		// this indicates if model folder already exists (before we created it)
 		// this information will be used for clean up
-		isModelFolderAlreadyExists := !os.IsNotExist(err) && infoOnModelFolder.IsDir()
+		isModelFolderAlreadyExists := err == nil && infoOnModelFolder.IsDir()
 
 		utils.Log.Infof("Creating directory structure...")
 		err = os.MkdirAll(modelVersionFolder, initModelDirPerm)

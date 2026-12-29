@@ -157,16 +157,23 @@ func (mfp *MesheryFilterPersister) GetMesheryCatalogFilters(page, pageSize, sear
 // keeps the source's file, resource and location, but gets its own creation
 // time and no catalog data.
 func (mfp *MesheryFilterPersister) CloneMesheryFilter(filterID string, cloneFilterRequest *MesheryCloneFilterRequestBody) ([]byte, error) {
+	if cloneFilterRequest == nil {
+		return nil, fmt.Errorf("clone request body is required")
+	}
 	var mesheryFilter MesheryFilter
 	filterUUID, err := uuid.FromString(filterID)
 	if err != nil {
 		return nil, ErrInvalidUUID(err)
 	}
-	if err := mfp.DB.First(&mesheryFilter, filterUUID).Error; err != nil {
+	err = mfp.DB.First(&mesheryFilter, filterUUID).Error
+	if err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return nil, ErrResultNotFound(err)
 		}
-		return nil, fmt.Errorf("unable to get filter: %w", err)
+		return nil, ErrDBRead(err)
+	}
+	if mesheryFilter.ID == nil || *mesheryFilter.ID == uuid.Nil {
+		return nil, ErrResultNotFound(fmt.Errorf("filter %s not found", filterID))
 	}
 
 	id, err := uuid.NewV4()
@@ -272,8 +279,8 @@ func (mfp *MesheryFilterPersister) SaveMesheryFilter(filter *MesheryFilter) ([]b
 // carries. POST /api/filter builds the record from the request, and a rename
 // from the UI carries only the ID, the name and empty catalog data, so Updates
 // skips zero-valued fields and those columns keep their stored values.
-// created_at is never written by a save, and an empty filter file or catalog
-// data is treated as not sent.
+// created_at is never written by a save, and an empty filter file, catalog
+// data or filter resource is treated as not sent.
 func (mfp *MesheryFilterPersister) updateSavedColumns(filter *MesheryFilter) error {
 	omit := []string{"created_at"}
 	if len(filter.FilterFile) == 0 {
@@ -281,6 +288,9 @@ func (mfp *MesheryFilterPersister) updateSavedColumns(filter *MesheryFilter) err
 	}
 	if len(filter.CatalogData) == 0 {
 		omit = append(omit, "catalog_data")
+	}
+	if filter.FilterResource == "" {
+		omit = append(omit, "filter_resource")
 	}
 	res := mfp.DB.Model(filter).Omit(omit...).Updates(filter)
 	// updated_at always changes, so no affected row means the filter was

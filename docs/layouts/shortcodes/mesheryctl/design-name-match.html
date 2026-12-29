@@ -1,0 +1,6 @@
+{{ if .Page.IsSection }}
+<h2 id="applying-or-deploying-a-saved-design-by-name">Applying or deploying a saved design by name</h2>
+<p><code>design apply</code> and <code>design deploy</code> look for the full design name across all pages of search results. Both commands prefer matches with the same capitalization. If none match, they ignore capitalization. If several designs match, you can choose which one to use.</p>
+{{ else }}
+<p>See <a href="{{ ref .Page "reference/mesheryctl/design/_index.md" }}#applying-or-deploying-a-saved-design-by-name">how Meshery matches saved design names</a>.</p>
+{{ end }}

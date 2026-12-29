@@ -1,11 +1,12 @@
 import React from 'react';
-import { render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import ConnectionTable from './ConnectionTable';
 
 const notify = vi.fn();
 const push = vi.fn();
+const replace = vi.fn();
 const ping = vi.fn();
 const pingGrafana = vi.fn();
 const pingPrometheus = vi.fn();
@@ -22,8 +23,10 @@ let dataTableProps: any;
 let windowWidth = 1280;
 
 const router = {
+  pathname: '/management/connections',
   query: {} as Record<string, unknown>,
   push,
+  replace,
 };
 
 vi.mock('next/router', () => ({
@@ -69,6 +72,7 @@ vi.mock('@sistent/sistent', () => ({
   Box: ({ children }) => <div>{children}</div>,
   SyncAltIcon: () => <svg data-testid="sync-alt-icon" />,
   SettingsIcon: () => <svg data-testid="settings-icon" />,
+  CopyLinkIcon: () => <svg data-testid="copy-link-icon" />,
   MoreVertIcon: () => <svg data-testid="more-vert-icon" />,
   InfoOutlinedIcon: () => <svg data-testid="info-outlined-icon" />,
   IconButton: ({ children, onClick, ...props }) => (
@@ -282,6 +286,7 @@ describe('ConnectionTable', () => {
     dataTableProps = undefined;
     notify.mockReset();
     push.mockReset();
+    replace.mockReset();
     ping.mockReset();
     pingMeshery.mockReset();
     modalShow.mockReset();
@@ -366,6 +371,41 @@ describe('ConnectionTable', () => {
         undefined,
       );
     });
+  });
+
+  it('passes a search containing a literal % to the connections query as typed', async () => {
+    // Regression for #22148: decoding the already-decoded query threw URIError.
+    router.query = { con_q: '100%' };
+
+    render(<ConnectionTable />);
+
+    await waitFor(() => {
+      expect(getConnectionsQuery).toHaveBeenLastCalledWith(
+        expect.objectContaining({ search: '100%' }),
+        undefined,
+      );
+    });
+  });
+
+  it('goes back to the first page in the same URL update when rows per page changes', async () => {
+    router.query = { con_page: '2' };
+
+    render(<ConnectionTable />);
+
+    await waitFor(() => {
+      expect(getConnectionsQuery).toHaveBeenLastCalledWith(
+        expect.objectContaining({ page: 2, pageSize: 10 }),
+        undefined,
+      );
+    });
+
+    dataTableProps.options.onTableChange('changeRowsPerPage', { rowsPerPage: 25, page: 0 });
+
+    // One replace carrying both changes: two replaces built from the same
+    // query would let the second one drop the new page size.
+    expect(replace).toHaveBeenCalledTimes(1);
+    const [{ query }] = replace.mock.calls[0];
+    expect(query).toEqual({ con_ps: '25' });
   });
 
   it('defaults to Discovered At (createdAt) descending, mapped to the server sort column', async () => {
@@ -812,6 +852,50 @@ describe('ConnectionTable', () => {
     expect(setRowsExpandedSpy).not.toHaveBeenCalled();
   });
 
+  it('copies the link of the connection whose menu was opened, even if the rows change', async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    const originalClipboard = Object.getOwnPropertyDescriptor(navigator, 'clipboard');
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
+    try {
+      const { rerender } = render(<ConnectionTable />);
+      await waitFor(() => expect(dataTableProps).toBeDefined());
+
+      // Open the menu on the second row, connection-2.
+      const actionsColumn = dataTableProps.tableCols.find((col) => col.name === 'Actions');
+      const rowData = dataTableProps.tableCols.map((col) =>
+        col.name === 'kind' ? 'kubernetes' : undefined,
+      );
+      const cell = render(
+        <>{actionsColumn.options.customBodyRender(undefined, { rowIndex: 1, rowData })}</>,
+      );
+      fireEvent.click(cell.getByLabelText('more'));
+      cell.unmount();
+
+      // A refetch while the menu is open puts another connection at that index.
+      getConnectionsQuery.mockReturnValue({
+        data: {
+          connections: [
+            makeConnection({ id: 'connection-new', name: 'cluster-new' }),
+            makeConnection({ id: 'connection-other', name: 'cluster-other' }),
+          ],
+          totalCount: 2,
+        },
+        isError: false,
+        error: undefined,
+        refetch: refetchConnections,
+        isLoading: false,
+      });
+      rerender(<ConnectionTable />);
+
+      fireEvent.click(await screen.findByText('Copy link'));
+      await waitFor(() => expect(writeText).toHaveBeenCalledTimes(1));
+      expect(writeText.mock.calls[0][0]).toContain('connection-2');
+    } finally {
+      if (originalClipboard) Object.defineProperty(navigator, 'clipboard', originalClipboard);
+      else delete (navigator as { clipboard?: unknown }).clipboard;
+    }
+  });
+
   it('keeps the ResponsiveDataTable options referentially stable across rerenders', () => {
     const { rerender } = render(<ConnectionTable />);
 
@@ -877,5 +961,53 @@ describe('ConnectionTable', () => {
       screen.getByTestId('responsive-data-table'),
     );
     expect(tabsBeforeTable & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it('does not let placeholder kindLogo values shadow connectionMetadataState icons', async () => {
+    uiState.connectionMetadataState = {
+      github: {
+        transitions: ['connected'],
+        icon: 'static/img/meshmodels/github/color/github-color.svg',
+      },
+      kubernetes: {
+        transitions: ['connected'],
+        icon: 'static/img/meshmodels/kubernetes/color/kubernetes-color.svg',
+      },
+    };
+
+    getConnectionsQuery.mockReturnValue({
+      data: {
+        connections: [
+          makeConnection({ id: 'conn-gh', kind: 'github', kindLogo: 'null' }),
+          makeConnection({ id: 'conn-k8s-blank', kind: 'kubernetes', kindLogo: '  ' }),
+          makeConnection({
+            id: 'conn-k8s-custom',
+            kind: 'kubernetes',
+            kindLogo: 'static/img/custom-k8s.svg',
+          }),
+          makeConnection({ id: 'conn-unknown', kind: 'custom-kind', kindLogo: 'undefined' }),
+        ],
+        totalCount: 4,
+      },
+      isError: false,
+      error: undefined,
+      refetch: refetchConnections,
+      isLoading: false,
+    });
+
+    render(<ConnectionTable />);
+
+    await waitFor(() => {
+      expect(dataTableProps?.data).toHaveLength(4);
+    });
+
+    expect(dataTableProps.data[0].kindLogo).toBe(
+      'static/img/meshmodels/github/color/github-color.svg',
+    );
+    expect(dataTableProps.data[1].kindLogo).toBe(
+      'static/img/meshmodels/kubernetes/color/kubernetes-color.svg',
+    );
+    expect(dataTableProps.data[2].kindLogo).toBe('static/img/custom-k8s.svg');
+    expect(dataTableProps.data[3].kindLogo).toBeUndefined();
   });
 });

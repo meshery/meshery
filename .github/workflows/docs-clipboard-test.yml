@@ -1,0 +1,36 @@
+name: Docs clipboard tests
+
+on:
+  pull_request:
+    branches: [master]
+    paths:
+      - "docs/static/js/main.js"
+      - "docs/tests/clipboard.test.js"
+      - ".github/workflows/docs-clipboard-test.yml"
+  push:
+    branches: [master]
+    paths:
+      - "docs/static/js/main.js"
+      - "docs/tests/clipboard.test.js"
+      - ".github/workflows/docs-clipboard-test.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  clipboard:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Harden Runner
+        uses: step-security/harden-runner@9af89fc71515a100421586dfdb3dc9c984fbf411 # v2.19.4
+        with:
+          egress-policy: audit
+
+      - uses: actions/checkout@v6
+        with:
+          sparse-checkout: |
+            docs/static/js
+            docs/tests
+
+      - name: Test copying code from the docs
+        run: node --test docs/tests/clipboard.test.js

@@ -7,9 +7,17 @@ import React from 'react';
 // from its heavy dependency graph by mocking the hooks/components it imports.
 // ---------------------------------------------------------------------------
 
-const updateMock = vi.fn();
+let currentAbilityRules: Array<{ action: string; subject: string }> = [];
+const updateMock = vi.fn((rules) => {
+  currentAbilityRules = rules;
+});
 vi.mock('../../utils/can', () => ({
-  ability: { update: updateMock },
+  ability: {
+    update: updateMock,
+    get rules() {
+      return currentAbilityRules;
+    },
+  },
 }));
 
 const useGetUserKeysMock = vi.fn();
@@ -97,6 +105,7 @@ describe('ability — useGetUserAbilities', () => {
 describe('ability — useGetCurrentAbilities', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    currentAbilityRules = [];
   });
 
   afterEach(() => {
@@ -121,11 +130,149 @@ describe('ability — useGetCurrentAbilities', () => {
     renderHook(() => useGetCurrentAbilities({ id: 'org-7' }));
     expect(updateMock).toHaveBeenCalledWith([{ action: 'read', subject: 'connections' }]);
   });
+
+  it('does not call ability.update when org is missing (skipped)', async () => {
+    useGetUserKeysMock.mockReturnValue({ data: { keys: [] }, isLoading: false });
+    const { useGetCurrentAbilities } = await import('../ability');
+    const { renderHook } = await import('@testing-library/react');
+    renderHook(() => useGetCurrentAbilities(null));
+    expect(updateMock).not.toHaveBeenCalled();
+  });
+
+  it('preserves abilities during a same-org refetch or transient error', async () => {
+    useGetUserKeysMock.mockReturnValue({
+      data: { keys: [{ id: 'read', function: 'Connections' }] },
+      isLoading: false,
+      isFetching: false,
+      isError: false,
+    });
+    const { useGetCurrentAbilities } = await import('../ability');
+    const { renderHook, rerender } = await import('@testing-library/react').then((m) => ({
+      ...m,
+      ...m.renderHook(({ org }) => useGetCurrentAbilities(org), {
+        initialProps: { org: { id: 'org-1' } },
+      }),
+    }));
+    expect(updateMock).toHaveBeenCalledTimes(1);
+    expect(updateMock).toHaveBeenLastCalledWith([{ action: 'read', subject: 'connections' }]);
+
+    useGetUserKeysMock.mockReturnValue({
+      data: { keys: [{ id: 'read', function: 'Connections' }] },
+      isLoading: false,
+      isFetching: true,
+      isError: false,
+    });
+    rerender({ org: { id: 'org-1' } });
+    expect(updateMock).toHaveBeenCalledTimes(1);
+
+    useGetUserKeysMock.mockReturnValue({
+      data: { keys: [{ id: 'read', function: 'Connections' }] },
+      isLoading: false,
+      isFetching: false,
+      isError: true,
+    });
+    rerender({ org: { id: 'org-1' } });
+    expect(updateMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('clears prior org abilities when switching orgs while the new org is loading, fetching, or errored', async () => {
+    useGetUserKeysMock.mockReturnValue({
+      data: { keys: [{ id: 'old', function: 'Designs' }] },
+      isLoading: false,
+      isFetching: false,
+      isError: false,
+    });
+    const { useGetCurrentAbilities } = await import('../ability');
+    const { renderHook, rerender } = await import('@testing-library/react').then((m) => ({
+      ...m,
+      ...m.renderHook(({ org }) => useGetCurrentAbilities(org), {
+        initialProps: { org: { id: 'org-1' } },
+      }),
+    }));
+    expect(updateMock).toHaveBeenLastCalledWith([{ action: 'old', subject: 'designs' }]);
+
+    useGetUserKeysMock.mockReturnValue({
+      data: { keys: [{ id: 'old', function: 'Designs' }] },
+      isLoading: false,
+      isFetching: true,
+      isError: false,
+    });
+    rerender({ org: { id: 'org-2' } });
+    expect(updateMock).toHaveBeenLastCalledWith([]);
+    expect(currentAbilityRules).toEqual([]);
+
+    useGetUserKeysMock.mockReturnValue({
+      data: { keys: [{ id: 'new', function: 'Workspaces' }] },
+      isLoading: false,
+      isFetching: false,
+      isError: false,
+    });
+    rerender({ org: { id: 'org-2' } });
+    expect(updateMock).toHaveBeenLastCalledWith([{ action: 'new', subject: 'workspaces' }]);
+    expect(currentAbilityRules).toEqual([{ action: 'new', subject: 'workspaces' }]);
+  });
+
+  it('clears previously applied abilities when org becomes null', async () => {
+    useGetUserKeysMock.mockReturnValue({
+      data: { keys: [{ id: 'read', function: 'Connections' }] },
+      isLoading: false,
+      isFetching: false,
+      isError: false,
+    });
+    const { useGetCurrentAbilities } = await import('../ability');
+    const { renderHook, rerender } = await import('@testing-library/react').then((m) => ({
+      ...m,
+      ...m.renderHook(({ org }: { org: { id: string } | null }) => useGetCurrentAbilities(org), {
+        initialProps: { org: { id: 'org-1' } },
+      }),
+    }));
+    expect(currentAbilityRules).toEqual([{ action: 'read', subject: 'connections' }]);
+
+    rerender({ org: null });
+    expect(updateMock).toHaveBeenLastCalledWith([]);
+    expect(currentAbilityRules).toEqual([]);
+  });
+
+  it('does not wipe ability when keys query errors or data.keys is absent', async () => {
+    useGetUserKeysMock.mockReturnValue({
+      data: { keys: [{ id: 'stale', function: 'Designs' }] },
+      isLoading: false,
+      isFetching: false,
+      isError: true,
+    });
+    const { useGetCurrentAbilities } = await import('../ability');
+    const { renderHook } = await import('@testing-library/react');
+    renderHook(() => useGetCurrentAbilities({ id: 'org-5' }));
+    expect(updateMock).not.toHaveBeenCalled();
+
+    useGetUserKeysMock.mockReturnValue({
+      data: {},
+      isLoading: false,
+      isFetching: false,
+      isError: false,
+    });
+    renderHook(() => useGetCurrentAbilities({ id: 'org-5' }));
+    expect(updateMock).not.toHaveBeenCalled();
+  });
+
+  it('updates ability with empty rules when the server explicitly returns keys: []', async () => {
+    useGetUserKeysMock.mockReturnValue({
+      data: { keys: [] },
+      isLoading: false,
+      isFetching: false,
+      isError: false,
+    });
+    const { useGetCurrentAbilities } = await import('../ability');
+    const { renderHook } = await import('@testing-library/react');
+    renderHook(() => useGetCurrentAbilities({ id: 'org-empty' }));
+    expect(updateMock).toHaveBeenCalledWith([]);
+  });
 });
 
 describe('ability — LoadSessionGuard component', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    currentAbilityRules = [];
     // Provide sensible defaults
     useUpdateSelectedOrganizationMutationMock.mockReturnValue([vi.fn(), {}]);
     useGetProviderCapabilitiesMock.mockReturnValue({ data: { providerType: 'local' } });
@@ -348,6 +495,34 @@ describe('ability — LoadSessionGuard component', () => {
     const { LoadSessionGuard } = await import('../ability');
     render(React.createElement(LoadSessionGuard, null, React.createElement('div', null, 'x')));
     expect(updatePrefs).not.toHaveBeenCalled();
+  });
+
+  it('updates ability before a child of LoadSessionGuard reads it on its first render', async () => {
+    useGetSelectedOrganizationMock.mockReturnValue({
+      selectedOrganization: { id: 'org-1' },
+      didFallback: false,
+      isLoading: false,
+      error: null,
+    });
+    useGetUserKeysMock.mockReturnValue({
+      data: { keys: [{ id: 'read', function: 'Connections' }] },
+      isLoading: false,
+      isFetching: false,
+      isError: false,
+    });
+
+    const { LoadSessionGuard } = await import('../ability');
+    const { ability } = await import('../../utils/can');
+    let firstRenderRules: unknown;
+    const Child = () => {
+      if (firstRenderRules === undefined) {
+        firstRenderRules = (ability as unknown as { rules: unknown }).rules;
+      }
+      return React.createElement('div', { 'data-testid': 'child-rules' }, 'ok');
+    };
+
+    render(React.createElement(LoadSessionGuard, null, React.createElement(Child)));
+    expect(firstRenderRules).toEqual([{ action: 'read', subject: 'connections' }]);
   });
 
   it('renders children when fully loaded and no errors', async () => {

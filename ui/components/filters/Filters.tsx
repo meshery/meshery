@@ -73,7 +73,7 @@ function MesheryFilters() {
   const canPublishWasmFilter = useHasPermission(Keys.CatalogManagementPublishWasmFilter);
   const canImportFilter = useHasPermission(Keys.CatalogManagementImportFilter);
   const canViewFilterDetails = useHasPermission(Keys.CatalogManagementDetailsOfWasmFilter);
-  const { tableState, updateTableState } = useTableUrlState({
+  const { tableState, updateTableState, setPageSize } = useTableUrlState({
     tableKey: 'fil',
     defaults: {
       page: 0,
@@ -86,7 +86,6 @@ function MesheryFilters() {
 
   const { page, pageSize, sortOrder, search } = tableState;
   const setPage = useCallback((p) => updateTableState({ page: p }), [updateTableState]);
-  const setPageSize = useCallback((ps) => updateTableState({ pageSize: ps }), [updateTableState]);
   const setSortOrder = useCallback((so) => updateTableState({ sortOrder: so }), [updateTableState]);
   const setSearch = useCallback(
     (s) => updateTableState({ search: s, page: 0 }),
@@ -328,6 +327,9 @@ function MesheryFilters() {
 
   useEffect(() => {
     catalogVisibilityRef.current = catalogVisibility;
+  }, [catalogVisibility]);
+
+  useEffect(() => {
     const fetchCatalogFilters = fetchCatalogFilter({
       selector: {
         search: '',
@@ -455,7 +457,7 @@ function MesheryFilters() {
                         </Button>
                       </CreateButton>
                     )}
-                    <ViewSwitchButton style={{ jdisplay: 'flex' }}>
+                    <ViewSwitchButton style={{ display: 'flex' }}>
                       {/* <CatalogFilter
                       catalogVisibility={catalogVisibility}
                       handleCatalogVisibility={handleCatalogVisibility}
@@ -464,7 +466,9 @@ function MesheryFilters() {
                     </ViewSwitchButton>
                   </div>
                 )}
-                <div style={{ display: 'flex', alignItems: 'center' }}>
+                <div
+                  style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: '0.5rem' }}
+                >
                   <SearchBar
                     onSearch={(value) => {
                       setSearch(value);
