@@ -1,9 +1,9 @@
 package handlers
 
 import (
+	stderrors "errors"
 	"github.com/meshery/meshkit/database"
 	mkerrors "github.com/meshery/meshkit/errors"
-	stderrors "errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
