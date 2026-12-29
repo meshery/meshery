@@ -80,7 +80,7 @@ mesheryctl filter export [filter-name] -o my-filter.wasm --force
 
 		filterID, isValidID, err := utils.ValidId(baseURL, args[0], "filter")
 		if err != nil {
-			return utils.ErrInvalidNameOrID(err)
+			return err
 		}
 
 		var filterName string
@@ -88,7 +88,7 @@ mesheryctl filter export [filter-name] -o my-filter.wasm --force
 			var isValidName bool
 			filterName, filterID, isValidName, err = utils.ValidName(baseURL, args[0], "filter")
 			if err != nil {
-				return utils.ErrInvalidNameOrID(err)
+				return err
 			}
 			if !isValidName {
 				return ErrFilterNotFound(args[0], subCmdUsed)

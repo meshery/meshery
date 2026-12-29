@@ -28,6 +28,7 @@ func TestLookupFailureKeepsItsOwnError(t *testing.T) {
 
 			require.Error(t, err)
 			assert.NotEqual(t, utils.ErrInvalidNameOrIDCode, meshkiterrors.GetCode(err))
+			assert.Contains(t, err.Error(), "database is unavailable")
 		})
 	}
 }

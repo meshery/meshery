@@ -96,7 +96,7 @@ mesheryctl filter view "filter name"
 		if len(args) > 0 {
 			filter, isID, err = utils.ValidId(mctlCfg.GetBaseMesheryURL(), args[0], "filter")
 			if err != nil {
-				return utils.ErrInvalidNameOrID(err)
+				return err
 			}
 		}
 
