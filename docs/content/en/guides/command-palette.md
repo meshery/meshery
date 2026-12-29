@@ -35,8 +35,8 @@ Available commands are grouped into three contiguous sections:
 
 ### 1. Actions
 
-- **Create new Design**: Navigates directly to the Design Configurator (`/configuration/designs/configurator`).
-- **Import Design**: Navigates to the Designs page (`/configuration/designs`) and automatically opens the **Import Design** dialog.
+- **Create new Design**: Navigates directly to the Design Configurator (`/configuration/designs/configurator`) with an Add icon.
+- **Import Design**: Navigates to the Designs page (`/configuration/designs`) and automatically opens the **Import Design** dialog with a file-upload icon.
 
 ### 2. Navigate
 
@@ -79,4 +79,4 @@ The command palette adheres to standard accessibility guidelines:
 If you are developing or contributing new features to Meshery UI:
 
 - **Navigation Commands**: Navigation commands are derived from the sidebar configuration in [`ui/components/layout/Navigator/Navigator.tsx`](https://github.com/meshery/meshery/blob/master/ui/components/layout/Navigator/Navigator.tsx) so new pages appear automatically.
-- **Action Commands**: Action commands are defined in [`ui/components/command-palette/commands.ts`](https://github.com/meshery/meshery/blob/master/ui/components/command-palette/commands.ts) with a title, destination, optional icon, and permission specification. Permission keys come from `Keys` in `@meshery/schemas/permissions`.
+- **Action Commands**: Action commands are defined in [`ui/components/command-palette/commands.ts`](https://github.com/meshery/meshery/blob/master/ui/components/command-palette/commands.ts) with a title, destination, icon, and permission specification. Create new Design uses `AddIcon`; Import Design uses `FileUploadIcon`. Permission keys come from `Keys` in `@meshery/schemas/permissions`.
