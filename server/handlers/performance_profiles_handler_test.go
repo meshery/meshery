@@ -15,6 +15,7 @@ import (
 	"github.com/meshery/meshery/server/models"
 	mkerrors "github.com/meshery/meshkit/errors"
 	"github.com/meshery/meshkit/logger"
+	"github.com/sirupsen/logrus"
 	"gorm.io/gorm"
 )
 
@@ -757,7 +758,7 @@ func TestPerformanceProfileCertDataGatedByTestRunFlag(t *testing.T) {
 	t.Run("save forwards full cert to provider while redacting log and default response", func(t *testing.T) {
 		h := newTestHandler(t, map[string]models.Provider{}, "")
 		var logBuf bytes.Buffer
-		bufLog, logErr := logger.New("perf-save-test", logger.Options{Output: &logBuf})
+		bufLog, logErr := logger.New("perf-save-test", logger.Options{Output: &logBuf, LogLevel: int(logrus.InfoLevel)})
 		if logErr != nil {
 			t.Fatalf("logger.New: %v", logErr)
 		}
@@ -784,6 +785,9 @@ func TestPerformanceProfileCertDataGatedByTestRunFlag(t *testing.T) {
 		}
 		if savedFile != certSecret {
 			t.Fatalf("expected provider to receive unredacted cert file, got %q", savedFile)
+		}
+		if !strings.Contains(logBuf.String(), "performance profile is") {
+			t.Fatalf("expected handler to log the saved profile, got log: %s", logBuf.String())
 		}
 		if strings.Contains(logBuf.String(), "SECRET-CERT-DATA") {
 			t.Fatalf("expected logged profile to redact certificate file, got log: %s", logBuf.String())
