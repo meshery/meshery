@@ -69,11 +69,11 @@ mesheryctl connection list --kind [kind] --kind [kind] --status [status] --statu
 </div>
 </pre> 
 
-List only the connections whose name contains a text
+List all the connections matching a set of kinds using comma-separated values (whitespace is trimmed)
 <pre class='codeblock-pre'>
 <div class='codeblock'>
 <div class='clipboardjs'>
-mesheryctl connection list --search [text]
+mesheryctl connection list --kind "kubernetes, prometheus"
 
 </div>
 </div>
@@ -119,7 +119,6 @@ mesheryctl connection list --output-format yaml --page 2 --pagesize 5
   -o, --output-format string   Display format [table|json|yaml] (default "table")
   -p, --page int               Page number (default 1)
       --pagesize int           Number of connections per page (max 100) (default 10)
-      --search string          List only the connections whose name contains this text
   -s, --status strings         Filter connections by status
 
 </div>
