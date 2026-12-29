@@ -13,7 +13,24 @@ import (
 	"github.com/gofrs/uuid"
 	"github.com/gorilla/mux"
 	"github.com/meshery/meshery/server/models"
+	workspace "github.com/meshery/schemas/models/v1beta3/workspace"
 )
+
+// untouchedWorkspaceProvider fails the test if a workspace is saved or updated.
+type untouchedWorkspaceProvider struct {
+	*models.DefaultLocalProvider
+	t *testing.T
+}
+
+func (p *untouchedWorkspaceProvider) SaveWorkspace(_ *http.Request, _ *workspace.WorkspacePayload, _ string, _ bool) ([]byte, error) {
+	p.t.Error("provider was asked to save a rejected body")
+	return nil, nil
+}
+
+func (p *untouchedWorkspaceProvider) UpdateWorkspace(_ *http.Request, _ *workspace.WorkspaceUpdatePayload, _ string) (*workspace.Workspace, error) {
+	p.t.Error("provider was asked to update with a rejected body")
+	return nil, nil
+}
 
 func TestWorkspaceHandlers_RequestBodyErrors(t *testing.T) {
 	id := uuid.Must(uuid.NewV4()).String()
@@ -48,7 +65,7 @@ func TestWorkspaceHandlers_RequestBodyErrors(t *testing.T) {
 				rec := httptest.NewRecorder()
 
 				// A rejected body must be answered before the provider is used.
-				handler.call(rec, req, nil, &models.User{}, &workspaceFailingProvider{})
+				handler.call(rec, req, nil, &models.User{}, &untouchedWorkspaceProvider{t: t})
 
 				if rec.Code != body.want {
 					t.Fatalf("status = %d, want %d: %s", rec.Code, body.want, rec.Body.String())
