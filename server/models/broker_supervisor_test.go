@@ -5,6 +5,7 @@ import (
 	"errors"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -13,9 +14,11 @@ import (
 	meshkitBroker "github.com/meshery/meshkit/broker"
 	"github.com/meshery/meshkit/broker/nats"
 	"github.com/meshery/meshkit/database"
+	"github.com/meshery/meshkit/logger"
 	"github.com/meshery/meshkit/models/controllers"
 	"github.com/meshery/meshkit/models/events"
 	mesherykube "github.com/meshery/meshkit/utils/kubernetes"
+	libmeshsync "github.com/meshery/meshsync/pkg/lib/meshsync"
 	"github.com/meshery/schemas/models/core"
 	"gorm.io/driver/sqlite"
 	"gorm.io/gorm"
@@ -1312,5 +1315,321 @@ func TestReplacementConnectionDecisionUsesLiveState(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestModeSwitchToEmbeddedStopsBrokerSupervisorAndPreventsHijack(t *testing.T) {
+	mch, broker, dialer := supervisedConnection(t)
+	if err := mch.dbHandler.AutoMigrate(&SystemSetting{}); err != nil {
+		t.Fatalf("failed to migrate system_settings: %v", err)
+	}
+
+	oldUserID := core.Uuid(uuid.Must(uuid.NewV4()))
+	mch.AddMeshsyncDataHandlers(
+		context.Background(),
+		K8sContext{
+			ID:           "ctx-1",
+			Name:         "remote",
+			ConnectionID: uuid.Must(uuid.NewV4()).String(),
+			Server:       "https://cluster.example.invalid:6443",
+			Cluster: map[string]interface{}{
+				"name":    "remote",
+				"cluster": map[string]interface{}{"server": "https://cluster.example.invalid:6443"},
+			},
+			Auth: map[string]interface{}{
+				"name": "user",
+				"user": map[string]interface{}{"token": "kube-token"},
+			},
+		},
+		oldUserID,
+		core.Uuid(uuid.Nil),
+		nil,
+	)
+
+	mch.meshsyncMutex.Lock()
+	target := mch.brokerTarget
+	mch.meshsyncMutex.Unlock()
+	if target == nil {
+		t.Fatal("expected supervised broker target to be attached")
+	}
+	first := dialer.opened()[0]
+
+	var embeddedRuns atomic.Int32
+	mch.SetLibMeshsyncRunner(func(ctx context.Context, _ logger.Handler, _ ...libmeshsync.OptionsSetter) error {
+		embeddedRuns.Add(1)
+		<-ctx.Done()
+		return nil
+	})
+
+	broker.recreate(newBrokerEndpoint, "new-token")
+	first.setConnected(false)
+
+	var since time.Time
+	t0 := time.Unix(1000, 0)
+	if mch.recheckBroker(target, t0, &since) {
+		t.Fatal("supervisor finished on the initial down tick")
+	}
+
+	mch.SetMeshsyncDeploymentMode(connections.MeshsyncDeploymentModeEmbedded)
+	if !stopped(target) {
+		t.Fatal("SetMeshsyncDeploymentMode did not halt the previous operator broker supervisor")
+	}
+	if !mch.recheckBroker(target, t0.Add(mch.brokerStaleAfter), &since) {
+		t.Fatal("expected stale supervisor tick to finish after mode switch")
+	}
+	if got := embeddedRuns.Load(); got != 0 {
+		t.Fatalf("old operator supervisor launched embedded libmeshsync %d times", got)
+	}
+	if got := len(dialer.opened()); got != 1 {
+		t.Fatalf("expected no rebuild dial after mode switch, got %d connections", got)
+	}
+}
+
+func TestFailedRebuildRollbackRestoresHandlerMetadata(t *testing.T) {
+	mch, broker, dialer := supervisedConnection(t)
+	mch.SetMeshsyncSessionEpoch(1)
+	target := attach(t, mch)
+	first := dialer.opened()[0]
+
+	mch.meshsyncMutex.Lock()
+	staleHandler := mch.ctxMeshsyncDataHandler
+	beforeEpoch := mch.ctxMeshsyncDataHandlerEpoch
+	beforeMode := mch.ctxMeshsyncDataHandlerMode
+	mch.meshsyncMutex.Unlock()
+	mch.ownershipMu.Lock()
+	beforeCtxID := mch.ctxMeshsyncDataHandlerContextID
+	mch.ownershipMu.Unlock()
+
+	broker.recreate(newBrokerEndpoint, "new-token")
+	broker.setAcceptedToken("old-token")
+	first.setConnected(false)
+
+	mch.SetMeshsyncSessionEpoch(2)
+
+	var since time.Time
+	t0 := time.Unix(1000, 0)
+	mch.recheckBroker(target, t0, &since)
+	if mch.recheckBroker(target, t0.Add(mch.brokerStaleAfter), &since) {
+		t.Fatal("supervisor finished despite failed rebuild")
+	}
+
+	mch.meshsyncMutex.Lock()
+	afterHandler := mch.ctxMeshsyncDataHandler
+	afterEpoch := mch.ctxMeshsyncDataHandlerEpoch
+	afterMode := mch.ctxMeshsyncDataHandlerMode
+	afterTarget := mch.brokerTarget
+	mch.meshsyncMutex.Unlock()
+	mch.ownershipMu.Lock()
+	afterCtxID := mch.ctxMeshsyncDataHandlerContextID
+	mch.ownershipMu.Unlock()
+
+	if afterHandler != staleHandler || afterTarget != target {
+		t.Fatalf("expected rollback to restore stale handler and target, got sameHandler=%v sameTarget=%v",
+			afterHandler == staleHandler, afterTarget == target)
+	}
+	if afterEpoch != beforeEpoch {
+		t.Fatalf("ctxMeshsyncDataHandlerEpoch = %d after rollback, want %d", afterEpoch, beforeEpoch)
+	}
+	if afterMode != beforeMode {
+		t.Fatalf("ctxMeshsyncDataHandlerMode = %q after rollback, want %q", afterMode, beforeMode)
+	}
+	if afterCtxID != beforeCtxID {
+		t.Fatalf("ctxMeshsyncDataHandlerContextID = %q after rollback, want %q", afterCtxID, beforeCtxID)
+	}
+}
+
+func TestModeSwitchDuringRebuildWaitStopsStaleWithoutRollbackOrEvent(t *testing.T) {
+	mch, broker, dialer := supervisedConnection(t)
+	target := attach(t, mch)
+	first := dialer.opened()[0]
+
+	mch.meshsyncMutex.Lock()
+	staleHandler := mch.ctxMeshsyncDataHandler
+	mch.meshsyncMutex.Unlock()
+
+	broker.recreate(newBrokerEndpoint, "new-token")
+	broker.setAcceptedToken("old-token")
+	first.setConnected(false)
+
+	var since time.Time
+	t0 := time.Unix(1000, 0)
+	mch.recheckBroker(target, t0, &since)
+
+	waitStarted := make(chan struct{})
+	releaseWait := make(chan struct{})
+	done := make(chan bool, 1)
+	go func() {
+		done <- mch.recheckBrokerWithWait(
+			target,
+			t0.Add(mch.brokerStaleAfter),
+			&since,
+			func(_ *MeshsyncDataHandler, _ time.Duration, _ <-chan struct{}) bool {
+				close(waitStarted)
+				<-releaseWait
+				return false
+			},
+		)
+	}()
+
+	select {
+	case <-waitStarted:
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for rebuild wait")
+	}
+
+	mch.SetMeshsyncDeploymentMode(connections.MeshsyncDeploymentModeEmbedded)
+	close(releaseWait)
+
+	select {
+	case finished := <-done:
+		if !finished {
+			t.Fatal("expected supervisor to finish after mode switch during wait")
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for supervisor to exit")
+	}
+
+	if !first.isClosed() {
+		t.Fatal("expected stale operator connection to be stopped after mode switch during wait")
+	}
+	mch.meshsyncMutex.Lock()
+	active := mch.ctxMeshsyncDataHandler
+	mch.meshsyncMutex.Unlock()
+	if active == staleHandler {
+		t.Fatal("mode switch during wait rolled back to the stale operator handler")
+	}
+}
+
+func TestFailedRebuildRollbackPreservesMidReattachRebind(t *testing.T) {
+	mch, broker, dialer := supervisedConnection(t)
+	target := attach(t, mch)
+	first := dialer.opened()[0]
+	t.Cleanup(func() { mch.RemoveMeshSyncDataHandler(context.Background(), "ctx-2") })
+
+	broker.recreate(newBrokerEndpoint, "new-token")
+	broker.setAcceptedToken("old-token")
+	first.setConnected(false)
+
+	var since time.Time
+	t0 := time.Unix(1000, 0)
+	if mch.recheckBroker(target, t0, &since) {
+		t.Fatal("supervisor finished on the initial down tick")
+	}
+
+	mch.newBrokerConnection = func(opts nats.Options) (meshkitBroker.Handler, error) {
+		mch.RebindContextID("ctx-1", "ctx-2")
+		return dialer.dial(opts)
+	}
+
+	if mch.recheckBroker(target, t0.Add(mch.brokerStaleAfter), &since) {
+		t.Fatal("supervisor finished despite failed rebuild")
+	}
+
+	mch.ownershipMu.Lock()
+	gotCtxID := mch.ctxMeshsyncDataHandlerContextID
+	mch.ownershipMu.Unlock()
+	if gotCtxID != "ctx-2" {
+		t.Fatalf("ctxMeshsyncDataHandlerContextID = %q after rollback, want %q", gotCtxID, "ctx-2")
+	}
+	if got := mch.brokerTargetContext(target).ID; got != "ctx-2" {
+		t.Fatalf("brokerTargetContext(target).ID = %q after rollback, want %q", got, "ctx-2")
+	}
+
+	mch.RemoveMeshSyncDataHandler(context.Background(), "ctx-1")
+	if mch.GetMeshSyncDataHandlersForEachContext() == nil || first.isClosed() {
+		t.Fatal("old context ID removed rebound handler after failed rebuild rollback")
+	}
+
+	mch.RemoveMeshSyncDataHandler(context.Background(), "ctx-2")
+	if mch.GetMeshSyncDataHandlersForEachContext() != nil || !first.isClosed() {
+		t.Fatal("rebound context ID failed to remove handler after failed rebuild rollback")
+	}
+}
+
+func TestCancelledModeSwitchDuringAddCtxRestartsOperatorSupervision(t *testing.T) {
+	mch, broker, dialer := supervisedConnection(t)
+	k8sctx := K8sContext{
+		ID:           "ctx-1",
+		Name:         "remote",
+		ConnectionID: uuid.Must(uuid.NewV4()).String(),
+		Server:       "https://cluster.example.invalid:6443",
+		Cluster: map[string]interface{}{
+			"name":    "remote",
+			"cluster": map[string]interface{}{"server": "https://cluster.example.invalid:6443"},
+		},
+		Auth: map[string]interface{}{
+			"name": "user",
+			"user": map[string]interface{}{"token": "kube-token"},
+		},
+	}
+
+	mch.AddMeshsyncDataHandlers(context.Background(), k8sctx, core.Uuid(uuid.Nil), core.Uuid(uuid.Nil), nil)
+	mch.meshsyncMutex.Lock()
+	oldHandler := mch.ctxMeshsyncDataHandler
+	oldTarget := mch.brokerTarget
+	mch.meshsyncMutex.Unlock()
+	if oldHandler == nil || oldTarget == nil {
+		t.Fatal("expected initial operator handler and supervisor to be attached")
+	}
+	first := dialer.opened()[0]
+
+	// Cancel the Embedded AttachCluster lifecycle during AddCtxControllerHandlers,
+	// after SetMeshsyncDeploymentMode(Embedded) halted oldTarget and before
+	// AddMeshsyncDataHandlers can retire oldHandler.
+	embedLifecycleCtx, cancelEmbed := context.WithCancel(context.Background())
+	mch.chartVersions = func(_, _ string) ([]string, error) {
+		cancelEmbed()
+		return nil, errors.New("canceled during chart resolution")
+	}
+	mch.AttachCluster(
+		WithLifecycleContext(context.Background(), embedLifecycleCtx),
+		NewOperatorTracker(false),
+		k8sctx,
+		nil,
+		connections.MeshsyncDeploymentModeEmbedded,
+		core.Uuid(uuid.Nil),
+		core.Uuid(uuid.Nil),
+		nil,
+	)
+
+	if !stopped(oldTarget) {
+		t.Fatal("expected canceled embedded mode switch to have stopped old broker supervisor")
+	}
+	mch.meshsyncMutex.Lock()
+	stillAttached := mch.ctxMeshsyncDataHandler == oldHandler
+	noTarget := mch.brokerTarget == nil
+	mch.meshsyncMutex.Unlock()
+	if !stillAttached || !noTarget {
+		t.Fatalf("expected canceled embedded attach to leave old handler without supervisor, got stillAttached=%v noTarget=%v",
+			stillAttached, noTarget)
+	}
+
+	// Re-attach the broker stub (AddCtxControllerHandlers replaced it above) and
+	// run a subsequent Operator attach.
+	mch.ctrlMu.Lock()
+	mch.ctxControllerHandlers = map[MesheryController]controllers.IMesheryController{MesheryBroker: broker}
+	mch.ctxControllerIdentity = newControllerHandlerIdentity(k8sctx)
+	mch.ctrlMu.Unlock()
+
+	mch.SetMeshsyncDeploymentMode(connections.MeshsyncDeploymentModeOperator)
+	mch.AddMeshsyncDataHandlers(context.Background(), k8sctx, core.Uuid(uuid.Nil), core.Uuid(uuid.Nil), nil)
+
+	mch.meshsyncMutex.Lock()
+	newHandler := mch.ctxMeshsyncDataHandler
+	newTarget := mch.brokerTarget
+	invalidated := mch.operatorSupervisorInvalidated
+	mch.meshsyncMutex.Unlock()
+
+	if newHandler == nil || newHandler == oldHandler {
+		t.Fatal("expected operator attach to recreate the unsupervised handler")
+	}
+	if !first.isClosed() {
+		t.Fatal("expected previous unsupervised handler connection to be closed")
+	}
+	if newTarget == nil || newTarget == oldTarget || stopped(newTarget) {
+		t.Fatalf("expected fresh active broker supervisor after operator attach, got %+v", newTarget)
+	}
+	if invalidated {
+		t.Fatal("expected operatorSupervisorInvalidated to be cleared after re-attaching")
 	}
 }

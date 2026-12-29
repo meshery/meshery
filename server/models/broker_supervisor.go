@@ -7,6 +7,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/meshery/meshery/server/models/connections"
 	"github.com/meshery/meshkit/models/controllers"
 	"github.com/meshery/meshkit/models/events"
 	"github.com/meshery/schemas/models/core"
@@ -323,8 +324,39 @@ func (mch *MesheryControllersHelper) brokerTargetContext(target *brokerTarget) K
 	return k8scontext
 }
 
-func (mch *MesheryControllersHelper) restoreBrokerTargetLocked(target *brokerTarget) {
+type meshsyncHandlerSnapshot struct {
+	handler              *MeshsyncDataHandler
+	contextID            string
+	mode                 connections.MeshsyncDeploymentMode
+	epoch                uint64
+	embeddedRunDone      <-chan struct{}
+	embeddedRunSignature string
+}
+
+func (mch *MesheryControllersHelper) snapshotMeshsyncHandlerLocked() meshsyncHandlerSnapshot {
 	mch.ownershipMu.Lock()
+	contextID := mch.ctxMeshsyncDataHandlerContextID
+	mch.ownershipMu.Unlock()
+	return meshsyncHandlerSnapshot{
+		handler:              mch.ctxMeshsyncDataHandler,
+		contextID:            contextID,
+		mode:                 mch.ctxMeshsyncDataHandlerMode,
+		epoch:                mch.ctxMeshsyncDataHandlerEpoch,
+		embeddedRunDone:      mch.embeddedRunDone,
+		embeddedRunSignature: mch.embeddedRunSignature,
+	}
+}
+
+func (mch *MesheryControllersHelper) restoreMeshsyncHandlerLocked(prev meshsyncHandlerSnapshot, target *brokerTarget) {
+	mch.ctxMeshsyncDataHandler = prev.handler
+	mch.ctxMeshsyncDataHandlerMode = prev.mode
+	mch.ctxMeshsyncDataHandlerEpoch = prev.epoch
+	mch.embeddedRunDone = prev.embeddedRunDone
+	mch.embeddedRunSignature = prev.embeddedRunSignature
+	mch.ownershipMu.Lock()
+	if mch.ctxMeshsyncDataHandlerContextID == "" {
+		mch.ctxMeshsyncDataHandlerContextID = prev.contextID
+	}
 	if mch.ctxMeshsyncDataHandlerContextID != "" {
 		target.k8scontext.ID = mch.ctxMeshsyncDataHandlerContextID
 	}
@@ -365,16 +397,19 @@ func (mch *MesheryControllersHelper) superviseBroker(target *brokerTarget, k8sco
 }
 
 // stopBrokerSupervisorLocked ends the attached connection's supervisor, if
-// any. The caller holds meshsyncMutex. It does not wait for the supervisor to
-// exit - the supervisor takes meshsyncMutex itself - but a stopped supervisor
-// never acts: every action is re-checked under the mutex against brokerTarget.
-func (mch *MesheryControllersHelper) stopBrokerSupervisorLocked() {
+// any, and reports whether one was stopped. The caller holds meshsyncMutex. It
+// does not wait for the supervisor to exit - the supervisor takes
+// meshsyncMutex itself - but a stopped supervisor never acts: every action is
+// re-checked under the mutex against brokerTarget.
+func (mch *MesheryControllersHelper) stopBrokerSupervisorLocked() bool {
 	if target := mch.brokerTarget; target != nil {
 		mch.ownershipMu.Lock()
 		mch.brokerTarget = nil
 		mch.ownershipMu.Unlock()
 		target.halt()
+		return true
 	}
+	return false
 }
 
 // recheckBroker is one supervisor tick. disconnectedSince carries how long the
@@ -442,9 +477,21 @@ func (mch *MesheryControllersHelper) recheckBrokerWithWait(
 		return false
 	}
 
+	// Serialize rebuild attachment with AttachCluster/DetachFromCluster using
+	// the canonical lock order (lifecycleMu -> meshsyncMutex -> ownershipMu) so
+	// a mode change cannot interleave with target.reattach(). lifecycleMu is
+	// released before waitForConnection so teardown can cancel the wait.
+	mch.lifecycleMu.Lock()
 	mch.meshsyncMutex.Lock()
 	if mch.brokerTarget != target || mch.ctxMeshsyncDataHandler == nil {
 		mch.meshsyncMutex.Unlock()
+		mch.lifecycleMu.Unlock()
+		return true
+	}
+	if mch.meshsyncDeploymentMode != connections.MeshsyncDeploymentModeOperator {
+		mch.stopBrokerSupervisorLocked()
+		mch.meshsyncMutex.Unlock()
+		mch.lifecycleMu.Unlock()
 		return true
 	}
 	// The connection may have recovered while the endpoint and token were
@@ -452,6 +499,7 @@ func (mch *MesheryControllersHelper) recheckBrokerWithWait(
 	if mch.ctxMeshsyncDataHandler.IsConnected() {
 		*disconnectedSince = time.Time{}
 		mch.meshsyncMutex.Unlock()
+		mch.lifecycleMu.Unlock()
 		return false
 	}
 	k8scontext := mch.brokerTargetContext(target)
@@ -459,7 +507,8 @@ func (mch *MesheryControllersHelper) recheckBrokerWithWait(
 
 	// The managed port-forward is kept: it re-resolves the NATS pod by label,
 	// so it already follows a recreated broker.
-	stale := mch.ctxMeshsyncDataHandler
+	prev := mch.snapshotMeshsyncHandlerLocked()
+	stale := prev.handler
 	mch.ctxMeshsyncDataHandler = nil
 	mch.ownershipMu.Lock()
 	mch.brokerTarget = nil
@@ -474,9 +523,9 @@ func (mch *MesheryControllersHelper) recheckBrokerWithWait(
 	target.reattach()
 	if mch.ctxMeshsyncDataHandler == nil {
 		stale.ResumeSubscriptions()
-		mch.ctxMeshsyncDataHandler = stale
-		mch.restoreBrokerTargetLocked(target)
+		mch.restoreMeshsyncHandlerLocked(prev, target)
 		mch.meshsyncMutex.Unlock()
+		mch.lifecycleMu.Unlock()
 		return false
 	}
 	replacement := mch.ctxMeshsyncDataHandler
@@ -486,13 +535,15 @@ func (mch *MesheryControllersHelper) recheckBrokerWithWait(
 	// subscriptions are set up, without waiting for the broker connection, and
 	// a token the broker rejects is terminal for the NATS client, so the
 	// replacement may never connect. Keep the old handler until the
-	// replacement reports connected, waiting without holding meshsyncMutex:
-	// status readers and the replacement's own supervisor take it.
+	// replacement reports connected, waiting without holding meshsyncMutex or
+	// lifecycleMu: status readers, teardown, and the replacement's own
+	// supervisor take them.
 	wait := mch.brokerConnectWaitTimeout()
 	cancel := make(chan struct{})
 	mch.brokerRebuildCancel = cancel
 	mch.brokerRebuildStale = stale
 	mch.meshsyncMutex.Unlock()
+	mch.lifecycleMu.Unlock()
 	waitForConnection(replacement, wait, cancel)
 	mch.meshsyncMutex.Lock()
 	defer mch.meshsyncMutex.Unlock()
@@ -506,6 +557,12 @@ func (mch *MesheryControllersHelper) recheckBrokerWithWait(
 		// Someone else removed or replaced the handler while the rebuild
 		// waited: the old handler has no owner left, so stop it rather than
 		// leave it reconnecting in the background.
+		stale.Stop()
+		return true
+	}
+	if mch.meshsyncDeploymentMode != connections.MeshsyncDeploymentModeOperator {
+		// The connection left operator mode while waiting for the replacement;
+		// do not roll back an operator handler or emit a broker-changed event.
 		stale.Stop()
 		return true
 	}
@@ -525,8 +582,7 @@ func (mch *MesheryControllersHelper) recheckBrokerWithWait(
 			replacementTarget.halt()
 		}
 		stale.ResumeSubscriptions()
-		mch.ctxMeshsyncDataHandler = stale
-		mch.restoreBrokerTargetLocked(target)
+		mch.restoreMeshsyncHandlerLocked(prev, target)
 		return false
 	}
 	// Only a rebuild that actually replaced the handler announces itself:
