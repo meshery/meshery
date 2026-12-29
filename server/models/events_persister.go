@@ -481,7 +481,7 @@ func (l *DefaultLocalProvider) ResolveOpenConnectionConditions(resolution events
 		query := tx.Where("correlation_key = ? AND resolved_at IS NULL AND owner IS NOT NULL AND owner <> ? AND source = ? AND category = ? AND acted_upon = ?",
 			*resolution.CorrelationKey, uuid.Nil, EventSourceServer, resolution.Category, resolution.ActedUpon)
 		if tx.Name() == "postgres" {
-			query = query.Clauses(clause.Locking{Strength: "UPDATE"})
+			query = query.Order("id").Clauses(clause.Locking{Strength: "UPDATE"})
 		}
 		if err := query.Find(&open).Error; err != nil {
 			return err

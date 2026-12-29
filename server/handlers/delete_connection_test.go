@@ -312,6 +312,7 @@ func TestDeleteConnectionResolvesUnreachableConditionWhenLookupFails(t *testing.
 	key := kubernetes.UnreachableConditionKey(saved.ID)
 	if _, err := provider.PersistEvent(*events.NewEvent().
 		FromOwner(user.ID).
+		ActedUpon(saved.ID).
 		WithCategory("connection").
 		WithAction("update").
 		WithSeverity(events.Error).

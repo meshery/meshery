@@ -110,6 +110,8 @@ The Kubernetes connection state machine is the first producer. A background Disc
 
 For a Local Provider Kubernetes connection, recovery closes the eligible open condition for every owner in one transaction and delivers each updated event to its owner. A recovery leaves newer failures open and creates no notification for an observer who did not have an open condition. A deletion can still produce its own notification for the requester. The Kubernetes connection condition key namespace is reserved for server-generated events. Remote Provider recovery continues to use the authenticated owner's event API.
 
+On SQLite, recording an outage reads the connection state before writing the event in the same transaction. An overlapping connection status update or deletion may contend for the SQLite write lock and fail with `SQLITE_BUSY` (`database is locked`). If the event write fails, the server logs the error and skips its broadcast.
+
 ## Event Persistence in Meshery
 
 Events in Meshery are persisted through two distinct mechanisms to ensure reliable event management. [Read more about providers]({{< ref "reference/extensibility/providers/index.md" >}}).

@@ -72,6 +72,18 @@ func TestReportBackgroundDiscoveryResolvesAllLocalOwners(t *testing.T) {
 		WithAction("update").WithSeverity(events.Success).WithDescription("reachable again").
 		WithMetadata(map[string]interface{}{"currentStatus": string(connections.CONNECTED)}).
 		Resolves(key, now).Build()
+	healthy := *recovery
+	healthy.CorrelationKey, healthy.ResolvedAt = nil, nil
+	h.reportBackgroundDiscovery(provider, "", observer, &healthy, nil)
+	var resolvedBeforeRecovery int64
+	if err := provider.EventsPersister.DB.Model(&events.Event{}).
+		Where("resolved_at IS NOT NULL").Count(&resolvedBeforeRecovery).Error; err != nil {
+		t.Fatal(err)
+	}
+	if resolvedBeforeRecovery != 0 {
+		t.Fatalf("routine healthy discovery resolved %d conditions", resolvedBeforeRecovery)
+	}
+
 	h.reportBackgroundDiscovery(provider, "", observer, recovery, nil)
 	h.reportBackgroundDiscovery(provider, "", observer, recovery, nil)
 	delayed := events.NewEvent().ActedUpon(conn.ID).FromOwner(observer).WithCategory("connection").

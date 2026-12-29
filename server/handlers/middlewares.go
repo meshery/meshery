@@ -638,24 +638,8 @@ func KubernetesMiddleware(ctx context.Context, h *Handler, provider models.Provi
 // Recurrence: it is counted on the open condition without notifying anyone. A
 // routine successful Discovery reports nothing.
 func (h *Handler) reportBackgroundDiscovery(provider models.Provider, token string, userUUID core.Uuid, event *events.Event, err error) {
-	if isNilProvider(provider) || event == nil {
+	if isNilProvider(provider) || event == nil || (err == nil && event.ResolvedAt == nil && !machines.IsRecurrence(event, err)) {
 		return
-	}
-	if err == nil && event.ResolvedAt == nil && !machines.IsRecurrence(event, err) {
-		// The status can have moved to CONNECTED even if the notification
-		// update failed. Healthy local probes retry closing any older rows.
-		_, local := provider.(*models.DefaultLocalProvider)
-		settled, hasStatus := eventCurrentStatus(event)
-		if !local || !hasStatus || settled != machines.CONNECTED || event.ActedUpon.IsNil() || event.Category != "connection" {
-			return
-		}
-		recovery := *event
-		key := kubernetes.UnreachableConditionKey(event.ActedUpon)
-		observed := event.CreatedAt
-		recovery.CorrelationKey, recovery.ResolvedAt = &key, &observed
-		recovery.Description = "Kubernetes connection is reachable again."
-		recovery.Severity = events.Success
-		event = &recovery
 	}
 	// A Discovery resolution is reported only while the connection is
 	// still in the state the Discovery settled it in. SendEvent's
