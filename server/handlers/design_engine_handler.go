@@ -48,7 +48,10 @@ import (
 
 const maxDesignEnginePayloadSize = 4 << 20 // 4 MiB
 
-// PatternFileHandler handles the requested related to pattern files
+// PatternFileHandler handles deploy and undeploy requests for pattern files.
+// Request bodies are limited to maxDesignEnginePayloadSize (4 MiB): oversized
+// bodies return HTTP 413, and other read errors return HTTP 400 (both with
+// ErrRequestBodyCode).
 func (h *Handler) PatternFileHandler(
 	rw http.ResponseWriter,
 	r *http.Request,
