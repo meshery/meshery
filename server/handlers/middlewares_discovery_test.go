@@ -39,7 +39,7 @@ func TestReportBackgroundDiscoveryResolvesAllLocalOwners(t *testing.T) {
 		t.Helper()
 		failure := events.NewEvent().ActedUpon(conn.ID).FromOwner(owner).WithCategory("connection").
 			WithAction("update").WithSeverity(events.Error).WithCorrelationKey(key).WithLastSeenAt(seen).Build()
-		result, err := provider.PersistEvent(*failure, "")
+		result, err := provider.PersistConnectionOutage(*failure)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -50,6 +50,13 @@ func TestReportBackgroundDiscoveryResolvesAllLocalOwners(t *testing.T) {
 		eventID uuid.UUID
 		updates chan interface{}
 	}{{id: uuid.Must(uuid.NewV4())}, {id: uuid.Must(uuid.NewV4())}}
+	// An older server allowed a client to report this key. The outage must
+	// open its own row even when the client event belongs to the same owner.
+	client := events.NewEvent().ActedUpon(conn.ID).FromOwner(owners[0].id).WithCategory("connection").
+		WithAction("update").WithSeverity(events.Error).WithCorrelationKey(key).WithLastSeenAt(now.Add(-time.Second)).Build()
+	if _, err := provider.PersistClientEvent(*client, ""); err != nil {
+		t.Fatal(err)
+	}
 	for i := range owners {
 		updates, unsubscribe := broadcaster.Subscribe(owners[i].id)
 		defer unsubscribe()
@@ -57,13 +64,6 @@ func TestReportBackgroundDiscoveryResolvesAllLocalOwners(t *testing.T) {
 		owners[i].eventID = open(owners[i].id, now.Add(-time.Second))
 	}
 	newer := open(uuid.Must(uuid.NewV4()), now.Add(time.Second))
-	// An older server allowed a client to report this key. An unrelated
-	// client event should stay open even if it used the same correlation key.
-	client := events.NewEvent().ActedUpon(conn.ID).FromOwner(uuid.Must(uuid.NewV4())).WithCategory("connection").
-		WithAction("update").WithSeverity(events.Error).WithCorrelationKey(key).WithLastSeenAt(now.Add(-time.Second)).Build()
-	if _, err := provider.PersistClientEvent(*client, ""); err != nil {
-		t.Fatal(err)
-	}
 
 	if _, err := provider.ConnectionPersister.UpdateConnectionStatusByID(conn.ID, connections.CONNECTED); err != nil {
 		t.Fatal(err)
@@ -125,6 +125,9 @@ func TestReportBackgroundDiscoveryResolvesAllLocalOwners(t *testing.T) {
 		t.Fatalf("stored %d events, want the four original rows", len(rows))
 	}
 	for _, row := range rows {
+		if row.ID == client.ID && (row.CorrelationKey != nil || row.OccurrenceCount == nil || *row.OccurrenceCount != 1) {
+			t.Errorf("legacy event should be detached without counting the outage: %#v", row)
+		}
 		wantResolved := row.ID != newer && row.ID != client.ID
 		if resolved := row.ResolvedAt != nil; resolved != wantResolved {
 			t.Errorf("event %s resolved = %v, want %v", row.ID, resolved, wantResolved)

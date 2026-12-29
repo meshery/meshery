@@ -371,7 +371,18 @@ func (e *EventsPersister) persistCorrelatedEvent(event events.Event, checkConnec
 		// concurrent updates cannot write back an older updated_at.
 		now := time.Now().UTC()
 
-		if found.RowsAffected == 0 {
+		hasOpen := found.RowsAffected != 0
+		if hasOpen && checkConnection && IsKubernetesUnreachableCondition(event) &&
+			(open.Source == nil || *open.Source != EventSourceServer) {
+			// Older clients could claim a reserved key. Release only that key
+			// under the row lock so opening the outage cannot count or resolve
+			// the client event. A failed insert rolls back both changes.
+			if err := tx.Model(&open).UpdateColumn("correlation_key", nil).Error; err != nil {
+				return err
+			}
+			hasOpen = false
+		}
+		if !hasOpen {
 			if event.ResolvedAt == nil {
 				applyConditionOpeningDefaults(&event, now)
 			} else {
