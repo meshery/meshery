@@ -161,12 +161,27 @@ func patchBindingMatchFieldsForSelector(match *relationship.MatchSelector, _ *co
 							continue
 						}
 						if !matchesAnyMutatorValue(oldValue, resolvedMutatorPaths, matchComp, design) {
-							continue
+							raw := selectMutatorValue(resolvedMutatorPaths, j, len(resolvedMutatedPaths), matchComp, design)
+							defNS := defaultServiceAccountSourceNS(raw, matchComp, origMutatorPath)
+							if deepEqual(raw, defNS) || oldValue == nil {
+								continue
+							}
+							cmpOld := oldValue
+							if len(mutatedPath) == 4 && mutatedPath[0] == "configuration" && mutatedPath[1] == "subjects" && mutatedPath[3] == "namespace" {
+								idx, err := strconv.Atoi(mutatedPath[2])
+								if err != nil {
+									continue
+								}
+								cmpOld = legacyRoleBindingSubjectNS(oldValue, otherComp, mutatedPath, idx, design)
+							}
+							if !deepEqual(cmpOld, defNS) {
+								continue
+							}
 						}
 						actions = append(actions, cleanupActionForPath(otherComp.ID.String(), mutatedPath, otherComp))
 						continue
 					}
-					mutatorValue := selectMutatorValue(resolvedMutatorPaths, j, len(resolvedMutatedPaths), matchComp, design)
+					mutatorValue := defaultServiceAccountSourceNS(selectMutatorValue(resolvedMutatorPaths, j, len(resolvedMutatedPaths), matchComp, design), matchComp, origMutatorPath)
 					if mutatorValue == nil {
 						continue
 					}
@@ -198,6 +213,19 @@ func pairedWildcardGroups(mutatedRefs [][]string, count int) map[string][]int {
 		}
 	}
 	return groups
+}
+
+// defaultServiceAccountSourceNS returns "default" when a ServiceAccount
+// mutator omits or blanks configuration.metadata.namespace.
+func defaultServiceAccountSourceNS(raw interface{}, comp *component.ComponentDefinition, path []string) interface{} {
+	if raw != nil && raw != "" {
+		return raw
+	}
+	if comp.Component.Kind == "ServiceAccount" && len(path) == 3 &&
+		path[0] == "configuration" && path[1] == "metadata" && path[2] == "namespace" {
+		return "default"
+	}
+	return raw
 }
 
 // legacyRoleBindingSubjectNS returns raw when present and non-empty, or the
@@ -241,9 +269,26 @@ func pairedWildcardTargets(mutatorRefs, mutatedRefs [][]string, count int, match
 			}
 			continue
 		}
-		want := make(map[int]interface{}, len(group))
-		for _, i := range group {
-			want[i] = selectMutatorValue(resolveComponentPaths(mutatorRefs[i], matchComp, design), 0, 1, matchComp, design)
+		wants := make(map[int][]interface{}, len(group))
+		tupleCount := 1
+		for gi, i := range group {
+			mps := resolveComponentPaths(mutatorRefs[i], matchComp, design)
+			if reverse {
+				vals := make([]interface{}, 0, len(mps))
+				for _, mp := range mps {
+					vals = append(vals, defaultServiceAccountSourceNS(configurationForComponentAtPath(mp, matchComp, design), matchComp, mp))
+				}
+				if len(vals) == 0 {
+					vals = []interface{}{defaultServiceAccountSourceNS(nil, matchComp, mutatorRefs[i])}
+				}
+				wants[i] = vals
+				if gi == 0 || len(vals) < tupleCount {
+					tupleCount = len(vals)
+				}
+			} else {
+				v := defaultServiceAccountSourceNS(selectMutatorValue(mps, 0, 1, matchComp, design), matchComp, mutatorRefs[i])
+				wants[i] = []interface{}{v}
+			}
 		}
 		elemPath := func(idx, i int) []string {
 			p := make([]string, len(mutatedRefs[i]))
@@ -252,9 +297,10 @@ func pairedWildcardTargets(mutatorRefs, mutatedRefs [][]string, count int, match
 			return p
 		}
 		var matched []int
-		emptyIdx := -1
+		partialIdx, emptyIdx := -1, -1
 		for idx := range arr {
-			allMatch, allNil := true, true
+			allCompat, allNil := true, true
+			cmpVals := make(map[int]interface{}, len(group))
 			for _, i := range group {
 				ep := elemPath(idx, i)
 				got := configurationForComponentAtPath(ep, otherComp, design)
@@ -262,21 +308,40 @@ func pairedWildcardTargets(mutatorRefs, mutatedRefs [][]string, count int, match
 					allNil = false
 				}
 				cmpGot := legacyRoleBindingSubjectNS(got, otherComp, ep, idx, design)
-				if !deepEqual(want[i], cmpGot) {
-					allMatch = false
+				cmpVals[i] = cmpGot
+				if !reverse && wants[i][0] != nil && cmpGot != nil && cmpGot != "" && !deepEqual(wants[i][0], cmpGot) {
+					allCompat = false
 				}
 			}
-			if allMatch {
+			isMatch := false
+			for k := range tupleCount {
+				ok := true
+				for _, i := range group {
+					if !deepEqual(wants[i][k], cmpVals[i]) {
+						ok = false
+						break
+					}
+				}
+				if ok {
+					isMatch = true
+					break
+				}
+			}
+			if isMatch {
 				matched = append(matched, idx)
 			}
 			if allNil && emptyIdx == -1 {
 				emptyIdx = idx
+			} else if !allNil && allCompat && partialIdx == -1 {
+				partialIdx = idx
 			}
 		}
 		var targets []int
 		switch {
 		case reverse || len(matched) > 0:
 			targets = matched
+		case partialIdx >= 0:
+			targets = []int{partialIdx}
 		case emptyIdx >= 0:
 			targets = []int{emptyIdx}
 		default:
@@ -733,6 +798,10 @@ func isValidBindingTyped(comp1, comp2 *component.ComponentDefinition, sel relati
 	return isValidBinding(comp1, comp2, sel, design, nil)
 }
 
+func isClearedSubjectName(path []string, val interface{}) bool {
+	return val == "" && len(path) == 4 && path[0] == "configuration" && path[1] == "subjects" && path[3] == "name"
+}
+
 // isValidBinding is isValidBindingTyped with a caller-owned componentMapCache,
 // so a caller checking many pairs converts each component at most once.
 func isValidBinding(comp1, comp2 *component.ComponentDefinition, sel relationship.SelectorItem, design *pattern.PatternFile, maps componentMapCache) bool {
@@ -765,13 +834,15 @@ func isValidBinding(comp1, comp2 *component.ComponentDefinition, sel relationshi
 					elem := make([]string, len(mutatedPaths[i]))
 					copy(elem, mutatedPaths[i])
 					elem[w] = strconv.Itoa(idx)
-					val1 := valueForComponentAtPath(resolvedFrom, mutatorComp, design, maps)
+					rawVal1 := valueForComponentAtPath(resolvedFrom, mutatorComp, design, maps)
+					val1 := defaultServiceAccountSourceNS(rawVal1, mutatorComp, resolvedFrom)
+					defaulted := !deepEqual(rawVal1, val1)
 					val2 := valueForComponentAtPath(elem, mutatedComp, design, maps)
 					if val2 != nil {
 						allNil = false
 					}
 					cmpVal2 := legacyRoleBindingSubjectNS(val2, mutatedComp, elem, idx, design)
-					if val1 != nil && cmpVal2 != nil && !deepEqual(val1, cmpVal2) {
+					if val1 != nil && cmpVal2 != nil && !isClearedSubjectName(elem, cmpVal2) && (!defaulted || cmpVal2 != "") && !deepEqual(val1, cmpVal2) {
 						ok = false
 						break
 					}
@@ -793,9 +864,17 @@ func isValidBinding(comp1, comp2 *component.ComponentDefinition, sel relationshi
 		}
 		resolvedFrom := resolveComponentPath(mutatorPaths[i], mutatorComp, maps)
 		resolvedTo := resolveComponentPath(mutatedPaths[i], mutatedComp, maps)
-		val1 := valueForComponentAtPath(resolvedFrom, mutatorComp, design, maps)
+		rawVal1 := valueForComponentAtPath(resolvedFrom, mutatorComp, design, maps)
+		val1 := defaultServiceAccountSourceNS(rawVal1, mutatorComp, resolvedFrom)
+		defaulted := !deepEqual(rawVal1, val1)
 		val2 := valueForComponentAtPath(resolvedTo, mutatedComp, design, maps)
-		if val1 != nil && val2 != nil && !deepEqual(val1, val2) {
+		cmpVal2 := val2
+		if len(resolvedTo) == 4 && resolvedTo[0] == "configuration" && resolvedTo[1] == "subjects" && resolvedTo[3] == "namespace" {
+			if idx, err := strconv.Atoi(resolvedTo[2]); err == nil {
+				cmpVal2 = legacyRoleBindingSubjectNS(val2, mutatedComp, resolvedTo, idx, design)
+			}
+		}
+		if val1 != nil && cmpVal2 != nil && !isClearedSubjectName(resolvedTo, cmpVal2) && (!defaulted || cmpVal2 != "") && !deepEqual(val1, cmpVal2) {
 			return false
 		}
 	}
