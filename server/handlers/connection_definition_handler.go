@@ -22,6 +22,9 @@ import (
 
 const maxConnectionDefinitionPayloadSize = 4 << 20 // 4MB
 
+// decodeConnectionDefinition reads and unmarshals a connection definition
+// request body bounded by maxConnectionDefinitionPayloadSize, writing HTTP 413
+// when the limit is exceeded and HTTP 400 for malformed JSON.
 func (h *Handler) decodeConnectionDefinition(rw http.ResponseWriter, r *http.Request) (connectionv1beta3.ConnectionDefinition, bool) {
 	obj := "connection definition"
 	def := connectionv1beta3.ConnectionDefinition{}
