@@ -270,6 +270,29 @@ func TestTagSetsFollowLabelChanges(t *testing.T) {
 	}
 }
 
+// TestDeletedTagSetDoesNotCoverSameKeyDifferentValue checks that a deleted
+// app=web TagSet does not suppress rediscovery after both members move to app=api.
+func TestDeletedTagSetDoesNotCoverSameKeyDifferentValue(t *testing.T) {
+	relDef := loadTagSetsDefinition(t)
+	first := evaluateTagSets(t, tagSetDesign(map[string]map[string]interface{}{
+		"a": appLabel("web"),
+		"b": appLabel("web"),
+	}), relDef).Design
+	assertTagSets(t, "before the edit", first, []string{"approved app: a,b"})
+
+	edited := tagSetDesign(map[string]map[string]interface{}{
+		"a": appLabel("api"),
+		"b": appLabel("api"),
+	})
+	edited.Relationships = first.Relationships
+	for _, rel := range edited.Relationships {
+		setRelStatus(rel, StatusDeleted)
+	}
+
+	second := evaluateEditedTagSets(t, edited, relDef).Design
+	assertTagSets(t, "after the value change", second, []string{"approved app: a,b"})
+}
+
 // Identification stops at maxMatchLabels groups, so an edit can push a valid
 // TagSet out of that window. It still matches the labels and must be kept.
 func TestTagSetsBeyondGroupLimitAreKept(t *testing.T) {

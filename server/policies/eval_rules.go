@@ -114,45 +114,16 @@ func approveIdentifiedRelationshipsAction(rels []*relationship.RelationshipDefin
 }
 
 // cleanupDeletedRelationshipsActions creates delete actions for relationships
-// with status "deleted", except cert-manager issuer ingress annotation edges.
-// Those edges keep a tombstone so a later evaluation cannot rediscover the
-// deleted pair while the ingress annotation still names that issuer.
+// with status "deleted". Identification already skips a deleted pair in the
+// same evaluation, so the tombstone does not need to survive into later passes.
 func cleanupDeletedRelationshipsActions(rels []*relationship.RelationshipDefinition) []PolicyAction {
 	var actions []PolicyAction
 	for _, rel := range rels {
 		if getRelStatus(rel) == StatusDeleted {
-			if isCertManagerIssuerIngressAnnotationRelationship(rel) {
-				continue
-			}
 			actions = append(actions, newDeleteRelationshipAction(rel.ID.String(), rel))
 		}
 	}
 	return actions
-}
-
-func isCertManagerIssuerIngressAnnotationRelationship(rel *relationship.RelationshipDefinition) bool {
-	if rel == nil || rel.Selectors == nil ||
-		!strings.EqualFold(rel.Model.Name, "cert-manager") ||
-		!strings.EqualFold(string(rel.Kind), "edge") ||
-		!strings.EqualFold(rel.RelationshipType, "non-binding") {
-		return false
-	}
-	for _, ss := range *rel.Selectors {
-		for _, sel := range append(ss.Allow.From, ss.Allow.To...) {
-			if sel.RelationshipDefinitionSelectorsPatch == nil ||
-				sel.RelationshipDefinitionSelectorsPatch.MutatedRef == nil {
-				continue
-			}
-			for _, ref := range *sel.RelationshipDefinitionSelectorsPatch.MutatedRef {
-				for _, segment := range ref {
-					if segment == "cert-manager.io/issuer" || segment == "cert-manager.io/cluster-issuer" {
-						return true
-					}
-				}
-			}
-		}
-	}
-	return false
 }
 
 // schemaDefaultAtPath walks a component's JSON schema to return the `default`
@@ -742,8 +713,18 @@ func deletedRelationshipCoversIdentified(design *pattern.PatternFile, identified
 		}
 		existingField, _, existingIsTagSet := tagSetLabelAndMembers(existing)
 		identifiedField, _, identifiedIsTagSet := tagSetLabelAndMembers(identified)
-		if existingIsTagSet && identifiedIsTagSet && existingField != identifiedField {
-			continue
+		if existingIsTagSet && identifiedIsTagSet {
+			if existingField != identifiedField {
+				continue
+			}
+			if existing.ID != identified.ID {
+				continue
+			}
+			existingValue, existingOK := tagSetSharedLabelValue(existing, design)
+			identifiedValue, identifiedOK := tagSetSharedLabelValue(identified, design)
+			if existingOK && identifiedOK && existingValue != identifiedValue {
+				continue
+			}
 		}
 		return true
 	}
@@ -928,7 +909,7 @@ func matchComponentPairs(
 			if isRelationshipDenied(compFrom, compTo, deny) {
 				continue
 			}
-			if namespaceScoped(relDef, fromSel, toSel) && inDifferentNamespaces(compFrom, compTo, design) {
+			if namespaceScoped(relDef, fromSel, toSel) && !namespacesAllowRelationship(relDef, fromSel, compFrom, compTo, design) {
 				continue
 			}
 			if !matchingMutators(compFrom, compTo, fromSel, toSel, design) {
@@ -957,6 +938,26 @@ func inDifferentNamespaces(a, b *component.ComponentDefinition, design *pattern.
 	nsA := componentNamespace(a, design)
 	nsB := componentNamespace(b, design)
 	return nsA != "" && nsB != "" && nsA != nsB
+}
+
+// namespacesAllowRelationship reports whether a namespace-scoped pair may be
+// identified. Kubernetes pairs keep the existing rule that only two explicit,
+// differing namespaces are rejected. A cert-manager Issuer names a resource in
+// the Ingress namespace, so both namespaces must be present and equal.
+func namespacesAllowRelationship(
+	relDef *relationship.RelationshipDefinition,
+	fromSel relationship.SelectorItem,
+	compFrom, compTo *component.ComponentDefinition,
+	design *pattern.PatternFile,
+) bool {
+	if relDef != nil &&
+		strings.EqualFold(relDef.Model.Name, "cert-manager") &&
+		fromSel.Kind != nil && strings.EqualFold(*fromSel.Kind, "Issuer") {
+		nsFrom := componentNamespace(compFrom, design)
+		nsTo := componentNamespace(compTo, design)
+		return nsFrom != "" && nsFrom == nsTo
+	}
+	return !inDifferentNamespaces(compFrom, compTo, design)
 }
 
 // namespaceScoped reports whether a selector pair links components only within

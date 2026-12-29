@@ -28,7 +28,7 @@ func isRelationshipFeasible(sel relationship.SelectorItem, comp *component.Compo
 // Plain kinds must match exactly so "Issuer" does not match "ClusterIssuer".
 // Wildcards and regex selectors keep the existing matchName behavior.
 func matchSelectorKind(kind, pattern string) bool {
-	if pattern == "*" || kind == pattern {
+	if pattern == "" || pattern == "*" || kind == pattern {
 		return true
 	}
 	if isPlainKindPattern(pattern) {
