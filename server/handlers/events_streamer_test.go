@@ -1426,6 +1426,177 @@ func TestEventStreamHandler_WriteErrorStopsCoreProducer(t *testing.T) {
 	}
 }
 
+func TestWriteEventStream_BatchesBurstInSingleFlush(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	log := newTestLogger(t)
+	respChan := make(chan []byte, 16)
+	flusher := &testFlusher{flushCh: make(chan struct{}, 16)}
+	body := &safeBuffer{writeCh: make(chan struct{}, 16)}
+	done := make(chan struct{})
+
+	const burst = 10
+	for i := 0; i < burst; i++ {
+		respChan <- []byte(fmt.Sprintf(`{"i":%d}`, i))
+	}
+
+	w := &sseRecorder{header: make(http.Header), body: body, testFlusher: flusher}
+	go func() {
+		writeEventStream(ctx, w, respChan, log, flusher, nil)
+		close(done)
+	}()
+
+	waitForSignal(t, flusher.flushCh, "batch flush")
+
+	out := body.String()
+	for i := 0; i < burst; i++ {
+		want := fmt.Sprintf("data: {\"i\":%d}\n\n", i)
+		if !strings.Contains(out, want) {
+			t.Fatalf("missing frame %q in output %q", want, out)
+		}
+	}
+	if got := flusher.flushes.Load(); got != 1 {
+		t.Fatalf("flushes = %d, want 1", got)
+	}
+
+	cancel()
+	waitForSignal(t, done, "writeEventStream shutdown")
+}
+
+func TestWriteEventStream_RespectsMaxBatchSize(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	log := newTestLogger(t)
+	total := eventStreamMaxBatchSize + 1
+	respChan := make(chan []byte, total)
+	flusher := &testFlusher{flushCh: make(chan struct{}, 8)}
+	body := &safeBuffer{writeCh: make(chan struct{}, 8)}
+	done := make(chan struct{})
+
+	for i := 0; i < total; i++ {
+		respChan <- []byte(fmt.Sprintf(`{"i":%d}`, i))
+	}
+
+	w := &sseRecorder{header: make(http.Header), body: body, testFlusher: flusher}
+	go func() {
+		writeEventStream(ctx, w, respChan, log, flusher, nil)
+		close(done)
+	}()
+
+	waitForSignal(t, flusher.flushCh, "first batch flush")
+	waitForSignal(t, flusher.flushCh, "second batch flush")
+
+	if got := flusher.flushes.Load(); got != 2 {
+		t.Fatalf("flushes = %d, want 2", got)
+	}
+	if !strings.Contains(body.String(), fmt.Sprintf(`"i":%d`, total-1)) {
+		t.Fatalf("last event missing from output")
+	}
+
+	cancel()
+	waitForSignal(t, done, "writeEventStream shutdown")
+}
+
+func TestWriteEventStream_RespectsMaxBatchBytes(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	log := newTestLogger(t)
+	respChan := make(chan []byte, 4)
+	flusher := &testFlusher{flushCh: make(chan struct{}, 8)}
+	body := &safeBuffer{writeCh: make(chan struct{}, 8)}
+	done := make(chan struct{})
+
+	large := strings.Repeat("a", eventStreamMaxBatchBytes/2)
+	for i := 0; i < 3; i++ {
+		respChan <- []byte(fmt.Sprintf(`{"i":%d,"p":"%s"}`, i, large))
+	}
+
+	w := &sseRecorder{header: make(http.Header), body: body, testFlusher: flusher}
+	go func() {
+		writeEventStream(ctx, w, respChan, log, flusher, nil)
+		close(done)
+	}()
+
+	deadline := time.After(testTimeout)
+	for !strings.Contains(body.String(), `"i":2,`) {
+		select {
+		case <-deadline:
+			t.Fatalf("timed out waiting for large frames; flushes=%d", flusher.flushes.Load())
+		case <-flusher.flushCh:
+		}
+	}
+
+	if got := flusher.flushes.Load(); got < 2 {
+		t.Fatalf("flushes = %d, want >= 2 when exceeding byte cap", got)
+	}
+
+	cancel()
+	waitForSignal(t, done, "writeEventStream shutdown")
+}
+
+func TestWriteEventStream_FlushesBufferedFrameOnCancel(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+
+	log := newTestLogger(t)
+	// Unbuffered channel guarantees the frame has been dequeued before cancel runs.
+	respChan := make(chan []byte)
+	flusher := &testFlusher{flushCh: make(chan struct{}, 2)}
+	body := &safeBuffer{writeCh: make(chan struct{}, 2)}
+	done := make(chan struct{})
+
+	w := &sseRecorder{header: make(http.Header), body: body, testFlusher: flusher}
+	go func() {
+		// Use a long batch window so only cancellation can trigger the flush.
+		writeEventStreamWithWindow(ctx, w, respChan, log, flusher, nil, time.Hour)
+		close(done)
+	}()
+
+	respChan <- []byte(`{"status":"pending"}`)
+	cancel()
+
+	waitForSignal(t, done, "writeEventStream shutdown after cancel")
+	if got := body.String(); got != "data: {\"status\":\"pending\"}\n\n" {
+		t.Fatalf("expected buffered frame to be flushed on cancel, got %q", got)
+	}
+	if got := flusher.flushes.Load(); got != 1 {
+		t.Fatalf("flushes = %d, want 1", got)
+	}
+}
+
+func TestWriteEventStream_FlushesOversizedFrameImmediately(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	log := newTestLogger(t)
+	respChan := make(chan []byte, 1)
+	flusher := &testFlusher{flushCh: make(chan struct{}, 2)}
+	body := &safeBuffer{writeCh: make(chan struct{}, 2)}
+	done := make(chan struct{})
+
+	w := &sseRecorder{header: make(http.Header), body: body, testFlusher: flusher}
+	go func() {
+		writeEventStream(ctx, w, respChan, log, flusher, nil)
+		close(done)
+	}()
+
+	oversized := fmt.Sprintf(`{"p":"%s"}`, strings.Repeat("z", eventStreamMaxBatchBytes+1024))
+	respChan <- []byte(oversized)
+
+	waitForSignal(t, flusher.flushCh, "immediate flush for oversized frame")
+	if got := flusher.flushes.Load(); got != 1 {
+		t.Fatalf("flushes = %d, want 1", got)
+	}
+	if !strings.HasSuffix(body.String(), "\n\n") {
+		t.Fatalf("oversized frame missing SSE terminator")
+	}
+
+	cancel()
+	waitForSignal(t, done, "writeEventStream shutdown")
+}
+
 func TestErrGetEventsAndFailToSave_NilError_DoNotPanic(t *testing.T) {
 	if err := ErrGetEvents(nil); err == nil {
 		t.Fatal("ErrGetEvents(nil) returned nil, want non-nil error")

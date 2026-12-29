@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -475,9 +476,15 @@ func (h *Handler) EventStreamHandler(w http.ResponseWriter, req *http.Request, p
 		h.log.Debug("new adapters channel closed")
 	}()
 	go listenForCoreEvents(streamCtx, h.EventsBuffer, respChan, h.log, p, defaultSubscribeToEventStream)
-	go writeEventStream(streamCtx, w, respChan, h.log, flusher, cancelStream)
+	streamDone := make(chan struct{})
+	go func() {
+		defer close(streamDone)
+		writeEventStream(streamCtx, w, respChan, h.log, flusher, cancelStream)
+	}()
 
 	defer func() {
+		cancelStream()
+		<-streamDone
 		closeAdapterConnections(localMeshAdaptersLock, localMeshAdapters)
 		h.log.Debug("events handler closed")
 	}()
@@ -536,6 +543,10 @@ STOP:
 }
 
 func writeEventStream(ctx context.Context, w http.ResponseWriter, respChan <-chan []byte, log logger.Handler, flusher http.Flusher, cancel context.CancelFunc) {
+	writeEventStreamWithWindow(ctx, w, respChan, log, flusher, cancel, eventStreamBatchWindow)
+}
+
+func writeEventStreamWithWindow(ctx context.Context, w http.ResponseWriter, respChan <-chan []byte, log logger.Handler, flusher http.Flusher, cancel context.CancelFunc, batchWindow time.Duration) {
 	if cancel != nil {
 		defer cancel()
 	}
@@ -544,6 +555,13 @@ func writeEventStream(ctx context.Context, w http.ResponseWriter, respChan <-cha
 	// SetWriteDeadline reports ErrNotSupported for writers that don't
 	// implement it; there writes stay unbounded, as before.
 	responseController := http.NewResponseController(w)
+	bw := bufio.NewWriterSize(w, eventStreamMaxBatchBytes)
+	batchTimer := time.NewTimer(batchWindow)
+	if !batchTimer.Stop() {
+		<-batchTimer.C
+	}
+	defer batchTimer.Stop()
+
 	for {
 		select {
 		case data, ok := <-respChan:
@@ -553,17 +571,61 @@ func writeEventStream(ctx context.Context, w http.ResponseWriter, respChan <-cha
 			}
 
 			log.Debug("received new data on response channel")
-			_ = responseController.SetWriteDeadline(time.Now().Add(eventStreamWriteTimeout))
-			if _, err := fmt.Fprintf(w, "data: %s\n\n", data); err != nil {
-				// A write failure here almost always means the client
-				// disconnected (broken pipe) or stalled past the write
-				// deadline — stop the loop so we don't spin publishing into
-				// a dead socket.
-				log.Error(fmt.Errorf("failed to write event stream: %w", err))
+			flushed, err := writeSSEFrame(bw, flusher, responseController, "", data)
+			if err != nil {
+				log.Error(ErrWriteResponse(err))
+				return
+			}
+			batchCount := nextBatchCount(0, flushed, bw.Buffered())
+			if batchCount == 0 || bw.Buffered() >= eventStreamMaxBatchBytes {
+				if err := flushSSEBuffer(bw, flusher, responseController); err != nil {
+					log.Error(ErrWriteResponse(err))
+					return
+				}
+				continue
+			}
+
+			batchTimer.Reset(batchWindow)
+		// Keep in sync with the drain loop in SubscribeEventsHandler (events_stream_handler.go).
+		drain:
+			for batchCount < eventStreamMaxBatchSize && bw.Buffered() < eventStreamMaxBatchBytes {
+				select {
+				case next, ok := <-respChan:
+					if !ok {
+						log.Debug("response channel closed")
+						_ = flushSSEBufferWithTimeout(bw, flusher, responseController, eventStreamCancelFlushTimeout)
+						return
+					}
+					flushed, err := writeSSEFrame(bw, flusher, responseController, "", next)
+					if err != nil {
+						log.Error(ErrWriteResponse(err))
+						return
+					}
+					batchCount = nextBatchCount(batchCount, flushed, bw.Buffered())
+					if batchCount == 0 {
+						break drain
+					}
+				case <-batchTimer.C:
+					break drain
+				case <-ctx.Done():
+					log.Debug("client disconnected, flushing buffered events before stopping")
+					if err := flushSSEBufferWithTimeout(bw, flusher, responseController, eventStreamCancelFlushTimeout); err != nil {
+						log.Error(ErrWriteResponse(err))
+					}
+					return
+				}
+			}
+			if !batchTimer.Stop() {
+				select {
+				case <-batchTimer.C:
+				default:
+				}
+			}
+			if err := flushSSEBuffer(bw, flusher, responseController); err != nil {
+				log.Error(ErrWriteResponse(err))
 				return
 			}
 			if flusher != nil {
-				flusher.Flush()
 				log.Debug("Flushed the messages on the wire...")
 			}
 		case <-ctx.Done():

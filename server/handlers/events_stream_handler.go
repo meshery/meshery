@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"bufio"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -24,6 +25,15 @@ const eventStreamKeepAliveInterval = 15 * time.Second
 // events flow through a per-user buffered channel - back up delivery for that
 // user. On timeout the write errors out and the handler unwinds, unsubscribing.
 const eventStreamWriteTimeout = 30 * time.Second
+
+// Coalescing bounds for SSE frame batching: short enough to keep single-event
+// latency low while collapsing bursts into a single buffered write and Flush.
+const (
+	eventStreamBatchWindow        = 25 * time.Millisecond
+	eventStreamCancelFlushTimeout = 2 * time.Second
+	eventStreamMaxBatchSize       = 64
+	eventStreamMaxBatchBytes      = 64 * 1024
+)
 
 // SubscribeEventsHandler streams a user's events over Server-Sent Events. It
 // replaces the former `subscribeEvents` GraphQL subscription: both draw from the
@@ -85,14 +95,38 @@ func (h *Handler) SubscribeEventsHandler(w http.ResponseWriter, req *http.Reques
 	// it (e.g. the test recorder); there we fall back to unbounded writes, which
 	// matches the prior behavior.
 	ctx := req.Context()
+	bw := bufio.NewWriterSize(w, eventStreamMaxBatchBytes)
+	batchCount := 0
 	for _, item := range replay {
 		if ctx.Err() != nil {
+			_ = flushSSEBufferWithTimeout(bw, flusher, responseController, eventStreamCancelFlushTimeout)
 			return
 		}
-		if !h.writeEventFrame(w, flusher, responseController, item) {
+		sseID, payload, ok := h.formatEventFrame(item)
+		if !ok {
+			continue
+		}
+		flushed, err := writeSSEFrame(bw, flusher, responseController, sseID, payload)
+		if err != nil {
 			return
+		}
+		batchCount = nextBatchCount(batchCount, flushed, bw.Buffered())
+		if batchCount >= eventStreamMaxBatchSize || bw.Buffered() >= eventStreamMaxBatchBytes {
+			if err := flushSSEBuffer(bw, flusher, responseController); err != nil {
+				return
+			}
+			batchCount = 0
 		}
 	}
+	if err := flushSSEBuffer(bw, flusher, responseController); err != nil {
+		return
+	}
+
+	batchTimer := time.NewTimer(eventStreamBatchWindow)
+	if !batchTimer.Stop() {
+		<-batchTimer.C
+	}
+	defer batchTimer.Stop()
 
 	for {
 		select {
@@ -104,7 +138,62 @@ func (h *Handler) SubscribeEventsHandler(w http.ResponseWriter, req *http.Reques
 			if !open {
 				return
 			}
-			if !h.writeEventFrame(w, flusher, responseController, data) {
+			sseID, payload, ok := h.formatEventFrame(data)
+			if !ok {
+				continue
+			}
+			flushed, err := writeSSEFrame(bw, flusher, responseController, sseID, payload)
+			if err != nil {
+				return
+			}
+			batchCount = nextBatchCount(0, flushed, bw.Buffered())
+			if batchCount == 0 || bw.Buffered() >= eventStreamMaxBatchBytes {
+				if err := flushSSEBuffer(bw, flusher, responseController); err != nil {
+					return
+				}
+				continue
+			}
+
+			batchDeadline := time.Now().Add(eventStreamBatchWindow)
+			batchTimer.Reset(eventStreamBatchWindow)
+		// Keep in sync with the drain loop in writeEventStream (events_streamer.go).
+		drain:
+			for batchCount < eventStreamMaxBatchSize && bw.Buffered() < eventStreamMaxBatchBytes {
+				select {
+				case <-ctx.Done():
+					_ = flushSSEBufferWithTimeout(bw, flusher, responseController, eventStreamCancelFlushTimeout)
+					return
+				case next, ok := <-ch:
+					if !ok {
+						_ = flushSSEBuffer(bw, flusher, responseController)
+						return
+					}
+					nextID, nextPayload, valid := h.formatEventFrame(next)
+					if !valid {
+						if time.Now().After(batchDeadline) {
+							break drain
+						}
+						continue
+					}
+					flushed, err := writeSSEFrame(bw, flusher, responseController, nextID, nextPayload)
+					if err != nil {
+						return
+					}
+					batchCount = nextBatchCount(batchCount, flushed, bw.Buffered())
+					if batchCount == 0 {
+						break drain
+					}
+				case <-batchTimer.C:
+					break drain
+				}
+			}
+			if !batchTimer.Stop() {
+				select {
+				case <-batchTimer.C:
+				default:
+				}
+			}
+			if err := flushSSEBuffer(bw, flusher, responseController); err != nil {
 				return
 			}
 		case <-keepAlive.C:
@@ -119,9 +208,7 @@ func (h *Handler) SubscribeEventsHandler(w http.ResponseWriter, req *http.Reques
 	}
 }
 
-// writeEventFrame marshals an event and writes it as an SSE frame. It returns
-// false only when writing to w fails, signaling the caller to abort the stream.
-func (h *Handler) writeEventFrame(w http.ResponseWriter, flusher http.Flusher, rc *http.ResponseController, data interface{}) bool {
+func (h *Handler) formatEventFrame(data interface{}) (string, []byte, bool) {
 	cursor := ""
 	if re, ok := data.(models.ReplayEvent); ok {
 		cursor = re.Cursor
@@ -132,37 +219,89 @@ func (h *Handler) writeEventFrame(w http.ResponseWriter, flusher http.Flusher, r
 	switch e := data.(type) {
 	case *events.Event:
 		if e == nil {
-			return true
+			return "", nil, false
 		}
 		event = e
 	case events.Event:
 		event = &e
 	default:
-		return true
+		return "", nil, false
 	}
 
 	payload, err := json.Marshal(event)
 	if err != nil {
 		h.log.Error(models.ErrMarshal(err, "event"))
-		return true
+		return "", nil, false
 	}
 
 	sseID := cursor
 	if sseID == "" && event.ID != uuid.Nil {
 		sseID = event.ID.String()
 	}
+	return sseID, payload, true
+}
 
-	_ = rc.SetWriteDeadline(time.Now().Add(eventStreamWriteTimeout))
+func nextBatchCount(current int, flushed bool, buffered int) int {
+	if buffered == 0 {
+		return 0
+	}
+	if flushed {
+		return 1
+	}
+	return current + 1
+}
+
+func writeSSEFrame(bw *bufio.Writer, flusher http.Flusher, rc *http.ResponseController, sseID string, payload []byte) (bool, error) {
+	frameLen := len(payload) + len("data: \n\n")
 	if sseID != "" {
-		_, err = fmt.Fprintf(w, "id: %s\ndata: %s\n\n", sseID, payload)
+		frameLen += len("id: \n") + len(sseID)
+	}
+	flushed := false
+	if bw.Buffered() > 0 && bw.Buffered()+frameLen > eventStreamMaxBatchBytes {
+		if err := flushSSEBuffer(bw, flusher, rc); err != nil {
+			return false, err
+		}
+		flushed = true
+	}
+	oversized := bw.Available() < frameLen
+	if oversized {
+		_ = rc.SetWriteDeadline(time.Now().Add(eventStreamWriteTimeout))
+	}
+	var err error
+	if sseID != "" {
+		_, err = fmt.Fprintf(bw, "id: %s\ndata: %s\n\n", sseID, payload)
 	} else {
-		_, err = fmt.Fprintf(w, "data: %s\n\n", payload)
+		_, err = fmt.Fprintf(bw, "data: %s\n\n", payload)
 	}
 	if err != nil {
-		// Client disconnected or stalled past the write deadline; context
-		// cancellation will unsubscribe us on the way out.
-		return false
+		return flushed, err
 	}
-	flusher.Flush()
-	return true
+	if oversized {
+		if err := bw.Flush(); err != nil {
+			return flushed, err
+		}
+		if flusher != nil {
+			flusher.Flush()
+		}
+		return true, nil
+	}
+	return flushed, nil
+}
+
+func flushSSEBuffer(bw *bufio.Writer, flusher http.Flusher, rc *http.ResponseController) error {
+	return flushSSEBufferWithTimeout(bw, flusher, rc, eventStreamWriteTimeout)
+}
+
+func flushSSEBufferWithTimeout(bw *bufio.Writer, flusher http.Flusher, rc *http.ResponseController, timeout time.Duration) error {
+	if bw.Buffered() == 0 {
+		return nil
+	}
+	_ = rc.SetWriteDeadline(time.Now().Add(timeout))
+	if err := bw.Flush(); err != nil {
+		return err
+	}
+	if flusher != nil {
+		flusher.Flush()
+	}
+	return nil
 }
