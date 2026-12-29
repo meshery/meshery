@@ -160,7 +160,8 @@ export function generateDependencyImpact(
     lowerKind.includes('mysql') ||
     lowerKind.includes('redis') ||
     lowerKind.includes('mongo') ||
-    lowerName.includes('db') ||
+    // Match "db" at the start or end of a word, so "sandbox" and "feedback" are not databases.
+    /(?:^|[^a-z0-9])db|db\d*(?:[^a-z0-9]|$)/.test(lowerName) ||
     lowerName.includes('postgres') ||
     lowerName.includes('redis');
 
@@ -185,7 +186,7 @@ export function generateDependencyImpact(
     return `Workloads referencing this ${kind} as environment variables or volume mounts will enter CrashLoopBackOff or fail to start.`;
   }
 
-  if (lowerKind.includes('service') && !lowerKind.includes('mesh')) {
+  if (lowerKind === 'service') {
     return `Internal service discovery and inter-pod network communication targeting ${resourceName} will fail.`;
   }
 

@@ -25,3 +25,18 @@ func ErrHelmChartIndex(url, cause string) error {
 		[]string{"Confirm that the chart repository named in this error's cause is reachable from the Meshery Server pod or container, then retry. If Meshery runs behind a proxy, confirm the proxy environment variables are set on the server."},
 	)
 }
+
+const ErrInvalidModelPathCode = "meshery-server-1550"
+
+// ErrInvalidModelPath reports a model name or version that would resolve
+// outside its registry directory.
+func ErrInvalidModelPath(cause string) error {
+	return errors.New(
+		ErrInvalidModelPathCode,
+		errors.Alert,
+		[]string{"Invalid model registry path."},
+		[]string{cause},
+		[]string{"The model name or version is empty, is not a single path component, or resolves outside the registry directory."},
+		[]string{"Provide a non-empty model name and version, each consisting of a single path component."},
+	)
+}

@@ -12,7 +12,10 @@ import (
 	"github.com/meshery/meshkit/models/events"
 	"github.com/meshery/schemas/models/core"
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/keepalive"
+	"google.golang.org/grpc/metadata"
+	"google.golang.org/grpc/status"
 )
 
 const (
@@ -28,6 +31,11 @@ const (
 	// adapterKeepaliveInterval is how often the listener checks an idle
 	// connection. gRPC servers reject pings more often than every 5 minutes.
 	adapterKeepaliveInterval = 6 * time.Minute
+	// adapterSubscriptionAckHeader is the response header adapters confirm a
+	// subscription with. On a MeshName reply it means that the adapter confirms
+	// subscriptions, and on an event stream that the stream is subscribed. It
+	// must match the one in meshery-adapter-library.
+	adapterSubscriptionAckHeader = "meshery-subscription-ack"
 )
 
 // adapterResultListeners saves the results of adapter operations. Adapters
@@ -148,7 +156,8 @@ func (h *Handler) runAdapterResultListener(location string, listener *adapterRes
 // collectAdapterResults saves the adapter's results until the connection ends.
 func (h *Handler) collectAdapterResults(location string, onSubscribed func()) error {
 	// Not tied to a request: the result arrives after the request is over.
-	ctx := context.Background()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
 	mClient, err := meshes.CreateClient(ctx, location, grpc.WithKeepaliveParams(keepalive.ClientParameters{Time: adapterKeepaliveInterval}))
 	if err != nil {
 		return err
@@ -159,11 +168,7 @@ func (h *Handler) collectAdapterResults(location string, onSubscribed func()) er
 	if err != nil {
 		return err
 	}
-	// The adapter doesn't confirm a subscription. A reply to a later call on
-	// the same connection means it has received the request.
-	pingCtx, cancel := context.WithTimeout(ctx, adapterSubscribeTimeout)
-	defer cancel()
-	if _, err := mClient.MClient.MeshName(pingCtx, &meshes.MeshNameRequest{}); err != nil {
+	if err := awaitAdapterSubscription(ctx, cancel, mClient, stream); err != nil {
 		return err
 	}
 	onSubscribed()
@@ -175,6 +180,37 @@ func (h *Handler) collectAdapterResults(location string, onSubscribed func()) er
 		}
 		h.saveAdapterResult(event, location)
 	}
+}
+
+// awaitAdapterSubscription returns once the adapter has subscribed the stream.
+// cancel ends the stream if that takes too long.
+func awaitAdapterSubscription(ctx context.Context, cancel context.CancelFunc, mClient *meshes.MeshClient, stream grpc.ServerStreamingClient[meshes.EventsResponse]) error {
+	ackCtx, stop := context.WithTimeout(ctx, adapterSubscribeTimeout)
+	defer stop()
+	var info metadata.MD
+	if _, err := mClient.MClient.MeshName(ackCtx, &meshes.MeshNameRequest{}, grpc.Header(&info)); err != nil {
+		return err
+	}
+	if len(info.Get(adapterSubscriptionAckHeader)) == 0 {
+		// An older adapter doesn't confirm subscriptions. Its reply only means
+		// that it is up, so a result sent right away can still be lost.
+		return nil
+	}
+
+	// Header has no timeout of its own. The header belongs to this stream, so a
+	// late one of an earlier stream can't be taken for it.
+	keepStream := context.AfterFunc(ackCtx, cancel)
+	header, err := stream.Header()
+	if !keepStream() {
+		return ackCtx.Err()
+	}
+	if err != nil {
+		return err
+	}
+	if len(header.Get(adapterSubscriptionAckHeader)) == 0 {
+		return status.Error(codes.Unavailable, "the adapter ended the event stream before it confirmed the subscription")
+	}
+	return nil
 }
 
 // saveAdapterResult saves the event for the user who started the operation. An
