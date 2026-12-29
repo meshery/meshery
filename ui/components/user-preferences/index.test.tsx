@@ -36,7 +36,16 @@ vi.mock('@sistent/sistent', () => ({
   useHasPermission: (permissionKey: any) => mockUseHasPermission(permissionKey),
   Tab: ({ label, ...rest }: any) => <button {...rest}>{label}</button>,
   Tabs: ({ children, value, onChange }: any) => (
-    <div data-testid="tabs" data-value={value} onClick={(e) => onChange?.(e, 0)}>
+    <div
+      data-testid="tabs"
+      data-value={value}
+      onClick={(e) =>
+        onChange?.(
+          e,
+          Array.from(e.currentTarget.children).indexOf((e.target as Element).closest('button')!),
+        )
+      }
+    >
       {children}
     </div>
   ),
@@ -58,7 +67,11 @@ vi.mock('@sistent/sistent', () => ({
       data-testid={rest['data-cy'] || 'switch'}
     />
   ),
-  IconButton: ({ children, onClick }: any) => <button onClick={onClick}>{children}</button>,
+  IconButton: ({ children, onClick, 'aria-label': ariaLabel }: any) => (
+    <button onClick={onClick} aria-label={ariaLabel}>
+      {children}
+    </button>
+  ),
   Select: ({ children, ...rest }: any) => <select {...rest}>{children}</select>,
   Box: ({ children, ...rest }: any) => <div {...rest}>{children}</div>,
   TextField: (props: any) => <input {...props} />,
@@ -135,7 +148,7 @@ vi.mock('../general/RemoteComponent', () => ({
 }));
 
 vi.mock('../../utils/ExtensionPointSchemaValidator', () => ({
-  default: () => () => null,
+  default: () => (userPrefs: any) => userPrefs ?? null,
 }));
 
 vi.mock('../settings/MesherySettingsPerformanceComponent', () => ({
@@ -536,6 +549,35 @@ describe('UserPreference', () => {
     expect(toggle).toBeDisabled();
     fireEvent.click(toggle);
     expect(updateUserPref).not.toHaveBeenCalled();
+  });
+
+  it('gives the provider copy buttons an accessible name that reflects the copied state', async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } });
+    selectedStore = { ui: { providerCapabilities: { extensions: { userPrefs: [{}] } } } };
+    capabilitiesReturn.data = {
+      providerType: 'remote',
+      packageVersion: 'v1.0.0',
+      packageUrl: 'https://example.com/package',
+      providerName: 'Test',
+      providerDescription: ['Test provider'],
+      providerUrl: 'https://example.com',
+    };
+
+    try {
+      render(<UserPreference />);
+      fireEvent.click(screen.getByText('Remote Provider'));
+
+      expect(screen.getByRole('button', { name: 'Copy PackageUrl' })).toBeInTheDocument();
+      fireEvent.click(screen.getByRole('button', { name: 'Copy ProviderUrl' }));
+
+      expect(await screen.findByRole('button', { name: 'Copied' })).toBeInTheDocument();
+      expect(writeText).toHaveBeenCalledWith('https://example.com');
+      expect(screen.queryByRole('button', { name: 'Copy ProviderUrl' })).not.toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Copy PackageUrl' })).toBeInTheDocument();
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it('skips preference queries, ignores cached preferences, and renders DefaultError when permission is denied', () => {
