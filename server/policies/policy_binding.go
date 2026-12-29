@@ -798,6 +798,10 @@ func isValidBindingTyped(comp1, comp2 *component.ComponentDefinition, sel relati
 	return isValidBinding(comp1, comp2, sel, design, nil)
 }
 
+func isClearedSubjectName(path []string, val interface{}) bool {
+	return val == "" && len(path) == 4 && path[0] == "configuration" && path[1] == "subjects" && path[3] == "name"
+}
+
 // isValidBinding is isValidBindingTyped with a caller-owned componentMapCache,
 // so a caller checking many pairs converts each component at most once.
 func isValidBinding(comp1, comp2 *component.ComponentDefinition, sel relationship.SelectorItem, design *pattern.PatternFile, maps componentMapCache) bool {
@@ -838,7 +842,7 @@ func isValidBinding(comp1, comp2 *component.ComponentDefinition, sel relationshi
 						allNil = false
 					}
 					cmpVal2 := legacyRoleBindingSubjectNS(val2, mutatedComp, elem, idx, design)
-					if val1 != nil && cmpVal2 != nil && (!defaulted || cmpVal2 != "") && !deepEqual(val1, cmpVal2) {
+					if val1 != nil && cmpVal2 != nil && !isClearedSubjectName(elem, cmpVal2) && (!defaulted || cmpVal2 != "") && !deepEqual(val1, cmpVal2) {
 						ok = false
 						break
 					}
@@ -864,7 +868,7 @@ func isValidBinding(comp1, comp2 *component.ComponentDefinition, sel relationshi
 		val1 := defaultServiceAccountSourceNS(rawVal1, mutatorComp, resolvedFrom)
 		defaulted := !deepEqual(rawVal1, val1)
 		val2 := valueForComponentAtPath(resolvedTo, mutatedComp, design, maps)
-		if val1 != nil && val2 != nil && (!defaulted || val2 != "") && !deepEqual(val1, val2) {
+		if val1 != nil && val2 != nil && !isClearedSubjectName(resolvedTo, val2) && (!defaulted || val2 != "") && !deepEqual(val1, val2) {
 			return false
 		}
 	}

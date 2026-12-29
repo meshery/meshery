@@ -1795,8 +1795,11 @@ func TestEdgeBindingHomji_MixedSubjectsAndMultiSACleanup(t *testing.T) {
 	// #27330 review (1): Unequal-length mutator paths must not synthesize a reverse tuple using vals[0].
 	saUnequal := makeComp("ServiceAccount", "sa-unequal", map[string]any{
 		"items": []any{
-			map[string]any{"ns": "prod", "tag": "zzz"},
+			map[string]any{"ns": "prod"},
 			map[string]any{"ns": ""},
+		},
+		"tags": []any{
+			map[string]any{"tag": "zzz"},
 		},
 	})
 	dstUnequal := makeComp("Dest", "dst-unequal", map[string]any{
@@ -1807,7 +1810,7 @@ func TestEdgeBindingHomji_MixedSubjectsAndMultiSACleanup(t *testing.T) {
 	uneqTargets := pairedWildcardTargets(
 		[][]string{
 			{"configuration", "items", "_", "ns"},
-			{"configuration", "items", "_", "tag"},
+			{"configuration", "tags", "_", "tag"},
 		},
 		[][]string{
 			{"configuration", "entries", "_", "ns"},
@@ -1857,6 +1860,47 @@ func TestEdgeBindingHomji_MixedSubjectsAndMultiSACleanup(t *testing.T) {
 	)
 	if !reflect.DeepEqual(clearedTargets[0], []int{0}) || !reflect.DeepEqual(clearedTargets[1], []int{0}) || !reflect.DeepEqual(clearedTargets[2], []int{0}) {
 		t.Fatalf("cleared subject name should refill index 0, got %+v", clearedTargets)
+	}
+	clearedResp, err := NewGoEngine(log).EvaluateDesign(context.Background(), pattern.PatternFile{
+		SchemaVersion: "designs.meshery.io/v1beta1",
+		Name:          "homji-cleared-name-eval",
+		Components:    []*component.ComponentDefinition{role, sa1, rbClearedName},
+	}, []*relationship.RelationshipDefinition{&relDef})
+	if err != nil {
+		t.Fatalf("EvaluateDesign cleared subject name failed: %v", err)
+	}
+	if len(clearedResp.Design.Relationships) != 1 {
+		t.Fatalf("cleared subject name relationships = %d, want 1", len(clearedResp.Design.Relationships))
+	}
+	for _, c := range clearedResp.Design.Components {
+		if c.ID == rbClearedName.ID {
+			subs, _ := c.Configuration["subjects"].([]any)
+			if len(subs) != 1 {
+				t.Fatalf("cleared subject name len = %d, want 1: %+v", len(subs), subs)
+			}
+			s0, _ := subs[0].(map[string]any)
+			if s0["kind"] != "ServiceAccount" || s0["name"] != "sa-1" || s0["namespace"] != "prod" {
+				t.Fatalf("cleared subject name not refilled: %+v", s0)
+			}
+		}
+	}
+	rbClearedWrongNS := makeComp("RoleBinding", "rb-cleared-wrong-ns", map[string]any{
+		"metadata": map[string]any{"namespace": "prod"},
+		"roleRef":  map[string]any{"kind": "Role", "name": "role-a"},
+		"subjects": []any{
+			map[string]any{"kind": "ServiceAccount", "name": "", "namespace": "dev"},
+		},
+	})
+	wrongNSResp, err := NewGoEngine(log).EvaluateDesign(context.Background(), pattern.PatternFile{
+		SchemaVersion: "designs.meshery.io/v1beta1",
+		Name:          "homji-cleared-wrong-ns",
+		Components:    []*component.ComponentDefinition{role, sa1, rbClearedWrongNS},
+	}, []*relationship.RelationshipDefinition{&relDef})
+	if err != nil {
+		t.Fatalf("EvaluateDesign cleared wrong ns failed: %v", err)
+	}
+	if len(wrongNSResp.Design.Relationships) != 0 {
+		t.Fatalf("cleared subject name in wrong namespace matched: got %d relationships", len(wrongNSResp.Design.Relationships))
 	}
 	saExplicitNS := makeComp("ServiceAccount", "sa-exp-ns", map[string]any{"metadata": map[string]any{"namespace": "prod"}})
 	expSel := relationship.SelectorItem{
