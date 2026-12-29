@@ -33,8 +33,10 @@ import {
 } from './meshsync_events';
 
 describe('humanizeFieldName', () => {
-  it('inserts spaces before capital letters and capitalises the result', () => {
-    expect(humanizeFieldName('connectionID')).toBe('Connection I D');
+  it('separates words while keeping acronyms together', () => {
+    expect(humanizeFieldName('connectionID')).toBe('Connection ID');
+    expect(humanizeFieldName('k8sContextID')).toBe('K8s Context ID');
+    expect(humanizeFieldName('APIStatus')).toBe('API Status');
     expect(humanizeFieldName('k8sContextName')).toBe('K8s Context Name');
     expect(humanizeFieldName('foo')).toBe('Foo');
   });
@@ -78,8 +80,8 @@ describe('ConnectionFieldFormatter', () => {
 describe('MeshSyncPropertyFormatters', () => {
   it('formats connectionID/k8sContextID/k8sContextName via ConnectionFieldFormatter', () => {
     const cases: Array<[keyof typeof MeshSyncPropertyFormatters, string, string]> = [
-      ['connectionID', 'a', 'Connection I D'],
-      ['k8sContextID', 'b', 'K8s Context I D'],
+      ['connectionID', 'a', 'Connection ID'],
+      ['k8sContextID', 'b', 'K8s Context ID'],
       ['k8sContextName', 'c', 'K8s Context Name'],
     ];
 
