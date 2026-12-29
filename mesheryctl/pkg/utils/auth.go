@@ -324,7 +324,7 @@ func UpdateAuthDetails(filepath string) error {
 func ReadToken(filepath string) (map[string]string, error) {
 	file, err := os.ReadFile(filepath)
 	if err != nil {
-		if os.IsNotExist(err) {
+		if errors.Is(err, os.ErrNotExist) {
 			return nil, ErrUnauthenticated()
 		}
 		err = errors.Wrap(err, "could not read token: ")
