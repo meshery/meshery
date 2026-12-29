@@ -26,6 +26,8 @@ directory (for example, `mesheryctl model build digitalocean-icons/v0.1.0` produ
 `digitalocean-icons-v0.1.0.tar`). This command is local - it does not require a running Meshery
 Server.
 
+For destination permissions and replacement restrictions, see [Replacing saved output]({{< ref "reference/mesheryctl/_index.md#replacing-saved-output" >}}).
+
 ### Push a model image into a Meshery Server
 
 "Pushing" a model into a Meshery Server means registering it into that server's

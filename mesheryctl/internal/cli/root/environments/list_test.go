@@ -133,6 +133,22 @@ func TestListEnvironment(t *testing.T) {
 			ExpectError:      false,
 		},
 		{
+			Name:             "--search is sent trimmed with the table request",
+			Args:             []string{"list", "--orgId", testConstants["orgId"], "--search", " test "},
+			URL:              fmt.Sprintf("/%s?orgId=%s&page=0&pagesize=10&search=test", environmentApiPath, testConstants["orgId"]),
+			Fixture:          "list.environment.search.response.golden",
+			ExpectedResponse: "list.environment.search.golden",
+			ExpectError:      false,
+		},
+		{
+			Name:             "--search is sent with the JSON request",
+			Args:             []string{"list", "--orgId", testConstants["orgId"], "--output-format", "json", "--search", "test"},
+			URL:              fmt.Sprintf("/%s?orgId=%s&page=0&pagesize=10&search=test", environmentApiPath, testConstants["orgId"]),
+			Fixture:          "list.environment.search.response.golden",
+			ExpectedResponse: "list.environment.search.json.golden",
+			ExpectError:      false,
+		},
+		{
 			Name:             "list environments as JSON",
 			Args:             []string{"list", "--orgId", testConstants["orgId"], "--output-format", "json"},
 			URL:              fmt.Sprintf("/%s?orgId=%s&page=0&pagesize=10", environmentApiPath, testConstants["orgId"]),
@@ -214,16 +230,21 @@ func TestListEnvironmentStructuredResponse(t *testing.T) {
 
 	configPath := utils.CopyMeshconfigFixture(t, utils.SharedTestConfigPath(t))
 	emptyPage := utils.NewGoldenFile(t, "list.environment.empty.response.golden", filepath.Join(utils.CallerDir(t), "fixtures")).Load()
+	const largePage = `{"page":0,"pageSize":1,"totalCount":1,"environments":[{"metadata":{"build":9007199254740993,"beyondInt64":-9223372036854775809,"beyondUint64":18446744073709551617}}]}`
 	for _, format := range []string{"json", "yaml"} {
 		for _, tc := range []struct {
-			name     string
-			body     string
-			wantErr  bool
-			nextArgs []string
+			name          string
+			body          string
+			wantNullError bool
+			trailing      bool
+			nextArgs      []string
 		}{
-			{name: "null", body: "null", wantErr: true},
+			{name: "null", body: "null", wantNullError: true},
 			{name: "empty page", body: emptyPage},
-			{name: "unknown flag after null", body: "null", wantErr: true, nextArgs: []string{"list", "--unknown-flag"}},
+			{name: "large integer", body: largePage},
+			{name: "trailing junk", body: largePage + "garbage", trailing: true},
+			{name: "second object", body: largePage + " {}", trailing: true},
+			{name: "unknown flag after null", body: "null", wantNullError: true, nextArgs: []string{"list", "--unknown-flag"}},
 		} {
 			t.Run(format+"/"+tc.name, func(t *testing.T) {
 				cmd := exec.Command(os.Args[0], "-test.run=^TestListEnvironmentStructuredResponse$", "--", "environment-list", configPath, format, tc.body)
@@ -231,10 +252,15 @@ func TestListEnvironmentStructuredResponse(t *testing.T) {
 				var stderr bytes.Buffer
 				cmd.Stderr = &stderr
 				output, err := cmd.Output()
-				if tc.wantErr {
+				if tc.wantNullError || tc.trailing {
 					var exitErr *exec.ExitError
 					require.ErrorAs(t, err, &exitErr)
 					require.Equal(t, 1, exitErr.ExitCode())
+					require.Empty(t, output)
+					if tc.trailing {
+						require.Contains(t, stderr.String(), "unexpected data after the environments page object")
+						return
+					}
 					lines := strings.Split(strings.TrimSuffix(stderr.String(), "\n"), "\n")
 					if len(tc.nextArgs) > 0 {
 						require.Len(t, lines, 3)
@@ -247,12 +273,21 @@ func TestListEnvironmentStructuredResponse(t *testing.T) {
 					require.Contains(t, lines[0], "expected an environments page object, got null")
 					require.Contains(t, lines[0], "Probable Cause: Error occurred while generating a response body")
 					require.Contains(t, lines[0], "Suggested Remediation: Check your network connection and the status of Meshery Server via `mesheryctl system status`.")
-					require.Empty(t, output)
 					return
 				}
 				require.NoError(t, err, stderr.String())
 				require.Empty(t, stderr.String())
-				if format == "json" {
+				if tc.body == largePage {
+					if format == "json" {
+						require.Regexp(t, `"build"\s*:\s*9007199254740993\s*[,}]`, output)
+						require.Regexp(t, `"beyondInt64"\s*:\s*-9223372036854775809\s*[,}]`, output)
+						require.Regexp(t, `"beyondUint64"\s*:\s*18446744073709551617\s*[,}]`, output)
+					} else {
+						require.Regexp(t, `(?m)^\s*build: 9007199254740993\s*$`, output)
+						require.Regexp(t, `(?m)^\s*beyondInt64: -9223372036854775809\s*$`, output)
+						require.Regexp(t, `(?m)^\s*beyondUint64: 18446744073709551617\s*$`, output)
+					}
+				} else if format == "json" {
 					require.JSONEq(t, emptyPage, string(output))
 				} else {
 					require.YAMLEq(t, emptyPage, string(output))

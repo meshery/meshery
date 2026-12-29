@@ -166,25 +166,44 @@ if (toggleBtnSidebarNav && docsSidebar) {
 }
 
 const toggleBtnMainNav = document.querySelector(".nav-toggle-btn--main");
+const mainNavbar = toggleBtnMainNav && document.getElementById("main_navbar");
 
-if (toggleBtnMainNav) {
-    toggleBtnMainNav.addEventListener("click", () => {
-        let sidebarNav = document.getElementById("main_navbar")
-        if (sidebarNav) {
-            sidebarNav.classList.toggle("main-navbar--active")
-        }      
-    })
-}
+if (toggleBtnMainNav && mainNavbar) {
+    // Match the mobile navigation breakpoint in _navbar.scss.
+    const mobileNav = window.matchMedia("(max-width: 1200px)");
+    toggleBtnMainNav.setAttribute("aria-controls", mainNavbar.id);
 
-document.addEventListener("click", (event) => {
-    let sidebarNav = document.getElementById("main_navbar")
-    if (sidebarNav) {
-        let isClickInsideSidebar = sidebarNav.contains(event.target)
-        let isClickOnToggleButton = toggleBtnMainNav && toggleBtnMainNav.contains(event.target)
-
-        if (!isClickInsideSidebar && !isClickOnToggleButton) {
-            sidebarNav.classList.remove("main-navbar--active")
-        }
+    function setMainNavOpen(open) {
+        mainNavbar.classList.toggle("main-navbar--active", open);
+        toggleBtnMainNav.setAttribute("aria-expanded", String(open));
+        // A translated-offscreen panel is still keyboard-focusable without inert.
+        mainNavbar.inert = mobileNav.matches && !open;
     }
-})
 
+    setMainNavOpen(false);
+
+    toggleBtnMainNav.addEventListener("click", () => {
+        setMainNavOpen(!mainNavbar.classList.contains("main-navbar--active"));
+    });
+
+    document.addEventListener("click", (event) => {
+        if (!mainNavbar.contains(event.target) && !toggleBtnMainNav.contains(event.target)) {
+            setMainNavOpen(false);
+        }
+    });
+
+    document.addEventListener("keydown", (event) => {
+        if (event.key === "Escape" && mainNavbar.classList.contains("main-navbar--active")) {
+            setMainNavOpen(false);
+            toggleBtnMainNav.focus();
+        }
+    });
+
+    mobileNav.addEventListener("change", () => {
+        const restoreFocus = mobileNav.matches && mainNavbar.contains(document.activeElement);
+        setMainNavOpen(false);
+        if (restoreFocus) {
+            toggleBtnMainNav.focus();
+        }
+    });
+}

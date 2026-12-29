@@ -27,6 +27,7 @@ import (
 
 	"github.com/meshery/meshery/mesheryctl/internal/cli/root/config"
 	"github.com/meshery/meshery/mesheryctl/pkg/utils"
+	systemschema "github.com/meshery/schemas/models/v1beta1/system"
 	"github.com/pkg/errors"
 
 	"github.com/spf13/cobra"
@@ -96,35 +97,68 @@ func getContexts(configFile string) ([]string, error) {
 }
 
 func setContext(configFile, cname string) error {
+	_, err := setContextResponse(configFile, cname)
+	return err
+}
+
+func setContextResponse(configFile, cname string) ([]byte, error) {
 	extraParams1 := map[string]string{
 		"contextName": cname,
 	}
 	mctlCfg, err := config.GetMesheryCtl(viper.GetViper())
 	if err != nil {
-		return err
+		return nil, err
 	}
 
 	// SETCONTEXT endpoint points to set context
 	SETCONTEXT := mctlCfg.GetBaseMesheryURL() + "/api/system/kubernetes"
 	req, err := utils.UploadFileWithParams(SETCONTEXT, extraParams1, utils.ParamName, configFile)
 	if err != nil {
-		return ErrUploadFileParams(err)
+		return nil, ErrUploadFileParams(err)
 	}
 	headers := map[string]string{
 		"Content-Type": req.Header.Get("Content-Type"),
 	}
 	res, err := api.Add("api/system/kubernetes", req.Body, headers)
 	if err != nil {
-		return utils.ErrRequestResponse(err)
+		return nil, utils.ErrRequestResponse(err)
 	}
 	defer func() { _ = res.Body.Close() }()
 
 	body, err := io.ReadAll(res.Body)
 	if err != nil {
-		return utils.ErrReadResponseBody(err)
+		return nil, utils.ErrReadResponseBody(err)
 	}
 	utils.Log.Debugf("Set context API response: %s", string(body))
-	return nil
+	return body, nil
+}
+
+func classifyMinikubeContextOutcome(body []byte, cname string) (bool, error) {
+	var response systemschema.AddKubernetesConfigResponse
+	if err := json.Unmarshal(body, &response); err != nil {
+		return false, nil
+	}
+	for _, ctx := range response.ErroredContexts {
+		if ctx.Name == cname {
+			return false, fmt.Errorf("could not register Kubernetes context %q", cname)
+		}
+	}
+	for _, ctx := range response.IgnoredContexts {
+		if ctx.Name == cname {
+			return false, fmt.Errorf("Kubernetes context %q is ignored", cname)
+		}
+	}
+	for _, ctx := range response.ConnectedContexts {
+		if ctx.Name == cname {
+			return false, nil
+		}
+	}
+	for _, ctx := range response.RegisteredContexts {
+		if ctx.Name == cname {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 var (
@@ -343,10 +377,15 @@ mesheryctl system config minikube
 		}
 
 		utils.Log.Infof("A flattened Minikube kubeconfig file available at: %s", utils.ConfigPath)
-		utils.Log.Info("A new Meshery connection has been created. Run `mesheryctl connection list` for details.")
+		registered, err := setMinikubeToken()
+		if err != nil {
+			return err
+		}
 
-		// set the token in the chosen context
-		return setToken()
+		if registered {
+			utils.Log.Info("Kubernetes context registered with Meshery. Run `mesheryctl connection list` for details.")
+		}
+		return nil
 	},
 }
 
@@ -402,15 +441,24 @@ func init() {
 	configCmd.AddCommand(availableSubcommands...)
 }
 
-// Given the token path, get the context and set the token in the chosen context
-func setToken() error {
+// chooseContextIndex validates a 1-based user choice against the number of
+// available contexts and returns the 0-based slice index. It returns an
+// error if choice is outside [1, numContexts].
+func chooseContextIndex(choice, numContexts int) (int, error) {
+	if choice < 1 || choice > numContexts {
+		return 0, fmt.Errorf("choice must be between 1 and %d, got %d", numContexts, choice)
+	}
+	return choice - 1, nil
+}
+
+func selectContext() (string, error) {
 	utils.Log.Debugf("Token path: %s", utils.TokenFlag)
 	contexts, err := getContexts(utils.ConfigPath)
 	if err != nil {
-		return ErrGetCurrentContext(err)
+		return "", ErrGetCurrentContext(err)
 	}
 	if len(contexts) < 1 {
-		return ErrGetCurrentContext(fmt.Errorf("no contexts found"))
+		return "", ErrGetCurrentContext(fmt.Errorf("no contexts found"))
 	}
 	choosenCtx := contexts[0]
 	if len(contexts) > 1 {
@@ -422,15 +470,44 @@ func setToken() error {
 		fmt.Print("Enter choice (number): ")
 		_, err = fmt.Scanf("%d", &choice)
 		if err != nil {
-			return ErrSetCurrentContext(fmt.Errorf("error reading input: %s", err.Error()))
+			return "", ErrSetCurrentContext(fmt.Errorf("error reading input: %s", err.Error()))
 		}
-		choosenCtx = contexts[choice-1]
+		idx, err := chooseContextIndex(choice, len(contexts))
+		if err != nil {
+			return "", ErrSetCurrentContext(err)
+		}
+		choosenCtx = contexts[idx]
 	}
 
 	utils.Log.Debugf("Chosen context : %s out of the %d available contexts", choosenCtx, len(contexts))
+	return choosenCtx, nil
+}
+
+// Given the token path, get the context and set the token in the chosen context
+func setToken() error {
+	choosenCtx, err := selectContext()
+	if err != nil {
+		return err
+	}
 	err = setContext(utils.ConfigPath, choosenCtx)
 	if err != nil {
 		return ErrSetCurrentContext(fmt.Errorf("error setting context: %s", err.Error()))
 	}
 	return nil
+}
+
+func setMinikubeToken() (bool, error) {
+	choosenCtx, err := selectContext()
+	if err != nil {
+		return false, err
+	}
+	body, err := setContextResponse(utils.ConfigPath, choosenCtx)
+	if err != nil {
+		return false, ErrSetCurrentContext(fmt.Errorf("error setting context: %s", err.Error()))
+	}
+	registered, err := classifyMinikubeContextOutcome(body, choosenCtx)
+	if err != nil {
+		return false, ErrSetCurrentContext(fmt.Errorf("error setting context: %s", err.Error()))
+	}
+	return registered, nil
 }

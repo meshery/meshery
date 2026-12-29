@@ -57,8 +57,7 @@ func (h *Handler) GetAllEvents(w http.ResponseWriter, req *http.Request, prefObj
 		writeJSONError(w, "user unauthorized", http.StatusUnauthorized)
 		return
 	}
-	if isNilProvider(provider) {
-		writeJSONError(w, "provider not initialized", http.StatusInternalServerError)
+	if !h.requireProvider(w, provider) {
 		return
 	}
 	userID := user.ID
@@ -138,8 +137,7 @@ func (h *Handler) GetEventTypes(w http.ResponseWriter, req *http.Request, prefOb
 		writeJSONError(w, "user unauthorized", http.StatusUnauthorized)
 		return
 	}
-	if provider == nil {
-		writeJSONError(w, "provider not initialized", http.StatusInternalServerError)
+	if !h.requireProvider(w, provider) {
 		return
 	}
 	userID := user.ID
@@ -171,9 +169,20 @@ func (h *Handler) GetEventTypes(w http.ResponseWriter, req *http.Request, prefOb
 	}
 }
 
+// supportedEventStatuses are the statuses understood by the read/unread
+// filters and counters. Storing any other value hides the event from both.
+var supportedEventStatuses = map[string]struct{}{
+	"read":   {},
+	"unread": {},
+}
+
+func isSupportedEventStatus(status string) bool {
+	_, ok := supportedEventStatuses[status]
+	return ok
+}
+
 func (h *Handler) UpdateEventStatus(w http.ResponseWriter, req *http.Request, prefObj *models.Preference, user *models.User, provider models.Provider) {
-	if provider == nil {
-		writeJSONError(w, "provider not initialized", http.StatusInternalServerError)
+	if !h.requireProvider(w, provider) {
 		return
 	}
 	eventIDParam := mux.Vars(req)["id"]
@@ -212,19 +221,24 @@ func (h *Handler) UpdateEventStatus(w http.ResponseWriter, req *http.Request, pr
 		writeMeshkitError(w, statusErr, http.StatusBadRequest)
 		return
 	}
+	if !isSupportedEventStatus(status) {
+		statusErr := ErrUnsupportedEventStatus(fmt.Errorf("unsupported event status %q", status), status)
+		h.log.Error(statusErr)
+		writeMeshkitError(w, statusErr, http.StatusBadRequest)
+		return
+	}
 	err = provider.UpdateEventStatus(token, eventID, status)
 	if err != nil {
-		_err := ErrUpdateEvent(err, eventID.String())
+		_err := httputil.PreserveProviderResponseMetadata(ErrUpdateEvent(err, eventID.String()), err)
 		h.log.Error(_err)
-		writeMeshkitError(w, _err, http.StatusInternalServerError)
+		writeMeshkitError(w, _err, providerStatusOrInternal(err))
 		return
 	}
 
 }
 
 func (h *Handler) BulkUpdateEventStatus(w http.ResponseWriter, req *http.Request, prefObj *models.Preference, user *models.User, provider models.Provider) {
-	if provider == nil {
-		writeJSONError(w, "provider not initialized", http.StatusInternalServerError)
+	if !h.requireProvider(w, provider) {
 		return
 	}
 
@@ -253,6 +267,12 @@ func (h *Handler) BulkUpdateEventStatus(w http.ResponseWriter, req *http.Request
 		writeMeshkitError(w, _err, http.StatusBadRequest)
 		return
 	}
+	if !isSupportedEventStatus(reqBody.Status) {
+		statusErr := ErrUnsupportedEventStatus(fmt.Errorf("unsupported event status %q", reqBody.Status), reqBody.Status)
+		h.log.Error(statusErr)
+		writeMeshkitError(w, statusErr, http.StatusBadRequest)
+		return
+	}
 	err = provider.BulkUpdateEventStatus(token, reqBody.StatusIDs, reqBody.Status)
 	if err != nil {
 		_err := ErrBulkUpdateEvent(err)
@@ -264,10 +284,7 @@ func (h *Handler) BulkUpdateEventStatus(w http.ResponseWriter, req *http.Request
 }
 
 func (h *Handler) MarkAllEventsRead(w http.ResponseWriter, req *http.Request, prefObj *models.Preference, user *models.User, provider models.Provider) {
-	if provider == nil {
-		markAllErr := ErrMarkAllRead(fmt.Errorf("provider not initialized"))
-		h.log.Error(markAllErr)
-		writeMeshkitError(w, markAllErr, http.StatusInternalServerError)
+	if !h.requireProvider(w, provider) {
 		return
 	}
 	if user == nil {
@@ -297,8 +314,7 @@ func (h *Handler) MarkAllEventsRead(w http.ResponseWriter, req *http.Request, pr
 }
 
 func (h *Handler) BulkDeleteEvent(w http.ResponseWriter, req *http.Request, prefObj *models.Preference, user *models.User, provider models.Provider) {
-	if provider == nil {
-		writeJSONError(w, "provider not initialized", http.StatusInternalServerError)
+	if !h.requireProvider(w, provider) {
 		return
 	}
 
@@ -337,8 +353,7 @@ func (h *Handler) BulkDeleteEvent(w http.ResponseWriter, req *http.Request, pref
 }
 
 func (h *Handler) DeleteEvent(w http.ResponseWriter, req *http.Request, prefObj *models.Preference, user *models.User, provider models.Provider) {
-	if provider == nil {
-		writeJSONError(w, "provider not initialized", http.StatusInternalServerError)
+	if !h.requireProvider(w, provider) {
 		return
 	}
 	eventIDParam := mux.Vars(req)["id"]
@@ -671,8 +686,7 @@ func (h *Handler) ClientEventHandler(w http.ResponseWriter, req *http.Request, p
 		writeJSONError(w, "user unauthorized", http.StatusUnauthorized)
 		return
 	}
-	if provider == nil {
-		writeJSONError(w, "provider not initialized", http.StatusInternalServerError)
+	if !h.requireProvider(w, provider) {
 		return
 	}
 	userID := user.ID

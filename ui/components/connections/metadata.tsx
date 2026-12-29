@@ -9,7 +9,7 @@ import {
   styled,
   useTheme,
 } from '@sistent/sistent';
-import { useGetControllerDiagnosticsQuery } from '@/rtk-query/connection';
+import { useGetBrokerStatusQuery, useGetControllerDiagnosticsQuery } from '@/rtk-query/connection';
 
 import {
   FormatId,
@@ -195,6 +195,32 @@ type ConnectionDetails = {
   [key: string]: any;
 };
 
+export type BrokerConnectionSummary = {
+  totalClients?: number;
+  reachableReplicas?: number;
+  desiredReplicas?: number;
+  partial?: boolean;
+};
+
+export const formatBrokerConnections = (
+  connections?: BrokerConnectionSummary | null,
+): string | null => {
+  if (!connections) {
+    return null;
+  }
+  const totalClients = connections.totalClients ?? 0;
+  const reachableReplicas = connections.reachableReplicas ?? 0;
+  const desiredReplicas = connections.desiredReplicas ?? 0;
+  const isPartial = Boolean(connections.partial) || reachableReplicas < desiredReplicas;
+  if (isPartial) {
+    if (reachableReplicas === 0) {
+      return 'Unavailable';
+    }
+    return `${totalClients} (partial: ${reachableReplicas}/${desiredReplicas} replicas)`;
+  }
+  return String(totalClients);
+};
+
 const KubernetesMetadataFormatter = ({
   meshsyncControllerState,
   connection,
@@ -234,6 +260,14 @@ const KubernetesMetadataFormatter = ({
   const meshsyncDeploymentMode =
     metadata?.meshsyncDeploymentMode ?? metadata?.meshsync_deployment_mode;
   const isEmbeddedMode = meshsyncDeploymentMode === MESHSYNC_DEPLOYMENT_TYPE.EMBEDDED;
+
+  const { data: brokerStatus } = useGetBrokerStatusQuery(connection.id || '', {
+    skip: !connection.id || isEmbeddedMode,
+    pollingInterval: 30000,
+  });
+  const brokerConnectionsLabel = formatBrokerConnections(
+    (brokerStatus as { connections?: BrokerConnectionSummary } | undefined)?.connections,
+  );
 
   return (
     <Grid2 container spacing={1} sx={{ textTransform: 'none' }} size="grow">
@@ -414,6 +448,14 @@ const KubernetesMetadataFormatter = ({
                     <ListItem>
                       <StyledListItemText primary="Broker Version" secondary={natsVersion} />
                     </ListItem>
+                    {brokerConnectionsLabel !== null && (
+                      <ListItem>
+                        <StyledListItemText
+                          primary="Broker Clients"
+                          secondary={brokerConnectionsLabel}
+                        />
+                      </ListItem>
+                    )}
                   </List>
                 </Grid2>
               </>

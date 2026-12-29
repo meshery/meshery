@@ -163,6 +163,34 @@ func TestConnectionListOutputFormats(t *testing.T) {
 			ExpectedResponse: "list.connection.yaml.golden",
 		},
 		{
+			Name:             "--search is sent trimmed with the table request",
+			Args:             []string{"list", "--search", " prod "},
+			URL:              "/api/integrations/connections?page=0&pagesize=10&search=prod",
+			Fixture:          "list.connection.api.response.golden",
+			ExpectedResponse: "list.connection.output.golden",
+		},
+		{
+			Name:             "--search is sent with the filters of a structured request",
+			Args:             []string{"list", "-o", "yaml", "--page", "2", "--pagesize", "1", "--kind", "kubernetes", "--kind", "meshery", "--status", "connected", "--status", "disconnected", "--search", "prod"},
+			URL:              "/api/integrations/connections?kind=kubernetes&kind=meshery&page=1&pagesize=1&search=prod&status=connected&status=disconnected",
+			Fixture:          "list.connection.structured.page.api.response.golden",
+			ExpectedResponse: "list.connection.yaml.golden",
+		},
+		{
+			Name:             "a blank --search is not sent",
+			Args:             []string{"list", "--search", "   "},
+			URL:              "/api/integrations/connections?page=0&pagesize=10",
+			Fixture:          "list.connection.api.response.golden",
+			ExpectedResponse: "list.connection.output.golden",
+		},
+		{
+			Name:             "--count counts only the connections matching --search",
+			Args:             []string{"list", "--count", "--search", "prod"},
+			URL:              "/api/integrations/connections?page=0&pagesize=10&search=prod",
+			Fixture:          "list.connection.search.api.response.golden",
+			ExpectedResponse: "list.count.connection.search.output.golden",
+		},
+		{
 			Name:             "count takes precedence over structured output",
 			Args:             []string{"list", "--count", "--output-format", "json"},
 			URL:              "/api/integrations/connections?page=0&pagesize=10",
@@ -189,6 +217,7 @@ func TestConnectionListOutputFormats(t *testing.T) {
 	clearFilters := func() {
 		connectionListFlagsProvided.Kind = nil
 		connectionListFlagsProvided.Status = nil
+		connectionListFlagsProvided.Search = ""
 	}
 	t.Cleanup(clearFilters)
 	for _, tt := range tests {

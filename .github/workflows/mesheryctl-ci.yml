@@ -13,25 +13,18 @@ on:
         default: "warning"
 
 permissions:
-  contents: read   # Testing/validation only
+  contents: read
 
 jobs:
   mesheryctl_docs:
     if: "always() && github.event_name != 'pull_request' && github.repository == 'meshery/meshery' "
-    # Serialize this workflow's own runs per ref. A shared group would let a queued
-    # feature-dispatch run replace a pending master publication, because GitHub
-    # replaces pending jobs even with cancel-in-progress: false. Scoping by ref
-    # keeps master runs serialized without that. Unrelated pushes to master can
-    # still land mid-run, which the push retry below handles.
+    # A feature-branch run must not replace a pending master update.
     concurrency:
       group: mesheryctl-docs-update-${{ github.ref }}
       cancel-in-progress: false
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v6
-        with:
-          repository: meshery/meshery
-          token: ${{ secrets.GH_ACCESS_TOKEN }}
       # Pull before deleting/regenerating docs so a concurrent master push does not fail on a dirty working tree.
       - name: Pull changes from remote
         run: git pull --rebase origin master
@@ -48,34 +41,21 @@ jobs:
           cd mesheryctl
           make docs
 
-      - name: Commit ✅
-        id: commit
-        uses: stefanzweifel/git-auto-commit-action@v7
+      - name: Open or update the CLI reference pull request
+        if: github.ref == 'refs/heads/master'
+        uses: peter-evans/create-pull-request@v8
         with:
-          file_pattern: docs
-          commit_user_name: l5io
-          commit_user_email: ci@meshery.io
-          commit_author: ${{ github.actor }} <${{ github.actor }}@users.noreply.github.com>
-          commit_options: "--signoff"
-          commit_message: "[Docs] Update Meshery Docs CLI Reference"
-          # The regeneration can take long enough for master to move. The action does not
-          # rebase before pushing, so a non-fast-forward push would drop the docs commit;
-          # commit here and push with a retry that rebases first instead.
-          skip_push: true
-      - name: Push generated docs
-        # Only a run whose ref is master may publish to master. A workflow_dispatch
-        # from a feature branch still regenerates docs for validation, but must not
-        # push that branch's commits to master.
-        if: steps.commit.outputs.changes_detected == 'true' && github.ref == 'refs/heads/master'
-        run: |
-          for attempt in 1 2 3; do
-            if git push origin HEAD:master; then
-              exit 0
-            fi
-            echo "::warning::push rejected; rebasing on origin/master (attempt ${attempt}/3)"
-            # Replaying the docs commit needs a committer identity; the auto-commit
-            # action only sets one for its own commit command.
-            git -c user.name="l5io" -c user.email="ci@meshery.io" pull --rebase origin master
-          done
-          echo "::error::could not push the regenerated docs after 3 attempts"
-          exit 1
+          token: ${{ secrets.GH_ACCESS_TOKEN }}
+          committer: l5io <ci@meshery.io>
+          author: l5io <ci@meshery.io>
+          signoff: true
+          add-paths: docs/content/en/reference/mesheryctl/
+          branch: mesheryctl/update-cli-reference
+          delete-branch: true
+          base: master
+          commit-message: "[Docs] Update the mesheryctl command reference"
+          title: "[Docs] Update the mesheryctl command reference"
+          body: |
+            Regenerated the command reference with `make docs` in `mesheryctl/`.
+
+            [Workflow run](${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }})

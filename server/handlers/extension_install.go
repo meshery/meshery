@@ -44,12 +44,7 @@ func persistLocalProviderCapabilitiesForUser(user *models.User, provider *models
 // It verifies provider initialization, bounds request payload reads to prevent denial-of-service,
 // ensures the active provider is a DefaultLocalProvider, and persists updated user capabilities.
 func (h *Handler) InstallExtensionHandler(w http.ResponseWriter, r *http.Request, _ *models.Preference, user *models.User, provider models.Provider) {
-	if provider == nil {
-		err := fmt.Errorf("provider not initialized")
-		if h.log != nil {
-			h.log.Error(err)
-		}
-		writeMeshkitError(w, err, http.StatusInternalServerError)
+	if !h.requireProvider(w, provider) {
 		return
 	}
 
@@ -136,12 +131,7 @@ func (h *Handler) InstallExtensionHandler(w http.ResponseWriter, r *http.Request
 // It verifies provider initialization, bounds request payload reads to prevent denial-of-service,
 // ensures the active provider is a DefaultLocalProvider, and synchronizes updated user capabilities.
 func (h *Handler) RemoveExtensionHandler(w http.ResponseWriter, r *http.Request, _ *models.Preference, user *models.User, provider models.Provider) {
-	if provider == nil {
-		err := fmt.Errorf("provider not initialized")
-		if h.log != nil {
-			h.log.Error(err)
-		}
-		writeMeshkitError(w, err, http.StatusInternalServerError)
+	if !h.requireProvider(w, provider) {
 		return
 	}
 

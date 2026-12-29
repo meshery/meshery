@@ -336,10 +336,11 @@ func (h *Handler) ResetSystemDatabase(w http.ResponseWriter, r *http.Request, _ 
 			// recreated, so GetConnections (which LEFT JOINs
 			// environment_connection_mappings) returned 500 until a restart.
 			if err := models.AutoMigrateSystemTables(dbHandler); err != nil {
-				if mkerrors.GetCode(err) != models.ErrWorkspaceDesignMappingIndexCode {
+				code := mkerrors.GetCode(err)
+				if code != models.ErrWorkspaceDesignMappingIndexCode && code != models.ErrWorkspaceEnvironmentMappingIndexCode {
 					return ErrMigrateDatabaseTables(err)
 				}
-				// This optional lookup index must not prevent reset completion.
+				// These optional lookup indexes must not prevent reset completion.
 				h.log.Error(err)
 			}
 

@@ -1,0 +1,35 @@
+{
+  "page": 0,
+  "pageSize": 10,
+  "totalCount": 2,
+  "patterns": [
+    {
+      "id": "5b1d2f4e-7c3a-4e8b-9f10-2a6b8c4d1e01",
+      "name": "Catalog Istio Gateway",
+      "userId": "a1b2c3d4-0000-4000-8000-000000000001",
+      "patternFile": "name: MesheryGeneratedPatternFile\n",
+      "location": {
+        "branch": "",
+        "host": "",
+        "path": "",
+        "type": "local"
+      },
+      "createdAt": "2021-07-30T13:37:03.729663Z",
+      "updatedAt": "2021-07-30T14:14:10.672636Z"
+    },
+    {
+      "id": "6c2e3a5f-8d4b-4f9c-8a21-3b7c9d5e2f02",
+      "name": "Catalog Kafka Cluster",
+      "userId": "a1b2c3d4-0000-4000-8000-000000000002",
+      "patternFile": "name: MesheryGeneratedPatternFile\nservices:\n  Application-0.27908838824537985:\n    type: Application\n    namespace: Application\n    traits:\n      meshmap:\n        position:\n          posX: 209\n          posY: 506\n",
+      "location": {
+        "branch": "",
+        "host": "",
+        "path": "",
+        "type": "local"
+      },
+      "createdAt": "2021-07-30T13:59:24.971527Z",
+      "updatedAt": "2021-07-30T13:59:24.971536Z"
+    }
+  ]
+}

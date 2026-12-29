@@ -29,14 +29,6 @@ type prettifier bool
 
 /*
 This function is deprecated and will be removed in the future. Dont Rely on this function or prettification of schema
-*/
-func (p prettifier) Prettify(m map[string]interface{}, isSchema bool) map[string]interface{} {
-	return m
-
-}
-
-/*
-This function is deprecated and will be removed in the future. Dont Rely on this function or prettification of schema
 Note: We are keeping this function for backward compatibility with older designs
 */
 func (p prettifier) DePrettify(m map[string]interface{}, isSchema bool) map[string]interface{} {
@@ -70,7 +62,7 @@ func ConvertMapInterfaceMapString(v interface{}, prettify bool, isSchema bool) i
 				} else if prettify {
 					m[manifests.FormatToReadableString(k2)] = newmap
 				} else {
-					m[manifests.DeFormatReadableString(k2)] = newmap
+					m[deFormatReadableString(k2)] = newmap
 				}
 			default:
 				m[fmt.Sprint(k)] = ConvertMapInterfaceMapString(v2, prettify, isSchema)
@@ -98,7 +90,7 @@ func ConvertMapInterfaceMapString(v interface{}, prettify bool, isSchema bool) i
 			} else if prettify {
 				m[manifests.FormatToReadableString(k)] = newmap
 			} else {
-				m[manifests.DeFormatReadableString(k)] = newmap
+				m[deFormatReadableString(k)] = newmap
 			}
 		}
 		return m
@@ -107,10 +99,19 @@ func ConvertMapInterfaceMapString(v interface{}, prettify bool, isSchema bool) i
 			if prettify {
 				return manifests.FormatToReadableString(x) //Whitespace formatting should be done at the time of prettification only
 			}
-			return manifests.DeFormatReadableString(x)
+			return deFormatReadableString(x)
 		}
 	}
 	return v
+}
+
+// deFormatReadableString is used instead of manifests.DeFormatReadableString,
+// which writes to stdout for its dictionary words; design processing must stay silent.
+func deFormatReadableString(input string) string {
+	if input == "CA Bundle" {
+		return "caBundle"
+	}
+	return strings.ReplaceAll(input, " ", "")
 }
 
 // These keys should not be prettified to "any Of", "all Of" and "one Of"
@@ -586,7 +587,6 @@ func createPatternDeclarationFromK8s(manifest map[string]interface{}, regManager
 		return component.ComponentDefinition{}, ErrCreatePatternService(fmt.Errorf("cannot cast to the component-definition for APIVersion: %s Kind: %s", apiVersion, kind))
 	}
 
-	rest = Format.Prettify(rest, false)
 	uuidV4 := uuid.Must(uuid.NewV4())
 	defaultCapabilities := []capability.Capability{} // only assign empty capabilities for component declarations
 	status := (*component.ComponentDefinitionStatus)(nil)

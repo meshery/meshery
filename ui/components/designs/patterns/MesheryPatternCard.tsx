@@ -60,6 +60,7 @@ function MesheryPatternCard_({
   updatedAt,
   createdAt,
   patternFile,
+  draft = null,
   handleVerify,
   handleDryRun,
   handleUnpublishModal,
@@ -118,7 +119,8 @@ function MesheryPatternCard_({
     }
   };
 
-  const formattedPatternFile = formatPatternFile(patternFile);
+  // A draft is shown as typed; reformatting it would move the cursor.
+  const editorContent = draft ?? formatPatternFile(patternFile);
   return (
     <div data-testid="meshery-pattern-card-item">
       {fullScreen && (
@@ -127,7 +129,7 @@ function MesheryPatternCard_({
           name={name}
           toggleFullScreen={toggleFullScreen}
           onClose={toggleFullScreen}
-          config_file={formattedPatternFile}
+          config_file={editorContent}
           setYaml={setYaml}
           updateHandler={updateHandler}
           deleteHandler={deleteHandler}
@@ -422,7 +424,7 @@ function MesheryPatternCard_({
                 <StyledCodeMirrorWrapper style={{ contain: 'inline-size' }}>
                   <CodeMirror
                     height="300px"
-                    value={showCode && formattedPatternFile}
+                    value={showCode && editorContent}
                     options={{
                       theme: 'material',
                       lineNumbers: true,
