@@ -82,9 +82,8 @@ func (r *Resolver) fetchResults(ctx context.Context, provider models.Provider, s
 		return nil, err
 	}
 
-	result := &model.PerfPageResult{}
-
-	if err := json.Unmarshal(bdr, result); err != nil {
+	result, err := decodePerformanceResults(bdr)
+	if err != nil {
 		obj := "result data"
 		return nil, models.ErrUnmarshal(err, obj)
 	}
@@ -206,9 +205,8 @@ func (r *Resolver) fetchAllResults(ctx context.Context, provider models.Provider
 		return nil, err
 	}
 
-	performanceResults := &model.PerfPageResult{}
-
-	if err := json.Unmarshal(bdr, performanceResults); err != nil {
+	performanceResults, err := decodePerformanceResults(bdr)
+	if err != nil {
 		obj := "performance results data"
 		return nil, models.ErrUnmarshal(err, obj)
 	}
