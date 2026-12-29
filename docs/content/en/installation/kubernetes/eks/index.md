@@ -16,7 +16,7 @@ Manage your EKS clusters with Meshery. Deploy Meshery inside your EKS cluster ([
   <ol>
     <li>Install the Meshery command line client, <a href="{{< ref "installation/mesheryctl/_index.md" >}}" class="meshery-light">mesheryctl</a>.</li>
     <li>Install <a href="https://kubernetes.io/docs/tasks/tools/">kubectl</a> on your local machine.</li>
-    <li>Install <a href="https://docs.aws.amazon.com/eks/latest/userguide/getting-started.html">AWS CLI</a>, configured for your environment.</li>
+    <li>Install <a href="https://docs.aws.amazon.com/eks/latest/userguide/getting-started.html">AWS CLI</a> if you use the in-cluster <code>aws eks update-kubeconfig</code> instructions.</li>
     <li>Access to an active EKS cluster in an AWS account.</li>
   </ol>
 </div>
@@ -79,11 +79,17 @@ Install Meshery on Docker (out-of-cluster) and connect it to your EKS cluster.
 
 {{< code code="mesheryctl system start -p docker" >}}
 
-Once Meshery is running, sign in and connect it to your EKS cluster. The `mesheryctl connection create --type eks` command uses the AWS SDK and the region you enter to retrieve cluster details and generate a kubeconfig file at `~/.meshery/kubeconfig.yaml`, which is then uploaded to Meshery Server. When `AWS_PROFILE` or `AWS_DEFAULT_PROFILE` is set, the selected shared profile is used for both SDK access and the generated kubeconfig's AWS CLI authentication; `AWS_PROFILE` takes precedence. Complete `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` environment credentials are rejected because they do not provide a durable identity for the generated kubeconfig. The generated entries are merged into the existing kubeconfig: unrelated entries remain unchanged, matching EKS entries are replaced, and the new EKS context becomes current.
+After signing in, run `mesheryctl connection create --type eks` and enter the region and cluster name. The command merges the cluster into `~/.meshery/kubeconfig.yaml`, replaces matching entries, and selects the new context. Meshery Server may skip uploaded exec-auth contexts. If registration fails, the local kubeconfig remains available.
 
-**Note:** AWS CLI must still be installed and available in your `PATH`. The generated kubeconfig uses `aws eks get-token` to obtain authentication tokens when `kubectl` connects to the cluster. Ensure your AWS identity has permission to describe the EKS cluster and is authorized to access it.
+By default, Kubernetes clients run `mesheryctl eks get-token` to obtain short-lived credentials. Keep `mesheryctl` on their `PATH`. Your AWS identity needs `eks:DescribeCluster` for setup and permission to access the cluster.
 
-`mesheryctl system config eks` is deprecated.
+Both modes use the AWS SDK for discovery. If you select a profile (`AWS_PROFILE` takes precedence over `AWS_DEFAULT_PROFILE`), mesheryctl passes it to the token command with `--profile`. Otherwise, credentials are resolved at runtime.
+
+To keep discovery and authentication consistent, setup in both modes and the native token command reject complete environment key pairs, including aliases (`AWS_ACCESS_KEY`, `AWS_SECRET_KEY`) and mixed pairs. Unset these keys to use a profile. Without a selected profile, an incomplete `AWS_ACCESS_KEY_ID` or `AWS_SECRET_ACCESS_KEY` pair is also rejected. In legacy mode the AWS CLI resolves credentials itself at token time. Renew SSO sessions separately and use a pre-authenticated session when MFA input is unavailable.
+
+**Use only trusted AWS configurations.** Profiles with `credential_process` run an external program to obtain credentials.
+
+For legacy `aws eks get-token` entries, set `MESHERYCTL_EKS_AUTH_MODE=aws` when creating the connection and keep `aws` on `PATH`. Unrelated entries remain unchanged. The deprecated `mesheryctl system config eks` command uses the same authentication settings.
 
 {{< code code=`mesheryctl system login
 mesheryctl connection create --type eks` >}}

@@ -79,7 +79,7 @@ const (
 	// (KUBECONFIG_FOLDER), or a context Meshery already registered from one.
 	// The operator controls that file and the host it runs on, so its exec
 	// plugins and auth-provider blocks run as configured (for example
-	// `aws eks get-token` on a natively run server).
+	// `mesheryctl eks get-token` or `aws eks get-token` on a natively run server).
 	KubeconfigFromServer
 )
 

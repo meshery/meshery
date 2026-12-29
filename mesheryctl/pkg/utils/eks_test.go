@@ -26,11 +26,13 @@ import (
 	"encoding/pem"
 	"errors"
 	"fmt"
+	"io"
 	"math/big"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -43,6 +45,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/eks"
 	"github.com/aws/aws-sdk-go-v2/service/eks/types"
 	"github.com/gofrs/flock"
+	"github.com/stretchr/testify/require"
 	"k8s.io/client-go/tools/clientcmd"
 	clientcmdapi "k8s.io/client-go/tools/clientcmd/api"
 )
@@ -105,15 +108,14 @@ func TestProvisionEKSCluster(t *testing.T) {
 				}
 				execConfig := authInfo.Exec
 				if execConfig.APIVersion != "client.authentication.k8s.io/v1" ||
-					execConfig.Command != "aws" ||
-					execConfig.InteractiveMode != clientcmdapi.NeverExecInteractiveMode {
+					execConfig.Command != "mesheryctl" || !execConfig.ProvideClusterInfo ||
+					execConfig.InteractiveMode != clientcmdapi.IfAvailableExecInteractiveMode {
 					t.Fatalf("generated exec configuration does not satisfy the expected AWS ExecCredential contract")
 				}
 				wantArgs := []string{
-					"--region", testEKSRegion,
-					"eks", "get-token",
+					"eks", "get-token", "--region", testEKSRegion,
 					"--cluster-name", testEKSCluster,
-					"--output", "json",
+					"--cluster-sha256", eksClusterHash(testEKSRegion, testEKSCluster, testEKSEndpoint, wantCAData),
 					"--profile", "meshery-profile",
 				}
 				if !slices.Equal(execConfig.Args, wantArgs) {
@@ -143,7 +145,8 @@ func TestProvisionEKSCluster(t *testing.T) {
 					t.Fatalf("load generated kubeconfig: %v", err)
 				}
 				args := got.AuthInfos[testEKSClusterARN].Exec.Args
-				want := []string{"--region", testEKSRegion, "eks", "get-token", "--cluster-id", "local-cluster-id", "--output", "json"}
+				want := []string{"eks", "get-token", "--region", testEKSRegion, "--cluster-id", "local-cluster-id",
+					"--cluster-sha256", eksClusterHash(testEKSRegion, "local-cluster-id", testEKSEndpoint, got.Clusters[testEKSClusterARN].CertificateAuthorityData)}
 				if !slices.Equal(args, want) {
 					t.Fatalf("Outposts exec arguments do not use the cluster ID")
 				}
@@ -291,7 +294,7 @@ func TestProvisionEKSCluster(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "config", "kubeconfig")
 			client := &mockEKSDescribeClient{output: tt.output, err: tt.apiErr}
 
-			contextName, err := provisionEKSCluster(t.Context(), testEKSRegion, testEKSCluster, path, tt.profile, client)
+			contextName, err := provisionEKSCluster(t.Context(), testEKSRegion, testEKSCluster, path, tt.profile, false, client)
 			if err == nil {
 				cfg, loadErr := clientcmd.LoadFromFile(path)
 				if loadErr != nil {
@@ -319,6 +322,70 @@ func TestProvisionEKSCluster(t *testing.T) {
 				tt.checkConfig(t, path, client)
 			}
 		})
+	}
+}
+
+func TestProvisionEKSEndpointOrigins(t *testing.T) {
+	cluster := validEKSCluster(createTestCAData(t))
+	client := &mockEKSDescribeClient{output: &eks.DescribeClusterOutput{Cluster: cluster}}
+	path := filepath.Join(t.TempDir(), "config")
+	for _, suffix := range []string{":", ":80", ":8443", ":443:443", "/path", "//", "/%2f", "?", "?key=value", "#", "#fragment"} {
+		cluster.Endpoint = aws.String(testEKSEndpoint + suffix)
+		_, err := provisionEKSCluster(t.Context(), testEKSRegion, testEKSCluster, path, "", false, client)
+		require.ErrorContains(t, err, "invalid endpoint", suffix)
+	}
+	require.NoFileExists(t, path)
+	require.True(t, validEKSOrigin(testEKSEndpoint+":443/"))
+	require.False(t, validEKSOrigin("https://user@host"))
+}
+
+func TestEKSExecWorkloadCredentials(t *testing.T) {
+	for _, env := range os.Environ() {
+		if key, _, _ := strings.Cut(env, "="); strings.HasPrefix(key, "AWS_") {
+			t.Setenv(key, "")
+		}
+	}
+	dir := t.TempDir()
+	t.Setenv("AWS_CONFIG_FILE", filepath.Join(dir, "config"))
+	t.Setenv("AWS_SHARED_CREDENTIALS_FILE", filepath.Join(dir, "credentials"))
+	t.Setenv("AWS_EC2_METADATA_DISABLED", "true")
+	ca := createTestCAData(t)
+	data, err := base64.StdEncoding.DecodeString(ca)
+	require.NoError(t, err)
+	const id = "local-cluster-id"
+	hash := eksClusterHash(testEKSRegion, id, testEKSEndpoint, data)
+	mint := func(ctx context.Context, server, cert, identifier, fingerprint string) error {
+		t.Helper()
+		t.Setenv("KUBERNETES_EXEC_INFO", fmt.Sprintf(`{"kind":"ExecCredential","apiVersion":"client.authentication.k8s.io/v1","spec":{"interactive":false,"cluster":{"server":%q,"certificate-authority-data":%q}}}`, server, cert))
+		result, err := EKSExecCredential(ctx, testEKSRegion, identifier, "", fingerprint, nil, io.Discard)
+		if err != nil {
+			require.Nil(t, result)
+			return err
+		}
+		require.True(t, result.Status.ExpirationTimestamp.After(time.Now()))
+		return nil
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	require.ErrorIs(t, mint(ctx, testEKSEndpoint, ca, id, hash), context.Canceled)
+	for _, lifetime := range []time.Duration{10 * time.Minute, -time.Minute} {
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			_, _ = fmt.Fprintf(w, `{"AccessKeyId":"WORKLOAD","SecretAccessKey":"sensitive","Token":"sensitive","Expiration":%q}`, time.Now().Add(lifetime).UTC().Format(time.RFC3339))
+		}))
+		defer server.Close()
+		t.Setenv("AWS_CONTAINER_CREDENTIALS_FULL_URI", server.URL)
+		err := mint(t.Context(), testEKSEndpoint, ca, id, hash)
+		if lifetime < 0 {
+			require.Error(t, err)
+			require.NotContains(t, err.Error(), "sensitive")
+			continue
+		}
+		require.NoError(t, err)
+		require.Error(t, mint(t.Context(), testEKSEndpoint, createTestCAData(t), id, hash))
+		require.Error(t, mint(t.Context(), testEKSEndpoint, ca, "different", hash))
+		for _, host := range []string{"https://other.invalid", "https://abc.us-east-1.eks.amazonaws.com"} {
+			require.Error(t, mint(t.Context(), host, ca, id, eksClusterHash(testEKSRegion, id, host, data)))
+		}
 	}
 }
 
@@ -373,7 +440,8 @@ func TestProvisionEKSClusterLiveLocalSDK(t *testing.T) {
 		t.Fatalf("write fake AWS executable: %v", err)
 	}
 
-	t.Setenv("PATH", fakeBin)
+	t.Setenv("MESHERYCTL_EKS_AUTH_MODE", "")
+	t.Setenv("PATH", t.TempDir())
 	t.Setenv("AWS_SHARED_CREDENTIALS_FILE", credentialsPath)
 	t.Setenv("AWS_CONFIG_FILE", configPath)
 	t.Setenv("AWS_PROFILE", "team")
@@ -436,6 +504,23 @@ func TestProvisionEKSClusterLiveLocalSDK(t *testing.T) {
 	}
 	assertEKSConfigEntries(t, got, testEKSEndpoint)
 	assertKubeconfigPermissions(t, kubeconfigPath, 0o600)
+
+	t.Run("legacy mode requires aws and preserves the selected profile", func(t *testing.T) {
+		t.Setenv("MESHERYCTL_EKS_AUTH_MODE", "aws")
+		t.Setenv("AWS_PROFILE", "")
+		t.Setenv("AWS_DEFAULT_PROFILE", "team")
+		path := filepath.Join(dir, "legacy")
+		require.ErrorIs(t, provision(t.Context(), path), exec.ErrNotFound)
+		t.Setenv("PATH", fakeBin)
+		require.NoError(t, provision(t.Context(), path))
+		cfg, err := clientcmd.LoadFromFile(path)
+		require.NoError(t, err)
+		plugin := cfg.AuthInfos[testEKSClusterARN].Exec
+		want := []string{"--region", testEKSRegion, "eks", "get-token", "--cluster-name", testEKSCluster, "--output", "json", "--profile", "team"}
+		if plugin.Command != "aws" || plugin.ProvideClusterInfo || plugin.InteractiveMode != clientcmdapi.NeverExecInteractiveMode || !slices.Equal(plugin.Args, want) {
+			t.Fatal("legacy exec configuration changed")
+		}
+	})
 
 	t.Run("rejects complete environment credentials", func(t *testing.T) {
 		t.Setenv("AWS_ACCESS_KEY_ID", "ENVIRONMENT")
