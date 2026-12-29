@@ -89,6 +89,22 @@ To delete the PVC and its data after uninstalling:
 
 If the volume's reclaim policy is `Retain`, delete the PersistentVolume and its storage too.
 
+## Enabling Distributed Tracing
+
+Tracing is disabled unless `OTEL_CONFIG` is set. To enable it, add the following to your values file, using your collector's OTLP gRPC address:
+
+```yaml
+env:
+  OTEL_CONFIG: |
+    service_name: meshery-server
+    endpoint: otel-collector.observability.svc:4317
+    insecure: true
+```
+
+`insecure: true` sends traces without TLS. Remove it if your collector uses TLS. For more about this variable, see [Server Environment Variables]({{< ref "installation/advanced/environment-variables.md" >}}).
+
+Applying this to an existing release replaces the Meshery Server pod. If persistence is not enabled, data stored in the pod is lost.
+
 ## Installing in an Air-Gapped Environment
 
 If your cluster has no internet access, the chart and every image must be brought in from a private registry or loaded onto the nodes directly, and the operator-managed MeshSync and Broker images need special handling. See [Air-Gapped Installation]({{< ref "installation/kubernetes/air-gapped.md" >}}) for the full image list and procedure.
