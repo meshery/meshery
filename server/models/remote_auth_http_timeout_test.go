@@ -112,11 +112,11 @@ func TestRemoteProvider_IntrospectNilClientFallbackTimesOut(t *testing.T) {
 
 	var hits atomic.Int32
 	stalled := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		hits.Add(1)
 		if r.URL.Path != "/introspect" {
 			http.NotFound(w, r)
 			return
 		}
+		hits.Add(1)
 		select {
 		case <-r.Context().Done():
 		case <-time.After(250 * time.Millisecond):
@@ -135,7 +135,7 @@ func TestRemoteProvider_IntrospectNilClientFallbackTimesOut(t *testing.T) {
 	err = provider.introspectToken(context.Background(), "test-token")
 	elapsed := time.Since(start)
 
-	require.Error(t, err)
+	require.ErrorContains(t, err, "context deadline exceeded")
 	require.Less(t, elapsed, 200*time.Millisecond, "introspection took %v; expected the timeout to bound the stalled request", elapsed)
 	require.Equal(t, int32(1), hits.Load())
 }
