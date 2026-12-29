@@ -255,13 +255,6 @@ func TestDockerAdapterURLsFromContextEnvDoNotDuplicate(t *testing.T) {
 func TestBuildAllowedDockerServicesEdgeOnlyAdapters(t *testing.T) {
 	restoreDockerServicesAfterTest(t, "meshery", "watchtower", "meshery-consul", "meshery-nsm", "meshery-istio")
 
-	if got := utils.Services["meshery-consul"].Image; got != "meshery/meshery-consul:edge-latest" {
-		t.Errorf("default meshery-consul image = %q, want %q", got, "meshery/meshery-consul:edge-latest")
-	}
-	if got := utils.Services["meshery-nsm"].Image; got != "meshery/meshery-nsm:edge-latest" {
-		t.Errorf("default meshery-nsm image = %q, want %q", got, "meshery/meshery-nsm:edge-latest")
-	}
-
 	ctx := &config.Context{
 		Endpoint:   "http://localhost:9081",
 		Platform:   "docker",

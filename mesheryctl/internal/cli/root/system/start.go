@@ -341,7 +341,8 @@ func configureDockerServices(currCtx *config.Context, mesheryImageVersion, callb
 }
 
 // edgeOnlyAdapters lists adapters that only publish edge-latest images on
-// Docker Hub (no stable-latest manifest exists).
+// Docker Hub (no stable-latest manifest exists). Keep in sync with
+// utils.Services in mesheryctl/pkg/utils/helpers.go.
 var edgeOnlyAdapters = map[string]bool{
 	"meshery-consul": true,
 	"meshery-nsm":    true,

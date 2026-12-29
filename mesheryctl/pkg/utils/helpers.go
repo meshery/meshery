@@ -342,6 +342,8 @@ var Services = map[string]Service{
 		Labels: []string{"com.centurylinklabs.watchtower.enable=true"},
 		Ports:  []string{"10001:10001"},
 	},
+	// Keep in sync with edgeOnlyAdapters in mesheryctl/internal/cli/root/system/start.go:
+	// these adapters only publish edge-latest images on Docker Hub.
 	"meshery-consul": {
 		Image:  "meshery/meshery-consul:edge-latest",
 		Labels: []string{"com.centurylinklabs.watchtower.enable=true"},
