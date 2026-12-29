@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"io"
 	"net/http"
 
 	"github.com/gofrs/uuid"
@@ -53,10 +52,8 @@ func (h *Handler) PerformConnectionAction(w http.ResponseWriter, req *http.Reque
 	}
 
 	defer func() { _ = req.Body.Close() }()
-	body, err := io.ReadAll(req.Body)
-	if err != nil {
-		h.log.Error(ErrRequestBody(err))
-		writeMeshkitError(w, ErrRequestBody(err), http.StatusBadRequest)
+	body, ok := h.readConnectionPayload(w, req)
+	if !ok {
 		return
 	}
 
