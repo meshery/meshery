@@ -26,7 +26,7 @@ Kanvas Designer is available in the [Meshery Playground]({{< ref "installation/p
 
 These elements are visual annotations. See [Canvas Objects](https://docs.layer5.io/kanvas/reference/canvas-objects/) for more diagramming tools. To learn how to register your own visual component and place it on the canvas, follow [Lab 2 of the model and design tutorial]({{< ref "guides/tutorials/playground/kubecon-build-your-own-model-and-design/index.md#lab-2-create-a-custom-model-and-add-it-to-your-design" >}}).
 
-## Add Kubernetes components in kanvas
+## Add Kubernetes components in Kanvas
 
 1. Open Kanvas in Designer mode.
 2. Click the Kubernetes icon in the dock.
