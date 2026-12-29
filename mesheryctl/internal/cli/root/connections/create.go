@@ -199,13 +199,29 @@ func RegisterEKSContext(configFile, requestedContext string) (string, error) {
 	return registerEKSContext(configFile, requestedContext, getContexts, setContext)
 }
 
+// kubeconfigContext is a context Meshery Server discovered in an uploaded
+// kubeconfig. ID is the server's id for it, which selects it for import.
+type kubeconfigContext struct {
+	ID   string
+	Name string
+}
+
+// contextNames returns the names of contexts, in order.
+func contextNames(contexts []kubeconfigContext) []string {
+	names := make([]string, 0, len(contexts))
+	for _, c := range contexts {
+		names = append(names, c.Name)
+	}
+	return names
+}
+
 // registerEKSContext verifies registration of the requested EKS context
 // without falling back to unrelated contexts. Server-side support for
 // uploaded exec-auth contexts is outside this provisioning workflow.
 func registerEKSContext(
 	configFile, requestedContext string,
-	discover func(string) ([]string, error),
-	register func(string, string) (string, error),
+	discover func(string) ([]kubeconfigContext, error),
+	register func(string, kubeconfigContext) (string, error),
 ) (string, error) {
 	if requestedContext == "" {
 		return "", fmt.Errorf("provisioned EKS kubeconfig has no current context")
@@ -216,7 +232,8 @@ func registerEKSContext(
 		return "", utils.ErrGetKubernetesContexts(err)
 	}
 
-	if !slices.Contains(contexts, requestedContext) {
+	i := slices.IndexFunc(contexts, func(c kubeconfigContext) bool { return c.Name == requestedContext })
+	if i < 0 {
 		return "", fmt.Errorf(
 			"local EKS kubeconfig was provisioned, but context %q is not available "+
 				"for registration on Meshery Server; uploaded exec-auth contexts may be skipped",
@@ -224,7 +241,7 @@ func registerEKSContext(
 		)
 	}
 
-	connectionID, err := register(configFile, requestedContext)
+	connectionID, err := register(configFile, contexts[i])
 	if err != nil {
 		return "", utils.ErrSetKubernetesContext(err)
 	}
@@ -290,7 +307,7 @@ func createMinikubeConnection() error {
 	return nil
 }
 
-func getContexts(configFile string) ([]string, error) {
+func getContexts(configFile string) ([]kubeconfigContext, error) {
 	client := &http.Client{}
 
 	mctlCfg, err := config.GetMesheryCtl(viper.GetViper())
@@ -334,17 +351,23 @@ func getContexts(configFile string) ([]string, error) {
 		return nil, errors.New(errstr)
 	}
 
-	var contextNames []string
+	var contexts []kubeconfigContext
 	for _, ctx := range results {
 		ctxname, ok := ctx["name"].(string)
 		if !ok {
 			errstr := "Invalid context name: context name should be a string"
 			return nil, errors.New(errstr)
 		}
-		contextNames = append(contextNames, ctxname)
+		// The id selects the context for import; without it the server would
+		// import every context of the kubeconfig.
+		id, ok := ctx["id"].(string)
+		if !ok || id == "" {
+			return nil, fmt.Errorf("context %q has no id in the server's response", ctxname)
+		}
+		contexts = append(contexts, kubeconfigContext{ID: id, Name: ctxname})
 	}
-	utils.Log.Debugf("Available contexts: %s", contextNames)
-	return contextNames, nil
+	utils.Log.Debugf("Available contexts: %s", contextNames(contexts))
+	return contexts, nil
 }
 
 // registeredK8sContext is the subset of the server's per-context registration
@@ -363,9 +386,20 @@ type saveK8sContextResponse struct {
 
 // setContext registers the chosen kubeconfig context with Meshery and returns
 // the id of the connection created (or reused) for that context.
-func setContext(configFile, cname string) (string, error) {
+//
+// Meshery Server imports every context of the uploaded kubeconfig unless
+// selectedContexts names the ones to import, so the chosen context is sent
+// there by its id from discovery.
+func setContext(configFile string, kctx kubeconfigContext) (string, error) {
+	if kctx.ID == "" {
+		return "", fmt.Errorf("context %q has no id, so it cannot be selected for import", kctx.Name)
+	}
+	selected, err := json.Marshal([]string{kctx.ID})
+	if err != nil {
+		return "", utils.ErrMarshal(err)
+	}
 	contextParams := map[string]string{
-		"contextName": cname,
+		"selectedContexts": string(selected),
 	}
 	mctlCfg, err := config.GetMesheryCtl(viper.GetViper())
 	if err != nil {
@@ -398,15 +432,15 @@ func setContext(configFile, cname string) (string, error) {
 		return "", nil
 	}
 
-	return connectionIDForContext(response, cname), nil
+	return connectionIDForContext(response, kctx.Name), nil
 }
 
 // connectionIDForContext resolves the connection id for the given context name.
 // It returns the id only on an exact name match; when the server does not echo
-// the requested context name it returns "" rather than guessing. A
-// multi-context kubeconfig registers every context, so an arbitrary fallback
-// could surface a different context's id than the one the user selected and
-// mis-target `connection view`/`connection delete`.
+// the requested context name it returns "" rather than guessing. The server
+// may not echo the requested context, or may answer with other contexts, so an
+// arbitrary fallback could surface a different context's id than the one the
+// user selected and mis-target `connection view`/`connection delete`.
 func connectionIDForContext(response saveK8sContextResponse, cname string) string {
 	all := append(append([]registeredK8sContext{}, response.ConnectedContexts...), response.RegisteredContexts...)
 	for _, ctx := range all {
@@ -425,27 +459,27 @@ func setToken() error {
 		return utils.ErrGetKubernetesContexts(err)
 	}
 
-	utils.Log.Debugf("Available contexts: %s", contexts)
+	utils.Log.Debugf("Available contexts: %s", contextNames(contexts))
 	if len(contexts) < 1 {
 		return utils.ErrGetKubernetesContexts(fmt.Errorf("no contexts found"))
 	}
 
 	chosenCtx := contexts[0]
 	if len(contexts) > 1 {
-		i, err := utils.RunSelectPrompt("Select context for the connection", contexts)
+		i, err := utils.RunSelectPrompt("Select context for the connection", contextNames(contexts))
 		if err != nil {
 			return err
 		}
 		chosenCtx = contexts[i]
 	}
-	utils.Log.Debugf("Chosen context : %s out of the %d available contexts", chosenCtx, len(contexts))
+	utils.Log.Debugf("Chosen context : %s out of the %d available contexts", chosenCtx.Name, len(contexts))
 
 	connectionID, err := setContext(utils.ConfigPath, chosenCtx)
 	if err != nil {
 		return utils.ErrSetKubernetesContext(err)
 	}
 
-	utils.Log.Infof("Token set in context %s", chosenCtx)
+	utils.Log.Infof("Token set in context %s", chosenCtx.Name)
 	// Emit the created/reused connection id in a stable, parseable form so it
 	// can be fed to `connection view`/`connection delete` (and captured by e2e
 	// tests). The prefix is a documented contract — do not reformat casually.
