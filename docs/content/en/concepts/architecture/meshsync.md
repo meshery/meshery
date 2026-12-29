@@ -49,7 +49,7 @@ Three limits apply today:
 
 ## Identifying Infrastructure under Management
 
-MeshSync publishes each discovered Kubernetes resource largely as-is (its metadata, labels, annotations, spec, and status) to Meshery Server. The work of classifying a resource against Meshery's object model, and of positively identifying higher-level infrastructure, is performed by **Meshery Server** using its [model registry]({{< ref "concepts/logical/registry.md" >}}), not by MeshSync itself. The one enrichment MeshSync performs inline is on `Service` resources, where it computes reachable endpoint URLs and flags whether the Service is a candidate to be promoted to a [Meshery Connection]({{< ref "concepts/logical/connections/index.md" >}}).
+MeshSync publishes each discovered Kubernetes resource largely as-is (its metadata, labels, annotations, spec, and status) to Meshery Server. The work of classifying a resource against Meshery's object model, and of positively identifying higher-level infrastructure, is performed by **Meshery Server** using its [model registry]({{< ref "concepts/logical/registry.md" >}}), not by MeshSync itself. When stored component metadata omits the kind or API version, Meshery Server fills them from the Kubernetes resource. If its model reference is missing, the server uses the resource's recorded model, or assigns the `kubernetes` model for known built-in Kubernetes API groups; custom API groups without a recorded model remain unresolved. The one enrichment MeshSync performs inline is on `Service` resources, where it computes reachable endpoint URLs and flags whether the Service is a candidate to be promoted to a [Meshery Connection]({{< ref "concepts/logical/connections/index.md" >}}).
 
 ### Composite Fingerprints (roadmap)
 
