@@ -228,7 +228,13 @@ git diff --cached --no-renames --name-only -z --diff-filter=ACDMRT -- '*.go' |
       exit 1
     fi
 
-    (cd "$package" && golangci-lint run --config="$config" .)
+    (
+      cd "$package"
+      if [ "$package" = server/policies/wasm ]; then
+        export GOOS=js GOARCH=wasm
+      fi
+      golangci-lint run --config="$config" .
+    )
   done
 HOOK
   chmod +x "$hook"
@@ -258,9 +264,14 @@ The hook skips commits without Go changes. For Go commits it checks formatting
 on added or modified files (including `testdata` fixtures), rejects unstaged Go
 edits and untracked Go files in affected packages, and lints affected non-`testdata`
 packages across additions, modifications, deletions, and both sides of renames
-using the repository configuration. This can flag pre-existing issues in those
-packages. Untracked Go files in other packages and cross-package breakage from
-deletions are still caught by `make verify` and CI. Neither check stages edits.
+using the repository configuration. It lints `server/policies/wasm` with
+`GOOS=js GOARCH=wasm` to match its build constraints. Linting can flag
+pre-existing issues in affected packages.
+
+The hook and `make verify` both read the working tree. An untracked file in an
+imported package can hide a missing dependency, and deleting a file can break
+callers outside the packages checked by the hook. Stage all required sources
+and test the commit in a clean checkout. Neither check stages edits.
 To remove the standalone hook, delete only the `pre-commit` file you created
 above (or `hooks/go-pre-commit` inside `$(git rev-parse --git-common-dir)` if you
 used Husky). Linked worktrees normally share `hooks/` files. CI still runs its
