@@ -19,12 +19,11 @@ function inView(element) {
         return false;
     }
 
-    const height = element.clientHeight;
-    const top = element.getBoundingClientRect().top;
+    const rect = element.getBoundingClientRect();
 
     // Start when any part of the terminal intersects the viewport. Requiring
     // its bottom to be visible leaves a partially visible terminal blank.
-    return height > 0 && top < window.innerHeight && top + height > 0;
+    return rect.height > 0 && rect.top < window.innerHeight && rect.bottom > 0;
 }
 
 
