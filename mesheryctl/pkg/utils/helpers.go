@@ -325,11 +325,11 @@ var Services = map[string]Service{
 		Labels: []string{"com.centurylinklabs.watchtower.enable=true"},
 		Environment: []string{
 			"PROVIDER_BASE_URLS=" + DefaultProviderBaseURLs,
-			"ADAPTER_URLS=meshery-istio:10000 meshery-linkerd:10001 meshery-consul:10002 meshery-nsm:10004 meshery-kuma:10007 meshery-traefik-mesh:10006 meshery-cilium:10012",
 			"EVENT=mesheryLocal",
+			"KUBECONFIG_FOLDER=/home/appuser/.kube",
 			"PORT=9081",
 		},
-		Volumes: []string{"$HOME/.kube:/home/appuser/.kube:ro", "$HOME/.minikube:$HOME/.minikube:ro", "meshery-config:/home/appuser/.meshery/config"},
+		Volumes: []string{"$HOME/.kube:/home/appuser/.kube:ro", "$HOME/.minikube:$HOME/.minikube:ro", "/var/run/docker.sock:/var/run/docker.sock", "meshery-config:/home/appuser/.meshery/config"},
 		Ports:   []string{"9081:9081"},
 	},
 	"meshery-istio": {
@@ -381,10 +381,22 @@ var TemplateToken = config.Token{
 	Location: AuthConfigFile,
 }
 
+// BackupConfigFile moves cfgFile to <name>.bak.yaml next to it and leaves an
+// empty config at cfgFile to fill in: an empty file, or {} for a .json file,
+// which viper can't read when empty. An existing backup is never replaced:
+// the next free <name>.bak.<n>.yaml is used instead.
 func BackupConfigFile(cfgFile string) {
 	dir, file := filepath.Split(cfgFile)
 	extension := filepath.Ext(file)
-	bakLocation := filepath.Join(dir, file[:len(file)-len(extension)]+".bak.yaml")
+	stem := file[:len(file)-len(extension)]
+	bakLocation := filepath.Join(dir, stem+".bak.yaml")
+	for n := 1; ; n++ {
+		// Stop at the first free name. Any other error is reported by Rename below.
+		if _, err := os.Lstat(bakLocation); err != nil {
+			break
+		}
+		bakLocation = filepath.Join(dir, fmt.Sprintf("%s.bak.%d.yaml", stem, n))
+	}
 	err := os.Rename(cfgFile, bakLocation)
 	if err != nil {
 		Log.Fatal(err)
@@ -392,6 +404,12 @@ func BackupConfigFile(cfgFile string) {
 	f, err := os.Create(cfgFile)
 	if err != nil {
 		Log.Fatal(err)
+	}
+	if strings.EqualFold(extension, ".json") {
+		if _, err := f.WriteString("{}\n"); err != nil {
+			_ = f.Close()
+			Log.Fatal(err)
+		}
 	}
 	if err := f.Close(); err != nil {
 		Log.Fatal(err)
@@ -660,6 +678,14 @@ func ValidateURL(URL string) error {
 	if ParsedURL.Scheme != "http" && ParsedURL.Scheme != "https" {
 		return ErrParsingUrl(fmt.Errorf("%s is not a supported protocol", ParsedURL.Scheme))
 	}
+	// A Docker system start rejects such a port later (endpointHostPort), so
+	// reject it before it is saved.
+	if port := ParsedURL.Port(); port != "" {
+		if n, err := strconv.Atoi(port); err != nil || n < 1 || n > 65535 {
+			// Name only the port: the URL may carry credentials.
+			return ErrParsingUrl(fmt.Errorf("port %s is not between 1 and 65535", port))
+		}
+	}
 	return nil
 }
 
@@ -671,9 +697,11 @@ func TruncateID(id string) string {
 	return id[:8]
 }
 
-// FormatTime formats a nullable timestamp with layout, returning fallback when t is nil.
+// FormatTime formats a nullable timestamp with layout, returning fallback when t is nil or zero.
 func FormatTime(t *time.Time, layout, fallback string) string {
-	if t == nil {
+	// A zero time is an unset timestamp (a non-pointer field the server left
+	// empty), so it is missing just like a nil one, not 0001-01-01 00:00:00.
+	if t == nil || t.IsZero() {
 		return fallback
 	}
 	return t.Format(layout)
@@ -1280,7 +1308,8 @@ func GetSessionDataWithContext(ctx context.Context, mctlCfg *config.MesheryCtlCo
 	path := mctlCfg.GetBaseMesheryURL() + "/api/system/sync"
 	req, err := NewRequest("GET", path, nil)
 	if err != nil {
-		return nil, ErrCreatingRequest(err)
+		// NewRequest already returns coded errors (auth vs. request creation); preserve them.
+		return nil, err
 	}
 
 	res, err := MakeRequest(req.WithContext(ctx))

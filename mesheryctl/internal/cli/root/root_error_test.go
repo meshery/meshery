@@ -192,3 +192,15 @@ func TestErrConnectingToServerReadsAsOneSentence(t *testing.T) {
 	assert.NotContains(t, msg, "refused.See")
 	assert.Contains(t, msg, "https://docs.meshery.io")
 }
+
+// The cause joins the description with ": ", not with MeshKit's "." join.
+func TestRootErrorsKeepCauseApart(t *testing.T) {
+	cause := stderrors.New("invalid character 'x'")
+	for want, err := range map[string]error{
+		"Error processing config: invalid character 'x' |":        ErrProcessingConfig(cause),
+		"Unable to get request context: invalid character 'x' |":  ErrGettingRequestContext(cause),
+		"Error processing json API data: invalid character 'x' |": ErrUnmarshallingAPIData(cause),
+	} {
+		assert.True(t, strings.HasPrefix(err.Error(), want), err.Error())
+	}
+}

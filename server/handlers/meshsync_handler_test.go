@@ -257,6 +257,216 @@ func TestMeshSyncConfigMapBinaryDataResponses(t *testing.T) {
 	}
 }
 
+func TestMeshSyncSecretTypeAndImmutableResponses(t *testing.T) {
+	const (
+		tlsData          = `{"tls.crt":"ZHVtbXk=","tls.key":"ZHVtbXk="}`
+		dockerConfigData = `{".dockerconfigjson":"e30="}`
+		dummyData        = `{"key":"ZHVtbXk="}`
+		configMapData    = `{"mode":"demo"}`
+	)
+
+	// An empty wantType or wantImmutable means the field must be absent.
+	for _, tc := range []struct {
+		name          string
+		apiVersion    string
+		kind          string
+		data          string
+		storedType    string
+		immutable     string
+		wantType      string
+		wantImmutable string
+	}{
+		{name: "tls-secret", kind: "Secret", data: tlsData, storedType: "kubernetes.io/tls", wantType: "kubernetes.io/tls"},
+		{name: "dockerconfigjson-secret", kind: "Secret", data: dockerConfigData, storedType: "kubernetes.io/dockerconfigjson", wantType: "kubernetes.io/dockerconfigjson"},
+		{name: "opaque-secret", kind: "Secret", data: dummyData, storedType: "Opaque", wantType: "Opaque"},
+		{name: "secret-without-type", kind: "Secret", data: dummyData},
+		{name: "secret-immutable-true", kind: "Secret", data: dummyData, storedType: "Opaque", immutable: "true", wantType: "Opaque", wantImmutable: "true"},
+		{name: "secret-immutable-false", kind: "Secret", data: dummyData, storedType: "Opaque", immutable: "false", wantType: "Opaque", wantImmutable: "false"},
+		{name: "secret-immutable-null", kind: "Secret", data: dummyData, storedType: "Opaque", immutable: "null", wantType: "Opaque"},
+		{name: "secret-immutable-invalid", kind: "Secret", data: dummyData, storedType: "Opaque", immutable: "1", wantType: "Opaque"},
+		{name: "configmap-immutable-true", kind: "ConfigMap", data: configMapData, immutable: "true", wantImmutable: "true"},
+		{name: "configmap-immutable-false", kind: "ConfigMap", data: configMapData, immutable: "false", wantImmutable: "false"},
+		{name: "configmap-immutable-null", kind: "ConfigMap", data: configMapData, immutable: "null"},
+		{name: "configmap-immutable-invalid", kind: "ConfigMap", data: configMapData, immutable: "invalid"},
+		{name: "configmap-with-type", kind: "ConfigMap", data: configMapData, storedType: "kubernetes.io/tls"},
+		{name: "non-v1-secret", apiVersion: "v2", kind: "Secret", data: dummyData, storedType: "kubernetes.io/tls", immutable: "true"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h, provider, db := newMeshSyncTestFixture(t)
+			h.GoEngine = gopolicies.NewGoEngine(h.log)
+			apiVersion := tc.apiVersion
+			if apiVersion == "" {
+				apiVersion = "v1"
+			}
+
+			resource := model.KubernetesResource{
+				APIVersion: apiVersion,
+				Kind:       tc.kind,
+				ClusterID:  "test-cluster",
+				Data:       tc.data,
+				Type:       tc.storedType,
+				Immutable:  tc.immutable,
+				KubernetesResourceMeta: &model.KubernetesResourceObjectMeta{
+					Name:      "demo",
+					Namespace: "default",
+					UID:       uuid.Must(uuid.NewV4()).String(),
+				},
+				ComponentMetadata: map[string]interface{}{
+					"component": map[string]interface{}{"kind": tc.kind, "version": apiVersion},
+				},
+			}
+			require.NoError(t, db.Create(&resource).Error)
+
+			assertConfiguration := func(t *testing.T, configuration map[string]json.RawMessage) {
+				t.Helper()
+				require.JSONEq(t, tc.data, string(configuration["data"]))
+				if tc.wantType == "" {
+					require.NotContains(t, configuration, "type")
+				} else {
+					require.Contains(t, configuration, "type")
+					require.JSONEq(t, `"`+tc.wantType+`"`, string(configuration["type"]))
+				}
+				if tc.wantImmutable == "" {
+					require.NotContains(t, configuration, "immutable")
+				} else {
+					require.Contains(t, configuration, "immutable")
+					// The raw JSON is unquoted only for a boolean, not for a string.
+					require.Equal(t, tc.wantImmutable, string(configuration["immutable"]))
+				}
+			}
+
+			type componentResponse struct {
+				Configuration map[string]json.RawMessage
+			}
+
+			t.Run("asDesign", func(t *testing.T) {
+				query := url.Values{"asDesign": {"true"}, "clusterIds": {`["test-cluster"]`}, "kind": {tc.kind}}
+				req := httptest.NewRequest(http.MethodGet, "/api/system/meshsync/resources?"+query.Encode(), nil)
+				rec := httptest.NewRecorder()
+				h.GetMeshSyncResources(rec, req, nil, nil, provider)
+
+				require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+				var response struct {
+					Design struct {
+						Components []componentResponse
+					}
+				}
+				require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &response))
+				require.Len(t, response.Design.Components, 1)
+				assertConfiguration(t, response.Design.Components[0].Configuration)
+			})
+
+			t.Run("detail", func(t *testing.T) {
+				req := httptest.NewRequest(http.MethodGet, "/api/system/meshsync/resources/"+resource.ID, nil)
+				req = mux.SetURLVars(req, map[string]string{"id": resource.ID})
+				rec := httptest.NewRecorder()
+				h.GetMeshSyncResourceByID(rec, req, nil, nil, provider)
+
+				require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+				var response componentResponse
+				require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &response))
+				assertConfiguration(t, response.Configuration)
+			})
+		})
+	}
+}
+
+// The expected values follow the Kubernetes token controller: it deletes a token Secret
+// whose UID annotation does not match the ServiceAccount, and only issues a token when
+// the Secret has none and is not immutable.
+func TestMeshSyncServiceAccountTokenSecretResponses(t *testing.T) {
+	const (
+		tokenType = "kubernetes.io/service-account-token"
+		nameKey   = "kubernetes.io/service-account.name"
+		uidKey    = "kubernetes.io/service-account.uid"
+		data      = `{"token":"ZHVtbXk=","ca.crt":"ZHVtbXk=","namespace":"ZGVmYXVsdA==","extra":"ZHVtbXk="}`
+	)
+
+	h, provider, db := newMeshSyncTestFixture(t)
+	h.GoEngine = gopolicies.NewGoEngine(h.log)
+
+	id := uuid.Must(uuid.NewV4()).String()
+	resource := model.KubernetesResource{
+		ID:         id,
+		APIVersion: "v1",
+		Kind:       "Secret",
+		ClusterID:  "test-cluster",
+		Data:       data,
+		Type:       tokenType,
+		Immutable:  "true",
+		KubernetesResourceMeta: &model.KubernetesResourceObjectMeta{
+			Name:      "demo-token",
+			Namespace: "default",
+			UID:       uuid.Must(uuid.NewV4()).String(),
+			Annotations: []*model.KubernetesKeyValue{
+				{Kind: model.KindAnnotation, Key: nameKey, Value: "demo"},
+				{Kind: model.KindAnnotation, Key: uidKey, Value: "source-cluster-uid"},
+				{Kind: model.KindAnnotation, Key: "example.com/keep", Value: "yes"},
+			},
+		},
+		ComponentMetadata: map[string]interface{}{
+			"component": map[string]interface{}{"kind": "Secret", "version": "v1"},
+		},
+	}
+	require.NoError(t, db.Create(&resource).Error)
+
+	type componentResponse struct {
+		Configuration struct {
+			Type      *string
+			Immutable *bool
+			Data      json.RawMessage
+			Metadata  struct{ Annotations map[string]string }
+		}
+	}
+
+	getDesignSecret := func(t *testing.T, annotations string) componentResponse {
+		t.Helper()
+		query := url.Values{"asDesign": {"true"}, "clusterIds": {`["test-cluster"]`}, "annotations": {annotations}}
+		req := httptest.NewRequest(http.MethodGet, "/api/system/meshsync/resources?"+query.Encode(), nil)
+		rec := httptest.NewRecorder()
+		h.GetMeshSyncResources(rec, req, nil, nil, provider)
+
+		require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+		var response struct {
+			Design struct{ Components []componentResponse }
+		}
+		require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &response))
+		require.Len(t, response.Design.Components, 1)
+		return response.Design.Components[0]
+	}
+
+	t.Run("design leaves out what the source cluster generated", func(t *testing.T) {
+		configuration := getDesignSecret(t, "true").Configuration
+		require.NotNil(t, configuration.Type)
+		require.Equal(t, tokenType, *configuration.Type)
+		require.Nil(t, configuration.Immutable)
+		require.JSONEq(t, `{"extra":"ZHVtbXk="}`, string(configuration.Data))
+		require.Equal(t, map[string]string{nameKey: "demo", "example.com/keep": "yes"}, configuration.Metadata.Annotations)
+	})
+
+	t.Run("design without annotations leaves out the type", func(t *testing.T) {
+		configuration := getDesignSecret(t, "false").Configuration
+		require.Nil(t, configuration.Type)
+		require.Nil(t, configuration.Immutable)
+		require.JSONEq(t, data, string(configuration.Data))
+	})
+
+	t.Run("detail shows the live Secret", func(t *testing.T) {
+		req := httptest.NewRequest(http.MethodGet, "/api/system/meshsync/resources/"+resource.ID, nil)
+		req = mux.SetURLVars(req, map[string]string{"id": resource.ID})
+		rec := httptest.NewRecorder()
+		h.GetMeshSyncResourceByID(rec, req, nil, nil, provider)
+
+		require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+		var response componentResponse
+		require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &response))
+		require.NotNil(t, response.Configuration.Type)
+		require.Equal(t, tokenType, *response.Configuration.Type)
+		require.JSONEq(t, data, string(response.Configuration.Data))
+		require.Equal(t, "source-cluster-uid", response.Configuration.Metadata.Annotations[uidKey])
+	})
+}
+
 // TestDeleteMeshSyncResource_InvalidUUID verifies that passing an invalid resource ID returns HTTP 400 Bad Request.
 func TestDeleteMeshSyncResource_InvalidUUID(t *testing.T) {
 	h := newMockHandler(t)
@@ -529,18 +739,18 @@ func TestGetMeshSyncResources_OrderBy(t *testing.T) {
 // The MeshSync table offers Cluster ID and Pattern resources as sortable
 // columns, so both must reach the ORDER BY. cluster_id also exists on the joined
 // metadata table and must not be ambiguous there.
-func TestGetMeshSyncResources_OrderByClusterAndPatternResource(t *testing.T) {
+func TestGetMeshSyncResources_OrderByResourceColumns(t *testing.T) {
 	h, provider, db := newMeshSyncTestFixture(t)
 
 	// Seeded out of order, so no case passes on insertion order. The pattern
 	// resources run opposite to the clusters, so sorting by one is not sorting
 	// by the other, and the metadata's cluster_id is constant. cluster-4 has no
 	// pattern resource: such rows sort first ascending and last descending.
-	for _, seed := range []struct{ cluster, patternResource string }{
-		{"cluster-2", "00000000-0000-4000-8000-000000000002"},
-		{"cluster-4", ""},
-		{"cluster-1", "00000000-0000-4000-8000-000000000003"},
-		{"cluster-3", "00000000-0000-4000-8000-000000000001"},
+	for _, seed := range []struct{ cluster, patternResource, resourceType string }{
+		{"cluster-2", "00000000-0000-4000-8000-000000000002", "kubernetes.io/dockerconfigjson"},
+		{"cluster-4", "", "kubernetes.io/tls"},
+		{"cluster-1", "00000000-0000-4000-8000-000000000003", "helm.sh/release.v1"},
+		{"cluster-3", "00000000-0000-4000-8000-000000000001", "Opaque"},
 	} {
 		id := uuid.Must(uuid.NewV4()).String()
 		meta := model.KubernetesResourceObjectMeta{ID: id, Name: seed.cluster, UID: id, ClusterID: "same"}
@@ -556,6 +766,7 @@ func TestGetMeshSyncResources_OrderByClusterAndPatternResource(t *testing.T) {
 			ID:                id,
 			ClusterID:         seed.cluster,
 			PatternResource:   patternResource,
+			Type:              seed.resourceType,
 			ComponentMetadata: map[string]interface{}{"name": seed.cluster},
 		}
 		if err := db.Table("kubernetes_resources").Create(&res).Error; err != nil {
@@ -568,6 +779,8 @@ func TestGetMeshSyncResources_OrderByClusterAndPatternResource(t *testing.T) {
 		{"cluster_id desc", "cluster-4,cluster-3,cluster-2,cluster-1"},
 		{"pattern_resource asc", "cluster-4,cluster-3,cluster-2,cluster-1"},
 		{"pattern_resource desc", "cluster-1,cluster-2,cluster-3,cluster-4"},
+		{"type asc", "cluster-3,cluster-1,cluster-2,cluster-4"},
+		{"type desc", "cluster-4,cluster-2,cluster-1,cluster-3"},
 	} {
 		t.Run(tc.order, func(t *testing.T) {
 			q := url.Values{
@@ -599,7 +812,7 @@ func TestGetMeshSyncResources_OrderByClusterAndPatternResource(t *testing.T) {
 // TestMeshSyncResources_OrderInputSanitization verifies that allowed sorting columns
 // are safely translated to snake_case while invalid columns and injection attempts are rejected.
 func TestMeshSyncResources_OrderInputSanitization(t *testing.T) {
-	validColumns := []string{"creation_timestamp", "name", "kind", "model", "api_version", "namespace", "cluster_id", "pattern_resource"}
+	validColumns := []string{"creation_timestamp", "name", "kind", "model", "api_version", "namespace", "cluster_id", "pattern_resource", "type"}
 
 	tests := []struct {
 		input    string
@@ -633,48 +846,65 @@ func TestMeshSyncResources_OrderInputSanitization(t *testing.T) {
 // deleted, and the orphaned labels reattached to the resource when MeshSync
 // discovered it again under the same deterministic id.
 func TestDeleteMeshSyncResource_RemovesChildRows(t *testing.T) {
-	h, provider, db := newMeshSyncTestFixture(t)
-
-	resID := base64.StdEncoding.EncodeToString([]byte("test-cluster.Pod.v1.default.web"))
-	rows := []interface{}{
-		&model.KubernetesResourceObjectMeta{ID: resID, Name: "web", UID: resID},
-		&model.KubernetesResourceSpec{ID: resID, Attribute: `{"containers":[]}`},
-		&model.KubernetesResourceStatus{ID: resID, Attribute: `{"phase":"Running"}`},
-		&model.KubernetesKeyValue{ID: resID, UniqueID: resID + "-label", Kind: model.KindLabel, Key: "app", Value: "web"},
-		&model.KubernetesKeyValue{ID: resID, UniqueID: resID + "-annotation", Kind: model.KindAnnotation, Key: "owner", Value: "team-a"},
-	}
-	for _, row := range rows {
-		if err := db.Create(row).Error; err != nil {
-			t.Fatalf("failed to seed %T: %v", row, err)
-		}
-	}
-	if err := db.Table("kubernetes_resources").Create(&model.KubernetesResource{ID: resID, ClusterID: "test-cluster"}).Error; err != nil {
-		t.Fatalf("failed to seed resource: %v", err)
-	}
-
-	req := httptest.NewRequest(http.MethodDelete, "/api/system/meshsync/resources/"+resID, nil)
-	req = mux.SetURLVars(req, map[string]string{"id": resID})
-	rec := httptest.NewRecorder()
-
-	h.DeleteMeshSyncResource(rec, req, nil, nil, provider)
-
-	if rec.Code != http.StatusOK {
-		t.Fatalf("expected status 200, got %d (body=%q)", rec.Code, rec.Body.String())
-	}
-
-	for name, table := range map[string]interface{}{
-		"resource":           &model.KubernetesResource{},
-		"object meta":        &model.KubernetesResourceObjectMeta{},
-		"spec":               &model.KubernetesResourceSpec{},
-		"status":             &model.KubernetesResourceStatus{},
-		"labels/annotations": &model.KubernetesKeyValue{},
+	for _, tc := range []struct {
+		name         string
+		parentExists bool
+		wantStatus   int
+	}{
+		{name: "existing resource", parentExists: true, wantStatus: http.StatusOK},
+		{name: "orphaned child rows", wantStatus: http.StatusNotFound},
 	} {
-		var n int64
-		if err := db.Model(table).Where("id = ?", resID).Count(&n).Error; err != nil {
-			t.Fatalf("counting %s rows: %v", name, err)
-		}
-		if n != 0 {
-			t.Errorf("%s rows left after delete: got %d, want 0", name, n)
-		}
+		t.Run(tc.name, func(t *testing.T) {
+			h, provider, db := newMeshSyncTestFixture(t)
+
+			resID := base64.StdEncoding.EncodeToString([]byte("test-cluster.Pod.v1.default.web"))
+			rows := []interface{}{
+				&model.KubernetesResourceObjectMeta{ID: resID, Name: "web", UID: resID},
+				&model.KubernetesResourceSpec{ID: resID, Attribute: `{"containers":[]}`},
+				&model.KubernetesResourceStatus{ID: resID, Attribute: `{"phase":"Running"}`},
+				&model.KubernetesKeyValue{ID: resID, UniqueID: resID + "-label", Kind: model.KindLabel, Key: "app", Value: "web"},
+				&model.KubernetesKeyValue{ID: resID, UniqueID: resID + "-annotation", Kind: model.KindAnnotation, Key: "owner", Value: "team-a"},
+			}
+			for _, row := range rows {
+				if err := db.Create(row).Error; err != nil {
+					t.Fatalf("failed to seed %T: %v", row, err)
+				}
+			}
+			if tc.parentExists {
+				if err := db.Table("kubernetes_resources").Create(&model.KubernetesResource{ID: resID, ClusterID: "test-cluster"}).Error; err != nil {
+					t.Fatalf("failed to seed resource: %v", err)
+				}
+			}
+
+			req := httptest.NewRequest(http.MethodDelete, "/api/system/meshsync/resources/"+resID, nil)
+			req = mux.SetURLVars(req, map[string]string{"id": resID})
+			rec := httptest.NewRecorder()
+
+			h.DeleteMeshSyncResource(rec, req, nil, nil, provider)
+
+			if rec.Code != tc.wantStatus {
+				t.Fatalf("DELETE status = %d, want %d (body=%q)", rec.Code, tc.wantStatus, rec.Body.String())
+			}
+
+			for table, orphanedRows := range map[any]int64{
+				&model.KubernetesResource{}:           0,
+				&model.KubernetesResourceObjectMeta{}: 1,
+				&model.KubernetesResourceSpec{}:       1,
+				&model.KubernetesResourceStatus{}:     1,
+				&model.KubernetesKeyValue{}:           2,
+			} {
+				var count int64
+				if err := db.Model(table).Where("id = ?", resID).Count(&count).Error; err != nil {
+					t.Fatalf("counting %T rows: %v", table, err)
+				}
+				want := orphanedRows
+				if tc.parentExists {
+					want = 0
+				}
+				if count != want {
+					t.Errorf("%T rows after DELETE = %d, want %d", table, count, want)
+				}
+			}
+		})
 	}
 }

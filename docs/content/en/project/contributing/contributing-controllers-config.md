@@ -181,12 +181,16 @@ refuses on it rather than handing Helm a version the repository does not
 publish, which would surface as an opaque chart-not-found error instead.
 
 **Every install path** means exactly that, and it is enforced by a single
-function rather than by convention. `operatorInstallTarget` is the one guard, and
-there are exactly three callers of `Deploy` on an operator handler in the whole
-server - the FSM's `DeployUndeployedOperators`, the user-initiated
+function rather than by convention. `operatorInstallTargetFor` is the one
+guard (with `operatorInstallTarget` delegating to it by context ID), and there
+are exactly three callers of `Deploy` on an operator handler in the whole server
+- the FSM's `DeployUndeployedOperators`, the user-initiated
 `SetOperatorDeployment`, and `ReconcileOperatorChartVersion` - all three of which
-go through it. None can drift into installing an unpublishable version while the
-others refuse it. `ReconcileOperatorChartVersion` was the last one to reach
+go through it. It checks `attachedControllerHandlerFor` against `k8sctx`'s
+identity (context ID, server URL, and server ID) as well as the chart error, so
+none can install onto a mismatched cluster or with an unpublishable version
+while the others refuse it. `ReconcileOperatorChartVersion` was the last one to
+reach
 `Deploy` by reading the handler out of the map directly; it was guarded only
 incidentally, because `AddCtxControllerHandlers` happens to write
 `lastOperatorError` and `operatorChartError` together, and five other writers of
@@ -219,10 +223,14 @@ because they always run straight after a fresh `AddCtxControllerHandlers`, and
 physically sits, and it has to stay there. `AddCtxControllerHandlers` clears
 `lastOperatorError` at the top but clears `operatorChartError` on the success
 path, beside the handler built from the resolved config. Both of its early
-returns - an unreadable kubeconfig and a failed Kubernetes client - leave the
-*previously attached* operator handler in place so the operator card keeps
-reporting status, and that handler still carries whatever chart version it was
-built with. Clearing the refusal at the top therefore produced the one state the
+returns - an unreadable kubeconfig and a failed Kubernetes client - call
+`clearForeignControllerHandlers`, which clears stale handlers (along with
+`attachedOperatorChartVersion`, `ctxControllerIdentity`, and operator status)
+when the new context belongs to a different cluster or context, and leaves the
+*previously attached* operator handler in place only for the same
+cluster/context so the operator card keeps reporting status. That preserved
+handler still carries whatever chart version it was built with. Clearing the
+refusal at the top therefore produced the one state the
 install guard cannot see: a stale handler holding an unresolved version with
 `GetOperatorChartError()` reading nil, which the very next
 `DeployUndeployedOperators` in an FSM chain would hand to Helm. Do not move that
@@ -238,10 +246,12 @@ motivates not refusing, `Undeploy` fails at chart download, the operator stays
 on the cluster, and the user gets a Helm error. A removal path that does not
 need the archive would have to come from meshkit.
 
-A missing `MesheryOperator` handler - which means only that the kubeconfig or
-the Kubernetes client failed - is reported through `ErrOperatorHandlerNotAttached`
-rather than passed over in silence, so a lifecycle request that did nothing does
-not read to the user as one that succeeded. Two things bound that report:
+A missing `MesheryOperator` handler - from a failed kubeconfig/Kubernetes
+client, a cluster-move detach, or an identity mismatch refused by
+`attachedControllerHandlerFor` - is reported through
+`ErrOperatorHandlerNotAttached` rather than passed over in silence, so a
+lifecycle request that did nothing does not read to the user as one that
+succeeded. Two things bound that report:
 
 - The context identifier is threaded in from the call site (every one has the
   `K8sContext`); the helper stores none of its own. The same holds for an
@@ -312,7 +322,29 @@ release. The cluster-scoped rules live in `server/models/operator_cluster_lifecy
   records those departed keys in `OperatorTracker.departed` so a `claimOperator`
   call from an older pre-refresh snapshot cannot re-add them until a refresh
   reaches those keys again or `ReleaseOperator` clears the record via
-  `forgetDeparted` on detach.
+  `forgetDeparted` on detach. When `applyClusterMoveLocked` detects a cluster
+  move, `RefreshK8sContext` and `DiscoverAction.Execute` also call
+  `RemoveCtxControllerHandler` while holding `setupLock` (acquiring `ctrlMu`
+  followed by the leaf `ownershipMu`, no I/O) before calling `stopMeshSyncHandler` after releasing the lock, so
+  neither status probes nor operator actions can target the previous cluster.
+  `RemoveCtxControllerHandler` skips removal when the attached controller
+  handlers belong to a different context ID. `RemoveMeshSyncDataHandler` checks
+  the attached handler, pending retired redrive, and live pending
+  `brokerStartupRetry` ownership independently, so a mismatch on one resource
+  does not block cleanup of the other when it belongs to the calling context
+  (while still preserving `brokerStartupRetry` and `brokerPortForward` when no
+  handler is attached and the queued redrive or live retry belongs to a
+  different context). On a same-cluster
+  credential rotation that changes the credential-derived context ID
+  (`K8sContextGenerateID`), `RefreshK8sContext` calls `RebindContextID` while
+  holding `setupLock` (under the leaf `ownershipMu`, no I/O) only when the
+  machine is connected (`!m.disconnected`) to transfer
+  ownership of retained handlers, any pending retired redrive, the supervised
+  `brokerTarget`, any in-flight controller attach context ID
+  (`inFlightControllerContextID`), any in-flight MeshSync attach context ID, and
+  any pending `brokerStartupRetry` context ID to the new context ID. Skipping
+  the rebind while disconnected preserves cleanup ownership for a queued
+  disconnect holding the previous context ID.
 - **The only uninstall is `SetOperatorDeployment(ot, k8sctx, false)`**, reached
   from the GraphQL `changeOperatorStatus` mutation. It reports its blast radius:
   when other connections on this server hold a claim on the cluster, it emits a
@@ -460,6 +492,23 @@ rules govern it:
   resource and the Secret: it needs no watch RBAC, holds no watch stream per
   remote cluster, and costs API calls only while the connection is already
   broken.
+- **A broker that is not ready is waited for within the connection.** When the
+  first attach finds the `meshery-nats-auth` token missing, finds neither a
+  published broker endpoint nor a managed port-forward, or sees its data handler
+  fail to start (which closes that broker connection), it keeps one startup retry
+  (`brokerStartupRetry`, `server/models/broker_supervisor.go`) that rereads the
+  token and endpoint outside the connection locks on each recheck. The problem
+  is reported once per retry, not on every recheck. It attaches
+  once both the token and a route to the broker are available, using the latest
+  inputs of the same live session. The retry stops when its lifecycle ends, a new
+  session starts, the deployment mode changes, the connection is removed, or an
+  attachment fails with a terminal error. A new lifecycle for the attached
+  context that arrives while the token is still missing stops the pending retry
+  and starts its own, so MeshSync attaches once under that lifecycle with its
+  own provider token; a call refused by the currently attached controller
+  handlers leaves the live retry intact instead (stopping the foreign retry only
+  if the context is concurrently admitted and re-enters retry wait). A stale
+  token read that finishes after teardown is discarded.
 
 ## What each deployment mode can apply
 
@@ -486,7 +535,8 @@ by it - the per-connection editor renders a setting the effective mode cannot
 apply as inert, marks it **Not applied**, and says why in the form body rather
 than in a tooltip. Values already stored for such a setting are kept and shown
 as dormant with a control to clear them; they become live again if the
-connection moves to `operator` mode.
+connection moves to `operator` mode, because `setMeshsyncMode` applies the
+resolved configuration after it has switched the connection to `operator`.
 
 The server-wide defaults editor annotates instead of disabling: its mode is only
 what *inheriting* connections get, and a connection that overrides the mode to
@@ -517,8 +567,26 @@ these env names, args, or the restart annotation, so ownership stays disjoint.
 
 Absent custom resources or Deployment (operator not deployed yet, embedded-mode
 cluster) are **skipped and reported** in `ControllersConfigApplyResult.Skipped`,
-not treated as errors: the configuration re-applies when the connection
-reconnects.
+not treated as errors. When a skipped target has settings waiting for it,
+`Pending` is also set and `MachineCtx.ApplyControllersConfig` keeps retrying in
+the background until Meshery Operator has created the target and the settings
+are applied. It also starts when the saved settings could not be read, unless
+the connection disconnected or left operator mode while that read ran. Each
+connection has at most one such retry. It ends when a newer apply is about to
+write to the cluster, when the deployment mode changes, when the connection is
+disconnected or deleted, or after an hour. After that the settings are applied on
+the next save or reconnect. An apply that fails before it writes leaves a pending
+retry running, which reads the newest settings anyway.
+
+Applies for one connection run one after another, and each one reads the saved
+settings when its turn comes. The retry reads them again for every attempt. The
+settings saved last are therefore the ones that stay on the cluster, also when a
+connect or a mode switch started before that save. The caller's `prepare` step
+reconciles a changed `operator.version` from those same settings, in the same
+turn and under the apply lock, and only while the session that started the apply
+is still the current one; the background retry does not reconcile it. An apply
+that is still waiting when the connection is disconnected or leaves operator mode
+is skipped.
 
 ## Non-layered settings that govern the same components
 
@@ -609,8 +677,11 @@ failed attachment). `reconcileMeshsyncDeploymentMode` callers
 (`setMeshsyncDeploymentModeAction`, `UpdateConnectionControllersConfig`, and
 `reconcileInheritedDeploymentMode`) suppress their mode-changed event when
 reconciliation is skipped (or fails) and defer reconciliation to the next
-connect. Operator-mode `ApplyControllersConfigToCluster` runs
-outside that lifecycle lock because it can take up to two minutes. The handler
+connect. Operator-mode `MachineCtx.ApplyControllersConfig` runs
+outside that lifecycle lock because it can take up to two minutes; the
+two-minute limit covers only the cluster write. It starts after the apply has
+had its turn, read the saved settings, prepared the cluster and stopped the old
+retry. The handler
 checks `IsDisconnected` before starting the apply, but a disconnect can race
 after that check, so an in-flight cluster apply may still complete after
 disconnect. Its success event is published only if a subsequent
@@ -663,8 +734,11 @@ Unit coverage that exists today:
   the outage clock resetting on reconnect, a removed handler ending its
   supervisor, the real ticker driving a rebuild, a failed rebuild keeping the
   old handler and retrying, the live `IsConnected()` check deciding whether to
-  accept or roll back a replacement after re-acquiring `meshsyncMutex`, and a
-  handler that fails to start closing its broker connection.
+  accept or roll back a replacement after re-acquiring `meshsyncMutex`, a
+  handler that fails to start closing its broker connection, and the startup
+  token wait (`TestBrokerStartup*`): attaching once the token appears,
+  a replacement lifecycle taking over, the stop conditions, and a mode change
+  not blocked by a pending token or endpoint read.
 - `server/models/operator_chart_version_test.go` - `operator.version` selecting
   the operator Helm chart version, the layering it resolves through, and the
   cases where a chart-version reconcile must not touch the cluster.
@@ -753,7 +827,15 @@ Unit coverage that exists today:
   in progress can finish after disconnect without publishing its success event.
   The tests also exercise context snapshots under concurrent refreshes.
 - `server/handlers/connection_action_handler_test.go` - `setMeshsyncMode`
-  event suppression when redeploy fails or the connection is disconnected.
+  event suppression when redeploy fails or the connection is disconnected, and
+  applying the saved settings after a switch to `operator`.
+- `server/machines/kubernetes/controllers_config_test.go` - the retry for a
+  missing target or a failed settings read: it applies once the target exists,
+  starts even when another target failed, keeps a pending one on a failed read,
+  newer settings replace it, and it stops on disconnect, a mode change, or its
+  time limit. Also the order of overlapping applies, skipping
+  the ones that waited past a disconnect or a mode change, and the prepare step
+  reconciling the chart version only when the settings changed.
 
 End-to-end coverage lives in `ui/tests/e2e/controllers-config.spec.ts`, keyed to
 the **Operator, MeshSync & Broker Settings** Test Plan Test Group via the Allure

@@ -2,6 +2,7 @@ package machines
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sync"
 	"time"
@@ -23,6 +24,7 @@ const (
 	Delete     EventType = "delete"
 	NoOp       EventType = "noop"
 	Exit       EventType = "exit"
+	Halt       EventType = "halt"
 
 	DISCOVERED   StateType = "discovered"
 	REGISTERED   StateType = "registered"
@@ -232,6 +234,57 @@ var discoveryManagedStatuses = []connections.ConnectionStatus{
 	connections.NOTFOUND,
 }
 
+// ErrAutoRegistrationSkipped reports that a background auto-registration
+// Register/Connect was not applied because the stored status left the
+// managed set (for example the user deleted the connection) before the
+// conditional write-back. Callers must not run success effects (deleting
+// the MeshSync resource, publishing "Auto Registered") for it. A
+// background Discovery that is skipped this way still reports no event
+// and no error, as before.
+var ErrAutoRegistrationSkipped = errors.New("auto-registration skipped: stored connection status is no longer managed")
+
+// autoRegisterManagedStatuses are the stored statuses a background
+// auto-registration Register/Connect may move a connection out of: every
+// status except deleted, including the empty status an explicit
+// re-creation with an omitted status stores. Rediscovery reconnecting a disconnected or
+// ignored connection keeps working as before, but a delete landing
+// between the auto-registration precheck and this write-back (status
+// "deleted" from the Connections table, deleted_at unset) must not be
+// overwritten back to registered/connected.
+var autoRegisterManagedStatuses = []connections.ConnectionStatus{
+	"",
+	connections.DISCOVERED,
+	connections.REGISTERED,
+	connections.CONNECTED,
+	connections.IGNORED,
+	connections.MAINTENANCE,
+	connections.DISCONNECTED,
+	connections.NOTFOUND,
+}
+
+type autoRegistrationCtxKey struct{}
+
+// WithAutoRegistration marks ctx as background auto-registration
+// (rediscovery), so its Register/Connect write-back is conditional on
+// the stored status not having become deleted in the meantime. A
+// user-initiated Connect carries no mark and keeps the unconditional
+// write, so explicit reactivation still works.
+func WithAutoRegistration(ctx context.Context) context.Context {
+	return context.WithValue(ctx, autoRegistrationCtxKey{}, true)
+}
+
+func isAutoRegistration(ctx context.Context) bool {
+	marked, _ := ctx.Value(autoRegistrationCtxKey{}).(bool)
+	return marked
+}
+
+type backgroundDiscoveryCtxKey struct{}
+
+func IsBackgroundDiscovery(ctx context.Context) bool {
+	isDiscovery, _ := ctx.Value(backgroundDiscoveryCtxKey{}).(bool)
+	return isDiscovery
+}
+
 // SendEvent returns events.Event and error. The func invoking SendEvent should handle the error and publish the event.
 // Wherever possible use the userID and systemID from context as the events can be created from other comps or actors and not only user actors.
 // In cases when the event is received as part of some other event and not explicitly created by an actor, use the userID and systemID of the actor who initially invoked the machine.
@@ -254,6 +307,7 @@ func (sm *StateMachine) SendEvent(ctx context.Context, eventType EventType, payl
 	// Actions can replace eventType. Keep the caller's event for the status
 	// update and for failure de-duplication on background Discovery.
 	originalEventType := eventType
+	ctx = context.WithValue(ctx, backgroundDiscoveryCtxKey{}, originalEventType == Discovery)
 
 	// failureErr and failureEvent capture the FIRST genuine failure inside the
 	// transition loop, together with the Error event built for it. Two sources:
@@ -301,7 +355,7 @@ func (sm *StateMachine) SendEvent(ctx context.Context, eventType EventType, payl
 	initialState := sm.CurrentState
 	initialPreviousState := sm.PreviousState
 
-	for eventType != NoOp && eventType != Exit {
+	for eventType != NoOp && eventType != Exit && eventType != Halt {
 		nextState, err := sm.getNextState(eventType)
 		if err != nil {
 			sm.Log.Error(err)
@@ -388,10 +442,13 @@ func (sm *StateMachine) SendEvent(ctx context.Context, eventType EventType, payl
 					failureErr = err
 					failureEvent = event
 				}
-				if eventType == NoOp {
+				if eventType == NoOp || eventType == Halt {
 					haltedWithoutTransition = true
 					break
 				}
+			} else if eventType == Halt {
+				haltedWithoutTransition = true
+				break
 			} else {
 				eventType, event, err = state.Action.Execute(ctx, sm.Context, payload)
 
@@ -403,17 +460,30 @@ func (sm *StateMachine) SendEvent(ctx context.Context, eventType EventType, payl
 						failureErr = err
 						failureEvent = event
 					}
-					if eventType == NoOp {
+					if eventType == NoOp || eventType == Halt {
 						haltedWithoutTransition = true
 						break
 					}
 
+				} else if eventType == Halt {
+					haltedWithoutTransition = true
+					break
 				}
 			}
 		}
 
 		sm.PreviousState = sm.CurrentState
 		sm.CurrentState = nextState
+	}
+
+	// When an action halts with NoOp+err (or ExecuteOnExit fails) after earlier
+	// hops in the same send already moved CurrentState (for example
+	// InitialState -> DISCOVERED -> REGISTERED before ConnectAction fails its
+	// precheck), roll back to initialState/initialPreviousState so the machine is
+	// not stranded in an intermediate state lacking follow-up edges like Disconnect.
+	if haltedWithoutTransition {
+		sm.CurrentState = initialState
+		sm.PreviousState = initialPreviousState
 	}
 
 	// statusChanged tracks whether this send actually moves the persisted
@@ -497,8 +567,12 @@ func (sm *StateMachine) SendEvent(ctx context.Context, eventType EventType, payl
 		// (issue #23248). Other events keep the existing unconditional
 		// write: a user-initiated action must always be able to move the
 		// connection it was asked to move.
-		if originalEventType == Discovery {
-			applied, updated, uerr := sm.Provider.UpdateConnectionStatusIf(token, sm.ID, discoveryManagedStatuses, connections.ConnectionStatus(targetState))
+		if originalEventType == Discovery || (isAutoRegistration(ctx) && (originalEventType == Register || originalEventType == Connect)) {
+			managedStatuses := discoveryManagedStatuses
+			if originalEventType != Discovery {
+				managedStatuses = autoRegisterManagedStatuses
+			}
+			applied, updated, uerr := sm.Provider.UpdateConnectionStatusIf(token, sm.ID, managedStatuses, connections.ConnectionStatus(targetState))
 			if uerr != nil {
 				// An update error can be an ambiguous write (e.g. the
 				// database write succeeded, but a post-write read-back or
@@ -522,6 +596,9 @@ func (sm *StateMachine) SendEvent(ctx context.Context, eventType EventType, payl
 				// built for a connection this send did not move and the
 				// reporting path drops a nil event.
 				rollback()
+				if originalEventType != Discovery {
+					return nil, ErrAutoRegistrationSkipped
+				}
 				return nil, nil
 			} else {
 				connection = updated
@@ -608,6 +685,13 @@ func (sm *StateMachine) SendEvent(ctx context.Context, eventType EventType, payl
 			}
 		}
 		return failureEvent, failureErr
+	}
+
+	// A clean Halt returned by an action aborted the transition before
+	// advancing, so return nothing rather than synthesizing a state-change
+	// confirmation event.
+	if haltedWithoutTransition {
+		return nil, nil
 	}
 
 	// The action func only emits event when an error occurs.

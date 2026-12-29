@@ -64,4 +64,24 @@ func TestTokenFileMeshKitErrorsUnwrapAndCode(t *testing.T) {
 		assert.Contains(t, err.Error(), "0x1200a9")
 		assert.Contains(t, err.Error(), "0x1f01ff")
 	})
+
+	t.Run("ErrGenerateModelDocs", func(t *testing.T) {
+		err := ErrGenerateModelDocs("creating model directory", "/docs/models/aws", nativeErr)
+		assert.Equal(t, ErrGenerateModelDocsCode, errors.GetCode(err))
+		assert.True(t, stdErrors.Is(err, nativeErr), "errors.Is must identify the underlying native error")
+		assert.Contains(t, err.Error(), "creating model directory")
+		assert.Contains(t, err.Error(), "/docs/models/aws")
+	})
+}
+
+// system login, dashboard and logs show these two errors together when the
+// server is down. MeshKit joins the parts with "." and no space.
+func TestServerNotRunningErrorsAreSpaced(t *testing.T) {
+	notRunning := ErrMesheryServerNotRunning("kubernetes")
+	assert.Equal(t, "Meshery Server is not running or is unreachable. Docker or Kubernetes environment is not ready. Network connectivity issues", errors.GetCause(notRunning))
+	assert.Equal(t, "Start Meshery Server with `mesheryctl system start`. Verify system readiness with `mesheryctl system check --preflight`. Check your network connection and firewall settings", errors.GetRemedy(notRunning))
+
+	checkStatus := ErrMesheryCheckRunningStatus(notRunning)
+	assert.Equal(t, "You are not on correct context. Meshery is not reachable. There might be some issue with your Docker or Kubernetes environment", errors.GetCause(checkStatus))
+	assert.Equal(t, "Please ensure Meshery is installed. Validate that you are in the correct context", errors.GetRemedy(checkStatus))
 }

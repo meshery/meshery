@@ -19,7 +19,6 @@ import (
 
 var (
 	configuration      *config.MesheryCtlConfig
-	tempCntxt          = "local"
 	tokenNameLocation  = map[string]string{} //maps each token name to its specified location
 	writeContextConfig = viper.WriteConfig
 )
@@ -520,9 +519,9 @@ func init() {
 	createContextCmd.Flags().StringVarP(&contextCreateFlags.Platform, "platform", "p", "", "Platform to deploy Meshery (docker or kubernetes)")
 	createContextCmd.Flags().StringVar(&contextCreateFlags.Provider, "provider", "", "Provider to use with the Meshery server (run 'mesheryctl system provider list' to see options)")
 	deleteContextCmd.Flags().StringVarP(&contextDeleteFlags.Set, "set", "s", "", "New context to deploy Meshery")
+	// view intentionally defines its own --context flag to select the context to inspect; the inherited flag switches the active context.
 	viewContextCmd.Flags().StringVarP(&contextViewFlags.Context, "context", "c", "", "Show config for the context")
 	viewContextCmd.Flags().BoolVar(&contextViewFlags.All, "all", false, "Show configs for all of the context")
-	ContextCmd.PersistentFlags().StringVarP(&tempCntxt, "context", "c", "", "(optional) temporarily change the current context.")
 	ContextCmd.AddCommand(availableSubcommands...)
 }
 

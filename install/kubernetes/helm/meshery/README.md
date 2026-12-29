@@ -28,6 +28,39 @@ When `meshery-cilium.enabled` is `true`, the adapter uses `meshery-server` by de
 2. `meshery-cilium.serviceAccount.name` selects a named account. With creation disabled, the account must already exist.
 3. `meshery-cilium.serviceAccount.create=true` creates the account using the configured name or, when no name is set, the adapter's full name.
 
+## Persistence
+
+By default the Meshery Server database lives only inside the pod. Set `persistence.enabled=true` to keep it in a PersistentVolumeClaim, so that environments, workspaces, credentials, performance results and events saved with the Local provider survive pod replacement. Designs, filters and connections are still dropped each time the Server shuts down gracefully ([#24601](https://github.com/meshery/meshery/issues/24601)).
+
+```console
+helm install meshery meshery/meshery --namespace meshery --create-namespace --set persistence.enabled=true
+```
+
+- A new install needs no extra flag. For a release that was installed with Helm v4, turning persistence on later needs `--server-side=false` once. Without it the upgrade fails with:
+
+  ```
+  spec.strategy.rollingUpdate: Forbidden: may not be specified when strategy `type` is 'Recreate'
+  ```
+
+  ```console
+  helm upgrade meshery meshery/meshery --namespace meshery --reuse-values --set persistence.enabled=true --server-side=false
+  ```
+
+  If your tool cannot pass that flag, run this first and then upgrade as usual:
+
+  ```console
+  kubectl patch deployment meshery --namespace meshery --type merge --patch '{"spec":{"strategy":{"type":"Recreate","rollingUpdate":null}}}'
+  ```
+
+  Helm v3 does not have the flag and does not need it.
+- Upgrades that pass `-f` or `--set` also need `--reuse-values`, or your own values file. Otherwise Helm goes back to the default and turns persistence off.
+- Upgrade with Helm, not `mesheryctl`. `mesheryctl system update`, and `mesheryctl system start` after a stop, deploy Meshery without the claim.
+- Only one replica is supported, and upgrades cause a short downtime because the old pod stops before the new one starts (`Recreate`).
+- The chart adds a required pod anti-affinity term to your `affinity`, so a replacement pod does not start on the same node until the old one is gone. Storage that several nodes can mount at once, such as NFS, can still let two Servers on different nodes share the database after a pod is deleted. On such storage, restart with `kubectl rollout restart deployment/meshery --namespace meshery` instead of deleting the pod.
+- The volume is mounted at the folder the Server keeps its database in: `env.USER_DATA_FOLDER` when set, otherwise `/home/appuser/.meshery/config`.
+- The chart sets the pod's `fsGroup` to `1000`, the group of the image's `appuser`, unless you set `podSecurityContext.fsGroup`.
+- `helm uninstall` keeps the claim, **including stored credentials**. To use it again, reinstall with the same release name, namespace and values. To delete the data, run `kubectl delete pvc meshery-config --namespace meshery` after uninstalling.
+
 ## Values
 
 | Key                                             | Type | Default                                                                                                                                                                                               | Description |
@@ -78,6 +111,11 @@ When `meshery-cilium.enabled` is `true`, the adapter uses `meshery-server` by de
 | metadata.namespace                              | string | `"meshery"`                                                                                                                                                                                           |  |
 | nameOverride                                    | string | `""`                                                                                                                                                                                                  |  |
 | nodeSelector                                    | object | `{}`                                                                                                                                                                                                  |  |
+| persistence.accessModes                         | list | `["ReadWriteOnce"]`                                                                                                                                                                                   | Access modes of the created claim. |
+| persistence.enabled                             | bool | `false`                                                                                                                                                                                               | Store the Meshery Server database in a PersistentVolumeClaim. |
+| persistence.existingClaim                       | string | `""`                                                                                                                                                                                                  | Use this existing PersistentVolumeClaim in the release namespace instead of creating one. |
+| persistence.size                                | string | `"5Gi"`                                                                                                                                                                                               | Requested size of the created claim. |
+| persistence.storageClass                        | string | `""`                                                                                                                                                                                                  | StorageClass of the created claim. Empty uses the cluster's default. |
 | podSecurityContext                              | object | `{}`                                                                                                                                                                                                  |  |
 | probe.livenessProbe.enabled                     | bool | `false`                                                                                                                                                                                               |  |
 | probe.readinessProbe.enabled                    | bool | `false`                                                                                                                                                                                               |  |

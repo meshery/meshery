@@ -15,6 +15,7 @@ const {
   notifySpy,
   fetchControlPlanesSpy,
   performanceFormSpy,
+  savePerformanceProfileSpy,
   USER_PREF_RESULT,
   REDUX_STATE,
 } = vi.hoisted(() => ({
@@ -23,6 +24,7 @@ const {
   notifySpy: vi.fn(),
   fetchControlPlanesSpy: vi.fn(() => ({ subscribe: vi.fn() })),
   performanceFormSpy: vi.fn(),
+  savePerformanceProfileSpy: vi.fn(),
   USER_PREF_RESULT: { data: {}, isSuccess: true },
   REDUX_STATE: {
     ui: {
@@ -56,7 +58,7 @@ vi.mock('@/rtk-query/user', () => ({
 }));
 
 vi.mock('@/rtk-query/performance-profile', () => ({
-  useSavePerformanceProfileMutation: () => [vi.fn()],
+  useSavePerformanceProfileMutation: () => [savePerformanceProfileSpy],
 }));
 
 vi.mock('@/api/meshmodel', () => ({
@@ -94,6 +96,9 @@ vi.mock('./PerformanceFormActions', () => ({
         onClick={props.onRunTest}
       >
         Run Test
+      </button>
+      <button data-testid="save-profile-btn" onClick={props.onSaveProfile}>
+        Save Profile
       </button>
       {props.hasTestResult ? (
         <button data-testid="show-results-btn" onClick={props.onShowResults}>
@@ -154,6 +159,7 @@ describe('MesheryPerformanceComponent permission and query skipping', () => {
     fetchControlPlanesSpy.mockReset();
     fetchControlPlanesSpy.mockReturnValue({ subscribe: vi.fn() });
     performanceFormSpy.mockClear();
+    savePerformanceProfileSpy.mockReset();
     vi.mocked(getMeshModels).mockClear();
     vi.mocked(getMeshModels).mockResolvedValue({ models: [] });
     eventSources.length = 0;
@@ -188,7 +194,96 @@ describe('MesheryPerformanceComponent permission and query skipping', () => {
     expect(fetchControlPlanesSpy).not.toHaveBeenCalled();
   });
 
-  it('accumulates every success event from a run and finalizes silently when the stream ends', async () => {
+  it.each(['abcm', 'xs', '0s', '30', '1.5m', '1h30m'])(
+    'refuses to run the duration %s and keeps the form open',
+    async (duration) => {
+      const closeModal = vi.fn();
+      render(
+        <MesheryPerformanceComponent
+          url="https://example.com"
+          performanceProfileID="profile-1"
+          t={duration}
+          closeModal={closeModal}
+          runTestOnMount
+        />,
+      );
+
+      await waitFor(() =>
+        expect(performanceFormSpy).toHaveBeenLastCalledWith(
+          expect.objectContaining({ tError: 'error-autocomplete-value' }),
+        ),
+      );
+      expect(eventSources).toHaveLength(0);
+      expect(closeModal).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each(['90s', '5M', '2h'])('runs the duration %s', async (duration) => {
+    render(
+      <MesheryPerformanceComponent
+        url="https://example.com"
+        performanceProfileID="profile-1"
+        t={duration}
+        runTestOnMount
+      />,
+    );
+
+    await waitFor(() => expect(eventSources).toHaveLength(1));
+  });
+
+  it('does not save a profile with an invalid duration', () => {
+    render(
+      <MesheryPerformanceComponent
+        url="https://example.com"
+        performanceProfileID="profile-1"
+        t="abcm"
+      />,
+    );
+
+    fireEvent.click(screen.getByTestId('save-profile-btn'));
+
+    expect(savePerformanceProfileSpy).not.toHaveBeenCalled();
+    expect(performanceFormSpy).toHaveBeenLastCalledWith(
+      expect.objectContaining({ tError: 'error-autocomplete-value' }),
+    );
+  });
+
+  it('clears the duration error once the duration is edited', async () => {
+    render(
+      <MesheryPerformanceComponent
+        url="https://example.com"
+        performanceProfileID="profile-1"
+        t="abcm"
+      />,
+    );
+
+    fireEvent.click(screen.getByTestId('save-profile-btn'));
+    expect(performanceFormSpy).toHaveBeenLastCalledWith(
+      expect.objectContaining({ tError: 'error-autocomplete-value' }),
+    );
+
+    act(() => {
+      performanceFormSpy.mock.lastCall[0].handleInputDurationChange(null, '90s');
+    });
+    expect(performanceFormSpy).toHaveBeenLastCalledWith(expect.objectContaining({ tError: '' }));
+  });
+
+  it('saves a profile with a valid duration', () => {
+    savePerformanceProfileSpy.mockReturnValue({ unwrap: () => new Promise(() => {}) });
+    render(
+      <MesheryPerformanceComponent
+        url="https://example.com"
+        performanceProfileID="profile-1"
+        t="90s"
+      />,
+    );
+
+    fireEvent.click(screen.getByTestId('save-profile-btn'));
+
+    expect(savePerformanceProfileSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it('accumulates every success event from a run and opens them together on complete', async () => {
     render(
       <MesheryPerformanceComponent
         url="https://example.com"
@@ -212,7 +307,7 @@ describe('MesheryPerformanceComponent permission and query skipping', () => {
         }),
       );
     });
-    expect(screen.getByTestId('performance-results').getAttribute('data-result-ids')).toBe('res-1');
+    expect(screen.queryByTestId('performance-results')).toBeNull();
     expect(stream.close).not.toHaveBeenCalled();
 
     act(() => {
@@ -224,20 +319,21 @@ describe('MesheryPerformanceComponent permission and query skipping', () => {
         }),
       );
     });
-    expect(screen.getByTestId('performance-results').getAttribute('data-result-ids')).toBe(
-      'res-1,res-2',
-    );
+    expect(screen.queryByTestId('performance-results')).toBeNull();
     expect(stream.close).not.toHaveBeenCalled();
 
     act(() => {
-      stream.onerror?.(new Event('error'));
+      stream.onmessage?.({ data: JSON.stringify({ status: 'complete' }) });
     });
     expect(stream.close).toHaveBeenCalled();
+    expect(screen.getByTestId('performance-results').getAttribute('data-result-ids')).toBe(
+      'res-1,res-2',
+    );
     const notifiedTypes = notifySpy.mock.calls.map(([arg]: any[]) => arg?.event_type?.type);
     expect(notifiedTypes).not.toContain('error');
   });
 
-  it('keeps stream open on post-success error, preserves Back navigation, and resets results on a second run', async () => {
+  it('keeps stream open on post-success error, announces results once, and resets them on a second run', async () => {
     render(
       <MesheryPerformanceComponent
         url="https://example.com"
@@ -262,9 +358,7 @@ describe('MesheryPerformanceComponent permission and query skipping', () => {
     act(() => {
       streamA.onmessage?.(makeSuccess('res-a1'));
     });
-    expect(screen.getByTestId('performance-results').getAttribute('data-result-ids')).toBe(
-      'res-a1',
-    );
+    expect(screen.queryByTestId('performance-results')).toBeNull();
 
     // In-band error after first success should notify error but keep stream open
     act(() => {
@@ -277,9 +371,6 @@ describe('MesheryPerformanceComponent permission and query skipping', () => {
       expect.objectContaining({ message: 'Load test did not run with msg: context B failed' }),
     );
 
-    // Clicking Back should keep user on the form even when context C succeeds
-    fireEvent.click(screen.getByTestId('results-back-btn'));
-    expect(screen.queryByTestId('performance-results')).toBeNull();
     expect(screen.getByTestId('run-test-btn').getAttribute('data-blocked')).toBe('true');
 
     const fetchNotifyCountBefore = notifySpy.mock.calls.filter(
@@ -297,9 +388,13 @@ describe('MesheryPerformanceComponent permission and query skipping', () => {
     expect(screen.getByTestId('run-test-btn').getAttribute('data-blocked')).toBe('true');
 
     act(() => {
-      streamA.onerror?.(new Event('error'));
+      streamA.onmessage?.({ data: JSON.stringify({ status: 'complete' }) });
     });
     expect(streamA.close).toHaveBeenCalled();
+    expect(screen.getByTestId('performance-results').getAttribute('data-result-ids')).toBe(
+      'res-a1,res-a3',
+    );
+    fireEvent.click(screen.getByTestId('results-back-btn'));
     expect(screen.getByTestId('run-test-btn').getAttribute('data-blocked')).toBe('false');
 
     // Starting run B without remounting should replace run A's results instead of appending
@@ -309,6 +404,7 @@ describe('MesheryPerformanceComponent permission and query skipping', () => {
 
     act(() => {
       streamB.onmessage?.(makeSuccess('res-b1'));
+      streamB.onmessage?.({ data: JSON.stringify({ status: 'complete' }) });
     });
     expect(screen.getByTestId('performance-results').getAttribute('data-result-ids')).toBe(
       'res-b1',
@@ -338,15 +434,13 @@ describe('MesheryPerformanceComponent permission and query skipping', () => {
           },
         }),
       });
+      streamA.onmessage?.({ data: JSON.stringify({ status: 'complete' }) });
     });
     expect(screen.getByTestId('performance-results').getAttribute('data-result-ids')).toBe(
       'res-a1',
     );
 
     fireEvent.click(screen.getByTestId('results-back-btn'));
-    act(() => {
-      streamA.onerror?.(new Event('error'));
-    });
     expect(screen.getByTestId('show-results-btn')).toBeInTheDocument();
 
     fireEvent.click(screen.getByTestId('run-test-btn'));
@@ -360,7 +454,7 @@ describe('MesheryPerformanceComponent permission and query skipping', () => {
       streamB.onmessage?.({
         data: JSON.stringify({ status: 'error', message: 'context A failed' }),
       });
-      streamB.onerror?.(new Event('error'));
+      streamB.onmessage?.({ data: JSON.stringify({ status: 'complete' }) });
     });
 
     expect(screen.queryByTestId('show-results-btn')).toBeNull();
@@ -401,6 +495,7 @@ describe('MesheryPerformanceComponent permission and query skipping', () => {
           },
         }),
       });
+      stream.onmessage?.({ data: JSON.stringify({ status: 'complete' }) });
     });
     expect(screen.getByTestId('performance-results').getAttribute('data-result-ids')).toBe('res-b');
   });
@@ -428,7 +523,7 @@ describe('MesheryPerformanceComponent permission and query skipping', () => {
     expect(screen.getByTestId('timer-dialog').getAttribute('data-open')).toBe('true');
 
     act(() => {
-      stream.onerror?.(new Event('error'));
+      stream.onmessage?.({ data: JSON.stringify({ status: 'complete' }) });
     });
 
     expect(stream.close).toHaveBeenCalled();
@@ -438,6 +533,38 @@ describe('MesheryPerformanceComponent permission and query skipping', () => {
       .filter(([arg]: any[]) => arg?.event_type?.type === 'error')
       .map(([arg]: any[]) => arg?.message);
     expect(errorMessages).toEqual(['Load test did not run with msg: context A failed']);
+  });
+
+  it('reports a disconnect before complete even after a result arrived', async () => {
+    render(
+      <MesheryPerformanceComponent
+        url="https://example.com"
+        performanceProfileID="profile-1"
+        runTestOnMount
+      />,
+    );
+
+    await waitFor(() => expect(eventSources).toHaveLength(1));
+    const stream = eventSources[0];
+
+    act(() => {
+      stream.onmessage?.({
+        data: JSON.stringify({
+          status: 'success',
+          result: { mesheryId: 'res-1', runnerResults: { URL: 'https://example.com' } },
+        }),
+      });
+      stream.onerror?.(new Event('error'));
+    });
+
+    expect(stream.close).toHaveBeenCalled();
+    expect(notifySpy).toHaveBeenCalledWith(
+      expect.objectContaining({
+        message: expect.stringContaining('Connection to the server got disconnected'),
+      }),
+    );
+    expect(screen.getByTestId('run-test-btn').getAttribute('data-blocked')).toBe('false');
+    expect(screen.getByTestId('show-results-btn')).toBeInTheDocument();
   });
 
   it('populates selectedMesh from control planes and meshModels from meshmodel API', async () => {

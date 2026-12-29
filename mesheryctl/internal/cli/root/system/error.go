@@ -16,6 +16,7 @@ package system
 
 import (
 	"fmt"
+	"net/url"
 	"strconv"
 	"strings"
 
@@ -92,6 +93,7 @@ const (
 	ErrOperatorPodsMissingCode            = "mesheryctl-1280"
 	ErrOperatorPodsUnreadyCode            = "mesheryctl-1281"
 	ErrMesheryEndpointUnreachableCode     = "mesheryctl-1291"
+	ErrLoginEndpointCode                  = "mesheryctl-1303"
 )
 
 var (
@@ -283,37 +285,46 @@ func ErrK8SQuery(err error) error {
 	return errors.New(ErrK8sQueryCode, errors.Alert, []string{"The Kubernetes cluster is not accessible."}, []string{err.Error(), "\nThe Kubernetes cluster is not accessible", " Please confirm that the token is valid", " See https://docs.meshery.io/installation/quick-start for additional instructions"}, []string{"Kubernetes cluster is unavailable and that the token is invalid"}, []string{"Please confirm that your cluster is available and that the token is valid. See https://docs.meshery.io/installation/quick-start for additional instructions"})
 }
 
+// The port-forward errors below put the cause in the first description part
+// and start later parts with a space: MeshKit joins parts with "." and no space.
+
 func ErrInitPortForward(err error) error {
-	return errors.New(
+	e := errors.New(
 		ErrInitPortForwardCode,
 		errors.Alert,
 		[]string{"Failed to initialize port-forward"},
-		[]string{err.Error(), "Failed to create new Port Forward instance"},
+		[]string{"Failed to create new Port Forward instance"},
 		[]string{"Connection not established"},
 		[]string{"Ensure you have a strong network connection"})
+	e.LongDescription[0] += ": " + err.Error()
+	return e
 }
 
 func ErrRunPortForward(err error) error {
-	return errors.New(
+	e := errors.New(
 		ErrRunPortForwardCode,
 		errors.Fatal,
 		[]string{"Failed to run port-forward"},
-		[]string{err.Error(), "Error running port-forward for Meshery"},
-		[]string{"Meshery pod is not in running phase", "mesheryctl can't connect to kubernetes with client-go"},
+		[]string{"Error running port-forward for Meshery"},
+		[]string{"Meshery pod is not in running phase", " mesheryctl can't connect to kubernetes with client-go"},
 		[]string{"Make sure Meshery pod exists and is in running state",
-			"Check if mesheryctl is connected to kubernetes with `mesheryctl system check`"},
+			" Check if mesheryctl is connected to kubernetes with `mesheryctl system check`"},
 	)
+	e.LongDescription[0] += ": " + err.Error()
+	return e
 }
 
 func ErrFailedGetEphemeralPort(err error) error {
-	return errors.New(
+	e := errors.New(
 		ErrFailedGetEphemeralPortCode,
 		errors.Fatal,
 		[]string{"Failed to get a free port"},
-		[]string{err.Error(), "Failed to start port-forwarding"},
+		[]string{"Failed to start port-forwarding"},
 		[]string{"Unable to provide a free port to connect to a kubernetes cluster"},
-		[]string{"Ensure your Meshery Server is running,", "Ensure mesheryctl is connected to kubernetes cluster with `mesheryctl system check`"},
+		[]string{"Ensure your Meshery Server is running", " Ensure mesheryctl is connected to kubernetes cluster with `mesheryctl system check`"},
 	)
+	e.LongDescription[0] += ": " + err.Error()
+	return e
 }
 
 func ErrCreatingDockerClient(err error) error {
@@ -564,6 +575,17 @@ func ErrInvalidComponent(component string) error {
 		[]string{"Verify the component name in your meshconfig context. Run `mesheryctl system context view` to check configured components."})
 }
 
+func ErrLoginEndpoint(err error, endpoint string) error {
+	return wrapMeshkitError(errors.New(
+		ErrLoginEndpointCode,
+		errors.Alert,
+		[]string{"Unable to reach Meshery Server"},
+		[]string{fmt.Sprintf("Unable to reach Meshery Server at %s: %v", redactEndpoint(endpoint), err)},
+		[]string{"Meshery Server is not running, the endpoint in the selected context is incorrect, or the TLS connection to it failed"},
+		[]string{"If the server is stopped, run `mesheryctl system start`. Verify the endpoint in the selected context and run `mesheryctl system check`"},
+	), err)
+}
+
 func ErrMesheryEndpointNotAccessible() error {
 	return errors.New(
 		ErrMesheryEndpointNotAccessibleCode,
@@ -795,4 +817,14 @@ func ErrMesheryEndpointUnreachable(detail string) error {
 		e.LongDescription = append(e.LongDescription, " "+detail)
 	}
 	return e
+}
+
+// redactEndpoint hides a password embedded in the endpoint URL, so it does not
+// appear in terminal output or logs.
+func redactEndpoint(endpoint string) string {
+	u, err := url.Parse(endpoint)
+	if err != nil {
+		return "<invalid endpoint>"
+	}
+	return u.Redacted()
 }

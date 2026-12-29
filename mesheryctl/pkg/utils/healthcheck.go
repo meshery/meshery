@@ -89,10 +89,13 @@ func getK8sVersion(versionString string) ([3]int, error) {
 // CheckKubectlVersion validates whether the installed kubectl version is
 // running a minimum kubectl version.
 func CheckKubectlVersion() error {
-	cmd := exec.Command("kubectl", "version")
+	// --client reads only the local binary. Without it kubectl also asks the cluster for
+	// its version and exits non-zero when the cluster is unreachable, after printing the
+	// client version.
+	cmd := exec.Command("kubectl", "version", "--client")
 	bytes, err := cmd.Output()
 	if err != nil {
-		return err
+		return fmt.Errorf("kubectl version --client: %w", err)
 	}
 
 	clientVersion := fmt.Sprintf("%s\n", bytes)
@@ -178,11 +181,11 @@ func IsMesheryRunningContext(ctx context.Context, currCtx *config.Context) (bool
 			if err != nil {
 				return false, ErrMesheryServerNotRunning(currPlatform)
 			}
-			containers, err := composeClient.Ps(ctx, DockerComposeFile)
+			running, err := composeClient.IsMesheryRunning(ctx, DockerComposeFile)
 			if err != nil {
 				return false, errors.Wrap(err, " required dependency, docker-compose, is not present or docker is not available. Please run `mesheryctl system check --preflight` to verify system readiness")
 			}
-			return ContainsMesheryContainer(containers), nil
+			return running, nil
 		}
 	case "kubernetes":
 		{
