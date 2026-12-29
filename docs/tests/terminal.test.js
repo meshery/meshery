@@ -26,7 +26,7 @@ for (const trigger of ['initial', 'scroll', 'touchmove']) {
         document.getElementById = () => container;
         const Terminal = vm.runInNewContext(source + '\nTermynal', {
             document, window: { innerHeight: 600, scrollY: 0, pageYOffset: 0 },
-            getComputedStyle: () => ({ width: '200px', height: '50px' }),
+            getComputedStyle: () => ({ width: '200px', height: '50px', visibility: 'visible' }),
             $: target => ({ on: (name, handler) => target.addEventListener(name, handler) }),
         });
         Terminal.prototype.start = () => { starts++; };
@@ -147,10 +147,11 @@ test('lineDataToElements skips value-only objects without emitting a bare prefix
 const inView = vm.runInNewContext(source + '\n inView', {
     document: {},
     window: { innerHeight: 150, scrollY: 0, pageYOffset: 0 },
+    getComputedStyle: element => ({ visibility: element.visibility }),
 });
 
-const terminal = (top, height = 200, clientHeight = height) => ({
-    clientHeight,
+const terminal = (top, height = 200, clientHeight = height, visibility = 'visible') => ({
+    clientHeight, visibility,
     getBoundingClientRect: () => ({ top, height, bottom: top + height }),
 });
 
@@ -170,4 +171,10 @@ test('terminals outside the viewport do not start', () => {
 test('visibility uses rendered bounds rather than the layout height', () => {
     assert.equal(inView(terminal(-100, 120, 80)), true);
     assert.equal(inView(terminal(-100, 80, 120)), false);
+});
+
+test('CSS-hidden and collapsed terminals do not start even within the viewport', () => {
+    assert.equal(inView(terminal(100, 200, 200, 'hidden')), false);
+    assert.equal(inView(terminal(100, 200, 200, 'collapse')), false);
+    assert.equal(inView(terminal(100, 200, 200, 'visible')), true);
 });
