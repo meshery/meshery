@@ -122,7 +122,6 @@ vi.mock('../../lib/load-test-prefs', async (importOriginal) => {
   return {
     normalizeLoadTestPrefs: (p: any) => p,
     isRunnableLoadTestDuration: actual.isRunnableLoadTestDuration,
-    isZeroLoadTestDuration: actual.isZeroLoadTestDuration,
   };
 });
 
@@ -229,6 +228,18 @@ describe('MesherySettingsPerformanceComponent', () => {
     );
   });
 
+  it('saves other changes with an unchanged stored compound duration', () => {
+    selectedStore.prefTest.loadTestPref.t = '1h30m';
+    render(<MesherySettingsPerformanceComponent />);
+
+    fireEvent.change(screen.getByTestId('textfield-qps'), { target: { value: '20' } });
+    fireEvent.click(screen.getByRole('button', { name: /Save/ }));
+
+    expect(updateLoadTestPrefs).toHaveBeenCalledWith(
+      expect.objectContaining({ loadTestPrefs: expect.objectContaining({ t: '1h30m', qps: 20 }) }),
+    );
+  });
+
   it('rejects a zero duration entered after editing a stored zero', () => {
     selectedStore.prefTest.loadTestPref.t = '0s';
     render(<MesherySettingsPerformanceComponent />);
@@ -240,7 +251,7 @@ describe('MesherySettingsPerformanceComponent', () => {
     expect(updateLoadTestPrefs).not.toHaveBeenCalled();
   });
 
-  it.each(['30s', '90s', '5m', '1h', '2h', '24h', '24H'])(
+  it.each(['30s', '90s', '5m', '1h', '2h', '24h'])(
     'submits the supported duration %s',
     (duration) => {
       render(<MesherySettingsPerformanceComponent />);
@@ -255,6 +266,19 @@ describe('MesherySettingsPerformanceComponent', () => {
       );
     },
   );
+
+  it('lowercases an uppercase duration before saving', () => {
+    render(<MesherySettingsPerformanceComponent />);
+
+    fireEvent.change(screen.getByTestId('duration-input'), { target: { value: '24H' } });
+    fireEvent.click(screen.getByRole('button', { name: /Save/ }));
+
+    expect(updateLoadTestPrefs).toHaveBeenCalledWith(
+      expect.objectContaining({
+        loadTestPrefs: expect.objectContaining({ t: '24h' }),
+      }),
+    );
+  });
 
   it('clears progress indicator when saving preferences fails', async () => {
     updateLoadTestPrefs.mockImplementationOnce(() => ({
