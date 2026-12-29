@@ -171,8 +171,9 @@ func groupKind(c *component.ComponentDefinition) string {
 	return group + "/" + c.Component.Kind
 }
 
-// resourceKey names a component the way another component refers to it. The
-// name of a component is the name of its resource in the cluster.
+// resourceKey names a component the way another component refers to it. The name
+// is always DisplayName: Meshery deploys a resource of any kind under that name
+// and does not read metadata.name from the configuration.
 func resourceKey(kind, namespace, name string) string {
 	return kind + "/" + namespace + "/" + name
 }
@@ -216,7 +217,9 @@ func admissionPrerequisiteKey(c *component.ComponentDefinition) (string, bool) {
 	}
 }
 
-// componentNamespace returns the namespace a namespaced component is deployed to.
+// componentNamespace returns the namespace a namespaced component is deployed
+// to. A deployment has no target namespace of its own: without one in the
+// configuration, Meshery sends the resource to "default".
 func componentNamespace(c *component.ComponentDefinition) string {
 	metadata, _ := c.Configuration["metadata"].(map[string]interface{})
 	if namespace, _ := metadata["namespace"].(string); namespace != "" {
@@ -237,7 +240,8 @@ func componentNamespace(c *component.ComponentDefinition) string {
 // A custom resource also depends on the definition of its kind when the design
 // carries it, whether or not it declares so: the cluster refuses a kind it does
 // not know. In the same way a Pod depends on the ServiceAccount, PriorityClass
-// and RuntimeClass it names, because the cluster refuses a Pod without them.
+// and RuntimeClass it names, because the cluster refuses a Pod without them. A
+// declared dependency that asks for the opposite order wins over this one.
 //
 // annotations carries the components that were set aside before planning: the
 // non-semantic ones and, on undeploy, the ignored ones. They are not acted on,
@@ -272,6 +276,14 @@ func CreatePlan(design pattern.PatternFile, annotations []*component.ComponentDe
 		g.AddEdge(from, to)
 	}
 
+	dependsOn := func(id, on string) bool {
+		if invert {
+			return g.reaches(id, on)
+		}
+
+		return g.reaches(on, id)
+	}
+
 	annotationNames := map[string]struct{}{}
 	for _, annotation := range annotations {
 		annotationNames[annotation.DisplayName] = struct{}{}
@@ -297,12 +309,12 @@ func CreatePlan(design pattern.PatternFile, annotations []*component.ComponentDe
 	}
 
 	for _, component := range design.Components {
-		dependsOn, err := DeclaredDependencies(design.Name, component)
+		declared, err := DeclaredDependencies(design.Name, component)
 		if err != nil {
 			return nil, err
 		}
 
-		for _, dep := range dependsOn {
+		for _, dep := range declared {
 			ids := idsByName[dep]
 
 			switch len(ids) {
@@ -323,10 +335,16 @@ func CreatePlan(design pattern.PatternFile, annotations []*component.ComponentDe
 		for _, definition := range definitions[groupKind(component)] {
 			addDependency(definition.ID.String(), component.ID.String())
 		}
+	}
 
+	// These come last because the design has the final say. If it declares the
+	// opposite order, an edge against it would only make the design undeployable.
+	for _, component := range design.Components {
 		for _, key := range admissionPrerequisites(component) {
 			for _, prerequisite := range prerequisites[key] {
-				addDependency(prerequisite.ID.String(), component.ID.String())
+				if !dependsOn(prerequisite.ID.String(), component.ID.String()) {
+					addDependency(prerequisite.ID.String(), component.ID.String())
+				}
 			}
 		}
 	}
