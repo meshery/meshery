@@ -1813,6 +1813,38 @@ workspace-environment:
       usage: mesheryctl workspace environment remove [workspaceId] [environmentId]
       example: mesheryctl workspace environment remove 3f6b1c2d-8e4a-4b5c-9d7e-1a2b3c4d5e6f d56fb25b-f92c-4cd6-821b-2cfd6bb87259
 
+workspace-design:
+  name: workspace design
+  description: List the designs of a workspace, add a design to it, or remove one from it
+  usage: mesheryctl workspace design [command]
+  subcommands:
+    list:
+      name: list
+      description: List the designs of a workspace
+      usage: mesheryctl workspace design list [workspaceId] [flags]
+      example: mesheryctl workspace design list 3f6b1c2d-8e4a-4b5c-9d7e-1a2b3c4d5e6f
+      flags:
+        page:
+          name: -p, --page
+          description: Page number (default 1)
+          usage: mesheryctl workspace design list [workspaceId] --page [page-number]
+          example: mesheryctl workspace design list 3f6b1c2d-8e4a-4b5c-9d7e-1a2b3c4d5e6f --page 2
+        pagesize:
+          name: --pagesize
+          description: Number of designs per page (max 100) (default 10)
+          usage: mesheryctl workspace design list [workspaceId] --pagesize [number]
+          example: mesheryctl workspace design list 3f6b1c2d-8e4a-4b5c-9d7e-1a2b3c4d5e6f --pagesize 5
+    add:
+      name: add
+      description: Add a design to a workspace
+      usage: mesheryctl workspace design add [workspaceId] [designId]
+      example: mesheryctl workspace design add 3f6b1c2d-8e4a-4b5c-9d7e-1a2b3c4d5e6f a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d
+    remove:
+      name: remove
+      description: Remove a design from a workspace; the design itself is not deleted
+      usage: mesheryctl workspace design remove [workspaceId] [designId]
+      example: mesheryctl workspace design remove 3f6b1c2d-8e4a-4b5c-9d7e-1a2b3c4d5e6f a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d
+
 exp:
   name: exp
   description: Preview experimental commands

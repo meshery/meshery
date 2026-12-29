@@ -4781,6 +4781,45 @@
       "suggestedRemediation": [
         "If the server is stopped, run `mesheryctl system start`. Verify the endpoint in the selected context and run `mesheryctl system check`"
       ]
+    },
+    {
+      "code": "mesheryctl-1304",
+      "moniker": "ErrGenerateModelDocsCode",
+      "component": {
+        "name": "mesheryctl",
+        "type": "client"
+      },
+      "numericCode": "1304",
+      "severity": "alert",
+      "shortDescription": "Failed to generate the model docs",
+      "probableCause": [
+        "The output path may not exist or may not be writable",
+        "The path may not be resolvable from the current working directory"
+      ],
+      "suggestedRemediation": [
+        "Check the permissions of the output path",
+        "Run the command from the directory the output paths are relative to"
+      ]
+    },
+    {
+      "code": "mesheryctl-1305",
+      "moniker": "ErrWorkspaceDesignCode",
+      "component": {
+        "name": "mesheryctl",
+        "type": "client"
+      },
+      "numericCode": "1305",
+      "severity": "alert",
+      "shortDescription": "Failed to list or change the designs of a workspace",
+      "longDescription": "Meshery Server refused to list, add or remove a design of a workspace",
+      "probableCause": [
+        "The workspace or design does not exist or is not visible to you",
+        "Meshery Server refused the request; its message is shown above"
+      ],
+      "suggestedRemediation": [
+        "Check the IDs with `mesheryctl workspace list --orgId [orgId]` and `mesheryctl design list`",
+        "Act on the server's message and try again"
+      ]
     }
   ],
   "schemaVersion": 2
