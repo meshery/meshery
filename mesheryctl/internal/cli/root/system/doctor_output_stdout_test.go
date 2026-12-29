@@ -41,7 +41,7 @@ func TestDoctorStructuredOutputIsPureJSON(t *testing.T) {
 		Platform: "kubernetes",
 		Token:    "s3cr3t-token",
 	}
-	result := buildDoctorResult("local", ctx, 1, nil, logged.String())
+	result := buildDoctorResult("local", ctx, doctorTokenConfigured, 1, nil, logged.String())
 
 	formatter, err := (&display.OutputFormatterFactory[doctorResult]{}).New("json", result)
 	if err != nil {

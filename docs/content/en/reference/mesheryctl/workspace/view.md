@@ -14,7 +14,7 @@ View a workspace
 
 ## Synopsis
 
-View a workspace by its ID or name.
+View a workspace by its ID or name. UUID-shaped names are searched as names if an ID lookup returns not found.
 
 <pre class='codeblock-pre'>
 <div class='codeblock'>

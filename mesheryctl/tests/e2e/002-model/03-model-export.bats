@@ -51,7 +51,7 @@ setup() {
   assert_success
 
   assert_output --partial "Exported model to $TESTDATA_DIR"
-  assert_file_exists "$TESTDATA_DIR/accurate-v2-1-0.tar"
+  assert_file_exists "$TESTDATA_DIR/accurate-v2.1.0.tar"
 }
 
 @test "[cut=Model][tg=Model Export] mesheryctl exports the exact unprefixed meshery-core version" {
@@ -59,7 +59,7 @@ setup() {
   local version=0.7.2
   run "$MESHERYCTL_BIN" model export meshery-core --version "$version" -o tar -t json -l "$BATS_TEST_TMPDIR" --discard-components --discard-relationships
   assert_success
-  run tar -xOzf "$BATS_TEST_TMPDIR/meshery-core-0-7-2.tar.gz" "$version/v1.0.0/model.json"
+  run tar -xOzf "$BATS_TEST_TMPDIR/meshery-core-0.7.2.tar.gz" "$version/v1.0.0/model.json"
   assert_success
   run jq -r '.model.version' <<< "$output"
   assert_success
@@ -145,5 +145,16 @@ assert_no_export_artifacts() {
   assert_output --partial "too many arguments specified"
   assert_output --partial "Usage: mesheryctl model export [model-name]"
   refute_output --partial "Exported model to"
+  assert_no_export_artifacts "$export_dir"
+}
+
+@test "[cut=Model][tg=Model Export] mesheryctl model export fails when model does not exist" {
+  local export_dir="$BATS_TEST_TMPDIR/nonexistent-export"
+  mkdir -p "$export_dir"
+
+  run "$MESHERYCTL_BIN" model export nonexistent-model -l "$export_dir"
+  assert_failure
+
+  assert_output --partial "model with name nonexistent-model has not been found"
   assert_no_export_artifacts "$export_dir"
 }

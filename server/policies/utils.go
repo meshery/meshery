@@ -7,6 +7,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/gofrs/uuid"
@@ -30,7 +31,19 @@ func objectGetNested(obj interface{}, path []string, defaultValue interface{}) i
 				return defaultValue
 			}
 			current = val
+		case map[string]string:
+			val, ok := m[key]
+			if !ok {
+				return defaultValue
+			}
+			current = val
 		case []interface{}:
+			idx, err := strconv.Atoi(key)
+			if err != nil || idx < 0 || idx >= len(m) {
+				return defaultValue
+			}
+			current = m[idx]
+		case []string:
 			idx, err := strconv.Atoi(key)
 			if err != nil || idx < 0 || idx >= len(m) {
 				return defaultValue
@@ -42,6 +55,23 @@ func objectGetNested(obj interface{}, path []string, defaultValue interface{}) i
 	}
 
 	return current
+}
+
+// asStringInterfaceMap normalizes string-keyed maps (such as map[string]string
+// from unmarshaled or meshsync-constructed configs) into map[string]interface{}.
+func asStringInterfaceMap(v interface{}) (map[string]interface{}, bool) {
+	switch m := v.(type) {
+	case map[string]interface{}:
+		return m, true
+	case map[string]string:
+		out := make(map[string]interface{}, len(m))
+		for k, val := range m {
+			out[k] = val
+		}
+		return out, true
+	default:
+		return nil, false
+	}
 }
 
 // popFirst returns a new slice without the first element.
@@ -83,6 +113,11 @@ func canonicalSeed(seed interface{}) string {
 	case string:
 		return v
 	}
+	if rv := reflect.ValueOf(seed); rv.IsValid() && rv.Kind() == reflect.String {
+		if _, ok := seed.(json.Marshaler); !ok {
+			return rv.String()
+		}
+	}
 	if b, err := json.Marshal(seed); err == nil {
 		return string(b)
 	}
@@ -101,6 +136,33 @@ func staticUUID(seed interface{}) uuid.UUID {
 	return uuid.NewV5(uuid.NamespaceDNS, canonicalSeed(seed))
 }
 
+type compiledRegexEntry struct {
+	re  *regexp.Regexp
+	err error
+}
+
+const regexCacheMaxEntries = 256
+
+var (
+	regexCacheMu sync.Mutex
+	regexCache   = make(map[string]compiledRegexEntry, regexCacheMaxEntries)
+)
+
+func compileRegexCached(pattern string) (*regexp.Regexp, error) {
+	regexCacheMu.Lock()
+	defer regexCacheMu.Unlock()
+
+	if entry, ok := regexCache[pattern]; ok {
+		return entry.re, entry.err
+	}
+	re, err := regexp.Compile(pattern)
+	if len(regexCache) == regexCacheMaxEntries {
+		regexCache = make(map[string]compiledRegexEntry, regexCacheMaxEntries)
+	}
+	regexCache[pattern] = compiledRegexEntry{re: re, err: err}
+	return re, err
+}
+
 // matchName checks if a component name matches a selector pattern.
 // Supports wildcards ("*"), exact match, and regex match.
 func matchName(name, pattern string) bool {
@@ -110,8 +172,8 @@ func matchName(name, pattern string) bool {
 	if name == pattern {
 		return true
 	}
-	matched, err := regexp.MatchString(pattern, name)
-	return err == nil && matched
+	re, err := compileRegexCached(pattern)
+	return err == nil && re.MatchString(name)
 }
 
 // resolvePath resolves wildcards ("_") in a path against an object.

@@ -71,7 +71,9 @@ There are needed dependencies to test whether the server is up and running. Reso
 There are a few ways to set up the Meshery server, but for end-to-end testing, we aim to get as close to a production environment as possible. We know developers might need to make some tweaks for Server. Rebuilding the whole project can take time, and we don’t support hot reload because it’s more for development than for end-to-end testing.
 
 ```bash
+# From the repository root (not mesheryctl/), in a separate terminal:
 make server
+# Keep the server running while you execute the CLI tests in mesheryctl/.
 ```
 
 Be aware that some test cases require the availability of a Kubernetes cluster and one or more Meshery Adapters. In those cases, please refer to the [installation guides]({{< ref "installation/_index.md" >}}) (like that of [installing Meshery on Minikube]({{< ref "installation/kubernetes/minikube/index.md" >}})).
@@ -158,6 +160,8 @@ make e2e
 # run tests without buiding mesheryctl binary
 make e2e-no-build
 ```
+
+When Meshery runs on Docker, only part of the `000-prerequisites` suite runs. The checks in `00-servert.bats` need Kubernetes, so they are skipped and the skip message names the platform.
 
 **Run a specific command test suite**
 

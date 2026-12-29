@@ -141,8 +141,11 @@ func TestGetResultHandler_NilProvider_ReturnsInternalServerError(t *testing.T) {
 	if rec.Code != http.StatusInternalServerError {
 		t.Fatalf("expected status 500 Internal Server Error, got %d (body: %s)", rec.Code, rec.Body.String())
 	}
-	if !strings.Contains(rec.Body.String(), "provider not initialized") {
-		t.Errorf("expected 'provider not initialized', got %s", rec.Body.String())
+	if !strings.Contains(rec.Body.String(), ErrNilProviderCode) {
+		t.Errorf("expected error body to contain %q, got %s", ErrNilProviderCode, rec.Body.String())
+	}
+	if !strings.Contains(rec.Body.String(), "Provider not initialized") {
+		t.Errorf("expected error body to contain %q, got %s", "Provider not initialized", rec.Body.String())
 	}
 }
 
@@ -157,8 +160,11 @@ func TestFetchAllResultsHandler_NilProvider_ReturnsInternalServerError(t *testin
 	if rec.Code != http.StatusInternalServerError {
 		t.Fatalf("expected status 500 Internal Server Error, got %d (body: %s)", rec.Code, rec.Body.String())
 	}
-	if !strings.Contains(rec.Body.String(), "provider not initialized") {
-		t.Errorf("expected 'provider not initialized', got %s", rec.Body.String())
+	if !strings.Contains(rec.Body.String(), ErrNilProviderCode) {
+		t.Errorf("expected error body to contain %q, got %s", ErrNilProviderCode, rec.Body.String())
+	}
+	if !strings.Contains(rec.Body.String(), "Provider not initialized") {
+		t.Errorf("expected error body to contain %q, got %s", "Provider not initialized", rec.Body.String())
 	}
 }
 
@@ -175,8 +181,11 @@ func TestFetchSingleSmiResultHandler_NilProvider_ReturnsInternalServerError(t *t
 	if rec.Code != http.StatusInternalServerError {
 		t.Fatalf("expected status 500 Internal Server Error, got %d (body: %s)", rec.Code, rec.Body.String())
 	}
-	if !strings.Contains(rec.Body.String(), "provider not initialized") {
-		t.Errorf("expected 'provider not initialized', got %s", rec.Body.String())
+	if !strings.Contains(rec.Body.String(), ErrNilProviderCode) {
+		t.Errorf("expected error body to contain %q, got %s", ErrNilProviderCode, rec.Body.String())
+	}
+	if !strings.Contains(rec.Body.String(), "Provider not initialized") {
+		t.Errorf("expected error body to contain %q, got %s", "Provider not initialized", rec.Body.String())
 	}
 }
 
@@ -205,8 +214,11 @@ func TestFetchResultsHandler_NilProvider(t *testing.T) {
 	if rec.Code != http.StatusInternalServerError {
 		t.Fatalf("expected 500, got %d (body: %s)", rec.Code, rec.Body.String())
 	}
-	if !strings.Contains(rec.Body.String(), "provider not initialized") {
-		t.Errorf("expected 'provider not initialized', got %s", rec.Body.String())
+	if !strings.Contains(rec.Body.String(), ErrNilProviderCode) {
+		t.Errorf("expected error body to contain %q, got %s", ErrNilProviderCode, rec.Body.String())
+	}
+	if !strings.Contains(rec.Body.String(), "Provider not initialized") {
+		t.Errorf("expected error body to contain %q, got %s", "Provider not initialized", rec.Body.String())
 	}
 }
 
@@ -493,8 +505,11 @@ func TestFetchSmiResultsHandler_NilProvider(t *testing.T) {
 	if rec.Code != http.StatusInternalServerError {
 		t.Fatalf("expected 500, got %d (body: %s)", rec.Code, rec.Body.String())
 	}
-	if !strings.Contains(rec.Body.String(), "provider not initialized") {
-		t.Errorf("expected 'provider not initialized', got %s", rec.Body.String())
+	if !strings.Contains(rec.Body.String(), ErrNilProviderCode) {
+		t.Errorf("expected error body to contain %q, got %s", ErrNilProviderCode, rec.Body.String())
+	}
+	if !strings.Contains(rec.Body.String(), "Provider not initialized") {
+		t.Errorf("expected error body to contain %q, got %s", "Provider not initialized", rec.Body.String())
 	}
 }
 

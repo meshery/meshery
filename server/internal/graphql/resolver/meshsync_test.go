@@ -724,6 +724,48 @@ func TestResyncCluster_HardResetSerializesConcurrentMutationAndClearsOnError(t *
 		}
 	})
 
+	t.Run("workspace environment index failure preserves reset acknowledgment and restores local provider state", func(t *testing.T) {
+		r, lp, _, dbHandler := setupEnv(t)
+		if err := lp.SeedDefaultOrganization(); err != nil {
+			t.Fatal(err)
+		}
+		var injected atomic.Bool
+		if err := dbHandler.DB.Callback().Raw().Before("gorm:raw").Register("test:fail_graphql_workspace_environment_index", func(tx *gorm.DB) {
+			if strings.Contains(tx.Statement.SQL.String(), "CREATE INDEX IF NOT EXISTS idx_workspaces_environments_mappings_workspace_environment") && injected.CompareAndSwap(false, true) {
+				_ = tx.AddError(errors.New("injected workspace environment index failure"))
+			}
+		}); err != nil {
+			t.Fatal(err)
+		}
+		actions := &model.ReSyncActions{ClearDb: "true", ReSync: "true", HardReset: "true"}
+		status, err := r.resyncCluster(resyncCtxWithUser(models.LocalProviderUser()), lp, actions, "")
+		if err != nil || status != "PROCESSING" {
+			t.Fatalf("optional workspace environment index failure must preserve the normal reset acknowledgment: status=%q err=%v", status, err)
+		}
+		if !injected.Load() {
+			t.Fatal("reset did not attempt the workspace environment index")
+		}
+		if !waitForResetLock() {
+			t.Fatal("background seeding did not finish")
+		}
+		var count int64
+		if err := dbHandler.Table("organizations").Count(&count).Error; err != nil || count != 1 {
+			t.Fatalf("default organization after index failure: count=%d err=%v", count, err)
+		}
+		if dbHandler.Migrator().HasIndex("workspaces_environments_mappings", "idx_workspaces_environments_mappings_workspace_environment") {
+			t.Fatal("failed index unexpectedly exists")
+		}
+		if !dbHandler.Migrator().HasIndex("events", "idx_events_open_correlation") {
+			t.Fatal("required event index was skipped")
+		}
+		if err := models.AutoMigrateSystemTables(dbHandler); err != nil {
+			t.Fatalf("restart must retry the index: %v", err)
+		}
+		if !dbHandler.Migrator().HasIndex("workspaces_environments_mappings", "idx_workspaces_environments_mappings_workspace_environment") {
+			t.Fatal("restart did not create the workspace environment mapping index")
+		}
+	})
+
 	t.Run("hard reset from remote admin session clears shared local provider extensions", func(t *testing.T) {
 		r, lp, persister, dbHandler := setupEnv(t)
 

@@ -88,7 +88,23 @@ func AutoMigrateSystemTables(db *database.Handler) error {
 	if err := migrateMeshSyncIndexes(db); err != nil {
 		return err
 	}
-	return migrateWorkspaceDesignMappingIndex(db)
+	designErr := migrateWorkspaceDesignMappingIndex(db)
+	environmentErr := migrateWorkspaceEnvironmentMappingIndex(db)
+	if designErr != nil {
+		return designErr
+	}
+	return environmentErr
+}
+
+// migrateWorkspaceEnvironmentMappingIndex backs the correlated EXISTS and NOT
+// EXISTS subqueries in GetWorkspaceEnvironments. Keep deleted_at out: the
+// assignment lookup also uses this smaller index without an active-row
+// predicate (see #26341, #26141).
+func migrateWorkspaceEnvironmentMappingIndex(db *database.Handler) error {
+	if err := db.Exec("CREATE INDEX IF NOT EXISTS idx_workspaces_environments_mappings_workspace_environment ON workspaces_environments_mappings (workspace_id, environment_id)").Error; err != nil {
+		return ErrWorkspaceEnvironmentMappingIndex(err)
+	}
+	return nil
 }
 
 // migrateWorkspaceDesignMappingIndex backs workspace-scoped design listing and mapping mutations.

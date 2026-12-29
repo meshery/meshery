@@ -146,8 +146,10 @@ describe('Catalog Content toggle on the Extensions page', () => {
   });
 
   it('rolls the switch and the shared visibility back when the save fails', async () => {
-    updateUserPref.mockReturnValue({ unwrap: () => Promise.reject(new Error('save failed')) });
-    vi.spyOn(console, 'log').mockImplementation(() => undefined);
+    const error = new Error('save failed');
+    updateUserPref.mockReturnValue({ unwrap: () => Promise.reject(error) });
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const consoleLog = vi.spyOn(console, 'log').mockImplementation(() => undefined);
 
     render(<Extensions />);
     expect(catalogSwitch()).toBeChecked();
@@ -155,6 +157,8 @@ describe('Catalog Content toggle on the Extensions page', () => {
     fireEvent.click(catalogSwitch());
 
     await waitFor(() => expect(notify).toHaveBeenCalled());
+    expect(consoleError).toHaveBeenCalledWith(error);
+    expect(consoleLog).not.toHaveBeenCalled();
     expect(catalogSwitch()).toBeChecked();
     expect(dispatch).toHaveBeenNthCalledWith(1, toggleAction(false));
     expect(dispatch).toHaveBeenLastCalledWith(toggleAction(true));
@@ -204,7 +208,7 @@ describe('Catalog Content toggle on the Extensions page', () => {
     updateUserPref
       .mockReturnValueOnce({ unwrap: () => Promise.resolve({}) })
       .mockReturnValueOnce({ unwrap: () => Promise.reject(new Error('save failed')) });
-    vi.spyOn(console, 'log').mockImplementation(() => undefined);
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
 
     render(<Extensions />);
     fireEvent.click(catalogSwitch());

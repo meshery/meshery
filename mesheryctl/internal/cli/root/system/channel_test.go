@@ -289,7 +289,7 @@ func TestChannelArgsValidation(t *testing.T) {
 			cliArgs:       []string{"channel", "switch"},
 			args:          []string{},
 			wantErr:       true,
-			expectedError: "Only one release channel can be specified as an argument",
+			expectedError: "A release channel is required",
 		},
 		{
 			name:          "switch with invalid channel fails in Args validation before PreRunE or confirmation",
@@ -341,7 +341,7 @@ func TestChannelArgsValidation(t *testing.T) {
 			cliArgs:       []string{"channel", "set"},
 			args:          []string{},
 			wantErr:       true,
-			expectedError: "Only one release channel can be specified as an argument",
+			expectedError: "A release channel is required",
 		},
 		{
 			name:          "set with invalid channel fails in Args validation",

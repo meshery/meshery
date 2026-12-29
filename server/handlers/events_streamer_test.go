@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/gofrs/uuid"
+	"github.com/gorilla/mux"
 	"github.com/meshery/meshery/server/meshes"
 	"github.com/meshery/meshery/server/models"
 	"github.com/meshery/meshery/server/models/httputil"
@@ -40,6 +41,15 @@ type markAllEventsReadErrorProvider struct {
 }
 
 func (p *markAllEventsReadErrorProvider) MarkAllEventsRead(context.Context, string, core.Uuid) error {
+	return p.err
+}
+
+type updateEventStatusErrorProvider struct {
+	*models.DefaultLocalProvider
+	err error
+}
+
+func (p *updateEventStatusErrorProvider) UpdateEventStatus(string, core.Uuid, string) error {
 	return p.err
 }
 
@@ -267,6 +277,88 @@ func TestMarkAllEventsReadRejectsMissingDependencies(t *testing.T) {
 
 			if recorder.Code != http.StatusInternalServerError {
 				t.Fatalf("status = %d, want 500; body=%s", recorder.Code, recorder.Body.String())
+			}
+		})
+	}
+}
+
+func TestUpdateEventStatusRespondsNotFoundOnlyForMissingEvent(t *testing.T) {
+	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+	if err != nil {
+		t.Fatalf("failed to open in-memory database: %v", err)
+	}
+	if err := db.AutoMigrate(&events.Event{}); err != nil {
+		t.Fatalf("failed to migrate event schema: %v", err)
+	}
+	seeded := events.Event{Status: events.Unread}
+	if err := db.Create(&seeded).Error; err != nil {
+		t.Fatalf("failed to seed event: %v", err)
+	}
+
+	provider := &models.DefaultLocalProvider{
+		EventsPersister: &models.EventsPersister{DB: &database.Handler{DB: db}},
+	}
+	handler := &Handler{log: newTestLogger(t)}
+
+	tests := []struct {
+		name       string
+		eventID    core.Uuid
+		wantStatus int
+	}{
+		{name: "missing event", eventID: uuid.Must(uuid.NewV4()), wantStatus: http.StatusNotFound},
+		{name: "existing event", eventID: seeded.ID, wantStatus: http.StatusOK},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			id := tc.eventID.String()
+			req := httptest.NewRequest(http.MethodPut, "/api/system/events/status/"+id, strings.NewReader(`{"status":"read"}`))
+			req = mux.SetURLVars(req, map[string]string{"id": id})
+			recorder := httptest.NewRecorder()
+
+			handler.UpdateEventStatus(recorder, req, nil, &models.User{}, provider)
+
+			if recorder.Code != tc.wantStatus {
+				t.Fatalf("status = %d, want %d; body=%s", recorder.Code, tc.wantStatus, recorder.Body.String())
+			}
+		})
+	}
+}
+
+func TestUpdateEventStatusPropagatesProviderStatus(t *testing.T) {
+	tests := []struct {
+		name        string
+		providerErr error
+		wantStatus  int
+	}{
+		{
+			name:        "remote unauthorized",
+			providerErr: models.ErrPost(stderrors.New("unauthorized"), "event status", http.StatusUnauthorized),
+			wantStatus:  http.StatusUnauthorized,
+		},
+		{
+			name:        "error without a status",
+			providerErr: stderrors.New("database unavailable"),
+			wantStatus:  http.StatusInternalServerError,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			provider := &updateEventStatusErrorProvider{
+				DefaultLocalProvider: &models.DefaultLocalProvider{},
+				err:                  tc.providerErr,
+			}
+			handler := &Handler{log: newTestLogger(t)}
+			id := uuid.Must(uuid.NewV4()).String()
+			req := httptest.NewRequest(http.MethodPut, "/api/system/events/status/"+id, strings.NewReader(`{"status":"read"}`))
+			req = mux.SetURLVars(req, map[string]string{"id": id})
+			recorder := httptest.NewRecorder()
+
+			handler.UpdateEventStatus(recorder, req, nil, &models.User{}, provider)
+
+			if recorder.Code != tc.wantStatus {
+				t.Fatalf("status = %d, want %d; body=%s", recorder.Code, tc.wantStatus, recorder.Body.String())
 			}
 		})
 	}
@@ -790,6 +882,12 @@ func TestGetAllEvents_NilProvider(t *testing.T) {
 	if rec.Code != http.StatusInternalServerError {
 		t.Fatalf("expected 500 InternalServerError for nil provider, got %d", rec.Code)
 	}
+	if !strings.Contains(rec.Body.String(), ErrNilProviderCode) {
+		t.Errorf("expected error body to contain %q, got %s", ErrNilProviderCode, rec.Body.String())
+	}
+	if !strings.Contains(rec.Body.String(), "Provider not initialized") {
+		t.Errorf("expected error body to contain %q, got %s", "Provider not initialized", rec.Body.String())
+	}
 }
 
 // TestGetAllEvents_NilSystemID verifies that GetAllEvents safely defaults to uuid.Nil when h.SystemID is nil.
@@ -908,6 +1006,48 @@ func TestUpdateEventStatus_MissingStatus(t *testing.T) {
 	}
 }
 
+// TestUpdateEventStatus_UnsupportedStatus verifies that UpdateEventStatus returns
+// 400 and saves nothing when the status is neither "read" nor "unread".
+func TestUpdateEventStatus_UnsupportedStatus(t *testing.T) {
+	h := &Handler{log: newTestLogger(t)}
+	spy := newEventsSpyProvider()
+	eventID := uuid.Must(uuid.NewV4()).String()
+	req := httptest.NewRequest(http.MethodPut, "/api/system/events/status/"+eventID, bytes.NewBufferString(`{"status":"banana"}`))
+	req = mux.SetURLVars(req, map[string]string{"id": eventID})
+	rec := httptest.NewRecorder()
+
+	h.UpdateEventStatus(rec, req, nil, nil, spy)
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 for unsupported status, got %d (body=%q)", rec.Code, rec.Body.String())
+	}
+	if spy.updateEventStatusCalled.Load() {
+		t.Fatal("provider.UpdateEventStatus should not be called on unsupported status")
+	}
+}
+
+// TestUpdateEventStatus_SupportedStatuses verifies that both statuses understood
+// by the read/unread filters are forwarded to the provider.
+func TestUpdateEventStatus_SupportedStatuses(t *testing.T) {
+	for _, status := range []string{"read", "unread"} {
+		t.Run(status, func(t *testing.T) {
+			h := &Handler{log: newTestLogger(t)}
+			spy := newEventsSpyProvider()
+			eventID := uuid.Must(uuid.NewV4()).String()
+			req := httptest.NewRequest(http.MethodPut, "/api/system/events/status/"+eventID, bytes.NewBufferString(fmt.Sprintf(`{"status":%q}`, status)))
+			req = mux.SetURLVars(req, map[string]string{"id": eventID})
+			rec := httptest.NewRecorder()
+
+			h.UpdateEventStatus(rec, req, nil, nil, spy)
+			if rec.Code != http.StatusOK {
+				t.Fatalf("expected 200 for %q, got %d (body=%q)", status, rec.Code, rec.Body.String())
+			}
+			if !spy.updateEventStatusCalled.Load() {
+				t.Fatalf("provider.UpdateEventStatus should be called for %q", status)
+			}
+		})
+	}
+}
+
 // TestBulkUpdateEventStatus_NilProvider verifies that BulkUpdateEventStatus returns 500 when provider is nil.
 func TestBulkUpdateEventStatus_NilProvider(t *testing.T) {
 	h := &Handler{log: newTestLogger(t)}
@@ -951,6 +1091,24 @@ func TestBulkUpdateEventStatus_EmptyOrMalformed(t *testing.T) {
 	}
 	if spy.bulkUpdateCalled.Load() {
 		t.Fatal("provider.BulkUpdateEventStatus should not be called on invalid input")
+	}
+}
+
+// TestBulkUpdateEventStatus_UnsupportedStatus verifies that BulkUpdateEventStatus
+// rejects statuses the read/unread filters do not understand.
+func TestBulkUpdateEventStatus_UnsupportedStatus(t *testing.T) {
+	h := &Handler{log: newTestLogger(t)}
+	spy := newEventsSpyProvider()
+	validID := uuid.Must(uuid.NewV4()).String()
+	req := httptest.NewRequest(http.MethodPut, "/api/system/events/status/bulk", bytes.NewBufferString(fmt.Sprintf(`{"status":"banana","ids":["%s"]}`, validID)))
+	rec := httptest.NewRecorder()
+
+	h.BulkUpdateEventStatus(rec, req, nil, nil, spy)
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 for unsupported status, got %d (body=%q)", rec.Code, rec.Body.String())
+	}
+	if spy.bulkUpdateCalled.Load() {
+		t.Fatal("provider.BulkUpdateEventStatus should not be called on unsupported status")
 	}
 }
 
@@ -1310,5 +1468,260 @@ func TestGetAllEvents_ProviderReturnsNilEventsAndNilError_DoesNotPanic(t *testin
 				t.Errorf("expected response body to contain %s, got: %s", ErrGetEventsCode, rec.Body.String())
 			}
 		})
+	}
+}
+
+// TestWriteEventStream_SkipsQueuedEventsAfterCancellation verifies that once
+// the stream context is cancelled, writeEventStream does not drain buffered
+// respChan frames into w even when both respChan and ctx.Done() are ready.
+func TestWriteEventStream_SkipsQueuedEventsAfterCancellation(t *testing.T) {
+	log := newTestLogger(t)
+
+	for i := 0; i < 32; i++ {
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+
+		respChan := make(chan []byte, 4)
+		for j := 0; j < 4; j++ {
+			respChan <- []byte(`{"status":"queued"}`)
+		}
+
+		flusher := &testFlusher{}
+		body := &safeBuffer{}
+		w := &sseRecorder{header: make(http.Header), body: body, testFlusher: flusher}
+
+		writeEventStream(ctx, w, respChan, log, flusher, nil)
+
+		if body.String() != "" {
+			t.Fatalf("trial %d: wrote %q after context cancellation", i, body.String())
+		}
+		if flusher.flushes.Load() != 0 {
+			t.Fatalf("trial %d: flushed %d times after context cancellation", i, flusher.flushes.Load())
+		}
+	}
+}
+
+type lifecycleGuardWriter struct {
+	header          http.Header
+	flushCount      atomic.Int32
+	inEventFlush    chan struct{}
+	releaseFlush    chan struct{}
+	handlerReturned atomic.Bool
+	usedAfterReturn atomic.Bool
+}
+
+func (w *lifecycleGuardWriter) Header() http.Header {
+	return w.header
+}
+
+func (w *lifecycleGuardWriter) Write(p []byte) (int, error) {
+	if w.handlerReturned.Load() {
+		w.usedAfterReturn.Store(true)
+	}
+	return len(p), nil
+}
+
+func (w *lifecycleGuardWriter) WriteHeader(int) {}
+
+func (w *lifecycleGuardWriter) Flush() {
+	if w.handlerReturned.Load() {
+		w.usedAfterReturn.Store(true)
+	}
+	// Flush #1 is the header flush inside EventStreamHandler; Flush #2 is the
+	// first event frame inside writeEventStream.
+	if w.flushCount.Add(1) == 2 {
+		close(w.inEventFlush)
+		<-w.releaseFlush
+		if w.handlerReturned.Load() {
+			w.usedAfterReturn.Store(true)
+		}
+	}
+}
+
+// TestEventStreamHandler_WaitsForWriteGoroutineOnTeardown verifies that
+// EventStreamHandler does not return while writeEventStream is mid-write/flush
+// or processing queued events, preventing use-after-return on net/http's
+// ResponseWriter.
+func TestEventStreamHandler_WaitsForWriteGoroutineOnTeardown(t *testing.T) {
+	eb := _events.NewEventStreamer()
+	h := &Handler{log: newTestLogger(t), EventsBuffer: eb}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	req := httptest.NewRequest(http.MethodGet, "/api/system/adapter/events", nil).WithContext(ctx)
+	w := &lifecycleGuardWriter{
+		header:       make(http.Header),
+		inEventFlush: make(chan struct{}),
+		releaseFlush: make(chan struct{}),
+	}
+
+	handlerDone := make(chan struct{})
+	go func() {
+		defer close(handlerDone)
+		h.EventStreamHandler(w, req, &models.Preference{}, nil, nil)
+		w.handlerReturned.Store(true)
+	}()
+
+	stopPublishing := make(chan struct{})
+	pubDone := make(chan struct{})
+	go func() {
+		defer close(pubDone)
+		ticker := time.NewTicker(2 * time.Millisecond)
+		defer ticker.Stop()
+		for {
+			eb.Publish(&meshes.EventsResponse{Summary: "burst"})
+			select {
+			case <-stopPublishing:
+				return
+			case <-ticker.C:
+			}
+		}
+	}()
+
+	waitForSignal(t, w.inEventFlush, "writeEventStream entering Flush")
+
+	// Cancel the request context while writeEventStream is inside Flush() and
+	// additional events are being queued. EventStreamHandler must not return
+	// until writeEventStream exits.
+	cancel()
+
+	select {
+	case <-handlerDone:
+		close(w.releaseFlush)
+		close(stopPublishing)
+		<-pubDone
+		t.Fatal("EventStreamHandler returned while writeEventStream was still flushing")
+	case <-time.After(30 * time.Millisecond):
+	}
+
+	close(w.releaseFlush)
+	close(stopPublishing)
+	<-pubDone
+
+	waitForSignal(t, handlerDone, "EventStreamHandler teardown")
+
+	if w.usedAfterReturn.Load() {
+		t.Fatal("ResponseWriter/Flusher was accessed after EventStreamHandler returned")
+	}
+}
+
+// TestEventStreamHandler_HTTPDisconnectWithQueuedEvents exercises live net/http
+// response recycling while disconnecting clients mid-burst on EventStreamHandler.
+func TestEventStreamHandler_HTTPDisconnectWithQueuedEvents(t *testing.T) {
+	eb := _events.NewEventStreamer()
+	h := &Handler{log: newTestLogger(t), EventsBuffer: eb}
+
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		h.EventStreamHandler(w, r, &models.Preference{}, nil, nil)
+	}))
+	defer ts.Close()
+
+	for i := 0; i < 15; i++ {
+		resp, err := ts.Client().Get(ts.URL)
+		if err != nil {
+			t.Fatalf("iteration %d: GET failed: %v", i, err)
+		}
+
+		// Queue a burst of events while closing the client socket.
+		for j := 0; j < 20; j++ {
+			eb.Publish(&meshes.EventsResponse{Summary: fmt.Sprintf("evt-%d-%d", i, j)})
+		}
+		_ = resp.Body.Close()
+	}
+}
+
+type bufferedFlushErrWriter struct {
+	header      http.Header
+	body        safeBuffer
+	flushErr    error
+	flushCalled atomic.Int32
+}
+
+func (w *bufferedFlushErrWriter) Header() http.Header {
+	if w.header == nil {
+		w.header = make(http.Header)
+	}
+	return w.header
+}
+
+func (w *bufferedFlushErrWriter) Write(p []byte) (int, error) {
+	return w.body.Write(p)
+}
+
+func (w *bufferedFlushErrWriter) WriteHeader(int) {}
+
+func (w *bufferedFlushErrWriter) Flush() {
+	w.flushCalled.Add(1)
+}
+
+func (w *bufferedFlushErrWriter) FlushError() error {
+	w.flushCalled.Add(1)
+	return w.flushErr
+}
+
+// TestWriteEventStream_FlushErrorCancelsStream verifies that when a small SSE
+// frame succeeds against a buffered writer and the subsequent FlushError fails,
+// writeEventStream tears down the stream and cancels streamCtx immediately.
+func TestWriteEventStream_FlushErrorCancelsStream(t *testing.T) {
+	log := newTestLogger(t)
+	reqCtx, reqCancel := context.WithCancel(context.Background())
+	defer reqCancel()
+
+	streamCtx, cancelStream := context.WithCancel(reqCtx)
+	defer cancelStream()
+
+	eb := _events.NewEventStreamer()
+	respChan := make(chan []byte, 4)
+
+	listenerDone := make(chan struct{})
+	subscribed := make(chan struct{})
+	go func() {
+		defer close(listenerDone)
+		listenForCoreEvents(streamCtx, eb, respChan, log, nil, func(streamer *_events.EventStreamer, ch chan interface{}) {
+			streamer.Subscribe(ch)
+			close(subscribed)
+		})
+	}()
+
+	waitForSignal(t, subscribed, "core event subscription")
+
+	w := &bufferedFlushErrWriter{flushErr: fmt.Errorf("write tcp: broken pipe")}
+	writerDone := make(chan struct{})
+	go func() {
+		defer close(writerDone)
+		writeEventStream(streamCtx, w, respChan, log, w, cancelStream)
+	}()
+
+	eb.Publish(&meshes.EventsResponse{Summary: "buffered-frame"})
+
+	waitForSignal(t, writerDone, "writeEventStream exit on flush error")
+	waitForSignal(t, listenerDone, "listenForCoreEvents exit after flush error cancellation")
+
+	if w.flushCalled.Load() != 1 {
+		t.Fatalf("expected FlushError to be called once, got %d", w.flushCalled.Load())
+	}
+}
+
+// TestEventStreamHandler_HeaderFlushErrorReturns verifies that EventStreamHandler
+// returns immediately when flushing the initial SSE response headers fails.
+func TestEventStreamHandler_HeaderFlushErrorReturns(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	h := &Handler{log: newTestLogger(t), EventsBuffer: _events.NewEventStreamer()}
+	req := httptest.NewRequest(http.MethodGet, "/api/system/adapter/events", nil).WithContext(ctx)
+	w := &bufferedFlushErrWriter{flushErr: fmt.Errorf("write tcp: broken pipe")}
+
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		h.EventStreamHandler(w, req, &models.Preference{}, nil, nil)
+	}()
+
+	waitForSignal(t, done, "EventStreamHandler exit on header flush error")
+
+	if w.flushCalled.Load() != 1 {
+		t.Fatalf("expected header FlushError to be called once, got %d", w.flushCalled.Load())
 	}
 }

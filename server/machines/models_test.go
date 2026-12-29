@@ -934,6 +934,51 @@ func TestSendEvent_DiscoveryStatusChangeMidWriteIsNotOverwritten(t *testing.T) {
 	}
 }
 
+// An explicit re-creation with an omitted status stores an empty status;
+// background auto-registration must still be able to Register it on
+// rediscovery instead of rejecting the write-back on every retry.
+func TestSendEvent_AutoRegistrationRegistersEmptyStatusConnection(t *testing.T) {
+	provider := &fakeProvider{status: ""}
+	sm := newTestMachine(t, provider, &stubAction{execNext: NoOp})
+	sm.CurrentState = DISCOVERED
+	sm.States[REGISTERED] = State{Action: &stubAction{execNext: NoOp}}
+
+	event, err := sm.SendEvent(WithAutoRegistration(newTestContext(t)), Register, nil)
+	if err != nil || event == nil {
+		t.Fatalf("got event %v, err %v; want a successful registration", event, err)
+	}
+	if provider.conditionalCalls != 1 || !provider.lastConditionalApplied {
+		t.Fatalf("conditional write calls = %d, applied = %v; want 1 call that applied", provider.conditionalCalls, provider.lastConditionalApplied)
+	}
+	if provider.status != connections.REGISTERED {
+		t.Fatalf("stored status = %q; want %q", provider.status, connections.REGISTERED)
+	}
+}
+
+// A delete landing between the auto-registration precheck and the
+// conditional write-back skips registration with a distinguishable error,
+// so the caller runs no success effects; the stored deletion wins.
+func TestSendEvent_AutoRegistrationSkippedWhenDeletedMidWrite(t *testing.T) {
+	provider := &fakeProvider{
+		status:                  connections.DISCONNECTED,
+		flipStatusOnStatusWrite: connections.DELETED,
+	}
+	sm := newTestMachine(t, provider, &stubAction{execNext: NoOp})
+	sm.CurrentState = DISCOVERED
+	sm.States[REGISTERED] = State{Action: &stubAction{execNext: NoOp}}
+
+	event, err := sm.SendEvent(WithAutoRegistration(newTestContext(t)), Register, nil)
+	if event != nil || !errors.Is(err, ErrAutoRegistrationSkipped) {
+		t.Fatalf("got event %v, err %v; want no event and ErrAutoRegistrationSkipped", event, err)
+	}
+	if provider.status != connections.DELETED {
+		t.Fatalf("stored status = %q; want %q (the delete must win)", provider.status, connections.DELETED)
+	}
+	if sm.CurrentState != DISCOVERED {
+		t.Fatalf("machine state = %q; want the pre-transition state %q (rolled back)", sm.CurrentState, DISCOVERED)
+	}
+}
+
 // IsRecurrence holds only for an event without an error that carries an open
 // condition's key.
 func TestIsRecurrence(t *testing.T) {
@@ -1208,5 +1253,80 @@ func TestSendEvent_DirectExitEvent(t *testing.T) {
 	}
 	if provider.updateCalls != 0 || provider.conditionalCalls != 0 {
 		t.Fatalf("expected no status write for a direct Exit event, got updateCalls=%d conditionalCalls=%d", provider.updateCalls, provider.conditionalCalls)
+	}
+}
+
+// TestSendEvent_MultiHopNoOpHaltRollsBackToInitialState verifies that when a
+// multi-hop transition (InitialState -> DISCOVERED -> REGISTERED) halts on a
+// NoOp+error in a later action, SendEvent rolls back CurrentState and
+// PreviousState to the pre-send values instead of stranding the machine in an
+// intermediate state.
+func TestSendEvent_MultiHopNoOpHaltRollsBackToInitialState(t *testing.T) {
+	provider := &fakeProvider{status: connections.CONNECTED}
+	failErr := errors.New("precheck store error")
+	failEvent := events.NewEvent().WithSeverity(events.Error).WithDescription("precheck failed").Build()
+
+	sm := newTestMachine(t, provider, &stubAction{execNext: Register})
+	sm.States[InitialState] = State{
+		Events: Events{Discovery: DISCOVERED, Disconnect: DISCONNECTED},
+	}
+	sm.States[DISCOVERED] = State{
+		Events: Events{Register: REGISTERED},
+		Action: &stubAction{execNext: Register},
+	}
+	sm.States[REGISTERED] = State{
+		Events: Events{Connect: CONNECTED},
+		Action: &stubAction{execNext: Connect},
+	}
+	sm.States[CONNECTED] = State{
+		Action: &stubAction{execNext: NoOp, execEvent: failEvent, execErr: failErr},
+	}
+
+	ctx := newTestContext(t)
+	initialPrev := sm.PreviousState
+	if _, err := sm.SendEvent(ctx, Discovery, nil); err != nil {
+		t.Fatalf("expected deduplicated nil error on halted background discovery, got %v", err)
+	}
+	if sm.CurrentState != InitialState || sm.PreviousState != initialPrev {
+		t.Fatalf("expected rollback to (%q, %q), got (%q, %q)", InitialState, initialPrev, sm.CurrentState, sm.PreviousState)
+	}
+}
+
+// TestSendEvent_HaltRollsBackWithoutPersistingOrEvent verifies that a clean
+// Halt outcome rolls CurrentState and PreviousState back to their pre-send
+// values without writing status or emitting a state-change confirmation event.
+func TestSendEvent_HaltRollsBackWithoutPersistingOrEvent(t *testing.T) {
+	provider := &fakeProvider{status: connections.CONNECTED}
+
+	sm := newTestMachine(t, provider, &stubAction{execNext: Register})
+	sm.States[InitialState] = State{
+		Events: Events{Discovery: DISCOVERED, Connect: CONNECTED},
+	}
+	sm.States[DISCOVERED] = State{
+		Events: Events{Register: REGISTERED},
+		Action: &stubAction{execNext: Register},
+	}
+	sm.States[REGISTERED] = State{
+		Events: Events{Connect: CONNECTED},
+		Action: &stubAction{execNext: Connect},
+	}
+	sm.States[CONNECTED] = State{
+		Action: &stubAction{execNext: Halt},
+	}
+
+	ctx := newTestContext(t)
+	initialPrev := sm.PreviousState
+	evt, err := sm.SendEvent(ctx, Discovery, nil)
+	if err != nil {
+		t.Fatalf("expected nil error on clean Halt, got %v", err)
+	}
+	if evt != nil {
+		t.Fatalf("expected nil event on clean Halt, got %#v", evt)
+	}
+	if sm.CurrentState != InitialState || sm.PreviousState != initialPrev {
+		t.Fatalf("expected rollback to (%q, %q), got (%q, %q)", InitialState, initialPrev, sm.CurrentState, sm.PreviousState)
+	}
+	if provider.updateCalls != 0 || provider.conditionalCalls != 0 {
+		t.Fatalf("expected no status writes on Halt, got updateCalls=%d conditionalCalls=%d", provider.updateCalls, provider.conditionalCalls)
 	}
 }

@@ -160,6 +160,9 @@ func TestFatalSystemMigrationError(t *testing.T) {
 	if fatalSystemMigrationError(models.ErrWorkspaceDesignMappingIndex(errors.New("boom"))) {
 		t.Fatal("optional workspace design mapping index error must not stop startup")
 	}
+	if fatalSystemMigrationError(models.ErrWorkspaceEnvironmentMappingIndex(errors.New("boom"))) {
+		t.Fatal("optional workspace environment mapping index error must not stop startup")
+	}
 	if !fatalSystemMigrationError(ErrDatabaseAutoMigration(errors.New("boom"))) {
 		t.Fatal("required migration error must stop startup")
 	}

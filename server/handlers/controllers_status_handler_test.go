@@ -13,8 +13,12 @@ import (
 	"github.com/meshery/meshery/server/machines"
 	"github.com/meshery/meshery/server/machines/kubernetes"
 	"github.com/meshery/meshery/server/models"
+	mesherykube "github.com/meshery/meshkit/utils/kubernetes"
 	"github.com/meshery/schemas/models/core"
 	system "github.com/meshery/schemas/models/v1beta1/system"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime"
+	dynamicfake "k8s.io/client-go/dynamic/fake"
 )
 
 // trackerWith builds an instance tracker holding a single connection->machine
@@ -371,4 +375,132 @@ func TestControllerStatusHandlers_ValidConnectionIDAcceptsRequest(t *testing.T) 
 			}
 		})
 	}
+}
+
+func TestBrokerConnectionSummary(t *testing.T) {
+	h := newControllersStatusTestHandler(t)
+	scheme := runtime.NewScheme()
+
+	makeMachineCtx := func(brokerObj *unstructured.Unstructured) *kubernetes.MachineCtx {
+		var objects []runtime.Object
+		if brokerObj != nil {
+			objects = append(objects, brokerObj)
+		}
+		dynClient := dynamicfake.NewSimpleDynamicClient(scheme, objects...)
+		mctx := &kubernetes.MachineCtx{}
+		mctx.SetClientset(&mesherykube.Client{
+			DynamicKubeClient: dynClient,
+		})
+		return mctx
+	}
+
+	makeBrokerCR := func(connections map[string]interface{}) *unstructured.Unstructured {
+		status := map[string]interface{}{
+			"endpoint": map[string]interface{}{
+				"internal": "meshery-broker.meshery.svc:4222",
+			},
+		}
+		if connections != nil {
+			status["connections"] = connections
+		}
+		return &unstructured.Unstructured{
+			Object: map[string]interface{}{
+				"apiVersion": "meshery.io/v1alpha1",
+				"kind":       "Broker",
+				"metadata": map[string]interface{}{
+					"name":      "meshery-broker",
+					"namespace": "meshery",
+				},
+				"status": status,
+			},
+		}
+	}
+
+	t.Run("populated connections with partial false", func(t *testing.T) {
+		ctx := makeMachineCtx(makeBrokerCR(map[string]interface{}{
+			"totalClients":      int64(5),
+			"reachableReplicas": int64(3),
+			"desiredReplicas":   int64(3),
+			"partial":           false,
+		}))
+		got := h.brokerConnectionSummary(context.Background(), ctx)
+		if got == nil {
+			t.Fatal("expected non-nil BrokerConnectionSummary")
+		}
+		if got.TotalClients != 5 || got.ReachableReplicas != 3 || got.DesiredReplicas != 3 {
+			t.Fatalf("unexpected counts: %+v", got)
+		}
+		if got.Partial == nil || *got.Partial {
+			t.Fatalf("expected Partial=false, got %v", got.Partial)
+		}
+	})
+
+	t.Run("partial connections when some replicas unreachable", func(t *testing.T) {
+		ctx := makeMachineCtx(makeBrokerCR(map[string]interface{}{
+			"totalClients":      int64(4),
+			"reachableReplicas": int64(2),
+			"desiredReplicas":   int64(3),
+			"partial":           true,
+		}))
+		got := h.brokerConnectionSummary(context.Background(), ctx)
+		if got == nil {
+			t.Fatal("expected non-nil BrokerConnectionSummary")
+		}
+		if got.TotalClients != 4 || got.ReachableReplicas != 2 || got.DesiredReplicas != 3 {
+			t.Fatalf("unexpected counts: %+v", got)
+		}
+		if got.Partial == nil || !*got.Partial {
+			t.Fatalf("expected Partial=true, got %v", got.Partial)
+		}
+	})
+
+	t.Run("total failure when zero replicas reachable", func(t *testing.T) {
+		ctx := makeMachineCtx(makeBrokerCR(map[string]interface{}{
+			"totalClients":      int64(0),
+			"reachableReplicas": int64(0),
+			"desiredReplicas":   int64(3),
+			"partial":           true,
+		}))
+		got := h.brokerConnectionSummary(context.Background(), ctx)
+		if got == nil {
+			t.Fatal("expected non-nil BrokerConnectionSummary")
+		}
+		if got.TotalClients != 0 || got.ReachableReplicas != 0 || got.DesiredReplicas != 3 {
+			t.Fatalf("unexpected counts: %+v", got)
+		}
+		if got.Partial == nil || !*got.Partial {
+			t.Fatalf("expected Partial=true, got %v", got.Partial)
+		}
+	})
+
+	t.Run("derives partial when partial field is omitted from status.connections", func(t *testing.T) {
+		ctx := makeMachineCtx(makeBrokerCR(map[string]interface{}{
+			"totalClients":      int64(0),
+			"reachableReplicas": int64(0),
+			"desiredReplicas":   int64(3),
+		}))
+		got := h.brokerConnectionSummary(context.Background(), ctx)
+		if got == nil {
+			t.Fatal("expected non-nil BrokerConnectionSummary")
+		}
+		if got.Partial == nil || !*got.Partial {
+			t.Fatalf("expected derived Partial=true when reachableReplicas < desiredReplicas, got %v", got.Partial)
+		}
+	})
+
+	t.Run("nil connections when older operator omits status.connections", func(t *testing.T) {
+		ctx := makeMachineCtx(makeBrokerCR(nil))
+		if got := h.brokerConnectionSummary(context.Background(), ctx); got != nil {
+			t.Fatalf("expected nil summary for older operator, got %+v", got)
+		}
+	})
+
+	t.Run("nil connections when machineCtx or client is nil", func(t *testing.T) {
+		if got := h.brokerConnectionSummary(context.Background(), nil); got != nil {
+			t.Fatalf("expected nil summary for nil MachineCtx, got %+v", got)
+		}
+		if got := h.brokerConnectionSummary(context.Background(), &kubernetes.MachineCtx{}); got != nil {
+			t.Fatalf("expected nil summary for nil K8sClient, got %+v", got)
+		}
+	})
 }

@@ -5,6 +5,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { ViewInfoModal_, ViewInfoModal, UserChip } from './ViewInfoModal';
 
 const notify = vi.fn();
+const notifyApiError = vi.fn();
 const mockUpdateView = vi.fn().mockReturnValue({ unwrap: () => Promise.resolve() });
 
 let mockViewQuery: any = {
@@ -43,6 +44,7 @@ vi.mock('@/rtk-query/user', () => ({
 
 vi.mock('@/utils/hooks/useNotification', () => ({
   useNotification: () => ({ notify }),
+  useNotificationHandlers: () => ({ notifyApiError }),
 }));
 
 vi.mock('lib/event-types', () => ({
@@ -168,6 +170,7 @@ vi.mock('@sistent/sistent', () => {
 describe('ViewInfoModal_', () => {
   beforeEach(() => {
     notify.mockReset();
+    notifyApiError.mockReset();
     mockUpdateView.mockClear();
     mockViewQuery = {
       data: {
@@ -274,6 +277,20 @@ describe('ViewInfoModal_', () => {
       id: 'v1',
       body: { metadata: { notes: 'updated' } },
     });
+  });
+
+  it('shows an error and stays open when saving fails', async () => {
+    const user = userEvent.setup();
+    const closeModal = vi.fn();
+    const error = { status: 500, data: 'server error' };
+    mockUpdateView.mockReturnValueOnce({ unwrap: () => Promise.reject(error) });
+
+    render(<ViewInfoModal_ {...baseProps} closeModal={closeModal} />);
+    await user.click(screen.getByTestId('save-button'));
+
+    expect(notifyApiError).toHaveBeenCalledWith(error, 'Failed to save view');
+    expect(closeModal).not.toHaveBeenCalled();
+    expect(screen.getByTestId('save-button')).toBeEnabled();
   });
 
   it('refreshes the views list after changing visibility from the modal', async () => {

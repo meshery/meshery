@@ -120,14 +120,23 @@ export function parsePromMatrix(
 
   return result.map((s: any) => {
     const metric: Record<string, string> = s.metric ?? {};
+    const name = renderLegend(legendFormat, metric);
+    if (Array.isArray(s.histograms) && s.histograms.length > 0) {
+      return { name, points: [], hasNativeHistograms: true };
+    }
     let points: Array<[number, number]> = [];
     if (resultType === 'vector' && Array.isArray(s.value)) {
       points = [parsePoint(s.value)];
     } else if (Array.isArray(s.values)) {
       points = s.values.map(parsePoint);
     }
-    return { name: renderLegend(legendFormat, metric), points };
+    return { name, points };
   });
+}
+
+export function partitionChartSeries(series: ChartSeries[]) {
+  const numericSeries = series.filter((item) => !item.hasNativeHistograms);
+  return { numericSeries, hasHistograms: numericSeries.length !== series.length };
 }
 
 // formatValue renders a numeric metric value with light unit awareness for
