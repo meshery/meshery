@@ -1181,7 +1181,16 @@ func (mch *MesheryControllersHelper) shouldRetireMeshsyncDataHandlerLocked(k8sco
 		return true
 	}
 	if mch.meshsyncDeploymentMode != connections.MeshsyncDeploymentModeEmbedded {
-		return false
+		if k8scontext.ID == "" {
+			return false
+		}
+		mch.ctrlMu.RLock()
+		mch.ownershipMu.Lock()
+		ownerMismatch := mch.ctxMeshsyncDataHandlerContextID != "" && mch.ctxMeshsyncDataHandlerContextID != k8scontext.ID
+		admitted := mch.ctxControllerHandlers != nil && !mch.ctxControllerIdentity.isEmpty() && mch.ctxControllerIdentity.matches(k8scontext)
+		mch.ownershipMu.Unlock()
+		mch.ctrlMu.RUnlock()
+		return ownerMismatch && admitted
 	}
 	if mch.meshsyncSessionEpoch != mch.ctxMeshsyncDataHandlerEpoch {
 		return true

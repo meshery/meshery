@@ -1276,3 +1276,61 @@ func TestRemoveMeshSyncDataHandler_ScopesGuardsPerResource(t *testing.T) {
 		}
 	})
 }
+
+func TestAddMeshsyncDataHandlers_AdmittedContextRetiresStaleOperatorHandler(t *testing.T) {
+	mch, broker, _ := supervisedConnection(t)
+	broker.recreate(oldBrokerEndpoint, "ready-token")
+
+	ctxA := K8sContext{ID: "ctx-a", Name: "cluster-a", ConnectionID: "conn-1", Server: "https://cluster-a.example.invalid:6443"}
+	ctxB := K8sContext{ID: "ctx-b", Name: "cluster-b", ConnectionID: "conn-1", Server: "https://cluster-b.example.invalid:6443"}
+	t.Cleanup(func() {
+		mch.RemoveMeshSyncDataHandler(context.Background(), ctxA.ID)
+		mch.RemoveMeshSyncDataHandler(context.Background(), ctxB.ID)
+	})
+
+	// Simulate an in-flight setup for ctx-a publishing its operator-mode handler
+	// after controller ownership has already moved to ctx-b.
+	var staleStops atomic.Int64
+	staleHandler := NewMeshsyncDataHandler(nil, database.Handler{}, mch.log, nil, uuid.Nil, uuid.Nil, uuid.Nil, "", func() {
+		staleStops.Add(1)
+	})
+	mch.meshsyncMutex.Lock()
+	mch.ctxMeshsyncDataHandler = staleHandler
+	mch.ctxMeshsyncDataHandlerMode = connections.MeshsyncDeploymentModeOperator
+	mch.meshsyncMutex.Unlock()
+	mch.ownershipMu.Lock()
+	mch.ctxMeshsyncDataHandlerContextID = ctxA.ID
+	mch.ctxControllerIdentity = newControllerHandlerIdentity(ctxB)
+	mch.ownershipMu.Unlock()
+
+	// Admitted replacement setup for ctx-b must retire ctx-a's stale handler
+	// and attach ctx-b's handler under ctx-b ownership.
+	mch.AddMeshsyncDataHandlers(context.Background(), ctxB, core.Uuid(uuid.Nil), core.Uuid(uuid.Nil), nil)
+	if staleStops.Load() != 1 {
+		t.Fatalf("expected stale ctx-a handler to be stopped once, got %d", staleStops.Load())
+	}
+	mch.meshsyncMutex.Lock()
+	currentHandler := mch.ctxMeshsyncDataHandler
+	mch.meshsyncMutex.Unlock()
+	if currentHandler == nil || currentHandler == staleHandler {
+		t.Fatal("expected ctx-b setup to replace stale ctx-a handler with a new handler")
+	}
+	mch.ownershipMu.Lock()
+	handlerCtxID := mch.ctxMeshsyncDataHandlerContextID
+	mch.ownershipMu.Unlock()
+	if handlerCtxID != ctxB.ID {
+		t.Fatalf("expected ctxMeshsyncDataHandlerContextID %s, got %s", ctxB.ID, handlerCtxID)
+	}
+
+	// A delayed ctx-a setup call must not retire ctx-b's live handler.
+	mch.AddMeshsyncDataHandlers(context.Background(), ctxA, core.Uuid(uuid.Nil), core.Uuid(uuid.Nil), nil)
+	if mch.GetMeshSyncDataHandlersForEachContext() != currentHandler {
+		t.Fatal("stale ctx-a setup retired ctx-b's live handler")
+	}
+
+	// Disconnecting ctx-b must now cleanly stop and clear the handler.
+	mch.RemoveMeshSyncDataHandler(context.Background(), ctxB.ID)
+	if mch.GetMeshSyncDataHandlersForEachContext() != nil {
+		t.Fatal("disconnecting ctx-b failed to stop its MeshSync handler")
+	}
+}
