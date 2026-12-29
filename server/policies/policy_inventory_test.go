@@ -181,6 +181,29 @@ func TestIdentifyInventoryAdditions_IgnoresParentFromDifferentModel(t *testing.T
 	assert.Equal(t, "default", string(actions[0].Component.DisplayName))
 }
 
+func TestIdentifyInventoryAdditions_MatchesParentFromDifferentRegistrant(t *testing.T) {
+	t.Parallel()
+	design, _ := makePodWithNamespace(t, "default")
+	nsID, err := uuid.NewV4()
+	require.NoError(t, err)
+	design.Components = append(design.Components, &component.ComponentDefinition{
+		ID:          nsID,
+		Component:   component.Component{Kind: "Namespace", Version: "v1"},
+		DisplayName: "default",
+		Model:       &modelv1beta1.ModelDefinition{Name: "kubernetes"},
+		ModelReference: modelv1beta1.ModelReference{
+			Name:       "kubernetes",
+			Registrant: modelv1beta1.RegistrantReference{Kind: "kubernetes"},
+		},
+	})
+
+	rel := kubernetesInventoryRelationship()
+	(*rel.Selectors)[0].Allow.To[0].Model.Registrant = modelv1beta1.RegistrantReference{Kind: "github"}
+
+	actions := identifyInventoryAdditions(design, []*relationship.RelationshipDefinition{rel})
+	assert.Empty(t, actions, "must match existing kubernetes Namespace regardless of registrant difference")
+}
+
 // makeDeploymentInNamespace builds a Deployment with metadata.namespace set
 // to the given value, for designs where several children share one parent.
 func makeDeploymentInNamespace(t *testing.T, ns string) *component.ComponentDefinition {
