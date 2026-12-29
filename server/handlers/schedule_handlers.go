@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 
 	"github.com/gofrs/uuid"
@@ -12,6 +13,8 @@ import (
 	meshkiterrors "github.com/meshery/meshkit/errors"
 	"gorm.io/gorm"
 )
+
+const maxSchedulePayloadSize = 1 << 20 // 1MB
 
 // SaveScheduleHandler will save schedule using the current provider's persistence mechanism
 func (h *Handler) SaveScheduleHandler(
@@ -29,8 +32,22 @@ func (h *Handler) SaveScheduleHandler(
 		return
 	}
 
+	body, err := io.ReadAll(http.MaxBytesReader(rw, r.Body, maxSchedulePayloadSize))
+	if err != nil {
+		var maxBytesErr *http.MaxBytesError
+		status := http.StatusBadRequest
+		if errors.As(err, &maxBytesErr) {
+			status = http.StatusRequestEntityTooLarge
+		}
+		if h != nil && h.log != nil {
+			h.log.Error(ErrRequestBody(err))
+		}
+		writeMeshkitError(rw, ErrRequestBody(err), status)
+		return
+	}
+
 	var parsedBody *models.Schedule
-	if err := json.NewDecoder(r.Body).Decode(&parsedBody); err != nil {
+	if err := json.Unmarshal(body, &parsedBody); err != nil {
 		//failed to read request body
 		if h != nil && h.log != nil {
 			h.log.Error(ErrRequestBody(err))

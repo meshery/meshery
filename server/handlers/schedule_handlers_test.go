@@ -139,6 +139,22 @@ func TestScheduleHandlers_EmptyIDValidation(t *testing.T) {
 	}
 }
 
+func TestSaveScheduleHandler_RejectsOversizedBody(t *testing.T) {
+	h := newScheduleTestHandler(t)
+	body := `{"name":"` + strings.Repeat("a", maxSchedulePayloadSize) + `"}`
+	req := httptest.NewRequest(http.MethodPost, "/api/user/schedules", strings.NewReader(body))
+	rec := httptest.NewRecorder()
+
+	h.SaveScheduleHandler(rec, req, nil, nil, &models.DefaultLocalProvider{})
+
+	if rec.Code != http.StatusRequestEntityTooLarge {
+		t.Errorf("SaveScheduleHandler status = %d, want 413; body: %s", rec.Code, rec.Body.String())
+	}
+	if !strings.Contains(rec.Body.String(), ErrRequestBodyCode) {
+		t.Errorf("SaveScheduleHandler expected error to contain %s, got: %s", ErrRequestBodyCode, rec.Body.String())
+	}
+}
+
 type mockScheduleProvider struct {
 	*models.DefaultLocalProvider
 	deleteScheduleFunc func(r *http.Request, id string) ([]byte, error)
