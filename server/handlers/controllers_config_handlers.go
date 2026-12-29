@@ -24,7 +24,7 @@ import (
 func (h *Handler) GetControllersDefaultConfig(w http.ResponseWriter, _ *http.Request, _ *models.Preference, _ *models.User, _ models.Provider) {
 	cfg, err := models.GetControllersConfigDefaults(h.dbHandler)
 	if err != nil {
-		h.log.Error(err)
+		h.logErr(err)
 		writeMeshkitError(w, err, http.StatusInternalServerError)
 		return
 	}
@@ -35,7 +35,7 @@ func (h *Handler) GetControllersDefaultConfig(w http.ResponseWriter, _ *http.Req
 
 	w.Header().Set("Content-Type", "application/json")
 	if err := json.NewEncoder(w).Encode(cfg); err != nil {
-		h.log.Error(models.ErrMarshal(err, "controllers config defaults"))
+		h.logErr(models.ErrMarshal(err, "controllers config defaults"))
 	}
 }
 
@@ -44,6 +44,13 @@ func (h *Handler) GetControllersDefaultConfig(w http.ResponseWriter, _ *http.Req
 // configuration to every connected Kubernetes connection that inherits the
 // changed fields. An empty document clears the stored defaults.
 func (h *Handler) UpdateControllersDefaultConfig(w http.ResponseWriter, req *http.Request, _ *models.Preference, user *models.User, provider models.Provider) {
+	if user == nil {
+		writeJSONError(w, "user unauthorized", http.StatusUnauthorized)
+		return
+	}
+	if !h.requireProvider(w, provider) {
+		return
+	}
 	userID := user.ID
 	token, _ := req.Context().Value(models.TokenCtxKey).(string)
 
@@ -52,12 +59,16 @@ func (h *Handler) UpdateControllersDefaultConfig(w http.ResponseWriter, req *htt
 		return
 	}
 
+	var systemID core.Uuid
+	if h.SystemID != nil {
+		systemID = *h.SystemID
+	}
 	newEvent := func() *events.EventBuilder {
-		return events.NewEvent().ActedUpon(userID).FromOwner(userID).FromSystem(*h.SystemID).WithCategory("connection").WithAction("update")
+		return events.NewEvent().ActedUpon(userID).FromOwner(userID).FromSystem(systemID).WithCategory("connection").WithAction("update")
 	}
 
 	if err := models.SaveControllersConfigDefaults(h.dbHandler, cfg); err != nil {
-		h.log.Error(err)
+		h.logErr(err)
 		event := newEvent().WithSeverity(events.Error).WithDescription("Failed to persist server-wide controllers configuration defaults.").WithMetadata(normalizeEventErrorMetadata(map[string]interface{}{"error": err})).Build()
 		h.persistAndPublish(provider, token, userID, event)
 		writeMeshkitError(w, err, http.StatusInternalServerError)
@@ -75,7 +86,7 @@ func (h *Handler) UpdateControllersDefaultConfig(w http.ResponseWriter, req *htt
 
 	stored, err := models.GetControllersConfigDefaults(h.dbHandler)
 	if err != nil {
-		h.log.Error(err)
+		h.logErr(err)
 		writeMeshkitError(w, err, http.StatusInternalServerError)
 		return
 	}
@@ -85,7 +96,7 @@ func (h *Handler) UpdateControllersDefaultConfig(w http.ResponseWriter, req *htt
 	stored.SchemaVersion = connections.ControllersConfigSchemaVersion
 	w.Header().Set("Content-Type", "application/json")
 	if err := json.NewEncoder(w).Encode(stored); err != nil {
-		h.log.Error(models.ErrMarshal(err, "controllers config defaults"))
+		h.logErr(models.ErrMarshal(err, "controllers config defaults"))
 	}
 }
 
@@ -95,6 +106,9 @@ func (h *Handler) UpdateControllersDefaultConfig(w http.ResponseWriter, req *htt
 // per-connection override, the server-wide default, and the resolved
 // effective configuration.
 func (h *Handler) GetConnectionControllersConfig(w http.ResponseWriter, req *http.Request, _ *models.Preference, _ *models.User, provider models.Provider) {
+	if !h.requireProvider(w, provider) {
+		return
+	}
 	token, _ := req.Context().Value(models.TokenCtxKey).(string)
 
 	connection, ok := h.fetchKubernetesConnection(w, req, token, provider)
@@ -104,14 +118,14 @@ func (h *Handler) GetConnectionControllersConfig(w http.ResponseWriter, req *htt
 
 	response, err := h.buildConnectionControllersConfig(connection)
 	if err != nil {
-		h.log.Error(err)
+		h.logErr(err)
 		writeMeshkitError(w, err, http.StatusInternalServerError)
 		return
 	}
 
 	w.Header().Set("Content-Type", "application/json")
 	if err := json.NewEncoder(w).Encode(response); err != nil {
-		h.log.Error(models.ErrMarshal(err, "connection controllers config"))
+		h.logErr(models.ErrMarshal(err, "connection controllers config"))
 	}
 }
 
@@ -122,6 +136,13 @@ func (h *Handler) GetConnectionControllersConfig(w http.ResponseWriter, req *htt
 // fields inherit the server-wide default; an empty document removes the
 // override entirely.
 func (h *Handler) UpdateConnectionControllersConfig(w http.ResponseWriter, req *http.Request, _ *models.Preference, user *models.User, provider models.Provider) {
+	if user == nil {
+		writeJSONError(w, "user unauthorized", http.StatusUnauthorized)
+		return
+	}
+	if !h.requireProvider(w, provider) {
+		return
+	}
 	userID := user.ID
 	token, _ := req.Context().Value(models.TokenCtxKey).(string)
 
@@ -136,8 +157,12 @@ func (h *Handler) UpdateConnectionControllersConfig(w http.ResponseWriter, req *
 	}
 	connectionID := connection.ID
 
+	var systemID core.Uuid
+	if h.SystemID != nil {
+		systemID = *h.SystemID
+	}
 	newEvent := func() *events.EventBuilder {
-		return events.NewEvent().ActedUpon(connectionID).FromOwner(userID).FromSystem(*h.SystemID).WithCategory("connection").WithAction("update")
+		return events.NewEvent().ActedUpon(connectionID).FromOwner(userID).FromSystem(systemID).WithCategory("connection").WithAction("update")
 	}
 
 	metadata := connection.Metadata
@@ -146,7 +171,7 @@ func (h *Handler) UpdateConnectionControllersConfig(w http.ResponseWriter, req *
 	}
 	previousMode := connections.MeshsyncDeploymentModeFromMetadata(metadata)
 	if err := connections.SetControllersConfigToMetadata(metadata, override); err != nil {
-		h.log.Error(err)
+		h.logErr(err)
 		writeMeshkitError(w, err, http.StatusBadRequest)
 		return
 	}
@@ -161,7 +186,7 @@ func (h *Handler) UpdateConnectionControllersConfig(w http.ResponseWriter, req *
 	// the value the user just saved.
 	serverDefaults, err := models.GetControllersConfigDefaults(h.dbHandler)
 	if err != nil {
-		h.log.Error(err)
+		h.logErr(err)
 		writeMeshkitError(w, err, http.StatusInternalServerError)
 		return
 	}
@@ -181,7 +206,7 @@ func (h *Handler) UpdateConnectionControllersConfig(w http.ResponseWriter, req *
 	}
 
 	if _, err := provider.UpdateConnectionById(token, payload, connectionID.String()); err != nil {
-		h.log.Error(err)
+		h.logErr(err)
 		event := newEvent().WithSeverity(events.Error).WithDescription("Failed to persist the connection's controllers configuration override.").WithMetadata(normalizeEventErrorMetadata(map[string]interface{}{"error": err})).Build()
 		h.persistAndPublish(provider, token, userID, event)
 		writeMeshkitError(w, err, http.StatusInternalServerError)
@@ -195,7 +220,7 @@ func (h *Handler) UpdateConnectionControllersConfig(w http.ResponseWriter, req *
 			req.Context(), connectionID, desiredMode.Mode, mergedForMode, userID, provider,
 		)
 		if reconcileErr != nil {
-			h.log.Error(reconcileErr)
+			h.logErr(reconcileErr)
 			event := newEvent().WithSeverity(events.Error).
 				WithDescription("MeshSync deployment mode was saved, but reconciliation failed.").
 				WithMetadata(normalizeEventErrorMetadata(map[string]interface{}{"error": reconcileErr, "connectionId": connectionID})).Build()
@@ -212,7 +237,7 @@ func (h *Handler) UpdateConnectionControllersConfig(w http.ResponseWriter, req *
 					"connectionId":              connectionID,
 				}).Build()
 			h.persistAndPublish(provider, token, userID, event)
-		} else {
+		} else if h.log != nil {
 			h.log.Debugf("controllers config: persisted MeshSync deployment mode for disconnected connection %s; reconciliation deferred until next connect", connectionID)
 		}
 	}
@@ -224,13 +249,13 @@ func (h *Handler) UpdateConnectionControllersConfig(w http.ResponseWriter, req *
 	connection.Metadata = metadata
 	response, err := h.buildConnectionControllersConfig(connection)
 	if err != nil {
-		h.log.Error(err)
+		h.logErr(err)
 		writeMeshkitError(w, err, http.StatusInternalServerError)
 		return
 	}
 	w.Header().Set("Content-Type", "application/json")
 	if err := json.NewEncoder(w).Encode(response); err != nil {
-		h.log.Error(models.ErrMarshal(err, "connection controllers config"))
+		h.logErr(models.ErrMarshal(err, "connection controllers config"))
 	}
 }
 
@@ -240,13 +265,13 @@ func (h *Handler) UpdateConnectionControllersConfig(w http.ResponseWriter, req *
 func (h *Handler) readControllersConfigPayload(w http.ResponseWriter, req *http.Request) (*controllersconfig.MesheryControllersConfig, bool) {
 	body, err := io.ReadAll(req.Body)
 	if err != nil {
-		h.log.Error(ErrRequestBody(err))
+		h.logErr(ErrRequestBody(err))
 		writeMeshkitError(w, ErrRequestBody(err), http.StatusInternalServerError)
 		return nil, false
 	}
 	payload := &controllersconfig.MesheryControllersConfigPayload{}
 	if err := json.Unmarshal(body, payload); err != nil {
-		h.log.Error(models.ErrUnmarshal(err, "controllers config"))
+		h.logErr(models.ErrUnmarshal(err, "controllers config"))
 		writeMeshkitError(w, models.ErrUnmarshal(err, "controllers config"), http.StatusBadRequest)
 		return nil, false
 	}
@@ -257,7 +282,7 @@ func (h *Handler) readControllersConfigPayload(w http.ResponseWriter, req *http.
 		Broker:        payload.Broker,
 	}
 	if err := connections.ValidateControllersConfig(cfg); err != nil {
-		h.log.Error(err)
+		h.logErr(err)
 		writeMeshkitError(w, err, http.StatusBadRequest)
 		return nil, false
 	}
@@ -270,13 +295,13 @@ func (h *Handler) readControllersConfigPayload(w http.ResponseWriter, req *http.
 func (h *Handler) fetchKubernetesConnection(w http.ResponseWriter, req *http.Request, token string, provider models.Provider) (*connections.Connection, bool) {
 	connection, status, err := fetchConnection(req, token, provider)
 	if err != nil {
-		h.log.Error(err)
+		h.logErr(err)
 		writeMeshkitError(w, err, status)
 		return nil, false
 	}
 	if connection.Kind != "kubernetes" {
 		err := connections.ErrControllersConfigInvalid("controllers configuration applies to Kubernetes connections only")
-		h.log.Error(err)
+		h.logErr(err)
 		writeMeshkitError(w, err, http.StatusBadRequest)
 		return nil, false
 	}
@@ -337,7 +362,9 @@ func (h *Handler) applyControllersConfigToConnection(
 	}
 	machineCtx, err := kubernetes.GetMachineCtx(machine.GetContext(), nil)
 	if err != nil || machineCtx == nil {
-		h.log.Warnf("controllers config: no machine context for connection %s; configuration applies on next connect", connectionID)
+		if h.log != nil {
+			h.log.Warnf("controllers config: no machine context for connection %s; configuration applies on next connect", connectionID)
+		}
 		return
 	}
 	ctrlHelper := machineCtx.MesheryCtrlsHelper
@@ -372,11 +399,15 @@ func (h *Handler) applyControllersConfigToConnection(
 			handlerRestarted = ctrlHelper.RestartMeshSyncDataHandlers(restartCtx, k8sCtx, merged, userID, systemID, provider)
 		})
 		if !restarted {
-			h.log.Debugf("controllers config: skipped embedded MeshSync restart for disconnected connection %s; configuration applies on next connect", connectionID)
+			if h.log != nil {
+				h.log.Debugf("controllers config: skipped embedded MeshSync restart for disconnected connection %s; configuration applies on next connect", connectionID)
+			}
 			return
 		}
 		if !handlerRestarted {
-			h.log.Debugf("controllers config: embedded MeshSync restart deferred or failed for connected connection %s; handler is not yet attached", connectionID)
+			if h.log != nil {
+				h.log.Debugf("controllers config: embedded MeshSync restart deferred or failed for connected connection %s; handler is not yet attached", connectionID)
+			}
 			return
 		}
 		h.emitControllersConfigApplyEvent(newEvent, provider, token, userID, events.Informational, "Controllers configuration applied: embedded MeshSync restarted with the updated configuration.", map[string]interface{}{"connectionId": connectionID})
@@ -410,7 +441,7 @@ func (h *Handler) applyControllersConfigToConnection(
 				return nil, nil
 			}
 			if verr != nil {
-				h.log.Error(verr)
+				h.logErr(verr)
 				h.emitControllersConfigApplyEvent(newEvent, provider, token, userID, events.Error, "Failed to deploy Meshery Operator at the configured chart version.", map[string]interface{}{"error": verr, "connectionId": connectionID, "operatorChartVersion": chartVersion})
 			} else if redeployed {
 				h.emitControllersConfigApplyEvent(newEvent, provider, token, userID, events.Informational, fmt.Sprintf("Meshery Operator redeployed at chart version %q.", chartVersion), map[string]interface{}{"connectionId": connectionID, "operatorChartVersion": chartVersion})
@@ -430,7 +461,9 @@ func (h *Handler) applyControllersConfigToConnection(
 			return
 		}
 		if result == nil {
-			h.log.Debugf("controllers config: skipped operator controllers config apply for connection %s, which was disconnected or left operator mode", connectionID)
+			if h.log != nil {
+				h.log.Debugf("controllers config: skipped operator controllers config apply for connection %s, which was disconnected or left operator mode", connectionID)
+			}
 			return
 		}
 		// Cluster apply intentionally runs outside the lifecycle lock. Guard
@@ -445,11 +478,15 @@ func (h *Handler) applyControllersConfigToConnection(
 			return nil
 		})
 		if guardErr != nil {
-			h.log.Errorf("controllers config: failed to publish cluster apply success event for connection %s: %v", connectionID, guardErr)
+			if h.log != nil {
+				h.log.Errorf("controllers config: failed to publish cluster apply success event for connection %s: %v", connectionID, guardErr)
+			}
 			return
 		}
 		if !stillConnected {
-			h.log.Debugf("controllers config: cluster apply completed after disconnect for connection %s; configuration will be reconciled on next connect", connectionID)
+			if h.log != nil {
+				h.log.Debugf("controllers config: cluster apply completed after disconnect for connection %s; configuration will be reconciled on next connect", connectionID)
+			}
 		}
 	}
 }
@@ -480,20 +517,26 @@ func (h *Handler) reapplyControllersConfigToTrackedConnections(token string, use
 	}
 	serverDefaults, err := models.GetControllersConfigDefaults(h.dbHandler)
 	if err != nil {
-		h.log.Error(err)
+		h.logErr(err)
 		return
+	}
+	var systemID core.Uuid
+	if h.SystemID != nil {
+		systemID = *h.SystemID
 	}
 	h.ConnectionToStateMachineInstanceTracker.Range(func(connectionID core.Uuid, _ *machines.StateMachine) bool {
 		connection, _, err := provider.GetConnectionByID(token, connectionID)
 		if err != nil {
-			h.log.Warnf("controllers config: skipping re-apply for connection %s: %v", connectionID, err)
+			if h.log != nil {
+				h.log.Warnf("controllers config: skipping re-apply for connection %s: %v", connectionID, err)
+			}
 			return true
 		}
 		if connection.Kind != "kubernetes" {
 			return true
 		}
 		newEvent := func() *events.EventBuilder {
-			return events.NewEvent().ActedUpon(connectionID).FromOwner(userID).FromSystem(*h.SystemID).WithCategory("connection").WithAction("update")
+			return events.NewEvent().ActedUpon(connectionID).FromOwner(userID).FromSystem(systemID).WithCategory("connection").WithAction("update")
 		}
 		// A deployment-mode change is not just a document to re-apply: it
 		// deploys the operator (or releases this connection's claim on it,
@@ -535,7 +578,7 @@ func (h *Handler) reconcileInheritedDeploymentMode(
 		// user never chose, on the strength of corrupt data. Skip this
 		// connection instead and leave it exactly as it is; the per-connection
 		// GET surfaces the parse failure so it can be corrected deliberately.
-		h.log.Error(err)
+		h.logErr(err)
 		h.emitControllersConfigApplyEvent(
 			newEvent, provider, token, userID, events.Error,
 			"Skipped reconciling this connection's MeshSync deployment mode: its stored controllers configuration could not be parsed.",
@@ -563,19 +606,21 @@ func (h *Handler) reconcileInheritedDeploymentMode(
 		CredentialID: connection.CredentialID,
 	}
 	if _, err := provider.UpdateConnectionById(token, payload, connection.ID.String()); err != nil {
-		h.log.Error(err)
+		h.logErr(err)
 		h.emitControllersConfigApplyEvent(newEvent, provider, token, userID, events.Error, "Failed to persist the MeshSync deployment mode inherited from the server-wide default.", map[string]interface{}{"error": err, "connectionId": connection.ID})
 		return
 	}
 
 	reconciled, err := h.reconcileMeshsyncDeploymentMode(context.Background(), connection.ID, desired.Mode, merged, userID, provider)
 	if err != nil {
-		h.log.Error(err)
+		h.logErr(err)
 		h.emitControllersConfigApplyEvent(newEvent, provider, token, userID, events.Error, "Failed to redeploy MeshSync for the deployment mode inherited from the server-wide default.", map[string]interface{}{"error": err, "connectionId": connection.ID})
 		return
 	}
 	if !reconciled {
-		h.log.Debugf("controllers config: persisted inherited MeshSync deployment mode for disconnected connection %s; reconciliation deferred until next connect", connection.ID)
+		if h.log != nil {
+			h.log.Debugf("controllers config: persisted inherited MeshSync deployment mode for disconnected connection %s; reconciliation deferred until next connect", connection.ID)
+		}
 		return
 	}
 	h.emitControllersConfigApplyEvent(newEvent, provider, token, userID, events.Informational, fmt.Sprintf("MeshSync deployment mode changed from '%s' to '%s' following the server-wide default.", previous, desired.Mode), map[string]interface{}{
