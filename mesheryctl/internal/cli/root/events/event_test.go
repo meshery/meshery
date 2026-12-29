@@ -139,7 +139,7 @@ func TestEventRejectsInvalidInput(t *testing.T) {
 		want error
 	}{
 		"no subcommand":      {[]string{}, utils.ErrInvalidArgument(errors.New("no subcommand specified. Usage: mesheryctl event [subcommand]\nRun 'mesheryctl event --help' to see detailed help message"))},
-		"unknown subcommand": {[]string{"watch"}, utils.ErrInvalidArgument(errors.New("'watch' is an invalid subcommand. Please provide required options from [list]. Use 'mesheryctl event --help' to display usage guide"))},
+		"unknown subcommand": {[]string{"stream"}, utils.ErrInvalidArgument(errors.New("'stream' is an invalid subcommand. Please provide required options from [list, watch]. Use 'mesheryctl event --help' to display usage guide"))},
 		"extra argument":     {[]string{"list", "error"}, utils.ErrInvalidArgument(errors.New("too many arguments specified\n\n" + listUsageMsg))},
 		"unknown severity":   {[]string{"list", "--severity", "error,eror"}, utils.ErrFlagsInvalid(errors.New("Invalid value for --severity 'eror': valid values are " + severities))},
 		"trailing comma":     {[]string{"list", "--category", "connection,"}, utils.ErrFlagsInvalid(errors.New("Invalid value for --category '': must not be blank"))},

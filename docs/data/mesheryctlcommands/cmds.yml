@@ -1657,6 +1657,23 @@ event:
         output-format:
           name: --output-format, -o
           description: (optional) format to display in [table|json|yaml] (default table)
+    watch:
+      name: watch
+      description: Stream events in real time
+      usage: mesheryctl event watch [flags]
+      flags:
+        severity:
+          name: --severity
+          description: (optional) Only events with these severities, comma-separated [emergency|alert|critical|error|warning|informational|debug|success]
+        category:
+          name: --category
+          description: (optional) Only events in these categories, comma-separated (for example connection)
+        action:
+          name: --action
+          description: (optional) Only events for these actions, comma-separated (for example deploy)
+        output-format:
+          name: --output-format, -o
+          description: (optional) format to display in [table|json] (default table)
 
 organization:
   name: organization

@@ -128,6 +128,18 @@ mesheryctl event list --category connection --status unread
 
 Add `--output-format json` for the full events, including the details of an error. See the [command reference]({{< ref "reference/mesheryctl/event/list.md" >}}) for all options.
 
+To stream newly published events in real time without polling, run `mesheryctl event watch`. It supports `--severity`, `--category`, and `--action` filters, and `--output-format json` emits newline-delimited JSON:
+
+```bash
+# Stream errors and critical events as they happen
+mesheryctl event watch --severity error,critical
+
+# Stream connection events as newline-delimited JSON
+mesheryctl event watch --category connection --output-format json
+```
+
+See the [watch command reference]({{< ref "reference/mesheryctl/event/watch.md" >}}) for all options.
+
 ## How long Meshery keeps notifications
 
 Your provider decides how long notifications are retained. To clear notifications sooner, delete them.

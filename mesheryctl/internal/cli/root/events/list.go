@@ -92,33 +92,8 @@ mesheryctl event list --output-format json
 		if err := mesheryctlflags.ValidateCmdFlags(cmd, &eventListFlags); err != nil {
 			return err
 		}
-		// The server does not reject an unknown severity: it returns an empty
-		// list, so a typo would look like there are no events.
-		if cmd.Flags().Changed("severity") && len(eventListFlags.Severity) == 0 {
-			eventListFlags.Severity = []string{""}
-		}
-		for i, severity := range eventListFlags.Severity {
-			severity = strings.ToLower(strings.TrimSpace(severity))
-			if !slices.Contains(eventSeverities, severity) {
-				return utils.ErrFlagsInvalid(fmt.Errorf("Invalid value for --severity '%s': valid values are %s", severity, strings.Join(eventSeverities, " ")))
-			}
-			eventListFlags.Severity[i] = severity
-		}
-		// Category and action keep their case: the server matches them exactly
-		// and stores the ones a client or an adapter reports as they are sent.
-		for name, values := range map[string][]string{
-			"category": eventListFlags.Category,
-			"action":   eventListFlags.Action,
-		} {
-			if cmd.Flags().Changed(name) && len(values) == 0 {
-				values = []string{""}
-			}
-			for i, value := range values {
-				values[i] = strings.TrimSpace(value)
-				if values[i] == "" {
-					return utils.ErrFlagsInvalid(fmt.Errorf("Invalid value for --%s '%s': must not be blank", name, value))
-				}
-			}
+		if err := validateEventFilters(cmd, &eventListFlags.Severity, &eventListFlags.Category, &eventListFlags.Action); err != nil {
+			return err
 		}
 		return nil
 	},
@@ -158,6 +133,45 @@ mesheryctl event list --output-format json
 		}
 		return formatter.Display()
 	},
+}
+
+// validateEventFilters validates and normalizes severity, category and action
+// filter flags shared by event list and event watch.
+func validateEventFilters(cmd *cobra.Command, severity, category, action *[]string) error {
+	// The server does not reject an unknown severity: it returns an empty
+	// list, so a typo would look like there are no events.
+	if cmd.Flags().Changed("severity") && len(*severity) == 0 {
+		*severity = []string{""}
+	}
+	for i, s := range *severity {
+		s = strings.ToLower(strings.TrimSpace(s))
+		if !slices.Contains(eventSeverities, s) {
+			return utils.ErrFlagsInvalid(fmt.Errorf("Invalid value for --severity '%s': valid values are %s", s, strings.Join(eventSeverities, " ")))
+		}
+		(*severity)[i] = s
+	}
+	// Category and action keep their case: the server matches them exactly
+	// and stores the ones a client or an adapter reports as they are sent.
+	for _, filter := range []struct {
+		name   string
+		values *[]string
+	}{
+		{name: "category", values: category},
+		{name: "action", values: action},
+	} {
+		values := *filter.values
+		if cmd.Flags().Changed(filter.name) && len(values) == 0 {
+			values = []string{""}
+		}
+		for i, value := range values {
+			values[i] = strings.TrimSpace(value)
+			if values[i] == "" {
+				return utils.ErrFlagsInvalid(fmt.Errorf("Invalid value for --%s '%s': must not be blank", filter.name, value))
+			}
+		}
+		*filter.values = values
+	}
+	return nil
 }
 
 // eventListQuery returns the query for flags, without the page. The server

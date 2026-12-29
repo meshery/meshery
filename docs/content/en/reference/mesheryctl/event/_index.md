@@ -37,6 +37,16 @@ mesheryctl event list
 </div>
 </pre> 
 
+Stream events in real time
+<pre class='codeblock-pre'>
+<div class='codeblock'>
+<div class='clipboardjs'>
+mesheryctl event watch
+
+</div>
+</div>
+</pre> 
+
 ## Options
 
 <pre class='codeblock-pre'>

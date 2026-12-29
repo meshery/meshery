@@ -23,7 +23,7 @@ import (
 )
 
 var (
-	availableSubcommands = []*cobra.Command{listEventCmd}
+	availableSubcommands = []*cobra.Command{listEventCmd, watchEventCmd}
 	eventsApiPath        = "api/system/events"
 )
 
@@ -35,6 +35,9 @@ Find more information at: https://docs.meshery.io/reference/mesheryctl/event`,
 	Example: `
 // List events, newest first
 mesheryctl event list
+
+// Stream events in real time
+mesheryctl event watch
 `,
 	Args: func(cmd *cobra.Command, args []string) error {
 		if len(args) == 0 {
