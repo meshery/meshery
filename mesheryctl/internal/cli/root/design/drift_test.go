@@ -18,6 +18,9 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/url"
+	"regexp"
+	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -29,6 +32,7 @@ import (
 	"github.com/meshery/meshkit/broker"
 	meshkiterrors "github.com/meshery/meshkit/errors"
 	"github.com/meshery/meshsync/pkg/model"
+	"github.com/meshery/schemas/models/v1beta2/component"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -208,8 +212,8 @@ func TestCompareComponent(t *testing.T) {
 		{
 			name: "empty values Kubernetes omits or fills in are not drift",
 			kind: "Deployment", version: "apps/v1",
-			configuration: `{spec: {paused: false, strategy: {}, template: {metadata: {labels: {protocol: ""}}, spec: {nodeSelector: {gpu: ""}, dnsPolicy: "", securityContext: {}, automountServiceAccountToken: false, volumes: [{name: tmp, emptyDir: {}}], containers: [{name: web, imagePullPolicy: "", resources: {}, env: [{name: FOO, value: ""}], ports: [{containerPort: 80, protocol: ""}], securityContext: {privileged: false, runAsUser: 0}}]}}}}`,
-			live:          `{apiVersion: apps/v1, kind: Deployment, metadata: {name: web}, spec: {strategy: {type: RollingUpdate}, template: {metadata: {labels: {protocol: ""}}, spec: {nodeSelector: {gpu: ""}, dnsPolicy: ClusterFirst, securityContext: {}, automountServiceAccountToken: false, volumes: [{name: tmp, emptyDir: {}}], containers: [{name: web, imagePullPolicy: Always, resources: {}, env: [{name: FOO}], ports: [{containerPort: 80, protocol: TCP}], securityContext: {privileged: false, runAsUser: 0}}]}}}}`,
+			configuration: `{spec: {paused: false, strategy: {}, template: {metadata: {labels: {protocol: ""}}, spec: {nodeSelector: {gpu: ""}, dnsPolicy: "", securityContext: {}, automountServiceAccountToken: false, volumes: [{name: tmp, emptyDir: {}}], containers: [{name: web, image: nginx, imagePullPolicy: "", resources: {}, env: [{name: FOO, value: ""}], ports: [{containerPort: 80, protocol: ""}], securityContext: {privileged: false, runAsUser: 0}}]}}}}`,
+			live:          `{apiVersion: apps/v1, kind: Deployment, metadata: {name: web}, spec: {strategy: {type: RollingUpdate, rollingUpdate: {maxSurge: 25%, maxUnavailable: 25%}}, template: {metadata: {labels: {protocol: ""}}, spec: {nodeSelector: {gpu: ""}, dnsPolicy: ClusterFirst, securityContext: {}, automountServiceAccountToken: false, volumes: [{name: tmp, emptyDir: {}}], containers: [{name: web, image: nginx, imagePullPolicy: Always, resources: {}, env: [{name: FOO}], ports: [{containerPort: 80, protocol: TCP}], securityContext: {privileged: false, runAsUser: 0}}]}}}}`,
 			want:          driftInSync,
 		},
 		{
@@ -231,6 +235,61 @@ func TestCompareComponent(t *testing.T) {
 				{"spec.template.spec.nodeSelector.zone", "", "a"},
 				{"spec.template.spec.volumes[tmp].emptyDir", map[string]any{}, nil},
 			},
+		},
+		{
+			name: "empty values that no longer have the default of Kubernetes are drift",
+			kind: "Deployment", version: "apps/v1",
+			configuration: `{spec: {strategy: {type: ""}, template: {spec: {dnsPolicy: "", containers: [{name: web, image: "reg:5000/web:1", imagePullPolicy: "", livenessProbe: {timeoutSeconds: 0, httpGet: {path: "", scheme: ""}}}]}}}}`,
+			live:          `{apiVersion: apps/v1, kind: Deployment, metadata: {name: web}, spec: {strategy: {type: Recreate}, template: {spec: {dnsPolicy: Default, containers: [{name: web, image: "reg:5000/web:1", imagePullPolicy: Always, livenessProbe: {timeoutSeconds: 5, httpGet: {path: /, scheme: HTTP}}}]}}}}`,
+			want:          driftDrifted,
+			wantFields: []fieldDrift{
+				{"spec.strategy.type", "RollingUpdate", "Recreate"},
+				{"spec.template.spec.containers[web].imagePullPolicy", "IfNotPresent", "Always"},
+				{"spec.template.spec.containers[web].livenessProbe.timeoutSeconds", 1.0, 5.0},
+				{"spec.template.spec.dnsPolicy", "ClusterFirst", "Default"},
+			},
+		},
+		{
+			name: "an empty update strategy has the defaults of its kind",
+			kind: "DaemonSet", version: "apps/v1", configuration: `{spec: {updateStrategy: {}}}`,
+			live: `{apiVersion: apps/v1, kind: DaemonSet, metadata: {name: web}, spec: {updateStrategy: {type: RollingUpdate, rollingUpdate: {maxSurge: 0, maxUnavailable: 3}}}}`,
+			want: driftDrifted, wantFields: []fieldDrift{{"spec.updateStrategy.rollingUpdate.maxUnavailable", 1.0, 3.0}},
+		},
+		{
+			name: "defaults that depend on another field, and values the cluster assigns",
+			kind: "Service", version: "v1", configuration: `{spec: {type: "", clusterIP: "", ports: [{name: a, port: 80, targetPort: 0}, {name: b, port: 81, targetPort: 0, nodePort: 0}]}}`,
+			live: `{apiVersion: v1, kind: Service, metadata: {name: web}, spec: {type: NodePort, clusterIP: 10.0.0.1, ports: [{name: a, port: 80, targetPort: 80}, {name: b, port: 81, targetPort: 9, nodePort: 30000}]}}`,
+			want: driftDrifted, wantFields: []fieldDrift{{"spec.ports[b].targetPort", 81.0, 9.0}, {"spec.type", "ClusterIP", "NodePort"}},
+		},
+		{
+			name: "the default policy types follow the egress rules",
+			kind: "NetworkPolicy", version: "networking.k8s.io/v1", configuration: `{spec: {policyTypes: [], egress: [{}]}}`,
+			live: `{apiVersion: networking.k8s.io/v1, kind: NetworkPolicy, metadata: {name: web}, spec: {policyTypes: [Ingress, Egress], egress: [{}]}}`,
+			want: driftInSync,
+		},
+		{
+			name: "the default metrics and scaling rules of an autoscaler",
+			kind: "HorizontalPodAutoscaler", version: "autoscaling/v2", configuration: `{spec: {metrics: [], behavior: {scaleUp: {}, scaleDown: {}}}}`,
+			live: `{apiVersion: autoscaling/v2, kind: HorizontalPodAutoscaler, metadata: {name: web}, spec: {metrics: [{type: Resource, resource: {name: cpu, target: {type: Utilization, averageUtilization: 80}}}], behavior: {scaleUp: {stabilizationWindowSeconds: 0, selectPolicy: Max, policies: [{type: Pods, value: 4, periodSeconds: 15}, {type: Percent, value: 100, periodSeconds: 15}]}, scaleDown: {selectPolicy: Disabled, policies: [{type: Percent, value: 100, periodSeconds: 15}]}}}}`,
+			want: driftDrifted, wantFields: []fieldDrift{{"spec.behavior.scaleDown.selectPolicy", "Max", "Disabled"}},
+		},
+		{
+			name: "the default type of a Secret",
+			kind: "Secret", version: "v1", configuration: `{type: "", data: {a: eA==}}`,
+			live: `{apiVersion: v1, kind: Secret, type: Opaque, metadata: {name: web}, data: {a: eA==}}`,
+			want: driftInSync,
+		},
+		{
+			name: "admission can change the pull policy of a Pod",
+			kind: "Pod", version: "v1", configuration: `{spec: {containers: [{name: web, image: "nginx:1", imagePullPolicy: ""}]}}`,
+			live: `{apiVersion: v1, kind: Pod, metadata: {name: web}, spec: {containers: [{name: web, image: "nginx:1", imagePullPolicy: Always}]}}`,
+			want: driftInSync,
+		},
+		{
+			name: "a custom resource field named like a quantity is compared as text",
+			kind: "EnvironmentConfig", version: "apiextensions.crossplane.io/v1beta1", configuration: `{data: {limits: {label: 1000m}}}`,
+			live: `{apiVersion: apiextensions.crossplane.io/v1beta1, kind: EnvironmentConfig, metadata: {name: web}, data: {limits: {label: "1"}}}`,
+			want: driftDrifted, wantFields: []fieldDrift{{"data.limits.label", "1000m", "1"}},
 		},
 		{
 			name: "an empty field MeshSync does not record is unknown",
@@ -571,17 +630,26 @@ func TestDesignDriftAcrossClusters(t *testing.T) {
 			buf := utils.SetupMeshkitLoggerTesting(t, false)
 			DesignCmd.SetArgs([]string{"drift", "web", "-o", format})
 			DesignCmd.SetOut(buf)
-			var err error
-			printed := captureStdout(t, func() { err = DesignCmd.Execute() })
+			err := DesignCmd.Execute()
 
 			require.ErrorContains(t, err, "1 drifted, 1 missing, 2 unknown")
 			assert.Equal(t, map[string]int{driftClusterID: 1, otherCluster: 1}, kindQueries, "each kind is listed once for each cluster")
 			if format == "Table" {
-				for _, row := range want {
-					for _, cell := range row[:3] {
-						assert.Contains(t, printed, cell)
+				var printed [][]string
+				for _, line := range strings.Split(strings.TrimSpace(buf.String()), "\n") {
+					cells := regexp.MustCompile(` {2,}`).Split(strings.TrimSpace(line), -1)
+					if strings.HasPrefix(line, " ") { // the rest of a wrapped cell
+						last := printed[len(printed)-1]
+						last[len(last)-1] += " " + cells[0]
+						continue
 					}
+					printed = append(printed, cells)
 				}
+				rows := [][]string{{"CLUSTER", "COMPONENT", "STATUS", "FIELD", "DESIGN", "LIVE"}}
+				for _, row := range want {
+					rows = append(rows, slices.DeleteFunc(slices.Clone(row), func(cell string) bool { return cell == "" }))
+				}
+				assert.Equal(t, rows, printed)
 				return
 			}
 			var report designDrift
@@ -605,4 +673,69 @@ func TestDriftRowsShowReasonBesideFields(t *testing.T) {
 
 func TestDriftValueKeepsQuotes(t *testing.T) {
 	assert.Equal(t, `say \"hi\"`, driftValue(`say "hi"`))
+}
+
+func TestDesignDriftNamespaceOfClusterScopedComponent(t *testing.T) {
+	comp := &component.ComponentDefinition{DisplayName: "web"}
+	comp.Component.Kind, comp.Component.Version = "ClusterRole", "rbac.authorization.k8s.io/v1"
+	role := func(name, labels string) model.KubernetesResource {
+		return liveResource(t, `{apiVersion: rbac.authorization.k8s.io/v1, kind: ClusterRole, metadata: {name: `+name+`, labels: {`+labels+`}}}`)
+	}
+	for name, inventory := range map[string]*clusterInventory{
+		"belongs to another design": {deployed: []model.KubernetesResource{role("web", "design.meshery.io/id: other")}},
+		"deleted":                   {kinds: map[string][]model.KubernetesResource{"ClusterRole": {role("another", "")}}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			_ = utils.InitTestEnvironment(t)
+			defer utils.StopMockery(t)
+			utils.TokenFlag = utils.GetToken(t)
+			mockDriftServer(t, utils.NewTestHelper(t).BaseURL, "", nil, func(string, url.Values) []string { return nil })
+
+			inventory.clusterID, inventory.designID = driftClusterID, driftDesignID
+			result, err := inventory.checkComponent(comp)
+			require.NoError(t, err)
+			assert.Equal(t, driftMissing, result.Status)
+			assert.Empty(t, result.Namespace)
+		})
+	}
+}
+
+// Meshery updates a context whenever it is used, which must not move it to
+// another page while the pages are read.
+func TestFetchKubernetesContextsAcrossPages(t *testing.T) {
+	_ = utils.InitTestEnvironment(t)
+	defer utils.StopMockery(t)
+	utils.TokenFlag = utils.GetToken(t)
+
+	type context struct {
+		Name    string `json:"name"`
+		updated int
+	}
+	total := driftContextPageSize + 1
+	var contexts []context // in the order they were created
+	for i := range total {
+		contexts = append(contexts, context{Name: strconv.Itoa(i), updated: i})
+	}
+	httpmock.RegisterResponder(http.MethodGet, utils.NewTestHelper(t).BaseURL+"/api/system/kubernetes/contexts", func(req *http.Request) (*http.Response, error) {
+		sorted := slices.Clone(contexts)
+		if req.URL.Query().Get("order") != "created_at asc" {
+			slices.SortFunc(sorted, func(a, b context) int { return b.updated - a.updated })
+		}
+		page, err := strconv.Atoi(req.URL.Query().Get("page"))
+		require.NoError(t, err)
+		start := min(page*driftContextPageSize, total)
+		// The oldest and the newest context are used after each request.
+		contexts[0].updated, contexts[total-1].updated = total+page, total+page
+		return httpmock.NewJsonResponse(http.StatusOK, map[string]any{
+			"totalCount": total, "contexts": sorted[start:min(start+driftContextPageSize, total)],
+		})
+	})
+
+	fetched, err := fetchKubernetesContexts()
+	require.NoError(t, err)
+	names := map[string]bool{}
+	for _, c := range fetched {
+		names[c.Name] = true
+	}
+	assert.Len(t, names, total)
 }

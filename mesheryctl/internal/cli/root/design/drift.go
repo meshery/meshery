@@ -109,7 +109,7 @@ mesheryctl design drift [design-name | ID] --output-format json
 		}
 
 		if designDriftFlags.OutputFormat == "table" {
-			utils.PrintToTable([]string{"CLUSTER", "COMPONENT", "STATUS", "FIELD", "DESIGN", "LIVE"}, driftRows(report), nil)
+			utils.FprintTable(cmd.OutOrStdout(), []string{"CLUSTER", "COMPONENT", "STATUS", "FIELD", "DESIGN", "LIVE"}, driftRows(report), nil)
 		} else {
 			formatter, err := (&display.OutputFormatterFactory[designDrift]{}).New(designDriftFlags.OutputFormat, report)
 			if err != nil {
@@ -255,6 +255,7 @@ func (i *clusterInventory) checkComponent(comp *component.ComponentDefinition) (
 		return result, err
 	}
 	if owner := designLabel(live); owner != "" && owner != i.designID {
+		result.Namespace = live.KubernetesResourceMeta.Namespace
 		result.Status = driftMissing
 		result.Reason = "the resource with this name belongs to design " + owner
 		return result, nil
@@ -271,6 +272,12 @@ func (i *clusterInventory) checkComponent(comp *component.ComponentDefinition) (
 	result.Reason, err = i.unwatchedReason(comp, namespace)
 	if err != nil {
 		return result, err
+	}
+	// A kind without namespaces has none to report.
+	if slices.ContainsFunc(i.kinds[comp.Component.Kind], func(r model.KubernetesResource) bool {
+		return r.KubernetesResourceMeta != nil && r.KubernetesResourceMeta.Namespace == "" && apiGroup(r.APIVersion) == apiGroup(comp.Component.Version)
+	}) {
+		result.Namespace = ""
 	}
 	result.Status = driftMissing
 	if result.Reason != "" {
@@ -406,8 +413,10 @@ func fetchLiveResources(clusterID string, query url.Values, withContents bool) (
 
 func fetchKubernetesContexts() ([]*models.K8sContext, error) {
 	var contexts []*models.K8sContext
+	// The default order follows the last update, so a context that is used while
+	// the pages are read could move to a page that was already read.
 	for page := 0; ; page++ {
-		response, err := api.Fetch[models.MesheryK8sContextPage](fmt.Sprintf("api/system/kubernetes/contexts?page=%d&pagesize=%d", page, driftContextPageSize))
+		response, err := api.Fetch[models.MesheryK8sContextPage](fmt.Sprintf("api/system/kubernetes/contexts?page=%d&pagesize=%d&order=created_at+asc", page, driftContextPageSize))
 		if err != nil {
 			return nil, err
 		}

@@ -44,7 +44,8 @@ const (
 const redactedValue = "[REDACTED]"
 
 // fieldDrift is one field whose live value is not the one in the design. A nil
-// side means the field is absent there.
+// side means the field is absent there. For a field the design leaves empty,
+// Design is the default Kubernetes fills in.
 type fieldDrift struct {
 	Path   string `json:"path"`
 	Design any    `json:"design"`
@@ -90,19 +91,37 @@ var builtInGroups = []string{
 // The lists below name fields by their own name, or as "parent.name" where the
 // name alone is ambiguous. Those about empty values apply to built-in resources.
 var (
-	// defaultedWhenEmpty holds the fields Kubernetes fills in when they are empty.
-	defaultedWhenEmpty = []string{
-		".type", "spec.type", "strategy", "strategy.type", "updateStrategy", "updateStrategy.type", "rollingUpdate",
-		"behavior", "scaleUp", "scaleDown", "metrics", "policyTypes",
-		"imagePullPolicy", "terminationMessagePath", "terminationMessagePolicy", "restartPolicy", "dnsPolicy", "schedulerName",
-		"httpGet.scheme", "fieldRef.apiVersion", "timeoutSeconds", "periodSeconds", "successThreshold", "failureThreshold",
-		"protocol", "clusterIP", "clusterIPs", "ipFamilies", "ipFamilyPolicy", "nodePort", "healthCheckNodePort", "targetPort",
-		"sessionAffinity", "externalTrafficPolicy", "internalTrafficPolicy",
-		"podManagementPolicy", "volumeClaimTemplates.status", "concurrencyPolicy", "completionMode", "podReplacementPolicy",
-		"volumeName", "volumeMode", "persistentVolumeReclaimPolicy",
+	// emptyDefaults holds what Kubernetes stores for a field that is empty.
+	// emptyDefault adds those that depend on other fields.
+	emptyDefaults = map[string]any{
+		"spec.type": "ClusterIP", "sessionAffinity": "None", "externalTrafficPolicy": "Cluster", "internalTrafficPolicy": "Cluster",
+		"protocol": "TCP",
+		"strategy": rollingUpdateStrategy(deploymentRollingUpdate), "strategy.type": "RollingUpdate",
+		"strategy.rollingUpdate": deploymentRollingUpdate, "updateStrategy.type": "RollingUpdate",
+		"podManagementPolicy": "OrderedReady", "volumeClaimTemplates.status": map[string]any{"phase": "Pending"},
+		"concurrencyPolicy": "Allow", "completionMode": "NonIndexed", "onPodConditions.status": "True",
+		"terminationMessagePath": "/dev/termination-log", "terminationMessagePolicy": "File",
+		"spec.restartPolicy": "Always", "dnsPolicy": "ClusterFirst", "schedulerName": "default-scheduler",
+		"httpGet.path": "/", "httpGet.scheme": "HTTP", "fieldRef.apiVersion": "v1",
+		"timeoutSeconds": 1.0, "periodSeconds": 10.0, "successThreshold": 1.0, "failureThreshold": 3.0,
+		"volumeMode": "Filesystem", "persistentVolumeReclaimPolicy": "Retain",
+		"behavior": map[string]any{"scaleUp": defaultScaleUp, "scaleDown": defaultScaleDown},
+		"scaleUp":  defaultScaleUp, "scaleDown": defaultScaleDown,
+		"metrics": []any{map[string]any{"type": "Resource", "resource": map[string]any{
+			"name": "cpu", "target": map[string]any{"type": "Utilization", "averageUtilization": 80.0},
+		}}},
 	}
+	deploymentRollingUpdate = map[string]any{"maxSurge": "25%", "maxUnavailable": "25%"}
+	defaultScaleUp          = map[string]any{
+		"stabilizationWindowSeconds": 0.0, "selectPolicy": "Max",
+		"policies": []any{scalingPolicy("Pods", 4), scalingPolicy("Percent", 100)},
+	}
+	defaultScaleDown = map[string]any{"selectPolicy": "Max", "policies": []any{scalingPolicy("Percent", 100)}}
+	// assignedWhenEmpty holds the fields the cluster fills in with a value that
+	// cannot be told from the design.
+	assignedWhenEmpty = []string{"clusterIP", "clusterIPs", "ipFamilies", "ipFamilyPolicy", "nodePort", "healthCheckNodePort", "volumeName"}
 	// admittedWhenEmpty holds the fields admission or scheduling fills in on a Pod.
-	admittedWhenEmpty = []string{"serviceAccountName", "serviceAccount", "nodeName", "priorityClassName", "priority", "resources"}
+	admittedWhenEmpty = []string{"serviceAccountName", "serviceAccount", "nodeName", "priorityClassName", "priority", "resources", "imagePullPolicy"}
 	// storedWhenEmpty holds the fields Kubernetes stores even when they are
 	// empty, and whose absence means something else.
 	storedWhenEmpty = []string{
@@ -156,6 +175,7 @@ func (p fieldPath) parentIn(names []string) bool {
 // resource. Only fields the design declares are compared, because Kubernetes
 // fills in defaults for the rest.
 type driftComparer struct {
+	kind   string
 	fields []fieldDrift
 	// builtIn is set for a resource of a built-in API group. The empty values of
 	// a custom resource are stored as written.
@@ -186,7 +206,7 @@ func compareComponent(comp *component.ComponentDefinition, live *model.Kubernete
 
 	group := apiGroup(live.APIVersion)
 	builtIn := !strings.Contains(group, ".") || slices.Contains(builtInGroups, group)
-	c := &driftComparer{builtIn: builtIn, admitted: builtIn && live.Kind == "Pod"}
+	c := &driftComparer{kind: live.Kind, builtIn: builtIn, admitted: builtIn && live.Kind == "Pod"}
 	c.compareMetadata(desired, live.KubernetesResourceMeta)
 
 	unchecked := undeployedMetadata(comp)
@@ -235,6 +255,9 @@ func compareComponent(comp *component.ComponentDefinition, live *model.Kubernete
 				unchecked = append(unchecked, key+" (redacted by MeshSync)")
 			}
 		case "type":
+			if secret && want == "" && live.Type != "" {
+				want = "Opaque"
+			}
 			c.compareField(fieldPath{text: key, name: key}, want, recordedValue(want, live.Type))
 		case "immutable":
 			c.compareField(fieldPath{text: key, name: key}, want, recordedValue(want, live.Immutable))
@@ -371,7 +394,13 @@ func (c *driftComparer) compareField(path fieldPath, want, live any) {
 				c.add(path.child("valueFrom").text, nil, got["valueFrom"])
 			}
 			for _, key := range sortedKeys(want) {
-				c.compareField(path.child(key), want[key], got[key])
+				value := want[key]
+				if c.builtIn && value != nil && isEmptyValue(value) && got[key] != nil {
+					if expected := c.emptyDefault(path.child(key), want); expected != nil {
+						value = expected
+					}
+				}
+				c.compareField(path.child(key), value, got[key])
 			}
 			return
 		}
@@ -385,11 +414,11 @@ func (c *driftComparer) compareField(path fieldPath, want, live any) {
 			c.compareField(path, parsed, live)
 			return
 		}
-		if want == live || sameQuantity(path, want, live) {
+		if want == live || c.sameQuantity(path, want, live) {
 			return
 		}
 	default:
-		if reflect.DeepEqual(want, live) || sameQuantity(path, want, live) {
+		if reflect.DeepEqual(want, live) || c.sameQuantity(path, want, live) {
 			return
 		}
 	}
@@ -397,7 +426,7 @@ func (c *driftComparer) compareField(path fieldPath, want, live any) {
 }
 
 // isEmptyInSync reports whether Kubernetes itself turns the empty design value
-// into the live one, by omitting it or by filling it in.
+// into the live one, by omitting it or by filling in a value of its own.
 func (c *driftComparer) isEmptyInSync(path fieldPath, want, live any) bool {
 	switch {
 	case want == "" && path.parentIn(stringMaps):
@@ -405,7 +434,63 @@ func (c *driftComparer) isEmptyInSync(path fieldPath, want, live any) bool {
 	case live == nil:
 		return !path.in(storedWhenEmpty)
 	}
-	return path.in(defaultedWhenEmpty) || (c.admitted && path.in(admittedWhenEmpty))
+	return path.in(assignedWhenEmpty) || (c.admitted && path.in(admittedWhenEmpty))
+}
+
+// emptyDefault returns what Kubernetes stores for an empty field of parent, or
+// nil when it has no default that can be told from the design.
+func (c *driftComparer) emptyDefault(path fieldPath, parent map[string]any) any {
+	if path.parentIn(stringMaps) {
+		return nil
+	}
+	switch path.name {
+	case "imagePullPolicy":
+		// Admission can change the policy of a Pod.
+		if c.admitted {
+			return nil
+		}
+		image, _ := parent["image"].(string)
+		image, _, digested := strings.Cut(image, "@")
+		_, tag, tagged := strings.Cut(image[strings.LastIndex(image, "/")+1:], ":")
+		if tag == "latest" || (!tagged && !digested) {
+			return "Always"
+		}
+		return "IfNotPresent"
+	case "targetPort":
+		return parent["port"]
+	case "policyTypes":
+		if isEmptyValue(parent["egress"]) {
+			return []any{"Ingress"}
+		}
+		return []any{"Ingress", "Egress"}
+	case "podReplacementPolicy":
+		if parent["podFailurePolicy"] != nil {
+			return "Failed"
+		}
+		return "TerminatingOrFailed"
+	}
+	update := map[string]any{"partition": 0.0}
+	if c.kind == "DaemonSet" {
+		update = map[string]any{"maxSurge": 0.0, "maxUnavailable": 1.0}
+	}
+	switch path.parent + "." + path.name {
+	case "spec.updateStrategy":
+		return rollingUpdateStrategy(update)
+	case "updateStrategy.rollingUpdate":
+		return update
+	}
+	if value, ok := emptyDefaults[path.parent+"."+path.name]; ok {
+		return value
+	}
+	return emptyDefaults[path.name]
+}
+
+func rollingUpdateStrategy(update map[string]any) map[string]any {
+	return map[string]any{"type": "RollingUpdate", "rollingUpdate": update}
+}
+
+func scalingPolicy(policy string, value float64) map[string]any {
+	return map[string]any{"type": policy, "value": value, "periodSeconds": 15.0}
 }
 
 // compareList pairs items by name when every item has a unique one, as
@@ -491,10 +576,10 @@ func itemsByName(items []any) map[string]any {
 }
 
 // sameQuantity treats equal resource amounts such as 1000m and 1 as the same.
-// It applies only to fields that hold quantities, so that ordinary strings
-// are never read as amounts.
-func sameQuantity(path fieldPath, want, live any) bool {
-	if !path.parentIn(quantityMaps) && !path.in(quantityFields) {
+// It applies only to fields of built-in resources that hold quantities, so that
+// ordinary strings are never read as amounts.
+func (c *driftComparer) sameQuantity(path fieldPath, want, live any) bool {
+	if !c.builtIn || (!path.parentIn(quantityMaps) && !path.in(quantityFields)) {
 		return false
 	}
 	a, errA := resource.ParseQuantity(fmt.Sprint(want))
