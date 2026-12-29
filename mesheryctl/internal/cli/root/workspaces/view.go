@@ -257,10 +257,6 @@ func init() {
 	viewWorkspaceCmd.Flags().StringVarP(&workspaceViewFlagsProvided.OrgID, "orgId", "", "", "(required) organization ID")
 }
 
-// formatWorkspaceSaveFileName includes the short ID so two different
-// same-named workspaces save to different files instead of overwriting
-// each other. An empty name falls back to the full ID, and a zero ID
-// falls back to "unknown".
 func formatWorkspaceSaveFileName(name string, id string, outputFormat string) string {
 	rawID := utils.SanitizeFileName(id)
 	isZeroID := rawID == "" || rawID == "00000000-0000-0000-0000-000000000000"

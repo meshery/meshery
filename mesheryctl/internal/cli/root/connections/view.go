@@ -141,10 +141,7 @@ mesheryctl connection view [connection-name|connection-id] --diagnostics --outpu
 	},
 }
 
-// formatConnectionSaveFileName includes the short ID so two different
-// same-named connections save to different files instead of overwriting
-// each other. Connections from local providers can exist without a name;
-// then the full ID is used, and a zero ID falls back to "unknown".
+// Local providers can return unnamed connections, so the ID must work on its own.
 func formatConnectionSaveFileName(name string, id string, outputFormat string) string {
 	rawID := utils.SanitizeFileName(id)
 	isZeroID := rawID == "" || rawID == "00000000-0000-0000-0000-000000000000"

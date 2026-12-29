@@ -142,10 +142,6 @@ func init() {
 	viewEnvironmentCmd.Flags().StringVarP(&environmentViewFlagsProvided.orgId, "orgId", "", "", "Organization ID")
 }
 
-// formatEnvironmentSaveFileName includes the short ID so two different
-// same-named environments save to different files instead of overwriting
-// each other. An empty name falls back to the full ID, and a zero ID
-// falls back to "unknown".
 func formatEnvironmentSaveFileName(name string, id string, outputFormat string) string {
 	rawID := utils.SanitizeFileName(id)
 	isZeroID := rawID == "" || rawID == "00000000-0000-0000-0000-000000000000"
