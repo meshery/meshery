@@ -2986,6 +2986,12 @@ func TestCertManagerComponentsMatchNamespace(t *testing.T) {
 		t.Fatal("namespaced components in different namespaces must not match")
 	}
 
+	// Verify the namespace check fails independently even when issuerRef.kind is omitted.
+	delete(certificate.Configuration["spec"].(map[string]interface{})["issuerRef"].(map[string]interface{}), "kind")
+	if certManagerComponentsMatch(issuer, certificate, relDef, design) {
+		t.Fatal("namespaced components in different namespaces must not match when issuerRef.kind is omitted")
+	}
+
 	clusterIssuer := newTestComponent("cluster-issuer", "ClusterIssuer")
 	clusterIssuer.Metadata.IsNamespaced = false
 
@@ -3123,4 +3129,285 @@ func TestCertManagerCertificateIngressNamespaceMatch(t *testing.T) {
 	if !certManagerComponentsMatch(certificate, ingress, relDef, design) {
 		t.Fatal("Certificate and Ingress in the same namespace should match")
 	}
+}
+
+func TestCertManagerComponentsMatchReverseDirectionAndMalformedIssuerRef(t *testing.T) {
+	issuer := newTestComponent("issuer", "Issuer")
+	issuer.ModelReference.Name = "cert-manager"
+	issuer.Metadata.IsNamespaced = true
+	issuer.Configuration = map[string]interface{}{
+		"metadata": map[string]interface{}{"namespace": "team-a"},
+	}
+
+	certificate := newTestComponent("certificate", "Certificate")
+	certificate.ModelReference.Name = "cert-manager"
+	certificate.Metadata.IsNamespaced = true
+	certificate.Configuration = map[string]interface{}{
+		"metadata": map[string]interface{}{"namespace": "team-a"},
+		"spec": map[string]interface{}{
+			"issuerRef": map[string]interface{}{
+				"name":  "issuer",
+				"group": "example.com",
+			},
+		},
+	}
+
+	relDef := &relationship.RelationshipDefinition{
+		Model: modelv1beta1.ModelReference{Name: "cert-manager"},
+	}
+	design := &pattern.PatternFile{
+		Components: []*component.ComponentDefinition{issuer, certificate},
+	}
+
+	if certManagerComponentsMatch(certificate, issuer, relDef, design) {
+		t.Fatal("reverse-direction Certificate->Issuer must still reject non-cert-manager group")
+	}
+
+	issuerRef := certificate.Configuration["spec"].(map[string]interface{})["issuerRef"].(map[string]interface{})
+	issuerRef["group"] = map[string]interface{}{"bad": true}
+	if certManagerComponentsMatch(issuer, certificate, relDef, design) {
+		t.Fatal("malformed issuerRef.group must not match or panic")
+	}
+
+	delete(issuerRef, "group")
+	issuerRef["kind"] = []interface{}{"Issuer"}
+	if certManagerComponentsMatch(issuer, certificate, relDef, design) {
+		t.Fatal("malformed issuerRef.kind must not match or panic")
+	}
+}
+
+func loadShippedCertManagerRelationship(t *testing.T, filename string) *relationship.RelationshipDefinition {
+	t.Helper()
+	path := filepath.Join(
+		repoRoot(t),
+		"models",
+		"cert-manager",
+		"v1.21.1",
+		"v1.0.0",
+		"relationships",
+		filename,
+	)
+	relDef, err := loadRelationshipDefinition(path)
+	if err != nil {
+		t.Fatalf("load %s: %v", filename, err)
+	}
+	return relDef
+}
+
+func TestCertManagerEvaluateDesignIssuerDiscoveryAndEditPreservation(t *testing.T) {
+	issuerRelDef := loadShippedCertManagerRelationship(t, "edge-non-binding-reference-certificate-issuerref.json")
+	ingressRelDef := loadShippedCertManagerRelationship(t, "edge-non-binding-reference-certificate-ingress-tls.json")
+
+	log, err := logger.New("test", logger.Options{Format: logger.SyslogLogFormat})
+	if err != nil {
+		t.Fatalf("create logger: %v", err)
+	}
+	engine := NewGoEngine(log)
+
+	makeCert := func(ns string, issuerRef map[string]interface{}) *component.ComponentDefinition {
+		cert := newTestComponent("cert", "Certificate")
+		cert.ModelReference.Name = "cert-manager"
+		cert.Metadata.IsNamespaced = true
+		cert.Configuration = map[string]interface{}{
+			"metadata": map[string]interface{}{"namespace": ns},
+			"spec": map[string]interface{}{
+				"issuerRef":  issuerRef,
+				"secretName": "tls-secret",
+			},
+		}
+		return cert
+	}
+
+	t.Run("omitted and empty issuerRef kind match Issuer but not ClusterIssuer", func(t *testing.T) {
+		for _, tc := range []struct {
+			name      string
+			issuerRef map[string]interface{}
+		}{
+			{
+				name:      "omitted group and kind",
+				issuerRef: map[string]interface{}{"name": "shared-name"},
+			},
+			{
+				name:      "empty group and kind",
+				issuerRef: map[string]interface{}{"name": "shared-name", "group": "", "kind": ""},
+			},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				issuer := newTestComponent("shared-name", "Issuer")
+				issuer.ModelReference.Name = "cert-manager"
+				issuer.Metadata.IsNamespaced = true
+				issuer.Configuration = map[string]interface{}{
+					"metadata": map[string]interface{}{"namespace": "team-a"},
+				}
+
+				clusterIssuer := newTestComponent("shared-name", "ClusterIssuer")
+				clusterIssuer.ModelReference.Name = "cert-manager"
+				clusterIssuer.Metadata.IsNamespaced = false
+
+				cert := makeCert("team-a", tc.issuerRef)
+
+				resp, err := engine.EvaluateDesign(
+					context.Background(),
+					pattern.PatternFile{Components: []*component.ComponentDefinition{issuer, clusterIssuer, cert}},
+					[]*relationship.RelationshipDefinition{issuerRelDef},
+				)
+				if err != nil {
+					t.Fatalf("EvaluateDesign failed: %v", err)
+				}
+				if len(resp.Design.Relationships) != 1 {
+					t.Fatalf("expected 1 relationship (Issuer->Certificate), got %d", len(resp.Design.Relationships))
+				}
+				if got := fromComponentID(resp.Design.Relationships[0]); got != issuer.ID.String() {
+					t.Fatalf("matched from ID = %s, want Issuer %s", got, issuer.ID.String())
+				}
+			})
+		}
+	})
+
+	t.Run("non-cert-manager issuerRef.group is rejected", func(t *testing.T) {
+		issuer := newTestComponent("my-issuer", "Issuer")
+		issuer.ModelReference.Name = "cert-manager"
+		issuer.Metadata.IsNamespaced = true
+		issuer.Configuration = map[string]interface{}{
+			"metadata": map[string]interface{}{"namespace": "team-a"},
+		}
+		cert := makeCert("team-a", map[string]interface{}{
+			"name":  "my-issuer",
+			"group": "custom.example.com",
+		})
+
+		resp, err := engine.EvaluateDesign(
+			context.Background(),
+			pattern.PatternFile{Components: []*component.ComponentDefinition{issuer, cert}},
+			[]*relationship.RelationshipDefinition{issuerRelDef},
+		)
+		if err != nil {
+			t.Fatalf("EvaluateDesign failed: %v", err)
+		}
+		if len(resp.Design.Relationships) != 0 {
+			t.Fatalf("expected 0 relationships for custom issuerRef.group, got %d", len(resp.Design.Relationships))
+		}
+	})
+
+	t.Run("editing explicit issuerRef.kind to ClusterIssuer removes stale relationship and preserves edit", func(t *testing.T) {
+		issuer := newTestComponent("shared-issuer", "Issuer")
+		issuer.ModelReference.Name = "cert-manager"
+		issuer.Metadata.IsNamespaced = true
+		issuer.Configuration = map[string]interface{}{
+			"metadata": map[string]interface{}{"namespace": "team-a"},
+		}
+		clusterIssuer := newTestComponent("shared-issuer", "ClusterIssuer")
+		clusterIssuer.ModelReference.Name = "cert-manager"
+		clusterIssuer.Metadata.IsNamespaced = false
+
+		cert := makeCert("team-a", map[string]interface{}{
+			"name": "shared-issuer",
+		})
+
+		initialResp, err := engine.EvaluateDesign(
+			context.Background(),
+			pattern.PatternFile{Components: []*component.ComponentDefinition{issuer, cert}},
+			[]*relationship.RelationshipDefinition{issuerRelDef},
+		)
+		if err != nil {
+			t.Fatalf("initial EvaluateDesign failed: %v", err)
+		}
+		if len(initialResp.Design.Relationships) != 1 {
+			t.Fatalf("expected 1 initial relationship, got %d", len(initialResp.Design.Relationships))
+		}
+
+		// User edits Certificate to reference a ClusterIssuer explicitly (with ClusterIssuer absent, then present).
+		editedDesign := initialResp.Design
+		editedCert := componentByID(&editedDesign, cert.ID)
+		editedCert.Configuration["spec"].(map[string]interface{})["issuerRef"].(map[string]interface{})["kind"] = "ClusterIssuer"
+
+		afterEditNoCluster, err := engine.EvaluateDesign(
+			context.Background(),
+			editedDesign,
+			[]*relationship.RelationshipDefinition{issuerRelDef},
+		)
+		if err != nil {
+			t.Fatalf("EvaluateDesign after edit failed: %v", err)
+		}
+		if len(afterEditNoCluster.Design.Relationships) != 0 {
+			t.Fatalf("expected stale Issuer relationship to be removed, got %d", len(afterEditNoCluster.Design.Relationships))
+		}
+		finalCertNoCluster := componentByID(&afterEditNoCluster.Design, cert.ID)
+		refNoCluster := finalCertNoCluster.Configuration["spec"].(map[string]interface{})["issuerRef"].(map[string]interface{})
+		if refNoCluster["kind"] != "ClusterIssuer" {
+			t.Fatalf("issuerRef.kind = %v, want ClusterIssuer preserved", refNoCluster["kind"])
+		}
+		if refNoCluster["name"] != "shared-issuer" {
+			t.Fatalf("issuerRef.name = %v, want shared-issuer preserved", refNoCluster["name"])
+		}
+
+		// Re-evaluating with ClusterIssuer present binds the Certificate to ClusterIssuer cleanly.
+		editedDesign.Components = append(editedDesign.Components, clusterIssuer)
+		afterEditWithCluster, err := engine.EvaluateDesign(
+			context.Background(),
+			editedDesign,
+			[]*relationship.RelationshipDefinition{issuerRelDef},
+		)
+		if err != nil {
+			t.Fatalf("EvaluateDesign with ClusterIssuer failed: %v", err)
+		}
+		if len(afterEditWithCluster.Design.Relationships) != 1 {
+			for i, r := range afterEditWithCluster.Design.Relationships {
+				t.Logf("rel[%d]: id=%s status=%s from=%s to=%s", i, r.ID, getRelStatus(r), fromComponentID(r), toComponentID(r))
+			}
+			t.Fatalf("expected 1 ClusterIssuer relationship, got %d", len(afterEditWithCluster.Design.Relationships))
+		}
+		if got := fromComponentID(afterEditWithCluster.Design.Relationships[0]); got != clusterIssuer.ID.String() {
+			t.Fatalf("matched from ID = %s, want ClusterIssuer %s", got, clusterIssuer.ID.String())
+		}
+		finalCertWithCluster := componentByID(&afterEditWithCluster.Design, cert.ID)
+		refWithCluster := finalCertWithCluster.Configuration["spec"].(map[string]interface{})["issuerRef"].(map[string]interface{})
+		if refWithCluster["kind"] != "ClusterIssuer" || refWithCluster["name"] != "shared-issuer" {
+			t.Fatalf("unexpected issuerRef after ClusterIssuer bind: %v", refWithCluster)
+		}
+	})
+
+	t.Run("Certificate and Ingress match only in the same effective namespace", func(t *testing.T) {
+		cert := makeCert("", map[string]interface{}{"name": "issuer"})
+		delete(cert.Configuration["metadata"].(map[string]interface{}), "namespace")
+
+		ingressSame := newTestComponent("ing-default", "Ingress")
+		ingressSame.ModelReference.Name = "kubernetes"
+		ingressSame.Metadata.IsNamespaced = true
+		ingressSame.Configuration = map[string]interface{}{
+			"metadata": map[string]interface{}{"namespace": "default"},
+			"spec": map[string]interface{}{
+				"tls": []interface{}{
+					map[string]interface{}{"secretName": "tls-secret"},
+				},
+			},
+		}
+
+		ingressOther := newTestComponent("ing-other", "Ingress")
+		ingressOther.ModelReference.Name = "kubernetes"
+		ingressOther.Metadata.IsNamespaced = true
+		ingressOther.Configuration = map[string]interface{}{
+			"metadata": map[string]interface{}{"namespace": "other"},
+			"spec": map[string]interface{}{
+				"tls": []interface{}{
+					map[string]interface{}{"secretName": "tls-secret"},
+				},
+			},
+		}
+
+		resp, err := engine.EvaluateDesign(
+			context.Background(),
+			pattern.PatternFile{Components: []*component.ComponentDefinition{cert, ingressSame, ingressOther}},
+			[]*relationship.RelationshipDefinition{ingressRelDef},
+		)
+		if err != nil {
+			t.Fatalf("EvaluateDesign failed: %v", err)
+		}
+		if len(resp.Design.Relationships) != 1 {
+			t.Fatalf("expected 1 Certificate->Ingress relationship, got %d", len(resp.Design.Relationships))
+		}
+		if got := toComponentID(resp.Design.Relationships[0]); got != ingressSame.ID.String() {
+			t.Fatalf("matched Ingress ID = %s, want %s", got, ingressSame.ID.String())
+		}
+	})
 }

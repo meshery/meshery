@@ -242,6 +242,10 @@ func patchMutatorsActionWithHandled(rel *relationship.RelationshipDefinition, de
 				continue
 			}
 
+			if !certManagerComponentsMatch(fromComp, toComp, rel, design) {
+				continue
+			}
+
 			mutatorRefs, mutatedRefs, mutatorComp, mutatedComp := resolveMutatorMutatedRefs(fromSel.RelationshipDefinitionSelectorsPatch, toSel.RelationshipDefinitionSelectorsPatch, fromComp, toComp)
 			if mutatorRefs == nil || mutatedRefs == nil {
 				continue
@@ -891,70 +895,172 @@ func buildIdentifiedRelationship(
 	return decl
 }
 
+// stringConfigOrDefault reads an optional string configuration field and falls back
+// to defaultVal when the field is absent or empty. Non-string values return false.
+func stringConfigOrDefault(
+	path []string,
+	comp *component.ComponentDefinition,
+	design *pattern.PatternFile,
+	defaultVal string,
+) (string, bool) {
+	val := configurationForComponentAtPath(path, comp, design)
+	if val == nil {
+		return defaultVal, true
+	}
+	s, ok := val.(string)
+	if !ok {
+		return "", false
+	}
+	if s == "" {
+		return defaultVal, true
+	}
+	return s, true
+}
+
+func isCertManagerNamespacedComponent(comp *component.ComponentDefinition) bool {
+	if comp == nil {
+		return false
+	}
+	if comp.Component.Kind == "ClusterIssuer" {
+		return false
+	}
+	return comp.Metadata.IsNamespaced ||
+		comp.Component.Kind == "Issuer" ||
+		comp.Component.Kind == "Certificate" ||
+		comp.Component.Kind == "Ingress"
+}
+
+func certManagerIssuerCertificatePair(compFrom, compTo *component.ComponentDefinition) (issuerComp, certComp *component.ComponentDefinition) {
+	switch {
+	case (compFrom.Component.Kind == "Issuer" || compFrom.Component.Kind == "ClusterIssuer") &&
+		compTo.Component.Kind == "Certificate":
+		return compFrom, compTo
+	case (compTo.Component.Kind == "Issuer" || compTo.Component.Kind == "ClusterIssuer") &&
+		compFrom.Component.Kind == "Certificate":
+		return compTo, compFrom
+	default:
+		return nil, nil
+	}
+}
+
 // certManagerComponentsMatch checks cert-manager-specific reference and namespace constraints.
 func certManagerComponentsMatch(
 	compFrom, compTo *component.ComponentDefinition,
 	relDef *relationship.RelationshipDefinition,
 	design *pattern.PatternFile,
 ) bool {
-	if relDef.Model.Name != "cert-manager" {
+	if relDef == nil || relDef.Model.Name != "cert-manager" {
 		return true
+	}
+	if compFrom == nil || compTo == nil {
+		return false
 	}
 
 	// Namespaced components must belong to the same namespace.
-	if compFrom.Metadata.IsNamespaced && compTo.Metadata.IsNamespaced {
-		fromNamespaceValue := configurationForComponentAtPath(
-			[]string{"configuration", "metadata", "namespace"}, compFrom, design,
+	if isCertManagerNamespacedComponent(compFrom) && isCertManagerNamespacedComponent(compTo) {
+		fromNamespace, fromOK := stringConfigOrDefault(
+			[]string{"configuration", "metadata", "namespace"}, compFrom, design, "default",
 		)
-		toNamespaceValue := configurationForComponentAtPath(
-			[]string{"configuration", "metadata", "namespace"}, compTo, design,
+		toNamespace, toOK := stringConfigOrDefault(
+			[]string{"configuration", "metadata", "namespace"}, compTo, design, "default",
 		)
-
-		fromNamespace, fromOK := fromNamespaceValue.(string)
-		toNamespace, toOK := toNamespaceValue.(string)
-
-		if (fromNamespaceValue != nil && !fromOK) ||
-			(toNamespaceValue != nil && !toOK) {
-			return false
-		}
-
-		if fromNamespace == "" {
-			fromNamespace = "default"
-		}
-		if toNamespace == "" {
-			toNamespace = "default"
-		}
-
-		if fromNamespace != toNamespace {
+		if !fromOK || !toOK || fromNamespace != toNamespace {
 			return false
 		}
 	}
-	// Validate Certificate issuer references.
-	if (compFrom.Component.Kind == "Issuer" || compFrom.Component.Kind == "ClusterIssuer") &&
-		compTo.Component.Kind == "Certificate" {
 
-		group := configurationForComponentAtPath(
-			[]string{"configuration", "spec", "issuerRef", "group"}, compTo, design,
+	// Validate Certificate issuer references regardless of selector direction.
+	if issuerComp, certComp := certManagerIssuerCertificatePair(compFrom, compTo); issuerComp != nil && certComp != nil {
+		group, groupOK := stringConfigOrDefault(
+			[]string{"configuration", "spec", "issuerRef", "group"}, certComp, design, "cert-manager.io",
 		)
-		if group == nil || group == "" {
-			group = "cert-manager.io"
-		}
-		if group != "cert-manager.io" {
+		if !groupOK || group != "cert-manager.io" {
 			return false
 		}
 
-		kind := configurationForComponentAtPath(
-			[]string{"configuration", "spec", "issuerRef", "kind"}, compTo, design,
+		kind, kindOK := stringConfigOrDefault(
+			[]string{"configuration", "spec", "issuerRef", "kind"}, certComp, design, "Issuer",
 		)
-		if kind == nil || kind == "" {
-			kind = "Issuer"
-		}
-		if kind != compFrom.Component.Kind {
+		if !kindOK || kind != issuerComp.Component.Kind {
 			return false
 		}
 	}
 
 	return true
+}
+
+// certManagerSelectorKindMatches prevents an unanchored "Issuer" selector from
+// substring-matching a "ClusterIssuer" component when the relationship defines
+// separate selectors for each kind.
+func certManagerSelectorKindMatches(
+	fromSel, toSel relationship.SelectorItem,
+	compFrom, compTo *component.ComponentDefinition,
+	relDef *relationship.RelationshipDefinition,
+) bool {
+	if relDef == nil || relDef.Model.Name != "cert-manager" {
+		return true
+	}
+	if compFrom != nil && selectorItemKind(fromSel) == "Issuer" && compFrom.Component.Kind != "Issuer" {
+		return false
+	}
+	if compTo != nil && selectorItemKind(toSel) == "Issuer" && compTo.Component.Kind != "Issuer" {
+		return false
+	}
+	return true
+}
+
+// certManagerRelationshipMatches verifies that every component pair referenced by
+// an existing cert-manager relationship still satisfies certManagerComponentsMatch.
+func certManagerRelationshipMatches(
+	rel *relationship.RelationshipDefinition,
+	design *pattern.PatternFile,
+) bool {
+	if rel == nil || rel.Model.Name != "cert-manager" || rel.Selectors == nil || design == nil {
+		return true
+	}
+	for _, ss := range *rel.Selectors {
+		for _, fromSel := range ss.Allow.From {
+			fromComp := componentDeclarationByID(design, selectorItemID(fromSel))
+			if fromComp == nil {
+				continue
+			}
+			for _, toSel := range ss.Allow.To {
+				toComp := componentDeclarationByID(design, selectorItemID(toSel))
+				if toComp == nil {
+					continue
+				}
+				if !certManagerSelectorKindMatches(fromSel, toSel, fromComp, toComp, rel) ||
+					!certManagerComponentsMatch(fromComp, toComp, rel, design) {
+					return false
+				}
+			}
+		}
+	}
+	return true
+}
+
+func isCertManagerIssuerRefKindPath(path []string) bool {
+	return len(path) == 4 &&
+		path[0] == "configuration" &&
+		path[1] == "spec" &&
+		path[2] == "issuerRef" &&
+		path[3] == "kind"
+}
+
+func normalizeMutatedValueForMatch(
+	relDef *relationship.RelationshipDefinition,
+	mutatedComp *component.ComponentDefinition,
+	mutatedPath []string,
+	mutatedValue interface{},
+) interface{} {
+	if relDef != nil && relDef.Model.Name == "cert-manager" &&
+		mutatedComp != nil && mutatedComp.Component.Kind == "Certificate" &&
+		isCertManagerIssuerRefKindPath(mutatedPath) {
+		if mutatedValue == nil || mutatedValue == "" {
+			return "Issuer"
+		}
+	}
+	return mutatedValue
 }
 
 // matchComponentPairs finds all matching component pairs for a given from/to selector pair,
@@ -985,10 +1091,11 @@ func matchComponentPairs(
 			if namespaceScoped(relDef, fromSel, toSel) && !namespacesAllowRelationship(relDef, fromSel, compFrom, compTo, design) {
 				continue
 			}
-			if !certManagerComponentsMatch(compFrom, compTo, relDef, design) {
+			if !certManagerSelectorKindMatches(fromSel, toSel, compFrom, compTo, relDef) ||
+				!certManagerComponentsMatch(compFrom, compTo, relDef, design) {
 				continue
 			}
-			if !matchingMutators(compFrom, compTo, fromSel, toSel, design) {
+			if !matchingMutators(compFrom, compTo, fromSel, toSel, relDef, design) {
 				continue
 			}
 			results = append(results, buildIdentifiedRelationship(fromSel, toSel, compFrom.ID.String(), compTo.ID.String(), relDef))
@@ -1118,6 +1225,7 @@ func refsCompareNamespace(refs [][]string) bool {
 func matchingMutators(
 	compFrom, compTo *component.ComponentDefinition,
 	fromClause, toClause relationship.SelectorItem,
+	relDef *relationship.RelationshipDefinition,
 	design *pattern.PatternFile,
 ) bool {
 	if fromClause.RelationshipDefinitionSelectorsPatch == nil || toClause.RelationshipDefinitionSelectorsPatch == nil {
@@ -1153,9 +1261,13 @@ func matchingMutators(
 			for _, mutatedPath := range resolvedMutatedPaths {
 				mutatorValue := configurationForComponentAtPath(mutatorPath, mutatorComp, design)
 				mutatedValue := configurationForComponentAtPath(mutatedPath, mutatedComp, design)
+<<<<<<< HEAD
 				if mutatorValue == nil || mutatedValue == nil {
 					continue
 				}
+=======
+				mutatedValue = normalizeMutatedValueForMatch(relDef, mutatedComp, mutatedPath, mutatedValue)
+>>>>>>> 84b2d285ec0 (fix(policies): address cert-manager and API Gateway review findings)
 				if matchValuesWithStrategies(mutatorValue, mutatedValue, strategy) {
 					matchedAny = true
 					break
