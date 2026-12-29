@@ -94,7 +94,7 @@ export const CheckBoxField = ({
         data-testid={`${testId}-label-section`}
       >
         <Checkbox
-          checked={checked}
+          checked={!!checked}
           onChange={onChange}
           disabled={disabled}
           slotProps={{
