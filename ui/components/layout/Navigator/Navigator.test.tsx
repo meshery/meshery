@@ -3,6 +3,8 @@ import { fireEvent, render, screen } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const dispatchMock = vi.fn();
+const routerPushMock = vi.fn();
+let mockAsPath = '/';
 const useMediaQueryMock = vi.fn(() => false);
 
 const stateContainer: {
@@ -29,7 +31,7 @@ vi.mock('react-redux', () => ({
 }));
 
 vi.mock('next/router', () => ({
-  useRouter: () => ({ asPath: '/', push: vi.fn() }),
+  useRouter: () => ({ asPath: mockAsPath, push: routerPushMock }),
 }));
 
 vi.mock('next/link', () => ({
@@ -155,7 +157,20 @@ vi.mock('../../general/style', () => {
     NavigatorList: make('nav-list'),
     NavigatorListItem: make(),
     NavigatorListItemII: make(),
-    NavigatorListItemIII: make(),
+    NavigatorListItemIII: ({
+      children,
+      isActive,
+      isDrawerCollapsed: _isDrawerCollapsed,
+      isShow: _isShow,
+      depth: _depth,
+      permissionKey: _permissionKey,
+      permissionAction: _permissionAction,
+      ...props
+    }: any) => (
+      <div data-is-active={String(Boolean(isActive))} {...props}>
+        {children}
+      </div>
+    ),
     RootDiv: make(),
     SecondaryDivider: make(),
     SideBarListItem: make(),
@@ -243,45 +258,49 @@ vi.mock('@/store/slices/adapter', () => ({
   setAdapter: (payload: any) => ({ type: 'adapter/setAdapter', payload }),
 }));
 
+const defaultNavigatorComponents = () => [
+  {
+    id: 'DASHBOARD',
+    title: 'Dashboard',
+    icon: <span data-testid="dash-icon">D</span>,
+    hovericon: <span data-testid="dash-hover-icon">D</span>,
+    href: '/',
+    show: true,
+    link: true,
+    submenu: true,
+  },
+  {
+    id: 'CONFIGURATION',
+    title: 'Configuration',
+    icon: <span data-testid="config-icon">C</span>,
+    hovericon: <span data-testid="config-hover-icon">C</span>,
+    href: '/configuration',
+    show: true,
+    link: true,
+    submenu: true,
+    children: [
+      {
+        id: 'Designs',
+        title: 'Designs',
+        icon: <span data-testid="design-icon">d</span>,
+        href: '/configuration/designs',
+        link: true,
+      },
+      {
+        id: 'CATALOG',
+        title: 'Catalog',
+        icon: <span data-testid="catalog-icon">c</span>,
+        href: '/configuration/catalog',
+        link: true,
+      },
+    ],
+  },
+];
+
+let navigatorComponentsFactory = defaultNavigatorComponents;
+
 vi.mock('./navigatorComponents', () => ({
-  getNavigatorComponents: () => [
-    {
-      id: 'DASHBOARD',
-      title: 'Dashboard',
-      icon: <span data-testid="dash-icon">D</span>,
-      hovericon: <span data-testid="dash-hover-icon">D</span>,
-      href: '/',
-      show: true,
-      link: true,
-      submenu: true,
-    },
-    {
-      id: 'CONFIGURATION',
-      title: 'Configuration',
-      icon: <span data-testid="config-icon">C</span>,
-      hovericon: <span data-testid="config-hover-icon">C</span>,
-      href: '/configuration',
-      show: true,
-      link: true,
-      submenu: true,
-      children: [
-        {
-          id: 'Designs',
-          title: 'Designs',
-          icon: <span data-testid="design-icon">d</span>,
-          href: '/configuration/designs',
-          link: true,
-        },
-        {
-          id: 'CATALOG',
-          title: 'Catalog',
-          icon: <span data-testid="catalog-icon">c</span>,
-          href: '/configuration/catalog',
-          link: true,
-        },
-      ],
-    },
-  ],
+  getNavigatorComponents: () => navigatorComponentsFactory(),
 }));
 
 import Navigator from './Navigator';
@@ -289,6 +308,9 @@ import Navigator from './Navigator';
 describe('Navigator', () => {
   beforeEach(() => {
     dispatchMock.mockReset();
+    routerPushMock.mockReset();
+    mockAsPath = '/';
+    navigatorComponentsFactory = defaultNavigatorComponents;
     useMediaQueryMock.mockReset().mockReturnValue(false);
     stateContainer.isDrawerCollapsed = false;
     stateContainer.catalogVisibility = true;
@@ -368,5 +390,125 @@ describe('Navigator', () => {
     expect(kanvasIcon.style.transform).toBe('');
     expect(kanvasIcon.style.top).toBe('');
     expect(kanvasIcon.style.right).toBe('');
+  });
+
+  describe('lifecycle adapter routing', () => {
+    beforeEach(() => {
+      navigatorComponentsFactory = () => [
+        {
+          id: 'LIFECYCLE',
+          title: 'Lifecycle',
+          icon: <span data-testid="lifecycle-icon">L</span>,
+          href: '/management/connections',
+          show: true,
+          link: true,
+          submenu: true,
+          children: [
+            {
+              id: 'istio',
+              title: 'Istio',
+              icon: <span data-testid="istio-icon">I</span>,
+              href: '/management',
+              show: true,
+              link: false,
+            },
+            {
+              id: 'linkerd',
+              title: 'Linkerd',
+              icon: <span data-testid="linkerd-icon">K</span>,
+              href: '/management?adapter=legacy',
+              show: true,
+              link: true,
+            },
+            {
+              id: 'SERVICE_MESH',
+              title: 'Adapters',
+              icon: <span data-testid="adapters-icon">A</span>,
+              href: '/management/adapter',
+              show: true,
+              link: true,
+            },
+          ],
+        },
+      ];
+    });
+
+    const renderExpandedLifecycle = async () => {
+      render(<Navigator />);
+      const lifecycleItem = await screen.findByTestId('LIFECYCLE');
+      fireEvent.click(lifecycleItem);
+    };
+
+    it('routes adapter children with encoded adapter_location to /management/adapter', async () => {
+      stateContainer.meshAdapters = [{ name: 'ISTIO', adapter_location: 'localhost:10000' }];
+
+      await renderExpandedLifecycle();
+      const adapterItem = await screen.findByTestId('localhost:10000');
+
+      fireEvent.click(adapterItem);
+
+      expect(dispatchMock).toHaveBeenCalledWith({
+        type: 'adapter/setAdapter',
+        payload: { selectedAdapter: 'localhost:10000' },
+      });
+      expect(routerPushMock).toHaveBeenCalledTimes(1);
+      expect(routerPushMock).toHaveBeenCalledWith('/management/adapter?adapter=localhost%3A10000');
+    });
+
+    it('falls back to /management/adapter when adapter_location is falsy', async () => {
+      stateContainer.meshAdapters = [{ name: 'ISTIO', adapter_location: '' }];
+
+      await renderExpandedLifecycle();
+      const fallbackItem = await screen.findByText('Management -');
+
+      fireEvent.click(fallbackItem);
+
+      expect(dispatchMock).toHaveBeenCalledWith({
+        type: 'adapter/setAdapter',
+        payload: { selectedAdapter: '' },
+      });
+      expect(routerPushMock).toHaveBeenCalledTimes(1);
+      expect(routerPushMock).toHaveBeenCalledWith('/management/adapter');
+    });
+
+    it('routes handleAdapterClick to /management/adapter once when link is false', async () => {
+      await renderExpandedLifecycle();
+      const istioItem = await screen.findByTestId('istio');
+
+      fireEvent.click(istioItem);
+
+      expect(dispatchMock).toHaveBeenCalledWith({
+        type: 'adapter/setAdapter',
+        payload: { selectedAdapter: 'istio' },
+      });
+      expect(routerPushMock).toHaveBeenCalledTimes(1);
+      expect(routerPushMock).toHaveBeenCalledWith('/management/adapter');
+    });
+
+    it('normalizes legacy /management?adapter=... href and avoids duplicate router.push calls', async () => {
+      await renderExpandedLifecycle();
+      const linkerdItem = await screen.findByTestId('linkerd');
+
+      fireEvent.click(linkerdItem);
+
+      expect(dispatchMock).toHaveBeenCalledWith({
+        type: 'adapter/setAdapter',
+        payload: { selectedAdapter: 'linkerd' },
+      });
+      expect(routerPushMock).toHaveBeenCalledTimes(1);
+      expect(routerPushMock).toHaveBeenCalledWith('/management/adapter?adapter=legacy');
+    });
+
+    it('strips query params when computing isActive for adapter routes', async () => {
+      mockAsPath = '/management/adapter?adapter=localhost%3A10000';
+      stateContainer.meshAdapters = [{ name: 'ISTIO', adapter_location: 'localhost:10000' }];
+
+      await renderExpandedLifecycle();
+      const adaptersItem = await screen.findByTestId('SERVICE_MESH');
+      const adapterChildItem = screen.getByTestId('localhost:10000');
+
+      expect(adaptersItem).toHaveAttribute('data-is-active', 'true');
+      expect(adapterChildItem).toHaveAttribute('data-is-active', 'true');
+    });
   });
 });

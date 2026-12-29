@@ -117,7 +117,9 @@ const buildAdapterChildren = (meshAdapters, category) => {
     children.push({
       id: adapter.adapter_location,
       icon: <RemoveIcon />,
-      href: `/management?adapter=${adapter.adapter_location}`,
+      href: adapter.adapter_location
+        ? `/management/adapter?adapter=${encodeURIComponent(adapter.adapter_location)}`
+        : '/management/adapter',
       title: `Management - ${adapter.adapter_location}`,
       link: true,
       show: true,
@@ -368,8 +370,10 @@ const NavigatorContent = () => {
   const handleAdapterClick = (id, link) => {
     dispatch(setAdapter({ selectedAdapter: id }));
     if (id != -1 && !link) {
-      router.push('/management');
+      router.push('/management/adapter');
+      return true;
     }
+    return false;
   };
 
   const toggleMiniDrawer = () => {
@@ -578,7 +582,15 @@ const NavigatorContent = () => {
               return null;
             }
 
-            const isActive = currentPath === hrefc;
+            const targetHref =
+              hrefc === '/management'
+                ? '/management/adapter'
+                : hrefc?.startsWith('/management?')
+                  ? `/management/adapter${hrefc.slice('/management'.length)}`
+                  : hrefc;
+            const targetPathname = targetHref?.split('?')[0];
+            const normalizedCurrentPath = (currentPath || '').split('?')[0];
+            const isActive = Boolean(targetPathname) && normalizedCurrentPath === targetPathname;
 
             return (
               <div key={idc}>
@@ -595,18 +607,19 @@ const NavigatorContent = () => {
                   isDrawerCollapsed={isDrawerCollapsed}
                   isActive={isActive}
                   onClick={() => {
+                    let handledNavigation = false;
                     if (isLifecycleGroup) {
-                      handleAdapterClick(idc, linkc);
+                      handledNavigation = handleAdapterClick(idc, linkc);
                     }
 
-                    if (linkc && hrefc) {
-                      router.push(hrefc);
+                    if (!handledNavigation && linkc && targetHref) {
+                      router.push(targetHref);
                     }
                   }}
                   permissionKey={permissionc}
                   permissionAction="showShield"
                 >
-                  {linkContent(iconc, titlec, hrefc, false, isDrawerCollapsed)}
+                  {linkContent(iconc, titlec, targetHref, false, isDrawerCollapsed)}
                 </ListItemComponent>
                 {renderChildren(idname, childrenc, depth + 1)}
               </div>
