@@ -14,7 +14,7 @@ import (
 	"gorm.io/gorm"
 )
 
-const maxSchedulePayloadSize = 1 << 20 // 1MB
+const maxSchedulePayloadSize = 1 << 20 // 1 MiB
 
 // SaveScheduleHandler will save schedule using the current provider's persistence mechanism
 func (h *Handler) SaveScheduleHandler(

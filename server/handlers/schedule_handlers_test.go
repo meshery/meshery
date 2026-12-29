@@ -139,19 +139,73 @@ func TestScheduleHandlers_EmptyIDValidation(t *testing.T) {
 	}
 }
 
-func TestSaveScheduleHandler_RejectsOversizedBody(t *testing.T) {
+func TestSaveScheduleHandler_EnforcesBodyCapBoundary(t *testing.T) {
 	h := newScheduleTestHandler(t)
-	body := `{"name":"` + strings.Repeat("a", maxSchedulePayloadSize) + `"}`
+	base := `{"cron_expression":"* * * * *"}`
+	padding := maxSchedulePayloadSize - len(base)
+
+	var saves int
+	prov := &mockScheduleProvider{
+		DefaultLocalProvider: &models.DefaultLocalProvider{},
+		saveScheduleFunc: func(_ string, schedule *models.Schedule) ([]byte, error) {
+			saves++
+			if schedule == nil {
+				t.Error("SaveSchedule called with nil schedule")
+			}
+			return []byte(`{"id":"sched-1"}`), nil
+		},
+	}
+
+	atLimit := base + strings.Repeat(" ", padding)
+	req := httptest.NewRequest(http.MethodPost, "/api/user/schedules", strings.NewReader(atLimit))
+	rec := httptest.NewRecorder()
+	h.SaveScheduleHandler(rec, req, nil, nil, prov)
+	if rec.Code != http.StatusOK {
+		t.Errorf("at-limit SaveScheduleHandler status = %d, want 200; body: %s", rec.Code, rec.Body.String())
+	}
+	if saves != 1 {
+		t.Errorf("at-limit request reached SaveSchedule %d times, want 1", saves)
+	}
+
+	overLimit := base + strings.Repeat(" ", padding+1)
+	req = httptest.NewRequest(http.MethodPost, "/api/user/schedules", strings.NewReader(overLimit))
+	rec = httptest.NewRecorder()
+	h.SaveScheduleHandler(rec, req, nil, nil, prov)
+	if rec.Code != http.StatusRequestEntityTooLarge {
+		t.Errorf("over-limit SaveScheduleHandler status = %d, want 413; body: %s", rec.Code, rec.Body.String())
+	}
+	if !strings.Contains(rec.Body.String(), ErrRequestBodyCode) {
+		t.Errorf("over-limit response expected error to contain %s, got: %s", ErrRequestBodyCode, rec.Body.String())
+	}
+	if saves != 1 {
+		t.Errorf("over-limit request reached SaveSchedule %d times, want 1", saves)
+	}
+}
+
+func TestSaveScheduleHandler_RejectsTrailingJSON(t *testing.T) {
+	h := newScheduleTestHandler(t)
+	saved := false
+	prov := &mockScheduleProvider{
+		DefaultLocalProvider: &models.DefaultLocalProvider{},
+		saveScheduleFunc: func(_ string, _ *models.Schedule) ([]byte, error) {
+			saved = true
+			return []byte(`{"id":"sched-1"}`), nil
+		},
+	}
+	body := `{"cron_expression":"* * * * *"}{"cron_expression":"0 * * * *"}`
 	req := httptest.NewRequest(http.MethodPost, "/api/user/schedules", strings.NewReader(body))
 	rec := httptest.NewRecorder()
 
-	h.SaveScheduleHandler(rec, req, nil, nil, &models.DefaultLocalProvider{})
+	h.SaveScheduleHandler(rec, req, nil, nil, prov)
 
-	if rec.Code != http.StatusRequestEntityTooLarge {
-		t.Errorf("SaveScheduleHandler status = %d, want 413; body: %s", rec.Code, rec.Body.String())
+	if rec.Code != http.StatusBadRequest {
+		t.Errorf("SaveScheduleHandler status = %d, want 400; body: %s", rec.Code, rec.Body.String())
 	}
 	if !strings.Contains(rec.Body.String(), ErrRequestBodyCode) {
 		t.Errorf("SaveScheduleHandler expected error to contain %s, got: %s", ErrRequestBodyCode, rec.Body.String())
+	}
+	if saved {
+		t.Error("trailing JSON request reached SaveSchedule")
 	}
 }
 
