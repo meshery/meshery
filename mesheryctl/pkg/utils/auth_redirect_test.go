@@ -303,8 +303,11 @@ func TestMakeRequestRefusesRedirectDroppingDryRun(t *testing.T) {
 			if got := targetHits.Load(); got != 0 {
 				t.Errorf("target handler ran %d time(s), want 0", got)
 			}
-			if err == nil || !strings.Contains(err.Error(), "dropped dryRun=true") {
-				t.Fatalf("expected redirect refusal error mentioning dropped dryRun=true, got %v", err)
+			if got := errors.GetCode(err); got != ErrRedirectDropsDryRunCode {
+				t.Fatalf("error code = %q (err: %v), want %q", got, err, ErrRedirectDropsDryRunCode)
+			}
+			if !strings.Contains(err.Error(), "dropped or altered dryRun=true") {
+				t.Fatalf("expected redirect refusal error mentioning dropped or altered dryRun=true, got %v", err)
 			}
 			if transport.body == nil || !transport.body.closed {
 				t.Error("redirect response body was not closed")

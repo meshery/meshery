@@ -183,6 +183,10 @@ func runApply(newSpinner func(string) applySpinner) func(*cobra.Command, []strin
 				if _, err := importDesignFile(patternURL+"/import", fileName, fileName, content); err != nil {
 					return err
 				}
+			} else if designApplyOpts.DryRun {
+				if err := validateDryRunDesignContent(file, content); err != nil {
+					return err
+				}
 			}
 
 			// setup pattern file

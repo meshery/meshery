@@ -111,6 +111,7 @@ func MakeRequest(req *http.Request) (*http.Response, error) {
 	// never happened. Such a redirect is not followed; the redirect response
 	// itself is handled below. Redirects that keep the method are followed.
 	var refused *http.Request
+	var refusedDryRunFrom, refusedDryRunTo string
 	client := &http.Client{
 		CheckRedirect: func(next *http.Request, via []*http.Request) error {
 			if len(via) >= maxRedirects {
@@ -121,7 +122,9 @@ func MakeRequest(req *http.Request) (*http.Response, error) {
 				return http.ErrUseLastResponse
 			}
 			if hasStrictDryRun(via[0].URL.RawQuery) && !hasStrictDryRun(next.URL.RawQuery) {
-				return fmt.Errorf("refused redirect from %s to %s because it dropped dryRun=true", via[0].URL.String(), next.URL.String())
+				refusedDryRunFrom = via[0].URL.String()
+				refusedDryRunTo = next.URL.String()
+				return http.ErrUseLastResponse
 			}
 			return nil
 		},
@@ -147,6 +150,11 @@ func MakeRequest(req *http.Request) (*http.Response, error) {
 	if refused != nil {
 		SafeClose(resp.Body)
 		return nil, ErrRedirectChangesMethod(req.Method, resp.Request.URL.String(), resp.StatusCode, refused.URL.String())
+	}
+
+	if refusedDryRunFrom != "" {
+		SafeClose(resp.Body)
+		return nil, ErrRedirectDropsDryRun(req.Method, refusedDryRunFrom, resp.StatusCode, refusedDryRunTo)
 	}
 
 	if resp.StatusCode == http.StatusInternalServerError {

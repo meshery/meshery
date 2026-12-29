@@ -15,8 +15,10 @@
 package design
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/url"
 	"sort"
@@ -25,6 +27,7 @@ import (
 
 	"github.com/meshery/meshery/mesheryctl/pkg/utils"
 	"github.com/spf13/cobra"
+	"gopkg.in/yaml.v3"
 )
 
 // maxDeployWaitTimeout mirrors maxWaitTimeout in server/handlers/design_engine_handler.go.
@@ -166,4 +169,78 @@ func checkWaitResponse(action string, body []byte) error {
 		return nil
 	}
 	return utils.ErrFailReqStatus(http.StatusOK, fmt.Sprintf("%s wait failed for component(s): %s", action, strings.Join(failures, "; ")))
+}
+
+// validateDryRunDesignContent rejects non-design inputs (Kubernetes manifests,
+// multi-document YAML, Docker Compose files, and archives) when --dry-run is
+// set, because --dry-run intentionally skips the persisting /import conversion
+// endpoint.
+func validateDryRunDesignContent(filePath string, content []byte) error {
+	lower := strings.ToLower(filePath)
+	for _, ext := range []string{".tar", ".tgz", ".tar.gz", ".zip"} {
+		if strings.HasSuffix(lower, ext) {
+			return ErrInvalidDesignFile(fmt.Errorf("%s is an archive (%s), not a Meshery design file; --dry-run does not import or convert non-design inputs (import it first with 'mesheryctl design import -f %s')", filePath, ext, filePath))
+		}
+	}
+
+	dec := yaml.NewDecoder(bytes.NewReader(content))
+	var firstDoc map[string]any
+	if err := dec.Decode(&firstDoc); err != nil {
+		return ErrInvalidDesignFile(fmt.Errorf("%s is not a valid Meshery design YAML/JSON document: %w", filePath, err))
+	}
+	if len(firstDoc) == 0 {
+		return ErrInvalidDesignFile(fmt.Errorf("%s does not contain a Meshery design definition", filePath))
+	}
+
+	var extraDoc any
+	if err := dec.Decode(&extraDoc); err != io.EOF {
+		return ErrInvalidDesignFile(fmt.Errorf("%s contains multiple YAML documents; --dry-run requires a single Meshery design file and does not import or convert Kubernetes manifests (import it first with 'mesheryctl design import -f %s')", filePath, filePath))
+	}
+
+	_, hasComponents := firstDoc["components"]
+	_, hasSchemaVersion := firstDoc["schemaVersion"]
+	_, hasRelationships := firstDoc["relationships"]
+	_, hasServices := firstDoc["services"]
+	_, hasAPIVersion := firstDoc["apiVersion"]
+	_, hasKind := firstDoc["kind"]
+
+	if hasAPIVersion && hasKind && !hasComponents && !hasSchemaVersion {
+		return ErrInvalidDesignFile(fmt.Errorf("%s appears to be a Kubernetes manifest, not a Meshery design; --dry-run does not import or convert non-design inputs (import it first with 'mesheryctl design import -f %s')", filePath, filePath))
+	}
+
+	if hasServices && !hasComponents && !hasSchemaVersion && isLikelyDockerCompose(firstDoc["services"]) {
+		return ErrInvalidDesignFile(fmt.Errorf("%s appears to be a Docker Compose file, not a Meshery design; --dry-run does not import or convert non-design inputs (import it first with 'mesheryctl design import -f %s')", filePath, filePath))
+	}
+
+	if !hasComponents && !hasSchemaVersion && !hasRelationships && !hasServices {
+		return ErrInvalidDesignFile(fmt.Errorf("%s is not a Meshery design file (missing schemaVersion/components/services); --dry-run does not import or convert non-design inputs", filePath))
+	}
+
+	return nil
+}
+
+func isLikelyDockerCompose(raw any) bool {
+	services, ok := raw.(map[string]any)
+	if !ok || len(services) == 0 {
+		return false
+	}
+	composeKeys := []string{"image", "build", "ports", "volumes", "environment", "depends_on", "networks", "command", "entrypoint", "restart"}
+	mesheryKeys := []string{"type", "settings", "traits"}
+	for _, rawSvc := range services {
+		svc, ok := rawSvc.(map[string]any)
+		if !ok {
+			continue
+		}
+		for _, k := range mesheryKeys {
+			if _, ok := svc[k]; ok {
+				return false
+			}
+		}
+		for _, k := range composeKeys {
+			if _, ok := svc[k]; ok {
+				return true
+			}
+		}
+	}
+	return false
 }

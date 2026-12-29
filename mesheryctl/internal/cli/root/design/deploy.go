@@ -154,9 +154,23 @@ mesheryctl design deploy -f [filepath] --dry-run
 				}
 			}
 		} else if designDeployFlags.SkipSave || designDeployOpts.DryRun {
-			patternFile, err = readPatternFromFile(designDeployFlags.File)
-			if err != nil {
-				return err
+			if designDeployOpts.DryRun {
+				rawContent, err := os.ReadFile(designDeployFlags.File)
+				if err != nil {
+					return utils.ErrFileRead(err)
+				}
+				if err := validateDryRunDesignContent(designDeployFlags.File, rawContent); err != nil {
+					return err
+				}
+				patternFile, err = patterns.GetPatternFormat(string(rawContent))
+				if err != nil {
+					return err
+				}
+			} else {
+				patternFile, err = readPatternFromFile(designDeployFlags.File)
+				if err != nil {
+					return err
+				}
 			}
 		} else {
 			mctlCfg, err := config.GetMesheryCtl(viper.GetViper())

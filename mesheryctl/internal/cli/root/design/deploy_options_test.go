@@ -17,6 +17,7 @@ package design
 import (
 	"bytes"
 	"net/http"
+	"os"
 	"path/filepath"
 	"runtime"
 	"testing"
@@ -243,6 +244,56 @@ func TestDesignCommandsWaitAndDryRun(t *testing.T) {
 		require.NoError(t, DesignCmd.Execute())
 		assert.Equal(t, "verify=true&wait=true&waitTimeout=2m", gotQuery)
 		assert.Contains(t, out.String(), "design applied")
+	})
+
+	t.Run("deploy dry-run rejects Kubernetes manifest without sending HTTP requests", func(t *testing.T) {
+		testContext := utils.InitTestEnvironment(t)
+		t.Cleanup(func() {
+			utils.StopMockery(t)
+			utils.ResetCommandFlags(DesignCmd, t)
+			resetVariables()
+		})
+		previousToken := utils.TokenFlag
+		utils.TokenFlag = utils.GetToken(t)
+		t.Cleanup(func() { utils.TokenFlag = previousToken })
+
+		manifestPath := filepath.Join(t.TempDir(), "deployment.yaml")
+		require.NoError(t, os.WriteFile(manifestPath, []byte("apiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: nginx\n"), 0o600))
+
+		httpmock.RegisterResponder(http.MethodPost, testContext.BaseURL+"/api/pattern/deploy",
+			httpmock.NewStringResponder(http.StatusOK, `{}`))
+
+		_ = captureLogger(t)
+		DesignCmd.SetArgs([]string{"deploy", "-f", manifestPath, "--dry-run"})
+		err := DesignCmd.Execute()
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "Kubernetes manifest")
+		assert.Zero(t, httpmock.GetTotalCallCount(), "no HTTP request should be sent for rejected manifest")
+	})
+
+	t.Run("apply dry-run rejects Kubernetes manifest without sending HTTP requests", func(t *testing.T) {
+		testContext := utils.InitTestEnvironment(t)
+		t.Cleanup(func() {
+			utils.StopMockery(t)
+			utils.ResetCommandFlags(DesignCmd, t)
+			resetVariables()
+		})
+		previousToken := utils.TokenFlag
+		utils.TokenFlag = utils.GetToken(t)
+		t.Cleanup(func() { utils.TokenFlag = previousToken })
+
+		manifestPath := filepath.Join(t.TempDir(), "deployment.yaml")
+		require.NoError(t, os.WriteFile(manifestPath, []byte("apiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: nginx\n"), 0o600))
+
+		httpmock.RegisterResponder(http.MethodPost, testContext.BaseURL+"/api/pattern/deploy",
+			httpmock.NewStringResponder(http.StatusOK, `{}`))
+
+		_ = captureLogger(t)
+		DesignCmd.SetArgs([]string{"apply", "-f", manifestPath, "--dry-run"})
+		err := DesignCmd.Execute()
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "Kubernetes manifest")
+		assert.Zero(t, httpmock.GetTotalCallCount(), "no HTTP request should be sent for rejected manifest")
 	})
 
 	t.Run("apply sends dryRun query param and prints dry-run wording", func(t *testing.T) {
@@ -695,4 +746,66 @@ func TestDesignCommandsWaitAndDryRun(t *testing.T) {
 			})
 		}
 	})
+}
+
+func TestValidateDryRunDesignContent(t *testing.T) {
+	tests := []struct {
+		name    string
+		path    string
+		content string
+		wantErr string
+	}{
+		{
+			name:    "modern design passes",
+			path:    "design.yaml",
+			content: "schemaVersion: designs.meshery.io/v1beta1\ncomponents: []\n",
+		},
+		{
+			name:    "legacy v1alpha1 design passes",
+			path:    "sample.yaml",
+			content: "name: SampleApp\nservices:\n  myapp:\n    type: Application\n    settings:\n      replicas: 1\n",
+		},
+		{
+			name:    "Kubernetes manifest is rejected",
+			path:    "deploy.yaml",
+			content: "apiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: nginx\n",
+			wantErr: "Kubernetes manifest",
+		},
+		{
+			name:    "multi-document YAML is rejected",
+			path:    "bundle.yaml",
+			content: "apiVersion: v1\nkind: ConfigMap\n---\napiVersion: v1\nkind: Service\n",
+			wantErr: "multiple YAML documents",
+		},
+		{
+			name:    "Docker Compose file is rejected",
+			path:    "compose.yaml",
+			content: "services:\n  web:\n    image: nginx:latest\n    ports:\n      - '80:80'\n",
+			wantErr: "Docker Compose",
+		},
+		{
+			name:    "archive file is rejected",
+			path:    "chart.tgz",
+			content: "",
+			wantErr: "archive",
+		},
+		{
+			name:    "arbitrary YAML object is rejected",
+			path:    "random.yaml",
+			content: "foo: bar\n",
+			wantErr: "not a Meshery design file",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			err := validateDryRunDesignContent(tt.path, []byte(tt.content))
+			if tt.wantErr != "" {
+				require.Error(t, err)
+				assert.Contains(t, err.Error(), tt.wantErr)
+				return
+			}
+			require.NoError(t, err)
+		})
+	}
 }
