@@ -948,3 +948,82 @@ users:
 		})
 	}
 }
+
+// badCredentialReimportProvider gives each context its own connection and breaks
+// the credentials of the one named "bad" while it is saved. The import has already
+// accepted them by then, so only the refresh of the cached machine fails.
+type badCredentialReimportProvider struct {
+	*mockStatusReimportProvider
+	ids map[string]core.Uuid
+}
+
+func (m *badCredentialReimportProvider) SaveK8sContext(_ string, k8sContext models.K8sContext, _ map[string]any) (connections.Connection, error) {
+	if k8sContext.Name == "bad" {
+		k8sContext.Auth["user"] = map[string]any{"client-certificate-data": "bm90IGEgY2VydA==", "client-key-data": "bm90IGEga2V5"}
+	}
+	return connections.Connection{ID: m.ids[k8sContext.Name], Status: m.status}, nil
+}
+
+// A failed refresh must be reported on the entry of the context that failed, also
+// for a stored status other than discovered or connected.
+func TestK8SConfigHandler_ReimportReportsRefreshErrorOnItsContext(t *testing.T) {
+	kubeconfig := []byte(`apiVersion: v1
+kind: Config
+current-context: good
+clusters:
+- cluster:
+    server: https://127.0.0.1:1
+  name: c
+contexts:
+- context:
+    cluster: c
+    user: u
+  name: good
+- context:
+    cluster: c
+    user: u2
+  name: bad
+users:
+- name: u
+  user:
+    token: t
+- name: u2
+  user:
+    token: t2
+`)
+	h := newTestHandler(t, map[string]models.Provider{}, "")
+	h.config.K8scontextChannel = &models.K8scontextChan{}
+	tracker := &machines.ConnectionToStateMachineInstanceTracker{ConnectToInstanceMap: map[core.Uuid]*machines.StateMachine{}}
+	h.ConnectionToStateMachineInstanceTracker = tracker
+	provider := &badCredentialReimportProvider{
+		mockStatusReimportProvider: &mockStatusReimportProvider{mockReimportProvider: &mockReimportProvider{}, status: connections.DISCONNECTED},
+		ids:                        map[string]core.Uuid{"good": core.Uuid(uuid.Must(uuid.NewV4())), "bad": core.Uuid(uuid.Must(uuid.NewV4()))},
+	}
+	for _, id := range provider.ids {
+		inst, err := kubernetes.New(id.String(), core.Uuid(uuid.Nil), h.log)
+		if err != nil {
+			t.Fatalf("create state machine: %v", err)
+		}
+		inst.Provider = provider
+		inst.Context = &kubernetes.MachineCtx{K8sContext: models.K8sContext{Name: "old", Server: "https://old:6443"}}
+		tracker.Add(id, inst)
+	}
+
+	req := uploadKubeconfigRequest(t, "/api/system/kubernetes", kubeconfig)
+	req = req.WithContext(context.WithValue(req.Context(), models.TokenCtxKey, "test-token"))
+	rec := httptest.NewRecorder()
+	h.K8SConfigHandler(rec, req, nil, &models.User{ID: uuid.Must(uuid.NewV4())}, provider)
+
+	var resp SaveK8sContextResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("decode response: %v", err)
+	}
+	if len(resp.RegisteredContexts) != 2 {
+		t.Fatalf("registered contexts = %d, want 2: %s", len(resp.RegisteredContexts), rec.Body.String())
+	}
+	for _, c := range resp.RegisteredContexts {
+		if failed := strings.Contains(c.ImportError, "Failed to refresh"); failed != (c.Name == "bad") {
+			t.Errorf("context %q: import error = %q", c.Name, c.ImportError)
+		}
+	}
+}

@@ -430,6 +430,7 @@ func (h *Handler) addK8SConfig(user *models.User, _ *models.Preference, w http.R
 				case connections.CONNECTED:
 					saveK8sContextResponse.ConnectedContexts[len(saveK8sContextResponse.ConnectedContexts)-1].ImportError = ctx.ImportError
 				case connections.IGNORED, connections.DELETED:
+					// These entries already carry the reason they were not imported.
 				default:
 					saveK8sContextResponse.RegisteredContexts[len(saveK8sContextResponse.RegisteredContexts)-1].ImportError = ctx.ImportError
 				}
