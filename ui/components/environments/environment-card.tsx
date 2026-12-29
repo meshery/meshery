@@ -110,14 +110,15 @@ const EnvironmentCard = ({
         ? Boolean(environmentDetails.deletedAt.Valid)
         : Boolean(environmentDetails.deletedAt);
 
+  const isSelected = Boolean(selectedEnvironments?.includes(environmentDetails.id));
+
   return (
     <>
       <FlipCard
-        disableFlip={
-          selectedEnvironments?.filter((id) => id == environmentDetails.id).length === 1
-            ? true
-            : false
-        }
+        disableFlip={isSelected}
+        // The list recreates its cards when it reloads or changes page. A selected
+        // card can't be flipped, so start it on the side with its checkbox.
+        defaultFlipped={isSelected}
         frontComponents={
           <CardWrapper
             sx={{
@@ -208,6 +209,7 @@ const EnvironmentCard = ({
               <Grid2 sx={{ display: 'flex', alignItems: 'flex-start' }} size={{ xs: 6 }}>
                 <BulkSelectCheckbox
                   onClick={(e) => e.stopPropagation()}
+                  checked={isSelected}
                   onChange={onSelect}
                   disabled={deleted ? true : false}
                 />
@@ -234,9 +236,7 @@ const EnvironmentCard = ({
                       onEdit(ev);
                     }}
                     sx={{ color: 'white' }}
-                    disabled={
-                      selectedEnvironments?.filter((id) => id == environmentDetails.id).length === 1
-                    }
+                    disabled={isSelected}
                     permissionKey={Keys.WorkspaceManagementEditEnvironment}
                   >
                     <EditIcon
@@ -252,9 +252,7 @@ const EnvironmentCard = ({
                       onDelete(ev);
                     }}
                     sx={{ color: 'white' }}
-                    disabled={
-                      selectedEnvironments?.filter((id) => id == environmentDetails.id).length === 1
-                    }
+                    disabled={isSelected}
                     permissionKey={Keys.WorkspaceManagementDeleteEnvironment}
                   >
                     <DeleteIcon

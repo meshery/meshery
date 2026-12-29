@@ -42,10 +42,17 @@ type FlipCardProps = {
   frontComponents?: React.ReactNode;
   backComponents?: React.ReactNode;
   disableFlip?: boolean;
+  /** Show the back side first when the card is created. */
+  defaultFlipped?: boolean;
 };
 
-const FlipCard = ({ frontComponents, backComponents, disableFlip }: FlipCardProps) => {
-  const [isFlipped, setIsFlipped] = useState(false);
+const FlipCard = ({
+  frontComponents,
+  backComponents,
+  disableFlip,
+  defaultFlipped = false,
+}: FlipCardProps) => {
+  const [isFlipped, setIsFlipped] = useState(defaultFlipped);
 
   const handleFlip = () => {
     if (!disableFlip) {
