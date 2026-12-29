@@ -68,7 +68,9 @@ const OrgSwitcher = ({ permissionKey }: OrgSwitcherProps) => {
 
     const selected = accessibleOrgs.find((org) => org.id === id);
     dispatch(setOrganization({ organization: selected }));
-    removeSessionStorageItem('keys');
+    if (!removeSessionStorageItem('keys')) {
+      removeSessionStorageItem('currentOrg');
+    }
     removeSessionStorageItem('currentWorkspace');
     if (typeof window !== 'undefined') {
       window.location.reload();

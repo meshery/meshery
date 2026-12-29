@@ -409,9 +409,7 @@ export const MesheryApp = ({ Component, pageProps, relayEnvironment, emotionCach
   );
 
   const updateAbility = useCallback((keys = state.keys) => {
-    ability.update(
-      keys?.map((key) => ({ action: key.id, subject: _.lowerCase(key.function) })),
-    );
+    ability.update(keys?.map((key) => ({ action: key.id, subject: _.lowerCase(key.function) })));
     setState((prevState) => ({ ...prevState, abilityUpdated: true }));
   }, []);
 

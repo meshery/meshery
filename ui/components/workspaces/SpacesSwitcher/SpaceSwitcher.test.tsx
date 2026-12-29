@@ -210,6 +210,32 @@ describe('OrgMenu organization switch sessionStorage handling', () => {
     expect(window.sessionStorage.getItem('currentWorkspace')).toBeNull();
   });
 
+  it('clears currentOrg when removing stale keys fails so reload refetches keys from the server', async () => {
+    mockUpdateSelectedOrg.mockReturnValue({ unwrap: () => Promise.resolve({}) });
+    const originalRemoveItem = Storage.prototype.removeItem;
+    vi.spyOn(Storage.prototype, 'removeItem').mockImplementation(function (
+      this: Storage,
+      key: string,
+    ) {
+      if (key === 'keys') {
+        const err = new Error('Cannot remove keys');
+        err.name = 'SecurityError';
+        throw err;
+      }
+      return originalRemoveItem.call(this, key);
+    });
+
+    render(<OrgMenu open={true} />);
+    fireEvent.change(screen.getByTestId('org-select'), { target: { value: 'org-new' } });
+
+    await waitFor(() => {
+      expect(reloadMock).toHaveBeenCalledTimes(1);
+    });
+    expect(mockNotify).not.toHaveBeenCalled();
+    expect(window.sessionStorage.getItem('currentOrg')).toBeNull();
+    expect(window.sessionStorage.getItem('currentWorkspace')).toBeNull();
+  });
+
   it('does not report failure and still reloads when accessing window.sessionStorage throws SecurityError', async () => {
     mockUpdateSelectedOrg.mockReturnValue({ unwrap: () => Promise.resolve({}) });
     Object.defineProperty(window, 'sessionStorage', {

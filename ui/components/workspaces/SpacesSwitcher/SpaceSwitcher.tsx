@@ -199,7 +199,9 @@ export function OrgMenu(props) {
           removeSessionStorageItem('currentOrg');
         }
       }
-      removeSessionStorageItem('keys');
+      if (!removeSessionStorageItem('keys')) {
+        removeSessionStorageItem('currentOrg');
+      }
       removeSessionStorageItem('currentWorkspace');
       window.location.reload();
     }

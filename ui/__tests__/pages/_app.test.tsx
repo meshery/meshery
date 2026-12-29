@@ -485,9 +485,7 @@ describe('MesheryApp controller-status SSE lifecycle', () => {
       expect(mockFetchUserPref).toHaveBeenCalled();
       expect(mockFetchUserKeys).toHaveBeenCalledWith({ orgId: 'org-b' });
       expect(store.getState().ui.keys).toEqual(orgBKeys);
-      expect(mockAbilityUpdate).toHaveBeenCalledWith([
-        { action: 'key-b', subject: 'view' },
-      ]);
+      expect(mockAbilityUpdate).toHaveBeenCalledWith([{ action: 'key-b', subject: 'view' }]);
     } finally {
       if (originalDescriptor) {
         Object.defineProperty(window, 'sessionStorage', originalDescriptor);
