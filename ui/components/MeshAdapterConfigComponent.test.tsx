@@ -9,7 +9,8 @@ const getUserPrefTrigger = vi.fn();
 const pingAdapterTrigger = vi.fn();
 const notify = vi.fn();
 const updateProgress = vi.fn();
-const dispatch = vi.fn();
+const dispatch = vi.fn((action) => (typeof action === 'function' ? action() : undefined));
+const pendingAdaptersQuery = vi.fn();
 const refetchAdapters = vi.fn();
 const changeAdapterStateMock = vi.fn();
 
@@ -41,6 +42,7 @@ const defaultAdapters = [
 ];
 
 vi.mock('@/rtk-query/system', () => ({
+  getRunningAdaptersQuery: () => pendingAdaptersQuery,
   useGetAdaptersQuery: () => {
     const [data, setData] = React.useState(defaultAdapters);
 
@@ -564,27 +566,43 @@ describe('MeshAdapterConfigComponent - Adapter Deployment', () => {
     });
   };
 
-  it('refreshes adapter URLs after successful deployment', async () => {
-    const user = userEvent.setup();
-    render(<MeshAdapterConfigComponent />);
-    const options = within(screen.getByTestId('select-Mesh Adapter URL'));
-    const newUrl = 'meshery-istio:10002';
+  it.each([false, true])(
+    'refreshes adapter URLs after successful deployment (pending: %s)',
+    async (pending) => {
+      const user = userEvent.setup();
+      let resolvePending!: () => void;
+      if (pending) {
+        pendingAdaptersQuery.mockReturnValueOnce(
+          new Promise<void>((resolve) => {
+            resolvePending = resolve;
+          }),
+        );
+      }
+      render(<MeshAdapterConfigComponent />);
+      const options = within(screen.getByTestId('select-Mesh Adapter URL'));
+      const newUrl = 'meshery-istio:10002';
 
-    expect(options.queryByRole('option', { name: newUrl })).not.toBeInTheDocument();
-    prepareDeployment('meshery-istio', '10002');
-    await user.click(screen.getByTestId('adapter-deploy-button'));
-    expect(changeAdapterStateMock).toHaveBeenCalledTimes(1);
-    expect(refetchAdapters).not.toHaveBeenCalled();
+      expect(options.queryByRole('option', { name: newUrl })).not.toBeInTheDocument();
+      prepareDeployment('meshery-istio', '10002');
+      await user.click(screen.getByTestId('adapter-deploy-button'));
+      expect(changeAdapterStateMock).toHaveBeenCalledTimes(1);
+      expect(refetchAdapters).not.toHaveBeenCalled();
 
-    refetchAdapters.mockResolvedValueOnce([
-      ...defaultAdapters,
-      { name: 'ISTIO', adapterLocation: newUrl, uniqueID: 'adapter-istio-new' },
-    ]);
-    await completeOperation(0);
+      refetchAdapters.mockResolvedValueOnce([
+        ...defaultAdapters,
+        { name: 'ISTIO', adapterLocation: newUrl, uniqueID: 'adapter-istio-new' },
+      ]);
+      await completeOperation(0);
 
-    expect(refetchAdapters).toHaveBeenCalledTimes(1);
-    expect(options.getByRole('option', { name: newUrl })).toBeInTheDocument();
-  });
+      if (pending) {
+        expect(refetchAdapters).not.toHaveBeenCalled();
+        await act(async () => resolvePending());
+      }
+
+      expect(refetchAdapters).toHaveBeenCalledTimes(1);
+      expect(options.getByRole('option', { name: newUrl })).toBeInTheDocument();
+    },
+  );
 
   it('refreshes adapter URLs after successful undeployment', async () => {
     const user = userEvent.setup();

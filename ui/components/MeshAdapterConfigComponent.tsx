@@ -21,6 +21,7 @@ import { Keys } from '@meshery/schemas/permissions';
 
 import { iconMedium } from 'css/icons.styles';
 import {
+  getRunningAdaptersQuery,
   useGetAdaptersQuery,
   useGetAvailableAdaptersQuery,
   useLazyPingAdapterQuery,
@@ -29,6 +30,7 @@ import {
 import { isPreferenceSavedLocallyError, useLazyGetUserPrefQuery } from '@/rtk-query/user';
 import { updateProgress } from '@/store/slices/mesheryUi';
 import { useDispatch, useSelector } from 'react-redux';
+import type { store } from '@/store';
 import { updateAdaptersInfo } from '@/store/slices/adapter';
 
 const WrapperStyledDiv = styled('div')(({ theme }) => ({
@@ -88,6 +90,7 @@ const MeshAdapterConfigComponent = () => {
   const [selectedAvailableAdapter, setSelectedAvailableAdapter] = useState();
   const { notify } = useNotification();
 
+  const dispatch = useDispatch<typeof store.dispatch>();
   const { data: adapters, refetch: refetchAdapters } = useGetAdaptersQuery();
   const refreshAdapterURLs = async () => {
     if (!isMountedRef.current) {
@@ -103,6 +106,16 @@ const MeshAdapterConfigComponent = () => {
 
     try {
       do {
+        while (isMountedRef.current) {
+          const pendingQuery = dispatch(getRunningAdaptersQuery());
+
+          if (!pendingQuery) break;
+
+          await pendingQuery;
+        }
+
+        if (!isMountedRef.current) return;
+
         refreshAdaptersAgainRef.current = false;
         await refetchAdapters();
       } while (isMountedRef.current && refreshAdaptersAgainRef.current);
@@ -114,7 +127,6 @@ const MeshAdapterConfigComponent = () => {
   const [pingAdapter] = useLazyPingAdapterQuery();
   const [manageAdapter] = useManageAdapterMutation();
   const [getUserPref] = useLazyGetUserPrefQuery();
-  const dispatch = useDispatch();
 
   useEffect(() => {
     isMountedRef.current = true;
