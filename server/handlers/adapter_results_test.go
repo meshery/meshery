@@ -20,6 +20,7 @@ import (
 	"github.com/meshery/schemas/models/core"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
 )
 
@@ -38,10 +39,21 @@ type resultAdapter struct {
 	notReady int
 	// slow delays a subscription, and replies by twice as long.
 	slow time.Duration
+	// legacy is an adapter that doesn't confirm subscriptions.
+	legacy bool
+	// streams counts the calls to StreamEvents.
+	streams int
+	// onStream, if set, decides when the nth stream subscribes.
+	onStream func(n int, subscribe func())
 }
 
-func (a *resultAdapter) MeshName(context.Context, *meshes.MeshNameRequest) (*meshes.MeshNameResponse, error) {
+func (a *resultAdapter) MeshName(ctx context.Context, _ *meshes.MeshNameRequest) (*meshes.MeshNameResponse, error) {
 	time.Sleep(2 * a.slow)
+	if !a.legacy {
+		if err := grpc.SetHeader(ctx, metadata.Pairs(adapterSubscriptionAckHeader, "true")); err != nil {
+			return nil, err
+		}
+	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if a.notReady > 0 {
@@ -55,13 +67,31 @@ func (a *resultAdapter) StreamEvents(_ *meshes.EventsRequest, stream grpc.Server
 	time.Sleep(a.slow)
 	ch := make(chan *meshes.EventsResponse, 10)
 	a.mu.Lock()
-	a.subscribers[ch] = struct{}{}
+	a.streams++
+	n := a.streams
 	a.mu.Unlock()
+	var ackErr error
+	subscribe := func() {
+		a.mu.Lock()
+		a.subscribers[ch] = struct{}{}
+		a.mu.Unlock()
+		if !a.legacy {
+			ackErr = stream.SendHeader(metadata.Pairs(adapterSubscriptionAckHeader, "true"))
+		}
+	}
+	if a.onStream != nil {
+		a.onStream(n, subscribe)
+	} else {
+		subscribe()
+	}
 	defer func() {
 		a.mu.Lock()
 		delete(a.subscribers, ch)
 		a.mu.Unlock()
 	}()
+	if ackErr != nil {
+		return ackErr
+	}
 	for {
 		select {
 		case event := <-ch:
@@ -96,6 +126,12 @@ func (a *resultAdapter) ApplyOperation(_ context.Context, req *meshes.ApplyRuleR
 		}
 	}()
 	return &meshes.ApplyRuleResponse{OperationId: req.OperationId}, nil
+}
+
+func (a *resultAdapter) acceptedCount() int {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.accepted
 }
 
 func (a *resultAdapter) subscriberCount() int {
@@ -414,6 +450,158 @@ func TestAdapterResultWhileAdapterStarts(t *testing.T) {
 	user := &models.User{ID: uuid.Must(uuid.NewV4())}
 
 	runAdapterOperation(h, p, user, location)
+	eventually(t, "the result", 5*testTimeout, func() bool { return len(p.savedEvents()) == 1 })
+}
+
+// TestAdapterResultWithSlowSubscription verifies that an operation isn't sent
+// before the adapter has subscribed the server, even if the adapter already
+// replies to other calls.
+func TestAdapterResultWithSlowSubscription(t *testing.T) {
+	adapter := newResultAdapter(meshes.EventType_INFO, "done")
+	acceptedEarly := 0
+	adapter.onStream = func(_ int, subscribe func()) {
+		// Time for the server to send the operation if it doesn't wait.
+		time.Sleep(100 * time.Millisecond)
+		acceptedEarly = adapter.acceptedCount()
+		subscribe()
+	}
+	location, _ := adapter.serve(t, "127.0.0.1:0")
+	h, p := newResultHandler(t)
+	user := &models.User{ID: uuid.Must(uuid.NewV4())}
+
+	if code := runAdapterOperation(h, p, user, location); code != http.StatusOK {
+		t.Fatalf("operation status = %d, want 200", code)
+	}
+	eventually(t, "the result", 5*testTimeout, func() bool { return len(p.savedEvents()) == 1 })
+	if acceptedEarly != 0 {
+		t.Error("the operation was sent before the server was subscribed")
+	}
+}
+
+// TestAdapterResultWithMissingSubscriptionAck verifies that a confirming
+// adapter cannot accept an operation when the stream never confirms its
+// subscription within the wait limit.
+func TestAdapterResultWithMissingSubscriptionAck(t *testing.T) {
+	adapter := newResultAdapter(meshes.EventType_INFO, "done")
+	started := make(chan struct{})
+	release := make(chan struct{})
+	defer close(release)
+	adapter.onStream = func(n int, _ func()) {
+		if n == 1 {
+			close(started)
+		}
+		<-release
+	}
+	location, stop := adapter.serve(t, "127.0.0.1:0")
+	defer stop()
+	h, p := newResultHandler(t)
+	user := &models.User{ID: uuid.Must(uuid.NewV4())}
+
+	code := make(chan int, 1)
+	go func() { code <- runAdapterOperation(h, p, user, location) }()
+	select {
+	case <-started:
+	case <-time.After(5 * testTimeout):
+		t.Fatal("timed out waiting for the event stream")
+	}
+
+	select {
+	case got := <-code:
+		if got != http.StatusInternalServerError {
+			t.Fatalf("operation status = %d, want 500", got)
+		}
+	case <-time.After(6 * time.Second):
+		t.Fatal("operation did not fail after the subscription acknowledgment timeout")
+	}
+	if got := adapter.acceptedCount(); got != 0 {
+		t.Fatalf("adapter accepted %d operations, want 0", got)
+	}
+}
+
+// TestAdapterResultAfterReconnect verifies that a late confirmation of a lost
+// stream doesn't count for the stream that replaced it.
+func TestAdapterResultAfterReconnect(t *testing.T) {
+	adapter := newResultAdapter(meshes.EventType_INFO, "done")
+	startedA, releaseA, confirmedA := make(chan struct{}), make(chan struct{}), make(chan struct{})
+	startedB, releaseB := make(chan struct{}), make(chan struct{})
+	adapter.onStream = func(n int, subscribe func()) {
+		switch n {
+		case 1:
+			close(startedA)
+			<-releaseA
+			subscribe()
+			close(confirmedA)
+			return
+		case 2:
+			close(startedB)
+		}
+		<-releaseB
+		subscribe()
+	}
+	location, stop := adapter.serve(t, "127.0.0.1:0")
+	h, p := newResultHandler(t)
+	user := &models.User{ID: uuid.Must(uuid.NewV4())}
+	operation := func() <-chan int {
+		code := make(chan int, 1)
+		go func() { code <- runAdapterOperation(h, p, user, location) }()
+		return code
+	}
+	wait := func(what string, ch <-chan struct{}) {
+		t.Helper()
+		select {
+		case <-ch:
+		case <-time.After(5 * testTimeout):
+			t.Fatalf("timed out waiting for %s", what)
+		}
+	}
+
+	first := operation()
+	wait("stream A", startedA)
+	stop()
+	if code := <-first; code != http.StatusInternalServerError {
+		t.Fatalf("operation status = %d without a subscription, want 500", code)
+	}
+
+	adapter.serve(t, location)
+	second := operation()
+	wait("stream B", startedB)
+	close(releaseA)
+	wait("the confirmation of stream A", confirmedA)
+	select {
+	case code := <-second:
+		t.Fatalf("operation returned %d before stream B was subscribed", code)
+	case <-time.After(100 * time.Millisecond):
+	}
+	if got := adapter.acceptedCount(); got != 0 {
+		t.Fatalf("adapter accepted %d operations before stream B was subscribed", got)
+	}
+
+	close(releaseB)
+	if code := <-second; code != http.StatusOK {
+		t.Fatalf("operation status = %d, want 200", code)
+	}
+	eventually(t, "the result", 5*testTimeout, func() bool { return len(p.savedEvents()) > 0 })
+	if got := len(p.savedEvents()); got != 1 {
+		t.Errorf("saved %d events, want 1", got)
+	}
+}
+
+// TestAdapterResultFromLegacyAdapter verifies that operations still work with
+// an adapter that doesn't confirm subscriptions.
+func TestAdapterResultFromLegacyAdapter(t *testing.T) {
+	adapter := newResultAdapter(meshes.EventType_INFO, "done")
+	adapter.legacy = true
+	adapter.hold = make(chan struct{})
+	location, _ := adapter.serve(t, "127.0.0.1:0")
+	h, p := newResultHandler(t)
+	user := &models.User{ID: uuid.Must(uuid.NewV4())}
+
+	if code := runAdapterOperation(h, p, user, location); code != http.StatusOK {
+		t.Fatalf("operation status = %d, want 200", code)
+	}
+	// Nothing tells the server when it is subscribed, so wait for it here.
+	eventually(t, "the subscription", 5*testTimeout, func() bool { return adapter.subscriberCount() == 1 })
+	close(adapter.hold)
 	eventually(t, "the result", 5*testTimeout, func() bool { return len(p.savedEvents()) == 1 })
 }
 
