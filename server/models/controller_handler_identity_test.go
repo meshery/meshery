@@ -204,8 +204,8 @@ func TestUpdateOperatorsStatusMap_IgnoresMismatchedClusterHandler(t *testing.T) 
 
 	ctxB := K8sContext{ID: "ctx-b", Server: "https://cluster-b.example.invalid:6443", ConnectionID: "conn-b"}
 	mch.UpdateOperatorsStatusMap(NewOperatorTracker(false), ctxB)
-	if got := mch.GetOperatorsStatusMap(); got != controllers.Unknown {
-		t.Fatalf("status leaked from Cluster A to Cluster B: got %v, want %v", got, controllers.Unknown)
+	if got := mch.GetOperatorsStatusMap(); got != controllers.Deployed {
+		t.Fatalf("stale call for mismatched context overwrote attached owner's status: got %v, want %v", got, controllers.Deployed)
 	}
 }
 
@@ -400,6 +400,7 @@ func TestRebindContextID_TransfersOwnershipForDisconnectCleanup(t *testing.T) {
 			t.Fatalf("K8sContextGenerateID: %v", genErr)
 		}
 		kc.ID = id
+		kc.Name = id
 		return kc
 	}
 	ctx1 := makeCtx("token-1")
@@ -460,6 +461,83 @@ func TestRebindContextID_TransfersOwnershipForDisconnectCleanup(t *testing.T) {
 	}
 	if mch.GetControllerHandlersForEachContext() != nil {
 		t.Fatal("rotated context ID failed to clear retained controller handlers")
+	}
+}
+
+func TestAttachCluster_RebindDuringChartResolutionPublishesNewContextID(t *testing.T) {
+	log, err := logger.New("test", logger.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	idA := core.Uuid(uuid.Must(uuid.NewV4()))
+	makeCtx := func(token string) K8sContext {
+		kc := K8sContext{
+			ConnectionID:       "conn-rotate",
+			Server:             "https://cluster-a.example.invalid:6443",
+			KubernetesServerID: &idA,
+			Cluster: sql.Map{
+				"name":    "cluster-a",
+				"cluster": map[string]interface{}{"server": "https://cluster-a.example.invalid:6443"},
+			},
+			Auth: sql.Map{
+				"name": "user-a",
+				"user": map[string]interface{}{"token": token},
+			},
+		}
+		id, genErr := K8sContextGenerateID(kc)
+		if genErr != nil {
+			t.Fatalf("K8sContextGenerateID: %v", genErr)
+		}
+		kc.ID = id
+		kc.Name = id
+		return kc
+	}
+	ctxA := makeCtx("token-a")
+	ctxB := makeCtx("token-b")
+	if ctxA.ID == ctxB.ID {
+		t.Fatalf("expected distinct context IDs, both were %q", ctxA.ID)
+	}
+
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	depCfg := NewOperatorDeploymentConfig(nil)
+	depCfg.MesheryReleaseVersion = "1.0.0"
+	mch := NewMesheryControllersHelper(log, depCfg, nil, nil, nil, nil)
+	mch.chartVersions = func(_, _ string) ([]string, error) {
+		close(entered)
+		<-release
+		return []string{"1.0.0"}, nil
+	}
+
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		mch.AddCtxControllerHandlers(ctxA)
+	}()
+
+	select {
+	case <-entered:
+	case <-done:
+		t.Fatalf("chartVersions was never called; operatorError=%v", mch.GetOperatorError())
+	}
+	mch.RebindContextID(ctxA.ID, ctxB.ID)
+	close(release)
+	<-done
+
+	mch.ctrlMu.RLock()
+	mch.ownershipMu.Lock()
+	publishedID := mch.ctxControllerIdentity.contextID
+	mch.ownershipMu.Unlock()
+	mch.ctrlMu.RUnlock()
+	if publishedID != ctxB.ID {
+		t.Fatalf("published contextID = %q, want rebound %q", publishedID, ctxB.ID)
+	}
+
+	// Disconnect with the rotated ID must remove the attached handlers.
+	mch.RemoveCtxControllerHandler(context.Background(), ctxB.ID)
+	if mch.GetControllerHandlersForEachContext() != nil {
+		t.Fatal("disconnect with rotated context ID failed to remove handlers published after chart resolution")
 	}
 }
 

@@ -148,6 +148,7 @@ type MesheryControllersHelper struct {
 	ctxMeshsyncDataHandler          *MeshsyncDataHandler
 	ctxMeshsyncDataHandlerContextID string
 	inFlightMeshsyncContextID       string
+	inFlightControllerContextID     string
 	ctxMeshsyncDataHandlerMode      connections.MeshsyncDeploymentMode
 	ctxMeshsyncDataHandlerEpoch     uint64
 	meshsyncSessionEpoch            uint64
@@ -1517,6 +1518,14 @@ func (mch *MesheryControllersHelper) AddCtxControllerHandlers(ctx K8sContext) *M
 	// against it. It is cleared on the success path instead, so it lifts only
 	// when a resolution actually succeeded.
 	mch.setOperatorError(nil)
+	mch.ownershipMu.Lock()
+	mch.inFlightControllerContextID = ctx.ID
+	mch.ownershipMu.Unlock()
+	defer func() {
+		mch.ownershipMu.Lock()
+		mch.inFlightControllerContextID = ""
+		mch.ownershipMu.Unlock()
+	}()
 
 	cfg, err := ctx.GenerateKubeConfig()
 	if err != nil {
@@ -1580,6 +1589,9 @@ func (mch *MesheryControllersHelper) AddCtxControllerHandlers(ctx K8sContext) *M
 		ctxHandlers[MesheryOperator] = controllers.NewMesheryOperatorHandler(client, mch.operatorDeploymentConfig())
 		mch.ctrlMu.Lock()
 		mch.ownershipMu.Lock()
+		if mch.inFlightControllerContextID != "" {
+			ctx.ID = mch.inFlightControllerContextID
+		}
 		matches := mch.ctxControllerIdentity.matches(ctx)
 		mch.ctxControllerIdentity = newControllerHandlerIdentity(ctx)
 		mch.ownershipMu.Unlock()
@@ -1607,6 +1619,9 @@ func (mch *MesheryControllersHelper) AddCtxControllerHandlers(ctx K8sContext) *M
 	ctxHandlers[MesheryOperator] = controllers.NewMesheryOperatorHandler(client, depConfig)
 	mch.ctrlMu.Lock()
 	mch.ownershipMu.Lock()
+	if mch.inFlightControllerContextID != "" {
+		ctx.ID = mch.inFlightControllerContextID
+	}
 	matches := mch.ctxControllerIdentity.matches(ctx)
 	mch.ctxControllerIdentity = newControllerHandlerIdentity(ctx)
 	mch.ownershipMu.Unlock()
@@ -1842,6 +1857,9 @@ func (mch *MesheryControllersHelper) RebindContextID(prevID, nextID string) {
 	}
 	mch.ownershipMu.Lock()
 	defer mch.ownershipMu.Unlock()
+	if mch.inFlightControllerContextID == prevID {
+		mch.inFlightControllerContextID = nextID
+	}
 	if mch.inFlightMeshsyncContextID == prevID {
 		mch.inFlightMeshsyncContextID = nextID
 	}
@@ -1892,7 +1910,11 @@ func (mch *MesheryControllersHelper) UpdateOperatorsStatusMap(ot *OperatorTracke
 		}
 		mch.ctrlMu.Unlock()
 	} else {
-		mch.setOperatorStatus(controllers.Unknown)
+		mch.ctrlMu.Lock()
+		if mch.ctxControllerHandlers == nil {
+			mch.ctxOperatorStatus = controllers.Unknown
+		}
+		mch.ctrlMu.Unlock()
 	}
 
 	// }(mch)
@@ -2287,8 +2309,22 @@ func (mch *MesheryControllersHelper) attachLocked(
 		mch.SetControllersConfig(cfg)
 	}
 	mch.SetMeshsyncDeploymentMode(mode).
-		AddCtxControllerHandlers(k8sctx).
-		UpdateOperatorsStatusMap(ot, k8sctx).
+		AddCtxControllerHandlers(k8sctx)
+	// A same-cluster credential refresh during AddCtxControllerHandlers may have
+	// rebound the in-flight context ID before publication; adopt the live ID so
+	// downstream status, deploy, and MeshSync ownership match it.
+	mch.ctrlMu.RLock()
+	mch.ownershipMu.Lock()
+	if mch.ctxControllerHandlers != nil &&
+		mch.ctxControllerIdentity.contextID != "" &&
+		mch.ctxControllerIdentity.server == k8sctx.Server &&
+		((mch.ctxControllerIdentity.serverID == nil && (k8sctx.KubernetesServerID == nil || *k8sctx.KubernetesServerID == uuid.Nil)) ||
+			(mch.ctxControllerIdentity.serverID != nil && k8sctx.KubernetesServerID != nil && *mch.ctxControllerIdentity.serverID == *k8sctx.KubernetesServerID)) {
+		k8sctx.ID = mch.ctxControllerIdentity.contextID
+	}
+	mch.ownershipMu.Unlock()
+	mch.ctrlMu.RUnlock()
+	mch.UpdateOperatorsStatusMap(ot, k8sctx).
 		DeployUndeployedOperators(ot, k8sctx).
 		AddMeshsyncDataHandlers(ctx, k8sctx, userID, mesheryInstanceID, provider)
 }
