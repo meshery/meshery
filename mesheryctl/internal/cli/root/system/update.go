@@ -224,7 +224,7 @@ func updateDockerComposeFile(currCtx *config.Context) error {
 		}
 	}
 
-	_, _, err := writeDockerComposeFile(currCtx, imageVersion, callbackURL, !utils.SkipResetFlag)
+	_, _, err := writeDockerComposeFile(currCtx, imageVersion, callbackURL)
 	return err
 }
 
