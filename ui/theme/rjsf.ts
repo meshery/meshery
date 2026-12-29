@@ -21,7 +21,20 @@ export const rjsfTheme = createTheme({
       },
       styleOverrides: {
         root: {
-          width: 'calc(100% - 4px)',
+          width: '100%',
+          minWidth: 0,
+        },
+      },
+    },
+    MuiSelect: {
+      defaultProps: {
+        variant: 'outlined',
+        margin: 'dense',
+      },
+      styleOverrides: {
+        root: {
+          width: '100%',
+          minWidth: 0,
         },
       },
     },
@@ -66,7 +79,7 @@ export const rjsfTheme = createTheme({
           whiteSpace: 'nowrap',
           overflow: 'hidden',
           textOverflow: 'ellipsis',
-          maxWidth: '60%',
+          maxWidth: 'calc(100% - 32px)',
           '&:hover': {
             overflow: 'visible',
           },
@@ -206,27 +219,15 @@ export const rjsfTheme = createTheme({
     },
     MuiGrid: {
       styleOverrides: {
-        root: ({ theme }) => ({
+        root: {
           '& > *': {
             border: 'none !important',
           },
           marginTop: '0.1rem !important',
-          overflow: 'hidden',
-          alignSelf: 'center',
+          minWidth: 0,
+          alignSelf: 'stretch',
           textOverflow: 'ellipsis',
-          '&:hover': {
-            overflow: 'visible',
-          },
-          [theme.breakpoints.up('lg')]: {
-            '& > *:nth-child(2)': {
-              '& > *:nth-child(1)': {
-                '& > *:nth-child(2)': {
-                  justifyContent: 'space-around',
-                },
-              },
-            },
-          },
-        }),
+        },
       },
     },
     MuiIconButton: {
@@ -275,7 +276,8 @@ export const darkRjsfTheme = createTheme({
       },
       styleOverrides: {
         root: {
-          width: 'calc(100% - 4px)',
+          width: '100%',
+          minWidth: 0,
         },
       },
     },
@@ -286,7 +288,8 @@ export const darkRjsfTheme = createTheme({
       },
       styleOverrides: {
         root: {
-          width: 'calc(100% - 4px)',
+          width: '100%',
+          minWidth: 0,
         },
       },
     },
@@ -342,7 +345,7 @@ export const darkRjsfTheme = createTheme({
           whiteSpace: 'nowrap',
           overflow: 'hidden',
           textOverflow: 'ellipsis',
-          maxWidth: '60%',
+          maxWidth: 'calc(100% - 32px)',
           '&:hover': {
             overflow: 'visible',
           },
@@ -427,28 +430,16 @@ export const darkRjsfTheme = createTheme({
     },
     MuiGrid: {
       styleOverrides: {
-        root: ({ theme }) => ({
+        root: {
           '& > *': {
             border: 'none !important',
           },
           marginTop: '0.1rem !important',
-          overflow: 'hidden',
-          alignSelf: 'center',
+          minWidth: 0,
+          alignSelf: 'stretch',
           textOverflow: 'ellipsis',
-          '&:hover': {
-            overflow: 'visible',
-          },
           background: 'none',
-          [theme.breakpoints.up('lg')]: {
-            '& > *:nth-child(2)': {
-              '& > *:nth-child(1)': {
-                '& > *:nth-child(2)': {
-                  justifyContent: 'space-around',
-                },
-              },
-            },
-          },
-        }),
+        },
       },
     },
     MuiIconButton: {
