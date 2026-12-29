@@ -1,4 +1,4 @@
-import React, { useEffect, useState, useRef } from 'react';
+import React, { useCallback, useEffect, useState, useRef } from 'react';
 import MUIDataTable from '@sistent/mui-datatables';
 import Moment from 'react-moment';
 import CustomToolbarSelect from '../CustomToolbarSelect';
@@ -255,74 +255,12 @@ function generateColumnsForDisplay(
           return <DefaultTableCell columnData={column} />;
         },
         customBodyRenderLite: function CustomBody(dataIndex: number) {
-          const result = results[dataIndex];
-          const rowShare = activeShare?.result === result ? activeShare : null;
-
           return (
-            <>
-              <IconButton
-                aria-label="Share"
-                onClick={(event) => {
-                  const anchorEl = event.currentTarget;
-                  setActiveShare((current) =>
-                    current?.result === result ? null : { result, anchorEl },
-                  );
-                }}
-              >
-                <ReplyIcon
-                  style={{
-                    transform: 'scaleX(-1)',
-                    color: theme.palette.icon.default,
-                    ...iconLarge,
-                  }}
-                />
-              </IconButton>
-              {rowShare && (
-                <Popper open anchorEl={rowShare.anchorEl} transition>
-                  {({ TransitionProps }) => {
-                    const socialMessage = getSocialMessageForPerformanceTest(result.runnerResults);
-                    return (
-                      <ClickAwayListener
-                        onClickAway={() =>
-                          setActiveShare((current) => (current === rowShare ? null : current))
-                        }
-                      >
-                        <Fade {...TransitionProps} timeout={350}>
-                          <Paper sx={{ padding: theme.spacing(1) }}>
-                            <TwitterShareButton
-                              style={{ margin: theme.spacing(0.4) }}
-                              url={'https://meshery.io'}
-                              title={socialMessage}
-                              hashtags={['opensource']}
-                            >
-                              {/* <img src={`/static/img/twitter.svg`} /> */}
-                              <TwitterIcon />
-                            </TwitterShareButton>
-                            <LinkedinShareButton
-                              style={{ margin: theme.spacing(0.4) }}
-                              url={'https://meshery.io'}
-                              summary={socialMessage}
-                            >
-                              {/* <img src={`/static/img/linkedin.svg`} /> */}
-                              <LinkedinIcon />
-                            </LinkedinShareButton>
-                            <FacebookShareButton
-                              style={{ margin: theme.spacing(0.4) }}
-                              url={'https://meshery.io'}
-                              quote={socialMessage}
-                              hashtag={'#opensource'}
-                            >
-                              {/* <img src={`/static/img/facebook.svg`} /> */}
-                              <FacebookIcon />
-                            </FacebookShareButton>
-                          </Paper>
-                        </Fade>
-                      </ClickAwayListener>
-                    );
-                  }}
-                </Popper>
-              )}
-            </>
+            <ResultShare
+              result={results[dataIndex]}
+              activeShare={activeShare}
+              setActiveShare={setActiveShare}
+            />
           );
         },
       },
@@ -336,6 +274,92 @@ function generateColumnsForDisplay(
 
     return column;
   });
+}
+
+function ResultShare({
+  result,
+  activeShare,
+  setActiveShare,
+}: {
+  result: PerformanceResult;
+  activeShare: ActiveShare | null;
+  setActiveShare: React.Dispatch<React.SetStateAction<ActiveShare | null>>;
+}) {
+  const theme = useTheme();
+  const setAnchorRef = useCallback(
+    (anchorEl: HTMLButtonElement | null) => {
+      if (anchorEl) {
+        return () => setActiveShare((current) => (current?.anchorEl === anchorEl ? null : current));
+      }
+    },
+    [setActiveShare],
+  );
+  const rowShare = activeShare?.result === result ? activeShare : null;
+
+  return (
+    <>
+      <IconButton
+        ref={setAnchorRef}
+        aria-label="Share"
+        onClick={(event) => {
+          const anchorEl = event.currentTarget;
+          setActiveShare((current) => (current?.result === result ? null : { result, anchorEl }));
+        }}
+      >
+        <ReplyIcon
+          style={{
+            transform: 'scaleX(-1)',
+            color: theme.palette.icon.default,
+            ...iconLarge,
+          }}
+        />
+      </IconButton>
+      {rowShare && (
+        <Popper open anchorEl={rowShare.anchorEl} transition>
+          {({ TransitionProps }) => {
+            const socialMessage = getSocialMessageForPerformanceTest(result.runnerResults);
+            return (
+              <ClickAwayListener
+                onClickAway={() =>
+                  setActiveShare((current) => (current === rowShare ? null : current))
+                }
+              >
+                <Fade {...TransitionProps} timeout={350}>
+                  <Paper sx={{ padding: theme.spacing(1) }}>
+                    <TwitterShareButton
+                      style={{ margin: theme.spacing(0.4) }}
+                      url={'https://meshery.io'}
+                      title={socialMessage}
+                      hashtags={['opensource']}
+                    >
+                      {/* <img src={`/static/img/twitter.svg`} /> */}
+                      <TwitterIcon />
+                    </TwitterShareButton>
+                    <LinkedinShareButton
+                      style={{ margin: theme.spacing(0.4) }}
+                      url={'https://meshery.io'}
+                      summary={socialMessage}
+                    >
+                      {/* <img src={`/static/img/linkedin.svg`} /> */}
+                      <LinkedinIcon />
+                    </LinkedinShareButton>
+                    <FacebookShareButton
+                      style={{ margin: theme.spacing(0.4) }}
+                      url={'https://meshery.io'}
+                      hashtag={'#opensource'}
+                    >
+                      {/* <img src={`/static/img/facebook.svg`} /> */}
+                      <FacebookIcon />
+                    </FacebookShareButton>
+                  </Paper>
+                </Fade>
+              </ClickAwayListener>
+            );
+          }}
+        </Popper>
+      )}
+    </>
+  );
 }
 
 function getSocialMessageForPerformanceTest(runnerResults: PerformanceResult['runnerResults']) {

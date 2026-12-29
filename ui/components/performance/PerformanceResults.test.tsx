@@ -53,11 +53,6 @@ vi.mock('../shared/Modal/GenericModal', () => ({
       </div>
     ) : null,
 }));
-vi.mock('react-share', () => ({
-  TwitterShareButton: ({ title }) => <output>{title}</output>,
-  FacebookShareButton: ({ quote }) => <output>{quote}</output>,
-  LinkedinShareButton: ({ summary }) => <output>{summary}</output>,
-}));
 vi.mock('../MesheryChart', () => ({
   default: () => <div data-testid="mock-meshery-chart" />,
 }));
@@ -106,12 +101,25 @@ function ShareResults() {
   );
 }
 
-function expectShareMessage(claim: string) {
-  const messages = screen.getAllByRole('status');
-  expect(messages).toHaveLength(3);
-  for (const message of messages) {
-    expect(message).toHaveTextContent(`${claim} using @mesheryio`);
+function openShareUrl(name: string) {
+  const open = vi.spyOn(window, 'open').mockReturnValue(null);
+  try {
+    fireEvent.click(screen.getByRole('button', { name }));
+    expect(open).toHaveBeenCalledTimes(1);
+    return new URL(open.mock.calls[0]![0] as string);
+  } finally {
+    open.mockRestore();
   }
+}
+
+function expectShareMessage(claim: string) {
+  const twitter = openShareUrl('Share on X');
+  expect(twitter.hostname).toBe('twitter.com');
+  expect(twitter.searchParams.get('text')).toContain(`${claim} using @mesheryio`);
+
+  const linkedin = openShareUrl('Share on LinkedIn');
+  expect(linkedin.hostname).toBe('linkedin.com');
+  expect(linkedin.searchParams.get('summary')).toContain(`${claim} using @mesheryio`);
 }
 
 describe('PerformanceResults', () => {
@@ -142,10 +150,34 @@ describe('PerformanceResults', () => {
 
     mockResults(1, [300, 0.5], [400, 0.75]);
     act(() => tableProps.current.options.onTableChange('changePage', { page: 1 }));
-    expect(screen.queryAllByRole('status')).toHaveLength(0);
+    expect(screen.queryByRole('button', { name: 'Share on X' })).not.toBeInTheDocument();
 
     fireEvent.click(screen.getAllByRole('button', { name: 'Share' })[1]);
     expectShareMessage('I achieved 400.0 RPS running my service at a P99.9 of 750 ms');
+  });
+
+  it('keeps the menu closed after the Share column is hidden and restored', async () => {
+    vi.useRealTimers();
+    tableProps.renderShare = true;
+    mockResults(0, [100, 0.25]);
+
+    const { rerender } = render(<ShareResults />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Share' }));
+    const facebook = openShareUrl('Share on Facebook');
+    expect(facebook.hostname).toBe('www.facebook.com');
+    expect(facebook.searchParams.get('u')).toBe('https://meshery.io');
+    expect(facebook.searchParams.get('hashtag')).toBe('#opensource');
+
+    tableProps.renderShare = false;
+    rerender(<ShareResults />);
+    expect(screen.queryByRole('button', { name: 'Share' })).not.toBeInTheDocument();
+
+    tableProps.renderShare = true;
+    rerender(<ShareResults />);
+    expect(screen.queryByRole('button', { name: 'Share on X' })).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Share' }));
+    expectShareMessage('I achieved 100.0 RPS running my service at a P99.9 of 250 ms');
   });
 
   it.each([
