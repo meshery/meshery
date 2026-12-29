@@ -19,3 +19,25 @@ setup() {
     assert_failure
     assert_output --partial "too many arguments specified"
 }
+
+@test "[TC-1013][cut=Kubernetes Connection][tg=Connection Lifecycle] given no kubeconfig when running mesheryctl system config minikube then an error is displayed" {
+    run env KUBECONFIG="$BATS_TEST_TMPDIR/missing" "$MESHERYCTL_BIN" system config minikube
+
+    assert_failure
+    assert_output --partial "could not find the default kube config"
+    assert_output --partial "mesheryctl-1239"
+}
+
+@test "[TC-1013][cut=Kubernetes Connection][tg=Connection Lifecycle] given an unknown flag when running mesheryctl system config minikube then an error is displayed" {
+    run $MESHERYCTL_BIN system config minikube --unknown-flag
+
+    assert_failure
+    assert_output --partial "unknown flag: --unknown-flag"
+}
+
+@test "[TC-1013][cut=Kubernetes Connection][tg=Connection Lifecycle] given --token without a value when running mesheryctl system config minikube then an error is displayed" {
+    run $MESHERYCTL_BIN system config minikube --token
+
+    assert_failure
+    assert_output --partial "flag needs an argument: --token"
+}
