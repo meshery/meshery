@@ -76,6 +76,17 @@ func TestWorkspaceTeam(t *testing.T) {
 			ExpectedResponse: "workspace.team.add.success.golden",
 		},
 		{
+			Name:             "add failure keeps the server's message",
+			Args:             []string{"team", "add", workspaceTestID, workspaceTestTeamID},
+			HttpMethod:       "POST",
+			HttpStatusCode:   404,
+			URL:              pairPath,
+			Fixture:          "workspace.team.add.error.response.golden",
+			ExpectedResponse: "workspace.team.add.error.golden",
+			ExpectError:      true,
+			IsOutputGolden:   true,
+		},
+		{
 			Name:          "add without a team ID",
 			Args:          []string{"team", "add", workspaceTestID},
 			ExpectError:   true,

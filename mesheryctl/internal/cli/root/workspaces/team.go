@@ -156,7 +156,11 @@ mesheryctl workspace team remove [workspaceId] [teamId]
 }
 
 // workspaceTeamArgs checks that exactly want IDs were given, the
-// workspace ID first, and that each of them is a UUID.
+// workspace ID first, and that each of them is a UUID. It mirrors
+// workspaceEnvironmentArgs on purpose: the workspace design and team
+// commands were added in parallel PRs, so each keeps its own copy, and the
+// copies are to be folded into one helper taking the resource name once
+// they have all landed. A fix to these messages belongs in every copy.
 func workspaceTeamArgs(args []string, want int, usage string) error {
 	names := []string{"workspace", "team"}[:want]
 	if len(args) < want {
