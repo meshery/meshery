@@ -149,6 +149,32 @@ func TestDesignLintDanglingRelationship(t *testing.T) {
 	require.Contains(t, out, "at /relationships/0/selectors/0/allow/to/0/id")
 }
 
+func TestDesignLintDanglingDenySelector(t *testing.T) {
+	design := strings.Replace(lintTestDesign(), "              kind: Deployment\n", `              kind: Deployment
+        deny:
+          from:
+            - id: `+lintMissingID+`
+              kind: Service
+          to:
+            - id: `+lintDeploymentID+`
+              kind: Deployment
+`, 1)
+	out, err := runLint(t, design, "text", false)
+	require.ErrorIs(t, err, errLintFailed)
+	require.Contains(t, out, "1 error(s), 0 warning(s)")
+	require.Contains(t, out, "references component "+lintMissingID+", which is not in the design")
+	require.Contains(t, out, "at /relationships/0/selectors/0/deny/from/0/id")
+}
+
+func TestDesignLintNullComponent(t *testing.T) {
+	// The parser rejects a null entry before any check runs, so lint
+	// reports it as a parse error instead of reaching a nil component.
+	design := strings.Replace(lintTestDesign(), "components:\n", "components:\n  - null\n", 1)
+	_, err := runLint(t, design, "text", false)
+	require.Equal(t, ErrParseDesignFileCode, meshkiterrors.GetCode(err))
+	require.Contains(t, err.Error(), "component at index 0 of the design is empty")
+}
+
 func TestDesignLintSchemaViolation(t *testing.T) {
 	out, err := runLint(t, lintTestDesign("REPLICAS", `"two"`), "text", false)
 	require.ErrorIs(t, err, errLintFailed)
@@ -219,6 +245,49 @@ func TestDesignLintDuplicateNameNeedsTheSameKindAndName(t *testing.T) {
 	out, err := runLint(t, design, "json", true)
 	require.NoError(t, err, out)
 	require.Contains(t, out, `"findings": []`)
+}
+
+func TestDesignLintResolvesReferencesBeforeTheSchemaCheck(t *testing.T) {
+	const enumSchema = `'{"type":"object","properties":{"spec":{"type":"object","properties":{"type":{"type":"string","enum":["ClusterIP","NodePort"]}}}}}'`
+	design := func(serviceType string) string {
+		return `components:
+  - id: ` + lintServiceID + `
+    displayName: source
+    component:
+      kind: ConfigMap
+    model:
+      name: kubernetes
+    configuration:
+      data:
+        type: ClusterIP
+  - id: ` + lintDeploymentID + `
+    displayName: web
+    component:
+      kind: Service
+      schema: ` + enumSchema + `
+    model:
+      name: kubernetes
+    configuration:
+      spec:
+        type: "` + serviceType + `"
+`
+	}
+
+	// The raw reference text is not in the enum; the value it resolves to is.
+	out, err := runLint(t, design("$(#ref.components.0.configuration.data.type)"), "text", true)
+	require.NoError(t, err, out)
+	require.Contains(t, out, ": no issues found")
+
+	// A reference that names nothing is an error, as it is when deploying.
+	out, err = runLint(t, design("$(#ref.components.9.configuration.data.type)"), "json", false)
+	require.ErrorIs(t, err, errLintFailed)
+	var report lintReport
+	require.NoError(t, json.Unmarshal([]byte(out), &report), out)
+	rules := []string{}
+	for _, f := range report.Findings {
+		rules = append(rules, f.Rule)
+	}
+	require.Contains(t, rules, "reference", out)
 }
 
 func TestDesignLintJSONOutput(t *testing.T) {

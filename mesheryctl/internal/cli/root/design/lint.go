@@ -28,6 +28,7 @@ import (
 	"github.com/meshery/meshery/mesheryctl/pkg/utils"
 	"github.com/meshery/meshery/server/models/pattern/core"
 	"github.com/meshery/meshery/server/models/pattern/jsonschema"
+	"github.com/meshery/meshery/server/models/pattern/stages"
 	"github.com/meshery/schemas/models/v1beta2/relationship"
 	designv1beta3 "github.com/meshery/schemas/models/v1beta3/design"
 	"github.com/spf13/cobra"
@@ -83,6 +84,7 @@ var lintCmd = &cobra.Command{
 	Long: `Check a design file for problems before applying it. The checks run offline and
 need no Meshery Server:
 
+  - every $(#ref...) value resolves, as the server resolves them before it validates
   - each component has an id, a kind and a model, and no two components share an id
   - a component's configuration matches the schema embedded in the design
   - every relationship selector id names a component in the design
@@ -137,6 +139,12 @@ func init() {
 func lintDesign(pf *designv1beta3.PatternFile) lintReport {
 	report := lintReport{Findings: []lintFinding{}}
 
+	// Resolve $(#ref...) values first, as the server's Filler stage does
+	// before its Validator, so a valid reference is not checked as raw text.
+	if err := resolveReferences(pf); err != nil {
+		report.add(lintSeverityError, "reference", "", "%s", err)
+	}
+
 	componentIDs := map[uuid.UUID]int{}
 	// Keyed by the pair, so a kind or name containing a separator cannot collide.
 	type kindName struct{ kind, name string }
@@ -183,12 +191,26 @@ func lintDesign(pf *designv1beta3.PatternFile) lintReport {
 		}
 		label := fmt.Sprintf("relationship %s (%s/%s/%s)", r.ID, r.Kind, r.RelationshipType, r.SubType)
 		for s, set := range *r.Selectors {
-			path := fmt.Sprintf("/relationships/%d/selectors/%d/allow", i, s)
-			lintSelectorItems(&report, componentIDs, label, path+"/from", set.Allow.From)
-			lintSelectorItems(&report, componentIDs, label, path+"/to", set.Allow.To)
+			path := fmt.Sprintf("/relationships/%d/selectors/%d", i, s)
+			lintSelectorItems(&report, componentIDs, label, path+"/allow/from", set.Allow.From)
+			lintSelectorItems(&report, componentIDs, label, path+"/allow/to", set.Allow.To)
+			if set.Deny != nil {
+				lintSelectorItems(&report, componentIDs, label, path+"/deny/from", set.Deny.From)
+				lintSelectorItems(&report, componentIDs, label, path+"/deny/to", set.Deny.To)
+			}
 		}
 	}
 	return report
+}
+
+// resolveReferences fills the design's $(#ref...) values in place with the
+// server's own Filler stage, and returns the references it cannot resolve.
+func resolveReferences(pf *designv1beta3.PatternFile) error {
+	var resolveErr error
+	stages.Filler(true)(&stages.Data{Pattern: pf}, nil, func(_ *stages.Data, err error) {
+		resolveErr = err
+	})
+	return resolveErr
 }
 
 // lintConfiguration validates a component's configuration against its
