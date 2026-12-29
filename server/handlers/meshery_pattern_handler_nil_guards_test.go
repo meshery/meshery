@@ -830,3 +830,104 @@ func TestHandlePatternUpdate_MissingRequestID(t *testing.T) {
 		}
 	})
 }
+
+func TestHandlePatternPOST_ActedUponZeroAndMissingID(t *testing.T) {
+	t.Run("falls back to userID when request carries zero UUID", func(t *testing.T) {
+		h, base := newDeleteConnectionFixture(t)
+		respBody := `[{"id":"` + uuid.Nil.String() + `","name":"test","patternFile":"name: test\n"}]`
+		prov := &stubRawPatternProvider{DefaultLocalProvider: base, resp: []byte(respBody)}
+		authUser := &models.User{ID: uuid.Must(uuid.NewV4())}
+
+		body := `{"id":"` + uuid.Nil.String() + `","name":"test","designFile":{"name":"test","version":"0.0.1"}}`
+		req := httptest.NewRequest(http.MethodPost, "/api/pattern/Design", strings.NewReader(body))
+		req = mux.SetURLVars(req, map[string]string{"sourcetype": "Design"})
+		rec := httptest.NewRecorder()
+
+		h.DesignFileRequestHandlerWithSourceType(rec, req, nil, authUser, prov)
+
+		if rec.Code != http.StatusOK {
+			t.Fatalf("expected 200 OK, got %d (body: %s)", rec.Code, rec.Body.String())
+		}
+		if len(prov.persistedEvents) == 0 {
+			t.Fatalf("expected create event to be persisted")
+		}
+		if prov.persistedEvents[0].ActedUpon != authUser.ID {
+			t.Fatalf("expected event ActedUpon to fall back to userID %s, got %s", authUser.ID, prov.persistedEvents[0].ActedUpon)
+		}
+	})
+
+	t.Run("falls back to userID when request omits ID", func(t *testing.T) {
+		h, base := newDeleteConnectionFixture(t)
+		respBody := `[{"id":"` + uuid.Nil.String() + `","name":"test","patternFile":"name: test\n"}]`
+		prov := &stubRawPatternProvider{DefaultLocalProvider: base, resp: []byte(respBody)}
+		authUser := &models.User{ID: uuid.Must(uuid.NewV4())}
+
+		body := `{"name":"test","designFile":{"name":"test","version":"0.0.1"}}`
+		req := httptest.NewRequest(http.MethodPost, "/api/pattern/Design", strings.NewReader(body))
+		req = mux.SetURLVars(req, map[string]string{"sourcetype": "Design"})
+		rec := httptest.NewRecorder()
+
+		h.DesignFileRequestHandlerWithSourceType(rec, req, nil, authUser, prov)
+
+		if rec.Code != http.StatusOK {
+			t.Fatalf("expected 200 OK, got %d (body: %s)", rec.Code, rec.Body.String())
+		}
+		if len(prov.persistedEvents) == 0 {
+			t.Fatalf("expected create event to be persisted")
+		}
+		if prov.persistedEvents[0].ActedUpon != authUser.ID {
+			t.Fatalf("expected event ActedUpon to fall back to userID %s, got %s", authUser.ID, prov.persistedEvents[0].ActedUpon)
+		}
+	})
+
+	t.Run("keeps valid non-zero request ID", func(t *testing.T) {
+		h, base := newDeleteConnectionFixture(t)
+		reqID := uuid.Must(uuid.NewV4())
+		respBody := `[{"id":"` + reqID.String() + `","name":"test","patternFile":"name: test\n"}]`
+		prov := &stubRawPatternProvider{DefaultLocalProvider: base, resp: []byte(respBody)}
+		authUser := &models.User{ID: uuid.Must(uuid.NewV4())}
+
+		body := `{"id":"` + reqID.String() + `","name":"test","designFile":{"name":"test","version":"0.0.1"}}`
+		req := httptest.NewRequest(http.MethodPost, "/api/pattern/Design", strings.NewReader(body))
+		req = mux.SetURLVars(req, map[string]string{"sourcetype": "Design"})
+		rec := httptest.NewRecorder()
+
+		h.DesignFileRequestHandlerWithSourceType(rec, req, nil, authUser, prov)
+
+		if rec.Code != http.StatusOK {
+			t.Fatalf("expected 200 OK, got %d (body: %s)", rec.Code, rec.Body.String())
+		}
+		if len(prov.persistedEvents) == 0 {
+			t.Fatalf("expected create event to be persisted")
+		}
+		if prov.persistedEvents[0].ActedUpon != reqID {
+			t.Fatalf("expected event ActedUpon %s, got %s", reqID, prov.persistedEvents[0].ActedUpon)
+		}
+	})
+
+	t.Run("falls back to userID on save error when request carries zero UUID", func(t *testing.T) {
+		h, base := newDeleteConnectionFixture(t)
+		prov := &stubRawPatternProvider{
+			DefaultLocalProvider: base,
+			saveErr:              errors.New("save failed"),
+		}
+		authUser := &models.User{ID: uuid.Must(uuid.NewV4())}
+
+		body := `{"id":"` + uuid.Nil.String() + `","name":"test","designFile":{"name":"test","version":"0.0.1"}}`
+		req := httptest.NewRequest(http.MethodPost, "/api/pattern/Design", strings.NewReader(body))
+		req = mux.SetURLVars(req, map[string]string{"sourcetype": "Design"})
+		rec := httptest.NewRecorder()
+
+		h.DesignFileRequestHandlerWithSourceType(rec, req, nil, authUser, prov)
+
+		if rec.Code != http.StatusInternalServerError {
+			t.Fatalf("expected 500 Internal Server Error, got %d (body: %s)", rec.Code, rec.Body.String())
+		}
+		if len(prov.persistedEvents) == 0 {
+			t.Fatalf("expected error event to be persisted")
+		}
+		if prov.persistedEvents[0].ActedUpon != authUser.ID {
+			t.Fatalf("expected error event ActedUpon to fall back to userID %s, got %s", authUser.ID, prov.persistedEvents[0].ActedUpon)
+		}
+	})
+}
