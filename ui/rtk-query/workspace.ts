@@ -10,6 +10,7 @@ import {
   useUnassignEnvironmentFromWorkspaceMutation,
   useUpdateWorkspaceMutation as useSchemasUpdateWorkspaceMutation,
 } from '@meshery/schemas/mesheryApi';
+import type { useGetWorkspacesQuery as useGeneratedGetWorkspacesQuery } from '@meshery/schemas/mesheryApi';
 import { api, mesheryApiPath } from './index';
 import _ from 'lodash';
 import { normalizePaginatedCollectionResponse } from './transforms';
@@ -370,7 +371,15 @@ export const {
 // `orgID`. The generated getWorkspaces query sends only `orgId`, so the list
 // was requested with no organization, the server rejected it, and the modal
 // offered no workspace to move to. Pass this adapter to that modal instead.
-type GetWorkspacesArgs = Exclude<Parameters<typeof useGetWorkspacesQuery>[0], symbol | undefined>;
+// Sistent types the modal's hook prop as `any`, so a further rename there is
+// caught by the test that renders the real modal with this adapter
+// (ui/__tests__/workspaces/WorkspaceContentMoveModal-org.test.tsx), not by
+// these types. They come from the generated hook: this module's
+// useGetWorkspacesQuery takes `any`, because of the local getWorkspaces above.
+type GetWorkspacesArgs = Exclude<
+  Parameters<typeof useGeneratedGetWorkspacesQuery>[0],
+  symbol | undefined
+>;
 type MoveModalWorkspacesArgs = Omit<GetWorkspacesArgs, 'orgId' | 'pagesize'> & {
   orgId?: string;
   orgID?: string;
@@ -379,7 +388,7 @@ type MoveModalWorkspacesArgs = Omit<GetWorkspacesArgs, 'orgId' | 'pagesize'> & {
 };
 export const useGetWorkspacesForMoveModalQuery = (
   queryArg: MoveModalWorkspacesArgs = {},
-  options?: Parameters<typeof useGetWorkspacesQuery>[1],
+  options?: Parameters<typeof useGeneratedGetWorkspacesQuery>[1],
 ) => {
   const { orgID, pagesize, ...rest } = queryArg;
   return useGetWorkspacesQuery(
