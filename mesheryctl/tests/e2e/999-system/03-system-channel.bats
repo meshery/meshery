@@ -58,6 +58,7 @@ assert_channel_of() {
     run_channel view --context "$1"
     assert_success
     assert_output --partial "Context: $1"
+    assert_equal "$(grep -c '^Context: ' <<<"$output")" 1
     assert_output --partial "Channel: $2"
     assert_output --partial "Version: latest"
 }
