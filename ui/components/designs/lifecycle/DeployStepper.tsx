@@ -10,6 +10,7 @@ import {
   ModalButtonSecondary,
   Box,
   Typography,
+  BasicMarkdown,
 } from '@sistent/sistent';
 import { CheckBoxField, DEPLOYMENT_TYPE, Loading } from './common';
 import DryRunIcon from '@/assets/icons/DryRunIcon';
@@ -37,6 +38,7 @@ import { SEVERITY } from '../../layout/NotificationCenter/constants';
 import { getDesignEventIdentity } from '../../layout/NotificationCenter/formatters/design_event_metadata';
 import EnvironmentModal from '../../environments/EnvironmentFormModal';
 import { openViewScopedToDesignInOperator } from '@/utils/utils';
+import { formatApiError } from '@/utils/helpers/meshkitError';
 import { useRouter } from 'next/router';
 import ProviderStoreWrapper from '@/store/ProviderStoreWrapper';
 
@@ -77,13 +79,16 @@ export const FinishDeploymentStep = ({ perform_deployment, deployment_type, auto
       return;
     }
     hasStartedDeploymentRef.current = true;
-    try {
-      setIsDeploying(true);
-      perform_deployment();
-    } catch (error) {
-      setDeployError(error);
-      setIsDeploying(false);
-    }
+    setIsDeploying(true);
+    const startDeployment = async () => {
+      try {
+        await perform_deployment();
+      } catch (error) {
+        setDeployError(error);
+        setIsDeploying(false);
+      }
+    };
+    void startDeployment();
   }, [perform_deployment]);
 
   useEffect(() => {
@@ -118,10 +123,20 @@ export const FinishDeploymentStep = ({ perform_deployment, deployment_type, auto
   }
 
   if (deployError) {
+    const fallback = `Failed to ${deployment_type} design`;
+    let message;
+    try {
+      ({ message } = formatApiError(deployError, fallback));
+    } catch {
+      message = fallback;
+    }
     return (
-      <Typography variant="h5" color="error">
-        Error deploying design: {JSON.stringify(deployError)}
-      </Typography>
+      <Box color="error.main">
+        <Typography variant="h5" color="error">
+          Error {deployment_type}ing design
+        </Typography>
+        <BasicMarkdown content={message} />
+      </Box>
     );
   }
 
@@ -227,12 +242,11 @@ export const UpdateDeploymentStepper = ({
   );
 
   const FinalizeBackgroundColor = theme.palette?.background?.blur.light;
-  const actionFunction = () => {
+  const actionFunction = () =>
     handlePerformDeployment({
       design,
       selectedK8sContexts: selectedDeployableK8scontextIds,
     });
-  };
   const deployStepper = useStepper({
     steps: [
       {

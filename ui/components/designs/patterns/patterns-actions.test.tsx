@@ -142,51 +142,132 @@ describe('createPatternsActions', () => {
     });
   });
 
-  it('handleDeploy unwraps RTK Query failures, notifies an error, and clears progress', async () => {
+  it('handleDeploy unwraps RTK Query MeshKit error objects, notifies formatted markdown, clears progress, and rethrows', async () => {
     const deps = baseDeps();
-    const unwrap = vi.fn().mockRejectedValue('deploy failed');
+    const apiError = {
+      status: 500,
+      data: {
+        error: "Failed to deploy design 'web'",
+        code: 'meshery-server-1091',
+        severity: 'ALERT',
+        probableCause: ['Cluster unreachable'],
+        suggestedRemediation: ['Verify cluster connectivity.'],
+      },
+      meshkit: {
+        message: "Failed to deploy design 'web'",
+        code: 'meshery-server-1091',
+        severity: 'ALERT',
+        probableCause: ['Cluster unreachable'],
+        suggestedRemediation: ['Verify cluster connectivity.'],
+      },
+    };
+    const unwrap = vi.fn().mockRejectedValue(apiError);
     deps.deployPatternMutation = vi.fn().mockReturnValue({ unwrap });
     const actions = createPatternsActions(deps);
 
-    await actions.handleDeploy({ design: { id: 'd1' }, selectedK8sContexts: ['ctx-1'] });
+    await expect(
+      actions.handleDeploy({ design: { id: 'd1' }, selectedK8sContexts: ['ctx-1'] }),
+    ).rejects.toBe(apiError);
 
     expect(unwrap).toHaveBeenCalledTimes(1);
-    expect(deps.notify).toHaveBeenCalledWith({
-      message: 'Failed to deploy design file: deploy failed',
-      event_type: 'error',
-    });
+    expect(deps.notify).toHaveBeenCalledTimes(1);
+    const notification = deps.notify.mock.calls[0][0];
+    expect(notification.event_type).toBe('error');
+    expect(notification.message).not.toContain('[object Object]');
+    expect(notification.message).toContain("**Failed to deploy design 'web'**");
+    expect(notification.message).toContain('- Verify cluster connectivity.');
+    expect(notification.message).toContain('`meshery-server-1091`');
     expect(updateProgress).toHaveBeenNthCalledWith(1, { showProgress: true });
     expect(updateProgress).toHaveBeenLastCalledWith({ showProgress: false });
   });
 
-  it('handleUndeploy unwraps RTK Query failures, notifies an error, and clears progress', async () => {
+  it('handleUndeploy unwraps RTK Query FETCH_ERROR objects, notifies error message, clears progress, and rethrows', async () => {
     const deps = baseDeps();
-    const unwrap = vi.fn().mockRejectedValue('undeploy failed');
+    const fetchError = { status: 'FETCH_ERROR', error: 'TypeError: Failed to fetch' };
+    const unwrap = vi.fn().mockRejectedValue(fetchError);
     deps.undeployPatternMutation = vi.fn().mockReturnValue({ unwrap });
     const actions = createPatternsActions(deps);
 
-    await actions.handleUndeploy({ design: { id: 'd2' }, selectedK8sContexts: ['ctx-2'] });
+    await expect(
+      actions.handleUndeploy({ design: { id: 'd2' }, selectedK8sContexts: ['ctx-2'] }),
+    ).rejects.toBe(fetchError);
 
     expect(unwrap).toHaveBeenCalledTimes(1);
     expect(deps.notify).toHaveBeenCalledWith({
-      message: 'Failed to undeploy design file: undeploy failed',
+      message: 'TypeError: Failed to fetch',
       event_type: 'error',
     });
     expect(updateProgress).toHaveBeenNthCalledWith(1, { showProgress: true });
     expect(updateProgress).toHaveBeenLastCalledWith({ showProgress: false });
   });
 
-  it('handleDeploy surfaces resolved { error } payloads when unwrap is absent and clears progress', async () => {
+  it('handleDeploy surfaces resolved { error } FetchBaseQueryError payloads when unwrap is absent, clears progress, and rethrows', async () => {
     const deps = baseDeps();
-    deps.deployPatternMutation = vi.fn().mockResolvedValue({ error: 'bad gateway' });
+    const apiError = { status: 502, data: { error: 'Bad gateway' } };
+    deps.deployPatternMutation = vi.fn().mockResolvedValue({ error: apiError });
     const actions = createPatternsActions(deps);
 
-    await actions.handleDeploy({ design: { id: 'd3' }, selectedK8sContexts: ['ctx-3'] });
+    await expect(
+      actions.handleDeploy({ design: { id: 'd3' }, selectedK8sContexts: ['ctx-3'] }),
+    ).rejects.toBe(apiError);
 
     expect(deps.notify).toHaveBeenCalledWith({
-      message: 'Failed to deploy design file: bad gateway',
+      message: 'Bad gateway',
       event_type: 'error',
     });
+    expect(updateProgress).toHaveBeenLastCalledWith({ showProgress: false });
+  });
+
+  it('handleUndeploy surfaces resolved { error } MeshKit payloads when unwrap is absent, clears progress, and rethrows', async () => {
+    const deps = baseDeps();
+    const apiError = {
+      status: 400,
+      data: { error: 'Invalid design file', code: 'meshery-server-1001' },
+      meshkit: { message: 'Invalid design file', code: 'meshery-server-1001' },
+    };
+    deps.undeployPatternMutation = vi.fn().mockResolvedValue({ error: apiError });
+    const actions = createPatternsActions(deps);
+
+    await expect(
+      actions.handleUndeploy({ design: { id: 'd4' }, selectedK8sContexts: ['ctx-4'] }),
+    ).rejects.toBe(apiError);
+
+    expect(deps.notify).toHaveBeenCalledWith({
+      message: '**Invalid design file**\n\n`meshery-server-1001`',
+      event_type: 'error',
+    });
+    expect(updateProgress).toHaveBeenLastCalledWith({ showProgress: false });
+  });
+
+  it('handleDeploy does not treat a 200 OK unwrapped payload containing a component named "error" as a failure', async () => {
+    const deps = baseDeps();
+    const unwrap = vi.fn().mockResolvedValue({ error: { status: 'deployed' } });
+    deps.deployPatternMutation = vi.fn().mockReturnValue({ unwrap });
+    const actions = createPatternsActions(deps);
+
+    await expect(
+      actions.handleDeploy({ design: { id: 'd5' }, selectedK8sContexts: ['ctx-5'] }),
+    ).resolves.toBeUndefined();
+
+    expect(unwrap).toHaveBeenCalledTimes(1);
+    expect(deps.notify).not.toHaveBeenCalled();
+    expect(updateProgress).toHaveBeenNthCalledWith(1, { showProgress: true });
+    expect(updateProgress).toHaveBeenLastCalledWith({ showProgress: false });
+  });
+
+  it('handleUndeploy does not treat a 200 OK unwrapped payload containing a component named "error" as a failure', async () => {
+    const deps = baseDeps();
+    const unwrap = vi.fn().mockResolvedValue({ error: { status: 'undeployed' } });
+    deps.undeployPatternMutation = vi.fn().mockReturnValue({ unwrap });
+    const actions = createPatternsActions(deps);
+
+    await expect(
+      actions.handleUndeploy({ design: { id: 'd6' }, selectedK8sContexts: ['ctx-6'] }),
+    ).resolves.toBeUndefined();
+
+    expect(unwrap).toHaveBeenCalledTimes(1);
+    expect(deps.notify).not.toHaveBeenCalled();
+    expect(updateProgress).toHaveBeenNthCalledWith(1, { showProgress: true });
     expect(updateProgress).toHaveBeenLastCalledWith({ showProgress: false });
   });
 
@@ -346,6 +427,46 @@ describe('createPatternsActions', () => {
     actions.handleError({ name: 'FAIL', error_msg: 'Something went wrong' })('boom');
     expect(deps.notify).toHaveBeenCalledWith({
       message: 'Something went wrong: boom',
+      event_type: 'error',
+    });
+  });
+
+  it('handleError formats MeshKit object errors instead of stringifying them', () => {
+    const deps = baseDeps();
+    const actions = createPatternsActions(deps);
+    actions.handleError({ name: 'FAIL', error_msg: 'Fallback error' })({
+      status: 500,
+      meshkit: {
+        message: 'Database unavailable',
+        code: 'meshery-server-1500',
+        suggestedRemediation: ['Retry in a moment.'],
+      },
+    });
+    expect(deps.notify).toHaveBeenCalledWith({
+      message: '**Database unavailable**\n\n*Try:*\n- Retry in a moment.\n\n`meshery-server-1500`',
+      event_type: 'error',
+    });
+  });
+
+  it('handleError falls back to action.error_msg when error getters throw or string is blank', () => {
+    const deps = baseDeps();
+    const actions = createPatternsActions(deps);
+    const throwingError = {};
+    Object.defineProperty(throwingError, 'meshkit', {
+      get() {
+        throw new Error('getter exploded');
+      },
+    });
+
+    actions.handleError({ name: 'FAIL', error_msg: 'Fallback error' })(throwingError);
+    actions.handleError({ name: 'FAIL', error_msg: 'Fallback error' })('   ');
+
+    expect(deps.notify).toHaveBeenNthCalledWith(1, {
+      message: 'Fallback error',
+      event_type: 'error',
+    });
+    expect(deps.notify).toHaveBeenNthCalledWith(2, {
+      message: 'Fallback error',
       event_type: 'error',
     });
   });

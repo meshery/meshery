@@ -6,6 +6,7 @@ import { FILE_OPS } from '../../../utils/Enum';
 import { EVENT_TYPES } from '../../../lib/event-types';
 import downloadContent from '../../../utils/fileDownloader';
 import { updateProgress } from '@/store/slices/mesheryUi';
+import { formatApiError } from '../../../utils/helpers/meshkitError';
 import { buildImportDesignRequestBody } from '../import-design-request';
 import { ACTION_TYPES } from './MesheryPatterns.constants';
 
@@ -47,8 +48,19 @@ export function createPatternsActions(deps) {
   const handleError = (action) => (error) => {
     updateProgress({ showProgress: false });
 
+    let message;
+    if (typeof error === 'string' && error.trim().length > 0) {
+      message = `${action.error_msg}: ${error}`;
+    } else {
+      try {
+        ({ message } = formatApiError(error, action.error_msg));
+      } catch {
+        message = action.error_msg;
+      }
+    }
+
     notify({
-      message: `${action.error_msg}: ${error}`,
+      message,
       event_type: EVENT_TYPES.ERROR,
     });
   };
@@ -71,12 +83,17 @@ export function createPatternsActions(deps) {
         patternId: design.id,
         selectedK8sContexts,
       });
-      const result = typeof request?.unwrap === 'function' ? await request.unwrap() : await request;
-      if (result && typeof result === 'object' && 'error' in result && result.error) {
-        throw result.error;
+      if (typeof request?.unwrap === 'function') {
+        await request.unwrap();
+      } else {
+        const result = await request;
+        if (result && typeof result === 'object' && 'error' in result && result.error) {
+          throw result.error;
+        }
       }
     } catch (error) {
       handleError(actionType)(error);
+      throw error;
     } finally {
       updateProgress({ showProgress: false });
     }
