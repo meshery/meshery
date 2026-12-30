@@ -44,6 +44,10 @@ See [Creating a Meshery Design]({{< ref "guides/configuration-management/creatin
   of the file's version, or of the stored version when that is higher. A save
   that leaves the design file out keeps the stored file and its version.
   <!-- - You can revert to any previous version of a Design. -->
+- A save can carry `expectedUpdatedAt`, the `updatedAt` of the copy that was
+  edited. When the Design has changed or been deleted since, Meshery's built-in
+  provider answers `412 Precondition Failed` and writes nothing, so an older
+  copy never replaces a newer save. A save without the field is unconditional.
 - Designs with deployable components can be deployed to one or more Environments. By default, any user of a Workspace can deploy a Design. Meshery resolves how to fulfill each component separately - see [Deployment Engine]({{< ref "concepts/architecture/deployment-engine/index.md" >}}).
 - Designs can be deleted.
   - Designs can be archived and restored (depending upon Remote Provider)

@@ -17,6 +17,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/gofrs/uuid"
 	"github.com/google/go-containerregistry/pkg/v1/tarball"
@@ -173,6 +174,9 @@ type DesignPostPayload struct {
 	UserID      *core.Uuid           `json:"userId,omitempty"`
 	Visibility  string               `json:"visibility"`
 	CatalogData v1alpha1.CatalogData `json:"catalogData,omitempty"`
+	// ExpectedUpdatedAt is the updatedAt of the copy the client edited. When
+	// set, the save answers 412 if the stored design has changed since.
+	ExpectedUpdatedAt *time.Time `json:"expectedUpdatedAt,omitempty"`
 
 	// designFilePresent records whether the request carried any design-file
 	// key. A zero DesignFile cannot tell an omitted key from an empty design.
@@ -303,7 +307,7 @@ func savedDesignVersion(saved []byte, submitted string) string {
 // status to answer with. A provider's tagged status is preserved, the response
 // body's MeshKit error is preferred when the provider sent one, and an
 // untagged failure becomes 400 only when its code names a client validation
-// failure.
+// failure, or 412 when the design changed since the copy the client edited.
 func designSaveError(body []byte, err error) (status int, saveErr error) {
 	saveErr = ErrSavePattern(err)
 	status = providerStatusOrInternal(err)
@@ -313,8 +317,12 @@ func designSaveError(body []byte, err error) (status int, saveErr error) {
 	if len(body) > 0 && errorParsingToMeshkitError == nil {
 		hasCode := meshkitErr.Code != "" && meshkitErr.Code != "None"
 		if hasCode {
-			if _, tagged := httputil.ProviderStatusCode(err); !tagged && isDesignSaveValidationCode(meshkitErr.Code) {
-				status = http.StatusBadRequest
+			if _, tagged := httputil.ProviderStatusCode(err); !tagged {
+				if meshkitErr.Code == models.ErrDesignChangedCode {
+					status = http.StatusPreconditionFailed
+				} else if isDesignSaveValidationCode(meshkitErr.Code) {
+					status = http.StatusBadRequest
+				}
 			}
 		}
 		hasShortDescription := false
@@ -485,6 +493,7 @@ func (h *Handler) handlePatternPOST(
 		// An existing design keeps its stored design file when the request
 		// carried none; a new design still stores the empty one.
 		PatternFileOmitted: !requestPayload.designFilePresent,
+		ExpectedUpdatedAt:  requestPayload.ExpectedUpdatedAt,
 	}
 
 	savedDesignByt, err := provider.SaveMesheryPattern(token, &mesheryPatternRecord)

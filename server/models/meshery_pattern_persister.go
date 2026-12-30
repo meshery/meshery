@@ -324,7 +324,9 @@ func (mpp *MesheryPatternPersister) DeleteMesheryPatterns(patterns MesheryPatter
 // the non-zero fields of pattern. A design saved without an ID keeps the version
 // its file carries (0.0.1 when it carries none); a save with an ID (an update,
 // or a clone/seed that minted its own ID) bumps the patch of the file's version,
-// or of the stored one when that is higher.
+// or of the stored one when that is higher. A save with ExpectedUpdatedAt fails
+// with ErrDesignChanged, writing nothing, when the stored design has another
+// update time or is gone.
 func (mpp *MesheryPatternPersister) SaveMesheryPattern(pattern *MesheryPattern) ([]byte, error) {
 	return mpp.saveMesheryPattern(pattern, false)
 }
@@ -393,19 +395,26 @@ func (mpp *MesheryPatternPersister) saveParsedPattern(pattern *MesheryPattern, p
 	// An ID may also be supplied for a new row (for example by a client or
 	// catalog seeding); only an existing row is an update.
 	exists := converted
+	var storedUpdatedAt *time.Time
 	if !isNew {
 		var stored []MesheryPattern
-		if err := mpp.DB.Select("id", "pattern_file").Where("id = ?", *pattern.ID).Limit(1).Find(&stored).Error; err != nil {
+		if err := mpp.DB.Select("id", "pattern_file", "updated_at").Where("id = ?", *pattern.ID).Limit(1).Find(&stored).Error; err != nil {
 			return nil, ErrDBRead(err)
 		}
 		if len(stored) > 0 {
 			exists = true
+			storedUpdatedAt = stored[0].UpdatedAt
 			// A save without a design file does not write it, so there is no
 			// version to move up.
 			if !pattern.PatternFileOmitted {
 				raiseToStoredVersion(pf, stored[0].PatternFile)
 			}
 		}
+	}
+	if expected := pattern.ExpectedUpdatedAt; expected != nil &&
+		(storedUpdatedAt == nil || !storedUpdatedAt.Equal(*expected)) {
+		err := ErrDesignChanged(*pattern.ID)
+		return marshalSaveError(err), err
 	}
 
 	// A save stores the file with the version it assigned, so a design created
