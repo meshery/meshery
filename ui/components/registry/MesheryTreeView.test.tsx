@@ -112,6 +112,9 @@ vi.mock('./MesheryTreeViewModel', () => ({
       <button type="button" onClick={() => props.handleSelect(null, [])}>
         clear-selection
       </button>
+      <button type="button" onClick={() => props.handleSelect(null, '')}>
+        clear-selection-empty-string
+      </button>
     </div>
   ),
 }));
@@ -274,6 +277,21 @@ describe('MesheryTreeView', () => {
 
     handleUpdateSelectedRoute.mockClear();
     await user.click(screen.getByRole('button', { name: 'clear-selection' }));
+
+    expect(screen.getByTestId('models-tree')).toHaveAttribute('data-selected', '[]');
+    expect(handleUpdateSelectedRoute).not.toHaveBeenCalled();
+  });
+
+  it('clears selection without updating route when nodeIds is an empty string', async () => {
+    const user = userEvent.setup();
+    render(<MesheryTreeView {...makeProps({ view: 'Models' })} />);
+
+    await user.click(screen.getByRole('button', { name: 'select-m1' }));
+    expect(screen.getByTestId('models-tree')).toHaveAttribute('data-selected', '["m1"]');
+    expect(handleUpdateSelectedRoute).toHaveBeenCalledTimes(1);
+
+    handleUpdateSelectedRoute.mockClear();
+    await user.click(screen.getByRole('button', { name: 'clear-selection-empty-string' }));
 
     expect(screen.getByTestId('models-tree')).toHaveAttribute('data-selected', '[]');
     expect(handleUpdateSelectedRoute).not.toHaveBeenCalled();
