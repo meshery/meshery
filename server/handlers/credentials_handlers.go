@@ -41,7 +41,7 @@ func (h *Handler) SaveUserCredential(w http.ResponseWriter, req *http.Request, _
 		Secret: map[string]interface{}{},
 	}
 
-	err := json.Unmarshal(bd, &credential)
+	err = json.Unmarshal(bd, &credential)
 	if err != nil {
 		if h.log != nil {
 			h.log.Error(ErrDecoding(err, "credential"))
@@ -222,7 +222,7 @@ func (h *Handler) UpdateUserCredential(w http.ResponseWriter, req *http.Request,
 	credential := &models.Credential{
 		Secret: map[string]interface{}{},
 	}
-	err := json.Unmarshal(bd, credential)
+	err = json.Unmarshal(bd, credential)
 	if err != nil {
 		if h.log != nil {
 			h.log.Error(ErrDecoding(err, "credential"))
