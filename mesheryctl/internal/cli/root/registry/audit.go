@@ -117,7 +117,7 @@ mesheryctl registry audit --model-csv ./models.csv --component-csv ./components.
 		if err != nil {
 			return ErrUpdateRegistry(err, actualLocation)
 		}
-		defer os.RemoveAll(tmpDir)
+		defer func() { _ = os.RemoveAll(tmpDir) }()
 
 		if err := runAuditGeneration(cmd, tmpDir); err != nil {
 			return err
