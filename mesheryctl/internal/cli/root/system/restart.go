@@ -15,6 +15,7 @@
 package system
 
 import (
+	"errors"
 	"fmt"
 
 	mesheryctlflags "github.com/meshery/meshery/mesheryctl/internal/cli/pkg/flags"
@@ -83,9 +84,18 @@ mesheryctl system restart --skip-update
 		return err
 	},
 	RunE: func(cmd *cobra.Command, args []string) error {
-		return withRestartStartFlags(restart)
+		err := withRestartStartFlags(restart)
+		if errors.Is(err, errRestartDeclined) {
+			return nil
+		}
+		return err
 	},
 }
+
+// errRestartDeclined is returned by restart when the user declines to delete
+// the running Meshery deployments. restartCmd treats it as a normal exit; a
+// command that changed the config before restarting uses it to undo that.
+var errRestartDeclined = errors.New("restart declined")
 
 // withRestartStartFlags scopes the restart flags to the nested start call so
 // they do not leak through the shared systemStart state.
@@ -145,7 +155,7 @@ func restart() error {
 			}
 			if !userResponse {
 				utils.Log.Info("Restart aborted.")
-				return nil
+				return errRestartDeclined
 			}
 			// skips asking for confirmation in the stop() function
 			utils.SilentFlag = true

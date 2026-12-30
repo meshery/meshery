@@ -216,16 +216,34 @@ mesheryctl system channel switch [stable|stable-version|edge|edge-version]
 			return ErrSwitchChannelResponse()
 		}
 
+		previous := mctlCfg.Contexts[focusedContext]
 		err = setCmd.RunE(cmd, args)
 		if err != nil {
 			return err
 		}
-		err = restartCmd.RunE(cmd, args)
-		if err != nil {
-			return err
+		err = withRestartStartFlags(restart)
+		if errors.Is(err, errRestartDeclined) {
+			// The running deployment still uses the previous channel, so
+			// keep it in the config too.
+			if err := restoreContext(focusedContext, previous); err != nil {
+				return ErrWriteConfig(err)
+			}
+			return ErrSwitchChannelResponse()
 		}
-		return nil
+		return err
 	},
+}
+
+// restoreContext saves ctx as the context named name.
+func restoreContext(name string, ctx config.Context) error {
+	cfg, err := config.GetMesheryCtl(viper.GetViper())
+	if err != nil {
+		return err
+	}
+	return config.WriteConfigWithContextRollback(cfg, func() {
+		cfg.Contexts[name] = ctx
+		viper.Set("contexts", cfg.Contexts)
+	})
 }
 
 // channelCmd represents the channel command
