@@ -142,8 +142,8 @@ mesheryctl system signup -p Meshery --email jane@example.com --first-name Jane -
 
 		if err := writeSignupToken(target.tokenLocation, target.providerKey, accessToken); err != nil {
 			// The token was shown once and is lost, but the account exists.
-			_, _ = fmt.Fprintln(cmd.OutOrStdout(), "Your account was created and verified, but the token could not be saved. Sign in with `mesheryctl system login`.")
-			return err
+			// The returned error carries the sign-in guidance.
+			return wrapVerifyTokenSaveError(target.tokenLocation, err)
 		}
 
 		utils.Log.Info("Account created and verified. You are signed in.")

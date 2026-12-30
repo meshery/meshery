@@ -2956,6 +2956,12 @@ func TestWrapVerifyTokenSaveErrorDoesNotDuplicateSignInGuidance(t *testing.T) {
 			wantIs:   baseErr,
 		},
 		{
+			name:     "ErrVerifyTokenFileACL",
+			err:      utils.ErrVerifyTokenFileACL("/tmp/auth.json", 0x1, 0x2, baseErr),
+			wantCode: utils.ErrVerifyTokenFileACLCode,
+			wantIs:   baseErr,
+		},
+		{
 			name:     "plain_os_error",
 			err:      baseErr,
 			wantCode: utils.ErrCreateFileCode,
@@ -2983,6 +2989,41 @@ func TestWrapVerifyTokenSaveErrorDoesNotDuplicateSignInGuidance(t *testing.T) {
 				t.Errorf("errors.Is(wrapped, baseErr) = false, want true")
 			}
 		})
+	}
+}
+
+func TestSignupInteractiveTokenWriteFailureDoesNotDuplicateSignInGuidance(t *testing.T) {
+	cloud := newMockCloud(t)
+	_, tokenPath := setupSignupTestConfig(t, cloud.srv.URL)
+	if err := os.MkdirAll(tokenPath, 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	origInteractive, origPrompter, origFlags := utils.IsInteractiveTerminal, newSignupPrompter, systemSignupFlags
+	t.Cleanup(func() {
+		utils.IsInteractiveTerminal, newSignupPrompter, systemSignupFlags = origInteractive, origPrompter, origFlags
+	})
+	utils.IsInteractiveTerminal = func() bool { return true }
+	prompter := &scriptedPrompter{texts: []string{"123456"}, passwords: []string{"correct horse battery", "correct horse battery"}}
+	newSignupPrompter = func() signupPrompter { return prompter }
+
+	systemSignupFlags = cmdSystemSignupFlags{Provider: "cloud-key", Email: "jane@example.com", FirstName: "Jane", LastName: "Doe"}
+	t.Cleanup(func() { signupCmd.SetOut(nil); signupCmd.SetContext(context.TODO()) })
+	signupCmd.SetContext(context.Background())
+	var out bytes.Buffer
+	signupCmd.SetOut(&out)
+
+	err := signupCmd.RunE(signupCmd, nil)
+	if err == nil {
+		t.Fatal("expected error when writing auth.json fails")
+	}
+	for _, guidance := range []string{"system login", "could not be saved"} {
+		if n := strings.Count(err.Error(), guidance); n != 1 {
+			t.Errorf("returned error has %q %d times, want once: %v", guidance, n, err)
+		}
+	}
+	if strings.Contains(out.String(), "system login") {
+		t.Errorf("stdout printed sign-in guidance that the returned error already carries: %q", out.String())
 	}
 }
 
