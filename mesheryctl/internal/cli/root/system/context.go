@@ -228,6 +228,9 @@ mesheryctl system context delete [context name]
 			utils.Log.Infof("The current context is now %q", switchedToContext)
 		}
 		utils.Log.Infof("deleted context %s", contextName)
+		if newContext != "" && !switchedCurrentContext {
+			utils.Log.Warnf("--set %s was ignored: it only applies when deleting the current context", newContext)
+		}
 		return nil
 	},
 }
