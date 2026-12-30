@@ -100,6 +100,11 @@ function shapeErrors(value, missing) {
     return problems;
   }
   if (/\s/.test(value)) problems.push('value contains whitespace');
+  // A colon followed by whitespace, or closing the value, is a mapping
+  // indicator in YAML, so a plain scalar cannot contain it. URLs never need it.
+  if (/:(?:\s|$)/.test(value)) {
+    problems.push('value is not a valid YAML scalar (colon followed by whitespace or end of line)');
+  }
   if (!/^https:\/\//.test(value)) problems.push('value is not an https URL');
   if (/\/{2,}/.test(value.replace(/^https:\/\//, ''))) problems.push('value contains a duplicated slash');
   try {
