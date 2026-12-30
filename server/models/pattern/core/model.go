@@ -23,10 +23,15 @@ type ProcessPatternOptions struct {
 	UpgradeExistingRelease bool
 	// WaitForReady is opt-in and off by default: deploy/undeploy poll each
 	// component until ready/gone instead of succeeding on API acceptance.
-	WaitForReady     bool
-	WaitTimeout      time.Duration
-	SkipPrintLogs    bool
-	Registry         *registry.RegistryManager
-	EventBroadcaster *models.Broadcast
-	Log              logger.Handler
+	WaitForReady bool
+	WaitTimeout  time.Duration
+	// PerContextDependencies is opt-in and off by default: when enabled on
+	// Kubernetes-only designs, dependency readiness is evaluated independently
+	// for each selected context so a failure on one cluster does not withhold
+	// dependents on healthy clusters.
+	PerContextDependencies bool
+	SkipPrintLogs          bool
+	Registry               *registry.RegistryManager
+	EventBroadcaster       *models.Broadcast
+	Log                    logger.Handler
 }

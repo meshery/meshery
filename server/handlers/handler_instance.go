@@ -44,6 +44,7 @@ type Handler struct {
 	notFoundProbeThrottle  *notFoundProbeThrottle
 	evalTracker            *evaluationTracker
 	adapterOperations      *adapterOperationOwners
+	adapterResults         adapterResultListeners
 	adapterPreferenceLocks adapterPreferenceLockSet
 	// policyEvalTimeoutWarnOnce limits the invalid POLICY_EVAL_TIMEOUT
 	// warning to one per Handler; see policyEvalTimeout.

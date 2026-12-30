@@ -94,7 +94,7 @@
         id="{{ $mid }}" {{- /**/ -}}
       >
         {{- with $s.Params.Icon -}}
-          <i class="{{ . }}"></i>
+          <i class="{{ . }}" aria-hidden="true"></i>
         {{- end -}}
         <span class="{{ if $active }}td-sidebar-nav-active-item{{ end }}">
           {{- $s.LinkTitle -}}
@@ -117,7 +117,7 @@
         id="{{ $mid }}" {{- /**/ -}}
       >
       {{- with $s.Params.Icon -}}
-        <i class="{{ . }}"></i>
+        <i class="{{ . }}" aria-hidden="true"></i>
       {{- end -}}
       <span class="
         {{- if $active }}td-sidebar-nav-active-item{{ end -}}

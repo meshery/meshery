@@ -16,6 +16,7 @@ package system
 
 import (
 	"fmt"
+	"net/url"
 	"strconv"
 	"strings"
 
@@ -92,6 +93,7 @@ const (
 	ErrOperatorPodsMissingCode            = "mesheryctl-1280"
 	ErrOperatorPodsUnreadyCode            = "mesheryctl-1281"
 	ErrMesheryEndpointUnreachableCode     = "mesheryctl-1291"
+	ErrLoginEndpointCode                  = "mesheryctl-1303"
 )
 
 var (
@@ -573,6 +575,17 @@ func ErrInvalidComponent(component string) error {
 		[]string{"Verify the component name in your meshconfig context. Run `mesheryctl system context view` to check configured components."})
 }
 
+func ErrLoginEndpoint(err error, endpoint string) error {
+	return wrapMeshkitError(errors.New(
+		ErrLoginEndpointCode,
+		errors.Alert,
+		[]string{"Unable to reach Meshery Server"},
+		[]string{fmt.Sprintf("Unable to reach Meshery Server at %s: %v", redactEndpoint(endpoint), err)},
+		[]string{"Meshery Server is not running, the endpoint in the selected context is incorrect, or the TLS connection to it failed"},
+		[]string{"If the server is stopped, run `mesheryctl system start`. Verify the endpoint in the selected context and run `mesheryctl system check`"},
+	), err)
+}
+
 func ErrMesheryEndpointNotAccessible() error {
 	return errors.New(
 		ErrMesheryEndpointNotAccessibleCode,
@@ -804,4 +817,14 @@ func ErrMesheryEndpointUnreachable(detail string) error {
 		e.LongDescription = append(e.LongDescription, " "+detail)
 	}
 	return e
+}
+
+// redactEndpoint hides a password embedded in the endpoint URL, so it does not
+// appear in terminal output or logs.
+func redactEndpoint(endpoint string) string {
+	u, err := url.Parse(endpoint)
+	if err != nil {
+		return "<invalid endpoint>"
+	}
+	return u.Redacted()
 }

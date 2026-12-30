@@ -190,6 +190,26 @@ func TestPrintAddActionsLeaveOutMissingFields(t *testing.T) {
 	}
 }
 
+// TestPrintActionsOverviewShowsRemovedConfiguration ensures a setting the evaluation
+// removed is listed with its component and path, not as an unknown action.
+func TestPrintActionsOverviewShowsRemovedConfiguration(t *testing.T) {
+	_ = utils.SetupMeshkitLoggerTesting(t, false)
+
+	const response = `{"actions":[{"op":"remove_component_configuration","value":{"id":"7c2d4e11-2b3a-4c5d-8e9f-a0b1c2d3e4f5","path":["configuration","spec","serviceAccountName"]}}]}`
+	want := "Component Configurations Removed (1)\n" +
+		"----------------------------------------\n" +
+		"  - component 7c2d4e11-2b3a-4c5d-8e9f-a0b1c2d3e4f5: configuration.spec.serviceAccountName\n\n"
+
+	var evalResponse pattern.EvaluationResponse
+	if err := json.Unmarshal([]byte(response), &evalResponse); err != nil {
+		t.Fatal(err)
+	}
+	got := captureStdout(t, func() { printActionsOverview(&evalResponse) })
+	if got != want {
+		t.Errorf("got  %q\nwant %q", got, want)
+	}
+}
+
 // captureStdout returns what fn writes to os.Stdout.
 func captureStdout(t *testing.T, fn func()) string {
 	t.Helper()

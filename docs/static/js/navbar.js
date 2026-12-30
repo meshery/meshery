@@ -115,6 +115,8 @@ function updateLogos() {
 }
 
 document.addEventListener("keydown", function (event) {
+  if (event.defaultPrevented || event.isComposing) return;
+
   const searchInput = document.getElementById("sidebar-search-input");
   if (!searchInput) return;
 
@@ -123,7 +125,7 @@ document.addEventListener("keydown", function (event) {
   const isEditable =
     activeEl &&
     (activeEl.isContentEditable ||
-      ["INPUT", "TEXTAREA"].includes(activeEl.tagName));
+      ["INPUT", "TEXTAREA", "SELECT"].includes(activeEl.tagName));
 
   if (
     event.key === "/" &&

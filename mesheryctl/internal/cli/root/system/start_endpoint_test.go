@@ -71,20 +71,46 @@ func TestResolveDockerEndpointReturnsDialableHost(t *testing.T) {
 			wantEndpoint: "http://localhost:9081",
 		},
 		{
-			// TcpCheck dials "<Address>:<Port>", so an IPv6 literal must be bracketed.
-			name:         "ipv6 endpoint with a port is dialable",
+			// A loopback IP is as local as localhost, so it is rewritten without
+			// asking. If it were wrongly prompted, the declining answer would keep the
+			// stored endpoint and the case would fail.
+			name:         "an ipv4 loopback endpoint is local and is rewritten without asking",
+			endpoint:     "http://127.0.0.1:9081",
+			answer:       "n\n",
+			wantAddress:  "localhost",
+			wantEndpoint: "http://localhost:9081",
+		},
+		{
+			name:         "an ipv6 loopback endpoint is local and is rewritten without asking",
 			endpoint:     "http://[::1]:9081",
 			answer:       "n\n",
-			wantAddress:  "[::1]",
-			wantEndpoint: "http://[::1]:9081",
+			wantAddress:  "localhost",
+			wantEndpoint: "http://localhost:9081",
+		},
+		{
+			// Scheme-less endpoints are saved back with http:// added, so even a
+			// loopback one still asks first.
+			name:         "a scheme-less loopback endpoint still asks before it is rewritten",
+			endpoint:     "127.0.0.1:9081",
+			answer:       "n\n",
+			wantAddress:  "127.0.0.1",
+			wantEndpoint: "127.0.0.1:9081",
+		},
+		{
+			// TcpCheck dials "<Address>:<Port>", so an IPv6 literal must be bracketed.
+			name:         "ipv6 endpoint with a port is dialable",
+			endpoint:     "http://[2001:db8::1]:9081",
+			answer:       "n\n",
+			wantAddress:  "[2001:db8::1]",
+			wantEndpoint: "http://[2001:db8::1]:9081",
 		},
 		{
 			name:         "ipv6 endpoint with no port uses the scheme default and is dialable",
-			endpoint:     "http://[::1]",
+			endpoint:     "http://[2001:db8::1]",
 			answer:       "n\n",
-			wantAddress:  "[::1]",
+			wantAddress:  "[2001:db8::1]",
 			wantPort:     80,
-			wantEndpoint: "http://[::1]",
+			wantEndpoint: "http://[2001:db8::1]",
 		},
 	}
 

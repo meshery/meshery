@@ -10,6 +10,7 @@ import (
 
 	"github.com/meshery/meshery/server/models/httputil"
 	"github.com/meshery/meshkit/errors"
+	"github.com/meshery/schemas/models/core"
 )
 
 // ErrUserIsSystemInstance is returned by Provider.GetUserByID when the
@@ -192,7 +193,10 @@ const (
 	ErrWorkspaceDesignMappingIndexCode    = "meshery-server-1531"
 	ErrPublishedVisibilityCode            = "meshery-server-1534"
 	ErrNilPatternCode                     = "meshery-server-1535"
+	ErrConnectionKindConflictCode         = "meshery-server-1539"
 )
+
+const ErrWorkspaceEnvironmentMappingIndexCode = "meshery-server-1543"
 
 var (
 	// ErrKubeconfigUnreadable is returned when discovery is given bytes that
@@ -540,15 +544,15 @@ func ErrDBOpen(err error) error {
 }
 
 func ErrDBRLock(err error) error {
-	return errors.New(ErrDBRLockCode, errors.Alert, []string{"Unable to obtain read lock from bitcask store"}, []string{err.Error()}, []string{}, []string{})
+	return errors.New(ErrDBRLockCode, errors.Alert, []string{"Unable to obtain read lock from the database"}, []string{err.Error()}, []string{}, []string{})
 }
 
 func ErrDBLock(err error) error {
-	return errors.New(ErrDBLockCode, errors.Alert, []string{"Unable to obtain write lock from bitcask store"}, []string{err.Error()}, []string{}, []string{})
+	return errors.New(ErrDBLockCode, errors.Alert, []string{"Unable to obtain write lock from the database"}, []string{err.Error()}, []string{}, []string{})
 }
 
 func ErrDBRead(err error) error {
-	return errors.New(ErrDBReadCode, errors.Alert, []string{"Unable to read data from bitcast store"}, []string{err.Error()}, []string{}, []string{})
+	return errors.New(ErrDBReadCode, errors.Alert, []string{"Unable to read data from the database"}, []string{err.Error()}, []string{}, []string{})
 }
 
 func ErrDBPut(err error) error {
@@ -1157,6 +1161,17 @@ func ErrWorkspaceDesignMappingIndex(err error) error {
 	)
 }
 
+func ErrWorkspaceEnvironmentMappingIndex(err error) error {
+	return errors.New(
+		ErrWorkspaceEnvironmentMappingIndexCode,
+		errors.Alert,
+		[]string{"Meshery Server could not index workspace environment mappings"},
+		[]string{err.Error()},
+		[]string{"The database is read-only, locked by another process or not reachable"},
+		[]string{"Make sure Meshery Server can write to its database, then restart Meshery Server"},
+	)
+}
+
 func ErrAttachEventError(err error) error {
 	return errors.New(
 		ErrAttachEventErrorCode,
@@ -1219,6 +1234,21 @@ func ErrNilPattern() error {
 		[]string{"A pattern save requires a pattern"},
 		[]string{"The save was called with a nil pattern"},
 		[]string{"Pass a pattern to the save"},
+	)
+}
+
+// ErrConnectionKindConflict reports a save under the ID of a stored connection
+// of another kind. An ID names one connection of one kind, and saving it as
+// another kind would apply that kind's rules to the stored row, so the save is
+// refused and the stored row is left untouched.
+func ErrConnectionKindConflict(id core.Uuid, storedKind, incomingKind string) error {
+	return errors.New(
+		ErrConnectionKindConflictCode,
+		errors.Alert,
+		[]string{"A connection cannot be saved under the ID of a connection of another kind"},
+		[]string{fmt.Sprintf("Connection %s is a %q connection and cannot be saved as a %q connection", id, storedKind, incomingKind)},
+		[]string{"The connection ID is already used by a connection of another kind"},
+		[]string{"Register the connection under a new ID, or delete the existing connection first"},
 	)
 }
 

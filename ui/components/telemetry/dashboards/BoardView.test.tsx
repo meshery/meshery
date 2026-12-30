@@ -770,3 +770,48 @@ it('keeps Prometheus capture references when sending a Grafana dashboard batch',
     expr.replace('$env', 'prod').replace('$__rate_interval', '60s'),
   );
 });
+
+it.each([
+  { label: 'single-value', current: ['a`b'], multi: false },
+  { label: 'multi-value', current: ['a`b', 'c'], multi: true },
+])(
+  'isolates a resolveExpr error for a $label backtick variable without crashing sibling targets',
+  async ({ current, multi }) => {
+    const board = {
+      uid: 'demo',
+      title: 'Backtick',
+      templateVars: [{ name: 'env', type: 'query', current, multi }],
+      panels: [
+        {
+          id: 1,
+          type: 'timeseries',
+          title: 'Mixed targets',
+          targets: [
+            {
+              refId: 'A',
+              expr: 'label_replace(up, "service", `$env`, "job", ".*")',
+              datasourceUid: 'metrics',
+            },
+            { refId: 'B', expr: 'up', datasourceUid: 'metrics' },
+          ],
+        },
+        {
+          id: 2,
+          type: 'stat',
+          title: 'Healthy panel',
+          targets: [{ refId: 'A', expr: 'up', datasourceUid: 'metrics' }],
+        },
+      ],
+    };
+    const onBatch = vi.fn();
+    renderBoard(board, [{ uid: 'metrics', type: 'prometheus', isDefault: true }], onBatch);
+
+    await vi.waitFor(() => expect(onBatch).toHaveBeenCalled());
+    expect(onBatch.mock.calls[0][0]).toEqual([
+      { id: '1:B', ds: 'metrics', query: 'up' },
+      { id: '2:A', ds: 'metrics', query: 'up' },
+    ]);
+    const alert = await screen.findByRole('alert');
+    expect(alert).toHaveTextContent('PromQL raw string replacement cannot contain a backtick');
+  },
+);

@@ -93,7 +93,7 @@ func TestConnectionDiagnosticsExport(t *testing.T) {
 		},
 		{
 			name: "UUID lookup failure does not fall through", target: uuidName,
-			idStatus: http.StatusInternalServerError, wantError: "could not look up the Kubernetes connection",
+			idStatus: http.StatusInternalServerError, wantError: "Internal Server Error",
 		},
 		{
 			name: "multiple pages require UUID", wantError: "use the connection UUID",

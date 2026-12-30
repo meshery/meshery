@@ -119,7 +119,10 @@ MeshSync's default watch list includes `secrets.v1.`, and Secret **values are pu
 
    ```bash
    mesheryctl connection list --kind kubernetes
+   mesheryctl connection meshsync list
    ```
+
+   See [`mesheryctl connection meshsync list`]({{< ref "reference/mesheryctl/connection/meshsync/list.md" >}}) to filter or count the discovered resources.
 5. **Scope discovery to what you care about.** If the inventory is noisier than useful - or the initial sync is heavier than you want - narrow the watch list and output filters (see the [checklist above](#scale-the-initial-snapshot-on-a-large-estate)) and restart MeshSync to apply.
 6. **Organize and share.** Assign the Connection to an [Environment]({{< ref "concepts/logical/environments.md" >}}), and the Environment to a [Workspace]({{< ref "concepts/logical/workspaces.md" >}}), to make the cluster available to your team with scoped access.
 7. **Operate deliberately.** Discovery has populated the inventory; management actions remain yours to initiate:
@@ -128,10 +131,20 @@ MeshSync's default watch list includes `secrets.v1.`, and Secret **values are pu
 
 ## Caveats and limitations
 
-- **A shell can open before Meshery knows the default container.** In that case
-  the terminal shows “Attached (container unconfirmed)”. During a rollout the
-  exec request can resolve a different default from the one announced at startup.
-  Selecting a named container opens a new shell pinned to that name.
+- **A shell requires a running container.** Terminal availability follows
+  per-container runtime state, even when the pod phase is not `Running`. A
+  matching `kubectl.kubernetes.io/default-container` annotation takes
+  precedence when it names an eligible container. When containers are running,
+  the annotated container must also be running; this includes running init or
+  ephemeral containers. Otherwise the terminal defaults to a running regular
+  container when possible. For workload consoles, Meshery prefers a pod with a
+  running regular container, then one with any running container, across pod
+  phases. If no container is running, Meshery keeps logs
+  available and reports the pod phase and selected container state. Selecting a
+  known container that is waiting, terminated, or not yet reported is rejected
+  with its state (including a Kubernetes waiting reason when available), even
+  when another container is running. An unknown requested container is rejected
+  as an invalid target; the error identifies the requested name and pod phase.
 - **Switching log targets clears the pane.** Changing the Connection, resource
   type, namespace, resource name, or resolved container clears the previous
   output. Switching between the default and its explicit name keeps the output

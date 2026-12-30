@@ -14,18 +14,28 @@ Undeploy design
 
 ## Synopsis
 
-Undeploy design will trigger undeploy of design.
+Undeploy design will trigger undeploy by full ID, exact design name, or a unique ID prefix, or from a file or URL. Full IDs are matched case-insensitively and take precedence over names; exact names take precedence over ID prefixes. Name prefixes are not accepted, and duplicate exact names are rejected.
 	
 <pre class='codeblock-pre'>
 <div class='codeblock'>
 <div class='clipboardjs'>
-mesheryctl design undeploy [flags]
+mesheryctl design undeploy [design-id | design-name] [flags]
 
 </div>
 </div>
 </pre> 
 
 ## Examples
+
+Undeploy design by its ID, exact name, or unique ID prefix
+<pre class='codeblock-pre'>
+<div class='codeblock'>
+<div class='clipboardjs'>
+mesheryctl design undeploy [design-id | design-name]
+
+</div>
+</div>
+</pre> 
 
 Undeploy design by providing file path or URL
 <pre class='codeblock-pre'>
