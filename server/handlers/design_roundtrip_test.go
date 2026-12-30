@@ -426,12 +426,30 @@ func TestOriginalOCIExportImportRoundtrip(t *testing.T) {
 	t.Run("regular archive members", func(t *testing.T) {
 		checkOriginalOCIExportImportRoundtrip(t, archive)
 	})
-	t.Run("linked archive members", func(t *testing.T) {
-		checkOriginalOCIExportImportRoundtrip(t, linkedOCIArchive(t, archive))
+	t.Run("rejects linked archive members", func(t *testing.T) {
+		fixture := newPatternPOSTFixture(t)
+		user := &models.User{ID: uuid.Must(uuid.NewV4())}
+		provider := &identityImportProvider{fixture.provider}
+		req := ociImportRequest(t, "linked-oci", "source.tar", linkedOCIArchive(t, archive))
+		rec := httptest.NewRecorder()
+		fixture.h.DesignFileImportHandler(rec, req, nil, user, provider)
+		require.Equal(t, http.StatusBadRequest, rec.Code, rec.Body.String())
+		require.Contains(t, rec.Body.String(), "hard link entries are not extracted")
 	})
 	t.Run("GNU sparse archive members", func(t *testing.T) {
 		checkOriginalOCIExportImportRoundtrip(t, sparseOCIArchive(t, archive))
 	})
+}
+
+func ociImportRequest(t *testing.T, name, filename string, content []byte) *http.Request {
+	t.Helper()
+	var body pattern.MesheryPatternImportRequestBody
+	require.NoError(t, body.FromMesheryPatternImportFilePayload(pattern.MesheryPatternImportFilePayload{
+		Name: &name, FileName: filename, File: content,
+	}))
+	data, err := json.Marshal(body)
+	require.NoError(t, err)
+	return httptest.NewRequest(http.MethodPost, "/api/pattern/import", bytes.NewReader(data))
 }
 
 func checkOriginalOCIExportImportRoundtrip(t *testing.T, archive []byte) {
@@ -442,13 +460,7 @@ func checkOriginalOCIExportImportRoundtrip(t *testing.T, archive []byte) {
 
 	importArchive := func(name, filename string, content []byte) uuid.UUID {
 		t.Helper()
-		var body pattern.MesheryPatternImportRequestBody
-		require.NoError(t, body.FromMesheryPatternImportFilePayload(pattern.MesheryPatternImportFilePayload{
-			Name: &name, FileName: filename, File: content,
-		}))
-		data, err := json.Marshal(body)
-		require.NoError(t, err)
-		req := httptest.NewRequest(http.MethodPost, "/api/pattern/import", bytes.NewReader(data))
+		req := ociImportRequest(t, name, filename, content)
 		rec := httptest.NewRecorder()
 		fixture.h.DesignFileImportHandler(rec, req, nil, user, provider)
 		require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
