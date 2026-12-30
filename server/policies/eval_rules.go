@@ -254,8 +254,9 @@ func patchMutatorsActionWithHandled(rel *relationship.RelationshipDefinition, de
 				continue
 			}
 
+			allowUnsetIssuerRefKind := !reverse && getRelStatus(rel) == StatusPending
 			if !certManagerSelectorKindMatches(fromSel, toSel, fromComp, toComp, rel) ||
-				!certManagerComponentsMatch(fromComp, toComp, rel, design) {
+				!certManagerComponentsMatchWithOptions(fromComp, toComp, rel, design, allowUnsetIssuerRefKind) {
 				continue
 			}
 
@@ -962,6 +963,15 @@ func certManagerComponentsMatch(
 	relDef *relationship.RelationshipDefinition,
 	design *pattern.PatternFile,
 ) bool {
+	return certManagerComponentsMatchWithOptions(compFrom, compTo, relDef, design, false)
+}
+
+func certManagerComponentsMatchWithOptions(
+	compFrom, compTo *component.ComponentDefinition,
+	relDef *relationship.RelationshipDefinition,
+	design *pattern.PatternFile,
+	allowUnsetIssuerRefKind bool,
+) bool {
 	if relDef == nil || relDef.Model.Name != "cert-manager" {
 		return true
 	}
@@ -991,8 +1001,12 @@ func certManagerComponentsMatch(
 			return false
 		}
 
+		defaultKind := "Issuer"
+		if allowUnsetIssuerRefKind {
+			defaultKind = issuerComp.Component.Kind
+		}
 		kind, kindOK := stringConfigOrDefault(
-			[]string{"configuration", "spec", "issuerRef", "kind"}, certComp, design, "Issuer",
+			[]string{"configuration", "spec", "issuerRef", "kind"}, certComp, design, defaultKind,
 		)
 		if !kindOK || kind != issuerComp.Component.Kind {
 			return false
