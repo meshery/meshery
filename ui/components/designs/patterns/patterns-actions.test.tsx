@@ -524,7 +524,7 @@ describe('createPatternsActions', () => {
     });
   });
 
-  it('handleSubmit resolves to the stored file only when the update succeeds', async () => {
+  it('handleSubmit resolves to the stored design only when the update succeeds', async () => {
     const deps = baseDeps();
     const update = { type: 'UPDATE', id: 'd1', name: 'Design 1', data: 'name: web' } as any;
     const actions = createPatternsActions(deps);
@@ -532,10 +532,31 @@ describe('createPatternsActions', () => {
     deps.updatePattern.mockReturnValueOnce({
       unwrap: () => Promise.resolve([{ id: 'd1', patternFile: 'stored' }]),
     });
-    await expect(actions.handleSubmit(update)).resolves.toBe('stored');
+    await expect(actions.handleSubmit({ ...update, expectedUpdatedAt: 't1' })).resolves.toEqual({
+      id: 'd1',
+      patternFile: 'stored',
+    });
+    expect(JSON.parse(deps.updatePattern.mock.calls[0][0].updateBody)).toMatchObject({
+      id: 'd1',
+      expectedUpdatedAt: 't1',
+    });
 
     deps.updatePattern.mockReturnValueOnce({ unwrap: () => Promise.reject(new Error('boom')) });
     await expect(actions.handleSubmit(update)).resolves.toBeUndefined();
+  });
+
+  it('handleSubmit shows why the server refused an update', async () => {
+    const deps = baseDeps();
+    const actions = createPatternsActions(deps);
+    deps.updatePattern.mockReturnValueOnce({
+      unwrap: () => Promise.reject({ status: 412, data: { error: 'The design has changed' } }),
+    });
+
+    await actions.handleSubmit({ type: 'UPDATE', id: 'd1', name: 'web', data: 'name: web' } as any);
+
+    expect(deps.notify).toHaveBeenCalledWith(
+      expect.objectContaining({ message: expect.stringContaining('The design has changed') }),
+    );
   });
 
   it('handleImportDesign surfaces a missing file instead of dereferencing a null input', async () => {

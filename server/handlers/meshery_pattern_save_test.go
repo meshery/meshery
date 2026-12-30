@@ -301,6 +301,135 @@ func TestHandlePatternPOST_EventHasStoredVersion(t *testing.T) {
 	}
 }
 
+// saveDesignFrom posts a design the way an editor holding a copy from
+// expectedUpdatedAt does. An empty expectedUpdatedAt leaves the field out.
+func (f patternPOSTFixture) saveDesignFrom(id uuid.UUID, expectedUpdatedAt, name string) *httptest.ResponseRecorder {
+	precondition := ""
+	if expectedUpdatedAt != "" {
+		precondition = `"expectedUpdatedAt":"` + expectedUpdatedAt + `",`
+	}
+	return f.doPost(`{` + precondition + `"id":"` + id.String() + `","name":"` + name + `","designFile":{"id":"` + id.String() +
+		`","name":"` + name + `","schemaVersion":"designs.meshery.io/v1beta1","version":"0.0.3","components":[],"relationships":[]}}`)
+}
+
+// savedUpdatedAt reads updatedAt from a save response as the text a client gets.
+func savedUpdatedAt(t *testing.T, rec *httptest.ResponseRecorder) string {
+	t.Helper()
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+	var saved []struct {
+		UpdatedAt string `json:"updatedAt"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &saved); err != nil || len(saved) != 1 || saved[0].UpdatedAt == "" {
+		t.Fatalf("no updatedAt in the save response %s: %v", rec.Body.String(), err)
+	}
+	return saved[0].UpdatedAt
+}
+
+func assertDesignChanged(t *testing.T, rec *httptest.ResponseRecorder) {
+	t.Helper()
+	if rec.Code != http.StatusPreconditionFailed {
+		t.Fatalf("status = %d, want 412, body = %s", rec.Code, rec.Body.String())
+	}
+	var resp struct {
+		Error string `json:"error"`
+		Code  string `json:"code"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("decode %s: %v", rec.Body.String(), err)
+	}
+	if resp.Code != models.ErrDesignChangedCode || resp.Error == "" {
+		t.Errorf("error/code = %q/%q, want a message with %s", resp.Error, resp.Code, models.ErrDesignChangedCode)
+	}
+}
+
+// Two tabs load the same design. After the first one saves, a save from the
+// second is refused, also when it only changes the visibility, and the first
+// tab's work stays as it was stored.
+func TestHandlePatternPOST_OlderCopyDoesNotOverwrite(t *testing.T) {
+	f := newPatternPOSTFixture(t)
+	id := uuid.Must(uuid.NewV4())
+	f.seed(t, id)
+	loaded := savedUpdatedAt(t, f.saveDesignFrom(id, "", "loaded-by-both"))
+	savedUpdatedAt(t, f.saveDesignFrom(id, loaded, "first-tab"))
+	stored := f.load(t, id)
+
+	assertDesignChanged(t, f.saveDesignFrom(id, loaded, "second-tab"))
+	assertDesignChanged(t, f.doPost(`{"id":"`+id.String()+`","name":"first-tab","visibility":"public","expectedUpdatedAt":"`+loaded+`"}`))
+
+	got := f.load(t, id)
+	if got.PatternFile != stored.PatternFile || got.Name != stored.Name || got.Visibility != stored.Visibility {
+		t.Errorf("stored design = %q/%q/%q, want it unchanged from %q/%q/%q",
+			got.Name, got.Visibility, got.PatternFile, stored.Name, stored.Visibility, stored.PatternFile)
+	}
+	if !got.UpdatedAt.Equal(*stored.UpdatedAt) {
+		t.Errorf("updated_at = %v, want %v after a refused save", got.UpdatedAt, stored.UpdatedAt)
+	}
+}
+
+// An editor that stays open takes updatedAt from each response, so its own
+// saves are never refused.
+func TestHandlePatternPOST_RepeatedSavesFromOneEditor(t *testing.T) {
+	f := newPatternPOSTFixture(t)
+	id := uuid.Must(uuid.NewV4())
+	f.seed(t, id)
+
+	at := savedUpdatedAt(t, f.saveDesignFrom(id, "", "start"))
+	for _, name := range []string{"one", "two", "three"} {
+		at = savedUpdatedAt(t, f.saveDesignFrom(id, at, name))
+		if got := f.load(t, id).Name; got != name {
+			t.Errorf("stored name = %q, want %q", got, name)
+		}
+	}
+}
+
+// mesheryctl and older clients send no expectedUpdatedAt and keep saving.
+func TestHandlePatternPOST_WithoutExpectedUpdatedAtStillSaves(t *testing.T) {
+	f := newPatternPOSTFixture(t)
+	id := uuid.Must(uuid.NewV4())
+	f.seed(t, id)
+	for _, name := range []string{"one", "two"} {
+		savedUpdatedAt(t, f.saveDesignFrom(id, "", name))
+	}
+	if got := f.load(t, id).Name; got != "two" {
+		t.Errorf("stored name = %q, want two", got)
+	}
+}
+
+// A design deleted since it was opened is not created again by a save that
+// expects it to exist.
+func TestHandlePatternPOST_ExpectedDesignWasDeleted(t *testing.T) {
+	f := newPatternPOSTFixture(t)
+	id := uuid.Must(uuid.NewV4())
+	f.seed(t, id)
+	loaded := savedUpdatedAt(t, f.saveDesignFrom(id, "", "loaded"))
+	if err := f.db.Delete(&models.MesheryPattern{}, "id = ?", id).Error; err != nil {
+		t.Fatalf("delete: %v", err)
+	}
+
+	assertDesignChanged(t, f.saveDesignFrom(id, loaded, "after-delete"))
+	var count int64
+	if err := f.db.Model(&models.MesheryPattern{}).Count(&count).Error; err != nil {
+		t.Fatal(err)
+	}
+	if count != 0 {
+		t.Errorf("rows = %d, want the deleted design to stay deleted", count)
+	}
+}
+
+func TestHandlePatternPOST_InvalidExpectedUpdatedAt(t *testing.T) {
+	f := newPatternPOSTFixture(t)
+	id := uuid.Must(uuid.NewV4())
+	f.seed(t, id)
+	if rec := f.saveDesignFrom(id, "yesterday", "renamed"); rec.Code != http.StatusBadRequest {
+		t.Errorf("status = %d, want 400, body = %s", rec.Code, rec.Body.String())
+	}
+	if got := f.load(t, id).Name; got != "demo" {
+		t.Errorf("stored name = %q, want demo", got)
+	}
+}
+
 func TestHandlePatternPOST_RejectsPublishedVisibility(t *testing.T) {
 	for _, tc := range []struct {
 		name string

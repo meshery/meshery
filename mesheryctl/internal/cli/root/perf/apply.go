@@ -417,7 +417,7 @@ mesheryctl perf apply meshery-profile-new --url "https://google.com" --header "A
 		}
 		utils.Log.Debug(string(data))
 
-		hasSuccess, errMsgs := parseLoadTestEvents(data)
+		hasSuccess, retCodes, errMsgs := parseLoadTestEvents(data)
 		if len(errMsgs) > 0 {
 			return utils.ErrMesheryServerInternalError(fmt.Errorf("%s", strings.Join(errMsgs, "; ")))
 		}
@@ -426,6 +426,9 @@ mesheryctl perf apply meshery-profile-new --url "https://google.com" --header "A
 		}
 
 		utils.Log.Info("Test Completed!")
+		if failed, total := countFailedRequests(retCodes); failed > 0 {
+			utils.Log.Warnf("%d of %d requests failed (%s)", failed, total, formatStatusCodes(retCodes))
+		}
 		return nil
 	},
 }
@@ -433,9 +436,16 @@ mesheryctl perf apply meshery-profile-new --url "https://google.com" --header "A
 type loadTestSSEEvent struct {
 	Status  servermodels.LoadTestStatus `json:"status"`
 	Message string                      `json:"message"`
+	Result  struct {
+		RunnerResults struct {
+			RetCodes map[string]int64 `json:"RetCodes"`
+		} `json:"runnerResults"`
+	} `json:"result"`
 }
 
-func parseLoadTestEvents(data []byte) (hasSuccess bool, errMsgs []string) {
+// parseLoadTestEvents reads the server-sent events of a test run. retCodes are
+// the status counts of the finished test, nil when the server sent none.
+func parseLoadTestEvents(data []byte) (hasSuccess bool, retCodes map[string]int64, errMsgs []string) {
 	for _, rawLine := range strings.Split(string(data), "\n") {
 		line := strings.TrimSpace(rawLine)
 		payload, ok := strings.CutPrefix(line, "data:")
@@ -456,6 +466,10 @@ func parseLoadTestEvents(data []byte) (hasSuccess bool, errMsgs []string) {
 		switch event.Status {
 		case servermodels.LoadTestSuccess:
 			hasSuccess = true
+			// A later success event without counts must not hide the ones already seen.
+			if codes := event.Result.RunnerResults.RetCodes; len(codes) > 0 {
+				retCodes = codes
+			}
 		case servermodels.LoadTestError:
 			msg := strings.TrimSpace(event.Message)
 			if msg == "" {
@@ -464,7 +478,7 @@ func parseLoadTestEvents(data []byte) (hasSuccess bool, errMsgs []string) {
 			errMsgs = append(errMsgs, msg)
 		}
 	}
-	return hasSuccess, errMsgs
+	return hasSuccess, retCodes, errMsgs
 }
 
 func init() {

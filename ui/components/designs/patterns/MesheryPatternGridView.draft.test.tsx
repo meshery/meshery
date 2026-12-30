@@ -130,13 +130,15 @@ import MesheryPatternGrid from './MesheryPatternGridView';
 
 const file = (version: string, image: string) => `version: ${version}\nimage: ${image}\n`;
 
+type SavedDesign = { patternFile?: string; updatedAt?: string };
+
 const setup = () => {
-  // Resolves to the file the server stored; undefined means the save failed.
-  const handleSubmit = vi.fn<(payload: unknown) => Promise<string | undefined>>(
+  // Resolves to the design the server stored; undefined means the save failed.
+  const handleSubmit = vi.fn<(payload: unknown) => Promise<SavedDesign | undefined>>(
     async () => undefined,
   );
-  const grid = (patternFile: string) => {
-    const pattern: MesheryPattern = { id: 'd-1', name: 'web', patternFile };
+  const grid = (patternFile: string, updatedAt?: string) => {
+    const pattern: MesheryPattern = { id: 'd-1', name: 'web', patternFile, updatedAt };
     const props = {
       patterns: [pattern],
       handleSubmit,
@@ -145,8 +147,12 @@ const setup = () => {
     } as unknown as MesheryPatternGridProps;
     return <MesheryPatternGrid {...props} />;
   };
-  const view = render(grid(file('0.0.1', 'nginx:1.27')));
-  return { handleSubmit, refresh: (patternFile: string) => view.rerender(grid(patternFile)) };
+  const view = render(grid(file('0.0.1', 'nginx:1.27'), 't1'));
+  return {
+    handleSubmit,
+    refresh: (patternFile: string, updatedAt?: string) =>
+      view.rerender(grid(patternFile, updatedAt)),
+  };
 };
 
 const enterFullscreen = () =>
@@ -169,11 +175,15 @@ const flip = () => {
   });
 };
 const pendingSave = () => {
-  let finish: (storedFile?: string) => void = () => {};
-  const result = new Promise<string | undefined>((resolve) => {
+  let finish: (saved?: SavedDesign) => void = () => {};
+  const result = new Promise<SavedDesign | undefined>((resolve) => {
     finish = resolve;
   });
-  return { result, finish: (storedFile?: string) => act(async () => finish(storedFile)) };
+  return {
+    result,
+    finish: (patternFile?: string) =>
+      act(async () => finish(patternFile ? { patternFile } : undefined)),
+  };
 };
 
 describe('MesheryPatternGrid unsaved edits', () => {
@@ -219,7 +229,7 @@ describe('MesheryPatternGrid unsaved edits', () => {
     const { handleSubmit, refresh } = setup();
     const stored = file('0.0.2', 'nginx:1.28');
     const second = file('0.0.1', 'nginx:1.29');
-    handleSubmit.mockResolvedValueOnce(stored);
+    handleSubmit.mockResolvedValueOnce({ patternFile: stored });
 
     enterFullscreen();
     type(file('0.0.1', 'nginx:1.28'));
@@ -235,7 +245,7 @@ describe('MesheryPatternGrid unsaved edits', () => {
   it('takes the refreshed design once the edit is saved', async () => {
     const { handleSubmit, refresh } = setup();
     const stored = file('0.0.2', 'nginx:1.28');
-    handleSubmit.mockResolvedValueOnce(stored);
+    handleSubmit.mockResolvedValueOnce({ patternFile: stored });
 
     enterFullscreen();
     type(file('0.0.1', 'nginx:1.28'));
@@ -326,7 +336,9 @@ describe('MesheryPatternGrid unsaved edits', () => {
     const second = pendingSave();
     const edited = file('0.0.1', 'nginx:1.28');
     const storedFirst = file('0.0.2', 'nginx:1.28');
-    handleSubmit.mockResolvedValueOnce(storedFirst).mockReturnValueOnce(second.result);
+    handleSubmit
+      .mockResolvedValueOnce({ patternFile: storedFirst })
+      .mockReturnValueOnce(second.result);
 
     enterFullscreen();
     type(edited);
@@ -339,6 +351,36 @@ describe('MesheryPatternGrid unsaved edits', () => {
     refresh(file('0.0.2', 'nginx:1.29'));
 
     expect(editor()).toHaveValue(edited);
+  });
+
+  it('sends the time of the copy the edit started from, not of a later refresh', async () => {
+    const { handleSubmit, refresh } = setup();
+    const edited = file('0.0.1', 'nginx:1.28');
+
+    enterFullscreen();
+    type(edited);
+    refresh(file('0.0.2', 'nginx:1.20'), 't2');
+    await save();
+
+    expect(handleSubmit).toHaveBeenLastCalledWith(
+      expect.objectContaining({ data: edited, expectedUpdatedAt: 't1' }),
+    );
+    expect(editor()).toHaveValue(edited);
+  });
+
+  it('saves twice in a row from the same card', async () => {
+    const { handleSubmit } = setup();
+    handleSubmit.mockResolvedValueOnce({ patternFile: 'stored', updatedAt: 't2' });
+
+    enterFullscreen();
+    type(file('0.0.1', 'nginx:1.28'));
+    await save();
+    type(file('0.0.1', 'nginx:1.29'));
+    await save();
+
+    expect(handleSubmit).toHaveBeenLastCalledWith(
+      expect.objectContaining({ expectedUpdatedAt: 't2' }),
+    );
   });
 
   it('saves the refreshed design when nothing was edited', async () => {
