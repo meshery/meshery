@@ -16,7 +16,6 @@ import (
 	"github.com/meshery/meshery/server/models/connections"
 	"github.com/meshery/meshkit/models/events"
 	"github.com/meshery/schemas/models/core"
-	controllersconfig "github.com/meshery/schemas/models/v1alpha1/controllers_config"
 	schemasConnection "github.com/meshery/schemas/models/v1beta3/connection"
 )
 
@@ -222,7 +221,7 @@ func (h *Handler) setMeshsyncDeploymentModeAction(
 	// operation's shared OperationID without overwriting each other.
 	failureBuilder := *eventBuilder
 	go func() {
-		reconciled, rerr := h.reconcileMeshsyncDeploymentMode(detachedCtx, connectionID, newMode, merged, userID, provider)
+		outcome, rerr := h.reconcileMeshsyncDeploymentMode(detachedCtx, connectionID, newMode, token, userID, provider)
 		if rerr != nil {
 			h.log.Error(rerr)
 			event := failureBuilder.WithSeverity(events.Error).
@@ -232,10 +231,14 @@ func (h *Handler) setMeshsyncDeploymentModeAction(
 			return
 		}
 
+		if outcome == modeReconcileSuperseded {
+			return
+		}
+
 		// A disconnected or untracked connection is a successful skip, not a
 		// completed redeploy. The response only says that the mode was saved, so
 		// tell the user that the cluster still runs in the old one.
-		if !reconciled {
+		if outcome == modeReconcileDeferred {
 			event := eventBuilder.WithSeverity(events.Informational).
 				WithDescription(fmt.Sprintf("MeshSync deployment mode saved as '%s' for connection %s. It will be applied when Meshery Server next connects to the cluster.", newMode, updated.Name)).
 				WithMetadata(map[string]any{"connectionId": connectionID}).Build()
@@ -398,28 +401,40 @@ func (h *Handler) flushMeshsyncAction(
 	writeJSONMessage(w, existing, http.StatusOK)
 }
 
+// modeReconcileOutcome tells what became of a deployment mode switch that did not
+// fail.
+type modeReconcileOutcome int
+
+const (
+	// modeReconcileDeferred: not connected or not tracked, applies on next connect.
+	modeReconcileDeferred modeReconcileOutcome = iota
+	// modeReconcileSuperseded: a newer save changed the mode again.
+	modeReconcileSuperseded
+	// modeReconcileDone: MeshSync runs in the new mode.
+	modeReconcileDone
+)
+
 // reconcileMeshsyncDeploymentMode drives the FSM's controller helper to tear
 // down the previous MeshSync setup and (re)deploy it for newMode. Teardown
 // never uninstalls the cluster-scoped Meshery Operator. It reads the live
-// machine context, and skips reconciliation, returning (false, nil) instead of
-// reporting completion, when the connection's FSM is not in the tracker (as
-// after a server restart) or, via WithConnectedK8sContext, when the connection
-// is disconnected. Safe to run in a detached goroutine.
+// machine context, and skips reconciliation, returning modeReconcileDeferred
+// instead of reporting completion, when the connection's FSM is not in the
+// tracker (as after a server restart) or, via WithConnectedK8sContext, when the
+// connection is disconnected. Safe to run in a detached goroutine.
 //
-// merged is the connection's resolved (layered) controllers configuration. It
-// is stashed on the helper before the handlers are re-attached because the
-// operator controller handler is constructed with the Helm chart version that
-// document resolves to (`operator.version`). Pass nil only when the intended
-// configuration is genuinely unknown.
-func (h *Handler) reconcileMeshsyncDeploymentMode(ctx context.Context, connectionID core.Uuid, newMode connections.MeshsyncDeploymentMode, merged *controllersconfig.MesheryControllersConfig, userID core.Uuid, provider models.Provider) (bool, error) {
+// newMode has to be saved on the connection before the call. The configuration
+// is read from the connection when the switch has its turn, so a save that landed
+// after the mode was saved is included. If that newer save changed the mode as
+// well, this switch does nothing and returns modeReconcileSuperseded.
+func (h *Handler) reconcileMeshsyncDeploymentMode(ctx context.Context, connectionID core.Uuid, newMode connections.MeshsyncDeploymentMode, token string, userID core.Uuid, provider models.Provider) (modeReconcileOutcome, error) {
 	if h.SystemID == nil {
-		return false, ErrMeshsyncReconcile("system id is not configured")
+		return modeReconcileDeferred, ErrMeshsyncReconcile("system id is not configured")
 	}
 	mesheryInstanceID := *h.SystemID
 
 	tracker := h.ConnectionToStateMachineInstanceTracker
 	if tracker == nil {
-		return false, ErrMeshsyncReconcile("state machine instance tracker is nil")
+		return modeReconcileDeferred, ErrMeshsyncReconcile("state machine instance tracker is nil")
 	}
 	machine, ok := tracker.Get(connectionID)
 	if !ok || machine == nil {
@@ -427,24 +442,36 @@ func (h *Handler) reconcileMeshsyncDeploymentMode(ctx context.Context, connectio
 		// The mode is already saved, and ConnectAction deploys it once the
 		// connection is picked up again, as for a disconnected connection.
 		h.log.Debugf("controllers config: connection %s is not tracked yet; MeshSync deployment mode applies on next connect", connectionID)
-		return false, nil
+		return modeReconcileDeferred, nil
 	}
 	machineCtx, err := kubernetes.GetMachineCtx(machine.GetContext(), nil)
 	if err != nil {
-		return false, ErrMeshsyncReconcile(err.Error())
+		return modeReconcileDeferred, ErrMeshsyncReconcile(err.Error())
 	}
 	if machineCtx == nil || machineCtx.MesheryCtrlsHelper == nil {
-		return false, ErrMeshsyncReconcile(fmt.Sprintf("machine context or controllers helper is nil for connection %s", connectionID))
+		return modeReconcileDeferred, ErrMeshsyncReconcile(fmt.Sprintf("machine context or controllers helper is nil for connection %s", connectionID))
 	}
 
 	// A retry left from the previous mode must not write to the cluster anymore.
 	machineCtx.StopControllersConfigRetry()
 
 	ctrlHelper := machineCtx.MesheryCtrlsHelper
-	var connected bool
+	var connected, superseded bool
 	// Wait for an embedded restart that is in flight. It has already read the
 	// mode, so it would otherwise apply the older settings after this switch.
 	machineCtx.RunEmbeddedRestart(func() {
+		if machineCtx.IsDisconnected() {
+			return
+		}
+		saved, savedMode, readErr := h.savedControllersConfig(provider, token, connectionID, ctrlHelper)
+		if readErr != nil {
+			err = readErr
+			return
+		}
+		if savedMode != newMode {
+			superseded = true
+			return
+		}
 		connected, err = machineCtx.WithConnectedK8sContext(func(k8sCtx models.K8sContext) error {
 			// Tear down the previous MeshSync setup and deploy it for the new mode.
 			// Meshery Operator stays installed: it is cluster-scoped, and switching this
@@ -453,19 +480,24 @@ func (h *Handler) reconcileMeshsyncDeploymentMode(ctx context.Context, connectio
 			// constructs the operator controller handler with the Helm chart version
 			// it resolves to (operator.version).
 			reconcileCtx := models.WithLifecycleContext(ctx, machineCtx.LifecycleContext())
-			ctrlHelper.ReconcileDeploymentMode(reconcileCtx, machineCtx.OperatorTracker, k8sCtx, merged, newMode, userID, mesheryInstanceID, provider)
+			ctrlHelper.ReconcileDeploymentMode(reconcileCtx, machineCtx.OperatorTracker, k8sCtx, saved, newMode, userID, mesheryInstanceID, provider)
 			return nil
 		})
 	})
 	if err != nil {
-		return false, ErrMeshsyncReconcile(err.Error())
+		return modeReconcileDeferred, ErrMeshsyncReconcile(err.Error())
+	}
+	if superseded {
+		// The save that changed the mode again runs its own switch and reports it.
+		h.log.Debugf("controllers config: skipped switching connection %s to %s MeshSync, a newer save changed the mode again", connectionID, newMode)
+		return modeReconcileSuperseded, nil
 	}
 	if !connected {
 		h.log.Debugf("controllers config: skipped MeshSync deployment mode reconciliation for disconnected connection %s; configuration applies on next connect", connectionID)
-		return false, nil
+		return modeReconcileDeferred, nil
 	}
 
-	return true, nil
+	return modeReconcileDone, nil
 }
 
 // flushMeshSyncForContext flushes cached MeshSync resources for the given

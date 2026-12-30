@@ -694,7 +694,10 @@ would send one event per disconnected connection. Embedded restarts for one
 connection run one after another (`MachineCtx.RunEmbeddedRestart`), and each reads
 the saved settings when its turn comes, so a request that was held up cannot put
 older discovery filters back. If they can't be read, MeshSync keeps running as it
-is and an error event is sent. Operator-mode `MachineCtx.ApplyControllersConfig` runs
+is and an error event is sent. A mode switch takes its turn there too and reads the
+saved settings the same way, so it includes a save that landed after the mode was
+saved. If a newer save changed the mode again, the switch does nothing and sends no
+event, because that save runs its own switch. Operator-mode `MachineCtx.ApplyControllersConfig` runs
 outside that lifecycle lock because it can take up to two minutes; the
 two-minute limit covers only the cluster write. It starts after the apply has
 had its turn, read the saved settings, prepared the cluster and stopped the old

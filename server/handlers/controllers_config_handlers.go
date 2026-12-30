@@ -190,8 +190,8 @@ func (h *Handler) UpdateConnectionControllersConfig(w http.ResponseWriter, req *
 	// Persist the requested mode before reconciling it. Reconciliation may
 	// take time and must never announce a mode change that was not saved.
 	if previousMode != desiredMode.Mode {
-		reconciled, reconcileErr := h.reconcileMeshsyncDeploymentMode(
-			req.Context(), connectionID, desiredMode.Mode, mergedForMode, userID, provider,
+		outcome, reconcileErr := h.reconcileMeshsyncDeploymentMode(
+			req.Context(), connectionID, desiredMode.Mode, token, userID, provider,
 		)
 		if reconcileErr != nil {
 			h.log.Error(reconcileErr)
@@ -202,7 +202,8 @@ func (h *Handler) UpdateConnectionControllersConfig(w http.ResponseWriter, req *
 			writeMeshkitError(w, reconcileErr, http.StatusInternalServerError)
 			return
 		}
-		if reconciled {
+		switch outcome {
+		case modeReconcileDone:
 			event := newEvent().WithSeverity(events.Informational).
 				WithDescription("MeshSync deployment mode changed and reconciled as part of the controllers configuration update.").
 				WithMetadata(map[string]interface{}{
@@ -211,7 +212,7 @@ func (h *Handler) UpdateConnectionControllersConfig(w http.ResponseWriter, req *
 					"connectionId":              connectionID,
 				}).Build()
 			h.persistAndPublish(provider, token, userID, event)
-		} else {
+		case modeReconcileDeferred:
 			h.log.Debugf("controllers config: persisted MeshSync deployment mode for connection %s, which is disconnected or not tracked yet; reconciliation deferred until next connect", connectionID)
 		}
 	}
@@ -409,7 +410,8 @@ func (h *Handler) applyControllersConfigToConnection(
 			return false
 		}
 		if leftEmbedded {
-			// The save that changed the mode applies its own settings.
+			// The mode switch that is in progress reads the saved settings when it
+			// has its turn, so it applies this save too.
 			h.log.Debugf("controllers config: skipped embedded MeshSync restart for connection %s, which left embedded mode", connectionID)
 			return false
 		}
@@ -635,13 +637,16 @@ func (h *Handler) reconcileInheritedDeploymentMode(
 		return
 	}
 
-	reconciled, err := h.reconcileMeshsyncDeploymentMode(context.Background(), connection.ID, desired.Mode, merged, userID, provider)
+	outcome, err := h.reconcileMeshsyncDeploymentMode(context.Background(), connection.ID, desired.Mode, token, userID, provider)
 	if err != nil {
 		h.log.Error(err)
 		h.emitControllersConfigApplyEvent(newEvent, provider, token, userID, events.Error, "Failed to redeploy MeshSync for the deployment mode inherited from the server-wide default.", map[string]interface{}{"error": err, "connectionId": connection.ID})
 		return
 	}
-	if !reconciled {
+	if outcome == modeReconcileSuperseded {
+		return
+	}
+	if outcome == modeReconcileDeferred {
 		h.log.Debugf("controllers config: persisted inherited MeshSync deployment mode for connection %s, which is disconnected or not tracked yet; reconciliation deferred until next connect", connection.ID)
 		return
 	}

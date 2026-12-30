@@ -26,6 +26,7 @@ import (
 	libmeshsync "github.com/meshery/meshsync/pkg/lib/meshsync"
 	"github.com/meshery/schemas/models/core"
 	controllersconfig "github.com/meshery/schemas/models/v1alpha1/controllers_config"
+	schemasConnection "github.com/meshery/schemas/models/v1beta3/connection"
 	"gorm.io/driver/sqlite"
 	"gorm.io/gorm"
 )
@@ -1092,11 +1093,12 @@ func TestApplyControllersConfigToConnection_ModeSwitchWaitsForEmbeddedRestart(t 
 
 	switched := make(chan struct{})
 	held := &heldReadProvider{lockedEventsProvider: s.provider, afterRead: func() {
+		s.provider.stored[s.connID].Metadata = core.Map{connections.MeshsyncDeploymentModeMetadataKey: string(connections.MeshsyncDeploymentModeOperator)}
 		go func() {
 			defer close(switched)
-			reconciled, err := s.handler.reconcileMeshsyncDeploymentMode(context.Background(), s.connID, connections.MeshsyncDeploymentModeOperator, &controllersconfig.MesheryControllersConfig{}, s.userID, s.provider)
-			if err != nil || !reconciled {
-				t.Errorf("mode switch: reconciled = %v, err = %v", reconciled, err)
+			outcome, err := s.handler.reconcileMeshsyncDeploymentMode(context.Background(), s.connID, connections.MeshsyncDeploymentModeOperator, "test-token", s.userID, s.provider)
+			if err != nil || outcome != modeReconcileDone {
+				t.Errorf("mode switch: outcome = %v, err = %v", outcome, err)
 			}
 		}()
 		waitForBlockedEmbeddedRestart(t, switched)
@@ -1111,6 +1113,104 @@ func TestApplyControllersConfigToConnection_ModeSwitchWaitsForEmbeddedRestart(t 
 	if mode := s.ctrlHelper.GetMeshsyncDeploymentMode(); mode != connections.MeshsyncDeploymentModeOperator {
 		t.Errorf("mode = %q, want operator", mode)
 	}
+}
+
+// A save can land after a switch to embedded mode was saved and before the switch
+// runs. That save finds MeshSync still in operator mode and leaves its settings to
+// the switch, so the switch has to use what is saved when its turn comes.
+func TestModeSwitchUsesWhatIsSavedWhenItRuns(t *testing.T) {
+	const toEmbedded = `{"operator":{"deploymentMode":"embedded"},"meshsync":{"outputNamespaces":["team-a"]}}`
+	embedded := schemasConnection.ConnectionActionRequestMode(connections.MeshsyncDeploymentModeEmbedded)
+	switches := map[string]func(*trackedControllersConfigTestSetup, models.Provider) int{
+		"controllers config PUT": func(s *trackedControllersConfigTestSetup, p models.Provider) int {
+			return putConnectionConfig(s.handler, p, s.connID.String(), toEmbedded).Code
+		},
+		"setMeshsyncMode action": func(s *trackedControllersConfigTestSetup, p models.Provider) int {
+			rec := httptest.NewRecorder()
+			s.handler.setMeshsyncDeploymentModeAction(rec, withToken(httptest.NewRequest(http.MethodPost, "/", nil)), s.connID, schemasConnection.ConnectionActionRequest{Mode: &embedded}, testUser(), p)
+			return rec.Code
+		},
+	}
+	for name, switchMode := range switches {
+		t.Run(name, func(t *testing.T) {
+			s := newTrackedControllersConfigTestSetup(t, connections.MeshsyncDeploymentModeOperator)
+			started := savedNamespacesRunner(s)
+			provider := &heldSaveProvider{lockedEventsProvider: s.provider, afterSave: func() {
+				rec := putConnectionConfig(s.handler, s.provider, s.connID.String(), strings.ReplaceAll(toEmbedded, "team-a", "team-b"))
+				if rec.Code != http.StatusOK {
+					t.Errorf("newer save: status = %d: %s", rec.Code, rec.Body.String())
+				}
+			}}
+			if code := switchMode(s, provider); code != http.StatusOK {
+				t.Fatalf("status = %d, want 200", code)
+			}
+			select {
+			case namespaces := <-started:
+				if len(namespaces) != 1 || namespaces[0] != "team-b" {
+					t.Fatalf("embedded MeshSync started with namespaces %v, want the saved team-b", namespaces)
+				}
+			case <-time.After(5 * time.Second):
+				t.Fatal("embedded MeshSync was not started")
+			}
+		})
+	}
+}
+
+// A switch must not report success when a newer save changed the mode again, or
+// when the saved settings can't be read.
+func TestModeSwitchDoesNotReportSuccessWhenItDidNotRun(t *testing.T) {
+	for _, tt := range []struct {
+		name       string
+		afterSave  func(*trackedControllersConfigTestSetup)
+		wantStatus int
+		wantErrors int
+	}{
+		{
+			name: "newer save went back to operator mode",
+			afterSave: func(s *trackedControllersConfigTestSetup) {
+				s.provider.stored[s.connID].Metadata = core.Map{connections.MeshsyncDeploymentModeMetadataKey: string(connections.MeshsyncDeploymentModeOperator)}
+			},
+			wantStatus: http.StatusOK,
+		},
+		{
+			name:       "connection can't be read",
+			afterSave:  func(s *trackedControllersConfigTestSetup) { delete(s.provider.stored, s.connID) },
+			wantStatus: http.StatusInternalServerError,
+			wantErrors: 1,
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			s := newTrackedControllersConfigTestSetup(t, connections.MeshsyncDeploymentModeOperator)
+			provider := &heldSaveProvider{lockedEventsProvider: s.provider, afterSave: func() { tt.afterSave(s) }}
+
+			rec := putConnectionConfig(s.handler, provider, s.connID.String(), `{"operator":{"deploymentMode":"embedded"}}`)
+			if rec.Code != tt.wantStatus {
+				t.Errorf("status = %d, want %d: %s", rec.Code, tt.wantStatus, rec.Body.String())
+			}
+			persisted := s.provider.snapshot()
+			if len(persisted) != tt.wantErrors || (tt.wantErrors == 1 && persisted[0].Severity != events.Error) {
+				t.Errorf("events = %+v, want %d error events and nothing else", persisted, tt.wantErrors)
+			}
+			if mode := s.ctrlHelper.GetMeshsyncDeploymentMode(); mode != connections.MeshsyncDeploymentModeOperator {
+				t.Errorf("mode = %q, want operator", mode)
+			}
+			if s.ctrlHelper.GetMeshSyncDataHandlersForEachContext() != nil {
+				t.Error("embedded MeshSync was started")
+			}
+		})
+	}
+}
+
+// heldSaveProvider runs afterSave once a connection has been saved.
+type heldSaveProvider struct {
+	*lockedEventsProvider
+	afterSave func()
+}
+
+func (p *heldSaveProvider) UpdateConnectionById(token string, payload *connections.ConnectionPayload, id string) (*connections.Connection, error) {
+	connection, err := p.lockedEventsProvider.UpdateConnectionById(token, payload, id)
+	p.afterSave()
+	return connection, err
 }
 
 // waitForBlockedEmbeddedRestart returns once another goroutine waits for its turn
@@ -1441,18 +1541,18 @@ func TestModeReconciliation_DisconnectedDoesNotAttachMeshsyncHandler(t *testing.
 		s := newTrackedControllersConfigTestSetup(t, connections.MeshsyncDeploymentModeOperator)
 		s.machineCtx.SetDisconnected(true)
 
-		reconciled, err := s.handler.reconcileMeshsyncDeploymentMode(
+		outcome, err := s.handler.reconcileMeshsyncDeploymentMode(
 			context.Background(),
 			s.connID,
 			connections.MeshsyncDeploymentModeEmbedded,
-			&controllersconfig.MesheryControllersConfig{},
+			"test-token",
 			s.userID,
 			s.provider,
 		)
 		if err != nil {
 			t.Fatalf("unexpected error for disconnected mode reconcile: %v", err)
 		}
-		if reconciled {
+		if outcome != modeReconcileDeferred {
 			t.Fatal("expected disconnected mode reconciliation to be skipped")
 		}
 
@@ -1516,6 +1616,7 @@ func TestModeReconciliation_DisconnectedDoesNotAttachMeshsyncHandler(t *testing.
 	t.Run("concurrent disconnect during mode reconciliation", func(t *testing.T) {
 		for i := 0; i < 20; i++ {
 			s := newTrackedControllersConfigTestSetup(t, connections.MeshsyncDeploymentModeOperator)
+			s.provider.stored[s.connID].Metadata[connections.MeshsyncDeploymentModeMetadataKey] = string(connections.MeshsyncDeploymentModeEmbedded)
 
 			start := make(chan struct{})
 			var wg sync.WaitGroup
@@ -1528,7 +1629,7 @@ func TestModeReconciliation_DisconnectedDoesNotAttachMeshsyncHandler(t *testing.
 					context.Background(),
 					s.connID,
 					connections.MeshsyncDeploymentModeEmbedded,
-					&controllersconfig.MesheryControllersConfig{},
+					"test-token",
 					s.userID,
 					s.provider,
 				); err != nil {
