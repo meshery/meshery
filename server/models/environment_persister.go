@@ -301,7 +301,8 @@ func (ep *EnvironmentPersister) AddConnectionToEnvironment(environmentID, connec
 	}
 
 	var result environment.EnvironmentConnectionMapping
-	err := ep.DB.Transaction(func(tx *gorm.DB) error {
+	activeWhere := "environment_id = ? AND connection_id = ? AND deleted_at IS NULL"
+	err := withSerializedWriteTransaction(ep.DB, func(tx *gorm.DB) error {
 		var existing environment.EnvironmentConnectionMapping
 		found := tx.Where("environment_id = ? AND connection_id = ?", environmentID, connectionID).
 			Order("CASE WHEN deleted_at IS NULL THEN 0 ELSE 1 END, created_at ASC, id ASC").
@@ -316,22 +317,56 @@ func (ep *EnvironmentPersister) AddConnectionToEnvironment(environmentID, connec
 				return nil
 			}
 			now := time.Now()
-			res := tx.Model(&existing).Updates(map[string]interface{}{
-				"deleted_at": nil,
-				"updated_at": now,
-			})
-			if res.Error != nil {
-				if isUniqueViolation(res.Error) {
-					return tx.Where("environment_id = ? AND connection_id = ? AND deleted_at IS NULL", environmentID, connectionID).
-						First(&result).Error
-				}
-				return ErrDBCreate(res.Error)
+			restore := func() *gorm.DB {
+				return tx.Model(&existing).Updates(map[string]interface{}{
+					"deleted_at": nil,
+					"updated_at": now,
+				})
 			}
-			if res.RowsAffected > 0 {
+			reReadActive := func() error {
+				return tx.Where(activeWhere, environmentID, connectionID).First(&result).Error
+			}
+			markRestored := func(res *gorm.DB) bool {
+				if res.RowsAffected == 0 {
+					return false
+				}
 				existing.DeletedAt = core.NullTime{}
 				existing.UpdatedAt = core.Time(now)
 				result = existing
-				return nil
+				return true
+			}
+
+			// A unique violation aborts the whole PostgreSQL transaction, so
+			// isolate the restore in a savepoint and roll back to it before
+			// reading the winning row. SQLite aborts only the failed statement.
+			if tx.Dialector.Name() == database.POSTGRES {
+				if err := tx.SavePoint("restore_active_mapping").Error; err != nil {
+					return ErrDBCreate(err)
+				}
+				res := restore()
+				if res.Error != nil {
+					if !isUniqueViolation(res.Error) {
+						return ErrDBCreate(res.Error)
+					}
+					if err := tx.RollbackTo("restore_active_mapping").Error; err != nil {
+						return ErrDBCreate(err)
+					}
+					return reReadActive()
+				}
+				if markRestored(res) {
+					return nil
+				}
+			} else {
+				res := restore()
+				if res.Error != nil {
+					if isUniqueViolation(res.Error) {
+						return reReadActive()
+					}
+					return ErrDBCreate(res.Error)
+				}
+				if markRestored(res) {
+					return nil
+				}
 			}
 			// If RowsAffected == 0, the row was deleted concurrently; fall through to create a new mapping.
 		}
@@ -354,7 +389,7 @@ func (ep *EnvironmentPersister) AddConnectionToEnvironment(environmentID, connec
 			return ErrDBCreate(res.Error)
 		}
 		if res.RowsAffected == 0 {
-			if err := tx.Where("environment_id = ? AND connection_id = ? AND deleted_at IS NULL", environmentID, connectionID).
+			if err := tx.Where(activeWhere, environmentID, connectionID).
 				First(&result).Error; err != nil {
 				return ErrDBRead(err)
 			}

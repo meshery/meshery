@@ -330,12 +330,9 @@ func upsertWorkspaceMapping[T any](db *database.Handler, memberCol string, works
 	var result T
 	pairWhere := "workspace_id = ? AND " + memberCol + " = ?"
 	activeWhere := pairWhere + " AND deleted_at IS NULL"
-	err := db.Transaction(func(tx *gorm.DB) error {
+	err := withSerializedWriteTransaction(db, func(tx *gorm.DB) error {
 		var existing T
-		found := tx.Where(pairWhere, workspaceID, memberID).
-			Order("CASE WHEN deleted_at IS NULL THEN 0 ELSE 1 END, created_at ASC, id ASC").
-			Limit(1).
-			Find(&existing)
+		found := tx.Where(activeWhere, workspaceID, memberID).Limit(1).Find(&existing)
 		if found.Error != nil {
 			return ErrDBRead(found.Error)
 		}

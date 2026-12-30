@@ -1,6 +1,7 @@
 package models
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"sync"
@@ -87,6 +88,28 @@ func extractID(t *testing.T, payload []byte) string {
 		t.Fatalf("missing id in mapping json: %s", string(payload))
 	}
 	return id
+}
+
+// newWALWorkspaceMappingDB opens a file-backed WAL database like the production
+// DSN so concurrent Add* calls exercise multiple connections instead of being
+// serialized by a single in-memory connection.
+func newWALWorkspaceMappingDB(t *testing.T) *database.Handler {
+	t.Helper()
+	dsn := fmt.Sprintf("file:%s/mesherydb.sql?cache=private&mode=rwc&_busy_timeout=10000&_journal_mode=WAL", t.TempDir())
+	db, err := database.New(database.Options{Engine: database.SQLITE, Filename: dsn})
+	if err != nil {
+		t.Fatalf("open WAL database: %v", err)
+	}
+	if err := AutoMigrateSystemTables(&db); err != nil {
+		t.Fatalf("AutoMigrateSystemTables: %v", err)
+	}
+	t.Cleanup(func() {
+		sqlDB, err := db.DB.DB()
+		if err == nil {
+			_ = sqlDB.Close()
+		}
+	})
+	return &db
 }
 
 func TestMappingMigrationDeduplicatesKeepingEarliestActiveRow(t *testing.T) {
@@ -195,15 +218,9 @@ func TestMappingPartialUniqueIndexEnforcement(t *testing.T) {
 func TestMappingConcurrentAddReturnsSingleActiveRow(t *testing.T) {
 	for _, tc := range allMappingTableCases() {
 		t.Run(tc.name, func(t *testing.T) {
-			db := newWorkspaceMappingDB(t)
-			sqlDB, err := db.DB.DB()
-			if err != nil {
-				t.Fatalf("get sql.DB: %v", err)
-			}
-			sqlDB.SetMaxOpenConns(1)
-
+			db := newWALWorkspaceMappingDB(t)
 			a, b := mustUUID(t), mustUUID(t)
-			const workers = 8
+			const workers = 16
 			start := make(chan struct{})
 			ids := make([]string, workers)
 			errs := make([]error, workers)
@@ -241,6 +258,125 @@ func TestMappingConcurrentAddReturnsSingleActiveRow(t *testing.T) {
 			}
 			if activeCount != 1 {
 				t.Fatalf("active row count = %d, want 1", activeCount)
+			}
+		})
+	}
+}
+
+// TestMappingAddSurvivesCommittedWriterAfterRead forces a competing writer to
+// commit between Add's initial read and its insert. A deferred SQLite WAL
+// transaction cannot upgrade that stale read snapshot, while a transaction
+// that takes the write lock first never lets the competing writer interleave.
+func TestMappingAddSurvivesCommittedWriterAfterRead(t *testing.T) {
+	for _, tc := range allMappingTableCases() {
+		t.Run(tc.name, func(t *testing.T) {
+			db := newWALWorkspaceMappingDB(t)
+			sqlDB, err := db.DB.DB()
+			if err != nil {
+				t.Fatalf("get sql.DB: %v", err)
+			}
+			a, b := mustUUID(t), mustUUID(t)
+			winnerID := mustUUID(t)
+			callbackFired := false
+
+			err = db.Callback().Create().Before("gorm:create").Register("test:inject_committed_winner_"+tc.name, func(tx *gorm.DB) {
+				if callbackFired || tx.Statement.Table != tc.table {
+					return
+				}
+				callbackFired = true
+				ctx := context.Background()
+				conn, err := sqlDB.Conn(ctx)
+				if err != nil {
+					t.Errorf("competing connection: %v", err)
+					return
+				}
+				defer func() {
+					_, _ = conn.ExecContext(ctx, "PRAGMA busy_timeout = 10000")
+					_ = conn.Close()
+				}()
+				if _, err := conn.ExecContext(ctx, "PRAGMA busy_timeout = 0"); err != nil {
+					t.Errorf("set busy timeout: %v", err)
+					return
+				}
+				if _, err := conn.ExecContext(ctx, "BEGIN IMMEDIATE"); err != nil {
+					return
+				}
+				committed := false
+				defer func() {
+					if !committed {
+						_, _ = conn.ExecContext(ctx, "ROLLBACK")
+					}
+				}()
+				now := time.Now().UTC()
+				insert := fmt.Sprintf("INSERT INTO %s (id, %s, %s, created_at, updated_at, deleted_at) VALUES (?, ?, ?, ?, ?, NULL)", tc.table, tc.colA, tc.colB)
+				if _, err := conn.ExecContext(ctx, insert, winnerID, a, b, now, now); err != nil {
+					t.Errorf("competing insert: %v", err)
+					return
+				}
+				if _, err := conn.ExecContext(ctx, "COMMIT"); err != nil {
+					t.Errorf("competing commit: %v", err)
+					return
+				}
+				committed = true
+			})
+			if err != nil {
+				t.Fatalf("register callback: %v", err)
+			}
+			t.Cleanup(func() {
+				_ = db.Callback().Create().Remove("test:inject_committed_winner_" + tc.name)
+			})
+
+			raw, err := tc.add(db, a, b)
+			if err != nil {
+				t.Fatalf("Add failed after competing commit: %v", err)
+			}
+			if !callbackFired {
+				t.Fatal("expected competing insert callback to run")
+			}
+			if gotID := extractID(t, raw); gotID == "" {
+				t.Fatal("missing returned id")
+			}
+			var activeCount int64
+			if err := db.Table(tc.table).Where(tc.colA+" = ? AND "+tc.colB+" = ? AND deleted_at IS NULL", a, b).Count(&activeCount).Error; err != nil {
+				t.Fatalf("count active rows: %v", err)
+			}
+			if activeCount != 1 {
+				t.Fatalf("active row count = %d, want 1", activeCount)
+			}
+		})
+	}
+}
+
+func TestMappingAddAfterSoftDeleteReturnsActiveMapping(t *testing.T) {
+	for _, tc := range allMappingTableCases() {
+		t.Run(tc.name, func(t *testing.T) {
+			db := newWorkspaceMappingDB(t)
+			a, b := mustUUID(t), mustUUID(t)
+			now := time.Now().UTC()
+			softDelID := mustUUID(t)
+			insert := fmt.Sprintf("INSERT INTO %s (id, %s, %s, created_at, updated_at, deleted_at) VALUES (?, ?, ?, ?, ?, ?)", tc.table, tc.colA, tc.colB)
+			if err := db.Exec(insert, softDelID, a, b, now, now, now).Error; err != nil {
+				t.Fatalf("insert soft-deleted row: %v", err)
+			}
+
+			raw, err := tc.add(db, a, b)
+			if err != nil {
+				t.Fatalf("Add with soft-deleted history: %v", err)
+			}
+			var payload map[string]any
+			if err := json.Unmarshal(raw, &payload); err != nil {
+				t.Fatalf("unmarshal mapping json: %v", err)
+			}
+			if deletedAt, ok := payload["deletedAt"]; !ok || deletedAt != nil {
+				t.Fatalf("returned mapping deletedAt = %v, want null", payload["deletedAt"])
+			}
+
+			var activeIDs []string
+			if err := db.Table(tc.table).Where(tc.colA+" = ? AND "+tc.colB+" = ? AND deleted_at IS NULL", a, b).Pluck("id", &activeIDs).Error; err != nil {
+				t.Fatalf("pluck active ids: %v", err)
+			}
+			if len(activeIDs) != 1 || activeIDs[0] != payload["id"] {
+				t.Fatalf("active ids = %v, want only returned id %v", activeIDs, payload["id"])
 			}
 		})
 	}
