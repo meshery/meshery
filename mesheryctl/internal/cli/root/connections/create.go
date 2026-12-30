@@ -451,8 +451,8 @@ func setContext(configFile string, kctx kubeconfigContext) (string, error) {
 // disconnected) under none of the lists; a context whose id no longer matches
 // what it discovered, for example after a restart, is also in none of them.
 // A registered or connected context can still carry an error, when refreshing
-// its existing connection failed. A single registered or connected entry under
-// another name counts as the chosen context, renamed.
+// its existing connection failed. mesheryctl sends no name override, so the
+// server keeps the chosen context's name.
 func errContextNotImported(response saveK8sContextResponse, cname string) error {
 	// An entry for the chosen name decides first, whichever list it is in: a
 	// server from before selectedContexts imports every context, so another
@@ -476,11 +476,6 @@ func errContextNotImported(response saveK8sContextResponse, cname string) error 
 		if ctx.ImportError != "" {
 			return fmt.Errorf("context %q was not imported: %s", cname, ctx.ImportError)
 		}
-		return nil
-	}
-	// One id was selected, so a single entry under another name is the chosen
-	// context renamed; with several, the chosen one is not among them.
-	if len(imported) == 1 && imported[0].ImportError == "" {
 		return nil
 	}
 	return fmt.Errorf("the server did not report context %q as registered or connected; "+

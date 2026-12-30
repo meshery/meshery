@@ -134,6 +134,11 @@ func TestSetContextFailsWhenNothingIsImported(t *testing.T) {
 			wantErr:  `did not report context "minikube" as registered or connected`,
 		},
 		{
+			name:     "another context imported in its place",
+			response: `{"registeredContexts":[],"connectedContexts":[{"name":"prod","connectionId":"conn-2"}]}`,
+			wantErr:  `did not report context "minikube" as registered or connected`,
+		},
+		{
 			name:     "answer that cannot be read",
 			response: `not json`,
 			wantErr:  `unable to read the server's answer for context "minikube"`,
@@ -159,27 +164,4 @@ func TestSetContextFailsWhenNothingIsImported(t *testing.T) {
 			require.ErrorContains(t, err, tt.wantErr)
 		})
 	}
-}
-
-// TestSetContextAcceptsARenamedContext checks that a context the server
-// registered under another name still counts as imported.
-func TestSetContextAcceptsARenamedContext(t *testing.T) {
-	origTokenFlag := utils.TokenFlag
-	t.Cleanup(func() {
-		utils.StopMockery(t)
-		utils.TokenFlag = origTokenFlag
-	})
-	testContext := utils.InitTestEnvironment(t)
-	utils.TokenFlag = utils.GetToken(t)
-	_ = utils.SetupMeshkitLoggerTesting(t, false)
-
-	kubeconfig := filepath.Join(t.TempDir(), "kubeconfig.yaml")
-	require.NoError(t, os.WriteFile(kubeconfig, []byte("apiVersion: v1\nkind: Config\n"), 0o600))
-	httpmock.RegisterResponder(http.MethodPost, testContext.BaseURL+"/api/system/kubernetes",
-		httpmock.NewStringResponder(http.StatusOK,
-			`{"registeredContexts":[{"name":"minikube-1","connectionId":"conn-1"}],"connectedContexts":[]}`))
-
-	connectionID, err := setContext(kubeconfig, kubeconfigContext{ID: "id-minikube", Name: "minikube"})
-	require.NoError(t, err)
-	require.Empty(t, connectionID)
 }
