@@ -121,6 +121,13 @@ Wait for a fresh list to add or remove panels. Panels stay with the connection.
   data or an error, the affected panels show "Failed to load panel data" inline
   without discarding the other results.
 
+Meshery sends each Prometheus range query, including each query in a batch, as
+a `GET` to `/api/v1/query_range`. Only if Prometheus or its reverse proxy
+returns HTTP 414 (URI Too Long) does Meshery retry once, sending the same
+parameters in a URL-encoded `POST` body within the original query deadline.
+The configured Prometheus endpoint must accept the fallback `POST` directly
+because Meshery stops the retry at any redirect.
+
 Each response from Prometheus is limited to 16 MiB. Larger responses return an
 explicit error instead of partial JSON. If a query exceeds this limit, shorten
 the time range or use more selective label matchers to return fewer series.
