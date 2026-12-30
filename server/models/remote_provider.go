@@ -3457,7 +3457,9 @@ func (l *RemoteProvider) GetMesheryPattern(req *http.Request, patternID string, 
 	resp, err := l.DoRequest(cReq, tokenString)
 	if err != nil {
 		if resp == nil {
-			return nil, ErrUnreachableRemoteProvider(err)
+			// Keep the status and Retry-After DoRequest kept, such as a
+			// failed token refresh's 429.
+			return nil, httputil.PreserveProviderResponseMetadata(ErrUnreachableRemoteProvider(err), err)
 		}
 		err = ErrFetch(err, "design:"+patternID, resp.StatusCode)
 		l.Log.Error(err)
@@ -3574,12 +3576,24 @@ func (l *RemoteProvider) CloneMesheryPattern(req *http.Request, patternID string
 		l.Log.Error(err)
 		return nil, err
 	}
+	// Keep the backend's status on the error, as CloneMesheryFilter does, so
+	// the handler answers a remote 403, 404 or 5xx with that status instead
+	// of 500. A 429 also keeps the backend's Retry-After.
+	withProviderMetadata := func(e error, resp *http.Response) error {
+		e = httputil.WithProviderStatus(e, resp.StatusCode)
+		if resp.StatusCode == http.StatusTooManyRequests {
+			e = httputil.WithProviderRetryAfter(e, resp.Header.Get("Retry-After"))
+		}
+		return e
+	}
 	resp, err := l.DoRequest(cReq, tokenString)
 	if err != nil {
 		if resp == nil {
-			return nil, ErrUnreachableRemoteProvider(err)
+			// DoRequest answers every error with a nil response, so this is
+			// the path a failed token refresh takes: keep its metadata.
+			return nil, httputil.PreserveProviderResponseMetadata(ErrUnreachableRemoteProvider(err), err)
 		}
-		err = ErrClone(err, "design")
+		err = withProviderMetadata(ErrClone(err, "design"), resp)
 		l.Log.Error(err)
 		return nil, err
 	}
@@ -3589,14 +3603,15 @@ func (l *RemoteProvider) CloneMesheryPattern(req *http.Request, patternID string
 	bdr, err := io.ReadAll(resp.Body)
 	if err != nil {
 		l.Log.Error(ErrDataRead(err, "response body"))
-		return nil, err
+		// A truncated error body still has the backend's status and delay.
+		return nil, withProviderMetadata(err, resp)
 	}
 
 	if resp.StatusCode == http.StatusOK {
 		l.Log.Info("design cloned from remote provider")
 		return bdr, nil
 	}
-	err = ErrClone(fmt.Errorf("error while cloning design file with id %s: %s", patternID, bdr), "design")
+	err = withProviderMetadata(ErrClone(fmt.Errorf("error while cloning design file with id %s: %s", patternID, bdr), "design"), resp)
 	l.Log.Error(err)
 	return nil, err
 }
