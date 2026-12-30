@@ -19,6 +19,9 @@ expression, and save it as a panel in your grid.
   [Credential]({{< ref "concepts/logical/credentials.md" >}})
   if your Prometheus requires authentication. See
   [Telemetry prerequisites]({{< ref "guides/telemetry/_index.md" >}}).
+  Use the Prometheus base URL, including any reverse proxy path prefix. Meshery
+  rejects URLs with a query string or fragment, including a trailing `?` or `#`,
+  before Telemetry contacts Prometheus.
 
 ## Open the Metrics view
 
@@ -124,14 +127,22 @@ Wait for a fresh list to add or remove panels. Panels stay with the connection.
 Meshery starts with a `GET` to `/api/v1/query` for instant queries and to
 `/api/v1/query_range` for range queries, including each query in a batch. For
 these queries, HTTP 414 (URI Too Long) from Prometheus or its reverse proxy
-triggers one retry with the same parameters in a URL-encoded `POST` body. Each
-query has up to 30 seconds for both attempts combined. The retry gets only the
-time left after the initial `GET`. The `GET` keeps its usual redirect handling.
-The fallback follows 307 and 308 redirects on the same host and port. An
-HTTP-to-HTTPS upgrade can also switch from the default HTTP port to the default
-HTTPS port on that host. It stops at an HTTPS downgrade or a redirect that
-changes the method. Configure the connection URL with the Prometheus base path
-and omit query strings and fragments.
+triggers one retry with the same parameters in a URL-encoded `POST` body.
+Meshery closes the 414 response without reading its body. Each query has up to
+30 seconds for both attempts combined, including redirects.
+
+The initial `GET` uses standard redirect handling. For the retry, Meshery
+follows 307 and 308 redirects that preserve `POST` and stay on the same host and
+effective port. An omitted port is equivalent to the scheme's default port. An
+HTTP-to-HTTPS upgrade on the same host can also switch from port 80 to port 443.
+Meshery stops the retry if a redirect downgrades HTTPS or the resulting URL
+contains user information.
+
+If the retry fails, Meshery classifies the error based on the `POST` outcome.
+An upstream 401 or 403 still means Prometheus rejected the connection's
+credential. For individual queries, the API response includes the original
+414 in `longDescription`. If Prometheus rejects the query itself, the message
+also includes the 414 alongside Prometheus's explanation.
 
 Each response from Prometheus is limited to 16 MiB. Larger responses return an
 explicit error instead of partial JSON. If a query exceeds this limit, shorten

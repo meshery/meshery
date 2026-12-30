@@ -193,7 +193,8 @@ func followFormRedirect(req *http.Request, via []*http.Request) error {
 }
 
 // do issues a request against the Prometheus API and returns the response body.
-// Non-2xx responses are surfaced as *apiError carrying the status and a trimmed body.
+// A final non-2xx response retains its status in *apiError even if reading the
+// body fails, so callers can still classify the failure.
 func (c *Client) do(ctx context.Context, method, path string, query url.Values) ([]byte, error) {
 	if c.baseURLErr != nil {
 		return nil, c.baseURLErr
