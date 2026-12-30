@@ -14,6 +14,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
+	"time"
 )
 
 func TestQueryRangeResponseSizeLimit(t *testing.T) {
@@ -446,6 +448,69 @@ func TestQueryRangeBatchLongQuery(t *testing.T) {
 	}
 	if shortGET.Load() != 1 || rejectedGET.Load() != 1 || longPOST.Load() != 1 {
 		t.Errorf("upstream requests: short GET=%d, oversized GET=%d, form POST=%d", shortGET.Load(), rejectedGET.Load(), longPOST.Load())
+	}
+}
+
+func TestInstantQueryFormFallback(t *testing.T) {
+	const query = `up{job="a+b&c"}`
+	const response = `{"status":"success","data":{"resultType":"vector","result":[]}}`
+	for _, ts := range []string{"", "123.5"} {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.Method == http.MethodGet {
+				w.WriteHeader(http.StatusRequestURITooLong)
+				return
+			}
+			if r.Method != http.MethodPost || r.URL.Path != "/api/v1/query" || r.URL.RawQuery != "" ||
+				r.PostFormValue("query") != query || r.PostFormValue("time") != ts || r.PostForm.Has("time") != (ts != "") {
+				t.Errorf("unexpected instant query retry: %s %s %v", r.Method, r.URL, r.PostForm)
+			}
+			_, _ = w.Write([]byte(response))
+		}))
+		body, err := New(srv.URL, "", nil).Query(context.Background(), query, ts)
+		srv.Close()
+		if err != nil || string(body) != response {
+			t.Fatalf("time %q: got %s, %v", ts, body, err)
+		}
+	}
+}
+
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+func TestQueryFallbackSharesDeadline(t *testing.T) {
+	for _, path := range []string{instantQueryPath, queryRangePath} {
+		t.Run(path, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				start := time.Now()
+				client := New("http://prometheus.test", "", nil)
+				var methods []string
+				client.httpClient.Transport = roundTripFunc(func(r *http.Request) (*http.Response, error) {
+					methods = append(methods, r.Method)
+					if r.Method == http.MethodGet {
+						time.Sleep(defaultTimeout - time.Second)
+						return &http.Response{StatusCode: http.StatusRequestURITooLong, Body: http.NoBody}, nil
+					}
+					if r.Method != http.MethodPost || r.URL.Path != path || r.PostFormValue("query") != "up" {
+						t.Fatalf("unexpected retry: %s %s %v", r.Method, r.URL, r.PostForm)
+					}
+					if path == instantQueryPath && r.PostFormValue("time") != "123.5" {
+						t.Fatalf("instant evaluation time was lost: %v", r.PostForm)
+					}
+					<-r.Context().Done()
+					return nil, r.Context().Err()
+				})
+				var err error
+				if path == instantQueryPath {
+					_, err = client.Query(context.Background(), "up", "123.5")
+				} else {
+					_, err = client.QueryRange(context.Background(), "up", "0", "1", "1")
+				}
+				if !errors.Is(err, context.DeadlineExceeded) || time.Since(start) != defaultTimeout || !reflect.DeepEqual(methods, []string{"GET", "POST"}) {
+					t.Fatalf("attempts %v finished after %v with %v", methods, time.Since(start), err)
+				}
+			})
+		})
 	}
 }
 

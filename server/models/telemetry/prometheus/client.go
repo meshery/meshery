@@ -23,7 +23,10 @@ import (
 // unreachable instance can never hang a Meshery request indefinitely.
 const defaultTimeout = 30 * time.Second
 
-const queryRangePath = "/api/v1/query_range"
+const (
+	queryRangePath   = "/api/v1/query_range"
+	instantQueryPath = "/api/v1/query"
+)
 
 // ErrResponseTooLarge identifies an upstream response that cannot be returned intact.
 var ErrResponseTooLarge = telemetry.ErrResponseTooLarge
@@ -118,6 +121,13 @@ func (c *Client) do(ctx context.Context, method, path string, query url.Values) 
 	if c.baseURL == "" {
 		return nil, fmt.Errorf("prometheus: empty base URL")
 	}
+	queryGET := method == http.MethodGet && (path == queryRangePath || path == instantQueryPath)
+	if queryGET {
+		// The initial GET and a possible POST share one query deadline.
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, defaultTimeout)
+		defer cancel()
+	}
 	u := c.baseURL + path
 	var form io.Reader
 	if method == http.MethodPost {
@@ -149,7 +159,7 @@ func (c *Client) do(ctx context.Context, method, path string, query url.Values) 
 	if err != nil {
 		return nil, fmt.Errorf("prometheus: request to %s failed: %w", path, err)
 	}
-	if method == http.MethodGet && path == queryRangePath && resp.StatusCode == http.StatusRequestURITooLong {
+	if queryGET && resp.StatusCode == http.StatusRequestURITooLong {
 		_ = resp.Body.Close()
 		return c.do(ctx, http.MethodPost, path, query)
 	}
@@ -216,9 +226,6 @@ func (c *Client) QueryRange(ctx context.Context, query, start, end, step string)
 		"end":   {end},
 		"step":  {step},
 	}
-	// Both attempts share one outbound query deadline.
-	ctx, cancel := context.WithTimeout(ctx, defaultTimeout)
-	defer cancel()
 	return c.do(ctx, http.MethodGet, queryRangePath, params)
 }
 
@@ -229,7 +236,7 @@ func (c *Client) Query(ctx context.Context, query, ts string) ([]byte, error) {
 	if strings.TrimSpace(ts) != "" {
 		params.Set("time", ts)
 	}
-	return c.do(ctx, http.MethodGet, "/api/v1/query", params)
+	return c.do(ctx, http.MethodGet, instantQueryPath, params)
 }
 
 // batchConcurrency bounds how many query_range calls a single batch fans out to
