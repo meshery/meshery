@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -48,7 +49,8 @@ func (p *catalogFailingProvider) CloneMesheryFilter(_ *http.Request, _ string, _
 // publish and unpublish handlers and the filter clone handler answer a failed
 // provider call with the provider's status and Retry-After. The publish and
 // unpublish handlers answered every failure with 500, and the MeshKit error
-// each handler writes keeps only the error text, so a 429 lost its delay.
+// each handler writes keeps only the error text, so a 429 lost its delay. A
+// provider 404 whose body could not be read still answers with a MeshKit error.
 func TestCatalogAndFilterCloneHandlers_KeepProviderStatus(t *testing.T) {
 	log, err := logger.New("test", logger.Options{})
 	if err != nil {
@@ -84,11 +86,13 @@ func TestCatalogAndFilterCloneHandlers_KeepProviderStatus(t *testing.T) {
 		err            error
 		wantStatus     int
 		wantRetryAfter string
+		wantMeshKit    bool
 	}{
-		{"rate limited", httputil.WithProviderRetryAfter(httputil.WithProviderStatus(fmt.Errorf("rate limited"), http.StatusTooManyRequests), "7"), http.StatusTooManyRequests, "7"},
-		{"rate limited without a delay", httputil.WithProviderStatus(fmt.Errorf("rate limited"), http.StatusTooManyRequests), http.StatusTooManyRequests, "1"},
-		{"forbidden", httputil.WithProviderStatus(fmt.Errorf("forbidden"), http.StatusForbidden), http.StatusForbidden, ""},
-		{"no provider status", fmt.Errorf("failed"), http.StatusInternalServerError, ""},
+		{"rate limited", httputil.WithProviderRetryAfter(httputil.WithProviderStatus(fmt.Errorf("rate limited"), http.StatusTooManyRequests), "7"), http.StatusTooManyRequests, "7", false},
+		{"rate limited without a delay", httputil.WithProviderStatus(fmt.Errorf("rate limited"), http.StatusTooManyRequests), http.StatusTooManyRequests, "1", false},
+		{"forbidden", httputil.WithProviderStatus(fmt.Errorf("forbidden"), http.StatusForbidden), http.StatusForbidden, "", false},
+		{"not found with a body cut short", httputil.WithProviderStatus(models.ErrDataRead(fmt.Errorf("unexpected EOF"), "response body"), http.StatusNotFound), http.StatusNotFound, "", true},
+		{"no provider status", fmt.Errorf("failed"), http.StatusInternalServerError, "", false},
 	}
 
 	for _, hc := range handlers {
@@ -115,6 +119,14 @@ func TestCatalogAndFilterCloneHandlers_KeepProviderStatus(t *testing.T) {
 				}
 				if got := rec.Header().Get("Retry-After"); got != tc.wantRetryAfter {
 					t.Errorf("Retry-After = %q, want %q", got, tc.wantRetryAfter)
+				}
+				if tc.wantMeshKit {
+					var body struct {
+						Code string `json:"code"`
+					}
+					if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil || body.Code == "" {
+						t.Errorf("body has no MeshKit code (err: %v, body: %s)", err, rec.Body.String())
+					}
 				}
 			})
 		}

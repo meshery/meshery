@@ -3657,8 +3657,9 @@ func (l *RemoteProvider) PublishCatalogPattern(req *http.Request, publishPattern
 	}()
 	bdr, err := io.ReadAll(resp.Body)
 	if err != nil {
-		l.Log.Error(ErrDataRead(err, "response body"))
-		return nil, withRemoteResponseMetadata(err, resp)
+		readErr := ErrDataRead(err, "response body")
+		l.Log.Error(readErr)
+		return nil, withRemoteResponseMetadata(readErr, resp)
 	}
 
 	if resp.StatusCode == http.StatusOK {
@@ -3711,8 +3712,9 @@ func (l *RemoteProvider) UnPublishCatalogPattern(req *http.Request, publishPatte
 	}()
 	bdr, err := io.ReadAll(resp.Body)
 	if err != nil {
-		l.Log.Error(ErrDataRead(err, "response body"))
-		return nil, withRemoteResponseMetadata(err, resp)
+		readErr := ErrDataRead(err, "response body")
+		l.Log.Error(readErr)
+		return nil, withRemoteResponseMetadata(readErr, resp)
 	}
 
 	if resp.StatusCode == http.StatusOK {
@@ -4179,8 +4181,9 @@ func (l *RemoteProvider) CloneMesheryFilter(req *http.Request, filterID string, 
 	}()
 	bdr, err := io.ReadAll(resp.Body)
 	if err != nil {
-		l.Log.Error(ErrDataRead(err, "response body"))
-		return nil, withRemoteResponseMetadata(err, resp)
+		readErr := ErrDataRead(err, "response body")
+		l.Log.Error(readErr)
+		return nil, withRemoteResponseMetadata(readErr, resp)
 	}
 
 	if resp.StatusCode == http.StatusOK {
@@ -4233,8 +4236,9 @@ func (l *RemoteProvider) PublishCatalogFilter(req *http.Request, publishFilterRe
 	}()
 	bdr, err := io.ReadAll(resp.Body)
 	if err != nil {
-		l.Log.Error(ErrDataRead(err, "response body"))
-		return nil, withRemoteResponseMetadata(err, resp)
+		readErr := ErrDataRead(err, "response body")
+		l.Log.Error(readErr)
+		return nil, withRemoteResponseMetadata(readErr, resp)
 	}
 
 	if resp.StatusCode == http.StatusOK {
@@ -4287,8 +4291,9 @@ func (l *RemoteProvider) UnPublishCatalogFilter(req *http.Request, publishFilter
 	}()
 	bdr, err := io.ReadAll(resp.Body)
 	if err != nil {
-		l.Log.Error(ErrDataRead(err, "response body"))
-		return nil, withRemoteResponseMetadata(err, resp)
+		readErr := ErrDataRead(err, "response body")
+		l.Log.Error(readErr)
+		return nil, withRemoteResponseMetadata(readErr, resp)
 	}
 
 	if resp.StatusCode == http.StatusOK {

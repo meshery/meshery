@@ -1,11 +1,13 @@
 package models
 
 import (
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"testing"
 
 	"github.com/meshery/meshery/server/models/httputil"
+	"github.com/meshery/meshkit/errors"
 	"golang.org/x/oauth2"
 )
 
@@ -14,7 +16,9 @@ import (
 // status and a 429's Retry-After on every error path that has them: a non-200
 // response, a non-200 response whose body is cut short, and a failed token
 // refresh (DoRequest returns a nil response for it). Without them the handlers
-// answered 500, or the default delay of 1 for a 429.
+// answered 500, or the default delay of 1 for a 429. A body that is cut short
+// returns ErrDataRead, so the 404 branch of the filter clone handler still
+// answers with a MeshKit error, and a 200 cut short still answers 500.
 func TestRemoteProviderCatalogAndFilterCloneKeepProviderMetadata(t *testing.T) {
 	calls := []struct {
 		name string
@@ -48,6 +52,7 @@ func TestRemoteProviderCatalogAndFilterCloneKeepProviderMetadata(t *testing.T) {
 		token      func(*testing.T) string
 		wantStatus int
 		wantDelay  string
+		wantCode   string
 	}{
 		{
 			name: "forbidden",
@@ -77,6 +82,27 @@ func TestRemoteProviderCatalogAndFilterCloneKeepProviderMetadata(t *testing.T) {
 			},
 			wantStatus: http.StatusTooManyRequests,
 			wantDelay:  "7",
+			wantCode:   ErrDataReadCode,
+		},
+		{
+			name: "not found with a body cut short",
+			handler: func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("Content-Length", "100")
+				w.WriteHeader(http.StatusNotFound)
+				_, _ = w.Write([]byte("short"))
+			},
+			wantStatus: http.StatusNotFound,
+			wantCode:   ErrDataReadCode,
+		},
+		{
+			name: "ok with a body cut short",
+			handler: func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("Content-Length", "100")
+				w.WriteHeader(http.StatusOK)
+				_, _ = w.Write([]byte("short"))
+			},
+			wantStatus: http.StatusInternalServerError,
+			wantCode:   ErrDataReadCode,
 		},
 		{
 			name: "token refresh rate limited",
@@ -124,7 +150,24 @@ func TestRemoteProviderCatalogAndFilterCloneKeepProviderMetadata(t *testing.T) {
 				if delay != sc.wantDelay {
 					t.Errorf("retry after = %q, want %q", delay, sc.wantDelay)
 				}
+				if sc.wantCode != "" {
+					if got := errors.GetCode(err); got != sc.wantCode {
+						t.Errorf("error code = %q, want %q (err: %v)", got, sc.wantCode, err)
+					}
+				}
 			})
 		}
+	}
+}
+
+// TestWithRemoteResponseMetadataIgnoresNilInput pins that a nil response or a
+// nil error is returned as it is instead of panicking or gaining a status.
+func TestWithRemoteResponseMetadataIgnoresNilInput(t *testing.T) {
+	err := fmt.Errorf("request failed")
+	if got := withRemoteResponseMetadata(err, nil); got != err {
+		t.Errorf("nil response: got %v, want the error unchanged", got)
+	}
+	if got := withRemoteResponseMetadata(nil, &http.Response{StatusCode: http.StatusTooManyRequests}); got != nil {
+		t.Errorf("nil error: got %v, want nil", got)
 	}
 }
