@@ -20,9 +20,11 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
 
+	"github.com/Masterminds/semver/v3"
 	"github.com/meshery/meshery/mesheryctl/pkg/utils"
 	meshkitutils "github.com/meshery/meshkit/utils"
 )
@@ -112,6 +114,12 @@ func carryForwardRelationships(modelsPath string, before modelVersions) error {
 			if len(versionErrors) > 0 {
 				failed[newVersion] = struct{}{}
 				carryErrors = append(carryErrors, fmt.Errorf("carry relationships to %s %s (remove %q and rerun to retry): %w", modelName, newVersion, filepath.Join(modelPath, newVersion), errors.Join(versionErrors...)))
+				continue
+			}
+			// Only after a complete carry-forward, because it can advise
+			// removing the directory the relationships came from.
+			if err := warnUnversionedDirectories(modelPath, modelName, previousVersion, newVersion, versions); err != nil {
+				carryErrors = append(carryErrors, err)
 			}
 		}
 	}
@@ -119,10 +127,6 @@ func carryForwardRelationships(modelsPath string, before modelVersions) error {
 	return errors.Join(carryErrors...)
 }
 
-// modelComponentKinds returns the kinds declared by the component files in
-// directory. Filenames don't always match the kind ("digital ocean.json"
-// declares "digital-ocean"), so the filename is only used when a file
-// declares no kind.
 // carryVersionRelationships copies the relationships of previousVersion that
 // newVersion does not already have and whose component kinds it still has.
 func carryVersionRelationships(modelPath, modelName, previousVersion, newVersion string) error {
@@ -184,8 +188,9 @@ func carryVersionRelationships(modelPath, modelName, previousVersion, newVersion
 
 // modelVersionsOldestFirst lists the version directories of a model in the
 // order Meshery Server uses to pick the newest one to register. Not every
-// version directory is a semantic version: Azure models, for example, use names
-// such as "azureserviceoperator_customresourcedefinitions_v2.14.0.yaml".
+// directory name is a version: f5-networks uses
+// "f5-bigip-ctlr-customresourcedefinitions.yml". Such a name ranks below every
+// name that carries a version, so the first real version inherits from it.
 func modelVersionsOldestFirst(modelPath string) ([]string, error) {
 	directories, err := meshkitutils.GetAllVersionDirsSortedDesc(modelPath)
 	if err != nil {
@@ -196,6 +201,45 @@ func modelVersionsOldestFirst(modelPath string) ([]string, error) {
 		versions = append(versions, filepath.Base(directories[i]))
 	}
 	return versions, nil
+}
+
+// warnUnversionedDirectories names the directories of a model that carry no
+// version once newVersion exists beside them. Nothing replaces or removes such a
+// directory, and relationships in one that is not previousVersion are not
+// carried forward, so both cases need someone to look at them.
+func warnUnversionedDirectories(modelPath, modelName, previousVersion, newVersion string, versions []string) error {
+	if utils.Log == nil {
+		return nil
+	}
+	for _, version := range versions {
+		if version == newVersion || hasVersion(version) {
+			continue
+		}
+		if version != previousVersion {
+			files, err := relationshipFiles(filepath.Join(modelPath, version, defVersion, "relationships"))
+			if err != nil && !errors.Is(err, os.ErrNotExist) {
+				return fmt.Errorf("read relationships for %s %s: %w", modelName, version, err)
+			}
+			if len(files) > 0 {
+				utils.Log.Warnf("%s %s was not given the %d relationships in %q, which is not named after a version: copy the ones it needs, then remove that directory", modelName, newVersion, len(files), filepath.Join(modelPath, version))
+				continue
+			}
+		}
+		if hasVersion(newVersion) {
+			utils.Log.Warnf("%s now has %s, so %q, which is not named after a version, is stale: check that nothing in it is still needed, then remove it", modelName, newVersion, filepath.Join(modelPath, version))
+		}
+	}
+	return nil
+}
+
+// dottedNumbers matches the version in names such as "edge-26.10.1" or
+// "crds_v2.14.0.yaml", as meshkit does when it orders version directories.
+var dottedNumbers = regexp.MustCompile(`\d+\.\d+`)
+
+// hasVersion reports whether a version directory name carries a version.
+func hasVersion(name string) bool {
+	_, err := semver.NewVersion(name)
+	return err == nil || dottedNumbers.MatchString(name)
 }
 
 // closestUsableVersion returns the newest version in older, which is sorted
@@ -212,6 +256,10 @@ func closestUsableVersion(older []string, failed map[string]struct{}) (string, [
 	return "", skipped
 }
 
+// modelComponentKinds returns the kinds declared by the component files in
+// directory. Filenames don't always match the kind ("digital ocean.json"
+// declares "digital-ocean"), so the filename is only used when a file
+// declares no kind.
 func modelComponentKinds(directory string) (map[string]struct{}, error) {
 	files, err := relationshipFiles(directory)
 	if errors.Is(err, os.ErrNotExist) {
