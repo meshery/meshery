@@ -89,19 +89,29 @@ func TestSetContextFailsWhenNothingIsImported(t *testing.T) {
 		name, response, wantErr string
 	}{
 		{
-			name:     "stale context id",
+			name:     "stale context id or connection in another state",
 			response: `{"registeredContexts":[],"connectedContexts":[],"ignoredContexts":[],"erroredContexts":[]}`,
-			wantErr:  `imported no context; context "minikube" may have changed`,
+			wantErr:  `did not report context "minikube" as registered or connected`,
 		},
 		{
 			name:     "errored context",
 			response: `{"registeredContexts":[],"connectedContexts":[],"ignoredContexts":[],"erroredContexts":[{"name":"minikube","error":"cluster unreachable"}]}`,
-			wantErr:  `did not import context "minikube": cluster unreachable`,
+			wantErr:  `context "minikube" was not imported: cluster unreachable`,
 		},
 		{
 			name:     "ignored context",
-			response: `{"registeredContexts":[],"connectedContexts":[],"ignoredContexts":[{"name":"minikube"}],"erroredContexts":[]}`,
-			wantErr:  `context "minikube" because its connection is set to ignored`,
+			response: `{"registeredContexts":[],"connectedContexts":[],"ignoredContexts":[{"name":"minikube","error":"Kubernetes context \"minikube\" is ignored."}],"erroredContexts":[]}`,
+			wantErr:  `context "minikube" was not imported: Kubernetes context "minikube" is ignored.`,
+		},
+		{
+			name:     "refresh of the existing connection failed",
+			response: `{"registeredContexts":[{"name":"minikube","connectionId":"conn-1","error":"Failed to refresh Kubernetes context"}],"connectedContexts":[]}`,
+			wantErr:  `context "minikube" was not imported: Failed to refresh Kubernetes context`,
+		},
+		{
+			name:     "answer that cannot be read",
+			response: `not json`,
+			wantErr:  `unable to read the server's answer for context "minikube"`,
 		},
 	}
 	for _, tt := range tests {
@@ -124,4 +134,27 @@ func TestSetContextFailsWhenNothingIsImported(t *testing.T) {
 			require.ErrorContains(t, err, tt.wantErr)
 		})
 	}
+}
+
+// TestSetContextAcceptsARenamedContext checks that a context the server
+// registered under another name still counts as imported.
+func TestSetContextAcceptsARenamedContext(t *testing.T) {
+	origTokenFlag := utils.TokenFlag
+	t.Cleanup(func() {
+		utils.StopMockery(t)
+		utils.TokenFlag = origTokenFlag
+	})
+	testContext := utils.InitTestEnvironment(t)
+	utils.TokenFlag = utils.GetToken(t)
+	_ = utils.SetupMeshkitLoggerTesting(t, false)
+
+	kubeconfig := filepath.Join(t.TempDir(), "kubeconfig.yaml")
+	require.NoError(t, os.WriteFile(kubeconfig, []byte("apiVersion: v1\nkind: Config\n"), 0o600))
+	httpmock.RegisterResponder(http.MethodPost, testContext.BaseURL+"/api/system/kubernetes",
+		httpmock.NewStringResponder(http.StatusOK,
+			`{"registeredContexts":[{"name":"minikube-1","connectionId":"conn-1"}],"connectedContexts":[]}`))
+
+	connectionID, err := setContext(kubeconfig, kubeconfigContext{ID: "id-minikube", Name: "minikube"})
+	require.NoError(t, err)
+	require.Empty(t, connectionID)
 }

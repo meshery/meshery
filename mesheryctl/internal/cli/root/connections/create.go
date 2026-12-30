@@ -431,35 +431,49 @@ func setContext(configFile string, kctx kubeconfigContext) (string, error) {
 
 	var response saveK8sContextResponse
 	if err := json.Unmarshal(body, &response); err != nil {
-		// The context was still registered; only id resolution is best-effort.
-		utils.Log.Debugf("Unable to parse set context response for connection id: %s", err.Error())
-		return "", nil
+		// A 200 does not show that the context was imported (see
+		// errContextNotImported), so an answer that cannot be read leaves the
+		// outcome unknown.
+		return "", fmt.Errorf("unable to read the server's answer for context %q: %w", kctx.Name, err)
 	}
 
-	if len(response.RegisteredContexts) == 0 && len(response.ConnectedContexts) == 0 {
-		return "", errContextNotImported(response, kctx.Name)
+	if err := errContextNotImported(response, kctx.Name); err != nil {
+		return "", err
 	}
 
 	return connectionIDForContext(response, kctx.Name), nil
 }
 
-// errContextNotImported explains a response that imported no context: the
-// context was ignored, failed to import, or matched nothing the server
-// discovered (its id changes when the server restarts between discovery and
-// import), in which case the server answers with every list empty.
+// errContextNotImported returns an error when the response shows that the
+// chosen context was not imported. The server answers 200 either way. It lists
+// a context it did not import under erroredContexts or ignoredContexts, and
+// one whose existing connection is in another state (for example
+// disconnected) under none of the lists; a context whose id no longer matches
+// what it discovered, for example after a restart, is also in none of them.
+// A registered or connected context can still carry an error, when refreshing
+// its existing connection failed. The server may rename the context, so a
+// response that registers or connects some context without an error for the
+// chosen name counts as imported.
 func errContextNotImported(response saveK8sContextResponse, cname string) error {
-	for _, ctx := range response.ErroredContexts {
-		if ctx.ImportError != "" {
-			return fmt.Errorf("the server did not import context %q: %s", cname, ctx.ImportError)
+	for _, ctx := range append(append([]registeredK8sContext{}, response.RegisteredContexts...), response.ConnectedContexts...) {
+		if ctx.Name == cname && ctx.ImportError != "" {
+			return fmt.Errorf("context %q was not imported: %s", cname, ctx.ImportError)
 		}
 	}
-	if len(response.ErroredContexts) > 0 {
-		return fmt.Errorf("the server could not import context %q", cname)
+	if len(response.RegisteredContexts) > 0 || len(response.ConnectedContexts) > 0 {
+		return nil
 	}
-	if len(response.IgnoredContexts) > 0 {
-		return fmt.Errorf("the server did not import context %q because its connection is set to ignored", cname)
+	for _, ctx := range append(append([]registeredK8sContext{}, response.ErroredContexts...), response.IgnoredContexts...) {
+		if ctx.ImportError != "" {
+			return fmt.Errorf("context %q was not imported: %s", cname, ctx.ImportError)
+		}
 	}
-	return fmt.Errorf("the server imported no context; context %q may have changed since it was discovered, so run the command again", cname)
+	if len(response.ErroredContexts) > 0 || len(response.IgnoredContexts) > 0 {
+		return fmt.Errorf("context %q was not imported", cname)
+	}
+	return fmt.Errorf("the server did not report context %q as registered or connected; "+
+		"it may have changed since it was discovered, or its existing connection may be in "+
+		"another state such as disconnected (see `mesheryctl connection list`)", cname)
 }
 
 // connectionIDForContext resolves the connection id for the given context name.
