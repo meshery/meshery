@@ -37,6 +37,7 @@ test('docs search announces the displayed results without moving focus', async t
         ['*', 'No results found.', 0],
         ['** ***', 'No results found.', 0],
         ['mesh meshery', '2 results found.', 2, prefixHrefs],
+        ['mesh* inst', '2 results found.', 2, prefixHrefs],
         ['mesh inst', '2 results found.', 2, prefixHrefs],
         ['inst mesh', '2 results found.', 2, prefixHrefs],
         ['guide', '1 result found.', 1],
@@ -68,7 +69,7 @@ test('docs search announces the displayed results without moving focus', async t
             assert.equal(await initialStatus.textContent(), expected);
             const results = page.locator('#search-results a');
             assert.equal(await results.count(), links);
-            if (query === 'inst mesh' || query === 'mesh inst') {
+            if (['inst mesh', 'mesh inst', 'mesh* inst'].includes(query)) {
                 const title = results.filter({ hasText: 'Meshery installation' });
                 assert.deepEqual(await title.locator('.search-highlight').allTextContents(), ['Mesh', 'inst']);
                 assert.equal(await title.textContent(), 'Meshery installation');

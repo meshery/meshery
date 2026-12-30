@@ -53,6 +53,8 @@
     }
 
     function getSafeHighlightedText(text, pattern) {
+        if (!pattern) return escapeHTML(text);
+
         // Capturing the matches keeps the original casing and separators.
         return text.split(pattern).map((part, index) => {
             if (index % 2 === 1) {
@@ -89,7 +91,10 @@
         const $list = $('<div class="search-results-list">');
 
         // Prefer longer prefixes when terms overlap, e.g. "mesh meshery".
-        const alternatives = terms.sort((a, b) => b.length - a.length).map(escapeRegExp);
+        const alternatives = terms
+            .map(term => term.replace(/\*+$/, ''))
+            .sort((a, b) => b.length - a.length)
+            .map(escapeRegExp);
         const highlight = alternatives.length ? new RegExp(`(${alternatives.join('|')})`, 'gi') : undefined;
 
         results.forEach((r) => {
