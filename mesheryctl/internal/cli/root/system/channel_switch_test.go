@@ -1,6 +1,7 @@
 package system
 
 import (
+	"bytes"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -21,10 +22,10 @@ import (
 // and answers the prompts on stdin: answers up front, then restartAnswer once
 // the restart lists the deployments, which is just before it asks to delete
 // them. stdin ends after that. It returns whether the cluster was asked for
-// the deployments.
-func restartOnCluster(t *testing.T, answers, restartAnswer string) *atomic.Bool {
+// the deployments, and the log output.
+func restartOnCluster(t *testing.T, answers, restartAnswer string) (*atomic.Bool, *bytes.Buffer) {
 	t.Helper()
-	utils.SetupMeshkitLoggerTesting(t, false)
+	logs := utils.SetupMeshkitLoggerTesting(t, false)
 	setupContextTestEnv(t)
 	t.Cleanup(BreakupFunc)
 
@@ -89,7 +90,7 @@ current-context: fake
 
 	_, err = io.WriteString(input, answers)
 	require.NoError(t, err)
-	return &listed
+	return &listed, logs
 }
 
 func savedContextChannel(t *testing.T, contextName string) (string, string) {
@@ -109,7 +110,7 @@ func assertSavedChannel(t *testing.T, channel, version string) {
 
 func TestSwitchChannelKeepsChannelWhenRestartDeclined(t *testing.T) {
 	// Confirm the switch, then decline deleting the running deployments.
-	listed := restartOnCluster(t, "y\n", "n\n")
+	listed, logs := restartOnCluster(t, "y\n", "n\n")
 
 	err := switchCmd.RunE(switchCmd, []string{"edge"})
 
@@ -117,12 +118,13 @@ func TestSwitchChannelKeepsChannelWhenRestartDeclined(t *testing.T) {
 	assert.Equal(t, ErrSwitchChannelResponseCode, meshkiterrors.GetCode(err))
 	require.True(t, listed.Load(), "the restart never checked whether Meshery is running")
 	assertSavedChannel(t, "stable", "latest")
+	assert.Contains(t, logs.String(), "Channel kept at stable-latest")
 }
 
 func TestSwitchChannelKeepsChannelWhenRestartPromptGetsNoAnswer(t *testing.T) {
 	// echo y | mesheryctl system channel switch edge: stdin ends at the
 	// restart's prompt, so nothing is redeployed.
-	listed := restartOnCluster(t, "y\n", "")
+	listed, logs := restartOnCluster(t, "y\n", "")
 
 	err := switchCmd.RunE(switchCmd, []string{"edge"})
 
@@ -130,17 +132,18 @@ func TestSwitchChannelKeepsChannelWhenRestartPromptGetsNoAnswer(t *testing.T) {
 	assert.Equal(t, utils.ErrReadInputCode, meshkiterrors.GetCode(err))
 	require.True(t, listed.Load(), "the restart never checked whether Meshery is running")
 	assertSavedChannel(t, "stable", "latest")
+	assert.Contains(t, logs.String(), "Channel kept at stable-latest")
 }
 
 func TestRestartDeclinedIsNotAnError(t *testing.T) {
-	listed := restartOnCluster(t, "", "n\n")
+	listed, _ := restartOnCluster(t, "", "n\n")
 
 	require.NoError(t, restartCmd.RunE(restartCmd, nil))
 	require.True(t, listed.Load(), "the restart never checked whether Meshery is running")
 }
 
 func TestRestartPromptWithoutAnswerKeepsItsError(t *testing.T) {
-	listed := restartOnCluster(t, "", "")
+	listed, _ := restartOnCluster(t, "", "")
 
 	err := restartCmd.RunE(restartCmd, nil)
 

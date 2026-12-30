@@ -229,6 +229,7 @@ mesheryctl system channel switch [stable|stable-version|edge|edge-version]
 			if err := restoreContext(focusedContext, previous); err != nil {
 				return ErrWriteConfig(err)
 			}
+			utils.Log.Infof("Channel kept at %s-%s", previous.Channel, previous.Version)
 			if errors.Is(err, errRestartDeclined) {
 				return ErrSwitchChannelResponse()
 			}
