@@ -456,6 +456,8 @@ func TestContextDeleteCmdNonInteractive(t *testing.T) {
 			}
 			if tt.wantLog != "" {
 				assert.Contains(t, buf.String(), tt.wantLog)
+			} else {
+				assert.NotContains(t, buf.String(), "was ignored")
 			}
 			assert.Equal(t, tt.wantCurrent, saved.GetString("current-context"))
 			for _, name := range tt.wantRemaining {
