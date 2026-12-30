@@ -93,11 +93,13 @@ vi.mock('@/assets/icons/FinishFlagIcon', () => ({ default: () => null }));
 vi.mock('next/router', () => ({ useRouter: () => ({ push: vi.fn() }) }));
 vi.mock('react-redux', () => ({ useSelector: (sel: any) => sel({ ui: {} }) }));
 
+import { openViewScopedToDesignInOperator } from '@/utils/utils';
 import { DeployStepper, FinishDeploymentStep, UnDeployStepper } from './DeployStepper';
 
 beforeEach(() => {
   mockListeners.clear();
   mockStepperState.activeStep = 0;
+  vi.mocked(openViewScopedToDesignInOperator).mockClear();
 });
 
 describe('DeployStepper / UnDeployStepper', () => {
@@ -303,7 +305,7 @@ describe('FinishDeploymentStep', () => {
         design={{ id: 'design-1' }}
         perform_deployment={performDeployment}
         deployment_type="deploy"
-        autoOpenView={false}
+        autoOpenView={true}
       />,
     );
 
@@ -336,7 +338,7 @@ describe('FinishDeploymentStep', () => {
               action: 'deploy',
               severity: 'success',
               description: 'Stale success event',
-              metadata: { designId: 'design-1' },
+              metadata: { designId: 'design-1', designName: 'Design 1' },
             },
           },
         });
@@ -344,9 +346,75 @@ describe('FinishDeploymentStep', () => {
     });
 
     expect(screen.queryByTestId('summary')).toBeNull();
+    expect(openViewScopedToDesignInOperator).not.toHaveBeenCalled();
     expect(screen.getByTestId('markdown').textContent).toBe(
       '**Invalid design payload**\n\n`meshery-server-1001`',
     );
+  });
+
+  it('ignores stale success events after an error event and rejection', async () => {
+    let rejectDeployment!: (reason: unknown) => void;
+    const performDeployment = vi.fn(
+      () =>
+        new Promise((_resolve, reject) => {
+          rejectDeployment = reject;
+        }),
+    );
+
+    render(
+      <FinishDeploymentStep
+        design={{ id: 'design-1' }}
+        perform_deployment={performDeployment}
+        deployment_type="deploy"
+        autoOpenView={true}
+      />,
+    );
+
+    act(() => {
+      mockListeners.forEach((cb) =>
+        cb({
+          data: {
+            event: {
+              action: 'deploy',
+              severity: 'error',
+              description: 'Detailed deployment error summary',
+              metadata: { designId: 'design-1' },
+            },
+          },
+        }),
+      );
+    });
+
+    await waitFor(() => expect(screen.getByTestId('summary')).toBeTruthy());
+
+    await act(async () => {
+      rejectDeployment({
+        status: 500,
+        meshkit: {
+          message: 'Generic HTTP 500',
+          code: 'meshery-server-1002',
+        },
+      });
+    });
+
+    act(() => {
+      mockListeners.forEach((cb) =>
+        cb({
+          data: {
+            event: {
+              action: 'deploy',
+              severity: 'success',
+              description: 'Stale success event',
+              metadata: { designId: 'design-1', designName: 'Design 1' },
+            },
+          },
+        }),
+      );
+    });
+
+    expect(screen.getByTestId('summary').textContent).toBe('Detailed deployment error summary');
+    expect(screen.queryByTestId('markdown')).toBeNull();
+    expect(openViewScopedToDesignInOperator).not.toHaveBeenCalled();
   });
 
   it('stays loading until matching server event arrives when perform_deployment resolves', async () => {

@@ -73,6 +73,7 @@ export const FinishDeploymentStep = ({
   const [deployError, setDeployError] = useState(null);
   const router = useRouter();
   const hasStartedDeploymentRef = useRef(false);
+  const hasDeployErrorRef = useRef(false);
   const latestEventContextRef = useRef({
     deployment_type,
     designId: design?.id,
@@ -99,6 +100,7 @@ export const FinishDeploymentStep = ({
       try {
         await perform_deployment();
       } catch (error) {
+        hasDeployErrorRef.current = true;
         setDeployError(error);
         setIsDeploying(false);
       }
@@ -122,7 +124,9 @@ export const FinishDeploymentStep = ({
         );
         const matchesAction = serverEvent?.action === currentDeploymentType;
         const matchesDesign = !currentDesignId || eventDesignId === currentDesignId;
-        if (matchesAction && matchesDesign) {
+        const matchesSeverity =
+          !hasDeployErrorRef.current || serverEvent?.severity === SEVERITY.ERROR;
+        if (matchesAction && matchesDesign && matchesSeverity) {
           setIsDeploying(false);
           setDeployEvent(serverEvent);
 
