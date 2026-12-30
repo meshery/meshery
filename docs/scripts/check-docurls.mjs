@@ -66,9 +66,23 @@ function frontMatter(body) {
 function readDocURL(body) {
   const block = frontMatter(body);
   if (block === null) return { value: null, missing: 'no front matter block' };
-  const match = block.match(/^docURL:[ \t]*(.*)$/m);
-  if (!match) return { value: null, missing: 'no docURL field in front matter' };
-  return { value: match[1].replace(/[ \t]+$/, ''), missing: null };
+  // A colon without following whitespace is not a valid mapping entry, so the
+  // separator is required; a bare `docURL:` is kept and reported as empty.
+  const match = block.match(/^docURL:(?:[ \t]+(.*))?$/m);
+  if (!match) {
+    if (/^docURL:/m.test(block)) {
+      return { value: null, missing: 'docURL is not followed by whitespace' };
+    }
+    return { value: null, missing: 'no docURL field in front matter' };
+  }
+  if (match[1] === undefined) return { value: '', missing: null };
+  // A YAML comment starts at a hash preceded by whitespace, so drop it before
+  // validating. A hash inside the URL itself, such as a fragment, is kept.
+  const value = match[1]
+    .replace(/^#.*$/, '')
+    .replace(/[ \t]+#.*$/, '')
+    .replace(/[ \t]+$/, '');
+  return { value, missing: null };
 }
 
 // Values are documented as unquoted scalars, so a quoted value is rejected
@@ -114,16 +128,20 @@ async function attemptOnce(value) {
   }
 }
 
-// A retry that throws reports the first status: the server did answer, and
+// Only failures a second attempt can plausibly fix are retried: a thrown
+// request (transient network error), 429, and 5xx. Deterministic answers such
+// as 404 or 410 are reported once, so dead links do not double traffic. A
+// retry that throws reports the first status: the server did answer, and
 // reporting no response at all would hide that.
 async function resolves(value) {
   let first;
   try {
     first = await attemptOnce(value);
   } catch {
-    return 0;
+    first = 0;
   }
   if (first === 200) return first;
+  if (first !== 0 && first !== 429 && first < 500) return first;
   try {
     return await attemptOnce(value);
   } catch {
