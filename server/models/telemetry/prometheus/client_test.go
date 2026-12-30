@@ -479,6 +479,10 @@ type roundTripFunc func(*http.Request) (*http.Response, error)
 func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
 
 func TestQueryFallbackSharesDeadline(t *testing.T) {
+	const (
+		getDelay    = 29 * time.Second
+		queryBudget = 30 * time.Second
+	)
 	for _, path := range []string{instantQueryPath, queryRangePath} {
 		t.Run(path, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
@@ -488,7 +492,7 @@ func TestQueryFallbackSharesDeadline(t *testing.T) {
 				client.httpClient.Transport = roundTripFunc(func(r *http.Request) (*http.Response, error) {
 					methods = append(methods, r.Method)
 					if r.Method == http.MethodGet {
-						time.Sleep(defaultTimeout - time.Second)
+						time.Sleep(getDelay)
 						return &http.Response{StatusCode: http.StatusRequestURITooLong, Body: http.NoBody}, nil
 					}
 					if r.Method != http.MethodPost || r.URL.Path != path || r.PostFormValue("query") != "up" {
@@ -506,8 +510,8 @@ func TestQueryFallbackSharesDeadline(t *testing.T) {
 				} else {
 					_, err = client.QueryRange(context.Background(), "up", "0", "1", "1")
 				}
-				if !errors.Is(err, context.DeadlineExceeded) || time.Since(start) != defaultTimeout || !reflect.DeepEqual(methods, []string{"GET", "POST"}) {
-					t.Fatalf("attempts %v finished after %v with %v", methods, time.Since(start), err)
+				if elapsed := time.Since(start); !errors.Is(err, context.DeadlineExceeded) || elapsed != queryBudget || !reflect.DeepEqual(methods, []string{"GET", "POST"}) {
+					t.Fatalf("attempts %v finished after %v with %v, want GET then POST with a deadline error after %v", methods, elapsed, err, queryBudget)
 				}
 			})
 		})
