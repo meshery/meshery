@@ -214,6 +214,7 @@ describe('compatibilityAnalysisUtils', () => {
         'rollingUpdate on a Recreate Deployment',
         "Field 'spec.strategy.rollingUpdate': Forbidden: may not be specified when strategy `type` is 'Recreate'",
       ],
+      ['forbidden namespace', "Field 'metadata.namespace': Forbidden: not allowed on this type"],
     ])('advises correcting the rejected field for a %s', (_, message) => {
       expect(generatePossibleFix(message, 'Resource', 'prod-cluster')).toBe(
         "Kubernetes does not allow this field with the resource's current settings. Remove the field or change the setting it conflicts with.",
