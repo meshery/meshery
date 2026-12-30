@@ -165,6 +165,8 @@ func (h *Handler) UserPrefsHandler(w http.ResponseWriter, req *http.Request, pre
 			writeMeshkitError(w, ErrSavingUserPreference(err), http.StatusBadRequest)
 			return
 		}
+		// Allow an unchanged saved non-positive duration so it doesn't block
+		// unrelated preference updates or edits to other load test fields.
 		if parsedDur <= 0 && dur != savedDuration {
 			err := fmt.Errorf("test duration must be greater than 0, got %s", dur)
 			h.logErr(ErrSavingUserPreference(err))
