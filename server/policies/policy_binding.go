@@ -421,6 +421,9 @@ func identifyBindingRelationships(relDef *relationship.RelationshipDefinition, d
 						if !selectorMatchesBindingKind(toSel, ss.Allow.From, bindingDecl.Component.Kind) {
 							continue
 						}
+						if bindingPairNamespaceScoped(relDef, toSel) && inDifferentNamespaces(bindingDecl, toDecl, design) {
+							continue
+						}
 						if !isValidBinding(bindingDecl, toDecl, toSel, design, maps) {
 							continue
 						}
@@ -445,6 +448,9 @@ func identifyBindingRelationships(relDef *relationship.RelationshipDefinition, d
 						// not the collected pattern, so mixed exact and pattern
 						// selectors pair with the same binding component.
 						if !selectorMatchesBindingKind(fromSel, ss.Allow.To, bindingDecl.Component.Kind) {
+							continue
+						}
+						if bindingPairNamespaceScoped(relDef, fromSel) && inDifferentNamespaces(fromDecl, bindingDecl, design) {
 							continue
 						}
 						if !isValidBinding(fromDecl, bindingDecl, fromSel, design, maps) {
@@ -1036,4 +1042,39 @@ func bindingComponentModelFeasible(bindingDecl *component.ComponentDefinition, f
 	}
 	return matchName(bindingDecl.ModelReference.Name, fromSel.Model.Name) ||
 		matchName(bindingDecl.ModelReference.Name, toSel.Model.Name)
+}
+
+// bindingSelectorComparesNamespace reports whether a binding selector's match
+// block explicitly compares a component's own configuration.metadata.namespace,
+// indicating it handles cross-namespace references itself (for example,
+// RoleBinding -> ServiceAccount subjects).
+func bindingSelectorComparesNamespace(sel relationship.SelectorItem) bool {
+	if sel.Match == nil {
+		return false
+	}
+	for _, matchSels := range []*[]relationship.MatchSelectorItem{sel.Match.From, sel.Match.To} {
+		if matchSels == nil {
+			continue
+		}
+		for _, mSel := range *matchSels {
+			if mSel.MutatorRef != nil && refsCompareNamespace(*mSel.MutatorRef) {
+				return true
+			}
+			if mSel.MutatedRef != nil && refsCompareNamespace(*mSel.MutatedRef) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// bindingPairNamespaceScoped mirrors namespaceScoped for one side of a 3-party
+// binding relationship so namespaced Kubernetes pairs (such as Role <-> RoleBinding
+// or Pod <-> PersistentVolumeClaim) stay within one namespace while pairs that
+// explicitly compare metadata.namespace (such as RoleBinding -> ServiceAccount)
+// and cluster-scoped resources remain permitted.
+func bindingPairNamespaceScoped(relDef *relationship.RelationshipDefinition, sel relationship.SelectorItem) bool {
+	return relDef != nil &&
+		strings.EqualFold(relDef.Model.Name, "kubernetes") &&
+		!bindingSelectorComparesNamespace(sel)
 }
