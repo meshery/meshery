@@ -49,19 +49,19 @@
                 [
                   "configuration",
                   "spec",
-                  "publicIPReference",
-                  "group"
-                ],
-                [
-                  "configuration",
-                  "spec",
-                  "publicIPReference",
+                  "frontendIPConfigurations",
+                  "0",
+                  "publicIPAddress",
+                  "reference",
                   "kind"
                 ],
                 [
                   "configuration",
                   "spec",
-                  "publicIPReference",
+                  "frontendIPConfigurations",
+                  "0",
+                  "publicIPAddress",
+                  "reference",
                   "name"
                 ]
               ],
@@ -72,7 +72,7 @@
         "to": [
           {
             "id": null,
-            "kind": "PublicIP",
+            "kind": "PublicIPAddress",
             "match_strategy_matrix": null,
             "model": {
               "displayName": "",
@@ -89,16 +89,12 @@
             "patch": {
               "mutatorRef": [
                 [
-                  "configuration",
-                  "group"
-                ],
-                [
-                  "configuration",
+                  "component",
                   "kind"
                 ],
                 [
                   "configuration",
-                  "spec",
+                  "metadata",
                   "name"
                 ]
               ],

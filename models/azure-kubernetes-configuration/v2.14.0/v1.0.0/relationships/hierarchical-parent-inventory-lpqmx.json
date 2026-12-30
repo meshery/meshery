@@ -50,12 +50,6 @@
                   "configuration",
                   "spec",
                   "owner",
-                  "group"
-                ],
-                [
-                  "configuration",
-                  "spec",
-                  "owner",
                   "kind"
                 ],
                 [
@@ -89,11 +83,7 @@
             "patch": {
               "mutatorRef": [
                 [
-                  "configuration",
-                  "group"
-                ],
-                [
-                  "configuration",
+                  "component",
                   "kind"
                 ],
                 [

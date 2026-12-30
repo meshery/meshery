@@ -49,19 +49,19 @@
                 [
                   "configuration",
                   "spec",
-                  "subnetReference",
-                  "group"
-                ],
-                [
-                  "configuration",
-                  "spec",
-                  "subnetReference",
+                  "gatewayIPConfigurations",
+                  "0",
+                  "subnet",
+                  "reference",
                   "kind"
                 ],
                 [
                   "configuration",
                   "spec",
-                  "subnetReference",
+                  "gatewayIPConfigurations",
+                  "0",
+                  "subnet",
+                  "reference",
                   "name"
                 ]
               ],
@@ -89,16 +89,12 @@
             "patch": {
               "mutatorRef": [
                 [
-                  "configuration",
-                  "group"
-                ],
-                [
-                  "configuration",
+                  "component",
                   "kind"
                 ],
                 [
                   "configuration",
-                  "spec",
+                  "metadata",
                   "name"
                 ]
               ],

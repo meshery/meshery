@@ -49,18 +49,14 @@
                 [
                   "configuration",
                   "spec",
-                  "subnetReference",
-                  "group"
-                ],
-                [
-                  "configuration",
-                  "spec",
+                  "masterProfile",
                   "subnetReference",
                   "kind"
                 ],
                 [
                   "configuration",
                   "spec",
+                  "masterProfile",
                   "subnetReference",
                   "name"
                 ]
@@ -89,16 +85,12 @@
             "patch": {
               "mutatorRef": [
                 [
-                  "configuration",
-                  "group"
-                ],
-                [
-                  "configuration",
+                  "component",
                   "kind"
                 ],
                 [
                   "configuration",
-                  "spec",
+                  "metadata",
                   "name"
                 ]
               ],

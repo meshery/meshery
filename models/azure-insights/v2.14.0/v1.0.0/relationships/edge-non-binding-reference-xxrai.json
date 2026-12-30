@@ -50,12 +50,6 @@
                   "configuration",
                   "spec",
                   "storageAccountReference",
-                  "group"
-                ],
-                [
-                  "configuration",
-                  "spec",
-                  "storageAccountReference",
                   "kind"
                 ],
                 [
@@ -89,16 +83,12 @@
             "patch": {
               "mutatorRef": [
                 [
-                  "configuration",
-                  "group"
-                ],
-                [
-                  "configuration",
+                  "component",
                   "kind"
                 ],
                 [
                   "configuration",
-                  "spec",
+                  "metadata",
                   "name"
                 ]
               ],

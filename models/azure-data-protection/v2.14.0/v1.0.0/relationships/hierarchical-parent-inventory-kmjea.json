@@ -95,18 +95,16 @@
                 [
                   "configuration",
                   "spec",
-                  "policyReference",
-                  "group"
-                ],
-                [
-                  "configuration",
-                  "spec",
+                  "properties",
+                  "policyInfo",
                   "policyReference",
                   "kind"
                 ],
                 [
                   "configuration",
                   "spec",
+                  "properties",
+                  "policyInfo",
                   "policyReference",
                   "name"
                 ]
@@ -158,11 +156,7 @@
               "patchStrategy": "replace",
               "mutatorRef": [
                 [
-                  "configuration",
-                  "group"
-                ],
-                [
-                  "configuration",
+                  "component",
                   "kind"
                 ],
                 [

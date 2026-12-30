@@ -50,18 +50,14 @@
                   "configuration",
                   "spec",
                   "customCertificate",
-                  "group"
-                ],
-                [
-                  "configuration",
-                  "spec",
-                  "customCertificate",
+                  "reference",
                   "kind"
                 ],
                 [
                   "configuration",
                   "spec",
                   "customCertificate",
+                  "reference",
                   "name"
                 ]
               ],
@@ -89,16 +85,12 @@
             "patch": {
               "mutatorRef": [
                 [
-                  "configuration",
-                  "group"
-                ],
-                [
-                  "configuration",
+                  "component",
                   "kind"
                 ],
                 [
                   "configuration",
-                  "spec",
+                  "metadata",
                   "name"
                 ]
               ],

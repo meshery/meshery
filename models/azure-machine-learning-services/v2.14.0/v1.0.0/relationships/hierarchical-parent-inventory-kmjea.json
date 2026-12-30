@@ -95,18 +95,16 @@
                 [
                   "configuration",
                   "spec",
-                  "resourceReference",
-                  "group"
-                ],
-                [
-                  "configuration",
-                  "spec",
+                  "properties",
+                  "virtualMachine",
                   "resourceReference",
                   "kind"
                 ],
                 [
                   "configuration",
                   "spec",
+                  "properties",
+                  "virtualMachine",
                   "resourceReference",
                   "name"
                 ]
@@ -158,16 +156,12 @@
               "patchStrategy": "replace",
               "mutatorRef": [
                 [
-                  "configuration",
-                  "group"
-                ],
-                [
-                  "configuration",
+                  "component",
                   "kind"
                 ],
                 [
                   "configuration",
-                  "spec",
+                  "metadata",
                   "name"
                 ]
               ]

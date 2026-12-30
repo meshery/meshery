@@ -97,13 +97,6 @@
                   "spec",
                   "scopesReferences",
                   "0",
-                  "group"
-                ],
-                [
-                  "configuration",
-                  "spec",
-                  "scopesReferences",
-                  "0",
                   "kind"
                 ],
                 [
@@ -161,16 +154,12 @@
               "patchStrategy": "replace",
               "mutatorRef": [
                 [
-                  "configuration",
-                  "group"
-                ],
-                [
-                  "configuration",
+                  "component",
                   "kind"
                 ],
                 [
                   "configuration",
-                  "spec",
+                  "metadata",
                   "name"
                 ]
               ]

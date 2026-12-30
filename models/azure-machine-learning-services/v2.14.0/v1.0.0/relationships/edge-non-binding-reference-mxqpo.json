@@ -49,18 +49,16 @@
                 [
                   "configuration",
                   "spec",
-                  "resourceReference",
-                  "group"
-                ],
-                [
-                  "configuration",
-                  "spec",
+                  "properties",
+                  "virtualMachine",
                   "resourceReference",
                   "kind"
                 ],
                 [
                   "configuration",
                   "spec",
+                  "properties",
+                  "virtualMachine",
                   "resourceReference",
                   "name"
                 ]
@@ -89,16 +87,12 @@
             "patch": {
               "mutatorRef": [
                 [
-                  "configuration",
-                  "group"
-                ],
-                [
-                  "configuration",
+                  "component",
                   "kind"
                 ],
                 [
                   "configuration",
-                  "spec",
+                  "metadata",
                   "name"
                 ]
               ],

@@ -49,35 +49,8 @@
                 [
                   "configuration",
                   "spec",
-                  "originGroup",
-                  "reference",
-                  "group"
-                ],
-                [
-                  "configuration",
-                  "spec",
-                  "originGroup",
-                  "reference",
-                  "kind"
-                ],
-                [
-                  "configuration",
-                  "spec",
-                  "originGroup",
-                  "reference",
-                  "name"
-                ],
-                [
-                  "configuration",
-                  "spec",
                   "ruleSets",
-                  "reference",
-                  "group"
-                ],
-                [
-                  "configuration",
-                  "spec",
-                  "ruleSets",
+                  "0",
                   "reference",
                   "kind"
                 ],
@@ -85,6 +58,7 @@
                   "configuration",
                   "spec",
                   "ruleSets",
+                  "0",
                   "reference",
                   "name"
                 ]
@@ -113,11 +87,7 @@
             "patch": {
               "mutatorRef": [
                 [
-                  "configuration",
-                  "group"
-                ],
-                [
-                  "configuration",
+                  "component",
                   "kind"
                 ],
                 [

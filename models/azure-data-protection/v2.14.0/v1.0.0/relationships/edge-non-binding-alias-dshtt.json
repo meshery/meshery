@@ -49,18 +49,16 @@
                 [
                   "configuration",
                   "spec",
-                  "resourceReference",
-                  "group"
-                ],
-                [
-                  "configuration",
-                  "spec",
+                  "properties",
+                  "dataSourceInfo",
                   "resourceReference",
                   "kind"
                 ],
                 [
                   "configuration",
                   "spec",
+                  "properties",
+                  "dataSourceInfo",
                   "resourceReference",
                   "name"
                 ]
@@ -89,11 +87,7 @@
             "patch": {
               "mutatorRef": [
                 [
-                  "configuration",
-                  "group"
-                ],
-                [
-                  "configuration",
+                  "component",
                   "kind"
                 ],
                 [

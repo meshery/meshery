@@ -49,18 +49,18 @@
                 [
                   "configuration",
                   "spec",
-                  "reference",
-                  "group"
-                ],
-                [
-                  "configuration",
-                  "spec",
+                  "ipConfigurations",
+                  "0",
+                  "publicIPAddress",
                   "reference",
                   "kind"
                 ],
                 [
                   "configuration",
                   "spec",
+                  "ipConfigurations",
+                  "0",
+                  "publicIPAddress",
                   "reference",
                   "name"
                 ]
@@ -89,16 +89,12 @@
             "patch": {
               "mutatorRef": [
                 [
-                  "configuration",
-                  "group"
-                ],
-                [
-                  "configuration",
+                  "component",
                   "kind"
                 ],
                 [
                   "configuration",
-                  "spec",
+                  "metadata",
                   "name"
                 ]
               ],

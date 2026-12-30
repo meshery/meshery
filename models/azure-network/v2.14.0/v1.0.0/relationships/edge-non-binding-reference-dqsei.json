@@ -50,18 +50,14 @@
                   "configuration",
                   "spec",
                   "firewallPolicy",
-                  "group"
-                ],
-                [
-                  "configuration",
-                  "spec",
-                  "firewallPolicy",
+                  "reference",
                   "kind"
                 ],
                 [
                   "configuration",
                   "spec",
                   "firewallPolicy",
+                  "reference",
                   "name"
                 ]
               ],
@@ -89,16 +85,12 @@
             "patch": {
               "mutatorRef": [
                 [
-                  "configuration",
-                  "group"
-                ],
-                [
-                  "configuration",
+                  "component",
                   "kind"
                 ],
                 [
                   "configuration",
-                  "spec",
+                  "metadata",
                   "name"
                 ]
               ],

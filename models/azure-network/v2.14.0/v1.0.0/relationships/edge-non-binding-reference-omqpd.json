@@ -49,18 +49,16 @@
                 [
                   "configuration",
                   "spec",
-                  "privateLinkServiceReference",
-                  "group"
-                ],
-                [
-                  "configuration",
-                  "spec",
+                  "privateLinkServiceConnections",
+                  "0",
                   "privateLinkServiceReference",
                   "kind"
                 ],
                 [
                   "configuration",
                   "spec",
+                  "privateLinkServiceConnections",
+                  "0",
                   "privateLinkServiceReference",
                   "name"
                 ]
@@ -89,16 +87,12 @@
             "patch": {
               "mutatorRef": [
                 [
-                  "configuration",
-                  "group"
-                ],
-                [
-                  "configuration",
+                  "component",
                   "kind"
                 ],
                 [
                   "configuration",
-                  "spec",
+                  "metadata",
                   "name"
                 ]
               ],

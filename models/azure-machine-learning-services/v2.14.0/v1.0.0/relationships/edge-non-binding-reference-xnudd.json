@@ -50,12 +50,6 @@
                   "configuration",
                   "spec",
                   "keyVaultReference",
-                  "group"
-                ],
-                [
-                  "configuration",
-                  "spec",
-                  "keyVaultReference",
                   "kind"
                 ],
                 [
@@ -89,16 +83,12 @@
             "patch": {
               "mutatorRef": [
                 [
-                  "configuration",
-                  "group"
-                ],
-                [
-                  "configuration",
+                  "component",
                   "kind"
                 ],
                 [
                   "configuration",
-                  "spec",
+                  "metadata",
                   "name"
                 ]
               ],
