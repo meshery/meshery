@@ -419,33 +419,30 @@ func startConnectSetup(ctx context.Context, machinectx *MachineCtx, provider mod
 						machinectx.retryPending = true
 					}
 					machinectx.setupLock.Unlock()
+
+					// Operator mode: best-effort apply of the explicitly-set
+					// configuration onto the cluster's MeshSync/Broker custom resources
+					// and the MeshSync deployment. Keep this write serialized with mode
+					// reconciliation for the same machine.
+					if meshsyncDeploymentMode == connections.MeshsyncDeploymentModeOperator && controllersConfigResolved && lifecycleCtx.Err() == nil {
+						kubeClient, errClient := k8sCtx.GenerateKubeHandler()
+						if errClient != nil {
+							machinectx.log.Error(ErrConnectAction(errClient))
+						} else if lifecycleCtx.Err() == nil {
+							prepare := controllersConfigPrepare(machinectx, lifecycleCtx, k8sCtx, mergedControllersConfig, kubeClient)
+							// Derive from the connection's lifecycle context so Disconnect/Delete
+							// cancels in-flight cluster applies without tying them to the HTTP request.
+							// The settings may have been saved again since they were resolved above.
+							readSaved := SavedControllersConfig(provider, token, connectionID, machinectx.MesheryCtrlsHelper)
+							if _, errApply := machinectx.ApplyControllersConfig(lifecycleCtx, lifecycleCtx, prepare, readSaved, nil); errApply != nil {
+								machinectx.log.Error(errApply)
+							}
+						}
+					}
 				}
 			}()
 			if shouldExit {
 				return
-			}
-
-			// Operator mode: best-effort apply of the explicitly-set
-			// configuration onto the cluster's MeshSync/Broker custom resources
-			// and the MeshSync deployment. An empty resolved configuration is
-			// applied too: it withdraws previously-applied fields (cleared
-			// while the connection was down) and heals drift. Targets that do
-			// not exist yet (the operator is still coming up) are skipped, and
-			// the settings waiting for them are retried in the background.
-			if !skipSetup && meshsyncDeploymentMode == connections.MeshsyncDeploymentModeOperator && controllersConfigResolved && lifecycleCtx.Err() == nil {
-				kubeClient, errClient := k8sCtx.GenerateKubeHandler()
-				if errClient != nil {
-					machinectx.log.Error(ErrConnectAction(errClient))
-				} else if lifecycleCtx.Err() == nil {
-					prepare := controllersConfigPrepare(machinectx, lifecycleCtx, k8sCtx, mergedControllersConfig, kubeClient)
-					// Derive from the connection's lifecycle context so Disconnect/Delete
-					// cancels in-flight cluster applies without tying them to the HTTP request.
-					// The settings may have been saved again since they were resolved above.
-					readSaved := SavedControllersConfig(provider, token, connectionID, machinectx.MesheryCtrlsHelper)
-					if _, errApply := machinectx.ApplyControllersConfig(lifecycleCtx, lifecycleCtx, prepare, readSaved, nil); errApply != nil {
-						machinectx.log.Error(errApply)
-					}
-				}
 			}
 
 			// Atomic check and exit under setupLock
