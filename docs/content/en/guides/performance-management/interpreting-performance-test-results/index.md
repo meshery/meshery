@@ -53,10 +53,20 @@ requests.
 
 Compare tests that share a similar configuration. Tests with very different
 settings, for example one that ran for 5 minutes and another that ran for an
-hour, produce comparisons that are hard to draw conclusions from. To compare,
-select two or more results in the same profile and choose **Compare selected**.
-Sorting or changing pages keeps those runs selected. Choose **Deselect all**
-to clear the comparison and start a new selection range.
+hour, produce comparisons that are hard to draw conclusions from. For example,
+compare runs of the same service before and after a configuration change.
+
+Select two or more runs in the same profile and choose **Compare selected**.
+Each selected run needs load-generator results to display the comparison chart.
+
+Sorting, searching, and changing pages or page size keep your selections in the
+open profile results. The selection count includes runs outside the current
+page. The table header checkbox toggles selectable runs on the current page.
+Choose **Deselect all** to clear the profile's selection and start a new
+selection range.
+
+To download a run as JSON, select it by itself and choose **Download**. The
+download requires a Meshery result ID.
 
 Meshery calculates results with the load generator that ran the test, so compare
 results from the same load generator.
