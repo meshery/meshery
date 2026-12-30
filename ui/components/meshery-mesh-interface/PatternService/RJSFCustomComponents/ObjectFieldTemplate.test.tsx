@@ -5,8 +5,21 @@ import { describe, expect, it, vi } from 'vitest';
 vi.mock('@sistent/sistent', () => ({
   Box: ({ children }: any) => <div>{children}</div>,
   Grid2: ({ children }: any) => <div>{children}</div>,
-  IconButton: ({ children, onClick, className, disabled }: any) => (
-    <button data-testid={className || 'icon-button'} onClick={onClick} disabled={!!disabled}>
+  IconButton: ({
+    children,
+    onClick,
+    className,
+    disabled,
+    'aria-label': ariaLabel,
+    'aria-expanded': ariaExpanded,
+  }: any) => (
+    <button
+      aria-label={ariaLabel}
+      aria-expanded={ariaExpanded}
+      data-testid={className || 'icon-button'}
+      onClick={onClick}
+      disabled={!!disabled}
+    >
       {children}
     </button>
   ),
@@ -114,6 +127,26 @@ describe('ObjectFieldTemplate', () => {
     );
     expect(screen.getByTestId('object-property-expand')).toBeInTheDocument();
     expect(screen.getByTestId('add-icon')).toBeInTheDocument();
+  });
+
+  it('names the add-property button', () => {
+    render(
+      <ObjectFieldTemplate
+        {...(baseProps as any)}
+        schema={{ canExpand: true, properties: { name: { type: 'string' } } }}
+        onAddProperty={vi.fn(() => vi.fn())}
+      />,
+    );
+    expect(screen.getByRole('button', { name: 'Add property' })).toBeInTheDocument();
+  });
+
+  it('names the expand toggle after its state and reports aria-expanded', () => {
+    render(<ObjectFieldTemplate {...(baseProps as any)} />);
+    const toggle = screen.getByRole('button', { name: 'Expand section' });
+    expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    fireEvent.click(toggle);
+    const collapse = screen.getByRole('button', { name: 'Collapse section' });
+    expect(collapse).toHaveAttribute('aria-expanded', 'true');
   });
 
   it('renders an error tooltip when errorSchema contains errors', () => {

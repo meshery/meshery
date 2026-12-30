@@ -2,7 +2,8 @@
 """Classify whether a Meshery pull request is exempt from the no-mistakes gate.
 
 A pull request is exempt only when every changed path is documentation, the
-docs website, or CI. The product website, meshery.io, lives in
+docs website, or CI. The files that make up this gate are the exception: they
+always need a no-mistakes run. The product website, meshery.io, lives in
 meshery/meshery.io, not this repository.
 """
 
@@ -22,6 +23,17 @@ CODE_DIR_PREFIXES = (
     "mesheryctl/",
     "install/",
     "models/",
+)
+
+# The gate itself. These are CI paths, but a pull request that edits them would
+# otherwise be judged by the CI exemption it is able to rewrite.
+GATE_FILES = frozenset(
+    (
+        ".github/workflows/no-mistakes-required.yml",
+        ".github/workflows/no-mistakes-failure-help.yml",
+        ".github/scripts/no_mistakes_exemption.py",
+        ".github/scripts/no_mistakes_exemption_test.py",
+    )
 )
 
 
@@ -55,6 +67,8 @@ def is_ci(path: str) -> bool:
 
 
 def is_exempt(path: str) -> bool:
+    if path in GATE_FILES:
+        return False
     return is_docs_website(path) or is_markdown_doc(path) or is_ci(path)
 
 
@@ -135,7 +149,8 @@ def main() -> int:
         return 0
     print("This pull request changes a path outside documentation, the docs website, and CI.")
     for path in outside[:50]:
-        print(f"requires no-mistakes: {path}")
+        note = " (part of the gate, never exempt)" if path in GATE_FILES else ""
+        print(f"requires no-mistakes: {path}{note}")
     if len(outside) > 50:
         print(f"... and {len(outside) - 50} more")
     return 0

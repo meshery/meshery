@@ -21,6 +21,7 @@ import {
   CLUSTER_ACTION_GRACE_PERIOD,
   compareUnits,
   formatDuration,
+  formatMemoryGiB,
   getPercentStr,
   getReadyReplicas,
   getResourceStr,
@@ -207,12 +208,19 @@ describe('parseDiskSpace / parseRam (parseUnitsOfBytes)', () => {
   it('parses lowercase k decimal-suffix bytes', () => {
     expect(parseRam('16777217k')).toBe(16_777_217_000);
     expect(parseRam('1k')).toBe(1000);
+    expect(parseRam('1B')).toBe(1);
+    expect(parseDiskSpace('1B')).toBe(1);
   });
 
   it('parses binary-suffix bytes', () => {
     expect(parseRam('1Ki')).toBe(1024);
     expect(parseRam('1Mi')).toBe(1024 * 1024);
     expect(parseRam('1Gi')).toBe(1024 ** 3);
+  });
+
+  it('rejects malformed binary suffixes', () => {
+    expect(parseRam('1ki')).toBe(0);
+    expect(parseRam('1Bi')).toBe(0);
   });
 
   it('parses exponent notation', () => {
@@ -436,5 +444,40 @@ describe('getStatus', () => {
 
   afterEach(() => {
     vi.restoreAllMocks();
+  });
+});
+
+describe('formatMemoryGiB', () => {
+  it('formats Ki quantities as GiB', () => {
+    expect(formatMemoryGiB('16284032Ki')).toBe('15.53 GiB');
+  });
+
+  it('formats Mi quantities as GiB', () => {
+    expect(formatMemoryGiB('512Mi')).toBe('0.50 GiB');
+  });
+
+  it('formats plain byte counts as GiB', () => {
+    expect(formatMemoryGiB('8589934592')).toBe('8.00 GiB');
+  });
+
+  it('formats valid zero quantities as GiB', () => {
+    expect(formatMemoryGiB('0')).toBe('0.00 GiB');
+    expect(formatMemoryGiB('0Ki')).toBe('0.00 GiB');
+  });
+
+  it('returns N/A for missing values', () => {
+    expect(formatMemoryGiB(undefined)).toBe('N/A');
+    expect(formatMemoryGiB(null)).toBe('N/A');
+    expect(formatMemoryGiB('')).toBe('N/A');
+  });
+
+  it('returns N/A for invalid values', () => {
+    expect(formatMemoryGiB('not-a-quantity')).toBe('N/A');
+  });
+
+  it('returns N/A for suffixes Kubernetes does not accept', () => {
+    expect(formatMemoryGiB('1073741824B')).toBe('N/A');
+    expect(formatMemoryGiB('1Bi')).toBe('N/A');
+    expect(formatMemoryGiB('1ki')).toBe('N/A');
   });
 });

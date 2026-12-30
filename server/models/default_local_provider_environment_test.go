@@ -69,6 +69,47 @@ func TestDefaultLocalProvider_SaveEnvironmentDefaultsToUserPurpose(t *testing.T)
 	}
 }
 
+func TestDefaultLocalProvider_SaveEnvironmentMetadata(t *testing.T) {
+	tests := []struct {
+		name     string
+		metadata core.Map
+	}{
+		{"populated", core.Map{"team": "platform", "region": "eu"}},
+		{"omitted", nil},
+		{"empty", core.Map{}},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			provider := newTestLocalProviderWithEnvironmentDB(t)
+			payload := &environment.EnvironmentPayload{
+				Name:     "dev-env",
+				OrgID:    uuid.Must(uuid.NewV4()),
+				Metadata: tc.metadata,
+			}
+			data, err := provider.SaveEnvironment(nil, payload, "", false)
+			if err != nil {
+				t.Fatalf("SaveEnvironment failed: %v", err)
+			}
+
+			var created environment.Environment
+			if err := json.Unmarshal(data, &created); err != nil {
+				t.Fatalf("unmarshal saved environment: %v", err)
+			}
+			if !reflect.DeepEqual(created.Metadata, tc.metadata) {
+				t.Errorf("response metadata = %#v, want %#v", created.Metadata, tc.metadata)
+			}
+
+			reloaded, err := provider.EnvironmentPersister.GetEnvironment(core.Uuid(created.ID))
+			if err != nil {
+				t.Fatalf("GetEnvironment failed: %v", err)
+			}
+			if !reflect.DeepEqual(reloaded.Metadata, tc.metadata) {
+				t.Errorf("stored metadata = %#v, want %#v", reloaded.Metadata, tc.metadata)
+			}
+		})
+	}
+}
+
 // TestDefaultLocalProvider_UpdateEnvironmentPreservesPurpose asserts that
 // UpdateEnvironment carries forward the stored Purpose value rather than overwriting
 // it with a zero value.

@@ -3,6 +3,7 @@ package environments
 import (
 	"fmt"
 
+	"github.com/meshery/meshery/mesheryctl/pkg/utils"
 	"github.com/meshery/meshkit/errors"
 )
 
@@ -26,7 +27,7 @@ func errCreateEnvironment(name, orgId string, cause error) error {
 	if description := errors.GetLDescription(cause); description != "" {
 		e.LongDescription[0] += ": " + description
 	}
-	return e
+	return utils.WithServerAdvice(e, cause)
 }
 
 // errEnvironmentConnection keeps the message the server sent back (carried by
@@ -51,7 +52,7 @@ func errEnvironmentConnection(action, environmentID, connectionID string, cause 
 	} else if cause != nil {
 		e.LongDescription[0] += ": " + cause.Error()
 	}
-	return e
+	return utils.WithServerAdvice(e, cause)
 }
 
 // errUpdateEnvironment keeps the status code and the message the server sent
@@ -67,5 +68,5 @@ func errUpdateEnvironment(environmentID string, cause error) error {
 	if description := errors.GetLDescription(cause); description != "" {
 		e.LongDescription[0] += ": " + description
 	}
-	return e
+	return utils.WithServerAdvice(e, cause)
 }

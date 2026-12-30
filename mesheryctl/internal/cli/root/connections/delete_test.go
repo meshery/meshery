@@ -89,6 +89,20 @@ func TestConnectionDeleteCmd(t *testing.T) {
 			ExpectedResponse: "delete.connection.notfound.output.golden",
 		},
 		{
+			Name: "given a whitespace-padded connectionID provided when running mesheryctl connection delete then the connection is deleted",
+			Args: []string{"delete", " \t" + connectionId + "\n "},
+			URLs: []utils.MockURL{
+				{
+					Method:       "DELETE",
+					URL:          testContext.BaseURL + "/api/integrations/connections/" + connectionId,
+					Response:     "delete.connection.success.response.golden",
+					ResponseCode: 200,
+				},
+			},
+			ExpectedResponse: "delete.connection.success.output.golden",
+			IsOutputGolden:   true,
+		},
+		{
 			Name: "given a valid connectionID provided when running mesheryctl connection delete then the connection is deleted",
 			Args: []string{"delete", connectionId},
 			URLs: []utils.MockURL{

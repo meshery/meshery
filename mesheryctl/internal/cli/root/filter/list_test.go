@@ -28,7 +28,7 @@ func TestFetchFiltersPreservesUnauthenticatedError(t *testing.T) {
 		utils.TokenFlag = originalTokenFlag
 	})
 
-	_, err := fetchFilters("http://127.0.0.1", "", 25, 0)
+	_, err := fetchFilters("http://127.0.0.1", false, "", 25, 0)
 	if err == nil {
 		t.Fatal("fetchFilters succeeded with an empty token file")
 	}
@@ -142,6 +142,32 @@ func TestListCmdCount(t *testing.T) {
 			ExpectError:      false,
 		},
 		{
+			// The full query pins the catalog path: without it httpmock would
+			// also answer a request for /api/filter/catalog with extra parameters.
+			Name:             "Fetch Filter List from the catalog",
+			Args:             []string{"list", "--catalog", "--page", "1"},
+			ExpectedResponse: "list.filter.catalog.output.golden",
+			Fixture:          "filter.catalog.list.api.response.golden",
+			URL:              "/api/filter/catalog?pagesize=25&page=0",
+			ExpectError:      false,
+		},
+		{
+			Name:             "Search the catalog for a filter",
+			Args:             []string{"list", "Test", "--catalog", "--page", "1"},
+			ExpectedResponse: "list.filter.catalog.search.output.golden",
+			Fixture:          "filter.catalog.search.api.response.golden",
+			URL:              "/api/filter/catalog?pagesize=25&page=0&search=Test",
+			ExpectError:      false,
+		},
+		{
+			Name:             "Fetch the catalog filter count",
+			Args:             []string{"list", "--catalog", "--count"},
+			ExpectedResponse: "list.filter.catalog.count.output.golden",
+			Fixture:          "filter.catalog.list.api.response.golden",
+			URL:              "/api/filter/catalog?pagesize=25&page=0",
+			ExpectError:      false,
+		},
+		{
 			Name:             "Fetch Filter List shows the total count of filters",
 			Args:             []string{"list", "--pagesize", "2"},
 			ExpectedResponse: "list.filter.page.output.golden",
@@ -208,7 +234,7 @@ func TestProcessFilterData(t *testing.T) {
 			isLocal:    false,
 			filter:     models.MesheryFilter{ID: &filterID, Owner: &shortOwner, Name: "short-owner.wasm", CreatedAt: &ts, UpdatedAt: &ts},
 			wantHeader: []string{"FILTER ID", "OWNER", "NAME", "CREATED", "UPDATED"},
-			wantRow:    []string{"12345678", "usr", "short-owner", "1-2-2025", "1-2-2025"},
+			wantRow:    []string{"12345678", "usr", "short-owner", "01-02-2025", "01-02-2025"},
 			wantFooter: []string{"Total", "1", "", "", ""},
 		},
 		{
@@ -217,7 +243,7 @@ func TestProcessFilterData(t *testing.T) {
 			isLocal:    false,
 			filter:     models.MesheryFilter{ID: &filterID, Owner: &longOwner, Name: "short-filter.wasm", CreatedAt: &ts, UpdatedAt: &ts},
 			wantHeader: []string{"FILTER ID", "OWNER", "NAME", "CREATED", "UPDATED"},
-			wantRow:    []string{"12345678", "user1234", "short-filter", "1-2-2025", "1-2-2025"},
+			wantRow:    []string{"12345678", "user1234", "short-filter", "01-02-2025", "01-02-2025"},
 			wantFooter: []string{"Total", "1", "", "", ""},
 		},
 		{
@@ -226,7 +252,7 @@ func TestProcessFilterData(t *testing.T) {
 			isLocal:    false,
 			filter:     models.MesheryFilter{ID: &filterID, Owner: &longOwner, Name: "full-filter.wasm", CreatedAt: &ts, UpdatedAt: &ts},
 			wantHeader: []string{"FILTER ID", "OWNER", "NAME", "CREATED", "UPDATED"},
-			wantRow:    []string{"12345678-90ab-cdef-1234-567890abcdef", longOwner, "full-filter", "1-2-2025 3:4:5", "1-2-2025 3:4:5"},
+			wantRow:    []string{"12345678-90ab-cdef-1234-567890abcdef", longOwner, "full-filter", "01-02-2025 03:04:05", "01-02-2025 03:04:05"},
 			wantFooter: []string{"Total", "1", "", "", ""},
 		},
 		{
@@ -235,7 +261,7 @@ func TestProcessFilterData(t *testing.T) {
 			isLocal:    true,
 			filter:     models.MesheryFilter{ID: &filterID, Name: "app.v2", CreatedAt: &ts, UpdatedAt: &ts},
 			wantHeader: []string{"FILTER ID", "NAME", "CREATED", "UPDATED"},
-			wantRow:    []string{"12345678-90ab-cdef-1234-567890abcdef", "app.v2", "1-2-2025 3:4:5", "1-2-2025 3:4:5"},
+			wantRow:    []string{"12345678-90ab-cdef-1234-567890abcdef", "app.v2", "01-02-2025 03:04:05", "01-02-2025 03:04:05"},
 			wantFooter: []string{"Total", "1", "", ""},
 		},
 		{
@@ -244,7 +270,7 @@ func TestProcessFilterData(t *testing.T) {
 			isLocal:    true,
 			filter:     models.MesheryFilter{ID: &filterID, Name: "rate-limit.wasm", CreatedAt: &ts, UpdatedAt: &ts},
 			wantHeader: []string{"FILTER ID", "NAME", "CREATED", "UPDATED"},
-			wantRow:    []string{"12345678-90ab-cdef-1234-567890abcdef", "rate-limit", "1-2-2025 3:4:5", "1-2-2025 3:4:5"},
+			wantRow:    []string{"12345678-90ab-cdef-1234-567890abcdef", "rate-limit", "01-02-2025 03:04:05", "01-02-2025 03:04:05"},
 			wantFooter: []string{"Total", "1", "", ""},
 		},
 		{
@@ -253,7 +279,7 @@ func TestProcessFilterData(t *testing.T) {
 			isLocal:    true,
 			filter:     models.MesheryFilter{ID: &filterID, Name: "Rate-Limit.WASM", CreatedAt: &ts, UpdatedAt: &ts},
 			wantHeader: []string{"FILTER ID", "NAME", "CREATED", "UPDATED"},
-			wantRow:    []string{"12345678-90ab-cdef-1234-567890abcdef", "Rate-Limit", "1-2-2025 3:4:5", "1-2-2025 3:4:5"},
+			wantRow:    []string{"12345678-90ab-cdef-1234-567890abcdef", "Rate-Limit", "01-02-2025 03:04:05", "01-02-2025 03:04:05"},
 			wantFooter: []string{"Total", "1", "", ""},
 		},
 		{
@@ -262,7 +288,7 @@ func TestProcessFilterData(t *testing.T) {
 			isLocal:    true,
 			filter:     models.MesheryFilter{ID: &filterID, Name: "full-local.wasm", CreatedAt: &ts, UpdatedAt: &ts},
 			wantHeader: []string{"FILTER ID", "NAME", "CREATED", "UPDATED"},
-			wantRow:    []string{"12345678-90ab-cdef-1234-567890abcdef", "full-local", "1-2-2025 3:4:5", "1-2-2025 3:4:5"},
+			wantRow:    []string{"12345678-90ab-cdef-1234-567890abcdef", "full-local", "01-02-2025 03:04:05", "01-02-2025 03:04:05"},
 			wantFooter: []string{"Total", "1", "", ""},
 		},
 	}
@@ -281,6 +307,30 @@ func TestProcessFilterData(t *testing.T) {
 			}
 			if !reflect.DeepEqual(gotFooter, tt.wantFooter) {
 				t.Errorf("gotFooter = %#v, want %#v", gotFooter, tt.wantFooter)
+			}
+		})
+	}
+}
+
+// TestFormatFilterTime pins the filter list timestamp format at the function
+// itself: zero-padded like design list, and N/A for a nil timestamp in both modes.
+func TestFormatFilterTime(t *testing.T) {
+	ts := time.Date(2025, time.January, 2, 10, 5, 3, 0, time.UTC)
+	tests := []struct {
+		name    string
+		t       *time.Time
+		verbose bool
+		want    string
+	}{
+		{name: "nil timestamp is N/A", t: nil, verbose: false, want: "N/A"},
+		{name: "nil timestamp is N/A in verbose mode", t: nil, verbose: true, want: "N/A"},
+		{name: "date is zero-padded", t: &ts, verbose: false, want: "01-02-2025"},
+		{name: "time is zero-padded in verbose mode", t: &ts, verbose: true, want: "01-02-2025 10:05:03"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := formatFilterTime(tt.t, tt.verbose); got != tt.want {
+				t.Errorf("formatFilterTime() = %q, want %q", got, tt.want)
 			}
 		})
 	}

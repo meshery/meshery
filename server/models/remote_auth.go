@@ -62,6 +62,24 @@ const (
 	LoginStateCookieDuration = 10 * time.Minute
 )
 
+// remoteAuthTimeout bounds token refresh calls Meshery makes to the remote provider.
+const remoteAuthTimeout = 30 * time.Second
+
+// remoteAuthClient provides the 30s default timeout for performTokenRefresh and the
+// shared tracing.NewTransport(http.DefaultTransport) for remote provider auth calls;
+// authHTTPClient() (used by UpdateJWKs, revokeToken, and introspectToken) reuses this
+// transport while capping its timeout at defaultTokenIntrospectTimeout (10s).
+// http.DefaultClient has no timeout, so an unresponsive provider would otherwise block
+// the caller indefinitely. Its transport is wrapped for tracing, as in doRequestHelper,
+// so these calls are traced and send trace headers. Token refresh, revocation and
+// introspection build their requests from the caller context so they continue an
+// incoming trace when one is present; callers without a request context (such as
+// UpdateJWKs and LogoutMesheryServer) start their own trace.
+var remoteAuthClient = &http.Client{
+	Timeout:   remoteAuthTimeout,
+	Transport: tracing.NewTransport(http.DefaultTransport),
+}
+
 // JWK - a type respresting the JSON web Key
 type JWK map[string]string
 
@@ -289,7 +307,7 @@ func (l *RemoteProvider) performTokenRefresh(ctx context.Context, tokenString st
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), remoteAuthTimeout)
 	defer cancel()
 
 	bd := map[string]string{
@@ -307,7 +325,7 @@ func (l *RemoteProvider) performTokenRefresh(ctx context.Context, tokenString st
 
 	client := l.refreshHTTPClient
 	if client == nil {
-		client = &http.Client{}
+		client = remoteAuthClient
 	}
 	// Do not mutate a client that may be shared by other provider requests.
 	clientCopy := *client
@@ -501,7 +519,7 @@ func (l *RemoteProvider) DecodeTokenData(tokenStringB64 string) (*oauth2.Token, 
 
 // UpdateJWKs - Updates Keys to the JWKS
 func (l *RemoteProvider) UpdateJWKs() error {
-	resp, err := http.Get(l.RemoteProviderURL + "/keys")
+	resp, err := l.authHTTPClient().Get(l.RemoteProviderURL + "/keys")
 	if err != nil {
 		return ErrJWKsKeys(err)
 	}
@@ -662,7 +680,10 @@ func (l *RemoteProvider) VerifyToken(tokenString string) (*jwt.MapClaims, error)
 	return nil, ErrTokenClaims
 }
 
-func (l *RemoteProvider) revokeToken(tokenString string) error {
+func (l *RemoteProvider) revokeToken(ctx context.Context, tokenString string) error {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	jsonData := make(map[string]string)
 	token, err := l.DecodeTokenData(tokenString)
 
@@ -683,7 +704,14 @@ func (l *RemoteProvider) revokeToken(tokenString string) error {
 		l.Log.Error(ErrUrlParse(err))
 		return err
 	}
-	r, err := http.Post(remoteURL.String(), "application/json", bytes.NewReader(body))
+	revokeReq, err := http.NewRequestWithContext(ctx, http.MethodPost, remoteURL.String(), bytes.NewReader(body))
+	if err != nil {
+		err = ErrTokenRevoke(err)
+		l.Log.Error(err)
+		return err
+	}
+	revokeReq.Header.Set("Content-Type", "application/json")
+	r, err := l.authHTTPClient().Do(revokeReq)
 
 	if err != nil {
 		err = ErrTokenRevoke(err)
@@ -698,12 +726,24 @@ func (l *RemoteProvider) revokeToken(tokenString string) error {
 	return nil
 }
 
-// defaultTokenIntrospectTimeout bounds a single token introspection call.
+// defaultTokenIntrospectTimeout bounds authHTTPClient() calls (UpdateJWKs,
+// revokeToken, and introspectToken).
 // Introspection sits on request paths (GetSession, the login callback), so
 // a provider that accepts the connection and never responds must not hang
 // the handler goroutine indefinitely. It sits between the 3s capabilities
 // fetch and the 30s token refresh budgets used elsewhere in this package.
 const defaultTokenIntrospectTimeout = 10 * time.Second
+
+func (l *RemoteProvider) authHTTPClient() *http.Client {
+	if l != nil && l.requestHTTPClient != nil {
+		return l.requestHTTPClient
+	}
+	client := *remoteAuthClient
+	if client.Timeout <= 0 || client.Timeout > defaultTokenIntrospectTimeout {
+		client.Timeout = defaultTokenIntrospectTimeout
+	}
+	return &client
+}
 
 func (l *RemoteProvider) introspectToken(ctx context.Context, tokenString string) error {
 	if ctx == nil {
@@ -742,10 +782,7 @@ func (l *RemoteProvider) introspectToken(ctx context.Context, tokenString string
 	}
 	req.Header.Set("Content-Type", "application/json")
 
-	client := l.requestHTTPClient
-	if client == nil {
-		client = &http.Client{}
-	}
+	client := l.authHTTPClient()
 	r, err := client.Do(req)
 	if err != nil {
 		err = ErrTokenIntrospect(err)
