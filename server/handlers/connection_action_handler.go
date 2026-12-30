@@ -61,12 +61,14 @@ func (h *Handler) PerformConnectionAction(w http.ResponseWriter, req *http.Reque
 	defer func() { _ = req.Body.Close() }()
 	body, err := io.ReadAll(http.MaxBytesReader(w, req.Body, maxConnectionActionPayloadSize))
 	if err != nil {
-		h.log.Error(ErrRequestBody(err))
 		var maxBytesErr *http.MaxBytesError
 		if errors.As(err, &maxBytesErr) {
-			writeMeshkitError(w, ErrRequestBody(err), http.StatusRequestEntityTooLarge)
+			limitErr := ErrRequestBody(fmt.Errorf("request body exceeds maximum allowed size of 4 MiB (%d bytes): %w", maxConnectionActionPayloadSize, err))
+			h.log.Error(limitErr)
+			writeMeshkitError(w, limitErr, http.StatusRequestEntityTooLarge)
 			return
 		}
+		h.log.Error(ErrRequestBody(err))
 		writeMeshkitError(w, ErrRequestBody(err), http.StatusBadRequest)
 		return
 	}
