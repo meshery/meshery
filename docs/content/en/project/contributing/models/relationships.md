@@ -94,7 +94,7 @@ Codify relationships using your domain expertise. The `kind`, `type`, and `subTy
 
 #### Kind, type, and subType
 
-`kind` is a schema enum: `hierarchical`, `edge`, or `sibling`. `type` and `subType` are open strings. Use an established combination rather than inventing one.
+`kind` is a schema enum: `hierarchical`, `edge`, or `sibling`. `type` and `subType` are open strings. Use an established combination rather than inventing one. All three are case-insensitive: Meshery lowercases them on registration and in registry filters, so `Edge` and `edge` are the same kind.
 
 | kind | type | subType | Meaning |
 |---|---|---|---|
@@ -204,6 +204,8 @@ When many `from`/`to` combinations would otherwise force a complicated `deny`, s
 #### Actions: mutatorRef and mutatedRef
 
 Patches copy values from one component to another when the selector matches. Both fields are nested arrays of string path segments (`string[][]`). Sequence length must match: index `i` of `mutatorRef` is copied onto index `i` of `mutatedRef`.
+For relationships that compare configured fields, the source and destination values
+must agree under the configured match strategy before the relationship is identified.
 
 ```json
 "mutatorRef": [["config", "url"], ["config", "name"]],

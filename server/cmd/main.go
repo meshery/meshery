@@ -63,10 +63,14 @@ const (
 )
 
 // fatalSystemMigrationError reports whether a boot-time system migration error
-// must stop startup. The workspace design mapping index is a lookup
-// optimization; every other migration is required.
+// must stop startup. The workspace design and environment mapping indexes are
+// lookup optimizations; every other migration is required.
 func fatalSystemMigrationError(err error) bool {
-	return err != nil && mkerrors.GetCode(err) != models.ErrWorkspaceDesignMappingIndexCode
+	if err == nil {
+		return false
+	}
+	code := mkerrors.GetCode(err)
+	return code != models.ErrWorkspaceDesignMappingIndexCode && code != models.ErrWorkspaceEnvironmentMappingIndexCode
 }
 
 func main() {
@@ -283,9 +287,9 @@ func run() int {
 			log.Error(ErrDatabaseAutoMigration(err))
 			return 1
 		}
-		// The workspace design mapping index is a lookup optimization, not a
-		// prerequisite: serve without it and retry on the next boot instead of
-		// taking the server out of service.
+		// The workspace design and environment mapping indexes are lookup
+		// optimizations, not prerequisites: serve without them and retry on the
+		// next boot instead of taking the server out of service.
 		log.Error(err)
 	}
 

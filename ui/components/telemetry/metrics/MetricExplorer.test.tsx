@@ -1,10 +1,13 @@
 import React from 'react';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { configureStore } from '@reduxjs/toolkit';
+import { Provider } from 'react-redux';
 import { SistentThemeProvider } from '@sistent/sistent';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import MetricExplorer from './MetricExplorer';
 import MetricsGrid from './MetricsGrid';
 
+vi.hoisted(() => vi.stubEnv('RTK_MESHERY_ENDPOINT_PREFIX', 'http://localhost'));
 const { previewHook, metricsHook, metadataHook, batchHook } = vi.hoisted(() => ({
   previewHook: vi.fn(),
   metricsHook: vi.fn(),
@@ -17,7 +20,11 @@ vi.mock('@/rtk-query/telemetryPrometheus', () => ({
   useListPrometheusMetricsQuery: metricsHook,
   usePrometheusMetricMetadataQuery: metadataHook,
 }));
-vi.mock('../common/TimeSeriesChart', () => ({ default: () => null }));
+vi.mock('../common/TimeSeriesChart', () => ({
+  default: ({ series }: { series: { name: string }[] }) => (
+    <div>{series.map(({ name }) => name).join()}</div>
+  ),
+}));
 
 const sizeError = "Telemetry response exceeds Meshery's 16 MiB limit";
 const renderExplorer = (onAdd = vi.fn()) =>
@@ -32,6 +39,7 @@ const renderExplorer = (onAdd = vi.fn()) =>
   );
 
 afterEach(cleanup);
+afterAll(() => vi.unstubAllEnvs());
 beforeEach(() => metricsHook.mockReturnValue({ data: [] }));
 
 describe('MetricExplorer response errors', () => {
@@ -158,4 +166,115 @@ it('keeps PromQL captures and expands time macros in preview and saved panel req
     { skip: false },
   );
   expect(trigger).toHaveBeenCalledWith(expect.objectContaining({ query: expected }));
+});
+
+describe('MetricExplorer preview ownership', () => {
+  const matrix = (...names: string[]) => ({
+    data: {
+      resultType: 'matrix',
+      result: names.map((__name__) => ({ metric: { __name__ }, values: [[1, '1']] })),
+    },
+  });
+  const outcomes = [
+    ['chart', matrix('up_series'), 200, 'up_series'],
+    ['empty result', matrix(), 200, 'No data for this query/range'],
+    ['error', { error: 'parse error' }, 400, 'parse error'],
+  ] as const;
+  const type = (value: string) =>
+    fireEvent.change(screen.getByPlaceholderText('PromQL expression'), { target: { value } });
+
+  // Runs the real lazy query so its pending, result and error states are RTK Query's own.
+  async function openExplorer() {
+    const { default: api, useLazyQueryPrometheusRangeQuery } = await vi.importActual<
+      typeof import('@/rtk-query/telemetryPrometheus')
+    >('@/rtk-query/telemetryPrometheus');
+    previewHook.mockImplementation(useLazyQueryPrometheusRangeQuery);
+    const fetchMock = vi.fn<(request: Request) => Promise<Response>>();
+    vi.stubGlobal('fetch', fetchMock);
+    const store = configureStore({
+      reducer: { [api.reducerPath]: api.reducer },
+      middleware: (defaults) => defaults().concat(api.middleware),
+      // The default animation-frame batching can fire after jsdom is torn down.
+      enhancers: (defaults) => defaults({ autoBatch: { type: 'timer', timeout: 10 } }),
+    });
+    const explorer = (end: number) => (
+      <Provider store={store}>
+        <SistentThemeProvider initialMode="light">
+          <MetricExplorer
+            connectionID="prometheus-connection"
+            timeWindow={{ start: 1, end, step: 15 }}
+            onAdd={vi.fn()}
+          />
+        </SistentThemeProvider>
+      </Provider>
+    );
+    const { rerender } = render(explorer(2));
+    const preview = async (expr: string) => {
+      const response = Promise.withResolvers<Response>();
+      fetchMock.mockReturnValueOnce(response.promise);
+      type(expr);
+      fireEvent.click(screen.getByRole('button', { name: 'Preview' }));
+      await screen.findByRole('button', { name: 'Previewing…' });
+      return async (body: unknown, status = 200) => {
+        response.resolve(Response.json(body, { status }));
+        await screen.findByRole('button', { name: 'Preview' });
+      };
+    };
+    return { preview, moveWindow: (end: number) => rerender(explorer(end)) };
+  }
+
+  afterEach(() => {
+    previewHook.mockReset();
+    vi.unstubAllGlobals();
+  });
+
+  it.each(outcomes)(
+    'shows a settled %s only with the expression that produced it',
+    async (_, body, status, text) => {
+      const { preview } = await openExplorer();
+      const replyUp = await preview('up');
+      await replyUp(body, status);
+      expect(await screen.findByText(text)).toBeInTheDocument();
+
+      type('sum(up)');
+      expect(screen.queryByText(text)).not.toBeInTheDocument();
+      type('up');
+      expect(screen.getByText(text)).toBeInTheDocument();
+
+      const replySum = await preview('sum(up)');
+      expect(screen.queryByText(text)).not.toBeInTheDocument();
+      await replySum(matrix('sum_series'));
+      expect(await screen.findByText('sum_series')).toBeInTheDocument();
+      expect(screen.queryByText(text)).not.toBeInTheDocument();
+    },
+  );
+
+  it.each(outcomes)(
+    'does not show a late %s under an edited expression',
+    async (_, body, status, text) => {
+      const { preview } = await openExplorer();
+      const reply = await preview('up');
+      type('sum(up)');
+      await reply(body, status);
+      // Restoring the expression proves that the response was received.
+      type('up');
+      expect(await screen.findByText(text)).toBeInTheDocument();
+      type('sum(up)');
+      expect(screen.queryByText(text)).not.toBeInTheDocument();
+    },
+  );
+
+  it('keeps the preview when the time window moves and while the same expression reloads', async () => {
+    const { preview, moveWindow } = await openExplorer();
+    const reply = await preview('up');
+    await reply(matrix('up_series'));
+    expect(await screen.findByText('up_series')).toBeInTheDocument();
+
+    moveWindow(3);
+    expect(screen.getByText('up_series')).toBeInTheDocument();
+    const replyAgain = await preview('up');
+    expect(screen.getByText('up_series')).toBeInTheDocument();
+    await replyAgain(matrix('newer_series'));
+    expect(await screen.findByText('newer_series')).toBeInTheDocument();
+  });
 });

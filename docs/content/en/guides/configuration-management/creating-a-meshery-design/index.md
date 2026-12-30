@@ -19,12 +19,21 @@ Start with [Meshery installed]({{< ref "installation/_index.md" >}}) and running
 
 Kanvas Designer is available in the [Meshery Playground]({{< ref "installation/playground.md" >}}) and on instances with the extension enabled.
 
-1. Open Kanvas in Designer mode and rename **Untitled Design**, for example to `Request flow`.
+1. Select **Kanvas** in the left navigation menu to open Kanvas in Designer mode, and rename **Untitled Design**, for example to `Request flow`.
 2. Open the **Shapes** picker in the dock and drag two shapes onto the canvas. Double-click each shape to label it, for example *API gateway* and *Backend*.
 3. Drag an arrow from the **Arrows** library in the Shapes picker to show the direction of requests. Use the **Textbox** tool to add a label such as *HTTPS*.
 4. Wait for the cloud with a check mark beside the design name. It indicates that Kanvas saved your changes.
 
 These elements are visual annotations. See [Canvas Objects](https://docs.layer5.io/kanvas/reference/canvas-objects/) for more diagramming tools. To learn how to register your own visual component and place it on the canvas, follow [Lab 2 of the model and design tutorial]({{< ref "guides/tutorials/playground/kubecon-build-your-own-model-and-design/index.md#lab-2-create-a-custom-model-and-add-it-to-your-design" >}}).
+
+## Add Kubernetes components in Kanvas
+
+1. Select **Kanvas** in the left navigation menu to open Kanvas in Designer mode.
+2. Click the Kubernetes icon in the dock.
+3. Drag a **Deployment** and a **Service** onto the canvas.
+4. Wait for the cloud with a check mark beside the design name. It indicates that Kanvas saved your changes.
+
+Shapes are visual annotations only, while components hold configuration.
 
 ## Create a design with deployable components
 
@@ -54,6 +63,8 @@ Enter a name in the **Design Name** field in the toolbar. Meshery uses this name
 The configurator lists a form for each component of the model, such as _Deployment_, _Service_, and _ConfigMap_, next to the YAML editor.
 
 ### Step 4: Configure components
+
+Expand a component to see the API version Meshery uses for its schema and saves in the design. When available, choose **Why this version?** to compare versions returned for the same model, model version, registrant, API group, and kind. If the registry data cannot explain the selection, Meshery says so. This read-only list may be partial and does not indicate which versions your cluster supports.
 
 Expand a component's form and fill in its fields. Each form is generated from the component's schema, so it marks required fields and shows nested properties you can expand. As you fill in a form, the configurator adds the component to the design and updates the YAML.
 

@@ -30,8 +30,16 @@ test('docs search announces the displayed results without moving focus', async t
         return route.abort();
     });
 
-    for (const [query, expected, links] of [
-        ['meshery', '2 results found.', 2],
+    const prefixHrefs = ['/guide/', '/install/'];
+    for (const [query, expected, links, expectedHrefs] of [
+        ['meshery', '2 results found.', 2, prefixHrefs],
+        ['meshery *', '2 results found.', 2, prefixHrefs],
+        ['*', 'No results found.', 0],
+        ['** ***', 'No results found.', 0],
+        ['mesh meshery', '2 results found.', 2, prefixHrefs],
+        ['mesh* inst', '2 results found.', 2, prefixHrefs],
+        ['mesh inst', '2 results found.', 2, prefixHrefs],
+        ['inst mesh', '2 results found.', 2, prefixHrefs],
         ['guide', '1 result found.', 1],
         ['cert-manager', '1 result found.', 1],
         ['--', 'No results found.', 0],
@@ -59,7 +67,24 @@ test('docs search announces the displayed results without moving focus', async t
             await status.filter({ hasText: expected }).waitFor({ timeout: 5000 });
             // Live updates must reach the existing region, not a replacement.
             assert.equal(await initialStatus.textContent(), expected);
-            assert.equal(await page.locator('#search-results a').count(), links);
+            const results = page.locator('#search-results a');
+            assert.equal(await results.count(), links);
+            if (['inst mesh', 'mesh inst', 'mesh* inst'].includes(query)) {
+                const title = results.filter({ hasText: 'Meshery installation' });
+                assert.deepEqual(await title.locator('.search-highlight').allTextContents(), ['Mesh', 'inst']);
+                assert.equal(await title.textContent(), 'Meshery installation');
+            }
+            if (query === 'meshery *' || query === 'mesh meshery') {
+                assert.deepEqual(await results.locator('.search-highlight').allTextContents(), ['Meshery', 'Meshery']);
+            }
+            if (expectedHrefs) {
+                const hrefs = await results.evaluateAll(anchors => anchors.map(a => a.getAttribute('href')));
+                const root = await page.evaluate(() =>
+                    document.querySelector('a.navbar-brand, #td-section-nav a.tree-root')?.href || location.origin
+                );
+                const urls = expectedHrefs.map(path => new URL(path.slice(1), root).href);
+                assert.deepEqual(hrefs.sort(), urls.sort());
+            }
             assert.equal(await page.evaluate(() => document.activeElement.id), 'search-title');
         });
     }

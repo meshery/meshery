@@ -1,5 +1,5 @@
 import React from 'react';
-import { render, screen, act } from '@testing-library/react';
+import { render, screen, act, fireEvent } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 
 const rjsfFormMock = vi.fn();
@@ -25,7 +25,9 @@ vi.mock('./RJSF', () => ({
         data-testid="rjsf-form"
         data-is-loading={String(props.isLoading)}
         data-live-validate={String(props.liveValidate)}
-      />
+      >
+        <input aria-label="field" />
+      </div>
     );
   },
 }));
@@ -71,6 +73,20 @@ describe('RJSFWrapper', () => {
       />,
     );
     expect(screen.getByTestId('custom-wrapper')).toBeInTheDocument();
+  });
+
+  it('does not pass raw input events to onChange when the wrapper is a DOM element', () => {
+    const onChange = vi.fn();
+    render(
+      <RJSFWrapper
+        jsonSchema={{ type: 'object', properties: {} }}
+        formData={{}}
+        onChange={onChange}
+        RJSFWrapperComponent="div"
+      />,
+    );
+    fireEvent.change(screen.getByLabelText('field'), { target: { value: 'a' } });
+    expect(onChange).not.toHaveBeenCalled();
   });
 
   it('calls onChange after the debounce timer fires', async () => {

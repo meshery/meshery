@@ -16,6 +16,7 @@ package registry
 
 import (
 	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 
@@ -39,6 +40,8 @@ var (
 	components            = map[string]map[string][]meshkitRegistryUtils.ComponentCSV{}
 	relationships         = []meshkitRegistryUtils.RelationshipCSV{}
 	outputFormat          string
+	publishDryRun         bool
+	publishPrune          bool
 )
 
 // Example publishing to meshery docs
@@ -56,6 +59,12 @@ var publishCmd = &cobra.Command{
 	Use:   "publish [system] [google-sheet-credential] [sheet-id] [models-output-path] [imgs-output-path]",
 	Short: "Publish Meshery Models to Websites or Remote Provider",
 	Long: `Publishes metadata about Meshery Models to Websites or Remote Provider, including model and component icons by reading from a Google Spreadsheet and outputting to markdown or json format.
+
+Each non-dry-run publish writes a .published-models.json manifest containing the sorted list of model slugs published by this command. For website -o js and absolute remote-provider paths, the manifest is written in [models-output-path]; for website -o md/mdx and relative remote-provider paths, it is resolved relative to the parent directory (../[models-output-path]).
+
+When --prune is set, only models recorded in .published-models.json that are no longer present in the source spreadsheet are removed (along with their generated icon directories). Hand-authored pages that are not tracked in .published-models.json are preserved. On a first run when .published-models.json does not yet exist, the command seeds the manifest without deleting any existing files; pruning takes effect on subsequent runs. When --prune is omitted, previously tracked models removed from the source remain in .published-models.json so a later --prune run can still remove them.
+
+When --dry-run is set, the command previews the models to add, update, and (with --prune) remove without writing files, deleting directories, or updating .published-models.json.
 Find more information at: https://docs.meshery.io/reference/mesheryctl/registry/publish`,
 	Example: `
 // Publish To System
@@ -106,47 +115,63 @@ mesheryctl registry publish website "$CRED" 1DZHnzxYWOlJ69Oguz4LkRVTFM79kC2tuvdw
 		componentCSVHelper := &meshkitRegistryUtils.ComponentCSVHelper{}
 		relationshipCSVHelper := &meshkitRegistryUtils.RelationshipCSVHelper{}
 		url := GoogleSpreadSheetURL + sheetID
+		parsedModelsSheet := false
+
+		var dryRunTempDir string
+		if publishDryRun {
+			dryRunTempDir, err = os.MkdirTemp("", "mesheryctl-publish-dryrun-*")
+			if err != nil {
+				return ErrPublish(err, system)
+			}
+			defer func() {
+				_ = os.RemoveAll(dryRunTempDir)
+			}()
+		}
 
 		for _, v := range resp.Sheets {
 			switch v.Properties.Title {
 			case "Models":
-				modelCSVHelper, err = meshkitRegistryUtils.NewModelCSVHelper(url, v.Properties.Title, v.Properties.SheetId, modelCSVFilePath)
+				localModelsCSV := modelCSVFilePath
+				sheetURL := url
+				if publishDryRun && localModelsCSV == "" {
+					localModelsCSV = filepath.Join(dryRunTempDir, "models.csv")
+					sheetURL, err = meshkitRegistryUtils.DownloadCSVAndGetDownloadURL(url, localModelsCSV, v.Properties.SheetId)
+					if err != nil {
+						return ErrPublish(err, system)
+					}
+				}
+				modelCSVHelper, err = meshkitRegistryUtils.NewModelCSVHelper(sheetURL, v.Properties.Title, v.Properties.SheetId, localModelsCSV)
 				if err != nil {
-					err = ErrPublish(err, system)
-					utils.Log.Error(err)
-					return err
+					return ErrPublish(err, system)
 				}
 				err = modelCSVHelper.ParseModelsSheet(true, modelName)
 				if err != nil {
-					err = ErrPublish(err, system)
-					utils.Log.Error(err)
-					return err
+					return ErrPublish(err, system)
 				}
+				parsedModelsSheet = true
 			case "Components":
+				if publishDryRun {
+					continue
+				}
 				componentCSVHelper, err = meshkitRegistryUtils.NewComponentCSVHelper(url, v.Properties.Title, v.Properties.SheetId, componentCSVFilePath)
 				if err != nil {
-					err = ErrPublish(err, system)
-					utils.Log.Error(err)
-					return err
+					return ErrPublish(err, system)
 				}
 				err = componentCSVHelper.ParseComponentsSheet(modelName)
 				if err != nil {
-					err = ErrPublish(err, system)
-					utils.Log.Error(err)
-					return err
+					return ErrPublish(err, system)
 				}
 			case "Relationships":
+				if publishDryRun {
+					continue
+				}
 				relationshipCSVHelper, err = meshkitRegistryUtils.NewRelationshipCSVHelper(url, v.Properties.Title, v.Properties.SheetId, relationshipCSVFilePath)
 				if err != nil {
-					err = ErrPublish(err, system)
-					utils.Log.Error(err)
-					return err
+					return ErrPublish(err, system)
 				}
 				err = relationshipCSVHelper.ParseRelationshipsSheet(modelName)
 				if err != nil {
-					err = ErrPublish(err, system)
-					utils.Log.Error(err)
-					return err
+					return ErrPublish(err, system)
 				}
 			}
 		}
@@ -154,6 +179,10 @@ mesheryctl registry publish website "$CRED" 1DZHnzxYWOlJ69Oguz4LkRVTFM79kC2tuvdw
 		models = modelCSVHelper.Models
 		components = componentCSVHelper.Components
 		relationships = relationshipCSVHelper.Relationships
+
+		if publishPrune && !parsedModelsSheet {
+			return ErrPublish(fmt.Errorf("refusing to prune: spreadsheet has no %q sheet", "Models"), system)
+		}
 
 		switch system {
 		case "meshery":
@@ -173,14 +202,16 @@ mesheryctl registry publish website "$CRED" 1DZHnzxYWOlJ69Oguz4LkRVTFM79kC2tuvdw
 			return ErrPublish(err, system)
 		}
 
-		err = modelCSVHelper.Cleanup()
-		if err != nil {
-			return ErrPublish(err, system)
-		}
+		if !publishDryRun {
+			err = modelCSVHelper.Cleanup()
+			if err != nil {
+				return ErrPublish(err, system)
+			}
 
-		err = componentCSVHelper.Cleanup()
-		if err != nil {
-			return ErrPublish(err, system)
+			err = componentCSVHelper.Cleanup()
+			if err != nil {
+				return ErrPublish(err, system)
+			}
 		}
 
 		return nil
@@ -209,6 +240,23 @@ func mesherySystem() error {
 // Create models definitions to remote provider path
 // and add models icons to image output path
 func remoteProviderSystem() error {
+	layout, err := resolvePublishLayout("remote-provider", "", modelsOutputPath, imgsOutputPath)
+	if err != nil {
+		return err
+	}
+	slugs, err := collectPublishSlugs("remote-provider", models)
+	if err != nil {
+		return err
+	}
+	plan, err := buildPublishPlan(layout, slugs, publishPrune)
+	if err != nil {
+		return err
+	}
+	if publishDryRun {
+		logPublishPlan(plan, publishPrune)
+		return nil
+	}
+
 	// Construct absolute path to store models
 	var modelDir string
 	if filepath.IsAbs(modelsOutputPath) {
@@ -241,11 +289,26 @@ func remoteProviderSystem() error {
 		totalModelsPublished++
 	}
 	utils.Log.Info("Total model published: ", totalModelsPublished)
-	return nil
+	return finalizePublishState(layout, plan, publishPrune)
 }
 
 func websiteSystem() error {
-	var err error
+	layout, err := resolvePublishLayout("website", outputFormat, modelsOutputPath, imgsOutputPath)
+	if err != nil {
+		return err
+	}
+	slugs, err := collectPublishSlugs("website", models)
+	if err != nil {
+		return err
+	}
+	plan, err := buildPublishPlan(layout, slugs, publishPrune)
+	if err != nil {
+		return err
+	}
+	if publishDryRun {
+		logPublishPlan(plan, publishPrune)
+		return nil
+	}
 
 	relationshipMap := make(map[string][]meshkitRegistryUtils.RelationshipCSV)
 	for _, rel := range relationships {
@@ -289,12 +352,11 @@ func websiteSystem() error {
 		docsJSON += "]; export default data"
 		mOut, _ := filepath.Abs(filepath.Join(modelsOutputPath, "data.js"))
 		if err := meshkitUtils.WriteToFile(mOut, docsJSON); err != nil {
-			utils.Log.Error(err)
 			return err
 		}
 	}
 
-	return nil
+	return finalizePublishState(layout, plan, publishPrune)
 }
 
 func init() {
@@ -307,6 +369,8 @@ func init() {
 	// publishCmd.Flags().StringVarP(&imgsOutputPath, "imgs-output-path", "p", "", "images output path")
 
 	publishCmd.Flags().StringVarP(&outputFormat, "output-format", "o", "", "output format [md | mdx | js]")
+	publishCmd.Flags().BoolVar(&publishDryRun, "dry-run", false, "preview models to add, update, and remove without writing or deleting files")
+	publishCmd.Flags().BoolVar(&publishPrune, "prune", false, "delete previously published model pages and icons that are no longer in the source data")
 
 	// publishCmd.MarkFlagRequired("system")
 	// publishCmd.MarkFlagRequired("google-sheet-credential")

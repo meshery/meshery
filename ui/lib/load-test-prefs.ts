@@ -34,11 +34,13 @@ const toNonNegativeNumber = (value: unknown, fallback: number) => {
 // durations are preserved on read-back, but the form requires a positive value.
 const loadTestDurationPattern = /^(?:(?:\d+(?:\.\d*)?|\.\d+)(?:ms|h|m|s))+$/;
 
-export const isValidLoadTestDuration = (value: string) =>
-  loadTestDurationPattern.test(value) && /[1-9]/.test(value);
-
-export const isZeroLoadTestDuration = (value: string) =>
-  loadTestDurationPattern.test(value) && !/[1-9]/.test(value);
+// The run endpoint takes the duration as a whole number (t) and one unit (dur),
+// so only values like 90s, 5m or 2h can run from the performance form. Compound
+// or decimal values such as 1h30m or 1.5m cannot run. Any case is accepted
+// here; callers lowercase the unit before saving, as the server only parses
+// lowercase units.
+export const isRunnableLoadTestDuration = (value: string | null | undefined) =>
+  typeof value === 'string' && /^0*[1-9]\d*[hms]$/i.test(value);
 
 const toDuration = (value: unknown) =>
   typeof value === 'string' && loadTestDurationPattern.test(value.trim())

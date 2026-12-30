@@ -65,5 +65,5 @@ mesheryctl model search [query-text] --pagesize [pagesize-number]
 
 func init() {
 	searchModelCmd.Flags().IntVarP(&modelSearchFlags.Page, "page", "p", 1, "(optional) List next set of models with --page (default = 1)")
-	searchModelCmd.Flags().IntVarP(&modelSearchFlags.PageSize, "pagesize", "s", 10, "(optional) List next set of models with --pagesize (default = 10)")
+	searchModelCmd.Flags().IntVarP(&modelSearchFlags.PageSize, "pagesize", "s", 10, "(optional) Number of models per page (default = 10)")
 }

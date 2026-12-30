@@ -9,6 +9,7 @@ import (
 	"github.com/gofrs/uuid"
 	"github.com/gorilla/mux"
 	"github.com/meshery/meshery/server/models"
+	meshkiterrors "github.com/meshery/meshkit/errors"
 )
 
 func TestTelemetryHandlers_NilAndTypedNilProvider(t *testing.T) {
@@ -42,8 +43,11 @@ func TestTelemetryHandlers_NilAndTypedNilProvider(t *testing.T) {
 				if status != http.StatusInternalServerError {
 					t.Fatalf("expected status %d, got %d", http.StatusInternalServerError, status)
 				}
-				if err == nil || !strings.Contains(err.Error(), "provider not initialized") {
-					t.Fatalf("expected 'provider not initialized' error, got %v", err)
+				if err == nil || meshkiterrors.GetCode(err) != ErrNilProviderCode {
+					t.Fatalf("expected error code %q, got %v", ErrNilProviderCode, err)
+				}
+				if !strings.Contains(err.Error(), "Provider not initialized") {
+					t.Fatalf("expected error to contain %q, got %v", "Provider not initialized", err)
 				}
 			})
 
@@ -55,8 +59,11 @@ func TestTelemetryHandlers_NilAndTypedNilProvider(t *testing.T) {
 				if status != http.StatusInternalServerError {
 					t.Fatalf("expected status %d, got %d", http.StatusInternalServerError, status)
 				}
-				if err == nil || !strings.Contains(err.Error(), "provider not initialized") {
-					t.Fatalf("expected 'provider not initialized' error, got %v", err)
+				if err == nil || meshkiterrors.GetCode(err) != ErrNilProviderCode {
+					t.Fatalf("expected error code %q, got %v", ErrNilProviderCode, err)
+				}
+				if !strings.Contains(err.Error(), "Provider not initialized") {
+					t.Fatalf("expected error to contain %q, got %v", "Provider not initialized", err)
 				}
 			})
 
@@ -102,8 +109,11 @@ func TestTelemetryHandlers_NilAndTypedNilProvider(t *testing.T) {
 					if rr.Code != http.StatusInternalServerError {
 						t.Fatalf("expected status %d, got %d (body: %s)", http.StatusInternalServerError, rr.Code, rr.Body.String())
 					}
-					if !strings.Contains(rr.Body.String(), "provider not initialized") {
-						t.Fatalf("expected body to contain 'provider not initialized', got %s", rr.Body.String())
+					if !strings.Contains(rr.Body.String(), ErrNilProviderCode) {
+						t.Fatalf("expected body to contain %q, got %s", ErrNilProviderCode, rr.Body.String())
+					}
+					if !strings.Contains(rr.Body.String(), "Provider not initialized") {
+						t.Fatalf("expected body to contain %q, got %s", "Provider not initialized", rr.Body.String())
 					}
 				})
 			}

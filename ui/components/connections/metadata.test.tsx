@@ -95,12 +95,12 @@ vi.mock('@/utils/hooks/useKubernetesHook', () => ({
 
 // ControllerDiagnosticsSection calls this RTK Query hook, which needs a Redux
 // <Provider>. Stub it so the metadata component renders without a store.
+const getControllerDiagnostics = vi.fn();
+const getBrokerStatus = vi.fn();
+
 vi.mock('@/rtk-query/connection', () => ({
-  useGetControllerDiagnosticsQuery: () => ({
-    data: { diagnostics: [] },
-    isFetching: false,
-    refetch: vi.fn(),
-  }),
+  useGetControllerDiagnosticsQuery: () => getControllerDiagnostics(),
+  useGetBrokerStatusQuery: () => getBrokerStatus(),
 }));
 
 vi.mock('@/components/console/ConsoleProvider', () => ({
@@ -136,6 +136,14 @@ describe('FormatConnectionMetadata', () => {
     openConsole.mockReset();
     probeCapabilities.mockReset();
     probeCapabilities.mockResolvedValue({ data: { logs: true } });
+    getControllerDiagnostics.mockReset();
+    getControllerDiagnostics.mockReturnValue({
+      data: { diagnostics: [] },
+      isFetching: false,
+      refetch: vi.fn(),
+    });
+    getBrokerStatus.mockReset();
+    getBrokerStatus.mockReturnValue({ data: undefined });
     getControllerStatesByConnectionID.mockReturnValue({
       operatorState: 'DEPLOYED',
       meshSyncState: 'CONNECTED',
@@ -421,5 +429,91 @@ describe('FormatConnectionMetadata', () => {
     );
 
     expect(screen.getByTestId('structured-data')).toHaveTextContent('meshery');
+  });
+
+  it('renders Broker Clients count when connections summary is complete', () => {
+    getBrokerStatus.mockReturnValue({
+      data: {
+        connections: {
+          totalClients: 5,
+          reachableReplicas: 3,
+          desiredReplicas: 3,
+          partial: false,
+        },
+      },
+    });
+    render(
+      <FormatConnectionMetadata meshsyncControllerState={{}} connection={kubernetesConnection()} />,
+    );
+
+    expect(screen.getByText('Broker Clients')).toBeInTheDocument();
+    expect(screen.getByText('5')).toBeInTheDocument();
+  });
+
+  it('renders partial replica ratio when broker connections summary is partial', () => {
+    getBrokerStatus.mockReturnValue({
+      data: {
+        connections: {
+          totalClients: 4,
+          reachableReplicas: 2,
+          desiredReplicas: 3,
+          partial: true,
+        },
+      },
+    });
+    render(
+      <FormatConnectionMetadata meshsyncControllerState={{}} connection={kubernetesConnection()} />,
+    );
+
+    expect(screen.getByText('Broker Clients')).toBeInTheDocument();
+    expect(screen.getByText('4 (partial: 2/3 replicas)')).toBeInTheDocument();
+  });
+
+  it('renders Unavailable instead of 0 when partial is true and reachableReplicas is 0', () => {
+    getBrokerStatus.mockReturnValue({
+      data: {
+        connections: {
+          totalClients: 0,
+          reachableReplicas: 0,
+          desiredReplicas: 3,
+          partial: true,
+        },
+      },
+    });
+    render(
+      <FormatConnectionMetadata meshsyncControllerState={{}} connection={kubernetesConnection()} />,
+    );
+
+    expect(screen.getByText('Broker Clients')).toBeInTheDocument();
+    expect(screen.getByText('Unavailable')).toBeInTheDocument();
+    expect(screen.queryByText('0')).toBeNull();
+  });
+
+  it('treats zero reachableReplicas with positive desiredReplicas as Unavailable even when partial is omitted', () => {
+    getBrokerStatus.mockReturnValue({
+      data: {
+        connections: {
+          totalClients: 0,
+          reachableReplicas: 0,
+          desiredReplicas: 3,
+        },
+      },
+    });
+    render(
+      <FormatConnectionMetadata meshsyncControllerState={{}} connection={kubernetesConnection()} />,
+    );
+
+    expect(screen.getByText('Broker Clients')).toBeInTheDocument();
+    expect(screen.getByText('Unavailable')).toBeInTheDocument();
+    expect(screen.queryByText('0')).toBeNull();
+  });
+
+  it('omits Broker Clients when connections summary is absent', () => {
+    getBrokerStatus.mockReturnValue({ data: { name: 'MesheryBroker', status: 'Connected' } });
+    render(
+      <FormatConnectionMetadata meshsyncControllerState={{}} connection={kubernetesConnection()} />,
+    );
+
+    expect(screen.queryByText('Broker Clients')).toBeNull();
   });
 });

@@ -225,6 +225,51 @@ func TestEventsPersisterPersistSystemEventAcceptsStructValue(t *testing.T) {
 	}
 }
 
+func TestUpdateEventStatusReportsMissingEvent(t *testing.T) {
+	provider, db := newTestProviderWithEventDB(t)
+	seeded := events.Event{Status: events.Unread}
+	if err := db.Create(&seeded).Error; err != nil {
+		t.Fatalf("failed to seed event: %v", err)
+	}
+
+	err := provider.UpdateEventStatus("token", uuid.Must(uuid.NewV4()), string(events.Read))
+	if got := meshkiterrors.GetCode(err); got != ErrResultNotFoundCode {
+		t.Fatalf("error code = %q, want %q; err=%v", got, ErrResultNotFoundCode, err)
+	}
+
+	var stored []events.Event
+	if err := db.Find(&stored).Error; err != nil {
+		t.Fatalf("failed to load events: %v", err)
+	}
+	if len(stored) != 1 || stored[0].ID != seeded.ID || stored[0].Status != events.Unread {
+		t.Errorf("stored events changed: %+v", stored)
+	}
+}
+
+func TestUpdateEventStatusPersistsStatus(t *testing.T) {
+	provider, db := newTestProviderWithEventDB(t)
+	seeded := events.Event{Status: events.Unread}
+	if err := db.Create(&seeded).Error; err != nil {
+		t.Fatalf("failed to seed event: %v", err)
+	}
+
+	// The second pass sets the status the event already has, which must not be
+	// mistaken for a missing event.
+	for range 2 {
+		if err := provider.UpdateEventStatus("token", seeded.ID, string(events.Read)); err != nil {
+			t.Fatalf("UpdateEventStatus() error = %v", err)
+		}
+
+		var stored events.Event
+		if err := db.First(&stored, "id = ?", seeded.ID).Error; err != nil {
+			t.Fatalf("failed to load event: %v", err)
+		}
+		if stored.Status != events.Read {
+			t.Fatalf("event status = %q, want %q", stored.Status, events.Read)
+		}
+	}
+}
+
 func TestMarkAllEventsReadUpdatesOnlyAuthenticatedUsersUnreadEvents(t *testing.T) {
 	provider, db := newTestProviderWithEventDB(t)
 	userID := uuid.Must(uuid.NewV4())
