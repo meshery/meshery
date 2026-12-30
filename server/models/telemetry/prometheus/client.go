@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/Masterminds/semver/v3"
+	"github.com/meshery/meshery/server/helpers/utils"
 	"github.com/meshery/meshery/server/models/telemetry"
 	"github.com/meshery/meshkit/logger"
 	"github.com/prometheus/common/model"
@@ -45,18 +46,30 @@ type Client struct {
 }
 
 // New builds a Client for the given Prometheus base URL and secret.
+// It uses an SSRF-safe HTTP client that blocks private/loopback destinations.
 //
 // The secret is interpreted the same way the connection wizard captures it:
 //   - "username:password" (contains a colon) -> HTTP Basic auth
 //   - any other non-empty value             -> Bearer token (API key / service-account token)
 //   - empty                                  -> no auth (anonymous Prometheus)
 func New(baseURL, secret string, log logger.Handler) *Client {
+	return newClient(baseURL, secret, log, false)
+}
+
+// NewForTest builds a Client for testing against local httptest servers,
+// bypassing loopback address restrictions. It must not be called from
+// production code; use New instead.
+func NewForTest(baseURL, secret string, log logger.Handler) *Client {
+	return newClient(baseURL, secret, log, true)
+}
+
+func newClient(baseURL, secret string, log logger.Handler, allowPrivate bool) *Client {
 	normalized, err := normalizeBaseURL(baseURL)
 	return &Client{
 		baseURL:    normalized,
 		baseURLErr: err,
 		authHeader: authHeader(secret),
-		httpClient: &http.Client{Timeout: defaultTimeout},
+		httpClient: utils.NewSafeHTTPClientWithAllowPrivate(defaultTimeout, allowPrivate),
 		log:        log,
 	}
 }
@@ -68,6 +81,11 @@ func normalizeBaseURL(raw string) (string, error) {
 	}
 	if u.RawQuery != "" || u.ForceQuery || strings.Contains(raw, "#") {
 		return "", errors.New("prometheus: configure a base URL without a query string or fragment")
+	}
+	u.User = nil
+	u.Path = strings.TrimRight(u.Path, "/")
+	if u.RawPath != "" {
+		u.RawPath = strings.TrimRight(u.RawPath, "/")
 	}
 	return strings.TrimRight(u.String(), "/"), nil
 }
