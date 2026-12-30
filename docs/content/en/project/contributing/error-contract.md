@@ -111,14 +111,16 @@ result | Probable Cause: Result Identifier provided is not valid...`, sending
 maintainers into the wrong subsystem. Add a code for your operation; see
 [Contributing to Meshery Error Codes]({{< ref "project/contributing/contributing-error.md" >}}).
 
-**Never hardcode the HTTP status of a provider failure.** Those same handlers
-answered every failure with `http.StatusNotFound`, so a remote-provider 403
-reached the browser as a 404 - a response the UI did not recognise as a failure
-at all, which is how a rejected "Create Environment" produced a success toast.
+**Never hardcode the HTTP status of a provider failure.** Remote provider
+errors preserve the upstream status through the server's error wrappers, so
+handlers can return the actual 4xx or 5xx status. For a 429, Meshery also
+forwards the provider's valid `Retry-After` delay; when it is missing or
+invalid, the response uses the API's one-second default.
 
-`models.ErrFetch` and `models.ErrPost` tag the error with the status the
-provider actually returned (`httputil.WithProviderStatus`). Handlers read it
-back with the `providerStatus` helper:
+Remote provider errors are tagged with the status they returned
+(`httputil.WithProviderStatus`) and, for 429 responses, their retry delay
+(`httputil.WithProviderRetryAfter`). Handlers read the status with the
+`providerStatus` helper:
 
 ```go
 // server/handlers/utils.go
@@ -127,10 +129,10 @@ func providerStatus(err error) int {
 }
 ```
 
-The fallback is `502 Bad Gateway`, not `404`: when the provider produced no
-status of its own the failure is still an upstream one, and "not found" is a
-claim about the resource for which there is no evidence. Choose a different
-fallback only when the handler genuinely knows better.
+Use `providerStatusOrInternal` where the same handler can fail through either
+the remote or local provider: it preserves a tagged upstream status and uses
+`500 Internal Server Error` when there is no provider status. For
+remote-only paths, `providerStatus` uses `502 Bad Gateway` as its fallback.
 
 Do not use `http.Error` in handlers or provider code. It writes
 `Content-Type: text/plain` and strips MeshKit metadata, which crashes
