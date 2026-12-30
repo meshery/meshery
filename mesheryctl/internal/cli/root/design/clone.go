@@ -53,7 +53,7 @@ mesheryctl design clone [design-id] --name [new-name]
 	Args: func(cmd *cobra.Command, args []string) error {
 		usage := "Usage: mesheryctl design clone [design-name | ID] [--name new-name]\nRun 'mesheryctl design clone --help' to see detailed help message"
 		switch {
-		case len(args) == 0:
+		case len(args) == 0 || strings.TrimSpace(args[0]) == "":
 			// Not ErrDesignNameOrIDNotSpecified: its remedy points at view's -a.
 			return utils.ErrInvalidArgument(fmt.Errorf("design name or ID not provided\n\n%s", usage))
 		case len(args) > 1:
@@ -70,8 +70,9 @@ mesheryctl design clone [design-id] --name [new-name]
 			return err
 		}
 		baseURL := mctlCfg.GetBaseMesheryURL()
+		designArg := strings.TrimSpace(args[0])
 
-		designID, isID, err := utils.ValidId(baseURL, args[0], "pattern")
+		designID, isID, err := utils.ValidId(baseURL, designArg, "pattern")
 		if err != nil {
 			return utils.ErrInvalidNameOrID(err)
 		}
@@ -79,12 +80,12 @@ mesheryctl design clone [design-id] --name [new-name]
 		var sourceName string
 		if !isID {
 			var found bool
-			sourceName, designID, found, err = utils.ValidName(baseURL, args[0], "pattern")
+			sourceName, designID, found, err = utils.ValidName(baseURL, designArg, "pattern")
 			if err != nil {
 				return utils.ErrInvalidNameOrID(err)
 			}
 			if !found {
-				return ErrDesignNotFound(args[0])
+				return ErrDesignNotFound(designArg)
 			}
 		} else if !cmd.Flags().Changed("name") {
 			// The default name is built from the source design's name.
@@ -119,10 +120,10 @@ mesheryctl design clone [design-id] --name [new-name]
 		}
 
 		if clone, ok := clonedDesign(data); ok {
-			utils.Log.Infof("Design %s cloned as %q (ID %s)", args[0], clone.Name, utils.FormatUUID(clone.ID, "unknown"))
+			utils.Log.Infof("Design %s cloned as %q (ID %s)", designArg, clone.Name, utils.FormatUUID(clone.ID, "unknown"))
 			return nil
 		}
-		utils.Log.Infof("Design %s cloned as %q", args[0], cloneName)
+		utils.Log.Infof("Design %s cloned as %q", designArg, cloneName)
 		return nil
 	},
 }
