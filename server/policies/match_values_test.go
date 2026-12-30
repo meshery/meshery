@@ -25,6 +25,7 @@ func TestGetStrategyForValueAtFailsClosed(t *testing.T) {
 		{name: "nil matrix", strategies: nil, index: 0},
 		{name: "empty row", strategies: [][]string{{}}, index: 0},
 		{name: "missing row", strategies: [][]string{{"equal"}}, index: 1},
+		{name: "negative index", strategies: [][]string{{"equal"}}, index: -1},
 	}
 
 	for _, tt := range tests {
