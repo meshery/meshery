@@ -15,6 +15,7 @@ Delete a filter file
 ## Synopsis
 
 Delete a filter file using the name or ID of a filter.
+Blank arguments are rejected, and surrounding whitespace is trimmed before the name or ID is resolved.
 	
 <pre class='codeblock-pre'>
 <div class='codeblock'>
