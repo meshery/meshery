@@ -76,4 +76,24 @@ describe('useGuardedDesignSave', () => {
 
     expect(save.mock.calls).toEqual([['t1'], ['other']]);
   });
+
+  it.each([
+    ['deleted', undefined],
+    ['loaded again from another tab', 't9'],
+  ])('keeps a waiting save on its own copy when the design is %s', async (_, loaded) => {
+    let answer: (saved: { updatedAt: string }) => void = () => {};
+    const save = vi
+      .fn()
+      .mockReturnValueOnce(new Promise((resolve) => (answer = resolve)))
+      .mockResolvedValue(undefined);
+    const { result } = setup('t1');
+
+    const first = result.current.guardedSave(save);
+    const second = result.current.guardedSave(save);
+    result.current.startFrom(loaded);
+    answer({ updatedAt: 't2' });
+    await Promise.all([first, second]);
+
+    expect(save.mock.calls).toEqual([['t1'], ['t2']]);
+  });
 });

@@ -194,7 +194,7 @@ const (
 	ErrPublishedVisibilityCode            = "meshery-server-1534"
 	ErrNilPatternCode                     = "meshery-server-1535"
 	ErrConnectionKindConflictCode         = "meshery-server-1539"
-	ErrDesignChangedCode                  = "meshery-server-1548"
+	ErrDesignChangedCode                  = "meshery-server-1551"
 )
 
 const ErrWorkspaceEnvironmentMappingIndexCode = "meshery-server-1543"
