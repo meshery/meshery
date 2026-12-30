@@ -11,7 +11,7 @@ import (
 	"github.com/gorilla/mux"
 	"github.com/meshery/meshery/server/models"
 	"github.com/meshery/meshery/server/models/httputil"
-	"github.com/meshery/meshkit/errors"
+	meshkiterrors "github.com/meshery/meshkit/errors"
 )
 
 const maxCredentialPayloadSize = 4 << 20 // 4 MiB
@@ -41,7 +41,7 @@ func (h *Handler) SaveUserCredential(w http.ResponseWriter, req *http.Request, _
 		Secret: map[string]interface{}{},
 	}
 
-	err = json.Unmarshal(bd, &credential)
+	err := json.Unmarshal(bd, &credential)
 	if err != nil {
 		if h.log != nil {
 			h.log.Error(ErrDecoding(err, "credential"))
@@ -222,7 +222,7 @@ func (h *Handler) UpdateUserCredential(w http.ResponseWriter, req *http.Request,
 	credential := &models.Credential{
 		Secret: map[string]interface{}{},
 	}
-	err = json.Unmarshal(bd, credential)
+	err := json.Unmarshal(bd, credential)
 	if err != nil {
 		if h.log != nil {
 			h.log.Error(ErrDecoding(err, "credential"))
@@ -246,7 +246,7 @@ func (h *Handler) UpdateUserCredential(w http.ResponseWriter, req *http.Request,
 	if err != nil {
 		// The local provider reports a missing or deleted credential with
 		// ErrResultNotFound, the remote provider with its own 404.
-		if errors.GetCode(err) == models.ErrResultNotFoundCode || providerStatus(err) == http.StatusNotFound {
+		if meshkiterrors.GetCode(err) == models.ErrResultNotFoundCode || providerStatus(err) == http.StatusNotFound {
 			writeMeshkitError(w, err, http.StatusNotFound)
 			return
 		}
@@ -300,7 +300,7 @@ func (h *Handler) DeleteUserCredential(w http.ResponseWriter, req *http.Request,
 
 	_, err = provider.DeleteUserCredential(req, credentialID)
 	if err != nil {
-		if errors.GetCode(err) == models.ErrResultNotFoundCode || providerStatus(err) == http.StatusNotFound {
+		if meshkiterrors.GetCode(err) == models.ErrResultNotFoundCode || providerStatus(err) == http.StatusNotFound {
 			writeMeshkitError(w, err, http.StatusNotFound)
 			return
 		}
