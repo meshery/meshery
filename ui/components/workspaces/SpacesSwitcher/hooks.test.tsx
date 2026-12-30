@@ -174,7 +174,9 @@ describe('visibility update helpers', () => {
   });
 
   it('propagates HTTP status and data errors when server returns 4xx/5xx', async () => {
-    const updateView = vi.fn().mockResolvedValue({ error: { status: 400, data: 'invalid visibility' } });
+    const updateView = vi
+      .fn()
+      .mockResolvedValue({ error: { status: 400, data: 'invalid visibility' } });
     const outView = await handleUpdateViewVisibility({
       value: 'public',
       updateView,
@@ -182,7 +184,9 @@ describe('visibility update helpers', () => {
     });
     expect(outView.error).toBe('invalid visibility');
 
-    const updatePatterns = vi.fn().mockResolvedValue({ error: { status: 500, data: { message: 'internal server error' } } });
+    const updatePatterns = vi
+      .fn()
+      .mockResolvedValue({ error: { status: 500, data: { message: 'internal server error' } } });
     const outPattern = await handleUpdatePatternVisibility({
       value: 'public',
       updatePatterns,
@@ -197,6 +201,16 @@ describe('visibility update helpers', () => {
       selectedResource: { id: 'v-1' },
     });
     expect(outStatusOnly.error).toBe('Request failed (503)');
+
+    const updateEmptyMessage = vi
+      .fn()
+      .mockResolvedValue({ error: { status: 400, data: { message: '' } } });
+    const outEmptyMessage = await handleUpdateViewVisibility({
+      value: 'private',
+      updateView: updateEmptyMessage,
+      selectedResource: { id: 'v-1' },
+    });
+    expect(outEmptyMessage.error).toBe('Request failed (400)');
   });
 });
 
