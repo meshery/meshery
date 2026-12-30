@@ -387,9 +387,6 @@ func isOlderResourceVersion(incoming, stored string) bool {
 // exists) to proceed.
 func (mh *MeshsyncDataHandler) staleDeleteReason(tx *gorm.DB, obj *meshsyncmodel.KubernetesResource) (string, error) {
 	incoming := obj.KubernetesResourceMeta
-	if incoming == nil {
-		return "", nil
-	}
 
 	var cached meshsyncmodel.KubernetesResource
 	err := tx.Select("kubernetes_resources.id").
@@ -402,7 +399,7 @@ func (mh *MeshsyncDataHandler) staleDeleteReason(tx *gorm.DB, obj *meshsyncmodel
 	if stored == nil || stored.UID == "" {
 		return "", nil
 	}
-	if incoming.UID == "" || incoming.UID != stored.UID {
+	if incoming == nil || incoming.UID == "" || incoming.UID != stored.UID {
 		return "identity mismatch", nil
 	}
 	if isOlderResourceVersion(incoming.ResourceVersion, stored.ResourceVersion) {

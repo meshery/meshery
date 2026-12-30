@@ -300,3 +300,32 @@ func TestMeshsyncDeleteEventWithoutIdentity(t *testing.T) {
 		t.Errorf("resource rows of the stored object: got %d, want 1", n)
 	}
 }
+
+// TestMeshsyncDeleteEventNilMetadataKeepsIdentifiedObject checks that a
+// DELETED event carrying an explicit ID and no metadata does not bypass the
+// UID guard and remove a stored object that has a non-empty UID.
+func TestMeshsyncDeleteEventNilMetadataKeepsIdentifiedObject(t *testing.T) {
+	mh := newMeshsyncEventsTestHandler(t)
+	id := configMapID(t, "web")
+	stored := configMapObject("web", "105")
+	stored.KubernetesResourceMeta.UID = "uid-1"
+	if err := mh.persistStoreUpdate(&stored); err != nil {
+		t.Fatalf("persistStoreUpdate failed: %v", err)
+	}
+
+	err := mh.meshsyncEventsAccumulator(&meshkitBroker.Message{
+		EventType: meshkitBroker.Delete,
+		Object:    map[string]any{"id": id, "apiVersion": "v1", "kind": "ConfigMap"},
+	})
+	if err != nil {
+		t.Fatalf("nil-metadata delete for identified object returned error: %v", err)
+	}
+
+	got := countMeshSyncRows(t, &mh.dbHandler, id)
+	want := map[string]int64{"resource": 1, "object meta": 1, "spec": 1, "status": 1, "key value": 2}
+	for table, n := range want {
+		if got[table] != n {
+			t.Errorf("%s rows after nil-metadata delete: got %d, want %d", table, got[table], n)
+		}
+	}
+}
