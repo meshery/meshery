@@ -169,5 +169,5 @@ func TestImportCmdReturnsServerErrorUnwrapped(t *testing.T) {
 	err := FilterCmd.Execute()
 
 	require.ErrorContains(t, err, "invalid filter payload")
-	require.NotEqual(t, utils.ErrCreatingRequestCode, meshkiterrors.GetCode(err))
+	require.Equal(t, utils.ErrFailReqStatusCode, meshkiterrors.GetCode(err))
 }
