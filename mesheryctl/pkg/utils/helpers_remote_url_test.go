@@ -33,8 +33,10 @@ func TestIsRemoteURL(t *testing.T) {
 		{name: "gopher url", path: "gopher://example.com/design.yaml", wantErrContains: `unsupported URL scheme "gopher"`},
 		{name: "file url", path: "file:///tmp/design.yaml", wantErrContains: `unsupported URL scheme "file"`},
 		{name: "http url without host", path: "https:///model", wantErrContains: "has no host"},
+		{name: "http url without host and separator", path: "https:model.tar", wantErrContains: "has no host"},
 		// A colon inside a file name is not a scheme: the value is a local path.
 		{name: "local file name with colon", path: "model:v1.tar"},
+		{name: "local file name with colon and digits", path: "backup:2026.tar"},
 		{name: "local file name with colon and path", path: "./fixtures/model:v1.tar"},
 		{name: "windows path with forward slashes", path: "C:/Users/me/design.yaml"},
 		{name: "windows path with backslashes", path: `C:\Users\me\design.yaml`},

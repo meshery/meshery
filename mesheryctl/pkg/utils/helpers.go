@@ -1844,8 +1844,10 @@ func IsValidUrl(path string) bool {
 // reading it from disk as a file.
 //
 // A URL scheme only marks a remote value when it is followed by "//": without
-// that, the colon is part of a local file name such as model:v1.tar. A
-// single-letter scheme is treated as a Windows drive letter, not a scheme.
+// that, the colon is part of a local file name such as model:v1.tar. The
+// exception is http and https, which always name a URL, so a value without a
+// host is an error rather than a local path. A single-letter scheme is treated
+// as a Windows drive letter, not a scheme.
 func IsRemoteURL(path string) (bool, error) {
 	u, err := url.Parse(path)
 	if err != nil || u.Scheme == "" {
@@ -1857,23 +1859,26 @@ func IsRemoteURL(path string) (bool, error) {
 		return false, nil
 	}
 
-	// Without "//" immediately after the scheme, the colon belongs to a local file name.
-	schemeEnd := strings.IndexByte(path, ':')
-	if schemeEnd < 0 || !strings.HasPrefix(path[schemeEnd+1:], "//") {
-		return false, nil
-	}
-
 	switch strings.ToLower(u.Scheme) {
 	case "http", "https":
+		// An HTTP(S) value always names a URL, with or without "//", so a
+		// missing host is an error rather than a local path.
 		if u.Host == "" {
 			return false, ErrParsingUrl(fmt.Errorf("URL %q has no host: use a remote address such as https://example.com/model", path))
 		}
 		return true, nil
 	case "file":
 		return false, ErrParsingUrl(fmt.Errorf("unsupported URL scheme %q: pass a local file path instead of a file:// URL", u.Scheme))
-	default:
-		return false, ErrParsingUrl(fmt.Errorf("unsupported URL scheme %q: only http and https are supported", u.Scheme))
 	}
+
+	// Any other scheme only marks a URL when "//" immediately follows its colon;
+	// otherwise the colon belongs to a local file name such as backup:2026.tar.
+	schemeEnd := strings.IndexByte(path, ':')
+	if schemeEnd < 0 || !strings.HasPrefix(path[schemeEnd+1:], "//") {
+		return false, nil
+	}
+
+	return false, ErrParsingUrl(fmt.Errorf("unsupported URL scheme %q: only http and https are supported", u.Scheme))
 }
 
 // GetCurrentK8sContext gets current k8s context
