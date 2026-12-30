@@ -78,6 +78,16 @@ class WantedLabelsTest(unittest.TestCase):
         self.check({triage.NEEDS_TRIAGE, triage.STALE}, make_pr(90, pushes=[(BOT, 1)]))
         self.check({triage.STALE}, make_pr(90, restarts=[(BOT, 2)]))
 
+    def test_a_review_counts_from_when_it_was_submitted(self):
+        def reviewed(submitted):
+            pr = make_pr(90, reviews=[(PERSON, 80)])
+            pr["reviews"]["nodes"][0]["submittedAt"] = submitted
+            return pr
+
+        self.check(set(), reviewed(ago(2)))
+        self.check({triage.STALE}, reviewed(ago(60)))
+        self.check({triage.NEEDS_TRIAGE, triage.STALE}, reviewed(None))  # not submitted yet
+
     def test_reopened_or_ready_restarts_the_wait(self):
         self.check(set(), make_pr(90, restarts=[(AUTHOR, 2)], pushes=[(AUTHOR, 1)] * triage.RECENT))
 

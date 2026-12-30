@@ -38,7 +38,7 @@ EVENT = "createdAt author: actor { login __typename }"
 # on its own, so that many entries of one kind cannot push out another kind.
 HISTORIES = {
     "comments": f"comments(last: %s) {{ {PAGE} nodes {{ {ENTRY} }} }}",
-    "reviews": f"reviews(last: %s) {{ {PAGE} nodes {{ {ENTRY} }} }}",
+    "reviews": f"reviews(last: %s) {{ {PAGE} nodes {{ submittedAt {ENTRY} }} }}",
     "pushes": "pushes: timelineItems(itemTypes: [HEAD_REF_FORCE_PUSHED_EVENT], last: %s) "
     f"{{ {PAGE} nodes {{ ... on HeadRefForcePushedEvent {{ {EVENT} }} }} }}",
     "restarts": "restarts: timelineItems(itemTypes: [REOPENED_EVENT, READY_FOR_REVIEW_EVENT], last: %s) "
@@ -49,7 +49,7 @@ PR_FIELDS = """
   author { login __typename }
   assignees(first: 1) { totalCount }
   reviewRequests(first: 1) { totalCount }
-  labels(first: 50) { nodes { name } }
+  labels(first: 100) { nodes { name } }
   commits(last: 1) { nodes { commit { committedDate } } }
   """ + "\n  ".join(selection % RECENT for selection in HISTORIES.values())
 
@@ -114,9 +114,14 @@ def is_bot(actor):
     return bool(actor) and actor["__typename"] == "Bot"  # null is a deleted account, so a person
 
 
+def happened_at(entry):
+    """A review happens when it is submitted, which can be long after it was started. Until then this is None."""
+    return entry["submittedAt"] if "submittedAt" in entry else entry["createdAt"]
+
+
 def people(pr, name):
     """The entries of a history that a person made."""
-    return [entry for entry in pr[name]["nodes"] if not is_bot(entry["author"])]
+    return [entry for entry in pr[name]["nodes"] if happened_at(entry) and not is_bot(entry["author"])]
 
 
 def reviewers(pr):
@@ -133,7 +138,7 @@ def last_activity(pr):
     """When a person last interacted, or any commit was last recorded."""
     times = [pr["createdAt"]]
     times += [c["commit"]["committedDate"] for c in pr["commits"]["nodes"]]
-    times += [entry["createdAt"] for name in HISTORIES for entry in people(pr, name)]
+    times += [happened_at(entry) for name in HISTORIES for entry in people(pr, name)]
     return max(map(parse_time, times))
 
 
