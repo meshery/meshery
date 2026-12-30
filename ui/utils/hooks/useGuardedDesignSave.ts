@@ -17,18 +17,19 @@ type DesignCopy = { id?: string | undefined; updatedAt?: string | undefined };
  */
 export function useGuardedDesignSave(design?: DesignCopy | null, hasUnsavedEdit = false) {
   // Replaced, not changed, when another copy is loaded.
-  const current = useRef({ updatedAt: design?.updatedAt });
+  const current = useRef<DesignCopy>({ id: design?.id, updatedAt: design?.updatedAt });
   const lastSave = useRef<Promise<unknown> | null>(null);
 
   useEffect(() => {
-    if (!hasUnsavedEdit && current.current.updatedAt !== design?.updatedAt) {
-      current.current = { updatedAt: design?.updatedAt };
+    const copy = current.current;
+    if (!hasUnsavedEdit && (copy.id !== design?.id || copy.updatedAt !== design?.updatedAt)) {
+      current.current = { id: design?.id, updatedAt: design?.updatedAt };
     }
   }, [design?.id, design?.updatedAt, hasUnsavedEdit]);
 
   /** For an editor that loads its design itself. */
-  const startFrom = useCallback((updatedAt?: string) => {
-    current.current = { updatedAt };
+  const startFrom = useCallback((loaded?: DesignCopy) => {
+    current.current = { id: loaded?.id, updatedAt: loaded?.updatedAt };
   }, []);
 
   const guardedSave = useCallback(
@@ -41,7 +42,8 @@ export function useGuardedDesignSave(design?: DesignCopy | null, hasUnsavedEdit 
         if (savedAt) {
           copy.updatedAt = savedAt;
           // The same copy may have been loaded again while the save was running.
-          if (current.current.updatedAt === sent) current.current.updatedAt = savedAt;
+          const shown = current.current;
+          if (shown.id === copy.id && shown.updatedAt === sent) shown.updatedAt = savedAt;
         }
         return saved;
       };

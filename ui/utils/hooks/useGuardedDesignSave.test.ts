@@ -69,12 +69,52 @@ describe('useGuardedDesignSave', () => {
     const { result } = setup('t1');
 
     const first = result.current.guardedSave(save);
-    result.current.startFrom('other');
+    result.current.startFrom({ id: 'd-2', updatedAt: 'other' });
     answer({ updatedAt: 't2' });
     await first;
     await result.current.guardedSave(save);
 
     expect(save.mock.calls).toEqual([['t1'], ['other']]);
+  });
+
+  it.each([
+    ['another design with the same time', 'd-2', 't1'],
+    ['the same design', 'd-1', 't2'],
+  ])('after a save, %s is saved from its own time', async (_, id, expected) => {
+    let answer: (saved: { updatedAt: string }) => void = () => {};
+    const save = vi
+      .fn()
+      .mockReturnValueOnce(new Promise((resolve) => (answer = resolve)))
+      .mockResolvedValue(undefined);
+    const { result } = setup('t1');
+
+    const first = result.current.guardedSave(save);
+    result.current.startFrom({ id, updatedAt: 't1' });
+    answer({ updatedAt: 't2' });
+    await first;
+    await result.current.guardedSave(save);
+
+    expect(save.mock.calls).toEqual([['t1'], [expected]]);
+  });
+
+  it('follows another design that was given with the same time', async () => {
+    let answer: (saved: { updatedAt: string }) => void = () => {};
+    const save = vi
+      .fn()
+      .mockReturnValueOnce(new Promise((resolve) => (answer = resolve)))
+      .mockResolvedValue(undefined);
+    const { result, rerender } = renderHook(
+      ({ id }) => useGuardedDesignSave({ id, updatedAt: 't1' }),
+      { initialProps: { id: 'd-1' } },
+    );
+
+    const first = result.current.guardedSave(save);
+    rerender({ id: 'd-2' });
+    answer({ updatedAt: 't2' });
+    await first;
+    await result.current.guardedSave(save);
+
+    expect(save.mock.calls).toEqual([['t1'], ['t1']]);
   });
 
   it.each([
@@ -90,7 +130,7 @@ describe('useGuardedDesignSave', () => {
 
     const first = result.current.guardedSave(save);
     const second = result.current.guardedSave(save);
-    result.current.startFrom(loaded);
+    result.current.startFrom({ id: 'd-1', updatedAt: loaded });
     answer({ updatedAt: 't2' });
     await Promise.all([first, second]);
 
