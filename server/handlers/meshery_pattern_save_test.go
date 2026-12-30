@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -16,6 +17,7 @@ import (
 	"github.com/meshery/meshery/server/models"
 	"github.com/meshery/meshery/server/models/httputil"
 	"github.com/meshery/meshkit/database"
+	"github.com/meshery/meshkit/encoding"
 	meshkiterrors "github.com/meshery/meshkit/errors"
 	"github.com/meshery/meshkit/models/catalog/v1alpha1"
 	"github.com/meshery/meshkit/models/events"
@@ -261,6 +263,41 @@ func assertPublishedVisibilityErrorResponse(t *testing.T, rec *httptest.Response
 	}
 	if len(resp.SuggestedRemediation) == 0 {
 		t.Errorf("suggestedRemediation is empty in response %s", rec.Body.String())
+	}
+}
+
+// The event names the version that was stored, not the one the request carried.
+func TestHandlePatternPOST_EventHasStoredVersion(t *testing.T) {
+	f := newPatternPOSTFixture(t)
+	id := uuid.Must(uuid.NewV4())
+	f.seed(t, id)
+	body := `{"id":"` + id.String() + `","name":"demo","designFile":{"id":"` + id.String() +
+		`","name":"demo","schemaVersion":"designs.meshery.io/v1beta1","version":"0.0.1","components":[],"relationships":[]}}`
+
+	// Both saves carry 0.0.1, as an editor that stays open does.
+	for i := 0; i < 2; i++ {
+		f.post(t, body)
+		var file struct {
+			Version string `json:"version" yaml:"version"`
+		}
+		if err := encoding.Unmarshal([]byte(f.load(t, id).PatternFile), &file); err != nil {
+			t.Fatalf("decode stored design: %v", err)
+		}
+		if file.Version == "" || file.Version == "0.0.1" {
+			t.Fatalf("stored version = %q, want a bump", file.Version)
+		}
+
+		var saved []events.Event
+		if err := f.db.Find(&saved).Error; err != nil || len(saved) != i+1 {
+			t.Fatalf("events = %d, want %d: %v", len(saved), i+1, err)
+		}
+		want := "Design demo saved at version " + file.Version
+		if !slices.ContainsFunc(saved, func(e events.Event) bool {
+			title, _ := e.Metadata[models.EventMetadataHistoryTitle].(string)
+			return e.Description == want && strings.HasPrefix(title, "Version "+file.Version+" ")
+		}) {
+			t.Errorf("no event says %q with that version in its history title: %+v", want, saved)
+		}
 	}
 }
 
@@ -735,5 +772,28 @@ func TestDesignPostPayload_TracksDesignFilePresence(t *testing.T) {
 	}
 	if reused.designFilePresent {
 		t.Errorf("designFilePresent stayed true on a reused payload without a design file")
+	}
+}
+
+func TestHandlePatternUpdate_WithoutIDDoesNotPanicWhenProviderLeavesIDUnset(t *testing.T) {
+	f := newPatternPOSTFixture(t)
+	savedID := uuid.Must(uuid.NewV4())
+	// Like the remote provider, return the saved design without setting the ID of the request's pattern.
+	provider := &failingPatternSaveProvider{
+		DefaultLocalProvider: f.provider,
+		resp:                 []byte(`[{"id":"` + savedID.String() + `","name":"demo"}]`),
+	}
+
+	body := `{"name":"envelope","patternData":{"name":"demo"}}`
+	req := httptest.NewRequest(http.MethodPut, "/api/pattern/manifest", strings.NewReader(body))
+	req = mux.SetURLVars(req, map[string]string{"sourcetype": "manifest"})
+	rec := httptest.NewRecorder()
+	f.h.handlePatternUpdate(rec, req, nil, &models.User{ID: uuid.Must(uuid.NewV4())}, provider)
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+	if !strings.Contains(rec.Body.String(), savedID.String()) {
+		t.Fatalf("body = %s, want the saved design %s", rec.Body.String(), savedID)
 	}
 }

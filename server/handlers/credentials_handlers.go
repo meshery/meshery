@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"io"
 	"net/http"
 	"strconv"
 
@@ -14,26 +13,25 @@ import (
 	"github.com/meshery/meshkit/errors"
 )
 
+const maxCredentialPayloadSize = 4 << 20 // 4 MiB
+
 func (h *Handler) SaveUserCredential(w http.ResponseWriter, req *http.Request, _ *models.Preference, user *models.User, provider models.Provider) {
 	if user == nil {
 		writeJSONError(w, "user unauthorized", http.StatusUnauthorized)
 		return
 	}
-	if provider == nil {
-		if h.log != nil {
-			h.log.Error(ErrNilProvider())
-		}
-		writeMeshkitError(w, ErrNilProvider(), http.StatusInternalServerError)
+	if !h.requireProvider(w, provider) {
 		return
 	}
 	token, _ := req.Context().Value(models.TokenCtxKey).(string)
 
-	bd, err := io.ReadAll(req.Body)
+	bd, status, err := readBoundedBody(w, req, maxCredentialPayloadSize)
 	if err != nil {
+		requestBodyErr := ErrRequestBody(err)
 		if h.log != nil {
-			h.log.Error(ErrRequestBody(err))
+			h.log.Error(requestBodyErr)
 		}
-		writeMeshkitError(w, ErrRequestBody(err), http.StatusInternalServerError)
+		writeMeshkitError(w, requestBodyErr, status)
 		return
 	}
 
@@ -77,11 +75,7 @@ func (h *Handler) SaveUserCredential(w http.ResponseWriter, req *http.Request, _
 }
 
 func (h *Handler) GetUserCredentialByID(w http.ResponseWriter, req *http.Request, _ *models.Preference, user *models.User, provider models.Provider) {
-	if provider == nil {
-		if h.log != nil {
-			h.log.Error(ErrNilProvider())
-		}
-		writeMeshkitError(w, ErrNilProvider(), http.StatusInternalServerError)
+	if !h.requireProvider(w, provider) {
 		return
 	}
 	raw := mux.Vars(req)["credentialID"]
@@ -126,25 +120,47 @@ func (h *Handler) GetUserCredentials(w http.ResponseWriter, req *http.Request, _
 		writeJSONError(w, "user unauthorized", http.StatusUnauthorized)
 		return
 	}
-	if provider == nil {
-		if h.log != nil {
-			h.log.Error(ErrNilProvider())
-		}
-		writeMeshkitError(w, ErrNilProvider(), http.StatusInternalServerError)
+	if !h.requireProvider(w, provider) {
 		return
 	}
 	q := req.URL.Query()
 
-	page, _ := strconv.Atoi(q.Get("page"))
+	pageParam := q.Get("page")
+	page, err := strconv.Atoi(pageParam)
+	if pageParam != "" && err != nil {
+		writeMeshkitError(w, ErrInvalidPagingParam("page", pageParam), http.StatusBadRequest)
+		return
+	}
 	order := q.Get("order")
 	search := q.Get("search")
-	// The generated client sends the canonical camelCase pageSize; keep
-	// page_size as a legacy fallback so older callers keep working.
-	pageSizeParam := q.Get("pageSize")
+	// The generated client sends the canonical camelCase pageSize. The OpenAPI
+	// contract also documents pagesize as its deprecated alias, and page_size
+	// is kept as an older fallback so callers that adopted it keep working.
+	pageSizeParam, pageSizeName := q.Get("pageSize"), "pageSize"
 	if pageSizeParam == "" {
-		pageSizeParam = q.Get("page_size")
+		pageSizeParam, pageSizeName = q.Get("pagesize"), "pagesize"
 	}
-	pageSize, _ := strconv.Atoi(pageSizeParam)
+	if pageSizeParam == "" {
+		pageSizeParam, pageSizeName = q.Get("page_size"), "page_size"
+	}
+	pageSize, err := strconv.Atoi(pageSizeParam)
+	if pageSizeParam != "" && err != nil {
+		writeMeshkitError(w, ErrInvalidPagingParam(pageSizeName, pageSizeParam), http.StatusBadRequest)
+		return
+	}
+	// A malformed alias is still a malformed request, even when a
+	// higher-precedence spelling is present and selected.
+	for _, aliasParam := range []string{"pagesize", "page_size"} {
+		if aliasParam == pageSizeName {
+			continue
+		}
+		if alias := q.Get(aliasParam); alias != "" {
+			if _, aliasErr := strconv.Atoi(alias); aliasErr != nil {
+				writeMeshkitError(w, ErrInvalidPagingParam(aliasParam, alias), http.StatusBadRequest)
+				return
+			}
+		}
+	}
 
 	if pageSize > 25 {
 		pageSize = 25
@@ -186,19 +202,16 @@ func (h *Handler) UpdateUserCredential(w http.ResponseWriter, req *http.Request,
 		writeJSONError(w, "user unauthorized", http.StatusUnauthorized)
 		return
 	}
-	if provider == nil {
-		if h.log != nil {
-			h.log.Error(ErrNilProvider())
-		}
-		writeMeshkitError(w, ErrNilProvider(), http.StatusInternalServerError)
+	if !h.requireProvider(w, provider) {
 		return
 	}
-	bd, err := io.ReadAll(req.Body)
+	bd, status, err := readBoundedBody(w, req, maxCredentialPayloadSize)
 	if err != nil {
+		requestBodyErr := ErrRequestBody(err)
 		if h.log != nil {
-			h.log.Error(ErrRequestBody(err))
+			h.log.Error(requestBodyErr)
 		}
-		writeMeshkitError(w, ErrRequestBody(err), http.StatusInternalServerError)
+		writeMeshkitError(w, requestBodyErr, status)
 		return
 	}
 
@@ -248,11 +261,7 @@ func (h *Handler) UpdateUserCredential(w http.ResponseWriter, req *http.Request,
 }
 
 func (h *Handler) DeleteUserCredential(w http.ResponseWriter, req *http.Request, _ *models.Preference, user *models.User, provider models.Provider) {
-	if provider == nil {
-		if h.log != nil {
-			h.log.Error(ErrNilProvider())
-		}
-		writeMeshkitError(w, ErrNilProvider(), http.StatusInternalServerError)
+	if !h.requireProvider(w, provider) {
 		return
 	}
 	q := req.URL.Query()

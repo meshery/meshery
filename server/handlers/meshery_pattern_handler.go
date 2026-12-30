@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"archive/tar"
 	"bytes"
 	"context"
 	"database/sql"
@@ -11,12 +12,14 @@ import (
 	"mime"
 	"net/http"
 	"os"
+	"path"
 	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
 
 	"github.com/gofrs/uuid"
+	"github.com/google/go-containerregistry/pkg/v1/tarball"
 	"github.com/gorilla/mux"
 	helpers "github.com/meshery/meshery/server/helpers/utils"
 	"github.com/meshery/meshery/server/meshes"
@@ -279,6 +282,23 @@ func buildDesignSavedEventMetadata(designFile design.PatternFile, serverURL stri
 	return metadata
 }
 
+// savedDesignVersion returns the version in the design a save returned, which
+// can differ from the submitted one. It falls back to submitted when the
+// response has none, for example from a provider that omits the design file.
+func savedDesignVersion(saved []byte, submitted string) string {
+	var designs []models.MesheryPattern
+	if err := json.Unmarshal(saved, &designs); err != nil || len(designs) == 0 {
+		return submitted
+	}
+	var file struct {
+		Version string `json:"version" yaml:"version"`
+	}
+	if err := encoding.Unmarshal([]byte(designs[0].PatternFile), &file); err != nil || file.Version == "" {
+		return submitted
+	}
+	return file.Version
+}
+
 // designSaveError renders a failed design save as the MeshKit error and HTTP
 // status to answer with. A provider's tagged status is preserved, the response
 // body's MeshKit error is preferred when the provider sent one, and an
@@ -358,7 +378,14 @@ func (h *Handler) handleProviderPatternGetError(rw http.ResponseWriter, eventBui
 	}
 
 	if errorParsingToMeshkitError == nil {
-		rw.WriteHeader(http.StatusBadRequest)
+		// A remote provider's status rides on err (a design it reports missing
+		// is a 404); answer with it, and with 400 when err carries none. A 429
+		// must carry Retry-After, as writeMeshkitError sets on the other branch.
+		status := httputil.StatusForProviderError(err, http.StatusBadRequest)
+		if status == http.StatusTooManyRequests {
+			forwardProviderRetryAfter(rw, err)
+		}
+		rw.WriteHeader(status)
 		_, _ = rw.Write(body)
 		if h.log != nil {
 			h.log.Error(&meshkitErr)
@@ -373,7 +400,8 @@ func (h *Handler) handleProviderPatternGetError(rw http.ResponseWriter, eventBui
 		if h.log != nil {
 			h.log.Error(getErr)
 		}
-		writeMeshkitError(rw, getErr, providerStatusOrInternal(err))
+		// ErrGetPattern builds a fresh error, so carry the provider's Retry-After over.
+		writeMeshkitError(rw, httputil.PreserveProviderResponseMetadata(getErr, err), providerStatusOrInternal(err))
 		if eventBuilder != nil {
 			event = eventBuilder.WithSeverity(events.Error).WithMetadata(map[string]interface{}{
 				"error": getErr,
@@ -471,6 +499,7 @@ func (h *Handler) handlePatternPOST(
 	} else {
 		eventBuilder = eventBuilder.WithAction(models.Create)
 	}
+	requestPayload.DesignFile.Version = savedDesignVersion(savedDesignByt, requestPayload.DesignFile.Version)
 	description := fmt.Sprintf("Design %s saved at version %s", requestPayload.DesignFile.Name, requestPayload.DesignFile.Version)
 	event := eventBuilder.
 		WithDescription(description).
@@ -787,11 +816,7 @@ func (h *Handler) GetMesheryPatternsHandler(
 	_ *models.User,
 	provider models.Provider,
 ) {
-	if provider == nil {
-		if h.log != nil {
-			h.log.Error(ErrNilProvider())
-		}
-		writeMeshkitError(rw, ErrNilProvider(), http.StatusInternalServerError)
+	if !h.requireProvider(rw, provider) {
 		return
 	}
 
@@ -826,7 +851,7 @@ func (h *Handler) GetMesheryPatternsHandler(
 		}
 	}
 
-	resp, err := provider.GetMesheryPatterns(tokenString, q.Get("page"), q.Get("pagesize"), q.Get("search"), q.Get("order"), updateAfter, filter.Visibility, includeMetrics, populate)
+	resp, err := provider.GetMesheryPatterns(tokenString, q.Get("page"), pageSizeQueryParam(q), q.Get("search"), q.Get("order"), updateAfter, filter.Visibility, includeMetrics, populate)
 
 	if err != nil {
 		if isPaginationError(err) {
@@ -861,11 +886,7 @@ func (h *Handler) GetCatalogMesheryPatternsHandler(
 	_ *models.User,
 	provider models.Provider,
 ) {
-	if provider == nil {
-		if h.log != nil {
-			h.log.Error(ErrNilProvider())
-		}
-		writeMeshkitError(rw, ErrNilProvider(), http.StatusInternalServerError)
+	if !h.requireProvider(rw, provider) {
 		return
 	}
 
@@ -883,7 +904,7 @@ func (h *Handler) GetCatalogMesheryPatternsHandler(
 		}
 	}
 
-	resp, err := provider.GetCatalogMesheryPatterns(tokenString, q.Get("page"), q.Get("pagesize"), q.Get("search"), q.Get("order"), q.Get("metrics"), q["populate"], q["class"], q["technology"], q["type"], orgIDs, q["workspaceID"], q["userid"])
+	resp, err := provider.GetCatalogMesheryPatterns(tokenString, q.Get("page"), pageSizeQueryParam(q), q.Get("search"), q.Get("order"), q.Get("metrics"), q["populate"], q["class"], q["technology"], q["type"], orgIDs, q["workspaceID"], q["userid"])
 	if err != nil {
 		if h.log != nil {
 			h.log.Error(ErrFetchPattern(err))
@@ -911,11 +932,7 @@ func (h *Handler) DeleteMesheryPatternHandler(
 		writeJSONError(rw, "user unauthorized", http.StatusUnauthorized)
 		return
 	}
-	if provider == nil {
-		if h.log != nil {
-			h.log.Error(ErrNilProvider())
-		}
-		writeMeshkitError(rw, ErrNilProvider(), http.StatusInternalServerError)
+	if !h.requireProvider(rw, provider) {
 		return
 	}
 
@@ -1019,11 +1036,7 @@ func (h *Handler) DownloadMesheryPatternHandler(
 		writeJSONError(rw, "user unauthorized", http.StatusUnauthorized)
 		return
 	}
-	if provider == nil {
-		if h.log != nil {
-			h.log.Error(ErrNilProvider())
-		}
-		writeMeshkitError(rw, ErrNilProvider(), http.StatusInternalServerError)
+	if !h.requireProvider(rw, provider) {
 		return
 	}
 
@@ -1099,7 +1112,8 @@ func (h *Handler) DownloadMesheryPatternHandler(
 		}).WithDescription(fmt.Sprintf("Failed to fetch design file for ID: %s.", patternID)).Build()
 		h.persistAndPublish(provider, token, userID, event)
 
-		writeMeshkitError(rw, ErrGetPattern(err), providerStatusOrInternal(err))
+		// ErrGetPattern builds a fresh error, so carry the provider's Retry-After over.
+		writeMeshkitError(rw, httputil.PreserveProviderResponseMetadata(ErrGetPattern(err), err), providerStatusOrInternal(err))
 		return
 	}
 	pattern := &models.MesheryPattern{}
@@ -1504,11 +1518,7 @@ func (h *Handler) CloneMesheryPatternHandler(
 	user *models.User,
 	provider models.Provider,
 ) {
-	if provider == nil {
-		if h.log != nil {
-			h.log.Error(ErrNilProvider())
-		}
-		writeMeshkitError(rw, ErrNilProvider(), http.StatusInternalServerError)
+	if !h.requireProvider(rw, provider) {
 		return
 	}
 
@@ -1565,7 +1575,10 @@ func (h *Handler) CloneMesheryPatternHandler(
 		}).WithDescription(fmt.Sprintf("Failed to fetch meshery pattern \"%s\" with id: %s.", parsedBody.Name, patternID)).Build()
 		h.persistAndPublish(provider, token, userID, event)
 
-		writeMeshkitError(rw, ErrGetPattern(err), http.StatusNotFound)
+		// Answer with the provider's status (403, 429 with its Retry-After, 5xx)
+		// when it reported one. The local provider reports none for a missing
+		// design, so 404 stays the fallback.
+		writeMeshkitError(rw, httputil.PreserveProviderResponseMetadata(ErrGetPattern(err), err), httputil.StatusForProviderError(err, http.StatusNotFound))
 		return
 	}
 
@@ -1653,7 +1666,9 @@ func (h *Handler) CloneMesheryPatternHandler(
 		if h.log != nil {
 			h.log.Error(ErrClonePattern(err))
 		}
-		writeMeshkitError(rw, ErrClonePattern(err), providerStatusOrInternal(err))
+		// ErrClonePattern keeps only the text of err, so reattach the
+		// provider's status and Retry-After for writeMeshkitError.
+		writeMeshkitError(rw, httputil.PreserveProviderResponseMetadata(ErrClonePattern(err), err), providerStatusOrInternal(err))
 		return
 	}
 
@@ -1674,11 +1689,7 @@ func (h *Handler) PublishCatalogPatternHandler(
 		writeJSONError(rw, "user unauthorized", http.StatusUnauthorized)
 		return
 	}
-	if provider == nil {
-		if h.log != nil {
-			h.log.Error(ErrNilProvider())
-		}
-		writeMeshkitError(rw, ErrNilProvider(), http.StatusInternalServerError)
+	if !h.requireProvider(rw, provider) {
 		return
 	}
 
@@ -1744,7 +1755,7 @@ func (h *Handler) PublishCatalogPatternHandler(
 			}).
 			WithDescription("Error publishing design.").Build()
 		h.persistAndPublish(provider, token, userID, e)
-		writeMeshkitError(rw, ErrPublishCatalogPattern(err), http.StatusInternalServerError)
+		writeMeshkitError(rw, httputil.PreserveProviderResponseMetadata(ErrPublishCatalogPattern(err), err), providerStatusOrInternal(err))
 		return
 	}
 
@@ -1781,11 +1792,7 @@ func (h *Handler) UnPublishCatalogPatternHandler(
 		writeJSONError(rw, "user unauthorized", http.StatusUnauthorized)
 		return
 	}
-	if provider == nil {
-		if h.log != nil {
-			h.log.Error(ErrNilProvider())
-		}
-		writeMeshkitError(rw, ErrNilProvider(), http.StatusInternalServerError)
+	if !h.requireProvider(rw, provider) {
 		return
 	}
 
@@ -1851,7 +1858,7 @@ func (h *Handler) UnPublishCatalogPatternHandler(
 			}).
 			WithDescription("Error publishing design.").Build()
 		h.persistAndPublish(provider, token, userID, e)
-		writeMeshkitError(rw, ErrPublishCatalogPattern(err), http.StatusInternalServerError)
+		writeMeshkitError(rw, httputil.PreserveProviderResponseMetadata(ErrPublishCatalogPattern(err), err), providerStatusOrInternal(err))
 		return
 	}
 
@@ -1892,11 +1899,7 @@ func (h *Handler) DeleteMultiMesheryPatternsHandler(
 		writeJSONError(rw, "user unauthorized", http.StatusUnauthorized)
 		return
 	}
-	if provider == nil {
-		if h != nil && h.log != nil {
-			h.log.Error(ErrNilProvider())
-		}
-		writeMeshkitError(rw, ErrNilProvider(), http.StatusInternalServerError)
+	if !h.requireProvider(rw, provider) {
 		return
 	}
 
@@ -2001,11 +2004,7 @@ func (h *Handler) GetMesheryPatternHandler(
 		writeJSONError(rw, "user unauthorized", http.StatusUnauthorized)
 		return
 	}
-	if provider == nil {
-		if h.log != nil {
-			h.log.Error(ErrNilProvider())
-		}
-		writeMeshkitError(rw, ErrNilProvider(), http.StatusInternalServerError)
+	if !h.requireProvider(rw, provider) {
 		return
 	}
 
@@ -2225,11 +2224,7 @@ func (h *Handler) handlePatternUpdate(
 		writeJSONError(rw, "user unauthorized", http.StatusUnauthorized)
 		return
 	}
-	if provider == nil {
-		if h.log != nil {
-			h.log.Error(ErrNilProvider())
-		}
-		writeMeshkitError(rw, ErrNilProvider(), http.StatusInternalServerError)
+	if !h.requireProvider(rw, provider) {
 		return
 	}
 
@@ -2334,7 +2329,12 @@ func (h *Handler) handlePatternUpdate(
 		return
 	}
 
-	eventBuilder = eventBuilder.WithSeverity(events.Informational).ActedUpon(*mesheryPattern.ID)
+	// Remote providers return the saved design without setting mesheryPattern.ID.
+	savedID, ok := extractSavedDesignID(resp, mesheryPattern)
+	if !ok {
+		savedID = userID
+	}
+	eventBuilder = eventBuilder.WithSeverity(events.Informational).ActedUpon(savedID)
 
 	h.formatPatternOutput(rw, resp, format, sourcetype, eventBuilder, parsedBody.URL, models.Update)
 	event := eventBuilder.Build()
@@ -2383,6 +2383,88 @@ func (h *Handler) GetMesheryDesignTypesHandler(
 	}
 }
 
+func isDesignImageArchive(data []byte) bool {
+	reader := tar.NewReader(bytes.NewReader(data))
+	members := make(map[string]*tar.Header)
+	for {
+		header, err := reader.Next()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return false
+		}
+		if _, ok := members[header.Name]; !ok {
+			var firstByte [1]byte
+			n, err := reader.Read(firstByte[:])
+			if err != nil && err != io.EOF {
+				return false
+			}
+			members[header.Name] = nil
+			if n > 0 || header.Typeflag == tar.TypeLink || header.Typeflag == tar.TypeSymlink {
+				members[header.Name] = header
+			}
+		}
+	}
+
+	manifestName := resolveImageArchiveMember(members, "manifest.json")
+	if manifestName == "" {
+		return false
+	}
+	reader = tar.NewReader(bytes.NewReader(data))
+	var manifest tarball.Manifest
+	for {
+		header, err := reader.Next()
+		if err != nil {
+			return false
+		}
+		if header.Name == manifestName {
+			if json.NewDecoder(reader).Decode(&manifest) != nil {
+				return false
+			}
+			break
+		}
+	}
+	if len(manifest) != 1 || len(manifest[0].Layers) == 0 || resolveImageArchiveMember(members, manifest[0].Config) == "" {
+		return false
+	}
+	for _, layer := range manifest[0].Layers {
+		if resolveImageArchiveMember(members, layer) == "" {
+			return false
+		}
+	}
+	return true
+}
+
+func resolveImageArchiveMember(members map[string]*tar.Header, name string) string {
+	seen := make(map[string]struct{})
+	for {
+		header := members[name]
+		if _, repeated := seen[name]; header == nil || repeated {
+			return ""
+		}
+		switch header.Typeflag {
+		case tar.TypeLink, tar.TypeSymlink:
+			seen[name] = struct{}{}
+			if header.Typeflag == tar.TypeLink {
+				// A tar hard link stores its target as an archive-root-relative
+				// path, so resolve it from the root. Joining it with the link's
+				// own directory would double the prefix for a link nested in a
+				// subdirectory (e.g. the OCI blobs/sha256/ layout) and lose it.
+				name = path.Clean(header.Linkname)
+			} else {
+				// A symlink's target is relative to the link's own directory.
+				name = path.Join(filepath.Dir(name), path.Clean(header.Linkname))
+			}
+		default:
+			for link := range seen {
+				members[link] = header
+			}
+			return header.Name
+		}
+	}
+}
+
 // GetMesheryPatternSourceHandler fetches the design using the given id and sourcetype
 func (h *Handler) GetMesheryPatternSourceHandler(
 	rw http.ResponseWriter,
@@ -2395,11 +2477,7 @@ func (h *Handler) GetMesheryPatternSourceHandler(
 		writeJSONError(rw, "user unauthorized", http.StatusUnauthorized)
 		return
 	}
-	if provider == nil {
-		if h.log != nil {
-			h.log.Error(ErrNilProvider())
-		}
-		writeMeshkitError(rw, ErrNilProvider(), http.StatusInternalServerError)
+	if !h.requireProvider(rw, provider) {
 		return
 	}
 
@@ -2430,23 +2508,24 @@ func (h *Handler) GetMesheryPatternSourceHandler(
 		return
 	}
 
-	var mimeType string
+	mimeType := "application/x-yaml"
 	sourcetype := mux.Vars(r)["sourcetype"]
 
 	switch models.DesignType(sourcetype) {
 	case models.HelmChart, "helmchart", "helm-chart":
 		mimeType = "application/x-tar"
-	default: // docker-compose, k8smanifest
-		mimeType = "application/x-yaml"
+	case models.Design, models.DesignType(core.MesheryDesign):
+		if isDesignImageArchive(resp) {
+			mimeType = "application/tar"
+			rw.Header().Set("Content-Disposition", attachmentDisposition(designID+".tar"))
+		}
 	}
 
 	reader := bytes.NewReader(resp)
 	rw.Header().Set("Content-Type", mimeType)
 	_, err = io.Copy(rw, reader)
 	if err != nil {
-		// Headers were committed above (Content-Type: application/x-tar or
-		// application/x-yaml), so a fresh JSON error response cannot be
-		// sent. Log only.
+		// The download may have already committed the response headers.
 		if h.log != nil {
 			h.log.Error(ErrApplicationSourceContent(err, "download"))
 		}

@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -9,12 +10,15 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/gofrs/uuid"
 	"github.com/gorilla/mux"
 	"github.com/meshery/meshery/server/models"
+	"github.com/meshery/meshery/server/models/connections"
 	"github.com/meshery/meshkit/logger"
 	"github.com/meshery/meshkit/models/events"
+	"github.com/meshery/schemas/models/core"
 )
 
 func TestHandlers_NilAndTypedNilProvider(t *testing.T) {
@@ -53,6 +57,7 @@ func TestHandlers_NilAndTypedNilProvider(t *testing.T) {
 				name     string
 				req      *http.Request
 				wantBody string
+				wantMsg  string
 				invoke   func(w http.ResponseWriter, req *http.Request, p models.Provider)
 			}{
 				{
@@ -114,7 +119,8 @@ func TestHandlers_NilAndTypedNilProvider(t *testing.T) {
 				{
 					name:     "PerformConnectionAction/setMeshsyncMode",
 					req:      newReq(http.MethodPost, "/api/integrations/connections/"+connID.String()+"/actions", []byte(`{"action":"setMeshsyncMode"}`), idVars),
-					wantBody: "provider not initialized",
+					wantBody: ErrNilProviderCode,
+					wantMsg:  "Provider not initialized",
 					invoke: func(w http.ResponseWriter, req *http.Request, p models.Provider) {
 						h.PerformConnectionAction(w, req, nil, &models.User{}, p)
 					},
@@ -122,7 +128,8 @@ func TestHandlers_NilAndTypedNilProvider(t *testing.T) {
 				{
 					name:     "PerformConnectionAction/flushMeshsync",
 					req:      newReq(http.MethodPost, "/api/integrations/connections/"+connID.String()+"/actions", []byte(`{"action":"flushMeshsync"}`), idVars),
-					wantBody: "provider not initialized",
+					wantBody: ErrNilProviderCode,
+					wantMsg:  "Provider not initialized",
 					invoke: func(w http.ResponseWriter, req *http.Request, p models.Provider) {
 						h.PerformConnectionAction(w, req, nil, &models.User{}, p)
 					},
@@ -186,6 +193,9 @@ func TestHandlers_NilAndTypedNilProvider(t *testing.T) {
 					}
 					if !strings.Contains(rr.Body.String(), cc.wantBody) {
 						t.Fatalf("expected body to contain %q, got %s", cc.wantBody, rr.Body.String())
+					}
+					if cc.wantMsg != "" && !strings.Contains(rr.Body.String(), cc.wantMsg) {
+						t.Fatalf("expected body to contain %q, got %s", cc.wantMsg, rr.Body.String())
 					}
 				})
 			}
@@ -260,6 +270,8 @@ func TestHandlers_TypedNilProviderPrecedence(t *testing.T) {
 }
 
 var typedNilPersistEventCalls atomic.Int64
+var typedNilGetConnectionByIDCalls atomic.Int64
+var typedNilCorrelatesConditionsCalls atomic.Int64
 
 type typedNilPersistEventSpy struct {
 	models.Provider
@@ -268,6 +280,16 @@ type typedNilPersistEventSpy struct {
 func (p *typedNilPersistEventSpy) PersistEvent(_ events.Event, _ string) (models.PersistedEvent, error) {
 	typedNilPersistEventCalls.Add(1)
 	return models.PersistedEvent{}, errors.New("PersistEvent must not be called on typed-nil provider")
+}
+
+func (p *typedNilPersistEventSpy) GetConnectionByID(_ string, _ core.Uuid) (*connections.Connection, int, error) {
+	typedNilGetConnectionByIDCalls.Add(1)
+	return nil, 0, errors.New("GetConnectionByID must not be called on typed-nil provider")
+}
+
+func (p *typedNilPersistEventSpy) CorrelatesConditions() bool {
+	typedNilCorrelatesConditionsCalls.Add(1)
+	return true
 }
 
 func snapshotEvent(t *testing.T, event *events.Event) []byte {
@@ -364,6 +386,466 @@ func TestEventHelpers_NilAndTypedNilProvider(t *testing.T) {
 					t.Fatalf("expected event to remain unchanged, got %s (want %s)", after, before)
 				}
 			})
+		})
+	}
+}
+
+func TestIssue26982_NilAndTypedNilProvider(t *testing.T) {
+	id := uuid.Must(uuid.NewV4())
+	log, err := logger.New("issue-26982-typed-nil-test", logger.Options{})
+	if err != nil {
+		t.Fatalf("failed to create logger: %v", err)
+	}
+	h := &Handler{log: log}
+	hNilLog := &Handler{log: nil}
+
+	var localNil *models.DefaultLocalProvider
+	var remoteNil *models.RemoteProvider
+
+	providerClasses := []struct {
+		name     string
+		provider models.Provider
+	}{
+		{name: "untyped nil", provider: nil},
+		{name: "typed-nil DefaultLocalProvider", provider: localNil},
+		{name: "typed-nil RemoteProvider", provider: remoteNil},
+	}
+
+	newCtxReq := func(method, target string, vars map[string]string) *http.Request {
+		req := httptest.NewRequest(method, target, nil)
+		req = req.WithContext(context.WithValue(req.Context(), models.TokenCtxKey, "tok"))
+		if len(vars) > 0 {
+			req = mux.SetURLVars(req, vars)
+		}
+		return req
+	}
+
+	idVars := map[string]string{"id": id.String(), "contextID": id.String(), "credentialID": id.String()}
+
+	for _, tc := range providerClasses {
+		t.Run(tc.name, func(t *testing.T) {
+			cases := []struct {
+				name   string
+				req    *http.Request
+				invoke func(handler *Handler, w http.ResponseWriter, req *http.Request, p models.Provider)
+			}{
+				{
+					name: "GetAllContexts",
+					req:  newCtxReq(http.MethodGet, "/api/system/kubernetes/contexts", nil),
+					invoke: func(handler *Handler, w http.ResponseWriter, req *http.Request, p models.Provider) {
+						handler.GetAllContexts(w, req, nil, &models.User{}, p)
+					},
+				},
+				{
+					name: "GetContext",
+					req:  newCtxReq(http.MethodGet, "/api/system/kubernetes/contexts/"+id.String(), idVars),
+					invoke: func(handler *Handler, w http.ResponseWriter, req *http.Request, p models.Provider) {
+						handler.GetContext(w, req, nil, &models.User{}, p)
+					},
+				},
+				{
+					name: "DeleteContext",
+					req:  newCtxReq(http.MethodDelete, "/api/system/kubernetes/contexts/"+id.String(), idVars),
+					invoke: func(handler *Handler, w http.ResponseWriter, req *http.Request, p models.Provider) {
+						handler.DeleteContext(w, req, nil, &models.User{}, p)
+					},
+				},
+				{
+					name: "SaveUserCredential",
+					req:  newCtxReq(http.MethodPost, "/api/integrations/credentials", nil),
+					invoke: func(handler *Handler, w http.ResponseWriter, req *http.Request, p models.Provider) {
+						handler.SaveUserCredential(w, req, nil, &models.User{}, p)
+					},
+				},
+				{
+					name: "GetUserCredentialByID",
+					req:  newCtxReq(http.MethodGet, "/api/integrations/credentials/"+id.String(), idVars),
+					invoke: func(handler *Handler, w http.ResponseWriter, req *http.Request, p models.Provider) {
+						handler.GetUserCredentialByID(w, req, nil, &models.User{}, p)
+					},
+				},
+				{
+					name: "GetUserCredentials",
+					req:  newCtxReq(http.MethodGet, "/api/integrations/credentials", nil),
+					invoke: func(handler *Handler, w http.ResponseWriter, req *http.Request, p models.Provider) {
+						handler.GetUserCredentials(w, req, nil, &models.User{}, p)
+					},
+				},
+				{
+					name: "UpdateUserCredential",
+					req:  newCtxReq(http.MethodPut, "/api/integrations/credentials", nil),
+					invoke: func(handler *Handler, w http.ResponseWriter, req *http.Request, p models.Provider) {
+						handler.UpdateUserCredential(w, req, nil, &models.User{}, p)
+					},
+				},
+				{
+					name: "DeleteUserCredential",
+					req:  newCtxReq(http.MethodDelete, "/api/integrations/credentials", nil),
+					invoke: func(handler *Handler, w http.ResponseWriter, req *http.Request, p models.Provider) {
+						handler.DeleteUserCredential(w, req, nil, &models.User{}, p)
+					},
+				},
+				{
+					name: "GetEventTypes",
+					req:  newCtxReq(http.MethodGet, "/api/v2/events/types", nil),
+					invoke: func(handler *Handler, w http.ResponseWriter, req *http.Request, p models.Provider) {
+						handler.GetEventTypes(w, req, nil, &models.User{}, p)
+					},
+				},
+				{
+					name: "UpdateEventStatus",
+					req:  newCtxReq(http.MethodPut, "/api/v2/events/"+id.String()+"/status", idVars),
+					invoke: func(handler *Handler, w http.ResponseWriter, req *http.Request, p models.Provider) {
+						handler.UpdateEventStatus(w, req, nil, &models.User{}, p)
+					},
+				},
+				{
+					name: "BulkUpdateEventStatus",
+					req:  newCtxReq(http.MethodPut, "/api/v2/events/status", nil),
+					invoke: func(handler *Handler, w http.ResponseWriter, req *http.Request, p models.Provider) {
+						handler.BulkUpdateEventStatus(w, req, nil, &models.User{}, p)
+					},
+				},
+				{
+					name: "MarkAllEventsRead",
+					req:  newCtxReq(http.MethodPut, "/api/v2/events/mark-all-read", nil),
+					invoke: func(handler *Handler, w http.ResponseWriter, req *http.Request, p models.Provider) {
+						handler.MarkAllEventsRead(w, req, nil, &models.User{}, p)
+					},
+				},
+				{
+					name: "BulkDeleteEvent",
+					req:  newCtxReq(http.MethodDelete, "/api/v2/events", nil),
+					invoke: func(handler *Handler, w http.ResponseWriter, req *http.Request, p models.Provider) {
+						handler.BulkDeleteEvent(w, req, nil, &models.User{}, p)
+					},
+				},
+				{
+					name: "DeleteEvent",
+					req:  newCtxReq(http.MethodDelete, "/api/v2/events/"+id.String(), idVars),
+					invoke: func(handler *Handler, w http.ResponseWriter, req *http.Request, p models.Provider) {
+						handler.DeleteEvent(w, req, nil, &models.User{}, p)
+					},
+				},
+				{
+					name: "ClientEventHandler",
+					req:  newCtxReq(http.MethodPost, "/api/v2/events", nil),
+					invoke: func(handler *Handler, w http.ResponseWriter, req *http.Request, p models.Provider) {
+						handler.ClientEventHandler(w, req, nil, &models.User{}, p)
+					},
+				},
+				{
+					name: "InstallExtensionHandler",
+					req:  newCtxReq(http.MethodPost, "/api/extensions/install", nil),
+					invoke: func(handler *Handler, w http.ResponseWriter, req *http.Request, p models.Provider) {
+						handler.InstallExtensionHandler(w, req, nil, &models.User{}, p)
+					},
+				},
+				{
+					name: "RemoveExtensionHandler",
+					req:  newCtxReq(http.MethodDelete, "/api/extensions/remove", nil),
+					invoke: func(handler *Handler, w http.ResponseWriter, req *http.Request, p models.Provider) {
+						handler.RemoveExtensionHandler(w, req, nil, &models.User{}, p)
+					},
+				},
+				{
+					name: "EvaluateRelationshipPolicy",
+					req:  newCtxReq(http.MethodPost, "/api/meshmodels/relationships/evaluate", nil),
+					invoke: func(handler *Handler, w http.ResponseWriter, req *http.Request, p models.Provider) {
+						handler.EvaluateRelationshipPolicy(w, req, nil, &models.User{}, p)
+					},
+				},
+				{
+					name: "GetMesheryPatternsHandler",
+					req:  newCtxReq(http.MethodGet, "/api/pattern", nil),
+					invoke: func(handler *Handler, w http.ResponseWriter, req *http.Request, p models.Provider) {
+						handler.GetMesheryPatternsHandler(w, req, nil, &models.User{}, p)
+					},
+				},
+				{
+					name: "GetCatalogMesheryPatternsHandler",
+					req:  newCtxReq(http.MethodGet, "/api/pattern/catalog", nil),
+					invoke: func(handler *Handler, w http.ResponseWriter, req *http.Request, p models.Provider) {
+						handler.GetCatalogMesheryPatternsHandler(w, req, nil, &models.User{}, p)
+					},
+				},
+				{
+					name: "DeleteMesheryPatternHandler",
+					req:  newCtxReq(http.MethodDelete, "/api/pattern/"+id.String(), idVars),
+					invoke: func(handler *Handler, w http.ResponseWriter, req *http.Request, p models.Provider) {
+						handler.DeleteMesheryPatternHandler(w, req, nil, &models.User{}, p)
+					},
+				},
+			}
+
+			for _, c := range cases {
+				t.Run(c.name, func(t *testing.T) {
+					rr := httptest.NewRecorder()
+					c.invoke(h, rr, c.req, tc.provider)
+					if rr.Code != http.StatusInternalServerError {
+						t.Fatalf("expected status %d, got %d (body: %s)", http.StatusInternalServerError, rr.Code, rr.Body.String())
+					}
+					if !strings.Contains(rr.Body.String(), ErrNilProviderCode) {
+						t.Fatalf("expected body to contain %q, got %s", ErrNilProviderCode, rr.Body.String())
+					}
+				})
+			}
+
+			t.Run("nil logger GetAllContexts", func(t *testing.T) {
+				rr := httptest.NewRecorder()
+				hNilLog.GetAllContexts(rr, newCtxReq(http.MethodGet, "/api/system/kubernetes/contexts", nil), nil, &models.User{}, tc.provider)
+				if rr.Code != http.StatusInternalServerError {
+					t.Fatalf("expected status %d, got %d", http.StatusInternalServerError, rr.Code)
+				}
+				if !strings.Contains(rr.Body.String(), ErrNilProviderCode) {
+					t.Fatalf("expected body to contain %q, got %s", ErrNilProviderCode, rr.Body.String())
+				}
+			})
+
+		})
+	}
+}
+
+func TestIssue26982_MiddlewareOutcome_NilAndTypedNilProvider(t *testing.T) {
+	id := uuid.Must(uuid.NewV4())
+	log, err := logger.New("issue-26982-middleware-typed-nil-test", logger.Options{})
+	if err != nil {
+		t.Fatalf("failed to create logger: %v", err)
+	}
+	h := &Handler{log: log}
+
+	var localNil *models.DefaultLocalProvider
+	var remoteNil *models.RemoteProvider
+	var spyNil *typedNilPersistEventSpy
+
+	providerClasses := []struct {
+		name     string
+		provider models.Provider
+	}{
+		{name: "untyped nil", provider: nil},
+		{name: "typed-nil DefaultLocalProvider", provider: localNil},
+		{name: "typed-nil RemoteProvider", provider: remoteNil},
+		{name: "typed-nil spy", provider: spyNil},
+	}
+
+	key := models.ConditionKey("k8s-connection", id.String(), "unreachable")
+	resolutionEvent := events.NewEvent().
+		WithSeverity(events.Success).
+		Resolves(key, time.Now()).
+		ActedUpon(id).
+		WithMetadata(map[string]interface{}{"currentStatus": "connected"}).
+		Build()
+	recurrenceEvent := events.NewEvent().
+		WithSeverity(events.Error).
+		WithCorrelationKey(key).
+		Build()
+
+	for _, tc := range providerClasses {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Run("reportBackgroundDiscovery resolution", func(t *testing.T) {
+				beforeGet := typedNilGetConnectionByIDCalls.Load()
+				beforeCorr := typedNilCorrelatesConditionsCalls.Load()
+				beforePersist := typedNilPersistEventCalls.Load()
+				before := snapshotEvent(t, resolutionEvent)
+				h.reportBackgroundDiscovery(tc.provider, "tok", id, resolutionEvent, nil)
+				if got := typedNilGetConnectionByIDCalls.Load(); got != beforeGet {
+					t.Fatalf("expected GetConnectionByID not to be called, got %d call(s)", got-beforeGet)
+				}
+				if got := typedNilCorrelatesConditionsCalls.Load(); got != beforeCorr {
+					t.Fatalf("expected CorrelatesConditions not to be called, got %d call(s)", got-beforeCorr)
+				}
+				if got := typedNilPersistEventCalls.Load(); got != beforePersist {
+					t.Fatalf("expected PersistEvent not to be called, got %d call(s)", got-beforePersist)
+				}
+				if after := snapshotEvent(t, resolutionEvent); !bytes.Equal(before, after) {
+					t.Fatalf("expected event to remain unchanged, got %s (want %s)", after, before)
+				}
+			})
+
+			t.Run("reportBackgroundDiscovery recurrence", func(t *testing.T) {
+				beforeGet := typedNilGetConnectionByIDCalls.Load()
+				beforeCorr := typedNilCorrelatesConditionsCalls.Load()
+				beforePersist := typedNilPersistEventCalls.Load()
+				before := snapshotEvent(t, recurrenceEvent)
+				h.reportBackgroundDiscovery(tc.provider, "tok", id, recurrenceEvent, nil)
+				if got := typedNilGetConnectionByIDCalls.Load(); got != beforeGet {
+					t.Fatalf("expected GetConnectionByID not to be called, got %d call(s)", got-beforeGet)
+				}
+				if got := typedNilCorrelatesConditionsCalls.Load(); got != beforeCorr {
+					t.Fatalf("expected CorrelatesConditions not to be called, got %d call(s)", got-beforeCorr)
+				}
+				if got := typedNilPersistEventCalls.Load(); got != beforePersist {
+					t.Fatalf("expected PersistEvent not to be called, got %d call(s)", got-beforePersist)
+				}
+				if after := snapshotEvent(t, recurrenceEvent); !bytes.Equal(before, after) {
+					t.Fatalf("expected event to remain unchanged, got %s (want %s)", after, before)
+				}
+			})
+
+			t.Run("reportMachineOutcome recurrence", func(t *testing.T) {
+				beforeGet := typedNilGetConnectionByIDCalls.Load()
+				beforeCorr := typedNilCorrelatesConditionsCalls.Load()
+				beforePersist := typedNilPersistEventCalls.Load()
+				before := snapshotEvent(t, recurrenceEvent)
+				h.reportMachineOutcome(tc.provider, "tok", id, recurrenceEvent, nil)
+				if got := typedNilGetConnectionByIDCalls.Load(); got != beforeGet {
+					t.Fatalf("expected GetConnectionByID not to be called, got %d call(s)", got-beforeGet)
+				}
+				if got := typedNilCorrelatesConditionsCalls.Load(); got != beforeCorr {
+					t.Fatalf("expected CorrelatesConditions not to be called, got %d call(s)", got-beforeCorr)
+				}
+				if got := typedNilPersistEventCalls.Load(); got != beforePersist {
+					t.Fatalf("expected PersistEvent not to be called, got %d call(s)", got-beforePersist)
+				}
+				if after := snapshotEvent(t, recurrenceEvent); !bytes.Equal(before, after) {
+					t.Fatalf("expected event to remain unchanged, got %s (want %s)", after, before)
+				}
+			})
+		})
+	}
+}
+
+func TestIssue26982_PNamedNilAndTypedNilProvider(t *testing.T) {
+	id := uuid.Must(uuid.NewV4())
+	log, err := logger.New("issue-26982-p-named-typed-nil-test", logger.Options{})
+	if err != nil {
+		t.Fatalf("failed to create logger: %v", err)
+	}
+	h := &Handler{log: log}
+
+	var localNil *models.DefaultLocalProvider
+	var remoteNil *models.RemoteProvider
+
+	providerClasses := []struct {
+		name     string
+		provider models.Provider
+	}{
+		{name: "untyped nil", provider: nil},
+		{name: "typed-nil DefaultLocalProvider", provider: localNil},
+		{name: "typed-nil RemoteProvider", provider: remoteNil},
+	}
+
+	newReq := func(method, target string, vars map[string]string) *http.Request {
+		req := httptest.NewRequest(method, target, nil)
+		if len(vars) > 0 {
+			req = mux.SetURLVars(req, vars)
+		}
+		return req
+	}
+
+	idVars := map[string]string{"id": id.String()}
+
+	for _, tc := range providerClasses {
+		t.Run(tc.name, func(t *testing.T) {
+			cases := []struct {
+				name   string
+				req    *http.Request
+				invoke func(w http.ResponseWriter, req *http.Request, p models.Provider)
+			}{
+				{
+					name: "FetchResultsHandler",
+					req:  newReq(http.MethodGet, "/api/perf/profile/result", nil),
+					invoke: func(w http.ResponseWriter, req *http.Request, p models.Provider) {
+						h.FetchResultsHandler(w, req, nil, nil, p)
+					},
+				},
+				{
+					name: "FetchAllResultsHandler",
+					req:  newReq(http.MethodGet, "/api/perf/profile/results", nil),
+					invoke: func(w http.ResponseWriter, req *http.Request, p models.Provider) {
+						h.FetchAllResultsHandler(w, req, nil, nil, p)
+					},
+				},
+				{
+					name: "GetResultHandler",
+					req:  newReq(http.MethodGet, "/api/perf/profile/result/"+id.String(), idVars),
+					invoke: func(w http.ResponseWriter, req *http.Request, p models.Provider) {
+						h.GetResultHandler(w, req, nil, nil, p)
+					},
+				},
+				{
+					name: "FetchSmiResultsHandler",
+					req:  newReq(http.MethodGet, "/api/perf/smi/results", nil),
+					invoke: func(w http.ResponseWriter, req *http.Request, p models.Provider) {
+						h.FetchSmiResultsHandler(w, req, nil, nil, p)
+					},
+				},
+				{
+					name: "FetchSingleSmiResultHandler",
+					req:  newReq(http.MethodGet, "/api/perf/service-mesh-interface/result/"+id.String(), idVars),
+					invoke: func(w http.ResponseWriter, req *http.Request, p models.Provider) {
+						h.FetchSingleSmiResultHandler(w, req, nil, nil, p)
+					},
+				},
+			}
+
+			for _, c := range cases {
+				t.Run(c.name, func(t *testing.T) {
+					rr := httptest.NewRecorder()
+					c.invoke(rr, c.req, tc.provider)
+					if rr.Code != http.StatusInternalServerError {
+						t.Fatalf("expected status %d, got %d (body: %s)", http.StatusInternalServerError, rr.Code, rr.Body.String())
+					}
+					if !strings.Contains(rr.Body.String(), ErrNilProviderCode) {
+						t.Fatalf("expected body to contain %q, got %s", ErrNilProviderCode, rr.Body.String())
+					}
+					if !strings.Contains(rr.Body.String(), "Provider not initialized") {
+						t.Fatalf("expected body to contain %q, got %s", "Provider not initialized", rr.Body.String())
+					}
+				})
+			}
+
+			t.Run("LogoutHandler", func(t *testing.T) {
+				rr := httptest.NewRecorder()
+				req := newReq(http.MethodGet, "/user/logout", nil)
+				h.LogoutHandler(rr, req, &models.User{ID: id}, tc.provider)
+				if rr.Code != http.StatusFound {
+					t.Fatalf("expected status %d, got %d", http.StatusFound, rr.Code)
+				}
+				if got := rr.Header().Get("Location"); got != "/provider" {
+					t.Fatalf("expected redirect location %q, got %q", "/provider", got)
+				}
+			})
+		})
+	}
+}
+
+func TestIssue26982_K8sFSMMiddleware_NilAndTypedNilProvider(t *testing.T) {
+	id := uuid.Must(uuid.NewV4())
+	serverID := id
+	log, err := logger.New("issue-26982-k8s-fsm-typed-nil-test", logger.Options{})
+	if err != nil {
+		t.Fatalf("failed to create logger: %v", err)
+	}
+	h := &Handler{log: log}
+	user := &models.User{ID: id}
+	ctx := context.WithValue(context.Background(), models.AllKubeClusterKey, []*models.K8sContext{
+		{
+			ID:                 id.String(),
+			ConnectionID:       id.String(),
+			KubernetesServerID: &serverID,
+		},
+	})
+
+	var localNil *models.DefaultLocalProvider
+	var remoteNil *models.RemoteProvider
+
+	providerClasses := []struct {
+		name     string
+		provider models.Provider
+	}{
+		{name: "untyped nil", provider: nil},
+		{name: "typed-nil DefaultLocalProvider", provider: localNil},
+		{name: "typed-nil RemoteProvider", provider: remoteNil},
+	}
+
+	for _, tc := range providerClasses {
+		t.Run(tc.name, func(t *testing.T) {
+			beforePersist := typedNilPersistEventCalls.Load()
+			K8sFSMMiddleware(ctx, h, tc.provider, user)
+			if got := typedNilPersistEventCalls.Load(); got != beforePersist {
+				t.Fatalf("expected PersistEvent not to be called on early return, got %d call(s)", got-beforePersist)
+			}
 		})
 	}
 }

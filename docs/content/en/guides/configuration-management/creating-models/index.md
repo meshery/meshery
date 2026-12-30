@@ -74,6 +74,7 @@ Meshery UI | fa fa-desktop
     <code>https://artifacthub.io/packages/search?ts_query_web={model-name}</code>
   </li>
 </ul>
+<p>Meshery Server accepts <code>http://</code> and <code>https://</code> source URLs, plus <code>git://</code> URLs on <code>github.com</code> only. It rejects URLs that name <code>localhost</code>, a cloud metadata host, or a private or otherwise reserved IP address. It also rejects a model name that contains <code>/</code> or <code>\</code>, or that begins or ends with a space.</p>
 
 {{% alert color="light" title="Need a Source URL?" %}}
 Check the<code>sourceURL</code>column in the <a href='https://docs.google.com/spreadsheets/d/1DZHnzxYWOlJ69Oguz4LkRVTFM79kC2tuvdwizOJmeMw' target='_blank' rel='noopener'>Meshery Integration Sheet</a> and try one of the listed sources.

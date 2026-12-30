@@ -245,6 +245,7 @@ const MesheryTreeView = React.memo(
                 {/* span is added to make sure tooltip is not listening to disabled elements to prevent MUI error */}
                 <span>
                   <IconButton
+                    aria-label="Expand All"
                     onClick={expandAll}
                     size="large"
                     disableRipple
@@ -258,6 +259,7 @@ const MesheryTreeView = React.memo(
               <CustomTextTooltip title="Collapse All" placement="top">
                 <span>
                   <IconButton
+                    aria-label="Collapse All"
                     onClick={() => setExpanded([])}
                     style={{ paddingLeft: '0rem' }}
                     size="large"

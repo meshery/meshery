@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"strings"
 
+	"github.com/meshery/meshery/server/models/connections"
 	"github.com/meshery/meshery/server/models/telemetry/grafana"
 	"github.com/meshery/meshery/server/models/telemetry/prometheus"
 	"github.com/meshery/meshkit/errors"
@@ -221,6 +222,8 @@ const (
 	ErrUnsafeFilePathCode                  = "meshery-server-1443"
 	ErrModelNotFoundCode                   = "meshery-server-1485"
 	ErrTelemetrySizeCode                   = "meshery-server-1493"
+	ErrTelemetryPrometheusQueryCode        = "meshery-server-1544"
+	ErrTelemetryConnectionNotConnectedCode = "meshery-server-1548"
 	// Environment, workspace, organization, user and key operations previously
 	// reported every failure as ErrGetResult ("unable to get result", probable
 	// cause "Result Identifier provided is not valid") - a performance-results
@@ -251,6 +254,7 @@ const (
 	ErrRequestTooLargeCode        = "meshery-server-1494"
 	ErrInvalidBoolQueryParamCode  = "meshery-server-1506"
 	ErrInvalidEventIDCode         = "meshery-server-1525"
+	ErrInvalidPagingParamCode     = "meshery-server-1541"
 	ErrInvalidWaitTimeoutCode     = "meshery-server-1533"
 
 	ErrRelationshipModelNotRegisteredCode = "meshery-server-1536"
@@ -1099,6 +1103,39 @@ func ErrTelemetryPrometheusAuth(err error) error {
 	return errors.New(ErrTelemetryPrometheusAuthCode, errors.Alert, []string{"Prometheus rejected the connection's credential"}, []string{err.Error()}, []string{"The API key / token is missing, expired, or invalid.", "The credential lacks permission for this operation."}, []string{"Update the connection with a valid Prometheus credential that has the required permissions, then retry."})
 }
 
+// ErrTelemetryPrometheusQuery reports that Prometheus rejected the query itself.
+// The UI renders the short description, so it carries Prometheus' message.
+// Emitted with HTTP 400.
+func ErrTelemetryPrometheusQuery(err error) error {
+	queryErr := errors.New(ErrTelemetryPrometheusQueryCode, errors.Alert, []string{"Prometheus rejected the query"}, []string{"Prometheus rejected the query"}, []string{"The PromQL expression is invalid.", "Prometheus cannot run the query for the requested time range and step."}, []string{"Correct the query, time range, or step that the message describes, then retry."})
+	queryErr.ShortDescription = []string{fmt.Sprintf("Prometheus rejected the query: %s", err)}
+	queryErr.LongDescription = []string{fmt.Sprintf("Prometheus rejected the query: %s", err)}
+	return queryErr
+}
+
+// ErrTelemetryConnectionNotConnected is returned when a telemetry request
+// targets a Grafana or Prometheus connection that is not in the connected
+// state. Emitted with HTTP 409 Conflict.
+func ErrTelemetryConnectionNotConnected(status connections.ConnectionStatus) error {
+	statusLabel := string(status)
+	if statusLabel == "" {
+		statusLabel = "unknown"
+	}
+	e := errors.New(
+		ErrTelemetryConnectionNotConnectedCode,
+		errors.Alert,
+		[]string{"Connection is not connected"},
+		[]string{"Telemetry requires a connected connection."},
+		[]string{"The connection has not been connected yet, is disconnected, or is in maintenance."},
+		[]string{"Connect the connection from the Connections page, wait for it to reach the connected state, then retry."},
+	)
+	// errorutil lifts only static literals into docs/data/errorref, so include
+	// the actual status here while keeping the constructor's text static.
+	e.ShortDescription = []string{fmt.Sprintf("Connection is not connected (status: %s)", statusLabel)}
+	e.LongDescription = []string{fmt.Sprintf("The connection is in status %q; telemetry requires a connected connection.", statusLabel)}
+	return e
+}
+
 // ErrExportModel wraps failures in the ExportModel pipeline — building the
 // OCI image, writing the model definition, saving the tar/gzip archive, or
 // creating the scratch directories. The origin string identifies which
@@ -1384,6 +1421,24 @@ func ErrRequestTooLarge(maxSize int) error {
 		[]string{msg},
 		[]string{"Request payload exceeds maximum allowed size"},
 		[]string{"Reduce request payload size to within acceptable limits"},
+	)
+}
+
+// ErrInvalidPagingParam is returned when the page, pageSize, pagesize or
+// page_size query parameter is present but is not an integer. The parameter
+// name and the rejected value are reported so the caller can tell which query
+// parameter was malformed.
+func ErrInvalidPagingParam(param, value string) error {
+	if len(value) > 32 {
+		value = value[:32] + "..."
+	}
+	return errors.New(
+		ErrInvalidPagingParamCode,
+		errors.Alert,
+		[]string{"Invalid paging query parameter"},
+		[]string{fmt.Sprintf("query parameter %q must be an integer, got %q", param, value)},
+		[]string{"The value is not a base-10 integer"},
+		[]string{"Omit the parameter to use its default, or pass a non-negative whole number"},
 	)
 }
 

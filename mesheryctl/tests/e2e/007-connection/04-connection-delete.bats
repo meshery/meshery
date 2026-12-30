@@ -62,11 +62,13 @@ teardown_file() {
     assert_failure
 }
 
-# Scenario M9 (documented gap): there is no CLI command to view or reset MeshSync
-# data for a connection (flushMeshsync is UI/REST-only). Assert absence.
-@test "[TC-1049][cut=Kubernetes Connection][tg=Connection Lifecycle] given the connection command when inspecting subcommands then no CLI meshsync data command exists" {
-    run $MESHERYCTL_BIN connection meshsync
-    assert_failure
+# Scenario M9: "connection meshsync list" views the resources MeshSync discovered.
+# Resetting that data is still a documented gap (flushMeshsync is UI/REST-only),
+# so assert that no flush command exists.
+@test "[TC-1049][cut=Kubernetes Connection][tg=Connection Lifecycle] given the connection command when inspecting subcommands then MeshSync data can be listed but not flushed" {
+    run $MESHERYCTL_BIN connection meshsync --help
+    assert_success
+    assert_line --regexp '^[[:space:]]+list[[:space:]]'
     run $MESHERYCTL_BIN connection flush
     assert_failure
 }

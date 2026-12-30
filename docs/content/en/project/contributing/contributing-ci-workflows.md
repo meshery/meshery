@@ -41,7 +41,7 @@ Every PR receives the **Require no-mistakes** check. A PR is **exempt** (the che
 - a `.md` / `.markdown` file **outside** the product code trees `server/`, `ui/`, `provider-ui/`, `mesheryctl/`, `install/`, and `models/`;
 - under `.github/workflows/`, `.github/actions/`, or `.github/scripts/`, or a `.yml` / `.yaml` file directly under `.github/`.
 
-If any changed path falls outside those, the PR is not exempt and needs a green no-mistakes run bound to its current head. The classifier that makes this decision is [`.github/scripts/no_mistakes_exemption.py`](https://github.com/meshery/meshery/blob/master/.github/scripts/no_mistakes_exemption.py) (with its own unit tests), so a docs-only or CI-only change stays free of the gate.
+If any changed path falls outside those, the PR is not exempt and needs a green no-mistakes run bound to its current head. The classifier that makes this decision is [`.github/scripts/no_mistakes_exemption.py`](https://github.com/meshery/meshery/blob/master/.github/scripts/no_mistakes_exemption.py) (with its own unit tests), so a docs-only or CI-only change stays free of the gate. The gate's own workflows and classifier are never exempt, and each pull request is classified by the copy on its base branch.
 
 ## Checks you will see on a pull request
 

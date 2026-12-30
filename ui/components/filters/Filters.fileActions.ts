@@ -340,7 +340,7 @@ export function createHandlePublish({
       .unwrap()
       .then(() => {
         updateProgress({ showProgress: false });
-        if (user.roleNames.includes('admin')) {
+        if (Array.isArray(user?.roleNames) && user.roleNames.includes('admin')) {
           notify({
             message: `${publishModal.filter?.name} filter published to Meshery Catalog`,
             event_type: EVENT_TYPES.SUCCESS,

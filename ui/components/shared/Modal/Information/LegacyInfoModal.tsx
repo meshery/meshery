@@ -39,6 +39,7 @@ import { iconMedium, iconSmall } from '../../../../css/icons.styles';
 import { EVENT_TYPES } from '../../../../lib/event-types';
 import { useResourceOwner } from '@/utils/hooks/useResourceOwner';
 import { useNotification } from '../../../../utils/hooks/useNotification';
+import { copyTextToClipboard } from '../../../../utils/clipboard';
 import {
   getDesignVersion,
   getSharableCommonHostAndprotocolLink,
@@ -90,7 +91,7 @@ const InfoModal_: FC<InfoModalProps> = React.memo((props) => {
 
   const [updatePattern] = useUpdatePatternFileMutation();
   const currentUserID = currentUser?.id;
-  const isAdmin = currentUser?.roleNames?.includes('admin') || false;
+  const isAdmin = Array.isArray(currentUser?.roleNames) && currentUser.roleNames.includes('admin');
   const { owner: resourceUserProfile, hasCloudProfile } = useResourceOwner(
     resourceOwnerID,
     selectedResource?.user,
@@ -196,8 +197,16 @@ const InfoModal_: FC<InfoModalProps> = React.memo((props) => {
     },
   };
 
-  const handleCopy = () => {
-    navigator.clipboard.writeText(getSharableCommonHostAndprotocolLink(selectedResource));
+  const handleCopy = async (event: React.MouseEvent<HTMLElement>) => {
+    try {
+      await copyTextToClipboard(
+        getSharableCommonHostAndprotocolLink(selectedResource),
+        event.currentTarget.parentElement ?? undefined,
+      );
+    } catch {
+      notify({ message: 'Failed to copy link', event_type: EVENT_TYPES.ERROR });
+      return;
+    }
     enqueueSnackbar(`Link to "${selectedResource.name}" is copied to clipboard`, {
       variant: 'info',
       action: (key) => (
@@ -258,7 +267,7 @@ const InfoModal_: FC<InfoModalProps> = React.memo((props) => {
       .then(() => {
         updateProgress({ showProgress: false });
         setSaveFormLoading(false);
-        if (currentUser.roleNames.includes('admin')) {
+        if (isAdmin) {
           notify({
             message: `${selectedResource.name} Design Published`,
             event_type: EVENT_TYPES.SUCCESS,
@@ -282,9 +291,31 @@ const InfoModal_: FC<InfoModalProps> = React.memo((props) => {
       });
   };
 
+  const parseDesignFile = (action: 'saving' | 'publishing'): Record<string, unknown> | null => {
+    try {
+      const designFile = yaml.load(selectedResource.patternFile);
+      if (!_.isPlainObject(designFile) || _.isEmpty(designFile)) {
+        throw new Error('Design file must be a non-empty YAML object');
+      }
+      JSON.stringify(designFile);
+      return designFile as Record<string, unknown>;
+    } catch (error) {
+      const detail = error instanceof Error ? error.message : 'Invalid YAML';
+      notify({
+        message: `Error while ${action} ${selectedResource.name} data: ${detail}`,
+        event_type: EVENT_TYPES.ERROR,
+      });
+      console.error('Error while parsing pattern YAML', error);
+      return null;
+    }
+  };
+
   const handleSubmit = () => {
     const form = formRef.current;
     if (!form) return;
+
+    const designFile = parseDesignFile('saving');
+    if (!designFile) return;
 
     const { formData } = form.state;
     setSaveFormLoading(true);
@@ -296,7 +327,7 @@ const InfoModal_: FC<InfoModalProps> = React.memo((props) => {
         compatibility: getCompatibilityNames(formData?.compatibility),
         type: formData?.type?.toLowerCase(),
       },
-      designFile: yaml.load(selectedResource.patternFile),
+      designFile,
       id: selectedResource.id,
       visibility: visibility,
     });
@@ -373,6 +404,8 @@ const InfoModal_: FC<InfoModalProps> = React.memo((props) => {
   const handlePublishController = () => {
     const form = formRef.current;
     if (!form) return;
+
+    if (!parseDesignFile('publishing')) return;
 
     const effectiveCompatibility = getCompatibilityNames(form.state.formData?.compatibility);
     const hasEffectiveCompatibility = effectiveCompatibility.length > 0;

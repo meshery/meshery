@@ -232,6 +232,7 @@ func printActionsOverview(evalResponse *pattern.EvaluationResponse) {
 		{"delete_component", "Components Removed"},
 		{"update_component", "Components Updated"},
 		{"update_component_configuration", "Component Configurations Updated"},
+		{"remove_component_configuration", "Component Configurations Removed"},
 		{"add_relationship", "Relationships Added"},
 		{"delete_relationship", "Relationships Removed"},
 		{"update_relationship", "Relationships Updated"},
@@ -251,6 +252,7 @@ func printActionsOverview(evalResponse *pattern.EvaluationResponse) {
 		"delete_component":               true,
 		"update_component":               true,
 		"update_component_configuration": true,
+		"remove_component_configuration": true,
 		"add_relationship":               true,
 		"delete_relationship":            true,
 		"update_relationship":            true,
@@ -282,6 +284,8 @@ func printActionGroup(label, op string, actions []pattern.Action) {
 			printDeleteComponentAction(action)
 		case "update_component", "update_component_configuration":
 			printUpdateComponentAction(action)
+		case "remove_component_configuration":
+			printRemoveComponentConfigurationAction(action)
 		case "add_relationship":
 			printAddRelationshipAction(action)
 		case "delete_relationship":
@@ -334,6 +338,12 @@ func printUpdateComponentAction(action pattern.Action) {
 	} else {
 		fmt.Printf("  ~ component %s: %s\n", id, pathStr)
 	}
+}
+
+// printRemoveComponentConfigurationAction prints a setting removed from a
+// component. The server sends only the component's id and the setting's path.
+func printRemoveComponentConfigurationAction(action pattern.Action) {
+	fmt.Printf("  - component %s: %s\n", extractID(action.Value), formatActionPath(action.Value["path"]))
 }
 
 func printAddRelationshipAction(action pattern.Action) {

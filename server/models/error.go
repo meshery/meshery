@@ -196,6 +196,8 @@ const (
 	ErrConnectionKindConflictCode         = "meshery-server-1539"
 )
 
+const ErrWorkspaceEnvironmentMappingIndexCode = "meshery-server-1543"
+
 var (
 	// ErrKubeconfigUnreadable is returned when discovery is given bytes that
 	// are not a kubeconfig. A valid kubeconfig that simply lists no contexts
@@ -1159,6 +1161,17 @@ func ErrWorkspaceDesignMappingIndex(err error) error {
 	)
 }
 
+func ErrWorkspaceEnvironmentMappingIndex(err error) error {
+	return errors.New(
+		ErrWorkspaceEnvironmentMappingIndexCode,
+		errors.Alert,
+		[]string{"Meshery Server could not index workspace environment mappings"},
+		[]string{err.Error()},
+		[]string{"The database is read-only, locked by another process or not reachable"},
+		[]string{"Make sure Meshery Server can write to its database, then restart Meshery Server"},
+	)
+}
+
 func ErrAttachEventError(err error) error {
 	return errors.New(
 		ErrAttachEventErrorCode,
@@ -1193,8 +1206,8 @@ func ErrInvalidDesignVersion(version string, err error) error {
 		errors.Alert,
 		[]string{"Invalid design version"},
 		[]string{fmt.Sprintf("The design version %q is not a valid semantic version: %v", version, err)},
-		[]string{"The design file's version is not semver, so a next version cannot be computed from it", "Older tooling wrote arbitrary version strings into design files"},
-		[]string{"Set the design file's version to a semver string such as 0.0.1 and save again"},
+		[]string{"The design file's version is not semver, so a next version cannot be computed from it", "Older tooling wrote arbitrary version strings into design files", "The patch number is already the highest possible"},
+		[]string{"Set the design file's version to a semver string such as 0.0.1 and save again", "If the patch number is the highest possible, set a higher minor or major version"},
 	)
 }
 

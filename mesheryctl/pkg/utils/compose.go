@@ -20,6 +20,7 @@ import (
 	"io"
 	"runtime"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -258,10 +259,36 @@ func (l *LogConsumer) Register(containerName string) {
 	// Skip registration
 }
 
+// LogsOptions selects which logs ComposeClient.Logs prints. The zero value
+// prints all existing logs.
+type LogsOptions struct {
+	Follow bool
+	// Tail limits the existing lines printed per container; nil prints all of them.
+	Tail *int64
+	// Since prints only logs newer than this duration; 0 sets no time limit.
+	Since time.Duration
+}
+
+// composeLogOptions converts opts to the options of the compose library, which
+// takes Tail and Since as strings and treats an empty string as no limit.
+func composeLogOptions(opts LogsOptions, services []string) api.LogOptions {
+	logOptions := api.LogOptions{
+		Follow:   opts.Follow,
+		Services: services,
+	}
+	if opts.Tail != nil {
+		logOptions.Tail = strconv.FormatInt(*opts.Tail, 10)
+	}
+	if opts.Since > 0 {
+		logOptions.Since = opts.Since.String()
+	}
+	return logOptions
+}
+
 // Logs streams logs from containers (equivalent to docker-compose logs -f).
 // When services are given, only their logs are streamed, and a service that
 // isn't in the project is an error.
-func (c *ComposeClient) Logs(ctx context.Context, composefile string, follow bool, out io.Writer, services ...string) error {
+func (c *ComposeClient) Logs(ctx context.Context, composefile string, opts LogsOptions, out io.Writer, services ...string) error {
 	project, err := LoadProject(ctx, composefile)
 	if err != nil {
 		return err
@@ -276,12 +303,7 @@ func (c *ComposeClient) Logs(ctx context.Context, composefile string, follow boo
 
 	logConsumer := &LogConsumer{Out: out}
 
-	logOptions := api.LogOptions{
-		Follow:   follow,
-		Services: services,
-	}
-
-	return c.service.Logs(ctx, project.Name, logConsumer, logOptions)
+	return c.service.Logs(ctx, project.Name, logConsumer, composeLogOptions(opts, services))
 }
 
 // IsMesheryRunning checks if meshery containers are running using the compose library
@@ -292,8 +314,8 @@ func (c *ComposeClient) IsMesheryRunning(ctx context.Context, composefile string
 	}
 
 	for _, container := range containers {
-		if container.Name == "meshery" || container.Service == "meshery" {
-			return container.State == "running", nil
+		if (container.Name == "meshery" || container.Service == "meshery") && container.State == "running" {
+			return true, nil
 		}
 	}
 
