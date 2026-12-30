@@ -854,3 +854,46 @@ func TestUserPrefsHandler_LoadTestDurationValidation(t *testing.T) {
 		})
 	}
 }
+
+func TestUserPrefsHandler_RejectedDurationDoesNotMutateSavedPreferenceMaps(t *testing.T) {
+	h := newTestHandler(t, map[string]models.Provider{}, "")
+	user := &models.User{ID: uuid.Must(uuid.NewV4())}
+	saved := &models.Preference{
+		AnonymousUsageStats: true,
+		LoadTestPreferences: &models.LoadTestPreferences{
+			ConcurrentRequests: 5,
+			QueriesPerSecond:   10,
+			Duration:           "30s",
+			LoadGenerator:      models.FortioLG.Name(),
+		},
+		SelectedWorkspaceForOrganizations: map[string]string{
+			"org-1": "old-workspace",
+		},
+		DashboardPreferences: map[string]interface{}{
+			"theme": "light",
+		},
+	}
+	provider := &userSpyProvider{}
+
+	body := `{"loadTestPrefs":{"t":"0s"},"selectedWorkspaceForOrganizations":{"org-1":"new-workspace"},"dashboardPreferences":{"theme":"dark"}}`
+	req := httptest.NewRequest(http.MethodPost, "/api/user/prefs", strings.NewReader(body))
+	rec := httptest.NewRecorder()
+
+	h.UserPrefsHandler(rec, req, saved, user, provider)
+
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("status = %d, want %d (body=%q)", rec.Code, http.StatusBadRequest, rec.Body.String())
+	}
+	if provider.recordPreferencesCall {
+		t.Fatalf("expected RecordPreferences not to be called on rejected duration update")
+	}
+	if saved.LoadTestPreferences.Duration != "30s" {
+		t.Fatalf("saved duration mutated to %q, want %q", saved.LoadTestPreferences.Duration, "30s")
+	}
+	if got := saved.SelectedWorkspaceForOrganizations["org-1"]; got != "old-workspace" {
+		t.Fatalf("saved selectedWorkspaceForOrganizations[org-1] mutated to %q, want %q", got, "old-workspace")
+	}
+	if got := saved.DashboardPreferences["theme"]; got != "light" {
+		t.Fatalf("saved dashboardPreferences[theme] mutated to %v, want %q", got, "light")
+	}
+}

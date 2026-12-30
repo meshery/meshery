@@ -67,7 +67,22 @@ func TestPerformanceTestConfigValidator(t *testing.T) {
 			wantError: ErrLoadgenerator,
 		},
 		{
-			name: "given a zero duration, when validating config, then ErrParsingTest is returned",
+			name: "given an unparseable duration, when validating config, then ErrParsingTest is returned",
+			config: &perfprofile.PerformanceTestConfig{
+				Name:     "invalid duration",
+				Duration: "not-a-duration",
+				Clients: []perfprofile.PerformanceTestClient{
+					{
+						LoadGenerator: FortioLG.Name(),
+						Protocol:      "http",
+						EndpointUrls:  []string{"https://meshery.io/api/health"},
+					},
+				},
+			},
+			wantError: ErrParsingTest,
+		},
+		{
+			name: "given a zero duration, when validating config, then ErrNonPositiveTestDuration is returned",
 			config: &perfprofile.PerformanceTestConfig{
 				Name:     "zero duration",
 				Duration: "0s",
@@ -79,10 +94,10 @@ func TestPerformanceTestConfigValidator(t *testing.T) {
 					},
 				},
 			},
-			wantError: ErrParsingTest,
+			wantError: ErrNonPositiveTestDuration,
 		},
 		{
-			name: "given a negative duration, when validating config, then ErrParsingTest is returned",
+			name: "given a negative duration, when validating config, then ErrNonPositiveTestDuration is returned",
 			config: &perfprofile.PerformanceTestConfig{
 				Name:     "negative duration",
 				Duration: "-10s",
@@ -94,10 +109,10 @@ func TestPerformanceTestConfigValidator(t *testing.T) {
 					},
 				},
 			},
-			wantError: ErrParsingTest,
+			wantError: ErrNonPositiveTestDuration,
 		},
 		{
-			name: "given a negative minute duration, when validating config, then ErrParsingTest is returned",
+			name: "given a negative minute duration, when validating config, then ErrNonPositiveTestDuration is returned",
 			config: &perfprofile.PerformanceTestConfig{
 				Name:     "negative minute duration",
 				Duration: "-1m",
@@ -109,7 +124,7 @@ func TestPerformanceTestConfigValidator(t *testing.T) {
 					},
 				},
 			},
-			wantError: ErrParsingTest,
+			wantError: ErrNonPositiveTestDuration,
 		},
 	}
 

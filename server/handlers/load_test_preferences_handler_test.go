@@ -235,7 +235,9 @@ func TestUserTestPreferenceStore_NonPositiveDuration_ReturnsBadRequest(t *testin
 			assert.False(t, stored, "SMPTestConfigStore must not be called for non-positive duration %q", duration)
 			assert.Contains(t, rec.Header().Get("Content-Type"), "application/json")
 			errBody := decodeErrorBody(t, rec.Body.Bytes())
-			assert.Equal(t, ErrRecordPreferencesCode, errBody.Code)
+			assert.Equal(t, ErrSavingUserPreferenceCode, errBody.Code)
+			assert.Contains(t, rec.Body.String(), "test duration must be greater than 0")
+			assert.NotContains(t, rec.Body.String(), "Relogin to Meshery")
 		})
 	}
 }

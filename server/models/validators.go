@@ -1,12 +1,17 @@
 package models
 
 import (
+	"fmt"
 	"net/url"
 	"slices"
 	"time"
 
 	perfprofile "github.com/meshery/schemas/models/v1beta3/performance_profile"
 )
+
+// ErrNonPositiveTestDuration indicates a syntactically valid performance test
+// duration that is zero or negative.
+var ErrNonPositiveTestDuration = fmt.Errorf("test duration must be greater than 0")
 
 // PerformanceTestConfigValidator performs validations on the given PerformanceTestConfig object
 func PerformanceTestConfigValidator(perfTest *perfprofile.PerformanceTestConfig) error {
@@ -17,8 +22,11 @@ func PerformanceTestConfigValidator(perfTest *perfprofile.PerformanceTestConfig)
 		return ErrField
 	}
 	dur, err := time.ParseDuration(perfTest.Duration)
-	if err != nil || dur <= 0 {
+	if err != nil {
 		return ErrParsingTest
+	}
+	if dur <= 0 {
+		return ErrNonPositiveTestDuration
 	}
 
 	if len(perfTest.Clients) < 1 {

@@ -120,17 +120,21 @@ func (h *Handler) UserPrefsHandler(w http.ResponseWriter, req *http.Request, pre
 		_ = req.Body.Close()
 	}()
 
-	// The local provider can return its stored pointer. Merge into a copy so
-	// a rejected generator cannot change the user's saved load settings.
+	// The local provider can return its stored pointer. Deep-copy all fields
+	// (including reference-backed maps and slices) before decoding so a
+	// rejected update cannot mutate the user's saved preferences.
 	var savedDuration string
 	if prefObj != nil {
-		pending := *prefObj
-		if prefObj.LoadTestPreferences != nil {
-			load := *prefObj.LoadTestPreferences
-			savedDuration = load.Duration
-			pending.LoadTestPreferences = &load
+		pending, err := cloneUserPreference(prefObj)
+		if err != nil {
+			h.logErr(ErrSavingUserPreference(err))
+			writeMeshkitError(w, ErrSavingUserPreference(err), http.StatusInternalServerError)
+			return
 		}
-		prefObj = &pending
+		if pending.LoadTestPreferences != nil {
+			savedDuration = pending.LoadTestPreferences.Duration
+		}
+		prefObj = pending
 	}
 
 	if err := json.NewDecoder(req.Body).Decode(&prefObj); err != nil {
@@ -224,6 +228,21 @@ func (h *Handler) UserPrefsHandler(w http.ResponseWriter, req *http.Request, pre
 		writeMeshkitError(w, models.ErrEncoding(err, obj), http.StatusInternalServerError)
 		return
 	}
+}
+
+func cloneUserPreference(src *models.Preference) (*models.Preference, error) {
+	if src == nil {
+		return nil, nil
+	}
+	raw, err := json.Marshal(src)
+	if err != nil {
+		return nil, err
+	}
+	var dst models.Preference
+	if err := json.Unmarshal(raw, &dst); err != nil {
+		return nil, err
+	}
+	return &dst, nil
 }
 
 func (h *Handler) ShareDesignHandler(w http.ResponseWriter, r *http.Request, _ *models.Preference, _ *models.User, provider models.Provider) {
