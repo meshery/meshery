@@ -451,9 +451,8 @@ func setContext(configFile string, kctx kubeconfigContext) (string, error) {
 // disconnected) under none of the lists; a context whose id no longer matches
 // what it discovered, for example after a restart, is also in none of them.
 // A registered or connected context can still carry an error, when refreshing
-// its existing connection failed. The server may rename the context, so a
-// response that registers or connects some context without an error for the
-// chosen name counts as imported.
+// its existing connection failed. A single registered or connected entry under
+// another name counts as the chosen context, renamed.
 func errContextNotImported(response saveK8sContextResponse, cname string) error {
 	// An entry for the chosen name decides first, whichever list it is in: a
 	// server from before selectedContexts imports every context, so another
@@ -469,21 +468,20 @@ func errContextNotImported(response saveK8sContextResponse, cname string) error 
 			return fmt.Errorf("context %q was not imported: %s", cname, ctx.ImportError)
 		}
 	}
-	for _, ctx := range append(append([]registeredK8sContext{}, response.RegisteredContexts...), response.ConnectedContexts...) {
-		if ctx.Name == cname && ctx.ImportError != "" {
-			return fmt.Errorf("context %q was not imported: %s", cname, ctx.ImportError)
+	imported := append(append([]registeredK8sContext{}, response.RegisteredContexts...), response.ConnectedContexts...)
+	for _, ctx := range imported {
+		if ctx.Name != cname {
+			continue
 		}
-	}
-	if len(response.RegisteredContexts) > 0 || len(response.ConnectedContexts) > 0 {
-		return nil
-	}
-	for _, ctx := range append(append([]registeredK8sContext{}, response.ErroredContexts...), response.IgnoredContexts...) {
 		if ctx.ImportError != "" {
 			return fmt.Errorf("context %q was not imported: %s", cname, ctx.ImportError)
 		}
+		return nil
 	}
-	if len(response.ErroredContexts) > 0 || len(response.IgnoredContexts) > 0 {
-		return fmt.Errorf("context %q was not imported", cname)
+	// One id was selected, so a single entry under another name is the chosen
+	// context renamed; with several, the chosen one is not among them.
+	if len(imported) == 1 && imported[0].ImportError == "" {
+		return nil
 	}
 	return fmt.Errorf("the server did not report context %q as registered or connected; "+
 		"it may have changed since it was discovered, or its existing connection may be in "+

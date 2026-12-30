@@ -114,6 +114,26 @@ func TestSetContextFailsWhenNothingIsImported(t *testing.T) {
 			wantErr:  `context "minikube" was not imported: cluster unreachable`,
 		},
 		{
+			name:     "connected context whose refresh failed",
+			response: `{"registeredContexts":[],"connectedContexts":[{"name":"minikube","connectionId":"conn-1","error":"Failed to refresh Kubernetes context"}]}`,
+			wantErr:  `context "minikube" was not imported: Failed to refresh Kubernetes context`,
+		},
+		{
+			name:     "chosen context ignored while another one registered",
+			response: `{"registeredContexts":[{"name":"prod","connectionId":"conn-2"}],"connectedContexts":[],"ignoredContexts":[{"name":"minikube"}],"erroredContexts":[]}`,
+			wantErr:  `context "minikube" was not imported`,
+		},
+		{
+			name:     "chosen context absent while others registered",
+			response: `{"registeredContexts":[{"name":"prod","connectionId":"conn-2"},{"name":"staging","connectionId":"conn-3"}],"connectedContexts":[]}`,
+			wantErr:  `did not report context "minikube" as registered or connected`,
+		},
+		{
+			name:     "another context's failure is not given as the reason",
+			response: `{"registeredContexts":[],"connectedContexts":[],"ignoredContexts":[],"erroredContexts":[{"name":"prod","error":"cluster unreachable"}]}`,
+			wantErr:  `did not report context "minikube" as registered or connected`,
+		},
+		{
 			name:     "answer that cannot be read",
 			response: `not json`,
 			wantErr:  `unable to read the server's answer for context "minikube"`,
