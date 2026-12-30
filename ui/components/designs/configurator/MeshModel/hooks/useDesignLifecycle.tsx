@@ -12,14 +12,30 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
+function isValidDesignYaml(yamlData: string): boolean {
+  try {
+    return isPlainObject(jsYaml.load(yamlData));
+  } catch {
+    return false;
+  }
+}
+
+const INITIAL_DESIGN_JSON = {
+  name: 'Untitled Design',
+  components: [],
+  schemaVersion: 'designs.meshery.io/v1beta1',
+};
+
 export default function useDesignLifecycle() {
+  const loadRequestRef = useRef(0);
   const [designId, setDesignId] = useState();
-  const [designJson, setDesignJson] = useState({
-    name: 'Untitled Design',
-    components: [],
-    schemaVersion: 'designs.meshery.io/v1beta1',
-  });
-  const [designYaml, setDesignyaml] = useState('');
+  const [designJson, setDesignJson] = useState(INITIAL_DESIGN_JSON);
+  const [savedDesignJson, setSavedDesignJson] = useState(INITIAL_DESIGN_JSON);
+  const [designYaml, setDesignyaml] = useState(() => jsYaml.dump(INITIAL_DESIGN_JSON));
+  const [savedDesignYaml, setSavedDesignYaml] = useState(() => jsYaml.dump(INITIAL_DESIGN_JSON));
+  const activeDesignIdRef = useRef(designId);
+  activeDesignIdRef.current = designId;
+  const editRevisionRef = useRef(0);
   const { notify } = useNotification();
   const [updatePatternFile] = useUpdatePatternFileMutation();
   const [deletePatternFile] = useDeletePatternFileMutation();
@@ -39,7 +55,6 @@ export default function useDesignLifecycle() {
   );
 
   /**
-   *
    * @param {Types.ComponentDefinition} componentDefinition
    */
   function onSettingsChange(componentDefinition, formReference) {
@@ -112,63 +127,107 @@ export default function useDesignLifecycle() {
 
   function onDelete() {}
 
-  function designSave() {
-    updatePatternFile({
-      updateBody: {
-        id: designJson.id,
-        name: designJson.name,
-        design_file: designJson,
-      },
-    })
-      .unwrap()
-      .then((data) => {
-        setDesignId(data[0].id);
-        notify({
-          message: `"${designJson.name}" saved`,
-          event_type: EVENT_TYPES.SUCCESS,
-        });
-      })
-      .catch((err) => {
-        notify({
-          message: `failed to save design file`,
-          event_type: EVENT_TYPES.ERROR,
-          details: err.toString(),
-        });
+  async function designSave(): Promise<boolean> {
+    if (!isValidDesignYaml(designYaml)) {
+      notify({
+        message: `cannot save: design YAML is invalid`,
+        event_type: EVENT_TYPES.ERROR,
       });
+      return false;
+    }
+    const submittedDesign = designJson;
+    const submittedYaml = jsYaml.dump(submittedDesign);
+    const submittedId = designId;
+    const submittedRevision = editRevisionRef.current;
+    try {
+      const data = await updatePatternFile({
+        updateBody: {
+          id: submittedDesign.id,
+          name: submittedDesign.name,
+          design_file: submittedDesign,
+        },
+      }).unwrap();
+      if (activeDesignIdRef.current === submittedId) {
+        setDesignId(data[0].id);
+        setSavedDesignJson(submittedDesign);
+        setSavedDesignYaml(submittedYaml);
+        if (editRevisionRef.current === submittedRevision) {
+          setDesignyaml(submittedYaml);
+        }
+      }
+      notify({
+        message: `"${submittedDesign.name}" saved`,
+        event_type: EVENT_TYPES.SUCCESS,
+      });
+      return true;
+    } catch (err) {
+      notify({
+        message: `failed to save design file`,
+        event_type: EVENT_TYPES.ERROR,
+        details: err.toString(),
+      });
+      return false;
+    }
   }
 
-  async function designUpdate() {
+  async function designUpdate(): Promise<boolean> {
+    if (!isValidDesignYaml(designYaml)) {
+      notify({
+        message: `cannot update: design YAML is invalid`,
+        event_type: EVENT_TYPES.ERROR,
+      });
+      return false;
+    }
+    const submittedDesign = designJson;
+    const submittedYaml = jsYaml.dump(submittedDesign);
+    const submittedId = designId;
+    const submittedRevision = editRevisionRef.current;
+    loadRequestRef.current += 1;
     try {
       await updatePatternFile({
         updateBody: {
-          name: designJson.name,
-          design_file: designJson,
-          id: designId,
+          name: submittedDesign.name,
+          design_file: submittedDesign,
+          id: submittedId,
         },
       }).unwrap();
+      if (activeDesignIdRef.current === submittedId) {
+        setSavedDesignJson(submittedDesign);
+        setSavedDesignYaml(submittedYaml);
+        if (editRevisionRef.current === submittedRevision) {
+          setDesignyaml(submittedYaml);
+        }
+      }
       notify({
-        message: `"${designJson.name}" updated`,
+        message: `"${submittedDesign.name}" updated`,
         event_type: EVENT_TYPES.SUCCESS,
       });
+      return true;
     } catch (err) {
       notify({
         message: `failed to update design file`,
         event_type: EVENT_TYPES.ERROR,
         details: err.toString(),
       });
+      return false;
     }
   }
 
   async function designDelete() {
+    const deleteRevision = editRevisionRef.current;
+    loadRequestRef.current += 1;
     try {
       await deletePatternFile({ id: designId }).unwrap();
       notify({ message: `Design "${designJson.name}" Deleted`, event_type: EVENT_TYPES.SUCCESS });
       setDesignId(undefined);
-      setDesignJson({
-        name: 'Untitled Design',
-        components: [],
-        schemaVersion: 'designs.meshery.io/v1beta1',
-      });
+      if (editRevisionRef.current === deleteRevision) {
+        const initialYaml = jsYaml.dump(INITIAL_DESIGN_JSON);
+        designFromEditor.current = undefined;
+        setDesignJson(INITIAL_DESIGN_JSON);
+        setSavedDesignJson(INITIAL_DESIGN_JSON);
+        setDesignyaml(initialYaml);
+        setSavedDesignYaml(initialYaml);
+      }
     } catch (err) {
       return notify({
         message: `failed to delete design file`,
@@ -179,14 +238,29 @@ export default function useDesignLifecycle() {
   }
 
   const updateDesignName = (name) => {
+    editRevisionRef.current += 1;
+    loadRequestRef.current += 1;
     setDesignJson((prev) => ({ ...prev, name: name }));
   };
-
   const loadDesign = async (design_id) => {
+    const requestToken = ++loadRequestRef.current;
     try {
       const data = await fetchDesign({ design_id }).unwrap();
+      if (requestToken !== loadRequestRef.current) {
+        notify({
+          message: 'design load skipped: the editor changed while loading',
+          event_type: EVENT_TYPES.WARNING,
+        });
+        return;
+      }
+      const loadedDesign = jsYaml.load(data.patternFile);
+      const loadedYaml = jsYaml.dump(loadedDesign);
+      designFromEditor.current = undefined;
       setDesignId(design_id);
-      setDesignJson(jsYaml.load(data.patternFile));
+      setDesignJson(loadedDesign);
+      setSavedDesignJson(loadedDesign);
+      setDesignyaml(loadedYaml);
+      setSavedDesignYaml(loadedYaml);
     } catch (err) {
       notify({
         message: `failed to load design file`,
@@ -198,6 +272,7 @@ export default function useDesignLifecycle() {
 
   const updateDesignData = ({ yamlData }) => {
     // Keep the editor's text as typed, even while it does not parse yet.
+    editRevisionRef.current += 1;
     setDesignyaml(yamlData);
     // YAML is invalid for most of the time it is being typed. The code editor
     // marks parse errors inline at the line they occur, so they are not raised
@@ -217,6 +292,8 @@ export default function useDesignLifecycle() {
   };
   return {
     designJson,
+    savedDesignJson,
+    hasUnsavedYamlChanges: designYaml !== savedDesignYaml,
     onSettingsChange,
     onSubmit,
     onDelete,

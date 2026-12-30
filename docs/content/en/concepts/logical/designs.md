@@ -62,6 +62,12 @@ See [Creating a Meshery Design]({{< ref "guides/configuration-management/creatin
 
 When creating a new design by default it's visibility level will be set to **public**. On the [Local Provider]({{< ref "reference/extensibility/providers/index.md#local-provider" >}}), user saves accept **private** and **public** (case and surrounding whitespace are normalized); **published** is reserved for seeded catalog designs and is rejected with `meshery-server-1534`. [Remote Providers]({{< ref "reference/extensibility/providers/index.md" >}}) have the option of offering additional visibility levels like **private** and **published**.
 
+### Unsaved Changes Warning
+
+When editing a design in the Design Configurator, in-app navigation with unsaved changes (including edits to the design name, component settings, or YAML editor text) opens a prompt where you can continue editing, discard changes, or save and continue navigating. Closing or reloading the tab instead uses the browser's native confirmation prompt, which lets you stay or leave without saving.
+
+Invalid YAML cannot be saved or used for navigation after selecting **Save Changes**. Correct the YAML before saving; invalid text remains in the editor until it is corrected or discarded.
+
 ## Meshery Designs and Models Explained
 
 [Models]({{< ref "concepts/logical/models/index.md" >}}) package component definitions. Designs describe instances of those components and how they relate. During deployment, Meshery fulfills the deployable components in the design.

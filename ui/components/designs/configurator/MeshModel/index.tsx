@@ -29,7 +29,8 @@ import useDesignLifecycle from './hooks/useDesignLifecycle';
 import { useRouter } from 'next/router';
 import { useTheme } from '@sistent/sistent';
 import { Keys } from '@meshery/schemas/permissions';
-
+import useUnsavedChanges from '@/components/dashboard/useUnsavedChanges';
+import UnsavedChangesModal from '@/components/shared/Modal/UnsavedChangesModal';
 const ScrollContainer = styled('div')({
   overflowY: 'auto',
   width: '100%',
@@ -51,12 +52,30 @@ export default function DesignConfigurator() {
     designYaml,
     designJson,
     designId,
+    savedDesignJson,
+    hasUnsavedYamlChanges,
     designDelete,
     updateDesignName,
     loadDesign,
     updateDesignData,
   } = useDesignLifecycle();
   const formReference = useRef();
+  const {
+    showModal: showUnsavedModal,
+    confirmNavigation,
+    cancelNavigation,
+  } = useUnsavedChanges({
+    isEditMode: true,
+    dashboardLayout: { design: designJson, hasUnsavedYamlChanges },
+    savedLayout: { design: savedDesignJson, hasUnsavedYamlChanges: false },
+  });
+
+  const saveAndContinue = async () => {
+    const saved = designId ? await designUpdate() : await designSave();
+    if (saved) {
+      confirmNavigation();
+    }
+  };
 
   const router = useRouter();
   const { design_id } = router.query;
@@ -299,6 +318,14 @@ export default function DesignConfigurator() {
           )}
         </Grid2>
       </Grid2>
+      <UnsavedChangesModal
+        open={showUnsavedModal}
+        onClose={cancelNavigation}
+        onDiscard={confirmNavigation}
+        onSave={saveAndContinue}
+        title="Unsaved design changes"
+        description="You have unsaved changes to your design. If you leave now, your edits will be lost."
+      />
     </NoSsr>
   );
 }

@@ -3,10 +3,38 @@ import { act, fireEvent, render, renderHook, screen } from '@testing-library/rea
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const notify = vi.fn();
-
-vi.mock('@sistent/sistent', () => {
+vi.mock('../../../../ui.config', () => ({
+  default: {},
+}));
+vi.mock('../../../../public/static/img/drawer-icons/lifecycle_mgmt_svg', () => ({
+  default: () => null,
+}));
+vi.mock('../../../../public/static/img/drawer-icons/lifecycle_mgmt_svg', () => ({
+  default: () => null,
+}));
+vi.mock('../../../../public/static/img/drawer-icons/performance_svg', () => ({
+  default: () => null,
+}));
+vi.mock('../../../../public/static/img/drawer-icons/extensions_svg', () => ({
+  default: () => null,
+}));
+vi.mock('../../../../public/static/img/drawer-icons/pattern_svg', () => ({
+  default: () => null,
+}));
+vi.mock('../../../../public/static/img/drawer-icons/lifecycle_hover_svg', () => ({
+  default: () => null,
+}));
+vi.mock('../../../../public/static/img/drawer-icons/performance_hover_svg', () => ({
+  default: () => null,
+}));
+vi.mock('../../../../public/static/img/drawer-icons/configuration_hover_svg', () => ({
+  default: () => null,
+}));
+vi.mock('@sistent/sistent', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@sistent/sistent')>();
   const Pass = ({ children }: any) => <div>{children}</div>;
   return {
+    ...actual,
     Avatar: () => <span />,
     AvatarGroup: Pass,
     CircularProgress: () => <span />,
@@ -24,18 +52,30 @@ vi.mock('@sistent/sistent', () => {
     Toolbar: Pass,
     CustomTooltip: Pass,
     styled: () => () => Pass,
-    useTheme: () => ({ palette: { icon: { default: '#000' } } }),
+    useTheme: () => ({
+      palette: {
+        icon: { default: '#000' },
+        common: { white: '#fff' },
+      },
+    }),
   };
 });
 
-vi.mock('@/assets/icons', () => ({
-  Delete: () => <svg />,
-  Save: () => <svg />,
-  ArrowBack: () => <svg />,
-  SaveAs: () => <svg />,
-}));
+vi.mock('@/assets/icons', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/assets/icons')>();
+  return {
+    ...actual,
+    Delete: () => <svg />,
+    Save: () => <svg />,
+    ArrowBack: () => <svg />,
+    SaveAs: () => <svg />,
+  };
+});
 
-vi.mock('../../../../css/icons.styles', () => ({ iconMedium: {} }));
+vi.mock('../../../../css/icons.styles', () => ({
+  iconMedium: {},
+  iconSmall: {},
+}));
 
 vi.mock('./styledComponents/AppBar', () => ({
   default: ({ children }: any) => <div>{children}</div>,
@@ -65,7 +105,17 @@ vi.mock('../CodeEditor', () => ({
   ),
 }));
 
-vi.mock('next/router', () => ({ useRouter: () => ({ query: {}, back: vi.fn() }) }));
+vi.mock('next/router', () => ({
+  useRouter: () => ({
+    query: {},
+    back: vi.fn(),
+    events: {
+      on: vi.fn(),
+      off: vi.fn(),
+    },
+  }),
+  withRouter: (Component: any) => Component,
+}));
 
 vi.mock('@/rtk-query/design', () => ({
   useUpdatePatternFileMutation: () => [vi.fn()],
@@ -90,7 +140,11 @@ afterEach(() => {
 });
 
 // Types `text` one character at a time, starting after `from` characters.
-function typeInto(updateDesignData, text: string, from: number) {
+function typeInto(
+  updateDesignData: (update: { yamlData: string }) => void,
+  text: string,
+  from: number,
+) {
   for (let i = from; i <= text.length; i++) {
     act(() => {
       updateDesignData({ yamlData: text.slice(0, i) });
