@@ -12,6 +12,8 @@ func TestIsRestrictedIP_TransitionRanges(t *testing.T) {
 		"6to4":             "2002:808:808::",
 		"discard-only":     "100::1",
 		"Teredo":           "2001:0:4136:e378:8000:63bf:3fff:fdd2",
+		"Teredo start":     "2001::",
+		"Teredo end":       "2001:0:ffff:ffff:ffff:ffff:ffff:ffff",
 	} {
 		ip := net.ParseIP(s)
 		if ip == nil {
@@ -21,8 +23,13 @@ func TestIsRestrictedIP_TransitionRanges(t *testing.T) {
 			t.Errorf("%s: IsRestrictedIP(%s) = false; want true", name, s)
 		}
 	}
-	// Negative control: a public IPv6 address must not be restricted.
-	for _, pub := range []string{"2606:4700:4700::1111", "2001:4860:4860::8888"} {
+	// Negative controls: public IPv6 addresses must not be restricted,
+	// including the first address outside the Teredo 2001::/32 range.
+	for _, pub := range []string{
+		"2606:4700:4700::1111",
+		"2001:4860:4860::8888",
+		"2001:1::1",
+	} {
 		if ip := net.ParseIP(pub); IsRestrictedIP(ip) {
 			t.Errorf("IsRestrictedIP(%s) = true; want false", ip)
 		}
