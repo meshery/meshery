@@ -1357,7 +1357,26 @@ func TestApplyRunStreamStatus(t *testing.T) {
 		wantErr          bool
 		wantErrSubstring string
 		wantCompletedLog bool
+		wantWarning      string
 	}{
+		{
+			name:             "every request failed",
+			streamBody:       `data: {"status":"success","result":{"testId":"1","runnerResults":{"RetCodes":{"-1":5689}}}}` + "\n\n",
+			wantCompletedLog: true,
+			wantWarning:      "5689 of 5689 requests failed (no response: 5689)",
+		},
+		{
+			name: "counts survive a second success event without results",
+			streamBody: `data: {"status":"success","result":{"testId":"1","runnerResults":{"RetCodes":{"200":5,"503":2}}}}` + "\n\n" +
+				`data: {"status":"success"}` + "\n\n",
+			wantCompletedLog: true,
+			wantWarning:      "2 of 7 requests failed (200: 5, 503: 2)",
+		},
+		{
+			name:             "every request succeeded",
+			streamBody:       `data: {"status":"success","result":{"testId":"1","runnerResults":{"RetCodes":{"200":10}}}}` + "\n\n",
+			wantCompletedLog: true,
+		},
 		{
 			name: "all success",
 			streamBody: strings.Join([]string{
@@ -1451,6 +1470,13 @@ func TestApplyRunStreamStatus(t *testing.T) {
 			gotCompleted := strings.Contains(logBuf.String(), "Test Completed!")
 			if gotCompleted != tt.wantCompletedLog {
 				t.Errorf("Test Completed! logged = %v, want %v (logs: %q)", gotCompleted, tt.wantCompletedLog, logBuf.String())
+			}
+			if tt.wantWarning == "" {
+				if strings.Contains(logBuf.String(), "requests failed") {
+					t.Errorf("unexpected warning (logs: %q)", logBuf.String())
+				}
+			} else if !strings.Contains(logBuf.String(), tt.wantWarning) {
+				t.Errorf("logs %q do not contain %q", logBuf.String(), tt.wantWarning)
 			}
 		})
 	}

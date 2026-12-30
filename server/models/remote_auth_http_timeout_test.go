@@ -50,17 +50,17 @@ func TestRemoteAuth_BoundedHTTPClient(t *testing.T) {
 		p := newTestRemoteProvider(t, srv.URL)
 		p.requestHTTPClient = &http.Client{Timeout: 50 * time.Millisecond}
 
-		err := p.revokeToken("test-refresh-token")
+		err := p.revokeToken(context.Background(), "test-refresh-token")
 		require.Error(t, err)
 	})
 }
 
 func TestRemoteProvider_RefreshAndIntrospectNilClientFallbacks(t *testing.T) {
-	if defaultRemoteAuthHTTPClient == nil {
-		t.Fatal("expected non-nil defaultRemoteAuthHTTPClient")
+	if remoteAuthClient == nil {
+		t.Fatal("expected non-nil remoteAuthClient")
 	}
-	if defaultRemoteAuthHTTPClient.Timeout != defaultRemoteAuthHTTPTimeout {
-		t.Fatalf("expected defaultRemoteAuthHTTPClient timeout %v, got %v", defaultRemoteAuthHTTPTimeout, defaultRemoteAuthHTTPClient.Timeout)
+	if remoteAuthClient.Timeout != remoteAuthTimeout {
+		t.Fatalf("expected remoteAuthClient timeout %v, got %v", remoteAuthTimeout, remoteAuthClient.Timeout)
 	}
 
 	log, err := logger.New("test", logger.Options{Format: logger.SyslogLogFormat})
@@ -68,10 +68,13 @@ func TestRemoteProvider_RefreshAndIntrospectNilClientFallbacks(t *testing.T) {
 		t.Fatalf("failed to create logger: %v", err)
 	}
 
-	origDefault := defaultRemoteAuthHTTPClient
-	defaultRemoteAuthHTTPClient = &http.Client{Timeout: 30 * time.Millisecond}
+	origDefault := remoteAuthClient
+	remoteAuthClient = &http.Client{
+		Timeout:   30 * time.Millisecond,
+		Transport: origDefault.Transport,
+	}
 	t.Cleanup(func() {
-		defaultRemoteAuthHTTPClient = origDefault
+		remoteAuthClient = origDefault
 	})
 
 	var hits atomic.Int32

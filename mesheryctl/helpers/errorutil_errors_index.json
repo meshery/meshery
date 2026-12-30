@@ -4840,6 +4840,23 @@
         "Check the workspace ID with `mesheryctl workspace list --orgId [orgId]` and the team ID with your Remote Provider, which manages teams",
         "Act on the server's message and try again"
       ]
+    },
+    {
+      "code": "mesheryctl-1307",
+      "moniker": "ErrDesignAnalysisFindingsCode",
+      "component": {
+        "name": "mesheryctl",
+        "type": "client"
+      },
+      "numericCode": "1307",
+      "severity": "alert",
+      "shortDescription": "Design security analysis reported findings",
+      "probableCause": [
+        "One or more components or evaluated relationships in the design matched a pre-deploy security rule"
+      ],
+      "suggestedRemediation": [
+        "Review the reported findings and remediations, update the design, and re-run `mesheryctl design analyze -f \u003cdesign\u003e`"
+      ]
     }
   ],
   "schemaVersion": 2

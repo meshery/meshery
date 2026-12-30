@@ -61,6 +61,14 @@ func TestResultViewMissingPercentiles(t *testing.T) {
 	}
 }
 
+// TestResultViewShowsFailedRequests checks that --view tells how many requests
+// failed, and says nothing when the result has no status counts.
+func TestResultViewShowsFailedRequests(t *testing.T) {
+	assert.Contains(t, runResultView(t, `[]`, `{"-1": 5689}`), "Failed requests: 5689 of 5689 (no response: 5689)")
+	assert.Contains(t, runResultView(t, `[]`, `{"200": 5, "503": 2}`), "Failed requests: 2 of 7 (200: 5, 503: 2)")
+	assert.NotContains(t, runResultView(t, `[]`, `{}`), "Failed requests")
+}
+
 // TestResultViewStandardizedTimestamp verifies that a valid testStartTime
 // is formatted with the standard Year-Month-Day format (2006-01-02 15:04:05).
 func TestResultViewStandardizedTimestamp(t *testing.T) {
@@ -125,7 +133,9 @@ func TestPerformanceResultsToStringArrays_NilStartTime(t *testing.T) {
 	data, expanded := performanceResultsToStringArrays(results)
 	require.Len(t, data, 1)
 	require.Len(t, expanded, 1)
-	assert.Equal(t, "None", data[0][6])
+	assert.Equal(t, "-", data[0][4], "no status counts")
+	assert.Equal(t, "None", data[0][7])
+	assert.Len(t, resultPromptHeader, len(data[0])+1, "the picker adds an index column")
 	assert.Nil(t, expanded[0].StartTime)
 }
 
@@ -149,6 +159,11 @@ func TestResultViewMatchesPercentilesByField(t *testing.T) {
 // and returns the captured stdout.
 func runResultViewWithPercentiles(t *testing.T, percentilesJSON string) string {
 	t.Helper()
+	return runResultView(t, percentilesJSON, `{}`)
+}
+
+func runResultView(t *testing.T, percentilesJSON, retCodesJSON string) string {
+	t.Helper()
 	testContext := utils.InitTestEnvironment(t)
 	defer utils.StopMockery(t)
 	_ = utils.SetupMeshkitLoggerTesting(t, false)
@@ -168,6 +183,7 @@ func runResultViewWithPercentiles(t *testing.T, percentilesJSON string) string {
 			"name": "my-result",
 			"testStartTime": "2026-11-06T10:00:00Z",
 			"runnerResults": {
+				"RetCodes": `+retCodesJSON+`,
 				"DurationHistogram": {
 					"Avg": 0.002, "Max": 0.01, "Min": 0.001,
 					"Percentiles": `+percentilesJSON+`

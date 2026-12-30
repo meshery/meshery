@@ -282,6 +282,23 @@ func buildDesignSavedEventMetadata(designFile design.PatternFile, serverURL stri
 	return metadata
 }
 
+// savedDesignVersion returns the version in the design a save returned, which
+// can differ from the submitted one. It falls back to submitted when the
+// response has none, for example from a provider that omits the design file.
+func savedDesignVersion(saved []byte, submitted string) string {
+	var designs []models.MesheryPattern
+	if err := json.Unmarshal(saved, &designs); err != nil || len(designs) == 0 {
+		return submitted
+	}
+	var file struct {
+		Version string `json:"version" yaml:"version"`
+	}
+	if err := encoding.Unmarshal([]byte(designs[0].PatternFile), &file); err != nil || file.Version == "" {
+		return submitted
+	}
+	return file.Version
+}
+
 // designSaveError renders a failed design save as the MeshKit error and HTTP
 // status to answer with. A provider's tagged status is preserved, the response
 // body's MeshKit error is preferred when the provider sent one, and an
@@ -482,6 +499,7 @@ func (h *Handler) handlePatternPOST(
 	} else {
 		eventBuilder = eventBuilder.WithAction(models.Create)
 	}
+	requestPayload.DesignFile.Version = savedDesignVersion(savedDesignByt, requestPayload.DesignFile.Version)
 	description := fmt.Sprintf("Design %s saved at version %s", requestPayload.DesignFile.Name, requestPayload.DesignFile.Version)
 	event := eventBuilder.
 		WithDescription(description).
@@ -833,7 +851,7 @@ func (h *Handler) GetMesheryPatternsHandler(
 		}
 	}
 
-	resp, err := provider.GetMesheryPatterns(tokenString, q.Get("page"), q.Get("pagesize"), q.Get("search"), q.Get("order"), updateAfter, filter.Visibility, includeMetrics, populate)
+	resp, err := provider.GetMesheryPatterns(tokenString, q.Get("page"), pageSizeQueryParam(q), q.Get("search"), q.Get("order"), updateAfter, filter.Visibility, includeMetrics, populate)
 
 	if err != nil {
 		if isPaginationError(err) {
@@ -886,7 +904,7 @@ func (h *Handler) GetCatalogMesheryPatternsHandler(
 		}
 	}
 
-	resp, err := provider.GetCatalogMesheryPatterns(tokenString, q.Get("page"), q.Get("pagesize"), q.Get("search"), q.Get("order"), q.Get("metrics"), q["populate"], q["class"], q["technology"], q["type"], orgIDs, q["workspaceID"], q["userid"])
+	resp, err := provider.GetCatalogMesheryPatterns(tokenString, q.Get("page"), pageSizeQueryParam(q), q.Get("search"), q.Get("order"), q.Get("metrics"), q["populate"], q["class"], q["technology"], q["type"], orgIDs, q["workspaceID"], q["userid"])
 	if err != nil {
 		if h.log != nil {
 			h.log.Error(ErrFetchPattern(err))
@@ -1557,7 +1575,10 @@ func (h *Handler) CloneMesheryPatternHandler(
 		}).WithDescription(fmt.Sprintf("Failed to fetch meshery pattern \"%s\" with id: %s.", parsedBody.Name, patternID)).Build()
 		h.persistAndPublish(provider, token, userID, event)
 
-		writeMeshkitError(rw, ErrGetPattern(err), http.StatusNotFound)
+		// Answer with the provider's status (403, 429 with its Retry-After, 5xx)
+		// when it reported one. The local provider reports none for a missing
+		// design, so 404 stays the fallback.
+		writeMeshkitError(rw, httputil.PreserveProviderResponseMetadata(ErrGetPattern(err), err), httputil.StatusForProviderError(err, http.StatusNotFound))
 		return
 	}
 
@@ -1645,7 +1666,9 @@ func (h *Handler) CloneMesheryPatternHandler(
 		if h.log != nil {
 			h.log.Error(ErrClonePattern(err))
 		}
-		writeMeshkitError(rw, ErrClonePattern(err), providerStatusOrInternal(err))
+		// ErrClonePattern keeps only the text of err, so reattach the
+		// provider's status and Retry-After for writeMeshkitError.
+		writeMeshkitError(rw, httputil.PreserveProviderResponseMetadata(ErrClonePattern(err), err), providerStatusOrInternal(err))
 		return
 	}
 
@@ -1732,7 +1755,7 @@ func (h *Handler) PublishCatalogPatternHandler(
 			}).
 			WithDescription("Error publishing design.").Build()
 		h.persistAndPublish(provider, token, userID, e)
-		writeMeshkitError(rw, ErrPublishCatalogPattern(err), http.StatusInternalServerError)
+		writeMeshkitError(rw, httputil.PreserveProviderResponseMetadata(ErrPublishCatalogPattern(err), err), providerStatusOrInternal(err))
 		return
 	}
 
@@ -1835,7 +1858,7 @@ func (h *Handler) UnPublishCatalogPatternHandler(
 			}).
 			WithDescription("Error publishing design.").Build()
 		h.persistAndPublish(provider, token, userID, e)
-		writeMeshkitError(rw, ErrPublishCatalogPattern(err), http.StatusInternalServerError)
+		writeMeshkitError(rw, httputil.PreserveProviderResponseMetadata(ErrPublishCatalogPattern(err), err), providerStatusOrInternal(err))
 		return
 	}
 
@@ -2291,6 +2314,9 @@ func (h *Handler) handlePatternUpdate(
 		String: sourcetype,
 		Valid:  true,
 	}
+	// Same as POST: an existing design keeps its stored design file when the
+	// request carried none.
+	mesheryPattern.PatternFileOmitted = mesheryPattern.PatternFile == ""
 	resp, err := provider.SaveMesheryPattern(token, mesheryPattern)
 	if err != nil {
 		status, errPatternSave := designSaveError(resp, err)

@@ -325,6 +325,9 @@ func joinStrings(values []string) string {
 	return strings.Join(parts, ", ")
 }
 
+// resultPromptHeader names the columns of performanceResultsToStringArrays, after the index.
+var resultPromptHeader = []string{"Index", "Name", "Mesh", "QPS", "Duration", "Failed", "P50", "P99.9", "Start-Time"}
+
 func userPrompt(key string, label string, data [][]string) (int, error) {
 	err := termbox.Init()
 	if err != nil {
@@ -335,7 +338,7 @@ func userPrompt(key string, label string, data [][]string) (int, error) {
 	}
 
 	if key == "result" {
-		utils.PrintToTable([]string{"Index", "Name", "Mesh", "QPS", "Duration", "P50", "P99.9", "Start-Time"}, data, nil)
+		utils.PrintToTable(resultPromptHeader, data, nil)
 	} else {
 		utils.PrintToTable([]string{"Index", "Name", "ID", "RESULTS", "Load-Generator", "Last-Run"}, data, nil)
 	}

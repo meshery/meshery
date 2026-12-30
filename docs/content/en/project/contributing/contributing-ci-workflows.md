@@ -137,3 +137,9 @@ For end-to-end tests, see the [`mesheryctl` tests]({{< ref "project/contributing
 ## Automation and scheduled workflows
 
 Many workflows under `.github/workflows/` are not part of a pull request's feedback loop - they build and release artifacts, deploy the CNCF playground, update generated data on a schedule, or run security baselines. They are triggered by `push` to `master`, `release`, `schedule`, `workflow_dispatch`, or `workflow_call` rather than by your PR. If you see one of these in the repository and are unsure whether it affects your change, check its `on:` block. Note that `pull_request_target` (used by the labeler) and `workflow_run` (used to post results back onto a PR) also fire in the context of a PR even though they are not the `pull_request` event.
+
+### Pull request triage
+
+[`pr-triage.yml`](https://github.com/meshery/meshery/blob/master/.github/workflows/pr-triage.yml) runs daily and lists open pull requests that need attention: `pr/needs-triage` for 7 days or more without a reviewer or an assignee, and `pr/stale` for 30 days or more without a person commenting, reviewing, pushing a commit, or reopening the pull request. Commit timestamps count even when a bot authored the commit. Drafts, pull requests opened by bots, and pull requests labeled `pr/hold` or `pr/do-not-merge` are left alone, and nothing is ever closed.
+
+By default it only writes a report to the job summary. Maintainers turn on labels, or labels and reminder comments, for scheduled runs by setting the repository variable `PR_TRIAGE_MODE` to `label` or `comment`; manual runs always report only. A label is removed on the next run once it no longer applies.

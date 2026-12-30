@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"io"
 	"net/http"
 	"strconv"
 
@@ -13,6 +12,8 @@ import (
 	"github.com/meshery/meshery/server/models"
 	"github.com/meshery/meshkit/errors"
 )
+
+const maxCredentialPayloadSize = 4 << 20 // 4 MiB
 
 func (h *Handler) SaveUserCredential(w http.ResponseWriter, req *http.Request, _ *models.Preference, user *models.User, provider models.Provider) {
 	if user == nil {
@@ -24,12 +25,13 @@ func (h *Handler) SaveUserCredential(w http.ResponseWriter, req *http.Request, _
 	}
 	token, _ := req.Context().Value(models.TokenCtxKey).(string)
 
-	bd, err := io.ReadAll(req.Body)
+	bd, status, err := readBoundedBody(w, req, maxCredentialPayloadSize)
 	if err != nil {
+		requestBodyErr := ErrRequestBody(err)
 		if h.log != nil {
-			h.log.Error(ErrRequestBody(err))
+			h.log.Error(requestBodyErr)
 		}
-		writeMeshkitError(w, ErrRequestBody(err), http.StatusInternalServerError)
+		writeMeshkitError(w, requestBodyErr, status)
 		return
 	}
 
@@ -203,12 +205,13 @@ func (h *Handler) UpdateUserCredential(w http.ResponseWriter, req *http.Request,
 	if !h.requireProvider(w, provider) {
 		return
 	}
-	bd, err := io.ReadAll(req.Body)
+	bd, status, err := readBoundedBody(w, req, maxCredentialPayloadSize)
 	if err != nil {
+		requestBodyErr := ErrRequestBody(err)
 		if h.log != nil {
-			h.log.Error(ErrRequestBody(err))
+			h.log.Error(requestBodyErr)
 		}
-		writeMeshkitError(w, ErrRequestBody(err), http.StatusInternalServerError)
+		writeMeshkitError(w, requestBodyErr, status)
 		return
 	}
 

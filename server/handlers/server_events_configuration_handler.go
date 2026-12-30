@@ -2,12 +2,16 @@ package handlers
 
 import (
 	"encoding/json"
+	"errors"
+	"io"
 	"net/http"
 	"strings"
 
 	"github.com/meshery/meshery/server/models"
 	"github.com/sirupsen/logrus"
 )
+
+const maxServerEventConfigurationPayloadSize = 1 << 20 // 1MB
 
 type LogLevelResponse struct {
 	// Status of the operation (success/error)
@@ -108,8 +112,20 @@ func (h *Handler) ServerEventConfigurationSet(w http.ResponseWriter, req *http.R
 		_ = req.Body.Close()
 	}()
 
+	body, err := io.ReadAll(http.MaxBytesReader(w, req.Body, maxServerEventConfigurationPayloadSize))
+	if err != nil {
+		var maxBytesErr *http.MaxBytesError
+		if errors.As(err, &maxBytesErr) {
+			h.logErr(ErrRequestBody(err))
+			writeMeshkitError(w, ErrRequestBody(err), http.StatusRequestEntityTooLarge)
+			return
+		}
+		h.writeLogLevelError(w)
+		return
+	}
+
 	var logLevelReq LogLevelRequest
-	if err := json.NewDecoder(req.Body).Decode(&logLevelReq); err != nil {
+	if err := json.Unmarshal(body, &logLevelReq); err != nil {
 		h.writeLogLevelError(w)
 		return
 	}

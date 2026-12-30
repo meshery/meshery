@@ -3,7 +3,6 @@ package resolver
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 
 	"github.com/gofrs/uuid"
 	"github.com/meshery/meshery/server/handlers"
@@ -35,26 +34,10 @@ func (r *Resolver) getPerfResult(ctx context.Context, provider models.Provider, 
 		return nil, err
 	}
 
-	startTime := fmt.Sprintf("%v", bdr.TestStartTime)
-	serverBoardConfig := fmt.Sprintf("%v", bdr.ServerBoardConfig)
-	serverMetrics := fmt.Sprintf("%v", bdr.ServerMetrics)
-	mesheryID := fmt.Sprintf("%v", bdr.ID)
-	performanceProfile := fmt.Sprintf("%v", bdr.PerformanceProfileInfo.ID)
-
-	return &model.MesheryResult{
-		MesheryID:          &mesheryID,
-		Name:               &bdr.Name,
-		Mesh:               &bdr.Mesh,
-		PerformanceProfile: &performanceProfile,
-		TestID:             &bdr.TestID,
-		RunnerResults:      bdr.Result,
-		ServerMetrics:      &serverMetrics,
-		ServerBoardConfig:  &serverBoardConfig,
-		TestStartTime:      &startTime,
-		Owner:              &bdr.Owner,
-		UpdatedAt:          &bdr.UpdatedAt,
-		CreatedAt:          &bdr.CreatedAt,
-	}, nil
+	// Map the result as fetchResults and fetchAllResults do. Formatting the
+	// fields with %v printed Go syntax for the JSON fields and read the
+	// profile ID from PerformanceProfileInfo, which no provider fills.
+	return performanceResultToGraphQL(bdr)
 }
 
 func (r *Resolver) fetchResults(ctx context.Context, provider models.Provider, selector model.PageFilter, profileID string) (*model.PerfPageResult, error) {

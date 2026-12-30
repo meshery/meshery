@@ -27,7 +27,6 @@ import (
 
 	"github.com/meshery/meshery/mesheryctl/internal/cli/root/config"
 	"github.com/meshery/meshery/mesheryctl/pkg/utils"
-	systemschema "github.com/meshery/schemas/models/v1beta1/system"
 	"github.com/pkg/errors"
 
 	"github.com/spf13/cobra"
@@ -96,9 +95,90 @@ func getContexts(configFile string) ([]string, error) {
 	return contextNames, nil
 }
 
+// k8sContextImportOutcome is the subset of a server K8sContext entry that
+// the deprecated `system config` command needs. The server carries its
+// reason for not importing a context in the `error` field, which the schemas
+// response type does not expose, so this parse-only DTO mirrors the wire
+// shape of SaveK8sContextResponse (as in internal/cli/root/connections).
+type k8sContextImportOutcome struct {
+	Name  string `json:"name"`
+	Error string `json:"error"`
+}
+
+type k8sContextImportResponse struct {
+	RegisteredContexts []k8sContextImportOutcome `json:"registeredContexts"`
+	ConnectedContexts  []k8sContextImportOutcome `json:"connectedContexts"`
+	IgnoredContexts    []k8sContextImportOutcome `json:"ignoredContexts"`
+	ErroredContexts    []k8sContextImportOutcome `json:"erroredContexts"`
+}
+
+func parseK8sContextImportResponse(body []byte) (k8sContextImportResponse, error) {
+	var response k8sContextImportResponse
+	if err := json.Unmarshal(body, &response); err != nil {
+		return response, err
+	}
+	return response, nil
+}
+
+// contextImportError returns an error unless the server reports the chosen
+// context as registered or connected without an error. The server answers 200 either way: it
+// lists a context it did not import under erroredContexts or
+// ignoredContexts, and a context whose connection is in any other state
+// (for example disconnected) under none of the four lists, so the status
+// code alone does not show the outcome. Only the chosen context decides the
+// result: a failure of another context in the same kubeconfig is not an
+// error here.
+func contextImportError(response k8sContextImportResponse, cname string) error {
+	for _, ctx := range response.ErroredContexts {
+		if ctx.Name != cname {
+			continue
+		}
+		if ctx.Error == "" {
+			return fmt.Errorf("context %q was not imported", cname)
+		}
+		return fmt.Errorf("context %q was not imported: %s", cname, ctx.Error)
+	}
+	for _, ctx := range response.IgnoredContexts {
+		if ctx.Name != cname {
+			continue
+		}
+		if ctx.Error == "" {
+			return fmt.Errorf("context %q was not imported", cname)
+		}
+		return fmt.Errorf("context %q was not imported: %s", cname, ctx.Error)
+	}
+	for _, ctx := range response.RegisteredContexts {
+		if ctx.Name == cname {
+			if ctx.Error != "" {
+				return fmt.Errorf("context %q was not imported: %s", cname, ctx.Error)
+			}
+			return nil
+		}
+	}
+	for _, ctx := range response.ConnectedContexts {
+		if ctx.Name == cname {
+			if ctx.Error != "" {
+				return fmt.Errorf("context %q was not imported: %s", cname, ctx.Error)
+			}
+			return nil
+		}
+	}
+	return fmt.Errorf("the server did not report context %q as registered or connected", cname)
+}
+
 func setContext(configFile, cname string) error {
-	_, err := setContextResponse(configFile, cname)
-	return err
+	body, err := setContextResponse(configFile, cname)
+	if err != nil {
+		return err
+	}
+	response, err := parseK8sContextImportResponse(body)
+	if err != nil {
+		// A 200 does not show that the context was imported (see
+		// contextImportError), so an answer that cannot be read leaves the
+		// outcome unknown.
+		return fmt.Errorf("unable to read the server's answer for context %q: %w", cname, err)
+	}
+	return contextImportError(response, cname)
 }
 
 func setContextResponse(configFile, cname string) ([]byte, error) {
@@ -134,24 +214,12 @@ func setContextResponse(configFile, cname string) ([]byte, error) {
 }
 
 func classifyMinikubeContextOutcome(body []byte, cname string) (bool, error) {
-	var response systemschema.AddKubernetesConfigResponse
-	if err := json.Unmarshal(body, &response); err != nil {
-		return false, nil
+	response, err := parseK8sContextImportResponse(body)
+	if err != nil {
+		return false, fmt.Errorf("unable to read the server's answer for context %q: %w", cname, err)
 	}
-	for _, ctx := range response.ErroredContexts {
-		if ctx.Name == cname {
-			return false, fmt.Errorf("could not register Kubernetes context %q", cname)
-		}
-	}
-	for _, ctx := range response.IgnoredContexts {
-		if ctx.Name == cname {
-			return false, fmt.Errorf("Kubernetes context %q is ignored", cname)
-		}
-	}
-	for _, ctx := range response.ConnectedContexts {
-		if ctx.Name == cname {
-			return false, nil
-		}
+	if err := contextImportError(response, cname); err != nil {
+		return false, err
 	}
 	for _, ctx := range response.RegisteredContexts {
 		if ctx.Name == cname {
