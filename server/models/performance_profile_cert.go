@@ -7,92 +7,68 @@ import (
 	"fmt"
 	"io"
 	"maps"
+	"slices"
 	"strings"
 )
 
-// RedactPerformanceProfileCertMetadata removes metadata.ca_certificate.file
-// while preserving certificate names and unrelated metadata fields.
+// RedactPerformanceProfileCertMetadata removes ca_certificate file data from
+// metadata without mutating the input.
 func RedactPerformanceProfileCertMetadata(metadata map[string]interface{}) (map[string]interface{}, bool) {
-	sanitizedMeta := metadata
-	clonedMetadata := false
-	changed := false
-	for certKey, value := range metadata {
-		if !strings.EqualFold(certKey, "ca_certificate") {
-			continue
-		}
-		caCert, ok := value.(map[string]interface{})
-		if !ok {
-			continue
-		}
-		var sanitizedCert map[string]interface{}
-		for fileKey := range caCert {
-			if strings.EqualFold(fileKey, "file") {
-				if sanitizedCert == nil {
-					sanitizedCert = maps.Clone(caCert)
-				}
-				delete(sanitizedCert, fileKey)
-			}
-		}
-		if sanitizedCert != nil {
-			if !clonedMetadata {
-				sanitizedMeta = maps.Clone(metadata)
-				clonedMetadata = true
-			}
-			sanitizedMeta[certKey] = sanitizedCert
-			changed = true
-		}
-	}
-	return sanitizedMeta, changed
+	clean, changed := redactCertValue(metadata)
+	out, _ := clean.(map[string]interface{})
+	return out, changed
 }
 
-func redactProfileMapCertData(profile map[string]interface{}) bool {
-	changed := false
-	for metadataKey, value := range profile {
-		if !strings.EqualFold(metadataKey, "metadata") {
-			continue
-		}
-		metadata, ok := value.(map[string]interface{})
-		if !ok {
-			continue
-		}
-		sanitized, redacted := RedactPerformanceProfileCertMetadata(metadata)
-		if redacted {
-			profile[metadataKey] = sanitized
-			changed = true
-		}
-	}
-	return changed
-}
-
-func redactJSONValueCertData(v interface{}) bool {
+// redactCertValue walks v and strips certificate data from every ca_certificate
+// key at any depth. Changed maps and slices are cloned.
+func redactCertValue(v interface{}) (interface{}, bool) {
 	switch val := v.(type) {
 	case map[string]interface{}:
-		changed := redactProfileMapCertData(val)
-		for key, value := range val {
-			if !strings.EqualFold(key, "profiles") {
-				continue
-			}
-			profiles, ok := value.([]interface{})
-			if !ok {
-				continue
-			}
-			for _, item := range profiles {
-				if profileMap, ok := item.(map[string]interface{}); ok && redactProfileMapCertData(profileMap) {
-					changed = true
+		out, changed := maps.Clone(val), false
+		for key, child := range val {
+			if strings.EqualFold(key, "ca_certificate") {
+				cert, ok := child.(map[string]interface{})
+				if !ok {
+					// A string or array here can be the certificate itself.
+					if child != nil {
+						delete(out, key)
+						changed = true
+					}
+					continue
 				}
+				kept := maps.Clone(cert)
+				for certKey := range cert {
+					if strings.EqualFold(certKey, "file") {
+						delete(kept, certKey)
+						changed = true
+					}
+				}
+				child = kept
+				out[key] = kept
 			}
-		}
-		return changed
-	case []interface{}:
-		changed := false
-		for _, item := range val {
-			if profileMap, ok := item.(map[string]interface{}); ok && redactProfileMapCertData(profileMap) {
+			if clean, redacted := redactCertValue(child); redacted {
+				out[key] = clean
 				changed = true
 			}
 		}
-		return changed
+		if !changed {
+			return val, false
+		}
+		return out, true
+	case []interface{}:
+		out, changed := slices.Clone(val), false
+		for i, item := range val {
+			if clean, redacted := redactCertValue(item); redacted {
+				out[i] = clean
+				changed = true
+			}
+		}
+		if !changed {
+			return val, false
+		}
+		return out, true
 	default:
-		return false
+		return v, false
 	}
 }
 
@@ -204,8 +180,8 @@ func SanitizePerformanceProfileCertData(raw []byte) ([]byte, error) {
 	if err := requirePerformanceProfileResponseShape(doc); err != nil {
 		return nil, err
 	}
-	redactJSONValueCertData(doc)
-	return json.Marshal(doc)
+	clean, _ := redactCertValue(doc)
+	return json.Marshal(clean)
 }
 
 func requirePerformanceProfileResponseShape(doc interface{}) error {
@@ -217,7 +193,7 @@ func requirePerformanceProfileResponseShape(doc interface{}) error {
 		for key, profilesValue := range value {
 			if strings.EqualFold(key, "profiles") {
 				items, ok := profilesValue.([]interface{})
-				if !ok {
+				if !ok && profilesValue != nil {
 					return fmt.Errorf("performance profile page has invalid profiles field")
 				}
 				for _, item := range items {
@@ -253,7 +229,7 @@ func isPerformanceProfileObject(profile map[string]interface{}) bool {
 	hasProfileField := false
 
 	for profileKey, value := range profile {
-		if strings.EqualFold(profileKey, "metadata") {
+		if strings.EqualFold(profileKey, "metadata") && value != nil {
 			if _, ok := value.(map[string]interface{}); !ok {
 				return false
 			}

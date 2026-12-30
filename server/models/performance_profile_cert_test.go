@@ -105,3 +105,39 @@ func TestSanitizePerformanceProfileCertDataRejectsDuplicateKeys(t *testing.T) {
 		})
 	}
 }
+
+func TestSanitizeAcceptsNullAndOmittedValues(t *testing.T) {
+	for _, in := range []string{`{"id":"a","metadata":null}`, `{"id":"a"}`, `{"profiles":[{"id":"a","metadata":null}]}`, `{"profiles":null}`, `{"profiles":[]}`} {
+		if _, err := SanitizePerformanceProfileCertData([]byte(in)); err != nil {
+			t.Errorf("%s: %v", in, err)
+		}
+	}
+}
+func TestSanitizeRejectsNonObjectMetadata(t *testing.T) {
+	for _, in := range []string{`{"id":"a","metadata":"x"}`, `{"id":"a","metadata":[]}`, `{"id":"a","metadata":1}`, `{"profiles":{}}`} {
+		if _, err := SanitizePerformanceProfileCertData([]byte(in)); err == nil {
+			t.Errorf("%s: accepted", in)
+		}
+	}
+}
+func TestSanitizeRedactsCertificateAtAnyDepth(t *testing.T) {
+	for _, in := range []string{
+		`{"id":"a","metadata":{"ca_certificate":"SECRET"}}`,
+		`{"id":"a","metadata":{"ca_certificate":[{"file":"SECRET"}]}}`,
+		`{"id":"a","data":{"metadata":{"ca_certificate":{"file":"SECRET"}}}}`,
+		`{"profiles":[],"data":[{"metadata":{"CA_Certificate":{"FILE":"SECRET"}}}]}`,
+	} {
+		out, err := SanitizePerformanceProfileCertData([]byte(in))
+		if err != nil || strings.Contains(string(out), "SECRET") {
+			t.Errorf("%s -> %s %v", in, out, err)
+		}
+	}
+}
+func TestRedactDoesNotMutateInput(t *testing.T) {
+	cert := map[string]interface{}{"name": "c", "file": "SECRET"}
+	meta := map[string]interface{}{"ca_certificate": cert}
+	RedactPerformanceProfileCertMetadata(meta)
+	if cert["file"] != "SECRET" {
+		t.Fatal("input mutated")
+	}
+}

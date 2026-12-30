@@ -140,6 +140,9 @@ func TestSavePerformanceProfileEditPreservesCACertificateFileWhenOmitted(t *test
 		t.Fatalf("expected cleared ca_certificate not to keep old file, got %+v", clearedCert)
 	}
 
+	if err := db.Model(&PerformanceProfile{}).Where("id = ?", id).Update("metadata", stored.Metadata).Error; err != nil {
+		t.Fatalf("reseed certificate: %v", err)
+	}
 	editChangedName := editKeepName
 	editChangedName.Metadata = core.Map{
 		"ca_certificate": map[string]interface{}{
@@ -161,6 +164,9 @@ func TestSavePerformanceProfileEditPreservesCACertificateFileWhenOmitted(t *test
 		t.Fatalf("changed certificate name restored the old file: %+v", changedNameCert)
 	}
 
+	if err := db.Model(&PerformanceProfile{}).Where("id = ?", id).Update("metadata", stored.Metadata).Error; err != nil {
+		t.Fatalf("reseed certificate: %v", err)
+	}
 	editExplicitClear := editKeepName
 	editExplicitClear.Metadata = core.Map{
 		"ca_certificate": map[string]interface{}{
