@@ -424,7 +424,7 @@ func identifyBindingRelationships(relDef *relationship.RelationshipDefinition, d
 						if !selectorMatchesBindingKind(toSel, ss.Allow.From, bindingDecl.Component.Kind) {
 							continue
 						}
-						if bindingPairNamespaceScoped(relDef, toSel) && inDifferentNamespaces(bindingDecl, toDecl, design) {
+						if bindingPairNamespaceScoped(relDef, toSel) && bindingPairInDifferentNamespaces(bindingDecl, toDecl, design) {
 							continue
 						}
 						if !isValidBinding(bindingDecl, toDecl, toSel, design, maps) {
@@ -453,7 +453,7 @@ func identifyBindingRelationships(relDef *relationship.RelationshipDefinition, d
 						if !selectorMatchesBindingKind(fromSel, ss.Allow.To, bindingDecl.Component.Kind) {
 							continue
 						}
-						if bindingPairNamespaceScoped(relDef, fromSel) && inDifferentNamespaces(fromDecl, bindingDecl, design) {
+						if bindingPairNamespaceScoped(relDef, fromSel) && bindingPairInDifferentNamespaces(fromDecl, bindingDecl, design) {
 							continue
 						}
 						if !isValidBinding(fromDecl, bindingDecl, fromSel, design, maps) {
@@ -1082,6 +1082,46 @@ func bindingPairNamespaceScoped(relDef *relationship.RelationshipDefinition, sel
 		!bindingSelectorComparesNamespace(sel)
 }
 
+// bindingComponentIsClusterScoped reports whether a binding component is known
+// to be cluster-scoped so a stray metadata.namespace value on it does not
+// reject or retire a valid binding. It checks Metadata.IsNamespaced and
+// AdditionalProperties["isNamespaced"] first (matching pattern.go), then falls
+// back to well-known cluster-scoped Kubernetes binding kinds when scope
+// metadata is absent. Components with unknown scope are treated as namespaced
+// so Role and PersistentVolumeClaim checks are not weakened.
+func bindingComponentIsClusterScoped(comp *component.ComponentDefinition, design *pattern.PatternFile) bool {
+	if comp == nil {
+		return false
+	}
+	if parent, _ := resolveComponentAlias(comp.ID.String(), design); parent != nil {
+		comp = parent
+	}
+	if comp.Metadata.IsNamespaced {
+		return false
+	}
+	if raw, ok := comp.Metadata.AdditionalProperties["isNamespaced"]; ok {
+		if isNamespaced, ok := raw.(bool); ok {
+			return !isNamespaced
+		}
+	}
+	switch comp.Component.Kind {
+	case "ClusterRole", "ClusterRoleBinding", "PersistentVolume",
+		"StorageClass", "DeviceClass", "CSIDriver", "VolumeAttachment",
+		"Node", "Namespace":
+		return true
+	}
+	return false
+}
+
+// bindingPairInDifferentNamespaces checks inDifferentNamespaces only when
+// neither binding endpoint is known to be cluster-scoped.
+func bindingPairInDifferentNamespaces(a, b *component.ComponentDefinition, design *pattern.PatternFile) bool {
+	if bindingComponentIsClusterScoped(a, design) || bindingComponentIsClusterScoped(b, design) {
+		return false
+	}
+	return inDifferentNamespaces(a, b, design)
+}
+
 // bindingHasCrossNamespacePair reports whether any namespace-scoped selector
 // pair in a stored binding relationship links two components that set
 // different explicit metadata.namespace values. IsInvalid uses this to retire
@@ -1107,7 +1147,7 @@ func bindingHasCrossNamespacePair(rel *relationship.RelationshipDefinition, desi
 						if compB == nil || compA.ID == compB.ID {
 							continue
 						}
-						if inDifferentNamespaces(compA, compB, design) {
+						if bindingPairInDifferentNamespaces(compA, compB, design) {
 							return true
 						}
 					}

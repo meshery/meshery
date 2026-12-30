@@ -683,4 +683,81 @@ func TestEdgeBinding_NamespaceScope(t *testing.T) {
 			t.Fatalf("expected valid cross-namespace ServiceAccount subject edge to stay approved, got %d", len(resp2.Design.Relationships))
 		}
 	})
+
+	t.Run("szvls allows PersistentVolume with stray default namespace for PVC in dev", func(t *testing.T) {
+		relDef := loadRelationship(t, "kubernetes/v1.35.0-beta.0/v1.0.0/relationships/edge-binding-mount-szvls.json")
+		for _, tc := range []struct {
+			name        string
+			pvExtraMeta map[string]any
+		}{
+			{name: "without scope metadata", pvExtraMeta: nil},
+			{name: "with isNamespaced false", pvExtraMeta: map[string]any{"isNamespaced": false}},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				podDev := makeNamespacedK8sComponent("Pod", "v1", "v1.35.0-beta.0", "pod", "dev", map[string]any{
+					"spec": map[string]any{
+						"volumes": []any{
+							map[string]any{
+								"name":                  "files",
+								"persistentVolumeClaim": map[string]any{"claimName": "data"},
+							},
+						},
+					},
+				})
+				pvcDev := makeNamespacedK8sComponent("PersistentVolumeClaim", "v1", "v1.35.0-beta.0", "data", "dev", map[string]any{
+					"spec": map[string]any{"volumeName": "pv-1"},
+				})
+				pv := makeNamespacedK8sComponent("PersistentVolume", "v1", "v1.35.0-beta.0", "pv-1", "default", nil)
+				pv.Metadata.AdditionalProperties = tc.pvExtraMeta
+
+				engine := newEngine(t)
+				resp, err := engine.EvaluateDesign(context.Background(), pattern.PatternFile{
+					SchemaVersion: "designs.meshery.io/v1beta1",
+					Name:          "pv-stray-ns-" + tc.name,
+					Components:    []*component.ComponentDefinition{podDev, pvcDev, pv},
+				}, []*relationship.RelationshipDefinition{relDef})
+				if err != nil {
+					t.Fatalf("first EvaluateDesign failed: %v", err)
+				}
+				if len(resp.Design.Relationships) != 1 {
+					t.Fatalf("expected 1 relationship for PVC(dev) with PV(namespace=default), got %d", len(resp.Design.Relationships))
+				}
+
+				// Re-evaluating the stored edge must not retire it because of the stray PV namespace.
+				resp2, err := engine.EvaluateDesign(context.Background(), resp.Design, []*relationship.RelationshipDefinition{relDef})
+				if err != nil {
+					t.Fatalf("second EvaluateDesign failed: %v", err)
+				}
+				if len(resp2.Design.Relationships) != 1 {
+					t.Fatalf("expected stored PV binding edge to remain approved, got %d", len(resp2.Design.Relationships))
+				}
+			})
+		}
+	})
+
+	t.Run("explicit Metadata.IsNamespaced true still rejects differing namespaces", func(t *testing.T) {
+		relDef := loadRelationship(t, "kubernetes/v1.38.0/v1.0.0/relationships/edge-binding-permission-homji.json")
+		roleProd := makeNamespacedK8sComponent("Role", "rbac.authorization.k8s.io/v1", "v1.38.0", "admin", "prod", nil)
+		roleProd.Metadata.IsNamespaced = true
+		roleProd.Metadata.AdditionalProperties = map[string]any{"isNamespaced": false}
+		rbDev := makeNamespacedK8sComponent("RoleBinding", "rbac.authorization.k8s.io/v1", "v1.38.0", "bind", "dev", map[string]any{
+			"roleRef": map[string]any{"kind": "Role", "name": "admin"},
+			"subjects": []any{
+				map[string]any{"kind": "ServiceAccount", "name": "app", "namespace": "dev"},
+			},
+		})
+		saDev := makeNamespacedK8sComponent("ServiceAccount", "v1", "v1.38.0", "app", "dev", nil)
+
+		resp, err := newEngine(t).EvaluateDesign(context.Background(), pattern.PatternFile{
+			SchemaVersion: "designs.meshery.io/v1beta1",
+			Name:          "explicit-namespaced-role",
+			Components:    []*component.ComponentDefinition{roleProd, rbDev, saDev},
+		}, []*relationship.RelationshipDefinition{relDef})
+		if err != nil {
+			t.Fatalf("EvaluateDesign failed: %v", err)
+		}
+		if len(resp.Design.Relationships) != 0 {
+			t.Fatalf("expected 0 relationships when Metadata.IsNamespaced is true, got %d", len(resp.Design.Relationships))
+		}
+	})
 }
