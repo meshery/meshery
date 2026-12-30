@@ -78,6 +78,9 @@ mesheryctl filter view "filter name"
 		return nil
 	},
 	PreRunE: func(cmd *cobra.Command, args []string) error {
+		// The output format is case-insensitive, as in the rest of the CLI;
+		// the oneof tag below is not, so normalize the value first.
+		filterViewFlagsProvided.OutputFormat = strings.ToLower(strings.TrimSpace(filterViewFlagsProvided.OutputFormat))
 		return mesheryctlflags.ValidateCmdFlags(cmd, &filterViewFlagsProvided)
 	},
 

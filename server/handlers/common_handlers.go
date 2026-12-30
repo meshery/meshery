@@ -44,7 +44,7 @@ func (h *Handler) LogoutHandler(w http.ResponseWriter, req *http.Request, user *
 		})
 	}
 
-	if p != nil {
+	if !isNilProvider(p) {
 		if user != nil {
 			_ = p.DeleteCapabilitiesForUser(user.ID.String())
 		}

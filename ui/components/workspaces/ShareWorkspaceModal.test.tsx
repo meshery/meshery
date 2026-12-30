@@ -5,6 +5,7 @@ import ShareWorkspaceModal from './ShareWorkspaceModal';
 
 const updatePatterns = vi.fn();
 const updateView = vi.fn();
+const getAccessActorsInfoOfResourceQuery = vi.fn();
 let shareModalProps: any;
 
 // The visibility helpers in ./SpacesSwitcher/hooks are deliberately not mocked: the
@@ -32,7 +33,8 @@ vi.mock('@/rtk-query/view', () => ({
 
 vi.mock('@/rtk-query/resource', () => ({
   useCreateAndRevokeResourceAccessRecordMutation: () => [vi.fn()],
-  useGetAccessActorsInfoOfResourceQuery: () => ({ data: { users: [] }, isSuccess: true }),
+  useGetAccessActorsInfoOfResourceQuery: (...args: unknown[]) =>
+    getAccessActorsInfoOfResourceQuery(...args),
 }));
 
 vi.mock('@/rtk-query/user', () => ({
@@ -77,6 +79,9 @@ describe('ShareWorkspaceModal visibility updates', () => {
   beforeEach(() => {
     updatePatterns.mockReset().mockResolvedValue({});
     updateView.mockReset().mockResolvedValue({});
+    getAccessActorsInfoOfResourceQuery
+      .mockReset()
+      .mockReturnValue({ data: { users: [] }, isSuccess: true });
     shareModalProps = undefined;
   });
 
@@ -125,5 +130,34 @@ describe('ShareWorkspaceModal visibility updates', () => {
     });
     expect(updatePatterns).not.toHaveBeenCalled();
     expect(updateView).not.toHaveBeenCalled();
+  });
+
+  it('skips the access actors query when resource is undefined', () => {
+    render(<ShareWorkspaceModal resource={undefined} type="design" handleClose={vi.fn()} />);
+
+    expect(getAccessActorsInfoOfResourceQuery).toHaveBeenCalledWith(
+      { resourceId: undefined, resourceType: 'pattern', actorType: 'users' },
+      { skip: true },
+    );
+  });
+
+  it('skips the access actors query when resource has no id', () => {
+    render(
+      <ShareWorkspaceModal resource={{ name: 'no-id' }} type="design" handleClose={vi.fn()} />,
+    );
+
+    expect(getAccessActorsInfoOfResourceQuery).toHaveBeenCalledWith(
+      { resourceId: undefined, resourceType: 'pattern', actorType: 'users' },
+      { skip: true },
+    );
+  });
+
+  it('does not skip the access actors query when resource has a valid id', () => {
+    render(<ShareWorkspaceModal resource={design} type="design" handleClose={vi.fn()} />);
+
+    expect(getAccessActorsInfoOfResourceQuery).toHaveBeenCalledWith(
+      { resourceId: 'p-1', resourceType: 'pattern', actorType: 'users' },
+      { skip: false },
+    );
   });
 });

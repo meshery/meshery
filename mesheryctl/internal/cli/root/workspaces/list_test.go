@@ -42,6 +42,14 @@ func TestListWorkspaces(t *testing.T) {
 			ExpectError:      false,
 		},
 		{
+			Name:             "given --search when workspace list then the search is sent trimmed",
+			Args:             []string{"list", "--orgId", testOrgId, "--search", " work "},
+			URL:              fmt.Sprintf("/%s?orgId=%s&page=0&pagesize=10&search=work", workspacesApiPath, testOrgId),
+			Fixture:          "list.workspace.search.api.response.golden",
+			ExpectedResponse: "list.workspace.search.output.golden",
+			ExpectError:      false,
+		},
+		{
 			Name:             "given a whitespace-padded organization ID when workspace list then return workspaces under that organization",
 			Args:             []string{"list", "--orgId", "  " + testOrgId + "  "},
 			URL:              fmt.Sprintf("/%s?orgId=%s&page=0&pagesize=10", workspacesApiPath, testOrgId),

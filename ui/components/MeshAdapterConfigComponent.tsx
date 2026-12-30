@@ -328,17 +328,17 @@ const MeshAdapterConfigComponent = () => {
       return;
     }
 
+    if (!meshDeployURL || meshDeployURL === '') {
+      setMeshDeployURLError(true);
+      return;
+    }
+
     const adapterLabel = selectedAvailableAdapter.label.replace(/^meshery-/, '').toUpperCase();
     const stateBeforeDeploy = adapterStates[adapterLabel];
     setAdapterStates((prevState) => ({
       ...prevState,
       [adapterLabel]: STATUS.DEPLOYING,
     }));
-
-    if (!meshDeployURL || meshDeployURL === '') {
-      setMeshDeployURLError(true);
-      return;
-    }
 
     updateProgress({ showProgress: true });
 

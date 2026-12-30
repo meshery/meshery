@@ -6,6 +6,7 @@ import (
 	"net"
 	"net/url"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -68,26 +69,42 @@ type connection struct {
 	Name string `json:"name"`
 }
 
+// extractImageVersion returns the tag portion of a container image reference,
+// ignoring any @digest suffix and registry port numbers (e.g. localhost:5000/...).
+// It returns an empty string when no tag is present.
+func extractImageVersion(image string) string {
+	image = strings.TrimSpace(image)
+	if at := strings.Index(image, "@"); at >= 0 {
+		image = image[:at]
+	}
+	lastSlash := strings.LastIndex(image, "/")
+	lastColon := strings.LastIndex(image, ":")
+	if lastColon > lastSlash {
+		return image[lastColon+1:]
+	}
+	return ""
+}
+
 func GetOperator(kubeclient *mesherykube.Client) (string, string, error) {
 	if kubeclient == nil || kubeclient.KubeClient == nil {
 		return "", "", ErrMesheryClientNil
 	}
 
 	dep, err := kubeclient.KubeClient.AppsV1().Deployments("meshery").Get(context.TODO(), "meshery-operator", metav1.GetOptions{})
-	if err != nil && !kubeerror.IsNotFound(err) {
+	if err != nil {
+		if kubeerror.IsNotFound(err) {
+			return "", "", nil
+		}
 		return "", "", ErrMesheryClient(err)
 	}
+	if dep == nil {
+		return "", "", nil
+	}
 
-	// Match GetControlPlaneState: an untagged or digest-pinned image has no
-	// version tag, so report "unknown" rather than an empty string.
-	version := "unknown"
-	if err == nil {
-		for _, container := range dep.Spec.Template.Spec.Containers {
-			if container.Name == "manager" {
-				if tag := imageVersion(container.Image); tag != "" {
-					version = tag
-				}
-			}
+	version := ""
+	for _, container := range dep.Spec.Template.Spec.Containers {
+		if container.Name == "manager" {
+			version = extractImageVersion(container.Image)
 		}
 	}
 

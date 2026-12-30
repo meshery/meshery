@@ -88,13 +88,13 @@ The chain looks like this:
 
 Connection failures are handled inside `subscribeToEvents`. `EventSource` reconnects on its own while the connection is merely dropping (or if the server closes the stream when a subscriber buffer overflows), carrying `Last-Event-ID` so the server makes a best-effort replay of missed events before streaming live events (the server retains up to the latest 256 ID-bearing events per user, falling back to replaying the full retained buffer as best effort if an evicted valid cursor or UUID was provided; older events beyond the buffer are unavailable after larger gaps, and events without IDs are not retained); an error is only surfaced to the caller once the browser permanently closes the stream. That notification is additionally delayed by a few seconds, which prevents a persistent failure (an expired session, for example) from turning caller-driven re-subscription into a request storm. The function returns a `{ dispose }` handle, and the state machine restarts the subscription actor when an error is finally reported.
 
-All other operations — listing, filtering, marking read/unread, deleting, and configuration — go through REST endpoints under `/api/system/events` defined in `ui/rtk-query/notificationCenter.ts`.
+All other operations — listing, filtering, marking read/unread, deleting, and configuration — go through REST endpoints under `/api/system/events` defined in `ui/rtk-query/notificationCenter.ts`. Browser-only error notifications raised by `ui/store/middleware/rtkErrorMiddleware.ts` (identified by the `rtk-error-` prefix via `ui/utils/localEvents.ts`) are unknown to the server: single-event status updates and deletes succeed locally without a request, and the `event` cache tag is not invalidated when only local notifications change. Bulk operations send only server IDs (skipping the request when every ID is local), apply and uncheck local IDs immediately without waiting for the server (even if the server request fails), and apply server IDs only after the request succeeds.
 
 ### State Management and Internal Details
 
 - The state on the client is managed using `Redux Toolkit` and `RTK Query`.
-- Update and Delete operations are optimistically handled.
-- Network requests are cached and invalidated when new events arrive or events are deleted/updated.
+- Server update and delete operations apply in Redux after the request succeeds; in bulk operations, local browser-only events are applied and unchecked immediately.
+- Network requests are cached and invalidated when new events arrive or server events are deleted/updated.
 - Due to the need for infinite scroll and optimistic updates, events are stored globally in Redux (`ui/store/slices/events.ts`) using an entity adapter.
 
 ### Bulk Operations
@@ -433,7 +433,7 @@ The **Deployment Summary Formatter** is responsible for rendering notifications 
    This component is used to display:
    - **Event Description**: A brief description of the deployment event.
    - **Errors**: The MeshKit `error` of a failed event, rendered through `ErrorMetadataFormatter`.
-   - **Error Summary**: `status`, `errorCount`, `errors[]` and `truncated`, rendered through `DesignEventErrorsFormatter`. A rewritten deploy error may carry a `code` but no `componentId`.
+   - **Error Summary**: `status`, `errorCount`, `errors[]` and `truncated`, rendered through `DesignEventErrorsFormatter`. A completed deploy or undeploy also carries the component counts `total`, `succeeded` and `failed`, and is a `Warning` when partial and an `Error` when failed. A rewritten deploy error may carry a `code` but no `componentId`.
    - **Component Details**: For an event stored before [#22764](https://github.com/meshery/meshery/issues/22764) without an error summary, the components flattened out of the legacy per-context `summary`, or its `dryRunResponse`.
    - **Open In Operator**: A shortcut to the deployed design, shown only when the Meshery Operator is enabled and the action is neither a registration nor a dry-run - a dry-run deploys nothing to view.
 
@@ -445,6 +445,7 @@ The **Deployment Summary Formatter** is responsible for rendering notifications 
   - **severity**: The severity level of the event, used to colour the summary.
   - **metadata**:
     - **status**, **errorCount**, **errors**, **truncated**: The outcome and up to 20 `{code, componentId}` errors.
+    - **total**, **succeeded**, **failed**: Component counts of a completed deploy or undeploy; absent on a dry-run, a failed event and older rows. `failed` counts components, while `errorCount` counts failing outcomes, one per cluster.
     - **error**: The MeshKit error of a failed event.
     - **designName** and **designId** (legacy `design_name` and `design_id`): The design opened by **Open In Operator**, read through `getDesignEventIdentity`.
     - **summary**: Legacy only - the raw process response of an event stored before #22764.

@@ -220,6 +220,49 @@ func TestContextListCmd(t *testing.T) {
 	}
 }
 
+func TestContextSubcommandBindsParentContextFlag(t *testing.T) {
+	_, filename, _, ok := runtime.Caller(0)
+	if !ok {
+		t.Fatal("Not able to get current working directory")
+	}
+	currDir := filepath.Dir(filename)
+	utils.SetupCustomContextEnv(t, currDir+"/fixtures/.meshery/TestContext.yaml")
+	mesheryctlflags.InitValidators(SystemCmd)
+
+	originalOut := SystemCmd.OutOrStdout()
+	originalErr := SystemCmd.ErrOrStderr()
+	t.Cleanup(func() {
+		tempContext = ""
+		SystemCmd.SetOut(originalOut)
+		SystemCmd.SetErr(originalErr)
+		SystemCmd.SetArgs(nil)
+		if f := SystemCmd.PersistentFlags().Lookup("context"); f != nil {
+			_ = f.Value.Set("")
+			f.Changed = false
+		}
+	})
+
+	for _, tc := range []struct {
+		name string
+		flag string
+	}{
+		{name: "long flag", flag: "--context"},
+		{name: "short flag", flag: "-c"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tempContext = ""
+			buf := utils.SetupMeshkitLoggerTesting(t, false)
+			defer buf.Reset()
+
+			SystemCmd.SetOut(buf)
+			SystemCmd.SetErr(buf)
+			SystemCmd.SetArgs([]string{"context", "list", tc.flag, "local2"})
+			require.NoError(t, SystemCmd.Execute())
+			require.Equal(t, "local2", tempContext)
+		})
+	}
+}
+
 func TestContextDeleteCmd(t *testing.T) {
 	resetVariables()
 	// get current directory
@@ -454,6 +497,24 @@ func TestContextCreateCmd(t *testing.T) {
 				Args:           []string{"context", "create", "local1", "local2"},
 				ExpectError:    true,
 				ExpectedError:  utils.ErrInvalidArgument(fmt.Errorf("%s\n%s", errArgMsg, contextCreateUsageMsg)),
+				IsOutputGolden: false,
+			},
+		},
+		{
+			CmdTestInput: utils.CmdTestInput{
+				Name:           "given an empty context name when system context create then throw error",
+				Args:           []string{"context", "create", ""},
+				ExpectError:    true,
+				ExpectedError:  utils.ErrInvalidArgument(fmt.Errorf("context name cannot be blank\n%s", contextCreateUsageMsg)),
+				IsOutputGolden: false,
+			},
+		},
+		{
+			CmdTestInput: utils.CmdTestInput{
+				Name:           "given a whitespace-only context name when system context create then throw error",
+				Args:           []string{"context", "create", "   "},
+				ExpectError:    true,
+				ExpectedError:  utils.ErrInvalidArgument(fmt.Errorf("context name cannot be blank\n%s", contextCreateUsageMsg)),
 				IsOutputGolden: false,
 			},
 		},
@@ -727,7 +788,7 @@ func TestContextSwitchCmd(t *testing.T) {
 
 func resetVariables() {
 	//reset context before tests
-	tempCntxt = ""
+	tempContext = ""
 }
 
 func resetDeleteContextState() {

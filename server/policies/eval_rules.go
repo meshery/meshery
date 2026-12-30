@@ -161,6 +161,15 @@ func schemaDefaultAtPath(comp *component.ComponentDefinition, path []string) (in
 	return def, ok
 }
 
+// isComponentNamePath reports whether path targets a component's own
+// configuration.metadata.name identity field.
+func isComponentNamePath(path []string) bool {
+	return len(path) == 3 &&
+		path[0] == "configuration" &&
+		path[1] == "metadata" &&
+		path[2] == "name"
+}
+
 // cleanupActionForPath returns the reverse patch for a mutated field on delete:
 // the schema default when one is declared, otherwise a remove of the field.
 func cleanupActionForPath(mutatedID string, mutatedPath []string, mutatedComp *component.ComponentDefinition) PolicyAction {
@@ -173,13 +182,25 @@ func cleanupActionForPath(mutatedID string, mutatedPath []string, mutatedComp *c
 // patchMutatorsAction creates patch actions for relationships that have mutator/mutated refs.
 // When the relationship is in StatusDeleted, it emits reverse patches (schema default when
 // declared, otherwise remove) for fields that still hold the mutator's value, so deletion
-// restores the pre-mutation state.
+// restores the pre-mutation state. It skips configuration.metadata.name to preserve a
+// component's own identity.
 func patchMutatorsAction(rel *relationship.RelationshipDefinition, design *pattern.PatternFile) []PolicyAction {
+	actions, _ := patchMutatorsActionWithHandled(rel, design)
+	return actions
+}
+
+// patchMutatorsActionWithHandled behaves like patchMutatorsAction and also reports
+// whether a reverse-cleanup skip for configuration.metadata.name matched a mutator
+// value. Callers with a fallback path (such as EdgeBindingPolicy.SideEffects) use
+// that flag to avoid running the fallback when the patch path already handled the
+// relationship.
+func patchMutatorsActionWithHandled(rel *relationship.RelationshipDefinition, design *pattern.PatternFile) ([]PolicyAction, bool) {
 	if rel.Selectors == nil {
-		return nil
+		return nil, false
 	}
 	reverse := getRelStatus(rel) == StatusDeleted
 	var actions []PolicyAction
+	handledByPatch := false
 
 	for _, ss := range *rel.Selectors {
 		fromCount := len(ss.Allow.From)
@@ -244,6 +265,21 @@ func patchMutatorsAction(rel *relationship.RelationshipDefinition, design *patte
 				for j, mutatedPath := range resolvedMutatedPaths {
 					oldValue := configurationForComponentAtPath(mutatedPath, mutatedComp, design)
 					if reverse {
+						// Skip cleanup for configuration.metadata.name on delete:
+						// relationships typically match because both names are already
+						// equal, so value equality cannot distinguish a relationship-written
+						// field from the component's own identity. Forward writes are
+						// intentionally left unchanged here (tracked separately in #26006 / #26007).
+						if isComponentNamePath(mutatedPath) {
+							// Mark the patch path as handled when the name matches a mutator
+							// value so EdgeBindingPolicy.SideEffects does not fall back to
+							// match-field cleanup (matching pre-change behavior where the
+							// name cleanup action prevented the fallback from running).
+							if matchesAnyMutatorValue(oldValue, resolvedMutatorPaths, mutatorComp, design) {
+								handledByPatch = true
+							}
+							continue
+						}
 						if !matchesAnyMutatorValue(oldValue, resolvedMutatorPaths, mutatorComp, design) {
 							continue
 						}
@@ -265,7 +301,7 @@ func patchMutatorsAction(rel *relationship.RelationshipDefinition, design *patte
 	if reverse {
 		actions = orderCleanupActions(actions)
 	}
-	return actions
+	return actions, handledByPatch
 }
 
 // resolveComponentPaths resolves wildcards ("_") in a path against a component's effective data.
@@ -675,8 +711,8 @@ func objectSubset(toValue, fromValue interface{}) bool {
 	if fromValue == nil {
 		return true
 	}
-	fromMap, fromOk := fromValue.(map[string]interface{})
-	toMap, toOk := toValue.(map[string]interface{})
+	fromMap, fromOk := asStringInterfaceMap(fromValue)
+	toMap, toOk := asStringInterfaceMap(toValue)
 	if fromOk && toOk {
 		for k, fv := range fromMap {
 			tv, exists := toMap[k]
@@ -744,6 +780,9 @@ func matchComponentPairs(
 			if isRelationshipDenied(compFrom, compTo, deny) {
 				continue
 			}
+			if namespaceScoped(relDef, fromSel, toSel) && inDifferentNamespaces(compFrom, compTo, design) {
+				continue
+			}
 			if !matchingMutators(compFrom, compTo, fromSel, toSel, design) {
 				continue
 			}
@@ -751,6 +790,49 @@ func matchComponentPairs(
 		}
 	}
 	return results
+}
+
+// componentNamespace returns the configured metadata.namespace of a component.
+// An alias reports the namespace of the component it resolves to.
+func componentNamespace(comp *component.ComponentDefinition, design *pattern.PatternFile) string {
+	if parent, _ := resolveComponentAlias(comp.ID.String(), design); parent != nil {
+		comp = parent
+	}
+	namespace, _ := objectGetNested(comp.Configuration, []string{"metadata", "namespace"}, nil).(string)
+	return namespace
+}
+
+// inDifferentNamespaces reports whether both components set a namespace and
+// the namespaces differ. A component without a namespace, such as a
+// cluster-scoped resource, can still relate to any namespace.
+func inDifferentNamespaces(a, b *component.ComponentDefinition, design *pattern.PatternFile) bool {
+	nsA := componentNamespace(a, design)
+	nsB := componentNamespace(b, design)
+	return nsA != "" && nsB != "" && nsA != nsB
+}
+
+// namespaceScoped reports whether a selector pair links components only within
+// one namespace. Kubernetes resolves name and label references between
+// namespaced resources in the namespace of the referencing resource. Other
+// models can reference a target in another namespace, and a pair that compares
+// metadata.namespace already scopes the namespace itself.
+func namespaceScoped(relDef *relationship.RelationshipDefinition, fromSel, toSel relationship.SelectorItem) bool {
+	if relDef == nil || !strings.EqualFold(relDef.Model.Name, "kubernetes") {
+		return false
+	}
+	for _, sel := range []relationship.SelectorItem{fromSel, toSel} {
+		patch := sel.RelationshipDefinitionSelectorsPatch
+		if patch == nil {
+			continue
+		}
+		if patch.MutatorRef != nil && refsCompareNamespace(*patch.MutatorRef) {
+			return false
+		}
+		if patch.MutatedRef != nil && refsCompareNamespace(*patch.MutatedRef) {
+			return false
+		}
+	}
+	return true
 }
 
 // identifyRelationshipsBasedOnMatchingMutatorAndMutatedFields identifies relationships
@@ -788,6 +870,14 @@ func resolveMutatorMutatedRefs(
 		return *toPatch.MutatorRef, *fromPatch.MutatedRef, compTo, compFrom
 	}
 	return nil, nil, nil, nil
+}
+
+// refsCompareNamespace reports whether any of the refs is a component's own
+// metadata.namespace.
+func refsCompareNamespace(refs [][]string) bool {
+	return slices.ContainsFunc(refs, func(ref []string) bool {
+		return slices.Equal(ref, []string{"configuration", "metadata", "namespace"})
+	})
 }
 
 // matchingMutators checks if the mutator/mutated refs of two components match.

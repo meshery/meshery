@@ -128,7 +128,7 @@ func BatchGetControlPlaneStateDetailed(ctx context.Context, selectors []MeshType
 			}
 			version := "unknown"
 			if len(objspec.Containers) > 0 {
-				if tag := imageVersion(objspec.Containers[0].Image); tag != "" {
+				if tag := extractImageVersion(objspec.Containers[0].Image); tag != "" {
 					version = tag
 				}
 			}
@@ -161,20 +161,6 @@ func BatchGetControlPlaneStateDetailed(ctx context.Context, selectors []MeshType
 	}
 
 	return resultMap, nil
-}
-
-// imageVersion returns the tag of an image reference, or "" when the image
-// carries no tag (for example, a digest-pinned image). A registry port is part
-// of the path, not the tag, so only a colon after the last "/" counts.
-func imageVersion(image string) string {
-	if i := strings.Index(image, "@"); i >= 0 {
-		image = image[:i]
-	}
-	colon := strings.LastIndex(image, ":")
-	if colon <= strings.LastIndex(image, "/") {
-		return ""
-	}
-	return image[colon+1:]
 }
 
 // imageOrg returns the first repository component after an optional registry.

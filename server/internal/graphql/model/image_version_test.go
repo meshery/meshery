@@ -2,7 +2,7 @@ package model
 
 import "testing"
 
-func TestImageVersion(t *testing.T) {
+func TestExtractImageVersion(t *testing.T) {
 	tests := []struct {
 		name  string
 		image string
@@ -18,12 +18,13 @@ func TestImageVersion(t *testing.T) {
 		{name: "bare image with tag", image: "meshery-operator:0.8.2", want: "0.8.2"},
 		{name: "trailing colon", image: "meshery/meshery-operator:", want: ""},
 		{name: "empty", image: "", want: ""},
+		{name: "surrounding whitespace", image: "  meshery/meshery-operator:0.8.2  ", want: "0.8.2"},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			if got := imageVersion(tt.image); got != tt.want {
-				t.Errorf("imageVersion(%q) = %q, want %q", tt.image, got, tt.want)
+			if got := extractImageVersion(tt.image); got != tt.want {
+				t.Errorf("extractImageVersion(%q) = %q, want %q", tt.image, got, tt.want)
 			}
 		})
 	}

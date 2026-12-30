@@ -88,6 +88,15 @@ func operatorMachineCtx(ctx context.Context, k8scontext models.K8sContext) (*kub
 // in the specified Kubernetes context. It validates input pointers, client readiness, and background
 // configuration to guard against runtime panics in detached execution routines.
 func (r *Resolver) changeOperatorStatus(ctx context.Context, provider models.Provider, status model.Status, ctxID string) (model.Status, error) {
+	// Only ENABLED and DISABLED are requests to change the operator. Any other
+	// Status, such as CONNECTED or UNKNOWN, used to fall through to uninstall.
+	if err := validateTargetStatus(status); err != nil {
+		if r.Log != nil {
+			r.Log.Error(err)
+		}
+		return model.StatusUnknown, err
+	}
+
 	deleteOperator := true
 
 	if status == model.StatusEnabled {
@@ -231,7 +240,10 @@ func (r *Resolver) changeOperatorStatus(ctx context.Context, provider models.Pro
 			return
 		}
 
-		r.Config.OperatorTracker.Undeployed(targetCtxID, del)
+		// Keyed by the connection ID the next attach reads back, not ctxID: ctxID
+		// may be empty (the first context is then used) and a context ID is a
+		// credentials hash. operatorMachineCtx guarantees it is non-empty.
+		r.Config.OperatorTracker.Undeployed(k8sCtx.ConnectionID, del)
 
 		if r.Log != nil {
 			r.Log.Info("Operator operation executed")

@@ -37,6 +37,9 @@ jobs:
           sudo rm -rf /opt/ghc
           sudo rm -rf /opt/hostedtoolcache
 
+      - name: Test MeshSync SQLite snapshot export
+        run: python3 server/integration-tests/meshsync/infrastructure/test_sqlite_snapshot.py -v
+
       - name: file system info 00
         run: df -h
 

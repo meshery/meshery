@@ -168,7 +168,7 @@ vi.mock('./environment-card', () => ({
   },
 }));
 vi.mock('./styles', () => ({
-  CreateButtonWrapper: ({ children }: any) => <div>{children}</div>,
+  CreateButtonWrapper: ({ children, style }: any) => <div style={style}>{children}</div>,
   BulkActionWrapper: ({ children }: any) => <div>{children}</div>,
 }));
 vi.mock('@/assets/styles/general/tool.styles', () => ({
@@ -1031,5 +1031,13 @@ describe('Environments connection assignment modal', () => {
       // Because page 1 was accumulated (even though empty), list is marked fully loaded
       expect(transferList.getAttribute('data-original-left-count')).toBe('1');
     });
+  });
+});
+
+describe('Environments toolbar', () => {
+  it('renders the Create button wrapper without an inline right margin', () => {
+    render(<Environments />);
+    const createBtn = screen.getByRole('button', { name: /create/i });
+    expect(createBtn.parentElement?.style.marginRight).toBe('');
   });
 });

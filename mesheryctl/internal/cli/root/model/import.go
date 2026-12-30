@@ -127,7 +127,7 @@ mesheryctl model import --file [path-to-csv-directory]
 		// if directory doesn't have CSVs, then process it as a meshery model
 		info, err := os.Stat(path)
 		if err != nil {
-			return models.ErrFolderStat(err, path)
+			return utils.ErrFileRead(err)
 		}
 
 		var tarData []byte
@@ -479,6 +479,7 @@ func buildEntityTypeLine(names, entityTypes []interface{}, longDescription, prob
 				entityType = et
 			}
 		}
+		entityType = strings.ToLower(entityType)
 		nameStr, ok := name.(string)
 		if !ok {
 			continue
@@ -488,7 +489,7 @@ func buildEntityTypeLine(names, entityTypes []interface{}, longDescription, prob
 				continue
 			}
 		} else if modelName == "" {
-			if entityType != "Unknown" {
+			if entityType != "unknown" {
 				continue
 			}
 		}

@@ -55,8 +55,9 @@ function RJSFWrapper(props) {
     }
   }, [schema]);
 
+  // A DOM wrapper would call `onChange` with the raw event bubbling up from the inputs.
   return (
-    <RJSFWrapperComponent {...props}>
+    <RJSFWrapperComponent {...props} onChange={undefined}>
       <RJSFForm
         isLoading={isLoading}
         schema={schema}
