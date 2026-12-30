@@ -586,4 +586,101 @@ func TestEdgeBinding_NamespaceScope(t *testing.T) {
 			t.Fatalf("expected 0 relationships when hilyz to-side has no namespace matcher and RoleBinding/SA differ, got %d", len(resp.Design.Relationships))
 		}
 	})
+
+	t.Run("stored cross-namespace binding edge is retired without rewriting or clearing RoleBinding", func(t *testing.T) {
+		relDef := loadRelationship(t, "kubernetes/v1.38.0/v1.0.0/relationships/edge-binding-permission-homji.json")
+		// Step 1: form an approved edge while Role omits metadata.namespace.
+		role := makeNamespacedK8sComponent("Role", "rbac.authorization.k8s.io/v1", "v1.38.0", "admin", "", nil)
+		rbDev := makeNamespacedK8sComponent("RoleBinding", "rbac.authorization.k8s.io/v1", "v1.38.0", "bind", "dev", map[string]any{
+			"roleRef": map[string]any{"kind": "Role", "name": "admin"},
+			"subjects": []any{
+				map[string]any{"kind": "ServiceAccount", "name": "app", "namespace": "dev"},
+			},
+		})
+		saDev := makeNamespacedK8sComponent("ServiceAccount", "v1", "v1.38.0", "app", "dev", nil)
+
+		engine := newEngine(t)
+		resp, err := engine.EvaluateDesign(context.Background(), pattern.PatternFile{
+			SchemaVersion: "designs.meshery.io/v1beta1",
+			Name:          "stored-cross-ns-edge",
+			Components:    []*component.ComponentDefinition{role, rbDev, saDev},
+		}, []*relationship.RelationshipDefinition{relDef})
+		if err != nil {
+			t.Fatalf("first EvaluateDesign failed: %v", err)
+		}
+		if len(resp.Design.Relationships) != 1 {
+			t.Fatalf("expected 1 stored edge when Role omits namespace, got %d", len(resp.Design.Relationships))
+		}
+
+		// Step 2: move Role into prod and rename it.
+		diverged := resp.Design
+		roleComp := componentDeclarationByID(&diverged, role.ID.String())
+		if roleComp == nil {
+			t.Fatal("Role missing from evaluated design")
+		}
+		roleComp.DisplayName = "renamed-in-prod"
+		roleComp.Configuration["metadata"].(map[string]any)["name"] = "renamed-in-prod"
+		roleComp.Configuration["metadata"].(map[string]any)["namespace"] = "prod"
+
+		// SideEffects must produce no actions even if called directly before validation.
+		if acts := (&EdgeBindingPolicy{}).SideEffects(diverged.Relationships[0], &diverged); len(acts) != 0 {
+			t.Fatalf("expected no SideEffects for stored cross-namespace edge, got %+v", acts)
+		}
+
+		// Full evaluation must retire the stale edge without rewriting or clearing dev/bind.
+		resp2, err := engine.EvaluateDesign(context.Background(), diverged, []*relationship.RelationshipDefinition{relDef})
+		if err != nil {
+			t.Fatalf("second EvaluateDesign failed: %v", err)
+		}
+		if len(resp2.Design.Relationships) != 0 {
+			t.Fatalf("expected stored cross-namespace edge to be retired, got %d relationships", len(resp2.Design.Relationships))
+		}
+		rbAfter := componentDeclarationByID(&resp2.Design, rbDev.ID.String())
+		if rbAfter == nil {
+			t.Fatal("RoleBinding missing from evaluated design")
+		}
+		if got := objectGetNested(rbAfter.Configuration, []string{"roleRef", "name"}, nil); got != "admin" {
+			t.Fatalf("dev/bind roleRef.name = %v, want admin (must neither be rewritten nor cleared)", got)
+		}
+		subs, _ := rbAfter.Configuration["subjects"].([]any)
+		if len(subs) != 1 {
+			t.Fatalf("dev/bind subjects len = %d, want 1: %+v", len(subs), subs)
+		}
+		sub0, _ := subs[0].(map[string]any)
+		if sub0["kind"] != "ServiceAccount" || sub0["name"] != "app" || sub0["namespace"] != "dev" {
+			t.Fatalf("dev/bind subject altered when retiring stale cross-namespace edge: %+v", sub0)
+		}
+	})
+
+	t.Run("stored valid cross-namespace ServiceAccount subject edge stays approved", func(t *testing.T) {
+		relDef := loadRelationship(t, "kubernetes/v1.38.0/v1.0.0/relationships/edge-binding-permission-homji.json")
+		roleDev := makeNamespacedK8sComponent("Role", "rbac.authorization.k8s.io/v1", "v1.38.0", "admin", "dev", nil)
+		rbDev := makeNamespacedK8sComponent("RoleBinding", "rbac.authorization.k8s.io/v1", "v1.38.0", "bind", "dev", map[string]any{
+			"roleRef": map[string]any{"kind": "Role", "name": "admin"},
+			"subjects": []any{
+				map[string]any{"kind": "ServiceAccount", "name": "app", "namespace": "prod"},
+			},
+		})
+		saProd := makeNamespacedK8sComponent("ServiceAccount", "v1", "v1.38.0", "app", "prod", nil)
+
+		engine := newEngine(t)
+		resp, err := engine.EvaluateDesign(context.Background(), pattern.PatternFile{
+			SchemaVersion: "designs.meshery.io/v1beta1",
+			Name:          "stored-valid-cross-ns-subject",
+			Components:    []*component.ComponentDefinition{roleDev, rbDev, saProd},
+		}, []*relationship.RelationshipDefinition{relDef})
+		if err != nil {
+			t.Fatalf("first EvaluateDesign failed: %v", err)
+		}
+		if len(resp.Design.Relationships) != 1 {
+			t.Fatalf("expected 1 relationship, got %d", len(resp.Design.Relationships))
+		}
+		resp2, err := engine.EvaluateDesign(context.Background(), resp.Design, []*relationship.RelationshipDefinition{relDef})
+		if err != nil {
+			t.Fatalf("second EvaluateDesign failed: %v", err)
+		}
+		if len(resp2.Design.Relationships) != 1 {
+			t.Fatalf("expected valid cross-namespace ServiceAccount subject edge to stay approved, got %d", len(resp2.Design.Relationships))
+		}
+	})
 }

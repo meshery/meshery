@@ -26,7 +26,7 @@ func (p *EdgeBindingPolicy) IsImplicatedBy(rel *relationship.RelationshipDefinit
 }
 
 func (p *EdgeBindingPolicy) IsInvalid(rel *relationship.RelationshipDefinition, design *pattern.PatternFile) bool {
-	return fromOrToComponentsDontExist(rel, design)
+	return fromOrToComponentsDontExist(rel, design) || bindingHasCrossNamespacePair(rel, design)
 }
 
 func (p *EdgeBindingPolicy) AlreadyExists(rel *relationship.RelationshipDefinition, design *pattern.PatternFile) bool {
@@ -38,6 +38,9 @@ func (p *EdgeBindingPolicy) IdentifyRelationship(relDef *relationship.Relationsh
 }
 
 func (p *EdgeBindingPolicy) SideEffects(rel *relationship.RelationshipDefinition, design *pattern.PatternFile) []PolicyAction {
+	if bindingHasCrossNamespacePair(rel, design) {
+		return nil
+	}
 	actions, handledByPatch := patchMutatorsActionWithHandled(rel, design)
 	if len(actions) > 0 || handledByPatch {
 		return actions
@@ -1077,4 +1080,40 @@ func bindingPairNamespaceScoped(relDef *relationship.RelationshipDefinition, sel
 	return relDef != nil &&
 		strings.EqualFold(relDef.Model.Name, "kubernetes") &&
 		!bindingSelectorComparesNamespace(sel)
+}
+
+// bindingHasCrossNamespacePair reports whether any namespace-scoped selector
+// pair in a stored binding relationship links two components that set
+// different explicit metadata.namespace values. IsInvalid uses this to retire
+// stale edges and SideEffects skips both forward patches and reverse cleanup
+// so still-valid fields on the binding component are never rewritten or cleared.
+func bindingHasCrossNamespacePair(rel *relationship.RelationshipDefinition, design *pattern.PatternFile) bool {
+	if rel == nil || rel.Selectors == nil || !strings.EqualFold(rel.Model.Name, "kubernetes") {
+		return false
+	}
+	for _, ss := range *rel.Selectors {
+		for _, selArr := range [][]relationship.SelectorItem{ss.Allow.From, ss.Allow.To} {
+			for _, sel := range selArr {
+				if !bindingPairNamespaceScoped(rel, sel) || sel.Match == nil || sel.Match.From == nil || sel.Match.To == nil {
+					continue
+				}
+				for _, mFrom := range *sel.Match.From {
+					compA := findMatchSelectorComponent(mFrom, design)
+					if compA == nil {
+						continue
+					}
+					for _, mTo := range *sel.Match.To {
+						compB := findMatchSelectorComponent(mTo, design)
+						if compB == nil || compA.ID == compB.ID {
+							continue
+						}
+						if inDifferentNamespaces(compA, compB, design) {
+							return true
+						}
+					}
+				}
+			}
+		}
+	}
+	return false
 }
