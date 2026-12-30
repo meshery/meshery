@@ -1003,8 +1003,8 @@ func certManagerComponentsMatch(
 }
 
 // certManagerSelectorKindMatches prevents unanchored cert-manager selectors
-// ("Issuer", "Certificate") from substring-matching sibling kinds such as
-// "ClusterIssuer" or "CertificateRequest".
+// ("Issuer", "Certificate", "Ingress") from substring-matching sibling kinds such as
+// "ClusterIssuer", "CertificateRequest", "IngressClass", "IngressList", or "IngressClassList".
 func certManagerSelectorKindMatches(
 	fromSel, toSel relationship.SelectorItem,
 	compFrom, compTo *component.ComponentDefinition,
@@ -1024,7 +1024,7 @@ func certManagerSelectorKindMatches(
 			continue
 		}
 		selKind := selectorItemKind(pair.sel)
-		if (selKind == "Issuer" || selKind == "Certificate") && pair.comp.Component.Kind != selKind {
+		if (selKind == "Issuer" || selKind == "Certificate" || selKind == "Ingress") && pair.comp.Component.Kind != selKind {
 			return false
 		}
 	}

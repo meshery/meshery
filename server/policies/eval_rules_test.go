@@ -3529,4 +3529,101 @@ func TestCertManagerEvaluateDesignIssuerDiscoveryAndEditPreservation(t *testing.
 			t.Fatalf("expected 0 relationships for CertificateRequest, got %d", len(resp.Design.Relationships))
 		}
 	})
+
+	t.Run("IngressClass and Ingress list kinds do not match unanchored Ingress selectors", func(t *testing.T) {
+		issuerIngressRelDef := loadShippedCertManagerRelationship(t, "edge-non-binding-reference-issuer-ingress-annotation.json")
+
+		certUnset := newTestComponent("cert-unset", "Certificate")
+		certUnset.ModelReference.Name = "cert-manager"
+		certUnset.Metadata.IsNamespaced = true
+		certUnset.Configuration = map[string]interface{}{
+			"metadata": map[string]interface{}{"namespace": "team-a"},
+		}
+
+		siblings := make([]*component.ComponentDefinition, 0, 3)
+		for _, kind := range []string{"IngressClass", "IngressList", "IngressClassList"} {
+			c := newTestComponent("k8s-"+kind, kind)
+			c.ModelReference.Name = "kubernetes"
+			c.Metadata.IsNamespaced = false
+			siblings = append(siblings, c)
+		}
+
+		comps := append([]*component.ComponentDefinition{certUnset}, siblings...)
+		resp, err := engine.EvaluateDesign(
+			context.Background(),
+			pattern.PatternFile{Components: comps},
+			[]*relationship.RelationshipDefinition{ingressRelDef},
+		)
+		if err != nil {
+			t.Fatalf("EvaluateDesign failed: %v", err)
+		}
+		if len(resp.Design.Relationships) != 0 {
+			t.Fatalf("expected 0 relationships for Ingress siblings, got %d", len(resp.Design.Relationships))
+		}
+
+		realIngress := newTestComponent("ing", "Ingress")
+		realIngress.ModelReference.Name = "kubernetes"
+		realIngress.Metadata.IsNamespaced = true
+		realIngress.Configuration = map[string]interface{}{
+			"metadata": map[string]interface{}{"namespace": "team-a"},
+		}
+		respWithIngress, err := engine.EvaluateDesign(
+			context.Background(),
+			pattern.PatternFile{Components: append(comps, realIngress)},
+			[]*relationship.RelationshipDefinition{ingressRelDef},
+		)
+		if err != nil {
+			t.Fatalf("EvaluateDesign with real Ingress failed: %v", err)
+		}
+		if len(respWithIngress.Design.Relationships) != 1 {
+			t.Fatalf("expected 1 Certificate->Ingress relationship, got %d", len(respWithIngress.Design.Relationships))
+		}
+		if got := toComponentID(respWithIngress.Design.Relationships[0]); got != realIngress.ID.String() {
+			t.Fatalf("matched target ID = %s, want Ingress %s", got, realIngress.ID.String())
+		}
+
+		// Stale/manual approved relationships using shipped unanchored Ingress selectors
+		// must be invalidated and must not emit patch actions against sibling kinds.
+		certWithSecret := makeCert("team-a", map[string]interface{}{"name": "issuer"})
+		issuer := newTestComponent("issuer", "Issuer")
+		issuer.ModelReference.Name = "cert-manager"
+		issuer.Metadata.IsNamespaced = true
+		issuer.Configuration = map[string]interface{}{
+			"metadata": map[string]interface{}{"namespace": "team-a"},
+		}
+
+		tlsSel := (*ingressRelDef.Selectors)[0]
+		annotSel := (*issuerIngressRelDef.Selectors)[1]
+		for _, sibling := range siblings {
+			staleTLSRel := buildIdentifiedRelationship(tlsSel.Allow.From[0], tlsSel.Allow.To[0], certWithSecret.ID.String(), sibling.ID.String(), ingressRelDef)
+			setRelStatus(staleTLSRel, StatusApproved)
+
+			staleAnnotRel := buildIdentifiedRelationship(annotSel.Allow.From[0], annotSel.Allow.To[0], issuer.ID.String(), sibling.ID.String(), issuerIngressRelDef)
+			setRelStatus(staleAnnotRel, StatusApproved)
+
+			staleDesign := pattern.PatternFile{
+				Components:    []*component.ComponentDefinition{certWithSecret, issuer, sibling},
+				Relationships: []*relationship.RelationshipDefinition{staleTLSRel, staleAnnotRel},
+			}
+			if actions, _ := patchMutatorsActionWithHandled(staleTLSRel, &staleDesign); len(actions) != 0 {
+				t.Fatalf("expected no patch actions for stale Certificate->%s relationship, got %d", sibling.Component.Kind, len(actions))
+			}
+
+			afterStale, err := engine.EvaluateDesign(
+				context.Background(),
+				staleDesign,
+				[]*relationship.RelationshipDefinition{ingressRelDef, issuerIngressRelDef},
+			)
+			if err != nil {
+				t.Fatalf("EvaluateDesign on stale %s relationships failed: %v", sibling.Component.Kind, err)
+			}
+			if len(afterStale.Design.Relationships) != 0 {
+				t.Fatalf("expected stale %s relationships to be removed, got %d", sibling.Component.Kind, len(afterStale.Design.Relationships))
+			}
+			finalSibling := componentByID(&afterStale.Design, sibling.ID)
+			if finalSibling.Configuration != nil && finalSibling.Configuration["spec"] != nil {
+				t.Fatalf("%s configuration was unexpectedly mutated: %v", sibling.Component.Kind, finalSibling.Configuration)
+			}
+		}
+	})
 }
