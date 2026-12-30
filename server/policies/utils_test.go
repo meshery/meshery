@@ -47,6 +47,29 @@ func TestObjectGetNested(t *testing.T) {
 	}
 }
 
+func TestMatchSelectorKind(t *testing.T) {
+	tests := []struct {
+		kind, pattern string
+		expected      bool
+	}{
+		{"Issuer", "", true},
+		{"ClusterIssuer", "", true},
+		{"Issuer", "*", true},
+		{"Issuer", "Issuer", true},
+		{"ClusterIssuer", "Issuer", false},
+		{"Issuer", "ClusterIssuer", false},
+		{"Deployment", "Deploy.*", true},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.kind+"_"+tt.pattern, func(t *testing.T) {
+			if got := matchSelectorKind(tt.kind, tt.pattern); got != tt.expected {
+				t.Errorf("matchSelectorKind(%q, %q) = %v, want %v", tt.kind, tt.pattern, got, tt.expected)
+			}
+		})
+	}
+}
+
 func TestMatchName(t *testing.T) {
 	tests := []struct {
 		name, pattern string

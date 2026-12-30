@@ -591,14 +591,16 @@ func TestFetchSingleSmiResultHandler_NotFound(t *testing.T) {
 
 func TestFetchSingleSmiResultHandler_Success(t *testing.T) {
 	h := newTestHandler(t, map[string]models.Provider{}, "")
+	var capturedPageSize string
 	provider := &mockFetchResultsProvider{
 		DefaultLocalProvider: &models.DefaultLocalProvider{},
 		fetchSmiResultFn: func(req *http.Request, page, pageSize, search, order string, resultID core.Uuid) ([]byte, error) {
+			capturedPageSize = pageSize
 			return []byte(`{"status":"passed"}`), nil
 		},
 	}
 	validUUID := uuid.Must(uuid.NewV4()).String()
-	req := httptest.NewRequest(http.MethodGet, "/api/perf/smi/results/"+validUUID, nil)
+	req := httptest.NewRequest(http.MethodGet, "/api/perf/smi/results/"+validUUID+"?pagesize=25", nil)
 	req = mux.SetURLVars(req, map[string]string{"id": validUUID})
 	rec := httptest.NewRecorder()
 
@@ -607,7 +609,36 @@ func TestFetchSingleSmiResultHandler_Success(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("expected 200 OK, got %d (body: %s)", rec.Code, rec.Body.String())
 	}
+	if capturedPageSize != "25" {
+		t.Errorf("expected pageSize to be '25', got %q", capturedPageSize)
+	}
 	if rec.Body.String() != `{"status":"passed"}` {
 		t.Errorf("unexpected body: %s", rec.Body.String())
+	}
+}
+
+func TestFetchSingleSmiResultHandler_PageSizePrecedence(t *testing.T) {
+	for name, query := range map[string]string{
+		"canonical":      "pageSize=25",
+		"canonical wins": "pageSize=25&pagesize=50",
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := newTestHandler(t, map[string]models.Provider{}, "")
+			var captured string
+			provider := &mockFetchResultsProvider{
+				DefaultLocalProvider: &models.DefaultLocalProvider{},
+				fetchSmiResultFn: func(req *http.Request, page, pageSize, search, order string, resultID core.Uuid) ([]byte, error) {
+					captured = pageSize
+					return []byte(`{}`), nil
+				},
+			}
+			id := uuid.Must(uuid.NewV4()).String()
+			req := httptest.NewRequest(http.MethodGet, "/api/perf/smi/results/"+id+"?"+query, nil)
+			req = mux.SetURLVars(req, map[string]string{"id": id})
+			h.FetchSingleSmiResultHandler(httptest.NewRecorder(), req, nil, nil, provider)
+			if captured != "25" {
+				t.Errorf("pageSize = %q, want %q", captured, "25")
+			}
+		})
 	}
 }

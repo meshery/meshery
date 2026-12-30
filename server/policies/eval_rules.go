@@ -113,7 +113,9 @@ func approveIdentifiedRelationshipsAction(rels []*relationship.RelationshipDefin
 	return approveRelationshipsAction(rels, map[string]bool{StatusIdentified: true}, maxLimit)
 }
 
-// cleanupDeletedRelationshipsActions creates delete actions for relationships with status "deleted".
+// cleanupDeletedRelationshipsActions creates delete actions for relationships
+// with status "deleted". Identification already skips a deleted pair in the
+// same evaluation, so the tombstone does not need to survive into later passes.
 func cleanupDeletedRelationshipsActions(rels []*relationship.RelationshipDefinition) []PolicyAction {
 	var actions []PolicyAction
 	for _, rel := range rels {
@@ -680,6 +682,133 @@ func relationshipAlreadyExists(design *pattern.PatternFile, rel *relationship.Re
 	return false
 }
 
+// deletedRelationshipCoversIdentified reports whether a relationship already
+// marked deleted connects the same endpoints as a newly identified one.
+// Identification runs before reverse cleanup, and relationshipAlreadyExists
+// ignores deleted relationships, so without this check discovery recreates the
+// edge the user just removed.
+func deletedRelationshipCoversIdentified(design *pattern.PatternFile, identified *relationship.RelationshipDefinition) bool {
+	if design == nil || identified == nil {
+		return false
+	}
+	fromIDs, toIDs := relationshipEndpointIDs(identified)
+	if len(fromIDs) == 0 || len(toIDs) == 0 {
+		return false
+	}
+	for _, existing := range design.Relationships {
+		if getRelStatus(existing) != StatusDeleted {
+			continue
+		}
+		if !sameRelationshipIdentifier(existing, identified) {
+			continue
+		}
+		existingFrom, existingTo := relationshipEndpointIDs(existing)
+		if !sameStringSet(existingFrom, fromIDs) || !sameStringSet(existingTo, toIDs) {
+			continue
+		}
+		if strings.EqualFold(string(identified.Kind), "edge") &&
+			strings.EqualFold(identified.RelationshipType, "binding") &&
+			!sameStringSet(relationshipBindingComponentIDs(existing, existingFrom, existingTo), relationshipBindingComponentIDs(identified, fromIDs, toIDs)) {
+			continue
+		}
+		existingField, _, existingIsTagSet := tagSetLabelAndMembers(existing)
+		identifiedField, _, identifiedIsTagSet := tagSetLabelAndMembers(identified)
+		if existingIsTagSet && identifiedIsTagSet {
+			if existingField != identifiedField {
+				continue
+			}
+			if existing.ID != identified.ID {
+				continue
+			}
+			existingValue, existingOK := tagSetSharedLabelValue(existing, design)
+			identifiedValue, identifiedOK := tagSetSharedLabelValue(identified, design)
+			if existingOK && identifiedOK && existingValue != identifiedValue {
+				continue
+			}
+		}
+		return true
+	}
+	return false
+}
+
+func relationshipBindingComponentIDs(rel *relationship.RelationshipDefinition, fromIDs, toIDs []string) []string {
+	if rel == nil || rel.Selectors == nil {
+		return nil
+	}
+	endpointIDs := make(map[string]struct{}, len(fromIDs)+len(toIDs))
+	for _, id := range fromIDs {
+		endpointIDs[id] = struct{}{}
+	}
+	for _, id := range toIDs {
+		endpointIDs[id] = struct{}{}
+	}
+
+	var bindingIDs []string
+	for _, ss := range *rel.Selectors {
+		for _, selectors := range [][]relationship.SelectorItem{ss.Allow.From, ss.Allow.To} {
+			for _, selector := range selectors {
+				if selector.Match == nil {
+					continue
+				}
+				for _, matchItems := range []*[]relationship.MatchSelectorItem{selector.Match.From, selector.Match.To} {
+					if matchItems == nil {
+						continue
+					}
+					for _, item := range *matchItems {
+						if item.ID == nil || item.ID.String() == "" {
+							continue
+						}
+						id := item.ID.String()
+						if _, isEndpoint := endpointIDs[id]; !isEndpoint {
+							bindingIDs = append(bindingIDs, id)
+						}
+					}
+				}
+			}
+		}
+	}
+	return bindingIDs
+}
+
+func relationshipEndpointIDs(rel *relationship.RelationshipDefinition) (fromIDs, toIDs []string) {
+	if rel == nil || rel.Selectors == nil {
+		return nil, nil
+	}
+	for _, ss := range *rel.Selectors {
+		for _, item := range ss.Allow.From {
+			if id := selectorItemID(item); id != "" {
+				fromIDs = append(fromIDs, id)
+			}
+		}
+		for _, item := range ss.Allow.To {
+			if id := selectorItemID(item); id != "" {
+				toIDs = append(toIDs, id)
+			}
+		}
+	}
+	return fromIDs, toIDs
+}
+
+func sameStringSet(a, b []string) bool {
+	values := make(map[string]struct{}, len(a))
+	for _, value := range a {
+		values[value] = struct{}{}
+	}
+	otherValues := make(map[string]struct{}, len(b))
+	for _, value := range b {
+		otherValues[value] = struct{}{}
+	}
+	if len(values) != len(otherValues) {
+		return false
+	}
+	for value := range values {
+		if _, exists := otherValues[value]; !exists {
+			return false
+		}
+	}
+	return true
+}
+
 // matchValues checks if two values match according to a strategy.
 func matchValues(fromValue, toValue interface{}, strategy string) bool {
 	switch strategy {
@@ -780,7 +909,7 @@ func matchComponentPairs(
 			if isRelationshipDenied(compFrom, compTo, deny) {
 				continue
 			}
-			if namespaceScoped(relDef, fromSel, toSel) && inDifferentNamespaces(compFrom, compTo, design) {
+			if namespaceScoped(relDef, fromSel, toSel) && !namespacesAllowRelationship(relDef, fromSel, compFrom, compTo, design) {
 				continue
 			}
 			if !matchingMutators(compFrom, compTo, fromSel, toSel, design) {
@@ -811,13 +940,42 @@ func inDifferentNamespaces(a, b *component.ComponentDefinition, design *pattern.
 	return nsA != "" && nsB != "" && nsA != nsB
 }
 
+// namespacesAllowRelationship reports whether a namespace-scoped pair may be
+// identified. Kubernetes pairs keep the existing rule that only two explicit,
+// differing namespaces are rejected. A cert-manager Issuer names a resource in
+// the Ingress namespace, so both namespaces must be present and equal.
+func namespacesAllowRelationship(
+	relDef *relationship.RelationshipDefinition,
+	fromSel relationship.SelectorItem,
+	compFrom, compTo *component.ComponentDefinition,
+	design *pattern.PatternFile,
+) bool {
+	if relDef != nil &&
+		strings.EqualFold(relDef.Model.Name, "cert-manager") &&
+		fromSel.Kind != nil && strings.EqualFold(*fromSel.Kind, "Issuer") {
+		nsFrom := componentNamespace(compFrom, design)
+		nsTo := componentNamespace(compTo, design)
+		return nsFrom != "" && nsFrom == nsTo
+	}
+	return !inDifferentNamespaces(compFrom, compTo, design)
+}
+
 // namespaceScoped reports whether a selector pair links components only within
 // one namespace. Kubernetes resolves name and label references between
-// namespaced resources in the namespace of the referencing resource. Other
+// namespaced resources in the namespace of the referencing resource. A
+// cert-manager Issuer is namespaced, so cert-manager.io/issuer names an Issuer
+// in the Ingress namespace; a ClusterIssuer remains cluster-scoped. Other
 // models can reference a target in another namespace, and a pair that compares
 // metadata.namespace already scopes the namespace itself.
 func namespaceScoped(relDef *relationship.RelationshipDefinition, fromSel, toSel relationship.SelectorItem) bool {
-	if relDef == nil || !strings.EqualFold(relDef.Model.Name, "kubernetes") {
+	if relDef == nil {
+		return false
+	}
+	if strings.EqualFold(relDef.Model.Name, "cert-manager") &&
+		fromSel.Kind != nil && strings.EqualFold(*fromSel.Kind, "Issuer") {
+		return true
+	}
+	if !strings.EqualFold(relDef.Model.Name, "kubernetes") {
 		return false
 	}
 	for _, sel := range []relationship.SelectorItem{fromSel, toSel} {

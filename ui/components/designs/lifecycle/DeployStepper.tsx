@@ -10,6 +10,7 @@ import {
   ModalButtonSecondary,
   Box,
   Typography,
+  BasicMarkdown,
 } from '@sistent/sistent';
 import { CheckBoxField, DEPLOYMENT_TYPE, Loading } from './common';
 import DryRunIcon from '@/assets/icons/DryRunIcon';
@@ -37,6 +38,7 @@ import { SEVERITY } from '../../layout/NotificationCenter/constants';
 import { getDesignEventIdentity } from '../../layout/NotificationCenter/formatters/design_event_metadata';
 import EnvironmentModal from '../../environments/EnvironmentFormModal';
 import { openViewScopedToDesignInOperator } from '@/utils/utils';
+import { formatApiError } from '@/utils/helpers/meshkitError';
 import { useRouter } from 'next/router';
 import ProviderStoreWrapper from '@/store/ProviderStoreWrapper';
 
@@ -58,7 +60,12 @@ const StepContent = styled('div', {
   backgroundColor: backgroundColor || theme.palette.background.default,
 }));
 
-export const FinishDeploymentStep = ({ perform_deployment, deployment_type, autoOpenView }) => {
+export const FinishDeploymentStep = ({
+  design,
+  perform_deployment,
+  deployment_type,
+  autoOpenView,
+}) => {
   const { operationsCenterActorRef } = useContext(NotificationCenterContext);
 
   const [isDeploying, setIsDeploying] = useState(false);
@@ -66,24 +73,39 @@ export const FinishDeploymentStep = ({ perform_deployment, deployment_type, auto
   const [deployError, setDeployError] = useState(null);
   const router = useRouter();
   const hasStartedDeploymentRef = useRef(false);
-  const latestEventContextRef = useRef({ deployment_type, autoOpenView, router });
+  const hasDeployErrorRef = useRef(false);
+  const latestEventContextRef = useRef({
+    deployment_type,
+    designId: design?.id,
+    autoOpenView,
+    router,
+  });
 
   useEffect(() => {
-    latestEventContextRef.current = { deployment_type, autoOpenView, router };
-  }, [deployment_type, autoOpenView, router]);
+    latestEventContextRef.current = {
+      deployment_type,
+      designId: design?.id,
+      autoOpenView,
+      router,
+    };
+  }, [deployment_type, design?.id, autoOpenView, router]);
 
   useEffect(() => {
     if (hasStartedDeploymentRef.current) {
       return;
     }
     hasStartedDeploymentRef.current = true;
-    try {
-      setIsDeploying(true);
-      perform_deployment();
-    } catch (error) {
-      setDeployError(error);
-      setIsDeploying(false);
-    }
+    setIsDeploying(true);
+    const startDeployment = async () => {
+      try {
+        await perform_deployment();
+      } catch (error) {
+        hasDeployErrorRef.current = true;
+        setDeployError(error);
+        setIsDeploying(false);
+      }
+    };
+    void startDeployment();
   }, [perform_deployment]);
 
   useEffect(() => {
@@ -93,16 +115,23 @@ export const FinishDeploymentStep = ({ perform_deployment, deployment_type, auto
         const serverEvent = event.data.event;
         const {
           deployment_type: currentDeploymentType,
+          designId: currentDesignId,
           autoOpenView: currentAutoOpenView,
           router: currentRouter,
         } = latestEventContextRef.current;
-        if (serverEvent.action === currentDeploymentType) {
+        const { designId: eventDesignId, designName } = getDesignEventIdentity(
+          serverEvent?.metadata,
+        );
+        const matchesAction = serverEvent?.action === currentDeploymentType;
+        const matchesDesign = !currentDesignId || eventDesignId === currentDesignId;
+        const matchesSeverity =
+          !hasDeployErrorRef.current || serverEvent?.severity === SEVERITY.ERROR;
+        if (matchesAction && matchesDesign && matchesSeverity) {
           setIsDeploying(false);
           setDeployEvent(serverEvent);
 
           if (currentAutoOpenView && serverEvent.severity == SEVERITY.SUCCESS) {
-            const { designName, designId } = getDesignEventIdentity(serverEvent?.metadata);
-            openViewScopedToDesignInOperator(designName, designId, currentRouter);
+            openViewScopedToDesignInOperator(designName, eventDesignId, currentRouter);
           }
         }
       },
@@ -117,19 +146,29 @@ export const FinishDeploymentStep = ({ perform_deployment, deployment_type, auto
     return <Loading message={progressMessage} />;
   }
 
+  if (deployEvent && (!deployError || deployEvent.severity === SEVERITY.ERROR)) {
+    return <DeploymentSummaryFormatter event={deployEvent} />;
+  }
+
   if (deployError) {
+    const fallback = `Failed to ${deployment_type} design`;
+    let message;
+    try {
+      ({ message } = formatApiError(deployError, fallback));
+    } catch {
+      message = fallback;
+    }
     return (
-      <Typography variant="h5" color="error">
-        Error deploying design: {JSON.stringify(deployError)}
-      </Typography>
+      <Box color="error.main">
+        <Typography variant="h5" color="error">
+          Error {deployment_type}ing design
+        </Typography>
+        <BasicMarkdown content={message} />
+      </Box>
     );
   }
 
-  if (!deployEvent) {
-    return null;
-  }
-
-  return <DeploymentSummaryFormatter event={deployEvent} />;
+  return null;
 };
 
 const SelectTargetStep = () => {
@@ -227,12 +266,11 @@ export const UpdateDeploymentStepper = ({
   );
 
   const FinalizeBackgroundColor = theme.palette?.background?.blur.light;
-  const actionFunction = () => {
+  const actionFunction = () =>
     handlePerformDeployment({
       design,
       selectedK8sContexts: selectedDeployableK8scontextIds,
     });
-  };
   const deployStepper = useStepper({
     steps: [
       {

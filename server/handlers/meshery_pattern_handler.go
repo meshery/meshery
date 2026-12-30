@@ -833,7 +833,7 @@ func (h *Handler) GetMesheryPatternsHandler(
 		}
 	}
 
-	resp, err := provider.GetMesheryPatterns(tokenString, q.Get("page"), q.Get("pagesize"), q.Get("search"), q.Get("order"), updateAfter, filter.Visibility, includeMetrics, populate)
+	resp, err := provider.GetMesheryPatterns(tokenString, q.Get("page"), pageSizeQueryParam(q), q.Get("search"), q.Get("order"), updateAfter, filter.Visibility, includeMetrics, populate)
 
 	if err != nil {
 		if isPaginationError(err) {
@@ -886,7 +886,7 @@ func (h *Handler) GetCatalogMesheryPatternsHandler(
 		}
 	}
 
-	resp, err := provider.GetCatalogMesheryPatterns(tokenString, q.Get("page"), q.Get("pagesize"), q.Get("search"), q.Get("order"), q.Get("metrics"), q["populate"], q["class"], q["technology"], q["type"], orgIDs, q["workspaceID"], q["userid"])
+	resp, err := provider.GetCatalogMesheryPatterns(tokenString, q.Get("page"), pageSizeQueryParam(q), q.Get("search"), q.Get("order"), q.Get("metrics"), q["populate"], q["class"], q["technology"], q["type"], orgIDs, q["workspaceID"], q["userid"])
 	if err != nil {
 		if h.log != nil {
 			h.log.Error(ErrFetchPattern(err))
@@ -1648,7 +1648,9 @@ func (h *Handler) CloneMesheryPatternHandler(
 		if h.log != nil {
 			h.log.Error(ErrClonePattern(err))
 		}
-		writeMeshkitError(rw, ErrClonePattern(err), providerStatusOrInternal(err))
+		// ErrClonePattern keeps only the text of err, so reattach the
+		// provider's status and Retry-After for writeMeshkitError.
+		writeMeshkitError(rw, httputil.PreserveProviderResponseMetadata(ErrClonePattern(err), err), providerStatusOrInternal(err))
 		return
 	}
 

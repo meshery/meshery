@@ -1,7 +1,7 @@
-import React, { useCallback, useEffect, useState, useRef } from 'react';
-import MUIDataTable from '@sistent/mui-datatables';
+import React, { createContext, useCallback, useContext, useEffect, useState, useRef } from 'react';
+import MUIDataTable, { TableBody, TableHead } from '@sistent/mui-datatables';
 import Moment from 'react-moment';
-import CustomToolbarSelect from '../CustomToolbarSelect';
+import { PerformanceSelectionToolbar } from '../CustomToolbarSelect';
 import MesheryChart from '../MesheryChart';
 import GenericModal from '../shared/Modal/GenericModal';
 import { Info as InfoIcon, Reply as ReplyIcon } from '@/assets/icons';
@@ -19,6 +19,8 @@ import {
   Tabs,
   IconButton,
   Paper,
+  Box,
+  Typography,
   Popper,
   ClickAwayListener,
   useTheme,
@@ -31,7 +33,6 @@ import { DefaultTableCell, SortableTableCell } from '../connections/common';
 import { useDispatch, useSelector } from 'react-redux';
 import { isLocalProvider } from '@/utils/provider';
 import { updateProgressAction } from '@/store/slices/mesheryUi';
-import { updateResultsSelection } from '@/store/slices/prefTest';
 import {
   useGetPerformanceProfileResultsQuery,
   type GetPerformanceProfileResultsApiResponse,
@@ -39,6 +40,32 @@ import {
 import { formatApiError } from '@/utils/helpers/meshkitError';
 
 type PerformanceResult = GetPerformanceProfileResultsApiResponse['results'][number];
+
+const SelectionLayout = createContext('');
+
+function SelectionTableBody(props) {
+  const layout = useContext(SelectionLayout);
+  return <RangeSelectionBody key={layout} {...props} />;
+}
+
+function RangeSelectionBody({ previousSelectedRow, ...props }) {
+  const [staleAnchor] = useState(previousSelectedRow);
+  return (
+    <TableBody
+      {...props}
+      previousSelectedRow={previousSelectedRow === staleAnchor ? null : previousSelectedRow}
+    />
+  );
+}
+
+function SelectionTableHead({ data, options, ...props }) {
+  const selectable = data.filter(({ dataIndex }) => options.isRowSelectable(dataIndex));
+  return <TableHead {...props} options={options} data={selectable} count={selectable.length} />;
+}
+
+function SelectionTableToolbar({ options }) {
+  return <Paper>{options.customToolbarSelect()}</Paper>;
+}
 
 type ActiveShare = {
   result: PerformanceResult;
@@ -374,23 +401,10 @@ function getSocialMessageForPerformanceTest(runnerResults: PerformanceResult['ru
   return `${service}${latency} using @mesheryio with @smp_spec! Find out how fast your service is with`;
 }
 
-function generateSelectedRows(results_selection, page, pageSize) {
-  const rowsSelected = [];
-  Object.keys(results_selection).forEach((pg) => {
-    if (parseInt(pg) !== page) {
-      Object.keys(results_selection[parseInt(pg)]).forEach((ind) => {
-        const val = (parseInt(pg) + 1) * pageSize + parseInt(ind) + 1;
-        rowsSelected.push(val);
-      });
-    } else {
-      Object.keys(results_selection[page]).forEach((ind) => {
-        const val = parseInt(ind);
-        rowsSelected.push(val);
-      });
-    }
-  });
-
-  return rowsSelected;
+// Provider test IDs identify older results without a Meshery ID.
+function resultKey(result: PerformanceResult) {
+  if (result.mesheryId) return `meshery:${result.mesheryId}`;
+  if (result.testId) return `test:${result.testId}`;
 }
 
 function ResultChart({ result, handleTabChange, tabValue }) {
@@ -489,25 +503,29 @@ function ResultNodeDetails({ result, handleTabChange, tabValue }) {
   );
 }
 
-/**
- *
- * @param {{
- *  updateProgress?: any,
- *  results_selection?: any,
- *  user?: any
- *  updateResultsSelection?: any,
- *  endpoint: string,
- *  CustomHeader?: JSX.Element
- *  elevation?: Number
- * }} props
- */
-function MesheryResults({ endpoint, CustomHeader = <div />, elevation = 4 }) {
+type ResultsTableProps = {
+  CustomHeader?: React.ReactElement;
+  elevation?: number;
+};
+
+function MesheryResults({ endpoint, ...props }: ResultsTableProps & { endpoint: string }) {
+  const profileId = endpoint.split('/').at(-2);
+  return <ProfileResults key={profileId} profileId={profileId} {...props} />;
+}
+
+function ProfileResults({
+  profileId,
+  CustomHeader = <div />,
+  elevation = 4,
+}: ResultsTableProps & { profileId: string | undefined }) {
   const [page, setPage] = useState(0);
   const [search, setSearch] = useState('');
   const [sortOrder, setSortOrder] = useState('');
   const [count, setCount] = useState(0);
   const [pageSize, setPageSize] = useState(10);
   const [results, setResults] = useState<PerformanceResult[]>([]);
+  const [selectionReset, setSelectionReset] = useState(0);
+  const [selected, setSelected] = useState<Record<string, PerformanceResult>>({});
   const [selectedRowChart, setSelectedRowChart] = useState<PerformanceResult>();
   const [selectedRowNodeDetails, setSelectedRowNodeDetails] = useState<PerformanceResult>();
   const [tabValue, setTabValue] = useState(0);
@@ -515,11 +533,8 @@ function MesheryResults({ endpoint, CustomHeader = <div />, elevation = 4 }) {
   const theme = useTheme();
   const { providerCapabilities } = useSelector((state) => state.ui);
   const dispatch = useDispatch();
-  const { results_selection } = useSelector((state) => state.prefTest);
   const searchTimeout = useRef();
   const { notify } = useNotification();
-  const endpointParts = endpoint.split('/');
-  const profileID = endpointParts[endpointParts.length - 2];
   const {
     data: performanceResultsData,
     isFetching,
@@ -527,14 +542,14 @@ function MesheryResults({ endpoint, CustomHeader = <div />, elevation = 4 }) {
     error,
   } = useGetPerformanceProfileResultsQuery(
     {
-      performanceProfileId: profileID,
+      performanceProfileId: profileId || '',
       page: `${page}`,
       pagesize: `${pageSize}`,
       search: search || '',
       order: sortOrder || '',
     },
     {
-      skip: !profileID,
+      skip: !profileId,
     },
   );
 
@@ -583,6 +598,26 @@ function MesheryResults({ endpoint, CustomHeader = <div />, elevation = 4 }) {
     setActiveShare,
   );
 
+  const pageKeys = results.map(resultKey);
+  const visibleKeys = new Set(pageKeys);
+  const rowsSelected = pageKeys.flatMap((key, index) => (key && selected[key] ? [index] : []));
+  const selectedResults = Object.values(selected);
+  const selectionToolbar = () =>
+    selectedResults.length > 0 && (
+      <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', p: 1 }}>
+        <Typography variant="subtitle1" sx={{ px: 2 }}>
+          {selectedResults.length} {selectedResults.length === 1 ? 'run' : 'runs'} selected
+        </Typography>
+        <PerformanceSelectionToolbar
+          selectedResults={selectedResults}
+          onDeselectAll={() => {
+            setSelected({});
+            setSelectionReset((previous) => previous + 1);
+          }}
+        />
+      </Box>
+    );
+
   const options = {
     elevation: elevation,
     filter: false,
@@ -592,26 +627,28 @@ function MesheryResults({ endpoint, CustomHeader = <div />, elevation = 4 }) {
     responsive: 'standard',
     resizableColumns: true,
     selectableRows: 'multiple',
+    selectToolbarPlacement: 'above',
     serverSide: true,
     count,
     rowsPerPage: pageSize,
     rowsPerPageOptions: [10, 20, 25],
     fixedHeader: true,
     page,
-    rowsSelected: generateSelectedRows(results_selection, page, pageSize),
+    rowsSelected,
+    isRowSelectable: (index) => !!pageKeys[index],
     print: false,
     download: false,
-    onRowsSelect: (_, allRowsSelected) => {
-      // const rs = self.props.results_selection;
-      const res = {};
-      allRowsSelected.forEach(({ dataIndex }) => {
-        if (dataIndex < pageSize) {
-          if (res[dataIndex]) delete res[dataIndex];
-          else res[dataIndex] = results[dataIndex];
+    onRowSelectionChange: (_, allRowsSelected) => {
+      setSelected((current) => {
+        const next = Object.fromEntries(
+          Object.entries(current).filter(([key]) => !visibleKeys.has(key)),
+        );
+        for (const { dataIndex } of allRowsSelected) {
+          const key = pageKeys[dataIndex];
+          if (key) next[key] = results[dataIndex];
         }
+        return next;
       });
-
-      dispatch(updateResultsSelection({ page, results: res }));
     },
 
     onTableChange: (action, tableState) => {
@@ -651,20 +688,8 @@ function MesheryResults({ endpoint, CustomHeader = <div />, elevation = 4 }) {
           break;
       }
     },
-    customToolbarSelect: function CustomToolbarSelectComponent(
-      selectedRows,
-      displayData,
-      setSelectedRows,
-    ) {
-      return (
-        <CustomToolbarSelect
-          selectedRows={selectedRows}
-          displayData={displayData}
-          setSelectedRows={setSelectedRows}
-          results={results}
-        />
-      );
-    },
+    customToolbarSelect: selectionToolbar,
+    customToolbar: () => (rowsSelected.length === 0 ? selectionToolbar() : null),
   };
 
   function handleTabChange(event, newValue) {
@@ -673,13 +698,22 @@ function MesheryResults({ endpoint, CustomHeader = <div />, elevation = 4 }) {
 
   return (
     <NoSsr>
-      <MUIDataTable
-        title={CustomHeader}
-        data={generateResultsForDisplay(results)}
-        columns={columns}
-        // @ts-ignore
-        options={options}
-      />
+      <SelectionLayout.Provider
+        value={JSON.stringify([page, pageSize, search, sortOrder, pageKeys, selectionReset])}
+      >
+        <MUIDataTable
+          title={CustomHeader}
+          data={generateResultsForDisplay(results)}
+          columns={columns}
+          components={{
+            TableBody: SelectionTableBody,
+            TableHead: SelectionTableHead,
+            TableToolbarSelect: SelectionTableToolbar,
+          }}
+          // @ts-ignore
+          options={options}
+        />
+      </SelectionLayout.Provider>
 
       <GenericModal
         open={!!selectedRowChart}
