@@ -429,6 +429,19 @@ func (h *Handler) LoadTestHandler(w http.ResponseWriter, req *http.Request, pref
 
 	headers := h.jsonToMap(headersString)
 	cookies := h.jsonToMap(cookiesString)
+	for _, p := range []struct {
+		name, raw string
+		parsed    *map[string]string
+	}{{"headers", headersString, headers}, {"cookies", cookiesString, cookies}} {
+		if p.raw != "" && p.parsed == nil {
+			parseErr := models.ErrUnmarshal(fmt.Errorf("value must be a JSON object with string values"), p.name)
+			if h != nil && h.log != nil {
+				h.log.Error(parseErr)
+			}
+			writeMeshkitError(w, parseErr, http.StatusBadRequest)
+			return
+		}
+	}
 	body = []byte(bodyString)
 	if h != nil && h.log != nil {
 		h.log.Debug("Headers : ", headers)

@@ -122,6 +122,20 @@ func TestLoadTestMalformedInputIsBadRequest(t *testing.T) {
 			},
 			code: ErrParseBoolCode,
 		},
+		{
+			name: "headers that are not valid JSON",
+			req: func() *http.Request {
+				return httptest.NewRequest(http.MethodGet, "/api/perf/profile/run?name=t&url=http://example.com&headers=%7Bbad", nil)
+			},
+			code: models.ErrUnmarshalCode,
+		},
+		{
+			name: "cookies that are not valid JSON",
+			req: func() *http.Request {
+				return httptest.NewRequest(http.MethodGet, "/api/perf/profile/run?name=t&url=http://example.com&cookies=%7Bbad", nil)
+			},
+			code: models.ErrUnmarshalCode,
+		},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
