@@ -304,12 +304,7 @@ func (h *Handler) DesignFileImportHandler(
 		writeJSONError(rw, "user unauthorized", http.StatusUnauthorized)
 		return
 	}
-	if provider == nil {
-		err := ErrNilProvider()
-		if h.log != nil {
-			h.log.Error(err)
-		}
-		writeMeshkitError(rw, err, http.StatusInternalServerError)
+	if !h.requireProvider(rw, provider) {
 		return
 	}
 
