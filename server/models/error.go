@@ -1206,8 +1206,8 @@ func ErrInvalidDesignVersion(version string, err error) error {
 		errors.Alert,
 		[]string{"Invalid design version"},
 		[]string{fmt.Sprintf("The design version %q is not a valid semantic version: %v", version, err)},
-		[]string{"The design file's version is not semver, so a next version cannot be computed from it", "Older tooling wrote arbitrary version strings into design files"},
-		[]string{"Set the design file's version to a semver string such as 0.0.1 and save again"},
+		[]string{"The design file's version is not semver, so a next version cannot be computed from it", "Older tooling wrote arbitrary version strings into design files", "The patch number is already the highest possible"},
+		[]string{"Set the design file's version to a semver string such as 0.0.1 and save again", "If the patch number is the highest possible, set a higher minor or major version"},
 	)
 }
 

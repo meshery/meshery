@@ -104,6 +104,33 @@ func tagSetLabelAndMembers(rel *relationship.RelationshipDefinition) (field stri
 	return field, members, len(members) > 0
 }
 
+// tagSetSharedLabelValue returns the canonical label value shared by a TagSet's
+// members, the same way isOutdatedTagSet reads configuration.metadata.labels.
+func tagSetSharedLabelValue(rel *relationship.RelationshipDefinition, design *pattern.PatternFile) (string, bool) {
+	field, members, ok := tagSetLabelAndMembers(rel)
+	if !ok || design == nil {
+		return "", false
+	}
+	var shared string
+	known := false
+	for _, comp := range design.Components {
+		if comp == nil || !members[comp.ID] {
+			continue
+		}
+		labels, _ := asStringInterfaceMap(configurationForComponentAtPath(tagSetLabelsPath, comp, design))
+		value, hasLabel := labels[field]
+		if !hasLabel {
+			return "", false
+		}
+		valueKey := canonicalSeed(value)
+		if known && valueKey != shared {
+			return "", false
+		}
+		shared, known = valueKey, true
+	}
+	return shared, known
+}
+
 // matchLabelGroup represents a group of components sharing a label field+value.
 type matchLabelGroup struct {
 	Field      string

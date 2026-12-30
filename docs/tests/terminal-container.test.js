@@ -12,13 +12,13 @@ function setup() {
     document.getElementById = () => null;
     const context = {
         document,
-        window: { innerHeight: 500, pageYOffset: 0 },
+        window: Object.assign(new EventTarget(), { innerHeight: 500, pageYOffset: 0 }),
         getComputedStyle: element => ({ width: '300px', height: '100px', visibility: element.visibility }),
     };
     const Terminal = vm.runInNewContext(source + '\nTermynal', context);
     const started = [];
     Terminal.prototype.start = function () { started.push(this.container); };
-    return { Terminal, document, started };
+    return { Terminal, document, window: context.window, started };
 }
 
 function container(top) {
@@ -70,5 +70,21 @@ test('an intersecting CSS-hidden terminal starts only once after becoming visibl
     assert.deepEqual(started, [element]);
     document.dispatchEvent(new Event('scroll'));
     document.body.dispatchEvent(new Event('touchmove'));
+    assert.deepEqual(started, [element]);
+});
+
+test('growing the viewport reveals a terminal without a scroll', () => {
+    const { Terminal, window, started } = setup();
+    const element = container(600);
+    new Terminal(element);
+    assert.deepEqual(started, []);
+
+    window.innerHeight = 550;
+    window.dispatchEvent(new Event('resize'));
+    assert.deepEqual(started, []);
+
+    window.innerHeight = 650;
+    window.dispatchEvent(new Event('resize'));
+    window.dispatchEvent(new Event('resize'));
     assert.deepEqual(started, [element]);
 });

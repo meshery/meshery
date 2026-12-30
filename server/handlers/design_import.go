@@ -29,6 +29,7 @@ import (
 	"github.com/meshery/schemas/models/core"
 	pattern "github.com/meshery/schemas/models/v1beta3/design"
 	"helm.sh/helm/v3/pkg/chart"
+	utilnet "k8s.io/apimachinery/pkg/util/net"
 )
 
 // FileToImport is the internal tuple of bytes + filename that the
@@ -519,6 +520,11 @@ func (h *Handler) DesignFileImportHandler(
 		eventBuilder.ActedUpon(savedDesignID)
 	}
 
+	if helmIncomplete != nil {
+		// The body is the saved design, so a client that does not read the
+		// events, such as mesheryctl, learns about the gap from the header.
+		setWarningHeader(rw.Header(), helmIncompleteWarning)
+	}
 	_, _ = rw.Write(savedDesignByt)
 
 	description := fmt.Sprintf("Imported design '%s' of type '%s'", design.Name, sourceFileType)
@@ -527,13 +533,29 @@ func (h *Handler) DesignFileImportHandler(
 		// The design is saved, but the user would not notice what it lacks.
 		// Only a chart is searched, so importing the saved design again does
 		// not repeat the warning.
-		description += ". Some of the chart's disabled resources may be missing from it."
+		description += ". " + helmIncompleteMessage
 		severity = events.Warning
 		eventBuilder.WithMetadata(map[string]interface{}{"helmDiscoveryError": helmDiscoveryEventReason(helmIncomplete)})
 	}
 	event := eventBuilder.WithSeverity(severity).WithDescription(description).Build()
 	h.persistAndPublish(provider, token, userID, event)
 
+}
+
+const helmIncompleteMessage = "Some of the chart's disabled resources may be missing from it."
+
+// helmIncompleteWarning is sent in a response header, which proxies and access
+// logs may record. It is fixed text on purpose: a Helm error can quote the
+// chart and its values, so the reason stays in the event and the server log.
+const helmIncompleteWarning = helmIncompleteMessage + " Open the import notification in Meshery to see why."
+
+// setWarningHeader adds text as a standard HTTP Warning header, the way the
+// Kubernetes API server sends warnings to kubectl. NewWarningHeader rejects
+// text with line breaks or other control characters.
+func setWarningHeader(header http.Header, text string) {
+	if value, err := utilnet.NewWarningHeader(299, "-", text); err == nil {
+		header.Add("Warning", value)
+	}
 }
 
 // Keep the discovery reason in the event even when the full Helm error is
