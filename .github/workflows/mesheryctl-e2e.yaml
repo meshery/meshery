@@ -419,4 +419,4 @@ jobs:
         run: |
           echo | mesheryctl adapter deploy meshery-istio --namespace istio-system -t "$RUNNER_TEMP/auth.json" ISTIO
           sleep 50
-        shell: '/bin/bash {0}'
+        shell: bash
