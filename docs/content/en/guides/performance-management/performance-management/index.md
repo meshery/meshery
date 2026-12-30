@@ -48,7 +48,7 @@ To run a saved profile again, click the run icon on the profile in **Performance
 
 ### Compare results
 
-Open a profile's results, select two or more runs, and click **Compare selected**. Compare runs with similar settings, for example the same service before and after a configuration change. See [Interpreting Performance Test Results]({{< ref "guides/performance-management/interpreting-performance-test-results/index.md" >}}).
+See how to [compare results across runs]({{< ref "guides/performance-management/interpreting-performance-test-results/index.md#compare-results" >}}).
 
 <a href="images/comparison-table.png"><img alt="Selecting test results to compare" src="images/comparison-table.png" /></a>
 

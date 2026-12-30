@@ -1,6 +1,6 @@
 import React from 'react';
 import { SistentThemeProvider } from '@sistent/sistent';
-import { act, fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const { useGetPerformanceProfileResultsQuery, tableProps } = vi.hoisted(() => ({
@@ -12,39 +12,46 @@ const { useGetPerformanceProfileResultsQuery, tableProps } = vi.hoisted(() => ({
       error: undefined,
     }),
   ),
-  tableProps: { current: null as any, renderShare: false },
+  tableProps: { current: null as any, renderShare: false, renderTable: false },
 }));
 
 vi.mock('@meshery/schemas/mesheryApi', () => ({ useGetPerformanceProfileResultsQuery }));
-vi.mock('@sistent/mui-datatables', () => ({
-  default: (props: any) => {
-    tableProps.current = props;
-    if (tableProps.renderShare) {
-      const column = props.columns.find((col) => col.name === 'Share Results');
-      return props.data.map((row, dataIndex) => (
-        <div key={dataIndex}>
-          {column.options.customBodyRenderLite
-            ? column.options.customBodyRenderLite(dataIndex, dataIndex)
-            : column.options.customBodyRender(null, {
-                rowIndex: dataIndex,
-                rowData: props.columns.map((col) => row[col.name]),
-              })}
-        </div>
-      ));
-    }
-    return <div data-testid="results-table" />;
-  },
-}));
+vi.mock('@sistent/mui-datatables', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@sistent/mui-datatables')>();
+  const Table = actual.default;
+  return {
+    ...actual,
+    default: (props: any) => {
+      tableProps.current = props;
+      if (tableProps.renderTable) return <Table {...props} />;
+      if (tableProps.renderShare) {
+        const column = props.columns.find((col) => col.name === 'Share Results');
+        return props.data.map((row, dataIndex) => (
+          <div key={dataIndex}>
+            {column.options.customBodyRenderLite
+              ? column.options.customBodyRenderLite(dataIndex, dataIndex)
+              : column.options.customBodyRender(null, {
+                  rowIndex: dataIndex,
+                  rowData: props.columns.map((col) => row[col.name]),
+                })}
+          </div>
+        ));
+      }
+      return <div data-testid="results-table" />;
+    },
+  };
+});
 vi.mock('react-redux', () => ({
-  useDispatch: () => vi.fn(),
-  useSelector: (selector: any) =>
-    selector({ ui: { providerCapabilities: {} }, prefTest: { results_selection: {} } }),
+  useDispatch: () => dispatch,
+  useSelector: (selector: any) => selector({ ui: { providerCapabilities: {} } }),
 }));
+const dispatch = vi.fn();
 vi.mock('../../utils/hooks/useNotification', () => ({
   useNotification: () => ({ notify: vi.fn() }),
 }));
-vi.mock('@/store/slices/mesheryUi', () => ({ updateProgressAction: vi.fn() }));
-vi.mock('@/store/slices/prefTest', () => ({ updateResultsSelection: vi.fn() }));
+vi.mock('@/store/slices/mesheryUi', () => ({
+  updateProgressAction: () => ({ type: 'test/progress' }),
+}));
 vi.mock('../shared/Modal/GenericModal', () => ({
   default: ({ open, Content }: { open?: boolean; Content?: React.ReactElement }) =>
     open ? (
@@ -54,9 +61,17 @@ vi.mock('../shared/Modal/GenericModal', () => ({
     ) : null,
 }));
 vi.mock('../MesheryChart', () => ({
-  default: () => <div data-testid="mock-meshery-chart" />,
+  default: ({ data }) => <div data-testid="mock-meshery-chart">{JSON.stringify(data)}</div>,
 }));
-vi.mock('../CustomToolbarSelect', () => ({ default: () => null }));
+vi.mock('../general/MesheryChartDialog', () => ({
+  default: ({ open, content, handleClose }) =>
+    open ? (
+      <div role="dialog">
+        {content}
+        <button onClick={handleClose}>Close comparison</button>
+      </div>
+    ) : null,
+}));
 vi.mock('./NodeDetails', () => ({
   default: () => <div data-testid="mock-node-details" />,
 }));
@@ -91,11 +106,11 @@ function mockResults(page: number, ...metrics: [number | undefined, number | und
   });
 }
 
-function ShareResults() {
+function ShareResults({ endpoint = resultsEndpoint } = {}) {
   return (
     <SistentThemeProvider initialMode="light">
       <div onClick={(event) => event.stopPropagation()}>
-        <MesheryResults endpoint={resultsEndpoint} />
+        <MesheryResults endpoint={endpoint} />
       </div>
     </SistentThemeProvider>
   );
@@ -122,12 +137,41 @@ function expectShareMessage(claim: string) {
   expect(linkedin.searchParams.get('summary')).toContain(`${claim} using @mesheryio`);
 }
 
+function respond(names: string[], totalCount = names.length, runWithoutResults?: string) {
+  useGetPerformanceProfileResultsQuery.mockReturnValue({
+    data: {
+      results: names.map((name) => ({
+        mesheryId: name.toLowerCase(),
+        name,
+        ...(name !== runWithoutResults && { runnerResults: { Labels: name } }),
+      })),
+      pageSize: 10,
+      totalCount,
+    },
+    isFetching: false,
+    isError: false,
+    error: undefined,
+  });
+}
+
+function rowCheckbox(name: string) {
+  return within(screen.getByText(name).closest('tr')!).getByRole('checkbox');
+}
+
+function expectComparison(...names: string[]) {
+  fireEvent.click(screen.getByRole('button', { name: 'compare selected' }));
+  const chart = screen.getByTestId('mock-meshery-chart');
+  expect(JSON.parse(chart.textContent!)).toEqual(names.map((name) => ({ Labels: name })));
+  fireEvent.click(screen.getByRole('button', { name: 'Close comparison' }));
+}
+
 describe('PerformanceResults', () => {
   beforeEach(() => {
     vi.useFakeTimers();
     useGetPerformanceProfileResultsQuery.mockReset();
     tableProps.current = null;
     tableProps.renderShare = false;
+    tableProps.renderTable = false;
   });
 
   afterEach(() => {
@@ -192,6 +236,128 @@ describe('PerformanceResults', () => {
 
     fireEvent.click(await screen.findByRole('button', { name: 'Share' }));
     expectShareMessage(claim);
+  });
+
+  it('resets the range anchor when a sorted response reorders the runs', () => {
+    vi.useRealTimers();
+    tableProps.renderTable = true;
+    respond(['Alpha', 'Beta', 'Gamma', 'Delta']);
+    const { rerender } = render(<ShareResults />);
+    fireEvent.click(rowCheckbox('Alpha'));
+    fireEvent.click(screen.getByText('Name'));
+    fireEvent.click(screen.getByText('Name'));
+    expect(lastQueryArgs().order).toBe('name desc');
+    respond(['Delta', 'Gamma', 'Beta', 'Alpha']);
+    rerender(<ShareResults />);
+
+    expect(rowCheckbox('Alpha')).toBeChecked();
+    expect(rowCheckbox('Delta')).not.toBeChecked();
+    fireEvent.click(rowCheckbox('Gamma'), { shiftKey: true });
+    expect(rowCheckbox('Alpha')).toBeChecked();
+    expect(rowCheckbox('Gamma')).toBeChecked();
+    expect(rowCheckbox('Delta')).not.toBeChecked();
+    expect(rowCheckbox('Beta')).not.toBeChecked();
+
+    fireEvent.click(rowCheckbox('Alpha'), { shiftKey: true });
+    expect(rowCheckbox('Beta')).not.toBeChecked();
+    expect(screen.queryByRole('button', { name: 'compare selected' })).not.toBeInTheDocument();
+
+    fireEvent.click(rowCheckbox('Delta'));
+    fireEvent.click(rowCheckbox('Beta'), { shiftKey: true });
+    expect(rowCheckbox('Delta')).toBeChecked();
+    expect(rowCheckbox('Gamma')).toBeChecked();
+    expect(rowCheckbox('Beta')).toBeChecked();
+    expect(rowCheckbox('Alpha')).not.toBeChecked();
+  });
+
+  it('starts a new range after Deselect All and passes the selected run to Download and Compare', () => {
+    vi.useRealTimers();
+    tableProps.renderTable = true;
+    respond(['Alpha', 'Beta', 'Gamma']);
+    render(<ShareResults />);
+    fireEvent.click(rowCheckbox('Alpha'));
+    fireEvent.click(screen.getByRole('button', { name: 'deselect all' }));
+    fireEvent.click(rowCheckbox('Gamma'), { shiftKey: true });
+    expect(rowCheckbox('Alpha')).not.toBeChecked();
+    expect(rowCheckbox('Beta')).not.toBeChecked();
+    expect(rowCheckbox('Gamma')).toBeChecked();
+    expect(screen.getByRole('link', { name: 'download' })).toHaveAttribute(
+      'href',
+      '/api/perf/profile/result/gamma',
+    );
+    expectComparison('Gamma');
+  });
+
+  it('toggles a full page while keeping an off-page run available for comparison', () => {
+    vi.useRealTimers();
+    tableProps.renderTable = true;
+    const nextPage = Array.from({ length: 10 }, (_, index) => `Run ${index}`);
+    respond(['Alpha', ...nextPage.slice(0, 9)], 20);
+    const { rerender } = render(<ShareResults />);
+    fireEvent.click(rowCheckbox('Alpha'));
+    fireEvent.click(screen.getByTestId('pagination-next'));
+    expect(lastQueryArgs().page).toBe('1');
+    respond(nextPage, 20);
+    rerender(<ShareResults />);
+
+    const headerCheckbox = () => within(screen.getAllByRole('row')[0]).getByRole('checkbox');
+    expect(headerCheckbox()).not.toBeChecked();
+    expect(headerCheckbox()).not.toBePartiallyChecked();
+    expect(screen.getByText('1 run selected')).toBeInTheDocument();
+    fireEvent.click(rowCheckbox('Run 0'));
+    expect(screen.getByText('2 runs selected')).toBeInTheDocument();
+    expect(screen.queryByText('1 row(s) selected')).not.toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: 'download' })).not.toBeInTheDocument();
+    expectComparison('Alpha', 'Run 0');
+    fireEvent.click(rowCheckbox('Run 0'));
+
+    fireEvent.click(headerCheckbox());
+    expect(headerCheckbox()).toBeChecked();
+    for (const name of nextPage) expect(rowCheckbox(name)).toBeChecked();
+    expect(screen.getByText('11 runs selected')).toBeInTheDocument();
+    expectComparison('Alpha', ...nextPage);
+
+    fireEvent.click(headerCheckbox());
+    for (const name of nextPage) expect(rowCheckbox(name)).not.toBeChecked();
+    expect(screen.getByText('1 run selected')).toBeInTheDocument();
+    expectComparison('Alpha');
+    fireEvent.click(screen.getByRole('button', { name: 'deselect all' }));
+    expect(screen.queryByRole('button', { name: 'compare selected' })).not.toBeInTheDocument();
+  });
+
+  it('keeps comparison and deselection within each profile', () => {
+    vi.useRealTimers();
+    tableProps.renderTable = true;
+    respond(['Alpha']);
+    const { rerender } = render(<ShareResults />);
+    fireEvent.click(rowCheckbox('Alpha'));
+    expectComparison('Alpha');
+
+    respond(['Beta']);
+    rerender(<ShareResults endpoint="/api/user/performance/profiles/profile-2/results" />);
+    expect(screen.queryByRole('button', { name: 'compare selected' })).not.toBeInTheDocument();
+    fireEvent.click(rowCheckbox('Beta'));
+    expectComparison('Beta');
+    fireEvent.click(screen.getByRole('button', { name: 'deselect all' }));
+    expect(rowCheckbox('Beta')).not.toBeChecked();
+  });
+
+  it('explains when a selected API run has no load-generator results', () => {
+    vi.useRealTimers();
+    tableProps.renderTable = true;
+    respond(['Alpha', 'Beta'], 2, 'Beta');
+    render(<ShareResults />);
+    fireEvent.click(rowCheckbox('Beta'));
+    expect(screen.getByRole('link', { name: 'download' })).toHaveAttribute(
+      'href',
+      '/api/perf/profile/result/beta',
+    );
+    fireEvent.click(rowCheckbox('Alpha'));
+    fireEvent.click(screen.getByRole('button', { name: 'compare selected' }));
+    expect(screen.getByRole('dialog')).toHaveTextContent(
+      'Select runs with load-generator results to compare.',
+    );
+    expect(screen.queryByTestId('mock-meshery-chart')).not.toBeInTheDocument();
   });
 
   it('goes back to the first page when searching from a later page', () => {
