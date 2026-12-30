@@ -30,8 +30,7 @@ import {
 } from '@sistent/sistent';
 
 import { DefaultTableCell, SortableTableCell } from '../connections/common';
-import { useDispatch, useSelector } from 'react-redux';
-import { isLocalProvider } from '@/utils/provider';
+import { useDispatch } from 'react-redux';
 import { updateProgressAction } from '@/store/slices/mesheryUi';
 import {
   useGetPerformanceProfileResultsQuery,
@@ -531,7 +530,6 @@ function ProfileResults({
   const [tabValue, setTabValue] = useState(0);
   const [activeShare, setActiveShare] = useState<ActiveShare | null>(null);
   const theme = useTheme();
-  const { providerCapabilities } = useSelector((state) => state.ui);
   const dispatch = useDispatch();
   const searchTimeout = useRef();
   const { notify } = useNotification();
@@ -621,8 +619,8 @@ function ProfileResults({
   const options = {
     elevation: elevation,
     filter: false,
-    sort: !isLocalProvider(providerCapabilities),
-    search: !isLocalProvider(providerCapabilities),
+    sort: true,
+    search: true,
     filterType: 'textField',
     responsive: 'standard',
     resizableColumns: true,
@@ -653,9 +651,11 @@ function ProfileResults({
 
     onTableChange: (action, tableState) => {
       const sortInfo = tableState.announceText ? tableState.announceText.split(' : ') : [];
+      const activeColumn =
+        typeof tableState.activeColumn === 'number' ? columns[tableState.activeColumn] : undefined;
       let order = '';
-      if (tableState.activeColumn) {
-        order = `${columns[tableState.activeColumn].name} desc`;
+      if (activeColumn) {
+        order = `${activeColumn.name} desc`;
       }
 
       switch (action) {
@@ -664,6 +664,7 @@ function ProfileResults({
           break;
         case 'changeRowsPerPage':
           setPageSize(tableState.rowsPerPage);
+          setPage(0);
           break;
         case 'search':
           if (searchTimeout.current) {
@@ -679,9 +680,9 @@ function ProfileResults({
           }, 500);
           break;
         case 'sort':
-          if (sortInfo.length === 2) {
-            if (sortInfo[1] === 'ascending') order = `${columns[tableState.activeColumn].name} asc`;
-            else order = `${columns[tableState.activeColumn].name} desc`;
+          if (sortInfo.length === 2 && activeColumn) {
+            if (sortInfo[1] === 'ascending') order = `${activeColumn.name} asc`;
+            else order = `${activeColumn.name} desc`;
           }
 
           if (order !== sortOrder) setSortOrder(order);
