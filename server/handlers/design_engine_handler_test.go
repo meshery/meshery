@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -1150,4 +1151,76 @@ func TestPatternFileHandler_RejectsMalformedPatternFile(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestPatternFileHandler_RejectsOversizedBody(t *testing.T) {
+	log, err := logger.New("design-engine-oversized-test", logger.Options{})
+	if err != nil {
+		t.Fatalf("failed to build a logger: %v", err)
+	}
+
+	systemID := uuid.Must(uuid.NewV4())
+	h := &Handler{log: log, SystemID: &systemID}
+
+	const maxBytes = maxDesignEnginePayloadSize
+
+	// Valid JSON padded inside the patternFile string to exactly the
+	// limit, with the closing brace as the final byte. The decoded
+	// patternFile is malformed YAML, so a body read in full fails
+	// design-format validation with ErrPatternFileCode; a truncated
+	// read would instead fail JSON decoding with ErrDecodingCode.
+	exactLimitPrefix := "{\"patternFile\":\"invalid: ["
+	exactLimitSuffix := "\"}"
+	exactLimitBody := exactLimitPrefix +
+		strings.Repeat("a", maxBytes-len(exactLimitPrefix)-len(exactLimitSuffix)) +
+		exactLimitSuffix
+
+	tests := []struct {
+		name        string
+		body        string
+		wantStatus  int
+		wantErrCode string
+	}{
+		{
+			name:        "body over the limit is rejected with 413",
+			body:        strings.Repeat("a", maxBytes+1),
+			wantStatus:  http.StatusRequestEntityTooLarge,
+			wantErrCode: ErrRequestBodyCode,
+		},
+		{
+			name:        "body at exactly the limit is read in full",
+			body:        exactLimitBody,
+			wantStatus:  http.StatusBadRequest,
+			wantErrCode: ErrPatternFileCode,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			body := tc.body
+			req := httptest.NewRequest(http.MethodPost, "/api/pattern/deploy", strings.NewReader(body))
+			req = req.WithContext(context.WithValue(req.Context(), models.TokenCtxKey, "test-token"))
+			rw := httptest.NewRecorder()
+
+			h.PatternFileHandler(rw, req, &models.Preference{}, &models.User{}, nil)
+
+			if rw.Code != tc.wantStatus {
+				t.Fatalf("status = %d, want %d; body: %s", rw.Code, tc.wantStatus, rw.Body.String())
+			}
+			assertMeshkitErrorBody(t, rw, tc.wantErrCode)
+		})
+	}
+
+	t.Run("body read error returns 400", func(t *testing.T) {
+		req := httptest.NewRequest(http.MethodPost, "/api/pattern/deploy", failingReadCloser{err: errors.New("read failed")})
+		req = req.WithContext(context.WithValue(req.Context(), models.TokenCtxKey, "test-token"))
+		rw := httptest.NewRecorder()
+
+		h.PatternFileHandler(rw, req, &models.Preference{}, &models.User{}, nil)
+
+		if rw.Code != http.StatusBadRequest {
+			t.Fatalf("status = %d, want %d; body: %s", rw.Code, http.StatusBadRequest, rw.Body.String())
+		}
+		assertMeshkitErrorBody(t, rw, ErrRequestBodyCode)
+	})
 }

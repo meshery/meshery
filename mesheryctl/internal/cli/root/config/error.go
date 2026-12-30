@@ -24,9 +24,9 @@ const (
 	ErrReadMesheryConfigCode          = "mesheryctl-1220"
 	ErrDuplicateContextCode           = "mesheryctl-1221"
 	ErrWriteMeshConfigCode            = "mesheryctl-1222"
-	ErrInvalidVersionCode             = "mesheryctl-1307"
-	ErrValidateVersionRequestCode     = "mesheryctl-1308"
-	ErrValidateVersionFailRequestCode = "mesheryctl-1309"
+	ErrInvalidVersionCode             = "mesheryctl-1308"
+	ErrValidateVersionRequestCode     = "mesheryctl-1309"
+	ErrValidateVersionFailRequestCode = "mesheryctl-1310"
 )
 
 func ErrInvalidMeshConfig(err error) error {

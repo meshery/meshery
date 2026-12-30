@@ -352,7 +352,7 @@ func structuredOutputRequested(args []string) bool {
 	if output == nil || !output.Changed {
 		return false
 	}
-	format := output.Value.String()
+	format := strings.TrimSpace(output.Value.String())
 	return strings.EqualFold(format, "json") || strings.EqualFold(format, "yaml")
 }
 

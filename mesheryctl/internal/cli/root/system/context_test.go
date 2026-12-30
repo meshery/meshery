@@ -73,6 +73,11 @@ func TestContextViewCmd(t *testing.T) {
 			ExpectedResponse: "view.golden",
 		},
 		{
+			Name:             "view with current context named through context flag",
+			Args:             []string{"context", "view", "--context", "local"},
+			ExpectedResponse: "view.golden",
+		},
+		{
 			Name:             "view with all flag set",
 			Args:             []string{"context", "view", "--all"},
 			ExpectedResponse: "viewAllExpected.golden",
@@ -357,6 +362,7 @@ func TestContextDeleteCmdNonInteractive(t *testing.T) {
 		wantErr       string
 		wantCurrent   string
 		wantRemaining []string
+		wantLog       string
 	}{
 		{
 			name:          "--yes on current context switches to the only other context",
@@ -391,6 +397,7 @@ func TestContextDeleteCmdNonInteractive(t *testing.T) {
 			name:          "--set on a non-current context keeps the current context",
 			args:          []string{"context", "delete", "local2", "--set", "local3", "-y"},
 			extraContext:  true,
+			wantLog:       "--set local3 was ignored: it only applies when deleting the current context",
 			wantCurrent:   "local",
 			wantRemaining: []string{"local", "local3"},
 		},
@@ -452,6 +459,11 @@ func TestContextDeleteCmdNonInteractive(t *testing.T) {
 			if err := saved.ReadInConfig(); err != nil {
 				t.Fatal(err)
 			}
+			if tt.wantLog != "" {
+				assert.Contains(t, buf.String(), tt.wantLog)
+			} else {
+				assert.NotContains(t, buf.String(), "was ignored")
+			}
 			assert.Equal(t, tt.wantCurrent, saved.GetString("current-context"))
 			for _, name := range tt.wantRemaining {
 				assert.True(t, saved.IsSet("contexts."+name), "context %q should remain", name)
@@ -497,6 +509,24 @@ func TestContextCreateCmd(t *testing.T) {
 				Args:           []string{"context", "create", "local1", "local2"},
 				ExpectError:    true,
 				ExpectedError:  utils.ErrInvalidArgument(fmt.Errorf("%s\n%s", errArgMsg, contextCreateUsageMsg)),
+				IsOutputGolden: false,
+			},
+		},
+		{
+			CmdTestInput: utils.CmdTestInput{
+				Name:           "given an empty context name when system context create then throw error",
+				Args:           []string{"context", "create", ""},
+				ExpectError:    true,
+				ExpectedError:  utils.ErrInvalidArgument(fmt.Errorf("context name cannot be blank\n%s", contextCreateUsageMsg)),
+				IsOutputGolden: false,
+			},
+		},
+		{
+			CmdTestInput: utils.CmdTestInput{
+				Name:           "given a whitespace-only context name when system context create then throw error",
+				Args:           []string{"context", "create", "   "},
+				ExpectError:    true,
+				ExpectedError:  utils.ErrInvalidArgument(fmt.Errorf("context name cannot be blank\n%s", contextCreateUsageMsg)),
 				IsOutputGolden: false,
 			},
 		},

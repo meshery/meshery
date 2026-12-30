@@ -3,7 +3,7 @@
   "id": "00000000-0000-0000-0000-000000000000",
   "kind": "edge",
   "metadata": {
-    "description": "Documents which Issuer or ClusterIssuer provisions an Ingress's certificate through the cert-manager ingress-shim annotations: a ClusterIssuer is named by metadata.annotations['cert-manager.io/cluster-issuer'], an Issuer by metadata.annotations['cert-manager.io/issuer']. The annotation value is set manually today, because the current patch engine mis-splits dotted annotation keys when writing (meshery/meshkit#1097, fix meshery/meshkit#1098). Automatic patching returns once that fix ships in a meshkit release consumed by Meshery.",
+    "description": "An Ingress names the Issuer or ClusterIssuer that provisions its certificate through the cert-manager ingress-shim annotations. Drawing an edge from a ClusterIssuer writes that issuer's name into metadata.annotations['cert-manager.io/cluster-issuer']; drawing an edge from an Issuer writes it into metadata.annotations['cert-manager.io/issuer'].",
     "isAnnotation": false,
     "styles": {
       "primaryColor": "",
@@ -42,7 +42,14 @@
               },
               "version": ""
             },
-            "patch": null
+            "patch": {
+              "mutatorRef": [
+                [
+                  "displayName"
+                ]
+              ],
+              "patchStrategy": "replace"
+            }
           }
         ],
         "to": [
@@ -60,7 +67,17 @@
               },
               "version": ""
             },
-            "patch": null
+            "patch": {
+              "mutatedRef": [
+                [
+                  "configuration",
+                  "metadata",
+                  "annotations",
+                  "cert-manager.io/cluster-issuer"
+                ]
+              ],
+              "patchStrategy": "replace"
+            }
           }
         ]
       },
@@ -86,7 +103,14 @@
               },
               "version": ""
             },
-            "patch": null
+            "patch": {
+              "mutatorRef": [
+                [
+                  "displayName"
+                ]
+              ],
+              "patchStrategy": "replace"
+            }
           }
         ],
         "to": [
@@ -104,7 +128,17 @@
               },
               "version": ""
             },
-            "patch": null
+            "patch": {
+              "mutatedRef": [
+                [
+                  "configuration",
+                  "metadata",
+                  "annotations",
+                  "cert-manager.io/issuer"
+                ]
+              ],
+              "patchStrategy": "replace"
+            }
           }
         ]
       },

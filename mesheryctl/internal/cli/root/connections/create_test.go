@@ -8,10 +8,9 @@ import (
 
 // TestConnectionIDForContext exercises the connection-id resolution that backs
 // the `connection create` -> `connection view`/`connection delete` handoff. The
-// id must be resolved by an EXACT context-name match; a multi-context kubeconfig
-// registers every context in one response, so an arbitrary fallback could return
-// a different context's id than the one the user selected (the "arbitrary
-// conn-id" review fix). When the server does not echo the requested context the
+// id must be resolved by an EXACT context-name match; the response may list
+// other contexts, so an arbitrary fallback could return a different context's
+// id than the one the user selected (the "arbitrary conn-id" review fix). When the server does not echo the requested context the
 // function must return "" rather than guess.
 func TestConnectionIDForContext(t *testing.T) {
 	const (
@@ -193,7 +192,7 @@ func TestRegisterEKSContext(t *testing.T) {
 	tests := []struct {
 		name         string
 		requested    string
-		contexts     []string
+		contexts     []kubeconfigContext
 		connectionID string
 		wantError    string
 		wantRegister bool
@@ -201,14 +200,14 @@ func TestRegisterEKSContext(t *testing.T) {
 		{
 			name:         "requested context registered",
 			requested:    requested,
-			contexts:     []string{"unrelated", requested},
+			contexts:     []kubeconfigContext{{ID: "id-unrelated", Name: "unrelated"}, {ID: "id-requested", Name: requested}},
 			connectionID: "connection-123",
 			wantRegister: true,
 		},
 		{
 			name:      "requested context skipped",
 			requested: requested,
-			contexts:  []string{"unrelated"},
+			contexts:  []kubeconfigContext{{ID: "id-unrelated", Name: "unrelated"}},
 			wantError: "not available",
 		},
 		{
@@ -219,7 +218,7 @@ func TestRegisterEKSContext(t *testing.T) {
 		{
 			name:         "registration not confirmed",
 			requested:    requested,
-			contexts:     []string{requested},
+			contexts:     []kubeconfigContext{{ID: "id-requested", Name: requested}},
 			wantRegister: true,
 			wantError:    "did not confirm registration",
 		},
@@ -233,15 +232,15 @@ func TestRegisterEKSContext(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			registered := false
 
-			discover := func(string) ([]string, error) {
+			discover := func(string) ([]kubeconfigContext, error) {
 				return tt.contexts, nil
 			}
 
-			register := func(_, context string) (string, error) {
+			register := func(_ string, context kubeconfigContext) (string, error) {
 				registered = true
 
-				if context != requested {
-					t.Fatalf("unexpected registered context: %q", context)
+				if context != (kubeconfigContext{ID: "id-requested", Name: requested}) {
+					t.Fatalf("unexpected registered context: %+v", context)
 				}
 
 				return tt.connectionID, nil
