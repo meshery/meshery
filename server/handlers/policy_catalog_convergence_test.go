@@ -21,36 +21,26 @@ import (
 )
 
 // knownUnsettledCatalogDesigns lists the catalog designs, by catalog ID, that are
-// still changing when EvaluateDesign reaches its depth limit, with the reason
-// found in meshery#25697. Remove a design once a fix lets it settle.
+// still changing when EvaluateDesign reaches its depth limit, with the reason. See
+// meshery#25697. Remove a design once a fix lets it settle.
 var knownUnsettledCatalogDesigns = map[string]string{
-	// RBAC binding and reference relationships rename Roles and bindings back and forth.
-	"2fdf5dcb-a3c0-4c2c-a64f-a3943ac87d5f": "All relationships: RBAC rename",
-	"479108bc-c07d-4a25-aa02-40d63451f10b": "All relationships: RBAC rename",
-	"7b717cb2-24a1-4f4a-976e-ef1c9a982696": "All relationships: RBAC rename",
-	"4213db96-87ad-4829-9553-d3c6fdaa9206": "Azure Service Operator: RBAC rename",
-	"df959bcd-09c8-40b1-bf58-47ad6be30cd7": "EC2-CONTROLLER: RBAC rename",
-	"8f7e1431-3885-4ebf-9ef7-d2ec64bd4eb5": "EC2-CONTROLLER-DESIGN: RBAC rename",
-	"e958fd44-4a43-4096-9cd5-ef1e9204996f": "KEDA Setup: RBAC rename",
-	"b304db7a-0d0d-4a4b-8e1d-cf6d578229d7": "Meshery Ingress TLS with cert-manager: RBAC rename",
-	"f176d529-767d-485b-a68d-79db3f6e8dd2": "Multi tenancy Virtual Cluster: RBAC rename",
-	"bef1a2a2-9ae0-4d43-a277-13e8acd8149d": "Rajshree: RBAC rename",
-	"a674263f-2e62-49e5-a986-2585b13c6591": "Understanding Relationships: RBAC rename",
-	"f4328c69-513c-4fa9-af37-27a2f1475cdf": "Understanding Relationships: RBAC rename",
-	"41c80476-8147-4e7e-adaa-1da35c1103a4": "cert-manager-v1.18.2.tgz: RBAC rename",
-	"dc027e0a-ae6c-4d44-9d48-76d41322902a": "datadog-3.127.1.tgz: RBAC rename",
-	"e81a4aaa-fda4-4840-88ef-5d4a6a831553": "datadog-3.127.1.tgz: RBAC rename",
-	"736a8f97-c3f8-4481-888a-1eff27414caa": "node-feature-discovery: RBAC rename",
-	"33307744-8085-4f09-9dda-28666c6bb8c1": "rabbitmq-cluster-operator: RBAC rename",
+	// Relationships write different values to the same field, so the value alternates.
+	"2fdf5dcb-a3c0-4c2c-a64f-a3943ac87d5f": "All relationships: several Roles for the roleRef of one RoleBinding",
+	"479108bc-c07d-4a25-aa02-40d63451f10b": "All relationships: several Roles for the roleRef of one RoleBinding",
+	"7b717cb2-24a1-4f4a-976e-ef1c9a982696": "All relationships: several Roles for the roleRef of one RoleBinding",
+	"df959bcd-09c8-40b1-bf58-47ad6be30cd7": "EC2-CONTROLLER: several Roles for the roleRef of one RoleBinding",
+	"8f7e1431-3885-4ebf-9ef7-d2ec64bd4eb5": "EC2-CONTROLLER-DESIGN: several Roles for the roleRef of one RoleBinding",
+	"bef1a2a2-9ae0-4d43-a277-13e8acd8149d": "Rajshree: several Roles for the roleRef of one RoleBinding",
+	"a674263f-2e62-49e5-a986-2585b13c6591": "Understanding Relationships: several Roles for the roleRef of one RoleBinding",
+	"f4328c69-513c-4fa9-af37-27a2f1475cdf": "Understanding Relationships: several Roles for the roleRef of one RoleBinding",
+	"33307744-8085-4f09-9dda-28666c6bb8c1": "rabbitmq-cluster-operator: two Roles for the roleRef of one RoleBinding",
+	"c266e87c-48c4-48f7-9b01-b26de6c5c6ed": "TierGate API Gateway Architecture: a Service's targetPort and protocol for one containerPort",
+	"aaeda8bd-2133-4e52-bc3f-5014babb23a1": "LoxiLB Multi-Cloud VPN & Connectivity: two Namespaces for one StorageAccount",
+	"7464feb1-450a-47d8-b03c-4318a4b62589": "treafik-enterprise-architecture.yaml: two Services for the matchLabels and containerPort of one Deployment",
 
 	// Only 100 identified relationships are approved per policy per pass, so alias
 	// Containers are added and deleted on alternate passes.
 	"bbd15978-2924-48be-bac2-cdfc5331bfb2": "Bank of Anthos: approval limit",
-
-	// Configuration alternates between two values; cause not found yet.
-	"c266e87c-48c4-48f7-9b01-b26de6c5c6ed": "TierGate API Gateway Architecture: containerPort alternates with \"TCP\"",
-	"aaeda8bd-2133-4e52-bc3f-5014babb23a1": "LoxiLB Multi-Cloud VPN & Connectivity: StorageAccount namespace alternates",
-	"7464feb1-450a-47d8-b03c-4318a4b62589": "treafik-enterprise-architecture.yaml: matchLabels and containerPort alternate",
 }
 
 type depthLimitRecorder struct {
