@@ -1,29 +1,28 @@
-import { useEffect } from 'react';
+import { useEffect, useRef } from 'react';
 import { OVERVIEW, MODELS, GRAFANA, PROMETHEUS, REGISTRY } from '../../constants/navigator';
 import { useRouter } from 'next/router';
-import { useRef } from 'react';
 
 export const useMeshModelComponentRouter = () => {
   const router = useRouter();
-  const routerRef = useRef(router);
-  const { query, pathname } = router;
+  const { query } = router;
   const shouldRedirectToModels = query.settingsCategory === REGISTRY && !query.tab;
+  const hasRedirectedForMissingTab = useRef(false);
 
   useEffect(() => {
-    routerRef.current = router;
-  });
-
-  useEffect(() => {
-    if (!shouldRedirectToModels) return;
-    const currentRouter = routerRef.current;
-    currentRouter.push({
-      pathname: currentRouter.pathname,
+    if (!shouldRedirectToModels) {
+      hasRedirectedForMissingTab.current = false;
+      return;
+    }
+    if (hasRedirectedForMissingTab.current) return;
+    hasRedirectedForMissingTab.current = true;
+    router.push({
+      pathname: router.pathname,
       query: {
-        ...currentRouter.query,
+        ...router.query,
         tab: MODELS,
       },
     });
-  }, [shouldRedirectToModels, pathname]);
+  }, [router, shouldRedirectToModels]);
 
   const searchQuery = query.searchText || null;
   const selectedTab = query.tab === GRAFANA || query.tab === PROMETHEUS ? OVERVIEW : query.tab;

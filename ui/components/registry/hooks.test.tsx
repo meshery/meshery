@@ -113,7 +113,7 @@ describe('useMeshModelComponentRouter', () => {
       </React.StrictMode>,
     );
 
-    expect(callPhases.length).toBeGreaterThan(0);
+    expect(callPhases).toEqual(['post-commit']);
     expect(callPhases.every((phase) => phase === 'post-commit')).toBe(true);
     expect(routerState.push).toHaveBeenCalledWith({
       pathname: '/registry',
@@ -151,7 +151,7 @@ describe('useMeshModelComponentRouter', () => {
     expect(routerState.push).toHaveBeenCalledTimes(1);
   });
 
-  it('redirects when tab is initially present and later removed', () => {
+  it('redirects once each time a previously present tab is removed', () => {
     routerState.query = { settingsCategory: 'Registry', tab: 'Components' };
     const { rerender } = renderHook(() => useMeshModelComponentRouter());
 
@@ -165,6 +165,13 @@ describe('useMeshModelComponentRouter', () => {
       pathname: '/registry',
       query: { settingsCategory: 'Registry', tab: 'Models' },
     });
+
+    routerState.query = { settingsCategory: 'Registry', tab: 'Components' };
+    rerender();
+    routerState.query = { settingsCategory: 'Registry' };
+    rerender();
+
+    expect(routerState.push).toHaveBeenCalledTimes(2);
   });
 });
 
