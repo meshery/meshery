@@ -772,3 +772,55 @@ func TestFindAdapterIndex(t *testing.T) {
 		})
 	}
 }
+
+func TestParseDeleteOp(t *testing.T) {
+	tests := []struct {
+		value   string
+		want    bool
+		wantErr bool
+	}{
+		{"", false, false},
+		{"false", false, false},
+		{"0", false, false},
+		{"off", false, false},
+		{"on", true, false},
+		{"true", true, false},
+		{"1", true, false},
+		{"banana", false, true},
+		{"flase", false, true},
+	}
+	for _, tt := range tests {
+		got, err := parseDeleteOp(tt.value)
+		if tt.wantErr {
+			if err == nil {
+				t.Errorf("parseDeleteOp(%q): expected error, got %v", tt.value, got)
+			}
+			continue
+		}
+		if err != nil {
+			t.Errorf("parseDeleteOp(%q): unexpected error %v", tt.value, err)
+		}
+		if got != tt.want {
+			t.Errorf("parseDeleteOp(%q) = %v, want %v", tt.value, got, tt.want)
+		}
+	}
+}
+
+func TestMeshOpsHandlerRejectsInvalidDeleteOp(t *testing.T) {
+	log, err := logger.New("test", logger.Options{})
+	if err != nil {
+		t.Fatalf("failed to create logger: %v", err)
+	}
+	h := &Handler{log: log}
+	form := url.Values{}
+	form.Set("adapter", "meshery-istio:10000")
+	form.Set("query", "test-op")
+	form.Set("deleteOp", "banana")
+	req := httptest.NewRequest(http.MethodPost, "/api/system/adapter/operation", strings.NewReader(form.Encode()))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	rec := httptest.NewRecorder()
+	h.MeshOpsHandler(rec, req, &models.Preference{}, &models.User{}, &models.DefaultLocalProvider{})
+	if rec.Code != http.StatusBadRequest {
+		t.Errorf("expected HTTP %d for invalid deleteOp, got %d", http.StatusBadRequest, rec.Code)
+	}
+}
