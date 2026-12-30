@@ -21,7 +21,12 @@ describe('performance-handlers: URL validation state', () => {
   const setDisableTest = vi.fn();
   const setUrlError = vi.fn();
 
-  const buildHandler = (additionalOptions = '', url = '', getUrl?: () => string) =>
+  const buildHandler = (
+    additionalOptions = '',
+    url = '',
+    getUrl?: () => string,
+    additionalOptionsRevision?: { current: number },
+  ) =>
     createPerformanceFormChangeHandler({
       setProfileName,
       setMeshName,
@@ -41,6 +46,7 @@ describe('performance-handlers: URL validation state', () => {
       url,
       getUrl,
       additionalOptions,
+      additionalOptionsRevision,
     });
 
   beforeEach(() => {
@@ -200,6 +206,67 @@ describe('performance-handlers: URL validation state', () => {
 
     expect(setUrlError).toHaveBeenCalledWith(false);
     expect(setDisableTest).toHaveBeenCalledWith(true);
+  });
+
+  describe('overlapping additional options changes', () => {
+    const startRead = (revision: { current: number }) => {
+      let finish!: (content: string) => void;
+      class PendingFileReader {
+        onload?: (event: { target: { result: string } }) => void;
+
+        readAsText() {
+          finish = (content) => this.onload?.({ target: { result: content } });
+        }
+      }
+      vi.stubGlobal('FileReader', PendingFileReader);
+      try {
+        buildHandler('', 'https://example.com', undefined, revision)('additional_options')({
+          target: { type: 'file', files: [{ name: 'options.json' }] },
+        });
+        return finish;
+      } finally {
+        vi.unstubAllGlobals();
+      }
+    };
+
+    it('keeps the last selected file when an earlier read finishes late', () => {
+      const revision = { current: 0 };
+      const first = startRead(revision);
+      const second = startRead(revision);
+      second('{"requestPerSecond":20}');
+      first('{"requestPerSecond":5}');
+
+      expect(setAdditionalOptions.mock.calls).toEqual([['{"requestPerSecond":20}']]);
+      expect(setJsonError.mock.calls).toEqual([[false]]);
+      expect(setDisableTest.mock.calls).toEqual([[false]]);
+    });
+
+    it('keeps a newer invalid edit and its validation state across renders', () => {
+      const revision = { current: 0 };
+      const finish = startRead(revision);
+      buildHandler('', 'https://example.com', undefined, revision)('additional_options')({
+        target: { value: '{' },
+      });
+      finish('{"requestPerSecond":5}');
+
+      expect(setAdditionalOptions.mock.calls).toEqual([['{']]);
+      expect(setJsonError.mock.calls).toEqual([[true]]);
+      expect(setDisableTest.mock.calls).toEqual([[true]]);
+    });
+
+    it('ignores an older malformed file while the latest read is still pending', () => {
+      const revision = { current: 0 };
+      const first = startRead(revision);
+      const second = startRead(revision);
+      first('{');
+      expect(setAdditionalOptions).not.toHaveBeenCalled();
+      expect(setJsonError).not.toHaveBeenCalled();
+      expect(setDisableTest).not.toHaveBeenCalled();
+      second('');
+      expect(setAdditionalOptions).toHaveBeenCalledWith('');
+      expect(setJsonError).toHaveBeenCalledWith(false);
+      expect(setDisableTest).toHaveBeenCalledWith(false);
+    });
   });
 
   it('uses the current URL when an empty-file upload completes after URL changes', () => {

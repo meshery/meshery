@@ -25,6 +25,7 @@ export interface PerformanceFormSetters {
   url: string;
   getUrl?: () => string;
   additionalOptions: string;
+  additionalOptionsRevision?: { current: number };
 }
 
 export const shouldDisablePerformanceTest = (url: string, additionalOptions: unknown) => {
@@ -64,6 +65,7 @@ export const createPerformanceFormChangeHandler = (setters: PerformanceFormSette
     url,
     getUrl,
     additionalOptions,
+    additionalOptionsRevision = { current: 0 },
   } = setters;
   let currentUrl = url;
   const getCurrentUrl = () => (getUrl ? getUrl() : currentUrl);
@@ -114,8 +116,11 @@ export const createPerformanceFormChangeHandler = (setters: PerformanceFormSette
         // Handle file upload
         const file = event.target.files?.[0];
         if (file) {
+          const revision = ++additionalOptionsRevision.current;
           const reader = new FileReader();
           reader.onload = (uploadEvent: any) => {
+            if (revision !== additionalOptionsRevision.current) return;
+
             try {
               const fileContent = uploadEvent?.target?.result ?? '';
               // Validate JSON (empty file means no options, matching typed input)
@@ -133,6 +138,7 @@ export const createPerformanceFormChangeHandler = (setters: PerformanceFormSette
         }
       } else {
         // Handle text input
+        additionalOptionsRevision.current += 1;
         try {
           // empty text input exception
           if (value !== '') JSON.parse(value);

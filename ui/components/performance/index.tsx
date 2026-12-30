@@ -94,6 +94,8 @@ const MesheryPerformanceComponent_ = (props) => {
   const runResultsRef = useRef<any[]>([]);
   const latestUrlRef = useRef(urlState);
   latestUrlRef.current = urlState;
+  // Share the revision across renders so older reads cannot replace newer edits.
+  const additionalOptionsRevision = useRef(0);
   const [testUUIDState, setTestUUID] = useState(generateUUID());
   const [selectedMeshState, setSelectedMesh] = useState('');
   const [metadataState, setMetadata] = useState({
@@ -146,6 +148,7 @@ const MesheryPerformanceComponent_ = (props) => {
     url: urlState,
     getUrl: () => latestUrlRef.current,
     additionalOptions: additionalOptionsState,
+    additionalOptionsRevision,
   });
 
   const handleDurationChange = (event, newValue) => {
@@ -213,6 +216,7 @@ const MesheryPerformanceComponent_ = (props) => {
     setTError('');
     setProfileName('');
     setLoadGenerator('');
+    additionalOptionsRevision.current += 1;
     setAdditionalOptions('');
     setUrl('');
     setMeshName('');
