@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"strings"
 	"sync"
@@ -17,6 +18,7 @@ import (
 	"github.com/meshery/meshery/server/models/telemetry"
 	"github.com/meshery/meshkit/logger"
 	"github.com/prometheus/common/model"
+	"golang.org/x/net/idna"
 )
 
 // defaultTimeout bounds every outbound call to Prometheus so a slow or
@@ -61,10 +63,10 @@ func New(baseURL, secret string, log logger.Handler) *Client {
 
 func normalizeBaseURL(raw string) (string, error) {
 	u, err := url.Parse(strings.TrimSpace(raw))
-	if err != nil || u.Host == "" || (u.Scheme != "http" && u.Scheme != "https") {
-		return "", errors.New("prometheus: expected an absolute HTTP or HTTPS base URL")
+	if err != nil {
+		return "", errors.New("prometheus: invalid base URL")
 	}
-	if u.RawQuery != "" || u.ForceQuery || u.Fragment != "" {
+	if u.RawQuery != "" || u.ForceQuery || strings.Contains(raw, "#") {
 		return "", errors.New("prometheus: configure a base URL without a query string or fragment")
 	}
 	return strings.TrimRight(u.String(), "/"), nil
@@ -100,6 +102,14 @@ func (e *apiError) Error() string {
 
 func (e *apiError) Unwrap() error { return e.Cause }
 
+type queryFallbackError struct{ cause error }
+
+func (e *queryFallbackError) Error() string {
+	return fmt.Sprintf("prometheus: retry after HTTP 414 (URI Too Long) failed: %s", e.cause)
+}
+
+func (e *queryFallbackError) Unwrap() error { return e.cause }
+
 // StatusCode returns the HTTP status carried by a Prometheus API error, or 0 when
 // err is not one. It lets callers classify failures without depending on the
 // unexported error type.
@@ -126,15 +136,58 @@ func QueryError(err error) error {
 	if json.Unmarshal([]byte(apiErr.Body), &resp) != nil || resp.Status != "error" || resp.ErrorType == "" || resp.Error == "" {
 		return nil
 	}
-	return errors.New(resp.Error)
+	message := errors.New(resp.Error)
+	var fallback *queryFallbackError
+	if errors.As(err, &fallback) {
+		return &queryFallbackError{cause: message}
+	}
+	return message
+}
+
+func redirectHost(u *url.URL) (string, error) {
+	host := u.Hostname()
+	if ip, err := netip.ParseAddr(host); err == nil {
+		return ip.String(), nil
+	}
+	if strings.IndexFunc(host, func(r rune) bool { return r > 127 }) < 0 {
+		return strings.ToLower(host), nil
+	}
+	return idna.Lookup.ToASCII(host)
+}
+
+func redirectPort(u *url.URL) (port, defaultPort string) {
+	defaultPort = "80"
+	if u.Scheme == "https" {
+		defaultPort = "443"
+	}
+	port = u.Port()
+	if port == "" {
+		return defaultPort, defaultPort
+	}
+	return strings.TrimLeft(port, "0"), defaultPort
 }
 
 // Only replay the form when the redirect preserves POST and its destination
 // authority. Allow HTTP to HTTPS upgrades, but never downgrade a later hop.
 func followFormRedirect(req *http.Request, via []*http.Request) error {
-	if len(via) >= 10 || req.Method != http.MethodPost || !strings.EqualFold(req.URL.Host, via[0].URL.Host) ||
-		req.URL.User != nil || (req.URL.Scheme != "https" && req.URL.Scheme != via[len(via)-1].URL.Scheme) {
+	if len(via) >= 10 || req.Method != http.MethodPost || req.URL.User != nil {
 		return http.ErrUseLastResponse
+	}
+	previous := via[len(via)-1].URL
+	upgrade := previous.Scheme == "http" && req.URL.Scheme == "https"
+	if req.URL.Scheme != previous.Scheme && !upgrade {
+		return http.ErrUseLastResponse
+	}
+	fromHost, fromErr := redirectHost(previous)
+	toHost, toErr := redirectHost(req.URL)
+	fromPort, fromDefault := redirectPort(previous)
+	toPort, toDefault := redirectPort(req.URL)
+	if fromErr != nil || toErr != nil || toHost == "" || fromHost != toHost ||
+		(fromPort != toPort && !(upgrade && fromPort == fromDefault && toPort == toDefault)) {
+		return http.ErrUseLastResponse
+	}
+	if authorization := via[0].Header.Get("Authorization"); authorization != "" {
+		req.Header.Set("Authorization", authorization)
 	}
 	return nil
 }
@@ -185,29 +238,25 @@ func (c *Client) do(ctx context.Context, method, path string, query url.Values) 
 		_ = resp.Body.Close()
 		body, retryErr := c.do(ctx, http.MethodPost, path, query)
 		if retryErr != nil {
-			return nil, fmt.Errorf("prometheus: retry after HTTP 414 (URI Too Long) failed: %w", retryErr)
+			return nil, &queryFallbackError{cause: retryErr}
 		}
 		return body, nil
 	}
 	defer func() { _ = resp.Body.Close() }()
 
 	body, err := telemetry.ReadBody(resp.Body)
-	if errors.Is(err, ErrResponseTooLarge) {
-		if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-			return nil, &apiError{StatusCode: resp.StatusCode, Method: method, Path: path, Body: ErrResponseTooLarge.Error(), Cause: ErrResponseTooLarge}
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		message := strings.TrimSpace(string(body))
+		if err != nil {
+			message = err.Error()
 		}
+		return nil, &apiError{StatusCode: resp.StatusCode, Method: method, Path: path, Body: message, Cause: err}
+	}
+	if errors.Is(err, ErrResponseTooLarge) {
 		return nil, fmt.Errorf("prometheus: %w from %s; reduce the query time range or number of series", ErrResponseTooLarge, path)
 	}
 	if err != nil {
 		return nil, fmt.Errorf("prometheus: read response from %s: %w", path, err)
-	}
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return nil, &apiError{
-			StatusCode: resp.StatusCode,
-			Method:     method,
-			Path:       path,
-			Body:       strings.TrimSpace(string(body)),
-		}
 	}
 	return body, nil
 }

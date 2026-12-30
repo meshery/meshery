@@ -127,10 +127,11 @@ these queries, HTTP 414 (URI Too Long) from Prometheus or its reverse proxy
 triggers one retry with the same parameters in a URL-encoded `POST` body. Each
 query has up to 30 seconds for both attempts combined. The retry gets only the
 time left after the initial `GET`. The `GET` keeps its usual redirect handling.
-The fallback follows 307 and 308 redirects on the same host and port, including
-HTTP-to-HTTPS upgrades. It stops at a different host or port, an HTTPS downgrade,
-or a redirect that changes the method. Configure the connection URL with the
-Prometheus base path and omit query strings and fragments.
+The fallback follows 307 and 308 redirects on the same host and port. An
+HTTP-to-HTTPS upgrade can also switch from the default HTTP port to the default
+HTTPS port on that host. It stops at an HTTPS downgrade or a redirect that
+changes the method. Configure the connection URL with the Prometheus base path
+and omit query strings and fragments.
 
 Each response from Prometheus is limited to 16 MiB. Larger responses return an
 explicit error instead of partial JSON. If a query exceeds this limit, shorten

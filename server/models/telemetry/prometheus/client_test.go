@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
@@ -520,9 +521,12 @@ func TestQueryFallbackSharesDeadline(t *testing.T) {
 
 func TestQueryRangeSameHostRedirect(t *testing.T) {
 	const query = `up{job="a+b&c"}`
+	var mu sync.Mutex
 	var attempts []string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
 		attempts = append(attempts, r.Method+" "+r.URL.Path)
+		mu.Unlock()
 		if r.URL.Path == "/prom/api/v1/query_range" {
 			u := *r.URL
 			u.Path += "/"
@@ -544,6 +548,8 @@ func TestQueryRangeSameHostRedirect(t *testing.T) {
 		t.Fatalf("got %q, %v", body, err)
 	}
 	want := []string{"GET /prom/api/v1/query_range", "GET /prom/api/v1/query_range/", "POST /prom/api/v1/query_range", "POST /prom/api/v1/query_range/"}
+	mu.Lock()
+	defer mu.Unlock()
 	if !reflect.DeepEqual(attempts, want) {
 		t.Fatalf("attempts = %v, want %v", attempts, want)
 	}
@@ -552,7 +558,7 @@ func TestQueryRangeSameHostRedirect(t *testing.T) {
 func TestQueryRejectsBaseURLQueryAndFragment(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { t.Error("invalid base URL sent a request") }))
 	defer srv.Close()
-	for _, suffix := range []string{"/prom?tenant=x", "/prom#section", "/prom?"} {
+	for _, suffix := range []string{"/prom?tenant=x", "/prom#section", "/prom?", "/prom#"} {
 		client := New(srv.URL+suffix, "token", nil)
 		if _, err := client.Query(context.Background(), "up", ""); err == nil || !strings.Contains(err.Error(), "base URL") {
 			t.Errorf("instant query with %q: %v", suffix, err)
@@ -560,6 +566,79 @@ func TestQueryRejectsBaseURLQueryAndFragment(t *testing.T) {
 		if _, err := client.QueryRange(context.Background(), "up", "0", "1", "1"); err == nil || !strings.Contains(err.Error(), "base URL") {
 			t.Errorf("range query with %q: %v", suffix, err)
 		}
+	}
+}
+
+func TestQueryFallbackRedirectDestination(t *testing.T) {
+	for _, tc := range []struct {
+		name, base, location string
+		follow               bool
+	}{
+		{"hostname case", "https://METRICS.example", "https://metrics.example/query", true},
+		{"default HTTPS port", "https://metrics.example:443", "https://metrics.example/query", true},
+		{"default HTTP port", "http://metrics.example", "http://metrics.example:80/query", true},
+		{"TLS upgrade", "http://metrics.example", "https://metrics.example/query", true},
+		{"TLS downgrade", "https://metrics.example", "http://metrics.example/query", false},
+		{"different DNS labels", "https://σ.example", "https://ς.example/query", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			client := New(tc.base, "token", nil)
+			client.httpClient.Transport = roundTripFunc(func(r *http.Request) (*http.Response, error) {
+				if r.Method == http.MethodGet {
+					return &http.Response{StatusCode: http.StatusRequestURITooLong, Body: http.NoBody}, nil
+				}
+				if r.URL.Path == "/api/v1/query" {
+					return &http.Response{StatusCode: http.StatusPermanentRedirect, Header: http.Header{"Location": {tc.location}}, Body: http.NoBody}, nil
+				}
+				if r.Method != http.MethodPost || r.PostFormValue("query") != "up" || r.Header.Get("Authorization") != "Bearer token" {
+					t.Error("redirected request lost its POST method, form, or authorization")
+				}
+				return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader("ok"))}, nil
+			})
+			body, err := client.Query(context.Background(), "up", "")
+			if tc.follow {
+				if err != nil || string(body) != "ok" {
+					t.Fatalf("redirect should succeed, got %q, %v", body, err)
+				}
+			} else if StatusCode(err) != http.StatusPermanentRedirect {
+				t.Fatalf("redirect should stop at HTTP 308, got %q, %v", body, err)
+			}
+		})
+	}
+}
+
+func TestQueryFallbackFailureClassification(t *testing.T) {
+	for _, status := range []int{http.StatusUnauthorized, http.StatusForbidden, http.StatusBadRequest, http.StatusUnprocessableEntity} {
+		t.Run(strconv.Itoa(status), func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path != "/prom#etheus/api/v1/query" {
+					t.Errorf("escaped base path was lost: %q", r.URL.Path)
+				}
+				if r.Method == http.MethodGet {
+					w.WriteHeader(http.StatusRequestURITooLong)
+					return
+				}
+				if status == http.StatusUnauthorized || status == http.StatusForbidden {
+					w.Header().Set("Content-Length", "128")
+					w.WriteHeader(status)
+					return
+				}
+				w.WriteHeader(status)
+				_, _ = w.Write([]byte(`{"status":"error","errorType":"bad_data","error":"invalid expression"}`))
+			}))
+			defer srv.Close()
+			_, err := New(srv.URL+"/prom%23etheus", "", nil).Query(context.Background(), "up", "")
+			if StatusCode(err) != status || !strings.Contains(err.Error(), "HTTP 414") {
+				t.Fatalf("wanted status %d and original HTTP 414, got %v", status, err)
+			}
+			if status == http.StatusUnauthorized || status == http.StatusForbidden {
+				if !errors.Is(err, io.ErrUnexpectedEOF) || QueryError(err) != nil {
+					t.Fatalf("wanted truncated credential rejection, got %v", err)
+				}
+			} else if queryErr := QueryError(err); queryErr == nil || !strings.Contains(queryErr.Error(), "HTTP 414") || !strings.Contains(queryErr.Error(), "invalid expression") {
+				t.Fatalf("wanted query rejection with the original HTTP 414, got %v", queryErr)
+			}
+		})
 	}
 }
 
