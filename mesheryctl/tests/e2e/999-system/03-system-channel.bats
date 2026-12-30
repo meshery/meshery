@@ -46,6 +46,13 @@ assert_channel_error() {
     assert_files_equal "$config" "$config_snapshot"
 }
 
+# Puts every context on the same channel, so that a test can tell which one
+# `channel set` changed.
+use_channel_everywhere() {
+    sed "s/channel: .*/channel: $1/" "$config" > "$config.tmp"
+    mv "$config.tmp" "$config"
+}
+
 # Checks what `channel view` reports for a context.
 assert_channel_of() {
     run_channel view --context "$1"
@@ -79,21 +86,25 @@ assert_channel_of() {
 }
 
 @test "[cut=System][tg=System Management] mesheryctl system channel set edge updates the current context only" {
+    use_channel_everywhere stable
+
     run_channel set edge
     assert_success
     assert_output --partial "Channel set to edge-latest"
 
     assert_channel_of local edge
-    assert_channel_of second edge
+    assert_channel_of second stable
 }
 
 @test "[cut=System][tg=System Management] mesheryctl system channel set stable updates the context given by --context" {
+    use_channel_everywhere edge
+
     run_channel set stable --context second
     assert_success
     assert_output --partial "Channel set to stable-latest"
 
     assert_channel_of second stable
-    assert_channel_of local stable
+    assert_channel_of local edge
 }
 
 @test "[cut=System][tg=System Management] mesheryctl system channel set requires a release channel" {
