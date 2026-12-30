@@ -37,6 +37,8 @@ import (
 // reading could block a write indefinitely.
 const loadTestStreamWriteTimeout = 30 * time.Second
 
+const maxLoadTestPayloadSize = 4 << 20 // 4 MiB
+
 type loadTestTarget struct {
 	clientIndex int
 	options     *models.LoadTestOptions
@@ -54,10 +56,15 @@ func (h *Handler) LoadTestUsingSMPHandler(w http.ResponseWriter, req *http.Reque
 	}
 
 	// Read the SMP File
-	body, err := io.ReadAll(req.Body)
+	body, err := io.ReadAll(http.MaxBytesReader(w, req.Body, maxLoadTestPayloadSize))
 	if err != nil {
 		if h != nil && h.log != nil {
 			h.log.Error(ErrRequestBody(err))
+		}
+		var maxBytesErr *http.MaxBytesError
+		if errors.As(err, &maxBytesErr) {
+			writeMeshkitError(w, ErrRequestBody(err), http.StatusRequestEntityTooLarge)
+			return
 		}
 		writeMeshkitError(w, ErrRequestBody(err), http.StatusBadRequest)
 		return
@@ -265,10 +272,15 @@ func (h *Handler) LoadTestHandler(w http.ResponseWriter, req *http.Request, pref
 	defer func() {
 		h.cleanupCertificateFiles(cleanUpFiles)
 	}()
-	body, err := io.ReadAll(req.Body)
+	body, err := io.ReadAll(http.MaxBytesReader(w, req.Body, maxLoadTestPayloadSize))
 	if err != nil {
 		if h != nil && h.log != nil {
 			h.log.Error(ErrRequestBody(err))
+		}
+		var maxBytesErr *http.MaxBytesError
+		if errors.As(err, &maxBytesErr) {
+			writeMeshkitError(w, ErrRequestBody(err), http.StatusRequestEntityTooLarge)
+			return
 		}
 		writeMeshkitError(w, ErrRequestBody(err), http.StatusBadRequest)
 		return
