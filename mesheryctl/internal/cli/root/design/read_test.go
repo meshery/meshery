@@ -52,6 +52,9 @@ func TestReadDesignFile(t *testing.T) {
 		if !strings.Contains(err.Error(), "is invalid. Enter a valid path") {
 			t.Fatalf("readDesignFile(%q) error = %q, want the invalid-path guidance for a missing file", missing, err)
 		}
+		if gotCode := meshkiterrors.GetCode(err); gotCode != utils.ErrFileReadCode {
+			t.Fatalf("readDesignFile(%q) error code = %q, want %q", missing, gotCode, utils.ErrFileReadCode)
+		}
 	})
 
 	// Reading a directory fails with a real cause (EISDIR on unix, a handle
@@ -72,6 +75,32 @@ func TestReadDesignFile(t *testing.T) {
 		}
 		if !strings.Contains(err.Error(), wantCause.Error()) {
 			t.Fatalf("readDesignFile(%q) error = %q, want underlying read cause %q", dir, err, wantCause)
+		}
+	})
+
+	// A path that traverses a regular file fails with ENOTDIR, which is not
+	// fs.ErrNotExist, so it takes the pass-through branch. Pin that split: the
+	// cause is reported rather than the invalid-path guidance.
+	t.Run("path through a regular file reports the cause", func(t *testing.T) {
+		nested := filepath.Join(readable, "child.yaml")
+
+		_, wantCause := os.ReadFile(nested)
+		if wantCause == nil {
+			t.Fatalf("os.ReadFile(%q) succeeded, want the independent path failure", nested)
+		}
+
+		_, err := readDesignFile(nested)
+		if err == nil {
+			t.Fatalf("readDesignFile(%q) succeeded, want an error", nested)
+		}
+		if gotCode := meshkiterrors.GetCode(err); gotCode != utils.ErrFileReadCode {
+			t.Fatalf("readDesignFile(%q) error code = %q, want %q", nested, gotCode, utils.ErrFileReadCode)
+		}
+		if !strings.Contains(err.Error(), wantCause.Error()) {
+			t.Fatalf("readDesignFile(%q) error = %q, want underlying read cause %q", nested, err, wantCause)
+		}
+		if strings.Contains(err.Error(), "is invalid. Enter a valid path") {
+			t.Fatalf("readDesignFile(%q) error = %q, want the cause instead of the invalid-path guidance", nested, err)
 		}
 	})
 }
