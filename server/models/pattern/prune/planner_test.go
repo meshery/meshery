@@ -156,9 +156,8 @@ func TestBuildPlanSkipsAllProtectedAndUnverifiedResources(t *testing.T) {
 			name:  "cluster-scoped flag",
 			prior: &PriorRecord{Resource: ResourceIdentity{APIGroup: "rbac.authorization.k8s.io", APIVersion: "v1", Kind: "ClusterRole", Name: "cr", UID: "u1"}},
 			live: LiveObject{
-				Resource:      ResourceIdentity{APIGroup: "rbac.authorization.k8s.io", APIVersion: "v1", Kind: "ClusterRole", Name: "cr", UID: "u1"},
-				ClusterScoped: true,
-				Labels:        map[string]string{DesignIDLabel: testDesignID},
+				Resource: ResourceIdentity{APIGroup: "rbac.authorization.k8s.io", APIVersion: "v1", Kind: "ClusterRole", Name: "cr", UID: "u1", ClusterScoped: true},
+				Labels:   map[string]string{DesignIDLabel: testDesignID},
 			},
 			wantReason: SkipClusterScoped,
 		},
@@ -264,6 +263,8 @@ func TestBuildPlanRetainsAndReportsClusterScopedIdentities(t *testing.T) {
 	role := ResourceIdentity{APIGroup: "rbac.authorization.k8s.io", APIVersion: "v1", Kind: "ClusterRole", Name: "retained"}
 	retained := role
 	retained.APIVersion = "v1beta1"
+	liveRole := role
+	liveRole.ClusterScoped = true
 	gone := role
 	gone.Name = "gone"
 	gone.ClusterScoped = true
@@ -273,13 +274,38 @@ func TestBuildPlanRetainsAndReportsClusterScopedIdentities(t *testing.T) {
 		DryRun:    true,
 		Desired:   []ResourceIdentity{retained},
 		Prior:     []PriorRecord{{Resource: role}, {Resource: gone}},
-		Live:      []LiveObject{{Resource: role, ClusterScoped: true, Labels: map[string]string{DesignIDLabel: testDesignID}}},
+		Live:      []LiveObject{liveObj(liveRole, testDesignID)},
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(plan.Candidates) != 0 || len(plan.Skipped) != 0 {
 		t.Fatalf("retained role appeared in prune results: %+v", plan)
+	}
+	if len(plan.StaleRecords) != 1 || plan.StaleRecords[0] != gone {
+		t.Fatalf("stale records = %+v, want only %+v", plan.StaleRecords, gone)
+	}
+}
+
+func TestBuildPlanSeparatesHistoricalScopeFromLiveNamespaces(t *testing.T) {
+	gone := ResourceIdentity{APIGroup: "example.io", Kind: "Widget", Name: "sample", UID: "old", ClusterScoped: true}
+	a := ResourceIdentity{APIGroup: "example.io", Kind: "Widget", Name: "sample", Namespace: "a", UID: "new-a"}
+	b := a
+	b.Namespace = "b"
+	b.UID = "new-b"
+	plan, err := BuildPlan(PlanInput{
+		DesignID:  testDesignID,
+		ContextID: testContextID,
+		DryRun:    true,
+		Desired:   []ResourceIdentity{a},
+		Prior:     []PriorRecord{{Resource: gone}, {Resource: b}},
+		Live:      []LiveObject{liveObj(a, testDesignID), liveObj(b, testDesignID)},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(plan.Candidates) != 1 || plan.Candidates[0].Resource != b || len(plan.Skipped) != 0 {
+		t.Fatalf("plan = %+v, want only the removed Widget in namespace b as a candidate", plan)
 	}
 	if len(plan.StaleRecords) != 1 || plan.StaleRecords[0] != gone {
 		t.Fatalf("stale records = %+v, want only %+v", plan.StaleRecords, gone)
@@ -301,14 +327,45 @@ func TestBuildPlanRejectsDuplicateLogicalKeys(t *testing.T) {
 			t.Fatal("expected error for duplicate prior records")
 		}
 	})
-	t.Run("live observations with conflicting scope", func(t *testing.T) {
+	t.Run("live observations", func(t *testing.T) {
 		in := base
 		in.Prior = []PriorRecord{{Resource: res}}
-		in.Live = []LiveObject{{Resource: alias, ClusterScoped: true}, liveObj(res, testDesignID)}
+		in.Live = []LiveObject{liveObj(alias, testDesignID), liveObj(res, testDesignID)}
 		if _, err := BuildPlan(in); err == nil {
 			t.Fatal("expected error for duplicate live observations")
 		}
 	})
+}
+
+func TestPruneOptOutRequiresExactFalse(t *testing.T) {
+	res := testCM("app", "cfg", "uid")
+	prior := PriorRecord{Resource: res}
+	for _, value := range []string{"false", "FALSE", " false "} {
+		t.Run(value, func(t *testing.T) {
+			live := liveObj(res, testDesignID)
+			live.Annotations = map[string]string{PruneAnnotationKey: value}
+			plan, err := BuildPlan(PlanInput{
+				DesignID:   testDesignID,
+				ContextID:  testContextID,
+				AllowEmpty: true,
+				DryRun:     true,
+				Prior:      []PriorRecord{prior},
+				Live:       []LiveObject{live},
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			skip := RevalidateBeforeDelete(testDesignID, Candidate{Resource: res}, live, &prior)
+			if value == "false" {
+				if len(plan.Candidates) != 0 || len(plan.Skipped) != 1 || plan.Skipped[0].Reason != SkipPruneDisabled ||
+					skip == nil || skip.Reason != SkipChangedAfterPlan {
+					t.Fatalf("exact opt-out did not block pruning: plan=%+v revalidation=%+v", plan, skip)
+				}
+			} else if len(plan.Candidates) != 1 || len(plan.Skipped) != 0 || skip != nil {
+				t.Fatalf("alternate spelling blocked pruning: plan=%+v revalidation=%+v", plan, skip)
+			}
+		})
+	}
 }
 
 func TestBuildPlanGatesLivePruningOnContextOutcomes(t *testing.T) {
@@ -372,6 +429,8 @@ func TestBuildPlanOrdersReverseDependenciesAndHandlesCycles(t *testing.T) {
 	cm := ResourceIdentity{APIGroup: "", APIVersion: "v1", Kind: "ConfigMap", Namespace: "app", Name: "cfg", UID: "u-cm", ComponentID: "cm"}
 	svc := ResourceIdentity{APIGroup: "", APIVersion: "v1", Kind: "Service", Namespace: "app", Name: "svc", UID: "u-svc", ComponentID: "svc"}
 	ing := ResourceIdentity{APIGroup: "networking.k8s.io", APIVersion: "v1", Kind: "Ingress", Namespace: "app", Name: "ing", UID: "u-ing", ComponentID: "ing"}
+	liveService := svc
+	liveService.ComponentID = "updated-service-component"
 
 	plan, err := BuildPlan(PlanInput{
 		DesignID:   testDesignID,
@@ -386,7 +445,7 @@ func TestBuildPlanOrdersReverseDependenciesAndHandlesCycles(t *testing.T) {
 		Live: []LiveObject{
 			{Resource: cm, Labels: map[string]string{DesignIDLabel: testDesignID}},
 			{Resource: ing, Labels: map[string]string{DesignIDLabel: testDesignID}},
-			{Resource: svc, Labels: map[string]string{DesignIDLabel: testDesignID}},
+			{Resource: liveService, Labels: map[string]string{DesignIDLabel: testDesignID}},
 		},
 	})
 	if err != nil {
@@ -446,11 +505,19 @@ func TestRevalidateBeforeDeleteDetectsDrift(t *testing.T) {
 	}
 
 	freshClusterScoped := freshOK
-	freshClusterScoped.ClusterScoped = true
+	freshClusterScoped.Resource.ClusterScoped = true
+	freshClusterScoped.Resource.Namespace = ""
 	if skip := RevalidateBeforeDelete(testDesignID, cand, freshClusterScoped, prior); skip == nil ||
 		skip.Reason != SkipChangedAfterPlan || !skip.Resource.ClusterScoped || skip.Resource.Namespace != "" ||
-		!strings.Contains(skip.Message, string(SkipClusterScoped)) {
-		t.Errorf("got %+v, want a cluster-scope exclusion", skip)
+		!strings.Contains(skip.Message, "identity changed") {
+		t.Errorf("got %+v, want an identity change when the resource becomes cluster scoped", skip)
+	}
+
+	historical := *prior
+	historical.Resource = freshClusterScoped.Resource
+	if skip := RevalidateBeforeDelete(testDesignID, cand, freshOK, &historical); skip == nil ||
+		skip.Reason != SkipChangedAfterPlan || skip.Resource.Namespace != orig.Namespace || skip.Resource.ClusterScoped {
+		t.Errorf("got %+v, want a skip that preserves the fresh namespaced identity", skip)
 	}
 
 	tests := []struct {

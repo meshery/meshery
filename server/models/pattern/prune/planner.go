@@ -59,11 +59,11 @@ type ResourceIdentity struct {
 }
 
 // Key returns the normalized logical equality key for r.
-func (r ResourceIdentity) Key(clusterScoped bool) IdentityKey {
+func (r ResourceIdentity) Key() IdentityKey {
 	return IdentityKey{
 		APIGroup:  r.APIGroup,
 		Kind:      r.Kind,
-		Namespace: ResolveNamespace(r.Namespace, clusterScoped || isClusterScopedIdentity(r)),
+		Namespace: ResolveNamespace(r.Namespace, isClusterScopedIdentity(r)),
 		Name:      r.Name,
 	}
 }
@@ -92,7 +92,6 @@ type PriorRecord struct {
 // to evaluate pruning safety rules.
 type LiveObject struct {
 	Resource           ResourceIdentity
-	ClusterScoped      bool
 	Labels             map[string]string
 	Annotations        map[string]string
 	HasOwnerReferences bool
@@ -211,47 +210,40 @@ func BuildPlan(input PlanInput) (ContextPlan, error) {
 		}
 	}
 
-	clusterKinds := make(map[[2]string]bool)
-	for _, d := range input.Desired {
-		if d.ClusterScoped {
-			clusterKinds[[2]string{d.APIGroup, d.Kind}] = true
-		}
-	}
-	for _, p := range input.Prior {
-		if p.Resource.ClusterScoped {
-			clusterKinds[[2]string{p.Resource.APIGroup, p.Resource.Kind}] = true
-		}
-	}
-	for _, l := range input.Live {
-		if l.ClusterScoped || l.Resource.ClusterScoped {
-			clusterKinds[[2]string{l.Resource.APIGroup, l.Resource.Kind}] = true
-		}
-	}
-	resourceKey := func(r ResourceIdentity) IdentityKey {
-		return r.Key(clusterKinds[[2]string{r.APIGroup, r.Kind}])
-	}
-
-	desiredKeys := make(map[IdentityKey]struct{}, len(input.Desired))
-	for _, d := range input.Desired {
-		desiredKeys[resourceKey(d)] = struct{}{}
-	}
-
-	priorByKey := make(map[IdentityKey]PriorRecord, len(input.Prior))
-	for _, p := range input.Prior {
-		key := resourceKey(p.Resource)
-		if _, exists := priorByKey[key]; exists {
-			return ContextPlan{}, fmt.Errorf("duplicate prior record for resource %+v", key)
-		}
-		priorByKey[key] = p
-	}
-
 	liveByKey := make(map[IdentityKey]LiveObject, len(input.Live))
 	for _, l := range input.Live {
-		key := resourceKey(l.Resource)
+		key := l.Resource.Key()
 		if _, exists := liveByKey[key]; exists {
 			return ContextPlan{}, fmt.Errorf("duplicate live object for resource %+v", key)
 		}
 		liveByKey[key] = l
+	}
+	recordKey := func(r ResourceIdentity) IdentityKey {
+		key := r.Key()
+		if r.Namespace == "" && key.Namespace != "" {
+			clusterKey := key
+			clusterKey.Namespace = ""
+			if _, namespaced := liveByKey[key]; !namespaced {
+				if _, clusterScoped := liveByKey[clusterKey]; clusterScoped {
+					return clusterKey
+				}
+			}
+		}
+		return key
+	}
+
+	desiredKeys := make(map[IdentityKey]struct{}, len(input.Desired))
+	for _, d := range input.Desired {
+		desiredKeys[recordKey(d)] = struct{}{}
+	}
+
+	priorByKey := make(map[IdentityKey]PriorRecord, len(input.Prior))
+	for _, p := range input.Prior {
+		key := recordKey(p.Resource)
+		if _, exists := priorByKey[key]; exists {
+			return ContextPlan{}, fmt.Errorf("duplicate prior record for resource %+v", key)
+		}
+		priorByKey[key] = p
 	}
 
 	liveKeys := sortedMapKeys(liveByKey)
@@ -308,13 +300,9 @@ func BuildPlan(input PlanInput) (ContextPlan, error) {
 // returns nil when deletion may proceed, or a SkipChangedAfterPlan entry when
 // ownership, identity, or safety preconditions changed after planning.
 func RevalidateBeforeDelete(designID string, candidate Candidate, fresh LiveObject, prior *PriorRecord) *SkippedResource {
-	clusterScoped := fresh.ClusterScoped || isClusterScopedIdentity(fresh.Resource) || isClusterScopedIdentity(candidate.Resource)
-	if prior != nil && isClusterScopedIdentity(prior.Resource) {
-		clusterScoped = true
-	}
-	freshKey := fresh.Resource.Key(clusterScoped)
-	candKey := candidate.Resource.Key(clusterScoped)
-	hasPrior := prior != nil
+	freshKey := fresh.Resource.Key()
+	candKey := candidate.Resource.Key()
+	hasPrior := prior != nil && prior.Resource.Key() == freshKey
 	var priorVal PriorRecord
 	if hasPrior {
 		priorVal = *prior
@@ -338,7 +326,7 @@ func RevalidateBeforeDelete(designID string, candidate Candidate, fresh LiveObje
 			Message:  fmt.Sprintf("resource UID changed from %q to %q after planning", candidate.Resource.UID, fresh.Resource.UID),
 		}
 	}
-	if reason, msg := checkEligibility(designID, fresh, clusterScoped, priorVal, hasPrior); reason != "" {
+	if reason, msg := checkEligibility(designID, fresh, res.ClusterScoped, priorVal, hasPrior); reason != "" {
 		return &SkippedResource{
 			Resource: res,
 			Reason:   SkipChangedAfterPlan,
@@ -360,7 +348,7 @@ func checkEligibility(designID string, live LiveObject, clusterScoped bool, prio
 	if clusterScoped {
 		return SkipClusterScoped, "cluster-scoped resources are excluded from pruning"
 	}
-	if strings.EqualFold(strings.TrimSpace(live.Annotations[PruneAnnotationKey]), "false") {
+	if live.Annotations[PruneAnnotationKey] == "false" {
 		return SkipPruneDisabled, fmt.Sprintf("resource has annotation %s: \"false\"", PruneAnnotationKey)
 	}
 	if live.HasOwnerReferences {
@@ -407,7 +395,7 @@ func isHelmManaged(live LiveObject) bool {
 func normalizedResource(r ResourceIdentity, key IdentityKey, prior PriorRecord, hasPrior bool) ResourceIdentity {
 	r.Namespace = key.Namespace
 	r.ClusterScoped = key.Namespace == ""
-	if r.ComponentID == "" && hasPrior {
+	if hasPrior {
 		r.ComponentID = prior.Resource.ComponentID
 	}
 	return r
@@ -439,8 +427,8 @@ func compareIdentityKeyAsc(a, b IdentityKey) int {
 
 func compareCandidateReverse(a, b Candidate) bool {
 	cmp := compareIdentityKeyAsc(
-		a.Resource.Key(false),
-		b.Resource.Key(false),
+		a.Resource.Key(),
+		b.Resource.Key(),
 	)
 	return cmp > 0
 }
