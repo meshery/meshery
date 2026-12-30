@@ -78,3 +78,58 @@ func TestReferenceKeepsTheTypeItsFieldTakes(t *testing.T) {
 		t.Errorf("configuration = %#v\nwant %#v", target.Configuration, want)
 	}
 }
+
+func TestReferenceRestoresTypesThroughSchemaCombinators(t *testing.T) {
+	tests := []struct {
+		name   string
+		schema string
+		want   interface{}
+	}{
+		{
+			name:   "oneOf accepts integer branch",
+			schema: `{"oneOf":[{"type":"object","properties":{"port":{"type":"integer"}}},{"type":"object","properties":{"port":{"type":"boolean"}}}]}`,
+			want:   float64(8080),
+		},
+		{
+			name:   "oneOf rejects value for string branches",
+			schema: `{"oneOf":[{"type":"object","properties":{"port":{"type":"string"}}},{"type":"object","properties":{"port":{"type":"string"}}}]}`,
+			want:   "8080",
+		},
+		{
+			name:   "allOf rejects value for string branch",
+			schema: `{"allOf":[{"type":"object","properties":{"port":{"type":"integer"}}},{"type":"object","properties":{"port":{"type":"string"}}}]}`,
+			want:   "8080",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			const ref = "$(#ref.components.0.configuration.port)"
+			raw, err := json.Marshal(map[string]interface{}{
+				"components": []interface{}{
+					map[string]interface{}{"displayName": "source", "configuration": map[string]interface{}{"port": 8080}},
+					map[string]interface{}{"displayName": "target", "configuration": map[string]interface{}{"port": ref}},
+				},
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			var design pattern.PatternFile
+			if err := json.Unmarshal(raw, &design); err != nil {
+				t.Fatal(err)
+			}
+
+			data := &Data{Pattern: &design}
+			Filler(true)(data, nil, func(_ *Data, err error) {
+				if err != nil {
+					t.Fatal(err)
+				}
+			})
+			target := design.Components[1]
+			data.RestoreReferenceTypes(target, tt.schema)
+			if got := target.Configuration["port"]; !reflect.DeepEqual(got, tt.want) {
+				t.Errorf("port = %#v, want %#v", got, tt.want)
+			}
+		})
+	}
+}

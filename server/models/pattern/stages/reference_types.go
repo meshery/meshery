@@ -34,23 +34,65 @@ func (d *Data) RestoreReferenceTypes(c *component.ComponentDefinition, schema st
 		return
 	}
 	for _, r := range references {
-		if acceptsValue(schemasAt(s, r.path), r.value) {
+		described, accepted := acceptsValue(s, r.path, r.value)
+		if described && accepted {
 			r.restore()
 		}
 	}
 }
 
-// acceptsValue reports whether at least one of the schemas of a field states a
-// type and all of them accept value.
-func acceptsValue(schemas []*openapi3.Schema, value interface{}) bool {
-	typed := false
-	for _, s := range schemas {
-		if jsonschema.Validate(s, value) != nil {
-			return false
-		}
-		typed = typed || statesType(s)
+func acceptsValue(s *openapi3.Schema, path []interface{}, value interface{}) (bool, bool) {
+	if s == nil {
+		return false, true
 	}
-	return typed
+	if len(path) == 0 {
+		return statesType(s), jsonschema.Validate(s, value) == nil
+	}
+
+	described, accepted := false, true
+	var next *openapi3.SchemaRef
+	switch key := path[0].(type) {
+	case string:
+		if next = s.Properties[key]; next == nil {
+			next = s.AdditionalProperties.Schema
+		}
+	case int:
+		next = s.Items
+	}
+	if next != nil {
+		branchDescribed, branchAccepted := acceptsValue(next.Value, path[1:], value)
+		described = described || branchDescribed
+		accepted = accepted && branchAccepted
+	}
+
+	for _, branch := range s.AllOf {
+		if branch == nil || branch.Value == nil {
+			continue
+		}
+		branchDescribed, branchAccepted := acceptsValue(branch.Value, path, value)
+		described = described || branchDescribed
+		accepted = accepted && branchAccepted
+	}
+	for _, group := range []openapi3.SchemaRefs{s.OneOf, s.AnyOf} {
+		if len(group) == 0 {
+			continue
+		}
+		groupAccepted := false
+		groupDescribed := false
+		for _, branch := range group {
+			if branch == nil || branch.Value == nil {
+				continue
+			}
+			branchDescribed, branchAccepted := acceptsValue(branch.Value, path, value)
+			if branchAccepted {
+				groupAccepted = true
+				groupDescribed = groupDescribed || branchDescribed
+			}
+		}
+		described = described || groupDescribed
+		accepted = accepted && groupAccepted
+	}
+	return described, accepted
 }
 
 func statesType(s *openapi3.Schema) bool {
@@ -65,34 +107,6 @@ func statesType(s *openapi3.Schema) bool {
 	return false
 }
 
-// schemasAt returns the schemas that s gives for the field at path.
-func schemasAt(s *openapi3.Schema, path []interface{}) []*openapi3.Schema {
-	if s == nil {
-		return nil
-	}
-	if len(path) == 0 {
-		return []*openapi3.Schema{s}
-	}
-	var found []*openapi3.Schema
-	for _, branch := range branches(s) {
-		found = append(found, schemasAt(branch, path)...)
-	}
-	var next *openapi3.SchemaRef
-	switch key := path[0].(type) {
-	case string:
-		if next = s.Properties[key]; next == nil {
-			next = s.AdditionalProperties.Schema
-		}
-	case int:
-		next = s.Items
-	}
-	if next != nil {
-		found = append(found, schemasAt(next.Value, path[1:])...)
-	}
-	return found
-}
-
-// branches returns the schemas that s combines with allOf, oneOf and anyOf.
 func branches(s *openapi3.Schema) []*openapi3.Schema {
 	var all []*openapi3.Schema
 	for _, refs := range []openapi3.SchemaRefs{s.AllOf, s.OneOf, s.AnyOf} {
