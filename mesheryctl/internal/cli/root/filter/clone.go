@@ -43,6 +43,7 @@ var cloneCmd = &cobra.Command{
 The filter can be given by name or ID, or by a unique prefix of either, as with
 'mesheryctl filter delete'. The copy is named after --name, or
 "[filter-name] (Copy)" by default, as in the UI.
+Surrounding whitespace is trimmed from the name or ID; blank or whitespace-only values are rejected.
 Find more information at: https://docs.meshery.io/reference/mesheryctl/filter/clone`,
 	Example: `
 // Clone a filter by name; the copy is named "[filter-name] (Copy)"
