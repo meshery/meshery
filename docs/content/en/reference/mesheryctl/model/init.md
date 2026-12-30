@@ -19,7 +19,7 @@ Generates a folder structure and guides user on model creation
 <pre class='codeblock-pre'>
 <div class='codeblock'>
 <div class='clipboardjs'>
-mesheryctl model init [flags]
+mesheryctl model init &lt;model-name&gt; [flags]
 
 </div>
 </div>
@@ -37,31 +37,31 @@ mesheryctl model init [model-name]
 </div>
 </pre> 
 
-generates a folder structure and sets up model version
+generates a folder structure and sets up model version (default is v0.1.0)
 <pre class='codeblock-pre'>
 <div class='codeblock'>
 <div class='clipboardjs'>
-mesheryctl model init [model-name] --version [version] (default is v0.1.0)
+mesheryctl model init [model-name] --version [version]
 
 </div>
 </div>
 </pre> 
 
-generates a folder structure under specified path
+generates a folder structure under specified path (default is current folder)
 <pre class='codeblock-pre'>
 <div class='codeblock'>
 <div class='clipboardjs'>
-mesheryctl model init [model-name] --path [path-to-location] (default is current folder)
+mesheryctl model init [model-name] --path [path-to-location]
 
 </div>
 </div>
 </pre> 
 
-generate a folder structure in json format
+generate a folder structure in json format (default is json)
 <pre class='codeblock-pre'>
 <div class='codeblock'>
 <div class='clipboardjs'>
-mesheryctl model init [model-name] --output-format [json|yaml] (default is json)
+mesheryctl model init [model-name] --output-format [json|yaml]
 
 </div>
 </div>
@@ -83,7 +83,7 @@ mesheryctl model init [model-name] --output-format [json|yaml] (default is json)
 
 <pre class='codeblock-pre'>
 <div class='codeblock'>
-      --config string   path to config file (default "/home/runner/.meshery/config.yaml")
+      --config string   path to config file (default "~/.meshery/config.yaml")
   -v, --verbose         verbose output
 
 </div>
@@ -91,4 +91,4 @@ mesheryctl model init [model-name] --output-format [json|yaml] (default is json)
 
 ## See Also
 
-Go back to [command reference index]({{< ref "reference/mesheryctl/_index.md" >}}), if you want to add content manually to the CLI documentation, please refer to the [instruction]({{< ref "project/contributing/cli/cli.md#preserving-manually-added-documentation" >}}) for guidance.
+Go back to [command reference index]({{< ref "reference/mesheryctl/_index.md" >}}), if you want to add content manually to the CLI documentation, please refer to the [instruction]({{< ref "project/contributing/cli/cli.md#documenting" >}}) for guidance.

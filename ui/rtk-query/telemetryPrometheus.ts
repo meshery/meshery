@@ -1,4 +1,6 @@
+import { createReducer, isAnyOf } from '@reduxjs/toolkit';
 import { api, mesheryApiPath } from './index';
+import type { MetricPanel } from '@/components/telemetry/metrics/types';
 
 /**
  * RTK Query slice for the Prometheus-native telemetry API (backend routes under
@@ -10,12 +12,33 @@ import { api, mesheryApiPath } from './index';
  */
 
 const TAGS = {
-  PANELS: 'PrometheusPanels',
+  PANELS: 'PrometheusPanels' as const,
 };
 
 const base = (connectionID: string) => `telemetry/prometheus/${connectionID}`;
+// Mirrors maxPrometheusBatchQueries in server/handlers/telemetry_prometheus_handler.go.
+const MAX_BATCH_QUERIES = 200;
+const PANEL_LOAD_ERROR = 'Failed to load panel data';
 
-const telemetryPrometheusApi = api.injectEndpoints({
+export interface PrometheusBatchResult {
+  id: string;
+  response?: unknown;
+  error?: string;
+}
+
+interface PrometheusBatchArgs {
+  connectionID: string;
+  start: string;
+  end: string;
+  step: string;
+  queries: { id: string; query: string }[];
+}
+
+const isPanelListResponse = (response: Response, body: unknown) =>
+  response.ok && Array.isArray(body);
+
+const taggedApi = api.enhanceEndpoints({ addTagTypes: [TAGS.PANELS] });
+const telemetryPrometheusApi = taggedApi.injectEndpoints({
   endpoints: (builder) => ({
     // Health-check a Prometheus connection (reachability + version).
     pingPrometheusConnection: builder.query({
@@ -66,40 +89,99 @@ const telemetryPrometheusApi = api.injectEndpoints({
       }),
     }),
 
-    // Batch-proxy every saved panel's query in one request; the backend fans out
-    // to Prometheus concurrently and returns one result per query id.
-    queryPrometheusRangeBatch: builder.query({
-      query: ({ connectionID, start, end, step, queries }) => ({
-        url: mesheryApiPath(`${base(connectionID)}/query_range_batch`),
-        method: 'POST',
-        credentials: 'include',
-        headers: { 'Content-Type': 'application/json' },
-        body: { start, end, step, queries },
-      }),
+    // Batch-proxy saved panel queries in sequential chunks within the backend's
+    // per-request limit; the backend fans each chunk out to Prometheus
+    // concurrently and returns one result per query id.
+    queryPrometheusRangeBatch: builder.query<
+      { results: PrometheusBatchResult[] },
+      PrometheusBatchArgs
+    >({
+      async queryFn({ connectionID, start, end, step, queries }, { signal }, _extra, baseQuery) {
+        const fetchBatch = (batch: PrometheusBatchArgs['queries']) =>
+          baseQuery({
+            url: mesheryApiPath(`${base(connectionID)}/query_range_batch`),
+            method: 'POST',
+            credentials: 'include',
+            headers: { 'Content-Type': 'application/json' },
+            body: { start, end, step, queries: batch },
+          });
+
+        const results: PrometheusBatchResult[] = [];
+        let firstError;
+        let hasResult = false;
+        // Each request already fans out on the server. Send batches sequentially.
+        for (let offset = 0; offset < queries.length; offset += MAX_BATCH_QUERIES) {
+          signal.throwIfAborted();
+          const batch = queries.slice(offset, offset + MAX_BATCH_QUERIES);
+          const response = await fetchBatch(batch);
+          const items = (response.data as { results?: PrometheusBatchResult[] } | null)?.results;
+          const byId = new Map(
+            !response.error && Array.isArray(items)
+              ? items.map((item) => [item?.id, item] as const)
+              : [],
+          );
+          for (const { id } of batch) {
+            const item = byId.get(id);
+            if (item?.response != null || (typeof item?.error === 'string' && item.error.trim())) {
+              hasResult = true;
+              results.push(item);
+            } else {
+              firstError ??= response.error ?? {
+                status: 'CUSTOM_ERROR' as const,
+                error: 'Invalid Prometheus batch response',
+              };
+              results.push({ id, error: PANEL_LOAD_ERROR });
+            }
+          }
+        }
+        if (firstError && !hasResult) return { error: firstError };
+        return { data: { results } };
+      },
     }),
 
     // Read the user's saved panels for a connection.
-    getPrometheusPanels: builder.query({
+    getPrometheusPanels: builder.query<MetricPanel[], { connectionID: string }>({
       query: ({ connectionID }) => ({
         url: mesheryApiPath(`${base(connectionID)}/panels`),
         method: 'GET',
         credentials: 'include',
+        validateStatus: isPanelListResponse,
       }),
       providesTags: (_result, _err, arg) => [{ type: TAGS.PANELS, id: arg.connectionID }],
     }),
 
     // Replace the user's saved panels for a connection.
-    updatePrometheusPanels: builder.mutation({
+    updatePrometheusPanels: builder.mutation<
+      MetricPanel[],
+      { connectionID: string; panels: MetricPanel[] }
+    >({
       query: ({ connectionID, panels }) => ({
         url: mesheryApiPath(`${base(connectionID)}/panels`),
         method: 'POST',
         credentials: 'include',
         headers: { 'Content-Type': 'application/json' },
         body: panels,
+        validateStatus: isPanelListResponse,
       }),
       invalidatesTags: (_result, _err, arg) => [{ type: TAGS.PANELS, id: arg.connectionID }],
     }),
   }),
+});
+
+const { getPrometheusPanels, updatePrometheusPanels } = telemetryPrometheusApi.endpoints;
+const { matchPending, matchFulfilled, matchRejected } = updatePrometheusPanels;
+type PanelWrites = Record<string, 'pending' | 'awaitingRead'>;
+export const panelWrites = createReducer<PanelWrites>({}, (builder) => {
+  builder
+    .addCase(api.util.resetApiState, () => ({}))
+    .addMatcher(isAnyOf(matchPending, matchFulfilled, matchRejected), (state, action) => {
+      const { connectionID } = action.meta.arg.originalArgs;
+      state[connectionID] = matchPending(action) ? 'pending' : 'awaitingRead';
+    })
+    .addMatcher(getPrometheusPanels.matchPending, (state, action) => {
+      const { connectionID } = action.meta.arg.originalArgs;
+      if (state[connectionID] === 'awaitingRead') delete state[connectionID];
+    });
 });
 
 export const {

@@ -1,0 +1,20 @@
+version: 0.0.3
+name: go-api-starter
+displayName: go-api-starter
+createdAt: "2026-11-29T13:35:07Z"
+description: A starter Kubernetes design with a Deployment and a Service that exposes it inside the cluster. It runs two replicas of a placeholder container and shows how to label pods and match a Service selector to them. A good base for a small Go API.
+logoURL: https://raw.githubusercontent.com/meshery/meshery.io/0b8585231c6e2b3251d38f749259360491c9ee6b/assets/images/brand/meshery-logo.svg
+license: Apache-2.0
+homeURL: https://docs.meshery.io/concepts/logical/designs
+links:
+    - name: download
+      url: ../../catalog/ebeb4690-e9d4-4b18-9c03-4c7cd49d6b88/0.0.3/design.yml
+    - name: Meshery Catalog
+      url: https://meshery.io/catalog
+readme: "Uses nginx:1.27 as a placeholder image, so replace it with your own Go API image before deploying. The Service is ClusterIP only, so it is not reachable from outside the cluster. A dry run on the shared Playground cluster failed with a 403 permissions error, so test it on your own cluster. \n ##h4 Caveats and Consideration \n"
+install: mesheryctl design import -f
+provider:
+    name: 761bfbe8-96dd-4ead-a2dd-0c9d323d4dbb
+screenshots:
+    - title: Meshery Project
+      url: https://raw.githubusercontent.com/meshery/meshery.io/master/assets/images/logos/meshery-gradient.png

@@ -1,0 +1,98 @@
+name: UI Bundle Size
+
+# Builds the UI with and without the pull request's changes and fails when the
+# JavaScript it ships exceeds ui/bundle-budget.json. See "UI Bundle Size Audit"
+# in docs/content/en/project/contributing/ui/ui/index.md.
+#
+# This job runs pull request code, so its token is read-only.
+# ui-bundle-size-comment.yml posts the result on the pull request.
+#
+# Do not make this a required status check: because of the path filter, pull
+# requests that do not touch ui/ never report it and would stay blocked. Requiring
+# it first needs a job that always runs and reports success for those.
+
+on:
+  pull_request:
+    paths:
+      - 'ui/**'
+      - '.github/workflows/ui-bundle-size.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  bundle-size:
+    name: runner / ui-bundle-size
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      # The pull request's merge commit: what master would contain after merging.
+      - name: Check out the pull request
+        uses: actions/checkout@v6
+        with:
+          path: pr
+          fetch-depth: 2
+          persist-credentials: false
+
+      # The merge commit's first parent is the exact base commit it contains, so
+      # the two builds differ only by this pull request. The base branch tip, or
+      # the event's base.sha, could also differ by unrelated commits.
+      - name: Resolve the base commit
+        id: base
+        env:
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          if [ "$(git -C pr rev-parse HEAD^2)" != "$HEAD_SHA" ]; then
+            echo "::error::The checked out merge commit does not contain the pull request head ${HEAD_SHA}. Re-run after pushing again."
+            exit 1
+          fi
+          echo "sha=$(git -C pr rev-parse HEAD^1)" >> "$GITHUB_OUTPUT"
+
+      - name: Check out the base commit
+        uses: actions/checkout@v6
+        with:
+          ref: ${{ steps.base.outputs.sha }}
+          path: base
+          persist-credentials: false
+
+      - name: Setup Node.js v22
+        uses: actions/setup-node@v6
+        with:
+          node-version: '22'
+          cache: 'npm'
+          cache-dependency-path: |
+            base/ui/package-lock.json
+            pr/ui/package-lock.json
+
+      # The relationship engine (`make policy-engine`) is left out: it is a static
+      # asset, not part of the JavaScript chunks.
+      - name: Build the base UI
+        working-directory: base/ui
+        run: npm ci && npm run build
+
+      - name: Build the pull request UI
+        working-directory: pr/ui
+        run: npm ci && npm run build
+
+      - name: Audit the bundle size
+        run: >-
+          node pr/ui/scripts/audit-bundle.js
+          --baseline base/ui/out
+          --report bundle-report.json
+
+      # The audit writes its report before it fails, so publish it either way.
+      - name: Write the job summary
+        if: ${{ !cancelled() && hashFiles('bundle-report.json') != '' }}
+        run: node pr/ui/scripts/audit-bundle.js --render bundle-report.json >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload the report
+        if: ${{ !cancelled() && hashFiles('bundle-report.json') != '' }}
+        uses: actions/upload-artifact@v6
+        with:
+          name: ui-bundle-report
+          path: bundle-report.json
+          retention-days: 7

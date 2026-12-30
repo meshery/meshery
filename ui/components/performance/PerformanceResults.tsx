@@ -1,4 +1,4 @@
-import React, { useEffect, useState, useRef } from 'react';
+import React, { useCallback, useEffect, useState, useRef } from 'react';
 import MUIDataTable from '@sistent/mui-datatables';
 import Moment from 'react-moment';
 import CustomToolbarSelect from '../CustomToolbarSelect';
@@ -13,6 +13,7 @@ import { iconMedium, iconLarge } from '../../css/icons.styles';
 import { TwitterShareButton, LinkedinShareButton, FacebookShareButton } from 'react-share';
 import { useNotification } from '../../utils/hooks/useNotification';
 import { EVENT_TYPES } from '../../lib/event-types';
+import { myRound } from '../../lib/chartjs-formatter';
 import {
   Tab,
   Tabs,
@@ -31,11 +32,17 @@ import { useDispatch, useSelector } from 'react-redux';
 import { isLocalProvider } from '@/utils/provider';
 import { updateProgressAction } from '@/store/slices/mesheryUi';
 import { updateResultsSelection } from '@/store/slices/prefTest';
-import { useGetPerformanceProfileResultsQuery } from '@meshery/schemas/mesheryApi';
+import {
+  useGetPerformanceProfileResultsQuery,
+  type GetPerformanceProfileResultsApiResponse,
+} from '@meshery/schemas/mesheryApi';
+import { formatApiError } from '@/utils/helpers/meshkitError';
 
-const COL_MAPPING = {
-  QPS: 3,
-  P99: 6,
+type PerformanceResult = GetPerformanceProfileResultsApiResponse['results'][number];
+
+type ActiveShare = {
+  result: PerformanceResult;
+  anchorEl: HTMLButtonElement;
 };
 
 function generateResultsForDisplay(results) {
@@ -77,11 +84,9 @@ function generateColumnsForDisplay(
   setSelectedProfileIdxForChart,
   setSelectedProfileIdxForNodeDetails,
   theme,
-  handleSocialExpandClick,
-  handleClickAway,
-  socialExpand,
-  anchorEl,
-  socialMessage,
+  results: PerformanceResult[],
+  activeShare: ActiveShare | null,
+  setActiveShare: React.Dispatch<React.SetStateAction<ActiveShare | null>>,
 ) {
   const columns = [
     {
@@ -206,7 +211,7 @@ function generateColumnsForDisplay(
         customBodyRender: function CustomBody(value, tableMeta) {
           return (
             <IconButton
-              aria-label="more"
+              aria-label="View results chart"
               data-testid="open-performance-result-bar-chart"
               color="inherit"
               onClick={() => setSelectedProfileIdxForChart(tableMeta.rowIndex)}
@@ -230,7 +235,7 @@ function generateColumnsForDisplay(
         customBodyRender: function CustomBody(value, tableMeta) {
           return (
             <IconButton
-              aria-label="more"
+              aria-label="View node details"
               color="inherit"
               onClick={() => setSelectedProfileIdxForNodeDetails(tableMeta.rowIndex)}
             >
@@ -249,59 +254,13 @@ function generateColumnsForDisplay(
         customHeadRender: function CustomHead({ ...column }) {
           return <DefaultTableCell columnData={column} />;
         },
-        customBodyRender: function CustomBody(_, tableMeta) {
+        customBodyRenderLite: function CustomBody(dataIndex: number) {
           return (
-            <>
-              <IconButton aria-label="Share" onClick={(e) => handleSocialExpandClick(e, tableMeta)}>
-                <ReplyIcon
-                  style={{
-                    transform: 'scaleX(-1)',
-                    color: theme.palette.icon.default,
-                    ...iconLarge,
-                  }}
-                />
-              </IconButton>
-              <Popper
-                open={socialExpand[tableMeta.rowIndex]}
-                anchorEl={anchorEl[tableMeta.rowIndex]}
-                transition
-              >
-                {({ TransitionProps }) => (
-                  <ClickAwayListener onClickAway={() => handleClickAway(tableMeta.rowIndex)}>
-                    <Fade {...TransitionProps} timeout={350}>
-                      <Paper sx={{ padding: theme.spacing(1) }}>
-                        <TwitterShareButton
-                          style={{ margin: theme.spacing(0.4) }}
-                          url={'https://meshery.io'}
-                          title={socialMessage}
-                          hashtags={['opensource']}
-                        >
-                          {/* <img src={`/static/img/twitter.svg`} /> */}
-                          <TwitterIcon />
-                        </TwitterShareButton>
-                        <LinkedinShareButton
-                          style={{ margin: theme.spacing(0.4) }}
-                          url={'https://meshery.io'}
-                          summary={socialMessage}
-                        >
-                          {/* <img src={`/static/img/linkedin.svg`} /> */}
-                          <LinkedinIcon />
-                        </LinkedinShareButton>
-                        <FacebookShareButton
-                          style={{ margin: theme.spacing(0.4) }}
-                          url={'https://meshery.io'}
-                          quote={socialMessage}
-                          hashtag={'#opensource'}
-                        >
-                          {/* <img src={`/static/img/facebook.svg`} /> */}
-                          <FacebookIcon />
-                        </FacebookShareButton>
-                      </Paper>
-                    </Fade>
-                  </ClickAwayListener>
-                )}
-              </Popper>
-            </>
+            <ResultShare
+              result={results[dataIndex]}
+              activeShare={activeShare}
+              setActiveShare={setActiveShare}
+            />
           );
         },
       },
@@ -317,8 +276,102 @@ function generateColumnsForDisplay(
   });
 }
 
-function getSocialMessageForPerformanceTest(rps, percentile) {
-  return `I achieved ${rps.trim()} RPS running my service at a P99.9 of ${percentile} ms using @mesheryio with @smp_spec! Find out how fast your service is with`;
+function ResultShare({
+  result,
+  activeShare,
+  setActiveShare,
+}: {
+  result: PerformanceResult;
+  activeShare: ActiveShare | null;
+  setActiveShare: React.Dispatch<React.SetStateAction<ActiveShare | null>>;
+}) {
+  const theme = useTheme();
+  const setAnchorRef = useCallback(
+    (anchorEl: HTMLButtonElement | null) => {
+      if (anchorEl) {
+        return () => setActiveShare((current) => (current?.anchorEl === anchorEl ? null : current));
+      }
+    },
+    [setActiveShare],
+  );
+  const rowShare = activeShare?.result === result ? activeShare : null;
+
+  return (
+    <>
+      <IconButton
+        ref={setAnchorRef}
+        aria-label="Share"
+        onClick={(event) => {
+          const anchorEl = event.currentTarget;
+          setActiveShare((current) => (current?.result === result ? null : { result, anchorEl }));
+        }}
+      >
+        <ReplyIcon
+          style={{
+            transform: 'scaleX(-1)',
+            color: theme.palette.icon.default,
+            ...iconLarge,
+          }}
+        />
+      </IconButton>
+      {rowShare && (
+        <Popper open anchorEl={rowShare.anchorEl} transition>
+          {({ TransitionProps }) => {
+            const socialMessage = getSocialMessageForPerformanceTest(result.runnerResults);
+            return (
+              <ClickAwayListener
+                onClickAway={() =>
+                  setActiveShare((current) => (current === rowShare ? null : current))
+                }
+              >
+                <Fade {...TransitionProps} timeout={350}>
+                  <Paper sx={{ padding: theme.spacing(1) }}>
+                    <TwitterShareButton
+                      style={{ margin: theme.spacing(0.4) }}
+                      url={'https://meshery.io'}
+                      title={socialMessage}
+                      hashtags={['opensource']}
+                    >
+                      {/* <img src={`/static/img/twitter.svg`} /> */}
+                      <TwitterIcon />
+                    </TwitterShareButton>
+                    <LinkedinShareButton
+                      style={{ margin: theme.spacing(0.4) }}
+                      url={'https://meshery.io'}
+                      summary={socialMessage}
+                    >
+                      {/* <img src={`/static/img/linkedin.svg`} /> */}
+                      <LinkedinIcon />
+                    </LinkedinShareButton>
+                    <FacebookShareButton
+                      style={{ margin: theme.spacing(0.4) }}
+                      url={'https://meshery.io'}
+                      hashtag={'#opensource'}
+                    >
+                      {/* <img src={`/static/img/facebook.svg`} /> */}
+                      <FacebookIcon />
+                    </FacebookShareButton>
+                  </Paper>
+                </Fade>
+              </ClickAwayListener>
+            );
+          }}
+        </Popper>
+      )}
+    </>
+  );
+}
+
+function getSocialMessageForPerformanceTest(runnerResults: PerformanceResult['runnerResults']) {
+  const rps = runnerResults?.ActualQPS;
+  const seconds = runnerResults?.DurationHistogram?.Percentiles?.find(
+    (entry) => entry?.Percentile === 99.9,
+  )?.Value;
+  const service = Number.isFinite(rps)
+    ? `I achieved ${rps.toFixed(1)} RPS running my service`
+    : 'I ran my service';
+  const latency = Number.isFinite(seconds) ? ` at a P99.9 of ${myRound(seconds * 1000, 2)} ms` : '';
+  return `${service}${latency} using @mesheryio with @smp_spec! Find out how fast your service is with`;
 }
 
 function generateSelectedRows(results_selection, page, pageSize) {
@@ -454,13 +507,11 @@ function MesheryResults({ endpoint, CustomHeader = <div />, elevation = 4 }) {
   const [sortOrder, setSortOrder] = useState('');
   const [count, setCount] = useState(0);
   const [pageSize, setPageSize] = useState(10);
-  const [results, setResults] = useState([]);
-  const [selectedRowChart, setSelectedRowChart] = useState();
-  const [selectedRowNodeDetails, setSelectedRowNodeDetails] = useState();
+  const [results, setResults] = useState<PerformanceResult[]>([]);
+  const [selectedRowChart, setSelectedRowChart] = useState<PerformanceResult>();
+  const [selectedRowNodeDetails, setSelectedRowNodeDetails] = useState<PerformanceResult>();
   const [tabValue, setTabValue] = useState(0);
-  const [socialExpand, setSocialExpand] = useState([false]);
-  const [anchorEl, setAnchorEl] = useState([]);
-  const [socialMessage, setSocialMessage] = useState();
+  const [activeShare, setActiveShare] = useState<ActiveShare | null>(null);
   const theme = useTheme();
   const { providerCapabilities } = useSelector((state) => state.ui);
   const dispatch = useDispatch();
@@ -496,41 +547,23 @@ function MesheryResults({ endpoint, CustomHeader = <div />, elevation = 4 }) {
 
     setCount(performanceResultsData.totalCount);
     setPageSize(performanceResultsData.pageSize);
-    setResults(performanceResultsData.results || []);
+    const nextResults = performanceResultsData.results || [];
+    setResults(nextResults);
+    setActiveShare((current) => (current && nextResults.includes(current.result) ? current : null));
   }, [performanceResultsData]);
 
   useEffect(() => {
     if (isError) handleError(error);
   }, [isError, error]);
 
-  const handleSocialExpandClick = (e, tableMeta) => {
-    let socialExpandUpdate = [...socialExpand];
-    socialExpandUpdate[tableMeta.rowIndex] = !socialExpand[tableMeta.rowIndex];
-    setSocialExpand(socialExpandUpdate);
-
-    let anchorElUpdate = [...anchorEl];
-    anchorElUpdate[tableMeta.rowIndex] = e.currentTarget;
-    setAnchorEl(anchorElUpdate);
-    setSocialMessage(
-      getSocialMessageForPerformanceTest(
-        tableMeta.rowData[COL_MAPPING.QPS],
-        tableMeta.rowData[COL_MAPPING.P99],
-      ),
-    );
-  };
-
-  const handleClickAway = (index) => {
-    let socialExpandUpdate = [...socialExpand];
-    socialExpandUpdate[index] = !socialExpand[index];
-    setSocialExpand(socialExpandUpdate);
-  };
-
+  // RTK Query errors are objects ({ status, data }), so interpolating them
+  // directly would show "[object Object]".
   function handleError(error) {
     dispatch(updateProgressAction({ showProgress: false }));
+    const { message } = formatApiError(error, 'There was an error fetching results');
     notify({
-      message: `There was an error fetching results: ${error}`,
+      message,
       event_type: EVENT_TYPES.ERROR,
-      details: error.toString(),
     });
   }
 
@@ -545,11 +578,9 @@ function MesheryResults({ endpoint, CustomHeader = <div />, elevation = 4 }) {
       setTabValue(1);
     },
     theme,
-    handleSocialExpandClick,
-    handleClickAway,
-    socialExpand,
-    anchorEl,
-    socialMessage,
+    results,
+    activeShare,
+    setActiveShare,
   );
 
   const options = {
@@ -605,6 +636,8 @@ function MesheryResults({ endpoint, CustomHeader = <div />, elevation = 4 }) {
           searchTimeout.current = setTimeout(() => {
             if (search !== tableState.searchText) {
               setSearch(tableState.searchText || '');
+              // the new filter may have fewer pages than the current one
+              setPage(0);
             }
           }, 500);
           break;

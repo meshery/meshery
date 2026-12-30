@@ -39,6 +39,7 @@ import {
 } from './ConnectionTable.constants';
 import type { ConnectionTransitionMap } from './ConnectionTable.constants';
 import { useConnectionActions } from './ConnectionTable.hooks';
+import { normalizeStaticImagePath } from '@/utils/fallback';
 import { useConnectionColumns } from './ConnectionTable.columns';
 import { useConnectionTableOptions } from './ConnectionTable.options';
 import { ConnectionActionMenu } from './ConnectionActionMenu';
@@ -107,8 +108,10 @@ const ConnectionTable = ({
 
   const { page, pageSize, sortOrder, search } = tableState;
   const setPage = useCallback((p: number) => updateTableState({ page: p }), [updateTableState]);
+  // Reset the page in the same URL update: a separate setPage(0) would be a
+  // second router.replace built from the same query and could drop the new size.
   const setPageSize = useCallback(
-    (ps: number) => updateTableState({ pageSize: ps }),
+    (ps: number) => updateTableState({ pageSize: ps, page: 0 }),
     [updateTableState],
   );
   const setSortOrder = useCallback(
@@ -125,6 +128,9 @@ const ConnectionTable = ({
   const kindFilter = tableState.filters.kind || null;
 
   const [rowData, setRowData] = useState<RowData | null>(null);
+  // The connection whose menu is open, taken when it opens: the rows can change
+  // while the menu is open, and then the stored row index names another one.
+  const [menuConnectionId, setMenuConnectionId] = useState<string | null>(null);
   const [rowsExpanded, setRowsExpanded] = useState<number[]>([]);
   const [isSearchExpanded, setIsSearchExpanded] = useState(false);
   const [selectedFilters, setSelectedFilters] = useState<SelectedFilters>(() => ({
@@ -231,7 +237,9 @@ const ConnectionTable = ({
     isError: isEnvironmentsError,
     error: environmentsError,
   } = useGetEnvironmentsQuery(
-    { orgId: organization?.id },
+    // Without a page size the server returns only its default first page of
+    // 10, which would hide every later environment from this select.
+    { orgId: organization?.id, pagesize: 'all' },
     {
       skip: !organization?.id,
     },
@@ -300,7 +308,9 @@ const ConnectionTable = ({
     return connectionData.connections.filter(Boolean).map((connection) => ({
       ...connection,
       nextStatus: connection.nextStatus || connectionMetadataState?.[connection.kind]?.transitions,
-      kindLogo: connection.kindLogo || connectionMetadataState?.[connection.kind]?.icon,
+      kindLogo: normalizeStaticImagePath(connection.kindLogo)
+        ? connection.kindLogo
+        : connectionMetadataState?.[connection.kind]?.icon,
     }));
   }, [connectionData?.connections, connectionMetadataState]) as ConnectionRow[];
 
@@ -418,6 +428,7 @@ const ConnectionTable = ({
   const handleActionMenuClose = useCallback(() => {
     setAnchorEl(null);
     setRowData(null);
+    setMenuConnectionId(null);
   }, []);
 
   const getConnectionAtRowIndex = useCallback(
@@ -534,10 +545,14 @@ const ConnectionTable = ({
     [filteredConnections, updateConnectionStatus],
   );
 
+  const filteredConnectionsRef = useRef(filteredConnections);
+  filteredConnectionsRef.current = filteredConnections;
+
   const handleActionMenuOpen = useCallback((event, tableMeta: RowData) => {
     event.stopPropagation();
     setAnchorEl(event.currentTarget);
     setRowData(tableMeta);
+    setMenuConnectionId(filteredConnectionsRef.current[tableMeta.rowIndex]?.id ?? null);
   }, []);
 
   // Consolidate multiple useRef hooks into a single object
@@ -556,8 +571,6 @@ const ConnectionTable = ({
   // link could now succeed (data finished loading, user paginated, filter
   // changed). Same-data refetches produce the same key string, so they bail
   // out of the effect via `Object.is` equality on the dep.
-  const filteredConnectionsRef = useRef(filteredConnections);
-  filteredConnectionsRef.current = filteredConnections;
 
   const filteredConnectionsKey = useMemo(
     () => filteredConnections.map((conn) => conn.id).join('|'),
@@ -619,11 +632,9 @@ const ConnectionTable = ({
     pingPrometheus,
     pingMeshery,
     transitionMapByKind,
+    connectionMetadataState,
   });
-  const columnNames = useMemo(
-    () => columns.map((column) => column.name),
-    [columns, isEnvironmentsSuccess],
-  );
+  const columnNames = useMemo(() => columns.map((column) => column.name), [columns]);
 
   const options = useConnectionTableOptions({
     totalCount: connectionData?.totalCount,
@@ -641,6 +652,7 @@ const ConnectionTable = ({
     columns,
     filteredConnections,
     meshsyncControllerState,
+    connectionMetadataState,
     selectedConnectionId,
     updateUrlWithConnectionId,
     expansionFlags,
@@ -725,12 +737,7 @@ const ConnectionTable = ({
             : undefined
         }
         onCopyLink={
-          rowData?.rowIndex != null
-            ? () => {
-                const connection = filteredConnections[rowData.rowIndex];
-                if (connection?.id) copyRowDeepLink(connection.id);
-              }
-            : undefined
+          menuConnectionId ? (container) => copyRowDeepLink(menuConnectionId, container) : undefined
         }
       />
 

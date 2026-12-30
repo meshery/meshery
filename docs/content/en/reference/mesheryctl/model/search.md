@@ -63,7 +63,7 @@ mesheryctl model search [query-text] --pagesize [pagesize-number]
 <div class='codeblock'>
   -h, --help           help for search
   -p, --page int       (optional) List next set of models with --page (default = 1) (default 1)
-  -s, --pagesize int   (optional) List next set of models with --pagesize (default = 10) (default 10)
+  -s, --pagesize int   (optional) Number of models per page (default = 10) (default 10)
 
 </div>
 </pre>
@@ -72,7 +72,7 @@ mesheryctl model search [query-text] --pagesize [pagesize-number]
 
 <pre class='codeblock-pre'>
 <div class='codeblock'>
-      --config string   path to config file (default "/home/runner/.meshery/config.yaml")
+      --config string   path to config file (default "~/.meshery/config.yaml")
   -v, --verbose         verbose output
 
 </div>
@@ -80,4 +80,4 @@ mesheryctl model search [query-text] --pagesize [pagesize-number]
 
 ## See Also
 
-Go back to [command reference index]({{< ref "reference/mesheryctl/_index.md" >}}), if you want to add content manually to the CLI documentation, please refer to the [instruction]({{< ref "project/contributing/cli/cli.md#preserving-manually-added-documentation" >}}) for guidance.
+Go back to [command reference index]({{< ref "reference/mesheryctl/_index.md" >}}), if you want to add content manually to the CLI documentation, please refer to the [instruction]({{< ref "project/contributing/cli/cli.md#documenting" >}}) for guidance.

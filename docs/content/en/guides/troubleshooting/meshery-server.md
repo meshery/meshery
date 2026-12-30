@@ -158,7 +158,11 @@ be imported into the current release: invalid ownership metadata; label validati
 
 **Fix:** Stop Meshery and check for leftover resources before deleting anything.
 
-1. Stop Meshery and allow the CLI to clean up its resources:
+These cleanup steps can delete the `meshery` namespace, including any PersistentVolumeClaims (PVCs) in it. If you [enabled `persistence` with Helm]({{< ref "installation/kubernetes/helm.md#keeping-the-database-in-a-persistent-volume" >}}), the PVC holds Meshery's database and is retained by `helm uninstall`. Check for existing PVCs with `kubectl get pvc -n meshery` and back up the volume before proceeding if you need to retain the data.
+
+Before running the forced cleanup, confirm that the namespace and affected cluster-level resources are not shared with other applications.
+
+1. Stop Meshery and allow `mesheryctl` to clean up its resources. Forced cleanup can also remove cluster roles and cluster role bindings whose names contain `meshery`:
 
    ```bash
    mesheryctl system stop --force

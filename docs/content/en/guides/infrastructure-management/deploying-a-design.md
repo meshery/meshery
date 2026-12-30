@@ -9,7 +9,7 @@ Use this guide to put a [Design]({{< ref "concepts/logical/designs.md" >}}) onto
 
 ## Before you begin
 
-- A design in Meshery. Create one with the [Design Configurator]({{< ref "guides/configuration-management/creating-a-meshery-design.md" >}}) or [import]({{< ref "guides/configuration-management/import-export-designs.md" >}}) your Kubernetes manifests, Helm chart, Docker Compose file, or Kustomize package.
+- A design in Meshery. Create one with the [Design Configurator]({{< ref "guides/configuration-management/creating-a-meshery-design/index.md" >}}) or [import]({{< ref "guides/configuration-management/import-export-designs.md" >}}) your Kubernetes manifests, Helm chart, Docker Compose file, or Kustomize package.
 - At least one Kubernetes [Connection]({{< ref "guides/infrastructure-management/registering-a-connection.md" >}}) in the **Connected** state.
 - That Connection assigned to an Environment. The deployment wizard only offers clusters that belong to an Environment. To assign one, see [Sharing a Cluster with Your Team]({{< ref "guides/infrastructure-management/sharing-a-cluster-with-your-team.md#create-an-environment-and-add-the-cluster" >}}), or use the **Environments** column in **Lifecycle → Connections**.
 - Permission to deploy designs. If the **Deploy** action is disabled, ask your organization admin.
@@ -33,7 +33,12 @@ Meshery also posts the result to the [Notification Center]({{< ref "guides/infra
 
 ## Understand partial results
 
-Meshery deploys components in the order their `dependsOn` entries describe, and deploys independent components in parallel. When a component fails, Meshery withholds every component that depends on it and reports each one as withheld, along with the failure that caused it. Components that don't depend on the failed one deploy normally. When you select several clusters, Meshery applies each component to every selected cluster. If a component fails on any one cluster, Meshery treats it as failed and withholds its dependents on every cluster, including the clusters where it succeeded. Components outside that dependency chain still deploy on every cluster.
+Meshery deploys components in the order their `dependsOn` entries describe, deploys a custom resource after the CustomResourceDefinition of its kind in the same design, and deploys independent components in parallel. When a component fails, Meshery withholds every component that depends on it and reports each one as withheld, along with the failure that caused it. Components that don't depend on the failed one deploy normally.
+
+When you select several clusters, Meshery supports two dependency-evaluation modes:
+
+- **All-or-nothing (default).** If a component fails on any selected cluster, Meshery treats it as failed and withholds its dependents across all selected clusters (consistent withholding) rather than keeping cluster state consistent, because a dependency that succeeds on cluster A stays deployed there even if it fails on cluster B. Components outside that dependency chain still deploy on every cluster.
+- **Per-context (`perContextDependencies=true`, opt-in, Kubernetes-only).** Note that Meshery UI does not currently send `perContextDependencies`, so per-context mode is enabled by passing `perContextDependencies=true` as a query parameter on `/api/pattern/deploy`. Each selected cluster evaluates dependencies independently while sharing one concurrency limit across all clusters. If a dependency fails (or times out waiting for readiness) on cluster B, its dependents are withheld only on cluster B and name both the blocking dependency and the context, while healthy cluster A continues deploying. On undeploy, if a dependent cannot be removed on cluster B, its dependency stays in place on cluster B while both are removed in dependency order on cluster A. Adapter-backed designs are rejected in this mode before any component is dispatched.
 
 To fix a partial deployment, correct the failed component and deploy the design again. Meshery applies the design declaratively, so components that already exist are updated in place.
 
@@ -57,7 +62,7 @@ Undeploying deletes the resources that the design describes from the selected cl
 
 ## Related
 
-- [Creating a Meshery Design]({{< ref "guides/configuration-management/creating-a-meshery-design.md" >}})
+- [Creating a Meshery Design]({{< ref "guides/configuration-management/creating-a-meshery-design/index.md" >}})
 - [Importing and Exporting Designs]({{< ref "guides/configuration-management/import-export-designs.md" >}})
 - [Deployment Engine]({{< ref "concepts/architecture/deployment-engine/index.md" >}})
 - [Sharing a Cluster with Your Team]({{< ref "guides/infrastructure-management/sharing-a-cluster-with-your-team.md" >}})

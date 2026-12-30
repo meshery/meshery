@@ -7,6 +7,7 @@ import { TooltipWrappedConnectionChip } from '../../../connections/ConnectionChi
 import { DefaultTableCell, SortableTableCell } from '../sortable-table-cell';
 import { CoreConnectionKinds } from '../../../../utils/Enum';
 import { FormatId } from '@/components/data-formatter';
+import { safeJsonParse } from '../../../../utils/json-utils';
 
 export const buildIngressClassColumns = ({
   switchView,
@@ -22,7 +23,6 @@ export const buildIngressClassColumns = ({
     ['metadata.name', 'xs'],
     ['apiVersion', 'na'],
     ['spec.attribute', 'm'],
-    ['metadata.namespace', 'm'],
     ['cluster_id', 'xs'],
     ['metadata.creationTimestamp', 'l'],
   ],
@@ -84,19 +84,9 @@ export const buildIngressClassColumns = ({
           return <DefaultTableCell columnData={column} />;
         },
         customBodyRender: function CustomBody(val) {
-          let attribute = JSON.parse(val);
+          let attribute = safeJsonParse(val);
           let controller = attribute?.controller;
           return <>{controller}</>;
-        },
-      },
-    },
-    {
-      name: 'metadata.namespace',
-      label: 'Namespace',
-      options: {
-        sort: false,
-        customHeadRender: function CustomHead({ ...column }) {
-          return <DefaultTableCell columnData={column} />;
         },
       },
     },

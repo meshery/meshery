@@ -22,8 +22,8 @@ so that a lost Server is a recoverable event rather than a data-loss event.
 
 Meshery is designed so that its **runtime state is reconstructable**:
 
-- The Meshery Server database is an **ephemeral cache**, tied to the Server's
-  lifetime.
+- The Meshery Server database is a **cache**, by default ephemeral and tied to
+  the Server's lifetime.
 - The [Meshery Broker]({{< ref "concepts/architecture/broker/index.md" >}}) holds messages
   **in-memory** until consumed; brief interruptions are bridged by NATS topic
   persistence, but the Broker is not a durable store.
@@ -110,7 +110,7 @@ failed pods. To raise availability further:
 
 ### Replication and the database caveat
 
-The Meshery database is a **single-writer SQLite/Bitcask file cache**, not a
+The Meshery database is a **single-writer SQLite file cache**, not a
 shared multi-writer datastore. This is the central caveat for horizontal
 scaling:
 
@@ -128,6 +128,10 @@ scaling:
   (sticky sessions)** at the ingress or load balancer so a user's requests
   consistently reach the same Server instance and the UI presents a stable
   view rather than alternating between per-replica caches.
+- The Helm chart's opt-in
+  [`persistence`]({{< ref "installation/kubernetes/helm.md#keeping-the-database-in-a-persistent-volume" >}})
+  supports one replica only: the chart refuses to render with a higher
+  `replicaCount`.
 
 {{% alert title="Plan replication around the cache model" color="warning" %}}
 Do not treat the local database as a shared source of truth across replicas. Let
@@ -140,10 +144,10 @@ scaling decisions safe.
 
 | Component | Failure behavior | Recovery |
 | :--- | :--- | :--- |
-| **Meshery Server** | Pod restarted by liveness probe / Kubernetes. Local cache rebuilt. | Durable state from Remote Provider; cluster snapshot rebuilt by MeshSync. |
+| **Meshery Server** | Pod restarted by liveness probe / Kubernetes. On `SIGTERM` (or `SIGINT`) it shuts down gracefully: it de-registers from and logs out of the Remote Provider and closes its database before exiting. Local cache rebuilt. | Durable state from Remote Provider; cluster snapshot rebuilt by MeshSync. |
 | **Meshery Operator** | Stateless; rescheduled by Kubernetes. | Reconciles Broker and MeshSync back to desired state on restart. |
 | **MeshSync** | Stateless; managed by the Operator. | Resumes discovery and re-syncs the snapshot on restart. |
-| **Meshery Broker** | Deployed as a StatefulSet; rescheduled on failure. In-memory messages not yet consumed may be lost. | NATS topic persistence bridges brief interruptions; MeshSync re-syncs to restore the snapshot. |
+| **Meshery Broker** | Deployed as a StatefulSet; rescheduled on failure. In-memory messages not yet consumed may be lost. | NATS topic persistence bridges brief interruptions; MeshSync re-syncs to restore the snapshot. If the Broker is recreated with a new endpoint or auth token, Meshery Server rebuilds its connection after about 45 seconds of outage - no Server restart. |
 | **Meshery Adapter** | Stateless; if the Server is unavailable it backs off and retries to reconnect perpetually. | Reconnects and re-registers capabilities automatically. |
 | **Remote Provider** | External dependency for auth and durable state. | Provided by the Remote Provider's own availability; see below. |
 
@@ -193,7 +197,8 @@ cache, DR planning is refreshingly simple:
    the Remote Provider.
 
 {{% alert title="Your real backup is your configuration" color="info" %}}
-Snapshotting the local database is unnecessary and misleading - it is ephemeral.
+With a Remote Provider, snapshotting the local database is unnecessary and
+misleading - it is a cache.
 Version-control your Helm values, environment configuration, and connection
 definitions instead. Recreating Meshery from that configuration restores the
 deployment; the provider restores user data; MeshSync restores the live view.

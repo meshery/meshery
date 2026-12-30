@@ -290,9 +290,9 @@ Notes:
 #### For Integration Documentation
 Model pages are auto-generated, but custom content can be added:
 
-1. Create file in `data/modelscustominfo/` directory
-2. Use model name as filename (e.g., `aws.yml` for AWS integration)
-3. Add custom content - it will be rendered on integration page
+1. Create a YAML file in `docs/data/modelscustominfo/` (not a `.md` file; Hugo reads this folder as data, and a Markdown file there breaks the build)
+2. Name the file after the model page `title`, lowercased, with spaces replaced by hyphens and every other character kept (e.g., `aws-ec2.yml` for AWS EC2)
+3. Put the HTML content under a single `content` key - it is rendered on the model page
 
 ### 3. Quality Assurance Checklist
 

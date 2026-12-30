@@ -5,6 +5,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { ViewInfoModal_, ViewInfoModal, UserChip } from './ViewInfoModal';
 
 const notify = vi.fn();
+const notifyApiError = vi.fn();
 const mockUpdateView = vi.fn().mockReturnValue({ unwrap: () => Promise.resolve() });
 
 let mockViewQuery: any = {
@@ -43,6 +44,7 @@ vi.mock('@/rtk-query/user', () => ({
 
 vi.mock('@/utils/hooks/useNotification', () => ({
   useNotification: () => ({ notify }),
+  useNotificationHandlers: () => ({ notifyApiError }),
 }));
 
 vi.mock('lib/event-types', () => ({
@@ -168,6 +170,7 @@ vi.mock('@sistent/sistent', () => {
 describe('ViewInfoModal_', () => {
   beforeEach(() => {
     notify.mockReset();
+    notifyApiError.mockReset();
     mockUpdateView.mockClear();
     mockViewQuery = {
       data: {
@@ -240,6 +243,64 @@ describe('ViewInfoModal_', () => {
       id: 'v1',
       body: { metadata: { notes: 'init' } },
     });
+  });
+
+  it('shows and saves the notes of the fetched view, not the list row it was opened from', async () => {
+    const user = userEvent.setup();
+    mockViewQuery = {
+      ...mockViewQuery,
+      data: { ...mockViewQuery.data, metadata: { notes: 'saved on server' } },
+    };
+
+    render(<ViewInfoModal_ {...baseProps} metadata={{ notes: 'stale list row' }} />);
+
+    expect(screen.getByTestId('md-editor')).toHaveValue('saved on server');
+    await user.click(screen.getByTestId('save-button'));
+    expect(mockUpdateView).toHaveBeenCalledWith({
+      id: 'v1',
+      body: { metadata: { notes: 'saved on server' } },
+    });
+  });
+
+  it('saves the notes the user edited', async () => {
+    const user = userEvent.setup();
+    mockViewQuery = {
+      ...mockViewQuery,
+      data: { ...mockViewQuery.data, metadata: { notes: 'saved on server' } },
+    };
+
+    render(<ViewInfoModal_ {...baseProps} />);
+
+    await user.click(screen.getByText('change'));
+    await user.click(screen.getByTestId('save-button'));
+    expect(mockUpdateView).toHaveBeenCalledWith({
+      id: 'v1',
+      body: { metadata: { notes: 'updated' } },
+    });
+  });
+
+  it('shows an error and stays open when saving fails', async () => {
+    const user = userEvent.setup();
+    const closeModal = vi.fn();
+    const error = { status: 500, data: 'server error' };
+    mockUpdateView.mockReturnValueOnce({ unwrap: () => Promise.reject(error) });
+
+    render(<ViewInfoModal_ {...baseProps} closeModal={closeModal} />);
+    await user.click(screen.getByTestId('save-button'));
+
+    expect(notifyApiError).toHaveBeenCalledWith(error, 'Failed to save view');
+    expect(closeModal).not.toHaveBeenCalled();
+    expect(screen.getByTestId('save-button')).toBeEnabled();
+  });
+
+  it('refreshes the views list after changing visibility from the modal', async () => {
+    const user = userEvent.setup();
+    const refetch = vi.fn();
+
+    render(<ViewInfoModal_ {...baseProps} refetch={refetch} />);
+
+    await user.click(screen.getByTestId('visibility-menu'));
+    expect(refetch).toHaveBeenCalledTimes(1);
   });
 
   it('disables copy link when view does not exist', () => {
