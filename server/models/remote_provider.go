@@ -3646,7 +3646,7 @@ func (l *RemoteProvider) PublishCatalogPattern(req *http.Request, publishPattern
 	resp, err := l.DoRequest(cReq, tokenString)
 	if err != nil {
 		if resp == nil {
-			return nil, ErrUnreachableRemoteProvider(err)
+			return nil, httputil.PreserveProviderResponseMetadata(ErrUnreachableRemoteProvider(err), err)
 		}
 		err = ErrPublish(err, "design")
 		l.Log.Error(err)
@@ -3657,15 +3657,16 @@ func (l *RemoteProvider) PublishCatalogPattern(req *http.Request, publishPattern
 	}()
 	bdr, err := io.ReadAll(resp.Body)
 	if err != nil {
-		l.Log.Error(ErrDataRead(err, "response body"))
-		return nil, err
+		readErr := ErrDataRead(err, "response body")
+		l.Log.Error(readErr)
+		return nil, withRemoteResponseMetadata(readErr, resp)
 	}
 
 	if resp.StatusCode == http.StatusOK {
 		l.Log.Info("design published to catalog")
 		return bdr, nil
 	}
-	err = ErrPublish(fmt.Errorf("error while publishing design file to catalog with id %s: %s", publishPatternRequest.ID, bdr), "design")
+	err = withRemoteResponseMetadata(ErrPublish(fmt.Errorf("error while publishing design file to catalog with id %s: %s", publishPatternRequest.ID, bdr), "design"), resp)
 	l.Log.Error(err)
 	return nil, err
 }
@@ -3700,7 +3701,7 @@ func (l *RemoteProvider) UnPublishCatalogPattern(req *http.Request, publishPatte
 	resp, err := l.DoRequest(cReq, tokenString)
 	if err != nil {
 		if resp == nil {
-			return nil, ErrUnreachableRemoteProvider(err)
+			return nil, httputil.PreserveProviderResponseMetadata(ErrUnreachableRemoteProvider(err), err)
 		}
 		err = ErrPublish(err, "design")
 		l.Log.Error(err)
@@ -3711,15 +3712,16 @@ func (l *RemoteProvider) UnPublishCatalogPattern(req *http.Request, publishPatte
 	}()
 	bdr, err := io.ReadAll(resp.Body)
 	if err != nil {
-		l.Log.Error(ErrDataRead(err, "response body"))
-		return nil, err
+		readErr := ErrDataRead(err, "response body")
+		l.Log.Error(readErr)
+		return nil, withRemoteResponseMetadata(readErr, resp)
 	}
 
 	if resp.StatusCode == http.StatusOK {
 		l.Log.Info("design unpublished from catalog")
 		return bdr, nil
 	}
-	err = ErrPublish(fmt.Errorf("error while unpublishing design file from catalog with id %s: %s", publishPatternRequest.ID, bdr), "design")
+	err = withRemoteResponseMetadata(ErrPublish(fmt.Errorf("error while unpublishing design file from catalog with id %s: %s", publishPatternRequest.ID, bdr), "design"), resp)
 	l.Log.Error(err)
 	return nil, err
 }
@@ -4168,7 +4170,7 @@ func (l *RemoteProvider) CloneMesheryFilter(req *http.Request, filterID string, 
 	resp, err := l.DoRequest(cReq, tokenString)
 	if err != nil {
 		if resp == nil {
-			return nil, ErrUnreachableRemoteProvider(err)
+			return nil, httputil.PreserveProviderResponseMetadata(ErrUnreachableRemoteProvider(err), err)
 		}
 		err = httputil.WithProviderStatus(ErrClone(err, "filter"), resp.StatusCode)
 		l.Log.Error(err)
@@ -4179,15 +4181,16 @@ func (l *RemoteProvider) CloneMesheryFilter(req *http.Request, filterID string, 
 	}()
 	bdr, err := io.ReadAll(resp.Body)
 	if err != nil {
-		l.Log.Error(ErrDataRead(err, "response body"))
-		return nil, err
+		readErr := ErrDataRead(err, "response body")
+		l.Log.Error(readErr)
+		return nil, withRemoteResponseMetadata(readErr, resp)
 	}
 
 	if resp.StatusCode == http.StatusOK {
 		l.Log.Info("filter cloned from remote provider")
 		return bdr, nil
 	}
-	err = httputil.WithProviderStatus(ErrClone(fmt.Errorf("error while cloning filter with id %s: %s", filterID, bdr), "filter"), resp.StatusCode)
+	err = withRemoteResponseMetadata(ErrClone(fmt.Errorf("error while cloning filter with id %s: %s", filterID, bdr), "filter"), resp)
 	l.Log.Error(err)
 	return nil, err
 }
@@ -4222,7 +4225,7 @@ func (l *RemoteProvider) PublishCatalogFilter(req *http.Request, publishFilterRe
 	resp, err := l.DoRequest(cReq, tokenString)
 	if err != nil {
 		if resp == nil {
-			return nil, ErrUnreachableRemoteProvider(err)
+			return nil, httputil.PreserveProviderResponseMetadata(ErrUnreachableRemoteProvider(err), err)
 		}
 		err = ErrPublish(err, "filter")
 		l.Log.Error(err)
@@ -4233,15 +4236,16 @@ func (l *RemoteProvider) PublishCatalogFilter(req *http.Request, publishFilterRe
 	}()
 	bdr, err := io.ReadAll(resp.Body)
 	if err != nil {
-		l.Log.Error(ErrDataRead(err, "response body"))
-		return nil, err
+		readErr := ErrDataRead(err, "response body")
+		l.Log.Error(readErr)
+		return nil, withRemoteResponseMetadata(readErr, resp)
 	}
 
 	if resp.StatusCode == http.StatusOK {
 		l.Log.Info("filter published to catalog")
 		return bdr, nil
 	}
-	err = ErrPublish(fmt.Errorf("error while publishing filter file to catalog with id %s: %s", publishFilterRequest.ID, bdr), "filter")
+	err = withRemoteResponseMetadata(ErrPublish(fmt.Errorf("error while publishing filter file to catalog with id %s: %s", publishFilterRequest.ID, bdr), "filter"), resp)
 	l.Log.Error(err)
 	return nil, err
 }
@@ -4276,7 +4280,7 @@ func (l *RemoteProvider) UnPublishCatalogFilter(req *http.Request, publishFilter
 	resp, err := l.DoRequest(cReq, tokenString)
 	if err != nil {
 		if resp == nil {
-			return nil, ErrUnreachableRemoteProvider(err)
+			return nil, httputil.PreserveProviderResponseMetadata(ErrUnreachableRemoteProvider(err), err)
 		}
 		err = ErrUnpPublish(err, "filter")
 		l.Log.Error(err)
@@ -4287,15 +4291,16 @@ func (l *RemoteProvider) UnPublishCatalogFilter(req *http.Request, publishFilter
 	}()
 	bdr, err := io.ReadAll(resp.Body)
 	if err != nil {
-		l.Log.Error(ErrDataRead(err, "response body"))
-		return nil, err
+		readErr := ErrDataRead(err, "response body")
+		l.Log.Error(readErr)
+		return nil, withRemoteResponseMetadata(readErr, resp)
 	}
 
 	if resp.StatusCode == http.StatusOK {
 		l.Log.Info("filter unpublished from catalog")
 		return bdr, nil
 	}
-	err = ErrUnpPublish(fmt.Errorf("error while unpublishing filter file from catalog with id %s: %s", publishFilterRequest.ID, bdr), "filter")
+	err = withRemoteResponseMetadata(ErrUnpPublish(fmt.Errorf("error while unpublishing filter file from catalog with id %s: %s", publishFilterRequest.ID, bdr), "filter"), resp)
 	l.Log.Error(err)
 	return nil, err
 }

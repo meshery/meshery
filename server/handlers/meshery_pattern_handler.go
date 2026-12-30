@@ -1737,7 +1737,7 @@ func (h *Handler) PublishCatalogPatternHandler(
 			}).
 			WithDescription("Error publishing design.").Build()
 		h.persistAndPublish(provider, token, userID, e)
-		writeMeshkitError(rw, ErrPublishCatalogPattern(err), http.StatusInternalServerError)
+		writeMeshkitError(rw, httputil.PreserveProviderResponseMetadata(ErrPublishCatalogPattern(err), err), providerStatusOrInternal(err))
 		return
 	}
 
@@ -1840,7 +1840,7 @@ func (h *Handler) UnPublishCatalogPatternHandler(
 			}).
 			WithDescription("Error publishing design.").Build()
 		h.persistAndPublish(provider, token, userID, e)
-		writeMeshkitError(rw, ErrPublishCatalogPattern(err), http.StatusInternalServerError)
+		writeMeshkitError(rw, httputil.PreserveProviderResponseMetadata(ErrPublishCatalogPattern(err), err), providerStatusOrInternal(err))
 		return
 	}
 
