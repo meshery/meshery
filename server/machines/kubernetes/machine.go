@@ -129,7 +129,9 @@ type MachineCtx struct {
 	setupInProgress  bool
 	setupBumpedEpoch bool
 	retryPending     bool
-	disconnected     bool
+	// True when a mode transition invalidates the worker's captured config.
+	setupConfigInvalidated bool
+	disconnected           bool
 	// lifecycleEpoch increments when a new lifecycle context begins after
 	// disconnect/init so a queued detachFromClusterAsyncForEpoch skips teardown
 	// if a newer connected epoch has already started.
@@ -275,6 +277,7 @@ func (m *MachineCtx) setDisconnectedLocked(disconnected bool) {
 	m.disconnected = disconnected
 	if disconnected {
 		m.retryPending = false
+		m.setupConfigInvalidated = false
 		m.setupBumpedEpoch = false
 		if m.lifecycleCancel != nil {
 			m.lifecycleCancel()
@@ -314,6 +317,32 @@ func (m *MachineCtx) SetDisconnected(disconnected bool) {
 	m.setupLock.Lock()
 	m.setDisconnectedLocked(disconnected)
 	m.setupLock.Unlock()
+}
+
+// WithControllerLock serializes controller attachment, teardown, and
+// deployment-mode reconciliation for this Kubernetes machine.
+// Acquire this lock before lifecycleLock whenever both are required.
+// Callbacks must not recursively acquire controllerLock.
+func (m *MachineCtx) WithControllerLock(fn func() error) error {
+	m.controllerLock.Lock()
+	defer m.controllerLock.Unlock()
+
+	if fn == nil {
+		return nil
+	}
+	return fn()
+}
+
+// QueueControllerSetupRetry requests a fresh provider lookup when a controller
+// setup worker is already running.
+func (m *MachineCtx) QueueControllerSetupRetry() {
+	m.setupLock.Lock()
+	defer m.setupLock.Unlock()
+
+	if m.setupInProgress {
+		m.retryPending = true
+		m.setupConfigInvalidated = true
+	}
 }
 
 // WithConnectedK8sContext runs fn with a consistent Kubernetes context snapshot

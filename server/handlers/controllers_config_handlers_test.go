@@ -1422,3 +1422,111 @@ func TestUpdateConnectionControllersConfig_ModeChangeBeforeConnectionIsTracked(t
 		}
 	}
 }
+
+func TestModeReconciliation_SerializesWithControllerSetup(t *testing.T) {
+	s := newTrackedControllersConfigTestSetup(t, connections.MeshsyncDeploymentModeOperator)
+
+	lockAcquired := make(chan struct{})
+	releaseLock := make(chan struct{})
+	lockDone := make(chan error, 1)
+
+	go func() {
+		lockDone <- s.machineCtx.WithControllerLock(func() error {
+			close(lockAcquired)
+			<-releaseLock
+			return nil
+		})
+	}()
+
+	defer func() {
+		select {
+		case <-releaseLock:
+		default:
+			close(releaseLock)
+		}
+	}()
+
+	select {
+	case <-lockAcquired:
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out acquiring controller lock")
+	}
+
+	type result struct {
+		reconciled bool
+		err        error
+	}
+
+	lockAttempted := make(chan struct{})
+	done := make(chan result, 1)
+
+	beforeMeshsyncModeControllerLock = func(connectionID core.Uuid) {
+		if connectionID == s.connID {
+			close(lockAttempted)
+		}
+	}
+	t.Cleanup(func() {
+		beforeMeshsyncModeControllerLock = nil
+	})
+
+	go func() {
+		reconciled, err := s.handler.reconcileMeshsyncDeploymentMode(
+			context.Background(),
+			s.connID,
+			connections.MeshsyncDeploymentModeEmbedded,
+			&controllersconfig.MesheryControllersConfig{},
+			s.userID,
+			s.provider,
+		)
+		done <- result{reconciled: reconciled, err: err}
+	}()
+
+	select {
+	case <-lockAttempted:
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for mode reconciliation to reach controller lock")
+	}
+	select {
+	case got := <-done:
+		t.Fatalf(
+			"mode reconciliation completed while controller lock was held: reconciled=%t, err=%v",
+			got.reconciled,
+			got.err,
+		)
+	case <-time.After(100 * time.Millisecond):
+		// Reconciliation must remain blocked until controllerLock is released.
+	}
+	if got := s.ctrlHelper.GetMeshsyncDeploymentMode(); got != connections.MeshsyncDeploymentModeOperator {
+		t.Fatalf("mode changed while controller lock was held: got %q", got)
+	}
+
+	close(releaseLock)
+
+	select {
+	case err := <-lockDone:
+		if err != nil {
+			t.Fatalf("controller lock callback failed: %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out releasing controller lock")
+	}
+
+	select {
+	case got := <-done:
+		if got.err != nil {
+			t.Fatalf("mode reconciliation failed: %v", got.err)
+		}
+		if !got.reconciled {
+			t.Fatal("expected mode reconciliation to complete")
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for mode reconciliation")
+	}
+
+	if got := s.ctrlHelper.GetMeshsyncDeploymentMode(); got != connections.MeshsyncDeploymentModeEmbedded {
+		t.Fatalf("deployment mode = %q, want embedded", got)
+	}
+
+	if got := s.ctrlHelper.GetMeshSyncDataHandlersForEachContext(); got == nil {
+		t.Fatal("expected embedded MeshSync handler after reconciliation")
+}
