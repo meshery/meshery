@@ -14,7 +14,8 @@ Switch release channel and version
 
 ## Synopsis
 
-Switch release channel and version of context in focus
+Switch release channel and version of context in focus.
+If you decline the Kubernetes restart confirmation, the previous channel and version are restored.
 
 <pre class='codeblock-pre'>
 <div class='codeblock'>
@@ -37,6 +38,7 @@ mesheryctl system channel switch [stable|stable-version|edge|edge-version]
 </div>
 </pre> 
 
+If the Kubernetes restart confirmation is declined, the previous channel is restored
 ## Options
 
 <pre class='codeblock-pre'>
