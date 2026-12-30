@@ -46,9 +46,9 @@ func TestResultCmd(t *testing.T) {
 			URLs: []utils.MockURL{
 				{Method: "GET", URL: profileURL, Response: "profile.empty.response.golden", ResponseCode: 200},
 				{Method: "GET", URL: profileURL + "?pagesize=25&page=0&search=abhishek", Response: "result.profile.response.golden", ResponseCode: 200},
-				{Method: "GET", URL: resultURL + "?pagesize=25&page=1", Response: "result.list.response.golden", ResponseCode: 200},
+				{Method: "GET", URL: resultURL + "?page=1&pagesize=25", Response: "result.list.response.golden", ResponseCode: 200},
 			},
-			ExpectedResponse: "result.list.output.golden",
+			ExpectedResponse: "result.list.page2.output.golden",
 			ExpectError:      false,
 		},
 		{
@@ -66,9 +66,21 @@ func TestResultCmd(t *testing.T) {
 			Args: []string{"result", "abhishek", "--pagesize", "10"},
 			URLs: []utils.MockURL{
 				{Method: "GET", URL: profileURL, Response: "result.profile.response.golden", ResponseCode: 200},
-				{Method: "GET", URL: resultURL + "?pagesize=10&page=0", Response: "result.list.response.golden", ResponseCode: 200},
+				{Method: "GET", URL: resultURL + "?page=0&pagesize=10", Response: "result.list.response.golden", ResponseCode: 200},
 			},
 			ExpectedResponse: "result.list.output.golden",
+			ExpectError:      false,
+		},
+		{
+			// Oracle: with no results the table path prints the pagination helper's
+			// message, not the older "No test results to display".
+			Name: "empty results shows that there are none",
+			Args: []string{"result", "abhishek"},
+			URLs: []utils.MockURL{
+				{Method: "GET", URL: profileURL, Response: "result.profile.response.golden", ResponseCode: 200},
+				{Method: "GET", URL: resultURL, Response: "result.empty.response.golden", ResponseCode: 200},
+			},
+			ExpectedResponse: "result.empty.output.golden",
 			ExpectError:      false,
 		},
 		{
@@ -182,20 +194,17 @@ func TestResultCmd(t *testing.T) {
 			ExpectError:      true,
 			IsOutputGolden:   false,
 			ExpectedError: func() error {
-				cmdUsed = "result"
-
 				// Replicate the exact JSON unmarshal error by decoding the way
-				// fetchPerformanceProfileResults does: into a value of the
-				// production response type. encoding/json names the struct in
-				// its message, so a stand-in type drifts from what the command
-				// prints, and from Go 1.27 so does a pointer target, which drops
-				// the struct name ("Go struct field .pageSize"). Body matches
+				// the paged fetch does: into a value of the production response
+				// type. encoding/json names the struct in its message, so a
+				// stand-in type drifts from what the command prints, and from
+				// Go 1.27 so does a pointer target, which drops the struct name ("Go struct field .pageSize"). Body matches
 				// the camelCase wire form in the
 				// `result.invalidJSON.response.golden` fixture.
 				var response models.PerformanceResultsAPIResponse
 				innerErr := json.Unmarshal([]byte(`{"pageSize": "25"}`), &response)
 
-				return ErrPerformanceProfileResult(ErrFailUnmarshal(innerErr))
+				return utils.ErrUnmarshal(innerErr)
 			}(),
 		},
 		{
@@ -221,15 +230,7 @@ func TestResultCmd(t *testing.T) {
 			ExpectedResponse: "",
 			ExpectError:      true,
 			IsOutputGolden:   false,
-			ExpectedError: func() error {
-				cmdUsed = "result"
-				body := "{}"
-
-				// The inner error from ErrFailReqStatus
-				innerErr := utils.ErrFailReqStatus(400, body)
-
-				return ErrPerformanceProfileResult(innerErr)
-			}(),
+			ExpectedError:    display.ErrPagination(utils.ErrFailReqStatus(400, "{}"), 1),
 		},
 		{
 			Name:             "No profile passed",

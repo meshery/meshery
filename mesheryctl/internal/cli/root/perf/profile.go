@@ -51,10 +51,10 @@ var profileCmd = &cobra.Command{
 	Find more information at: https://docs.meshery.io/reference/mesheryctl/perf/profile`,
 	Args: cobra.MinimumNArgs(0),
 	Example: `
-// List performance profiles (maximum 25 profiles)
+// List all performance profiles, a page at a time (25 per page by default)
 mesheryctl perf profile
 
-// List performance profiles with search (maximum 25 profiles)
+// List performance profiles matching a search term, a page at a time
 mesheryctl perf profile test 2
 
 // View single performance profile with detailed information
@@ -83,6 +83,22 @@ mesheryctl perf profile test --view
 		mctlCfg, err := config.GetMesheryCtl(viper.GetViper())
 		if err != nil {
 			return utils.ErrLoadConfig(err)
+		}
+
+		// The table is paged by display.ListAsyncPagination; the other outputs
+		// need the profiles themselves, so they keep fetching directly.
+		if outputFormatFlag == "" && !viewSingleProfile {
+			return display.ListAsyncPagination(display.DisplayDataAsync{
+				UrlPath:    "api/performance/profiles",
+				DataType:   "performance profile",
+				Header:     []string{"Name", "ID", "RESULTS", "Load-Generator", "Last-Run"},
+				Page:       pageNumber,
+				PageSize:   pageSize,
+				IsPage:     cmd.Flags().Changed("page"),
+				SearchTerm: strings.Join(args, " "),
+			}, func(page *perfprofile.PerformanceProfilePage) ([][]string, int64) {
+				return profilesToStringArrays(page.Profiles), int64(page.TotalCount)
+			})
 		}
 
 		// Merge args to get profile-name
@@ -119,8 +135,6 @@ mesheryctl perf profile test --view
 			if err := outputFormatter.Display(); err != nil {
 				return err
 			}
-		} else if !viewSingleProfile { // print all profiles
-			utils.PrintToTable([]string{"Name", "ID", "RESULTS", "Load-Generator", "Last-Run"}, data, nil)
 		} else { // print single profile
 			index := 0
 			// if profiles more than one profile, ask for profile index

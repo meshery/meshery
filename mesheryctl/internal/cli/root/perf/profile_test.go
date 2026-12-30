@@ -47,7 +47,7 @@ func TestProfileCmd(t *testing.T) {
 			Name: "given pagesize 10 when profile then display profiles",
 			Args: []string{"profile", "--pagesize", "10"},
 			URLs: []utils.MockURL{
-				{Method: "GET", URL: profileURL + "?pagesize=10&page=0", Response: "profile.list.response.golden", ResponseCode: 200},
+				{Method: "GET", URL: profileURL + "?page=0&pagesize=10", Response: "profile.list.response.golden", ResponseCode: 200},
 			},
 			ExpectedResponse: "profile.list.output.golden",
 			ExpectError:      false,
@@ -68,6 +68,41 @@ func TestProfileCmd(t *testing.T) {
 				{Method: "GET", URL: profileURL, Response: "profile.searchTest3.response.golden", ResponseCode: 200},
 			},
 			ExpectedResponse: "profile.searchTest3.output.golden",
+			ExpectError:      false,
+		},
+		{
+			// Oracle: the table path hands the search term to the pagination helper,
+			// which encodes it; only that exact query returns the test 3 profiles, and
+			// a request without it falls back to an empty list.
+			Name: "given a multi-word search when profile then send the encoded search query",
+			Args: []string{"profile", "test", "3"},
+			URLs: []utils.MockURL{
+				{Method: "GET", URL: profileURL, Response: "profile.empty.response.golden", ResponseCode: 200},
+				{Method: "GET", URL: profileURL + "?page=0&pagesize=25&search=test+3", Response: "profile.searchTest3.response.golden", ResponseCode: 200},
+			},
+			ExpectedResponse: "profile.searchTest3.output.golden",
+			ExpectError:      false,
+		},
+		{
+			// Oracle: with no profiles the table path prints the pagination helper's
+			// message, not the older "No Performance Profiles to display".
+			Name: "given no profiles when profile then display that there are none",
+			Args: []string{"profile"},
+			URLs: []utils.MockURL{
+				{Method: "GET", URL: profileURL, Response: "profile.empty.response.golden", ResponseCode: 200},
+			},
+			ExpectedResponse: "profile.empty.output.golden",
+			ExpectError:      false,
+		},
+		{
+			// Oracle: more profiles exist than fit on the page, so the total (5) is
+			// shown next to the first page only; the rest wait for a keypress.
+			Name: "given more profiles than one page when profile then display the first page and the total",
+			Args: []string{"profile", "--pagesize", "2"},
+			URLs: []utils.MockURL{
+				{Method: "GET", URL: profileURL + "?page=0&pagesize=2", Response: "profile.page1.response.golden", ResponseCode: 200},
+			},
+			ExpectedResponse: "profile.page1.output.golden",
 			ExpectError:      false,
 		},
 		{
@@ -208,20 +243,17 @@ func TestProfileCmd(t *testing.T) {
 			ExpectError:      true,
 			IsOutputGolden:   false,
 			ExpectedError: func() error {
-				cmdUsed = "profile"
-
-				// Replicate the exact JSON unmarshal error by decoding the way
-				// fetchPerformanceProfiles does: into a value of the schema
-				// type. encoding/json's message depends on the target's shape:
-				// from Go 1.27 a pointer target drops the struct name
-				// ("Go struct field .pageSize"), so only the same target prints
+				// The page is decoded by api.Fetch, into a value of the schema type
+				// like the other fetch helpers do. encoding/json's message depends on
+				// the target's shape: from Go 1.27 a pointer target drops the struct
+				// name ("Go struct field .pageSize"), so only the same target prints
 				// what the command prints on every Go release. Body matches the
 				// camelCase wire form in the `profile.invalidJSON.response.golden`
 				// fixture.
 				var response perfprofile.PerformanceProfilePage
 				innerErr := json.Unmarshal([]byte(`{"pageSize": "25"}`), &response)
 
-				return ErrFailUnmarshal(innerErr)
+				return utils.ErrUnmarshal(innerErr)
 			}(),
 		},
 		{
@@ -233,12 +265,7 @@ func TestProfileCmd(t *testing.T) {
 			ExpectedResponse: "",
 			ExpectError:      true,
 			IsOutputGolden:   false,
-			ExpectedError: func() error {
-				cmdUsed = "profile"
-
-				body := ""
-				return utils.ErrFailReqStatus(400, body)
-			}(),
+			ExpectedError:    display.ErrPagination(utils.ErrFailReqStatus(400, ""), 1),
 		},
 		{
 			Name:             "given invalid authentication token when profile then throw error",

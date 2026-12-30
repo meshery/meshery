@@ -27,7 +27,7 @@ mesheryctl perf result [profile-name] [flags]
 
 ## Examples
 
-List Test results (maximum 25 results)
+List all test results, a page at a time (25 per page by default)
 <pre class='codeblock-pre'>
 <div class='codeblock'>
 <div class='clipboardjs'>
@@ -37,7 +37,7 @@ mesheryctl perf result saturday-profile
 </div>
 </pre> 
 
-View other set of performance results with --page (maximum 25 results)
+View only one page of performance results with --page
 <pre class='codeblock-pre'>
 <div class='codeblock'>
 <div class='clipboardjs'>

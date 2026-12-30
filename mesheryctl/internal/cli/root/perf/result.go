@@ -19,6 +19,7 @@ import (
 	"fmt"
 	"io"
 	"math"
+	"net/url"
 	"strconv"
 	"strings"
 	"time"
@@ -90,10 +91,10 @@ var resultCmd = &cobra.Command{
 	Find more information at: https://docs.meshery.io/reference/mesheryctl/perf/result`,
 	Args: cobra.MinimumNArgs(0),
 	Example: `
-// List Test results (maximum 25 results)
+// List all test results, a page at a time (25 per page by default)
 mesheryctl perf result saturday-profile
 
-// View other set of performance results with --page (maximum 25 results)
+// View only one page of performance results with --page
 mesheryctl perf result saturday-profile --page 2
 
 // View single performance result with detailed information
@@ -159,6 +160,22 @@ mesheryctl perf result saturday-profile --view
 			profileID = data[selectedProfileIndex][2]
 		}
 
+		// The table is paged by display.ListAsyncPagination; the other outputs
+		// need the results themselves, so they keep fetching directly.
+		if outputFormatFlag == "" && !viewSingleResult {
+			return display.ListAsyncPagination(display.DisplayDataAsync{
+				UrlPath:  "api/user/performance/profiles/" + url.PathEscape(profileID) + "/results",
+				DataType: "performance result",
+				Header:   []string{"NAME", "MESH", "QPS", "DURATION", "P50 (MS)", "P99.9 (MS)", "START-TIME"},
+				Page:     pageNumber,
+				PageSize: pageSize,
+				IsPage:   cmd.Flags().Changed("page"),
+			}, func(page *models.PerformanceResultsAPIResponse) ([][]string, int64) {
+				rows, _ := performanceResultsToStringArrays(page.Results)
+				return rows, int64(page.TotalCount)
+			})
+		}
+
 		results, _, err := fetchPerformanceProfileResults(mctlCfg.GetBaseMesheryURL(), profileID, pageSize, pageNumber-1)
 		if err != nil {
 			return ErrPerformanceProfileResult(err)
@@ -188,8 +205,6 @@ mesheryctl perf result saturday-profile --view
 			if err := outputFormatter.Display(); err != nil {
 				return err
 			}
-		} else if !viewSingleResult { // print all results
-			utils.PrintToTable([]string{"NAME", "MESH", "QPS", "DURATION", "P50 (MS)", "P99.9 (MS)", "START-TIME"}, data, nil)
 		} else {
 			index := 0
 			// if more than one result exist ask for index
