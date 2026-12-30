@@ -6,15 +6,16 @@ export const useMeshModelComponentRouter = () => {
   const router = useRouter();
   const { asPath, pathname, query } = router;
   const shouldRedirectToModels = query.settingsCategory === REGISTRY && !query.tab;
-  const redirectedPathnameRef = useRef<string | null>(null);
+  const redirectAttemptRef = useRef<{ pathname: string } | null>(null);
 
   useEffect(() => {
     if (!shouldRedirectToModels) {
-      redirectedPathnameRef.current = null;
+      redirectAttemptRef.current = null;
       return;
     }
-    if (redirectedPathnameRef.current === pathname) return;
-    redirectedPathnameRef.current = pathname;
+    if (redirectAttemptRef.current?.pathname === pathname) return;
+    const attempt = { pathname };
+    redirectAttemptRef.current = attempt;
 
     void Promise.resolve(
       router.push({
@@ -26,13 +27,13 @@ export const useMeshModelComponentRouter = () => {
       }),
     )
       .then((navigated) => {
-        if (navigated === false && redirectedPathnameRef.current === pathname) {
-          redirectedPathnameRef.current = null;
+        if (navigated === false && redirectAttemptRef.current === attempt) {
+          redirectAttemptRef.current = null;
         }
       })
       .catch(() => {
-        if (redirectedPathnameRef.current === pathname) {
-          redirectedPathnameRef.current = null;
+        if (redirectAttemptRef.current === attempt) {
+          redirectAttemptRef.current = null;
         }
       });
   }, [shouldRedirectToModels, pathname, asPath]);

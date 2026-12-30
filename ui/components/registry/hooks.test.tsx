@@ -244,6 +244,95 @@ describe('useMeshModelComponentRouter', () => {
 
     expect(routerState.push).toHaveBeenCalledTimes(1);
   });
+
+  it('does not let a stale false push clear a newer pending redirect guard on the same pathname', async () => {
+    let resolveFirst!: (navigated: boolean) => void;
+    let resolveSecond!: (navigated: boolean) => void;
+    const firstPush = new Promise<boolean>((resolve) => {
+      resolveFirst = resolve;
+    });
+    const secondPush = new Promise<boolean>((resolve) => {
+      resolveSecond = resolve;
+    });
+
+    routerState.query = { settingsCategory: 'Registry' };
+    routerState.asPath = '/registry?settingsCategory=Registry';
+    routerState.push = vi.fn().mockReturnValueOnce(firstPush).mockReturnValueOnce(secondPush);
+
+    const { rerender } = renderHook(() => useMeshModelComponentRouter());
+    expect(routerState.push).toHaveBeenCalledTimes(1);
+
+    // Tab appears (resets guard) and is removed again (starts push B while push A is still pending).
+    routerState.query = { settingsCategory: 'Registry', tab: 'Components' };
+    routerState.asPath = '/registry?settingsCategory=Registry&tab=Components';
+    rerender();
+
+    routerState.query = { settingsCategory: 'Registry' };
+    routerState.asPath = '/registry?settingsCategory=Registry';
+    rerender();
+    expect(routerState.push).toHaveBeenCalledTimes(2);
+
+    // Stale push A resolves false while push B is still pending.
+    await act(async () => {
+      resolveFirst(false);
+      await firstPush;
+    });
+
+    // Next asPath change on the same pathname must not fire a third push.
+    routerState.query = { settingsCategory: 'Registry', searchText: 'kube' };
+    routerState.asPath = '/registry?settingsCategory=Registry&searchText=kube';
+    rerender();
+
+    expect(routerState.push).toHaveBeenCalledTimes(2);
+
+    await act(async () => {
+      resolveSecond(true);
+      await secondPush;
+    });
+  });
+
+  it('does not let a stale rejected push clear a newer pending redirect guard on the same pathname', async () => {
+    let rejectFirst!: (reason?: unknown) => void;
+    let resolveSecond!: (navigated: boolean) => void;
+    const firstPush = new Promise<boolean>((_, reject) => {
+      rejectFirst = reject;
+    });
+    const secondPush = new Promise<boolean>((resolve) => {
+      resolveSecond = resolve;
+    });
+
+    routerState.query = { settingsCategory: 'Registry' };
+    routerState.asPath = '/registry?settingsCategory=Registry';
+    routerState.push = vi.fn().mockReturnValueOnce(firstPush).mockReturnValueOnce(secondPush);
+
+    const { rerender } = renderHook(() => useMeshModelComponentRouter());
+    expect(routerState.push).toHaveBeenCalledTimes(1);
+
+    routerState.query = { settingsCategory: 'Registry', tab: 'Components' };
+    routerState.asPath = '/registry?settingsCategory=Registry&tab=Components';
+    rerender();
+
+    routerState.query = { settingsCategory: 'Registry' };
+    routerState.asPath = '/registry?settingsCategory=Registry';
+    rerender();
+    expect(routerState.push).toHaveBeenCalledTimes(2);
+
+    await act(async () => {
+      rejectFirst(new Error('route aborted'));
+      await firstPush.catch(() => {});
+    });
+
+    routerState.query = { settingsCategory: 'Registry', searchText: 'mesh' };
+    routerState.asPath = '/registry?settingsCategory=Registry&searchText=mesh';
+    rerender();
+
+    expect(routerState.push).toHaveBeenCalledTimes(2);
+
+    await act(async () => {
+      resolveSecond(true);
+      await secondPush;
+    });
+  });
 });
 
 describe('useRegistryRouter', () => {
