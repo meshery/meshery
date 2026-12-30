@@ -17,7 +17,10 @@ vi.mock('@sistent/sistent', () => ({
   BasicMarkdown: ({ content }: { content: string }) => <div data-testid="markdown">{content}</div>,
   CustomizedStepper: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
   EnvironmentIcon: () => null,
-  styled: () => () => ({ children }: { children?: React.ReactNode }) => <div>{children}</div>,
+  styled:
+    () =>
+    () =>
+    ({ children }: { children?: React.ReactNode }) => <div>{children}</div>,
   useTheme: () => ({ palette: { background: { blur: { light: '#fff' }, default: '#fff' } } }),
   useStepper: ({ steps }: { steps: any[] }) => ({
     steps,
