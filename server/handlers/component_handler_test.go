@@ -377,8 +377,10 @@ func TestExportModelValidatesFormatAndFileType(t *testing.T) {
 	for _, tc := range []struct{ query, param string }{
 		{"outputFormat=json&outputFormat=yaml", "outputFormat"},
 		{"output_format=json&output_format=yaml", "output_format"},
+		{"outputFormat=json&output_format=json&output_format=yaml", "output_format"},
 		{"fileType=oci&fileType=tar", "fileType"},
 		{"file_type=oci&file_type=tar", "file_type"},
+		{"fileType=oci&file_type=oci&file_type=tar", "file_type"},
 		{"outputFormat=&outputFormat=yaml", "outputFormat"},
 	} {
 		t.Run("repeated/"+tc.query, func(t *testing.T) {

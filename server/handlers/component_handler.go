@@ -1594,16 +1594,20 @@ func ambiguousExportModelMessage(name string, models []*_model.ModelDefinition) 
 }
 
 func selectExportQueryParam(query url.Values, canonical, legacy, defaultValue string) (value, paramName string, err error) {
-	if values := query[canonical]; len(values) > 1 {
+	canonicalValues := query[canonical]
+	if len(canonicalValues) > 1 {
 		return "", canonical, fmt.Errorf("query parameter %q must not be repeated", canonical)
-	} else if len(values) == 1 && values[0] != "" {
-		return values[0], canonical, nil
+	}
+	legacyValues := query[legacy]
+	if len(legacyValues) > 1 {
+		return "", legacy, fmt.Errorf("query parameter %q must not be repeated", legacy)
 	}
 
-	if values := query[legacy]; len(values) > 1 {
-		return "", legacy, fmt.Errorf("query parameter %q must not be repeated", legacy)
-	} else if len(values) == 1 && values[0] != "" {
-		return values[0], legacy, nil
+	if len(canonicalValues) == 1 && canonicalValues[0] != "" {
+		return canonicalValues[0], canonical, nil
+	}
+	if len(legacyValues) == 1 && legacyValues[0] != "" {
+		return legacyValues[0], legacy, nil
 	}
 
 	return defaultValue, canonical, nil
