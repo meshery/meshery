@@ -21,6 +21,7 @@ import (
 	"github.com/meshery/meshery/server/models"
 	pCore "github.com/meshery/meshery/server/models/pattern/core"
 	"github.com/meshery/meshkit/encoding"
+	mesherrors "github.com/meshery/meshkit/errors"
 	"github.com/meshery/meshkit/files"
 	"github.com/meshery/meshkit/logger"
 	"github.com/meshery/meshkit/models/events"
@@ -246,7 +247,19 @@ func convertFileToDesign(ctx context.Context, fileToImport FileToImport, registr
 
 	now := time.Now()
 	// NOTE: the FileName must also have extension
-	sanitizedFile, err := files.SanitizeFile(fileToImport.Data, lowerFileExtension(fileToImport.FileName), tempDir, validImportExtensions)
+	name := lowerFileExtension(fileToImport.FileName)
+	sanitizedFile, err := files.SanitizeFile(fileToImport.Data, name, tempDir, validImportExtensions)
+	if path.Ext(name) == ".tar" && err != nil && mesherrors.GetCode(err) == utils.ErrUnsafeArchiveEntryCode {
+		// Only the parsing copy changes. Keep the uploaded bytes for source downloads.
+		if image := regularOCIArchive(fileToImport.Data); image != nil {
+			clean, cleanErr := files.SanitizeFile(image, name, tempDir, validImportExtensions)
+			if cleanErr != nil {
+				return emptyDesign, "", nil, cleanErr
+			}
+			design, parseErr := files.ParseFileAsMesheryDesign(clean)
+			return design, core.MesheryDesign, nil, parseErr
+		}
+	}
 	trackTime(logger, now, "SanitizeFile")
 
 	if err != nil {
