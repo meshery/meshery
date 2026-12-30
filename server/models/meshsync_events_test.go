@@ -1608,6 +1608,8 @@ func TestConnectionCapabilitiesSurviveRegistryMerge(t *testing.T) {
 	for _, tt := range []struct {
 		name     string
 		existing bool
+		equal    bool
+		stored   map[string]interface{}
 		metadata map[string]interface{}
 		save     func(*MeshsyncDataHandler, *meshsyncmodel.KubernetesResource) error
 		want     interface{}
@@ -1617,6 +1619,11 @@ func TestConnectionCapabilitiesSurviveRegistryMerge(t *testing.T) {
 		{name: "update", existing: true, metadata: discovered(), save: event(meshkitBroker.Update), want: discovered()["capabilities"]},
 		{name: "snapshot of a new resource", metadata: discovered(), save: snapshot, want: discovered()["capabilities"]},
 		{name: "snapshot of a changed resource", existing: true, metadata: discovered(), save: snapshot, want: discovered()["capabilities"]},
+		{name: "equal snapshot restores discovered capabilities", existing: true, equal: true, metadata: discovered(), save: snapshot, want: discovered()["capabilities"]},
+		{name: "equal snapshot with nothing discovered", existing: true, equal: true, save: snapshot},
+		{name: "equal snapshot keeps stored connection capabilities", existing: true, equal: true,
+			stored:   map[string]interface{}{ConnectionCapabilitiesKey: map[string]interface{}{"connection": false}},
+			metadata: discovered(), save: snapshot, want: map[string]interface{}{"connection": false}},
 		{name: "nothing discovered", save: event(meshkitBroker.Add)},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
@@ -1634,9 +1641,13 @@ func TestConnectionCapabilitiesSurviveRegistryMerge(t *testing.T) {
 			handler.dbHandler = *db
 
 			if tt.existing {
-				require.NoError(t, handler.persistStoreUpdate(resource("101", nil)))
+				require.NoError(t, handler.persistStoreUpdate(resource("101", tt.stored)))
 			}
-			require.NoError(t, tt.save(handler, resource("102", tt.metadata)))
+			version := "102"
+			if tt.equal {
+				version = "101"
+			}
+			require.NoError(t, tt.save(handler, resource(version, tt.metadata)))
 
 			var stored meshsyncmodel.KubernetesResource
 			require.NoError(t, db.First(&stored).Error)

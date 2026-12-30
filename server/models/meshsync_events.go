@@ -503,6 +503,10 @@ func (mh *MeshsyncDataHandler) persistStoreUpdate(object *meshsyncmodel.Kubernet
 			return nil
 		}
 		if order == 0 {
+			moveConnectionCapabilities(object)
+			if err := mh.restoreConnectionCapabilities(&cached, object); err != nil {
+				return err
+			}
 			return mh.recoverMissingRegistryMetadata(&cached)
 		}
 	}
@@ -524,6 +528,30 @@ func (mh *MeshsyncDataHandler) persistStoreUpdate(object *meshsyncmodel.Kubernet
 
 	go GetMeshSyncRegistrationQueue().Send(MeshSyncRegistrationData{MeshsyncDataHandler: *mh, Obj: *object})
 	mh.log.Info(action, " object: ", incoming.Name, "/", incoming.Namespace, " of kind: ", object.Kind, " in the database")
+	return nil
+}
+
+func (mh *MeshsyncDataHandler) restoreConnectionCapabilities(cached, incoming *meshsyncmodel.KubernetesResource) error {
+	discovered, ok := incoming.ComponentMetadata[ConnectionCapabilitiesKey]
+	if !ok || discovered == nil {
+		return nil
+	}
+
+	var persisted meshsyncmodel.KubernetesResource
+	if err := mh.dbHandler.Select("component_metadata").Find(&persisted, "id = ?", cached.ID).Error; err != nil {
+		return ErrDBRead(err)
+	}
+	if _, exists := persisted.ComponentMetadata[ConnectionCapabilitiesKey]; exists {
+		return nil
+	}
+	if persisted.ComponentMetadata == nil {
+		persisted.ComponentMetadata = make(map[string]interface{})
+	}
+	persisted.ComponentMetadata[ConnectionCapabilitiesKey] = discovered
+	if err := mh.dbHandler.Model(&meshsyncmodel.KubernetesResource{}).Where("id = ?", cached.ID).
+		UpdateColumns(&meshsyncmodel.KubernetesResource{ComponentMetadata: persisted.ComponentMetadata}).Error; err != nil {
+		return ErrDBPut(err)
+	}
 	return nil
 }
 
