@@ -26,6 +26,7 @@ import (
 	viewv1beta2 "github.com/meshery/schemas/models/v1beta2/view"
 	workspace "github.com/meshery/schemas/models/v1beta3/workspace"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 // WorkspacePersister is the persister for persisting
@@ -325,43 +326,62 @@ func (wp *WorkspacePersister) DeleteWorkspaceByID(workspaceID core.Uuid) ([]byte
 
 // AddEnvironmentToWorkspace adds an environment to a workspace. Adding one the
 // workspace already has returns the existing mapping instead of a second row.
+func upsertWorkspaceMapping[T any](db *database.Handler, memberCol string, workspaceID, memberID core.Uuid, newMapping func(core.Uuid, time.Time) T) ([]byte, error) {
+	var result T
+	pairWhere := "workspace_id = ? AND " + memberCol + " = ?"
+	activeWhere := pairWhere + " AND deleted_at IS NULL"
+	err := db.Transaction(func(tx *gorm.DB) error {
+		var existing T
+		found := tx.Where(pairWhere, workspaceID, memberID).
+			Order("CASE WHEN deleted_at IS NULL THEN 0 ELSE 1 END, created_at ASC, id ASC").
+			Limit(1).
+			Find(&existing)
+		if found.Error != nil {
+			return ErrDBRead(found.Error)
+		}
+		if found.RowsAffected > 0 {
+			result = existing
+			return nil
+		}
+
+		id, err := uuid.NewV4()
+		if err != nil {
+			return ErrGenerateUUID(err)
+		}
+		mapping := newMapping(id, time.Now())
+		res := tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&mapping)
+		if res.Error != nil {
+			return ErrDBCreate(res.Error)
+		}
+		if res.RowsAffected == 0 {
+			if err := tx.Where(activeWhere, workspaceID, memberID).First(&result).Error; err != nil {
+				return ErrDBRead(err)
+			}
+			return nil
+		}
+
+		result = mapping
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return json.Marshal(result)
+}
+
 func (wp *WorkspacePersister) AddEnvironmentToWorkspace(workspaceID, environmentID core.Uuid) ([]byte, error) {
 	if wp == nil || wp.DB == nil {
 		return nil, ErrDBConnection
 	}
-	var existing workspace.WorkspacesEnvironmentsMapping
-	found := wp.DB.Where("workspace_id = ? AND environment_id = ?", workspaceID, environmentID).Limit(1).Find(&existing)
-	if found.Error != nil {
-		return nil, ErrDBRead(found.Error)
-	}
-	if found.RowsAffected > 0 {
-		return json.Marshal(existing)
-	}
-
-	wsEnvMapping := workspace.WorkspacesEnvironmentsMapping{
-		EnvironmentID: environmentID,
-		WorkspaceID:   workspaceID,
-		CreatedAt:     time.Now(),
-		UpdatedAt:     time.Now(),
-	}
-
-	id, err := uuid.NewV4()
-	if err != nil {
-		return nil, ErrGenerateUUID(err)
-	}
-	wsEnvMapping.ID = id
-
-	// Add environment to workspace
-	if err := wp.DB.Create(wsEnvMapping).Error; err != nil {
-		return nil, ErrDBCreate(err)
-	}
-
-	wsJSON, err := json.Marshal(wsEnvMapping)
-	if err != nil {
-		return nil, err
-	}
-
-	return wsJSON, nil
+	return upsertWorkspaceMapping(wp.DB, "environment_id", workspaceID, environmentID, func(id core.Uuid, now time.Time) workspace.WorkspacesEnvironmentsMapping {
+		return workspace.WorkspacesEnvironmentsMapping{
+			ID:            id,
+			EnvironmentID: environmentID,
+			WorkspaceID:   workspaceID,
+			CreatedAt:     now,
+			UpdatedAt:     now,
+		}
+	})
 }
 
 type WorkspaceFilter struct {
@@ -505,39 +525,15 @@ func (wp *WorkspacePersister) AddDesignToWorkspace(workspaceID, designID core.Uu
 	if wp == nil || wp.DB == nil {
 		return nil, ErrDBConnection
 	}
-	var existing workspace.WorkspacesDesignsMapping
-	found := wp.DB.Where("workspace_id = ? AND design_id = ?", workspaceID, designID).Limit(1).Find(&existing)
-	if found.Error != nil {
-		return nil, ErrDBRead(found.Error)
-	}
-	if found.RowsAffected > 0 {
-		return json.Marshal(existing)
-	}
-
-	wsDesignMapping := workspace.WorkspacesDesignsMapping{
-		DesignID:    designID,
-		WorkspaceID: workspaceID,
-		CreatedAt:   time.Now(),
-		UpdatedAt:   time.Now(),
-	}
-
-	id, err := uuid.NewV4()
-	if err != nil {
-		return nil, ErrGenerateUUID(err)
-	}
-	wsDesignMapping.ID = id
-
-	// Add design to workspace
-	if err := wp.DB.Create(wsDesignMapping).Error; err != nil {
-		return nil, ErrDBCreate(err)
-	}
-
-	wsJSON, err := json.Marshal(wsDesignMapping)
-	if err != nil {
-		return nil, err
-	}
-
-	return wsJSON, nil
+	return upsertWorkspaceMapping(wp.DB, "design_id", workspaceID, designID, func(id core.Uuid, now time.Time) workspace.WorkspacesDesignsMapping {
+		return workspace.WorkspacesDesignsMapping{
+			ID:          id,
+			DesignID:    designID,
+			WorkspaceID: workspaceID,
+			CreatedAt:   now,
+			UpdatedAt:   now,
+		}
+	})
 }
 
 // DeleteDesignFromWorkspace deletes a design from a workspace. Every mapping of
@@ -794,40 +790,15 @@ func (wp *WorkspacePersister) AddViewToWorkspace(workspaceID, viewID core.Uuid) 
 	if wp == nil || wp.DB == nil {
 		return nil, ErrDBConnection
 	}
-	// A view the workspace already has keeps its mapping; a second row would
-	// survive DeleteViewFromWorkspace.
-	var existing workspace.WorkspacesViewsMapping
-	found := wp.DB.Where("workspace_id = ? AND view_id = ?", workspaceID, viewID).Limit(1).Find(&existing)
-	if found.Error != nil {
-		return nil, ErrDBRead(found.Error)
-	}
-	if found.RowsAffected > 0 {
-		return json.Marshal(existing)
-	}
-
-	wsViewMapping := workspace.WorkspacesViewsMapping{
-		ViewID:      viewID,
-		WorkspaceID: workspaceID,
-		CreatedAt:   time.Now(),
-		UpdatedAt:   time.Now(),
-	}
-
-	id, err := uuid.NewV4()
-	if err != nil {
-		return nil, ErrGenerateUUID(err)
-	}
-	wsViewMapping.ID = id
-
-	if err := wp.DB.Create(wsViewMapping).Error; err != nil {
-		return nil, ErrDBCreate(err)
-	}
-
-	wsJSON, err := json.Marshal(wsViewMapping)
-	if err != nil {
-		return nil, err
-	}
-
-	return wsJSON, nil
+	return upsertWorkspaceMapping(wp.DB, "view_id", workspaceID, viewID, func(id core.Uuid, now time.Time) workspace.WorkspacesViewsMapping {
+		return workspace.WorkspacesViewsMapping{
+			ID:          id,
+			ViewID:      viewID,
+			WorkspaceID: workspaceID,
+			CreatedAt:   now,
+			UpdatedAt:   now,
+		}
+	})
 }
 
 // DeleteViewFromWorkspace deletes a view from a workspace. Every mapping of
@@ -948,40 +919,15 @@ func (wp *WorkspacePersister) AddTeamToWorkspace(workspaceID, teamID core.Uuid) 
 	if wp == nil || wp.DB == nil {
 		return nil, ErrDBConnection
 	}
-	// A team the workspace already has keeps its mapping; a second row would
-	// survive DeleteTeamFromWorkspace.
-	var existing workspace.WorkspacesTeamsMapping
-	found := wp.DB.Where("workspace_id = ? AND team_id = ?", workspaceID, teamID).Limit(1).Find(&existing)
-	if found.Error != nil {
-		return nil, ErrDBRead(found.Error)
-	}
-	if found.RowsAffected > 0 {
-		return json.Marshal(existing)
-	}
-
-	wsTeamMapping := workspace.WorkspacesTeamsMapping{
-		TeamID:      teamID,
-		WorkspaceID: workspaceID,
-		CreatedAt:   time.Now(),
-		UpdatedAt:   time.Now(),
-	}
-
-	id, err := uuid.NewV4()
-	if err != nil {
-		return nil, ErrGenerateUUID(err)
-	}
-	wsTeamMapping.ID = id
-
-	if err := wp.DB.Create(wsTeamMapping).Error; err != nil {
-		return nil, ErrDBCreate(err)
-	}
-
-	wsJSON, err := json.Marshal(wsTeamMapping)
-	if err != nil {
-		return nil, err
-	}
-
-	return wsJSON, nil
+	return upsertWorkspaceMapping(wp.DB, "team_id", workspaceID, teamID, func(id core.Uuid, now time.Time) workspace.WorkspacesTeamsMapping {
+		return workspace.WorkspacesTeamsMapping{
+			ID:          id,
+			TeamID:      teamID,
+			WorkspaceID: workspaceID,
+			CreatedAt:   now,
+			UpdatedAt:   now,
+		}
+	})
 }
 
 // DeleteTeamFromWorkspace deletes a team from a workspace. Every mapping of

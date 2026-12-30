@@ -2,6 +2,7 @@ package models
 
 import (
 	"fmt"
+	"time"
 
 	"github.com/meshery/meshery/server/models/connections"
 	"github.com/meshery/meshkit/database"
@@ -10,6 +11,7 @@ import (
 	"github.com/meshery/schemas/models/v1beta1/workspace"
 	schemasOrganization "github.com/meshery/schemas/models/v1beta2/organization"
 	"github.com/meshery/schemas/models/v1beta3/environment"
+	"gorm.io/gorm"
 )
 
 // SystemDatabaseModels is the single, authoritative list of every system table
@@ -93,7 +95,10 @@ func AutoMigrateSystemTables(db *database.Handler) error {
 	if designErr != nil {
 		return designErr
 	}
-	return environmentErr
+	if environmentErr != nil {
+		return environmentErr
+	}
+	return migrateMappingActiveUniqueIndexes(db)
 }
 
 // migrateWorkspaceEnvironmentMappingIndex backs the correlated EXISTS and NOT
@@ -215,6 +220,94 @@ func migrateMeshSyncIndexes(db *database.Handler) error {
 	for _, idx := range meshSyncIndexes {
 		if err := db.Exec(idx.ddl).Error; err != nil {
 			return ErrMigrateMeshSyncIndexes(fmt.Errorf("creating index %s: %w", idx.name, err))
+		}
+	}
+	return nil
+}
+
+// mappingActiveUniqueIndexes enforces at most one active row (deleted_at IS NULL)
+// per pair across all 5 environment and workspace mapping tables.
+// The existing non-unique lookup indexes for workspace environments and designs
+// remain unchanged.
+var mappingActiveUniqueIndexes = []struct {
+	table string
+	colA  string
+	colB  string
+	index string
+}{
+	{
+		table: "environment_connection_mappings",
+		colA:  "environment_id",
+		colB:  "connection_id",
+		index: "idx_env_conn_mappings_active_unique",
+	},
+	{
+		table: "workspaces_environments_mappings",
+		colA:  "workspace_id",
+		colB:  "environment_id",
+		index: "idx_ws_env_mappings_active_unique",
+	},
+	{
+		table: "workspaces_designs_mappings",
+		colA:  "workspace_id",
+		colB:  "design_id",
+		index: "idx_ws_design_mappings_active_unique",
+	},
+	{
+		table: "workspaces_views_mappings",
+		colA:  "workspace_id",
+		colB:  "view_id",
+		index: "idx_ws_view_mappings_active_unique",
+	},
+	{
+		table: "workspaces_teams_mappings",
+		colA:  "workspace_id",
+		colB:  "team_id",
+		index: "idx_ws_team_mappings_active_unique",
+	},
+}
+
+// migrateMappingActiveUniqueIndexes soft-deletes any duplicate active rows
+// (keeping the earliest created_at, tie-broken by id) and then creates each
+// partial unique index idempotently on every boot and database reset.
+func migrateMappingActiveUniqueIndexes(db *database.Handler) error {
+	now := time.Now().UTC()
+	for _, spec := range mappingActiveUniqueIndexes {
+		dedupSQL := fmt.Sprintf(`UPDATE %s
+SET deleted_at = ?
+WHERE deleted_at IS NULL
+	AND EXISTS (
+		SELECT 1 FROM %s AS earlier
+		WHERE earlier.%s = %s.%s
+			AND earlier.%s = %s.%s
+			AND earlier.deleted_at IS NULL
+			AND (
+				earlier.created_at < %s.created_at
+				OR (earlier.created_at IS NULL AND %s.created_at IS NOT NULL)
+				OR (
+					(earlier.created_at = %s.created_at OR (earlier.created_at IS NULL AND %s.created_at IS NULL))
+					AND earlier.id < %s.id
+				)
+			)
+	)`,
+			spec.table, spec.table,
+			spec.colA, spec.table, spec.colA,
+			spec.colB, spec.table, spec.colB,
+			spec.table, spec.table,
+			spec.table, spec.table, spec.table,
+		)
+		indexSQL := fmt.Sprintf(
+			"CREATE UNIQUE INDEX IF NOT EXISTS %s ON %s (%s, %s) WHERE deleted_at IS NULL",
+			spec.index, spec.table, spec.colA, spec.colB,
+		)
+		err := db.Transaction(func(tx *gorm.DB) error {
+			if err := tx.Exec(dedupSQL, now).Error; err != nil {
+				return err
+			}
+			return tx.Exec(indexSQL).Error
+		})
+		if err != nil {
+			return ErrDBCreate(fmt.Errorf("migrating active unique index %s on %s: %w", spec.index, spec.table, err))
 		}
 	}
 	return nil

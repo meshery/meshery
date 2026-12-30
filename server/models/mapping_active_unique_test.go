@@ -1,0 +1,342 @@
+package models
+
+import (
+	"encoding/json"
+	"fmt"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/meshery/meshkit/database"
+	"github.com/meshery/schemas/models/core"
+	"gorm.io/gorm"
+)
+
+type mappingTableTestCase struct {
+	name  string
+	table string
+	colA  string
+	colB  string
+	index string
+	add   func(*database.Handler, core.Uuid, core.Uuid) ([]byte, error)
+}
+
+func allMappingTableCases() []mappingTableTestCase {
+	return []mappingTableTestCase{
+		{
+			name:  "environment_connection",
+			table: "environment_connection_mappings",
+			colA:  "environment_id",
+			colB:  "connection_id",
+			index: "idx_env_conn_mappings_active_unique",
+			add: func(db *database.Handler, a, b core.Uuid) ([]byte, error) {
+				return (&EnvironmentPersister{DB: db}).AddConnectionToEnvironment(a, b)
+			},
+		},
+		{
+			name:  "workspace_environment",
+			table: "workspaces_environments_mappings",
+			colA:  "workspace_id",
+			colB:  "environment_id",
+			index: "idx_ws_env_mappings_active_unique",
+			add: func(db *database.Handler, a, b core.Uuid) ([]byte, error) {
+				return (&WorkspacePersister{DB: db}).AddEnvironmentToWorkspace(a, b)
+			},
+		},
+		{
+			name:  "workspace_design",
+			table: "workspaces_designs_mappings",
+			colA:  "workspace_id",
+			colB:  "design_id",
+			index: "idx_ws_design_mappings_active_unique",
+			add: func(db *database.Handler, a, b core.Uuid) ([]byte, error) {
+				return (&WorkspacePersister{DB: db}).AddDesignToWorkspace(a, b)
+			},
+		},
+		{
+			name:  "workspace_view",
+			table: "workspaces_views_mappings",
+			colA:  "workspace_id",
+			colB:  "view_id",
+			index: "idx_ws_view_mappings_active_unique",
+			add: func(db *database.Handler, a, b core.Uuid) ([]byte, error) {
+				return (&WorkspacePersister{DB: db}).AddViewToWorkspace(a, b)
+			},
+		},
+		{
+			name:  "workspace_team",
+			table: "workspaces_teams_mappings",
+			colA:  "workspace_id",
+			colB:  "team_id",
+			index: "idx_ws_team_mappings_active_unique",
+			add: func(db *database.Handler, a, b core.Uuid) ([]byte, error) {
+				return (&WorkspacePersister{DB: db}).AddTeamToWorkspace(a, b)
+			},
+		},
+	}
+}
+
+func extractID(t *testing.T, payload []byte) string {
+	t.Helper()
+	var obj map[string]any
+	if err := json.Unmarshal(payload, &obj); err != nil {
+		t.Fatalf("unmarshal mapping json: %v", err)
+	}
+	id, ok := obj["id"].(string)
+	if !ok || id == "" {
+		t.Fatalf("missing id in mapping json: %s", string(payload))
+	}
+	return id
+}
+
+func TestMappingMigrationDeduplicatesKeepingEarliestActiveRow(t *testing.T) {
+	for _, tc := range allMappingTableCases() {
+		t.Run(tc.name, func(t *testing.T) {
+			db := newWorkspaceMappingDB(t)
+			if err := db.Exec("DROP INDEX IF EXISTS " + tc.index).Error; err != nil {
+				t.Fatalf("drop index: %v", err)
+			}
+
+			a1, b1 := mustUUID(t), mustUUID(t)
+			tOld := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+			tMid := tOld.Add(time.Hour)
+			tNew := tOld.Add(2 * time.Hour)
+			tDeleted := tOld.Add(-time.Hour)
+
+			softDelID := mustUUID(t)
+			earliestID := mustUUID(t)
+			laterID := mustUUID(t)
+
+			insert := fmt.Sprintf("INSERT INTO %s (id, %s, %s, created_at, updated_at, deleted_at) VALUES (?, ?, ?, ?, ?, ?)", tc.table, tc.colA, tc.colB)
+			if err := db.Exec(insert, softDelID, a1, b1, tDeleted, tDeleted, tDeleted).Error; err != nil {
+				t.Fatalf("insert soft-deleted row: %v", err)
+			}
+			if err := db.Exec(insert, laterID, a1, b1, tNew, tNew, nil).Error; err != nil {
+				t.Fatalf("insert later active row: %v", err)
+			}
+			if err := db.Exec(insert, earliestID, a1, b1, tMid, tMid, nil).Error; err != nil {
+				t.Fatalf("insert earliest active row: %v", err)
+			}
+
+			// Tie-break pair: identical created_at keeps the lexicographically smaller id.
+			a2, b2 := mustUUID(t), mustUUID(t)
+			id1, id2 := mustUUID(t), mustUUID(t)
+			smallerID, largerID := id1, id2
+			if smallerID.String() > largerID.String() {
+				smallerID, largerID = largerID, smallerID
+			}
+			if err := db.Exec(insert, largerID, a2, b2, tOld, tOld, nil).Error; err != nil {
+				t.Fatalf("insert tie larger row: %v", err)
+			}
+			if err := db.Exec(insert, smallerID, a2, b2, tOld, tOld, nil).Error; err != nil {
+				t.Fatalf("insert tie smaller row: %v", err)
+			}
+
+			// Running twice verifies idempotency on repeated boots/resets.
+			for run := 1; run <= 2; run++ {
+				if err := migrateMappingActiveUniqueIndexes(db); err != nil {
+					t.Fatalf("migrate run #%d: %v", run, err)
+				}
+			}
+
+			var activeIDs []string
+			if err := db.Table(tc.table).Where(tc.colA+" = ? AND "+tc.colB+" = ? AND deleted_at IS NULL", a1, b1).Pluck("id", &activeIDs).Error; err != nil {
+				t.Fatalf("pluck active ids: %v", err)
+			}
+			if len(activeIDs) != 1 || activeIDs[0] != earliestID.String() {
+				t.Fatalf("pair 1 active ids = %v, want [%s]", activeIDs, earliestID)
+			}
+
+			var softDeletedCount int64
+			if err := db.Table(tc.table).Where(tc.colA+" = ? AND "+tc.colB+" = ? AND deleted_at IS NOT NULL", a1, b1).Count(&softDeletedCount).Error; err != nil {
+				t.Fatalf("count soft-deleted rows: %v", err)
+			}
+			if softDeletedCount != 2 {
+				t.Fatalf("pair 1 soft-deleted count = %d, want 2 (original history + deduplicated later row)", softDeletedCount)
+			}
+
+			var tieActiveIDs []string
+			if err := db.Table(tc.table).Where(tc.colA+" = ? AND "+tc.colB+" = ? AND deleted_at IS NULL", a2, b2).Pluck("id", &tieActiveIDs).Error; err != nil {
+				t.Fatalf("pluck tie active ids: %v", err)
+			}
+			if len(tieActiveIDs) != 1 || tieActiveIDs[0] != smallerID.String() {
+				t.Fatalf("tie pair active ids = %v, want [%s]", tieActiveIDs, smallerID)
+			}
+		})
+	}
+}
+
+func TestMappingPartialUniqueIndexEnforcement(t *testing.T) {
+	for _, tc := range allMappingTableCases() {
+		t.Run(tc.name, func(t *testing.T) {
+			db := newWorkspaceMappingDB(t)
+			a, b := mustUUID(t), mustUUID(t)
+			now := time.Now().UTC()
+			insert := fmt.Sprintf("INSERT INTO %s (id, %s, %s, created_at, updated_at, deleted_at) VALUES (?, ?, ?, ?, ?, ?)", tc.table, tc.colA, tc.colB)
+
+			// Multiple soft-deleted rows are allowed alongside one active row.
+			if err := db.Exec(insert, mustUUID(t), a, b, now, now, now).Error; err != nil {
+				t.Fatalf("insert soft-deleted #1: %v", err)
+			}
+			if err := db.Exec(insert, mustUUID(t), a, b, now, now, now).Error; err != nil {
+				t.Fatalf("insert soft-deleted #2: %v", err)
+			}
+			if err := db.Exec(insert, mustUUID(t), a, b, now, now, nil).Error; err != nil {
+				t.Fatalf("insert active #1: %v", err)
+			}
+			err := db.Exec(insert, mustUUID(t), a, b, now, now, nil).Error
+			if err == nil || !isUniqueViolation(err) {
+				t.Fatalf("second active insert error = %v, want unique violation", err)
+			}
+		})
+	}
+}
+
+func TestMappingConcurrentAddReturnsSingleActiveRow(t *testing.T) {
+	for _, tc := range allMappingTableCases() {
+		t.Run(tc.name, func(t *testing.T) {
+			db := newWorkspaceMappingDB(t)
+			sqlDB, err := db.DB.DB()
+			if err != nil {
+				t.Fatalf("get sql.DB: %v", err)
+			}
+			sqlDB.SetMaxOpenConns(1)
+
+			a, b := mustUUID(t), mustUUID(t)
+			const workers = 8
+			start := make(chan struct{})
+			ids := make([]string, workers)
+			errs := make([]error, workers)
+			var wg sync.WaitGroup
+			for i := range workers {
+				wg.Add(1)
+				go func(idx int) {
+					defer wg.Done()
+					<-start
+					raw, err := tc.add(db, a, b)
+					if err != nil {
+						errs[idx] = err
+						return
+					}
+					ids[idx] = extractID(t, raw)
+				}(i)
+			}
+			close(start)
+			wg.Wait()
+
+			for i, err := range errs {
+				if err != nil {
+					t.Fatalf("worker %d failed: %v", i, err)
+				}
+			}
+			for i := 1; i < workers; i++ {
+				if ids[i] != ids[0] {
+					t.Fatalf("worker %d returned id %s, want %s", i, ids[i], ids[0])
+				}
+			}
+
+			var activeCount int64
+			if err := db.Table(tc.table).Where(tc.colA+" = ? AND "+tc.colB+" = ? AND deleted_at IS NULL", a, b).Count(&activeCount).Error; err != nil {
+				t.Fatalf("count active rows: %v", err)
+			}
+			if activeCount != 1 {
+				t.Fatalf("active row count = %d, want 1", activeCount)
+			}
+		})
+	}
+}
+
+// TestMappingOnConflictReReadDeterministically simulates another connection
+// winning the active-row insert between the initial lookup and Create(),
+// confirming OnConflict{DoNothing: true} triggers a re-read of the winning row.
+func TestMappingOnConflictReReadDeterministically(t *testing.T) {
+	for _, tc := range allMappingTableCases() {
+		t.Run(tc.name, func(t *testing.T) {
+			db := newWorkspaceMappingDB(t)
+			competingDB := db
+			a, b := mustUUID(t), mustUUID(t)
+			winnerID := mustUUID(t)
+			injected := false
+
+			err := db.Callback().Create().Before("gorm:create").Register("test:inject_winner_"+tc.name, func(tx *gorm.DB) {
+				if injected || tx.Statement.Table != tc.table {
+					return
+				}
+				injected = true
+				now := time.Now().UTC()
+				insert := fmt.Sprintf("INSERT INTO %s (id, %s, %s, created_at, updated_at, deleted_at) VALUES (?, ?, ?, ?, ?, NULL)", tc.table, tc.colA, tc.colB)
+				if err := tx.Session(&gorm.Session{NewDB: true}).Exec(insert, winnerID, a, b, now, now).Error; err != nil {
+					t.Errorf("competing insert failed: %v", err)
+				}
+			})
+			if err != nil {
+				t.Fatalf("register callback: %v", err)
+			}
+			t.Cleanup(func() {
+				_ = db.Callback().Create().Remove("test:inject_winner_" + tc.name)
+			})
+
+			raw, err := tc.add(db, a, b)
+			if err != nil {
+				t.Fatalf("Add failed on conflict: %v", err)
+			}
+			if !injected {
+				t.Fatal("expected competing insert callback to fire")
+			}
+			if gotID := extractID(t, raw); gotID != winnerID.String() {
+				t.Fatalf("returned id = %s, want winning id %s", gotID, winnerID)
+			}
+
+			var activeCount int64
+			if err := competingDB.Table(tc.table).Where(tc.colA+" = ? AND "+tc.colB+" = ? AND deleted_at IS NULL", a, b).Count(&activeCount).Error; err != nil {
+				t.Fatalf("count active rows: %v", err)
+			}
+			if activeCount != 1 {
+				t.Fatalf("active row count = %d, want 1", activeCount)
+			}
+		})
+	}
+}
+
+func TestAddConnectionToEnvironmentRestoreConflictReReadsActive(t *testing.T) {
+	db := newWorkspaceMappingDB(t)
+	envID, connID := mustUUID(t), mustUUID(t)
+	oldTime := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	softDelID := mustUUID(t)
+	winnerID := mustUUID(t)
+
+	insert := "INSERT INTO environment_connection_mappings (id, environment_id, connection_id, created_at, updated_at, deleted_at) VALUES (?, ?, ?, ?, ?, ?)"
+	if err := db.Exec(insert, softDelID, envID, connID, oldTime, oldTime, oldTime).Error; err != nil {
+		t.Fatalf("insert soft-deleted row: %v", err)
+	}
+
+	// Simulate another writer inserting an active mapping right before the restore update.
+	injected := false
+	err := db.Callback().Update().Before("gorm:update").Register("test:inject_active_before_restore", func(tx *gorm.DB) {
+		if injected || tx.Statement.Table != "environment_connection_mappings" {
+			return
+		}
+		injected = true
+		now := time.Now().UTC()
+		if err := tx.Session(&gorm.Session{NewDB: true}).Exec(insert, winnerID, envID, connID, now, now, nil).Error; err != nil {
+			t.Errorf("competing active insert failed: %v", err)
+		}
+	})
+	if err != nil {
+		t.Fatalf("register callback: %v", err)
+	}
+	t.Cleanup(func() {
+		_ = db.Callback().Update().Remove("test:inject_active_before_restore")
+	})
+
+	raw, err := (&EnvironmentPersister{DB: db}).AddConnectionToEnvironment(envID, connID)
+	if err != nil {
+		t.Fatalf("AddConnectionToEnvironment failed on restore conflict: %v", err)
+	}
+	if !injected {
+		t.Fatal("expected competing active insert callback to fire")
+	}
+	if gotID := extractID(t, raw); gotID != winnerID.String() {
+		t.Fatalf("returned id = %s, want winning active id %s", gotID, winnerID)
+	}
+}
