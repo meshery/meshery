@@ -31,6 +31,8 @@ Use this guide to put a [Design]({{< ref "concepts/logical/designs.md" >}}) onto
 
 Meshery also posts the result to the [Notification Center]({{< ref "guides/infrastructure-management/notification-management/index.md" >}}), so you can come back to it later.
 
+The deploy and undeploy request body is limited to 4 MiB (4,194,304 bytes), including the JSON wrapper and design content. A body at the limit is not rejected for size; a larger body receives HTTP 413 (`Request Entity Too Large`).
+
 ## Understand partial results
 
 Meshery deploys components in the order their `dependsOn` entries describe, deploys a custom resource after the CustomResourceDefinition of its kind in the same design, and deploys independent components in parallel. When a component fails, Meshery withholds every component that depends on it and reports each one as withheld, along with the failure that caused it. Components that don't depend on the failed one deploy normally.
