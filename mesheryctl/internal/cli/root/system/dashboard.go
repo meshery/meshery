@@ -233,7 +233,7 @@ Note: Meshery's web-based user interface is embedded in Meshery Server and is av
 						}
 					}
 				} else {
-					utils.Log.Debugf("External endpoint unavailable; keeping internal endpoint %s", mesheryEndpoint)
+					utils.Log.Warnf("Meshery endpoint %s is not reachable and no external endpoint is configured. Run `mesheryctl system dashboard --port-forward` to access Meshery UI.", mesheryEndpoint)
 				}
 			}
 
