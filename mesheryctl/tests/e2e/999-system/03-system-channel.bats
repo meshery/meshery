@@ -5,7 +5,7 @@
 # running Meshery deployment.
 
 setup() {
-    load "$E2E_HELPERS_PATH/helpers/bats_libraries"
+    load "$E2E_HELPERS_PATH/bats_libraries"
     _load_bats_libraries
 
     config="$BATS_TEST_TMPDIR/config.yaml"
