@@ -48,3 +48,19 @@ func TestImportModelRejectsUnsupportedURLScheme(t *testing.T) {
 		})
 	}
 }
+
+// A colon inside a file name is not a URL scheme, so the value must be handled as
+// a local path instead of being rejected as an unsupported scheme.
+func TestImportModelTreatsColonFileNameAsLocal(t *testing.T) {
+	setupModelImportTest(t)
+
+	ModelCmd.SetArgs([]string{"import", "model:v1.tar"})
+
+	err := ModelCmd.Execute()
+	if err == nil {
+		t.Fatal("import of a missing local file succeeded, want a file read error")
+	}
+	if strings.Contains(err.Error(), "unsupported URL scheme") {
+		t.Fatalf("import \"model:v1.tar\" error = %q, want local-path handling instead of an unsupported-scheme error", err)
+	}
+}

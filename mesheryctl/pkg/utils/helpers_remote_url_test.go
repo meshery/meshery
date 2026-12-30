@@ -21,18 +21,21 @@ import (
 
 func TestIsRemoteURL(t *testing.T) {
 	tests := []struct {
-		name       string
-		path       string
-		wantRemote bool
-		wantErr    bool
-		wantScheme string
+		name            string
+		path            string
+		wantRemote      bool
+		wantErrContains string
 	}{
 		{name: "https url", path: "https://example.com/design.yaml", wantRemote: true},
 		{name: "http url", path: "http://example.com/design.yaml", wantRemote: true},
 		{name: "uppercase https scheme", path: "HTTPS://example.com/design.yaml", wantRemote: true},
-		{name: "ftp url", path: "ftp://example.com/design.yaml", wantErr: true, wantScheme: "ftp"},
-		{name: "gopher url", path: "gopher://example.com/design.yaml", wantErr: true, wantScheme: "gopher"},
-		{name: "file url", path: "file:///tmp/design.yaml", wantErr: true, wantScheme: "file"},
+		{name: "ftp url", path: "ftp://example.com/design.yaml", wantErrContains: `unsupported URL scheme "ftp"`},
+		{name: "gopher url", path: "gopher://example.com/design.yaml", wantErrContains: `unsupported URL scheme "gopher"`},
+		{name: "file url", path: "file:///tmp/design.yaml", wantErrContains: `unsupported URL scheme "file"`},
+		{name: "http url without host", path: "https:///model", wantErrContains: "has no host"},
+		// A colon inside a file name is not a scheme: the value is a local path.
+		{name: "local file name with colon", path: "model:v1.tar"},
+		{name: "local file name with colon and path", path: "./fixtures/model:v1.tar"},
 		{name: "windows path with forward slashes", path: "C:/Users/me/design.yaml"},
 		{name: "windows path with backslashes", path: `C:\Users\me\design.yaml`},
 		{name: "windows drive with doubled separator", path: "C://share/design.yaml"},
@@ -44,14 +47,21 @@ func TestIsRemoteURL(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			gotRemote, err := IsRemoteURL(tc.path)
 
-			if (err != nil) != tc.wantErr {
-				t.Fatalf("IsRemoteURL(%q) error = %v, wantErr %v", tc.path, err, tc.wantErr)
+			if tc.wantErrContains == "" {
+				if err != nil {
+					t.Fatalf("IsRemoteURL(%q) error = %v, want no error", tc.path, err)
+				}
+			} else {
+				if err == nil {
+					t.Fatalf("IsRemoteURL(%q) succeeded, want an error containing %q", tc.path, tc.wantErrContains)
+				}
+				if !strings.Contains(err.Error(), tc.wantErrContains) {
+					t.Fatalf("IsRemoteURL(%q) error = %q, want it to contain %q", tc.path, err, tc.wantErrContains)
+				}
 			}
+
 			if gotRemote != tc.wantRemote {
 				t.Fatalf("IsRemoteURL(%q) = %v, want %v", tc.path, gotRemote, tc.wantRemote)
-			}
-			if err != nil && (!strings.Contains(err.Error(), "unsupported URL scheme") || !strings.Contains(err.Error(), tc.wantScheme)) {
-				t.Fatalf("IsRemoteURL(%q) error = %q, want it to name unsupported scheme %q", tc.path, err, tc.wantScheme)
 			}
 		})
 	}

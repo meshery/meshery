@@ -1839,10 +1839,13 @@ func IsValidUrl(path string) bool {
 // IsRemoteURL reports whether path is an absolute HTTP(S) URL.
 //
 // Unlike IsValidUrl, which accepts any scheme that carries a host, this helper
-// distinguishes an unsupported scheme (for example ftp:// or file://) from a
-// local path. Callers can therefore report a clear error instead of handing the
-// value to the server as a fetchable URL or reading it from disk as a file.
-// A single-letter scheme is treated as a Windows drive letter, not a URL.
+// distinguishes an unsupported scheme from a local path, so callers can report
+// a clear error instead of handing the value to the server as a fetchable URL or
+// reading it from disk as a file.
+//
+// A URL scheme only marks a remote value when it is followed by "//": without
+// that, the colon is part of a local file name such as model:v1.tar. A
+// single-letter scheme is treated as a Windows drive letter, not a scheme.
 func IsRemoteURL(path string) (bool, error) {
 	u, err := url.Parse(path)
 	if err != nil || u.Scheme == "" {
@@ -1854,9 +1857,17 @@ func IsRemoteURL(path string) (bool, error) {
 		return false, nil
 	}
 
+	// Without "//" after the scheme, the colon belongs to a local file name.
+	if !strings.Contains(path, "://") {
+		return false, nil
+	}
+
 	switch strings.ToLower(u.Scheme) {
 	case "http", "https":
-		return u.Host != "", nil
+		if u.Host == "" {
+			return false, ErrParsingUrl(fmt.Errorf("URL %q has no host: use a remote address such as https://example.com/model", path))
+		}
+		return true, nil
 	case "file":
 		return false, ErrParsingUrl(fmt.Errorf("unsupported URL scheme %q: pass a local file path instead of a file:// URL", u.Scheme))
 	default:
