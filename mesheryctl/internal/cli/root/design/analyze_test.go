@@ -426,29 +426,69 @@ func TestDesignCmdExecuteAnalyzeJSON(t *testing.T) {
 		if err := DesignCmd.Execute(); err != nil {
 			os.Exit(1)
 		}
-		return
+		os.Exit(0)
 	}
 
-	path := writeTempDesign(t, "wildcard.yaml", wildcardDesignYAML)
-	cmd := exec.Command(os.Args[0], "-test.run=^TestDesignCmdExecuteAnalyzeJSON$")
-	cmd.Env = append(os.Environ(),
-		"MESHERYCTL_ANALYZE_SUBPROCESS=1",
-		"MESHERYCTL_ANALYZE_FILE="+path,
-	)
-	var stdout, stderr bytes.Buffer
-	cmd.Stdout = &stdout
-	cmd.Stderr = &stderr
+	t.Run("clean design exits 0", func(t *testing.T) {
+		path := writeTempDesign(t, "clean.yaml", cleanDesignYAML)
+		cmd := exec.Command(os.Args[0], "-test.run=^TestDesignCmdExecuteAnalyzeJSON$")
+		cmd.Env = append(os.Environ(),
+			"MESHERYCTL_ANALYZE_SUBPROCESS=1",
+			"MESHERYCTL_ANALYZE_FILE="+path,
+		)
+		var stdout, stderr bytes.Buffer
+		cmd.Stdout = &stdout
+		cmd.Stderr = &stderr
 
-	err := cmd.Run()
-	require.Error(t, err)
-	var exitErr *exec.ExitError
-	require.ErrorAs(t, err, &exitErr)
-	assert.Equal(t, 2, exitErr.ExitCode())
-	assert.Contains(t, stderr.String(), ErrDesignAnalysisFindingsCode)
+		require.NoError(t, cmd.Run(), "stderr: %s", stderr.String())
 
-	var report security.Report
-	require.NoError(t, json.Unmarshal(stdout.Bytes(), &report))
-	assert.Equal(t, "wildcard-rbac-demo", report.DesignName)
-	require.Len(t, report.Findings, 1)
-	assert.Equal(t, security.RuleRBACWildcard, report.Findings[0].RuleID)
+		var report security.Report
+		require.NoError(t, json.Unmarshal(stdout.Bytes(), &report))
+		assert.Equal(t, "least-privilege", report.DesignName)
+		assert.Empty(t, report.Findings)
+	})
+
+	t.Run("findings exit 2", func(t *testing.T) {
+		path := writeTempDesign(t, "wildcard.yaml", wildcardDesignYAML)
+		cmd := exec.Command(os.Args[0], "-test.run=^TestDesignCmdExecuteAnalyzeJSON$")
+		cmd.Env = append(os.Environ(),
+			"MESHERYCTL_ANALYZE_SUBPROCESS=1",
+			"MESHERYCTL_ANALYZE_FILE="+path,
+		)
+		var stdout, stderr bytes.Buffer
+		cmd.Stdout = &stdout
+		cmd.Stderr = &stderr
+
+		err := cmd.Run()
+		require.Error(t, err)
+		var exitErr *exec.ExitError
+		require.ErrorAs(t, err, &exitErr)
+		assert.Equal(t, 2, exitErr.ExitCode())
+		assert.Contains(t, stderr.String(), ErrDesignAnalysisFindingsCode)
+
+		var report security.Report
+		require.NoError(t, json.Unmarshal(stdout.Bytes(), &report))
+		assert.Equal(t, "wildcard-rbac-demo", report.DesignName)
+		require.Len(t, report.Findings, 1)
+		assert.Equal(t, security.RuleRBACWildcard, report.Findings[0].RuleID)
+	})
+
+	t.Run("invalid design exits 1", func(t *testing.T) {
+		path := writeTempDesign(t, "empty.yaml", "")
+		cmd := exec.Command(os.Args[0], "-test.run=^TestDesignCmdExecuteAnalyzeJSON$")
+		cmd.Env = append(os.Environ(),
+			"MESHERYCTL_ANALYZE_SUBPROCESS=1",
+			"MESHERYCTL_ANALYZE_FILE="+path,
+		)
+		var stdout, stderr bytes.Buffer
+		cmd.Stdout = &stdout
+		cmd.Stderr = &stderr
+
+		err := cmd.Run()
+		require.Error(t, err)
+		var exitErr *exec.ExitError
+		require.ErrorAs(t, err, &exitErr)
+		assert.Equal(t, 1, exitErr.ExitCode())
+		assert.Contains(t, stderr.String(), ErrInvalidDesignFileCode)
+	})
 }
