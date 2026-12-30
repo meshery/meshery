@@ -3,6 +3,7 @@ package handlers
 import (
 	"context"
 	"encoding/json"
+	stderrors "errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -45,7 +46,12 @@ import (
 	patternHelpers "github.com/meshery/meshkit/models/patterns"
 )
 
-// PatternFileHandler handles the requested related to pattern files
+const maxDesignEnginePayloadSize = 4 << 20 // 4 MiB
+
+// PatternFileHandler handles deploy and undeploy requests for pattern files.
+// Request bodies are limited to maxDesignEnginePayloadSize (4 MiB): oversized
+// bodies return HTTP 413, and other read errors return HTTP 400 (both with
+// ErrRequestBodyCode).
 func (h *Handler) PatternFileHandler(
 	rw http.ResponseWriter,
 	r *http.Request,
@@ -64,10 +70,16 @@ func (h *Handler) PatternFileHandler(
 	var payload models.MesheryPatternFileDeployPayload
 	var patternFileByte []byte
 
-	// Read the PatternFile
-	body, err := io.ReadAll(r.Body)
+	// Read the PatternFile, bounded so an oversized body cannot
+	// exhaust server memory.
+	body, err := io.ReadAll(http.MaxBytesReader(rw, r.Body, maxDesignEnginePayloadSize))
 	if err != nil {
 		h.log.Error(ErrRequestBody(err))
+		var maxBytesErr *http.MaxBytesError
+		if stderrors.As(err, &maxBytesErr) {
+			writeMeshkitError(rw, ErrRequestBody(err), http.StatusRequestEntityTooLarge)
+			return
+		}
 		writeMeshkitError(rw, ErrRequestBody(err), http.StatusBadRequest)
 		return
 	}

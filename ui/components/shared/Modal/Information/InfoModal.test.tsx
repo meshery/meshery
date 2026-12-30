@@ -1416,4 +1416,35 @@ describe('InfoModal', () => {
       }
     },
   );
+
+  it.each([
+    { label: 'missing', currentUser: { id: 'u1' } },
+    { label: 'null', currentUser: { id: 'u1', roleNames: null } },
+    { label: 'string', currentUser: { id: 'u1', roleNames: 'admin' } },
+  ])('treats $label roleNames as non-admin when publishing', async ({ currentUser }) => {
+    const user = userEvent.setup();
+    mockState = { ui: { user: currentUser } };
+    publishMock.mockReturnValueOnce(createRtkMutationResult({ data: {} }));
+
+    render(
+      <InfoModal
+        infoModalOpen={true}
+        handleInfoModalClose={vi.fn()}
+        resourceOwnerID="u1"
+        selectedResource={{ ...baseSelectedResource, userId: 'u1' }}
+        patternFetcher={vi.fn()}
+      />,
+    );
+
+    await user.click(await screen.findByTestId('publish-btn'));
+
+    await waitFor(() =>
+      expect(notify).toHaveBeenCalledWith({
+        message:
+          'Design queued for publishing into Meshery Catalog. Maintainers notified for review',
+        event_type: 'success',
+      }),
+    );
+    expect(notify).toHaveBeenCalledTimes(1);
+  });
 });
