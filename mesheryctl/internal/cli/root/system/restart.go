@@ -101,9 +101,11 @@ mesheryctl system restart --skip-update
 // a normal exit.
 var errRestartDeclined = errors.New("restart declined")
 
-// restartUnchangedError is returned by restart when it ends before stopping or
-// starting anything: it failed, or the user declined it. A command that changed
-// the config before restarting undoes that change on it.
+// restartUnchangedError is returned by restart when it ends in confirmRestart,
+// before it starts to stop or start Meshery: a check failed, or the user
+// declined. A command that changed the config before restarting undoes that
+// change on it. A failure in stop or start is not one, even if stop had not
+// removed anything yet.
 type restartUnchangedError struct {
 	err error
 }
