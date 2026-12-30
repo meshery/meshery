@@ -197,17 +197,20 @@ func lintDesign(pf *designv1beta3.PatternFile, registry *lintRegistry) lintRepor
 		}
 
 		schema, schemaSource := c.Component.Schema, "embedded"
+		hasSchema := schema != ""
 		if registry != nil && c.Component.Kind != "" && modelName != "" {
-			registered, found := lintRegistration(&report, registry, path, label, lintComponentRef{
+			definition, found := lintRegistration(&report, registry, path, label, lintComponentRef{
 				model: modelName, modelVersion: modelVersion, kind: c.Component.Kind, apiVersion: c.Component.Version,
 			})
 			// The server validates against the registered definition, so its
-			// schema wins over an embedded one, even when it is empty.
+			// schema wins over an embedded one. When it is empty, the server
+			// skips an annotation but fails to load it for anything else.
 			if found {
-				schema, schemaSource = registered, "registered"
+				schema, schemaSource = definition.Component.Schema, "registered"
+				hasSchema = schema != "" || !definition.Metadata.IsAnnotation
 			}
 		}
-		if schema == "" {
+		if !hasSchema {
 			report.ComponentsWithoutSchema++
 			continue
 		}
