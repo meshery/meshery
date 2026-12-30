@@ -3,9 +3,7 @@ package handlers
 import (
 	"context"
 	"encoding/json"
-	stderrors "errors"
 	"fmt"
-	"io"
 	"net/http"
 	"strconv"
 
@@ -27,17 +25,13 @@ func (h *Handler) SaveUserCredential(w http.ResponseWriter, req *http.Request, _
 	}
 	token, _ := req.Context().Value(models.TokenCtxKey).(string)
 
-	bd, err := io.ReadAll(http.MaxBytesReader(w, req.Body, maxCredentialPayloadSize))
+	bd, status, err := readBoundedBody(w, req, maxCredentialPayloadSize)
 	if err != nil {
+		requestBodyErr := ErrRequestBody(err)
 		if h.log != nil {
-			h.log.Error(ErrRequestBody(err))
+			h.log.Error(requestBodyErr)
 		}
-		var maxBytesErr *http.MaxBytesError
-		if stderrors.As(err, &maxBytesErr) {
-			writeMeshkitError(w, ErrRequestBody(err), http.StatusRequestEntityTooLarge)
-			return
-		}
-		writeMeshkitError(w, ErrRequestBody(err), http.StatusBadRequest)
+		writeMeshkitError(w, requestBodyErr, status)
 		return
 	}
 
@@ -211,17 +205,13 @@ func (h *Handler) UpdateUserCredential(w http.ResponseWriter, req *http.Request,
 	if !h.requireProvider(w, provider) {
 		return
 	}
-	bd, err := io.ReadAll(http.MaxBytesReader(w, req.Body, maxCredentialPayloadSize))
+	bd, status, err := readBoundedBody(w, req, maxCredentialPayloadSize)
 	if err != nil {
+		requestBodyErr := ErrRequestBody(err)
 		if h.log != nil {
-			h.log.Error(ErrRequestBody(err))
+			h.log.Error(requestBodyErr)
 		}
-		var maxBytesErr *http.MaxBytesError
-		if stderrors.As(err, &maxBytesErr) {
-			writeMeshkitError(w, ErrRequestBody(err), http.StatusRequestEntityTooLarge)
-			return
-		}
-		writeMeshkitError(w, ErrRequestBody(err), http.StatusBadRequest)
+		writeMeshkitError(w, requestBodyErr, status)
 		return
 	}
 
