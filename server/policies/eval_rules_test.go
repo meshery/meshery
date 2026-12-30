@@ -3440,16 +3440,28 @@ func TestCertManagerEvaluateDesignIssuerDiscoveryAndEditPreservation(t *testing.
 		if err != nil {
 			t.Fatalf("EvaluateDesign failed: %v", err)
 		}
-		if len(resp.Design.Relationships) != 1 {
-			t.Fatalf("expected 1 valid ClusterIssuer relationship, got %d", len(resp.Design.Relationships))
-		}
-		if gotKind := selectorItemKind((*resp.Design.Relationships[0].Selectors)[0].Allow.From[0]); gotKind != "ClusterIssuer" {
-			t.Fatalf("remaining relationship from selector kind = %q, want ClusterIssuer", gotKind)
+		if len(resp.Design.Relationships) != 0 {
+			t.Fatalf("expected stale Issuer relationship to be removed on first pass, got %d", len(resp.Design.Relationships))
 		}
 		finalCert := componentByID(&resp.Design, cert.ID)
 		ref := finalCert.Configuration["spec"].(map[string]interface{})["issuerRef"].(map[string]interface{})
 		if ref["name"] != "shared-cluster-issuer" || ref["kind"] != "ClusterIssuer" {
 			t.Fatalf("issuerRef was modified by stale cleanup: %v", ref)
+		}
+		// Subsequent evaluation after tombstone cleanup rediscovers the valid ClusterIssuer relationship.
+		rediscovered, err := engine.EvaluateDesign(
+			context.Background(),
+			resp.Design,
+			[]*relationship.RelationshipDefinition{issuerRelDef},
+		)
+		if err != nil {
+			t.Fatalf("re-evaluation EvaluateDesign failed: %v", err)
+		}
+		if len(rediscovered.Design.Relationships) != 1 {
+			t.Fatalf("expected 1 valid ClusterIssuer relationship, got %d", len(rediscovered.Design.Relationships))
+		}
+		if gotKind := selectorItemKind((*rediscovered.Design.Relationships[0].Selectors)[0].Allow.From[0]); gotKind != "ClusterIssuer" {
+			t.Fatalf("remaining relationship from selector kind = %q, want ClusterIssuer", gotKind)
 		}
 	})
 
@@ -3561,15 +3573,39 @@ func TestCertManagerEvaluateDesignIssuerDiscoveryAndEditPreservation(t *testing.
 			t.Fatalf("expected 0 relationships for Ingress siblings, got %d", len(resp.Design.Relationships))
 		}
 
+		certTLS := newTestComponent("cert-tls", "Certificate")
+		certTLS.ModelReference.Name = "cert-manager"
+		certTLS.Metadata.IsNamespaced = true
+		certTLS.Configuration = map[string]interface{}{
+			"metadata": map[string]interface{}{"namespace": "team-a"},
+			"spec":     map[string]interface{}{"secretName": "tls-secret"},
+		}
+		siblingsWithTLS := make([]*component.ComponentDefinition, 0, 3)
+		for _, kind := range []string{"IngressClass", "IngressList", "IngressClassList"} {
+			c := newTestComponent("k8s-tls-"+kind, kind)
+			c.ModelReference.Name = "kubernetes"
+			c.Metadata.IsNamespaced = false
+			c.Configuration = map[string]interface{}{
+				"spec": map[string]interface{}{
+					"tls": []interface{}{map[string]interface{}{"secretName": "tls-secret"}},
+				},
+			}
+			siblingsWithTLS = append(siblingsWithTLS, c)
+		}
 		realIngress := newTestComponent("ing", "Ingress")
 		realIngress.ModelReference.Name = "kubernetes"
 		realIngress.Metadata.IsNamespaced = true
 		realIngress.Configuration = map[string]interface{}{
 			"metadata": map[string]interface{}{"namespace": "team-a"},
+			"spec": map[string]interface{}{
+				"tls": []interface{}{map[string]interface{}{"secretName": "tls-secret"}},
+			},
 		}
+		compsWithIngress := append([]*component.ComponentDefinition{certTLS}, siblingsWithTLS...)
+		compsWithIngress = append(compsWithIngress, realIngress)
 		respWithIngress, err := engine.EvaluateDesign(
 			context.Background(),
-			pattern.PatternFile{Components: append(comps, realIngress)},
+			pattern.PatternFile{Components: compsWithIngress},
 			[]*relationship.RelationshipDefinition{ingressRelDef},
 		)
 		if err != nil {
@@ -3713,6 +3749,14 @@ func TestCertManagerEvaluateDesignIssuerDiscoveryAndEditPreservation(t *testing.
 				issuerRef: map[string]interface{}{"name": "existing", "kind": "Issuer"},
 			},
 			{
+				name:      "existing issuer name with omitted kind",
+				issuerRef: map[string]interface{}{"name": "existing"},
+			},
+			{
+				name:      "existing issuer name with empty kind",
+				issuerRef: map[string]interface{}{"name": "existing", "kind": ""},
+			},
+			{
 				name:      "explicit non-cert-manager group",
 				issuerRef: map[string]interface{}{"name": "existing", "group": "custom.example.com"},
 			},
@@ -3821,5 +3865,90 @@ func TestCertManagerEvaluateDesignIssuerDiscoveryAndEditPreservation(t *testing.
 				t.Fatalf("expected 0 discovered relationships for unset issuerRef against ClusterIssuer, got %d", len(resp.Design.Relationships))
 			}
 		})
+	})
+
+	t.Run("Identify and Validate agree on omitted or empty namespace defaulting to default", func(t *testing.T) {
+		annotRelDef := loadCertManagerIssuerIngressAnnotation(t, "v1.22.0")
+		for _, tc := range []struct {
+			name     string
+			issuerNS interface{}
+			targetNS interface{}
+			wantLive bool
+		}{
+			{name: "omitted Issuer and default Certificate/Ingress", issuerNS: nil, targetNS: "default", wantLive: true},
+			{name: "empty Issuer and omitted Certificate/Ingress", issuerNS: "", targetNS: nil, wantLive: true},
+			{name: "explicit mismatch team-a vs omitted", issuerNS: "team-a", targetNS: nil, wantLive: false},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				issuer := newTestComponent("my-issuer", "Issuer")
+				issuer.ModelReference.Name = "cert-manager"
+				issuer.Metadata.IsNamespaced = true
+				meta := map[string]interface{}{"name": "my-issuer"}
+				if tc.issuerNS != nil {
+					meta["namespace"] = tc.issuerNS
+				}
+				issuer.Configuration = map[string]interface{}{"metadata": meta}
+
+				cert := newTestComponent("my-cert", "Certificate")
+				cert.ModelReference.Name = "cert-manager"
+				cert.Metadata.IsNamespaced = true
+				certMeta := map[string]interface{}{"name": "my-cert"}
+				if tc.targetNS != nil {
+					certMeta["namespace"] = tc.targetNS
+				}
+				cert.Configuration = map[string]interface{}{
+					"metadata": certMeta,
+					"spec": map[string]interface{}{
+						"issuerRef": map[string]interface{}{"name": "my-issuer"},
+					},
+				}
+
+				ingress := newTestComponent("web", "Ingress")
+				ingress.ModelReference.Name = "kubernetes"
+				ingress.Metadata.IsNamespaced = true
+				ingressMeta := map[string]interface{}{
+					"name": "web",
+					"annotations": map[string]interface{}{
+						certManagerIssuerAnnotation: "my-issuer",
+					},
+				}
+				if tc.targetNS != nil {
+					ingressMeta["namespace"] = tc.targetNS
+				}
+				ingress.Configuration = map[string]interface{}{"metadata": ingressMeta}
+
+				resp, err := engine.EvaluateDesign(
+					context.Background(),
+					pattern.PatternFile{Components: []*component.ComponentDefinition{issuer, cert, ingress}},
+					[]*relationship.RelationshipDefinition{issuerRelDef, annotRelDef},
+				)
+				if err != nil {
+					t.Fatalf("EvaluateDesign failed: %v", err)
+				}
+				wantCount := 0
+				if tc.wantLive {
+					wantCount = 2
+				}
+				if len(resp.Design.Relationships) != wantCount {
+					t.Fatalf("expected %d relationships, got %d", wantCount, len(resp.Design.Relationships))
+				}
+				if tc.wantLive {
+					for _, rel := range resp.Design.Relationships {
+						setRelStatus(rel, StatusApproved)
+					}
+					revalidated, err := engine.EvaluateDesign(
+						context.Background(),
+						resp.Design,
+						[]*relationship.RelationshipDefinition{issuerRelDef, annotRelDef},
+					)
+					if err != nil {
+						t.Fatalf("revalidation EvaluateDesign failed: %v", err)
+					}
+					if len(revalidated.Design.Relationships) != wantCount {
+						t.Fatalf("expected %d validated relationships, got %d", wantCount, len(revalidated.Design.Relationships))
+					}
+				}
+			})
+		}
 	})
 }

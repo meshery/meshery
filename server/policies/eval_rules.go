@@ -255,7 +255,8 @@ func patchMutatorsActionWithHandled(rel *relationship.RelationshipDefinition, de
 			}
 
 			allowUnsetIssuerRefKind := !reverse && getRelStatus(rel) == StatusPending
-			if !certManagerSelectorKindMatches(fromSel, toSel, fromComp, toComp, rel) ||
+			if !matchSelectorKind(fromComp.Component.Kind, selectorItemKind(fromSel)) ||
+				!matchSelectorKind(toComp.Component.Kind, selectorItemKind(toSel)) ||
 				!certManagerComponentsMatchWithOptions(fromComp, toComp, rel, design, allowUnsetIssuerRefKind) {
 				continue
 			}
@@ -1003,7 +1004,12 @@ func certManagerComponentsMatchWithOptions(
 
 		defaultKind := "Issuer"
 		if allowUnsetIssuerRefKind {
-			defaultKind = issuerComp.Component.Kind
+			issuerName, nameOK := stringConfigOrDefault(
+				[]string{"configuration", "spec", "issuerRef", "name"}, certComp, design, "",
+			)
+			if nameOK && issuerName == "" {
+				defaultKind = issuerComp.Component.Kind
+			}
 		}
 		kind, kindOK := stringConfigOrDefault(
 			[]string{"configuration", "spec", "issuerRef", "kind"}, certComp, design, defaultKind,
@@ -1016,37 +1022,8 @@ func certManagerComponentsMatchWithOptions(
 	return true
 }
 
-// certManagerSelectorKindMatches prevents unanchored cert-manager selectors
-// ("Issuer", "Certificate", "Ingress") from substring-matching sibling kinds such as
-// "ClusterIssuer", "CertificateRequest", "IngressClass", "IngressList", or "IngressClassList".
-func certManagerSelectorKindMatches(
-	fromSel, toSel relationship.SelectorItem,
-	compFrom, compTo *component.ComponentDefinition,
-	relDef *relationship.RelationshipDefinition,
-) bool {
-	if relDef == nil || relDef.Model.Name != "cert-manager" {
-		return true
-	}
-	for _, pair := range []struct {
-		sel  relationship.SelectorItem
-		comp *component.ComponentDefinition
-	}{
-		{fromSel, compFrom},
-		{toSel, compTo},
-	} {
-		if pair.comp == nil {
-			continue
-		}
-		selKind := selectorItemKind(pair.sel)
-		if (selKind == "Issuer" || selKind == "Certificate" || selKind == "Ingress") && pair.comp.Component.Kind != selKind {
-			return false
-		}
-	}
-	return true
-}
-
 // certManagerRelationshipMatches verifies that every paired component tuple referenced
-// by an existing cert-manager relationship still satisfies certManagerSelectorKindMatches
+// by an existing cert-manager relationship still satisfies matchSelectorKind
 // and certManagerComponentsMatch.
 func certManagerRelationshipMatches(
 	rel *relationship.RelationshipDefinition,
@@ -1062,7 +1039,8 @@ func certManagerRelationshipMatches(
 			if fromComp == nil || toComp == nil {
 				continue
 			}
-			if !certManagerSelectorKindMatches(pair.fromSel, pair.toSel, fromComp, toComp, rel) ||
+			if !matchSelectorKind(fromComp.Component.Kind, selectorItemKind(pair.fromSel)) ||
+				!matchSelectorKind(toComp.Component.Kind, selectorItemKind(pair.toSel)) ||
 				!certManagerComponentsMatch(fromComp, toComp, rel, design) {
 				return false
 			}
@@ -1120,11 +1098,10 @@ func matchComponentPairs(
 			if isRelationshipDenied(compFrom, compTo, deny) {
 				continue
 			}
-			if namespaceScoped(relDef, fromSel, toSel) && !namespacesAllowRelationship(relDef, fromSel, compFrom, compTo, design) {
+			if namespaceScoped(relDef, fromSel, toSel) && inDifferentNamespaces(compFrom, compTo, design) {
 				continue
 			}
-			if !certManagerSelectorKindMatches(fromSel, toSel, compFrom, compTo, relDef) ||
-				!certManagerComponentsMatch(compFrom, compTo, relDef, design) {
+			if !certManagerComponentsMatch(compFrom, compTo, relDef, design) {
 				continue
 			}
 			if !matchingMutators(compFrom, compTo, fromSel, toSel, relDef, design) {
@@ -1155,40 +1132,15 @@ func inDifferentNamespaces(a, b *component.ComponentDefinition, design *pattern.
 	return nsA != "" && nsB != "" && nsA != nsB
 }
 
-// namespacesAllowRelationship reports whether a namespace-scoped pair may be
-// identified. Kubernetes pairs keep the existing rule that only two explicit,
-// differing namespaces are rejected. A cert-manager Issuer names a resource in
-// the Ingress namespace, so both namespaces must be present and equal.
-func namespacesAllowRelationship(
-	relDef *relationship.RelationshipDefinition,
-	fromSel relationship.SelectorItem,
-	compFrom, compTo *component.ComponentDefinition,
-	design *pattern.PatternFile,
-) bool {
-	if relDef != nil &&
-		strings.EqualFold(relDef.Model.Name, "cert-manager") &&
-		fromSel.Kind != nil && strings.EqualFold(*fromSel.Kind, "Issuer") {
-		nsFrom := componentNamespace(compFrom, design)
-		nsTo := componentNamespace(compTo, design)
-		return nsFrom != "" && nsFrom == nsTo
-	}
-	return !inDifferentNamespaces(compFrom, compTo, design)
-}
-
 // namespaceScoped reports whether a selector pair links components only within
 // one namespace. Kubernetes resolves name and label references between
-// namespaced resources in the namespace of the referencing resource. A
-// cert-manager Issuer is namespaced, so cert-manager.io/issuer names an Issuer
-// in the Ingress namespace; a ClusterIssuer remains cluster-scoped. Other
-// models can reference a target in another namespace, and a pair that compares
-// metadata.namespace already scopes the namespace itself.
+// namespaced resources in the namespace of the referencing resource. Other
+// models (such as cert-manager, which applies its own default-namespace checks in
+// certManagerComponentsMatch) are handled outside this Kubernetes check, and a
+// pair that compares metadata.namespace already scopes the namespace itself.
 func namespaceScoped(relDef *relationship.RelationshipDefinition, fromSel, toSel relationship.SelectorItem) bool {
 	if relDef == nil {
 		return false
-	}
-	if strings.EqualFold(relDef.Model.Name, "cert-manager") &&
-		fromSel.Kind != nil && strings.EqualFold(*fromSel.Kind, "Issuer") {
-		return true
 	}
 	if !strings.EqualFold(relDef.Model.Name, "kubernetes") {
 		return false
@@ -1292,14 +1244,15 @@ func matchingMutators(
 		for _, mutatorPath := range resolvedMutatorPaths {
 			for _, mutatedPath := range resolvedMutatedPaths {
 				mutatorValue := configurationForComponentAtPath(mutatorPath, mutatorComp, design)
-				mutatedValue := configurationForComponentAtPath(mutatedPath, mutatedComp, design)
-<<<<<<< HEAD
+				mutatedValue := normalizeMutatedValueForMatch(
+					relDef,
+					mutatedComp,
+					mutatedPath,
+					configurationForComponentAtPath(mutatedPath, mutatedComp, design),
+				)
 				if mutatorValue == nil || mutatedValue == nil {
 					continue
 				}
-=======
-				mutatedValue = normalizeMutatedValueForMatch(relDef, mutatedComp, mutatedPath, mutatedValue)
->>>>>>> 84b2d285ec0 (fix(policies): address cert-manager and API Gateway review findings)
 				if matchValuesWithStrategies(mutatorValue, mutatedValue, strategy) {
 					matchedAny = true
 					break

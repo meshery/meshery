@@ -23,10 +23,7 @@ Each evaluation cycle visits every registered policy and applies it to the curre
   For hierarchical parent-child, wallet, and edge non-binding relationships, definitions in the Kubernetes model
   do not link two components that set different `metadata.namespace` values. A Deployment, for example, is not linked to a PersistentVolumeClaim of the same name in another namespace. A component that sets no namespace can still be linked. This Kubernetes check does not apply to definitions that compare `metadata.namespace` themselves, or to definitions in other models.
   Edge binding relationships in the Kubernetes model apply this same rule independently to each pair (`from`–binding and binding–`to`): namespaced pairs such as `Role`–`RoleBinding` and `Pod`–`PersistentVolumeClaim` must share a namespace when both set `metadata.namespace`, while a selector side that compares `metadata.namespace` itself (such as `RoleBinding`–`ServiceAccount` subjects), components without `metadata.namespace`, and cluster-scoped resources remain allowed. Existing stored binding edges whose endpoints later diverge across namespaces are retired without modifying or clearing the binding's fields.
-  The cert-manager Issuer relationship to an Ingress follows the namespaced issuer
-  rule: it links only when both components have the same namespace (and neither is empty when matched by an `Issuer` selector). ClusterIssuer
-  relationships remain cross-namespace.
-  Definitions in the `cert-manager` model apply their own checks: namespaced components (`Issuer`, `Certificate`, `Ingress`, or components with `metadata.isNamespaced: true`, excluding `ClusterIssuer`) must share the same `metadata.namespace` (defaulting omitted or empty values to `default`); `Certificate` pairs with `Issuer` or `ClusterIssuer` must match `spec.issuerRef.group` (default `cert-manager.io`) and `spec.issuerRef.kind` (default `Issuer`); and unanchored `Issuer`, `Certificate`, and `Ingress` selectors require exact kind matches.
+  Definitions in the `cert-manager` model apply their own checks during both **Identify** and **Validate**: namespaced components (`Issuer`, `Certificate`, `Ingress`, or components with `metadata.isNamespaced: true`, excluding `ClusterIssuer`) must share the same `metadata.namespace` (defaulting omitted or empty values to `default`), while `ClusterIssuer` relationships remain cross-namespace; `Certificate` pairs with `Issuer` or `ClusterIssuer` must match `spec.issuerRef.group` (default `cert-manager.io`) and `spec.issuerRef.kind` (default `Issuer`); and plain selector kinds require exact kind matches.
   When a relationship's selectors include `mutatorRef` and `mutatedRef` paths,
   identification uses the configured values at those paths and requires them to agree
   under the configured match strategy.
@@ -35,7 +32,7 @@ Each evaluation cycle visits every registered policy and applies it to the curre
   labels no longer match, or an edge non-binding `cert-manager` relationship fails
   the `cert-manager` checks above).
   Pending relationships remain pending until their components become available.
-- **Apply side effects** — patch component configuration when a relationship requires it. A binding relationship copies a value from its mutator endpoint into a field on the bound component, and reverses that patch on deletion. For pending `cert-manager` relationships, forward patches allow an omitted or empty `spec.issuerRef.kind` on a `Certificate` to be populated from the connected `Issuer` or `ClusterIssuer`.
+- **Apply side effects** — patch component configuration when a relationship requires it. A binding relationship copies a value from its mutator endpoint into a field on the bound component, and reverses that patch on deletion. For pending `cert-manager` relationships, forward patches allow an omitted or empty `spec.issuerRef.kind` on a `Certificate` to be populated from a connected `ClusterIssuer` when `spec.issuerRef.name` is also omitted or empty (while `Issuer` relationships default `spec.issuerRef.kind` to `Issuer`).
 
 **Built-in policies**
 
