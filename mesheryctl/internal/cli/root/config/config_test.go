@@ -961,6 +961,24 @@ func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) {
 	return f(r)
 }
 
+func routeVersionRequestToServer(t *testing.T, srv *httptest.Server, status int) roundTripFunc {
+	t.Helper()
+	return roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		const expectedHost = "github.com"
+		const expectedPath = "/meshery/meshery/releases/tag/"
+		if r.URL.Host != expectedHost || !strings.HasPrefix(r.URL.Path, expectedPath) {
+			t.Fatalf("ValidateVersion() request URL = %q, want GitHub release URL at %s%s<version>", r.URL.String(), expectedHost, expectedPath)
+		}
+		routedURL := srv.URL + r.URL.RequestURI()
+		resp, err := srv.Client().Get(routedURL)
+		if err != nil {
+			return nil, err
+		}
+		resp.StatusCode = status
+		return resp, nil
+	})
+}
+
 func TestValidateVersion(t *testing.T) {
 	origClient := validateVersionClient
 	t.Cleanup(func() {
@@ -994,13 +1012,9 @@ func TestValidateVersion(t *testing.T) {
 	})
 
 	t.Run("valid release returns nil on HTTP 200", func(t *testing.T) {
-		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-			w.WriteHeader(http.StatusOK)
-		}))
+		srv := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
 		t.Cleanup(srv.Close)
-		setTransport(roundTripFunc(func(r *http.Request) (*http.Response, error) {
-			return srv.Client().Get(srv.URL + r.URL.Path)
-		}))
+		setTransport(routeVersionRequestToServer(t, srv, http.StatusOK))
 
 		ctx := &Context{Version: "v1.0.0"}
 		if err := ctx.ValidateVersion(); err != nil {
@@ -1009,13 +1023,9 @@ func TestValidateVersion(t *testing.T) {
 	})
 
 	t.Run("HTTP 404 returns ErrInvalidVersion instead of exiting", func(t *testing.T) {
-		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-			w.WriteHeader(http.StatusNotFound)
-		}))
+		srv := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
 		t.Cleanup(srv.Close)
-		setTransport(roundTripFunc(func(r *http.Request) (*http.Response, error) {
-			return srv.Client().Get(srv.URL + r.URL.Path)
-		}))
+		setTransport(routeVersionRequestToServer(t, srv, http.StatusNotFound))
 
 		ctx := &Context{Version: "v999.0.0"}
 		err := ctx.ValidateVersion()
@@ -1031,13 +1041,9 @@ func TestValidateVersion(t *testing.T) {
 	})
 
 	t.Run("HTTP 500 returns ErrValidateVersionFailRequest with status code", func(t *testing.T) {
-		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-			w.WriteHeader(http.StatusInternalServerError)
-		}))
+		srv := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
 		t.Cleanup(srv.Close)
-		setTransport(roundTripFunc(func(r *http.Request) (*http.Response, error) {
-			return srv.Client().Get(srv.URL + r.URL.Path)
-		}))
+		setTransport(routeVersionRequestToServer(t, srv, http.StatusInternalServerError))
 
 		ctx := &Context{Version: "v1.0.0"}
 		err := ctx.ValidateVersion()
