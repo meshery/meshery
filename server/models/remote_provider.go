@@ -1591,11 +1591,21 @@ func (l *RemoteProvider) GetProviderToken(req *http.Request) (string, error) {
 // It is assumed that every remote provider will support this feature
 func (l *RemoteProvider) Logout(w http.ResponseWriter, req *http.Request) error {
 	// construct remote provider logout url
-	remoteProviderURL, _ := url.Parse(fmt.Sprintf("%s%s", l.RemoteProviderURL, "/logout"))
+	remoteProviderURL, err := url.Parse(fmt.Sprintf("%s%s", l.RemoteProviderURL, "/logout"))
+	if err != nil {
+		err = ErrLogout(err)
+		l.Log.Error(err)
+		return err
+	}
 	l.Log.Debug("constructed url: ", remoteProviderURL.String())
 
 	// make http.Request type variable with the constructed URL
-	cReq, _ := http.NewRequest(req.Method, remoteProviderURL.String(), req.Body)
+	cReq, err := http.NewRequestWithContext(req.Context(), req.Method, remoteProviderURL.String(), req.Body)
+	if err != nil {
+		err = ErrLogout(err)
+		l.Log.Error(err)
+		return err
+	}
 	tokenString, err := l.GetToken(req)
 	if err != nil {
 		err = ErrLogout(err)
