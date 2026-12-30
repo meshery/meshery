@@ -1354,9 +1354,11 @@ describe('InfoModal', () => {
     { label: 'binary scalar', patternFile: '!!binary R0lGODlhAQABAAAAACw=' },
     { label: 'null value', patternFile: null },
     { label: 'undefined value', patternFile: undefined },
-  ])(
-    'reports an error and keeps Save and Publish enabled when patternFile is $label',
-    async ({ patternFile }) => {
+  ].flatMap((testCase) =>
+    ['Save', 'Publish to Catalog'].map((action) => ({ ...testCase, action })),
+  ))(
+    'reports an error and keeps Save and Publish enabled for $action when patternFile is $label',
+    async ({ patternFile, action }) => {
       const user = userEvent.setup();
       const handleInfoModalClose = vi.fn();
       const patternFetcher = vi.fn();
@@ -1381,24 +1383,28 @@ describe('InfoModal', () => {
         expect(saveBtn).toBeEnabled();
         expect(publishBtn).toBeEnabled();
 
-        await user.click(saveBtn);
+        if (action === 'Save') {
+          await user.click(saveBtn);
+        } else {
+          await user.click(publishBtn);
+        }
 
         expect(updatePatternMock).not.toHaveBeenCalled();
+        expect(publishMock).not.toHaveBeenCalled();
         expect(patternFetcher).not.toHaveBeenCalled();
         expect(handleInfoModalClose).not.toHaveBeenCalled();
         expect(notify).toHaveBeenCalledWith({
-          message: expect.stringContaining('Error while saving My Design data:'),
+          message: expect.stringContaining(
+            action === 'Save'
+              ? 'Error while saving My Design data:'
+              : 'Error while publishing My Design data:',
+          ),
           event_type: 'error',
         });
         expect(screen.queryByTestId('progress')).not.toBeInTheDocument();
         expect(saveBtn).toHaveTextContent('Save');
         expect(saveBtn).toBeEnabled();
         expect(publishBtn).toBeEnabled();
-
-        // Publish must remain usable after a rejected Save.
-        await user.click(publishBtn);
-        await waitFor(() => expect(publishMock).toHaveBeenCalledTimes(1));
-        await waitFor(() => expect(handleInfoModalClose).toHaveBeenCalledTimes(1));
       } finally {
         consoleErrorSpy.mockRestore();
       }

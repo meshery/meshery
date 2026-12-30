@@ -399,6 +399,21 @@ const InfoModal_: FC<InfoModalProps> = React.memo((props) => {
     const form = formRef.current;
     if (!form) return;
 
+    try {
+      const designFile = yaml.load(selectedResource.patternFile);
+      if (!_.isPlainObject(designFile)) {
+        throw new Error('Design file must be a valid YAML object');
+      }
+    } catch (error) {
+      const detail = error instanceof Error ? error.message : 'Invalid YAML';
+      notify({
+        message: `Error while publishing ${selectedResource.name} data: ${detail}`,
+        event_type: EVENT_TYPES.ERROR,
+      });
+      console.error('Error while parsing pattern YAML', error);
+      return;
+    }
+
     const effectiveCompatibility = getCompatibilityNames(form.state.formData?.compatibility);
     const hasEffectiveCompatibility = effectiveCompatibility.length > 0;
     const originalSchema = form.state.schema;
