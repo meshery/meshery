@@ -234,6 +234,7 @@ func TestDesignViewRejectsUnsupportedFormatBeforeAnyRequest(t *testing.T) {
 
 	// Drop the responders and call counters left by earlier tests.
 	httpmock.Reset()
+	httpmock.RegisterNoResponder(httpmock.ConnectionFailure)
 
 	DesignCmd.SetArgs([]string{"view", "Untitled Design", "--output-format", "invalid"})
 	err := DesignCmd.Execute()
@@ -264,6 +265,7 @@ func TestDesignViewDirectID(t *testing.T) {
 			if tt.status != http.StatusOK {
 				fixture = "delete.error.response.golden"
 			}
+			httpmock.RegisterNoResponder(httpmock.ConnectionFailure)
 			out, err := utils.RunMesheryctlCommand(t, utils.MesheryCommandRun{
 				Cmd:        DesignCmd,
 				Args:       tt.args,
@@ -299,6 +301,7 @@ func TestDesignViewDirectIDRejectsInvalidInput(t *testing.T) {
 		{[]string{"--id", id, "my-app"}, utils.ErrInvalidArgumentCode},
 	} {
 		t.Run(strings.Join(tt.args, " "), func(t *testing.T) {
+			httpmock.RegisterNoResponder(httpmock.ConnectionFailure)
 			_, err := utils.RunMesheryctlCommand(t, utils.MesheryCommandRun{
 				Cmd:  DesignCmd,
 				Args: append([]string{"view"}, tt.args...),
