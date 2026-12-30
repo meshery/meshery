@@ -341,6 +341,9 @@ func TestExportDesignFileExtension(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			// Each case registers its own routes, so a route an earlier case
+			// registered cannot answer a request this case should not make.
+			httpmock.Reset()
 			pattern := models.MesheryPattern{Name: "my-design"}
 			if tt.displayName != "" {
 				pattern.Name = tt.displayName
