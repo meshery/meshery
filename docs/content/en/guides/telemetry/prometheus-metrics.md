@@ -121,10 +121,12 @@ Wait for a fresh list to add or remove panels. Panels stay with the connection.
   data or an error, the affected panels show "Failed to load panel data" inline
   without discarding the other results.
 
-Meshery sends instant queries to `/api/v1/query` and range queries (including
-batched queries) to `/api/v1/query_range`, initially using `GET`. Only if Prometheus or its reverse proxy
-returns HTTP 414 (URI Too Long) does Meshery retry once, sending the same
-parameters in a URL-encoded `POST` body within the original 30-second query deadline.
+Meshery starts with a `GET` to `/api/v1/query` for instant queries and to
+`/api/v1/query_range` for range queries, including each query in a batch. For
+these queries, HTTP 414 (URI Too Long) from Prometheus or its reverse proxy
+triggers one retry with the same parameters in a URL-encoded `POST` body. Each
+query has up to 30 seconds for both attempts combined. The retry gets only the
+time left after the initial `GET`. The `GET` keeps its usual redirect handling.
 The configured Prometheus endpoint must accept the fallback `POST` directly
 because Meshery stops the retry at any redirect.
 
