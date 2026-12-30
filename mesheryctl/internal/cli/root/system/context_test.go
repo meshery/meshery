@@ -362,6 +362,7 @@ func TestContextDeleteCmdNonInteractive(t *testing.T) {
 		wantErr       string
 		wantCurrent   string
 		wantRemaining []string
+		wantLog       string
 	}{
 		{
 			name:          "--yes on current context switches to the only other context",
@@ -396,6 +397,7 @@ func TestContextDeleteCmdNonInteractive(t *testing.T) {
 			name:          "--set on a non-current context keeps the current context",
 			args:          []string{"context", "delete", "local2", "--set", "local3", "-y"},
 			extraContext:  true,
+			wantLog:       "--set local3 was ignored: it only applies when deleting the current context",
 			wantCurrent:   "local",
 			wantRemaining: []string{"local", "local3"},
 		},
@@ -456,6 +458,11 @@ func TestContextDeleteCmdNonInteractive(t *testing.T) {
 			saved.SetConfigFile(cfgPath)
 			if err := saved.ReadInConfig(); err != nil {
 				t.Fatal(err)
+			}
+			if tt.wantLog != "" {
+				assert.Contains(t, buf.String(), tt.wantLog)
+			} else {
+				assert.NotContains(t, buf.String(), "was ignored")
 			}
 			assert.Equal(t, tt.wantCurrent, saved.GetString("current-context"))
 			for _, name := range tt.wantRemaining {

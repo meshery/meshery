@@ -169,6 +169,9 @@ mesheryctl system context delete [context name]
 				return ErrSetCurrentContext(fmt.Errorf("choose a new context other than the context being deleted"))
 			}
 		}
+		if newContext != "" && viper.GetString("current-context") != contextName {
+			utils.Log.Warnf("--set %s was ignored: it only applies when deleting the current context", newContext)
+		}
 		if viper.GetString("current-context") == contextName {
 			var res bool
 			if utils.SilentFlag {
