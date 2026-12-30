@@ -16,9 +16,12 @@ vi.mock('../../../../utils/hooks/useNotification', () => ({
 
 // The RJSF form is out of scope here; these tests pin which schema is requested.
 vi.mock('../../../meshery-mesh-interface/PatternServiceForm', () => ({
-  default: () => <div data-testid="pattern-service-form" />,
+  default: () => <input aria-label="Setting" data-testid="pattern-service-form" />,
 }));
 
+import { getProcessedComponentsData } from '../../../../utils/hooks/useMeshModelComponents';
+import { describeApiVersions } from '../../../../utils/versionSort';
+import ApiVersionInfo from './ApiVersionInfo';
 import LazyComponentForm from './LazyComponentForm';
 
 const istioModel = { name: 'istio-base', model: { version: 'v1.24.0' } };
@@ -86,4 +89,138 @@ describe('LazyComponentForm', () => {
 
     expect(getMeshModelComponent).not.toHaveBeenCalled();
   });
+});
+
+describe('API version disclosure', () => {
+  const versions = ['apps/v2beta2', 'apps/v2beta10', 'apps/v1', 'apps/v2alpha1', 'apps/v1'];
+  const props = { selected: 'apps/v1', versions, wildcard: false };
+
+  it('keeps the accordion, form and loaded schema intact during keyboard interaction', async () => {
+    const user = userEvent.setup();
+    const change = vi.fn();
+    getMeshModelComponent
+      .mockReset()
+      .mockResolvedValue({ components: [{ component: { schema: {} } }] });
+    render(
+      <LazyComponentForm
+        component={virtualService({ apiVersion: props.selected })}
+        versions={versions}
+        onSettingsChange={change}
+      />,
+    );
+    await expand();
+    const input = await screen.findByRole('textbox');
+    await user.type(input, 'keep');
+    expect(screen.getByText('API Version: apps/v1')).toBeVisible();
+    const button = screen.getByRole('button', { name: 'Why this version?' });
+    expect(button).toHaveAttribute('aria-expanded', 'false');
+    expect(screen.queryByRole('list')).toBeNull();
+    button.focus();
+    await user.keyboard('{Enter}');
+    expect(button).toHaveFocus();
+    expect(button).toHaveAttribute('aria-expanded', 'true');
+    expect(screen.getByRole('list').parentElement?.id).toBe(button.getAttribute('aria-controls'));
+    expect(screen.getAllByRole('listitem').map((item) => item.textContent)).toEqual([
+      'apps/v1 — Selected · Stable',
+      'apps/v2beta10 — Beta',
+      'apps/v2beta2 — Beta',
+      'apps/v2alpha1 — Alpha',
+    ]);
+    expect(screen.getByText(/prefers stable/)).toBeVisible();
+    await user.keyboard(' ');
+    expect(button).toHaveAttribute('aria-expanded', 'false');
+    await user.click(button);
+    expect(input).toHaveValue('keep');
+    expect(input).toBeVisible();
+    expect(change).not.toHaveBeenCalled();
+    expect(getMeshModelComponent).toHaveBeenCalledWith(
+      'istio-base',
+      'VirtualService',
+      'v1.24.0',
+      props.selected,
+    );
+    await expand();
+    await expand();
+    expect(screen.getByRole('button', { name: 'Why this version?' })).toHaveAttribute(
+      'aria-expanded',
+      'false',
+    );
+    expect(getMeshModelComponent).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps simultaneous disclosures independent and reflects changed model data', async () => {
+    const { rerender } = render(
+      <>
+        <ApiVersionInfo {...props} selected="apps/v2beta2" wildcard />
+        <ApiVersionInfo {...props} />
+      </>,
+    );
+    const buttons = screen.getAllByRole('button');
+    const first = buttons[0];
+    const second = buttons[1];
+    if (!first || !second) throw new Error('Expected both controls');
+    expect(first.getAttribute('aria-controls')).not.toBe(second.getAttribute('aria-controls'));
+    await userEvent.click(first);
+    expect(screen.getByText(/first definition/)).toBeVisible();
+    expect(second).toHaveAttribute('aria-expanded', 'false');
+    const selected = 'flowcontrol.apiserver.k8s.io/v1beta3';
+    rerender(<ApiVersionInfo selected={selected} versions={[selected]} wildcard={false} />);
+    expect(screen.getByText('API Version: ' + selected + ' · Beta')).toBeVisible();
+    expect(screen.queryByRole('button')).toBeNull();
+    expect(screen.queryByText(/apps/)).toBeNull();
+  });
+
+  it.each([undefined, null, '', '  '])('omits missing selection %s', (selected) => {
+    const { container } = render(<ApiVersionInfo {...props} selected={selected} />);
+    expect(container).toBeEmptyDOMElement();
+  });
+});
+
+it('keeps the disclosure open across unchanged renders and resets it for another model', async () => {
+  const versions = ['v1', 'v2'];
+  const form = (name: string, registrantId = 'a') => (
+    <LazyComponentForm
+      component={virtualService({ apiVersion: 'v2', model: { ...istioModel, name, registrantId } })}
+      versions={versions}
+    />
+  );
+  getMeshModelComponent
+    .mockReset()
+    .mockResolvedValue({ components: [{ component: { schema: {} } }] });
+  const { rerender } = render(form('first'));
+  await expand();
+  await screen.findByRole('textbox');
+  const button = () => screen.getByRole('button', { name: 'Why this version?' });
+  await userEvent.click(button());
+  rerender(form('first'));
+  expect(button()).toHaveAttribute('aria-expanded', 'true');
+  rerender(form('first', 'b'));
+  expect(button()).toHaveAttribute('aria-expanded', 'false');
+  await userEvent.click(button());
+  rerender(form('second'));
+  expect(button()).toHaveAttribute('aria-expanded', 'false');
+});
+
+it('keeps a selection from another registrant out of the local version list', async () => {
+  const entry = (registrantId: string, version: string) => ({
+    component: { kind: 'Deployment', version },
+    model: { name: 'kubernetes', registrantId, model: { version: '1' } },
+  });
+  const groups = getProcessedComponentsData([entry('a', 'apps/v1'), entry('b', 'apps/v2')]);
+  const group = groups.find((item) => item.version === '1');
+  const definition = group.components.find((item) => item.model.registrantId === 'a');
+  const selected = definition.apiVersion || definition.component.version;
+  const versions = group.versionsFor(definition);
+  const details = describeApiVersions(selected, versions, false);
+  expect(selected).toBe('apps/v2');
+  expect(versions).toEqual(['apps/v1']);
+  render(<ApiVersionInfo selected={selected} versions={versions} wildcard={false} />);
+  expect(screen.getByText('API Version: apps/v2')).toBeVisible();
+  await userEvent.click(screen.getByRole('button', { name: 'Why this version?' }));
+  expect
+    .soft(screen.getAllByRole('listitem').map((item) => item.textContent))
+    .toEqual(['apps/v1 — Stable']);
+  expect.soft(details.options.map((option) => option.version)).toEqual(versions);
+  expect(details.reason).toMatch(/registry data/);
+  expect(screen.getByText(details.reason)).toBeVisible();
 });

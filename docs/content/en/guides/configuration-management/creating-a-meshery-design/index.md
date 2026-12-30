@@ -64,6 +64,8 @@ The configurator lists a form for each component of the model, such as _Deployme
 
 ### Step 4: Configure components
 
+Expand a component to see the API version Meshery uses for its schema and saves in the design. When available, choose **Why this version?** to compare versions returned for the same model, model version, registrant, API group, and kind. If the registry data cannot explain the selection, Meshery says so. This read-only list may be partial and does not indicate which versions your cluster supports.
+
 Expand a component's form and fill in its fields. Each form is generated from the component's schema, so it marks required fields and shows nested properties you can expand. As you fill in a form, the configurator adds the component to the design and updates the YAML.
 
 Use these values to build the same workload as the downloaded manifest in the **mesheryctl** tab:

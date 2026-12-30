@@ -20,7 +20,7 @@ const handleError = (e) => {
 };
 
 function apiGroupKindKey(component) {
-  const version = component.version || '';
+  const version = typeof component.version === 'string' ? component.version : '';
   const slash = version.lastIndexOf('/');
   const group = slash === -1 ? '' : version.slice(0, slash);
   return `${group}/${component.kind}`;
@@ -126,10 +126,43 @@ function groupComponentsByVersion(componentDefs) {
     ),
   }));
 }
-const getProcessedComponentsData = compose(
-  getProcessedMeshModelResponseData,
-  groupComponentsByVersion,
-);
+const processGroups = compose(getProcessedMeshModelResponseData, groupComponentsByVersion);
+
+export function versionScope({ model, component }) {
+  const registrant = model?.registrant;
+  return JSON.stringify([
+    model?.id,
+    model?.name,
+    model?.model?.version,
+    model?.registrantId ||
+      (typeof registrant === 'string' ? registrant : registrant?.id) || [
+        registrant?.kind,
+        registrant?.hostname,
+      ],
+    apiGroupKindKey(component),
+  ]);
+}
+
+export function getProcessedComponentsData(componentDefs) {
+  // All Versions drops all but the first definition per kind. Index the original
+  // response so that choice can still be compared within its own model version.
+  const versions = new Map<string, Set<string>>();
+  for (const definition of componentDefs ?? []) {
+    const version = definition.component.version;
+    if (typeof version !== 'string' || !version.trim()) continue;
+    const key = versionScope(definition);
+    const values = versions.get(key) ?? new Set<string>();
+    values.add(version);
+    versions.set(key, values);
+  }
+  const alternatives = new Map(
+    Array.from(versions, ([key, values]) => [key, Object.freeze([...values])]),
+  );
+  return processGroups(componentDefs).map((group) => ({
+    ...group,
+    versionsFor: (definition) => alternatives.get(versionScope(definition)),
+  }));
+}
 
 function convertToArray(item) {
   if (Array.isArray(item)) return item;
