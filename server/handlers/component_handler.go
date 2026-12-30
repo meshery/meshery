@@ -1593,6 +1593,10 @@ func ambiguousExportModelMessage(name string, models []*_model.ModelDefinition) 
 	return fmt.Sprintf("multiple models match name %q: %s; retry with the exact model name, a version, or by model ID", name, strings.Join(candidates, ", "))
 }
 
+// selectExportQueryParam resolves a canonical camelCase export query parameter
+// with fallback to its legacy snake_case alias. Repeated occurrences of either
+// spelling are rejected; an absent or empty canonical value intentionally falls
+// back to a non-empty legacy value for backward compatibility before defaulting.
 func selectExportQueryParam(query url.Values, canonical, legacy, defaultValue string) (value, paramName string, err error) {
 	canonicalValues := query[canonical]
 	if len(canonicalValues) > 1 {
