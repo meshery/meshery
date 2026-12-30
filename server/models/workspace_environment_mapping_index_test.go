@@ -129,7 +129,7 @@ func seedWorkspaceEnvironmentIndexFixture(t *testing.T) *workspaceEnvironmentInd
 	f.zetaDeletedEnv = saveIndexTestEnvironment(t, db, "zeta deleted environment", &softDeleted)
 
 	insertIndexTestMapping(t, db, f.workspace, f.alphaAssigned, nil)
-	// Legacy duplicate active mapping, permissible because the index is not unique.
+	// Legacy duplicate active mapping, permissible because this fixture drops both mapping indexes to model the pre-index schema.
 	insertIndexTestMapping(t, db, f.workspace, f.betaAssigned, nil)
 	insertIndexTestMapping(t, db, f.workspace, f.betaAssigned, nil)
 	insertIndexTestMapping(t, db, f.workspace, f.deltaSoftDel, &softDeleted)
