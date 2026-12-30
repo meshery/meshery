@@ -146,6 +146,38 @@ func TestLoadTestMalformedInputIsBadRequest(t *testing.T) {
 			code:        ErrParseBoolCode,
 			errContains: "headers",
 		},
+		{
+			name: "headers is null",
+			req: func() *http.Request {
+				return httptest.NewRequest(http.MethodGet, "/api/perf/profile/run?name=t&url=example.com&headers=null", nil)
+			},
+			code:        ErrParseBoolCode,
+			errContains: "headers",
+		},
+		{
+			name: "cookies is null",
+			req: func() *http.Request {
+				return httptest.NewRequest(http.MethodGet, "/api/perf/profile/run?name=t&url=example.com&cookies=null", nil)
+			},
+			code:        ErrParseBoolCode,
+			errContains: "cookies",
+		},
+		{
+			name: "header value is null",
+			req: func() *http.Request {
+				return httptest.NewRequest(http.MethodGet, "/api/perf/profile/run?name=t&url=example.com&headers=%7B%22a%22%3Anull%7D", nil)
+			},
+			code:        ErrParseBoolCode,
+			errContains: "headers",
+		},
+		{
+			name: "cookie value is null",
+			req: func() *http.Request {
+				return httptest.NewRequest(http.MethodGet, "/api/perf/profile/run?name=t&url=example.com&cookies=%7B%22a%22%3Anull%7D", nil)
+			},
+			code:        ErrParseBoolCode,
+			errContains: "cookies",
+		},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -1432,5 +1464,18 @@ func TestJSONToMap(t *testing.T) {
 	}
 	if got == nil || (*got)["X-Test"] != "1" {
 		t.Fatalf("valid object: expected X-Test=1, got %v", got)
+	}
+
+	got, err = h.jsonToMap(`{}`)
+	if err != nil || got == nil || len(*got) != 0 {
+		t.Fatalf("empty object: expected empty non-nil map and nil error, got %v, %v", got, err)
+	}
+
+	if got, err = h.jsonToMap("null"); err == nil || got != nil {
+		t.Fatalf("null value: expected nil map and error, got %v, %v", got, err)
+	}
+
+	if got, err = h.jsonToMap(`{"a":null}`); err == nil || got != nil {
+		t.Fatalf("object with null value: expected nil map and error, got %v, %v", got, err)
 	}
 }

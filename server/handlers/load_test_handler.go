@@ -204,9 +204,19 @@ func (h *Handler) jsonToMap(raw string) (*map[string]string, error) {
 	if strings.TrimSpace(raw) == "" {
 		return nil, nil
 	}
-	values := make(map[string]string)
-	if err := json.Unmarshal([]byte(raw), &values); err != nil {
+	var rawValues map[string]*string
+	if err := json.Unmarshal([]byte(raw), &rawValues); err != nil {
 		return nil, err
+	}
+	if rawValues == nil {
+		return nil, fmt.Errorf("expected JSON object of strings")
+	}
+	values := make(map[string]string, len(rawValues))
+	for k, v := range rawValues {
+		if v == nil {
+			return nil, fmt.Errorf("value for key %q must be a string", k)
+		}
+		values[k] = *v
 	}
 	return &values, nil
 }
