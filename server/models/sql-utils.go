@@ -146,16 +146,27 @@ func GetDBInstance() *database.Handler {
 // upgrade its read snapshot after another writer commits, so concurrent
 // read-then-write callers must serialize on the write lock instead.
 func withSerializedWriteTransaction(db *database.Handler, fn func(tx *gorm.DB) error) error {
-	if db.Dialector.Name() != database.SQLITE {
-		return db.Transaction(func(tx *gorm.DB) error {
-			return fn(tx.Session(&gorm.Session{SkipDefaultTransaction: true}))
+	var callbackErr error
+	run := func(tx *gorm.DB) error {
+		callbackErr = fn(tx)
+		return callbackErr
+	}
+	if db.Name() != database.SQLITE {
+		err := db.Transaction(func(tx *gorm.DB) error {
+			return run(tx.Session(&gorm.Session{SkipDefaultTransaction: true}))
 		})
+		if err != nil && callbackErr == nil {
+			return ErrDBCreate(err)
+		}
+		return err
 	}
 
-	return db.Connection(func(conn *gorm.DB) error {
+	enteredConn := false
+	err := db.Connection(func(conn *gorm.DB) error {
+		enteredConn = true
 		tx := conn.Session(&gorm.Session{SkipDefaultTransaction: true})
 		if err := tx.Exec("BEGIN IMMEDIATE").Error; err != nil {
-			return err
+			return ErrDBLock(err)
 		}
 		committed := false
 		defer func() {
@@ -163,13 +174,17 @@ func withSerializedWriteTransaction(db *database.Handler, fn func(tx *gorm.DB) e
 				_ = tx.Exec("ROLLBACK").Error
 			}
 		}()
-		if err := fn(tx); err != nil {
+		if err := run(tx); err != nil {
 			return err
 		}
 		if err := tx.Exec("COMMIT").Error; err != nil {
-			return err
+			return ErrDBCreate(err)
 		}
 		committed = true
 		return nil
 	})
+	if err != nil && !enteredConn {
+		return ErrDBLock(err)
+	}
+	return err
 }

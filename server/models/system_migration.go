@@ -92,13 +92,13 @@ func AutoMigrateSystemTables(db *database.Handler) error {
 	}
 	designErr := migrateWorkspaceDesignMappingIndex(db)
 	environmentErr := migrateWorkspaceEnvironmentMappingIndex(db)
+	if err := migrateMappingActiveUniqueIndexes(db); err != nil {
+		return err
+	}
 	if designErr != nil {
 		return designErr
 	}
-	if environmentErr != nil {
-		return environmentErr
-	}
-	return migrateMappingActiveUniqueIndexes(db)
+	return environmentErr
 }
 
 // migrateWorkspaceEnvironmentMappingIndex backs the correlated EXISTS and NOT
@@ -267,6 +267,10 @@ var mappingActiveUniqueIndexes = []struct {
 	},
 }
 
+// mappingActiveUniqueMigrationLockID is a fixed advisory lock key used to
+// serialize concurrent PostgreSQL boots running migrateMappingActiveUniqueIndexes.
+const mappingActiveUniqueMigrationLockID int64 = 78246190345218
+
 // migrateMappingActiveUniqueIndexes soft-deletes any duplicate active rows
 // (keeping the earliest created_at, tie-broken by id) and then creates each
 // partial unique index idempotently on every boot and database reset.
@@ -301,6 +305,13 @@ WHERE deleted_at IS NULL
 			spec.index, spec.table, spec.colA, spec.colB,
 		)
 		err := db.Transaction(func(tx *gorm.DB) error {
+			if tx.Name() == database.POSTGRES {
+				// Serialize concurrent boots so dedup and CREATE UNIQUE INDEX IF NOT EXISTS
+				// do not race on PostgreSQL's pg_class catalog entry.
+				if err := tx.Exec("SELECT pg_advisory_xact_lock(?)", mappingActiveUniqueMigrationLockID).Error; err != nil {
+					return err
+				}
+			}
 			if err := tx.Exec(dedupSQL, now).Error; err != nil {
 				return err
 			}

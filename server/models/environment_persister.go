@@ -324,7 +324,10 @@ func (ep *EnvironmentPersister) AddConnectionToEnvironment(environmentID, connec
 				})
 			}
 			reReadActive := func() error {
-				return tx.Where(activeWhere, environmentID, connectionID).First(&result).Error
+				if err := tx.Where(activeWhere, environmentID, connectionID).First(&result).Error; err != nil {
+					return ErrDBRead(err)
+				}
+				return nil
 			}
 			markRestored := func(res *gorm.DB) bool {
 				if res.RowsAffected == 0 {
@@ -339,7 +342,7 @@ func (ep *EnvironmentPersister) AddConnectionToEnvironment(environmentID, connec
 			// A unique violation aborts the whole PostgreSQL transaction, so
 			// isolate the restore in a savepoint and roll back to it before
 			// reading the winning row. SQLite aborts only the failed statement.
-			if tx.Dialector.Name() == database.POSTGRES {
+			if tx.Name() == database.POSTGRES {
 				if err := tx.SavePoint("restore_active_mapping").Error; err != nil {
 					return ErrDBCreate(err)
 				}
