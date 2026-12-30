@@ -230,10 +230,7 @@ func (h *Handler) FetchSingleSmiResultHandler(w http.ResponseWriter, req *http.R
 		return
 	}
 
-	pageSize := q.Get("pageSize")
-	if pageSize == "" {
-		pageSize = q.Get("pagesize")
-	}
+	pageSize := pageSizeQueryParam(q)
 
 	bdr, err := p.FetchSmiResult(req, q.Get("page"), pageSize, q.Get("search"), q.Get("order"), key)
 	if err != nil {

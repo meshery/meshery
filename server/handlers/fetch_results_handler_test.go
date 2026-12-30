@@ -616,3 +616,29 @@ func TestFetchSingleSmiResultHandler_Success(t *testing.T) {
 		t.Errorf("unexpected body: %s", rec.Body.String())
 	}
 }
+
+func TestFetchSingleSmiResultHandler_PageSizePrecedence(t *testing.T) {
+	for name, query := range map[string]string{
+		"canonical":      "pageSize=25",
+		"canonical wins": "pageSize=25&pagesize=50",
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := newTestHandler(t, map[string]models.Provider{}, "")
+			var captured string
+			provider := &mockFetchResultsProvider{
+				DefaultLocalProvider: &models.DefaultLocalProvider{},
+				fetchSmiResultFn: func(req *http.Request, page, pageSize, search, order string, resultID core.Uuid) ([]byte, error) {
+					captured = pageSize
+					return []byte(`{}`), nil
+				},
+			}
+			id := uuid.Must(uuid.NewV4()).String()
+			req := httptest.NewRequest(http.MethodGet, "/api/perf/smi/results/"+id+"?"+query, nil)
+			req = mux.SetURLVars(req, map[string]string{"id": id})
+			h.FetchSingleSmiResultHandler(httptest.NewRecorder(), req, nil, nil, provider)
+			if captured != "25" {
+				t.Errorf("pageSize = %q, want %q", captured, "25")
+			}
+		})
+	}
+}
