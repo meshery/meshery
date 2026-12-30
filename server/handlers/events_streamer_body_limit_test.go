@@ -19,6 +19,9 @@ import (
 // is read in full and accepted, and a body read error returns 400.
 func TestEventHandlers_BoundedRequestBody(t *testing.T) {
 	const maxBytes = maxEventPayloadSize
+	if maxEventPayloadSize != 4<<20 {
+		t.Fatalf("maxEventPayloadSize = %d, want 4 MiB", maxEventPayloadSize)
+	}
 	user := &models.User{ID: uuid.Must(uuid.NewV4())}
 	eventID := uuid.Must(uuid.NewV4())
 	readErr := stderrors.New("read failed")
