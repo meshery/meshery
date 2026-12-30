@@ -19,7 +19,7 @@ Start with [Meshery installed]({{< ref "installation/_index.md" >}}) and running
 
 Kanvas Designer is available in the [Meshery Playground]({{< ref "installation/playground.md" >}}) and on instances with the extension enabled.
 
-1. Open Kanvas in Designer mode and rename **Untitled Design**, for example to `Request flow`. To open Kanvas, select **Kanvas** in the left navigation menu.
+1. Select **Kanvas** in the left navigation menu to open Kanvas in Designer mode, and rename **Untitled Design**, for example to `Request flow`.
 2. Open the **Shapes** picker in the dock and drag two shapes onto the canvas. Double-click each shape to label it, for example *API gateway* and *Backend*.
 3. Drag an arrow from the **Arrows** library in the Shapes picker to show the direction of requests. Use the **Textbox** tool to add a label such as *HTTPS*.
 4. Wait for the cloud with a check mark beside the design name. It indicates that Kanvas saved your changes.
