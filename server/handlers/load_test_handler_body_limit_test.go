@@ -17,6 +17,9 @@ import (
 // returns 400.
 func TestLoadTestHandlers_BoundedRequestBody(t *testing.T) {
 	const maxBytes = maxLoadTestPayloadSize
+	if maxLoadTestPayloadSize != 4<<20 {
+		t.Fatalf("maxLoadTestPayloadSize = %d, want 4 MiB", maxLoadTestPayloadSize)
+	}
 	readErr := stderrors.New("read failed")
 
 	// Valid SMP JSON padded inside a string field so the closing braces
