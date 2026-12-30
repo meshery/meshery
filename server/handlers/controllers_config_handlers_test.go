@@ -4,11 +4,15 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"runtime"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -1211,6 +1215,170 @@ func (p *heldSaveProvider) UpdateConnectionById(token string, payload *connectio
 	connection, err := p.lockedEventsProvider.UpdateConnectionById(token, payload, id)
 	p.afterSave()
 	return connection, err
+}
+
+// failingReadProvider fails the reads of a connection while failing is set.
+type failingReadProvider struct {
+	*lockedEventsProvider
+	failing atomic.Bool
+}
+
+func (p *failingReadProvider) GetConnectionByID(token string, id core.Uuid) (*connections.Connection, int, error) {
+	if p.failing.Load() {
+		return nil, http.StatusBadGateway, errors.New("provider is down")
+	}
+	return p.lockedEventsProvider.GetConnectionByID(token, id)
+}
+
+// When a mode switch fails after the mode was saved, the connection says
+// "embedded" while MeshSync still runs in operator mode. Asking for the same mode
+// again has to run the switch, and only then: a further request changes nothing.
+func TestFailedModeSwitchCanBeRetried(t *testing.T) {
+	const toEmbedded = `{"operator":{"deploymentMode":"embedded"}}`
+	embedded := schemasConnection.ConnectionActionRequestMode(connections.MeshsyncDeploymentModeEmbedded)
+	switches := map[string]func(*testing.T, *trackedControllersConfigTestSetup, models.Provider){
+		"controllers config PUT": func(_ *testing.T, s *trackedControllersConfigTestSetup, p models.Provider) {
+			putConnectionConfig(s.handler, p, s.connID.String(), toEmbedded)
+		},
+		"setMeshsyncMode action": func(_ *testing.T, s *trackedControllersConfigTestSetup, p models.Provider) {
+			s.handler.setMeshsyncDeploymentModeAction(httptest.NewRecorder(), withToken(httptest.NewRequest(http.MethodPost, "/", nil)), s.connID, schemasConnection.ConnectionActionRequest{Mode: &embedded}, testUser(), p)
+		},
+		"server-wide default": func(t *testing.T, s *trackedControllersConfigTestSetup, p models.Provider) {
+			mode := controllersconfig.MesheryOperatorConfigDeploymentMode(connections.MeshsyncDeploymentModeEmbedded)
+			defaults := &controllersconfig.MesheryControllersConfig{Operator: &controllersconfig.MesheryOperatorConfig{DeploymentMode: &mode}}
+			if err := models.SaveControllersConfigDefaults(s.handler.dbHandler, defaults); err != nil {
+				t.Fatalf("save defaults: %v", err)
+			}
+			s.handler.reapplyControllersConfigToTrackedConnections("test-token", s.userID, p)
+		},
+	}
+	for name, switchMode := range switches {
+		t.Run(name, func(t *testing.T) {
+			s := newTrackedControllersConfigTestSetup(t, connections.MeshsyncDeploymentModeOperator)
+			savedNamespacesRunner(s)
+			reads := &failingReadProvider{lockedEventsProvider: s.provider}
+			modeEvents := func(severity events.EventSeverity) (found []events.Event) {
+				for _, event := range s.provider.snapshot() {
+					if event.Severity == severity && (severity == events.Error || event.Metadata["meshsyncDeploymentModeNew"] != nil) {
+						found = append(found, event)
+					}
+				}
+				return found
+			}
+			waitFor := func(what string, done func() bool) {
+				t.Helper()
+				for deadline := time.Now().Add(10 * time.Second); !done(); time.Sleep(time.Millisecond) {
+					if time.Now().After(deadline) {
+						t.Fatalf("timed out waiting for %s, events = %+v", what, s.provider.snapshot())
+					}
+				}
+			}
+
+			switchMode(t, s, &saveThenFailProvider{failingReadProvider: reads})
+			waitFor("the failed switch", func() bool { return len(modeEvents(events.Error)) > 0 })
+			if mode := connections.MeshsyncDeploymentModeFromMetadata(s.provider.stored[s.connID].Metadata); mode != connections.MeshsyncDeploymentModeEmbedded {
+				t.Fatalf("saved mode = %q, want embedded", mode)
+			}
+			if mode := s.ctrlHelper.GetMeshsyncDeploymentMode(); mode != connections.MeshsyncDeploymentModeOperator {
+				t.Fatalf("running mode = %q after the failed switch, want operator", mode)
+			}
+
+			failures := len(modeEvents(events.Error))
+			reads.failing.Store(false)
+			switchMode(t, s, reads)
+			waitFor("the retried switch", func() bool { return len(modeEvents(events.Informational)) > 0 })
+			if mode := s.ctrlHelper.GetMeshsyncDeploymentMode(); mode != connections.MeshsyncDeploymentModeEmbedded {
+				t.Errorf("running mode = %q after the retry, want embedded", mode)
+			}
+			if s.ctrlHelper.GetMeshSyncDataHandlersForEachContext() == nil {
+				t.Error("embedded MeshSync was not started")
+			}
+			old := fmt.Sprint(modeEvents(events.Informational)[0].Metadata["meshsyncDeploymentModeOld"])
+			if old != string(connections.MeshsyncDeploymentModeOperator) {
+				t.Errorf("reported old mode = %q, want operator", old)
+			}
+
+			switchMode(t, s, reads)
+			if got := len(modeEvents(events.Informational)); got != 1 {
+				t.Errorf("mode change events = %d after asking again, want 1", got)
+			}
+			if got := len(modeEvents(events.Error)); got != failures {
+				t.Errorf("error events = %d after the retry, want no more than the %d of the failed switch", got, failures)
+			}
+		})
+	}
+}
+
+// saveThenFailProvider fails every read once a connection has been saved.
+type saveThenFailProvider struct{ *failingReadProvider }
+
+func (p *saveThenFailProvider) UpdateConnectionById(token string, payload *connections.ConnectionPayload, id string) (*connections.Connection, error) {
+	connection, err := p.failingReadProvider.UpdateConnectionById(token, payload, id)
+	p.failing.Store(true)
+	return connection, err
+}
+
+// Two requests for the same mode can overlap. The second one finds the switch done
+// when it has its turn, and must not tear MeshSync down again.
+func TestOverlappingModeSwitchesRunOnce(t *testing.T) {
+	s := newTrackedControllersConfigTestSetup(t, connections.MeshsyncDeploymentModeOperator)
+	savedNamespacesRunner(s)
+	s.provider.stored[s.connID].Metadata = core.Map{connections.MeshsyncDeploymentModeMetadataKey: string(connections.MeshsyncDeploymentModeEmbedded)}
+	for i, want := range []modeReconcileOutcome{modeReconcileDone, modeReconcileUnchanged} {
+		outcome, err := s.handler.reconcileMeshsyncDeploymentMode(context.Background(), s.connID, connections.MeshsyncDeploymentModeEmbedded, "test-token", s.userID, s.provider)
+		if err != nil || outcome != want {
+			t.Fatalf("switch %d: outcome = %v, err = %v, want outcome %v", i+1, outcome, err, want)
+		}
+	}
+}
+
+// Only a switch that is going to run may end the pending retry. If it is
+// superseded, or can't tell, MeshSync stays in operator mode and the retry still
+// has settings to bring to the cluster.
+func TestModeSwitchEndsThePendingRetryOnlyWhenItRuns(t *testing.T) {
+	const operator, embedded = connections.MeshsyncDeploymentModeOperator, connections.MeshsyncDeploymentModeEmbedded
+	for _, tt := range []struct {
+		name        string
+		saved       connections.MeshsyncDeploymentMode
+		switchTo    connections.MeshsyncDeploymentMode
+		readFails   bool
+		wantOutcome modeReconcileOutcome
+		wantPending bool
+	}{
+		{name: "superseded by a newer save", saved: operator, switchTo: embedded, wantOutcome: modeReconcileSuperseded, wantPending: true},
+		{name: "saved settings can't be read", saved: embedded, switchTo: embedded, readFails: true, wantOutcome: modeReconcileDeferred, wantPending: true},
+		{name: "already in that mode", saved: operator, switchTo: operator, wantOutcome: modeReconcileUnchanged, wantPending: true},
+		{name: "runs", saved: embedded, switchTo: embedded, wantOutcome: modeReconcileDone},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			s := newTrackedControllersConfigTestSetup(t, operator)
+			savedNamespacesRunner(s)
+			t.Cleanup(s.machineCtx.StopControllersConfigRetry)
+			pending := func(context.Context, logger.Handler, *mesherykube.Client, *controllersconfig.MesheryControllersConfig) (*models.ControllersConfigApplyResult, error) {
+				return &models.ControllersConfigApplyResult{Pending: true}, nil
+			}
+			if _, err := s.machineCtx.ApplyControllersConfig(context.Background(), s.machineCtx.LifecycleContext(), nil, nil, pending); err != nil {
+				t.Fatalf("apply: %v", err)
+			}
+			s.provider.stored[s.connID].Metadata = core.Map{connections.MeshsyncDeploymentModeMetadataKey: string(tt.saved)}
+			provider := &failingReadProvider{lockedEventsProvider: s.provider}
+			provider.failing.Store(tt.readFails)
+
+			outcome, err := s.handler.reconcileMeshsyncDeploymentMode(context.Background(), s.connID, tt.switchTo, "test-token", s.userID, provider)
+			if outcome != tt.wantOutcome || (err != nil) != tt.readFails {
+				t.Fatalf("outcome = %v, err = %v, want outcome %v", outcome, err, tt.wantOutcome)
+			}
+			if got := controllersConfigRetryPending(s.machineCtx); got != tt.wantPending {
+				t.Errorf("retry pending = %v, want %v", got, tt.wantPending)
+			}
+		})
+	}
+}
+
+// controllersConfigRetryPending reports whether a retry is pending. A retry that
+// has been stopped is unregistered before the stop returns.
+func controllersConfigRetryPending(m *kubernetes.MachineCtx) bool {
+	return !reflect.ValueOf(m).Elem().FieldByName("controllersConfigRetry").IsNil()
 }
 
 // waitForBlockedEmbeddedRestart returns once another goroutine waits for its turn

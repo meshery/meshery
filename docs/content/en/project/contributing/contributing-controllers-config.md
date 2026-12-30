@@ -697,7 +697,12 @@ older discovery filters back. If they can't be read, MeshSync keeps running as i
 is and an error event is sent. A mode switch takes its turn there too and reads the
 saved settings the same way, so it includes a save that landed after the mode was
 saved. If a newer save changed the mode again, the switch does nothing and sends no
-event, because that save runs its own switch. Operator-mode `MachineCtx.ApplyControllersConfig` runs
+event, because that save runs its own switch. If MeshSync already runs in the
+requested mode, it is left alone. Only a switch that goes ahead ends a pending
+background retry. When a switch fails after the mode was saved, the saved mode and
+the mode MeshSync runs in differ (`runningMeshsyncDeploymentMode`), and the next
+request for the saved mode, from either entry point or from the server-wide defaults,
+runs the switch again. Operator-mode `MachineCtx.ApplyControllersConfig` runs
 outside that lifecycle lock because it can take up to two minutes; the
 two-minute limit covers only the cluster write. It starts after the apply has
 had its turn, read the saved settings, prepared the cluster and stopped the old

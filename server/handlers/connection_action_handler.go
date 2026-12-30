@@ -162,10 +162,17 @@ func (h *Handler) setMeshsyncDeploymentModeAction(
 	// Idempotent: mode already at target — return current connection unchanged.
 	// An inherited mode that already equals the target is still recorded as an
 	// explicit override below only when it differs, so pressing "operator" on a
-	// connection already inheriting "operator" does not pin it.
-	if oldMode == newMode {
-		writeJSONMessage(w, existing, http.StatusOK)
-		return
+	// connection already inheriting "operator" does not pin it. When an earlier
+	// switch failed after its mode was saved, there is nothing to save, but
+	// MeshSync still has to be switched.
+	modeSaved := oldMode == newMode
+	if modeSaved {
+		runningMode, running := h.runningMeshsyncDeploymentMode(connectionID)
+		if !running || runningMode == newMode {
+			writeJSONMessage(w, existing, http.StatusOK)
+			return
+		}
+		oldMode = runningMode
 	}
 
 	// Server owns the merge: preserve all existing metadata, set only the mode.
@@ -178,32 +185,35 @@ func (h *Handler) setMeshsyncDeploymentModeAction(
 	if metadata == nil {
 		metadata = core.Map{}
 	}
-	if err := connections.SetDeploymentModeOverride(metadata, newMode); err != nil {
-		h.log.Error(err)
-		writeMeshkitError(w, err, http.StatusBadRequest)
-		return
-	}
-	connections.MaterializeMeshsyncDeploymentMode(metadata, newMode)
+	updated := existing
+	if !modeSaved {
+		if err := connections.SetDeploymentModeOverride(metadata, newMode); err != nil {
+			h.log.Error(err)
+			writeMeshkitError(w, err, http.StatusBadRequest)
+			return
+		}
+		connections.MaterializeMeshsyncDeploymentMode(metadata, newMode)
 
-	// Persist to the connection identified by the URL id (never a nil id).
-	payload := &connections.ConnectionPayload{
-		ID:           connectionID,
-		Name:         existing.Name,
-		Kind:         existing.Kind,
-		Type:         existing.ConnectionType,
-		SubType:      existing.SubType,
-		Status:       existing.Status,
-		MetaData:     metadata,
-		CredentialID: existing.CredentialID,
-	}
-	updated, err := provider.UpdateConnectionById(token, payload, connectionID.String())
-	if err != nil {
-		_err := ErrFailToSave(err, "connection")
-		event := eventBuilder.WithSeverity(events.Error).WithDescription("Failed to persist MeshSync deployment mode").WithMetadata(map[string]any{"error": _err}).Build()
-		h.persistAndPublish(provider, token, userID, event)
-		h.log.Error(_err)
-		writeMeshkitError(w, _err, http.StatusInternalServerError)
-		return
+		// Persist to the connection identified by the URL id (never a nil id).
+		payload := &connections.ConnectionPayload{
+			ID:           connectionID,
+			Name:         existing.Name,
+			Kind:         existing.Kind,
+			Type:         existing.ConnectionType,
+			SubType:      existing.SubType,
+			Status:       existing.Status,
+			MetaData:     metadata,
+			CredentialID: existing.CredentialID,
+		}
+		updated, err = provider.UpdateConnectionById(token, payload, connectionID.String())
+		if err != nil {
+			_err := ErrFailToSave(err, "connection")
+			event := eventBuilder.WithSeverity(events.Error).WithDescription("Failed to persist MeshSync deployment mode").WithMetadata(map[string]any{"error": _err}).Build()
+			h.persistAndPublish(provider, token, userID, event)
+			h.log.Error(_err)
+			writeMeshkitError(w, _err, http.StatusInternalServerError)
+			return
+		}
 	}
 	// A provider can return (nil, nil) on a 2xx with an empty connection body.
 	// Fall back to the merged existing connection (it already carries the new
@@ -246,14 +256,16 @@ func (h *Handler) setMeshsyncDeploymentModeAction(
 			return
 		}
 
-		description := fmt.Sprintf("MeshSync deployment mode changed from '%s' to '%s' for connection %s", oldMode, newMode, updated.Name)
-		event := eventBuilder.WithSeverity(events.Informational).WithDescription(description).WithMetadata(map[string]any{
-			"meshsyncDeploymentModeOld": oldMode,
-			"meshsyncDeploymentModeNew": newMode,
-			"connectionId":              connectionID,
-		}).Build()
-		h.persistAndPublish(provider, token, userID, event)
-		h.log.Info(description)
+		if outcome == modeReconcileDone {
+			description := fmt.Sprintf("MeshSync deployment mode changed from '%s' to '%s' for connection %s", oldMode, newMode, updated.Name)
+			event := eventBuilder.WithSeverity(events.Informational).WithDescription(description).WithMetadata(map[string]any{
+				"meshsyncDeploymentModeOld": oldMode,
+				"meshsyncDeploymentModeNew": newMode,
+				"connectionId":              connectionID,
+			}).Build()
+			h.persistAndPublish(provider, token, userID, event)
+			h.log.Info(description)
+		}
 
 		// Embedded MeshSync was started with the saved settings. In operator
 		// mode they still have to be written to the cluster. Settings may have
@@ -410,7 +422,9 @@ const (
 	modeReconcileDeferred modeReconcileOutcome = iota
 	// modeReconcileSuperseded: a newer save changed the mode again.
 	modeReconcileSuperseded
-	// modeReconcileDone: MeshSync runs in the new mode.
+	// modeReconcileUnchanged: MeshSync was already running in the new mode.
+	modeReconcileUnchanged
+	// modeReconcileDone: this switch brought MeshSync into the new mode.
 	modeReconcileDone
 )
 
@@ -425,7 +439,9 @@ const (
 // newMode has to be saved on the connection before the call. The configuration
 // is read from the connection when the switch has its turn, so a save that landed
 // after the mode was saved is included. If that newer save changed the mode as
-// well, this switch does nothing and returns modeReconcileSuperseded.
+// well, this switch does nothing and returns modeReconcileSuperseded. If MeshSync
+// already runs in newMode by then, it is left alone and modeReconcileUnchanged is
+// returned.
 func (h *Handler) reconcileMeshsyncDeploymentMode(ctx context.Context, connectionID core.Uuid, newMode connections.MeshsyncDeploymentMode, token string, userID core.Uuid, provider models.Provider) (modeReconcileOutcome, error) {
 	if h.SystemID == nil {
 		return modeReconcileDeferred, ErrMeshsyncReconcile("system id is not configured")
@@ -452,11 +468,8 @@ func (h *Handler) reconcileMeshsyncDeploymentMode(ctx context.Context, connectio
 		return modeReconcileDeferred, ErrMeshsyncReconcile(fmt.Sprintf("machine context or controllers helper is nil for connection %s", connectionID))
 	}
 
-	// A retry left from the previous mode must not write to the cluster anymore.
-	machineCtx.StopControllersConfigRetry()
-
 	ctrlHelper := machineCtx.MesheryCtrlsHelper
-	var connected, superseded bool
+	var connected, superseded, unchanged bool
 	// Wait for an embedded restart that is in flight. It has already read the
 	// mode, so it would otherwise apply the older settings after this switch.
 	machineCtx.RunEmbeddedRestart(func() {
@@ -472,6 +485,13 @@ func (h *Handler) reconcileMeshsyncDeploymentMode(ctx context.Context, connectio
 			superseded = true
 			return
 		}
+		if applied, ok := ctrlHelper.AppliedMeshsyncDeploymentMode(); ok && applied == newMode {
+			unchanged = true
+			return
+		}
+		// A retry left from the previous mode must not write to the cluster anymore.
+		// A switch that ends above leaves it running, MeshSync stays in that mode.
+		machineCtx.StopControllersConfigRetry()
 		connected, err = machineCtx.WithConnectedK8sContext(func(k8sCtx models.K8sContext) error {
 			// Tear down the previous MeshSync setup and deploy it for the new mode.
 			// Meshery Operator stays installed: it is cluster-scoped, and switching this
@@ -492,12 +512,36 @@ func (h *Handler) reconcileMeshsyncDeploymentMode(ctx context.Context, connectio
 		h.log.Debugf("controllers config: skipped switching connection %s to %s MeshSync, a newer save changed the mode again", connectionID, newMode)
 		return modeReconcileSuperseded, nil
 	}
+	if unchanged {
+		h.log.Debugf("controllers config: connection %s already runs MeshSync in %s mode", connectionID, newMode)
+		return modeReconcileUnchanged, nil
+	}
 	if !connected {
 		h.log.Debugf("controllers config: skipped MeshSync deployment mode reconciliation for disconnected connection %s; configuration applies on next connect", connectionID)
 		return modeReconcileDeferred, nil
 	}
 
 	return modeReconcileDone, nil
+}
+
+// runningMeshsyncDeploymentMode returns the mode MeshSync was last set up in on a
+// connected cluster. It differs from the saved mode while a switch is running and
+// after one failed. ok is false when the connection is not connected or not set up
+// yet: the saved mode applies on the next connect then.
+func (h *Handler) runningMeshsyncDeploymentMode(connectionID core.Uuid) (mode connections.MeshsyncDeploymentMode, ok bool) {
+	tracker := h.ConnectionToStateMachineInstanceTracker
+	if tracker == nil {
+		return connections.MeshsyncDeploymentModeUndefined, false
+	}
+	machine, tracked := tracker.Get(connectionID)
+	if !tracked || machine == nil {
+		return connections.MeshsyncDeploymentModeUndefined, false
+	}
+	machineCtx, err := kubernetes.GetMachineCtx(machine.GetContext(), nil)
+	if err != nil || machineCtx == nil || machineCtx.MesheryCtrlsHelper == nil || machineCtx.IsDisconnected() {
+		return connections.MeshsyncDeploymentModeUndefined, false
+	}
+	return machineCtx.MesheryCtrlsHelper.AppliedMeshsyncDeploymentMode()
 }
 
 // flushMeshSyncForContext flushes cached MeshSync resources for the given

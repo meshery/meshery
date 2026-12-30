@@ -453,6 +453,15 @@ func (mch *MesheryControllersHelper) GetMeshsyncDeploymentMode() connections.Mes
 	return mch.meshsyncDeploymentMode
 }
 
+// AppliedMeshsyncDeploymentMode returns the mode the controllers were last set up
+// in. ok is false before the first setup, when GetMeshsyncDeploymentMode returns
+// the initial mode.
+func (mch *MesheryControllersHelper) AppliedMeshsyncDeploymentMode() (mode connections.MeshsyncDeploymentMode, ok bool) {
+	mch.meshsyncMutex.Lock()
+	defer mch.meshsyncMutex.Unlock()
+	return mch.meshsyncDeploymentMode, mch.meshsyncDeploymentModeSet
+}
+
 // GetBrokerPortForwardAddr returns the local address of the managed broker
 // port-forward when one is active (the connection's cluster is not the one
 // Meshery runs in), else "". Used to surface how Meshery reaches the broker.
