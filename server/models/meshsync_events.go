@@ -29,6 +29,11 @@ const (
 	// them, or both handlers receive - and persist - the same message.
 	meshsyncEventsSubject = "meshery.meshsync.core"
 
+	// ConnectionCapabilitiesKey is the component metadata key that holds the
+	// connection details MeshSync discovered for a resource ("connection" and
+	// "urls"). The registry's own list stays under "capabilities".
+	ConnectionCapabilitiesKey = "connectionCapabilities"
+
 	componentMetadataCacheMaxEntries = 512
 	componentMetadataCacheTTL        = 5 * time.Minute
 	componentMetadataFallbackTTL     = 1 * time.Minute
@@ -282,6 +287,18 @@ func (mh *MeshsyncDataHandler) Unmarshal(object interface{}) (meshsyncmodel.Kube
 	return obj, nil
 }
 
+// moveConnectionCapabilities moves the capabilities MeshSync discovered to
+// ConnectionCapabilitiesKey. Call it before merging the registry metadata, whose
+// own "capabilities" would overwrite them.
+func moveConnectionCapabilities(obj *meshsyncmodel.KubernetesResource) {
+	discovered, ok := obj.ComponentMetadata["capabilities"].(map[string]interface{})
+	if !ok {
+		return
+	}
+	obj.ComponentMetadata[ConnectionCapabilitiesKey] = discovered
+	delete(obj.ComponentMetadata, "capabilities")
+}
+
 // derives the state of the cluster from the events and persists it in the database
 func (mh *MeshsyncDataHandler) meshsyncEventsAccumulator(event *broker.Message) error {
 	defer lockDatabaseHandler(&mh.dbHandler)()
@@ -295,6 +312,7 @@ func (mh *MeshsyncDataHandler) meshsyncEventsAccumulator(event *broker.Message) 
 	switch event.EventType {
 	case broker.Add:
 		compMetadata, model := mh.getComponentMetadata(obj.APIVersion, obj.Kind)
+		moveConnectionCapabilities(&obj)
 		obj.ComponentMetadata = utils.MergeMaps(obj.ComponentMetadata, compMetadata)
 		obj.Model = model
 		result := mh.dbHandler.Create(&obj)
@@ -321,6 +339,7 @@ func (mh *MeshsyncDataHandler) meshsyncEventsAccumulator(event *broker.Message) 
 			return nil
 		}
 		compMetadata, model := mh.getComponentMetadata(obj.APIVersion, obj.Kind)
+		moveConnectionCapabilities(&obj)
 		obj.ComponentMetadata = utils.MergeMaps(obj.ComponentMetadata, compMetadata)
 		obj.Model = model
 		if err := mh.replaceMeshsyncResource(&obj); err != nil {
@@ -489,6 +508,7 @@ func (mh *MeshsyncDataHandler) persistStoreUpdate(object *meshsyncmodel.Kubernet
 	}
 
 	compMetadata, model := mh.getComponentMetadata(object.APIVersion, object.Kind)
+	moveConnectionCapabilities(object)
 	object.ComponentMetadata = utils.MergeMaps(object.ComponentMetadata, compMetadata)
 	object.Model = model
 
