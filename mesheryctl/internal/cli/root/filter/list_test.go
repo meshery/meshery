@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"runtime"
+	"strings"
 	"testing"
 	"time"
 
@@ -354,6 +355,12 @@ func TestFetchFiltersPreservesMakeRequestError(t *testing.T) {
 	_, err := fetchFilters(testContext.BaseURL, false, "", 25, 0)
 	if err == nil {
 		t.Fatal("expected error from fetchFilters")
+	}
+	if strings.Contains(err.Error(), "Unable to create a response from request") {
+		t.Fatalf("fetchFilters wrapped MakeRequest error in ErrRequestResponse: %v", err)
+	}
+	if !strings.Contains(err.Error(), "server boom") {
+		t.Fatalf("fetchFilters error = %q, want it to contain %q", err.Error(), "server boom")
 	}
 	if got := meshkiterrors.GetCode(err); got != utils.ErrMesheryServerInternalErrorCode {
 		t.Fatalf("fetchFilters error code = %q, want %q (error: %v)", got, utils.ErrMesheryServerInternalErrorCode, err)
