@@ -116,7 +116,7 @@ func Execute() error {
 // its usage hint for unknown commands, unchanged. Errors that are not MeshKit
 // errors carry no code and print nothing further.
 func logErrorCode(err error) {
-	if err == nil || utils.Log == nil {
+	if err == nil {
 		return
 	}
 
@@ -125,19 +125,24 @@ func logErrorCode(err error) {
 		return
 	}
 
+	if utils.Log == nil {
+		fmt.Fprintf(RootCmd.ErrOrStderr(), "Error code: %s\n", code)
+		return
+	}
 	utils.Log.Errorf("Error code: %s", code)
 }
 
 func init() {
-	err := utils.SetFileLocation()
-	if err != nil {
-		log.Fatal(err)
-	}
+	// Resolve flag defaults now, but only require a home for Meshery commands.
+	locationErr := utils.SetFileLocation()
 
 	cobra.OnInitialize(func() {
 		// Exec plugins must work without a meshconfig and reserve stdout for client-go.
 		if cmd, _, _ := RootCmd.Find(os.Args[1:]); cmd == eksGetTokenCmd {
 			return
+		}
+		if locationErr != nil {
+			log.Fatal(locationErr)
 		}
 		setupLogger()
 		initConfig()

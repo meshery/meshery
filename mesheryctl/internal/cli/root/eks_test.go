@@ -148,6 +148,7 @@ func TestEKSExec(t *testing.T) {
 	} {
 		_, message := run(t, malformed, "", false)
 		require.Contains(t, message, "KUBERNETES_EXEC_INFO")
+		require.Equal(t, 1, strings.Count(message, "Error code: "+utils.ErrInvalidArgumentCode))
 	}
 	for _, bad := range []string{
 		strings.Replace(info(), "ABCDEF", "sensitive", 1),
@@ -158,6 +159,46 @@ func TestEKSExec(t *testing.T) {
 	} {
 		run(t, bad, "", false)
 	}
+
+	t.Run("explicit credential files without a home directory", func(t *testing.T) {
+		t.Setenv("HOME", "")
+		t.Setenv("USERPROFILE", "")
+		status, stderr := run(t, info(), "", true)
+		require.Empty(t, stderr)
+		require.Equal(t, "FIRST", eksSigningKey(t, status.Token))
+	})
+
+	t.Run("profile set only after provisioning", func(t *testing.T) {
+		t.Setenv("AWS_PROFILE", "")
+		t.Setenv("AWS_DEFAULT_PROFILE", "")
+		t.Setenv("AWS_SHARED_CREDENTIALS_FILE", write("profiles", `[default]
+aws_access_key_id = ORIGINAL
+aws_secret_access_key = sensitive
+[later]
+aws_access_key_id = OTHER
+aws_secret_access_key = sensitive
+`))
+		kubeconfig := filepath.Join(dir, "profileless")
+		_, err := utils.ProvisionEKSCluster(t.Context(), "us-west-2", "demo", kubeconfig)
+		require.NoError(t, err)
+		local, err := clientcmd.BuildConfigFromFlags("", kubeconfig)
+		require.NoError(t, err)
+		require.NotNil(t, local.ExecProvider)
+		t.Setenv("AWS_PROFILE", "later")
+		t.Setenv("AWS_DEFAULT_PROFILE", "later")
+		local.ExecProvider.Command = os.Args[0]
+		local.ExecProvider.Args = append(prefix, local.ExecProvider.Args...)
+		var key string
+		apiClient := fake.CreateHTTPClient(func(r *http.Request) (*http.Response, error) {
+			key = eksSigningKey(t, strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer "))
+			return &http.Response{StatusCode: http.StatusOK}, nil
+		})
+		rt, err := rest.HTTPWrappersForConfig(local, apiClient.Transport)
+		require.NoError(t, err)
+		_, err = rt.RoundTrip(httptest.NewRequestWithContext(t.Context(), http.MethodGet, local.Host, nil))
+		require.NoError(t, err)
+		require.Equal(t, "ORIGINAL", key)
+	})
 
 	t.Run("MFA", func(t *testing.T) {
 		expiry := time.Now().UTC().Add(2 * time.Minute).Truncate(time.Second)
@@ -184,6 +225,8 @@ mfa_serial = arn:aws:iam::123456789012:mfa/test
 		require.Contains(t, stderr, "MFA requires interactive input")
 		request.Spec.Interactive = true
 		defer func() { request.Spec.Interactive = false }()
+		_, stderr = run(t, info(), "", false)
+		require.Contains(t, stderr, "unable to read AWS MFA code")
 		status, stderr := run(t, info(), "123456\n", true)
 		require.Equal(t, "Assume Role MFA token code: ", stderr)
 		require.Equal(t, "ROLE", eksSigningKey(t, status.Token))

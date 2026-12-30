@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"time"
 
 	"github.com/aws/aws-sdk-go-v2/config"
 	"github.com/aws/aws-sdk-go-v2/credentials/stscreds"
@@ -31,20 +32,22 @@ func EKSExecCredential(ctx context.Context, region, id, profile, clusterHash str
 		return nil, ErrInvalidArgument(errors.New("EKS cluster information does not match the provisioned cluster"))
 	}
 
-	if profile == "" {
-		profile = eksProfile()
+	// The SDK also reads these variables when no profile option is supplied.
+	if profile == "" && eksProfile() != "" {
+		return nil, ErrInvalidArgument(errors.New("EKS was configured without a profile; unset AWS_PROFILE and AWS_DEFAULT_PROFILE or provision again with a profile"))
 	}
-	cfg, err := loadEKSConfig(ctx, region, profile, config.WithLogger(logging.Nop{}),
+
+	// The SDK applies role options more than once. Collect each MFA device once
+	// and prompt before MeshKit starts its credential retrieval deadline.
+	codes := make(map[string]string)
+	loadCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	cfg, err := loadEKSConfig(loadCtx, region, profile, config.WithLogger(logging.Nop{}),
 		config.WithAssumeRoleCredentialOptions(func(o *stscreds.AssumeRoleOptions) {
-			if request.Spec.Interactive {
-				o.TokenProvider = func() (string, error) {
-					if _, err := fmt.Fprint(stderr, "Assume Role MFA token code: "); err != nil {
-						return "", err
-					}
-					var code string
-					_, err := fmt.Fscanln(stdin, &code)
-					return code, err
-				}
+			if request.Spec.Interactive && o.SerialNumber != nil {
+				device := *o.SerialNumber
+				codes[device] = ""
+				o.TokenProvider = func() (string, error) { return codes[device], nil }
 			}
 		}))
 	if err != nil {
@@ -52,6 +55,24 @@ func EKSExecCredential(ctx context.Context, region, id, profile, clusterHash str
 			return nil, ErrInvalidArgument(errors.New("AWS MFA requires interactive input or a pre-authenticated session"))
 		}
 		return nil, ErrInvalidArgument(errors.New("unable to load AWS configuration for EKS; check the shared profile and environment credentials"))
+	}
+
+	for device := range codes {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		prompt := "Assume Role MFA token code: "
+		if len(codes) > 1 {
+			prompt = fmt.Sprintf("Assume Role MFA token code for %q: ", device)
+		}
+		if _, err := fmt.Fprint(stderr, prompt); err != nil {
+			return nil, err
+		}
+		code, err := readEKSMFACode(ctx, stdin)
+		if err != nil {
+			return nil, err
+		}
+		codes[device] = code
 	}
 
 	token, err := cloudauth.MintEKSToken(ctx, cfg, id, cluster)
@@ -63,4 +84,27 @@ func EKSExecCredential(ctx context.Context, region, id, profile, clusterHash str
 		TypeMeta: metav1.TypeMeta{APIVersion: authv1.SchemeGroupVersion.String(), Kind: "ExecCredential"},
 		Status:   &authv1.ExecCredentialStatus{Token: token.AccessToken, ExpirationTimestamp: &expiry},
 	}, nil
+}
+
+// The exec process can exit on cancellation even when stdin is still blocked.
+func readEKSMFACode(ctx context.Context, stdin io.Reader) (string, error) {
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+	defer cancel()
+	input := make(chan string, 1)
+	go func() {
+		var code string
+		if _, err := fmt.Fscanln(stdin, &code); err != nil {
+			code = ""
+		}
+		input <- code
+	}()
+	select {
+	case <-ctx.Done():
+		return "", ctx.Err()
+	case code := <-input:
+		if code == "" {
+			return "", ErrInvalidArgument(errors.New("unable to read AWS MFA code"))
+		}
+		return code, nil
+	}
 }

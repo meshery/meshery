@@ -38,6 +38,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
@@ -339,6 +340,26 @@ func TestProvisionEKSEndpointOrigins(t *testing.T) {
 	require.False(t, validEKSOrigin("https://user@host"))
 }
 
+func TestEKSInteractiveMFABudget(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		reader, writer := io.Pipe()
+		defer reader.Close()
+		defer writer.Close()
+		go func() {
+			time.Sleep(35 * time.Second)
+			_, _ = io.WriteString(writer, "123456\n")
+		}()
+		code, err := readEKSMFACode(t.Context(), reader)
+		require.NoError(t, err)
+		require.Equal(t, "123456", code)
+
+		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+		defer cancel()
+		_, err = readEKSMFACode(ctx, reader)
+		require.ErrorIs(t, err, context.DeadlineExceeded)
+	})
+}
+
 func TestEKSExecWorkloadCredentials(t *testing.T) {
 	for _, env := range os.Environ() {
 		if key, _, _ := strings.Cut(env, "="); strings.HasPrefix(key, "AWS_") {
@@ -368,6 +389,12 @@ func TestEKSExecWorkloadCredentials(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 	require.ErrorIs(t, mint(ctx, testEKSEndpoint, ca, id, hash), context.Canceled)
+	for _, key := range []string{"AWS_PROFILE", "AWS_DEFAULT_PROFILE"} {
+		t.Run("unexpected "+key, func(t *testing.T) {
+			t.Setenv(key, "later")
+			require.ErrorContains(t, mint(t.Context(), testEKSEndpoint, ca, id, hash), "configured without a profile")
+		})
+	}
 	for _, lifetime := range []time.Duration{10 * time.Minute, -time.Minute} {
 		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 			_, _ = fmt.Fprintf(w, `{"AccessKeyId":"WORKLOAD","SecretAccessKey":"sensitive","Token":"sensitive","Expiration":%q}`, time.Now().Add(lifetime).UTC().Format(time.RFC3339))

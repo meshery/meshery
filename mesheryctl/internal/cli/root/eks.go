@@ -1,10 +1,8 @@
 package root
 
 import (
-	"context"
 	"encoding/json"
 	"errors"
-	"time"
 
 	"github.com/meshery/meshery/mesheryctl/pkg/utils"
 	"github.com/spf13/cobra"
@@ -33,9 +31,7 @@ var eksGetTokenCmd = &cobra.Command{
 		if id == "" {
 			id = name
 		}
-		ctx, cancel := context.WithTimeout(cmd.Context(), 30*time.Second)
-		defer cancel()
-		credential, err := utils.EKSExecCredential(ctx, region, id, profile, hash, cmd.InOrStdin(), cmd.ErrOrStderr())
+		credential, err := utils.EKSExecCredential(cmd.Context(), region, id, profile, hash, cmd.InOrStdin(), cmd.ErrOrStderr())
 		if err != nil {
 			return err
 		}
