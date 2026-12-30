@@ -1529,4 +1529,5 @@ func TestModeReconciliation_SerializesWithControllerSetup(t *testing.T) {
 
 	if got := s.ctrlHelper.GetMeshSyncDataHandlersForEachContext(); got == nil {
 		t.Fatal("expected embedded MeshSync handler after reconciliation")
+	}
 }
