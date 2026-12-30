@@ -145,7 +145,7 @@ export const handleUpdateViewVisibility = async ({ value, updateView, selectedRe
     },
   });
   return {
-    error: res.error?.error,
+    error: res?.error ? formatApiError(res.error).message : undefined,
   };
 };
 

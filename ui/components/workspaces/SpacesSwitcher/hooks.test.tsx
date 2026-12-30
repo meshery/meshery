@@ -186,6 +186,18 @@ describe('visibility update helpers', () => {
     });
     expect(out.error).toBe('oops');
   });
+
+  it('returns the message of an HTTP error', async () => {
+    const updateView = vi
+      .fn()
+      .mockResolvedValue({ error: { status: 403, data: { error: 'not allowed' } } });
+    const out = await handleUpdateViewVisibility({
+      value: 'private',
+      updateView,
+      selectedResource: { id: 'v-1' },
+    });
+    expect(out.error).toBe('not allowed');
+  });
 });
 
 describe('getDefaultFilterType', () => {

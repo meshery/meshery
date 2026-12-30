@@ -38,6 +38,13 @@ type Resource = {
   patternFile?: string;
 };
 
+/**
+ * Sistent's `ShareModal` declares the error as a string, but reads the message
+ * it shows from `error.error`.
+ */
+const toShareModalResult = (message?: string) =>
+  ({ error: message ? { error: message } : undefined }) as unknown as { error: string };
+
 type ShareWorkspaceModalInternalProps = {
   selectedResource: Resource | Resource[];
   dataName: string;
@@ -89,27 +96,29 @@ export const ShareWorkspaceModal_: FC<ShareWorkspaceModalInternalProps> = ({
     firstSelectedResource?.name,
   );
 
-  const handleUpdateVisibility = (value: string) => {
+  const handleUpdateVisibility = async (value: string) => {
     if (!firstSelectedResource) {
-      return Promise.resolve({ error: 'No resource selected' });
+      return toShareModalResult('No resource selected');
     }
     if (dataName === RESOURCE_TYPE.DESIGN) {
-      return guardedSave((expectedUpdatedAt) =>
+      const { error } = await guardedSave((expectedUpdatedAt) =>
         handleUpdatePatternVisibility({
           value,
           updatePatterns,
           selectedResource: { ...firstSelectedResource, updatedAt: expectedUpdatedAt },
         }),
       );
+      return toShareModalResult(error);
     }
     if (dataName === RESOURCE_TYPE.VIEW) {
-      return handleUpdateViewVisibility({
+      const { error } = await handleUpdateViewVisibility({
         value,
         updateView,
         selectedResource: firstSelectedResource,
       });
+      return toShareModalResult(error);
     }
-    return Promise.resolve({ error: undefined });
+    return toShareModalResult();
   };
 
   return (
