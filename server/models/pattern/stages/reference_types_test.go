@@ -5,6 +5,7 @@ import (
 	"reflect"
 	"testing"
 
+	"github.com/meshery/schemas/models/v1beta2/component"
 	pattern "github.com/meshery/schemas/models/v1beta3/design"
 )
 
@@ -79,6 +80,24 @@ func TestReferenceKeepsTheTypeItsFieldTakes(t *testing.T) {
 	}
 }
 
+// fillPort fills the port of a component from the source value, restores the
+// type with schema and returns the result.
+func fillPort(t *testing.T, source interface{}, schema string) interface{} {
+	t.Helper()
+	target := &component.ComponentDefinition{Configuration: map[string]interface{}{"port": "$(#ref.components.0.configuration.port)"}}
+	data := &Data{Pattern: &pattern.PatternFile{Components: []*component.ComponentDefinition{
+		{Configuration: map[string]interface{}{"port": source}},
+		target,
+	}}}
+	Filler(true)(data, nil, func(_ *Data, err error) {
+		if err != nil {
+			t.Fatal(err)
+		}
+	})
+	data.RestoreReferenceTypes(target, schema)
+	return target.Configuration["port"]
+}
+
 func TestReferenceRestoresTypesThroughSchemaCombinators(t *testing.T) {
 	tests := []struct {
 		name   string
@@ -104,32 +123,47 @@ func TestReferenceRestoresTypesThroughSchemaCombinators(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			const ref = "$(#ref.components.0.configuration.port)"
-			raw, err := json.Marshal(map[string]interface{}{
-				"components": []interface{}{
-					map[string]interface{}{"displayName": "source", "configuration": map[string]interface{}{"port": 8080}},
-					map[string]interface{}{"displayName": "target", "configuration": map[string]interface{}{"port": ref}},
-				},
-			})
-			if err != nil {
-				t.Fatal(err)
-			}
-			var design pattern.PatternFile
-			if err := json.Unmarshal(raw, &design); err != nil {
-				t.Fatal(err)
-			}
-
-			data := &Data{Pattern: &design}
-			Filler(true)(data, nil, func(_ *Data, err error) {
-				if err != nil {
-					t.Fatal(err)
-				}
-			})
-			target := design.Components[1]
-			data.RestoreReferenceTypes(target, tt.schema)
-			if got := target.Configuration["port"]; !reflect.DeepEqual(got, tt.want) {
+			if got := fillPort(t, 8080, tt.schema); !reflect.DeepEqual(got, tt.want) {
 				t.Errorf("port = %#v, want %#v", got, tt.want)
 			}
 		})
+	}
+}
+
+// The schema check has to report the constraint a value breaks, not its type.
+func TestReferenceRestoresTheTypeOfAValueThatBreaksAConstraint(t *testing.T) {
+	tests := []struct {
+		name   string
+		source interface{}
+		field  string
+		want   interface{}
+	}{
+		{"above the maximum", 8080, `{"type":"integer","maximum":1024}`, float64(8080)},
+		{"below the minimum", 80, `{"type":"integer","minimum":1024}`, float64(80)},
+		{"not in the enum", 8080, `{"type":"integer","enum":[80,443]}`, float64(8080)},
+		{"above the maximum in allOf", 8080, `{"allOf":[{"type":"integer"},{"maximum":1024}]}`, float64(8080)},
+		{"a fraction is not an integer", 80.5, `{"type":"integer"}`, "80.5"},
+		{"a boolean is not an integer", true, `{"type":"integer"}`, "true"},
+		{"only the text is valid", 8080, `{"anyOf":[{"type":"integer","maximum":1024},{"type":"string"}]}`, "8080"},
+		{"neither the value nor the text is valid", 8080, `{"anyOf":[{"type":"integer","maximum":1024},{"type":"string","maxLength":2}]}`, float64(8080)},
+		{"enum without a type", 8080, `{"enum":[8080]}`, float64(8080)},
+		{"enum of text without a type", 8080, `{"enum":["8080"]}`, "8080"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := fillPort(t, tt.source, `{"properties":{"port":`+tt.field+`}}`); !reflect.DeepEqual(got, tt.want) {
+				t.Errorf("port = %#v, want %#v", got, tt.want)
+			}
+		})
+	}
+}
+
+// Filler looks references up in a JSON copy of the design, so a number of any
+// Go type arrives as a float64.
+func TestReferenceKeepsNumbersOfEveryGoType(t *testing.T) {
+	for _, source := range []interface{}{8080, int32(8080), int64(8080), uint16(8080), float32(8080), float64(8080), json.Number("8080")} {
+		if got := fillPort(t, source, `{"properties":{"port":{"type":"integer"}}}`); got != float64(8080) {
+			t.Errorf("port from %T = %#v, want a float64", source, got)
+		}
 	}
 }

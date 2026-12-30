@@ -1,6 +1,9 @@
 package stages
 
 import (
+	"math"
+	"slices"
+
 	"github.com/getkin/kin-openapi/openapi3"
 	"github.com/meshery/meshery/server/models/pattern/jsonschema"
 	"github.com/meshery/schemas/models/v1beta2/component"
@@ -20,9 +23,12 @@ type typedReference struct {
 
 // RestoreReferenceTypes gives the component's fields that the Filler stage
 // filled from a number or a boolean that value in its own type again, where
-// the component's schema accepts it: a Service port has to be a number. Fields
-// that take only text, such as the value of an environment variable, and
-// fields the schema does not describe keep the text.
+// the component's schema accepts the type: a Service port has to be a number.
+// A value that breaks a constraint, such as a maximum, is restored too, so that
+// the schema check reports the constraint and not the type. Fields that take
+// only text, such as the value of an environment variable, fields that accept
+// the text but not the value, and fields the schema does not describe keep the
+// text.
 func (d *Data) RestoreReferenceTypes(c *component.ComponentDefinition, schema string) {
 	references := d.typedReferences[c]
 	if len(references) == 0 || schema == "" {
@@ -34,19 +40,37 @@ func (d *Data) RestoreReferenceTypes(c *component.ComponentDefinition, schema st
 		return
 	}
 	for _, r := range references {
-		described, accepted := acceptsValue(s, r.path, r.value)
-		if described && accepted {
+		if takesValue(s, r) {
 			r.restore()
 		}
 	}
 }
 
-func acceptsValue(s *openapi3.Schema, path []interface{}, value interface{}) (bool, bool) {
+// takesValue reports whether the field of r takes the value in its own type.
+func takesValue(s *openapi3.Schema, r typedReference) bool {
+	described, accepted := accepts(s, r.path, func(field *openapi3.Schema) bool {
+		return acceptsType(field, r.value)
+	})
+	if !described || !accepted {
+		return false
+	}
+	valid := func(value interface{}) bool {
+		_, ok := accepts(s, r.path, func(field *openapi3.Schema) bool {
+			return jsonschema.Validate(field, value) == nil
+		})
+		return ok
+	}
+	return valid(r.value) || !valid(formatScalar(r.value))
+}
+
+// accepts applies check to the schemas s gives for the field at path. It
+// reports whether they describe the field, and whether they accept it.
+func accepts(s *openapi3.Schema, path []interface{}, check func(*openapi3.Schema) bool) (bool, bool) {
 	if s == nil {
 		return false, true
 	}
 	if len(path) == 0 {
-		return statesType(s), jsonschema.Validate(s, value) == nil
+		return describes(s), check(s)
 	}
 
 	described, accepted := false, true
@@ -60,7 +84,7 @@ func acceptsValue(s *openapi3.Schema, path []interface{}, value interface{}) (bo
 		next = s.Items
 	}
 	if next != nil {
-		branchDescribed, branchAccepted := acceptsValue(next.Value, path[1:], value)
+		branchDescribed, branchAccepted := accepts(next.Value, path[1:], check)
 		described = described || branchDescribed
 		accepted = accepted && branchAccepted
 	}
@@ -69,7 +93,7 @@ func acceptsValue(s *openapi3.Schema, path []interface{}, value interface{}) (bo
 		if branch == nil || branch.Value == nil {
 			continue
 		}
-		branchDescribed, branchAccepted := acceptsValue(branch.Value, path, value)
+		branchDescribed, branchAccepted := accepts(branch.Value, path, check)
 		described = described || branchDescribed
 		accepted = accepted && branchAccepted
 	}
@@ -83,7 +107,7 @@ func acceptsValue(s *openapi3.Schema, path []interface{}, value interface{}) (bo
 			if branch == nil || branch.Value == nil {
 				continue
 			}
-			branchDescribed, branchAccepted := acceptsValue(branch.Value, path, value)
+			branchDescribed, branchAccepted := accepts(branch.Value, path, check)
 			if branchAccepted {
 				groupAccepted = true
 				groupDescribed = groupDescribed || branchDescribed
@@ -95,12 +119,45 @@ func acceptsValue(s *openapi3.Schema, path []interface{}, value interface{}) (bo
 	return described, accepted
 }
 
-func statesType(s *openapi3.Schema) bool {
+// acceptsType reports whether s accepts the type of value, a float64 or a bool.
+// It leaves constraints such as a maximum to the schema check.
+func acceptsType(s *openapi3.Schema, value interface{}) bool {
 	if s.Type != nil && len(*s.Type) > 0 {
+		var ok bool
+		switch v := value.(type) {
+		case bool:
+			ok = s.Type.Includes(openapi3.TypeBoolean)
+		case float64:
+			ok = s.Type.Includes(openapi3.TypeNumber) || s.Type.Includes(openapi3.TypeInteger) && v == math.Trunc(v)
+		}
+		if !ok {
+			return false
+		}
+	}
+	accepted := func(ref *openapi3.SchemaRef) bool {
+		return ref != nil && ref.Value != nil && acceptsType(ref.Value, value)
+	}
+	for _, ref := range s.AllOf {
+		if !accepted(ref) {
+			return false
+		}
+	}
+	for _, group := range []openapi3.SchemaRefs{s.OneOf, s.AnyOf} {
+		if len(group) > 0 && !slices.ContainsFunc(group, accepted) {
+			return false
+		}
+	}
+	return true
+}
+
+// describes reports whether s states what the field takes, with a type or an
+// enum.
+func describes(s *openapi3.Schema) bool {
+	if s.Type != nil && len(*s.Type) > 0 || len(s.Enum) > 0 {
 		return true
 	}
 	for _, branch := range branches(s) {
-		if statesType(branch) {
+		if describes(branch) {
 			return true
 		}
 	}
