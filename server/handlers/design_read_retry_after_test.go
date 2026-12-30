@@ -197,6 +197,13 @@ func TestCloneMesheryPatternHandler_LocalProviderReadErrors(t *testing.T) {
 			if rec.Code != tc.wantStatus {
 				t.Fatalf("status = %d, want %d (body: %s)", rec.Code, tc.wantStatus, rec.Body.String())
 			}
+			decoded := decodeErrorBody(t, rec.Body.Bytes())
+			if decoded.Code != ErrGetPatternCode {
+				t.Errorf("error code = %q, want %q (body: %s)", decoded.Code, ErrGetPatternCode, rec.Body.String())
+			}
+			if !tc.closeDB && !strings.Contains(rec.Body.String(), "The record in the database does not exist.") {
+				t.Errorf("expected body to include ErrResultNotFound cause, got: %s", rec.Body.String())
+			}
 		})
 	}
 }

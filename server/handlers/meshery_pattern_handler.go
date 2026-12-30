@@ -1584,15 +1584,11 @@ func (h *Handler) CloneMesheryPatternHandler(
 		}).WithDescription(fmt.Sprintf("Failed to fetch meshery pattern \"%s\" with id: %s.", parsedBody.Name, patternID)).Build()
 		h.persistAndPublish(provider, token, userID, event)
 
-		// Answer with the provider's status (401, 403, 404, 429 with its
-		// Retry-After, 5xx) when it reported one, keep 404 for missing local
-		// designs (ErrResultNotFound), and fall back to 500 for other failures
-		// such as local database errors.
-		status := providerStatusOrInternal(err)
-		if errors.GetCode(err) == models.ErrResultNotFoundCode {
-			status = http.StatusNotFound
-		}
-		writeMeshkitError(rw, httputil.PreserveProviderResponseMetadata(ErrGetPattern(err), err), status)
+		// Answer with the provider's status (401, 403, 404 from local
+		// ErrResultNotFound or remote 404, 429 with its Retry-After, 5xx) when
+		// it reported one, and fall back to 500 for untagged failures such as
+		// local database errors.
+		writeMeshkitError(rw, httputil.PreserveProviderResponseMetadata(ErrGetPattern(err), err), providerStatusOrInternal(err))
 		return
 	}
 
