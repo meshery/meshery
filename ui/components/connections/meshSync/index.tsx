@@ -398,14 +398,14 @@ export default function MeshSyncTable(props) {
             'component_metadata',
             columns,
           );
+          const connectionCapabilities = componentMetadata?.connectionCapabilities;
           const DISCOVERED = {
             DISCOVERED: MESHSYNC_STATES.DISCOVERED,
           };
           const meshSyncStates =
-            componentMetadata?.capabilities?.connection === true ? MESHSYNC_STATES : DISCOVERED;
+            connectionCapabilities?.connection === true ? MESHSYNC_STATES : DISCOVERED;
           const disabled =
-            componentMetadata?.capabilities?.connection === true &&
-            value !== CONNECTION_STATES.REGISTERED
+            connectionCapabilities?.connection === true && value !== CONNECTION_STATES.REGISTERED
               ? false
               : true;
           return (
@@ -425,7 +425,7 @@ export default function MeshSyncTable(props) {
                 onChange={() => {
                   callbackRef?.current?.(tableMeta);
                   setRegisterConnection({
-                    capabilities: componentMetadata?.capabilities,
+                    capabilities: connectionCapabilities,
                     metadata: JsonParse(componentMetadata?.metadata),
                     resourceID: getColumnValue(tableMeta.rowData, 'id', columns),
                   });
