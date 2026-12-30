@@ -97,30 +97,26 @@ func (r *lintRegistry) read(file string) (lintDefinition, error) {
 	return definition, nil
 }
 
-// lintRegistration reports a component that the registry does not define, and
-// returns the schema of one that it does. It matches the way the server's
-// selector.GetDefinition does: model, kind and apiVersion have to match, and
-// the model version only picks between several matches. Ignored models and
-// components are skipped, because the server does not register them.
-func lintRegistration(report *lintReport, registry *lintRegistry, path, label string, ref lintComponentRef) string {
+// lintRegistration reports a component that the registry does not define. For
+// one that it does, it returns the schema, which can be empty. It matches the
+// way the server's selector.GetDefinition does: model, kind and apiVersion have
+// to match, and the model version only picks between several matches. Ignored
+// models and components are skipped, because the server does not register them.
+func lintRegistration(report *lintReport, registry *lintRegistry, path, label string, ref lintComponentRef) (schema string, found bool) {
 	kinds, ok := registry.files[ref.model]
 	if !ok {
 		report.add(lintSeverityError, "unknown-model", path+"/model", "%s: model %q is not in %s", label, ref.model, registry.dir)
-		return ""
+		return "", false
 	}
 
-	var (
-		schema      string
-		found       bool
-		apiVersions []string
-	)
+	var apiVersions []string
 	// The server looks a kind up by the part before its first dot.
 	kind, _, _ := strings.Cut(ref.kind, ".")
 	for _, file := range kinds[kind] {
 		definition, err := registry.read(file)
 		if err != nil {
 			report.add(lintSeverityWarning, "unknown-component", path+"/component", "%s: its definition cannot be read, so it was not checked: %s", label, err)
-			return ""
+			return "", false
 		}
 		if definition.Status != "enabled" || definition.Model.Status == "ignored" {
 			continue
@@ -144,5 +140,5 @@ func lintRegistration(report *lintReport, registry *lintRegistry, path, label st
 	default:
 		report.add(lintSeverityError, "unknown-component", path+"/component/kind", "%s: model %s has no enabled component of kind %q in %s", label, ref.model, kind, registry.dir)
 	}
-	return schema
+	return schema, found
 }

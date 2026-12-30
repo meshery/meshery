@@ -420,6 +420,7 @@ func TestDesignLintModelsDirSchema(t *testing.T) {
 		"kubernetes/v1.35.0/Service":    lintDefinitionJSON("enabled", "enabled", "v1.35.0", "v1", ""),
 		"kubernetes/v1.35.0/Deployment": lintDefinitionJSON("enabled", "enabled", "v1.35.0", "apps/v1", replicas("string")),
 		"kubernetes/v1.36.0/Deployment": lintDefinitionJSON("enabled", "enabled", "v1.36.0", "apps/v1", replicas("integer")),
+		"kubernetes/v1.35.0/Annotation": lintDefinitionJSON("enabled", "enabled", "v1.35.0", "apps/v1", ""),
 	})
 	design := func(modelVersion, schema string) string {
 		// REPLICAS stays 2, so only the integer schema accepts it.
@@ -448,6 +449,13 @@ func TestDesignLintModelsDirSchema(t *testing.T) {
 	require.ErrorIs(t, err, errLintFailed)
 	require.Len(t, report.Findings, 1)
 	require.Equal(t, "schema", report.Findings[0].Rule)
+
+	// It wins when it is empty too: the server does not check the configuration
+	// of an annotation, so an embedded schema that rejects it is not used.
+	report, err = runLintWithModels(t, lintTestDesign("DEPLOYMENT_KIND", "Annotation", "REPLICAS", `"two"`), modelsDir)
+	require.NoError(t, err)
+	require.Empty(t, report.Findings)
+	require.Equal(t, 2, report.ComponentsWithoutSchema)
 }
 
 func TestDesignLintModelsDirWithoutDefinitions(t *testing.T) {

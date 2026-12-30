@@ -198,12 +198,12 @@ func lintDesign(pf *designv1beta3.PatternFile, registry *lintRegistry) lintRepor
 
 		schema, schemaSource := c.Component.Schema, "embedded"
 		if registry != nil && c.Component.Kind != "" && modelName != "" {
-			registered := lintRegistration(&report, registry, path, label, lintComponentRef{
+			registered, found := lintRegistration(&report, registry, path, label, lintComponentRef{
 				model: modelName, modelVersion: modelVersion, kind: c.Component.Kind, apiVersion: c.Component.Version,
 			})
 			// The server validates against the registered definition, so its
-			// schema wins over an embedded one that may be out of date.
-			if registered != "" {
+			// schema wins over an embedded one, even when it is empty.
+			if found {
 				schema, schemaSource = registered, "registered"
 			}
 		}
