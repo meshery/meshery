@@ -2675,12 +2675,22 @@ func (l *RemoteProvider) BulkUpdateEventStatus(token string, eventIDs []*core.Uu
 	cReq.Header.Set("Content-Type", "application/json")
 	resp, err := l.DoRequest(cReq, token)
 	if err != nil {
-		return ErrUnreachableRemoteProvider(err)
+		// A failed token refresh carries the refresh endpoint's own status and
+		// retry delay, which ErrUnreachableRemoteProvider would drop.
+		return httputil.PreserveProviderResponseMetadata(ErrUnreachableRemoteProvider(err), err)
 	}
+	defer func() {
+		_, _ = io.Copy(io.Discard, resp.Body)
+		_ = resp.Body.Close()
+	}()
 
 	if resp.StatusCode != http.StatusOK {
-		l.Log.Error(ErrPost(fmt.Errorf("error bulk updating event status with the remote provider"), "event status", resp.StatusCode))
-		return ErrPost(fmt.Errorf("error bulk updating event status with the remote provider"), "event status", resp.StatusCode)
+		providerErr := ErrPost(fmt.Errorf("error bulk updating event status with the remote provider"), "event status", resp.StatusCode)
+		if resp.StatusCode == http.StatusTooManyRequests {
+			providerErr = httputil.WithProviderRetryAfter(providerErr, resp.Header.Get("Retry-After"))
+		}
+		l.Log.Error(providerErr)
+		return providerErr
 	}
 
 	l.Log.Info("Bulk event status updated successfully in remote provider.")

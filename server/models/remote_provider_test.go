@@ -14,6 +14,8 @@ import (
 	"github.com/gofrs/uuid"
 	"github.com/meshery/meshery/server/models/httputil"
 	meshkiterrors "github.com/meshery/meshkit/errors"
+	"github.com/meshery/meshkit/models/events"
+	"github.com/meshery/schemas/models/core"
 	"github.com/spf13/viper"
 	"golang.org/x/oauth2"
 )
@@ -85,6 +87,82 @@ func TestRemoteProviderMarkAllEventsReadPreservesFailureStatus(t *testing.T) {
 				t.Errorf("provider Retry-After = %q, want %q", got, wantRetryAfter)
 			}
 		})
+	}
+}
+
+// Forwarding the provider's 429 without its delay makes the response helper
+// substitute one second, telling clients to retry before the upstream window
+// closes. Invalid and missing headers must still fall back to that default.
+func TestRemoteProviderBulkUpdateEventStatusPreservesRetryAfter(t *testing.T) {
+	for _, tc := range []struct {
+		name           string
+		status         int
+		retryAfter     string
+		wantRetryAfter string
+	}{
+		{"too many requests preserves delay", http.StatusTooManyRequests, "120", "120"},
+		{"too many requests without header", http.StatusTooManyRequests, "", ""},
+		{"too many requests with invalid header", http.StatusTooManyRequests, "Wed, 21 Oct 2015 07:28:00 GMT", ""},
+		{"too many requests with zero header", http.StatusTooManyRequests, "0", ""},
+		{"other status drops delay", http.StatusInternalServerError, "120", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				if tc.retryAfter != "" {
+					w.Header().Set("Retry-After", tc.retryAfter)
+				}
+				w.WriteHeader(tc.status)
+			}))
+			defer server.Close()
+
+			provider := newTestRemoteProvider(t, server.URL)
+			provider.Capabilities = Capabilities{{Feature: PersistEvents, Endpoint: "/events"}}
+			id := uuid.Must(uuid.NewV4())
+			err := provider.BulkUpdateEventStatus("test-user-jwt", []*core.Uuid{&id}, string(events.Read))
+			if err == nil {
+				t.Fatalf("BulkUpdateEventStatus returned nil, want HTTP %d error", tc.status)
+			}
+			if got := httputil.StatusForProviderError(err, 0); got != tc.status {
+				t.Errorf("provider status = %d, want %d", got, tc.status)
+			}
+			if got, _ := httputil.ProviderRetryAfterSeconds(err); got != tc.wantRetryAfter {
+				t.Errorf("provider Retry-After = %q, want %q", got, tc.wantRetryAfter)
+			}
+		})
+	}
+}
+
+// DoRequest preserves the refresh endpoint's status and delay on a failed token
+// refresh, but ErrUnreachableRemoteProvider rebuilds the error from its message
+// alone, so the metadata has to be reattached or the handler reports 500.
+func TestRemoteProviderBulkUpdateEventStatusPreservesTokenRefreshMetadata(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/events/status":
+			w.WriteHeader(http.StatusUnauthorized)
+		case "/refresh":
+			// The token refresh itself is throttled.
+			w.Header().Set("Retry-After", "120")
+			w.WriteHeader(http.StatusTooManyRequests)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+
+	provider := newTestRemoteProvider(t, server.URL)
+	provider.Capabilities = Capabilities{{Feature: PersistEvents, Endpoint: "/events"}}
+	token := encodeTestToken(t, oauth2.Token{AccessToken: "expired", RefreshToken: "refreshable"})
+	id := uuid.Must(uuid.NewV4())
+	err := provider.BulkUpdateEventStatus(token, []*core.Uuid{&id}, string(events.Read))
+	if err == nil {
+		t.Fatal("BulkUpdateEventStatus returned nil, want a token refresh error")
+	}
+	if got := httputil.StatusForProviderError(err, http.StatusInternalServerError); got != http.StatusTooManyRequests {
+		t.Errorf("provider status = %d, want %d", got, http.StatusTooManyRequests)
+	}
+	if got, ok := httputil.ProviderRetryAfterSeconds(err); !ok || got != "120" {
+		t.Errorf("provider Retry-After = %q, %v; want %q, true", got, ok, "120")
 	}
 }
 

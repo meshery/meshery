@@ -2764,13 +2764,32 @@ func (l *DefaultLocalProvider) UpdateEventStatus(token string, eventID core.Uuid
 }
 
 func (l *DefaultLocalProvider) BulkUpdateEventStatus(token string, eventIDs []*core.Uuid, status string) error {
+	if len(eventIDs) == 0 {
+		return ErrInvalidEventData()
+	}
 
-	err := l.EventsPersister.DB.Model(&events.Event{Status: events.EventStatus(status)}).Where("id IN ?", eventIDs).Update("status", status).Error
-	if err != nil {
-		return err
+	result := l.EventsPersister.DB.Model(&events.Event{Status: events.EventStatus(status)}).Where("id IN ?", eventIDs).Update("status", status)
+	if result.Error != nil {
+		return result.Error
+	}
+	// Bulk updates are best-effort for partly stale lists: existing events are
+	// updated even when some requested IDs no longer exist.
+	//
+	// RowsAffected is read as a matched-row count, which holds because the local
+	// provider's database is always SQLite (models.setNewDBInstance hardcodes
+	// database.SQLITE, and no configuration selects another engine): SQLite's
+	// changes() counts rows the UPDATE matched, including a row whose status
+	// already equals the requested value, so the idempotent case reports 1 and
+	// only a genuinely unmatched list reports 0. The "idempotent" case in
+	// TestBulkUpdateEventStatusContract pins that behavior.
+	// On a dialect that counts only modified rows (MySQL without CLIENT_FOUND_ROWS),
+	// re-applying the current status would report 0 and wrongly return not found;
+	// this check needs a separate matched-row query before the local provider
+	// runs on such a backend.
+	if result.RowsAffected == 0 {
+		return ErrResultNotFound(fmt.Errorf("no events found for requested IDs"))
 	}
 	return nil
-
 }
 
 func (l *DefaultLocalProvider) MarkAllEventsRead(ctx context.Context, _ string, userID core.Uuid) error {
