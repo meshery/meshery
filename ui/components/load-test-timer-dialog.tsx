@@ -39,6 +39,7 @@ const LoadTestTimerDialog = ({ onClose, t, open }: LoadTestTimerDialogProps) => 
 
   // Count down to a fixed end time and read the clock on each tick. Browsers
   // slow timers in background tabs, so counting ticks would fall behind.
+  // performance.now() never goes back, unlike the system clock.
   useEffect(() => {
     if (!open) {
       setTimeLeft(0);
@@ -50,9 +51,9 @@ const LoadTestTimerDialog = ({ onClose, t, open }: LoadTestTimerDialogProps) => 
       return undefined;
     }
 
-    const endsAt = Date.now() + dur * 1000;
+    const endsAt = performance.now() + dur * 1000;
     const update = () => {
-      const left = Math.max(0, Math.ceil((endsAt - Date.now()) / 1000));
+      const left = Math.max(0, Math.ceil((endsAt - performance.now()) / 1000));
       setTimeLeft(left);
       if (left === 0) {
         clearInterval(interval);

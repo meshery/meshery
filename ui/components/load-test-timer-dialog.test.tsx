@@ -18,6 +18,7 @@ describe('LoadTestTimerDialog', () => {
   });
 
   afterEach(() => {
+    vi.restoreAllMocks();
     vi.useRealTimers();
   });
 
@@ -50,23 +51,44 @@ describe('LoadTestTimerDialog', () => {
     expect(screen.getByTestId('time-typography')).toHaveTextContent('4');
   });
 
+  // Stands in for performance.now(), so a test can let time pass without ticks.
+  const fakeClock = () => {
+    const clock = { now: 0 };
+    vi.spyOn(performance, 'now').mockImplementation(() => clock.now);
+    return clock;
+  };
+
   it('keeps the right time when a background tab slows the ticks down', () => {
+    const clock = fakeClock();
     render(<LoadTestTimerDialog open={true} t="30s" />);
     // A background tab can run one tick where ten seconds have passed.
     act(() => {
-      vi.setSystemTime(Date.now() + 9000);
+      clock.now += 10000;
       vi.advanceTimersByTime(1000);
     });
     expect(screen.getByTestId('time-typography')).toHaveTextContent(/^20$/);
   });
 
   it('catches up when the tab becomes visible again', () => {
+    const clock = fakeClock();
     render(<LoadTestTimerDialog open={true} t="30s" />);
     act(() => {
-      vi.setSystemTime(Date.now() + 12000);
+      clock.now += 12000;
       document.dispatchEvent(new Event('visibilitychange'));
     });
     expect(screen.getByTestId('time-typography')).toHaveTextContent(/^18$/);
+  });
+
+  it('does not count back up when the system clock is set back', () => {
+    render(<LoadTestTimerDialog open={true} t="30s" />);
+    act(() => {
+      vi.advanceTimersByTime(30000);
+    });
+    act(() => {
+      vi.setSystemTime(Date.now() - 60000);
+      document.dispatchEvent(new Event('visibilitychange'));
+    });
+    expect(screen.getByTestId('time-typography')).toHaveTextContent(/^0$/);
   });
 
   it('stays open at zero, because the run can outlast its duration', () => {
