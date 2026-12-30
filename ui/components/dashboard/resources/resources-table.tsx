@@ -241,7 +241,7 @@ const ResourcesTableInner = (props: ResourcesTableProps) => {
     // Initialize column visibility based on the original columns' visibility
     const initialVisibility = {};
     tableConfig.columns.forEach((col) => {
-      initialVisibility[col.label] = showCols[col.name];
+      initialVisibility[col.label] = showCols[col.name] ?? true;
     });
     return initialVisibility;
   });

@@ -68,6 +68,7 @@ vi.mock('./config', () => ({ ALL_VIEW: 'all', SINGLE_VIEW: 'single' }));
 import ResourcesTable from './resources-table';
 import { buildServiceColumns } from './network/service-columns';
 import { buildPodColumns } from './workloads/pod-columns';
+import { buildSecretColumns } from './configuration/secret-columns';
 
 const renderTable = (workloadType, buildColumns) =>
   render(
@@ -117,6 +118,15 @@ it.each([
   fireEvent.click(checkbox);
   expect(headers()).toEqual(before);
   expect(checkbox).toBeChecked();
+});
+
+it('shows a column that has no colViews entry on load', async () => {
+  const { container } = renderTable('Secret', buildSecretColumns);
+  const headers = Array.from(container.querySelectorAll('thead th'), (th) => th.textContent);
+  expect(headers).toContain('Type');
+
+  fireEvent.click(container.querySelector('#ref button')!);
+  expect(await screen.findByLabelText('Type')).toBeChecked();
 });
 
 it('gives the Pod actions their row when the rows load after the first render', async () => {
