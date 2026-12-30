@@ -87,6 +87,32 @@ func (f patternPOSTFixture) seed(t *testing.T, id uuid.UUID) {
 	}
 }
 
+// latestEvent returns the most recently persisted event. handlePatternPOST
+// records exactly one saved-design event per successful save, which the
+// EventsPersister writes synchronously to the fixture's database.
+func (f patternPOSTFixture) latestEvent(t *testing.T) events.Event {
+	t.Helper()
+	var ev events.Event
+	if err := f.db.Order("created_at desc").First(&ev).Error; err != nil {
+		t.Fatalf("load persisted event: %v", err)
+	}
+	return ev
+}
+
+// onlySavedDesign returns the single design row the fixture holds, failing if
+// there is not exactly one with an ID.
+func (f patternPOSTFixture) onlySavedDesign(t *testing.T) models.MesheryPattern {
+	t.Helper()
+	var rows []models.MesheryPattern
+	if err := f.db.Find(&rows).Error; err != nil {
+		t.Fatalf("load designs: %v", err)
+	}
+	if len(rows) != 1 || rows[0].ID == nil {
+		t.Fatalf("want exactly one saved design with an ID, got %d rows", len(rows))
+	}
+	return rows[0]
+}
+
 // TestHandlePatternPOST_ResaveKeepsStoredFields saves an existing imported
 // design through POST /api/pattern with the body the design editor sends (id,
 // name, designFile) and checks that the columns the body does not carry
@@ -700,6 +726,180 @@ func TestVerifyAndConvertToDesignRendersConvertedSaveStatus(t *testing.T) {
 				t.Fatalf("code = %q, want %q", got, tc.wantCode)
 			}
 		})
+	}
+}
+
+// Regression tests for #25967: the saved-design event must describe the
+// persisted design, not the request payload.
+
+// Case 1: on create, the event links to the persisted design ID, not the zero
+// UUID the request carried.
+func TestHandlePatternPOST_EventLinksPersistedDesignOnCreate(t *testing.T) {
+	f := newPatternPOSTFixture(t)
+
+	f.post(t, `{"name":"web","designFile":{"name":"web","schemaVersion":"designs.meshery.io/v1beta1","version":"1.2.3","components":[],"relationships":[]}}`)
+
+	id := f.onlySavedDesign(t).ID.String()
+	ev := f.latestEvent(t)
+
+	if ev.Action != models.Create {
+		t.Errorf("action = %q, want %q", ev.Action, models.Create)
+	}
+	if got := fmt.Sprint(ev.Metadata[models.EventMetadataDesignID]); got != id {
+		t.Errorf("designId = %q, want the persisted ID %s", got, id)
+	}
+	link, _ := ev.Metadata[models.EventMetadataDesignLink].(string)
+	if !strings.Contains(link, id) || strings.Contains(link, uuid.Nil.String()) {
+		t.Errorf("designLink = %q, want it to carry %s and not the zero UUID", link, id)
+	}
+}
+
+// Case 2: on a full update, the event reports the version the save persisted
+// (a patch bump), not the version the client submitted.
+func TestHandlePatternPOST_EventReportsSavedVersionOnUpdate(t *testing.T) {
+	f := newPatternPOSTFixture(t)
+	id := uuid.Must(uuid.NewV4())
+	f.seed(t, id)
+
+	f.post(t, `{"id":"`+id.String()+`","name":"demo","designFile":{"id":"`+id.String()+
+		`","name":"demo","schemaVersion":"designs.meshery.io/v1beta1","version":"0.0.3","components":[],"relationships":[]}}`)
+
+	if got := f.load(t, id); !strings.Contains(got.PatternFile, "0.0.4") {
+		t.Fatalf("precondition: stored pattern_file = %q, want the version bumped to 0.0.4", got.PatternFile)
+	}
+
+	ev := f.latestEvent(t)
+	if ev.Action != models.Update {
+		t.Errorf("action = %q, want %q", ev.Action, models.Update)
+	}
+	if got := fmt.Sprint(ev.Metadata[models.EventMetadataDesignVersion]); got != "0.0.4" {
+		t.Errorf("designVersion = %q, want the saved 0.0.4, not the submitted 0.0.3", got)
+	}
+	if title, _ := ev.Metadata[models.EventMetadataHistoryTitle].(string); !strings.Contains(title, "0.0.4") {
+		t.Errorf("historyTitle = %q, want it to carry the saved version 0.0.4", title)
+	}
+	if !strings.Contains(ev.Description, "0.0.4") {
+		t.Errorf("description = %q, want the saved version 0.0.4", ev.Description)
+	}
+}
+
+// Case 3: a rename-only save (no design file) emits an update event that
+// carries the renamed design's name, version and real ID, not a create event
+// with an empty name and the zero UUID.
+func TestHandlePatternPOST_RenameOnlyEmitsUpdateEvent(t *testing.T) {
+	f := newPatternPOSTFixture(t)
+	id := uuid.Must(uuid.NewV4())
+	f.seed(t, id)
+
+	f.post(t, `{"id":"`+id.String()+`","name":"web-renamed"}`)
+
+	ev := f.latestEvent(t)
+	if ev.Action != models.Update {
+		t.Errorf("action = %q, want %q (a rename updates an existing design)", ev.Action, models.Update)
+	}
+	if got := fmt.Sprint(ev.Metadata[models.EventMetadataDesignID]); got != id.String() {
+		t.Errorf("designId = %q, want the renamed design %s", got, id)
+	}
+	if ev.ActedUpon.String() != id.String() {
+		t.Errorf("actedUpon = %s, want the renamed design %s", ev.ActedUpon, id)
+	}
+	if link, _ := ev.Metadata[models.EventMetadataDesignLink].(string); link == "" || !strings.Contains(link, id.String()) || strings.Contains(link, uuid.Nil.String()) {
+		t.Errorf("designLink = %q, want a link that carries %s and not the zero UUID", link, id)
+	}
+	if name := fmt.Sprint(ev.Metadata[models.EventMetadataDesignName]); name != "web-renamed" {
+		t.Errorf("designName = %q, want the renamed design name", name)
+	}
+	if ver := fmt.Sprint(ev.Metadata[models.EventMetadataDesignVersion]); ver != "0.0.3" {
+		t.Errorf("designVersion = %q, want the stored 0.0.3", ver)
+	}
+}
+
+// A supplied ID that names no stored design is still a create: ID presence
+// alone must not classify the save as an update (#25967 review).
+func TestHandlePatternPOST_EventCreateActionForUnknownSuppliedID(t *testing.T) {
+	f := newPatternPOSTFixture(t)
+	id := uuid.Must(uuid.NewV4()) // never seeded
+
+	f.post(t, `{"id":"`+id.String()+`","name":"web","designFile":{"id":"`+id.String()+
+		`","name":"web","schemaVersion":"designs.meshery.io/v1beta1","version":"1.2.3","components":[],"relationships":[]}}`)
+
+	ev := f.latestEvent(t)
+	if ev.Action != models.Create {
+		t.Errorf("action = %q, want %q for a save of a design that did not exist", ev.Action, models.Create)
+	}
+	if got := fmt.Sprint(ev.Metadata[models.EventMetadataDesignID]); got != id.String() {
+		t.Errorf("designId = %q, want the persisted ID %s", got, id)
+	}
+}
+
+// transientGetProvider makes the pre-save existence read fail with a
+// non-not-found error while the save itself still succeeds on the embedded
+// local provider.
+type transientGetProvider struct {
+	*models.DefaultLocalProvider
+}
+
+func (p *transientGetProvider) GetMesheryPattern(_ *http.Request, _ string, _ string) ([]byte, error) {
+	return nil, fmt.Errorf("transient read failure")
+}
+
+// A transient existence-read error must not downgrade an existing design to a
+// create: the save still updates the stored row, so the event stays an update
+// (#25967 review).
+func TestHandlePatternPOST_TransientExistenceReadDoesNotDowngradeToCreate(t *testing.T) {
+	f := newPatternPOSTFixture(t)
+	id := uuid.Must(uuid.NewV4())
+	f.seed(t, id)
+	provider := &transientGetProvider{DefaultLocalProvider: f.provider}
+
+	rec := f.doPostWithProvider(`{"id":"`+id.String()+`","name":"demo","designFile":{"id":"`+id.String()+
+		`","name":"demo","schemaVersion":"designs.meshery.io/v1beta1","version":"0.0.3","components":[],"relationships":[]}}`, provider)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+
+	ev := f.latestEvent(t)
+	if ev.Action != models.Update {
+		t.Errorf("action = %q, want %q (a transient read error must not classify an existing design as create)", ev.Action, models.Update)
+	}
+}
+
+// A zero UUID supplied as a non-nil ID is not a reference to a stored design,
+// so the save is a create on both provider paths (#25967 review).
+func TestHandlePatternPOST_ZeroUUIDSuppliedIDIsCreate(t *testing.T) {
+	f := newPatternPOSTFixture(t)
+	zero := uuid.Nil
+
+	f.post(t, `{"id":"`+zero.String()+`","name":"web","designFile":{"id":"`+zero.String()+
+		`","name":"web","schemaVersion":"designs.meshery.io/v1beta1","version":"1.2.3","components":[],"relationships":[]}}`)
+
+	if ev := f.latestEvent(t); ev.Action != models.Create {
+		t.Errorf("action = %q, want %q for a zero-UUID save", ev.Action, models.Create)
+	}
+}
+
+// persistedDesign keeps the stored row's identity even when its design file
+// cannot be decoded, so a rename-only save never loses its ID and name; a
+// response with no row is the only genuine fallback (#25967 review).
+func TestPersistedDesign_UndecodableFileKeepsRowIdentity(t *testing.T) {
+	id := uuid.Must(uuid.NewV4())
+
+	file, ok := persistedDesign([]byte(`[{"id":"` + id.String() + `","name":"web-renamed","patternFile":"@@ not a design @@"}]`))
+	if !ok {
+		t.Fatal("ok = false, want true: an existing row's identity must be kept")
+	}
+	if file.ID.String() != id.String() {
+		t.Errorf("id = %s, want %s", file.ID, id)
+	}
+	if file.Name != "web-renamed" {
+		t.Errorf("name = %q, want web-renamed", file.Name)
+	}
+
+	if _, ok := persistedDesign([]byte(`[]`)); ok {
+		t.Error("ok = true for an empty array, want false (no row to describe)")
+	}
+	if _, ok := persistedDesign([]byte(`{"not":"an array"}`)); ok {
+		t.Error("ok = true for a non-array response, want false")
 	}
 }
 
