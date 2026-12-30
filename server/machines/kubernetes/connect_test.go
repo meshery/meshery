@@ -3591,3 +3591,68 @@ func TestConnectAction_DisconnectReconnectDuringQueuedLookupDoesNotUseStaleConfi
 
 	machinectx.detachWG.Wait()
 }
+func TestLookupQueuedConnectionAcceptsSuccessfulLookupWithPendingRetry(t *testing.T) {
+	connID := uuid.Must(uuid.NewV4())
+	connectedConn := &connections.Connection{
+		ID:     connID,
+		Kind:   "kubernetes",
+		Status: connections.CONNECTED,
+	}
+
+	lookupStarted := make(chan struct{}, 2)
+	releaseLookup := make(chan struct{})
+	var calls atomic.Int32
+
+	provider := &mockConnectProvider{
+		lookupWithStatus: func() (*connections.Connection, int, error) {
+			calls.Add(1)
+			lookupStarted <- struct{}{}
+			<-releaseLookup
+			return connectedConn, http.StatusOK, nil
+		},
+	}
+
+	machinectx := &MachineCtx{}
+
+	type result struct {
+		conn *connections.Connection
+		ok   bool
+	}
+	resultCh := make(chan result, 1)
+
+	go func() {
+		conn, _, _, ok := lookupQueuedConnection(
+			machinectx, provider, "test-token", connID,
+		)
+		resultCh <- result{conn: conn, ok: ok}
+	}()
+
+	select {
+	case <-lookupStarted:
+	case <-time.After(2 * time.Second):
+		t.Fatal("provider lookup did not start")
+	}
+
+	machinectx.setupLock.Lock()
+	machinectx.retryPending = true
+	machinectx.setupLock.Unlock()
+
+	close(releaseLookup)
+
+	select {
+	case got := <-resultCh:
+		if !got.ok || got.conn == nil || got.conn.Status != connections.CONNECTED {
+			t.Fatal("expected successful connected lookup to be accepted")
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("lookup did not finish")
+	}
+
+	if got := calls.Load(); got != 1 {
+		t.Fatalf("expected one provider lookup, got %d", got)
+	}
+
+	if !machinectx.IsRetryPending() {
+		t.Fatal("expected pending retry to remain scheduled")
+	}
+}
