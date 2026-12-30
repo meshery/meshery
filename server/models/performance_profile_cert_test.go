@@ -41,6 +41,24 @@ func TestSanitizePerformanceProfileCertDataCaseInsensitiveKeys(t *testing.T) {
 	}
 }
 
+func TestSanitizePerformanceProfileCertDataRejectsUnsupportedAndEmptyEnvelope(t *testing.T) {
+	tests := []string{
+		`{"error":{"metadata":{"ca_certificate":{"file":"SECRET"}}}}`,
+		`{"profiles":"not-an-array"}`,
+		`{"profiles":[{"metadata":"not-an-object"}]}`,
+		`{"id":"profile-1","metadata":"malformed"}`,
+	}
+	for _, raw := range tests {
+		if _, err := SanitizePerformanceProfileCertData([]byte(raw)); err == nil {
+			t.Fatalf("expected unsupported response shape to be rejected: %s", raw)
+		}
+	}
+
+	if _, err := SanitizePerformanceProfileCertData([]byte(`{}`)); err != nil {
+		t.Fatalf("empty profile page should remain supported: %v", err)
+	}
+}
+
 func TestSanitizePerformanceProfileCertDataRedactsEscapedSensitiveKey(t *testing.T) {
 	raw := []byte(`{"\u004detadata":{"ca_certificate":{"file":"SECRET"}}}`)
 	sanitized, err := SanitizePerformanceProfileCertData(raw)

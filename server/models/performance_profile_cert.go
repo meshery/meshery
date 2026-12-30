@@ -201,8 +201,71 @@ func SanitizePerformanceProfileCertData(raw []byte) ([]byte, error) {
 		}
 		return nil, err
 	}
-	if !redactJSONValueCertData(doc) {
-		return raw, nil
+	if err := requirePerformanceProfileResponseShape(doc); err != nil {
+		return nil, err
 	}
+	redactJSONValueCertData(doc)
 	return json.Marshal(doc)
+}
+
+func requirePerformanceProfileResponseShape(doc interface{}) error {
+	switch value := doc.(type) {
+	case map[string]interface{}:
+		if len(value) == 0 {
+			return nil
+		}
+		for key, profilesValue := range value {
+			if strings.EqualFold(key, "profiles") {
+				items, ok := profilesValue.([]interface{})
+				if !ok {
+					return fmt.Errorf("performance profile page has invalid profiles field")
+				}
+				for _, item := range items {
+					profile, ok := item.(map[string]interface{})
+					if !ok {
+						return fmt.Errorf("performance profile page has invalid profile item")
+					}
+					if !isPerformanceProfileObject(profile) {
+						return fmt.Errorf("performance profile page has unsupported profile item")
+					}
+				}
+				return nil
+			}
+		}
+		if isPerformanceProfileObject(value) {
+			return nil
+		}
+		return fmt.Errorf("unsupported performance profile response shape")
+	case []interface{}:
+		for _, item := range value {
+			profile, ok := item.(map[string]interface{})
+			if !ok || !isPerformanceProfileObject(profile) {
+				return fmt.Errorf("unsupported performance profile array shape")
+			}
+		}
+		return nil
+	default:
+		return fmt.Errorf("unsupported performance profile response shape")
+	}
+}
+
+func isPerformanceProfileObject(profile map[string]interface{}) bool {
+	hasProfileField := false
+
+	for profileKey, value := range profile {
+		if strings.EqualFold(profileKey, "metadata") {
+			if _, ok := value.(map[string]interface{}); !ok {
+				return false
+			}
+		}
+
+		for _, key := range []string{"metadata", "id", "name", "duration", "loadGenerators", "load_generators"} {
+			if strings.EqualFold(profileKey, key) {
+				hasProfileField = true
+				break
+			}
+		}
+	}
+
+	return hasProfileField
 }
