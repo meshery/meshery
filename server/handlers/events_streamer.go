@@ -203,15 +203,11 @@ func (h *Handler) UpdateEventStatus(w http.ResponseWriter, req *http.Request, pr
 	}()
 
 	var reqBody map[string]interface{}
-	body, err := io.ReadAll(http.MaxBytesReader(w, req.Body, maxEventPayloadSize))
+	body, statusCode, err := readBoundedBody(w, req, maxEventPayloadSize)
 	if err != nil {
-		h.log.Error(ErrRequestBody(err))
-		var maxBytesErr *http.MaxBytesError
-		if errors.As(err, &maxBytesErr) {
-			writeMeshkitError(w, ErrRequestBody(err), http.StatusRequestEntityTooLarge)
-			return
-		}
-		writeMeshkitError(w, ErrRequestBody(err), http.StatusBadRequest)
+		requestBodyErr := ErrRequestBody(err)
+		h.log.Error(requestBodyErr)
+		writeMeshkitError(w, requestBodyErr, statusCode)
 		return
 	}
 
@@ -256,15 +252,11 @@ func (h *Handler) BulkUpdateEventStatus(w http.ResponseWriter, req *http.Request
 
 	token, _ := req.Context().Value(models.TokenCtxKey).(string)
 	var reqBody eventStatusPayload
-	body, err := io.ReadAll(http.MaxBytesReader(w, req.Body, maxEventPayloadSize))
+	body, statusCode, err := readBoundedBody(w, req, maxEventPayloadSize)
 	if err != nil {
-		h.log.Error(ErrRequestBody(err))
-		var maxBytesErr *http.MaxBytesError
-		if errors.As(err, &maxBytesErr) {
-			writeMeshkitError(w, ErrRequestBody(err), http.StatusRequestEntityTooLarge)
-			return
-		}
-		writeMeshkitError(w, ErrRequestBody(err), http.StatusBadRequest)
+		requestBodyErr := ErrRequestBody(err)
+		h.log.Error(requestBodyErr)
+		writeMeshkitError(w, requestBodyErr, statusCode)
 		return
 	}
 
@@ -337,15 +329,11 @@ func (h *Handler) BulkDeleteEvent(w http.ResponseWriter, req *http.Request, pref
 
 	token, _ := req.Context().Value(models.TokenCtxKey).(string)
 	var reqBody statusIDs
-	body, err := io.ReadAll(http.MaxBytesReader(w, req.Body, maxEventPayloadSize))
+	body, statusCode, err := readBoundedBody(w, req, maxEventPayloadSize)
 	if err != nil {
-		h.log.Error(ErrRequestBody(err))
-		var maxBytesErr *http.MaxBytesError
-		if errors.As(err, &maxBytesErr) {
-			writeMeshkitError(w, ErrRequestBody(err), http.StatusRequestEntityTooLarge)
-			return
-		}
-		writeMeshkitError(w, ErrRequestBody(err), http.StatusBadRequest)
+		requestBodyErr := ErrRequestBody(err)
+		h.log.Error(requestBodyErr)
+		writeMeshkitError(w, requestBodyErr, statusCode)
 		return
 	}
 
@@ -753,15 +741,11 @@ func (h *Handler) ClientEventHandler(w http.ResponseWriter, req *http.Request, p
 	}()
 
 	var evt events.Event
-	body, err := io.ReadAll(http.MaxBytesReader(w, req.Body, maxEventPayloadSize))
+	body, statusCode, err := readBoundedBody(w, req, maxEventPayloadSize)
 	if err != nil {
-		h.log.Error(ErrRequestBody(err))
-		var maxBytesErr *http.MaxBytesError
-		if errors.As(err, &maxBytesErr) {
-			writeMeshkitError(w, ErrRequestBody(err), http.StatusRequestEntityTooLarge)
-			return
-		}
-		writeMeshkitError(w, ErrRequestBody(err), http.StatusBadRequest)
+		requestBodyErr := ErrRequestBody(err)
+		h.log.Error(requestBodyErr)
+		writeMeshkitError(w, requestBodyErr, statusCode)
 		return
 	}
 
