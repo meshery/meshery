@@ -19,6 +19,7 @@ import (
 	"testing"
 
 	"github.com/meshery/meshery/mesheryctl/pkg/utils"
+	meshkitutils "github.com/meshery/meshkit/utils"
 )
 
 // TestStatusCmdArgs validates that system status rejects unexpected positional arguments
@@ -75,5 +76,91 @@ func TestStatusCmdFlags(t *testing.T) {
 	}
 	if flag.Value.Type() != "bool" {
 		t.Errorf("expected 'verbose' flag to be boolean type, got %s", flag.Value.Type())
+	}
+}
+
+func TestResolveDisplayEndpoint(t *testing.T) {
+	const configured = "http://localhost:9081"
+
+	tests := []struct {
+		name     string
+		endpoint *meshkitutils.Endpoint
+		want     string
+	}{
+		{
+			name:     "nil endpoint falls back to configured",
+			endpoint: nil,
+			want:     configured,
+		},
+		{
+			name:     "nil external endpoint falls back to configured",
+			endpoint: &meshkitutils.Endpoint{Internal: &meshkitutils.HostPort{Address: "10.0.0.1", Port: 9081}},
+			want:     configured,
+		},
+		{
+			name:     "empty external address falls back to configured",
+			endpoint: &meshkitutils.Endpoint{External: &meshkitutils.HostPort{Address: "", Port: 9081}},
+			want:     configured,
+		},
+		{
+			name:     "localhost external address falls back to configured",
+			endpoint: &meshkitutils.Endpoint{External: &meshkitutils.HostPort{Address: "localhost", Port: 9081}},
+			want:     configured,
+		},
+		{
+			name:     "ipv4 loopback external address falls back to configured",
+			endpoint: &meshkitutils.Endpoint{External: &meshkitutils.HostPort{Address: "127.0.0.1", Port: 30081}},
+			want:     configured,
+		},
+		{
+			name:     "ipv6 loopback external address falls back to configured",
+			endpoint: &meshkitutils.Endpoint{External: &meshkitutils.HostPort{Address: "::1", Port: 30081}},
+			want:     configured,
+		},
+		{
+			// The fallback covers the whole 127.0.0.0/8 loopback range, not only 127.0.0.1.
+			name:     "another 127.0.0.0/8 loopback external address falls back to configured",
+			endpoint: &meshkitutils.Endpoint{External: &meshkitutils.HostPort{Address: "127.0.0.2", Port: 30081}},
+			want:     configured,
+		},
+		{
+			// isLoopbackHost compares localhost case-insensitively.
+			name:     "uppercase localhost external address falls back to configured",
+			endpoint: &meshkitutils.Endpoint{External: &meshkitutils.HostPort{Address: "LOCALHOST", Port: 30081}},
+			want:     configured,
+		},
+		{
+			name:     "zero external port falls back to configured",
+			endpoint: &meshkitutils.Endpoint{External: &meshkitutils.HostPort{Address: "203.0.113.10", Port: 0}},
+			want:     configured,
+		},
+		{
+			name:     "negative external port falls back to configured",
+			endpoint: &meshkitutils.Endpoint{External: &meshkitutils.HostPort{Address: "203.0.113.10", Port: -1}},
+			want:     configured,
+		},
+		{
+			name:     "IPv4 external endpoint formatted cleanly",
+			endpoint: &meshkitutils.Endpoint{External: &meshkitutils.HostPort{Address: "203.0.113.10", Port: 9081}},
+			want:     "http://203.0.113.10:9081",
+		},
+		{
+			name:     "unbracketed IPv6 external endpoint is bracketed",
+			endpoint: &meshkitutils.Endpoint{External: &meshkitutils.HostPort{Address: "2001:db8::1", Port: 9081}},
+			want:     "http://[2001:db8::1]:9081",
+		},
+		{
+			name:     "already bracketed IPv6 external endpoint is not double-bracketed",
+			endpoint: &meshkitutils.Endpoint{External: &meshkitutils.HostPort{Address: "[::1]", Port: 30081}},
+			want:     "http://[::1]:30081",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := resolveDisplayEndpoint(configured, tt.endpoint); got != tt.want {
+				t.Errorf("resolveDisplayEndpoint() = %q, want %q", got, tt.want)
+			}
+		})
 	}
 }

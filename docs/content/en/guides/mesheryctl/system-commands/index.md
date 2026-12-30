@@ -47,6 +47,8 @@ This page shows the commands you use most. For every flag, see the [`mesheryctl 
 
 <a href="images/force stop.png"><img class="content-image" alt="mesheryctl system stop --force" src="images/force stop.png" /></a>
 
+On Kubernetes, `mesheryctl system stop` and `mesheryctl system uninstall` delete the namespace, and with it the PersistentVolumeClaim that holds Meshery's database if you [enabled persistence with Helm]({{< ref "installation/kubernetes/helm.md#keeping-the-database-in-a-persistent-volume" >}}). To keep that data, run `mesheryctl system stop --keep-namespace`, then reinstall with Helm. `mesheryctl system restart`, `channel switch` and `provider switch` also delete it, and have no `--keep-namespace` flag.
+
 ### restart
 
 `mesheryctl system restart` runs `stop` and then `start`. Add `--skip-update` to skip pulling newer images, or `--provider <name>` to enforce a provider.
@@ -56,6 +58,8 @@ This page shows the commands you use most. For every flag, see the [`mesheryctl 
 ### delete
 
 `mesheryctl system delete` removes the Meshery containers that Docker Compose created. It applies to Docker deployments only.
+
+On Docker, `stop`, `delete` and `uninstall` keep the `meshery-config` volume, which holds Meshery's database, including stored credentials. To remove that data, run `mesheryctl system uninstall` and then `docker volume rm meshery_meshery-config`. If you ran the Compose file directly, run `docker compose down` for that project instead of `mesheryctl system uninstall`. The volume name then starts with your Compose project name instead of `meshery`. To find it, run `docker volume ls --filter name=meshery-config`.
 
 ## Update and reset Meshery
 
@@ -81,7 +85,7 @@ This page shows the commands you use most. For every flag, see the [`mesheryctl 
 
 ### logs
 
-`mesheryctl system logs` prints existing Meshery logs. Add `-f` (`--follow`) to continue streaming new entries, or pass a component name to see only its logs. If a component name matches multiple Kubernetes pods, use the full pod name. For example, on a default Docker installation, run `mesheryctl system logs meshery`.
+`mesheryctl system logs` prints existing Meshery logs. Add `-f` (`--follow`) to continue streaming new entries, or pass a component name to see only its logs. If a component name matches multiple Kubernetes pods, use the full pod name. For example, on a default Docker installation, run `mesheryctl system logs meshery`. To see less output, add `--tail 100` for the last 100 lines of each container, `--since 10m` for the last 10 minutes, or both.
 
 ### dashboard
 
@@ -130,6 +134,8 @@ platform-appropriate health checks.
 | `mesheryctl system channel view` | Shows the current context's channel and version. Add `-a` (`--all`) for every context. |
 | `mesheryctl system channel set <channel>` | Sets the channel for the current context. The channel is `stable`, `stable-<version>` (for example `stable-v0.9.2`), `edge`, or `edge-latest`. |
 | `mesheryctl system channel switch <channel>` | Sets the channel and redeploys Meshery on it. |
+
+Both `set` and `switch` require exactly one release channel argument.
 
 <a href="images/channel set.png"><img class="content-image" alt="mesheryctl system channel set" src="images/channel set.png" /></a>
 

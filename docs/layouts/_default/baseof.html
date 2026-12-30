@@ -1,7 +1,9 @@
 <!DOCTYPE html>
 <html lang="{{ .Site.Language.Lang }}" class="no-js">
   <head>
-    {{ partial "head.html" (dict "Title" .Title "Description" .Params.abstract "Kind" .Kind "Permalink" .Permalink "Site" .Site) }}
+    {{- $markdownURL := "" -}}
+    {{- with .OutputFormats.Get "md" }}{{ $markdownURL = .RelPermalink }}{{ end -}}
+    {{ partial "head.html" (dict "Title" .Title "Description" .Params.abstract "Kind" .Kind "Permalink" .Permalink "Site" .Site "MarkdownURL" $markdownURL) }}    
     <script src="https://cdn.jsdelivr.net/npm/clipboard@1/dist/clipboard.min.js"></script>
     <link
       rel="stylesheet"
@@ -36,6 +38,11 @@
 
         function applyTheme(dark) {
           document.body.classList.toggle("dark-mode", dark);
+
+          const toggleBtn = document.getElementById("mode-toggle-btn");
+          if (toggleBtn) {
+            toggleBtn.setAttribute("aria-pressed", String(Boolean(dark)));
+          }
 
           document.querySelectorAll(".logo-dark-light, #logo-dark-light").forEach(logo => {
             logo.src = dark

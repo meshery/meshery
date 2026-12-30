@@ -96,14 +96,13 @@ mesheryctl model build [model-name]/[model-version]
 	RunE: func(cmd *cobra.Command, args []string) error {
 		countFlag, _ := cmd.Flags().GetBool("count")
 		if countFlag {
-			models, err := api.Fetch[model.MeshModelModelsPage](fmt.Sprintf("%s?page=1", modelsApiPath))
-
+			models, err := api.Fetch[model.MeshModelModelsPage](fmt.Sprintf("%s?page=0&pageSize=1", modelsApiPath))
 			if err != nil {
 				return err
 			}
 
 			count := int64(0)
-			if models.TotalCount != nil {
+			if models != nil && models.TotalCount != nil {
 				count = int64(*models.TotalCount)
 			}
 			utils.DisplayCount("models", count)
@@ -112,7 +111,7 @@ mesheryctl model build [model-name]/[model-version]
 		}
 
 		if ok := utils.IsValidSubcommand(availableSubcommands, args[0]); !ok {
-			return errors.New(utils.SystemModelSubError(fmt.Sprintf("'%s' is an invalid subcommand. Use 'mesheryctl model --help' to display usage guide.\n", args[0]), "model"))
+			return utils.ErrInvalidArgument(errors.New(utils.SystemModelSubError(fmt.Sprintf("'%s' is an invalid subcommand. Use 'mesheryctl model --help' to display usage guide.", args[0]), "model")))
 		}
 		_, err := config.GetMesheryCtl(viper.GetViper())
 		if err != nil {

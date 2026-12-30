@@ -127,7 +127,7 @@ Lint, gofmt and DCO only look at your changes, so `make verify` passes on a clea
 
 ## Validate with the Quality Gate (No-Mistakes)
 
-These steps target `meshery/meshery`; for another Meshery repository, substitute that repository's parent and fork URLs throughout. Pull requests into `master` need a green no-mistakes run unless every changed path is documentation or the docs website (`docs/**`, the root `CNAME`, and markdown files outside `server/`, `ui/`, `provider-ui/`, `mesheryctl/`, `install/`, and `models/`) or CI (`.github/workflows/**`, `.github/actions/**`, `.github/scripts/**`, and CI config files directly under `.github/`). There is no separate lane for hand-written changes. Run the pipeline on your branch:
+These steps target `meshery/meshery`; for another Meshery repository, substitute that repository's parent and fork URLs throughout. Pull requests into `master` need a green no-mistakes run unless every changed path is documentation or the docs website (`docs/**`, the root `CNAME`, and markdown files outside `server/`, `ui/`, `provider-ui/`, `mesheryctl/`, `install/`, and `models/`) or CI (`.github/workflows/**`, `.github/actions/**`, `.github/scripts/**`, and CI config files directly under `.github/`, other than the gate's own files). There is no separate lane for hand-written changes. Run the pipeline on your branch:
 
 ```bash
 no-mistakes axi run --intent "<brief description of your changes>"
@@ -137,5 +137,16 @@ The pipeline reviews, tests, checks documentation and lint, then writes the atte
 
 ## Submitting
 
-Once you've committed your changes, push them through the gate remote with `git push no-mistakes feature/jdoe/567`: a plain push targets `origin`, which the setup guide repointed at meshery/meshery. The gate runs the pipeline and opens the pull request for you once every check passes, so do not open one by hand. If you need to make any adjustments to your pull request, first run `no-mistakes axi status` and follow its `branch_sync.next_action`: when it says `sync`, run `no-mistakes axi sync` first, since the gate may have advanced the published branch past your local copy. Then push the updates through the gate remote, and run the gate again on the same branch so the attestation matches the new head commit. An attestation for an older commit fails the `PR must be raised via no-mistakes` check. Pull requests that change only documentation, the docs website, or CI (the same path sets as above) are exempt from the gate; push those changes to your fork and open the pull request there. If gate setup has repointed `origin` to `meshery/meshery`, add a fork remote first (`git remote add fork git@github.com:USERNAME/meshery.git`) and push the exempt-only branch with `git push fork feature/jdoe/567`.
+Sign off your commits with `git commit -s` for either submission path. Choose the path based on **every file** changed in the pull request.
 
+### Changes that require No-Mistakes
+
+Push your branch through the gate with `git push no-mistakes feature/jdoe/567`. The gate opens the upstream pull request after its checks pass.
+
+Before updating an existing pull request, run `no-mistakes axi status`. If `branch_sync.next_action` asks you to sync, run `no-mistakes axi sync` before editing. Push updates through the same gate remote so the attestation matches the new head commit. An attestation for an older commit fails the merge check.
+
+### Documentation, website, and CI changes
+
+If every changed path is in the exempt scope described above, push the branch to your fork. In a standard fork clone, `origin` points to your fork. If gate setup repointed `origin` to `meshery/meshery`, use the separate `fork` remote. If needed, add it with `git remote add fork git@github.com:USERNAME/meshery.git`, then run `git push fork feature/jdoe/567`. Check `git remote -v` before pushing.
+
+Open a pull request on GitHub with `meshery/meshery:master` as the **base** and your fork branch as the **compare** branch. A pull request that also changes a non-exempt path uses the No-Mistakes path above.

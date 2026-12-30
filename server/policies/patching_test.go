@@ -1213,6 +1213,25 @@ func TestWalletCleanupOnDeleteFullPipeline(t *testing.T) {
 			if _, present := spec["serviceAccountName"]; present {
 				t.Errorf("Expected PodTemplate.serviceAccountName to be removed after delete, got %v", spec["serviceAccountName"])
 			}
+
+			traceUpdates := 0
+			for _, updated := range resp.Trace.ComponentsUpdated {
+				if updated.ID != podTplID {
+					continue
+				}
+				traceUpdates++
+				updatedSpec, ok := updated.Configuration["spec"].(map[string]interface{})
+				if !ok {
+					t.Errorf("PodTemplate spec missing from trace (got %T)", updated.Configuration["spec"])
+					continue
+				}
+				if _, present := updatedSpec["serviceAccountName"]; present {
+					t.Error("trace contains PodTemplate.serviceAccountName after cleanup")
+				}
+			}
+			if traceUpdates != 1 {
+				t.Errorf("expected one updated PodTemplate in trace, got %d", traceUpdates)
+			}
 			return
 		}
 	}
