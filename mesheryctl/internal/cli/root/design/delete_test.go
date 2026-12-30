@@ -437,4 +437,5 @@ func TestDeletePreservesMakeRequestError(t *testing.T) {
 	require.Error(t, err)
 	assert.NotContains(t, err.Error(), "Unable to create a response from request")
 	assert.Contains(t, err.Error(), "server boom")
+	assert.Equal(t, 1, httpmock.GetCallCountInfo()["DELETE "+deployURL])
 }
