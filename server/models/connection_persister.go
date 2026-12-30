@@ -113,6 +113,7 @@ func (cp *ConnectionPersister) GetConnections(search, order string, page, pageSi
 			Joins("LEFT JOIN environments ON environments.id = environment_connection_mappings.environment_id").
 			Select("environments.*, environment_connection_mappings.connection_id").
 			Where("environment_connection_mappings.connection_id IN ?", connectionIDs).
+			Where("environment_connection_mappings.deleted_at IS NULL").
 			Find(&envMappings).Error; err != nil {
 			return nil, fmt.Errorf("error fetching environments for connections: %v", err)
 		}

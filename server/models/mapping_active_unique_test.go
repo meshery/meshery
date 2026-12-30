@@ -8,8 +8,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/meshery/meshery/server/models/connections"
 	"github.com/meshery/meshkit/database"
 	"github.com/meshery/schemas/models/core"
+	"github.com/meshery/schemas/models/v1beta3/environment"
 	"gorm.io/gorm"
 )
 
@@ -474,5 +476,84 @@ func TestAddConnectionToEnvironmentRestoreConflictReReadsActive(t *testing.T) {
 	}
 	if gotID := extractID(t, raw); gotID != winnerID.String() {
 		t.Fatalf("returned id = %s, want winning active id %s", gotID, winnerID)
+	}
+}
+
+// TestGetConnectionsOmitsDeduplicatedSoftDeletedMappings covers the upgrade path
+// where the migration keeps one active mapping and soft-deletes the duplicate:
+// the connection's environment list must show that environment only once.
+func TestGetConnectionsOmitsDeduplicatedSoftDeletedMappings(t *testing.T) {
+	db := newWorkspaceMappingDB(t)
+
+	now := time.Now().UTC()
+	env := &environment.Environment{
+		ID:             mustUUID(t),
+		Name:           "dev",
+		OrganizationID: mustUUID(t),
+		CreatedAt:      now,
+		UpdatedAt:      now,
+	}
+	if err := db.Create(env).Error; err != nil {
+		t.Fatalf("seed environment: %v", err)
+	}
+
+	cp := &ConnectionPersister{DB: db}
+	saved, err := cp.SaveConnection(&connections.Connection{
+		ID:             mustUUID(t),
+		Name:           "grafana",
+		Kind:           "grafana",
+		ConnectionType: "observability",
+		Status:         connections.CONNECTED,
+	})
+	if err != nil {
+		t.Fatalf("save connection: %v", err)
+	}
+
+	if err := db.Exec("DROP INDEX IF EXISTS idx_env_conn_mappings_active_unique").Error; err != nil {
+		t.Fatalf("drop active unique index: %v", err)
+	}
+
+	earlier := now.Add(-time.Hour)
+	later := now.Add(-time.Minute)
+	insert := "INSERT INTO environment_connection_mappings (id, environment_id, connection_id, created_at, updated_at, deleted_at) VALUES (?, ?, ?, ?, ?, ?)"
+	if err := db.Exec(insert, mustUUID(t), env.ID, saved.ID, earlier, earlier, nil).Error; err != nil {
+		t.Fatalf("insert earliest active mapping: %v", err)
+	}
+	if err := db.Exec(insert, mustUUID(t), env.ID, saved.ID, later, later, nil).Error; err != nil {
+		t.Fatalf("insert later active mapping: %v", err)
+	}
+
+	if err := migrateMappingActiveUniqueIndexes(db); err != nil {
+		t.Fatalf("migrate active unique indexes: %v", err)
+	}
+
+	var activeCount, softDeletedCount int64
+	if err := db.Table("environment_connection_mappings").
+		Where("environment_id = ? AND connection_id = ? AND deleted_at IS NULL", env.ID, saved.ID).
+		Count(&activeCount).Error; err != nil {
+		t.Fatalf("count active mappings: %v", err)
+	}
+	if err := db.Table("environment_connection_mappings").
+		Where("environment_id = ? AND connection_id = ? AND deleted_at IS NOT NULL", env.ID, saved.ID).
+		Count(&softDeletedCount).Error; err != nil {
+		t.Fatalf("count soft-deleted mappings: %v", err)
+	}
+	if activeCount != 1 || softDeletedCount != 1 {
+		t.Fatalf("mappings after dedupe: active=%d soft-deleted=%d, want 1/1", activeCount, softDeletedCount)
+	}
+
+	page, err := cp.GetConnections("", "", 0, 10, "", nil, nil, nil, "")
+	if err != nil {
+		t.Fatalf("GetConnections: %v", err)
+	}
+	if len(page.Connections) != 1 {
+		t.Fatalf("listed %d connections, want 1", len(page.Connections))
+	}
+	envs := page.Connections[0].Environments
+	if len(envs) != 1 {
+		t.Fatalf("connection environments = %d, want 1 (soft-deleted duplicate must not be listed)", len(envs))
+	}
+	if envs[0].ID != env.ID {
+		t.Fatalf("connection environment id = %s, want %s", envs[0].ID, env.ID)
 	}
 }
