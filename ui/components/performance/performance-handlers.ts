@@ -25,7 +25,7 @@ export interface PerformanceFormSetters {
   url: string;
   getUrl?: () => string;
   additionalOptions: string;
-  additionalOptionsRevision?: { current: number };
+  additionalOptionsRevision: { current: number };
 }
 
 export const shouldDisablePerformanceTest = (url: string, additionalOptions: unknown) => {
@@ -65,7 +65,7 @@ export const createPerformanceFormChangeHandler = (setters: PerformanceFormSette
     url,
     getUrl,
     additionalOptions,
-    additionalOptionsRevision = { current: 0 },
+    additionalOptionsRevision,
   } = setters;
   let currentUrl = url;
   const getCurrentUrl = () => (getUrl ? getUrl() : currentUrl);
