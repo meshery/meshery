@@ -5,6 +5,8 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/meshery/meshkit/logger"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 const (
@@ -304,4 +306,18 @@ func TestMeshsyncDataHandler_UnmarshalMarshalError(t *testing.T) {
 	if err == nil {
 		t.Fatal("expected error when utils.Marshal fails on unsupported channel value, got nil")
 	}
+}
+
+func TestUnmarshalKubernetesResource_DropsNullLabelsAndAnnotations(t *testing.T) {
+	// "Annotations" covers keys that differ only in case, which the decoder accepts.
+	got, err := UnmarshalKubernetesResource([]byte(`{"metadata":{
+		"labels":[null,{"key":"app","value":"web"},null],
+		"Annotations":[null]
+	}}`))
+	require.NoError(t, err)
+	require.NotNil(t, got.KubernetesResourceMeta)
+
+	require.Len(t, got.KubernetesResourceMeta.Labels, 1)
+	assert.Equal(t, "app", got.KubernetesResourceMeta.Labels[0].Key)
+	assert.Empty(t, got.KubernetesResourceMeta.Annotations)
 }
