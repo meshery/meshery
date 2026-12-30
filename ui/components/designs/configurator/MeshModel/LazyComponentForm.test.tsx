@@ -16,7 +16,13 @@ vi.mock('../../../../utils/hooks/useNotification', () => ({
 
 // The RJSF form is out of scope here; these tests pin which schema is requested.
 vi.mock('../../../meshery-mesh-interface/PatternServiceForm', () => ({
-  default: () => <input aria-label="Setting" data-testid="pattern-service-form" />,
+  default: ({ schemaSet }) => (
+    <input
+      aria-label="Setting"
+      data-testid="pattern-service-form"
+      placeholder={schemaSet.workload.title}
+    />
+  ),
 }));
 
 import { getProcessedComponentsData } from '../../../../utils/hooks/useMeshModelComponents';
@@ -178,27 +184,38 @@ describe('API version disclosure', () => {
 
 it('keeps the disclosure open across unchanged renders and resets it for another model', async () => {
   const versions = ['v1', 'v2'];
-  const form = (name: string, registrantId = 'a') => (
+  const form = (name: string, registrantId = 'a', apiVersion = 'v2') => (
     <LazyComponentForm
-      component={virtualService({ apiVersion: 'v2', model: { ...istioModel, name, registrantId } })}
+      component={virtualService({ apiVersion, model: { ...istioModel, name, registrantId } })}
       versions={versions}
     />
   );
-  getMeshModelComponent
-    .mockReset()
-    .mockResolvedValue({ components: [{ component: { schema: {} } }] });
+  getMeshModelComponent.mockReset().mockImplementation(async (name, _kind, _version, api) => ({
+    components: [{ component: { schema: { title: name + '/' + api } } }],
+  }));
   const { rerender } = render(form('first'));
   await expand();
-  await screen.findByRole('textbox');
+  const input = await screen.findByPlaceholderText('first/v2');
+  await userEvent.type(input, 'keep');
   const button = () => screen.getByRole('button', { name: 'Why this version?' });
   await userEvent.click(button());
   rerender(form('first'));
   expect(button()).toHaveAttribute('aria-expanded', 'true');
+  expect(screen.getByRole('textbox')).toHaveValue('keep');
+  expect(getMeshModelComponent).toHaveBeenCalledTimes(1);
   rerender(form('first', 'b'));
+  expect(screen.queryByRole('textbox')).toBeNull();
+  await expand();
+  expect(await screen.findByPlaceholderText('first/v2')).toHaveValue('');
   expect(button()).toHaveAttribute('aria-expanded', 'false');
   await userEvent.click(button());
-  rerender(form('second'));
+  rerender(form('second', 'b', 'v1'));
+  expect(screen.queryByRole('textbox')).toBeNull();
+  await expand();
+  expect(await screen.findByPlaceholderText('second/v1')).toBeVisible();
+  expect(screen.getByText('API Version: v1')).toBeVisible();
   expect(button()).toHaveAttribute('aria-expanded', 'false');
+  expect(getMeshModelComponent).toHaveBeenCalledTimes(3);
 });
 
 it('keeps a selection from another registrant out of the local version list', async () => {

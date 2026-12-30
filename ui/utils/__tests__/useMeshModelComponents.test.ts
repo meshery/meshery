@@ -40,7 +40,7 @@ describe('removeDuplicatesAndSortByAlphabet apiVersion selection', () => {
 it('keeps scoped alternatives outside definitions even when All Versions drops them', () => {
   const entry = (api: string, name = 'kubernetes', version = '1', kind = 'Event') => ({
     ...def(kind, api),
-    model: { name, model: { version } },
+    model: { name, model: { version }, registrant: { kind: 'github', hostname: 'github.com' } },
   });
   const first = entry('v1');
   const input = [
@@ -93,13 +93,31 @@ it('normalizes registrant IDs without assuming missing identities match known on
   const [group] = getProcessedComponentsData([
     first,
     entry('v2', { id: 'm', registrant: { id: 'a' } }),
-    entry('v3', { id: 'm', registrant: 'a' }),
     entry('v4', { id: 'other', registrantId: 'a' }),
     entry('v5', { id: 'm' }),
     entry('v6', {}),
   ]);
-  expect(group.versionsFor(first)).toEqual(['v1', 'v2', 'v3']);
+  expect(group.versionsFor(first)).toEqual(['v1', 'v2']);
   expect(Object.isFrozen(group.versionsFor(first))).toBe(true);
-  expect(group.versionsFor(group.components[4])).toEqual(['v5']);
-  expect(group.versionsFor(group.components[5])).toEqual(['v6']);
+  expect(group.versionsFor(group.components[3])).toEqual([]);
+  expect(group.versionsFor(group.components[4])).toEqual([]);
+});
+
+it.each([
+  {},
+  { registrant: { kind: 'github' } },
+  { registrant: { hostname: 'github.com' } },
+  { registrantId: 'a', model: { version: '' } },
+])('keeps the effective version without ranking incomplete scopes %j', (identity) => {
+  const model = { name: 'kubernetes', model: { version: '1' }, ...identity };
+  const [group] = getProcessedComponentsData(
+    ['v1', 'v2'].map((version) => ({ ...def('Event', version), model })),
+  );
+  const selected = group.components[0];
+  expect(selected.apiVersion).toBe('v2');
+  const alternatives = group.versionsFor(selected);
+  expect(alternatives).toEqual([]);
+  expect(describeApiVersions(selected.apiVersion, alternatives, false).reason).toContain(
+    'registry data',
+  );
 });

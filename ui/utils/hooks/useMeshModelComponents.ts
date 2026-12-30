@@ -128,17 +128,25 @@ function groupComponentsByVersion(componentDefs) {
 }
 const processGroups = compose(getProcessedMeshModelResponseData, groupComponentsByVersion);
 
-export function versionScope({ model, component }) {
+function hasIdentity(value: unknown) {
+  return typeof value === 'string' && value.trim() !== '';
+}
+
+function registrantIdentity(model) {
   const registrant = model?.registrant;
+  if (hasIdentity(model?.registrantId)) return model.registrantId;
+  if (hasIdentity(registrant?.id)) return registrant.id;
+  if (hasIdentity(registrant?.kind) && hasIdentity(registrant?.hostname)) {
+    return [registrant.kind, registrant.hostname];
+  }
+}
+
+export function versionScope({ model, component }) {
   return JSON.stringify([
     model?.id,
     model?.name,
     model?.model?.version,
-    model?.registrantId ||
-      (typeof registrant === 'string' ? registrant : registrant?.id) || [
-        registrant?.kind,
-        registrant?.hostname,
-      ],
+    registrantIdentity(model),
     apiGroupKindKey(component),
   ]);
 }
@@ -150,6 +158,15 @@ export function getProcessedComponentsData(componentDefs) {
   for (const definition of componentDefs ?? []) {
     const version = definition.component.version;
     if (typeof version !== 'string' || !version.trim()) continue;
+    const { model, component } = definition;
+    if (
+      !(hasIdentity(model.id) || hasIdentity(model.name)) ||
+      !hasIdentity(model.model.version) ||
+      !registrantIdentity(model) ||
+      !hasIdentity(component.kind)
+    ) {
+      continue;
+    }
     const key = versionScope(definition);
     const values = versions.get(key) ?? new Set<string>();
     values.add(version);
@@ -160,7 +177,7 @@ export function getProcessedComponentsData(componentDefs) {
   );
   return processGroups(componentDefs).map((group) => ({
     ...group,
-    versionsFor: (definition) => alternatives.get(versionScope(definition)),
+    versionsFor: (definition) => alternatives.get(versionScope(definition)) ?? [],
   }));
 }
 

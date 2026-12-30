@@ -43,11 +43,25 @@ export default function LazyComponentForm({
   wildcard = false,
   ...otherprops
 }) {
+  const apiVersion = component.apiVersion || component.component?.version;
+  const key = JSON.stringify([component.id, versionScope(component), apiVersion]);
+  return (
+    <ComponentForm
+      key={key}
+      component={component}
+      apiVersion={apiVersion}
+      disabled={disabled}
+      versions={versions}
+      wildcard={wildcard}
+      otherprops={otherprops}
+    />
+  );
+}
+
+function ComponentForm({ component, apiVersion, disabled, versions, wildcard, otherprops }) {
   const [expanded, setExpanded] = React.useState(false);
   const [schemaSet, setSchemaSet] = React.useState({});
   const { notify } = useNotification();
-
-  const apiVersion = component.apiVersion || component.component?.version;
 
   async function expand(state) {
     if (!state) {
@@ -116,7 +130,7 @@ export default function LazyComponentForm({
         </AccordionSummary>
         <LazyAccordionDetails expanded={expanded}>
           <ApiVersionInfo
-            key={JSON.stringify([component.id, versionScope(component), apiVersion, wildcard])}
+            key={String(wildcard)}
             selected={apiVersion}
             versions={versions}
             wildcard={wildcard}

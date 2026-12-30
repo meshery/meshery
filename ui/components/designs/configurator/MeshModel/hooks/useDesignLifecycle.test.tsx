@@ -65,7 +65,11 @@ describe('useDesignLifecycle onSettingsChange', () => {
 });
 
 it('saves only the resolved API version from a registry comparison in JSON and YAML', () => {
-  const model = { ...definition().model, model: { version: '1' } };
+  const model = {
+    ...definition().model,
+    registrant: { kind: 'github', hostname: 'github.com' },
+    model: { version: '1' },
+  };
   const [group] = getProcessedComponentsData([
     definition({ model }),
     definition({ model, component: { kind: 'VirtualService', version: 'networking.istio.io/v1' } }),
