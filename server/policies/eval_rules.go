@@ -1046,7 +1046,8 @@ func certManagerSelectorKindMatches(
 }
 
 // certManagerRelationshipMatches verifies that every paired component tuple referenced
-// by an existing cert-manager relationship still satisfies certManagerComponentsMatch.
+// by an existing cert-manager relationship still satisfies certManagerSelectorKindMatches
+// and certManagerComponentsMatch.
 func certManagerRelationshipMatches(
 	rel *relationship.RelationshipDefinition,
 	design *pattern.PatternFile,
