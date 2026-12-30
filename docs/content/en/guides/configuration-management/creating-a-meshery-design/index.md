@@ -28,7 +28,7 @@ These elements are visual annotations. See [Canvas Objects](https://docs.layer5.
 
 ## Add Kubernetes components in Kanvas
 
-1. Open Kanvas in Designer mode. To open Kanvas, select **Kanvas** in the left navigation menu.
+1. Select **Kanvas** in the left navigation menu to open Kanvas in Designer mode.
 2. Click the Kubernetes icon in the dock.
 3. Drag a **Deployment** and a **Service** onto the canvas.
 4. Wait for the cloud with a check mark beside the design name. It indicates that Kanvas saved your changes.
