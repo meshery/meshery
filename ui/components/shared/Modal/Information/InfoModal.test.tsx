@@ -1350,6 +1350,8 @@ describe('InfoModal', () => {
     { label: 'numeric scalar', patternFile: '123' },
     { label: 'string scalar', patternFile: 'hello' },
     { label: 'YAML sequence', patternFile: '- a\n- b' },
+    { label: 'timestamp scalar', patternFile: '2024-01-01' },
+    { label: 'binary scalar', patternFile: '!!binary R0lGODlhAQABAAAAACw=' },
     { label: 'null value', patternFile: null },
     { label: 'undefined value', patternFile: undefined },
   ])(

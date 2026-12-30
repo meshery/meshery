@@ -299,7 +299,7 @@ const InfoModal_: FC<InfoModalProps> = React.memo((props) => {
     let designFile: unknown;
     try {
       designFile = yaml.load(selectedResource.patternFile);
-      if (!designFile || typeof designFile !== 'object' || Array.isArray(designFile)) {
+      if (!_.isPlainObject(designFile)) {
         throw new Error('Design file must be a valid YAML object');
       }
     } catch (error) {
