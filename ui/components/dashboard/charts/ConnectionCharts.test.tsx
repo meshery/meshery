@@ -3,7 +3,10 @@ import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi, beforeEach } from 'vitest';
 
-let connectionsQueryReturn: { data?: { connections?: Array<{ status?: string }> } } = {
+let connectionsQueryReturn: {
+  data?: { connections?: Array<{ status?: string }> };
+  isError?: boolean;
+} = {
   data: { connections: [] },
 };
 const canSpy = vi.fn((_key?: unknown) => true);
@@ -74,6 +77,10 @@ vi.mock('./ConnectCluster', () => ({
   default: ({ message }: { message: React.ReactNode }) => (
     <div data-testid="connect-cluster">{message}</div>
   ),
+}));
+
+vi.mock('../widgets/WidgetErrorFallback', () => ({
+  default: () => <div data-testid="widget-error" />,
 }));
 
 vi.mock('@sistent/sistent', () => ({
@@ -171,6 +178,18 @@ describe('ConnectionStatsChart (Connections donut chart)', () => {
     };
     options.data.onclick();
     expect(routerPushSpy).toHaveBeenCalledWith('/management/connections');
+  });
+
+  it('shows the error fallback when the first load fails', () => {
+    connectionsQueryReturn = { isError: true };
+    render(<ConnectionStatsChart />);
+    expect(screen.getByTestId('widget-error')).toBeInTheDocument();
+  });
+
+  it('keeps the chart when a refetch fails with cached connections', () => {
+    connectionsQueryReturn = { data: { connections: [{ status: 'connected' }] }, isError: true };
+    render(<ConnectionStatsChart />);
+    expect(screen.getByTestId('bb-chart')).toBeInTheDocument();
   });
 
   it('renders the Connections heading regardless of state', () => {
