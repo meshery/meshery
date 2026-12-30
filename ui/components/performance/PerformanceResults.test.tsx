@@ -427,7 +427,9 @@ describe('PerformanceResults', () => {
     expect(tableProps.current.options.search).toBe(true);
     expect(tableProps.current.options.sort).toBe(true);
 
-    act(() => tableProps.current.options.onTableChange('changePage', { page: 2, activeColumn: null }));
+    act(() =>
+      tableProps.current.options.onTableChange('changePage', { page: 2, activeColumn: null }),
+    );
     expect(lastQueryArgs()).toMatchObject({ page: '2', order: '' });
 
     act(() =>
