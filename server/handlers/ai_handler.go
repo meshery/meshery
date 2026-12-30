@@ -1,7 +1,9 @@
 package handlers
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"os"
@@ -173,7 +175,7 @@ func (h *Handler) GetAIModels(w http.ResponseWriter, req *http.Request, _ *model
 		}
 		seenProviders[slug] = true
 
-		cfg, cfgErr := h.buildProviderConfigFromConnection(token, user.ID, slug, conn, provider)
+		cfg, cfgErr := h.buildProviderConfigFromConnection(req.Context(), token, user.ID, slug, conn, provider)
 		if cfgErr != nil {
 			statusOverrides[slug] = ai.ProviderStatus{
 				Status: ai.StatusError,
@@ -225,7 +227,28 @@ func (h *Handler) GetAIModels(w http.ResponseWriter, req *http.Request, _ *model
 	writeAIModelsJSON(w, resp)
 }
 
+// errAIConnectionTotalChanged signals that the connection total changed
+// mid-pagination (a concurrent insert/delete); the caller retries the whole
+// page sequence a bounded number of times rather than failing discovery.
+var errAIConnectionTotalChanged = errors.New("AI connection total changed during pagination")
+
 func getAllAIConnections(req *http.Request, provider models.Provider, userID string) ([]*connections.Connection, error) {
+	const maxAttempts = 3
+	var lastErr error
+	for attempt := 0; attempt < maxAttempts; attempt++ {
+		all, err := getAIConnectionsPageSequence(req, provider, userID)
+		if err == nil {
+			return all, nil
+		}
+		if !errors.Is(err, errAIConnectionTotalChanged) {
+			return nil, err
+		}
+		lastErr = err
+	}
+	return nil, lastErr
+}
+
+func getAIConnectionsPageSequence(req *http.Request, provider models.Provider, userID string) ([]*connections.Connection, error) {
 	const pageSize = 100
 	var all []*connections.Connection
 	seenIDs := make(map[string]struct{})
@@ -241,7 +264,7 @@ func getAllAIConnections(req *http.Request, provider models.Provider, userID str
 		if expectedTotal == -1 {
 			expectedTotal = page.TotalCount
 		} else if page.TotalCount != expectedTotal {
-			return nil, fmt.Errorf("AI connection total changed during pagination: expected %d, got %d", expectedTotal, page.TotalCount)
+			return nil, errAIConnectionTotalChanged
 		}
 		if expectedTotal < 0 {
 			return nil, fmt.Errorf("provider returned a negative AI connection total")
@@ -274,7 +297,7 @@ func getAllAIConnections(req *http.Request, provider models.Provider, userID str
 	}
 }
 
-func (h *Handler) buildProviderConfigFromConnection(token string, userID uuid.UUID, slug string, conn *connections.Connection, provider models.Provider) (ai.ProviderConfig, error) {
+func (h *Handler) buildProviderConfigFromConnection(ctx context.Context, token string, userID uuid.UUID, slug string, conn *connections.Connection, provider models.Provider) (ai.ProviderConfig, error) {
 	baseURL, _ := conn.Metadata["baseUrl"].(string)
 	defaultModel, _ := conn.Metadata["defaultModel"].(string)
 	hostingMode, _ := conn.Metadata["hostingMode"].(string)
@@ -302,7 +325,7 @@ func (h *Handler) buildProviderConfigFromConnection(token string, userID uuid.UU
 
 	apiKey := ""
 	if credID := core.UUIDOrUUIDNil(conn.CredentialID); !credID.IsNil() {
-		cred, _, err := provider.GetCredentialByID(token, credID)
+		cred, err := getCredentialByIDBounded(ctx, provider, token, credID)
 		if err != nil {
 			return ai.ProviderConfig{}, &ai.ProviderError{
 				Provider: slug,
@@ -332,18 +355,41 @@ func (h *Handler) buildProviderConfigFromConnection(token string, userID uuid.UU
 	}, nil
 }
 
+// getCredentialByIDBounded bounds the credential lookup with the request
+// context and a finite deadline. The Provider interface's GetCredentialByID
+// takes no context, so the lookup runs in a goroutine and the handler stops
+// waiting on cancellation/timeout instead of blocking discovery indefinitely
+// on a stalled remote credential endpoint.
+func getCredentialByIDBounded(ctx context.Context, provider models.Provider, token string, credID core.Uuid) (*models.Credential, error) {
+	type result struct {
+		cred *models.Credential
+		err  error
+	}
+	ctx, cancel := context.WithTimeout(ctx, ai.DefaultDiscoveryTimeout)
+	defer cancel()
+	results := make(chan result, 1)
+	go func() {
+		cred, _, err := provider.GetCredentialByID(token, credID)
+		results <- result{cred: cred, err: err}
+	}()
+	select {
+	case r := <-results:
+		return r.cred, r.err
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+}
+
 func resolveAICredentialSecret(secret map[string]interface{}) string {
-	if s := models.CredentialAuthSecret(secret); s != "" {
-		return s
+	// Prefer the canonical apiKey field over the legacy secret field: a
+	// credential update that writes apiKey can leave a stale secret behind,
+	// and discovery must use the replacement key.
+	if payload := models.CredentialPayload(secret); payload != nil {
+		if apiKey, ok := payload["apiKey"].(string); ok && apiKey != "" {
+			return apiKey
+		}
 	}
-	payload := models.CredentialPayload(secret)
-	if payload == nil {
-		return ""
-	}
-	if apiKey, ok := payload["apiKey"].(string); ok && apiKey != "" {
-		return apiKey
-	}
-	return ""
+	return models.CredentialAuthSecret(secret)
 }
 
 func (h *Handler) instantiateProvider(slug string, cfg ai.ProviderConfig) (ai.LLMProvider, error) {

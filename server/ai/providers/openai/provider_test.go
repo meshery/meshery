@@ -173,3 +173,25 @@ func TestListModelsRejectsTrailingJSONData(t *testing.T) {
 		t.Fatalf("expected ErrProviderUnreachable for trailing JSON data, got %v", err)
 	}
 }
+
+func TestListModelsRejectsTruncatedList(t *testing.T) {
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"data":     []map[string]string{{"id": "gpt-4o"}},
+			"has_more": true,
+		})
+	}))
+	defer srv.Close()
+
+	p, err := New(ai.ProviderConfig{
+		BaseURL:     srv.URL,
+		APIKey:      "sk-test",
+		HostingMode: ai.HostingModeCloud,
+	}, srv.Client())
+	if err != nil {
+		t.Fatalf("New(): %v", err)
+	}
+	if _, err := p.ListModels(context.Background()); !errors.Is(err, ai.ErrProviderUnreachable) {
+		t.Fatalf("expected ErrProviderUnreachable for truncated model list, got %v", err)
+	}
+}

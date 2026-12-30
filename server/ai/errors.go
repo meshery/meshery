@@ -11,12 +11,12 @@ import (
 
 // MeshKit error codes for AI provider failures.
 const (
-	ErrProviderUnreachableCode = "meshery-server-1538"
-	ErrUnauthorizedCode        = "meshery-server-1539"
-	ErrRateLimitedCode         = "meshery-server-1540"
-	ErrInvalidConfigCode       = "meshery-server-1541"
-	ErrProviderNotFoundCode    = "meshery-server-1542"
-	ErrContextCanceledCode     = "meshery-server-1543"
+	ErrProviderUnreachableCode   = "meshery-server-1552"
+	ErrUnauthorizedCode          = "meshery-server-1553"
+	ErrRateLimitedCode           = "meshery-server-1554"
+	ErrInvalidConfigCode         = "meshery-server-1555"
+	ErrAIProviderNotFoundCode    = "meshery-server-1556"
+	ErrContextCanceledCode       = "meshery-server-1557"
 )
 
 // Typed sentinel errors mapped from provider transport and HTTP failures.
@@ -25,7 +25,7 @@ var (
 	ErrUnauthorized        = errors.New(ErrUnauthorizedCode, errors.Alert, []string{"AI provider authentication failed"}, []string{"The AI provider rejected the configured credentials"}, []string{"The API key is missing, invalid, or lacks access to the requested resource"}, []string{"Update the provider credential and verify it is valid"})
 	ErrRateLimited         = errors.New(ErrRateLimitedCode, errors.Alert, []string{"AI provider rate limit exceeded"}, []string{"The AI provider returned a rate-limit response"}, []string{"Too many requests were sent to the provider"}, []string{"Retry later or reduce the request frequency"})
 	ErrInvalidConfig       = errors.New(ErrInvalidConfigCode, errors.Alert, []string{"AI provider configuration is invalid"}, []string{"The AI provider configuration or request is invalid"}, []string{"The provider base URL, credential, model, or request payload is invalid"}, []string{"Correct the provider configuration and try again"})
-	ErrProviderNotFound    = errors.New(ErrProviderNotFoundCode, errors.Alert, []string{"AI provider or model not found"}, []string{"The requested AI provider or model could not be found"}, []string{"The provider is not registered or the requested model does not exist"}, []string{"Verify the provider name and model identifier"})
+	ErrProviderNotFound    = errors.New(ErrAIProviderNotFoundCode, errors.Alert, []string{"AI provider or model not found"}, []string{"The requested AI provider or model could not be found"}, []string{"The provider is not registered or the requested model does not exist"}, []string{"Verify the provider name and model identifier"})
 	ErrContextCanceled     = errors.New(ErrContextCanceledCode, errors.Alert, []string{"AI provider request timed out or was canceled"}, []string{"The AI provider request was canceled or exceeded its deadline"}, []string{"The caller canceled the request or the provider did not respond in time"}, []string{"Retry the request or raise the timeout within the allowed limit"})
 )
 

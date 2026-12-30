@@ -80,6 +80,7 @@ type modelsListResponse struct {
 	Data []struct {
 		ID string `json:"id"`
 	} `json:"data"`
+	HasMore bool `json:"has_more"`
 }
 
 func (p *Provider) Health(ctx context.Context) error {
@@ -91,6 +92,15 @@ func (p *Provider) ListModels(ctx context.Context) ([]ai.ModelInfo, error) {
 	var out modelsListResponse
 	if err := p.client.DoJSON(ctx, http.MethodGet, "/models", false, nil, &out); err != nil {
 		return nil, err
+	}
+	if out.HasMore {
+		// The endpoint paginated the list; returning a partial list as if it
+		// were complete would silently hide models. Fail closed instead.
+		return nil, &ai.ProviderError{
+			Provider: p.name,
+			Sentinel: ai.ErrProviderUnreachable,
+			Message:  "provider returned a truncated model list",
+		}
 	}
 
 	models := make([]ai.ModelInfo, 0, len(out.Data))

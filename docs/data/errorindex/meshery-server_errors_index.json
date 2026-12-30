@@ -2448,7 +2448,7 @@
       },
       "numericCode": "1148",
       "severity": "alert",
-      "shortDescription": "Unable to get deployments in the. namespace",
+      "shortDescription": "Unable to get deployments in the namespace",
       "probableCause": [
         "Kubernetes API server might not be reachable from the Meshery server",
         "Requested resource might not be available"
@@ -2470,7 +2470,7 @@
       "shortDescription": "Unable to get services from the cluster with the name given in names parameter",
       "probableCause": [
         "Kubernetes API server might not be reachable from the Meshery server",
-        "Requested resource might not reachable from Meshery server"
+        "Requested resource might not be reachable from Meshery server"
       ],
       "suggestedRemediation": [
         "Make sure kubernetes API server is reachable from meshery server",
@@ -2641,7 +2641,7 @@
       },
       "numericCode": "1165",
       "severity": "critical",
-      "shortDescription": "Unable to deploy adapter in k8s env",
+      "shortDescription": "Unable to deploy adapter in Docker environment",
       "probableCause": [
         "Possible issues with Docker configuration, container networking, or resource availability."
       ],
@@ -2658,7 +2658,7 @@
       },
       "numericCode": "1166",
       "severity": "critical",
-      "shortDescription": "Unable to undeploy Meshery Adapter in Kubernetes environment",
+      "shortDescription": "Unable to undeploy Meshery Adapter in Docker environment",
       "probableCause": [
         "Possible issues with Docker configuration, container networking, or resource availability."
       ],
@@ -3624,7 +3624,7 @@
       },
       "numericCode": "1244",
       "severity": "alert",
-      "shortDescription": "Unable to obtain read lock from bitcask store"
+      "shortDescription": "Unable to obtain read lock from the database"
     },
     {
       "code": "meshery-server-1245",
@@ -3635,7 +3635,7 @@
       },
       "numericCode": "1245",
       "severity": "alert",
-      "shortDescription": "Unable to obtain write lock from bitcask store"
+      "shortDescription": "Unable to obtain write lock from the database"
     },
     {
       "code": "meshery-server-1246",
@@ -3646,7 +3646,7 @@
       },
       "numericCode": "1246",
       "severity": "alert",
-      "shortDescription": "Unable to read data from bitcast store"
+      "shortDescription": "Unable to read data from the database"
     },
     {
       "code": "meshery-server-1247",
@@ -8191,10 +8191,12 @@
       "severity": "alert",
       "shortDescription": "An ignored component depends on a component being removed",
       "probableCause": [
-        "The component you are removing is still in the dependsOn list of the ignored component"
+        "The component you are removing is still in the dependsOn list of the ignored component",
+        "The component you are removing is the CustomResourceDefinition of the ignored component"
       ],
       "suggestedRemediation": [
-        "If you want to remove both components, enable the ignored one before you undeploy. Only remove the dependency if the ignored component can run on its own."
+        "If you want to remove both components, enable the ignored one before you undeploy. Only remove the dependency if the ignored component can run on its own.",
+        "If you want to keep an ignored custom resource, ignore its CustomResourceDefinition too."
       ]
     },
     {
@@ -8259,7 +8261,8 @@
       "severity": "alert",
       "shortDescription": "error waiting for the design component to become ready",
       "suggestedRemediation": [
-        "Check the component's status and events in the cluster, or retry without wait to deploy without waiting for readiness"
+        "Check the component's status and events in the cluster, or retry without wait to deploy without waiting for readiness",
+        "For a custom resource definition, run `kubectl describe crd` and check that its names are accepted. Meshery always waits until the cluster serves its kind, so deploy the design again once it does."
       ]
     },
     {
@@ -8358,12 +8361,188 @@
     },
     {
       "code": "meshery-server-1538",
-      "moniker": "ErrProviderUnreachableCode",
+      "moniker": "ErrExportModelEntityTypeCode",
       "component": {
         "name": "meshery-server",
         "type": "component"
       },
       "numericCode": "1538",
+      "severity": "alert",
+      "shortDescription": "Failed to export model due to an unexpected registry entity type",
+      "longDescription": "Unexpected entity value type returned by registry",
+      "probableCause": [
+        "The registry returned an unexpected entity type for the requested model."
+      ],
+      "suggestedRemediation": [
+        "Check the Meshery server logs and verify the model record in the registry datastore."
+      ]
+    },
+    {
+      "code": "meshery-server-1539",
+      "moniker": "ErrConnectionKindConflictCode",
+      "component": {
+        "name": "meshery-server",
+        "type": "component"
+      },
+      "numericCode": "1539",
+      "severity": "alert",
+      "shortDescription": "A connection cannot be saved under the ID of a connection of another kind",
+      "probableCause": [
+        "The connection ID is already used by a connection of another kind"
+      ],
+      "suggestedRemediation": [
+        "Register the connection under a new ID, or delete the existing connection first"
+      ]
+    },
+    {
+      "code": "meshery-server-1540",
+      "moniker": "ErrUnsupportedDescribeKindCode",
+      "component": {
+        "name": "meshery-server",
+        "type": "component"
+      },
+      "numericCode": "1540",
+      "severity": "alert",
+      "shortDescription": "Unsupported resource kind for Meshery's describe",
+      "longDescription": "Meshery's describe query only supports built-in Kubernetes kinds",
+      "probableCause": [
+        "The kind is a custom resource or another kind that Meshery has no describer for."
+      ],
+      "suggestedRemediation": [
+        "Describe a built-in Kubernetes kind such as Pod, Deployment or Service. For a custom resource, run kubectl describe directly."
+      ]
+    },
+    {
+      "code": "meshery-server-1541",
+      "moniker": "ErrInvalidPagingParamCode",
+      "component": {
+        "name": "meshery-server",
+        "type": "component"
+      },
+      "numericCode": "1541",
+      "severity": "alert",
+      "shortDescription": "Invalid paging query parameter",
+      "probableCause": [
+        "The value is not a base-10 integer"
+      ],
+      "suggestedRemediation": [
+        "Omit the parameter to use its default, or pass a non-negative whole number"
+      ]
+    },
+    {
+      "code": "meshery-server-1542",
+      "moniker": "ErrInvalidComponentIDCode",
+      "component": {
+        "name": "meshery-server",
+        "type": "component"
+      },
+      "numericCode": "1542",
+      "severity": "alert",
+      "shortDescription": "A design contains nil component entries or components with missing or duplicate identifiers",
+      "probableCause": [
+        "The design contains a nil component entry, was hand-edited without component ids, or had a component block copied without assigning a fresh UUID"
+      ],
+      "suggestedRemediation": [
+        "Remove any nil component entries, ensure every component in the design has a unique non-empty id, and try again"
+      ]
+    },
+    {
+      "code": "meshery-server-1543",
+      "moniker": "ErrWorkspaceEnvironmentMappingIndexCode",
+      "component": {
+        "name": "meshery-server",
+        "type": "component"
+      },
+      "numericCode": "1543",
+      "severity": "alert",
+      "shortDescription": "Meshery Server could not index workspace environment mappings",
+      "probableCause": [
+        "The database is read-only, locked by another process or not reachable"
+      ],
+      "suggestedRemediation": [
+        "Make sure Meshery Server can write to its database, then restart Meshery Server"
+      ]
+    },
+    {
+      "code": "meshery-server-1544",
+      "moniker": "ErrTelemetryPrometheusQueryCode",
+      "component": {
+        "name": "meshery-server",
+        "type": "component"
+      },
+      "numericCode": "1544",
+      "severity": "alert",
+      "shortDescription": "Prometheus rejected the query",
+      "longDescription": "Prometheus rejected the query",
+      "probableCause": [
+        "The PromQL expression is invalid.",
+        "Prometheus cannot run the query for the requested time range and step."
+      ],
+      "suggestedRemediation": [
+        "Correct the query, time range, or step that the message describes, then retry."
+      ]
+    },
+    {
+      "code": "meshery-server-1545",
+      "moniker": "ErrUnsupportedTargetStatusCode",
+      "component": {
+        "name": "meshery-server",
+        "type": "component"
+      },
+      "numericCode": "1545",
+      "severity": "alert",
+      "shortDescription": "Unsupported target status",
+      "longDescription": "A status change can only ask for ENABLED or DISABLED",
+      "probableCause": [
+        "The request asked for a status that is reported by Meshery, not one that can be set."
+      ],
+      "suggestedRemediation": [
+        "Send targetStatus ENABLED to install or DISABLED to remove."
+      ]
+    },
+    {
+      "code": "meshery-server-1548",
+      "moniker": "ErrTelemetryConnectionNotConnectedCode",
+      "component": {
+        "name": "meshery-server",
+        "type": "component"
+      },
+      "numericCode": "1548",
+      "severity": "alert",
+      "shortDescription": "Connection is not connected",
+      "longDescription": "Telemetry requires a connected connection.",
+      "probableCause": [
+        "The connection has not been connected yet, is disconnected, or is in maintenance."
+      ],
+      "suggestedRemediation": [
+        "Connect the connection from the Connections page, wait for it to reach the connected state, then retry."
+      ]
+    },
+    {
+      "code": "meshery-server-1549",
+      "moniker": "ErrProviderNotFoundCode",
+      "component": {
+        "name": "meshery-server",
+        "type": "component"
+      },
+      "numericCode": "1549",
+      "severity": "alert",
+      "shortDescription": "Failed to retrieve provider from context",
+      "probableCause": [
+        "Provider is not set or is nil in the execution context."
+      ],
+      "suggestedRemediation": [
+        "Ensure a valid provider is attached to the context before running the state machine action."
+      ]
+    },
+    {
+      "code": "meshery-server-1552",
+      "moniker": "ErrProviderUnreachableCode",
+      "component": {
+        "name": "meshery-server",
+        "type": "component"
+      },
+      "numericCode": "1552",
       "severity": "alert",
       "shortDescription": "AI provider endpoint is unreachable",
       "longDescription": "The AI provider endpoint could not be reached or returned an invalid response",
@@ -8375,13 +8554,13 @@
       ]
     },
     {
-      "code": "meshery-server-1539",
+      "code": "meshery-server-1553",
       "moniker": "ErrUnauthorizedCode",
       "component": {
         "name": "meshery-server",
         "type": "component"
       },
-      "numericCode": "1539",
+      "numericCode": "1553",
       "severity": "alert",
       "shortDescription": "AI provider authentication failed",
       "longDescription": "The AI provider rejected the configured credentials",
@@ -8393,13 +8572,13 @@
       ]
     },
     {
-      "code": "meshery-server-1540",
+      "code": "meshery-server-1554",
       "moniker": "ErrRateLimitedCode",
       "component": {
         "name": "meshery-server",
         "type": "component"
       },
-      "numericCode": "1540",
+      "numericCode": "1554",
       "severity": "alert",
       "shortDescription": "AI provider rate limit exceeded",
       "longDescription": "The AI provider returned a rate-limit response",
@@ -8411,13 +8590,13 @@
       ]
     },
     {
-      "code": "meshery-server-1541",
+      "code": "meshery-server-1555",
       "moniker": "ErrInvalidConfigCode",
       "component": {
         "name": "meshery-server",
         "type": "component"
       },
-      "numericCode": "1541",
+      "numericCode": "1555",
       "severity": "alert",
       "shortDescription": "AI provider configuration is invalid",
       "longDescription": "The AI provider configuration or request is invalid",
@@ -8429,13 +8608,13 @@
       ]
     },
     {
-      "code": "meshery-server-1542",
-      "moniker": "ErrProviderNotFoundCode",
+      "code": "meshery-server-1556",
+      "moniker": "ErrAIProviderNotFoundCode",
       "component": {
         "name": "meshery-server",
         "type": "component"
       },
-      "numericCode": "1542",
+      "numericCode": "1556",
       "severity": "alert",
       "shortDescription": "AI provider or model not found",
       "longDescription": "The requested AI provider or model could not be found",
@@ -8447,13 +8626,13 @@
       ]
     },
     {
-      "code": "meshery-server-1543",
+      "code": "meshery-server-1557",
       "moniker": "ErrContextCanceledCode",
       "component": {
         "name": "meshery-server",
         "type": "component"
       },
-      "numericCode": "1543",
+      "numericCode": "1557",
       "severity": "alert",
       "shortDescription": "AI provider request timed out or was canceled",
       "longDescription": "The AI provider request was canceled or exceeded its deadline",

@@ -37,11 +37,15 @@ func NewHTTPClient(provider, baseURL, apiKey string, discoveryTimeout, completio
 		completionTimeout = MaxCompletionTimeout
 	}
 	if client == nil {
-		client = &http.Client{
-			CheckRedirect: func(*http.Request, []*http.Request) error {
-				return errors.New("redirects are not allowed")
-			},
-		}
+		client = &http.Client{}
+	} else {
+		// Copy the supplied client so installing the redirect policy does not
+		// mutate the caller's client, while preserving its transport/settings.
+		copied := *client
+		client = &copied
+	}
+	client.CheckRedirect = func(*http.Request, []*http.Request) error {
+		return errors.New("redirects are not allowed")
 	}
 	return &HTTPClient{
 		provider:          provider,

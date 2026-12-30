@@ -6303,7 +6303,9 @@ func (l *RemoteProvider) GetCredentialByID(token string, credentialID core.Uuid)
 	if err != nil {
 		return nil, http.StatusInternalServerError, ErrUrlParse(err)
 	}
-	cReq, err := http.NewRequest(http.MethodGet, remoteProviderURL.String(), nil)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	cReq, err := http.NewRequestWithContext(ctx, http.MethodGet, remoteProviderURL.String(), nil)
 	if err != nil {
 		return nil, http.StatusInternalServerError, ErrFetch(err, "Credential", http.StatusInternalServerError)
 	}

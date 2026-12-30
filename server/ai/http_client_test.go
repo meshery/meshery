@@ -41,3 +41,26 @@ func TestHTTPClientDoJSONRejectsOversizedOrTrailingJSON(t *testing.T) {
 		})
 	}
 }
+
+func TestHTTPClientBlocksRedirectsForSuppliedClient(t *testing.T) {
+	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = io.WriteString(w, `{"ok":true}`)
+	}))
+	defer target.Close()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, target.URL, http.StatusFound)
+	}))
+	defer srv.Close()
+
+	supplied := srv.Client()
+	client := NewHTTPClient("test", srv.URL, "", 0, 0, supplied)
+	var out struct {
+		OK bool `json:"ok"`
+	}
+	if err := client.DoJSON(t.Context(), http.MethodGet, "/", false, nil, &out); err == nil {
+		t.Fatal("expected redirect to be blocked for supplied client")
+	}
+	if supplied.CheckRedirect != nil {
+		t.Fatal("supplied client must not be mutated")
+	}
+}

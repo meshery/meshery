@@ -21,6 +21,8 @@ type aiTestProvider struct {
 	conns        []*connections.Connection
 	creds        map[uuid.UUID]*models.Credential
 	pages        map[int]*connections.ConnectionPage
+	requests     int
+	pageFn       func(request, page int) (*connections.ConnectionPage, error)
 }
 
 func (p *aiTestProvider) GetProviderType() models.ProviderType {
@@ -31,6 +33,10 @@ func (p *aiTestProvider) GetProviderType() models.ProviderType {
 }
 
 func (p *aiTestProvider) GetConnections(_ *http.Request, _ string, page, pageSize int, _, _, _ string, _ []string, _, _ []string, _ string) (*connections.ConnectionPage, error) {
+	p.requests++
+	if p.pageFn != nil {
+		return p.pageFn(p.requests, page)
+	}
 	if p.pages != nil {
 		if result, ok := p.pages[page]; ok {
 			return result, nil
@@ -102,16 +108,25 @@ func TestAIModelsRouteDisablesClientCaching(t *testing.T) {
 	}
 }
 
-func TestGetAllAIConnectionsRejectsRepeatedPage(t *testing.T) {
-	firstID := uuid.Must(uuid.NewV4())
-	secondID := uuid.Must(uuid.NewV4())
-	repeated := []*connections.Connection{
-		{ID: firstID, Kind: aiConnectionKind, ConnectionType: aiConnectionType, SubType: "ollama", Status: connections.CONNECTED},
-		{ID: secondID, Kind: aiConnectionKind, ConnectionType: aiConnectionType, SubType: "openai", Status: connections.CONNECTED},
+func makeAIConnections(n int) []*connections.Connection {
+	conns := make([]*connections.Connection, n)
+	for i := range conns {
+		conns[i] = &connections.Connection{
+			ID:             uuid.Must(uuid.NewV4()),
+			Kind:           aiConnectionKind,
+			ConnectionType: aiConnectionType,
+			SubType:        "ollama",
+			Status:         connections.CONNECTED,
+		}
 	}
+	return conns
+}
+
+func TestGetAllAIConnectionsRejectsRepeatedPage(t *testing.T) {
+	page := makeAIConnections(100)
 	p := &aiTestProvider{pages: map[int]*connections.ConnectionPage{
-		0: {Connections: repeated, TotalCount: 100},
-		1: {Connections: repeated, TotalCount: 100},
+		0: {Connections: page, TotalCount: 200},
+		1: {Connections: page, TotalCount: 200},
 	}}
 
 	req := httptest.NewRequest(http.MethodGet, "/api/ai/models", nil)
@@ -119,32 +134,74 @@ func TestGetAllAIConnectionsRejectsRepeatedPage(t *testing.T) {
 	if err == nil {
 		t.Fatal("expected repeated AI connection page to fail")
 	}
+	if p.requests != 2 {
+		t.Fatalf("expected repeated page to be reached on request 2, got %d requests", p.requests)
+	}
 }
 
 func TestGetAllAIConnectionsRejectsCyclicPages(t *testing.T) {
-	ids := make([]uuid.UUID, 6)
-	pages := make(map[int]*connections.ConnectionPage)
-	for i := range ids {
-		ids[i] = uuid.Must(uuid.NewV4())
-	}
-	for i := range 3 {
-		start := i
-		if i == 2 {
-			start = 0
-		}
-		pages[i] = &connections.ConnectionPage{
-			Connections: []*connections.Connection{
-				{ID: ids[start*2], Kind: aiConnectionKind, ConnectionType: aiConnectionType},
-				{ID: ids[start*2+1], Kind: aiConnectionKind, ConnectionType: aiConnectionType},
-			},
-			TotalCount: 6,
-		}
-	}
+	first := makeAIConnections(100)
+	second := makeAIConnections(100)
+	p := &aiTestProvider{pages: map[int]*connections.ConnectionPage{
+		0: {Connections: first, TotalCount: 300},
+		1: {Connections: second, TotalCount: 300},
+		2: {Connections: first, TotalCount: 300},
+	}}
 
 	req := httptest.NewRequest(http.MethodGet, "/api/ai/models", nil)
-	_, err := getAllAIConnections(req, &aiTestProvider{pages: pages}, uuid.Must(uuid.NewV4()).String())
+	_, err := getAllAIConnections(req, p, uuid.Must(uuid.NewV4()).String())
 	if err == nil {
 		t.Fatal("expected cyclic AI connection pages to fail")
+	}
+	if p.requests != 3 {
+		t.Fatalf("expected cycle to be reached on request 3, got %d requests", p.requests)
+	}
+}
+
+func TestGetAllAIConnectionsRetriesWhenTotalChanges(t *testing.T) {
+	first := makeAIConnections(100)
+	second := makeAIConnections(100)
+	p := &aiTestProvider{pageFn: func(request, page int) (*connections.ConnectionPage, error) {
+		switch request {
+		case 1:
+			return &connections.ConnectionPage{Connections: first, TotalCount: 200}, nil
+		case 2:
+			// Total changed mid-pagination (concurrent insert).
+			return &connections.ConnectionPage{Connections: second, TotalCount: 201}, nil
+		case 3:
+			return &connections.ConnectionPage{Connections: first, TotalCount: 200}, nil
+		default:
+			return &connections.ConnectionPage{Connections: second, TotalCount: 200}, nil
+		}
+	}}
+
+	req := httptest.NewRequest(http.MethodGet, "/api/ai/models", nil)
+	all, err := getAllAIConnections(req, p, uuid.Must(uuid.NewV4()).String())
+	if err != nil {
+		t.Fatalf("expected retry after total change to succeed, got %v", err)
+	}
+	if len(all) != 200 {
+		t.Fatalf("expected 200 connections after retry, got %d", len(all))
+	}
+}
+
+func TestResolveAICredentialSecretPrefersAPIKey(t *testing.T) {
+	tests := []struct {
+		name   string
+		secret map[string]interface{}
+		want   string
+	}{
+		{name: "apiKey wins over stale secret", secret: map[string]interface{}{"apiKey": "new-key", "secret": "old-key"}, want: "new-key"},
+		{name: "legacy secret only", secret: map[string]interface{}{"secret": "old-key"}, want: "old-key"},
+		{name: "nested apiKey wins", secret: map[string]interface{}{"secret": map[string]interface{}{"apiKey": "new-key", "secret": "old-key"}}, want: "new-key"},
+		{name: "empty", secret: map[string]interface{}{}, want: ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := resolveAICredentialSecret(tt.secret); got != tt.want {
+				t.Fatalf("resolveAICredentialSecret() = %q, want %q", got, tt.want)
+			}
+		})
 	}
 }
 
