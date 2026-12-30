@@ -163,6 +163,8 @@ func TestInitConfigCompletionCommand(t *testing.T) {
 			origDefaultConfigPath := utils.DefaultConfigPath
 			origCfgFile := cfgFile
 			origUtilsCfgFile := utils.CfgFile
+			origConfigPath := utils.ConfigPath
+			origKubeConfig := utils.KubeConfig
 			origLog := utils.Log
 
 			t.Cleanup(func() {
@@ -172,6 +174,8 @@ func TestInitConfigCompletionCommand(t *testing.T) {
 				utils.DefaultConfigPath = origDefaultConfigPath
 				cfgFile = origCfgFile
 				utils.CfgFile = origUtilsCfgFile
+				utils.ConfigPath = origConfigPath
+				utils.KubeConfig = origKubeConfig
 				utils.Log = origLog
 			})
 
