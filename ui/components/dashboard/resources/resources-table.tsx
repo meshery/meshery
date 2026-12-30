@@ -235,19 +235,18 @@ const ResourcesTableInner = (props: ResourcesTableProps) => {
     updateProgress,
   ]);
 
-  // Keyed by label: several columns can read the same field, so `name` is not unique.
-  const [columnVisibility, setColumnVisibility] = useState(() => {
-    let showCols = updateVisibleColumns(tableConfig.colViews, width);
-    // Initialize column visibility based on the original columns' visibility
-    const initialVisibility = {};
-    tableConfig.columns.forEach((col) => {
-      initialVisibility[col.label] = showCols[col.name] ?? true;
-    });
-    return initialVisibility;
-  });
+  // `name` alone is not unique: several columns can read the same field.
+  const columnKey = (col) => `${col.name}:${col.label}`;
+  const showCols = updateVisibleColumns(tableConfig.colViews, width);
+  const defaultVisibility = Object.fromEntries(
+    tableConfig.columns.map((col) => [columnKey(col), showCols[col.name] ?? true]),
+  );
+  const [storedVisibility, setColumnVisibility] = useState(defaultVisibility);
+  // The defaults cover columns that were added after the first render.
+  const columnVisibility = { ...defaultVisibility, ...storedVisibility };
   const tableCols = tableConfig.columns.map((col) => ({
     ...col,
-    options: { ...col.options, display: columnVisibility[col.label] },
+    options: { ...col.options, display: columnVisibility[columnKey(col)] },
   }));
   const appendNameToQuery = (name) => {
     const currentQuery = { ...router.query, resourceName: name };
@@ -380,7 +379,7 @@ const ResourcesTableInner = (props: ResourcesTableProps) => {
                   />
                   <CustomColumnVisibilityControl
                     id="ref"
-                    columns={tableConfig.columns.map(({ label }) => ({ name: label, label }))}
+                    columns={tableConfig.columns.map((col) => ({ ...col, name: columnKey(col) }))}
                     customToolsProps={{ columnVisibility, setColumnVisibility }}
                   />
                 </div>
