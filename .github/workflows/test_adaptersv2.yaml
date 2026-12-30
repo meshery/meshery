@@ -195,13 +195,27 @@ jobs:
           path="$1"
           shift
           header_file="$(mktemp)"
-          trap 'rm -f "$header_file"' EXIT
+          body_file="$(mktemp)"
+          trap 'rm -f "$header_file" "$body_file"' EXIT
           chmod 600 "$header_file"
           jq -r '"Cookie: token=\(.token // "");" +
             " meshery-provider=\(.["meshery-provider"] // "")"' \
             "$HOME/.meshery/auth.json" > "$header_file"
-          curl -sS --fail-with-body --connect-timeout 10 --max-time 600 \
-            -H @"$header_file" "$@" "${MESHERY_ENDPOINT}${path}"
+          # Any non-2xx answer fails, 3xx included: an expired session is
+          # redirected to the provider login with a 302.
+          code="$(curl -sS --connect-timeout 10 \
+            --max-time "${MESHERY_API_MAX_TIME:-600}" -o "$body_file" \
+            -w '%{http_code}' -H @"$header_file" "$@" \
+            "${MESHERY_ENDPOINT}${path}")"
+          cat "$body_file"
+          case "$code" in
+            2??) ;;
+            *)
+              echo >&2
+              echo "::error::${path%%\?*} returned HTTP $code" >&2
+              exit 22
+              ;;
+          esac
           EOF
           chmod 700 "$api"
 
@@ -267,7 +281,13 @@ jobs:
           status=""
           deadline=$((SECONDS + 180))
           while [ "$SECONDS" -lt "$deadline" ]; do
-            if conn="$("$api" "$conn_path")"; then
+            # Cap each request at the time left before the deadline.
+            remaining=$((deadline - SECONDS))
+            if [ "$remaining" -lt 1 ]; then
+              break
+            fi
+            if conn="$(MESHERY_API_MAX_TIME="$remaining" \
+              "$api" "$conn_path")"; then
               status="$(jq -r '.status // "" | ascii_downcase' <<< "$conn")"
               echo "connection status: ${status:-<empty>}"
               if [ "$status" = "connected" ]; then
@@ -298,7 +318,7 @@ jobs:
           payload="$RUNNER_TEMP/deploy-payload.json"
           jq -n --rawfile pf "./$PATTERNFILE" '{patternFile: $pf}' > "$payload"
           "$RUNNER_TEMP/meshery-api" \
-            "/api/pattern/deploy?contexts=$MESHERY_K8S_CONTEXT_ID" \
+            "/api/pattern/deploy?contexts=$MESHERY_K8S_CONTEXT_ID&verify=true" \
             -H 'Content-Type: application/json' --data-binary @"$payload"
           echo
 
@@ -313,7 +333,7 @@ jobs:
           payload="$RUNNER_TEMP/deploy-payload.json"
           jq -n --rawfile pf "./$PATTERNFILE" '{patternFile: $pf}' > "$payload"
           "$RUNNER_TEMP/meshery-api" \
-            "/api/pattern/deploy?contexts=$MESHERY_K8S_CONTEXT_ID" \
+            "/api/pattern/deploy?contexts=$MESHERY_K8S_CONTEXT_ID&verify=true" \
             -H 'Content-Type: application/json' --data-binary @"$payload"
           echo
       - name: Check adapter logs
