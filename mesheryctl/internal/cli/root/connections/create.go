@@ -455,6 +455,20 @@ func setContext(configFile string, kctx kubeconfigContext) (string, error) {
 // response that registers or connects some context without an error for the
 // chosen name counts as imported.
 func errContextNotImported(response saveK8sContextResponse, cname string) error {
+	// An entry for the chosen name decides first, whichever list it is in: a
+	// server from before selectedContexts imports every context, so another
+	// context's success must not hide the chosen one's failure.
+	for _, list := range [][]registeredK8sContext{response.ErroredContexts, response.IgnoredContexts} {
+		for _, ctx := range list {
+			if ctx.Name != cname {
+				continue
+			}
+			if ctx.ImportError == "" {
+				return fmt.Errorf("context %q was not imported", cname)
+			}
+			return fmt.Errorf("context %q was not imported: %s", cname, ctx.ImportError)
+		}
+	}
 	for _, ctx := range append(append([]registeredK8sContext{}, response.RegisteredContexts...), response.ConnectedContexts...) {
 		if ctx.Name == cname && ctx.ImportError != "" {
 			return fmt.Errorf("context %q was not imported: %s", cname, ctx.ImportError)

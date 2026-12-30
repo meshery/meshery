@@ -109,6 +109,11 @@ func TestSetContextFailsWhenNothingIsImported(t *testing.T) {
 			wantErr:  `context "minikube" was not imported: Failed to refresh Kubernetes context`,
 		},
 		{
+			name:     "chosen context failed while another one registered",
+			response: `{"registeredContexts":[{"name":"prod","connectionId":"conn-2"}],"connectedContexts":[],"ignoredContexts":[],"erroredContexts":[{"name":"minikube","error":"cluster unreachable"}]}`,
+			wantErr:  `context "minikube" was not imported: cluster unreachable`,
+		},
+		{
 			name:     "answer that cannot be read",
 			response: `not json`,
 			wantErr:  `unable to read the server's answer for context "minikube"`,
