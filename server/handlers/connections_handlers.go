@@ -67,9 +67,7 @@ func (h *Handler) ProcessConnectionRegistration(w http.ResponseWriter, req *http
 		writeMeshkitError(w, ErrRetrieveUserToken(err), http.StatusInternalServerError)
 		return
 	}
-	err = json.NewDecoder(req.Body).Decode(&registrationEvent)
-	if err != nil {
-		writeMeshkitError(w, models.ErrUnmarshal(err, "connection registration payload"), http.StatusBadRequest)
+	if !h.decodeConnectionJSON(w, req, &registrationEvent, "connection registration payload") {
 		return
 	}
 
@@ -255,11 +253,7 @@ func registrationEventToConnectionPayload(event *connectionv1beta3.ConnectionReg
 // deprecation note in ProcessConnectionRegistration.
 func (h *Handler) handleProcessTermination(w http.ResponseWriter, req *http.Request) {
 	body := make(map[string]string, 0)
-	err := json.NewDecoder(req.Body).Decode(&body)
-	if err != nil {
-		_err := models.ErrUnmarshal(err, "request body")
-		h.log.Error(_err)
-		writeMeshkitError(w, _err, http.StatusBadRequest)
+	if !h.decodeConnectionJSON(w, req, &body, "request body") {
 		return
 	}
 	smInstancetracker := h.ConnectionToStateMachineInstanceTracker
@@ -353,9 +347,10 @@ func (h *Handler) handleRegistrationInitEvent(w http.ResponseWriter, event *conn
 	}
 }
 
-// maxConnectionPayloadSize caps the request bodies of the connection and
-// controllers configuration write endpoints at 4 MiB, matching the other JSON
-// payload handlers in this package.
+// maxConnectionPayloadSize caps the request bodies of the connection write,
+// registration (including its legacy cancel path), and controllers
+// configuration write endpoints at 4 MiB, matching the other JSON payload
+// handlers in this package.
 const maxConnectionPayloadSize = 4 << 20 // 4 MiB
 
 // readConnectionPayload reads a connection write body. On failure it writes the
@@ -376,6 +371,39 @@ func (h *Handler) readConnectionPayload(w http.ResponseWriter, req *http.Request
 		return nil, false
 	}
 	return bd, true
+}
+
+// decodeConnectionJSON decodes one JSON value from a connection request body
+// capped at maxConnectionPayloadSize. On failure it writes the error response
+// (413 when the body is over the cap, 400 for any other read or decode error)
+// and returns false. what names the payload in the decode error message.
+func (h *Handler) decodeConnectionJSON(w http.ResponseWriter, req *http.Request, v any, what string) bool {
+	body := http.MaxBytesReader(w, req.Body, maxConnectionPayloadSize)
+	err := decodeBoundedRegistryBody(body, v)
+	if err == nil {
+		return true
+	}
+	var tooLarge *http.MaxBytesError
+	if !stderrors.As(err, &tooLarge) {
+		// The decode failed before the cap was reached (a type mismatch or a
+		// syntax error near the start of the body). Drain the rest so an
+		// oversized body is still answered with 413; a malformed body within
+		// the cap keeps its decode error and a 400.
+		if _, drainErr := io.Copy(io.Discard, body); stderrors.As(drainErr, &tooLarge) {
+			err = drainErr
+		}
+	}
+	status := http.StatusBadRequest
+	respErr := models.ErrUnmarshal(err, what)
+	if tooLarge != nil {
+		status = http.StatusRequestEntityTooLarge
+		respErr = ErrRequestBody(err)
+	}
+	if h.log != nil {
+		h.log.Error(respErr)
+	}
+	writeMeshkitError(w, respErr, status)
+	return false
 }
 
 func (h *Handler) SaveConnection(w http.ResponseWriter, req *http.Request, _ *models.Preference, user *models.User, provider models.Provider) {
