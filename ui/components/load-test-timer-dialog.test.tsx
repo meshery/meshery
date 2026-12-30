@@ -50,6 +50,25 @@ describe('LoadTestTimerDialog', () => {
     expect(screen.getByTestId('time-typography')).toHaveTextContent('4');
   });
 
+  it('keeps the right time when a background tab slows the ticks down', () => {
+    render(<LoadTestTimerDialog open={true} t="30s" />);
+    // A background tab can run one tick where ten seconds have passed.
+    act(() => {
+      vi.setSystemTime(Date.now() + 9000);
+      vi.advanceTimersByTime(1000);
+    });
+    expect(screen.getByTestId('time-typography')).toHaveTextContent(/^20$/);
+  });
+
+  it('catches up when the tab becomes visible again', () => {
+    render(<LoadTestTimerDialog open={true} t="30s" />);
+    act(() => {
+      vi.setSystemTime(Date.now() + 12000);
+      document.dispatchEvent(new Event('visibilitychange'));
+    });
+    expect(screen.getByTestId('time-typography')).toHaveTextContent(/^18$/);
+  });
+
   it('stays open at zero, because the run can outlast its duration', () => {
     render(<LoadTestTimerDialog open={true} t="2s" />);
     act(() => {

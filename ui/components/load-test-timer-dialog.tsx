@@ -37,32 +37,34 @@ const LoadTestTimerDialog = ({ onClose, t, open }: LoadTestTimerDialogProps) => 
     setDur(parseDuration(t));
   }, [t]);
 
+  // Count down to a fixed end time and read the clock on each tick. Browsers
+  // slow timers in background tabs, so counting ticks would fall behind.
   useEffect(() => {
     if (!open) {
       setTimeLeft(0);
-      return;
-    }
-
-    setTimeLeft(dur);
-  }, [dur, open]);
-
-  useEffect(() => {
-    if (!open || dur <= 0) {
       return undefined;
     }
 
-    const interval = setInterval(() => {
-      setTimeLeft((prev) => {
-        if (prev <= 1) {
-          clearInterval(interval);
-          return 0;
-        }
+    setTimeLeft(dur);
+    if (dur <= 0) {
+      return undefined;
+    }
 
-        return prev - 1;
-      });
-    }, 1000);
+    const endsAt = Date.now() + dur * 1000;
+    const update = () => {
+      const left = Math.max(0, Math.ceil((endsAt - Date.now()) / 1000));
+      setTimeLeft(left);
+      if (left === 0) {
+        clearInterval(interval);
+      }
+    };
+    const interval = setInterval(update, 1000);
+    document.addEventListener('visibilitychange', update);
 
-    return () => clearInterval(interval);
+    return () => {
+      clearInterval(interval);
+      document.removeEventListener('visibilitychange', update);
+    };
   }, [dur, open]);
 
   const formatTime = (seconds) => {
