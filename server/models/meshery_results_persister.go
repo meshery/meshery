@@ -2,12 +2,16 @@ package models
 
 import (
 	"encoding/json"
+	"strings"
 	"time"
 
 	"github.com/meshery/meshkit/database"
 	"github.com/meshery/meshkit/logger"
 	"github.com/meshery/schemas/models/core"
+	"gorm.io/gorm"
 )
+
+const defaultOrderTestStartTimeDesc = "test_start_time desc"
 
 type MesheryResultsPersister struct {
 	DB *database.Handler
@@ -35,37 +39,34 @@ type localMesheryResultDBRepresentation struct {
 	PerformanceProfileInfo PerformanceProfile `json:"-" gorm:"constraint:OnDelete:SET NULL;foreignKey:PerformanceProfile"`
 }
 
-func (mrp *MesheryResultsPersister) GetResults(page, pageSize uint64, profileID string, log logger.Handler) ([]byte, error) {
-	var res []*localMesheryResultDBRepresentation
-	var count int64
-	query := mrp.DB.Where("performance_profile = ?", profileID)
-
-	err := query.Table("meshery_results").Count(&count).Error
-	if err != nil {
-		return nil, err
-	}
-	err = Paginate(uint(page), uint(pageSize))(query).Find(&res).Error
-
-	resultPage := &MesheryResultPage{
-		Page:       page,
-		PageSize:   pageSize,
-		TotalCount: int(count),
-		Results:    convertLocalRepresentationSliceToMesheryResultSlice(res, log),
-	}
-
-	return marshalMesheryResultsPage(resultPage), err
+func (mrp *MesheryResultsPersister) GetResults(page, pageSize uint64, search, order, profileID string, log logger.Handler) ([]byte, error) {
+	query := mrp.DB.Table("meshery_results").Where("performance_profile = ?", profileID)
+	return mrp.fetchResultsPage(query, page, pageSize, search, order, log)
 }
 
-func (mrp *MesheryResultsPersister) GetAllResults(page, pageSize uint64, log logger.Handler) ([]byte, error) {
+func (mrp *MesheryResultsPersister) GetAllResults(page, pageSize uint64, search, order string, log logger.Handler) ([]byte, error) {
+	query := mrp.DB.Table("meshery_results")
+	return mrp.fetchResultsPage(query, page, pageSize, search, order, log)
+}
+
+func (mrp *MesheryResultsPersister) fetchResultsPage(query *gorm.DB, page, pageSize uint64, search, order string, log logger.Handler) ([]byte, error) {
+	order = SanitizeOrderInput(order, []string{"test_start_time", "name", "mesh"})
+	if order == "" {
+		order = defaultOrderTestStartTimeDesc
+	}
+
 	var res []*localMesheryResultDBRepresentation
 	var count int64
-	query := mrp.DB.Table("meshery_results")
+	if search = strings.TrimSpace(search); search != "" {
+		like := "%" + strings.ToLower(search) + "%"
+		query = query.Where("(lower(name) LIKE ? OR lower(mesh) LIKE ?)", like, like)
+	}
 
 	err := query.Count(&count).Error
 	if err != nil {
 		return nil, err
 	}
-	err = Paginate(uint(page), uint(pageSize))(query).Find(&res).Error
+	err = Paginate(uint(page), uint(pageSize))(query.Order(order)).Find(&res).Error
 
 	resultPage := &MesheryResultPage{
 		Page:       page,

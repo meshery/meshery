@@ -418,4 +418,32 @@ describe('PerformanceResults', () => {
     fireEvent.click(nodeDetailsButton);
     expect(screen.getByTestId('generic-modal-ResultNodeDetails')).toBeInTheDocument();
   });
+
+  it('keeps search and sort enabled, ignores null activeColumn, and resets page when changing rows per page', () => {
+    render(<MesheryResults endpoint="/api/user/performance/profiles/profile-1/results" />);
+    expect(tableProps.current.options.search).toBe(true);
+    expect(tableProps.current.options.sort).toBe(true);
+
+    act(() => tableProps.current.options.onTableChange('changePage', { page: 2, activeColumn: null }));
+    expect(lastQueryArgs()).toMatchObject({ page: '2', order: '' });
+
+    act(() =>
+      tableProps.current.options.onTableChange('sort', {
+        activeColumn: null,
+        announceText: 'Name : ascending',
+      }),
+    );
+    expect(lastQueryArgs()).toMatchObject({ order: '' });
+
+    act(() =>
+      tableProps.current.options.onTableChange('changeRowsPerPage', {
+        rowsPerPage: 20,
+        activeColumn: null,
+      }),
+    );
+    expect(lastQueryArgs()).toMatchObject({ page: '0', pagesize: '20' });
+
+    act(() => tableProps.current.options.onTableChange('sort', { activeColumn: 0 }));
+    expect(lastQueryArgs()).toMatchObject({ order: 'name desc' });
+  });
 });
