@@ -610,7 +610,7 @@ func TestCompleteStoredConnection(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got, columns := completeStoredConnection(tt.stored, tt.incoming)
+			got, columns := completeStoredConnection(tt.stored, tt.incoming, false)
 			if !reflect.DeepEqual(columns, tt.wantColumns) {
 				t.Fatalf("columns = %v, want %v", columns, tt.wantColumns)
 			}

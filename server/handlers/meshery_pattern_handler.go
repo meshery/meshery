@@ -361,7 +361,14 @@ func (h *Handler) handleProviderPatternGetError(rw http.ResponseWriter, eventBui
 	}
 
 	if errorParsingToMeshkitError == nil {
-		rw.WriteHeader(http.StatusBadRequest)
+		// A remote provider's status rides on err (a design it reports missing
+		// is a 404); answer with it, and with 400 when err carries none. A 429
+		// must carry Retry-After, as writeMeshkitError sets on the other branch.
+		status := httputil.StatusForProviderError(err, http.StatusBadRequest)
+		if status == http.StatusTooManyRequests {
+			forwardProviderRetryAfter(rw, err)
+		}
+		rw.WriteHeader(status)
 		_, _ = rw.Write(body)
 		if h.log != nil {
 			h.log.Error(&meshkitErr)
@@ -376,7 +383,8 @@ func (h *Handler) handleProviderPatternGetError(rw http.ResponseWriter, eventBui
 		if h.log != nil {
 			h.log.Error(getErr)
 		}
-		writeMeshkitError(rw, getErr, providerStatusOrInternal(err))
+		// ErrGetPattern builds a fresh error, so carry the provider's Retry-After over.
+		writeMeshkitError(rw, httputil.PreserveProviderResponseMetadata(getErr, err), providerStatusOrInternal(err))
 		if eventBuilder != nil {
 			event = eventBuilder.WithSeverity(events.Error).WithMetadata(map[string]interface{}{
 				"error": getErr,
@@ -790,11 +798,7 @@ func (h *Handler) GetMesheryPatternsHandler(
 	_ *models.User,
 	provider models.Provider,
 ) {
-	if provider == nil {
-		if h.log != nil {
-			h.log.Error(ErrNilProvider())
-		}
-		writeMeshkitError(rw, ErrNilProvider(), http.StatusInternalServerError)
+	if !h.requireProvider(rw, provider) {
 		return
 	}
 
@@ -864,11 +868,7 @@ func (h *Handler) GetCatalogMesheryPatternsHandler(
 	_ *models.User,
 	provider models.Provider,
 ) {
-	if provider == nil {
-		if h.log != nil {
-			h.log.Error(ErrNilProvider())
-		}
-		writeMeshkitError(rw, ErrNilProvider(), http.StatusInternalServerError)
+	if !h.requireProvider(rw, provider) {
 		return
 	}
 
@@ -914,11 +914,7 @@ func (h *Handler) DeleteMesheryPatternHandler(
 		writeJSONError(rw, "user unauthorized", http.StatusUnauthorized)
 		return
 	}
-	if provider == nil {
-		if h.log != nil {
-			h.log.Error(ErrNilProvider())
-		}
-		writeMeshkitError(rw, ErrNilProvider(), http.StatusInternalServerError)
+	if !h.requireProvider(rw, provider) {
 		return
 	}
 
@@ -1022,11 +1018,7 @@ func (h *Handler) DownloadMesheryPatternHandler(
 		writeJSONError(rw, "user unauthorized", http.StatusUnauthorized)
 		return
 	}
-	if provider == nil {
-		if h.log != nil {
-			h.log.Error(ErrNilProvider())
-		}
-		writeMeshkitError(rw, ErrNilProvider(), http.StatusInternalServerError)
+	if !h.requireProvider(rw, provider) {
 		return
 	}
 
@@ -1102,7 +1094,8 @@ func (h *Handler) DownloadMesheryPatternHandler(
 		}).WithDescription(fmt.Sprintf("Failed to fetch design file for ID: %s.", patternID)).Build()
 		h.persistAndPublish(provider, token, userID, event)
 
-		writeMeshkitError(rw, ErrGetPattern(err), providerStatusOrInternal(err))
+		// ErrGetPattern builds a fresh error, so carry the provider's Retry-After over.
+		writeMeshkitError(rw, httputil.PreserveProviderResponseMetadata(ErrGetPattern(err), err), providerStatusOrInternal(err))
 		return
 	}
 	pattern := &models.MesheryPattern{}
@@ -1507,11 +1500,7 @@ func (h *Handler) CloneMesheryPatternHandler(
 	user *models.User,
 	provider models.Provider,
 ) {
-	if provider == nil {
-		if h.log != nil {
-			h.log.Error(ErrNilProvider())
-		}
-		writeMeshkitError(rw, ErrNilProvider(), http.StatusInternalServerError)
+	if !h.requireProvider(rw, provider) {
 		return
 	}
 
@@ -1568,7 +1557,10 @@ func (h *Handler) CloneMesheryPatternHandler(
 		}).WithDescription(fmt.Sprintf("Failed to fetch meshery pattern \"%s\" with id: %s.", parsedBody.Name, patternID)).Build()
 		h.persistAndPublish(provider, token, userID, event)
 
-		writeMeshkitError(rw, ErrGetPattern(err), http.StatusNotFound)
+		// Answer with the provider's status (403, 429 with its Retry-After, 5xx)
+		// when it reported one. The local provider reports none for a missing
+		// design, so 404 stays the fallback.
+		writeMeshkitError(rw, httputil.PreserveProviderResponseMetadata(ErrGetPattern(err), err), httputil.StatusForProviderError(err, http.StatusNotFound))
 		return
 	}
 
@@ -1677,11 +1669,7 @@ func (h *Handler) PublishCatalogPatternHandler(
 		writeJSONError(rw, "user unauthorized", http.StatusUnauthorized)
 		return
 	}
-	if provider == nil {
-		if h.log != nil {
-			h.log.Error(ErrNilProvider())
-		}
-		writeMeshkitError(rw, ErrNilProvider(), http.StatusInternalServerError)
+	if !h.requireProvider(rw, provider) {
 		return
 	}
 
@@ -1784,11 +1772,7 @@ func (h *Handler) UnPublishCatalogPatternHandler(
 		writeJSONError(rw, "user unauthorized", http.StatusUnauthorized)
 		return
 	}
-	if provider == nil {
-		if h.log != nil {
-			h.log.Error(ErrNilProvider())
-		}
-		writeMeshkitError(rw, ErrNilProvider(), http.StatusInternalServerError)
+	if !h.requireProvider(rw, provider) {
 		return
 	}
 
@@ -1895,11 +1879,7 @@ func (h *Handler) DeleteMultiMesheryPatternsHandler(
 		writeJSONError(rw, "user unauthorized", http.StatusUnauthorized)
 		return
 	}
-	if provider == nil {
-		if h != nil && h.log != nil {
-			h.log.Error(ErrNilProvider())
-		}
-		writeMeshkitError(rw, ErrNilProvider(), http.StatusInternalServerError)
+	if !h.requireProvider(rw, provider) {
 		return
 	}
 
@@ -2004,11 +1984,7 @@ func (h *Handler) GetMesheryPatternHandler(
 		writeJSONError(rw, "user unauthorized", http.StatusUnauthorized)
 		return
 	}
-	if provider == nil {
-		if h.log != nil {
-			h.log.Error(ErrNilProvider())
-		}
-		writeMeshkitError(rw, ErrNilProvider(), http.StatusInternalServerError)
+	if !h.requireProvider(rw, provider) {
 		return
 	}
 
@@ -2228,11 +2204,7 @@ func (h *Handler) handlePatternUpdate(
 		writeJSONError(rw, "user unauthorized", http.StatusUnauthorized)
 		return
 	}
-	if provider == nil {
-		if h.log != nil {
-			h.log.Error(ErrNilProvider())
-		}
-		writeMeshkitError(rw, ErrNilProvider(), http.StatusInternalServerError)
+	if !h.requireProvider(rw, provider) {
 		return
 	}
 
@@ -2337,7 +2309,12 @@ func (h *Handler) handlePatternUpdate(
 		return
 	}
 
-	eventBuilder = eventBuilder.WithSeverity(events.Informational).ActedUpon(*mesheryPattern.ID)
+	// Remote providers return the saved design without setting mesheryPattern.ID.
+	savedID, ok := extractSavedDesignID(resp, mesheryPattern)
+	if !ok {
+		savedID = userID
+	}
+	eventBuilder = eventBuilder.WithSeverity(events.Informational).ActedUpon(savedID)
 
 	h.formatPatternOutput(rw, resp, format, sourcetype, eventBuilder, parsedBody.URL, models.Update)
 	event := eventBuilder.Build()
@@ -2480,11 +2457,7 @@ func (h *Handler) GetMesheryPatternSourceHandler(
 		writeJSONError(rw, "user unauthorized", http.StatusUnauthorized)
 		return
 	}
-	if provider == nil {
-		if h.log != nil {
-			h.log.Error(ErrNilProvider())
-		}
-		writeMeshkitError(rw, ErrNilProvider(), http.StatusInternalServerError)
+	if !h.requireProvider(rw, provider) {
 		return
 	}
 

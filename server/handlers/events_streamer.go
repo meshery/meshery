@@ -3,6 +3,7 @@ package handlers
 import (
 	"context"
 	"encoding/json"
+	stderrors "errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -57,8 +58,7 @@ func (h *Handler) GetAllEvents(w http.ResponseWriter, req *http.Request, prefObj
 		writeJSONError(w, "user unauthorized", http.StatusUnauthorized)
 		return
 	}
-	if isNilProvider(provider) {
-		writeJSONError(w, "provider not initialized", http.StatusInternalServerError)
+	if !h.requireProvider(w, provider) {
 		return
 	}
 	userID := user.ID
@@ -138,8 +138,7 @@ func (h *Handler) GetEventTypes(w http.ResponseWriter, req *http.Request, prefOb
 		writeJSONError(w, "user unauthorized", http.StatusUnauthorized)
 		return
 	}
-	if provider == nil {
-		writeJSONError(w, "provider not initialized", http.StatusInternalServerError)
+	if !h.requireProvider(w, provider) {
 		return
 	}
 	userID := user.ID
@@ -184,8 +183,7 @@ func isSupportedEventStatus(status string) bool {
 }
 
 func (h *Handler) UpdateEventStatus(w http.ResponseWriter, req *http.Request, prefObj *models.Preference, user *models.User, provider models.Provider) {
-	if provider == nil {
-		writeJSONError(w, "provider not initialized", http.StatusInternalServerError)
+	if !h.requireProvider(w, provider) {
 		return
 	}
 	eventIDParam := mux.Vars(req)["id"]
@@ -241,8 +239,7 @@ func (h *Handler) UpdateEventStatus(w http.ResponseWriter, req *http.Request, pr
 }
 
 func (h *Handler) BulkUpdateEventStatus(w http.ResponseWriter, req *http.Request, prefObj *models.Preference, user *models.User, provider models.Provider) {
-	if provider == nil {
-		writeJSONError(w, "provider not initialized", http.StatusInternalServerError)
+	if !h.requireProvider(w, provider) {
 		return
 	}
 
@@ -288,10 +285,7 @@ func (h *Handler) BulkUpdateEventStatus(w http.ResponseWriter, req *http.Request
 }
 
 func (h *Handler) MarkAllEventsRead(w http.ResponseWriter, req *http.Request, prefObj *models.Preference, user *models.User, provider models.Provider) {
-	if provider == nil {
-		markAllErr := ErrMarkAllRead(fmt.Errorf("provider not initialized"))
-		h.log.Error(markAllErr)
-		writeMeshkitError(w, markAllErr, http.StatusInternalServerError)
+	if !h.requireProvider(w, provider) {
 		return
 	}
 	if user == nil {
@@ -321,8 +315,7 @@ func (h *Handler) MarkAllEventsRead(w http.ResponseWriter, req *http.Request, pr
 }
 
 func (h *Handler) BulkDeleteEvent(w http.ResponseWriter, req *http.Request, prefObj *models.Preference, user *models.User, provider models.Provider) {
-	if provider == nil {
-		writeJSONError(w, "provider not initialized", http.StatusInternalServerError)
+	if !h.requireProvider(w, provider) {
 		return
 	}
 
@@ -361,8 +354,7 @@ func (h *Handler) BulkDeleteEvent(w http.ResponseWriter, req *http.Request, pref
 }
 
 func (h *Handler) DeleteEvent(w http.ResponseWriter, req *http.Request, prefObj *models.Preference, user *models.User, provider models.Provider) {
-	if provider == nil {
-		writeJSONError(w, "provider not initialized", http.StatusInternalServerError)
+	if !h.requireProvider(w, provider) {
 		return
 	}
 	eventIDParam := mux.Vars(req)["id"]
@@ -457,7 +449,10 @@ func (h *Handler) EventStreamHandler(w http.ResponseWriter, req *http.Request, p
 	responseController := http.NewResponseController(w)
 	_ = responseController.SetWriteDeadline(time.Now().Add(eventStreamWriteTimeout))
 	w.WriteHeader(http.StatusOK)
-	flusher.Flush()
+	if err := flushEventStream(responseController, flusher); err != nil {
+		h.log.Error(fmt.Errorf("failed to flush event stream headers: %w", err))
+		return
+	}
 
 	streamCtx, cancelStream := context.WithCancel(req.Context())
 	defer cancelStream()
@@ -484,9 +479,17 @@ func (h *Handler) EventStreamHandler(w http.ResponseWriter, req *http.Request, p
 		h.log.Debug("new adapters channel closed")
 	}()
 	go listenForCoreEvents(streamCtx, h.EventsBuffer, respChan, h.log, p, defaultSubscribeToEventStream)
-	go writeEventStream(streamCtx, w, respChan, h.log, flusher, cancelStream)
+	writerDone := make(chan struct{})
+	go func() {
+		defer close(writerDone)
+		writeEventStream(streamCtx, w, respChan, h.log, flusher, cancelStream)
+	}()
 
 	defer func() {
+		// Wait for writeEventStream to exit before returning so net/http
+		// cannot recycle w while a write or Flush is still in flight.
+		cancelStream()
+		<-writerDone
 		closeAdapterConnections(localMeshAdaptersLock, localMeshAdapters)
 		h.log.Debug("events handler closed")
 	}()
@@ -554,10 +557,18 @@ func writeEventStream(ctx context.Context, w http.ResponseWriter, respChan <-cha
 	// implement it; there writes stay unbounded, as before.
 	responseController := http.NewResponseController(w)
 	for {
+		if ctx.Err() != nil {
+			log.Debug("client disconnected, stopping flusher loop")
+			return
+		}
 		select {
 		case data, ok := <-respChan:
 			if !ok {
 				log.Debug("response channel closed")
+				return
+			}
+			if ctx.Err() != nil {
+				log.Debug("client disconnected, stopping flusher loop")
 				return
 			}
 
@@ -571,15 +582,29 @@ func writeEventStream(ctx context.Context, w http.ResponseWriter, respChan <-cha
 				log.Error(fmt.Errorf("failed to write event stream: %w", err))
 				return
 			}
-			if flusher != nil {
-				flusher.Flush()
-				log.Debug("Flushed the messages on the wire...")
+			if err := flushEventStream(responseController, flusher); err != nil {
+				log.Error(fmt.Errorf("failed to flush event stream: %w", err))
+				return
 			}
+			log.Debug("Flushed the messages on the wire...")
 		case <-ctx.Done():
 			log.Debug("client disconnected, stopping flusher loop")
 			return
 		}
 	}
+}
+
+func flushEventStream(rc *http.ResponseController, flusher http.Flusher) error {
+	if err := rc.Flush(); err != nil {
+		if stderrors.Is(err, http.ErrNotSupported) {
+			if flusher != nil {
+				flusher.Flush()
+			}
+			return nil
+		}
+		return err
+	}
+	return nil
 }
 
 func sendStreamEvent(ctx context.Context, respChan chan<- []byte, data []byte) bool {
@@ -695,8 +720,7 @@ func (h *Handler) ClientEventHandler(w http.ResponseWriter, req *http.Request, p
 		writeJSONError(w, "user unauthorized", http.StatusUnauthorized)
 		return
 	}
-	if provider == nil {
-		writeJSONError(w, "provider not initialized", http.StatusInternalServerError)
+	if !h.requireProvider(w, provider) {
 		return
 	}
 	userID := user.ID

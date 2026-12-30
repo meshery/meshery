@@ -43,6 +43,7 @@ func TestGrafanaTelemetryQueryRangeBatchHandler_IsolatesInvalidUpstreamJSON(t *t
 			ID:       connID,
 			Kind:     "grafana",
 			Name:     "test-grafana",
+			Status:   connections.CONNECTED,
 			Metadata: core.Map{"url": upstream.URL},
 		}, http.StatusOK, nil
 	}
@@ -109,6 +110,7 @@ func TestPrometheusTelemetryQueryRangeBatchHandler_IsolatesInvalidUpstreamJSON(t
 			ID:       connID,
 			Kind:     "prometheus",
 			Name:     "test-prom",
+			Status:   connections.CONNECTED,
 			Metadata: core.Map{"url": upstream.URL},
 		}, http.StatusOK, nil
 	}
@@ -184,6 +186,22 @@ func TestPrometheusTelemetryQueryHandlers_ClassifyUpstreamErrors(t *testing.T) {
 			wantError:  "Prometheus telemetry request failed during datasource query",
 		},
 		{
+			name:       "400 from a gateway without an error type",
+			status:     http.StatusBadRequest,
+			body:       `{"status":"error","error":"bad request"}`,
+			wantStatus: http.StatusBadGateway,
+			wantCode:   ErrTelemetryPrometheusCode,
+			wantError:  "Prometheus telemetry request failed during datasource query",
+		},
+		{
+			name:       "422 from a gateway without an error type",
+			status:     http.StatusUnprocessableEntity,
+			body:       `{"status":"error","error":"unprocessable entity"}`,
+			wantStatus: http.StatusBadGateway,
+			wantCode:   ErrTelemetryPrometheusCode,
+			wantError:  "Prometheus telemetry request failed during datasource query",
+		},
+		{
 			name:       "rejected credential",
 			status:     http.StatusUnauthorized,
 			body:       "Unauthorized",
@@ -216,6 +234,7 @@ func TestPrometheusTelemetryQueryHandlers_ClassifyUpstreamErrors(t *testing.T) {
 					ID:       connID,
 					Kind:     "prometheus",
 					Name:     "test-prom",
+					Status:   connections.CONNECTED,
 					Metadata: core.Map{"url": upstream.URL},
 				}, http.StatusOK, nil
 			}

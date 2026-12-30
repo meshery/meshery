@@ -14,6 +14,7 @@ import (
 	"github.com/gofrs/uuid"
 	"github.com/gorilla/mux"
 	"github.com/meshery/meshery/server/models"
+	"github.com/meshery/meshery/server/models/httputil"
 	"github.com/meshery/meshkit/encoding"
 	"github.com/meshery/meshkit/errors"
 	_events "github.com/meshery/meshkit/models/events"
@@ -1250,6 +1251,60 @@ func TestHandleProviderPatternGetError_NilDependencies_DoesNotPanic(t *testing.T
 			}
 			if !strings.Contains(rec.Body.String(), tc.wantCode) {
 				t.Errorf("expected response to contain %q, got %s", tc.wantCode, rec.Body.String())
+			}
+		})
+	}
+}
+
+// TestHandleProviderPatternGetError_KeepsProviderStatus pins that a design
+// read failure whose body is a MeshKit error is answered with the status the
+// remote provider returned, when the error carries one, and 400 otherwise. A
+// remote 404 was answered 400 here, while the local provider answers 404.
+func TestHandleProviderPatternGetError_KeepsProviderStatus(t *testing.T) {
+	getErr := models.ErrInvalidDesignVersion("bad-design", fmt.Errorf("invalid design"))
+	meshkitBody, err := json.Marshal(getErr)
+	if err != nil {
+		t.Fatalf("marshal error body: %v", err)
+	}
+
+	tests := []struct {
+		name           string
+		err            error
+		wantStatus     int
+		wantRetryAfter string
+	}{
+		{name: "remote not found", err: httputil.WithProviderStatus(getErr, http.StatusNotFound), wantStatus: http.StatusNotFound},
+		{
+			name:           "remote rate limited",
+			err:            httputil.WithProviderRetryAfter(httputil.WithProviderStatus(getErr, http.StatusTooManyRequests), "7"),
+			wantStatus:     http.StatusTooManyRequests,
+			wantRetryAfter: "7",
+		},
+		{
+			name:           "remote rate limited without a delay",
+			err:            httputil.WithProviderStatus(getErr, http.StatusTooManyRequests),
+			wantStatus:     http.StatusTooManyRequests,
+			wantRetryAfter: defaultProviderRetryAfterSeconds,
+		},
+		{name: "remote forbidden", err: httputil.WithProviderStatus(getErr, http.StatusForbidden), wantStatus: http.StatusForbidden},
+		{name: "no provider status", err: getErr, wantStatus: http.StatusBadRequest},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			h := &Handler{}
+			rec := httptest.NewRecorder()
+
+			h.handleProviderPatternGetError(rec, nil, uuid.Must(uuid.NewV4()), meshkitBody, tc.err, nil, "test-token")
+
+			if rec.Code != tc.wantStatus {
+				t.Fatalf("expected status %d, got %d (body: %s)", tc.wantStatus, rec.Code, rec.Body.String())
+			}
+			if rec.Body.String() != string(meshkitBody) {
+				t.Errorf("expected the provider body unchanged, got %s", rec.Body.String())
+			}
+			if got := rec.Header().Get("Retry-After"); got != tc.wantRetryAfter {
+				t.Errorf("Retry-After = %q, want %q", got, tc.wantRetryAfter)
 			}
 		})
 	}

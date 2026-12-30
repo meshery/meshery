@@ -4,9 +4,14 @@ This directory defines a reproducible benchmark specification for
 natural-language intents over Meshery Models, Components, and Relationships
 for [meshery/meshery#20995](https://github.com/meshery/meshery/issues/20995).
 
-**This PR establishes documentation and layout only:** the README, dataset
-schema, version/snapshot policy, and ignore rules. Configuration, data,
-tooling, evaluation, and reports follow as later staged PRs.
+The benchmark lands in stages, in the sequence below. Stage 1 added this
+README, the dataset schema, the version/snapshot policy, and ignore rules.
+Stage 2 came in two PRs: the Model selection config
+(`config/selection.yaml`), the Relationship exclusion manifest
+(`config/exclusions.yaml`) and the snapshot record (`data/snapshot.json`),
+then the intent specs and ground-truth review metadata (`config/`).
+Stage 3 adds the records (`data/benchmark.jsonl`) and the normalized
+Registry data (`data/normalized/`). Tooling, evaluation, and reports follow.
 
 ## Why this directory is outside `models/`
 
@@ -29,7 +34,7 @@ selected versions, and the re-pinning procedure are in
 
 ## Dataset contract
 
-The planned dataset defines 34 expected Components and 18 expected
+The dataset defines 34 expected Components and 18 expected
 Relationships. Its intent count, scoring groups, and review-status
 distribution are specified in
 [`docs/benchmark_dataset_schema.md`](docs/benchmark_dataset_schema.md).
@@ -116,8 +121,14 @@ registry-retrieval-benchmark/
 ├── .gitignore
 ├── README.md
 ├── config/
+│   ├── exclusions.yaml
+│   ├── ground_truth_review.yaml
+│   ├── intent_specs.yaml
+│   └── selection.yaml
 ├── data/
-│   └── normalized/
+│   ├── benchmark.jsonl
+│   ├── normalized/
+│   └── snapshot.json
 ├── docs/
 │   ├── benchmark_dataset_schema.md
 │   └── version_and_snapshot_policy.md

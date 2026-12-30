@@ -75,6 +75,41 @@ func TestUpdateConnectionDefinition(t *testing.T) {
 	}
 }
 
+func TestConnectionDefinitionHandlers_RejectOversizedBodies(t *testing.T) {
+	t.Run("RegisterConnectionDefinition", func(t *testing.T) {
+		h := &Handler{config: &models.HandlerConfig{}, log: newTestLogger(t)}
+		body := strings.Repeat("a", maxConnectionDefinitionPayloadSize+1)
+		req := httptest.NewRequest(http.MethodPost, "/api/registry/connections", strings.NewReader(body))
+		rw := httptest.NewRecorder()
+
+		h.RegisterConnectionDefinition(rw, req, nil, nil, nil)
+
+		require.Equal(t, http.StatusRequestEntityTooLarge, rw.Code, rw.Body.String())
+		assert.Contains(t, rw.Body.String(), ErrRequestBodyCode)
+	})
+
+	t.Run("UpdateConnectionDefinition", func(t *testing.T) {
+		db := newConnectionDefTestDB(t)
+		h := &Handler{config: &models.HandlerConfig{}, log: newTestLogger(t), dbHandler: db}
+		id := uuid.Must(uuid.NewV4())
+		original := connectionv1beta3.ConnectionDefinition{ID: id, Name: "original"}
+		require.NoError(t, db.Create(&original).Error)
+
+		body := `{"name":"` + strings.Repeat("a", maxConnectionDefinitionPayloadSize) + `"}`
+		req := httptest.NewRequest(http.MethodPut, "/api/registry/connections/"+id.String(), strings.NewReader(body))
+		req = mux.SetURLVars(req, map[string]string{"connectionDefinitionId": id.String()})
+		rw := httptest.NewRecorder()
+
+		h.UpdateConnectionDefinition(rw, req, nil, nil, nil)
+
+		require.Equal(t, http.StatusRequestEntityTooLarge, rw.Code, rw.Body.String())
+		assert.Contains(t, rw.Body.String(), ErrRequestBodyCode)
+		var stored connectionv1beta3.ConnectionDefinition
+		require.NoError(t, db.First(&stored, "id = ?", id).Error)
+		assert.Equal(t, "original", stored.Name)
+	})
+}
+
 // TestGetConnectionDefinitionByID_InvalidAndZeroUUID verifies that GetConnectionDefinitionByID
 // returns HTTP 400 Bad Request when an invalid or zero UUID string is provided in the route parameters.
 func TestGetConnectionDefinitionByID_InvalidAndZeroUUID(t *testing.T) {

@@ -99,10 +99,11 @@ func QueryError(err error) error {
 		return nil
 	}
 	var resp struct {
-		Status string `json:"status"`
-		Error  string `json:"error"`
+		Status    string `json:"status"`
+		ErrorType string `json:"errorType"`
+		Error     string `json:"error"`
 	}
-	if json.Unmarshal([]byte(apiErr.Body), &resp) != nil || resp.Status != "error" || resp.Error == "" {
+	if json.Unmarshal([]byte(apiErr.Body), &resp) != nil || resp.Status != "error" || resp.ErrorType == "" || resp.Error == "" {
 		return nil
 	}
 	return errors.New(resp.Error)

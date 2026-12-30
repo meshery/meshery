@@ -46,8 +46,8 @@ mesheryctl | fa fa-terminal
 mesheryctl design import -f <path-or-URL> [-n <design-name>]
 ```
 
-- `-f` is a local path or a direct URL to the file.
-- `-n` names the design. Without it, `mesheryctl` uses the file name.
+- `-f` is a local path or a direct `http`/`https` URL (case-insensitive) with a host name. Paths without `://` and Windows drive paths are treated as local files.
+- `-n` names the design (leading and trailing whitespace is trimmed, and blank values are rejected when passed). Without it, `mesheryctl` uses the file name, which must be present in a URL's path.
 - `-s` / `--source-type` is deprecated and ignored because Meshery Server detects the format automatically.
 
 URL import restrictions and limits are documented in
@@ -257,7 +257,7 @@ mesheryctl design export <design-name-or-ID> [--type <type>] [-o <directory>]
 
 - `--type` is one of:
     - `current` (default): the design as Meshery stores it now.
-    - `original`: the file you originally imported, such as a Helm chart, a manifest, or an OCI image archive.
+    - `original`: the file you originally imported, such as a Helm chart, a manifest, or an OCI image archive. A design you created in Meshery has no imported file, so you get the Meshery design YAML instead.
     - `oci`: the design as an OCI image.
 - `-o` is the directory to save the file in. The default is the current directory.
 
