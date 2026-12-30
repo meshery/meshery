@@ -168,20 +168,7 @@ mesheryctl system update --skip-reset
 				return ErrHealthCheckFailed(err)
 			}
 
-			running, err := utils.AreMesheryComponentsRunning(currCtx.GetPlatform())
-			if err != nil {
-				return err
-			}
-			if !running {
-				// Meshery is not running, run the start command
-				if err := start(); err != nil {
-					return ErrRestartMeshery(err)
-				}
-			}
-
-			currCtx.SetVersion("latest")
-			err = config.UpdateContextInConfig(currCtx, mctlCfg.GetCurrentContextName())
-			if err != nil {
+			if err = saveLatestAndStartIfStopped(currCtx, mctlCfg.GetCurrentContextName()); err != nil {
 				return err
 			}
 
@@ -194,6 +181,35 @@ mesheryctl system update --skip-reset
 	PersistentPreRun: func(cmd *cobra.Command, args []string) {
 		utils.CheckMesheryctlClientVersion(constants.GetMesheryctlVersion())
 	},
+}
+
+// startMesheryFn and areMesheryComponentsRunningFn start Meshery and report
+// whether it is running. Tests replace them.
+var (
+	startMesheryFn                = start
+	areMesheryComponentsRunningFn = utils.AreMesheryComponentsRunning
+)
+
+// saveLatestAndStartIfStopped saves version "latest" to the context, then
+// starts Meshery if it is not running. The save has to come first: start reads
+// the version from the config file, so starting before the save would deploy
+// the pinned version over the upgrade.
+func saveLatestAndStartIfStopped(currCtx *config.Context, contextName string) error {
+	currCtx.SetVersion("latest")
+	if err := config.UpdateContextInConfig(currCtx, contextName); err != nil {
+		return err
+	}
+
+	running, err := areMesheryComponentsRunningFn(currCtx.GetPlatform())
+	if err != nil {
+		return err
+	}
+	if !running {
+		if err := startMesheryFn(); err != nil {
+			return ErrRestartMeshery(err)
+		}
+	}
+	return nil
 }
 
 // applyHelmChartsFn applies the Meshery Helm charts. Tests replace it.
