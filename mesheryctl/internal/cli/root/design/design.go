@@ -18,8 +18,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"net/http"
 	"net/url"
+	"os"
 	"path"
 	"path/filepath"
 	"strings"
@@ -204,6 +206,21 @@ func designFileName(filePathOrURL string) string {
 		return "design.yaml"
 	}
 	return filepath.Base(filePathOrURL)
+}
+
+// readLocalDesignFile reads a design file from a local path. A path that does
+// not exist keeps the "file path ... is invalid" message; any other failure,
+// such as a directory or a file without read permission, reports the real cause
+// so the user is not told to fix a path that is already correct.
+func readLocalDesignFile(filePath string) ([]byte, error) {
+	content, err := os.ReadFile(filePath)
+	if err == nil {
+		return content, nil
+	}
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, utils.ErrFileRead(fmt.Errorf(errInvalidPathMsg, filePath))
+	}
+	return nil, utils.ErrFileRead(err)
 }
 
 // fetchDesignFile downloads a design file from a URL. If the URL points to GitHub,

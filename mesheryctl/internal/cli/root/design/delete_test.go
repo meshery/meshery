@@ -84,6 +84,15 @@ func TestDeleteCmd(t *testing.T) {
 			ExpectedError:    utils.ErrFileRead(fmt.Errorf(errInvalidPathMsg, invalidFilePath)),
 		},
 		{
+			Name:             "given a directory instead of a file when design delete then the read error names the real cause",
+			Args:             []string{"delete", "-f", fixturesDir},
+			ExpectedResponse: "",
+			URLs:             []utils.MockURL{},
+			ExpectError:      true,
+			IsOutputGolden:   false,
+			ExpectedError:    utils.ErrFileRead(localReadError(t, fixturesDir)),
+		},
+		{
 			Name:             "given mistyped file path positionally when server unreachable then file read error is thrown",
 			Args:             []string{"delete", invalidFilePath},
 			ExpectedResponse: "",

@@ -163,9 +163,9 @@ func runApply(newSpinner func(string) applySpinner) func(*cobra.Command, []strin
 					return err
 				}
 			} else {
-				content, err = os.ReadFile(file)
+				content, err = readLocalDesignFile(file)
 				if err != nil {
-					return utils.ErrFileRead(fmt.Errorf(errInvalidPathMsg, file))
+					return err
 				}
 			}
 

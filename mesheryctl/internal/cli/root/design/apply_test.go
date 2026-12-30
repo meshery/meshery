@@ -75,6 +75,16 @@ func TestApplyCmd(t *testing.T) {
 			ExpectedError:    utils.ErrFileRead(errors.Errorf(errInvalidPathMsg, invalidFilePath)),
 		},
 		{
+			Name:             "given a directory instead of a file when design apply then the read error names the real cause",
+			Args:             []string{"apply", "-f", fixturesDir},
+			ExpectedResponse: "",
+			URLs:             []utils.MockURL{},
+			Token:            filepath.Join(fixturesDir, "token.golden"),
+			ExpectError:      true,
+			IsOutputGolden:   false,
+			ExpectedError:    utils.ErrFileRead(localReadError(t, fixturesDir)),
+		},
+		{
 			Name:             "given invalid server response when design apply then error is thrown",
 			Args:             []string{"apply", "-f", filepath.Join(fixturesDir, "sampleDesign.golden")},
 			ExpectedResponse: "",
