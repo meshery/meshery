@@ -20,6 +20,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"testing"
 
@@ -138,8 +139,6 @@ func runAnalyzeCmd(t *testing.T, filePath, format string) (string, error) {
 	prev := designAnalyzeFlagsProvided
 	t.Cleanup(func() {
 		designAnalyzeFlagsProvided = prev
-		analyzeDesignCmd.SetOut(nil)
-		analyzeDesignCmd.SetErr(nil)
 	})
 	designAnalyzeFlagsProvided = cmdDesignAnalyzeFlags{
 		File:         filePath,
@@ -147,12 +146,10 @@ func runAnalyzeCmd(t *testing.T, filePath, format string) (string, error) {
 	}
 
 	var buf bytes.Buffer
-	analyzeDesignCmd.SetOut(&buf)
-	analyzeDesignCmd.SetErr(&buf)
 	if err := analyzeDesignCmd.PreRunE(analyzeDesignCmd, nil); err != nil {
 		return buf.String(), err
 	}
-	err := analyzeDesignCmd.RunE(analyzeDesignCmd, nil)
+	err := executeAnalyze(&buf, filePath, format)
 	return buf.String(), err
 }
 
@@ -416,24 +413,38 @@ func TestRenderAnalysisReportWrapsTableWriteError(t *testing.T) {
 	utils.AssertMeshkitErrorsEqual(t, err, utils.ErrTableRender(writeErr))
 }
 
+func TestExitCodeForAnalyzeError(t *testing.T) {
+	assert.Equal(t, 0, exitCodeForAnalyzeError(nil))
+	assert.Equal(t, 2, exitCodeForAnalyzeError(ErrDesignAnalysisFindings(1)))
+	assert.Equal(t, 1, exitCodeForAnalyzeError(ErrInvalidDesignFile(errors.New("bad"))))
+	assert.Equal(t, 1, exitCodeForAnalyzeError(errors.New("plain error")))
+}
+
 func TestDesignCmdExecuteAnalyzeJSON(t *testing.T) {
+	if os.Getenv("MESHERYCTL_ANALYZE_SUBPROCESS") == "1" {
+		DesignCmd.SetArgs([]string{"analyze", "-f", os.Getenv("MESHERYCTL_ANALYZE_FILE"), "-o", "json"})
+		if err := DesignCmd.Execute(); err != nil {
+			os.Exit(1)
+		}
+		return
+	}
+
 	path := writeTempDesign(t, "wildcard.yaml", wildcardDesignYAML)
-	prev := designAnalyzeFlagsProvided
-	t.Cleanup(func() {
-		designAnalyzeFlagsProvided = prev
-		DesignCmd.SetArgs(nil)
-		DesignCmd.SetOut(nil)
-		DesignCmd.SetErr(nil)
-	})
-
+	cmd := exec.Command(os.Args[0], "-test.run=^TestDesignCmdExecuteAnalyzeJSON$")
+	cmd.Env = append(os.Environ(),
+		"MESHERYCTL_ANALYZE_SUBPROCESS=1",
+		"MESHERYCTL_ANALYZE_FILE="+path,
+	)
 	var stdout, stderr bytes.Buffer
-	DesignCmd.SetOut(&stdout)
-	DesignCmd.SetErr(&stderr)
-	DesignCmd.SetArgs([]string{"analyze", "-f", path, "-o", "json"})
+	cmd.Stdout = &stdout
+	cmd.Stderr = &stderr
 
-	err := DesignCmd.Execute()
+	err := cmd.Run()
 	require.Error(t, err)
-	utils.AssertMeshkitErrorsEqual(t, err, ErrDesignAnalysisFindings(1))
+	var exitErr *exec.ExitError
+	require.ErrorAs(t, err, &exitErr)
+	assert.Equal(t, 2, exitErr.ExitCode())
+	assert.Contains(t, stderr.String(), ErrDesignAnalysisFindingsCode)
 
 	var report security.Report
 	require.NoError(t, json.Unmarshal(stdout.Bytes(), &report))

@@ -47,9 +47,9 @@ var analyzeDesignCmd = &cobra.Command{
 	Long: `Run offline pre-deploy security analysis on a local Meshery design file without connecting to Meshery Server or a Kubernetes cluster.
 
 Runs the pre-deploy security rules in server/policies/security (currently SEC-RBAC-001 and SEC-NET-001).
-Analyzes the design file as provided; does not run relationship evaluation or mutators.
+Analyzes the design file as provided; does not run relationship evaluation or mutators, so unevaluated designs can report clean.
 
-Exits 0 when no findings are reported and non-zero when one or more findings are detected or the command fails.
+Exits 0 when no findings are reported, 2 when one or more findings are detected, and 1 when the command fails.
 
 Find more information at: https://docs.meshery.io/reference/mesheryctl/design/analyze`,
 	Example: `
@@ -78,44 +78,75 @@ mesheryctl design analyze -f ./my-design.yaml -o yaml
 		}
 		return nil
 	},
+	// Like `dev check`, mesheryctl's root.Execute exits 1 on every non-nil error.
+	// To let CI distinguish security findings (exit 2) from command failures
+	// (exit 1), the testable logic lives in executeAnalyze and only this thin
+	// RunE wrapper calls os.Exit.
 	RunE: func(cmd *cobra.Command, _ []string) error {
-		filePath := strings.TrimSpace(designAnalyzeFlagsProvided.File)
-		if filePath == "" {
-			return errAnalyzeFileNotProvided()
-		}
-
-		raw, err := os.ReadFile(filePath)
-		if err != nil {
-			return utils.ErrFileRead(err)
-		}
-		if strings.TrimSpace(string(raw)) == "" {
-			return ErrInvalidDesignFile(errors.New("design file is empty"))
-		}
-		if err := ensureSingleYAMLDocument(raw); err != nil {
-			return ErrParseDesignFile(err)
-		}
-
-		pf, err := parsePatternForDeploy(string(raw))
-		if err != nil {
-			if meshkiterrors.GetCode(err) == ErrParseDesignFileCode {
-				return err
+		if err := executeAnalyze(cmd.OutOrStdout(), designAnalyzeFlagsProvided.File, designAnalyzeFlagsProvided.OutputFormat); err != nil {
+			_, _ = fmt.Fprintln(cmd.ErrOrStderr(), "Error:", err)
+			if code := meshkiterrors.GetCode(err); code != "" && code != strings.Join(meshkiterrors.NoneString, "") {
+				_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "Error code: %s\n", code)
 			}
-			return ErrParseDesignFile(err)
-		}
-		if pf == nil || !hasAnalyzableComponent(pf.Components) {
-			return ErrInvalidDesignFile(errors.New("design contains no components; expected a Meshery design file with at least one component"))
-		}
-
-		report := security.Analyze(*pf)
-		if err := renderAnalysisReport(cmd.OutOrStdout(), designAnalyzeFlagsProvided.OutputFormat, report); err != nil {
-			return err
-		}
-
-		if len(report.Findings) > 0 {
-			return ErrDesignAnalysisFindings(len(report.Findings))
+			os.Exit(exitCodeForAnalyzeError(err))
 		}
 		return nil
 	},
+}
+
+const (
+	analyzeExitClean    = 0
+	analyzeExitError    = 1
+	analyzeExitFindings = 2
+)
+
+func exitCodeForAnalyzeError(err error) int {
+	if err == nil {
+		return analyzeExitClean
+	}
+	if meshkiterrors.GetCode(err) == ErrDesignAnalysisFindingsCode {
+		return analyzeExitFindings
+	}
+	return analyzeExitError
+}
+
+func executeAnalyze(out io.Writer, rawFilePath, rawFormat string) error {
+	filePath := strings.TrimSpace(rawFilePath)
+	if filePath == "" {
+		return errAnalyzeFileNotProvided()
+	}
+
+	raw, err := os.ReadFile(filePath)
+	if err != nil {
+		return utils.ErrFileRead(err)
+	}
+	if strings.TrimSpace(string(raw)) == "" {
+		return ErrInvalidDesignFile(errors.New("design file is empty"))
+	}
+	if err := ensureSingleYAMLDocument(raw); err != nil {
+		return ErrParseDesignFile(err)
+	}
+
+	pf, err := parsePatternForDeploy(string(raw))
+	if err != nil {
+		if meshkiterrors.GetCode(err) == ErrParseDesignFileCode {
+			return err
+		}
+		return ErrParseDesignFile(err)
+	}
+	if pf == nil || !hasAnalyzableComponent(pf.Components) {
+		return ErrInvalidDesignFile(errors.New("design contains no components; expected a Meshery design file with at least one component"))
+	}
+
+	report := security.Analyze(*pf)
+	if err := renderAnalysisReport(out, rawFormat, report); err != nil {
+		return err
+	}
+
+	if len(report.Findings) > 0 {
+		return ErrDesignAnalysisFindings(len(report.Findings))
+	}
+	return nil
 }
 
 func normalizeAnalyzeOutputFormat(raw string) string {
