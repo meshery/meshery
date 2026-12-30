@@ -37,10 +37,7 @@ import (
 	"github.com/meshery/meshkit/logger"
 	"github.com/meshery/meshkit/models/events"
 	mesherykube "github.com/meshery/meshkit/utils/kubernetes"
-	patternv1beta1 "github.com/meshery/schemas/models/v1beta1/pattern"
-	teamv1beta2 "github.com/meshery/schemas/models/v1beta2/team"
 	userv1beta2 "github.com/meshery/schemas/models/v1beta2/user"
-	viewv1beta2 "github.com/meshery/schemas/models/v1beta2/view"
 	"github.com/meshery/schemas/models/v1beta3/environment"
 	perfprofile "github.com/meshery/schemas/models/v1beta3/performance_profile"
 	workspace "github.com/meshery/schemas/models/v1beta3/workspace"
@@ -7318,57 +7315,16 @@ func emptyPageNumber(page string) (int, error) {
 	return strconv.Atoi(page)
 }
 
-func emptyWorkspaceEnvironmentsPageResponse(page string) ([]byte, error) {
+func emptyWorkspaceCollectionPageResponse(page, pageSizeKey, totalCountKey, itemsKey string) ([]byte, error) {
 	pageNumber, err := emptyPageNumber(page)
 	if err != nil {
 		return nil, err
 	}
-	return json.Marshal(&environment.EnvironmentPage{
-		Page:         pageNumber,
-		PageSize:     0,
-		TotalCount:   0,
-		Environments: []environment.Environment{},
-	})
-}
-
-func emptyWorkspaceDesignsPageResponse(page string) ([]byte, error) {
-	pageNumber, err := emptyPageNumber(page)
-	if err != nil {
-		return nil, err
-	}
-	return json.Marshal(&workspace.MesheryDesignPage{
-		Page:       pageNumber,
-		PageSize:   0,
-		TotalCount: 0,
-		Designs:    []patternv1beta1.MesheryPattern{},
-	})
-}
-
-func emptyWorkspaceViewsPageResponse(page string) ([]byte, error) {
-	pageNumber, err := emptyPageNumber(page)
-	if err != nil {
-		return nil, err
-	}
-	return json.Marshal(&viewv1beta2.MesheryViewPage{
-		Page:       pageNumber,
-		PageSize:   0,
-		TotalCount: 0,
-		Views:      []viewv1beta2.MesheryViewWithLocation{},
-	})
-}
-
-func emptyWorkspaceTeamsPageResponse(page string) ([]byte, error) {
-	pageNumber, err := emptyPageNumber(page)
-	if err != nil {
-		return nil, err
-	}
-	pageSize := 0
-	totalCount := 0
-	return json.Marshal(&teamv1beta2.TeamPage{
-		Page:       &pageNumber,
-		PageSize:   &pageSize,
-		TotalCount: &totalCount,
-		Teams:      []teamv1beta2.Team{},
+	return json.Marshal(map[string]any{
+		"page":        pageNumber,
+		pageSizeKey:   0,
+		totalCountKey: 0,
+		itemsKey:      []struct{}{},
 	})
 }
 
@@ -7684,7 +7640,7 @@ func (l *RemoteProvider) GetEnvironmentsOfWorkspace(req *http.Request, workspace
 	}
 	if resp.StatusCode == http.StatusNoContent {
 		l.Log.Info("No environments returned for workspace")
-		return emptyWorkspaceEnvironmentsPageResponse(page)
+		return emptyWorkspaceCollectionPageResponse(page, "page_size", "total_count", "environments")
 	}
 	if resp.StatusCode == http.StatusOK {
 		l.Log.Info("Environments retrieved from workspace")
@@ -7778,7 +7734,7 @@ func (l *RemoteProvider) GetDesignsOfWorkspace(req *http.Request, workspaceID, p
 	}
 	if resp.StatusCode == http.StatusNoContent {
 		l.Log.Info("No designs returned for workspace")
-		return emptyWorkspaceDesignsPageResponse(page)
+		return emptyWorkspaceCollectionPageResponse(page, "page_size", "total_count", "designs")
 	}
 	if resp.StatusCode == http.StatusOK {
 		l.Log.Info("Designs retrieved from workspace")
@@ -7880,7 +7836,7 @@ func (l *RemoteProvider) GetViewsOfWorkspace(req *http.Request, workspaceID, pag
 	}
 	if resp.StatusCode == http.StatusNoContent {
 		l.Log.Info("No views returned for workspace")
-		return emptyWorkspaceViewsPageResponse(page)
+		return emptyWorkspaceCollectionPageResponse(page, "pageSize", "totalCount", "views")
 	}
 	if resp.StatusCode == http.StatusOK {
 		l.Log.Info("Views retrieved from workspace")
@@ -8022,7 +7978,7 @@ func (l *RemoteProvider) GetTeamsOfWorkspace(req *http.Request, workspaceID, pag
 	}
 	if resp.StatusCode == http.StatusNoContent {
 		l.Log.Info("No teams returned for workspace")
-		return emptyWorkspaceTeamsPageResponse(page)
+		return emptyWorkspaceCollectionPageResponse(page, "pageSize", "totalCount", "teams")
 	}
 	if resp.StatusCode == http.StatusOK {
 		l.Log.Info("Teams retrieved from workspace")

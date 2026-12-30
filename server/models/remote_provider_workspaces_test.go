@@ -106,7 +106,7 @@ func TestRemoteProviderGetTeamsOfWorkspace_ReturnsErrorWhenProviderUnreachable(t
 	}
 }
 
-type workspaceCollectionCall func(provider *RemoteProvider, req *http.Request) ([]byte, error)
+type workspaceCollectionCall func(provider *RemoteProvider, req *http.Request, page string) ([]byte, error)
 
 func newWorkspaceCollectionRequest(suffix string) *http.Request {
 	req := httptest.NewRequest(http.MethodGet, "http://meshery.local/workspaces/workspace-id/"+suffix, nil)
@@ -115,41 +115,53 @@ func newWorkspaceCollectionRequest(suffix string) *http.Request {
 }
 
 func workspaceCollectionTestCases() []struct {
-	name   string
-	suffix string
-	call   workspaceCollectionCall
+	name          string
+	suffix        string
+	pageSizeKey   string
+	totalCountKey string
+	call          workspaceCollectionCall
 } {
 	return []struct {
-		name   string
-		suffix string
-		call   workspaceCollectionCall
+		name          string
+		suffix        string
+		pageSizeKey   string
+		totalCountKey string
+		call          workspaceCollectionCall
 	}{
 		{
-			name:   "environments",
-			suffix: "environments",
-			call: func(p *RemoteProvider, req *http.Request) ([]byte, error) {
-				return p.GetEnvironmentsOfWorkspace(req, "workspace-id", "2", "10", "", "", "")
+			name:          "environments",
+			suffix:        "environments",
+			pageSizeKey:   "page_size",
+			totalCountKey: "total_count",
+			call: func(p *RemoteProvider, req *http.Request, page string) ([]byte, error) {
+				return p.GetEnvironmentsOfWorkspace(req, "workspace-id", page, "10", "", "", "")
 			},
 		},
 		{
-			name:   "designs",
-			suffix: "designs",
-			call: func(p *RemoteProvider, req *http.Request) ([]byte, error) {
-				return p.GetDesignsOfWorkspace(req, "workspace-id", "2", "10", "", "", "", nil)
+			name:          "designs",
+			suffix:        "designs",
+			pageSizeKey:   "page_size",
+			totalCountKey: "total_count",
+			call: func(p *RemoteProvider, req *http.Request, page string) ([]byte, error) {
+				return p.GetDesignsOfWorkspace(req, "workspace-id", page, "10", "", "", "", nil)
 			},
 		},
 		{
-			name:   "views",
-			suffix: "views",
-			call: func(p *RemoteProvider, req *http.Request) ([]byte, error) {
-				return p.GetViewsOfWorkspace(req, "workspace-id", "2", "10", "", "", "")
+			name:          "views",
+			suffix:        "views",
+			pageSizeKey:   "pageSize",
+			totalCountKey: "totalCount",
+			call: func(p *RemoteProvider, req *http.Request, page string) ([]byte, error) {
+				return p.GetViewsOfWorkspace(req, "workspace-id", page, "10", "", "", "")
 			},
 		},
 		{
-			name:   "teams",
-			suffix: "teams",
-			call: func(p *RemoteProvider, req *http.Request) ([]byte, error) {
-				return p.GetTeamsOfWorkspace(req, "workspace-id", "2", "10", "", "", "")
+			name:          "teams",
+			suffix:        "teams",
+			pageSizeKey:   "pageSize",
+			totalCountKey: "totalCount",
+			call: func(p *RemoteProvider, req *http.Request, page string) ([]byte, error) {
+				return p.GetTeamsOfWorkspace(req, "workspace-id", page, "10", "", "", "")
 			},
 		},
 	}
@@ -157,55 +169,54 @@ func workspaceCollectionTestCases() []struct {
 
 func TestRemoteProviderWorkspaceCollections_ReturnEmptyPageForNoContent(t *testing.T) {
 	for _, tc := range workspaceCollectionTestCases() {
-		t.Run(tc.name, func(t *testing.T) {
-			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				if r.URL.Path != "/workspaces/workspace-id/"+tc.suffix {
-					http.NotFound(w, r)
-					return
+		for _, pageParam := range []string{"", "0", "2"} {
+			t.Run(tc.name+"/page="+pageParam, func(t *testing.T) {
+				server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					if r.URL.Path != "/workspaces/workspace-id/"+tc.suffix {
+						http.NotFound(w, r)
+						return
+					}
+					w.WriteHeader(http.StatusNoContent)
+				}))
+				defer server.Close()
+
+				provider := newTestRemoteProvider(t, server.URL)
+				provider.Capabilities = Capabilities{{Feature: PersistWorkspaces, Endpoint: "/workspaces"}}
+
+				data, err := tc.call(provider, newWorkspaceCollectionRequest(tc.suffix), pageParam)
+				if err != nil {
+					t.Fatalf("expected no error, got %v", err)
 				}
-				w.WriteHeader(http.StatusNoContent)
-			}))
-			defer server.Close()
 
-			provider := newTestRemoteProvider(t, server.URL)
-			provider.Capabilities = Capabilities{{Feature: PersistWorkspaces, Endpoint: "/workspaces"}}
+				var raw map[string]json.RawMessage
+				if err := json.Unmarshal(data, &raw); err != nil {
+					t.Fatalf("expected valid JSON object, got %v (body %q)", err, string(data))
+				}
 
-			data, err := tc.call(provider, newWorkspaceCollectionRequest(tc.suffix))
-			if err != nil {
-				t.Fatalf("expected no error, got %v", err)
-			}
-
-			var page struct {
-				Page         int               `json:"page"`
-				PageSize     int               `json:"pageSize"`
-				TotalCount   int               `json:"totalCount"`
-				Environments []json.RawMessage `json:"environments"`
-				Designs      []json.RawMessage `json:"designs"`
-				Views        []json.RawMessage `json:"views"`
-				Teams        []json.RawMessage `json:"teams"`
-			}
-			if err := json.Unmarshal(data, &page); err != nil {
-				t.Fatalf("expected valid JSON page, got %v (body %q)", err, string(data))
-			}
-			if page.Page != 2 {
-				t.Fatalf("page = %d, want 2", page.Page)
-			}
-			if page.PageSize != 0 {
-				t.Fatalf("pageSize = %d, want 0", page.PageSize)
-			}
-			if page.TotalCount != 0 {
-				t.Fatalf("totalCount = %d, want 0", page.TotalCount)
-			}
-			lists := map[string]int{
-				"environments": len(page.Environments),
-				"designs":      len(page.Designs),
-				"views":        len(page.Views),
-				"teams":        len(page.Teams),
-			}
-			if got := lists[tc.name]; got != 0 {
-				t.Fatalf("%s list has %d entries, want 0", tc.name, got)
-			}
-		})
+				wantPage := "0"
+				if pageParam == "2" {
+					wantPage = "2"
+				}
+				expectedFields := map[string]string{
+					"page":           wantPage,
+					tc.pageSizeKey:   "0",
+					tc.totalCountKey: "0",
+					tc.name:          "[]",
+				}
+				if len(raw) != len(expectedFields) {
+					t.Fatalf("unexpected field count %d in %s; want %d", len(raw), string(data), len(expectedFields))
+				}
+				for key, want := range expectedFields {
+					got, ok := raw[key]
+					if !ok {
+						t.Fatalf("missing key %q in %s", key, string(data))
+					}
+					if string(got) != want {
+						t.Fatalf("key %q = %s, want %s (body %s)", key, string(got), want, string(data))
+					}
+				}
+			})
+		}
 	}
 }
 
@@ -225,7 +236,7 @@ func TestRemoteProviderWorkspaceCollections_PreserveJSONBodyForOK(t *testing.T) 
 			provider := newTestRemoteProvider(t, server.URL)
 			provider.Capabilities = Capabilities{{Feature: PersistWorkspaces, Endpoint: "/workspaces"}}
 
-			data, err := tc.call(provider, newWorkspaceCollectionRequest(tc.suffix))
+			data, err := tc.call(provider, newWorkspaceCollectionRequest(tc.suffix), "2")
 			if err != nil {
 				t.Fatalf("expected no error, got %v", err)
 			}
@@ -251,7 +262,7 @@ func TestRemoteProviderWorkspaceCollections_ReturnErrorForServiceUnavailable(t *
 			provider := newTestRemoteProvider(t, server.URL)
 			provider.Capabilities = Capabilities{{Feature: PersistWorkspaces, Endpoint: "/workspaces"}}
 
-			data, err := tc.call(provider, newWorkspaceCollectionRequest(tc.suffix))
+			data, err := tc.call(provider, newWorkspaceCollectionRequest(tc.suffix), "2")
 			if err == nil {
 				t.Fatalf("expected error for 503 response, got payload %q", string(data))
 			}
