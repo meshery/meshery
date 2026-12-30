@@ -514,6 +514,7 @@ func TestInventoryAdditions_ParentNamedByKind(t *testing.T) {
 	tests := []struct {
 		name      string
 		ownerKind string
+		emptyName bool
 		existing  *component.ComponentDefinition
 		denied    string
 		wantAdded []string
@@ -522,6 +523,7 @@ func TestInventoryAdditions_ParentNamedByKind(t *testing.T) {
 		{name: "adds only the named kind", ownerKind: "StorageAccount", wantAdded: []string{"StorageAccount"}},
 		{name: "adds nothing when the parent exists", ownerKind: "StorageAccount", existing: resource("StorageAccount", "azure-storage", named("shared"))},
 		{name: "adds nothing for a kind no selector allows", ownerKind: "Redis"},
+		{name: "adds nothing when the name is empty", ownerKind: "StorageAccount", emptyName: true},
 		{name: "does not guess between models that share a kind", ownerKind: "FlexibleServer"},
 		{name: "ignores a denied model when choosing between models", ownerKind: "FlexibleServer", denied: "azure-db-for-mysql", wantAdded: []string{"FlexibleServer"}, wantModel: "azure-db-for-postgresql"},
 		{name: "adds no second parent from another model", ownerKind: "FlexibleServer", existing: resource("FlexibleServer", "azure-db-for-mysql", named("shared"))},
@@ -536,9 +538,13 @@ func TestInventoryAdditions_ParentNamedByKind(t *testing.T) {
 					To:   []relationship.SelectorItem{{Kind: &parent, Model: &modelv1beta1.ModelReference{Name: tt.denied}}},
 				}
 			}
+			ownerName := "shared"
+			if tt.emptyName {
+				ownerName = ""
+			}
 			design := &pattern.PatternFile{Components: []*component.ComponentDefinition{
 				resource("RoleAssignment", "azure-authorization", map[string]interface{}{
-					"spec": map[string]interface{}{"owner": map[string]interface{}{"kind": tt.ownerKind, "name": "shared"}},
+					"spec": map[string]interface{}{"owner": map[string]interface{}{"kind": tt.ownerKind, "name": ownerName}},
 				}),
 			}}
 			if tt.existing != nil {

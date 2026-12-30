@@ -142,6 +142,10 @@ func selectorsForNamedParent(
 		if kindRef >= len(values) || !jsonValuesEqual(values[kindRef], selectorItemKind(sel)) {
 			continue
 		}
+		// An empty name doesn't name a parent, so it must not add one.
+		if slices.Contains(values, interface{}("")) {
+			continue
+		}
 		// A parent the relationship denies is not a choice, so it must not make
 		// the reference look ambiguous.
 		candidate := buildInventoryParentCandidate(sel, refs, values)
