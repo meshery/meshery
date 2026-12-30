@@ -221,11 +221,9 @@ func TreePath() *cobra.Command {
 }
 
 // initConfig reads in config file and ENV variables if set.
-func initConfig() { // Skip config initialization for completion command
-	for _, arg := range os.Args[1:] {
-		if arg == "completion" {
-			return
-		}
+func initConfig() {
+	if cmd, _, err := RootCmd.Find(os.Args[1:]); err == nil && cmd == completionCmd {
+		return
 	}
 	utils.CfgFile = cfgFile
 	// initialize the path to the kubeconfig file
