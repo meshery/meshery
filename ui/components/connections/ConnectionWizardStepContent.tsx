@@ -388,6 +388,7 @@ export const GenericConnectionDetailsStep = ({
             formData={formData}
             formRef={formRef}
             liveValidate={false}
+            debounceChanges={false}
             hideTitle
             onChange={onChange}
           />
@@ -493,6 +494,7 @@ export const CredentialAssociationStep = ({
               formData={credentialFormData}
               formRef={formRef}
               liveValidate={false}
+              debounceChanges={false}
               hideTitle
               onChange={onCredentialFormChange}
             />
