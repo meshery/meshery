@@ -217,11 +217,6 @@ vi.mock('@/components/meshery-mesh-interface/PatternService/RJSF_wrapper', async
   };
 });
 
-vi.mock('js-yaml', () => ({
-  load: (s: string) => ({ loaded: s }),
-  default: { load: (s: string) => ({ loaded: s }) },
-}));
-
 vi.mock('notistack', () => ({
   useSnackbar: () => ({ enqueueSnackbar, closeSnackbar }),
 }));
@@ -1344,4 +1339,81 @@ describe('InfoModal', () => {
     await waitFor(() => expect(publishMock).toHaveBeenCalledTimes(2));
     await waitFor(() => expect(handleInfoModalClose).toHaveBeenCalledTimes(1));
   });
+
+  it.each(
+    [
+      { label: 'malformed flow collection', patternFile: 'a: [' },
+      { label: 'bad indentation', patternFile: 'a: 1\n  b: 2' },
+      { label: 'empty string', patternFile: '' },
+      { label: 'whitespace only', patternFile: '   ' },
+      { label: 'comment only', patternFile: '# only a comment' },
+      { label: 'null scalar', patternFile: 'null' },
+      { label: 'numeric scalar', patternFile: '123' },
+      { label: 'boolean scalar', patternFile: 'true' },
+      { label: 'false boolean scalar', patternFile: 'false' },
+      { label: 'string scalar', patternFile: 'hello' },
+      { label: 'YAML sequence', patternFile: '- a\n- b' },
+      { label: 'timestamp scalar', patternFile: '2024-01-01' },
+      { label: 'binary scalar', patternFile: '!!binary R0lGODlhAQABAAAAACw=' },
+      { label: 'empty object', patternFile: '{}' },
+      { label: 'recursive alias', patternFile: 'root: &self { child: *self }' },
+      { label: 'null value', patternFile: null },
+      { label: 'undefined value', patternFile: undefined },
+    ].flatMap((testCase) =>
+      ['Save', 'Publish to Catalog'].map((action) => ({ ...testCase, action })),
+    ),
+  )(
+    'reports an error and keeps Save and Publish enabled for $action when patternFile is $label',
+    async ({ patternFile, action }) => {
+      const user = userEvent.setup();
+      const handleInfoModalClose = vi.fn();
+      const patternFetcher = vi.fn();
+      const consoleErrorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+
+      try {
+        render(
+          <InfoModal
+            infoModalOpen={true}
+            handleInfoModalClose={handleInfoModalClose}
+            resourceOwnerID="u1"
+            selectedResource={{ ...baseSelectedResource, patternFile }}
+            patternFetcher={patternFetcher}
+          />,
+        );
+
+        await screen.findByRole('option', { name: 'Kubernetes' });
+        await user.click(screen.getByTestId('visibility-menu'));
+
+        const saveBtn = screen.getByTestId('save-btn');
+        const publishBtn = screen.getByTestId('publish-btn');
+        expect(saveBtn).toBeEnabled();
+        expect(publishBtn).toBeEnabled();
+
+        if (action === 'Save') {
+          await user.click(saveBtn);
+        } else {
+          await user.click(publishBtn);
+        }
+
+        expect(updatePatternMock).not.toHaveBeenCalled();
+        expect(publishMock).not.toHaveBeenCalled();
+        expect(patternFetcher).not.toHaveBeenCalled();
+        expect(handleInfoModalClose).not.toHaveBeenCalled();
+        expect(notify).toHaveBeenCalledWith({
+          message: expect.stringContaining(
+            action === 'Save'
+              ? 'Error while saving My Design data:'
+              : 'Error while publishing My Design data:',
+          ),
+          event_type: 'error',
+        });
+        expect(screen.queryByTestId('progress')).not.toBeInTheDocument();
+        expect(saveBtn).toHaveTextContent('Save');
+        expect(saveBtn).toBeEnabled();
+        expect(publishBtn).toBeEnabled();
+      } finally {
+        consoleErrorSpy.mockRestore();
+      }
+    },
+  );
 });
