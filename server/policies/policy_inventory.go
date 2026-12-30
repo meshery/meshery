@@ -3,6 +3,7 @@ package policies
 import (
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/gofrs/uuid"
@@ -81,7 +82,7 @@ func identifyInventoryAdditionsForRel(
 					continue
 				}
 
-				for _, mutatorSel := range mutatorSels {
+				for _, mutatorSel := range selectorsForNamedParent(design, mutatorSels, values) {
 					mutatorRefs := *mutatorSel.RelationshipDefinitionSelectorsPatch.MutatorRef
 					if existsMatchingMutatorComponent(design, mutatorSel, mutatorRefs, values) {
 						continue
@@ -108,6 +109,47 @@ func identifyInventoryAdditionsForRel(
 		}
 	}
 	return out
+}
+
+// selectorsForNamedParent narrows the mutator selectors to those that can stand
+// for the parent a child names by kind. Selectors that don't read
+// component.kind are returned unchanged.
+//
+// A candidate's kind comes from its selector, so a selector of another kind can
+// never satisfy the reference: its candidate would not match on the next
+// evaluation, and another one would be added every time. When a matching parent
+// already exists under any of the selectors, or the kind exists in several
+// models and the reference doesn't say which, no parent is added.
+func selectorsForNamedParent(
+	design *pattern.PatternFile,
+	mutatorSels []relationship.SelectorItem,
+	values []interface{},
+) []relationship.SelectorItem {
+	var selected, named []relationship.SelectorItem
+	models := map[string]bool{}
+	parentExists := false
+	for _, sel := range mutatorSels {
+		refs := *sel.RelationshipDefinitionSelectorsPatch.MutatorRef
+		kindRef := slices.IndexFunc(refs, func(path []string) bool {
+			return slices.Equal(path, []string{"component", "kind"})
+		})
+		if kindRef < 0 {
+			selected = append(selected, sel)
+			continue
+		}
+		if kindRef >= len(values) || !jsonValuesEqual(values[kindRef], selectorItemKind(sel)) {
+			continue
+		}
+		named = append(named, sel)
+		if sel.Model != nil {
+			models[sel.Model.Name] = true
+		}
+		parentExists = parentExists || existsMatchingMutatorComponent(design, sel, refs, values)
+	}
+	if parentExists || len(models) > 1 {
+		return selected
+	}
+	return append(selected, named...)
 }
 
 // partitionByPatchRole walks both allow.from and allow.to and returns

@@ -4,6 +4,8 @@ import (
 	"context"
 	"fmt"
 	"path/filepath"
+	"slices"
+	"strings"
 	"testing"
 
 	"github.com/gofrs/uuid"
@@ -40,13 +42,33 @@ func setAtPath(node interface{}, path []string, value interface{}) interface{} {
 // metadata.name.
 func azureResource(id string, item relationship.SelectorItem, name string) *component.ComponentDefinition {
 	resource := &component.ComponentDefinition{
-		DisplayName:    name,
+		// Deliberately not the resource name: a reference holds metadata.name.
+		DisplayName:    name + " (label)",
 		Component:      component.Component{Kind: *item.Kind},
 		ModelReference: modelv1beta1.ModelReference{Name: item.Model.Name},
 		Configuration:  map[string]interface{}{"metadata": map[string]interface{}{"name": name}},
 	}
 	resource.ID = uuid.FromStringOrNil(id)
 	return resource
+}
+
+// namedReferences returns the path of every reference an item writes both a kind
+// and a name to, without that last segment.
+func namedReferences(item relationship.SelectorItem) [][]string {
+	fields := map[string]map[string]bool{}
+	references := [][]string{}
+	for _, path := range mutatedPaths(item) {
+		parent, field := path[:len(path)-1], path[len(path)-1]
+		key := strings.Join(parent, ".")
+		if fields[key] == nil {
+			fields[key] = map[string]bool{}
+		}
+		fields[key][field] = true
+		if (field == "kind" || field == "name") && fields[key]["kind"] && fields[key]["name"] {
+			references = append(references, parent)
+		}
+	}
+	return references
 }
 
 // Azure Service Operator points one resource at another with a reference that
@@ -62,7 +84,7 @@ func TestAzureReferenceRelationshipsLinkOnlyTheNamedResource(t *testing.T) {
 	}
 	engine := NewGoEngine(log)
 
-	files, err := filepath.Glob(filepath.Join(root, "models", "azure-*", "*", "v1.0.0", "relationships", "*.json"))
+	files, err := filepath.Glob(filepath.Join(root, "models", "azure-*", "*", "*", "relationships", "*.json"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -88,41 +110,50 @@ func TestAzureReferenceRelationshipsLinkOnlyTheNamedResource(t *testing.T) {
 					if len(mutatedPaths(holder)) == 0 {
 						holder, target = to, from
 					}
-					references := map[string][]string{}
-					for _, path := range mutatedPaths(holder) {
-						references[path[len(path)-1]] = path
-					}
 					// Only references to a named resource are in scope. Parent
 					// relationships that read displayName are not.
-					if references["name"] == nil || references["kind"] == nil {
-						continue
-					}
-					tested++
+					for _, reference := range namedReferences(holder) {
+						tested++
+						label := fmt.Sprintf("%s: %s %s -> %s", filepath.ToSlash(relFile), *holder.Kind, strings.Join(reference, "."), *target.Kind)
 
-					links := func(kind, name string) int {
-						source := azureResource("00000000-0000-0000-0000-0000000000a1", holder, "source")
-						if name != "" {
-							setAtPath(source.Configuration, references["kind"][1:], kind)
-							setAtPath(source.Configuration, references["name"][1:], name)
+						// evaluate returns the number of links, and fails when
+						// evaluating the design again adds components to it.
+						evaluate := func(kind, name string) int {
+							source := azureResource("00000000-0000-0000-0000-0000000000a1", holder, "source")
+							if name != "" {
+								setAtPath(source.Configuration, append(slices.Clone(reference[1:]), "kind"), kind)
+								setAtPath(source.Configuration, append(slices.Clone(reference[1:]), "name"), name)
+							}
+							other := azureResource("00000000-0000-0000-0000-0000000000a2", target, "target")
+							design := makePatternFile([]*component.ComponentDefinition{source, other}, nil)
+							links, components := 0, 0
+							for pass := 1; pass <= 2; pass++ {
+								response, err := engine.EvaluateDesign(context.Background(), *design, []*relationship.RelationshipDefinition{definition})
+								if err != nil {
+									t.Fatalf("%s: %v", label, err)
+								}
+								design = &response.Design
+								if pass == 1 {
+									links, components = len(design.Relationships), len(design.Components)
+								} else if len(design.Components) != components {
+									t.Errorf("%s: evaluating the design again changed it from %d to %d components", label, components, len(design.Components))
+								}
+							}
+							if name == "target" && components != 2 {
+								t.Errorf("%s: the named resource is in the design, but evaluation added %d components", label, components-2)
+							}
+							return links
 						}
-						other := azureResource("00000000-0000-0000-0000-0000000000a2", target, "target")
-						design := makePatternFile([]*component.ComponentDefinition{source, other}, nil)
-						response, err := engine.EvaluateDesign(context.Background(), *design, []*relationship.RelationshipDefinition{definition})
-						if err != nil {
-							t.Fatalf("%s: %v", relFile, err)
-						}
-						return len(response.Design.Relationships)
-					}
 
-					label := fmt.Sprintf("%s: %s -> %s", filepath.ToSlash(relFile), *holder.Kind, *target.Kind)
-					if links(*target.Kind, "target") == 0 {
-						t.Errorf("%s: a reference that names the target is not linked", label)
-					}
-					if links("", "") != 0 {
-						t.Errorf("%s: linked although the reference is empty", label)
-					}
-					if links(*target.Kind, "another") != 0 {
-						t.Errorf("%s: linked although the reference names another resource", label)
+						if evaluate(*target.Kind, "target") == 0 {
+							t.Errorf("%s: a reference that names the target is not linked", label)
+						}
+						if evaluate("", "") != 0 {
+							t.Errorf("%s: linked although the reference is empty", label)
+						}
+						if evaluate(*target.Kind, "another") != 0 {
+							t.Errorf("%s: linked although the reference names another resource", label)
+						}
 					}
 				}
 			}

@@ -450,3 +450,100 @@ func TestIdentifyInventoryAdditions_IgnoresNonInventoryRelationships(t *testing.
 	actions := identifyInventoryAdditions(design, []*relationship.RelationshipDefinition{notInventory})
 	assert.Empty(t, actions, "alias relationships must not produce inventory add_component actions")
 }
+
+// ownerInventoryRelationship returns a relationship whose child names its parent
+// by kind and name, and whose parent can be one of several kinds. It has the
+// shape of the azure-authorization RoleAssignment owner relationships.
+func ownerInventoryRelationship(parents ...modelv1beta1.ModelReference) *relationship.RelationshipDefinition {
+	child := "RoleAssignment"
+	mutatedRef := relationship.MutatedRef{
+		{"configuration", "spec", "owner", "kind"},
+		{"configuration", "spec", "owner", "name"},
+	}
+	mutatorRef := relationship.MutatorRef{{"component", "kind"}, {"configuration", "metadata", "name"}}
+	to := []relationship.SelectorItem{}
+	for _, parent := range parents {
+		// DisplayName carries the kind, so each case can be written in one line.
+		kind := parent.DisplayName
+		to = append(to, relationship.SelectorItem{
+			Kind:  &kind,
+			Model: &modelv1beta1.ModelReference{Name: parent.Name},
+			RelationshipDefinitionSelectorsPatch: &relationship.RelationshipDefinitionSelectorsPatch{
+				MutatorRef: &mutatorRef,
+			},
+		})
+	}
+	return &relationship.RelationshipDefinition{
+		Kind:             relationship.RelationshipDefinitionKind("hierarchical"),
+		RelationshipType: "parent",
+		SubType:          "inventory",
+		Selectors: &relationship.SelectorSet{{Allow: relationship.Selector{
+			From: []relationship.SelectorItem{{
+				Kind:  &child,
+				Model: &modelv1beta1.ModelReference{Name: "azure-authorization"},
+				RelationshipDefinitionSelectorsPatch: &relationship.RelationshipDefinitionSelectorsPatch{
+					MutatedRef: &mutatedRef,
+				},
+			}},
+			To: to,
+		}}},
+	}
+}
+
+// A child that names its parent by kind implies at most one parent, of exactly
+// that kind (meshery/meshery#27492).
+func TestInventoryAdditions_ParentNamedByKind(t *testing.T) {
+	rel := ownerInventoryRelationship(
+		modelv1beta1.ModelReference{Name: "azure-network", DisplayName: "VirtualNetwork"},
+		modelv1beta1.ModelReference{Name: "azure-storage", DisplayName: "StorageAccount"},
+		modelv1beta1.ModelReference{Name: "azure-db-for-mysql", DisplayName: "FlexibleServer"},
+		modelv1beta1.ModelReference{Name: "azure-db-for-postgresql", DisplayName: "FlexibleServer"},
+	)
+	resource := func(kind, model string, configuration map[string]interface{}) *component.ComponentDefinition {
+		return &component.ComponentDefinition{
+			ID:             uuid.Must(uuid.NewV4()),
+			Component:      component.Component{Kind: kind},
+			ModelReference: modelv1beta1.ModelReference{Name: model},
+			Configuration:  configuration,
+		}
+	}
+	named := func(name string) map[string]interface{} {
+		return map[string]interface{}{"metadata": map[string]interface{}{"name": name}}
+	}
+
+	tests := []struct {
+		name      string
+		ownerKind string
+		existing  *component.ComponentDefinition
+		wantAdded []string
+	}{
+		{name: "adds only the named kind", ownerKind: "StorageAccount", wantAdded: []string{"StorageAccount"}},
+		{name: "adds nothing when the parent exists", ownerKind: "StorageAccount", existing: resource("StorageAccount", "azure-storage", named("shared"))},
+		{name: "adds nothing for a kind no selector allows", ownerKind: "Redis"},
+		{name: "does not guess between models that share a kind", ownerKind: "FlexibleServer"},
+		{name: "adds no second parent from another model", ownerKind: "FlexibleServer", existing: resource("FlexibleServer", "azure-db-for-mysql", named("shared"))},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			design := &pattern.PatternFile{Components: []*component.ComponentDefinition{
+				resource("RoleAssignment", "azure-authorization", map[string]interface{}{
+					"spec": map[string]interface{}{"owner": map[string]interface{}{"kind": tt.ownerKind, "name": "shared"}},
+				}),
+			}}
+			if tt.existing != nil {
+				design.Components = append(design.Components, tt.existing)
+			}
+
+			var added []string
+			for _, action := range identifyInventoryAdditions(design, []*relationship.RelationshipDefinition{rel}) {
+				parent := action.Component
+				added = append(added, parent.Component.Kind)
+				design.Components = append(design.Components, parent)
+			}
+			assert.Equal(t, tt.wantAdded, added)
+
+			assert.Empty(t, identifyInventoryAdditions(design, []*relationship.RelationshipDefinition{rel}),
+				"evaluating the design again must add nothing")
+		})
+	}
+}

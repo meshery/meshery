@@ -372,6 +372,7 @@ Every `mutatorRef`/`mutatedRef` path rooted at `configuration.` must resolve aga
 - **Exemptions.** The `configuration.metadata` subtree and paths rooted at `displayName` or `component` are not checked: component schemas describe the resource's `spec`, not its ObjectMeta or the Meshery component envelope.
 - **Where it runs.** `server/policies/relationship_schema_conformance_test.go`, executed by the policies test workflow on every change under `models/**`.
 - **When it fails, fix the path.** The `knownUnresolvedMutationPaths` allowlist exists only for known pre-existing defects, and cites the open follow-up issues tracking their repair ([#21490](https://github.com/meshery/meshery/issues/21490), [#27492](https://github.com/meshery/meshery/issues/27492)). An allowlisted entry must keep failing, so repairing one of those definitions means deleting its line in the same pull request.
+- **Azure references don't compare the API group.** Azure Service Operator components hold their group only inside `component.version`, so an Azure relationship matches a reference by kind and name. Two resources with the same kind and name but different groups can both be linked until components expose the group ([#26177](https://github.com/meshery/meshery/issues/26177)).
 
 <a id="relationship-contribution"></a>
 
