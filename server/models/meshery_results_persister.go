@@ -13,6 +13,8 @@ import (
 
 const defaultOrderTestStartTimeDesc = "test_start_time desc"
 
+var sqlLikeEscaper = strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
+
 type MesheryResultsPersister struct {
 	DB *database.Handler
 }
@@ -50,16 +52,28 @@ func (mrp *MesheryResultsPersister) GetAllResults(page, pageSize uint64, search,
 }
 
 func (mrp *MesheryResultsPersister) fetchResultsPage(query *gorm.DB, page, pageSize uint64, search, order string, log logger.Handler) ([]byte, error) {
-	order = SanitizeOrderInput(order, []string{"test_start_time", "name", "mesh"})
-	if order == "" {
+	switch SanitizeOrderInput(order, []string{"test_start_time", "name", "mesh"}) {
+	case "test_start_time asc":
+		order = "test_start_time asc"
+	case "test_start_time desc":
+		order = defaultOrderTestStartTimeDesc
+	case "name asc":
+		order = "name COLLATE NOCASE asc"
+	case "name desc":
+		order = "name COLLATE NOCASE desc"
+	case "mesh asc":
+		order = "mesh COLLATE NOCASE asc"
+	case "mesh desc":
+		order = "mesh COLLATE NOCASE desc"
+	default:
 		order = defaultOrderTestStartTimeDesc
 	}
 
 	var res []*localMesheryResultDBRepresentation
 	var count int64
 	if search = strings.TrimSpace(search); search != "" {
-		like := "%" + strings.ToLower(search) + "%"
-		query = query.Where("(lower(name) LIKE ? OR lower(mesh) LIKE ?)", like, like)
+		like := "%" + sqlLikeEscaper.Replace(strings.ToLower(search)) + "%"
+		query = query.Where(`(lower(name) LIKE ? ESCAPE '\' OR lower(mesh) LIKE ? ESCAPE '\')`, like, like)
 	}
 
 	err := query.Count(&count).Error
