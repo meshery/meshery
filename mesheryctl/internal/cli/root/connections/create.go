@@ -377,11 +377,15 @@ func getContexts(configFile string) ([]kubeconfigContext, error) {
 type registeredK8sContext struct {
 	Name         string `json:"name"`
 	ConnectionID string `json:"connectionId"`
+	// ImportError is the server's reason for not importing the context.
+	ImportError string `json:"error,omitempty"`
 }
 
 type saveK8sContextResponse struct {
 	RegisteredContexts []registeredK8sContext `json:"registeredContexts"`
 	ConnectedContexts  []registeredK8sContext `json:"connectedContexts"`
+	IgnoredContexts    []registeredK8sContext `json:"ignoredContexts"`
+	ErroredContexts    []registeredK8sContext `json:"erroredContexts"`
 }
 
 // setContext registers the chosen kubeconfig context with Meshery and returns
@@ -432,7 +436,30 @@ func setContext(configFile string, kctx kubeconfigContext) (string, error) {
 		return "", nil
 	}
 
+	if len(response.RegisteredContexts) == 0 && len(response.ConnectedContexts) == 0 {
+		return "", errContextNotImported(response, kctx.Name)
+	}
+
 	return connectionIDForContext(response, kctx.Name), nil
+}
+
+// errContextNotImported explains a response that imported no context: the
+// context was ignored, failed to import, or matched nothing the server
+// discovered (its id changes when the server restarts between discovery and
+// import), in which case the server answers with every list empty.
+func errContextNotImported(response saveK8sContextResponse, cname string) error {
+	for _, ctx := range response.ErroredContexts {
+		if ctx.ImportError != "" {
+			return fmt.Errorf("the server did not import context %q: %s", cname, ctx.ImportError)
+		}
+	}
+	if len(response.ErroredContexts) > 0 {
+		return fmt.Errorf("the server could not import context %q", cname)
+	}
+	if len(response.IgnoredContexts) > 0 {
+		return fmt.Errorf("the server did not import context %q because its connection is set to ignored", cname)
+	}
+	return fmt.Errorf("the server imported no context; context %q may have changed since it was discovered, so run the command again", cname)
 }
 
 // connectionIDForContext resolves the connection id for the given context name.

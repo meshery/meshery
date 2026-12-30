@@ -81,3 +81,47 @@ func TestGetContextsRejectsAContextWithoutID(t *testing.T) {
 	_, err := getContexts(kubeconfig)
 	require.ErrorContains(t, err, `context "minikube" has no id`)
 }
+
+// TestSetContextFailsWhenNothingIsImported checks that a response which
+// imports no context is an error rather than a silent success.
+func TestSetContextFailsWhenNothingIsImported(t *testing.T) {
+	tests := []struct {
+		name, response, wantErr string
+	}{
+		{
+			name:     "stale context id",
+			response: `{"registeredContexts":[],"connectedContexts":[],"ignoredContexts":[],"erroredContexts":[]}`,
+			wantErr:  `imported no context; context "minikube" may have changed`,
+		},
+		{
+			name:     "errored context",
+			response: `{"registeredContexts":[],"connectedContexts":[],"ignoredContexts":[],"erroredContexts":[{"name":"minikube","error":"cluster unreachable"}]}`,
+			wantErr:  `did not import context "minikube": cluster unreachable`,
+		},
+		{
+			name:     "ignored context",
+			response: `{"registeredContexts":[],"connectedContexts":[],"ignoredContexts":[{"name":"minikube"}],"erroredContexts":[]}`,
+			wantErr:  `context "minikube" because its connection is set to ignored`,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			origTokenFlag := utils.TokenFlag
+			t.Cleanup(func() {
+				utils.StopMockery(t)
+				utils.TokenFlag = origTokenFlag
+			})
+			testContext := utils.InitTestEnvironment(t)
+			utils.TokenFlag = utils.GetToken(t)
+			_ = utils.SetupMeshkitLoggerTesting(t, false)
+
+			kubeconfig := filepath.Join(t.TempDir(), "kubeconfig.yaml")
+			require.NoError(t, os.WriteFile(kubeconfig, []byte("apiVersion: v1\nkind: Config\n"), 0o600))
+			httpmock.RegisterResponder(http.MethodPost, testContext.BaseURL+"/api/system/kubernetes",
+				httpmock.NewStringResponder(http.StatusOK, tt.response))
+
+			_, err := setContext(kubeconfig, kubeconfigContext{ID: "id-minikube", Name: "minikube"})
+			require.ErrorContains(t, err, tt.wantErr)
+		})
+	}
+}
