@@ -2,6 +2,7 @@ package prune
 
 import (
 	"reflect"
+	"strings"
 	"testing"
 )
 
@@ -39,6 +40,14 @@ func TestBuildPlanRejectsInvalidDesignAndContext(t *testing.T) {
 		{
 			name:  "malformed designId",
 			input: PlanInput{DesignID: "not-a-uuid", ContextID: testContextID, AllowEmpty: true, DryRun: true},
+		},
+		{
+			name:  "padded designId",
+			input: PlanInput{DesignID: " " + testDesignID, ContextID: testContextID, AllowEmpty: true, DryRun: true},
+		},
+		{
+			name:  "uppercase designId",
+			input: PlanInput{DesignID: "AAAAAAAA-AAAA-4AAA-8AAA-AAAAAAAAAAAA", ContextID: testContextID, AllowEmpty: true, DryRun: true},
 		},
 		{
 			name:  "empty contextId",
@@ -244,8 +253,62 @@ func TestBuildPlanSkipsAllProtectedAndUnverifiedResources(t *testing.T) {
 			if len(plan.Skipped) != 1 || plan.Skipped[0].Reason != tt.wantReason {
 				t.Fatalf("skipped = %+v, want reason %q", plan.Skipped, tt.wantReason)
 			}
+			if len(plan.StaleRecords) != 0 {
+				t.Fatalf("live resource marked stale: %+v", plan.StaleRecords)
+			}
 		})
 	}
+}
+
+func TestBuildPlanRetainsAndReportsClusterScopedIdentities(t *testing.T) {
+	role := ResourceIdentity{APIGroup: "rbac.authorization.k8s.io", APIVersion: "v1", Kind: "ClusterRole", Name: "retained"}
+	retained := role
+	retained.APIVersion = "v1beta1"
+	gone := role
+	gone.Name = "gone"
+	gone.ClusterScoped = true
+	plan, err := BuildPlan(PlanInput{
+		DesignID:  testDesignID,
+		ContextID: testContextID,
+		DryRun:    true,
+		Desired:   []ResourceIdentity{retained},
+		Prior:     []PriorRecord{{Resource: role}, {Resource: gone}},
+		Live:      []LiveObject{{Resource: role, ClusterScoped: true, Labels: map[string]string{DesignIDLabel: testDesignID}}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(plan.Candidates) != 0 || len(plan.Skipped) != 0 {
+		t.Fatalf("retained role appeared in prune results: %+v", plan)
+	}
+	if len(plan.StaleRecords) != 1 || plan.StaleRecords[0] != gone {
+		t.Fatalf("stale records = %+v, want only %+v", plan.StaleRecords, gone)
+	}
+}
+
+func TestBuildPlanRejectsDuplicateLogicalKeys(t *testing.T) {
+	res := testCM("default", "cfg", "uid")
+	alias := res
+	alias.Namespace = ""
+	alias.APIVersion = "v1beta1"
+	base := PlanInput{DesignID: testDesignID, ContextID: testContextID, AllowEmpty: true, DryRun: true}
+
+	t.Run("prior records", func(t *testing.T) {
+		in := base
+		in.Prior = []PriorRecord{{Resource: res, AdapterManaged: true}, {Resource: alias}}
+		in.Live = []LiveObject{liveObj(res, testDesignID)}
+		if _, err := BuildPlan(in); err == nil {
+			t.Fatal("expected error for duplicate prior records")
+		}
+	})
+	t.Run("live observations with conflicting scope", func(t *testing.T) {
+		in := base
+		in.Prior = []PriorRecord{{Resource: res}}
+		in.Live = []LiveObject{{Resource: alias, ClusterScoped: true}, liveObj(res, testDesignID)}
+		if _, err := BuildPlan(in); err == nil {
+			t.Fatal("expected error for duplicate live observations")
+		}
+	})
 }
 
 func TestBuildPlanGatesLivePruningOnContextOutcomes(t *testing.T) {
@@ -254,6 +317,7 @@ func TestBuildPlanGatesLivePruningOnContextOutcomes(t *testing.T) {
 		DesignID:   testDesignID,
 		ContextID:  testContextID,
 		AllowEmpty: true,
+		Desired:    []ResourceIdentity{testCM("app", "new", "")},
 		Prior:      []PriorRecord{{Resource: cfg}},
 		Live:       []LiveObject{{Resource: cfg, Labels: map[string]string{DesignIDLabel: testDesignID}}},
 	}
@@ -265,6 +329,13 @@ func TestBuildPlanGatesLivePruningOnContextOutcomes(t *testing.T) {
 		wantOK  bool
 	}{
 		{"nil outcome blocks live prune", nil, false, false},
+		{"zero outcomes for nonempty desired set", okOutcome(0), false, false},
+		{"dry run previews with zero outcomes", okOutcome(0), true, true},
+		{"negative required count", &ContextOutcome{RequiredComponents: -1}, false, false},
+		{"negative recorded count", &ContextOutcome{RecordedComponents: -1}, false, false},
+		{"negative failed count", &ContextOutcome{RequiredComponents: 1, RecordedComponents: 1, FailedComponents: -1}, false, false},
+		{"negative withheld count", &ContextOutcome{RequiredComponents: 1, RecordedComponents: 1, WithheldComponents: -1}, false, false},
+		{"negative ambiguous count", &ContextOutcome{RequiredComponents: 1, RecordedComponents: 1, AmbiguousOutcomes: -1}, false, false},
 		{"top-level error blocks live prune", &ContextOutcome{RequiredComponents: 1, RecordedComponents: 1, TopLevelError: true}, false, false},
 		{"missing outcome blocks live prune", &ContextOutcome{RequiredComponents: 2, RecordedComponents: 1}, false, false},
 		{"extra ambiguous count blocks live prune", &ContextOutcome{RequiredComponents: 1, RecordedComponents: 2}, false, false},
@@ -360,6 +431,26 @@ func TestRevalidateBeforeDeleteDetectsDrift(t *testing.T) {
 	freshOK := LiveObject{Resource: orig, Labels: map[string]string{DesignIDLabel: testDesignID}, ResourceVersion: "10"}
 	if skip := RevalidateBeforeDelete(testDesignID, cand, freshOK, prior); skip != nil {
 		t.Fatalf("expected nil skip for unchanged object, got %+v", skip)
+	}
+
+	for _, designID := range []string{"", "malformed", " " + testDesignID} {
+		fresh := freshOK
+		if designID == "" {
+			fresh.Labels = nil
+		} else {
+			fresh = liveObj(orig, designID)
+		}
+		if skip := RevalidateBeforeDelete(designID, cand, fresh, prior); skip == nil || skip.Reason != SkipChangedAfterPlan {
+			t.Errorf("designId %q: got %+v, want SkipChangedAfterPlan", designID, skip)
+		}
+	}
+
+	freshClusterScoped := freshOK
+	freshClusterScoped.ClusterScoped = true
+	if skip := RevalidateBeforeDelete(testDesignID, cand, freshClusterScoped, prior); skip == nil ||
+		skip.Reason != SkipChangedAfterPlan || !skip.Resource.ClusterScoped || skip.Resource.Namespace != "" ||
+		!strings.Contains(skip.Message, string(SkipClusterScoped)) {
+		t.Errorf("got %+v, want a cluster-scope exclusion", skip)
 	}
 
 	tests := []struct {
