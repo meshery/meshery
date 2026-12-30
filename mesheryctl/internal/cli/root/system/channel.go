@@ -169,11 +169,14 @@ mesheryctl system channel set [stable|stable-version|edge|edge-version]
 var switchCmd = &cobra.Command{
 	Use:   "switch [stable|stable-version|edge|edge-version]",
 	Short: "Switch release channel and version",
-	Long: `Switch release channel and version of context in focus
+	Long: `Switch release channel and version of context in focus.
+If you decline the Kubernetes restart confirmation, the previous channel and version are restored.
 Find more information at: https://docs.meshery.io/reference/mesheryctl/system/channel/switch`,
 	Example: `
 // Switch between release channels
 mesheryctl system channel switch [stable|stable-version|edge|edge-version]
+
+// If the Kubernetes restart confirmation is declined, the previous channel is restored
 	`,
 	PreRunE: func(cmd *cobra.Command, args []string) error {
 		//Check prerequisite
