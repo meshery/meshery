@@ -95,7 +95,7 @@ func (h *Handler) GetUserCredentialByID(w http.ResponseWriter, req *http.Request
 		if h.log != nil {
 			h.log.Error(ErrGetUserCredential(err))
 		}
-		writeMeshkitError(w, ErrGetUserCredential(err), statusCode)
+		writeMeshkitError(w, httputil.PreserveProviderResponseMetadata(ErrGetUserCredential(err), err), statusCode)
 		return
 	}
 
@@ -251,7 +251,7 @@ func (h *Handler) UpdateUserCredential(w http.ResponseWriter, req *http.Request,
 		if h.log != nil {
 			h.log.Error(ErrUpdateUserCredential(err))
 		}
-		writeMeshkitError(w, ErrUpdateUserCredential(err), http.StatusInternalServerError)
+		writeMeshkitError(w, httputil.PreserveProviderResponseMetadata(ErrUpdateUserCredential(err), err), providerStatusOrInternal(err))
 		return
 	}
 
@@ -306,7 +306,7 @@ func (h *Handler) DeleteUserCredential(w http.ResponseWriter, req *http.Request,
 		if h.log != nil {
 			h.log.Error(deleteErr)
 		}
-		writeMeshkitError(w, deleteErr, http.StatusInternalServerError)
+		writeMeshkitError(w, httputil.PreserveProviderResponseMetadata(deleteErr, err), providerStatusOrInternal(err))
 		return
 	}
 

@@ -157,7 +157,7 @@ func (h *Handler) UserTestPreferenceDelete(w http.ResponseWriter, req *http.Requ
 		if h.log != nil {
 			h.log.Error(ErrFailToDelete(err, obj))
 		}
-		writeMeshkitError(w, ErrFailToDelete(err, obj), http.StatusInternalServerError)
+		writeMeshkitError(w, httputil.PreserveProviderResponseMetadata(ErrFailToDelete(err, obj), err), providerStatusOrInternal(err))
 		return
 	}
 

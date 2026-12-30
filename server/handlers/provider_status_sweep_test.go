@@ -106,6 +106,38 @@ func (p *sweepFailingProvider) DeleteMesheryPatterns(_ *http.Request, _ models.M
 	return nil, p.err
 }
 
+func (p *sweepFailingProvider) GetCredentialByID(_ string, _ core.Uuid) (*models.Credential, int, error) {
+	return nil, httputil.StatusForProviderError(p.err, http.StatusInternalServerError), p.err
+}
+
+func (p *sweepFailingProvider) UpdateUserCredential(_ *http.Request, _ *models.Credential) (*models.Credential, error) {
+	return nil, p.err
+}
+
+func (p *sweepFailingProvider) DeleteUserCredential(_ *http.Request, _ core.Uuid) (*models.Credential, error) {
+	return nil, p.err
+}
+
+func (p *sweepFailingProvider) SMPTestConfigDelete(_ *http.Request, _ string) error {
+	return p.err
+}
+
+func (p *sweepFailingProvider) GetMesheryFilterFile(_ *http.Request, _ string) ([]byte, error) {
+	return nil, p.err
+}
+
+func (p *sweepFailingProvider) GetMesheryFilter(_ *http.Request, _ string) ([]byte, error) {
+	return nil, p.err
+}
+
+func (p *sweepFailingProvider) DeleteMesheryFilter(_ *http.Request, _ string) ([]byte, error) {
+	return nil, p.err
+}
+
+func (p *sweepFailingProvider) DeleteMesheryPattern(_ *http.Request, _ string) ([]byte, error) {
+	return nil, p.err
+}
+
 // TestRemoteHandlers_AnswerWithProviderStatus pins that each handler answers a failed
 // provider call with the provider's status and Retry-After. They answered
 // every failure with 500, and the MeshKit error each writes keeps only the
@@ -161,6 +193,14 @@ func TestRemoteHandlers_AnswerWithProviderStatus(t *testing.T) {
 		{"list designs", http.MethodGet, "/api/pattern?page=0&pagesize=10", "", nil, h.GetMesheryPatternsHandler},
 		{"list catalog designs", http.MethodGet, "/api/catalog/content/pattern?page=0&pagesize=10", "", nil, h.GetCatalogMesheryPatternsHandler},
 		{"delete designs", http.MethodPost, "/api/patterns/delete", `{"patterns":[{"id":"` + id + `","name":"d"}]}`, nil, h.DeleteMultiMesheryPatternsHandler},
+		{"get credential", http.MethodGet, "/api/integrations/credentials/" + id, "", map[string]string{"credentialID": id}, h.GetUserCredentialByID},
+		{"update credential", http.MethodPut, "/api/integrations/credentials", `{"id":"` + id + `","name":"c","type":"prometheus"}`, nil, h.UpdateUserCredential},
+		{"delete credential", http.MethodDelete, "/api/integrations/credentials?credentialId=" + id, "", nil, h.DeleteUserCredential},
+		{"delete test preference", http.MethodDelete, "/api/user/prefs/perf?uuid=" + id, "", nil, h.UserTestPreferenceDelete},
+		{"get filter file", http.MethodGet, "/api/filter/file/" + id, "", map[string]string{"id": id}, h.GetMesheryFilterFileHandler},
+		{"get filter", http.MethodGet, "/api/filter/" + id, "", map[string]string{"id": id}, h.GetMesheryFilterHandler},
+		{"delete filter", http.MethodDelete, "/api/filter/" + id, "", map[string]string{"id": id}, h.DeleteMesheryFilterHandler},
+		{"delete design", http.MethodDelete, "/api/pattern/" + id, "", map[string]string{"id": id}, h.DeleteMesheryPatternHandler},
 	}
 	cases := []struct {
 		name           string

@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/gofrs/uuid"
+	"github.com/meshery/meshery/server/models/connections"
 	"github.com/meshery/meshery/server/models/httputil"
 	"github.com/meshery/meshkit/errors"
 	"golang.org/x/oauth2"
@@ -37,27 +38,80 @@ func TestErrUnreachableRemoteProviderKeepsProviderMetadata(t *testing.T) {
 // TestRemoteProviderCallsKeepRefreshMetadata drives real remote calls from
 // several areas against a backend that answers 401 and a token refresh that
 // answers 429 with Retry-After 29. DoRequest returns a nil response for that
-// failure, so each call returns ErrUnreachableRemoteProvider, which kept only
-// the text and turned the 429 into a 500.
+// failure, so each call builds its error from the one DoRequest returned, which
+// kept only the text and turned the 429 into a 500.
 func TestRemoteProviderCallsKeepRefreshMetadata(t *testing.T) {
+	id := uuid.Must(uuid.NewV4())
 	calls := []struct {
 		name string
-		call func(p *RemoteProvider, token string) error
+		call func(p *RemoteProvider, r *http.Request, token string) error
 	}{
-		{"list designs", func(p *RemoteProvider, token string) error {
+		{"list designs", func(p *RemoteProvider, _ *http.Request, token string) error {
 			_, err := p.GetMesheryPatterns(token, "0", "10", "", "", "", nil, "false", nil)
 			return err
 		}},
-		{"list filters", func(p *RemoteProvider, token string) error {
+		{"list filters", func(p *RemoteProvider, _ *http.Request, token string) error {
 			_, err := p.GetMesheryFilters(token, "0", "10", "", "", nil)
 			return err
 		}},
-		{"list catalog filters", func(p *RemoteProvider, token string) error {
+		{"list catalog filters", func(p *RemoteProvider, _ *http.Request, token string) error {
 			_, err := p.GetCatalogMesheryFilters(token, "0", "10", "", "")
 			return err
 		}},
-		{"delete event", func(p *RemoteProvider, token string) error {
-			return p.DeleteEvent(token, uuid.Must(uuid.NewV4()))
+		{"delete event", func(p *RemoteProvider, _ *http.Request, token string) error {
+			return p.DeleteEvent(token, id)
+		}},
+		{"list event types", func(p *RemoteProvider, _ *http.Request, token string) error {
+			_, err := p.GetEventTypes(token, id, id)
+			return err
+		}},
+		{"list connections", func(p *RemoteProvider, r *http.Request, _ string) error {
+			_, err := p.GetConnections(r, id.String(), 0, 10, "", "", "", nil, nil, nil, "")
+			return err
+		}},
+		{"update connection", func(p *RemoteProvider, r *http.Request, _ string) error {
+			_, err := p.UpdateConnection(r, &connections.Connection{ID: id})
+			return err
+		}},
+		{"delete connection", func(p *RemoteProvider, r *http.Request, _ string) error {
+			_, err := p.DeleteConnection(r, id)
+			return err
+		}},
+		{"save credential", func(p *RemoteProvider, _ *http.Request, token string) error {
+			_, err := p.SaveUserCredential(token, &Credential{Name: "c"})
+			return err
+		}},
+		{"list credentials", func(p *RemoteProvider, r *http.Request, _ string) error {
+			_, err := p.GetUserCredentials(r, id.String(), 0, 10, "", "")
+			return err
+		}},
+		{"get credential", func(p *RemoteProvider, _ *http.Request, token string) error {
+			// The handler answers with the status returned next to the error.
+			_, status, err := p.GetCredentialByID(token, id)
+			if err != nil && status != http.StatusTooManyRequests {
+				return fmt.Errorf("returned status %d next to the error: %v", status, err)
+			}
+			return err
+		}},
+		{"update credential", func(p *RemoteProvider, r *http.Request, _ string) error {
+			_, err := p.UpdateUserCredential(r, &Credential{Name: "c"})
+			return err
+		}},
+		{"delete credential", func(p *RemoteProvider, r *http.Request, _ string) error {
+			_, err := p.DeleteUserCredential(r, id)
+			return err
+		}},
+		{"list workspace environments", func(p *RemoteProvider, r *http.Request, _ string) error {
+			_, err := p.GetEnvironmentsOfWorkspace(r, id.String(), "0", "10", "", "", "")
+			return err
+		}},
+		{"add design to workspace", func(p *RemoteProvider, r *http.Request, _ string) error {
+			_, err := p.AddDesignToWorkspace(r, id.String(), id.String())
+			return err
+		}},
+		{"list workspace designs", func(p *RemoteProvider, r *http.Request, _ string) error {
+			_, err := p.GetDesignsOfWorkspace(r, id.String(), "0", "10", "", "", "", nil)
+			return err
 		}},
 	}
 
@@ -74,15 +128,12 @@ func TestRemoteProviderCallsKeepRefreshMetadata(t *testing.T) {
 			defer server.Close()
 
 			remote := newTestRemoteProvider(t, server.URL)
-			remote.Capabilities = Capabilities{
-				{Feature: PersistMesheryPatterns, Endpoint: "/api/content/patterns"},
-				{Feature: PersistMesheryFilters, Endpoint: "/api/content/filters"},
-				{Feature: MesheryFiltersCatalog, Endpoint: "/api/catalog/content/filter"},
-				{Feature: PersistEvents, Endpoint: "/api/v2/events"},
-			}
+			remote.Capabilities = allTestCapabilities()
 			token := encodeTestToken(t, oauth2.Token{AccessToken: "expired", RefreshToken: "refreshable"})
+			req := httptest.NewRequest(http.MethodGet, "/api/x", nil)
+			req.AddCookie(&http.Cookie{Name: TokenCookieName, Value: token})
 
-			err := c.call(remote, token)
+			err := c.call(remote, req, token)
 			if err == nil {
 				t.Fatal("expected an error for a failed token refresh")
 			}

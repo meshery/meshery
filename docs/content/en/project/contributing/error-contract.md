@@ -87,12 +87,17 @@ Use `writeMeshkitError(w, err, status)` in `server/handlers/utils.go`:
 ```go
 resp, err := provider.SaveEnvironment(req, &environment, "", false)
 if err != nil {
-    handlerErr := ErrSaveEnvironment(err)
+    handlerErr := httputil.PreserveProviderResponseMetadata(ErrSaveEnvironment(err), err)
     h.log.Error(handlerErr)
     writeMeshkitError(w, handlerErr, providerStatus(err))
     return
 }
 ```
+
+`ErrSaveEnvironment` builds a new error from the text of `err`, so on its own it
+drops the provider's status and `Retry-After` delay.
+`httputil.PreserveProviderResponseMetadata` copies both onto the new error. Call
+it whenever a new MeshKit error replaces one that came from the provider.
 
 For bare-string errors without a MeshKit code, use `writeJSONError(w, msg, status)`.
 Every bare-string error is a candidate for promotion to a MeshKit error -
@@ -118,9 +123,9 @@ For a tagged 429, Meshery also forwards the provider's valid `Retry-After`
 delay; when it is missing or invalid, the response uses the API's one-second
 default. Errors without provider status metadata use the handler's fallback.
 
-Provider response metadata is carried on errors with
-(`httputil.WithProviderStatus`) and, for 429 responses, the retry delay with
-(`httputil.WithProviderRetryAfter`). Handlers read the status with the
+The provider's status is carried on errors with
+`httputil.WithProviderStatus` and, for 429 responses, the retry delay with
+`httputil.WithProviderRetryAfter`. Handlers read the status with the
 `providerStatus` helper:
 
 ```go

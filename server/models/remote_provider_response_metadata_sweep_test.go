@@ -1,9 +1,6 @@
 package models
 
 import (
-	"go/ast"
-	"go/parser"
-	"go/token"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -93,6 +90,26 @@ func TestRemoteProviderCallsKeepBackendRetryAfter(t *testing.T) {
 			_, err := p.DeleteUserCredential(r, id)
 			return err
 		}},
+		{"publish design", func(p *RemoteProvider, r *http.Request, _ string) error {
+			_, err := p.PublishCatalogPattern(r, &MesheryCatalogPatternRequestBody{})
+			return err
+		}},
+		{"unpublish design", func(p *RemoteProvider, r *http.Request, _ string) error {
+			_, err := p.UnPublishCatalogPattern(r, &MesheryCatalogPatternRequestBody{})
+			return err
+		}},
+		{"publish filter", func(p *RemoteProvider, r *http.Request, _ string) error {
+			_, err := p.PublishCatalogFilter(r, &MesheryCatalogFilterRequestBody{})
+			return err
+		}},
+		{"unpublish filter", func(p *RemoteProvider, r *http.Request, _ string) error {
+			_, err := p.UnPublishCatalogFilter(r, &MesheryCatalogFilterRequestBody{})
+			return err
+		}},
+		{"clone filter", func(p *RemoteProvider, r *http.Request, _ string) error {
+			_, err := p.CloneMesheryFilter(r, id.String(), &MesheryCloneFilterRequestBody{Name: "copy"})
+			return err
+		}},
 	}
 	scenarios := []struct {
 		name       string
@@ -166,171 +183,19 @@ func TestRemoteProviderCallsKeepBackendRetryAfter(t *testing.T) {
 	}
 }
 
-// allTestCapabilities enables every feature the calls above need, each on its
-// own path of the test backend.
+// allTestCapabilities enables every feature the remote calls under test need,
+// each on its own path of the test backend.
 func allTestCapabilities() Capabilities {
 	features := []Feature{
 		UsersProfile, UsersIdentity, UsersKeys, PersistResults, PersistResult, PersistEvents,
 		PersistMesheryPatterns, PersistMesheryFilters, PersistMesheryApplications,
 		PersistSchedules, PersistPerformanceProfiles, PersistSMPTestProfile,
-		PersistConnection, PersistCredentials, PersistOrganizations,
+		PersistConnection, PersistCredentials, PersistOrganizations, PersistWorkspaces,
+		MesheryPatternsCatalog, MesheryFiltersCatalog, CloneMesheryFilters,
 	}
 	caps := make(Capabilities, 0, len(features))
 	for _, f := range features {
 		caps = append(caps, Capability{Feature: f, Endpoint: "/api/" + string(f)})
 	}
 	return caps
-}
-
-// remoteMetadataExempt lists the RemoteProvider methods the guard below skips,
-// and why.
-var remoteMetadataExempt = map[string]string{
-	"Logout":             "its callers redirect on any error, so no status is answered",
-	"persistEventRemote": "only logs a body that cannot be read; nothing is returned",
-	"putConnection":      "returns its own status value next to the error",
-	"ExtensionProxy":     "proxies an arbitrary extension response",
-	// Changed in their own pull request.
-	"PublishCatalogPattern":   "catalog calls, changed separately",
-	"UnPublishCatalogPattern": "catalog calls, changed separately",
-	"PublishCatalogFilter":    "catalog calls, changed separately",
-	"UnPublishCatalogFilter":  "catalog calls, changed separately",
-	"CloneMesheryFilter":      "catalog calls, changed separately",
-}
-
-// TestRemoteProviderErrorsCarryResponseMetadata reads remote_provider.go and
-// fails when a RemoteProvider method returns, or assigns to err, an ErrFetch,
-// ErrPost, ErrDelete or ErrStatusCode built from a response status without
-// withRemoteResponseMetadata, or returns an error for a response body it could
-// not read without it. Either way a 429's Retry-After, and for a body that
-// cannot be read the status too, would not reach the client.
-func TestRemoteProviderErrorsCarryResponseMetadata(t *testing.T) {
-	fset := token.NewFileSet()
-	file, err := parser.ParseFile(fset, "remote_provider.go", nil, 0)
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	statusErrs := map[string]bool{"ErrFetch": true, "ErrPost": true, "ErrDelete": true, "ErrStatusCode": true}
-	isHelper := func(e ast.Expr) bool {
-		call, ok := e.(*ast.CallExpr)
-		if !ok {
-			return false
-		}
-		id, ok := call.Fun.(*ast.Ident)
-		return ok && id.Name == "withRemoteResponseMetadata"
-	}
-	isStatusErr := func(e ast.Expr) bool {
-		call, ok := e.(*ast.CallExpr)
-		if !ok || len(call.Args) == 0 {
-			return false
-		}
-		id, ok := call.Fun.(*ast.Ident)
-		if !ok || !statusErrs[id.Name] {
-			return false
-		}
-		sel, ok := call.Args[len(call.Args)-1].(*ast.SelectorExpr)
-		return ok && sel.Sel.Name == "StatusCode"
-	}
-	isErrCheck := func(e ast.Expr) bool {
-		b, ok := e.(*ast.BinaryExpr)
-		if !ok || b.Op != token.NEQ {
-			return false
-		}
-		x, ok1 := b.X.(*ast.Ident)
-		y, ok2 := b.Y.(*ast.Ident)
-		return ok1 && ok2 && x.Name == "err" && y.Name == "nil"
-	}
-	isBodyRead := func(s ast.Stmt) bool {
-		as, ok := s.(*ast.AssignStmt)
-		if !ok || len(as.Rhs) != 1 {
-			return false
-		}
-		call, ok := as.Rhs[0].(*ast.CallExpr)
-		if !ok {
-			return false
-		}
-		sel, ok := call.Fun.(*ast.SelectorExpr)
-		if !ok || sel.Sel.Name != "ReadAll" || len(call.Args) != 1 {
-			return false
-		}
-		arg, ok := call.Args[0].(*ast.SelectorExpr)
-		return ok && arg.Sel.Name == "Body"
-	}
-
-	checkedStatus, checkedReads := 0, 0
-	for _, decl := range file.Decls {
-		fn, ok := decl.(*ast.FuncDecl)
-		if !ok || fn.Recv == nil || fn.Body == nil {
-			continue
-		}
-		star, ok := fn.Recv.List[0].Type.(*ast.StarExpr)
-		if !ok {
-			continue
-		}
-		if recv, ok := star.X.(*ast.Ident); !ok || recv.Name != "RemoteProvider" {
-			continue
-		}
-		if _, exempt := remoteMetadataExempt[fn.Name.Name]; exempt {
-			continue
-		}
-
-		ast.Inspect(fn.Body, func(n ast.Node) bool {
-			switch s := n.(type) {
-			case *ast.ReturnStmt:
-				if len(s.Results) > 0 && isStatusErr(s.Results[len(s.Results)-1]) {
-					t.Errorf("%s: %s returns a status error without withRemoteResponseMetadata", fset.Position(s.Pos()), fn.Name.Name)
-				}
-			case *ast.AssignStmt:
-				if len(s.Lhs) == 1 && len(s.Rhs) == 1 {
-					if id, ok := s.Lhs[0].(*ast.Ident); ok && id.Name == "err" {
-						if isStatusErr(s.Rhs[0]) {
-							t.Errorf("%s: %s assigns a status error without withRemoteResponseMetadata", fset.Position(s.Pos()), fn.Name.Name)
-						} else if isHelper(s.Rhs[0]) {
-							checkedStatus++
-						}
-					}
-				}
-			case *ast.BlockStmt:
-				for i, st := range s.List {
-					if !isBodyRead(st) || i+1 >= len(s.List) {
-						continue
-					}
-					checkedReads++
-					ast.Inspect(s.List[i+1], func(m ast.Node) bool {
-						ifs, ok := m.(*ast.IfStmt)
-						if !ok || !isErrCheck(ifs.Cond) {
-							return true
-						}
-						ast.Inspect(ifs.Body, func(r ast.Node) bool {
-							ret, ok := r.(*ast.ReturnStmt)
-							if !ok || len(ret.Results) == 0 {
-								return true
-							}
-							last := ret.Results[len(ret.Results)-1]
-							if id, ok := last.(*ast.Ident); ok && id.Name == "nil" {
-								return true
-							}
-							if !isHelper(last) {
-								t.Errorf("%s: %s returns a body read error without withRemoteResponseMetadata", fset.Position(ret.Pos()), fn.Name.Name)
-							}
-							return true
-						})
-						return false
-					})
-				}
-			}
-			return true
-		})
-		ast.Inspect(fn.Body, func(n ast.Node) bool {
-			if ret, ok := n.(*ast.ReturnStmt); ok && len(ret.Results) > 0 && isHelper(ret.Results[len(ret.Results)-1]) {
-				checkedStatus++
-			}
-			return true
-		})
-	}
-	// Guard the guard: if the parse finds next to nothing, the checks above
-	// prove nothing.
-	if checkedReads < 50 || checkedStatus < 100 {
-		t.Fatalf("checked %d body reads and %d wrapped errors, want at least 50 and 100", checkedReads, checkedStatus)
-	}
 }

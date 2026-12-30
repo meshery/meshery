@@ -495,8 +495,9 @@ func (l *RemoteProvider) readCapabilitiesResponse(resp *http.Response, err error
 		if err == nil {
 			err = withRemoteResponseMetadata(ErrStatusCode(resp.StatusCode), resp)
 		}
-		l.Log.Warn(ErrFetch(err, "Capabilities", http.StatusInternalServerError))
-		return providerProperties, ErrFetch(err, "Capabilities", http.StatusInternalServerError)
+		err = httputil.PreserveProviderResponseMetadata(ErrFetch(err, "Capabilities", resp.StatusCode), err)
+		l.Log.Warn(err)
+		return providerProperties, err
 	}
 
 	decoder := json.NewDecoder(resp.Body)
@@ -506,6 +507,21 @@ func (l *RemoteProvider) readCapabilitiesResponse(resp *http.Response, err error
 		return providerProperties, err
 	}
 	return providerProperties, nil
+}
+
+// writeCapabilitiesError answers a failed capabilities load with the remote
+// provider's status and, for a 429, its Retry-After. A failure with no provider
+// status answers 500.
+func writeCapabilitiesError(w http.ResponseWriter, err error) {
+	status := httputil.StatusForProviderError(err, http.StatusInternalServerError)
+	if status == http.StatusTooManyRequests {
+		retryAfter, ok := httputil.ProviderRetryAfterSeconds(err)
+		if !ok {
+			retryAfter = "1"
+		}
+		w.Header().Set("Retry-After", retryAfter)
+	}
+	httputil.WriteMeshkitError(w, ErrRemoteProviderCapabilities(err), status)
 }
 
 // DownloadProviderExtensionPackage will download the remote provider extensions
@@ -763,7 +779,7 @@ func (l *RemoteProvider) GetProviderCapabilities(w http.ResponseWriter, req *htt
 
 	if err != nil {
 		l.Log.Error(fmt.Errorf("[RemoteProvider.GetProviderCapabilities] failed to load capabilities from remote provider: %v", err))
-		httputil.WriteMeshkitError(w, ErrRemoteProviderCapabilities(err), http.StatusInternalServerError)
+		writeCapabilitiesError(w, err)
 		return
 	}
 
@@ -2586,7 +2602,7 @@ func (l *RemoteProvider) GetEventTypes(token string, userID core.Uuid, sysID cor
 
 	resp, err := l.DoRequest(cReq, token)
 	if err != nil {
-		return eventTypes, ErrFetch(err, "Events", statusOf(resp))
+		return eventTypes, httputil.PreserveProviderResponseMetadata(ErrFetch(err, "Events", statusOf(resp)), err)
 	}
 
 	defer func() {
@@ -5178,7 +5194,7 @@ func (l *RemoteProvider) TokenHandler(w http.ResponseWriter, r *http.Request, _ 
 	// error out if capabilities could not be fetched
 	if err != nil {
 		l.Log.Error(fmt.Errorf("[TokenHandler] error loading capabilities from remote provider: %v", err))
-		httputil.WriteMeshkitError(w, ErrRemoteProviderCapabilities(err), http.StatusInternalServerError)
+		writeCapabilitiesError(w, err)
 		return
 	}
 
@@ -5689,7 +5705,7 @@ func (l *RemoteProvider) GetConnections(req *http.Request, userID string, page, 
 	}
 	resp, err := l.DoRequest(cReq, tokenString)
 	if err != nil {
-		return nil, ErrFetch(err, "Connections Page", statusOf(resp))
+		return nil, httputil.PreserveProviderResponseMetadata(ErrFetch(err, "Connections Page", statusOf(resp)), err)
 	}
 	defer func() {
 		if err := resp.Body.Close(); err != nil {
@@ -5913,7 +5929,7 @@ func (l *RemoteProvider) UpdateConnection(req *http.Request, connection *connect
 
 	resp, err := l.DoRequest(cReq, tokenString)
 	if err != nil {
-		return nil, ErrFetch(err, "Update Connection", statusOf(resp))
+		return nil, httputil.PreserveProviderResponseMetadata(ErrFetch(err, "Update Connection", statusOf(resp)), err)
 	}
 	defer func() {
 		if err := resp.Body.Close(); err != nil {
@@ -6025,7 +6041,7 @@ func (l *RemoteProvider) DeleteConnection(req *http.Request, connectionID core.U
 	}
 	resp, err := l.DoRequest(cReq, tokenString)
 	if err != nil {
-		err = ErrDelete(err, "Connection: "+connectionID.String(), statusOf(resp))
+		err = httputil.PreserveProviderResponseMetadata(ErrDelete(err, "Connection: "+connectionID.String(), statusOf(resp)), err)
 		l.Log.Error(err)
 		return nil, err
 	}
@@ -6504,7 +6520,7 @@ func (l *RemoteProvider) SaveUserCredential(token string, credential *Credential
 
 	resp, err := l.DoRequest(cReq, token)
 	if err != nil {
-		return nil, ErrFetch(err, "Save Credential", http.StatusInternalServerError)
+		return nil, httputil.PreserveProviderResponseMetadata(ErrFetch(err, "Save Credential", statusOf(resp)), err)
 	}
 	defer func() {
 		if err := resp.Body.Close(); err != nil {
@@ -6558,7 +6574,7 @@ func (l *RemoteProvider) GetUserCredentials(req *http.Request, _ string, page, p
 	}
 	resp, err := l.DoRequest(cReq, tokenString)
 	if err != nil {
-		return nil, ErrFetch(err, "Credentials Page", statusOf(resp))
+		return nil, httputil.PreserveProviderResponseMetadata(ErrFetch(err, "Credentials Page", statusOf(resp)), err)
 	}
 	defer func() {
 		if err := resp.Body.Close(); err != nil {
@@ -6607,11 +6623,7 @@ func (l *RemoteProvider) GetCredentialByID(token string, credentialID core.Uuid)
 
 	resp, err := l.DoRequest(cReq, token)
 	if err != nil {
-		statusCode := http.StatusInternalServerError
-		if resp != nil {
-			statusCode = resp.StatusCode
-		}
-		return nil, statusCode, ErrFetch(err, "Credentials Page", statusOf(resp))
+		return nil, httputil.StatusForProviderError(err, http.StatusInternalServerError), httputil.PreserveProviderResponseMetadata(ErrFetch(err, "Credentials Page", statusOf(resp)), err)
 	}
 	defer func() {
 		if err := resp.Body.Close(); err != nil {
@@ -6659,7 +6671,7 @@ func (l *RemoteProvider) UpdateUserCredential(req *http.Request, credential *Cre
 
 	resp, err := l.DoRequest(cReq, tokenString)
 	if err != nil {
-		return nil, ErrFetch(err, "Update Credential", http.StatusInternalServerError)
+		return nil, httputil.PreserveProviderResponseMetadata(ErrFetch(err, "Update Credential", statusOf(resp)), err)
 	}
 	defer func() {
 		if err := resp.Body.Close(); err != nil {
@@ -6706,7 +6718,7 @@ func (l *RemoteProvider) DeleteUserCredential(req *http.Request, credentialID co
 	}
 	resp, err := l.DoRequest(cReq, tokenString)
 	if err != nil {
-		err = ErrDelete(err, "Credential: "+credentialID.String(), statusOf(resp))
+		err = httputil.PreserveProviderResponseMetadata(ErrDelete(err, "Credential: "+credentialID.String(), statusOf(resp)), err)
 		l.Log.Error(err)
 		return nil, err
 	}
@@ -7623,7 +7635,7 @@ func (l *RemoteProvider) GetEnvironmentsOfWorkspace(req *http.Request, workspace
 
 	resp, err := l.DoRequest(cReq, token)
 	if err != nil {
-		return nil, ErrFetch(err, "Workspace", statusOf(resp))
+		return nil, httputil.PreserveProviderResponseMetadata(ErrFetch(err, "Workspace", statusOf(resp)), err)
 	}
 
 	defer func() {
@@ -7659,7 +7671,7 @@ func (l *RemoteProvider) AddDesignToWorkspace(req *http.Request, workspaceID str
 	}
 	resp, err := l.DoRequest(cReq, token)
 	if err != nil {
-		return nil, ErrFetch(err, "Workspace", statusOf(resp))
+		return nil, httputil.PreserveProviderResponseMetadata(ErrFetch(err, "Workspace", statusOf(resp)), err)
 	}
 	defer func() {
 		_ = resp.Body.Close()
@@ -7717,7 +7729,7 @@ func (l *RemoteProvider) GetDesignsOfWorkspace(req *http.Request, workspaceID, p
 	}
 	resp, err := l.DoRequest(cReq, token)
 	if err != nil {
-		return nil, ErrFetch(err, "Workspace", statusOf(resp))
+		return nil, httputil.PreserveProviderResponseMetadata(ErrFetch(err, "Workspace", statusOf(resp)), err)
 	}
 	defer func() {
 		_ = resp.Body.Close()

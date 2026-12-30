@@ -984,7 +984,7 @@ func (h *Handler) DeleteMesheryPatternHandler(
 			"error": errPatternDelete,
 		}).WithDescription("Error: Could not delete design.").Build()
 		h.persistAndPublish(provider, token, userID, event)
-		writeMeshkitError(rw, errPatternDelete, providerStatusOrInternal(err))
+		writeMeshkitError(rw, httputil.PreserveProviderResponseMetadata(errPatternDelete, err), providerStatusOrInternal(err))
 		return
 	}
 

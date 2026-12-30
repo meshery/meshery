@@ -42,7 +42,7 @@ func (h *Handler) GetMesheryFilterFileHandler(
 		if h.log != nil {
 			h.log.Error(ErrGetFilter(err))
 		}
-		writeMeshkitError(rw, ErrGetFilter(err), providerStatusOrInternal(err))
+		writeMeshkitError(rw, httputil.PreserveProviderResponseMetadata(ErrGetFilter(err), err), providerStatusOrInternal(err))
 		return
 	}
 
@@ -442,7 +442,7 @@ func (h *Handler) DeleteMesheryFilterHandler(
 		if h.log != nil {
 			h.log.Error(ErrDeleteFilter(err))
 		}
-		writeMeshkitError(rw, ErrDeleteFilter(err), providerStatusOrInternal(err))
+		writeMeshkitError(rw, httputil.PreserveProviderResponseMetadata(ErrDeleteFilter(err), err), providerStatusOrInternal(err))
 		return
 	}
 
@@ -778,7 +778,7 @@ func (h *Handler) GetMesheryFilterHandler(
 		if h.log != nil {
 			h.log.Error(ErrGetFilter(err))
 		}
-		writeMeshkitError(rw, ErrGetFilter(err), providerStatusOrInternal(err))
+		writeMeshkitError(rw, httputil.PreserveProviderResponseMetadata(ErrGetFilter(err), err), providerStatusOrInternal(err))
 		return
 	}
 
