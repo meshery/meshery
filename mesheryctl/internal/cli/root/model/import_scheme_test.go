@@ -26,9 +26,10 @@ func TestImportModelRejectsUnsupportedURLScheme(t *testing.T) {
 	tests := []struct {
 		name string
 		path string
+		scheme string
 	}{
-		{name: "ftp url", path: "ftp://example.com/model"},
-		{name: "file url", path: "file:///tmp/model.tar"},
+		{name: "ftp url", path: "ftp://example.com/model", scheme: "ftp"},
+		{name: "file url", path: "file:///tmp/model.tar", scheme: "file"},
 	}
 
 	for _, tc := range tests {
@@ -41,8 +42,8 @@ func TestImportModelRejectsUnsupportedURLScheme(t *testing.T) {
 			if err == nil {
 				t.Fatalf("import %q succeeded, want an unsupported-scheme error", tc.path)
 			}
-			if !strings.Contains(err.Error(), "unsupported URL scheme") {
-				t.Fatalf("import %q error = %q, want it to name the unsupported scheme", tc.path, err)
+			if !strings.Contains(err.Error(), "unsupported URL scheme") || !strings.Contains(err.Error(), tc.scheme) {
+				t.Fatalf("import %q error = %q, want it to name unsupported scheme %q", tc.path, err, tc.scheme)
 			}
 		})
 	}

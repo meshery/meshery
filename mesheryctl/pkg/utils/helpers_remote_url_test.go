@@ -25,13 +25,14 @@ func TestIsRemoteURL(t *testing.T) {
 		path       string
 		wantRemote bool
 		wantErr    bool
+		wantScheme string
 	}{
 		{name: "https url", path: "https://example.com/design.yaml", wantRemote: true},
 		{name: "http url", path: "http://example.com/design.yaml", wantRemote: true},
 		{name: "uppercase https scheme", path: "HTTPS://example.com/design.yaml", wantRemote: true},
-		{name: "ftp url", path: "ftp://example.com/design.yaml", wantErr: true},
-		{name: "gopher url", path: "gopher://example.com/design.yaml", wantErr: true},
-		{name: "file url", path: "file:///tmp/design.yaml", wantErr: true},
+		{name: "ftp url", path: "ftp://example.com/design.yaml", wantErr: true, wantScheme: "ftp"},
+		{name: "gopher url", path: "gopher://example.com/design.yaml", wantErr: true, wantScheme: "gopher"},
+		{name: "file url", path: "file:///tmp/design.yaml", wantErr: true, wantScheme: "file"},
 		{name: "windows path with forward slashes", path: "C:/Users/me/design.yaml"},
 		{name: "windows path with backslashes", path: `C:\Users\me\design.yaml`},
 		{name: "windows drive with doubled separator", path: "C://share/design.yaml"},
@@ -49,8 +50,8 @@ func TestIsRemoteURL(t *testing.T) {
 			if gotRemote != tc.wantRemote {
 				t.Fatalf("IsRemoteURL(%q) = %v, want %v", tc.path, gotRemote, tc.wantRemote)
 			}
-			if err != nil && !strings.Contains(err.Error(), "unsupported URL scheme") {
-				t.Fatalf("IsRemoteURL(%q) error = %q, want it to name the unsupported scheme", tc.path, err)
+			if err != nil && (!strings.Contains(err.Error(), "unsupported URL scheme") || !strings.Contains(err.Error(), tc.wantScheme)) {
+				t.Fatalf("IsRemoteURL(%q) error = %q, want it to name unsupported scheme %q", tc.path, err, tc.wantScheme)
 			}
 		})
 	}
