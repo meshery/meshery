@@ -102,14 +102,13 @@ func (w failingWriter) Write([]byte) (int, error) {
 
 func TestEventWatchStreamsAndFormatsTable(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
 
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		assert.Equal(t, "/api/system/events/subscribe", r.URL.Path)
 		assert.Equal(t, "text/event-stream", r.Header.Get("Accept"))
 		assert.NotEmpty(t, r.Cookies(), "expected authenticated cookies on SSE request")
 
-		w.Header().Set("Content-Type", "text/event-stream")
+		w.Header().Set("Content-Type", "text/event-stream; charset=utf-8")
 		w.WriteHeader(http.StatusOK)
 		flusher := w.(http.Flusher)
 		flusher.Flush()
@@ -124,7 +123,10 @@ func TestEventWatchStreamsAndFormatsTable(t *testing.T) {
 
 		<-r.Context().Done()
 	}))
-	defer srv.Close()
+	defer func() {
+		cancel()
+		srv.Close()
+	}()
 
 	setupWatchAuthEnv(t, srv.URL)
 
@@ -185,7 +187,6 @@ func TestEventWatchStreamsNDJSONAndFilters(t *testing.T) {
 	}
 
 	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
 
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/event-stream")
@@ -198,7 +199,10 @@ func TestEventWatchStreamsNDJSONAndFilters(t *testing.T) {
 		flusher.Flush()
 		<-r.Context().Done()
 	}))
-	defer srv.Close()
+	defer func() {
+		cancel()
+		srv.Close()
+	}()
 
 	setupWatchAuthEnv(t, srv.URL)
 
@@ -247,7 +251,6 @@ func TestEventWatchReconnectsWithLastEventID(t *testing.T) {
 	)
 
 	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
 
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		mu.Lock()
@@ -280,7 +283,10 @@ func TestEventWatchReconnectsWithLastEventID(t *testing.T) {
 		flusher.Flush()
 		<-r.Context().Done()
 	}))
-	defer srv.Close()
+	defer func() {
+		cancel()
+		srv.Close()
+	}()
 
 	setupWatchAuthEnv(t, srv.URL)
 
@@ -357,6 +363,14 @@ func TestEventWatchStopsOnNonRetryableErrors(t *testing.T) {
 			},
 			wantCode: utils.ErrInvalidAPIResponseCode,
 		},
+		"prefix-matching non-sse content type": {
+			handler: func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "text/event-stream-json")
+				w.WriteHeader(http.StatusOK)
+				_, _ = fmt.Fprint(w, "{}")
+			},
+			wantCode: utils.ErrInvalidAPIResponseCode,
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			var calls atomic.Int32
@@ -410,6 +424,7 @@ func TestEventWatchStopsOnOutputWriteError(t *testing.T) {
 		maxBackoff:     50 * time.Millisecond,
 	})
 	require.ErrorIs(t, err, wantErr)
+	assert.Equal(t, utils.ErrTableRenderCode, meshkiterrors.GetCode(err))
 	assert.Equal(t, int32(1), calls.Load(), "output write error must not trigger reconnect")
 }
 
@@ -468,12 +483,12 @@ func TestEventWatchCommandCancelsCleanly(t *testing.T) {
 	EventCmd.SetErr(&bytes.Buffer{})
 	EventCmd.SetContext(ctx)
 	mesheryctlflags.InitValidators(EventCmd)
-	watchEventCmd.SetContext(nil)
+	watchEventCmd.SetContext(EventCmd.Context())
 	defer func() {
 		EventCmd.SetOut(nil)
 		EventCmd.SetErr(nil)
-		EventCmd.SetContext(nil)
-		watchEventCmd.SetContext(nil)
+		EventCmd.SetContext(context.Background())
+		watchEventCmd.SetContext(context.Background())
 	}()
 
 	EventCmd.SetArgs([]string{"watch", "--output-format", "json"})
@@ -497,4 +512,364 @@ func TestEventWatchCommandCancelsCleanly(t *testing.T) {
 	case <-time.After(2 * time.Second):
 		t.Fatal("watch command did not exit after context cancellation")
 	}
+}
+
+func TestEventWatchRejectsInsecureRemoteEndpoint(t *testing.T) {
+	assert.NoError(t, validateStreamURL("https://meshery.example.com/api/system/events/subscribe"))
+	assert.NoError(t, validateStreamURL("http://localhost:9081/api/system/events/subscribe"))
+	assert.NoError(t, validateStreamURL("http://127.0.0.1:9081/api/system/events/subscribe"))
+	assert.NoError(t, validateStreamURL("http://[::1]:9081/api/system/events/subscribe"))
+
+	var out, errOut syncBuffer
+	err := watchEvents(context.Background(), &out, &errOut, eventWatchConfig{
+		baseURL:        "http://remote.example.com:9081",
+		filters:        cmdEventWatchFlags{OutputFormat: "json"},
+		initialBackoff: 10 * time.Millisecond,
+		maxBackoff:     50 * time.Millisecond,
+	})
+	require.Error(t, err)
+	assert.Equal(t, utils.ErrInvalidArgumentCode, meshkiterrors.GetCode(err))
+	assert.Contains(t, err.Error(), "https://")
+}
+
+func TestEventWatchEmptyIDClearsCursor(t *testing.T) {
+	var (
+		mu       sync.Mutex
+		attempts int
+		seenIDs  []string
+	)
+	ctx, cancel := context.WithCancel(context.Background())
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		attempts++
+		attempt := attempts
+		seenIDs = append(seenIDs, r.Header.Get("Last-Event-ID"))
+		mu.Unlock()
+
+		w.Header().Set("Content-Type", "text/event-stream")
+		flusher := w.(http.Flusher)
+
+		switch attempt {
+		case 1:
+			_, _ = fmt.Fprint(w, "id: 11111111-1111-1111-1111-111111111111:1\n")
+			_, _ = fmt.Fprint(w, "data: {\"category\":\"pattern\",\"action\":\"create\",\"severity\":\"informational\",\"description\":\"first\"}\n\n")
+			// Event without id must preserve the previous cursor.
+			_, _ = fmt.Fprint(w, "data: {\"category\":\"pattern\",\"action\":\"create\",\"severity\":\"informational\",\"description\":\"second\"}\n\n")
+			flusher.Flush()
+		case 2:
+			// Explicitly empty id must clear the cursor.
+			_, _ = fmt.Fprint(w, "id:\n")
+			_, _ = fmt.Fprint(w, "data: {\"category\":\"pattern\",\"action\":\"create\",\"severity\":\"informational\",\"description\":\"cleared\"}\n\n")
+			flusher.Flush()
+		default:
+			_, _ = fmt.Fprint(w, "data: {\"category\":\"pattern\",\"action\":\"create\",\"severity\":\"informational\",\"description\":\"done\"}\n\n")
+			flusher.Flush()
+			<-r.Context().Done()
+		}
+	}))
+	defer func() {
+		cancel()
+		srv.Close()
+	}()
+
+	setupWatchAuthEnv(t, srv.URL)
+
+	var out, errOut syncBuffer
+	done := make(chan error, 1)
+	go func() {
+		done <- watchEvents(ctx, &out, &errOut, eventWatchConfig{
+			baseURL:        srv.URL,
+			filters:        cmdEventWatchFlags{OutputFormat: "json"},
+			initialBackoff: 10 * time.Millisecond,
+			maxBackoff:     50 * time.Millisecond,
+		})
+	}()
+
+	require.Eventually(t, func() bool {
+		return strings.Contains(out.String(), `"done"`)
+	}, 2*time.Second, 10*time.Millisecond)
+
+	cancel()
+	require.NoError(t, <-done)
+
+	mu.Lock()
+	defer mu.Unlock()
+	require.GreaterOrEqual(t, len(seenIDs), 3)
+	assert.Equal(t, "", seenIDs[0])
+	assert.Equal(t, "11111111-1111-1111-1111-111111111111:1", seenIDs[1])
+	assert.Equal(t, "", seenIDs[2])
+}
+
+func TestEventWatchSkipsNullPayload(t *testing.T) {
+	for _, format := range []string{"table", "json"} {
+		t.Run(format, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(context.Background())
+
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "text/event-stream")
+				flusher := w.(http.Flusher)
+				_, _ = fmt.Fprint(w, "data: null\n\n")
+				_, _ = fmt.Fprint(w, "data: {\"category\":\"pattern\",\"action\":\"deploy\",\"severity\":\"success\",\"description\":\"real event\"}\n\n")
+				flusher.Flush()
+				<-r.Context().Done()
+			}))
+			defer func() {
+				cancel()
+				srv.Close()
+			}()
+
+			setupWatchAuthEnv(t, srv.URL)
+
+			var out, errOut syncBuffer
+			done := make(chan error, 1)
+			go func() {
+				done <- watchEvents(ctx, &out, &errOut, eventWatchConfig{
+					baseURL:        srv.URL,
+					filters:        cmdEventWatchFlags{OutputFormat: format},
+					initialBackoff: 10 * time.Millisecond,
+					maxBackoff:     50 * time.Millisecond,
+				})
+			}()
+
+			require.Eventually(t, func() bool {
+				return strings.Contains(out.String(), "real event")
+			}, 2*time.Second, 10*time.Millisecond)
+
+			cancel()
+			require.NoError(t, <-done)
+
+			lines := strings.Split(strings.TrimSpace(out.String()), "\n")
+			if format == "table" {
+				require.Len(t, lines, 2, "expected header and 1 event; got:\n%s", out.String())
+			} else {
+				require.Len(t, lines, 1, "expected 1 NDJSON event; got:\n%s", out.String())
+			}
+		})
+	}
+}
+
+func TestEventWatchRejectsOversizedLineAndFrame(t *testing.T) {
+	t.Run("oversized line", func(t *testing.T) {
+		var calls atomic.Int32
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			calls.Add(1)
+			w.Header().Set("Content-Type", "text/event-stream")
+			_, _ = w.Write(bytes.Repeat([]byte("a"), maxSSELineBytes+16))
+		}))
+		defer srv.Close()
+
+		setupWatchAuthEnv(t, srv.URL)
+
+		var out, errOut syncBuffer
+		err := watchEvents(context.Background(), &out, &errOut, eventWatchConfig{
+			baseURL:        srv.URL,
+			filters:        cmdEventWatchFlags{OutputFormat: "json"},
+			initialBackoff: 10 * time.Millisecond,
+			maxBackoff:     50 * time.Millisecond,
+		})
+		require.Error(t, err)
+		assert.Equal(t, utils.ErrInvalidAPIResponseCode, meshkiterrors.GetCode(err))
+		assert.Equal(t, int32(1), calls.Load(), "oversized line must not trigger reconnect")
+	})
+
+	t.Run("oversized frame", func(t *testing.T) {
+		var calls atomic.Int32
+		chunk := "data: " + strings.Repeat("x", 64*1024) + "\n"
+		repeat := (maxSSEFrameBytes / (64 * 1024)) + 2
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			calls.Add(1)
+			w.Header().Set("Content-Type", "text/event-stream")
+			for range repeat {
+				_, _ = fmt.Fprint(w, chunk)
+			}
+		}))
+		defer srv.Close()
+
+		setupWatchAuthEnv(t, srv.URL)
+
+		var out, errOut syncBuffer
+		err := watchEvents(context.Background(), &out, &errOut, eventWatchConfig{
+			baseURL:        srv.URL,
+			filters:        cmdEventWatchFlags{OutputFormat: "json"},
+			initialBackoff: 10 * time.Millisecond,
+			maxBackoff:     50 * time.Millisecond,
+		})
+		require.Error(t, err)
+		assert.Equal(t, utils.ErrInvalidAPIResponseCode, meshkiterrors.GetCode(err))
+		assert.Equal(t, int32(1), calls.Load(), "oversized frame must not trigger reconnect")
+	})
+}
+
+func TestEventWatchDispatchesFinalFrameWithoutTrailingBlankLine(t *testing.T) {
+	var (
+		mu       sync.Mutex
+		attempts int
+		seenIDs  []string
+	)
+	ctx, cancel := context.WithCancel(context.Background())
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		attempts++
+		attempt := attempts
+		seenIDs = append(seenIDs, r.Header.Get("Last-Event-ID"))
+		mu.Unlock()
+
+		w.Header().Set("Content-Type", "text/event-stream")
+		flusher := w.(http.Flusher)
+
+		if attempt == 1 {
+			// No trailing blank line before EOF.
+			_, _ = fmt.Fprint(w, "id: final-cursor:9\n")
+			_, _ = fmt.Fprint(w, "data: {\"category\":\"pattern\",\"action\":\"deploy\",\"severity\":\"success\",\"description\":\"final-frame\"}\n")
+			flusher.Flush()
+			return
+		}
+		<-r.Context().Done()
+	}))
+	defer func() {
+		cancel()
+		srv.Close()
+	}()
+
+	setupWatchAuthEnv(t, srv.URL)
+
+	var out, errOut syncBuffer
+	done := make(chan error, 1)
+	go func() {
+		done <- watchEvents(ctx, &out, &errOut, eventWatchConfig{
+			baseURL:        srv.URL,
+			filters:        cmdEventWatchFlags{OutputFormat: "json"},
+			initialBackoff: 10 * time.Millisecond,
+			maxBackoff:     50 * time.Millisecond,
+		})
+	}()
+
+	require.Eventually(t, func() bool {
+		mu.Lock()
+		defer mu.Unlock()
+		return len(seenIDs) >= 2 && strings.Contains(out.String(), "final-frame")
+	}, 2*time.Second, 10*time.Millisecond)
+
+	cancel()
+	require.NoError(t, <-done)
+
+	mu.Lock()
+	defer mu.Unlock()
+	assert.Equal(t, "final-cursor:9", seenIDs[1])
+}
+
+func TestEventWatchSanitizesAndAlignsTableColumns(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		flusher := w.(http.Flusher)
+		_, _ = fmt.Fprint(w, "data: {\"category\":\"connection\",\"action\":\"update\",\"severity\":\"error\",\"description\":\"first\\u001b[31m red\\u001b[0m\",\"createdAt\":\"2026-12-20T10:00:01Z\"}\n\n")
+		_, _ = fmt.Fprint(w, "data: {\"category\":\"very_long_category_name\",\"action\":\"unpublish_request\",\"severity\":\"informational\",\"description\":\"second\\u001b]0;title\\u0007\",\"createdAt\":\"2026-12-20T10:00:02Z\"}\n\n")
+		flusher.Flush()
+		<-r.Context().Done()
+	}))
+	defer func() {
+		cancel()
+		srv.Close()
+	}()
+
+	setupWatchAuthEnv(t, srv.URL)
+
+	var out, errOut syncBuffer
+	done := make(chan error, 1)
+	go func() {
+		done <- watchEvents(ctx, &out, &errOut, eventWatchConfig{
+			baseURL:        srv.URL,
+			filters:        cmdEventWatchFlags{OutputFormat: "table"},
+			initialBackoff: 10 * time.Millisecond,
+			maxBackoff:     50 * time.Millisecond,
+		})
+	}()
+
+	require.Eventually(t, func() bool {
+		return strings.Contains(out.String(), "second")
+	}, 2*time.Second, 10*time.Millisecond)
+
+	cancel()
+	require.NoError(t, <-done)
+
+	lines := strings.Split(strings.TrimSpace(out.String()), "\n")
+	require.Len(t, lines, 3, "got:\n%s", out.String())
+	descCol := strings.Index(lines[0], "DESCRIPTION")
+	require.Greater(t, descCol, 0)
+	assert.Equal(t, descCol, strings.Index(lines[1], "first"), "line 1 description shifted:\n%s\n%s", lines[0], lines[1])
+	assert.Equal(t, descCol, strings.Index(lines[2], "second"), "line 2 description shifted:\n%s\n%s", lines[0], lines[2])
+	assert.Contains(t, lines[2], "unpublish_request")
+	assert.NotContains(t, out.String(), "\x1b")
+	assert.NotContains(t, out.String(), "\x07")
+	assert.NotContains(t, out.String(), "[31m")
+	assert.NotContains(t, out.String(), "title")
+}
+
+func TestEventWatchReconnectsAfterIdleTimeout(t *testing.T) {
+	var (
+		mu       sync.Mutex
+		attempts int
+		seenIDs  []string
+	)
+	ctx, cancel := context.WithCancel(context.Background())
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		attempts++
+		attempt := attempts
+		seenIDs = append(seenIDs, r.Header.Get("Last-Event-ID"))
+		mu.Unlock()
+
+		w.Header().Set("Content-Type", "text/event-stream")
+		flusher := w.(http.Flusher)
+
+		if attempt == 1 {
+			_, _ = fmt.Fprint(w, "id: idle-cursor:1\n")
+			_, _ = fmt.Fprint(w, "data: {\"category\":\"pattern\",\"action\":\"deploy\",\"severity\":\"success\",\"description\":\"before-stall\"}\n\n")
+			flusher.Flush()
+			// Stall silently until the client idle watchdog disconnects.
+			<-r.Context().Done()
+			return
+		}
+
+		_, _ = fmt.Fprint(w, "id: idle-cursor:2\n")
+		_, _ = fmt.Fprint(w, "data: {\"category\":\"pattern\",\"action\":\"deploy\",\"severity\":\"success\",\"description\":\"after-idle\"}\n\n")
+		flusher.Flush()
+		<-r.Context().Done()
+	}))
+	defer func() {
+		cancel()
+		srv.Close()
+	}()
+
+	setupWatchAuthEnv(t, srv.URL)
+
+	var out, errOut syncBuffer
+	done := make(chan error, 1)
+	go func() {
+		done <- watchEvents(ctx, &out, &errOut, eventWatchConfig{
+			baseURL:        srv.URL,
+			filters:        cmdEventWatchFlags{OutputFormat: "json"},
+			initialBackoff: 10 * time.Millisecond,
+			maxBackoff:     50 * time.Millisecond,
+			idleTimeout:    80 * time.Millisecond,
+		})
+	}()
+
+	require.Eventually(t, func() bool {
+		return strings.Contains(out.String(), "after-idle")
+	}, 2*time.Second, 10*time.Millisecond)
+
+	cancel()
+	require.NoError(t, <-done)
+
+	mu.Lock()
+	defer mu.Unlock()
+	require.GreaterOrEqual(t, attempts, 2)
+	assert.Equal(t, "idle-cursor:1", seenIDs[1])
+	assert.Contains(t, errOut.String(), "no data received")
 }

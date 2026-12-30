@@ -19,14 +19,21 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"mime"
+	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"os/signal"
+	"regexp"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"time"
+	"unicode"
 
 	mesheryctlflags "github.com/meshery/meshery/mesheryctl/internal/cli/pkg/flags"
 	"github.com/meshery/meshery/mesheryctl/internal/cli/root/config"
@@ -40,9 +47,34 @@ const (
 	watchUsageMsg              = "Usage: mesheryctl event watch\nRun 'mesheryctl event watch --help' to see detailed help message"
 	eventsSubscribeApiPath     = "api/system/events/subscribe"
 	maxWatchErrorBytes         = 4096
+	maxSSELineBytes            = 1 << 20 // 1 MiB
+	maxSSEFrameBytes           = 4 << 20 // 4 MiB
 	defaultWatchInitialBackoff = 500 * time.Millisecond
 	defaultWatchMaxBackoff     = 10 * time.Second
+	defaultWatchIdleTimeout    = 45 * time.Second // ~3x server's 15s keepalive interval
+	tableTimeWidth             = 8
+	tableSeverityWidth         = 13
+	tableCategoryWidth         = 16
+	tableActionWidth           = 18
 )
+
+var (
+	ansiEscapeRe = regexp.MustCompile(`\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\))`)
+	errSSELimit  = errors.New("SSE limit exceeded")
+)
+
+type wrappedOutputError struct {
+	meshkitErr error
+	cause      error
+}
+
+func (e wrappedOutputError) Error() string { return e.meshkitErr.Error() }
+
+func (e wrappedOutputError) Unwrap() []error { return []error{e.meshkitErr, e.cause} }
+
+func wrapOutputError(err error) error {
+	return wrappedOutputError{meshkitErr: utils.ErrTableRender(err), cause: err}
+}
 
 type cmdEventWatchFlags struct {
 	Severity     []string `json:"severity"`
@@ -56,6 +88,7 @@ type eventWatchConfig struct {
 	filters        cmdEventWatchFlags
 	initialBackoff time.Duration
 	maxBackoff     time.Duration
+	idleTimeout    time.Duration
 }
 
 var eventWatchFlags cmdEventWatchFlags
@@ -112,6 +145,7 @@ mesheryctl event watch --output-format json
 			filters:        eventWatchFlags,
 			initialBackoff: defaultWatchInitialBackoff,
 			maxBackoff:     defaultWatchMaxBackoff,
+			idleTimeout:    defaultWatchIdleTimeout,
 		})
 	},
 }
@@ -123,15 +157,28 @@ func watchEvents(ctx context.Context, out, errOut io.Writer, cfg eventWatchConfi
 	if cfg.maxBackoff < cfg.initialBackoff {
 		cfg.maxBackoff = cfg.initialBackoff
 	}
-
-	if cfg.filters.OutputFormat == "table" {
-		if _, err := fmt.Fprintf(out, "%-8s  %-13s  %-12s  %-10s  %s\n", "TIME", "SEVERITY", "CATEGORY", "ACTION", "DESCRIPTION"); err != nil {
-			return err
-		}
+	if cfg.idleTimeout <= 0 {
+		cfg.idleTimeout = defaultWatchIdleTimeout
 	}
 
 	streamURL := fmt.Sprintf("%s/%s", strings.TrimRight(cfg.baseURL, "/"), eventsSubscribeApiPath)
-	// No client timeout: SSE streams remain open until canceled or disconnected.
+	if err := validateStreamURL(streamURL); err != nil {
+		return err
+	}
+
+	if cfg.filters.OutputFormat == "table" {
+		if _, err := fmt.Fprintf(out, "%-*s  %-*s  %-*s  %-*s  %s\n",
+			tableTimeWidth, "TIME",
+			tableSeverityWidth, "SEVERITY",
+			tableCategoryWidth, "CATEGORY",
+			tableActionWidth, "ACTION",
+			"DESCRIPTION",
+		); err != nil {
+			return wrapOutputError(err)
+		}
+	}
+
+	// No client timeout: SSE streams remain open until canceled, idle, or disconnected.
 	client := &http.Client{
 		CheckRedirect: func(*http.Request, []*http.Request) error {
 			return http.ErrUseLastResponse
@@ -146,8 +193,10 @@ func watchEvents(ctx context.Context, out, errOut io.Writer, cfg eventWatchConfi
 			return nil
 		}
 
-		resp, retryable, err := openEventStream(ctx, client, streamURL, lastEventID)
+		streamCtx, cancelStream := context.WithCancel(ctx)
+		resp, retryable, err := openEventStream(streamCtx, client, streamURL, lastEventID)
 		if err != nil {
+			cancelStream()
 			if ctx.Err() != nil {
 				return nil
 			}
@@ -162,19 +211,32 @@ func watchEvents(ctx context.Context, out, errOut io.Writer, cfg eventWatchConfi
 			continue
 		}
 
+		var idleExpired atomic.Bool
+		idleTimer := time.AfterFunc(cfg.idleTimeout, func() {
+			idleExpired.Store(true)
+			cancelStream()
+		})
+
 		var writeErr error
-		streamErr := readSSEStream(resp.Body, func(id string, data []byte) error {
+		streamErr := readSSEStream(resp.Body, func() {
+			idleTimer.Reset(cfg.idleTimeout)
+		}, func(id string, hasID bool, data []byte) error {
 			backoff = cfg.initialBackoff
-			if id != "" {
+			if hasID {
 				lastEventID = id
 			}
+			if len(data) == 0 {
+				return nil
+			}
 			if err := handleWatchEvent(out, cfg.filters, data); err != nil {
-				writeErr = err
-				return err
+				writeErr = wrapOutputError(err)
+				return writeErr
 			}
 			return nil
 		})
+		idleTimer.Stop()
 		_ = resp.Body.Close()
+		cancelStream()
 
 		if ctx.Err() != nil {
 			return nil
@@ -182,10 +244,16 @@ func watchEvents(ctx context.Context, out, errOut io.Writer, cfg eventWatchConfi
 		if writeErr != nil {
 			return writeErr
 		}
+		if errors.Is(streamErr, errSSELimit) {
+			return utils.ErrInvalidAPIResponse(streamErr)
+		}
 		if streamErr == nil {
 			return nil
 		}
 
+		if idleExpired.Load() {
+			streamErr = fmt.Errorf("no data received for %s", cfg.idleTimeout)
+		}
 		_, _ = fmt.Fprintf(errOut, "Event stream interrupted (%v); reconnecting in %s...\n", streamErr, backoff)
 		if !waitBackoff(ctx, backoff) {
 			return nil
@@ -194,7 +262,33 @@ func watchEvents(ctx context.Context, out, errOut io.Writer, cfg eventWatchConfi
 	}
 }
 
+func validateStreamURL(rawURL string) error {
+	parsed, err := url.Parse(rawURL)
+	if err != nil || parsed.Host == "" {
+		return utils.ErrInvalidArgument(fmt.Errorf("invalid Meshery server URL %q", rawURL))
+	}
+	scheme := strings.ToLower(parsed.Scheme)
+	if scheme == "https" {
+		return nil
+	}
+	if scheme == "http" && isLoopbackHost(parsed.Hostname()) {
+		return nil
+	}
+	return utils.ErrInvalidArgument(fmt.Errorf("refusing to send credentials over insecure endpoint %q; use https:// for remote Meshery servers", rawURL))
+}
+
+func isLoopbackHost(host string) bool {
+	if strings.EqualFold(host, "localhost") {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
+}
+
 func openEventStream(ctx context.Context, client *http.Client, streamURL, lastEventID string) (*http.Response, bool, error) {
+	if err := validateStreamURL(streamURL); err != nil {
+		return nil, false, err
+	}
 	req, err := utils.NewRequest(http.MethodGet, streamURL, nil)
 	if err != nil {
 		return nil, false, err
@@ -232,8 +326,8 @@ func openEventStream(ctx context.Context, client *http.Client, streamURL, lastEv
 		return nil, false, utils.ErrUnauthenticated()
 	}
 
-	contentType := strings.ToLower(strings.TrimSpace(resp.Header.Get("Content-Type")))
-	if !strings.HasPrefix(contentType, "text/event-stream") {
+	mediaType, _, err := mime.ParseMediaType(resp.Header.Get("Content-Type"))
+	if err != nil || mediaType != "text/event-stream" {
 		_ = resp.Body.Close()
 		return nil, false, utils.ErrInvalidAPIResponse(fmt.Errorf("expected text/event-stream response, got %q", resp.Header.Get("Content-Type")))
 	}
@@ -250,16 +344,72 @@ func readErrorSnippet(body io.ReadCloser) string {
 	return strings.TrimSpace(string(b))
 }
 
-func readSSEStream(r io.Reader, onEvent func(id string, data []byte) error) error {
+func readBoundedLine(reader *bufio.Reader, limit int) (string, bool, error) {
+	var buf []byte
+	for {
+		frag, err := reader.ReadSlice('\n')
+		if len(buf)+len(frag) > limit {
+			return "", false, fmt.Errorf("%w: line exceeds %d bytes", errSSELimit, limit)
+		}
+		buf = append(buf, frag...)
+		if errors.Is(err, bufio.ErrBufferFull) {
+			continue
+		}
+		if err == nil {
+			return string(buf), true, nil
+		}
+		return string(buf), false, err
+	}
+}
+
+func readSSEStream(r io.Reader, onLine func(), onEvent func(id string, hasID bool, data []byte) error) error {
 	reader := bufio.NewReader(r)
 	var (
-		evID      string
-		dataLines []string
+		evID       string
+		hasID      bool
+		dataLines  []string
+		frameBytes int
 	)
 
+	dispatch := func(allowEmptyData bool) error {
+		if len(dataLines) > 0 {
+			payload := []byte(strings.Join(dataLines, "\n"))
+			if err := onEvent(evID, hasID, payload); err != nil {
+				return err
+			}
+		} else if hasID && allowEmptyData {
+			if err := onEvent(evID, true, nil); err != nil {
+				return err
+			}
+		}
+		evID = ""
+		hasID = false
+		dataLines = dataLines[:0]
+		frameBytes = 0
+		return nil
+	}
+
 	for {
-		line, err := reader.ReadString('\n')
+		line, complete, err := readBoundedLine(reader, maxSSELineBytes)
+		if len(line) > 0 && onLine != nil {
+			onLine()
+		}
 		if err != nil {
+			if errors.Is(err, io.EOF) {
+				// Process a complete pending frame missing only the final blank line.
+				if len(dataLines) > 0 {
+					payload := []byte(strings.Join(dataLines, "\n"))
+					if json.Valid(payload) {
+						if cbErr := onEvent(evID, hasID, payload); cbErr != nil {
+							return cbErr
+						}
+					}
+				} else if hasID && !complete && len(line) == 0 {
+					if cbErr := onEvent(evID, true, nil); cbErr != nil {
+						return cbErr
+					}
+				}
+			}
 			return err
 		}
 
@@ -267,14 +417,9 @@ func readSSEStream(r io.Reader, onEvent func(id string, data []byte) error) erro
 		line = strings.TrimSuffix(line, "\r")
 
 		if line == "" {
-			if len(dataLines) > 0 {
-				payload := []byte(strings.Join(dataLines, "\n"))
-				if err := onEvent(evID, payload); err != nil {
-					return err
-				}
+			if err := dispatch(true); err != nil {
+				return err
 			}
-			evID = ""
-			dataLines = dataLines[:0]
 			continue
 		}
 
@@ -289,14 +434,27 @@ func readSSEStream(r io.Reader, onEvent func(id string, data []byte) error) erro
 		case "id":
 			if !strings.ContainsRune(value, 0) {
 				evID = value
+				hasID = true
 			}
 		case "data":
+			added := len(value)
+			if len(dataLines) > 0 {
+				added++ // joining newline
+			}
+			if frameBytes+added > maxSSEFrameBytes {
+				return fmt.Errorf("%w: frame exceeds %d bytes", errSSELimit, maxSSEFrameBytes)
+			}
 			dataLines = append(dataLines, value)
+			frameBytes += added
 		}
 	}
 }
 
 func handleWatchEvent(out io.Writer, filters cmdEventWatchFlags, data []byte) error {
+	if bytes.Equal(bytes.TrimSpace(data), []byte("null")) {
+		return nil
+	}
+
 	var ev events.Event
 	if err := json.Unmarshal(data, &ev); err != nil {
 		utils.Log.Debugf("Skipping malformed SSE event payload: %v", err)
@@ -318,14 +476,46 @@ func handleWatchEvent(out io.Writer, filters cmdEventWatchFlags, data []byte) er
 		return err
 	}
 
-	_, err := fmt.Fprintf(out, "%-8s  %-13s  %-12s  %-10s  %s\n",
-		utils.FormatTime(&ev.CreatedAt, "15:04:05", "N/A"),
-		string(ev.Severity),
-		ev.Category,
-		ev.Action,
-		strings.Join(strings.Fields(ev.Description), " "),
+	severity := truncateTableCell(sanitizeTableCell(string(ev.Severity)), tableSeverityWidth)
+	category := truncateTableCell(sanitizeTableCell(ev.Category), tableCategoryWidth)
+	action := truncateTableCell(sanitizeTableCell(ev.Action), tableActionWidth)
+	description := sanitizeTableCell(ev.Description)
+
+	_, err := fmt.Fprintf(out, "%-*s  %-*s  %-*s  %-*s  %s\n",
+		tableTimeWidth, utils.FormatTime(&ev.CreatedAt, "15:04:05", "N/A"),
+		tableSeverityWidth, severity,
+		tableCategoryWidth, category,
+		tableActionWidth, action,
+		description,
 	)
 	return err
+}
+
+func sanitizeTableCell(text string) string {
+	cleaned := ansiEscapeRe.ReplaceAllString(text, "")
+	cleaned = strings.Map(func(r rune) rune {
+		switch {
+		case r == '\n', r == '\t':
+			return r
+		case r == '\r', r == '\v', r == '\f', r == '\u0085':
+			return ' '
+		case unicode.IsControl(r), unicode.Is(unicode.Cf, r):
+			return -1
+		}
+		return r
+	}, cleaned)
+	return strings.Join(strings.Fields(cleaned), " ")
+}
+
+func truncateTableCell(text string, maxRunes int) string {
+	runes := []rune(text)
+	if len(runes) <= maxRunes {
+		return text
+	}
+	if maxRunes <= 3 {
+		return string(runes[:maxRunes])
+	}
+	return string(runes[:maxRunes-3]) + "..."
 }
 
 func matchesEventFilters(ev *events.Event, filters cmdEventWatchFlags) bool {
