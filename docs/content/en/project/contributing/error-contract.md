@@ -112,13 +112,14 @@ maintainers into the wrong subsystem. Add a code for your operation; see
 [Contributing to Meshery Error Codes]({{< ref "project/contributing/contributing-error.md" >}}).
 
 **Never hardcode the HTTP status of a provider failure.** Remote provider
-errors preserve the upstream status through the server's error wrappers, so
-handlers can return the actual 4xx or 5xx status. For a 429, Meshery also
-forwards the provider's valid `Retry-After` delay; when it is missing or
-invalid, the response uses the API's one-second default.
+errors carrying response metadata preserve the upstream status through the
+server's error wrappers, so handlers can return the actual 4xx or 5xx status.
+For a tagged 429, Meshery also forwards the provider's valid `Retry-After`
+delay; when it is missing or invalid, the response uses the API's one-second
+default. Errors without provider status metadata use the handler's fallback.
 
-Remote provider errors are tagged with the status they returned
-(`httputil.WithProviderStatus`) and, for 429 responses, their retry delay
+Provider response metadata is carried on errors with
+(`httputil.WithProviderStatus`) and, for 429 responses, the retry delay with
 (`httputil.WithProviderRetryAfter`). Handlers read the status with the
 `providerStatus` helper:
 
