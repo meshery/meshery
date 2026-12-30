@@ -384,6 +384,7 @@ func TestEKSExecWorkloadCredentials(t *testing.T) {
 			return err
 		}
 		require.True(t, result.Status.ExpirationTimestamp.After(time.Now()))
+		require.False(t, result.Status.ExpirationTimestamp.Time.After(time.Now().Add(14*time.Minute)))
 		return nil
 	}
 	ctx, cancel := context.WithCancel(t.Context())
@@ -395,7 +396,7 @@ func TestEKSExecWorkloadCredentials(t *testing.T) {
 			require.ErrorContains(t, mint(t.Context(), testEKSEndpoint, ca, id, hash), "configured without a profile")
 		})
 	}
-	for _, lifetime := range []time.Duration{10 * time.Minute, -time.Minute} {
+	for _, lifetime := range []time.Duration{time.Hour, 10 * time.Minute, -time.Minute} {
 		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 			_, _ = fmt.Fprintf(w, `{"AccessKeyId":"WORKLOAD","SecretAccessKey":"sensitive","Token":"sensitive","Expiration":%q}`, time.Now().Add(lifetime).UTC().Format(time.RFC3339))
 		}))

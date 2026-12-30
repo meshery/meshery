@@ -79,7 +79,11 @@ func EKSExecCredential(ctx context.Context, region, id, profile, clusterHash str
 	if err != nil {
 		return nil, err
 	}
+	// Give client-go a refresh margin without extending shorter AWS sessions.
 	expiry := metav1.NewTime(token.Expiry)
+	if refresh := time.Now().Add(14 * time.Minute); refresh.Before(token.Expiry) {
+		expiry = metav1.NewTime(refresh)
+	}
 	return &authv1.ExecCredential{
 		TypeMeta: metav1.TypeMeta{APIVersion: authv1.SchemeGroupVersion.String(), Kind: "ExecCredential"},
 		Status:   &authv1.ExecCredentialStatus{Token: token.AccessToken, ExpirationTimestamp: &expiry},

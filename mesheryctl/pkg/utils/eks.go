@@ -242,9 +242,14 @@ func provisionEKSCluster(ctx context.Context, region string, clusterName string,
 	}
 	if profile != "" {
 		plugin.Args = append(plugin.Args, "--profile", profile)
-	} else if !legacy {
-		// Inherit workload credentials without inheriting a later shell profile.
-		plugin.Env = []clientcmdapi.ExecEnvVar{{Name: "AWS_PROFILE"}, {Name: "AWS_DEFAULT_PROFILE"}}
+	}
+	if !legacy {
+		// credential_process inherits the environment. Preserve the provisioned
+		// profile, including an empty selection for workload credentials.
+		plugin.Env = []clientcmdapi.ExecEnvVar{
+			{Name: "AWS_PROFILE", Value: profile},
+			{Name: "AWS_DEFAULT_PROFILE", Value: profile},
+		}
 	}
 	authInfo := clientcmdapi.NewAuthInfo()
 	authInfo.Exec = plugin

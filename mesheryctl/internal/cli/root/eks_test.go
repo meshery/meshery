@@ -31,6 +31,15 @@ import (
 func TestEKSExec(t *testing.T) {
 	const child = "MESHERYCTL_TEST_EKS_CONFIG"
 	if path := os.Getenv(child); path != "" {
+		// Act as a credential_process that selects its identity from the environment.
+		if flag.Arg(0) == "credential-process" {
+			key := "OTHER"
+			if os.Getenv("AWS_PROFILE") == "build" && os.Getenv("AWS_DEFAULT_PROFILE") == "build" {
+				key = "BUILD"
+			}
+			_, _ = fmt.Printf(`{"Version":1,"AccessKeyId":%q,"SecretAccessKey":"sensitive"}`, key)
+			os.Exit(0)
+		}
 		os.Args = append([]string{"mesheryctl"}, flag.Args()...)
 		cobra.OnInitialize(func() { utils.ConfigPath = path })
 		if Execute() != nil {
@@ -55,6 +64,7 @@ func TestEKSExec(t *testing.T) {
 	t.Setenv(child, path)
 	t.Setenv("HOME", dir)
 	t.Setenv("USERPROFILE", dir)
+	originalPath := os.Getenv("PATH")
 	t.Setenv("PATH", dir)
 	t.Setenv("MESHERYCTL_EKS_AUTH_MODE", "")
 	t.Setenv("AWS_EC2_METADATA_DISABLED", "true")
@@ -140,6 +150,7 @@ func TestEKSExec(t *testing.T) {
 	require.Empty(t, stderr)
 	require.Equal(t, "FIRST", eksSigningKey(t, status.Token))
 	require.True(t, status.ExpirationTimestamp.After(time.Now()))
+	require.False(t, status.ExpirationTimestamp.Time.After(time.Now().Add(14*time.Minute)))
 	require.NoDirExists(t, filepath.Join(dir, ".meshery"))
 	for _, malformed := range []string{
 		"", "sensitive",
@@ -168,17 +179,9 @@ func TestEKSExec(t *testing.T) {
 		require.Equal(t, "FIRST", eksSigningKey(t, status.Token))
 	})
 
-	t.Run("profile set only after provisioning", func(t *testing.T) {
-		t.Setenv("AWS_PROFILE", "")
-		t.Setenv("AWS_DEFAULT_PROFILE", "")
-		t.Setenv("AWS_SHARED_CREDENTIALS_FILE", write("profiles", `[default]
-aws_access_key_id = ORIGINAL
-aws_secret_access_key = sensitive
-[later]
-aws_access_key_id = OTHER
-aws_secret_access_key = sensitive
-`))
-		kubeconfig := filepath.Join(dir, "profileless")
+	signingKeyAfterProfileChange := func(t *testing.T) string {
+		t.Helper()
+		kubeconfig := filepath.Join(t.TempDir(), "kubeconfig")
 		_, err := utils.ProvisionEKSCluster(t.Context(), "us-west-2", "demo", kubeconfig)
 		require.NoError(t, err)
 		local, err := clientcmd.BuildConfigFromFlags("", kubeconfig)
@@ -197,7 +200,33 @@ aws_secret_access_key = sensitive
 		require.NoError(t, err)
 		_, err = rt.RoundTrip(httptest.NewRequestWithContext(t.Context(), http.MethodGet, local.Host, nil))
 		require.NoError(t, err)
-		require.Equal(t, "ORIGINAL", key)
+		return key
+	}
+
+	t.Run("profile set only after provisioning", func(t *testing.T) {
+		t.Setenv("AWS_PROFILE", "")
+		t.Setenv("AWS_DEFAULT_PROFILE", "")
+		t.Setenv("AWS_SHARED_CREDENTIALS_FILE", write("profiles", `[default]
+aws_access_key_id = ORIGINAL
+aws_secret_access_key = sensitive
+[later]
+aws_access_key_id = OTHER
+aws_secret_access_key = sensitive
+`))
+		require.Equal(t, "ORIGINAL", signingKeyAfterProfileChange(t))
+	})
+
+	t.Run("credential_process keeps the provisioned profile", func(t *testing.T) {
+		t.Setenv("PATH", originalPath) // The SDK launches the helper through a shell.
+		t.Setenv("AWS_PROFILE", "build")
+		t.Setenv("AWS_DEFAULT_PROFILE", "build")
+		t.Setenv("AWS_SHARED_CREDENTIALS_FILE", write("empty-credentials", ""))
+		exe, err := os.Executable()
+		require.NoError(t, err)
+		t.Setenv("AWS_CONFIG_FILE", write("process-config", fmt.Sprintf(`[profile build]
+credential_process = "%s" -test.run=TestEKSExec -- credential-process
+`, exe)))
+		require.Equal(t, "BUILD", signingKeyAfterProfileChange(t))
 	})
 
 	t.Run("MFA", func(t *testing.T) {
