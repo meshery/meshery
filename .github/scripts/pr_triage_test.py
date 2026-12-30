@@ -4,6 +4,7 @@ import contextlib
 import io
 import json
 import os
+import re
 import unittest
 from datetime import datetime, timedelta, timezone
 from unittest import mock
@@ -21,13 +22,15 @@ def ago(days):
     return (NOW - timedelta(days=days)).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
-def notes(*items):
-    return {"nodes": [{"createdAt": ago(days), "author": actor} for actor, days in items]}
+def history(*items, older=False):
+    nodes = [{"createdAt": ago(days), "author": actor} for actor, days in items]
+    return {"pageInfo": {"hasPreviousPage": older, "startCursor": "older"}, "nodes": nodes}
 
 
-def make_pr(opened, number=1, commit=None, labels=(), comments=(), reviews=(), events=(), **fields):
+def make_pr(opened, number=1, commit=None, labels=(), comments=(), reviews=(), pushes=(), restarts=(), **fields):
     return {
         "number": number,
+        "state": "OPEN",
         "isDraft": False,
         "createdAt": ago(opened),
         "author": AUTHOR,
@@ -35,9 +38,10 @@ def make_pr(opened, number=1, commit=None, labels=(), comments=(), reviews=(), e
         "reviewRequests": {"totalCount": 0},
         "labels": {"nodes": [{"name": name} for name in labels]},
         "commits": {"nodes": [{"commit": {"committedDate": ago(opened if commit is None else commit)}}]},
-        "comments": notes(*comments),
-        "reviews": notes(*reviews),
-        "timelineItems": {"nodes": [{"__typename": kind, "createdAt": ago(days)} for kind, days in events]},
+        "comments": history(*comments),
+        "reviews": history(*reviews),
+        "pushes": history(*pushes),
+        "restarts": history(*restarts),
         **fields,
     }
 
@@ -67,24 +71,45 @@ class WantedLabelsTest(unittest.TestCase):
         self.check({triage.NEEDS_TRIAGE}, make_pr(90, commit=2))
         self.check({triage.NEEDS_TRIAGE}, make_pr(90, comments=[(AUTHOR, 2)]))
         self.check({triage.NEEDS_TRIAGE}, make_pr(90, comments=[(None, 2)]))  # deleted account
-        self.check({triage.NEEDS_TRIAGE}, make_pr(90, events=[("HeadRefForcePushedEvent", 2)]))
+        self.check({triage.NEEDS_TRIAGE}, make_pr(90, pushes=[(AUTHOR, 2)]))
 
     def test_activity_by_a_bot_does_not_reset_stale(self):
         self.check({triage.NEEDS_TRIAGE, triage.STALE}, make_pr(90, comments=[(PERSON, 60), (BOT, 1)]))
+        self.check({triage.NEEDS_TRIAGE, triage.STALE}, make_pr(90, pushes=[(BOT, 1)]))
+        self.check({triage.STALE}, make_pr(90, restarts=[(BOT, 2)]))
 
     def test_reopened_or_ready_restarts_the_wait(self):
-        for kind in ("ReopenedEvent", "ReadyForReviewEvent"):
-            self.check(set(), make_pr(90, events=[(kind, 2)]))
-
-    def test_a_page_of_only_bots_is_not_proof_of_silence(self):
-        many = [(BOT, 5)] * triage.RECENT
-        self.check({triage.NEEDS_TRIAGE}, make_pr(90, comments=many))
-        self.check(set(), make_pr(90, reviews=many))
+        self.check(set(), make_pr(90, restarts=[(AUTHOR, 2)], pushes=[(AUTHOR, 1)] * triage.RECENT))
 
     def test_left_alone(self):
+        self.check(None, make_pr(90, state="CLOSED"))
         self.check(None, make_pr(90, isDraft=True))
         self.check(None, make_pr(90, author=BOT))
         self.check(None, make_pr(90, labels=["pr/hold"]))
+
+
+class ReadBackTest(unittest.TestCase):
+    def labels(self, name, recent, *older):
+        """Labels for a pull request whose history continues on older pages."""
+        pages = [{"pullRequest": {name: history(*page, older=page is not older[-1])}} for page in older]
+        pr = {**make_pr(90), name: history(*recent, older=True)}
+        with mock.patch.object(triage, "graphql", side_effect=pages) as graphql:
+            wanted = triage.wanted_labels(triage.read_back("o/r", pr), NOW, CONFIG)
+        return wanted, graphql.call_count
+
+    def test_bots_cannot_bury_or_stand_in_for_a_comment(self):
+        both, bots = {triage.NEEDS_TRIAGE, triage.STALE}, [(BOT, 1)] * triage.RECENT
+        self.assertEqual(self.labels("comments", bots, [(BOT, 2)], [(PERSON, 3)]), ({triage.NEEDS_TRIAGE}, 2))
+        self.assertEqual(self.labels("comments", bots, [(PERSON, 60)]), (both, 1))
+        self.assertEqual(self.labels("comments", bots, [(BOT, 80)]), (both, 1))
+
+    def test_a_full_page_of_reviews_is_not_a_reviewer(self):
+        own = [(BOT, 1), (AUTHOR, 1)] * triage.RECENT
+        self.assertEqual(self.labels("reviews", own, [(AUTHOR, 80)]), ({triage.NEEDS_TRIAGE}, 1))
+        self.assertEqual(self.labels("reviews", own, [(PERSON, 80)]), (set(), 1))
+
+    def test_stops_at_the_first_person(self):
+        self.assertEqual(self.labels("comments", [(PERSON, 2)], [(PERSON, 80)])[1], 0)
 
 
 class PlanTest(unittest.TestCase):
@@ -108,11 +133,18 @@ class PlanTest(unittest.TestCase):
 
 
 class MainTest(unittest.TestCase):
-    def run_main(self, mode, prs, earlier="", fail_on=None):
-        """Run main() against a fake `gh` and return (exit code, output, write calls)."""
+    def run_main(self, mode, prs, earlier="", fail_on=None, later=None):
+        """Run main() against a fake `gh` and return (exit code, output, write calls).
+
+        `later` is what the pull requests look like after the scan, if they changed.
+        """
         writes = []
 
         def fake_gh(*args, **_):
+            one = re.search(r"pullRequest\(number: (\d+)\)", args[2])
+            if one:
+                pr = next(pr for pr in later or prs if pr["number"] == int(one[1]))
+                return json.dumps({"data": {"repository": {"pullRequest": pr}}})
             if args[0] == "graphql":
                 # Two pages, to prove the cursor is followed.
                 second = "cursor=next" in args
@@ -126,7 +158,7 @@ class MainTest(unittest.TestCase):
             writes.append(args[1:])
             return ""
 
-        env = {"GITHUB_REPOSITORY": "o/r", "MODE": mode, "GITHUB_STEP_SUMMARY": ""}
+        env = {"GITHUB_REPOSITORY": "o/r", "MODE": mode, "EXEMPT_LABELS": "pr/hold", "GITHUB_STEP_SUMMARY": ""}
         out = io.StringIO()
         with mock.patch.object(triage, "gh", fake_gh), mock.patch.object(triage.time, "sleep"), \
                 mock.patch.dict(os.environ, env), contextlib.redirect_stdout(out):
@@ -149,10 +181,22 @@ class MainTest(unittest.TestCase):
 
     def test_comment_mode_reminds_once(self):
         _, _, writes = self.run_main("comment", [make_pr(90)])
-        self.assertEqual([w[1] for w in writes], ["repos/o/r/issues/1/labels", "repos/o/r/issues/1/comments"])
-        self.assertIn(triage.MARKER, writes[1][3])
+        self.assertEqual([w[1] for w in writes], ["repos/o/r/issues/1/comments", "repos/o/r/issues/1/labels"])
+        self.assertIn(triage.MARKER, writes[0][3])
         _, _, writes = self.run_main("comment", [make_pr(90)], earlier=triage.MARKER)
         self.assertEqual([w[1] for w in writes], ["repos/o/r/issues/1/labels"])
+
+    def test_a_failed_reminder_leaves_the_label_off_for_the_next_run(self):
+        code, _, writes = self.run_main("comment", [make_pr(90)], fail_on="/comments")
+        self.assertEqual((code, writes), (1, []))
+
+    def test_changes_made_after_the_scan_are_respected(self):
+        for change in ({"labels": ["pr/hold"]}, {"isDraft": True}, {"state": "CLOSED"}):
+            with self.subTest(change):
+                code, _, writes = self.run_main("comment", [make_pr(90)], later=[make_pr(90, **change)])
+                self.assertEqual((code, writes), (0, []))
+        _, _, writes = self.run_main("label", [make_pr(90)], later=[make_pr(90, reviewRequests={"totalCount": 1})])
+        self.assertEqual([w[1:] for w in writes], [("repos/o/r/issues/1/labels", "-f", "labels[]=pr/stale")])
 
     def test_one_failure_does_not_stop_the_rest(self):
         code, out, writes = self.run_main("label", [make_pr(90, number=1), make_pr(80, number=2)], fail_on="/1/")

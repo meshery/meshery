@@ -26,34 +26,32 @@ MODES = ("report", "label", "comment")
 MARKER = "<!-- pr-triage -->"
 # A pull request gets at most one reminder in this many days.
 COMMENT_COOLDOWN_DAYS = 14
-# How many of the newest comments and reviews are read for each pull request.
+# How many of the newest entries of each history are read for every pull request.
 RECENT = 30
 # GitHub often answers 502 when asked for 100 of these pull requests at once.
 PAGE_SIZE = 50
 
-QUERY = """
-query($owner: String!, $name: String!, $cursor: String) {
-  repository(owner: $owner, name: $name) {
-    pullRequests(states: OPEN, first: %(page)d, after: $cursor) {
-      pageInfo { hasNextPage endCursor }
-      nodes {
-        number isDraft createdAt
-        author { login __typename }
-        assignees(first: 1) { totalCount }
-        reviewRequests(first: 1) { totalCount }
-        labels(first: 50) { nodes { name } }
-        commits(last: 1) { nodes { commit { committedDate } } }
-        comments(last: %(recent)d) { nodes { createdAt author { login __typename } } }
-        reviews(last: %(recent)d) { nodes { createdAt author { login __typename } } }
-        timelineItems(last: 5, itemTypes: [REOPENED_EVENT, READY_FOR_REVIEW_EVENT, HEAD_REF_FORCE_PUSHED_EVENT]) {
-          nodes { __typename ... on ReopenedEvent { createdAt } ... on ReadyForReviewEvent { createdAt }
-            ... on HeadRefForcePushedEvent { createdAt } }
-        }
-      }
-    }
-  }
+PAGE = "pageInfo { hasPreviousPage startCursor }"
+ENTRY = "createdAt author { login __typename }"
+EVENT = "createdAt author: actor { login __typename }"
+# What happened on a pull request and who did it, oldest first. Each history is read
+# on its own, so that many entries of one kind cannot push out another kind.
+HISTORIES = {
+    "comments": f"comments(last: %s) {{ {PAGE} nodes {{ {ENTRY} }} }}",
+    "reviews": f"reviews(last: %s) {{ {PAGE} nodes {{ {ENTRY} }} }}",
+    "pushes": "pushes: timelineItems(itemTypes: [HEAD_REF_FORCE_PUSHED_EVENT], last: %s) "
+    f"{{ {PAGE} nodes {{ ... on HeadRefForcePushedEvent {{ {EVENT} }} }} }}",
+    "restarts": "restarts: timelineItems(itemTypes: [REOPENED_EVENT, READY_FOR_REVIEW_EVENT], last: %s) "
+    f"{{ {PAGE} nodes {{ ... on ReopenedEvent {{ {EVENT} }} ... on ReadyForReviewEvent {{ {EVENT} }} }} }}",
 }
-""" % {"recent": RECENT, "page": PAGE_SIZE}
+PR_FIELDS = """
+  number state isDraft createdAt
+  author { login __typename }
+  assignees(first: 1) { totalCount }
+  reviewRequests(first: 1) { totalCount }
+  labels(first: 50) { nodes { name } }
+  commits(last: 1) { nodes { commit { committedDate } } }
+  """ + "\n  ".join(selection % RECENT for selection in HISTORIES.values())
 
 
 def gh(*args, attempts=1):
@@ -67,18 +65,45 @@ def gh(*args, attempts=1):
     raise RuntimeError(result.stderr.strip() or "gh api failed")
 
 
-def fetch_open_prs(repo):
+def graphql(repo, selection, cursor=None):
+    """Read a selection of the repository, which may use $cursor."""
     owner, name = repo.split("/")
+    declared = "$owner: String!, $name: String!" + (", $cursor: String" if "$cursor" in selection else "")
+    query = f"query({declared}) {{ repository(owner: $owner, name: $name) {{ {selection} }} }}"
+    args = ["-f", f"query={query}", "-f", f"owner={owner}", "-f", f"name={name}"]
+    if cursor:
+        args += ["-f", f"cursor={cursor}"]
+    return json.loads(gh("graphql", *args, attempts=3))["data"]["repository"]
+
+
+def fetch_open_prs(repo):
+    selection = (
+        f"pullRequests(states: OPEN, first: {PAGE_SIZE}, after: $cursor) "
+        f"{{ pageInfo {{ hasNextPage endCursor }} nodes {{ {PR_FIELDS} }} }}"
+    )
     prs, cursor = [], None
     while True:
-        args = ["graphql", "-f", f"query={QUERY}", "-f", f"owner={owner}", "-f", f"name={name}"]
-        if cursor:
-            args += ["-f", f"cursor={cursor}"]
-        page = json.loads(gh(*args, attempts=3))["data"]["repository"]["pullRequests"]
-        prs += page["nodes"]
+        page = graphql(repo, selection, cursor)["pullRequests"]
+        prs += [read_back(repo, pr) for pr in page["nodes"]]
         if not page["pageInfo"]["hasNextPage"]:
             return prs
         cursor = page["pageInfo"]["endCursor"]
+
+
+def fetch_pr(repo, number):
+    return read_back(repo, graphql(repo, f"pullRequest(number: {number}) {{ {PR_FIELDS} }}")["pullRequest"])
+
+
+def read_back(repo, pr):
+    """Page back through each history until it shows a person, so that bots cannot bury one."""
+    for name, selection in HISTORIES.items():
+        while pr[name]["pageInfo"]["hasPreviousPage"]:
+            if reviewers(pr) if name == "reviews" else people(pr, name):
+                break
+            older = f"pullRequest(number: {pr['number']}) {{ {selection % '100, before: $cursor'} }}"
+            page = graphql(repo, older, pr[name]["pageInfo"]["startCursor"])["pullRequest"][name]
+            pr[name] = {"pageInfo": page["pageInfo"], "nodes": page["nodes"] + pr[name]["nodes"]}
+    return pr
 
 
 def parse_time(value):
@@ -89,38 +114,37 @@ def is_bot(actor):
     return bool(actor) and actor["__typename"] == "Bot"  # null is a deleted account, so a person
 
 
+def people(pr, name):
+    """The entries of a history that a person made."""
+    return [entry for entry in pr[name]["nodes"] if not is_bot(entry["author"])]
+
+
+def reviewers(pr):
+    # Replying to a review comment is recorded as a review by the author.
+    return [review for review in people(pr, "reviews") if review["author"] != pr["author"]]
+
+
 def waiting_since(pr):
     """When the pull request was opened, reopened or marked ready, whichever is latest."""
-    events = [e["createdAt"] for e in pr["timelineItems"]["nodes"] if e["__typename"] != "HeadRefForcePushedEvent"]
-    return max(map(parse_time, [pr["createdAt"], *events]))
+    return max(map(parse_time, [pr["createdAt"], *(entry["createdAt"] for entry in pr["restarts"]["nodes"])]))
 
 
 def last_activity(pr):
     """When a person last did something. Bots, this one included, do not count."""
     times = [pr["createdAt"]]
-    times += [e["createdAt"] for e in pr["timelineItems"]["nodes"]]
     times += [c["commit"]["committedDate"] for c in pr["commits"]["nodes"]]
-    for nodes in (pr["comments"]["nodes"], pr["reviews"]["nodes"]):
-        people = [n["createdAt"] for n in nodes if not is_bot(n["author"])]
-        if not people and len(nodes) == RECENT:
-            # Only bots in view, so a person may have written just before them.
-            people = [nodes[0]["createdAt"]]
-        times += people
+    times += [entry["createdAt"] for name in HISTORIES for entry in people(pr, name)]
     return max(map(parse_time, times))
 
 
 def has_reviewer(pr):
-    if pr["assignees"]["totalCount"] or pr["reviewRequests"]["totalCount"]:
-        return True
-    reviews = pr["reviews"]["nodes"]
-    # Replying to a review comment is recorded as a review by the author.
-    return len(reviews) == RECENT or any(not is_bot(r["author"]) and r["author"] != pr["author"] for r in reviews)
+    return bool(pr["assignees"]["totalCount"] or pr["reviewRequests"]["totalCount"] or reviewers(pr))
 
 
 def wanted_labels(pr, now, config):
     """Return the triage labels this pull request should have, or None to leave it alone."""
     labels = {label["name"] for label in pr["labels"]["nodes"]}
-    if pr["isDraft"] or is_bot(pr["author"]) or labels & config["exempt"]:
+    if pr["state"] != "OPEN" or pr["isDraft"] or is_bot(pr["author"]) or labels & config["exempt"]:
         return None
     wanted = set()
     if not has_reviewer(pr) and now - waiting_since(pr) >= timedelta(days=config["triage_days"]):
@@ -128,6 +152,12 @@ def wanted_labels(pr, now, config):
     if now - last_activity(pr) >= timedelta(days=config["stale_days"]):
         wanted.add(STALE)
     return wanted
+
+
+def label_changes(pr, wanted):
+    """Return (labels to add, labels to remove) to get from the current labels to the wanted ones."""
+    current = {label["name"] for label in pr["labels"]["nodes"]} & {NEEDS_TRIAGE, STALE}
+    return sorted(wanted - current), sorted(current - wanted)
 
 
 def make_plan(prs, now, config):
@@ -140,8 +170,7 @@ def make_plan(prs, now, config):
             continue
         for label in wanted:
             totals[label] += 1
-        current = {label["name"] for label in pr["labels"]["nodes"]} & {NEEDS_TRIAGE, STALE}
-        add, remove = sorted(wanted - current), sorted(current - wanted)
+        add, remove = label_changes(pr, wanted)
         if add:
             totals["to_label"] += 1
             if totals["to_label"] > config["max_prs"]:
@@ -149,6 +178,19 @@ def make_plan(prs, now, config):
         if add or remove:
             changes.append({"number": pr["number"], "add": add, "remove": remove})
     return changes, totals
+
+
+def recheck(repo, change, now, config):
+    """Keep only the parts of a planned change that still hold. The scan takes minutes, and
+    meanwhile someone may have added an opt-out label, asked for a review or closed it."""
+    pr = fetch_pr(repo, change["number"])
+    wanted = wanted_labels(pr, now, config)
+    add, remove = ([], []) if wanted is None else label_changes(pr, wanted)
+    return {
+        "number": change["number"],
+        "add": [label for label in change["add"] if label in add],
+        "remove": [label for label in change["remove"] if label in remove],
+    }
 
 
 def reminder(labels, config):
@@ -179,9 +221,11 @@ def apply_change(repo, change, now, config):
     for label in change["remove"]:
         gh("-X", "DELETE", f"{issue}/labels/{label.replace('/', '%2F')}")
     if change["add"]:
-        gh("-X", "POST", f"{issue}/labels", *(arg for label in change["add"] for arg in ("-f", f"labels[]={label}")))
+        # Remind first. If either write fails the label is still missing, so the next run
+        # tries again, and the cooldown keeps it from posting the reminder twice.
         if config["mode"] == "comment" and not reminded_recently(repo, change["number"], now):
             gh("-X", "POST", f"{issue}/comments", "-f", f"body={reminder(change['add'], config)}")
+        gh("-X", "POST", f"{issue}/labels", *(arg for label in change["add"] for arg in ("-f", f"labels[]={label}")))
 
 
 def summary(repo, changes, totals, config):
@@ -226,7 +270,7 @@ def main():
     failed = 0
     for change in changes:
         try:
-            apply_change(repo, change, now, config)
+            apply_change(repo, recheck(repo, change, now, config), now, config)
         except RuntimeError as err:  # for example a locked conversation
             failed += 1
             print(f"::warning::Could not update #{change['number']}: {err}")
