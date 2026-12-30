@@ -37,7 +37,10 @@ import (
 	"github.com/meshery/meshkit/logger"
 	"github.com/meshery/meshkit/models/events"
 	mesherykube "github.com/meshery/meshkit/utils/kubernetes"
+	patternv1beta1 "github.com/meshery/schemas/models/v1beta1/pattern"
+	teamv1beta2 "github.com/meshery/schemas/models/v1beta2/team"
 	userv1beta2 "github.com/meshery/schemas/models/v1beta2/user"
+	viewv1beta2 "github.com/meshery/schemas/models/v1beta2/view"
 	"github.com/meshery/schemas/models/v1beta3/environment"
 	perfprofile "github.com/meshery/schemas/models/v1beta3/performance_profile"
 	workspace "github.com/meshery/schemas/models/v1beta3/workspace"
@@ -7296,20 +7299,76 @@ func (l *RemoteProvider) GetWorkspaces(token, page, pageSize, search, order, fil
 }
 
 func emptyWorkspacePageResponse(page string) ([]byte, error) {
-	pageNumber := 0
-	if page != "" {
-		parsedPage, err := strconv.Atoi(page)
-		if err != nil {
-			return nil, err
-		}
-		pageNumber = parsedPage
+	pageNumber, err := emptyPageNumber(page)
+	if err != nil {
+		return nil, err
 	}
-
 	return json.Marshal(&workspace.WorkspacePage{
 		Page:       pageNumber,
 		PageSize:   0,
 		TotalCount: 0,
 		Workspaces: []workspace.AvailableWorkspace{},
+	})
+}
+
+func emptyPageNumber(page string) (int, error) {
+	if page == "" {
+		return 0, nil
+	}
+	return strconv.Atoi(page)
+}
+
+func emptyWorkspaceEnvironmentsPageResponse(page string) ([]byte, error) {
+	pageNumber, err := emptyPageNumber(page)
+	if err != nil {
+		return nil, err
+	}
+	return json.Marshal(&environment.EnvironmentPage{
+		Page:         pageNumber,
+		PageSize:     0,
+		TotalCount:   0,
+		Environments: []environment.Environment{},
+	})
+}
+
+func emptyWorkspaceDesignsPageResponse(page string) ([]byte, error) {
+	pageNumber, err := emptyPageNumber(page)
+	if err != nil {
+		return nil, err
+	}
+	return json.Marshal(&workspace.MesheryDesignPage{
+		Page:       pageNumber,
+		PageSize:   0,
+		TotalCount: 0,
+		Designs:    []patternv1beta1.MesheryPattern{},
+	})
+}
+
+func emptyWorkspaceViewsPageResponse(page string) ([]byte, error) {
+	pageNumber, err := emptyPageNumber(page)
+	if err != nil {
+		return nil, err
+	}
+	return json.Marshal(&viewv1beta2.MesheryViewPage{
+		Page:       pageNumber,
+		PageSize:   0,
+		TotalCount: 0,
+		Views:      []viewv1beta2.MesheryViewWithLocation{},
+	})
+}
+
+func emptyWorkspaceTeamsPageResponse(page string) ([]byte, error) {
+	pageNumber, err := emptyPageNumber(page)
+	if err != nil {
+		return nil, err
+	}
+	pageSize := 0
+	totalCount := 0
+	return json.Marshal(&teamv1beta2.TeamPage{
+		Page:       &pageNumber,
+		PageSize:   &pageSize,
+		TotalCount: &totalCount,
+		Teams:      []teamv1beta2.Team{},
 	})
 }
 
@@ -7623,7 +7682,11 @@ func (l *RemoteProvider) GetEnvironmentsOfWorkspace(req *http.Request, workspace
 		l.Log.Error(ErrDataRead(err, "response body"))
 		return nil, err
 	}
-	if resp.StatusCode == http.StatusOK || resp.StatusCode == http.StatusNoContent {
+	if resp.StatusCode == http.StatusNoContent {
+		l.Log.Info("No environments returned for workspace")
+		return emptyWorkspaceEnvironmentsPageResponse(page)
+	}
+	if resp.StatusCode == http.StatusOK {
 		l.Log.Info("Environments retrieved from workspace")
 		return bdr, nil
 	}
@@ -7713,7 +7776,11 @@ func (l *RemoteProvider) GetDesignsOfWorkspace(req *http.Request, workspaceID, p
 		l.Log.Error(ErrDataRead(err, "response body"))
 		return nil, err
 	}
-	if resp.StatusCode == http.StatusOK || resp.StatusCode == http.StatusNoContent {
+	if resp.StatusCode == http.StatusNoContent {
+		l.Log.Info("No designs returned for workspace")
+		return emptyWorkspaceDesignsPageResponse(page)
+	}
+	if resp.StatusCode == http.StatusOK {
 		l.Log.Info("Designs retrieved from workspace")
 		return bdr, nil
 	}
@@ -7811,7 +7878,11 @@ func (l *RemoteProvider) GetViewsOfWorkspace(req *http.Request, workspaceID, pag
 		l.Log.Error(ErrDataRead(err, "response body"))
 		return nil, err
 	}
-	if resp.StatusCode == http.StatusOK || resp.StatusCode == http.StatusNoContent {
+	if resp.StatusCode == http.StatusNoContent {
+		l.Log.Info("No views returned for workspace")
+		return emptyWorkspaceViewsPageResponse(page)
+	}
+	if resp.StatusCode == http.StatusOK {
 		l.Log.Info("Views retrieved from workspace")
 		return bdr, nil
 	}
@@ -7949,7 +8020,11 @@ func (l *RemoteProvider) GetTeamsOfWorkspace(req *http.Request, workspaceID, pag
 		l.Log.Error(ErrDataRead(err, "response body"))
 		return nil, err
 	}
-	if resp.StatusCode == http.StatusOK || resp.StatusCode == http.StatusNoContent {
+	if resp.StatusCode == http.StatusNoContent {
+		l.Log.Info("No teams returned for workspace")
+		return emptyWorkspaceTeamsPageResponse(page)
+	}
+	if resp.StatusCode == http.StatusOK {
 		l.Log.Info("Teams retrieved from workspace")
 		return bdr, nil
 	}
