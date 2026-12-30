@@ -3484,4 +3484,49 @@ func TestCertManagerEvaluateDesignIssuerDiscoveryAndEditPreservation(t *testing.
 			t.Fatal("valid positional pairs (A->A, B->B) should match without cross-pair rejection")
 		}
 	})
+
+	t.Run("CertificateRequest does not match unanchored Certificate selectors", func(t *testing.T) {
+		clusterIssuer := newTestComponent("my-ca", "ClusterIssuer")
+		clusterIssuer.ModelReference.Name = "cert-manager"
+		clusterIssuer.Metadata.IsNamespaced = false
+
+		certReq := newTestComponent("my-req", "CertificateRequest")
+		certReq.ModelReference.Name = "cert-manager"
+		certReq.Metadata.IsNamespaced = true
+		certReq.Configuration = map[string]interface{}{
+			"metadata": map[string]interface{}{"namespace": "team-a"},
+			"spec": map[string]interface{}{
+				"issuerRef": map[string]interface{}{
+					"name":  "my-ca",
+					"kind":  "ClusterIssuer",
+					"group": "example.com",
+				},
+				"secretName": "tls-secret",
+			},
+		}
+
+		ingress := newTestComponent("ing", "Ingress")
+		ingress.ModelReference.Name = "kubernetes"
+		ingress.Metadata.IsNamespaced = true
+		ingress.Configuration = map[string]interface{}{
+			"metadata": map[string]interface{}{"namespace": "team-a"},
+			"spec": map[string]interface{}{
+				"tls": []interface{}{
+					map[string]interface{}{"secretName": "tls-secret"},
+				},
+			},
+		}
+
+		resp, err := engine.EvaluateDesign(
+			context.Background(),
+			pattern.PatternFile{Components: []*component.ComponentDefinition{clusterIssuer, certReq, ingress}},
+			[]*relationship.RelationshipDefinition{issuerRelDef, ingressRelDef},
+		)
+		if err != nil {
+			t.Fatalf("EvaluateDesign failed: %v", err)
+		}
+		if len(resp.Design.Relationships) != 0 {
+			t.Fatalf("expected 0 relationships for CertificateRequest, got %d", len(resp.Design.Relationships))
+		}
+	})
 }

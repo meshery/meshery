@@ -1002,9 +1002,9 @@ func certManagerComponentsMatch(
 	return true
 }
 
-// certManagerSelectorKindMatches prevents an unanchored "Issuer" selector from
-// substring-matching a "ClusterIssuer" component when the relationship defines
-// separate selectors for each kind.
+// certManagerSelectorKindMatches prevents unanchored cert-manager selectors
+// ("Issuer", "Certificate") from substring-matching sibling kinds such as
+// "ClusterIssuer" or "CertificateRequest".
 func certManagerSelectorKindMatches(
 	fromSel, toSel relationship.SelectorItem,
 	compFrom, compTo *component.ComponentDefinition,
@@ -1013,11 +1013,20 @@ func certManagerSelectorKindMatches(
 	if relDef == nil || relDef.Model.Name != "cert-manager" {
 		return true
 	}
-	if compFrom != nil && selectorItemKind(fromSel) == "Issuer" && compFrom.Component.Kind != "Issuer" {
-		return false
-	}
-	if compTo != nil && selectorItemKind(toSel) == "Issuer" && compTo.Component.Kind != "Issuer" {
-		return false
+	for _, pair := range []struct {
+		sel  relationship.SelectorItem
+		comp *component.ComponentDefinition
+	}{
+		{fromSel, compFrom},
+		{toSel, compTo},
+	} {
+		if pair.comp == nil {
+			continue
+		}
+		selKind := selectorItemKind(pair.sel)
+		if (selKind == "Issuer" || selKind == "Certificate") && pair.comp.Component.Kind != selKind {
+			return false
+		}
 	}
 	return true
 }
