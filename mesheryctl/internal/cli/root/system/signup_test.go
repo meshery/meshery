@@ -1545,14 +1545,23 @@ func TestSignupCmdTokenWriteFailureGuidesToLogin(t *testing.T) {
 	var out bytes.Buffer
 	signupCmd.SetOut(&out)
 
-	if err := signupCmd.RunE(signupCmd, nil); err == nil {
+	err := signupCmd.RunE(signupCmd, nil)
+	if err == nil {
 		t.Fatal("expected the token write to fail")
 	}
-	if !strings.Contains(out.String(), "could not be saved") || !strings.Contains(out.String(), "system login") {
-		t.Errorf("no recovery guidance: %q", out.String())
+	for _, guidance := range []string{"could not be saved", "system login"} {
+		if n := strings.Count(err.Error(), guidance); n != 1 {
+			t.Errorf("returned error has %q %d times, want once: %v", guidance, n, err)
+		}
+		if strings.Contains(out.String(), guidance) {
+			t.Errorf("stdout printed %q that the returned error already carries: %q", guidance, out.String())
+		}
 	}
 	if strings.Contains(out.String(), testAccessTok) {
-		t.Error("token printed")
+		t.Error("token printed to stdout")
+	}
+	if strings.Contains(err.Error(), testAccessTok) {
+		t.Error("token leaked in returned error")
 	}
 }
 
@@ -2995,6 +3004,7 @@ func TestWrapVerifyTokenSaveErrorDoesNotDuplicateSignInGuidance(t *testing.T) {
 func TestSignupInteractiveTokenWriteFailureDoesNotDuplicateSignInGuidance(t *testing.T) {
 	cloud := newMockCloud(t)
 	_, tokenPath := setupSignupTestConfig(t, cloud.srv.URL)
+	utils.SetupMeshkitLoggerTesting(t, false)
 	if err := os.MkdirAll(tokenPath, 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -3021,9 +3031,15 @@ func TestSignupInteractiveTokenWriteFailureDoesNotDuplicateSignInGuidance(t *tes
 		if n := strings.Count(err.Error(), guidance); n != 1 {
 			t.Errorf("returned error has %q %d times, want once: %v", guidance, n, err)
 		}
+		if strings.Contains(out.String(), guidance) {
+			t.Errorf("stdout printed %q that the returned error already carries: %q", guidance, out.String())
+		}
 	}
-	if strings.Contains(out.String(), "system login") {
-		t.Errorf("stdout printed sign-in guidance that the returned error already carries: %q", out.String())
+	if strings.Contains(out.String(), testAccessTok) {
+		t.Error("token printed to stdout")
+	}
+	if strings.Contains(err.Error(), testAccessTok) {
+		t.Error("token leaked in returned error")
 	}
 }
 
