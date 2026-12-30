@@ -58,18 +58,21 @@ func TestRegularOCIArchive(t *testing.T) {
 		{"duplicate", "members/config"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			// Start with a valid linked image and append an invalid member.
-			var buf bytes.Buffer
-			_, err := buf.Write(linked[:len(linked)-1024])
-			require.NoError(t, err)
-			tw := tar.NewWriter(&buf)
 			name := tt.name
 			if name == "duplicate" {
 				name = "config"
 			}
-			require.NoError(t, tw.WriteHeader(&tar.Header{Name: name, Typeflag: tar.TypeLink, Linkname: tt.target}))
-			require.NoError(t, tw.Close())
-			require.Nil(t, regularOCIArchive(buf.Bytes()))
+			require.Nil(t, regularOCIArchive(appendOCIHardLink(t, linked, name, tt.target)))
 		})
 	}
+}
+
+func appendOCIHardLink(t *testing.T, archive []byte, name, target string) []byte {
+	t.Helper()
+	var buf bytes.Buffer
+	buf.Write(archive[:len(archive)-1024])
+	tw := tar.NewWriter(&buf)
+	require.NoError(t, tw.WriteHeader(&tar.Header{Name: name, Typeflag: tar.TypeLink, Linkname: target}))
+	require.NoError(t, tw.Close())
+	return buf.Bytes()
 }

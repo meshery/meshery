@@ -9,6 +9,7 @@ import (
 	"path"
 	"strings"
 
+	"github.com/google/go-containerregistry/pkg/v1/tarball"
 	"github.com/meshery/meshkit/utils"
 )
 
@@ -78,10 +79,7 @@ func regularOCIArchive(data []byte) []byte {
 		return nil
 	}
 	manifest := contents[members["manifest.json"].Name]
-	var images []struct {
-		Config string
-		Layers []string
-	}
+	var images tarball.Manifest
 	// Bound metadata decoding separately from the size of the layer payloads.
 	if len(manifest) > 1<<20 || json.Unmarshal(manifest, &images) != nil {
 		return nil
@@ -92,7 +90,6 @@ func regularOCIArchive(data []byte) []byte {
 	var buf bytes.Buffer
 	tw := tar.NewWriter(&buf)
 	written := make(map[string]bool)
-	usedLink := false
 	for _, name := range append([]string{"manifest.json", images[0].Config}, images[0].Layers...) {
 		if written[name] {
 			continue
@@ -101,7 +98,6 @@ func regularOCIArchive(data []byte) []byte {
 		if h == nil {
 			return nil
 		}
-		usedLink = usedLink || h.Name != name
 		payload := contents[h.Name]
 		// Bound aliases to the original upload size, including tar overhead.
 		if len(payload) == 0 || len(payload) > len(data)-buf.Len() {
@@ -115,7 +111,7 @@ func regularOCIArchive(data []byte) []byte {
 			return nil
 		}
 	}
-	if !usedLink || tw.Close() != nil || buf.Len() > len(data) {
+	if tw.Close() != nil || buf.Len() > len(data) {
 		return nil
 	}
 	return buf.Bytes()
