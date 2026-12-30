@@ -26,6 +26,6 @@ test.describe('Logout Page Tests', () => {
     const request = await waitForLogoutRequest;
     expect(request.url()).toContain('/user/logout');
 
-    await expect(page).toHaveURL('/provider');
+    await expect(page).toHaveURL(/\/provider$/);
   });
 });
