@@ -61,27 +61,37 @@ vi.mock('../shared/Modal/GenericModal', () => ({
     ) : null,
 }));
 vi.mock('../MesheryChart', () => ({
-  default: () => <div data-testid="mock-meshery-chart" />,
+  default: ({ data }) => <div data-testid="mock-meshery-chart">{JSON.stringify(data)}</div>,
 }));
-vi.mock('../CustomToolbarSelect', () => ({
-  PerformanceSelectionToolbar: ({
-    selectedResults,
-    onDeselectAll,
-  }: {
-    selectedResults: { mesheryId: string }[];
-    onDeselectAll: () => void;
-  }) => (
-    <>
-      <output aria-label="Comparison run IDs">
-        {selectedResults
-          .map(({ mesheryId }) => mesheryId)
-          .sort()
-          .join(',')}
-      </output>
-      <button onClick={onDeselectAll}>Deselect all</button>
-    </>
-  ),
+vi.mock('../general/MesheryChartDialog', () => ({
+  default: ({ open, content }) => (open ? content : null),
 }));
+vi.mock('../CustomToolbarSelect', async (importOriginal) => {
+  const { PerformanceSelectionToolbar } =
+    await importOriginal<typeof import('../CustomToolbarSelect')>();
+  return {
+    PerformanceSelectionToolbar: ({
+      selectedResults,
+      onDeselectAll,
+    }: {
+      selectedResults: { mesheryId: string }[];
+      onDeselectAll: () => void;
+    }) => (
+      <>
+        <output aria-label="Comparison run IDs">
+          {selectedResults
+            .map(({ mesheryId }) => mesheryId)
+            .sort()
+            .join(',')}
+        </output>
+        <PerformanceSelectionToolbar
+          selectedResults={selectedResults}
+          onDeselectAll={onDeselectAll}
+        />
+      </>
+    ),
+  };
+});
 vi.mock('./NodeDetails', () => ({
   default: () => <div data-testid="mock-node-details" />,
 }));
@@ -150,7 +160,11 @@ function expectShareMessage(claim: string) {
 function respond(names: string[], totalCount = names.length) {
   useGetPerformanceProfileResultsQuery.mockReturnValue({
     data: {
-      results: names.map((name) => ({ mesheryId: name.toLowerCase(), name })),
+      results: names.map((name) => ({
+        mesheryId: name.toLowerCase(),
+        name,
+        runnerResults: { Labels: name },
+      })),
       pageSize: 10,
       totalCount,
     },
@@ -263,6 +277,25 @@ describe('PerformanceResults', () => {
     expect(screen.getByLabelText('Comparison run IDs')).toHaveTextContent('beta,delta,gamma');
   });
 
+  it('starts a new range after Deselect All and passes the selected run to Download and Compare', () => {
+    vi.useRealTimers();
+    tableProps.renderTable = true;
+    respond(['Alpha', 'Beta', 'Gamma']);
+    render(<ShareResults />);
+    fireEvent.click(rowCheckbox('Alpha'));
+    fireEvent.click(screen.getByRole('button', { name: 'deselect all' }));
+    fireEvent.click(rowCheckbox('Gamma'), { shiftKey: true });
+    expect(rowCheckbox('Alpha')).not.toBeChecked();
+    expect(rowCheckbox('Beta')).not.toBeChecked();
+    expect(rowCheckbox('Gamma')).toBeChecked();
+    expect(screen.getByRole('link', { name: 'download' })).toHaveAttribute(
+      'href',
+      '/api/perf/profile/result/gamma',
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'compare selected' }));
+    expect(screen.getByTestId('mock-meshery-chart')).toHaveTextContent('[{"Labels":"Gamma"}]');
+  });
+
   it('toggles a full page while keeping an off-page run available for comparison', () => {
     vi.useRealTimers();
     tableProps.renderTable = true;
@@ -288,7 +321,7 @@ describe('PerformanceResults', () => {
     fireEvent.click(headerCheckbox());
     for (const name of nextPage) expect(rowCheckbox(name)).not.toBeChecked();
     expect(screen.getByLabelText('Comparison run IDs')).toHaveTextContent(/^alpha$/);
-    fireEvent.click(screen.getByRole('button', { name: 'Deselect all' }));
+    fireEvent.click(screen.getByRole('button', { name: 'deselect all' }));
     expect(screen.queryByLabelText('Comparison run IDs')).not.toBeInTheDocument();
   });
 
@@ -305,7 +338,7 @@ describe('PerformanceResults', () => {
     expect(screen.queryByLabelText('Comparison run IDs')).not.toBeInTheDocument();
     fireEvent.click(rowCheckbox('Beta'));
     expect(screen.getByLabelText('Comparison run IDs')).toHaveTextContent(/^beta$/);
-    fireEvent.click(screen.getByRole('button', { name: 'Deselect all' }));
+    fireEvent.click(screen.getByRole('button', { name: 'deselect all' }));
     expect(rowCheckbox('Beta')).not.toBeChecked();
   });
 

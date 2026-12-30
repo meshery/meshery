@@ -54,7 +54,9 @@ requests.
 Compare tests that share a similar configuration. Tests with very different
 settings, for example one that ran for 5 minutes and another that ran for an
 hour, produce comparisons that are hard to draw conclusions from. To compare,
-select two or more results and choose **Compare selected**.
+select two or more results in the same profile and choose **Compare selected**.
+Sorting or changing pages keeps those runs selected. Choose **Deselect all**
+to clear the comparison and start a new selection range.
 
 Meshery calculates results with the load generator that ran the test, so compare
 results from the same load generator.

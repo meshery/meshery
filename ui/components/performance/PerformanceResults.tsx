@@ -518,6 +518,7 @@ function ProfileResults({
   const [count, setCount] = useState(0);
   const [pageSize, setPageSize] = useState(10);
   const [results, setResults] = useState<PerformanceResult[]>([]);
+  const [selectionReset, setSelectionReset] = useState(0);
   const [selected, setSelected] = useState<Record<string, PerformanceResult>>({});
   const [selectedRowChart, setSelectedRowChart] = useState<PerformanceResult>();
   const [selectedRowNodeDetails, setSelectedRowNodeDetails] = useState<PerformanceResult>();
@@ -599,7 +600,10 @@ function ProfileResults({
     selectedResults.length > 0 && (
       <PerformanceSelectionToolbar
         selectedResults={selectedResults}
-        onDeselectAll={() => setSelected({})}
+        onDeselectAll={() => {
+          setSelected({});
+          setSelectionReset((previous) => previous + 1);
+        }}
       />
     );
 
@@ -684,7 +688,7 @@ function ProfileResults({
   return (
     <NoSsr>
       <SelectionLayout.Provider
-        value={JSON.stringify([page, pageSize, search, sortOrder, pageKeys])}
+        value={JSON.stringify([page, pageSize, search, sortOrder, pageKeys, selectionReset])}
       >
         <MUIDataTable
           title={CustomHeader}

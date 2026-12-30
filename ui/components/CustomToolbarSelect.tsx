@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import type { GetPerformanceProfileResultsApiResponse } from '@meshery/schemas/mesheryApi';
 import {
   IndeterminateCheckBoxIcon as IndeterminateCheckBox,
   CompareArrowsIcon as CompareArrows,
@@ -27,11 +28,22 @@ const StyledIcon = styled('span')(({ theme }) => ({
       : theme.palette.text.default,
 }));
 
+type ToolbarResult = Pick<
+  GetPerformanceProfileResultsApiResponse['results'][number],
+  'mesheryId' | 'name' | 'runnerResults'
+>;
+
 function CustomToolbarSelect({ setSelectedRows }) {
   const dispatch = useDispatch();
   const { results_selection } = useSelector((state) => state.prefTest);
   const selectedResults = Object.keys(results_selection).flatMap((key) =>
-    Object.values(results_selection[key]).filter((result) => result !== undefined),
+    Object.values(results_selection[key])
+      .filter(Boolean)
+      .map(({ meshery_id, name, runner_results }) => ({
+        mesheryId: meshery_id,
+        name,
+        runnerResults: runner_results,
+      })),
   );
 
   return (
@@ -45,7 +57,13 @@ function CustomToolbarSelect({ setSelectedRows }) {
   );
 }
 
-export function PerformanceSelectionToolbar({ selectedResults, onDeselectAll }) {
+export function PerformanceSelectionToolbar({
+  selectedResults,
+  onDeselectAll,
+}: {
+  selectedResults: ToolbarResult[];
+  onDeselectAll: () => void;
+}) {
   const [dialogOpen, setDialogOpen] = useState(false);
   const [data, setData] = useState([]);
   const handleDialogClose = () => {
@@ -53,7 +71,7 @@ export function PerformanceSelectionToolbar({ selectedResults, onDeselectAll }) 
   };
 
   const handleCompareSelected = () => {
-    setData(selectedResults.map((result) => result.runner_results));
+    setData(selectedResults.map((result) => result.runnerResults));
     setDialogOpen(true);
   };
 
@@ -68,13 +86,13 @@ export function PerformanceSelectionToolbar({ selectedResults, onDeselectAll }) 
               </StyledIcon>
             </StyledIconButton>
           </Tooltip>
-          {selectedResults.length === 1 && (
+          {selectedResults.length === 1 && selectedResults[0].mesheryId && (
             <Tooltip title="Download">
               <StyledIconButton
                 key="download"
                 aria-label="download"
                 color="inherit"
-                href={`/api/perf/profile/result/${encodeURIComponent(selectedResults[0].meshery_id)}`}
+                href={`/api/perf/profile/result/${encodeURIComponent(selectedResults[0].mesheryId)}`}
                 download={`${selectedResults[0].name}_test_result.json`}
               >
                 <StyledIcon>
