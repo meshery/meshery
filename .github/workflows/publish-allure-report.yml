@@ -96,14 +96,25 @@ jobs:
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           set -euo pipefail
+          set -o noclobber
           [ -d "./${PROJECT}-results" ] || exit 0
           find "./${PROJECT}-results" -type f -size +50M -print0 |
             while IFS= read -r -d '' f; do
               mb=$(( ($(stat -c %s "$f") + 1048575) / 1048576 ))
+              note="$f.oversized.txt"
+              n=1
+              while [[ -e "$note" || -L "$note" ]]; do
+                note="$f.oversized.$n.txt"
+                n=$((n + 1))
+              done
               printf '%s (%s MB) was larger than 50 MB and was not published.\nFull Playwright traces: %s (playwright-traces-* artifacts)\n' \
-                "$(basename "$f")" "$mb" "$RUN_URL" > "${f}.txt"
+                "${f##*/}" "$mb" "$RUN_URL" > "$note"
               rm -f "$f"
-              echo "::warning::Replaced oversized Allure attachment ${f#./} (${mb} MB) with a link to ${RUN_URL}"
+              path=${f#./}
+              path=${path//'%'/'%25'}
+              path=${path//$'\r'/'%0D'}
+              path=${path//$'\n'/'%0A'}
+              printf '::warning::Replaced oversized Allure attachment %s (%s MB) with a link to %s\n' "$path" "$mb" "$RUN_URL"
             done
 
       # The qa repo can receive a push from go-testing-ci.yml between the pull
