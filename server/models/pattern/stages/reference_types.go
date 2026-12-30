@@ -2,6 +2,7 @@ package stages
 
 import (
 	"math"
+	"reflect"
 	"slices"
 
 	"github.com/getkin/kin-openapi/openapi3"
@@ -131,6 +132,12 @@ func acceptsType(s *openapi3.Schema, value interface{}) bool {
 			ok = s.Type.Includes(openapi3.TypeNumber) || s.Type.Includes(openapi3.TypeInteger) && v == math.Trunc(v)
 		}
 		if !ok {
+			return false
+		}
+	} else if len(s.Enum) > 0 {
+		// Without a type, the values of the enum tell what the field takes.
+		sameType := func(allowed interface{}) bool { return reflect.TypeOf(allowed) == reflect.TypeOf(value) }
+		if !slices.ContainsFunc(s.Enum, sameType) {
 			return false
 		}
 	}

@@ -147,6 +147,10 @@ func TestReferenceRestoresTheTypeOfAValueThatBreaksAConstraint(t *testing.T) {
 		{"only the text is valid", 8080, `{"anyOf":[{"type":"integer","maximum":1024},{"type":"string"}]}`, "8080"},
 		{"neither the value nor the text is valid", 8080, `{"anyOf":[{"type":"integer","maximum":1024},{"type":"string","maxLength":2}]}`, float64(8080)},
 		{"enum without a type", 8080, `{"enum":[8080]}`, float64(8080)},
+		{"not in the enum without a type", 8080, `{"enum":[80,443]}`, float64(8080)},
+		{"not in the enum of text without a type", 8080, `{"enum":["80","443"]}`, "8080"},
+		{"not in the enum of numbers and text", 8080, `{"enum":[80,"http"]}`, float64(8080)},
+		{"a boolean and an enum of numbers", true, `{"enum":[80,443]}`, "true"},
 		{"enum of text without a type", 8080, `{"enum":["8080"]}`, "8080"},
 	}
 	for _, tt := range tests {
