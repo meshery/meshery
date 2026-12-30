@@ -122,6 +122,30 @@ func TestLoadTestMalformedInputIsBadRequest(t *testing.T) {
 			},
 			code: ErrParseBoolCode,
 		},
+		{
+			name: "headers that are not JSON",
+			req: func() *http.Request {
+				return httptest.NewRequest(http.MethodGet, "/api/perf/profile/run?name=t&url=example.com&headers=%7Bbad", nil)
+			},
+			code:        ErrParseBoolCode,
+			errContains: "headers",
+		},
+		{
+			name: "cookies that are not JSON",
+			req: func() *http.Request {
+				return httptest.NewRequest(http.MethodGet, "/api/perf/profile/run?name=t&url=example.com&cookies=%7Bbad", nil)
+			},
+			code:        ErrParseBoolCode,
+			errContains: "cookies",
+		},
+		{
+			name: "header value that is not a string",
+			req: func() *http.Request {
+				return httptest.NewRequest(http.MethodGet, "/api/perf/profile/run?name=t&url=example.com&headers=%7B%22a%22%3A1%7D", nil)
+			},
+			code:        ErrParseBoolCode,
+			errContains: "headers",
+		},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -1387,4 +1411,26 @@ func TestLoadTestHandler_NonFlusher_CleansUpCACertOnEarlyReturn(t *testing.T) {
 	files, err := filepath.Glob(filepath.Join(tmpDir, certPrefix+"*"))
 	require.NoError(t, err)
 	assert.Empty(t, files, "temp CA cert must be removed when handoff to worker does not happen")
+}
+
+func TestJSONToMap(t *testing.T) {
+	h := &Handler{}
+
+	got, err := h.jsonToMap("")
+	if err != nil || got != nil {
+		t.Fatalf("empty value: expected nil map and nil error, got %v, %v", got, err)
+	}
+
+	got, err = h.jsonToMap(" \n ")
+	if err != nil || got != nil {
+		t.Fatalf("blank value: expected nil map and nil error, got %v, %v", got, err)
+	}
+
+	got, err = h.jsonToMap(`{"X-Test":"1"}`)
+	if err != nil {
+		t.Fatalf("valid object: unexpected error: %v", err)
+	}
+	if got == nil || (*got)["X-Test"] != "1" {
+		t.Fatalf("valid object: expected X-Test=1, got %v", got)
+	}
 }

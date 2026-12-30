@@ -198,13 +198,17 @@ func buildLoadTestTargets(perfTest *models.PerformanceTestConfigFile, base *mode
 	return targets, nil
 }
 
-func (h *Handler) jsonToMap(headersString string) *map[string]string {
-	headers := make(map[string]string)
-	err := json.Unmarshal([]byte(headersString), &headers)
-	if err != nil {
-		return nil
+// jsonToMap decodes a JSON object of string values. An empty or whitespace-only
+// value is not an error and yields a nil map.
+func (h *Handler) jsonToMap(raw string) (*map[string]string, error) {
+	if strings.TrimSpace(raw) == "" {
+		return nil, nil
 	}
-	return &headers
+	values := make(map[string]string)
+	if err := json.Unmarshal([]byte(raw), &values); err != nil {
+		return nil, err
+	}
+	return &values, nil
 }
 
 // parseLoadTestIntParam parses an optional integer query parameter, returning
@@ -223,6 +227,20 @@ func (h *Handler) parseLoadTestIntParam(w http.ResponseWriter, q url.Values, nam
 		return 0, false
 	}
 	return val, true
+}
+
+// parseLoadTestMapParam parses an optional query parameter holding a JSON object
+// of strings, writing HTTP 400 if invalid.
+func (h *Handler) parseLoadTestMapParam(w http.ResponseWriter, q url.Values, name string) (*map[string]string, bool) {
+	values, err := h.jsonToMap(q.Get(name))
+	if err != nil {
+		if h != nil && h.log != nil {
+			h.log.Error(ErrParseBool(err, name))
+		}
+		writeMeshkitError(w, ErrParseBool(err, name), http.StatusBadRequest)
+		return nil, false
+	}
+	return values, true
 }
 
 // LoadTestHandler executes a performance load test with the provided parameters.
@@ -422,13 +440,17 @@ func (h *Handler) LoadTestHandler(w http.ResponseWriter, req *http.Request, pref
 	testUUID := q.Get("uuid")
 	// getting profile id from URL
 
-	headersString := q.Get("headers")
-	cookiesString := q.Get("cookies")
 	contentType := q.Get("contentType")
 	bodyString := q.Get("reqBody")
 
-	headers := h.jsonToMap(headersString)
-	cookies := h.jsonToMap(cookiesString)
+	headers, ok := h.parseLoadTestMapParam(w, q, "headers")
+	if !ok {
+		return
+	}
+	cookies, ok := h.parseLoadTestMapParam(w, q, "cookies")
+	if !ok {
+		return
+	}
 	body = []byte(bodyString)
 	if h != nil && h.log != nil {
 		h.log.Debug("Headers : ", headers)
