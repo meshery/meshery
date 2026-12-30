@@ -7,6 +7,7 @@ import { iconSmall } from '../../../css/icons.styles';
 import { CustomTextTooltip } from '@/components/meshery-mesh-interface/PatternService/CustomTextTooltip';
 import { useGetPatternsQuery } from '@/rtk-query/design';
 import { useGetFiltersQuery } from '@/rtk-query/filter';
+import { useFetchViewsQuery } from '@/rtk-query/view';
 import { Keys } from '@meshery/schemas/permissions';
 import { useRouter } from 'next/router';
 import { DashboardSection } from '../style';
@@ -17,15 +18,16 @@ import { Box, InfoOutlinedIcon, Typography, useHasPermission, useTheme } from '@
 type ChartColumn = [string, number];
 
 /**
- * Displays summary counts of Meshery Designs and WASM Filters.
+ * Displays summary counts of Meshery Designs, WASM Filters, and Views.
  * Skips each query unless its respective view permission (`CatalogManagementViewDesigns`
- * / `CatalogManagementViewFilters`) is granted.
+ * / `CatalogManagementViewFilters` / `KanvasViewViews`) is granted.
  */
 export default function MesheryConfigurationChart() {
   const router = useRouter();
   const theme = useTheme();
   const canViewDesigns = useHasPermission(Keys.CatalogManagementViewDesigns);
   const canViewFilters = useHasPermission(Keys.CatalogManagementViewFilters);
+  const canViewViews = useHasPermission(Keys.KanvasViewViews);
 
   const { data: patternsData, error: patternsError } = useGetPatternsQuery(
     {
@@ -47,6 +49,16 @@ export default function MesheryConfigurationChart() {
     },
   );
 
+  const { data: viewsData, error: viewsError } = useFetchViewsQuery(
+    {
+      page: 0,
+      pagesize: 1,
+    },
+    {
+      skip: !canViewViews,
+    },
+  );
+
   const chartData = useMemo<ChartColumn[]>(() => {
     const nextChartData: ChartColumn[] = [];
 
@@ -58,16 +70,24 @@ export default function MesheryConfigurationChart() {
       nextChartData.push(['Filters', filtersData.totalCount ?? 0]);
     }
 
+    if (canViewViews && !viewsError && viewsData?.views) {
+      nextChartData.push(['Views', viewsData.totalCount ?? 0]);
+    }
+
     return nextChartData;
   }, [
     canViewDesigns,
     canViewFilters,
+    canViewViews,
     filtersData?.filters,
     filtersData?.totalCount,
     filtersError,
     patternsData?.patterns,
     patternsData?.totalCount,
     patternsError,
+    viewsData?.totalCount,
+    viewsData?.views,
+    viewsError,
   ]);
 
   const chartOptions = useMemo(
@@ -138,9 +158,9 @@ export default function MesheryConfigurationChart() {
           height: '100%',
         }}
       >
-        {!canViewDesigns && !canViewFilters ? (
+        {!canViewDesigns && !canViewFilters && !canViewViews ? (
           <Typography variant="body1" align="center">
-            You do not have permission to view Designs or Filters.
+            You do not have permission to view Designs, Filters, or Views.
           </Typography>
         ) : chartData.length > 0 ? (
           <BBChart options={chartOptions} />
