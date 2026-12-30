@@ -216,12 +216,8 @@ mesheryctl system channel switch [stable|stable-version|edge|edge-version]
 			return ErrSwitchChannelResponse()
 		}
 
-		// backup the old channel
+		// backup the old context
 		old := mctlCfg.Contexts[focusedContext]
-		previous := old.Channel
-		if old.Version != "" {
-			previous += "-" + old.Version
-		}
 
 		// save the new channel
 		err = setCmd.RunE(cmd, args)
@@ -231,17 +227,25 @@ mesheryctl system channel switch [stable|stable-version|edge|edge-version]
 
 		// restart
 		restartErr := withRestartStartFlags(restart)
-		if restartErr != nil {
-			// said no or failed: put the old channel back
-			if restoreErr := setCmd.RunE(cmd, []string{previous}); restoreErr != nil {
-				return restoreErr
+		if errors.Is(restartErr, errRestartAborted) {
+			// user said no: write the old context back as it was
+			cfg, err := config.GetMesheryCtl(viper.GetViper())
+			if err == nil {
+				err = config.WriteConfigWithContextRollback(cfg, func() {
+					cfg.Contexts[focusedContext] = old
+					viper.Set("contexts", cfg.Contexts)
+				})
 			}
-			if errors.Is(restartErr, errRestartAborted) {
-				return nil
+			if err != nil {
+				return fmt.Errorf("%w (also failed to restore the previous channel: %v)", restartErr, err)
 			}
-			return restartErr
+			utils.Log.Infof("Channel restored to %s-%s", old.Channel, old.Version)
+			return nil
 		}
-		return nil
+		if restartErr != nil {
+			utils.Log.Info("Restart failed. The new channel is kept. Run 'mesheryctl system start' to retry.")
+		}
+		return restartErr
 	},
 }
 

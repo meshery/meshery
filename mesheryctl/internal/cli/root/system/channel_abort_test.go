@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
+	"sync/atomic"
 	"testing"
 
 	"github.com/meshery/meshery/mesheryctl/internal/cli/root/config"
@@ -28,7 +29,7 @@ func TestSwitchKeepsChannelWhenRestartDeclined(t *testing.T) {
     token: Default
     platform: kubernetes
     channel: stable
-    version: latest
+    version: v0.8.0
 current-context: local
 tokens:
   - name: Default
@@ -45,10 +46,10 @@ tokens:
 	// Fake cluster where Meshery is running. It is queried between the two
 	// prompts, so that is when the "no" gets typed.
 	var once sync.Once
-	asked := false
+	var asked atomic.Bool
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		once.Do(func() {
-			asked = true
+			asked.Store(true)
 			_, _ = io.WriteString(answers, "n\n")
 			_ = answers.Close()
 		})
@@ -84,7 +85,7 @@ current-context: fake
 	require.NoError(t, err)
 
 	require.NoError(t, switchCmd.RunE(switchCmd, []string{"edge"}))
-	require.True(t, asked, "the fake cluster was never queried")
+	require.True(t, asked.Load(), "the fake cluster was never queried")
 
 	saved := viper.New()
 	saved.SetConfigFile(viper.ConfigFileUsed())
@@ -92,4 +93,5 @@ current-context: fake
 	cfg, err := config.GetMesheryCtl(saved)
 	require.NoError(t, err)
 	assert.Equal(t, "stable", cfg.Contexts["local"].Channel)
+	assert.Equal(t, "v0.8.0", cfg.Contexts["local"].Version)
 }
