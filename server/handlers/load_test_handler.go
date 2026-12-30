@@ -56,17 +56,13 @@ func (h *Handler) LoadTestUsingSMPHandler(w http.ResponseWriter, req *http.Reque
 	}
 
 	// Read the SMP File
-	body, err := io.ReadAll(http.MaxBytesReader(w, req.Body, maxLoadTestPayloadSize))
+	body, statusCode, err := readBoundedBody(w, req, maxLoadTestPayloadSize)
 	if err != nil {
+		requestBodyErr := ErrRequestBody(err)
 		if h != nil && h.log != nil {
-			h.log.Error(ErrRequestBody(err))
+			h.log.Error(requestBodyErr)
 		}
-		var maxBytesErr *http.MaxBytesError
-		if errors.As(err, &maxBytesErr) {
-			writeMeshkitError(w, ErrRequestBody(err), http.StatusRequestEntityTooLarge)
-			return
-		}
-		writeMeshkitError(w, ErrRequestBody(err), http.StatusBadRequest)
+		writeMeshkitError(w, requestBodyErr, statusCode)
 		return
 	}
 
@@ -272,17 +268,13 @@ func (h *Handler) LoadTestHandler(w http.ResponseWriter, req *http.Request, pref
 	defer func() {
 		h.cleanupCertificateFiles(cleanUpFiles)
 	}()
-	body, err := io.ReadAll(http.MaxBytesReader(w, req.Body, maxLoadTestPayloadSize))
+	body, statusCode, err := readBoundedBody(w, req, maxLoadTestPayloadSize)
 	if err != nil {
+		requestBodyErr := ErrRequestBody(err)
 		if h != nil && h.log != nil {
-			h.log.Error(ErrRequestBody(err))
+			h.log.Error(requestBodyErr)
 		}
-		var maxBytesErr *http.MaxBytesError
-		if errors.As(err, &maxBytesErr) {
-			writeMeshkitError(w, ErrRequestBody(err), http.StatusRequestEntityTooLarge)
-			return
-		}
-		writeMeshkitError(w, ErrRequestBody(err), http.StatusBadRequest)
+		writeMeshkitError(w, requestBodyErr, statusCode)
 		return
 	}
 
