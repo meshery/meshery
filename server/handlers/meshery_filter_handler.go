@@ -454,6 +454,13 @@ func (h *Handler) DeleteMesheryFilterHandler(
 	}
 }
 
+// maxFilterMetadataPayloadSize caps JSON metadata request bodies for filter
+// clone and catalog publish/unpublish handlers at 4 MiB, matching other JSON
+// payload handlers in this package (e.g. credentials_handlers.go and
+// environments_handlers.go). Filter file uploads in handleFilterPOST are
+// intentionally excluded because they carry .wasm binaries.
+const maxFilterMetadataPayloadSize = 4 << 20 // 4 MiB
+
 func (h *Handler) CloneMesheryFilterHandler(
 	rw http.ResponseWriter,
 	r *http.Request,
@@ -494,8 +501,18 @@ func (h *Handler) CloneMesheryFilterHandler(
 		return
 	}
 
+	bd, status, err := readBoundedBody(rw, r, maxFilterMetadataPayloadSize)
+	if err != nil {
+		requestBodyErr := ErrRequestBody(err)
+		if h.log != nil {
+			h.log.Error(requestBodyErr)
+		}
+		writeMeshkitError(rw, requestBodyErr, status)
+		return
+	}
+
 	var parsedBody *models.MesheryCloneFilterRequestBody
-	if err := json.NewDecoder(r.Body).Decode(&parsedBody); err != nil || parsedBody == nil {
+	if err := json.Unmarshal(bd, &parsedBody); err != nil || parsedBody == nil {
 		if h.log != nil {
 			h.log.Error(ErrRequestBody(err))
 		}
@@ -576,8 +593,24 @@ func (h *Handler) PublishCatalogFilterHandler(
 		return
 	}
 
+	bd, status, err := readBoundedBody(rw, r, maxFilterMetadataPayloadSize)
+	if err != nil {
+		requestBodyErr := ErrRequestBody(err)
+		if h.log != nil {
+			h.log.Error(requestBodyErr)
+		}
+		e := eventBuilder.WithSeverity(events.Error).
+			WithMetadata(map[string]interface{}{
+				"error": requestBodyErr,
+			}).
+			WithDescription("Error reading filter payload.").Build()
+		h.persistAndPublish(provider, token, userID, e)
+		writeMeshkitError(rw, requestBodyErr, status)
+		return
+	}
+
 	var parsedBody *models.MesheryCatalogFilterRequestBody
-	if err := json.NewDecoder(r.Body).Decode(&parsedBody); err != nil {
+	if err := json.Unmarshal(bd, &parsedBody); err != nil {
 		if h.log != nil {
 			h.log.Error(ErrRequestBody(err))
 		}
@@ -686,8 +719,24 @@ func (h *Handler) UnPublishCatalogFilterHandler(
 		return
 	}
 
+	bd, status, err := readBoundedBody(rw, r, maxFilterMetadataPayloadSize)
+	if err != nil {
+		requestBodyErr := ErrRequestBody(err)
+		if h.log != nil {
+			h.log.Error(requestBodyErr)
+		}
+		e := eventBuilder.WithSeverity(events.Error).
+			WithMetadata(map[string]interface{}{
+				"error": requestBodyErr,
+			}).
+			WithDescription("Error reading filter payload.").Build()
+		h.persistAndPublish(provider, token, userID, e)
+		writeMeshkitError(rw, requestBodyErr, status)
+		return
+	}
+
 	var parsedBody *models.MesheryCatalogFilterRequestBody
-	if err := json.NewDecoder(r.Body).Decode(&parsedBody); err != nil {
+	if err := json.Unmarshal(bd, &parsedBody); err != nil {
 		if h.log != nil {
 			h.log.Error(ErrRequestBody(err))
 		}
