@@ -60,7 +60,28 @@ mesheryctl design import -f ./app-deployment.yaml -n my-app
 ```
 
 `mesheryctl` prints the new design's name and an ID shortened to eight characters.
-Run `mesheryctl design list` to find the full design ID.
+To inspect the imported design by name, save the API response as JSON:
+
+```bash
+mesheryctl design view my-app -o json > my-app.json
+```
+
+The `patternFile` field in `my-app.json` holds the design as a YAML string.
+
+`mesheryctl` checks ID prefixes before names. If the name matches an ID prefix
+or several designs share the name, run `mesheryctl design list` and use the
+full design ID in place of `my-app` to avoid ambiguity or a selection prompt.
+
+The counts go to standard error, so they stay in the terminal and out of the
+JSON file. For a single Deployment with no relationships, the terminal shows:
+
+```text
+Components: 1, Relationships: 0
+```
+
+If the saved design omits both `components` and `relationships`, the command
+prints no summary. If it omits just one, that count reads `not provided`.
+
 {{< /tabs >}}
 
 ### Disabled resources in a Helm chart
