@@ -265,11 +265,76 @@ func TestGetResultsAndGetAllResultsSearchAndSort(t *testing.T) {
 		rawAsc, err := persister.GetResults(0, 10, "", "mesh asc", profileA.String(), nil)
 		pageAsc := fetch(t, rawAsc, err)
 		require.Equal(t, 3, pageAsc.TotalCount)
-		// SQLite's default BINARY collation orders "Istio" < "Linkerd" < "istio".
-		require.Equal(t, []string{"Beta load test", "Alpha smoke test", "Gamma mesh test"}, namesOf(pageAsc))
+		require.Len(t, pageAsc.Results, 3)
+		require.ElementsMatch(t, []string{"Beta load test", "Gamma mesh test"}, namesOf(pageAsc)[:2])
+		require.Equal(t, "Alpha smoke test", pageAsc.Results[2].Name)
 
 		rawDesc, err := persister.GetResults(0, 10, "", "mesh desc", profileA.String(), nil)
-		require.Equal(t, []string{"Gamma mesh test", "Alpha smoke test", "Beta load test"}, namesOf(fetch(t, rawDesc, err)))
+		pageDesc := fetch(t, rawDesc, err)
+		require.Equal(t, 3, pageDesc.TotalCount)
+		require.Len(t, pageDesc.Results, 3)
+		require.Equal(t, "Alpha smoke test", pageDesc.Results[0].Name)
+		require.ElementsMatch(t, []string{"Beta load test", "Gamma mesh test"}, namesOf(pageDesc)[1:])
+	})
+
+	t.Run("sort by name is case-insensitive", func(t *testing.T) {
+		casePersister := newMesheryResultsPersisterForTest(t)
+		caseSeed := []MesheryResult{
+			{Name: "Beta", Mesh: "Istio", PerformanceProfile: &profileA, TestStartTime: ptrTime(base.Add(1 * time.Hour)), Result: map[string]interface{}{"ActualQPS": 1.0}},
+			{Name: "alpha", Mesh: "Istio", PerformanceProfile: &profileA, TestStartTime: ptrTime(base.Add(2 * time.Hour)), Result: map[string]interface{}{"ActualQPS": 2.0}},
+			{Name: "Gamma", Mesh: "Istio", PerformanceProfile: &profileA, TestStartTime: ptrTime(base.Add(3 * time.Hour)), Result: map[string]interface{}{"ActualQPS": 3.0}},
+		}
+		for i := range caseSeed {
+			data, err := json.Marshal(&caseSeed[i])
+			require.NoError(t, err)
+			require.NoError(t, casePersister.WriteResult(core.Uuid(uuid.Must(uuid.NewV4())), data))
+		}
+
+		rawAsc, err := casePersister.GetResults(0, 10, "", "name asc", profileA.String(), nil)
+		require.Equal(t, []string{"alpha", "Beta", "Gamma"}, namesOf(fetch(t, rawAsc, err)))
+
+		rawDesc, err := casePersister.GetResults(0, 10, "", "name desc", profileA.String(), nil)
+		require.Equal(t, []string{"Gamma", "Beta", "alpha"}, namesOf(fetch(t, rawDesc, err)))
+	})
+
+	t.Run("search escapes SQL LIKE wildcards", func(t *testing.T) {
+		escapePersister := newMesheryResultsPersisterForTest(t)
+		escapeSeed := []MesheryResult{
+			{Name: "run_1", Mesh: "mesh_a", PerformanceProfile: &profileA, TestStartTime: ptrTime(base.Add(1 * time.Hour)), Result: map[string]interface{}{"ActualQPS": 1.0}},
+			{Name: "runA1", Mesh: "meshXa", PerformanceProfile: &profileA, TestStartTime: ptrTime(base.Add(2 * time.Hour)), Result: map[string]interface{}{"ActualQPS": 2.0}},
+			{Name: "50% load", Mesh: "100%", PerformanceProfile: &profileA, TestStartTime: ptrTime(base.Add(3 * time.Hour)), Result: map[string]interface{}{"ActualQPS": 3.0}},
+			{Name: "500 load", Mesh: "1000", PerformanceProfile: &profileA, TestStartTime: ptrTime(base.Add(4 * time.Hour)), Result: map[string]interface{}{"ActualQPS": 4.0}},
+			{Name: `a\b`, Mesh: `c\d`, PerformanceProfile: &profileA, TestStartTime: ptrTime(base.Add(5 * time.Hour)), Result: map[string]interface{}{"ActualQPS": 5.0}},
+			{Name: "ab", Mesh: "cd", PerformanceProfile: &profileA, TestStartTime: ptrTime(base.Add(6 * time.Hour)), Result: map[string]interface{}{"ActualQPS": 6.0}},
+		}
+		for i := range escapeSeed {
+			data, err := json.Marshal(&escapeSeed[i])
+			require.NoError(t, err)
+			require.NoError(t, escapePersister.WriteResult(core.Uuid(uuid.Must(uuid.NewV4())), data))
+		}
+
+		tests := []struct {
+			search string
+			want   []string
+		}{
+			{search: "run_1", want: []string{"run_1"}},
+			{search: "mesh_a", want: []string{"run_1"}},
+			{search: "50%", want: []string{"50% load"}},
+			{search: "100%", want: []string{"50% load"}},
+			{search: `a\b`, want: []string{`a\b`}},
+			{search: `c\d`, want: []string{`a\b`}},
+		}
+		for _, tc := range tests {
+			raw, err := escapePersister.GetResults(0, 10, tc.search, "name asc", profileA.String(), nil)
+			page := fetch(t, raw, err)
+			require.Equal(t, len(tc.want), page.TotalCount, "search %q", tc.search)
+			require.Equal(t, tc.want, namesOf(page), "search %q", tc.search)
+
+			rawAll, err := escapePersister.GetAllResults(0, 10, tc.search, "name asc", nil)
+			allPage := fetch(t, rawAll, err)
+			require.Equal(t, len(tc.want), allPage.TotalCount, "GetAllResults search %q", tc.search)
+			require.Equal(t, tc.want, namesOf(allPage), "GetAllResults search %q", tc.search)
+		}
 	})
 
 	t.Run("sort by camelCase testStartTime asc", func(t *testing.T) {
@@ -326,7 +391,8 @@ func TestDefaultLocalProviderFetchResultsForwardsSearchAndOrder(t *testing.T) {
 	seed := []MesheryResult{
 		{Name: "Beta", Mesh: "Istio", PerformanceProfile: &profileA, TestStartTime: ptrTime(base.Add(1 * time.Hour)), Result: map[string]interface{}{"ActualQPS": 100.0}},
 		{Name: "Alpha", Mesh: "Istio", PerformanceProfile: &profileA, TestStartTime: ptrTime(base.Add(2 * time.Hour)), Result: map[string]interface{}{"ActualQPS": 200.0}},
-		{Name: "Gamma", Mesh: "Linkerd", PerformanceProfile: &profileB, TestStartTime: ptrTime(base.Add(3 * time.Hour)), Result: map[string]interface{}{"ActualQPS": 300.0}},
+		{Name: "Gamma", Mesh: "Istio", PerformanceProfile: &profileB, TestStartTime: ptrTime(base.Add(3 * time.Hour)), Result: map[string]interface{}{"ActualQPS": 300.0}},
+		{Name: "Delta", Mesh: "Linkerd", PerformanceProfile: &profileA, TestStartTime: ptrTime(base.Add(4 * time.Hour)), Result: map[string]interface{}{"ActualQPS": 400.0}},
 	}
 	for i := range seed {
 		data, err := json.Marshal(&seed[i])
@@ -334,20 +400,24 @@ func TestDefaultLocalProviderFetchResultsForwardsSearchAndOrder(t *testing.T) {
 		require.NoError(t, persister.WriteResult(core.Uuid(uuid.Must(uuid.NewV4())), data))
 	}
 
-	raw, err := provider.FetchResults("", "0", "10", "istio", "name asc", profileA.String())
+	raw, err := provider.FetchResults("", "0", "10", "istio", "name desc", profileA.String())
 	require.NoError(t, err)
 	var page MesheryResultPage
 	require.NoError(t, json.Unmarshal(raw, &page))
 	require.Equal(t, 2, page.TotalCount)
-	require.Equal(t, "Alpha", page.Results[0].Name)
-	require.Equal(t, "Beta", page.Results[1].Name)
+	require.Len(t, page.Results, 2)
+	require.Equal(t, "Beta", page.Results[0].Name)
+	require.Equal(t, "Alpha", page.Results[1].Name)
 
-	rawAll, err := provider.FetchAllResults("", "0", "10", "gamma", "name desc", "", "")
+	rawAll, err := provider.FetchAllResults("", "0", "10", "istio", "name desc", "", "")
 	require.NoError(t, err)
 	var allPage MesheryResultPage
 	require.NoError(t, json.Unmarshal(rawAll, &allPage))
-	require.Equal(t, 1, allPage.TotalCount)
+	require.Equal(t, 3, allPage.TotalCount)
+	require.Len(t, allPage.Results, 3)
 	require.Equal(t, "Gamma", allPage.Results[0].Name)
+	require.Equal(t, "Beta", allPage.Results[1].Name)
+	require.Equal(t, "Alpha", allPage.Results[2].Name)
 }
 
 func ptrTime(t time.Time) *time.Time {
