@@ -1,8 +1,6 @@
 import React from 'react';
-import { configureStore } from '@reduxjs/toolkit';
-import prefTest from '@/store/slices/prefTest';
 import { SistentThemeProvider } from '@sistent/sistent';
-import { act, fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const { useGetPerformanceProfileResultsQuery, tableProps } = vi.hoisted(() => ({
@@ -14,36 +12,40 @@ const { useGetPerformanceProfileResultsQuery, tableProps } = vi.hoisted(() => ({
       error: undefined,
     }),
   ),
-  tableProps: { current: null as any, renderShare: false },
+  tableProps: { current: null as any, renderShare: false, renderTable: false },
 }));
 
 vi.mock('@meshery/schemas/mesheryApi', () => ({ useGetPerformanceProfileResultsQuery }));
-vi.mock('@sistent/mui-datatables', () => ({
-  default: (props: any) => {
-    tableProps.current = props;
-    if (tableProps.renderShare) {
-      const column = props.columns.find((col) => col.name === 'Share Results');
-      return props.data.map((row, dataIndex) => (
-        <div key={dataIndex}>
-          {column.options.customBodyRenderLite
-            ? column.options.customBodyRenderLite(dataIndex, dataIndex)
-            : column.options.customBodyRender(null, {
-                rowIndex: dataIndex,
-                rowData: props.columns.map((col) => row[col.name]),
-              })}
-        </div>
-      ));
-    }
-    return <div data-testid="results-table" />;
-  },
-}));
-const makeStore = () => configureStore({ reducer: { prefTest } });
-let store: ReturnType<typeof makeStore>;
+vi.mock('@sistent/mui-datatables', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@sistent/mui-datatables')>();
+  const Table = actual.default;
+  return {
+    ...actual,
+    default: (props: any) => {
+      tableProps.current = props;
+      if (tableProps.renderTable) return <Table {...props} />;
+      if (tableProps.renderShare) {
+        const column = props.columns.find((col) => col.name === 'Share Results');
+        return props.data.map((row, dataIndex) => (
+          <div key={dataIndex}>
+            {column.options.customBodyRenderLite
+              ? column.options.customBodyRenderLite(dataIndex, dataIndex)
+              : column.options.customBodyRender(null, {
+                  rowIndex: dataIndex,
+                  rowData: props.columns.map((col) => row[col.name]),
+                })}
+          </div>
+        ));
+      }
+      return <div data-testid="results-table" />;
+    },
+  };
+});
 vi.mock('react-redux', () => ({
-  useDispatch: () => store.dispatch,
-  useSelector: (selector: any) =>
-    selector({ ui: { providerCapabilities: {} }, ...store.getState() }),
+  useDispatch: () => dispatch,
+  useSelector: (selector: any) => selector({ ui: { providerCapabilities: {} } }),
 }));
+const dispatch = vi.fn();
 vi.mock('../../utils/hooks/useNotification', () => ({
   useNotification: () => ({ notify: vi.fn() }),
 }));
@@ -61,7 +63,25 @@ vi.mock('../shared/Modal/GenericModal', () => ({
 vi.mock('../MesheryChart', () => ({
   default: () => <div data-testid="mock-meshery-chart" />,
 }));
-vi.mock('../CustomToolbarSelect', () => ({ default: () => null }));
+vi.mock('../CustomToolbarSelect', () => ({
+  PerformanceSelectionToolbar: ({
+    selectedResults,
+    onDeselectAll,
+  }: {
+    selectedResults: { mesheryId: string }[];
+    onDeselectAll: () => void;
+  }) => (
+    <>
+      <output aria-label="Comparison run IDs">
+        {selectedResults
+          .map(({ mesheryId }) => mesheryId)
+          .sort()
+          .join(',')}
+      </output>
+      <button onClick={onDeselectAll}>Deselect all</button>
+    </>
+  ),
+}));
 vi.mock('./NodeDetails', () => ({
   default: () => <div data-testid="mock-node-details" />,
 }));
@@ -96,11 +116,11 @@ function mockResults(page: number, ...metrics: [number | undefined, number | und
   });
 }
 
-function ShareResults() {
+function ShareResults({ endpoint = resultsEndpoint } = {}) {
   return (
     <SistentThemeProvider initialMode="light">
       <div onClick={(event) => event.stopPropagation()}>
-        <MesheryResults endpoint={resultsEndpoint} />
+        <MesheryResults endpoint={endpoint} />
       </div>
     </SistentThemeProvider>
   );
@@ -127,13 +147,30 @@ function expectShareMessage(claim: string) {
   expect(linkedin.searchParams.get('summary')).toContain(`${claim} using @mesheryio`);
 }
 
+function respond(names: string[], totalCount = names.length) {
+  useGetPerformanceProfileResultsQuery.mockReturnValue({
+    data: {
+      results: names.map((name) => ({ mesheryId: name.toLowerCase(), name })),
+      pageSize: 10,
+      totalCount,
+    },
+    isFetching: false,
+    isError: false,
+    error: undefined,
+  });
+}
+
+function rowCheckbox(name: string) {
+  return within(screen.getByText(name).closest('tr')!).getByRole('checkbox');
+}
+
 describe('PerformanceResults', () => {
   beforeEach(() => {
-    store = makeStore();
     vi.useFakeTimers();
     useGetPerformanceProfileResultsQuery.mockReset();
     tableProps.current = null;
     tableProps.renderShare = false;
+    tableProps.renderTable = false;
   });
 
   afterEach(() => {
@@ -200,51 +237,76 @@ describe('PerformanceResults', () => {
     expectShareMessage(claim);
   });
 
-  it('keeps selected run IDs through a sort, another selection, and a page change', () => {
-    const alpha = { mesheryId: 'a', name: 'Alpha' };
-    const beta = { mesheryId: 'b', name: 'Beta' };
-    const gamma = { mesheryId: 'c', name: 'Gamma' };
-    const respond = (...results) =>
-      useGetPerformanceProfileResultsQuery.mockReturnValue({
-        data: { results, pageSize: 10, totalCount: 12 },
-        isFetching: false,
-        isError: false,
-        error: undefined,
-      });
-    respond(alpha, beta, gamma);
+  it('resets the range anchor when a sorted response reorders the runs', () => {
+    vi.useRealTimers();
+    tableProps.renderTable = true;
+    respond(['Alpha', 'Beta', 'Gamma', 'Delta']);
     const { rerender } = render(<ShareResults />);
-    const options = () => tableProps.current.options;
-    const select = (...indices: number[]) => {
-      act(() =>
-        options().onRowSelectionChange(
-          [],
-          indices.map((dataIndex) => ({ dataIndex })),
-        ),
-      );
-      rerender(<ShareResults />);
-    };
-    const selectedNames = () =>
-      Object.values(store.getState().prefTest.results_selection['profile-results']).map(
-        (result: { name: string }) => result.name,
-      );
-    select(0);
-    act(() =>
-      options().onTableChange('sort', { activeColumn: 0, announceText: 'Name : descending' }),
-    );
-    respond(gamma, beta, alpha);
-    rerender(<ShareResults />);
+    fireEvent.click(rowCheckbox('Alpha'));
+    fireEvent.click(screen.getByText('Name'));
+    fireEvent.click(screen.getByText('Name'));
     expect(lastQueryArgs().order).toBe('name desc');
-    expect(options().rowsSelected).toEqual([2]);
-    select(2, 1);
-    expect(selectedNames()).toEqual(['Alpha', 'Beta']);
-    act(() => options().onTableChange('changePage', { page: 1 }));
-    respond(gamma);
+    respond(['Delta', 'Gamma', 'Beta', 'Alpha']);
     rerender(<ShareResults />);
-    expect(options().rowsSelected).not.toContain(0);
-    select(0);
-    expect(selectedNames()).toEqual(['Alpha', 'Beta', 'Gamma']);
-    select();
-    expect(selectedNames()).toEqual(['Alpha', 'Beta']);
+
+    expect(rowCheckbox('Alpha')).toBeChecked();
+    expect(rowCheckbox('Delta')).not.toBeChecked();
+    fireEvent.click(rowCheckbox('Gamma'), { shiftKey: true });
+    expect(screen.getByLabelText('Comparison run IDs')).toHaveTextContent('alpha,gamma');
+
+    fireEvent.click(rowCheckbox('Alpha'), { shiftKey: true });
+    expect(rowCheckbox('Beta')).not.toBeChecked();
+    expect(screen.queryByLabelText('Comparison run IDs')).not.toBeInTheDocument();
+
+    fireEvent.click(rowCheckbox('Delta'));
+    fireEvent.click(rowCheckbox('Beta'), { shiftKey: true });
+    expect(screen.getByLabelText('Comparison run IDs')).toHaveTextContent('beta,delta,gamma');
+  });
+
+  it('toggles a full page while keeping an off-page run available for comparison', () => {
+    vi.useRealTimers();
+    tableProps.renderTable = true;
+    const nextPage = Array.from({ length: 10 }, (_, index) => `Run ${index}`);
+    respond(['Alpha', ...nextPage.slice(0, 9)], 20);
+    const { rerender } = render(<ShareResults />);
+    fireEvent.click(rowCheckbox('Alpha'));
+    fireEvent.click(screen.getByTestId('pagination-next'));
+    expect(lastQueryArgs().page).toBe('1');
+    respond(nextPage, 20);
+    rerender(<ShareResults />);
+
+    const headerCheckbox = () => within(screen.getAllByRole('row')[0]).getByRole('checkbox');
+    expect(headerCheckbox()).not.toBeChecked();
+    expect(headerCheckbox()).not.toBePartiallyChecked();
+    fireEvent.click(headerCheckbox());
+    expect(headerCheckbox()).toBeChecked();
+    for (const name of nextPage) expect(rowCheckbox(name)).toBeChecked();
+    expect(screen.getByLabelText('Comparison run IDs')).toHaveTextContent(
+      'alpha,run 0,run 1,run 2,run 3,run 4,run 5,run 6,run 7,run 8,run 9',
+    );
+
+    fireEvent.click(headerCheckbox());
+    for (const name of nextPage) expect(rowCheckbox(name)).not.toBeChecked();
+    expect(screen.getByLabelText('Comparison run IDs')).toHaveTextContent(/^alpha$/);
+    fireEvent.click(screen.getByRole('button', { name: 'Deselect all' }));
+    expect(screen.queryByLabelText('Comparison run IDs')).not.toBeInTheDocument();
+  });
+
+  it('keeps comparison and deselection within each profile', () => {
+    vi.useRealTimers();
+    tableProps.renderTable = true;
+    respond(['Alpha']);
+    const { rerender } = render(<ShareResults />);
+    fireEvent.click(rowCheckbox('Alpha'));
+    expect(screen.getByLabelText('Comparison run IDs')).toHaveTextContent(/^alpha$/);
+
+    respond(['Beta']);
+    rerender(<ShareResults endpoint="/api/user/performance/profiles/profile-2/results" />);
+    expect(screen.queryByLabelText('Comparison run IDs')).not.toBeInTheDocument();
+    fireEvent.click(rowCheckbox('Beta'));
+    expect(screen.getByLabelText('Comparison run IDs')).toHaveTextContent(/^beta$/);
+    fireEvent.click(screen.getByRole('button', { name: 'Deselect all' }));
+    expect(rowCheckbox('Beta')).not.toBeChecked();
   });
 
   it('goes back to the first page when searching from a later page', () => {

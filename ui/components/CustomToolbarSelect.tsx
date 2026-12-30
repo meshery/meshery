@@ -28,70 +28,54 @@ const StyledIcon = styled('span')(({ theme }) => ({
 }));
 
 function CustomToolbarSelect({ setSelectedRows }) {
-  const [dialogOpen, setDialogOpen] = useState(false);
-  const [data, setData] = useState([]);
-  const fullData = [];
   const dispatch = useDispatch();
   const { results_selection } = useSelector((state) => state.prefTest);
+  const selectedResults = Object.keys(results_selection).flatMap((key) =>
+    Object.values(results_selection[key]).filter((result) => result !== undefined),
+  );
+
+  return (
+    <PerformanceSelectionToolbar
+      selectedResults={selectedResults}
+      onDeselectAll={() => {
+        setSelectedRows([]);
+        dispatch(clearResultsSelection());
+      }}
+    />
+  );
+}
+
+export function PerformanceSelectionToolbar({ selectedResults, onDeselectAll }) {
+  const [dialogOpen, setDialogOpen] = useState(false);
+  const [data, setData] = useState([]);
   const handleDialogClose = () => {
     setDialogOpen(false);
   };
 
-  // Never been used
-  // const handleDialogOpen = () => {
-  //   setDialogOpen(true);
-  // };
-
-  const handleClickDeselectAll = () => {
-    setSelectedRows([]);
-    dispatch(clearResultsSelection());
-  };
-
   const handleCompareSelected = () => {
-    const rs = results_selection;
-
-    // Reset the data state.
-    setData([]);
-
-    Object.keys(rs).forEach((k1) => {
-      Object.keys(rs[k1]).forEach((k2) => {
-        if (typeof rs[k1][k2] !== 'undefined') {
-          // Directly update the data state.
-          setData((prevData) => [...prevData, rs[k1][k2].runner_results]);
-        }
-      });
-    });
+    setData(selectedResults.map((result) => result.runner_results));
     setDialogOpen(true);
   };
-
-  const rs = results_selection;
-  Object.keys(rs).forEach((k1) => {
-    Object.keys(rs[k1]).forEach((k2) => {
-      if (typeof rs[k1][k2] !== 'undefined') {
-        fullData.push(rs[k1][k2]);
-      }
-    });
-  });
 
   return (
     <>
       <NoSsr>
         <div className="custom-toolbar-select">
           <Tooltip title="Deselect ALL">
-            <StyledIconButton aria-label="deselect all" onClick={handleClickDeselectAll}>
+            <StyledIconButton aria-label="deselect all" onClick={onDeselectAll}>
               <StyledIcon>
                 <IndeterminateCheckBox />
               </StyledIcon>
             </StyledIconButton>
           </Tooltip>
-          {fullData.length === 1 && (
+          {selectedResults.length === 1 && (
             <Tooltip title="Download">
               <StyledIconButton
                 key="download"
                 aria-label="download"
                 color="inherit"
-                href={`/api/perf/profile/result/${encodeURIComponent(fullData[0].meshery_id)}`}
-                download={`${fullData[0].name}_test_result.json`}
+                href={`/api/perf/profile/result/${encodeURIComponent(selectedResults[0].meshery_id)}`}
+                download={`${selectedResults[0].name}_test_result.json`}
               >
                 <StyledIcon>
                   <GetApp />
