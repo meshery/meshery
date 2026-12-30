@@ -104,7 +104,9 @@ vi.mock('../metadata', () => ({
 
 vi.mock('../common', () => ({
   DefaultTableCell: () => <div />,
-  SortableTableCell: (props) => <div data-testid={`sort-cell-${props.columnData?.name}`} />,
+  SortableTableCell: (props) => (
+    <div data-testid={`sort-cell-${props.columnData?.name}`} onClick={props.onSort} />
+  ),
 }));
 
 vi.mock('../../../utils/utils', () => ({
@@ -564,15 +566,19 @@ describe('MeshSyncTable', () => {
         direction: 'desc',
       });
 
+      const sortColumn = vi.fn();
       const column = dataTableProps.columns[index];
       const { unmount } = render(
         column.options.customHeadRender(
           { index, name: column.name, label: column.label },
-          vi.fn(),
+          sortColumn,
           dataTableProps.options.sortOrder,
         ),
       );
-      expect(screen.getByTestId(`sort-cell-${columnName}`)).toBeInTheDocument();
+      const sortCell = screen.getByTestId(`sort-cell-${columnName}`);
+      expect(sortCell).toBeInTheDocument();
+      fireEvent.click(sortCell);
+      expect(sortColumn).toHaveBeenCalledWith(index);
       unmount();
     }
   });
