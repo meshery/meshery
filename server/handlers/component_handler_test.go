@@ -1177,9 +1177,9 @@ func TestRegisterMeshmodels_BodySizeLimit(t *testing.T) {
 
 	t.Run("at exact limit does not return 413", func(t *testing.T) {
 		h, provider := newDeleteConnectionFixture(t)
-		base := `{"uploadType":"unknown"}`
-		padding := strings.Repeat(" ", maxBytes-len(base))
-		atLimit := base + padding
+		const prefix = `{"uploadType":"`
+		const suffix = `"}`
+		atLimit := prefix + strings.Repeat("a", maxBytes-len(prefix)-len(suffix)) + suffix
 		req := httptest.NewRequest(http.MethodPost, "/api/meshmodels/register", strings.NewReader(atLimit))
 		rec := httptest.NewRecorder()
 
@@ -1187,6 +1187,20 @@ func TestRegisterMeshmodels_BodySizeLimit(t *testing.T) {
 
 		if rec.Code == http.StatusRequestEntityTooLarge {
 			t.Fatalf("expected payload at exactly %d bytes to not return 413, got %d", maxBytes, rec.Code)
+		}
+	})
+
+	t.Run("trailing data over limit returns 413", func(t *testing.T) {
+		h, provider := newDeleteConnectionFixture(t)
+		base := `{"uploadType":"unknown"}`
+		trailing := strings.Repeat(" ", maxBytes+1-len(base))
+		req := httptest.NewRequest(http.MethodPost, "/api/meshmodels/register", strings.NewReader(base+trailing))
+		rec := httptest.NewRecorder()
+
+		h.RegisterMeshmodels(rec, req, nil, &models.User{ID: uuid.Must(uuid.NewV4())}, provider)
+
+		if rec.Code != http.StatusRequestEntityTooLarge {
+			t.Fatalf("status = %d, want %d; body: %s", rec.Code, http.StatusRequestEntityTooLarge, rec.Body.String())
 		}
 	})
 }

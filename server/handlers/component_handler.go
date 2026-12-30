@@ -1101,8 +1101,7 @@ func (h *Handler) RegisterMeshmodels(rw http.ResponseWriter, r *http.Request, _ 
 
 	var importRequest schemav1beta1.ImportRequest
 
-
-	err = json.NewDecoder(r.Body).Decode(&importRequest)
+	err = decodeBoundedRegistryBody(r.Body, &importRequest)
 	if err != nil {
 		var maxBytesErr *http.MaxBytesError
 		if errors.As(err, &maxBytesErr) {
