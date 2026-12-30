@@ -141,11 +141,22 @@ func lookupQueuedConnection(
 			continue
 		}
 
-		// A newer ConnectAction arrived while the lookup was in flight.
-		// Coalesce it into another fresh lookup before accepting this result.
-		if machinectx.retryPending {
+		// A configuration or mode change invalidates the captured setup inputs.
+		// Fetch a fresh provider snapshot before proceeding.
+		if machinectx.setupConfigInvalidated {
 			machinectx.retryPending = false
 			machinectx.setupConfigInvalidated = false
+			machinectx.setupLock.Unlock()
+			retries = 0
+			continue
+		}
+
+		// A plain overlapping ConnectAction queues another setup pass.
+		// Accept a successful current response and leave retryPending set,
+		// so the worker performs that pass after this one.
+		if machinectx.retryPending &&
+			(err != nil || !isConnectionMeantToBeConnected(latestConn)) {
+			machinectx.retryPending = false
 			machinectx.setupLock.Unlock()
 			retries = 0
 			continue
