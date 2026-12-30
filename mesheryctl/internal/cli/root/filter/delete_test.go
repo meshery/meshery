@@ -93,6 +93,63 @@ func TestDeleteCmd(t *testing.T) {
 			ExpectedResponse: "delete.rollout.output.golden",
 			ExpectError:      false,
 		}, {
+			Name: "Delete padded Kuma-Test ID",
+			Args: []string{"delete", "  c0c6035a-b1b9-412d-aab2-4ed1f1d51f84  "},
+			URLs: []utils.MockURL{
+				{
+					Method:       "DELETE",
+					URL:          testContext.BaseURL + "/api/filter/c0c6035a-b1b9-412d-aab2-4ed1f1d51f84",
+					Response:     "delete.kuma.api.response.golden",
+					ResponseCode: 200,
+				},
+				{
+					Method:       "GET",
+					URL:          testContext.BaseURL + "/api/filter?pagesize=10000",
+					Response:     "delete.filter.list.api.response.golden",
+					ResponseCode: 200,
+				},
+			},
+			ExpectedResponse: "delete.kuma.output.golden",
+			ExpectError:      false,
+		}, {
+			Name: "Delete padded RolloutAndIstio name",
+			Args: []string{"delete", "  RolloutAndIstio  "},
+			URLs: []utils.MockURL{
+				{
+					Method:       "DELETE",
+					URL:          testContext.BaseURL + "/api/filter/d0e09134-acb6-4c71-b051-3d5611653f70",
+					Response:     "delete.rollout.api.response.golden",
+					ResponseCode: 200,
+				},
+				{
+					Method:       "GET",
+					URL:          testContext.BaseURL + "/api/filter?pagesize=10000",
+					Response:     "delete.filter.list.api.response.golden",
+					ResponseCode: 200,
+				},
+				{
+					Method:       "GET",
+					URL:          testContext.BaseURL + "/api/filter?pagesize=10000&search=RolloutAndIstio",
+					Response:     "delete.filter.list.api.response.golden",
+					ResponseCode: 200,
+				},
+			},
+			ExpectedResponse: "delete.rollout.output.golden",
+			ExpectError:      false,
+		}, {
+			Name: "Delete unknown padded name trims error",
+			Args: []string{"delete", "  no-such-filter  "},
+			URLs: []utils.MockURL{
+				{
+					Method:       "GET",
+					URL:          testContext.BaseURL + "/api/filter?pagesize=10000",
+					Response:     "delete.filter.list.api.response.golden",
+					ResponseCode: 200,
+				},
+			},
+			ExpectError:   true,
+			ExpectedError: ErrFilterNotFound("no-such-filter", "delete"),
+		}, {
 			Name: "Delete ambiguous name prefix",
 			Args: []string{"delete", "dup"},
 			URLs: []utils.MockURL{
@@ -123,6 +180,21 @@ func TestDeleteCmdArgs(t *testing.T) {
 		{
 			name:          "Zero arguments fails",
 			args:          []string{},
+			expectedError: utils.ErrInvalidArgument(errors.New("filter name or ID not provided\n\n" + usage)),
+		},
+		{
+			name:          "Empty argument fails",
+			args:          []string{""},
+			expectedError: utils.ErrInvalidArgument(errors.New("filter name or ID not provided\n\n" + usage)),
+		},
+		{
+			name:          "Whitespace-only argument fails",
+			args:          []string{"   "},
+			expectedError: utils.ErrInvalidArgument(errors.New("filter name or ID not provided\n\n" + usage)),
+		},
+		{
+			name:          "Tabs and newlines fail",
+			args:          []string{"\t\n "},
 			expectedError: utils.ErrInvalidArgument(errors.New("filter name or ID not provided\n\n" + usage)),
 		},
 		{
