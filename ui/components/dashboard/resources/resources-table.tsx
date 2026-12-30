@@ -154,8 +154,6 @@ const ResourcesTableInner = (props: ResourcesTableProps) => {
 
   const { notify } = useNotification();
 
-  const [tableCols, updateCols] = useState(tableConfig.columns);
-
   // Inlined so the deps below cover every value the fetch reads; cleanup flag drops responses from superseded requests.
   useEffect(() => {
     if (!hasClusters) {
@@ -237,15 +235,20 @@ const ResourcesTableInner = (props: ResourcesTableProps) => {
     updateProgress,
   ]);
 
+  // Keyed by label: several columns can read the same field, so `name` is not unique.
   const [columnVisibility, setColumnVisibility] = useState(() => {
     let showCols = updateVisibleColumns(tableConfig.colViews, width);
     // Initialize column visibility based on the original columns' visibility
     const initialVisibility = {};
     tableConfig.columns.forEach((col) => {
-      initialVisibility[col.name] = showCols[col.name];
+      initialVisibility[col.label] = showCols[col.name];
     });
     return initialVisibility;
   });
+  const tableCols = tableConfig.columns.map((col) => ({
+    ...col,
+    options: { ...col.options, display: columnVisibility[col.label] },
+  }));
   const appendNameToQuery = (name) => {
     const currentQuery = { ...router.query, resourceName: name };
     router.push(
@@ -377,7 +380,7 @@ const ResourcesTableInner = (props: ResourcesTableProps) => {
                   />
                   <CustomColumnVisibilityControl
                     id="ref"
-                    columns={tableConfig.columns}
+                    columns={tableConfig.columns.map(({ label }) => ({ name: label, label }))}
                     customToolsProps={{ columnVisibility, setColumnVisibility }}
                   />
                 </div>
@@ -387,8 +390,8 @@ const ResourcesTableInner = (props: ResourcesTableProps) => {
                 columns={tableConfig.columns}
                 options={options}
                 tableCols={tableCols}
-                updateCols={updateCols}
-                columnVisibility={columnVisibility}
+                // It looks visibility up by `name`; tableCols already carries it per column.
+                columnVisibility={undefined}
               />
             </>
           )}
