@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"testing"
 
+	meshkiterrors "github.com/meshery/meshkit/errors"
 	"github.com/meshery/schemas/models/v1beta1/workspace"
 )
 
@@ -172,11 +173,17 @@ func TestRemoteProviderWorkspaceCollections(t *testing.T) {
 				})
 			}
 
-			t.Run("invalidPage", func(t *testing.T) {
-				if data, err := get("invalid", ""); err == nil || data != nil {
-					t.Fatalf("expected a page error and nil data, got %q, %v", data, err)
-				}
-			})
+			for _, tc := range []struct{ name, page string }{
+				{"invalidPage", "invalid"},
+				{"negativePage", "-2"},
+			} {
+				t.Run(tc.name, func(t *testing.T) {
+					data, err := get(tc.page, "")
+					if data != nil || err == nil || meshkiterrors.GetCode(err) != ErrPageNumberCode {
+						t.Fatalf("expected a page number error and nil data, got %q, %v", data, err)
+					}
+				})
+			}
 			t.Run("preservesOK", func(t *testing.T) {
 				if data, err := get("2", "present"); err != nil || string(data) != success {
 					t.Fatalf("expected unchanged JSON, got %q, %v", data, err)

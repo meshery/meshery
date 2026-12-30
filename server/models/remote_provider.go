@@ -7289,7 +7289,14 @@ func workspacePageNumber(page string) (int, error) {
 	if page == "" {
 		return 0, nil
 	}
-	return strconv.Atoi(page)
+	pageNumber, err := strconv.Atoi(page)
+	if err != nil {
+		return 0, ErrPageNumber(err)
+	}
+	if pageNumber < 0 {
+		return 0, ErrPageNumber(fmt.Errorf("page must not be negative: %d", pageNumber))
+	}
+	return pageNumber, nil
 }
 
 func emptyWorkspacePageResponse(page string) ([]byte, error) {
