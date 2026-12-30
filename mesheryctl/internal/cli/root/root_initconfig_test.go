@@ -1,11 +1,14 @@
 package root
 
 import (
+	"bytes"
 	"os"
 	"path/filepath"
 	"testing"
 
 	"github.com/meshery/meshery/mesheryctl/pkg/utils"
+	meshkitlogger "github.com/meshery/meshkit/logger"
+	"github.com/sirupsen/logrus"
 	"github.com/spf13/viper"
 )
 
@@ -194,7 +197,17 @@ func TestInitConfigCompletionCommand(t *testing.T) {
 			utils.CfgFile = ""
 			os.Args = tt.args
 
-			b := utils.SetupMeshkitLoggerTesting(t, false)
+			var b bytes.Buffer
+			testLog, err := meshkitlogger.New("mesheryctl", meshkitlogger.Options{
+				Format:      meshkitlogger.TerminalLogFormat,
+				LogLevel:    int(logrus.InfoLevel),
+				Output:      &b,
+				ErrorOutput: os.Stderr,
+			})
+			if err != nil {
+				t.Fatalf("failed to create test logger: %v", err)
+			}
+			utils.Log = testLog
 
 			initConfig()
 
