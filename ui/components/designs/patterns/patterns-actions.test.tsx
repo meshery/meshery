@@ -589,4 +589,31 @@ describe('createPatternsActions', () => {
     expect(deps.getPatterns).not.toHaveBeenCalled();
     expect(deps.setSelectedRowData).not.toHaveBeenCalled();
   });
+
+  it('handlePublish treats missing or null roleNames as non-admin without throwing', async () => {
+    for (const user of [
+      { id: 'u-1' },
+      { id: 'u-1', roleNames: null },
+      { id: 'u-1', roleNames: 'admin' },
+      null,
+    ]) {
+      const deps = baseDeps();
+      deps.user = user as any;
+      deps.publishCatalog.mockReturnValue({
+        unwrap: () => Promise.resolve({ status: 'approved' }),
+      });
+      const actions = createPatternsActions(deps);
+
+      actions.handlePublish({});
+      await Promise.resolve();
+      await Promise.resolve();
+
+      expect(deps.notify).toHaveBeenCalledTimes(1);
+      expect(deps.notify).toHaveBeenCalledWith({
+        message:
+          'Design queued for publishing into Meshery Catalog. Maintainers notified for review',
+        event_type: 'success',
+      });
+    }
+  });
 });
