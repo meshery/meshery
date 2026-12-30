@@ -930,6 +930,11 @@ design:
           description: (optional) exit 1 on warnings too
           usage: mesheryctl design lint [file] --strict
           example: mesheryctl design lint design.yaml --strict
+        models-dir:
+          name: --models-dir
+          description: (optional) directory of model definitions that components must exist in
+          usage: mesheryctl design lint [file] --models-dir [path]
+          example: mesheryctl design lint design.yaml --models-dir ./models
     list:
       name: list
       description: Displays a list of available design files

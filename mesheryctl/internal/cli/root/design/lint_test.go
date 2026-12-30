@@ -116,6 +116,11 @@ func runLint(t *testing.T, design, format string, strict bool) (string, error) {
 
 func runLintFile(t *testing.T, path, format string, strict bool) (string, error) {
 	t.Helper()
+	return runLintFlags(t, path, lintDesignFlags{OutputFormat: format, Strict: strict})
+}
+
+func runLintFlags(t *testing.T, path string, flags lintDesignFlags) (string, error) {
+	t.Helper()
 	prevFlags, prevCtx := lintFlags, lintCmd.Context()
 	t.Cleanup(func() {
 		lintFlags = prevFlags
@@ -123,7 +128,7 @@ func runLintFile(t *testing.T, path, format string, strict bool) (string, error)
 		lintCmd.SetOut(nil)
 	})
 	lintCmd.SetContext(context.WithValue(context.Background(), mesheryctlflags.FlagValidatorKey, mesheryctlflags.GetFlagValidator()))
-	lintFlags = lintDesignFlags{OutputFormat: format, Strict: strict}
+	lintFlags = flags
 	var out bytes.Buffer
 	lintCmd.SetOut(&out)
 	args := []string{path}
@@ -138,7 +143,7 @@ func TestDesignLintCleanDesign(t *testing.T) {
 	out, err := runLint(t, lintTestDesign(), "text", true)
 	require.NoError(t, err)
 	require.Contains(t, out, ": no issues found")
-	require.Contains(t, out, "1 component(s) embed no schema")
+	require.Contains(t, out, "1 component(s) have no schema")
 }
 
 func TestDesignLintDanglingRelationship(t *testing.T) {
@@ -320,6 +325,137 @@ func TestDesignLintInputErrors(t *testing.T) {
 	_, err = runLint(t, lintTestDesign(), "xml", false)
 	require.True(t, isOutputFormatError(err), "got %v", err)
 	require.False(t, errors.Is(err, errLintFailed))
+}
+
+// writeLintModels writes component definitions the way models/ lays them out.
+// Each key is <model>/<model version>/<Kind>.
+func writeLintModels(t *testing.T, definitions map[string]string) string {
+	t.Helper()
+	dir := t.TempDir()
+	for key, definition := range definitions {
+		parts := strings.Split(key, "/")
+		folder := filepath.Join(dir, parts[0], parts[1], "v1.0.0", "components")
+		require.NoError(t, os.MkdirAll(folder, 0o700))
+		require.NoError(t, os.WriteFile(filepath.Join(folder, parts[2]+".json"), []byte(definition), 0o600))
+	}
+	return dir
+}
+
+// lintDefinitionJSON is a component definition as models/ stores it, with the
+// schema as a JSON string.
+func lintDefinitionJSON(status, modelStatus, modelVersion, apiVersion, schema string) string {
+	quoted, _ := json.Marshal(schema)
+	return `{"status":"` + status + `","model":{"status":"` + modelStatus + `","model":{"version":"` + modelVersion +
+		`"}},"component":{"version":"` + apiVersion + `","schema":` + string(quoted) + `}}`
+}
+
+func runLintWithModels(t *testing.T, design, modelsDir string) (lintReport, error) {
+	t.Helper()
+	file := filepath.Join(t.TempDir(), "design.yaml")
+	require.NoError(t, os.WriteFile(file, []byte(design), 0o600))
+	out, err := runLintFlags(t, file, lintDesignFlags{OutputFormat: "json", ModelsDir: modelsDir})
+	var report lintReport
+	if out != "" {
+		require.NoError(t, json.Unmarshal([]byte(out), &report), out)
+	}
+	return report, err
+}
+
+func TestDesignLintModelsDir(t *testing.T) {
+	const anySchema = `{"type":"object"}`
+	modelsDir := writeLintModels(t, map[string]string{
+		"kubernetes/v1.35.0/Service":    lintDefinitionJSON("enabled", "enabled", "v1.35.0", "v1", anySchema),
+		"kubernetes/v1.35.0/Deployment": lintDefinitionJSON("enabled", "enabled", "v1.35.0", "apps/v1", anySchema),
+		"kubernetes/v1.35.0/Hidden":     lintDefinitionJSON("ignored", "enabled", "v1.35.0", "apps/v1", anySchema),
+		"kubernetes/v1.35.0/Broken":     "{",
+		"retired/v1.0.0/Deployment":     lintDefinitionJSON("enabled", "ignored", "v1.0.0", "apps/v1", anySchema),
+	})
+
+	report, err := runLintWithModels(t, lintTestDesign(), modelsDir)
+	require.NoError(t, err)
+	require.Empty(t, report.Findings)
+	require.Zero(t, report.ComponentsWithoutSchema, "the Service gets its schema from the models directory")
+
+	for _, tc := range []struct {
+		name, from, to string
+		want           lintFinding
+	}{
+		{"unknown model", "MODEL_NAME", "kubernetse", lintFinding{lintSeverityError, "unknown-model", "/components/1/model",
+			`component "web": model "kubernetse" is not in ` + modelsDir}},
+		{"unknown kind", "DEPLOYMENT_KIND", "Deploymentt", lintFinding{lintSeverityError, "unknown-component", "/components/1/component/kind",
+			`component "web": model kubernetes has no enabled component of kind "Deploymentt" in ` + modelsDir}},
+		{"kind in the wrong case", "DEPLOYMENT_KIND", "deployment", lintFinding{lintSeverityError, "unknown-component", "/components/1/component/kind",
+			`component "web": model kubernetes has no enabled component of kind "deployment" in ` + modelsDir}},
+		{"unknown apiVersion", "apps/v1", "apps/v1beta1", lintFinding{lintSeverityError, "unknown-component", "/components/1/component/version",
+			`component "web": kind Deployment of model kubernetes has no apiVersion "apps/v1beta1" in ` + modelsDir + `, only apps/v1`}},
+		{"ignored component", "DEPLOYMENT_KIND", "Hidden", lintFinding{lintSeverityError, "unknown-component", "/components/1/component/kind",
+			`component "web": model kubernetes has no enabled component of kind "Hidden" in ` + modelsDir}},
+		{"ignored model", "MODEL_NAME", "retired", lintFinding{lintSeverityError, "unknown-component", "/components/1/component/kind",
+			`component "web": model retired has no enabled component of kind "Deployment" in ` + modelsDir}},
+		{"unreadable definition", "DEPLOYMENT_KIND", "Broken", lintFinding{lintSeverityWarning, "unknown-component", "/components/1/component",
+			`component "web": its definition cannot be read, so it was not checked: kubernetes/v1.35.0/v1.0.0/components/Broken.json: unexpected end of JSON input`}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			report, err := runLintWithModels(t, lintTestDesign(tc.from, tc.to), modelsDir)
+			if tc.want.Severity == lintSeverityError {
+				require.ErrorIs(t, err, errLintFailed)
+			} else {
+				require.NoError(t, err)
+			}
+			require.Equal(t, []lintFinding{tc.want}, report.Findings)
+		})
+	}
+
+	// The server looks a kind up by the part before its first dot.
+	report, err = runLintWithModels(t, lintTestDesign("DEPLOYMENT_KIND", "Deployment.apps"), modelsDir)
+	require.NoError(t, err)
+	require.Empty(t, report.Findings)
+}
+
+func TestDesignLintModelsDirSchema(t *testing.T) {
+	replicas := func(kind string) string {
+		return `{"type":"object","properties":{"spec":{"type":"object","properties":{"replicas":{"type":"` + kind + `"}}}}}`
+	}
+	modelsDir := writeLintModels(t, map[string]string{
+		"kubernetes/v1.35.0/Service":    lintDefinitionJSON("enabled", "enabled", "v1.35.0", "v1", ""),
+		"kubernetes/v1.35.0/Deployment": lintDefinitionJSON("enabled", "enabled", "v1.35.0", "apps/v1", replicas("string")),
+		"kubernetes/v1.36.0/Deployment": lintDefinitionJSON("enabled", "enabled", "v1.36.0", "apps/v1", replicas("integer")),
+	})
+	design := func(modelVersion, schema string) string {
+		// REPLICAS stays 2, so only the integer schema accepts it.
+		return lintTestDesign("SCHEMA", schema, "MODEL_NAME", "kubernetes\n      model:\n        version: "+modelVersion)
+	}
+
+	// No embedded schema: the definition of the design's model version decides.
+	report, err := runLintWithModels(t, design("v1.35.0", `""`), modelsDir)
+	require.ErrorIs(t, err, errLintFailed)
+	require.Len(t, report.Findings, 1)
+	require.Equal(t, "schema", report.Findings[0].Rule)
+	require.Contains(t, report.Findings[0].Message, "/spec/replicas: ")
+	require.Equal(t, 1, report.ComponentsWithoutSchema, "the Service has no schema in the models directory either")
+
+	report, err = runLintWithModels(t, design("v1.36.0", `""`), modelsDir)
+	require.NoError(t, err)
+	require.Empty(t, report.Findings)
+
+	// A model version that is not there is no error: the server falls back to another one too.
+	report, err = runLintWithModels(t, design("v1.99.0", `""`), modelsDir)
+	require.NoError(t, err)
+	require.Empty(t, report.Findings)
+
+	// The registered schema wins over an embedded one that would accept the value.
+	report, err = runLintWithModels(t, design("v1.35.0", lintSchema), modelsDir)
+	require.ErrorIs(t, err, errLintFailed)
+	require.Len(t, report.Findings, 1)
+	require.Equal(t, "schema", report.Findings[0].Rule)
+}
+
+func TestDesignLintModelsDirWithoutDefinitions(t *testing.T) {
+	for _, dir := range []string{t.TempDir(), filepath.Join(t.TempDir(), "missing")} {
+		_, err := runLintWithModels(t, lintTestDesign(), dir)
+		require.Equal(t, utils.ErrInvalidArgumentCode, meshkiterrors.GetCode(err))
+		require.False(t, errors.Is(err, errLintFailed))
+	}
 }
 
 func keys(m map[string]any) []string {
