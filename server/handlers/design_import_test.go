@@ -9,6 +9,7 @@ import (
 	"github.com/gofrs/uuid"
 	"github.com/meshery/meshery/server/models"
 	"github.com/meshery/meshkit/errors"
+	"github.com/meshery/meshkit/models/events"
 	pattern "github.com/meshery/schemas/models/v1beta3/design"
 )
 
@@ -111,11 +112,34 @@ func TestDesignFileImportHandler_NilSystemID_DoesNotPanic(t *testing.T) {
 	req := httptest.NewRequest(http.MethodPost, "/api/pattern/import", strings.NewReader("invalid json"))
 	rec := httptest.NewRecorder()
 	user := &models.User{ID: uuid.Must(uuid.NewV4())}
-	provider := &models.DefaultLocalProvider{}
+	provider := &noopPersistProvider{DefaultLocalProvider: &models.DefaultLocalProvider{}}
 
 	h.DesignFileImportHandler(rec, req, nil, user, provider)
 
 	if rec.Code != http.StatusBadRequest {
 		t.Fatalf("expected 400 BadRequest for invalid body, got %d", rec.Code)
+	}
+}
+
+// noopPersistProvider skips event persistence so the test does not reach the nil EventsPersister.
+type noopPersistProvider struct {
+	*models.DefaultLocalProvider
+}
+
+func (noopPersistProvider) PersistEvent(events.Event, string) (models.PersistedEvent, error) {
+	return models.PersistedEvent{}, nil
+}
+
+func TestDesignFileImportHandler_TypedNilProvider_ReturnsInternalServerError(t *testing.T) {
+	h := &Handler{}
+	req := httptest.NewRequest(http.MethodPost, "/api/pattern/import", strings.NewReader("invalid json"))
+	rec := httptest.NewRecorder()
+	user := &models.User{ID: uuid.Must(uuid.NewV4())}
+	var provider *models.DefaultLocalProvider
+
+	h.DesignFileImportHandler(rec, req, nil, user, provider)
+
+	if rec.Code != http.StatusInternalServerError {
+		t.Fatalf("expected 500 InternalServerError for typed-nil provider, got %d", rec.Code)
 	}
 }
