@@ -324,8 +324,8 @@ func (wp *WorkspacePersister) DeleteWorkspaceByID(workspaceID core.Uuid) ([]byte
 	return wp.DeleteWorkspace(ws)
 }
 
-// AddEnvironmentToWorkspace adds an environment to a workspace. Adding one the
-// workspace already has returns the existing mapping instead of a second row.
+// upsertWorkspaceMapping adds memberID to a workspace's memberCol mapping and
+// returns the active mapping, whether it already existed or won the insert race.
 func upsertWorkspaceMapping[T any](db *database.Handler, memberCol string, workspaceID, memberID core.Uuid, newMapping func(core.Uuid, time.Time) T) ([]byte, error) {
 	var result T
 	pairWhere := "workspace_id = ? AND " + memberCol + " = ?"
@@ -366,6 +366,8 @@ func upsertWorkspaceMapping[T any](db *database.Handler, memberCol string, works
 	return json.Marshal(result)
 }
 
+// AddEnvironmentToWorkspace adds an environment to a workspace. Adding one the
+// workspace already has returns the existing mapping instead of a second row.
 func (wp *WorkspacePersister) AddEnvironmentToWorkspace(workspaceID, environmentID core.Uuid) ([]byte, error) {
 	if wp == nil || wp.DB == nil {
 		return nil, ErrDBConnection
