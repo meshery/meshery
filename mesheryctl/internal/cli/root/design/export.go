@@ -170,7 +170,7 @@ func exportDesign(baseUrl, design, designType string) error {
 	case "original":
 		// A design created in Meshery rather than imported has no source type,
 		// and the source route needs one, so the design itself is its original.
-		if pattern.Type.String == "" {
+		if !pattern.Type.Valid || pattern.Type.String == "" {
 			utils.Log.Infof("Design %q was not imported from a file, so it is exported as a Meshery design", pattern.Name)
 			designType = "current"
 			break
