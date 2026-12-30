@@ -120,9 +120,12 @@ describe("ComposeAppsList component", () => {
 
     await waitFor(() => {
       expect(execMock).toHaveBeenCalledWith("compose", [
+        "-p",
+        "web-stack",
         "-f",
         "/apps/web/docker-compose.yml",
         "config",
+        "--no-interpolate",
       ]);
       expect(global.fetch).toHaveBeenCalledWith(
         `${proxyUrl}/api/pattern/import`,
@@ -222,5 +225,63 @@ describe("ComposeAppsList component", () => {
 
     await user.click(screen.getByRole("button", { name: "Refresh" }));
     expect(await screen.findByText("new-app")).toBeInTheDocument();
+  });
+
+  it("tracks pending imports independently for concurrent clicks", async () => {
+    const user = userEvent.setup();
+    let resolveAppA;
+    let resolveAppB;
+    const promiseA = new Promise((resolve) => {
+      resolveAppA = resolve;
+    });
+    const promiseB = new Promise((resolve) => {
+      resolveAppB = resolve;
+    });
+
+    execMock
+      .mockResolvedValueOnce({
+        stdout: JSON.stringify([
+          {
+            Name: "app-a",
+            Status: "running(1)",
+            ConfigFiles: "/apps/a/compose.yml",
+          },
+          {
+            Name: "app-b",
+            Status: "running(1)",
+            ConfigFiles: "/apps/b/compose.yml",
+          },
+        ]),
+      })
+      .mockImplementationOnce(() => promiseA)
+      .mockImplementationOnce(() => promiseB);
+    global.fetch.mockResolvedValue({ ok: true });
+
+    render(
+      <ComposeAppsList
+        proxyUrl={proxyUrl}
+        isDarkTheme={false}
+        isLoggedIn={true}
+      />,
+    );
+
+    expect(await screen.findByText("app-a")).toBeInTheDocument();
+    const buttons = screen.getAllByRole("button", { name: "Import" });
+    await user.click(buttons[0]);
+    await user.click(buttons[1]);
+
+    expect(buttons[0]).toBeDisabled();
+    expect(buttons[1]).toBeDisabled();
+
+    resolveAppA({ stdout: "services:\n  a:\n    image: nginx\n" });
+    await waitFor(() => {
+      expect(buttons[0]).not.toBeDisabled();
+    });
+    expect(buttons[1]).toBeDisabled();
+
+    resolveAppB({ stdout: "services:\n  b:\n    image: redis\n" });
+    await waitFor(() => {
+      expect(buttons[1]).not.toBeDisabled();
+    });
   });
 });

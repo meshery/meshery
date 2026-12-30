@@ -77,6 +77,15 @@ To install the extension from the command line, run:
 
 The extension runs as a set of containers inside your Docker Desktop virtual machine. You can now use Meshery to manage and monitor your cloud native infrastructure.
 
+## Import Existing Compose Apps
+
+After signing in to the extension, the **Existing Compose Apps** section lists local Docker Compose projects detected via `docker compose ls --all --format json`.
+
+- Click **Refresh** to re-scan your local Compose projects.
+- Click **Import** next to a project to import it into Meshery as a Design alongside the manual **Import Compose App** file-upload card.
+
+To avoid baking local `.env` values or secrets into imported Designs, the extension resolves Compose files with `docker compose config --no-interpolate`, preserving environment variable placeholders.
+
 ## Remove Meshery as a Docker Extension
 
 Remove the extension from Docker Desktop or from the command line.

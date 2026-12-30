@@ -88,7 +88,7 @@ const ComposeAppsList = ({ proxyUrl, isDarkTheme, isLoggedIn }) => {
   const [composeApps, setComposeApps] = useState([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
-  const [importingName, setImportingName] = useState(null);
+  const [importingNames, setImportingNames] = useState(() => new Set());
 
   const loadComposeApps = useCallback(async () => {
     const exec = window.ddClient?.docker?.cli?.exec;
@@ -134,13 +134,20 @@ const ComposeAppsList = ({ proxyUrl, isDarkTheme, isLoggedIn }) => {
       return;
     }
 
-    setImportingName(app.name);
+    setImportingNames((prev) => {
+      const next = new Set(prev);
+      next.add(app.name);
+      return next;
+    });
     try {
       const configArgs = getComposeConfigArgs(app.configFiles);
-      const args =
-        configArgs.length > 0
-          ? [...configArgs, "config"]
-          : ["-p", app.name, "config"];
+      const args = [
+        "-p",
+        app.name,
+        ...configArgs,
+        "config",
+        "--no-interpolate",
+      ];
       const result = await exec("compose", args);
       const yaml = result?.stdout || "";
       if (!yaml.trim()) {
@@ -165,7 +172,11 @@ const ComposeAppsList = ({ proxyUrl, isDarkTheme, isLoggedIn }) => {
         `Failed to import Compose app "${app.name}".`,
       );
     } finally {
-      setImportingName(null);
+      setImportingNames((prev) => {
+        const next = new Set(prev);
+        next.delete(app.name);
+        return next;
+      });
     }
   };
 
@@ -241,10 +252,10 @@ const ComposeAppsList = ({ proxyUrl, isDarkTheme, isLoggedIn }) => {
               <StyledButton
                 type="button"
                 onClick={() => handleImportExisting(app)}
-                disabled={importingName === app.name}
+                disabled={importingNames.has(app.name)}
                 style={{ marginTop: 0, padding: "6px 14px" }}
               >
-                {importingName === app.name ? "Importing..." : "Import"}
+                {importingNames.has(app.name) ? "Importing..." : "Import"}
               </StyledButton>
             </div>
           ))}
