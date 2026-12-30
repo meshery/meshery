@@ -169,8 +169,8 @@ type ContextPlan struct {
 }
 
 // BuildPlan computes the prune plan for a single (designId, contextId) without
-// performing any cluster or database writes. The same rules govern dry-run
-// previews and live prune execution.
+// performing any cluster or database writes. Dry-run previews bypass the apply
+// outcome gate and use the same resource eligibility checks as live plans.
 func BuildPlan(input PlanInput) (ContextPlan, error) {
 	if err := validateDesignID(input.DesignID); err != nil {
 		return ContextPlan{}, err
