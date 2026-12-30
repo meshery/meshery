@@ -265,13 +265,14 @@ export const userApi = api
         }),
         providesTags: ['teams'],
       }),
-      // The users of an organization (or of one of its teams) come from the
-      // provider. Meshery Server serves no /api/identity/orgs/{orgId}/users
-      // route, the path of the generated getUsersForOrg query, so this query
-      // goes through the server's /api/extensions proxy like the other team
-      // calls here, with the provider's parameter names. It provides
-      // User_users, the tag the user and team mutations below invalidate.
-      getOrgUsers: builder.query({
+      // Deliberately overrides the generated getUsersForOrg (this block sets
+      // overrideExisting). Schemas points it at /api/identity/orgs/{orgId}/users,
+      // which Meshery Server does not serve; the provider's endpoint is reached
+      // through the server's /api/extensions proxy, like the other team calls
+      // here, with the same parameters. It provides User_users, the tag the
+      // user and team mutations below invalidate. Drop this override once
+      // meshery/schemas#1650 is resolved.
+      getUsersForOrg: builder.query({
         query: (queryArg) => ({
           url: mesheryApiPath(`extensions/api/identity/orgs/${queryArg.orgId}/users`),
           params: {
@@ -300,7 +301,7 @@ export const userApi = api
           method: 'POST',
           body: queryArg.userInvite,
         }),
-        // User_users is provided by getOrgUsers above
+        // User_users is provided by getUsersForOrg above
         invalidatesTags: ['users', 'User_users'],
       }),
       getAccessToken: builder.query({
@@ -353,8 +354,8 @@ export const useGetUserByIdQuery = (id, options = {}) =>
     { ...options, skip: !isResolvableOwnerId(id) || options?.skip },
   );
 
-export const useGetUsersForOrgQuery = (queryArg, options) =>
-  userApi.endpoints.getOrgUsers.useQuery(
+export const useGetUsersForOrgQuery = (queryArg, options = {}) =>
+  userApi.endpoints.getUsersForOrg.useQuery(
     {
       orgId: queryArg?.orgId,
       page: queryArg?.page?.toString(),
@@ -364,7 +365,9 @@ export const useGetUsersForOrgQuery = (queryArg, options) =>
       filter: queryArg?.filter,
       teamId: queryArg?.teamId,
     },
-    options,
+    // Without an organization the request would go to orgs/undefined/users;
+    // a caller's skip can tighten this but not loosen it.
+    { ...options, skip: !queryArg?.orgId || options?.skip },
   );
 
 export const useGetTeamsQuery = (queryArg, options) =>

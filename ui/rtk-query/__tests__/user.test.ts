@@ -621,7 +621,7 @@ describe('user endpoints', () => {
     fetchMock.mockResolvedValue(okResponse({ users: [] }));
     const { api, store } = await setupStore();
     const sub = store.dispatch(
-      api.endpoints.getOrgUsers.initiate({
+      api.endpoints.getUsersForOrg.initiate({
         orgId: 'org-1',
         page: '0',
         pageSize: '10',
@@ -728,12 +728,25 @@ describe('user endpoints', () => {
       const React = await import('react');
       const { Provider } = await import('react-redux');
       const { store, userMod } = await setupStore();
-      fetchMock.mockResolvedValue(okResponse({ data: [], totalCount: 0 }));
+      // The shape Sistent's members table reads: data[].userId and roleNames,
+      // organization_with_user_roles.role_names, and totalCount.
+      const members = {
+        data: [
+          {
+            userId: 'user-1',
+            firstName: 'Ada',
+            roleNames: ['team admin'],
+            organization_with_user_roles: { role_names: ['organization admin'] },
+          },
+        ],
+        totalCount: 1,
+      };
+      fetchMock.mockResolvedValue(okResponse(members));
 
       const wrapper = ({ children }: { children: React.ReactNode }) =>
         React.createElement(Provider, { store, children });
       // The arguments Sistent's team members table passes.
-      renderHook(
+      const { result } = renderHook(
         () =>
           userMod.useGetUsersForOrgQuery(
             {
@@ -756,8 +769,31 @@ describe('user endpoints', () => {
       expect(url.searchParams.has('pagesize')).toBe(false);
       expect(url.searchParams.get('page')).toBe('0');
       expect(url.searchParams.get('order')).toBe('lastLoginTime desc');
+      await waitFor(() => expect(result.current.data).toEqual(members));
     },
   );
+
+  it('useGetUsersForOrgQuery sends no request without an organization', async () => {
+    const { renderHook } = await import('@testing-library/react');
+    const React = await import('react');
+    const { Provider } = await import('react-redux');
+    const { store, userMod } = await setupStore();
+    fetchMock.mockResolvedValue(okResponse({ data: [], totalCount: 0 }));
+
+    const wrapper = ({ children }: { children: React.ReactNode }) =>
+      React.createElement(Provider, { store, children });
+    const { result } = renderHook(
+      () =>
+        userMod.useGetUsersForOrgQuery(
+          { page: 0, pagesize: 10, teamId: 'team-1', orgId: undefined },
+          { skip: false },
+        ),
+      { wrapper },
+    );
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(result.current.isUninitialized).toBe(true);
+  });
 
   it('getProviderCapabilities helper delegates to initiateQuery against userApi.endpoints.getProviderCapabilities', async () => {
     const utilsMod = await import('../utils');
