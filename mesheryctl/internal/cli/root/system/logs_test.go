@@ -27,6 +27,7 @@ import (
 	"time"
 
 	"github.com/meshery/meshery/mesheryctl/pkg/utils"
+	meshkiterrors "github.com/meshery/meshkit/errors"
 	apiCorev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes"
@@ -304,6 +305,9 @@ func TestPrintPodLogs(t *testing.T) {
 				err := printPodLogs(context.Background(), client, tt.pods, cmdSystemLogsFlags{Follow: follow, Tail: allLogLines})
 				if (err != nil) != (len(tt.wantErr) > 0) {
 					t.Fatalf("printPodLogs() error = %v, want error containing %q", err, tt.wantErr)
+				}
+				if err != nil && meshkiterrors.GetCode(err) != ErrOpenPodLogsCode {
+					t.Errorf("error code = %q, want %q", meshkiterrors.GetCode(err), ErrOpenPodLogsCode)
 				}
 				for _, want := range tt.wantErr {
 					if !strings.Contains(err.Error(), want) {

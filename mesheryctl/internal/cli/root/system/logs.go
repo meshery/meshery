@@ -138,8 +138,8 @@ func printPodLogs(ctx context.Context, client kubernetes.Interface, pods []apiCo
 		}
 	}
 
-	if !opened {
-		return utilerrors.NewAggregate(openErrs)
+	if len(openErrs) > 0 && !opened {
+		return ErrOpenPodLogs(utilerrors.NewAggregate(openErrs))
 	}
 	warnSkipped()
 	wg.Wait()

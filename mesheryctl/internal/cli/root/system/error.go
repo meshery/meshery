@@ -94,6 +94,7 @@ const (
 	ErrOperatorPodsUnreadyCode            = "mesheryctl-1281"
 	ErrMesheryEndpointUnreachableCode     = "mesheryctl-1291"
 	ErrLoginEndpointCode                  = "mesheryctl-1303"
+	ErrOpenPodLogsCode                    = "mesheryctl-1308"
 )
 
 var (
@@ -817,6 +818,16 @@ func ErrMesheryEndpointUnreachable(detail string) error {
 		e.LongDescription = append(e.LongDescription, " "+detail)
 	}
 	return e
+}
+
+// ErrOpenPodLogs reports that no container's logs could be opened. err names
+// each container with the reason that the Kubernetes API gave.
+func ErrOpenPodLogs(err error) error {
+	return errors.New(ErrOpenPodLogsCode, errors.Alert,
+		[]string{"Unable to open the logs of any Meshery container"},
+		[]string{err.Error()},
+		[]string{"The containers have not started yet, or your Kubernetes user is not allowed to read their logs"},
+		[]string{"Run `mesheryctl system status` to see the state of the pods, and try again when a container has started"})
 }
 
 // redactEndpoint hides a password embedded in the endpoint URL, so it does not
