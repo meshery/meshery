@@ -14,7 +14,7 @@ Import models
 
 ## Synopsis
 
-Import models by specifying a directory, file, or HTTP(S) URL. Other URL schemes are rejected; Windows drive-letter paths are treated as local paths. For source examples and details, see [Importing Models]({{< ref "guides/configuration-management/importing-models/index.md" >}}).
+Import models from a directory, file, or HTTP(S) URL. See [Importing Models]({{< ref "guides/configuration-management/importing-models/index.md" >}}) for source handling details and examples.
 
 <pre class='codeblock-pre'>
 <div class='codeblock'>

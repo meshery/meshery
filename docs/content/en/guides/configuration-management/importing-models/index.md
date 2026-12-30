@@ -30,7 +30,7 @@ multiple positional arguments, or both source forms.
 | Directory of model CSV files | `mesheryctl model import -f ./csv-dir` |
 | Direct HTTP(S) URL to a model file | `mesheryctl model import -f "https://github.com/<owner>/<repo>/raw/refs/heads/main/istio-base.tar"` |
 
-A URL must use `http://` or `https://` and point at the file itself, not at a web page that shows it. Other URL schemes such as `ftp://`, `gopher://`, and `file://` are rejected with an error naming the unsupported scheme. Windows drive-letter paths such as `C:\models\model.tar` are treated as local paths.
+A remote source must use `http://` or `https://`, include a host, and point at the file itself, not at a web page that shows it. A scheme is recognized only when its colon is followed by `//`; otherwise the value is treated as a local path, so `model:v1.tar` is a local file name. Windows drive-letter paths such as `C:\models\model.tar` are also treated as local paths. Other URL schemes such as `ftp://`, `gopher://`, and `file://` are rejected with an error naming the unsupported scheme.
 
 ## Import a model with Meshery UI
 
