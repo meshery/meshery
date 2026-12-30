@@ -44,6 +44,7 @@ import {
   providerUrl,
   SELECTED_PROVIDER_NAME,
 } from "../utils/constants";
+import ComposeAppsList, { importComposeAppBytes } from "./ComposeAppsList";
 
 const AuthenticatedMsg = "Authenticated";
 const UnauthenticatedMsg = "Unauthenticated";
@@ -321,26 +322,13 @@ const ExtensionsComponent = () => {
       const name = randomApplicationNameGenerator();
       // Meshery Server decodes `file` from an array of bytes, as Meshery UI sends it,
       // and validates the file extension case-sensitively.
-      const body = JSON.stringify({
+      importComposeAppBytes({
+        proxyUrl,
         name,
-        fileName: file.name.replace(/\.ya?ml$/i, (ext) => ext.toLowerCase()),
-        file: Array.from(new Uint8Array(event.target.result)),
-      });
-
-      fetch(proxyUrl + "/api/pattern/import", {
-        method: "POST",
-        headers: {
-          // The server decodes the body as JSON whatever this says. A JSON type would
-          // trigger a CORS preflight, which the server rejects on this route.
-          "Content-Type": "application/x-www-form-urlencoded;charset=UTF-8",
-        },
-        body,
+        fileName: file.name,
+        bytes: new Uint8Array(event.target.result),
       })
-        .then((res) => {
-          // fetch resolves on HTTP errors too, so a refused import needs its own check.
-          if (!res.ok) {
-            throw new Error(`Import failed with status ${res.status}`);
-          }
+        .then(() => {
           window.ddClient.desktopUI.toast.success(
             "Compose file has been uploaded with name: " + name,
           );
@@ -561,6 +549,15 @@ const ExtensionsComponent = () => {
             </div>
           )}
         </SectionWrapper>
+        {isLoggedIn && (
+          <SectionWrapper>
+            <ComposeAppsList
+              proxyUrl={proxyUrl}
+              isDarkTheme={isDarkTheme}
+              isLoggedIn={isLoggedIn}
+            />
+          </SectionWrapper>
+        )}
         {isLoggedIn && (
           <SectionWrapper>
             <CatalogChart
