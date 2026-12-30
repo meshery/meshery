@@ -14,6 +14,7 @@ import ExportDesignModal from '../export/ExportDesignModal';
 import { PublishDesignModal } from '../PublishDesignModal';
 import downloadContent from '@/utils/fileDownloader';
 import { useNotification } from '@/utils/hooks/useNotification';
+import { useGuardedDesignSave } from '@/utils/hooks/useGuardedDesignSave';
 import { updateProgress } from '@/store/slices/mesheryUi';
 import type {
   DownloadModalState,
@@ -54,6 +55,7 @@ function PatternCardGridItem({
   const editCount = useRef(0);
   const lastSaveId = useRef(0);
   const recordedSaveId = useRef(0);
+  const { guardedSave } = useGuardedDesignSave(pattern, draft !== null);
   const designFile = draft ?? pattern.patternFile ?? '';
 
   // Follow the stored design again only once the list shows the file that save
@@ -73,13 +75,17 @@ function PatternCardGridItem({
   const handleUpdate = async () => {
     const saveId = ++lastSaveId.current;
     const edit = editCount.current;
-    const storedFile = await handleSubmit({
-      data: designFile,
-      id: pattern.id,
-      type: FILE_OPS.UPDATE,
-      name: pattern.name,
-      catalogData: pattern.catalogData,
-    });
+    const savedDesign = await guardedSave((expectedUpdatedAt) =>
+      handleSubmit({
+        data: designFile,
+        id: pattern.id,
+        type: FILE_OPS.UPDATE,
+        name: pattern.name,
+        catalogData: pattern.catalogData,
+        expectedUpdatedAt,
+      }),
+    );
+    const storedFile = savedDesign?.patternFile;
     if (draft !== null && storedFile && saveId > recordedSaveId.current) {
       recordedSaveId.current = saveId;
       setSaved({ edit, storedFile });

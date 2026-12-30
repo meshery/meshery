@@ -77,7 +77,7 @@ func TestEKSExec(t *testing.T) {
 			_, _ = fmt.Fprintf(w, `{"cluster":{"name":"demo","arn":%q,"endpoint":%q,"status":"ACTIVE","certificateAuthority":{"data":%q}}}`,
 				arn, endpoint, base64.StdEncoding.EncodeToString(ca))
 		case "/api/system/kubernetes/contexts":
-			_, _ = fmt.Fprint(w, `[{"name":"unrelated"}]`)
+			_, _ = fmt.Fprint(w, `[{"id":"unrelated-id","name":"unrelated"}]`)
 		default:
 			t.Errorf("unexpected request to %s", r.URL.Path)
 			w.WriteHeader(http.StatusNotFound)

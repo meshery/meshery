@@ -17,6 +17,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/gofrs/uuid"
 	"github.com/google/go-containerregistry/pkg/v1/tarball"
@@ -173,6 +174,9 @@ type DesignPostPayload struct {
 	UserID      *core.Uuid           `json:"userId,omitempty"`
 	Visibility  string               `json:"visibility"`
 	CatalogData v1alpha1.CatalogData `json:"catalogData,omitempty"`
+	// ExpectedUpdatedAt is the updatedAt of the copy the client edited. When
+	// set, the save answers 412 if the stored design has changed since.
+	ExpectedUpdatedAt *time.Time `json:"expectedUpdatedAt,omitempty"`
 
 	// designFilePresent records whether the request carried any design-file
 	// key. A zero DesignFile cannot tell an omitted key from an empty design.
@@ -282,11 +286,28 @@ func buildDesignSavedEventMetadata(designFile design.PatternFile, serverURL stri
 	return metadata
 }
 
+// savedDesignVersion returns the version in the design a save returned, which
+// can differ from the submitted one. It falls back to submitted when the
+// response has none, for example from a provider that omits the design file.
+func savedDesignVersion(saved []byte, submitted string) string {
+	var designs []models.MesheryPattern
+	if err := json.Unmarshal(saved, &designs); err != nil || len(designs) == 0 {
+		return submitted
+	}
+	var file struct {
+		Version string `json:"version" yaml:"version"`
+	}
+	if err := encoding.Unmarshal([]byte(designs[0].PatternFile), &file); err != nil || file.Version == "" {
+		return submitted
+	}
+	return file.Version
+}
+
 // designSaveError renders a failed design save as the MeshKit error and HTTP
 // status to answer with. A provider's tagged status is preserved, the response
 // body's MeshKit error is preferred when the provider sent one, and an
 // untagged failure becomes 400 only when its code names a client validation
-// failure.
+// failure, or 412 when the design changed since the copy the client edited.
 func designSaveError(body []byte, err error) (status int, saveErr error) {
 	saveErr = ErrSavePattern(err)
 	status = providerStatusOrInternal(err)
@@ -296,8 +317,12 @@ func designSaveError(body []byte, err error) (status int, saveErr error) {
 	if len(body) > 0 && errorParsingToMeshkitError == nil {
 		hasCode := meshkitErr.Code != "" && meshkitErr.Code != "None"
 		if hasCode {
-			if _, tagged := httputil.ProviderStatusCode(err); !tagged && isDesignSaveValidationCode(meshkitErr.Code) {
-				status = http.StatusBadRequest
+			if _, tagged := httputil.ProviderStatusCode(err); !tagged {
+				if meshkitErr.Code == models.ErrDesignChangedCode {
+					status = http.StatusPreconditionFailed
+				} else if isDesignSaveValidationCode(meshkitErr.Code) {
+					status = http.StatusBadRequest
+				}
 			}
 		}
 		hasShortDescription := false
@@ -468,6 +493,7 @@ func (h *Handler) handlePatternPOST(
 		// An existing design keeps its stored design file when the request
 		// carried none; a new design still stores the empty one.
 		PatternFileOmitted: !requestPayload.designFilePresent,
+		ExpectedUpdatedAt:  requestPayload.ExpectedUpdatedAt,
 	}
 
 	savedDesignByt, err := provider.SaveMesheryPattern(token, &mesheryPatternRecord)
@@ -482,6 +508,7 @@ func (h *Handler) handlePatternPOST(
 	} else {
 		eventBuilder = eventBuilder.WithAction(models.Create)
 	}
+	requestPayload.DesignFile.Version = savedDesignVersion(savedDesignByt, requestPayload.DesignFile.Version)
 	description := fmt.Sprintf("Design %s saved at version %s", requestPayload.DesignFile.Name, requestPayload.DesignFile.Version)
 	event := eventBuilder.
 		WithDescription(description).
@@ -1737,7 +1764,7 @@ func (h *Handler) PublishCatalogPatternHandler(
 			}).
 			WithDescription("Error publishing design.").Build()
 		h.persistAndPublish(provider, token, userID, e)
-		writeMeshkitError(rw, ErrPublishCatalogPattern(err), http.StatusInternalServerError)
+		writeMeshkitError(rw, httputil.PreserveProviderResponseMetadata(ErrPublishCatalogPattern(err), err), providerStatusOrInternal(err))
 		return
 	}
 
@@ -1840,7 +1867,7 @@ func (h *Handler) UnPublishCatalogPatternHandler(
 			}).
 			WithDescription("Error publishing design.").Build()
 		h.persistAndPublish(provider, token, userID, e)
-		writeMeshkitError(rw, ErrPublishCatalogPattern(err), http.StatusInternalServerError)
+		writeMeshkitError(rw, httputil.PreserveProviderResponseMetadata(ErrPublishCatalogPattern(err), err), providerStatusOrInternal(err))
 		return
 	}
 
@@ -2296,6 +2323,9 @@ func (h *Handler) handlePatternUpdate(
 		String: sourcetype,
 		Valid:  true,
 	}
+	// Same as POST: an existing design keeps its stored design file when the
+	// request carried none.
+	mesheryPattern.PatternFileOmitted = mesheryPattern.PatternFile == ""
 	resp, err := provider.SaveMesheryPattern(token, mesheryPattern)
 	if err != nil {
 		status, errPatternSave := designSaveError(resp, err)

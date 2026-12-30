@@ -1,6 +1,8 @@
 package relationships
 
 import (
+	"bufio"
+	"bytes"
 	"encoding/csv"
 	"fmt"
 	"os"
@@ -149,7 +151,12 @@ func generateRelationshipsFromCSV(filePath string) ([]CustomValueRange, error) {
 		_ = f.Close()
 	}()
 
-	reader := csv.NewReader(f)
+	buffered := bufio.NewReader(f)
+	if prefix, peekErr := buffered.Peek(3); peekErr == nil && bytes.Equal(prefix, []byte{0xEF, 0xBB, 0xBF}) {
+		_, _ = buffered.Discard(3)
+	}
+
+	reader := csv.NewReader(buffered)
 	reader.FieldsPerRecord = -1
 	records, err := reader.ReadAll()
 	if err != nil {

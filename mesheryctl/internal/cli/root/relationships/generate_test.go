@@ -583,6 +583,49 @@ func TestGenerateRelationshipsFromCSV_ResolvesExtraColumnsByHeaderName(t *testin
 	assert.Equal(t, "fullDefJSON", got[0].CompleteDefinition)
 }
 
+func TestGenerateRelationshipsFromCSV_StripsUTF8BOM(t *testing.T) {
+	csvContent := "\ufeff" + strings.Join([]string{
+		"Model,Version,kind,type,subType,metadata.description,docs,metadata.styles,evalPolicy,selectors.deny.from,selectors.deny.to,selectors.allow.from,selectors.allow.to,Complete Definition,Visualization Example",
+		"kubernetes,v1.31.0,edge,binding,mount,Pod mounts PVC,,{},mount_eval,,,fromSel,toSel,defJSON,vizExample",
+	}, "\n") + "\n"
+
+	csvPath := filepath.Join(t.TempDir(), "bom.csv")
+	require.NoError(t, os.WriteFile(csvPath, []byte(csvContent), 0o600))
+
+	got, err := generateRelationshipsFromCSV(csvPath)
+	require.NoError(t, err)
+	require.Len(t, got, 1)
+	assert.Equal(t, "kubernetes", got[0].Model)
+	assert.Equal(t, "v1.31.0", got[0].Version)
+	assert.Equal(t, "Pod mounts PVC", got[0].MetadataDescription)
+	assert.Equal(t, "defJSON", got[0].CompleteDefinition)
+}
+
+func TestGenerateRelationshipsFromCSV_ShortAndBOMOnlyFilesKeepEmptyDataError(t *testing.T) {
+	cases := []struct {
+		name    string
+		content string
+	}{
+		{name: "empty file", content: ""},
+		{name: "1-byte file", content: "x"},
+		{name: "2-byte file", content: "xy"},
+		{name: "BOM-only file", content: "\ufeff"},
+		{name: "BOM plus 1 byte", content: "\ufeffx"},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			csvPath := filepath.Join(t.TempDir(), "short.csv")
+			require.NoError(t, os.WriteFile(csvPath, []byte(tc.content), 0o600))
+
+			got, err := generateRelationshipsFromCSV(csvPath)
+			require.Error(t, err)
+			assert.Nil(t, got)
+			assert.Equal(t, ErrEmptyCSVDataCode, meshkiterrors.GetCode(err))
+		})
+	}
+}
+
 func TestGenerateRelationshipsFromCSV_Row0Header(t *testing.T) {
 	t.Run("two-line CSV with header on row 0", func(t *testing.T) {
 		csvPath := filepath.Join(t.TempDir(), "row0.csv")

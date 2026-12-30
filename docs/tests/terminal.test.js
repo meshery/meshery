@@ -7,7 +7,7 @@ const vm = require('node:vm');
 
 const source = readFileSync(join(__dirname, '../static/js/terminal.js'), 'utf8');
 
-for (const trigger of ['initial', 'scroll', 'touchmove']) {
+for (const trigger of ['initial', 'scroll', 'touchmove', 'resize']) {
     test(`terminal stops measuring after starting on ${trigger}`, () => {
         let visible = trigger === 'initial';
         let reads = 0;
@@ -24,8 +24,9 @@ for (const trigger of ['initial', 'scroll', 'touchmove']) {
         const document = new EventTarget();
         document.body = new EventTarget();
         document.getElementById = () => container;
+        const window = Object.assign(new EventTarget(), { innerHeight: 600, scrollY: 0, pageYOffset: 0 });
         const Terminal = vm.runInNewContext(source + '\nTermynal', {
-            document, window: { innerHeight: 600, scrollY: 0, pageYOffset: 0 },
+            document, window,
             getComputedStyle: () => ({ width: '200px', height: '50px', visibility: 'visible' }),
             $: target => ({ on: (name, handler) => target.addEventListener(name, handler) }),
         });
@@ -37,10 +38,12 @@ for (const trigger of ['initial', 'scroll', 'touchmove']) {
             assert.equal(starts, 0);
         }
         visible = true;
+        if (trigger === 'resize') window.dispatchEvent(new Event('resize'));
         if (trigger === 'scroll') document.dispatchEvent(new Event('scroll'));
         if (trigger === 'touchmove') document.body.dispatchEvent(new Event('touchmove'));
         assert.equal(starts, 1);
 
+        assert.equal(getEventListeners(window, 'resize').length, 0);
         assert.equal(getEventListeners(document, 'scroll').length, 0);
         assert.equal(getEventListeners(document.body, 'touchmove').length, 0);
         const atStart = reads;

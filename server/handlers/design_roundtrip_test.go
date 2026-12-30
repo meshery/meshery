@@ -16,6 +16,7 @@ import (
 	"testing"
 
 	"github.com/gofrs/uuid"
+	"github.com/google/go-containerregistry/pkg/v1/tarball"
 	"github.com/gorilla/mux"
 	"github.com/meshery/meshery/server/models"
 	"github.com/meshery/meshkit/database"
@@ -426,30 +427,24 @@ func TestOriginalOCIExportImportRoundtrip(t *testing.T) {
 	t.Run("regular archive members", func(t *testing.T) {
 		checkOriginalOCIExportImportRoundtrip(t, archive)
 	})
-	t.Run("rejects linked archive members", func(t *testing.T) {
-		fixture := newPatternPOSTFixture(t)
-		user := &models.User{ID: uuid.Must(uuid.NewV4())}
-		provider := &identityImportProvider{fixture.provider}
-		req := ociImportRequest(t, "linked-oci", "source.tar", linkedOCIArchive(t, archive))
-		rec := httptest.NewRecorder()
-		fixture.h.DesignFileImportHandler(rec, req, nil, user, provider)
-		require.Equal(t, http.StatusBadRequest, rec.Code, rec.Body.String())
-		require.Contains(t, rec.Body.String(), "hard link entries are not extracted")
+	t.Run("linked archive members", func(t *testing.T) {
+		checkOriginalOCIExportImportRoundtrip(t, linkedOCIArchive(t, archive))
 	})
+	sparse := sparseOCIArchive(t, archive)
 	t.Run("GNU sparse archive members", func(t *testing.T) {
-		checkOriginalOCIExportImportRoundtrip(t, sparseOCIArchive(t, archive))
+		checkOriginalOCIExportImportRoundtrip(t, sparse)
 	})
-}
-
-func ociImportRequest(t *testing.T, name, filename string, content []byte) *http.Request {
-	t.Helper()
-	var body pattern.MesheryPatternImportRequestBody
-	require.NoError(t, body.FromMesheryPatternImportFilePayload(pattern.MesheryPatternImportFilePayload{
-		Name: &name, FileName: filename, File: content,
-	}))
-	data, err := json.Marshal(body)
-	require.NoError(t, err)
-	return httptest.NewRequest(http.MethodPost, "/api/pattern/import", bytes.NewReader(data))
+	data, ok := fileInTar(archive, "manifest.json")
+	require.True(t, ok)
+	var manifest tarball.Manifest
+	require.NoError(t, json.Unmarshal([]byte(data), &manifest))
+	require.Len(t, manifest, 1)
+	t.Run("unreferenced hard link to config", func(t *testing.T) {
+		checkOriginalOCIExportImportRoundtrip(t, appendOCIHardLink(t, archive, "config-alias", manifest[0].Config))
+	})
+	t.Run("hard link to GNU sparse config", func(t *testing.T) {
+		checkOriginalOCIExportImportRoundtrip(t, appendOCIHardLink(t, sparse, "config-alias", manifest[0].Config))
+	})
 }
 
 func checkOriginalOCIExportImportRoundtrip(t *testing.T, archive []byte) {
@@ -460,7 +455,13 @@ func checkOriginalOCIExportImportRoundtrip(t *testing.T, archive []byte) {
 
 	importArchive := func(name, filename string, content []byte) uuid.UUID {
 		t.Helper()
-		req := ociImportRequest(t, name, filename, content)
+		var body pattern.MesheryPatternImportRequestBody
+		require.NoError(t, body.FromMesheryPatternImportFilePayload(pattern.MesheryPatternImportFilePayload{
+			Name: &name, FileName: filename, File: content,
+		}))
+		data, err := json.Marshal(body)
+		require.NoError(t, err)
+		req := httptest.NewRequest(http.MethodPost, "/api/pattern/import", bytes.NewReader(data))
 		rec := httptest.NewRecorder()
 		fixture.h.DesignFileImportHandler(rec, req, nil, user, provider)
 		require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())

@@ -810,7 +810,11 @@ func sameStringSet(a, b []string) bool {
 }
 
 // matchValues checks if two values match according to a strategy.
+// Absent (nil) values never match, and unrecognized strategies fail closed.
 func matchValues(fromValue, toValue interface{}, strategy string) bool {
+	if fromValue == nil || toValue == nil {
+		return false
+	}
 	switch strategy {
 	case "equal":
 		return deepEqual(fromValue, toValue)
@@ -819,14 +823,17 @@ func matchValues(fromValue, toValue interface{}, strategy string) bool {
 	case "to_contains_from":
 		return objectSubset(toValue, fromValue)
 	case "not_null":
-		return fromValue != nil && toValue != nil
+		return true
 	default:
-		return deepEqual(fromValue, toValue)
+		return false
 	}
 }
 
 // matchValuesWithStrategies checks if values match all strategies.
 func matchValuesWithStrategies(fromValue, toValue interface{}, strategies []string) bool {
+	if fromValue == nil || toValue == nil || len(strategies) == 0 {
+		return false
+	}
 	for _, strategy := range strategies {
 		if !matchValues(fromValue, toValue, strategy) {
 			return false
@@ -838,7 +845,7 @@ func matchValuesWithStrategies(fromValue, toValue interface{}, strategies []stri
 // objectSubset checks if fromValue is a subset of toValue (for maps and slices).
 func objectSubset(toValue, fromValue interface{}) bool {
 	if fromValue == nil {
-		return true
+		return toValue == nil
 	}
 	fromMap, fromOk := asStringInterfaceMap(fromValue)
 	toMap, toOk := asStringInterfaceMap(toValue)
@@ -1077,6 +1084,9 @@ func matchingMutators(
 			for _, mutatedPath := range resolvedMutatedPaths {
 				mutatorValue := configurationForComponentAtPath(mutatorPath, mutatorComp, design)
 				mutatedValue := configurationForComponentAtPath(mutatedPath, mutatedComp, design)
+				if mutatorValue == nil || mutatedValue == nil {
+					continue
+				}
 				if matchValuesWithStrategies(mutatorValue, mutatedValue, strategy) {
 					matchedAny = true
 					break
