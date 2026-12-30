@@ -7,13 +7,13 @@ import (
 
 func TestIsRestrictedIP_TransitionRanges(t *testing.T) {
 	for name, s := range map[string]string{
-		"NAT64 well-known": "64:ff9b::808:808",
-		"NAT64 local":      "64:ff9b:1::1",
-		"6to4":             "2002:808:808::",
-		"discard-only":     "100::1",
-		"Teredo":           "2001:0:4136:e378:8000:63bf:3fff:fdd2",
-		"Teredo start":     "2001::",
-		"Teredo end":       "2001:0:ffff:ffff:ffff:ffff:ffff:ffff",
+		"NAT64 well-known":   "64:ff9b::808:808",
+		"NAT64 local":        "64:ff9b:1::1",
+		"6to4":               "2002:808:808::",
+		"discard-only":       "100::1",
+		"Teredo":             "2001:0:4136:e378:8000:63bf:3fff:fdd2",
+		"Teredo range start": "2001::",
+		"Teredo range end":   "2001:0:ffff:ffff:ffff:ffff:ffff:ffff",
 	} {
 		ip := net.ParseIP(s)
 		if ip == nil {
