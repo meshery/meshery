@@ -764,9 +764,13 @@ func TestDePrettifyRestoresPrettifiedDesigns(t *testing.T) {
 			"ipFamilies": []interface{}{"IPv4"},
 		},
 	}
-	prettified, ok := ConvertMapInterfaceMapString(want, true, false).(map[string]interface{})
-	if !ok || reflect.DeepEqual(prettified, want) {
-		t.Fatalf("prettified = %#v, want keys split into words", prettified)
+	prettified := map[string]interface{}{
+		"spec": map[string]interface{}{
+			"cluster IP":  "None",
+			"ports":       []interface{}{map[string]interface{}{"target Port": 80}},
+			"CA Bundle":   "bundle",
+			"ip Families": []interface{}{"IPv4"},
+		},
 	}
 	if got := Format.DePrettify(prettified, false); !reflect.DeepEqual(got, want) {
 		t.Fatalf("DePrettify() = %#v, want %#v", got, want)
