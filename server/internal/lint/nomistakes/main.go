@@ -43,11 +43,6 @@ func (execRunner) run(name string, args ...string) error {
 }
 
 func main() {
-	// The repository targets Go 1.26.4, but developer machines may have a
-	// newer toolchain installed. golangci-lint's type checker cannot read the
-	// export data produced by a newer Go, so force the toolchain used by the
-	// lint/format subprocesses to the module's declared version.
-	_ = os.Setenv("GOTOOLCHAIN", "go1.26.4")
 	if err := runCLI(os.Args[1:], execRunner{}, os.Stdout); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)

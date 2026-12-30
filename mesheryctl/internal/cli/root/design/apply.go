@@ -183,7 +183,7 @@ func runApply(newSpinner func(string) applySpinner) func(*cobra.Command, []strin
 				if err != nil {
 					return err
 				}
-				if imported.ID == nil || imported.ID.IsNil() ||
+				if imported == nil || imported.ID == nil || imported.ID.IsNil() ||
 					strings.TrimSpace(imported.PatternFile) == "" {
 					return ErrDesignInvalidApiResponse("design import returned no saved design ID or design file")
 				}

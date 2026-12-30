@@ -293,8 +293,7 @@ func postDesignImport(patternURL string, jsonValues []byte) (*models.MesheryPatt
 		return nil, ErrDesignInvalidApiResponse("design import returned no design")
 	}
 
-	imported := response[0]
-	return imported, nil
+	return response[0], nil
 }
 
 func init() {
