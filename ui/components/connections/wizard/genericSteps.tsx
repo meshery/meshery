@@ -33,6 +33,12 @@ import type { WizardContext, WizardStep } from './types';
 const existingCredentialsFor = (ctx: WizardContext) =>
   filterCredentialsForKind(ctx.services.credentials, ctx.data.kindConfig?.kind);
 
+// selectedCredentialId is kept after switching to "Create new", so check the mode too.
+const selectedExistingCredential = (ctx: WizardContext) =>
+  ctx.data.credentialMode === 'existing'
+    ? existingCredentialsFor(ctx).find(({ id }) => id === ctx.data.selectedCredentialId)
+    : undefined;
+
 // ---------------------------------------------------------------------------
 // 1. Choose connection
 // ---------------------------------------------------------------------------
@@ -187,10 +193,7 @@ const RegisterStepBody = ({ ctx }: { ctx: WizardContext }) => {
     kindConfig?.kind || 'connection',
     ctx.data.connectionFormData,
   );
-  const selectedCredential = existingCredentialsFor(ctx).find(
-    (credential) =>
-      ctx.data.credentialMode === 'existing' && credential.id === ctx.data.selectedCredentialId,
-  );
+  const selectedCredential = selectedExistingCredential(ctx);
   const credentialName =
     selectedCredential?.name || ctx.data.credentialName.trim() || connectionName;
 
@@ -219,10 +222,7 @@ const buildGenericPayload = (ctx: WizardContext) => {
   // than deriving type/subType from a model's category/subCategory.
   const connectionType = kindConfig?.type;
   const connectionSubType = kindConfig?.subType;
-  const selectedCredential = existingCredentialsFor(ctx).find(
-    (credential) =>
-      ctx.data.credentialMode === 'existing' && credential.id === ctx.data.selectedCredentialId,
-  );
+  const selectedCredential = selectedExistingCredential(ctx);
   const connectionName = resolveConnectionName(
     kindConfig?.kind || 'connection',
     ctx.data.connectionFormData,
