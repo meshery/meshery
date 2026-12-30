@@ -4,25 +4,38 @@ import { useRouter } from 'next/router';
 
 export const useMeshModelComponentRouter = () => {
   const router = useRouter();
-  const { query } = router;
+  const { asPath, pathname, query } = router;
   const shouldRedirectToModels = query.settingsCategory === REGISTRY && !query.tab;
-  const hasRedirectedForMissingTab = useRef(false);
+  const redirectedPathnameRef = useRef<string | null>(null);
 
   useEffect(() => {
     if (!shouldRedirectToModels) {
-      hasRedirectedForMissingTab.current = false;
+      redirectedPathnameRef.current = null;
       return;
     }
-    if (hasRedirectedForMissingTab.current) return;
-    hasRedirectedForMissingTab.current = true;
-    router.push({
-      pathname: router.pathname,
-      query: {
-        ...router.query,
-        tab: MODELS,
-      },
-    });
-  }, [router, shouldRedirectToModels]);
+    if (redirectedPathnameRef.current === pathname) return;
+    redirectedPathnameRef.current = pathname;
+
+    void Promise.resolve(
+      router.push({
+        pathname,
+        query: {
+          ...query,
+          tab: MODELS,
+        },
+      }),
+    )
+      .then((navigated) => {
+        if (navigated === false && redirectedPathnameRef.current === pathname) {
+          redirectedPathnameRef.current = null;
+        }
+      })
+      .catch(() => {
+        if (redirectedPathnameRef.current === pathname) {
+          redirectedPathnameRef.current = null;
+        }
+      });
+  }, [shouldRedirectToModels, pathname, asPath]);
 
   const searchQuery = query.searchText || null;
   const selectedTab = query.tab === GRAFANA || query.tab === PROMETHEUS ? OVERVIEW : query.tab;
