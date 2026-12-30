@@ -3,7 +3,9 @@ package kubernetes
 import (
 	"context"
 	"fmt"
+	"net/http"
 	"reflect"
+	"time"
 
 	"github.com/gofrs/uuid"
 	"github.com/meshery/meshery/server/machines"
@@ -46,6 +48,130 @@ func isConnectionDisabled(conn *connections.Connection) bool {
 // must not execute.
 func isConnectionMeantToBeConnected(conn *connections.Connection) bool {
 	return !isConnectionDisabled(conn) && conn.Status != connections.NOTFOUND
+}
+
+const (
+	queuedLookupMaxRetries  = 3
+	queuedLookupBaseBackoff = 100 * time.Millisecond
+	queuedLookupMaxBackoff  = time.Second
+)
+
+// isRetryableConnectionLookupStatus reports whether a queued connection
+// lookup failure is likely to recover without another ConnectAction.
+func isRetryableConnectionLookupStatus(status int) bool {
+	return status == http.StatusRequestTimeout ||
+		status == http.StatusTooManyRequests ||
+		(status >= http.StatusInternalServerError && status <= 599)
+}
+
+// queuedLookupBackoff returns a bounded exponential delay for a retry
+// number starting at one.
+func queuedLookupBackoff(retry int) time.Duration {
+	delay := queuedLookupBaseBackoff
+	for i := 1; i < retry && delay < queuedLookupMaxBackoff; i++ {
+		delay *= 2
+	}
+	if delay > queuedLookupMaxBackoff {
+		return queuedLookupMaxBackoff
+	}
+	return delay
+}
+
+// waitForQueuedLookupRetry waits for the backoff interval or lifecycle
+// cancellation, whichever happens first.
+func waitForQueuedLookupRetry(ctx context.Context, delay time.Duration) bool {
+	timer := time.NewTimer(delay)
+	defer timer.Stop()
+
+	select {
+	case <-ctx.Done():
+		return false
+	case <-timer.C:
+		return true
+	}
+}
+
+// lookupQueuedConnection retrieves the latest connection for a queued setup
+// pass. It retries transient provider failures and rejects responses that
+// cross a disconnect/reconnect lifecycle or session boundary.
+func lookupQueuedConnection(
+	machinectx *MachineCtx,
+	provider models.Provider,
+	token string,
+	connectionID uuid.UUID,
+) (*connections.Connection, uint64, uint64, bool) {
+	retries := 0
+
+	for {
+		machinectx.setupLock.Lock()
+
+		if machinectx.disconnected {
+			machinectx.setupLock.Unlock()
+			return nil, 0, 0, false
+		}
+
+		lifecycleCtx := machinectx.lifecycleContextLocked()
+		lifecycleEpoch := machinectx.lifecycleEpoch
+		sessionEpoch := machinectx.sessionEpoch
+
+		machinectx.setupLock.Unlock()
+
+		latestConn, status, err := provider.GetConnectionByID(token, connectionID)
+
+		machinectx.setupLock.Lock()
+
+		if machinectx.disconnected {
+			machinectx.setupLock.Unlock()
+			return nil, 0, 0, false
+		}
+
+		currentLifecycleCtx := machinectx.lifecycleContextLocked()
+		stale := lifecycleEpoch != machinectx.lifecycleEpoch ||
+			sessionEpoch != machinectx.sessionEpoch ||
+			lifecycleCtx.Err() != nil ||
+			currentLifecycleCtx.Err() != nil
+
+		if stale {
+			// A newer session owns the next setup pass. Discard this response
+			// and let this worker fetch the connection for that session.
+			machinectx.retryPending = false
+			machinectx.setupConfigInvalidated = false
+			machinectx.setupLock.Unlock()
+			retries = 0
+			continue
+		}
+
+		// A newer ConnectAction arrived while the lookup was in flight.
+		// Coalesce it into another fresh lookup before accepting this result.
+		if machinectx.retryPending {
+			machinectx.retryPending = false
+			machinectx.setupConfigInvalidated = false
+			machinectx.setupLock.Unlock()
+			retries = 0
+			continue
+		}
+
+		if err == nil && isConnectionMeantToBeConnected(latestConn) {
+			machinectx.setupLock.Unlock()
+			return latestConn, lifecycleEpoch, sessionEpoch, true
+		}
+
+		if err != nil &&
+			isRetryableConnectionLookupStatus(status) &&
+			retries < queuedLookupMaxRetries {
+			retries++
+			delay := queuedLookupBackoff(retries)
+			machinectx.setupLock.Unlock()
+
+			// Re-enter the loop after cancellation too: it will distinguish
+			// a new connected session from a permanently disconnected one.
+			waitForQueuedLookupRetry(lifecycleCtx, delay)
+			continue
+		}
+
+		machinectx.setupLock.Unlock()
+		return nil, 0, 0, false
+	}
 }
 
 // Execute establishes connection to the Kubernetes cluster and registers MeshSync data handlers.
@@ -200,12 +326,20 @@ func (ca *ConnectAction) Execute(ctx context.Context, machineCtx interface{}, da
 			}
 		}()
 
+		var (
+			queuedLifecycleEpoch uint64
+			queuedSessionEpoch   uint64
+			hasQueuedLookupEpoch bool
+		)
+
 		for {
 			var (
-				k8sCtx       models.K8sContext
-				lifecycleCtx context.Context
-				sessionEpoch uint64
-				shouldExit   bool
+				k8sCtx         models.K8sContext
+				lifecycleEpoch uint64
+				lifecycleCtx   context.Context
+				sessionEpoch   uint64
+				skipSetup      bool
+				shouldExit     bool
 			)
 			func() {
 				machinectx.controllerLock.Lock()
@@ -228,12 +362,25 @@ func (ca *ConnectAction) Execute(ctx context.Context, machineCtx interface{}, da
 				k8sCtx = machinectx.K8sContext
 				lifecycleCtx = machinectx.lifecycleContextLocked()
 				sessionEpoch = machinectx.sessionEpoch
+				lifecycleEpoch = machinectx.lifecycleEpoch
+				if machinectx.setupConfigInvalidated ||
+					(hasQueuedLookupEpoch &&
+						(queuedLifecycleEpoch != lifecycleEpoch ||
+							queuedSessionEpoch != sessionEpoch ||
+							lifecycleCtx.Err() != nil)) {
+					machinectx.retryPending = true
+					machinectx.setupConfigInvalidated = false
+					skipSetup = true
+					machinectx.setupLock.Unlock()
+					return
+				}
+				hasQueuedLookupEpoch = false
 				machinectx.setupBumpedEpoch = false
 				ctrlsHelper := machinectx.MesheryCtrlsHelper
 				operatorTracker := machinectx.OperatorTracker
 				machinectx.setupLock.Unlock()
 
-				if ctrlsHelper != nil && lifecycleCtx.Err() == nil {
+				if !skipSetup && ctrlsHelper != nil && lifecycleCtx.Err() == nil {
 					// SetControllersConfig first: AddCtxControllerHandlers constructs the
 					// operator controller handler with the Helm chart version this document
 					// resolves to (operator.version), and captures it there.
@@ -259,7 +406,7 @@ func (ca *ConnectAction) Execute(ctx context.Context, machineCtx interface{}, da
 			// while the connection was down) and heals drift. Targets that do
 			// not exist yet (the operator is still coming up) are skipped, and
 			// the settings waiting for them are retried in the background.
-			if meshsyncDeploymentMode == connections.MeshsyncDeploymentModeOperator && controllersConfigResolved && lifecycleCtx.Err() == nil {
+			if !skipSetup && meshsyncDeploymentMode == connections.MeshsyncDeploymentModeOperator && controllersConfigResolved && lifecycleCtx.Err() == nil {
 				kubeClient, errClient := k8sCtx.GenerateKubeHandler()
 				if errClient != nil {
 					machinectx.log.Error(ErrConnectAction(errClient))
@@ -288,19 +435,27 @@ func (ca *ConnectAction) Execute(ctx context.Context, machineCtx interface{}, da
 			machinectx.retryPending = false
 			machinectx.setupLock.Unlock()
 
-			// A retry was queued. Before re-running setup, verify that the
-			// connection is still meant to be connected. If it transitioned away
-			// (e.g. Disconnect or Delete), abort the queued setup — unless a
-			// new retry was queued while GetConnectionByID was in flight.
+			// Fetch a fresh provider snapshot and retain the lifecycle/session
+			// epochs that own the returned connection metadata.
 			var latestConn *connections.Connection
+			var lookupLifecycleEpoch, lookupSessionEpoch uint64
 			for {
-				var errConn error
-				latestConn, _, errConn = provider.GetConnectionByID(token, connectionID)
-				if errConn == nil && isConnectionMeantToBeConnected(latestConn) {
+				var ok bool
+				latestConn, lookupLifecycleEpoch, lookupSessionEpoch, ok =
+					lookupQueuedConnection(machinectx, provider, token, connectionID)
+				if ok {
 					break
 				}
 				machinectx.setupLock.Lock()
-				if !machinectx.disconnected && machinectx.retryPending {
+				if machinectx.disconnected {
+					machinectx.retryPending = false
+					machinectx.setupInProgress = false
+					machinectx.setupBumpedEpoch = false
+					workerExitedCleanly = true
+					machinectx.setupLock.Unlock()
+					return
+				}
+				if machinectx.retryPending {
 					machinectx.retryPending = false
 					machinectx.setupLock.Unlock()
 					continue
@@ -311,14 +466,12 @@ func (ca *ConnectAction) Execute(ctx context.Context, machineCtx interface{}, da
 				workerExitedCleanly = true
 				machinectx.setupLock.Unlock()
 				if machinectx.log != nil {
-					machinectx.log.Infof("Skipping queued Kubernetes connection setup for %s: connection is no longer connected", k8sCtx.Name)
+					machinectx.log.Infof("Skipping queued Kubernetes connection setup for %s: provider lookup failed or connection is no longer active", k8sCtx.Name)
 				}
 				return
 			}
-			connMeta := connection.Metadata
-			if latestConn != nil {
-				connMeta = latestConn.Metadata
-			}
+
+			connMeta := latestConn.Metadata
 			mergedControllersConfig, _, errResolve = machinectx.MesheryCtrlsHelper.ResolveControllersConfigForConnection(connMeta)
 			controllersConfigResolved = errResolve == nil
 			if errResolve != nil {
@@ -330,6 +483,9 @@ func (ca *ConnectAction) Execute(ctx context.Context, machineCtx interface{}, da
 				connMeta,
 				connections.MeshsyncDeploymentModeFromString(viper.GetString("MESHSYNC_DEFAULT_DEPLOYMENT_MODE")),
 			).Mode
+			queuedLifecycleEpoch = lookupLifecycleEpoch
+			queuedSessionEpoch = lookupSessionEpoch
+			hasQueuedLookupEpoch = true
 		}
 	}()
 	return machines.NoOp, nil, nil
