@@ -322,12 +322,13 @@ function ResultShare({
     [setActiveShare],
   );
   const rowShare = activeShare?.result === result ? activeShare : null;
+  const shareLabel = result?.name ? `Share ${result.name} results` : 'Share performance results';
 
   return (
     <>
       <IconButton
         ref={setAnchorRef}
-        aria-label="Share"
+        aria-label={shareLabel}
         onClick={(event) => {
           const anchorEl = event.currentTarget;
           setActiveShare((current) => (current?.result === result ? null : { result, anchorEl }));
@@ -354,6 +355,7 @@ function ResultShare({
                 <Fade {...TransitionProps} timeout={350}>
                   <Paper sx={{ padding: theme.spacing(1) }}>
                     <TwitterShareButton
+                      aria-label="Share on X"
                       style={{ margin: theme.spacing(0.4) }}
                       url={'https://meshery.io'}
                       title={socialMessage}
@@ -363,6 +365,7 @@ function ResultShare({
                       <TwitterIcon />
                     </TwitterShareButton>
                     <LinkedinShareButton
+                      aria-label="Share on LinkedIn"
                       style={{ margin: theme.spacing(0.4) }}
                       url={'https://meshery.io'}
                       summary={socialMessage}
@@ -371,6 +374,7 @@ function ResultShare({
                       <LinkedinIcon />
                     </LinkedinShareButton>
                     <FacebookShareButton
+                      aria-label="Share on Facebook"
                       style={{ margin: theme.spacing(0.4) }}
                       url={'https://meshery.io'}
                       hashtag={'#opensource'}
