@@ -293,6 +293,9 @@ func getModelsInDesign(design *pattern.PatternFile) []string {
 	seen := make(map[string]bool)
 	var names []string
 	for _, comp := range design.Components {
+		if comp == nil {
+			continue
+		}
 		name := comp.ModelReference.Name
 		if name == "" && comp.Model != nil {
 			name = comp.Model.Name

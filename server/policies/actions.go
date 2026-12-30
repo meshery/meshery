@@ -322,6 +322,9 @@ func applyComponentConfigPatches(design *pattern.PatternFile, actions []PolicyAc
 	var errs []error
 
 	for _, comp := range design.Components {
+		if comp == nil {
+			continue
+		}
 		// A reference is a literal path into the component object: a
 		// "configuration"-prefixed path patches Configuration, any other path
 		// patches the envelope. Splitting here keeps the write target identical

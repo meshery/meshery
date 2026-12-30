@@ -17,6 +17,9 @@ import (
 // componentDeclarationByID finds a component in the design by its ID.
 func componentDeclarationByID(design *pattern.PatternFile, id string) *component.ComponentDefinition {
 	for _, comp := range design.Components {
+		if comp == nil {
+			continue
+		}
 		if comp.ID.String() == id {
 			return comp
 		}

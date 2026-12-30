@@ -61,6 +61,9 @@ func isOutdatedTagSet(rel *relationship.RelationshipDefinition, design *pattern.
 	sharedKnown := false
 	otherValues := make(map[string]bool)
 	for _, comp := range design.Components {
+		if comp == nil {
+			continue
+		}
 		labels, _ := asStringInterfaceMap(configurationForComponentAtPath(tagSetLabelsPath, comp, design))
 		value, hasLabel := labels[field]
 		valueKey := canonicalSeed(value)
