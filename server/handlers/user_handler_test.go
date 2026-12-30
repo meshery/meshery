@@ -784,3 +784,42 @@ func TestUserHandlers_NilLogger_Safe(t *testing.T) {
 		}
 	})
 }
+
+func TestUserPrefsHandler_LoadTestDurationValidation(t *testing.T) {
+	h := newTestHandler(t, map[string]models.Provider{}, "")
+	user := &models.User{ID: uuid.Must(uuid.NewV4())}
+
+	for _, tc := range []struct {
+		name       string
+		duration   string
+		wantStatus int
+		wantSaved  bool
+	}{
+		{name: "zero duration rejected", duration: "0s", wantStatus: http.StatusBadRequest, wantSaved: false},
+		{name: "negative seconds rejected", duration: "-10s", wantStatus: http.StatusBadRequest, wantSaved: false},
+		{name: "negative minutes rejected", duration: "-1m", wantStatus: http.StatusBadRequest, wantSaved: false},
+		{name: "positive duration accepted", duration: "10s", wantStatus: http.StatusOK, wantSaved: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			provider := &userSpyProvider{}
+			body := `{"loadTestPrefs":{"t":"` + tc.duration + `"}}`
+			req := httptest.NewRequest(http.MethodPost, "/api/user/prefs", strings.NewReader(body))
+			rec := httptest.NewRecorder()
+
+			h.UserPrefsHandler(rec, req, nil, user, provider)
+
+			if rec.Code != tc.wantStatus {
+				t.Fatalf("status = %d, want %d (body=%q)", rec.Code, tc.wantStatus, rec.Body.String())
+			}
+			if provider.recordPreferencesCall != tc.wantSaved {
+				t.Fatalf("recordPreferencesCall = %v, want %v", provider.recordPreferencesCall, tc.wantSaved)
+			}
+			if tc.wantStatus == http.StatusBadRequest {
+				errBody := decodeErrorBody(t, rec.Body.Bytes())
+				if errBody.Code != ErrSavingUserPreferenceCode {
+					t.Fatalf("error code = %q, want %q", errBody.Code, ErrSavingUserPreferenceCode)
+				}
+			}
+		})
+	}
+}

@@ -156,8 +156,15 @@ func (h *Handler) UserPrefsHandler(w http.ResponseWriter, req *http.Request, pre
 		}
 
 		dur := prefObj.LoadTestPreferences.Duration
-		if _, err := time.ParseDuration(dur); err != nil {
+		parsedDur, err := time.ParseDuration(dur)
+		if err != nil {
 			err = pkgerrors.Wrap(err, "unable to parse test duration")
+			h.logErr(ErrSavingUserPreference(err))
+			writeMeshkitError(w, ErrSavingUserPreference(err), http.StatusBadRequest)
+			return
+		}
+		if parsedDur <= 0 {
+			err := fmt.Errorf("test duration must be greater than 0, got %s", dur)
 			h.logErr(ErrSavingUserPreference(err))
 			writeMeshkitError(w, ErrSavingUserPreference(err), http.StatusBadRequest)
 			return

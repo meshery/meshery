@@ -16,7 +16,8 @@ func PerformanceTestConfigValidator(perfTest *perfprofile.PerformanceTestConfig)
 	if perfTest.Name == "" {
 		return ErrField
 	}
-	if _, err := time.ParseDuration(perfTest.Duration); err != nil {
+	dur, err := time.ParseDuration(perfTest.Duration)
+	if err != nil || dur <= 0 {
 		return ErrParsingTest
 	}
 
