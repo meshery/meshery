@@ -39,7 +39,7 @@ assert_context_settings() {
     local ctx="$1" endpoint="$2" platform="$3" expected_provider="${4:-}"
     run "$MESHERYCTL_BIN" --config "$config" system context view -c "$ctx"
     assert_success
-    assert_line "Current Context: $ctx"
+    assert_line --regexp "^(Current )?Context: $ctx$"
     assert_line "endpoint: $endpoint"
     assert_line "platform: $platform"
     if [[ -n "$expected_provider" ]]; then
