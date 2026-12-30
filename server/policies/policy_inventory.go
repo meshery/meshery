@@ -82,7 +82,7 @@ func identifyInventoryAdditionsForRel(
 					continue
 				}
 
-				for _, mutatorSel := range selectorsForNamedParent(design, mutatorSels, values) {
+				for _, mutatorSel := range selectorsForNamedParent(design, rel, mutatedComp, mutatorSels, values) {
 					mutatorRefs := *mutatorSel.RelationshipDefinitionSelectorsPatch.MutatorRef
 					if existsMatchingMutatorComponent(design, mutatorSel, mutatorRefs, values) {
 						continue
@@ -122,6 +122,8 @@ func identifyInventoryAdditionsForRel(
 // models and the reference doesn't say which, no parent is added.
 func selectorsForNamedParent(
 	design *pattern.PatternFile,
+	rel *relationship.RelationshipDefinition,
+	mutatedComp *component.ComponentDefinition,
 	mutatorSels []relationship.SelectorItem,
 	values []interface{},
 ) []relationship.SelectorItem {
@@ -138,6 +140,12 @@ func selectorsForNamedParent(
 			continue
 		}
 		if kindRef >= len(values) || !jsonValuesEqual(values[kindRef], selectorItemKind(sel)) {
+			continue
+		}
+		// A parent the relationship denies is not a choice, so it must not make
+		// the reference look ambiguous.
+		candidate := buildInventoryParentCandidate(sel, refs, values)
+		if candidate == nil || feasibleRelationshipSelectorBetween(mutatedComp, candidate, rel) == nil {
 			continue
 		}
 		named = append(named, sel)

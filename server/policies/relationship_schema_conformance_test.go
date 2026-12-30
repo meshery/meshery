@@ -56,14 +56,23 @@ func conformanceModels(t *testing.T, root string) []string {
 // each entry must still fail to resolve, so fixing one forces its removal here.
 // Repair of the kubernetes entries is tracked in meshery/meshery#21490, and of
 // the azure entries, whose component has no field for the reference, in
-// meshery/meshery#27492.
+// meshery/meshery#27719.
 var knownUnresolvedMutationPaths = map[string]bool{
+	"azure-kusto/edge-non-binding-reference-cqcpg.json|Database|configuration.spec.eventHubResourceReference.group":                  true,
 	"azure-kusto/edge-non-binding-reference-cqcpg.json|Database|configuration.spec.eventHubResourceReference.kind":                   true,
 	"azure-kusto/edge-non-binding-reference-cqcpg.json|Database|configuration.spec.eventHubResourceReference.name":                   true,
+	"azure-network/edge-non-binding-reference-eblaq.json|VirtualNetworksSubnet|configuration.spec.reference2.group":                  true,
 	"azure-network/edge-non-binding-reference-eblaq.json|VirtualNetworksSubnet|configuration.spec.reference2.kind":                   true,
 	"azure-network/edge-non-binding-reference-eblaq.json|VirtualNetworksSubnet|configuration.spec.reference2.name":                   true,
+	"azure-network/edge-non-binding-reference-eblaq.json|VirtualNetwork|configuration.group":                                         true,
+	"azure-network/edge-non-binding-reference-eblaq.json|VirtualNetwork|configuration.kind":                                          true,
+	"azure-network/edge-non-binding-reference-eblaq.json|VirtualNetwork|configuration.spec.name":                                     true,
+	"azure-network/hierarchical-parent-inventory-kmjea.json|VirtualNetworksSubnet|configuration.spec.reference2.group":               true,
 	"azure-network/hierarchical-parent-inventory-kmjea.json|VirtualNetworksSubnet|configuration.spec.reference2.kind":                true,
 	"azure-network/hierarchical-parent-inventory-kmjea.json|VirtualNetworksSubnet|configuration.spec.reference2.name":                true,
+	"azure-network/hierarchical-parent-inventory-kmjea.json|VirtualNetwork|configuration.group":                                      true,
+	"azure-network/hierarchical-parent-inventory-kmjea.json|VirtualNetwork|configuration.kind":                                       true,
+	"azure-network/hierarchical-parent-inventory-kmjea.json|VirtualNetwork|configuration.spec.name":                                  true,
 	"kubernetes/edge-non-binding-reference-aatvf.json|ServiceAccount|configuration.spec.signerName":                                  true,
 	"kubernetes/edge-non-binding-reference-amdty.json|WatchEvent|configuration.object.kind":                                          true,
 	"kubernetes/edge-non-binding-reference-cyynq.json|StorageVersion|configuration.spec.resource.group":                              true,

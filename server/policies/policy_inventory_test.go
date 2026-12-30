@@ -493,12 +493,12 @@ func ownerInventoryRelationship(parents ...modelv1beta1.ModelReference) *relatio
 // A child that names its parent by kind implies at most one parent, of exactly
 // that kind (meshery/meshery#27492).
 func TestInventoryAdditions_ParentNamedByKind(t *testing.T) {
-	rel := ownerInventoryRelationship(
-		modelv1beta1.ModelReference{Name: "azure-network", DisplayName: "VirtualNetwork"},
-		modelv1beta1.ModelReference{Name: "azure-storage", DisplayName: "StorageAccount"},
-		modelv1beta1.ModelReference{Name: "azure-db-for-mysql", DisplayName: "FlexibleServer"},
-		modelv1beta1.ModelReference{Name: "azure-db-for-postgresql", DisplayName: "FlexibleServer"},
-	)
+	parents := []modelv1beta1.ModelReference{
+		{Name: "azure-network", DisplayName: "VirtualNetwork"},
+		{Name: "azure-storage", DisplayName: "StorageAccount"},
+		{Name: "azure-db-for-mysql", DisplayName: "FlexibleServer"},
+		{Name: "azure-db-for-postgresql", DisplayName: "FlexibleServer"},
+	}
 	resource := func(kind, model string, configuration map[string]interface{}) *component.ComponentDefinition {
 		return &component.ComponentDefinition{
 			ID:             uuid.Must(uuid.NewV4()),
@@ -515,16 +515,27 @@ func TestInventoryAdditions_ParentNamedByKind(t *testing.T) {
 		name      string
 		ownerKind string
 		existing  *component.ComponentDefinition
+		denied    string
 		wantAdded []string
+		wantModel string
 	}{
 		{name: "adds only the named kind", ownerKind: "StorageAccount", wantAdded: []string{"StorageAccount"}},
 		{name: "adds nothing when the parent exists", ownerKind: "StorageAccount", existing: resource("StorageAccount", "azure-storage", named("shared"))},
 		{name: "adds nothing for a kind no selector allows", ownerKind: "Redis"},
 		{name: "does not guess between models that share a kind", ownerKind: "FlexibleServer"},
+		{name: "ignores a denied model when choosing between models", ownerKind: "FlexibleServer", denied: "azure-db-for-mysql", wantAdded: []string{"FlexibleServer"}, wantModel: "azure-db-for-postgresql"},
 		{name: "adds no second parent from another model", ownerKind: "FlexibleServer", existing: resource("FlexibleServer", "azure-db-for-mysql", named("shared"))},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			rel := ownerInventoryRelationship(parents...)
+			if tt.denied != "" {
+				child, parent := "RoleAssignment", tt.ownerKind
+				(*rel.Selectors)[0].Deny = &relationship.Selector{
+					From: []relationship.SelectorItem{{Kind: &child, Model: &modelv1beta1.ModelReference{Name: "azure-authorization"}}},
+					To:   []relationship.SelectorItem{{Kind: &parent, Model: &modelv1beta1.ModelReference{Name: tt.denied}}},
+				}
+			}
 			design := &pattern.PatternFile{Components: []*component.ComponentDefinition{
 				resource("RoleAssignment", "azure-authorization", map[string]interface{}{
 					"spec": map[string]interface{}{"owner": map[string]interface{}{"kind": tt.ownerKind, "name": "shared"}},
@@ -538,6 +549,9 @@ func TestInventoryAdditions_ParentNamedByKind(t *testing.T) {
 			for _, action := range identifyInventoryAdditions(design, []*relationship.RelationshipDefinition{rel}) {
 				parent := action.Component
 				added = append(added, parent.Component.Kind)
+				if tt.wantModel != "" {
+					assert.Equal(t, tt.wantModel, parent.ModelReference.Name)
+				}
 				design.Components = append(design.Components, parent)
 			}
 			assert.Equal(t, tt.wantAdded, added)

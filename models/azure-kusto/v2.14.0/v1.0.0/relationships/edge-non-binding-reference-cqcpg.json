@@ -50,6 +50,12 @@
                   "configuration",
                   "spec",
                   "eventHubResourceReference",
+                  "group"
+                ],
+                [
+                  "configuration",
+                  "spec",
+                  "eventHubResourceReference",
                   "kind"
                 ],
                 [
@@ -83,12 +89,16 @@
             "patch": {
               "mutatorRef": [
                 [
-                  "component",
+                  "configuration",
+                  "group"
+                ],
+                [
+                  "configuration",
                   "kind"
                 ],
                 [
                   "configuration",
-                  "metadata",
+                  "spec",
                   "name"
                 ]
               ],
