@@ -17,11 +17,12 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// declineRestartOnCluster sets up a Kubernetes context whose cluster runs
-// Meshery, and answers the prompts on stdin: answers up front, then "n" once
+// restartOnCluster sets up a Kubernetes context whose cluster runs Meshery,
+// and answers the prompts on stdin: answers up front, then restartAnswer once
 // the restart lists the deployments, which is just before it asks to delete
-// them. It returns whether the cluster was asked for the deployments.
-func declineRestartOnCluster(t *testing.T, answers string) *atomic.Bool {
+// them. stdin ends after that. It returns whether the cluster was asked for
+// the deployments.
+func restartOnCluster(t *testing.T, answers, restartAnswer string) *atomic.Bool {
 	t.Helper()
 	utils.SetupMeshkitLoggerTesting(t, false)
 	setupContextTestEnv(t)
@@ -55,7 +56,7 @@ tokens:
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		once.Do(func() {
 			listed.Store(true)
-			_, _ = io.WriteString(input, "n\n")
+			_, _ = io.WriteString(input, restartAnswer)
 			_ = input.Close()
 		})
 		w.Header().Set("Content-Type", "application/json")
@@ -99,23 +100,51 @@ func savedContextChannel(t *testing.T, contextName string) (string, string) {
 	return saved.GetString("contexts." + contextName + ".channel"), saved.GetString("contexts." + contextName + ".version")
 }
 
+func assertSavedChannel(t *testing.T, channel, version string) {
+	t.Helper()
+	savedChannel, savedVersion := savedContextChannel(t, "local")
+	assert.Equal(t, channel, savedChannel)
+	assert.Equal(t, version, savedVersion)
+}
+
 func TestSwitchChannelKeepsChannelWhenRestartDeclined(t *testing.T) {
 	// Confirm the switch, then decline deleting the running deployments.
-	listed := declineRestartOnCluster(t, "y\n")
+	listed := restartOnCluster(t, "y\n", "n\n")
 
 	err := switchCmd.RunE(switchCmd, []string{"edge"})
 
 	require.Error(t, err)
 	assert.Equal(t, ErrSwitchChannelResponseCode, meshkiterrors.GetCode(err))
 	require.True(t, listed.Load(), "the restart never checked whether Meshery is running")
-	channel, version := savedContextChannel(t, "local")
-	assert.Equal(t, "stable", channel)
-	assert.Equal(t, "latest", version)
+	assertSavedChannel(t, "stable", "latest")
+}
+
+func TestSwitchChannelKeepsChannelWhenRestartPromptGetsNoAnswer(t *testing.T) {
+	// echo y | mesheryctl system channel switch edge: stdin ends at the
+	// restart's prompt, so nothing is redeployed.
+	listed := restartOnCluster(t, "y\n", "")
+
+	err := switchCmd.RunE(switchCmd, []string{"edge"})
+
+	require.Error(t, err)
+	assert.Equal(t, utils.ErrReadInputCode, meshkiterrors.GetCode(err))
+	require.True(t, listed.Load(), "the restart never checked whether Meshery is running")
+	assertSavedChannel(t, "stable", "latest")
 }
 
 func TestRestartDeclinedIsNotAnError(t *testing.T) {
-	listed := declineRestartOnCluster(t, "")
+	listed := restartOnCluster(t, "", "n\n")
 
 	require.NoError(t, restartCmd.RunE(restartCmd, nil))
+	require.True(t, listed.Load(), "the restart never checked whether Meshery is running")
+}
+
+func TestRestartPromptWithoutAnswerKeepsItsError(t *testing.T) {
+	listed := restartOnCluster(t, "", "")
+
+	err := restartCmd.RunE(restartCmd, nil)
+
+	require.Error(t, err)
+	assert.Equal(t, utils.ErrReadInputCode, meshkiterrors.GetCode(err))
 	require.True(t, listed.Load(), "the restart never checked whether Meshery is running")
 }

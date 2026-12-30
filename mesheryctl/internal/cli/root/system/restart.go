@@ -88,14 +88,29 @@ mesheryctl system restart --skip-update
 		if errors.Is(err, errRestartDeclined) {
 			return nil
 		}
+		var unchanged *restartUnchangedError
+		if errors.As(err, &unchanged) {
+			return unchanged.err
+		}
 		return err
 	},
 }
 
-// errRestartDeclined is returned by restart when the user declines to delete
-// the running Meshery deployments. restartCmd treats it as a normal exit; a
-// command that changed the config before restarting uses it to undo that.
+// errRestartDeclined is the cause of a restartUnchangedError when the user
+// declines to delete the running Meshery deployments. restartCmd treats it as
+// a normal exit.
 var errRestartDeclined = errors.New("restart declined")
+
+// restartUnchangedError is returned by restart when it ends before stopping or
+// starting anything: it failed, or the user declined it. A command that changed
+// the config before restarting undoes that change on it.
+type restartUnchangedError struct {
+	err error
+}
+
+func (e *restartUnchangedError) Error() string { return e.err.Error() }
+
+func (e *restartUnchangedError) Unwrap() error { return e.err }
 
 // withRestartStartFlags scopes the restart flags to the nested start call so
 // they do not leak through the shared systemStart state.
@@ -111,71 +126,80 @@ func withRestartStartFlags(run func() error) error {
 }
 
 func restart() error {
+	running, platform, err := confirmRestart()
+	if err != nil {
+		return &restartUnchangedError{err: err}
+	}
+	if !running { // Meshery is not running
+		if err := start(); err != nil {
+			return ErrRestartMeshery(err)
+		}
+		return nil
+	}
+
+	silentFlagSet = utils.SilentFlag
+	if platform == platformKubernetes {
+		// skips asking for confirmation in the stop() function
+		utils.SilentFlag = true
+	}
+
+	utils.Log.Info("Restarting Meshery...")
+
+	if err := stop(); err != nil {
+		utils.SilentFlag = silentFlagSet
+		return ErrRestartMeshery(err)
+	}
+
+	// reset the silent flag to avoid overriding the flag for start command
+	utils.SilentFlag = silentFlagSet
+
+	if err := start(); err != nil {
+		return ErrRestartMeshery(err)
+	}
+	return nil
+}
+
+// confirmRestart reports whether Meshery is running and on which platform. On
+// Kubernetes it asks before the running deployments are deleted, and returns
+// errRestartDeclined if the user says no. It changes nothing.
+func confirmRestart() (bool, string, error) {
 	// Get viper instance used for context
 	mctlCfg, err := config.GetMesheryCtl(viper.GetViper())
 	if err != nil {
-		return err
+		return false, "", err
 	}
 	// get the platform, channel and the version of the current context
 	// if a temp context is set using the -c flag, use it as the current context
 	if tempContext != "" {
 		err = mctlCfg.SetCurrentContext(tempContext)
 		if err != nil {
-			return ErrSettingTemporaryContext(err)
+			return false, "", ErrSettingTemporaryContext(err)
 		}
 	}
 
 	currCtx, err := mctlCfg.GetCurrentContext()
 	if err != nil {
-		return ErrRetrievingCurrentContext(err)
+		return false, "", ErrRetrievingCurrentContext(err)
 	}
 
 	currPlatform := currCtx.GetPlatform()
 
 	running, err := utils.AreMesheryComponentsRunning(currPlatform)
 	if err != nil {
-		return ErrRestartMeshery(err)
+		return false, "", ErrRestartMeshery(err)
 	}
-	if !running { // Meshery is not running
-		if err := start(); err != nil {
-			return ErrRestartMeshery(err)
+	if running && currPlatform == platformKubernetes && !utils.SilentFlag {
+		// ask user for confirmation
+		userResponse, err := utils.AskForConfirmation("Meshery deployments will be deleted from your cluster. Are you sure you want to continue")
+		if err != nil {
+			return false, "", err
 		}
-	} else {
-		silentFlagSet = utils.SilentFlag
-		if currPlatform == platformKubernetes {
-			userResponse := false
-			if utils.SilentFlag {
-				userResponse = true
-			} else {
-				// ask user for confirmation
-				userResponse, err = utils.AskForConfirmation("Meshery deployments will be deleted from your cluster. Are you sure you want to continue")
-				if err != nil {
-					return err
-				}
-			}
-			if !userResponse {
-				utils.Log.Info("Restart aborted.")
-				return errRestartDeclined
-			}
-			// skips asking for confirmation in the stop() function
-			utils.SilentFlag = true
-		}
-
-		utils.Log.Info("Restarting Meshery...")
-
-		if err := stop(); err != nil {
-			utils.SilentFlag = silentFlagSet
-			return ErrRestartMeshery(err)
-		}
-
-		// reset the silent flag to avoid overriding the flag for start command
-		utils.SilentFlag = silentFlagSet
-
-		if err := start(); err != nil {
-			return ErrRestartMeshery(err)
+		if !userResponse {
+			utils.Log.Info("Restart aborted.")
+			return false, "", errRestartDeclined
 		}
 	}
-	return nil
+	return running, currPlatform, nil
 }
 
 func init() {

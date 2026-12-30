@@ -222,13 +222,17 @@ mesheryctl system channel switch [stable|stable-version|edge|edge-version]
 			return err
 		}
 		err = withRestartStartFlags(restart)
-		if errors.Is(err, errRestartDeclined) {
-			// The running deployment still uses the previous channel, so
-			// keep it in the config too.
+		var unchanged *restartUnchangedError
+		if errors.As(err, &unchanged) {
+			// Nothing was redeployed, so Meshery still runs the previous
+			// channel: keep it in the config too.
 			if err := restoreContext(focusedContext, previous); err != nil {
 				return ErrWriteConfig(err)
 			}
-			return ErrSwitchChannelResponse()
+			if errors.Is(err, errRestartDeclined) {
+				return ErrSwitchChannelResponse()
+			}
+			return unchanged.err
 		}
 		return err
 	},
