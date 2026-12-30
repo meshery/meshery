@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
 	"net/url"
 	"slices"
 	"strings"
@@ -132,6 +133,9 @@ type DryRunOptions struct {
 	RESTMapper         meta.RESTMapper
 	DeclaredNamespaces map[string]bool
 	DeclaredKinds      map[schema.GroupVersionKind]bool
+	// CreatableNamespaces remembers for one cluster whether deploy could create a missing namespace, so that a design
+	// with many components in it asks only once. Share one map between the components of a dry run. It may be nil.
+	CreatableNamespaces map[string]bool
 }
 
 // DryRunHelper performs server-side dry-run validation for a component definition against the client's cluster,
@@ -179,14 +183,31 @@ func dryRun(rClient rest.Interface, k8sResource map[string]interface{}, namespac
 		return st, success, reqErr
 	}
 
+	// For create dry-runs, account for namespaces that will exist by the time deploy creates the workload: the ones the
+	// design declares, and the ones deploy itself creates because they are missing.
+	createdOnDeploy := false
+	if !success && isMissingNamespaceError(reqErr, st, namespace) {
+		if opts.DeclaredNamespaces[namespace] {
+			createdOnDeploy = true
+		} else {
+			state, err := checkMissingNamespace(rClient, namespace, opts)
+			if err != nil {
+				return nil, false, err
+			}
+			createdOnDeploy = state == namespaceCreatable
+			if state == namespaceExists {
+				st, success, reqErr = executeDryRunRequest(rClient, k8sResource, namespace, false, opts.RESTMapper)
+			}
+		}
+	}
+
 	// Deploy updates an object that is already there, so a name conflict on the create means the update is what
 	// has to be checked.
 	if !success && isFallbackNameConflict(reqErr, st, k8sResource) {
 		return dryRunUpdate(rClient, k8sResource, namespace, opts.RESTMapper)
 	}
 
-	// For create dry-runs, account for in-design namespaces
-	if !success && opts.DeclaredNamespaces != nil && opts.DeclaredNamespaces[namespace] && isMissingNamespaceError(reqErr, st, namespace) {
+	if createdOnDeploy {
 		// Substitute "default" namespace on a copy of the unstructured object and re-run create dry-run
 		resourceCopy := deepCopyMap(k8sResource)
 		if resourceCopy == nil {
@@ -210,7 +231,7 @@ func dryRun(rClient rest.Interface, k8sResource map[string]interface{}, namespac
 			return k8sResource, true, nil
 		}
 		// With "default" missing too, the workload cannot be validated on this cluster. Its namespace is created
-		// by this design, so this is not a reason to fail the dry-run: pass it, returning the workload itself so
+		// on deploy, so this is not a reason to fail the dry-run: pass it, returning the workload itself so
 		// the component keeps its original configuration instead of a synthetic Status.
 		if isMissingNamespaceError(reqErrDef, stDef, "default") {
 			return k8sResource, true, nil
@@ -239,6 +260,64 @@ func isServedOnlyAfterDeploy(k8sResource map[string]interface{}, opts DryRunOpti
 	}
 	_, err := opts.RESTMapper.RESTMapping(gvk.GroupKind(), gvk.Version)
 	return meta.IsNoMatchError(err)
+}
+
+// namespaceState is what a dry-run create of a missing namespace says about it.
+type namespaceState int
+
+const (
+	namespaceRefused   namespaceState = iota // deploy could not create it
+	namespaceCreatable                       // deploy creates it
+	namespaceExists                          // somebody created it in the meantime
+)
+
+// checkMissingNamespace reports whether deploy would create the missing namespace. Deploy (meshkit's ApplyManifest)
+// creates the namespace of every namespaced resource it applies, unless the credentials do not allow it. A dry-run
+// create of the namespace gives the cluster's own answer for these credentials, and rejects an invalid name too.
+// An error means the cluster gave no clear answer, for example because of a timeout; it is not remembered.
+func checkMissingNamespace(rClient rest.Interface, namespace string, opts DryRunOptions) (namespaceState, error) {
+	if creatable, known := opts.CreatableNamespaces[namespace]; known {
+		if creatable {
+			return namespaceCreatable, nil
+		}
+		return namespaceRefused, nil
+	}
+
+	st, created, err := executeDryRunRequest(rClient, map[string]interface{}{
+		"apiVersion": "v1",
+		"kind":       "Namespace",
+		"metadata":   map[string]interface{}{"name": namespace},
+	}, "", false, opts.RESTMapper)
+	if !created || err != nil {
+		if reason, _ := st["reason"].(string); reason == string(metav1.StatusReasonAlreadyExists) {
+			return namespaceExists, nil
+		}
+		if !isRefusal(st) {
+			// The Status has the cluster's own message, which the client's error leaves out for a 5xx.
+			if message, _ := st["message"].(string); message != "" {
+				err = errors.New(message)
+			}
+			if err == nil {
+				err = errors.New("the cluster did not create it and gave no reason")
+			}
+			return namespaceRefused, ErrDryRun(fmt.Errorf("namespace %q does not exist, and checking whether deploy can create it failed: %w", namespace, err), "")
+		}
+	}
+	if opts.CreatableNamespaces != nil {
+		opts.CreatableNamespaces[namespace] = created
+	}
+	if created {
+		return namespaceCreatable, nil
+	}
+	return namespaceRefused, nil
+}
+
+// isRefusal reports whether the Status is the cluster's final no (a 4xx such as Forbidden or Invalid), and not a
+// failure that can pass, such as a timeout, too many requests or a server error.
+func isRefusal(st map[string]interface{}) bool {
+	code, _ := st["code"].(float64)
+	return code >= http.StatusBadRequest && code < http.StatusInternalServerError &&
+		code != http.StatusRequestTimeout && code != http.StatusTooManyRequests
 }
 
 // dryRunUpdate dry-runs replacing the live object with k8sResource, which is what deploy does when the object
@@ -529,16 +608,16 @@ func isFallbackNameConflict(err error, st map[string]interface{}, k8sResource ma
 }
 
 // annotateFallbackForbidden prefixes the message of a Forbidden Status returned by the retry in "default" with
-// the declared namespace and the retry, since the rejection happened in "default", a namespace the user never
-// declared. Reason and code are left untouched, so callers still see a Forbidden.
-func annotateFallbackForbidden(st map[string]interface{}, declaredNamespace string) {
+// the missing namespace and the retry, since the rejection happened in "default", a namespace the user never
+// asked for. Reason and code are left untouched, so callers still see a Forbidden.
+func annotateFallbackForbidden(st map[string]interface{}, missingNamespace string) {
 	if reason, _ := st["reason"].(string); reason != string(metav1.StatusReasonForbidden) {
 		return
 	}
 	message, _ := st["message"].(string)
 	st["message"] = fmt.Sprintf(
-		"namespace %q declared by this design does not exist on the cluster, so the dry-run was retried and rejected in namespace \"default\": %s",
-		declaredNamespace, message,
+		"namespace %q does not exist on the cluster and is created on deploy, so the dry-run was retried and rejected in namespace \"default\": %s",
+		missingNamespace, message,
 	)
 }
 
