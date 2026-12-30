@@ -183,7 +183,7 @@ func followFormRedirect(req *http.Request, via []*http.Request) error {
 	fromPort, fromDefault := redirectPort(previous)
 	toPort, toDefault := redirectPort(req.URL)
 	if fromErr != nil || toErr != nil || toHost == "" || fromHost != toHost ||
-		(fromPort != toPort && !(upgrade && fromPort == fromDefault && toPort == toDefault)) {
+		(fromPort != toPort && (!upgrade || fromPort != fromDefault || toPort != toDefault)) {
 		return http.ErrUseLastResponse
 	}
 	if authorization := via[0].Header.Get("Authorization"); authorization != "" {
