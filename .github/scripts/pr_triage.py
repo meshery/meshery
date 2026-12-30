@@ -130,7 +130,7 @@ def waiting_since(pr):
 
 
 def last_activity(pr):
-    """When a person last did something. Bots, this one included, do not count."""
+    """When a person last interacted, or any commit was last recorded."""
     times = [pr["createdAt"]]
     times += [c["commit"]["committedDate"] for c in pr["commits"]["nodes"]]
     times += [entry["createdAt"] for name in HISTORIES for entry in people(pr, name)]

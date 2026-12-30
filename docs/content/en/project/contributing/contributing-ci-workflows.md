@@ -140,6 +140,6 @@ Many workflows under `.github/workflows/` are not part of a pull request's feedb
 
 ### Pull request triage
 
-[`pr-triage.yml`](https://github.com/meshery/meshery/blob/master/.github/workflows/pr-triage.yml) runs daily and lists open pull requests that need attention: `pr/needs-triage` for 7 days or more without a reviewer or an assignee, and `pr/stale` for 30 days or more without activity from a person. Drafts, pull requests opened by bots, and pull requests labeled `pr/hold` or `pr/do-not-merge` are left alone, and nothing is ever closed.
+[`pr-triage.yml`](https://github.com/meshery/meshery/blob/master/.github/workflows/pr-triage.yml) runs daily and lists open pull requests that need attention: `pr/needs-triage` for 7 days or more without a reviewer or an assignee, and `pr/stale` for 30 days or more without a person commenting, reviewing, pushing a commit, or reopening the pull request. Commit timestamps count even when a bot authored the commit. Drafts, pull requests opened by bots, and pull requests labeled `pr/hold` or `pr/do-not-merge` are left alone, and nothing is ever closed.
 
-By default it only writes a report to the job summary. Maintainers turn on labels, or labels and reminder comments, by setting the repository variable `PR_TRIAGE_MODE` to `label` or `comment`. A label is removed on the next run once it no longer applies.
+By default it only writes a report to the job summary. Maintainers turn on labels, or labels and reminder comments, for scheduled runs by setting the repository variable `PR_TRIAGE_MODE` to `label` or `comment`; manual runs always report only. A label is removed on the next run once it no longer applies.
