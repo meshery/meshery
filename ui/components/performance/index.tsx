@@ -217,6 +217,7 @@ const MesheryPerformanceComponent_ = (props) => {
   };
 
   const handleAbort = () => {
+    additionalOptionsEditVersionRef.current += 1;
     setTError('');
     setProfileName('');
     setLoadGenerator('');
