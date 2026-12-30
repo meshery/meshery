@@ -37,6 +37,8 @@ describe('humanizeFieldName', () => {
     expect(humanizeFieldName('connectionID')).toBe('Connection ID');
     expect(humanizeFieldName('k8sContextID')).toBe('K8s Context ID');
     expect(humanizeFieldName('APIStatus')).toBe('API Status');
+    expect(humanizeFieldName('connectionIDValue')).toBe('Connection ID Value');
+    expect(humanizeFieldName('ID')).toBe('ID');
     expect(humanizeFieldName('k8sContextName')).toBe('K8s Context Name');
     expect(humanizeFieldName('foo')).toBe('Foo');
   });
