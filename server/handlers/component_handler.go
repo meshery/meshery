@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -1975,21 +1976,35 @@ func (h *Handler) DeleteModel(rw http.ResponseWriter, r *http.Request, _ *models
 			return err
 		}
 
-		// A connection definition has no model_id, only a reference to its model.
-		// Match the name, model version and registrant kind, the values a model's
-		// identity is built from (core.ModelIdentityID in meshery/schemas).
-		connectionDefinitions := func() *gorm.DB {
-			return tx.Model(&connectionv1beta3.ConnectionDefinition{}).Where(
-				"model_reference->>'name' = ? AND model_reference->'model'->>'version' = ? AND model_reference->'registrant'->>'kind' = ?",
-				modelDef.Name, modelDef.Model.Version, modelDef.Registrant.Kind)
-		}
-
-		// Delete registry entries for connection definitions belonging to this model
-		if err := tx.Where("entity IN (?) AND type = ?",
-			connectionDefinitions().Select("id"),
-			entity.ConnectionDefinition,
-		).Delete(&registry.Registry{}).Error; err != nil {
+		// Several hosts can register the same model, and its connection definitions
+		// belong to all of those copies, so they go only with the last one.
+		var sameName []_model.ModelDefinition
+		if err := tx.Preload("Registrant").Where("name = ? AND id <> ?", modelDef.Name, modelUUID).Find(&sameName).Error; err != nil {
 			return err
+		}
+		hasOtherCopy := slices.ContainsFunc(sameName, func(m _model.ModelDefinition) bool {
+			return m.Model.Version == modelDef.Model.Version && m.Registrant.Kind == modelDef.Registrant.Kind
+		})
+		if !hasOtherCopy {
+			// A connection definition has no model_id, only a reference to its model.
+			// Match the name, model version and registrant kind, the values a model's
+			// identity is built from (core.ModelIdentityID in meshery/schemas).
+			connectionDefinitions := func() *gorm.DB {
+				return tx.Model(&connectionv1beta3.ConnectionDefinition{}).Where(
+					"model_reference->>'name' = ? AND model_reference->'model'->>'version' = ? AND model_reference->'registrant'->>'kind' = ?",
+					modelDef.Name, modelDef.Model.Version, modelDef.Registrant.Kind)
+			}
+
+			// Delete the connection definitions, registry entries first
+			if err := tx.Where("entity IN (?) AND type = ?",
+				connectionDefinitions().Select("id"),
+				entity.ConnectionDefinition,
+			).Delete(&registry.Registry{}).Error; err != nil {
+				return err
+			}
+			if err := connectionDefinitions().Delete(&connectionv1beta3.ConnectionDefinition{}).Error; err != nil {
+				return err
+			}
 		}
 
 		// Delete the model's own registry entry
@@ -1997,7 +2012,7 @@ func (h *Handler) DeleteModel(rw http.ResponseWriter, r *http.Request, _ *models
 			return err
 		}
 
-		// Delete components, relationships, policies, and connection definitions
+		// Delete components, relationships, and policies
 		if err := tx.Where("model_id = ?", modelUUID).Delete(&component.ComponentDefinition{}).Error; err != nil {
 			return err
 		}
@@ -2005,9 +2020,6 @@ func (h *Handler) DeleteModel(rw http.ResponseWriter, r *http.Request, _ *models
 			return err
 		}
 		if err := tx.Where("modelID = ?", modelUUID).Delete(&_models.PolicyDefinition{}).Error; err != nil {
-			return err
-		}
-		if err := connectionDefinitions().Delete(&connectionv1beta3.ConnectionDefinition{}).Error; err != nil {
 			return err
 		}
 

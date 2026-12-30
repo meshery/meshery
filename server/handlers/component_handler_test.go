@@ -1052,6 +1052,67 @@ func TestDeleteModel_ConnectionDefinitions(t *testing.T) {
 	}
 }
 
+// TestDeleteModel_ConnectionDefinitionsSharedByHosts verifies that connection
+// definitions survive until the last copy of their model is deleted, when two
+// hosts of the same kind have each registered that model.
+func TestDeleteModel_ConnectionDefinitionsSharedByHosts(t *testing.T) {
+	const name, version, registrantKind = "test-model", "v1.0.0", "github"
+
+	rm, db := newTestRegistryDB(t)
+	h := &Handler{log: newTestLogger(t), dbHandler: db}
+
+	register := func(host connv1beta3.Connection) uuid.UUID {
+		t.Helper()
+		modelDef := model.ModelDefinition{
+			Name:       name,
+			Model:      model.Model{Version: version},
+			Registrant: connection.Connection{Kind: registrantKind},
+		}
+		_, _, err := rm.RegisterEntity(host, &modelDef)
+		require.NoError(t, err)
+		return modelDef.ID
+	}
+	first := register(connv1beta3.Connection{Kind: registrantKind})
+	second := register(connv1beta3.Connection{Kind: registrantKind, Name: "Test Host"})
+	require.NotEqual(t, first, second)
+
+	def := connv1beta3.ConnectionDefinition{
+		Name: "Test Connection",
+		Kind: "test-connection",
+		ModelReference: &model.ModelReference{
+			Name:       name,
+			Model:      model.Model{Version: version},
+			Registrant: model.RegistrantReference{Kind: registrantKind},
+		},
+	}
+	_, _, err := rm.RegisterEntity(connv1beta3.Connection{Kind: registrantKind}, &def)
+	require.NoError(t, err)
+
+	steps := []struct {
+		name     string
+		modelID  uuid.UUID
+		wantLeft int64
+	}{
+		{"first copy", first, 1},
+		{"last copy", second, 0},
+	}
+	for _, step := range steps {
+		req := httptest.NewRequest(http.MethodDelete, "/api/registry/models/"+step.modelID.String(), nil)
+		req = mux.SetURLVars(req, map[string]string{"id": step.modelID.String()})
+		rw := httptest.NewRecorder()
+		h.DeleteModel(rw, req, nil, nil, nil)
+		require.Equal(t, http.StatusNoContent, rw.Code, step.name)
+
+		var models, definitions, registryRows int64
+		require.NoError(t, db.Model(&model.ModelDefinition{}).Where("id = ?", step.modelID).Count(&models).Error)
+		require.NoError(t, db.Model(&connv1beta3.ConnectionDefinition{}).Where("id = ?", def.ID).Count(&definitions).Error)
+		require.NoError(t, db.Model(&registry.Registry{}).Where("entity = ? AND type = ?", def.ID, entity.ConnectionDefinition).Count(&registryRows).Error)
+		assert.Zero(t, models, "%s: model", step.name)
+		assert.Equal(t, step.wantLeft, definitions, "%s: connection definition", step.name)
+		assert.Equal(t, step.wantLeft, registryRows, "%s: registry row", step.name)
+	}
+}
+
 func TestParseOptionalBoolQueryParam(t *testing.T) {
 	tests := []struct {
 		name    string
