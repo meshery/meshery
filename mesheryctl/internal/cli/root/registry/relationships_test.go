@@ -518,7 +518,14 @@ func TestCarryForwardRelationshipsWithUnversionedDirectory(t *testing.T) {
 			existing:    map[string][]string{f5Directory: {"a.json", "b.json"}, "v2.20.4": {"c.json"}},
 			newVersion:  "v2.20.5",
 			wantCarried: []string{"c.json"},
-			wantWarning: []string{f5Directory, "was not given the 2 relationships"},
+			wantWarning: []string{f5Directory, "was not given 2 of the 2 relationships"},
+		},
+		{
+			name:        "only relationships missing from the new version are counted",
+			existing:    map[string][]string{f5Directory: {"a.json", "b.json"}, "v2.20.4": {"b.json"}},
+			newVersion:  "v2.20.5",
+			wantCarried: []string{"b.json"},
+			wantWarning: []string{f5Directory, "was not given 1 of the 2 relationships"},
 		},
 		{
 			name:        "versions in file names are versions",
@@ -582,6 +589,49 @@ func TestCarryForwardRelationshipsWithUnversionedDirectory(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// Relationships inherited through an intermediate version are not missing, so
+// the old directory is only stale for every version after the first.
+func TestCarryForwardRelationshipsThroughIntermediateVersion(t *testing.T) {
+	const f5Directory = "f5-bigip-ctlr-customresourcedefinitions.yml"
+
+	previousLog := utils.Log
+	t.Cleanup(func() { utils.Log = previousLog })
+	logs := utils.SetupMeshkitLoggerTesting(t, false)
+
+	modelsPath := t.TempDir()
+	modelPath := filepath.Join(modelsPath, "f5-networks")
+	names := []string{"a.json", "b.json"}
+	writeRelationships(t, modelPath, f5Directory, names...)
+
+	for _, newVersion := range []string{"v2.20.5", "v2.20.6"} {
+		logs.Reset()
+		before, err := snapshotModelVersions(modelsPath)
+		if err != nil {
+			t.Fatalf("snapshot model versions: %v", err)
+		}
+		if err := os.MkdirAll(filepath.Join(modelPath, newVersion, defVersion, "components"), 0755); err != nil {
+			t.Fatal(err)
+		}
+		if err := carryForwardRelationships(modelsPath, before); err != nil {
+			t.Fatalf("carry forward relationships to %s: %v", newVersion, err)
+		}
+
+		for _, name := range names {
+			if _, err := os.Stat(filepath.Join(modelPath, newVersion, defVersion, "relationships", name)); err != nil {
+				t.Errorf("%s does not hold %s: %v", newVersion, name, err)
+			}
+		}
+		for _, want := range []string{newVersion, f5Directory, "stale"} {
+			if !strings.Contains(logs.String(), want) {
+				t.Errorf("warning for %s %q does not contain %q", newVersion, logs, want)
+			}
+		}
+		if strings.Contains(logs.String(), "was not given") {
+			t.Errorf("%s holds every relationship but was reported as missing some: %s", newVersion, logs)
+		}
 	}
 }
 

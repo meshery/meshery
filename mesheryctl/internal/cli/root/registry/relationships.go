@@ -205,12 +205,13 @@ func modelVersionsOldestFirst(modelPath string) ([]string, error) {
 
 // warnUnversionedDirectories names the directories of a model that carry no
 // version once newVersion exists beside them. Nothing replaces or removes such a
-// directory, and relationships in one that is not previousVersion are not
-// carried forward, so both cases need someone to look at them.
+// directory, and it can hold relationships that newVersion did not inherit, so
+// both cases need someone to look at them.
 func warnUnversionedDirectories(modelPath, modelName, previousVersion, newVersion string, versions []string) error {
 	if utils.Log == nil {
 		return nil
 	}
+	newRelationships := filepath.Join(modelPath, newVersion, defVersion, "relationships")
 	for _, version := range versions {
 		if version == newVersion || hasVersion(version) {
 			continue
@@ -220,8 +221,16 @@ func warnUnversionedDirectories(modelPath, modelName, previousVersion, newVersio
 			if err != nil && !errors.Is(err, os.ErrNotExist) {
 				return fmt.Errorf("read relationships for %s %s: %w", modelName, version, err)
 			}
-			if len(files) > 0 {
-				utils.Log.Warnf("%s %s was not given the %d relationships in %q, which is not named after a version: copy the ones it needs, then remove that directory", modelName, newVersion, len(files), filepath.Join(modelPath, version))
+			missing := 0
+			for _, file := range files {
+				if _, err := os.Stat(filepath.Join(newRelationships, file.Name())); errors.Is(err, os.ErrNotExist) {
+					missing++
+				} else if err != nil {
+					return fmt.Errorf("check relationship %s for new %s %s: %w", file.Name(), modelName, newVersion, err)
+				}
+			}
+			if missing > 0 {
+				utils.Log.Warnf("%s %s was not given %d of the %d relationships in %q, which is not named after a version: copy the ones it needs, then remove that directory", modelName, newVersion, missing, len(files), filepath.Join(modelPath, version))
 				continue
 			}
 		}
