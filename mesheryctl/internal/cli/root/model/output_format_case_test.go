@@ -139,3 +139,15 @@ func TestModelInitOutputFormatIsCaseInsensitive(t *testing.T) {
 		}
 	}
 }
+
+func TestGetTemplateInOutputFormatReportsUnsupportedFormat(t *testing.T) {
+	for _, unsupported := range []string{"csv", "xml"} {
+		_, err := getTemplateInOutputFormat("unused-template", unsupported)
+		if err == nil {
+			t.Fatalf("unsupported format %q should return an error", unsupported)
+		}
+		if !strings.Contains(err.Error(), "unsupported output format: "+unsupported) {
+			t.Fatalf("unsupported format %q should appear in fallback error, got %v", unsupported, err)
+		}
+	}
+}
