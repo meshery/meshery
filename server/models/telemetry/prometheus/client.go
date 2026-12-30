@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/url"
 	"strings"
@@ -116,14 +117,20 @@ func (c *Client) do(ctx context.Context, method, path string, query url.Values) 
 		return nil, fmt.Errorf("prometheus: empty base URL")
 	}
 	u := c.baseURL + path
-	if len(query) > 0 {
+	var form io.Reader
+	if method == http.MethodPost {
+		form = strings.NewReader(query.Encode())
+	} else if len(query) > 0 {
 		u += "?" + query.Encode()
 	}
-	req, err := http.NewRequestWithContext(ctx, method, u, nil)
+	req, err := http.NewRequestWithContext(ctx, method, u, form)
 	if err != nil {
 		return nil, fmt.Errorf("prometheus: build request: %w", err)
 	}
 	req.Header.Set("Accept", "application/json")
+	if form != nil {
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	}
 	if c.authHeader != "" {
 		req.Header.Set("Authorization", c.authHeader)
 	}
@@ -195,7 +202,17 @@ func (c *Client) QueryRange(ctx context.Context, query, start, end, step string)
 		"end":   {end},
 		"step":  {step},
 	}
-	return c.do(ctx, http.MethodGet, "/api/v1/query_range", params)
+	const path = "/api/v1/query_range"
+	// Both attempts share one outbound query deadline.
+	ctx, cancel := context.WithTimeout(ctx, defaultTimeout)
+	defer cancel()
+	body, err := c.do(ctx, http.MethodGet, path, params)
+	// A proxy can reject the URI before Prometheus sees the query. Its range
+	// endpoint accepts the same parameters in a form body.
+	if StatusCode(err) == http.StatusRequestURITooLong {
+		return c.do(ctx, http.MethodPost, path, params)
+	}
+	return body, err
 }
 
 // Query runs an instant Prometheus query and returns the raw response body

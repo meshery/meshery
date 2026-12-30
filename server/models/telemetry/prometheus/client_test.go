@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 )
 
@@ -399,6 +400,51 @@ func TestQueryRangeBatch(t *testing.T) {
 	}
 	if r := byID["2"]; r.Err == nil {
 		t.Errorf("2 expected a per-result error, got nil (body=%s)", r.Body)
+	}
+}
+
+// An upstream proxy may reject the request line before Prometheus sees a valid query.
+func TestQueryRangeBatchLongQuery(t *testing.T) {
+	const promResp = `{"status":"success","data":{"resultType":"matrix","result":[]}}`
+	longQuery := `up{instance=~"` + strings.Repeat("node-0000|", 900) + `node-0899",job="a+b&c"}`
+	var shortGET, rejectedGET, longPOST atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if len(r.RequestURI) > 8190 {
+			rejectedGET.Add(1)
+			w.WriteHeader(http.StatusRequestURITooLong)
+			return
+		}
+		if r.URL.Path != "/prometheus/api/v1/query_range" || r.Header.Get("Authorization") != "Bearer test-token" {
+			t.Errorf("unexpected upstream path or authorization")
+		}
+		switch r.Method {
+		case http.MethodGet:
+			shortGET.Add(1)
+			if got := r.URL.Query().Get("query"); got != "up" {
+				t.Errorf("unexpected short query %q", got)
+			}
+		case http.MethodPost:
+			longPOST.Add(1)
+			if r.URL.RawQuery != "" || r.PostFormValue("query") != longQuery ||
+				r.PostFormValue("start") != "0" || r.PostFormValue("end") != "1" || r.PostFormValue("step") != "1" {
+				t.Error("range parameters did not survive the form POST")
+			}
+		default:
+			t.Errorf("unexpected upstream method %s", r.Method)
+		}
+		_, _ = w.Write([]byte(promResp))
+	}))
+	defer srv.Close()
+
+	client := New(srv.URL+"/prometheus", "test-token", nil)
+	queries := []BatchQuery{{ID: "short", Query: "up"}, {ID: "long", Query: longQuery}}
+	for i, result := range client.QueryRangeBatch(context.Background(), "0", "1", "1", queries) {
+		if result.ID != queries[i].ID || result.Err != nil || string(result.Body) != promResp {
+			t.Errorf("batch item %d: got id=%q err=%v body=%s", i, result.ID, result.Err, result.Body)
+		}
+	}
+	if shortGET.Load() != 1 || rejectedGET.Load() != 1 || longPOST.Load() != 1 {
+		t.Errorf("upstream requests: short GET=%d, oversized GET=%d, form POST=%d", shortGET.Load(), rejectedGET.Load(), longPOST.Load())
 	}
 }
 
