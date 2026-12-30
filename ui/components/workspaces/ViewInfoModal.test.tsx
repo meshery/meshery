@@ -309,6 +309,33 @@ describe('ViewInfoModal_', () => {
     expect(screen.getByTestId('copy-button')).toBeDisabled();
   });
 
+  it('copies the view link inside the modal when the Clipboard API is unavailable', async () => {
+    const user = userEvent.setup();
+    const originalExecCommand = document.execCommand;
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: undefined });
+    let copiedText: string | undefined;
+    document.execCommand = vi.fn((command: string) => {
+      const field = screen
+        .getByTestId('copy-button')
+        .parentElement?.querySelector('textarea[readonly]');
+      if (command !== 'copy' || !(field instanceof HTMLTextAreaElement)) return false;
+      copiedText = field.value.slice(field.selectionStart, field.selectionEnd);
+      return true;
+    });
+
+    try {
+      render(<ViewInfoModal_ {...baseProps} />);
+      await user.click(screen.getByTestId('copy-button'));
+      expect(copiedText).toBe('/views/v1');
+      expect(notify).toHaveBeenCalledWith({
+        message: 'Link copied to clipboard',
+        event_type: 'info',
+      });
+    } finally {
+      document.execCommand = originalExecCommand;
+    }
+  });
+
   it('copies the link to the clipboard when copy is clicked', async () => {
     const user = userEvent.setup();
     const writeText = vi.fn();
