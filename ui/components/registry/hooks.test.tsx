@@ -1,6 +1,6 @@
 import React from 'react';
 import { render, renderHook, act } from '@testing-library/react';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const routerState = {
   query: {} as Record<string, any>,
@@ -404,7 +404,7 @@ describe('useInfiniteScrollRef', () => {
     vi.useFakeTimers();
   });
 
-  afterEach?.(() => {
+  afterEach(() => {
     vi.useRealTimers();
   });
 
