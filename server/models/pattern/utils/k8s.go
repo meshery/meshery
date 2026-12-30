@@ -136,6 +136,9 @@ func CreateK8sResource(
 					log.Error(err)
 					return err
 				}
+
+				// Force recreate succeeded - return success instead of falling through to error
+				return nil
 			}
 
 			err = models.ErrCreateResourceEntry(fmt.Errorf("failed to create resource: %s - resource already exists and is not maintained by \"meshery\"", obj.GetName()))

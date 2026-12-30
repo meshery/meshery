@@ -102,9 +102,9 @@ jobs:
           Disallow: /
           ROBOTS
 
-      - name: Test the built search page
+      - name: Test the built search page and REST filter status
         if: github.event.action != 'closed'
-        run: node --test docs/tests/search-page.test.js
+        run: node --test docs/tests/search-page.test.js docs/tests/rest-api-filter-status.test.js
 
       - name: Test keyboard navigation in the built docs
         if: github.event.action != 'closed'

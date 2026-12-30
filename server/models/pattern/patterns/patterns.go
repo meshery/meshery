@@ -46,6 +46,14 @@ type DeploymentMessagePerContext struct {
 }
 
 func Process(ctx context.Context, kconfigs []string, componets []component.ComponentDefinition, isDel bool, patternName string, ec *models.Broadcast, userID string, provider models.Provider, connection connection.Connection, skipCrdAndOperator, upgradeExistingRelease bool) ([]DeploymentMessagePerContext, error) {
+	return ProcessWithOptions(ctx, kconfigs, componets, isDel, patternName, ec, userID, provider, connection, skipCrdAndOperator, upgradeExistingRelease, k8s.DeployOptions{})
+}
+
+// ProcessWithOptions is Process with deploy options. WaitForReady is opt-in
+// and off by default; when set, a component that does not become ready (or
+// is not gone on undeploy) is reported unsuccessful, so the provision stage
+// withholds the components that depend on it.
+func ProcessWithOptions(ctx context.Context, kconfigs []string, componets []component.ComponentDefinition, isDel bool, patternName string, ec *models.Broadcast, userID string, provider models.Provider, connection connection.Connection, skipCrdAndOperator, upgradeExistingRelease bool, deployOpts k8s.DeployOptions) ([]DeploymentMessagePerContext, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -142,7 +150,7 @@ func Process(ctx context.Context, kconfigs []string, componets []component.Compo
 					Message:    fmt.Sprintf("%sed %s/%s", action, patternName, comp.DisplayName),
 				}
 
-				if err := k8s.Deploy(ctx, kcli, comp, isDel); err != nil {
+				if err := k8s.DeployWithOptions(ctx, kcli, comp, isDel, deployOpts); err != nil {
 					_msg.Message = fmt.Sprintf("Error %sing %s/%s", action, patternName, comp.DisplayName)
 					_msg.Error = err
 					_msg.Success = false

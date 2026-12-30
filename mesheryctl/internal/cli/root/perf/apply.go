@@ -128,7 +128,7 @@ func consolidateExistingProfileConfig(profile *perfprofile.PerformanceProfile, h
 		testURL = firstString(profile.Endpoints)
 	}
 
-	// reset profile name without %20
+	// use the matched profile's name
 	// pull test configuration from the profile only if a test configuration is not provided and flag is not set
 	if !hasSMPFile {
 		profileName = profile.Name
@@ -274,6 +274,12 @@ mesheryctl perf apply meshery-profile-new --url "https://google.com" --header "A
 			}
 		}
 
+		// Reject bad counts before contacting the server or prompting the user.
+		flagParams := currentFlagParams()
+		if err := flagParams.validateCounts(); err != nil {
+			return err
+		}
+
 		// Validate SMP configuration file early if provided
 		if filePath != "" {
 			if _, err := parseSMPConfigFile(filePath); err != nil {
@@ -292,11 +298,10 @@ mesheryctl perf apply meshery-profile-new --url "https://google.com" --header "A
 		}
 
 		profileName = strings.Join(args, " ")
-		searchTerm := strings.ReplaceAll(profileName, " ", "%20")
 
 		// Check if the profile name is valid, if not prompt the user to create a new one
 		utils.Log.Debug("Fetching performance profile")
-		profiles, err := fetchAllPerformanceProfiles(mctlCfg.GetBaseMesheryURL(), searchTerm)
+		profiles, err := fetchAllPerformanceProfiles(mctlCfg.GetBaseMesheryURL(), profileName)
 		if err != nil {
 			return err
 		}
@@ -582,8 +587,14 @@ func createPerformanceProfile(mctlCfg *config.MesheryCtlConfig) (string, string,
 	}
 	params.ApplyToGlobals()
 
-	convReq, _ := strconv.Atoi(concurrentRequests)
-	convQPS, _ := strconv.Atoi(qps)
+	convReq, err := strconv.Atoi(concurrentRequests)
+	if err != nil {
+		return "", "", ErrConvertConcurrentRequest()
+	}
+	convQPS, err := strconv.Atoi(qps)
+	if err != nil {
+		return "", "", ErrConvertQPS()
+	}
 
 	values := map[string]interface{}{
 		"concurrentRequest": convReq,
@@ -799,15 +810,8 @@ func (p *PerformanceTestParams) Validate() error {
 			return err
 		}
 	}
-	if p.QPS != "" {
-		if n, err := strconv.Atoi(p.QPS); err != nil || n < 0 {
-			return ErrConvertQPS()
-		}
-	}
-	if p.ConcurrentRequests != "" {
-		if n, err := strconv.Atoi(p.ConcurrentRequests); err != nil || n < 0 {
-			return ErrConvertConcurrentRequest()
-		}
+	if err := p.validateCounts(); err != nil {
+		return err
 	}
 	if p.Body != "" && !p.bodyLiteral {
 		if _, err := os.Stat(p.Body); err == nil {
@@ -818,6 +822,21 @@ func (p *PerformanceTestParams) Validate() error {
 			}
 			p.Body = string(bodyFile)
 			p.bodyLiteral = true
+		}
+	}
+	return nil
+}
+
+// validateCounts checks that QPS and ConcurrentRequests, when set, are integers of 0 or more.
+func (p *PerformanceTestParams) validateCounts() error {
+	if p.QPS != "" {
+		if n, err := strconv.Atoi(p.QPS); err != nil || n < 0 {
+			return ErrConvertQPS()
+		}
+	}
+	if p.ConcurrentRequests != "" {
+		if n, err := strconv.Atoi(p.ConcurrentRequests); err != nil || n < 0 {
+			return ErrConvertConcurrentRequest()
 		}
 	}
 	return nil

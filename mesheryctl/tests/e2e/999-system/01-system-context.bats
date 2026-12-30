@@ -10,6 +10,21 @@ setup() {
    CONTEXT_NAME_2="example-context2"
 }
 
+temp_config() {
+   config="$BATS_TEST_TMPDIR/config.yaml"
+   cat > "$config" <<'CONFIG'
+contexts:
+  local:
+    endpoint: http://localhost:9081
+    token: default
+    platform: docker
+current-context: local
+tokens:
+  - name: default
+    location: auth.json
+CONFIG
+}
+
 @test "given a valid context-name is provided as an argument when running mesheryctl system context create then the context is created" {
    run $MESHERYCTL_BIN system context create "$CONTEXT_NAME"
 
@@ -51,13 +66,13 @@ setup() {
 }
 
 @test "given all requirements met with --set flag when running mesheryctl system context create context-name --url valid-url --set then the new context is created and set it as current context" {
-   skip "Temporarily skipping"
-   run $MESHERYCTL_BIN system context create "$CONTEXT_NAME_2" --url "$CONTEXT_URL" --set
+   temp_config
+   run $MESHERYCTL_BIN --config "$config" system context create "$CONTEXT_NAME_2" --url "$CONTEXT_URL" --set
 
    assert_success
    assert_output --partial "Added"
 
-   run $MESHERYCTL_BIN system context view
+   run $MESHERYCTL_BIN --config "$config" system context view
    assert_success
    assert_line --regexp "Current Context:[[:space:]]+$CONTEXT_NAME_2"
 }
@@ -118,13 +133,15 @@ setup() {
 }
 
 @test "given a valid context-name provided when running mesheryctl system context switch context-name then the current context is switched to specified context" {
-   skip "Temporarily skipping"
-   run $MESHERYCTL_BIN system context switch "$CONTEXT_NAME_2"
+   temp_config
+   run $MESHERYCTL_BIN --config "$config" system context create "$CONTEXT_NAME_2" --url "$CONTEXT_URL"
+   assert_success
 
+   run $MESHERYCTL_BIN --config "$config" system context switch "$CONTEXT_NAME_2"
    assert_success
    assert_output --partial "switched to context"
 
-   run $MESHERYCTL_BIN system context view
+   run $MESHERYCTL_BIN --config "$config" system context view
    assert_success
    assert_line --regexp "Current Context:[[:space:]]+$CONTEXT_NAME_2"
 }

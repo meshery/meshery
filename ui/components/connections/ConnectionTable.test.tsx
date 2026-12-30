@@ -1,5 +1,5 @@
 import React from 'react';
-import { render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import ConnectionTable from './ConnectionTable';
@@ -72,6 +72,7 @@ vi.mock('@sistent/sistent', () => ({
   Box: ({ children }) => <div>{children}</div>,
   SyncAltIcon: () => <svg data-testid="sync-alt-icon" />,
   SettingsIcon: () => <svg data-testid="settings-icon" />,
+  CopyLinkIcon: () => <svg data-testid="copy-link-icon" />,
   MoreVertIcon: () => <svg data-testid="more-vert-icon" />,
   InfoOutlinedIcon: () => <svg data-testid="info-outlined-icon" />,
   IconButton: ({ children, onClick, ...props }) => (
@@ -849,6 +850,50 @@ describe('ConnectionTable', () => {
 
     // Sanity check that the linter isn't optimizing the spy away.
     expect(setRowsExpandedSpy).not.toHaveBeenCalled();
+  });
+
+  it('copies the link of the connection whose menu was opened, even if the rows change', async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    const originalClipboard = Object.getOwnPropertyDescriptor(navigator, 'clipboard');
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
+    try {
+      const { rerender } = render(<ConnectionTable />);
+      await waitFor(() => expect(dataTableProps).toBeDefined());
+
+      // Open the menu on the second row, connection-2.
+      const actionsColumn = dataTableProps.tableCols.find((col) => col.name === 'Actions');
+      const rowData = dataTableProps.tableCols.map((col) =>
+        col.name === 'kind' ? 'kubernetes' : undefined,
+      );
+      const cell = render(
+        <>{actionsColumn.options.customBodyRender(undefined, { rowIndex: 1, rowData })}</>,
+      );
+      fireEvent.click(cell.getByLabelText('more'));
+      cell.unmount();
+
+      // A refetch while the menu is open puts another connection at that index.
+      getConnectionsQuery.mockReturnValue({
+        data: {
+          connections: [
+            makeConnection({ id: 'connection-new', name: 'cluster-new' }),
+            makeConnection({ id: 'connection-other', name: 'cluster-other' }),
+          ],
+          totalCount: 2,
+        },
+        isError: false,
+        error: undefined,
+        refetch: refetchConnections,
+        isLoading: false,
+      });
+      rerender(<ConnectionTable />);
+
+      fireEvent.click(await screen.findByText('Copy link'));
+      await waitFor(() => expect(writeText).toHaveBeenCalledTimes(1));
+      expect(writeText.mock.calls[0][0]).toContain('connection-2');
+    } finally {
+      if (originalClipboard) Object.defineProperty(navigator, 'clipboard', originalClipboard);
+      else delete (navigator as { clipboard?: unknown }).clipboard;
+    }
   });
 
   it('keeps the ResponsiveDataTable options referentially stable across rerenders', () => {

@@ -21,7 +21,6 @@ export const buildMutatingWebhookConfigurationColumns = ({
     ['id', 'na'],
     ['metadata.name', 'xs'],
     ['apiVersion', 'na'],
-    ['metadata.namespace', 'm'],
     ['cluster_id', 'xs'],
     ['metadata.creationTimestamp', 'l'],
   ],

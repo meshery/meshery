@@ -232,6 +232,28 @@ func TestStreamPodLogsCancelPropagates(t *testing.T) {
 	}
 }
 
+// The --tail and --since limits reach the server for every container.
+func TestPrintPodLogsLimits(t *testing.T) {
+	var got []string
+	client := newLogsTestClient(t, func(_ http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query()
+		got = append(got, fmt.Sprintf("%s tail=%s since=%s", q.Get("container"), q.Get("tailLines"), q.Get("sinceSeconds")))
+	})
+	utils.SetupMeshkitLoggerTesting(t, false)
+	pod := apiCorev1.Pod{
+		ObjectMeta: metav1.ObjectMeta{Name: "server"},
+		Spec:       apiCorev1.PodSpec{Containers: []apiCorev1.Container{{Name: "first"}, {Name: "second"}}},
+	}
+	flags := cmdSystemLogsFlags{Tail: 5, Since: 10 * time.Minute}
+	if err := printPodLogs(context.Background(), client, []apiCorev1.Pod{pod}, flags); err != nil {
+		t.Fatalf("printPodLogs() error = %v", err)
+	}
+	want := []string{"first tail=5 since=600", "second tail=5 since=600"}
+	if strings.Join(got, ", ") != strings.Join(want, ", ") {
+		t.Errorf("requests = %q, want %q", got, want)
+	}
+}
+
 func TestPrintPodLogs(t *testing.T) {
 	logsPod := func(name string, containers ...string) apiCorev1.Pod {
 		pod := apiCorev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: name}}
@@ -279,7 +301,7 @@ func TestPrintPodLogs(t *testing.T) {
 		for _, follow := range []bool{false, true} {
 			t.Run(fmt.Sprintf("%s, follow=%t", tt.name, follow), func(t *testing.T) {
 				buf := utils.SetupMeshkitLoggerTesting(t, false)
-				err := printPodLogs(context.Background(), client, tt.pods, follow)
+				err := printPodLogs(context.Background(), client, tt.pods, cmdSystemLogsFlags{Follow: follow, Tail: allLogLines})
 				if (err != nil) != (len(tt.wantErr) > 0) {
 					t.Fatalf("printPodLogs() error = %v, want error containing %q", err, tt.wantErr)
 				}
@@ -315,7 +337,7 @@ func TestPrintPodLogsReadError(t *testing.T) {
 		ObjectMeta: metav1.ObjectMeta{Name: "server"},
 		Spec:       apiCorev1.PodSpec{Containers: []apiCorev1.Container{{Name: "refused"}, {Name: "broken"}}},
 	}
-	if err := printPodLogs(context.Background(), client, []apiCorev1.Pod{pod}, false); err == nil {
+	if err := printPodLogs(context.Background(), client, []apiCorev1.Pod{pod}, cmdSystemLogsFlags{Tail: allLogLines}); err == nil {
 		t.Fatal("printPodLogs() error = nil, want a read error")
 	}
 	if !strings.Contains(buf.String(), "Skipped logs: server/refused: ") {
@@ -355,7 +377,7 @@ func TestPrintPodLogsCancelledContext(t *testing.T) {
 				ObjectMeta: metav1.ObjectMeta{Name: "server"},
 				Spec:       apiCorev1.PodSpec{Containers: []apiCorev1.Container{{Name: "first"}, {Name: "second"}}},
 			}
-			if err := printPodLogs(ctx, client, []apiCorev1.Pod{pod}, follow); !errors.Is(err, context.Canceled) {
+			if err := printPodLogs(ctx, client, []apiCorev1.Pod{pod}, cmdSystemLogsFlags{Follow: follow, Tail: allLogLines}); !errors.Is(err, context.Canceled) {
 				t.Fatalf("printPodLogs() error = %v, want context.Canceled", err)
 			}
 			if !firstClosed.Load() {

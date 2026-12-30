@@ -65,6 +65,11 @@ describe('useNodeTableConfig', () => {
     ]);
   });
 
+  it('only offers sorting on columns the server can order by', () => {
+    const sortable = config.columns.filter((c: any) => c.options?.sort).map((c: any) => c.label);
+    expect(sortable).toEqual(['API version', 'Cluster']);
+  });
+
   it('parses CPU/Memory from status.attribute', () => {
     const cpuCol = config.columns[3];
     const { container } = render(

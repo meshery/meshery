@@ -19,9 +19,11 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"math"
 	"os"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/pkg/errors"
 
@@ -85,7 +87,7 @@ func streamPodLogs(ctx context.Context, client kubernetes.Interface, namespace, 
 // with a warning so that it does not hide the logs of the others. It returns an
 // error only when no container's logs could be opened, when ctx is cancelled,
 // or when reading a stream fails without follow.
-func printPodLogs(ctx context.Context, client kubernetes.Interface, pods []apiCorev1.Pod, follow bool) error {
+func printPodLogs(ctx context.Context, client kubernetes.Interface, pods []apiCorev1.Pod, flags cmdSystemLogsFlags) error {
 	var wg sync.WaitGroup
 	var openErrs []error
 	opened := false
@@ -99,10 +101,7 @@ func printPodLogs(ctx context.Context, client kubernetes.Interface, pods []apiCo
 		// If a pod has multiple containers, get the logs from all the containers
 		for _, container := range pod.Spec.Containers {
 			source := formatLogSource(pod.GetName(), container.Name)
-			logs, err := streamPodLogs(ctx, client, utils.MesheryNamespace, pod.GetName(), &apiCorev1.PodLogOptions{
-				Container: container.Name,
-				Follow:    follow,
-			})
+			logs, err := streamPodLogs(ctx, client, utils.MesheryNamespace, pod.GetName(), podLogOptions(container.Name, flags))
 			if err != nil {
 				// A cancelled command is not a container to skip.
 				if ctx.Err() != nil {
@@ -115,7 +114,7 @@ func printPodLogs(ctx context.Context, client kubernetes.Interface, pods []apiCo
 			}
 			opened = true
 
-			if !follow {
+			if !flags.Follow {
 				err := printLogStream(logs, source)
 				_ = logs.Close()
 				if err != nil {
@@ -152,10 +151,68 @@ func formatLogSource(podName, containerName string) string {
 }
 
 type cmdSystemLogsFlags struct {
-	Follow bool `json:"follow" validate:"boolean"`
+	Follow bool          `json:"follow" validate:"boolean"`
+	Tail   int           `json:"tail"`
+	Since  time.Duration `json:"since"`
 }
 
 var systemLogsFlags cmdSystemLogsFlags
+
+// allLogLines is the --tail value that prints every line.
+const allLogLines = -1
+
+// maxSinceSeconds is the most whole seconds that fit in a time.Duration.
+// Kubernetes converts SinceSeconds back to one, so more would overflow.
+const maxSinceSeconds = int64(math.MaxInt64 / time.Second)
+
+// validateLogsFlags rejects --tail and --since values that cannot limit the
+// logs. sinceSet tells an explicit --since 0s, which is an error, from an unset
+// flag, which means no time limit.
+func validateLogsFlags(flags cmdSystemLogsFlags, sinceSet bool) error {
+	if flags.Tail < allLogLines {
+		return utils.ErrFlagsInvalid(fmt.Errorf("Invalid value for --tail '%d': must be 0 or more, or %d for all lines", flags.Tail, allLogLines))
+	}
+	if sinceSet && flags.Since <= 0 {
+		return utils.ErrFlagsInvalid(fmt.Errorf("Invalid value for --since '%s': must be a duration greater than 0, such as 30s, 10m or 1h", flags.Since))
+	}
+	return nil
+}
+
+// tailLines returns the line limit per container, or nil for all lines.
+func (f cmdSystemLogsFlags) tailLines() *int64 {
+	if f.Tail < 0 {
+		return nil
+	}
+	lines := int64(f.Tail)
+	return &lines
+}
+
+// composeLogsOptions returns the options for reading logs on Docker.
+func composeLogsOptions(flags cmdSystemLogsFlags) utils.LogsOptions {
+	return utils.LogsOptions{
+		Follow: flags.Follow,
+		Tail:   flags.tailLines(),
+		Since:  flags.Since,
+	}
+}
+
+// podLogOptions returns the options for reading a container's logs on Kubernetes.
+func podLogOptions(containerName string, flags cmdSystemLogsFlags) *apiCorev1.PodLogOptions {
+	opts := &apiCorev1.PodLogOptions{
+		Container: containerName,
+		Follow:    flags.Follow,
+		TailLines: flags.tailLines(),
+	}
+	if flags.Since > 0 {
+		// The API takes whole seconds. Round up so that 500ms does not become 0.
+		seconds := int64(flags.Since / time.Second)
+		if flags.Since%time.Second > 0 && seconds < maxSinceSeconds {
+			seconds++
+		}
+		opts.SinceSeconds = &seconds
+	}
+	return opts
+}
 
 // logsCmd represents the logs command
 var logsCmd = &cobra.Command{
@@ -164,7 +221,11 @@ var logsCmd = &cobra.Command{
 	Long: `Print existing Meshery logs. Use --follow to continue streaming new log entries.
 
 Pass a component name to print only that component's logs.
-If a component name matches multiple Kubernetes pods, use the full pod name.`,
+If a component name matches multiple Kubernetes pods, use the full pod name.
+
+Use --tail to limit the number of existing lines and --since to print only recent logs.
+The --tail limit applies to each container, not to the whole output.
+The --since limit works in whole seconds, so it can also print lines up to a second older.`,
 	Args: cobra.ArbitraryArgs,
 	Example: `
 // Print existing Meshery logs
@@ -175,10 +236,25 @@ mesheryctl system logs --follow
 
 // Print existing logs for the named component, for example on a default Docker installation
 mesheryctl system logs meshery
+
+// Print the last 100 lines of each container
+mesheryctl system logs --tail 100
+
+// Print the logs of the last 10 minutes
+mesheryctl system logs --since 10m
+
+// Print the last 100 lines of each container from the last 10 minutes
+mesheryctl system logs --tail 100 --since 10m
+
+// Print the last 20 lines of the named component, then continue streaming new log entries
+mesheryctl system logs --tail 20 --follow meshery
 	`,
 	PreRunE: func(cmd *cobra.Command, args []string) error {
 
 		if err := mesheryctlflags.ValidateCmdFlags(cmd, &systemLogsFlags); err != nil {
+			return err
+		}
+		if err := validateLogsFlags(systemLogsFlags, cmd.Flags().Changed("since")); err != nil {
 			return err
 		}
 		//Check prerequisite
@@ -244,7 +320,7 @@ mesheryctl system logs meshery
 				return utils.ErrDockerComposeClient(err)
 			}
 
-			if err := composeClient.Logs(cmd.Context(), utils.DockerComposeFile, systemLogsFlags.Follow, os.Stdout, args...); err != nil {
+			if err := composeClient.Logs(cmd.Context(), utils.DockerComposeFile, composeLogsOptions(systemLogsFlags), os.Stdout, args...); err != nil {
 				return errors.Wrap(err, utils.SystemError("failed to get logs"))
 			}
 		case platformKubernetes:
@@ -308,7 +384,7 @@ mesheryctl system logs meshery
 				pods = append(pods, pod)
 			}
 
-			return printPodLogs(cmd.Context(), client.KubeClient, pods, systemLogsFlags.Follow)
+			return printPodLogs(cmd.Context(), client.KubeClient, pods, systemLogsFlags)
 		}
 		return nil
 	},
@@ -316,4 +392,6 @@ mesheryctl system logs meshery
 
 func init() {
 	logsCmd.Flags().BoolVarP(&systemLogsFlags.Follow, "follow", "f", false, "(Optional) Follow the stream of the Meshery's logs. Defaults to false.")
+	logsCmd.Flags().IntVar(&systemLogsFlags.Tail, "tail", allLogLines, "(Optional) Number of most recent log lines to print per container. Use 0 for no existing lines and -1 for all lines.")
+	logsCmd.Flags().DurationVar(&systemLogsFlags.Since, "since", 0, "(Optional) Print only logs newer than this duration, such as 30s, 10m or 1h. Defaults to no time limit.")
 }

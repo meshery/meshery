@@ -164,7 +164,7 @@ namespace={namespace}
 
 Meshery UI's RJSF form accepts two props:
 
-- `RJSFWrapperComponent`: The wrapper component gets all of the props that are passed to the underlying form, allowing you to inspect the props and change the behavior based on them.
+- `RJSFWrapperComponent`: The wrapper component gets all of the props that are passed to the underlying form, except `onChange`, allowing you to inspect the props and change the behavior based on them.
 - `RJSFFormChildComponent`: This component will customize the internals of the RJSF form.
 
 With both of these props, Remote Providers can customize the wrapper and can also customize the body of the form. This allows full customization of the form.

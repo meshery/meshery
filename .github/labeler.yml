@@ -15,6 +15,17 @@ component/server:
 - changed-files:
   - any-glob-to-any-file:
     - "server/**/*"
+# API handlers and the REST API reference: a change here can alter what the UI
+# sends or receives. Handler tests alone are not an API change.
+component/api:
+- any:
+  - changed-files:
+    - all-globs-to-any-file:
+      - "server/handlers/**/*"
+      - "!server/handlers/**/*_test.go"
+  - changed-files:
+    - any-glob-to-any-file:
+      - "docs/data/openapi.yml"
 area/models:
 - changed-files:
   - any-glob-to-any-file:

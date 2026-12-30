@@ -234,8 +234,6 @@ func TestGenerateCmdExamples(t *testing.T) {
 	expectedExamples := []string{
 		"spreadsheet-id",
 		"spreadsheet-cred",
-		"registrant-def",
-		"registrant-cred",
 		"directory",
 		"model-csv",
 		"component-csv",

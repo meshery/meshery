@@ -1,7 +1,8 @@
 import React from 'react';
-import { render, screen, act } from '@testing-library/react';
+import { render, screen, act, fireEvent } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import MesheryAdapterPlayComponent from './MesheryAdapterPlayComponent';
+import { EVENT_TYPES } from '../lib/event-types';
 
 interface AddonRequest {
   variables: any;
@@ -12,6 +13,8 @@ interface AddonRequest {
 
 const addonRequests: AddonRequest[] = [];
 const namespaceRequests: AddonRequest[] = [];
+const notify = vi.hoisted(() => vi.fn());
+const triggerPingAdapter = vi.hoisted(() => vi.fn());
 
 let mockUi: any = {};
 
@@ -63,7 +66,7 @@ vi.mock('@/graphql/queries/NamespaceQuery', () => ({
 
 vi.mock('../rtk-query/system', () => ({
   useAdapterOperationMutation: () => [vi.fn()],
-  useLazyPingAdapterQuery: () => [vi.fn()],
+  useLazyPingAdapterQuery: () => [triggerPingAdapter],
   useLazyGetSmiResultsQuery: () => [vi.fn()],
 }));
 
@@ -72,7 +75,7 @@ vi.mock('../api/meshmodel', () => ({
 }));
 
 vi.mock('../utils/hooks/useNotification', () => ({
-  useNotification: () => ({ notify: vi.fn() }),
+  useNotification: () => ({ notify }),
 }));
 
 vi.mock('@/store/slices/mesheryUi', () => ({ updateProgress: vi.fn() }));
@@ -80,7 +83,12 @@ vi.mock('@/store/slices/mesheryUi', () => ({ updateProgress: vi.fn() }));
 vi.mock('./adapter-play-styled', () => {
   const Box = ({ children }: any) => <div>{children}</div>;
   return {
-    AdapterChip: Box,
+    AdapterChip: ({ children, label, onClick, 'data-cy': dataCy }: any) => (
+      <button type="button" onClick={onClick} data-cy={dataCy}>
+        {label}
+        {children}
+      </button>
+    ),
     AdapterSmWrapper: Box,
     ChipNamespaceContainer: Box,
     InputWrapper: Box,
@@ -89,11 +97,38 @@ vi.mock('./adapter-play-styled', () => {
 });
 
 vi.mock('./MesheryResultDialog', () => ({ default: () => null }));
-vi.mock('./general/ReactSelectWrapper', () => ({ default: () => null }));
-vi.mock('@/components/designs/lifecycle/DeployConfirmationModal', () => ({ default: () => null }));
+vi.mock('./general/ReactSelectWrapper', () => ({
+  default: ({ label, options, value, onChange }: any) => (
+    <div>
+      <div data-testid={`select-${label}`}>{options.map((o: any) => o.value).join(',')}</div>
+      <div data-testid={`select-${label}-value`}>{value?.value ?? ''}</div>
+      {options.map((option: any) => (
+        <button key={option.value} type="button" onClick={() => onChange(option)}>
+          {`${label}-${option.value}`}
+        </button>
+      ))}
+    </div>
+  ),
+}));
+vi.mock('@/components/designs/lifecycle/DeployConfirmationModal', () => ({
+  default: ({ open, handleClose }: any) =>
+    open ? (
+      <div data-testid="deploy-confirmation">
+        <button type="button" onClick={handleClose}>
+          Close confirmation
+        </button>
+      </div>
+    ) : null,
+}));
 vi.mock('./adapter-play-yaml-dialog', () => ({ default: () => null }));
 vi.mock('./adapter-play-smi-results', () => ({ default: () => null }));
-vi.mock('./adapter-play-category-card', () => ({ default: () => null }));
+vi.mock('./adapter-play-category-card', () => ({
+  default: ({ cat, onMenuItemClick }: any) => (
+    <button type="button" onClick={onMenuItemClick(cat, 'deploy', false)}>
+      Open confirmation
+    </button>
+  ),
+}));
 vi.mock('./adapter-play-addon-switches', () => ({
   default: ({ addonSwitchGroup }: any) => (
     <div data-testid="addon-switches">{JSON.stringify(addonSwitchGroup)}</div>
@@ -110,6 +145,7 @@ describe('MesheryAdapterPlayComponent addon availability', () => {
   beforeEach(() => {
     addonRequests.length = 0;
     namespaceRequests.length = 0;
+    notify.mockClear();
     mockUi = { k8sConfig: baseK8sConfig, selectedK8sContexts: ['ctx-a'] };
   });
 
@@ -179,6 +215,11 @@ describe('MesheryAdapterPlayComponent addon availability', () => {
     act(() => addonRequests[1].error(new Error('boom')));
 
     expect(screen.getByTestId('addon-switches').textContent).toBe('{}');
+    expect(notify).toHaveBeenCalledWith({
+      message: 'Could not fetch add-ons: boom',
+      event_type: EVENT_TYPES.ERROR,
+    });
+    expect(logSpy).not.toHaveBeenCalled();
     logSpy.mockRestore();
   });
 
@@ -197,7 +238,7 @@ describe('MesheryAdapterPlayComponent addon availability', () => {
     rerender(<MesheryAdapterPlayComponent adapter={{ ...adapter, name: 'Linkerd' }} />);
 
     expect(addonRequests).toHaveLength(2);
-    expect(addonRequests[1].variables.type).toBe('ALL');
+    expect(addonRequests[1].variables.type).toBe('ALL_MESH');
   });
 });
 
@@ -205,6 +246,7 @@ describe('MesheryAdapterPlayComponent namespace subscription lifecycle', () => {
   beforeEach(() => {
     addonRequests.length = 0;
     namespaceRequests.length = 0;
+    notify.mockClear();
     mockUi = { k8sConfig: baseK8sConfig, selectedK8sContexts: ['ctx-a'] };
   });
 
@@ -256,5 +298,120 @@ describe('MesheryAdapterPlayComponent namespace subscription lifecycle', () => {
     rerender(<MesheryAdapterPlayComponent adapter={adapter} />);
 
     expect(namespaceRequests).toHaveLength(1);
+  });
+
+  it.each([
+    ['no context is selected', { k8sConfig: baseK8sConfig, selectedK8sContexts: [] }],
+    ['the cluster list has not loaded', { k8sConfig: [], selectedK8sContexts: ['all'] }],
+  ])('offers the default namespace without a request or error when %s', (_state, ui) => {
+    mockUi = ui;
+    render(<MesheryAdapterPlayComponent adapter={adapter} />);
+
+    expect(namespaceRequests).toHaveLength(0);
+    expect(notify).not.toHaveBeenCalled();
+    expect(screen.getByTestId('select-Namespace').textContent).toBe('default');
+  });
+
+  it('drops the previous cluster namespaces when every context is deselected', () => {
+    const { rerender } = render(<MesheryAdapterPlayComponent adapter={adapter} />);
+    act(() => namespaceRequests[0].next({ namespaces: [{ namespace: 'team-a' }] }));
+    expect(screen.getByTestId('select-Namespace').textContent).toBe('team-a');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Namespace-team-a' }));
+    expect(screen.getByTestId('select-Namespace-value').textContent).toBe('team-a');
+
+    mockUi = { ...mockUi, selectedK8sContexts: [] };
+    rerender(<MesheryAdapterPlayComponent adapter={adapter} />);
+
+    expect(namespaceRequests).toHaveLength(1);
+    expect(namespaceRequests[0].unsubscribe).toHaveBeenCalledTimes(1);
+    expect(screen.getByTestId('select-Namespace').textContent).toBe('default');
+    expect(screen.getByTestId('select-Namespace-value').textContent).toBe('default');
+    expect(notify).not.toHaveBeenCalled();
+  });
+
+  describe('with a pending confirmation', () => {
+    const deployAdapter = {
+      ...adapter,
+      ops: [{ key: 'deploy', value: 'Deploy', category: 0 }],
+    };
+
+    const openConfirmationThenDeselectAll = () => {
+      const view = render(<MesheryAdapterPlayComponent adapter={deployAdapter} />);
+      act(() => namespaceRequests[0].next({ namespaces: [{ namespace: 'team-a' }] }));
+      fireEvent.click(screen.getByRole('button', { name: 'Namespace-team-a' }));
+      fireEvent.click(screen.getByRole('button', { name: 'Open confirmation' }));
+
+      mockUi = { ...mockUi, selectedK8sContexts: [] };
+      view.rerender(<MesheryAdapterPlayComponent adapter={deployAdapter} />);
+      return view;
+    };
+
+    it('keeps the dialog and chosen namespace while the cluster selection is changed', () => {
+      const { rerender } = openConfirmationThenDeselectAll();
+
+      expect(screen.getByTestId('deploy-confirmation')).toBeTruthy();
+      expect(screen.getByTestId('select-Namespace-value').textContent).toBe('team-a');
+
+      mockUi = { ...mockUi, selectedK8sContexts: ['ctx-b'] };
+      rerender(<MesheryAdapterPlayComponent adapter={deployAdapter} />);
+
+      expect(screen.getByTestId('deploy-confirmation')).toBeTruthy();
+      expect(screen.getByTestId('select-Namespace-value').textContent).toBe('team-a');
+    });
+
+    it('resets the namespace once the dialog is closed with no cluster selected', () => {
+      openConfirmationThenDeselectAll();
+
+      fireEvent.click(screen.getByRole('button', { name: 'Close confirmation' }));
+
+      expect(screen.queryByTestId('deploy-confirmation')).toBeNull();
+      expect(screen.getByTestId('select-Namespace-value').textContent).toBe('default');
+    });
+  });
+
+  it('notifies when the namespace fetch fails', () => {
+    const logSpy = vi.spyOn(console, 'log').mockImplementation(() => {});
+    render(<MesheryAdapterPlayComponent adapter={adapter} />);
+
+    act(() => namespaceRequests[0].error('namespace boom'));
+
+    expect(notify).toHaveBeenCalledWith({
+      message: 'Could not fetch namespaces: namespace boom',
+      event_type: EVENT_TYPES.ERROR,
+    });
+    expect(logSpy).not.toHaveBeenCalled();
+    logSpy.mockRestore();
+  });
+});
+
+describe('MesheryAdapterPlayComponent adapter ping errors', () => {
+  beforeEach(() => {
+    addonRequests.length = 0;
+    namespaceRequests.length = 0;
+    notify.mockClear();
+    triggerPingAdapter.mockReset();
+    mockUi = { k8sConfig: baseK8sConfig, selectedK8sContexts: ['ctx-a'] };
+  });
+
+  it('surfaces formatted error message when adapter ping fails', async () => {
+    triggerPingAdapter.mockReturnValue({
+      unwrap: () => Promise.reject({ status: 500, data: 'unreachable' }),
+    });
+
+    render(<MesheryAdapterPlayComponent adapter={adapter} />);
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: adapter.adapterLocation }));
+    });
+
+    expect(triggerPingAdapter).toHaveBeenCalledWith(adapter.adapterLocation);
+    expect(notify).toHaveBeenCalledWith({
+      message: 'unreachable',
+      event_type: EVENT_TYPES.ERROR,
+    });
+    const [{ message }] = notify.mock.calls[0];
+    expect(message).not.toContain('Operation submission failed:');
+    expect(message).not.toContain('[object Object]');
   });
 });

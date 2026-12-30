@@ -139,17 +139,8 @@ func addUnsuccessfulEntry(path string, response *models.RegistryAPIResponse, err
 		if entryMap, ok := entry.(map[string]interface{}); ok {
 			if existingErr, ok := entryMap["error"]; ok && existingErr == err {
 				// Append new filename and entityType to the existing entry
-				if names, ok := entryMap["name"].([]string); ok {
-					entryMap["name"] = append(names, filename)
-				} else {
-					entryMap["name"] = []string{entryMap["name"].(string), filename}
-				}
-
-				if entityTypes, ok := entryMap["entityType"].([]string); ok {
-					entryMap["entityType"] = append(entityTypes, entityType)
-				} else {
-					entryMap["entityType"] = []string{entryMap["entityType"].(string), entityType}
-				}
+				appendStringField(entryMap, "name", filename)
+				appendStringField(entryMap, "entityType", entityType)
 				response.EntityTypeSummary.UnsuccessfulEntityNameWithError[i] = entryMap
 				entryFound = true
 				break
@@ -173,6 +164,17 @@ func addUnsuccessfulEntry(path string, response *models.RegistryAPIResponse, err
 	}
 	if !isDisplayNamePresent(filename) {
 		response.ModelName = append(response.ModelName, filename)
+	}
+}
+
+func appendStringField(entryMap map[string]interface{}, key, val string) {
+	switch existing := entryMap[key].(type) {
+	case []string:
+		entryMap[key] = append(existing, val)
+	case string:
+		entryMap[key] = []string{existing, val}
+	default:
+		entryMap[key] = []string{val}
 	}
 }
 
@@ -232,11 +234,38 @@ func ModelNames(response *models.RegistryAPIResponse) string {
 	return builder.String()
 }
 
+func buildTempFilePattern(filename string) string {
+	clean := strings.ReplaceAll(filename, "*", "")
+	if clean == "" || clean == "." || clean == ".." {
+		return "*"
+	}
+
+	var ext string
+	lower := strings.ToLower(clean)
+	for _, compoundExt := range []string{".tar.gz", ".tar.tgz"} {
+		if strings.HasSuffix(lower, compoundExt) {
+			ext = clean[len(clean)-len(compoundExt):]
+			break
+		}
+	}
+	if ext == "" {
+		ext = filepath.Ext(clean)
+	}
+
+	name := strings.TrimSuffix(clean, ext)
+	if name == "" {
+		return "*" + ext
+	}
+	return name + "-*" + ext
+}
+
 // CreateTemp writes data to a new temporary file whose name is derived from
-// filename and returns the file's path. The file is closed before returning, so
-// callers own only its removal; on any failure the partial file is removed.
+// filename (preserving its extension, including .tar.gz and .tar.tgz) and
+// returns the file's path. Path separators are left intact so os.CreateTemp
+// rejects them. The file is closed before returning, so callers own only its
+// removal; on any failure the partial file is removed.
 func CreateTemp(filename string, data []byte) (string, error) {
-	tempFile, err := os.CreateTemp("", filename)
+	tempFile, err := os.CreateTemp("", buildTempFilePattern(filename))
 	if err != nil {
 		return "", meshkitutils.ErrCreateFile(err, "Error creating temp file")
 	}

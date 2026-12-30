@@ -130,6 +130,17 @@ func KubernetesResourceToComponentDef(resource model.KubernetesResource, stripSc
 			configuration["binaryData"] = binaryData
 		}
 	}
+	// Kubernetes defaults a Secret without a type to Opaque.
+	if resource.APIVersion == "v1" && resource.Kind == "Secret" && resource.Type != "" {
+		configuration["type"] = resource.Type
+	}
+	// MeshSync stores immutable as the bare JSON token true, false or null, never quoted
+	// or padded with whitespace, in every release that stores it. Match true and false
+	// exactly and leave out null and anything unexpected.
+	if resource.APIVersion == "v1" && (resource.Kind == "Secret" || resource.Kind == "ConfigMap") &&
+		(resource.Immutable == "true" || resource.Immutable == "false") {
+		configuration["immutable"] = resource.Immutable == "true"
+	}
 	componentDef.Configuration = configuration
 
 	if componentDef.Metadata.AdditionalProperties == nil {
@@ -149,6 +160,37 @@ func KubernetesResourceToComponentDef(resource model.KubernetesResource, stripSc
 	return &componentDef, nil
 }
 
+const (
+	serviceAccountTokenSecretType = "kubernetes.io/service-account-token"
+	serviceAccountNameAnnotation  = "kubernetes.io/service-account.name"
+	serviceAccountUIDAnnotation   = "kubernetes.io/service-account.uid"
+)
+
+// makeServiceAccountTokenPortable removes what the source cluster generated from the
+// configuration of a service account token Secret, so that the cluster it is deployed
+// to issues its own token. The Kubernetes token controller deletes the Secret when the
+// UID annotation does not match the ServiceAccount, keeps any token already in data,
+// and cannot fill in an immutable Secret.
+func makeServiceAccountTokenPortable(configuration map[string]interface{}) {
+	delete(configuration, "immutable")
+
+	metadata, _ := configuration["metadata"].(map[string]interface{})
+	annotations, _ := metadata["annotations"].(map[string]string)
+	if annotations[serviceAccountNameAnnotation] == "" {
+		// Annotations are only loaded on request, and Kubernetes rejects this type
+		// without the name. Leave the type out, so the Secret is created as Opaque.
+		delete(configuration, "type")
+		return
+	}
+
+	delete(annotations, serviceAccountUIDAnnotation)
+	if data, ok := configuration["data"].(map[string]interface{}); ok {
+		for _, key := range []string{"token", "ca.crt", "namespace"} {
+			delete(data, key)
+		}
+	}
+}
+
 // ConvertToPatternFile converts a list of Kubernetes resources to a PatternFile.
 func ConvertToPatternFile(resources []model.KubernetesResource, stripSchema bool) pattern.PatternFile {
 	components := []*component.ComponentDefinition{}
@@ -157,6 +199,9 @@ func ConvertToPatternFile(resources []model.KubernetesResource, stripSchema bool
 		componentDef, err := KubernetesResourceToComponentDef(resource, stripSchema, true)
 		if err != nil || componentDef == nil {
 			continue // skip this resource if there's an error
+		}
+		if resource.APIVersion == "v1" && resource.Kind == "Secret" && resource.Type == serviceAccountTokenSecretType {
+			makeServiceAccountTokenPortable(componentDef.Configuration)
 		}
 
 		components = append(components, componentDef)
@@ -341,7 +386,7 @@ func (h *Handler) GetMeshSyncResources(rw http.ResponseWriter, r *http.Request, 
 		query = query.Offset(offset)
 	}
 
-	order = models.SanitizeOrderInput(order, []string{"creation_timestamp", "name", "kind", "model", "api_version", "namespace", "cluster_id", "pattern_resource"})
+	order = models.SanitizeOrderInput(order, []string{"creation_timestamp", "name", "kind", "model", "api_version", "namespace", "cluster_id", "pattern_resource", "type"})
 	// The joined metadata table has a cluster_id too, so name the resource's.
 	switch order {
 	case "cluster_id asc":
