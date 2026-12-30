@@ -115,7 +115,7 @@ The watch-list holds exactly one of two keys:
 - **`whitelist`** - includes the listed resource and event types. See the [MeshSync CRD reference]({{< relref "reference/meshery-operator-crds.md#meshsync-crd-properties" >}}) for the field format and Helm syntax.
 - **`blacklist`** - a JSON array of resource-type strings to exclude from MeshSync's default watch list. Everything else in the default list is watched.
 
-Resource types are identified as `<plural>.<version>.<group>`; core-group resources end with a trailing dot (for example, `pods.v1.` or `deployments.v1.apps`). Event types are `ADDED`, `MODIFIED`, and `DELETED`.
+Resource types are identified as `<plural>.<version>.<group>`; core-group resources end with a trailing dot (for example, `pods.v1.` or `deployments.v1.apps`). Event types are `ADDED`, `MODIFIED`, and `DELETED`. Any other value in a whitelist never matches an event, so nothing is published for it. MeshSync releases that include [meshery/meshsync#881](https://github.com/meshery/meshsync/pull/881) log a warning for such a value.
 
 To exclude noisy or uninteresting types, blacklist them:
 
