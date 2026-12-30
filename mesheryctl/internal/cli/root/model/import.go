@@ -89,7 +89,11 @@ mesheryctl model import --file [path-to-csv-directory]
 			path = strings.TrimSpace(args[0])
 		}
 
-		if utils.IsValidUrl(path) {
+		isRemote, err := utils.IsRemoteURL(path)
+		if err != nil {
+			return err
+		}
+		if isRemote {
 			return registerModel(nil, nil, nil, "", "urlImport", path, "", true)
 		}
 

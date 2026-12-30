@@ -1836,6 +1836,34 @@ func IsValidUrl(path string) bool {
 	return u.Scheme != "" && u.Host != ""
 }
 
+// IsRemoteURL reports whether path is an absolute HTTP(S) URL.
+//
+// Unlike IsValidUrl, which accepts any scheme that carries a host, this helper
+// distinguishes an unsupported scheme (for example ftp:// or file://) from a
+// local path. Callers can therefore report a clear error instead of handing the
+// value to the server as a fetchable URL or reading it from disk as a file.
+// A single-letter scheme is treated as a Windows drive letter, not a URL.
+func IsRemoteURL(path string) (bool, error) {
+	u, err := url.Parse(path)
+	if err != nil || u.Scheme == "" {
+		return false, nil
+	}
+
+	// Windows drive letter, e.g. C:\designs\app.yaml or C:/designs/app.yaml.
+	if len(u.Scheme) == 1 {
+		return false, nil
+	}
+
+	switch strings.ToLower(u.Scheme) {
+	case "http", "https":
+		return u.Host != "", nil
+	case "file":
+		return false, ErrParsingUrl(fmt.Errorf("unsupported URL scheme %q: pass a local file path instead of a file:// URL", u.Scheme))
+	default:
+		return false, ErrParsingUrl(fmt.Errorf("unsupported URL scheme %q: only http and https are supported", u.Scheme))
+	}
+}
+
 // GetCurrentK8sContext gets current k8s context
 func GetCurrentK8sContext(client *meshkitkube.Client) (string, error) {
 	if client == nil {
