@@ -93,6 +93,7 @@ vi.mock('./PerformanceFormActions', () => ({
       <button
         data-testid="run-test-btn"
         data-blocked={String(Boolean(props.blockRunTest))}
+        data-disabled={String(Boolean(props.disableTest))}
         onClick={props.onRunTest}
       >
         Run Test
@@ -705,7 +706,7 @@ describe('MesheryPerformanceComponent permission and query skipping', () => {
       const latestFormProps = performanceFormSpy.mock.calls.at(-1)?.[0];
       expect(latestFormProps.additionalOptions).toBe('');
       expect(latestFormProps.jsonError).toBe(false);
-      expect(screen.getByTestId('run-test-btn').getAttribute('data-blocked')).toBe('true');
+      expect(screen.getByTestId('run-test-btn').getAttribute('data-disabled')).toBe('true');
     } finally {
       globalThis.FileReader = originalFileReader;
     }
