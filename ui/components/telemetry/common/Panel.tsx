@@ -11,9 +11,9 @@ import {
   styled,
   useTheme,
 } from '@sistent/sistent';
-import TimeSeriesChart from './TimeSeriesChart';
+import TimeSeriesChart, { NativeHistogramNotice } from './TimeSeriesChart';
 import { reduceStat } from './stat';
-import { formatValue } from './time';
+import { formatValue, partitionChartSeries } from './time';
 import type { ChartSeries, PanelMeta } from './types';
 
 interface PanelProps {
@@ -77,17 +77,21 @@ const Panel: React.FC<PanelProps> = ({ panel, series, loading, error, showDataOn
 
   const isStat = STAT_TYPES.has(panel.type);
   const calc = panel.statCalculation;
-  const firstWithData = series.find((s) => s.points.length > 0);
+  const { numericSeries, hasHistograms } = partitionChartSeries(series);
+  const firstWithData = numericSeries.find((s) => s.points.length > 0);
   const partialFailure = error && showDataOnError && !!firstWithData;
+  const showLoading = loading && series.length === 0;
+  const showError = error && !partialFailure;
+  const showChart = !isStat && !showLoading && !showError && calc !== 'unsupported';
 
   let body: React.ReactNode;
-  if (loading && series.length === 0) {
+  if (showLoading) {
     body = (
       <Center>
         <CircularProgress size={22} />
       </Center>
     );
-  } else if (error && !partialFailure) {
+  } else if (showError) {
     body = (
       <Center sx={{ overflow: 'auto' }}>
         <Box role="alert" sx={{ maxHeight: '100%', overflowY: 'auto', px: 1 }}>
@@ -110,6 +114,19 @@ const Panel: React.FC<PanelProps> = ({ panel, series, loading, error, showDataOn
         </Typography>
       </Center>
     );
+  } else if (showChart) {
+    body = (
+      <ChartFill>
+        <TimeSeriesChart
+          series={series}
+          unit={panel.unit}
+          filled={FILLED_TYPES.has(panel.type)}
+          bar={panel.type === 'bar'}
+        />
+      </ChartFill>
+    );
+  } else if (!firstWithData && hasHistograms) {
+    body = null;
   } else if (!firstWithData) {
     body = (
       <Center>
@@ -118,10 +135,10 @@ const Panel: React.FC<PanelProps> = ({ panel, series, loading, error, showDataOn
         </Typography>
       </Center>
     );
-  } else if (isStat) {
+  } else {
     const stats = calc
-      ? series.filter((s) => s.points.length > 0)
-      : [partialFailure ? firstWithData : series[0]];
+      ? numericSeries.filter((s) => s.points.length > 0)
+      : [partialFailure ? firstWithData : numericSeries[0]];
     body = (
       <Center>
         <Box sx={{ overflow: 'auto', maxHeight: '100%' }}>
@@ -140,12 +157,6 @@ const Panel: React.FC<PanelProps> = ({ panel, series, loading, error, showDataOn
         </Box>
       </Center>
     );
-  } else {
-    body = (
-      <ChartFill>
-        <TimeSeriesChart series={series} unit={panel.unit} filled={FILLED_TYPES.has(panel.type)} />
-      </ChartFill>
-    );
   }
 
   return (
@@ -162,6 +173,7 @@ const Panel: React.FC<PanelProps> = ({ panel, series, loading, error, showDataOn
         sx={{ py: 1, px: 2 }}
       />
       <Body>
+        {!showChart && hasHistograms && <NativeHistogramNotice />}
         {partialFailure && (
           <Typography
             role="alert"

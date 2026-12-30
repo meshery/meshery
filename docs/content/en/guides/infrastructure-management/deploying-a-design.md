@@ -33,7 +33,12 @@ Meshery also posts the result to the [Notification Center]({{< ref "guides/infra
 
 ## Understand partial results
 
-Meshery deploys components in the order their `dependsOn` entries describe, and deploys independent components in parallel. When a component fails, Meshery withholds every component that depends on it and reports each one as withheld, along with the failure that caused it. Components that don't depend on the failed one deploy normally. When you select several clusters, Meshery applies each component to every selected cluster. If a component fails on any one cluster, Meshery treats it as failed and withholds its dependents on every cluster, including the clusters where it succeeded. Components outside that dependency chain still deploy on every cluster.
+Meshery deploys components in the order their `dependsOn` entries describe, deploys a custom resource after the CustomResourceDefinition of its kind in the same design, and deploys independent components in parallel. When a component fails, Meshery withholds every component that depends on it and reports each one as withheld, along with the failure that caused it. Components that don't depend on the failed one deploy normally.
+
+When you select several clusters, Meshery supports two dependency-evaluation modes:
+
+- **All-or-nothing (default).** If a component fails on any selected cluster, Meshery treats it as failed and withholds its dependents across all selected clusters (consistent withholding) rather than keeping cluster state consistent, because a dependency that succeeds on cluster A stays deployed there even if it fails on cluster B. Components outside that dependency chain still deploy on every cluster.
+- **Per-context (`perContextDependencies=true`, opt-in, Kubernetes-only).** Note that Meshery UI does not currently send `perContextDependencies`, so per-context mode is enabled by passing `perContextDependencies=true` as a query parameter on `/api/pattern/deploy`. Each selected cluster evaluates dependencies independently while sharing one concurrency limit across all clusters. If a dependency fails (or times out waiting for readiness) on cluster B, its dependents are withheld only on cluster B and name both the blocking dependency and the context, while healthy cluster A continues deploying. On undeploy, if a dependent cannot be removed on cluster B, its dependency stays in place on cluster B while both are removed in dependency order on cluster A. Adapter-backed designs are rejected in this mode before any component is dispatched.
 
 To fix a partial deployment, correct the failed component and deploy the design again. Meshery applies the design declaratively, so components that already exist are updated in place.
 

@@ -15,6 +15,7 @@ import (
 	"github.com/meshery/meshery/server/meshes"
 	"github.com/meshery/meshery/server/models"
 	"github.com/meshery/meshkit/logger"
+	"github.com/spf13/viper"
 	"google.golang.org/grpc"
 )
 
@@ -530,5 +531,61 @@ func TestMeshAdapterConfigHandlerCanonicalizesPreferencesAndTracker(t *testing.T
 	}
 	if len(pref.MeshAdapters) != 0 || len(tracker.GetAdapters(context.Background())) != 0 {
 		t.Fatalf("expected unchanged empty pref/tracker on persistence failure, got pref=%+v tracker=%+v", pref.MeshAdapters, tracker.GetAdapters(context.Background()))
+	}
+}
+
+type remoteTokenStubProvider struct {
+	models.Provider
+	token string
+}
+
+func (p *remoteTokenStubProvider) GetProviderType() models.ProviderType {
+	return models.RemoteProviderType
+}
+
+func (p *remoteTokenStubProvider) GetProviderToken(_ *http.Request) (string, error) {
+	return p.token, nil
+}
+
+func TestMeshOpsHandler_DoesNotWriteGlobalViperOptToken(t *testing.T) {
+	// Do not call t.Parallel() here: this test mutates process-global viper state.
+	prev := viper.Get("opt-token")
+	const sentinel = "sentinel-default-opt-token"
+	viper.SetDefault("opt-token", sentinel)
+	t.Cleanup(func() { viper.SetDefault("opt-token", prev) })
+
+	h := &Handler{
+		config: &models.HandlerConfig{},
+		log:    newTestLogger(t),
+	}
+
+	const workers = 16
+	const iterations = 20
+	start := make(chan struct{})
+	var wg sync.WaitGroup
+
+	for i := 0; i < workers; i++ {
+		wg.Add(1)
+		go func(id int) {
+			defer wg.Done()
+			p := &remoteTokenStubProvider{token: fmt.Sprintf("user-%d-token", id)}
+			<-start
+			for j := 0; j < iterations; j++ {
+				req := httptest.NewRequest(http.MethodPost, "/api/system/adapter/operation", strings.NewReader(""))
+				req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+				rec := httptest.NewRecorder()
+				h.MeshOpsHandler(rec, req, &models.Preference{}, &models.User{}, p)
+				if got := viper.GetString("opt-token"); got != sentinel {
+					t.Errorf("global viper opt-token mutated: got %q, want %q", got, sentinel)
+				}
+			}
+		}(i)
+	}
+
+	close(start)
+	wg.Wait()
+
+	if got := viper.GetString("opt-token"); got != sentinel {
+		t.Fatalf("final global viper opt-token = %q, want %q", got, sentinel)
 	}
 }

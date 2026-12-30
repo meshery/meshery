@@ -80,6 +80,20 @@ const getRemediations = (suggestedRemediation: unknown): string[] => {
   return remediations;
 };
 
+export const TELEMETRY_CONNECTION_NOT_CONNECTED_CODE = 'meshery-server-1548';
+
+export const getApiErrorCode = (error: unknown): string | undefined => {
+  const meshkitCode = nonEmptyString(readProperty(readProperty(error, 'meshkit'), 'code'));
+  if (meshkitCode) return meshkitCode;
+  return (
+    nonEmptyString(readProperty(readProperty(error, 'data'), 'code')) ??
+    nonEmptyString(readProperty(error, 'code'))
+  );
+};
+
+export const isTelemetryNotConnectedError = (error: unknown): boolean =>
+  getApiErrorCode(error) === TELEMETRY_CONNECTION_NOT_CONNECTED_CODE;
+
 export const formatMeshkitErrorMarkdown = (
   meshkit: MeshkitError,
   fallbackMessage?: string,

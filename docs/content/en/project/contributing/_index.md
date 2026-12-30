@@ -39,7 +39,7 @@ In most cases, you can add this signoff to your commit automatically with the
 <code>-s</code> or <code>--signoff</code> flag to <code>git commit</code>. You must use your real name and a reachable email
 address (sorry, no pseudonyms or anonymous contributions). An example of signing off on a commit:
 
-<pre><code>$ git commit -s -m “my commit message w/signoff”</code></pre>
+<pre><code>$ git commit -s -m "my commit message w/signoff"</code></pre>
 </li>
 
 <li>
@@ -58,22 +58,30 @@ Or you may configure your IDE, for example, VSCode to automatically sign-off com
 </li>
 
 <li>
-Should an unsigned commit slip through anyway, the repository's <code>commit-msg</code> hook
-(installed with the UI dependencies, see <code>ui/.husky/</code>) rejects it locally rather than
-letting the DCO check fail in CI. The hook applies the same rules the DCO check does, so a
-message it accepts is one CI accepts: merge commits are exempt, and at least one
-<code>Signed-off-by</code> trailer has to name the author or the committer. When it rejects a
-commit, nothing was committed - your message is waiting in <code>.git/COMMIT_EDITMSG</code>, so
-re-run the commit with <code>-s</code>.
+The repository's <code>commit-msg</code> hook in <code>ui/.husky/</code> rejects
+unsigned commits locally when installed. In a Git checkout, both <code>make ui-setup</code>
+and running <code>npm install</code> or <code>npm ci</code> directly in <code>ui/</code>
+can attempt to install the hook through npm's <code>prepare</code> script. Hook setup is
+optional; set <code>HUSKY=0</code> before installing to skip it.
 </li>
 
 <li>
-Treat that hook as a safety net rather than a guarantee. Git runs whichever hooks
-<code>core.hooksPath</code> resolves to, so a clone where <code>make ui-setup</code> was never
-run has no hook at all, and any tool that repoints <code>core.hooksPath</code> at a directory of
-its own - other hook managers, and worktree-based automation that commits on your behalf -
-replaces it without a warning. Commit with <code>-s</code> rather than relying on the hook to
-notice.
+The hook applies the same rules as the DCO check: merge commits are exempt, and at least
+one <code>Signed-off-by</code> trailer must name the author or committer. If the hook
+rejects a commit, nothing was committed. Run <code>git rev-parse --git-path COMMIT_EDITMSG</code>
+to find the saved message in a regular checkout or linked worktree. Use the path Git returns
+rather than the hook's <code>.git/COMMIT_EDITMSG</code> hint, which can be wrong for linked
+worktrees. Before retrying, copy the draft to a
+separate file outside the working tree. Keep only the intended commit message, removing
+any Git-generated comments and verbose diff. Then run
+<code>git commit -s -F "path/to/copied-message"</code>, substituting the path to your copy.
+</li>
+
+<li>
+Treat the hook as a safety net rather than a guarantee. Git runs the hooks selected by
+<code>core.hooksPath</code>; another tool can redirect that setting to a directory that
+does not include this hook. Always commit with <code>-s</code> rather than relying on
+the hook to notice.
 </li>
 
 <li>
@@ -210,6 +218,19 @@ no-mistakes init --fork-url git@github.com:YOUR_USERNAME/meshery.git</code></pre
 This registers the local <code>no-mistakes</code> remote, prepares isolated worktrees, and starts the background daemon.
 </p>
 
+<h5 id="no-mistakes-signoff">Signing off the pipeline's own commits</h5>
+<p>
+The pipeline commits its own fixes, such as <code>no-mistakes(document)</code>, under your Git identity but without a <code>Signed-off-by</code> trailer, so the <code>DCO</code> check fails on them. To have your sign-off added to those commits for Meshery only, put this in your own <code>~/.no-mistakes/config.yaml</code> (no-mistakes 1.88.0 or later) once, with the exact name and email from <code>git config user.name</code> and <code>git config user.email</code>:
+</p>
+<pre><code>repository_overrides:
+  https://github.com/meshery/meshery.git:
+    commit:
+      trailers:
+        - "Signed-off-by: Jane Smith &lt;jane.smith@example.com&gt;"</code></pre>
+<p>
+This certifies the <a href="https://developercertificate.org/">Developer Certificate of Origin</a> for the pipeline's commits in your name, so set it yourself and review what the pipeline commits. It belongs in your personal file: a repository-wide setting would sign everyone's commits as one person. It covers the review, test, document, lint, and CI repair commits. A commit the pipeline makes another way, such as a conflict resolution, can still need the remediation commit described under Troubleshooting. Upstream tracks signing by default in <a href="https://github.com/kunchenguid/no-mistakes/issues/620">no-mistakes#620</a>.
+</p>
+
 <h4>4. Commit and Run the Quality Gate</h4>
 <ol>
 <li>Create your feature branch:
@@ -249,7 +270,7 @@ The automated pipeline executes 9 structured stages:
 <ul>
 <li><strong>Attestation Matching:</strong> The CI check <code>PR must be raised via no-mistakes</code> verifies that the pull request description contains a valid attestation matching the current <code>head_sha</code> and that <code>review</code>, <code>test</code>, and <code>document</code> steps are marked <code>completed</code>. After pushing new commits, re-run the gate so the attestation covers the new head; an attestation for an older commit fails the check. Before a follow-up commit, run <code>no-mistakes axi status</code> and follow its <code>branch_sync.next_action</code>: when it says <code>sync</code>, run <code>no-mistakes axi sync</code> first, since the gate may have advanced the published branch past your local copy.</li>
 <li><strong>Separate DCO Check:</strong> All commits must include a sign-off trailer (<code>git commit -s</code>) to satisfy GitHub's independent <code>DCO</code> status check.</li>
-<li><strong>Exempt Paths:</strong> Pull requests are automatically exempt from the pipeline requirement only when every changed path is documentation or the docs website (<code>docs/**</code>, root <code>CNAME</code>, and markdown files outside <code>server/</code>, <code>ui/</code>, <code>provider-ui/</code>, <code>mesheryctl/</code>, <code>install/</code>, and <code>models/</code>) or CI (<code>.github/workflows/**</code>, <code>.github/actions/**</code>, <code>.github/scripts/**</code>, and CI config files directly under <code>.github/</code>).</li>
+<li><strong>Exempt Paths:</strong> Pull requests are automatically exempt from the pipeline requirement only when every changed path is documentation or the docs website (<code>docs/**</code>, root <code>CNAME</code>, and markdown files outside <code>server/</code>, <code>ui/</code>, <code>provider-ui/</code>, <code>mesheryctl/</code>, <code>install/</code>, and <code>models/</code>) or CI (<code>.github/workflows/**</code>, <code>.github/actions/**</code>, <code>.github/scripts/**</code>, and CI config files directly under <code>.github/</code>). The gate's own workflows and classifier are never exempt.</li>
 </ul>
 
 <h4>7. Troubleshooting Common Pitfalls</h4>
@@ -267,7 +288,14 @@ The automated pipeline executes 9 structured stages:
 export GH_TOKEN="$(gh auth token)"</code></pre>
 If the daemon was already running, restart it so it picks up the new environment (<code>no-mistakes daemon restart</code>); wait until no runs are pending or running first, or use <code>--when-idle</code> to schedule the restart, and do not force it while runs are active.
 </li>
-<li><strong>Pipeline Commits &amp; DCO Sign-off:</strong> Commits generated automatically by pipeline steps (such as <code>no-mistakes(document)</code>) do not include a <code>Signed-off-by</code> trailer and can trigger a <code>DCO</code> check failure. Sync the branch (<code>no-mistakes axi sync</code>) and add a signed-off DCO remediation commit before re-running the gate, following the sign-off instructions above: use the unsigned commit's own name and email, and its full SHA:
+<li><strong>Force-Pushing After the Gate (<code>remote_rewritten</code>):</strong> Rebasing, including <code>git rebase --signoff</code>, and force-pushing to your fork after the gate has finished gives the pull request a new head commit. The attestation still names the old one, so <code>PR must be raised via no-mistakes</code> fails, and the gate still tracks the old head. Run <code>no-mistakes axi status</code> and follow <code>branch_sync.next_action</code>:
+<ul>
+<li><code>recover_remote_rewritten</code>: run <code>no-mistakes axi sync --recover</code>. This points the gate at the head you pushed. It does not move your branch or update the attestation.</li>
+<li><code>adopt_published</code>: run <code>no-mistakes axi sync --adopt-published</code>. This updates the gate's copy of your branch to the head you pushed.</li>
+</ul>
+Check <code>no-mistakes axi status</code> again and follow any further action it reports, then re-run <code>no-mistakes axi run --intent "&lt;brief description of your changes&gt;"</code> so the attestation covers the new head. Do not force-push to the <code>no-mistakes</code> remote. To fix a missing sign-off without rewriting the branch, add a DCO remediation commit as described in the next item.
+</li>
+<li><strong>Pipeline Commits &amp; DCO Sign-off:</strong> Commits generated automatically by pipeline steps (such as <code>no-mistakes(document)</code>) do not include a <code>Signed-off-by</code> trailer unless you <a href="#no-mistakes-signoff">configure your sign-off</a>, and can trigger a <code>DCO</code> check failure. Configure it first, so that the next run does not add another unsigned commit. Then sync the branch (<code>no-mistakes axi sync</code>) and add a signed-off DCO remediation commit before re-running the gate, following the sign-off instructions above: use the unsigned commit's own name and email, and its full SHA:
 <pre><code>git commit --allow-empty -s -m "DCO Remediation Commit for Your Name &lt;you@example.com&gt;" -m "I, Your Name &lt;you@example.com&gt;, hereby add my Signed-off-by to this commit: &lt;full sha&gt;"</code></pre>
 </li>
 </ul>

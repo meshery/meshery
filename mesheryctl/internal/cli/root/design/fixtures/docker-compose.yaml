@@ -1,0 +1,6 @@
+# Smallest Docker Compose application from issue #10478: one web service.
+services:
+  web:
+    image: nginx:alpine
+    ports:
+      - "8080:80"

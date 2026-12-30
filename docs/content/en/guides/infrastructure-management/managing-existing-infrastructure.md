@@ -119,7 +119,10 @@ MeshSync's default watch list includes `secrets.v1.`, and Secret **values are pu
 
    ```bash
    mesheryctl connection list --kind kubernetes
+   mesheryctl connection meshsync list
    ```
+
+   See [`mesheryctl connection meshsync list`]({{< ref "reference/mesheryctl/connection/meshsync/list.md" >}}) to filter or count the discovered resources.
 5. **Scope discovery to what you care about.** If the inventory is noisier than useful - or the initial sync is heavier than you want - narrow the watch list and output filters (see the [checklist above](#scale-the-initial-snapshot-on-a-large-estate)) and restart MeshSync to apply.
 6. **Organize and share.** Assign the Connection to an [Environment]({{< ref "concepts/logical/environments.md" >}}), and the Environment to a [Workspace]({{< ref "concepts/logical/workspaces.md" >}}), to make the cluster available to your team with scoped access.
 7. **Operate deliberately.** Discovery has populated the inventory; management actions remain yours to initiate:

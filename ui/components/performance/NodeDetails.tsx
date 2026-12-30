@@ -1,6 +1,7 @@
 import React from 'react';
 import { NoSsr, TableCell, TableSortLabel } from '@sistent/sistent';
 import MUIDataTable from '@sistent/mui-datatables';
+import { formatMemoryGiB } from '../../utils/k8s-utils';
 
 function NodeDetails(props) {
   const chartData = props.result;
@@ -167,10 +168,10 @@ function NodeDetails(props) {
   chartData?.kubernetes?.nodes?.map((node) => {
     let arr = [];
     let m = node?.allocatableMemory;
-    const mem = (String(m).slice(0, String(m).length - 2) * 0.000001024).toPrecision(5);
+    const mem = formatMemoryGiB(m);
     arr.push(node?.hostname);
     arr.push(node?.allocatableCpu);
-    arr.push(mem + 'Gi');
+    arr.push(mem);
     arr.push(node?.architecture);
     arr.push(node?.operatingSystem);
     arr.push(node?.kubeletVersion);

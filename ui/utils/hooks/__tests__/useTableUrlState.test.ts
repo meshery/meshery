@@ -170,6 +170,22 @@ describe('useTableUrlState', () => {
     expect(result.current.tableState.search).toBe(value);
   });
 
+  it.each(['des', 'fil'])(
+    'changing page size on the %s table returns to the first page',
+    (tableKey) => {
+      router.query = { [`${tableKey}_page`]: '3', [`${tableKey}_ps`]: '10' };
+      const { result } = renderHook(() => useTableUrlState({ ...options, tableKey }));
+
+      result.current.setPageSize(25);
+
+      expect(replace).toHaveBeenCalledWith(
+        { pathname: router.pathname, query: { [`${tableKey}_ps`]: '25' } },
+        undefined,
+        { shallow: true },
+      );
+    },
+  );
+
   describe('copyRowDeepLink fallback', () => {
     const originalClipboard = navigator.clipboard;
     const originalExecCommand = document.execCommand;
@@ -245,6 +261,48 @@ describe('useTableUrlState', () => {
         event_type: EVENT_TYPES.SUCCESS,
       });
       expect(document.querySelectorAll('textarea')).toHaveLength(0);
+    });
+
+    it('copies from inside the given container, so a focus trap keeps the selection', async () => {
+      const container = document.body.appendChild(document.createElement('div'));
+      let textareaParent: HTMLElement | null | undefined;
+      Object.defineProperty(document, 'execCommand', {
+        configurable: true,
+        value: vi.fn(() => {
+          textareaParent = document.querySelector('textarea')?.parentElement;
+          return true;
+        }),
+      });
+
+      try {
+        const { result } = renderTableState();
+        await result.current.copyRowDeepLink('row-1', container);
+
+        expect(textareaParent).toBe(container);
+      } finally {
+        container.remove();
+      }
+    });
+
+    it('copies from the document body when the given container has left the document', async () => {
+      const detachedContainer = document.createElement('div');
+      let textareaParent: HTMLElement | null | undefined;
+      Object.defineProperty(document, 'execCommand', {
+        configurable: true,
+        value: vi.fn(() => {
+          textareaParent = document.querySelector('textarea')?.parentElement;
+          return true;
+        }),
+      });
+
+      const { result } = renderTableState();
+      await result.current.copyRowDeepLink('row-1', detachedContainer);
+
+      expect(textareaParent).toBe(document.body);
+      expect(notify).toHaveBeenCalledWith({
+        message: 'Link copied to clipboard',
+        event_type: EVENT_TYPES.SUCCESS,
+      });
     });
 
     it('notifies error when creating the fallback textarea throws', async () => {
