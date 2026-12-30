@@ -722,6 +722,13 @@ func TestNewPatternFileFromCytoscapeJSJSON_RetainsComponents(t *testing.T) {
 }
 
 func TestDePrettifyKeepsSpacesInCurrentDesigns(t *testing.T) {
+	t.Run("caBundle marker", func(t *testing.T) {
+		input := map[string]interface{}{"caBundle": "bundle", "My First Group": "x"}
+		if got := Format.DePrettify(input, false); !reflect.DeepEqual(got, input) {
+			t.Fatalf("DePrettify() = %#v, want %#v", got, input)
+		}
+	})
+
 	input := func() map[string]interface{} {
 		return map[string]interface{}{
 			"spec": map[string]interface{}{

@@ -166,7 +166,7 @@ func withStringKeys(v interface{}) interface{} {
 }
 
 func isUnprettifiedKey(k string) bool {
-	return !strings.Contains(k, " ") && k != "caBundle" && strings.Contains(manifests.FormatToReadableString(k), " ")
+	return !strings.Contains(k, " ") && strings.Contains(manifests.FormatToReadableString(k), " ")
 }
 
 // deFormatReadableString is used instead of manifests.DeFormatReadableString,
