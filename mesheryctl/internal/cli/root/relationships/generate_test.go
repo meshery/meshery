@@ -601,6 +601,31 @@ func TestGenerateRelationshipsFromCSV_StripsUTF8BOM(t *testing.T) {
 	assert.Equal(t, "defJSON", got[0].CompleteDefinition)
 }
 
+func TestGenerateRelationshipsFromCSV_ShortAndBOMOnlyFilesKeepEmptyDataError(t *testing.T) {
+	cases := []struct {
+		name    string
+		content string
+	}{
+		{name: "empty file", content: ""},
+		{name: "1-byte file", content: "x"},
+		{name: "2-byte file", content: "xy"},
+		{name: "BOM-only file", content: "\ufeff"},
+		{name: "BOM plus 1 byte", content: "\ufeffx"},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			csvPath := filepath.Join(t.TempDir(), "short.csv")
+			require.NoError(t, os.WriteFile(csvPath, []byte(tc.content), 0o600))
+
+			got, err := generateRelationshipsFromCSV(csvPath)
+			require.Error(t, err)
+			assert.Nil(t, got)
+			assert.Equal(t, ErrEmptyCSVDataCode, meshkiterrors.GetCode(err))
+		})
+	}
+}
+
 func TestGenerateRelationshipsFromCSV_Row0Header(t *testing.T) {
 	t.Run("two-line CSV with header on row 0", func(t *testing.T) {
 		csvPath := filepath.Join(t.TempDir(), "row0.csv")
