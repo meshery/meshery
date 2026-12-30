@@ -1,6 +1,7 @@
 package prune
 
 import (
+	"container/heap"
 	"fmt"
 	"sort"
 	"strings"
@@ -370,10 +371,10 @@ func isClusterScopedIdentity(r ResourceIdentity) bool {
 	if r.ClusterScoped {
 		return true
 	}
-	if r.APIGroup == "" && strings.EqualFold(r.Kind, "Namespace") {
+	if r.APIGroup == "" && r.Kind == "Namespace" {
 		return true
 	}
-	if strings.EqualFold(r.APIGroup, "apiextensions.k8s.io") && strings.EqualFold(r.Kind, "CustomResourceDefinition") {
+	if r.APIGroup == "apiextensions.k8s.io" && r.Kind == "CustomResourceDefinition" {
 		return true
 	}
 	return false
@@ -419,12 +420,17 @@ func compareIdentityKeyAsc(a, b IdentityKey) int {
 	return strings.Compare(a.APIGroup, b.APIGroup)
 }
 
-func compareCandidateReverse(a, b Candidate) bool {
-	cmp := compareIdentityKeyAsc(
-		a.Resource.Key(),
-		b.Resource.Key(),
-	)
-	return cmp > 0
+type deletionRanks []int
+
+func (r deletionRanks) Len() int           { return len(r) }
+func (r deletionRanks) Less(i, j int) bool { return r[i] < r[j] }
+func (r deletionRanks) Swap(i, j int)      { r[i], r[j] = r[j], r[i] }
+func (r *deletionRanks) Push(rank any)     { *r = append(*r, rank.(int)) }
+func (r *deletionRanks) Pop() any {
+	last := len(*r) - 1
+	rank := (*r)[last]
+	*r = (*r)[:last]
+	return rank
 }
 
 // sortCandidatesForDeletion orders dependents before the resources they depend
@@ -459,29 +465,43 @@ func sortCandidatesForDeletion(candidates []Candidate) []Candidate {
 		}
 	}
 
+	priority := make([]int, len(candidates))
+	for i := range priority {
+		priority[i] = i
+	}
+	sort.SliceStable(priority, func(i, j int) bool {
+		return compareIdentityKeyAsc(candidates[priority[i]].Resource.Key(), candidates[priority[j]].Resource.Key()) > 0
+	})
+	rankByIndex := make([]int, len(candidates))
+	ready := make(deletionRanks, 0, len(candidates))
+	for rank, index := range priority {
+		rankByIndex[index] = rank
+		if inDegree[index] == 0 {
+			ready = append(ready, rank)
+		}
+	}
+	heap.Init(&ready)
+
 	placed := make([]bool, len(candidates))
 	ordered := make([]Candidate, 0, len(candidates))
-	pick := func(requireZeroInDegree bool) int {
-		best := -1
-		for i := range candidates {
-			if placed[i] || (requireZeroInDegree && inDegree[i] != 0) {
-				continue
-			}
-			if best == -1 || compareCandidateReverse(candidates[i], candidates[best]) {
-				best = i
-			}
-		}
-		return best
-	}
+	fallbackRank := 0
 	for len(ordered) < len(candidates) {
-		best := pick(true)
-		if best == -1 {
-			best = pick(false) // Defensive fallback for cyclic prior dependency metadata.
+		var best int
+		if ready.Len() > 0 {
+			best = priority[heap.Pop(&ready).(int)]
+		} else {
+			for placed[priority[fallbackRank]] {
+				fallbackRank++
+			}
+			best = priority[fallbackRank]
 		}
 		placed[best] = true
 		ordered = append(ordered, candidates[best])
 		for _, next := range adj[best] {
 			inDegree[next]--
+			if inDegree[next] == 0 && !placed[next] {
+				heap.Push(&ready, rankByIndex[next])
+			}
 		}
 	}
 	return ordered

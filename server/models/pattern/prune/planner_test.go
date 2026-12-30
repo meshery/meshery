@@ -259,6 +259,27 @@ func TestBuildPlanSkipsAllProtectedAndUnverifiedResources(t *testing.T) {
 	}
 }
 
+func TestResourceKeyInfersOnlyCanonicalBuiltInScope(t *testing.T) {
+	for _, tt := range []struct {
+		group, kind   string
+		wantNamespace string
+	}{
+		{"", "Namespace", ""},
+		{"", "namespace", "default"},
+		{"example.io", "Namespace", "default"},
+		{"apiextensions.k8s.io", "CustomResourceDefinition", ""},
+		{"apiextensions.k8s.io", "customresourcedefinition", "default"},
+		{"APIEXTENSIONS.K8S.IO", "CustomResourceDefinition", "default"},
+	} {
+		t.Run(tt.group+"/"+tt.kind, func(t *testing.T) {
+			resource := ResourceIdentity{APIGroup: tt.group, Kind: tt.kind, Name: "sample"}
+			if got := resource.Key().Namespace; got != tt.wantNamespace {
+				t.Fatalf("key namespace = %q, want %q", got, tt.wantNamespace)
+			}
+		})
+	}
+}
+
 func TestBuildPlanRetainsAndReportsClusterScopedIdentities(t *testing.T) {
 	role := ResourceIdentity{APIGroup: "rbac.authorization.k8s.io", APIVersion: "v1", Kind: "ClusterRole", Name: "retained", ClusterScoped: true}
 	retained := role
@@ -502,6 +523,7 @@ func TestBuildPlanOrdersByRecordedComponentIDs(t *testing.T) {
 	a := testCM("app", "a", "uid-a")
 	z := testCM("app", "z", "uid-z")
 	z.ComponentID = "recorded-z"
+	b := testCM("app", "b", "uid-b")
 	liveZ := z
 	liveZ.ComponentID = "live-z"
 	plan, err := BuildPlan(PlanInput{
@@ -509,14 +531,18 @@ func TestBuildPlanOrdersByRecordedComponentIDs(t *testing.T) {
 		ContextID:  testContextID,
 		AllowEmpty: true,
 		DryRun:     true,
-		Prior:      []PriorRecord{{Resource: a, DependsOn: []string{"recorded-z"}}, {Resource: z}},
-		Live:       []LiveObject{liveObj(a, testDesignID), liveObj(liveZ, testDesignID)},
+		Prior:      []PriorRecord{{Resource: a, DependsOn: []string{"recorded-z"}}, {Resource: z}, {Resource: b}},
+		Live:       []LiveObject{liveObj(a, testDesignID), liveObj(liveZ, testDesignID), liveObj(b, testDesignID)},
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(plan.Candidates) != 2 || plan.Candidates[0].Resource.Name != "a" || plan.Candidates[1].Resource.Name != "z" {
-		t.Fatalf("candidates = %+v, want dependent a before dependency z", plan.Candidates)
+	var names []string
+	for _, candidate := range plan.Candidates {
+		names = append(names, candidate.Resource.Name)
+	}
+	if !reflect.DeepEqual(names, []string{"b", "a", "z"}) {
+		t.Fatalf("deletion order = %v, want [b a z]", names)
 	}
 }
 
