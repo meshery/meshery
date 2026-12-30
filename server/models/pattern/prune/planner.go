@@ -218,28 +218,22 @@ func BuildPlan(input PlanInput) (ContextPlan, error) {
 		}
 		liveByKey[key] = l
 	}
-	recordKey := func(r ResourceIdentity) IdentityKey {
-		key := r.Key()
-		if r.Namespace == "" && key.Namespace != "" {
-			clusterKey := key
-			clusterKey.Namespace = ""
-			if _, namespaced := liveByKey[key]; !namespaced {
-				if _, clusterScoped := liveByKey[clusterKey]; clusterScoped {
-					return clusterKey
-				}
-			}
-		}
-		return key
-	}
-
 	desiredKeys := make(map[IdentityKey]struct{}, len(input.Desired))
 	for _, d := range input.Desired {
-		desiredKeys[recordKey(d)] = struct{}{}
+		desiredKeys[d.Key()] = struct{}{}
 	}
 
 	priorByKey := make(map[IdentityKey]PriorRecord, len(input.Prior))
 	for _, p := range input.Prior {
-		key := recordKey(p.Resource)
+		key := p.Resource.Key()
+		if p.Resource.Namespace == "" && key.Namespace != "" && p.Resource.UID != "" {
+			clusterKey := key
+			clusterKey.Namespace = ""
+			clusterObject, clusterFound := liveByKey[clusterKey]
+			if _, namespaced := liveByKey[key]; !namespaced && clusterFound && clusterObject.Resource.UID == p.Resource.UID {
+				key = clusterKey
+			}
+		}
 		if _, exists := priorByKey[key]; exists {
 			return ContextPlan{}, fmt.Errorf("duplicate prior record for resource %+v", key)
 		}
@@ -386,7 +380,7 @@ func isClusterScopedIdentity(r ResourceIdentity) bool {
 }
 
 func isHelmManaged(live LiveObject) bool {
-	if strings.EqualFold(strings.TrimSpace(live.Labels[ManagedByLabelKey]), "helm") {
+	if live.Labels[ManagedByLabelKey] == "Helm" {
 		return true
 	}
 	return strings.TrimSpace(live.Annotations[HelmReleaseNameAnnotation]) != ""

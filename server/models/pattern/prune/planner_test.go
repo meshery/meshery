@@ -260,21 +260,18 @@ func TestBuildPlanSkipsAllProtectedAndUnverifiedResources(t *testing.T) {
 }
 
 func TestBuildPlanRetainsAndReportsClusterScopedIdentities(t *testing.T) {
-	role := ResourceIdentity{APIGroup: "rbac.authorization.k8s.io", APIVersion: "v1", Kind: "ClusterRole", Name: "retained"}
+	role := ResourceIdentity{APIGroup: "rbac.authorization.k8s.io", APIVersion: "v1", Kind: "ClusterRole", Name: "retained", ClusterScoped: true}
 	retained := role
 	retained.APIVersion = "v1beta1"
-	liveRole := role
-	liveRole.ClusterScoped = true
 	gone := role
 	gone.Name = "gone"
-	gone.ClusterScoped = true
 	plan, err := BuildPlan(PlanInput{
 		DesignID:  testDesignID,
 		ContextID: testContextID,
 		DryRun:    true,
 		Desired:   []ResourceIdentity{retained},
 		Prior:     []PriorRecord{{Resource: role}, {Resource: gone}},
-		Live:      []LiveObject{liveObj(liveRole, testDesignID)},
+		Live:      []LiveObject{liveObj(role, testDesignID)},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -284,6 +281,44 @@ func TestBuildPlanRetainsAndReportsClusterScopedIdentities(t *testing.T) {
 	}
 	if len(plan.StaleRecords) != 1 || plan.StaleRecords[0] != gone {
 		t.Fatalf("stale records = %+v, want only %+v", plan.StaleRecords, gone)
+	}
+}
+
+func TestBuildPlanDoesNotRetainAnUnrelatedClusterObject(t *testing.T) {
+	prior := ResourceIdentity{APIGroup: "example.io", Kind: "Widget", Name: "sample", UID: "old"}
+	cluster := prior
+	cluster.ClusterScoped = true
+	cluster.UID = "new"
+	for _, uid := range []string{prior.UID, ""} {
+		t.Run("recorded UID="+uid, func(t *testing.T) {
+			recorded := prior
+			recorded.UID = uid
+			input := PlanInput{
+				DesignID:   testDesignID,
+				ContextID:  testContextID,
+				AllowEmpty: true,
+				DryRun:     true,
+				Prior:      []PriorRecord{{Resource: recorded}},
+				Live:       []LiveObject{liveObj(cluster, testDesignID)},
+			}
+			plan, err := BuildPlan(input)
+			if err != nil {
+				t.Fatal(err)
+			}
+			recorded.Namespace = "default"
+			if len(plan.StaleRecords) != 1 || plan.StaleRecords[0] != recorded {
+				t.Fatalf("stale records = %+v, want %+v", plan.StaleRecords, recorded)
+			}
+			input.Desired = []ResourceIdentity{prior}
+			plan, err = BuildPlan(input)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(plan.StaleRecords) != 0 || len(plan.Candidates) != 0 ||
+				len(plan.Skipped) != 1 || plan.Skipped[0].Reason != SkipClusterScoped {
+				t.Fatalf("plan = %+v, want default-namespaced record retained and cluster object excluded", plan)
+			}
+		})
 	}
 }
 
@@ -335,6 +370,44 @@ func TestBuildPlanRejectsDuplicateLogicalKeys(t *testing.T) {
 			t.Fatal("expected error for duplicate live observations")
 		}
 	})
+}
+
+func TestHelmOwnershipUsesCanonicalLabelOrReleaseAnnotation(t *testing.T) {
+	res := testCM("app", "cfg", "uid")
+	prior := PriorRecord{Resource: res}
+	for _, tt := range []struct {
+		label   string
+		release string
+		managed bool
+	}{
+		{label: "Helm", managed: true},
+		{label: "helm"},
+		{label: "HELM"},
+		{label: " Helm "},
+		{label: "helm", release: "my-release", managed: true},
+	} {
+		t.Run(tt.label+"/"+tt.release, func(t *testing.T) {
+			live := liveObj(res, testDesignID)
+			live.Labels[ManagedByLabelKey] = tt.label
+			live.Annotations = map[string]string{HelmReleaseNameAnnotation: tt.release}
+			plan, err := BuildPlan(PlanInput{
+				DesignID: testDesignID, ContextID: testContextID, AllowEmpty: true, DryRun: true,
+				Prior: []PriorRecord{prior}, Live: []LiveObject{live},
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			skip := RevalidateBeforeDelete(testDesignID, Candidate{Resource: res}, live, &prior)
+			if tt.managed {
+				if len(plan.Candidates) != 0 || len(plan.Skipped) != 1 || plan.Skipped[0].Reason != SkipHelmManaged ||
+					skip == nil || skip.Reason != SkipChangedAfterPlan {
+					t.Fatalf("Helm ownership did not block pruning: plan=%+v revalidation=%+v", plan, skip)
+				}
+			} else if len(plan.Candidates) != 1 || len(plan.Skipped) != 0 || skip != nil {
+				t.Fatalf("noncanonical Helm label blocked pruning: plan=%+v revalidation=%+v", plan, skip)
+			}
+		})
+	}
 }
 
 func TestPruneOptOutRequiresExactFalse(t *testing.T) {
@@ -425,12 +498,32 @@ func TestBuildPlanGatesLivePruningOnContextOutcomes(t *testing.T) {
 	}
 }
 
+func TestBuildPlanOrdersByRecordedComponentIDs(t *testing.T) {
+	a := testCM("app", "a", "uid-a")
+	z := testCM("app", "z", "uid-z")
+	z.ComponentID = "recorded-z"
+	liveZ := z
+	liveZ.ComponentID = "live-z"
+	plan, err := BuildPlan(PlanInput{
+		DesignID:   testDesignID,
+		ContextID:  testContextID,
+		AllowEmpty: true,
+		DryRun:     true,
+		Prior:      []PriorRecord{{Resource: a, DependsOn: []string{"recorded-z"}}, {Resource: z}},
+		Live:       []LiveObject{liveObj(a, testDesignID), liveObj(liveZ, testDesignID)},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(plan.Candidates) != 2 || plan.Candidates[0].Resource.Name != "a" || plan.Candidates[1].Resource.Name != "z" {
+		t.Fatalf("candidates = %+v, want dependent a before dependency z", plan.Candidates)
+	}
+}
+
 func TestBuildPlanOrdersReverseDependenciesAndHandlesCycles(t *testing.T) {
 	cm := ResourceIdentity{APIGroup: "", APIVersion: "v1", Kind: "ConfigMap", Namespace: "app", Name: "cfg", UID: "u-cm", ComponentID: "cm"}
 	svc := ResourceIdentity{APIGroup: "", APIVersion: "v1", Kind: "Service", Namespace: "app", Name: "svc", UID: "u-svc", ComponentID: "svc"}
 	ing := ResourceIdentity{APIGroup: "networking.k8s.io", APIVersion: "v1", Kind: "Ingress", Namespace: "app", Name: "ing", UID: "u-ing", ComponentID: "ing"}
-	liveService := svc
-	liveService.ComponentID = "updated-service-component"
 
 	plan, err := BuildPlan(PlanInput{
 		DesignID:   testDesignID,
@@ -445,7 +538,7 @@ func TestBuildPlanOrdersReverseDependenciesAndHandlesCycles(t *testing.T) {
 		Live: []LiveObject{
 			{Resource: cm, Labels: map[string]string{DesignIDLabel: testDesignID}},
 			{Resource: ing, Labels: map[string]string{DesignIDLabel: testDesignID}},
-			{Resource: liveService, Labels: map[string]string{DesignIDLabel: testDesignID}},
+			{Resource: svc, Labels: map[string]string{DesignIDLabel: testDesignID}},
 		},
 	})
 	if err != nil {
