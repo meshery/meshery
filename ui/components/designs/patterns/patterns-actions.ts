@@ -59,25 +59,34 @@ export function createPatternsActions(deps) {
     };
   }
 
-  const handleDeploy = async ({ design, selectedK8sContexts }) => {
+  const executeDeploymentMutation = async (
+    mutation,
+    actionType,
+    { design, selectedK8sContexts },
+  ) => {
     updateProgress({ showProgress: true });
-    await deployPatternMutation({
-      patternFile: encodeDesignFile(design),
-      patternId: design.id,
-      selectedK8sContexts,
-    });
-    updateProgress({ showProgress: false });
+    try {
+      const request = mutation({
+        patternFile: encodeDesignFile(design),
+        patternId: design.id,
+        selectedK8sContexts,
+      });
+      const result = typeof request?.unwrap === 'function' ? await request.unwrap() : await request;
+      if (result && typeof result === 'object' && 'error' in result && result.error) {
+        throw result.error;
+      }
+    } catch (error) {
+      handleError(actionType)(error);
+    } finally {
+      updateProgress({ showProgress: false });
+    }
   };
 
-  const handleUndeploy = async ({ design, selectedK8sContexts }) => {
-    updateProgress({ showProgress: true });
-    await undeployPatternMutation({
-      patternFile: encodeDesignFile(design),
-      patternId: design.id,
-      selectedK8sContexts,
-    });
-    updateProgress({ showProgress: false });
-  };
+  const handleDeploy = (payload) =>
+    executeDeploymentMutation(deployPatternMutation, ACTION_TYPES.DEPLOY_PATTERN, payload);
+
+  const handleUndeploy = (payload) =>
+    executeDeploymentMutation(undeployPatternMutation, ACTION_TYPES.UNDEPLOY_PATTERN, payload);
 
   const handleUploadImport = () => {
     setImportModal({

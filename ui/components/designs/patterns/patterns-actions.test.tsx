@@ -142,6 +142,54 @@ describe('createPatternsActions', () => {
     });
   });
 
+  it('handleDeploy unwraps RTK Query failures, notifies an error, and clears progress', async () => {
+    const deps = baseDeps();
+    const unwrap = vi.fn().mockRejectedValue('deploy failed');
+    deps.deployPatternMutation = vi.fn().mockReturnValue({ unwrap });
+    const actions = createPatternsActions(deps);
+
+    await actions.handleDeploy({ design: { id: 'd1' }, selectedK8sContexts: ['ctx-1'] });
+
+    expect(unwrap).toHaveBeenCalledTimes(1);
+    expect(deps.notify).toHaveBeenCalledWith({
+      message: 'Failed to deploy design file: deploy failed',
+      event_type: 'error',
+    });
+    expect(updateProgress).toHaveBeenNthCalledWith(1, { showProgress: true });
+    expect(updateProgress).toHaveBeenLastCalledWith({ showProgress: false });
+  });
+
+  it('handleUndeploy unwraps RTK Query failures, notifies an error, and clears progress', async () => {
+    const deps = baseDeps();
+    const unwrap = vi.fn().mockRejectedValue('undeploy failed');
+    deps.undeployPatternMutation = vi.fn().mockReturnValue({ unwrap });
+    const actions = createPatternsActions(deps);
+
+    await actions.handleUndeploy({ design: { id: 'd2' }, selectedK8sContexts: ['ctx-2'] });
+
+    expect(unwrap).toHaveBeenCalledTimes(1);
+    expect(deps.notify).toHaveBeenCalledWith({
+      message: 'Failed to undeploy design file: undeploy failed',
+      event_type: 'error',
+    });
+    expect(updateProgress).toHaveBeenNthCalledWith(1, { showProgress: true });
+    expect(updateProgress).toHaveBeenLastCalledWith({ showProgress: false });
+  });
+
+  it('handleDeploy surfaces resolved { error } payloads when unwrap is absent and clears progress', async () => {
+    const deps = baseDeps();
+    deps.deployPatternMutation = vi.fn().mockResolvedValue({ error: 'bad gateway' });
+    const actions = createPatternsActions(deps);
+
+    await actions.handleDeploy({ design: { id: 'd3' }, selectedK8sContexts: ['ctx-3'] });
+
+    expect(deps.notify).toHaveBeenCalledWith({
+      message: 'Failed to deploy design file: bad gateway',
+      event_type: 'error',
+    });
+    expect(updateProgress).toHaveBeenLastCalledWith({ showProgress: false });
+  });
+
   it('handleUploadImport opens the import modal', () => {
     const deps = baseDeps();
     const actions = createPatternsActions(deps);
