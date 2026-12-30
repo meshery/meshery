@@ -11,7 +11,6 @@ import {
   useTheme,
 } from '@sistent/sistent';
 import { withRouter } from 'next/router';
-import { debounce } from 'lodash';
 import { CreateButtonWrapper, BulkActionWrapper } from './styles';
 import { ToolWrapper } from '@/assets/styles/general/tool.styles';
 import AddIconCircleBorder from '../../assets/icons/AddIconCircleBorder';
@@ -692,7 +691,7 @@ const Environments = () => {
                 <Pagination
                   count={Math.ceil(environmentsData?.totalCount / pageSize)}
                   page={page + 1}
-                  onChange={debounce((_, page) => setPage(page - 1), 150)}
+                  onChange={(_, nextPage) => setPage(nextPage - 1)}
                   boundaryCount={3}
                   renderItem={(item) => (
                     <PaginationItem

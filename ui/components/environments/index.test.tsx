@@ -405,6 +405,34 @@ describe('Environments create flow notifications', () => {
 describe('Environments search paging', () => {
   const lastQueryArgs = () => getEnvironmentsQuery.mock.calls.at(-1)?.[0];
 
+  it.each(['organization', 'search'])('keeps page zero after a quick %s change', (change) => {
+    vi.useFakeTimers();
+    try {
+      const data = { environments: [{ id: 'env-1', name: 'staging' }], totalCount: 40 };
+      Object.assign(ENVIRONMENTS_QUERY_RESULT, { data, currentData: data });
+      const { rerender } = render(<Environments />);
+
+      act(() => screen.getByTestId('go-to-page-3').click());
+      if (change === 'organization') {
+        UI_STATE.ui.organization = { id: 'org-2' };
+        rerender(<Environments />);
+      } else {
+        act(() => screen.getByTestId('search-prod').click());
+      }
+
+      const expected =
+        change === 'organization' ? { page: 0, orgId: 'org-2' } : { page: 0, search: 'prod' };
+      expect(lastQueryArgs()).toMatchObject(expected);
+      // A delayed page click must not undo the reset in the new context.
+      act(() => {
+        vi.advanceTimersByTime(300);
+      });
+      expect(lastQueryArgs()).toMatchObject(expected);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('goes back to the first page when the search changes', async () => {
     const originalData = ENVIRONMENTS_QUERY_RESULT.data;
     // Pagination only renders when the current page has environments.
@@ -418,7 +446,6 @@ describe('Environments search paging', () => {
       render(<Environments />);
 
       await user.click(screen.getByTestId('go-to-page-3'));
-      // The pagination handler is debounced.
       await waitFor(() => expect(lastQueryArgs()).toMatchObject({ page: 2, search: '' }));
 
       await user.click(screen.getByTestId('search-prod'));
