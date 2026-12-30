@@ -79,6 +79,10 @@ test('growing the viewport reveals a terminal without a scroll', () => {
     new Terminal(element);
     assert.deepEqual(started, []);
 
+    window.innerHeight = 550;
+    window.dispatchEvent(new Event('resize'));
+    assert.deepEqual(started, []);
+
     window.innerHeight = 650;
     window.dispatchEvent(new Event('resize'));
     window.dispatchEvent(new Event('resize'));
