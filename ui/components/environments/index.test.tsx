@@ -423,11 +423,29 @@ describe('Environments search paging', () => {
       const expected =
         change === 'organization' ? { page: 0, orgId: 'org-2' } : { page: 0, search: 'prod' };
       expect(lastQueryArgs()).toMatchObject(expected);
+      if (change === 'organization') {
+        const activeOrganizationQueries = getEnvironmentsQuery.mock.calls.filter(
+          ([args, options]) => args.orgId === 'org-2' && !(options as any)?.skip,
+        );
+        expect(activeOrganizationQueries.length).toBeGreaterThan(0);
+        for (const [args] of activeOrganizationQueries) {
+          expect(args).toMatchObject({ page: 0 });
+        }
+      }
       // A delayed page click must not undo the reset in the new context.
       act(() => {
         vi.advanceTimersByTime(300);
       });
       expect(lastQueryArgs()).toMatchObject(expected);
+      if (change === 'organization') {
+        for (const [args, options] of getEnvironmentsQuery.mock.calls) {
+          if (args.orgId === 'org-2' && !(options as any)?.skip) {
+            expect(args).toMatchObject({ page: 0 });
+          }
+        }
+        act(() => screen.getByTestId('go-to-page-3').click());
+        expect(lastQueryArgs()).toMatchObject({ page: 2, orgId: 'org-2' });
+      }
     } finally {
       vi.useRealTimers();
     }
