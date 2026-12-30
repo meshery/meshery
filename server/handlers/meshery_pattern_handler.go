@@ -2314,6 +2314,9 @@ func (h *Handler) handlePatternUpdate(
 		String: sourcetype,
 		Valid:  true,
 	}
+	// Same as POST: an existing design keeps its stored design file when the
+	// request carried none.
+	mesheryPattern.PatternFileOmitted = mesheryPattern.PatternFile == ""
 	resp, err := provider.SaveMesheryPattern(token, mesheryPattern)
 	if err != nil {
 		status, errPatternSave := designSaveError(resp, err)
