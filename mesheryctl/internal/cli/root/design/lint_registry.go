@@ -36,7 +36,7 @@ type lintRegistry struct {
 	fsys        fs.FS
 	files       map[string][]string       // model name -> definition files
 	definitions map[string]lintDefinition // file -> its content, read on first use
-	mentions    map[[2]string][]string    // model name and kind -> result of mentioning
+	mentions    map[[2]string][]string    // folder and kind -> result of mentioning
 }
 
 // lintDefinition holds the fields of a component definition that lint uses.
@@ -129,20 +129,26 @@ func (r *lintRegistry) named(model, kind string) []string {
 }
 
 // mentioning returns the model's other files that contain kind as a JSON
-// string. Decoding every definition of a large model takes seconds, so this
-// leaves only the ones that can declare the kind.
-func (r *lintRegistry) mentioning(model, kind string) []string {
-	key := [2]string{model, kind}
+// string, from one model version or, when that is empty, from all of them.
+// Decoding every definition of a large model takes seconds, so this leaves only
+// the ones that can declare the kind. A file that cannot be read may declare it
+// too, so it is returned for the caller to report.
+func (r *lintRegistry) mentioning(model, modelVersion, kind string) []string {
+	folder := model + "/"
+	if modelVersion != "" {
+		folder += modelVersion + "/"
+	}
+	key := [2]string{folder, kind}
 	if files, ok := r.mentions[key]; ok {
 		return files
 	}
 	var files []string
 	for _, file := range r.files[model] {
-		if path.Base(file) == kind+".json" {
+		if path.Base(file) == kind+".json" || !strings.HasPrefix(file, folder) {
 			continue
 		}
 		content, err := fs.ReadFile(r.fsys, file)
-		if err == nil && bytes.Contains(content, []byte(`"`+kind+`"`)) {
+		if err != nil || bytes.Contains(content, []byte(`"`+kind+`"`)) {
 			files = append(files, file)
 		}
 	}
@@ -196,7 +202,11 @@ func lintRegistration(report *lintReport, registry *lintRegistry, path, label st
 	}
 	search(registry.named(ref.model, kind))
 	if !found {
-		search(registry.mentioning(ref.model, kind))
+		search(registry.mentioning(ref.model, "", kind))
+	} else if ref.modelVersion != "" && match.model.Model.Version != ref.modelVersion {
+		// Only another model version matched. The design's own one can still
+		// declare the kind in a file with another name.
+		search(registry.mentioning(ref.model, ref.modelVersion, kind))
 	}
 
 	switch {

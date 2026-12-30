@@ -19,6 +19,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"maps"
 	"os"
 	"path/filepath"
 	"strings"
@@ -493,6 +494,43 @@ func TestDesignLintModelsDirSchema(t *testing.T) {
 			require.Contains(t, rest[0].Message, tc.finding)
 		})
 	}
+}
+
+// A definition can be in a file that is not named after its kind.
+func TestDesignLintModelsDirOtherFileNames(t *testing.T) {
+	replicas := func(kind string) string {
+		return `{"type":"object","properties":{"spec":{"type":"object","properties":{"replicas":{"type":"` + kind + `"}}}}}`
+	}
+	design := lintTestDesign("MODEL_NAME", "kubernetes\n      model:\n        version: v1.35.0")
+	files := func(extra map[string]string) map[string]string {
+		all := map[string]string{
+			"kubernetes/v1.35.0/v1.0.0/model.json":              lintModelJSON("enabled", "v1.35.0"),
+			"kubernetes/v1.35.0/v1.0.0/components/Service.json": lintComponentJSON("enabled", "Service", "v1", "", true),
+		}
+		maps.Copy(all, extra)
+		return all
+	}
+
+	// Any file that cannot be read may be the missing Deployment, so lint warns
+	// and does not say that the Deployment is not there. A directory with the
+	// name of a definition cannot be read on any platform.
+	report, err := runLintWithModels(t, design, writeLintModels(t, files(map[string]string{
+		"kubernetes/v1.35.0/v1.0.0/components/renamed.json/file": "",
+	})))
+	require.NoError(t, err)
+	require.Len(t, report.Findings, 1)
+	require.Equal(t, lintSeverityWarning, report.Findings[0].Severity)
+	require.Contains(t, report.Findings[0].Message, `component "web": skipped a definition that cannot be read`)
+
+	// The design's model version wins over another one in a file named after the
+	// kind, whose schema would reject the replicas.
+	report, err = runLintWithModels(t, design, writeLintModels(t, files(map[string]string{
+		"kubernetes/v1.34.0/v1.0.0/model.json":                 lintModelJSON("enabled", "v1.34.0"),
+		"kubernetes/v1.34.0/v1.0.0/components/Deployment.json": lintComponentJSON("enabled", "Deployment", "apps/v1", replicas("string"), false),
+		"kubernetes/v1.35.0/v1.0.0/components/renamed.json":    lintComponentJSON("enabled", "Deployment", "apps/v1", replicas("integer"), false),
+	})))
+	require.NoError(t, err)
+	require.Empty(t, report.Findings)
 }
 
 func TestDesignLintModelsDirWithoutDefinitions(t *testing.T) {
