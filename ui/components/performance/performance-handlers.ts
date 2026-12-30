@@ -25,6 +25,8 @@ export interface PerformanceFormSetters {
   url: string;
   getUrl?: () => string;
   additionalOptions: string;
+  beginAdditionalOptionsEdit?: () => number;
+  isAdditionalOptionsEditCurrent?: (version: number) => boolean;
 }
 
 export const shouldDisablePerformanceTest = (url: string, additionalOptions: unknown) => {
@@ -67,6 +69,12 @@ export const createPerformanceFormChangeHandler = (setters: PerformanceFormSette
   } = setters;
   let currentUrl = url;
   const getCurrentUrl = () => (getUrl ? getUrl() : currentUrl);
+  let localAdditionalOptionsEditVersion = 0;
+  const beginAdditionalOptionsEdit =
+    setters.beginAdditionalOptionsEdit ?? (() => ++localAdditionalOptionsEditVersion);
+  const isAdditionalOptionsEditCurrent =
+    setters.isAdditionalOptionsEditCurrent ??
+    ((version: number) => version === localAdditionalOptionsEditVersion);
 
   return (name: string) => (event: any) => {
     if (!event || !event.target) {
@@ -114,8 +122,10 @@ export const createPerformanceFormChangeHandler = (setters: PerformanceFormSette
         // Handle file upload
         const file = event.target.files?.[0];
         if (file) {
+          const editVersion = beginAdditionalOptionsEdit();
           const reader = new FileReader();
           reader.onload = (uploadEvent: any) => {
+            if (!isAdditionalOptionsEditCurrent(editVersion)) return;
             try {
               const fileContent = uploadEvent?.target?.result ?? '';
               // Validate JSON (empty file means no options, matching typed input)
@@ -133,6 +143,7 @@ export const createPerformanceFormChangeHandler = (setters: PerformanceFormSette
         }
       } else {
         // Handle text input
+        beginAdditionalOptionsEdit();
         try {
           // empty text input exception
           if (value !== '') JSON.parse(value);
