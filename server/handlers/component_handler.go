@@ -1928,7 +1928,9 @@ func RegisterEntity(content []byte, entityType entity.EntityType, h *Handler) er
 }
 
 // DeleteModel deletes a model and its associated components, relationships, policies,
-// connection definitions, and registry entries by UUID. Returns HTTP 404 if no matching model exists.
+// and registry entries by UUID. Its connection definitions are deleted with the last copy of
+// the model (same name, model version and registrant kind). Returns HTTP 404 if no matching
+// model exists.
 //
 // swagger:route DELETE /api/meshmodels/models/{id} DeleteModel
 // responses:
