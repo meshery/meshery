@@ -70,10 +70,17 @@ export const createPerformanceFormChangeHandler = (setters: PerformanceFormSette
   let currentUrl = url;
   const getCurrentUrl = () => (getUrl ? getUrl() : currentUrl);
   let localAdditionalOptionsEditVersion = 0;
+  const sharedEditGuard =
+    setters.beginAdditionalOptionsEdit && setters.isAdditionalOptionsEditCurrent
+      ? {
+          begin: setters.beginAdditionalOptionsEdit,
+          isCurrent: setters.isAdditionalOptionsEditCurrent,
+        }
+      : null;
   const beginAdditionalOptionsEdit =
-    setters.beginAdditionalOptionsEdit ?? (() => ++localAdditionalOptionsEditVersion);
+    sharedEditGuard?.begin ?? (() => ++localAdditionalOptionsEditVersion);
   const isAdditionalOptionsEditCurrent =
-    setters.isAdditionalOptionsEditCurrent ??
+    sharedEditGuard?.isCurrent ??
     ((version: number) => version === localAdditionalOptionsEditVersion);
 
   return (name: string) => (event: any) => {
