@@ -217,11 +217,6 @@ vi.mock('@/components/meshery-mesh-interface/PatternService/RJSF_wrapper', async
   };
 });
 
-vi.mock('js-yaml', () => ({
-  load: (s: string) => ({ loaded: s }),
-  default: { load: (s: string) => ({ loaded: s }) },
-}));
-
 vi.mock('notistack', () => ({
   useSnackbar: () => ({ enqueueSnackbar, closeSnackbar }),
 }));
@@ -1344,4 +1339,67 @@ describe('InfoModal', () => {
     await waitFor(() => expect(publishMock).toHaveBeenCalledTimes(2));
     await waitFor(() => expect(handleInfoModalClose).toHaveBeenCalledTimes(1));
   });
+
+  it.each([
+    { label: 'malformed flow collection', patternFile: 'a: [' },
+    { label: 'bad indentation', patternFile: 'a: 1\n  b: 2' },
+    { label: 'empty string', patternFile: '' },
+    { label: 'whitespace only', patternFile: '   ' },
+    { label: 'comment only', patternFile: '# only a comment' },
+    { label: 'null scalar', patternFile: 'null' },
+    { label: 'numeric scalar', patternFile: '123' },
+    { label: 'string scalar', patternFile: 'hello' },
+    { label: 'YAML sequence', patternFile: '- a\n- b' },
+    { label: 'null value', patternFile: null },
+    { label: 'undefined value', patternFile: undefined },
+  ])(
+    'reports an error and keeps Save and Publish enabled when patternFile is $label',
+    async ({ patternFile }) => {
+      const user = userEvent.setup();
+      const handleInfoModalClose = vi.fn();
+      const patternFetcher = vi.fn();
+      const consoleErrorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+
+      try {
+        render(
+          <InfoModal
+            infoModalOpen={true}
+            handleInfoModalClose={handleInfoModalClose}
+            resourceOwnerID="u1"
+            selectedResource={{ ...baseSelectedResource, patternFile }}
+            patternFetcher={patternFetcher}
+          />,
+        );
+
+        await screen.findByRole('option', { name: 'Kubernetes' });
+        await user.click(screen.getByTestId('visibility-menu'));
+
+        const saveBtn = screen.getByTestId('save-btn');
+        const publishBtn = screen.getByTestId('publish-btn');
+        expect(saveBtn).toBeEnabled();
+        expect(publishBtn).toBeEnabled();
+
+        await user.click(saveBtn);
+
+        expect(updatePatternMock).not.toHaveBeenCalled();
+        expect(patternFetcher).not.toHaveBeenCalled();
+        expect(handleInfoModalClose).not.toHaveBeenCalled();
+        expect(notify).toHaveBeenCalledWith({
+          message: expect.stringContaining('Error while saving My Design data:'),
+          event_type: 'error',
+        });
+        expect(screen.queryByTestId('progress')).not.toBeInTheDocument();
+        expect(saveBtn).toHaveTextContent('Save');
+        expect(saveBtn).toBeEnabled();
+        expect(publishBtn).toBeEnabled();
+
+        // Publish must remain usable after a rejected Save.
+        await user.click(publishBtn);
+        await waitFor(() => expect(publishMock).toHaveBeenCalledTimes(1));
+        await waitFor(() => expect(handleInfoModalClose).toHaveBeenCalledTimes(1));
+      } finally {
+        consoleErrorSpy.mockRestore();
+      }
+    },
+  );
 });

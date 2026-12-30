@@ -296,6 +296,22 @@ const InfoModal_: FC<InfoModalProps> = React.memo((props) => {
     if (!form) return;
 
     const { formData } = form.state;
+    let designFile: unknown;
+    try {
+      designFile = yaml.load(selectedResource.patternFile);
+      if (!designFile || typeof designFile !== 'object' || Array.isArray(designFile)) {
+        throw new Error('Design file must be a valid YAML object');
+      }
+    } catch (error) {
+      const detail = error instanceof Error ? error.message : 'Invalid YAML';
+      notify({
+        message: `Error while saving ${selectedResource.name} data: ${detail}`,
+        event_type: EVENT_TYPES.ERROR,
+      });
+      console.error('Error while parsing pattern YAML', error);
+      return;
+    }
+
     setSaveFormLoading(true);
 
     const body = JSON.stringify({
@@ -305,7 +321,7 @@ const InfoModal_: FC<InfoModalProps> = React.memo((props) => {
         compatibility: getCompatibilityNames(formData?.compatibility),
         type: formData?.type?.toLowerCase(),
       },
-      designFile: yaml.load(selectedResource.patternFile),
+      designFile,
       id: selectedResource.id,
       visibility: visibility,
     });
