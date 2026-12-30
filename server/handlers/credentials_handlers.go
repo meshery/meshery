@@ -10,6 +10,7 @@ import (
 	"github.com/gofrs/uuid"
 	"github.com/gorilla/mux"
 	"github.com/meshery/meshery/server/models"
+	"github.com/meshery/meshery/server/models/httputil"
 	"github.com/meshery/meshkit/errors"
 )
 
@@ -64,7 +65,7 @@ func (h *Handler) SaveUserCredential(w http.ResponseWriter, req *http.Request, _
 		if h.log != nil {
 			h.log.Error(ErrSaveUserCredential(err))
 		}
-		writeMeshkitError(w, ErrSaveUserCredential(err), http.StatusInternalServerError)
+		writeMeshkitError(w, httputil.PreserveProviderResponseMetadata(ErrSaveUserCredential(err), err), providerStatusOrInternal(err))
 		return
 	}
 
@@ -184,7 +185,7 @@ func (h *Handler) GetUserCredentials(w http.ResponseWriter, req *http.Request, _
 		if h.log != nil {
 			h.log.Error(ErrGetUserCredential(err))
 		}
-		writeMeshkitError(w, ErrGetUserCredential(err), http.StatusInternalServerError)
+		writeMeshkitError(w, httputil.PreserveProviderResponseMetadata(ErrGetUserCredential(err), err), providerStatusOrInternal(err))
 		return
 	}
 

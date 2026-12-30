@@ -255,7 +255,7 @@ func (h *Handler) handleFilterPOST(
 				if h.log != nil {
 					h.log.Error(errFilterSave)
 				}
-				writeMeshkitError(rw, errFilterSave, http.StatusInternalServerError)
+				writeMeshkitError(rw, httputil.PreserveProviderResponseMetadata(errFilterSave, err), providerStatusOrInternal(err))
 
 				event := eventBuilder.WithSeverity(events.Error).WithMetadata(map[string]interface{}{
 					"error": errFilterSave,
@@ -296,7 +296,7 @@ func (h *Handler) handleFilterPOST(
 			if h.log != nil {
 				h.log.Error(ErrImportFilter(err))
 			}
-			writeMeshkitError(rw, ErrImportFilter(err), http.StatusInternalServerError)
+			writeMeshkitError(rw, httputil.PreserveProviderResponseMetadata(ErrImportFilter(err), err), providerStatusOrInternal(err))
 			return
 		}
 
@@ -356,7 +356,7 @@ func (h *Handler) GetMesheryFiltersHandler(
 		if h.log != nil {
 			h.log.Error(ErrFetchFilter(err))
 		}
-		writeMeshkitError(rw, ErrFetchFilter(err), http.StatusInternalServerError)
+		writeMeshkitError(rw, httputil.PreserveProviderResponseMetadata(ErrFetchFilter(err), err), providerStatusOrInternal(err))
 		return
 	}
 
@@ -391,7 +391,7 @@ func (h *Handler) GetCatalogMesheryFiltersHandler(
 		if h.log != nil {
 			h.log.Error(ErrFetchFilter(err))
 		}
-		writeMeshkitError(rw, ErrFetchFilter(err), http.StatusInternalServerError)
+		writeMeshkitError(rw, httputil.PreserveProviderResponseMetadata(ErrFetchFilter(err), err), providerStatusOrInternal(err))
 		return
 	}
 
