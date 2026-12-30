@@ -720,3 +720,48 @@ func TestNewPatternFileFromCytoscapeJSJSON_RetainsComponents(t *testing.T) {
 		})
 	}
 }
+
+func TestDePrettifyKeepsSpacesInCurrentDesigns(t *testing.T) {
+	input := func() map[string]interface{} {
+		return map[string]interface{}{
+			"spec": map[string]interface{}{
+				"targetNamespace": "home",
+				"values": map[string]interface{}{
+					"services": []interface{}{
+						map[string]interface{}{"My First Group": "a"},
+					},
+					"env":   map[string]interface{}{"a b": "one", "ab": "two"},
+					"ports": map[interface{}]interface{}{8080: "http", "my key": "b"},
+				},
+			},
+		}
+	}
+	want := input()
+	want["spec"].(map[string]interface{})["values"].(map[string]interface{})["ports"] = map[string]interface{}{"8080": "http", "my key": "b"}
+
+	got := Format.DePrettify(input(), false)
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("DePrettify() = %#v, want %#v", got, want)
+	}
+	if again := Format.DePrettify(got, false); !reflect.DeepEqual(again, want) {
+		t.Fatalf("second DePrettify() = %#v, want %#v", again, want)
+	}
+}
+
+func TestDePrettifyRestoresPrettifiedDesigns(t *testing.T) {
+	want := map[string]interface{}{
+		"spec": map[string]interface{}{
+			"clusterIP":  "None",
+			"ports":      []interface{}{map[string]interface{}{"targetPort": 80}},
+			"caBundle":   "bundle",
+			"ipFamilies": []interface{}{"IPv4"},
+		},
+	}
+	prettified, ok := ConvertMapInterfaceMapString(want, true, false).(map[string]interface{})
+	if !ok || reflect.DeepEqual(prettified, want) {
+		t.Fatalf("prettified = %#v, want keys split into words", prettified)
+	}
+	if got := Format.DePrettify(prettified, false); !reflect.DeepEqual(got, want) {
+		t.Fatalf("DePrettify() = %#v, want %#v", got, want)
+	}
+}

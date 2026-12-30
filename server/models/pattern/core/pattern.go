@@ -32,6 +32,13 @@ This function is deprecated and will be removed in the future. Dont Rely on this
 Note: We are keeping this function for backward compatibility with older designs
 */
 func (p prettifier) DePrettify(m map[string]interface{}, isSchema bool) map[string]interface{} {
+	// A current design was never prettified, so a space in one of its keys is
+	// part of the key, for example in the values of a HelmRelease.
+	if !isSchema && hasUnprettifiedKey(m) {
+		out, _ := withStringKeys(m).(map[string]interface{})
+		return out
+	}
+
 	res := ConvertMapInterfaceMapString(m, false, isSchema)
 	// ConvertMapInterfaceMapString returns map[string]interface{} for a map
 	// input, so this assertion is not expected to fail. If it ever does, out
@@ -103,6 +110,63 @@ func ConvertMapInterfaceMapString(v interface{}, prettify bool, isSchema bool) i
 		}
 	}
 	return v
+}
+
+// hasUnprettifiedKey reports whether v holds a key that prettification would
+// have split into words, such as "containerPort". Older designs had every key
+// prettified, so one such key means the configuration is not from one of them.
+func hasUnprettifiedKey(v interface{}) bool {
+	switch x := v.(type) {
+	case map[string]interface{}:
+		for k, v2 := range x {
+			if isUnprettifiedKey(k) || hasUnprettifiedKey(v2) {
+				return true
+			}
+		}
+	case map[interface{}]interface{}:
+		for k, v2 := range x {
+			if k2, ok := k.(string); (ok && isUnprettifiedKey(k2)) || hasUnprettifiedKey(v2) {
+				return true
+			}
+		}
+	case []interface{}:
+		for _, v2 := range x {
+			if hasUnprettifiedKey(v2) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// withStringKeys copies v, turning non-string map keys into strings and leaving
+// every string key as it is.
+func withStringKeys(v interface{}) interface{} {
+	switch x := v.(type) {
+	case map[string]interface{}:
+		m := make(map[string]interface{}, len(x))
+		for k, v2 := range x {
+			m[k] = withStringKeys(v2)
+		}
+		return m
+	case map[interface{}]interface{}:
+		m := make(map[string]interface{}, len(x))
+		for k, v2 := range x {
+			m[fmt.Sprint(k)] = withStringKeys(v2)
+		}
+		return m
+	case []interface{}:
+		x2 := make([]interface{}, len(x))
+		for i, v2 := range x {
+			x2[i] = withStringKeys(v2)
+		}
+		return x2
+	}
+	return v
+}
+
+func isUnprettifiedKey(k string) bool {
+	return !strings.Contains(k, " ") && k != "caBundle" && strings.Contains(manifests.FormatToReadableString(k), " ")
 }
 
 // deFormatReadableString is used instead of manifests.DeFormatReadableString,
