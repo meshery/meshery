@@ -10,6 +10,7 @@ import (
 
 	"github.com/jarcoal/httpmock"
 	"github.com/meshery/meshery/mesheryctl/pkg/utils"
+	meshkiterrors "github.com/meshery/meshkit/errors"
 	"github.com/stretchr/testify/require"
 )
 
@@ -152,4 +153,21 @@ func TestImportCmdRejectsMoreThanOneURI(t *testing.T) {
 	err := FilterCmd.Execute()
 	require.ErrorContains(t, err, "filter import takes one URI, got 2")
 	require.Zero(t, httpmock.GetTotalCallCount())
+}
+
+func TestImportCmdReturnsServerErrorUnwrapped(t *testing.T) {
+	testContext := utils.InitTestEnvironment(t)
+	_ = utils.SetupMeshkitLoggerTesting(t, false)
+	defer utils.StopMockery(t)
+	defer utils.ResetCommandFlags(FilterCmd, t)
+
+	utils.TokenFlag = utils.GetToken(t)
+	httpmock.RegisterResponder("POST", testContext.BaseURL+"/api/filter",
+		httpmock.NewStringResponder(http.StatusBadRequest, "invalid filter payload"))
+
+	FilterCmd.SetArgs([]string{"import", "https://example.com/my-filter.wasm"})
+	err := FilterCmd.Execute()
+
+	require.ErrorContains(t, err, "invalid filter payload")
+	require.Equal(t, utils.ErrFailReqStatusCode, meshkiterrors.GetCode(err))
 }

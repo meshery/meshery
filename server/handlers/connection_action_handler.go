@@ -3,7 +3,9 @@ package handlers
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"net/http"
 
 	"github.com/gofrs/uuid"
@@ -24,6 +26,11 @@ import (
 // schemas enum change is published and this can reference the generated
 // constant. Keep in sync with the connection action enum in meshery/schemas.
 const flushMeshsyncAction schemasConnection.ConnectionActionRequestAction = "flushMeshsync"
+
+// maxConnectionActionPayloadSize caps connection action request bodies at
+// 4 MiB, matching other JSON payload handlers in this package (e.g.
+// performance_profiles_handler.go) while leaving ample room for action payloads.
+const maxConnectionActionPayloadSize = 4 << 20 // 4 MiB
 
 // PerformConnectionAction handles POST /api/integrations/connections/{connectionId}/actions.
 //
@@ -52,8 +59,17 @@ func (h *Handler) PerformConnectionAction(w http.ResponseWriter, req *http.Reque
 	}
 
 	defer func() { _ = req.Body.Close() }()
-	body, ok := h.readConnectionPayload(w, req)
-	if !ok {
+	body, err := io.ReadAll(http.MaxBytesReader(w, req.Body, maxConnectionActionPayloadSize))
+	if err != nil {
+		var maxBytesErr *http.MaxBytesError
+		if errors.As(err, &maxBytesErr) {
+			limitErr := ErrRequestBody(fmt.Errorf("request body exceeds maximum allowed size of 4 MiB (%d bytes): %w", maxConnectionActionPayloadSize, err))
+			h.log.Error(limitErr)
+			writeMeshkitError(w, limitErr, http.StatusRequestEntityTooLarge)
+			return
+		}
+		h.log.Error(ErrRequestBody(err))
+		writeMeshkitError(w, ErrRequestBody(err), http.StatusBadRequest)
 		return
 	}
 

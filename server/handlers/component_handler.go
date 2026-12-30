@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -40,6 +41,7 @@ import (
 	"github.com/meshery/schemas/models/v1beta1/connection"
 	_model "github.com/meshery/schemas/models/v1beta1/model"
 	"github.com/meshery/schemas/models/v1beta3/component"
+	connectionv1beta3 "github.com/meshery/schemas/models/v1beta3/connection"
 
 	"github.com/meshery/meshkit/models/meshmodel/entity"
 	"github.com/meshery/meshkit/models/meshmodel/registry"
@@ -1926,7 +1928,9 @@ func RegisterEntity(content []byte, entityType entity.EntityType, h *Handler) er
 }
 
 // DeleteModel deletes a model and its associated components, relationships, policies,
-// and registry entries by UUID. Returns HTTP 404 if no matching model exists.
+// and registry entries by UUID. Its connection definitions are deleted with the last copy of
+// the model (same name, model version and registrant kind). Returns HTTP 404 if no matching
+// model exists.
 //
 // swagger:route DELETE /api/meshmodels/models/{id} DeleteModel
 // responses:
@@ -1946,7 +1950,7 @@ func (h *Handler) DeleteModel(rw http.ResponseWriter, r *http.Request, _ *models
 
 	err = h.dbHandler.Transaction(func(tx *gorm.DB) error {
 		var modelDef _model.ModelDefinition
-		if err := tx.First(&modelDef, "id = ?", modelUUID).Error; err != nil {
+		if err := tx.Preload("Registrant").First(&modelDef, "id = ?", modelUUID).Error; err != nil {
 			return err
 		}
 
@@ -1972,6 +1976,37 @@ func (h *Handler) DeleteModel(rw http.ResponseWriter, r *http.Request, _ *models
 			entity.PolicyDefinition,
 		).Delete(&registry.Registry{}).Error; err != nil {
 			return err
+		}
+
+		// Several hosts can register the same model, and its connection definitions
+		// belong to all of those copies, so they go only with the last one.
+		var sameName []_model.ModelDefinition
+		if err := tx.Preload("Registrant").Where("name = ? AND id <> ?", modelDef.Name, modelUUID).Find(&sameName).Error; err != nil {
+			return err
+		}
+		hasOtherCopy := slices.ContainsFunc(sameName, func(m _model.ModelDefinition) bool {
+			return m.Model.Version == modelDef.Model.Version && m.Registrant.Kind == modelDef.Registrant.Kind
+		})
+		if !hasOtherCopy {
+			// A connection definition has no model_id, only a reference to its model.
+			// Match the name, model version and registrant kind, the values a model's
+			// identity is built from (core.ModelIdentityID in meshery/schemas).
+			connectionDefinitions := func() *gorm.DB {
+				return tx.Model(&connectionv1beta3.ConnectionDefinition{}).Where(
+					"model_reference->>'name' = ? AND model_reference->'model'->>'version' = ? AND model_reference->'registrant'->>'kind' = ?",
+					modelDef.Name, modelDef.Model.Version, modelDef.Registrant.Kind)
+			}
+
+			// Delete the connection definitions, registry entries first
+			if err := tx.Where("entity IN (?) AND type = ?",
+				connectionDefinitions().Select("id"),
+				entity.ConnectionDefinition,
+			).Delete(&registry.Registry{}).Error; err != nil {
+				return err
+			}
+			if err := connectionDefinitions().Delete(&connectionv1beta3.ConnectionDefinition{}).Error; err != nil {
+				return err
+			}
 		}
 
 		// Delete the model's own registry entry

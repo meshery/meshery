@@ -37,6 +37,163 @@ func newTestComponent(name, kind string) *component.ComponentDefinition {
 	}
 }
 
+func TestMatchComponentPairsDoesNotFillAbsentNonAnnotationTarget(t *testing.T) {
+	from := newTestComponent("parent", "Deployment")
+	from.Configuration["metadata"].(map[string]interface{})["namespace"] = "parent-namespace"
+	to := newTestComponent("child", "Service")
+
+	mutatorRef := relationship.MutatorRef{{"configuration", "metadata", "namespace"}}
+	mutatedRef := relationship.MutatedRef{{"configuration", "metadata", "namespace"}}
+	fromKind, toKind := "Deployment", "Service"
+	fromSelector := relationship.SelectorItem{
+		Kind: &fromKind,
+		RelationshipDefinitionSelectorsPatch: &relationship.RelationshipDefinitionSelectorsPatch{
+			MutatorRef: &mutatorRef,
+		},
+	}
+	toSelector := relationship.SelectorItem{
+		Kind: &toKind,
+		RelationshipDefinitionSelectorsPatch: &relationship.RelationshipDefinitionSelectorsPatch{
+			MutatedRef: &mutatedRef,
+		},
+	}
+	relDef := &relationship.RelationshipDefinition{
+		Kind:             relationship.RelationshipDefinitionKind("edge"),
+		RelationshipType: "non-binding",
+		Model:            modelv1beta1.ModelReference{Name: "kubernetes"},
+		Selectors: &relationship.SelectorSet{
+			{
+				Allow: relationship.Selector{
+					From: []relationship.SelectorItem{fromSelector},
+					To:   []relationship.SelectorItem{toSelector},
+				},
+			},
+		},
+	}
+	design := &pattern.PatternFile{Components: []*component.ComponentDefinition{from, to}}
+
+	if matches := matchComponentPairs(fromSelector, toSelector, nil, design.Components, relDef, design); len(matches) != 0 {
+		t.Fatalf("an absent non-annotation target must not create a relationship, got %d", len(matches))
+	}
+}
+
+func TestDeletedRelationshipCoversIdentifiedBindingComponent(t *testing.T) {
+	fromID := uuid.Must(uuid.NewV4())
+	toID := uuid.Must(uuid.NewV4())
+	bindingID := uuid.Must(uuid.NewV4())
+	otherBindingID := uuid.Must(uuid.NewV4())
+	makeBindingRelationship := func(bindingID uuid.UUID) *relationship.RelationshipDefinition {
+		bindingKind := "RoleBinding"
+		return &relationship.RelationshipDefinition{
+			Kind:             relationship.RelationshipDefinitionKind("edge"),
+			RelationshipType: "binding",
+			SubType:          "permission",
+			Selectors: &relationship.SelectorSet{
+				{
+					Allow: relationship.Selector{
+						From: []relationship.SelectorItem{
+							{
+								ID: &fromID,
+								Match: &relationship.MatchSelector{
+									To: &[]relationship.MatchSelectorItem{{ID: &bindingID, Kind: bindingKind}},
+								},
+							},
+						},
+						To: []relationship.SelectorItem{
+							{
+								ID: &toID,
+								Match: &relationship.MatchSelector{
+									From: &[]relationship.MatchSelectorItem{{ID: &bindingID, Kind: bindingKind}},
+								},
+							},
+						},
+					},
+				},
+			},
+		}
+	}
+	deleted := makeBindingRelationship(bindingID)
+	setRelStatus(deleted, StatusDeleted)
+	design := &pattern.PatternFile{Relationships: []*relationship.RelationshipDefinition{deleted}}
+
+	if !deletedRelationshipCoversIdentified(design, makeBindingRelationship(bindingID)) {
+		t.Fatal("expected a deleted binding edge with the same participants to cover identification")
+	}
+	*deleted.Selectors = append(*deleted.Selectors, (*deleted.Selectors)[0])
+	if !deletedRelationshipCoversIdentified(design, makeBindingRelationship(bindingID)) {
+		t.Fatal("duplicate selector membership must not change the participant ID sets")
+	}
+	if deletedRelationshipCoversIdentified(design, makeBindingRelationship(otherBindingID)) {
+		t.Fatal("a deleted binding edge must not cover an edge with a different binding component")
+	}
+}
+
+func TestDeletedRelationshipCoversIdentifiedTagSetLabel(t *testing.T) {
+	fromID := uuid.Must(uuid.NewV4())
+	toID := uuid.Must(uuid.NewV4())
+	makeTagSet := func(field, value string) *relationship.RelationshipDefinition {
+		mutatorRef := relationship.MutatorRef{[]string{field}}
+		selector := relationship.SelectorItem{
+			RelationshipDefinitionSelectorsPatch: &relationship.RelationshipDefinitionSelectorsPatch{
+				MutatorRef: &mutatorRef,
+			},
+		}
+		fromSel := selector
+		fromSel.ID = &fromID
+		toSel := selector
+		toSel.ID = &toID
+		return &relationship.RelationshipDefinition{
+			ID:               staticUUID(map[string]any{"field": field, "value": value, "from": fromID.String(), "to": toID.String()}),
+			Kind:             relationship.RelationshipDefinitionKind("hierarchical"),
+			RelationshipType: "sibling",
+			SubType:          "matchlabels",
+			Selectors: &relationship.SelectorSet{
+				{
+					Allow: relationship.Selector{
+						From: []relationship.SelectorItem{fromSel, toSel},
+						To:   []relationship.SelectorItem{fromSel, toSel},
+					},
+				},
+			},
+		}
+	}
+	labeled := func(id uuid.UUID, field, value string) *component.ComponentDefinition {
+		comp := newTestComponent("member", "Deployment")
+		comp.ID = id
+		comp.Configuration = map[string]interface{}{
+			"metadata": map[string]interface{}{
+				"labels": map[string]interface{}{field: value},
+			},
+		}
+		return comp
+	}
+
+	deleted := makeTagSet("app", "web")
+	setRelStatus(deleted, StatusDeleted)
+	design := &pattern.PatternFile{
+		Components: []*component.ComponentDefinition{
+			labeled(fromID, "app", "web"),
+			labeled(toID, "app", "web"),
+		},
+		Relationships: []*relationship.RelationshipDefinition{deleted},
+	}
+
+	if !deletedRelationshipCoversIdentified(design, makeTagSet("app", "web")) {
+		t.Fatal("expected a deleted TagSet with the same label and members to cover identification")
+	}
+	if deletedRelationshipCoversIdentified(design, makeTagSet("tier", "web")) {
+		t.Fatal("a deleted TagSet must not cover a TagSet with a different label")
+	}
+
+	design.Components = []*component.ComponentDefinition{
+		labeled(fromID, "app", "api"),
+		labeled(toID, "app", "api"),
+	}
+	if deletedRelationshipCoversIdentified(design, makeTagSet("app", "api")) {
+		t.Fatal("a deleted TagSet must not cover a TagSet with the same key and a different value")
+	}
+}
+
 func TestMatchComponentPairsRequiresSelectorModels(t *testing.T) {
 	fromComp := newTestComponent("pod-a", "Pod")
 	fromComp.Configuration = map[string]interface{}{
