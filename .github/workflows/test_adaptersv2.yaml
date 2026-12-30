@@ -306,7 +306,10 @@ jobs:
           echo "MESHERY_K8S_CONTEXT_ID=$context_id" >> "$GITHUB_ENV"
       # Deploy the design to the registered context. The request names the
       # target context; without it the server selects no cluster
-      # (meshery/meshery#24332). The first attempt can fail for Kubernetes
+      # (meshery/meshery#24332). verify=true is not sent: the released
+      # server cannot build a schema for some CRDs (for example Istio's
+      # AuthorizationPolicy) and rejects the whole design with
+      # meshery-server-1073. The first attempt can fail for Kubernetes
       # components, so the design is applied again after 120 seconds. Since
       # pattern apply is idempotent, this won't be an issue.
       - name: Pattern apply
@@ -318,7 +321,7 @@ jobs:
           payload="$RUNNER_TEMP/deploy-payload.json"
           jq -n --rawfile pf "./$PATTERNFILE" '{patternFile: $pf}' > "$payload"
           "$RUNNER_TEMP/meshery-api" \
-            "/api/pattern/deploy?contexts=$MESHERY_K8S_CONTEXT_ID&verify=true" \
+            "/api/pattern/deploy?contexts=$MESHERY_K8S_CONTEXT_ID" \
             -H 'Content-Type: application/json' --data-binary @"$payload"
           echo
 
@@ -333,7 +336,7 @@ jobs:
           payload="$RUNNER_TEMP/deploy-payload.json"
           jq -n --rawfile pf "./$PATTERNFILE" '{patternFile: $pf}' > "$payload"
           "$RUNNER_TEMP/meshery-api" \
-            "/api/pattern/deploy?contexts=$MESHERY_K8S_CONTEXT_ID&verify=true" \
+            "/api/pattern/deploy?contexts=$MESHERY_K8S_CONTEXT_ID" \
             -H 'Content-Type: application/json' --data-binary @"$payload"
           echo
       - name: Check adapter logs
