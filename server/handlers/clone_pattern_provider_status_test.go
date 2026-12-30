@@ -64,6 +64,7 @@ func TestCloneMesheryPatternHandler_KeepsProviderCloneStatus(t *testing.T) {
 		wantRetryAfter string
 	}{
 		{"rate limited", httputil.WithProviderRetryAfter(httputil.WithProviderStatus(fmt.Errorf("rate limited"), http.StatusTooManyRequests), "7"), http.StatusTooManyRequests, "7"},
+		{"rate limited without a delay", httputil.WithProviderStatus(fmt.Errorf("rate limited"), http.StatusTooManyRequests), http.StatusTooManyRequests, "1"},
 		{"forbidden", httputil.WithProviderStatus(fmt.Errorf("forbidden"), http.StatusForbidden), http.StatusForbidden, ""},
 		{"no provider status", fmt.Errorf("clone failed"), http.StatusInternalServerError, ""},
 	} {
