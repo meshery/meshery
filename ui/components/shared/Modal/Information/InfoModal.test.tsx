@@ -1340,23 +1340,25 @@ describe('InfoModal', () => {
     await waitFor(() => expect(handleInfoModalClose).toHaveBeenCalledTimes(1));
   });
 
-  it.each([
-    { label: 'malformed flow collection', patternFile: 'a: [' },
-    { label: 'bad indentation', patternFile: 'a: 1\n  b: 2' },
-    { label: 'empty string', patternFile: '' },
-    { label: 'whitespace only', patternFile: '   ' },
-    { label: 'comment only', patternFile: '# only a comment' },
-    { label: 'null scalar', patternFile: 'null' },
-    { label: 'numeric scalar', patternFile: '123' },
-    { label: 'string scalar', patternFile: 'hello' },
-    { label: 'YAML sequence', patternFile: '- a\n- b' },
-    { label: 'timestamp scalar', patternFile: '2024-01-01' },
-    { label: 'binary scalar', patternFile: '!!binary R0lGODlhAQABAAAAACw=' },
-    { label: 'null value', patternFile: null },
-    { label: 'undefined value', patternFile: undefined },
-  ].flatMap((testCase) =>
-    ['Save', 'Publish to Catalog'].map((action) => ({ ...testCase, action })),
-  ))(
+  it.each(
+    [
+      { label: 'malformed flow collection', patternFile: 'a: [' },
+      { label: 'bad indentation', patternFile: 'a: 1\n  b: 2' },
+      { label: 'empty string', patternFile: '' },
+      { label: 'whitespace only', patternFile: '   ' },
+      { label: 'comment only', patternFile: '# only a comment' },
+      { label: 'null scalar', patternFile: 'null' },
+      { label: 'numeric scalar', patternFile: '123' },
+      { label: 'string scalar', patternFile: 'hello' },
+      { label: 'YAML sequence', patternFile: '- a\n- b' },
+      { label: 'timestamp scalar', patternFile: '2024-01-01' },
+      { label: 'binary scalar', patternFile: '!!binary R0lGODlhAQABAAAAACw=' },
+      { label: 'null value', patternFile: null },
+      { label: 'undefined value', patternFile: undefined },
+    ].flatMap((testCase) =>
+      ['Save', 'Publish to Catalog'].map((action) => ({ ...testCase, action })),
+    ),
+  )(
     'reports an error and keeps Save and Publish enabled for $action when patternFile is $label',
     async ({ patternFile, action }) => {
       const user = userEvent.setup();
