@@ -400,10 +400,5 @@ if (require.main === module) {
     console.error("Usage: node bats-to-allure.js <bats-report.tap>");
     process.exit(1);
   }
-  try {
-    convertTapToAllure(process.argv[2]);
-  } catch (err) {
-    console.error(err.message);
-    process.exitCode = 1;
-  }
+  convertTapToAllure(process.argv[2]);
 }

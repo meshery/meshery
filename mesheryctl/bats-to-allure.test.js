@@ -257,7 +257,7 @@ function runConverter(t, tap) {
   const results = fs.readdirSync(dir)
     .filter(file => file.endsWith("-result.json"))
     .map(file => JSON.parse(fs.readFileSync(path.join(dir, file), "utf8")));
-  return { status: child.status, stderr: child.stderr, results };
+  return { status: child.status, stderr: child.stderr, results, dir };
 }
 
 test("a truncated TAP report fails after writing the available results", t => {
@@ -267,6 +267,25 @@ test("a truncated TAP report fails after writing the available results", t => {
   assert.equal(results.length, 1);
   assert.equal(results[0].name, "first test");
   assert.equal(results[0].status, "passed");
+});
+
+test("a truncated TAP report counts skips and failures and retains failure diagnostics", t => {
+  const tap = [
+    "1..3",
+    "ok 1 list # skip offline",
+    "not ok 2 create",
+    "# assert_success failed",
+    "# output: connection refused"
+  ].join("\n");
+  const { status, stderr, results, dir } = runConverter(t, tap);
+  assert.equal(status, 1);
+  assert.match(stderr, /expected 3.*received 2/i);
+  assert.deepEqual(results.map(r => r.status).sort(), ["failed", "skipped"]);
+  const failed = results.find(r => r.name === "create");
+  assert.equal(failed.status, "failed");
+  const transcript = "assert_success failed\noutput: connection refused";
+  assert.equal(failed.statusDetails.trace, transcript);
+  assert.equal(fs.readFileSync(path.join(dir, failed.attachments[0].source), "utf8"), transcript);
 });
 
 test("a plan without any results reports zero received", t => {
