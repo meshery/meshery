@@ -169,3 +169,68 @@ func TestAzureReferenceRelationshipsLinkOnlyTheNamedResource(t *testing.T) {
 		t.Fatal("no Azure reference relationships were tested - the file pattern is stale")
 	}
 }
+
+// azure-kubernetes-configuration ships two inventory relationships from
+// FluxConfiguration to ManagedCluster (kmjea and lpqmx). A FluxConfiguration
+// whose owner names a cluster that is not in the design must add that cluster
+// once, from the azure-container-service model that registers ManagedCluster,
+// and evaluating the design again must add nothing.
+func TestAzureFluxConfigurationOwnerAddsOneManagedCluster(t *testing.T) {
+	root := repoRoot(t)
+	log, err := logger.New("azure-flux-owner-test", logger.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	engine := NewGoEngine(log)
+
+	dir := filepath.Join(root, "models", "azure-kubernetes-configuration", "v2.14.0", "v1.0.0", "relationships")
+	definitions := []*relationship.RelationshipDefinition{}
+	for _, name := range []string{"hierarchical-parent-inventory-kmjea.json", "hierarchical-parent-inventory-lpqmx.json"} {
+		definition, err := loadRelationshipDefinition(filepath.Join(dir, name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		definitions = append(definitions, definition)
+	}
+
+	flux := &component.ComponentDefinition{
+		DisplayName:    "flux",
+		Component:      component.Component{Kind: "FluxConfiguration"},
+		ModelReference: modelv1beta1.ModelReference{Name: "azure-kubernetes-configuration"},
+		Configuration: map[string]interface{}{
+			"metadata": map[string]interface{}{"name": "flux"},
+			"spec": map[string]interface{}{
+				"owner": map[string]interface{}{"kind": "ManagedCluster", "name": "x"},
+			},
+		},
+	}
+	flux.ID = uuid.FromStringOrNil("00000000-0000-0000-0000-0000000000b1")
+	design := makePatternFile([]*component.ComponentDefinition{flux}, nil)
+
+	response, err := engine.EvaluateDesign(context.Background(), *design, definitions)
+	if err != nil {
+		t.Fatal(err)
+	}
+	design = &response.Design
+
+	clusters := []*component.ComponentDefinition{}
+	for _, c := range design.Components {
+		if c.Component.Kind == "ManagedCluster" {
+			clusters = append(clusters, c)
+		}
+	}
+	if len(design.Components) != 2 || len(clusters) != 1 {
+		t.Fatalf("expected the design to gain exactly one ManagedCluster, got %d components with %d ManagedCluster", len(design.Components), len(clusters))
+	}
+	if clusters[0].ModelReference.Name != "azure-container-service" {
+		t.Errorf("the ManagedCluster was added from model %q, want azure-container-service", clusters[0].ModelReference.Name)
+	}
+
+	response, err = engine.EvaluateDesign(context.Background(), *design, definitions)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(response.Design.Components) != 2 {
+		t.Errorf("evaluating the design again changed it from 2 to %d components", len(response.Design.Components))
+	}
+}
