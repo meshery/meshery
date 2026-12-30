@@ -237,7 +237,14 @@ mesheryctl system provider set [provider]
 	},
 }
 
-var runSwitchRestart = func(cmd *cobra.Command) error {
+// runSwitchRestart restarts Meshery with provider. The provider reaches start
+// through the restart's --provider flag, and start saves it to the context
+// only when it starts Meshery with it. A restart the user declines therefore
+// leaves the saved provider as it was.
+var runSwitchRestart = func(cmd *cobra.Command, provider string) error {
+	previous := systemRestartFlags.Provider
+	systemRestartFlags.Provider = provider
+	defer func() { systemRestartFlags.Provider = previous }()
 	return restartCmd.RunE(cmd, nil)
 }
 
@@ -307,15 +314,10 @@ mesheryctl system provider switch [provider]
 			return errors.New("provider switch aborted")
 		}
 
-		err = setProviderCmd.RunE(cmd, []string{provider})
-		if err != nil {
-			return err
-		}
-		err = runSwitchRestart(cmd)
-		if err != nil {
-			return err
-		}
-		return nil
+		// Do not save the provider here: the restart asks for confirmation
+		// again on Kubernetes, and a declined restart must keep the provider
+		// the running deployment uses.
+		return runSwitchRestart(cmd, provider)
 	},
 }
 
