@@ -329,3 +329,27 @@ func keys(m map[string]any) []string {
 	}
 	return out
 }
+
+func TestDesignLintKeepsTheTypeOfAReferencedNumber(t *testing.T) {
+	out, err := runLint(t, `components:
+  - id: `+lintServiceID+`
+    displayName: source
+    component:
+      kind: ConfigMap
+    model:
+      name: kubernetes
+    configuration:
+      port: 8080
+  - id: `+lintDeploymentID+`
+    displayName: web
+    component:
+      kind: Service
+      schema: '{"properties":{"port":{"type":"integer"}}}'
+    model:
+      name: kubernetes
+    configuration:
+      port: "$(#ref.components.0.configuration.port)"
+`, "text", true)
+	require.NoError(t, err, out)
+	require.Contains(t, out, ": no issues found")
+}
