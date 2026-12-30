@@ -232,7 +232,8 @@ func (h *Handler) setMeshsyncDeploymentModeAction(
 			return
 		}
 
-		// A disconnected connection is a successful skip, not a completed redeploy.
+		// A disconnected or untracked connection is a successful skip, not a
+		// completed redeploy.
 		if !reconciled {
 			return
 		}
@@ -395,10 +396,10 @@ func (h *Handler) flushMeshsyncAction(
 // reconcileMeshsyncDeploymentMode drives the FSM's controller helper to tear
 // down the previous MeshSync setup and (re)deploy it for newMode. Teardown
 // never uninstalls the cluster-scoped Meshery Operator. It reads the live
-// machine context, so it requires the connection's FSM in the tracker, and
-// skips reconciliation via WithConnectedK8sContext when the connection is
-// disconnected, returning (false, nil) instead of reporting completion. Safe to
-// run in a detached goroutine.
+// machine context, and skips reconciliation, returning (false, nil) instead of
+// reporting completion, when the connection's FSM is not in the tracker (as
+// after a server restart) or, via WithConnectedK8sContext, when the connection
+// is disconnected. Safe to run in a detached goroutine.
 //
 // merged is the connection's resolved (layered) controllers configuration. It
 // is stashed on the helper before the handlers are re-attached because the
@@ -417,7 +418,11 @@ func (h *Handler) reconcileMeshsyncDeploymentMode(ctx context.Context, connectio
 	}
 	machine, ok := tracker.Get(connectionID)
 	if !ok || machine == nil {
-		return false, ErrMeshsyncReconcile(fmt.Sprintf("no state machine for connection %s", connectionID))
+		// Not tracked in this server session, for example right after a restart.
+		// The mode is already saved, and ConnectAction deploys it once the
+		// connection is picked up again, as for a disconnected connection.
+		h.log.Debugf("controllers config: connection %s is not tracked yet; MeshSync deployment mode applies on next connect", connectionID)
+		return false, nil
 	}
 	machineCtx, err := kubernetes.GetMachineCtx(machine.GetContext(), nil)
 	if err != nil {
