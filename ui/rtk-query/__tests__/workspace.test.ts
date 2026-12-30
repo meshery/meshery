@@ -103,12 +103,14 @@ describe('workspace endpoints', () => {
     expect(url.searchParams.get('orgId')).toBe('org-1');
     expect(url.searchParams.get('pagesize')).toBe('all');
     expect(url.searchParams.get('order')).toBe('updatedAt desc');
+    expect(url.searchParams.has('orgID')).toBe(false);
   });
 
   it('exports all expected hooks', async () => {
     const mod = await import('../workspace');
     expect(mod.useGetWorkspacesQuery).toBeTypeOf('function');
     expect(mod.useLazyGetWorkspacesQuery).toBeTypeOf('function');
+    expect(mod.useGetWorkspacesForMoveModalQuery).toBeTypeOf('function');
     expect(mod.useGetEnvironmentsOfWorkspaceQuery).toBeTypeOf('function');
     expect(mod.useAssignEnvironmentToWorkspaceMutation).toBeTypeOf('function');
     expect(mod.useUnassignEnvironmentFromWorkspaceMutation).toBeTypeOf('function');

@@ -370,9 +370,23 @@ export const {
 // `orgID`. The generated getWorkspaces query sends only `orgId`, so the list
 // was requested with no organization, the server rejected it, and the modal
 // offered no workspace to move to. Pass this adapter to that modal instead.
-export const useGetWorkspacesForMoveModalQuery = (queryArg?: any, options?: any) => {
-  const { orgID, ...rest } = queryArg ?? {};
-  return useGetWorkspacesQuery({ ...rest, orgId: rest.orgId ?? orgID }, options);
+type GetWorkspacesArgs = Exclude<Parameters<typeof useGetWorkspacesQuery>[0], symbol | undefined>;
+type MoveModalWorkspacesArgs = Omit<GetWorkspacesArgs, 'orgId' | 'pagesize'> & {
+  orgId?: string;
+  orgID?: string;
+  // The modal asks for every workspace with pagesize 'all'.
+  pagesize?: GetWorkspacesArgs['pagesize'] | 'all';
+};
+export const useGetWorkspacesForMoveModalQuery = (
+  queryArg: MoveModalWorkspacesArgs = {},
+  options?: Parameters<typeof useGetWorkspacesQuery>[1],
+) => {
+  const { orgID, pagesize, ...rest } = queryArg;
+  return useGetWorkspacesQuery(
+    // The server takes pagesize=all, which the generated type does not list.
+    { ...rest, orgId: rest.orgId ?? orgID, pagesize: pagesize as GetWorkspacesArgs['pagesize'] },
+    options,
+  );
 };
 
 // Re-exported straight from the schemas client: identical path, method and
