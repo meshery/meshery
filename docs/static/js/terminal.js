@@ -96,6 +96,7 @@ function inView(element) {
              const started = animatedTerminals.has(this.container);
              if (!started && !inView(this.container)) return;
 
+             window.removeEventListener('resize', startWhenVisible);
              document.removeEventListener('scroll', startWhenVisible);
              document.body.removeEventListener('touchmove', startWhenVisible);
              if (started) return;
@@ -103,6 +104,7 @@ function inView(element) {
              this.start();
          };
 
+         window.addEventListener('resize', startWhenVisible);
          document.addEventListener('scroll', startWhenVisible);
          document.body.addEventListener('touchmove', startWhenVisible, { passive: true });
      }
