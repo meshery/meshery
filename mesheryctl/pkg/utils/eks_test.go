@@ -343,8 +343,8 @@ func TestProvisionEKSEndpointOrigins(t *testing.T) {
 func TestEKSInteractiveMFABudget(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		reader, writer := io.Pipe()
-		defer reader.Close()
-		defer writer.Close()
+		defer func() { require.NoError(t, reader.Close()) }()
+		defer func() { require.NoError(t, writer.Close()) }()
 		go func() {
 			time.Sleep(35 * time.Second)
 			_, _ = io.WriteString(writer, "123456\n")

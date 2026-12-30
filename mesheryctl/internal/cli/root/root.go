@@ -126,7 +126,7 @@ func logErrorCode(err error) {
 	}
 
 	if utils.Log == nil {
-		fmt.Fprintf(RootCmd.ErrOrStderr(), "Error code: %s\n", code)
+		_, _ = fmt.Fprintf(RootCmd.ErrOrStderr(), "Error code: %s\n", code)
 		return
 	}
 	utils.Log.Errorf("Error code: %s", code)
