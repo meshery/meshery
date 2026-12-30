@@ -790,23 +790,43 @@ func TestUserPrefsHandler_LoadTestDurationValidation(t *testing.T) {
 	user := &models.User{ID: uuid.Must(uuid.NewV4())}
 
 	for _, tc := range []struct {
-		name       string
-		duration   string
-		wantStatus int
-		wantSaved  bool
+		name          string
+		savedDuration string
+		body          string
+		wantStatus    int
+		wantSaved     bool
+		wantDuration  string
 	}{
-		{name: "zero duration rejected", duration: "0s", wantStatus: http.StatusBadRequest, wantSaved: false},
-		{name: "negative seconds rejected", duration: "-10s", wantStatus: http.StatusBadRequest, wantSaved: false},
-		{name: "negative minutes rejected", duration: "-1m", wantStatus: http.StatusBadRequest, wantSaved: false},
-		{name: "positive duration accepted", duration: "10s", wantStatus: http.StatusOK, wantSaved: true},
+		{name: "zero duration rejected", body: `{"loadTestPrefs":{"t":"0s"}}`, wantStatus: http.StatusBadRequest, wantSaved: false},
+		{name: "negative seconds rejected", body: `{"loadTestPrefs":{"t":"-10s"}}`, wantStatus: http.StatusBadRequest, wantSaved: false},
+		{name: "negative minutes rejected", body: `{"loadTestPrefs":{"t":"-1m"}}`, wantStatus: http.StatusBadRequest, wantSaved: false},
+		{name: "positive duration accepted", body: `{"loadTestPrefs":{"t":"10s"}}`, wantStatus: http.StatusOK, wantSaved: true, wantDuration: "10s"},
+		{name: "unrelated update preserves saved zero duration", savedDuration: "0s", body: `{"anonymousUsageStats":false}`, wantStatus: http.StatusOK, wantSaved: true, wantDuration: "0s"},
+		{name: "unrelated update preserves saved negative duration", savedDuration: "-10s", body: `{"anonymousUsageStats":false}`, wantStatus: http.StatusOK, wantSaved: true, wantDuration: "-10s"},
+		{name: "unchanged saved zero duration accepted when editing other load test fields", savedDuration: "0s", body: `{"loadTestPrefs":{"qps":20,"c":5,"t":"0s","gen":"fortio"}}`, wantStatus: http.StatusOK, wantSaved: true, wantDuration: "0s"},
+		{name: "changing saved positive duration to zero rejected", savedDuration: "30s", body: `{"loadTestPrefs":{"t":"0s"}}`, wantStatus: http.StatusBadRequest, wantSaved: false},
+		{name: "changing saved zero duration to different zero representation rejected", savedDuration: "0s", body: `{"loadTestPrefs":{"t":"0m"}}`, wantStatus: http.StatusBadRequest, wantSaved: false},
+		{name: "changing saved zero duration to negative rejected", savedDuration: "0s", body: `{"loadTestPrefs":{"t":"-10s"}}`, wantStatus: http.StatusBadRequest, wantSaved: false},
+		{name: "updating saved zero duration to positive accepted", savedDuration: "0s", body: `{"loadTestPrefs":{"t":"10s"}}`, wantStatus: http.StatusOK, wantSaved: true, wantDuration: "10s"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			var saved *models.Preference
+			if tc.savedDuration != "" {
+				saved = &models.Preference{
+					AnonymousUsageStats: true,
+					LoadTestPreferences: &models.LoadTestPreferences{
+						ConcurrentRequests: 5,
+						QueriesPerSecond:   10,
+						Duration:           tc.savedDuration,
+						LoadGenerator:      models.FortioLG.Name(),
+					},
+				}
+			}
 			provider := &userSpyProvider{}
-			body := `{"loadTestPrefs":{"t":"` + tc.duration + `"}}`
-			req := httptest.NewRequest(http.MethodPost, "/api/user/prefs", strings.NewReader(body))
+			req := httptest.NewRequest(http.MethodPost, "/api/user/prefs", strings.NewReader(tc.body))
 			rec := httptest.NewRecorder()
 
-			h.UserPrefsHandler(rec, req, nil, user, provider)
+			h.UserPrefsHandler(rec, req, saved, user, provider)
 
 			if rec.Code != tc.wantStatus {
 				t.Fatalf("status = %d, want %d (body=%q)", rec.Code, tc.wantStatus, rec.Body.String())
@@ -819,6 +839,17 @@ func TestUserPrefsHandler_LoadTestDurationValidation(t *testing.T) {
 				if errBody.Code != ErrSavingUserPreferenceCode {
 					t.Fatalf("error code = %q, want %q", errBody.Code, ErrSavingUserPreferenceCode)
 				}
+				if saved != nil && saved.LoadTestPreferences.Duration != tc.savedDuration {
+					t.Fatalf("saved duration mutated to %q, want %q", saved.LoadTestPreferences.Duration, tc.savedDuration)
+				}
+				return
+			}
+			var got models.Preference
+			if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+				t.Fatalf("decode response: %v", err)
+			}
+			if got.LoadTestPreferences == nil || got.LoadTestPreferences.Duration != tc.wantDuration {
+				t.Fatalf("response loadTestPrefs = %+v, want duration %q", got.LoadTestPreferences, tc.wantDuration)
 			}
 		})
 	}

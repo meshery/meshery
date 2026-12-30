@@ -122,10 +122,12 @@ func (h *Handler) UserPrefsHandler(w http.ResponseWriter, req *http.Request, pre
 
 	// The local provider can return its stored pointer. Merge into a copy so
 	// a rejected generator cannot change the user's saved load settings.
+	var savedDuration string
 	if prefObj != nil {
 		pending := *prefObj
 		if prefObj.LoadTestPreferences != nil {
 			load := *prefObj.LoadTestPreferences
+			savedDuration = load.Duration
 			pending.LoadTestPreferences = &load
 		}
 		prefObj = &pending
@@ -163,7 +165,7 @@ func (h *Handler) UserPrefsHandler(w http.ResponseWriter, req *http.Request, pre
 			writeMeshkitError(w, ErrSavingUserPreference(err), http.StatusBadRequest)
 			return
 		}
-		if parsedDur <= 0 {
+		if parsedDur <= 0 && dur != savedDuration {
 			err := fmt.Errorf("test duration must be greater than 0, got %s", dur)
 			h.logErr(ErrSavingUserPreference(err))
 			writeMeshkitError(w, ErrSavingUserPreference(err), http.StatusBadRequest)
