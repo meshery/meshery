@@ -165,6 +165,31 @@ describe('ObjectFieldTemplate', () => {
     expect(screen.getByTestId('error-icon')).toBeInTheDocument();
   });
 
+  it('names the object heading help and error controls after the field and their messages', () => {
+    render(
+      <ObjectFieldTemplate {...(baseProps as any)} errorSchema={{ name: { __errors: ['bad'] } }} />,
+    );
+    expect(
+      screen.getByRole('button', { name: 'Help for Settings: an object' }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole('button', { name: 'Validation errors for Settings: bad' }),
+    ).toBeInTheDocument();
+  });
+
+  it('does not expose a validation error control when errors are hidden', () => {
+    render(
+      <ObjectFieldTemplate
+        {...(baseProps as any)}
+        errorSchema={{ name: { __errors: ['bad'] } }}
+        uiSchema={{ 'ui:options': { hideError: true } }}
+      />,
+    );
+    expect(
+      screen.queryByRole('button', { name: /Validation errors for Settings/ }),
+    ).not.toBeInTheDocument();
+  });
+
   it('hides the error icon when ui:options.hideError is true', () => {
     // ui:options.hideError must hide the indicator even though RJSF still
     // passes errorSchema to the template: the caller asked for no error to
