@@ -1857,8 +1857,9 @@ func IsRemoteURL(path string) (bool, error) {
 		return false, nil
 	}
 
-	// Without "//" after the scheme, the colon belongs to a local file name.
-	if !strings.Contains(path, "://") {
+	// Without "//" immediately after the scheme, the colon belongs to a local file name.
+	schemeEnd := strings.IndexByte(path, ':')
+	if schemeEnd < 0 || !strings.HasPrefix(path[schemeEnd+1:], "//") {
 		return false, nil
 	}
 

@@ -17,6 +17,9 @@ package model
 import (
 	"strings"
 	"testing"
+
+	"github.com/meshery/meshery/mesheryctl/pkg/utils"
+	meshkiterrors "github.com/meshery/meshkit/errors"
 )
 
 // A scheme the server cannot fetch must be rejected before the command builds a
@@ -60,7 +63,7 @@ func TestImportModelTreatsColonFileNameAsLocal(t *testing.T) {
 	if err == nil {
 		t.Fatal("import of a missing local file succeeded, want a file read error")
 	}
-	if strings.Contains(err.Error(), "unsupported URL scheme") {
-		t.Fatalf("import \"model:v1.tar\" error = %q, want local-path handling instead of an unsupported-scheme error", err)
+	if code := meshkiterrors.GetCode(err); code != utils.ErrFileReadCode {
+		t.Fatalf("import \"model:v1.tar\" error code = %q, want local file read error %q: %v", code, utils.ErrFileReadCode, err)
 	}
 }
