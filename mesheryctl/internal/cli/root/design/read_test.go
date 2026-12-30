@@ -19,6 +19,9 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/meshery/meshery/mesheryctl/pkg/utils"
+	meshkiterrors "github.com/meshery/meshkit/errors"
 )
 
 func TestReadDesignFile(t *testing.T) {
@@ -55,12 +58,20 @@ func TestReadDesignFile(t *testing.T) {
 	// error on Windows). That cause used to be replaced by the invalid-path
 	// message, so this test fails on the unfixed code.
 	t.Run("other read failures keep their cause", func(t *testing.T) {
+		_, wantCause := os.ReadFile(dir)
+		if wantCause == nil {
+			t.Fatalf("os.ReadFile(%q) succeeded, want the independent directory read failure", dir)
+		}
+
 		_, err := readDesignFile(dir)
 		if err == nil {
 			t.Fatalf("readDesignFile(%q) succeeded, want an error", dir)
 		}
-		if strings.Contains(err.Error(), "is invalid. Enter a valid path") {
-			t.Fatalf("readDesignFile(%q) error = %q, want the underlying read error instead of the invalid-path message", dir, err)
+		if gotCode := meshkiterrors.GetCode(err); gotCode != utils.ErrFileReadCode {
+			t.Fatalf("readDesignFile(%q) error code = %q, want %q", dir, gotCode, utils.ErrFileReadCode)
+		}
+		if !strings.Contains(err.Error(), wantCause.Error()) {
+			t.Fatalf("readDesignFile(%q) error = %q, want underlying read cause %q", dir, err, wantCause)
 		}
 	})
 }
