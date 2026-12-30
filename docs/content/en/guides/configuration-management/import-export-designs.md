@@ -60,21 +60,26 @@ mesheryctl design import -f ./app-deployment.yaml -n my-app
 ```
 
 `mesheryctl` prints the new design's name and an ID shortened to eight characters.
-Run `mesheryctl design list` to find the full design ID.
-
-To inspect the imported design, save it as JSON:
+If the name is unique, use it to save the design as JSON:
 
 ```bash
 mesheryctl design view my-app -o json > my-app.json
 ```
 
-When available, the counts go to standard error, so they stay in the terminal
+If multiple designs share the name, `mesheryctl` prompts you to choose one.
+To skip the prompt, run `mesheryctl design list` and pass the full design ID
+instead of the name to `mesheryctl design view`.
+
+`mesheryctl` writes the counts to standard error, so they stay in the terminal
 and `my-app.json` contains only JSON. For a single Deployment with no
-relationships, you’ll see:
+relationships, the terminal shows:
 
 ```text
 Components: 1, Relationships: 0
 ```
+
+If the saved design omits both `components` and `relationships`, the command
+prints no summary. If it omits just one, that count reads `not provided`.
 
 {{< /tabs >}}
 
