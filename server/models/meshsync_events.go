@@ -294,6 +294,9 @@ func (mh *MeshsyncDataHandler) meshsyncEventsAccumulator(event *broker.Message) 
 	regQueue := GetMeshSyncRegistrationQueue()
 	switch event.EventType {
 	case broker.Add:
+		if obj.KubernetesResourceMeta == nil {
+			return ErrDBPut(fmt.Errorf("cannot persist MeshSync event without resource metadata"))
+		}
 		compMetadata, model := mh.getComponentMetadata(obj.APIVersion, obj.Kind)
 		obj.ComponentMetadata = utils.MergeMaps(obj.ComponentMetadata, compMetadata)
 		obj.Model = model
@@ -370,7 +373,12 @@ func (mh *MeshsyncDataHandler) meshsyncEventsAccumulator(event *broker.Message) 
 		}
 	}
 
-	mh.log.Info("Updated database in response to ", event.EventType, " event of object: ", obj.KubernetesResourceMeta.Name, " in namespace: ", obj.KubernetesResourceMeta.Namespace, " of kind: ", obj.Kind)
+	// Delete with an explicit ID can reach here without metadata.
+	if obj.KubernetesResourceMeta != nil {
+		mh.log.Info("Updated database in response to ", event.EventType, " event of object: ", obj.KubernetesResourceMeta.Name, " in namespace: ", obj.KubernetesResourceMeta.Namespace, " of kind: ", obj.Kind)
+	} else {
+		mh.log.Info("Updated database in response to ", event.EventType, " event of object id: ", obj.ID, " of kind: ", obj.Kind)
+	}
 
 	return nil
 }
