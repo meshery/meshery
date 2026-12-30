@@ -1648,7 +1648,9 @@ func (h *Handler) CloneMesheryPatternHandler(
 		if h.log != nil {
 			h.log.Error(ErrClonePattern(err))
 		}
-		writeMeshkitError(rw, ErrClonePattern(err), providerStatusOrInternal(err))
+		// ErrClonePattern keeps only the text of err, so reattach the
+		// provider's status and Retry-After for writeMeshkitError.
+		writeMeshkitError(rw, httputil.PreserveProviderResponseMetadata(ErrClonePattern(err), err), providerStatusOrInternal(err))
 		return
 	}
 
