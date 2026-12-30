@@ -47,14 +47,17 @@ function RJSFWrapper(props) {
 
   React.useEffect(() => {
     if (!_.isEqual(schema, { rjsfSchema: {}, uiSchema: {} })) {
-      setTimeout(() => {
+      const timer = setTimeout(() => {
         setIsLoading(false);
       }, 300); // for showing circular progress
+
+      return () => clearTimeout(timer);
     }
   }, [schema]);
 
+  // A DOM wrapper would call `onChange` with the raw event bubbling up from the inputs.
   return (
-    <RJSFWrapperComponent {...props}>
+    <RJSFWrapperComponent {...props} onChange={undefined}>
       <RJSFForm
         isLoading={isLoading}
         schema={schema}

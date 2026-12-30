@@ -22,6 +22,7 @@ import {
 } from '@/rtk-query/telemetryPrometheus';
 import TimeSeriesChart from '../common/TimeSeriesChart';
 import TelemetryError from '../common/TelemetryError';
+import { expandTimeMacros } from '../common/promql';
 import { parsePromMatrix } from '../common/time';
 import type { ChartSeries, TimeWindow } from '../common/types';
 import { PANEL_TYPES, type MetricMetadata, type MetricPanel } from './types';
@@ -68,10 +69,13 @@ function MetricExplorer({ connectionID, timeWindow, saving = false, onAdd }: Met
   const [debounced, setDebounced] = useState('');
   const [metric, setMetric] = useState('');
   const [expr, setExpr] = useState('');
-  const [title, setTitle] = useState('');
+  const [title, setTitle] = useState({ value: '', fromDiscovery: false });
   const [type, setType] = useState<string>('timeseries');
   const [unit, setUnit] = useState('');
   const [preview, setPreview] = useState<ChartSeries[] | null>(null);
+  // The expression last sent for preview. Its result or error is hidden while the text differs.
+  const [previewExpr, setPreviewExpr] = useState<string | null>(null);
+  const previewIsStale = previewExpr !== null && previewExpr !== expr;
 
   // Debounce the metric-name search so we don't query on every keystroke.
   useEffect(() => {
@@ -103,16 +107,22 @@ function MetricExplorer({ connectionID, timeWindow, saving = false, onAdd }: Met
 
   const pickMetric = (name: string) => {
     setMetric(name);
-    if (!expr) setExpr(name);
-    if (!title) setTitle(name);
+    if (!expr) {
+      // A discovered name is literal data, including any Meshery time-macro spelling.
+      const literal = JSON.stringify(name).replaceAll('$', '\\u0024');
+      setExpr(`{__name__=${literal}}`);
+    }
+    if (!title.value) setTitle({ value: name, fromDiscovery: true });
   };
 
   const runPreview = async () => {
     if (!expr.trim()) return;
+    if (previewIsStale) setPreview(null);
+    setPreviewExpr(expr);
     try {
       const resp = await triggerPreview({
         connectionID,
-        query: expr,
+        query: expandTimeMacros(expr, timeWindow),
         start: String(timeWindow.start),
         end: String(timeWindow.end),
         step: String(timeWindow.step),
@@ -123,12 +133,17 @@ function MetricExplorer({ connectionID, timeWindow, saving = false, onAdd }: Met
     }
   };
 
-  const canAdd = !!onAdd && expr.trim() !== '' && title.trim() !== '';
+  const canAdd = !!onAdd && expr.trim() !== '' && title.value.trim() !== '';
   const addButtonState = saving ? { 'aria-disabled': true } : { disabled: !canAdd };
 
   const handleAdd = () => {
     if (!canAdd) return;
-    onAdd({ title: title.trim(), expr: expr.trim(), type, unit: unit.trim() || undefined });
+    onAdd({
+      title: title.fromDiscovery ? title.value : title.value.trim(),
+      expr: expr.trim(),
+      type,
+      unit: unit.trim() || undefined,
+    });
   };
 
   return (
@@ -210,11 +225,11 @@ function MetricExplorer({ connectionID, timeWindow, saving = false, onAdd }: Met
         >
           {previewLoading ? 'Previewing…' : 'Preview'}
         </Button>
-        {previewError && (
+        {previewError && !previewIsStale && (
           <TelemetryError error={previewError} fallback="Query failed" variant="caption" />
         )}
       </Box>
-      {preview !== null && (
+      {preview !== null && !previewIsStale && (
         <PreviewBox>
           {preview.length === 0 ? (
             <Box
@@ -242,8 +257,8 @@ function MetricExplorer({ connectionID, timeWindow, saving = false, onAdd }: Met
         size="small"
         label="Panel title"
         disabled={saving}
-        value={title}
-        onChange={(e) => setTitle(e.target.value)}
+        value={title.value}
+        onChange={(e) => setTitle({ value: e.target.value, fromDiscovery: false })}
         fullWidth
       />
       <Box sx={{ display: 'flex', gap: 1 }}>

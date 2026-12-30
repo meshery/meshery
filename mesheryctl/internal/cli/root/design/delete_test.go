@@ -7,11 +7,13 @@ import (
 	"net/http"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 
 	"github.com/jarcoal/httpmock"
 	"github.com/meshery/meshery/mesheryctl/pkg/utils"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 const nonExistentID = "a12b3c4d-5e6f-4890-abcd-ef1234567890"
@@ -95,6 +97,7 @@ func TestDeleteCmd(t *testing.T) {
 			Args:             []string{"delete", nonExistentID},
 			ExpectedResponse: "",
 			URLs: []utils.MockURL{
+				{Method: "GET", URL: testContext.BaseURL + "/api/pattern?pagesize=10000", Response: "delete.idList.response.golden", ResponseCode: 200},
 				{
 					Method:       "GET",
 					URL:          testContext.BaseURL + "/api/pattern?populate=pattern_file&pagesize=10000",
@@ -173,6 +176,7 @@ func TestDeleteCmd(t *testing.T) {
 			// DELETE responders are registered so that any delete request would
 			// succeed and fail this test, which expects the ambiguity error.
 			URLs: []utils.MockURL{
+				{Method: "GET", URL: testContext.BaseURL + "/api/pattern?pagesize=10000", Response: "delete.ambiguousIdList.response.golden", ResponseCode: 200},
 				{
 					Method:       "GET",
 					URL:          testContext.BaseURL + "/api/pattern?populate=pattern_file&pagesize=10000",
@@ -332,4 +336,79 @@ func TestDeleteWithGenericURL(t *testing.T) {
 			assert.Equal(t, expectedContent, undeployPayload.PatternFile)
 		})
 	}
+}
+
+func TestDeleteExactNameBeatsIDPrefix(t *testing.T) {
+	testContext := utils.InitTestEnvironment(t)
+	t.Cleanup(func() {
+		utils.StopMockery(t)
+		utils.ResetCommandFlags(DesignCmd, t)
+		resetVariables()
+	})
+	_ = utils.SetupMeshkitLoggerTesting(t, false)
+	utils.TokenFlag = utils.GetToken(t)
+
+	const designID = "cafe0001-0000-4000-8000-000000000001"
+	idListURL := testContext.BaseURL + "/api/pattern?populate=pattern_file&pagesize=10000"
+	nameListURL := testContext.BaseURL + "/api/pattern?pagesize=10000"
+	searchListURL := testContext.BaseURL + "/api/pattern?pagesize=10000&search=cafe"
+	deleteURL := testContext.BaseURL + "/api/pattern/" + designID
+
+	t.Run("unique exact name deletes by ID", func(t *testing.T) {
+		httpmock.Reset()
+		httpmock.RegisterResponder(http.MethodGet, idListURL,
+			httpmock.NewStringResponder(http.StatusOK, fmt.Sprintf(`{"patterns":[{"id":%q,"name":"cafe"}],"totalCount":1}`, designID)))
+		httpmock.RegisterResponder(http.MethodGet, nameListURL,
+			httpmock.NewStringResponder(http.StatusOK, fmt.Sprintf(`{"patterns":[{"id":%q,"name":"cafe"}],"totalCount":1}`, designID)))
+		httpmock.RegisterResponder(http.MethodGet, searchListURL,
+			httpmock.NewStringResponder(http.StatusOK, fmt.Sprintf(`{"patterns":[{"id":%q,"name":"cafe"}],"totalCount":1}`, designID)))
+		httpmock.RegisterResponder(http.MethodDelete, deleteURL,
+			httpmock.NewStringResponder(http.StatusOK, "{}"))
+
+		DesignCmd.SetArgs([]string{"delete", "cafe"})
+		require.NoError(t, DesignCmd.Execute())
+		assert.Equal(t, 1, httpmock.GetCallCountInfo()["DELETE "+deleteURL])
+	})
+
+	t.Run("duplicate exact name makes no change", func(t *testing.T) {
+		httpmock.Reset()
+		secondID := "cafe0002-0000-4000-8000-000000000002"
+		body := fmt.Sprintf(`{"patterns":[{"id":%q,"name":"cafe"},{"id":%q,"name":"cafe"}],"totalCount":2}`, designID, secondID)
+		httpmock.RegisterResponder(http.MethodGet, idListURL,
+			httpmock.NewStringResponder(http.StatusOK, body))
+		httpmock.RegisterResponder(http.MethodGet, nameListURL,
+			httpmock.NewStringResponder(http.StatusOK, body))
+
+		DesignCmd.SetArgs([]string{"delete", "cafe"})
+		err := DesignCmd.Execute()
+		require.Error(t, err)
+		utils.AssertMeshkitErrorsEqual(t, err, utils.ErrDuplicateName("cafe", []string{designID, secondID}))
+		assert.Zero(t, httpmock.GetCallCountInfo()["DELETE "+deleteURL])
+		assert.Zero(t, httpmock.GetCallCountInfo()["DELETE "+testContext.BaseURL+"/api/pattern/"+secondID])
+		assert.Zero(t, httpmock.GetCallCountInfo()["DELETE "+testContext.BaseURL+"/api/pattern/deploy"])
+	})
+
+	t.Run("name prefix makes no change", func(t *testing.T) {
+		httpmock.Reset()
+		prefixID := "dead0001-0000-4000-8000-000000000003"
+		body := fmt.Sprintf(`{"patterns":[{"id":%q,"name":"cafe-extra"}],"totalCount":1}`, prefixID)
+		httpmock.RegisterResponder(http.MethodGet, idListURL,
+			httpmock.NewStringResponder(http.StatusOK, body))
+		httpmock.RegisterResponder(http.MethodGet, nameListURL,
+			httpmock.NewStringResponder(http.StatusOK, body))
+		httpmock.RegisterResponder(http.MethodGet, searchListURL,
+			httpmock.NewStringResponder(http.StatusOK, body))
+
+		prefixURL := strings.Replace(deleteURL, designID, prefixID, 1)
+		require.NotEqual(t, deleteURL, prefixURL)
+		httpmock.RegisterResponder(http.MethodDelete, prefixURL,
+			httpmock.NewStringResponder(http.StatusOK, "{}"))
+
+		DesignCmd.SetArgs([]string{"delete", "cafe"})
+		err := DesignCmd.Execute()
+		require.Error(t, err)
+		assert.Zero(t, httpmock.GetCallCountInfo()["DELETE "+prefixURL])
+		assert.Zero(t, httpmock.GetCallCountInfo()["DELETE "+deleteURL])
+		assert.Zero(t, httpmock.GetCallCountInfo()["DELETE "+testContext.BaseURL+"/api/pattern/deploy"])
+	})
 }

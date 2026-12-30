@@ -41,12 +41,15 @@ function PatternServiceForm({
 
   useEffect(() => {
     if (!schemaSet?.workload) return;
-    if (!schemaSet.workload.properties) {
+    const properties = schemaSet.workload.properties;
+    if (!properties || typeof properties !== 'object' || Array.isArray(properties)) {
       schemaSet.workload.properties = {};
     }
     schemaSet.workload.properties.name = {
       description: 'A descriptive label for this component. Must be unique within this design.',
-      default: '<Name of the Component>',
+      // A hint, not a value: a default here would ship the literal placeholder
+      // text as the component's name whenever the user never edits the field.
+      'x-rjsf-placeholder': '<Name of the Component>',
       type: 'string',
     };
     schemaSet.workload.properties.namespace = {
@@ -117,25 +120,26 @@ function PatternServiceForm({
                   Settings
                 </p>
                 {schemaSet?.workload?.description && (
-                  <label htmlFor="help-button">
-                    <Tooltip title={schemaSet?.workload?.description} interactive>
-                      <IconButton component="span">
-                        <HelpOutline width="22px" style={{ color: '#fff' }} height="22px" />
-                      </IconButton>
-                    </Tooltip>
-                  </label>
+                  <Tooltip title={schemaSet?.workload?.description} interactive describeChild>
+                    <IconButton type="button" aria-label="Help">
+                      <HelpOutline width="22px" style={{ color: '#fff' }} height="22px" />
+                    </IconButton>
+                  </Tooltip>
                 )}
-                <IconButton
-                  component="span"
-                  onClick={() =>
-                    // @ts-ignore
-                    reference.current.delete((settings) => ({
-                      settings,
-                    }))
-                  }
-                >
-                  <Delete width="22px" height="22px" style={{ color: '#FFF' }} />
-                </IconButton>
+                <Tooltip title="Delete component">
+                  <IconButton
+                    type="button"
+                    aria-label="Delete component"
+                    onClick={() =>
+                      // @ts-ignore
+                      reference.current.delete((settings) => ({
+                        settings,
+                      }))
+                    }
+                  >
+                    <Delete width="22px" height="22px" style={{ color: '#FFF' }} />
+                  </IconButton>
+                </Tooltip>
               </Toolbar>
             </AppBar>
             <SettingsForm />

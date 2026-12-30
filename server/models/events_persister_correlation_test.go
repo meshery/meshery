@@ -1,6 +1,7 @@
 package models
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/url"
@@ -636,6 +637,36 @@ func TestPersistEventResolutionClosesTheOpenCondition(t *testing.T) {
 	rows = storedEvents(t, p, owner)
 	if len(rows) != 2 || rows[1].ResolvedAt != nil || count(rows[1].OccurrenceCount) != 1 || rows[1].Description != "unreachable again" {
 		t.Fatalf("got %+v, want a second, open event with one occurrence", rows)
+	}
+}
+
+// The opening and the resolution each pass the metadata size limit, but the
+// open row stores their union, so that union is held to the same limit.
+func TestPersistEventResolutionBoundsTheMergedMetadata(t *testing.T) {
+	p := newCorrelationTestPersister(t)
+	owner := mustUUID(t)
+	key := "meshery-server/k8s-connection/m/unreachable"
+	half := strings.Repeat("x", MaxEventMetadataBytes*2/3)
+
+	mustPersist(t, p, conditionEvent(owner, key, "unreachable").
+		WithMetadata(map[string]interface{}{EventMetadataDesignID: "d", "a": half}).Build())
+	mustPersist(t, p, events.NewEvent().FromOwner(owner).WithCategory("connection").WithAction("update").
+		WithSeverity(events.Warning).WithDescription("deleted").WithMetadata(map[string]interface{}{"b": half}).
+		Resolves(key, time.Now().UTC()).Build())
+
+	rows := storedEvents(t, p, owner)
+	if len(rows) != 1 {
+		t.Fatalf("got %d rows, want 1", len(rows))
+	}
+	data, err := json.Marshal(rows[0].Metadata)
+	if err != nil {
+		t.Fatalf("marshal stored metadata: %v", err)
+	}
+	if len(data) > MaxEventMetadataBytes {
+		t.Fatalf("stored metadata is %d bytes, want at most %d", len(data), MaxEventMetadataBytes)
+	}
+	if rows[0].Metadata[EventMetadataDesignID] != "d" {
+		t.Fatalf("stored metadata %v lost the identity key the size policy keeps", rows[0].Metadata)
 	}
 }
 
@@ -1416,6 +1447,79 @@ func TestPersistEventRetryByIDBindsItsIdempotencyKey(t *testing.T) {
 			rows := storedEvents(t, p, owner)
 			if len(rows) != 1 || count(rows[0].OccurrenceCount) > 1 {
 				t.Fatalf("got %+v, want the one original event, uncounted", rows)
+			}
+		})
+	}
+}
+
+type namedDialector struct {
+	gorm.Dialector
+	name string
+}
+
+func (d namedDialector) Name() string {
+	return d.name
+}
+
+// TestOpenCorrelatedEventQuery_RowLockingByDialector verifies that
+// openCorrelatedEventQuery emits a FOR UPDATE row lock for non-SQLite
+// dialectors and omits it for SQLite (which does not support FOR UPDATE).
+func TestOpenCorrelatedEventQuery_RowLockingByDialector(t *testing.T) {
+	p := newCorrelationTestPersister(t)
+	sqlDB, err := p.DB.DB.DB()
+	if err != nil {
+		t.Fatalf("get sql.DB: %v", err)
+	}
+
+	pgDB, err := gorm.Open(
+		postgres.New(postgres.Config{Conn: sqlDB, WithoutQuotingCheck: true}),
+		&gorm.Config{DryRun: true, DisableAutomaticPing: true},
+	)
+	if err != nil {
+		t.Fatalf("open dry-run postgres db: %v", err)
+	}
+
+	owner := mustUUID(t)
+	key := "meshery-server/k8s-connection/test/unreachable"
+
+	cases := []struct {
+		name          string
+		db            *gorm.DB
+		dialector     gorm.Dialector
+		wantForUpdate bool
+	}{
+		{
+			name:          "sqlite omits FOR UPDATE",
+			db:            p.DB.Session(&gorm.Session{DryRun: true}),
+			dialector:     p.DB.Dialector,
+			wantForUpdate: false,
+		},
+		{
+			name:          "postgres adds FOR UPDATE",
+			db:            pgDB.Session(&gorm.Session{DryRun: true}),
+			dialector:     pgDB.Dialector,
+			wantForUpdate: true,
+		},
+		{
+			name:          "mysql adds FOR UPDATE",
+			db:            pgDB.Session(&gorm.Session{DryRun: true}),
+			dialector:     namedDialector{Dialector: pgDB.Dialector, name: "mysql"},
+			wantForUpdate: true,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			tx := tc.db
+			tx.Dialector = tc.dialector
+
+			sql := tx.ToSQL(func(db *gorm.DB) *gorm.DB {
+				var open events.Event
+				return openCorrelatedEventQuery(db, owner, key).Find(&open)
+			})
+			hasForUpdate := strings.Contains(strings.ToUpper(sql), "FOR UPDATE")
+			if hasForUpdate != tc.wantForUpdate {
+				t.Fatalf("SQL = %q; has FOR UPDATE = %v, want %v", sql, hasForUpdate, tc.wantForUpdate)
 			}
 		})
 	}

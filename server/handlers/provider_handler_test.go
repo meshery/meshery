@@ -245,6 +245,7 @@ func TestProviderUIHandler_LoopGuards(t *testing.T) {
 	local := &models.DefaultLocalProvider{}
 	local.Initialize()
 	registered := map[string]models.Provider{local.Name(): local} // local.Name() == "Local"
+	var typedNilRemote *models.RemoteProvider
 
 	tests := []struct {
 		name             string
@@ -299,6 +300,14 @@ func TestProviderUIHandler_LoopGuards(t *testing.T) {
 			playgroundBuild:  true,
 			providerOverride: "Meshery",
 			providers:        registered, // does not contain "Meshery"
+			wantRedirect:     false,
+			wantCookieValue:  "",
+		},
+		{
+			name:             "typed-nil enforced provider → serve chooser without panic or redirect",
+			playgroundBuild:  false,
+			providerOverride: "Meshery",
+			providers:        map[string]models.Provider{"Meshery": typedNilRemote},
 			wantRedirect:     false,
 			wantCookieValue:  "",
 		},
@@ -780,10 +789,75 @@ func TestProvidersHandler_EnforcedRemoteOmitsLocal(t *testing.T) {
 	}
 }
 
+func TestProviderHandler_RekeyedURLProviderSelection(t *testing.T) {
+	teamA := &models.RemoteProvider{RemoteProviderURL: "https://cloud.example.com/team-a"}
+	teamA.Initialize()
+	teamB := &models.RemoteProvider{RemoteProviderURL: "https://cloud.example.com/team-b"}
+	teamB.Initialize()
+
+	providers := map[string]models.Provider{
+		"https://cloud.example.com/team-a": teamA,
+		"cloud.example.com":                teamB,
+	}
+	h := newTestHandler(t, providers, "")
+
+	req := httptest.NewRequest(http.MethodGet, "/api/provider?provider=https%3A%2F%2Fcloud.example.com%2Fteam-a", nil)
+	rec := httptest.NewRecorder()
+	h.ProviderHandler(rec, req)
+
+	resp := rec.Result()
+	t.Cleanup(func() { _ = resp.Body.Close() })
+
+	if resp.StatusCode != http.StatusFound {
+		t.Fatalf("expected 302 Found, got %d", resp.StatusCode)
+	}
+	if loc := resp.Header.Get("Location"); loc != "/user/login?provider=https%3A%2F%2Fcloud.example.com%2Fteam-a" {
+		t.Fatalf("expected redirect to /user/login with encoded provider query, got %q", loc)
+	}
+
+	var cookieVal string
+	for _, c := range resp.Cookies() {
+		if c.Name == "meshery-provider" {
+			cookieVal = c.Value
+			break
+		}
+	}
+	if cookieVal != "https%3A%2F%2Fcloud.example.com%2Fteam-a" {
+		t.Fatalf("meshery-provider cookie = %q, want %q", cookieVal, "https%3A%2F%2Fcloud.example.com%2Fteam-a")
+	}
+}
+
 func keysOfProps(m map[string]models.ProviderProperties) []string {
 	out := make([]string, 0, len(m))
 	for k := range m {
 		out = append(out, k)
 	}
 	return out
+}
+
+func TestProvidersHandler_SkipsTypedNilProvider(t *testing.T) {
+	local := &models.DefaultLocalProvider{}
+	local.Initialize()
+	var typedNilRemote *models.RemoteProvider
+
+	providers := map[string]models.Provider{
+		local.Name(): local,
+		"Meshery":    typedNilRemote,
+	}
+	h := newTestHandler(t, providers, "")
+
+	req := httptest.NewRequest(http.MethodGet, "/api/providers", nil)
+	rec := httptest.NewRecorder()
+	h.ProvidersHandler(rec, req)
+
+	var got map[string]models.ProviderProperties
+	if err := json.NewDecoder(rec.Body).Decode(&got); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	if _, ok := got[models.LocalProviderName]; !ok {
+		t.Fatalf("expected Local in /api/providers, got keys %v", keysOfProps(got))
+	}
+	if _, ok := got["Meshery"]; ok {
+		t.Fatal("typed-nil provider must not appear in /api/providers")
+	}
 }

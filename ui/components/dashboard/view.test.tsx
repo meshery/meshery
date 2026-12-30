@@ -6,7 +6,6 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 const back = vi.fn();
 const ping = vi.fn();
 const setView = vi.fn();
-const normalizeStaticImagePath = vi.fn((src?: string) => src);
 const useGetConnectionsQuery = vi.fn();
 const canSpy = vi.fn(() => true);
 const getK8sContextFromClusterId = vi.fn((id: string) => ({
@@ -45,10 +44,6 @@ vi.mock('@/constants/common', () => ({
   KUBERNETES: 'kubernetes',
 }));
 
-vi.mock('@/utils/fallback', () => ({
-  normalizeStaticImagePath: (...args: any[]) => normalizeStaticImagePath(...args),
-}));
-
 vi.mock('css/icons.styles', () => ({
   iconXLarge: { width: 32 },
 }));
@@ -62,11 +57,12 @@ vi.mock('@/utils/hooks/useKubernetesHook', () => ({
 }));
 
 vi.mock('../connections/ConnectionChip', () => ({
-  TooltipWrappedConnectionChip: ({ title, status, handlePing }: any) => (
+  TooltipWrappedConnectionChip: ({ title, status, handlePing, iconSrc }: any) => (
     <div
       data-testid="connection-chip"
       data-status={status}
       data-has-ping={String(Boolean(handlePing))}
+      data-icon-src={iconSrc || ''}
     >
       {title}
     </div>
@@ -112,7 +108,6 @@ describe('View', () => {
     back.mockReset();
     ping.mockReset();
     setView.mockReset();
-    normalizeStaticImagePath.mockReset();
     useGetConnectionsQuery.mockReset();
     canSpy.mockClear();
     canSpy.mockReturnValue(true);
@@ -122,7 +117,6 @@ describe('View', () => {
       server: 'srv',
       connectionId: 'conn',
     }));
-    normalizeStaticImagePath.mockImplementation((src) => src);
     useGetConnectionsQuery.mockReturnValue({ data: { connections: [] } });
   });
 
@@ -130,7 +124,7 @@ describe('View', () => {
     const { container } = render(<View setView={setView} resource={null} k8sConfig={{}} />);
     expect(container.firstChild).toBeNull();
     expect(useGetConnectionsQuery).toHaveBeenCalledWith(
-      expect.objectContaining({ kind: 'kubernetes', pageSize: 100 }),
+      expect.objectContaining({ kind: 'kubernetes', pageSize: 'all' }),
       { skip: true },
     );
   });
@@ -157,7 +151,7 @@ describe('View', () => {
     expect(canSpy).toHaveBeenCalledWith(Keys.WorkspaceManagementViewConnections);
     // #20617: plain ?kind=kubernetes, not JSON.stringify(['kubernetes'])
     expect(useGetConnectionsQuery).toHaveBeenCalledWith(
-      expect.objectContaining({ kind: 'kubernetes', pageSize: 100 }),
+      expect.objectContaining({ kind: 'kubernetes', pageSize: 'all' }),
       { skip: false },
     );
   });
@@ -247,6 +241,38 @@ describe('View', () => {
     );
   });
 
+  it('shows the actual connection status when the cluster is past the first 100 connections', () => {
+    const connections = Array.from({ length: 101 }, (_, index) => ({
+      id: index === 100 ? 'conn' : `other-${index}`,
+      kind: 'kubernetes',
+      status: index === 100 ? CONNECTION_STATES.CONNECTED : CONNECTION_STATES.DISCONNECTED,
+    }));
+    // Page the list the way the server does: only "all" returns every connection.
+    useGetConnectionsQuery.mockImplementation(({ pageSize }: { pageSize: number | 'all' }) => ({
+      data: {
+        connections: pageSize === 'all' ? connections : connections.slice(0, pageSize),
+      },
+    }));
+
+    render(
+      <View
+        setView={setView}
+        resource={{
+          kind: 'Pod',
+          cluster_id: 'cluster-1',
+          metadata: { name: 'pod-1' },
+          component_metadata: { styles: {} },
+        }}
+        k8sConfig={{}}
+      />,
+    );
+
+    expect(screen.getByTestId('connection-chip')).toHaveAttribute(
+      'data-status',
+      CONNECTION_STATES.CONNECTED,
+    );
+  });
+
   it('renders cleanly without ping handler when resolved cluster context is undefined or empty', () => {
     for (const resolved of [undefined, {}]) {
       getK8sContextFromClusterId.mockReturnValueOnce(resolved as never);
@@ -290,12 +316,128 @@ describe('View', () => {
     );
 
     expect(useGetConnectionsQuery).toHaveBeenCalledWith(
-      expect.objectContaining({ kind: 'kubernetes', pageSize: 100 }),
+      expect.objectContaining({ kind: 'kubernetes', pageSize: 'all' }),
       { skip: true },
     );
     expect(screen.getByTestId('connection-chip')).toHaveAttribute(
       'data-status',
       CONNECTION_STATES.DISCONNECTED,
+    );
+  });
+
+  it('resolves the connection chip iconSrc from connection.kindLogo, connectionMetadataState, then fallback', () => {
+    const resource = {
+      kind: 'Pod',
+      cluster_id: 'cluster-1',
+      metadata: { name: 'pod-1' },
+      component_metadata: { styles: {} },
+    };
+
+    useGetConnectionsQuery.mockReturnValueOnce({
+      data: {
+        connections: [
+          {
+            id: 'conn',
+            kind: 'kubernetes',
+            status: CONNECTION_STATES.CONNECTED,
+            kindLogo: 'ui/public/static/img/meshmodels/kubernetes/color/kubernetes-color.svg',
+          },
+        ],
+      },
+    });
+    const { rerender } = render(
+      <View
+        setView={setView}
+        resource={resource}
+        k8sConfig={{}}
+        connectionMetadataState={{ kubernetes: { icon: '/static/img/from-def.svg' } }}
+      />,
+    );
+    expect(screen.getByTestId('connection-chip')).toHaveAttribute(
+      'data-icon-src',
+      '/ui/public/static/img/meshmodels/kubernetes/color/kubernetes-color.svg',
+    );
+
+    useGetConnectionsQuery.mockReturnValueOnce({
+      data: {
+        connections: [{ id: 'conn', kind: 'kubernetes', status: CONNECTION_STATES.CONNECTED }],
+      },
+    });
+    rerender(
+      <View
+        setView={setView}
+        resource={resource}
+        k8sConfig={{}}
+        connectionMetadataState={{ kubernetes: { icon: '/static/img/from-def.svg' } }}
+      />,
+    );
+    expect(screen.getByTestId('connection-chip')).toHaveAttribute(
+      'data-icon-src',
+      '/static/img/from-def.svg',
+    );
+
+    useGetConnectionsQuery.mockReturnValueOnce({ data: { connections: [] } });
+    rerender(<View setView={setView} resource={resource} k8sConfig={{}} />);
+    expect(screen.getByTestId('connection-chip')).toHaveAttribute(
+      'data-icon-src',
+      '/static/img/integrations/kubernetes.svg',
+    );
+  });
+
+  it('preserves context.kindLogo when connection is unavailable or has a placeholder kindLogo', () => {
+    const resource = {
+      kind: 'Pod',
+      cluster_id: 'cluster-1',
+      metadata: { name: 'pod-1' },
+      component_metadata: { styles: {} },
+    };
+
+    getK8sContextFromClusterId.mockReturnValue({
+      name: 'ctx-cluster-1',
+      server: 'srv',
+      connectionId: 'conn',
+      kindLogo: 'static/img/from-context.svg',
+    } as never);
+
+    canSpy.mockReturnValue(false);
+    useGetConnectionsQuery.mockReturnValue({ data: undefined });
+    const { rerender } = render(
+      <View
+        setView={setView}
+        resource={resource}
+        k8sConfig={{}}
+        connectionMetadataState={{ kubernetes: { icon: '/static/img/from-def.svg' } }}
+      />,
+    );
+    expect(screen.getByTestId('connection-chip')).toHaveAttribute(
+      'data-icon-src',
+      '/static/img/from-context.svg',
+    );
+
+    canSpy.mockReturnValue(true);
+    useGetConnectionsQuery.mockReturnValue({
+      data: {
+        connections: [
+          {
+            id: 'conn',
+            kind: 'kubernetes',
+            status: CONNECTION_STATES.CONNECTED,
+            kindLogo: 'null',
+          },
+        ],
+      },
+    });
+    rerender(
+      <View
+        setView={setView}
+        resource={resource}
+        k8sConfig={{}}
+        connectionMetadataState={{ kubernetes: { icon: '/static/img/from-def.svg' } }}
+      />,
+    );
+    expect(screen.getByTestId('connection-chip')).toHaveAttribute(
+      'data-icon-src',
+      '/static/img/from-context.svg',
     );
   });
 });

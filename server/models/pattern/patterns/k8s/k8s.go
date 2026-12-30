@@ -5,7 +5,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/url"
+	"slices"
 	"strings"
+	"time"
 
 	"github.com/meshery/meshery/server/models"
 	"github.com/meshery/meshkit/converter"
@@ -17,11 +20,20 @@ import (
 	kubeerror "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/apimachinery/pkg/util/wait"
 	"k8s.io/client-go/rest"
 )
 
 func Deploy(ctx context.Context, kubeClient *meshkube.Client, comp component.ComponentDefinition, isDel bool) error {
+	return DeployWithOptions(ctx, kubeClient, comp, isDel, DeployOptions{})
+}
+
+// DeployWithOptions applies (or deletes) one component and, only when
+// opts.WaitForReady is set, polls it until ready or gone. Waiting is opt-in
+// and off by default, so existing callers keep apply-and-return behaviour.
+func DeployWithOptions(ctx context.Context, kubeClient *meshkube.Client, comp component.ComponentDefinition, isDel bool, opts DeployOptions) error {
 	if ctx != nil && ctx.Err() != nil {
 		return ctx.Err()
 	}
@@ -44,18 +56,86 @@ func Deploy(ctx context.Context, kubeClient *meshkube.Client, comp component.Com
 	if err != nil {
 		return meshkube.ErrApplyManifest(err)
 	}
+	if !isDel && comp.Component.Kind == "CustomResourceDefinition" {
+		if err := waitUntilServed(ctx, kubeClient.KubeClient.Discovery().RESTClient(), resource, crdServedTimeout); err != nil {
+			return err
+		}
+	}
+	if !opts.WaitForReady {
+		return nil
+	}
+	get, kind, name, err := getterFor(kubeClient, resource, namespace)
+	if err != nil {
+		return ErrWaitForReady(err, comp.DisplayName)
+	}
+	return waitForReady(ctx, get, kind, name, isDel, opts)
+}
+
+const (
+	crdServedTimeout  = 30 * time.Second
+	crdServedInterval = 200 * time.Millisecond
+)
+
+// waitUntilServed waits until the cluster serves every served version of the given custom resource definition. The
+// API server accepts a definition before it serves the kind, and refuses a custom resource of that kind until then.
+// timeout is the limit for all versions together.
+func waitUntilServed(ctx context.Context, cluster rest.Interface, crd map[string]interface{}, timeout time.Duration) error {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	group, _, _ := unstructured.NestedString(crd, "spec", "group")
+	plural, _, _ := unstructured.NestedString(crd, "spec", "names", "plural")
+	spec, _ := crd["spec"].(map[string]interface{})
+	versions, _ := spec["versions"].([]interface{})
+
+	deadline, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+
+	for _, v := range versions {
+		version, _ := v.(map[string]interface{})
+		if served, _ := version["served"].(bool); !served {
+			continue
+		}
+		groupVersion := fmt.Sprintf("%s/%v", group, version["name"])
+
+		var lastErr error
+		err := wait.PollUntilContextCancel(deadline, crdServedInterval, true, func(ctx context.Context) (bool, error) {
+			// The discovery client takes no context, so a request that hangs would outlast the limit.
+			resources := &metav1.APIResourceList{}
+			err := cluster.Get().AbsPath("/apis/" + groupVersion).Do(ctx).Into(resources)
+			// Keep only what the cluster or the connection said, not a refusal of the client such as its rate limiter.
+			var answer kubeerror.APIStatus
+			var transport *url.Error
+			if err == nil || errors.As(err, &answer) || (errors.As(err, &transport) && ctx.Err() == nil) {
+				lastErr = err
+			}
+			return err == nil && slices.ContainsFunc(resources.APIResources, func(r metav1.APIResource) bool { return r.Name == plural }), nil
+		})
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		if err != nil {
+			notServed := fmt.Errorf("the cluster does not serve %s in version %q after %s: the definition was applied and stays in the cluster, but its custom resources were not deployed", plural+"."+group, groupVersion, timeout)
+			if lastErr != nil {
+				notServed = fmt.Errorf("%w: %w", notServed, lastErr)
+			}
+			return ErrWaitForReady(notServed, fmt.Sprintf("CustomResourceDefinition %q", plural+"."+group))
+		}
+	}
 	return nil
 }
 
 // DryRunOptions encapsulates configuration parameters for dry-run validation,
-// including a discovery RESTMapper for dynamic resource resolution and in-design declared namespaces.
+// including a discovery RESTMapper for dynamic resource resolution, in-design declared namespaces and the kinds
+// that the design's own custom resource definitions add to the cluster.
 type DryRunOptions struct {
 	RESTMapper         meta.RESTMapper
 	DeclaredNamespaces map[string]bool
+	DeclaredKinds      map[schema.GroupVersionKind]bool
 }
 
 // DryRunHelper performs server-side dry-run validation for a component definition against the client's cluster,
-// using opts for discovery-based resource resolution and in-design declared namespaces.
+// using opts for discovery-based resource resolution and in-design declared namespaces and kinds.
 func DryRunHelper(client *meshkube.Client, comp component.ComponentDefinition, isDelete bool, opts DryRunOptions) (st map[string]interface{}, success bool, err error) {
 	if client == nil || client.KubeClient == nil {
 		return nil, false, ErrDryRun(fmt.Errorf("kubernetes client is nil"), "")
@@ -71,6 +151,13 @@ func DryRunHelper(client *meshkube.Client, comp component.ComponentDefinition, i
 func dryRun(rClient rest.Interface, k8sResource map[string]interface{}, namespace string, isDelete bool, opts DryRunOptions) (st map[string]interface{}, success bool, err error) {
 	if rClient == nil {
 		return nil, false, ErrDryRun(fmt.Errorf("RESTClient is nil"), "")
+	}
+
+	// Deploy applies a definition, and waits until the cluster serves it, before the custom resources of its kind.
+	// Until then the cluster cannot validate them, and that is not a reason to fail the dry-run: pass the workload
+	// itself, as for a namespace this design creates.
+	if !isDelete && isServedOnlyAfterDeploy(k8sResource, opts) {
+		return k8sResource, true, nil
 	}
 
 	// A namespaced kind without a configured namespace is sent to the one its body carries (usually "default"), so
@@ -90,6 +177,12 @@ func dryRun(rClient rest.Interface, k8sResource map[string]interface{}, namespac
 			return st, false, nil
 		}
 		return st, success, reqErr
+	}
+
+	// Deploy updates an object that is already there, so a name conflict on the create means the update is what
+	// has to be checked.
+	if !success && isFallbackNameConflict(reqErr, st, k8sResource) {
+		return dryRunUpdate(rClient, k8sResource, namespace, opts.RESTMapper)
 	}
 
 	// For create dry-runs, account for in-design namespaces
@@ -133,6 +226,104 @@ func dryRun(rClient rest.Interface, k8sResource map[string]interface{}, namespac
 		return st, false, nil
 	}
 	return st, success, reqErr
+}
+
+// isServedOnlyAfterDeploy reports whether the cluster does not serve the kind of k8sResource in its version yet, but
+// a custom resource definition of the design adds it. Without a RESTMapper it is not known what the cluster serves.
+func isServedOnlyAfterDeploy(k8sResource map[string]interface{}, opts DryRunOptions) bool {
+	apiVersion, _ := k8sResource["apiVersion"].(string)
+	kind, _ := k8sResource["kind"].(string)
+	gvk := schema.FromAPIVersionAndKind(apiVersion, kind)
+	if opts.RESTMapper == nil || !opts.DeclaredKinds[gvk] {
+		return false
+	}
+	_, err := opts.RESTMapper.RESTMapping(gvk.GroupKind(), gvk.Version)
+	return meta.IsNoMatchError(err)
+}
+
+// dryRunUpdate dry-runs replacing the live object with k8sResource, which is what deploy does when the object
+// already exists. k8sResource itself is not changed.
+func dryRunUpdate(rClient rest.Interface, k8sResource map[string]interface{}, namespace string, mapper meta.RESTMapper) (st map[string]interface{}, success bool, err error) {
+	basePath, resourcePath, err := resolveResourcePath(k8sResource, namespace, mapper)
+	if err != nil {
+		return nil, false, err
+	}
+	update := deepCopyMap(k8sResource)
+	updateMeta, ok := update["metadata"].(map[string]interface{})
+	if !ok {
+		return nil, false, ErrDryRun(fmt.Errorf("metadata not found"), "metadata is required to update a resource")
+	}
+	name, _ := updateMeta["name"].(string)
+	path := fmt.Sprintf("%s/%s/%s", basePath, resourcePath, name)
+
+	raw, reqErr := rClient.Get().AbsPath(path).SetHeader("Accept", "application/json").Do(context.Background()).Raw()
+	live, success, err := formatDryRunResponse(raw, reqErr)
+	if err != nil || !success {
+		return live, false, err
+	}
+	if liveMeta, ok := live["metadata"].(map[string]interface{}); ok {
+		updateMeta["resourceVersion"] = liveMeta["resourceVersion"]
+	}
+	if update["apiVersion"] == "batch/v1" && update["kind"] == "Job" {
+		if err := keepJobSelector(update, live); err != nil {
+			return nil, false, ErrDryRun(err, name)
+		}
+	}
+
+	data, err := json.Marshal(update)
+	if err != nil {
+		return nil, false, models.ErrMarshal(err, "k8s resource")
+	}
+	raw, reqErr = rClient.Put().
+		AbsPath(path).
+		Body(data).
+		SetHeader("Content-Type", "application/json").
+		SetHeader("Accept", "application/json").
+		Param("dryRun", "All").
+		Param("fieldValidation", "Strict").
+		Param("fieldManager", "meshery").
+		Do(context.Background()).
+		Raw()
+	st, success, err = formatDryRunResponse(raw, reqErr)
+	if err != nil || !success {
+		return st, false, err
+	}
+	// The live object's status is not part of what the design configures.
+	delete(st, "status")
+	return st, true, nil
+}
+
+// keepJobSelector copies the selector and pod labels the API server generated for the live Job onto the update.
+// Without them an unchanged Job is rejected as a change to immutable fields. A Job that sets its own selector is
+// left as it is.
+func keepJobSelector(job, live map[string]interface{}) error {
+	if _, found, err := unstructured.NestedMap(job, "spec", "selector"); err != nil || found {
+		return err
+	}
+	selector, found, err := unstructured.NestedMap(live, "spec", "selector")
+	if err != nil || !found {
+		return err
+	}
+	liveLabels, _, err := unstructured.NestedStringMap(live, "spec", "template", "metadata", "labels")
+	if err != nil {
+		return err
+	}
+	labels, _, err := unstructured.NestedStringMap(job, "spec", "template", "metadata", "labels")
+	if err != nil {
+		return err
+	}
+	if labels == nil {
+		labels = map[string]string{}
+	}
+	for _, key := range []string{"controller-uid", "job-name", "batch.kubernetes.io/controller-uid", "batch.kubernetes.io/job-name"} {
+		if value, ok := liveLabels[key]; ok {
+			labels[key] = value
+		}
+	}
+	if err := unstructured.SetNestedStringMap(job, labels, "spec", "template", "metadata", "labels"); err != nil {
+		return err
+	}
+	return unstructured.SetNestedMap(job, selector, "spec", "selector")
 }
 
 // executeDryRunRequest constructs and executes the REST HTTP request (POST for create or DELETE for delete) to the Kubernetes API,

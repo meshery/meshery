@@ -15,6 +15,7 @@ jobs:
   build-image:
     name: Build image
     runs-on: ubuntu-24.04
+    timeout-minutes: 30
     outputs:
       artifact-name: ${{ steps.set-name.outputs.name }}
     steps:
@@ -26,12 +27,26 @@ jobs:
 
       - name: Check out code
         uses: actions/checkout@v6
-      
+        with:
+          persist-credentials: false
+
       - name: Compute artifact name
         id: set-name
+        env:
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          RUN_ID: ${{ github.run_id }}
         run: |
-          ID=${{ github.event.pull_request.number || github.run_id }}
-          echo "name=meshery-image-$ID" >> $GITHUB_OUTPUT
+          set -euo pipefail
+          artifact_id="${PR_NUMBER:-$RUN_ID}"
+          if ! [[ "$artifact_id" =~ ^[0-9]+$ ]]; then
+            echo "::error::Invalid artifact ID for meshery-image: ${artifact_id}"
+            exit 1
+          fi
+          {
+            echo "name<<EOF_ARTIFACT_NAME"
+            printf 'meshery-image-%s\n' "$artifact_id"
+            echo "EOF_ARTIFACT_NAME"
+          } >> "$GITHUB_OUTPUT"
       
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v4

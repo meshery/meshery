@@ -47,8 +47,10 @@ export default defineConfig<ProjectFixtures>({
   // reporter: process.env.CI ? "./tests/e2e/custom-playwright-reporter.ts" : "list",
   reporter: [
     ['allure-playwright'],
-    ['./tests/e2e/custom-playwright-reporter.ts'],
     ['html', { outputFolder: 'playwright-report', open: 'never' }],
+    // Last on purpose: its skip-budget gate may process.exit(1) in CI, and
+    // the reporters above must finish writing before that can happen.
+    ['./tests/e2e/custom-playwright-reporter.ts'],
   ],
   /* Shared settings for all the projects below. See https://playwright.dev/docs/api/class-testoptions. */
   use: {

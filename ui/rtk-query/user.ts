@@ -1,13 +1,14 @@
+import { useCallback } from 'react';
 import { ctxUrl } from '../utils/multi-ctx';
-import { useGetUsersForOrgQuery as useSchemasGetUsersForOrgQuery } from '@meshery/schemas/mesheryApi';
 import { api, mesheryApiPath } from './index';
 import { initiateQuery } from './utils';
 import { useGetOrgsQuery } from './organization';
-import { useGetWorkspacesQuery } from './workspace';
+import { isResolvableOwnerId, useGetWorkspacesQuery } from './workspace';
 import { normalizeLoadTestPrefs } from '../lib/load-test-prefs';
 import { normalizeLoggedInUser, normalizeProviderCapabilities } from './transforms';
 import { normalizeUserProfileSummary } from './userProfile';
 import { isPreferenceSavedLocallyError } from './preferenceSyncError';
+import { resolveSelectedOrganization } from './organizationSelection';
 
 export { isPreferenceSavedLocallyError };
 
@@ -248,11 +249,13 @@ export const userApi = api
       // Hand-written since @meshery/schemas 1.3.25: the teams endpoints were
       // reclassified as cloud-only in the schemas spec (meshery/schemas#1015),
       // which removed getTeams from the generated mesheryApi surface. Meshery
-      // Server still proxies the endpoint for providers that serve it, so the
-      // query lives here now, mirroring the generated hook's argument shape.
+      // Server serves no /api/identity/orgs/{orgId}/teams route; it proxies the
+      // provider's endpoint under /api/extensions, as for the other team calls
+      // below, so the query lives here now, mirroring the generated hook's
+      // argument shape.
       getTeams: builder.query({
         query: (queryArg) => ({
-          url: `/api/identity/orgs/${queryArg.orgId}/teams`,
+          url: mesheryApiPath(`extensions/api/identity/orgs/${queryArg.orgId}/teams`),
           params: {
             search: queryArg.search,
             order: queryArg.order,
@@ -262,6 +265,27 @@ export const userApi = api
         }),
         providesTags: ['teams'],
       }),
+      // Deliberately overrides the generated getUsersForOrg (this block sets
+      // overrideExisting). Schemas points it at /api/identity/orgs/{orgId}/users,
+      // which Meshery Server does not serve; the provider's endpoint is reached
+      // through the server's /api/extensions proxy, like the other team calls
+      // here, with the same parameters. It provides User_users, the tag the
+      // user and team mutations below invalidate. Drop this override once
+      // meshery/schemas#1650 is resolved.
+      getUsersForOrg: builder.query({
+        query: (queryArg) => ({
+          url: mesheryApiPath(`extensions/api/identity/orgs/${queryArg.orgId}/users`),
+          params: {
+            page: queryArg.page,
+            pageSize: queryArg.pageSize,
+            search: queryArg.search,
+            order: queryArg.order,
+            filter: queryArg.filter,
+            teamId: queryArg.teamId,
+          },
+        }),
+        providesTags: ['User_users'],
+      }),
       removeUserFromTeam: builder.mutation({
         query: (queryArg) => ({
           url: mesheryApiPath(
@@ -269,7 +293,7 @@ export const userApi = api
           ),
           method: 'DELETE',
         }),
-        invalidatesTags: ['teams'],
+        invalidatesTags: ['teams', 'User_users'],
       }),
       handleUserInvite: builder.mutation({
         query: (queryArg) => ({
@@ -277,7 +301,8 @@ export const userApi = api
           method: 'POST',
           body: queryArg.userInvite,
         }),
-        invalidatesTags: ['users'],
+        // User_users is provided by getUsersForOrg above
+        invalidatesTags: ['users', 'User_users'],
       }),
       getAccessToken: builder.query({
         query: () => ({
@@ -321,16 +346,16 @@ export const useGetUserByIdQuery = (id, options = {}) =>
     {
       id,
     },
-    // Falsy id must always skip — a caller's explicit skip can tighten but
-    // not loosen that invariant. Merging options first and forcing skip last
-    // prevents `{skip: false}` in options from re-enabling the query with an
-    // empty/invalid UUID and reintroducing the 400/404 loop this wrapper
+    // Absent or nil-UUID ids must always skip - a caller's explicit skip can
+    // tighten but not loosen that invariant. Merging options first and forcing
+    // skip last prevents `{skip: false}` in options from re-enabling the query
+    // with an empty/zero UUID and reintroducing the 400/404 loop this wrapper
     // exists to prevent.
-    { ...options, skip: !id || options?.skip },
+    { ...options, skip: !isResolvableOwnerId(id) || options?.skip },
   );
 
-export const useGetUsersForOrgQuery = (queryArg, options) =>
-  useSchemasGetUsersForOrgQuery(
+export const useGetUsersForOrgQuery = (queryArg, options = {}) =>
+  userApi.endpoints.getUsersForOrg.useQuery(
     {
       orgId: queryArg?.orgId,
       page: queryArg?.page?.toString(),
@@ -340,7 +365,9 @@ export const useGetUsersForOrgQuery = (queryArg, options) =>
       filter: queryArg?.filter,
       teamId: queryArg?.teamId,
     },
-    options,
+    // Without an organization the request would go to orgs/undefined/users;
+    // a caller's skip can tighten this but not loosen it.
+    { ...options, skip: !queryArg?.orgId || options?.skip },
   );
 
 export const useGetTeamsQuery = (queryArg, options) =>
@@ -358,17 +385,23 @@ export const useGetTeamsQuery = (queryArg, options) =>
 export const useLazyGetTeamsQuery = () => {
   const [trigger, result, lastPromiseInfo] = userApi.endpoints.getTeams.useLazyQuery();
 
-  const wrappedTrigger = (queryArg, preferCacheValue) =>
-    trigger(
-      {
-        orgId: queryArg?.orgId,
-        search: queryArg?.search,
-        order: queryArg?.order,
-        page: queryArg?.page?.toString(),
-        pagesize: queryArg?.pagesize?.toString(),
-      },
-      preferCacheValue,
-    );
+  // Keep the trigger's identity across renders: Sistent's team search field
+  // rebuilds its debounced search from it and runs an empty search whenever it
+  // changes, which would replace each search's results with the unfiltered list.
+  const wrappedTrigger = useCallback(
+    (queryArg, preferCacheValue?: boolean) =>
+      trigger(
+        {
+          orgId: queryArg?.orgId,
+          search: queryArg?.search,
+          order: queryArg?.order,
+          page: queryArg?.page?.toString(),
+          pagesize: queryArg?.pagesize?.toString(),
+        },
+        preferCacheValue,
+      ),
+    [trigger],
+  );
 
   return [wrappedTrigger, result, lastPromiseInfo] as const;
 };
@@ -411,6 +444,8 @@ export const getAllUsers = async ({ page, pagesize, search }) => {
   return users;
 };
 
+export { resolveSelectedOrganization };
+
 export const useGetSelectedOrganization = () => {
   const {
     data: userPrefs,
@@ -425,23 +460,15 @@ export const useGetSelectedOrganization = () => {
     error: errorLoadingAllOrgs,
   } = useGetOrgsQuery({ pagesize: 'all' });
 
-  // `selectedOrganizationId` is the canonical key (schemas v1beta1
-  // user.Preference, and what meshery-cloud reads and writes). Meshery Server
-  // used to spell it `selectedOrganizationID`; the legacy read below keeps
-  // preferences persisted under that spelling resolving until they are
-  // rewritten on the next selection.
-  const selectedOrganizationId =
-    userPrefs?.selectedOrganizationId ?? userPrefs?.selectedOrganizationID;
-  const existingSelectedOrganization = allOrgs?.organizations?.find(
-    (org) => org.id === selectedOrganizationId,
+  const { selectedOrganization, didFallback } = resolveSelectedOrganization(
+    allOrgs?.organizations,
+    userPrefs,
   );
-
-  const selectedOrganization = existingSelectedOrganization ?? allOrgs?.organizations?.[0];
 
   return {
     selectedOrganization,
     allOrganizations: allOrgs?.organizations || [],
-    didFallback: !existingSelectedOrganization,
+    didFallback,
     isLoading: isLoadingUserPrefs || isLoadingAllOrgs,
     isError: errorLoadingUserPrefs || errorLoadingAllOrgs,
     error: errorLoadingUserPrefs || errorLoadingAllOrgs,

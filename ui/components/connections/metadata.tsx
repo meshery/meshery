@@ -9,7 +9,7 @@ import {
   styled,
   useTheme,
 } from '@sistent/sistent';
-import { useGetControllerDiagnosticsQuery } from '@/rtk-query/connection';
+import { useGetBrokerStatusQuery, useGetControllerDiagnosticsQuery } from '@/rtk-query/connection';
 
 import {
   FormatId,
@@ -27,7 +27,8 @@ import useKubernetesHook, {
 } from '@/utils/hooks/useKubernetesHook';
 import { TooltipWrappedConnectionChip } from './ConnectionChip';
 import { ControllerLogsButton, controllerHasLogs } from './controllerLogs';
-import { CONTROLLER_STATES, MESHSYNC_DEPLOYMENT_TYPE } from '../../utils/Enum';
+import { CONTROLLER_STATES, CoreConnectionKinds, MESHSYNC_DEPLOYMENT_TYPE } from '../../utils/Enum';
+import { getConnectionIconSrc, type ConnectionMetadataMap } from '@/utils/fallback';
 import { formatToTitleCase } from '../../utils/utils';
 import { KUBERNETES } from '@/constants/common';
 
@@ -183,7 +184,54 @@ const ControllerDiagnosticsSection = ({ connectionId, statusKey }) => {
   );
 };
 
-const KubernetesMetadataFormatter = ({ meshsyncControllerState, connection, metadata }) => {
+type ConnectionDetails = {
+  id?: string;
+  kind?: string;
+  kindLogo?: string;
+  status?: string;
+  createdAt?: string | number | Date | null;
+  updatedAt?: string | number | Date | null;
+  metadata?: Record<string, any>;
+  [key: string]: any;
+};
+
+export type BrokerConnectionSummary = {
+  totalClients?: number;
+  reachableReplicas?: number;
+  desiredReplicas?: number;
+  partial?: boolean;
+};
+
+export const formatBrokerConnections = (
+  connections?: BrokerConnectionSummary | null,
+): string | null => {
+  if (!connections) {
+    return null;
+  }
+  const totalClients = connections.totalClients ?? 0;
+  const reachableReplicas = connections.reachableReplicas ?? 0;
+  const desiredReplicas = connections.desiredReplicas ?? 0;
+  const isPartial = Boolean(connections.partial) || reachableReplicas < desiredReplicas;
+  if (isPartial) {
+    if (reachableReplicas === 0) {
+      return 'Unavailable';
+    }
+    return `${totalClients} (partial: ${reachableReplicas}/${desiredReplicas} replicas)`;
+  }
+  return String(totalClients);
+};
+
+const KubernetesMetadataFormatter = ({
+  meshsyncControllerState,
+  connection,
+  metadata,
+  connectionMetadataState,
+}: {
+  meshsyncControllerState: unknown;
+  connection: ConnectionDetails;
+  metadata: Record<string, any>;
+  connectionMetadataState?: ConnectionMetadataMap;
+}) => {
   const pingKubernetes = useKubernetesHook();
   const { ping: pingMesheryOperator } = useMesheryOperator();
   const { ping: pingMeshSync } = useMeshsSyncController();
@@ -213,6 +261,14 @@ const KubernetesMetadataFormatter = ({ meshsyncControllerState, connection, meta
     metadata?.meshsyncDeploymentMode ?? metadata?.meshsync_deployment_mode;
   const isEmbeddedMode = meshsyncDeploymentMode === MESHSYNC_DEPLOYMENT_TYPE.EMBEDDED;
 
+  const { data: brokerStatus } = useGetBrokerStatusQuery(connection.id || '', {
+    skip: !connection.id || isEmbeddedMode,
+    pollingInterval: 30000,
+  });
+  const brokerConnectionsLabel = formatBrokerConnections(
+    (brokerStatus as { connections?: BrokerConnectionSummary } | undefined)?.connections,
+  );
+
   return (
     <Grid2 container spacing={1} sx={{ textTransform: 'none' }} size="grow">
       <Grid2 size={{ xs: 12, md: 6 }}>
@@ -225,7 +281,11 @@ const KubernetesMetadataFormatter = ({ meshsyncControllerState, connection, meta
                     tooltip={`Server: ${metadata.server}`}
                     title={metadata.name}
                     status={connection.status}
-                    iconSrc={'/static/img/integrations/kubernetes.svg'}
+                    iconSrc={getConnectionIconSrc(
+                      connection?.kind || CoreConnectionKinds.kubernetes,
+                      connectionMetadataState,
+                      connection?.kindLogo,
+                    )}
                     handlePing={handleKubernetesClick}
                   />
                 </ListItem>
@@ -298,7 +358,7 @@ const KubernetesMetadataFormatter = ({ meshsyncControllerState, connection, meta
                       iconSrc="/static/img/integrations/meshery-operator.svg"
                       width="9rem"
                     />
-                    {controllerHasLogs(operatorState) && (
+                    {connection.id && controllerHasLogs(operatorState) && (
                       <ControllerLogsButton connectionId={connection.id} controller="operator" />
                     )}
                   </ListItem>
@@ -318,7 +378,7 @@ const KubernetesMetadataFormatter = ({ meshsyncControllerState, connection, meta
                           iconSrc="/static/img/extensions/meshsync.svg"
                           width="9rem"
                         />
-                        {controllerHasLogs(meshSyncState) && (
+                        {connection.id && controllerHasLogs(meshSyncState) && (
                           <ControllerLogsButton
                             connectionId={connection.id}
                             controller="meshsync"
@@ -338,7 +398,7 @@ const KubernetesMetadataFormatter = ({ meshsyncControllerState, connection, meta
                           iconSrc="/static/img/integrations/nats-icon-color.svg"
                           width="9rem"
                         />
-                        {controllerHasLogs(natsState) && (
+                        {connection.id && controllerHasLogs(natsState) && (
                           <ControllerLogsButton connectionId={connection.id} controller="broker" />
                         )}
                       </ListItem>
@@ -388,6 +448,14 @@ const KubernetesMetadataFormatter = ({ meshsyncControllerState, connection, meta
                     <ListItem>
                       <StyledListItemText primary="Broker Version" secondary={natsVersion} />
                     </ListItem>
+                    {brokerConnectionsLabel !== null && (
+                      <ListItem>
+                        <StyledListItemText
+                          primary="Broker Clients"
+                          secondary={brokerConnectionsLabel}
+                        />
+                      </ListItem>
+                    )}
                   </List>
                 </Grid2>
               </>
@@ -544,9 +612,13 @@ export const MeshSyncDataFormatter = ({ metadata }) => {
   );
 };
 
-const FormatConnectionMetadata = (props) => {
+const FormatConnectionMetadata = (props: {
+  connection: ConnectionDetails;
+  meshsyncControllerState?: unknown;
+  connectionMetadataState?: ConnectionMetadataMap;
+}) => {
   const theme = useTheme();
-  const { connection, meshsyncControllerState } = props;
+  const { connection, meshsyncControllerState, connectionMetadataState } = props;
   let formatter;
 
   switch (connection.kind) {
@@ -555,7 +627,8 @@ const FormatConnectionMetadata = (props) => {
         <KubernetesMetadataFormatter
           meshsyncControllerState={meshsyncControllerState}
           connection={connection}
-          metadata={connection.metadata}
+          metadata={connection.metadata || {}}
+          connectionMetadataState={connectionMetadataState}
         />
       );
       break;

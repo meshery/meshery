@@ -21,13 +21,14 @@ import MultiSelectWrapper from '../general/multi-select-wrapper';
 
 import { Keys } from '@meshery/schemas/permissions';
 import { CustomTextTooltip } from '../meshery-mesh-interface/PatternService/CustomTextTooltip';
-import { getFallbackImageBasedOnKind, normalizeStaticImagePath } from '@/utils/fallback';
+import { getConnectionIconSrc, type ConnectionMetadataMap } from '@/utils/fallback';
 import type { ConnectionTransitionMap } from './ConnectionTable.constants';
 import type { EnvironmentOption, RowData } from './ConnectionTable.types';
 
 /** Shared header info button for column tooltips (environments, status, timestamps). */
-const ColumnInfoIcon = () => (
+const ColumnInfoIcon = ({ label }: { label: string }) => (
   <IconButton
+    aria-label={`Learn more about ${label}`}
     disableRipple={true}
     disableFocusRipple={true}
     onClick={(event) => {
@@ -103,6 +104,7 @@ type UseConnectionColumnsArgs = {
   // Per-kind connection state machine, keyed by connection kind. Sourced from
   // the connection definitions' `transitionMap` (see `_app.tsx`).
   transitionMapByKind: Record<string, ConnectionTransitionMap | undefined> | null;
+  connectionMetadataState?: ConnectionMetadataMap;
 };
 
 export const useConnectionColumns = ({
@@ -120,10 +122,13 @@ export const useConnectionColumns = ({
   pingPrometheus,
   pingMeshery,
   transitionMapByKind,
+  connectionMetadataState,
 }: UseConnectionColumnsArgs) => {
   const canAssignConnectionsToEnv = useHasPermission(
     Keys.WorkspaceManagementAssignConnectionsToEnvironment,
   );
+  const canCreateEnvironment = useHasPermission(Keys.WorkspaceManagementCreateEnvironment);
+  const canCreateAndAssignEnvironment = canAssignConnectionsToEnv && canCreateEnvironment;
   const canChangeConnectionState = useHasPermission(Keys.LifecycleManagementChangeConnectionState);
 
   return useMemo(() => {
@@ -172,7 +177,7 @@ export const useConnectionColumns = ({
                 columnData={column}
                 columnMeta={columnMeta}
                 onSort={() => sortColumn(index)}
-                icon={<ColumnInfoIcon />}
+                icon={<ColumnInfoIcon label={column.label} />}
                 tooltip={`The name of the connection, taken from the discovered infrastructure — for example the Kubernetes context name. Hover the name to see the server it points to. [Learn more](${url})`}
               />
             );
@@ -185,9 +190,10 @@ export const useConnectionColumns = ({
             const name = getColumnValue(tableMeta.rowData, 'metadata.name', nextColumns);
             const kind = getColumnValue(tableMeta.rowData, 'kind', nextColumns);
             const connectionId = getColumnValue(tableMeta.rowData, 'id', nextColumns);
-            const iconSrc = normalizeStaticImagePath(
-              getColumnValue(tableMeta.rowData, 'kindLogo', nextColumns) ||
-                getFallbackImageBasedOnKind(kind),
+            const iconSrc = getConnectionIconSrc(
+              kind,
+              connectionMetadataState,
+              getColumnValue(tableMeta.rowData, 'kindLogo', nextColumns),
             );
 
             // Only attach handlePing for kinds that support a chip ping. An
@@ -234,6 +240,7 @@ export const useConnectionColumns = ({
                   >
                     <div style={{ display: 'inline-block' }}>
                       <IconButton
+                        aria-label="Learn more about Kubernetes connection status"
                         color="default"
                         onClick={(event) => {
                           event.stopPropagation();
@@ -260,7 +267,7 @@ export const useConnectionColumns = ({
             return (
               <DefaultTableCell
                 columnData={column}
-                icon={<ColumnInfoIcon />}
+                icon={<ColumnInfoIcon label={column.label} />}
                 tooltip={`Meshery Environments allow you to logically group related Connections and their associated Credentials. [Learn more](${envUrl})`}
               />
             );
@@ -274,6 +281,10 @@ export const useConnectionColumns = ({
                   label: String(environment.name).trim(),
                   value: environment.id,
                 })) || [];
+            const connectionId = getColumnValue(tableMeta.rowData, 'id', nextColumns);
+            const environmentHintId = canCreateAndAssignEnvironment
+              ? `connection-environments-hint-${connectionId ?? tableMeta.rowIndex ?? 'row'}`
+              : undefined;
 
             return (
               isEnvironmentsSuccess && (
@@ -288,23 +299,45 @@ export const useConnectionColumns = ({
                   }}
                 >
                   <Box sx={{ width: '100%' }}>
+                    {canCreateAndAssignEnvironment && (
+                      <Box
+                        id={environmentHintId}
+                        component="span"
+                        sx={{
+                          display: 'block',
+                          mb: 0.5,
+                          typography: 'caption',
+                          color: 'text.secondary',
+                        }}
+                      >
+                        Type a name to create and assign an environment
+                      </Box>
+                    )}
                     <MultiSelectWrapper
                       updating={updatingConnection.current}
                       disabled={!canAssignConnectionsToEnv}
-                      onChange={(selected, unselected) =>
-                        handleEnvironmentSelect(
-                          getColumnValue(tableMeta.rowData, 'id', nextColumns),
+                      aria-describedby={environmentHintId}
+                      onChange={(selected, unselected) => {
+                        if (!canAssignConnectionsToEnv) return;
+                        return handleEnvironmentSelect(
+                          connectionId,
                           getColumnValue(tableMeta.rowData, 'name', nextColumns),
                           cleanedEnvs,
-                          selected,
+                          selected.filter(
+                            (environment) =>
+                              canCreateAndAssignEnvironment || !environment.__isNew__,
+                          ),
                           unselected,
-                        )
-                      }
+                        );
+                      }}
                       options={environmentOptions}
                       value={cleanedEnvs}
-                      placeholder="Select or create..."
+                      placeholder={
+                        canCreateAndAssignEnvironment ? 'Select or create...' : 'Select...'
+                      }
+                      isValidNewOption={canCreateAndAssignEnvironment ? undefined : () => false}
                       noOptionsMessage={({ inputValue }) =>
-                        inputValue?.trim()
+                        canCreateAndAssignEnvironment && inputValue?.trim()
                           ? 'No matching environments. Type to create a new one.'
                           : null
                       }
@@ -331,7 +364,7 @@ export const useConnectionColumns = ({
                 columnData={column}
                 columnMeta={columnMeta}
                 onSort={() => sortColumn(index)}
-                icon={<ColumnInfoIcon />}
+                icon={<ColumnInfoIcon label={column.label} />}
                 tooltip={`The kind of infrastructure this connection points to — for example kubernetes, prometheus, grafana, or github. Kind determines which actions and lifecycle states are available. [Learn more](${url})`}
               />
             );
@@ -351,7 +384,7 @@ export const useConnectionColumns = ({
                 columnData={column}
                 columnMeta={columnMeta}
                 onSort={() => sortColumn(index)}
-                icon={<ColumnInfoIcon />}
+                icon={<ColumnInfoIcon label={column.label} />}
                 tooltip={`The broad classification of the connection: platform, telemetry, or collaboration. [Learn more](${url})`}
               />
             );
@@ -375,7 +408,7 @@ export const useConnectionColumns = ({
                 columnData={column}
                 columnMeta={columnMeta}
                 onSort={() => sortColumn(index)}
-                icon={<ColumnInfoIcon />}
+                icon={<ColumnInfoIcon label={column.label} />}
                 tooltip={`A finer classification within the category — for example cloud, identity, metrics, chat, git, or orchestration. [Learn more](${url})`}
               />
             );
@@ -396,7 +429,7 @@ export const useConnectionColumns = ({
                 columnData={column}
                 columnMeta={columnMeta}
                 onSort={() => sortColumn(index)}
-                icon={<ColumnInfoIcon />}
+                icon={<ColumnInfoIcon label={column.label} />}
                 tooltip="When this connection was last modified in Meshery, such as a status or metadata change. Values show relative time (for example, 2 hours ago). Hover the value for the full local date and time."
               />
             );
@@ -418,7 +451,7 @@ export const useConnectionColumns = ({
                 columnData={column}
                 columnMeta={columnMeta}
                 onSort={() => sortColumn(index)}
-                icon={<ColumnInfoIcon />}
+                icon={<ColumnInfoIcon label={column.label} />}
                 tooltip="When Meshery first recorded this connection through discovery or registration. This timestamp is set at creation and is not updated on later MeshSync events. Values show relative time (for example, 2 hours ago). Hover the value for the full local date and time."
               />
             );
@@ -440,7 +473,7 @@ export const useConnectionColumns = ({
                 columnData={column}
                 columnMeta={columnMeta}
                 onSort={() => sortColumn(index)}
-                icon={<ColumnInfoIcon />}
+                icon={<ColumnInfoIcon label={column.label} />}
                 tooltip={`Meshery's unique identifier (UUID) for this connection. Use it to reference the connection from the API or mesheryctl; click the value to copy it. [Learn more](${url})`}
               />
             );
@@ -464,7 +497,7 @@ export const useConnectionColumns = ({
                 columnData={column}
                 columnMeta={columnMeta}
                 onSort={() => sortColumn(index)}
-                icon={<ColumnInfoIcon />}
+                icon={<ColumnInfoIcon label={column.label} />}
                 tooltip={`Every connection can be in one of the states at any given point of time. Eg: Connected, Registered, Discovered, etc. It allow users more control over whether the discovered infrastructure is to be managed or not (registered for use or not). [Learn more](${url})`}
               />
             );
@@ -552,6 +585,7 @@ export const useConnectionColumns = ({
     return nextColumns;
   }, [
     canAssignConnectionsToEnv,
+    canCreateAndAssignEnvironment,
     canChangeConnectionState,
     envUrl,
     environmentOptions,
@@ -565,6 +599,7 @@ export const useConnectionColumns = ({
     pingPrometheus,
     pingMeshery,
     transitionMapByKind,
+    connectionMetadataState,
     updatingConnection,
     url,
   ]);

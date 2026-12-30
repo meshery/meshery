@@ -9,6 +9,7 @@ import {
 } from '@meshery/schemas/mesheryApi';
 import { useCallback, useMemo } from 'react';
 import { api, mesheryApiPath } from './index';
+import { appendInvalidatesTags } from './utils';
 
 // These must match the tag types declared on the shared `mesheryApi`
 // (see @meshery/schemas/mesheryApi) — the connections list query
@@ -163,9 +164,9 @@ const wrapConnectionIdLazyQuery = (endpoint: {
 // list refetch so the new MeshSync mode is reflected immediately.
 const connectionActionsApi = api.enhanceEndpoints({
   endpoints: {
-    performConnectionAction: {
-      invalidatesTags: [TAGS.CONNECTIONS],
-    },
+    performConnectionAction: appendInvalidatesTags('performConnectionAction', {
+      type: TAGS.CONNECTIONS,
+    }),
   },
 });
 export const { usePerformConnectionActionMutation } = connectionActionsApi;
@@ -187,6 +188,12 @@ export const useLazyPingKubernetesQuery = wrapConnectionIdLazyQuery(
 // connection detail view. Skips when no connectionId is available.
 export const useGetControllerDiagnosticsQuery = (connectionId, options = {}) =>
   useSchemasGetControllerDiagnosticsQuery({ connectionId }, { skip: !connectionId, ...options });
+
+export const useGetBrokerStatusQuery = (connectionId: string, options = {}) =>
+  mesheryApi.endpoints.getBrokerControllerStatus.useQuery(
+    { connectionId },
+    { skip: !connectionId, ...options },
+  );
 
 export const useGetConnectionsQuery = (queryArg, options) =>
   useSchemasGetConnectionsQuery(

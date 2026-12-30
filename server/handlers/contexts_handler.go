@@ -38,10 +38,7 @@ func (h *Handler) GetAllContexts(w http.ResponseWriter, req *http.Request, _ *mo
 		return
 	}
 
-	if provider == nil {
-		err := ErrGetK8sContexts(fmt.Errorf("provider not initialized"))
-		h.log.Error(err)
-		writeMeshkitError(w, err, http.StatusInternalServerError)
+	if !h.requireProvider(w, provider) {
 		return
 	}
 
@@ -99,12 +96,7 @@ func (h *Handler) GetContext(w http.ResponseWriter, req *http.Request, _ *models
 		return
 	}
 
-	if provider == nil {
-		err := ErrGetK8sContexts(fmt.Errorf("provider not initialized"))
-		if h.log != nil {
-			h.log.Error(err)
-		}
-		writeMeshkitError(w, err, http.StatusInternalServerError)
+	if !h.requireProvider(w, provider) {
 		return
 	}
 
@@ -177,12 +169,7 @@ func (h *Handler) DeleteContext(w http.ResponseWriter, req *http.Request, _ *mod
 		return
 	}
 
-	if provider == nil {
-		err := ErrGetK8sContexts(fmt.Errorf("provider not initialized"))
-		if h.log != nil {
-			h.log.Error(err)
-		}
-		writeMeshkitError(w, err, http.StatusInternalServerError)
+	if !h.requireProvider(w, provider) {
 		return
 	}
 
@@ -313,8 +300,9 @@ func (h *Handler) DeleteContext(w http.ResponseWriter, req *http.Request, _ *mod
 	w.WriteHeader(http.StatusOK)
 }
 
-// loadContextsForDeletion obtains an unfiltered snapshot before the delete
-// transition, so cluster data is retained while any other context refers to it.
+// loadContextsForDeletion obtains an unfiltered, metadata-only snapshot before
+// the delete transition, so credential validation cannot hide a context while
+// cluster data is retained for any other context that refers to it.
 func loadContextsForDeletion(provider interface {
 	GetK8sContexts(token, page, pageSize, search, order, status string, withCredentials bool) ([]byte, error)
 }, token string) ([]*models.K8sContext, error) {
@@ -323,7 +311,7 @@ func loadContextsForDeletion(provider interface {
 	var expectedTotal int
 	seen := make(map[string]struct{})
 	for page := 0; ; page++ {
-		data, err := provider.GetK8sContexts(token, strconv.Itoa(page), strconv.Itoa(pageSize), "", "", "", true)
+		data, err := provider.GetK8sContexts(token, strconv.Itoa(page), strconv.Itoa(pageSize), "", "", "", false)
 		if err != nil {
 			return nil, err
 		}

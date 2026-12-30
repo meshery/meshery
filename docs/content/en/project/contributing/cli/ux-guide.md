@@ -18,7 +18,7 @@ Consistency is key when designing intuitive interfaces. Although `mesheryctl per
 **2. Intuitive user experiences feel natural to users.**
 
 - _When being designed, each of Meshery's user experiences should be examined first from the user's perspective. Design user experiences that are familiar._
-Command structure and command behavior should be designed in such a way that they are intuitive. Users should ideally be able to understand what a command is used for without having to extensively go through the documentation. For example, `mesheryctl design apply -f <design name>` requires no further clarification as it is evident that the command will apply the design specified.
+Command structure and command behavior should be designed in such a way that they are intuitive. Users should ideally be able to understand what a command is used for without having to extensively go through the documentation. For example, `mesheryctl design apply <design-name>` requires no further clarification as it is evident that the command will apply the design specified.
 
 Part of delivering a great user experience is providing intuitive interfaces. In the case of `mesheryctl` takes inspiration from and delivers similar user experiences as popular CLIs do in this ecosystem, like `kubectl` and `docker`. Here is relevant `kubectl` information to reference - [Kubectl SIG CLI Community Meeting Minutes](https://docs.google.com/document/u/2/d/1r0YElcXt6G5mOWxwZiXgGu_X6he3F--wKwg-9UBc29I/edit#), [contributing to kubectl](https://github.com/kubernetes/community/blob/master/sig-cli/CONTRIBUTING.md).
 
@@ -44,9 +44,9 @@ For example, `mesheryctl system context create <context name>` assumes a default
 
 ### User Experience: GUI vs CLI
 
-Ideally, all functionally provided in Meshery UI should be available to users via CLI (in `mesheryctl`). Meshery strives for parity of functionality between it's two clients. For example, viewing a performance profile in the GUI and with `mesheryctl perf profile <profile-name> --view` in the CLI should show the same data.
+Ideally, all functionality provided in Meshery UI should be available to users via CLI (in `mesheryctl`). Meshery strives for parity of functionality between its two clients. For example, viewing a performance profile in the GUI and with `mesheryctl perf profile <profile-name> --view` in the CLI should show the same data.
 
-Command line interfaces offer less context to the user, which makes them inherently less intuitive compared to graphical user interfaces. Both of these user interfaces, however, are the same in that they are both clients of Meshery Server. Both clients _are_ a user experience and as such, to be attended to in this way. The following considerations should be accounted for when designing `mesheryctl` experiences:
+Command line interfaces offer less context to the user, which makes them inherently less intuitive compared to graphical user interfaces. Both of these user interfaces, however, are the same in that they are both clients of Meshery Server. Both clients _are_ a user experience and as such, should be attended to in the same way. The following considerations should be accounted for when designing `mesheryctl` experiences:
 
 - Provide only relevant output. Use "debug" logs that can be accessed with `--verbose` flag wherever needed.
 - Add headers to output to give context to the user.
@@ -100,6 +100,42 @@ When designing for the command line interface, ask and consider the following qu
 
 - How can you make the GUI and the CLI outputs similar?
 - What should be outputted normally and what falls into debug logs?
+
+#### Reuse the shared helpers for paginated lists
+
+The paths below are relative to `mesheryctl/internal/cli/`. Use `root/model/list.go`
+and `root/components/list.go` as examples of commands that share validation and
+pagination while building different table rows.
+
+1. Bind the Cobra flags to a struct. For example, the model list binds `--page`
+   and `--pagesize` to integers with defaults of 1 and 10. Both fields use
+   `validate:"gte=1"`. Use the flag spelling in the field's `json` tag so the
+   validation error identifies the flag the user typed.
+2. Check positional arguments in `Args`. In `PreRunE`, return the error from
+   `mesheryctlflags.ValidateCmdFlags(cmd, &flags)` directly. The root command's
+   `PersistentPreRunE` calls `InitValidators` from `pkg/flags`. Tests that invoke
+   the subcommand in isolation also need that validator in the command context.
+3. In `RunE`, pass a `display.DisplayDataAsync` value and a row builder to
+   `display.ListAsyncPagination` from `pkg/display`. Populate `UrlPath`,
+   `DataType`, `Header`, `Page`, and `PageSize`. In `model list`, set
+   `DisplayCountOnly` from the `--count` flag. The builder receives the fetched page data
+   and returns the rows for the current page along with the total count across all
+   pages. Returning the page length as the total can stop pagination after the
+   first page.
+
+Keep `Page` one-based. The helper converts it to a zero-based API request.
+Set `IsPage` from `cmd.Flags().Changed("page")` so an explicit `--page 1` is
+distinct from the default.
+
+| Invocation | Expected behavior with multiple pages |
+| --- | --- |
+| `mesheryctl model list` | Offer more pages in an interactive terminal. In a pipeline, print the first page without waiting for a keypress. |
+| `mesheryctl model list --page 1` | Print only the first page, even in an interactive terminal. |
+| `mesheryctl model list --count` | Print the total count without a table. |
+| `mesheryctl model list --pagesize 0` | Reject the flag before fetching data. |
+
+For examples of command tests, see `root/model/list_test.go`. The shared pagination
+tests live in `pkg/display/pagination_test.go` and `pkg/display/noninteractive_test.go`.
 
 ### How you explain your command
 

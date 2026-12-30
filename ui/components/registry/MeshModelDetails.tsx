@@ -22,6 +22,7 @@ import {
 import _ from 'lodash';
 import { JustifyAndAlignCenter } from './MeshModel.style';
 import { reactJsonTheme } from './helper';
+import { useNotificationHandlers } from '@/utils/hooks/useNotification';
 import { Accordion, AccordionDetails, AccordionSummary, styled } from '@sistent/sistent';
 import dynamic from 'next/dynamic';
 
@@ -462,13 +463,21 @@ const Description = ({ description }: { description?: string }) => {
   );
 };
 
-const TitleWithImg = ({ displayName, iconSrc }: { displayName?: string; iconSrc?: string }) => {
+export const TitleWithImg = ({
+  displayName,
+  iconSrc,
+}: {
+  displayName?: string;
+  iconSrc?: string;
+}) => {
   const normalizedIconSrc = normalizeStaticImagePath(iconSrc);
   return (
     <div style={{ display: 'flex', alignItems: 'center' }}>
       {normalizedIconSrc && (
+        // Decorative: the display name is right beside it.
         <img
           src={normalizedIconSrc}
+          alt=""
           height="32px"
           width="32px"
           style={{ objectFit: 'contain', marginRight: '0.6rem' }}
@@ -482,6 +491,7 @@ const TitleWithImg = ({ displayName, iconSrc }: { displayName?: string; iconSrc?
 const StatusChip = ({ entityData, entityType }: { entityData: any; entityType: string }) => {
   const nextStatus = Object.values(REGISTRY_ITEM_STATES);
   const [updateEntityStatus] = useUpdateEntityStatusMutation();
+  const { notifyApiError } = useNotificationHandlers();
   const { data: modelData, isSuccess } = useGetMeshModelsQuery({
     params: {
       id: entityData.model.id,
@@ -490,8 +500,8 @@ const StatusChip = ({ entityData, entityType }: { entityData: any; entityType: s
   });
 
   const data = modelData?.models?.find((model) => model.id === entityData.id);
-  const handleStatusChange = (e) => {
-    updateEntityStatus({
+  const handleStatusChange = async (e) => {
+    const { error } = await updateEntityStatus({
       entityType: _.toLower(entityType),
       body: {
         id: data?.id || entityData.id,
@@ -499,6 +509,9 @@ const StatusChip = ({ entityData, entityType }: { entityData: any; entityType: s
         displayname: entityData.displayName,
       },
     });
+    if (error) {
+      notifyApiError(error, 'Failed to update the status');
+    }
   };
 
   // const icons = {

@@ -30,7 +30,7 @@ Use this guide to measure the latency and throughput of a service with Meshery. 
     - **Profile Name**: leave it empty and Meshery generates one.
     - **Technology**: the infrastructure the service runs on, if any.
     - **URL to test**: the endpoint to send load to.
-    - **Concurrent requests**, **Queries per second**, and **Duration**: the shape of the load. Duration defaults to 30 seconds. Leave queries per second empty to send as many as possible.
+    - **Concurrent requests**, **Queries per second**, and **Duration**: the shape of the load. Duration defaults to 30 seconds. **Run Test** and **Save Profile** need a whole number above zero followed by one unit, `h`, `m` or `s` in either case, such as `90s`, `5m` or `2h`. Other values, including `1.5m` and `1h30m`, are refused and the form stays open with the field marked. Leave queries per second empty to send as many as possible.
     - **Advanced Options** (optional): request headers, cookies, body, and content type as JSON, additional load generator options, and a CA certificate for HTTPS endpoints.
     - **Load generator**: Meshery UI runs tests with fortio.
 
@@ -40,7 +40,7 @@ Use this guide to measure the latency and throughput of a service with Meshery. 
 
     <a href="images/running-tests-spinner.png"><img alt="Running a performance test" src="images/running-tests-spinner.png" /></a>
 
-5. When the test finishes, click **Results** to see the latency histogram and percentiles.
+5. When the test finishes, Meshery opens its results. If multiple tests finish while results are open, Meshery shows each completed run in turn after you dismiss the current results. The chart shows the latency histogram and percentiles.
 
     <a href="images/result-chart.png"><img alt="Performance test results" src="images/result-chart.png" /></a>
 
@@ -48,7 +48,7 @@ To run a saved profile again, click the run icon on the profile in **Performance
 
 ### Compare results
 
-Open a profile's results, select two or more runs, and click **Compare selected**. Compare runs with similar settings, for example the same service before and after a configuration change. See [Interpreting Performance Test Results]({{< ref "guides/performance-management/interpreting-performance-test-results/index.md" >}}).
+See how to [compare results across runs]({{< ref "guides/performance-management/interpreting-performance-test-results/index.md#compare-results" >}}).
 
 <a href="images/comparison-table.png"><img alt="Selecting test results to compare" src="images/comparison-table.png" /></a>
 
@@ -56,14 +56,16 @@ Open a profile's results, select two or more runs, and click **Compare selected*
 
 ## Run a test from mesheryctl
 
-`mesheryctl perf apply` takes a profile name. If the profile exists, Meshery runs it. If it doesn't, Meshery creates it from your flags, and `--url` is required:
+`mesheryctl perf apply` takes a profile name. If the profile exists, Meshery runs it. If it doesn't, Meshery creates it from your flags, and `--url` is required unless a [test configuration file](#use-a-test-configuration-file) sets the URL:
 
 ```bash
 mesheryctl perf apply "istio soak test" --url http://localhost:2323/productpage \
   --concurrent-requests 2 --qps 10 --duration 15s --mesh istio
 ```
 
-Override any setting of an existing profile with the same flags. Pass extra fortio options with `--options` as a JSON string or a file, a request body with `--body`, and a CA certificate with `--cert-path`.
+For an existing profile, flags override saved settings for the current run only. Supplying `--header` replaces all saved headers, and supplying `--cookie` replaces all saved cookies. Repeat each flag for every entry you want to send. Omit either flag to keep its saved set.
+
+Pass extra fortio options with `--options` as a JSON string or a file, a request body with `--body`, its media type with `--content-type`, and a CA certificate with `--cert-path`.
 
 ### Use a test configuration file
 

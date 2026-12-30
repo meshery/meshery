@@ -5,6 +5,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -269,6 +270,222 @@ func TestK8sHealthzHandler_ExtensionInfo(t *testing.T) {
 	}
 
 	t.Logf("Extension check response (verbose): %s", body)
+}
+
+func TestK8sHealthzHandler_GraphQLExtensionWithoutNavigator(t *testing.T) {
+	log, err := logger.New("test", logger.Options{})
+	if err != nil {
+		t.Fatalf("Failed to create test logger: %v", err)
+	}
+
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+
+	packageLocation := filepath.Join(home, ".meshery", "provider", "graphql-only-provider", "1.0.0")
+	extensionFile := filepath.Join(packageLocation, "graphql", "plugin.so")
+	if err := os.MkdirAll(filepath.Dir(extensionFile), 0755); err != nil {
+		t.Fatalf("Failed to create extension directory: %v", err)
+	}
+	if err := os.WriteFile(extensionFile, []byte("dummy"), 0644); err != nil {
+		t.Fatalf("Failed to create extension file: %v", err)
+	}
+
+	newGraphQLOnlyHandler := func(graphqlPaths ...string) *Handler {
+		graphqlExtensions := make(models.GraphQLExtensions, 0, len(graphqlPaths))
+		for _, graphqlPath := range graphqlPaths {
+			graphqlExtensions = append(graphqlExtensions, models.GraphQLExtension{
+				Component: "query",
+				Path:      graphqlPath,
+				Type:      "backend",
+			})
+		}
+
+		provider := newMockProvider(models.ProviderProperties{
+			ProviderName:   "graphql-only-provider",
+			PackageVersion: "1.0.0",
+			Capabilities: models.Capabilities{
+				{
+					Feature:  models.SyncPrefs,
+					Endpoint: "/user/preferences",
+				},
+			},
+			Extensions: models.Extensions{
+				GraphQL: graphqlExtensions,
+			},
+		})
+
+		return &Handler{
+			config: &models.HandlerConfig{
+				Providers: map[string]models.Provider{"graphql-only": provider},
+			},
+			log: log,
+		}
+	}
+
+	t.Run("detects GraphQL plugin file", func(t *testing.T) {
+		req := httptest.NewRequest(http.MethodGet, "/healthz/ready?verbose=1", nil)
+		w := httptest.NewRecorder()
+		newGraphQLOnlyHandler("graphql/plugin.so").K8sHealthzHandler(w, req)
+
+		if w.Code != http.StatusOK {
+			t.Fatalf("status = %d, want %d; body: %s", w.Code, http.StatusOK, w.Body.String())
+		}
+		if !strings.Contains(w.Body.String(), "[i]extension extension package found") {
+			t.Errorf("GraphQL-only extension file should be detected; response: %s", w.Body.String())
+		}
+	})
+
+	t.Run("uses working directory when HOME is empty", func(t *testing.T) {
+		workingDir := t.TempDir()
+		t.Chdir(workingDir)
+		t.Setenv("HOME", "")
+		t.Setenv("USERPROFILE", "")
+		t.Setenv("HOMEDRIVE", "")
+		t.Setenv("HOMEPATH", "")
+
+		relativeExtensionFile := filepath.Join(
+			".meshery", "provider", "graphql-only-provider", "1.0.0", "graphql", "cwd-plugin.so",
+		)
+		if err := os.MkdirAll(filepath.Dir(relativeExtensionFile), 0755); err != nil {
+			t.Fatalf("Failed to create relative extension directory: %v", err)
+		}
+		if err := os.WriteFile(relativeExtensionFile, []byte("dummy"), 0644); err != nil {
+			t.Fatalf("Failed to create relative extension file: %v", err)
+		}
+
+		req := httptest.NewRequest(http.MethodGet, "/healthz/ready?verbose=1", nil)
+		w := httptest.NewRecorder()
+		newGraphQLOnlyHandler("graphql/cwd-plugin.so").K8sHealthzHandler(w, req)
+
+		if w.Code != http.StatusOK {
+			t.Fatalf("status = %d, want %d; body: %s", w.Code, http.StatusOK, w.Body.String())
+		}
+		if !strings.Contains(w.Body.String(), "[i]extension extension package found") {
+			t.Errorf("a plugin under the working directory should be detected when HOME is empty; response: %s", w.Body.String())
+		}
+
+		req = httptest.NewRequest(http.MethodGet, "/healthz/ready?verbose=1", nil)
+		w = httptest.NewRecorder()
+		newGraphQLOnlyHandler("graphql/plugin.so").K8sHealthzHandler(w, req)
+
+		if w.Code != http.StatusOK {
+			t.Fatalf("status = %d, want %d; body: %s", w.Code, http.StatusOK, w.Body.String())
+		}
+		if !strings.Contains(w.Body.String(), "[i]extension extension package not found") {
+			t.Errorf("a plugin only under the previous HOME should not be detected when HOME is empty; response: %s", w.Body.String())
+		}
+	})
+
+	t.Run("detects plugin in first GraphQL entry regardless of later entries", func(t *testing.T) {
+		req := httptest.NewRequest(http.MethodGet, "/healthz/ready?verbose=1", nil)
+		w := httptest.NewRecorder()
+		newGraphQLOnlyHandler("graphql/plugin.so", "graphql/missing.so").K8sHealthzHandler(w, req)
+
+		if w.Code != http.StatusOK {
+			t.Fatalf("status = %d, want %d; body: %s", w.Code, http.StatusOK, w.Body.String())
+		}
+		if !strings.Contains(w.Body.String(), "[i]extension extension package found") {
+			t.Errorf("an existing first-entry plugin should be detected; response: %s", w.Body.String())
+		}
+	})
+
+	t.Run("does not fall back when first GraphQL entry is a directory", func(t *testing.T) {
+		req := httptest.NewRequest(http.MethodGet, "/healthz/ready?verbose=1", nil)
+		w := httptest.NewRecorder()
+		newGraphQLOnlyHandler("graphql", "graphql/plugin.so").K8sHealthzHandler(w, req)
+
+		if w.Code != http.StatusOK {
+			t.Fatalf("status = %d, want %d; body: %s", w.Code, http.StatusOK, w.Body.String())
+		}
+		if !strings.Contains(w.Body.String(), "[i]extension extension package not found") {
+			t.Errorf("a directory in the first entry must not fall back to the second entry; response: %s", w.Body.String())
+		}
+	})
+
+	t.Run("detects first-entry symlink to regular plugin file", func(t *testing.T) {
+		symlinkPath := filepath.Join(packageLocation, "graphql", "plugin-link.so")
+		if err := os.Symlink(extensionFile, symlinkPath); err != nil {
+			t.Fatalf("Failed to create plugin symlink: %v", err)
+		}
+
+		req := httptest.NewRequest(http.MethodGet, "/healthz/ready?verbose=1", nil)
+		w := httptest.NewRecorder()
+		newGraphQLOnlyHandler("graphql/plugin-link.so").K8sHealthzHandler(w, req)
+
+		if w.Code != http.StatusOK {
+			t.Fatalf("status = %d, want %d; body: %s", w.Code, http.StatusOK, w.Body.String())
+		}
+		if !strings.Contains(w.Body.String(), "[i]extension extension package found") {
+			t.Errorf("a symlink to a regular plugin file should be detected; response: %s", w.Body.String())
+		}
+	})
+
+	t.Run("checks literal whitespace in GraphQL plugin path", func(t *testing.T) {
+		whitespacePath := filepath.Join(packageLocation, " graphql ")
+		if err := os.WriteFile(whitespacePath, []byte("dummy"), 0644); err != nil {
+			t.Fatalf("Failed to create whitespace-named plugin file: %v", err)
+		}
+
+		req := httptest.NewRequest(http.MethodGet, "/healthz/ready?verbose=1", nil)
+		w := httptest.NewRecorder()
+		newGraphQLOnlyHandler(" graphql ").K8sHealthzHandler(w, req)
+
+		if w.Code != http.StatusOK {
+			t.Fatalf("status = %d, want %d; body: %s", w.Code, http.StatusOK, w.Body.String())
+		}
+		if !strings.Contains(w.Body.String(), "[i]extension extension package found") {
+			t.Errorf("an existing literal whitespace path should be detected without trimming; response: %s", w.Body.String())
+		}
+	})
+
+	t.Run("does not detect plugin in second GraphQL entry when first is missing", func(t *testing.T) {
+		req := httptest.NewRequest(http.MethodGet, "/healthz/ready?verbose=1", nil)
+		w := httptest.NewRecorder()
+		newGraphQLOnlyHandler("graphql/missing.so", "graphql/plugin.so").K8sHealthzHandler(w, req)
+
+		if w.Code != http.StatusOK {
+			t.Fatalf("status = %d, want %d; body: %s", w.Code, http.StatusOK, w.Body.String())
+		}
+		if !strings.Contains(w.Body.String(), "[i]extension extension package not found") {
+			t.Errorf("a plugin only in the second entry should not be detected; response: %s", w.Body.String())
+		}
+	})
+
+	t.Run("does not trim whitespace around GraphQL plugin path", func(t *testing.T) {
+		req := httptest.NewRequest(http.MethodGet, "/healthz/ready?verbose=1", nil)
+		w := httptest.NewRecorder()
+		newGraphQLOnlyHandler(" graphql/plugin.so ").K8sHealthzHandler(w, req)
+
+		if w.Code != http.StatusOK {
+			t.Fatalf("status = %d, want %d; body: %s", w.Code, http.StatusOK, w.Body.String())
+		}
+		if !strings.Contains(w.Body.String(), "[i]extension extension package not found") {
+			t.Errorf("a whitespace-wrapped path should not be detected when the loader uses it verbatim; response: %s", w.Body.String())
+		}
+	})
+
+	for _, tc := range []struct {
+		name        string
+		graphqlPath string
+	}{
+		{name: "empty path", graphqlPath: ""},
+		{name: "whitespace path", graphqlPath: "   "},
+		{name: "dot directory path", graphqlPath: "."},
+		{name: "subdirectory path", graphqlPath: "graphql"},
+	} {
+		t.Run("ignores "+tc.name, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodGet, "/healthz/ready?verbose=1", nil)
+			w := httptest.NewRecorder()
+			newGraphQLOnlyHandler(tc.graphqlPath).K8sHealthzHandler(w, req)
+
+			if w.Code != http.StatusOK {
+				t.Fatalf("status = %d, want %d; body: %s", w.Code, http.StatusOK, w.Body.String())
+			}
+			if !strings.Contains(w.Body.String(), "[i]extension extension package not found") {
+				t.Errorf("invalid GraphQL path %q should not be detected; response: %s", tc.graphqlPath, w.Body.String())
+			}
+		})
+	}
 }
 
 func TestK8sHealthzHandler_NilGuards(t *testing.T) {

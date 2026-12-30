@@ -131,7 +131,6 @@ const legacyLiteralColorOffenders = [
   'components/meshery-mesh-interface/PatternService/RJSFCustomComponents/CustomBaseInput.tsx',
   'components/meshery-mesh-interface/PatternService/RJSFCustomComponents/ObjectFieldTemplate.tsx',
   'components/meshery-mesh-interface/PatternServiceForm.tsx',
-  'components/designs/patterns/MesheryPatternCard.tsx',
   'components/designs/patterns/MesheryPatternGridView.tsx',
   'components/designs/patterns/MesheryPatterns.columns.tsx',
   'components/designs/patterns/MesheryPatterns.tsx',
@@ -201,6 +200,7 @@ const legacyMaxLineSoftOffenders = [
   // lines. Excluding it from the soft cap until the lists thin out naturally.
   'eslint.config.js',
   'pages/_app.tsx',
+  'pages/extensions.tsx',
 ];
 
 // Files that currently use inline `style={{ ... }}` props. The §8.3 guardrail

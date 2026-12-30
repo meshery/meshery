@@ -69,6 +69,16 @@ mesheryctl connection list --kind [kind] --kind [kind] --status [status] --statu
 </div>
 </pre> 
 
+List only the connections whose name contains a text
+<pre class='codeblock-pre'>
+<div class='codeblock'>
+<div class='clipboardjs'>
+mesheryctl connection list --search [text]
+
+</div>
+</div>
+</pre> 
+
 Display total count of all available connections
 <pre class='codeblock-pre'>
 <div class='codeblock'>
@@ -108,7 +118,8 @@ mesheryctl connection list --output-format yaml --page 2 --pagesize 5
   -k, --kind strings           Filter connections by kind
   -o, --output-format string   Display format [table|json|yaml] (default "table")
   -p, --page int               Page number (default 1)
-      --pagesize int           Number of connections per page (default 10)
+      --pagesize int           Number of connections per page (max 100) (default 10)
+      --search string          List only the connections whose name contains this text
   -s, --status strings         Filter connections by status
 
 </div>
