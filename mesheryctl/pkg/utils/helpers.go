@@ -1850,7 +1850,14 @@ func IsValidUrl(path string) bool {
 // as a Windows drive letter, not a scheme.
 func IsRemoteURL(path string) (bool, error) {
 	u, err := url.Parse(path)
-	if err != nil || u.Scheme == "" {
+	if err != nil {
+		scheme, _, hasScheme := strings.Cut(path, ":")
+		if hasScheme && (strings.EqualFold(scheme, "http") || strings.EqualFold(scheme, "https")) {
+			return false, ErrParsingUrl(err)
+		}
+		return false, nil
+	}
+	if u.Scheme == "" {
 		return false, nil
 	}
 
