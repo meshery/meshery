@@ -37,7 +37,7 @@ alt="Meshery Logo" width="70%" /></picture></a><br /><br /></p>
   -->
 </p>
 
-<h5 align="center"><i>If you like Meshery, please <a href="https://github.com/meshery/meshery/stargazers">★</a> this repository to show your support! 🤩</i></h5>
+<h5 align="center"><i>If you like Meshery, please <a href="https://github.com/meshery/meshery">★</a> this repository to show your support! 🤩</i></h5>
 <p align="center" >
 MESHERY IS A CLOUD NATIVE COMPUTING FOUNDATION PROJECT
 </p>
@@ -229,11 +229,13 @@ See the [getting started](https://meshery.io/#getting-started) section to quickl
 | &nbsp;&nbsp;&nbsp; <img alt="" src="https://docs.meshery.io/installation/docker/images/docker.svg" width="20" height="20" style="vertical-align: middle;" /> [Docker - Docker Extension](https://docs.meshery.io/installation/docker/docker-extension)        |     ✔️      |
 | <img alt="" src="https://docs.meshery.io/installation/kubernetes/images/kubernetes.svg" width="20" height="20" style="vertical-align: middle;" /> [Kubernetes](https://docs.meshery.io/installation/kubernetes)                                               |     ✔️      |
 | &nbsp;&nbsp;&nbsp; <img alt="" src="https://docs.meshery.io/installation/kubernetes/aks/images/aks.svg" width="20" height="20" style="vertical-align: middle;" /> [Kubernetes - AKS](https://docs.meshery.io/installation/kubernetes/aks)                     |     ✔️      |
+| &nbsp;&nbsp;&nbsp; <img alt="" src="https://docs.meshery.io/installation/kubernetes/digitalocean/images/digitalocean.svg" width="20" height="20" style="vertical-align: middle;" /> [Kubernetes - DigitalOcean](https://docs.meshery.io/installation/kubernetes/digitalocean/#option-2-digitalocean-kubernetes-in-cluster) |     ✔️      |
 | &nbsp;&nbsp;&nbsp; <img alt="" src="https://docs.meshery.io/installation/docker/images/docker.svg" width="20" height="20" style="vertical-align: middle;" /> [Kubernetes - Docker Desktop](https://docs.meshery.io/installation/kubernetes)                 |     ✔️      |
 | &nbsp;&nbsp;&nbsp; <img alt="" src="https://docs.meshery.io/installation/kubernetes/eks/images/eks.png" width="20" height="20" style="vertical-align: middle;" /> [Kubernetes - EKS](https://docs.meshery.io/installation/kubernetes/eks)                     |     ✔️      |
 | &nbsp;&nbsp;&nbsp; <img alt="" src="https://docs.meshery.io/installation/kubernetes/gke/images/gke.png" width="20" height="20" style="vertical-align: middle;" /> [Kubernetes - GKE](https://docs.meshery.io/installation/kubernetes/gke)                     |     ✔️      |
 | &nbsp;&nbsp;&nbsp; <img alt="" src="https://docs.meshery.io/installation/kubernetes/images/helm.svg" width="20" height="20" style="vertical-align: middle;" /> [Kubernetes - Helm](https://docs.meshery.io/installation/kubernetes/helm)                      |     ✔️      |
 | &nbsp;&nbsp;&nbsp; <img alt="" src="https://docs.meshery.io/installation/kubernetes/kind/images/kind.png" width="20" height="20" style="vertical-align: middle;" /> [Kubernetes - kind](https://docs.meshery.io/installation/kubernetes/kind)                 |     ✔️      |
+| &nbsp;&nbsp;&nbsp; <img alt="" src="https://docs.meshery.io/installation/kubernetes/kubesphere/images/kubesphere.png" width="20" height="20" style="vertical-align: middle;" /> [Kubernetes - KubeSphere](https://docs.meshery.io/installation/kubernetes/kubesphere/) |     ✔️      |
 | &nbsp;&nbsp;&nbsp; <img alt="" src="https://docs.meshery.io/installation/kubernetes/minikube/images/minikube.png" width="20" height="20" style="vertical-align: middle;" /> [Kubernetes - Minikube](https://docs.meshery.io/installation/kubernetes/minikube) |     ✔️      |
 | &nbsp;&nbsp;&nbsp; <img alt="" src="https://docs.meshery.io/installation/kubernetes/images/openshift.svg" width="20" height="20" style="vertical-align: middle;" /> [Kubernetes - OpenShift](https://docs.meshery.io/installation/kubernetes)                 |     ✔️      |
 | &nbsp;&nbsp;&nbsp; <img alt="" src="https://docs.meshery.io/installation/kubernetes/images/kubernetes.svg" width="20" height="20" style="vertical-align: middle;" /> [Kubernetes - Rancher](https://docs.meshery.io/installation/kubernetes)                  |     ✔️      |
@@ -329,9 +331,9 @@ This keeps only the `meshery-core` and `kubernetes` models and the latest docs s
 ### Stargazers
 
 <p align="center">
-  <i>If you like Meshery, please <a href="../../stargazers">★</a> star this repository to show your support! 🤩</i>
+  <i>If you like Meshery, please <a href="https://github.com/meshery/meshery">★</a> star this repository to show your support! 🤩</i>
  <br />
-<a href="../../stargazers">
+<a href="https://github.com/meshery/meshery">
  <img align="center" src="https://api.star-history.com/svg?repos=meshery/meshery&type=Date" />
 </a></p>
 

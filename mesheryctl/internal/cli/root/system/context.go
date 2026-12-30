@@ -19,7 +19,6 @@ import (
 
 var (
 	configuration      *config.MesheryCtlConfig
-	tempCntxt          = "local"
 	tokenNameLocation  = map[string]string{} //maps each token name to its specified location
 	writeContextConfig = viper.WriteConfig
 )
@@ -75,6 +74,9 @@ mesheryctl system context create [context-name] --components [meshery-nsm] --pla
 	Args: func(_ *cobra.Command, args []string) error {
 		if len(args) != 1 {
 			return utils.ErrInvalidArgument(fmt.Errorf("%s\n%s", errArgMsg, contextCreateUsageMsg))
+		}
+		if strings.TrimSpace(args[0]) == "" {
+			return utils.ErrInvalidArgument(fmt.Errorf("context name cannot be blank\n%s", contextCreateUsageMsg))
 		}
 
 		return nil
@@ -158,6 +160,15 @@ mesheryctl system context delete [context name]
 			switchedCurrentContext bool
 			switchedToContext      string
 		)
+		newContext := strings.ToLower(contextDeleteFlags.Set)
+		if newContext != "" {
+			if _, exists := configuration.Contexts[newContext]; !exists {
+				return ErrSetCurrentContext(fmt.Errorf("new context wrongly set"))
+			}
+			if newContext == contextName {
+				return ErrSetCurrentContext(fmt.Errorf("choose a new context other than the context being deleted"))
+			}
+		}
 		if viper.GetString("current-context") == contextName {
 			var res bool
 			if utils.SilentFlag {
@@ -174,38 +185,35 @@ mesheryctl system context delete [context name]
 				return nil
 			}
 
-			var newContext string
-
-			if contextDeleteFlags.Set != "" {
-				_, exists := configuration.Contexts[contextDeleteFlags.Set]
-				if !exists {
-					return ErrSetCurrentContext(fmt.Errorf("new context wrongly set"))
-				}
-
-				if contextDeleteFlags.Set == contextName {
-					return ErrSetCurrentContext(fmt.Errorf("choose a new context other than the context being deleted"))
-				}
-
-				newContext = contextDeleteFlags.Set
-			} else {
+			if newContext == "" {
 				var listContexts []string
 				for context := range configuration.Contexts {
 					if context != contextName {
 						listContexts = append(listContexts, context)
 					}
 				}
+				sort.Strings(listContexts)
 
-				prompt := promptui.Select{
-					Label: "Select context",
-					Items: listContexts,
-				}
+				if utils.SilentFlag {
+					if len(listContexts) == 0 {
+						return ErrSetCurrentContext(fmt.Errorf("cannot delete the only context; create another context first"))
+					}
+					if len(listContexts) > 1 {
+						return ErrSetCurrentContext(fmt.Errorf("--set <context> is required with --yes when deleting the current context (available: %s)", strings.Join(listContexts, ", ")))
+					}
+					newContext = listContexts[0]
+				} else {
+					prompt := promptui.Select{
+						Label: "Select context",
+						Items: listContexts,
+					}
 
-				_, newContext, err = prompt.Run()
-				if err != nil {
-					return utils.ErrPromptCancelled()
+					_, newContext, err = prompt.Run()
+					if err != nil {
+						return utils.ErrPromptCancelled()
+					}
 				}
 			}
-
 			viper.Set("current-context", newContext)
 			snapshot.restoreCurrent = true
 			switchedCurrentContext = true
@@ -514,9 +522,9 @@ func init() {
 	createContextCmd.Flags().StringVarP(&contextCreateFlags.Platform, "platform", "p", "", "Platform to deploy Meshery (docker or kubernetes)")
 	createContextCmd.Flags().StringVar(&contextCreateFlags.Provider, "provider", "", "Provider to use with the Meshery server (run 'mesheryctl system provider list' to see options)")
 	deleteContextCmd.Flags().StringVarP(&contextDeleteFlags.Set, "set", "s", "", "New context to deploy Meshery")
+	// view intentionally defines its own --context flag to select the context to inspect; the inherited flag switches the active context.
 	viewContextCmd.Flags().StringVarP(&contextViewFlags.Context, "context", "c", "", "Show config for the context")
 	viewContextCmd.Flags().BoolVar(&contextViewFlags.All, "all", false, "Show configs for all of the context")
-	ContextCmd.PersistentFlags().StringVarP(&tempCntxt, "context", "c", "", "(optional) temporarily change the current context.")
 	ContextCmd.AddCommand(availableSubcommands...)
 }
 

@@ -17,6 +17,8 @@ import (
 	"time"
 
 	"github.com/meshery/meshery/mesheryctl/pkg/utils"
+	meshkiterrors "github.com/meshery/meshkit/errors"
+	meshkitutils "github.com/meshery/meshkit/utils"
 	"github.com/spf13/viper"
 	"github.com/stretchr/testify/assert"
 )
@@ -98,6 +100,164 @@ func TestKeepConnectionAlive_Failure(t *testing.T) {
 	if strings.Contains(output, "connection request success") {
 		t.Fatal("did not expect success to be logged after connection failure")
 	}
+}
+
+func TestKeepConnectionAlive_Timeout(t *testing.T) {
+	buf := utils.SetupMeshkitLoggerTesting(t, true)
+
+	const wantTimeout = 5 * time.Second
+	if keepAliveClient == nil || keepAliveClient.Timeout != wantTimeout {
+		t.Fatalf("expected default keepAliveClient timeout %v, got %v", wantTimeout, keepAliveClient)
+	}
+
+	origClient := keepAliveClient
+	keepAliveClient = &http.Client{Timeout: 100 * time.Millisecond}
+	defer func() {
+		keepAliveClient = origClient
+	}()
+
+	unblock := make(chan struct{})
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case <-unblock:
+		case <-r.Context().Done():
+		}
+	}))
+	defer func() {
+		close(unblock)
+		server.Close()
+	}()
+
+	start := time.Now()
+	keepConnectionAlive(server.URL)
+	elapsed := time.Since(start)
+
+	if elapsed > 2*time.Second {
+		t.Fatalf("expected keepConnectionAlive to time out promptly, took %v", elapsed)
+	}
+	output := buf.String()
+	if !strings.Contains(output, "connection request failed") {
+		t.Fatalf("expected timeout failure to be logged, got: %s", output)
+	}
+	if strings.Contains(output, "connection request success") {
+		t.Fatalf("did not expect success to be logged on timeout, got: %s", output)
+	}
+}
+
+type drainTrackingBody struct {
+	io.ReadCloser
+	bytesRead      *int64
+	eofReached     *bool
+	closed         *bool
+	drainedAtClose *bool
+}
+
+func (b *drainTrackingBody) Read(p []byte) (int, error) {
+	n, err := b.ReadCloser.Read(p)
+	*b.bytesRead += int64(n)
+	if errors.Is(err, io.EOF) {
+		*b.eofReached = true
+	}
+	return n, err
+}
+
+func (b *drainTrackingBody) Close() error {
+	*b.drainedAtClose = *b.eofReached
+	*b.closed = true
+	return b.ReadCloser.Close()
+}
+
+type drainTrackingTransport struct {
+	base           http.RoundTripper
+	bytesRead      *int64
+	eofReached     *bool
+	closed         *bool
+	drainedAtClose *bool
+}
+
+func (t drainTrackingTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	resp, err := t.base.RoundTrip(req)
+	if err != nil {
+		return nil, err
+	}
+	resp.Body = &drainTrackingBody{
+		ReadCloser:     resp.Body,
+		bytesRead:      t.bytesRead,
+		eofReached:     t.eofReached,
+		closed:         t.closed,
+		drainedAtClose: t.drainedAtClose,
+	}
+	return resp, nil
+}
+
+func TestKeepConnectionAlive_DrainsBody(t *testing.T) {
+	_ = utils.SetupMeshkitLoggerTesting(t, false)
+
+	t.Run("drains small body before closing", func(t *testing.T) {
+		var bytesRead int64
+		var eofReached, closed, drainedAtClose bool
+
+		origTransport := http.DefaultTransport
+		http.DefaultTransport = drainTrackingTransport{
+			base:           origTransport,
+			bytesRead:      &bytesRead,
+			eofReached:     &eofReached,
+			closed:         &closed,
+			drainedAtClose: &drainedAtClose,
+		}
+		defer func() { http.DefaultTransport = origTransport }()
+
+		payload := "meshery-dashboard-ok"
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte(payload))
+		}))
+		defer server.Close()
+
+		keepConnectionAlive(server.URL)
+
+		if !closed {
+			t.Fatal("expected response body to be closed")
+		}
+		if !drainedAtClose {
+			t.Fatal("expected response body to be drained to EOF before Close")
+		}
+		if bytesRead != int64(len(payload)) {
+			t.Fatalf("expected %d bytes drained, got %d", len(payload), bytesRead)
+		}
+	})
+
+	t.Run("caps drain on oversized body", func(t *testing.T) {
+		var bytesRead int64
+		var eofReached, closed, drainedAtClose bool
+
+		origTransport := http.DefaultTransport
+		http.DefaultTransport = drainTrackingTransport{
+			base:           origTransport,
+			bytesRead:      &bytesRead,
+			eofReached:     &eofReached,
+			closed:         &closed,
+			drainedAtClose: &drainedAtClose,
+		}
+		defer func() { http.DefaultTransport = origTransport }()
+
+		const wantMaxDrainBytes = 64 * 1024
+		oversized := strings.Repeat("x", wantMaxDrainBytes+4096)
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte(oversized))
+		}))
+		defer server.Close()
+
+		keepConnectionAlive(server.URL)
+
+		if !closed {
+			t.Fatal("expected response body to be closed")
+		}
+		if bytesRead != wantMaxDrainBytes {
+			t.Fatalf("expected drain to stop at %d bytes, got %d", wantMaxDrainBytes, bytesRead)
+		}
+	})
 }
 
 // TestOpenMesheryUI verifies that --skip-browser keeps the browser closed, and
@@ -347,4 +507,173 @@ func TestDashboardEndpointLookupContext(t *testing.T) {
 			t.Fatalf("expected updated meshconfig to contain %q, got:\n%s", wantEndpoint, string(updated))
 		}
 	})
+}
+
+func TestResolveMesheryEndpoint(t *testing.T) {
+	origTCPCheck := tcpCheck
+	t.Cleanup(func() { tcpCheck = origTCPCheck })
+
+	tests := []struct {
+		name               string
+		endpoint           *meshkitutils.Endpoint
+		restConfigHost     string
+		reachable          map[string]bool
+		wantURL            string
+		wantAttempted      []string
+		wantErr            bool
+		wantErrContains    []string
+		wantErrNotContains []string
+	}{
+		{
+			name: "internal endpoint reachable",
+			endpoint: &meshkitutils.Endpoint{
+				Internal: &meshkitutils.HostPort{Address: "10.0.0.1", Port: 9081},
+				External: &meshkitutils.HostPort{Address: "203.0.113.10", Port: 9081},
+			},
+			reachable: map[string]bool{"10.0.0.1:9081": true},
+			wantURL:   "http://10.0.0.1:9081",
+		},
+		{
+			name: "internal unreachable, external reachable",
+			endpoint: &meshkitutils.Endpoint{
+				Internal: &meshkitutils.HostPort{Address: "10.0.0.1", Port: 9081},
+				External: &meshkitutils.HostPort{Address: "203.0.113.10", Port: 9081},
+			},
+			reachable: map[string]bool{"203.0.113.10:9081": true},
+			wantURL:   "http://203.0.113.10:9081",
+		},
+		{
+			name: "internal unreachable and empty external address, restConfigHost fallback reachable",
+			endpoint: &meshkitutils.Endpoint{
+				Internal: &meshkitutils.HostPort{Address: "10.0.0.1", Port: 9081},
+				External: &meshkitutils.HostPort{Address: "", Port: 30081},
+			},
+			restConfigHost: "https://192.168.49.2:8443",
+			reachable:      map[string]bool{"192.168.49.2:30081": true},
+			wantURL:        "http://192.168.49.2:30081",
+		},
+		{
+			name: "internal and non-empty external unreachable, restConfigHost fallback reachable",
+			endpoint: &meshkitutils.Endpoint{
+				Internal: &meshkitutils.HostPort{Address: "10.0.0.1", Port: 9081},
+				External: &meshkitutils.HostPort{Address: "203.0.113.10", Port: 30081},
+			},
+			restConfigHost: "https://192.168.49.2:8443",
+			reachable:      map[string]bool{"192.168.49.2:30081": true},
+			wantAttempted:  []string{"10.0.0.1:9081", "203.0.113.10:30081", "192.168.49.2:30081"},
+			wantURL:        "http://192.168.49.2:30081",
+		},
+		{
+			name: "IPv6 internal endpoint reachable",
+			endpoint: &meshkitutils.Endpoint{
+				Internal: &meshkitutils.HostPort{Address: "::1", Port: 9081},
+			},
+			reachable: map[string]bool{"[::1]:9081": true},
+			wantURL:   "http://[::1]:9081",
+		},
+		{
+			name: "IPv6 external endpoint reachable",
+			endpoint: &meshkitutils.Endpoint{
+				Internal: &meshkitutils.HostPort{Address: "fd00::1", Port: 9081},
+				External: &meshkitutils.HostPort{Address: "2001:db8::1", Port: 9081},
+			},
+			reachable: map[string]bool{"[2001:db8::1]:9081": true},
+			wantURL:   "http://[2001:db8::1]:9081",
+		},
+		{
+			name: "IPv6 API host fallback reachable",
+			endpoint: &meshkitutils.Endpoint{
+				Internal: &meshkitutils.HostPort{Address: "fd00::1", Port: 9081},
+				External: &meshkitutils.HostPort{Address: "2001:db8::1", Port: 30081},
+			},
+			restConfigHost: "https://[::1]:6443",
+			reachable:      map[string]bool{"[::1]:30081": true},
+			wantURL:        "http://[::1]:30081",
+		},
+		{
+			name:            "endpoint is nil",
+			endpoint:        nil,
+			restConfigHost:  "https://192.168.49.2:8443",
+			reachable:       map[string]bool{},
+			wantErr:         true,
+			wantErrContains: []string{"Meshery endpoint is nil"},
+		},
+		{
+			name: "internal and external endpoints are nil",
+			endpoint: &meshkitutils.Endpoint{
+				Internal: nil,
+				External: nil,
+			},
+			restConfigHost:  "https://192.168.49.2:8443",
+			reachable:       map[string]bool{},
+			wantErr:         true,
+			wantErrContains: []string{"No internal or external endpoint is available"},
+		},
+		{
+			name: "internal unreachable and external endpoint is nil",
+			endpoint: &meshkitutils.Endpoint{
+				Internal: &meshkitutils.HostPort{Address: "10.0.0.1", Port: 9081},
+				External: nil,
+			},
+			restConfigHost:  "https://192.168.49.2:8443",
+			reachable:       map[string]bool{},
+			wantErr:         true,
+			wantErrContains: []string{"internal 10.0.0.1:9081", "no external endpoint is available"},
+		},
+		{
+			name: "internal unreachable and populated external endpoint and restConfigHost unreachable",
+			endpoint: &meshkitutils.Endpoint{
+				Internal: &meshkitutils.HostPort{Address: "10.0.0.1", Port: 9081},
+				External: &meshkitutils.HostPort{Address: "203.0.113.10", Port: 9081},
+			},
+			restConfigHost:     "https://192.168.49.2:8443",
+			reachable:          map[string]bool{},
+			wantErr:            true,
+			wantErrContains:    []string{"internal 10.0.0.1:9081", "external 203.0.113.10:9081", "API host 192.168.49.2:9081"},
+			wantErrNotContains: []string{"no external endpoint is available"},
+		},
+		{
+			name: "internal unreachable and no external endpoint available",
+			endpoint: &meshkitutils.Endpoint{
+				Internal: &meshkitutils.HostPort{Address: "10.0.0.1", Port: 9081},
+				External: &meshkitutils.HostPort{},
+			},
+			restConfigHost:  "https://192.168.49.2:8443",
+			reachable:       map[string]bool{},
+			wantErr:         true,
+			wantErrContains: []string{"internal 10.0.0.1:9081", "no external endpoint is available"},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var attempted []string
+			tcpCheck = func(addr string) bool {
+				attempted = append(attempted, addr)
+				return tt.reachable[addr]
+			}
+
+			got, err := resolveMesheryEndpoint(tt.endpoint, tt.restConfigHost)
+			if len(tt.wantAttempted) > 0 {
+				assert.Equal(t, tt.wantAttempted, attempted)
+			}
+			if tt.wantErr {
+				assert.Error(t, err)
+				assert.Equal(t, ErrMesheryEndpointUnreachableCode, meshkiterrors.GetCode(err))
+				assert.ErrorContains(t, err, "mesheryctl system dashboard --port-forward")
+				assert.Contains(t, meshkiterrors.GetRemedy(err), "mesheryctl system dashboard --port-forward")
+				assert.NotEmpty(t, meshkiterrors.GetCause(err))
+				for _, substr := range tt.wantErrContains {
+					assert.ErrorContains(t, err, substr)
+				}
+				for _, substr := range tt.wantErrNotContains {
+					assert.NotContains(t, err.Error(), substr)
+				}
+				assert.Empty(t, got)
+			} else {
+				assert.NoError(t, err)
+				assert.Equal(t, tt.wantURL, got)
+			}
+		})
+	}
 }

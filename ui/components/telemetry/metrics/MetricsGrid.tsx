@@ -1,6 +1,9 @@
 import React, { useMemo } from 'react';
 import { Box, DeleteIcon, IconButton, Tooltip, styled } from '@sistent/sistent';
-import { useQueryPrometheusRangeBatchQuery } from '@/rtk-query/telemetryPrometheus';
+import {
+  useQueryPrometheusRangeBatchQuery,
+  type PrometheusBatchResult,
+} from '@/rtk-query/telemetryPrometheus';
 import Panel from '../common/Panel';
 import { parsePromMatrix } from '../common/time';
 import { expandTimeMacros } from '../common/promql';
@@ -47,8 +50,10 @@ const Actions = styled(Box)(({ theme }) => ({
 
 /**
  * MetricsGrid lays saved Prometheus panels out on a 24-column grid and fetches
- * all of their queries in a SINGLE batched request (the backend fans out to
- * Prometheus concurrently), distributing results to presentational panels.
+ * their queries through queryPrometheusRangeBatch, which chunks requests
+ * within the backend's per-request batch limit (the backend fans each chunk
+ * out to Prometheus concurrently), distributing results to presentational
+ * panels.
  */
 const MetricsGrid: React.FC<MetricsGridProps> = ({
   connectionID,
@@ -81,8 +86,8 @@ const MetricsGrid: React.FC<MetricsGridProps> = ({
   } = useQueryPrometheusRangeBatchQuery(batchArg, { skip: panels.length === 0 });
 
   const resultsById = useMemo(() => {
-    const map = new Map<string, { response?: any; error?: string }>();
-    for (const r of (batchData as any)?.results ?? []) map.set(r.id, r);
+    const map = new Map<string, PrometheusBatchResult>();
+    for (const r of batchData?.results ?? []) map.set(r.id, r);
     return map;
   }, [batchData]);
 

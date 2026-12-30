@@ -9,13 +9,63 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const fs = require('node:fs');
 const path = require('node:path');
+const { execFileSync } = require('node:child_process');
 
 const {
   validateFiles,
   listAllChangedFiles,
   MAX_ENUMERABLE_FILES,
 } = require(path.join(__dirname, 'validate-meeting-minutes.js'));
+
+const parseWorkflow = (source) => JSON.parse(execFileSync(
+  'ruby',
+  [
+    '-ryaml',
+    '-rjson',
+    '-e',
+    'puts JSON.generate(YAML.safe_load(STDIN.read))',
+  ],
+  { input: source, encoding: 'utf8' },
+));
+
+const triggerKeys = (source) => {
+  const workflow = parseWorkflow(source);
+  // Ruby's YAML implementation parses the GitHub Actions `on` key as a
+  // boolean under YAML 1.1. Normalize that representation explicitly.
+  const normalizedTriggers = workflow.on ?? workflow.true;
+  if (Array.isArray(normalizedTriggers)) return normalizedTriggers;
+  return normalizedTriggers && typeof normalizedTriggers === 'object'
+    ? Object.keys(normalizedTriggers)
+    : [];
+};
+
+test('auto-merge workflow has no branch-dispatchable token-using trigger', () => {
+  const workflowPath = path.join(
+    __dirname,
+    '..',
+    'workflows',
+    'auto-merge-meeting-minutes.yml',
+  );
+  const keys = triggerKeys(fs.readFileSync(workflowPath, 'utf8'));
+
+  assert.ok(!keys.includes('workflow_dispatch'));
+  assert.ok(keys.includes('pull_request_target'));
+});
+
+test('trigger guard normalizes quoted keys and sequence-form triggers', () => {
+  const quoted = triggerKeys([
+    'on:',
+    '  pull_request_target: {}',
+    '  "workflow_dispatch": {}',
+  ].join('\n'));
+  assert.ok(quoted.includes('pull_request_target'));
+  assert.ok(quoted.includes('workflow_dispatch'));
+
+  const sequence = triggerKeys('on: [pull_request_target]');
+  assert.deepEqual(sequence, ['pull_request_target']);
+});
 
 const meetingFile = (i) => ({ filename: `docs/meetings/2026/week-${i}.md` });
 

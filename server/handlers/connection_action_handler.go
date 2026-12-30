@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"io"
 	"net/http"
 
 	"github.com/gofrs/uuid"
@@ -53,10 +52,8 @@ func (h *Handler) PerformConnectionAction(w http.ResponseWriter, req *http.Reque
 	}
 
 	defer func() { _ = req.Body.Close() }()
-	body, err := io.ReadAll(req.Body)
-	if err != nil {
-		h.log.Error(ErrRequestBody(err))
-		writeMeshkitError(w, ErrRequestBody(err), http.StatusBadRequest)
+	body, ok := h.readConnectionPayload(w, req)
+	if !ok {
 		return
 	}
 
@@ -69,14 +66,12 @@ func (h *Handler) PerformConnectionAction(w http.ResponseWriter, req *http.Reque
 
 	switch actionReq.Action {
 	case schemasConnection.SetMeshsyncMode:
-		if provider == nil {
-			writeJSONError(w, "provider not initialized", http.StatusInternalServerError)
+		if !h.requireProvider(w, provider) {
 			return
 		}
 		h.setMeshsyncDeploymentModeAction(w, req, connectionID, actionReq, user, provider)
 	case flushMeshsyncAction:
-		if provider == nil {
-			writeJSONError(w, "provider not initialized", http.StatusInternalServerError)
+		if !h.requireProvider(w, provider) {
 			return
 		}
 		h.flushMeshsyncAction(w, req, connectionID, user, provider)
@@ -234,6 +229,20 @@ func (h *Handler) setMeshsyncDeploymentModeAction(
 		}).Build()
 		h.persistAndPublish(provider, token, userID, event)
 		h.log.Info(description)
+
+		// Embedded MeshSync was started with the saved settings. In operator
+		// mode they still have to be written to the cluster. Settings may have
+		// been saved while the mode switch ran, so read the connection again.
+		if newMode == connections.MeshsyncDeploymentModeOperator {
+			if current, _, err := provider.GetConnectionByID(token, connectionID); err != nil {
+				h.log.Warnf("controllers config: could not re-read connection %s after the mode switch: %v", connectionID, err)
+			} else if current != nil {
+				metadata = current.Metadata
+			}
+			h.applyControllersConfigToConnection(detachedCtx, connectionID, metadata, token, userID, provider, func() *events.EventBuilder {
+				return events.NewEvent().ActedUpon(connectionID).FromOwner(userID).FromSystem(*h.SystemID).WithCategory("connection").WithAction("update")
+			})
+		}
 	}()
 
 	writeJSONMessage(w, updated, http.StatusOK)
@@ -332,12 +341,7 @@ func (h *Handler) flushMeshsyncAction(
 	var resyncErr error
 	connected, flushErr := machineCtx.WithConnectedK8sContext(func(k8sCtx models.K8sContext) error {
 		flushCallback := func() error {
-			if serverID := k8sCtx.KubernetesServerID; serverID != nil {
-				if perr := models.FlushMeshSyncResourcesForCluster(provider.GetGenericPersister(), serverID.String()); perr != nil {
-					return models.ErrFlushMeshSyncData(perr, k8sCtx.Name, k8sCtx.Server)
-				}
-			}
-			return nil
+			return flushMeshSyncForContext(provider, k8sCtx)
 		}
 		operationFlushErr, operationResyncErr := mhelpers.FlushAndResyncResources(req.Context(), machine, machineCtx, flushCallback)
 		resyncErr = operationResyncErr
@@ -407,6 +411,9 @@ func (h *Handler) reconcileMeshsyncDeploymentMode(ctx context.Context, connectio
 		return false, ErrMeshsyncReconcile(fmt.Sprintf("machine context or controllers helper is nil for connection %s", connectionID))
 	}
 
+	// A retry left from the previous mode must not write to the cluster anymore.
+	machineCtx.StopControllersConfigRetry()
+
 	ctrlHelper := machineCtx.MesheryCtrlsHelper
 	connected, err := machineCtx.WithConnectedK8sContext(func(k8sCtx models.K8sContext) error {
 		// Tear down the previous MeshSync setup and deploy it for the new mode.
@@ -415,7 +422,8 @@ func (h *Handler) reconcileMeshsyncDeploymentMode(ctx context.Context, connectio
 		// The resolved configuration is stashed first: AddCtxControllerHandlers
 		// constructs the operator controller handler with the Helm chart version
 		// it resolves to (operator.version).
-		ctrlHelper.ReconcileDeploymentMode(ctx, machineCtx.OperatorTracker, k8sCtx, merged, newMode, userID, mesheryInstanceID, provider)
+		reconcileCtx := models.WithLifecycleContext(ctx, machineCtx.LifecycleContext())
+		ctrlHelper.ReconcileDeploymentMode(reconcileCtx, machineCtx.OperatorTracker, k8sCtx, merged, newMode, userID, mesheryInstanceID, provider)
 		return nil
 	})
 	if err != nil {
@@ -427,4 +435,23 @@ func (h *Handler) reconcileMeshsyncDeploymentMode(ctx context.Context, connectio
 	}
 
 	return true, nil
+}
+
+// flushMeshSyncForContext flushes cached MeshSync resources for the given
+// Kubernetes context's cluster. Returns ErrObtainDatabaseHandler when the
+// provider has no persister, so the caller surfaces a clean error instead
+// of panicking inside a gorm call against a nil DB handle.
+func flushMeshSyncForContext(provider models.Provider, k8sCtx models.K8sContext) error {
+	serverID := k8sCtx.KubernetesServerID
+	if serverID == nil {
+		return nil
+	}
+	persister := provider.GetGenericPersister()
+	if persister == nil {
+		return fmt.Errorf("k8s context %q (server %q): %w", k8sCtx.Name, k8sCtx.Server, ErrObtainDatabaseHandler())
+	}
+	if perr := models.FlushMeshSyncResourcesForCluster(persister, serverID.String()); perr != nil {
+		return models.ErrFlushMeshSyncData(perr, k8sCtx.Name, k8sCtx.Server)
+	}
+	return nil
 }

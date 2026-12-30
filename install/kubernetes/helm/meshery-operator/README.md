@@ -1,8 +1,8 @@
 <!--
   HAND-MAINTAINED - do NOT regenerate with `make helm-operator-docs` (helm-docs).
-  values.yaml carries no `# --` description comments and there is no
-  README.md.gotmpl here, so the generator would delete the extended chart
-  description, the "CRD lifecycle" section, and every Description cell below.
+  This chart has no README.md.gotmpl, and only some values have `# --`
+  description comments. Regeneration would drop the extended chart description,
+  the "CRD lifecycle" section, and descriptions maintained only here.
   Regenerating is safe only after that migration (curated prose -> README.md.gotmpl,
   descriptions -> `# --` comments in values.yaml); until then edit by hand and keep
   the badges, Requirements and Values defaults in step with Chart.yaml/values.yaml.
@@ -42,8 +42,13 @@ The chart's `version`/`appVersion` and the CRD bundles under `crds/` and
   conversion strategy `None`, which is exact while the two schemas are
   field-identical — no webhook and no cert-manager required. When the schemas
   diverge upstream, enable `webhook.enabled` (chart-generated self-signed
-  certificate) or `webhook.certManager.enabled` (cert-manager v1) and the CRD
-  update Job patches webhook conversion onto the CRDs.
+  certificate) or additionally enable `webhook.certManager.enabled` for cert-manager.
+  During install and upgrade the chart keeps conversion local until the webhook
+  completes a conversion over trusted TLS. Rollback resets conversion before
+  restoring the release and reactivates it if the destination enables the webhook.
+  Helm uses the hooks stored in the destination revision. Before rolling back to
+  a revision predating these hooks with the webhook disabled, disable the webhook
+  through an upgrade of the current chart.
 
 ## MeshSync identity and RBAC
 
@@ -175,7 +180,7 @@ to opt out.
 | image.pullPolicy | string | `"IfNotPresent"` |  |
 | image.repository | string | `"meshery/meshery-operator"` |  |
 | image.tag | string | `"1.0.7"` | Pinned operator release, stamped by the sync workflow. Kept explicit because server-release chart publishing re-stamps appVersion with the server tag; empty falls back to the chart appVersion |
-| imagePullSecrets | list | `[]` |  |
+| imagePullSecrets | list | `[]` | Image pull secrets used by the operator manager and its Helm hook Jobs. |
 | ingress.annotations | object | `{}` |  |
 | ingress.enabled | bool | `false` |  |
 | ingress.hosts[0].host | string | `"chart-example.local"` |  |
@@ -203,6 +208,6 @@ to opt out.
 | service.type | string | `"ClusterIP"` |  |
 | serviceAccount.create | bool | `true` |  |
 | serviceAccount.name | string | `"meshery-operator"` |  |
-| tolerations | list | `[]` |  |
+| tolerations | list | `[]` | Applies the same tolerations to the operator manager and all Helm hook Jobs (CRD update, custom resource cleanup, webhook activation, and webhook teardown). The chart omits the field when the list is empty, including by default. |
 | webhook.certManager.enabled | bool | `false` | Issue the webhook serving cert with cert-manager (cert-manager.io/v1) + CA injection instead of the chart-generated self-signed certificate |
 | webhook.enabled | bool | `false` | Serve v1alpha1<->v1alpha2 CRD conversion through the operator's webhook; not required while the schemas are field-identical |

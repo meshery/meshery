@@ -38,6 +38,7 @@ jobs:
   build:
     if: github.repository == 'meshery/meshery'
     runs-on: ubuntu-24.04
+    timeout-minutes: 20
     steps:
       - name: Checkout docs source
         uses: actions/checkout@v6
@@ -154,6 +155,7 @@ jobs:
   deploy:
     needs: build
     runs-on: ubuntu-24.04
+    timeout-minutes: 15
     permissions:
       pages: write
       id-token: write

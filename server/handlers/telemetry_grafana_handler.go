@@ -8,12 +8,14 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"time"
 
 	"github.com/gofrs/uuid"
 	"github.com/gorilla/mux"
 	"github.com/meshery/meshery/server/models"
 	"github.com/meshery/meshery/server/models/connections"
 	grafana "github.com/meshery/meshery/server/models/telemetry/grafana"
+	meshkiterrors "github.com/meshery/meshkit/errors"
 	"github.com/meshery/meshkit/models/events"
 	"github.com/meshery/schemas/models/core"
 )
@@ -26,14 +28,15 @@ import (
 
 // grafanaClientForConnection resolves a Grafana connection and its credential
 // into a ready-to-use grafana.Client. It enforces that the connection is of
-// kind "grafana" and tolerates connections without a credential (anonymous
+// kind "grafana" and in the connected status (returning HTTP 409 Conflict
+// otherwise), and tolerates connections without a credential (anonymous
 // Grafana). The returned int is an HTTP status to use when err is non-nil.
 func (h *Handler) grafanaClientForConnection(token string, connectionID uuid.UUID, p models.Provider) (*grafana.Client, *connections.Connection, int, error) {
 	if connectionID.IsNil() {
 		return nil, nil, http.StatusBadRequest, models.ErrInvalidUUID(fmt.Errorf("connectionID must be a valid UUID"))
 	}
-	if p == nil {
-		return nil, nil, http.StatusInternalServerError, errors.New("provider not initialized")
+	if isNilProvider(p) {
+		return nil, nil, http.StatusInternalServerError, ErrNilProvider()
 	}
 	connection, statusCode, err := p.GetConnectionByID(token, connectionID)
 	if err != nil {
@@ -44,6 +47,9 @@ func (h *Handler) grafanaClientForConnection(token string, connectionID uuid.UUI
 	}
 	if connection.Kind != "grafana" {
 		return nil, connection, http.StatusBadRequest, ErrInvalidConnectionKind(connection.Kind, "grafana")
+	}
+	if err := telemetryConnectionStatusError(connection); err != nil {
+		return nil, connection, http.StatusConflict, err
 	}
 
 	baseURL, _ := connection.Metadata["url"].(string)
@@ -60,6 +66,101 @@ func (h *Handler) grafanaClientForConnection(token string, connectionID uuid.UUI
 		}
 	}
 	return grafana.New(baseURL, secret, h.log), connection, http.StatusOK, nil
+}
+
+// telemetryConnectionMetadataUpdater is implemented by providers that can
+// persist a single metadata field conditionally while the connection is still
+// connected, leaving lifecycle status and all other metadata untouched.
+type telemetryConnectionMetadataUpdater interface {
+	UpdateConnectionMetadataFieldIfConnected(token string, connectionID core.Uuid, expectedUpdatedAt time.Time, field string, value any) (bool, *connections.Connection, error)
+}
+
+func applyConnectionMetadataField(metadata core.Map, field string, value any) core.Map {
+	next := core.Map{}
+	for key, existing := range metadata {
+		next[key] = existing
+	}
+	if value == nil {
+		delete(next, field)
+	} else {
+		next[field] = value
+	}
+	return next
+}
+
+// persistTelemetryConnectionMetadata updates one metadata field without taking
+// ownership of the connection's lifecycle status or overwriting endpoint and
+// credential fields saved concurrently. Providers supporting a conditional
+// write apply it only while the connection is still connected; otherwise the
+// latest stored row is re-read and the payload carries only that updated
+// metadata so the provider backfills the rest instead of restoring stale values.
+func persistTelemetryConnectionMetadata(w http.ResponseWriter, token string, p models.Provider, connection *connections.Connection, connectionID uuid.UUID, field string, value any) bool {
+	if updater, ok := p.(telemetryConnectionMetadataUpdater); ok {
+		applied, current, err := updater.UpdateConnectionMetadataFieldIfConnected(token, connectionID, connection.UpdatedAt, field, value)
+		if err != nil {
+			if meshkiterrors.GetCode(err) == models.ErrResultNotFoundCode {
+				writeMeshkitError(w, models.ErrResultNotFound(fmt.Errorf("connection not found")), http.StatusNotFound)
+				return false
+			}
+			writeMeshkitError(w, ErrUpdateConnection(err), http.StatusInternalServerError)
+			return false
+		}
+		if !applied {
+			if current == nil {
+				writeMeshkitError(w, models.ErrResultNotFound(fmt.Errorf("connection not found")), http.StatusNotFound)
+				return false
+			}
+			if statusErr := telemetryConnectionStatusError(current); statusErr != nil {
+				writeMeshkitError(w, statusErr, http.StatusConflict)
+			} else {
+				writeMeshkitError(w, ErrUpdateConnection(fmt.Errorf("connection configuration changed since it was loaded; refresh and retry")), http.StatusConflict)
+			}
+			return false
+		}
+		connection.Metadata = applyConnectionMetadataField(connection.Metadata, field, value)
+		return true
+	}
+
+	latest, statusCode, err := p.GetConnectionByID(token, connectionID)
+	if err != nil {
+		writeMeshkitError(w, err, statusCode)
+		return false
+	}
+	if latest == nil {
+		writeMeshkitError(w, models.ErrResultNotFound(fmt.Errorf("connection not found")), http.StatusNotFound)
+		return false
+	}
+	if statusErr := telemetryConnectionStatusError(latest); statusErr != nil {
+		writeMeshkitError(w, statusErr, http.StatusConflict)
+		return false
+	}
+	if !connection.UpdatedAt.IsZero() && !latest.UpdatedAt.Equal(connection.UpdatedAt) {
+		writeMeshkitError(w, ErrUpdateConnection(fmt.Errorf("connection configuration changed since it was loaded; refresh and retry")), http.StatusConflict)
+		return false
+	}
+	nextMetadata := applyConnectionMetadataField(latest.Metadata, field, value)
+	payload := &connections.ConnectionPayload{ID: latest.ID, MetaData: nextMetadata}
+	updated, err := p.UpdateConnectionById(token, payload, connectionID.String())
+	if err != nil {
+		writeMeshkitError(w, ErrUpdateConnection(err), http.StatusInternalServerError)
+		return false
+	}
+	if updated != nil && updated.Status != "" && updated.Status != connections.CONNECTED {
+		writeMeshkitError(w, telemetryConnectionStatusError(updated), http.StatusConflict)
+		return false
+	}
+	connection.Metadata = applyConnectionMetadataField(connection.Metadata, field, value)
+	return true
+}
+
+// telemetryConnectionStatusError enforces that telemetry only uses connections
+// whose status is connected. Telemetry must not read credentials or make
+// upstream requests for registered, disconnected, or maintenance connections.
+func telemetryConnectionStatusError(connection *connections.Connection) error {
+	if connection.Status == connections.CONNECTED {
+		return nil
+	}
+	return ErrTelemetryConnectionNotConnected(connection.Status)
 }
 
 // maxTelemetryPayloadSize bounds request bodies accepted by telemetry
@@ -95,8 +196,10 @@ func (h *Handler) writeJSON(w http.ResponseWriter, v interface{}) {
 	}
 }
 
-// GrafanaTelemetryPingHandler verifies a Grafana connection is reachable and its
-// credential is accepted, emitting a notification event with the outcome.
+// GrafanaTelemetryPingHandler verifies a connected Grafana connection is
+// reachable and its credential is accepted, emitting a notification event with
+// the outcome (skipping failure events when rejected for a non-connected
+// status).
 //
 // GET /api/telemetry/grafana/{connectionID}/ping
 func (h *Handler) GrafanaTelemetryPingHandler(w http.ResponseWriter, req *http.Request, _ *models.Preference, user *models.User, p models.Provider) {
@@ -104,8 +207,7 @@ func (h *Handler) GrafanaTelemetryPingHandler(w http.ResponseWriter, req *http.R
 		writeJSONError(w, "user unauthorized", http.StatusUnauthorized)
 		return
 	}
-	if p == nil {
-		writeJSONError(w, "provider not initialized", http.StatusInternalServerError)
+	if !h.requireProvider(w, p) {
 		return
 	}
 	token, _ := req.Context().Value(models.TokenCtxKey).(string)
@@ -131,7 +233,9 @@ func (h *Handler) GrafanaTelemetryPingHandler(w http.ResponseWriter, req *http.R
 
 	client, connection, statusCode, err := h.grafanaClientForConnection(token, connectionID, p)
 	if err != nil {
-		h.emitGrafanaPingFailure(p, token, userID, eventBuilder, connectionLabel(connection, connectionID), err)
+		if meshkiterrors.GetCode(err) != ErrTelemetryConnectionNotConnectedCode {
+			h.emitGrafanaPingFailure(p, token, userID, eventBuilder, connectionLabel(connection, connectionID), err)
+		}
 		writeMeshkitError(w, err, statusCode)
 		return
 	}
@@ -200,7 +304,7 @@ func (h *Handler) GrafanaTelemetryBoardsHandler(w http.ResponseWriter, req *http
 	}
 	boards, err := client.SearchBoards(req.Context(), req.URL.Query().Get("search"))
 	if err != nil {
-		writeMeshkitError(w, ErrTelemetryGrafana(err, "board search"), http.StatusBadGateway)
+		writeMeshkitError(w, ErrTelemetryGrafana(err, grafanaBoardSearchOp), http.StatusBadGateway)
 		return
 	}
 	h.writeJSON(w, boards)
@@ -407,8 +511,7 @@ func (h *Handler) GrafanaTelemetryPinnedBoardsHandler(w http.ResponseWriter, req
 		writeMeshkitError(w, invalidID, http.StatusBadRequest)
 		return
 	}
-	if p == nil {
-		writeJSONError(w, "provider not initialized", http.StatusInternalServerError)
+	if !h.requireProvider(w, p) {
 		return
 	}
 
@@ -423,6 +526,10 @@ func (h *Handler) GrafanaTelemetryPinnedBoardsHandler(w http.ResponseWriter, req
 	}
 	if connection.Kind != "grafana" {
 		writeMeshkitError(w, ErrInvalidConnectionKind(connection.Kind, "grafana"), http.StatusBadRequest)
+		return
+	}
+	if err := telemetryConnectionStatusError(connection); err != nil {
+		writeMeshkitError(w, err, http.StatusConflict)
 		return
 	}
 
@@ -449,30 +556,11 @@ func (h *Handler) GrafanaTelemetryPinnedBoardsHandler(w http.ResponseWriter, req
 		}
 	}
 
-	if connection.Metadata == nil {
-		connection.Metadata = core.Map{}
-	}
+	var pinnedBoards any
 	if len(boards) > 0 {
-		connection.Metadata[grafana.MetadataPinnedBoardsKey] = boards
-	} else {
-		delete(connection.Metadata, grafana.MetadataPinnedBoardsKey)
+		pinnedBoards = boards
 	}
-
-	// Persist via the id-based update (mirrors the connections UI). The
-	// kind-based provider.UpdateConnection puts connection.Kind in the remote
-	// URL where a UUID is expected, which 500s on remote providers.
-	payload := &connections.ConnectionPayload{
-		ID:           connection.ID,
-		Kind:         connection.Kind,
-		SubType:      connection.SubType,
-		Type:         connection.ConnectionType,
-		Name:         connection.Name,
-		Status:       connection.Status,
-		MetaData:     connection.Metadata,
-		CredentialID: connection.CredentialID,
-	}
-	if _, err := p.UpdateConnectionById(token, payload, connectionID.String()); err != nil {
-		writeMeshkitError(w, ErrUpdateConnection(err), http.StatusInternalServerError)
+	if !persistTelemetryConnectionMetadata(w, token, p, connection, connectionID, grafana.MetadataPinnedBoardsKey, pinnedBoards) {
 		return
 	}
 	h.writeJSON(w, boards)

@@ -11,8 +11,9 @@ import {
   styled,
   useTheme,
 } from '@sistent/sistent';
-import TimeSeriesChart from './TimeSeriesChart';
-import { formatValue } from './time';
+import TimeSeriesChart, { NativeHistogramNotice } from './TimeSeriesChart';
+import { reduceStat } from './stat';
+import { formatValue, partitionChartSeries } from './time';
 import type { ChartSeries, PanelMeta } from './types';
 
 interface PanelProps {
@@ -68,25 +69,29 @@ const StatValue = styled(Typography)(() => ({
 }));
 
 /**
- * Panel renders a single panel from already-fetched series as either a
- * time-series chart or a single-stat value, with explicit loading / error /
- * empty states. The parent grid owns data fetching.
+ * The parent grid owns data fetching. Panel renders the supplied series as a
+ * time-series chart or as stat values.
  */
 const Panel: React.FC<PanelProps> = ({ panel, series, loading, error, showDataOnError }) => {
   const theme = useTheme();
 
   const isStat = STAT_TYPES.has(panel.type);
-  const firstWithData = series.find((s) => s.points.length > 0);
+  const calc = panel.statCalculation;
+  const { numericSeries, hasHistograms } = partitionChartSeries(series);
+  const firstWithData = numericSeries.find((s) => s.points.length > 0);
   const partialFailure = error && showDataOnError && !!firstWithData;
+  const showLoading = loading && series.length === 0;
+  const showError = error && !partialFailure;
+  const showChart = !isStat && !showLoading && !showError && calc !== 'unsupported';
 
   let body: React.ReactNode;
-  if (loading && series.length === 0) {
+  if (showLoading) {
     body = (
       <Center>
         <CircularProgress size={22} />
       </Center>
     );
-  } else if (error && !partialFailure) {
+  } else if (showError) {
     body = (
       <Center sx={{ overflow: 'auto' }}>
         <Box role="alert" sx={{ maxHeight: '100%', overflowY: 'auto', px: 1 }}>
@@ -101,6 +106,27 @@ const Panel: React.FC<PanelProps> = ({ panel, series, loading, error, showDataOn
         </Box>
       </Center>
     );
+  } else if (calc === 'unsupported') {
+    body = (
+      <Center>
+        <Typography variant="caption" role="status">
+          This Grafana stat calculation is unsupported.
+        </Typography>
+      </Center>
+    );
+  } else if (showChart) {
+    body = (
+      <ChartFill>
+        <TimeSeriesChart
+          series={series}
+          unit={panel.unit}
+          filled={FILLED_TYPES.has(panel.type)}
+          bar={panel.type === 'bar'}
+        />
+      </ChartFill>
+    );
+  } else if (!firstWithData && hasHistograms) {
+    body = null;
   } else if (!firstWithData) {
     body = (
       <Center>
@@ -109,29 +135,27 @@ const Panel: React.FC<PanelProps> = ({ panel, series, loading, error, showDataOn
         </Typography>
       </Center>
     );
-  } else if (isStat) {
-    const stat = partialFailure ? firstWithData : series[0];
-    const last = stat.points[stat.points.length - 1];
-    const value = last ? last[1] : NaN;
+  } else {
+    const stats = calc
+      ? numericSeries.filter((s) => s.points.length > 0)
+      : [partialFailure ? firstWithData : numericSeries[0]];
     body = (
       <Center>
-        <Box>
-          <StatValue variant="h3" color="primary">
-            {formatValue(value, panel.unit)}
-          </StatValue>
-          {stat.name && (
-            <Typography variant="caption" color="textSecondary" noWrap display="block">
-              {stat.name}
-            </Typography>
-          )}
+        <Box sx={{ overflow: 'auto', maxHeight: '100%' }}>
+          {stats.map((stat, index) => (
+            <Box key={index}>
+              <StatValue variant="h3" color="primary">
+                {formatValue(reduceStat(stat.points, calc ?? 'last'), panel.unit, !!calc)}
+              </StatValue>
+              {stat.name && (
+                <Typography variant="caption" color="textSecondary" noWrap display="block">
+                  {stat.name}
+                </Typography>
+              )}
+            </Box>
+          ))}
         </Box>
       </Center>
-    );
-  } else {
-    body = (
-      <ChartFill>
-        <TimeSeriesChart series={series} unit={panel.unit} filled={FILLED_TYPES.has(panel.type)} />
-      </ChartFill>
     );
   }
 
@@ -149,9 +173,15 @@ const Panel: React.FC<PanelProps> = ({ panel, series, loading, error, showDataOn
         sx={{ py: 1, px: 2 }}
       />
       <Body>
+        {!showChart && hasHistograms && <NativeHistogramNotice />}
         {partialFailure && (
-          <Typography role="alert" variant="caption">
-            Some panel queries failed.
+          <Typography
+            role="alert"
+            variant="caption"
+            color="error"
+            sx={{ display: 'block', overflowWrap: 'anywhere' }}
+          >
+            Some panel queries failed. {error}
           </Typography>
         )}
         {body}

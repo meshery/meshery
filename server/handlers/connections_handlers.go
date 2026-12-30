@@ -3,6 +3,7 @@ package handlers
 import (
 	"context"
 	"encoding/json"
+	stderrors "errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -49,7 +50,7 @@ func (h *Handler) ProcessConnectionRegistration(w http.ResponseWriter, req *http
 		writeJSONError(w, "user unauthorized", http.StatusUnauthorized)
 		return
 	}
-	if provider == nil {
+	if isNilProvider(provider) {
 		if h.log != nil {
 			h.log.Error(ErrNilProvider())
 		}
@@ -67,9 +68,7 @@ func (h *Handler) ProcessConnectionRegistration(w http.ResponseWriter, req *http
 		writeMeshkitError(w, ErrRetrieveUserToken(err), http.StatusInternalServerError)
 		return
 	}
-	err = json.NewDecoder(req.Body).Decode(&registrationEvent)
-	if err != nil {
-		writeMeshkitError(w, models.ErrUnmarshal(err, "connection registration payload"), http.StatusBadRequest)
+	if !h.decodeConnectionJSON(w, req, &registrationEvent, "connection registration payload") {
 		return
 	}
 
@@ -117,8 +116,52 @@ func (h *Handler) ProcessConnectionRegistration(w http.ResponseWriter, req *http
 
 				if k8scontext.ConnectionID == "" {
 					k8scontext.ConnectionID = connectionRegisterPayload.ID.String()
-					if persister := provider.GetGenericPersister(); persister != nil {
-						_ = persister.Model(&models.K8sContext{}).Where("id = ? AND (connection_id IS NULL OR connection_id = '')", k8scontext.ID).Update("connection_id", k8scontext.ConnectionID).Error
+					// Persist the connection_id so the in-memory k8scontext and the DB
+					// row do not diverge. Three failure modes have to be caught, since
+					// the state machine built below would otherwise run against a
+					// ConnectionID that was never written, and any later load of this
+					// context from the DB (restart, another request, another replica)
+					// would see it as unconnected or linked to a different connection:
+					//   1. No persister available - we cannot write at all.
+					//   2. The DB rejects the update.
+					//   3. The conditional update affects 0 rows because a concurrent
+					//      registration already set a different connection_id (race).
+					//      Re-registering the same id is treated as idempotent.
+					persister := provider.GetGenericPersister()
+					if persister == nil {
+						_err := ErrUpdateConnection(fmt.Errorf("no persister available to link k8s context %s", k8scontext.ID))
+						h.log.Error(_err)
+						writeMeshkitError(w, _err, http.StatusInternalServerError)
+						return
+					}
+					res := persister.Model(&models.K8sContext{}).Where("id = ? AND (connection_id IS NULL OR connection_id = ?)", k8scontext.ID, "").Update("connection_id", k8scontext.ConnectionID)
+					if res.Error != nil {
+						_err := ErrUpdateConnection(res.Error)
+						h.log.Error(_err)
+						writeMeshkitError(w, _err, http.StatusInternalServerError)
+						return
+					}
+					if res.RowsAffected == 0 {
+						// Row no longer matches the WHERE: either it is gone, or
+						// something else set connection_id first. Re-fetch to decide.
+						var current models.K8sContext
+						if fetchErr := persister.Where("id = ?", k8scontext.ID).First(&current).Error; fetchErr != nil {
+							_err := ErrUpdateConnection(fmt.Errorf("conditional update affected no rows and re-fetching k8s context %s failed: %w", k8scontext.ID, fetchErr))
+							h.log.Error(_err)
+							writeMeshkitError(w, _err, http.StatusInternalServerError)
+							return
+						}
+						if current.ConnectionID != k8scontext.ConnectionID {
+							// Conflict with existing state (context already linked to a different
+							// connection by a concurrent or duplicate registration), not a server
+							// fault, so use 409 so clients and logs can distinguish this from the
+							// DB-error and nil-persister cases returned above as 500.
+							_err := ErrUpdateConnection(fmt.Errorf("k8s context %s is already linked to connection %s; refusing to overwrite with %s", k8scontext.ID, current.ConnectionID, k8scontext.ConnectionID))
+							h.log.Error(_err)
+							writeMeshkitError(w, _err, http.StatusConflict)
+							return
+						}
+						// Already linked to the same connection_id - idempotent, proceed.
 					}
 				}
 
@@ -185,7 +228,8 @@ func (h *Handler) ProcessConnectionRegistration(w http.ResponseWriter, req *http
 
 // registrationEventToConnectionPayload converts the schemas wire event into the
 // internal payload the connection state machines consume
-// (machines/*/register.go casts the event data to connections.ConnectionPayload).
+// (machines.DefaultRegisterAction and machines.HealthCheckedConnectAction cast
+// the event data to connections.ConnectionPayload).
 // The two shapes share the same wire fields; only the Go types differ.
 func registrationEventToConnectionPayload(event *connectionv1beta3.ConnectionRegistrationEvent) connections.ConnectionPayload {
 	payload := connections.ConnectionPayload{
@@ -210,11 +254,7 @@ func registrationEventToConnectionPayload(event *connectionv1beta3.ConnectionReg
 // deprecation note in ProcessConnectionRegistration.
 func (h *Handler) handleProcessTermination(w http.ResponseWriter, req *http.Request) {
 	body := make(map[string]string, 0)
-	err := json.NewDecoder(req.Body).Decode(&body)
-	if err != nil {
-		_err := models.ErrUnmarshal(err, "request body")
-		h.log.Error(_err)
-		writeMeshkitError(w, _err, http.StatusBadRequest)
+	if !h.decodeConnectionJSON(w, req, &body, "request body") {
 		return
 	}
 	smInstancetracker := h.ConnectionToStateMachineInstanceTracker
@@ -228,7 +268,8 @@ func (h *Handler) handleProcessTermination(w http.ResponseWriter, req *http.Requ
 // CancelConnectionRegister discards the in-progress registration state machine
 // tracked by the {registrationId} path parameter
 // (DELETE /api/integrations/connections/register/{registrationId}). Idempotent:
-// unknown ids are ignored. Nothing is persisted for the abandoned process.
+// unknown ids are ignored. It only ends the in-memory process: a connection
+// already registered stays stored, as after a register without connect.
 func (h *Handler) CancelConnectionRegister(w http.ResponseWriter, req *http.Request, _ *models.Preference, _ *models.User, _ models.Provider) {
 	rawID, ok := h.requirePathUUID(w, req, "registrationId")
 	if !ok {
@@ -307,12 +348,71 @@ func (h *Handler) handleRegistrationInitEvent(w http.ResponseWriter, event *conn
 	}
 }
 
+// maxConnectionPayloadSize caps the request bodies of the connection write,
+// registration (including its legacy cancel path), and controllers
+// configuration write endpoints at 4 MiB, matching the other JSON payload
+// handlers in this package.
+const maxConnectionPayloadSize = 4 << 20 // 4 MiB
+
+// readConnectionPayload reads a connection write body. On failure it writes the
+// error response (413 when the body is over the cap, 400 for any other read
+// error) and returns false.
+func (h *Handler) readConnectionPayload(w http.ResponseWriter, req *http.Request) ([]byte, bool) {
+	bd, err := io.ReadAll(http.MaxBytesReader(w, req.Body, maxConnectionPayloadSize))
+	if err != nil {
+		if h.log != nil {
+			h.log.Error(ErrRequestBody(err))
+		}
+		status := http.StatusBadRequest
+		var tooLarge *http.MaxBytesError
+		if stderrors.As(err, &tooLarge) {
+			status = http.StatusRequestEntityTooLarge
+		}
+		writeMeshkitError(w, ErrRequestBody(err), status)
+		return nil, false
+	}
+	return bd, true
+}
+
+// decodeConnectionJSON decodes one JSON value from a connection request body
+// capped at maxConnectionPayloadSize. On failure it writes the error response
+// (413 when the body is over the cap, 400 for any other read or decode error)
+// and returns false. what names the payload in the decode error message.
+func (h *Handler) decodeConnectionJSON(w http.ResponseWriter, req *http.Request, v any, what string) bool {
+	body := http.MaxBytesReader(w, req.Body, maxConnectionPayloadSize)
+	err := decodeBoundedRegistryBody(body, v)
+	if err == nil {
+		return true
+	}
+	var tooLarge *http.MaxBytesError
+	if !stderrors.As(err, &tooLarge) {
+		// The decode failed before the cap was reached (a type mismatch or a
+		// syntax error near the start of the body). Drain the rest so an
+		// oversized body is still answered with 413; a malformed body within
+		// the cap keeps its decode error and a 400.
+		if _, drainErr := io.Copy(io.Discard, body); stderrors.As(drainErr, &tooLarge) {
+			err = drainErr
+		}
+	}
+	status := http.StatusBadRequest
+	respErr := models.ErrUnmarshal(err, what)
+	if tooLarge != nil {
+		status = http.StatusRequestEntityTooLarge
+		respErr = ErrRequestBody(err)
+	}
+	if h.log != nil {
+		h.log.Error(respErr)
+	}
+	writeMeshkitError(w, respErr, status)
+	return false
+}
+
 func (h *Handler) SaveConnection(w http.ResponseWriter, req *http.Request, _ *models.Preference, user *models.User, provider models.Provider) {
 	if user == nil {
 		writeJSONError(w, "user unauthorized", http.StatusUnauthorized)
 		return
 	}
-	if provider == nil {
+	if isNilProvider(provider) {
 		if h.log != nil {
 			h.log.Error(ErrNilProvider())
 		}
@@ -320,18 +420,14 @@ func (h *Handler) SaveConnection(w http.ResponseWriter, req *http.Request, _ *mo
 		return
 	}
 
-	bd, err := io.ReadAll(req.Body)
-	userID := user.ID
-	if err != nil {
-		if h.log != nil {
-			h.log.Error(ErrRequestBody(err))
-		}
-		writeMeshkitError(w, ErrRequestBody(err), http.StatusInternalServerError)
+	bd, ok := h.readConnectionPayload(w, req)
+	if !ok {
 		return
 	}
+	userID := user.ID
 
 	connection := connections.ConnectionPayload{}
-	err = json.Unmarshal(bd, &connection)
+	err := json.Unmarshal(bd, &connection)
 	obj := "connection"
 
 	if err != nil {
@@ -393,7 +489,7 @@ func (h *Handler) GetConnections(w http.ResponseWriter, req *http.Request, prefO
 		writeJSONError(w, "user unauthorized", http.StatusUnauthorized)
 		return
 	}
-	if provider == nil {
+	if isNilProvider(provider) {
 		if h.log != nil {
 			h.log.Error(ErrNilProvider())
 		}
@@ -430,8 +526,10 @@ func (h *Handler) GetConnections(w http.ResponseWriter, req *http.Request, prefO
 
 	err := req.ParseForm()
 	if err != nil {
-		h.log.Error(ErrGetConnections(err))
-		writeMeshkitError(w, ErrGetConnections(err), http.StatusInternalServerError)
+		if h.log != nil {
+			h.log.Error(ErrParseForm(err))
+		}
+		writeMeshkitError(w, ErrParseForm(err), http.StatusBadRequest)
 		return
 	}
 
@@ -458,14 +556,18 @@ func (h *Handler) GetConnections(w http.ResponseWriter, req *http.Request, prefO
 	obj := "connections"
 
 	if err != nil {
-		h.log.Error(err)
-		h.log.Error(ErrQueryGet(obj))
+		if h.log != nil {
+			h.log.Error(err)
+			h.log.Error(ErrQueryGet(obj))
+		}
 		writeMeshkitError(w, ErrQueryGet(obj), http.StatusInternalServerError)
 		return
 	}
 
 	if err := json.NewEncoder(w).Encode(connectionsPage); err != nil {
-		h.log.Error(models.ErrEncoding(err, obj))
+		if h.log != nil {
+			h.log.Error(models.ErrEncoding(err, obj))
+		}
 		writeMeshkitError(w, models.ErrEncoding(err, obj), http.StatusInternalServerError)
 		return
 	}
@@ -581,7 +683,7 @@ func (h *Handler) GetConnectionsByKind(w http.ResponseWriter, req *http.Request,
 		writeJSONError(w, "user unauthorized", http.StatusUnauthorized)
 		return
 	}
-	if provider == nil {
+	if isNilProvider(provider) {
 		if h.log != nil {
 			h.log.Error(ErrNilProvider())
 		}
@@ -635,7 +737,7 @@ func (h *Handler) GetConnectionsByKind(w http.ResponseWriter, req *http.Request,
 }
 
 func (h *Handler) GetConnectionByID(w http.ResponseWriter, req *http.Request, _ *models.Preference, user *models.User, provider models.Provider) {
-	if provider == nil {
+	if isNilProvider(provider) {
 		if h.log != nil {
 			h.log.Error(ErrNilProvider())
 		}
@@ -679,7 +781,7 @@ func (h *Handler) UpdateConnectionById(w http.ResponseWriter, req *http.Request,
 		writeJSONError(w, "user unauthorized", http.StatusUnauthorized)
 		return
 	}
-	if provider == nil {
+	if isNilProvider(provider) {
 		if h.log != nil {
 			h.log.Error(ErrNilProvider())
 		}
@@ -709,12 +811,8 @@ func (h *Handler) UpdateConnectionById(w http.ResponseWriter, req *http.Request,
 	}
 	userID := user.ID
 
-	bd, err := io.ReadAll(req.Body)
-	if err != nil {
-		if h.log != nil {
-			h.log.Error(ErrRequestBody(err))
-		}
-		writeMeshkitError(w, ErrRequestBody(err), http.StatusInternalServerError)
+	bd, ok := h.readConnectionPayload(w, req)
+	if !ok {
 		return
 	}
 
@@ -804,6 +902,12 @@ func (h *Handler) UpdateConnectionById(w http.ResponseWriter, req *http.Request,
 
 	updatedConnection, err := provider.UpdateConnectionById(token, connection, mux.Vars(req)["connectionId"])
 	if err != nil {
+		if errors.GetCode(err) == models.ErrResultNotFoundCode || providerStatus(err) == http.StatusNotFound {
+			h.log.Warnf("No connection with ID %q found to update", connectionID)
+			writeMeshkitError(w, err, http.StatusNotFound)
+			return
+		}
+
 		_err := ErrFailToSave(err, obj)
 		metadata := map[string]interface{}{
 			"error": _err,
@@ -977,9 +1081,11 @@ func (h *Handler) DeleteConnection(w http.ResponseWriter, req *http.Request, _ *
 		return
 	}
 
-	if provider == nil {
+	if isNilProvider(provider) {
 		nilProviderErr := ErrNilProvider()
-		h.log.Error(nilProviderErr)
+		if h.log != nil {
+			h.log.Error(nilProviderErr)
+		}
 		writeMeshkitError(w, nilProviderErr, http.StatusInternalServerError)
 		return
 	}

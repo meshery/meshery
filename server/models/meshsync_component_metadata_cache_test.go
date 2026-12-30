@@ -218,7 +218,7 @@ func TestGetComponentMetadata_SeededSuccessAndTransientError(t *testing.T) {
 	if err := db.Exec(`CREATE TABLE model_dbs (id TEXT PRIMARY KEY, name TEXT)`).Error; err != nil {
 		t.Fatalf("failed to create model_dbs: %v", err)
 	}
-	if err := db.Exec(`CREATE TABLE component_definition_dbs (id TEXT PRIMARY KEY, model_id TEXT, component TEXT)`).Error; err != nil {
+	if err := db.Exec(`CREATE TABLE component_definition_dbs (id TEXT PRIMARY KEY, model_id TEXT, component TEXT, created_at DATETIME)`).Error; err != nil {
 		t.Fatalf("failed to create component_definition_dbs: %v", err)
 	}
 	if err := db.Exec(`INSERT INTO model_dbs (id, name) VALUES ('11111111-1111-1111-1111-111111111111', 'kubernetes')`).Error; err != nil {
@@ -270,7 +270,7 @@ func TestGetComponentMetadata_FallbackTTLOnComponentAndModelMiss(t *testing.T) {
 	if err := db.Exec(`CREATE TABLE model_dbs (id TEXT PRIMARY KEY, name TEXT)`).Error; err != nil {
 		t.Fatalf("failed to create model_dbs: %v", err)
 	}
-	if err := db.Exec(`CREATE TABLE component_definition_dbs (id TEXT PRIMARY KEY, model_id TEXT, component TEXT)`).Error; err != nil {
+	if err := db.Exec(`CREATE TABLE component_definition_dbs (id TEXT PRIMARY KEY, model_id TEXT, component TEXT, created_at DATETIME)`).Error; err != nil {
 		t.Fatalf("failed to create component_definition_dbs: %v", err)
 	}
 	// Seed kubernetes model + Pod, and Deployment pointing to a not-yet-seeded model_id.
@@ -388,7 +388,7 @@ func TestMeshsyncEventsAccumulator_MutationIsolationAndValueCopy(t *testing.T) {
 	if err := dbHandler.Exec(`CREATE TABLE model_dbs (id TEXT PRIMARY KEY, name TEXT)`).Error; err != nil {
 		t.Fatalf("failed to create model_dbs: %v", err)
 	}
-	if err := dbHandler.Exec(`CREATE TABLE component_definition_dbs (id TEXT PRIMARY KEY, model_id TEXT, component TEXT)`).Error; err != nil {
+	if err := dbHandler.Exec(`CREATE TABLE component_definition_dbs (id TEXT PRIMARY KEY, model_id TEXT, component TEXT, created_at DATETIME)`).Error; err != nil {
 		t.Fatalf("failed to create component_definition_dbs: %v", err)
 	}
 	if err := dbHandler.Exec(`INSERT INTO model_dbs (id, name) VALUES ('11111111-1111-1111-1111-111111111111', 'kubernetes')`).Error; err != nil {

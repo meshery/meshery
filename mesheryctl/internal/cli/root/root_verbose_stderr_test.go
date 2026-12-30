@@ -46,6 +46,9 @@ func TestStructuredOutputRequested(t *testing.T) {
 		args       []string
 		wantStderr bool
 	}{
+		{"version JSON", []string{"version", "-ojson"}, true},
+		{"version YAML", []string{"version", "--output-format=yaml"}, true},
+		{"version table", []string{"version", "-o", "table"}, false},
 		{"no output flag", []string{"environment", "list"}, false},
 		{"json format", []string{"perf", "profile", "-o", "json"}, true},
 		{"yaml format", []string{"environment", "list", "--output-format", "yaml"}, true},
@@ -64,6 +67,9 @@ func TestStructuredOutputRequested(t *testing.T) {
 		{"uppercase format", []string{"environment", "list", "-o", "JSON"}, true},
 		{"uppercase equals form", []string{"environment", "list", "--output-format=YAML"}, true},
 		{"mixed case attached shorthand", []string{"environment", "list", "-oYaMl"}, true},
+		{"padded json format", []string{"environment", "list", "-o", " JSON "}, true},
+		{"padded yaml format", []string{"environment", "list", "--output-format", " yaml "}, true},
+		{"padded table format", []string{"environment", "list", "-o", " table "}, false},
 		{"last occurrence wins", []string{"environment", "list", "-o", "json", "-o", "table"}, false},
 		{"value-taking shorthand does not hide the format flag", []string{"perf", "profile", "-o", "json", "-ttoken.json"}, true},
 		{"empty equals value does not consume the next flag", []string{"perf", "profile", "-o=", "--output-format=yaml"}, true},

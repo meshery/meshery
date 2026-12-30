@@ -22,8 +22,10 @@ import (
 	"github.com/meshery/meshkit/models/events"
 	policyv1beta1 "github.com/meshery/meshkit/models/meshmodel/core/v1beta1"
 	"github.com/meshery/meshkit/models/meshmodel/registry"
+	regv1beta1 "github.com/meshery/meshkit/models/meshmodel/registry/v1beta1"
 	"github.com/meshery/schemas/models/core"
 	relationshipv1alpha3 "github.com/meshery/schemas/models/v1alpha3/relationship"
+	"github.com/meshery/schemas/models/v1beta1/capability"
 	"github.com/meshery/schemas/models/v1beta1/category"
 	"github.com/meshery/schemas/models/v1beta1/component"
 	"github.com/meshery/schemas/models/v1beta1/connection"
@@ -2422,4 +2424,308 @@ func TestEvaluateDesignStopsWhenPatchCannotApply(t *testing.T) {
 			assert.Equal(t, map[string]interface{}{"spec": map[string]interface{}{"x": "scalar"}}, c.Configuration)
 		}
 	}
+}
+
+func TestLookupAddedComponents_BatchesPerModelAndReusesCache(t *testing.T) {
+	t.Parallel()
+
+	rm, _ := newTestRegistryManager(t)
+	seedTestComponent(t, rm)      // Job (batch/v1, kubernetes)
+	seedNamespaceComponent(t, rm) // Namespace (v1, kubernetes)
+
+	cache := &registry.RegistryEntityCache{}
+	added := []component.ComponentDefinition{
+		{
+			Component:      component.Component{Kind: "Job", Version: "batch/v1"},
+			ModelReference: model.ModelReference{Name: "kubernetes"},
+		},
+		{
+			Component:      component.Component{Kind: "Namespace", Version: "v1"},
+			ModelReference: model.ModelReference{Name: "kubernetes"},
+		},
+		{
+			Component:      component.Component{Kind: "MissingKind", Version: "v1"},
+			ModelReference: model.ModelReference{Name: "other-model"},
+		},
+	}
+
+	got := lookupAddedComponents(rm, added, cache)
+	require.Len(t, got, 3)
+
+	jobDef, ok := got[0].(*v1beta3comp.ComponentDefinition)
+	require.True(t, ok)
+	assert.Equal(t, "Job", jobDef.Component.Kind)
+
+	nsDef, ok := got[1].(*v1beta3comp.ComponentDefinition)
+	require.True(t, ok)
+	assert.Equal(t, "Namespace", nsDef.Component.Kind)
+
+	assert.Nil(t, got[2])
+
+	// Multiple distinct kinds under "kubernetes" must have been fetched in a single batched model query.
+	batchCached, hasBatch := cache.Get(&regv1beta1.ComponentFilter{
+		ModelName: "kubernetes",
+		Trim:      true,
+	})
+	assert.True(t, hasBatch, "expected batched model query in cache")
+	assert.GreaterOrEqual(t, len(batchCached.Entities), 2)
+
+	_, hasJobSingle := cache.Get(&regv1beta1.ComponentFilter{
+		Name:       "Job",
+		APIVersion: "batch/v1",
+		ModelName:  "kubernetes",
+		Limit:      1,
+		Trim:       true,
+	})
+	assert.False(t, hasJobSingle, "expected no per-component Job query when batched")
+
+	_, hasNsSingle := cache.Get(&regv1beta1.ComponentFilter{
+		Name:       "Namespace",
+		APIVersion: "v1",
+		ModelName:  "kubernetes",
+		Limit:      1,
+		Trim:       true,
+	})
+	assert.False(t, hasNsSingle, "expected no per-component Namespace query when batched")
+
+	// A subsequent single-kind lookup for the same model must reuse the cached batch entry.
+	singleJob := []component.ComponentDefinition{
+		{
+			Component:      component.Component{Kind: "Job", Version: "batch/v1"},
+			ModelReference: model.ModelReference{Name: "kubernetes"},
+		},
+	}
+	singleGot := lookupAddedComponents(rm, singleJob, cache)
+	require.Len(t, singleGot, 1)
+	singleJobDef, ok := singleGot[0].(*v1beta3comp.ComponentDefinition)
+	require.True(t, ok)
+	assert.Equal(t, "Job", singleJobDef.Component.Kind)
+
+	_, hasJobSingleAfterReuse := cache.Get(&regv1beta1.ComponentFilter{
+		Name:       "Job",
+		APIVersion: "batch/v1",
+		ModelName:  "kubernetes",
+		Limit:      1,
+		Trim:       true,
+	})
+	assert.False(t, hasJobSingleAfterReuse, "expected single-kind lookup to reuse cached model batch")
+
+	// Nil registry manager returns nil entries without panicking.
+	nilGot := lookupAddedComponents(nil, added, cache)
+	require.Len(t, nilGot, 3)
+	assert.Nil(t, nilGot[0])
+}
+
+func TestProcessEvaluationResponseWithCache_DoesNotMutateCachedStyles(t *testing.T) {
+	t.Parallel()
+
+	rm, _ := newTestRegistryManager(t)
+	seedTestComponent(t, rm)
+
+	cache := &registry.RegistryEntityCache{}
+	pos := func(x, y float64) *core.ComponentStyles {
+		return &core.ComponentStyles{
+			Position: &struct {
+				X float64 `json:"x" yaml:"x"`
+				Y float64 `json:"y" yaml:"y"`
+			}{X: x, Y: y},
+		}
+	}
+
+	idA, err := uuid.NewV4()
+	require.NoError(t, err)
+	idB, err := uuid.NewV4()
+	require.NoError(t, err)
+	idC, err := uuid.NewV4()
+	require.NoError(t, err)
+	idD, err := uuid.NewV4()
+	require.NoError(t, err)
+
+	compA := &component.ComponentDefinition{
+		ID:             idA,
+		Component:      component.Component{Kind: "Job", Version: "batch/v1"},
+		DisplayName:    "job-a",
+		ModelReference: model.ModelReference{Name: "kubernetes"},
+		Styles:         pos(10, 20),
+	}
+	compB := &component.ComponentDefinition{
+		ID:             idB,
+		Component:      component.Component{Kind: "Job", Version: "batch/v1"},
+		DisplayName:    "job-b",
+		ModelReference: model.ModelReference{Name: "kubernetes"},
+		Styles:         pos(50, 60),
+	}
+	pass0 := &pattern.EvaluationResponse{
+		Design: pattern.PatternFile{
+			Version:    "0.0.1",
+			Components: []*component.ComponentDefinition{compA, compB},
+		},
+		Trace: pattern.Trace{
+			ComponentsAdded: []component.ComponentDefinition{*compA, *compB},
+		},
+		Actions: []pattern.Action{
+			{Op: "add_component", Value: map[string]interface{}{"item": map[string]interface{}{"id": idA.String()}}},
+			{Op: "add_component", Value: map[string]interface{}{"item": map[string]interface{}{"id": idB.String()}}},
+		},
+	}
+
+	unknown0 := processEvaluationResponseWithCache(rm, pass0, cache)
+	require.Empty(t, unknown0)
+
+	compC := &component.ComponentDefinition{
+		ID:             idC,
+		Component:      component.Component{Kind: "Job", Version: "batch/v1"},
+		DisplayName:    "job-c",
+		ModelReference: model.ModelReference{Name: "kubernetes"},
+	}
+	compD := &component.ComponentDefinition{
+		ID:             idD,
+		Component:      component.Component{Kind: "Job", Version: "batch/v1"},
+		DisplayName:    "job-d",
+		ModelReference: model.ModelReference{Name: "kubernetes"},
+		Styles:         pos(90, 100),
+	}
+	pass1 := &pattern.EvaluationResponse{
+		Design: pattern.PatternFile{
+			Version:    "0.0.1",
+			Components: []*component.ComponentDefinition{compC, compD},
+		},
+		Trace: pattern.Trace{
+			ComponentsAdded: []component.ComponentDefinition{*compC, *compD},
+		},
+	}
+
+	unknown1 := processEvaluationResponseWithCache(rm, pass1, cache)
+	require.Empty(t, unknown1)
+
+	byID := map[core.Uuid]*component.ComponentDefinition{}
+	for _, c := range append(pass0.Design.Components, pass1.Design.Components...) {
+		byID[c.ID] = c
+	}
+
+	require.NotNil(t, byID[idA].Styles)
+	require.NotNil(t, byID[idA].Styles.Position)
+	assert.Equal(t, float64(10), byID[idA].Styles.Position.X)
+	assert.Equal(t, float64(20), byID[idA].Styles.Position.Y)
+
+	require.NotNil(t, byID[idB].Styles)
+	require.NotNil(t, byID[idB].Styles.Position)
+	assert.Equal(t, float64(50), byID[idB].Styles.Position.X)
+	assert.Equal(t, float64(60), byID[idB].Styles.Position.Y)
+
+	require.NotNil(t, byID[idC].Styles)
+	assert.Nil(t, byID[idC].Styles.Position)
+	require.NotNil(t, byID[idC].Styles.BackgroundColor)
+	assert.Equal(t, "#123456", *byID[idC].Styles.BackgroundColor)
+
+	require.NotNil(t, byID[idD].Styles)
+	require.NotNil(t, byID[idD].Styles.Position)
+	assert.Equal(t, float64(90), byID[idD].Styles.Position.X)
+	assert.Equal(t, float64(100), byID[idD].Styles.Position.Y)
+
+	itemA := pass0.Actions[0].Value["item"].(map[string]interface{})
+	posA := itemA["styles"].(map[string]interface{})["position"].(map[string]interface{})
+	assert.Equal(t, float64(10), posA["x"])
+	assert.Equal(t, float64(20), posA["y"])
+
+	itemB := pass0.Actions[1].Value["item"].(map[string]interface{})
+	posB := itemB["styles"].(map[string]interface{})["position"].(map[string]interface{})
+	assert.Equal(t, float64(50), posB["x"])
+	assert.Equal(t, float64(60), posB["y"])
+
+	cached, ok := cache.Get(&regv1beta1.ComponentFilter{
+		Name:       "Job",
+		APIVersion: "batch/v1",
+		ModelName:  "kubernetes",
+		Limit:      1,
+		Trim:       true,
+	})
+	require.True(t, ok)
+	require.Len(t, cached.Entities, 1)
+	cachedJob, ok := cached.Entities[0].(*v1beta3comp.ComponentDefinition)
+	require.True(t, ok)
+	require.NotNil(t, cachedJob.Styles)
+	assert.Nil(t, cachedJob.Styles.Position)
+}
+
+func TestDehydratePatternV1beta1(t *testing.T) {
+	t.Parallel()
+
+	caps := []capability.Capability{{Kind: "action"}}
+
+	comp := &component.ComponentDefinition{
+		Component: component.Component{
+			Kind:   "Job",
+			Schema: `{"type":"object"}`,
+		},
+		Capabilities: &caps,
+		Model: &model.ModelDefinition{
+			Name:        "kubernetes",
+			DisplayName: "Kubernetes",
+			Version:     "1.0.0",
+		},
+	}
+
+	design := &pattern.PatternFile{
+		Components: []*component.ComponentDefinition{nil, comp},
+	}
+
+	dehydratePatternV1beta1(nil)
+	dehydratePatternV1beta1(design)
+
+	assert.Empty(t, comp.Component.Schema)
+	assert.Nil(t, comp.Capabilities)
+	assert.Nil(t, comp.Model)
+	assert.Equal(t, "kubernetes", comp.ModelReference.Name)
+	assert.Equal(t, "Kubernetes", comp.ModelReference.DisplayName)
+	assert.Equal(t, "1.0.0", comp.ModelReference.Version)
+
+	sparse := &component.ComponentDefinition{
+		Component:      component.Component{Kind: "Job", Schema: `{}`},
+		Model:          &model.ModelDefinition{DisplayName: "SparseOnly"},
+		ModelReference: model.ModelReference{Name: "preserved-model", Version: "2.0.0"},
+	}
+	dehydratePatternV1beta1(&pattern.PatternFile{Components: []*component.ComponentDefinition{sparse}})
+	assert.Nil(t, sparse.Model)
+	assert.Equal(t, "preserved-model", sparse.ModelReference.Name)
+	assert.Equal(t, "2.0.0", string(sparse.ModelReference.Version))
+}
+
+func TestLookupAddedComponents_BatchMissFallsBackToSingleQuery(t *testing.T) {
+	t.Parallel()
+
+	rm, _ := newTestRegistryManager(t)
+	seedTestComponent(t, rm)      // Job (batch/v1, kubernetes)
+	seedNamespaceComponent(t, rm) // Namespace (v1, kubernetes)
+
+	cache := &registry.RegistryEntityCache{}
+	initial := []component.ComponentDefinition{
+		{Component: component.Component{Kind: "Job", Version: "batch/v1"}, ModelReference: model.ModelReference{Name: "kubernetes"}},
+		{Component: component.Component{Kind: "Namespace", Version: "v1"}, ModelReference: model.ModelReference{Name: "kubernetes"}},
+	}
+	got := lookupAddedComponents(rm, initial, cache)
+	require.Len(t, got, 2)
+	require.NotNil(t, got[0])
+	require.NotNil(t, got[1])
+
+	// Register a new component after the model batch is already cached.
+	seedKubernetesComponent(t, rm, "ConfigMap")
+
+	// Reusing the stale model batch misses ConfigMap, so it must fall back to a per-component query.
+	followUp := []component.ComponentDefinition{
+		{Component: component.Component{Kind: "ConfigMap", Version: "v1"}, ModelReference: model.ModelReference{Name: "kubernetes"}},
+	}
+	followUpGot := lookupAddedComponents(rm, followUp, cache)
+	require.Len(t, followUpGot, 1)
+	resolved, ok := followUpGot[0].(*v1beta3comp.ComponentDefinition)
+	require.True(t, ok)
+	assert.Equal(t, "ConfigMap", resolved.Component.Kind)
+
+	// Also verify addedComponentModelKey preserves ModelReference.Model.Version and normalizes "*".
+	assert.Equal(t, componentModelKey{modelName: "kubernetes", modelVersion: "1.28.0"}, addedComponentModelKey(component.ComponentDefinition{
+		ModelReference: model.ModelReference{Name: "kubernetes", Model: model.Model{Version: "1.28.0"}},
+	}))
+	assert.Equal(t, componentModelKey{modelName: "kubernetes", modelVersion: ""}, addedComponentModelKey(component.ComponentDefinition{
+		ModelReference: model.ModelReference{Name: "kubernetes", Model: model.Model{Version: "*"}},
+	}))
 }

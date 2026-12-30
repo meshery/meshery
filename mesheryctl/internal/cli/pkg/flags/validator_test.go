@@ -697,3 +697,27 @@ func TestInitValidatorsPreservesCommandContext(t *testing.T) {
 		}
 	})
 }
+
+func TestValidateCmdFlagsMissingCommandContext(t *testing.T) {
+	var flags struct{}
+
+	t.Run("returns an error when command is nil", func(t *testing.T) {
+		var cmd *cobra.Command
+		var err error
+		assert.NotPanics(t, func() {
+			err = ValidateCmdFlags(cmd, &flags)
+		})
+		assert.Error(t, err)
+		assert.Contains(t, err.Error(), string(FlagValidatorKey))
+	})
+
+	t.Run("returns an error when command context is nil", func(t *testing.T) {
+		cmd := &cobra.Command{Use: "test"}
+		var err error
+		assert.NotPanics(t, func() {
+			err = ValidateCmdFlags(cmd, &flags)
+		})
+		assert.Error(t, err)
+		assert.Contains(t, err.Error(), string(FlagValidatorKey))
+	})
+}
