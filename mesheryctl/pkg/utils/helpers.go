@@ -1874,8 +1874,6 @@ func IsRemoteURL(path string) (bool, error) {
 			return false, ErrParsingUrl(fmt.Errorf("URL %q has no host: use a remote address such as https://example.com/model", path))
 		}
 		return true, nil
-	case "file":
-		return false, ErrParsingUrl(fmt.Errorf("unsupported URL scheme %q: pass a local file path instead of a file:// URL", u.Scheme))
 	}
 
 	// Any other scheme only marks a URL when "//" immediately follows its colon;

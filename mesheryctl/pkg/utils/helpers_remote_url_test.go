@@ -32,6 +32,7 @@ func TestIsRemoteURL(t *testing.T) {
 		{name: "ftp url", path: "ftp://example.com/design.yaml", wantErrContains: `unsupported URL scheme "ftp"`},
 		{name: "gopher url", path: "gopher://example.com/design.yaml", wantErrContains: `unsupported URL scheme "gopher"`},
 		{name: "file url", path: "file:///tmp/design.yaml", wantErrContains: `unsupported URL scheme "file"`},
+		{name: "file scheme without separator is local", path: "file:/tmp/design.yaml"},
 		{name: "http url without host", path: "https:///model", wantErrContains: "has no host"},
 		{name: "http url without host and separator", path: "https:model.tar", wantErrContains: "has no host"},
 		{name: "malformed https url", path: "https://[invalid", wantErrContains: "missing ']'"},
