@@ -15,6 +15,8 @@
 package design
 
 import (
+	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -78,10 +80,12 @@ func TestReadDesignFile(t *testing.T) {
 		}
 	})
 
-	// A path that traverses a regular file fails with ENOTDIR, which is not
-	// fs.ErrNotExist, so it takes the pass-through branch. Pin that split: the
-	// cause is reported rather than the invalid-path guidance.
-	t.Run("path through a regular file reports the cause", func(t *testing.T) {
+	// A path that traverses a regular file fails with ENOTDIR on Unix, which is
+	// not fs.ErrNotExist, so it takes the pass-through branch and reports the
+	// cause. Windows reports ERROR_PATH_NOT_FOUND instead, which Go maps to
+	// fs.ErrNotExist, so there it takes the invalid-path branch. Pin whichever
+	// branch the platform's own error selects.
+	t.Run("path through a regular file follows the platform error", func(t *testing.T) {
 		nested := filepath.Join(readable, "child.yaml")
 
 		_, wantCause := os.ReadFile(nested)
@@ -96,6 +100,14 @@ func TestReadDesignFile(t *testing.T) {
 		if gotCode := meshkiterrors.GetCode(err); gotCode != utils.ErrFileReadCode {
 			t.Fatalf("readDesignFile(%q) error code = %q, want %q", nested, gotCode, utils.ErrFileReadCode)
 		}
+
+		if errors.Is(wantCause, fs.ErrNotExist) {
+			if !strings.Contains(err.Error(), "is invalid. Enter a valid path") {
+				t.Fatalf("readDesignFile(%q) error = %q, want the invalid-path guidance because the platform reports the cause as fs.ErrNotExist", nested, err)
+			}
+			return
+		}
+
 		if !strings.Contains(err.Error(), wantCause.Error()) {
 			t.Fatalf("readDesignFile(%q) error = %q, want underlying read cause %q", nested, err, wantCause)
 		}
