@@ -518,7 +518,52 @@ func TestQueryFallbackSharesDeadline(t *testing.T) {
 	}
 }
 
-func TestQueryRangeFallbackDoesNotFollowRedirects(t *testing.T) {
+func TestQueryRangeSameHostRedirect(t *testing.T) {
+	const query = `up{job="a+b&c"}`
+	var attempts []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		attempts = append(attempts, r.Method+" "+r.URL.Path)
+		if r.URL.Path == "/prom/api/v1/query_range" {
+			u := *r.URL
+			u.Path += "/"
+			http.Redirect(w, r, u.String(), http.StatusPermanentRedirect)
+			return
+		}
+		if r.Method == http.MethodGet {
+			w.WriteHeader(http.StatusRequestURITooLong)
+			return
+		}
+		if r.PostFormValue("query") != query || r.PostFormValue("step") != "1" || r.Header.Get("Authorization") != "Bearer token" {
+			t.Error("redirected POST lost its form or authorization")
+		}
+		_, _ = w.Write([]byte("ok"))
+	}))
+	defer srv.Close()
+	body, err := New(srv.URL+"/prom/", "token", nil).QueryRange(context.Background(), query, "0", "1", "1")
+	if err != nil || string(body) != "ok" {
+		t.Fatalf("got %q, %v", body, err)
+	}
+	want := []string{"GET /prom/api/v1/query_range", "GET /prom/api/v1/query_range/", "POST /prom/api/v1/query_range", "POST /prom/api/v1/query_range/"}
+	if !reflect.DeepEqual(attempts, want) {
+		t.Fatalf("attempts = %v, want %v", attempts, want)
+	}
+}
+
+func TestQueryRejectsBaseURLQueryAndFragment(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { t.Error("invalid base URL sent a request") }))
+	defer srv.Close()
+	for _, suffix := range []string{"/prom?tenant=x", "/prom#section", "/prom?"} {
+		client := New(srv.URL+suffix, "token", nil)
+		if _, err := client.Query(context.Background(), "up", ""); err == nil || !strings.Contains(err.Error(), "base URL") {
+			t.Errorf("instant query with %q: %v", suffix, err)
+		}
+		if _, err := client.QueryRange(context.Background(), "up", "0", "1", "1"); err == nil || !strings.Contains(err.Error(), "base URL") {
+			t.Errorf("range query with %q: %v", suffix, err)
+		}
+	}
+}
+
+func TestQueryRangeFallbackStopsCrossHostRedirects(t *testing.T) {
 	redirectTarget := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		t.Errorf("redirect target received a %s request", r.Method)
 		w.WriteHeader(http.StatusOK)
@@ -542,7 +587,7 @@ func TestQueryRangeFallbackDoesNotFollowRedirects(t *testing.T) {
 			defer srv.Close()
 
 			client := New(srv.URL, "", nil)
-			if _, err := client.QueryRange(context.Background(), "up", "1", "2", "15"); StatusCode(err) != status {
+			if _, err := client.QueryRange(context.Background(), "up", "1", "2", "15"); StatusCode(err) != status || !strings.Contains(err.Error(), "414") {
 				t.Errorf("expected the fallback redirect status %d, got %v", status, err)
 			}
 			if got := posts.Load(); got != 1 {

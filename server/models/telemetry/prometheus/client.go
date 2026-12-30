@@ -36,6 +36,7 @@ var ErrResponseTooLarge = telemetry.ErrResponseTooLarge
 // use.
 type Client struct {
 	baseURL    string
+	baseURLErr error
 	authHeader string
 	httpClient *http.Client
 	log        logger.Handler
@@ -48,12 +49,25 @@ type Client struct {
 //   - any other non-empty value             -> Bearer token (API key / service-account token)
 //   - empty                                  -> no auth (anonymous Prometheus)
 func New(baseURL, secret string, log logger.Handler) *Client {
+	normalized, err := normalizeBaseURL(baseURL)
 	return &Client{
-		baseURL:    strings.TrimRight(strings.TrimSpace(baseURL), "/"),
+		baseURL:    normalized,
+		baseURLErr: err,
 		authHeader: authHeader(secret),
 		httpClient: &http.Client{Timeout: defaultTimeout},
 		log:        log,
 	}
+}
+
+func normalizeBaseURL(raw string) (string, error) {
+	u, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil || u.Host == "" || (u.Scheme != "http" && u.Scheme != "https") {
+		return "", errors.New("prometheus: expected an absolute HTTP or HTTPS base URL")
+	}
+	if u.RawQuery != "" || u.ForceQuery || u.Fragment != "" {
+		return "", errors.New("prometheus: configure a base URL without a query string or fragment")
+	}
+	return strings.TrimRight(u.String(), "/"), nil
 }
 
 func authHeader(secret string) string {
@@ -115,11 +129,21 @@ func QueryError(err error) error {
 	return errors.New(resp.Error)
 }
 
+// Only replay the form when the redirect preserves POST and its destination
+// authority. Allow HTTP to HTTPS upgrades, but never downgrade a later hop.
+func followFormRedirect(req *http.Request, via []*http.Request) error {
+	if len(via) >= 10 || req.Method != http.MethodPost || !strings.EqualFold(req.URL.Host, via[0].URL.Host) ||
+		req.URL.User != nil || (req.URL.Scheme != "https" && req.URL.Scheme != via[len(via)-1].URL.Scheme) {
+		return http.ErrUseLastResponse
+	}
+	return nil
+}
+
 // do issues a request against the Prometheus API and returns the response body.
 // Non-2xx responses are surfaced as *apiError carrying the status and a trimmed body.
 func (c *Client) do(ctx context.Context, method, path string, query url.Values) ([]byte, error) {
-	if c.baseURL == "" {
-		return nil, fmt.Errorf("prometheus: empty base URL")
+	if c.baseURLErr != nil {
+		return nil, c.baseURLErr
 	}
 	queryGET := method == http.MethodGet && (path == queryRangePath || path == instantQueryPath)
 	if queryGET {
@@ -150,9 +174,7 @@ func (c *Client) do(ctx context.Context, method, path string, query url.Values) 
 	httpClient := c.httpClient
 	if method == http.MethodPost {
 		postClient := *httpClient
-		postClient.CheckRedirect = func(*http.Request, []*http.Request) error {
-			return http.ErrUseLastResponse
-		}
+		postClient.CheckRedirect = followFormRedirect
 		httpClient = &postClient
 	}
 	resp, err := httpClient.Do(req)
@@ -161,7 +183,11 @@ func (c *Client) do(ctx context.Context, method, path string, query url.Values) 
 	}
 	if queryGET && resp.StatusCode == http.StatusRequestURITooLong {
 		_ = resp.Body.Close()
-		return c.do(ctx, http.MethodPost, path, query)
+		body, retryErr := c.do(ctx, http.MethodPost, path, query)
+		if retryErr != nil {
+			return nil, fmt.Errorf("prometheus: retry after HTTP 414 (URI Too Long) failed: %w", retryErr)
+		}
+		return body, nil
 	}
 	defer func() { _ = resp.Body.Close() }()
 
