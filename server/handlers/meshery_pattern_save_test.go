@@ -364,6 +364,47 @@ func TestHandlePatternUpdate_RejectsPublishedVisibility(t *testing.T) {
 	}
 }
 
+func TestHandlePatternUpdate_DesignFile(t *testing.T) {
+	const suppliedFile = `name: supplied-design\nschemaVersion: designs.meshery.io/v1beta1\nversion: 0.0.3\ncomponents: []\n`
+	for _, tc := range []struct {
+		name, fileField string
+		keepsStored     bool
+	}{
+		{"left out", ``, true},
+		{"empty", `,"patternFile":""`, true},
+		{"supplied", `,"patternFile":"` + suppliedFile + `"`, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newPatternPOSTFixture(t)
+			id := uuid.Must(uuid.NewV4())
+			f.seed(t, id)
+
+			body := `{"patternData":{"id":"` + id.String() + `","name":"renamed"` + tc.fileField + `}}`
+			req := httptest.NewRequest(http.MethodPut, "/api/pattern/manifest", strings.NewReader(body))
+			req = mux.SetURLVars(req, map[string]string{"sourcetype": "manifest"})
+			rec := httptest.NewRecorder()
+			f.h.handlePatternUpdate(rec, req, nil, &models.User{ID: uuid.Must(uuid.NewV4())}, f.provider)
+
+			if rec.Code != http.StatusOK {
+				t.Fatalf("status = %d, body = %s", rec.Code, rec.Body.String())
+			}
+			got := f.load(t, id)
+			if got.Name != "renamed" {
+				t.Errorf("name = %q, want renamed", got.Name)
+			}
+			if tc.keepsStored {
+				if got.PatternFile != storedDesignFile {
+					t.Errorf("pattern_file = %q, want the stored design %q", got.PatternFile, storedDesignFile)
+				}
+				return
+			}
+			if !strings.Contains(got.PatternFile, "supplied-design") || !strings.Contains(got.PatternFile, "0.0.4") {
+				t.Errorf("pattern_file = %q, want the supplied design at 0.0.4", got.PatternFile)
+			}
+		})
+	}
+}
+
 type failingPatternSaveProvider struct {
 	*models.DefaultLocalProvider
 	resp []byte
