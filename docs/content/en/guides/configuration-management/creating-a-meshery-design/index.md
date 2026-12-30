@@ -19,7 +19,7 @@ Start with [Meshery installed]({{< ref "installation/_index.md" >}}) and running
 
 Kanvas Designer is available in the [Meshery Playground]({{< ref "installation/playground.md" >}}) and on instances with the extension enabled.
 
-1. Open Kanvas in Designer mode and rename **Untitled Design**, for example to `Request flow`.
+1. Select **Kanvas** in the left navigation menu to open Kanvas in Designer mode, and rename **Untitled Design**, for example to `Request flow`.
 2. Open the **Shapes** picker in the dock and drag two shapes onto the canvas. Double-click each shape to label it, for example *API gateway* and *Backend*.
 3. Drag an arrow from the **Arrows** library in the Shapes picker to show the direction of requests. Use the **Textbox** tool to add a label such as *HTTPS*.
 4. Wait for the cloud with a check mark beside the design name. It indicates that Kanvas saved your changes.
@@ -28,7 +28,7 @@ These elements are visual annotations. See [Canvas Objects](https://docs.layer5.
 
 ## Add Kubernetes components in Kanvas
 
-1. Open Kanvas in Designer mode.
+1. Select **Kanvas** in the left navigation menu to open Kanvas in Designer mode.
 2. Click the Kubernetes icon in the dock.
 3. Drag a **Deployment** and a **Service** onto the canvas.
 4. Wait for the cloud with a check mark beside the design name. It indicates that Kanvas saved your changes.
