@@ -1158,3 +1158,35 @@ func TestExportModelRejectsInvalidBooleanQueryParams(t *testing.T) {
 		assert.NotEmpty(t, body["error"], "query=%s", query)
 	}
 }
+
+func TestRegisterMeshmodels_BodySizeLimit(t *testing.T) {
+	const maxBytes = 4 << 20 // 4 MiB
+
+	t.Run("over limit returns 413", func(t *testing.T) {
+		h, provider := newDeleteConnectionFixture(t)
+		oversized := `{"uploadType":"` + strings.Repeat("a", maxBytes+1) + `"}`
+		req := httptest.NewRequest(http.MethodPost, "/api/meshmodels/register", strings.NewReader(oversized))
+		rec := httptest.NewRecorder()
+
+		h.RegisterMeshmodels(rec, req, nil, &models.User{ID: uuid.Must(uuid.NewV4())}, provider)
+
+		if rec.Code != http.StatusRequestEntityTooLarge {
+			t.Fatalf("status = %d, want %d; body: %s", rec.Code, http.StatusRequestEntityTooLarge, rec.Body.String())
+		}
+	})
+
+	t.Run("at exact limit does not return 413", func(t *testing.T) {
+		h, provider := newDeleteConnectionFixture(t)
+		base := `{"uploadType":"unknown"}`
+		padding := strings.Repeat(" ", maxBytes-len(base))
+		atLimit := base + padding
+		req := httptest.NewRequest(http.MethodPost, "/api/meshmodels/register", strings.NewReader(atLimit))
+		rec := httptest.NewRecorder()
+
+		h.RegisterMeshmodels(rec, req, nil, &models.User{ID: uuid.Must(uuid.NewV4())}, provider)
+
+		if rec.Code == http.StatusRequestEntityTooLarge {
+			t.Fatalf("expected payload at exactly %d bytes to not return 413, got %d", maxBytes, rec.Code)
+		}
+	})
+}

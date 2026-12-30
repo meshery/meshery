@@ -1096,10 +1096,21 @@ func (h *Handler) RegisterMeshmodels(rw http.ResponseWriter, r *http.Request, _ 
 	}
 
 	//Here the codes handles to decode and store the data from the payload
+	const maxRegisterMeshmodelsPayloadSize = 4 << 20 // 4 MiB
+	r.Body = http.MaxBytesReader(rw, r.Body, maxRegisterMeshmodelsPayloadSize)
+
 	var importRequest schemav1beta1.ImportRequest
+
 
 	err = json.NewDecoder(r.Body).Decode(&importRequest)
 	if err != nil {
+		var maxBytesErr *http.MaxBytesError
+		if errors.As(err, &maxBytesErr) {
+			h.log.Info("Request body exceeds maximum allowed size")
+			h.sendErrorEvent(userID, provider, "Request body exceeds maximum allowed size", err, token)
+			writeMeshkitError(rw, ErrRequestBody(err), http.StatusRequestEntityTooLarge)
+			return
+		}
 		h.log.Info("Error in unmarshalling request body")
 		h.sendErrorEvent(userID, provider, "Error in unmarshalling request body", err, token)
 		writeMeshkitError(rw, models.ErrUnmarshal(err, "import request"), http.StatusBadRequest)
