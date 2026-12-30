@@ -116,7 +116,7 @@ mesheryctl perf result saturday-profile --view
 
 	RunE: func(cmd *cobra.Command, args []string) error {
 		// used for searching performance profile
-		var searchString, profileID string
+		var profileID string
 		// setting up for error formatting
 		cmdUsed = cmd.Name()
 
@@ -132,14 +132,7 @@ mesheryctl perf result saturday-profile --view
 
 		rawProfileName := strings.Join(args, " ")
 
-		// handles spaces in args if quoted args passed
-		for i, arg := range args {
-			args[i] = strings.ReplaceAll(arg, " ", "%20")
-		}
-		// Merge args to get profile-name
-		searchString = strings.Join(args, "%20")
-
-		profiles, err := fetchAllPerformanceProfiles(mctlCfg.GetBaseMesheryURL(), searchString)
+		profiles, err := fetchAllPerformanceProfiles(mctlCfg.GetBaseMesheryURL(), rawProfileName)
 		if err != nil {
 			utils.Log.Error(err)
 			return err

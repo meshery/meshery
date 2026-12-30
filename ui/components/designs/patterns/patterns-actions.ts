@@ -249,10 +249,21 @@ export function createPatternsActions(deps) {
     }
 
     if (type === FILE_OPS.UPDATE) {
+      let design;
+      try {
+        design = yaml.load(data);
+      } catch (error) {
+        // Not handleError: it turns off the shared progress bar, which this save never started.
+        notify({
+          message: `${ACTION_TYPES.UPDATE_PATTERN.error_msg}: ${error}`,
+          event_type: EVENT_TYPES.ERROR,
+        });
+        return;
+      }
       updateProgress({ showProgress: true });
-      const design = yaml.load(data);
 
-      updatePattern({
+      // Resolves to the file the server stored, or undefined when the save failed.
+      return updatePattern({
         updateBody: JSON.stringify({
           id,
           name,
@@ -261,9 +272,10 @@ export function createPatternsActions(deps) {
         }),
       })
         .unwrap()
-        .then(() => {
+        .then((savedDesigns) => {
           updateProgress({ showProgress: false });
           notify({ message: `"${name}" Design updated`, event_type: EVENT_TYPES.SUCCESS });
+          return savedDesigns?.[0]?.patternFile;
         })
         .catch((error) => {
           updateProgress({ showProgress: false });

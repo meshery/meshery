@@ -47,12 +47,19 @@ export function getTotalCountOfDeploymentErrors(errors) {
     .reduce((preCount, currEle) => preCount + currEle.errors.length, 0);
 }
 
-function getFieldPathString(fieldPath) {
-  if (!fieldPath) {
+// fieldPath is "<componentName>.settings.<path>", or "<componentName>.<field>" for metadata
+// such as name and labels.
+function getFieldPathString(fieldPath, componentName) {
+  const componentPrefix = `${componentName}.`;
+  if (!fieldPath?.startsWith(componentPrefix)) {
     return '';
   }
 
-  return fieldPath.split('.').splice(2).join(' > ');
+  return fieldPath
+    .slice(componentPrefix.length)
+    .replace(/^settings\./, '')
+    .split('.')
+    .join(' > ');
 }
 
 // errors - [{type, fieldPath, message}]
@@ -177,7 +184,8 @@ const ExpandableComponentErrors = ({
                       disablePadding
                       style={{ fontWeight: 'bold', marginBottom: '0.25rem' }}
                     >
-                      {breakCapitalizedWords(err.Type || '')}: {getFieldPathString(err.FieldPath)}
+                      {breakCapitalizedWords(err.Type || '')}:{' '}
+                      {getFieldPathString(err.FieldPath, componentName)}
                     </Typography>
 
                     <Typography variant="subtitle2" disablePadding>

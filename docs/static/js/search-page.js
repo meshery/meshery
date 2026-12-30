@@ -36,7 +36,16 @@
     }
 
     function escapeLunrSearch(string) {
-        return string.replace(/[+\-&|!(){}\[\]^"~*?:\\]/g, '\\$&');
+        // Lunr splits indexed text on spaces and hyphens, so "cert-manager" is
+        // stored as "cert" and "manager". Split the query the same way: an
+        // escaped hyphen would search for one term that is never in the index.
+        return string
+            .split(lunr.tokenizer.separator)
+            .filter(term => term && !/^\*+$/.test(term))
+            .map(term => term.replace(/[+&|!(){}\[\]^"~*?:\\]/g, '\\$&'))
+            // Match both the exact form and prefix of each term, regardless of order.
+            .map(term => `${term} ${term}*`)
+            .join(' ');
     }
 
     function getSafeHighlightedText(text, query) {
@@ -71,7 +80,10 @@
 
     function performSearch(query, $status) {
         const safeLunrQuery = escapeLunrSearch(query);
-        const results = searchIndex.search(`${safeLunrQuery} ${safeLunrQuery}*`);
+        // A query made only of separators ("--") must not become a bare "*".
+        const results = safeLunrQuery
+            ? searchIndex.search(safeLunrQuery)
+            : [];
 
         const $list = $('<div class="search-results-list">');
 
@@ -87,8 +99,8 @@
             const highlightedTitle = getSafeHighlightedText(doc.title, query);
 
             const $item      = $('<div class="search-result-item">');
-            const $titleElem = $('<h3 class="search-result-title">');
-            const $bullet    = $('<span class="search-result-bullet">&bull;</span>');
+            const $titleElem = $('<h2 class="search-result-title">');
+            const $bullet    = $('<span class="search-result-bullet" aria-hidden="true">&bull;</span>');
             const $link      = $('<a class="search-result-link">').attr('href', resolveSitePath(doc.ref)).html(highlightedTitle);
             const $snippet   = $('<p class="search-result-snippet">').text(snippetRaw);
 

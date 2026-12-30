@@ -33,6 +33,7 @@ type cmdWorkspaceListFlags struct {
 	PageSize int    `json:"pagesize" validate:"min=1,max=100"`
 	Count    bool   `json:"count" validate:"boolean"`
 	OrgId    string `json:"orgId" validate:"required,uuid"`
+	Search   string `json:"search"`
 }
 
 var workspaceListFlags cmdWorkspaceListFlags
@@ -51,6 +52,9 @@ mesheryctl workspace list --orgId [orgId] --page [page-number]
 
 // Display number of available workspaces under a specific organization
 mesheryctl workspace list --orgId [orgId] --count
+
+// List only the workspaces whose name contains a text
+mesheryctl workspace list --orgId [orgId] --search [text]
 `,
 	Args: func(cmd *cobra.Command, args []string) error {
 		if len(args) != 0 {
@@ -87,6 +91,7 @@ mesheryctl workspace list --orgId [orgId] --count
 			PageSize:         workspaceListFlags.PageSize,
 			IsPage:           cmd.Flags().Changed("page"),
 			DisplayCountOnly: workspaceListFlags.Count,
+			SearchTerm:       strings.TrimSpace(workspaceListFlags.Search),
 		}
 
 		return display.ListAsyncPagination(modelData, processDataToDisplay)
@@ -98,6 +103,7 @@ func init() {
 	listWorkspaceCmd.Flags().StringVarP(&workspaceListFlags.OrgId, "orgId", "o", "", "Organization ID")
 	listWorkspaceCmd.Flags().IntVarP(&workspaceListFlags.Page, "page", "", 1, "page number for paginated results. (default: 1)")
 	listWorkspaceCmd.Flags().IntVarP(&workspaceListFlags.PageSize, "pagesize", "", 10, "number of items to be displayed per page for paginated results. (default: 10, max limit: 100)")
+	listWorkspaceCmd.Flags().StringVarP(&workspaceListFlags.Search, "search", "", "", "(optional) list only the workspaces whose name contains this text")
 }
 
 func processDataToDisplay(workspaceResponse *workspace.WorkspacePage) ([][]string, int64) {

@@ -14,7 +14,7 @@ Manage WebAssembly filters
 
 ## Synopsis
 
-View, list, delete, and import WebAssembly filters
+View, list, delete, import, export and clone WebAssembly filters
 
 <pre class='codeblock-pre'>
 <div class='codeblock'>
@@ -72,6 +72,26 @@ Import a WASM filter from a local file or remote URI
 <div class='codeblock'>
 <div class='clipboardjs'>
 mesheryctl filter import [filepath | URI]
+
+</div>
+</div>
+</pre> 
+
+Export a filter's WASM file by name or ID
+<pre class='codeblock-pre'>
+<div class='codeblock'>
+<div class='clipboardjs'>
+mesheryctl filter export [filter-name | ID]
+
+</div>
+</div>
+</pre> 
+
+Clone a filter by name or ID
+<pre class='codeblock-pre'>
+<div class='codeblock'>
+<div class='clipboardjs'>
+mesheryctl filter clone [filter-name | ID] --name [new-name]
 
 </div>
 </div>

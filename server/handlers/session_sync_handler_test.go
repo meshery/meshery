@@ -124,3 +124,29 @@ func TestSessionSyncHandlerPreservesInputWhenRecordPreferencesFails(t *testing.T
 		t.Errorf("submitted UpdatedAt mutated to %v, want %v", submitted.UpdatedAt, staleTime)
 	}
 }
+
+func TestSessionSyncHandlerSetsJSONContentType(t *testing.T) {
+	persister, err := models.NewMapPreferencePersister()
+	if err != nil {
+		t.Fatalf("NewMapPreferencePersister() error = %v", err)
+	}
+	provider := &models.DefaultLocalProvider{MapPreferencePersister: persister}
+	h := &Handler{
+		config: &models.HandlerConfig{AdapterTracker: helpers.NewAdaptersTracker(nil)},
+		log:    newTestLogger(t),
+	}
+	user := &models.User{ID: uuid.Must(uuid.NewV4())}
+	submitted := &models.Preference{}
+
+	req := httptest.NewRequest(http.MethodGet, "/api/system/sync", nil)
+	rec := httptest.NewRecorder()
+
+	h.SessionSyncHandler(rec, req, submitted, user, provider)
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200; body: %s", rec.Code, rec.Body.String())
+	}
+	if got := rec.Result().Header.Get("Content-Type"); got != "application/json" {
+		t.Errorf("Content-Type = %q, want %q", got, "application/json")
+	}
+}

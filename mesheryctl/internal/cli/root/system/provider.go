@@ -16,12 +16,14 @@ package system
 
 import (
 	"fmt"
+	"net"
 	"sort"
 	"strings"
 
 	mesheryctlflags "github.com/meshery/meshery/mesheryctl/internal/cli/pkg/flags"
 	"github.com/meshery/meshery/mesheryctl/internal/cli/root/config"
 	"github.com/meshery/meshery/mesheryctl/pkg/utils"
+	meshkiterrors "github.com/meshery/meshkit/errors"
 	"github.com/pkg/errors"
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
@@ -106,7 +108,19 @@ mesheryctl system provider list
 
 		providers, err := utils.GetProviderInfo(mctlCfg)
 		if err != nil {
-			return err
+			// A failed request (*url.Error) or a body that stopped arriving
+			// is a net.Error. A structured error, such as a status other
+			// than 200, already names its cause. Anything else means the
+			// server answered with something that is not JSON.
+			var netErr net.Error
+			if errors.As(err, &netErr) {
+				return utils.ErrFailRequest(err)
+			}
+			var structured *meshkiterrors.Error
+			if errors.As(err, &structured) {
+				return err
+			}
+			return utils.ErrUnmarshal(err)
 		}
 
 		utils.Log.Info("Available providers:\n")

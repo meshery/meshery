@@ -194,7 +194,7 @@ On the Designs page in table view, open the action menu (⋮) for your design. I
 1. Choose **Validate Design**. This checks the design against component schemas and does not contact a cluster. Fix anything it reports, then validate again.
 2. Optionally choose **Dry Run**. Dry Run talks to a cluster and is not required to finish the lab.
 
-There is no `mesheryctl design validate` or `mesheryctl design check` command. `mesheryctl design evaluate` runs relationship-evaluation policies and writes an evaluated design to a file; it is not a substitute for **Validate Design** and is not required in this lab.
+`mesheryctl design lint design.yaml` can check a local design file offline, but it is not a substitute for **Validate Design** in the UI. `mesheryctl design evaluate` runs relationship-evaluation policies and writes an evaluated design to a file; it is also not a substitute for **Validate Design** and is not required in this lab.
 
 ### Publish to the Catalog
 
@@ -356,12 +356,12 @@ Confirm `mesheryctl system context view` shows the Playground endpoint before yo
    mesheryctl model build kubecon-<your-handle>-logo/v0.1.0
    ```
 
-   This writes `kubecon-<your-handle>-logo-v0-1-0.tar` in your current directory.
+   This writes `kubecon-<your-handle>-logo-v0.1.0.tar` in your current directory.
 
 5. **Import it into the Playground:**
 
    ```sh
-   mesheryctl model import -f kubecon-<your-handle>-logo-v0-1-0.tar
+   mesheryctl model import -f kubecon-<your-handle>-logo-v0.1.0.tar
    mesheryctl model view kubecon-<your-handle>-logo
    ```
 

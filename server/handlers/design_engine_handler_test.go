@@ -17,6 +17,7 @@ import (
 	"github.com/google/go-cmp/cmp/cmpopts"
 	"github.com/meshery/meshery/server/models"
 	patterncore "github.com/meshery/meshery/server/models/pattern/core"
+	"github.com/meshery/meshery/server/models/pattern/patterns/k8s"
 	"github.com/meshery/meshery/server/models/pattern/planner"
 	"github.com/meshery/meshery/server/models/pattern/stages"
 	"github.com/meshery/meshkit/database"
@@ -187,6 +188,32 @@ func TestCollectDeclaredNamespaces(t *testing.T) {
 	}
 	if got["production"] {
 		t.Errorf("metadata.name %q must not be registered; deploy creates the Namespace as %q", "production", "staging")
+	}
+}
+
+// TestCollectDeclaredKinds pins that only what a custom resource definition will serve counts as declared.
+func TestCollectDeclaredKinds(t *testing.T) {
+	crd := func(group string) *component.ComponentDefinition {
+		c := mutateTestComponent("widgets.example.com", "CustomResourceDefinition")
+		c.Configuration = map[string]interface{}{"spec": map[string]interface{}{
+			"group": group,
+			"names": map[string]interface{}{"kind": "Widget", "plural": "widgets"},
+			"versions": []interface{}{
+				map[string]interface{}{"name": "v1", "served": true},
+				map[string]interface{}{"name": "v1beta1", "served": false},
+			},
+		}}
+		return c
+	}
+	empty := mutateTestComponent("empty", "CustomResourceDefinition")
+	otherKind := crd("other.example.com")
+	otherKind.Component.Kind = "Deployment"
+
+	got := collectDeclaredKinds([]*component.ComponentDefinition{crd("example.com"), crd(""), empty, otherKind, nil})
+
+	want := schema.GroupVersionKind{Group: "example.com", Version: "v1", Kind: "Widget"}
+	if len(got) != 1 || !got[want] {
+		t.Fatalf("got %v, want only %v declared", got, want)
 	}
 }
 
@@ -460,7 +487,7 @@ func TestDryRunPreservesFailureCausesOverHTTP(t *testing.T) {
 				Code:     http.StatusForbidden,
 			},
 			want: []patterncore.DryRunFailureCause{
-				{Type: "Failure", FieldPath: "unknown", Message: "denied"},
+				{Type: string(metav1.StatusReasonForbidden), FieldPath: "unknown", Message: "denied"},
 			},
 		},
 		{
@@ -474,7 +501,7 @@ func TestDryRunPreservesFailureCausesOverHTTP(t *testing.T) {
 				Details:  &metav1.StatusDetails{Causes: []metav1.StatusCause{}},
 			},
 			want: []patterncore.DryRunFailureCause{
-				{Type: "Failure", FieldPath: "unknown"},
+				{Type: string(metav1.StatusReasonInvalid), FieldPath: "unknown"},
 			},
 		},
 	}
@@ -570,7 +597,7 @@ func TestDryRunComponent_PreservesComponentOnDelete(t *testing.T) {
 		KubeClient: kubernetes.New(rClient),
 	}
 
-	dResp, err := dryRunComponent(fakeClient, cmp, true, nil, nil)
+	dResp, err := dryRunComponent(fakeClient, cmp, true, k8s.DryRunOptions{})
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -783,6 +810,8 @@ func TestParseDryRunFailure(t *testing.T) {
 		}},
 		{"no details", map[string]interface{}{"status": "Failure", "message": "denied", "code": 403},
 			[]patterncore.DryRunFailureCause{{Type: "Failure", FieldPath: "unknown", Message: "denied"}}},
+		{"no details but a reason", map[string]interface{}{"status": "Failure", "reason": "Forbidden", "message": "denied", "code": 403},
+			[]patterncore.DryRunFailureCause{{Type: "Forbidden", FieldPath: "unknown", Message: "denied"}}},
 		{"empty causes", map[string]interface{}{"status": "Failure", "details": map[string]interface{}{"causes": []interface{}{}}},
 			[]patterncore.DryRunFailureCause{{Type: "Failure", FieldPath: "unknown"}}},
 		{"empty cause message preserves field name", map[string]interface{}{
@@ -980,4 +1009,145 @@ func TestServiceInfoProviderGetMesheryPatternResource(t *testing.T) {
 			t.Fatalf("got (%v, %v), want (nil, %v)", gotID, err, wantErr)
 		}
 	})
+}
+
+func TestExtractWaitTimeout(t *testing.T) {
+	cases := []struct {
+		name    string
+		url     string
+		wait    bool
+		want    string
+		wantErr bool
+	}{
+		{"absent means default", "/api/pattern/deploy?wait=true", true, "0s", false},
+		{"seconds", "/api/pattern/deploy?wait=true&waitTimeout=90s", true, "1m30s", false},
+		{"invalid", "/api/pattern/deploy?wait=true&waitTimeout=soon", true, "", true},
+		{"non-positive", "/api/pattern/deploy?wait=true&waitTimeout=-5s", true, "", true},
+		{"malformed encoding", "/api/pattern/deploy?wait=true&waitTimeout=%zz", true, "", true},
+		{"empty means default", "/api/pattern/deploy?wait=true&waitTimeout=", true, "0s", false},
+		{"unrelated malformed pair ignored", "/api/pattern/deploy?wait=true&page=%zz&waitTimeout=90s", true, "1m30s", false},
+		{"maximum accepted", "/api/pattern/deploy?wait=true&waitTimeout=30m", true, "30m0s", false},
+		{"over maximum rejected", "/api/pattern/deploy?wait=true&waitTimeout=30m1s", true, "", true},
+		{"far over maximum rejected", "/api/pattern/deploy?wait=true&waitTimeout=24h", true, "", true},
+		// Without wait=true the parameter is not validated at all: a stray
+		// waitTimeout must not fail a deploy that is not waiting.
+		{"invalid ignored without wait", "/api/pattern/deploy?waitTimeout=soon", false, "0s", false},
+		{"over maximum ignored without wait", "/api/pattern/deploy?wait=false&waitTimeout=24h", false, "0s", false},
+		{"malformed encoding ignored without wait", "/api/pattern/deploy?waitTimeout=%zz", false, "0s", false},
+		{"valid ignored without wait", "/api/pattern/deploy?waitTimeout=90s", false, "0s", false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := extractWaitTimeout(httptest.NewRequest(http.MethodPost, tc.url, nil), tc.wait)
+			if tc.wantErr {
+				if err == nil {
+					t.Fatalf("extractWaitTimeout(%s) error = nil, want error", tc.url)
+				}
+				return
+			}
+			if err != nil || got.String() != tc.want {
+				t.Fatalf("extractWaitTimeout(%s) = (%v, %v), want (%s, nil)", tc.url, got, err, tc.want)
+			}
+		})
+	}
+}
+
+// TestPatternFileHandler_RejectsMalformedPatternFile verifies that malformed
+// client-supplied patternFile content returns HTTP 400 with the structured
+// MeshKit error envelope rather than HTTP 500.
+func TestPatternFileHandler_RejectsMalformedPatternFile(t *testing.T) {
+	log, err := logger.New("design-engine-malformed-test", logger.Options{})
+	if err != nil {
+		t.Fatalf("failed to build a logger: %v", err)
+	}
+
+	systemID := uuid.Must(uuid.NewV4())
+	h := &Handler{
+		log:      log,
+		SystemID: &systemID,
+	}
+
+	tests := []struct {
+		name         string
+		patternFile  string
+		wantCode     string
+		wantCauses   bool
+		wantRemedies bool
+	}{
+		{
+			name:         "malformed YAML syntax",
+			patternFile:  "invalid: [",
+			wantCode:     ErrPatternFileCode,
+			wantCauses:   true,
+			wantRemedies: true,
+		},
+		{
+			name:        "malformed v1alpha2 structure",
+			patternFile: `services: "not-a-map"`,
+			wantCode:    ErrParsePatternCode,
+		},
+		{
+			name:         "malformed v1beta3 structure",
+			patternFile:  `{"schemaVersion":"designs.meshery.io/v1beta3","components":"not-a-slice"}`,
+			wantCode:     ErrPatternFileCode,
+			wantCauses:   true,
+			wantRemedies: true,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			body, err := json.Marshal(models.MesheryPatternFileDeployPayload{
+				PatternFile: tc.patternFile,
+			})
+			if err != nil {
+				t.Fatalf("failed to encode payload: %v", err)
+			}
+
+			req := httptest.NewRequest(http.MethodPost, "/api/pattern/deploy", bytes.NewReader(body))
+			req = req.WithContext(context.WithValue(req.Context(), models.TokenCtxKey, "test-token"))
+			rw := httptest.NewRecorder()
+
+			h.PatternFileHandler(rw, req, &models.Preference{}, &models.User{ID: uuid.Must(uuid.NewV4())}, nil)
+
+			if rw.Code != http.StatusBadRequest {
+				t.Fatalf("status = %d, want %d; body: %s", rw.Code, http.StatusBadRequest, rw.Body.String())
+			}
+
+			if ct := rw.Header().Get("Content-Type"); !strings.HasPrefix(ct, "application/json") {
+				t.Errorf("Content-Type = %q, want application/json", ct)
+			}
+
+			var resp struct {
+				Error                string   `json:"error"`
+				Code                 string   `json:"code"`
+				Severity             string   `json:"severity"`
+				ProbableCause        []string `json:"probableCause"`
+				SuggestedRemediation []string `json:"suggestedRemediation"`
+				LongDescription      []string `json:"longDescription"`
+			}
+			if err := json.Unmarshal(rw.Body.Bytes(), &resp); err != nil {
+				t.Fatalf("response is not valid JSON: %v; body: %s", err, rw.Body.String())
+			}
+
+			if resp.Code != tc.wantCode {
+				t.Errorf("code = %q, want %q", resp.Code, tc.wantCode)
+			}
+			if resp.Error == "" {
+				t.Errorf("expected non-empty error field; body: %s", rw.Body.String())
+			}
+			if resp.Severity == "" {
+				t.Errorf("expected non-empty severity field; body: %s", rw.Body.String())
+			}
+			if len(resp.LongDescription) == 0 {
+				t.Errorf("expected longDescription to be populated, got %+v", resp)
+			}
+			if tc.wantCauses && len(resp.ProbableCause) == 0 {
+				t.Errorf("expected probableCause to be populated, got %+v", resp)
+			}
+			if tc.wantRemedies && len(resp.SuggestedRemediation) == 0 {
+				t.Errorf("expected suggestedRemediation to be populated, got %+v", resp)
+			}
+		})
+	}
 }

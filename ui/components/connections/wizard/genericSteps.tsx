@@ -1,4 +1,4 @@
-import { useEffect } from 'react';
+import { useEffect, useRef } from 'react';
 import Link from 'next/link';
 import { v4 as uuidv4 } from 'uuid';
 import {
@@ -123,11 +123,14 @@ const CredentialStepBody = ({ ctx }: { ctx: WizardContext }) => {
   // step mounts and only while the field is still untouched, so the default
   // tracks a freshly configured connection name without clobbering a name the
   // user has typed.
+  const hasSeededCredentialNameRef = useRef(false);
   useEffect(() => {
+    if (hasSeededCredentialNameRef.current) return;
+    hasSeededCredentialNameRef.current = true;
     if (!ctx.data.credentialName) {
       ctx.patch({ credentialName: connectionName });
     }
-  }, []);
+  }, [ctx, connectionName]);
 
   return (
     <CredentialAssociationStep

@@ -16,7 +16,6 @@ Developer workflow commands for contributing to Meshery
 
 Dev groups commands that help contributors work on the Meshery codebase
 itself, such as reproducing the required CI checks locally before pushing.
-Find more information at: https://docs.meshery.io/reference/mesheryctl/dev
 
 <pre class='codeblock-pre'>
 <div class='codeblock'>
@@ -29,7 +28,7 @@ mesheryctl dev [flags]
 
 ## Examples
 
-Run the required Go checks locally before pushing:
+Run the required Go checks locally before pushing
 <pre class='codeblock-pre'>
 <div class='codeblock'>
 <div class='clipboardjs'>

@@ -25,8 +25,13 @@ type ParallelProcessGraph struct {
 	wg         sync.WaitGroup
 
 	// ConcurrencyLimit bounds the maximum number of components executing fn concurrently.
-	// If <= 0, DefaultConcurrencyLimit is used.
+	// If <= 0, DefaultConcurrencyLimit is used. Ignored when Semaphore is non-nil.
 	ConcurrencyLimit int
+
+	// Semaphore optionally supplies a caller-owned semaphore to bound concurrent
+	// fn executions across multiple graph traversals (for example, one design
+	// deployed with independent dependency state per cluster).
+	Semaphore chan struct{}
 
 	// MaxJitter is an optional upper bound for random jitter added before executing fn.
 	// Useful in high-scale deployments to desynchronize simultaneous requests.
@@ -116,11 +121,14 @@ func (g *ParallelProcessGraph) Traverse(ctx context.Context, fn VisitFn, withhel
 		return err
 	}
 
-	limit := g.ConcurrencyLimit
-	if limit <= 0 {
-		limit = DefaultConcurrencyLimit
+	sem := g.Semaphore
+	if sem == nil {
+		limit := g.ConcurrencyLimit
+		if limit <= 0 {
+			limit = DefaultConcurrencyLimit
+		}
+		sem = make(chan struct{}, limit)
 	}
-	sem := make(chan struct{}, limit)
 
 	// Spin up the processes concurrently
 	for name, node := range g.ParallelProcessGraphNodeMap {
