@@ -176,6 +176,14 @@ describe('API version disclosure', () => {
     expect(screen.queryByText(/apps/)).toBeNull();
   });
 
+  it('labels the effective version when no scoped alternatives are available', async () => {
+    render(<ApiVersionInfo selected="apps/v2beta2" versions={[]} wildcard />);
+    expect(screen.getByText('API Version: apps/v2beta2 · Beta')).toBeVisible();
+    await userEvent.click(screen.getByRole('button', { name: 'Why this version?' }));
+    expect(screen.getByText(/registry data/)).toBeVisible();
+    expect(screen.queryByRole('list')).toBeNull();
+  });
+
   it.each([undefined, null, '', '  '])('omits missing selection %s', (selected) => {
     const { container } = render(<ApiVersionInfo {...props} selected={selected} />);
     expect(container).toBeEmptyDOMElement();
@@ -232,7 +240,7 @@ it('keeps a selection from another registrant out of the local version list', as
   expect(selected).toBe('apps/v2');
   expect(versions).toEqual(['apps/v1']);
   render(<ApiVersionInfo selected={selected} versions={versions} wildcard={false} />);
-  expect(screen.getByText('API Version: apps/v2')).toBeVisible();
+  expect(screen.getByText('API Version: apps/v2 · Stable')).toBeVisible();
   await userEvent.click(screen.getByRole('button', { name: 'Why this version?' }));
   expect
     .soft(screen.getAllByRole('listitem').map((item) => item.textContent))

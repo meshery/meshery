@@ -21,12 +21,13 @@ export default function ApiVersionInfo({ selected, versions, wildcard }: Props) 
   if (!details) return null;
 
   const { options, reason, selectedStability } = details;
+  const selectedInComparison = reason && options.some((option) => option.version === selected);
   return (
     <Box sx={{ mb: 1, overflowWrap: 'anywhere' }}>
       <Box sx={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', columnGap: 1 }}>
         <Typography variant="body2">
           API Version: {selected}
-          {!reason && ` · ${selectedStability}`}
+          {!selectedInComparison && ` · ${selectedStability}`}
         </Typography>
         {reason && (
           <Button
