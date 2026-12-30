@@ -14,7 +14,7 @@ Import models
 
 ## Synopsis
 
-Import models by specifying the directory, file, or URL. You can also provide a template JSON file and registrant name
+Import models by specifying a directory, file, or HTTP(S) URL. Other URL schemes are rejected; Windows drive-letter paths are treated as local paths. For source examples and details, see [Importing Models]({{< ref "guides/configuration-management/importing-models/index.md" >}}).
 
 <pre class='codeblock-pre'>
 <div class='codeblock'>
