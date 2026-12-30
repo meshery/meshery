@@ -34,6 +34,7 @@ func TestIsRemoteURL(t *testing.T) {
 		{name: "file url", path: "file:///tmp/design.yaml", wantErrContains: `unsupported URL scheme "file"`},
 		{name: "file scheme without separator is local", path: "file:/tmp/design.yaml"},
 		{name: "http url without host", path: "https:///model", wantErrContains: "has no host"},
+		{name: "http url with port but without host", path: "https://:443/model", wantErrContains: "has no host"},
 		{name: "http url without host and separator", path: "https:model.tar", wantErrContains: "has no host"},
 		{name: "malformed https url", path: "https://[invalid", wantErrContains: "missing ']'"},
 		// A colon inside a file name is not a scheme: the value is a local path.

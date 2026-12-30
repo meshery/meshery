@@ -1870,7 +1870,7 @@ func IsRemoteURL(path string) (bool, error) {
 	case "http", "https":
 		// An HTTP(S) value always names a URL, with or without "//", so a
 		// missing host is an error rather than a local path.
-		if u.Host == "" {
+		if u.Hostname() == "" {
 			return false, ErrParsingUrl(fmt.Errorf("URL %q has no host: use a remote address such as https://example.com/model", path))
 		}
 		return true, nil
