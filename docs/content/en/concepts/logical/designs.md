@@ -9,13 +9,13 @@ Like a Google Doc, Designs are your primary tool for collaborative authorship of
 
 As the deployable unit in Meshery, a Design consists of [Components]({{< ref "concepts/logical/components.md" >}}) and [Relationships]({{< ref "concepts/logical/relationships/index.md" >}}). Designs are how you can describe your desired infrastructure state.
 
-### Constraints on Designs
+## Constraints on Designs
 
 - Designs belong to only one Workspace at any given time. Designs can be transferred between Workspaces.
 - Designs can be shared with other users or teams.
 - The user who creates a Design is the Design **Owner**. The Design Owner can grant other users *read* or *write* access to the Design and can *delete* the Design.
   
-### Features of Designs
+## Features of Designs
 
 - Designs can be **cloned**. Cloning a Design creates a new Design that is a copy of the original Design. The new Design is owned by the user who cloned it.
 - Designs can be **merged**. Merging a Design combines two Designs into a single Design. 
@@ -49,7 +49,7 @@ As the deployable unit in Meshery, a Design consists of [Components]({{< ref "co
 <!-- - While there cannot be two components with the same name within a Design, however, there can be two components with the same name in different Designs. -->
 - _(Coming in v0.9)_ Designs can be converted into reusable Patterns. Creating a Pattern involves replacing the values of the variables in the design with the values provided by another user. Patterns can be shared with other users or teams.
 
-### Controlling Access to Designs
+## Controlling Access to Designs
 
 When creating a new design by default it's visibility level will be set to **public**. [Remote Providers]({{< ref "reference/extensibility/providers/index.md" >}}) have the option of offering additional visibility levels like **private** and **published**.
 
