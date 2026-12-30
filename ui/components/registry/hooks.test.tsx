@@ -1,4 +1,5 @@
-import { renderHook, act } from '@testing-library/react';
+import React from 'react';
+import { render, renderHook, act } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const routerState = {
@@ -86,6 +87,84 @@ describe('useMeshModelComponentRouter', () => {
     routerState.query = { searchText: 'kube' };
     const { result } = renderHook(() => useMeshModelComponentRouter());
     expect(result.current.searchQuery).toBe('kube');
+  });
+
+  it('calls router.push only after commit and not during render when tab is omitted', () => {
+    routerState.query = { settingsCategory: 'Registry', searchText: 'kube' };
+    let isRendering = false;
+    const callPhases: string[] = [];
+    routerState.push = vi.fn(() => {
+      callPhases.push(isRendering ? 'render' : 'post-commit');
+    });
+
+    function Probe() {
+      isRendering = true;
+      try {
+        useMeshModelComponentRouter();
+      } finally {
+        isRendering = false;
+      }
+      return null;
+    }
+
+    render(
+      <React.StrictMode>
+        <Probe />
+      </React.StrictMode>,
+    );
+
+    expect(callPhases.length).toBeGreaterThan(0);
+    expect(callPhases.every((phase) => phase === 'post-commit')).toBe(true);
+    expect(routerState.push).toHaveBeenCalledWith({
+      pathname: '/registry',
+      query: { settingsCategory: 'Registry', searchText: 'kube', tab: 'Models' },
+    });
+  });
+
+  it('does not call router.push when render throws before commit', () => {
+    routerState.query = { settingsCategory: 'Registry' };
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
+
+    function ThrowingProbe() {
+      useMeshModelComponentRouter();
+      throw new Error('render aborted');
+    }
+
+    try {
+      expect(() => render(<ThrowingProbe />)).toThrow('render aborted');
+    } finally {
+      consoleError.mockRestore();
+    }
+
+    expect(routerState.push).not.toHaveBeenCalled();
+  });
+
+  it('does not re-fire router.push across re-renders while tab remains omitted', () => {
+    routerState.query = { settingsCategory: 'Registry' };
+    const { rerender } = renderHook(() => useMeshModelComponentRouter());
+
+    expect(routerState.push).toHaveBeenCalledTimes(1);
+
+    routerState.query = { settingsCategory: 'Registry', searchText: 'kube' };
+    rerender();
+
+    expect(routerState.push).toHaveBeenCalledTimes(1);
+  });
+
+  it('redirects when tab is initially present and later removed', () => {
+    routerState.query = { settingsCategory: 'Registry', tab: 'Components' };
+    const { rerender } = renderHook(() => useMeshModelComponentRouter());
+
+    expect(routerState.push).not.toHaveBeenCalled();
+
+    routerState.query = { settingsCategory: 'Registry' };
+    rerender();
+
+    expect(routerState.push).toHaveBeenCalledTimes(1);
+    expect(routerState.push).toHaveBeenCalledWith({
+      pathname: '/registry',
+      query: { settingsCategory: 'Registry', tab: 'Models' },
+    });
   });
 });
 

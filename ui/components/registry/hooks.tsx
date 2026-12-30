@@ -5,17 +5,26 @@ import { useRef } from 'react';
 
 export const useMeshModelComponentRouter = () => {
   const router = useRouter();
-  const { query } = router;
+  const routerRef = useRef(router);
+  const { query, pathname } = router;
+  const shouldRedirectToModels = query.settingsCategory === REGISTRY && !query.tab;
 
-  if (query.settingsCategory === REGISTRY && !query.tab) {
-    router.push({
-      pathname: router.pathname,
+  useEffect(() => {
+    routerRef.current = router;
+  });
+
+  useEffect(() => {
+    if (!shouldRedirectToModels) return;
+    const currentRouter = routerRef.current;
+    currentRouter.push({
+      pathname: currentRouter.pathname,
       query: {
-        ...query,
+        ...currentRouter.query,
         tab: MODELS,
       },
     });
-  }
+  }, [shouldRedirectToModels, pathname]);
+
   const searchQuery = query.searchText || null;
   const selectedTab = query.tab === GRAFANA || query.tab === PROMETHEUS ? OVERVIEW : query.tab;
   const selectedPageSize = query.pagesize || 25;
