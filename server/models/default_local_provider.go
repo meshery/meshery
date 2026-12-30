@@ -1674,37 +1674,9 @@ func (l *DefaultLocalProvider) SavePerformanceProfile(_ string, performanceProfi
 
 	if performanceProfile.Metadata == nil {
 		performanceProfile.Metadata = core.Map{}
-	} else if performanceProfile.ID != (core.Uuid{}) && l.PerformanceProfilesPersister != nil {
-		// Profile edit requests read from redacted GET endpoints omit
-		// ca_certificate.file; preserve the stored certificate data when the
-		// certificate name is unchanged and no replacement file is supplied.
-		if caCert, ok := performanceProfile.Metadata["ca_certificate"].(map[string]interface{}); ok {
-			incomingName, _ := caCert["name"].(string)
-			incomingFile, _ := caCert["file"].(string)
-			if incomingName != "" && incomingFile == "" {
-				existing, err := l.PerformanceProfilesPersister.GetPerformanceProfile(performanceProfile.ID)
-				if err != nil {
-					if meshkiterrors.GetCode(err) != ErrResultNotFoundCode {
-						return nil, err
-					}
-				} else if existing != nil {
-					if existingCert, ok := existing.Metadata["ca_certificate"].(map[string]interface{}); ok {
-						existingName, _ := existingCert["name"].(string)
-						existingFile, _ := existingCert["file"].(string)
-						if existingName == incomingName && existingFile != "" {
-							clonedCert := maps.Clone(caCert)
-							clonedCert["file"] = existingFile
-							clonedMeta := maps.Clone(performanceProfile.Metadata)
-							clonedMeta["ca_certificate"] = clonedCert
-							performanceProfile.Metadata = clonedMeta
-						}
-					}
-				}
-			}
-		}
 	}
 
-	if err := l.PerformanceProfilesPersister.SavePerformanceProfile(performanceProfile.ID, performanceProfile); err != nil {
+	if err := l.PerformanceProfilesPersister.SavePerformanceProfilePreservingCACertificate(performanceProfile); err != nil {
 		return nil, err
 	}
 

@@ -4765,11 +4765,7 @@ func (l *RemoteProvider) SavePerformanceProfile(tokenString string, pp *Performa
 	}
 
 	if resp.StatusCode == http.StatusOK || resp.StatusCode == http.StatusCreated {
-		if sanitized, sanitizeErr := SanitizePerformanceProfileCertData(bdr); sanitizeErr == nil {
-			l.Log.Info("performance profile sent to remote provider: ", string(sanitized))
-		} else {
-			l.Log.Info("performance profile sent to remote provider")
-		}
+		l.Log.Info("performance profile sent to remote provider")
 		return bdr, nil
 	}
 
