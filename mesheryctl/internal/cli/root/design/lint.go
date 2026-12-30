@@ -195,6 +195,10 @@ func lintDesign(pf *designv1beta3.PatternFile, registry *lintRegistry) lintRepor
 		if modelName == "" {
 			report.add(lintSeverityError, "missing-field", path+"/model", "%s has no model", label)
 		}
+		if registry != nil && c.Component.Version == "" {
+			// The server does not look a component up without one.
+			report.add(lintSeverityError, "missing-field", path+"/component/version", "%s has no apiVersion", label)
+		}
 
 		schema, schemaSource := c.Component.Schema, "embedded"
 		hasSchema := schema != ""

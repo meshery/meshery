@@ -425,6 +425,13 @@ func TestDesignLintModelsDir(t *testing.T) {
 			require.Equal(t, []lintFinding{tc.want}, report.Findings)
 		})
 	}
+
+	// A missing apiVersion is reported next to a missing kind or model and an unknown model.
+	for _, other := range [][]string{{"DEPLOYMENT_KIND", `""`}, {"MODEL_NAME", `""`}, {"MODEL_NAME", "kubernets"}} {
+		report, err := runLintWithModels(t, lintTestDesign(append(other, "apps/v1", `""`)...), modelsDir)
+		require.ErrorIs(t, err, errLintFailed)
+		require.Contains(t, report.Findings, lintFinding{lintSeverityError, "missing-field", "/components/1/component/version", `component "web" has no apiVersion`}, other)
+	}
 }
 
 func TestDesignLintModelsDirSchema(t *testing.T) {

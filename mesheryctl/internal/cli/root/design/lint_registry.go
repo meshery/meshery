@@ -161,7 +161,7 @@ func lintRegistration(report *lintReport, registry *lintRegistry, path, label st
 		return match, false
 	}
 	if ref.apiVersion == "" {
-		report.add(lintSeverityError, "missing-field", path+"/component/version", "%s has no apiVersion", label)
+		// The caller reports it.
 		return match, false
 	}
 
