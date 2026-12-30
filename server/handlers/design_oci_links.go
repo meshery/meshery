@@ -20,10 +20,9 @@ func regularOCIArchive(data []byte) []byte {
 	limits := utils.DefaultExtractLimits()
 	members := make(map[string]*tar.Header)
 	contents := make(map[string][]byte)
-	source := bytes.NewReader(data)
-	tr := tar.NewReader(source)
+	tr := tar.NewReader(bytes.NewReader(data))
 	var links []string
-	remaining := limits.MaxTotalSize
+	remaining := min(limits.MaxTotalSize, int64(len(data)))
 	for {
 		h, err := tr.Next()
 		if err == io.EOF {
@@ -43,19 +42,16 @@ func regularOCIArchive(data []byte) []byte {
 		}
 		members[h.Name] = h
 		switch h.Typeflag {
-		case tar.TypeReg:
-			// Only contiguous payloads can be referenced directly in the input.
-			for key := range h.PAXRecords {
-				if strings.HasPrefix(key, "GNU.sparse.") {
-					return nil
-				}
+		case tar.TypeReg, tar.TypeGNUSparse:
+			if h.Size < 0 || h.Size > min(limits.MaxFileSize, remaining) {
+				return nil
 			}
-			if h.Size < 0 || h.Size > min(limits.MaxFileSize, remaining, int64(source.Len())) {
+			payload, err := io.ReadAll(tr)
+			if err != nil || int64(len(payload)) != h.Size {
 				return nil
 			}
 			remaining -= h.Size
-			start := len(data) - source.Len()
-			contents[h.Name] = data[start : start+int(h.Size)]
+			contents[h.Name] = payload
 		case tar.TypeDir:
 		case tar.TypeLink, tar.TypeSymlink:
 			if h.Linkname == "" || path.IsAbs(h.Linkname) || strings.Contains(h.Linkname, `\`) {
