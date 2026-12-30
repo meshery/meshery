@@ -329,3 +329,21 @@ func TestMeshsyncDeleteEventNilMetadataKeepsIdentifiedObject(t *testing.T) {
 		}
 	}
 }
+
+func TestMeshsyncDeleteEventNilMetadataRemovesUIDlessObject(t *testing.T) {
+	mh := newMeshsyncEventsTestHandler(t)
+	id := configMapID(t, "web")
+	stored := configMapObject("web", "105")
+	if err := mh.persistStoreUpdate(&stored); err != nil {
+		t.Fatalf("persistStoreUpdate failed: %v", err)
+	}
+
+	err := mh.meshsyncEventsAccumulator(&meshkitBroker.Message{
+		EventType: meshkitBroker.Delete,
+		Object:    map[string]any{"id": id, "apiVersion": "v1", "kind": "ConfigMap"},
+	})
+	if err != nil {
+		t.Fatalf("nil-metadata delete for UID-less object returned error: %v", err)
+	}
+	assertMeshSyncRows(t, &mh.dbHandler, id, 0)
+}

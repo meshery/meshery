@@ -362,6 +362,12 @@ func (mh *MeshsyncDataHandler) meshsyncEventsAccumulator(event *broker.Message) 
 			}
 			return nil
 		}
+		if obj.KubernetesResourceMeta == nil {
+			if mh.log != nil {
+				mh.log.Info("Deleted MeshSync resource with ID: ", obj.ID, " of kind: ", obj.Kind)
+			}
+			return nil
+		}
 	}
 
 	mh.log.Info("Updated database in response to ", event.EventType, " event of object: ", obj.KubernetesResourceMeta.Name, " in namespace: ", obj.KubernetesResourceMeta.Namespace, " of kind: ", obj.Kind)
