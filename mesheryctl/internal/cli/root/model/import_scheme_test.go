@@ -24,8 +24,8 @@ import (
 // server or authentication failure.
 func TestImportModelRejectsUnsupportedURLScheme(t *testing.T) {
 	tests := []struct {
-		name string
-		path string
+		name   string
+		path   string
 		scheme string
 	}{
 		{name: "ftp url", path: "ftp://example.com/model", scheme: "ftp"},
