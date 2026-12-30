@@ -1,4 +1,6 @@
 import React from 'react';
+import { configureStore } from '@reduxjs/toolkit';
+import prefTest from '@/store/slices/prefTest';
 import { SistentThemeProvider } from '@sistent/sistent';
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -35,16 +37,19 @@ vi.mock('@sistent/mui-datatables', () => ({
     return <div data-testid="results-table" />;
   },
 }));
+const makeStore = () => configureStore({ reducer: { prefTest } });
+let store: ReturnType<typeof makeStore>;
 vi.mock('react-redux', () => ({
-  useDispatch: () => vi.fn(),
+  useDispatch: () => store.dispatch,
   useSelector: (selector: any) =>
-    selector({ ui: { providerCapabilities: {} }, prefTest: { results_selection: {} } }),
+    selector({ ui: { providerCapabilities: {} }, ...store.getState() }),
 }));
 vi.mock('../../utils/hooks/useNotification', () => ({
   useNotification: () => ({ notify: vi.fn() }),
 }));
-vi.mock('@/store/slices/mesheryUi', () => ({ updateProgressAction: vi.fn() }));
-vi.mock('@/store/slices/prefTest', () => ({ updateResultsSelection: vi.fn() }));
+vi.mock('@/store/slices/mesheryUi', () => ({
+  updateProgressAction: () => ({ type: 'test/progress' }),
+}));
 vi.mock('../shared/Modal/GenericModal', () => ({
   default: ({ open, Content }: { open?: boolean; Content?: React.ReactElement }) =>
     open ? (
@@ -124,6 +129,7 @@ function expectShareMessage(claim: string) {
 
 describe('PerformanceResults', () => {
   beforeEach(() => {
+    store = makeStore();
     vi.useFakeTimers();
     useGetPerformanceProfileResultsQuery.mockReset();
     tableProps.current = null;
@@ -192,6 +198,53 @@ describe('PerformanceResults', () => {
 
     fireEvent.click(await screen.findByRole('button', { name: 'Share' }));
     expectShareMessage(claim);
+  });
+
+  it('keeps selected run IDs through a sort, another selection, and a page change', () => {
+    const alpha = { mesheryId: 'a', name: 'Alpha' };
+    const beta = { mesheryId: 'b', name: 'Beta' };
+    const gamma = { mesheryId: 'c', name: 'Gamma' };
+    const respond = (...results) =>
+      useGetPerformanceProfileResultsQuery.mockReturnValue({
+        data: { results, pageSize: 10, totalCount: 12 },
+        isFetching: false,
+        isError: false,
+        error: undefined,
+      });
+    respond(alpha, beta, gamma);
+    const { rerender } = render(<ShareResults />);
+    const options = () => tableProps.current.options;
+    const select = (...indices: number[]) => {
+      act(() =>
+        options().onRowSelectionChange(
+          [],
+          indices.map((dataIndex) => ({ dataIndex })),
+        ),
+      );
+      rerender(<ShareResults />);
+    };
+    const selectedNames = () =>
+      Object.values(store.getState().prefTest.results_selection['profile-results']).map(
+        (result: { name: string }) => result.name,
+      );
+    select(0);
+    act(() =>
+      options().onTableChange('sort', { activeColumn: 0, announceText: 'Name : descending' }),
+    );
+    respond(gamma, beta, alpha);
+    rerender(<ShareResults />);
+    expect(lastQueryArgs().order).toBe('name desc');
+    expect(options().rowsSelected).toEqual([2]);
+    select(2, 1);
+    expect(selectedNames()).toEqual(['Alpha', 'Beta']);
+    act(() => options().onTableChange('changePage', { page: 1 }));
+    respond(gamma);
+    rerender(<ShareResults />);
+    expect(options().rowsSelected).not.toContain(0);
+    select(0);
+    expect(selectedNames()).toEqual(['Alpha', 'Beta', 'Gamma']);
+    select();
+    expect(selectedNames()).toEqual(['Alpha', 'Beta']);
   });
 
   it('goes back to the first page when searching from a later page', () => {

@@ -374,23 +374,10 @@ function getSocialMessageForPerformanceTest(runnerResults: PerformanceResult['ru
   return `${service}${latency} using @mesheryio with @smp_spec! Find out how fast your service is with`;
 }
 
-function generateSelectedRows(results_selection, page, pageSize) {
-  const rowsSelected = [];
-  Object.keys(results_selection).forEach((pg) => {
-    if (parseInt(pg) !== page) {
-      Object.keys(results_selection[parseInt(pg)]).forEach((ind) => {
-        const val = (parseInt(pg) + 1) * pageSize + parseInt(ind) + 1;
-        rowsSelected.push(val);
-      });
-    } else {
-      Object.keys(results_selection[page]).forEach((ind) => {
-        const val = parseInt(ind);
-        rowsSelected.push(val);
-      });
-    }
-  });
-
-  return rowsSelected;
+// Provider test IDs identify older results without a Meshery ID.
+function resultKey(result: PerformanceResult) {
+  if (result.mesheryId) return `meshery:${result.mesheryId}`;
+  if (result.testId) return `test:${result.testId}`;
 }
 
 function ResultChart({ result, handleTabChange, tabValue }) {
@@ -583,6 +570,17 @@ function MesheryResults({ endpoint, CustomHeader = <div />, elevation = 4 }) {
     setActiveShare,
   );
 
+  // Keep selections across pages and profile navigation until Deselect All.
+  const selectionKey = 'profile-results';
+  const selected: Record<string, PerformanceResult> = results_selection[selectionKey] || {};
+  const pageKeys = results.map(resultKey);
+  const visibleKeys = new Set(pageKeys);
+  const rowsSelected = pageKeys.flatMap((key, index) => (key && selected[key] ? [index] : []));
+  // The table counts off-page selections in its toolbar. Give each one an
+  // index outside the current data so it cannot check a different run.
+  const offPage = Object.keys(selected).filter((key) => !visibleKeys.has(key));
+  offPage.forEach((_, index) => rowsSelected.push(results.length + index));
+
   const options = {
     elevation: elevation,
     filter: false,
@@ -598,20 +596,17 @@ function MesheryResults({ endpoint, CustomHeader = <div />, elevation = 4 }) {
     rowsPerPageOptions: [10, 20, 25],
     fixedHeader: true,
     page,
-    rowsSelected: generateSelectedRows(results_selection, page, pageSize),
+    rowsSelected,
+    isRowSelectable: (index) => !!pageKeys[index],
     print: false,
     download: false,
-    onRowsSelect: (_, allRowsSelected) => {
-      // const rs = self.props.results_selection;
-      const res = {};
-      allRowsSelected.forEach(({ dataIndex }) => {
-        if (dataIndex < pageSize) {
-          if (res[dataIndex]) delete res[dataIndex];
-          else res[dataIndex] = results[dataIndex];
-        }
-      });
-
-      dispatch(updateResultsSelection({ page, results: res }));
+    onRowSelectionChange: (_, allRowsSelected) => {
+      const next = Object.fromEntries(offPage.map((key) => [key, selected[key]]));
+      for (const { dataIndex } of allRowsSelected) {
+        const key = pageKeys[dataIndex];
+        if (key) next[key] = results[dataIndex];
+      }
+      dispatch(updateResultsSelection({ page: selectionKey, results: next }));
     },
 
     onTableChange: (action, tableState) => {
@@ -651,20 +646,9 @@ function MesheryResults({ endpoint, CustomHeader = <div />, elevation = 4 }) {
           break;
       }
     },
-    customToolbarSelect: function CustomToolbarSelectComponent(
-      selectedRows,
-      displayData,
-      setSelectedRows,
-    ) {
-      return (
-        <CustomToolbarSelect
-          selectedRows={selectedRows}
-          displayData={displayData}
-          setSelectedRows={setSelectedRows}
-          results={results}
-        />
-      );
-    },
+    customToolbarSelect: (_selectedRows, _displayData, setSelectedRows) => (
+      <CustomToolbarSelect setSelectedRows={setSelectedRows} />
+    ),
   };
 
   function handleTabChange(event, newValue) {
