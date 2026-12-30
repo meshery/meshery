@@ -59,6 +59,34 @@ func TestProcessConnectionRegistration_RequestBodyErrors(t *testing.T) {
 			wantCode: ErrRequestBodyCode,
 		},
 		{
+			// The decode fails on the first value, long before the cap is
+			// reached; the oversized body must still be reported as too large.
+			name: "type error over the limit",
+			body: func() io.Reader {
+				prefix := `{"id":1}`
+				return strings.NewReader(prefix + strings.Repeat(" ", (4<<20)-len(prefix)+1))
+			},
+			want:     http.StatusRequestEntityTooLarge,
+			wantCode: ErrRequestBodyCode,
+		},
+		{
+			name: "syntax error over the limit",
+			body: func() io.Reader {
+				prefix := `{"id":}`
+				return strings.NewReader(prefix + strings.Repeat(" ", (4<<20)-len(prefix)+1))
+			},
+			want:     http.StatusRequestEntityTooLarge,
+			wantCode: ErrRequestBodyCode,
+		},
+		{
+			name: "syntax error within the limit",
+			body: func() io.Reader {
+				return strings.NewReader(`{"id":}`)
+			},
+			want:     http.StatusBadRequest,
+			wantCode: models.ErrUnmarshalCode,
+		},
+		{
 			name: "read error",
 			body: func() io.Reader {
 				return iotest.ErrReader(errors.New("connection reset"))
@@ -93,5 +121,68 @@ func TestProcessConnectionRegistration_RequestBodyErrors(t *testing.T) {
 				assertMeshkitErrorBody(t, rec, body.wantCode)
 			})
 		}
+	}
+}
+
+// decodeConnectionJSON is driven directly for the boundary: a valid body of
+// exactly 4 MiB is accepted, and one byte more is rejected with 413.
+func TestDecodeConnectionJSON_Boundary(t *testing.T) {
+	h := &Handler{config: &models.HandlerConfig{}, log: newTestLogger(t)}
+	doc := `{"id":"00000000-0000-0000-0000-000000000000"}`
+
+	cases := []struct {
+		name     string
+		body     string
+		wantOK   bool
+		want     int
+		wantCode string
+	}{
+		{
+			name:   "valid JSON exactly at the limit",
+			body:   doc + strings.Repeat(" ", (4<<20)-len(doc)),
+			wantOK: true,
+		},
+		{
+			name:     "valid JSON one byte over the limit",
+			body:     doc + strings.Repeat(" ", (4<<20)-len(doc)+1),
+			want:     http.StatusRequestEntityTooLarge,
+			wantCode: ErrRequestBodyCode,
+		},
+		{
+			name:     "type error one byte over the limit",
+			body:     `{"id":1}` + strings.Repeat(" ", (4<<20)-len(`{"id":1}`)+1),
+			want:     http.StatusRequestEntityTooLarge,
+			wantCode: ErrRequestBodyCode,
+		},
+		{
+			name:     "type error at the limit",
+			body:     `{"id":1}` + strings.Repeat(" ", (4<<20)-len(`{"id":1}`)),
+			want:     http.StatusBadRequest,
+			wantCode: models.ErrUnmarshalCode,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodDelete, "/api/integrations/connections/register", strings.NewReader(tc.body))
+			rec := httptest.NewRecorder()
+			body := map[string]string{}
+
+			ok := h.decodeConnectionJSON(rec, req, &body, "request body")
+
+			if ok != tc.wantOK {
+				t.Fatalf("decodeConnectionJSON = %v, want %v (status %d: %s)", ok, tc.wantOK, rec.Code, rec.Body.String())
+			}
+			if tc.wantOK {
+				if body["id"] == "" {
+					t.Fatalf("body was not decoded: %v", body)
+				}
+				return
+			}
+			if rec.Code != tc.want {
+				t.Fatalf("status = %d, want %d: %s", rec.Code, tc.want, rec.Body.String())
+			}
+			assertMeshkitErrorBody(t, rec, tc.wantCode)
+		})
 	}
 }

@@ -378,14 +378,24 @@ func (h *Handler) readConnectionPayload(w http.ResponseWriter, req *http.Request
 // (413 when the body is over the cap, 400 for any other read or decode error)
 // and returns false. what names the payload in the decode error message.
 func (h *Handler) decodeConnectionJSON(w http.ResponseWriter, req *http.Request, v any, what string) bool {
-	err := decodeBoundedRegistryBody(http.MaxBytesReader(w, req.Body, maxConnectionPayloadSize), v)
+	body := http.MaxBytesReader(w, req.Body, maxConnectionPayloadSize)
+	err := decodeBoundedRegistryBody(body, v)
 	if err == nil {
 		return true
 	}
+	var tooLarge *http.MaxBytesError
+	if !stderrors.As(err, &tooLarge) {
+		// The decode failed before the cap was reached (a type mismatch or a
+		// syntax error near the start of the body). Drain the rest so an
+		// oversized body is still answered with 413; a malformed body within
+		// the cap keeps its decode error and a 400.
+		if _, drainErr := io.Copy(io.Discard, body); stderrors.As(drainErr, &tooLarge) {
+			err = drainErr
+		}
+	}
 	status := http.StatusBadRequest
 	respErr := models.ErrUnmarshal(err, what)
-	var tooLarge *http.MaxBytesError
-	if stderrors.As(err, &tooLarge) {
+	if tooLarge != nil {
 		status = http.StatusRequestEntityTooLarge
 		respErr = ErrRequestBody(err)
 	}
