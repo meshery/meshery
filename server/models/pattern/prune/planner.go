@@ -1,0 +1,462 @@
+package prune
+
+import (
+	"fmt"
+	"sort"
+	"strings"
+
+	"github.com/gofrs/uuid"
+	"github.com/meshery/meshkit/orchestration"
+)
+
+const (
+	// DesignIDLabel identifies the Meshery Design label stamped onto applied resources.
+	DesignIDLabel = orchestration.ResourceSourceDesignIdLabelKey
+	// PruneAnnotationKey opts an individual resource out of pruning when set to "false".
+	PruneAnnotationKey = "design.meshery.io/prune"
+	// ManagedByLabelKey is the standard Kubernetes label checked for Helm ownership.
+	ManagedByLabelKey = "app.kubernetes.io/managed-by"
+	// HelmReleaseNameAnnotation marks resources managed by a Helm release.
+	HelmReleaseNameAnnotation = "meta.helm.sh/release-name"
+)
+
+// SkipReason names why a resource or context was excluded from pruning.
+type SkipReason string
+
+const (
+	SkipUnverifiedOwnership SkipReason = "unverifiedOwnership"
+	SkipUIDMismatch         SkipReason = "uidMismatch"
+	SkipClusterScoped       SkipReason = "clusterScoped"
+	SkipOwnerReferenced     SkipReason = "ownerReferenced"
+	SkipHelmManaged         SkipReason = "helmManaged"
+	SkipAdapterManaged      SkipReason = "adapterManaged"
+	SkipPruneDisabled       SkipReason = "pruneDisabled"
+	SkipApplyIncomplete     SkipReason = "applyIncomplete"
+	SkipChangedAfterPlan    SkipReason = "changedAfterPlan"
+)
+
+// IdentityKey is the logical equality key for Kubernetes resource retention.
+// APIVersion is intentionally excluded so updating a retained resource's API
+// version does not classify the resource as removed.
+type IdentityKey struct {
+	APIGroup  string
+	Kind      string
+	Namespace string
+	Name      string
+}
+
+// ResourceIdentity identifies a Kubernetes resource across planning, dry-run,
+// and deletion re-validation.
+type ResourceIdentity struct {
+	APIGroup    string `json:"apiGroup"`
+	APIVersion  string `json:"apiVersion"`
+	Kind        string `json:"kind"`
+	Namespace   string `json:"namespace"`
+	Name        string `json:"name"`
+	UID         string `json:"uid,omitempty"`
+	ComponentID string `json:"componentId,omitempty"`
+}
+
+// Key returns the normalized logical equality key for r.
+func (r ResourceIdentity) Key(clusterScoped bool) IdentityKey {
+	return IdentityKey{
+		APIGroup:  r.APIGroup,
+		Kind:      r.Kind,
+		Namespace: ResolveNamespace(r.Namespace, clusterScoped),
+		Name:      r.Name,
+	}
+}
+
+// ResolveNamespace normalizes empty namespaces to "default" for namespaced
+// resources and preserves "" for cluster-scoped resources.
+func ResolveNamespace(namespace string, clusterScoped bool) string {
+	if clusterScoped {
+		return ""
+	}
+	if namespace == "" {
+		return "default"
+	}
+	return namespace
+}
+
+// PriorRecord represents a resource previously applied by Meshery for a
+// specific (designId, contextId).
+type PriorRecord struct {
+	Resource       ResourceIdentity
+	AdapterManaged bool
+	DependsOn      []string
+}
+
+// LiveObject is the transport-neutral view of a live Kubernetes object needed
+// to evaluate pruning safety rules.
+type LiveObject struct {
+	Resource           ResourceIdentity
+	ClusterScoped      bool
+	Labels             map[string]string
+	Annotations        map[string]string
+	HasOwnerReferences bool
+	ResourceVersion    string
+}
+
+// ContextOutcome summarizes apply completeness for one Kubernetes context.
+type ContextOutcome struct {
+	RequiredComponents int
+	RecordedComponents int
+	FailedComponents   int
+	WithheldComponents int
+	AmbiguousOutcomes  int
+	TopLevelError      bool
+}
+
+// CanPrune reports whether every required apply operation in the context
+// completed successfully with no missing, failed, withheld, or ambiguous result.
+func (o ContextOutcome) CanPrune() (bool, string) {
+	switch {
+	case o.TopLevelError:
+		return false, "provisioning reported a top-level error for this context"
+	case o.RequiredComponents < 0 || o.RecordedComponents < 0:
+		return false, "component outcome counts are invalid"
+	case o.RecordedComponents != o.RequiredComponents:
+		return false, fmt.Sprintf("recorded %d outcomes for %d required components", o.RecordedComponents, o.RequiredComponents)
+	case o.FailedComponents > 0:
+		return false, fmt.Sprintf("%d component apply outcomes failed", o.FailedComponents)
+	case o.WithheldComponents > 0:
+		return false, fmt.Sprintf("%d components were withheld", o.WithheldComponents)
+	case o.AmbiguousOutcomes > 0:
+		return false, fmt.Sprintf("%d component outcomes were ambiguous", o.AmbiguousOutcomes)
+	default:
+		return true, ""
+	}
+}
+
+// PlanInput holds all inputs needed to build a single context's prune plan.
+type PlanInput struct {
+	DesignID   string
+	ContextID  string
+	AllowEmpty bool
+	DryRun     bool
+	Desired    []ResourceIdentity
+	Prior      []PriorRecord
+	Live       []LiveObject
+	Outcome    *ContextOutcome
+}
+
+// Candidate describes a verified, eligible resource scheduled for deletion.
+type Candidate struct {
+	Resource        ResourceIdentity
+	ResourceVersion string
+	DependsOn       []string
+}
+
+// SkippedResource describes a candidate excluded from pruning and why.
+type SkippedResource struct {
+	Resource ResourceIdentity
+	Reason   SkipReason
+	Message  string
+}
+
+// ContextPlan is the deterministic prune plan for one Kubernetes context.
+type ContextPlan struct {
+	ContextID    string
+	Allowed      bool
+	SkipReason   SkipReason
+	Message      string
+	Candidates   []Candidate
+	Skipped      []SkippedResource
+	StaleRecords []ResourceIdentity
+}
+
+// BuildPlan computes the prune plan for a single (designId, contextId) without
+// performing any cluster or database writes. The same rules govern dry-run
+// previews and live prune execution.
+func BuildPlan(input PlanInput) (ContextPlan, error) {
+	if err := validateDesignID(input.DesignID); err != nil {
+		return ContextPlan{}, err
+	}
+	if strings.TrimSpace(input.ContextID) == "" {
+		return ContextPlan{}, fmt.Errorf("contextId is required for pruning")
+	}
+	if len(input.Desired) == 0 && !input.AllowEmpty {
+		return ContextPlan{}, fmt.Errorf("desired resource set is empty; set allowEmpty=true to prune all verified managed resources")
+	}
+
+	plan := ContextPlan{
+		ContextID:    input.ContextID,
+		Allowed:      true,
+		Candidates:   []Candidate{},
+		Skipped:      []SkippedResource{},
+		StaleRecords: []ResourceIdentity{},
+	}
+
+	if !input.DryRun {
+		if input.Outcome == nil {
+			plan.Allowed = false
+			plan.SkipReason = SkipApplyIncomplete
+			plan.Message = "apply outcomes were not supplied for this context"
+			return plan, nil
+		}
+		if ok, reason := input.Outcome.CanPrune(); !ok {
+			plan.Allowed = false
+			plan.SkipReason = SkipApplyIncomplete
+			plan.Message = reason
+			return plan, nil
+		}
+	}
+
+	desiredKeys := make(map[IdentityKey]struct{}, len(input.Desired))
+	for _, d := range input.Desired {
+		clusterScoped := isClusterScopedIdentity(d)
+		desiredKeys[d.Key(clusterScoped)] = struct{}{}
+	}
+
+	priorByKey := make(map[IdentityKey]PriorRecord, len(input.Prior))
+	for _, p := range input.Prior {
+		key := p.Resource.Key(isClusterScopedIdentity(p.Resource))
+		priorByKey[key] = p
+	}
+
+	liveByKey := make(map[IdentityKey]LiveObject, len(input.Live))
+	for _, l := range input.Live {
+		clusterScoped := l.ClusterScoped || isClusterScopedIdentity(l.Resource)
+		liveByKey[l.Resource.Key(clusterScoped)] = l
+	}
+
+	liveKeys := sortedMapKeys(liveByKey)
+	for _, key := range liveKeys {
+		live := liveByKey[key]
+		if _, retained := desiredKeys[key]; retained {
+			continue
+		}
+		prior, hasPrior := priorByKey[key]
+		if !hasPrior && live.Labels[DesignIDLabel] != input.DesignID {
+			// Ignore unrelated cluster objects that are neither recorded as
+			// previously applied nor labeled for this design.
+			continue
+		}
+
+		res := normalizedResource(live.Resource, live.ClusterScoped || isClusterScopedIdentity(live.Resource), prior, hasPrior)
+		if skipReason, msg := checkEligibility(input.DesignID, live, prior, hasPrior); skipReason != "" {
+			plan.Skipped = append(plan.Skipped, SkippedResource{
+				Resource: res,
+				Reason:   skipReason,
+				Message:  msg,
+			})
+			continue
+		}
+
+		plan.Candidates = append(plan.Candidates, Candidate{
+			Resource:        res,
+			ResourceVersion: live.ResourceVersion,
+			DependsOn:       append([]string(nil), prior.DependsOn...),
+		})
+	}
+
+	priorKeys := sortedMapKeys(priorByKey)
+	for _, key := range priorKeys {
+		if _, retained := desiredKeys[key]; retained {
+			continue
+		}
+		if _, stillLive := liveByKey[key]; stillLive {
+			continue
+		}
+		prior := priorByKey[key]
+		res := prior.Resource
+		res.Namespace = ResolveNamespace(res.Namespace, isClusterScopedIdentity(res))
+		plan.StaleRecords = append(plan.StaleRecords, res)
+	}
+
+	plan.Candidates = sortCandidatesForDeletion(plan.Candidates)
+	return plan, nil
+}
+
+// RevalidateBeforeDelete checks a freshly fetched live object against the
+// planned candidate and prior record immediately before issuing DELETE. It
+// returns nil when deletion may proceed, or a SkipChangedAfterPlan entry when
+// ownership, identity, or safety preconditions changed after planning.
+func RevalidateBeforeDelete(designID string, candidate Candidate, fresh LiveObject, prior *PriorRecord) *SkippedResource {
+	clusterScoped := fresh.ClusterScoped || isClusterScopedIdentity(fresh.Resource)
+	freshKey := fresh.Resource.Key(clusterScoped)
+	candKey := candidate.Resource.Key(isClusterScopedIdentity(candidate.Resource))
+	hasPrior := prior != nil
+	var priorVal PriorRecord
+	if hasPrior {
+		priorVal = *prior
+	}
+	res := normalizedResource(fresh.Resource, clusterScoped, priorVal, hasPrior)
+
+	if freshKey != candKey {
+		return &SkippedResource{
+			Resource: res,
+			Reason:   SkipChangedAfterPlan,
+			Message:  "resource identity changed after planning",
+		}
+	}
+	if candidate.Resource.UID != "" && fresh.Resource.UID != candidate.Resource.UID {
+		return &SkippedResource{
+			Resource: res,
+			Reason:   SkipChangedAfterPlan,
+			Message:  fmt.Sprintf("resource UID changed from %q to %q after planning", candidate.Resource.UID, fresh.Resource.UID),
+		}
+	}
+	if reason, msg := checkEligibility(designID, fresh, priorVal, hasPrior); reason != "" {
+		return &SkippedResource{
+			Resource: res,
+			Reason:   SkipChangedAfterPlan,
+			Message:  fmt.Sprintf("no longer eligible after planning (%s): %s", reason, msg),
+		}
+	}
+	return nil
+}
+
+func validateDesignID(designID string) error {
+	parsed, err := uuid.FromString(strings.TrimSpace(designID))
+	if err != nil || parsed == uuid.Nil {
+		return fmt.Errorf("a valid non-zero designId is required for pruning")
+	}
+	return nil
+}
+
+func checkEligibility(designID string, live LiveObject, prior PriorRecord, hasPrior bool) (SkipReason, string) {
+	if live.ClusterScoped || isClusterScopedIdentity(live.Resource) {
+		return SkipClusterScoped, "cluster-scoped resources are excluded from pruning"
+	}
+	if strings.EqualFold(strings.TrimSpace(live.Annotations[PruneAnnotationKey]), "false") {
+		return SkipPruneDisabled, fmt.Sprintf("resource has annotation %s: \"false\"", PruneAnnotationKey)
+	}
+	if live.HasOwnerReferences {
+		return SkipOwnerReferenced, "resource has ownerReferences"
+	}
+	if isHelmManaged(live) {
+		return SkipHelmManaged, "resource is managed by Helm"
+	}
+	if hasPrior && prior.AdapterManaged {
+		return SkipAdapterManaged, "resource is managed by a Meshery adapter"
+	}
+	if !hasPrior {
+		return SkipUnverifiedOwnership, "no prior deployment record verifies ownership of this resource"
+	}
+	if live.Labels[DesignIDLabel] != designID {
+		return SkipUnverifiedOwnership, fmt.Sprintf("live label %s does not match design %s", DesignIDLabel, designID)
+	}
+	if prior.Resource.UID != "" && live.Resource.UID != prior.Resource.UID {
+		return SkipUIDMismatch, fmt.Sprintf("live UID %q does not match recorded UID %q", live.Resource.UID, prior.Resource.UID)
+	}
+	return "", ""
+}
+
+func isClusterScopedIdentity(r ResourceIdentity) bool {
+	if r.APIGroup == "" && strings.EqualFold(r.Kind, "Namespace") {
+		return true
+	}
+	if strings.EqualFold(r.APIGroup, "apiextensions.k8s.io") && strings.EqualFold(r.Kind, "CustomResourceDefinition") {
+		return true
+	}
+	return false
+}
+
+func isHelmManaged(live LiveObject) bool {
+	if strings.EqualFold(strings.TrimSpace(live.Labels[ManagedByLabelKey]), "helm") {
+		return true
+	}
+	return strings.TrimSpace(live.Annotations[HelmReleaseNameAnnotation]) != ""
+}
+
+func normalizedResource(r ResourceIdentity, clusterScoped bool, prior PriorRecord, hasPrior bool) ResourceIdentity {
+	r.Namespace = ResolveNamespace(r.Namespace, clusterScoped)
+	if r.ComponentID == "" && hasPrior {
+		r.ComponentID = prior.Resource.ComponentID
+	}
+	return r
+}
+
+func sortedMapKeys[V any](m map[IdentityKey]V) []IdentityKey {
+	keys := make([]IdentityKey, 0, len(m))
+	for k := range m {
+		keys = append(keys, k)
+	}
+	sort.Slice(keys, func(i, j int) bool {
+		return compareIdentityKeyAsc(keys[i], keys[j]) < 0
+	})
+	return keys
+}
+
+func compareIdentityKeyAsc(a, b IdentityKey) int {
+	if a.Namespace != b.Namespace {
+		return strings.Compare(a.Namespace, b.Namespace)
+	}
+	if a.Kind != b.Kind {
+		return strings.Compare(a.Kind, b.Kind)
+	}
+	if a.Name != b.Name {
+		return strings.Compare(a.Name, b.Name)
+	}
+	return strings.Compare(a.APIGroup, b.APIGroup)
+}
+
+func compareCandidateReverse(a, b Candidate) bool {
+	cmp := compareIdentityKeyAsc(
+		a.Resource.Key(false),
+		b.Resource.Key(false),
+	)
+	return cmp > 0
+}
+
+// sortCandidatesForDeletion orders dependents before the resources they depend
+// on using recorded DependsOn component IDs, with a deterministic reverse
+// identity tie-breaker. Cycles fall back cleanly to the tie-breaker so no
+// candidate is dropped.
+func sortCandidatesForDeletion(candidates []Candidate) []Candidate {
+	if len(candidates) <= 1 {
+		return candidates
+	}
+
+	byComp := make(map[string][]int, len(candidates))
+	for i, c := range candidates {
+		if c.Resource.ComponentID != "" {
+			byComp[c.Resource.ComponentID] = append(byComp[c.Resource.ComponentID], i)
+		}
+	}
+
+	// Edge u -> v means candidate u must be deleted before candidate v
+	// (because u depends on v).
+	inDegree := make([]int, len(candidates))
+	adj := make([][]int, len(candidates))
+	for u, c := range candidates {
+		for _, depCompID := range c.DependsOn {
+			for _, v := range byComp[depCompID] {
+				if u == v {
+					continue
+				}
+				adj[u] = append(adj[u], v)
+				inDegree[v]++
+			}
+		}
+	}
+
+	placed := make([]bool, len(candidates))
+	ordered := make([]Candidate, 0, len(candidates))
+	pick := func(requireZeroInDegree bool) int {
+		best := -1
+		for i := range candidates {
+			if placed[i] || (requireZeroInDegree && inDegree[i] != 0) {
+				continue
+			}
+			if best == -1 || compareCandidateReverse(candidates[i], candidates[best]) {
+				best = i
+			}
+		}
+		return best
+	}
+	for len(ordered) < len(candidates) {
+		best := pick(true)
+		if best == -1 {
+			best = pick(false) // Defensive fallback for cyclic prior dependency metadata.
+		}
+		placed[best] = true
+		ordered = append(ordered, candidates[best])
+		for _, next := range adj[best] {
+			inDegree[next]--
+		}
+	}
+	return ordered
+}
