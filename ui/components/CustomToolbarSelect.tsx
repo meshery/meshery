@@ -65,13 +65,16 @@ export function PerformanceSelectionToolbar({
   onDeselectAll: () => void;
 }) {
   const [dialogOpen, setDialogOpen] = useState(false);
-  const [data, setData] = useState([]);
+  const [data, setData] = useState<NonNullable<ToolbarResult['runnerResults']>[] | null>(null);
   const handleDialogClose = () => {
     setDialogOpen(false);
   };
 
   const handleCompareSelected = () => {
-    setData(selectedResults.map((result) => result.runnerResults));
+    const payloads = selectedResults.flatMap(({ runnerResults }) =>
+      runnerResults ? [runnerResults] : [],
+    );
+    setData(payloads.length > 0 && payloads.length === selectedResults.length ? payloads : null);
     setDialogOpen(true);
   };
 
@@ -113,9 +116,13 @@ export function PerformanceSelectionToolbar({
           handleClose={handleDialogClose}
           open={dialogOpen}
           content={
-            <div>
-              <MesheryChart data={data} />
-            </div>
+            data ? (
+              <div>
+                <MesheryChart data={data} />
+              </div>
+            ) : (
+              'Select runs with load-generator results to compare.'
+            )
           }
         />
       </NoSsr>

@@ -64,34 +64,14 @@ vi.mock('../MesheryChart', () => ({
   default: ({ data }) => <div data-testid="mock-meshery-chart">{JSON.stringify(data)}</div>,
 }));
 vi.mock('../general/MesheryChartDialog', () => ({
-  default: ({ open, content }) => (open ? content : null),
+  default: ({ open, content, handleClose }) =>
+    open ? (
+      <div role="dialog">
+        {content}
+        <button onClick={handleClose}>Close comparison</button>
+      </div>
+    ) : null,
 }));
-vi.mock('../CustomToolbarSelect', async (importOriginal) => {
-  const { PerformanceSelectionToolbar } =
-    await importOriginal<typeof import('../CustomToolbarSelect')>();
-  return {
-    PerformanceSelectionToolbar: ({
-      selectedResults,
-      onDeselectAll,
-    }: {
-      selectedResults: { mesheryId: string }[];
-      onDeselectAll: () => void;
-    }) => (
-      <>
-        <output aria-label="Comparison run IDs">
-          {selectedResults
-            .map(({ mesheryId }) => mesheryId)
-            .sort()
-            .join(',')}
-        </output>
-        <PerformanceSelectionToolbar
-          selectedResults={selectedResults}
-          onDeselectAll={onDeselectAll}
-        />
-      </>
-    ),
-  };
-});
 vi.mock('./NodeDetails', () => ({
   default: () => <div data-testid="mock-node-details" />,
 }));
@@ -157,13 +137,13 @@ function expectShareMessage(claim: string) {
   expect(linkedin.searchParams.get('summary')).toContain(`${claim} using @mesheryio`);
 }
 
-function respond(names: string[], totalCount = names.length) {
+function respond(names: string[], totalCount = names.length, runWithoutResults?: string) {
   useGetPerformanceProfileResultsQuery.mockReturnValue({
     data: {
       results: names.map((name) => ({
         mesheryId: name.toLowerCase(),
         name,
-        runnerResults: { Labels: name },
+        ...(name !== runWithoutResults && { runnerResults: { Labels: name } }),
       })),
       pageSize: 10,
       totalCount,
@@ -176,6 +156,13 @@ function respond(names: string[], totalCount = names.length) {
 
 function rowCheckbox(name: string) {
   return within(screen.getByText(name).closest('tr')!).getByRole('checkbox');
+}
+
+function expectComparison(...names: string[]) {
+  fireEvent.click(screen.getByRole('button', { name: 'compare selected' }));
+  const chart = screen.getByTestId('mock-meshery-chart');
+  expect(JSON.parse(chart.textContent!)).toEqual(names.map((name) => ({ Labels: name })));
+  fireEvent.click(screen.getByRole('button', { name: 'Close comparison' }));
 }
 
 describe('PerformanceResults', () => {
@@ -266,15 +253,21 @@ describe('PerformanceResults', () => {
     expect(rowCheckbox('Alpha')).toBeChecked();
     expect(rowCheckbox('Delta')).not.toBeChecked();
     fireEvent.click(rowCheckbox('Gamma'), { shiftKey: true });
-    expect(screen.getByLabelText('Comparison run IDs')).toHaveTextContent('alpha,gamma');
+    expect(rowCheckbox('Alpha')).toBeChecked();
+    expect(rowCheckbox('Gamma')).toBeChecked();
+    expect(rowCheckbox('Delta')).not.toBeChecked();
+    expect(rowCheckbox('Beta')).not.toBeChecked();
 
     fireEvent.click(rowCheckbox('Alpha'), { shiftKey: true });
     expect(rowCheckbox('Beta')).not.toBeChecked();
-    expect(screen.queryByLabelText('Comparison run IDs')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'compare selected' })).not.toBeInTheDocument();
 
     fireEvent.click(rowCheckbox('Delta'));
     fireEvent.click(rowCheckbox('Beta'), { shiftKey: true });
-    expect(screen.getByLabelText('Comparison run IDs')).toHaveTextContent('beta,delta,gamma');
+    expect(rowCheckbox('Delta')).toBeChecked();
+    expect(rowCheckbox('Gamma')).toBeChecked();
+    expect(rowCheckbox('Beta')).toBeChecked();
+    expect(rowCheckbox('Alpha')).not.toBeChecked();
   });
 
   it('starts a new range after Deselect All and passes the selected run to Download and Compare', () => {
@@ -292,8 +285,7 @@ describe('PerformanceResults', () => {
       'href',
       '/api/perf/profile/result/gamma',
     );
-    fireEvent.click(screen.getByRole('button', { name: 'compare selected' }));
-    expect(screen.getByTestId('mock-meshery-chart')).toHaveTextContent('[{"Labels":"Gamma"}]');
+    expectComparison('Gamma');
   });
 
   it('toggles a full page while keeping an off-page run available for comparison', () => {
@@ -311,18 +303,26 @@ describe('PerformanceResults', () => {
     const headerCheckbox = () => within(screen.getAllByRole('row')[0]).getByRole('checkbox');
     expect(headerCheckbox()).not.toBeChecked();
     expect(headerCheckbox()).not.toBePartiallyChecked();
+    expect(screen.getByText('1 run selected')).toBeInTheDocument();
+    fireEvent.click(rowCheckbox('Run 0'));
+    expect(screen.getByText('2 runs selected')).toBeInTheDocument();
+    expect(screen.queryByText('1 row(s) selected')).not.toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: 'download' })).not.toBeInTheDocument();
+    expectComparison('Alpha', 'Run 0');
+    fireEvent.click(rowCheckbox('Run 0'));
+
     fireEvent.click(headerCheckbox());
     expect(headerCheckbox()).toBeChecked();
     for (const name of nextPage) expect(rowCheckbox(name)).toBeChecked();
-    expect(screen.getByLabelText('Comparison run IDs')).toHaveTextContent(
-      'alpha,run 0,run 1,run 2,run 3,run 4,run 5,run 6,run 7,run 8,run 9',
-    );
+    expect(screen.getByText('11 runs selected')).toBeInTheDocument();
+    expectComparison('Alpha', ...nextPage);
 
     fireEvent.click(headerCheckbox());
     for (const name of nextPage) expect(rowCheckbox(name)).not.toBeChecked();
-    expect(screen.getByLabelText('Comparison run IDs')).toHaveTextContent(/^alpha$/);
+    expect(screen.getByText('1 run selected')).toBeInTheDocument();
+    expectComparison('Alpha');
     fireEvent.click(screen.getByRole('button', { name: 'deselect all' }));
-    expect(screen.queryByLabelText('Comparison run IDs')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'compare selected' })).not.toBeInTheDocument();
   });
 
   it('keeps comparison and deselection within each profile', () => {
@@ -331,15 +331,33 @@ describe('PerformanceResults', () => {
     respond(['Alpha']);
     const { rerender } = render(<ShareResults />);
     fireEvent.click(rowCheckbox('Alpha'));
-    expect(screen.getByLabelText('Comparison run IDs')).toHaveTextContent(/^alpha$/);
+    expectComparison('Alpha');
 
     respond(['Beta']);
     rerender(<ShareResults endpoint="/api/user/performance/profiles/profile-2/results" />);
-    expect(screen.queryByLabelText('Comparison run IDs')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'compare selected' })).not.toBeInTheDocument();
     fireEvent.click(rowCheckbox('Beta'));
-    expect(screen.getByLabelText('Comparison run IDs')).toHaveTextContent(/^beta$/);
+    expectComparison('Beta');
     fireEvent.click(screen.getByRole('button', { name: 'deselect all' }));
     expect(rowCheckbox('Beta')).not.toBeChecked();
+  });
+
+  it('explains when a selected API run has no load-generator results', () => {
+    vi.useRealTimers();
+    tableProps.renderTable = true;
+    respond(['Alpha', 'Beta'], 2, 'Beta');
+    render(<ShareResults />);
+    fireEvent.click(rowCheckbox('Beta'));
+    expect(screen.getByRole('link', { name: 'download' })).toHaveAttribute(
+      'href',
+      '/api/perf/profile/result/beta',
+    );
+    fireEvent.click(rowCheckbox('Alpha'));
+    fireEvent.click(screen.getByRole('button', { name: 'compare selected' }));
+    expect(screen.getByRole('dialog')).toHaveTextContent(
+      'Select runs with load-generator results to compare.',
+    );
+    expect(screen.queryByTestId('mock-meshery-chart')).not.toBeInTheDocument();
   });
 
   it('goes back to the first page when searching from a later page', () => {

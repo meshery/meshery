@@ -19,6 +19,8 @@ import {
   Tabs,
   IconButton,
   Paper,
+  Box,
+  Typography,
   Popper,
   ClickAwayListener,
   useTheme,
@@ -59,6 +61,10 @@ function RangeSelectionBody({ previousSelectedRow, ...props }) {
 function SelectionTableHead({ data, options, ...props }) {
   const selectable = data.filter(({ dataIndex }) => options.isRowSelectable(dataIndex));
   return <TableHead {...props} options={options} data={selectable} count={selectable.length} />;
+}
+
+function SelectionTableToolbar({ options }) {
+  return <Paper>{options.customToolbarSelect()}</Paper>;
 }
 
 type ActiveShare = {
@@ -598,13 +604,18 @@ function ProfileResults({
   const selectedResults = Object.values(selected);
   const selectionToolbar = () =>
     selectedResults.length > 0 && (
-      <PerformanceSelectionToolbar
-        selectedResults={selectedResults}
-        onDeselectAll={() => {
-          setSelected({});
-          setSelectionReset((previous) => previous + 1);
-        }}
-      />
+      <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', p: 1 }}>
+        <Typography variant="subtitle1" sx={{ px: 2 }}>
+          {selectedResults.length} {selectedResults.length === 1 ? 'run' : 'runs'} selected
+        </Typography>
+        <PerformanceSelectionToolbar
+          selectedResults={selectedResults}
+          onDeselectAll={() => {
+            setSelected({});
+            setSelectionReset((previous) => previous + 1);
+          }}
+        />
+      </Box>
     );
 
   const options = {
@@ -694,7 +705,11 @@ function ProfileResults({
           title={CustomHeader}
           data={generateResultsForDisplay(results)}
           columns={columns}
-          components={{ TableBody: SelectionTableBody, TableHead: SelectionTableHead }}
+          components={{
+            TableBody: SelectionTableBody,
+            TableHead: SelectionTableHead,
+            TableToolbarSelect: SelectionTableToolbar,
+          }}
           // @ts-ignore
           options={options}
         />
