@@ -60,7 +60,12 @@ const StepContent = styled('div', {
   backgroundColor: backgroundColor || theme.palette.background.default,
 }));
 
-export const FinishDeploymentStep = ({ perform_deployment, deployment_type, autoOpenView }) => {
+export const FinishDeploymentStep = ({
+  design,
+  perform_deployment,
+  deployment_type,
+  autoOpenView,
+}) => {
   const { operationsCenterActorRef } = useContext(NotificationCenterContext);
 
   const [isDeploying, setIsDeploying] = useState(false);
@@ -68,11 +73,21 @@ export const FinishDeploymentStep = ({ perform_deployment, deployment_type, auto
   const [deployError, setDeployError] = useState(null);
   const router = useRouter();
   const hasStartedDeploymentRef = useRef(false);
-  const latestEventContextRef = useRef({ deployment_type, autoOpenView, router });
+  const latestEventContextRef = useRef({
+    deployment_type,
+    designId: design?.id,
+    autoOpenView,
+    router,
+  });
 
   useEffect(() => {
-    latestEventContextRef.current = { deployment_type, autoOpenView, router };
-  }, [deployment_type, autoOpenView, router]);
+    latestEventContextRef.current = {
+      deployment_type,
+      designId: design?.id,
+      autoOpenView,
+      router,
+    };
+  }, [deployment_type, design?.id, autoOpenView, router]);
 
   useEffect(() => {
     if (hasStartedDeploymentRef.current) {
@@ -98,16 +113,21 @@ export const FinishDeploymentStep = ({ perform_deployment, deployment_type, auto
         const serverEvent = event.data.event;
         const {
           deployment_type: currentDeploymentType,
+          designId: currentDesignId,
           autoOpenView: currentAutoOpenView,
           router: currentRouter,
         } = latestEventContextRef.current;
-        if (serverEvent.action === currentDeploymentType) {
+        const { designId: eventDesignId, designName } = getDesignEventIdentity(
+          serverEvent?.metadata,
+        );
+        const matchesAction = serverEvent?.action === currentDeploymentType;
+        const matchesDesign = !currentDesignId || eventDesignId === currentDesignId;
+        if (matchesAction && matchesDesign) {
           setIsDeploying(false);
           setDeployEvent(serverEvent);
 
           if (currentAutoOpenView && serverEvent.severity == SEVERITY.SUCCESS) {
-            const { designName, designId } = getDesignEventIdentity(serverEvent?.metadata);
-            openViewScopedToDesignInOperator(designName, designId, currentRouter);
+            openViewScopedToDesignInOperator(designName, eventDesignId, currentRouter);
           }
         }
       },
@@ -120,6 +140,10 @@ export const FinishDeploymentStep = ({ perform_deployment, deployment_type, auto
 
   if (isDeploying) {
     return <Loading message={progressMessage} />;
+  }
+
+  if (deployEvent && (!deployError || deployEvent.severity === SEVERITY.ERROR)) {
+    return <DeploymentSummaryFormatter event={deployEvent} />;
   }
 
   if (deployError) {
@@ -140,11 +164,7 @@ export const FinishDeploymentStep = ({ perform_deployment, deployment_type, auto
     );
   }
 
-  if (!deployEvent) {
-    return null;
-  }
-
-  return <DeploymentSummaryFormatter event={deployEvent} />;
+  return null;
 };
 
 const SelectTargetStep = () => {

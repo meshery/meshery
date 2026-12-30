@@ -1,9 +1,10 @@
 import React from 'react';
 import { act, render, screen, waitFor } from '@testing-library/react';
-import { describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-const { mockListeners } = vi.hoisted(() => ({
+const { mockListeners, mockStepperState } = vi.hoisted(() => ({
   mockListeners: new Set<(event: unknown) => void>(),
+  mockStepperState: { activeStep: 0 },
 }));
 
 vi.mock('@sistent/sistent', () => ({
@@ -20,11 +21,11 @@ vi.mock('@sistent/sistent', () => ({
   useTheme: () => ({ palette: { background: { blur: { light: '#fff' }, default: '#fff' } } }),
   useStepper: ({ steps }: { steps: any[] }) => ({
     steps,
-    activeStep: 0,
-    activeStepComponent: steps[0]?.component,
+    activeStep: mockStepperState.activeStep,
+    activeStepComponent: steps[mockStepperState.activeStep]?.component,
     handleNext: vi.fn(),
     goBack: vi.fn(),
-    canGoBack: false,
+    canGoBack: mockStepperState.activeStep > 0,
   }),
 }));
 
@@ -60,10 +61,13 @@ vi.mock('../../layout/NotificationCenter', () => ({
   }),
 }));
 vi.mock('../../layout/NotificationCenter/constants', () => ({
-  SEVERITY: { SUCCESS: 'success' },
+  SEVERITY: { SUCCESS: 'success', ERROR: 'error' },
 }));
 vi.mock('../../layout/NotificationCenter/formatters/design_event_metadata', () => ({
-  getDesignEventIdentity: () => ({}),
+  getDesignEventIdentity: (metadata?: Record<string, unknown>) => ({
+    designId: metadata?.designId ?? metadata?.design_id,
+    designName: metadata?.designName ?? metadata?.design_name,
+  }),
 }));
 vi.mock('machines/operationsCenter', () => ({
   OPERATION_CENTER_EVENTS: { EVENT_RECEIVED_FROM_SERVER: 'EVENT_RECEIVED_FROM_SERVER' },
@@ -86,19 +90,64 @@ vi.mock('@/assets/icons/FinishFlagIcon', () => ({ default: () => null }));
 vi.mock('next/router', () => ({ useRouter: () => ({ push: vi.fn() }) }));
 vi.mock('react-redux', () => ({ useSelector: (sel: any) => sel({ ui: {} }) }));
 
-import { FinishDeploymentStep } from './DeployStepper';
+import { DeployStepper, FinishDeploymentStep, UnDeployStepper } from './DeployStepper';
 
-// DeployStepper builds a sistent useStepper-driven multi-step modal that
-// wires Redux selectors (selectAllSelectedK8sConnections), xstate actor
-// hooks (useDryRunValidationResults / useIsValidatingDryRun), several
-// child containers (SelectDeploymentTarget, DryRunDesign,
-// FinalizeDeployment, FinishDeploymentStep, ValidateDesign), the
-// NotificationCenter context, and a router. End-to-end deploy/undeploy
-// behavior is covered by playwright. The DEPLOYMENT_TYPE constants and
-// individual sub-steps (DryRun summary, ValidateDesign, common helpers)
-// are unit-tested separately.
-describe.skip('DeployStepper / UpdateDeploymentStepper', () => {
-  it('skipped - multi-step stepper bound to xstate + redux + router', () => {});
+beforeEach(() => {
+  mockListeners.clear();
+  mockStepperState.activeStep = 0;
+});
+
+describe('DeployStepper / UnDeployStepper', () => {
+  it('forwards handleDeploy rejection through UpdateDeploymentStepper and renders error UI', async () => {
+    mockStepperState.activeStep = 4;
+    const design = { id: 'design-1', name: 'Test Design' };
+    const handleDeploy = vi.fn().mockRejectedValue({
+      status: 500,
+      meshkit: {
+        message: 'Failed to parse design',
+        code: 'meshery-server-1002',
+      },
+    });
+
+    render(
+      <DeployStepper
+        handleClose={vi.fn()}
+        design={design}
+        validationMachine={{}}
+        handleDeploy={handleDeploy}
+      />,
+    );
+
+    await waitFor(() => expect(screen.queryByTestId('loading')).toBeNull());
+    expect(handleDeploy).toHaveBeenCalledWith({ design, selectedK8sContexts: [] });
+    expect(screen.getByText('Error deploying design')).toBeTruthy();
+    expect(screen.getByTestId('markdown').textContent).toBe(
+      '**Failed to parse design**\n\n`meshery-server-1002`',
+    );
+  });
+
+  it('forwards handleUndeploy rejection through UpdateDeploymentStepper and renders error UI', async () => {
+    mockStepperState.activeStep = 4;
+    const design = { id: 'design-2', name: 'Test Design 2' };
+    const handleUndeploy = vi.fn().mockRejectedValue({
+      status: 'FETCH_ERROR',
+      error: 'TypeError: Failed to fetch',
+    });
+
+    render(
+      <UnDeployStepper
+        handleClose={vi.fn()}
+        design={design}
+        validationMachine={{}}
+        handleUndeploy={handleUndeploy}
+      />,
+    );
+
+    await waitFor(() => expect(screen.queryByTestId('loading')).toBeNull());
+    expect(handleUndeploy).toHaveBeenCalledWith({ design, selectedK8sContexts: [] });
+    expect(screen.getByText('Error undeploying design')).toBeTruthy();
+    expect(screen.getByTestId('markdown').textContent).toBe('TypeError: Failed to fetch');
+  });
 });
 
 describe('FinishDeploymentStep', () => {
@@ -114,6 +163,7 @@ describe('FinishDeploymentStep', () => {
 
     render(
       <FinishDeploymentStep
+        design={{ id: 'design-1' }}
         perform_deployment={performDeployment}
         deployment_type="deploy"
         autoOpenView={false}
@@ -135,6 +185,7 @@ describe('FinishDeploymentStep', () => {
 
     render(
       <FinishDeploymentStep
+        design={{ id: 'design-1' }}
         perform_deployment={performDeployment}
         deployment_type="undeploy"
         autoOpenView={false}
@@ -146,11 +197,161 @@ describe('FinishDeploymentStep', () => {
     expect(screen.getByTestId('markdown').textContent).toBe('TypeError: Failed to fetch');
   });
 
+  it('preserves DeploymentSummaryFormatter when matching error event arrives before rejection', async () => {
+    let rejectDeployment!: (reason: unknown) => void;
+    const performDeployment = vi.fn(
+      () =>
+        new Promise((_resolve, reject) => {
+          rejectDeployment = reject;
+        }),
+    );
+
+    render(
+      <FinishDeploymentStep
+        design={{ id: 'design-1' }}
+        perform_deployment={performDeployment}
+        deployment_type="deploy"
+        autoOpenView={false}
+      />,
+    );
+
+    act(() => {
+      mockListeners.forEach((cb) =>
+        cb({
+          data: {
+            event: {
+              action: 'deploy',
+              severity: 'error',
+              description: 'Detailed deployment error summary',
+              metadata: { designId: 'design-1' },
+            },
+          },
+        }),
+      );
+    });
+
+    await waitFor(() => expect(screen.getByTestId('summary')).toBeTruthy());
+
+    await act(async () => {
+      rejectDeployment({
+        status: 500,
+        meshkit: {
+          message: 'Generic HTTP 500',
+          code: 'meshery-server-1002',
+        },
+      });
+    });
+
+    expect(screen.getByTestId('summary').textContent).toBe('Detailed deployment error summary');
+    expect(screen.queryByTestId('markdown')).toBeNull();
+  });
+
+  it('upgrades from fallback error UI to DeploymentSummaryFormatter when matching error event arrives after rejection', async () => {
+    const performDeployment = vi.fn().mockRejectedValue({
+      status: 500,
+      meshkit: {
+        message: 'Generic HTTP 500',
+        code: 'meshery-server-1002',
+      },
+    });
+
+    render(
+      <FinishDeploymentStep
+        design={{ id: 'design-1' }}
+        perform_deployment={performDeployment}
+        deployment_type="deploy"
+        autoOpenView={false}
+      />,
+    );
+
+    await waitFor(() => expect(screen.getByTestId('markdown')).toBeTruthy());
+
+    act(() => {
+      mockListeners.forEach((cb) =>
+        cb({
+          data: {
+            event: {
+              action: 'deploy',
+              severity: 'error',
+              description: 'Detailed deployment error summary',
+              metadata: { designId: 'design-1' },
+            },
+          },
+        }),
+      );
+    });
+
+    await waitFor(() => expect(screen.getByTestId('summary')).toBeTruthy());
+    expect(screen.getByTestId('summary').textContent).toBe('Detailed deployment error summary');
+    expect(screen.queryByTestId('markdown')).toBeNull();
+  });
+
+  it('ignores error events for a different design and non-error events after rejection', async () => {
+    const performDeployment = vi.fn().mockRejectedValue({
+      status: 400,
+      meshkit: {
+        message: 'Invalid design payload',
+        code: 'meshery-server-1001',
+      },
+    });
+
+    render(
+      <FinishDeploymentStep
+        design={{ id: 'design-1' }}
+        perform_deployment={performDeployment}
+        deployment_type="deploy"
+        autoOpenView={false}
+      />,
+    );
+
+    await waitFor(() => expect(screen.getByTestId('markdown')).toBeTruthy());
+
+    act(() => {
+      mockListeners.forEach((cb) => {
+        cb({
+          data: {
+            event: {
+              action: 'deploy',
+              severity: 'error',
+              description: 'Other design error',
+              metadata: { designId: 'design-other' },
+            },
+          },
+        });
+        cb({
+          data: {
+            event: {
+              action: 'deploy',
+              severity: 'error',
+              description: 'Unattributed error',
+            },
+          },
+        });
+        cb({
+          data: {
+            event: {
+              action: 'deploy',
+              severity: 'success',
+              description: 'Stale success event',
+              metadata: { designId: 'design-1' },
+            },
+          },
+        });
+      });
+    });
+
+    expect(screen.queryByTestId('summary')).toBeNull();
+    expect(screen.getByTestId('markdown').textContent).toBe(
+      '**Invalid design payload**\n\n`meshery-server-1001`',
+    );
+  });
+
   it('stays loading until matching server event arrives when perform_deployment resolves', async () => {
     const performDeployment = vi.fn().mockResolvedValue(undefined);
 
     render(
       <FinishDeploymentStep
+        design={{ id: 'design-1' }}
         perform_deployment={performDeployment}
         deployment_type="deploy"
         autoOpenView={false}
@@ -167,6 +368,7 @@ describe('FinishDeploymentStep', () => {
               action: 'deploy',
               severity: 'informational',
               description: 'Deployment completed',
+              metadata: { designId: 'design-1' },
             },
           },
         }),
