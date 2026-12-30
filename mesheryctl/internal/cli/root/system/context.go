@@ -397,13 +397,18 @@ mesheryctl system context view --all
 			)
 		}
 
+		title := "Context"
+		if contextViewFlags.Context == viper.GetString("current-context") {
+			title = "Current Context"
+		}
+
 		if contextData.Token == "" {
 			utils.Log.Warnf("[Warning]: Token not specified/empty for context \"%s\"", contextViewFlags.Context)
-			utils.Log.Infof("\nCurrent Context: %s\n", contextViewFlags.Context)
+			utils.Log.Infof("\n%s: %s\n", title, contextViewFlags.Context)
 			utils.Log.Info(getYAML(contextData))
 		} else {
 			temp, ok := getContextWithTokenLocation(&contextData)
-			utils.Log.Infof("\nCurrent Context: %s\n", contextViewFlags.Context)
+			utils.Log.Infof("\n%s: %s\n", title, contextViewFlags.Context)
 			if !ok {
 				utils.Log.Warnf("[Warning]: Token \"%s\" could not be found! for context \"%s\"", temp.Token, contextViewFlags.Context)
 			}
