@@ -203,6 +203,103 @@ func TestAnalyze_NetworkExposureAndPolicyTypes(t *testing.T) {
 			wantPath: []string{"Service/web-svc", "Deployment/web"},
 		},
 		{
+			name: "IPv4 allow-all ipBlock does not restrict ingress",
+			comps: []*component.ComponentDefinition{
+				webWorkload(wID, "prod"), webService(sID, "prod", "LoadBalancer"),
+				makeComp(npID, "NetworkPolicy", "open-ipv4", map[string]interface{}{
+					"metadata": map[string]interface{}{"name": "open-ipv4", "namespace": "prod"},
+					"spec": map[string]interface{}{
+						"podSelector": map[string]interface{}{"matchLabels": map[string]interface{}{"app": "web"}},
+						"policyTypes": []interface{}{"Ingress"},
+						"ingress": []interface{}{map[string]interface{}{
+							"from": []interface{}{map[string]interface{}{
+								"ipBlock": map[string]interface{}{"cidr": "0.0.0.0/0"},
+							}},
+						}},
+					},
+				}, false),
+			},
+			wantPath: []string{"Service/web-svc", "Deployment/web"},
+		},
+		{
+			name: "IPv6 allow-all ipBlock does not restrict ingress",
+			comps: []*component.ComponentDefinition{
+				webWorkload(wID, "prod"), webService(sID, "prod", "LoadBalancer"),
+				makeComp(npID, "NetworkPolicy", "open-ipv6", map[string]interface{}{
+					"metadata": map[string]interface{}{"name": "open-ipv6", "namespace": "prod"},
+					"spec": map[string]interface{}{
+						"podSelector": map[string]interface{}{"matchLabels": map[string]interface{}{"app": "web"}},
+						"policyTypes": []interface{}{"Ingress"},
+						"ingress": []interface{}{map[string]interface{}{
+							"from": []interface{}{map[string]interface{}{
+								"ipBlock": map[string]interface{}{"cidr": "::/0"},
+							}},
+						}},
+					},
+				}, false),
+			},
+			wantPath: []string{"Service/web-svc", "Deployment/web"},
+		},
+		{
+			name: "ipBlock allow-all peer alongside limited peer does not restrict ingress",
+			comps: []*component.ComponentDefinition{
+				webWorkload(wID, "prod"), webService(sID, "prod", "LoadBalancer"),
+				makeComp(npID, "NetworkPolicy", "open-mixed", map[string]interface{}{
+					"metadata": map[string]interface{}{"name": "open-mixed", "namespace": "prod"},
+					"spec": map[string]interface{}{
+						"podSelector": map[string]interface{}{"matchLabels": map[string]interface{}{"app": "web"}},
+						"policyTypes": []interface{}{"Ingress"},
+						"ingress": []interface{}{map[string]interface{}{
+							"from": []interface{}{
+								map[string]interface{}{"ipBlock": map[string]interface{}{"cidr": "203.0.113.0/24"}},
+								map[string]interface{}{"ipBlock": map[string]interface{}{"cidr": "0.0.0.0/0"}},
+							},
+						}},
+					},
+				}, false),
+			},
+			wantPath: []string{"Service/web-svc", "Deployment/web"},
+		},
+		{
+			name: "limited ipBlock range restricts ingress",
+			comps: []*component.ComponentDefinition{
+				webWorkload(wID, "prod"), webService(sID, "prod", "LoadBalancer"),
+				makeComp(npID, "NetworkPolicy", "limited-range", map[string]interface{}{
+					"metadata": map[string]interface{}{"name": "limited-range", "namespace": "prod"},
+					"spec": map[string]interface{}{
+						"podSelector": map[string]interface{}{"matchLabels": map[string]interface{}{"app": "web"}},
+						"policyTypes": []interface{}{"Ingress"},
+						"ingress": []interface{}{map[string]interface{}{
+							"from": []interface{}{map[string]interface{}{
+								"ipBlock": map[string]interface{}{"cidr": "203.0.113.0/24"},
+							}},
+						}},
+					},
+				}, false),
+			},
+		},
+		{
+			name: "ipBlock allow-all with except range restricts ingress",
+			comps: []*component.ComponentDefinition{
+				webWorkload(wID, "prod"), webService(sID, "prod", "LoadBalancer"),
+				makeComp(npID, "NetworkPolicy", "except-range", map[string]interface{}{
+					"metadata": map[string]interface{}{"name": "except-range", "namespace": "prod"},
+					"spec": map[string]interface{}{
+						"podSelector": map[string]interface{}{"matchLabels": map[string]interface{}{"app": "web"}},
+						"policyTypes": []interface{}{"Ingress"},
+						"ingress": []interface{}{map[string]interface{}{
+							"from": []interface{}{map[string]interface{}{
+								"ipBlock": map[string]interface{}{
+									"cidr":   "0.0.0.0/0",
+									"except": []interface{}{"203.0.113.0/24"},
+								},
+							}},
+						}},
+					},
+				}, false),
+			},
+		},
+		{
 			name: "matchExpressions protects matching workload and flags non-matching workload",
 			comps: []*component.ComponentDefinition{
 				webWorkload(wID, "prod"), webService(sID, "prod", "LoadBalancer"),
