@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -1049,21 +1050,17 @@ func TestApplyControllersConfigToConnection_EmbeddedOverlappingSavesEndWithTheNe
 	}
 
 	s.provider.stored[s.connID].Metadata = settings("team-a")
-	firstRead, secondDone := make(chan struct{}), make(chan struct{})
+	secondRead, secondDone := make(chan struct{}), make(chan struct{})
+	second := &heldReadProvider{lockedEventsProvider: s.provider, afterRead: func() { close(secondRead) }}
 	held := &heldReadProvider{lockedEventsProvider: s.provider, afterRead: func() {
-		close(firstRead)
-		// The second save must wait for this restart, so it can't finish here.
-		select {
-		case <-secondDone:
-			t.Error("the second restart overtook the first one")
-		case <-time.After(200 * time.Millisecond):
-		}
+		s.provider.stored[s.connID].Metadata = settings("team-b")
+		go func() { defer close(secondDone); apply(second, "team-b") }()
+		// Hold this restart until the second one waits for it. Without the lock
+		// the second one reads the connection instead.
+		waitForBlockedEmbeddedRestart(t, secondRead)
 	}}
 	firstDone := make(chan struct{})
 	go func() { defer close(firstDone); apply(held, "team-a") }()
-	<-firstRead
-	s.provider.stored[s.connID].Metadata = settings("team-b")
-	go func() { defer close(secondDone); apply(s.provider, "team-b") }()
 	for _, done := range []chan struct{}{firstDone, secondDone} {
 		select {
 		case <-done:
@@ -1102,11 +1099,7 @@ func TestApplyControllersConfigToConnection_ModeSwitchWaitsForEmbeddedRestart(t 
 				t.Errorf("mode switch: reconciled = %v, err = %v", reconciled, err)
 			}
 		}()
-		select {
-		case <-switched:
-			t.Error("the mode switch overtook the embedded restart")
-		case <-time.After(time.Second):
-		}
+		waitForBlockedEmbeddedRestart(t, switched)
 	}}
 	s.handler.applyControllersConfigToConnection(context.Background(), s.connID, metadata, "test-token", s.userID, held, s.newEventBuilder())
 
@@ -1118,6 +1111,27 @@ func TestApplyControllersConfigToConnection_ModeSwitchWaitsForEmbeddedRestart(t 
 	if mode := s.ctrlHelper.GetMeshsyncDeploymentMode(); mode != connections.MeshsyncDeploymentModeOperator {
 		t.Errorf("mode = %q, want operator", mode)
 	}
+}
+
+// waitForBlockedEmbeddedRestart returns once another goroutine waits for its turn
+// in RunEmbeddedRestart. It fails the test when overtook is closed first.
+func waitForBlockedEmbeddedRestart(t *testing.T, overtook <-chan struct{}) {
+	t.Helper()
+	buf := make([]byte, 1<<20)
+	for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); time.Sleep(time.Millisecond) {
+		select {
+		case <-overtook:
+			t.Error("the second change did not wait for the embedded restart")
+			return
+		default:
+		}
+		for _, stack := range strings.Split(string(buf[:runtime.Stack(buf, true)]), "\n\n") {
+			if strings.Contains(stack, "sync.(*Mutex).Lock") && strings.Contains(stack, ".RunEmbeddedRestart(") {
+				return
+			}
+		}
+	}
+	t.Error("the second change never reached the embedded restart")
 }
 
 // heldReadProvider runs afterRead once a connection has been read.

@@ -395,6 +395,11 @@ func (h *Handler) applyControllersConfigToConnection(
 				return
 			}
 			restarted = restartEmbeddedMeshSyncIfConnected(machineCtx, func(k8sCtx models.K8sContext) {
+				// The mode can change between the read and this lock.
+				if ctrlHelper.GetMeshsyncDeploymentMode() != connections.MeshsyncDeploymentModeEmbedded {
+					leftEmbedded = true
+					return
+				}
 				restartCtx := models.WithLifecycleContext(ctx, machineCtx.LifecycleContext())
 				handlerRestarted = ctrlHelper.RestartMeshSyncDataHandlers(restartCtx, k8sCtx, saved, userID, systemID, provider)
 			})
