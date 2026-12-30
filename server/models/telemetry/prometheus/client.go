@@ -23,6 +23,8 @@ import (
 // unreachable instance can never hang a Meshery request indefinitely.
 const defaultTimeout = 30 * time.Second
 
+const queryRangePath = "/api/v1/query_range"
+
 // ErrResponseTooLarge identifies an upstream response that cannot be returned intact.
 var ErrResponseTooLarge = telemetry.ErrResponseTooLarge
 
@@ -135,9 +137,21 @@ func (c *Client) do(ctx context.Context, method, path string, query url.Values) 
 		req.Header.Set("Authorization", c.authHeader)
 	}
 
-	resp, err := c.httpClient.Do(req)
+	httpClient := c.httpClient
+	if method == http.MethodPost {
+		postClient := *httpClient
+		postClient.CheckRedirect = func(*http.Request, []*http.Request) error {
+			return http.ErrUseLastResponse
+		}
+		httpClient = &postClient
+	}
+	resp, err := httpClient.Do(req)
 	if err != nil {
 		return nil, fmt.Errorf("prometheus: request to %s failed: %w", path, err)
+	}
+	if method == http.MethodGet && path == queryRangePath && resp.StatusCode == http.StatusRequestURITooLong {
+		_ = resp.Body.Close()
+		return c.do(ctx, http.MethodPost, path, query)
 	}
 	defer func() { _ = resp.Body.Close() }()
 
@@ -202,17 +216,10 @@ func (c *Client) QueryRange(ctx context.Context, query, start, end, step string)
 		"end":   {end},
 		"step":  {step},
 	}
-	const path = "/api/v1/query_range"
 	// Both attempts share one outbound query deadline.
 	ctx, cancel := context.WithTimeout(ctx, defaultTimeout)
 	defer cancel()
-	body, err := c.do(ctx, http.MethodGet, path, params)
-	// A proxy can reject the URI before Prometheus sees the query. Its range
-	// endpoint accepts the same parameters in a form body.
-	if StatusCode(err) == http.StatusRequestURITooLong {
-		return c.do(ctx, http.MethodPost, path, params)
-	}
-	return body, err
+	return c.do(ctx, http.MethodGet, queryRangePath, params)
 }
 
 // Query runs an instant Prometheus query and returns the raw response body

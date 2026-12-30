@@ -411,6 +411,7 @@ func TestQueryRangeBatchLongQuery(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if len(r.RequestURI) > 8190 {
 			rejectedGET.Add(1)
+			w.Header().Set("Content-Length", "128")
 			w.WriteHeader(http.StatusRequestURITooLong)
 			return
 		}
@@ -445,6 +446,40 @@ func TestQueryRangeBatchLongQuery(t *testing.T) {
 	}
 	if shortGET.Load() != 1 || rejectedGET.Load() != 1 || longPOST.Load() != 1 {
 		t.Errorf("upstream requests: short GET=%d, oversized GET=%d, form POST=%d", shortGET.Load(), rejectedGET.Load(), longPOST.Load())
+	}
+}
+
+func TestQueryRangeFallbackDoesNotFollowRedirects(t *testing.T) {
+	redirectTarget := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		t.Errorf("redirect target received a %s request", r.Method)
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer redirectTarget.Close()
+
+	for _, status := range []int{http.StatusFound, http.StatusTemporaryRedirect, http.StatusPermanentRedirect} {
+		t.Run(strconv.Itoa(status), func(t *testing.T) {
+			var posts atomic.Int32
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Method == http.MethodGet {
+					w.WriteHeader(http.StatusRequestURITooLong)
+					return
+				}
+				if r.Method == http.MethodPost {
+					posts.Add(1)
+				}
+				w.Header().Set("Location", redirectTarget.URL)
+				w.WriteHeader(status)
+			}))
+			defer srv.Close()
+
+			client := New(srv.URL, "", nil)
+			if _, err := client.QueryRange(context.Background(), "up", "1", "2", "15"); StatusCode(err) != status {
+				t.Errorf("expected the fallback redirect status %d, got %v", status, err)
+			}
+			if got := posts.Load(); got != 1 {
+				t.Errorf("expected one form POST, got %d", got)
+			}
+		})
 	}
 }
 
