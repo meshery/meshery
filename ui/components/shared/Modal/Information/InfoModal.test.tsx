@@ -1353,6 +1353,7 @@ describe('InfoModal', () => {
       { label: 'YAML sequence', patternFile: '- a\n- b' },
       { label: 'timestamp scalar', patternFile: '2024-01-01' },
       { label: 'binary scalar', patternFile: '!!binary R0lGODlhAQABAAAAACw=' },
+      { label: 'empty object', patternFile: '{}' },
       { label: 'null value', patternFile: null },
       { label: 'undefined value', patternFile: undefined },
     ].flatMap((testCase) =>

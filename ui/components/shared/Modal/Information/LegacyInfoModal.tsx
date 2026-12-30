@@ -291,27 +291,32 @@ const InfoModal_: FC<InfoModalProps> = React.memo((props) => {
       });
   };
 
+  const parseDesignFile = (action: 'saving' | 'publishing'): Record<string, unknown> | null => {
+    try {
+      const designFile = yaml.load(selectedResource.patternFile);
+      if (!_.isPlainObject(designFile) || _.isEmpty(designFile)) {
+        throw new Error('Design file must be a non-empty YAML object');
+      }
+      return designFile as Record<string, unknown>;
+    } catch (error) {
+      const detail = error instanceof Error ? error.message : 'Invalid YAML';
+      notify({
+        message: `Error while ${action} ${selectedResource.name} data: ${detail}`,
+        event_type: EVENT_TYPES.ERROR,
+      });
+      console.error('Error while parsing pattern YAML', error);
+      return null;
+    }
+  };
+
   const handleSubmit = () => {
     const form = formRef.current;
     if (!form) return;
 
-    const { formData } = form.state;
-    let designFile: unknown;
-    try {
-      designFile = yaml.load(selectedResource.patternFile);
-      if (!_.isPlainObject(designFile)) {
-        throw new Error('Design file must be a valid YAML object');
-      }
-    } catch (error) {
-      const detail = error instanceof Error ? error.message : 'Invalid YAML';
-      notify({
-        message: `Error while saving ${selectedResource.name} data: ${detail}`,
-        event_type: EVENT_TYPES.ERROR,
-      });
-      console.error('Error while parsing pattern YAML', error);
-      return;
-    }
+    const designFile = parseDesignFile('saving');
+    if (!designFile) return;
 
+    const { formData } = form.state;
     setSaveFormLoading(true);
 
     const body = JSON.stringify({
@@ -399,20 +404,7 @@ const InfoModal_: FC<InfoModalProps> = React.memo((props) => {
     const form = formRef.current;
     if (!form) return;
 
-    try {
-      const designFile = yaml.load(selectedResource.patternFile);
-      if (!_.isPlainObject(designFile)) {
-        throw new Error('Design file must be a valid YAML object');
-      }
-    } catch (error) {
-      const detail = error instanceof Error ? error.message : 'Invalid YAML';
-      notify({
-        message: `Error while publishing ${selectedResource.name} data: ${detail}`,
-        event_type: EVENT_TYPES.ERROR,
-      });
-      console.error('Error while parsing pattern YAML', error);
-      return;
-    }
+    if (!parseDesignFile('publishing')) return;
 
     const effectiveCompatibility = getCompatibilityNames(form.state.formData?.compatibility);
     const hasEffectiveCompatibility = effectiveCompatibility.length > 0;
