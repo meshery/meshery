@@ -271,4 +271,52 @@ describe('CustomBaseInput', () => {
     );
     expect(screen.getByTestId('textfield')).toBeDisabled();
   });
+
+  it('exposes accessible names on error and help buttons when present', () => {
+    render(
+      <BaseInput
+        id="input1"
+        label="Name"
+        value="alice"
+        rawErrors={['required']}
+        schema={{ description: 'The display name' }}
+        options={{}}
+        onChange={vi.fn()}
+      />,
+    );
+    expect(screen.getByRole('button', { name: 'Validation errors for Name' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Help for Name' })).toBeInTheDocument();
+  });
+
+  it('uses fallback accessible names when the field label is missing or blank', () => {
+    render(
+      <BaseInput
+        id="input1"
+        label="   "
+        value="alice"
+        rawErrors={['required']}
+        schema={{ description: 'Field description' }}
+        options={{}}
+        onChange={vi.fn()}
+      />,
+    );
+    expect(screen.getByRole('button', { name: 'Validation errors for field' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Help for field' })).toBeInTheDocument();
+  });
+
+  it('uses "Value" in accessible names for additional properties', () => {
+    render(
+      <BaseInput
+        id="input1"
+        label="newKey"
+        value="alice"
+        rawErrors={['required']}
+        schema={{ __additional_property: true, description: 'Extra property value' }}
+        options={{}}
+        onChange={vi.fn()}
+      />,
+    );
+    expect(screen.getByRole('button', { name: 'Validation errors for Value' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Help for Value' })).toBeInTheDocument();
+  });
 });
