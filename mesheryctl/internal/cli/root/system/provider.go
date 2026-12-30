@@ -17,6 +17,7 @@ package system
 import (
 	"fmt"
 	"net"
+	"os"
 	"sort"
 	"strings"
 
@@ -239,8 +240,9 @@ mesheryctl system provider set [provider]
 
 // runSwitchRestart restarts Meshery with provider. The provider reaches start
 // through the restart's --provider flag, and start saves it to the context
-// only when it starts Meshery with it. A restart the user declines therefore
-// leaves the saved provider as it was.
+// when it begins to start Meshery, before it deploys anything; a later
+// deployment failure keeps it saved. A restart the user declines never gets
+// to start, so it leaves the saved provider as it was.
 var runSwitchRestart = func(cmd *cobra.Command, provider string) error {
 	previous := systemRestartFlags.Provider
 	systemRestartFlags.Provider = provider
@@ -316,9 +318,23 @@ mesheryctl system provider switch [provider]
 
 		// Do not save the provider here: the restart asks for confirmation
 		// again on Kubernetes, and a declined restart must keep the provider
-		// the running deployment uses.
+		// the running deployment uses. start saves it after the restart has
+		// stopped Meshery, so make sure now that it can.
+		if err := checkConfigWritable(); err != nil {
+			return ErrWriteConfig(err)
+		}
 		return runSwitchRestart(cmd, provider)
 	},
+}
+
+// checkConfigWritable returns an error if the meshconfig cannot be opened for
+// writing. It does not change the file.
+func checkConfigWritable() error {
+	f, err := os.OpenFile(viper.ConfigFileUsed(), os.O_WRONLY, 0)
+	if err != nil {
+		return err
+	}
+	return f.Close()
 }
 
 // validateProvider returns an error unless provider is one of the providers

@@ -763,6 +763,44 @@ func TestSwitchProviderCmdWhitespaceAndTrimming(t *testing.T) {
 	})
 }
 
+// start saves the provider only after the restart has stopped Meshery. An
+// unwritable meshconfig must fail the switch before that, while Meshery still
+// runs.
+func TestSwitchProviderRejectsUnwritableConfigBeforeRestart(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root can write a read-only file")
+	}
+	utils.SetupMeshkitLoggerTesting(t, false)
+	setupContextTestEnv(t)
+	t.Cleanup(BreakupFunc)
+
+	httpmock.Activate()
+	t.Cleanup(httpmock.DeactivateAndReset)
+	httpmock.RegisterResponder(http.MethodGet, "http://localhost:9081/api/providers",
+		httpmock.NewStringResponder(http.StatusOK, `{"Local":{"providerName":"Local"}}`))
+
+	origRestart := runSwitchRestart
+	restartCalled := false
+	runSwitchRestart = func(_ *cobra.Command, _ string) error {
+		restartCalled = true
+		return nil
+	}
+	t.Cleanup(func() { runSwitchRestart = origRestart })
+
+	origSilent := utils.SilentFlag
+	utils.SilentFlag = true
+	t.Cleanup(func() { utils.SilentFlag = origSilent })
+
+	require.NoError(t, os.Chmod(viper.ConfigFileUsed(), 0o400))
+	t.Cleanup(func() { _ = os.Chmod(viper.ConfigFileUsed(), 0o600) })
+
+	err := switchProviderCmd.RunE(switchProviderCmd, []string{"Local"})
+
+	require.Error(t, err)
+	assert.Equal(t, ErrWriteConfigCode, meshkiterrors.GetCode(err))
+	assert.False(t, restartCalled, "Meshery was restarted with a meshconfig the provider cannot be saved to")
+}
+
 // The provider reaches start through the restart's --provider flag, which
 // start saves to the context when it starts Meshery.
 func TestSwitchProviderRestartHandsProviderToStart(t *testing.T) {
