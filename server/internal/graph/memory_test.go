@@ -84,6 +84,18 @@ func TestOwners(t *testing.T) {
 			wantComplete: true,
 		},
 		{
+			name:       "only owner has no UID",
+			change:     func(s *MemoryStore) { s.Upsert(node("malformed"), ownedBy("")) },
+			uid:        "malformed",
+			wantOwners: []string{},
+		},
+		{
+			name:       "one of two owners has no UID",
+			change:     func(s *MemoryStore) { s.Upsert(node("malformed"), ownedBy("", "deploy")) },
+			uid:        "malformed",
+			wantOwners: []string{"deploy"},
+		},
+		{
 			name:       "owner is deleted",
 			change:     func(s *MemoryStore) { s.Delete(testCluster, "rs") },
 			uid:        "pod-1",
@@ -257,6 +269,31 @@ func TestNodeWithoutUIDIsIgnored(t *testing.T) {
 	s.Upsert(node(""), ownedBy())
 
 	assert.Empty(t, s.clusters)
+}
+
+func TestNodeWithoutClusterIDIsIgnored(t *testing.T) {
+	s := NewMemoryStore()
+	s.Upsert(Node{UID: "pod"}, ownedBy())
+
+	assert.Empty(t, s.clusters)
+}
+
+func TestOwnerWithoutUIDLeavesNoEdge(t *testing.T) {
+	s := NewMemoryStore()
+	s.Upsert(node("malformed"), ownedBy(""))
+
+	assert.Empty(t, s.clusters[testCluster].children)
+}
+
+func TestZeroValueIsReadyToUse(t *testing.T) {
+	var s MemoryStore
+	s.Delete(testCluster, "rs")
+	s.DeleteCluster(testCluster)
+	assert.Empty(t, s.Descendants(testCluster, "deploy", 0))
+
+	s.Upsert(node("deploy"), ownedBy())
+	s.Upsert(node("rs"), ownedBy("deploy"))
+	assert.Equal(t, []string{"rs"}, uids(s.Descendants(testCluster, "deploy", 0)))
 }
 
 func TestConcurrentUse(t *testing.T) {

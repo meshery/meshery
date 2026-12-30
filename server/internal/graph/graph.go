@@ -28,7 +28,9 @@ type Store interface {
 	// Upsert adds a resource, or replaces what is stored for its UID. A nil
 	// owners means that ownership is not known yet. An empty, non-nil owners
 	// means that the resource has no owner. An owner that is not stored yet is
-	// linked when it is added. A node without a UID is ignored.
+	// linked when it is added. An owner without a UID can't be linked, so
+	// ownership counts as not fully known. A node without a UID or a cluster ID
+	// is ignored.
 	Upsert(node Node, owners []metav1.OwnerReference)
 
 	// Delete removes one resource. Resources that it owned stay.
@@ -39,7 +41,7 @@ type Store interface {
 
 	// Owners returns the direct owners of a resource. complete is false when
 	// the list may be missing owners: the resource is not stored, its ownership
-	// is not known yet, or one of its owners is not stored. Only an empty list
+	// is not known yet, or one of its owners has no UID or is not stored. Only an empty list
 	// with complete set to true means that the resource has no owner.
 	Owners(clusterID, uid string) (owners []Node, complete bool)
 

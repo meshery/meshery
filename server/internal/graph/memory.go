@@ -30,7 +30,8 @@ func (c *cluster) unlink(uid string) {
 	}
 }
 
-// MemoryStore is a Store that keeps everything in memory.
+// MemoryStore is a Store that keeps everything in memory. The zero value is
+// ready to use.
 type MemoryStore struct {
 	mu       sync.RWMutex
 	clusters map[string]*cluster
@@ -40,17 +41,22 @@ var _ Store = (*MemoryStore)(nil)
 
 // NewMemoryStore returns an empty MemoryStore.
 func NewMemoryStore() *MemoryStore {
-	return &MemoryStore{clusters: map[string]*cluster{}}
+	return &MemoryStore{}
 }
 
 // Upsert implements Store.
 func (s *MemoryStore) Upsert(node Node, owners []metav1.OwnerReference) {
-	if node.UID == "" {
+	if node.UID == "" || node.ClusterID == "" {
 		return
 	}
 
+	ownersKnown := owners != nil
 	ownerUIDs := make([]string, 0, len(owners))
 	for _, owner := range owners {
+		if owner.UID == "" {
+			ownersKnown = false
+			continue
+		}
 		ownerUIDs = append(ownerUIDs, string(owner.UID))
 	}
 	slices.Sort(ownerUIDs)
@@ -59,6 +65,9 @@ func (s *MemoryStore) Upsert(node Node, owners []metav1.OwnerReference) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
+	if s.clusters == nil {
+		s.clusters = map[string]*cluster{}
+	}
 	c := s.clusters[node.ClusterID]
 	if c == nil {
 		c = &cluster{entries: map[string]entry{}, children: map[string]map[string]struct{}{}}
@@ -66,7 +75,7 @@ func (s *MemoryStore) Upsert(node Node, owners []metav1.OwnerReference) {
 	}
 
 	c.unlink(node.UID)
-	c.entries[node.UID] = entry{node: node, owners: ownerUIDs, ownersKnown: owners != nil}
+	c.entries[node.UID] = entry{node: node, owners: ownerUIDs, ownersKnown: ownersKnown}
 	for _, owner := range ownerUIDs {
 		if c.children[owner] == nil {
 			c.children[owner] = map[string]struct{}{}
