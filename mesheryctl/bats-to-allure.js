@@ -31,6 +31,7 @@ const crypto = require("crypto");
 const ALLURE_RESULTS_DIR = "allure-results";
 
 // TAP regex patterns.
+const TAP_PLAN_RE = /^1\.\.(\d+)(?:\s+#.*)?$/;
 const TAP_TEST_RE = /^(ok|not ok)\s+\d+\s+(.*)/;
 const TAP_DIAGNOSTIC_RE = /^\s*#\s?(.*)/;
 // TAP directive appended to a test line, e.g. "... # skip minikube not installed".
@@ -326,14 +327,19 @@ function convertTapToAllure(tapFile) {
 
   const results = [];
   let current = null; // the most recently emitted result — trailing diagnostics attach here.
-  let testCount = 0;
+  let plannedTests;
 
   for (const line of lines) {
     const trimmed = line.trimEnd();
 
+    const plan = trimmed.match(TAP_PLAN_RE);
+    if (plan) {
+      plannedTests = Number(plan[1]);
+      continue;
+    }
+
     const testMatch = trimmed.match(TAP_TEST_RE);
     if (testMatch) {
-      testCount++;
       const [, rawStatus, rawName] = testMatch;
       const parsed = parseTestLine(rawStatus, rawName, extraLabels);
 
@@ -369,7 +375,12 @@ function convertTapToAllure(tapFile) {
     fs.writeFileSync(outputPath, JSON.stringify(result, null, 2));
   }
 
-  console.log(`Converted ${testCount} BATS tests to Allure results.`);
+  // Keep partial results and diagnostics available when a BATS run is interrupted.
+  if (plannedTests !== undefined && results.length < plannedTests) {
+    throw new Error(`Incomplete TAP report: expected ${plannedTests} tests, received ${results.length}.`);
+  }
+
+  console.log(`Converted ${results.length} BATS tests to Allure results.`);
   return results;
 }
 
@@ -389,5 +400,10 @@ if (require.main === module) {
     console.error("Usage: node bats-to-allure.js <bats-report.tap>");
     process.exit(1);
   }
-  convertTapToAllure(process.argv[2]);
+  try {
+    convertTapToAllure(process.argv[2]);
+  } catch (err) {
+    console.error(err.message);
+    process.exitCode = 1;
+  }
 }

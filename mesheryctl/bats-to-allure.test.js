@@ -5,6 +5,7 @@
 
 const test = require("node:test");
 const assert = require("node:assert/strict");
+const { spawnSync } = require("node:child_process");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
@@ -243,6 +244,54 @@ test("convertTapToAllure end-to-end writes results with base + per-test labels",
     process.chdir(cwd);
     fs.rmSync(tmp, { recursive: true, force: true });
   }
+});
+
+function runConverter(t, tap) {
+  const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "b2a-"));
+  t.after(() => fs.rmSync(cwd, { recursive: true, force: true }));
+  fs.writeFileSync(path.join(cwd, "report.tap"), tap);
+  const script = path.join(__dirname, "bats-to-allure.js");
+  const child = spawnSync(process.execPath, [script, "report.tap"], { cwd, encoding: "utf8" });
+  assert.ifError(child.error);
+  const dir = path.join(cwd, "allure-results");
+  const results = fs.readdirSync(dir)
+    .filter(file => file.endsWith("-result.json"))
+    .map(file => JSON.parse(fs.readFileSync(path.join(dir, file), "utf8")));
+  return { status: child.status, stderr: child.stderr, results };
+}
+
+test("a truncated TAP report fails after writing the available results", t => {
+  const { status, stderr, results } = runConverter(t, "1..2\nok 1 first test\n");
+  assert.equal(status, 1);
+  assert.match(stderr, /expected 2.*received 1/i);
+  assert.equal(results.length, 1);
+  assert.equal(results[0].name, "first test");
+  assert.equal(results[0].status, "passed");
+});
+
+test("a plan without any results reports zero received", t => {
+  const { status, stderr, results } = runConverter(t, "1..2\n");
+  assert.equal(status, 1);
+  assert.match(stderr, /expected 2.*received 0/i);
+  assert.deepEqual(results, []);
+});
+
+test("a trailing TAP plan detects missing results", t => {
+  const { status, stderr } = runConverter(t, "ok 1 first\r\n1..3 # planned tests\r\n");
+  assert.equal(status, 1);
+  assert.match(stderr, /expected 3.*received 1/i);
+});
+
+test("skipped tests count toward the TAP plan", t => {
+  const { status, results } = runConverter(t, "1..2\nok 1 first\nok 2 second # skip offline\n");
+  assert.equal(status, 0);
+  assert.deepEqual(results.map(r => r.status).sort(), ["passed", "skipped"]);
+});
+
+test("a report without a TAP plan still converts", t => {
+  const { status, results } = runConverter(t, "ok 1 first\n# 1..3\n");
+  assert.equal(status, 0);
+  assert.equal(results.length, 1);
 });
 
 // --- Part A: Test Plan deep-link -------------------------------------------
