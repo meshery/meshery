@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"testing"
 
+	meshkiterrors "github.com/meshery/meshkit/errors"
 	"github.com/meshery/schemas/models/v1beta1/workspace"
 )
 
@@ -270,5 +271,36 @@ func TestRemoteProviderWorkspaceCollections_ReturnErrorForServiceUnavailable(t *
 				t.Fatalf("expected nil data on 503, got %q", string(data))
 			}
 		})
+	}
+}
+
+func TestRemoteProviderWorkspaceCollections_ReturnPageNumberErrorForInvalidPageOnNoContent(t *testing.T) {
+	for _, tc := range workspaceCollectionTestCases() {
+		for _, pageParam := range []string{"abc", "-1"} {
+			t.Run(tc.name+"/page="+pageParam, func(t *testing.T) {
+				server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					if r.URL.Path != "/workspaces/workspace-id/"+tc.suffix {
+						http.NotFound(w, r)
+						return
+					}
+					w.WriteHeader(http.StatusNoContent)
+				}))
+				defer server.Close()
+
+				provider := newTestRemoteProvider(t, server.URL)
+				provider.Capabilities = Capabilities{{Feature: PersistWorkspaces, Endpoint: "/workspaces"}}
+
+				data, err := tc.call(provider, newWorkspaceCollectionRequest(tc.suffix), pageParam)
+				if err == nil {
+					t.Fatalf("expected error for invalid page %q, got payload %q", pageParam, string(data))
+				}
+				if got := meshkiterrors.GetCode(err); got != ErrPageNumberCode {
+					t.Fatalf("expected error code %s, got %s (err=%v)", ErrPageNumberCode, got, err)
+				}
+				if data != nil {
+					t.Fatalf("expected nil data for invalid page, got %q", string(data))
+				}
+			})
+		}
 	}
 }

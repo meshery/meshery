@@ -7312,7 +7312,14 @@ func emptyPageNumber(page string) (int, error) {
 	if page == "" {
 		return 0, nil
 	}
-	return strconv.Atoi(page)
+	pageNumber, err := strconv.Atoi(page)
+	if err != nil {
+		return 0, ErrPageNumber(err)
+	}
+	if pageNumber < 0 {
+		return 0, ErrPageNumber(fmt.Errorf("negative page number: %s", page))
+	}
+	return pageNumber, nil
 }
 
 func emptyWorkspaceCollectionPageResponse(page, pageSizeKey, totalCountKey, itemsKey string) ([]byte, error) {
