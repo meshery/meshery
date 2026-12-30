@@ -8,6 +8,7 @@ jobs:
     name: Mesheryctl build
     if: github.repository == 'meshery/meshery'
     runs-on: macos-latest
+    timeout-minutes: 60
     steps:
       - name: Check out code
         uses: actions/checkout@v6

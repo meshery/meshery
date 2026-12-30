@@ -11,6 +11,7 @@ import {
   Box,
   Button,
   Typography,
+  BasicMarkdown,
 } from '@sistent/sistent';
 import { CheckBoxField, DEPLOYMENT_TYPE, Loading } from './common';
 import DryRunIcon from '@/assets/icons/DryRunIcon';
@@ -38,6 +39,7 @@ import { SEVERITY } from '../../layout/NotificationCenter/constants';
 import { getDesignEventIdentity } from '../../layout/NotificationCenter/formatters/design_event_metadata';
 import EnvironmentModal from '../../environments/EnvironmentFormModal';
 import { openViewScopedToDesignInOperator } from '@/utils/utils';
+import { formatApiError, hasMeshkitError } from '@/utils/helpers/meshkitError';
 import { useRouter } from 'next/router';
 import ProviderStoreWrapper from '@/store/ProviderStoreWrapper';
 
@@ -100,8 +102,14 @@ export const FinishDeploymentStep = ({
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const performRef = useRef(perform_deployment);
   // When the current attempt started; events created before it belong to an
-  // earlier attempt and are ignored.
+  // earlier attempt and are ignored. It stays 0 on the first attempt, which has
+  // no earlier attempt to confuse, so a server clock running behind the
+  // browser's cannot make the step drop its own event.
   const attemptStartedAtRef = useRef(0);
+  const hasAttemptedRef = useRef(false);
+  // Once the current attempt's request has failed, only an Error event may
+  // replace the request error; any other event would hide Retry.
+  const hasDeployErrorRef = useRef(false);
 
   const startTimer = useCallback(() => {
     if (timerRef.current) clearTimeout(timerRef.current);
@@ -115,10 +123,13 @@ export const FinishDeploymentStep = ({
   }, []);
 
   const sendDeploymentRequest = useCallback(async () => {
-    attemptStartedAtRef.current = Date.now();
+    attemptStartedAtRef.current = hasAttemptedRef.current ? Date.now() : 0;
+    hasAttemptedRef.current = true;
     setIsDeploying(true);
     setDeployError(null);
+    setDeployEvent(null);
     setIsTimedOut(false);
+    hasDeployErrorRef.current = false;
     pendingRef.current = false;
     eventReceivedRef.current = false;
     if (timerRef.current) clearTimeout(timerRef.current);
@@ -127,21 +138,24 @@ export const FinishDeploymentStep = ({
       await performRef.current();
     } catch (err: any) {
       if (!isMountedRef.current) return;
+      hasDeployErrorRef.current = true;
       setIsDeploying(false);
       setIsTimedOut(false);
       const d = err?.data;
       const msg =
-        typeof err?.status === 'string'
-          ? ''
-          : typeof d?.message === 'string'
-            ? d.message
-            : typeof d?.error === 'string'
-              ? d.error
-              : typeof d === 'string'
-                ? d
-                : typeof err?.message === 'string'
-                  ? err.message
-                  : '';
+        typeof err === 'string'
+          ? err
+          : typeof err?.status === 'string'
+            ? ''
+            : typeof d?.message === 'string'
+              ? d.message
+              : typeof d?.error === 'string'
+                ? d.error
+                : typeof d === 'string'
+                  ? d
+                  : typeof err?.message === 'string'
+                    ? err.message
+                    : '';
       const s = err?.originalStatus ?? err?.status;
       const status = typeof s === 'number' ? s : undefined;
       // Only a 401 means the session expired. A 403 is a signed-in user who
@@ -150,6 +164,8 @@ export const FinishDeploymentStep = ({
         status,
         isAuthError: status === 401,
         message: msg,
+        // A MeshKit error carries its own title, remediation and code.
+        meshkitError: hasMeshkitError(err) ? err : undefined,
       });
       return;
     }
@@ -189,11 +205,19 @@ export const FinishDeploymentStep = ({
         const serverEvent = event?.data?.event;
         if (!serverEvent) return;
 
+        const { designId: eventDesignId, designName } = getDesignEventIdentity(
+          serverEvent.metadata,
+        );
+        // Without a design id no event can be attributed to this deployment.
         const matchesDesign =
-          serverEvent.actedUpon === design?.id || serverEvent.metadata?.designId === design?.id;
+          Boolean(design?.id) &&
+          (serverEvent.actedUpon === design.id || eventDesignId === design.id);
+        const matchesSeverity =
+          !hasDeployErrorRef.current || serverEvent.severity === SEVERITY.ERROR;
 
         if (
           matchesDesign &&
+          matchesSeverity &&
           serverEvent.action === deployment_type &&
           !isStaleDeploymentEvent(serverEvent, attemptStartedAtRef.current)
         ) {
@@ -204,13 +228,17 @@ export const FinishDeploymentStep = ({
           setIsTimedOut(false);
           setDeployEvent(serverEvent);
 
+          // A fully successful deploy is reported as Informational.
           if (
             autoOpenView &&
             deployment_type === DEPLOYMENT_TYPE.DEPLOY &&
             (serverEvent.severity === SEVERITY.INFO || serverEvent.severity === SEVERITY.SUCCESS)
           ) {
-            const { designName, designId } = getDesignEventIdentity(serverEvent?.metadata);
-            openViewScopedToDesignInOperator(designName, designId, router);
+            openViewScopedToDesignInOperator(
+              designName ?? design.name,
+              eventDesignId ?? design.id,
+              router,
+            );
           }
         }
       },
@@ -221,7 +249,18 @@ export const FinishDeploymentStep = ({
 
   const progressMessage = `${capitalize(deployment_type)}ing  design`;
 
-  if (deployEvent) {
+  if (deployEvent && (!deployError || deployEvent.severity === SEVERITY.ERROR)) {
+    // A failed request's Error event explains the failure; Retry stays available.
+    if (deployError && !deployError.isAuthError) {
+      return (
+        <Box display="flex" flexDirection="column" gap={2} alignItems="flex-start">
+          <DeploymentSummaryFormatter event={deployEvent} />
+          <Button variant="contained" color="primary" onClick={sendDeploymentRequest}>
+            Retry
+          </Button>
+        </Box>
+      );
+    }
     return <DeploymentSummaryFormatter event={deployEvent} />;
   }
 
@@ -230,7 +269,7 @@ export const FinishDeploymentStep = ({
   }
 
   if (deployError || isTimedOut) {
-    const errorText = isTimedOut
+    let errorText = isTimedOut
       ? 'Deployment status unknown. Check the notification center or cluster for details.'
       : deployError?.isAuthError
         ? 'Your session has expired. Please log in again.'
@@ -238,6 +277,14 @@ export const FinishDeploymentStep = ({
           ? `Error ${deployError.status}: ${deployError.message || 'An unexpected error occurred.'}`
           : deployError?.message ||
             'A network error occurred. Please check your connection and try again.';
+    if (!isTimedOut && !deployError?.isAuthError && deployError?.meshkitError) {
+      const fallback = `Failed to ${deployment_type} design`;
+      try {
+        ({ message: errorText } = formatApiError(deployError.meshkitError, fallback));
+      } catch {
+        errorText = fallback;
+      }
+    }
 
     const handleAction = isTimedOut
       ? () => dispatch(openNotificationCenter({}))
@@ -249,9 +296,16 @@ export const FinishDeploymentStep = ({
 
     return (
       <Box display="flex" flexDirection="column" gap={2} alignItems="flex-start">
-        <Typography variant="h6" color={isTimedOut ? undefined : 'error'}>
-          {errorText}
-        </Typography>
+        {isTimedOut ? (
+          <Typography variant="h6">{errorText}</Typography>
+        ) : (
+          <Box color="error.main">
+            <Typography variant="h6" color="error">
+              Error {deployment_type}ing design
+            </Typography>
+            <BasicMarkdown content={errorText} />
+          </Box>
+        )}
         <Button variant="contained" color="primary" onClick={handleAction}>
           {isTimedOut ? 'Open Notification Center' : deployError?.isAuthError ? 'Log In' : 'Retry'}
         </Button>
@@ -357,12 +411,11 @@ export const UpdateDeploymentStepper = ({
   );
 
   const FinalizeBackgroundColor = theme.palette?.background?.blur.light;
-  const actionFunction = () => {
-    return handlePerformDeployment({
+  const actionFunction = () =>
+    handlePerformDeployment({
       design,
       selectedK8sContexts: selectedDeployableK8scontextIds,
     });
-  };
   const deployStepper = useStepper({
     steps: [
       {

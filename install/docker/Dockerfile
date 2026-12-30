@@ -13,7 +13,7 @@ RUN go clean -modcache; cd server; cd cmd; GOPROXY=https://proxy.golang.org GOSU
 # wasm_exec.js runtime glue. ui/pages/_document.tsx loads
 # /static/wasm/wasm_exec.js on every page, and the engine fetches
 # /static/wasm/policy_engine.wasm at runtime. Both are .gitignore'd artifacts
-# emitted by the `wasm-engine` Makefile target, which this container build never
+# emitted by the `policy-engine` Makefile target, which this container build never
 # ran -- so the request fell through to the SPA HTML shell and the browser
 # refused to execute it (MIME 'text/plain'). Full source is copied because
 # server/policies/wasm/go.mod sets `replace github.com/meshery/meshery => ../../../`.
@@ -49,6 +49,7 @@ FROM base-node AS meshery-ui-builder
 WORKDIR /app
 COPY --from=meshery-ui-deps /app/node_modules ./node_modules
 COPY ui .
+COPY models/meshery-core/0.7.2/v1.0.0/connections/ /models/meshery-core/0.7.2/v1.0.0/connections/
 # Stage the relationship/policy engine wasm + Go wasm runtime glue into the UI's
 # public assets *before* the build so `next build` (output: 'export') emits them
 # to out/static/wasm -- the path Meshery serves the UI from

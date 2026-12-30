@@ -1,3 +1,5 @@
+{{ define "td_content_class" }} rest-api-reference-content{{ end }}
+
 {{ define "main" }}
 {{ .Content }}
 {{ $data := .Params.data }}
@@ -183,7 +185,7 @@
       </div>
 
       <div class="rest-api-results">
-        <p class="rest-api-results__text" data-rest-api-results-text>Showing all {{ len $operations }} endpoints.</p>
+        <p class="rest-api-results__text" role="status" data-rest-api-results-text>Showing all {{ len $operations }} endpoints.</p>
       </div>
     </section>
 
@@ -412,7 +414,9 @@
                   {{ $serverDescription := index $server "description" | default "Meshery Server URL" }}
                   <div class="rest-api-try-item">
                     <p class="rest-api-try-item__label">{{ $serverDescription }}</p>
-                    <code class="rest-api-try-item__url">{{ printf "%s%s" $serverUrl $operationPath }}</code>
+                    <div class="rest-api-try-item__url-wrap">
+                      <code class="rest-api-try-item__url clipboardjs">{{ printf "%s%s" $serverUrl $operationPath }}</code>
+                    </div>
                   </div>
                 {{ end }}
               </div>
@@ -834,6 +838,11 @@ document.addEventListener("DOMContentLoaded", function () {
     return window.location.hash.replace(/^#/, "");
   }
 
+  function hasEndpointHash() {
+    var targetId = getTargetFromHash();
+    return isOperationTarget(targetId) || Boolean(findNestedTarget(targetId));
+  }
+
   function setSubgroupOpen(subgroup, isOpen) {
     if (!subgroup) {
       return;
@@ -1067,6 +1076,10 @@ document.addEventListener("DOMContentLoaded", function () {
     resultsText.textContent = "Showing " + visibleCount + " endpoint" + (visibleCount === 1 ? "" : "s") + " in " + label + ".";
   }
 
+  function matchesSearch(link, query) {
+    return !query || (link.dataset.search || "").toLowerCase().indexOf(query) !== -1;
+  }
+
   function applyFilter(options) {
     options = options || {};
 
@@ -1075,10 +1088,8 @@ document.addEventListener("DOMContentLoaded", function () {
 
     links.forEach(function (link) {
       var item = link.closest(".rest-api-nav-item");
-      var haystack = (link.dataset.search || "").toLowerCase();
       var matchesTag = activeTag === "all" || link.dataset.tagName === activeTag;
-      var matchesQuery = !query || haystack.indexOf(query) !== -1;
-      var visible = matchesTag && matchesQuery;
+      var visible = matchesTag && matchesSearch(link, query);
 
       item.hidden = !visible;
       if (visible) {
@@ -1132,9 +1143,16 @@ document.addEventListener("DOMContentLoaded", function () {
           scroll: false
         });
       } else {
-        clearActive();
+        clearActive({ clearHash: options.updateHash === true });
       }
     }
+  }
+
+  function revealHashLink(link) {
+    if (searchInput && !matchesSearch(link, searchInput.value.trim().toLowerCase())) {
+      searchInput.value = "";
+    }
+    setActiveTag(link.dataset.tagName, { updateHash: false, autoSelect: false });
   }
 
   function activateHashTarget(targetId, options) {
@@ -1143,7 +1161,7 @@ document.addEventListener("DOMContentLoaded", function () {
     if (isOperationTarget(targetId)) {
       var link = findLink(targetId);
       if (link) {
-        setActiveTag(link.dataset.tagName, { updateHash: false, autoSelect: false });
+        revealHashLink(link);
       }
       setActive(targetId, options);
       return true;
@@ -1151,7 +1169,7 @@ document.addEventListener("DOMContentLoaded", function () {
 
     var nestedTarget = findNestedTarget(targetId);
     if (nestedTarget && nestedTarget.link) {
-      setActiveTag(nestedTarget.link.dataset.tagName, { updateHash: false, autoSelect: false });
+      revealHashLink(nestedTarget.link);
       setActive(nestedTarget.panel.dataset.operationId, { scroll: false, updateHash: false });
 
       if (options.scroll) {
@@ -1200,13 +1218,14 @@ document.addEventListener("DOMContentLoaded", function () {
 
   tagButtons.forEach(function (button) {
     button.addEventListener("click", function () {
-      setActiveTag(button.dataset.tagFilter, { updateHash: false });
+      // Keep an existing endpoint permalink in sync without changing unrelated anchors.
+      setActiveTag(button.dataset.tagFilter, { updateHash: hasEndpointHash() });
     });
   });
 
   if (searchInput) {
     searchInput.addEventListener("input", function () {
-      applyFilter({ updateHash: false });
+      applyFilter({ updateHash: hasEndpointHash() });
     });
   }
 

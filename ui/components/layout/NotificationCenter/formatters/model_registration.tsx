@@ -51,9 +51,9 @@ const UnsuccessfulEntityWithError = ({
   );
 };
 
-const checkImageExists = async (url: string): Promise<boolean> => {
+const checkImageExists = async (url: string, signal: AbortSignal): Promise<boolean> => {
   try {
-    const response = await fetch(url);
+    const response = await fetch(url, { signal });
     return response.ok;
   } catch {
     return false;
@@ -72,38 +72,43 @@ const ComponentWithIcon = ({ component }: { component: ModelComponent }) => {
   const modelname = Model;
   const kind = Metadata.toLowerCase();
 
-  const paths = [
-    `/ui/public/static/img/meshmodels/${modelname}/color/${kind}-color.svg`,
-    `/ui/public/static/img/meshmodels/${modelname}/white/${kind}-white.svg`,
-    `/ui/public/static/img/meshmodels/${modelname}/color/${modelname}-color.svg`,
-    `/ui/public/static/img/meshmodels/${modelname}/white/${modelname}-white.svg`,
-  ].map((path) => normalizeStaticImagePath(path));
-
   const defaultPath = normalizeStaticImagePath(FALLBACK_MESHERY_IMAGE_PATH);
 
   const [finalPath, setFinalPath] = useState(defaultPath);
 
   useEffect(() => {
+    const controller = new AbortController();
+    const { signal } = controller;
+    setFinalPath(defaultPath);
+    const paths = [
+      `/ui/public/static/img/meshmodels/${modelname}/color/${kind}-color.svg`,
+      `/ui/public/static/img/meshmodels/${modelname}/white/${kind}-white.svg`,
+      `/ui/public/static/img/meshmodels/${modelname}/color/${modelname}-color.svg`,
+      `/ui/public/static/img/meshmodels/${modelname}/white/${modelname}-white.svg`,
+    ].map((path) => normalizeStaticImagePath(path));
+
     const loadImages = async () => {
-      for (let i = 0; i < 2; i++) {
-        const exists = await checkImageExists(paths[i]);
-        if (exists) {
-          setFinalPath(paths[i]);
+      for (const path of paths) {
+        if (signal.aborted) {
           return;
         }
-      }
-
-      for (let i = 2; i < 4; i++) {
-        const exists = await checkImageExists(paths[i]);
+        const exists = await checkImageExists(path, signal);
+        if (signal.aborted) {
+          return;
+        }
         if (exists) {
-          setFinalPath(paths[i]);
+          setFinalPath(path);
           return;
         }
       }
     };
 
     loadImages();
-  }, [modelname, kind, paths]);
+
+    return () => {
+      controller.abort();
+    };
+  }, [modelname, kind, defaultPath]);
 
   const version = Version
     ? Version.startsWith('v')
@@ -248,7 +253,7 @@ export const ModelImportedSection = ({
               </Typography>
               {!isEntityFile && (
                 <TitleLink
-                  href={`settings?settingsCategory=Registry&tab=Models&searchText=${modelName}`}
+                  href={`/settings?settingsCategory=Registry&tab=Models&searchText=${encodeURIComponent(modelName)}`}
                   target="_self"
                 >
                   Registry

@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   CustomTooltip,
   Dialog,
@@ -17,21 +17,27 @@ import { FILE_OPS } from '../../../utils/Enum';
 import { Keys } from '@meshery/schemas/permissions';
 import { YamlDialogTitle, YamlDialogTitleText } from './MesheryPatterns.styled';
 
+const FullScreenCodeMirrorWrapper = styled('div', {
+  shouldForwardProp: (prop) => prop !== 'fullScreen',
+})<{ fullScreen?: boolean }>(({ fullScreen }) => ({
+  height: '100%',
+  '& .cm-editor': {
+    minHeight: '300px',
+    height: fullScreen ? '80vh' : '30vh',
+  },
+}));
+
 function YAMLEditor({ pattern, onClose, onSubmit, isReadOnly = false }) {
   const [yaml, setYaml] = useState(pattern.patternFile);
   const [fullScreen, setFullScreen] = useState(false);
 
+  useEffect(() => {
+    setYaml(pattern.patternFile);
+  }, [pattern.id, pattern.patternFile]);
+
   const toggleFullScreen = () => {
     setFullScreen(!fullScreen);
   };
-
-  const FullScreenCodeMirrorWrapper = styled('div')(() => ({
-    height: '100%',
-    '& .cm-editor': {
-      minHeight: '300px',
-      height: fullScreen ? '80vh' : '30vh',
-    },
-  }));
 
   return (
     <Dialog
@@ -54,24 +60,30 @@ function YAMLEditor({ pattern, onClose, onSubmit, isReadOnly = false }) {
           <CustomTooltip
             placement="top"
             title={fullScreen ? 'Exit Fullscreen' : 'Enter Fullscreen'}
-            onClick={toggleFullScreen}
           >
-            {fullScreen ? (
-              <FullScreenExitIcon fill="currentColor" />
-            ) : (
-              <FullScreenIcon fill="currentColor" />
-            )}
+            <IconButton
+              aria-label={fullScreen ? 'Exit Fullscreen' : 'Enter Fullscreen'}
+              onClick={toggleFullScreen}
+            >
+              {fullScreen ? (
+                <FullScreenExitIcon fill="currentColor" />
+              ) : (
+                <FullScreenIcon fill="currentColor" />
+              )}
+            </IconButton>
           </CustomTooltip>
-          <CustomTooltip placement="top" title="Exit" onClick={onClose}>
-            <CloseIcon />
+          <CustomTooltip placement="top" title="Exit">
+            <IconButton aria-label="Exit" onClick={onClose}>
+              <CloseIcon />
+            </IconButton>
           </CustomTooltip>
         </div>
       </YamlDialogTitle>
       <Divider variant="fullWidth" light />
       <DialogContent>
-        <FullScreenCodeMirrorWrapper>
+        <FullScreenCodeMirrorWrapper fullScreen={fullScreen}>
           <CodeMirror
-            value={pattern.patternFile}
+            value={yaml}
             options={{
               theme: 'material',
               lineNumbers: true,

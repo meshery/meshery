@@ -16,6 +16,7 @@ let providerCapabilitiesReturn: { data?: { providerType?: string }; isLoading?: 
 
 const designCardSpy = vi.fn();
 const useGetUserDesignsQuerySpy = vi.fn();
+const canSpy = vi.fn(() => true);
 
 vi.mock('@/rtk-query/user', () => ({
   useGetLoggedInUserQuery: () => loggedInReturn,
@@ -50,6 +51,7 @@ vi.mock('@sistent/sistent', () => ({
   DesignIcon: () => <svg data-testid="design-icon" />,
   EditIcon: () => <svg data-testid="edit-icon" />,
   GithubIcon: () => <svg data-testid="github-icon" />,
+  useHasPermission: (key: unknown) => canSpy(key),
   useTheme: () => ({
     palette: { icon: { default: '#000' } },
   }),
@@ -109,10 +111,13 @@ vi.mock('./WidgetErrorFallback', () => ({
   },
 }));
 
+import { Keys } from '@meshery/schemas/permissions';
 import MyDesignsWidget from './MyDesignsWidget';
 
 describe('MyDesignsWidget', () => {
   beforeEach(() => {
+    canSpy.mockClear();
+    canSpy.mockReturnValue(true);
     designCardSpy.mockReset();
     useGetUserDesignsQuerySpy.mockReset();
     widgetErrorFallbackSpy.mockReset();
@@ -236,5 +241,24 @@ describe('MyDesignsWidget', () => {
     render(<MyDesignsWidget />);
     const [, options] = useGetUserDesignsQuerySpy.mock.calls[0];
     expect(options).toEqual({ skip: true });
+  });
+
+  it('authorizes against CatalogManagementViewDesigns and skips query and data when denied', () => {
+    canSpy.mockReturnValue(false);
+    patternsReturn = {
+      data: { patterns: [{ id: 'pattern-1', name: 'Secret Design', updatedAt: '2026-01-01' }] },
+      isFetching: true,
+      isError: true,
+    };
+
+    render(<MyDesignsWidget />);
+
+    expect(canSpy).toHaveBeenCalledWith(Keys.CatalogManagementViewDesigns);
+    const [, options] = useGetUserDesignsQuerySpy.mock.calls[0];
+    expect(options).toEqual({ skip: true });
+    expect(widgetErrorFallbackSpy).not.toHaveBeenCalled();
+    expect(designCardSpy).toHaveBeenCalledTimes(1);
+    expect(designCardSpy.mock.calls[0][0].resources).toEqual([]);
+    expect(designCardSpy.mock.calls[0][0].isPatternsFetching).toBe(false);
   });
 });

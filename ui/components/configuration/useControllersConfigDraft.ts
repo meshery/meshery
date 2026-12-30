@@ -87,11 +87,17 @@ export const useControllersConfigDraft = ({
   }, [isLoaded, source]);
 
   // Notify once per load failure rather than on every render.
+  const lastNotifiedLoadErrorRef = useRef<unknown>(null);
   useEffect(() => {
     if (loadError) {
-      notify({ message: messages.loadError, event_type: EVENT_TYPES.ERROR });
+      if (lastNotifiedLoadErrorRef.current !== loadError) {
+        lastNotifiedLoadErrorRef.current = loadError;
+        notify({ message: messages.loadError, event_type: EVENT_TYPES.ERROR });
+      }
+    } else if (isLoaded) {
+      lastNotifiedLoadErrorRef.current = null;
     }
-  }, [loadError]);
+  }, [loadError, isLoaded, messages.loadError, notify]);
 
   return {
     draft,

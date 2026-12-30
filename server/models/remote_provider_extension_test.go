@@ -42,6 +42,10 @@ func TestExtensionProxy_InvalidPaths(t *testing.T) {
 			name: "prefix in middle of path",
 			path: "/other/api/extensions/users",
 		},
+		{
+			name: "prefix matches only after decoding",
+			path: "/api/%65xtensions/users",
+		},
 	}
 
 	for _, tc := range invalidPaths {
@@ -76,7 +80,8 @@ func TestExtensionProxy_InvalidPaths(t *testing.T) {
 func TestExtensionProxy_ValidPathPreservation(t *testing.T) {
 	receivedPaths := make(chan string, 1)
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		receivedPaths <- r.URL.Path
+		// RequestURI is the raw request target, so escaping and query are checked as sent.
+		receivedPaths <- r.RequestURI
 		w.WriteHeader(http.StatusOK)
 		_, _ = w.Write([]byte(`{"status":"ok"}`))
 	}))
@@ -108,6 +113,41 @@ func TestExtensionProxy_ValidPathPreservation(t *testing.T) {
 			name:         "nested extensions substring",
 			path:         "/api/extensions/deep/api/extensions/sub",
 			expectedPath: "/deep/api/extensions/sub",
+		},
+		{
+			name:         "encoded question mark stays in the path",
+			path:         "/api/extensions/x/a%3Fb",
+			expectedPath: "/x/a%3Fb",
+		},
+		{
+			name:         "encoded hash stays in the path",
+			path:         "/api/extensions/x/a%23b",
+			expectedPath: "/x/a%23b",
+		},
+		{
+			name:         "encoded slash stays in the segment",
+			path:         "/api/extensions/x/a%2Fb",
+			expectedPath: "/x/a%2Fb",
+		},
+		{
+			name:         "encoded question mark with a real query",
+			path:         "/api/extensions/x/a%3Fb?x=1",
+			expectedPath: "/x/a%3Fb?x=1",
+		},
+		{
+			name:         "encoded percent followed by non-hex",
+			path:         "/api/extensions/x/50%25zz",
+			expectedPath: "/x/50%25zz",
+		},
+		{
+			name:         "trailing encoded percent",
+			path:         "/api/extensions/x/100%25",
+			expectedPath: "/x/100%25",
+		},
+		{
+			name:         "query forwarded as sent",
+			path:         "/api/extensions/x?b=2&a=1&a=0",
+			expectedPath: "/x?b=2&a=1&a=0",
 		},
 	}
 

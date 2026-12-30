@@ -3,6 +3,7 @@ package model
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 
 	mesheryctlflags "github.com/meshery/meshery/mesheryctl/internal/cli/pkg/flags"
@@ -64,4 +65,24 @@ func TestModelInitRejectsNonDirectoryPath(t *testing.T) {
 			require.Contains(t, err.Error(), "cannot use")
 		})
 	}
+}
+
+// A root --path used to become empty, so the model was created in the current
+// directory and the command reported success.
+func TestModelInitRootPathIsNotCurrentDirectory(t *testing.T) {
+	if os.Geteuid() == 0 || runtime.GOOS == "windows" {
+		t.Skip("the model could really be created in the root directory")
+	}
+	utils.SetupContextEnv(t)
+	mesheryctlflags.InitValidators(initModelCmd)
+	t.Chdir(t.TempDir())
+
+	cmd := newModelInitCommandForTest()
+	defer utils.ResetCommandFlags(cmd, t)
+	defer utils.ResetCommandFlags(initModelCmd, t)
+	cmd.SetOut(utils.SetupMeshkitLoggerTesting(t, false))
+	cmd.SetArgs([]string{"init", "test-case-root-path", "--path", "/"})
+
+	require.ErrorContains(t, cmd.Execute(), "mkdir /test-case-root-path")
+	require.NoDirExists(t, "test-case-root-path")
 }

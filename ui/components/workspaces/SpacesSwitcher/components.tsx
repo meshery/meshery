@@ -33,6 +33,7 @@ import { getAllUsers } from '@/rtk-query/user';
 import { ImportDesignModal } from '@/components/designs/ImportDesignModal';
 import { buildImportDesignRequestBody } from '@/components/designs/import-design-request';
 import { useNotification } from '@/utils/hooks/useNotification';
+import { formatApiError } from '@/utils/helpers/meshkitError';
 import { EVENT_TYPES } from 'lib/event-types';
 import { useImportDesignMutation } from '@/rtk-query/design';
 import { updateProgress } from '@/store/slices/mesheryUi';
@@ -48,30 +49,63 @@ export const UserSearchAutoComplete = ({ handleAuthorChange }) => {
   const [options, setOptions] = React.useState([]);
   const [inputValue, setInputValue] = React.useState('');
   const [loading, setLoading] = React.useState(false);
+  const requestIdRef = React.useRef(0);
+  const inputValueRef = React.useRef('');
+  const activeSearchRef = React.useRef<string | null>(null);
+
+  React.useEffect(() => {
+    return () => {
+      requestIdRef.current += 1;
+      activeSearchRef.current = null;
+    };
+  }, []);
 
   const fetchUsers = async (search) => {
+    const requestId = ++requestIdRef.current;
+    activeSearchRef.current = search;
     setLoading(true);
     try {
-      const { data } = await getAllUsers({ page: 0, pagesize: 10, search });
-      setOptions(data.data || []);
+      const result = await getAllUsers({ page: 0, pagesize: 10, search });
+      if (requestId !== requestIdRef.current) {
+        return;
+      }
+      if (result?.error || result?.isError) {
+        console.error('Failed to fetch users', result.error);
+        setOptions([]);
+        return;
+      }
+      setOptions(Array.isArray(result?.data?.data) ? result.data.data : []);
     } catch (err) {
+      if (requestId !== requestIdRef.current) {
+        return;
+      }
       console.error('Failed to fetch users', err);
       setOptions([]);
     } finally {
-      setLoading(false);
+      if (requestId === requestIdRef.current) {
+        setLoading(false);
+      }
     }
   };
 
   const handleInputChange = (event, value) => {
+    inputValueRef.current = value;
     setInputValue(value);
     fetchUsers(value);
   };
 
   const handleOpen = () => {
-    fetchUsers(inputValue);
     setOpen(true);
+    // MUI invokes onOpen synchronously after onInputChange when typing into a
+    // closed input; skip fetching a second time (or with a stale inputValue).
+    if (activeSearchRef.current !== inputValueRef.current) {
+      fetchUsers(inputValueRef.current);
+    }
   };
   const handleClose = () => {
+    requestIdRef.current += 1;
+    activeSearchRef.current = null;
+    setLoading(false);
     setOpen(false);
     setOptions([]);
   };
@@ -364,17 +398,36 @@ export const ImportButton = ({ workspaceId, disabled = false, refetch, permissio
       body: importRequest.requestBody,
     })
       .unwrap()
-      .then((data) => {
+      .then(async (data) => {
         updateProgress({ showProgress: false });
         notify({
           message: `"${name}" design uploaded`,
           event_type: EVENT_TYPES.SUCCESS,
         });
         if (workspaceId) {
-          assignDesignToWorkspace({
-            workspaceId: workspaceId,
-            designId: data[0].id,
-          });
+          const designId = data?.[0]?.id;
+          let assignErrorReason;
+          if (!designId) {
+            assignErrorReason = 'The server did not return the design ID';
+          } else {
+            try {
+              await assignDesignToWorkspace({
+                workspaceId: workspaceId,
+                designId,
+              }).unwrap();
+            } catch (error) {
+              assignErrorReason = formatApiError(
+                error,
+                `Request failed with status ${error?.status ?? 'unknown'}`,
+              ).message;
+            }
+          }
+          if (assignErrorReason) {
+            notify({
+              message: `"${name}" was imported but could not be added to the workspace\n\n${assignErrorReason}`,
+              event_type: EVENT_TYPES.ERROR,
+            });
+          }
         }
         handleImportModalClose();
         if (refetch) {
@@ -466,7 +519,7 @@ export const MultiContentSelectToolbar = ({
           }}
         >
           <Box sx={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-            <IconButton onClick={() => setMultiSelectedContent([])}>
+            <IconButton aria-label="Clear selection" onClick={() => setMultiSelectedContent([])}>
               <CloseIcon />
             </IconButton>
             <Typography>

@@ -1,0 +1,20 @@
+version: 0.0.10
+name: adaptive-load-balancer-demo
+displayName: adaptive-load-balancer-demo
+createdAt: "2026-10-27T07:58:45Z"
+description: Kubernetes deployment for an adaptive load balancer demo. Includes a 3-replica backend Deployment, a ClusterIP Service, a ConfigMap holding load-balancing settings (strategy and health-check interval), and a CPU-based HorizontalPodAutoscaler that scales between 3 and 6 replicas.
+logoURL: https://raw.githubusercontent.com/meshery/meshery.io/0b8585231c6e2b3251d38f749259360491c9ee6b/assets/images/brand/meshery-logo.svg
+license: Apache-2.0
+homeURL: https://docs.meshery.io/concepts/logical/designs
+links:
+    - name: download
+      url: ../../catalog/dee5d935-b8ae-473a-ab45-99c8650b31ce/0.0.10/design.yml
+    - name: Meshery Catalog
+      url: https://meshery.io/catalog
+readme: "Uses  as a Nginx placeholder Backend. Replace the image with your own service before real use. The ConfigMap values are illustrative and are not read by Nginx. \n ##h4 Caveats and Consideration \n"
+install: mesheryctl design import -f
+provider:
+    name: 00782cc5-cbbd-461a-b81a-f3a23f93091c
+screenshots:
+    - title: Meshery Project
+      url: https://raw.githubusercontent.com/meshery/meshery.io/master/assets/images/logos/meshery-gradient.png

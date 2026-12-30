@@ -1,7 +1,6 @@
 // Package policies implements Meshery's native Go relationship evaluation
-// engine. It replaces the legacy Open Policy Agent (OPA) Rego rules with
-// typed Go policies that operate directly on the v1beta1 pattern model and
-// the v1beta2 relationship model.
+// engine. Its policies are typed Go code that operates directly on the
+// v1beta1 pattern model and the v1beta2 relationship model.
 //
 // # Evaluation pipeline
 //
@@ -21,8 +20,7 @@
 //     action.
 //     2a. Inventory additions. [identifyInventoryAdditions] auto-creates any
 //     parent declarations a child references but the design does not
-//     contain (Namespace for a namespaced resource, etc.). This mirrors
-//     the Rego engine's identify_additions step.
+//     contain (Namespace for a namespaced resource, etc.).
 //  3. Side effects. For every implicated relationship, approve identified
 //     ones, clean up deleted ones, and apply policy-specific side effects
 //     (configuration patches, alias node creation, ...).

@@ -1,31 +1,13 @@
-{{ if or (gt (len .Sections) 0) (gt (len .RegularPages) 0) }}
-
+{{- $section := partialCached "section-children.html" . .Path -}}
+{{- with where $section.children ".Params.hide_summary" "!=" true }}
 <ul class="section-title">
-
-  {{ range .Sections }}
-    {{ if ne .Params.hide_summary true }}
-      <li style="list-style-type: disc; margin: 2px 0;">
-        <a href="{{ .RelPermalink }}">{{ .Title }}</a>
-
-        {{ with .Description }}
-          - {{ . }}
-        {{ end }}
-      </li>
-    {{ end }}
+  {{ range . }}
+    <li style="list-style-type: disc; margin: 2px 0;">
+      <a href="{{ .RelPermalink }}">{{ .Title }}</a>
+      {{ with .Description }}
+        - {{ . }}
+      {{ end }}
+    </li>
   {{ end }}
-
-  {{ range .RegularPages }}
-    {{ if ne .Params.hide_summary true }}
-      <li style="list-style-type: disc; margin: 2px 0;">
-        <a href="{{ .RelPermalink }}">{{ .Title }}</a>
-
-        {{ with .Description }}
-          - {{ . }}
-        {{ end }}
-      </li>
-    {{ end }}
-  {{ end }}
-
 </ul>
-
 {{ end }}

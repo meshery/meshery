@@ -47,7 +47,7 @@ page in this set translates that architecture into production topology
 decisions.
 
 <a href="{{< static "images/meshery-architecture.webp" >}}" class="lightbox-image">
-<img src="{{< static "images/meshery-architecture.webp" >}}" width="55%" /></a>
+<img src="{{< static "images/meshery-architecture.webp" >}}" alt="Meshery Server connecting to in-cluster and out-of-cluster Kubernetes deployments and adapters" width="55%" /></a>
 
 _Figure: Meshery deploys inside or outside of a Kubernetes cluster and manages one or more clusters._
 
@@ -75,8 +75,8 @@ A few principles recur throughout this set. Keep them in mind as you make
 deployment decisions:
 
 1. **Treat the Meshery database as a cache, not a system of record.** Meshery's
-   on-disk database is ephemeral and tied to the lifetime of its Server
-   instance. Durable, long-term state lives with a
+   on-disk database is, by default, ephemeral and tied to the lifetime of its
+   Server instance. Durable, long-term state lives with a
    [Remote Provider]({{< ref "reference/extensibility/providers/index.md" >}}). Design accordingly.
 2. **Prefer a preselected Remote Provider in production.** Pinning a Remote
    Provider avoids unauthenticated Local Provider sessions and lets you control

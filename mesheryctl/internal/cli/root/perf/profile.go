@@ -20,6 +20,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 
@@ -84,21 +85,24 @@ mesheryctl perf profile test --view
 			return utils.ErrLoadConfig(err)
 		}
 
-		// handles spaces in args if quoted args passed
-		for i, arg := range args {
-			args[i] = strings.ReplaceAll(arg, " ", "%20")
-		}
 		// Merge args to get profile-name
-		searchString = strings.Join(args, "%20")
+		searchString = strings.Join(args, " ")
 
 		profiles, _, err := fetchPerformanceProfiles(mctlCfg.GetBaseMesheryURL(), searchString, pageSize, pageNumber-1)
 		if err != nil {
-			return utils.ErrLoadConfig(err)
+			utils.Log.Error(err)
+			return err
 		}
 
 		if len(profiles) == 0 {
-			utils.Log.Info("No Performance Profiles to display")
-			return nil
+			// Only the human-readable path short-circuits. With -o json/yaml an empty
+			// list is still a valid document, so fall through to the formatter.
+			if outputFormatFlag == "" {
+				utils.Log.Info("No Performance Profiles to display")
+				return nil
+			}
+			// A nil slice would serialise as null rather than [].
+			profiles = []perfprofile.PerformanceProfile{}
 		}
 
 		// get profiles as string arrays for printing tabular format profiles
@@ -132,8 +136,8 @@ mesheryctl perf profile test --view
 			fmt.Printf("Name: %v\n", a.Name)
 			fmt.Printf("ID: %s\n", a.ID.String())
 			fmt.Printf("Total Results: %d\n", a.TotalResults)
-			fmt.Printf("Endpoint: %v\n", firstString(a.Endpoints))
-			fmt.Printf("Load Generators: %v\n", firstString(a.LoadGenerators))
+			fmt.Printf("Endpoints: %v\n", joinStrings(a.Endpoints))
+			fmt.Printf("Load Generators: %v\n", joinStrings(a.LoadGenerators))
 			fmt.Printf("Test run duration: %v\n", a.Duration)
 			fmt.Printf("QPS: %d\n", a.QPS)
 			fmt.Printf("Infrastructure: %v\n", a.ServiceMesh)
@@ -143,13 +147,14 @@ mesheryctl perf profile test --view
 				fmt.Printf("Last Run: %v\n", "nil")
 			}
 
-			if _, ok := a.Metadata["additional_options"]; ok {
-				var out bytes.Buffer
-				err := json.Indent(&out, []byte(a.Metadata["additional_options"].(string)), "", "  ")
+			if addOpts, ok := a.Metadata["additional_options"]; ok {
+				formatted, err := formatAdditionalOptions(addOpts)
 				if err != nil {
-					return ErrFailMarshal(err)
+					return err
 				}
-				fmt.Printf("Load generator options:\n%s\n", out.String())
+				if formatted != "" {
+					fmt.Printf("Load generator options:\n%s\n", formatted)
+				}
 			}
 		}
 
@@ -163,17 +168,17 @@ func fetchPerformanceProfiles(baseURL, searchString string, pageSize, pageNumber
 	// as an empty page, but would leave a pointer nil for the next line to crash on.
 	var response perfprofile.PerformanceProfilePage
 
-	url := baseURL + "/api/performance/profiles"
+	endpoint := baseURL + "/api/performance/profiles"
 
 	// update the url
-	url = fmt.Sprintf("%s?pagesize=%d&page=%d", url, pageSize, pageNumber)
+	endpoint = fmt.Sprintf("%s?pagesize=%d&page=%d", endpoint, pageSize, pageNumber)
 	if searchString != "" {
-		url = url + "&search=" + searchString
+		endpoint = endpoint + "&search=" + url.QueryEscape(searchString)
 	}
 
 	// utils.Log.Debug(url)
 
-	req, err := utils.NewRequest("GET", url, nil)
+	req, err := utils.NewRequest("GET", endpoint, nil)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -270,12 +275,24 @@ func fetchAllPerformanceProfiles(baseURL, searchString string) ([]perfprofile.Pe
 	}
 }
 
+// filterExactProfiles returns the subset of profiles whose Name matches targetName case-insensitively.
+// This prevents substring or unfiltered Local-provider search responses from selecting an unrelated profile.
+func filterExactProfiles(profiles []perfprofile.PerformanceProfile, targetName string) []perfprofile.PerformanceProfile {
+	var matches []perfprofile.PerformanceProfile
+	for _, p := range profiles {
+		if strings.EqualFold(p.Name, targetName) {
+			matches = append(matches, p)
+		}
+	}
+	return matches
+}
+
 // add profiles as string arrays to print in a tabular format
 func profilesToStringArrays(profiles []perfprofile.PerformanceProfile) [][]string {
 	var data [][]string
 
 	for _, profile := range profiles {
-		loadGenerator := firstString(profile.LoadGenerators)
+		loadGenerator := joinStrings(profile.LoadGenerators)
 		// adding profile to data for list output
 		if profile.LastRun.Valid {
 			data = append(data, []string{profile.Name, profile.ID.String(), fmt.Sprintf("%d", profile.TotalResults), loadGenerator, profile.LastRun.Time.Format("2006-01-02 15:04:05")})
@@ -293,6 +310,19 @@ func firstString[S ~[]string](values S) string {
 	}
 
 	return values[0]
+}
+
+// joinStrings prints every value in API order. Nil, empty, and blank-only
+// slices return an empty string so the view line stays blank.
+func joinStrings(values []string) string {
+	parts := make([]string, 0, len(values))
+	for _, value := range values {
+		if strings.TrimSpace(value) == "" {
+			continue
+		}
+		parts = append(parts, value)
+	}
+	return strings.Join(parts, ", ")
 }
 
 func userPrompt(key string, label string, data [][]string) (int, error) {
@@ -344,8 +374,40 @@ func userPrompt(key string, label string, data [][]string) (int, error) {
 
 func init() {
 	profileCmd.Flags().BoolVarP(&viewSingleProfile, "view", "", false, "(optional) View single performance profile with more info")
-	profileCmd.Flags().IntVarP(&pageNumber, "page", "p", 1, "(optional) List next set of performance results with --page (default = 1)")
+	profileCmd.Flags().IntVarP(&pageNumber, "page", "p", 1, "(optional) List next set of performance profiles with --page (default = 1)")
 	profileCmd.Flags().IntVarP(&pageSize, "pagesize", "s", 25, "(optional) Number of performance profiles to be displayed per page (default = 25)")
 	profileCmd.Flags().IntVar(&pageSize, "page-size", 25, "(optional) Number of performance profiles to be displayed per page")
 	_ = profileCmd.Flags().MarkHidden("page-size")
+}
+
+// formatAdditionalOptions safely formats additional options metadata as an indented JSON string or plain text,
+// avoiding panics when additional_options is deserialized as a non-string type (e.g. map or slice).
+func formatAdditionalOptions(addOpts interface{}) (string, error) {
+	if addOpts == nil {
+		return "", nil
+	}
+
+	var raw []byte
+	switch v := addOpts.(type) {
+	case string:
+		raw = []byte(v)
+	case []byte:
+		raw = v
+	default:
+		b, err := json.Marshal(v)
+		if err != nil {
+			return "", ErrFailMarshal(err)
+		}
+		raw = b
+	}
+
+	if len(raw) == 0 {
+		return "", nil
+	}
+
+	var out bytes.Buffer
+	if err := json.Indent(&out, raw, "", "  "); err == nil {
+		return out.String(), nil
+	}
+	return string(raw), nil
 }
