@@ -881,6 +881,7 @@ func newComponentModelTestDB(t *testing.T) *database.Handler {
 		&compv1beta3.ComponentDefinition{},
 		&relationship.RelationshipDefinition{},
 		&_models.PolicyDefinition{},
+		&connv1beta3.ConnectionDefinition{},
 		&model.ModelDefinition{},
 	); err != nil {
 		t.Fatalf("failed to auto migrate model definition and dependencies: %v", err)
@@ -972,6 +973,83 @@ func TestDeleteModel_Success(t *testing.T) {
 	var count int64
 	dbHandler.Model(&model.ModelDefinition{}).Where("id = ?", modelID).Count(&count)
 	assert.Equal(t, int64(0), count, "model record must be deleted from database")
+}
+
+// TestDeleteModel_ConnectionDefinitions verifies that deleting a model removes
+// every copy of its connection definitions with their registry rows, and leaves
+// the definitions of any other model alone.
+func TestDeleteModel_ConnectionDefinitions(t *testing.T) {
+	const name, version, registrantKind = "test-model", "v1.0.0", "github"
+
+	tests := []struct {
+		name           string
+		modelName      string
+		modelVersion   string
+		registrantKind string
+		copies         int
+		wantLeft       int64
+	}{
+		{"own definition", name, version, registrantKind, 1, 0},
+		{"two copies of the same definition", name, version, registrantKind, 2, 0},
+		{"another version of the model", name, "v2.0.0", registrantKind, 1, 1},
+		{"another model", "other-model", version, registrantKind, 1, 1},
+		{"another registrant kind", name, version, "artifacthub", 1, 1},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			rm, db := newTestRegistryDB(t)
+			h := &Handler{log: newTestLogger(t), dbHandler: db}
+
+			modelDef := model.ModelDefinition{
+				Name:       name,
+				Model:      model.Model{Version: version},
+				Registrant: connection.Connection{Kind: registrantKind},
+			}
+			_, _, err := rm.RegisterEntity(connv1beta3.Connection{Kind: registrantKind}, &modelDef)
+			require.NoError(t, err)
+
+			ids := make([]uuid.UUID, 0, tc.copies)
+			for range tc.copies {
+				def := connv1beta3.ConnectionDefinition{
+					Name: "Test Connection",
+					Kind: "test-connection",
+					ModelReference: &model.ModelReference{
+						Name:       tc.modelName,
+						Model:      model.Model{Version: tc.modelVersion},
+						Registrant: model.RegistrantReference{Kind: tc.registrantKind},
+					},
+				}
+				_, _, err := rm.RegisterEntity(connv1beta3.Connection{Kind: tc.registrantKind}, &def)
+				require.NoError(t, err)
+				ids = append(ids, def.ID)
+			}
+			count := func(row any, query string, args ...any) int64 {
+				t.Helper()
+				var n int64
+				require.NoError(t, db.Model(row).Where(query, args...).Count(&n).Error)
+				return n
+			}
+			definitions := func() int64 {
+				return count(&connv1beta3.ConnectionDefinition{}, "id IN ?", ids)
+			}
+			registryRows := func() int64 {
+				return count(&registry.Registry{}, "entity IN ? AND type = ?", ids, entity.ConnectionDefinition)
+			}
+			require.EqualValues(t, tc.copies, definitions())
+			require.EqualValues(t, tc.copies, registryRows())
+
+			req := httptest.NewRequest(http.MethodDelete, "/api/registry/models/"+modelDef.ID.String(), nil)
+			req = mux.SetURLVars(req, map[string]string{"id": modelDef.ID.String()})
+			rw := httptest.NewRecorder()
+			h.DeleteModel(rw, req, nil, nil, nil)
+
+			require.Equal(t, http.StatusNoContent, rw.Code)
+			assert.Zero(t, count(&model.ModelDefinition{}, "id = ?", modelDef.ID), "model")
+			assert.Equal(t, tc.wantLeft, definitions(), "connection definitions")
+			assert.Equal(t, tc.wantLeft, registryRows(), "registry rows of connection definitions")
+		})
+	}
 }
 
 func TestParseOptionalBoolQueryParam(t *testing.T) {
