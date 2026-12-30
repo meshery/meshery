@@ -1593,6 +1593,22 @@ func ambiguousExportModelMessage(name string, models []*_model.ModelDefinition) 
 	return fmt.Sprintf("multiple models match name %q: %s; retry with the exact model name, a version, or by model ID", name, strings.Join(candidates, ", "))
 }
 
+func selectExportQueryParam(query url.Values, canonical, legacy, defaultValue string) (value, paramName string, err error) {
+	if values := query[canonical]; len(values) > 1 {
+		return "", canonical, fmt.Errorf("query parameter %q must not be repeated", canonical)
+	} else if len(values) == 1 && values[0] != "" {
+		return values[0], canonical, nil
+	}
+
+	if values := query[legacy]; len(values) > 1 {
+		return "", legacy, fmt.Errorf("query parameter %q must not be repeated", legacy)
+	} else if len(values) == 1 && values[0] != "" {
+		return values[0], legacy, nil
+	}
+
+	return defaultValue, canonical, nil
+}
+
 func (h *Handler) ExportModel(rw http.ResponseWriter, r *http.Request) {
 	modelId := r.URL.Query().Get("id")
 	name := r.URL.Query().Get("name")
@@ -1601,34 +1617,22 @@ func (h *Handler) ExportModel(rw http.ResponseWriter, r *http.Request) {
 	// registry construct); the snake_case spellings are the legacy forms
 	// still sent by pre-/api/registry clients.
 	query := r.URL.Query()
-	outputFormat, hasOutputFormat := query["outputFormat"]
-	if !hasOutputFormat {
-		outputFormat = query["output_format"]
+	selectedOutputFormat, outputFormatParam, err := selectExportQueryParam(query, "outputFormat", "output_format", "json")
+	if err != nil {
+		writeJSONError(rw, err.Error(), http.StatusBadRequest)
+		return
 	}
-	selectedOutputFormat := ""
-	if len(outputFormat) > 0 {
-		selectedOutputFormat = outputFormat[0]
-	}
-	fileTypes, hasFileType := query["fileType"]
-	if !hasFileType {
-		fileTypes = query["file_type"]
-	}
-	selectedFileType := ""
-	if len(fileTypes) > 0 {
-		selectedFileType = fileTypes[0]
-	}
-	if selectedFileType == "" {
-		selectedFileType = "oci"
-	}
-	if selectedOutputFormat == "" {
-		selectedOutputFormat = "json"
+	selectedFileType, fileTypeParam, err := selectExportQueryParam(query, "fileType", "file_type", "oci")
+	if err != nil {
+		writeJSONError(rw, err.Error(), http.StatusBadRequest)
+		return
 	}
 	if selectedOutputFormat != "json" && selectedOutputFormat != "yaml" {
-		writeJSONError(rw, fmt.Sprintf("invalid outputFormat %q: expected \"json\" or \"yaml\"", selectedOutputFormat), http.StatusBadRequest)
+		writeJSONError(rw, fmt.Sprintf("invalid %s %q: expected \"json\" or \"yaml\"", outputFormatParam, selectedOutputFormat), http.StatusBadRequest)
 		return
 	}
 	if selectedFileType != "oci" && selectedFileType != "tar" {
-		writeJSONError(rw, fmt.Sprintf("invalid fileType %q: expected \"oci\" or \"tar\"", selectedFileType), http.StatusBadRequest)
+		writeJSONError(rw, fmt.Sprintf("invalid %s %q: expected \"oci\" or \"tar\"", fileTypeParam, selectedFileType), http.StatusBadRequest)
 		return
 	}
 	hasComponents, err := parseOptionalBoolQueryParam(r, "components", true)
