@@ -297,6 +297,7 @@ const InfoModal_: FC<InfoModalProps> = React.memo((props) => {
       if (!_.isPlainObject(designFile) || _.isEmpty(designFile)) {
         throw new Error('Design file must be a non-empty YAML object');
       }
+      JSON.stringify(designFile);
       return designFile as Record<string, unknown>;
     } catch (error) {
       const detail = error instanceof Error ? error.message : 'Invalid YAML';

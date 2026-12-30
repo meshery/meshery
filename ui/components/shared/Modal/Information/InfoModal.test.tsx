@@ -1349,11 +1349,13 @@ describe('InfoModal', () => {
       { label: 'comment only', patternFile: '# only a comment' },
       { label: 'null scalar', patternFile: 'null' },
       { label: 'numeric scalar', patternFile: '123' },
+      { label: 'boolean scalar', patternFile: 'true' },
       { label: 'string scalar', patternFile: 'hello' },
       { label: 'YAML sequence', patternFile: '- a\n- b' },
       { label: 'timestamp scalar', patternFile: '2024-01-01' },
       { label: 'binary scalar', patternFile: '!!binary R0lGODlhAQABAAAAACw=' },
       { label: 'empty object', patternFile: '{}' },
+      { label: 'recursive alias', patternFile: 'root: &self { child: *self }' },
       { label: 'null value', patternFile: null },
       { label: 'undefined value', patternFile: undefined },
     ].flatMap((testCase) =>
