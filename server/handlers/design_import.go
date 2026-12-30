@@ -203,6 +203,19 @@ func ConvertFileToDesign(fileToImport FileToImport, registry *registry.RegistryM
 	return design, fileType, err
 }
 
+// lowerFileExtension lowercases the extension of name, both parts of a
+// .tar.gz, and keeps the rest. files.SanitizeFile matches extensions case
+// sensitively, so app.YAML or chart.TGZ would be rejected as unsupported.
+func lowerFileExtension(name string) string {
+	ext := path.Ext(name)
+	base := strings.TrimSuffix(name, ext)
+	if strings.EqualFold(ext, ".gz") && strings.EqualFold(path.Ext(base), ".tar") {
+		ext = path.Ext(base) + ext
+		base = strings.TrimSuffix(base, path.Ext(base))
+	}
+	return base + strings.ToLower(ext)
+}
+
 // convertFileToDesign also returns why the search for a Helm chart's disabled
 // resources was incomplete. That does not fail the conversion.
 func convertFileToDesign(ctx context.Context, fileToImport FileToImport, registry *registry.RegistryManager, logger logger.Handler, mode helmConversionMode) (_ pattern.PatternFile, _ core.IaCFileTypes, incomplete error, _ error) {
@@ -233,7 +246,7 @@ func convertFileToDesign(ctx context.Context, fileToImport FileToImport, registr
 
 	now := time.Now()
 	// NOTE: the FileName must also have extension
-	sanitizedFile, err := files.SanitizeFile(fileToImport.Data, fileToImport.FileName, tempDir, validImportExtensions)
+	sanitizedFile, err := files.SanitizeFile(fileToImport.Data, lowerFileExtension(fileToImport.FileName), tempDir, validImportExtensions)
 	trackTime(logger, now, "SanitizeFile")
 
 	if err != nil {

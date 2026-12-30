@@ -502,6 +502,24 @@ func TestContextCreateCmd(t *testing.T) {
 		},
 		{
 			CmdTestInput: utils.CmdTestInput{
+				Name:           "given an empty context name when system context create then throw error",
+				Args:           []string{"context", "create", ""},
+				ExpectError:    true,
+				ExpectedError:  utils.ErrInvalidArgument(fmt.Errorf("context name cannot be blank\n%s", contextCreateUsageMsg)),
+				IsOutputGolden: false,
+			},
+		},
+		{
+			CmdTestInput: utils.CmdTestInput{
+				Name:           "given a whitespace-only context name when system context create then throw error",
+				Args:           []string{"context", "create", "   "},
+				ExpectError:    true,
+				ExpectedError:  utils.ErrInvalidArgument(fmt.Errorf("context name cannot be blank\n%s", contextCreateUsageMsg)),
+				IsOutputGolden: false,
+			},
+		},
+		{
+			CmdTestInput: utils.CmdTestInput{
 				Name:                 "Create a context with a valid component succeeds",
 				Args:                 []string{"context", "create", "local-valid", "--components", "meshery-istio"},
 				ExpectedResponse:     "createContextValid.golden",

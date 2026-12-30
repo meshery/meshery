@@ -85,7 +85,7 @@ mesheryctl registry update --spreadsheet-id 1DZHnzxYWOlJ69Oguz4LkRVTFM79kC2tuvdw
       --export-relationships-csv string   export committed relationship definitions to a CSV file (works without spreadsheet credentials)
   -h, --help                              help for update
   -i, --input string                      relative or absolute input path to the models directory; when unset, the repo-root models directory is auto-detected (models from the repo root, ../models from a subdirectory) (default "./models")
-  -m, --model string                      specific model name to be generated
+  -m, --model string                      specific model name to be updated
       --relationships-csv string          path to an existing Relationships CSV file to deduplicate against during offline --export-relationships-csv or --sync-relationships --dry-run (cannot be used with --spreadsheet-id/--spreadsheet-cred)
       --spreadsheet-cred string           base64 encoded credential to download the spreadsheet
       --spreadsheet-id string             spreadsheet ID for the integration spreadsheet

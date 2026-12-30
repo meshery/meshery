@@ -4813,6 +4813,15 @@
         "short_description": "Connection is not connected",
         "probable_cause": "The connection has not been connected yet, is disconnected, or is in maintenance.",
         "suggested_remediation": "Connect the connection from the Connections page, wait for it to reach the connected state, then retry."
+      },
+      "1549": {
+        "name": "ErrProviderNotFoundCode",
+        "code": "1549",
+        "severity": "Alert",
+        "long_description": "",
+        "short_description": "Failed to retrieve provider from context",
+        "probable_cause": "Provider is not set or is nil in the execution context.",
+        "suggested_remediation": "Ensure a valid provider is attached to the context before running the state machine action."
       }
     }
   }

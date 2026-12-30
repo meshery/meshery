@@ -17,7 +17,8 @@ for (const trigger of ['initial', 'scroll', 'touchmove']) {
             getAttribute: () => null, setAttribute() {}, querySelectorAll: () => [],
             getBoundingClientRect() {
                 reads++;
-                return { top: visible ? 10 : 800 };
+                const top = visible ? 10 : 800;
+                return { top, height: 50, bottom: top + 50 };
             },
         };
         const document = new EventTarget();
@@ -25,7 +26,7 @@ for (const trigger of ['initial', 'scroll', 'touchmove']) {
         document.getElementById = () => container;
         const Terminal = vm.runInNewContext(source + '\nTermynal', {
             document, window: { innerHeight: 600, scrollY: 0, pageYOffset: 0 },
-            getComputedStyle: () => ({ width: '200px', height: '50px' }),
+            getComputedStyle: () => ({ width: '200px', height: '50px', visibility: 'visible' }),
             $: target => ({ on: (name, handler) => target.addEventListener(name, handler) }),
         });
         Terminal.prototype.start = () => { starts++; };
@@ -141,4 +142,39 @@ test('lineDataToElements skips value-only objects without emitting a bare prefix
   const [el] = instance.lineDataToElements([{ value: 'hello world' }]);
   assert.equal(el.attributes.size, 0);
   assert.equal(el.textContent, 'hello world');
+});
+
+const inView = vm.runInNewContext(source + '\n inView', {
+    document: {},
+    window: { innerHeight: 150, scrollY: 0, pageYOffset: 0 },
+    getComputedStyle: element => ({ visibility: element.visibility }),
+});
+
+const terminal = (top, height = 200, clientHeight = height, visibility = 'visible') => ({
+    clientHeight, visibility,
+    getBoundingClientRect: () => ({ top, height, bottom: top + height }),
+});
+
+test('partially visible and taller-than-viewport terminals can start', () => {
+    assert.equal(inView(terminal(100)), true);
+    assert.equal(inView(terminal(0)), true);
+    assert.equal(inView(terminal(-50)), true);
+});
+
+test('terminals outside the viewport do not start', () => {
+    assert.equal(inView(terminal(150)), false);
+    assert.equal(inView(terminal(-200)), false);
+    assert.equal(inView(terminal(-201)), false);
+    assert.equal(inView(terminal(10, 0)), false);
+});
+
+test('visibility uses rendered bounds rather than the layout height', () => {
+    assert.equal(inView(terminal(-100, 120, 80)), true);
+    assert.equal(inView(terminal(-100, 80, 120)), false);
+});
+
+test('CSS-hidden and collapsed terminals do not start even within the viewport', () => {
+    assert.equal(inView(terminal(100, 200, 200, 'hidden')), false);
+    assert.equal(inView(terminal(100, 200, 200, 'collapse')), false);
+    assert.equal(inView(terminal(100, 200, 200, 'visible')), true);
 });
