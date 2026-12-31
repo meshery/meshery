@@ -910,6 +910,9 @@ func matchComponentPairs(
 			continue
 		}
 		for _, compTo := range comps {
+			if compTo == nil {
+				continue
+			}
 			if compFrom.ID == compTo.ID {
 				continue
 			}
