@@ -77,13 +77,23 @@ const RESPONSE_DELAY_MS = 100;
 const viewIds = (from: number, to: number) =>
   Array.from({ length: to - from + 1 }, (_, i) => `view-${from + i}`);
 
+const heldDeletes = new Map<string, Promise<void>>();
+
+const holdDelete = (id: string) => {
+  let release = () => {};
+  heldDeletes.set(id, new Promise<void>((resolve) => (release = resolve)));
+  return release;
+};
+
 const startProvider = (ids: string[]) => {
   let stored = ids;
   global.fetch = vi.fn(async (request: Request) => {
     const url = new URL(request.url);
     await new Promise((resolve) => setTimeout(resolve, RESPONSE_DELAY_MS));
     if (request.method === 'DELETE') {
-      stored = stored.filter((id) => id !== url.pathname.split('/').pop());
+      const deletedId = url.pathname.split('/').pop() as string;
+      await heldDeletes.get(deletedId);
+      stored = stored.filter((id) => id !== deletedId);
       return Response.json({});
     }
     const page = Number(url.searchParams.get('page'));
@@ -128,6 +138,7 @@ describe('MyViewsContent refetch', () => {
   });
 
   afterEach(() => {
+    heldDeletes.clear();
     global.fetch = realFetch;
   });
 
@@ -151,5 +162,37 @@ describe('MyViewsContent refetch', () => {
     deleteView('view-3');
 
     await expectViews(['view-1', 'view-2', ...viewIds(4, 11)], 14);
+  });
+
+  it('reloads again when a second delete outlasts the reload after the first', async () => {
+    const finishSecondDelete = holdDelete('view-3');
+    renderMyViews();
+    await expectViews(viewIds(1, 10), 15);
+    loadMore();
+    await expectViews(viewIds(1, 15), 15);
+
+    deleteView('view-13');
+    deleteView('view-3');
+    await expectViews(viewIds(1, 10), 14);
+    finishSecondDelete();
+
+    await expectViews(['view-1', 'view-2', ...viewIds(4, 11)], 13);
+    loadMore();
+    await expectViews(['view-1', 'view-2', ...viewIds(4, 12), 'view-14', 'view-15'], 13);
+  });
+
+  it('reloads from the first page when the next page loads during a delete', async () => {
+    const finishDelete = holdDelete('view-3');
+    renderMyViews();
+    await expectViews(viewIds(1, 10), 15);
+
+    deleteView('view-3');
+    loadMore();
+    await expectViews(viewIds(1, 15), 15);
+    finishDelete();
+
+    await expectViews(['view-1', 'view-2', ...viewIds(4, 11)], 14);
+    loadMore();
+    await expectViews(['view-1', 'view-2', ...viewIds(4, 15)], 14);
   });
 });

@@ -85,12 +85,15 @@ const MyViewsContent = () => {
   const { handleDelete } = useContentDelete(modalRef);
   const { handleViewDownload } = useContentDownload();
 
+  const pageRef = useRef(filters.page);
+  pageRef.current = filters.page;
+
   // Reload the list from the first page. Past it, the page change alone triggers
   // the fetch; refetching as well would append the current page a second time.
   const refetch = useCallback(() => {
-    if (filters.page > 0) setPage(0);
+    if (pageRef.current > 0) setPage(0);
     else refetchViews();
-  }, [filters.page, refetchViews, setPage]);
+  }, [refetchViews, setPage]);
 
   return (
     <Box sx={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
