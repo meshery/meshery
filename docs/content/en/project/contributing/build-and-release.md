@@ -51,6 +51,10 @@ Some portions of the workflow require secrets to accomplish their tasks. These s
 - `MESHERY_TOKEN`: General Meshery authentication token
 - `METAL_AUTH_TOKEN`: Authentication token for metal provider
 - `METAL_SERVER1`: Configuration for metal server 1
+- `OCI_BASTION_HOST`: Address of the bastion host that the playground workflows connect to over SSH (`cncf-playground-deploy-meshery.yaml`, `cncf-staging-playground-deploy-meshery.yaml`, `cncf-playground-reset.yaml`).
+- `OCI_BASTION_USERNAME`: SSH username for the bastion host.
+- `OCI_BASTION_KEY`: SSH private key for the bastion host.
+- `OCI_BASTION_FINGERPRINT`: Fingerprint of the bastion host's SSH key, checked by `cncf-playground-reset.yaml`.
 - `PLAYGROUND_CONFIG`: Configuration for playground environments
 - `PROVIDER_TOKEN`: Legacy static remote-provider token, last refreshed 2024-03-08 and expired. Do not use it to authenticate against a remote provider - use `REMOTE_PROVIDER_TEST_USER_TOKEN`. Still referenced by the adapter workflows (`e2etest.yaml`, `mesheryctl-e2e.yaml`).
 - `RELEASEDRAFTER_PAT`: Personal access token for Release Drafter, used for release notes generation
