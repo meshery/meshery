@@ -240,6 +240,11 @@ mesheryctl system start --context [context]
 			// restart not confirmed: put the old channel back. Only the
 			// channel and version, read against the file as it is now.
 			if err := restoreChannel(focusedContext, old.Channel, old.Version); err != nil {
+				if errors.Is(err, errContextGone) {
+					// Nothing to set back, and a set-back command would
+					// change another context.
+					return ErrWriteConfig(fmt.Errorf("%w (also failed to restore the previous channel: %v)", restartErr, err))
+				}
 				utils.Log.Warnf("Nothing was redeployed, but the config could not be set back to %s-%s and now names the new channel. Once the config can be written, run `%s`.", old.Channel, old.Version, channelSetBackCommand(old, focusedContext))
 				return ErrWriteConfig(fmt.Errorf("%w (also failed to restore the previous channel: %v)", restartErr, err))
 			}
@@ -265,28 +270,23 @@ func channelSetArg(ctx config.Context) string {
 	return ctx.Channel + "-" + ctx.Version
 }
 
-// shellQuote returns s as one shell word: unchanged when it has only
-// characters a shell leaves alone, otherwise in single quotes.
-func shellQuote(s string) string {
-	if s != "" && strings.Trim(s, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._-/:@=+,") == "" {
-		return s
-	}
-	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
-}
-
 // channelSetBackCommand returns the command that sets the context named
 // contextName back to the channel and version of previous, in the config
 // file this run uses.
 func channelSetBackCommand(previous config.Context, contextName string) string {
 	command := "mesheryctl system channel set " + channelSetArg(previous)
 	if tempContext != "" {
-		command += " -c " + shellQuote(contextName)
+		command += " -c " + utils.ShellQuote(contextName)
 	}
 	if file := viper.ConfigFileUsed(); file != "" && filepath.Clean(file) != filepath.Clean(utils.DefaultConfigPath) {
-		command += " --config " + shellQuote(file)
+		command += " --config " + utils.ShellQuote(file)
 	}
 	return command
 }
+
+// errContextGone means the context was removed from the config file while
+// the restart prompt was open.
+var errContextGone = errors.New("the context is no longer in the config")
 
 // restoreChannel sets the channel and version of the context named name back
 // in the config file. It reads the file again first and changes only those
@@ -305,7 +305,7 @@ func restoreChannel(name, channel, version string) error {
 	}
 	ctx, ok := cfg.Contexts[name]
 	if !ok {
-		return fmt.Errorf("context %q is no longer in the config", name)
+		return fmt.Errorf("%w: %q", errContextGone, name)
 	}
 	ctx.Channel, ctx.Version = channel, version
 	cfg.Contexts[name] = ctx

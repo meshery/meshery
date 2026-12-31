@@ -175,6 +175,41 @@ func TestSwitchChannelKeepsConfigEditsMadeDuringThePrompt(t *testing.T) {
 	assert.Equal(t, "http://other:9081", saved.GetString("contexts.other.endpoint"), "the rollback dropped a context added meanwhile")
 }
 
+// If the context was deleted while the prompt was open, there is nothing to
+// set back, and printing a set-back command would change another context.
+func TestSwitchChannelDoesNotSuggestSetBackForDeletedContext(t *testing.T) {
+	listed, logs := restartOnCluster(t, "y\n", "n\n", fakeCluster{onList: func() {
+		// This runs on the fake cluster's goroutine, so no require here.
+		// Another command deleted the context and moved to another one.
+		if err := os.WriteFile(viper.ConfigFileUsed(), []byte(`contexts:
+  other:
+    endpoint: http://other:9081
+    token: Default
+    platform: docker
+    channel: edge
+    version: latest
+current-context: other
+tokens:
+  - name: Default
+    location: auth.json
+`), 0o600); err != nil {
+			t.Errorf("write the config: %v", err)
+		}
+	}})
+
+	err := switchCmd.RunE(switchCmd, []string{"edge"})
+
+	require.Error(t, err)
+	assert.Equal(t, ErrWriteConfigCode, meshkiterrors.GetCode(err))
+	assert.Contains(t, err.Error(), "no longer in the config")
+	require.True(t, listed.Load(), "the restart never checked whether Meshery is running")
+	assert.NotContains(t, logs.String(), "mesheryctl system channel set")
+	saved := viper.New()
+	saved.SetConfigFile(viper.ConfigFileUsed())
+	require.NoError(t, saved.ReadInConfig())
+	assert.Equal(t, "edge", saved.GetString("contexts.other.channel"), "the rollback changed another context")
+}
+
 func TestRestartDeclinedIsNotAnError(t *testing.T) {
 	listed, _ := restartOnCluster(t, "", "n\n", fakeCluster{})
 
@@ -190,21 +225,6 @@ func TestRestartPromptWithoutAnswerKeepsItsError(t *testing.T) {
 	require.Error(t, err)
 	assert.Equal(t, utils.ErrReadInputCode, meshkiterrors.GetCode(err))
 	require.True(t, listed.Load(), "the restart never checked whether Meshery is running")
-}
-
-// The set-back command is printed for the user to copy, so a context name
-// must stay one shell word.
-func TestShellQuoteKeepsContextNameOneWord(t *testing.T) {
-	for name, want := range map[string]string{
-		"staging":         "staging",
-		"kind-meshery":    "kind-meshery",
-		"staging cluster": "'staging cluster'",
-		"it's":            `'it'\''s'`,
-		"$HOME":           "'$HOME'",
-		"":                "''",
-	} {
-		assert.Equal(t, want, shellQuote(name), "context %q", name)
-	}
 }
 
 // The set-back command must name the config file the switch used, so that
@@ -225,8 +245,8 @@ func TestChannelSetBackCommand(t *testing.T) {
 	}{
 		{name: "default config", configFile: "/home/u/.meshery/config.yaml", ctx: stable, want: "mesheryctl system channel set stable"},
 		{name: "pinned version", configFile: "/home/u/.meshery/config.yaml", ctx: pinned, want: "mesheryctl system channel set stable-v0.8.1"},
-		{name: "other context", configFile: "/home/u/.meshery/config.yaml", temp: "staging cluster", ctx: stable, want: "mesheryctl system channel set stable -c 'staging cluster'"},
-		{name: "other config file", configFile: "/tmp/my configs/meshery.yaml", ctx: stable, want: "mesheryctl system channel set stable --config '/tmp/my configs/meshery.yaml'"},
+		{name: "other context", configFile: "/home/u/.meshery/config.yaml", temp: "staging cluster", ctx: stable, want: "mesheryctl system channel set stable -c " + utils.ShellQuote("staging cluster")},
+		{name: "other config file", configFile: "/tmp/my configs/meshery.yaml", ctx: stable, want: "mesheryctl system channel set stable --config " + utils.ShellQuote("/tmp/my configs/meshery.yaml")},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			utils.DefaultConfigPath = "/home/u/.meshery/config.yaml"
