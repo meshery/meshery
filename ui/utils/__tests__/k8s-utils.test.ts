@@ -141,6 +141,22 @@ describe('compareUnits', () => {
   it('returns false when numeric prefixes differ', () => {
     expect(compareUnits('100Mi', '200Mi')).toBe(false);
   });
+
+  it('returns false when unit suffixes differ', () => {
+    expect(compareUnits('100Mi', '100Gi')).toBe(false);
+    expect(compareUnits('500m', '500')).toBe(false);
+  });
+
+  it('compares fractional quantities accurately', () => {
+    expect(compareUnits('1.5Gi', '1Gi')).toBe(false);
+    expect(compareUnits('1.50Gi', '1.5Gi')).toBe(true);
+    expect(compareUnits('1e2', '100')).toBe(true);
+  });
+
+  it('returns false for non-numeric inputs', () => {
+    expect(compareUnits('invalid', 'invalid')).toBe(false);
+    expect(compareUnits('100Mi', 'invalid')).toBe(false);
+  });
 });
 
 describe('normalizeUnit', () => {

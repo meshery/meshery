@@ -79,14 +79,24 @@ export function getTotalReplicas(item) {
   return item.spec.replicas || item.status.currentNumberScheduled || 0;
 }
 
-// compareUnits compares two units and returns true if they are equal
+// compareUnits compares two units and returns true if their numeric value and unit suffix match
 export function compareUnits(quantity1, quantity2) {
-  // strip whitespace and convert to lowercase
-  const qty1 = quantity1.replace(/\s/g, '').toLowerCase();
-  const qty2 = quantity2.replace(/\s/g, '').toLowerCase();
+  const parseUnit = (raw) => {
+    const normalized = raw.replace(/\s/g, '').toLowerCase();
+    const match = normalized.match(/^([+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?)(.*)$/);
+    if (!match) {
+      return null;
+    }
+    return { value: Number(match[1]), unit: match[2] };
+  };
 
-  // compare numbers
-  return parseInt(qty1) === parseInt(qty2);
+  const qty1 = parseUnit(quantity1);
+  const qty2 = parseUnit(quantity2);
+  if (!qty1 || !qty2) {
+    return false;
+  }
+
+  return qty1.value === qty2.value && qty1.unit === qty2.unit;
 }
 
 export function normalizeUnit(resourceType, quantity) {
