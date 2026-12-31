@@ -412,9 +412,10 @@ export const CredentialDetails = ({ sharedData, handleNext, handleRegistrationCo
       {...CredentialDetailContent}
       handleCallback={handleCallback}
       cancelCallback={cancelCallback}
-      // Once connect succeeds the credential is locked, so a late form update
-      // (the form's onChange is debounced) must not keep Next disabled.
-      disabled={isSuccess === true ? isPending : disableVerify || isPending}
+      // While the credential is locked it can't be filled in again, so a late
+      // form update (the form's onChange is debounced) must not disable Next
+      // or Retry Connect.
+      disabled={isPending || (!credentialLocked && disableVerify)}
       btnText={
         isSuccess ? 'Next' : failedStep === 'connect' ? 'Retry Connect' : 'Verify Connection'
       }

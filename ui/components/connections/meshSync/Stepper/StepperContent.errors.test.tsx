@@ -276,6 +276,27 @@ describe('MeshSync stepper error feedback', () => {
     expect(handleNext).toHaveBeenCalledTimes(1);
   });
 
+  it('keeps Retry Connect enabled if an empty form update lands during a failed connect', async () => {
+    const connect = deferred();
+    processConnectionRegistration
+      .mockReturnValueOnce(resolveWith())
+      .mockReturnValueOnce(connect.request)
+      .mockReturnValueOnce(resolveWith());
+    renderCredentialDetails();
+
+    fireEvent.click(screen.getByText('fill-credential'));
+    fireEvent.click(screen.getByText('Verify Connection'));
+    await waitFor(() => expect(statusesSent()).toEqual(['register', 'connect']));
+    fireEvent.click(screen.getByText('clear-credential'));
+    connect.reject({});
+
+    const retry = await screen.findByText('Retry Connect');
+    expect((retry as HTMLButtonElement).disabled).toBe(false);
+    fireEvent.click(retry);
+    await screen.findByText('Credential for prometheus created');
+    expect(statusesSent()).toEqual(['register', 'connect', 'connect']);
+  });
+
   it('keeps retrying connect after repeated failures', async () => {
     processConnectionRegistration
       .mockReturnValueOnce(resolveWith())
