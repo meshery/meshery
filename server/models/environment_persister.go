@@ -214,6 +214,7 @@ func (ep *EnvironmentPersister) UpdateEnvironmentByID(env *environment.Environme
 	if err != nil {
 		return nil, ErrDBRead(err)
 	}
+	env.SchemaVersion = environmentSchemaVersion
 	return env, nil
 }
 

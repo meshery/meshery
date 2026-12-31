@@ -92,6 +92,7 @@ var contractCases = []contractCase{
 	{method: "GET", target: "/api/environments/not-a-uuid?orgId={orgId}", want: 400},
 	{method: "POST", target: "/api/environments", body: `{"name":"qa","organizationId":"{orgId}"}`, want: 201},
 	{method: "POST", target: "/api/environments", body: `{`, want: 400},
+	{method: "PUT", target: "/api/environments/{environmentId}", body: `{"name":"staging","organizationId":"{orgId}"}`, want: 200},
 
 	{method: "GET", target: "/api/workspaces?orgId={orgId}", want: 200},
 	{method: "GET", target: "/api/workspaces/{workspaceId}?orgId={orgId}", want: 200},

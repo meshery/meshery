@@ -188,3 +188,15 @@ POST /api/workspaces -> 201:
     - '/metadata: nullable'
 POST /api/workspaces -> 400:
     - content type "application/json", want text/plain
+PUT /api/environments/{environmentId} -> 200:
+    - '/createdAt: not in the spec'
+    - '/deletedAt: not in the spec'
+    - '/description: not in the spec'
+    - '/id: not in the spec'
+    - '/metadata: not in the spec'
+    - '/name: not in the spec'
+    - '/organizationId: not in the spec'
+    - '/owner: not in the spec'
+    - '/purpose: not in the spec'
+    - '/schemaVersion: not in the spec'
+    - '/updatedAt: not in the spec'

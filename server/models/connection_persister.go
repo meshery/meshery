@@ -747,6 +747,7 @@ func (cp *ConnectionPersister) UpdateConnectionByID(connection *connections.Conn
 	}
 
 	*connection = updatedConnection
+	connection.SchemaVersion = v1beta3.ConnectionSchemaVersion
 	return connection, nil
 }
 
