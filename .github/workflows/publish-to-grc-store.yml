@@ -20,6 +20,7 @@ jobs:
   version:
     name: version
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     permissions:
       contents: read # Read the latest release tag
     outputs:
