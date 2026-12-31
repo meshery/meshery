@@ -91,4 +91,8 @@ test('does not escape release notes a second time', () => {
 test('preserves backslash parity when escaping brackets', () => {
   assert.equal(escapeBrackets(String.raw`\\[tag\\]`), String.raw`\\\[tag\\\]`);
   assert.equal(escapeBrackets(String.raw`\\\[tag\\\]`), String.raw`\\\[tag\\\]`);
+  assert.equal(
+    escapeBrackets(String.raw`\\[the guide](https://docs.meshery.io/guides)`),
+    String.raw`\\[the guide](https://docs.meshery.io/guides)`,
+  );
 });
