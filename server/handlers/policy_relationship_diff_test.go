@@ -73,7 +73,7 @@ func TestEvaluateRelationshipPolicy_NilComponentsHTTP(t *testing.T) {
 	require.NoError(t, err)
 	res, err := s.Client().Post(s.URL+"/api/registry/relationships/evaluate", "application/json", bytes.NewReader(body))
 	require.NoError(t, err)
-	defer res.Body.Close()
+	defer func() { _ = res.Body.Close() }()
 	responseBody, err := io.ReadAll(res.Body)
 	require.NoError(t, err)
 	require.Equal(t, http.StatusOK, res.StatusCode, "response: %s", responseBody)
