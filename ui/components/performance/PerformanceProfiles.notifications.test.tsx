@@ -30,6 +30,12 @@ const { notify, deleteProfile, refetch, showPrompt, PROFILES_QUERY_RESULT } = vi
 vi.mock('@/rtk-query/performance-profile', () => ({
   useDeletePerformanceProfileMutation: () => [deleteProfile],
   useGetPerformanceProfilesQuery: () => PROFILES_QUERY_RESULT,
+  useGetPerformanceProfileByIdQuery: () => ({
+    currentData: undefined,
+    isFetching: false,
+    isError: false,
+    refetch: () => ({ unwrap: () => Promise.resolve({}) }),
+  }),
 }));
 
 vi.mock('react-redux', () => ({

@@ -64,6 +64,12 @@ vi.mock('@/rtk-query/performance-profile', () => ({
     getProfilesQuery(args, options);
     return queryState.current;
   },
+  useGetPerformanceProfileByIdQuery: () => ({
+    currentData: undefined,
+    isFetching: false,
+    isError: false,
+    refetch: () => ({ unwrap: () => Promise.resolve({}) }),
+  }),
 }));
 
 vi.mock('react-redux', () => ({
