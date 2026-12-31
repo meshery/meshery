@@ -2,6 +2,10 @@ name: Staging Playground CNCF - Deploy
 on:
   workflow_call:
   workflow_dispatch:
+
+# Deploys over SSH; GITHUB_TOKEN is not used.
+permissions: {}
+
 jobs:
     cncf-staging-playground-rollout:
         name: Update Meshery on CNCF staging playground

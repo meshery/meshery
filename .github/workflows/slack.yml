@@ -6,6 +6,9 @@ on:
   issues:
     types: [labeled]
 
+# Posts to Slack with SLACK_BOT_TOKEN; GITHUB_TOKEN is not used.
+permissions: {}
+
 jobs:
   star-notify:
     if: github.event_name == 'watch'
