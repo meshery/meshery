@@ -102,9 +102,10 @@ func AutoMigrateSystemTables(db *database.Handler) error {
 }
 
 // migrateWorkspaceEnvironmentMappingIndex backs the correlated EXISTS and NOT
-// EXISTS subqueries in GetWorkspaceEnvironments. Keep deleted_at out: the
-// assignment lookup also uses this smaller index without an active-row
-// predicate (see #26341, #26141).
+// EXISTS subqueries in GetWorkspaceEnvironments. Keep deleted_at out:
+// assignment lookups filter on the pair columns, and the delete-all cleanup
+// path uses the same pair predicate without an active-row filter
+// (see #26341, #26141).
 func migrateWorkspaceEnvironmentMappingIndex(db *database.Handler) error {
 	if err := db.Exec("CREATE INDEX IF NOT EXISTS idx_workspaces_environments_mappings_workspace_environment ON workspaces_environments_mappings (workspace_id, environment_id)").Error; err != nil {
 		return ErrWorkspaceEnvironmentMappingIndex(err)
@@ -112,8 +113,9 @@ func migrateWorkspaceEnvironmentMappingIndex(db *database.Handler) error {
 	return nil
 }
 
-// migrateWorkspaceDesignMappingIndex backs workspace-scoped design listing and mapping mutations.
-// Keep deleted_at out: lookup/deletion paths without an active-row predicate also use this smaller index (see #26141).
+// migrateWorkspaceDesignMappingIndex backs workspace-scoped design listing and
+// mapping mutations. Keep deleted_at out: deletion paths without an active-row
+// predicate also use this smaller index (see #26141).
 func migrateWorkspaceDesignMappingIndex(db *database.Handler) error {
 	if err := db.Exec("CREATE INDEX IF NOT EXISTS idx_workspaces_designs_mappings_workspace_design ON workspaces_designs_mappings (workspace_id, design_id)").Error; err != nil {
 		return ErrWorkspaceDesignMappingIndex(err)
