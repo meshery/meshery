@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"context"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -10,6 +11,7 @@ import (
 	"github.com/gorilla/mux"
 
 	"github.com/meshery/meshery/server/models"
+	"github.com/meshery/meshery/server/models/connections"
 )
 
 // Both handlers accepted any status, and create accepted an empty body
@@ -40,4 +42,23 @@ func TestConnectionHandlers_RejectInvalidPayload(t *testing.T) {
 	rec := httptest.NewRecorder()
 	h.UpdateConnectionById(rec, mux.SetURLVars(req, map[string]string{"connectionId": id}), nil, user, provider)
 	assertRejected("update with unknown status", rec)
+}
+
+// A kind stored with surrounding spaces would be missed by the kind filter.
+func TestSaveConnection_TrimsKind(t *testing.T) {
+	h, provider := newDeleteConnectionFixture(t)
+	req := httptest.NewRequest(http.MethodPost, "/api/integrations/connections", strings.NewReader(`{"name":"c","kind":" kubernetes "}`))
+	req = req.WithContext(context.WithValue(req.Context(), models.TokenCtxKey, "test-token"))
+	rec := httptest.NewRecorder()
+	h.SaveConnection(rec, req, nil, &models.User{ID: uuid.Must(uuid.NewV4())}, provider)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("create = %d, want 201: %s", rec.Code, rec.Body.String())
+	}
+	var saved connections.Connection
+	if err := provider.ConnectionPersister.DB.Where("name = ?", "c").First(&saved).Error; err != nil {
+		t.Fatal(err)
+	}
+	if saved.Kind != "kubernetes" {
+		t.Errorf("saved kind = %q, want %q", saved.Kind, "kubernetes")
+	}
 }

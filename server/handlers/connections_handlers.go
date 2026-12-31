@@ -456,7 +456,8 @@ func (h *Handler) SaveConnection(w http.ResponseWriter, req *http.Request, _ *mo
 		return
 	}
 
-	if strings.TrimSpace(connection.Kind) == "" || !isValidConnectionStatus(connection.Status) {
+	connection.Kind = strings.TrimSpace(connection.Kind)
+	if connection.Kind == "" || !isValidConnectionStatus(connection.Status) {
 		invalidErr := ErrInvalidRequestObject("kind is required and status, when set, must be a known connection status")
 		if h.log != nil {
 			h.log.Error(invalidErr)
