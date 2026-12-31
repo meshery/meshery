@@ -143,14 +143,14 @@ The following section outlines the fields and their descriptions
       Alternatively, one can supply the url to an already running instance of the broker. \* **url**: The URL to the external broker instance.
   - **watch-list**:
     The watch-list configures the resource types and events that MeshSync tracks or ignores in the Kubernetes cluster.
-    - **whitelist**: `spec.watch-list.data.whitelist` is a string containing a JSON array. Each entry has a `Resource` in `<plural>.<version>.<group>` format (for example, `replicasets.v1.apps`) and an `Events` array containing the events to track (`ADDED`, `MODIFIED`, or `DELETED`).
+    - **whitelist**: `spec.watch-list.data.whitelist` is a string containing a JSON array. Each entry has a `Resource` in `<plural>.<version>.<group>` format (for example, `replicasets.v1.apps`) and an `Events` array containing the events to send (`ADDED`, `MODIFIED`, or `DELETED`). Include both `ADDED` and `DELETED`, and add `MODIFIED` to also send changes. [How MeshSync releases differ]({{< relref "guides/infrastructure-management/configuring-operator-meshsync-broker.md#scoping-discovery-with-the-watch-list" >}}) explains what happens when they are left out.
 
       To set the whitelist rendered by the standalone `meshery-operator` Helm chart, set `meshery-meshsync.watchConfig.whitelist` in your values file to a YAML string containing the JSON array. For this override to take effect, the release must render it on the [MeshSync resource read by the agent at startup]({{< relref "guides/infrastructure-management/configuring-operator-meshsync-broker.md#scoping-discovery-with-the-watch-list" >}}).
 
       ```yaml
       meshery-meshsync:
         watchConfig:
-          whitelist: '[{"Resource":"configmaps.v1.","Events":["ADDED"]}]'
+          whitelist: '[{"Resource":"configmaps.v1.","Events":["ADDED","DELETED"]}]'
       ```
 
       The chart renders the array as a string in the MeshSync resource. You can reuse a whitelist string saved from a rendered resource. Legacy array strings with an extra layer of single or double quotes, including the chart default, are also accepted.

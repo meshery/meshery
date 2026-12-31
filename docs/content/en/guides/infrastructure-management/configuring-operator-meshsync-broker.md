@@ -112,7 +112,7 @@ MeshSync v1.0.3 always reads `meshery/meshery-meshsync`. A standalone Helm relea
 
 The watch-list holds exactly one of two keys:
 
-- **`whitelist`** - includes the listed resource and event types. See the [MeshSync CRD reference]({{< relref "reference/meshery-operator-crds.md#meshsync-crd-properties" >}}) for the field format and Helm syntax.
+- **`whitelist`** - watches only the listed resource types. `Events` controls which events are sent for each. See the [MeshSync CRD reference]({{< relref "reference/meshery-operator-crds.md#meshsync-crd-properties" >}}) for the field format and Helm syntax.
 - **`blacklist`** - a JSON array of resource-type strings to exclude from MeshSync's default watch list. Everything else in the default list is watched.
 
 Resource types are identified as `<plural>.<version>.<group>`; core-group resources end with a trailing dot (for example, `pods.v1.` or `deployments.v1.apps`). Event types are `ADDED`, `MODIFIED`, and `DELETED`. MeshSync releases that include [meshery/meshsync#881](https://github.com/meshery/meshsync/pull/881) ignore spaces around an event name and log a warning for any other unrecognized event-type value, which never matches an event. Older releases compare the value exactly as written.
@@ -130,14 +130,19 @@ spec:
       blacklist: '["events.v1.","replicasets.v1.apps"]'
 ```
 
-To watch only a specific set of types (and only specific events per type), use a whitelist instead:
+To watch only a specific set of types, use a whitelist instead. This one sends every event for namespaces and deployments, but leaves out changes to pods:
 
 ```yaml
 spec:
   watch-list:
     data:
-      whitelist: '[{"Resource":"namespaces.v1.","Events":["ADDED","MODIFIED","DELETED"]},{"Resource":"deployments.v1.apps","Events":["ADDED","MODIFIED","DELETED"]},{"Resource":"pods.v1.","Events":["MODIFIED"]}]'
+      whitelist: '[{"Resource":"namespaces.v1.","Events":["ADDED","MODIFIED","DELETED"]},{"Resource":"deployments.v1.apps","Events":["ADDED","MODIFIED","DELETED"]},{"Resource":"pods.v1.","Events":["ADDED","DELETED"]}]'
 ```
+
+Include both `ADDED` and `DELETED` in every `Events` list. Meshery Server ignores a `MODIFIED` event for a resource it has not been sent, and keeps listing a deleted resource until it receives `DELETED`. What happens when you leave them out depends on the MeshSync release:
+
+- **Releases that include [meshery/meshsync#890](https://github.com/meshery/meshsync/pull/890)** always send `ADDED` and `DELETED` for a whitelisted resource, even if every name in the list is misspelled. `Events` only decides whether `MODIFIED` is sent too. An empty or omitted `Events` sends all three.
+- **Older releases** send only the events you list. With `["MODIFIED"]`, for example, Meshery does not show new resources as they are created.
 
 For an operator-managed MeshSync, restart the running Deployment for the new scope to take effect. Set `release_ns` and `meshsync` to the namespace and name of the MeshSync resource that owns the Deployment:
 
