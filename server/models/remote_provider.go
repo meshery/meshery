@@ -1330,7 +1330,7 @@ func (l *RemoteProvider) GetUserDetails(req *http.Request) (*User, error) {
 		// logged out.
 		statusErr := fmt.Errorf("remote provider answered the user profile request with status %d", resp.StatusCode)
 		if IsTransientProviderStatus(resp.StatusCode) {
-			return nil, ErrUnreachableRemoteProvider(statusErr)
+			return nil, withRemoteResponseMetadata(ErrUnreachableRemoteProvider(statusErr), resp)
 		}
 		return nil, ErrFetch(statusErr, "User Data", resp.StatusCode)
 	}

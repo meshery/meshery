@@ -18,19 +18,17 @@ import (
 // session, and it must not write default preferences for the zero user ID.
 func TestGetUserDetailsReportsNon200Status(t *testing.T) {
 	tests := []struct {
-		name        string
-		status      int
-		wantCode    string
-		wantStatus  int
-		wantHasStat bool
+		name     string
+		status   int
+		wantCode string
 	}{
-		{"token refused", http.StatusUnauthorized, ErrFetchCode, http.StatusUnauthorized, true},
-		{"forbidden", http.StatusForbidden, ErrFetchCode, http.StatusForbidden, true},
-		{"profile not found", http.StatusNotFound, ErrFetchCode, http.StatusNotFound, true},
-		{"provider down", http.StatusServiceUnavailable, ErrUnreachableRemoteProviderCode, 0, false},
-		{"provider failing", http.StatusInternalServerError, ErrUnreachableRemoteProviderCode, 0, false},
-		{"rate limited", http.StatusTooManyRequests, ErrUnreachableRemoteProviderCode, 0, false},
-		{"request timeout", http.StatusRequestTimeout, ErrUnreachableRemoteProviderCode, 0, false},
+		{"token refused", http.StatusUnauthorized, ErrFetchCode},
+		{"forbidden", http.StatusForbidden, ErrFetchCode},
+		{"profile not found", http.StatusNotFound, ErrFetchCode},
+		{"provider down", http.StatusServiceUnavailable, ErrUnreachableRemoteProviderCode},
+		{"provider failing", http.StatusInternalServerError, ErrUnreachableRemoteProviderCode},
+		{"rate limited", http.StatusTooManyRequests, ErrUnreachableRemoteProviderCode},
+		{"request timeout", http.StatusRequestTimeout, ErrUnreachableRemoteProviderCode},
 	}
 
 	for _, tc := range tests {
@@ -61,8 +59,8 @@ func TestGetUserDetailsReportsNon200Status(t *testing.T) {
 				t.Fatalf("error code = %q, want %q (err: %v)", got, tc.wantCode, err)
 			}
 			status, ok := httputil.ProviderStatusCode(err)
-			if ok != tc.wantHasStat || status != tc.wantStatus {
-				t.Fatalf("provider status = %d (present %v), want %d (present %v)", status, ok, tc.wantStatus, tc.wantHasStat)
+			if !ok || status != tc.status {
+				t.Fatalf("provider status = %d (present %v), want %d", status, ok, tc.status)
 			}
 
 			// ReadFromPersister answers defaults for an unknown user, so look for a stored row.
@@ -87,13 +85,11 @@ func TestGetUserDetailsReportsRefusedTokenRefresh(t *testing.T) {
 		name          string
 		refreshStatus int
 		wantCode      string
-		wantStatus    int
-		wantHasStat   bool
 	}{
-		{"refresh refused", http.StatusUnauthorized, ErrFetchCode, http.StatusUnauthorized, true},
-		{"refresh token revoked", http.StatusBadRequest, ErrFetchCode, http.StatusBadRequest, true},
-		{"refresh rate limited", http.StatusTooManyRequests, ErrUnreachableRemoteProviderCode, 0, false},
-		{"refresh provider down", http.StatusServiceUnavailable, ErrUnreachableRemoteProviderCode, 0, false},
+		{"refresh refused", http.StatusUnauthorized, ErrFetchCode},
+		{"refresh token revoked", http.StatusBadRequest, ErrFetchCode},
+		{"refresh rate limited", http.StatusTooManyRequests, ErrUnreachableRemoteProviderCode},
+		{"refresh provider down", http.StatusServiceUnavailable, ErrUnreachableRemoteProviderCode},
 	}
 
 	for _, tc := range tests {
@@ -133,8 +129,8 @@ func TestGetUserDetailsReportsRefusedTokenRefresh(t *testing.T) {
 				t.Fatalf("error code = %q, want %q (err: %v)", got, tc.wantCode, err)
 			}
 			status, ok := httputil.ProviderStatusCode(err)
-			if ok != tc.wantHasStat || status != tc.wantStatus {
-				t.Fatalf("provider status = %d (present %v), want %d (present %v)", status, ok, tc.wantStatus, tc.wantHasStat)
+			if !ok || status != tc.refreshStatus {
+				t.Fatalf("provider status = %d (present %v), want %d", status, ok, tc.refreshStatus)
 			}
 		})
 	}
