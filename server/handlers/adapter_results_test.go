@@ -335,6 +335,7 @@ func TestAdapterResultSavedOnce(t *testing.T) {
 // Adapters never drop a subscriber, so one per operation would pile up there.
 func TestAdapterResultsShareOneListener(t *testing.T) {
 	adapter := newResultAdapter(meshes.EventType_INFO, "done")
+	adapter.hold = make(chan struct{})
 	location, _ := adapter.serve(t, "127.0.0.1:0")
 	h, p := newResultHandler(t)
 	users := []*models.User{{ID: uuid.Must(uuid.NewV4())}, {ID: uuid.Must(uuid.NewV4())}}
@@ -348,6 +349,7 @@ func TestAdapterResultsShareOneListener(t *testing.T) {
 		}()
 	}
 	wg.Wait()
+	close(adapter.hold)
 	eventually(t, "both results", 5*testTimeout, func() bool { return len(p.savedEvents()) == 2 })
 
 	owners := map[core.Uuid]int{}

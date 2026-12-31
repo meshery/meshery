@@ -170,24 +170,175 @@ jobs:
           echo "this is $svcip"
           config='{"contexts":{"local":{"endpoint":'$svcip',"token":"default","platform":"kubernetes","adapters":[],"channel":"stable","version":"latest"}},"current-context":"local","tokens":[{"location":"auth.json","name":"default"}]}'
           echo $config  > ~/.meshery/config.yaml
+          echo "MESHERY_ENDPOINT=$svcip" >> "$GITHUB_ENV"
       - name: Download patternfile
         uses: actions/download-artifact@v7
         with:
           name: patternfile
       - name: Wait for Meshery pods to come up
         run: sleep 100
-      # This pattern will try to install  service mesh(the first attempt can fail currently fot k8s componets so we will wait 100 seconds after the first apply and then apply again. Since pattern apply is idempotent, this wont be an issue.)
-      - name: Pattern apply
+      # Register the minikube cluster with Meshery Server as a Kubernetes
+      # connection and wait until it is connected. The design deploys below
+      # target this context explicitly. See meshery/meshery#27547.
+      - name: Register minikube with Meshery Server
         run: |
-          cat ./${{ inputs.patternfile_name }}
-          mesheryctl design apply -f ./${{ inputs.patternfile_name }}
+          set -euo pipefail
+
+          # Helper for authenticated Meshery Server API calls. It sends the
+          # cookies mesheryctl sends, built from ~/.meshery/auth.json into a
+          # 0600 temp file that is removed on exit, so the token is never on
+          # a command line or in the log.
+          api="$RUNNER_TEMP/meshery-api"
+          cat > "$api" <<'EOF'
+          #!/usr/bin/env bash
+          set -euo pipefail
+          path="$1"
+          shift
+          header_file="$(mktemp)"
+          body_file="$(mktemp)"
+          trap 'rm -f "$header_file" "$body_file"' EXIT
+          chmod 600 "$header_file"
+          jq -r '"Cookie: token=\(.token // "");" +
+            " meshery-provider=\(.["meshery-provider"] // "")"' \
+            "$HOME/.meshery/auth.json" > "$header_file"
+          # Any non-2xx answer fails, 3xx included: an expired session is
+          # redirected to the provider login with a 302.
+          code="$(curl -sS --connect-timeout 10 \
+            --max-time "${MESHERY_API_MAX_TIME:-600}" -o "$body_file" \
+            -w '%{http_code}' -H @"$header_file" "$@" \
+            "${MESHERY_ENDPOINT}${path}")"
+          cat "$body_file"
+          case "$code" in
+            2??) ;;
+            *)
+              echo >&2
+              echo "::error::${path%%\?*} returned HTTP $code" >&2
+              exit 22
+              ;;
+          esac
+          EOF
+          chmod 700 "$api"
+
+          version_url="$MESHERY_ENDPOINT/api/system/version"
+          echo "Waiting for Meshery Server at $version_url"
+          ready=0
+          for _ in $(seq 1 30); do
+            if curl -fsS --connect-timeout 5 --max-time 10 \
+              "$version_url" > /dev/null; then
+              ready=1
+              break
+            fi
+            sleep 10
+          done
+          if [ "$ready" -ne 1 ]; then
+            echo "::error::Meshery Server did not answer at $version_url"
+            exit 1
+          fi
+
+          context_name="$(kubectl config current-context)"
+          upload_response="$RUNNER_TEMP/k8s-upload-response.json"
+          echo "Uploading kubeconfig (context: $context_name)"
+          if ! "$api" /api/system/kubernetes \
+            -F "k8sfile=@$HOME/.kube/config" > "$upload_response"; then
+            echo "::error::Kubeconfig upload to /api/system/kubernetes failed"
+            cat "$upload_response"
+            echo
+            exit 1
+          fi
+
+          # Print names and IDs only: the response carries cluster credentials.
+          jq -c '{
+            registered: [(.registeredContexts // [])[]
+              | {name, id, connectionId}],
+            connected: [(.connectedContexts // [])[]
+              | {name, id, connectionId}],
+            ignored: [(.ignoredContexts // [])[] | {name, error}],
+            errored: [(.erroredContexts // [])[] | {name, error}]
+          }' "$upload_response"
+
+          result="$(jq -r --arg n "$context_name" '
+            def named(k): [(.[k] // [])[] | select(.name == $n)];
+            if (named("erroredContexts") | length) > 0 then "errored"
+            elif (named("ignoredContexts") | length) > 0 then "ignored"
+            else
+              (named("registeredContexts") + named("connectedContexts")) as $m
+              | if ($m | length) == 0 then "missing"
+                elif ($m[0].id // "") == "" then "incomplete"
+                elif ($m[0].connectionId // "") == "" then "incomplete"
+                else "ok \($m[0].id) \($m[0].connectionId)"
+                end
+            end' "$upload_response")"
+          read -r state context_id connection_id <<< "$result"
+          if [ "$state" != "ok" ]; then
+            echo "::error::Context $context_name was not registered ($state)"
+            exit 1
+          fi
+          echo "Context $context_name: id=$context_id" \
+            "connectionId=$connection_id"
+
+          echo "Waiting for connection $connection_id to be connected"
+          conn_path="/api/integrations/connections/$connection_id"
+          status=""
+          deadline=$((SECONDS + 180))
+          while [ "$SECONDS" -lt "$deadline" ]; do
+            # Cap each request at the time left before the deadline.
+            remaining=$((deadline - SECONDS))
+            if [ "$remaining" -lt 1 ]; then
+              break
+            fi
+            if conn="$(MESHERY_API_MAX_TIME="$remaining" \
+              "$api" "$conn_path")"; then
+              status="$(jq -r '.status // "" | ascii_downcase' <<< "$conn")"
+              echo "connection status: ${status:-<empty>}"
+              if [ "$status" = "connected" ]; then
+                break
+              fi
+            fi
+            sleep 10
+          done
+          if [ "$status" != "connected" ]; then
+            echo "::error::Connection $connection_id not connected after" \
+              "180s (last status: ${status:-unknown})"
+            mesheryctl system logs meshery || true
+            exit 1
+          fi
+
+          echo "MESHERY_K8S_CONTEXT_ID=$context_id" >> "$GITHUB_ENV"
+      # Deploy the design to the registered context. The request names the
+      # target context; without it the server selects no cluster
+      # (meshery/meshery#24332). verify=true is not sent: the released
+      # server cannot build a schema for some CRDs (for example Istio's
+      # AuthorizationPolicy) and rejects the whole design with
+      # meshery-server-1073. The first attempt can fail for Kubernetes
+      # components, so the design is applied again after 120 seconds. Since
+      # pattern apply is idempotent, this won't be an issue.
+      - name: Pattern apply
+        env:
+          PATTERNFILE: ${{ inputs.patternfile_name }}
+        run: |
+          set -euo pipefail
+          cat "./$PATTERNFILE"
+          payload="$RUNNER_TEMP/deploy-payload.json"
+          jq -n --rawfile pf "./$PATTERNFILE" '{patternFile: $pf}' > "$payload"
+          "$RUNNER_TEMP/meshery-api" \
+            "/api/pattern/deploy?contexts=$MESHERY_K8S_CONTEXT_ID" \
+            -H 'Content-Type: application/json' --data-binary @"$payload"
+          echo
 
       - name: Sleep 120 seconds
         run: sleep 120
       - name: Pattern apply, second iteration. [IDEMPOTENT]
+        env:
+          PATTERNFILE: ${{ inputs.patternfile_name }}
         run: |
-          cat ./${{ inputs.patternfile_name }}
-          mesheryctl design apply -f ./${{ inputs.patternfile_name }}
+          set -euo pipefail
+          cat "./$PATTERNFILE"
+          payload="$RUNNER_TEMP/deploy-payload.json"
+          jq -n --rawfile pf "./$PATTERNFILE" '{patternFile: $pf}' > "$payload"
+          "$RUNNER_TEMP/meshery-api" \
+            "/api/pattern/deploy?contexts=$MESHERY_K8S_CONTEXT_ID" \
+            -H 'Content-Type: application/json' --data-binary @"$payload"
+          echo
       - name: Check adapter logs
         run: |
           if [ "${{ inputs.adapter_name }}" != "meshery" ];then

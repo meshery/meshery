@@ -4,7 +4,16 @@ import { describe, expect, it, vi } from 'vitest';
 
 vi.mock('@sistent/sistent', () => ({
   Box: ({ children }: any) => <div>{children}</div>,
-  Grid2: ({ children }: any) => <div>{children}</div>,
+  Grid2: ({ children, container, size, sx }: any) => (
+    <div
+      data-testid={container ? 'grid-container' : 'grid-item'}
+      data-size={size !== undefined ? JSON.stringify(size) : undefined}
+      data-width={sx?.width}
+      data-min-width={sx?.minWidth !== undefined ? String(sx.minWidth) : undefined}
+    >
+      {children}
+    </div>
+  ),
   IconButton: ({
     children,
     onClick,
@@ -83,7 +92,7 @@ vi.mock('../CustomTextTooltip', () => ({
 vi.mock('../../../../css/icons.styles', () => ({ iconSmall: {}, iconMedium: {} }));
 
 vi.mock('../helper', () => ({
-  calculateGrid: () => ({ xs: 12, md: 12, lg: 6 }),
+  calculateGrid: () => ({ xs: 12, md: 12, lg: 12 }),
   safeStringTitle: (v: any) => (v == null ? '' : String(v)),
 }));
 
@@ -214,5 +223,39 @@ describe('ObjectFieldTemplate', () => {
       />,
     );
     expect(screen.getByText('Value')).toBeInTheDocument();
+  });
+
+  it('renders grid containers at full width with minWidth: 0 and no size="grow"', () => {
+    render(
+      <ObjectFieldTemplate {...(baseProps as any)} uiSchema={{ 'ui:options': { expand: true } }} />,
+    );
+    const containers = screen.getAllByTestId('grid-container');
+    expect(containers.length).toBeGreaterThanOrEqual(2);
+    containers.forEach((container) => {
+      expect(container).toHaveAttribute('data-width', '100%');
+      expect(container).toHaveAttribute('data-min-width', '0');
+      expect(container).not.toHaveAttribute('data-size', '"grow"');
+    });
+
+    const items = screen.getAllByTestId('grid-item');
+    const propItem = items.find(
+      (item) => item.getAttribute('data-size') === JSON.stringify({ xs: 12, md: 12, lg: 12 }),
+    );
+    expect(propItem).toBeDefined();
+    expect(propItem).toHaveAttribute('data-min-width', '0');
+  });
+
+  it('handles missing schema.properties entries safely', () => {
+    expect(() =>
+      render(
+        <ObjectFieldTemplate
+          {...(baseProps as any)}
+          schema={{ properties: {} }}
+          title=""
+          uiSchema={{}}
+        />,
+      ),
+    ).not.toThrow();
+    expect(screen.getByTestId('prop-content')).toBeInTheDocument();
   });
 });

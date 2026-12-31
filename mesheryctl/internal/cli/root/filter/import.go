@@ -144,7 +144,7 @@ mesheryctl filter import /path/to/filter.wasm --name [string]
 
 		resp, err := utils.MakeRequest(req)
 		if err != nil {
-			return utils.ErrCreatingRequest(err)
+			return err
 		}
 		defer utils.SafeClose(resp.Body)
 

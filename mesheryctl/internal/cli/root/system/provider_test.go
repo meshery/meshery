@@ -5,9 +5,13 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"testing/iotest"
 
@@ -719,8 +723,10 @@ func TestSwitchProviderCmdWhitespaceAndTrimming(t *testing.T) {
 
 				origRestart := runSwitchRestart
 				restartCalled := false
-				runSwitchRestart = func(_ *cobra.Command) error {
+				restartProvider := ""
+				runSwitchRestart = func(_ *cobra.Command, provider string) error {
 					restartCalled = true
+					restartProvider = provider
 					return nil
 				}
 				t.Cleanup(func() {
@@ -741,17 +747,161 @@ func TestSwitchProviderCmdWhitespaceAndTrimming(t *testing.T) {
 
 				require.NoError(t, err)
 				assert.True(t, restartCalled)
+				assert.Equal(t, "Local", restartProvider, "the trimmed provider is handed to the restart")
 				if tc.wantPrompt {
 					assert.Contains(t, promptOut, "with provider set to 'Local'.")
 					assert.NotContains(t, promptOut, tc.arg)
 				} else {
 					assert.Empty(t, promptOut)
 				}
-				assert.Equal(t, 2, httpmock.GetCallCountInfo()["GET http://localhost:9081/api/providers"])
-				assertSavedContextProvider(t, "local", "Local")
+				assert.Equal(t, 1, httpmock.GetCallCountInfo()["GET http://localhost:9081/api/providers"])
+				// start saves the provider when it starts Meshery; the stubbed
+				// restart never starts it.
+				assertSavedContextProvider(t, "local", "None")
 			})
 		}
 	})
+}
+
+// start saves the provider only after the restart has stopped Meshery. An
+// unwritable meshconfig must fail the switch before that, while Meshery still
+// runs.
+func TestSwitchProviderRejectsUnwritableConfigBeforeRestart(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root can write a read-only file")
+	}
+	utils.SetupMeshkitLoggerTesting(t, false)
+	setupContextTestEnv(t)
+	t.Cleanup(BreakupFunc)
+
+	httpmock.Activate()
+	t.Cleanup(httpmock.DeactivateAndReset)
+	httpmock.RegisterResponder(http.MethodGet, "http://localhost:9081/api/providers",
+		httpmock.NewStringResponder(http.StatusOK, `{"Local":{"providerName":"Local"}}`))
+
+	origRestart := runSwitchRestart
+	restartCalled := false
+	runSwitchRestart = func(_ *cobra.Command, _ string) error {
+		restartCalled = true
+		return nil
+	}
+	t.Cleanup(func() { runSwitchRestart = origRestart })
+
+	origSilent := utils.SilentFlag
+	utils.SilentFlag = true
+	t.Cleanup(func() { utils.SilentFlag = origSilent })
+
+	require.NoError(t, os.Chmod(viper.ConfigFileUsed(), 0o400))
+	t.Cleanup(func() { _ = os.Chmod(viper.ConfigFileUsed(), 0o600) })
+
+	err := switchProviderCmd.RunE(switchProviderCmd, []string{"Local"})
+
+	require.Error(t, err)
+	assert.Equal(t, ErrWriteConfigCode, meshkiterrors.GetCode(err))
+	assert.False(t, restartCalled, "Meshery was restarted with a meshconfig the provider cannot be saved to")
+}
+
+// The provider reaches start through the restart's --provider flag, which
+// start saves to the context when it starts Meshery.
+func TestSwitchProviderRestartHandsProviderToStart(t *testing.T) {
+	origRunE := restartCmd.RunE
+	t.Cleanup(func() { restartCmd.RunE = origRunE })
+	startProvider := ""
+	restartCmd.RunE = func(cmd *cobra.Command, args []string) error {
+		return withRestartStartFlags(func() error {
+			startProvider = systemStart.Provider
+			return nil
+		})
+	}
+	systemRestartFlags.Provider = "Meshery"
+	t.Cleanup(func() { systemRestartFlags.Provider = "" })
+
+	require.NoError(t, runSwitchRestart(switchProviderCmd, "Local"))
+
+	assert.Equal(t, "Local", startProvider)
+	assert.Equal(t, "Meshery", systemRestartFlags.Provider, "the restart's own --provider is put back")
+}
+
+// On a running Kubernetes deployment the restart asks again. Declining it must
+// keep the provider the deployment runs with.
+func TestSwitchProviderKeepsProviderWhenRestartDeclined(t *testing.T) {
+	utils.SetupMeshkitLoggerTesting(t, false)
+	setupContextTestEnv(t)
+	t.Cleanup(BreakupFunc)
+
+	require.NoError(t, os.WriteFile(viper.ConfigFileUsed(), []byte(`contexts:
+  local:
+    endpoint: http://localhost:9081
+    token: Default
+    platform: kubernetes
+    provider: Meshery
+current-context: local
+tokens:
+  - name: Default
+    location: auth.json
+`), 0o600))
+	require.NoError(t, viper.ReadInConfig())
+
+	httpmock.Activate()
+	t.Cleanup(httpmock.DeactivateAndReset)
+	httpmock.RegisterResponder(http.MethodGet, "http://localhost:9081/api/providers",
+		httpmock.NewStringResponder(http.StatusOK, `{"Local":{"providerName":"Local"},"Meshery":{"providerName":"Meshery"}}`))
+	// The fake cluster below is a real server; let its requests through.
+	httpmock.RegisterNoResponder(httpmock.InitialTransport.RoundTrip)
+
+	stdin, answers, err := os.Pipe()
+	require.NoError(t, err)
+	origStdin, origSilent := os.Stdin, utils.SilentFlag
+	os.Stdin, utils.SilentFlag = stdin, false
+	t.Cleanup(func() {
+		os.Stdin, utils.SilentFlag = origStdin, origSilent
+		_ = stdin.Close()
+	})
+
+	// A cluster where Meshery is running. The restart lists the deployments
+	// between the two prompts, so that is when the second answer is typed.
+	var once sync.Once
+	var listed atomic.Bool
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		once.Do(func() {
+			listed.Store(true)
+			_, _ = io.WriteString(answers, "n\n")
+			_ = answers.Close()
+		})
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"kind":"DeploymentList","apiVersion":"apps/v1","items":[{"metadata":{"name":"meshery"}}]}`)
+	}))
+	t.Cleanup(server.Close)
+
+	home := t.TempDir()
+	kubeconfig := filepath.Join(home, ".kube", "config")
+	require.NoError(t, os.MkdirAll(filepath.Dir(kubeconfig), 0o700))
+	require.NoError(t, os.WriteFile(kubeconfig, []byte(`apiVersion: v1
+kind: Config
+clusters:
+- name: fake
+  cluster:
+    server: `+server.URL+`
+users:
+- name: fake
+  user: {}
+contexts:
+- name: fake
+  context:
+    cluster: fake
+    user: fake
+current-context: fake
+`), 0o600))
+	t.Setenv("KUBECONFIG", kubeconfig)
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+
+	_, err = io.WriteString(answers, "y\n")
+	require.NoError(t, err)
+
+	require.NoError(t, switchProviderCmd.RunE(switchProviderCmd, []string{"Local"}))
+	require.True(t, listed.Load(), "the restart never checked whether Meshery is running")
+	assertSavedContextProvider(t, "local", "Meshery")
 }
 
 func TestResetProviderCmd(t *testing.T) {

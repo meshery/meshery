@@ -99,15 +99,17 @@ export interface PatternSubmitPayload {
   type: string;
   metadata?: { name?: string | undefined } | undefined;
   catalogData?: PatternCatalogData | undefined;
+  /** `updatedAt` of the copy an update started from; the server refuses the update if it changed. */
+  expectedUpdatedAt?: string | undefined;
 }
 
 /**
- * Submits a payload. A successful update resolves to the design file the server stored;
+ * Submits a payload. A successful update resolves to the design the server stored;
  * a failed one, and every other operation, resolves to undefined.
  */
 export type PatternSubmitHandler = (
   payload: PatternSubmitPayload,
-) => Promise<string | undefined | void> | void;
+) => Promise<MesheryPattern | undefined | void> | void;
 
 /**
  * State tracking whether a pattern is currently open in the inline configurator view.
