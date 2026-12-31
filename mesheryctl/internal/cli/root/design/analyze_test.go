@@ -19,16 +19,23 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"sync/atomic"
 	"testing"
 
 	"github.com/ghodss/yaml"
 	"github.com/meshery/meshery/mesheryctl/internal/cli/pkg/display"
 	"github.com/meshery/meshery/mesheryctl/pkg/utils"
+	patternutils "github.com/meshery/meshery/server/models/pattern/utils"
 	"github.com/meshery/meshery/server/policies/security"
 	meshkiterrors "github.com/meshery/meshkit/errors"
+	"github.com/meshery/schemas/models/v1beta1/pattern"
+	"github.com/spf13/viper"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -490,5 +497,374 @@ func TestDesignCmdExecuteAnalyzeJSON(t *testing.T) {
 		require.ErrorAs(t, err, &exitErr)
 		assert.Equal(t, 1, exitErr.ExitCode())
 		assert.Contains(t, stderr.String(), ErrInvalidDesignFileCode)
+	})
+}
+
+const unevaluatedNetworkDesignYAML = `id: 11111111-1111-4111-8111-111111111111
+name: net-rel-only
+schemaVersion: designs.meshery.io/v1beta3
+version: 0.0.1
+components:
+  - id: 00000000-0000-4000-8000-000000000121
+    schemaVersion: components.meshery.io/v1beta1
+    version: v1.0.0
+    displayName: web-ing
+    component:
+      kind: Ingress
+      version: networking.k8s.io/v1
+    metadata: {}
+    configuration:
+      metadata:
+        name: web-ing
+        namespace: prod
+      spec: {}
+  - id: 00000000-0000-4000-8000-000000000122
+    schemaVersion: components.meshery.io/v1beta1
+    version: v1.0.0
+    displayName: web-svc
+    component:
+      kind: Service
+      version: v1
+    metadata: {}
+    configuration:
+      metadata:
+        name: web-svc
+        namespace: prod
+      spec:
+        type: ClusterIP
+        selector:
+          app: web
+        ports:
+          - port: 80
+            targetPort: 8080
+            protocol: TCP
+  - id: 00000000-0000-4000-8000-000000000123
+    schemaVersion: components.meshery.io/v1beta1
+    version: v1.0.0
+    displayName: web
+    component:
+      kind: Deployment
+      version: apps/v1
+    metadata: {}
+    configuration:
+      metadata:
+        name: web
+        namespace: prod
+      spec:
+        selector:
+          matchLabels:
+            app: web
+        template:
+          metadata:
+            labels:
+              app: web
+          spec:
+            containers:
+              - name: web
+                ports:
+                  - containerPort: 8080
+                    protocol: TCP
+relationships: []
+`
+
+func setupAnalyzeEvalServer(t *testing.T, handler http.HandlerFunc) {
+	t.Helper()
+	_ = utils.SetupMeshkitLoggerTesting(t, false)
+	srv := httptest.NewServer(handler)
+	t.Cleanup(srv.Close)
+
+	dir := t.TempDir()
+	authPath := filepath.Join(dir, "auth.json")
+	require.NoError(t, os.WriteFile(authPath, []byte(`{"token":"test-token"}`), 0o600))
+	cfgPath := filepath.Join(dir, "meshconfig.yaml")
+	cfg := fmt.Sprintf(`contexts:
+  local:
+    endpoint: %s
+    token: default
+    platform: docker
+current-context: local
+tokens:
+  - name: default
+    location: %s
+`, srv.URL, authPath)
+	require.NoError(t, os.WriteFile(cfgPath, []byte(cfg), 0o600))
+
+	prevCfg := utils.CfgFile
+	prevDefault := utils.DefaultConfigPath
+	prevToken := utils.TokenFlag
+	utils.TokenFlag = authPath
+	t.Cleanup(func() {
+		viper.Reset()
+		utils.CfgFile = prevCfg
+		utils.DefaultConfigPath = prevDefault
+		utils.TokenFlag = prevToken
+	})
+	utils.SetupCustomContextEnv(t, cfgPath)
+}
+
+func TestDesignAnalyzeEvaluate(t *testing.T) {
+	t.Run("detects finding introduced by evaluation without modifying file", func(t *testing.T) {
+		var calls atomic.Int32
+		setupAnalyzeEvalServer(t, func(w http.ResponseWriter, r *http.Request) {
+			calls.Add(1)
+			assert.Equal(t, http.MethodPost, r.Method)
+			assert.Equal(t, "/api/registry/relationships/evaluate", r.URL.Path)
+
+			var req pattern.EvaluationRequest
+			require.NoError(t, json.NewDecoder(r.Body).Decode(&req))
+			require.Len(t, req.Design.Components, 3)
+
+			// Simulate relationship evaluation patching Ingress.spec.rules.
+			req.Design.Components[0].Configuration["spec"] = map[string]interface{}{
+				"rules": []interface{}{
+					map[string]interface{}{
+						"http": map[string]interface{}{
+							"paths": []interface{}{
+								map[string]interface{}{
+									"backend": map[string]interface{}{
+										"service": map[string]interface{}{
+											"name": "web-svc",
+											"port": map[string]interface{}{"number": 80},
+										},
+									},
+								},
+							},
+						},
+					},
+				},
+			}
+			w.Header().Set("Content-Type", "application/json")
+			require.NoError(t, json.NewEncoder(w).Encode(pattern.EvaluationResponse{Design: req.Design}))
+		})
+
+		path := writeTempDesign(t, "net-rel-only.yaml", unevaluatedNetworkDesignYAML)
+
+		// Offline analyze reports clean.
+		var offlineBuf bytes.Buffer
+		require.NoError(t, executeAnalyzeWithOptions(&offlineBuf, path, "table", false))
+		assert.Contains(t, offlineBuf.String(), "No security findings.")
+		assert.Zero(t, calls.Load())
+
+		// --evaluate catches SEC-NET-001 with clean JSON stdout (no spinner output).
+		var evalBuf bytes.Buffer
+		err := executeAnalyzeWithOptions(&evalBuf, path, "json", true)
+		require.Error(t, err)
+		utils.AssertMeshkitErrorsEqual(t, err, ErrDesignAnalysisFindings(1))
+		assert.Equal(t, int32(1), calls.Load())
+
+		var report security.Report
+		require.NoError(t, json.Unmarshal(evalBuf.Bytes(), &report), "stdout must be valid JSON without spinner noise: %q", evalBuf.String())
+		require.Len(t, report.Findings, 1)
+		assert.Equal(t, security.RuleNetUnrestrictedIngress, report.Findings[0].RuleID)
+		assert.Equal(t, []string{"Ingress/web-ing", "Service/web-svc", "Deployment/web"}, report.Findings[0].Path)
+
+		// Original file on disk must remain byte-for-byte untouched.
+		afterBytes, err := os.ReadFile(path)
+		require.NoError(t, err)
+		assert.Equal(t, unevaluatedNetworkDesignYAML, string(afterBytes))
+	})
+
+	t.Run("clean evaluated design returns nil", func(t *testing.T) {
+		setupAnalyzeEvalServer(t, func(w http.ResponseWriter, r *http.Request) {
+			var req pattern.EvaluationRequest
+			require.NoError(t, json.NewDecoder(r.Body).Decode(&req))
+			w.Header().Set("Content-Type", "application/json")
+			require.NoError(t, json.NewEncoder(w).Encode(pattern.EvaluationResponse{Design: req.Design}))
+		})
+
+		path := writeTempDesign(t, "clean.yaml", cleanDesignYAML)
+		var buf bytes.Buffer
+		require.NoError(t, executeAnalyzeWithOptions(&buf, path, "table", true))
+		assert.Contains(t, buf.String(), "No security findings.")
+	})
+
+	t.Run("server error returns exit code 1 error", func(t *testing.T) {
+		setupAnalyzeEvalServer(t, func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusInternalServerError)
+			_, _ = io.WriteString(w, `{"message":"boom"}`)
+		})
+
+		path := writeTempDesign(t, "clean.yaml", cleanDesignYAML)
+		var buf bytes.Buffer
+		err := executeAnalyzeWithOptions(&buf, path, "table", true)
+		require.Error(t, err)
+		assert.Equal(t, utils.ErrMesheryServerInternalErrorCode, meshkiterrors.GetCode(err))
+		assert.Equal(t, analyzeExitError, exitCodeForAnalyzeError(err))
+	})
+
+	t.Run("invalid local design fails before calling server", func(t *testing.T) {
+		var calls atomic.Int32
+		setupAnalyzeEvalServer(t, func(w http.ResponseWriter, _ *http.Request) {
+			calls.Add(1)
+			w.WriteHeader(http.StatusOK)
+		})
+
+		path := writeTempDesign(t, "empty.yaml", "")
+		var buf bytes.Buffer
+		err := executeAnalyzeWithOptions(&buf, path, "table", true)
+		require.Error(t, err)
+		assert.Equal(t, ErrInvalidDesignFileCode, meshkiterrors.GetCode(err))
+		assert.Zero(t, calls.Load())
+	})
+
+	t.Run("round-trip bridge preserves analyze input", func(t *testing.T) {
+		pf, err := parsePatternForDeploy(unevaluatedNetworkDesignYAML)
+		require.NoError(t, err)
+		v1, err := patternutils.PatternV1beta3ToV1beta1(pf)
+		require.NoError(t, err)
+		v3, err := patternutils.PatternV1beta1ToV1beta3(v1)
+		require.NoError(t, err)
+		require.Len(t, v3.Components, 3)
+	})
+
+	t.Run("preserves offline finding lost by duixv cleanup during evaluation", func(t *testing.T) {
+		const duixvLossYAML = `name: duixv-deploy-loss
+schemaVersion: designs.meshery.io/v1beta1
+components:
+  - id: 00000000-0000-4000-8000-000000000301
+    schemaVersion: components.meshery.io/v1beta1
+    version: v1.0.0
+    displayName: pub-svc
+    component:
+      kind: Service
+      version: v1
+    metadata: {}
+    configuration:
+      metadata:
+        name: pub-svc
+        namespace: prod
+      spec:
+        type: LoadBalancer
+        selector:
+          app: web
+        ports:
+          - port: 80
+            targetPort: 9090
+            protocol: TCP
+  - id: 00000000-0000-4000-8000-000000000303
+    schemaVersion: components.meshery.io/v1beta1
+    version: v1.0.0
+    displayName: web
+    component:
+      kind: Deployment
+      version: apps/v1
+    metadata: {}
+    configuration:
+      metadata:
+        name: web
+        namespace: prod
+      spec:
+        selector:
+          matchLabels:
+            app: web
+        template:
+          spec:
+            containers:
+              - name: web
+                ports:
+                  - containerPort: 8080
+                    protocol: TCP
+relationships: []
+`
+		setupAnalyzeEvalServer(t, func(w http.ResponseWriter, r *http.Request) {
+			var req pattern.EvaluationRequest
+			require.NoError(t, json.NewDecoder(r.Body).Decode(&req))
+			require.Len(t, req.Design.Components, 2)
+
+			// Simulate edge-non-binding-network-duixv.json reverse-cleanup on port mismatch:
+			// remove Deployment.spec.selector.matchLabels and containers[0].ports[0].protocol.
+			depSpec := req.Design.Components[1].Configuration["spec"].(map[string]interface{})
+			depSpec["selector"] = map[string]interface{}{}
+			w.Header().Set("Content-Type", "application/json")
+			require.NoError(t, json.NewEncoder(w).Encode(pattern.EvaluationResponse{Design: req.Design}))
+		})
+
+		path := writeTempDesign(t, "duixv-loss.yaml", duixvLossYAML)
+
+		var evalBuf bytes.Buffer
+		err := executeAnalyzeWithOptions(&evalBuf, path, "json", true)
+		require.Error(t, err)
+		utils.AssertMeshkitErrorsEqual(t, err, ErrDesignAnalysisFindings(1))
+
+		var report security.Report
+		require.NoError(t, json.Unmarshal(evalBuf.Bytes(), &report))
+		require.Len(t, report.Findings, 1)
+		assert.Equal(t, security.RuleNetUnrestrictedIngress, report.Findings[0].RuleID)
+		assert.Equal(t, []string{"Service/pub-svc", "Deployment/web"}, report.Findings[0].Path)
+
+		afterBytes, err := os.ReadFile(path)
+		require.NoError(t, err)
+		assert.Equal(t, duixvLossYAML, string(afterBytes))
+	})
+
+	t.Run("deduplicates findings reported by both original and evaluated designs", func(t *testing.T) {
+		orig := security.Report{
+			DesignID:   "d-1",
+			DesignName: "demo",
+			Findings: []security.Finding{
+				{
+					RuleID:       security.RuleNetUnrestrictedIngress,
+					Severity:     security.SeverityHigh,
+					Scope:        "namespace:prod",
+					ComponentIDs: []string{"svc-1", "dep-1"},
+					Path:         []string{"Service/web-svc", "Deployment/web"},
+					BlastRadius:  1,
+				},
+				{
+					RuleID:       security.RuleRBACWildcard,
+					Severity:     security.SeverityCritical,
+					Scope:        "cluster",
+					ComponentIDs: []string{"role-1"},
+					Path:         []string{"ClusterRole/admin"},
+					BlastRadius:  1,
+				},
+				{
+					RuleID:       security.RuleSecretShared,
+					Severity:     security.SeverityHigh,
+					Scope:        "namespace:prod",
+					ComponentIDs: []string{"sec-1", "a", "b"},
+					Path:         []string{"Secret/db", "Deployment/a", "Deployment/b"},
+					BlastRadius:  2,
+				},
+			},
+		}
+		eval := security.Report{
+			DesignID:   "d-1",
+			DesignName: "demo",
+			Findings: []security.Finding{
+				// Richer witness path for the same exposed Deployment: should replace shorter offline path.
+				{
+					RuleID:       security.RuleNetUnrestrictedIngress,
+					Severity:     security.SeverityHigh,
+					Scope:        "namespace:prod",
+					ComponentIDs: []string{"dep-1", "ing-1", "svc-1"},
+					Path:         []string{"Ingress/web-ing", "Service/web-svc", "Deployment/web"},
+					BlastRadius:  1,
+				},
+				// Identical RBAC finding: must not be duplicated.
+				{
+					RuleID:       security.RuleRBACWildcard,
+					Severity:     security.SeverityCritical,
+					Scope:        "cluster",
+					ComponentIDs: []string{"role-1"},
+					Path:         []string{"ClusterRole/admin"},
+					BlastRadius:  1,
+				},
+			},
+		}
+
+		got := mergeAnalysisReports(orig, eval)
+		assert.Equal(t, "d-1", got.DesignID)
+		assert.Equal(t, "demo", got.DesignName)
+		require.Len(t, got.Findings, 3)
+
+		// Critical RBAC finding sorted first, deduplicated.
+		assert.Equal(t, security.RuleRBACWildcard, got.Findings[0].RuleID)
+		// Richer evaluated network path kept over shorter offline path.
+		assert.Equal(t, security.RuleNetUnrestrictedIngress, got.Findings[1].RuleID)
+		assert.Equal(t, []string{"Ingress/web-ing", "Service/web-svc", "Deployment/web"}, got.Findings[1].Path)
+		// Offline-only secret finding preserved.
+		assert.Equal(t, security.RuleSecretShared, got.Findings[2].RuleID)
 	})
 }

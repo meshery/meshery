@@ -21,21 +21,28 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"slices"
+	"sort"
 	"strings"
 	"text/tabwriter"
 
 	"github.com/meshery/meshery/mesheryctl/internal/cli/pkg/display"
+	"github.com/meshery/meshery/mesheryctl/internal/cli/root/config"
 	"github.com/meshery/meshery/mesheryctl/pkg/utils"
+	patternutils "github.com/meshery/meshery/server/models/pattern/utils"
 	"github.com/meshery/meshery/server/policies/security"
 	meshkiterrors "github.com/meshery/meshkit/errors"
 	"github.com/meshery/schemas/models/v1beta2/component"
+	designv1beta3 "github.com/meshery/schemas/models/v1beta3/design"
 	"github.com/spf13/cobra"
+	"github.com/spf13/viper"
 	"gopkg.in/yaml.v3"
 )
 
 type cmdDesignAnalyzeFlags struct {
 	File         string
 	OutputFormat string
+	Evaluate     bool
 }
 
 var designAnalyzeFlagsProvided cmdDesignAnalyzeFlags
@@ -43,18 +50,23 @@ var designAnalyzeFlagsProvided cmdDesignAnalyzeFlags
 var analyzeDesignCmd = &cobra.Command{
 	SilenceUsage: true,
 	Use:          "analyze",
-	Short:        "Run offline security checks on a design",
-	Long: `Run offline pre-deploy security analysis on a local Meshery design file without connecting to Meshery Server or a Kubernetes cluster.
+	Short:        "Run pre-deploy security checks on a design",
+	Long: `Run pre-deploy security analysis on a local Meshery design file without connecting to a Kubernetes cluster.
 
-Runs the pre-deploy security rules in server/policies/security (currently SEC-RBAC-001 and SEC-NET-001).
-Analyzes the design file as provided; does not run relationship evaluation or mutators, so unevaluated designs can report clean.
+Runs the pre-deploy security rules in server/policies/security (currently SEC-RBAC-001, SEC-NET-001, and SEC-SECRET-001).
+By default, runs offline and analyzes the design file as provided; does not run relationship evaluation or mutators, so unevaluated designs can report clean.
+
+Pass --evaluate to evaluate relationships via Meshery Server in memory before analysis without modifying the local design file; findings from both the original and evaluated designs are merged and deduplicated so evaluation cleanup cannot drop an offline finding.
 
 Exits 0 when no findings are reported, 2 when one or more findings are detected, and 1 when the command fails.
 
 Find more information at: https://docs.meshery.io/reference/mesheryctl/design/analyze`,
 	Example: `
-// Analyze a design file (table output)
+// Analyze a design file offline (table output)
 mesheryctl design analyze -f ./my-design.yaml
+
+// Evaluate relationships via Meshery Server in memory, then analyze
+mesheryctl design analyze -f ./my-design.yaml --evaluate
 
 // Analyze a design file and emit JSON output
 mesheryctl design analyze -f ./my-design.yaml --output-format json
@@ -83,7 +95,7 @@ mesheryctl design analyze -f ./my-design.yaml -o yaml
 	// (exit 1), the testable logic lives in executeAnalyze and only this thin
 	// RunE wrapper calls os.Exit.
 	RunE: func(cmd *cobra.Command, _ []string) error {
-		if err := executeAnalyze(cmd.OutOrStdout(), designAnalyzeFlagsProvided.File, designAnalyzeFlagsProvided.OutputFormat); err != nil {
+		if err := executeAnalyzeWithOptions(cmd.OutOrStdout(), designAnalyzeFlagsProvided.File, designAnalyzeFlagsProvided.OutputFormat, designAnalyzeFlagsProvided.Evaluate); err != nil {
 			_, _ = fmt.Fprintln(cmd.ErrOrStderr(), "Error:", err)
 			if code := meshkiterrors.GetCode(err); code != "" && code != strings.Join(meshkiterrors.NoneString, "") {
 				_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "Error code: %s\n", code)
@@ -111,6 +123,10 @@ func exitCodeForAnalyzeError(err error) int {
 }
 
 func executeAnalyze(out io.Writer, rawFilePath, rawFormat string) error {
+	return executeAnalyzeWithOptions(out, rawFilePath, rawFormat, false)
+}
+
+func executeAnalyzeWithOptions(out io.Writer, rawFilePath, rawFormat string, evaluate bool) error {
 	filePath := strings.TrimSpace(rawFilePath)
 	if filePath == "" {
 		return errAnalyzeFileNotProvided()
@@ -139,6 +155,16 @@ func executeAnalyze(out io.Writer, rawFilePath, rawFormat string) error {
 	}
 
 	report := security.Analyze(*pf)
+	if evaluate {
+		evaluated, err := evaluatePatternInMemory(pf)
+		if err != nil {
+			return err
+		}
+		if evaluated == nil || !hasAnalyzableComponent(evaluated.Components) {
+			return ErrInvalidDesignFile(errors.New("evaluated design contains no components"))
+		}
+		report = mergeAnalysisReports(report, security.Analyze(*evaluated))
+	}
 	if err := renderAnalysisReport(out, rawFormat, report); err != nil {
 		return err
 	}
@@ -147,6 +173,121 @@ func executeAnalyze(out io.Writer, rawFilePath, rawFormat string) error {
 		return ErrDesignAnalysisFindings(len(report.Findings))
 	}
 	return nil
+}
+
+// evaluatePatternInMemory calls Meshery Server's relationship evaluation endpoint
+// and returns the evaluated v1beta3 design without writing anything to disk.
+func evaluatePatternInMemory(pf *designv1beta3.PatternFile) (*designv1beta3.PatternFile, error) {
+	if _, err := config.GetMesheryCtl(viper.GetViper()); err != nil {
+		return nil, err
+	}
+
+	v1, err := patternutils.PatternV1beta3ToV1beta1(pf)
+	if err != nil {
+		return nil, ErrParseDesignFile(err)
+	}
+	if v1 == nil {
+		return nil, ErrParseDesignFile(errors.New("bridged pattern file is nil"))
+	}
+
+	evalResp, err := postEvaluationRequest(*v1, false, false)
+	if err != nil {
+		return nil, err
+	}
+
+	evaluated, err := patternutils.PatternV1beta1ToV1beta3(&evalResp.Design)
+	if err != nil {
+		return nil, ErrEvaluateDesignResponse(err)
+	}
+	if evaluated == nil {
+		return nil, ErrEvaluateDesignResponse(errors.New("evaluated design is nil"))
+	}
+	return evaluated, nil
+}
+
+// mergeAnalysisReports combines findings from the original and evaluated designs,
+// deduplicating findings for the same rule/scope/target so relationship cleanup
+// (e.g., edge-non-binding-network-duixv.json removing matchLabels) cannot drop
+// an offline finding. When both reports flag the same target, the stronger
+// finding (higher severity, larger blast radius, longer witness path, then
+// evaluated over original) is kept.
+func mergeAnalysisReports(orig, eval security.Report) security.Report {
+	merged := make(map[string]security.Finding, len(orig.Findings)+len(eval.Findings))
+	for _, f := range orig.Findings {
+		key := findingDedupKey(f)
+		if prev, ok := merged[key]; !ok || preferFinding(f, prev) {
+			merged[key] = f
+		}
+	}
+	for _, f := range eval.Findings {
+		key := findingDedupKey(f)
+		if prev, ok := merged[key]; !ok || preferFinding(f, prev) || findingsTie(f, prev) {
+			merged[key] = f
+		}
+	}
+
+	findings := make([]security.Finding, 0, len(merged))
+	for _, f := range merged {
+		findings = append(findings, f)
+	}
+	sort.SliceStable(findings, func(i, j int) bool {
+		if findings[i].Severity != findings[j].Severity {
+			return findings[i].Severity == security.SeverityCritical
+		}
+		if findings[i].Scope != findings[j].Scope {
+			return findings[i].Scope < findings[j].Scope
+		}
+		if findings[i].RuleID != findings[j].RuleID {
+			return findings[i].RuleID < findings[j].RuleID
+		}
+		return strings.Join(findings[i].ComponentIDs, ",") < strings.Join(findings[j].ComponentIDs, ",")
+	})
+	return security.Report{
+		DesignID:   orig.DesignID,
+		DesignName: orig.DesignName,
+		Findings:   findings,
+	}
+}
+
+func findingDedupKey(f security.Finding) string {
+	var target string
+	if len(f.Path) > 0 {
+		switch f.RuleID {
+		case security.RuleRBACWildcard, security.RuleSecretShared:
+			target = f.Path[0]
+		case security.RuleNetUnrestrictedIngress:
+			target = f.Path[len(f.Path)-1]
+		}
+	}
+	if target == "" {
+		ids := slices.Clone(f.ComponentIDs)
+		sort.Strings(ids)
+		target = strings.Join(ids, ",")
+	}
+	return f.RuleID + "\x00" + f.Scope + "\x00" + target
+}
+
+func severityRank(s security.Severity) int {
+	if s == security.SeverityCritical {
+		return 2
+	}
+	return 1
+}
+
+func preferFinding(candidate, current security.Finding) bool {
+	if cr, pr := severityRank(candidate.Severity), severityRank(current.Severity); cr != pr {
+		return cr > pr
+	}
+	if candidate.BlastRadius != current.BlastRadius {
+		return candidate.BlastRadius > current.BlastRadius
+	}
+	return len(candidate.Path) > len(current.Path)
+}
+
+func findingsTie(a, b security.Finding) bool {
+	return severityRank(a.Severity) == severityRank(b.Severity) &&
+		a.BlastRadius == b.BlastRadius &&
+		len(a.Path) == len(b.Path)
 }
 
 func normalizeAnalyzeOutputFormat(raw string) string {
@@ -271,4 +412,5 @@ func errAnalyzeUnsupportedFormat(format string) error {
 func init() {
 	analyzeDesignCmd.Flags().StringVarP(&designAnalyzeFlagsProvided.File, "file", "f", "", "Path to a local Meshery design file (YAML or JSON)")
 	analyzeDesignCmd.Flags().StringVarP(&designAnalyzeFlagsProvided.OutputFormat, "output-format", "o", "table", "Output format [table|json|yaml]")
+	analyzeDesignCmd.Flags().BoolVar(&designAnalyzeFlagsProvided.Evaluate, "evaluate", false, "Evaluate relationships via Meshery Server in memory before analysis (does not modify the file)")
 }
