@@ -6,6 +6,8 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
+	"sync/atomic"
 
 	"github.com/gofrs/uuid"
 	"github.com/meshery/schemas/models/v1beta1/component"
@@ -491,12 +493,17 @@ func identifyBindingRelationships(relDef *relationship.RelationshipDefinition, d
 								"relId":   relDef.ID.String(),
 							}
 
-							decl := deepCopyRelDef(relDef)
-							decl.ID = staticUUID(seed)
-							if seen[decl.ID] {
+							id := staticUUID(seed)
+							if seen[id] {
 								continue
 							}
-							seen[decl.ID] = true
+							seen[id] = true
+
+							// Selectors are replaced below, so leave them out of the copy.
+							template := *relDef
+							template.Selectors = nil
+							decl := deepCopyRelDef(&template)
+							decl.ID = id
 							selectors := relationship.SelectorSet{selectorSetItem}
 							decl.Selectors = &selectors
 							setRelStatus(decl, StatusApproved)
@@ -534,10 +541,34 @@ func collectBindingKindsTyped(selectorSides ...[]relationship.SelectorItem) map[
 	return kinds
 }
 
+const concreteKindCacheMaxEntries = 1024
+
+var (
+	concreteKindCache     sync.Map // kind string -> bool
+	concreteKindCacheSize atomic.Int32
+)
+
+// isConcreteBindingKind reports whether kind names specific kinds rather than
+// any kind. Results are cached because identification asks for every pair.
+// New kinds are no longer added once the cache is full, and reads take no lock.
 func isConcreteBindingKind(kind string) bool {
 	if kind == "" || kind == "*" || strings.EqualFold(kind, "self") {
 		return false
 	}
+
+	if concrete, ok := concreteKindCache.Load(kind); ok {
+		return concrete.(bool)
+	}
+	concrete := parseConcreteBindingKind(kind)
+	if concreteKindCacheSize.Load() < concreteKindCacheMaxEntries {
+		if _, loaded := concreteKindCache.LoadOrStore(kind, concrete); !loaded {
+			concreteKindCacheSize.Add(1)
+		}
+	}
+	return concrete
+}
+
+func parseConcreteBindingKind(kind string) bool {
 	parsed, err := syntax.Parse(kind, syntax.Perl)
 	if err != nil {
 		return false

@@ -1,6 +1,7 @@
 package policies
 
 import (
+	"encoding/json"
 	"context"
 	"fmt"
 	"sort"
@@ -999,5 +1000,36 @@ func TestMatchBindingKindUsesRegexCache(t *testing.T) {
 
 	if !hasReused || reusedEntry.re != firstRe {
 		t.Fatalf("expected second matchBindingKind call to reuse cached *regexp.Regexp pointer %p, got has=%v ptr=%p", firstRe, hasReused, reusedEntry.re)
+	}
+}
+
+func TestIsConcreteBindingKindCachedResultMatches(t *testing.T) {
+	for kind, want := range map[string]bool{"ConcreteCachedKind": true, ".*": false} {
+		for call := 0; call < 2; call++ {
+			if got := isConcreteBindingKind(kind); got != want {
+				t.Fatalf("call %d: isConcreteBindingKind(%q) = %v, want %v", call, kind, got, want)
+			}
+		}
+	}
+}
+
+func TestIdentifyBindingRelationshipsKeepsInputSelectors(t *testing.T) {
+	design, relDef := buildBindingBenchFixture(10)
+	before, err := json.Marshal(relDef)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	identified := identifyBindingRelationships(relDef, design)
+	if len(identified) == 0 {
+		t.Fatal("expected identified relationships")
+	}
+
+	after, err := json.Marshal(relDef)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(before) != string(after) {
+		t.Fatalf("input definition changed:\nbefore %s\nafter  %s", before, after)
 	}
 }
