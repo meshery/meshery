@@ -59,7 +59,6 @@ jobs:
           token: ${{ secrets.COMMUNITY_MANAGER_TOKEN }}
           # Only the validation script is needed. A full fetch takes up to an hour.
           fetch-depth: 1
-          fetch-depth: 1
           sparse-checkout: .github/scripts
 
       # Core validation step using GitHub Script
