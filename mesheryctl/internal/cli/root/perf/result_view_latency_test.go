@@ -29,7 +29,7 @@ func TestResultViewPrintsLatenciesInMilliseconds(t *testing.T) {
 
 func TestResultViewPrintsElapsedDuration(t *testing.T) {
 	output := runResultView(t, `[]`, `{}`)
-	assert.Contains(t, output, "Test run duration: 6.3979441s\n")
+	assert.Contains(t, output, "Test run duration: 6.398s\n")
 }
 
 // TestResultViewMissingPercentiles verifies that missing P50/P90/P99
@@ -212,4 +212,21 @@ func runResultView(t *testing.T, percentilesJSON, retCodesJSON string) string {
 	require.NoError(t, runErr)
 
 	return buf.String()
+}
+
+func TestFormatRunDuration(t *testing.T) {
+	for _, tc := range []struct {
+		ns   uint64
+		want string
+	}{
+		{0, "N/A"},
+		{1, "0s"},
+		{500_000_000, "0.5s"},
+		{999_499_999, "0.999s"},
+		{999_500_000, "1s"},
+		{125_300_000_000, "125.3s"},
+		{^uint64(0), "18446744073.71s"},
+	} {
+		assert.Equal(t, tc.want, formatRunDuration(tc.ns), "ns=%d", tc.ns)
+	}
 }

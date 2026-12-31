@@ -58,10 +58,14 @@ func formatRunDuration(ns uint64) string {
 	if ns == 0 {
 		return "N/A"
 	}
-	const second = uint64(time.Second)
-	seconds := strconv.FormatUint(ns/second, 10)
-	if fraction := ns % second; fraction != 0 {
-		seconds += "." + strings.TrimRight(fmt.Sprintf("%09d", fraction), "0")
+	const millisecond = uint64(time.Millisecond)
+	ms := ns / millisecond
+	if ns%millisecond >= millisecond/2 {
+		ms++
+	}
+	seconds := strconv.FormatUint(ms/millisecondsPerSecond, 10)
+	if fraction := ms % millisecondsPerSecond; fraction != 0 {
+		seconds += "." + strings.TrimRight(fmt.Sprintf("%03d", fraction), "0")
 	}
 	return seconds + "s"
 }
@@ -101,7 +105,7 @@ var resultCmd = &cobra.Command{
 	Use:   "result [profile-name]",
 	Short: "List performance test results",
 	Long: `List all the available test results of a performance profile.
-	Duration is the runner's measured elapsed time in seconds. A missing or zero measurement displays as N/A.
+	Duration is the runner's measured elapsed time in seconds, rounded to the nearest millisecond. A missing or zero measurement displays as N/A.
 	Find more information at: https://docs.meshery.io/reference/mesheryctl/perf/result`,
 	Args: cobra.MinimumNArgs(0),
 	Example: `
