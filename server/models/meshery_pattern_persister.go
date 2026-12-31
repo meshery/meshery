@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -23,6 +24,7 @@ import (
 
 	"github.com/meshery/meshkit/database"
 	"github.com/meshery/meshkit/encoding"
+	"github.com/meshery/meshkit/models/catalog/v1alpha1"
 	"github.com/meshery/meshkit/models/patterns"
 )
 
@@ -140,8 +142,10 @@ func (mpp *MesheryPatternPersister) GetMesheryPatterns(search, order string, pag
 	return marshalMesheryPatternPage(mesheryPatternPage), nil
 }
 
-// GetMesheryCatalogPatterns returns all of the published patterns
-func (mpp *MesheryPatternPersister) GetMesheryCatalogPatterns(page, pageSize, search, order string) ([]byte, error) {
+// GetMesheryCatalogPatterns returns the published patterns, narrowed by content
+// class, technology and type. A pattern has to match every filter that is set,
+// and any value of a filter is enough to match it.
+func (mpp *MesheryPatternPersister) GetMesheryCatalogPatterns(page, pageSize, search, order string, class, technology, patternType []string) ([]byte, error) {
 	var err error
 	order = SanitizeOrderInput(order, []string{"created_at", "updated_at", "name"})
 
@@ -182,16 +186,38 @@ func (mpp *MesheryPatternPersister) GetMesheryCatalogPatterns(page, pageSize, se
 	}
 
 	var count int64
-	err = query.Model(&MesheryPattern{}).Count(&count).Error
-
-	if err != nil {
-		return nil, err
-	}
-
-	if pgSize != 0 {
-		Paginate(uint(pg), uint(pgSize))(query).Find(&patterns)
+	if class, technology, patternType = nonEmpty(class), nonEmpty(technology), nonEmpty(patternType); len(class)+len(technology)+len(patternType) != 0 {
+		// Catalog data is stored as serialized JSON, so it is matched here
+		// instead of in a query that every database would need its own form of.
+		if err = query.Find(&patterns).Error; err != nil {
+			return nil, err
+		}
+		patterns = slices.DeleteFunc(patterns, func(p MesheryPattern) bool {
+			return !matchesCatalogFilters(p.CatalogData, class, technology, patternType)
+		})
+		count = int64(len(patterns))
+		if pgSize != 0 {
+			// A page past the end is empty. Dividing first keeps a huge page
+			// or page size from overflowing.
+			start := len(patterns)
+			if pg <= len(patterns)/pgSize {
+				start = pg * pgSize
+			}
+			patterns = patterns[start:]
+			patterns = patterns[:min(pgSize, len(patterns))]
+		}
 	} else {
-		query.Find(&patterns)
+		err = query.Model(&MesheryPattern{}).Count(&count).Error
+
+		if err != nil {
+			return nil, err
+		}
+
+		if pgSize != 0 {
+			Paginate(uint(pg), uint(pgSize))(query).Find(&patterns)
+		} else {
+			query.Find(&patterns)
+		}
 	}
 
 	response := PatternsAPIResponse{
@@ -203,6 +229,29 @@ func (mpp *MesheryPatternPersister) GetMesheryCatalogPatterns(page, pageSize, se
 
 	marshalledResponse, _ := json.Marshal(response)
 	return marshalledResponse, nil
+}
+
+// nonEmpty drops the empty values, which a query param without a value yields.
+func nonEmpty(values []string) []string {
+	return slices.DeleteFunc(slices.Clone(values), func(v string) bool { return v == "" })
+}
+
+// matchesCatalogFilters reports whether a design's catalog data matches every
+// filter that has values, ignoring case. A design without a content class
+// counts as community content.
+func matchesCatalogFilters(data v1alpha1.CatalogData, class, technology, patternType []string) bool {
+	matches := func(filter []string, value string) bool {
+		return slices.ContainsFunc(filter, func(f string) bool { return strings.EqualFold(f, value) })
+	}
+	if len(class) != 0 && !matches(class, data.ContentClass.String()) {
+		return false
+	}
+	if len(patternType) != 0 && !matches(patternType, string(data.Type)) {
+		return false
+	}
+	return len(technology) == 0 || slices.ContainsFunc(data.Compatibility, func(c v1alpha1.CatalogDataCompatibility) bool {
+		return matches(technology, string(c))
+	})
 }
 
 // CloneMesheryPattern saves a private copy of a design under a new ID. The copy
