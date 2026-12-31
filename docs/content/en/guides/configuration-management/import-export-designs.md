@@ -27,6 +27,15 @@ You can import any of these formats:
 
 Meshery Server identifies the format from the file itself. It converts Helm charts, Docker Compose files, and Kustomize packages to a Kubernetes manifest, matches each resource's `apiVersion` and `kind` to a component in the registry, builds a design from the matched components, and saves the design. Importing does not deploy anything. Deploy the design afterward from Meshery UI or with `mesheryctl design deploy`.
 
+## Import a Kubernetes manifest from Kanvas
+
+If you already have a Kubernetes manifest, you can open it directly on a blank canvas in the [Meshery Playground]({{< ref "installation/playground.md" >}}).
+
+1. Open **Kanvas** and select **Drop file or browse...** on the blank canvas.
+2. Enter a **Design File Name** and select **File Upload** under **Upload Method**.
+3. Choose your local YAML file and click **Import**.
+4. Check the design name and the components on the canvas. For example, a YAML file containing a Deployment and a Service separated by `---` should show both resources.
+
 ## Import a design
 
 {{< tabs id="import-design-tabs" >}}

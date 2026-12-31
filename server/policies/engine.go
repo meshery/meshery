@@ -60,9 +60,15 @@ func (e *GoEngine) EvaluateDesign(
 	ctx context.Context,
 	design pattern.PatternFile,
 	registeredRelationships []*relationship.RelationshipDefinition,
+	opts ...EvaluateOption,
 ) (pattern.EvaluationResponse, error) {
 	if err := ctx.Err(); err != nil {
 		return pattern.EvaluationResponse{}, err
+	}
+
+	var options evaluateOptions
+	for _, opt := range opts {
+		opt(&options)
 	}
 
 	var resp pattern.EvaluationResponse
@@ -95,6 +101,9 @@ func (e *GoEngine) EvaluateDesign(
 	}
 
 	resp.Trace = buildTrace(allActions, &design, resultDesign)
+	if options.removalReasons {
+		resp.Trace.PolicyActions = e.removalReasons(allActions, &design)
+	}
 
 	if err := ctx.Err(); err != nil {
 		return pattern.EvaluationResponse{}, err

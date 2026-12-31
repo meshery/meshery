@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/meshery/schemas/models/core"
+	"github.com/meshery/schemas/models/v1beta3"
 
 	"github.com/gofrs/uuid"
 	"github.com/meshery/meshery/server/helpers/utils"
@@ -119,11 +120,14 @@ func (cp *ConnectionPersister) GetConnections(search, order string, page, pageSi
 
 		envsByConnID := make(map[core.Uuid][]*environments.EnvironmentData)
 		for i := range envMappings {
+			envMappings[i].SchemaVersion = environmentSchemaVersion
 			connID := envMappings[i].ConnectionID
 			envsByConnID[connID] = append(envsByConnID[connID], &envMappings[i].EnvironmentData)
 		}
 
 		for _, conn := range connectionsFetched {
+			// Required by the API contract, but not stored.
+			conn.SchemaVersion = v1beta3.ConnectionSchemaVersion
 			conn.Environments = envsByConnID[conn.ID]
 			if conn.Environments == nil {
 				conn.Environments = []*environments.EnvironmentData{}
@@ -743,6 +747,7 @@ func (cp *ConnectionPersister) UpdateConnectionByID(connection *connections.Conn
 	}
 
 	*connection = updatedConnection
+	connection.SchemaVersion = v1beta3.ConnectionSchemaVersion
 	return connection, nil
 }
 
@@ -773,5 +778,6 @@ func (cp *ConnectionPersister) getConnection(id core.Uuid, kind string, includeD
 		query = query.Where("kind = ?", kind)
 	}
 	err := query.First(&connection).Error
+	connection.SchemaVersion = v1beta3.ConnectionSchemaVersion
 	return &connection, err
 }

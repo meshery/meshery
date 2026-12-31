@@ -2,6 +2,9 @@ name: Meshery CLI Build
 on:
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 jobs:
 
   ctlrelease:
