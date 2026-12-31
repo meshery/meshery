@@ -85,6 +85,39 @@ func TestEvaluateRelationshipPolicy_NilComponentsHTTP(t *testing.T) {
 	require.NotNil(t, got.Design.Components[1])
 	require.Equal(t, validID, got.Design.Components[1].ID)
 	require.Nil(t, got.Design.Components[len(got.Design.Components)-1])
+
+	// Missing-Namespace addition path with sparse nil entries.
+	var missingNS pattern.EvaluationRequest
+	require.NoError(t, json.Unmarshal(raw, &missingNS.Design))
+	require.NotEmpty(t, missingNS.Design.Components)
+	cfgMap := missingNS.Design.Components[0]
+	cfgMap.ModelReference.Model.Version = "v1.25.0"
+	missingNS.Design.Components = []*component.ComponentDefinition{nil, cfgMap, nil}
+	missingNSBody, err := json.Marshal(missingNS)
+	require.NoError(t, err)
+	missingNSRes, err := s.Client().Post(s.URL+"/api/registry/relationships/evaluate", "application/json", bytes.NewReader(missingNSBody))
+	require.NoError(t, err)
+	defer func() { _ = missingNSRes.Body.Close() }()
+	missingNSRespBody, err := io.ReadAll(missingNSRes.Body)
+	require.NoError(t, err)
+	require.Equal(t, http.StatusOK, missingNSRes.StatusCode, "response: %s", missingNSRespBody)
+	var missingNSGot pattern.EvaluationResponse
+	require.NoError(t, json.Unmarshal(missingNSRespBody, &missingNSGot))
+	require.Nil(t, missingNSGot.Design.Components[0])
+	require.NotNil(t, missingNSGot.Design.Components[1])
+	require.Equal(t, cfgMap.ID, missingNSGot.Design.Components[1].ID)
+	require.Nil(t, missingNSGot.Design.Components[2])
+}
+
+func TestGetComponentById_SkipsNilComponents(t *testing.T) {
+	targetID := uuid.Must(uuid.NewV4())
+	target := &component.ComponentDefinition{ID: targetID}
+	design := pattern.PatternFile{
+		Components: []*component.ComponentDefinition{nil, target, nil},
+	}
+	got := getComponentById(design, targetID)
+	require.Equal(t, target, got)
+	require.Nil(t, getComponentById(design, uuid.Must(uuid.NewV4())))
 }
 
 func TestEvaluateRelationshipPolicy_RelationshipDiffHTTP(t *testing.T) {

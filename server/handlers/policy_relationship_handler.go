@@ -109,6 +109,9 @@ func ParseComponentToAlias(component component.ComponentDefinition, relationship
 // getComponentById retrieves a component from the design by its ID
 func getComponentById(design pattern.PatternFile, id legacycoremodel.Uuid) *component.ComponentDefinition {
 	for _, comp := range design.Components {
+		if comp == nil {
+			continue
+		}
 		if comp.ID == id {
 			return comp
 		}
@@ -450,8 +453,13 @@ func (h *Handler) EvaluateDesign(
 				}
 			}
 			if roundtripped, rtErr := utils.PatternV1beta3ToV1beta1(bridged); rtErr == nil && roundtripped != nil {
+				expectedNonNil := len(relationshipPolicyEvalPayload.Design.Components) - len(nilComponentIndexes)
 				if len(nilComponentIndexes) == 0 {
 					relationshipPolicyEvalPayload.Design = *roundtripped
+				} else if len(roundtripped.Components) != expectedNonNil {
+					if h.log != nil {
+						h.log.Warnf("hydration round-trip component count mismatch (got %d, want %d); evaluation will proceed against the pre-hydration design", len(roundtripped.Components), expectedNonNil)
+					}
 				} else {
 					restoredComponents := make([]*component.ComponentDefinition, len(relationshipPolicyEvalPayload.Design.Components))
 					validIndex := 0
@@ -459,10 +467,8 @@ func (h *Handler) EvaluateDesign(
 						if nilComponentIndexes[i] {
 							continue
 						}
-						if validIndex < len(roundtripped.Components) {
-							restoredComponents[i] = roundtripped.Components[validIndex]
-							validIndex++
-						}
+						restoredComponents[i] = roundtripped.Components[validIndex]
+						validIndex++
 					}
 					roundtripped.Components = restoredComponents
 					relationshipPolicyEvalPayload.Design = *roundtripped
@@ -921,6 +927,10 @@ func processEvaluationResponseWithCache(
 	evalResponse.Design.Components = []*component.ComponentDefinition{}
 
 	for _, cmp := range designComponents {
+		if cmp == nil {
+			evalResponse.Design.Components = append(evalResponse.Design.Components, nil)
+			continue
+		}
 		_c := cmp
 
 		for _, c := range cmps {

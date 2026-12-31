@@ -97,7 +97,7 @@ func TestPoliciesSkipNilDesignComponents(t *testing.T) {
 			Op:          UpdateComponentConfigurationOp,
 			ID:          id.String(),
 			UpdatePath:  []string{"configuration", "metadata", "name"},
-			UpdateValue: "demo",
+			UpdateValue: "updated-demo",
 		},
 		{
 			Op: DeleteComponentOp,
@@ -125,8 +125,8 @@ func TestPoliciesSkipNilDesignComponents(t *testing.T) {
 	}
 	if got := updated.Components[1]; got == nil || got.ID != id {
 		t.Fatalf("updated component = %v, want component %s", got, id)
-	} else if got := objectGetNested(got.Configuration, []string{"metadata", "name"}, nil); got != "demo" {
-		t.Fatalf("updated component name = %v, want demo", got)
+	} else if got := objectGetNested(got.Configuration, []string{"metadata", "name"}, nil); got != "updated-demo" {
+		t.Fatalf("updated component name = %v, want updated-demo", got)
 	}
 	for _, got := range updated.Components {
 		if got != nil && got.ID == deletedID {
