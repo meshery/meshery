@@ -17,7 +17,11 @@ vi.mock('@sistent/sistent', () => {
     ListItemText: ({ primary }) => <span>{primary}</span>,
     MenuItem: Passthrough,
     OutlinedInput: () => null,
-    Select: Passthrough,
+    Select: ({ children, disabled }) => (
+      <div data-testid="credential-select" data-disabled={String(!!disabled)}>
+        {children}
+      </div>
+    ),
     Typography: Passthrough,
   };
 });
@@ -60,6 +64,9 @@ vi.mock('../../../meshery-mesh-interface/PatternService/RJSF_wrapper', () => ({
       <button type="button" onClick={() => onChange({ secret: 'token' })}>
         fill-credential
       </button>
+      <button type="button" onClick={() => onChange({ secret: 'edited' })}>
+        edit-credential
+      </button>
     </>
   ),
 }));
@@ -95,6 +102,33 @@ const sharedData = {
   schemas: { connection: {}, credential: {} },
   onClose: vi.fn(),
 };
+
+const credentialLockHint = /already verified, so it can.t be changed here/;
+
+const expectCredentialLocked = () => {
+  expect(screen.getByTestId('credential-select').dataset.disabled).toBe('true');
+  expect(screen.getByText('form-disabled')).toBeDefined();
+  expect((document.getElementById('bypass_verification') as HTMLInputElement).disabled).toBe(true);
+};
+
+const deferred = () => {
+  let resolve: (value: unknown) => void = () => {};
+  let reject: (error: unknown) => void = () => {};
+  const promise = new Promise((res, rej) => {
+    resolve = res;
+    reject = rej;
+  });
+  return { request: { unwrap: () => promise }, resolve, reject };
+};
+
+const renderCredentialDetails = (handleNext = vi.fn()) =>
+  render(
+    <CredentialDetails
+      sharedData={sharedData}
+      handleNext={handleNext}
+      handleRegistrationComplete={vi.fn()}
+    />,
+  );
 
 const statusesSent = () =>
   processConnectionRegistration.mock.calls.map(([arg]) => arg?.body?.status);
@@ -207,25 +241,100 @@ describe('MeshSync stepper error feedback', () => {
     // The credential was verified for this registration; it must not change
     // before the connect retry, and the button says what it will do.
     expect(screen.getByText('Retry Connect')).toBeDefined();
-    expect((document.getElementById('bypass_verification') as HTMLInputElement).disabled).toBe(
-      true,
-    );
+    expectCredentialLocked();
+    expect(screen.getByText(credentialLockHint)).toBeDefined();
 
     fireEvent.click(screen.getByText('Retry'));
     await screen.findByText('Credential for prometheus created');
     expect(statusesSent()).toEqual(['register', 'connect', 'connect']);
+    expect(screen.queryByText(credentialLockHint)).toBeNull();
+    // A verified and connected credential stays fixed until the wizard ends.
+    expectCredentialLocked();
+  });
+
+  it('keeps retrying connect after repeated failures', async () => {
+    processConnectionRegistration
+      .mockReturnValueOnce(resolveWith())
+      .mockReturnValueOnce(rejectWith({}))
+      .mockReturnValueOnce(rejectWith({}))
+      .mockReturnValueOnce(resolveWith());
+    renderCredentialDetails();
+
+    fireEvent.click(screen.getByText('fill-credential'));
+    fireEvent.click(screen.getByText('Verify Connection'));
+    await screen.findByText('Connecting to prometheus failed');
+
+    fireEvent.click(screen.getByText('Retry'));
+    await waitFor(() => expect(notify).toHaveBeenCalledTimes(2));
+    await screen.findByText('Connecting to prometheus failed');
+    expectCredentialLocked();
+
+    fireEvent.click(screen.getByText('Retry Connect'));
+    await screen.findByText('Credential for prometheus created');
+    expect(statusesSent()).toEqual(['register', 'connect', 'connect', 'connect']);
+  });
+
+  it('sends connect with the credential that was verified, not a later form change', async () => {
+    const register = deferred();
+    processConnectionRegistration
+      .mockReturnValueOnce(register.request)
+      .mockReturnValueOnce(rejectWith({}))
+      .mockReturnValueOnce(resolveWith());
+    renderCredentialDetails();
+
+    fireEvent.click(screen.getByText('fill-credential'));
+    fireEvent.click(screen.getByText('Verify Connection'));
+    // A late form update, such as a debounced onChange, lands while verify runs.
+    fireEvent.click(screen.getByText('edit-credential'));
+    register.resolve({});
+
+    await screen.findByText('Connecting to prometheus failed');
+    fireEvent.click(screen.getByText('Retry'));
+    await screen.findByText('Credential for prometheus created');
+
+    const bodies = processConnectionRegistration.mock.calls.map(([arg]) => arg.body);
+    expect(bodies.map((body) => body.credentialSecret)).toEqual([
+      { secret: 'token' },
+      { secret: 'token' },
+      { secret: 'token' },
+    ]);
+    expect(bodies.map((body) => body.status)).toEqual(['register', 'connect', 'connect']);
   });
 
   describe('when the wizard is closed while a request is in flight', () => {
-    const deferred = () => {
-      let resolve: (value: unknown) => void = () => {};
-      let reject: (error: unknown) => void = () => {};
-      const promise = new Promise((res, rej) => {
-        resolve = res;
-        reject = rej;
-      });
-      return { request: { unwrap: () => promise }, resolve, reject };
+    const closeDuringConnect = async (connect: ReturnType<typeof deferred>) => {
+      processConnectionRegistration
+        .mockReturnValueOnce(resolveWith())
+        .mockReturnValueOnce(connect.request);
+      const handleNext = vi.fn();
+      const view = renderCredentialDetails(handleNext);
+
+      fireEvent.click(screen.getByText('fill-credential'));
+      fireEvent.click(screen.getByText('Verify Connection'));
+      await waitFor(() => expect(statusesSent()).toEqual(['register', 'connect']));
+      view.unmount();
+      return handleNext;
     };
+
+    it('does not report a connect that fails after closing', async () => {
+      const connect = deferred();
+      await closeDuringConnect(connect);
+      connect.reject({});
+      await new Promise((r) => setTimeout(r, 0));
+
+      expect(notify).not.toHaveBeenCalled();
+    });
+
+    it('does nothing when connect succeeds after closing', async () => {
+      const connect = deferred();
+      const handleNext = await closeDuringConnect(connect);
+      connect.resolve({});
+      await new Promise((r) => setTimeout(r, 0));
+
+      expect(notify).not.toHaveBeenCalled();
+      expect(handleNext).not.toHaveBeenCalled();
+      expect(statusesSent()).toEqual(['register', 'connect']);
+    });
 
     it('does not report a failed registration start', async () => {
       const init = deferred();
