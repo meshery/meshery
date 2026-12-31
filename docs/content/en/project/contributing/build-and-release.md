@@ -34,26 +34,31 @@ Artifacts produced in the build processes are published and persisted in differe
 
 Some portions of the workflow require secrets to accomplish their tasks. These secrets are defined within the respective repositories and accessible to workflows during runtime. Currently defined secrets include:
 
+- `COMMUNITY_MANAGER_TOKEN`: Personal access token used by community automation workflows (`auto-merge-meeting-minutes.yml`, `auto-newcomers-meet-dir.yml`, `meeting-minutes-update.yml`) to manage meeting minutes and newcomers' directories.
+- `COPILOT_GITHUB_TOKEN`: GitHub token for the Copilot agentic workflow (`pull-request-reviewer.lock.yml`).
+- `DISCOURSE_URL`: Discourse instance URL used by `meeting-minutes-update.yml` to sync meeting minutes.
 - `DOCKER_USERNAME`: Username of the Docker Hub user with the right privileges to push images
 - `DOCKER_PASSWORD`: Password for the Docker Hub user
-- `IMAGE_NAME`: appropriate image name for each of the Docker container images. All are under the `meshery` org.
-- `SLACK_BOT_TOKEN`: Used for notification of new GitHub stars given to the Meshery repo.
-- `GLOBAL_TOKEN`: Used for securely transmitting performance test results for the None Provider.
-- `NPM_TOKEN`: npm authentication token, used to perform authentication against the npm registry in meshery deployment workflow.
 - `GH_ACCESS_TOKEN`: GitHub access token for various operations
+- `GH_AW_GITHUB_MCP_SERVER_TOKEN`: GitHub MCP server token used by `pull-request-reviewer.lock.yml`.
+- `GH_AW_GITHUB_TOKEN`: GitHub token used by `pull-request-reviewer.lock.yml` for GitHub API operations.
+- `GLOBAL_TOKEN`: Used for securely transmitting performance test results for the None Provider.
+- `IMAGE_NAME`: appropriate image name for each of the Docker container images. All are under the `meshery` org.
 - `INTEGRATION_SPREADSHEET_CRED`: Credentials for integration spreadsheet access
 - `MAIL_PASSWORD`: Password for email notifications
 - `MAIL_USERNAME`: Username for email notifications
-- `MESHERY_PROVIDER_TOKEN`: Token for Meshery provider authentication
-- `MESHERY_TOKEN`: General Meshery authentication token
+- `MESHERY_CI`: Bot token used for CI automation tasks (`build-and-release-ctl.yml`, `comment-e2e-test.yml`, `discussions-data-files-update.yml`).
 - `METAL_AUTH_TOKEN`: Authentication token for metal provider
-- `METAL_SERVER1`: Configuration for metal server 1
-- `PLAYGROUND_CONFIG`: Configuration for playground environments
+- `OCI_BASTION_FINGERPRINT`: SSH host key fingerprint for the OCI bastion host used by `cncf-playground-reset.yaml`.
+- `OCI_BASTION_HOST`: Hostname or IP of the OCI bastion host used by the playground workflows (`cncf-playground-deploy-meshery.yaml`, `cncf-playground-reset.yaml`, `cncf-staging-playground-deploy-meshery.yaml`).
+- `OCI_BASTION_KEY`: SSH private key for the OCI bastion host used by the playground workflows (`cncf-playground-deploy-meshery.yaml`, `cncf-playground-reset.yaml`, `cncf-staging-playground-deploy-meshery.yaml`).
+- `OCI_BASTION_USERNAME`: SSH username for the OCI bastion host used by the playground workflows (`cncf-playground-deploy-meshery.yaml`, `cncf-playground-reset.yaml`, `cncf-staging-playground-deploy-meshery.yaml`).
 - `PROVIDER_TOKEN`: Legacy static remote-provider token, last refreshed 2024-03-08 and expired. Do not use it to authenticate against a remote provider - use `REMOTE_PROVIDER_TEST_USER_TOKEN`. Still referenced by the adapter workflows (`e2etest.yaml`, `mesheryctl-e2e.yaml`).
-- `RELEASEDRAFTER_PAT`: Personal access token for Release Drafter, used for release notes generation
+- `RELEASE_NOTES_PAT`: Personal access token used by release workflows (`build-and-release-ctl.yml`, `build-and-release-stable.yml`, `goreleaser-test.yml`) to publish releases and release notes.
 - `REMOTE_PROVIDER_TEST_USER_TOKEN`: Maintained session token for the purpose-built remote-provider CI test user. This is the token the E2E workflow (`test-e2e.yml`, as `PROVIDER_TOKEN`) and the mesheryctl BATS suite (`mesheryctl-e2e.yaml`, as `MESHERY_PROVIDER_TOKEN`) authenticate with.
 - `REMOTE_PROVIDER_USER_EMAIL`: Email used for authentication in Playwright tests
 - `REMOTE_PROVIDER_USER_PASS`: Password used for authentication in Playwright tests. Note that `ui/tests/e2e/env.ts` reads `REMOTE_PROVIDER_USER_PASSWORD`, so this secret's name does not match the variable it would have to fill; the email/password path is consequently not wired into CI, which authenticates by token instead.
+- `SLACK_BOT_TOKEN`: Used for notification of new GitHub stars given to the Meshery repo.
 
 The Docker Hub user, `mesheryci`, belongs to the "ciusers" team in Docker Hub and acts as the service account under which these automated builds are being pushed. Every time a new Docker Hub repository is created we have to grant “Admin” (in order to update the README in the Docker Hub repository) permissions to the ciusers team.
 
