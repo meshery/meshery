@@ -1340,8 +1340,8 @@ func TestPatternFileHandler_MalformedPatternFileReturnsBadRequest(t *testing.T) 
 				t.Fatalf("response is not valid JSON: %v; body: %s", err, rec.Body.String())
 			}
 
-			if resp.Code != ErrPatternFileCode {
-				t.Errorf("error code = %q, want %q", resp.Code, ErrPatternFileCode)
+			if resp.Code != "meshery-server-1070" {
+				t.Errorf("error code = %q, want %q", resp.Code, "meshery-server-1070")
 			}
 		})
 	}
