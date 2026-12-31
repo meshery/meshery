@@ -81,7 +81,7 @@ const ObjectFieldTemplate = ({
     const titleStr = safeStringTitle(titleProp ?? safeTitleStr);
     const fieldName = titleStr || 'field';
     const descriptionText = safeStringTitle(descProp ?? safeDescriptionStr);
-    const errorText = safeStringTitle(Array.isArray(rawErrors) ? rawErrors.join('  ') : rawErrors);
+    const errorText = safeStringTitle(Array.isArray(rawErrors) ? rawErrors.join('; ') : rawErrors);
     return (
       <Box sx={{ mb: 1, mt: 1 }} id={id}>
         <CssBaseline />
@@ -154,7 +154,6 @@ const ObjectFieldTemplate = ({
                 <IconButton
                   disableTouchRipple="true"
                   disableRipple="true"
-                  component="span"
                   size="small"
                   aria-label={`Help for ${fieldName}: ${descriptionText}`}
                 >
@@ -172,7 +171,6 @@ const ObjectFieldTemplate = ({
                 <IconButton
                   disableTouchRipple="true"
                   disableRipple="true"
-                  component="span"
                   size="small"
                   aria-label={`Validation errors for ${fieldName}: ${errorText}`}
                 >

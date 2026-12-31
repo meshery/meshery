@@ -19,19 +19,30 @@ vi.mock('@sistent/sistent', () => ({
     onClick,
     className,
     disabled,
+    component,
     'aria-label': ariaLabel,
     'aria-expanded': ariaExpanded,
-  }: any) => (
-    <button
-      aria-label={ariaLabel}
-      aria-expanded={ariaExpanded}
-      data-testid={className || 'icon-button'}
-      onClick={onClick}
-      disabled={!!disabled}
-    >
-      {children}
-    </button>
-  ),
+  }: any) =>
+    component === 'span' ? (
+      <span
+        aria-label={ariaLabel}
+        aria-expanded={ariaExpanded}
+        data-testid={className || 'icon-button'}
+        onClick={onClick}
+      >
+        {children}
+      </span>
+    ) : (
+      <button
+        aria-label={ariaLabel}
+        aria-expanded={ariaExpanded}
+        data-testid={className || 'icon-button'}
+        onClick={onClick}
+        disabled={!!disabled}
+      >
+        {children}
+      </button>
+    ),
   Typography: ({ children }: any) => <span>{children}</span>,
   useTheme: () => ({ palette: { mode: 'light', error: { main: '#f00' } } }),
   CssBaseline: () => null,
@@ -175,6 +186,35 @@ describe('ObjectFieldTemplate', () => {
     expect(
       screen.getByRole('button', { name: 'Validation errors for Settings: bad' }),
     ).toBeInTheDocument();
+  });
+
+  it('keeps the heading help and error controls keyboard-focusable', () => {
+    render(
+      <ObjectFieldTemplate {...(baseProps as any)} errorSchema={{ name: { __errors: ['bad'] } }} />,
+    );
+    const help = screen.getByRole('button', { name: 'Help for Settings: an object' });
+    const error = screen.getByRole('button', { name: 'Validation errors for Settings: bad' });
+
+    help.focus();
+    expect(document.activeElement).toBe(help);
+    error.focus();
+    expect(document.activeElement).toBe(error);
+  });
+
+  it('separates multiple validation errors with semicolons in the accessible name and tooltip', () => {
+    render(
+      <ObjectFieldTemplate
+        {...(baseProps as any)}
+        errorSchema={{ name: { __errors: ['first error', 'second error'] } }}
+      />,
+    );
+    const error = screen.getByRole('button', {
+      name: 'Validation errors for Settings: first error; second error',
+    });
+    expect(error.closest('[data-testid="tooltip"]')).toHaveAttribute(
+      'data-title',
+      'first error; second error',
+    );
   });
 
   it('does not expose a validation error control when errors are hidden', () => {
