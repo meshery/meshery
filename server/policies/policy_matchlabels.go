@@ -169,7 +169,7 @@ func identifyMatchlabels(design *pattern.PatternFile, relDef *relationship.Relat
 	// filtered out at emission time (matches the original pair requirement of
 	// at least one feasible-from and one feasible-to component).
 	ingest := func(comp *component.ComponentDefinition, sel *relationship.SelectorItem, isFrom bool) {
-		if sel == nil || sel.Match == nil || sel.Match.Refs == nil {
+		if comp == nil || sel == nil || sel.Match == nil || sel.Match.Refs == nil {
 			return
 		}
 		// Dedup buckets touched by this component across multiple paths so a

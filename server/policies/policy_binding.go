@@ -226,6 +226,9 @@ func defaultServiceAccountSourceNS(raw interface{}, comp *component.ComponentDef
 	if raw != nil && raw != "" {
 		return raw
 	}
+	if comp == nil {
+		return raw
+	}
 	if comp.Component.Kind == "ServiceAccount" && len(path) == 3 &&
 		path[0] == "configuration" && path[1] == "metadata" && path[2] == "namespace" {
 		return "default"
@@ -238,6 +241,9 @@ func defaultServiceAccountSourceNS(raw interface{}, comp *component.ComponentDef
 // subjects[idx].namespace. Other kinds and paths are returned unchanged.
 func legacyRoleBindingSubjectNS(raw interface{}, otherComp *component.ComponentDefinition, elem []string, idx int, design *pattern.PatternFile) interface{} {
 	if raw != nil && raw != "" {
+		return raw
+	}
+	if otherComp == nil {
 		return raw
 	}
 	if otherComp.Component.Kind != "RoleBinding" || len(elem) != 4 ||
@@ -988,6 +994,9 @@ func filterComponentsByKindTyped(comps []*component.ComponentDefinition, kind st
 	}
 	var result []*component.ComponentDefinition
 	for _, comp := range comps {
+		if comp == nil {
+			continue
+		}
 		if matchBindingKind(comp.Component.Kind, kind) {
 			result = append(result, comp)
 		}
@@ -996,6 +1005,9 @@ func filterComponentsByKindTyped(comps []*component.ComponentDefinition, kind st
 }
 
 func bindingSelectorFeasible(sel relationship.SelectorItem, comp *component.ComponentDefinition) bool {
+	if comp == nil {
+		return false
+	}
 	return matchBindingKind(comp.Component.Kind, selectorItemKind(sel)) &&
 		isRelationshipFeasible(sel, comp)
 }
@@ -1005,6 +1017,9 @@ func bindingSelectorFeasible(sel relationship.SelectorItem, comp *component.Comp
 func filterComponentsBySelectorsTyped(comps []*component.ComponentDefinition, selectors []relationship.SelectorItem) []*component.ComponentDefinition {
 	var result []*component.ComponentDefinition
 	for _, comp := range comps {
+		if comp == nil {
+			continue
+		}
 		for _, sel := range selectors {
 			if bindingSelectorFeasible(sel, comp) {
 				result = append(result, comp)

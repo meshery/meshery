@@ -20,6 +20,9 @@ func TestPoliciesSkipNilDesignComponents(t *testing.T) {
 	id := uuid.Must(uuid.NewV4())
 	comp := &component.ComponentDefinition{
 		ID: id,
+		Component: component.Component{
+			Kind: "RoleBinding",
+		},
 		ModelReference: model.ModelReference{
 			Name: "kubernetes",
 		},
@@ -80,6 +83,45 @@ func TestPoliciesSkipNilDesignComponents(t *testing.T) {
 	})
 	if len(errs) != 0 {
 		t.Fatalf("applyComponentConfigPatches returned unexpected errors: %v", errs)
+	}
+
+	// applyActionsToDesign
+	updated, errs := applyActionsToDesign(design, []PolicyAction{
+		{
+			Op:          UpdateComponentConfigurationOp,
+			ID:          id.String(),
+			UpdatePath:  []string{"configuration", "metadata", "name"},
+			UpdateValue: "demo",
+		},
+		{
+			Op: DeleteComponentOp,
+			ID: id.String(),
+		},
+		{
+			Op: AddComponentOp,
+			Component: &component.ComponentDefinition{
+				ID:        uuid.Must(uuid.NewV4()),
+				Component: component.Component{Kind: "Role"},
+			},
+		},
+	})
+	if len(errs) != 0 {
+		t.Fatalf("applyActionsToDesign returned unexpected errors: %v", errs)
+	}
+	if updated == nil {
+		t.Fatal("applyActionsToDesign returned nil design")
+	}
+
+	// Binding component filters
+	if got := filterComponentsByKindTyped(design.Components, "RoleBinding"); len(got) != 1 || got[0] != comp {
+		t.Fatalf("filterComponentsByKindTyped = %v, want only the valid component", got)
+	}
+	kind := "RoleBinding"
+	bindingSelectors := []relationship.SelectorItem{{
+		Kind: &kind,
+	}}
+	if got := filterComponentsBySelectorsTyped(design.Components, bindingSelectors); len(got) != 1 || got[0] != comp {
+		t.Fatalf("filterComponentsBySelectorsTyped = %v, want only the valid component", got)
 	}
 
 	// EvaluateDesign
