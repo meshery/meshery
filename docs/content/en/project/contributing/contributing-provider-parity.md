@@ -36,7 +36,7 @@ The two implementations are observed differently by necessity:
 
 ## Input-handling inventory
 
-List methods on the `Provider` interface and how each implementation handles the list inputs. For the remote provider, "both" means it forwards the input as a query param; for the local provider, it means the input is passed through to its persister. The "Enforced by" column says whether the parity suite asserts the "both" entries of the row ("suite") or the row rests on reading the code ("inspection"). "Paging" is `page` and `pagesize`.
+List methods on the `Provider` interface and how each implementation handles the list inputs. For the remote provider, "both" means it forwards the input as a query param, or in the URL path for an ID; for the local provider, it means the input is passed through to its persister. The "Enforced by" column says whether the parity suite asserts the "both" entries of the row ("suite") or the row rests on reading the code ("inspection"). "Paging" is `page` and `pagesize`.
 
 | Method | `search` | `order` | Paging | Other inputs | Enforced by |
 | --- | --- | --- | --- | --- | --- |
@@ -47,7 +47,7 @@ List methods on the `Provider` interface and how each implementation handles the
 | `GetMesheryApplications` | both | both | both | `updatedAfter` both | suite |
 | `GetConnections` | both | both | both | `filter`, `status`, `kind`, `connType`, `name` both | suite |
 | `GetK8sContexts` | both | both | both | `withStatus` both; `withCredentials` remote only | suite |
-| `GetUserCredentials` | both | both | both | none | suite |
+| `GetUserCredentials` | both | both | both | `userID` local only, the remote backend knows the user from the token | suite |
 | `GetOrganizations` | both | both | both | `filter` remote only | suite |
 | `GetWorkspaces` | both | both | both | `filter`, `orgID` both | suite |
 | `GetConnectionsOfEnvironment` | both | both | both | `filter` both | suite |
@@ -57,7 +57,7 @@ List methods on the `Provider` interface and how each implementation handles the
 | `GetCatalogMesheryPatterns` | both | both | both | `includeMetrics`, `populate`, `class`, `technology`, `patternType`, `orgID`, `workspaceID`, `userid` remote only | suite |
 | `GetCatalogMesheryFilters` | both | both | both | none | suite |
 | `GetUsersKeys` | both | both | remote only | `orgID` both, though the local provider only checks that it exists; `filter` remote only | inspection |
-| `GetEvents` | both | both | both | `Category`, `Action`, `Severity`, `Status`, `ActedUpon` both; the other `EventsFilter` fields remote only | inspection |
+| `GetEvents` | both | both | both | `Category`, `Action`, `Severity`, `Status`, `ActedUpon` both; `Provider`, `Owner`, `SystemID` remote only. The local provider pages by `Offset` and `Limit` and only echoes `page`; the remote provider sends `page` and `Limit` | inspection |
 | `FetchResults` | remote only | remote only | both | `profileID` both | suite for remote, inspection for local |
 | `FetchAllResults` | remote only | remote only | both | `from`, `to` remote only | suite for remote, inspection for local |
 | `FetchSmiResults` | remote only | remote only | both | none | suite for remote, inspection for local |

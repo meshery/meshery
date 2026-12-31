@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"slices"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -180,13 +181,16 @@ func setParityInstanceID(t *testing.T) {
 }
 
 // assertForwards makes a remote call and checks that every param in want
-// reached the backend.
-func assertForwards(t *testing.T, feature Feature, want url.Values, call func(p Provider, req *http.Request) (any, error)) {
+// reached the backend, and that pathID, if set, is a segment of the URL path.
+func assertForwards(t *testing.T, feature Feature, pathID string, want url.Values, call func(p Provider, req *http.Request) (any, error)) {
 	t.Helper()
 
-	var query url.Values
+	var (
+		path  string
+		query url.Values
+	)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		query = r.URL.Query()
+		path, query = r.URL.Path, r.URL.Query()
 		_, _ = w.Write([]byte(`{}`))
 	}))
 	defer server.Close()
@@ -195,6 +199,9 @@ func assertForwards(t *testing.T, feature Feature, want url.Values, call func(p 
 	remote.Capabilities = Capabilities{{Feature: feature, Endpoint: "/parity"}}
 	if _, err := call(remote, parityRequest(t)); err != nil {
 		t.Fatalf("remote call: %v", err)
+	}
+	if pathID != "" && !slices.Contains(strings.Split(path, "/"), pathID) {
+		t.Errorf("remote path = %s, want it to carry the ID %s", path, pathID)
 	}
 	for key, values := range want {
 		if got := query[key]; !slices.Equal(got, values) {
@@ -218,6 +225,9 @@ type parityList struct {
 	feature Feature
 	// table holds the listed records, and key is their field in the answer.
 	table, key string
+	// pathID is the owner ID the remote provider must put in the URL path, for
+	// a method that lists the members of an environment or a workspace.
+	pathID string
 	// seed stores one record per name. For a method that lists the members of
 	// an environment or a workspace, it returns that owner's ID.
 	seed func(t *testing.T, s *parityStore, names []string) string
@@ -234,44 +244,44 @@ var (
 // search and order cases on, so only paging is left to check for them.
 var pagedOnly = []parityList{
 	{
-		"GetPerformanceProfiles", PersistPerformanceProfiles, "performance_profiles", "profiles",
-		each(func(t *testing.T, s *parityStore, name string) {
+		method: "GetPerformanceProfiles", feature: PersistPerformanceProfiles, table: "performance_profiles", key: "profiles",
+		seed: each(func(t *testing.T, s *parityStore, name string) {
 			id := mustUUID(t)
 			if err := s.PerformanceProfilesPersister.SavePerformanceProfile(id, &PerformanceProfile{ID: id, Name: name, Owner: parityUserID}); err != nil {
 				t.Fatalf("seed profile: %v", err)
 			}
 		}),
-		func(p Provider, _ *http.Request, _ string, in listInputs) (any, error) {
+		list: func(p Provider, _ *http.Request, _ string, in listInputs) (any, error) {
 			return p.GetPerformanceProfiles("token", in.page, in.size, in.search, in.order)
 		},
 	},
 	{
-		"GetEnvironments", PersistEnvironments, "environments", "environments",
-		each(func(t *testing.T, s *parityStore, name string) { s.environment(t, name, parityOrgID) }),
-		func(p Provider, _ *http.Request, _ string, in listInputs) (any, error) {
+		method: "GetEnvironments", feature: PersistEnvironments, table: "environments", key: "environments",
+		seed: each(func(t *testing.T, s *parityStore, name string) { s.environment(t, name, parityOrgID) }),
+		list: func(p Provider, _ *http.Request, _ string, in listInputs) (any, error) {
 			return p.GetEnvironments("token", in.page, in.size, in.search, in.order, "", "")
 		},
 	},
 	{
-		"GetMesheryPatterns", PersistMesheryPatterns, "meshery_patterns", "patterns",
-		each(func(t *testing.T, s *parityStore, name string) { s.design(t, name, "", time.Now()) }),
-		func(p Provider, _ *http.Request, _ string, in listInputs) (any, error) {
+		method: "GetMesheryPatterns", feature: PersistMesheryPatterns, table: "meshery_patterns", key: "patterns",
+		seed: each(func(t *testing.T, s *parityStore, name string) { s.design(t, name, "", time.Now()) }),
+		list: func(p Provider, _ *http.Request, _ string, in listInputs) (any, error) {
 			return p.GetMesheryPatterns("token", in.page, in.size, in.search, in.order, "", nil, "", nil)
 		},
 	},
 	{
-		"GetMesheryFilters", PersistMesheryFilters, "meshery_filters", "filters",
-		each(func(t *testing.T, s *parityStore, name string) { s.filter(t, name, "") }),
-		func(p Provider, _ *http.Request, _ string, in listInputs) (any, error) {
+		method: "GetMesheryFilters", feature: PersistMesheryFilters, table: "meshery_filters", key: "filters",
+		seed: each(func(t *testing.T, s *parityStore, name string) { s.filter(t, name, "") }),
+		list: func(p Provider, _ *http.Request, _ string, in listInputs) (any, error) {
 			return p.GetMesheryFilters("token", in.page, in.size, in.search, in.order, nil)
 		},
 	},
 	{
-		"GetMesheryApplications", PersistMesheryApplications, "meshery_applications", "applications",
-		each(func(t *testing.T, s *parityStore, name string) {
+		method: "GetMesheryApplications", feature: PersistMesheryApplications, table: "meshery_applications", key: "applications",
+		seed: each(func(t *testing.T, s *parityStore, name string) {
 			s.create(t, &MesheryApplication{ID: uuidPtr(mustUUID(t)), Name: name})
 		}),
-		func(p Provider, _ *http.Request, _ string, in listInputs) (any, error) {
+		list: func(p Provider, _ *http.Request, _ string, in listInputs) (any, error) {
 			return p.GetMesheryApplications("token", in.page, in.size, in.search, in.order, "")
 		},
 	},
@@ -280,105 +290,105 @@ var pagedOnly = []parityList{
 // parityLists are the other list methods both providers implement.
 var parityLists = []parityList{
 	{
-		"GetConnections", PersistConnection, "connections", "connections",
-		each(func(t *testing.T, s *parityStore, name string) { s.connection(t, connections.Connection{Name: name}) }),
-		func(p Provider, req *http.Request, _ string, in listInputs) (any, error) {
+		method: "GetConnections", feature: PersistConnection, table: "connections", key: "connections",
+		seed: each(func(t *testing.T, s *parityStore, name string) { s.connection(t, connections.Connection{Name: name}) }),
+		list: func(p Provider, req *http.Request, _ string, in listInputs) (any, error) {
 			return p.GetConnections(req, "", num(in.page), num(in.size), in.search, in.order, "", nil, nil, nil, "")
 		},
 	},
 	{
-		"GetK8sContexts", PersistConnection, "k8s_contexts", "contexts",
-		each(func(t *testing.T, s *parityStore, name string) { s.k8sContext(t, name, connections.CONNECTED) }),
-		func(p Provider, _ *http.Request, _ string, in listInputs) (any, error) {
+		method: "GetK8sContexts", feature: PersistConnection, table: "k8s_contexts", key: "contexts",
+		seed: each(func(t *testing.T, s *parityStore, name string) { s.k8sContext(t, name, connections.CONNECTED) }),
+		list: func(p Provider, _ *http.Request, _ string, in listInputs) (any, error) {
 			return p.GetK8sContexts("token", in.page, in.size, in.search, in.order, "", false)
 		},
 	},
 	{
-		"GetUserCredentials", PersistCredentials, "credentials", "credentials",
-		each(func(t *testing.T, s *parityStore, name string) {
+		method: "GetUserCredentials", feature: PersistCredentials, table: "credentials", key: "credentials",
+		seed: each(func(t *testing.T, s *parityStore, name string) {
 			if _, err := s.SaveUserCredential("", &Credential{Name: name, UserId: parityUserID}); err != nil {
 				t.Fatalf("seed credential: %v", err)
 			}
 		}),
-		func(p Provider, req *http.Request, _ string, in listInputs) (any, error) {
+		list: func(p Provider, req *http.Request, _ string, in listInputs) (any, error) {
 			return p.GetUserCredentials(req, parityUserID.String(), num(in.page), num(in.size), in.search, in.order)
 		},
 	},
 	{
-		"GetOrganizations", PersistOrganizations, "organizations", "organizations",
-		each(func(t *testing.T, s *parityStore, name string) {
+		method: "GetOrganizations", feature: PersistOrganizations, table: "organizations", key: "organizations",
+		seed: each(func(t *testing.T, s *parityStore, name string) {
 			s.create(t, &organization.Organization{ID: mustUUID(t), Name: name})
 		}),
-		func(p Provider, _ *http.Request, _ string, in listInputs) (any, error) {
+		list: func(p Provider, _ *http.Request, _ string, in listInputs) (any, error) {
 			return p.GetOrganizations("token", in.page, in.size, in.search, in.order, "")
 		},
 	},
 	{
-		"GetWorkspaces", PersistWorkspaces, "workspaces", "workspaces",
-		each(func(t *testing.T, s *parityStore, name string) { s.workspace(t, name, parityOrgID) }),
-		func(p Provider, _ *http.Request, _ string, in listInputs) (any, error) {
+		method: "GetWorkspaces", feature: PersistWorkspaces, table: "workspaces", key: "workspaces",
+		seed: each(func(t *testing.T, s *parityStore, name string) { s.workspace(t, name, parityOrgID) }),
+		list: func(p Provider, _ *http.Request, _ string, in listInputs) (any, error) {
 			return p.GetWorkspaces("token", in.page, in.size, in.search, in.order, "", "")
 		},
 	},
 	{
-		"GetConnectionsOfEnvironment", PersistEnvironments, "connections", "connections",
-		func(t *testing.T, s *parityStore, names []string) string {
+		method: "GetConnectionsOfEnvironment", feature: PersistEnvironments, table: "connections", key: "connections", pathID: parityID,
+		seed: func(t *testing.T, s *parityStore, names []string) string {
 			owner := s.environment(t, "owner", parityOrgID)
 			for _, name := range names {
 				assign(t, s.AddConnectionToEnvironment, owner, s.connection(t, connections.Connection{Name: name}))
 			}
 			return owner
 		},
-		func(p Provider, req *http.Request, owner string, in listInputs) (any, error) {
+		list: func(p Provider, req *http.Request, owner string, in listInputs) (any, error) {
 			return p.GetConnectionsOfEnvironment(req, owner, in.page, in.size, in.search, in.order, "")
 		},
 	},
 	{
-		"GetEnvironmentsOfWorkspace", PersistWorkspaces, "environments", "environments",
-		func(t *testing.T, s *parityStore, names []string) string {
+		method: "GetEnvironmentsOfWorkspace", feature: PersistWorkspaces, table: "environments", key: "environments", pathID: parityID,
+		seed: func(t *testing.T, s *parityStore, names []string) string {
 			owner := s.workspace(t, "owner", parityOrgID)
 			for _, name := range names {
 				assign(t, s.AddEnvironmentToWorkspace, owner, s.environment(t, name, parityOrgID))
 			}
 			return owner
 		},
-		func(p Provider, req *http.Request, owner string, in listInputs) (any, error) {
+		list: func(p Provider, req *http.Request, owner string, in listInputs) (any, error) {
 			return p.GetEnvironmentsOfWorkspace(req, owner, in.page, in.size, in.search, in.order, "")
 		},
 	},
 	{
-		"GetDesignsOfWorkspace", PersistWorkspaces, "meshery_patterns", "designs",
-		func(t *testing.T, s *parityStore, names []string) string {
+		method: "GetDesignsOfWorkspace", feature: PersistWorkspaces, table: "meshery_patterns", key: "designs", pathID: parityID,
+		seed: func(t *testing.T, s *parityStore, names []string) string {
 			owner := s.workspace(t, "owner", parityOrgID)
 			for _, name := range names {
 				assign(t, s.AddDesignToWorkspace, owner, s.design(t, name, "", time.Now()))
 			}
 			return owner
 		},
-		func(p Provider, req *http.Request, owner string, in listInputs) (any, error) {
+		list: func(p Provider, req *http.Request, owner string, in listInputs) (any, error) {
 			return p.GetDesignsOfWorkspace(req, owner, in.page, in.size, in.search, in.order, "", nil)
 		},
 	},
 	{
-		"GetMesheryPatternResources", PersistMesheryPatternResources, "pattern_resources", "resources",
-		each(func(t *testing.T, s *parityStore, name string) {
+		method: "GetMesheryPatternResources", feature: PersistMesheryPatternResources, table: "pattern_resources", key: "resources",
+		seed: each(func(t *testing.T, s *parityStore, name string) {
 			s.create(t, &PatternResource{ID: uuidPtr(mustUUID(t)), Name: name})
 		}),
-		func(p Provider, _ *http.Request, _ string, in listInputs) (any, error) {
+		list: func(p Provider, _ *http.Request, _ string, in listInputs) (any, error) {
 			return p.GetMesheryPatternResources("token", in.page, in.size, in.search, in.order, "", "", "", "")
 		},
 	},
 	{
-		"GetCatalogMesheryPatterns", MesheryPatternsCatalog, "meshery_patterns", "patterns",
-		each(func(t *testing.T, s *parityStore, name string) { s.design(t, name, Published, time.Now()) }),
-		func(p Provider, _ *http.Request, _ string, in listInputs) (any, error) {
+		method: "GetCatalogMesheryPatterns", feature: MesheryPatternsCatalog, table: "meshery_patterns", key: "patterns",
+		seed: each(func(t *testing.T, s *parityStore, name string) { s.design(t, name, Published, time.Now()) }),
+		list: func(p Provider, _ *http.Request, _ string, in listInputs) (any, error) {
 			return p.GetCatalogMesheryPatterns("token", in.page, in.size, in.search, in.order, "", nil, nil, nil, nil, nil, nil, nil)
 		},
 	},
 	{
-		"GetCatalogMesheryFilters", MesheryFiltersCatalog, "meshery_filters", "filters",
-		each(func(t *testing.T, s *parityStore, name string) { s.filter(t, name, Published) }),
-		func(p Provider, _ *http.Request, _ string, in listInputs) (any, error) {
+		method: "GetCatalogMesheryFilters", feature: MesheryFiltersCatalog, table: "meshery_filters", key: "filters",
+		seed: each(func(t *testing.T, s *parityStore, name string) { s.filter(t, name, Published) }),
+		list: func(p Provider, _ *http.Request, _ string, in listInputs) (any, error) {
 			return p.GetCatalogMesheryFilters("token", in.page, in.size, in.search, in.order)
 		},
 	},
@@ -392,13 +402,13 @@ func TestProviderParity_SearchAndOrder(t *testing.T) {
 				s := newParityStore(t)
 				owner := m.seed(t, s, tc.seed)
 				stampUpdatedAt(t, s.db, m.table, tc.seed)
-				page, err := m.list(s.DefaultLocalProvider, nil, owner, listInputs{"0", "10", tc.search, tc.order})
+				page, err := m.list(s.DefaultLocalProvider, nil, owner, listInputs{page: "0", size: "10", search: tc.search, order: tc.order})
 				return namesIn(t, m.key, page, err)
 			})
 		})
 		t.Run(m.method+"/remote", func(t *testing.T) {
 			runRemoteParity(t, m.feature, func(remote *RemoteProvider, tc listParityCase) error {
-				_, err := m.list(remote, parityRequest(t), parityID, listInputs{"0", "10", tc.search, tc.order})
+				_, err := m.list(remote, parityRequest(t), parityID, listInputs{page: "0", size: "10", search: tc.search, order: tc.order})
 				return err
 			})
 		})
@@ -420,7 +430,7 @@ func TestProviderParity_Paging(t *testing.T) {
 			}
 		})
 		t.Run(m.method+"/remote", func(t *testing.T) {
-			assertForwards(t, m.feature, url.Values{"page": {"1"}, "pagesize": {"2"}}, func(p Provider, req *http.Request) (any, error) {
+			assertForwards(t, m.feature, m.pathID, url.Values{"page": {"1"}, "pagesize": {"2"}}, func(p Provider, req *http.Request) (any, error) {
 				return m.list(p, req, parityID, in)
 			})
 		})
@@ -492,109 +502,110 @@ func TestProviderParity_FilterInputs(t *testing.T) {
 		key       string
 		seed      seedFunc
 		list      listFunc
+		pathID    string // as in parityList
 		wantQuery url.Values
 	}{
-		{"GetConnections filter", PersistConnection, "connections", seedConnections,
-			listConnections("type telemetry", nil, nil, nil, ""), url.Values{"filter": {"type telemetry"}}},
-		{"GetConnections status", PersistConnection, "connections", seedConnections,
-			listConnections("", []string{"connected"}, nil, nil, ""), url.Values{"status": {"connected"}}},
-		{"GetConnections kind", PersistConnection, "connections", seedConnections,
-			listConnections("", nil, []string{"grafana"}, nil, ""), url.Values{"kind": {"grafana"}}},
-		{"GetConnections connType", PersistConnection, "connections", seedConnections,
-			listConnections("", nil, nil, []string{"telemetry"}, ""), url.Values{"type": {"telemetry"}}},
-		{"GetConnections name", PersistConnection, "connections", seedConnections,
-			listConnections("", nil, nil, nil, "match"), url.Values{"name": {"match"}}},
-		{"GetMesheryPatternResources name", PersistMesheryPatternResources, "resources", seedResources,
-			listResources("match", "", "", ""), url.Values{"name": {"match"}}},
-		{"GetMesheryPatternResources namespace", PersistMesheryPatternResources, "resources", seedResources,
-			listResources("", "a", "", ""), url.Values{"namespace": {"a"}}},
-		{"GetMesheryPatternResources typ", PersistMesheryPatternResources, "resources", seedResources,
-			listResources("", "", "a", ""), url.Values{"type": {"a"}}},
-		{"GetMesheryPatternResources oamType", PersistMesheryPatternResources, "resources", seedResources,
-			listResources("", "", "", "a"), url.Values{"oamType": {"a"}}},
-		{"GetEnvironments filter", PersistEnvironments, "environments", seedEnvironments,
-			listEnvironments("organization_id "+org, ""), url.Values{"filter": {"organization_id " + org}}},
-		{"GetEnvironments orgID", PersistEnvironments, "environments", seedEnvironments,
-			listEnvironments("", org), url.Values{"orgId": {org}}},
-		{"GetWorkspaces filter", PersistWorkspaces, "workspaces", seedWorkspaces,
-			listWorkspaces("organization_id "+org, ""), url.Values{"filter": {"organization_id " + org}}},
-		{"GetWorkspaces orgID", PersistWorkspaces, "workspaces", seedWorkspaces,
-			listWorkspaces("", org), url.Values{"orgId": {org}}},
-		{"GetK8sContexts withStatus", PersistConnection, "contexts",
-			func(t *testing.T, s *parityStore) string {
+		{name: "GetConnections filter", feature: PersistConnection, key: "connections", seed: seedConnections,
+			list: listConnections("type telemetry", nil, nil, nil, ""), wantQuery: url.Values{"filter": {"type telemetry"}}},
+		{name: "GetConnections status", feature: PersistConnection, key: "connections", seed: seedConnections,
+			list: listConnections("", []string{"connected"}, nil, nil, ""), wantQuery: url.Values{"status": {"connected"}}},
+		{name: "GetConnections kind", feature: PersistConnection, key: "connections", seed: seedConnections,
+			list: listConnections("", nil, []string{"grafana"}, nil, ""), wantQuery: url.Values{"kind": {"grafana"}}},
+		{name: "GetConnections connType", feature: PersistConnection, key: "connections", seed: seedConnections,
+			list: listConnections("", nil, nil, []string{"telemetry"}, ""), wantQuery: url.Values{"type": {"telemetry"}}},
+		{name: "GetConnections name", feature: PersistConnection, key: "connections", seed: seedConnections,
+			list: listConnections("", nil, nil, nil, "match"), wantQuery: url.Values{"name": {"match"}}},
+		{name: "GetMesheryPatternResources name", feature: PersistMesheryPatternResources, key: "resources", seed: seedResources,
+			list: listResources("match", "", "", ""), wantQuery: url.Values{"name": {"match"}}},
+		{name: "GetMesheryPatternResources namespace", feature: PersistMesheryPatternResources, key: "resources", seed: seedResources,
+			list: listResources("", "a", "", ""), wantQuery: url.Values{"namespace": {"a"}}},
+		{name: "GetMesheryPatternResources typ", feature: PersistMesheryPatternResources, key: "resources", seed: seedResources,
+			list: listResources("", "", "a", ""), wantQuery: url.Values{"type": {"a"}}},
+		{name: "GetMesheryPatternResources oamType", feature: PersistMesheryPatternResources, key: "resources", seed: seedResources,
+			list: listResources("", "", "", "a"), wantQuery: url.Values{"oamType": {"a"}}},
+		{name: "GetEnvironments filter", feature: PersistEnvironments, key: "environments", seed: seedEnvironments,
+			list: listEnvironments("organization_id "+org, ""), wantQuery: url.Values{"filter": {"organization_id " + org}}},
+		{name: "GetEnvironments orgID", feature: PersistEnvironments, key: "environments", seed: seedEnvironments,
+			list: listEnvironments("", org), wantQuery: url.Values{"orgId": {org}}},
+		{name: "GetWorkspaces filter", feature: PersistWorkspaces, key: "workspaces", seed: seedWorkspaces,
+			list: listWorkspaces("organization_id "+org, ""), wantQuery: url.Values{"filter": {"organization_id " + org}}},
+		{name: "GetWorkspaces orgID", feature: PersistWorkspaces, key: "workspaces", seed: seedWorkspaces,
+			list: listWorkspaces("", org), wantQuery: url.Values{"orgId": {org}}},
+		{name: "GetK8sContexts withStatus", feature: PersistConnection, key: "contexts",
+			seed: func(t *testing.T, s *parityStore) string {
 				s.k8sContext(t, "match", connections.CONNECTED)
 				s.k8sContext(t, "other", connections.DISCOVERED)
 				return ""
 			},
-			func(p Provider, _ *http.Request, _ string) (any, error) {
+			list: func(p Provider, _ *http.Request, _ string) (any, error) {
 				return p.GetK8sContexts("token", "0", "10", "", "", "connected", false)
-			}, url.Values{"status": {"connected"}}},
-		{"GetMesheryPatterns updatedAfter", PersistMesheryPatterns, "patterns",
-			func(t *testing.T, s *parityStore) string {
+			}, wantQuery: url.Values{"status": {"connected"}}},
+		{name: "GetMesheryPatterns updatedAfter", feature: PersistMesheryPatterns, key: "patterns",
+			seed: func(t *testing.T, s *parityStore) string {
 				s.design(t, "match", "", after)
 				s.design(t, "other", "", before)
 				return ""
 			},
-			func(p Provider, _ *http.Request, _ string) (any, error) {
+			list: func(p Provider, _ *http.Request, _ string) (any, error) {
 				return p.GetMesheryPatterns("token", "0", "10", "", "", cutoff, nil, "", nil)
-			}, url.Values{"updated_after": {cutoff}}},
-		{"GetMesheryPatterns visibility", PersistMesheryPatterns, "patterns",
-			func(t *testing.T, s *parityStore) string {
+			}, wantQuery: url.Values{"updated_after": {cutoff}}},
+		{name: "GetMesheryPatterns visibility", feature: PersistMesheryPatterns, key: "patterns",
+			seed: func(t *testing.T, s *parityStore) string {
 				s.design(t, "match", Published, after)
 				s.design(t, "other", "private", after)
 				return ""
 			},
-			func(p Provider, _ *http.Request, _ string) (any, error) {
+			list: func(p Provider, _ *http.Request, _ string) (any, error) {
 				return p.GetMesheryPatterns("token", "0", "10", "", "", "", []string{Published}, "", nil)
-			}, url.Values{"visibility": {Published}}},
-		{"GetMesheryFilters visibility", PersistMesheryFilters, "filters",
-			func(t *testing.T, s *parityStore) string {
+			}, wantQuery: url.Values{"visibility": {Published}}},
+		{name: "GetMesheryFilters visibility", feature: PersistMesheryFilters, key: "filters",
+			seed: func(t *testing.T, s *parityStore) string {
 				s.filter(t, "match", Published)
 				s.filter(t, "other", "private")
 				return ""
 			},
-			func(p Provider, _ *http.Request, _ string) (any, error) {
+			list: func(p Provider, _ *http.Request, _ string) (any, error) {
 				return p.GetMesheryFilters("token", "0", "10", "", "", []string{Published})
-			}, url.Values{"visibility": {Published}}},
-		{"GetMesheryApplications updatedAfter", PersistMesheryApplications, "applications",
-			func(t *testing.T, s *parityStore) string {
+			}, wantQuery: url.Values{"visibility": {Published}}},
+		{name: "GetMesheryApplications updatedAfter", feature: PersistMesheryApplications, key: "applications",
+			seed: func(t *testing.T, s *parityStore) string {
 				s.create(t, &MesheryApplication{ID: uuidPtr(mustUUID(t)), Name: "match", UpdatedAt: &after})
 				s.create(t, &MesheryApplication{ID: uuidPtr(mustUUID(t)), Name: "other", UpdatedAt: &before})
 				return ""
 			},
-			func(p Provider, _ *http.Request, _ string) (any, error) {
+			list: func(p Provider, _ *http.Request, _ string) (any, error) {
 				return p.GetMesheryApplications("token", "0", "10", "", "", cutoff)
-			}, url.Values{"updated_after": {cutoff}}},
-		{"GetConnectionsOfEnvironment filter", PersistEnvironments, "connections",
-			func(t *testing.T, s *parityStore) string {
+			}, wantQuery: url.Values{"updated_after": {cutoff}}},
+		{name: "GetConnectionsOfEnvironment filter", feature: PersistEnvironments, key: "connections", pathID: parityID,
+			seed: func(t *testing.T, s *parityStore) string {
 				owner := s.environment(t, "owner", parityOrgID)
 				s.connection(t, connections.Connection{Name: "match"})
 				assign(t, s.AddConnectionToEnvironment, owner, s.connection(t, connections.Connection{Name: "other"}))
 				return owner
 			},
-			func(p Provider, req *http.Request, owner string) (any, error) {
+			list: func(p Provider, req *http.Request, owner string) (any, error) {
 				return p.GetConnectionsOfEnvironment(req, owner, "0", "10", "", "", unassigned)
-			}, url.Values{"filter": {unassigned}}},
-		{"GetEnvironmentsOfWorkspace filter", PersistWorkspaces, "environments",
-			func(t *testing.T, s *parityStore) string {
+			}, wantQuery: url.Values{"filter": {unassigned}}},
+		{name: "GetEnvironmentsOfWorkspace filter", feature: PersistWorkspaces, key: "environments", pathID: parityID,
+			seed: func(t *testing.T, s *parityStore) string {
 				owner := s.workspace(t, "owner", parityOrgID)
 				s.environment(t, "match", parityOrgID)
 				assign(t, s.AddEnvironmentToWorkspace, owner, s.environment(t, "other", parityOrgID))
 				return owner
 			},
-			func(p Provider, req *http.Request, owner string) (any, error) {
+			list: func(p Provider, req *http.Request, owner string) (any, error) {
 				return p.GetEnvironmentsOfWorkspace(req, owner, "0", "10", "", "", unassigned)
-			}, url.Values{"filter": {unassigned}}},
-		{"GetDesignsOfWorkspace filter", PersistWorkspaces, "designs",
-			func(t *testing.T, s *parityStore) string {
+			}, wantQuery: url.Values{"filter": {unassigned}}},
+		{name: "GetDesignsOfWorkspace filter", feature: PersistWorkspaces, key: "designs", pathID: parityID,
+			seed: func(t *testing.T, s *parityStore) string {
 				owner := s.workspace(t, "owner", parityOrgID)
 				s.design(t, "match", "", after)
 				assign(t, s.AddDesignToWorkspace, owner, s.design(t, "other", "", after))
 				return owner
 			},
-			func(p Provider, req *http.Request, owner string) (any, error) {
+			list: func(p Provider, req *http.Request, owner string) (any, error) {
 				return p.GetDesignsOfWorkspace(req, owner, "0", "10", "", "", unassigned, nil)
-			}, url.Values{"filter": {unassigned}}},
+			}, wantQuery: url.Values{"filter": {unassigned}}},
 	} {
 		t.Run(tc.name+"/local", func(t *testing.T) {
 			s := newParityStore(t)
@@ -604,7 +615,7 @@ func TestProviderParity_FilterInputs(t *testing.T) {
 			}
 		})
 		t.Run(tc.name+"/remote", func(t *testing.T) {
-			assertForwards(t, tc.feature, tc.wantQuery, func(p Provider, req *http.Request) (any, error) {
+			assertForwards(t, tc.feature, tc.pathID, tc.wantQuery, func(p Provider, req *http.Request) (any, error) {
 				return tc.list(p, req, parityID)
 			})
 		})
@@ -620,23 +631,24 @@ func TestProviderParity_ResultsRemote(t *testing.T) {
 	for _, tc := range []struct {
 		method  string
 		feature Feature
+		pathID  string // the ID that must be in the URL path, if any
 		want    url.Values
 		list    func(p Provider, req *http.Request) (any, error)
 	}{
-		{"FetchResults", PersistPerformanceProfiles, want, func(p Provider, _ *http.Request) (any, error) {
+		{method: "FetchResults", feature: PersistPerformanceProfiles, pathID: parityID, want: want, list: func(p Provider, _ *http.Request) (any, error) {
 			return p.FetchResults("token", "1", "2", "bet", "name asc", parityID)
 		}},
-		{"FetchAllResults", PersistResults, inRange, func(p Provider, _ *http.Request) (any, error) {
+		{method: "FetchAllResults", feature: PersistResults, want: inRange, list: func(p Provider, _ *http.Request) (any, error) {
 			return p.FetchAllResults("token", "1", "2", "bet", "name asc", "2021-01-01", "2022-01-01")
 		}},
-		{"FetchSmiResults", PersistSMIResults, want, func(p Provider, req *http.Request) (any, error) {
+		{method: "FetchSmiResults", feature: PersistSMIResults, want: want, list: func(p Provider, req *http.Request) (any, error) {
 			return p.FetchSmiResults(req, "1", "2", "bet", "name asc")
 		}},
-		{"SMPTestConfigFetch", PersistSMPTestProfile, want, func(p Provider, req *http.Request) (any, error) {
+		{method: "SMPTestConfigFetch", feature: PersistSMPTestProfile, want: want, list: func(p Provider, req *http.Request) (any, error) {
 			return p.SMPTestConfigFetch(req, "1", "2", "bet", "name asc")
 		}},
 	} {
-		t.Run(tc.method, func(t *testing.T) { assertForwards(t, tc.feature, tc.want, tc.list) })
+		t.Run(tc.method, func(t *testing.T) { assertForwards(t, tc.feature, tc.pathID, tc.want, tc.list) })
 	}
 }
 
