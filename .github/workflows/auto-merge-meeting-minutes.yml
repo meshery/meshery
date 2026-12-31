@@ -24,6 +24,7 @@ jobs:
   auto-merge-meeting-minutes:
     name: Validate and Auto-Merge Meeting Minutes
     runs-on: ubuntu-24.04
+    timeout-minutes: 15
     # Only run in the main repository, not forks
     if: github.repository == 'meshery/meshery'
     
