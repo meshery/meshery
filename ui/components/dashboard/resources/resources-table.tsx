@@ -42,6 +42,9 @@ export const ACTION_TYPES = {
   },
 };
 
+// `name` alone is not unique: several columns can read the same field.
+const columnKey = (col: { name: string; label: string }) => `${col.name}:${col.label}`;
+
 type ResourcesTableProps = {
   updateProgress?: (value: { showProgress: boolean }) => void;
   k8sConfig: unknown;
@@ -235,8 +238,6 @@ const ResourcesTableInner = (props: ResourcesTableProps) => {
     updateProgress,
   ]);
 
-  // `name` alone is not unique: several columns can read the same field.
-  const columnKey = (col) => `${col.name}:${col.label}`;
   const showCols = updateVisibleColumns(tableConfig.colViews, width);
   const defaultVisibility = Object.fromEntries(
     tableConfig.columns.map((col) => [columnKey(col), showCols[col.name] ?? true]),
@@ -390,6 +391,8 @@ const ResourcesTableInner = (props: ResourcesTableProps) => {
                 options={options}
                 tableCols={tableCols}
                 // It looks visibility up by `name`; tableCols already carries it per column.
+                // Its date formatting for names like `createdAt` doesn't reach tableCols either.
+                // See https://github.com/layer5io/sistent/issues/1968
                 columnVisibility={undefined}
               />
             </>
