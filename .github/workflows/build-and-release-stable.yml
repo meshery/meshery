@@ -116,6 +116,7 @@ jobs:
   deploy-delay:
     name: Playground Deploy Delay
     runs-on: ubuntu-24.04
+    # The step below sleeps for 780 seconds (13 minutes). Raise this limit if that delay grows.
     timeout-minutes: 40
     needs:
       - build
