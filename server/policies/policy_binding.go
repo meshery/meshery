@@ -426,10 +426,7 @@ func identifyBindingRelationships(relDef *relationship.RelationshipDefinition, d
 						if !selectorMatchesBindingKind(toSel, ss.Allow.From, bindingDecl.Component.Kind) {
 							continue
 						}
-						if bindingPairNamespaceScoped(relDef, toSel) && bindingPairInDifferentNamespaces(bindingDecl, toDecl, design) {
-							continue
-						}
-						if !isValidBinding(bindingDecl, toDecl, toSel, design, maps) {
+						if bindingPairMismatch(relDef, toSel, bindingDecl, toDecl, design, maps) != noMismatch {
 							continue
 						}
 						validToDecls[bindingDecl.ID] = append(validToDecls[bindingDecl.ID], toMatch{decl: toDecl, sel: toSel})
@@ -455,10 +452,7 @@ func identifyBindingRelationships(relDef *relationship.RelationshipDefinition, d
 						if !selectorMatchesBindingKind(fromSel, ss.Allow.To, bindingDecl.Component.Kind) {
 							continue
 						}
-						if bindingPairNamespaceScoped(relDef, fromSel) && bindingPairInDifferentNamespaces(fromDecl, bindingDecl, design) {
-							continue
-						}
-						if !isValidBinding(fromDecl, bindingDecl, fromSel, design, maps) {
+						if bindingPairMismatch(relDef, fromSel, fromDecl, bindingDecl, design, maps) != noMismatch {
 							continue
 						}
 
@@ -516,6 +510,25 @@ func identifyBindingRelationships(relDef *relationship.RelationshipDefinition, d
 		}
 	}
 	return identified
+}
+
+// bindingPairMismatch returns the first check that rejects one side of a
+// binding. comp1 and comp2 are the side's component and the binding, in from,
+// binding, to order.
+func bindingPairMismatch(
+	relDef *relationship.RelationshipDefinition,
+	sel relationship.SelectorItem,
+	comp1, comp2 *component.ComponentDefinition,
+	design *pattern.PatternFile,
+	maps componentMapCache,
+) mismatch {
+	if bindingPairNamespaceScoped(relDef, sel) && bindingPairInDifferentNamespaces(comp1, comp2, design) {
+		return namespaceMismatch
+	}
+	if !isValidBinding(comp1, comp2, sel, design, maps) {
+		return valueMismatch
+	}
+	return noMismatch
 }
 
 // collectBindingKindsTyped extracts binding component kinds from both sides of a selector.
