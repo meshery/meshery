@@ -27,6 +27,15 @@ You can import any of these formats:
 
 Meshery Server identifies the format from the file itself. It converts Helm charts, Docker Compose files, and Kustomize packages to a Kubernetes manifest, matches each resource's `apiVersion` and `kind` to a component in the registry, builds a design from the matched components, and saves the design. Importing does not deploy anything. Deploy the design afterward from Meshery UI or with `mesheryctl design deploy`.
 
+## Import a Kubernetes manifest from Kanvas
+
+If you already have a Kubernetes manifest, you can open it directly on a blank canvas in the [Meshery Playground]({{< ref "installation/playground.md" >}}).
+
+1. Open **Kanvas** and select **Drop file or browse...** on the blank canvas.
+2. Enter a **Design File Name** and select **File Upload** under **Upload Method**.
+3. Choose your local YAML file and click **Import**.
+4. Check the design name and the components on the canvas. For example, a YAML file containing a Deployment and a Service separated by `---` should show both resources.
+
 ## Import a design
 
 {{< tabs id="import-design-tabs" >}}
@@ -46,8 +55,8 @@ mesheryctl | fa fa-terminal
 mesheryctl design import -f <path-or-URL> [-n <design-name>]
 ```
 
-- `-f` is a local path or a direct URL to the file.
-- `-n` names the design. Without it, `mesheryctl` uses the file name.
+- `-f` is a local path or a direct `http`/`https` URL (case-insensitive) with a host name. Paths without `://` and Windows drive paths are treated as local files.
+- `-n` names the design (leading and trailing whitespace is trimmed, and blank values are rejected when passed). Without it, `mesheryctl` uses the file name, which must be present in a URL's path.
 - `-s` / `--source-type` is deprecated and ignored because Meshery Server detects the format automatically.
 
 URL import restrictions and limits are documented in
@@ -60,7 +69,36 @@ mesheryctl design import -f ./app-deployment.yaml -n my-app
 ```
 
 `mesheryctl` prints the new design's name and an ID shortened to eight characters.
-Run `mesheryctl design list` to find the full design ID.
+To inspect the imported design by name, save the API response as JSON:
+
+```bash
+mesheryctl design view my-app -o json > my-app.json
+```
+
+The `patternFile` field in `my-app.json` holds the design as a YAML string.
+
+[`mesheryctl design view`]({{< ref "reference/mesheryctl/design/view.md" >}})
+checks ID prefixes before names. You can use the eight-character prefix from
+the import if it uniquely identifies the design. If the name is a UUID,
+matches an ID prefix, or belongs to several designs, run `mesheryctl design list`
+to find the full design ID.
+
+To skip the list lookup, replace `my-app` with the full UUID or `--id <uuid>`.
+Both forms accept UUIDs with or without hyphens and reject an all-zero UUID
+before sending a request. A full UUID always selects by ID. If the server
+returns 404, the command reports the error without searching by name.
+You cannot combine `--id` with a positional argument or `--all`.
+
+The counts go to standard error, so they stay in the terminal and out of the
+JSON file. For a single Deployment with no relationships, the terminal shows:
+
+```text
+Components: 1, Relationships: 0
+```
+
+If the saved design omits both `components` and `relationships`, the command
+prints no summary. If it omits just one, that count reads `not provided`.
+
 {{< /tabs >}}
 
 ### Disabled resources in a Helm chart
@@ -94,7 +132,9 @@ as well. Deleting shop will take the worker down with it.
 the design again?**
 
 No. Did the import end with a warning that some disabled resources
-may be missing? Open the notification to see why. You can also look
+may be missing? Open the notification to see why. `mesheryctl design
+import`, `design apply -f` and `design deploy -f` print the same
+warning. You can also look
 for `metadata.helmDiscoveryIncomplete` in the design.
 Did you get `true` there? See how far you get with `helm template`
 and the same settings in the values file. Say you can turn on
@@ -257,9 +297,11 @@ mesheryctl design export <design-name-or-ID> [--type <type>] [-o <directory>]
 
 - `--type` is one of:
     - `current` (default): the design as Meshery stores it now.
-    - `original`: the file you originally imported, such as a Helm chart, a manifest, or an OCI image archive.
+    - `original`: the file you originally imported, such as a Helm chart, a manifest, or an OCI image archive. A design you created in Meshery has no imported file, so you get the Meshery design YAML instead.
     - `oci`: the design as an OCI image.
 - `-o` is the directory to save the file in. The default is the current directory.
+
+If your design name matches multiple results, `mesheryctl` prompts you to choose a design. The **Owner** column shows the owner's name when available and `N/A` when the name is missing or the owner profile lookup fails.
 
 For `--type original`, `mesheryctl` saves the original OCI archive bytes as a `.tar` file when Meshery Server responds with `application/tar` or `application/x-tar`. Both `--type original` and `--type oci` use numbered `.tar` filenames such as `my-app_ef1234567890(1).tar` when a name is already taken. Long design names may be shortened in the filename so you can reimport the archive directly.
 

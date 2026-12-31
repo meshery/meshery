@@ -33,13 +33,13 @@ import (
 )
 
 var designUndeployCmd = &cobra.Command{
-	Use:   "undeploy [design-id]",
+	Use:   "undeploy [design-id | design-name]",
 	Short: "Undeploy design",
-	Long: `Undeploy design will trigger undeploy of design by ID or from a file or URL.
+	Long: `Undeploy design will trigger undeploy by full ID, exact design name, or a unique ID prefix, or from a file or URL. Full IDs are matched case-insensitively and take precedence over names; exact names take precedence over ID prefixes. Name prefixes are not accepted, and duplicate exact names are rejected.
 	Find more information at: https://docs.meshery.io/reference/mesheryctl/design/undeploy`,
 	Example: `
-// Undeploy design by providing its ID (or unique ID prefix)
-mesheryctl design undeploy [design-id]
+// Undeploy design by its ID, exact name, or unique ID prefix
+mesheryctl design undeploy [design-id | design-name]
 
 // Undeploy design by providing file path or URL
 mesheryctl design undeploy -f [file | URL]
@@ -83,7 +83,7 @@ mesheryctl design undeploy -f [file | URL]
 			if designArg == "" {
 				return ErrDesignNotFound(designArg)
 			}
-			design, isID, err := utils.ValidId(mctlCfg.GetBaseMesheryURL(), designArg, "pattern")
+			design, isID, err := resolveDesignTarget(mctlCfg.GetBaseMesheryURL(), args[0])
 			if err != nil {
 				if errors.GetCode(err) == utils.ErrNotFoundCode {
 					return ErrDesignNotFound(designArg)

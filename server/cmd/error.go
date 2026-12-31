@@ -20,8 +20,8 @@ const (
 	ErrInitializingRegistryManagerCode            = "meshery-server-1012"
 	ErrInitializingKeysRegistrationCode           = "meshery-server-1013"
 	ErrStartingMetricsServerCode                  = "meshery-server-1530"
-	ErrInvalidGuestModeConfigCode                 = "meshery-server-1545"
-	ErrGuestModeWithLocalProviderCode             = "meshery-server-1544"
+	ErrInvalidGuestModeConfigCode                 = "meshery-server-1554"
+	ErrGuestModeWithLocalProviderCode             = "meshery-server-1553"
 )
 
 func ErrStartingMetricsServer(err error) error {

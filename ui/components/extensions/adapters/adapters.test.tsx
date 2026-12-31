@@ -41,8 +41,10 @@ vi.mock('@/graphql/mutations/AdapterStatusMutation', () => ({
   default: (...args: any[]) => changeAdapterStateMock(...args),
 }));
 
+const notificationState = { notify: notifyMock };
+
 vi.mock('../../../utils/hooks/useNotification', () => ({
-  useNotification: () => ({ notify: notifyMock }),
+  useNotification: () => ({ notify: notificationState.notify }),
 }));
 
 vi.mock('../../../lib/event-types', () => ({
@@ -64,6 +66,7 @@ describe('Adapters component', () => {
     fetchSystemSyncMock.mockReset();
     unwrapMock.mockReset();
     notifyMock.mockReset();
+    notificationState.notify = notifyMock;
     changeAdapterStateMock.mockReset();
     updateProgressMock.mockReset();
 
@@ -271,5 +274,19 @@ describe('Adapters component', () => {
     });
     expect(istioSwitch).not.toBeDisabled();
     expect(istioSwitch).toBeChecked();
+  });
+
+  it('syncs adapters only once on mount across rerenders', async () => {
+    let rerender!: (ui: React.ReactElement) => void;
+    await act(async () => {
+      ({ rerender } = render(<Adapters />));
+    });
+    expect(fetchSystemSyncMock).toHaveBeenCalledTimes(1);
+
+    notificationState.notify = vi.fn();
+    await act(async () => {
+      rerender(<Adapters />);
+    });
+    expect(fetchSystemSyncMock).toHaveBeenCalledTimes(1);
   });
 });

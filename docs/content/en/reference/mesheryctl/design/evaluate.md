@@ -16,7 +16,8 @@ Evaluate a design
 
 Evaluate a design by running relationship evaluation policies.
 The evaluated design is saved to the specified output file while an overview
-of evaluation actions is printed to the terminal.
+of evaluation actions is printed to the terminal. Use --explain to also print
+why relationships were removed or not matched.
 <pre class='codeblock-pre'>
 <div class='codeblock'>
 <div class='clipboardjs'>
@@ -58,10 +59,21 @@ mesheryctl design evaluate -f design.yaml --output-format json -o evaluated-desi
 </div>
 </pre> 
 
+Show why relationships were removed or not matched
+<pre class='codeblock-pre'>
+<div class='codeblock'>
+<div class='clipboardjs'>
+mesheryctl design evaluate -f design.yaml -o evaluated-design.yaml --explain
+
+</div>
+</div>
+</pre> 
+
 ## Options
 
 <pre class='codeblock-pre'>
 <div class='codeblock'>
+      --explain                Print why relationships were removed or not matched
   -f, --file string            Path to design file
   -h, --help                   help for evaluate
   -o, --output string          Path to save the evaluated design

@@ -77,7 +77,12 @@ See <a href='{{< ref "project/contributing/meshery-windows/index.md" >}}'>Settin
 
 ### Required Node Version
 
-Node 22 LTS
+Meshery UI and Provider UI require Node.js `^22.13.0 || >=24`: 22.13.0 or later within 22.x, or 24 or later.
+
+From the repository root, you can check your Node.js version before running `make ui-setup` (which also runs this check):
+
+{{< code code=`node --version
+make dep-check-node` >}}
 
 ### Linting-UI
 
@@ -229,7 +234,7 @@ meshery
 
 Images and icons used in Meshery UI need to be sourced from the [public directory of images](https://github.com/meshery/meshery/tree/master/ui/public/static/img). The files written inside this directory should only end with the extensions like `.svg`, `.png`, `.jpg` or `.jpeg`. Always use vector-based graphics (`.svg`), unless your have extenuating circumstances.
 
-##### Conventions for SVG files
+#### Conventions for SVG files
 
 1. SVGs should be optimized and compressed.
    1. Use an online, SVG optimizer, like https://www.svgviewer.dev, to compress the file(s) to smaller size.

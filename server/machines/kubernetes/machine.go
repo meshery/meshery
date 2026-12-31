@@ -3,6 +3,7 @@ package kubernetes
 import (
 	"context"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/meshery/schemas/models/core"
@@ -10,6 +11,7 @@ import (
 	"github.com/gofrs/uuid"
 	"github.com/meshery/meshery/server/machines"
 	"github.com/meshery/meshery/server/models"
+	"github.com/meshery/meshery/server/models/connections"
 	"github.com/meshery/meshkit/logger"
 	"github.com/meshery/meshkit/models/events"
 	meshmodel "github.com/meshery/meshkit/models/meshmodel/registry"
@@ -47,6 +49,7 @@ func Registered() machines.State {
 func Connected() machines.State {
 	return machines.State{
 		Events: machines.Events{
+			machines.Connect:    machines.CONNECTED,
 			machines.Disconnect: machines.DISCONNECTED,
 			machines.Delete:     machines.DELETED,
 			machines.NotFound:   machines.NOTFOUND,
@@ -79,8 +82,11 @@ func Disconnected() machines.State {
 func NotFound() machines.State {
 	return machines.State{
 		Events: machines.Events{
-			machines.Discovery: machines.DISCOVERED,
-			machines.Delete:    machines.DELETED,
+			machines.Discovery:  machines.DISCOVERED,
+			machines.Connect:    machines.CONNECTED,
+			machines.Disconnect: machines.DISCONNECTED,
+			machines.Ignore:     machines.IGNORED,
+			machines.Delete:     machines.DELETED,
 		},
 		Action: &NotFoundAction{},
 	}
@@ -126,15 +132,19 @@ type MachineCtx struct {
 	// and controllerLock -> MesheryControllersHelper.lifecycleMu.
 	controllerLock   sync.Mutex
 	lifecycleLock    sync.Mutex
+	probeCommitLock  sync.Mutex
 	setupInProgress  bool
 	setupBumpedEpoch bool
 	retryPending     bool
 	disconnected     bool
+	probeSetupStatus connections.ConnectionStatus
 	// lifecycleEpoch increments when a new lifecycle context begins after
 	// disconnect/init so a queued detachFromClusterAsyncForEpoch skips teardown
 	// if a newer connected epoch has already started.
 	lifecycleEpoch      uint64
 	sessionEpoch        uint64
+	explicitConnectGen  uint64
+	probeCommitGen      atomic.Uint64
 	lifecycleCtx        context.Context
 	lifecycleCancel     context.CancelFunc
 	detachFromClusterFn func(context.Context, models.K8sContext)
@@ -155,6 +165,26 @@ type MachineCtx struct {
 	controllersConfigGeneration    uint64
 	controllersConfigRetryInterval time.Duration // tests shorten it, zero means the default
 	controllersConfigRetryLimit    time.Duration // tests shorten it, zero means the default
+}
+
+// Clientset returns the Kubernetes client associated with this machine context, or nil if unset.
+func (m *MachineCtx) Clientset() *kubernetes.Client {
+	if m == nil {
+		return nil
+	}
+	m.setupLock.Lock()
+	defer m.setupLock.Unlock()
+	return m.clientset
+}
+
+// SetClientset sets the Kubernetes client on this machine context.
+func (m *MachineCtx) SetClientset(c *kubernetes.Client) {
+	if m == nil {
+		return
+	}
+	m.setupLock.Lock()
+	defer m.setupLock.Unlock()
+	m.clientset = c
 }
 
 // resetLifecycleLocked initializes a fresh cancellable lifecycle context under setupLock.
@@ -254,6 +284,9 @@ func (m *MachineCtx) IsDisconnected() bool {
 func (m *MachineCtx) setDisconnectedLocked(disconnected bool) {
 	m.disconnected = disconnected
 	if disconnected {
+		m.lifecycleEpoch++
+		m.probeCommitGen.Add(1)
+		m.probeSetupStatus = ""
 		m.retryPending = false
 		m.setupBumpedEpoch = false
 		if m.lifecycleCancel != nil {
@@ -269,11 +302,15 @@ func (m *MachineCtx) setDisconnectedLocked(disconnected bool) {
 	if m.lifecycleCtx == nil || m.lifecycleCtx.Err() != nil {
 		m.lifecycleEpoch++
 		m.sessionEpoch++
+		m.probeCommitGen.Add(1)
 		m.resetLifecycleLocked()
 	}
 }
 
 func (m *MachineCtx) disconnectForDetach() (models.K8sContext, uint64) {
+	m.probeCommitLock.Lock()
+	defer m.probeCommitLock.Unlock()
+
 	m.lifecycleLock.Lock()
 	defer m.lifecycleLock.Unlock()
 
@@ -288,6 +325,9 @@ func (m *MachineCtx) disconnectForDetach() (models.K8sContext, uint64) {
 // SetDisconnected updates the connection lifecycle state while serializing
 // against cache flushes. Always acquire lifecycleLock before setupLock.
 func (m *MachineCtx) SetDisconnected(disconnected bool) {
+	m.probeCommitLock.Lock()
+	defer m.probeCommitLock.Unlock()
+
 	m.lifecycleLock.Lock()
 	defer m.lifecycleLock.Unlock()
 

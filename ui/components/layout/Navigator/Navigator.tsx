@@ -76,10 +76,32 @@ import { useRouter } from 'next/router';
 import { setAdapter } from '@/store/slices/adapter';
 import { getNavigatorComponents } from './navigatorComponents';
 import MinimizedConsoles from '@/components/console/MinimizedConsoles';
+import { FALLBACK_MESHERY_IMAGE_PATH } from '@/constants/common';
 
 const externalLinkIconStyle = { width: '17.76px', fontSize: '1.11rem' };
 
 const activeIconFilter = 'invert(50%) sepia(30%) saturate(1000%) hue-rotate(120deg)';
+
+const ExtensionPointIcon = ({ icon, name, isActive }) => {
+  const [failedSrc, setFailedSrc] = useState(null);
+  const resolvedSrc = !icon || failedSrc === icon ? FALLBACK_MESHERY_IMAGE_PATH : icon;
+
+  return (
+    <img
+      src={resolvedSrc}
+      alt={`${name} icon`}
+      style={{
+        width: '20px',
+        filter: isActive ? activeIconFilter : '',
+      }}
+      onError={() => {
+        if (resolvedSrc !== FALLBACK_MESHERY_IMAGE_PATH) {
+          setFailedSrc(icon);
+        }
+      }}
+    />
+  );
+};
 
 const defaultVersionDetail = {
   build: '',
@@ -524,14 +546,7 @@ const NavigatorContent = () => {
             disableHoverListener={!drawerCollapsed}
           >
             <MainListIcon>
-              <img
-                src={icon}
-                alt={`${name} icon`}
-                style={{
-                  width: '20px',
-                  filter: currentPath === href ? activeIconFilter : '',
-                }}
-              />
+              <ExtensionPointIcon icon={icon} name={name} isActive={currentPath === href} />
             </MainListIcon>
           </CustomTooltip>
           <SideBarText drawerCollapsed={drawerCollapsed}>{name}</SideBarText>

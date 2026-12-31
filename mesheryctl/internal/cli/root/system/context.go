@@ -19,7 +19,6 @@ import (
 
 var (
 	configuration      *config.MesheryCtlConfig
-	tempCntxt          = "local"
 	tokenNameLocation  = map[string]string{} //maps each token name to its specified location
 	writeContextConfig = viper.WriteConfig
 )
@@ -60,6 +59,10 @@ var createContextCmd = &cobra.Command{
 	Use:   "create context-name",
 	Short: "Create a new context (a named Meshery deployment)",
 	Long: `Add a new context to Meshery config.yaml file.
+New contexts use the default token name. If that token is not listed under
+tokens in your meshconfig, the context is still created and mesheryctl
+prints a warning. Assign an existing token with:
+mesheryctl system token set [token-name] --context [context-name]
 Find more information at: https://docs.meshery.io/reference/mesheryctl/system/context/create`,
 	Example: `
 // Create new context
@@ -75,6 +78,9 @@ mesheryctl system context create [context-name] --components [meshery-nsm] --pla
 	Args: func(_ *cobra.Command, args []string) error {
 		if len(args) != 1 {
 			return utils.ErrInvalidArgument(fmt.Errorf("%s\n%s", errArgMsg, contextCreateUsageMsg))
+		}
+		if strings.TrimSpace(args[0]) == "" {
+			return utils.ErrInvalidArgument(fmt.Errorf("context name cannot be blank\n%s", contextCreateUsageMsg))
 		}
 
 		return nil
@@ -116,6 +122,14 @@ mesheryctl system context create [context-name] --components [meshery-nsm] --pla
 		}
 
 		utils.Log.Infof("Added `%s` context", contextName)
+
+		mctlCfg, err := config.GetMesheryCtl(viper.GetViper())
+		if err != nil {
+			return err
+		}
+		if _, err := mctlCfg.GetTokenForContext(contextName); err != nil {
+			utils.Log.Warnf("Token %q of context %q is not listed under tokens. Assign an existing one with: mesheryctl system token set <token-name> --context %s", tempCntxt.Token, contextName, contextName)
+		}
 		return nil
 	},
 }
@@ -166,6 +180,9 @@ mesheryctl system context delete [context name]
 			if newContext == contextName {
 				return ErrSetCurrentContext(fmt.Errorf("choose a new context other than the context being deleted"))
 			}
+		}
+		if newContext != "" && viper.GetString("current-context") != contextName {
+			utils.Log.Warnf("--set %s was ignored: it only applies when deleting the current context", newContext)
 		}
 		if viper.GetString("current-context") == contextName {
 			var res bool
@@ -395,13 +412,18 @@ mesheryctl system context view --all
 			)
 		}
 
+		title := "Context"
+		if contextViewFlags.Context == viper.GetString("current-context") {
+			title = "Current Context"
+		}
+
 		if contextData.Token == "" {
 			utils.Log.Warnf("[Warning]: Token not specified/empty for context \"%s\"", contextViewFlags.Context)
-			utils.Log.Infof("\nCurrent Context: %s\n", contextViewFlags.Context)
+			utils.Log.Infof("\n%s: %s\n", title, contextViewFlags.Context)
 			utils.Log.Info(getYAML(contextData))
 		} else {
 			temp, ok := getContextWithTokenLocation(&contextData)
-			utils.Log.Infof("\nCurrent Context: %s\n", contextViewFlags.Context)
+			utils.Log.Infof("\n%s: %s\n", title, contextViewFlags.Context)
 			if !ok {
 				utils.Log.Warnf("[Warning]: Token \"%s\" could not be found! for context \"%s\"", temp.Token, contextViewFlags.Context)
 			}
@@ -520,9 +542,9 @@ func init() {
 	createContextCmd.Flags().StringVarP(&contextCreateFlags.Platform, "platform", "p", "", "Platform to deploy Meshery (docker or kubernetes)")
 	createContextCmd.Flags().StringVar(&contextCreateFlags.Provider, "provider", "", "Provider to use with the Meshery server (run 'mesheryctl system provider list' to see options)")
 	deleteContextCmd.Flags().StringVarP(&contextDeleteFlags.Set, "set", "s", "", "New context to deploy Meshery")
+	// view intentionally defines its own --context flag to select the context to inspect; the inherited flag switches the active context.
 	viewContextCmd.Flags().StringVarP(&contextViewFlags.Context, "context", "c", "", "Show config for the context")
 	viewContextCmd.Flags().BoolVar(&contextViewFlags.All, "all", false, "Show configs for all of the context")
-	ContextCmd.PersistentFlags().StringVarP(&tempCntxt, "context", "c", "", "(optional) temporarily change the current context.")
 	ContextCmd.AddCommand(availableSubcommands...)
 }
 

@@ -43,6 +43,7 @@ type evaluateDesignFlag struct {
 	File         string `json:"file"          validate:"omitempty,filepath"`
 	OutputFile   string `json:"output"        validate:"required"`
 	OutputFormat string `json:"output-format" validate:"required,oneof=json yaml"`
+	Explain      bool   `json:"explain"       validate:"boolean"`
 }
 
 var evaluateFlags = &evaluateDesignFlag{}
@@ -52,7 +53,8 @@ var evaluateCmd = &cobra.Command{
 	Short: "Evaluate a design",
 	Long: `Evaluate a design by running relationship evaluation policies.
 The evaluated design is saved to the specified output file while an overview
-of evaluation actions is printed to the terminal.`,
+of evaluation actions is printed to the terminal. Use --explain to also print
+why relationships were removed or not matched.`,
 	Example: `
 // Evaluate a design from a file and save the result
 mesheryctl design evaluate -f design.yaml -o evaluated-design.yaml
@@ -62,6 +64,9 @@ mesheryctl design evaluate 12345678-abcd-efgh-ijkl-123456789012 -o result.yaml
 
 // Evaluate and save as JSON
 mesheryctl design evaluate -f design.yaml --output-format json -o evaluated-design.json
+
+// Show why relationships were removed or not matched
+mesheryctl design evaluate -f design.yaml -o evaluated-design.yaml --explain
 	`,
 	Args: cobra.MaximumNArgs(1),
 	PreRunE: func(cmd *cobra.Command, args []string) error {
@@ -104,7 +109,7 @@ mesheryctl design evaluate -f design.yaml --output-format json -o evaluated-desi
 			}
 		}
 
-		evalResponse, err := sendEvaluationRequest(designPayload)
+		evalResponse, err := sendEvaluationRequest(designPayload, evaluateFlags.Explain)
 		if err != nil {
 			return err
 		}
@@ -114,6 +119,9 @@ mesheryctl design evaluate -f design.yaml --output-format json -o evaluated-desi
 		}
 
 		printActionsOverview(evalResponse)
+		if evaluateFlags.Explain {
+			printRelationshipReasons(evalResponse.Trace.PolicyActions)
+		}
 
 		return nil
 	},
@@ -123,6 +131,9 @@ func readDesignFromFile(filePath string) (pattern.PatternFile, error) {
 	content, err := os.ReadFile(filePath)
 	if err != nil {
 		return pattern.PatternFile{}, utils.ErrFileRead(err)
+	}
+	if err := ensureDesignContent(content); err != nil {
+		return pattern.PatternFile{}, err
 	}
 
 	pf, err := core.NewPatternFile(content)
@@ -142,9 +153,12 @@ func readDesignFromFile(filePath string) (pattern.PatternFile, error) {
 	return *bridged, nil
 }
 
-func sendEvaluationRequest(designPayload pattern.PatternFile) (*pattern.EvaluationResponse, error) {
+func sendEvaluationRequest(designPayload pattern.PatternFile, explain bool) (*pattern.EvaluationResponse, error) {
 	evalReq := pattern.EvaluationRequest{
 		Design: designPayload,
+	}
+	if explain {
+		evalReq.Options = &pattern.Options{EnableTrace: &explain}
 	}
 
 	payloadBytes, err := json.Marshal(evalReq)
@@ -232,6 +246,7 @@ func printActionsOverview(evalResponse *pattern.EvaluationResponse) {
 		{"delete_component", "Components Removed"},
 		{"update_component", "Components Updated"},
 		{"update_component_configuration", "Component Configurations Updated"},
+		{"remove_component_configuration", "Component Configurations Removed"},
 		{"add_relationship", "Relationships Added"},
 		{"delete_relationship", "Relationships Removed"},
 		{"update_relationship", "Relationships Updated"},
@@ -251,6 +266,7 @@ func printActionsOverview(evalResponse *pattern.EvaluationResponse) {
 		"delete_component":               true,
 		"update_component":               true,
 		"update_component_configuration": true,
+		"remove_component_configuration": true,
 		"add_relationship":               true,
 		"delete_relationship":            true,
 		"update_relationship":            true,
@@ -260,6 +276,21 @@ func printActionsOverview(evalResponse *pattern.EvaluationResponse) {
 			printActionGroup(op, op, actions)
 		}
 	}
+}
+
+// printRelationshipReasons prints why relationships were removed or not
+// matched, one line each, as worded by the server.
+func printRelationshipReasons(reasons []string) {
+	if len(reasons) == 0 {
+		utils.Log.Info("The server reported no removed or unmatched relationships.")
+		return
+	}
+	fmt.Printf("Relationship Reasons (%d)\n", len(reasons))
+	fmt.Println(strings.Repeat("-", 40))
+	for _, reason := range reasons {
+		fmt.Printf("  %s\n", reason)
+	}
+	fmt.Println()
 }
 
 func groupActionsByOp(actions []pattern.Action) map[string][]pattern.Action {
@@ -282,6 +313,8 @@ func printActionGroup(label, op string, actions []pattern.Action) {
 			printDeleteComponentAction(action)
 		case "update_component", "update_component_configuration":
 			printUpdateComponentAction(action)
+		case "remove_component_configuration":
+			printRemoveComponentConfigurationAction(action)
 		case "add_relationship":
 			printAddRelationshipAction(action)
 		case "delete_relationship":
@@ -334,6 +367,12 @@ func printUpdateComponentAction(action pattern.Action) {
 	} else {
 		fmt.Printf("  ~ component %s: %s\n", id, pathStr)
 	}
+}
+
+// printRemoveComponentConfigurationAction prints a setting removed from a
+// component. The server sends only the component's id and the setting's path.
+func printRemoveComponentConfigurationAction(action pattern.Action) {
+	fmt.Printf("  - component %s: %s\n", extractID(action.Value), formatActionPath(action.Value["path"]))
 }
 
 func printAddRelationshipAction(action pattern.Action) {
@@ -496,4 +535,5 @@ func init() {
 	evaluateCmd.Flags().StringVarP(&evaluateFlags.File, "file", "f", "", "Path to design file")
 	evaluateCmd.Flags().StringVarP(&evaluateFlags.OutputFile, "output", "o", "", "Path to save the evaluated design")
 	evaluateCmd.Flags().StringVar(&evaluateFlags.OutputFormat, "output-format", "yaml", "Output format for the evaluated design [json|yaml]")
+	evaluateCmd.Flags().BoolVar(&evaluateFlags.Explain, "explain", false, "Print why relationships were removed or not matched")
 }

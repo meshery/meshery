@@ -34,7 +34,7 @@
             "match_strategy_matrix": [
               [
                 "equal",
-                "not_nul"
+                "not_null"
               ]
             ],
             "model": {

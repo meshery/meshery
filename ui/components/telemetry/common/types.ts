@@ -17,8 +17,9 @@ export interface TimeWindow {
   step: number;
 }
 
-// A single rendered series for a chart.
 export interface ChartSeries {
+  // Marks an excluded series so the UI can show the unsupported-data notice.
+  hasNativeHistograms?: boolean;
   name: string;
   // points are [epochSeconds, value]; value may be NaN for gaps.
   points: Array<[number, number]>;

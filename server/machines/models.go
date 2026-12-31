@@ -2,6 +2,7 @@ package machines
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sync"
 	"time"
@@ -164,6 +165,38 @@ func (sm *StateMachine) ResetState() {
 	sm.CurrentState = InitialState
 }
 
+// GetCurrentState returns the machine's current state under the read lock.
+func (sm *StateMachine) GetCurrentState() StateType {
+	sm.mx.RLock()
+	defer sm.mx.RUnlock()
+
+	return sm.CurrentState
+}
+
+// SyncStateIfIn transitions CurrentState to target only when CurrentState is
+// currently one of fromStates, without running state actions or clobbering
+// user-driven states such as DISCONNECTED, IGNORED, or DELETED.
+func (sm *StateMachine) SyncStateIfIn(fromStates []StateType, target StateType, admit ...func(StateType) bool) bool {
+	sm.mx.Lock()
+	defer sm.mx.Unlock()
+
+	for _, s := range fromStates {
+		if sm.CurrentState == s {
+			for _, check := range admit {
+				if !check(sm.CurrentState) {
+					return false
+				}
+			}
+			if sm.CurrentState != target {
+				sm.PreviousState = sm.CurrentState
+				sm.CurrentState = target
+			}
+			return true
+		}
+	}
+	return false
+}
+
 // UpdateContext atomically replaces the machine's stored context. It runs
 // update under the machine lock, so no transition in flight can observe a
 // half-updated context; returning the current context leaves it unchanged.
@@ -218,19 +251,73 @@ func ResolveUserAndSystemID(ctx context.Context) (core.Uuid, core.Uuid) {
 	return userUUID, systemID
 }
 
-// discoveryManagedStatuses are the stored statuses a background Discovery
-// may move a connection out of. They are the statuses
+// discoveryManagedStatuses are the stored statuses a background probe or
+// Discovery may move a connection out of. They are the statuses
 // connections.ShouldConnectionBeManaged lists (discovered, registered,
 // connected, not found): the statuses a background process is allowed to
 // manage. A connection the user has moved to disconnected, deleted or
-// ignored — or put in maintenance — is not one of them, so a Discovery
-// that completes after such a move must not write its state back over
+// ignored — or put in maintenance — is not one of them, so a background
+// probe that completes after such a move must not write its state back over
 // the user's change (issue #23248).
 var discoveryManagedStatuses = []connections.ConnectionStatus{
 	connections.DISCOVERED,
 	connections.REGISTERED,
 	connections.CONNECTED,
 	connections.NOTFOUND,
+}
+
+// IsDiscoveryManagedStatus reports whether status is in discoveryManagedStatuses.
+func IsDiscoveryManagedStatus(status connections.ConnectionStatus) bool {
+	for _, s := range discoveryManagedStatuses {
+		if status == s {
+			return true
+		}
+	}
+	return false
+}
+
+// ErrAutoRegistrationSkipped reports that a background auto-registration
+// Register/Connect was not applied because the stored status left the
+// managed set (for example the user deleted the connection) before the
+// conditional write-back. Callers must not run success effects (deleting
+// the MeshSync resource, publishing "Auto Registered") for it. A
+// background Discovery that is skipped this way still reports no event
+// and no error, as before.
+var ErrAutoRegistrationSkipped = errors.New("auto-registration skipped: stored connection status is no longer managed")
+
+// autoRegisterManagedStatuses are the stored statuses a background
+// auto-registration Register/Connect may move a connection out of: every
+// status except deleted, including the empty status an explicit
+// re-creation with an omitted status stores. Rediscovery reconnecting a disconnected or
+// ignored connection keeps working as before, but a delete landing
+// between the auto-registration precheck and this write-back (status
+// "deleted" from the Connections table, deleted_at unset) must not be
+// overwritten back to registered/connected.
+var autoRegisterManagedStatuses = []connections.ConnectionStatus{
+	"",
+	connections.DISCOVERED,
+	connections.REGISTERED,
+	connections.CONNECTED,
+	connections.IGNORED,
+	connections.MAINTENANCE,
+	connections.DISCONNECTED,
+	connections.NOTFOUND,
+}
+
+type autoRegistrationCtxKey struct{}
+
+// WithAutoRegistration marks ctx as background auto-registration
+// (rediscovery), so its Register/Connect write-back is conditional on
+// the stored status not having become deleted in the meantime. A
+// user-initiated Connect carries no mark and keeps the unconditional
+// write, so explicit reactivation still works.
+func WithAutoRegistration(ctx context.Context) context.Context {
+	return context.WithValue(ctx, autoRegistrationCtxKey{}, true)
+}
+
+func isAutoRegistration(ctx context.Context) bool {
+	marked, _ := ctx.Value(autoRegistrationCtxKey{}).(bool)
+	return marked
 }
 
 type backgroundDiscoveryCtxKey struct{}
@@ -442,10 +529,9 @@ func (sm *StateMachine) SendEvent(ctx context.Context, eventType EventType, payl
 	}
 
 	// statusChanged tracks whether this send actually moves the persisted
-	// connection status. K8sFSMMiddleware re-runs discovery on EVERY request for
-	// each connected context, so once failures propagate to callers a cluster
-	// that stays down would emit a persisted + broadcast Error event on every
-	// request (notification spam). Emitting the failure only on an actual status
+	// connection status. Repeated Discovery sends for a cluster that stays down
+	// would otherwise emit a persisted + broadcast Error event on every attempt
+	// (notification spam). Emitting the failure only on an actual status
 	// transition de-duplicates that noise while still surfacing the first
 	// failure. Defaults to true so paths without a provider
 	// still report failures — except a halt without transition, which never
@@ -522,8 +608,12 @@ func (sm *StateMachine) SendEvent(ctx context.Context, eventType EventType, payl
 		// (issue #23248). Other events keep the existing unconditional
 		// write: a user-initiated action must always be able to move the
 		// connection it was asked to move.
-		if originalEventType == Discovery {
-			applied, updated, uerr := sm.Provider.UpdateConnectionStatusIf(token, sm.ID, discoveryManagedStatuses, connections.ConnectionStatus(targetState))
+		if originalEventType == Discovery || (isAutoRegistration(ctx) && (originalEventType == Register || originalEventType == Connect)) {
+			managedStatuses := discoveryManagedStatuses
+			if originalEventType != Discovery {
+				managedStatuses = autoRegisterManagedStatuses
+			}
+			applied, updated, uerr := sm.Provider.UpdateConnectionStatusIf(token, sm.ID, managedStatuses, connections.ConnectionStatus(targetState))
 			if uerr != nil {
 				// An update error can be an ambiguous write (e.g. the
 				// database write succeeded, but a post-write read-back or
@@ -547,6 +637,9 @@ func (sm *StateMachine) SendEvent(ctx context.Context, eventType EventType, payl
 				// built for a connection this send did not move and the
 				// reporting path drops a nil event.
 				rollback()
+				if originalEventType != Discovery {
+					return nil, ErrAutoRegistrationSkipped
+				}
 				return nil, nil
 			} else {
 				connection = updated
@@ -594,10 +687,10 @@ func (sm *StateMachine) SendEvent(ctx context.Context, eventType EventType, payl
 	// that halts without ever transitioning — does not spam a notification on
 	// every request.
 	if failureErr != nil {
-		// De-duplicate ONLY the background discovery path. K8sFSMMiddleware
-		// re-runs SendEvent(Discovery) on every request, so a cluster that stays
-		// down must not re-emit an Error event once its status is already the
-		// recovery state. User-initiated events (Register, Connect, ...) always
+		// De-duplicate ONLY the Discovery path. Repeated SendEvent(Discovery)
+		// calls for a cluster that stays down must not re-emit an Error event
+		// once its status is already the recovery state. User-initiated events
+		// (Register, Connect, ...) always
 		// propagate their failure — a manual action that fails must be reported
 		// even when the persisted status does not change (e.g. it was already
 		// NOTFOUND/DISCONNECTED), otherwise the request silently "succeeds".

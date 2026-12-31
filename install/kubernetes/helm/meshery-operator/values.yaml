@@ -111,6 +111,7 @@ resources:
 
 nodeSelector: {}
 
+# See the Values section in README.md for how this setting applies to hook Jobs.
 tolerations: []
 
 affinity: {}

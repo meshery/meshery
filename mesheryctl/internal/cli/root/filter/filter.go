@@ -67,7 +67,7 @@ mesheryctl filter clone [filter-name | ID] --name [new-name]
 			if err != nil {
 				return err
 			}
-			response, err := fetchFilters(mctlCfg.GetBaseMesheryURL(), "", filterListFlagsProvided.PageSize, 0)
+			response, err := fetchFilters(mctlCfg.GetBaseMesheryURL(), false, "", filterListFlagsProvided.PageSize, 0)
 			if err != nil {
 				utils.Log.Error(err)
 				return ErrFetchFilter(err)

@@ -8465,12 +8465,102 @@
     },
     {
       "code": "meshery-server-1544",
-      "moniker": "ErrGuestModeWithLocalProviderCode",
+      "moniker": "ErrTelemetryPrometheusQueryCode",
       "component": {
         "name": "meshery-server",
         "type": "component"
       },
       "numericCode": "1544",
+      "severity": "alert",
+      "shortDescription": "Prometheus rejected the query",
+      "longDescription": "Prometheus rejected the query",
+      "probableCause": [
+        "The PromQL expression is invalid.",
+        "Prometheus cannot run the query for the requested time range and step."
+      ],
+      "suggestedRemediation": [
+        "Correct the query, time range, or step that the message describes, then retry."
+      ]
+    },
+    {
+      "code": "meshery-server-1545",
+      "moniker": "ErrUnsupportedTargetStatusCode",
+      "component": {
+        "name": "meshery-server",
+        "type": "component"
+      },
+      "numericCode": "1545",
+      "severity": "alert",
+      "shortDescription": "Unsupported target status",
+      "longDescription": "A status change can only ask for ENABLED or DISABLED",
+      "probableCause": [
+        "The request asked for a status that is reported by Meshery, not one that can be set."
+      ],
+      "suggestedRemediation": [
+        "Send targetStatus ENABLED to install or DISABLED to remove."
+      ]
+    },
+    {
+      "code": "meshery-server-1548",
+      "moniker": "ErrTelemetryConnectionNotConnectedCode",
+      "component": {
+        "name": "meshery-server",
+        "type": "component"
+      },
+      "numericCode": "1548",
+      "severity": "alert",
+      "shortDescription": "Connection is not connected",
+      "longDescription": "Telemetry requires a connected connection.",
+      "probableCause": [
+        "The connection has not been connected yet, is disconnected, or is in maintenance."
+      ],
+      "suggestedRemediation": [
+        "Connect the connection from the Connections page, wait for it to reach the connected state, then retry."
+      ]
+    },
+    {
+      "code": "meshery-server-1549",
+      "moniker": "ErrProviderNotFoundCode",
+      "component": {
+        "name": "meshery-server",
+        "type": "component"
+      },
+      "numericCode": "1549",
+      "severity": "alert",
+      "shortDescription": "Failed to retrieve provider from context",
+      "probableCause": [
+        "Provider is not set or is nil in the execution context."
+      ],
+      "suggestedRemediation": [
+        "Ensure a valid provider is attached to the context before running the state machine action."
+      ]
+    },
+    {
+      "code": "meshery-server-1552",
+      "moniker": "ErrGuestSessionCode",
+      "component": {
+        "name": "meshery-server",
+        "type": "component"
+      },
+      "numericCode": "1552",
+      "severity": "alert",
+      "shortDescription": "Could not start a guest session",
+      "longDescription": "Meshery Server could not create a signed guest session for this request",
+      "probableCause": [
+        "The server could not read from the system's secure random source"
+      ],
+      "suggestedRemediation": [
+        "Retry the request; if it keeps failing, check the host's entropy source"
+      ]
+    },
+    {
+      "code": "meshery-server-1553",
+      "moniker": "ErrGuestModeWithLocalProviderCode",
+      "component": {
+        "name": "meshery-server",
+        "type": "component"
+      },
+      "numericCode": "1553",
       "severity": "fatal",
       "shortDescription": "Guest mode cannot run with the Local provider",
       "longDescription": "GUEST_MODE is on and the Local provider is registered",
@@ -8482,13 +8572,13 @@
       ]
     },
     {
-      "code": "meshery-server-1545",
+      "code": "meshery-server-1554",
       "moniker": "ErrInvalidGuestModeConfigCode",
       "component": {
         "name": "meshery-server",
         "type": "component"
       },
-      "numericCode": "1545",
+      "numericCode": "1554",
       "severity": "fatal",
       "shortDescription": "Guest mode is configured incorrectly",
       "longDescription": "Meshery Server could not set up guest mode, so it stopped at start",
@@ -8502,13 +8592,13 @@
       ]
     },
     {
-      "code": "meshery-server-1546",
+      "code": "meshery-server-1555",
       "moniker": "ErrGuestNotAllowedCode",
       "component": {
         "name": "meshery-server",
         "type": "component"
       },
-      "numericCode": "1546",
+      "numericCode": "1555",
       "severity": "alert",
       "shortDescription": "This action needs you to sign in",
       "longDescription": "Guest mode only permits a fixed set of requests, and this one is not among them",
@@ -8517,24 +8607,6 @@
       ],
       "suggestedRemediation": [
         "Sign in to use this feature"
-      ]
-    },
-    {
-      "code": "meshery-server-1547",
-      "moniker": "ErrGuestSessionCode",
-      "component": {
-        "name": "meshery-server",
-        "type": "component"
-      },
-      "numericCode": "1547",
-      "severity": "alert",
-      "shortDescription": "Could not start a guest session",
-      "longDescription": "Meshery Server could not create a signed guest session for this request",
-      "probableCause": [
-        "The server could not read from the system's secure random source"
-      ],
-      "suggestedRemediation": [
-        "Retry the request; if it keeps failing, check the host's entropy source"
       ]
     }
   ],

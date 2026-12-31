@@ -4,6 +4,7 @@ package handlers
 import (
 	"context"
 	"encoding/json"
+	stderrors "errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -13,9 +14,11 @@ import (
 	"github.com/meshery/meshery/server/machines"
 	mhelpers "github.com/meshery/meshery/server/machines/helpers"
 	"github.com/meshery/meshery/server/machines/kubernetes"
+	meshkiterrors "github.com/meshery/meshkit/errors"
 	"github.com/meshery/meshkit/logger"
 
 	"github.com/meshery/meshery/server/models/connections"
+	"github.com/meshery/meshery/server/models/httputil"
 	mcore "github.com/meshery/meshery/server/models/meshmodel/core"
 
 	// for GKE kube API authentication
@@ -30,6 +33,7 @@ import (
 	"github.com/meshery/meshkit/utils"
 	"github.com/pkg/errors"
 	"github.com/spf13/viper"
+	"gorm.io/gorm"
 )
 
 const MeshsyncDeploymentModeFormKey = "meshsync_deployment_mode"
@@ -650,7 +654,13 @@ func (h *Handler) KubernetesPingHandler(w http.ResponseWriter, req *http.Request
 		// Get the context associated with this ID
 		k8sContext, err := provider.GetK8sContext(token, connectionID)
 		if err != nil {
-			writeMeshkitError(w, ErrInvalidKubeContext(err, connectionID), http.StatusNotFound)
+			status := providerStatusOrInternal(err)
+			if stderrors.Is(err, gorm.ErrRecordNotFound) || meshkiterrors.GetCode(err) == models.ErrResultNotFoundCode {
+				status = http.StatusNotFound
+			}
+			kubeErr := httputil.PreserveProviderResponseMetadata(ErrInvalidKubeContext(err, connectionID), err)
+			log.Error(kubeErr)
+			writeMeshkitError(w, kubeErr, status)
 			return
 		}
 
@@ -755,7 +765,11 @@ func (h *Handler) DiscoverK8SContextFromKubeConfig(userID string, token string, 
 			return contexts, nilContextErr
 		}
 		cc.DeploymentType = "in_cluster"
-		conn, err := prov.SaveK8sContext(token, *cc, nil)
+		conn, skippedDeleted, err := models.SaveK8sContextUnlessDeleted(prov, token, *cc, nil)
+		if skippedDeleted {
+			log.Debug("in-cluster context was deleted; leaving it deleted on rediscovery")
+			return contexts, nil
+		}
 		if err != nil {
 			metadata["description"] = fmt.Sprintf("Unable to establish connection with context \"%s\" at %s", cc.Name, cc.Server)
 			metadata["error"] = err
@@ -789,7 +803,11 @@ func (h *Handler) DiscoverK8SContextFromKubeConfig(userID string, token string, 
 		metadata["description"] = fmt.Sprintf("K8S context \"%s\" discovered with cluster at %s", ctx.Name, ctx.Server)
 		metadata["description"] = fmt.Sprintf("Connection established with context \"%s\" at %s", ctx.Name, ctx.Server)
 		ctx.DeploymentType = "out_of_cluster"
-		conn, err := prov.SaveK8sContext(token, *ctx, nil)
+		conn, skippedDeleted, err := models.SaveK8sContextUnlessDeleted(prov, token, *ctx, nil)
+		if skippedDeleted {
+			log.Debugf("context %q was deleted; leaving it deleted on rediscovery", ctx.Name)
+			continue
+		}
 		if err != nil {
 			log.Warn(ErrFailToSaveContext(err))
 			metadata["description"] = fmt.Sprintf("Unable to establish connection with context \"%s\" at %s", ctx.Name, ctx.Server)

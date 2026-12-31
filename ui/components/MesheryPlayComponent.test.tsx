@@ -145,4 +145,93 @@ describe('MesheryPlayComponent', () => {
     expect(screen.getByLabelText('Select Meshery Adapter')).toBeInTheDocument();
     expect(screen.getByTestId('meshery-adapter-play')).toHaveTextContent('Istio');
   });
+
+  it('does not re-register routeChangeComplete when router identity changes without query.adapter changing', () => {
+    const getRouteChangeHandlers = () =>
+      mockRouter.events.on.mock.calls
+        .filter((call: any) => call[0] === 'routeChangeComplete')
+        .map((call: any) => call[1]);
+
+    const { rerender } = render(<MesheryPlayComponent />);
+    const initialHandlers = getRouteChangeHandlers();
+    expect(initialHandlers).toHaveLength(1);
+
+    mockRouter = {
+      ...mockRouter,
+      query: { other: 'value' },
+    };
+    rerender(<MesheryPlayComponent />);
+
+    expect(mockRouter.events.off).not.toHaveBeenCalled();
+    expect(getRouteChangeHandlers()).toHaveLength(1);
+  });
+
+  it('re-registers routeChangeComplete with fresh router.query.adapter and meshAdapters closures', () => {
+    const getRouteChangeHandlers = () =>
+      mockRouter.events.on.mock.calls
+        .filter((call: any) => call[0] === 'routeChangeComplete')
+        .map((call: any) => call[1]);
+
+    mockRouter.query = { adapter: 'meshery-linkerd:10001' };
+    const { rerender } = render(<MesheryPlayComponent />);
+    const firstHandler = getRouteChangeHandlers()[0];
+    expect(firstHandler).toBeDefined();
+    expect(screen.getByTestId('meshery-adapter-play')).toHaveTextContent('Linkerd');
+
+    mockRouter = {
+      ...mockRouter,
+      query: { adapter: 'unknown-adapter:9999' },
+    };
+    rerender(<MesheryPlayComponent />);
+
+    expect(mockRouter.events.off).toHaveBeenCalledWith('routeChangeComplete', firstHandler);
+    const secondHandler = getRouteChangeHandlers()[1];
+    expect(secondHandler).toBeDefined();
+    expect(secondHandler).not.toBe(firstHandler);
+    expect(screen.getByLabelText('Select Meshery Adapter')).toBeInTheDocument();
+    expect(screen.getByTestId('meshery-adapter-play')).toHaveTextContent('Linkerd');
+
+    act(() => {
+      secondHandler();
+    });
+
+    expect(screen.getByTestId('meshery-adapter-play')).toHaveTextContent('Istio');
+
+    mockAdapters = [
+      { name: 'Consul', adapterLocation: 'meshery-consul:10002' },
+      { name: 'Linkerd', adapterLocation: 'meshery-linkerd:10001' },
+    ];
+    rerender(<MesheryPlayComponent />);
+
+    expect(mockRouter.events.off).toHaveBeenCalledWith('routeChangeComplete', secondHandler);
+    const thirdHandler = getRouteChangeHandlers()[2];
+    expect(thirdHandler).toBeDefined();
+    expect(thirdHandler).not.toBe(secondHandler);
+    expect(screen.getByTestId('meshery-adapter-play')).toHaveTextContent('Istio');
+
+    act(() => {
+      thirdHandler();
+    });
+
+    expect(screen.getByTestId('meshery-adapter-play')).toHaveTextContent('Consul');
+  });
+
+  it('does not reset a user-selected adapter when meshAdapters or router reference changes without changing length', () => {
+    const { container, rerender } = render(<MesheryPlayComponent />);
+
+    const input = container.querySelector('input[name="adapter_name"]') as HTMLInputElement;
+    fireEvent.change(input, { target: { value: 'meshery-linkerd:10001' } });
+    expect(screen.getByTestId('meshery-adapter-play')).toHaveTextContent('Linkerd');
+
+    mockAdapters = mockAdapters.map((adapter) => ({ ...adapter }));
+    rerender(<MesheryPlayComponent />);
+    expect(screen.getByTestId('meshery-adapter-play')).toHaveTextContent('Linkerd');
+
+    mockRouter = {
+      ...mockRouter,
+      query: { other: 'value' },
+    };
+    rerender(<MesheryPlayComponent />);
+    expect(screen.getByTestId('meshery-adapter-play')).toHaveTextContent('Linkerd');
+  });
 });

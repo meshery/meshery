@@ -369,4 +369,17 @@ describe('Navigator', () => {
     expect(kanvasIcon.style.top).toBe('');
     expect(kanvasIcon.style.right).toBe('');
   });
+
+  it('falls back to the default Meshery icon when an extension icon fails to load', async () => {
+    render(<Navigator />);
+    const kanvasIcon = await screen.findByRole('img', { name: 'Kanvas icon' });
+    expect(kanvasIcon).toHaveAttribute('src', '/provider/navigator/img/kanvas-icon.svg');
+
+    fireEvent.error(kanvasIcon);
+
+    expect(screen.getByRole('img', { name: 'Kanvas icon' })).toHaveAttribute(
+      'src',
+      '/static/img/meshery-logo/meshery-logo.svg',
+    );
+  });
 });

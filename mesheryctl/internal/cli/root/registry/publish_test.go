@@ -27,20 +27,21 @@ func TestPublishCmd_InvalidCredentials(t *testing.T) {
 
 func TestWebsiteSystem_WriteFailure(t *testing.T) {
 	utils.SetupMeshkitLoggerTesting(t, false)
+	savePublishGlobals(t)
 
-	origOutputFormat := outputFormat
-	origModelsOutputPath := modelsOutputPath
-	defer func() {
-		outputFormat = origOutputFormat
-		modelsOutputPath = origModelsOutputPath
-	}()
+	root := t.TempDir()
+	outDir := filepath.Join(root, "meshery.io", "integrations")
+	require.NoError(t, os.MkdirAll(filepath.Join(outDir, "data.js"), 0o755))
 
 	outputFormat = "js"
-	// An invalid path that cannot be written to
-	modelsOutputPath = "/nonexistent/invalid/dir/that/cannot/exist"
+	modelsOutputPath = outDir
+	models = nil
+	publishDryRun = false
+	publishPrune = false
 
 	err := websiteSystem()
-	assert.Error(t, err, "websiteSystem must return an error when data.js cannot be written")
+	require.Error(t, err, "websiteSystem must return an error when data.js cannot be written")
+	assert.Contains(t, err.Error(), "data.js")
 }
 
 func TestSpreadsheetRequestError_Non200Status(t *testing.T) {
@@ -142,4 +143,54 @@ func TestRemoteProviderSystem_ModelsOutputPath(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestLoadPublishRelationships_ReadsLatestVersionFromRepo(t *testing.T) {
+	modelsDir := t.TempDir()
+
+	writeFile := func(relPath, content string) {
+		t.Helper()
+		full := filepath.Join(modelsDir, relPath)
+		require.NoError(t, os.MkdirAll(filepath.Dir(full), 0o755))
+		require.NoError(t, os.WriteFile(full, []byte(content), 0o600))
+	}
+
+	// Older version should not duplicate entries in publish output.
+	writeFile(
+		filepath.Join("kubernetes", "v1.29.0", "v1.0.0", "relationships", "old.json"),
+		`{"kind":"edge","type":"binding","subType":"mount","status":"approved","model":{"name":"kubernetes","model":{"version":"v1.29.0"}},"metadata":{"description":"old mount"}}`,
+	)
+	// Newest version: one approved, one disabled (should be skipped).
+	writeFile(
+		filepath.Join("kubernetes", "v1.31.0", "v1.0.0", "relationships", "active.json"),
+		`{"kind":"edge","type":"binding","subType":"mount","status":"approved","model":{"name":"kubernetes","model":{"version":"v1.31.0"}},"metadata":{"description":"latest mount"}}`,
+	)
+	writeFile(
+		filepath.Join("kubernetes", "v1.31.0", "v1.0.0", "relationships", "disabled.json"),
+		`{"kind":"edge","type":"binding","subType":"network","status":"disabled","model":{"name":"kubernetes","model":{"version":"v1.31.0"}},"metadata":{"description":"disabled rel"}}`,
+	)
+
+	rels, err := loadPublishRelationships(modelsDir, "")
+	require.NoError(t, err)
+	require.Len(t, rels, 1)
+	assert.Equal(t, "kubernetes", rels[0].Model)
+	assert.Equal(t, "v1.31.0", rels[0].Version)
+	assert.Equal(t, "edge", rels[0].KIND)
+	assert.Equal(t, "binding", rels[0].Type)
+	assert.Equal(t, "latest mount", rels[0].Description)
+
+	// Missing models directory must return an error directing the user to --models-dir
+	// so website publishing never silently overwrites pages with empty relationships.
+	missingDir := filepath.Join(t.TempDir(), "missing")
+	_, err = loadPublishRelationships(missingDir, "")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "--models-dir")
+}
+
+func TestPublishUsesRelationships(t *testing.T) {
+	assert.True(t, publishUsesRelationships("website", "md"))
+	assert.True(t, publishUsesRelationships("website", "js"))
+	assert.False(t, publishUsesRelationships("website", "mdx"))
+	assert.False(t, publishUsesRelationships("remote-provider", ""))
+	assert.False(t, publishUsesRelationships("meshery", ""))
 }

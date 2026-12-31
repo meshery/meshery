@@ -74,6 +74,28 @@ function isInvalidLabelValueError(errorMessage: string, fieldPath: string): bool
 }
 
 function generateGeneralPossibleFix(lowerMsg: string, kind: string, clusterName: string): string {
+  // Kubernetes rejects quota and LimitRange violations as "<resource> is forbidden: ...",
+  // so recognize them before the checks below, which can match the resource name or "forbidden".
+  if (!lowerMsg.includes('retried and rejected in namespace "default"')) {
+    if (
+      /\bminimum \S+ usage per \S+ is /.test(lowerMsg) ||
+      /\bmaximum \S+ usage per \S+ is \S+, but limit is /.test(lowerMsg) ||
+      /\bno (?:request|limit) is specified\b/.test(lowerMsg) ||
+      /\bfailed quota: \S+ must specify /.test(lowerMsg) ||
+      /\bmax limit to request ratio per \S+ is /.test(lowerMsg)
+    ) {
+      return `The resource requests or limits do not satisfy the ResourceQuota or LimitRange on ${clusterName}. Set or adjust them to the values required by the error.`;
+    }
+
+    if (
+      lowerMsg.includes('exceeded quota') ||
+      lowerMsg.includes('insufficient quota') ||
+      /\bmaximum \S+ usage per \S+ is /.test(lowerMsg)
+    ) {
+      return `Resource limits or quota exceeded on ${clusterName}. Reduce resource requests or increase cluster quota limits.`;
+    }
+  }
+
   if (
     lowerMsg.includes('no matches for kind') ||
     lowerMsg.includes('crd') ||
@@ -138,7 +160,8 @@ export function generateDependencyImpact(
     lowerKind.includes('mysql') ||
     lowerKind.includes('redis') ||
     lowerKind.includes('mongo') ||
-    lowerName.includes('db') ||
+    // Match "db" at the start or end of a word, so "sandbox" and "feedback" are not databases.
+    /(?:^|[^a-z0-9])db|db\d*(?:[^a-z0-9]|$)/.test(lowerName) ||
     lowerName.includes('postgres') ||
     lowerName.includes('redis');
 
@@ -163,7 +186,7 @@ export function generateDependencyImpact(
     return `Workloads referencing this ${kind} as environment variables or volume mounts will enter CrashLoopBackOff or fail to start.`;
   }
 
-  if (lowerKind.includes('service') && !lowerKind.includes('mesh')) {
+  if (lowerKind === 'service') {
     return `Internal service discovery and inter-pod network communication targeting ${resourceName} will fail.`;
   }
 

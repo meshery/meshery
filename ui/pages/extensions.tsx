@@ -661,7 +661,7 @@ const Extensions = () => {
           });
           return;
         }
-        console.log(error);
+        console.error(error);
         // The save failed, so show and publish the last saved value again.
         setCatalogContentOverride(savedCatalogContent);
         dispatch(toggleCatalogContent({ catalogVisibility: savedCatalogContent }));
