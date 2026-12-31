@@ -72,6 +72,14 @@ func snapshotModelVersions(modelsPath string) (modelVersions, error) {
 // run. Explicit relationships generated for the new version take precedence,
 // and inherited relationships whose component kinds were removed are skipped.
 func carryForwardRelationships(modelsPath string, before modelVersions) error {
+	return carryForwardRelationshipsWithOptions(modelsPath, before, false)
+}
+
+// carryForwardRelationshipsWithOptions extends carryForwardRelationships with
+// repo-only reporting when skipRelationships is enabled: brand-new models with
+// no previous version and no pre-seeded relationships emit an explicit warning
+// naming the model so gaps are visible rather than silently dropped.
+func carryForwardRelationshipsWithOptions(modelsPath string, before modelVersions, skipRelationships bool) error {
 	after, err := snapshotModelVersions(modelsPath)
 	if err != nil {
 		return err
@@ -122,9 +130,36 @@ func carryForwardRelationships(modelsPath string, before modelVersions) error {
 				carryErrors = append(carryErrors, err)
 			}
 		}
+
+		if skipRelationships && len(before[modelName]) == 0 && len(versions) > 0 {
+			if err := warnBrandNewModelWithoutRelationships(modelPath, modelName, versions); err != nil {
+				carryErrors = append(carryErrors, err)
+			}
+		}
 	}
 
 	return errors.Join(carryErrors...)
+}
+
+// warnBrandNewModelWithoutRelationships emits an explicit warning when a
+// brand-new model (no previous version to carry forward from) is generated
+// with --skip-relationships and has no pre-seeded relationship definitions in
+// the repo. Pre-seeded relationships are preserved without warning.
+func warnBrandNewModelWithoutRelationships(modelPath, modelName string, versions []string) error {
+	for _, version := range versions {
+		files, err := relationshipFiles(filepath.Join(modelPath, version, defVersion, "relationships"))
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
+			return fmt.Errorf("read relationships for brand-new model %s %s: %w", modelName, version, err)
+		}
+		if len(files) > 0 {
+			return nil
+		}
+	}
+	if utils.Log != nil {
+		newest := versions[len(versions)-1]
+		utils.Log.Warnf("brand-new model %s (%s) has no previous version to carry relationships forward from and no pre-seeded relationships in %q: add relationship definitions via a PR if needed", modelName, newest, filepath.Join(modelPath, newest, defVersion, "relationships"))
+	}
+	return nil
 }
 
 // carryVersionRelationships copies the relationships of previousVersion that
