@@ -86,7 +86,7 @@ If you run `mesheryctl connection create --type eks` after signing in, enter the
 `MESHERYCTL_EKS_AUTH_MODE` selects the exec plugin when you create the entry. To switch modes, rerun the command for the same cluster.
 
 - **Native** (default, unset or `native`). Kubernetes clients run `mesheryctl eks get-token` to obtain short-lived credentials. Keep `mesheryctl` on their `PATH`. The client supplies cluster information in `KUBERNETES_EXEC_INFO`, so running the token command by itself fails. If the cluster endpoint or certificate authority changes, recreate the entry to update its fingerprint.
-- **AWS CLI** (`aws`). Set `MESHERYCTL_EKS_AUTH_MODE=aws` to generate a legacy `aws eks get-token` entry. Keep `aws` on `PATH` during setup and when accessing the cluster. **Legacy mode uploads the entire merged kubeconfig** to Meshery Server for discovery, including credentials and profile names from unrelated entries. The server skips the EKS exec context after upload.
+- **AWS CLI** (`aws`). Set `MESHERYCTL_EKS_AUTH_MODE=aws` to generate a legacy `aws eks get-token` entry. Keep `aws` on `PATH` during setup and when accessing the cluster. Before discovery and registration, Meshery CLI filters native EKS entries and contexts sharing their clusters from the upload without changing the local file. **Legacy mode still uploads the remaining kubeconfig**, which may include unrelated credentials. The server skips the EKS exec context after upload.
 
 For a local EKS cluster on AWS Outposts, enter the regional cluster name. Meshery uses the cluster's local Outposts ID in the generated kubeconfig.
 

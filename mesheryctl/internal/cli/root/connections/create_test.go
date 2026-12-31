@@ -2,6 +2,8 @@ package connections
 
 import (
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -187,26 +189,31 @@ func TestCreateConnectionArgs(t *testing.T) {
 }
 
 func TestRegisterEKSContextNativeSkipsUpload(t *testing.T) {
-	for _, mode := range []string{"", "native"} {
-		t.Setenv("MESHERYCTL_EKS_AUTH_MODE", mode)
-		id, err := registerEKSContext("kubeconfig.yaml", "team",
-			func(string) ([]kubeconfigContext, error) {
-				t.Fatal("native EKS must not upload the merged kubeconfig")
-				return nil, nil
-			},
-			func(string, kubeconfigContext) (string, error) {
-				t.Fatal("native EKS must not register a context")
-				return "", nil
-			},
-		)
-		if id != "" || err == nil || !strings.Contains(err.Error(), "kubeconfig was not uploaded") {
-			t.Fatalf("mode %q: unexpected result: id=%q err=%v", mode, id, err)
-		}
+	// A later environment change must not override the saved exec mode.
+	t.Setenv("MESHERYCTL_EKS_AUTH_MODE", "aws")
+	path := filepath.Join(t.TempDir(), "kubeconfig")
+	const data = `apiVersion: v1
+kind: Config
+contexts:
+- name: team
+  context: {cluster: team, user: team}
+users:
+- name: team
+  user:
+    exec:
+      command: mesheryctl
+      args: [eks, get-token]
+`
+	if err := os.WriteFile(path, []byte(data), 0600); err != nil {
+		t.Fatal(err)
+	}
+	id, err := RegisterEKSContext(path, "team")
+	if id != "" || err == nil || !strings.Contains(err.Error(), "kubeconfig was not uploaded") {
+		t.Fatalf("unexpected result: id=%q err=%v", id, err)
 	}
 }
 
 func TestRegisterEKSContext(t *testing.T) {
-	t.Setenv("MESHERYCTL_EKS_AUTH_MODE", "aws")
 	const requested = "arn:aws:eks:us-east-1:123456789012:cluster/test"
 
 	tests := []struct {

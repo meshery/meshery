@@ -1200,3 +1200,43 @@ aws_secret_access_key = test-secret
 		t.Fatal("expected an AWS credential provider")
 	}
 }
+
+func TestNativeEKSUpload(t *testing.T) {
+	originalToken := TokenFlag
+	t.Cleanup(func() { TokenFlag = originalToken })
+	TokenFlag = GetToken(t)
+	path := filepath.Join(t.TempDir(), "kubeconfig")
+	cfg := kubeConfigForTest("legacy", "legacy", "legacy", "https://legacy.example.org")
+	cfg.Clusters["gke"] = &clientcmdapi.Cluster{Server: "https://gke.example.org"}
+	cfg.AuthInfos["gke"] = &clientcmdapi.AuthInfo{Token: "gke-test-token"}
+	cfg.Contexts["gke"] = &clientcmdapi.Context{Cluster: "gke", AuthInfo: "gke"}
+	cfg.Clusters[testEKSClusterARN] = &clientcmdapi.Cluster{Server: testEKSEndpoint}
+	cfg.AuthInfos[testEKSClusterARN] = &clientcmdapi.AuthInfo{Exec: &clientcmdapi.ExecConfig{
+		Command: "mesheryctl", Args: []string{"eks", "get-token", "--profile", "private-team"},
+		Env: []clientcmdapi.ExecEnvVar{{Name: "AWS_DEFAULT_PROFILE", Value: "private-fallback"}},
+	}}
+	cfg.Contexts[testEKSClusterARN] = &clientcmdapi.Context{Cluster: testEKSClusterARN, AuthInfo: testEKSClusterARN}
+	cfg.CurrentContext = testEKSClusterARN
+	data, err := clientcmd.Write(*cfg)
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(path, data, 0600))
+
+	for _, params := range []map[string]string{nil, {"contextName": "gke"}, {"selectedContexts": `["id-gke"]`}} {
+		req, err := UploadFileWithParams("http://localhost:9081/api/system/kubernetes", params, ParamName, path)
+		require.NoError(t, err)
+		body, err := io.ReadAll(req.Body)
+		require.NoError(t, req.Body.Close())
+		require.NoError(t, err)
+		require.Contains(t, string(body), "https://gke.example.org")
+		require.Contains(t, string(body), "https://legacy.example.org")
+		for key := range params {
+			require.Contains(t, string(body), key)
+		}
+		for _, value := range []string{testEKSClusterARN, testEKSEndpoint, "private-team", "private-fallback"} {
+			require.NotContains(t, string(body), value)
+		}
+	}
+	after, err := os.ReadFile(path)
+	require.NoError(t, err)
+	require.Equal(t, data, after)
+}

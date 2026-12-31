@@ -196,6 +196,21 @@ func createEKSConnection(ctx context.Context) error {
 
 // RegisterEKSContext attempts server registration only in legacy AWS CLI mode.
 func RegisterEKSContext(configFile, requestedContext string) (string, error) {
+	// Use the exec mode actually provisioned, even if the environment changed.
+	cfg, err := clientcmd.LoadFromFile(configFile)
+	if err != nil {
+		return "", errReadKubeConfig(err)
+	}
+	ctx := cfg.Contexts[requestedContext]
+	if ctx == nil || cfg.AuthInfos[ctx.AuthInfo] == nil {
+		return "", fmt.Errorf("missing EKS context or credentials for %q", requestedContext)
+	}
+	if utils.IsNativeEKSAuth(cfg.AuthInfos[ctx.AuthInfo]) {
+		return "", fmt.Errorf(
+			"local EKS kubeconfig was provisioned at %q, but Meshery Server cannot register native EKS exec contexts; kubeconfig was not uploaded",
+			configFile,
+		)
+	}
 	return registerEKSContext(configFile, requestedContext, getContexts, setContext)
 }
 
@@ -225,15 +240,6 @@ func registerEKSContext(
 ) (string, error) {
 	if requestedContext == "" {
 		return "", fmt.Errorf("provisioned EKS kubeconfig has no current context")
-	}
-
-	// Discovery uploads the entire merged kubeconfig, including unrelated
-	// credentials. The server cannot import a native EKS exec context.
-	if os.Getenv("MESHERYCTL_EKS_AUTH_MODE") != "aws" {
-		return "", fmt.Errorf(
-			"local EKS kubeconfig was provisioned at %q, but Meshery Server cannot register native EKS exec contexts; kubeconfig was not uploaded",
-			configFile,
-		)
 	}
 
 	contexts, err := discover(configFile)

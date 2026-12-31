@@ -506,6 +506,13 @@ func UploadFileWithParams(uri string, params map[string]string, paramName, path 
 	if err != nil {
 		return nil, err
 	}
+	// Discovery and registration both send the kubeconfig as "k8sfile".
+	if paramName == ParamName {
+		fileContents, err = withoutNativeEKS(fileContents)
+		if err != nil {
+			return nil, err
+		}
+	}
 	fi, err := file.Stat()
 	if err != nil {
 		return nil, err

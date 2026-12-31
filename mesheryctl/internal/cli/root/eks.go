@@ -57,9 +57,7 @@ var eksGetTokenCmd = &cobra.Command{
 }
 
 func eksCredentialError(err error) error {
-	var v1 *meshkiterrors.Error
-	var v2 *meshkiterrors.ErrorV2
-	if errors.As(err, &v1) || errors.As(err, &v2) {
+	if _, ok := meshkiterrors.AsErrorV2(err); ok {
 		return err
 	}
 	// MeshKit records the message but does not unwrap the original cause.

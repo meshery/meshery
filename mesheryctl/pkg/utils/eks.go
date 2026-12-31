@@ -450,3 +450,49 @@ func mergeEKSKubeConfig(ctx context.Context, path string, eksConfig *clientcmdap
 
 	return nil
 }
+
+// IsNativeEKSAuth matches the exec command written by native EKS provisioning.
+func IsNativeEKSAuth(auth *clientcmdapi.AuthInfo) bool {
+	if auth == nil || auth.Exec == nil {
+		return false
+	}
+	e := auth.Exec
+	return e.Command == "mesheryctl" && len(e.Args) >= 2 && e.Args[0] == "eks" && e.Args[1] == "get-token"
+}
+
+// withoutNativeEKS filters the upload copy, leaving local credentials in place.
+func withoutNativeEKS(data []byte) ([]byte, error) {
+	cfg, err := clientcmd.Load(data)
+	if err != nil {
+		return nil, err
+	}
+	users, clusters := make(map[string]bool), make(map[string]bool)
+	for name, auth := range cfg.AuthInfos {
+		if IsNativeEKSAuth(auth) {
+			// Provisioning uses the cluster ARN as both user and cluster key.
+			users[name], clusters[name] = true, true
+			delete(cfg.AuthInfos, name)
+		}
+	}
+	if len(users) == 0 {
+		return data, nil
+	}
+	// Include aliases, even if the local context or cluster was renamed.
+	for _, ctx := range cfg.Contexts {
+		if users[ctx.AuthInfo] && ctx.Cluster != "" {
+			clusters[ctx.Cluster] = true
+		}
+	}
+	for name := range clusters {
+		delete(cfg.Clusters, name)
+	}
+	for name, ctx := range cfg.Contexts {
+		if users[name] || users[ctx.AuthInfo] || clusters[ctx.Cluster] {
+			delete(cfg.Contexts, name)
+			if name == cfg.CurrentContext {
+				cfg.CurrentContext = ""
+			}
+		}
+	}
+	return clientcmd.Write(*cfg)
+}
