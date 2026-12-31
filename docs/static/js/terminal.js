@@ -19,22 +19,13 @@ function inView(element) {
         return false;
     }
 
-    var elementHeight = element.clientHeight;
+    const rect = element.getBoundingClientRect();
 
-    var windowHeight = window.innerHeight;
-
-    var scrollY = window.scrollY || window.pageYOffset;
-
-    var scrollPosition = scrollY + windowHeight;
-
-    var elementPosition = element.getBoundingClientRect().top + scrollY + elementHeight;
- 
-    if (scrollPosition > elementPosition) {
-        return true;
-      }
-      
-      return false;
-      }
+    // Start when any part of the terminal intersects the viewport. Requiring
+    // its bottom to be visible leaves a partially visible terminal blank.
+    return rect.height > 0 && rect.top < window.innerHeight && rect.bottom > 0
+        && getComputedStyle(element).visibility === 'visible';
+}
 
 
  class Termynal {
@@ -105,6 +96,7 @@ function inView(element) {
              const started = animatedTerminals.has(this.container);
              if (!started && !inView(this.container)) return;
 
+             window.removeEventListener('resize', startWhenVisible);
              document.removeEventListener('scroll', startWhenVisible);
              document.body.removeEventListener('touchmove', startWhenVisible);
              if (started) return;
@@ -112,6 +104,7 @@ function inView(element) {
              this.start();
          };
 
+         window.addEventListener('resize', startWhenVisible);
          document.addEventListener('scroll', startWhenVisible);
          document.body.addEventListener('touchmove', startWhenVisible, { passive: true });
      }

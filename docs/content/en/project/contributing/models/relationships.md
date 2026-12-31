@@ -204,6 +204,8 @@ When many `from`/`to` combinations would otherwise force a complicated `deny`, s
 #### Actions: mutatorRef and mutatedRef
 
 Patches copy values from one component to another when the selector matches. Both fields are nested arrays of string path segments (`string[][]`). Sequence length must match: index `i` of `mutatorRef` is copied onto index `i` of `mutatedRef`.
+For relationships that compare configured fields, the source and destination values
+must agree under the configured match strategy before the relationship is identified.
 
 ```json
 "mutatorRef": [["config", "url"], ["config", "name"]],

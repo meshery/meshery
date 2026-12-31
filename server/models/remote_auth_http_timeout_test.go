@@ -1,11 +1,14 @@
 package models
 
 import (
+	"context"
 	"net/http"
 	"net/http/httptest"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/meshery/meshkit/logger"
 	"github.com/stretchr/testify/require"
 )
 
@@ -47,7 +50,58 @@ func TestRemoteAuth_BoundedHTTPClient(t *testing.T) {
 		p := newTestRemoteProvider(t, srv.URL)
 		p.requestHTTPClient = &http.Client{Timeout: 50 * time.Millisecond}
 
-		err := p.revokeToken("test-refresh-token")
+		err := p.revokeToken(context.Background(), "test-refresh-token")
 		require.Error(t, err)
 	})
+}
+
+func TestRemoteProvider_RefreshAndIntrospectNilClientFallbacks(t *testing.T) {
+	if remoteAuthClient == nil {
+		t.Fatal("expected non-nil remoteAuthClient")
+	}
+	if remoteAuthClient.Timeout != remoteAuthTimeout {
+		t.Fatalf("expected remoteAuthClient timeout %v, got %v", remoteAuthTimeout, remoteAuthClient.Timeout)
+	}
+
+	log, err := logger.New("test", logger.Options{Format: logger.SyslogLogFormat})
+	if err != nil {
+		t.Fatalf("failed to create logger: %v", err)
+	}
+
+	origDefault := remoteAuthClient
+	remoteAuthClient = &http.Client{
+		Timeout:   30 * time.Millisecond,
+		Transport: origDefault.Transport,
+	}
+	t.Cleanup(func() {
+		remoteAuthClient = origDefault
+	})
+
+	var hits atomic.Int32
+	stalled := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+		select {
+		case <-time.After(250 * time.Millisecond):
+		case <-r.Context().Done():
+		}
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer stalled.Close()
+
+	provider := &RemoteProvider{
+		RemoteProviderURL: stalled.URL,
+		Log:               log,
+	}
+
+	start := time.Now()
+	if _, err := provider.refreshToken(context.Background(), "token"); err == nil {
+		t.Fatal("expected refreshToken with nil refreshHTTPClient to time out")
+	}
+	if elapsed := time.Since(start); elapsed >= 200*time.Millisecond {
+		t.Fatalf("expected refreshToken fallback to time out quickly, took %v", elapsed)
+	}
+
+	if hits.Load() == 0 {
+		t.Fatal("expected stalled test server to receive HTTP request")
+	}
 }

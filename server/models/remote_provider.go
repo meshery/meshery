@@ -174,6 +174,19 @@ type RemoteProvider struct {
 	MeshsyncDefaultDeploymentMode connections.MeshsyncDeploymentMode
 }
 
+const defaultRemoteProviderHTTPTimeout = 30 * time.Second
+
+var defaultRemoteProviderHTTPClient = &http.Client{
+	Timeout: defaultRemoteProviderHTTPTimeout,
+}
+
+func (l *RemoteProvider) anonymousLoginHTTPClient() *http.Client {
+	if l != nil && l.requestHTTPClient != nil {
+		return l.requestHTTPClient
+	}
+	return defaultRemoteProviderHTTPClient
+}
+
 // AnonymousFlowResponse is the remote provider's reply to the anonymous-user
 // mint. It is a CONSUMED contract - the provider produces it, Meshery Server
 // only decodes it - so it is the schemas construct itself, never a local
@@ -1031,7 +1044,7 @@ func (l *RemoteProvider) InterceptLoginAndInitiateAnonymousUserSession(req *http
 	buf, _ := encoding.Marshal(connectionPayload)
 	data := bytes.NewReader(buf)
 
-	client := &http.Client{}
+	client := l.anonymousLoginHTTPClient()
 	newReq, err := http.NewRequest("POST", anonnymouseUserEp.String(), data)
 	if err != nil {
 		err = ErrDoRequest(redactURLErrors(err), http.MethodPost, safeProviderOrigin(anonnymouseUserEp))
@@ -1578,11 +1591,21 @@ func (l *RemoteProvider) GetProviderToken(req *http.Request) (string, error) {
 // It is assumed that every remote provider will support this feature
 func (l *RemoteProvider) Logout(w http.ResponseWriter, req *http.Request) error {
 	// construct remote provider logout url
-	remoteProviderURL, _ := url.Parse(fmt.Sprintf("%s%s", l.RemoteProviderURL, "/logout"))
+	remoteProviderURL, err := url.Parse(fmt.Sprintf("%s%s", l.RemoteProviderURL, "/logout"))
+	if err != nil {
+		err = ErrLogout(err)
+		l.Log.Error(err)
+		return err
+	}
 	l.Log.Debug("constructed url: ", remoteProviderURL.String())
 
 	// make http.Request type variable with the constructed URL
-	cReq, _ := http.NewRequest(req.Method, remoteProviderURL.String(), req.Body)
+	cReq, err := http.NewRequestWithContext(req.Context(), req.Method, remoteProviderURL.String(), req.Body)
+	if err != nil {
+		err = ErrLogout(err)
+		l.Log.Error(err)
+		return err
+	}
 	tokenString, err := l.GetToken(req)
 	if err != nil {
 		err = ErrLogout(err)
@@ -1632,7 +1655,7 @@ func (l *RemoteProvider) Logout(w http.ResponseWriter, req *http.Request) error 
 		// gets the token from the request headers
 		ck, err := req.Cookie(TokenCookieName)
 		if err == nil {
-			err = l.revokeToken(ck.Value)
+			err = l.revokeToken(req.Context(), ck.Value)
 		}
 		if err != nil {
 			l.Log.Error(ErrLogout(fmt.Errorf("token cannot be revoked:%v", err)))
@@ -2254,22 +2277,68 @@ func (l *RemoteProvider) PublishResults(req *http.Request, result *MesheryResult
 	return "", err
 }
 
-// PublishSmiResults returns ErrInvalidCapability when PersistSMIResults is not
-// configured and otherwise returns ErrGetToken, because the Provider interface
-// has no request-scoped token parameter and this method no longer reads the
-// removed process-global viper "opt-token".
-//
-// TODO(#27198): Before re-enabling remote SMI result publishing (currently has no
-// callers in this repository), extend models.Provider.PublishSmiResults to
-// accept a request-scoped token (or *http.Request) instead of using global state.
-func (l *RemoteProvider) PublishSmiResults(_ *SmiResult) (string, error) {
-	_, hasCapability := l.endpointForFeature(PersistSMIResults)
+// PublishSmiResults publishes SMI results to the remote provider synchronously
+// using the supplied request-scoped auth token.
+func (l *RemoteProvider) PublishSmiResults(tokenVal string, result *SmiResult) (string, error) {
+	ep, hasCapability := l.endpointForFeature(PersistSMIResults)
 	if !hasCapability {
 		l.Log.Error(ErrOperationNotAvailable)
 		return "", ErrInvalidCapability("PersistSMIResults", l.Name())
 	}
 
-	return "", ErrGetToken(fmt.Errorf("PublishSmiResults requires a per-request token; global opt-token is no longer supported"))
+	tokenVal = strings.TrimSpace(tokenVal)
+	if tokenVal == "" {
+		return "", ErrGetToken(fmt.Errorf("provider token is required to publish SMI results"))
+	}
+
+	data, err := json.Marshal(result)
+	if err != nil {
+		return "", ErrMarshal(err, "meshery metrics for shipping")
+	}
+
+	l.Log.Debug(fmt.Sprintf("Result: %s, size: %d", data, len(data)))
+	l.Log.Info("attempting to publish results to remote provider")
+	bf := bytes.NewReader(data)
+
+	remoteProviderURL, err := url.Parse(l.RemoteProviderURL + ep)
+	if err != nil {
+		return "", ErrUrlParse(err)
+	}
+	cReq, err := http.NewRequest(http.MethodPost, remoteProviderURL.String(), bf)
+	if err != nil {
+		return "", ErrDoRequest(err, http.MethodPost, remoteProviderURL.String())
+	}
+	resp, err := l.DoRequest(cReq, tokenVal)
+	if err != nil {
+		if resp == nil {
+			return "", httputil.PreserveProviderResponseMetadata(ErrUnreachableRemoteProvider(err), err)
+		}
+		return "", ErrPost(err, "SMI Result", resp.StatusCode)
+	}
+	if resp == nil {
+		return "", ErrUnreachableRemoteProvider(fmt.Errorf("remote provider returned an empty response"))
+	}
+	defer func() {
+		_ = resp.Body.Close()
+	}()
+
+	bdr, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return "", ErrDataRead(err, "SMI Result")
+	}
+	if resp.StatusCode == http.StatusCreated {
+		l.Log.Info("results published to remote provider")
+		idMap := map[string]string{}
+		if err = json.Unmarshal(bdr, &idMap); err != nil {
+			return "", ErrUnmarshal(err, "idMap")
+		}
+		resultID, ok := idMap["id"]
+		if ok {
+			return resultID, nil
+		}
+		return "", nil
+	}
+	return "", ErrPost(fmt.Errorf("unexpected status code %d", resp.StatusCode), string(bdr), resp.StatusCode)
 }
 
 // PersistEvent persists a user-initiated event to the remote provider.
@@ -2341,7 +2410,10 @@ func (l *RemoteProvider) persistEventRemote(event events.Event, tokenString stri
 	bf := bytes.NewBuffer(data)
 	remoteProviderURL, _ := url.Parse(l.RemoteProviderURL + ep)
 
-	cReq, _ := http.NewRequest(http.MethodPost, remoteProviderURL.String(), bf)
+	// Some handlers wait for this save, so don't wait forever for an answer.
+	ctx, cancel := l.connectionRequestContext()
+	defer cancel()
+	cReq, _ := http.NewRequestWithContext(ctx, http.MethodPost, remoteProviderURL.String(), bf)
 
 	resp, err := l.DoRequest(cReq, tokenString)
 	if err != nil {
@@ -3395,7 +3467,9 @@ func (l *RemoteProvider) GetMesheryPattern(req *http.Request, patternID string, 
 	resp, err := l.DoRequest(cReq, tokenString)
 	if err != nil {
 		if resp == nil {
-			return nil, ErrUnreachableRemoteProvider(err)
+			// Keep the status and Retry-After DoRequest kept, such as a
+			// failed token refresh's 429.
+			return nil, httputil.PreserveProviderResponseMetadata(ErrUnreachableRemoteProvider(err), err)
 		}
 		err = ErrFetch(err, "design:"+patternID, resp.StatusCode)
 		l.Log.Error(err)
@@ -3416,11 +3490,21 @@ func (l *RemoteProvider) GetMesheryPattern(req *http.Request, patternID string, 
 		return bdr, nil
 	}
 
+	// Keep the backend's status on the error, so a design it reports missing
+	// is answered 404, as the local provider answers it. A 429 also keeps the
+	// backend's Retry-After, so the handler forwards its delay, not the default.
+	withProviderMetadata := func(e error) error {
+		e = httputil.WithProviderStatus(e, resp.StatusCode)
+		if resp.StatusCode == http.StatusTooManyRequests {
+			e = httputil.WithProviderRetryAfter(e, resp.Header.Get("Retry-After"))
+		}
+		return e
+	}
 	if string(bdr) != "null" && string(bdr) != "" {
-		return bdr, errors.New(string(bdr))
+		return bdr, withProviderMetadata(errors.New(string(bdr)))
 	}
 
-	err = fmt.Errorf("failed to get the design with id %s: %s", patternID, bdr)
+	err = withProviderMetadata(fmt.Errorf("failed to get the design with id %s: %s", patternID, bdr))
 	l.Log.Error(err)
 	return bdr, err
 }
@@ -3502,12 +3586,24 @@ func (l *RemoteProvider) CloneMesheryPattern(req *http.Request, patternID string
 		l.Log.Error(err)
 		return nil, err
 	}
+	// Keep the backend's status on the error, as CloneMesheryFilter does, so
+	// the handler answers a remote 403, 404 or 5xx with that status instead
+	// of 500. A 429 also keeps the backend's Retry-After.
+	withProviderMetadata := func(e error, resp *http.Response) error {
+		e = httputil.WithProviderStatus(e, resp.StatusCode)
+		if resp.StatusCode == http.StatusTooManyRequests {
+			e = httputil.WithProviderRetryAfter(e, resp.Header.Get("Retry-After"))
+		}
+		return e
+	}
 	resp, err := l.DoRequest(cReq, tokenString)
 	if err != nil {
 		if resp == nil {
-			return nil, ErrUnreachableRemoteProvider(err)
+			// DoRequest answers every error with a nil response, so this is
+			// the path a failed token refresh takes: keep its metadata.
+			return nil, httputil.PreserveProviderResponseMetadata(ErrUnreachableRemoteProvider(err), err)
 		}
-		err = ErrClone(err, "design")
+		err = withProviderMetadata(ErrClone(err, "design"), resp)
 		l.Log.Error(err)
 		return nil, err
 	}
@@ -3517,14 +3613,15 @@ func (l *RemoteProvider) CloneMesheryPattern(req *http.Request, patternID string
 	bdr, err := io.ReadAll(resp.Body)
 	if err != nil {
 		l.Log.Error(ErrDataRead(err, "response body"))
-		return nil, err
+		// A truncated error body still has the backend's status and delay.
+		return nil, withProviderMetadata(err, resp)
 	}
 
 	if resp.StatusCode == http.StatusOK {
 		l.Log.Info("design cloned from remote provider")
 		return bdr, nil
 	}
-	err = ErrClone(fmt.Errorf("error while cloning design file with id %s: %s", patternID, bdr), "design")
+	err = withProviderMetadata(ErrClone(fmt.Errorf("error while cloning design file with id %s: %s", patternID, bdr), "design"), resp)
 	l.Log.Error(err)
 	return nil, err
 }
@@ -3559,7 +3656,7 @@ func (l *RemoteProvider) PublishCatalogPattern(req *http.Request, publishPattern
 	resp, err := l.DoRequest(cReq, tokenString)
 	if err != nil {
 		if resp == nil {
-			return nil, ErrUnreachableRemoteProvider(err)
+			return nil, httputil.PreserveProviderResponseMetadata(ErrUnreachableRemoteProvider(err), err)
 		}
 		err = ErrPublish(err, "design")
 		l.Log.Error(err)
@@ -3570,15 +3667,16 @@ func (l *RemoteProvider) PublishCatalogPattern(req *http.Request, publishPattern
 	}()
 	bdr, err := io.ReadAll(resp.Body)
 	if err != nil {
-		l.Log.Error(ErrDataRead(err, "response body"))
-		return nil, err
+		readErr := ErrDataRead(err, "response body")
+		l.Log.Error(readErr)
+		return nil, withRemoteResponseMetadata(readErr, resp)
 	}
 
 	if resp.StatusCode == http.StatusOK {
 		l.Log.Info("design published to catalog")
 		return bdr, nil
 	}
-	err = ErrPublish(fmt.Errorf("error while publishing design file to catalog with id %s: %s", publishPatternRequest.ID, bdr), "design")
+	err = withRemoteResponseMetadata(ErrPublish(fmt.Errorf("error while publishing design file to catalog with id %s: %s", publishPatternRequest.ID, bdr), "design"), resp)
 	l.Log.Error(err)
 	return nil, err
 }
@@ -3613,7 +3711,7 @@ func (l *RemoteProvider) UnPublishCatalogPattern(req *http.Request, publishPatte
 	resp, err := l.DoRequest(cReq, tokenString)
 	if err != nil {
 		if resp == nil {
-			return nil, ErrUnreachableRemoteProvider(err)
+			return nil, httputil.PreserveProviderResponseMetadata(ErrUnreachableRemoteProvider(err), err)
 		}
 		err = ErrPublish(err, "design")
 		l.Log.Error(err)
@@ -3624,15 +3722,16 @@ func (l *RemoteProvider) UnPublishCatalogPattern(req *http.Request, publishPatte
 	}()
 	bdr, err := io.ReadAll(resp.Body)
 	if err != nil {
-		l.Log.Error(ErrDataRead(err, "response body"))
-		return nil, err
+		readErr := ErrDataRead(err, "response body")
+		l.Log.Error(readErr)
+		return nil, withRemoteResponseMetadata(readErr, resp)
 	}
 
 	if resp.StatusCode == http.StatusOK {
 		l.Log.Info("design unpublished from catalog")
 		return bdr, nil
 	}
-	err = ErrPublish(fmt.Errorf("error while unpublishing design file from catalog with id %s: %s", publishPatternRequest.ID, bdr), "design")
+	err = withRemoteResponseMetadata(ErrPublish(fmt.Errorf("error while unpublishing design file from catalog with id %s: %s", publishPatternRequest.ID, bdr), "design"), resp)
 	l.Log.Error(err)
 	return nil, err
 }
@@ -4081,7 +4180,7 @@ func (l *RemoteProvider) CloneMesheryFilter(req *http.Request, filterID string, 
 	resp, err := l.DoRequest(cReq, tokenString)
 	if err != nil {
 		if resp == nil {
-			return nil, ErrUnreachableRemoteProvider(err)
+			return nil, httputil.PreserveProviderResponseMetadata(ErrUnreachableRemoteProvider(err), err)
 		}
 		err = httputil.WithProviderStatus(ErrClone(err, "filter"), resp.StatusCode)
 		l.Log.Error(err)
@@ -4092,15 +4191,16 @@ func (l *RemoteProvider) CloneMesheryFilter(req *http.Request, filterID string, 
 	}()
 	bdr, err := io.ReadAll(resp.Body)
 	if err != nil {
-		l.Log.Error(ErrDataRead(err, "response body"))
-		return nil, err
+		readErr := ErrDataRead(err, "response body")
+		l.Log.Error(readErr)
+		return nil, withRemoteResponseMetadata(readErr, resp)
 	}
 
 	if resp.StatusCode == http.StatusOK {
 		l.Log.Info("filter cloned from remote provider")
 		return bdr, nil
 	}
-	err = httputil.WithProviderStatus(ErrClone(fmt.Errorf("error while cloning filter with id %s: %s", filterID, bdr), "filter"), resp.StatusCode)
+	err = withRemoteResponseMetadata(ErrClone(fmt.Errorf("error while cloning filter with id %s: %s", filterID, bdr), "filter"), resp)
 	l.Log.Error(err)
 	return nil, err
 }
@@ -4135,7 +4235,7 @@ func (l *RemoteProvider) PublishCatalogFilter(req *http.Request, publishFilterRe
 	resp, err := l.DoRequest(cReq, tokenString)
 	if err != nil {
 		if resp == nil {
-			return nil, ErrUnreachableRemoteProvider(err)
+			return nil, httputil.PreserveProviderResponseMetadata(ErrUnreachableRemoteProvider(err), err)
 		}
 		err = ErrPublish(err, "filter")
 		l.Log.Error(err)
@@ -4146,15 +4246,16 @@ func (l *RemoteProvider) PublishCatalogFilter(req *http.Request, publishFilterRe
 	}()
 	bdr, err := io.ReadAll(resp.Body)
 	if err != nil {
-		l.Log.Error(ErrDataRead(err, "response body"))
-		return nil, err
+		readErr := ErrDataRead(err, "response body")
+		l.Log.Error(readErr)
+		return nil, withRemoteResponseMetadata(readErr, resp)
 	}
 
 	if resp.StatusCode == http.StatusOK {
 		l.Log.Info("filter published to catalog")
 		return bdr, nil
 	}
-	err = ErrPublish(fmt.Errorf("error while publishing filter file to catalog with id %s: %s", publishFilterRequest.ID, bdr), "filter")
+	err = withRemoteResponseMetadata(ErrPublish(fmt.Errorf("error while publishing filter file to catalog with id %s: %s", publishFilterRequest.ID, bdr), "filter"), resp)
 	l.Log.Error(err)
 	return nil, err
 }
@@ -4189,7 +4290,7 @@ func (l *RemoteProvider) UnPublishCatalogFilter(req *http.Request, publishFilter
 	resp, err := l.DoRequest(cReq, tokenString)
 	if err != nil {
 		if resp == nil {
-			return nil, ErrUnreachableRemoteProvider(err)
+			return nil, httputil.PreserveProviderResponseMetadata(ErrUnreachableRemoteProvider(err), err)
 		}
 		err = ErrUnpPublish(err, "filter")
 		l.Log.Error(err)
@@ -4200,15 +4301,16 @@ func (l *RemoteProvider) UnPublishCatalogFilter(req *http.Request, publishFilter
 	}()
 	bdr, err := io.ReadAll(resp.Body)
 	if err != nil {
-		l.Log.Error(ErrDataRead(err, "response body"))
-		return nil, err
+		readErr := ErrDataRead(err, "response body")
+		l.Log.Error(readErr)
+		return nil, withRemoteResponseMetadata(readErr, resp)
 	}
 
 	if resp.StatusCode == http.StatusOK {
 		l.Log.Info("filter unpublished from catalog")
 		return bdr, nil
 	}
-	err = ErrUnpPublish(fmt.Errorf("error while unpublishing filter file from catalog with id %s: %s", publishFilterRequest.ID, bdr), "filter")
+	err = withRemoteResponseMetadata(ErrUnpPublish(fmt.Errorf("error while unpublishing filter file from catalog with id %s: %s", publishFilterRequest.ID, bdr), "filter"), resp)
 	l.Log.Error(err)
 	return nil, err
 }
@@ -5668,49 +5770,87 @@ func (l *RemoteProvider) GetConnectionByID(token string, connectionID core.Uuid)
 	return nil, resp.StatusCode, ErrFetch(fmt.Errorf("unable to retrieve connection with id %s", connectionID), "connection", resp.StatusCode)
 }
 
-// UpdateConnectionStatusByID updates a connection's status by its ID.
-// Note: The HTTP route for this functionality has been removed, but the method
-// is kept for internal use by state machines and other internal components.
-func (l *RemoteProvider) UpdateConnectionStatusByID(token string, connectionID core.Uuid, connectionStatus connections.ConnectionStatus) (*connections.Connection, int, error) {
+// putConnection is the only place a connection is PUT by its id. It applies
+// change on top of stored, the connection as the remote provider has it.
+//
+// The remote PUT replaces the whole connection, so a field missing from the body
+// is stored empty: sending only what changed wipes the name, kind, type, subType,
+// metadata and credential (issue #8716). Callers pass what changed, and stored is
+// required so that the rest always goes with it.
+func (l *RemoteProvider) putConnection(token string, change *connections.ConnectionPayload, stored *connections.Connection) (*connections.Connection, int, error) {
 	ep, hasCapability := l.endpointForFeature(PersistConnection)
 	if !hasCapability {
 		l.Log.Error(ErrOperationNotAvailable)
 		return nil, http.StatusForbidden, ErrInvalidCapability("PersistConnection", l.Name())
 	}
-
-	// Use the connection endpoint with PUT to update status
-	// The payload includes just the status field
-	payload := map[string]interface{}{
-		"status": connectionStatus,
+	if stored == nil {
+		return nil, http.StatusNotFound, ErrResultNotFound(fmt.Errorf("no stored connection with id %s to update", change.ID))
 	}
-	payloadBytes, err := json.Marshal(payload)
+	connections.MergePayloadOntoExisting(change, stored)
+
+	body, err := json.Marshal(change)
 	if err != nil {
 		return nil, http.StatusInternalServerError, err
 	}
-	bf := bytes.NewBuffer(payloadBytes)
-	remoteProviderURL, _ := url.Parse(fmt.Sprintf("%s%s/%s", l.RemoteProviderURL, ep, connectionID))
-
-	cReq, _ := http.NewRequest(http.MethodPut, remoteProviderURL.String(), bf)
+	remoteProviderURL, _ := url.Parse(fmt.Sprintf("%s%s/%s", l.RemoteProviderURL, ep, change.ID))
+	l.Log.Debug("Making request to : ", remoteProviderURL.String())
+	reqCtx, cancelReq := l.connectionRequestContext()
+	defer cancelReq()
+	cReq, _ := http.NewRequestWithContext(reqCtx, http.MethodPut, remoteProviderURL.String(), bytes.NewReader(body))
 
 	resp, err := l.DoRequest(cReq, token)
 	if err != nil {
-		l.Log.Error(err)
-		return nil, http.StatusInternalServerError, ErrUpdateConnectionStatus(err, http.StatusInternalServerError)
+		if resp == nil {
+			return nil, http.StatusInternalServerError, ErrUnreachableRemoteProvider(err)
+		}
+		return nil, resp.StatusCode, ErrFetch(err, "Update Connection", resp.StatusCode)
 	}
+	defer func() {
+		if err := resp.Body.Close(); err != nil {
+			l.Log.Error(err)
+		}
+	}()
+
 	bdr, err := io.ReadAll(resp.Body)
 	if err != nil {
 		return nil, http.StatusInternalServerError, ErrDataRead(err, "Update Connection")
 	}
-	if resp.StatusCode == http.StatusOK {
-		var conn connections.Connection
-		if err = json.Unmarshal(bdr, &conn); err != nil {
-			return nil, http.StatusInternalServerError, ErrUnmarshal(err, "connection")
-		}
-		return &conn, resp.StatusCode, nil
+	if resp.StatusCode != http.StatusOK {
+		return nil, resp.StatusCode, ErrFetch(fmt.Errorf("failed to update the connection"), string(bdr), resp.StatusCode)
 	}
 
-	l.Log.Debug(string(bdr))
-	return nil, resp.StatusCode, ErrUpdateConnectionStatus(fmt.Errorf("unable to update connection with id %s", connectionID), resp.StatusCode)
+	var conn connections.Connection
+	if err = json.Unmarshal(bdr, &conn); err != nil {
+		return nil, http.StatusInternalServerError, ErrUnmarshal(err, "connection")
+	}
+	return &conn, resp.StatusCode, nil
+}
+
+// putConnectionStatus moves the stored connection to newStatus and changes
+// nothing else. If it is already in newStatus there is no PUT: Discovery re-runs
+// each time the UI loads (K8sFSMMiddleware), and writing the same row back every
+// time would undo whatever the user saved between the read and the PUT, such as a
+// new name.
+func (l *RemoteProvider) putConnectionStatus(token string, connectionID core.Uuid, newStatus connections.ConnectionStatus, stored *connections.Connection) (*connections.Connection, int, error) {
+	if stored != nil && stored.Status == newStatus {
+		return stored, http.StatusOK, nil
+	}
+	updated, statusCode, err := l.putConnection(token, &connections.ConnectionPayload{ID: connectionID, Status: newStatus}, stored)
+	if err != nil {
+		return nil, statusCode, ErrUpdateConnectionStatus(err, statusCode)
+	}
+	return updated, statusCode, nil
+}
+
+// UpdateConnectionStatusByID updates a connection's status by its ID.
+// Note: The HTTP route for this functionality has been removed, but the method
+// is kept for internal use by state machines and other internal components.
+func (l *RemoteProvider) UpdateConnectionStatusByID(token string, connectionID core.Uuid, connectionStatus connections.ConnectionStatus) (*connections.Connection, int, error) {
+	stored, statusCode, err := l.GetConnectionByID(token, connectionID)
+	if err != nil {
+		return nil, statusCode, err
+	}
+	return l.putConnectionStatus(token, connectionID, connectionStatus, stored)
 }
 
 // UpdateConnectionStatusIf updates a connection's status to newStatus only
@@ -5724,7 +5864,10 @@ func (l *RemoteProvider) UpdateConnectionStatusByID(token string, connectionID c
 // passes. The gate only covers the window after the PUT, up to the
 // report. Closing the read-to-PUT window needs a conditional-update API
 // on the remote side, tracked as a follow-up to issue #23248; until
-// then, callers must not rely on this alone for the remote path.
+// then, callers must not rely on this alone for the remote path. The
+// window applies to every field, since the PUT carries the whole row as
+// it was read. A connection already in newStatus is not written at all,
+// so the window is open only when the status actually changes.
 func (l *RemoteProvider) UpdateConnectionStatusIf(token string, connectionID core.Uuid, fromStatuses []connections.ConnectionStatus, newStatus connections.ConnectionStatus) (bool, *connections.Connection, error) {
 	current, _, err := l.GetConnectionByID(token, connectionID)
 	if err != nil {
@@ -5735,7 +5878,7 @@ func (l *RemoteProvider) UpdateConnectionStatusIf(token string, connectionID cor
 	}
 	for _, fromStatus := range fromStatuses {
 		if current.Status == fromStatus {
-			updated, _, err := l.UpdateConnectionStatusByID(token, connectionID, newStatus)
+			updated, _, err := l.putConnectionStatus(token, connectionID, newStatus, current)
 			if err != nil {
 				return false, nil, err
 			}
@@ -5791,13 +5934,52 @@ func (l *RemoteProvider) UpdateConnection(req *http.Request, connection *connect
 	return nil, ErrFetch(fmt.Errorf("failed to update the connection"), string(bdr), resp.StatusCode)
 }
 
+// UpdateConnectionMetadataFieldIfConnected sets or removes one metadata field
+// only when the stored connection is connected and still matches the caller's
+// snapshot, and reports whether the write applied. The remote provider has no
+// conditional-update API, so this is best-effort: the stored connection is
+// read immediately before the PUT, the field is merged into that latest
+// metadata so the endpoint and linked credential stay paired, and a
+// configuration or status change landing between the read and the PUT can
+// still slip through.
+func (l *RemoteProvider) UpdateConnectionMetadataFieldIfConnected(token string, connectionID core.Uuid, expectedUpdatedAt time.Time, field string, value any) (bool, *connections.Connection, error) {
+	if strings.TrimSpace(field) == "" {
+		return false, nil, ErrDBPut(errors.New("connection metadata field must not be blank"))
+	}
+	stored, statusCode, err := l.GetConnectionByID(token, connectionID)
+	if err != nil {
+		if statusCode == http.StatusNotFound {
+			return false, nil, nil
+		}
+		return false, nil, err
+	}
+	if stored == nil {
+		return false, nil, nil
+	}
+	if stored.Status != connections.CONNECTED {
+		return false, stored, nil
+	}
+	if !expectedUpdatedAt.IsZero() && !stored.UpdatedAt.Equal(expectedUpdatedAt) {
+		return false, stored, nil
+	}
+	nextMetadata := core.Map{}
+	for key, existing := range stored.Metadata {
+		nextMetadata[key] = existing
+	}
+	if value == nil {
+		delete(nextMetadata, field)
+	} else {
+		nextMetadata[field] = value
+	}
+	updated, _, err := l.putConnection(token, &connections.ConnectionPayload{ID: connectionID, MetaData: nextMetadata}, stored)
+	if err != nil {
+		return false, nil, err
+	}
+	return true, updated, nil
+}
+
 // UpdateConnectionById - to update an existing connection using the connection id
 func (l *RemoteProvider) UpdateConnectionById(token string, connection *connections.ConnectionPayload, connId string) (*connections.Connection, error) {
-	ep, hasCapability := l.endpointForFeature(PersistConnection)
-	if !hasCapability {
-		l.Log.Error(ErrOperationNotAvailable)
-		return nil, ErrInvalidCapability("PersistConnection", l.Name())
-	}
 	// Ensure the payload carries the URL id so the remote provider keys the
 	// update on the intended connection even if the client omitted `id`
 	// (avoids duplicate-row creation). Fail fast on an unparseable connId.
@@ -5810,54 +5992,14 @@ func (l *RemoteProvider) UpdateConnectionById(token string, connection *connecti
 	}
 	// A partial payload (e.g. the UI's connect action sending only {status}, or an
 	// FSM status transition sending only {kind, metadata, status}) must not
-	// clobber the fields it omits on the remote row. Backfill omitted fields from
-	// the persisted connection before sending the full PUT.
-	existing, _, gerr := l.GetConnectionByID(token, connection.ID)
-	if gerr != nil {
-		return nil, gerr
-	}
-	if existing != nil {
-		connections.MergePayloadOntoExisting(connection, existing)
-	}
-	_conn, err := json.Marshal(connection)
+	// clobber the fields it omits on the remote row; putConnection backfills them
+	// from the stored connection.
+	stored, _, err := l.GetConnectionByID(token, connection.ID)
 	if err != nil {
 		return nil, err
 	}
-	bf := bytes.NewBuffer(_conn)
-	remoteProviderURL, _ := url.Parse(fmt.Sprintf("%s%s/%s", l.RemoteProviderURL, ep, connId))
-	l.Log.Debug("Making request to : ", remoteProviderURL.String())
-	reqCtx, cancelReq := l.connectionRequestContext()
-	defer cancelReq()
-	cReq, _ := http.NewRequestWithContext(reqCtx, http.MethodPut, remoteProviderURL.String(), bf)
-	tokenString := token
-
-	resp, err := l.DoRequest(cReq, tokenString)
-	if err != nil {
-		if resp == nil {
-			return nil, ErrUnreachableRemoteProvider(err)
-		}
-		return nil, ErrFetch(err, "Update Connection", resp.StatusCode)
-	}
-	defer func() {
-		if err := resp.Body.Close(); err != nil {
-			l.Log.Error(err)
-		}
-	}()
-
-	bdr, err := io.ReadAll(resp.Body)
-	if err != nil {
-		return nil, ErrDataRead(err, "Update Connection")
-	}
-
-	if resp.StatusCode == http.StatusOK {
-		var conn connections.Connection
-		if err = json.Unmarshal(bdr, &conn); err != nil {
-			return nil, ErrUnmarshal(err, "connection")
-		}
-		return &conn, nil
-	}
-
-	return nil, ErrFetch(fmt.Errorf("failed to update the connection"), string(bdr), resp.StatusCode)
+	updated, _, err := l.putConnection(token, connection, stored)
+	return updated, err
 }
 
 // DeleteConnection - to delete a saved connection
@@ -5985,7 +6127,7 @@ func (l *RemoteProvider) LogoutMesheryServer() error {
 	}
 	defer l.clearMostRecentToken()
 
-	if err := l.revokeToken(token); err != nil {
+	if err := l.revokeToken(context.Background(), token); err != nil {
 		return ErrLogout(err)
 	}
 	return nil
@@ -6002,6 +6144,12 @@ var providerPackageStallTimeout = 30 * time.Second
 // however steadily it progresses. Both timeouts are variables so tests can
 // shorten them.
 var providerPackageDownloadTimeout = 10 * time.Minute
+
+func providerPackageDownloadClient() *http.Client {
+	return &http.Client{
+		Timeout: providerPackageDownloadTimeout,
+	}
+}
 
 // stalePartialInstallAge is how old a leftover staging directory must be before
 // the next install sweeps it. A process killed mid-extraction leaves its
@@ -6057,7 +6205,7 @@ func TarXZF(srcURL, destination string, log logger.Handler) error {
 	if err != nil {
 		return fmt.Errorf("invalid package url %v: %w", srcURL, err)
 	}
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := providerPackageDownloadClient().Do(req)
 	if err != nil {
 		return downloadError(fmt.Errorf("could not reach %v: %w", srcURL, err))
 	}
@@ -6444,7 +6592,12 @@ func (l *RemoteProvider) GetCredentialByID(token string, credentialID core.Uuid)
 	if err != nil {
 		return nil, http.StatusInternalServerError, ErrUrlParse(err)
 	}
-	cReq, err := http.NewRequest(http.MethodGet, remoteProviderURL.String(), nil)
+	// Connect and auto-registration read the linked credential while they
+	// hold the connection's machine, so a stalled provider must not hold it
+	// forever. The deadline stays active until the body has been read.
+	reqCtx, cancelReq := l.connectionRequestContext()
+	defer cancelReq()
+	cReq, err := http.NewRequestWithContext(reqCtx, http.MethodGet, remoteProviderURL.String(), nil)
 	if err != nil {
 		return nil, http.StatusInternalServerError, ErrFetch(err, "Credential", http.StatusInternalServerError)
 	}

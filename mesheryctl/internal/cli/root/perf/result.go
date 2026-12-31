@@ -71,6 +71,7 @@ type resultStruct struct {
 	Duration      string
 	MesheryID     *core.Uuid
 	LoadGenerator string
+	RetCodes      map[string]int64
 }
 
 var (
@@ -116,7 +117,7 @@ mesheryctl perf result saturday-profile --view
 
 	RunE: func(cmd *cobra.Command, args []string) error {
 		// used for searching performance profile
-		var searchString, profileID string
+		var profileID string
 		// setting up for error formatting
 		cmdUsed = cmd.Name()
 
@@ -132,14 +133,7 @@ mesheryctl perf result saturday-profile --view
 
 		rawProfileName := strings.Join(args, " ")
 
-		// handles spaces in args if quoted args passed
-		for i, arg := range args {
-			args[i] = strings.ReplaceAll(arg, " ", "%20")
-		}
-		// Merge args to get profile-name
-		searchString = strings.Join(args, "%20")
-
-		profiles, err := fetchAllPerformanceProfiles(mctlCfg.GetBaseMesheryURL(), searchString)
+		profiles, err := fetchAllPerformanceProfiles(mctlCfg.GetBaseMesheryURL(), rawProfileName)
 		if err != nil {
 			utils.Log.Error(err)
 			return err
@@ -196,7 +190,7 @@ mesheryctl perf result saturday-profile --view
 				return err
 			}
 		} else if !viewSingleResult { // print all results
-			utils.PrintToTable([]string{"NAME", "MESH", "QPS", "DURATION", "P50 (MS)", "P99.9 (MS)", "START-TIME"}, data, nil)
+			utils.PrintToTable([]string{"NAME", "MESH", "QPS", "DURATION", "FAILED", "P50 (MS)", "P99.9 (MS)", "START-TIME"}, data, nil)
 		} else {
 			index := 0
 			// if more than one result exist ask for index
@@ -223,6 +217,9 @@ mesheryctl perf result saturday-profile --view
 			printf("Endpoint: %v\n", a.URL)
 			printf("QPS: %s\n", formatQPS(a.QPS))
 			printf("Test run duration: %v\n", a.Duration)
+			if failed, total := countFailedRequests(a.RetCodes); total > 0 {
+				printf("Failed requests: %d of %d (%s)\n", failed, total, formatStatusCodes(a.RetCodes))
+			}
 			printf(
 				"Latencies _ms: Avg: %v, Max: %v, Min: %v, P50: %s, P90: %s, P99: %s\n",
 				a.LatenciesMs.Average,
@@ -332,7 +329,7 @@ func performanceResultsToStringArrays(results []models.PerformanceResult) ([][]s
 		if result.TestStartTime != nil {
 			startTime = result.TestStartTime.Format("2006-01-02 15:04:05")
 		}
-		data = append(data, []string{result.Name, serviceMesh, qps, duration, p50, p99_9, startTime})
+		data = append(data, []string{result.Name, serviceMesh, qps, duration, formatFailedRequests(result.RunnerResults.RetCodes), p50, p99_9, startTime})
 
 		// append data for extended output
 		name := "None"
@@ -380,6 +377,7 @@ func performanceResultsToStringArrays(results []models.PerformanceResult) ([][]s
 			StartTime:     result.TestStartTime,
 			MesheryID:     &mesheryid,
 			LoadGenerator: loadGenerator,
+			RetCodes:      result.RunnerResults.RetCodes,
 		}
 
 		expendedData = append(expendedData, a)

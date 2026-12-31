@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"io"
 	"net/http"
 
 	"github.com/meshery/meshery/server/machines"
@@ -213,7 +212,7 @@ func (h *Handler) UpdateConnectionControllersConfig(w http.ResponseWriter, req *
 				}).Build()
 			h.persistAndPublish(provider, token, userID, event)
 		} else {
-			h.log.Debugf("controllers config: persisted MeshSync deployment mode for disconnected connection %s; reconciliation deferred until next connect", connectionID)
+			h.log.Debugf("controllers config: persisted MeshSync deployment mode for connection %s, which is disconnected or not tracked yet; reconciliation deferred until next connect", connectionID)
 		}
 	}
 
@@ -238,10 +237,8 @@ func (h *Handler) UpdateConnectionControllersConfig(w http.ResponseWriter, req *
 // configuration write payload. On failure it writes the HTTP error response
 // and returns ok=false.
 func (h *Handler) readControllersConfigPayload(w http.ResponseWriter, req *http.Request) (*controllersconfig.MesheryControllersConfig, bool) {
-	body, err := io.ReadAll(req.Body)
-	if err != nil {
-		h.log.Error(ErrRequestBody(err))
-		writeMeshkitError(w, ErrRequestBody(err), http.StatusInternalServerError)
+	body, ok := h.readConnectionPayload(w, req)
+	if !ok {
 		return nil, false
 	}
 	payload := &controllersconfig.MesheryControllersConfigPayload{}
@@ -575,7 +572,7 @@ func (h *Handler) reconcileInheritedDeploymentMode(
 		return
 	}
 	if !reconciled {
-		h.log.Debugf("controllers config: persisted inherited MeshSync deployment mode for disconnected connection %s; reconciliation deferred until next connect", connection.ID)
+		h.log.Debugf("controllers config: persisted inherited MeshSync deployment mode for connection %s, which is disconnected or not tracked yet; reconciliation deferred until next connect", connection.ID)
 		return
 	}
 	h.emitControllersConfigApplyEvent(newEvent, provider, token, userID, events.Informational, fmt.Sprintf("MeshSync deployment mode changed from '%s' to '%s' following the server-wide default.", previous, desired.Mode), map[string]interface{}{

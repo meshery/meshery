@@ -29,6 +29,20 @@ func TestListOrganizations(t *testing.T) {
 			ExpectError:      false,
 		},
 		{
+			Name:             "given --search when organization list then the search is sent trimmed",
+			Args:             []string{"list", "--search", " lay "},
+			URL:              fmt.Sprintf("/%s?page=0&pagesize=10&search=lay", organizationsApiPath),
+			Fixture:          "list.organization.search.response.golden",
+			ExpectedResponse: "list.organization.search.golden",
+		},
+		{
+			Name:             "given --count and --search when organization list then only the matching organizations are counted",
+			Args:             []string{"list", "--count", "--search", "lay"},
+			URL:              fmt.Sprintf("/%s?page=0&pagesize=10&search=lay", organizationsApiPath),
+			Fixture:          "list.organization.search.count.response.golden",
+			ExpectedResponse: "list.organization.search.count.golden",
+		},
+		{
 			Name:             "given extra positional arguments when organization list then throw error",
 			Args:             []string{"list", "extra-arg"},
 			URL:              "",

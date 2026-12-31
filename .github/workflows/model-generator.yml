@@ -74,6 +74,8 @@ jobs:
           CRED: ${{ secrets.INTEGRATION_SPREADSHEET_CRED }}
         run: |
           cd mesheryctl
+          # --sync-relationships is left out because the Relationships tab lacks the
+          # headers it needs (schemaVersion). Re-add it when step 3 of #25623 lands.
           ./mesheryctl registry update \
             -i ../models \
             --spreadsheet-id "1DZHnzxYWOlJ69Oguz4LkRVTFM79kC2tuvdwizOJmeMw" \

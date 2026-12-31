@@ -46,8 +46,8 @@ mesheryctl | fa fa-terminal
 mesheryctl design import -f <path-or-URL> [-n <design-name>]
 ```
 
-- `-f` is a local path or a direct URL to the file.
-- `-n` names the design. Without it, `mesheryctl` uses the file name.
+- `-f` is a local path or a direct `http`/`https` URL (case-insensitive) with a host name. Paths without `://` and Windows drive paths are treated as local files.
+- `-n` names the design (leading and trailing whitespace is trimmed, and blank values are rejected when passed). Without it, `mesheryctl` uses the file name, which must be present in a URL's path.
 - `-s` / `--source-type` is deprecated and ignored because Meshery Server detects the format automatically.
 
 URL import restrictions and limits are documented in
@@ -60,7 +60,36 @@ mesheryctl design import -f ./app-deployment.yaml -n my-app
 ```
 
 `mesheryctl` prints the new design's name and an ID shortened to eight characters.
-Run `mesheryctl design list` to find the full design ID.
+To inspect the imported design by name, save the API response as JSON:
+
+```bash
+mesheryctl design view my-app -o json > my-app.json
+```
+
+The `patternFile` field in `my-app.json` holds the design as a YAML string.
+
+[`mesheryctl design view`]({{< ref "reference/mesheryctl/design/view.md" >}})
+checks ID prefixes before names. You can use the eight-character prefix from
+the import if it uniquely identifies the design. If the name is a UUID,
+matches an ID prefix, or belongs to several designs, run `mesheryctl design list`
+to find the full design ID.
+
+To skip the list lookup, replace `my-app` with the full UUID or `--id <uuid>`.
+Both forms accept UUIDs with or without hyphens and reject an all-zero UUID
+before sending a request. A full UUID always selects by ID. If the server
+returns 404, the command reports the error without searching by name.
+You cannot combine `--id` with a positional argument or `--all`.
+
+The counts go to standard error, so they stay in the terminal and out of the
+JSON file. For a single Deployment with no relationships, the terminal shows:
+
+```text
+Components: 1, Relationships: 0
+```
+
+If the saved design omits both `components` and `relationships`, the command
+prints no summary. If it omits just one, that count reads `not provided`.
+
 {{< /tabs >}}
 
 ### Disabled resources in a Helm chart
@@ -94,7 +123,9 @@ as well. Deleting shop will take the worker down with it.
 the design again?**
 
 No. Did the import end with a warning that some disabled resources
-may be missing? Open the notification to see why. You can also look
+may be missing? Open the notification to see why. `mesheryctl design
+import`, `design apply -f` and `design deploy -f` print the same
+warning. You can also look
 for `metadata.helmDiscoveryIncomplete` in the design.
 Did you get `true` there? See how far you get with `helm template`
 and the same settings in the values file. Say you can turn on
@@ -257,7 +288,7 @@ mesheryctl design export <design-name-or-ID> [--type <type>] [-o <directory>]
 
 - `--type` is one of:
     - `current` (default): the design as Meshery stores it now.
-    - `original`: the file you originally imported, such as a Helm chart, a manifest, or an OCI image archive.
+    - `original`: the file you originally imported, such as a Helm chart, a manifest, or an OCI image archive. A design you created in Meshery has no imported file, so you get the Meshery design YAML instead.
     - `oci`: the design as an OCI image.
 - `-o` is the directory to save the file in. The default is the current directory.
 

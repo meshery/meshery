@@ -1,12 +1,17 @@
 package model
 
 import (
+	archiveTar "archive/tar"
 	"fmt"
+	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 
+	"github.com/google/go-containerregistry/pkg/v1/tarball"
 	"github.com/meshery/meshery/mesheryctl/pkg/utils"
 	meshkitOci "github.com/meshery/meshkit/models/oci"
 	"github.com/stretchr/testify/require"
@@ -200,6 +205,161 @@ func TestModelBuildModelPathAsVersion(t *testing.T) {
 			extractDir := t.TempDir()
 			require.NoError(t, meshkitOci.UnCompressOCIArtifact(tc.ExpectedFile, extractDir))
 			require.FileExists(t, filepath.Join(extractDir, tc.ExpectedContent))
+		})
+	}
+}
+
+// archivedDefinitions returns the paths of the model definitions packaged in the archive.
+func archivedDefinitions(t *testing.T, archive string) []string {
+	t.Helper()
+	img, err := tarball.ImageFromPath(archive, nil)
+	require.NoError(t, err)
+	layers, err := img.Layers()
+	require.NoError(t, err)
+
+	definitions := []string{}
+	for _, layer := range layers {
+		content, err := layer.Uncompressed()
+		require.NoError(t, err)
+		defer func() { _ = content.Close() }()
+
+		reader := archiveTar.NewReader(content)
+		for {
+			header, err := reader.Next()
+			if err == io.EOF {
+				break
+			}
+			require.NoError(t, err)
+			if strings.HasSuffix(header.Name, "model.json") {
+				definitions = append(definitions, header.Name)
+			}
+		}
+	}
+	return definitions
+}
+
+// TestModelBuildArgumentForms covers the forms in which a shell completes, or a user types, the
+// build argument. It used to be split on "/" as typed: a leading "./" or a trailing separator
+// counted as a part of its own, and on Windows a backslash did not separate anything, so the
+// whole path was taken as the model name.
+func TestModelBuildArgumentForms(t *testing.T) {
+	tests := []struct {
+		Name string
+		// Arg is the build argument, passed with the path separator of the platform
+		Arg string
+		// ExpectedArchive is the only archive written, relative to the working directory
+		ExpectedArchive string
+		// ExpectedDefinition is the only model definition in the archive
+		ExpectedDefinition string
+		// ExpectedError is set if the argument must be refused
+		ExpectedError error
+	}{
+		{
+			Name:               "given name when model build then model is built",
+			Arg:                "demo",
+			ExpectedArchive:    "demo.tar",
+			ExpectedDefinition: "v1.0.0/model.json",
+		},
+		{
+			Name:               "given name with trailing separator when model build then archive is named after the model",
+			Arg:                "demo/",
+			ExpectedArchive:    "demo.tar",
+			ExpectedDefinition: "v1.0.0/model.json",
+		},
+		{
+			Name:               "given name with leading dot when model build then model is built",
+			Arg:                "./demo",
+			ExpectedArchive:    "demo.tar",
+			ExpectedDefinition: "v1.0.0/model.json",
+		},
+		{
+			Name:               "given name and version when model build then version is built",
+			Arg:                "demo/v1.0.0",
+			ExpectedArchive:    "demo-v1.0.0.tar",
+			ExpectedDefinition: "model.json",
+		},
+		{
+			Name:               "given name and version with trailing separator when model build then version is built",
+			Arg:                "demo/v1.0.0/",
+			ExpectedArchive:    "demo-v1.0.0.tar",
+			ExpectedDefinition: "model.json",
+		},
+		{
+			Name:               "given name and version with leading dot when model build then version is built",
+			Arg:                "./demo/v1.0.0",
+			ExpectedArchive:    "demo-v1.0.0.tar",
+			ExpectedDefinition: "model.json",
+		},
+		{
+			Name: "given path to a model directory when model build then throw error",
+			Arg:  "models/nested",
+			ExpectedError: ErrModelBuildFromStrings(errBuildUsage, fmt.Sprintf(
+				errBuildModelPathAsVersion, "models/nested", "nested", "nested", "models",
+			)),
+		},
+		{
+			Name:          "given path below a version when model build then throw error",
+			Arg:           "demo/v1.0.0/components",
+			ExpectedError: ErrModelBuildFromStrings(errBuildUsage),
+		},
+		{
+			Name:          "given current directory when model build then throw error",
+			Arg:           ".",
+			ExpectedError: ErrModelBuildFromStrings(errBuildUsage),
+		},
+		{
+			Name:          "given name with parent reference when model build then throw error",
+			Arg:           "demo/..",
+			ExpectedError: ErrModelBuildFromStrings(errBuildUsage),
+		},
+		{
+			Name:          "given name and version with parent reference when model build then throw error",
+			Arg:           "demo/v1.0.0/..",
+			ExpectedError: ErrModelBuildFromStrings(errBuildUsage),
+		},
+		{
+			Name:          "given path in the parent directory when model build then throw error",
+			Arg:           "../demo",
+			ExpectedError: ErrModelBuildFromStrings(errBuildUsage),
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.Name, func(t *testing.T) {
+			workDir := t.TempDir()
+			t.Chdir(workDir)
+			for dir, modelName := range map[string]string{"demo": "demo", "models/nested": "nested"} {
+				versionDir := filepath.Join(dir, "v1.0.0")
+				require.NoError(t, os.MkdirAll(filepath.Join(versionDir, "components"), 0o755))
+				definition := fmt.Sprintf(`{"name": %q, "version": "v1.0.0"}`, modelName)
+				require.NoError(t, os.WriteFile(filepath.Join(versionDir, "model.json"), []byte(definition), 0o644))
+			}
+
+			cmd := newModelBuildCommandForTest()
+			defer utils.ResetCommandFlags(buildModelCmd, t)
+			cmd.SetOut(utils.SetupMeshkitLoggerTesting(t, false))
+			cmd.SetArgs([]string{"build", filepath.FromSlash(tc.Arg), "--path", "."})
+			err := cmd.Execute()
+
+			// look in the model directories too, where a misread argument can leave the archive
+			archives := []string{}
+			require.NoError(t, filepath.WalkDir(".", func(path string, _ fs.DirEntry, err error) error {
+				if filepath.Ext(path) == ".tar" {
+					archives = append(archives, filepath.ToSlash(path))
+				}
+				return err
+			}))
+
+			if tc.ExpectedError != nil {
+				require.Error(t, err)
+				utils.AssertMeshkitErrorsEqual(t, err, tc.ExpectedError)
+				require.Empty(t, archives, "no archive must be written when the build is refused")
+				return
+			}
+
+			require.NoError(t, err)
+			require.Equal(t, []string{tc.ExpectedArchive}, archives)
+			require.Equal(t, []string{tc.ExpectedDefinition}, archivedDefinitions(t, tc.ExpectedArchive))
 		})
 	}
 }

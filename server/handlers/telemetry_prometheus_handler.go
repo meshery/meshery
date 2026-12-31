@@ -2,7 +2,6 @@ package handlers
 
 import (
 	"encoding/json"
-	"errors"
 	"fmt"
 	"net/http"
 	"strconv"
@@ -12,6 +11,7 @@ import (
 	"github.com/meshery/meshery/server/models"
 	"github.com/meshery/meshery/server/models/connections"
 	prometheus "github.com/meshery/meshery/server/models/telemetry/prometheus"
+	meshkiterrors "github.com/meshery/meshkit/errors"
 	"github.com/meshery/meshkit/models/events"
 	"github.com/meshery/schemas/models/core"
 )
@@ -28,15 +28,16 @@ const defaultMetricNamesLimit = 2000
 
 // prometheusTelemetryClientForConnection resolves a Prometheus connection and its
 // credential into a ready-to-use prometheus.Client. It enforces that the
-// connection is of kind "prometheus" and tolerates connections without a
-// credential (anonymous Prometheus). The returned int is an HTTP status to use
-// when err is non-nil.
+// connection is of kind "prometheus" and in the connected status (returning HTTP
+// 409 Conflict otherwise), and tolerates connections without a credential
+// (anonymous Prometheus). The returned int is an HTTP status to use when err is
+// non-nil.
 func (h *Handler) prometheusTelemetryClientForConnection(token string, connectionID uuid.UUID, p models.Provider) (*prometheus.Client, *connections.Connection, int, error) {
 	if connectionID.IsNil() {
 		return nil, nil, http.StatusBadRequest, models.ErrInvalidUUID(fmt.Errorf("connectionID must be a valid UUID"))
 	}
 	if isNilProvider(p) {
-		return nil, nil, http.StatusInternalServerError, errors.New("provider not initialized")
+		return nil, nil, http.StatusInternalServerError, ErrNilProvider()
 	}
 	connection, statusCode, err := p.GetConnectionByID(token, connectionID)
 	if err != nil {
@@ -47,6 +48,9 @@ func (h *Handler) prometheusTelemetryClientForConnection(token string, connectio
 	}
 	if connection.Kind != "prometheus" {
 		return nil, connection, http.StatusBadRequest, ErrInvalidConnectionKind(connection.Kind, "prometheus")
+	}
+	if err := telemetryConnectionStatusError(connection); err != nil {
+		return nil, connection, http.StatusConflict, err
 	}
 
 	baseURL, _ := connection.Metadata["url"].(string)
@@ -65,8 +69,10 @@ func (h *Handler) prometheusTelemetryClientForConnection(token string, connectio
 	return prometheus.New(baseURL, secret, h.log), connection, http.StatusOK, nil
 }
 
-// PrometheusTelemetryPingHandler verifies a Prometheus connection is reachable
-// and its credential is accepted, emitting a notification event with the outcome.
+// PrometheusTelemetryPingHandler verifies a connected Prometheus connection is
+// reachable and its credential is accepted, emitting a notification event with
+// the outcome (skipping failure events when rejected for a non-connected
+// status).
 //
 // GET /api/telemetry/prometheus/{connectionID}/ping
 func (h *Handler) PrometheusTelemetryPingHandler(w http.ResponseWriter, req *http.Request, _ *models.Preference, user *models.User, p models.Provider) {
@@ -74,8 +80,7 @@ func (h *Handler) PrometheusTelemetryPingHandler(w http.ResponseWriter, req *htt
 		writeJSONError(w, "user unauthorized", http.StatusUnauthorized)
 		return
 	}
-	if isNilProvider(p) {
-		writeJSONError(w, "provider not initialized", http.StatusInternalServerError)
+	if !h.requireProvider(w, p) {
 		return
 	}
 	token, _ := req.Context().Value(models.TokenCtxKey).(string)
@@ -101,7 +106,9 @@ func (h *Handler) PrometheusTelemetryPingHandler(w http.ResponseWriter, req *htt
 
 	client, connection, statusCode, err := h.prometheusTelemetryClientForConnection(token, connectionID, p)
 	if err != nil {
-		h.emitPrometheusPingFailure(p, token, userID, eventBuilder, connectionLabel(connection, connectionID), err)
+		if meshkiterrors.GetCode(err) != ErrTelemetryConnectionNotConnectedCode {
+			h.emitPrometheusPingFailure(p, token, userID, eventBuilder, connectionLabel(connection, connectionID), err)
+		}
 		writeMeshkitError(w, err, statusCode)
 		return
 	}
@@ -416,8 +423,7 @@ func (h *Handler) PrometheusTelemetryPanelsHandler(w http.ResponseWriter, req *h
 		writeMeshkitError(w, invalidID, http.StatusBadRequest)
 		return
 	}
-	if isNilProvider(p) {
-		writeJSONError(w, "provider not initialized", http.StatusInternalServerError)
+	if !h.requireProvider(w, p) {
 		return
 	}
 
@@ -432,6 +438,10 @@ func (h *Handler) PrometheusTelemetryPanelsHandler(w http.ResponseWriter, req *h
 	}
 	if connection.Kind != "prometheus" {
 		writeMeshkitError(w, ErrInvalidConnectionKind(connection.Kind, "prometheus"), http.StatusBadRequest)
+		return
+	}
+	if err := telemetryConnectionStatusError(connection); err != nil {
+		writeMeshkitError(w, err, http.StatusConflict)
 		return
 	}
 
@@ -451,30 +461,11 @@ func (h *Handler) PrometheusTelemetryPanelsHandler(w http.ResponseWriter, req *h
 		return
 	}
 
-	if connection.Metadata == nil {
-		connection.Metadata = core.Map{}
-	}
+	var savedPanels any
 	if len(panels) > 0 {
-		connection.Metadata[prometheus.MetadataPanelsKey] = panels
-	} else {
-		delete(connection.Metadata, prometheus.MetadataPanelsKey)
+		savedPanels = panels
 	}
-
-	// Persist via the id-based update (mirrors the connections UI). The
-	// kind-based provider.UpdateConnection puts connection.Kind in the remote
-	// URL where a UUID is expected, which 500s on remote providers.
-	payload := &connections.ConnectionPayload{
-		ID:           connection.ID,
-		Kind:         connection.Kind,
-		SubType:      connection.SubType,
-		Type:         connection.ConnectionType,
-		Name:         connection.Name,
-		Status:       connection.Status,
-		MetaData:     connection.Metadata,
-		CredentialID: connection.CredentialID,
-	}
-	if _, err := p.UpdateConnectionById(token, payload, connectionID.String()); err != nil {
-		writeMeshkitError(w, ErrUpdateConnection(err), http.StatusInternalServerError)
+	if !persistTelemetryConnectionMetadata(w, token, p, connection, connectionID, prometheus.MetadataPanelsKey, savedPanels) {
 		return
 	}
 	h.writeJSON(w, panels)

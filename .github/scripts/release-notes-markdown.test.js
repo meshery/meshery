@@ -7,7 +7,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const path = require('node:path');
 
-const { escapeBrackets } = require(path.join(__dirname, 'release-notes-markdown.js'));
+const { escapeBrackets, releaseDate, readPendingNotes } = require(path.join(__dirname, 'release-notes-markdown.js'));
 
 test('escapes the tags in change titles', () => {
   assert.equal(
@@ -39,4 +39,41 @@ test('escapes unbalanced brackets', () => {
 
 test('leaves code spans unchanged', () => {
   assert.equal(escapeBrackets('[UI] Guard `items[0]` @user'), '\\[UI\\] Guard `items[0]` @user');
+});
+
+test('keeps the original date when rerunning a release', () => {
+  const notes = '---\ntitle: "v1.2.3"\ndate: 2026-12-15\n---\nNotes';
+  assert.equal(releaseDate(notes), '2026-12-15');
+  assert.equal(releaseDate(notes, '2026-12-20T09:00:00Z'), '2026-12-15');
+});
+
+test('uses the publication date for new notes and ignores dates in the body', () => {
+  const publishedAt = '2026-12-15T23:59:00Z';
+  assert.equal(releaseDate('', publishedAt), '2026-12-15');
+  assert.equal(releaseDate('---\ntitle: v1\n---\ndate: 2000-01-01', publishedAt), '2026-12-15');
+});
+
+test('uses the date on the pending release branch before merge', async () => {
+  const repo = { owner: 'meshery', repo: 'meshery' };
+  const branch = 'automation/release-v1.2.3-notes';
+  const file = 'docs/content/en/project/releases/v1.2.3.md';
+  const getContent = async (request) => {
+    assert.equal(request.ref, branch);
+    assert.equal(request.path, file);
+    const content = Buffer.from('---\ndate: 2026-12-20\n---\nNotes').toString('base64');
+    return { data: { content } };
+  };
+  const notes = await readPendingNotes({ rest: { repos: { getContent } } }, repo, branch, file);
+  assert.equal(releaseDate(notes), '2026-12-20');
+});
+
+test('only treats a missing branch or file as a first run', async () => {
+  const read = (status) => {
+    const getContent = async () => {
+      throw Object.assign(new Error('Request failed'), { status });
+    };
+    return readPendingNotes({ rest: { repos: { getContent } } }, {}, 'branch', 'notes.md');
+  };
+  assert.equal(await read(404), '');
+  await assert.rejects(read(403), { status: 403 });
 });

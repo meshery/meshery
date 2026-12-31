@@ -19,8 +19,10 @@ import (
 // telemetrySpyProvider is a mock provider used for testing telemetry handlers.
 type telemetrySpyProvider struct {
 	models.DefaultLocalProvider
-	persistedEvents []*_events.Event
-	getConnectionFn func(token string, connectionID core.Uuid) (*connections.Connection, int, error)
+	persistedEvents   []*_events.Event
+	getConnectionFn   func(token string, connectionID core.Uuid) (*connections.Connection, int, error)
+	credentialLookups int
+	getCredentialFn   func(token string, credentialID core.Uuid) (*models.Credential, int, error)
 }
 
 // newTelemetrySpyProvider constructs an initialized telemetrySpyProvider.
@@ -42,6 +44,15 @@ func (s *telemetrySpyProvider) GetConnectionByID(token string, connectionID core
 		return s.getConnectionFn(token, connectionID)
 	}
 	return s.DefaultLocalProvider.GetConnectionByID(token, connectionID)
+}
+
+// GetCredentialByID counts credential reads and dispatches to getCredentialFn when non-nil.
+func (s *telemetrySpyProvider) GetCredentialByID(token string, credentialID core.Uuid) (*models.Credential, int, error) {
+	s.credentialLookups++
+	if s.getCredentialFn != nil {
+		return s.getCredentialFn(token, credentialID)
+	}
+	return s.DefaultLocalProvider.GetCredentialByID(token, credentialID)
 }
 
 // TestPrometheusTelemetryHandlers_RejectsInvalidConnectionID pins that malformed,
@@ -399,9 +410,10 @@ func TestTelemetryPingHandlers_NilSystemID_DoesNotPanic(t *testing.T) {
 	provider := newTelemetrySpyProvider()
 	provider.getConnectionFn = func(_ string, _ core.Uuid) (*connections.Connection, int, error) {
 		return &connections.Connection{
-			ID:   connUUID,
-			Kind: "grafana",
-			Name: "test-grafana",
+			ID:     connUUID,
+			Kind:   "grafana",
+			Name:   "test-grafana",
+			Status: connections.CONNECTED,
 		}, http.StatusOK, nil
 	}
 
@@ -421,9 +433,10 @@ func TestTelemetryPingHandlers_NilSystemID_DoesNotPanic(t *testing.T) {
 	promProvider := newTelemetrySpyProvider()
 	promProvider.getConnectionFn = func(_ string, _ core.Uuid) (*connections.Connection, int, error) {
 		return &connections.Connection{
-			ID:   connUUID,
-			Kind: "prometheus",
-			Name: "test-prometheus",
+			ID:     connUUID,
+			Kind:   "prometheus",
+			Name:   "test-prometheus",
+			Status: connections.CONNECTED,
 		}, http.StatusOK, nil
 	}
 	pReq := httptest.NewRequest(http.MethodGet, "/api/telemetry/prometheus/"+connID+"/ping", nil)
@@ -724,6 +737,7 @@ func TestGrafanaTelemetryQueryRange_SurfacesResolvedDatasourceRetryError(t *test
 					ID:       connUUID,
 					Name:     "test-grafana",
 					Kind:     "grafana",
+					Status:   connections.CONNECTED,
 					Metadata: core.Map{"url": grafanaSrv.URL},
 				}, http.StatusOK, nil
 			}

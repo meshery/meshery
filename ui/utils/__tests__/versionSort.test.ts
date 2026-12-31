@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import getMostRecentVersion, {
+  describeApiVersions,
   versionSortComparatorFn,
   sortByVersionInDecreasingOrder,
   getGreaterVersion,
@@ -476,4 +477,58 @@ describe('sortAndGroupVersionsInModel – defensive type guards', () => {
     expect(result[0].name).toBe('foo');
     expect(result[0].version).toEqual(['1.0.0']);
   });
+});
+
+describe('configurator selection contract', () => {
+  it.each([
+    [['autoscaling/v1', 'autoscaling/v2beta1', 'autoscaling/v2'], 'autoscaling/v2'],
+    [['example.io/v1', 'example.io/v2beta1'], 'example.io/v1'],
+    [['example.io/v1alpha1', 'example.io/v1beta1', 'example.io/v1beta2'], 'example.io/v1beta2'],
+    [['example.io/v1beta2', 'example.io/v1beta10'], 'example.io/v1beta10'],
+    [['v1alpha2', 'v1alpha10'], 'v1alpha10'],
+    [['custom', 'next'], 'custom'],
+    [[null, undefined, ''], undefined],
+    [[], undefined],
+  ])('preserves the choice for %j', (versions, expected) => {
+    expect(getMostRecentVersion(Object.freeze(versions))).toBe(expected);
+  });
+});
+
+describe('API version details', () => {
+  it.each([
+    [['v2', 'v10', 'v2'], 'highest stable'],
+    [['apps/v1', 'apps/v2beta1'], 'prefers stable'],
+    [['apps/v1', 'apps/v2alpha1'], 'prefers stable'],
+    [['v1', 'latest'], 'registry data'],
+    [['1.2.3', 'v1.2'], 'registry data'],
+    [['v1beta2', 'v1beta10', 'v2alpha1'], 'highest beta'],
+    [['v1alpha2', 'v1alpha10'], 'highest alpha'],
+    [['custom', 'next'], 'fallback'],
+  ] as const)('explains the resolver choice for %j', (versions, reason) => {
+    const selected = getMostRecentVersion(versions);
+    if (!selected) throw new Error('Missing selection');
+    const details = describeApiVersions(selected, Object.freeze(versions), false);
+    expect(details.options[0]?.version).toBe(selected);
+    expect(details.options).toHaveLength(new Set(versions).size);
+    expect(details.reason).toContain(reason);
+  });
+
+  it('does not infer a reason from incomplete or inconsistent input', () => {
+    expect(describeApiVersions('v1', ['v2'], false).reason).toContain('registry data');
+    expect(describeApiVersions('v1', ['v1', 'v2'], false).reason).toContain('registry data');
+    expect(describeApiVersions('custom', ['custom', 'next'], false).options[0]?.stability).toBe(
+      'Unclassified',
+    );
+  });
+});
+
+it('avoids comparison claims for a single version and preserves numeric alternative order', () => {
+  expect(describeApiVersions('v1', ['v1', 'v1'], false).reason).toBe('');
+  expect(
+    describeApiVersions('v1', ['v1', 'v2', 'v10'], true).options.map(({ version }) => version),
+  ).toEqual(['v1', 'v10', 'v2']);
+});
+
+it.each(['custom', 'latest', '1.2.3', 'v1.2', 'unknown'])('keeps %s unclassified', (version) => {
+  expect(describeApiVersions(version, [version], false).selectedStability).toBe('Unclassified');
 });

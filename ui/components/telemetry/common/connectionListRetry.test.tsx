@@ -44,7 +44,9 @@ it.each([
         ),
       )
       .mockResolvedValueOnce(
-        Response.json({ connections: [{ id: 'prod', name: 'Production', kind }] }),
+        Response.json({
+          connections: [{ id: 'prod', name: 'Production', kind, status: 'connected' }],
+        }),
       );
     vi.stubGlobal('fetch', (req: Request) => {
       const url = new URL(req.url);

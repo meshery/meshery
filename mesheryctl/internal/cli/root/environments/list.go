@@ -40,6 +40,7 @@ type environmentListFlags struct {
 	Page         int    `json:"page" validate:"gte=1"`
 	PageSize     int    `json:"pagesize" validate:"gte=1"`
 	OutputFormat string `json:"outputFormat"`
+	Search       string `json:"search"`
 }
 
 var environmentListFlagsProvided environmentListFlags
@@ -72,6 +73,9 @@ mesheryctl environment list --orgId [orgId] --pagesize [pagesize]
 
 // List environments as JSON for use in scripts
 mesheryctl environment list --orgId [orgId] --output-format json
+
+// List only the environments whose name contains a text
+mesheryctl environment list --orgId [orgId] --search [text]
 `,
 	Args: func(cmd *cobra.Command, args []string) error {
 		if len(args) != 0 {
@@ -115,6 +119,7 @@ mesheryctl environment list --orgId [orgId] --output-format json
 			PageSize:         environmentListFlagsProvided.PageSize,
 			DisplayCountOnly: environmentListFlagsProvided.Count,
 			IsPage:           cmd.Flags().Changed("page"),
+			SearchTerm:       strings.TrimSpace(environmentListFlagsProvided.Search),
 		}
 
 		// Count and table output keep the existing interactive pagination behavior.
@@ -126,6 +131,9 @@ mesheryctl environment list --orgId [orgId] --output-format json
 		query.Set("orgId", environmentListFlagsProvided.OrgID)
 		query.Set("page", fmt.Sprint(environmentListFlagsProvided.Page-1))
 		query.Set("pagesize", fmt.Sprint(environmentListFlagsProvided.PageSize))
+		if data.SearchTerm != "" {
+			query.Set("search", data.SearchTerm)
+		}
 		// Use the API's JSON object directly so zero-valued fields such as page 0
 		// remain present in structured output. Numbers are decoded as
 		// json.Number because float64 silently rounds integers beyond 2^53 such
@@ -190,4 +198,5 @@ func init() {
 	listEnvironmentCmd.Flags().IntVarP(&environmentListFlagsProvided.Page, "page", "", 1, "(optional) Page number of paginated results")
 	listEnvironmentCmd.Flags().IntVarP(&environmentListFlagsProvided.PageSize, "pagesize", "", 10, "(optional) Number of results per page")
 	listEnvironmentCmd.Flags().StringVarP(&environmentListFlagsProvided.OutputFormat, "output-format", "o", "table", "(optional) format to display in [table|json|yaml]")
+	listEnvironmentCmd.Flags().StringVarP(&environmentListFlagsProvided.Search, "search", "", "", "(optional) list only the environments whose name contains this text")
 }

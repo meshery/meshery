@@ -1,0 +1,9 @@
+{
+  "page": 0,
+  "pageSize": 2,
+  "totalCount": 2,
+  "teams": [
+    {"id": "c3d4e5f6-a7b8-4c9d-8e0f-1a2b3c4d5e6f", "name": "platform", "createdAt": "2026-12-01T08:00:00Z", "updatedAt": "2026-12-18T09:30:00Z", "deletedAt": null},
+    {"id": "d4e5f6a7-b8c9-4d0e-9f1a-2b3c4d5e6f7a", "name": "", "createdAt": "0001-01-01T00:00:00Z", "updatedAt": "0001-01-01T00:00:00Z", "deletedAt": null}
+  ]
+}

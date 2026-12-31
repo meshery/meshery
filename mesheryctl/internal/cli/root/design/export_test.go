@@ -327,17 +327,28 @@ func TestExportDesignFileExtension(t *testing.T) {
 		{"original Design archive is a tar", "original", string(models.Design), "/Design", "my-design_ef1234567890.tar", "application/x-tar", "my-design_ef1234567890(%d).tar", ""},
 		{"original text design is yaml", "original", "meshery-design", "/meshery-design", "my-design_ef1234567890.yaml", "application/x-yaml", "(%d)my-design_ef1234567890.yaml", ""},
 		{"original legacy text design is yaml", "original", string(models.Design), "/Design", "my-design_ef1234567890.yaml", "application/x-yaml", "(%d)my-design_ef1234567890.yaml", ""},
+		{"original of a design created in Meshery is the design yaml", "original", "", "", "my-design_ef1234567890.yaml", "application/x-yaml", "(%d)my-design_ef1234567890.yaml", ""},
+		{"original of a design whose source type is not valid is the design yaml", "original", string(models.HelmChart), "", "my-design_ef1234567890.yaml", "application/x-yaml", "(%d)my-design_ef1234567890.yaml", ""},
 		{"long original OCI archive can be reimported", "original", "meshery-design", "/meshery-design", longFirst, "application/tar", longRepeated, longName},
 		{"long generated OCI archive can be reimported", "oci", "meshery-design", "?oci=true", longFirst, "application/tar", longRepeated, longName},
 	}
 
+	// The source type is a nullable column, so the server can send a leftover
+	// string with Valid false; such a design has no usable source type.
+	invalidSourceType := map[string]bool{
+		"original of a design whose source type is not valid is the design yaml": true,
+	}
+
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			// Each case registers its own routes, so a route an earlier case
+			// registered cannot answer a request this case should not make.
+			httpmock.Reset()
 			pattern := models.MesheryPattern{Name: "my-design"}
 			if tt.displayName != "" {
 				pattern.Name = tt.displayName
 			}
-			pattern.Type.String, pattern.Type.Valid = tt.sourceType, true
+			pattern.Type.String, pattern.Type.Valid = tt.sourceType, tt.sourceType != "" && !invalidSourceType[tt.name]
 
 			patternBytes, err := json.Marshal(pattern)
 			if err != nil {
