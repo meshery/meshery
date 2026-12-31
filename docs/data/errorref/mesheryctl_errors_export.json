@@ -2596,13 +2596,13 @@
         "suggested_remediation": "Ensure the models directory is writable and has free disk space\nRemove any file or directory that is in the way"
       },
       "1311": {
-        "name": "ErrInheritRelationshipsCode",
+        "name": "ErrIncompleteVersionCode",
         "code": "1311",
         "severity": "Alert",
         "long_description": "",
-        "short_description": "Relationships were not inherited from a failed model version",
-        "probable_cause": "The relationships of an older version generated in the same run could not be completed",
-        "suggested_remediation": "Resolve the errors reported for the older version first"
+        "short_description": "Model version is missing relationships",
+        "probable_cause": "Relationships could not be carried forward to this version, or to an older one generated in the same run",
+        "suggested_remediation": "Resolve the errors reported before this one, starting with the oldest version"
       }
     }
   }

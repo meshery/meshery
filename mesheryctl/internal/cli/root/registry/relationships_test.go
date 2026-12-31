@@ -17,6 +17,7 @@ package registry
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -255,7 +256,7 @@ func TestRelationshipKindsMissingFromModelChecksMatchSelectors(t *testing.T) {
 
 	previousKinds := map[string]struct{}{"Pod": {}, "NetworkPolicy": {}}
 	componentKinds := map[string]struct{}{"Pod": {}}
-	missing, err := relationshipKindsMissingFromModel(path, "sample-model", "", previousKinds, componentKinds)
+	missing, err := relationshipKindsMissingFromModel(path, "sample-model", previousKinds, componentKinds)
 	if err != nil {
 		t.Fatalf("check relationship kinds: %v", err)
 	}
@@ -289,7 +290,7 @@ func TestCopyRelationshipsRemovesPartialWrites(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	err = copyRelationships(files, source, destination, filepath.Join(filepath.Dir(destination), "v1.3.0"))
+	err = copyRelationships(files, source, destination, "v1.3.0")
 	if err == nil {
 		t.Fatal("copy relationships succeeded, want an error")
 	}
@@ -350,7 +351,7 @@ func TestModelComponentKindsReadsDeclaredKind(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	kinds, err := modelComponentKinds(components, "")
+	kinds, err := modelComponentKinds(components)
 	if err != nil {
 		t.Fatalf("read component kinds: %v", err)
 	}
@@ -734,7 +735,10 @@ func TestCarryForwardRelationshipsReportsMeshKitErrors(t *testing.T) {
 			arrange: func(t *testing.T, modelPath string) {
 				write(t, component, modelPath, "v1.3.0", defVersion, "components", "Pod.json")
 			},
-			want: []wantError{{code: ErrReadModelFilesCode, mentions: []string{"broken.json", "v1.3.0"}}},
+			want: []wantError{
+				{code: ErrReadModelFilesCode, mentions: []string{"broken.json"}},
+				{code: ErrIncompleteVersionCode, mentions: []string{"sample-model v1.3.0 is incomplete"}},
+			},
 		},
 		{
 			name:   "relationship without a model version",
@@ -742,7 +746,10 @@ func TestCarryForwardRelationshipsReportsMeshKitErrors(t *testing.T) {
 			arrange: func(t *testing.T, modelPath string) {
 				write(t, component, modelPath, "v1.3.0", defVersion, "components", "Pod.json")
 			},
-			want: []wantError{{code: ErrReadModelFilesCode, mentions: []string{"broken.json", "no embedded model version", "v1.3.0"}}},
+			want: []wantError{
+				{code: ErrReadModelFilesCode, mentions: []string{"broken.json", "no embedded model version"}},
+				{code: ErrIncompleteVersionCode, mentions: []string{"sample-model v1.3.0 is incomplete"}},
+			},
 		},
 		{
 			name: "relationship that cannot be written",
@@ -752,7 +759,10 @@ func TestCarryForwardRelationshipsReportsMeshKitErrors(t *testing.T) {
 					t.Fatal(err)
 				}
 			},
-			want: []wantError{{code: ErrWriteRelationshipsCode, mentions: []string{"edge.json", "v1.3.0"}, cause: os.ErrExist}},
+			want: []wantError{
+				{code: ErrWriteRelationshipsCode, mentions: []string{"edge.json"}, cause: os.ErrExist},
+				{code: ErrIncompleteVersionCode, mentions: []string{"sample-model v1.3.0 is incomplete"}},
+			},
 		},
 		{
 			name: "older version from the same run failed",
@@ -761,8 +771,23 @@ func TestCarryForwardRelationshipsReportsMeshKitErrors(t *testing.T) {
 				write(t, component, modelPath, "v1.4.0", defVersion, "components", "Pod.json")
 			},
 			want: []wantError{
-				{code: ErrReadModelFilesCode, mentions: []string{"Broken.json", "v1.3.0"}},
-				{code: ErrInheritRelationshipsCode, mentions: []string{"sample-model v1.4.0", "did not inherit from v1.3.0"}},
+				{code: ErrReadModelFilesCode, mentions: []string{"Broken.json"}},
+				{code: ErrIncompleteVersionCode, mentions: []string{"sample-model v1.3.0 is incomplete"}},
+				{code: ErrIncompleteVersionCode, mentions: []string{"sample-model v1.4.0 is incomplete", "did not inherit from v1.3.0"}},
+			},
+		},
+		{
+			name:   "both the carry-forward and the older version failed",
+			source: `{"model":`,
+			arrange: func(t *testing.T, modelPath string) {
+				write(t, component, modelPath, "v1.3.0", defVersion, "components", "Pod.json")
+				write(t, component, modelPath, "v1.4.0", defVersion, "components", "Pod.json")
+			},
+			want: []wantError{
+				{code: ErrReadModelFilesCode, mentions: []string{"broken.json"}},
+				{code: ErrIncompleteVersionCode, mentions: []string{"sample-model v1.3.0 is incomplete"}},
+				{code: ErrReadModelFilesCode, mentions: []string{"broken.json"}},
+				{code: ErrIncompleteVersionCode, mentions: []string{"sample-model v1.4.0 is incomplete", "did not inherit from v1.3.0"}},
 			},
 		},
 	}
@@ -790,6 +815,17 @@ func TestCarryForwardRelationshipsReportsMeshKitErrors(t *testing.T) {
 			got := leafErrors(err)
 			if len(got) != len(tt.want) {
 				t.Fatalf("got %d errors, want %d: %v", len(got), len(tt.want), err)
+			}
+			// The retry guidance is given once for each incomplete version.
+			for _, version := range []string{"v1.3.0", "v1.4.0"} {
+				guidance := fmt.Sprintf("remove %q and rerun", filepath.Join(modelPath, version))
+				want := 0
+				if _, err := os.Stat(filepath.Join(modelPath, version)); err == nil {
+					want = 1
+				}
+				if n := strings.Count(err.Error(), guidance); n != want {
+					t.Errorf("retry guidance for %s is given %d times, want %d: %v", version, n, want, err)
+				}
 			}
 			for i, want := range tt.want {
 				if code := meshkiterrors.GetCode(got[i]); code != want.code {

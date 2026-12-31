@@ -30,7 +30,7 @@ var (
 	ErrReadModelVersionsCode     = "mesheryctl-1308"
 	ErrReadModelFilesCode        = "mesheryctl-1309"
 	ErrWriteRelationshipsCode    = "mesheryctl-1310"
-	ErrInheritRelationshipsCode  = "mesheryctl-1311"
+	ErrIncompleteVersionCode     = "mesheryctl-1311"
 )
 
 func errString(err error) string {
@@ -147,42 +147,38 @@ func ErrReadModelVersions(err error, path string) error {
 }
 
 // ErrReadModelFiles is returned when a component or relationship definition, or
-// the directory holding it, cannot be read or decoded. newVersionPath is the
-// model version left incomplete, or empty if there is none.
-func ErrReadModelFiles(err error, path, newVersionPath string) error {
+// the directory holding it, cannot be read or decoded.
+func ErrReadModelFiles(err error, path string) error {
 	return errors.New(ErrReadModelFilesCode, errors.Alert,
 		[]string{"Unable to read a model definition"},
-		[]string{fmt.Sprintf("Unable to read %q: %s%s", path, errString(err), retryCarryForward(newVersionPath))},
+		[]string{fmt.Sprintf("Unable to read %q: %s", path, errString(err))},
 		[]string{"The file or directory is not readable", "The file is not a valid component or relationship definition"},
 		[]string{"Ensure the file or directory is readable", "Correct the definition, or remove it if it is not needed"}).WithCause(err)
 }
 
-// ErrWriteRelationships is returned when the relationships inherited by the
-// model version in newVersionPath cannot be written to path.
-func ErrWriteRelationships(err error, path, newVersionPath string) error {
+// ErrWriteRelationships is returned when inherited relationships cannot be
+// written to path.
+func ErrWriteRelationships(err error, path string) error {
 	return errors.New(ErrWriteRelationshipsCode, errors.Alert,
 		[]string{"Unable to write inherited relationships"},
-		[]string{fmt.Sprintf("Unable to write %q: %s%s", path, errString(err), retryCarryForward(newVersionPath))},
+		[]string{fmt.Sprintf("Unable to write %q: %s", path, errString(err))},
 		[]string{"Insufficient filesystem permissions", "There is not enough free disk space", "A file or directory with the same name already exists"},
 		[]string{"Ensure the models directory is writable and has free disk space", "Remove any file or directory that is in the way"}).WithCause(err)
 }
 
-// ErrInheritRelationships is returned when the model version in newVersionPath
-// did not inherit from failedVersions, whose own relationships are incomplete.
-func ErrInheritRelationships(modelName string, failedVersions []string, newVersionPath string) error {
-	return errors.New(ErrInheritRelationshipsCode, errors.Alert,
-		[]string{"Relationships were not inherited from a failed model version"},
-		[]string{fmt.Sprintf("%s %s did not inherit from %s, which failed%s", modelName, filepath.Base(newVersionPath), strings.Join(failedVersions, ", "), retryCarryForward(newVersionPath))},
-		[]string{"The relationships of an older version generated in the same run could not be completed"},
-		[]string{"Resolve the errors reported for the older version first"})
-}
-
-// retryCarryForward tells how to carry relationships to the model version in
-// newVersionPath again. Only versions created by a run inherit relationships,
-// so an incomplete one has to be removed first.
-func retryCarryForward(newVersionPath string) string {
-	if newVersionPath == "" {
-		return ""
+// ErrIncompleteVersion is reported once for each model version that is missing
+// relationships, after the errors that caused it. Only versions created by a run
+// inherit relationships, so the one in versionPath has to be removed before a
+// rerun can complete it. failedVersions are the older versions it could not
+// inherit from because they are incomplete too.
+func ErrIncompleteVersion(modelName, versionPath string, failedVersions []string) error {
+	skipped := ""
+	if len(failedVersions) > 0 {
+		skipped = fmt.Sprintf(" and did not inherit from %s, which failed", strings.Join(failedVersions, ", "))
 	}
-	return fmt.Sprintf(". Once resolved, remove %q and rerun to retry", newVersionPath)
+	return errors.New(ErrIncompleteVersionCode, errors.Alert,
+		[]string{"Model version is missing relationships"},
+		[]string{fmt.Sprintf("%s %s is incomplete%s. Once the errors above are resolved, remove %q and rerun to retry", modelName, filepath.Base(versionPath), skipped, versionPath)},
+		[]string{"Relationships could not be carried forward to this version, or to an older one generated in the same run"},
+		[]string{"Resolve the errors reported before this one, starting with the oldest version"})
 }

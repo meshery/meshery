@@ -101,19 +101,13 @@ func carryForwardRelationships(modelsPath string, before modelVersions) error {
 			}
 			previousVersion, skipped := closestUsableVersion(versions[:i], failed)
 
-			newVersionPath := filepath.Join(modelPath, newVersion)
-			var versionErrors []error
+			var versionErr error
 			if previousVersion != "" {
-				if err := carryVersionRelationships(modelPath, modelName, previousVersion, newVersion); err != nil {
-					versionErrors = append(versionErrors, err)
-				}
+				versionErr = carryVersionRelationships(modelPath, modelName, previousVersion, newVersion)
 			}
-			if len(skipped) > 0 {
-				versionErrors = append(versionErrors, ErrInheritRelationships(modelName, skipped, newVersionPath))
-			}
-			if len(versionErrors) > 0 {
+			if versionErr != nil || len(skipped) > 0 {
 				failed[newVersion] = struct{}{}
-				carryErrors = append(carryErrors, versionErrors...)
+				carryErrors = append(carryErrors, versionErr, ErrIncompleteVersion(modelName, filepath.Join(modelPath, newVersion), skipped))
 				continue
 			}
 			// Only after a complete carry-forward, because it can advise
@@ -130,15 +124,14 @@ func carryForwardRelationships(modelsPath string, before modelVersions) error {
 // carryVersionRelationships copies the relationships of previousVersion that
 // newVersion does not already have and whose component kinds it still has.
 func carryVersionRelationships(modelPath, modelName, previousVersion, newVersion string) error {
-	newVersionPath := filepath.Join(modelPath, newVersion)
 	source := filepath.Join(modelPath, previousVersion, defVersion, "relationships")
-	destination := filepath.Join(newVersionPath, defVersion, "relationships")
+	destination := filepath.Join(modelPath, newVersion, defVersion, "relationships")
 	files, err := relationshipFiles(source)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil
 	}
 	if err != nil {
-		return ErrReadModelFiles(err, source, newVersionPath)
+		return ErrReadModelFiles(err, source)
 	}
 	if len(files) == 0 {
 		return nil
@@ -146,18 +139,18 @@ func carryVersionRelationships(modelPath, modelName, previousVersion, newVersion
 
 	destinationFiles, err := relationshipFiles(destination)
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
-		return ErrReadModelFiles(err, destination, newVersionPath)
+		return ErrReadModelFiles(err, destination)
 	}
 	existingFiles := make(map[string]struct{}, len(destinationFiles))
 	for _, file := range destinationFiles {
 		existingFiles[file.Name()] = struct{}{}
 	}
 
-	previousKinds, err := modelComponentKinds(filepath.Join(modelPath, previousVersion, defVersion, "components"), newVersionPath)
+	previousKinds, err := modelComponentKinds(filepath.Join(modelPath, previousVersion, defVersion, "components"))
 	if err != nil {
 		return err
 	}
-	componentKinds, err := modelComponentKinds(filepath.Join(newVersionPath, defVersion, "components"), newVersionPath)
+	componentKinds, err := modelComponentKinds(filepath.Join(modelPath, newVersion, defVersion, "components"))
 	if err != nil {
 		return err
 	}
@@ -168,7 +161,7 @@ func carryVersionRelationships(modelPath, modelName, previousVersion, newVersion
 		if _, exists := existingFiles[file.Name()]; exists {
 			continue
 		}
-		staleKinds, err := relationshipKindsMissingFromModel(filepath.Join(source, file.Name()), modelName, newVersionPath, previousKinds, componentKinds)
+		staleKinds, err := relationshipKindsMissingFromModel(filepath.Join(source, file.Name()), modelName, previousKinds, componentKinds)
 		if err != nil {
 			checkErrors = append(checkErrors, err)
 			continue
@@ -184,7 +177,7 @@ func carryVersionRelationships(modelPath, modelName, previousVersion, newVersion
 	if len(missingFiles) == 0 {
 		return errors.Join(checkErrors...)
 	}
-	return errors.Join(append(checkErrors, copyRelationships(missingFiles, source, destination, newVersionPath))...)
+	return errors.Join(append(checkErrors, copyRelationships(missingFiles, source, destination, newVersion))...)
 }
 
 // modelVersionsOldestFirst lists the version directories of a model in the
@@ -221,7 +214,7 @@ func warnUnversionedDirectories(modelPath, modelName, previousVersion, newVersio
 			unversionedRelationships := filepath.Join(modelPath, version, defVersion, "relationships")
 			files, err := relationshipFiles(unversionedRelationships)
 			if err != nil && !errors.Is(err, os.ErrNotExist) {
-				return ErrReadModelFiles(err, unversionedRelationships, "")
+				return ErrReadModelFiles(err, unversionedRelationships)
 			}
 			missing := 0
 			for _, file := range files {
@@ -229,7 +222,7 @@ func warnUnversionedDirectories(modelPath, modelName, previousVersion, newVersio
 				if _, err := os.Stat(path); errors.Is(err, os.ErrNotExist) {
 					missing++
 				} else if err != nil {
-					return ErrReadModelFiles(err, path, "")
+					return ErrReadModelFiles(err, path)
 				}
 			}
 			if missing > 0 {
@@ -275,14 +268,14 @@ func closestUsableVersion(older []string, failed map[string]struct{}) (string, [
 // modelComponentKinds returns the kinds declared by the component files in
 // directory. Filenames don't always match the kind ("digital ocean.json"
 // declares "digital-ocean"), so the filename is only used when a file
-// declares no kind. Errors name newVersionPath, the model version being filled.
-func modelComponentKinds(directory, newVersionPath string) (map[string]struct{}, error) {
+// declares no kind.
+func modelComponentKinds(directory string) (map[string]struct{}, error) {
 	files, err := relationshipFiles(directory)
 	if errors.Is(err, os.ErrNotExist) {
 		return map[string]struct{}{}, nil
 	}
 	if err != nil {
-		return nil, ErrReadModelFiles(err, directory, newVersionPath)
+		return nil, ErrReadModelFiles(err, directory)
 	}
 
 	kinds := make(map[string]struct{}, len(files))
@@ -290,7 +283,7 @@ func modelComponentKinds(directory, newVersionPath string) (map[string]struct{},
 		path := filepath.Join(directory, file.Name())
 		data, err := os.ReadFile(path)
 		if err != nil {
-			return nil, ErrReadModelFiles(err, path, newVersionPath)
+			return nil, ErrReadModelFiles(err, path)
 		}
 		var definition struct {
 			Component struct {
@@ -298,7 +291,7 @@ func modelComponentKinds(directory, newVersionPath string) (map[string]struct{},
 			} `json:"component"`
 		}
 		if err := json.Unmarshal(data, &definition); err != nil {
-			return nil, ErrReadModelFiles(err, path, newVersionPath)
+			return nil, ErrReadModelFiles(err, path)
 		}
 		kind := definition.Component.Kind
 		if kind == "" {
@@ -309,10 +302,10 @@ func modelComponentKinds(directory, newVersionPath string) (map[string]struct{},
 	return kinds, nil
 }
 
-func relationshipKindsMissingFromModel(path, modelName, newVersionPath string, previousKinds, componentKinds map[string]struct{}) ([]string, error) {
+func relationshipKindsMissingFromModel(path, modelName string, previousKinds, componentKinds map[string]struct{}) ([]string, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
-		return nil, ErrReadModelFiles(err, path, newVersionPath)
+		return nil, ErrReadModelFiles(err, path)
 	}
 
 	var relationship struct {
@@ -324,7 +317,7 @@ func relationshipKindsMissingFromModel(path, modelName, newVersionPath string, p
 		} `json:"selectors"`
 	}
 	if err := json.Unmarshal(data, &relationship); err != nil {
-		return nil, ErrReadModelFiles(err, path, newVersionPath)
+		return nil, ErrReadModelFiles(err, path)
 	}
 
 	missing := make(map[string]struct{})
@@ -393,11 +386,10 @@ func relationshipFiles(directory string) ([]os.DirEntry, error) {
 	return files, nil
 }
 
-// copyRelationships copies the files that can be read and updated to the model
-// version in newVersionPath, and reports the ones that cannot. A write failure
-// is all or nothing: it removes the files this call already wrote so a version
-// is never left half carried.
-func copyRelationships(files []os.DirEntry, source, destination, newVersionPath string) error {
+// copyRelationships copies the files that can be read and updated, and
+// reports the ones that cannot. A write failure is all or nothing: it removes
+// the files this call already wrote so a version is never left half carried.
+func copyRelationships(files []os.DirEntry, source, destination, version string) error {
 	type fileCopy struct {
 		name string
 		data []byte
@@ -410,17 +402,17 @@ func copyRelationships(files []os.DirEntry, source, destination, newVersionPath 
 		path := filepath.Join(source, file.Name())
 		data, err := os.ReadFile(path)
 		if err != nil {
-			readErrors = append(readErrors, ErrReadModelFiles(err, path, newVersionPath))
+			readErrors = append(readErrors, ErrReadModelFiles(err, path))
 			continue
 		}
-		data, err = setRelationshipModelVersion(data, path, newVersionPath)
+		data, err = setRelationshipModelVersion(data, path, version)
 		if err != nil {
 			readErrors = append(readErrors, err)
 			continue
 		}
 		info, err := file.Info()
 		if err != nil {
-			readErrors = append(readErrors, ErrReadModelFiles(err, path, newVersionPath))
+			readErrors = append(readErrors, ErrReadModelFiles(err, path))
 			continue
 		}
 		copies = append(copies, fileCopy{name: file.Name(), data: data, mode: info.Mode().Perm()})
@@ -432,13 +424,13 @@ func copyRelationships(files []os.DirEntry, source, destination, newVersionPath 
 	_, statErr := os.Stat(destination)
 	createdDestination := errors.Is(statErr, os.ErrNotExist)
 	if err := os.MkdirAll(destination, 0755); err != nil {
-		return errors.Join(append(readErrors, ErrWriteRelationships(err, destination, newVersionPath))...)
+		return errors.Join(append(readErrors, ErrWriteRelationships(err, destination))...)
 	}
 
 	written := make([]string, 0, len(copies))
 	for _, file := range copies {
 		path := filepath.Join(destination, file.name)
-		if err := writeNewFile(path, newVersionPath, file.data, file.mode); err != nil {
+		if err := writeNewFile(path, file.data, file.mode); err != nil {
 			for _, path := range written {
 				_ = os.Remove(path)
 			}
@@ -454,61 +446,61 @@ func copyRelationships(files []os.DirEntry, source, destination, newVersionPath 
 
 // writeNewFile creates path, failing if it already exists. A file it created
 // but could not finish writing is removed.
-func writeNewFile(path, newVersionPath string, data []byte, mode os.FileMode) error {
+func writeNewFile(path string, data []byte, mode os.FileMode) error {
 	output, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, mode)
 	if err != nil {
-		return ErrWriteRelationships(err, path, newVersionPath)
+		return ErrWriteRelationships(err, path)
 	}
 	if _, err := output.Write(data); err != nil {
 		_ = output.Close()
 		_ = os.Remove(path)
-		return ErrWriteRelationships(err, path, newVersionPath)
+		return ErrWriteRelationships(err, path)
 	}
 	if err := output.Close(); err != nil {
 		_ = os.Remove(path)
-		return ErrWriteRelationships(err, path, newVersionPath)
+		return ErrWriteRelationships(err, path)
 	}
 	return nil
 }
 
 // setRelationshipModelVersion sets the embedded model version of the relationship
-// read from path to the version in newVersionPath.
-func setRelationshipModelVersion(data []byte, path, newVersionPath string) ([]byte, error) {
+// read from path.
+func setRelationshipModelVersion(data []byte, path, version string) ([]byte, error) {
 	var relationship map[string]json.RawMessage
 	if err := json.Unmarshal(data, &relationship); err != nil {
-		return nil, ErrReadModelFiles(err, path, newVersionPath)
+		return nil, ErrReadModelFiles(err, path)
 	}
 
 	var model map[string]json.RawMessage
 	if err := json.Unmarshal(relationship["model"], &model); err != nil || model == nil {
-		return nil, ErrReadModelFiles(errors.New("relationship has no model definition"), path, newVersionPath)
+		return nil, ErrReadModelFiles(errors.New("relationship has no model definition"), path)
 	}
 	var modelVersion map[string]json.RawMessage
 	if err := json.Unmarshal(model["model"], &modelVersion); err != nil || modelVersion == nil {
-		return nil, ErrReadModelFiles(errors.New("relationship has no embedded model version"), path, newVersionPath)
+		return nil, ErrReadModelFiles(errors.New("relationship has no embedded model version"), path)
 	}
 	if _, ok := modelVersion["version"]; !ok {
-		return nil, ErrReadModelFiles(errors.New("relationship has no embedded model version"), path, newVersionPath)
+		return nil, ErrReadModelFiles(errors.New("relationship has no embedded model version"), path)
 	}
 
-	encodedVersion, err := json.Marshal(filepath.Base(newVersionPath))
+	encodedVersion, err := json.Marshal(version)
 	if err != nil {
-		return nil, ErrReadModelFiles(err, path, newVersionPath)
+		return nil, ErrReadModelFiles(err, path)
 	}
 	modelVersion["version"] = encodedVersion
 	modelBytes, err := json.Marshal(modelVersion)
 	if err != nil {
-		return nil, ErrReadModelFiles(err, path, newVersionPath)
+		return nil, ErrReadModelFiles(err, path)
 	}
 	model["model"] = modelBytes
 	updatedModel, err := json.Marshal(model)
 	if err != nil {
-		return nil, ErrReadModelFiles(err, path, newVersionPath)
+		return nil, ErrReadModelFiles(err, path)
 	}
 	relationship["model"] = updatedModel
 	relationshipBytes, err := json.MarshalIndent(relationship, "", "  ")
 	if err != nil {
-		return nil, ErrReadModelFiles(err, path, newVersionPath)
+		return nil, ErrReadModelFiles(err, path)
 	}
 	return append(relationshipBytes, '\n'), nil
 }

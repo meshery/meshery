@@ -4918,19 +4918,19 @@
     },
     {
       "code": "mesheryctl-1311",
-      "moniker": "ErrInheritRelationshipsCode",
+      "moniker": "ErrIncompleteVersionCode",
       "component": {
         "name": "mesheryctl",
         "type": "client"
       },
       "numericCode": "1311",
       "severity": "alert",
-      "shortDescription": "Relationships were not inherited from a failed model version",
+      "shortDescription": "Model version is missing relationships",
       "probableCause": [
-        "The relationships of an older version generated in the same run could not be completed"
+        "Relationships could not be carried forward to this version, or to an older one generated in the same run"
       ],
       "suggestedRemediation": [
-        "Resolve the errors reported for the older version first"
+        "Resolve the errors reported before this one, starting with the oldest version"
       ]
     }
   ],
