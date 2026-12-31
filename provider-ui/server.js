@@ -7,6 +7,7 @@ const root = path.join(__dirname, 'out');
 const port = process.env.PORT || 3000;
 // Meshery server that handles /api and login/logout, same target as ui_dev_server.js
 const backend = process.env.MESHERY_SERVER_URL || 'http://localhost:9081';
+const isRoute = (pathname, route) => pathname === route || pathname.startsWith(`${route}/`);
 const types = {
   '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css',
   '.json': 'application/json', '.png': 'image/png', '.svg': 'image/svg+xml',
@@ -22,12 +23,12 @@ proxy.on('error', (err, req, res) => {
 http.createServer((req, res) => {
   const pathname = req.url.split('?')[0];
 
-  if (pathname.startsWith('/api') || pathname.startsWith('/user/login') || pathname.startsWith('/user/logout')) {
+  if (['/api', '/user/login', '/user/logout'].some((route) => isRoute(pathname, route))) {
     return proxy.web(req, res);
   }
 
   // The build uses basePath "/provider", so remove that prefix.
-  const urlPath = pathname.replace(/^\/provider/, '') || '/';
+  const urlPath = isRoute(pathname, '/provider') ? pathname.slice('/provider'.length) || '/' : pathname;
   let decoded;
   try {
     decoded = decodeURIComponent(urlPath);
