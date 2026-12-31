@@ -301,9 +301,9 @@ and a URL-encoded `clusterIds=["<kubernetesServerId>"]` query parameter,
 checking `resourceVersion` or a newly created object since cached rows carry no
 sync timestamp). The `kubernetesServerId` is not the connection ID. Read it from
 an authenticated `GET /api/system/kubernetes/contexts` request. That list is
-paginated: `page` starts at `0` and `pagesize` (all lowercase) defaults to `10`
-on the local provider and, unlike `pageSize` above, does not accept `all`. If
-your context isn't listed, raise `pagesize` or filter by context name with
+paginated: `page` starts at `0` and `pageSize` defaults to `10` on the local
+provider and, unlike the MeshSync request above, does not accept `all`. If
+your context isn't listed, raise `pageSize` or filter by context name with
 `search`. If `kubernetesServerId` is missing (for example, the cluster was
 unreachable when first added) or out of date, use the UID of the cluster's
 `kube-system` namespace, which is the same value. Set `--context` to the kubectl
