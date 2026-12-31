@@ -127,11 +127,11 @@ Grafana and Prometheus Connections you register with the wizard power Meshery's 
 
 ## Registering Connections from the CLI
 
-`mesheryctl connection create --type <type>` builds a kubeconfig and attempts to register one context with Meshery. It prompts for the cluster details it needs. For example, run `mesheryctl connection create --type minikube`.
+`mesheryctl connection create --type <type>` builds a kubeconfig and, when supported, attempts to register one context with Meshery. It prompts for the cluster details it needs. For example, run `mesheryctl connection create --type minikube`.
 
 For `aks`, `mesheryctl` uses `az`. For `gke`, it creates a service account through the current `kubectl` context. For `minikube`, it reads the local kubeconfig. For these three types, `mesheryctl` asks you to choose a context if more than one is available for import.
 
-For `eks`, `mesheryctl` targets only the cluster you name. The [local EKS kubeconfig]({{< ref "installation/kubernetes/eks/index.md#local-eks-kubeconfig" >}}) uses an exec plugin, so Meshery Server skips that context and the command reports that it is unavailable for registration.
+For `eks`, `mesheryctl` targets only the cluster you name. The [local EKS kubeconfig]({{< ref "installation/kubernetes/eks/index.md#local-eks-kubeconfig" >}}) uses an exec plugin that Meshery Server cannot import. Native mode saves the file locally. It skips the upload and reports that registration is unavailable. Legacy mode (`MESHERYCTL_EKS_AUTH_MODE=aws`) uploads the entire merged file for discovery, including unrelated credentials and profile names, before the server skips the EKS context.
 
 The command fails if Meshery Server does not report the selected context as registered or connected, for example because its existing Connection is ignored or disconnected. Check its state with `mesheryctl connection list`. You can also view and delete Connections with [`mesheryctl connection`]({{< ref "reference/mesheryctl/connection/_index.md" >}}).
 

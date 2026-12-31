@@ -73,7 +73,7 @@ You're ready to use Meshery. Open Meshery UI in your browser.
 Out-of-cluster support for EKS is still beta and on the [roadmap](https://github.com/meshery/meshery/blob/master/ROADMAP.md).
 {{% /alert %}}
 
-Meshery Server skips uploaded contexts that use exec authentication. Both native and AWS CLI modes generate an exec entry, so `mesheryctl connection create --type eks` reports a registration error even when local setup succeeds.
+Meshery Server cannot import exec authentication from an uploaded kubeconfig. In native mode, `mesheryctl connection create --type eks` saves the kubeconfig locally. It skips the upload and reports that registration is unavailable.
 
 ## Install Meshery on Docker
 
@@ -81,16 +81,16 @@ Meshery Server skips uploaded contexts that use exec authentication. Both native
 
 ## Local EKS kubeconfig
 
-If you run `mesheryctl connection create --type eks` after signing in, enter the region and cluster name. Your AWS identity needs `eks:DescribeCluster` for setup and permission to access the cluster. Before attempting registration, the command updates `~/.meshery/kubeconfig.yaml`. It replaces entries matching the cluster ARN, preserves unrelated entries, and selects the new context. After the registration error, you can still use this file locally. Replace `<account-home>` with the home directory listed for your OS account, which may differ from `$HOME`, and run `kubectl --kubeconfig "<account-home>/.meshery/kubeconfig.yaml" cluster-info`.
+If you run `mesheryctl connection create --type eks` after signing in, enter the region and cluster name. Your AWS identity needs `eks:DescribeCluster` for setup and permission to access the cluster. The command updates `~/.meshery/kubeconfig.yaml`. It replaces entries matching the cluster ARN, preserves unrelated entries, and selects the new context. After the registration error, you can still use this file locally. Replace `<account-home>` with the home directory listed for your OS account, which may differ from `$HOME`, and run `kubectl --kubeconfig "<account-home>/.meshery/kubeconfig.yaml" cluster-info`.
 
 `MESHERYCTL_EKS_AUTH_MODE` selects the exec plugin when you create the entry. To switch modes, rerun the command for the same cluster.
 
 - **Native** (default, unset or `native`). Kubernetes clients run `mesheryctl eks get-token` to obtain short-lived credentials. Keep `mesheryctl` on their `PATH`. The client supplies cluster information in `KUBERNETES_EXEC_INFO`, so running the token command by itself fails. If the cluster endpoint or certificate authority changes, recreate the entry to update its fingerprint.
-- **AWS CLI** (`aws`). Set `MESHERYCTL_EKS_AUTH_MODE=aws` to generate a legacy `aws eks get-token` entry. Keep `aws` on `PATH` during setup and when accessing the cluster.
+- **AWS CLI** (`aws`). Set `MESHERYCTL_EKS_AUTH_MODE=aws` to generate a legacy `aws eks get-token` entry. Keep `aws` on `PATH` during setup and when accessing the cluster. **Legacy mode uploads the entire merged kubeconfig** to Meshery Server for discovery, including credentials and profile names from unrelated entries. The server skips the EKS exec context after upload.
 
 For a local EKS cluster on AWS Outposts, enter the regional cluster name. Meshery uses the cluster's local Outposts ID in the generated kubeconfig.
 
-Both modes use the AWS SDK for discovery. If you select a profile (`AWS_PROFILE` takes precedence over `AWS_DEFAULT_PROFILE`), mesheryctl passes it to the token command with `--profile`. Native exec entries preserve both profile variables as they were during discovery, including which were unset, so a `credential_process` helper sees the same profile settings. This keeps the SDK default credential chain available without picking up a profile selected later in your shell. Recreate the entry to switch profiles.
+Both modes use the AWS SDK for discovery. If you select a profile (`AWS_PROFILE` takes precedence over `AWS_DEFAULT_PROFILE`), mesheryctl passes it to the token command with `--profile`. Native exec entries preserve both profile variables as they were during discovery, including an unselected fallback profile and which variables were unset, so a `credential_process` helper sees the same profile settings. This keeps the SDK default credential chain available without picking up a profile selected later in your shell. Recreate the entry to switch profiles.
 
 To keep discovery and authentication consistent, setup in both modes and the native token command reject complete environment key pairs, including aliases (`AWS_ACCESS_KEY`, `AWS_SECRET_KEY`) and mixed pairs. Unset these keys to use a profile. Without a selected profile, an incomplete `AWS_ACCESS_KEY_ID` or `AWS_SECRET_ACCESS_KEY` pair is also rejected. In legacy mode the AWS CLI resolves credentials itself at token time. Renew SSO sessions separately and use a pre-authenticated session when MFA input is unavailable.
 

@@ -105,8 +105,6 @@ func TestEKSExec(t *testing.T) {
 			discoveryKey.Store(key)
 			_, _ = fmt.Fprintf(w, `{"cluster":{"name":"demo","arn":%q,"endpoint":%q,"status":"ACTIVE","certificateAuthority":{"data":%q}}}`,
 				arn, endpoint, base64.StdEncoding.EncodeToString(ca))
-		case "/api/system/kubernetes/contexts":
-			_, _ = fmt.Fprint(w, `[{"id":"unrelated-id","name":"unrelated"}]`)
 		default:
 			t.Errorf("unexpected request to %s", r.URL.Path)
 			w.WriteHeader(http.StatusNotFound)
@@ -122,7 +120,7 @@ func TestEKSExec(t *testing.T) {
 		cmd.Stdin = strings.NewReader("us-west-2\ndemo\n")
 		out, err := cmd.CombinedOutput()
 		require.Error(t, err)
-		require.Contains(t, string(out), "uploaded exec-auth contexts may be skipped")
+		require.Contains(t, string(out), "kubeconfig was not uploaded")
 	}
 	cfg, err := clientcmd.BuildConfigFromFlags("", path)
 	require.NoError(t, err)

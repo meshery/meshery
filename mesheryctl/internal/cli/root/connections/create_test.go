@@ -186,7 +186,27 @@ func TestCreateConnectionArgs(t *testing.T) {
 	}
 }
 
+func TestRegisterEKSContextNativeSkipsUpload(t *testing.T) {
+	for _, mode := range []string{"", "native"} {
+		t.Setenv("MESHERYCTL_EKS_AUTH_MODE", mode)
+		id, err := registerEKSContext("kubeconfig.yaml", "team",
+			func(string) ([]kubeconfigContext, error) {
+				t.Fatal("native EKS must not upload the merged kubeconfig")
+				return nil, nil
+			},
+			func(string, kubeconfigContext) (string, error) {
+				t.Fatal("native EKS must not register a context")
+				return "", nil
+			},
+		)
+		if id != "" || err == nil || !strings.Contains(err.Error(), "kubeconfig was not uploaded") {
+			t.Fatalf("mode %q: unexpected result: id=%q err=%v", mode, id, err)
+		}
+	}
+}
+
 func TestRegisterEKSContext(t *testing.T) {
+	t.Setenv("MESHERYCTL_EKS_AUTH_MODE", "aws")
 	const requested = "arn:aws:eks:us-east-1:123456789012:cluster/test"
 
 	tests := []struct {
