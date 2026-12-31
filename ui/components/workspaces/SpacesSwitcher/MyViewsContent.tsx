@@ -85,12 +85,11 @@ const MyViewsContent = () => {
   const { handleDelete } = useContentDelete(modalRef);
   const { handleViewDownload } = useContentDownload();
 
-  // Refetch function to reset the page to 0 and refetch the views
+  // Reload the list from the first page. Past it, the page change alone triggers
+  // the fetch; refetching as well would append the current page a second time.
   const refetch = useCallback(() => {
-    if (filters.page > 0) {
-      setPage(0);
-    }
-    refetchViews();
+    if (filters.page > 0) setPage(0);
+    else refetchViews();
   }, [filters.page, refetchViews, setPage]);
 
   return (
