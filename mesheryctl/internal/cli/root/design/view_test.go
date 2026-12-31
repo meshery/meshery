@@ -290,11 +290,14 @@ func TestDesignViewDirectID(t *testing.T) {
 
 func TestDesignViewDirectIDRejectsInvalidInput(t *testing.T) {
 	const id = "3817ec9a-1d83-4f6f-9154-0fd4408ba9f0"
+	const zeroID = "00000000-0000-0000-0000-000000000000"
 	for _, tt := range []struct {
 		args []string
 		code string
 	}{
 		{[]string{"--id="}, utils.ErrInvalidUUIDCode},
+		{[]string{"--id", zeroID}, utils.ErrInvalidUUIDCode},
+		{[]string{zeroID}, utils.ErrInvalidUUIDCode},
 		{[]string{"--id", "3817ec9a"}, utils.ErrInvalidUUIDCode},
 		{[]string{"--id", strings.Repeat("x", 36)}, utils.ErrInvalidUUIDCode},
 		{[]string{"--id", id, "--all"}, utils.ErrInvalidArgumentCode},

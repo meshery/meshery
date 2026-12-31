@@ -23,6 +23,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/gofrs/uuid"
 	"github.com/manifoldco/promptui"
 	"github.com/meshery/meshery/mesheryctl/internal/cli/pkg/api"
 	"github.com/meshery/meshery/mesheryctl/internal/cli/pkg/display"
@@ -77,8 +78,8 @@ var viewCmd = &cobra.Command{
 			if len(args) != 0 || designViewFlagsProvided.All {
 				return utils.ErrInvalidArgument(errors.New("--id cannot be combined with a positional argument or --all"))
 			}
-			if !isFullDesignID(designViewFlagsProvided.ID) {
-				return utils.ErrInvalidUUID(errors.New("--id requires a full design UUID"))
+			if !isFullDesignID(designViewFlagsProvided.ID) || designViewFlagsProvided.ID == uuid.Nil.String() {
+				return utils.ErrInvalidUUID(errors.New("--id requires a full, non-zero design UUID"))
 			}
 			return nil
 		}
@@ -90,6 +91,9 @@ var viewCmd = &cobra.Command{
 		}
 		if (len(args) == 0 || strings.TrimSpace(args[0]) == "") && !designViewFlagsProvided.All {
 			return ErrDesignNameOrIDNotSpecified()
+		}
+		if len(args) > 0 && args[0] == uuid.Nil.String() {
+			return utils.ErrInvalidUUID(errors.New("design UUID cannot be all zeros"))
 		}
 		return nil
 	},
