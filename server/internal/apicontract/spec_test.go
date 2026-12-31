@@ -92,7 +92,7 @@ func violations(spec routers.Router, req *http.Request, res response, want int) 
 // renamed field, or a different object altogether, would otherwise pass.
 func undocumentedProperties(schema *openapi3.Schema, body []byte) []string {
 	documented := map[string]bool{}
-	collectProperties(schema, documented)
+	collectProperties(schema, documented, map[*openapi3.Schema]bool{})
 	var properties map[string]json.RawMessage
 	if len(documented) == 0 || json.Unmarshal(body, &properties) != nil {
 		return nil
@@ -106,13 +106,20 @@ func undocumentedProperties(schema *openapi3.Schema, body []byte) []string {
 	return found
 }
 
-func collectProperties(schema *openapi3.Schema, into map[string]bool) {
+// collectProperties adds the properties of schema, and of the schemas it is
+// composed of, to into. seen stops at a schema that refers back to itself, and
+// a reference that was not resolved has no schema.
+func collectProperties(schema *openapi3.Schema, into map[string]bool, seen map[*openapi3.Schema]bool) {
+	if schema == nil || seen[schema] {
+		return
+	}
+	seen[schema] = true
 	for name := range schema.Properties {
 		into[name] = true
 	}
 	for _, refs := range []openapi3.SchemaRefs{schema.AllOf, schema.AnyOf, schema.OneOf} {
 		for _, ref := range refs {
-			collectProperties(ref.Value, into)
+			collectProperties(ref.Value, into, seen)
 		}
 	}
 }

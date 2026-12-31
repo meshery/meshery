@@ -19,6 +19,7 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/getkin/kin-openapi/openapi3"
 	"github.com/getkin/kin-openapi/routers"
 	"github.com/stretchr/testify/require"
 	"gopkg.in/yaml.v3"
@@ -40,6 +41,9 @@ type contractCase struct {
 	target string
 	body   string
 	want   int
+	// undocumented marks an endpoint that is not in the spec yet. It is skipped
+	// until it is. Any other case fails when its endpoint is not in the spec.
+	undocumented bool
 }
 
 // name identifies the case in test output and in the baseline.
@@ -102,9 +106,8 @@ var contractCases = []contractCase{
 	{method: "GET", target: "/api/performance/profiles/{unknownId}", want: 404},
 	{method: "GET", target: "/api/performance/results", want: 200},
 
-	// Not in the spec yet: skipped until they are documented.
-	{method: "GET", target: "/api/system/events", want: 200},
-	{method: "GET", target: "/api/pattern", want: 200},
+	{method: "GET", target: "/api/system/events", want: 200, undocumented: true},
+	{method: "GET", target: "/api/pattern", want: 200, undocumented: true},
 
 	{method: "DELETE", target: "/api/environments/{disposableEnvironmentId}", want: 204},
 	{method: "DELETE", target: "/api/workspaces/{disposableWorkspaceId}", want: 204},
@@ -137,7 +140,12 @@ func TestAPIContract(t *testing.T) {
 			req, res := h.do(t, c)
 			got, err := violations(spec, req, res, c.want)
 			if errors.Is(err, errUndocumented) {
-				t.Skip(err)
+				if *update {
+					delete(baseline, name)
+				}
+				if c.undocumented {
+					t.Skip(err)
+				}
 			}
 			require.NoError(t, err)
 
@@ -241,6 +249,17 @@ func TestCompare(t *testing.T) {
 	drift, fixed = compare([]string{"known"}, []string{"known"})
 	require.Empty(t, drift)
 	require.Empty(t, fixed)
+}
+
+func TestCollectProperties(t *testing.T) {
+	part := &openapi3.Schema{Properties: openapi3.Schemas{"name": {}}}
+	schema := &openapi3.Schema{Properties: openapi3.Schemas{"id": {}}}
+	schema.AllOf = openapi3.SchemaRefs{{Value: part}, {Ref: "#/unresolved"}}
+	part.AnyOf = openapi3.SchemaRefs{{Value: schema}}
+
+	found := map[string]bool{}
+	collectProperties(schema, found, map[*openapi3.Schema]bool{})
+	require.Equal(t, map[string]bool{"id": true, "name": true}, found)
 }
 
 // compare returns the violations that are not in the baseline, and the
