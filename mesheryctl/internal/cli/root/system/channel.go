@@ -295,7 +295,6 @@ var errContextGone = errors.New("the context is no longer in the config")
 func restoreChannel(name, channel, version string) error {
 	onDisk := viper.New()
 	onDisk.SetConfigFile(viper.ConfigFileUsed())
-	onDisk.SetConfigType("yaml")
 	if err := onDisk.ReadInConfig(); err != nil {
 		return err
 	}

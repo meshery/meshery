@@ -175,6 +175,32 @@ func TestSwitchChannelKeepsConfigEditsMadeDuringThePrompt(t *testing.T) {
 	assert.Equal(t, "http://other:9081", saved.GetString("contexts.other.endpoint"), "the rollback dropped a context added meanwhile")
 }
 
+// A config passed with --config can be in any format the CLI reads, which it
+// picks from the file extension.
+func TestSwitchChannelRestoresTOMLConfig(t *testing.T) {
+	listed, _ := restartOnCluster(t, "y\n", "n\n", fakeCluster{})
+	configFile := filepath.Join(t.TempDir(), "mesh.toml")
+	require.NoError(t, os.WriteFile(configFile, []byte(`current-context = "local"
+
+[contexts.local]
+endpoint = "http://localhost:9081"
+token = "Default"
+platform = "kubernetes"
+channel = "stable"
+version = "latest"
+
+[[tokens]]
+name = "Default"
+location = "auth.json"
+`), 0o600))
+	viper.SetConfigFile(configFile)
+	require.NoError(t, viper.ReadInConfig())
+
+	require.NoError(t, switchCmd.RunE(switchCmd, []string{"edge"}))
+	require.True(t, listed.Load(), "the restart never checked whether Meshery is running")
+	assertSavedChannel(t, "stable", "latest")
+}
+
 // If the context was deleted while the prompt was open, there is nothing to
 // set back, and printing a set-back command would change another context.
 func TestSwitchChannelDoesNotSuggestSetBackForDeletedContext(t *testing.T) {
