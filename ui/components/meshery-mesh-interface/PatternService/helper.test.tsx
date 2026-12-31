@@ -112,12 +112,12 @@ describe('calculateGrid', () => {
     expect(grid.lg).toBe(12);
   });
 
-  it('gives primitive fields the full panel width', () => {
+  it('returns a full-width grid for primitive types', () => {
     const grid = calculateGrid({
       type: 'string',
       content: { props: { schema: {} } },
     });
-    expect(grid.lg).toBe(12);
+    expect(grid).toEqual({ xs: 12, md: 12, lg: 12 });
   });
 
   it('honors x-rjsf-grid-area overrides', () => {
@@ -126,6 +126,40 @@ describe('calculateGrid', () => {
       content: { props: { schema: { 'x-rjsf-grid-area': 4 } } },
     });
     expect(grid.lg).toBe(4);
+  });
+
+  it('ignores out-of-range, fractional, or non-numeric x-rjsf-grid-area values', () => {
+    for (const invalid of [0, -2, 6.5, 13, Number.NaN, '6']) {
+      const grid = calculateGrid({
+        type: 'string',
+        content: { props: { schema: { 'x-rjsf-grid-area': invalid } } },
+      });
+      expect(grid).toEqual({ xs: 12, md: 12, lg: 12 });
+    }
+  });
+
+  it('handles missing schema and combinator branches safely', () => {
+    expect(calculateGrid({ type: 'string', content: { props: {} } })).toEqual({
+      xs: 12,
+      md: 12,
+      lg: 12,
+    });
+    expect(
+      calculateGrid({
+        content: { props: { schema: { oneOf: [{ type: 'integer' }] } } },
+      }),
+    ).toEqual({ xs: 12, md: 12, lg: 12 });
+    expect(calculateGrid(undefined)).toEqual({ xs: 12, md: 12, lg: 12 });
+  });
+
+  it('returns full-width responsive grids for Kubernetes field types', () => {
+    for (const type of ['string', 'integer', 'number', 'boolean', 'array', 'object']) {
+      expect(calculateGrid({ type, content: { props: { schema: {} } } })).toEqual({
+        xs: 12,
+        md: 12,
+        lg: 12,
+      });
+    }
   });
 });
 

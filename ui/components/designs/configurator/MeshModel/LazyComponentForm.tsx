@@ -9,11 +9,15 @@ import {
 } from '@sistent/sistent';
 import { isEmpty } from 'lodash';
 import React from 'react';
+import { versionScope } from '../../../../utils/hooks/useMeshModelComponents';
+import ApiVersionInfo from './ApiVersionInfo';
 import { getMeshModelComponent } from '../../../../api/meshmodel';
 import { iconMedium } from '../../../../css/icons.styles';
 import PatternServiceForm from '../../../meshery-mesh-interface/PatternServiceForm';
 import { useNotification } from '../../../../utils/hooks/useNotification';
 import { EVENT_TYPES } from '../../../../lib/event-types';
+
+const noVersions: readonly string[] = [];
 
 export const AccordionRoot = styled('div')({
   width: '100%',
@@ -32,7 +36,29 @@ export const Heading = styled(Typography)(({ theme }) => ({
  * }} param0
  * @returns
  */
-export default function LazyComponentForm({ component, disabled, ...otherprops }) {
+export default function LazyComponentForm({
+  component,
+  disabled = false,
+  versions = noVersions,
+  wildcard = false,
+  ...otherprops
+}) {
+  const apiVersion = component.apiVersion || component.component?.version;
+  const key = JSON.stringify([component.id, versionScope(component), apiVersion]);
+  return (
+    <ComponentForm
+      key={key}
+      component={component}
+      apiVersion={apiVersion}
+      disabled={disabled}
+      versions={versions}
+      wildcard={wildcard}
+      otherprops={otherprops}
+    />
+  );
+}
+
+function ComponentForm({ component, apiVersion, disabled, versions, wildcard, otherprops }) {
   const [expanded, setExpanded] = React.useState(false);
   const [schemaSet, setSchemaSet] = React.useState({});
   const { notify } = useNotification();
@@ -45,12 +71,9 @@ export default function LazyComponentForm({ component, disabled, ...otherprops }
 
     setExpanded(true);
     const {
-      component: { version: componentApiVersion, kind },
+      component: { kind },
       model,
     } = component;
-    // useMeshModelComponents picks the most recent apiVersion per API group and kind and
-    // stores it on the definition; fall back to the definition's own version.
-    const apiVersion = component.apiVersion || componentApiVersion;
     const {
       name: modelName,
       model: { version },
@@ -106,6 +129,12 @@ export default function LazyComponentForm({ component, disabled, ...otherprops }
           </Heading>
         </AccordionSummary>
         <LazyAccordionDetails expanded={expanded}>
+          <ApiVersionInfo
+            key={String(wildcard)}
+            selected={apiVersion}
+            versions={versions}
+            wildcard={wildcard}
+          />
           {isEmpty(schemaSet) ? (
             <CircularProgress />
           ) : (

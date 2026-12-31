@@ -998,6 +998,10 @@ func DeleteMeshSyncResourceByID(db *database.Handler, id string) (bool, error) {
 }
 
 func deleteMeshSyncResourceByID(db *database.Handler, id string, deleteOrphans bool) (bool, error) {
+	return deleteMeshSyncResourceWithGuard(db, id, deleteOrphans, nil)
+}
+
+func deleteMeshSyncResourceWithGuard(db *database.Handler, id string, deleteOrphans bool, shouldDelete func(tx *gorm.DB) (bool, error)) (bool, error) {
 	if db == nil || db.DB == nil {
 		return false, ErrEmptyMeshSyncHandler()
 	}
@@ -1005,6 +1009,15 @@ func deleteMeshSyncResourceByID(db *database.Handler, id string, deleteOrphans b
 	parentDisappeared := stderrors.New("MeshSync resource disappeared during deletion")
 	deleted := false
 	err := db.Transaction(func(tx *gorm.DB) error {
+		if shouldDelete != nil {
+			ok, err := shouldDelete(tx)
+			if err != nil {
+				return err
+			}
+			if !ok {
+				return nil
+			}
+		}
 		if !deleteOrphans {
 			var exists int64
 			if err := tx.Model(&meshsyncmodel.KubernetesResource{}).Where("id = ?", id).Count(&exists).Error; err != nil {

@@ -469,8 +469,6 @@ func (h *Handler) SaveConnection(w http.ResponseWriter, req *http.Request, _ *mo
 		h.persistAndPublish(provider, token, userID, event)
 
 		h.log.Error(_err)
-		// Write _err, which names the failed save, but take the status and
-		// the Retry-After from the provider's own err, which carries them.
 		writeMeshkitError(w, httputil.PreserveProviderResponseMetadata(_err, err), providerStatusOrInternal(err))
 		return
 	}
@@ -560,7 +558,7 @@ func (h *Handler) GetConnections(w http.ResponseWriter, req *http.Request, prefO
 			h.log.Error(err)
 			h.log.Error(ErrQueryGet(obj))
 		}
-		writeMeshkitError(w, ErrQueryGet(obj), http.StatusInternalServerError)
+		writeMeshkitError(w, httputil.PreserveProviderResponseMetadata(ErrQueryGet(obj), err), providerStatusOrInternal(err))
 		return
 	}
 
@@ -725,7 +723,7 @@ func (h *Handler) GetConnectionsByKind(w http.ResponseWriter, req *http.Request,
 		// metadata.
 		wrappedErr := ErrGetConnections(err)
 		h.log.Error(wrappedErr)
-		writeMeshkitError(w, wrappedErr, http.StatusInternalServerError)
+		writeMeshkitError(w, httputil.PreserveProviderResponseMetadata(wrappedErr, err), providerStatusOrInternal(err))
 		return
 	}
 

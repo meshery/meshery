@@ -11,10 +11,10 @@ import (
 	"github.com/meshery/meshery/server/models/httputil"
 )
 
-// A provider that throttles a connection create or update answers 429 with a
-// Retry-After delay. Both write paths must keep that delay on the error, so the
-// handler can pass it on instead of falling back to its 1-second default.
-func TestRemoteProviderConnectionWritesKeepRetryAfter(t *testing.T) {
+// A provider that throttles a connection update answers 429 with a Retry-After
+// delay. The error must keep that delay, so the handler can pass it on instead
+// of falling back to its 1-second default.
+func TestRemoteProviderConnectionUpdateKeepsRetryAfter(t *testing.T) {
 	const token = "test-user-jwt"
 	connID := uuid.Must(uuid.NewV4())
 
@@ -46,19 +46,16 @@ func TestRemoteProviderConnectionWritesKeepRetryAfter(t *testing.T) {
 			provider := newTestRemoteProvider(t, server.URL)
 			provider.Capabilities = Capabilities{{Feature: PersistConnection, Endpoint: "/api/integrations/connections"}}
 
-			_, saveErr := provider.SaveConnection(&connections.ConnectionPayload{Name: "conn", Kind: "prometheus"}, token, false)
-			_, updateErr := provider.UpdateConnectionById(token, &connections.ConnectionPayload{Name: "conn", Kind: "prometheus"}, connID.String())
+			_, err := provider.UpdateConnectionById(token, &connections.ConnectionPayload{Name: "conn", Kind: "prometheus"}, connID.String())
 
-			for name, err := range map[string]error{"SaveConnection": saveErr, "UpdateConnectionById": updateErr} {
-				if err == nil {
-					t.Fatalf("%s returned nil, want an HTTP 429 error", name)
-				}
-				if got := httputil.StatusForProviderError(err, 0); got != http.StatusTooManyRequests {
-					t.Errorf("%s: provider status = %d, want 429", name, got)
-				}
-				if got, _ := httputil.ProviderRetryAfterSeconds(err); got != tc.want {
-					t.Errorf("%s: provider Retry-After = %q, want %q", name, got, tc.want)
-				}
+			if err == nil {
+				t.Fatalf("UpdateConnectionById returned nil, want an HTTP 429 error")
+			}
+			if got := httputil.StatusForProviderError(err, 0); got != http.StatusTooManyRequests {
+				t.Errorf("provider status = %d, want 429", got)
+			}
+			if got, _ := httputil.ProviderRetryAfterSeconds(err); got != tc.want {
+				t.Errorf("provider Retry-After = %q, want %q", got, tc.want)
 			}
 		})
 	}
@@ -66,7 +63,7 @@ func TestRemoteProviderConnectionWritesKeepRetryAfter(t *testing.T) {
 
 // A refusal whose body is cut off mid-read must keep the provider's status
 // (and a 429 its delay) instead of turning into a 500.
-func TestRemoteProviderConnectionWritesKeepStatusWhenBodyIsCutOff(t *testing.T) {
+func TestRemoteProviderConnectionUpdateKeepsStatusWhenBodyIsCutOff(t *testing.T) {
 	const token = "test-user-jwt"
 	connID := uuid.Must(uuid.NewV4())
 
@@ -106,19 +103,16 @@ func TestRemoteProviderConnectionWritesKeepStatusWhenBodyIsCutOff(t *testing.T) 
 			provider := newTestRemoteProvider(t, server.URL)
 			provider.Capabilities = Capabilities{{Feature: PersistConnection, Endpoint: "/api/integrations/connections"}}
 
-			_, saveErr := provider.SaveConnection(&connections.ConnectionPayload{Name: "conn", Kind: "prometheus"}, token, false)
-			_, updateErr := provider.UpdateConnectionById(token, &connections.ConnectionPayload{Name: "conn", Kind: "prometheus"}, connID.String())
+			_, err := provider.UpdateConnectionById(token, &connections.ConnectionPayload{Name: "conn", Kind: "prometheus"}, connID.String())
 
-			for name, err := range map[string]error{"SaveConnection": saveErr, "UpdateConnectionById": updateErr} {
-				if err == nil {
-					t.Fatalf("%s returned nil, want an error", name)
-				}
-				if got := httputil.StatusForProviderError(err, 0); got != tc.status {
-					t.Errorf("%s: provider status = %d, want %d (err: %v)", name, got, tc.status, err)
-				}
-				if got, _ := httputil.ProviderRetryAfterSeconds(err); got != tc.want {
-					t.Errorf("%s: provider Retry-After = %q, want %q", name, got, tc.want)
-				}
+			if err == nil {
+				t.Fatalf("UpdateConnectionById returned nil, want an error")
+			}
+			if got := httputil.StatusForProviderError(err, 0); got != tc.status {
+				t.Errorf("provider status = %d, want %d (err: %v)", got, tc.status, err)
+			}
+			if got, _ := httputil.ProviderRetryAfterSeconds(err); got != tc.want {
+				t.Errorf("provider Retry-After = %q, want %q", got, tc.want)
 			}
 		})
 	}

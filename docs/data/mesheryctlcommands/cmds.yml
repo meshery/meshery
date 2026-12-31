@@ -888,6 +888,11 @@ design:
           description: Output format for the evaluated design [json|yaml] (default yaml)
           usage: mesheryctl design evaluate -f [filepath] --output-format [json|yaml]
           example: mesheryctl design evaluate -f design.yaml --output-format json -o evaluated-design.json
+        explain:
+          name: --explain
+          description: Print why relationships were removed or not matched
+          usage: mesheryctl design evaluate -f [filepath] -o [output-filepath] --explain
+          example: mesheryctl design evaluate -f design.yaml -o evaluated-design.yaml --explain
     export:
       name: export
       description: Export a design from Meshery
@@ -930,6 +935,11 @@ design:
           description: (optional) exit 1 on warnings too
           usage: mesheryctl design lint [file] --strict
           example: mesheryctl design lint design.yaml --strict
+        models-dir:
+          name: --models-dir
+          description: (optional) directory of model definitions that components must exist in
+          usage: mesheryctl design lint [file] --models-dir [path]
+          example: mesheryctl design lint design.yaml --models-dir ./models
     list:
       name: list
       description: Displays a list of available design files
