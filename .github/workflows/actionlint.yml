@@ -1,0 +1,53 @@
+name: Workflow Lint
+
+# Lints the GitHub Actions workflows with actionlint, so a mistake such as an
+# undefined input or a bad expression fails here instead of on master.
+# Known findings to skip are listed in .github/actionlint.yaml.
+
+on:
+  pull_request:
+    branches:
+      - master
+    paths:
+      - ".github/workflows/**"
+      - ".github/actions/**"
+      - ".github/actionlint.yaml"
+  push:
+    branches:
+      - master
+    paths:
+      - ".github/workflows/**"
+      - ".github/actions/**"
+      - ".github/actionlint.yaml"
+
+permissions:
+  contents: read
+
+jobs:
+  actionlint:
+    name: actionlint
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Check out workflows
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+          sparse-checkout: .github
+      # When bumping the version, take the new checksum from the release's
+      # actionlint_<version>_checksums.txt, and remove the entries in
+      # .github/actionlint.yaml that the new version no longer needs.
+      - name: Install actionlint
+        env:
+          VERSION: "1.7.12"
+          SHA256: "8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8"
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/actionlint.tar.gz" \
+            "https://github.com/rhysd/actionlint/releases/download/v${VERSION}/actionlint_${VERSION}_linux_amd64.tar.gz"
+          echo "${SHA256}  $RUNNER_TEMP/actionlint.tar.gz" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/actionlint.tar.gz" -C "$RUNNER_TEMP" actionlint
+      # shellcheck and pyflakes are off: this checks the workflows, not the
+      # scripts inside them.
+      - name: Lint workflows
+        run: |
+          "$RUNNER_TEMP/actionlint" -shellcheck= -pyflakes= -color

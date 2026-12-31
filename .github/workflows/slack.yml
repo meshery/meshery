@@ -6,11 +6,15 @@ on:
   issues:
     types: [labeled]
 
+# Posts to Slack with SLACK_BOT_TOKEN; GITHUB_TOKEN is not used.
+permissions: {}
+
 jobs:
   star-notify:
     if: github.event_name == 'watch'
     name: Notify Slack on star
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - name: Get current star count
         run: |
@@ -30,6 +34,7 @@ jobs:
     if: github.event_name == 'issues' && (github.event.label.name == 'good first issue' || github.event.label.name == 'first-timers-only')
     name: Notify Slack for new good-first-issue
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - name: Notify Slack
         uses: slackapi/slack-github-action@v2.1.1
