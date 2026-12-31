@@ -664,3 +664,24 @@ func TestCarryForwardRelationshipsKeepsSourceOfFailedVersion(t *testing.T) {
 		t.Errorf("advised removing the source of a failed carry-forward: %s", logs)
 	}
 }
+
+func TestHasVersion(t *testing.T) {
+	tests := map[string]bool{
+		"v2.20.5":           true,
+		"1.35.0-rc.1":       true,
+		"v2":                true,
+		"v2.yaml":           true,
+		"3-rc1.tgz":         true,
+		"edge-26.10.1":      true,
+		"v0.9.8.4":          true,
+		"crds_v2.14.0.yaml": true,
+		"f5-bigip-ctlr-customresourcedefinitions.yml": false,
+		"k6.yaml": false,
+		"master":  false,
+	}
+	for name, want := range tests {
+		if got := hasVersion(name); got != want {
+			t.Errorf("hasVersion(%q) = %t, want %t", name, got, want)
+		}
+	}
+}

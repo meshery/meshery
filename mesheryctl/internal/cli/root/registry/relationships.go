@@ -241,14 +241,18 @@ func warnUnversionedDirectories(modelPath, modelName, previousVersion, newVersio
 	return nil
 }
 
-// dottedNumbers matches the version in names such as "edge-26.10.1" or
-// "crds_v2.14.0.yaml", as meshkit does when it orders version directories.
+// dottedNumbers matches the version in names that NormalizeVersion returns
+// unchanged although they carry one, such as "edge-26.10.1" or "v0.9.8.4".
 var dottedNumbers = regexp.MustCompile(`\d+\.\d+`)
 
-// hasVersion reports whether a version directory name carries a version.
+// hasVersion reports whether a version directory name carries a version, as
+// meshkit sees it when it orders the directories. NormalizeVersion finds a
+// version inside a longer name, such as "v2.yaml".
 func hasVersion(name string) bool {
-	_, err := semver.NewVersion(name)
-	return err == nil || dottedNumbers.MatchString(name)
+	if _, err := semver.NewVersion(name); err == nil {
+		return true
+	}
+	return dottedNumbers.MatchString(name) || meshkitutils.NormalizeVersion(name) != name
 }
 
 // closestUsableVersion returns the newest version in older, which is sorted
