@@ -11,12 +11,15 @@ jobs:
     name: Mesheryctl build
     if: github.repository == 'meshery/meshery'
     runs-on: macos-latest
-    timeout-minutes: 60
+    timeout-minutes: 120
     steps:
       - name: Check out code
         uses: actions/checkout@v6
         with:
+          # All commits and tags for goreleaser, without old file contents: a
+          # full fetch of this repository takes up to an hour.
           fetch-depth: 0
+          filter: blob:none
       - name: Set up Go
         uses: actions/setup-go@master
         with:
