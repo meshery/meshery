@@ -842,8 +842,8 @@ func TestMeshOpsHandlerRejectsInvalidDeleteOp(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
 		t.Fatalf("response is not valid JSON: %v; body: %s", err, rec.Body.String())
 	}
-	if resp.Code != ErrInvalidBoolQueryParamCode {
-		t.Errorf("error code = %q, want %q; body: %s", resp.Code, ErrInvalidBoolQueryParamCode, rec.Body.String())
+	if resp.Code != ErrInvalidDeleteOpCode {
+		t.Errorf("error code = %q, want %q; body: %s", resp.Code, ErrInvalidDeleteOpCode, rec.Body.String())
 	}
 	if !strings.Contains(strings.Join(resp.LongDescription, " "), `"deleteOp"`) {
 		t.Errorf("error description does not name deleteOp: %v", resp.LongDescription)

@@ -253,6 +253,7 @@ const (
 	ErrNilProviderCode            = "meshery-server-1492"
 	ErrRequestTooLargeCode        = "meshery-server-1494"
 	ErrInvalidBoolQueryParamCode  = "meshery-server-1506"
+	ErrInvalidDeleteOpCode        = "meshery-server-1554"
 	ErrInvalidEventIDCode         = "meshery-server-1525"
 	ErrInvalidPagingParamCode     = "meshery-server-1541"
 	ErrInvalidWaitTimeoutCode     = "meshery-server-1533"
@@ -1456,12 +1457,10 @@ func ErrInvalidBoolQueryParam(param, value string) error {
 }
 
 // ErrInvalidDeleteOp is returned when the deleteOp form field of an adapter
-// operation is present but is not one of its accepted boolean spellings. It
-// shares ErrInvalidBoolQueryParamCode, but its remediation lists only the
-// values parseDeleteOp accepts, so following it cannot fail again.
+// operation is present but is not one of its accepted boolean spellings.
 func ErrInvalidDeleteOp(value string) error {
 	return errors.New(
-		ErrInvalidBoolQueryParamCode,
+		ErrInvalidDeleteOpCode,
 		errors.Alert,
 		[]string{"Invalid deleteOp value"},
 		[]string{fmt.Sprintf("form field %q must be a boolean, got %q", "deleteOp", value)},
