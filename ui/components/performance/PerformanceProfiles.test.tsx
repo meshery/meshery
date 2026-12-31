@@ -150,9 +150,14 @@ vi.mock('@sistent/sistent', async (importOriginal) => {
     },
     ResponsiveDataTable: () => <div data-testid="profiles-table" />,
     CustomColumnVisibilityControl: () => <button data-testid="column-visibility-control" />,
-    Modal: ({ open, title, children }: any) =>
+    Modal: ({ open, title, closeModal, children }: any) =>
       open ? (
         <div data-testid={title === 'Performance Profile Wizard' ? 'profile-modal' : 'other-modal'}>
+          {title === 'Performance Profile Wizard' ? (
+            <button data-testid="close-profile-modal" onClick={closeModal}>
+              close
+            </button>
+          ) : null}
           {children}
         </div>
       ) : null,
@@ -291,6 +296,143 @@ describe('PerformanceProfiles', () => {
       performanceProfileID: 'p1',
       profileName: 'fresh-profile',
       url: 'https://one.example.com',
+      endpoints: freshProfile.endpoints,
+      schedule: 'schedule-uuid-123',
+    });
+  });
+
+  it('reuses an in-flight profile detail request when reopened before it settles', async () => {
+    const freshProfile = {
+      id: 'p1',
+      name: 'fresh-profile',
+      endpoints: ['https://one.example.com', 'https://two.example.com'],
+      schedule: 'schedule-uuid-123',
+    };
+    profileDetailsQueryState.current = {
+      currentData: undefined,
+      isFetching: true,
+      isError: false,
+      requestId: 'req-1',
+      refetch: refetchProfileById,
+    };
+    const user = userEvent.setup();
+    const { rerender } = renderProfiles();
+
+    await user.click(screen.getByTestId('edit-first-profile'));
+    expect(screen.getByText('Loading performance profile...')).toBeInTheDocument();
+
+    await user.click(screen.getByTestId('close-profile-modal'));
+    expect(screen.queryByTestId('profile-modal')).toBeNull();
+
+    await user.click(screen.getByTestId('edit-first-profile'));
+    expect(screen.getByText('Loading performance profile...')).toBeInTheDocument();
+
+    profileDetailsQueryState.current = {
+      currentData: freshProfile,
+      isFetching: false,
+      isError: false,
+      requestId: 'req-1',
+      refetch: refetchProfileById,
+    };
+    rerender(
+      <SistentThemeProvider initialMode="light">
+        <PerformanceProfiles />
+      </SistentThemeProvider>,
+    );
+
+    expect(wizardProps.current).toMatchObject({
+      performanceProfileID: 'p1',
+      profileName: 'fresh-profile',
+      endpoints: freshProfile.endpoints,
+      schedule: 'schedule-uuid-123',
+    });
+  });
+
+  it('shows Retry when a reused in-flight request fails after reopen', async () => {
+    profileDetailsQueryState.current = {
+      currentData: undefined,
+      isFetching: true,
+      isError: false,
+      requestId: 'req-1',
+      refetch: refetchProfileById,
+    };
+    const user = userEvent.setup();
+    const { rerender } = renderProfiles();
+
+    await user.click(screen.getByTestId('edit-first-profile'));
+    await user.click(screen.getByTestId('close-profile-modal'));
+    await user.click(screen.getByTestId('edit-first-profile'));
+
+    profileDetailsQueryState.current = {
+      currentData: undefined,
+      isFetching: false,
+      isError: true,
+      requestId: 'req-1',
+      refetch: refetchProfileById,
+    };
+    rerender(
+      <SistentThemeProvider initialMode="light">
+        <PerformanceProfiles />
+      </SistentThemeProvider>,
+    );
+
+    expect(screen.getByText('Failed to load performance profile details.')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Retry' }));
+    expect(refetchProfileById).toHaveBeenCalledTimes(1);
+  });
+
+  it('reuses an in-flight profile detail request across a permission toggle', async () => {
+    const freshProfile = {
+      id: 'p1',
+      name: 'fresh-profile',
+      endpoints: ['https://one.example.com'],
+      schedule: 'schedule-uuid-123',
+    };
+    profileDetailsQueryState.current = {
+      currentData: undefined,
+      isFetching: true,
+      isError: false,
+      requestId: 'req-1',
+      refetch: refetchProfileById,
+    };
+    const user = userEvent.setup();
+    const { rerender } = renderProfiles();
+
+    await user.click(screen.getByTestId('edit-first-profile'));
+    expect(screen.getByText('Loading performance profile...')).toBeInTheDocument();
+
+    canSpy.mockReturnValue(false);
+    rerender(
+      <SistentThemeProvider initialMode="light">
+        <PerformanceProfiles />
+      </SistentThemeProvider>,
+    );
+    expect(screen.getByText('no access')).toBeInTheDocument();
+
+    canSpy.mockReturnValue(true);
+    rerender(
+      <SistentThemeProvider initialMode="light">
+        <PerformanceProfiles />
+      </SistentThemeProvider>,
+    );
+    expect(screen.getByText('Loading performance profile...')).toBeInTheDocument();
+
+    profileDetailsQueryState.current = {
+      currentData: freshProfile,
+      isFetching: false,
+      isError: false,
+      requestId: 'req-1',
+      refetch: refetchProfileById,
+    };
+    rerender(
+      <SistentThemeProvider initialMode="light">
+        <PerformanceProfiles />
+      </SistentThemeProvider>,
+    );
+
+    expect(wizardProps.current).toMatchObject({
+      performanceProfileID: 'p1',
+      profileName: 'fresh-profile',
       endpoints: freshProfile.endpoints,
       schedule: 'schedule-uuid-123',
     });

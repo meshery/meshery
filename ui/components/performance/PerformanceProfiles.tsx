@@ -144,7 +144,8 @@ function PerformanceProfile() {
     modalSessionRef.current = {
       modal: profileForModal,
       activeProfileId,
-      staleRequestId: activeProfileId ? profileDetailsRequestId : undefined,
+      staleRequestId:
+        activeProfileId && !isProfileDetailsFetching ? profileDetailsRequestId : undefined,
       loadedDetails: null,
     };
   }
