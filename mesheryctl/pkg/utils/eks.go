@@ -501,8 +501,13 @@ func withoutNativeEKS(data []byte) ([]byte, error) {
 	users, clusters := make(map[string]bool), make(map[string]bool)
 	for name, auth := range cfg.AuthInfos {
 		if isNativeEKSAuth(auth) {
-			// Provisioning uses the cluster ARN as both user and cluster key.
-			users[name], clusters[name] = true, true
+			users[name] = true
+			// Only generated EKS ARN keys link a user to a cluster after
+			// its context has been deleted. Other names are independent.
+			if id, err := arn.Parse(name); err == nil && id.Service == "eks" &&
+				strings.HasPrefix(id.Resource, "cluster/") && id.Resource != "cluster/" {
+				clusters[name] = true
+			}
 			delete(cfg.AuthInfos, name)
 		}
 	}
@@ -520,13 +525,13 @@ func withoutNativeEKS(data []byte) ([]byte, error) {
 	}
 	excludedUsers := make(map[string]bool)
 	for name, ctx := range cfg.Contexts {
-		if users[name] || users[ctx.AuthInfo] || clusters[ctx.Cluster] {
+		if users[ctx.AuthInfo] || clusters[ctx.Cluster] {
 			excludedUsers[ctx.AuthInfo] = true
 			delete(cfg.Contexts, name)
-			if name == cfg.CurrentContext {
-				cfg.CurrentContext = ""
-			}
 		}
+	}
+	if _, ok := cfg.Contexts[cfg.CurrentContext]; !ok {
+		cfg.CurrentContext = ""
 	}
 	// Keep credentials shared with a retained context.
 	for _, ctx := range cfg.Contexts {

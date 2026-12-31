@@ -1279,3 +1279,42 @@ func TestNativeEKSUpload(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, data, after)
 }
+
+func TestNativeEKSUploadContextNames(t *testing.T) {
+	for _, deleted := range []bool{false, true} {
+		t.Run(fmt.Sprintf("deleted=%t", deleted), func(t *testing.T) {
+			cfg := kubeConfigForTest("dev", "aks-user", "dev", "https://aks.example.org")
+			cfg.AuthInfos["aks-user"] = &clientcmdapi.AuthInfo{Token: "retained"}
+			user, cluster := "dev", "eks-prod"
+			if deleted {
+				user, cluster = testEKSClusterARN, testEKSClusterARN
+				cfg.CurrentContext = testEKSClusterARN
+			} else {
+				cfg.Contexts["eks-context"] = &clientcmdapi.Context{Cluster: cluster, AuthInfo: user}
+			}
+			cfg.AuthInfos[user] = &clientcmdapi.AuthInfo{Exec: &clientcmdapi.ExecConfig{
+				Command: "mesheryctl", Args: []string{"eks", "get-token"},
+			}}
+			cfg.Clusters[cluster] = &clientcmdapi.Cluster{Server: testEKSEndpoint}
+			data, err := clientcmd.Write(*cfg)
+			require.NoError(t, err)
+			filtered, err := withoutNativeEKS(data)
+			require.NoError(t, err)
+			require.NotContains(t, string(filtered), testEKSClusterARN)
+			require.NotContains(t, string(filtered), testEKSEndpoint)
+			got, err := clientcmd.Load(filtered)
+			require.NoError(t, err)
+			require.Len(t, got.Contexts, 1)
+			require.Len(t, got.Clusters, 1)
+			require.Len(t, got.AuthInfos, 1)
+			require.Equal(t, "aks-user", got.Contexts["dev"].AuthInfo)
+			require.Equal(t, "https://aks.example.org", got.Clusters["dev"].Server)
+			require.Equal(t, "retained", got.AuthInfos["aks-user"].Token)
+			if deleted {
+				require.Empty(t, got.CurrentContext)
+			} else {
+				require.Equal(t, "dev", got.CurrentContext)
+			}
+		})
+	}
+}

@@ -337,7 +337,9 @@ mfa_serial = arn:aws:iam::123456789012:mfa/test
 
 func eksSigningKey(t *testing.T, token string) string {
 	t.Helper()
-	raw, err := base64.RawURLEncoding.DecodeString(strings.TrimPrefix(token, "k8s-aws-v1."))
+	encoded, ok := strings.CutPrefix(token, "k8s-aws-v1.")
+	require.True(t, ok, "missing EKS token prefix")
+	raw, err := base64.RawURLEncoding.DecodeString(encoded)
 	require.NoError(t, err)
 	u, err := url.Parse(string(raw))
 	require.NoError(t, err)
