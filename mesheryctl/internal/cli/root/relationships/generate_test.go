@@ -745,3 +745,62 @@ func TestParseCustomValueRanges_HeaderModeSkipsIncompleteRows(t *testing.T) {
 	assert.Equal(t, "inventory", got[1].SubType)
 	assert.Empty(t, got[1].Type)
 }
+
+func TestGenerateRelationshipsFromRepo(t *testing.T) {
+	utils.SetupMeshkitLoggerTesting(t, false)
+	modelsDir := t.TempDir()
+	oldRel := filepath.Join(modelsDir, "kubernetes", "v1.28.0", "v1.0.0", "relationships", "old.json")
+	newRel := filepath.Join(modelsDir, "kubernetes", "v1.31.0", "v1.0.0", "relationships", "mount.json")
+	disabledRel := filepath.Join(modelsDir, "kubernetes", "v1.31.0", "v1.0.0", "relationships", "disabled.json")
+	require.NoError(t, os.MkdirAll(filepath.Dir(oldRel), 0o755))
+	require.NoError(t, os.MkdirAll(filepath.Dir(newRel), 0o755))
+
+	require.NoError(t, os.WriteFile(oldRel, []byte(`{"kind":"edge","type":"binding","subType":"mount","model":{"name":"kubernetes","model":{"version":"v1.28.0"}},"metadata":{"description":"old mount"}}`), 0o600))
+	require.NoError(t, os.WriteFile(newRel, []byte(`{
+		"kind":"edge",
+		"type":"binding",
+		"subType":"mount",
+		"status":"approved",
+		"evaluationQuery":"edge_mount_policy",
+		"model":{"name":"kubernetes","model":{"version":"v1.31.0"}},
+		"metadata":{"description":"latest mount","styles":{"primaryColor":"#00B39F"}},
+		"selectors":[{"allow":{"from":[{"kind":"Pod"}],"to":[{"kind":"PersistentVolumeClaim"}]}}]
+	}`), 0o600))
+	require.NoError(t, os.WriteFile(disabledRel, []byte(`{"kind":"edge","type":"binding","subType":"network","status":"disabled","model":{"name":"kubernetes","model":{"version":"v1.31.0"}},"metadata":{"description":"disabled rel"}}`), 0o600))
+
+	outFile := filepath.Join(t.TempDir(), "RelationshipsData.json")
+
+	origFlags := relationshipGenerateFlag
+	t.Cleanup(func() {
+		utils.ResetCommandFlags(generateCmd, t)
+		relationshipGenerateFlag = origFlags
+	})
+
+	mesheryctlflags.InitValidators(RelationshipCmd)
+	RelationshipCmd.SetArgs([]string{"generate", "--models-dir", modelsDir, "--output", outFile})
+	require.NoError(t, RelationshipCmd.Execute())
+
+	raw, err := os.ReadFile(outFile)
+	require.NoError(t, err)
+
+	var parsed []CustomValueRange
+	require.NoError(t, json.Unmarshal(raw, &parsed))
+	require.Len(t, parsed, 1, "only newest version per model should be emitted")
+	assert.Equal(t, "kubernetes", parsed[0].Model)
+	assert.Equal(t, "v1.31.0", parsed[0].Version)
+	assert.Equal(t, "edge", parsed[0].Kind)
+	assert.Equal(t, "binding", parsed[0].Type)
+	assert.Equal(t, "mount", parsed[0].SubType)
+	assert.Equal(t, "latest mount", parsed[0].MetadataDescription)
+	assert.Equal(t, "edge_mount_policy", parsed[0].EvalPolicy)
+	assert.Equal(t, `{"primaryColor":"#00B39F"}`, parsed[0].MetadataStyles)
+	assert.Equal(t, `[{"kind":"Pod"}]`, parsed[0].SelectorsAllowFrom)
+	assert.Equal(t, `[{"kind":"PersistentVolumeClaim"}]`, parsed[0].SelectorsAllowTo)
+	assert.NotEmpty(t, parsed[0].CompleteDefinition)
+}
+
+func TestGenerateRelationshipsFromRepo_EmptyDirReturnsError(t *testing.T) {
+	_, err := generateRelationshipsFromRepo(t.TempDir())
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "no valid relationship definitions found")
+}
