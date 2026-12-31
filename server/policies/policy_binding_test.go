@@ -1,8 +1,8 @@
 package policies
 
 import (
-	"encoding/json"
 	"context"
+	"encoding/json"
 	"fmt"
 	"sort"
 	"sync"
