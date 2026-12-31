@@ -20,16 +20,23 @@ def topic(topic_id, title, date):
 
 
 class MeetingMinutesSelectionTest(unittest.TestCase):
-    def run_archive(self, topics):
+    def run_archive(self, topics, *, second_page=None, raw_feed=None, expect_error=False):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            (root / "feed.json").write_text(json.dumps({"topic_list": {"topics": topics}}))
+            feed = {"topics": topics}
+            if second_page is not None:
+                feed["more_topics_url"] = "/tag/meetings?match_all_tags=true&page=1"
+                (root / "second.json").write_text(json.dumps({"topic_list": second_page}))
+            if raw_feed is None:
+                raw_feed = json.dumps({"topic_list": feed})
+            (root / "feed.json").write_text(raw_feed)
             curl = root / "curl"
             curl.write_text(
                 '#!/bin/bash\n'
                 'url="${!#}"\n'
                 'case "$url" in\n'
                 '    */tag/meetings.json) cat feed.json ;;\n'
+                '    "https://discuss.example.test/tag/meetings.json?match_all_tags=true&page=1") cat second.json ;;\n'
                 '    */t/*)\n'
                 '        printf "%s\\n" "$url" >> requested-topics\n'
                 '        printf "%s\\n" \'{"post_stream":{"posts":[{"cooked":"<p>Notes</p>"}]}}\' ;;\n'
@@ -45,12 +52,20 @@ class MeetingMinutesSelectionTest(unittest.TestCase):
                      "DISCOURSE_URL": "https://discuss.example.test"},
                 capture_output=True,
                 text=True,
-                check=True,
+                check=False,
             )
             archive = root / ".github/meetings/archive"
             requests = root / "requested-topics"
             urls = requests.read_text().splitlines() if requests.exists() else []
-            return sorted(path.name for path in archive.glob("*.md")), urls, result.stdout
+            files = sorted(path.name for path in archive.glob("*.md"))
+            if expect_error:
+                self.assertNotEqual(result.returncode, 0)
+                self.assertTrue(result.stderr)
+                self.assertNotIn("No Meshery development", result.stdout)
+                self.assertEqual((files, urls), ([], []))
+            else:
+                self.assertEqual(result.returncode, 0, result.stderr)
+            return files, urls, result.stdout
 
     def test_skips_newer_community_posts_and_archives_newest_matching_topic(self):
         files, urls, _ = self.run_archive([
@@ -74,6 +89,41 @@ class MeetingMinutesSelectionTest(unittest.TestCase):
             with self.subTest(title=title):
                 files, _, _ = self.run_archive([topic(1, title, "2026-01-01")])
                 self.assertEqual(files, ["2026-01-01-1.md"])
+
+    def test_invalid_feeds_fail_instead_of_reporting_no_meeting(self):
+        for raw in ("", "{", "{}", '{"topic_list":{"topics":{}}}'):
+            with self.subTest(raw=raw):
+                self.run_archive([], raw_feed=raw, expect_error=True)
+
+    def test_follows_pagination_and_compares_creation_times_across_pages(self):
+        older = topic(1, "Meshery Development Meeting | May 1", "2026-05-01")
+        newer = topic(2, "Meshery Development Meeting | May 8", "2026-05-08")
+        other = topic(3, "Looking for a MeshMate", "2026-05-09")
+        for first, second in [([other], [newer]), ([older], [newer]), ([newer], [older])]:
+            with self.subTest(first=first):
+                files, urls, _ = self.run_archive(first, second_page={"topics": second})
+                self.assertEqual(files, ["2026-05-08-2.md"])
+                self.assertEqual(urls, ["https://discuss.example.test/t/topic-2/2.json"])
+
+    def test_repeated_page_fails_without_archiving_partial_results(self):
+        self.run_archive(
+            [topic(1, "Meshery Dev Meeting | May 1", "2026-05-01")],
+            second_page={"topics": [], "more_topics_url": "/tag/meetings?match_all_tags=true&page=1"},
+            expect_error=True,
+        )
+
+    def test_compares_fractional_seconds_and_timezone_offsets(self):
+        timestamps = [
+            "2026-05-01T12:00:00Z",
+            "2026-05-01T17:30:00.120+05:30",
+            "2026-05-01T08:00:00.169-04:00",
+        ]
+        topics = [
+            {**topic(i, "Meshery Dev Meeting | May 1", "2026-05-01"), "created_at": stamp}
+            for i, stamp in enumerate(timestamps)
+        ]
+        files, _, _ = self.run_archive(topics)
+        self.assertEqual(files, ["2026-05-01-2.md"])
 
     def test_does_not_fetch_or_write_when_no_topic_matches(self):
         files, urls, stdout = self.run_archive([
