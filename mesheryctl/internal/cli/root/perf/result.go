@@ -53,6 +53,19 @@ func formatLatency(v *float64) string {
 	return strconv.FormatFloat(*v, 'f', -1, 64)
 }
 
+// formatRunDuration formats the runner's elapsed nanoseconds as seconds.
+func formatRunDuration(ns uint64) string {
+	if ns == 0 {
+		return "N/A"
+	}
+	const second = uint64(time.Second)
+	seconds := strconv.FormatUint(ns/second, 10)
+	if fraction := ns % second; fraction != 0 {
+		seconds += "." + strings.TrimRight(fmt.Sprintf("%09d", fraction), "0")
+	}
+	return seconds + "s"
+}
+
 type latencyPercentiles struct {
 	P50 *float64
 	P90 *float64
@@ -88,6 +101,7 @@ var resultCmd = &cobra.Command{
 	Use:   "result [profile-name]",
 	Short: "List performance test results",
 	Long: `List all the available test results of a performance profile.
+	Duration is the runner's measured elapsed time in seconds. A missing or zero measurement displays as N/A.
 	Find more information at: https://docs.meshery.io/reference/mesheryctl/perf/result`,
 	Args: cobra.MinimumNArgs(0),
 	Example: `
@@ -295,7 +309,7 @@ func performanceResultsToStringArrays(results []models.PerformanceResult) ([][]s
 			serviceMesh = result.Mesh
 		}
 		qps := formatQPS(result.RunnerResults.QPS)
-		duration := result.RunnerResults.RequestedDuration
+		duration := formatRunDuration(result.RunnerResults.ActualDuration)
 		percentiles := result.RunnerResults.DurationHistogram.Percentiles
 		// percentileValue looks a percentile up by its Percentile field
 		// instead of by slice position, so a list in any order (or with
@@ -363,7 +377,7 @@ func performanceResultsToStringArrays(results []models.PerformanceResult) ([][]s
 			Owner:    &owner,
 			URL:      url,
 			QPS:      result.RunnerResults.QPS,
-			Duration: result.RunnerResults.RequestedDuration,
+			Duration: duration,
 			LatenciesMs: &models.LatenciesMs{
 				Average: result.RunnerResults.DurationHistogram.Average * millisecondsPerSecond,
 				Max:     result.RunnerResults.DurationHistogram.Max * millisecondsPerSecond,

@@ -27,6 +27,11 @@ func TestResultViewPrintsLatenciesInMilliseconds(t *testing.T) {
 	assert.Contains(t, output, "Latencies _ms: Avg: 2, Max: 10, Min: 1, P50: 1.5, P90: 3, P99: 8")
 }
 
+func TestResultViewPrintsElapsedDuration(t *testing.T) {
+	output := runResultView(t, `[]`, `{}`)
+	assert.Contains(t, output, "Test run duration: 6.3979441s\n")
+}
+
 // TestResultViewMissingPercentiles verifies that missing P50/P90/P99
 // percentiles render as "N/A" rather than "0", while genuine 0 ms measurements
 // still render as "0".
@@ -118,6 +123,7 @@ func TestResultViewToleratesNilTestStartTime(t *testing.T) {
 	require.NoError(t, runErr)
 
 	assert.Contains(t, buf.String(), "Start Time: None")
+	assert.Contains(t, buf.String(), "Test run duration: N/A")
 }
 
 // TestPerformanceResultsToStringArrays_NilStartTime verifies that
@@ -183,6 +189,8 @@ func runResultView(t *testing.T, percentilesJSON, retCodesJSON string) string {
 			"name": "my-result",
 			"testStartTime": "2026-11-06T10:00:00Z",
 			"runnerResults": {
+				"RequestedDuration": "5s",
+				"ActualDuration": 6397944100,
 				"RetCodes": `+retCodesJSON+`,
 				"DurationHistogram": {
 					"Avg": 0.002, "Max": 0.01, "Min": 0.001,
