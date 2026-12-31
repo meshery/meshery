@@ -67,6 +67,9 @@ vi.mock('../../../meshery-mesh-interface/PatternService/RJSF_wrapper', () => ({
       <button type="button" onClick={() => onChange({ secret: 'edited' })}>
         edit-credential
       </button>
+      <button type="button" onClick={() => onChange({})}>
+        clear-credential
+      </button>
     </>
   ),
 }));
@@ -250,6 +253,27 @@ describe('MeshSync stepper error feedback', () => {
     expect(screen.queryByText(credentialLockHint)).toBeNull();
     // A verified and connected credential stays fixed until the wizard ends.
     expectCredentialLocked();
+  });
+
+  it('enables Next after success even if an empty form update lands during connect', async () => {
+    const connect = deferred();
+    processConnectionRegistration
+      .mockReturnValueOnce(resolveWith())
+      .mockReturnValueOnce(connect.request);
+    const handleNext = vi.fn();
+    renderCredentialDetails(handleNext);
+
+    fireEvent.click(screen.getByText('fill-credential'));
+    fireEvent.click(screen.getByText('Verify Connection'));
+    await waitFor(() => expect(statusesSent()).toEqual(['register', 'connect']));
+    // A debounced onChange without a secret arrives while connect is pending.
+    fireEvent.click(screen.getByText('clear-credential'));
+    connect.resolve({});
+
+    const next = await screen.findByText('Next');
+    expect((next as HTMLButtonElement).disabled).toBe(false);
+    fireEvent.click(next);
+    expect(handleNext).toHaveBeenCalledTimes(1);
   });
 
   it('keeps retrying connect after repeated failures', async () => {
