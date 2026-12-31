@@ -322,7 +322,8 @@ function ResultShare({
     [setActiveShare],
   );
   const rowShare = activeShare?.result === result ? activeShare : null;
-  const shareLabel = result?.name ? `Share ${result.name} results` : 'Share performance results';
+  const name = result?.name?.trim();
+  const shareLabel = name ? `Share ${name} results` : 'Share performance results';
 
   return (
     <>
