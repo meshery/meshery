@@ -197,6 +197,79 @@ func TestTarXZ_RejectsPackagesOverTheSizeCap(t *testing.T) {
 	}
 }
 
+func TestTarXZ_RejectsPackagesOverTheEntryCap(t *testing.T) {
+	old := maxProviderPackageEntries
+	maxProviderPackageEntries = 3
+	t.Cleanup(func() { maxProviderPackageEntries = old })
+
+	tests := []struct {
+		name    string
+		entries []tarEntry
+	}{
+		{
+			name: "zero-byte files",
+			entries: []tarEntry{
+				{name: "a"}, {name: "b"}, {name: "c"}, {name: "d"},
+			},
+		},
+		{
+			name: "directories",
+			entries: []tarEntry{
+				{name: "a/", dir: true}, {name: "b/", dir: true},
+				{name: "c/", dir: true}, {name: "d/", dir: true},
+			},
+		},
+		{
+			name: "root markers",
+			entries: []tarEntry{
+				{name: "./", dir: true}, {name: "./", dir: true},
+				{name: "./", dir: true}, {name: "./", dir: true},
+			},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			parent := t.TempDir()
+			destination := filepath.Join(parent, "pkg")
+			err := TarXZ(bytes.NewReader(tarGzBytes(t, tt.entries)), destination)
+			if err == nil || !strings.Contains(err.Error(), "maximum of 3 entries") {
+				t.Fatalf("error = %v, want entry-count limit error", err)
+			}
+			if _, statErr := os.Stat(destination); !os.IsNotExist(statErr) {
+				t.Error("an oversized package left a partial install behind")
+			}
+			if leftovers := dirEntries(t, parent); len(leftovers) != 0 {
+				t.Errorf("failed extraction left staging directories behind: %v", leftovers)
+			}
+		})
+	}
+}
+
+func TestTarXZ_AcceptsPackageAtEntryCap(t *testing.T) {
+	old := maxProviderPackageEntries
+	maxProviderPackageEntries = 5
+	t.Cleanup(func() { maxProviderPackageEntries = old })
+
+	// Metadata headers and root markers count too: repeated headers still
+	// consume extraction work even when they create no filesystem entries.
+	archive := rawTarGz(t, []rawEntry{
+		{header: &tar.Header{Typeflag: tar.TypeXGlobalHeader, Name: "pax_global_header", PAXRecords: map[string]string{"comment": "revision"}}},
+		{header: &tar.Header{Typeflag: tar.TypeDir, Name: "./", Mode: 0755}},
+		{header: &tar.Header{Typeflag: tar.TypeReg, Name: "a.txt", Mode: 0644}},
+		{header: &tar.Header{Typeflag: tar.TypeDir, Name: "sub/", Mode: 0755}},
+		{header: &tar.Header{Typeflag: tar.TypeReg, Name: "sub/b.txt", Mode: 0644}},
+	})
+	destination := filepath.Join(t.TempDir(), "pkg")
+	if err := TarXZ(bytes.NewReader(archive), destination); err != nil {
+		t.Fatalf("valid archive at the entry limit was rejected: %v", err)
+	}
+	for _, name := range []string{"a.txt", "sub/b.txt"} {
+		if _, err := os.Stat(filepath.Join(destination, name)); err != nil {
+			t.Errorf("expected %s in installed package: %v", name, err)
+		}
+	}
+}
+
 // A package host that accepts the connection and never answers held the login
 // request open indefinitely, because the download used http.Get.
 func TestTarXZF_StalledServerTimesOut(t *testing.T) {
