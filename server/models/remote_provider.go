@@ -1943,7 +1943,7 @@ func (l *RemoteProvider) GetK8sContext(token, connectionID string) (K8sContext, 
 
 	conn, status, err := l.GetConnectionByID(token, connID)
 	if err != nil {
-		return K8sContext{}, ErrFetch(err, "Kubernetes Context", status)
+		return K8sContext{}, httputil.PreserveProviderResponseMetadata(ErrFetch(err, "Kubernetes Context", status), err)
 	}
 	if conn == nil {
 		return K8sContext{}, ErrFetch(fmt.Errorf("connection not found"), "Kubernetes Context", status)
