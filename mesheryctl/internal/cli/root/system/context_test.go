@@ -1068,3 +1068,33 @@ func TestContextSwitchCmdArgs(t *testing.T) {
 		})
 	}
 }
+
+func TestContextCreateTokenWarning(t *testing.T) {
+	for _, tc := range []struct {
+		token    string
+		wantWarn bool
+	}{
+		{token: "mine", wantWarn: true},
+		{token: "default", wantWarn: false},
+	} {
+		t.Run(tc.token, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "config.yaml")
+			cfg := fmt.Sprintf("contexts: {}\ncurrent-context: \"\"\ntokens:\n  - name: %s\n    location: auth.json\n", tc.token)
+			require.NoError(t, os.WriteFile(path, []byte(cfg), 0o600))
+			utils.SetupCustomContextEnv(t, path)
+			resetVariables()
+			mesheryctlflags.InitValidators(SystemCmd)
+
+			contextCreateFlags = cmdContextCreateFlags{}
+			buf := utils.SetupMeshkitLoggerTesting(t, false)
+			SystemCmd.SetArgs([]string{"context", "create", "staging"})
+			require.NoError(t, SystemCmd.Execute())
+
+			if tc.wantWarn {
+				assert.Contains(t, buf.String(), "is not listed under tokens")
+			} else {
+				assert.NotContains(t, buf.String(), "is not listed under tokens")
+			}
+		})
+	}
+}

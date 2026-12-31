@@ -38,8 +38,15 @@ func (s ProviderStatus) Error() string {
 // success status here would mean the provider layer mislabelled a failure), so
 // err is returned unchanged and ProviderStatusCode reports "unknown", letting
 // the caller pick its own defensible default.
+//
+// An err that already carries a status is returned unchanged: ProviderStatusCode
+// reports the first status in the chain, so a second one would only repeat it
+// in the error text.
 func WithProviderStatus(err error, statusCode int) error {
 	if err == nil || statusCode < http.StatusBadRequest || statusCode > 599 {
+		return err
+	}
+	if _, ok := ProviderStatusCode(err); ok {
 		return err
 	}
 	return stderrors.Join(err, ProviderStatus(statusCode))
@@ -68,10 +75,14 @@ func (r providerRetryAfter) Error() string {
 }
 
 // WithProviderRetryAfter tags err with a valid, positive Retry-After delay.
-// Invalid or missing values are dropped rather than copied onto a response.
+// Invalid or missing values are dropped rather than copied onto a response,
+// and an err that already carries a delay is returned unchanged.
 func WithProviderRetryAfter(err error, retryAfter string) error {
 	if err == nil {
 		return nil
+	}
+	if _, ok := ProviderRetryAfterSeconds(err); ok {
+		return err
 	}
 	seconds, parseErr := strconv.ParseUint(strings.TrimSpace(retryAfter), 10, 63)
 	if parseErr != nil || seconds == 0 {
