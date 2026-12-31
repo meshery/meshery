@@ -14,6 +14,7 @@ description: Guides for common tasks while using Meshery's CLI, mesheryctl.
 - `mesheryctl relationship` - relationship management
 - `mesheryctl registry` - capability registry generation and publishing
 - `mesheryctl connection` - connection management
+- `mesheryctl eks` - [Amazon EKS authentication for Kubernetes clients]({{< ref "installation/kubernetes/eks/index.md#local-eks-kubeconfig" >}})
 - `mesheryctl environment` - environment management
 - `mesheryctl event` - events from the notification center
 - `mesheryctl workspace` - workspace management
@@ -31,7 +32,7 @@ _Meshconfig_ is the `mesheryctl` configuration file at `~/.meshery/config.yaml`.
 
 ### What is the meshconfig?
 
-Meshconfig is to `mesheryctl` what kubeconfig is to `kubectl`. `mesheryctl` reads it from `~/.meshery/config.yaml` by default. Pass the global `--config <path>` flag to any `mesheryctl` command to use a different file.
+Meshconfig is to `mesheryctl` what kubeconfig is to `kubectl`. `mesheryctl` reads it from `~/.meshery/config.yaml` by default. Use `--config <path>` to select a different file.
 
 ### What is a context?
 
@@ -82,7 +83,7 @@ mesheryctl system context view test
 
 ### What does the `--config` flag do?
 
-`--config` is a global flag that every `mesheryctl` command accepts. It points `mesheryctl` at a meshconfig other than `~/.meshery/config.yaml`, which is useful when you keep a separate meshconfig per project or per CI job. The path must name an existing file: if it is missing or is a directory, the command fails with an error that names the path. `help` and `completion` do not read the meshconfig, so they still work. Only the default `~/.meshery/config.yaml` is created for you when it is missing.
+`--config <path>` is a global flag that lets you keep a separate meshconfig per project or per CI job. Only the default `~/.meshery/config.yaml` is created for you when it is missing. If the path you supply is missing or points to a directory, the command fails with an error that names the path. `help`, `completion`, and `eks get-token` skip this check. The EKS plugin neither reads nor creates a meshconfig.
 
 ### How do endpoints work in meshconfig?
 

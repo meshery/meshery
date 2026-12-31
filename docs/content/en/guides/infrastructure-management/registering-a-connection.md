@@ -127,7 +127,13 @@ Grafana and Prometheus Connections you register with the wizard power Meshery's 
 
 ## Registering Connections from the CLI
 
-Prefer the terminal? `mesheryctl connection create --type <type>` builds a kubeconfig for that cluster and registers it with Meshery. `<type>` is one of `aks`, `eks`, `gke`, or `minikube`, for example `mesheryctl connection create --type minikube`. For AKS, mesheryctl uses `az`; for GKE, it creates a service account through the current `kubectl` context; and for minikube, it reads the local kubeconfig. It prompts for the cluster details it needs. Only one context of the kubeconfig is imported; `mesheryctl` asks you to choose when the kubeconfig has more than one. The command fails if Meshery Server does not report that context as registered or connected, for example because its existing Connection is ignored or disconnected; check its state with `mesheryctl connection list`. For EKS, `mesheryctl` builds a context for the cluster you name, but that context uses `mesheryctl eks get-token` by default or `aws eks get-token` in legacy mode, and Meshery Server does not import exec-authenticated contexts from an uploaded kubeconfig, so the command reports that the context is not available for registration. `mesheryctl` can also list, view, and delete Connections. See [`mesheryctl connection`]({{< ref "reference/mesheryctl/connection/_index.md" >}}) and the [EKS setup guide]({{< ref "installation/kubernetes/eks/index.md" >}}) for AWS credential and kubeconfig requirements.
+`mesheryctl connection create --type <type>` builds a kubeconfig and attempts to register one context with Meshery. It prompts for the cluster details it needs. For example, run `mesheryctl connection create --type minikube`.
+
+For `aks`, `mesheryctl` uses `az`. For `gke`, it creates a service account through the current `kubectl` context. For `minikube`, it reads the local kubeconfig. For these three types, `mesheryctl` asks you to choose a context if more than one is available for import.
+
+For `eks`, `mesheryctl` targets only the cluster you name. The [local EKS kubeconfig]({{< ref "installation/kubernetes/eks/index.md#local-eks-kubeconfig" >}}) uses an exec plugin, so Meshery Server skips that context and the command reports that it is unavailable for registration.
+
+The command fails if Meshery Server does not report the selected context as registered or connected, for example because its existing Connection is ignored or disconnected. Check its state with `mesheryctl connection list`. You can also view and delete Connections with [`mesheryctl connection`]({{< ref "reference/mesheryctl/connection/_index.md" >}}).
 
 ## Related
 
