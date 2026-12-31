@@ -42,7 +42,7 @@ const WorkspaceGridView = ({
       const next = prev.filter((id) => !deletedWorkspaceIds?.includes(id));
       return next.length === prev.length ? prev : next;
     });
-  }, [deletedWorkspaceIds]);
+  }, [deletedWorkspaceIds, workspacesData]);
 
   const handleDeleteWorkspacesModalClose = () => {
     setDeleteWorkspacesModal(false);

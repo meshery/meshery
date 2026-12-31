@@ -210,6 +210,30 @@ describe('WorkspaceGridView', () => {
     expect(screen.queryByTestId('bulk-bar')).not.toBeInTheDocument();
   });
 
+  it('drops a deleted workspace that was selected before the list reloaded', async () => {
+    const user = userEvent.setup();
+    const deletedWorkspaceIds = ['ws-1'];
+    const { rerender } = renderComponent({ deletedWorkspaceIds });
+
+    // ws-1 is already deleted, but its card is still shown until the list reloads
+    await user.click(screen.getByTestId('bulk-select-ws-1'));
+    await user.click(screen.getByTestId('bulk-select-ws-2'));
+
+    rerender(
+      <WorkspaceGridView
+        workspacesData={[{ id: 'ws-2', name: 'two' }]}
+        deletedWorkspaceIds={deletedWorkspaceIds}
+        handleWorkspaceModalOpen={handleWorkspaceModalOpen}
+        handleDeleteWorkspaceConfirm={handleDeleteWorkspaceConfirm}
+        totalPages={3}
+        page={0}
+        setPage={setPage}
+      />,
+    );
+
+    expect(screen.getByTestId('bulk-bar')).toHaveTextContent('1 workspace selected');
+  });
+
   it('keeps selections when moving to another page', async () => {
     const user = userEvent.setup();
     const { rerender } = renderComponent();
