@@ -139,6 +139,11 @@ type unmatchedExplainer interface {
 // components in an evaluated design. It runs the same checks as
 // identification and does not modify the design.
 //
+// It also reports near misses: when the design has components for only one side
+// of a definition, a component that fails the other side's selector on its
+// model alone, or is the cluster-scoped or namespaced form of the expected kind
+// (ClusterIssuer for Issuer).
+//
 // It reports a pair only when neither component already has that kind of
 // relationship with a component of the other's kind. A Service that selects one
 // Deployment is not expected to select the rest.
@@ -350,7 +355,7 @@ func (x *explainer) pairReason(from, to *component.ComponentDefinition, fromSel,
 	case namespaceMismatch:
 		return namespaceReason
 	case valueMismatch:
-		index, _ := firstUnmatchedRef(from, to, fromSel, toSel, x.design)
+		index, _ := matchingMutators(from, to, fromSel, toSel, x.design)
 		mutatorRefs, mutatedRefs, mutator, mutated := resolveMutatorMutatedRefs(
 			fromSel.RelationshipDefinitionSelectorsPatch, toSel.RelationshipDefinitionSelectorsPatch, from, to)
 		return x.valueReason(mutator, mutated, mutatorRefs[index:index+1], mutatedRefs[index:index+1])

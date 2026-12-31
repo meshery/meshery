@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"os"
 	"slices"
 	"strings"
 	"testing"
@@ -488,34 +489,35 @@ func TestRemovalReasons(t *testing.T) {
 	}
 }
 
-// A default evaluation must return the same response as before the reasons
-// existed.
+// removedClaimDesign returns a design whose relationship points to a claim that
+// is no longer in it.
+func removedClaimDesign(t *testing.T) (pattern.PatternFile, []*relationship.RelationshipDefinition) {
+	t.Helper()
+	relDefs := []*relationship.RelationshipDefinition{claimDefinition()}
+	design := evaluateForReasons(t, *makePatternFile([]*component.ComponentDefinition{
+		explainComp("Deployment", "web", claims("data")),
+		explainComp("PersistentVolumeClaim", "data", nil),
+	}, nil), relDefs).Design
+	design.Components = design.Components[:1]
+	return design, relDefs
+}
+
+// The response in testdata was recorded before the engine reported reasons. A
+// default evaluation must still return it, and the option must only add the
+// reasons.
 func TestRemovalReasonsAreOptIn(t *testing.T) {
-	setup := func() (pattern.PatternFile, []*relationship.RelationshipDefinition) {
-		relDefs := []*relationship.RelationshipDefinition{claimDefinition()}
-		design := evaluateForReasons(t, *makePatternFile([]*component.ComponentDefinition{
-			explainComp("Deployment", "web", claims("data")),
-			explainComp("PersistentVolumeClaim", "data", nil),
-		}, nil), relDefs).Design
-		design.Components = design.Components[:1]
-		return design, relDefs
+	want, err := os.ReadFile("testdata/evaluation_without_reasons.json")
+	require.NoError(t, err)
+
+	for _, opts := range [][]EvaluateOption{nil, {WithRemovalReasons()}} {
+		design, relDefs := removedClaimDesign(t)
+		resp := evaluateForReasons(t, design, relDefs, opts...)
+		assert.Len(t, resp.Trace.PolicyActions, len(opts))
+		resp.Trace.PolicyActions = nil
+		got, err := json.Marshal(resp)
+		require.NoError(t, err)
+		assert.JSONEq(t, string(want), string(got))
 	}
-
-	design, relDefs := setup()
-	plain := evaluateForReasons(t, design, relDefs)
-	assert.Empty(t, plain.Trace.PolicyActions)
-
-	design, relDefs = setup()
-	explained := evaluateForReasons(t, design, relDefs, WithRemovalReasons())
-	require.NotEmpty(t, explained.Trace.PolicyActions)
-
-	explained.Trace.PolicyActions = plain.Trace.PolicyActions
-	explained.Timestamp = plain.Timestamp
-	want, err := json.Marshal(plain)
-	require.NoError(t, err)
-	got, err := json.Marshal(explained)
-	require.NoError(t, err)
-	assert.JSONEq(t, string(want), string(got), "the option must only add the reasons")
 }
 
 // Designs can hold credentials, so a reason must not repeat a configuration

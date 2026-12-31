@@ -937,11 +937,11 @@ func pairMismatch(
 	if namespaceScoped(relDef, fromSel, toSel) && !namespacesAllowRelationship(relDef, fromSel, compFrom, compTo, design) {
 		return namespaceMismatch
 	}
-	index, ok := firstUnmatchedRef(compFrom, compTo, fromSel, toSel, design)
+	unmatched, ok := matchingMutators(compFrom, compTo, fromSel, toSel, design)
 	switch {
 	case ok:
 		return noMismatch
-	case index < 0:
+	case unmatched < 0:
 		return noRefsMismatch
 	default:
 		return valueMismatch
@@ -1066,24 +1066,13 @@ func refsCompareNamespace(refs [][]string) bool {
 }
 
 // matchingMutators checks if the mutator/mutated refs of two components match.
+// When they don't, unmatched is the index of the first ref pair whose values
+// differ, or -1 if the selectors declare no refs to compare.
 func matchingMutators(
 	compFrom, compTo *component.ComponentDefinition,
 	fromClause, toClause relationship.SelectorItem,
 	design *pattern.PatternFile,
-) bool {
-	_, ok := firstUnmatchedRef(compFrom, compTo, fromClause, toClause, design)
-	return ok
-}
-
-// firstUnmatchedRef returns the index of the first mutator/mutated ref pair
-// whose values don't match. ok is true when every pair matches. The index is -1
-// when there is nothing to report: every pair matches, or the selectors declare
-// no refs to compare.
-func firstUnmatchedRef(
-	compFrom, compTo *component.ComponentDefinition,
-	fromClause, toClause relationship.SelectorItem,
-	design *pattern.PatternFile,
-) (index int, ok bool) {
+) (unmatched int, ok bool) {
 	if fromClause.RelationshipDefinitionSelectorsPatch == nil || toClause.RelationshipDefinitionSelectorsPatch == nil {
 		return -1, false
 	}

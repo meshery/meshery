@@ -40,7 +40,9 @@
 //   - [WithRemovalReasons] lists each relationship the evaluation removed and
 //     why in Trace.PolicyActions.
 //   - [GoEngine.ExplainUnmatched] lists the pairs of components that a
-//     registered definition considered but did not link, and why.
+//     registered definition considered but did not link, and why. It includes
+//     near misses, where one component has the wrong model or is the
+//     cluster-scoped form of the expected kind.
 //
 // Reasons come from the same checks that make the decision ([pairMismatch],
 // [bindingPairMismatch], [selectorMismatch]), so they can't drift from it.

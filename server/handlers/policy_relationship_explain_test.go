@@ -3,6 +3,7 @@ package handlers
 import (
 	"context"
 	"encoding/json"
+	"os"
 	"testing"
 
 	gopolicies "github.com/meshery/meshery/server/policies"
@@ -99,16 +100,12 @@ func TestEvaluateDesign_EnableTraceReturnsRelationshipReasons(t *testing.T) {
 }
 
 // TestEvaluateDesign_ReasonsAreOptIn checks that a request without enableTrace
-// gets the same response as before, apart from its timestamp.
+// gets the response in testdata, which was recorded before the server reported
+// reasons.
 func TestEvaluateDesign_ReasonsAreOptIn(t *testing.T) {
 	h := newExplainHandler(t)
-	enabled, disabled := true, false
-
-	explained := evaluateExplainRequest(t, h, &pattern.Options{EnableTrace: &enabled})
-	require.NotEmpty(t, explained.Trace.PolicyActions)
-	explained.Trace.PolicyActions = nil
-	explained.Timestamp = nil
-	want, err := json.Marshal(explained)
+	disabled := false
+	want, err := os.ReadFile("testdata/evaluation_without_trace.json")
 	require.NoError(t, err)
 
 	for name, options := range map[string]*pattern.Options{
@@ -117,7 +114,6 @@ func TestEvaluateDesign_ReasonsAreOptIn(t *testing.T) {
 		"enableTrace false": {EnableTrace: &disabled},
 	} {
 		resp := evaluateExplainRequest(t, h, options)
-		assert.Empty(t, resp.Trace.PolicyActions, name)
 		resp.Timestamp = nil
 		got, err := json.Marshal(resp)
 		require.NoError(t, err)
