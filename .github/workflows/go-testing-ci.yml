@@ -342,6 +342,7 @@ jobs:
         run: |
           chmod +x ./mesheryctl;
           ./mesheryctl system start -p ${{ matrix.platform }};
+          ./mesheryctl system start -p ${{ matrix.platform }};
           ./mesheryctl system update -y;
           ./mesheryctl system status -y;
           ./mesheryctl system restart -y;

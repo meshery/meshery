@@ -695,49 +695,48 @@ func init() {
 	startCmd.PersistentFlags().StringVar(&systemStart.Provider, "provider", "", "(optional) Defaults to the provider specified in the current context")
 }
 
-// installedHelmChartVersion looks up the chart version of an installed Helm
-// release. It is a variable so tests can exercise downgrade handling without a
-// cluster.
-var installedHelmChartVersion = func(client *meshkitkube.Client, namespace, releaseName string) (string, error) {
+// installedHelmRelease looks up the active Helm release (deployed or failed,
+// preferring deployed when the latest revision failed). It is a variable so
+// tests can exercise value merging and downgrade handling without a cluster.
+var installedHelmRelease = func(client *meshkitkube.Client, namespace, releaseName string) (*helmrelease.Release, error) {
 	if client == nil || client.KubeClient == nil {
-		return "", nil
+		return nil, nil
 	}
-	return helmReleaseChartVersion(client.KubeClient, namespace, releaseName)
+	return helmActiveRelease(client.KubeClient, namespace, releaseName)
 }
 
-// helmReleaseChartVersion returns the chart version of the active revision of
-// releaseName in namespace when the latest revision is deployed or failed
-// (preferring the latest deployed revision when the latest revision failed),
-// or "" if absent.
-func helmReleaseChartVersion(client kubernetes.Interface, namespace, releaseName string) (string, error) {
+// helmActiveRelease returns the active revision of releaseName in namespace
+// when the latest revision is deployed or failed (preferring the latest
+// deployed revision when the latest revision failed), or nil if absent.
+func helmActiveRelease(client kubernetes.Interface, namespace, releaseName string) (*helmrelease.Release, error) {
 	if client == nil {
-		return "", nil
+		return nil, nil
 	}
 	store := helmstorage.Init(helmdriver.NewSecrets(client.CoreV1().Secrets(namespace)))
 	rel, err := store.Last(releaseName)
 	if errors.Is(err, helmdriver.ErrReleaseNotFound) {
-		return "", nil
+		return nil, nil
 	}
 	if err != nil {
-		return "", err
+		return nil, err
 	}
 	if rel == nil || rel.Info == nil {
-		return "", nil
+		return nil, nil
 	}
 	switch rel.Info.Status {
 	case helmrelease.StatusDeployed:
-		return releaseChartVersion(rel), nil
+		return rel, nil
 	case helmrelease.StatusFailed:
 		deployed, err := store.Deployed(releaseName)
 		if err == nil {
-			return releaseChartVersion(deployed), nil
+			return deployed, nil
 		}
 		if errors.Is(err, helmdriver.ErrNoDeployedReleases) {
-			return releaseChartVersion(rel), nil
+			return rel, nil
 		}
-		return "", err
+		return nil, err
 	default:
-		return "", nil
+		return nil, nil
 	}
 }
 
@@ -748,9 +747,9 @@ func releaseChartVersion(rel *helmrelease.Release) string {
 	return strings.TrimSpace(rel.Chart.Metadata.Version)
 }
 
-// shouldSkipOperatorDowngrade reports whether both versions are valid semver
-// and requestedVersion is strictly older than installedVersion.
-func shouldSkipOperatorDowngrade(installedVersion, requestedVersion string) bool {
+// isSemverDowngrade reports whether both versions are valid semver and
+// requestedVersion is strictly older than installedVersion.
+func isSemverDowngrade(installedVersion, requestedVersion string) bool {
 	inst, err := semver.NewVersion(strings.TrimSpace(installedVersion))
 	if err != nil {
 		return false
@@ -760,6 +759,45 @@ func shouldSkipOperatorDowngrade(installedVersion, requestedVersion string) bool
 		return false
 	}
 	return req.LessThan(inst)
+}
+
+// mergeHelmValues returns a new map containing base recursively overlaid with
+// override so context-derived settings win while existing release values not
+// managed by the context (such as persistence.enabled) are preserved.
+func mergeHelmValues(base, override map[string]interface{}) map[string]interface{} {
+	out := make(map[string]interface{}, len(base)+len(override))
+	for k, v := range base {
+		out[k] = cloneHelmValue(v)
+	}
+	for k, ov := range override {
+		if ovMap, ok := ov.(map[string]interface{}); ok {
+			if baseMap, ok := out[k].(map[string]interface{}); ok {
+				out[k] = mergeHelmValues(baseMap, ovMap)
+				continue
+			}
+		}
+		out[k] = cloneHelmValue(ov)
+	}
+	return out
+}
+
+func cloneHelmValue(v interface{}) interface{} {
+	switch typed := v.(type) {
+	case map[string]interface{}:
+		cp := make(map[string]interface{}, len(typed))
+		for k, item := range typed {
+			cp[k] = cloneHelmValue(item)
+		}
+		return cp
+	case []interface{}:
+		cp := make([]interface{}, len(typed))
+		for i, item := range typed {
+			cp[i] = cloneHelmValue(item)
+		}
+		return cp
+	default:
+		return v
+	}
 }
 
 // Apply Meshery helm charts
@@ -786,6 +824,33 @@ func applyHelmCharts(kubeClient *meshkitkube.Client, currCtx *config.Context, me
 	case meshkitkube.UNINSTALL:
 		action = "uninstall"
 	}
+
+	var serverRelease, operatorRelease *helmrelease.Release
+	if act == meshkitkube.INSTALL {
+		var err error
+		serverRelease, err = installedHelmRelease(kubeClient, utils.MesheryNamespace, mesheryReleaseName)
+		if err != nil {
+			return fmt.Errorf("cannot check installed %s release: %w", mesheryReleaseName, err)
+		}
+		if chartVersion != "" {
+			operatorRelease, err = installedHelmRelease(kubeClient, utils.MesheryNamespace, mesheryOperatorReleaseName)
+			if err != nil {
+				return fmt.Errorf("cannot check installed %s chart version: %w", mesheryOperatorReleaseName, err)
+			}
+		}
+		if serverRelease != nil {
+			if len(serverRelease.Config) > 0 {
+				overrideValues = mergeHelmValues(serverRelease.Config, overrideValues)
+			}
+			if chartVersion != "" {
+				if installedServerVer := releaseChartVersion(serverRelease); isSemverDowngrade(installedServerVer, chartVersion) {
+					utils.Log.Warnf("Downgrading %s from chart version %s to %s to match the current context.",
+						mesheryReleaseName, installedServerVer, chartVersion)
+				}
+			}
+		}
+	}
+
 	upgradeIfInstalled := act == meshkitkube.INSTALL
 	errServer := applyHelmChart(kubeClient, meshkitkube.ApplyHelmChartConfig{
 		Namespace:       utils.MesheryNamespace,
@@ -806,16 +871,13 @@ func applyHelmCharts(kubeClient *meshkitkube.Client, currCtx *config.Context, me
 	var errOperator error
 	operatorSkipped := false
 	if act == meshkitkube.INSTALL && chartVersion != "" {
-		installedVer, err := installedHelmChartVersion(kubeClient, utils.MesheryNamespace, mesheryOperatorReleaseName)
-		if err != nil {
-			errOperator = fmt.Errorf("cannot check installed %s chart version: %w", mesheryOperatorReleaseName, err)
-		} else if shouldSkipOperatorDowngrade(installedVer, chartVersion) {
+		if installedVer := releaseChartVersion(operatorRelease); isSemverDowngrade(installedVer, chartVersion) {
 			utils.Log.Warnf("Skipping %s chart version %s because a newer release (%s) is already installed; system start left %s untouched.",
 				mesheryOperatorReleaseName, chartVersion, installedVer, mesheryOperatorReleaseName)
 			operatorSkipped = true
 		}
 	}
-	if errOperator == nil && !operatorSkipped {
+	if !operatorSkipped {
 		errOperator = applyHelmChart(kubeClient, meshkitkube.ApplyHelmChartConfig{
 			Namespace:       utils.MesheryNamespace,
 			ReleaseName:     mesheryOperatorReleaseName,
