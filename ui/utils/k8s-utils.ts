@@ -120,7 +120,9 @@ export function compareUnits(quantity1, quantity2) {
       return null;
     }
 
-    const decimalMatch = match[1].match(/^([+-]?)(?:(\d+)(?:\.(\d*))?|\.(\d+))(?:[eE]([+-]?\d+))?$/);
+    const decimalMatch = match[1].match(
+      /^([+-]?)(?:(\d+)(?:\.(\d*))?|\.(\d+))(?:[eE]([+-]?\d+))?$/,
+    );
     if (!decimalMatch) {
       return null;
     }
