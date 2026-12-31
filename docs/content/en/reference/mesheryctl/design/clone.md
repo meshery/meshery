@@ -17,6 +17,7 @@ Clone a design
 Make a private copy of a saved design.
 The design can be given by name or ID, or by a unique prefix of either. The
 copy is named after --name, or "[design-name] (Copy)" by default, as in the UI.
+Surrounding whitespace is trimmed from the name or ID; blank or whitespace-only values are rejected.
 
 <pre class='codeblock-pre'>
 <div class='codeblock'>

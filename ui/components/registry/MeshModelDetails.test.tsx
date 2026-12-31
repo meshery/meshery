@@ -95,7 +95,7 @@ vi.mock('next/dynamic', () => ({
   default: () => () => <div data-testid="react-json" />,
 }));
 
-import MeshModelDetails, { extractSchemaDescription } from './MeshModelDetails';
+import MeshModelDetails, { extractSchemaDescription, TitleWithImg } from './MeshModelDetails';
 
 describe('MeshModelDetails', () => {
   it('renders "No <view> selected" when data is empty', () => {
@@ -150,5 +150,19 @@ describe('extractSchemaDescription', () => {
     ['non-string description', JSON.stringify({ description: 123 })],
   ])('returns undefined for %s without throwing', (_label, input) => {
     expect(extractSchemaDescription(input)).toBeUndefined();
+  });
+});
+
+describe('TitleWithImg', () => {
+  it('marks the icon as decorative so the title is named only by its text', () => {
+    const { container } = render(
+      <TitleWithImg displayName="Kubernetes" iconSrc="/static/img/kubernetes.svg" />,
+    );
+
+    const icon = container.querySelector('img');
+    expect(icon).toHaveAttribute('src', '/static/img/kubernetes.svg');
+    expect(icon).toHaveAttribute('alt', '');
+    expect(screen.queryByRole('img')).not.toBeInTheDocument();
+    expect(screen.getByText('Kubernetes')).toBeInTheDocument();
   });
 });

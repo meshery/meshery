@@ -60,8 +60,8 @@ func TestDesignView(t *testing.T) {
 			ExpectError: false,
 		},
 		{
-			Name:             "given id provided when design view then design is displayed",
-			Args:             []string{"view", "3817ec9a-1d83-4f6f-9154-0fd4408ba9f0"},
+			Name:             "given a unique ID prefix then the matching design is displayed",
+			Args:             []string{"view", "3817ec9a"},
 			ExpectedResponse: "view.design.output.golden",
 			URLs: []utils.MockURL{
 				{
@@ -234,6 +234,7 @@ func TestDesignViewRejectsUnsupportedFormatBeforeAnyRequest(t *testing.T) {
 
 	// Drop the responders and call counters left by earlier tests.
 	httpmock.Reset()
+	httpmock.RegisterNoResponder(httpmock.ConnectionFailure)
 
 	DesignCmd.SetArgs([]string{"view", "Untitled Design", "--output-format", "invalid"})
 	err := DesignCmd.Execute()
@@ -243,6 +244,80 @@ func TestDesignViewRejectsUnsupportedFormatBeforeAnyRequest(t *testing.T) {
 	utils.AssertMeshkitErrorsEqual(t, err, display.ErrUnsupportedFormat("invalid"))
 	if n := httpmock.GetTotalCallCount(); n != 0 {
 		t.Fatalf("expected no requests before rejecting the output format, got %d", n)
+	}
+}
+
+func TestDesignViewDirectID(t *testing.T) {
+	const id = "3817ec9a-1d83-4f6f-9154-0fd4408ba9f0"
+	const compactID = "3817ec9a1d834f6f91540fd4408ba9f0"
+	endpoint := utils.NewTestHelper(t).BaseURL + "/api/pattern/" + id
+	for _, tt := range []struct {
+		name   string
+		args   []string
+		status int
+	}{
+		{"explicit", []string{"view", "--id", id}, http.StatusOK},
+		{"positional", []string{"view", id}, http.StatusOK},
+		{"explicit compact", []string{"view", "--id", compactID}, http.StatusOK},
+		{"positional compact", []string{"view", compactID}, http.StatusOK},
+		{"missing", []string{"view", id}, http.StatusNotFound},
+		{"forbidden", []string{"view", "--id", id}, http.StatusForbidden},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			fixture := "view.design.by.id.api.response.golden"
+			if tt.status != http.StatusOK {
+				fixture = "delete.error.response.golden"
+			}
+			httpmock.RegisterNoResponder(httpmock.ConnectionFailure)
+			out, err := utils.RunMesheryctlCommand(t, utils.MesheryCommandRun{
+				Cmd:        DesignCmd,
+				Args:       tt.args,
+				CommandDir: utils.CallerDir(t),
+				Mocks:      []utils.MockURL{{URL: endpoint, Response: fixture, ResponseCode: tt.status}},
+			})
+			if httpmock.GetTotalCallCount() != 1 || httpmock.GetCallCountInfo()["GET "+endpoint] != 1 {
+				t.Fatalf("expected one GET by ID, got %v", httpmock.GetCallCountInfo())
+			}
+			if tt.status != http.StatusOK {
+				if err == nil {
+					t.Fatalf("expected an error for HTTP %d", tt.status)
+				}
+				return
+			}
+			if err != nil || !strings.Contains(out, id) {
+				t.Fatalf("expected design %s, got %q, err = %v", id, out, err)
+			}
+		})
+	}
+}
+
+func TestDesignViewDirectIDRejectsInvalidInput(t *testing.T) {
+	const id = "3817ec9a-1d83-4f6f-9154-0fd4408ba9f0"
+	const zeroID = "00000000-0000-0000-0000-000000000000"
+	for _, tt := range []struct {
+		args []string
+		code string
+	}{
+		{[]string{"--id="}, utils.ErrInvalidUUIDCode},
+		{[]string{"--id", zeroID}, utils.ErrInvalidUUIDCode},
+		{[]string{zeroID}, utils.ErrInvalidUUIDCode},
+		{[]string{"--id", strings.Repeat("0", 32)}, utils.ErrInvalidUUIDCode},
+		{[]string{strings.Repeat("0", 32)}, utils.ErrInvalidUUIDCode},
+		{[]string{"--id", "3817ec9a"}, utils.ErrInvalidUUIDCode},
+		{[]string{"--id", strings.Repeat("x", 36)}, utils.ErrInvalidUUIDCode},
+		{[]string{"--id", id, "--all"}, utils.ErrInvalidArgumentCode},
+		{[]string{"--id", id, "my-app"}, utils.ErrInvalidArgumentCode},
+	} {
+		t.Run(strings.Join(tt.args, " "), func(t *testing.T) {
+			httpmock.RegisterNoResponder(httpmock.ConnectionFailure)
+			_, err := utils.RunMesheryctlCommand(t, utils.MesheryCommandRun{
+				Cmd:  DesignCmd,
+				Args: append([]string{"view"}, tt.args...),
+			})
+			if err == nil || meshkiterrors.GetCode(err) != tt.code || httpmock.GetTotalCallCount() != 0 {
+				t.Fatalf("want %s before any request, got %v, calls %v", tt.code, err, httpmock.GetCallCountInfo())
+			}
+		})
 	}
 }
 

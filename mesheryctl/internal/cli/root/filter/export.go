@@ -61,6 +61,9 @@ mesheryctl filter export [filter-name] -o my-filter.wasm --force
 		case 0:
 			return utils.ErrInvalidArgument(fmt.Errorf("%s\n\n%s", errFilterNameOrIDNotProvided, usage))
 		case 1:
+			if strings.TrimSpace(args[0]) == "" {
+				return utils.ErrInvalidArgument(fmt.Errorf("%s\n\n%s", errFilterNameOrIDNotProvided, usage))
+			}
 			if cmd.Flags().Changed("output-file") && strings.TrimSpace(filterExportFlags.OutputFile) == "" {
 				return utils.ErrInvalidArgument(fmt.Errorf("--output-file cannot be blank\n\n%s", usage))
 			}
@@ -78,7 +81,9 @@ mesheryctl filter export [filter-name] -o my-filter.wasm --force
 		}
 		baseURL := mctlCfg.GetBaseMesheryURL()
 
-		filterID, isValidID, err := utils.ValidId(baseURL, args[0], "filter")
+		filterArg := strings.TrimSpace(args[0])
+
+		filterID, isValidID, err := utils.ValidId(baseURL, filterArg, "filter")
 		if err != nil {
 			return utils.ErrInvalidNameOrID(err)
 		}
@@ -86,12 +91,12 @@ mesheryctl filter export [filter-name] -o my-filter.wasm --force
 		var filterName string
 		if !isValidID {
 			var isValidName bool
-			filterName, filterID, isValidName, err = utils.ValidName(baseURL, args[0], "filter")
+			filterName, filterID, isValidName, err = utils.ValidName(baseURL, filterArg, "filter")
 			if err != nil {
 				return utils.ErrInvalidNameOrID(err)
 			}
 			if !isValidName {
-				return ErrFilterNotFound(args[0], subCmdUsed)
+				return ErrFilterNotFound(filterArg, subCmdUsed)
 			}
 		} else if filterExportFlags.OutputFile == "" {
 			// An ID does not carry the name the default file name is built
@@ -106,7 +111,7 @@ mesheryctl filter export [filter-name] -o my-filter.wasm --force
 		// Name the filter the way it was typed, as filter delete does.
 		label := filterID
 		if !isValidID {
-			label = args[0]
+			label = filterArg
 		}
 
 		data, err := api.FetchData("api/filter/download/" + filterID)
