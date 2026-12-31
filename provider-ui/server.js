@@ -15,7 +15,14 @@ const types = {
 };
 
 const proxy = httpProxy.createProxyServer({ target: backend });
+// Stop the upstream request when the client goes away, so streams do not stay open.
+proxy.on('proxyReq', (proxyReq, req, res) => {
+  res.on('close', () => {
+    if (!res.writableFinished) proxyReq.destroy();
+  });
+});
 proxy.on('error', (err, req, res) => {
+  if (res.headersSent || res.destroyed) return res.destroy();
   res.writeHead(502, { 'Content-Type': 'text/plain' });
   res.end('Could not reach the Meshery server');
 });
