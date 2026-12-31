@@ -51,9 +51,9 @@ List methods on the `Provider` interface and how each implementation handles the
 
 ## Inventory of the other methods
 
-The table above lists the methods that return a page of records. This section covers every other method on the `Provider` interface. It rests on reading the code, except for the get-by-ID methods that the parity suite looks up with an unknown ID.
+The table above lists the methods that return a page of records. This section covers every other method on the `Provider` interface, including the ones it embeds. It rests on reading the code, except for the get-by-ID methods that the parity suite looks up with an unknown ID.
 
-The request and token arguments are left out. The remote provider uses them to authenticate with its backend, and the local provider has a single user and needs neither. For the same reason the local provider ignores `skipTokenCheck` on `SaveConnection`, `SaveEnvironment` and `SaveWorkspace`.
+The request and token arguments are left out. The remote provider uses them to authenticate with its backend, and the local provider has a single user and needs neither, with one exception: `DeleteUserCredential` reads the user from the request context and reports the credential as not found without one. For the same reason the local provider ignores `skipTokenCheck` on `SaveConnection`, `SaveEnvironment` and `SaveWorkspace`. The remote provider ignores it on `SaveConnection` too.
 
 ### Both providers act on the inputs
 
@@ -61,9 +61,9 @@ The local provider reads or writes its own database, and the remote provider sen
 
 | Area | Methods | Input differences |
 | --- | --- | --- |
-| Designs | `SaveMesheryPattern`, `GetMesheryPattern`, `DeleteMesheryPattern`, `DeleteMesheryPatterns`, `CloneMesheryPattern`, `RemotePatternFile`, `GetDesignSourceContent` | `includeMetrics` of `GetMesheryPattern` is remote only |
+| Designs | `SaveMesheryPattern`, `GetMesheryPattern`, `DeleteMesheryPattern`, `DeleteMesheryPatterns`, `CloneMesheryPattern`, `RemotePatternFile`, `GetDesignSourceContent` | `includeMetrics` of `GetMesheryPattern` is remote only. The local provider uses `path` of `RemotePatternFile` only for GitHub URLs; the remote provider always sends it |
 | Design resources | `SaveMesheryPatternResource`, `GetMesheryPatternResource`, `DeleteMesheryPatternResource` | none |
-| Filters | `SaveMesheryFilter`, `GetMesheryFilter`, `GetMesheryFilterFile`, `DeleteMesheryFilter`, `CloneMesheryFilter`, `RemoteFilterFile` | `resource`, the filter configuration, of `RemoteFilterFile` is remote only |
+| Filters | `SaveMesheryFilter`, `GetMesheryFilter`, `GetMesheryFilterFile`, `DeleteMesheryFilter`, `CloneMesheryFilter`, `RemoteFilterFile` | `resource`, the filter configuration, of `RemoteFilterFile` is remote only. The local provider uses its `path` only for GitHub URLs; the remote provider always sends it |
 | Applications | `GetMesheryApplication`, `DeleteMesheryApplication`, `GetApplicationSourceContent` | none |
 | Performance | `SavePerformanceProfile`, `GetPerformanceProfile`, `DeletePerformanceProfile`, `PublishResults`, `GetResult`, `PublishSmiResults`, `FetchSmiResult`, `SMPTestConfigStore`, `SMPTestConfigGet`, `SMPTestConfigDelete` | `page`, `pageSize`, `search` and `order` of `FetchSmiResult` are remote only |
 | Connections | `SaveConnection`, `GetConnectionByID`, `UpdateConnection`, `UpdateConnectionById`, `UpdateConnectionStatusByID`, `UpdateConnectionStatusIf`, `DeleteConnection`, `DeleteMesheryConnection` | none |
@@ -71,8 +71,17 @@ The local provider reads or writes its own database, and the remote provider sen
 | Credentials | `SaveUserCredential`, `GetCredentialByID`, `UpdateUserCredential`, `DeleteUserCredential` | none |
 | Environments | `SaveEnvironment`, `GetEnvironmentByID`, `UpdateEnvironment`, `DeleteEnvironment`, `AddConnectionToEnvironment`, `RemoveConnectionFromEnvironment` | `orgID` of `GetEnvironmentByID` is remote only |
 | Workspaces | `SaveWorkspace`, `GetWorkspaceByID`, `UpdateWorkspace`, `DeleteWorkspace`, `AddEnvironmentToWorkspace`, `RemoveEnvironmentFromWorkspace`, `AddDesignToWorkspace`, `RemoveDesignFromWorkspace`, `AddViewToWorkspace`, `RemoveViewFromWorkspace`, `AddTeamToWorkspace`, `RemoveTeamFromWorkspace` | `orgID` of `GetWorkspaceByID` is remote only |
-| Events | `GetEventTypes`, `UpdateEventStatus`, `BulkUpdateEventStatus`, `MarkAllEventsRead`, `DeleteEvent`, `BulkDeleteEvent`, `PersistEvent`, `PersistClientEvent`, `PersistSystemEvent` | `userID` and `sysID` of `GetEventTypes` are local only |
+| Events | `GetEventTypes`, `UpdateEventStatus`, `BulkUpdateEventStatus`, `MarkAllEventsRead`, `DeleteEvent`, `BulkDeleteEvent`, `PersistEvent`, `PersistClientEvent` | `userID` and `sysID` of `GetEventTypes` and `userID` of `MarkAllEventsRead` are local only, the remote backend knows the user from the token |
 | Preferences | `RecordPreferences` | none |
+
+### Stored on the server by both providers
+
+These methods never contact the remote backend. Both providers act on the inputs and keep the data on the Meshery server:
+
+- `PersistSystemEvent` writes the event to Meshery's own database.
+- `ReadFromPersister`, `WriteToPersister` and `DeleteFromPersister` handle a user's preferences. On the remote provider, `RecordPreferences` also sends them to the backend.
+- `ReadCapabilitiesForUser`, `WriteCapabilitiesForUser` and `DeleteCapabilitiesForUser` handle the provider capabilities saved for a user.
+- `GetGenericPersister` returns the database handle and takes no input.
 
 ### Not supported by the local provider
 
@@ -89,7 +98,7 @@ These methods ignore their inputs and report no error, so a caller cannot tell t
 ### Different by design
 
 - `GetUserDetails` always returns the local user. `GetUserByID` returns that user for its own ID, and an empty body without an error for any other ID.
-- `InitiateLogin`, `ExtractToken`, `HandleUnAuthenticated` and `GetProviderCapabilities` answer the HTTP request themselves. The local provider redirects or responds without contacting a backend.
+- `InitiateLogin`, `ExtractToken`, `HandleUnAuthenticated` and `GetProviderCapabilities` answer the HTTP request themselves. The local provider redirects or responds without contacting a backend. Only the local provider uses the `fromMiddleWare` flag of `InitiateLogin`.
 - `PublishMetrics` sends the metrics to a remote backend on both providers. The local provider has no user token, so it uses the shared key for anonymous results.
 - `CorrelatesConditions` tells callers whether the provider correlates event conditions.
 - `Initialize`, `Name`, `GetProviderURL`, `GetProviderType`, `PackageLocation`, `SetProviderProperties`, `GetProviderProperties`, `SetKubeClient` and `GetKubeClient` read or set the provider's own state and take no input that could be dropped.
