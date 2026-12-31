@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -155,5 +156,62 @@ func TestReadCapabilitiesResponseWithoutResponse(t *testing.T) {
 	rp := newTestRemoteProvider(t, "http://remote-provider.invalid")
 	if _, err := rp.readCapabilitiesResponse(nil, errors.New("connection refused"), ProviderProperties{}); err == nil {
 		t.Fatal("expected an error when there is no response")
+	}
+}
+
+// Both endpoints that load the capabilities answer a refused load with the
+// remote provider's status and Retry-After. They answered every failure with 500.
+func TestCapabilitiesFailureAnswersWithProviderStatus(t *testing.T) {
+	endpoints := []struct {
+		name string
+		call func(*RemoteProvider, http.ResponseWriter)
+	}{
+		{"get provider capabilities", func(p *RemoteProvider, w http.ResponseWriter) {
+			req := httptest.NewRequest(http.MethodGet, "/api/provider/capabilities", nil)
+			p.GetProviderCapabilities(w, req.WithContext(context.WithValue(req.Context(), TokenCtxKey, "test-token")), "user")
+		}},
+		{"login callback", func(p *RemoteProvider, w http.ResponseWriter) {
+			query := url.Values{"token": {"test-token"}, "session_cookie": {"s"}, "state": {"test-state"}}
+			p.TokenHandler(w, newTokenHandlerRequest(query, "test-state"), false)
+		}},
+	}
+	tests := []struct {
+		name           string
+		status         int
+		retryAfter     string
+		wantStatus     int
+		wantRetryAfter string
+	}{
+		{"rate limited", http.StatusTooManyRequests, "7", http.StatusTooManyRequests, "7"},
+		{"rate limited without a delay", http.StatusTooManyRequests, "", http.StatusTooManyRequests, "1"},
+		{"forbidden", http.StatusForbidden, "", http.StatusForbidden, ""},
+		{"a manifest that is not JSON", http.StatusOK, "", http.StatusInternalServerError, ""},
+	}
+
+	for _, ep := range endpoints {
+		for _, tc := range tests {
+			t.Run(ep.name+"/"+tc.name, func(t *testing.T) {
+				remote := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					if !strings.HasSuffix(r.URL.Path, "/capabilities") {
+						return // the token introspection of the login callback
+					}
+					if tc.retryAfter != "" {
+						w.Header().Set("Retry-After", tc.retryAfter)
+					}
+					w.WriteHeader(tc.status)
+					_, _ = w.Write([]byte("not json"))
+				}))
+				t.Cleanup(remote.Close)
+
+				rec := httptest.NewRecorder()
+				ep.call(newTokenHandlerProvider(t, remote), rec)
+				if rec.Code != tc.wantStatus {
+					t.Fatalf("status = %d, want %d (body: %s)", rec.Code, tc.wantStatus, rec.Body.String())
+				}
+				if got := rec.Header().Get("Retry-After"); got != tc.wantRetryAfter {
+					t.Errorf("Retry-After = %q, want %q", got, tc.wantRetryAfter)
+				}
+			})
+		}
 	}
 }
