@@ -1252,12 +1252,6 @@ func (mch *MesheryControllersHelper) embeddedRunExitedLocked() bool {
 	return embeddedRunChanExited(mch.embeddedRunDone)
 }
 
-func (mch *MesheryControllersHelper) invalidatePendingRetiredRedriveLocked() {
-	mch.ownershipMu.Lock()
-	mch.pendingRetiredRedrive = nil
-	mch.ownershipMu.Unlock()
-}
-
 func (mch *MesheryControllersHelper) clearPendingRetiredEmbeddedRunLocked() {
 	mch.pendingRetiredEmbeddedRunDone = nil
 	mch.pendingRetiredRedriveActive = false

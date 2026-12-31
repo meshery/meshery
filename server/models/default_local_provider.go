@@ -1399,7 +1399,7 @@ func (l *DefaultLocalProvider) GetMesheryPatterns(_, page, pageSize, search, ord
 
 // GetCatalogMesheryPatterns gives the catalog patterns stored with the provider
 func (l *DefaultLocalProvider) GetCatalogMesheryPatterns(_, page, pageSize, search, order, _ string, populate, class, technology, patternType, orgID, workspaceID, userid []string) ([]byte, error) {
-	return l.MesheryPatternPersister.GetMesheryCatalogPatterns(page, pageSize, search, order)
+	return l.MesheryPatternPersister.GetMesheryCatalogPatterns(page, pageSize, search, order, class, technology, patternType)
 }
 
 // PublishCatalogPattern publishes pattern to catalog

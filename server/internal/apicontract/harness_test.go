@@ -202,6 +202,14 @@ func seedRegistry(t *testing.T, rm *registry.RegistryManager) {
 	_, _, err = rm.RegisterEntity(host, pod)
 	require.NoError(t, err)
 
+	// Registering a connection starts from the component named after its kind.
+	registration := *pod
+	registration.ID = uuid.Must(uuid.NewV4())
+	registration.DisplayName = "PrometheusConnection"
+	registration.Component.Kind = "PrometheusConnection"
+	_, _, err = rm.RegisterEntity(host, &registration)
+	require.NoError(t, err)
+
 	relationshipStatus := relationship.RelationshipDefinitionStatus("enabled")
 	_, _, err = rm.RegisterEntity(host, &relationship.RelationshipDefinition{
 		ID:               uuid.Must(uuid.NewV4()),

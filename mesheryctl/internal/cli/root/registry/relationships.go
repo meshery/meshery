@@ -24,6 +24,7 @@ import (
 	"strings"
 
 	"github.com/Masterminds/semver/v3"
+	relpkg "github.com/meshery/meshery/mesheryctl/internal/cli/pkg/relationships"
 	"github.com/meshery/meshery/mesheryctl/pkg/utils"
 	meshkitutils "github.com/meshery/meshkit/utils"
 )
@@ -71,6 +72,14 @@ func snapshotModelVersions(modelsPath string) (modelVersions, error) {
 // run. Explicit relationships generated for the new version take precedence,
 // and inherited relationships whose component kinds were removed are skipped.
 func carryForwardRelationships(modelsPath string, before modelVersions) error {
+	return carryForwardRelationshipsWithOptions(modelsPath, before, false)
+}
+
+// carryForwardRelationshipsWithOptions extends carryForwardRelationships with
+// repo-only reporting when skipRelationships is enabled: brand-new models with
+// no previous version and no pre-seeded relationships emit an explicit warning
+// naming the model so gaps are visible rather than silently dropped.
+func carryForwardRelationshipsWithOptions(modelsPath string, before modelVersions, skipRelationships bool) error {
 	after, err := snapshotModelVersions(modelsPath)
 	if err != nil {
 		return err
@@ -116,9 +125,37 @@ func carryForwardRelationships(modelsPath string, before modelVersions) error {
 				carryErrors = append(carryErrors, err)
 			}
 		}
+
+		if skipRelationships && len(before[modelName]) == 0 && len(versions) > 0 {
+			if err := warnBrandNewModelWithoutRelationships(modelPath, modelName, versions); err != nil {
+				carryErrors = append(carryErrors, err)
+			}
+		}
 	}
 
 	return errors.Join(carryErrors...)
+}
+
+// warnBrandNewModelWithoutRelationships emits an explicit warning when a
+// brand-new model (no previous version to carry forward from) is generated
+// with --skip-relationships and has no pre-seeded relationship definitions in
+// the repo. Pre-seeded relationships are preserved without warning.
+func warnBrandNewModelWithoutRelationships(modelPath, modelName string, versions []string) error {
+	for _, version := range versions {
+		directory := filepath.Join(modelPath, version, defVersion, "relationships")
+		files, err := relationshipFiles(directory)
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
+			return ErrReadModelFiles(err, directory)
+		}
+		if len(files) > 0 {
+			return nil
+		}
+	}
+	if utils.Log != nil {
+		newest := versions[len(versions)-1]
+		utils.Log.Warnf("brand-new model %s (%s) has no previous version to carry relationships forward from and no pre-seeded relationships in %q: add relationship definitions via a PR if needed", modelName, newest, filepath.Join(modelPath, newest, defVersion, "relationships"))
+	}
+	return nil
 }
 
 // carryVersionRelationships copies the relationships of previousVersion that
@@ -307,59 +344,11 @@ func relationshipKindsMissingFromModel(path, modelName string, previousKinds, co
 	if err != nil {
 		return nil, ErrReadModelFiles(err, path)
 	}
-
-	var relationship struct {
-		Selectors []struct {
-			Allow struct {
-				From []relationshipEndpoint `json:"from"`
-				To   []relationshipEndpoint `json:"to"`
-			} `json:"allow"`
-		} `json:"selectors"`
-	}
-	if err := json.Unmarshal(data, &relationship); err != nil {
+	missing, err := relpkg.MissingKindsFromModel(data, modelName, previousKinds, componentKinds)
+	if err != nil {
 		return nil, ErrReadModelFiles(err, path)
 	}
-
-	missing := make(map[string]struct{})
-	checkKind := func(endpoint relationshipEndpoint) {
-		// Kinds absent from the previous version, such as "self", are not
-		// component kinds this model could have dropped.
-		if endpoint.Kind == "" || (endpoint.Model.Name != "" && endpoint.Model.Name != modelName) {
-			return
-		}
-		if _, existed := previousKinds[endpoint.Kind]; !existed {
-			return
-		}
-		if _, exists := componentKinds[endpoint.Kind]; !exists {
-			missing[endpoint.Kind] = struct{}{}
-		}
-	}
-	for _, selector := range relationship.Selectors {
-		for _, endpoint := range append(selector.Allow.From, selector.Allow.To...) {
-			checkKind(endpoint)
-			for _, matched := range append(endpoint.Match.From, endpoint.Match.To...) {
-				checkKind(matched)
-			}
-		}
-	}
-
-	kinds := make([]string, 0, len(missing))
-	for kind := range missing {
-		kinds = append(kinds, kind)
-	}
-	sort.Strings(kinds)
-	return kinds, nil
-}
-
-type relationshipEndpoint struct {
-	Kind  string `json:"kind"`
-	Model struct {
-		Name string `json:"name"`
-	} `json:"model"`
-	Match struct {
-		From []relationshipEndpoint `json:"from"`
-		To   []relationshipEndpoint `json:"to"`
-	} `json:"match"`
+	return missing, nil
 }
 
 // relationshipFiles lists the regular .json files in directory. Component

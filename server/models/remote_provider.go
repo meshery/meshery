@@ -773,7 +773,24 @@ func (l *RemoteProvider) setProviderPropertiesAndReconcile(props ProviderPropert
 
 // GetProviderCapabilities returns all of the provider properties
 func (l *RemoteProvider) GetProviderCapabilities(w http.ResponseWriter, req *http.Request, userID string) {
-	tokenString := req.Context().Value(TokenCtxKey).(string)
+	if req == nil {
+		err := ErrGetToken(fmt.Errorf("missing request context"))
+		if l.Log != nil {
+			l.Log.Error(err)
+		}
+		httputil.WriteMeshkitError(w, err, http.StatusUnauthorized)
+		return
+	}
+	tokenString, ok := req.Context().Value(TokenCtxKey).(string)
+	tokenString = strings.TrimSpace(tokenString)
+	if !ok || tokenString == "" {
+		err := ErrGetToken(fmt.Errorf("missing or invalid authentication token in request context"))
+		if l.Log != nil {
+			l.Log.Error(err)
+		}
+		httputil.WriteMeshkitError(w, err, http.StatusUnauthorized)
+		return
+	}
 
 	providerProperties, err := l.loadCapabilities(tokenString)
 
@@ -1938,12 +1955,12 @@ func (l *RemoteProvider) GetK8sContext(token, connectionID string) (K8sContext, 
 
 	connID := uuid.FromStringOrNil(connectionID)
 	if connID == uuid.Nil {
-		return K8sContext{}, fmt.Errorf("invalid connection id: %s", connectionID)
+		return K8sContext{}, httputil.WithProviderStatus(fmt.Errorf("invalid connection id: %s", connectionID), http.StatusBadRequest)
 	}
 
 	conn, status, err := l.GetConnectionByID(token, connID)
 	if err != nil {
-		return K8sContext{}, ErrFetch(err, "Kubernetes Context", status)
+		return K8sContext{}, httputil.PreserveProviderResponseMetadata(ErrFetch(err, "Kubernetes Context", status), err)
 	}
 	if conn == nil {
 		return K8sContext{}, ErrFetch(fmt.Errorf("connection not found"), "Kubernetes Context", status)
@@ -5770,8 +5787,8 @@ func (l *RemoteProvider) GetConnectionByID(token string, connectionID core.Uuid)
 	resp, err := l.DoRequest(cReq, token)
 	if err != nil {
 		l.Log.Error(err)
-		statusCode := http.StatusInternalServerError
-		return nil, statusCode, ErrFetch(err, "connection", statusCode)
+		statusCode := httputil.StatusForProviderError(err, http.StatusInternalServerError)
+		return nil, statusCode, httputil.PreserveProviderResponseMetadata(ErrFetch(err, "connection", statusCode), err)
 	}
 	// Close the body on every path once DoRequest has handed us a response.
 	// This defer previously lived inside the 200 branch, leaking the
@@ -6879,11 +6896,39 @@ func (l *RemoteProvider) GetEnvironments(token, page, pageSize, search, order, f
 		return nil, withRemoteResponseMetadata(ErrDataRead(err, "Environments"), resp)
 	}
 
-	if resp.StatusCode == http.StatusOK || resp.StatusCode == http.StatusNoContent {
+	if resp.StatusCode == http.StatusNoContent {
+		l.Log.Info("No environments returned from remote provider")
+		return emptyCollectionPageResponse(page, "environments")
+	}
+
+	if resp.StatusCode == http.StatusOK {
 		l.Log.Info("Environments data retrieved from remote provider")
 		return bd, nil
 	}
 	return nil, withRemoteResponseMetadata(ErrFetch(fmt.Errorf("failed to get environments"), "Environments", resp.StatusCode), resp)
+}
+
+// emptyCollectionPageResponse stands in for a 204 from the remote provider.
+// EnvironmentPage omits page 0 and an empty list, so the fields are written out.
+func emptyCollectionPageResponse(page, collection string) ([]byte, error) {
+	pageNumber := 0
+	if page != "" {
+		parsedPage, err := strconv.Atoi(page)
+		if err != nil {
+			return nil, ErrPageNumber(err)
+		}
+		if parsedPage < 0 {
+			return nil, ErrPageNumber(fmt.Errorf("page must not be negative: %d", parsedPage))
+		}
+		pageNumber = parsedPage
+	}
+
+	return json.Marshal(map[string]any{
+		"page":       pageNumber,
+		"pageSize":   0,
+		"totalCount": 0,
+		collection:   []any{},
+	})
 }
 
 func (l *RemoteProvider) GetEnvironmentByID(req *http.Request, environmentID, orgID string) ([]byte, error) {
@@ -7213,7 +7258,12 @@ func (l *RemoteProvider) GetConnectionsOfEnvironment(req *http.Request, environm
 		return nil, withRemoteResponseMetadata(readErr, resp)
 	}
 
-	if resp.StatusCode == http.StatusOK || resp.StatusCode == http.StatusNoContent {
+	if resp.StatusCode == http.StatusNoContent {
+		l.Log.Info("No connections returned for environment")
+		return emptyCollectionPageResponse(page, "connections")
+	}
+
+	if resp.StatusCode == http.StatusOK {
 		l.Log.Info("Connections retrieved from environment")
 		return bdr, nil
 	}

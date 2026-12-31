@@ -39,18 +39,23 @@ Some portions of the workflow require secrets to accomplish their tasks. These s
 - `IMAGE_NAME`: appropriate image name for each of the Docker container images. All are under the `meshery` org.
 - `SLACK_BOT_TOKEN`: Used for notification of new GitHub stars given to the Meshery repo.
 - `GLOBAL_TOKEN`: Used for securely transmitting performance test results for the None Provider.
-- `NPM_TOKEN`: npm authentication token, used to perform authentication against the npm registry in meshery deployment workflow.
+- `COMMUNITY_MANAGER_TOKEN`: GitHub token for the meeting workflows. It commits meeting minutes (`meeting-minutes-update.yml`) and newcomers meeting directories (`auto-newcomers-meet-dir.yml`), and approves and merges meeting minutes pull requests (`auto-merge-meeting-minutes.yml`).
+- `COPILOT_GITHUB_TOKEN`: Authenticates GitHub Copilot, which runs the pull request reviewer (`pull-request-reviewer.lock.yml`).
+- `DISCOURSE_URL`: Address of the Discourse forum that meeting minutes are fetched from (`meeting-minutes-update.yml`). Defaults to `https://discuss.meshery.io` when it is not set.
 - `GH_ACCESS_TOKEN`: GitHub access token for various operations
+- `GH_AW_GITHUB_MCP_SERVER_TOKEN`: Optional token for the GitHub tools of the pull request reviewer (`pull-request-reviewer.lock.yml`). Falls back to `GH_AW_GITHUB_TOKEN`, then `GITHUB_TOKEN`.
+- `GH_AW_GITHUB_TOKEN`: Optional token that the pull request reviewer posts its comments with. Falls back to `GITHUB_TOKEN`.
 - `INTEGRATION_SPREADSHEET_CRED`: Credentials for integration spreadsheet access
 - `MAIL_PASSWORD`: Password for email notifications
 - `MAIL_USERNAME`: Username for email notifications
-- `MESHERY_PROVIDER_TOKEN`: Token for Meshery provider authentication
-- `MESHERY_TOKEN`: General Meshery authentication token
+- `MESHERY_CI`: GitHub token for CI automation. It updates the mesheryctl Homebrew formula in a manual release (`build-and-release-ctl.yml`), pushes refreshed discussion feeds (`discussions-data-files-update.yml`) and downloads the E2E test report (`comment-e2e-test.yml`).
 - `METAL_AUTH_TOKEN`: Authentication token for metal provider
-- `METAL_SERVER1`: Configuration for metal server 1
-- `PLAYGROUND_CONFIG`: Configuration for playground environments
+- `OCI_BASTION_HOST`: Address of the bastion host that the playground workflows connect to over SSH (`cncf-playground-deploy-meshery.yaml`, `cncf-staging-playground-deploy-meshery.yaml`, `cncf-playground-reset.yaml`).
+- `OCI_BASTION_USERNAME`: SSH username for the bastion host.
+- `OCI_BASTION_KEY`: SSH private key for the bastion host.
+- `OCI_BASTION_FINGERPRINT`: Fingerprint of the bastion host's SSH key, checked by `cncf-playground-reset.yaml`.
 - `PROVIDER_TOKEN`: Legacy static remote-provider token, last refreshed 2024-03-08 and expired. Do not use it to authenticate against a remote provider - use `REMOTE_PROVIDER_TEST_USER_TOKEN`. Still referenced by the adapter workflows (`e2etest.yaml`, `mesheryctl-e2e.yaml`).
-- `RELEASEDRAFTER_PAT`: Personal access token for Release Drafter, used for release notes generation
+- `RELEASE_NOTES_PAT`: Personal access token that GoReleaser uses to build and publish mesheryctl (`build-and-release-stable.yml`, `build-and-release-ctl.yml`, `goreleaser-test.yml`).
 - `REMOTE_PROVIDER_TEST_USER_TOKEN`: Maintained session token for the purpose-built remote-provider CI test user. This is the token the E2E workflow (`test-e2e.yml`, as `PROVIDER_TOKEN`) and the mesheryctl BATS suite (`mesheryctl-e2e.yaml`, as `MESHERY_PROVIDER_TOKEN`) authenticate with.
 - `REMOTE_PROVIDER_USER_EMAIL`: Email used for authentication in Playwright tests
 - `REMOTE_PROVIDER_USER_PASS`: Password used for authentication in Playwright tests. Note that `ui/tests/e2e/env.ts` reads `REMOTE_PROVIDER_USER_PASSWORD`, so this secret's name does not match the variable it would have to fill; the email/password path is consequently not wired into CI, which authenticates by token instead.
@@ -186,6 +191,8 @@ Meshery UI (`/ui`) and Provider UI (`/provider-ui`) are built using [Next.js](ht
 **Build Commands**:
 - `make ui-build` - Builds both Meshery UI and Provider UI
 - `make ui-provider-build` - Builds Provider UI only
+
+After building Provider UI, run `cd provider-ui && npm start` to serve the static export at `http://localhost:3000/provider/`. Set `PORT` to change the listening port and `MESHERY_SERVER_URL` to change the Meshery server backend; the backend defaults to `http://localhost:9081`. The static server owns `/provider` and forwards every other route, including `/error`, to the Meshery server. Exported page URLs resolve with or without a trailing slash.
 
 ## Tests for adapters
 
