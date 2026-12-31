@@ -35,7 +35,8 @@ jobs:
           persist-credentials: false
           sparse-checkout: .github
       # When bumping the version, take the new checksum from the release's
-      # actionlint_<version>_checksums.txt.
+      # actionlint_<version>_checksums.txt, and remove the entries in
+      # .github/actionlint.yaml that the new version no longer needs.
       - name: Install actionlint
         env:
           VERSION: "1.7.12"
