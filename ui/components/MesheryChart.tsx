@@ -143,8 +143,12 @@ function MesheryChart(props) {
             const yAxis = [ds.label];
             const xAxis = [`x${ind + 1}`];
             xAxisTracker[ds.label] = `x${ind + 1}`;
-            yAxisTracker[ds.yAxisID] = `y${ind > 0 ? ind + 1 : ''}`;
-            axes[ds.label] = `y${ind > 0 ? ind + 1 : ''}`;
+            // Billboard only has a y and a y2 axis, so datasets with the same
+            // yAxisID share one: both results of an overlay use one scale.
+            if (!yAxisTracker[ds.yAxisID]) {
+              yAxisTracker[ds.yAxisID] = Object.keys(yAxisTracker).length === 0 ? 'y' : 'y2';
+            }
+            axes[ds.label] = yAxisTracker[ds.yAxisID];
 
             ds.data.forEach((d) => {
               // if(ind === 0){
