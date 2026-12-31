@@ -340,9 +340,19 @@ func (h *Handler) addK8SConfig(user *models.User, _ *models.Preference, w http.R
 				saveK8sContextResponse.IgnoredContexts = append(saveK8sContextResponse.IgnoredContexts, *ctx)
 				metadata["description"] = fmt.Sprintf("Kubernetes context \"%s\" is set to ignored state.", ctx.Name)
 
-			case connections.DISCOVERED:
+			// A deleted connection cannot be connected again, so it is not listed as registered.
+			case connections.DELETED:
+				ctx.ImportError = fmt.Sprintf("The connection for Kubernetes context \"%s\" is deleted.", ctx.Name)
+				saveK8sContextResponse.ErroredContexts = append(saveK8sContextResponse.ErroredContexts, *ctx)
+				metadata["description"] = ctx.ImportError
+
+			// A re-import keeps the stored status, so any other status is reported too.
+			default:
 				saveK8sContextResponse.RegisteredContexts = append(saveK8sContextResponse.RegisteredContexts, *ctx)
 				metadata["description"] = fmt.Sprintf("Connection registered with kubernetes context \"%s\" at %s.", ctx.Name, ctx.Server)
+				if status != connections.DISCOVERED {
+					metadata["description"] = fmt.Sprintf("Connection with kubernetes context \"%s\" at %s already exists with status \"%s\".", ctx.Name, ctx.Server, status)
+				}
 			}
 
 			// A context flagged unreachable during discovery still registers as a
@@ -416,10 +426,13 @@ func (h *Handler) addK8SConfig(user *models.User, _ *models.Preference, w http.R
 			if refreshErr != nil {
 				ctx.ImportError = fmt.Sprintf("Failed to refresh Kubernetes context \"%s\": %v", ctx.Name, refreshErr)
 				metadata["error"] = refreshErr
-				if status == connections.DISCOVERED && len(saveK8sContextResponse.RegisteredContexts) > 0 {
-					saveK8sContextResponse.RegisteredContexts[len(saveK8sContextResponse.RegisteredContexts)-1].ImportError = ctx.ImportError
-				} else if status == connections.CONNECTED && len(saveK8sContextResponse.ConnectedContexts) > 0 {
+				switch status {
+				case connections.CONNECTED:
 					saveK8sContextResponse.ConnectedContexts[len(saveK8sContextResponse.ConnectedContexts)-1].ImportError = ctx.ImportError
+				case connections.IGNORED, connections.DELETED:
+					// These entries already carry the reason they were not imported.
+				default:
+					saveK8sContextResponse.RegisteredContexts[len(saveK8sContextResponse.RegisteredContexts)-1].ImportError = ctx.ImportError
 				}
 			} else if mhelpers.HasMachineContext(inst) {
 				// Import returns before the transition finishes, so keep its values
