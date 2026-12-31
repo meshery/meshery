@@ -801,6 +801,7 @@ func TestTelemetryHandlers_RejectsBlankRequiredParams(t *testing.T) {
 				ID:       connUUID,
 				Name:     "test-" + kind,
 				Kind:     kind,
+				Status:   connections.CONNECTED,
 				Metadata: map[string]interface{}{"url": "http://127.0.0.1:1"},
 			}, http.StatusOK, nil
 		}
@@ -929,6 +930,7 @@ func TestTelemetryHandlers_RejectsBlankRequiredParams(t *testing.T) {
 					ID:       connUUID,
 					Name:     "test-" + kind,
 					Kind:     kind,
+					Status:   connections.CONNECTED,
 					Metadata: map[string]interface{}{"url": srv.URL},
 				}, http.StatusOK, nil
 			}
