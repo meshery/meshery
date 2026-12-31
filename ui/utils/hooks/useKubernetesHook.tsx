@@ -76,6 +76,12 @@ const handleSuccessGenerator =
     });
   };
 
+// The wire value for an unknown controller status is "UNKOWN" (misspelled in
+// meshery/schemas, see CONTROLLER_STATES), while the controller itself reports
+// "Unknown". Both mean Meshery could not determine the controller's state.
+export const isUnknownControllerStatus = (status) =>
+  /\b(unknown|unkown)\b/i.test(String(status ?? ''));
+
 const handleInfoGenerator = (notify) => (message) => {
   notify({
     message: message,
@@ -104,6 +110,7 @@ export function useMesheryOperator() {
         [CONTROLLER_STATES.DEPLOYING]: 'info',
         [CONTROLLER_STATES.NOTDEPLOYED]: 'error',
         [CONTROLLER_STATES.UNKNOWN]: 'error',
+        [CONTROLLER_STATES.UNKOWN]: 'error',
       };
       const variant = statusToVariantMap[status] || 'warning';
 
@@ -146,11 +153,7 @@ export function useMeshsSyncController() {
         );
       } else if (res.name === 'MeshSync' && res.status === 'Deployed') {
         handleInfo('MeshSync is deployed but connection status unclear');
-      } else if (
-        res.name === 'MeshSync' &&
-        !res.status.includes('Unknown') &&
-        !res.status.includes('UNKNOWN')
-      ) {
+      } else if (res.name === 'MeshSync' && !isUnknownControllerStatus(res.status)) {
         handleInfo('MeshSync is not publishing to Meshery Broker');
       } else {
         handleError('MeshSync could not be reached');
