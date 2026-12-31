@@ -453,6 +453,10 @@ func (wp *WorkspacePersister) GetWorkspaceEnvironments(workspaceID core.Uuid, se
 		}
 	}
 
+	for i := range environmentsFetched {
+		environmentsFetched[i].SchemaVersion = environmentSchemaVersion
+	}
+
 	environmentsPage := &environment.EnvironmentPage{
 		Page:         int(pageUint),
 		PageSize:     len(environmentsFetched),

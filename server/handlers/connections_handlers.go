@@ -342,6 +342,7 @@ func (h *Handler) handleRegistrationInitEvent(w http.ResponseWriter, event *conn
 		bootstrap.Credential = credentialDefinition
 	}
 
+	w.Header().Set("Content-Type", "application/json")
 	err = json.NewEncoder(w).Encode(&bootstrap)
 	if err != nil {
 		h.log.Error(ErrWriteResponse(err))
@@ -562,6 +563,7 @@ func (h *Handler) GetConnections(w http.ResponseWriter, req *http.Request, prefO
 		return
 	}
 
+	w.Header().Set("Content-Type", "application/json")
 	if err := json.NewEncoder(w).Encode(connectionsPage); err != nil {
 		if h.log != nil {
 			h.log.Error(models.ErrEncoding(err, obj))
@@ -765,6 +767,7 @@ func (h *Handler) GetConnectionByID(w http.ResponseWriter, req *http.Request, _ 
 		return
 	}
 
+	w.Header().Set("Content-Type", "application/json")
 	if err := json.NewEncoder(w).Encode(connection); err != nil {
 		if h.log != nil {
 			h.log.Error(models.ErrEncoding(err, obj))

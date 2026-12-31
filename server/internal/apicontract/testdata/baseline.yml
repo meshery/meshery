@@ -9,8 +9,6 @@ DELETE /api/workspaces/{disposableWorkspaceId} -> 204:
     - status 200 is not documented
 GET /api/environments/{environmentId}/connections -> 200:
     - '/connections/*/modelReference: nullable'
-    - '/connections/*/schemaVersion: minLength'
-    - '/connections/*/schemaVersion: pattern'
     - '/connections/*/styles: nullable'
     - '/nextCursor: not in the spec'
 GET /api/environments/{environmentId}?orgId={orgId} -> 200:
@@ -31,8 +29,6 @@ GET /api/environments/not-a-uuid?orgId={orgId} -> 400:
     - content type "application/json", want text/plain
 GET /api/environments?orgId={orgId} -> 200:
     - '/environments/*/metadata: nullable'
-    - '/environments/*/schemaVersion: minLength'
-    - '/environments/*/schemaVersion: pattern'
 GET /api/identity/orgs -> 200:
     - '/organizations/*/deletedAt: nullable'
     - '/organizations/*/metadata/preferences/dashboard: nullable'
@@ -67,34 +63,22 @@ GET /api/identity/users/profile/{userId} -> 200:
 GET /api/integrations/connections -> 200:
     - '/connections/*/credentialId: nullable'
     - '/connections/*/environments/*/metadata: nullable'
-    - '/connections/*/environments/*/schemaVersion: minLength'
-    - '/connections/*/environments/*/schemaVersion: pattern'
     - '/connections/*/modelReference: nullable'
     - '/connections/*/owner: nullable'
-    - '/connections/*/schemaVersion: minLength'
-    - '/connections/*/schemaVersion: pattern'
     - '/connections/*/styles: nullable'
-    - content type "text/plain", want application/json
 GET /api/integrations/connections/{connectionId} -> 200:
     - '/modelReference: nullable'
-    - '/schemaVersion: minLength'
-    - '/schemaVersion: pattern'
     - '/styles: nullable'
-    - content type "text/plain", want application/json
 GET /api/integrations/connections/{unknownId} -> 404:
     - content type "application/json", want text/plain
 GET /api/integrations/credentials -> 200:
     - '/credentials/*/deletedAt: nullable'
-    - content type "text/plain", want application/json
 GET /api/integrations/credentials/{credentialId} -> 200:
     - '/deletedAt: nullable'
-    - content type "text/plain", want application/json
 GET /api/integrations/credentials/{unknownId} -> 404:
     - content type "application/json", want text/plain
 GET /api/performance/profiles/{unknownId} -> 404:
     - content type "application/json", want text/plain
-GET /api/performance/results -> 200:
-    - '/results: nullable'
 GET /api/registry/categories -> 200:
     - '/categories/*/metadata: required'
 GET /api/registry/components -> 200:
@@ -184,8 +168,6 @@ GET /api/workspaces/{workspaceId}/designs -> 200:
     - '/designs/*/catalogData/type: enum'
 GET /api/workspaces/{workspaceId}/environments -> 200:
     - '/environments/*/metadata: nullable'
-    - '/environments/*/schemaVersion: minLength'
-    - '/environments/*/schemaVersion: pattern'
 GET /api/workspaces/{workspaceId}?orgId={orgId} -> 200:
     - '/deletedAt: nullable'
     - '/metadata: nullable'
@@ -195,8 +177,6 @@ GET /api/workspaces?orgId={orgId} -> 200:
     - '/workspaces/*/deletedAt: nullable'
 POST /api/environments -> 201:
     - '/metadata: nullable'
-    - '/schemaVersion: minLength'
-    - '/schemaVersion: pattern'
 POST /api/environments -> 400:
     - content type "application/json", want text/plain
 POST /api/integrations/connections -> 400:

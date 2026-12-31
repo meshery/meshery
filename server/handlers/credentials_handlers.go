@@ -107,6 +107,7 @@ func (h *Handler) GetUserCredentialByID(w http.ResponseWriter, req *http.Request
 		return
 	}
 
+	w.Header().Set("Content-Type", "application/json")
 	if err := json.NewEncoder(w).Encode(credential); err != nil {
 		if h.log != nil {
 			h.log.Error(ErrEncodeUserCredential(err))
@@ -189,6 +190,7 @@ func (h *Handler) GetUserCredentials(w http.ResponseWriter, req *http.Request, _
 		return
 	}
 
+	w.Header().Set("Content-Type", "application/json")
 	if err := json.NewEncoder(w).Encode(credentialsPage); err != nil {
 		if h.log != nil {
 			h.log.Error(ErrEncodeUserCredential(err))
