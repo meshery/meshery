@@ -223,8 +223,11 @@ func mergeTraceUnique(dst, src *pattern.Trace) {
 			dst.RelationshipsUpdated = append(dst.RelationshipsUpdated, r)
 		}
 	}
+	// Policy actions have no ID. Two in one pass can read the same and still
+	// be separate, so only those of earlier passes are skipped.
+	earlierActions := dst.PolicyActions
 	for _, action := range src.PolicyActions {
-		if !slices.Contains(dst.PolicyActions, action) {
+		if !slices.Contains(earlierActions, action) {
 			dst.PolicyActions = append(dst.PolicyActions, action)
 		}
 	}
@@ -557,11 +560,13 @@ func (h *Handler) EvaluateDesign(
 	}
 
 	// Explain missing relationships once, against the settled design. A pair
-	// that fails in one pass can match in the next, after a patch.
+	// that fails in one pass can match in the next, after a patch. The design is
+	// already evaluated, so a failure here only leaves out these reasons. The
+	// check before returning still ends a canceled request.
 	if enableTrace {
 		unmatched, err := h.GoEngine.ExplainUnmatched(ctx, &lastEvaluationResponse.Design, convertedRels)
-		if err != nil {
-			return pattern.EvaluationResponse{}, err
+		if err != nil && h.log != nil {
+			h.log.Warnf("failed to explain unmatched relationships: %v", err)
 		}
 		lastEvaluationResponse.Trace.PolicyActions = append(lastEvaluationResponse.Trace.PolicyActions, unmatched...)
 	}

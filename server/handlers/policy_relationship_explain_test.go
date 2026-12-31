@@ -121,9 +121,11 @@ func TestEvaluateDesign_ReasonsAreOptIn(t *testing.T) {
 	}
 }
 
-func TestMergeTraceUniqueKeepsOneOfEachPolicyAction(t *testing.T) {
+// Two relationships removed in one pass can read the same, so both lines stay. A
+// line that an earlier pass already reported is not repeated.
+func TestMergeTraceUniqueSkipsPolicyActionsOfEarlierPasses(t *testing.T) {
 	dst := pattern.Trace{PolicyActions: []string{"a"}}
 	mergeTraceUnique(&dst, &pattern.Trace{PolicyActions: []string{"b", "a", "b"}})
 	mergeTraceUnique(&dst, &pattern.Trace{PolicyActions: []string{"c", "b"}})
-	assert.Equal(t, []string{"a", "b", "c"}, dst.PolicyActions)
+	assert.Equal(t, []string{"a", "b", "b", "c"}, dst.PolicyActions)
 }

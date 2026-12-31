@@ -102,7 +102,7 @@ func (e *GoEngine) EvaluateDesign(
 
 	resp.Trace = buildTrace(allActions, &design, resultDesign)
 	if options.removalReasons {
-		resp.Trace.PolicyActions = removalReasons(allActions, &design)
+		resp.Trace.PolicyActions = e.removalReasons(allActions, &design)
 	}
 
 	if err := ctx.Err(); err != nil {

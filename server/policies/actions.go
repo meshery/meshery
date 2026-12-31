@@ -39,9 +39,6 @@ type PolicyAction struct {
 	// For component update ops (UpdateComponentOp, UpdateComponentConfigurationOp).
 	UpdatePath  []string
 	UpdateValue interface{}
-	// Reason says why validation retired a relationship. It is not part of
-	// the API action; WithRemovalReasons reports it.
-	Reason string
 }
 
 // toPatternAction converts a typed PolicyAction to the API response format.

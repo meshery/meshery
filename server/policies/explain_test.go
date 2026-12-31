@@ -284,6 +284,56 @@ func TestExplainUnmatchedBinding(t *testing.T) {
 	}
 }
 
+// A binding reports the components that come close to a side that nothing in the
+// design fits.
+func TestExplainUnmatchedBindingNearMisses(t *testing.T) {
+	tests := []struct {
+		name string
+		edit func(role, account *component.ComponentDefinition)
+		want string
+	}{
+		{
+			name: "expected kind from another model",
+			edit: func(_, account *component.ComponentDefinition) { inModel(account, "openshift") },
+			want: "not matched edge/binding/permission from RoleBinding/read-pods to ServiceAccount/bot: " +
+				`the selector expects model "kubernetes", but ServiceAccount/bot is from "openshift"`,
+		},
+		{
+			name: "cluster-scoped form of the expected kind",
+			edit: func(role, _ *component.ComponentDefinition) { role.Component.Kind = "ClusterRole" },
+			want: "not matched edge/binding/permission from ClusterRole/reader to RoleBinding/read-pods: " +
+				`the selector expects kind "Role", got "ClusterRole"`,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			role, binding, account, relDef := explainBindingFixture()
+			allow := &(*relDef.Selectors)[0].Allow
+			model := modelv1beta1.ModelReference{Name: "kubernetes"}
+			allow.From[0].Model, allow.To[0].Model = &model, &model
+			tt.edit(role, account)
+			comps := []*component.ComponentDefinition{role, binding, account}
+			assert.Equal(t, []string{tt.want}, explainEvaluated(t, comps, relDef))
+		})
+	}
+}
+
+// Components that share a kind and name must not hide each other's reason.
+func TestExplainUnmatchedTellsComponentsWithTheSameNameApart(t *testing.T) {
+	first := explainComp("PersistentVolumeClaim", "data", nil)
+	second := explainComp("PersistentVolumeClaim", "data", nil)
+	second.ID = staticUUID("another claim named data")
+	comps := []*component.ComponentDefinition{explainComp("Deployment", "web", nil), first, second}
+
+	var want []string
+	for _, claim := range []*component.ComponentDefinition{first, second} {
+		want = append(want, "not matched edge/non-binding/reference from Deployment/web to PersistentVolumeClaim/data ("+
+			claim.ID.String()+"): configuration.spec.claimName is not set on Deployment/web")
+	}
+	assert.ElementsMatch(t, want, explainEvaluated(t, comps, claimDefinition()))
+}
+
 // An alias stands for a field of another component. It is never the reason a
 // relationship is missing, so it must not appear in the output.
 func TestExplainUnmatchedSkipsAliases(t *testing.T) {
@@ -453,6 +503,28 @@ func TestRemovalReasons(t *testing.T) {
 				"configuration.spec.volumes[0] is not set on Deployment/web",
 		},
 		{
+			name: "alias that names no target",
+			setup: func(t *testing.T) (pattern.PatternFile, []*relationship.RelationshipDefinition) {
+				parent := explainComp("Deployment", "web", claims("data"))
+				alias := explainComp("Volume", "web-claim", nil)
+				rel := aliasOf(alias, parent, "configuration", "spec", "claimName")
+				(*rel.Selectors)[0].Allow.To = nil
+				return *makePatternFile([]*component.ComponentDefinition{parent, alias}, []*relationship.RelationshipDefinition{rel}), nil
+			},
+			want: "removed hierarchical/parent/alias with missing endpoints: it does not name both of the components it links",
+		},
+		{
+			name: "alias whose target is not in the design",
+			setup: func(t *testing.T) (pattern.PatternFile, []*relationship.RelationshipDefinition) {
+				parent := explainComp("Deployment", "web", claims("data"))
+				alias := explainComp("Volume", "web-claim", nil)
+				rel := aliasOf(alias, parent, "configuration", "spec", "claimName")
+				return *makePatternFile([]*component.ComponentDefinition{alias}, []*relationship.RelationshipDefinition{rel}), nil
+			},
+			want: "removed hierarchical/parent/alias from Volume/web-claim to component " + staticUUID("Deployment/web").String() +
+				": component " + staticUUID("Deployment/web").String() + " is not in the design",
+		},
+		{
 			name: "alias with an unknown status",
 			setup: func(t *testing.T) (pattern.PatternFile, []*relationship.RelationshipDefinition) {
 				parent := explainComp("Deployment", "web", claims("data"))
@@ -486,6 +558,86 @@ func TestRemovalReasons(t *testing.T) {
 			resp := evaluateForReasons(t, design, relDefs, WithRemovalReasons())
 			assert.Equal(t, []string{tt.want}, resp.Trace.PolicyActions)
 		})
+	}
+}
+
+// identifierSpy rejects every relationship and counts how often it is asked for
+// its name, which only happens when a reason is written.
+type identifierSpy struct {
+	RelationshipPolicy
+	calls int
+}
+
+func (p *identifierSpy) Identifier() string {
+	p.calls++
+	return "spy"
+}
+
+func (p *identifierSpy) IsInvalid(*relationship.RelationshipDefinition, *pattern.PatternFile) bool {
+	return true
+}
+
+func TestEvaluationWithoutReasonsDoesNotGenerateThem(t *testing.T) {
+	relDefs := []*relationship.RelationshipDefinition{claimDefinition()}
+	design := evaluateForReasons(t, *makePatternFile([]*component.ComponentDefinition{
+		explainComp("Deployment", "web", claims("data")),
+		explainComp("PersistentVolumeClaim", "data", nil),
+	}, nil), relDefs).Design
+	require.Len(t, design.Relationships, 1)
+
+	spy := &identifierSpy{RelationshipPolicy: &EdgeNonBindingPolicy{}}
+	engine := NewGoEngine(bindingPolicyTestLogger{})
+	engine.policies = []RelationshipPolicy{spy}
+
+	_, err := engine.EvaluateDesign(context.Background(), design, nil, WithRemovalReasons())
+	require.NoError(t, err)
+	require.Equal(t, 1, spy.calls, "the spy must see a reason being written")
+
+	spy.calls = 0
+	_, err = engine.EvaluateDesign(context.Background(), design, nil)
+	require.NoError(t, err)
+	assert.Zero(t, spy.calls)
+}
+
+// A stored relationship can be malformed. Evaluating it must not panic, with or
+// without the reasons.
+func TestEvaluateRelationshipWithoutSelectors(t *testing.T) {
+	for _, relType := range [][3]string{
+		{"hierarchical", "parent", "alias"},
+		{"hierarchical", "parent", "inventory"},
+		{"hierarchical", "parent", "wallet"},
+		{"hierarchical", "sibling", "matchlabels"},
+		{"edge", "binding", "permission"},
+		{"edge", "non-binding", "reference"},
+	} {
+		for name, selectors := range map[string]*relationship.SelectorSet{
+			"nil":          nil,
+			"empty":        {},
+			"no endpoints": {{}},
+		} {
+			t.Run(strings.Join(relType[:], "/")+" "+name, func(t *testing.T) {
+				newDesign := func() pattern.PatternFile {
+					rel := &relationship.RelationshipDefinition{
+						Kind:             relationship.RelationshipDefinitionKind(relType[0]),
+						RelationshipType: relType[1],
+						SubType:          relType[2],
+						Selectors:        selectors,
+					}
+					rel.ID = staticUUID("malformed")
+					setRelStatus(rel, StatusApproved)
+					return *makePatternFile([]*component.ComponentDefinition{explainComp("Deployment", "web", nil)},
+						[]*relationship.RelationshipDefinition{rel})
+				}
+				plain := evaluateForReasons(t, newDesign(), nil)
+				assert.Empty(t, plain.Trace.PolicyActions)
+
+				explained := evaluateForReasons(t, newDesign(), nil, WithRemovalReasons())
+				assert.Len(t, explained.Trace.PolicyActions, 1-len(explained.Design.Relationships),
+					"one reason if the relationship was removed")
+				_, err := NewGoEngine(bindingPolicyTestLogger{}).ExplainUnmatched(context.Background(), &explained.Design, nil)
+				require.NoError(t, err)
+			})
+		}
 	}
 }
 

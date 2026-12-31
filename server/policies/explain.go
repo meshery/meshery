@@ -34,11 +34,14 @@ func WithRemovalReasons() EvaluateOption {
 // removalReason says why validation retires a relationship. It repeats the
 // checks behind [RelationshipPolicy.IsInvalid], so it is only called for a
 // relationship that has already failed them.
-func removalReason(policy RelationshipPolicy, rel *relationship.RelationshipDefinition, design *pattern.PatternFile) string {
+func removalReason(policy RelationshipPolicy, rel *relationship.RelationshipDefinition, design *pattern.PatternFile, labels componentLabels) string {
 	if getRelStatus(rel) == StatusDeleted {
-		return markedDeletedReason
+		return "it was marked deleted in the design"
 	}
-	if missing := missingEndpoints(rel, design); len(missing) == 1 {
+	if fromComponentID(rel) == "" || toComponentID(rel) == "" {
+		return "it does not name both of the components it links"
+	}
+	if missing := missingEndpoints(rel, design, labels); len(missing) == 1 {
 		return missing[0] + " is not in the design"
 	} else if len(missing) > 1 {
 		return strings.Join(missing, " and ") + " are not in the design"
@@ -58,27 +61,28 @@ func removalReason(policy RelationshipPolicy, rel *relationship.RelationshipDefi
 			return fmt.Sprintf("its status is %q, not %q", status, StatusApproved)
 		}
 		toComp := componentDeclarationByID(design, toComponentID(rel))
+		if toComp == nil {
+			break
+		}
 		config := getComponentConfiguration(toComp, design)
 		for _, ref := range aliasRefsFromRelationship(rel) {
 			if objectGetNested(config, popFirst(ref), nil) == nil {
-				return fmt.Sprintf("%s is not set on %s", formatConfigPath(ref), componentLabel(toComp))
+				return fmt.Sprintf("%s is not set on %s", formatConfigPath(ref), labels[toComp.ID.String()])
 			}
 		}
 	}
 	return "it is no longer valid under the " + policy.Identifier() + " policy"
 }
 
-const markedDeletedReason = "it was marked deleted in the design"
-
 // missingEndpoints labels the endpoints of a relationship that the design does
 // not contain.
-func missingEndpoints(rel *relationship.RelationshipDefinition, design *pattern.PatternFile) []string {
+func missingEndpoints(rel *relationship.RelationshipDefinition, design *pattern.PatternFile, labels componentLabels) []string {
 	var missing []string
 	forEachEndpoint(rel, func(sel relationship.SelectorItem) {
 		if componentDeclarationByID(design, selectorItemID(sel)) != nil {
 			return
 		}
-		if label := endpointLabel(sel, design); !slices.Contains(missing, label) {
+		if label := endpointLabel(sel, labels); !slices.Contains(missing, label) {
 			missing = append(missing, label)
 		}
 	})
@@ -99,30 +103,33 @@ func forEachEndpoint(rel *relationship.RelationshipDefinition, visit func(relati
 	}
 }
 
-// removalReasons describes the relationships that an evaluation deleted. The
-// reason comes from the validation action that retired the relationship. A
-// deleted relationship without one arrived already marked deleted.
-func removalReasons(actions []PolicyAction, design *pattern.PatternFile) []string {
-	reasons := make(map[string]string)
+// removalReasons describes the relationships of a design that an evaluation
+// deleted. design is the one that was evaluated, so the reasons reflect the
+// state that validation saw.
+func (e *GoEngine) removalReasons(actions []PolicyAction, design *pattern.PatternFile) []string {
+	deleted := make(map[string]bool)
 	for _, action := range actions {
-		if action.Op == UpdateRelationshipOp && action.Reason != "" {
-			reasons[action.ID] = action.Reason
+		if action.Op == DeleteRelationshipOp {
+			deleted[action.ID] = true
 		}
 	}
+	if len(deleted) == 0 {
+		return nil
+	}
 
+	labels := newComponentLabels(design)
 	var lines []string
-	seen := make(map[string]bool)
-	for _, action := range actions {
-		if action.Op != DeleteRelationshipOp || action.Relationship == nil || seen[action.ID] {
+	for _, rel := range design.Relationships {
+		if rel == nil || !deleted[rel.ID.String()] {
 			continue
 		}
-		seen[action.ID] = true
-		reason := reasons[action.ID]
-		if reason == "" {
-			reason = markedDeletedReason
+		for _, policy := range e.policies {
+			if policy.IsImplicatedBy(rel) {
+				lines = append(lines, fmt.Sprintf("removed %s %s: %s",
+					relationshipLabel(rel), endpointsLabel(rel, labels), removalReason(policy, rel, design, labels)))
+				break
+			}
 		}
-		lines = append(lines, fmt.Sprintf("removed %s %s: %s",
-			relationshipLabel(action.Relationship), endpointsLabel(action.Relationship, design), reason))
 	}
 	return lines
 }
@@ -185,6 +192,7 @@ func (e *GoEngine) ExplainUnmatched(
 type explainer struct {
 	design *pattern.PatternFile
 	comps  []*component.ComponentDefinition
+	labels componentLabels
 	linked map[linkKey]bool
 	maps   componentMapCache
 	lines  map[string]bool
@@ -201,6 +209,7 @@ type linkKey struct {
 func newExplainer(design *pattern.PatternFile) *explainer {
 	x := &explainer{
 		design: design,
+		labels: newComponentLabels(design),
 		linked: make(map[linkKey]bool),
 		maps:   componentMapCache{},
 		lines:  make(map[string]bool),
@@ -248,7 +257,11 @@ func (x *explainer) report(relDef *relationship.RelationshipDefinition, a, b *co
 	if x.linked[linkKey{label, a.ID, b.Component.Kind}] || x.linked[linkKey{label, b.ID, a.Component.Kind}] {
 		return
 	}
-	x.lines[fmt.Sprintf("not matched %s from %s to %s: %s", label, componentLabel(a), componentLabel(b), reason)] = true
+	x.lines[fmt.Sprintf("not matched %s from %s to %s: %s", label, x.label(a), x.label(b), reason)] = true
+}
+
+func (x *explainer) label(comp *component.ComponentDefinition) string {
+	return x.labels[comp.ID.String()]
 }
 
 func (p *EdgeNonBindingPolicy) explainUnmatched(relDef *relationship.RelationshipDefinition, x *explainer) {
@@ -314,16 +327,8 @@ func (x *explainer) explainNearMisses(relDef *relationship.RelationshipDefinitio
 		return
 	}
 	for _, near := range x.comps {
-		var reason string
-		switch wantKind := selectorItemKind(sel); selectorMismatch(sel, near) {
-		case modelMismatch:
-			reason = fmt.Sprintf("the selector expects model %q, but %s is from %q", sel.Model.Name, componentLabel(near), componentModelName(near))
-		case kindMismatch:
-			if !isScopeVariant(near.Component.Kind, wantKind) {
-				continue
-			}
-			reason = fmt.Sprintf("the selector expects kind %q, got %q", wantKind, near.Component.Kind)
-		default:
+		reason := x.nearMissReason(sel, near)
+		if reason == "" {
 			continue
 		}
 		for _, comp := range matched {
@@ -336,6 +341,20 @@ func (x *explainer) explainNearMisses(relDef *relationship.RelationshipDefinitio
 			}
 		}
 	}
+}
+
+// nearMissReason returns "" for a component that matches the selector or that
+// isn't close to it.
+func (x *explainer) nearMissReason(sel relationship.SelectorItem, near *component.ComponentDefinition) string {
+	switch wantKind := selectorItemKind(sel); selectorMismatch(sel, near) {
+	case modelMismatch:
+		return fmt.Sprintf("the selector expects model %q, but %s is from %q", sel.Model.Name, x.label(near), componentModelName(near))
+	case kindMismatch:
+		if isScopeVariant(near.Component.Kind, wantKind) {
+			return fmt.Sprintf("the selector expects kind %q, got %q", wantKind, near.Component.Kind)
+		}
+	}
+	return ""
 }
 
 // isScopeVariant reports whether two kinds are the namespaced and
@@ -375,7 +394,7 @@ func (x *explainer) valueReason(a, b *component.ComponentDefinition, aPaths, bPa
 		paths [][]string
 	}{{a, aPaths}, {b, bPaths}} {
 		if len(side.paths) == 1 && !x.isSet(side.comp, side.paths[0]) {
-			return fmt.Sprintf("%s is not set on %s", formatConfigPath(side.paths[0]), componentLabel(side.comp))
+			return fmt.Sprintf("%s is not set on %s", formatConfigPath(side.paths[0]), x.label(side.comp))
 		}
 	}
 	verb := "does"
@@ -383,7 +402,7 @@ func (x *explainer) valueReason(a, b *component.ComponentDefinition, aPaths, bPa
 		verb = "do"
 	}
 	return fmt.Sprintf("%s on %s %s not match %s on %s",
-		formatConfigPaths(aPaths), componentLabel(a), verb, formatConfigPaths(bPaths), componentLabel(b))
+		formatConfigPaths(aPaths), x.label(a), verb, formatConfigPaths(bPaths), x.label(b))
 }
 
 func (x *explainer) isSet(comp *component.ComponentDefinition, path []string) bool {
@@ -445,21 +464,31 @@ type bindingSideResult struct {
 }
 
 // bindingSide checks the components on one side of a binding. The checks take
-// their components in from, binding, to order, as identification does.
+// their components in from, binding, to order, as identification does. A side
+// with no component to check reports its near misses instead.
 func (x *explainer) bindingSide(relDef *relationship.RelationshipDefinition, selectors, otherSide []relationship.SelectorItem, binding *component.ComponentDefinition, isFrom bool) bindingSideResult {
 	var result bindingSideResult
+	var nearMisses []bindingFailure
+	checked := false
 	for _, comp := range x.comps {
 		if comp.ID == binding.ID {
 			continue
 		}
+		first, second := binding, comp
+		if isFrom {
+			first, second = comp, binding
+		}
 		for _, sel := range selectors {
-			if !bindingSelectorFeasible(sel, comp) || !selectorMatchesBindingKind(sel, otherSide, binding.Component.Kind) {
+			if !selectorMatchesBindingKind(sel, otherSide, binding.Component.Kind) {
 				continue
 			}
-			first, second := binding, comp
-			if isFrom {
-				first, second = comp, binding
+			if !bindingSelectorFeasible(sel, comp) {
+				if reason := x.nearMissReason(sel, comp); reason != "" {
+					nearMisses = append(nearMisses, bindingFailure{first, second, reason})
+				}
+				continue
 			}
+			checked = true
 			switch bindingPairMismatch(relDef, sel, first, second, x.design, x.maps) {
 			case noMismatch:
 				result.matches = append(result.matches, bindingMatch{comp, sel})
@@ -480,6 +509,9 @@ func (x *explainer) bindingSide(relDef *relationship.RelationshipDefinition, sel
 			}
 		}
 	}
+	if !checked {
+		result.failures = nearMisses
+	}
 	return result
 }
 
@@ -490,7 +522,7 @@ func (x *explainer) explainBindingEnds(relDef *relationship.RelationshipDefiniti
 		for _, to := range tos {
 			switch {
 			case !bindingComponentModelFeasible(binding, from.sel, to.sel):
-				x.report(relDef, from.comp, to.comp, fmt.Sprintf("%s is from model %q, which neither selector expects", componentLabel(binding), binding.ModelReference.Name))
+				x.report(relDef, from.comp, to.comp, fmt.Sprintf("%s is from model %q, which neither selector expects", x.label(binding), binding.ModelReference.Name))
 			case isRelationshipDenied(from.comp, to.comp, ss.Deny):
 				x.report(relDef, from.comp, to.comp, deniedReason)
 			}
@@ -505,24 +537,26 @@ func relationshipLabel(rel *relationship.RelationshipDefinition) string {
 
 // endpointsLabel names the components a relationship links. Match label
 // relationships list the same components on both sides.
-func endpointsLabel(rel *relationship.RelationshipDefinition, design *pattern.PatternFile) string {
+func endpointsLabel(rel *relationship.RelationshipDefinition, labels componentLabels) string {
 	if field, members, ok := tagSetLabelAndMembers(rel); ok {
 		return fmt.Sprintf("for the label %q on %d components", field, len(members))
 	}
 	if rel.Selectors == nil || len(*rel.Selectors) == 0 {
-		return "with no endpoints"
+		return "with missing endpoints"
 	}
 	allow := (*rel.Selectors)[0].Allow
 	if len(allow.From) == 0 || len(allow.To) == 0 {
-		return "with no endpoints"
+		return "with missing endpoints"
 	}
-	return "from " + endpointLabel(allow.From[0], design) + " to " + endpointLabel(allow.To[0], design)
+	return "from " + endpointLabel(allow.From[0], labels) + " to " + endpointLabel(allow.To[0], labels)
 }
 
-func endpointLabel(sel relationship.SelectorItem, design *pattern.PatternFile) string {
+// endpointLabel falls back to the kind and ID of a component that is not in the
+// design.
+func endpointLabel(sel relationship.SelectorItem, labels componentLabels) string {
 	id := selectorItemID(sel)
-	if comp := componentDeclarationByID(design, id); comp != nil {
-		return componentLabel(comp)
+	if label, ok := labels[id]; ok {
+		return label
 	}
 	kind := selectorItemKind(sel)
 	if kind == "" {
@@ -532,6 +566,32 @@ func endpointLabel(sel relationship.SelectorItem, design *pattern.PatternFile) s
 		return kind + " with no id"
 	}
 	return kind + " " + id
+}
+
+// componentLabels holds a name for each component of a design, by component ID.
+// Components that share a kind and name also show their ID, so that every
+// component has its own label.
+type componentLabels map[string]string
+
+func newComponentLabels(design *pattern.PatternFile) componentLabels {
+	count := make(map[string]int)
+	for _, comp := range design.Components {
+		if comp != nil {
+			count[componentLabel(comp)]++
+		}
+	}
+	labels := make(componentLabels, len(design.Components))
+	for _, comp := range design.Components {
+		if comp == nil {
+			continue
+		}
+		label := componentLabel(comp)
+		if count[label] > 1 {
+			label += " (" + comp.ID.String() + ")"
+		}
+		labels[comp.ID.String()] = label
+	}
+	return labels
 }
 
 // componentLabel names a component as Kind/name.
