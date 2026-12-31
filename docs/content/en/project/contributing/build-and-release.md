@@ -187,7 +187,7 @@ Meshery UI (`/ui`) and Provider UI (`/provider-ui`) are built using [Next.js](ht
 - `make ui-build` - Builds both Meshery UI and Provider UI
 - `make ui-provider-build` - Builds Provider UI only
 
-After building Provider UI, run `cd provider-ui && npm start` to serve the static export at `http://localhost:3000/provider/`. Set `PORT` to change the listening port and `MESHERY_SERVER_URL` to change the Meshery server backend; the backend defaults to `http://localhost:9081`.
+After building Provider UI, run `cd provider-ui && npm start` to serve the static export at `http://localhost:3000/provider/`. Set `PORT` to change the listening port and `MESHERY_SERVER_URL` to change the Meshery server backend; the backend defaults to `http://localhost:9081`. Exported page URLs resolve with or without a trailing slash.
 
 ## Tests for adapters
 
