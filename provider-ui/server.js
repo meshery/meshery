@@ -42,7 +42,7 @@ http.createServer((req, res) => {
     return res.end('Bad request');
   }
 
-  let file = path.join(root, decoded);
+  let file = path.join(root, decoded).replace(/\/+$/, '');
   if (file !== root && !file.startsWith(root + path.sep)) {
     res.writeHead(403);
     return res.end();
