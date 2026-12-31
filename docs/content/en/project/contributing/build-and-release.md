@@ -40,10 +40,13 @@ Some portions of the workflow require secrets to accomplish their tasks. These s
 - `SLACK_BOT_TOKEN`: Used for notification of new GitHub stars given to the Meshery repo.
 - `GLOBAL_TOKEN`: Used for securely transmitting performance test results for the None Provider.
 - `NPM_TOKEN`: npm authentication token, used to perform authentication against the npm registry in meshery deployment workflow.
+- `COMMUNITY_MANAGER_TOKEN`: GitHub token for the meeting workflows. It commits meeting minutes (`meeting-minutes-update.yml`) and newcomers meeting directories (`auto-newcomers-meet-dir.yml`), and approves and merges meeting minutes pull requests (`auto-merge-meeting-minutes.yml`).
+- `DISCOURSE_URL`: Address of the Discourse forum that meeting minutes are fetched from (`meeting-minutes-update.yml`). Defaults to `https://discuss.meshery.io` when it is not set.
 - `GH_ACCESS_TOKEN`: GitHub access token for various operations
 - `INTEGRATION_SPREADSHEET_CRED`: Credentials for integration spreadsheet access
 - `MAIL_PASSWORD`: Password for email notifications
 - `MAIL_USERNAME`: Username for email notifications
+- `MESHERY_CI`: GitHub token for CI automation. It updates the mesheryctl Homebrew formula in a manual release (`build-and-release-ctl.yml`), pushes refreshed discussion feeds (`discussions-data-files-update.yml`) and downloads the E2E test report (`comment-e2e-test.yml`).
 - `MESHERY_PROVIDER_TOKEN`: Token for Meshery provider authentication
 - `MESHERY_TOKEN`: General Meshery authentication token
 - `METAL_AUTH_TOKEN`: Authentication token for metal provider
@@ -51,6 +54,7 @@ Some portions of the workflow require secrets to accomplish their tasks. These s
 - `PLAYGROUND_CONFIG`: Configuration for playground environments
 - `PROVIDER_TOKEN`: Legacy static remote-provider token, last refreshed 2024-03-08 and expired. Do not use it to authenticate against a remote provider - use `REMOTE_PROVIDER_TEST_USER_TOKEN`. Still referenced by the adapter workflows (`e2etest.yaml`, `mesheryctl-e2e.yaml`).
 - `RELEASEDRAFTER_PAT`: Personal access token for Release Drafter, used for release notes generation
+- `RELEASE_NOTES_PAT`: Personal access token that GoReleaser uses to build and publish mesheryctl (`build-and-release-stable.yml`, `build-and-release-ctl.yml`, `goreleaser-test.yml`).
 - `REMOTE_PROVIDER_TEST_USER_TOKEN`: Maintained session token for the purpose-built remote-provider CI test user. This is the token the E2E workflow (`test-e2e.yml`, as `PROVIDER_TOKEN`) and the mesheryctl BATS suite (`mesheryctl-e2e.yaml`, as `MESHERY_PROVIDER_TOKEN`) authenticate with.
 - `REMOTE_PROVIDER_USER_EMAIL`: Email used for authentication in Playwright tests
 - `REMOTE_PROVIDER_USER_PASS`: Password used for authentication in Playwright tests. Note that `ui/tests/e2e/env.ts` reads `REMOTE_PROVIDER_USER_PASSWORD`, so this secret's name does not match the variable it would have to fill; the email/password path is consequently not wired into CI, which authenticates by token instead.
