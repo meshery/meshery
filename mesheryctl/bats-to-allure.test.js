@@ -288,6 +288,20 @@ test("a truncated TAP report counts skips and failures and retains failure diagn
   assert.equal(fs.readFileSync(path.join(dir, failed.attachments[0].source), "utf8"), transcript);
 });
 
+test("a second plan cannot hide a truncated report", t => {
+  const { status, stderr, results } = runConverter(t, "1..10\nok 1 first\n1..1\n");
+  assert.equal(status, 1);
+  assert.match(stderr, /expected 10.*received 1/i);
+  assert.equal(results.length, 1);
+});
+
+test("extra TAP results fail conversion after all results are written", t => {
+  const { status, stderr, results } = runConverter(t, "1..1\nok 1 first\nok 2 second\n");
+  assert.equal(status, 1);
+  assert.match(stderr, /expected 1.*received 2/i);
+  assert.deepEqual(results.map(r => r.name).sort(), ["first", "second"]);
+});
+
 test("a plan without any results reports zero received", t => {
   const { status, stderr, results } = runConverter(t, "1..2\n");
   assert.equal(status, 1);

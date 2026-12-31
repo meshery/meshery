@@ -334,7 +334,7 @@ function convertTapToAllure(tapFile) {
 
     const plan = trimmed.match(TAP_PLAN_RE);
     if (plan) {
-      plannedTests = Number(plan[1]);
+      plannedTests ??= Number(plan[1]);
       continue;
     }
 
@@ -376,8 +376,8 @@ function convertTapToAllure(tapFile) {
   }
 
   // Keep partial results and diagnostics available when a BATS run is interrupted.
-  if (plannedTests !== undefined && results.length < plannedTests) {
-    throw new Error(`Incomplete TAP report: expected ${plannedTests} tests, received ${results.length}.`);
+  if (plannedTests !== undefined && results.length !== plannedTests) {
+    throw new Error(`TAP plan mismatch: expected ${plannedTests} tests, received ${results.length}.`);
   }
 
   console.log(`Converted ${results.length} BATS tests to Allure results.`);
