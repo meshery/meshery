@@ -1,5 +1,8 @@
 # Set the default behavior, in case people don't have core.autocrlf set.
 * text=auto
-*.go text eol=lf
+server/handlers/doc.go text eol=lf
+server/handlers/error.go text eol=lf
+server/handlers/mesh_ops_handlers.go text eol=lf
+server/handlers/mesh_ops_handlers_test.go text eol=lf
 
 .github/workflows/*.lock.yml linguist-generated=true merge=ours
