@@ -3,7 +3,6 @@ package models
 import (
 	"encoding/json"
 	"fmt"
-	"strconv"
 	"time"
 
 	"fortio.org/fortio/fhttp"
@@ -16,14 +15,10 @@ import (
 type LoadGenerator string
 
 const (
-	// FortioLG - represents the Fortio load generator
+	// FortioLG - represents the Fortio load generator. fortio is the only
+	// supported load generator; legacy/unknown generator identifiers run
+	// on fortio.
 	FortioLG LoadGenerator = "fortio"
-
-	// Wrk2LG - represents the wrk2 load generator
-	Wrk2LG LoadGenerator = "wrk2"
-
-	// NighthawkLG - represents the nighthawk load generator
-	NighthawkLG LoadGenerator = "nighthawk"
 )
 
 // Name - retrieves a string value for the generator
@@ -93,6 +88,9 @@ const (
 
 	// LoadTestSuccess - represents a success status
 	LoadTestSuccess LoadTestStatus = "success"
+
+	// LoadTestComplete - represents the end of a load-test execution
+	LoadTestComplete LoadTestStatus = "complete"
 )
 
 // LoadTestResponse - used to bundle the response with status to the client
@@ -104,84 +102,86 @@ type LoadTestResponse struct {
 
 // MesheryResult - represents the results from Meshery test run to be shipped
 type MesheryResult struct {
-	ID                 core.Uuid              `json:"meshery_id,omitempty"`
+	ID                 core.Uuid              `json:"mesheryId,omitempty"`
 	Name               string                 `json:"name,omitempty"`
 	Mesh               string                 `json:"mesh,omitempty"`
-	PerformanceProfile *core.Uuid             `json:"performance_profile,omitempty"`
-	TestID             string                 `json:"test_id"`
-	Result             map[string]interface{} `json:"runner_results,omitempty" gorm:"type:JSONB"`
+	PerformanceProfile *core.Uuid             `json:"performanceProfile,omitempty"`
+	TestID             string                 `json:"testId"`
+	Result             map[string]interface{} `json:"runnerResults,omitempty" gorm:"type:JSONB"`
 
-	ServerMetrics     interface{} `json:"server_metrics,omitempty" gorm:"type:JSONB"`
-	ServerBoardConfig interface{} `json:"server_board_config,omitempty" gorm:"type:JSONB"`
+	ServerMetrics     interface{} `json:"serverMetrics,omitempty" gorm:"type:JSONB"`
+	ServerBoardConfig interface{} `json:"serverBoardConfig,omitempty" gorm:"type:JSONB"`
 
-	TestStartTime          *time.Time         `json:"test_start_time,omitempty"`
-	PerformanceProfileInfo PerformanceProfile `json:"-,omitempty" gorm:"constraint:OnDelete:SET NULL;foreignKey:PerformanceProfile"`
+	TestStartTime          *time.Time         `json:"testStartTime,omitempty"`
+	PerformanceProfileInfo PerformanceProfile `json:"-" gorm:"constraint:OnDelete:SET NULL;foreignKey:PerformanceProfile"`
 
-	UpdatedAt string `json:"updated_at,omitempty"`
-	CreatedAt string `json:"created_at,omitempty"`
-	UserID    string `json:"user_id,omitempty"`
+	UpdatedAt string `json:"updatedAt,omitempty"`
+	CreatedAt string `json:"createdAt,omitempty"`
+	Owner     string `json:"owner,omitempty"`
 }
+
+// millisecondsPerSecond converts Fortio latencies, which are reported in seconds.
+const millisecondsPerSecond = 1000
 
 // ConvertToSpec - converts meshery result to SMP
 func (m *MesheryResult) ConvertToSpec(log logger.Handler) (*PerformanceSpec, error) {
+	if m == nil || m.Result == nil {
+		return nil, ErrResultData()
+	}
+
 	b := &PerformanceSpec{
 		Latencies: &LatenciesMs{},
 	}
-	var (
-		results periodic.HasRunnerResult
-	)
-	retcodesString, _ := m.Result["RetCodes"].(map[string]interface{})
-	log.Debug(fmt.Sprintf("retcodes: %+v, %T", m.Result["RetCodes"], m.Result["RetCodes"]))
-	retcodes := map[int]int64{}
-	for k, v := range retcodesString {
-		k1, _ := strconv.Atoi(k)
-		retcodes[k1], _ = v.(int64)
-	}
-	m.Result["RetCodes"] = retcodes
-	// loadGenerator := m.Result["load-generator"].(string)
-	log.Debug(fmt.Sprintf("result to be converted: %+v", m))
-	if m.Result["RunType"].(string) == "HTTP" {
-		httpResults := &fhttp.HTTPRunnerResults{}
-		resJ, err := json.Marshal(m.Result)
-		if err != nil {
-			return nil, ErrMarshal(err, "Perf Results")
-		}
-		err = json.Unmarshal(resJ, httpResults)
-		if err != nil {
-			return nil, ErrUnmarshal(err, "Perf Results")
-		}
 
-		results = httpResults
+	if log != nil {
+		log.Debug(fmt.Sprintf("retcodes: %+v, %T", m.Result["RetCodes"], m.Result["RetCodes"]))
+		log.Debug(fmt.Sprintf("result to be converted: %+v", m))
+	}
+
+	runType, ok := m.Result["RunType"].(string)
+	if !ok || runType != "HTTP" {
+		return nil, fmt.Errorf("unsupported or missing RunType %q", fmt.Sprint(m.Result["RunType"]))
+	}
+
+	httpResults := &fhttp.HTTPRunnerResults{}
+	resJ, err := json.Marshal(m.Result)
+	if err != nil {
+		return nil, ErrMarshal(err, "Perf Results")
+	}
+	if err := json.Unmarshal(resJ, httpResults); err != nil {
+		return nil, ErrUnmarshal(err, "Perf Results")
+	}
+
+	if log != nil {
 		log.Debug(fmt.Sprintf("httpresults: %+v", httpResults))
 	}
 
+	var results periodic.HasRunnerResult = httpResults
 	result := results.Result()
-	// b.SMPVersion = MoreDetails.SmiVersion
-	b.SMPVersion = "test_smp_version"
-	b.id = "test_id"
-	b.labels = map[string]string{"test_label": "test_value"}
+	if result == nil {
+		return nil, ErrResultData()
+	}
+
 	b.StartTime = result.StartTime
 	b.EndTime = result.StartTime.Add(result.ActualDuration)
-	b.Latencies = &LatenciesMs{
-		Min:     result.DurationHistogram.Min,
-		Max:     result.DurationHistogram.Max,
-		Average: result.DurationHistogram.Avg,
-	}
-	for _, p := range result.DurationHistogram.Percentiles {
-		switch p.Percentile {
-		case 50:
-			b.Latencies.P50 = p.Value
-		case 90:
-			b.Latencies.P90 = p.Value
-		case 99:
-			b.Latencies.P99 = p.Value
+	if result.DurationHistogram != nil {
+		b.Latencies = &LatenciesMs{
+			Min:     result.DurationHistogram.Min * millisecondsPerSecond,
+			Max:     result.DurationHistogram.Max * millisecondsPerSecond,
+			Average: result.DurationHistogram.Avg * millisecondsPerSecond,
+		}
+		for _, p := range result.DurationHistogram.Percentiles {
+			switch p.Percentile {
+			case 50:
+				b.Latencies.P50 = p.Value * millisecondsPerSecond
+			case 90:
+				b.Latencies.P90 = p.Value * millisecondsPerSecond
+			case 99:
+				b.Latencies.P99 = p.Value * millisecondsPerSecond
+			}
 		}
 	}
 	b.ActualQPS = result.ActualQPS
-	b.DetailsURI = "test_details"
-	b.TestID = "test_test_id"
-	b.MeshConfigID = "test_meshconfigID"
-	b.EnvID = "test_envID"
 	// b.LoadGenerator = loadGenerator
 	// b.Client.Connections = result.NumThreads
 	// b.Client.Internal = false

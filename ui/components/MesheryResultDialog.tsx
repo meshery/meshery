@@ -10,7 +10,7 @@ import {
   TableCell,
   TableBody,
 } from '@sistent/sistent';
-import MesheryChartDialog from './MesheryChartDialog';
+import MesheryChartDialog from './general/MesheryChartDialog';
 
 const StyledTableRow = styled(TableRow)(() => ({
   borderBottom: 'none',
@@ -57,24 +57,23 @@ function MesheryResultDialog(props) {
               <NoSsr key={node.uniqueID}>
                 <StyledTableRow>
                   <StyledTableCell colSpan={2} align="center">
-                    <strong>
-                      Node
-                      {ind + 1}
-                    </strong>
+                    <strong>{`Node ${ind + 1}`}</strong>
                   </StyledTableCell>
                 </StyledTableRow>
-                {createTableRow('Internal IP Address', node.internal_ip)}
+                {createTableRow('Internal IP Address', node.internalIp)}
                 {createTableRow('Hostname', node.hostname)}
-                {createTableRow('Allocatable CPU', node.allocatable_cpu)}
-                {createTableRow('Allocatable Memory', node.allocatable_memory)}
-                {createTableRow('Capacity CPU', node.capacity_cpu)}
-                {createTableRow('Capacity Memory', node.capacity_memory)}
+                {createTableRow('Allocatable CPU', node.allocatableCpu)}
+                {createTableRow('Allocatable Memory', node.allocatableMemory)}
+                {createTableRow('Capacity CPU', node.capacityCpu)}
+                {createTableRow('Capacity Memory', node.capacityMemory)}
                 {createTableRow('Architecture', node.architecture)}
-                {createTableRow('Operating system', node.operating_system)}
-                {createTableRow('OS Image', node.os_image)}
-                {createTableRow('Container runtime version', node.container_runtime_version)}
-                {createTableRow('Kubelet version', node.kubelet_version)}
-                {createTableRow('Kubeproxy version', node.kubeproxy_version)}
+                {createTableRow('Operating system', node.operatingSystem)}
+                {createTableRow('OS Image', node.osImage)}
+                {createTableRow('Container runtime version', node.containerRuntimeVersion)}
+                {createTableRow('Kubelet version', node.kubeletVersion)}
+                {node.kubeproxyVersion
+                  ? createTableRow('Kubeproxy version', node.kubeproxyVersion)
+                  : null}
               </NoSsr>
             ))}
           </TableBody>
@@ -98,10 +97,7 @@ function MesheryResultDialog(props) {
                 {meshes.length > 1 ? (
                   <StyledTableRow>
                     <StyledTableCell colSpan={2} align="center">
-                      <strong>
-                        Service Mesh
-                        {ind + 1}
-                      </strong>
+                      <strong>{`Service Mesh ${ind + 1}`}</strong>
                     </StyledTableCell>
                   </StyledTableRow>
                 ) : (

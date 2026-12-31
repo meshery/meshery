@@ -1,13 +1,11 @@
 import { trueRandom } from '../lib/trueRandom';
-import jsYaml from 'js-yaml';
+import * as jsYaml from 'js-yaml';
 import { findWorkloadByName } from './workloadFilter';
 import { APP_MODE, EVENT_TYPES } from './Enum';
 import _ from 'lodash';
 import { getWebAdress } from './webApis';
 import { APPLICATION, DESIGN, FILTER } from '../constants/navigator';
-import { Tooltip } from '@sistent/sistent';
-import jsyaml from 'js-yaml';
-import yaml from 'js-yaml';
+import { MESHERY_EXTENSION_EVENT, Tooltip } from '@sistent/sistent';
 import { mesheryExtensionRoute } from '../pages/_app';
 import { mesheryEventBus } from './eventBus';
 import { useSelector } from 'react-redux';
@@ -33,7 +31,7 @@ export function isEmptyObj(obj) {
  * @returns {Boolean} if arr is empty
  */
 export function isEmptyArr(arr) {
-  return arr && arr.length === 0;
+  return Array.isArray(arr) && arr.length === 0;
 }
 
 /**
@@ -45,13 +43,18 @@ export function isEmptyArr(arr) {
  * @returns
  */
 export function isEqualArr(arr1, arr2, orderMatters = true) {
-  if (arr1 === arr2) return true;
   if (arr1 == null || arr2 == null) return false;
+  if (!Array.isArray(arr1) || !Array.isArray(arr2)) return false;
+  if (arr1 === arr2) return true;
   if (arr1.length !== arr2.length) return false;
 
   if (!orderMatters) {
-    arr1.sort();
-    arr2.sort();
+    const sorted1 = [...arr1].sort();
+    const sorted2 = [...arr2].sort();
+    for (var i = 0; i < sorted1.length; ++i) {
+      if (sorted1[i] !== sorted2[i]) return false;
+    }
+    return true;
   }
 
   for (var i = 0; i < arr1.length; ++i) {
@@ -227,7 +230,9 @@ export function getSharableCommonHostAndprotocolLink(sharedResource) {
   if (sharedResource?.patternFile) {
     return `${webAddr}?mode=${DESIGN}&${DESIGN}=${sharedResource.id}`;
   }
-  if (sharedResource?.filter_resource) {
+  // A filter carries filterResource even when it was saved without a
+  // configuration, so test for the field rather than its value.
+  if (typeof sharedResource?.filterResource === 'string') {
     return `${webAddr}?${FILTER}=${sharedResource.id}`;
   }
 
@@ -244,7 +249,13 @@ export function getSharableCommonHostAndprotocolLink(sharedResource) {
  */
 
 export const getColumnValue = (rowData, columnName, columns) => {
-  const columnIndex = columns.findIndex((column) => column.name === columnName);
+  if (!Array.isArray(columns) || !rowData) {
+    return undefined;
+  }
+  const columnIndex = columns.findIndex((column) => column?.name === columnName);
+  if (columnIndex === -1) {
+    return undefined;
+  }
   return rowData[columnIndex];
 };
 
@@ -256,6 +267,9 @@ export const getColumnValue = (rowData, columnName, columns) => {
  */
 
 export const getVisibilityColums = (columns) => {
+  if (!Array.isArray(columns)) {
+    return [];
+  }
   return columns.filter((col) => col?.options?.display !== false);
 };
 
@@ -334,7 +348,10 @@ export const createScrollHandler = (scrollingView, setPage, scrollRef, buffer) =
  */
 
 export const camelcaseToSnakecase = (value) => {
-  return value?.replace(/[A-Z]/g, (match) => `_${match.toLowerCase()}`);
+  if (typeof value !== 'string') {
+    return value === undefined ? undefined : '';
+  }
+  return value.replace(/[A-Z]/g, (match) => `_${match.toLowerCase()}`);
 };
 
 export const formatToTitleCase = (value) => {
@@ -376,7 +393,7 @@ export const ResizableCell = ({ value }) => (
 
 export const parseDesignFile = (designFile) => {
   try {
-    return jsyaml.load(designFile);
+    return jsYaml.load(designFile);
   } catch (e) {
     console.error('Error parsing design file', e);
     return null;
@@ -385,7 +402,7 @@ export const parseDesignFile = (designFile) => {
 
 export const encodeDesignFile = (designJson) => {
   try {
-    return jsyaml.dump(designJson);
+    return jsYaml.dump(designJson);
   } catch (e) {
     console.error('Error encoding design file', e);
     return null;
@@ -396,9 +413,15 @@ export const encodeDesignFile = (designJson) => {
  * Process the design data to extract the components and design version
  * @param {object} design - The design file of format design schema v1beta1
  */
-export const processDesign = (design) => {
-  if (design.schemaVersion != 'designs.meshery.io/v1beta1') {
-    console.error('Invalid design schema version', design);
+export const processDesign = (design = {}) => {
+  const normalizedDesign = design ?? {};
+
+  const schemaVersion = normalizedDesign?.schemaVersion;
+  const isSupportedDesignSchema =
+    typeof schemaVersion === 'string' && /^designs\.meshery\.io\/v1beta\d+$/.test(schemaVersion);
+
+  if (!isSupportedDesignSchema) {
+    console.error('Invalid design schema version', normalizedDesign);
     return {
       configurableComponents: [],
       annotationComponents: [],
@@ -406,13 +429,14 @@ export const processDesign = (design) => {
       designJson: {
         name: '',
         components: [],
+        schemaVersion: undefined,
       },
     };
   }
 
   const isAnnotation = (component) => component?.metadata?.isAnnotation;
 
-  const components = design.components;
+  const components = Array.isArray(normalizedDesign.components) ? normalizedDesign.components : [];
   const configurableComponents = components.filter(_.negate(isAnnotation));
   const annotationComponents = components.filter(isAnnotation);
 
@@ -420,12 +444,15 @@ export const processDesign = (design) => {
     configurableComponents,
     annotationComponents,
     components,
-    designJson: design,
+    designJson: normalizedDesign,
   };
 };
 
 export const getComponentFromDesign = (design, componentId) => {
-  const component = design.components.find((component) => component.id === componentId);
+  if (!Array.isArray(design?.components) || !componentId) {
+    return undefined;
+  }
+  const component = design.components.find((component) => component?.id === componentId);
   return component;
 };
 
@@ -435,10 +462,10 @@ export const getComponentFromDesign = (design, componentId) => {
  */
 export const getDesignVersion = (design) => {
   if (design?.visibility === 'published') {
-    return design.catalog_data?.published_version;
+    return design.catalogData?.publishedVersion || design.catalog_data?.published_version;
   } else {
     try {
-      const parsedYaml = yaml.load(design.patternFile);
+      const parsedYaml = jsYaml.load(design.patternFile);
       return parsedYaml?.version;
     } catch (error) {
       console.error('Version is not available for this design: ', error);
@@ -446,14 +473,23 @@ export const getDesignVersion = (design) => {
   }
 };
 export const urlEncodeArrayParam = (key, array) => {
+  if (!array || !key) {
+    return '';
+  }
   if (typeof array === 'string') {
     return array;
   }
-  return array.map((item) => `${key}=${item}`).join('&');
+  if (!Array.isArray(array)) {
+    return '';
+  }
+  return array.map((item) => `${encodeURIComponent(key)}=${encodeURIComponent(item)}`).join('&');
 };
 
 export const urlEncodeParams = (params) => {
   const urlSearchParams = new URLSearchParams();
+  if (!params || typeof params !== 'object') {
+    return '';
+  }
 
   Object.entries(params).forEach(([key, value]) => {
     if (_.isNil(value)) {
@@ -473,40 +509,41 @@ export function isExtensionOpen() {
   return window.location.pathname.startsWith(mesheryExtensionRoute);
 }
 
-export const KANVAS_MODE = {
+export const EXTENSION_MODE = {
   DESIGN: 'design',
   OPERATOR: 'operator',
 };
 
-export function isDesignOpenInKanvas() {
+export function isDesignOpenInExtension() {
   const params = new URLSearchParams(window.location.search);
-  return params.has('design') && params.get('mode') === KANVAS_MODE.DESIGN;
+  return params.has('design') && params.get('mode') === EXTENSION_MODE.DESIGN;
 }
 
-export const isKanvasEnabled = (capabilitiesRegistry) => {
-  const navigatorExtension = _.get(capabilitiesRegistry, 'extensions.navigator') || [];
+export const isExtensionEnabled = (providerCapabilities) => {
+  const navigatorExtension = _.get(providerCapabilities, 'extensions.navigator') || [];
   return navigatorExtension.some((ext) => ext.title === 'Kanvas');
 };
 
-export const isOperatorEnabled = isKanvasEnabled;
-export const isKanvasDesignerEnabled = isKanvasEnabled;
+export const isOperatorEnabled = isExtensionEnabled;
+export const isDesignerEnabled = isExtensionEnabled;
 
-export const useIsKanvasEnabled = () => {
-  const { capabilitiesRegistry } = useSelector((state) => state.ui);
+export const useIsExtensionEnabled = () => {
+  const { providerCapabilities } = useSelector((state) => state.ui);
 
-  return isKanvasEnabled(capabilitiesRegistry);
+  return isExtensionEnabled(providerCapabilities);
 };
 
-export const useIsOperatorEnabled = useIsKanvasEnabled;
-export const useIsKanvasDesignerEnabled = useIsKanvasEnabled;
+export const useisExtensionEnabled = useIsExtensionEnabled;
+export const useIsOperatorEnabled = useIsExtensionEnabled;
+export const useIsDesignerEnabled = useIsExtensionEnabled;
 
 export const openViewScopedToDesignInOperator = (designName, designId, router) => {
   if (isExtensionOpen()) {
     mesheryEventBus.publish({
-      type: 'OPEN_VIEW_SCOPED_TO_DESIGN',
+      type: MESHERY_EXTENSION_EVENT.OpenViewScopedToDesign,
       data: {
-        design_id: designId,
-        design_name: designName,
+        designId,
+        designName,
       },
     });
     return;
@@ -517,7 +554,7 @@ export const openViewScopedToDesignInOperator = (designName, designId, router) =
 
 export const mergeDesignWithCurrent = (designId, designName) => {
   mesheryEventBus.publish({
-    type: 'MERGE_DESIGN',
+    type: MESHERY_EXTENSION_EVENT.MergeDesign,
     data: {
       id: designId,
       name: designName,
@@ -526,13 +563,13 @@ export const mergeDesignWithCurrent = (designId, designName) => {
   return;
 };
 
-export const openDesignInKanvas = (designId, designName, router) => {
+export const openDesignInExtension = (designId, designName, router) => {
   if (isExtensionOpen()) {
     mesheryEventBus.publish({
-      type: 'OPEN_DESIGN_IN_KANVAS',
+      type: MESHERY_EXTENSION_EVENT.OpenDesignInExtension,
       data: {
-        design_id: designId,
-        design_name: designName,
+        designId,
+        designName,
       },
     });
     return;
@@ -541,14 +578,13 @@ export const openDesignInKanvas = (designId, designName, router) => {
   router.push(`/extension/meshmap?mode=design&type=design&id=${designId}`);
 };
 
-export const openViewInKanvas = (viewId, viewName, router) => {
-  console.log('openViewInKanvas', viewId, viewName, router);
+export const openViewInExtension = (viewId, viewName, router) => {
   if (isExtensionOpen()) {
     mesheryEventBus.publish({
-      type: 'OPEN_VIEW_IN_KANVAS',
+      type: MESHERY_EXTENSION_EVENT.OpenViewInExtension,
       data: {
-        view_id: viewId,
-        view_name: viewName,
+        viewId,
+        viewName,
       },
     });
     return;

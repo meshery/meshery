@@ -1,20 +1,48 @@
 package policies
 
 import (
-	"github.com/meshery/schemas/models/v1beta2/relationship"
 	"github.com/meshery/schemas/models/v1beta1/component"
+	"github.com/meshery/schemas/models/v1beta2/relationship"
 )
 
 // isRelationshipFeasible checks if a selector matches a component (kind + model name).
 func isRelationshipFeasible(sel relationship.SelectorItem, comp *component.ComponentDefinition) bool {
+	if comp == nil {
+		return false
+	}
 	selKind := selectorItemKind(sel)
-	if !matchName(comp.Component.Kind, selKind) {
+	if !matchSelectorKind(comp.Component.Kind, selKind) {
 		return false
 	}
 	if sel.Model != nil {
 		sModelName := sel.Model.Name
-		cModelName := comp.ModelReference.Name
+		cModelName := componentModelName(comp)
 		if sModelName != "" && !matchName(cModelName, sModelName) {
+			return false
+		}
+	}
+	return true
+}
+
+// matchSelectorKind matches a component kind against a selector kind.
+// Plain kinds must match exactly so "Issuer" does not match "ClusterIssuer".
+// Wildcards and regex selectors keep the existing matchName behavior.
+func matchSelectorKind(kind, pattern string) bool {
+	if pattern == "" || pattern == "*" || kind == pattern {
+		return true
+	}
+	if isPlainKindPattern(pattern) {
+		return false
+	}
+	return matchName(kind, pattern)
+}
+
+func isPlainKindPattern(pattern string) bool {
+	if pattern == "" {
+		return true
+	}
+	for _, r := range pattern {
+		if (r < 'A' || r > 'Z') && (r < 'a' || r > 'z') && (r < '0' || r > '9') && r != '-' && r != '_' {
 			return false
 		}
 	}
@@ -60,10 +88,8 @@ func feasibleRelationshipSelectorBetween(fromComp, toComp *component.ComponentDe
 		ss := &(*rel.Selectors)[i]
 
 		// Check deny selectors first.
-		if ss.Deny != nil {
-			if isSelectorFeasibleBetween(toComp, fromComp, ss.Deny.To, ss.Deny.From) {
-				continue
-			}
+		if ss.Deny != nil && isRelationshipDenied(fromComp, toComp, ss.Deny) {
+			continue
 		}
 
 		if isSelectorFeasibleBetween(toComp, fromComp, ss.Allow.To, ss.Allow.From) {
@@ -112,6 +138,9 @@ func anySelectorMatches(comp *component.ComponentDefinition, sel relationship.Se
 }
 
 func selectorAndComponentKindMatches(sel relationship.SelectorItem, comp *component.ComponentDefinition) bool {
+	if comp == nil {
+		return false
+	}
 	return matchName(comp.Component.Kind, selectorItemKind(sel))
 }
 
@@ -120,11 +149,42 @@ func selectorAndComponentModelMatches(sel relationship.SelectorItem, comp *compo
 		return true
 	}
 	sName := sel.Model.Name
-	cName := comp.ModelReference.Name
-	if sName != "*" && sName != cName {
+	cName := componentModelName(comp)
+	if sName != "" && sName != "*" && sName != cName {
 		if !matchName(cName, sName) {
 			return false
 		}
 	}
+	sRegKind := sel.Model.Registrant.Kind
+	cRegKind := componentRegistrantKind(comp)
+	if sRegKind != "" && sRegKind != "*" && sRegKind != cRegKind {
+		return false
+	}
 	return true
+}
+
+func componentModelName(comp *component.ComponentDefinition) string {
+	if comp == nil {
+		return ""
+	}
+	if comp.ModelReference.Name != "" {
+		return comp.ModelReference.Name
+	}
+	if comp.Model != nil {
+		return comp.Model.Name
+	}
+	return ""
+}
+
+func componentRegistrantKind(comp *component.ComponentDefinition) string {
+	if comp == nil {
+		return ""
+	}
+	if comp.ModelReference.Registrant.Kind != "" {
+		return comp.ModelReference.Registrant.Kind
+	}
+	if comp.Model != nil {
+		return comp.Model.Registrant.Kind
+	}
+	return ""
 }

@@ -11,9 +11,11 @@ import (
 
 func (h *Handler) HandleResourceSchemas(rw http.ResponseWriter, r *http.Request) {
 	rscName := mux.Vars(r)["resourceName"]
+	// Schemas are embedded in meshkit and looked up by a fixed name, so an
+	// error here means the requested resource has no schema.
 	rjsfSchema, uiSchema, err := schemas.ServeJSonFile(rscName)
 	if err != nil {
-		http.Error(rw, err.Error(), http.StatusInternalServerError)
+		writeMeshkitError(rw, ErrServeSchema(err), http.StatusNotFound)
 		return
 	}
 
@@ -21,7 +23,7 @@ func (h *Handler) HandleResourceSchemas(rw http.ResponseWriter, r *http.Request)
 	var uiSchemaJSON map[string]interface{}
 
 	if err := json.Unmarshal(rjsfSchema, &rjsfSchemaJSON); err != nil {
-		http.Error(rw, models.ErrUnmarshal(err, "RJSF schema").Error(), http.StatusInternalServerError)
+		writeMeshkitError(rw, models.ErrUnmarshal(err, "RJSF schema"), http.StatusInternalServerError)
 		return
 	}
 
@@ -37,13 +39,14 @@ func (h *Handler) HandleResourceSchemas(rw http.ResponseWriter, r *http.Request)
 
 	mergedJSON, err := json.Marshal(mergedData)
 	if err != nil {
-		http.Error(rw, "Error marshalling json", http.StatusInternalServerError)
+		writeMeshkitError(rw, models.ErrMarshal(err, "merged RJSF + UI schema response"), http.StatusInternalServerError)
 		return
 	}
 
 	rw.Header().Set("Content-Type", "application/json")
-	if _, writeErr := rw.Write(mergedJSON); writeErr != nil {
-		http.Error(rw, "Error writing response", http.StatusInternalServerError)
-		return
+	// The status line is already sent once Write is called, so a write
+	// error can only be logged.
+	if _, writeErr := rw.Write(mergedJSON); writeErr != nil && h.log != nil {
+		h.log.Error(ErrWriteResponse(writeErr))
 	}
 }

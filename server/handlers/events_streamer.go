@@ -3,10 +3,10 @@ package handlers
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
-	"strings"
 	"sync"
 	"time"
 
@@ -14,16 +14,33 @@ import (
 	"github.com/gorilla/mux"
 	"github.com/meshery/meshery/server/meshes"
 	"github.com/meshery/meshery/server/models"
-	"github.com/meshery/meshkit/errors"
+	"github.com/meshery/meshery/server/models/httputil"
 	"github.com/meshery/meshkit/logger"
 	"github.com/meshery/meshkit/models/events"
 	_events "github.com/meshery/meshkit/utils/events"
 	"github.com/meshery/schemas/models/core"
+	eventv1beta3 "github.com/meshery/schemas/models/v1beta3/event"
 )
 
-var (
-	flusherMap map[string]http.Flusher
-)
+// subscribeFunc registers ch to receive events published on eb. Pulled out
+// behind a type so tests can inject a hook (e.g. a readiness signal) without
+// rewriting a package-level var, which would race under t.Parallel().
+type subscribeFunc func(eb *_events.EventStreamer, ch chan interface{})
+
+func defaultSubscribeToEventStream(eb *_events.EventStreamer, ch chan interface{}) {
+	eb.Subscribe(ch)
+}
+
+// eventStreamDrainTimeout bounds how long listenForCoreEvents keeps draining
+// its subscriber channel after Unsubscribe. meshkit's EventStreamer.Publish
+// snapshots the subscriber list under a mutex and then fans out sends in
+// fresh goroutines; if any of those goroutines won the scheduler race before
+// Unsubscribe ran, they will still try to send into our now-unused channel
+// and block forever without a reader. Draining on exit absorbs that in-flight
+// traffic; the timeout keeps the handler from waiting on an idle publisher.
+const eventStreamDrainTimeout = 100 * time.Millisecond
+
+const maxEventPayloadSize = 4 << 20 // 4 MiB
 
 type eventStatusPayload struct {
 	Status    string       `json:"status"`
@@ -35,12 +52,23 @@ type statusIDs struct {
 }
 
 func (h *Handler) GetAllEvents(w http.ResponseWriter, req *http.Request, prefObj *models.Preference, user *models.User, provider models.Provider) {
+	if h == nil {
+		writeJSONError(w, "handler not initialized", http.StatusInternalServerError)
+		return
+	}
+	if user == nil {
+		writeJSONError(w, "user unauthorized", http.StatusUnauthorized)
+		return
+	}
+	if !h.requireProvider(w, provider) {
+		return
+	}
 	userID := user.ID
 	page, offset, limit,
 		search, order, sortOnCol, status := getPaginationParams(req)
 	// eventCategory :=
 	filter, err := getEventFilter(req)
-	if err != nil {
+	if err != nil && h.log != nil {
 		h.log.Warn(err)
 	}
 	filter.Limit = limit
@@ -53,11 +81,22 @@ func (h *Handler) GetAllEvents(w http.ResponseWriter, req *http.Request, prefObj
 	ctx := req.Context()
 	token, _ := ctx.Value(models.TokenCtxKey).(string)
 
-	e, err := provider.GetEvents(token, filter, page, userID, *h.SystemID)
+	var sysID core.Uuid
+	if h.SystemID != nil {
+		sysID = *h.SystemID
+	}
+
+	e, err := provider.GetEvents(token, filter, page, userID, sysID)
 
 	if err != nil || e == nil {
-		h.log.Error(ErrGetEvents(err))
-		http.Error(w, ErrGetEvents(err).Error(), http.StatusInternalServerError)
+		if err == nil {
+			err = fmt.Errorf("provider returned no events")
+		}
+		_err := ErrGetEvents(err)
+		if h.log != nil {
+			h.log.Error(_err)
+		}
+		writeMeshkitError(w, _err, http.StatusInternalServerError)
 		return
 	}
 
@@ -65,8 +104,13 @@ func (h *Handler) GetAllEvents(w http.ResponseWriter, req *http.Request, prefObj
 	err = json.NewEncoder(w).Encode(e)
 
 	if err != nil {
-		h.log.Error(models.ErrMarshal(err, "events response"))
-		http.Error(w, models.ErrMarshal(err, "events response").Error(), http.StatusInternalServerError)
+		// Response body has already started streaming via json.Encoder —
+		// Content-Type: application/json is committed and a partial JSON
+		// envelope is on the wire. A fresh error response would corrupt
+		// it, so log only.
+		if h.log != nil {
+			h.log.Error(models.ErrMarshal(err, "events response"))
+		}
 		return
 	}
 
@@ -92,28 +136,66 @@ func (h *Handler) GetAllEvents(w http.ResponseWriter, req *http.Request, prefObj
 }
 
 func (h *Handler) GetEventTypes(w http.ResponseWriter, req *http.Request, prefObj *models.Preference, user *models.User, provider models.Provider) {
+	if user == nil {
+		writeJSONError(w, "user unauthorized", http.StatusUnauthorized)
+		return
+	}
+	if !h.requireProvider(w, provider) {
+		return
+	}
 	userID := user.ID
 	token, _ := req.Context().Value(models.TokenCtxKey).(string)
-	eventTypes, err := provider.GetEventTypes(token, userID, *h.SystemID)
+
+	var sysID core.Uuid
+	if h.SystemID != nil {
+		sysID = *h.SystemID
+	}
+
+	eventTypes, err := provider.GetEventTypes(token, userID, sysID)
 
 	if err != nil {
-		msg := "error retrieving event categories and actions"
-		h.log.Error(fmt.Errorf("%s: %w", msg, err))
-		http.Error(w, msg, http.StatusInternalServerError)
+		retrieveErr := ErrRetrieveEventTypes(err)
+		h.log.Error(retrieveErr)
+		writeMeshkitError(w, retrieveErr, http.StatusInternalServerError)
 		return
 	}
 
 	w.Header().Set("Content-Type", "application/json")
 	err = json.NewEncoder(w).Encode(eventTypes)
 	if err != nil {
+		// Response body has already started streaming via json.Encoder —
+		// Content-Type: application/json is committed and a partial JSON
+		// envelope is on the wire. A fresh error response would corrupt
+		// it, so log only.
 		h.log.Error(models.ErrMarshal(err, "event types response"))
-		http.Error(w, models.ErrMarshal(err, "event types response").Error(), http.StatusInternalServerError)
 		return
 	}
 }
 
+// supportedEventStatuses are the statuses understood by the read/unread
+// filters and counters. Storing any other value hides the event from both.
+var supportedEventStatuses = map[string]struct{}{
+	"read":   {},
+	"unread": {},
+}
+
+func isSupportedEventStatus(status string) bool {
+	_, ok := supportedEventStatuses[status]
+	return ok
+}
+
 func (h *Handler) UpdateEventStatus(w http.ResponseWriter, req *http.Request, prefObj *models.Preference, user *models.User, provider models.Provider) {
-	eventID := uuid.FromStringOrNil(mux.Vars(req)["id"])
+	if !h.requireProvider(w, provider) {
+		return
+	}
+	eventIDParam := mux.Vars(req)["id"]
+	eventID, err := uuid.FromString(eventIDParam)
+	if err != nil || eventID == uuid.Nil {
+		idErr := ErrInvalidEventID(eventIDParam)
+		h.log.Error(idErr)
+		writeMeshkitError(w, idErr, http.StatusBadRequest)
+		return
+	}
 	token, _ := req.Context().Value(models.TokenCtxKey).(string)
 
 	defer func() {
@@ -121,31 +203,48 @@ func (h *Handler) UpdateEventStatus(w http.ResponseWriter, req *http.Request, pr
 	}()
 
 	var reqBody map[string]interface{}
-	body, err := io.ReadAll(req.Body)
+	body, statusCode, err := readBoundedBody(w, req, maxEventPayloadSize)
 	if err != nil {
-		h.log.Error(ErrRequestBody(err))
-		http.Error(w, ErrRequestBody(err).Error(), http.StatusInternalServerError)
+		requestBodyErr := ErrRequestBody(err)
+		h.log.Error(requestBodyErr)
+		writeMeshkitError(w, requestBodyErr, statusCode)
 		return
 	}
 
-	_ = json.Unmarshal(body, &reqBody)
+	if err = json.Unmarshal(body, &reqBody); err != nil {
+		_err := models.ErrUnmarshal(err, "event request body")
+		h.log.Error(_err)
+		writeMeshkitError(w, _err, http.StatusBadRequest)
+		return
+	}
 	status, ok := reqBody["status"].(string)
-	if !ok {
-		h.log.Error(ErrUpdateEvent(fmt.Errorf("unable to parse provided event status %s", status), eventID.String()))
-		http.Error(w, ErrUpdateEvent(fmt.Errorf("unable to parse provided event status %s", status), eventID.String()).Error(), http.StatusInternalServerError)
+	if !ok || status == "" {
+		// Missing/non-string status field is a client-side payload issue.
+		statusErr := ErrUpdateEvent(fmt.Errorf("unable to parse provided event status %s", status), eventID.String())
+		h.log.Error(statusErr)
+		writeMeshkitError(w, statusErr, http.StatusBadRequest)
+		return
+	}
+	if !isSupportedEventStatus(status) {
+		statusErr := ErrUnsupportedEventStatus(fmt.Errorf("unsupported event status %q", status), status)
+		h.log.Error(statusErr)
+		writeMeshkitError(w, statusErr, http.StatusBadRequest)
 		return
 	}
 	err = provider.UpdateEventStatus(token, eventID, status)
 	if err != nil {
-		_err := ErrUpdateEvent(err, eventID.String())
+		_err := httputil.PreserveProviderResponseMetadata(ErrUpdateEvent(err, eventID.String()), err)
 		h.log.Error(_err)
-		http.Error(w, _err.Error(), http.StatusInternalServerError)
+		writeMeshkitError(w, _err, providerStatusOrInternal(err))
 		return
 	}
 
 }
 
 func (h *Handler) BulkUpdateEventStatus(w http.ResponseWriter, req *http.Request, prefObj *models.Preference, user *models.User, provider models.Provider) {
+	if !h.requireProvider(w, provider) {
+		return
+	}
 
 	defer func() {
 		_ = req.Body.Close()
@@ -153,57 +252,131 @@ func (h *Handler) BulkUpdateEventStatus(w http.ResponseWriter, req *http.Request
 
 	token, _ := req.Context().Value(models.TokenCtxKey).(string)
 	var reqBody eventStatusPayload
-	body, err := io.ReadAll(req.Body)
+	body, statusCode, err := readBoundedBody(w, req, maxEventPayloadSize)
 	if err != nil {
-		h.log.Error(ErrRequestBody(err))
-		http.Error(w, ErrRequestBody(err).Error(), http.StatusInternalServerError)
+		requestBodyErr := ErrRequestBody(err)
+		h.log.Error(requestBodyErr)
+		writeMeshkitError(w, requestBodyErr, statusCode)
 		return
 	}
 
-	_ = json.Unmarshal(body, &reqBody)
+	if err = json.Unmarshal(body, &reqBody); err != nil {
+		_err := models.ErrUnmarshal(err, "bulk update event status")
+		h.log.Error(_err)
+		writeMeshkitError(w, _err, http.StatusBadRequest)
+		return
+	}
+	if len(reqBody.StatusIDs) == 0 || reqBody.Status == "" {
+		_err := models.ErrInvalidEventData()
+		h.log.Error(_err)
+		writeMeshkitError(w, _err, http.StatusBadRequest)
+		return
+	}
+	if !isSupportedEventStatus(reqBody.Status) {
+		statusErr := ErrUnsupportedEventStatus(fmt.Errorf("unsupported event status %q", reqBody.Status), reqBody.Status)
+		h.log.Error(statusErr)
+		writeMeshkitError(w, statusErr, http.StatusBadRequest)
+		return
+	}
 	err = provider.BulkUpdateEventStatus(token, reqBody.StatusIDs, reqBody.Status)
 	if err != nil {
 		_err := ErrBulkUpdateEvent(err)
 		h.log.Error(_err)
-		http.Error(w, _err.Error(), http.StatusInternalServerError)
+		writeMeshkitError(w, _err, http.StatusInternalServerError)
 		return
 	}
 
 }
 
+func (h *Handler) MarkAllEventsRead(w http.ResponseWriter, req *http.Request, prefObj *models.Preference, user *models.User, provider models.Provider) {
+	if !h.requireProvider(w, provider) {
+		return
+	}
+	if user == nil {
+		markAllErr := ErrMarkAllRead(fmt.Errorf("authenticated user not initialized"))
+		h.log.Error(markAllErr)
+		writeMeshkitError(w, markAllErr, http.StatusInternalServerError)
+		return
+	}
+
+	token, _ := req.Context().Value(models.TokenCtxKey).(string)
+	if err := provider.MarkAllEventsRead(req.Context(), token, user.ID); err != nil {
+		status := providerStatusOrInternal(err)
+		markAllErr := httputil.PreserveProviderResponseMetadata(ErrMarkAllRead(err), err)
+		h.log.Error(markAllErr)
+		writeMeshkitError(w, markAllErr, status)
+		return
+	}
+
+	w.Header().Set("Content-Type", "application/json")
+	if err := json.NewEncoder(w).Encode(eventv1beta3.MarkAllEventsReadResponse{
+		Message: "All user-owned events marked as read",
+	}); err != nil {
+		// The response has already started streaming, so a fresh error response
+		// would corrupt the JSON body. Log the encoding failure only.
+		h.log.Error(models.ErrMarshal(err, "mark all events read response"))
+	}
+}
+
 func (h *Handler) BulkDeleteEvent(w http.ResponseWriter, req *http.Request, prefObj *models.Preference, user *models.User, provider models.Provider) {
+	if !h.requireProvider(w, provider) {
+		return
+	}
+
 	defer func() {
 		_ = req.Body.Close()
 	}()
 
 	token, _ := req.Context().Value(models.TokenCtxKey).(string)
 	var reqBody statusIDs
-	body, err := io.ReadAll(req.Body)
+	body, statusCode, err := readBoundedBody(w, req, maxEventPayloadSize)
 	if err != nil {
-		h.log.Error(ErrRequestBody(err))
-		http.Error(w, ErrRequestBody(err).Error(), http.StatusInternalServerError)
+		requestBodyErr := ErrRequestBody(err)
+		h.log.Error(requestBodyErr)
+		writeMeshkitError(w, requestBodyErr, statusCode)
 		return
 	}
 
-	_ = json.Unmarshal(body, &reqBody)
+	if err = json.Unmarshal(body, &reqBody); err != nil {
+		_err := models.ErrUnmarshal(err, "bulk delete event")
+		h.log.Error(_err)
+		writeMeshkitError(w, _err, http.StatusBadRequest)
+		return
+	}
+	if len(reqBody.IDs) == 0 {
+		_err := models.ErrInvalidEventData()
+		h.log.Error(_err)
+		writeMeshkitError(w, _err, http.StatusBadRequest)
+		return
+	}
 	err = provider.BulkDeleteEvent(token, reqBody.IDs)
 	if err != nil {
 		_err := ErrBulkDeleteEvent(err)
 		h.log.Error(_err)
-		http.Error(w, _err.Error(), http.StatusInternalServerError)
+		writeMeshkitError(w, _err, http.StatusInternalServerError)
 		return
 	}
 }
 
 func (h *Handler) DeleteEvent(w http.ResponseWriter, req *http.Request, prefObj *models.Preference, user *models.User, provider models.Provider) {
-	eventID := uuid.FromStringOrNil(mux.Vars(req)["id"])
+	if !h.requireProvider(w, provider) {
+		return
+	}
+	eventIDParam := mux.Vars(req)["id"]
+	eventID, err := uuid.FromString(eventIDParam)
+	if err != nil || eventID == uuid.Nil {
+		idErr := ErrInvalidEventID(eventIDParam)
+		h.log.Error(idErr)
+		writeMeshkitError(w, idErr, http.StatusBadRequest)
+		return
+	}
 	token, _ := req.Context().Value(models.TokenCtxKey).(string)
-	err := provider.DeleteEvent(token, eventID)
+	err = provider.DeleteEvent(token, eventID)
 
 	if err != nil {
 		_err := ErrDeleteEvent(err, eventID.String())
 		h.log.Error(_err)
-		http.Error(w, _err.Error(), http.StatusInternalServerError)
+		writeMeshkitError(w, _err, http.StatusInternalServerError)
 		return
 	}
 }
@@ -213,7 +386,13 @@ func getEventFilter(req *http.Request) (*events.EventsFilter, error) {
 	category := urlValues.Get("category")
 	action := urlValues.Get("action")
 	severity := urlValues.Get("severity")
-	acted_upon := urlValues.Get("acted_upon")
+	// Canonical camelCase URL param matches meshkit EventsFilter JSON tag
+	// (`actedUpon`); fall back to legacy snake_case for back-compat with any
+	// older clients that have not been bumped yet.
+	actedUpon := urlValues.Get("actedUpon")
+	if actedUpon == "" {
+		actedUpon = urlValues.Get("acted_upon")
+	}
 
 	eventFilter := &events.EventsFilter{}
 	if category != "" {
@@ -237,8 +416,8 @@ func getEventFilter(req *http.Request) (*events.EventsFilter, error) {
 		}
 	}
 
-	if acted_upon != "" {
-		err := json.Unmarshal([]byte(acted_upon), &eventFilter.ActedUpon)
+	if actedUpon != "" {
+		err := json.Unmarshal([]byte(actedUpon), &eventFilter.ActedUpon)
 		if err != nil {
 			return eventFilter, models.ErrUnmarshal(err, "event acted upon filter")
 		}
@@ -254,21 +433,15 @@ func (h *Handler) EventStreamHandler(w http.ResponseWriter, req *http.Request, p
 	// 	return
 	// }
 
-	client := "ui"
-	if req.URL.Query().Get("client") != "" {
-		client = req.URL.Query().Get("client")
-	}
-
-	if flusherMap == nil {
-		flusherMap = make(map[string]http.Flusher, 0)
-	}
-
 	flusher, ok := w.(http.Flusher)
-	flusherMap[client] = flusher
 
 	if !ok {
+		// This precondition fires BEFORE the SSE Content-Type headers are
+		// committed (set 3 lines below). The response is therefore a regular
+		// JSON error envelope, not a text/event-stream chunk — emit it via
+		// writeMeshkitError so RTK Query can parse it like any other error.
 		h.log.Error(ErrEventStreamingNotSupported)
-		http.Error(w, "Event streaming is not supported at the moment.", http.StatusInternalServerError)
+		writeMeshkitError(w, ErrEventStreamingNotSupported, http.StatusInternalServerError)
 		return
 	}
 
@@ -276,8 +449,19 @@ func (h *Handler) EventStreamHandler(w http.ResponseWriter, req *http.Request, p
 	w.Header().Set("Cache-Control", "no-cache")
 	w.Header().Set("Connection", "keep-alive")
 	w.Header().Set("Access-Control-Allow-Origin", "*")
+	// Send the headers now: a client doesn't see the response until they
+	// arrive, and no event may come for a long time.
+	responseController := http.NewResponseController(w)
+	_ = responseController.SetWriteDeadline(time.Now().Add(eventStreamWriteTimeout))
+	w.WriteHeader(http.StatusOK)
+	if err := flushEventStream(responseController, flusher); err != nil {
+		h.log.Error(fmt.Errorf("failed to flush event stream headers: %w", err))
+		return
+	}
 
-	notify := req.Context()
+	streamCtx, cancelStream := context.WithCancel(req.Context())
+	defer cancelStream()
+	notify := streamCtx
 
 	var err error
 
@@ -292,25 +476,28 @@ func (h *Handler) EventStreamHandler(w http.ResponseWriter, req *http.Request, p
 		for mClient := range newAdaptersChan {
 			h.log.Debug("received a new mesh client, listening for events")
 			go func(mClient *meshes.MeshClient) {
-				listenForAdapterEvents(req.Context(), mClient, respChan, h.log, p, h.config.EventBroadcaster, *h.SystemID, user.ID.String())
+				listenForAdapterEvents(streamCtx, mClient, respChan, h.log, p, h.config.EventBroadcaster, *h.SystemID, user.ID.String(), h.adapterOperations)
 				_ = mClient.Close()
 			}(mClient)
 		}
 
 		h.log.Debug("new adapters channel closed")
 	}()
-	go listenForCoreEvents(req.Context(), h.EventsBuffer, respChan, h.log, p)
-	go func(flusher http.Flusher) {
-		for data := range respChan {
-			h.log.Debug("received new data on response channel")
-			_, _ = fmt.Fprintf(w, "data: %s\n\n", data)
-			if flusher != nil {
-				flusher.Flush()
-				h.log.Debug("Flushed the messages on the wire...")
-			}
-		}
-		h.log.Debug("response channel closed")
-	}(flusherMap[client])
+	go listenForCoreEvents(streamCtx, h.EventsBuffer, respChan, h.log, p, defaultSubscribeToEventStream)
+	writerDone := make(chan struct{})
+	go func() {
+		defer close(writerDone)
+		writeEventStream(streamCtx, w, respChan, h.log, flusher, cancelStream)
+	}()
+
+	defer func() {
+		// Wait for writeEventStream to exit before returning so net/http
+		// cannot recycle w while a write or Flush is still in flight.
+		cancelStream()
+		<-writerDone
+		closeAdapterConnections(localMeshAdaptersLock, localMeshAdapters)
+		h.log.Debug("events handler closed")
+	}()
 
 STOP:
 	for {
@@ -334,13 +521,13 @@ STOP:
 				for _, ma := range meshAdapters {
 					mClient, ok := localMeshAdapters[ma.Location]
 					if !ok {
-						mClient, err = meshes.CreateClient(req.Context(), ma.Location)
+						mClient, err = meshes.CreateClient(streamCtx, ma.Location)
 						if err == nil {
 							localMeshAdapters[ma.Location] = mClient
 						}
 					}
 					if mClient != nil {
-						_, err = mClient.MClient.MeshName(req.Context(), &meshes.MeshNameRequest{})
+						_, err = mClient.MClient.MeshName(streamCtx, &meshes.MeshNameRequest{})
 						if err != nil {
 							_ = mClient.Close()
 							delete(localMeshAdapters, ma.Location)
@@ -354,17 +541,113 @@ STOP:
 				localMeshAdaptersLock.Unlock()
 			}
 		}
-		time.Sleep(5 * time.Second)
+
+		// Yield to the scheduler without going unresponsive to client
+		// disconnection: a bare time.Sleep would leave the handler pinned
+		// for up to 5 seconds after the stream context is cancelled.
+		select {
+		case <-notify.Done():
+		case <-time.After(5 * time.Second):
+		}
 	}
-	close(respChan)
-	defer h.log.Debug("events handler closed")
 }
-func listenForCoreEvents(ctx context.Context, eb *_events.EventStreamer, resp chan []byte, log logger.Handler, _ models.Provider) {
+
+func writeEventStream(ctx context.Context, w http.ResponseWriter, respChan <-chan []byte, log logger.Handler, flusher http.Flusher, cancel context.CancelFunc) {
+	if cancel != nil {
+		defer cancel()
+	}
+	// responseController bounds each frame write with a deadline so a client
+	// that stops reading cannot wedge this goroutine on the write.
+	// SetWriteDeadline reports ErrNotSupported for writers that don't
+	// implement it; there writes stay unbounded, as before.
+	responseController := http.NewResponseController(w)
+	for {
+		if ctx.Err() != nil {
+			log.Debug("client disconnected, stopping flusher loop")
+			return
+		}
+		select {
+		case data, ok := <-respChan:
+			if !ok {
+				log.Debug("response channel closed")
+				return
+			}
+			if ctx.Err() != nil {
+				log.Debug("client disconnected, stopping flusher loop")
+				return
+			}
+
+			log.Debug("received new data on response channel")
+			_ = responseController.SetWriteDeadline(time.Now().Add(eventStreamWriteTimeout))
+			if _, err := fmt.Fprintf(w, "data: %s\n\n", data); err != nil {
+				// A write failure here almost always means the client
+				// disconnected (broken pipe) or stalled past the write
+				// deadline — stop the loop so we don't spin publishing into
+				// a dead socket.
+				log.Error(fmt.Errorf("failed to write event stream: %w", err))
+				return
+			}
+			if err := flushEventStream(responseController, flusher); err != nil {
+				log.Error(fmt.Errorf("failed to flush event stream: %w", err))
+				return
+			}
+			log.Debug("Flushed the messages on the wire...")
+		case <-ctx.Done():
+			log.Debug("client disconnected, stopping flusher loop")
+			return
+		}
+	}
+}
+
+func flushEventStream(rc *http.ResponseController, flusher http.Flusher) error {
+	if err := rc.Flush(); err != nil {
+		if errors.Is(err, http.ErrNotSupported) {
+			if flusher != nil {
+				flusher.Flush()
+			}
+			return nil
+		}
+		return err
+	}
+	return nil
+}
+
+func sendStreamEvent(ctx context.Context, respChan chan<- []byte, data []byte) bool {
+	select {
+	case respChan <- data:
+		return true
+	case <-ctx.Done():
+		return false
+	}
+}
+
+func listenForCoreEvents(ctx context.Context, eb *_events.EventStreamer, resp chan []byte, log logger.Handler, _ models.Provider, subscribe subscribeFunc) {
+	// Subscribe synchronously so the subscription is registered before any
+	// events can be published to datach — running Subscribe in a goroutine
+	// left a window in which early Publish calls could be dropped.
 	datach := make(chan interface{}, 10)
-	go eb.Subscribe(datach)
+	subscribe(eb, datach)
+	defer func() {
+		eb.Unsubscribe(datach)
+		// Drain any sender goroutines already past Publish's snapshot of
+		// the subscriber list. Bounded by drainTimeout so we never block
+		// the handler's return if the publisher is idle.
+		drainTimer := time.NewTimer(eventStreamDrainTimeout)
+		defer drainTimer.Stop()
+		for {
+			select {
+			case <-datach:
+			case <-drainTimer.C:
+				return
+			}
+		}
+	}()
 	for {
 		select {
-		case datap := <-datach:
+		case datap, ok := <-datach:
+			if !ok {
+				return
+			}
 			event, ok := datap.(*meshes.EventsResponse)
 			if !ok {
 				continue
@@ -374,14 +657,16 @@ func listenForCoreEvents(ctx context.Context, eb *_events.EventStreamer, resp ch
 				log.Error(models.ErrMarshal(err, "event"))
 				continue
 			}
-			resp <- data
+			if !sendStreamEvent(ctx, resp, data) {
+				return
+			}
 
 		case <-ctx.Done():
 			return
 		}
 	}
 }
-func listenForAdapterEvents(ctx context.Context, mClient *meshes.MeshClient, respChan chan []byte, log logger.Handler, p models.Provider, ec *models.Broadcast, systemID core.Uuid, userID string) {
+func listenForAdapterEvents(ctx context.Context, mClient *meshes.MeshClient, respChan chan []byte, log logger.Handler, p models.Provider, ec *models.Broadcast, systemID core.Uuid, userID string, owners *adapterOperationOwners) {
 	log.Debug("Received a stream client...")
 	token, _ := ctx.Value(models.TokenCtxKey).(string)
 	userUUID := uuid.FromStringOrNil(userID)
@@ -405,31 +690,23 @@ func listenForAdapterEvents(ctx context.Context, mClient *meshes.MeshClient, res
 			return
 		}
 		// log.Debugf("received an event: %+#v", event)
+		if !forwardAdapterEvent(owners, event, userID) {
+			continue
+		}
 		log.Debug("Received an event.")
-		eventType := event.EventType.String()
-		eventBuilder := events.NewEvent().FromSystem(uuid.FromStringOrNil(event.Component)).
-			WithSeverity(events.Informational).WithDescription(event.Summary).WithCategory(event.ComponentName).WithAction("deploy").FromUser(userUUID)
-		if strings.Contains(event.Summary, "removed") {
-			eventBuilder.WithAction("undeploy")
+		// The results of operations are saved by listenForAdapterResults.
+		if event.GetOperationId() == "" {
+			persistAndPublishEvent(log, p, token, ec, userUUID, buildAdapterEvent(event, userUUID))
 		}
-
-		if eventType == "ERROR" {
-			err := errors.New(event.ErrorCode, errors.Alert, []string{event.Summary}, []string{event.Details}, []string{event.ProbableCause}, []string{event.SuggestedRemediation})
-			eventBuilder.WithMetadata(map[string]interface{}{
-				"error": err,
-			})
-		}
-
-		_event := eventBuilder.Build()
-		_ = p.PersistEvent(*_event, token)
-		ec.Publish(userUUID, _event)
 
 		data, err := json.Marshal(event)
 		if err != nil {
 			log.Error(models.ErrMarshal(err, "event"))
 			return
 		}
-		respChan <- data
+		if !sendStreamEvent(ctx, respChan, data) {
+			return
+		}
 	}
 }
 
@@ -444,11 +721,18 @@ func closeAdapterConnections(localMeshAdaptersLock *sync.Mutex, localMeshAdapter
 }
 
 func (h *Handler) ClientEventHandler(w http.ResponseWriter, req *http.Request, prefObj *models.Preference, user *models.User, provider models.Provider) {
+	if user == nil {
+		writeJSONError(w, "user unauthorized", http.StatusUnauthorized)
+		return
+	}
+	if !h.requireProvider(w, provider) {
+		return
+	}
 	userID := user.ID
 	token, err := provider.GetProviderToken(req)
 	if err != nil {
 		h.log.Error(ErrRetrieveUserToken(err))
-		http.Error(w, ErrRetrieveUserToken(err).Error(), http.StatusInternalServerError)
+		writeMeshkitError(w, ErrRetrieveUserToken(err), http.StatusInternalServerError)
 		return
 	}
 
@@ -457,46 +741,87 @@ func (h *Handler) ClientEventHandler(w http.ResponseWriter, req *http.Request, p
 	}()
 
 	var evt events.Event
-	body, err := io.ReadAll(req.Body)
+	body, statusCode, err := readBoundedBody(w, req, maxEventPayloadSize)
 	if err != nil {
-		h.log.Error(ErrRequestBody(err))
-		http.Error(w, ErrRequestBody(err).Error(), http.StatusInternalServerError)
+		requestBodyErr := ErrRequestBody(err)
+		h.log.Error(requestBodyErr)
+		writeMeshkitError(w, requestBodyErr, statusCode)
 		return
 	}
 
 	err = json.Unmarshal(body, &evt)
 	if err != nil {
+		// Body unmarshal failures are client-side errors (malformed JSON).
 		h.log.Error(models.ErrUnmarshal(err, "event"))
-		http.Error(w, models.ErrUnmarshal(err, "event").Error(), http.StatusInternalServerError)
+		writeMeshkitError(w, models.ErrUnmarshal(err, "event"), http.StatusBadRequest)
 		return
 	}
 
-	if evt.ActedUpon.IsNil() || evt.Action == "" || evt.Category == "" || evt.Severity == "" {
+	if evt.ActedUpon == uuid.Nil || evt.Action == "" || evt.Category == "" || evt.Severity == "" {
 		h.log.Error(models.ErrInvalidEventData())
-		http.Error(w, models.ErrInvalidEventData().Error(), http.StatusBadRequest)
+		writeMeshkitError(w, models.ErrInvalidEventData(), http.StatusBadRequest)
 		return
 	}
 
-	eventBuilder := events.NewEvent().FromUser(userID).FromSystem(*h.SystemID).
+	var sysID core.Uuid
+	if h.SystemID != nil {
+		sysID = *h.SystemID
+	}
+
+	eventBuilder := events.NewEvent().FromOwner(userID).FromSystem(sysID).
 		WithCategory(evt.Category).WithAction(evt.Action).WithSeverity(events.EventSeverity(evt.Severity)).
 		WithDescription(evt.Description).WithMetadata(evt.Metadata).ActedUpon(evt.ActedUpon)
 
 	event := eventBuilder.Build()
-	err = provider.PersistEvent(*event, token)
+	models.ApplyClientEventFields(event, evt)
+	if verr := event.Validate(); verr != nil {
+		h.log.Error(ErrInvalidClientEvent(verr))
+		writeMeshkitError(w, ErrInvalidClientEvent(verr), http.StatusBadRequest)
+		return
+	}
+	persisted, err := provider.PersistClientEvent(*event, token)
 	if err != nil {
 		h.log.Error(models.ErrPersistEvent(err))
-		http.Error(w, models.ErrPersistEvent(err).Error(), http.StatusInternalServerError)
+		writeMeshkitError(w, models.ErrPersistEvent(err), http.StatusInternalServerError)
 		return
 
 	}
-	go h.config.EventBroadcaster.Publish(userID, event)
+	if persisted.Disposition != "" {
+		w.Header().Set(models.EventDispositionHeader, string(persisted.Disposition))
+	}
+	if persisted.Event == nil {
+		// A remote provider recorded nothing new and did not return the
+		// stored event, so there is no event to broadcast or answer with.
+		w.WriteHeader(createEventStatus(persisted.Disposition))
+		return
+	}
+	if h.config != nil && h.config.EventBroadcaster != nil {
+		go h.config.EventBroadcaster.Publish(userID, persisted.Event)
+	}
 
 	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(http.StatusCreated)
-	err = json.NewEncoder(w).Encode(event)
+	w.WriteHeader(createEventStatus(persisted.Disposition))
+	err = json.NewEncoder(w).Encode(persisted.Event)
 	if err != nil {
+		// Headers + status committed and the response body has started
+		// streaming via json.Encoder, so we cannot send a fresh JSON
+		// error response here. Log only.
 		h.log.Error(models.ErrMarshal(err, "event response"))
-		http.Error(w, models.ErrMarshal(err, "event response").Error(), http.StatusInternalServerError)
 		return
+	}
+}
+
+// createEventStatus is the createEvent status for what persisting the event
+// did (docs/event-correlation-contract.md in meshery/schemas): 201 only when a
+// new event was recorded, 200 when the create recorded nothing new - an
+// occurrence counted on an open condition, its resolution, or a replay. A
+// remote provider that predates correlation reports no disposition; its create
+// recorded the event, so the answer is 201.
+func createEventStatus(disposition models.EventDisposition) int {
+	switch disposition {
+	case models.EventIncremented, models.EventResolved, models.EventReplayed:
+		return http.StatusOK
+	default:
+		return http.StatusCreated
 	}
 }

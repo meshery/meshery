@@ -8,6 +8,7 @@ import (
 // https://docs.meshery.io/project/contributing/contributing-error
 // https://github.com/meshery/meshkit/blob/master/errors/errors.go
 const (
+	ErrKubeConfigFileReferenceCode         = "meshery-server-1499"
 	ErrErrNewDynamicClientGeneratorCode    = "meshery-server-1138"
 	ErrInvalidK8SConfigCode                = "meshery-server-1139"
 	ErrClientConfigCode                    = "meshery-server-1140"
@@ -24,9 +25,7 @@ const (
 	ErrRunningTestCode                     = "meshery-server-1151"
 	ErrConvertingResultToMapCode           = "meshery-server-1152"
 	ErrGrpcSupportCode                     = "meshery-server-1153"
-	ErrStartingNighthawkServerCode         = "meshery-server-1154"
 	ErrTransformingDataCode                = "meshery-server-1155"
-	ErrRunningNighthawkServerCode          = "meshery-server-1156"
 	ErrAddAndValidateExtraHeaderCode       = "meshery-server-1157"
 	ErrInClusterConfigCode                 = "meshery-server-1158"
 	ErrNewKubeClientGeneratorCode          = "meshery-server-1159"
@@ -83,11 +82,13 @@ func ErrRetrieveNamespacesList(err error) error {
 }
 
 func ErrGetNamespaceDeployments(err error, obj string) error {
-	return errors.New(ErrGetNamespaceDeploymentsCode, errors.Alert, []string{"Unable to get deployments in the ", obj, "namespace"}, []string{err.Error()}, []string{"Kubernetes API server might not be reachable from the Meshery server", "Requested resource might not be available"}, []string{"Make sure kubernetes API server is reachable from meshery server", "Make sure you are requesting for a valid resource"})
+	e := errors.New(ErrGetNamespaceDeploymentsCode, errors.Alert, []string{"Unable to get deployments in the namespace"}, []string{err.Error()}, []string{"Kubernetes API server might not be reachable from the Meshery server", "Requested resource might not be available"}, []string{"Make sure kubernetes API server is reachable from meshery server", "Make sure you are requesting for a valid resource"})
+	e.ShortDescription = []string{"Unable to get deployments in the " + obj + " namespace"}
+	return e
 }
 
 func ErrDetectServiceWithName(err error) error {
-	return errors.New(ErrDetectServiceWithNameCode, errors.Alert, []string{"Unable to get services from the cluster with the name given in names parameter"}, []string{err.Error()}, []string{"Kubernetes API server might not be reachable from the Meshery server", "Requested resource might not reachable from Meshery server"}, []string{"Make sure kubernetes API server is reachable from meshery server", "Make sure the network connectivity is up between meshery server and the service endpoint"})
+	return errors.New(ErrDetectServiceWithNameCode, errors.Alert, []string{"Unable to get services from the cluster with the name given in names parameter"}, []string{err.Error()}, []string{"Kubernetes API server might not be reachable from the Meshery server", "Requested resource might not be reachable from Meshery server"}, []string{"Make sure kubernetes API server is reachable from meshery server", "Make sure the network connectivity is up between meshery server and the service endpoint"})
 }
 
 func ErrGeneratingLoadTest(err error) error {
@@ -110,10 +111,6 @@ func ErrTransformingData(err error) error {
 	return errors.New(ErrTransformingDataCode, errors.Alert, []string{"Error while transforming data"}, []string{err.Error()}, []string{}, []string{})
 }
 
-func ErrRunningNighthawkServer(err error) error {
-	return errors.New(ErrRunningNighthawkServerCode, errors.Alert, []string{"Error while running nighthawk server"}, []string{err.Error()}, []string{}, []string{})
-}
-
 func ErrAddAndValidateExtraHeader(err error) error {
 	return errors.New(ErrAddAndValidateExtraHeaderCode, errors.Alert, []string{"Unable to add and validate extra header"}, []string{err.Error()}, []string{}, []string{})
 }
@@ -127,15 +124,11 @@ func ErrNewKubeClientGenerator(err error) error {
 }
 
 func ErrRestConfigFromKubeConfig(err error) error {
-	return errors.New(ErrRestConfigFromKubeConfigCode, errors.Alert, []string{"Unable to create rest config from kube congif"}, []string{err.Error()}, []string{}, []string{})
+	return errors.New(ErrRestConfigFromKubeConfigCode, errors.Alert, []string{"Unable to create rest config from kube config"}, []string{err.Error()}, []string{}, []string{})
 }
 
 func ErrClientSet(err error) error {
 	return errors.New(ErrClientSetCode, errors.Alert, []string{"Unable to create client set"}, []string{err.Error()}, []string{}, []string{})
-}
-
-func ErrStartingNighthawkServer(err error) error {
-	return errors.New(ErrStartingNighthawkServerCode, errors.Alert, []string{"Unable to start the nighthawk server"}, []string{err.Error()}, []string{}, []string{})
 }
 
 func ErrNewKubeClient(err error) error {
@@ -151,11 +144,11 @@ func ErrUnDeployingAdapterInK8s(err error) error {
 }
 
 func ErrDeployingAdapterInDocker(err error) error {
-	return errors.New(ErrDeployingAdapterInDockerEnvCode, errors.Critical, []string{"Unable to deploy adapter in k8s env"}, []string{err.Error()}, []string{"Possible issues with Docker configuration, container networking, or resource availability."}, []string{"Check Docker configuration settings, ensure containers have proper networking access, and verify available resources."})
+	return errors.New(ErrDeployingAdapterInDockerEnvCode, errors.Critical, []string{"Unable to deploy adapter in Docker environment"}, []string{err.Error()}, []string{"Possible issues with Docker configuration, container networking, or resource availability."}, []string{"Check Docker configuration settings, ensure containers have proper networking access, and verify available resources."})
 }
 
 func ErrUnDeployingAdapterInDocker(err error) error {
-	return errors.New(ErrUnDeployingAdapterInDockerEnvCode, errors.Critical, []string{"Unable to undeploy Meshery Adapter in Kubernetes environment"}, []string{err.Error()}, []string{"Possible issues with Docker configuration, container networking, or resource availability."}, []string{"Check Docker configuration settings, ensure containers have proper networking access, and verify available resources."})
+	return errors.New(ErrUnDeployingAdapterInDockerEnvCode, errors.Critical, []string{"Unable to undeploy Meshery Adapter in Docker environment"}, []string{err.Error()}, []string{"Possible issues with Docker configuration, container networking, or resource availability."}, []string{"Check Docker configuration settings, ensure containers have proper networking access, and verify available resources."})
 }
 
 func ErrDeployingAdapterInUnknownPlatform(err error) error {
@@ -164,4 +157,11 @@ func ErrDeployingAdapterInUnknownPlatform(err error) error {
 
 func ErrUnDeployingAdapterInUnknownPlatform(err error) error {
 	return errors.New(ErrUnDeployingAdapterCode, errors.Critical, []string{"Unable to undeploy Meshery Adapter in the current environment"}, []string{err.Error()}, []string{"Current platform is not supported for undeploying Meshery Adapters"}, []string{"Consider using a supported platform for undeploying Meshery Adapters"})
+}
+
+// ErrKubeConfigFileReference reports an uploaded kubeconfig that names a file
+// on the server instead of embedding the credential. It deliberately carries no
+// path or file content: the response must not reveal what the server can read.
+func ErrKubeConfigFileReference() error {
+	return errors.New(ErrKubeConfigFileReferenceCode, errors.Alert, []string{"The kubeconfig refers to files by path"}, []string{"certificate-authority, client-certificate, client-key and tokenFile may not be file paths in an uploaded kubeconfig."}, []string{"An uploaded kubeconfig is read on the Meshery Server host, which cannot and must not read files from the machine the kubeconfig came from."}, []string{"Embed the credentials instead, for example with `kubectl config view --raw --flatten --minify`, and upload the result."})
 }

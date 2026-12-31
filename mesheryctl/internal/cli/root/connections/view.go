@@ -24,8 +24,10 @@ import (
 	"github.com/gofrs/uuid"
 	"github.com/meshery/meshery/mesheryctl/internal/cli/pkg/api"
 	"github.com/meshery/meshery/mesheryctl/internal/cli/pkg/display"
+	"github.com/meshery/meshery/mesheryctl/internal/cli/pkg/viewoutput"
 	"github.com/meshery/meshery/mesheryctl/pkg/utils"
-	"github.com/meshery/schemas/models/v1beta1/connection"
+	meshkiterrors "github.com/meshery/meshkit/errors"
+	"github.com/meshery/schemas/models/v1beta3/connection"
 	"github.com/pkg/errors"
 	"github.com/spf13/cobra"
 )
@@ -33,6 +35,7 @@ import (
 type connectionViewFlags struct {
 	outputFormat string
 	save         bool
+	diagnostics  bool
 }
 
 var connectionViewFlagsProvided connectionViewFlags
@@ -41,6 +44,8 @@ var viewConnectionCmd = &cobra.Command{
 	Use:   "view",
 	Short: "View a connection",
 	Long: `View a connection by its ID or name.
+Use --diagnostics to print a shareable JSON report for one Kubernetes connection.
+With --save, a copy is written to ~/.meshery/connection-diagnostics-*.json.
 Find more information at: https://docs.meshery.io/reference/mesheryctl/connection/view`,
 	Example: `
 // View details of a specific connection in default format (yaml)
@@ -51,8 +56,11 @@ mesheryctl connection view [connection-name|connection-id] --output-format json
 
 // View details of a specific connection in json format and save it to a file
 mesheryctl connection view [connection-name|connection-id] --output-format json --save
+
+// Export a shareable diagnostics report for a Kubernetes connection
+mesheryctl connection view [connection-name|connection-id] --diagnostics --output-format json --save
 	`,
-	Args: func(_ *cobra.Command, args []string) error {
+	Args: func(cmd *cobra.Command, args []string) error {
 		if len(args) == 0 {
 			return utils.ErrInvalidArgument(fmt.Errorf("%s\n%s", errNoArgMsg, viewUsageMsg))
 		}
@@ -61,11 +69,26 @@ mesheryctl connection view [connection-name|connection-id] --output-format json 
 			return utils.ErrInvalidArgument(fmt.Errorf("%s\n%s", errMultiArgMsg, viewUsageMsg))
 		}
 
+		if args[0] == "" || (!connectionViewFlagsProvided.diagnostics && strings.TrimSpace(args[0]) == "") {
+			return utils.ErrInvalidArgument(fmt.Errorf("%s\n%s", errNoArgMsg, viewUsageMsg))
+		}
+
+		if connectionViewFlagsProvided.diagnostics {
+			if cmd.Flags().Changed("output-format") && strings.ToLower(connectionViewFlagsProvided.outputFormat) != "json" {
+				return utils.ErrInvalidArgument(errors.New("diagnostics output format must be JSON"))
+			}
+			return nil
+		}
+
 		return display.ValidateOutputFormat(connectionViewFlagsProvided.outputFormat)
 	},
 
 	RunE: func(cmd *cobra.Command, args []string) error {
-		connectionNameOrID := args[0]
+		if connectionViewFlagsProvided.diagnostics {
+			return runConnectionDiagnostics(cmd, args[0], connectionViewFlagsProvided.save)
+		}
+
+		connectionNameOrID := strings.TrimSpace(args[0])
 
 		var selectedConnection *connection.Connection
 
@@ -81,72 +104,85 @@ mesheryctl connection view [connection-name|connection-id] --output-format json 
 				return err
 			}
 
-			if fetchedConnection == nil {
-				fmt.Println("No connection(s) found for the given name or ID: ", connectionNameOrID)
-				return nil
-			}
-
 			selectedConnection = fetchedConnection
 		}
 
-		// Get the home directory of the user to save the output file
-		homeDir, err := os.UserHomeDir()
-		if err != nil {
-			return utils.ErrRetrieveHomeDir(errors.Wrap(err, "failed to determine user home directory"))
-		}
-
-		outputFormatterFactory := display.OutputFormatterFactory[connection.Connection]{}
-		outputFormatter, err := outputFormatterFactory.New(connectionViewFlagsProvided.outputFormat, *selectedConnection)
-		if err != nil {
+		if selectedConnection == nil || selectedConnection.ID == uuid.Nil {
+			_, err := fmt.Fprintln(cmd.OutOrStdout(), "No connection(s) found for the given name or ID:", connectionNameOrID)
 			return err
 		}
 
-		err = outputFormatter.Display()
-		if err != nil {
-			return err
-		}
+		savePath := ""
 
 		if connectionViewFlagsProvided.save {
-			// Prepare the connection string for file naming since connection from local provider
-			// can be created without a name.
+			// Get the home directory of the user to save the output file.
+			homeDir, err := os.UserHomeDir()
+			if err != nil {
+				return utils.ErrRetrieveHomeDir(
+					errors.Wrap(err, "failed to determine user home directory"),
+				)
+			}
+
+			// Connections from local providers can exist without a name.
 			connectionString := func(c connection.Connection) string {
-				if c.Name == "" {
-					return c.ID.String()
+				name := utils.SanitizeFileName(fmt.Sprintf("%v", c.Name))
+				if name == "" {
+					name = utils.SanitizeFileName(c.ID.String())
 				}
-				return strings.ReplaceAll(fmt.Sprintf("%v", c.Name), " ", "_")
+				if name == "" {
+					name = "unknown"
+				}
+				return name
 			}(*selectedConnection)
 
-			fileName := fmt.Sprintf("connection_%s.%s", connectionString, strings.ToLower(connectionViewFlagsProvided.outputFormat))
-			file := filepath.Join(homeDir, ".meshery", fileName)
-			outputFormatterSaverFactory := display.OutputFormatterSaverFactory[connection.Connection]{}
-			outputFormatterSaver, err := outputFormatterSaverFactory.New(connectionViewFlagsProvided.outputFormat, outputFormatter)
-			if err != nil {
-				return err
-			}
-			outputFormatterSaver = outputFormatterSaver.WithFilePath(file)
-			err = outputFormatterSaver.Save()
-			if err != nil {
-				return err
-			}
+			fileName := fmt.Sprintf(
+				"connection_%s.%s",
+				connectionString,
+				strings.ToLower(connectionViewFlagsProvided.outputFormat),
+			)
+
+			savePath = filepath.Join(homeDir, ".meshery", fileName)
 		}
 
-		return nil
+		return viewoutput.HandleViewOutput(
+			connectionViewFlagsProvided.outputFormat,
+			*selectedConnection,
+			cmd.OutOrStdout(),
+			savePath,
+		)
 	},
 }
 
-func selectConnectionPrompt(connectionsList []*connection.Connection) (*connection.Connection, error) {
-	connectionNames := make([]string, len(connectionsList))
+var runSelectPrompt = utils.RunSelectPrompt
 
-	for i, conn := range connectionsList {
-		connectionNames[i] = fmt.Sprintf("ID: %s, Name: %s, Type: %s", conn.ID.String(), conn.Name, conn.Type)
+func filterNonNilConnections(connectionsList []*connection.Connection) []*connection.Connection {
+	valid := make([]*connection.Connection, 0, len(connectionsList))
+	for _, conn := range connectionsList {
+		if conn != nil {
+			valid = append(valid, conn)
+		}
+	}
+	return valid
+}
+
+func selectConnectionPrompt(connectionsList []*connection.Connection) (*connection.Connection, error) {
+	validConnections := filterNonNilConnections(connectionsList)
+	if len(validConnections) == 0 {
+		return nil, nil
 	}
 
-	i, err := utils.RunSelectPrompt("Select connection", connectionNames)
+	connectionNames := make([]string, len(validConnections))
+
+	for i, conn := range validConnections {
+		connectionNames[i] = fmt.Sprintf("ID: %s, Name: %s, Type: %s", conn.ID.String(), conn.Name, conn.ConnectionType)
+	}
+
+	i, err := runSelectPrompt("Select connection", connectionNames)
 	if err != nil {
 		return nil, err
 	}
 
-	return connectionsList[i], nil
+	return validConnections[i], nil
 }
 
 func isArgumentUUID(arg string) bool {
@@ -158,6 +194,9 @@ func fetchConnectionByID(connectionID string) (*connection.Connection, error) {
 	url := fmt.Sprintf("%s/%s", connectionApiPath, connectionID)
 	fetchedConnection, err := api.Fetch[connection.Connection](url)
 	if err != nil {
+		if meshkiterrors.GetCode(err) == utils.ErrNotFoundCode {
+			return nil, nil
+		}
 		return nil, err
 	}
 	return fetchedConnection, nil
@@ -175,18 +214,27 @@ func fetchConnectionByName(connectionName string) (*connection.Connection, error
 		return nil, err
 	}
 
-	if connectionsResponse.TotalCount == 0 {
+	if connectionsResponse == nil {
 		return nil, nil
 	}
 
-	if connectionsResponse.TotalCount > 1 {
-		return selectConnectionPrompt(connectionsResponse.Connections)
+	validConnections := filterNonNilConnections(connectionsResponse.Connections)
+	switch len(validConnections) {
+	case 0:
+		return nil, nil
+	case 1:
+		return validConnections[0], nil
+	default:
+		return selectConnectionPrompt(validConnections)
 	}
+}
 
-	return connectionsResponse.Connections[0], nil
+func DiagnosticsRequested() bool {
+	return connectionViewFlagsProvided.diagnostics
 }
 
 func init() {
+	viewConnectionCmd.Flags().BoolVar(&connectionViewFlagsProvided.diagnostics, "diagnostics", false, "Export a shareable JSON diagnostics report for one Kubernetes connection")
 	viewConnectionCmd.Flags().StringVarP(&connectionViewFlagsProvided.outputFormat, "output-format", "o", "yaml", "(optional) format to display in [json|yaml]")
 	viewConnectionCmd.Flags().BoolVarP(&connectionViewFlagsProvided.save, "save", "s", false, "(optional) save output as a JSON/YAML file")
 }

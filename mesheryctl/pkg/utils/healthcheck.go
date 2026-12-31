@@ -15,7 +15,6 @@ import (
 	"github.com/pkg/errors"
 
 	"github.com/docker/docker/api/types/container"
-	"github.com/spf13/viper"
 	v1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/util/wait"
@@ -23,8 +22,10 @@ import (
 )
 
 var (
-	minAPIVersion     = [3]int{1, 12, 0}
-	minKubectlVersion = minAPIVersion
+	minAPIVersion        = [3]int{1, 12, 0}
+	minKubectlVersion    = minAPIVersion
+	newComposeClientFunc = NewComposeClient
+	newKubeClientFunc    = func() (*meshkitkube.Client, error) { return meshkitkube.New([]byte("")) }
 )
 
 // GetK8sVersionInfo returns version.Info for the Kubernetes cluster.
@@ -44,6 +45,10 @@ func GetK8sVersionInfo() (*version.Info, error) {
 }
 
 func CheckK8sVersion(versionInfo *version.Info) error {
+	if versionInfo == nil {
+		return ErrK8sInvalidVersionFormat(fmt.Errorf("kubernetes version info is nil"))
+	}
+
 	apiVersion, err := getK8sVersion(versionInfo.String())
 	if err != nil {
 		return err
@@ -70,8 +75,8 @@ func getK8sVersion(versionString string) ([3]int, error) {
 		return version, ErrK8sInvalidVersionFormat(fmt.Errorf("unknown version string format [%s]", versionString))
 	}
 
-	for i, segment := range split {
-		v, err := strconv.Atoi(strings.TrimSpace(segment))
+	for i := 0; i < 3; i++ {
+		v, err := strconv.Atoi(strings.TrimSpace(split[i]))
 		if err != nil {
 			return version, ErrK8sInvalidVersionFormat(fmt.Errorf("unknown version string format [%s]", versionString))
 		}
@@ -84,10 +89,13 @@ func getK8sVersion(versionString string) ([3]int, error) {
 // CheckKubectlVersion validates whether the installed kubectl version is
 // running a minimum kubectl version.
 func CheckKubectlVersion() error {
-	cmd := exec.Command("kubectl", "version")
+	// --client reads only the local binary. Without it kubectl also asks the cluster for
+	// its version and exits non-zero when the cluster is unreachable, after printing the
+	// client version.
+	cmd := exec.Command("kubectl", "version", "--client")
 	bytes, err := cmd.Output()
 	if err != nil {
-		return err
+		return fmt.Errorf("kubectl version --client: %w", err)
 	}
 
 	clientVersion := fmt.Sprintf("%s\n", bytes)
@@ -121,40 +129,47 @@ func isCompatibleVersion(minimalRequirementVersion [3]int, actualVersion [3]int)
 	return false
 }
 
-var semVer = regexp.MustCompile("(v[0-9]+.[0-9]+.[0-9]+)")
+var semVer = regexp.MustCompile(`(v[0-9]+\.[0-9]+\.[0-9]+)`)
 
 func parseKubectlShortVersion(version string) ([3]int, error) {
 	versionString := semVer.FindString(version)
 	return getK8sVersion(versionString)
 }
 
-// IsMesheryRunning checks if the meshery server containers are up and running
-func IsMesheryRunning(currPlatform string) (bool, error) {
-	// Get viper instance used for context to extract the endpoint from config file
-	mctlCfg, err := config.GetMesheryCtl(viper.GetViper())
-	if err != nil {
-		return false, err
-	}
+// IsMesheryRunning checks if the meshery server of the given context is up and running
+func IsMesheryRunning(currCtx *config.Context) (bool, error) {
+	return IsMesheryRunningContext(context.Background(), currCtx)
+}
 
-	currCtx, err := mctlCfg.GetCurrentContext()
-	if err != nil {
-		return false, err
-	}
-
-	urlEndpoint := currCtx.GetEndpoint()
-
-	urlTest := urlEndpoint + "/api/system/version"
+// IsMesheryRunningContext is IsMesheryRunning with a caller-supplied context
+// bounding the version request, which also carries its own timeout so an
+// endpoint that accepts a connection but never answers cannot hang the check.
+func IsMesheryRunningContext(ctx context.Context, currCtx *config.Context) (bool, error) {
+	currPlatform := currCtx.GetPlatform()
+	urlTest := currCtx.GetEndpoint() + "/api/system/version"
 
 	// Checking if Meshery is running with the URL obtained
-	resp, err := http.Get(urlTest)
+	req, reqErr := http.NewRequestWithContext(ctx, http.MethodGet, urlTest, nil)
+	var resp *http.Response
+	var err error
+	if reqErr != nil {
+		err = reqErr
+	} else {
+		client := *http.DefaultClient
+		client.Timeout = providerInfoTimeout
+		resp, err = client.Do(req)
+	}
 	if err != nil {
 		Log.Infof("Meshery endpoint from current context is not reachable using the URL: %s\n", urlTest)
 		Log.Debugf("Error while reaching Meshery endpoint: %v\n", err)
 		Log.Infof("Checking if Meshery is running using the platform: %s\n", currPlatform)
 	}
 
-	if resp != nil && resp.StatusCode == 200 {
-		return true, nil
+	if resp != nil {
+		SafeClose(resp.Body)
+		if resp.StatusCode == 200 {
+			return true, nil
+		}
 	}
 
 	// If not, use the platforms to check if Meshery is running or not
@@ -162,19 +177,19 @@ func IsMesheryRunning(currPlatform string) (bool, error) {
 	case "docker":
 		{
 			// Use compose library instead of exec.Command
-			composeClient, err := NewComposeClient()
+			composeClient, err := newComposeClientFunc()
 			if err != nil {
 				return false, ErrMesheryServerNotRunning(currPlatform)
 			}
-			containers, err := composeClient.Ps(context.Background(), DockerComposeFile)
+			running, err := composeClient.IsMesheryRunning(ctx, DockerComposeFile)
 			if err != nil {
 				return false, errors.Wrap(err, " required dependency, docker-compose, is not present or docker is not available. Please run `mesheryctl system check --preflight` to verify system readiness")
 			}
-			return ContainsMesheryContainer(containers), nil
+			return running, nil
 		}
 	case "kubernetes":
 		{
-			client, err := meshkitkube.New([]byte(""))
+			client, err := newKubeClientFunc()
 			if err != nil {
 				return false, ErrMesheryServerNotRunning(currPlatform)
 			}
@@ -182,7 +197,7 @@ func IsMesheryRunning(currPlatform string) (bool, error) {
 			// podInterface := client.KubeClient.CoreV1().Pods(MesheryNamespace)
 			deploymentInterface := client.KubeClient.AppsV1().Deployments(MesheryNamespace)
 			// podList, err := podInterface.List(context.TODO(), v1.ListOptions{})
-			deploymentList, err := deploymentInterface.List(context.TODO(), metav1.ListOptions{})
+			deploymentList, err := deploymentInterface.List(ctx, metav1.ListOptions{})
 			if err != nil {
 				return false, err
 			}
@@ -231,9 +246,6 @@ func AreMesheryComponentsRunning(currPlatform string) (bool, error) {
 				return false, err
 			}
 			containers = convertToComposeSummaries(containersSummary)
-			if err != nil {
-				return false, err
-			}
 			return ContainsMesheryContainer(containers), nil
 		}
 	case "kubernetes":
@@ -328,8 +340,8 @@ func pollForPodRunning(c *meshkitkube.Client, namespace, podName string, timeout
 	})
 }
 
-// Wait up to timeout seconds for pod in 'namespace' to enter running state.
-// Returns an error if no pods are found or not all discovered pods enter running state.
+// WaitForPodRunning waits up to timeout seconds for the pod matching desiredPod in namespace to enter running state.
+// It returns an error if namespace has no pods, if desiredPod is not found among them, or if it does not reach running state in time.
 func WaitForPodRunning(c *meshkitkube.Client, desiredPod, namespace string, timeout int) error {
 	podList, err := GetPodList(c, namespace)
 	if err != nil {
@@ -381,7 +393,7 @@ func pollForNamespaceDeleted(c *meshkitkube.Client, namespace string, timeout ti
 	})
 }
 
-// Wait up to timeout seconds for `namespace` to be deleted.
+// WaitForNamespaceDeleted waits up to timeout seconds for `namespace` to be deleted.
 func WaitForNamespaceDeleted(c *meshkitkube.Client, namespace string, timeout int) error {
 	return pollForNamespaceDeleted(c, namespace, time.Duration(timeout)*time.Second)
 }

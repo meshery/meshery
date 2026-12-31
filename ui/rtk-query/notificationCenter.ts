@@ -1,4 +1,5 @@
 import { deleteEvent, deleteEvents, updateEventStatus, updateEvents } from '../store/slices/events';
+import { isLocalEventId } from '../utils/localEvents';
 import { api } from './index';
 
 /**
@@ -78,6 +79,14 @@ const safeQueryResolve = async (queryFulfilled) => {
   }
 };
 
+// Local events are unknown to the server, so changing them succeeds without a request.
+const LOCAL_ONLY_RESULT = { data: null };
+
+const splitEventIds = (ids) => ({
+  localIds: ids.filter((id) => isLocalEventId(id)),
+  serverIds: ids.filter((id) => !isLocalEventId(id)),
+});
+
 export const notificationCenterApi = api
   .enhanceEndpoints({
     addTagTypes: Object.values(PROVIDER_TAGS),
@@ -92,6 +101,10 @@ export const notificationCenterApi = api
             params: {
               ...parsedFilters,
               page: page,
+              // `sort` here is the SQL column name, not a JSON field — the
+              // server passes it through to GORM via SanitizeOrderInput which
+              // whitelists DB column names (created_at, updated_at, severity,
+              // category, action, status).
               sort: 'created_at',
               order: 'desc',
               pagesize: 15,
@@ -114,39 +127,47 @@ export const notificationCenterApi = api
         },
         transformResponse: (response) => {
           return {
-            count_by_severity_level: response.count_by_severity_level,
-            total_count: response.total_count,
-            read_count: response.read_count || 0,
+            countBySeverityLevel: response.countBySeverityLevel,
+            totalCount: response.totalCount,
+            readCount: response.readCount || 0,
           };
         },
         providesTags: [PROVIDER_TAGS.EVENT],
       }),
 
       updateStatus: builder.mutation({
-        query: ({ id, status }) => ({
-          url: `/api/system/events/status/${id}`,
-          method: 'PUT',
-          body: {
-            status: status,
-          },
-        }),
+        queryFn: ({ id, status }, _api, _extraOptions, baseQuery) =>
+          isLocalEventId(id)
+            ? LOCAL_ONLY_RESULT
+            : baseQuery({
+                url: `/api/system/events/status/${id}`,
+                method: 'PUT',
+                body: {
+                  status: status,
+                },
+              }),
         onQueryStarted: async ({ id, status }, { dispatch, queryFulfilled }) => {
           const res = await safeQueryResolve(queryFulfilled);
           res && dispatch(updateEventStatus({ id, status }));
         },
-        invalidatesTags: [PROVIDER_TAGS.EVENT],
+        invalidatesTags: (_result, _error, { id }) =>
+          isLocalEventId(id) ? [] : [PROVIDER_TAGS.EVENT],
       }),
 
       deleteEvent: builder.mutation({
-        query: ({ id }) => ({
-          url: `/api/system/events/${id}`,
-          method: 'DELETE',
-        }),
+        queryFn: ({ id }, _api, _extraOptions, baseQuery) =>
+          isLocalEventId(id)
+            ? LOCAL_ONLY_RESULT
+            : baseQuery({
+                url: `/api/system/events/${id}`,
+                method: 'DELETE',
+              }),
         async onQueryStarted({ id }, { dispatch, queryFulfilled }) {
           const res = await safeQueryResolve(queryFulfilled);
           res && dispatch(deleteEvent({ id }));
         },
-        invalidatesTags: [PROVIDER_TAGS.EVENT],
+        invalidatesTags: (_result, _error, { id }) =>
+          isLocalEventId(id) ? [] : [PROVIDER_TAGS.EVENT],
       }),
 
       getEventFilters: builder.query({
@@ -155,46 +176,56 @@ export const notificationCenterApi = api
 
       //Bulk Operations
       updateEvents: builder.mutation({
-        query: ({ ids, updatedFields }) => ({
-          url: `/api/system/events/status/bulk`,
-          method: 'PUT',
-          body: {
-            ids,
-            ...updatedFields,
-          },
-        }),
-
-        async onQueryStarted({ ids, updatedFields }, { dispatch, queryFulfilled }) {
-          const res = await safeQueryResolve(queryFulfilled);
-          res &&
-            dispatch(
-              updateEvents(
-                ids.map((id) => ({
-                  id,
-                  changes: {
-                    ...updatedFields,
-                  },
-                })),
-              ),
-            );
+        queryFn: ({ ids, updatedFields }, _api, _extraOptions, baseQuery) => {
+          const { serverIds } = splitEventIds(ids);
+          if (serverIds.length === 0) return LOCAL_ONLY_RESULT;
+          return baseQuery({
+            url: `/api/system/events/status/bulk`,
+            method: 'PUT',
+            body: {
+              ids: serverIds,
+              ...updatedFields,
+            },
+          });
         },
 
-        invalidatesTags: [PROVIDER_TAGS.EVENT],
+        async onQueryStarted({ ids, updatedFields }, { dispatch, queryFulfilled }) {
+          const { localIds, serverIds } = splitEventIds(ids);
+          const applyTo = (eventIds, changes) =>
+            dispatch(updateEvents(eventIds.map((id) => ({ id, changes }))));
+
+          // Local events don't depend on the server accepting the request.
+          if (localIds.length > 0) applyTo(localIds, { ...updatedFields, checked: false });
+          const res = await safeQueryResolve(queryFulfilled);
+          if (res && serverIds.length > 0) applyTo(serverIds, { ...updatedFields });
+        },
+
+        invalidatesTags: (_result, _error, { ids }) =>
+          ids.some((id) => !isLocalEventId(id)) ? [PROVIDER_TAGS.EVENT] : [],
       }),
 
       deleteEvents: builder.mutation({
-        query: ({ ids }) => ({
-          url: `/api/system/events/bulk`,
-          method: 'DELETE',
-          body: {
-            ids,
-          },
-        }),
-        async onQueryStarted({ ids }, { dispatch, queryFulfilled }) {
-          const res = await safeQueryResolve(queryFulfilled);
-          res && dispatch(deleteEvents({ ids }));
+        queryFn: ({ ids }, _api, _extraOptions, baseQuery) => {
+          const { serverIds } = splitEventIds(ids);
+          if (serverIds.length === 0) return LOCAL_ONLY_RESULT;
+          return baseQuery({
+            url: `/api/system/events/bulk`,
+            method: 'DELETE',
+            body: {
+              ids: serverIds,
+            },
+          });
         },
-        invalidatesTags: [PROVIDER_TAGS.EVENT],
+        async onQueryStarted({ ids }, { dispatch, queryFulfilled }) {
+          const { localIds, serverIds } = splitEventIds(ids);
+
+          // Local events don't depend on the server accepting the request.
+          if (localIds.length > 0) dispatch(deleteEvents({ ids: localIds }));
+          const res = await safeQueryResolve(queryFulfilled);
+          if (res && serverIds.length > 0) dispatch(deleteEvents({ ids: serverIds }));
+        },
+        invalidatesTags: (_result, _error, { ids }) =>
+          ids.some((id) => !isLocalEventId(id)) ? [PROVIDER_TAGS.EVENT] : [],
       }),
 
       // Event Configuration Endpoints
@@ -205,8 +236,8 @@ export const notificationCenterApi = api
           method: 'GET',
         }),
         transformResponse: (response) => ({
-          logLevel: response.event_log_level,
-          availableLevels: response.available_levels,
+          logLevel: response.eventLogLevel,
+          availableLevels: response.availableLevels,
         }),
         providesTags: [PROVIDER_TAGS.EVENT],
       }),
@@ -216,17 +247,25 @@ export const notificationCenterApi = api
           url: `/api/system/events/config`,
           method: 'PUT',
           body: {
-            event_log_level: logLevel,
+            eventLogLevel: logLevel,
           },
         }),
-        onQueryStarted: async (logLevel, { dispatch, queryFulfilled }) => {
-          const res = await safeQueryResolve(queryFulfilled);
-          res && dispatch();
-        },
         invalidatesTags: [PROVIDER_TAGS.EVENT],
       }),
     }),
-    overrideExisting: false,
+    // `deleteEvent` is the one endpoint name here that @meshery/schemas also
+    // defines, and schemas points it at `/api/events/{eventId}` - the path
+    // Meshery Server is *going* to serve. Today it serves `/api/system/events/{id}`
+    // (see the comment beside that route in server/router/server.go, and
+    // meshery/schemas#1134).
+    //
+    // With `overrideExisting: false` the local definition was silently dropped
+    // and the schemas one served every call, so deleting a notification issued
+    // `DELETE /api/events/undefined` - wrong path, and `undefined` because
+    // callers pass `{ id }` while the schemas endpoint reads `eventId`.
+    // Overriding is deliberate and temporary: drop it, and this whole module's
+    // `/api/system/events` endpoints, once the server moves to `/api/events`.
+    overrideExisting: true,
   });
 
 export const {

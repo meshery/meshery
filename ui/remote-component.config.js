@@ -9,7 +9,8 @@ module.exports = {
     '@mui/icons-material/DesktopMac': require('@mui/icons-material/DesktopMac'),
     '@mui/icons-material/Traffic': require('@mui/icons-material/Traffic'),
     '@mui/icons-material/Security': require('@mui/icons-material/Security'),
-    '@mui/icons-material/HelpOutline': require('@mui/icons-material/HelpOutline'),
+    '@mui/icons-material/HelpOutline': require('@mui/icons-material/HelpOutlined'),
+    '@mui/icons-material/HelpOutlined': require('@mui/icons-material/HelpOutlined'),
     '@mui/icons-material/SwapCalls': require('@mui/icons-material/SwapCalls'),
     '@mui/icons-material/ChevronRight': require('@mui/icons-material/ChevronRight'),
     '@mui/icons-material/OpenInNew': require('@mui/icons-material/OpenInNew'),
@@ -63,7 +64,26 @@ module.exports = {
     'relay-runtime': require('relay-runtime'),
     '@mui/icons-material/LibraryAdd': require('@mui/icons-material/LibraryAdd'),
     '@mui/icons-material/DoneAll': require('@mui/icons-material/DoneAll'),
-    '@mui/icons-material': require('@mui/icons-material'),
+    // Kanvas (remote component) imports these icons from the package root, so the
+    // root key must exist. Never map it to require('@mui/icons-material'): that
+    // bundles every MUI icon. Keep this list in sync with Kanvas; see #26052 and
+    // __tests__/architecture/remote-icons-entry.test.ts.
+    // TODO(#26052): the bundle only shrinks once @sistent/mui-datatables and
+    // @sistent/sistent are bumped to releases containing
+    // https://github.com/layer5io/mui-datatables/pull/93 and
+    // https://github.com/layer5io/sistent/pull/1841.
+    '@mui/icons-material': {
+      Cancel: require('@mui/icons-material/Cancel').default,
+      CloudOff: require('@mui/icons-material/CloudOff').default,
+      FindInPage: require('@mui/icons-material/FindInPage').default,
+      GetApp: require('@mui/icons-material/GetApp').default,
+      GitHub: require('@mui/icons-material/GitHub').default,
+      HelpOutlined: require('@mui/icons-material/HelpOutlined').default,
+      History: require('@mui/icons-material/History').default,
+      Security: require('@mui/icons-material/Security').default,
+      Send: require('@mui/icons-material/Send').default,
+      Settings: require('@mui/icons-material/Settings').default,
+    },
     '@mui/icons-material/KeyboardArrowDownRounded': require('@mui/icons-material/KeyboardArrowDownRounded'),
     '@mui/icons-material/InsertChart': require('@mui/icons-material/InsertChart'),
     '@mui/icons-material/TouchApp': require('@mui/icons-material/TouchApp'),
@@ -145,7 +165,8 @@ module.exports = {
     'react-dom': require('react-dom'),
     '@xstate/react': require('@xstate/react'),
     yjs: require('yjs'),
-    '@mui/icons-material/AddCircleOutline': require('@mui/icons-material/AddCircleOutline'),
+    '@mui/icons-material/AddCircleOutline': require('@mui/icons-material/AddCircleOutlined'),
+    '@mui/icons-material/AddCircleOutlined': require('@mui/icons-material/AddCircleOutlined'),
     '@mui/icons-material/ArrowDropDown': require('@mui/icons-material/ArrowDropDown'),
     '@mui/icons-material/FileUpload': require('@mui/icons-material/FileUpload'),
     'ajv-formats/dist/formats': require('ajv-formats/dist/formats'),
@@ -186,12 +207,52 @@ module.exports = {
     '@xterm/xterm': require('@xterm/xterm'),
     '@xterm/addon-fit': require('@xterm/addon-fit'),
     '@xterm/addon-search': require('@xterm/addon-search'),
+    // CSS subpath stub — the actual stylesheet is injected globally in
+    // pages/_app.tsx. Remote plugins still call `require(...)` on the subpath,
+    // so a key must exist here or remote-component throws
+    // "does not exist in dependencies". The value is irrelevant because
+    // plugin-side imports are side-effect only.
+    '@xterm/xterm/css/xterm.css': {},
+
+    // Extension Point: Meshery's interactive terminal and log consoles.
+    // Extensions import `useConsole()` to launch a shell or log tail against a
+    // connection's resource, and `ConsolePanel` to embed one directly. Sharing
+    // the implementation is the point: the console panel, the WebSocket
+    // client, and the wire contract all live in Meshery, so an extension never
+    // carries a second copy of them. The provider is mounted app-wide in
+    // pages/_app.tsx, so useConsole() resolves from any extension surface.
+    '@meshery/console': require('./components/console'),
 
     // Extension Point: Shared runtime for extensions
     '@dnd-kit/core': require('@dnd-kit/core'),
     '@dnd-kit/utilities': require('@dnd-kit/utilities'),
     '@tippyjs/react': require('@tippyjs/react'),
     'tippy.js': require('tippy.js'),
+    // tippy.js CSS subpath stubs — stylesheets are injected globally in
+    // pages/_app.tsx. These keys exist only so remote plugins that
+    // `require('tippy.js/...css')` don't trip remote-component's resolver.
+    // Listed greedily (every shipped theme + animation) so we don't have to
+    // chase each new extension's subpath request one-by-one.
+    'tippy.js/dist/tippy.css': {},
+    'tippy.js/dist/svg-arrow.css': {},
+    'tippy.js/dist/border.css': {},
+    'tippy.js/dist/backdrop.css': {},
+    'tippy.js/themes/light.css': {},
+    'tippy.js/themes/light-border.css': {},
+    'tippy.js/themes/material.css': {},
+    'tippy.js/themes/translucent.css': {},
+    'tippy.js/animations/shift-away.css': {},
+    'tippy.js/animations/shift-away-subtle.css': {},
+    'tippy.js/animations/shift-away-extreme.css': {},
+    'tippy.js/animations/shift-toward.css': {},
+    'tippy.js/animations/shift-toward-subtle.css': {},
+    'tippy.js/animations/shift-toward-extreme.css': {},
+    'tippy.js/animations/scale.css': {},
+    'tippy.js/animations/scale-subtle.css': {},
+    'tippy.js/animations/scale-extreme.css': {},
+    'tippy.js/animations/perspective.css': {},
+    'tippy.js/animations/perspective-subtle.css': {},
+    'tippy.js/animations/perspective-extreme.css': {},
     '@reactour/tour': require('@reactour/tour'),
     'react-mentions': require('react-mentions'),
     'hotkeys-js': require('hotkeys-js'),

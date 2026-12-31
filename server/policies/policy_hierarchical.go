@@ -3,8 +3,8 @@ package policies
 import (
 	"strings"
 
-	"github.com/meshery/schemas/models/v1beta2/relationship"
 	"github.com/meshery/schemas/models/v1beta1/pattern"
+	"github.com/meshery/schemas/models/v1beta2/relationship"
 )
 
 // HierarchicalParentChildPolicy handles hierarchical parent-child (inventory) relationships.
@@ -45,19 +45,6 @@ func (p *HierarchicalParentChildPolicy) IdentifyRelationship(relDef *relationshi
 			continue
 		}
 
-		denied := false
-		if relDef.Selectors != nil {
-			for _, ss := range *relDef.Selectors {
-				if ss.Deny != nil && isRelationshipDenied(fromComp, toComp, ss.Deny) {
-					denied = true
-					break
-				}
-			}
-		}
-		if denied {
-			continue
-		}
-
 		setRelStatus(rel, StatusApproved)
 		result = append(result, rel)
 	}
@@ -65,8 +52,5 @@ func (p *HierarchicalParentChildPolicy) IdentifyRelationship(relDef *relationshi
 }
 
 func (p *HierarchicalParentChildPolicy) SideEffects(rel *relationship.RelationshipDefinition, design *pattern.PatternFile) []PolicyAction {
-	if getRelStatus(rel) == StatusDeleted {
-		return nil
-	}
 	return patchMutatorsAction(rel, design)
 }

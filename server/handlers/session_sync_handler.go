@@ -19,9 +19,9 @@ type SessionSyncDataK8sConfig struct {
 	ContextName       string     `json:"name,omitempty"`
 	ClusterConfigured bool       `json:"clusterConfigured,omitempty"`
 	ConfiguredServer  string     `json:"server,omitempty"`
-	ClusterID         string     `json:"clusterID,omitempty"`
-	CreatedAt         *time.Time `json:"created_at,omitempty"`
-	UpdatedAt         *time.Time `json:"updated_at,omitempty"`
+	ClusterID         string     `json:"clusterId,omitempty"`
+	CreatedAt         *time.Time `json:"createdAt,omitempty"`
+	UpdatedAt         *time.Time `json:"updatedAt,omitempty"`
 }
 
 // SessionSyncHandler is used to send session data to the UI for initial sync
@@ -43,9 +43,14 @@ func (h *Handler) SessionSyncHandler(w http.ResponseWriter, req *http.Request, p
 	}
 	h.log.Debug("final list of active adapters: ", meshAdapters)
 	prefObj.MeshAdapters = meshAdapters
-	err := provider.RecordPreferences(req, user.UserId, prefObj)
+	respPref := prefObj
+	err := provider.RecordPreferences(req, user.ID.String(), prefObj)
 	if err != nil { // ignoring errors in this context
 		h.log.Error(ErrSaveSession(err))
+	} else {
+		updated := *prefObj
+		updated.UpdatedAt = time.Now()
+		respPref = &updated
 	}
 	s := []SessionSyncDataK8sConfig{}
 	k8scontexts, ok := req.Context().Value(models.AllKubeClusterKey).([]*models.K8sContext)
@@ -70,15 +75,16 @@ func (h *Handler) SessionSyncHandler(w http.ResponseWriter, req *http.Request, p
 		}
 	}
 	data := SessionSyncData{
-		Preference: prefObj,
+		Preference: respPref,
 		K8sConfigs: s,
 	}
 
+	w.Header().Set("Content-Type", "application/json")
 	err = json.NewEncoder(w).Encode(data)
 	if err != nil {
 		obj := "user config data"
 		h.log.Error(models.ErrMarshal(err, obj))
-		http.Error(w, models.ErrMarshal(err, obj).Error(), http.StatusInternalServerError)
+		writeMeshkitError(w, models.ErrMarshal(err, obj), http.StatusInternalServerError)
 		return
 	}
 }

@@ -2,146 +2,163 @@
 package handlers
 
 import (
+	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
 
-	"google.golang.org/protobuf/encoding/protojson"
-
-	SMP "github.com/layer5io/service-mesh-performance/spec"
 	"github.com/meshery/meshery/server/models"
+	perfprofile "github.com/meshery/schemas/models/v1beta3/performance_profile"
 )
+
+// maxPerformancePayloadSize defines the maximum permissible payload size for performance preference requests (4MB).
+const maxPerformancePayloadSize = 4 * 1024 * 1024
 
 // UserTestPreferenceHandler is used for persisting load test preferences
 func (h *Handler) UserTestPreferenceHandler(w http.ResponseWriter, req *http.Request, prefObj *models.Preference, user *models.User, provider models.Provider) {
-	// if req.Method != http.MethodPost && req.Method != http.MethodGet && req.Method != http.MethodDelete {
-	// 	w.WriteHeader(http.StatusNotFound)
-	// 	return
-	// }
-
-	if req.Method == http.MethodPost {
+	switch req.Method {
+	case http.MethodPost:
 		h.UserTestPreferenceStore(w, req, prefObj, user, provider)
-		return
-	}
-	if req.Method == http.MethodDelete {
+	case http.MethodDelete:
 		h.UserTestPreferenceDelete(w, req, prefObj, user, provider)
-		return
-	}
-	if req.Method == http.MethodGet {
+	case http.MethodGet:
 		h.UserTestPreferenceGet(w, req, prefObj, user, provider)
-		return
+	default:
+		writeJSONError(w, "method not allowed", http.StatusMethodNotAllowed)
 	}
 }
 
 // UserTestPreferenceStore is used for persisting load test preferences
 func (h *Handler) UserTestPreferenceStore(w http.ResponseWriter, req *http.Request, _ *models.Preference, _ *models.User, provider models.Provider) {
-	body, err := io.ReadAll(req.Body)
+	if !h.requireProvider(w, provider) {
+		return
+	}
+
+	defer func() {
+		_ = req.Body.Close()
+	}()
+
+	body, err := io.ReadAll(io.LimitReader(req.Body, maxPerformancePayloadSize+1))
 	if err != nil {
-		// logrus.Error(err)
-		// http.Error(w, msg, http.StatusInternalServerError)
-		h.log.Error(ErrRequestBody(err))
-		http.Error(w, ErrRequestBody(err).Error(), http.StatusInternalServerError)
+		if h.log != nil {
+			h.log.Error(ErrRequestBody(err))
+		}
+		writeMeshkitError(w, ErrRequestBody(err), http.StatusBadRequest)
 		return
 	}
-	perfTest := &SMP.PerformanceTestConfig{}
-	if err = protojson.Unmarshal(body, perfTest); err != nil {
+	if len(body) > maxPerformancePayloadSize {
+		err := ErrRequestTooLarge(maxPerformancePayloadSize)
+		if h.log != nil {
+			h.log.Error(err)
+		}
+		writeMeshkitError(w, err, http.StatusRequestEntityTooLarge)
+		return
+	}
+	if len(body) == 0 {
+		if h.log != nil {
+			h.log.Error(ErrRequestBody(fmt.Errorf("empty request body")))
+		}
+		writeMeshkitError(w, ErrRequestBody(fmt.Errorf("empty request body")), http.StatusBadRequest)
+		return
+	}
+
+	perfTest := &perfprofile.PerformanceTestConfig{}
+	if err = json.Unmarshal(body, perfTest); err != nil {
 		obj := "the provided input"
-		// err = errors.Wrapf(err, msg)
-		// logrus.Error(err)
-		// http.Error(w, msg, http.StatusBadRequest)
-		h.log.Error(models.ErrUnmarshal(err, obj))
-		http.Error(w, models.ErrUnmarshal(err, obj).Error(), http.StatusBadRequest)
+		if h.log != nil {
+			h.log.Error(models.ErrUnmarshal(err, obj))
+		}
+		writeMeshkitError(w, models.ErrUnmarshal(err, obj), http.StatusBadRequest)
 		return
 	}
-	if err = models.SMPPerformanceTestConfigValidator(perfTest); err != nil {
-		// logrus.Error(err)
-		// http.Error(w, err.Error(), http.StatusBadRequest)
-		h.log.Error(ErrRecordPreferences(err))
-		http.Error(w, ErrRecordPreferences(err).Error(), http.StatusBadRequest)
+	if err = models.PerformanceTestConfigValidator(perfTest); err != nil {
+		if h.log != nil {
+			h.log.Error(ErrRecordPreferences(err))
+		}
+		writeMeshkitError(w, ErrRecordPreferences(err), http.StatusBadRequest)
 		return
 	}
 	tid, err := provider.SMPTestConfigStore(req, perfTest)
 	if err != nil {
 		obj := "user preference"
-		// logrus.Errorf("unable to save user preferences: %v", err)
-		// http.Error(w, "unable to save user preferences", http.StatusInternalServerError)
-		h.log.Error(ErrFailToSave(err, obj))
-		http.Error(w, ErrFailToSave(err, obj).Error(), http.StatusBadRequest)
+		if h.log != nil {
+			h.log.Error(ErrFailToSave(err, obj))
+		}
+		writeMeshkitError(w, ErrFailToSave(err, obj), http.StatusInternalServerError)
 		return
 	}
-	_, _ = w.Write([]byte(tid))
+	writeJSONMessage(w, map[string]string{"test_uuid": tid}, http.StatusOK)
 }
 
 // UserTestPreferenceGet gets the PerformanceTestConfig object
 func (h *Handler) UserTestPreferenceGet(w http.ResponseWriter, req *http.Request, _ *models.Preference, _ *models.User, provider models.Provider) {
+	if !h.requireProvider(w, provider) {
+		return
+	}
+
 	q := req.URL.Query()
 	testUUID := q.Get("uuid")
-	h.log.Debug(testUUID)
+	if h.log != nil {
+		h.log.Debug(testUUID)
+	}
 	if testUUID == "" {
 		testPage := q.Get("page")
 		testPageSize := q.Get("pagesize")
 		testSearch := q.Get("search")
 		testOrder := q.Get("order")
-		h.log.Debug(testPage, testPageSize)
+		if h.log != nil {
+			h.log.Debug(testPage, testPageSize)
+		}
 		testObjJSON, err := provider.SMPTestConfigFetch(req, testPage, testPageSize, testSearch, testOrder)
 		if err != nil {
-			// logrus.Error("error fetching test configs")
-			// http.Error(w, "error fetching test configs", http.StatusInternalServerError)
-			h.log.Error(ErrTestConfigs)
-			http.Error(w, ErrTestConfigs.Error(), http.StatusInternalServerError)
+			if h.log != nil {
+				h.log.Error(ErrTestConfigs)
+			}
+			writeMeshkitError(w, ErrTestConfigs, http.StatusInternalServerError)
 			return
 		}
+		w.Header().Set("Content-Type", "application/json; charset=utf-8")
 		_, _ = w.Write(testObjJSON)
 	} else {
 		testObj, err := provider.SMPTestConfigGet(req, testUUID)
 		if err != nil {
-			// logrus.Error("error fetching test configs")
-			// http.Error(w, "error fetching test configs", http.StatusInternalServerError)
-			h.log.Error(ErrTestConfigs)
-			http.Error(w, ErrTestConfigs.Error(), http.StatusInternalServerError)
+			if h.log != nil {
+				h.log.Error(ErrTestConfigs)
+			}
+			writeMeshkitError(w, ErrTestConfigs, http.StatusInternalServerError)
 			return
 		}
 		if testObj == nil {
-			w.WriteHeader(http.StatusNotFound)
+			writeMeshkitError(w, ErrTestConfigs, http.StatusNotFound)
 			return
 		}
-		fmt.Printf("%v", testObj)
-		data, err := protojson.Marshal(testObj)
-		if err != nil {
-			// logrus.Errorf("error reading database: %v", err)
-			// http.Error(w, "error reading database", http.StatusInternalServerError)
-			h.log.Error(ErrReadConfig(err))
-			http.Error(w, ErrReadConfig(err).Error(), http.StatusInternalServerError)
-			return
-		}
-		_, err = w.Write(data)
-		if err != nil {
-			// logrus.Errorf("error writing response: %v", err)
-			// http.Error(w, "error writing response", http.StatusInternalServerError)
-			h.log.Error(ErrWriteResponse(err))
-			http.Error(w, ErrWriteResponse(err).Error(), http.StatusInternalServerError)
-			return
-		}
+		writeJSONMessage(w, testObj, http.StatusOK)
 	}
 }
 
 // UserTestPreferenceDelete deletes the PerformanceTestConfig object
 func (h *Handler) UserTestPreferenceDelete(w http.ResponseWriter, req *http.Request, _ *models.Preference, _ *models.User, provider models.Provider) {
+	if !h.requireProvider(w, provider) {
+		return
+	}
+
 	testUUID := req.URL.Query().Get("uuid")
 	if testUUID == "" {
 		obj := "field uuid"
-		// logrus.Error("field uuid not found")
-		// http.Error(w, "field uuid not found", http.StatusBadRequest)
-		h.log.Error(ErrQueryGet(obj))
-		http.Error(w, ErrQueryGet(obj).Error(), http.StatusBadRequest)
+		if h.log != nil {
+			h.log.Error(ErrQueryGet(obj))
+		}
+		writeMeshkitError(w, ErrQueryGet(obj), http.StatusBadRequest)
 		return
 	}
 	if err := provider.SMPTestConfigDelete(req, testUUID); err != nil {
 		obj := "testConfig"
-		// logrus.Errorf("error deleting testConfig: %v", err)
-		// http.Error(w, "error deleting testConfig", http.StatusBadRequest)
-		h.log.Error(ErrFailToDelete(err, obj))
-		http.Error(w, ErrFailToDelete(err, obj).Error(), http.StatusBadRequest)
+		if h.log != nil {
+			h.log.Error(ErrFailToDelete(err, obj))
+		}
+		writeMeshkitError(w, ErrFailToDelete(err, obj), http.StatusInternalServerError)
 		return
 	}
+
+	writeJSONEmptyObject(w, http.StatusOK)
 }

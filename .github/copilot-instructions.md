@@ -1,5 +1,9 @@
 # Copilot Instructions for Meshery
 
+## No-mistakes required for functional pull requests
+
+Functional pull requests must be pushed through no-mistakes (`no-mistakes axi run --intent "<goal>"` or `git push no-mistakes <branch>`), which writes the `## Pipeline` attestation the merge check requires. A clone without a `no-mistakes` remote needs `no-mistakes init` once. Website-only, documentation-only, and CI-only pull requests are exempt. See `AGENTS.md` and [Build & Release (CI)](../docs/content/en/project/contributing/build-and-release.md#no-mistakes-merge-gate).
+
 ## Project Overview
 
 Meshery is a cloud native manager that enables the design and management of Kubernetes-based infrastructure and applications. It is a CNCF project that supports 300+ integrations and provides visual and collaborative GitOps capabilities.
@@ -15,7 +19,7 @@ Meshery is a cloud native manager that enables the design and management of Kube
 ## Tech Stack
 
 ### Backend (Server & CLI)
-- **Language**: Go 1.25.5
+- **Language**: Go 1.26.4
 - **Framework**: Cobra (CLI), Go modules
 - **Key Libraries**: MeshKit, Viper (config), gqlgen (GraphQL)
 
@@ -24,7 +28,7 @@ Meshery is a cloud native manager that enables the design and management of Kube
 - **Design System**: Material UI (MUI)
 - **State Management**: Redux Toolkit
 - **API Client**: Relay (GraphQL), REST
-- **Node Version**: 20 LTS
+- **Node Version**: 22 LTS
 
 ## Code Style and Conventions
 

@@ -3,6 +3,9 @@ title: mesheryctl-component-search
 display_title: false
 command: component
 subcommand: search
+categories: [mesheryctl-component]
+aliases:
+- /reference/references/mesheryctl/component/search/
 ---
 
 # mesheryctl component search
@@ -11,12 +14,14 @@ Search registered components
 
 ## Synopsis
 
-Search components registered in Meshery Server based on kind
+Search components registered in Meshery Server based on kind. The query text is required and cannot contain only whitespace. Leading and trailing whitespace is automatically trimmed.
 
 <pre class='codeblock-pre'>
 <div class='codeblock'>
+<div class='clipboardjs'>
 mesheryctl component search [flags]
 
+</div>
 </div>
 </pre> 
 
@@ -25,24 +30,30 @@ mesheryctl component search [flags]
 Search for components using a query
 <pre class='codeblock-pre'>
 <div class='codeblock'>
+<div class='clipboardjs'>
 mesheryctl component search [query-text]
 
+</div>
 </div>
 </pre> 
 
 Search for multi-word component names (must be quoted)
 <pre class='codeblock-pre'>
 <div class='codeblock'>
+<div class='clipboardjs'>
 mesheryctl component search "Component name"
 
+</div>
 </div>
 </pre> 
 
 Search list of components of specified page [int]
 <pre class='codeblock-pre'>
 <div class='codeblock'>
+<div class='clipboardjs'>
 mesheryctl component search [query-text] [--page 1]
 
+</div>
 </div>
 </pre> 
 
@@ -52,7 +63,7 @@ mesheryctl component search [query-text] [--page 1]
 <div class='codeblock'>
   -h, --help           help for search
   -p, --page int       (optional) List next set of components with --page (default = 1) (default 1)
-  -s, --pagesize int   (optional) List next set of components with --pagesize (default = 10) (default 10)
+  -s, --pagesize int   (optional) Number of components per page (default = 10) (default 10)
 
 </div>
 </pre>
@@ -61,7 +72,7 @@ mesheryctl component search [query-text] [--page 1]
 
 <pre class='codeblock-pre'>
 <div class='codeblock'>
-      --config string   path to config file (default "/home/runner/.meshery/config.yaml")
+      --config string   path to config file (default "~/.meshery/config.yaml")
   -v, --verbose         verbose output
 
 </div>
@@ -69,4 +80,4 @@ mesheryctl component search [query-text] [--page 1]
 
 ## See Also
 
-Go back to [command reference index](/reference/mesheryctl/), if you want to add content manually to the CLI documentation, please refer to the [instruction](/project/contributing/contributing-cli#preserving-manually-added-documentation) for guidance.
+Go back to [command reference index]({{< ref "reference/mesheryctl/_index.md" >}}), if you want to add content manually to the CLI documentation, please refer to the [instruction]({{< ref "project/contributing/cli/cli.md#documenting" >}}) for guidance.

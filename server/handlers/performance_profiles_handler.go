@@ -1,69 +1,112 @@
 package handlers
 
 import (
+	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
-
-	// "io"
+	"io"
 	"net/http"
 
+	"github.com/gofrs/uuid"
 	"github.com/gorilla/mux"
-	"github.com/meshery/meshery/server/internal/sql"
 	"github.com/meshery/meshery/server/models"
+	meshkiterrors "github.com/meshery/meshkit/errors"
+	"gorm.io/gorm"
 )
+
+func performanceProfileIDFromRequest(r *http.Request) string {
+	return mux.Vars(r)["performanceProfileId"]
+}
 
 // SavePerformanceProfileHandler will save performance profile using the current provider's persistence mechanism
 func (h *Handler) SavePerformanceProfileHandler(
 	rw http.ResponseWriter,
 	r *http.Request,
 	_ *models.Preference,
-	_ *models.User,
+	user *models.User,
 	provider models.Provider,
 ) {
 	defer func() {
 		_ = r.Body.Close()
 	}()
 
-	parsedBody := &models.PerformanceProfile{}
-	parsedBody.Metadata = make(sql.Map, 0)
-	err := json.NewDecoder(r.Body).Decode(&parsedBody)
+	const maxBodyLimit = 4 << 20 // 4MB
+	body, err := io.ReadAll(http.MaxBytesReader(rw, r.Body, maxBodyLimit))
 	if err != nil {
-		rw.WriteHeader(http.StatusBadRequest)
-		//failed to read request body
-		h.log.Error(ErrRequestBody(err))
-		if _, writeErr := fmt.Fprintf(rw, ErrRequestBody(err).Error(), err); writeErr != nil {
-			h.log.Error(writeErr)
+		var maxBytesErr *http.MaxBytesError
+		if errors.As(err, &maxBytesErr) {
+			if h != nil && h.log != nil {
+				h.log.Error(ErrRequestBody(err))
+			}
+			writeMeshkitError(rw, ErrRequestBody(err), http.StatusRequestEntityTooLarge)
+			return
 		}
+		if h != nil && h.log != nil {
+			h.log.Error(ErrRequestBody(err))
+		}
+		writeMeshkitError(rw, ErrRequestBody(err), http.StatusBadRequest)
+		return
+	}
+	body = bytes.TrimSpace(body)
+	if len(body) == 0 || bytes.Equal(body, []byte("null")) {
+		err := fmt.Errorf("performance profile request body is empty or null")
+		if h != nil && h.log != nil {
+			h.log.Error(ErrRequestBody(err))
+		}
+		writeMeshkitError(rw, ErrRequestBody(err), http.StatusBadRequest)
 		return
 	}
 
-	j, _ := json.Marshal(parsedBody)
-	h.log.Info("performance profile is ", string(j))
+	parsedBody := &models.PerformanceProfile{}
+	err = json.Unmarshal(body, parsedBody)
+	if err != nil {
+		// failed to read request body
+		if h != nil && h.log != nil {
+			h.log.Error(ErrRequestBody(err))
+		}
+		writeMeshkitError(rw, ErrRequestBody(err), http.StatusBadRequest)
+		return
+	}
+	if user != nil && user.ID != uuid.Nil {
+		parsedBody.Owner = user.ID
+	}
+
+	if h != nil && h.log != nil {
+		j, _ := json.Marshal(parsedBody)
+		h.log.Info("performance profile is ", string(j))
+	}
+
+	if !h.requireProvider(rw, provider) {
+		return
+	}
 
 	token, err := provider.GetProviderToken(r)
 	if err != nil {
-		//unable to save user config data
-		h.log.Error(ErrRecordPreferences(err))
-		http.Error(rw, ErrRecordPreferences(err).Error(), http.StatusInternalServerError)
+		// unable to save user config data
+		if h != nil && h.log != nil {
+			h.log.Error(ErrRecordPreferences(err))
+		}
+		writeMeshkitError(rw, ErrRecordPreferences(err), http.StatusInternalServerError)
 		return
 	}
 
 	resp, err := provider.SavePerformanceProfile(token, parsedBody)
 	if err != nil {
 		obj := "performance profile"
-		//fail to save performance profile
-		h.log.Error(ErrFailToSave(err, obj))
-		http.Error(rw, ErrFailToSave(err, obj).Error(), http.StatusInternalServerError)
+		// fail to save performance profile
+		if h != nil && h.log != nil {
+			h.log.Error(ErrFailToSave(err, obj))
+		}
+		writeMeshkitError(rw, ErrFailToSave(err, obj), providerStatusOrInternal(err))
 		return
-	}
-
-	if h.config.PerformanceChannel != nil {
-		h.config.PerformanceChannel <- struct{}{}
 	}
 
 	rw.Header().Set("Content-Type", "application/json")
 	if _, err := fmt.Fprint(rw, string(resp)); err != nil {
-		h.log.Error(err)
+		if h != nil && h.log != nil {
+			h.log.Error(err)
+		}
 	}
 }
 
@@ -78,20 +121,38 @@ func (h *Handler) GetPerformanceProfilesHandler(
 ) {
 	q := r.URL.Query()
 
-	tokenString := r.Context().Value(models.TokenCtxKey).(string)
+	if !h.requireProvider(rw, provider) {
+		return
+	}
+	tokenString, ok := r.Context().Value(models.TokenCtxKey).(string)
+	if (!ok || tokenString == "") && provider.GetProviderType() != models.LocalProviderType {
+		fetchTokenErr := ErrFetchToken(fmt.Errorf("token not found in request context"))
+		if h != nil && h.log != nil {
+			h.log.Error(fetchTokenErr)
+		}
+		writeMeshkitError(rw, fetchTokenErr, http.StatusUnauthorized)
+		return
+	}
 
 	resp, err := provider.GetPerformanceProfiles(tokenString, q.Get("page"), q.Get("pagesize"), q.Get("search"), q.Get("order"))
 	if err != nil {
-		obj := "performance profile"
-		//get query performance profile
-		h.log.Error(ErrQueryGet(obj))
-		http.Error(rw, ErrQueryGet(obj).Error(), http.StatusInternalServerError)
+		if isPaginationError(err) {
+			writeMeshkitError(rw, err, http.StatusBadRequest)
+			return
+		}
+		fetchErr := ErrFetchProfiles(err)
+		if h != nil && h.log != nil {
+			h.log.Error(fetchErr)
+		}
+		writeMeshkitError(rw, fetchErr, providerStatusOrInternal(err))
 		return
 	}
 
 	rw.Header().Set("Content-Type", "application/json")
 	if _, err := fmt.Fprint(rw, string(resp)); err != nil {
-		h.log.Error(err)
+		if h != nil && h.log != nil {
+			h.log.Error(err)
+		}
 	}
 }
 
@@ -103,23 +164,57 @@ func (h *Handler) DeletePerformanceProfileHandler(
 	_ *models.User,
 	provider models.Provider,
 ) {
-	performanceProfileID := mux.Vars(r)["id"]
+	performanceProfileID := performanceProfileIDFromRequest(r)
+	if performanceProfileID == "" {
+		writeJSONError(rw, "performanceProfileId is required", http.StatusBadRequest)
+		return
+	}
+	if !h.requireProvider(rw, provider) {
+		return
+	}
+
+	key, err := uuid.FromString(performanceProfileID)
+	if err != nil || key == uuid.Nil {
+		invalidUUIDErr := models.ErrInvalidUUID(fmt.Errorf("invalid performance profile id: %q", performanceProfileID))
+		if h != nil && h.log != nil {
+			h.log.Error(invalidUUIDErr)
+		}
+		writeMeshkitError(rw, invalidUUIDErr, http.StatusBadRequest)
+		return
+	}
 
 	resp, err := provider.DeletePerformanceProfile(r, performanceProfileID)
 	if err != nil {
 		obj := "performance profile"
-		//fail to delete performance profile
-		h.log.Error(ErrFailToDelete(err, obj))
-		http.Error(rw, ErrFailToDelete(err, obj).Error(), http.StatusInternalServerError)
+		// a profile that does not exist is a 404, not a server failure
+		if errors.Is(err, gorm.ErrRecordNotFound) || meshkiterrors.GetCode(err) == models.ErrResultNotFoundCode || providerStatus(err) == http.StatusNotFound {
+			if h != nil && h.log != nil {
+				h.log.Warnf("No %s with ID %q found to delete", obj, performanceProfileID)
+			}
+			writeMeshkitError(rw, err, http.StatusNotFound)
+			return
+		}
+
+		// fail to delete performance profile
+		if h != nil && h.log != nil {
+			h.log.Error(ErrFailToDelete(err, obj))
+		}
+		// Keep the status a remote provider returned (403, 409, ...) and fall
+		// back to 500 only when the failure carries none, as the other delete
+		// handlers do.
+		writeMeshkitError(rw, ErrFailToDelete(err, obj), providerStatusOrInternal(err))
 		return
 	}
 
 	rw.Header().Set("Content-Type", "application/json")
 	if _, err := fmt.Fprint(rw, string(resp)); err != nil {
-		h.log.Error(err)
+		if h != nil && h.log != nil {
+			h.log.Error(err)
+		}
 	}
 }
 
+// GetPerformanceProfileHandler fetches a performance profile with the given id from the current provider
 func (h *Handler) GetPerformanceProfileHandler(
 	rw http.ResponseWriter,
 	r *http.Request,
@@ -127,19 +222,49 @@ func (h *Handler) GetPerformanceProfileHandler(
 	_ *models.User,
 	provider models.Provider,
 ) {
-	performanceProfileID := mux.Vars(r)["id"]
+	performanceProfileID := performanceProfileIDFromRequest(r)
+	if performanceProfileID == "" {
+		writeJSONError(rw, "performanceProfileId is required", http.StatusBadRequest)
+		return
+	}
+	if !h.requireProvider(rw, provider) {
+		return
+	}
+
+	key, err := uuid.FromString(performanceProfileID)
+	if err != nil || key == uuid.Nil {
+		invalidUUIDErr := models.ErrInvalidUUID(fmt.Errorf("invalid performance profile id: %q", performanceProfileID))
+		if h != nil && h.log != nil {
+			h.log.Error(invalidUUIDErr)
+		}
+		writeMeshkitError(rw, invalidUUIDErr, http.StatusBadRequest)
+		return
+	}
 
 	resp, err := provider.GetPerformanceProfile(r, performanceProfileID)
 	if err != nil {
-		obj := "performanceProfile"
-		//Queury Error performance profile
-		h.log.Error(ErrQueryGet(obj))
-		http.Error(rw, ErrQueryGet(obj).Error(), http.StatusInternalServerError)
+		obj := "performance profile"
+		// a profile that does not exist is a 404, not a server failure
+		if errors.Is(err, gorm.ErrRecordNotFound) || meshkiterrors.GetCode(err) == models.ErrResultNotFoundCode || providerStatus(err) == http.StatusNotFound {
+			if h != nil && h.log != nil {
+				h.log.Warnf("No %s with ID %q found", obj, performanceProfileID)
+			}
+			writeMeshkitError(rw, err, http.StatusNotFound)
+			return
+		}
+
+		fetchErr := ErrFetchProfile(err)
+		if h != nil && h.log != nil {
+			h.log.Error(fetchErr)
+		}
+		writeMeshkitError(rw, fetchErr, providerStatusOrInternal(err))
 		return
 	}
 
 	rw.Header().Set("Content-Type", "application/json")
 	if _, err := fmt.Fprint(rw, string(resp)); err != nil {
-		h.log.Error(err)
+		if h != nil && h.log != nil {
+			h.log.Error(err)
+		}
 	}
 }

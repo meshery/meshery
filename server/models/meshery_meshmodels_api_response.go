@@ -1,87 +1,427 @@
 package models
 
 import (
+	"encoding/json"
+
 	models "github.com/meshery/meshkit/models/meshmodel/core/v1beta1"
 	"github.com/meshery/meshkit/models/meshmodel/entity"
-	"github.com/meshery/schemas/models/v1beta1/component"
 	"github.com/meshery/schemas/models/v1beta1/model"
+	"github.com/meshery/schemas/models/v1beta3/component"
 )
 
-// API response model for meshmodel models API
+// MeshmodelsAPIResponse is the Meshery-local response envelope for
+// `GET /api/registry/models` (and its deprecated `/api/meshmodels/models`
+// alias). Canonical wire form is camelCase per the
+// identifier-naming migration; legacy snake_case keys (`page_size`,
+// `total_count`) are emitted alongside for the deprecation window so
+// external consumers still reading the old spellings keep working.
+// Unmarshal likewise accepts either spelling so any inbound serialization
+// (round-trip via clients) tolerates both.
+//
+// Once every known consumer has migrated off the snake_case keys, drop
+// MarshalJSON/UnmarshalJSON and keep only the camelCase struct tags.
+//
+// TODO: Replace these local envelopes with Go models generated from the
+// schemas registry construct (schemas/constructs/v1beta1/registry/api.yml)
+// once the legacy keys drop; the construct is excluded from Go generation
+// until then.
 type MeshmodelsAPIResponse struct {
-	Page     int                     `json:"page"`
-	PageSize int                     `json:"page_size"`
-	Count    int64                   `json:"total_count"`
-	Models   []model.ModelDefinition `json:"models"`
+	Page       int                     `json:"page"`
+	PageSize   int                     `json:"pageSize"`
+	TotalCount int64                   `json:"totalCount"`
+	Models     []model.ModelDefinition `json:"models"`
 }
 
-// API response model for meshmodel models API that contains the number of duplicates for each model
+func (p MeshmodelsAPIResponse) MarshalJSON() ([]byte, error) {
+	type alias MeshmodelsAPIResponse
+	return json.Marshal(struct {
+		alias
+		PageSizeLegacy   int   `json:"page_size"`
+		TotalCountLegacy int64 `json:"total_count"`
+	}{
+		alias:            alias(p),
+		PageSizeLegacy:   p.PageSize,
+		TotalCountLegacy: p.TotalCount,
+	})
+}
+
+func (p *MeshmodelsAPIResponse) UnmarshalJSON(data []byte) error {
+	var raw struct {
+		Page             int                     `json:"page"`
+		PageSize         *int                    `json:"pageSize"`
+		PageSizeLegacy   *int                    `json:"page_size"`
+		TotalCount       *int64                  `json:"totalCount"`
+		TotalCountLegacy *int64                  `json:"total_count"`
+		Models           []model.ModelDefinition `json:"models"`
+	}
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return err
+	}
+	p.Page = raw.Page
+	p.Models = raw.Models
+	// Match stdlib json.Unmarshal semantics: fields absent from the input
+	// reset to their zero value on the destination (important when callers
+	// reuse the same MeshmodelsAPIResponse across decodes).
+	p.PageSize = 0
+	switch {
+	case raw.PageSize != nil:
+		p.PageSize = *raw.PageSize
+	case raw.PageSizeLegacy != nil:
+		p.PageSize = *raw.PageSizeLegacy
+	}
+	p.TotalCount = 0
+	switch {
+	case raw.TotalCount != nil:
+		p.TotalCount = *raw.TotalCount
+	case raw.TotalCountLegacy != nil:
+		p.TotalCount = *raw.TotalCountLegacy
+	}
+	return nil
+}
+
+// MeshmodelsDuplicateAPIResponse is the response envelope for the
+// duplicates variant of the meshmodels list endpoint. Wire-form rules
+// mirror MeshmodelsAPIResponse above.
 type MeshmodelsDuplicateAPIResponse struct {
-	Page     int                       `json:"page"`
-	PageSize int                       `json:"page_size"`
-	Count    int64                     `json:"total_count"`
-	Models   []DuplicateResponseModels `json:"models"`
+	Page       int                       `json:"page"`
+	PageSize   int                       `json:"pageSize"`
+	TotalCount int64                     `json:"totalCount"`
+	Models     []DuplicateResponseModels `json:"models"`
 }
 
-// API response model for meshmodel components API
+func (p MeshmodelsDuplicateAPIResponse) MarshalJSON() ([]byte, error) {
+	type alias MeshmodelsDuplicateAPIResponse
+	return json.Marshal(struct {
+		alias
+		PageSizeLegacy   int   `json:"page_size"`
+		TotalCountLegacy int64 `json:"total_count"`
+	}{
+		alias:            alias(p),
+		PageSizeLegacy:   p.PageSize,
+		TotalCountLegacy: p.TotalCount,
+	})
+}
+
+func (p *MeshmodelsDuplicateAPIResponse) UnmarshalJSON(data []byte) error {
+	var raw struct {
+		Page             int                       `json:"page"`
+		PageSize         *int                      `json:"pageSize"`
+		PageSizeLegacy   *int                      `json:"page_size"`
+		TotalCount       *int64                    `json:"totalCount"`
+		TotalCountLegacy *int64                    `json:"total_count"`
+		Models           []DuplicateResponseModels `json:"models"`
+	}
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return err
+	}
+	p.Page = raw.Page
+	p.Models = raw.Models
+	p.PageSize = 0
+	switch {
+	case raw.PageSize != nil:
+		p.PageSize = *raw.PageSize
+	case raw.PageSizeLegacy != nil:
+		p.PageSize = *raw.PageSizeLegacy
+	}
+	p.TotalCount = 0
+	switch {
+	case raw.TotalCount != nil:
+		p.TotalCount = *raw.TotalCount
+	case raw.TotalCountLegacy != nil:
+		p.TotalCount = *raw.TotalCountLegacy
+	}
+	return nil
+}
+
+// MeshmodelComponentsAPIResponse is the response envelope for the
+// meshmodel components list endpoint. Wire-form rules mirror
+// MeshmodelsAPIResponse above.
 type MeshmodelComponentsAPIResponse struct {
 	Page       int                             `json:"page"`
-	PageSize   int                             `json:"page_size"`
-	Count      int64                           `json:"total_count"`
+	PageSize   int                             `json:"pageSize"`
+	TotalCount int64                           `json:"totalCount"`
 	Components []component.ComponentDefinition `json:"components"`
 }
 
-// API response model for meshmodel components API that contains the number of duplicates for each component
+func (p MeshmodelComponentsAPIResponse) MarshalJSON() ([]byte, error) {
+	type alias MeshmodelComponentsAPIResponse
+	return json.Marshal(struct {
+		alias
+		PageSizeLegacy   int   `json:"page_size"`
+		TotalCountLegacy int64 `json:"total_count"`
+	}{
+		alias:            alias(p),
+		PageSizeLegacy:   p.PageSize,
+		TotalCountLegacy: p.TotalCount,
+	})
+}
+
+func (p *MeshmodelComponentsAPIResponse) UnmarshalJSON(data []byte) error {
+	var raw struct {
+		Page             int                             `json:"page"`
+		PageSize         *int                            `json:"pageSize"`
+		PageSizeLegacy   *int                            `json:"page_size"`
+		TotalCount       *int64                          `json:"totalCount"`
+		TotalCountLegacy *int64                          `json:"total_count"`
+		Components       []component.ComponentDefinition `json:"components"`
+	}
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return err
+	}
+	p.Page = raw.Page
+	p.Components = raw.Components
+	p.PageSize = 0
+	switch {
+	case raw.PageSize != nil:
+		p.PageSize = *raw.PageSize
+	case raw.PageSizeLegacy != nil:
+		p.PageSize = *raw.PageSizeLegacy
+	}
+	p.TotalCount = 0
+	switch {
+	case raw.TotalCount != nil:
+		p.TotalCount = *raw.TotalCount
+	case raw.TotalCountLegacy != nil:
+		p.TotalCount = *raw.TotalCountLegacy
+	}
+	return nil
+}
+
+// MeshmodelComponentsDuplicateAPIResponse is the response envelope for
+// the duplicates variant of the components list endpoint. Wire-form rules
+// mirror MeshmodelsAPIResponse above.
 type MeshmodelComponentsDuplicateAPIResponse struct {
 	Page       int                          `json:"page"`
-	PageSize   int                          `json:"page_size"`
-	Count      int64                        `json:"total_count"`
+	PageSize   int                          `json:"pageSize"`
+	TotalCount int64                        `json:"totalCount"`
 	Components []DuplicateResponseComponent `json:"components"`
 }
 
-// API response model for meshmodel relationships API
-type MeshmodelRelationshipsAPIResponse struct {
-	Page          int             `json:"page"`
-	PageSize      int             `json:"page_size"`
-	Count         int64           `json:"total_count"`
-	Relationships []entity.Entity `json:"relationships"`
-}
-type EntityCount struct {
-	CompCount     int `json:"comp_count"`
-	RelCount      int `json:"rel_count"`
-	ModelCount    int `json:"model_count"`
-	ErrCompCount  int `json:"err_comp_count"`
-	ErrRelCount   int `json:"err_rel_count"`
-	ErrModelCount int `json:"err_model_count"`
-	TotalErrCount int `json:"total_err_count"`
-}
-type EntityTypeSummary struct {
-	SuccessfulComponents            []map[string]interface{} `json:"successful_components"`
-	SuccessfulRelationships         []map[string]interface{} `json:"successful_relationships"`
-	SuccessfulModels                []map[string]interface{} `json:"successful_models"`
-	UnsuccessfulEntityNameWithError []interface{}            `json:"unsuccessful_component_names"`
-}
-type RegistryAPIResponse struct {
-	EntityCount       EntityCount       `json:"entity_count"`
-	ErrMsg            string            `json:"err_msg"`
-	EntityTypeSummary EntityTypeSummary `json:"entity_type_summary"`
-	ModelName         []string          `json:"model_name"`
+func (p MeshmodelComponentsDuplicateAPIResponse) MarshalJSON() ([]byte, error) {
+	type alias MeshmodelComponentsDuplicateAPIResponse
+	return json.Marshal(struct {
+		alias
+		PageSizeLegacy   int   `json:"page_size"`
+		TotalCountLegacy int64 `json:"total_count"`
+	}{
+		alias:            alias(p),
+		PageSizeLegacy:   p.PageSize,
+		TotalCountLegacy: p.TotalCount,
+	})
 }
 
-// API response model for meshmodel categories API
+func (p *MeshmodelComponentsDuplicateAPIResponse) UnmarshalJSON(data []byte) error {
+	var raw struct {
+		Page             int                          `json:"page"`
+		PageSize         *int                         `json:"pageSize"`
+		PageSizeLegacy   *int                         `json:"page_size"`
+		TotalCount       *int64                       `json:"totalCount"`
+		TotalCountLegacy *int64                       `json:"total_count"`
+		Components       []DuplicateResponseComponent `json:"components"`
+	}
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return err
+	}
+	p.Page = raw.Page
+	p.Components = raw.Components
+	p.PageSize = 0
+	switch {
+	case raw.PageSize != nil:
+		p.PageSize = *raw.PageSize
+	case raw.PageSizeLegacy != nil:
+		p.PageSize = *raw.PageSizeLegacy
+	}
+	p.TotalCount = 0
+	switch {
+	case raw.TotalCount != nil:
+		p.TotalCount = *raw.TotalCount
+	case raw.TotalCountLegacy != nil:
+		p.TotalCount = *raw.TotalCountLegacy
+	}
+	return nil
+}
+
+// MeshmodelRelationshipsAPIResponse is the response envelope for the
+// relationships list endpoint. Wire-form rules mirror MeshmodelsAPIResponse.
+type MeshmodelRelationshipsAPIResponse struct {
+	Page          int             `json:"page"`
+	PageSize      int             `json:"pageSize"`
+	TotalCount    int64           `json:"totalCount"`
+	Relationships []entity.Entity `json:"relationships"`
+}
+
+func (p MeshmodelRelationshipsAPIResponse) MarshalJSON() ([]byte, error) {
+	type alias MeshmodelRelationshipsAPIResponse
+	return json.Marshal(struct {
+		alias
+		PageSizeLegacy   int   `json:"page_size"`
+		TotalCountLegacy int64 `json:"total_count"`
+	}{
+		alias:            alias(p),
+		PageSizeLegacy:   p.PageSize,
+		TotalCountLegacy: p.TotalCount,
+	})
+}
+
+func (p *MeshmodelRelationshipsAPIResponse) UnmarshalJSON(data []byte) error {
+	var raw struct {
+		Page             int             `json:"page"`
+		PageSize         *int            `json:"pageSize"`
+		PageSizeLegacy   *int            `json:"page_size"`
+		TotalCount       *int64          `json:"totalCount"`
+		TotalCountLegacy *int64          `json:"total_count"`
+		Relationships    []entity.Entity `json:"relationships"`
+	}
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return err
+	}
+	p.Page = raw.Page
+	p.Relationships = raw.Relationships
+	p.PageSize = 0
+	switch {
+	case raw.PageSize != nil:
+		p.PageSize = *raw.PageSize
+	case raw.PageSizeLegacy != nil:
+		p.PageSize = *raw.PageSizeLegacy
+	}
+	p.TotalCount = 0
+	switch {
+	case raw.TotalCount != nil:
+		p.TotalCount = *raw.TotalCount
+	case raw.TotalCountLegacy != nil:
+		p.TotalCount = *raw.TotalCountLegacy
+	}
+	return nil
+}
+
+type EntityCount struct {
+	CompCount     int `json:"compCount"`
+	RelCount      int `json:"relCount"`
+	ModelCount    int `json:"modelCount"`
+	ErrCompCount  int `json:"errCompCount"`
+	ErrRelCount   int `json:"errRelCount"`
+	ErrModelCount int `json:"errModelCount"`
+	TotalErrCount int `json:"totalErrCount"`
+}
+
+type EntityTypeSummary struct {
+	SuccessfulComponents            []map[string]interface{} `json:"successfulComponents"`
+	SuccessfulRelationships         []map[string]interface{} `json:"successfulRelationships"`
+	SuccessfulModels                []map[string]interface{} `json:"successfulModels"`
+	UnsuccessfulEntityNameWithError []interface{}            `json:"unsuccessfulComponentNames"`
+}
+
+type RegistryAPIResponse struct {
+	EntityCount       EntityCount       `json:"entityCount"`
+	ErrMsg            string            `json:"errMsg"`
+	EntityTypeSummary EntityTypeSummary `json:"entityTypeSummary"`
+	ModelName         []string          `json:"modelName"`
+}
+
+// MeshmodelCategoriesAPIResponse is the response envelope for the
+// categories list endpoint. Wire-form rules mirror MeshmodelsAPIResponse.
 type MeshmodelCategoriesAPIResponse struct {
 	Page       int             `json:"page"`
-	PageSize   int             `json:"page_size"`
-	Count      int64           `json:"total_count"`
+	PageSize   int             `json:"pageSize"`
+	TotalCount int64           `json:"totalCount"`
 	Categories []entity.Entity `json:"categories"`
 }
 
-// API response model for meshmodel relationships API
+func (p MeshmodelCategoriesAPIResponse) MarshalJSON() ([]byte, error) {
+	type alias MeshmodelCategoriesAPIResponse
+	return json.Marshal(struct {
+		alias
+		PageSizeLegacy   int   `json:"page_size"`
+		TotalCountLegacy int64 `json:"total_count"`
+	}{
+		alias:            alias(p),
+		PageSizeLegacy:   p.PageSize,
+		TotalCountLegacy: p.TotalCount,
+	})
+}
+
+func (p *MeshmodelCategoriesAPIResponse) UnmarshalJSON(data []byte) error {
+	var raw struct {
+		Page             int             `json:"page"`
+		PageSize         *int            `json:"pageSize"`
+		PageSizeLegacy   *int            `json:"page_size"`
+		TotalCount       *int64          `json:"totalCount"`
+		TotalCountLegacy *int64          `json:"total_count"`
+		Categories       []entity.Entity `json:"categories"`
+	}
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return err
+	}
+	p.Page = raw.Page
+	p.Categories = raw.Categories
+	p.PageSize = 0
+	switch {
+	case raw.PageSize != nil:
+		p.PageSize = *raw.PageSize
+	case raw.PageSizeLegacy != nil:
+		p.PageSize = *raw.PageSizeLegacy
+	}
+	p.TotalCount = 0
+	switch {
+	case raw.TotalCount != nil:
+		p.TotalCount = *raw.TotalCount
+	case raw.TotalCountLegacy != nil:
+		p.TotalCount = *raw.TotalCountLegacy
+	}
+	return nil
+}
+
+// MeshmodelPoliciesAPIResponse is the response envelope for the
+// policies list endpoint. Wire-form rules mirror MeshmodelsAPIResponse.
 type MeshmodelPoliciesAPIResponse struct {
-	Page     int             `json:"page"`
-	PageSize int             `json:"page_size"`
-	Count    int64           `json:"total_count"`
-	Policies []entity.Entity `json:"policies"`
+	Page       int             `json:"page"`
+	PageSize   int             `json:"pageSize"`
+	TotalCount int64           `json:"totalCount"`
+	Policies   []entity.Entity `json:"policies"`
+}
+
+func (p MeshmodelPoliciesAPIResponse) MarshalJSON() ([]byte, error) {
+	type alias MeshmodelPoliciesAPIResponse
+	return json.Marshal(struct {
+		alias
+		PageSizeLegacy   int   `json:"page_size"`
+		TotalCountLegacy int64 `json:"total_count"`
+	}{
+		alias:            alias(p),
+		PageSizeLegacy:   p.PageSize,
+		TotalCountLegacy: p.TotalCount,
+	})
+}
+
+func (p *MeshmodelPoliciesAPIResponse) UnmarshalJSON(data []byte) error {
+	var raw struct {
+		Page             int             `json:"page"`
+		PageSize         *int            `json:"pageSize"`
+		PageSizeLegacy   *int            `json:"page_size"`
+		TotalCount       *int64          `json:"totalCount"`
+		TotalCountLegacy *int64          `json:"total_count"`
+		Policies         []entity.Entity `json:"policies"`
+	}
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return err
+	}
+	p.Page = raw.Page
+	p.Policies = raw.Policies
+	p.PageSize = 0
+	switch {
+	case raw.PageSize != nil:
+		p.PageSize = *raw.PageSize
+	case raw.PageSizeLegacy != nil:
+		p.PageSize = *raw.PageSizeLegacy
+	}
+	p.TotalCount = 0
+	switch {
+	case raw.TotalCount != nil:
+		p.TotalCount = *raw.TotalCount
+	case raw.TotalCountLegacy != nil:
+		p.TotalCount = *raw.TotalCountLegacy
+	}
+	return nil
 }
 
 type DuplicateResponseComponent struct {
@@ -94,52 +434,133 @@ type DuplicateResponseModels struct {
 	Duplicates int `json:"duplicates"`
 }
 
+// MeshmodelRegistrantsAPIResponse is the response envelope for the
+// registrants list endpoint. Wire-form rules mirror MeshmodelsAPIResponse.
 type MeshmodelRegistrantsAPIResponse struct {
 	Page        int                                      `json:"page"`
-	PageSize    int                                      `json:"page_size"`
-	Count       int64                                    `json:"total_count"`
+	PageSize    int                                      `json:"pageSize"`
+	TotalCount  int64                                    `json:"totalCount"`
 	Registrants []models.MeshModelHostsWithEntitySummary `json:"registrants"`
 }
 
-func FindDuplicateComponents(components []component.ComponentDefinition) []DuplicateResponseComponent {
-	set := make(map[string]int)
+func (p MeshmodelRegistrantsAPIResponse) MarshalJSON() ([]byte, error) {
+	type alias MeshmodelRegistrantsAPIResponse
+	return json.Marshal(struct {
+		alias
+		PageSizeLegacy   int   `json:"page_size"`
+		TotalCountLegacy int64 `json:"total_count"`
+	}{
+		alias:            alias(p),
+		PageSizeLegacy:   p.PageSize,
+		TotalCountLegacy: p.TotalCount,
+	})
+}
 
-	for _, comp := range components {
-		key := comp.Component.Kind + "@" + comp.Component.Version + "@" + comp.Model.Name
+func (p *MeshmodelRegistrantsAPIResponse) UnmarshalJSON(data []byte) error {
+	var raw struct {
+		Page             int                                      `json:"page"`
+		PageSize         *int                                     `json:"pageSize"`
+		PageSizeLegacy   *int                                     `json:"page_size"`
+		TotalCount       *int64                                   `json:"totalCount"`
+		TotalCountLegacy *int64                                   `json:"total_count"`
+		Registrants      []models.MeshModelHostsWithEntitySummary `json:"registrants"`
+	}
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return err
+	}
+	p.Page = raw.Page
+	p.Registrants = raw.Registrants
+	p.PageSize = 0
+	switch {
+	case raw.PageSize != nil:
+		p.PageSize = *raw.PageSize
+	case raw.PageSizeLegacy != nil:
+		p.PageSize = *raw.PageSizeLegacy
+	}
+	p.TotalCount = 0
+	switch {
+	case raw.TotalCount != nil:
+		p.TotalCount = *raw.TotalCount
+	case raw.TotalCountLegacy != nil:
+		p.TotalCount = *raw.TotalCountLegacy
+	}
+	return nil
+}
+
+type componentKey struct {
+	kind      string
+	version   string
+	modelName string
+	hasModel  bool
+}
+
+func FindDuplicateComponents(components []component.ComponentDefinition) []DuplicateResponseComponent {
+	n := len(components)
+	if n == 0 {
+		return []DuplicateResponseComponent{}
+	}
+
+	set := make(map[componentKey]int, n)
+	keys := make([]componentKey, n)
+
+	for i := range components {
+		var modelName string
+		hasModel := components[i].Model != nil
+		if hasModel {
+			modelName = components[i].Model.Name
+		}
+		key := componentKey{
+			kind:      components[i].Component.Kind,
+			version:   components[i].Component.Version,
+			modelName: modelName,
+			hasModel:  hasModel,
+		}
+		keys[i] = key
 		set[key]++
 	}
 
-	var comps []DuplicateResponseComponent
+	comps := make([]DuplicateResponseComponent, n)
 
-	for _, comp := range components {
-		key := comp.Component.Kind + "@" + comp.Component.Version + "@" + comp.Model.Name
-
-		comps = append(comps, DuplicateResponseComponent{
-			ComponentDefinition: comp,
-			Duplicates:          set[key] - 1,
-		})
+	for i := range components {
+		comps[i] = DuplicateResponseComponent{
+			ComponentDefinition: components[i],
+			Duplicates:          set[keys[i]] - 1,
+		}
 	}
 
 	return comps
 }
 
-func FindDuplicateModels(models []model.ModelDefinition) []DuplicateResponseModels {
-	set := make(map[string]int)
+type modelKey struct {
+	name    string
+	version string
+}
 
-	for _, model := range models {
-		key := model.Name + "@" + model.Version
+func FindDuplicateModels(models []model.ModelDefinition) []DuplicateResponseModels {
+	n := len(models)
+	if n == 0 {
+		return []DuplicateResponseModels{}
+	}
+
+	set := make(map[modelKey]int, n)
+	keys := make([]modelKey, n)
+
+	for i := range models {
+		key := modelKey{
+			name:    models[i].Name,
+			version: models[i].Version,
+		}
+		keys[i] = key
 		set[key]++
 	}
 
-	var mods []DuplicateResponseModels
+	mods := make([]DuplicateResponseModels, n)
 
-	for _, model := range models {
-		key := model.Name + "@" + model.Version
-
-		mods = append(mods, DuplicateResponseModels{
-			ModelDefinition: model,
-			Duplicates:      set[key] - 1,
-		})
+	for i := range models {
+		mods[i] = DuplicateResponseModels{
+			ModelDefinition: models[i],
+			Duplicates:      set[keys[i]] - 1,
+		}
 	}
 
 	return mods

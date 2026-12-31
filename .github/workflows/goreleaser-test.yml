@@ -8,6 +8,7 @@ jobs:
     name: Mesheryctl build
     if: github.repository == 'meshery/meshery'
     runs-on: macos-latest
+    timeout-minutes: 60
     steps:
       - name: Check out code
         uses: actions/checkout@v6
@@ -16,7 +17,7 @@ jobs:
       - name: Set up Go
         uses: actions/setup-go@master
         with:
-          go-version: "1.25"
+          go-version-file: go.mod
       - name: goreleaser with tag
         uses: goreleaser/goreleaser-action@v6
         env:

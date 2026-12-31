@@ -1,20 +1,26 @@
 package stages
 
 import (
+	"context"
 	"sync"
 
 	"github.com/meshery/schemas/models/core"
-	"github.com/meshery/schemas/models/v1beta1/component"
-	"github.com/meshery/schemas/models/v1beta1/pattern"
+	"github.com/meshery/schemas/models/v1beta2/component"
+	pattern "github.com/meshery/schemas/models/v1beta3/design"
 )
 
 // Data is the struct that will be passed on each stage
 type Data struct {
+	Ctx                           context.Context
 	Pattern                       *pattern.PatternFile
 	DeclartionToDefinitionMapping map[core.Uuid]component.ComponentDefinition
 	// Other is for passing metadata across different stages
 	Lock  sync.Mutex
 	Other map[string]interface{}
+
+	// declared holds the design's components as declared, before Format
+	// excluded the ignored ones, so that references keep their indexes.
+	declared []*component.ComponentDefinition
 }
 
 // ChainStageFunction is the type for function that will be invoked on each stage of the chain
