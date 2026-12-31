@@ -170,13 +170,16 @@ var switchCmd = &cobra.Command{
 	Use:   "switch [stable|stable-version|edge|edge-version]",
 	Short: "Switch release channel and version",
 	Long: `Switch release channel and version of context in focus.
-If you decline the Kubernetes restart confirmation, the previous channel and version are restored.
+If you decline or do not answer the Kubernetes restart confirmation, the previous channel and version are restored.
 Find more information at: https://docs.meshery.io/reference/mesheryctl/system/channel/switch`,
 	Example: `
 // Switch between release channels
 mesheryctl system channel switch [stable|stable-version|edge|edge-version]
 
-// If the Kubernetes restart confirmation is declined, the previous channel is restored
+// If the restart confirmation is declined or unanswered, the previous channel is restored
+
+// If the restart fails, retry for the same context
+mesheryctl system start --context [context]
 	`,
 	PreRunE: func(cmd *cobra.Command, args []string) error {
 		//Check prerequisite
@@ -242,7 +245,7 @@ mesheryctl system channel switch [stable|stable-version|edge|edge-version]
 				})
 			}
 			if err != nil {
-				return fmt.Errorf("%w (also failed to restore the previous channel: %v)", restartErr, err)
+				return ErrWriteConfig(fmt.Errorf("%w (also failed to restore the previous channel: %v)", restartErr, err))
 			}
 			utils.Log.Infof("Channel restored to %s-%s", old.Channel, old.Version)
 			if declined {

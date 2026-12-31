@@ -182,3 +182,5 @@ func init() {
 
 // unansweredPromptError means the restart prompt could not be read.
 type unansweredPromptError struct{ error }
+
+func (e unansweredPromptError) Unwrap() error { return e.error }

@@ -16,7 +16,7 @@ Switch release channel and version
 
 Switch release channel and version of context in focus.
 If you decline or do not answer the Kubernetes restart confirmation, the previous channel and version are restored.
-If restarting fails after the switch, the new channel remains selected. Retry with `mesheryctl system start --context <context>`.
+If restarting fails after the switch, the new channel remains selected. Retry with `mesheryctl system start --context [context]`.
 
 <pre class='codeblock-pre'>
 <div class='codeblock'>
@@ -45,7 +45,7 @@ If restarting fails, the new channel is kept. Retry the start for the active con
 <pre class='codeblock-pre'>
 <div class='codeblock'>
 <div class='clipboardjs'>
-mesheryctl system start --context <context>
+mesheryctl system start --context [context]
 
 </div>
 </div>
