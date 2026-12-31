@@ -13,6 +13,7 @@ import (
 
 	"github.com/gofrs/uuid"
 	"github.com/meshery/meshery/server/models/connections"
+	"github.com/meshery/meshery/server/models/httputil"
 	"github.com/meshery/meshkit/logger"
 )
 
@@ -175,6 +176,92 @@ func TestRemoteProviderSaveConnectionTimesOutOnStalledRefresh(t *testing.T) {
 
 	if got := refreshCalls.Load(); got != 1 {
 		t.Fatalf("expected 1 /refresh call, got %d", got)
+	}
+}
+func TestRemoteProviderGetConnectionByIDPreservesResponseMetadata(t *testing.T) {
+	tests := []struct {
+		name       string
+		status     int
+		retryAfter string
+		truncated  bool
+		wantDelay  string
+	}{
+		{
+			name:       "rate limited",
+			status:     http.StatusTooManyRequests,
+			retryAfter: "7",
+			wantDelay:  "7",
+		},
+		{
+			name:       "rate limited with truncated body",
+			status:     http.StatusTooManyRequests,
+			retryAfter: "7",
+			truncated:  true,
+			wantDelay:  "7",
+		},
+		{
+			name:   "not found",
+			status: http.StatusNotFound,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				if tc.retryAfter != "" {
+					w.Header().Set("Retry-After", tc.retryAfter)
+				}
+
+				if tc.truncated {
+					w.Header().Set("Content-Length", "100")
+				}
+
+				w.WriteHeader(tc.status)
+				if tc.truncated {
+					_, _ = w.Write([]byte("short"))
+					return
+				}
+
+				_, _ = w.Write([]byte(`{"error":"provider request failed"}`))
+			}))
+			t.Cleanup(srv.Close)
+
+			log, err := logger.New("test", logger.Options{Format: logger.SyslogLogFormat})
+			if err != nil {
+				t.Fatalf("failed to create logger: %v", err)
+			}
+
+			rp := &RemoteProvider{
+				RemoteProviderURL: srv.URL,
+				Log:               log,
+				ProviderProperties: ProviderProperties{
+					ProviderName: "test-remote",
+					Capabilities: Capabilities{
+						{Feature: PersistConnection, Endpoint: "/api/integrations/connections"},
+					},
+				},
+			}
+
+			connID := uuid.Must(uuid.NewV4())
+			_, status, callErr := rp.GetConnectionByID("test-token", connID)
+
+			if callErr == nil {
+				t.Fatal("expected GetConnectionByID to return an error")
+			}
+
+			if status != tc.status {
+				t.Fatalf("status = %d, want %d", status, tc.status)
+			}
+
+			if got, ok := httputil.ProviderStatusCode(callErr); !ok || got != tc.status {
+				t.Errorf("ProviderStatusCode = (%d, %t), want (%d, true)", got, ok, tc.status)
+			}
+
+			if got, ok := httputil.ProviderRetryAfterSeconds(callErr); ok != (tc.wantDelay != "") || got != tc.wantDelay {
+				t.Errorf("ProviderRetryAfterSeconds = (%q, %t), want (%q, %t)",
+					got, ok, tc.wantDelay, tc.wantDelay != "")
+			}
+		})
 	}
 }
 

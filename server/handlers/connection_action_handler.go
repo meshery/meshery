@@ -21,7 +21,8 @@ import (
 )
 
 // beforeMeshsyncModeControllerLock is a test synchronization hook.
-// It is nil during normal operation.
+// It is nil during normal operation. Tests that install this package-level
+// hook must not call t.Parallel().
 var beforeMeshsyncModeControllerLock func(core.Uuid)
 
 // flushMeshsyncAction is a connection action that is not yet part of the

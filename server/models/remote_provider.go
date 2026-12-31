@@ -5816,7 +5816,12 @@ func (l *RemoteProvider) GetConnectionByID(token string, connectionID core.Uuid)
 	} else {
 		l.Log.Errorf("failed to retrieve connection with id %s: unexpected status %d, resp body: %s", connectionID, resp.StatusCode, string(bdr))
 	}
-	return nil, resp.StatusCode, withRemoteResponseMetadata(ErrFetch(fmt.Errorf("unable to retrieve connection with id %s", connectionID), "connection", resp.StatusCode), resp)
+	fetchErr := ErrFetch(
+		fmt.Errorf("unable to retrieve connection with id %s", connectionID),
+		"connection",
+		resp.StatusCode,
+	)
+	return nil, resp.StatusCode, withRemoteResponseMetadata(fetchErr, resp)
 }
 
 // putConnection is the only place a connection is PUT by its id. It applies
