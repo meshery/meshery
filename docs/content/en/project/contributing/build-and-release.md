@@ -41,8 +41,11 @@ Some portions of the workflow require secrets to accomplish their tasks. These s
 - `GLOBAL_TOKEN`: Used for securely transmitting performance test results for the None Provider.
 - `NPM_TOKEN`: npm authentication token, used to perform authentication against the npm registry in meshery deployment workflow.
 - `COMMUNITY_MANAGER_TOKEN`: GitHub token for the meeting workflows. It commits meeting minutes (`meeting-minutes-update.yml`) and newcomers meeting directories (`auto-newcomers-meet-dir.yml`), and approves and merges meeting minutes pull requests (`auto-merge-meeting-minutes.yml`).
+- `COPILOT_GITHUB_TOKEN`: Authenticates GitHub Copilot, which runs the pull request reviewer (`pull-request-reviewer.lock.yml`).
 - `DISCOURSE_URL`: Address of the Discourse forum that meeting minutes are fetched from (`meeting-minutes-update.yml`). Defaults to `https://discuss.meshery.io` when it is not set.
 - `GH_ACCESS_TOKEN`: GitHub access token for various operations
+- `GH_AW_GITHUB_MCP_SERVER_TOKEN`: Optional token for the GitHub tools of the pull request reviewer (`pull-request-reviewer.lock.yml`). Falls back to `GH_AW_GITHUB_TOKEN`, then `GITHUB_TOKEN`.
+- `GH_AW_GITHUB_TOKEN`: Optional token that the pull request reviewer posts its comments with. Falls back to `GITHUB_TOKEN`.
 - `INTEGRATION_SPREADSHEET_CRED`: Credentials for integration spreadsheet access
 - `MAIL_PASSWORD`: Password for email notifications
 - `MAIL_USERNAME`: Username for email notifications
