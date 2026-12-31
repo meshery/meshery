@@ -106,18 +106,9 @@ func LoadLatestCommittedRelationships(modelsDir, modelFilter string) ([]Committe
 		}
 
 		modelPath := filepath.Join(modelsDir, dirModelName)
-		latestVersionDir, err := newestModelVersionDir(modelPath)
+		versionRecords, err := loadLatestRelationshipsForModel(modelsDir, modelPath, dirModelName, modelFilter)
 		if err != nil {
-			return nil, fmt.Errorf("determine newest version for model %s: %w", dirModelName, err)
-		}
-		if latestVersionDir == "" {
-			continue
-		}
-
-		versionName := filepath.Base(latestVersionDir)
-		versionRecords, err := loadRelationshipsInVersionDir(modelsDir, latestVersionDir, dirModelName, versionName, modelFilter)
-		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("load relationships for model %s: %w", dirModelName, err)
 		}
 		records = append(records, versionRecords...)
 	}
@@ -138,10 +129,16 @@ func LoadLatestCommittedRelationships(modelsDir, modelFilter string) ([]Committe
 	return records, nil
 }
 
-func newestModelVersionDir(modelPath string) (string, error) {
+// loadLatestRelationshipsForModel iterates version directories of modelPath
+// from newest to oldest (via meshkit's GetAllVersionDirsSortedDesc) and returns
+// the relationships from the newest version directory that actually contains
+// relationship definitions. This avoids duplicating entries across historical
+// versions while preventing silent drops when a newly added version directory
+// has no relationships yet.
+func loadLatestRelationshipsForModel(modelsDir, modelPath, dirModelName, modelFilter string) ([]CommittedRelationship, error) {
 	entries, err := os.ReadDir(modelPath)
 	if err != nil {
-		return "", err
+		return nil, err
 	}
 	hasSubdir := false
 	for _, entry := range entries {
@@ -151,17 +148,24 @@ func newestModelVersionDir(modelPath string) (string, error) {
 		}
 	}
 	if !hasSubdir {
-		return "", nil
+		return nil, nil
 	}
 
 	dirs, err := meshkitutils.GetAllVersionDirsSortedDesc(modelPath)
 	if err != nil {
-		return "", err
+		return nil, err
 	}
-	if len(dirs) == 0 {
-		return "", nil
+	for _, versionDir := range dirs {
+		versionName := filepath.Base(versionDir)
+		versionRecords, err := loadRelationshipsInVersionDir(modelsDir, versionDir, dirModelName, versionName, modelFilter)
+		if err != nil {
+			return nil, err
+		}
+		if len(versionRecords) > 0 {
+			return versionRecords, nil
+		}
 	}
-	return dirs[0], nil
+	return nil, nil
 }
 
 func loadRelationshipsInVersionDir(modelsDir, versionDir, fallbackModel, fallbackVersion, modelFilter string) ([]CommittedRelationship, error) {

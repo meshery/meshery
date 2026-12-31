@@ -168,12 +168,11 @@ mesheryctl registry publish website "$CRED" 1DZHnzxYWOlJ69Oguz4LkRVTFM79kC2tuvdw
 		models = modelCSVHelper.Models
 		components = componentCSVHelper.Components
 		if !publishDryRun {
-			explicitModelsDir := cmd.Flags().Changed("models-dir")
 			modelsDir := publishModelsDir
-			if !explicitModelsDir {
+			if !cmd.Flags().Changed("models-dir") {
 				modelsDir = defaultModelsLocation()
 			}
-			relationships, err = loadPublishRelationships(modelsDir, explicitModelsDir, modelName)
+			relationships, err = loadPublishRelationships(modelsDir, modelName)
 			if err != nil {
 				return ErrPublish(err, system)
 			}
@@ -235,12 +234,9 @@ func spreadsheetRequestError(resp *sheets.Spreadsheet, err error) string {
 // loadPublishRelationships loads publishable relationships from the newest
 // version of each model in modelsDir so website/docs publishing reads from the
 // repository rather than the spreadsheet Relationships tab.
-func loadPublishRelationships(modelsDir string, explicit bool, modelFilter string) ([]meshkitRegistryUtils.RelationshipCSV, error) {
+func loadPublishRelationships(modelsDir, modelFilter string) ([]meshkitRegistryUtils.RelationshipCSV, error) {
 	if !isDirectory(modelsDir) {
-		if explicit {
-			return nil, fmt.Errorf("models directory %q does not exist or is not a directory", modelsDir)
-		}
-		return nil, nil
+		return nil, fmt.Errorf("models directory %q does not exist or is not a directory; specify the repository models directory with --models-dir", modelsDir)
 	}
 
 	records, err := relpkg.LoadLatestCommittedRelationships(modelsDir, modelFilter)

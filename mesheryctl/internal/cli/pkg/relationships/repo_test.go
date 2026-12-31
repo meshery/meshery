@@ -112,3 +112,24 @@ func TestLoadLatestCommittedRelationships_InvalidPath(t *testing.T) {
 	_, err = LoadLatestCommittedRelationships(filePath, "")
 	require.Error(t, err)
 }
+
+func TestLoadLatestCommittedRelationships_FallsBackToNewestVersionWithRelationships(t *testing.T) {
+	modelsDir := t.TempDir()
+
+	// v1.0.0 and v1.1.0 both have relationships; v1.2.0 only has components (no relationships dir yet).
+	writeRelFile(t,
+		filepath.Join(modelsDir, "sample-model", "v1.0.0", "v1.0.0", "relationships", "oldest.json"),
+		`{"kind":"edge","type":"binding","subType":"mount","status":"approved","model":{"name":"sample-model","model":{"version":"v1.0.0"}},"metadata":{"description":"v1.0.0 rel"}}`,
+	)
+	writeRelFile(t,
+		filepath.Join(modelsDir, "sample-model", "v1.1.0", "v1.0.0", "relationships", "previous.json"),
+		`{"kind":"edge","type":"binding","subType":"mount","status":"approved","model":{"name":"sample-model","model":{"version":"v1.1.0"}},"metadata":{"description":"v1.1.0 rel"}}`,
+	)
+	require.NoError(t, os.MkdirAll(filepath.Join(modelsDir, "sample-model", "v1.2.0", "v1.0.0", "components"), 0o755))
+
+	records, err := LoadLatestCommittedRelationships(modelsDir, "")
+	require.NoError(t, err)
+	require.Len(t, records, 1)
+	assert.Equal(t, "v1.1.0", records[0].Version)
+	assert.Equal(t, "v1.1.0 rel", records[0].Description)
+}
