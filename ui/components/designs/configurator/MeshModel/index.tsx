@@ -11,7 +11,7 @@ import {
   CustomTooltip,
   styled,
 } from '@sistent/sistent';
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import AppBarComponent from './styledComponents/AppBar';
 import {
   Delete as DeleteIcon,
@@ -47,6 +47,7 @@ export default function DesignConfigurator() {
 
   const {
     onSettingsChange,
+    onDelete,
     designSave,
     designUpdate,
     designYaml,
@@ -57,7 +58,6 @@ export default function DesignConfigurator() {
     loadDesign,
     updateDesignData,
   } = useDesignLifecycle();
-  const formReference = useRef();
 
   const router = useRouter();
   const { design_id } = router.query;
@@ -247,8 +247,8 @@ export default function DesignConfigurator() {
                       component={trimmedComponent}
                       versions={selectedModelGroup.versionsFor(trimmedComponent)}
                       wildcard={selectedModelGroup.version === WILDCARD_V}
-                      onSettingsChange={onSettingsChange(trimmedComponent, formReference)}
-                      reference={formReference}
+                      onSettingsChange={onSettingsChange}
+                      onDelete={onDelete}
                       disabled={hasInvalidSchema}
                     />
                   );

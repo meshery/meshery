@@ -116,7 +116,17 @@ export default function useDesignLifecycle() {
 
   function onSubmit() {}
 
-  function onDelete() {}
+  /** Removes the component a settings form added, identified by the form's reference key. */
+  function onDelete(referKey) {
+    setDesignJson((prev) => {
+      // The code editor accepts any mapping, so components may not be a list.
+      if (!Array.isArray(prev.components)) return prev;
+      const components = prev.components.filter((component) => component?.id !== referKey);
+      // Keep the same object when nothing was removed, so the YAML is not regenerated.
+      if (components.length === prev.components.length) return prev;
+      return { ...prev, components };
+    });
+  }
 
   /** Saves the design as a new one. */
   function designSave() {

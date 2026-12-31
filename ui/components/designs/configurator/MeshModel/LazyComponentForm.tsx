@@ -61,7 +61,17 @@ export default function LazyComponentForm({
 function ComponentForm({ component, apiVersion, disabled, versions, wildcard, otherprops }) {
   const [expanded, setExpanded] = React.useState(false);
   const [schemaSet, setSchemaSet] = React.useState({});
+  // Each form has its own reference, so with several forms open, an edit or a delete
+  // reaches the component this form added and not the one rendered last.
+  const formReference = React.useRef(undefined);
+  const { onSettingsChange, onDelete, ...formProps } = otherprops;
   const { notify } = useNotification();
+
+  function handleDelete() {
+    onDelete?.(formReference.current?.referKey);
+    // Collapsing unmounts the form. Left open, its next edit would add the component back.
+    setExpanded(false);
+  }
 
   async function expand(state) {
     if (!state) {
@@ -141,7 +151,10 @@ function ComponentForm({ component, apiVersion, disabled, versions, wildcard, ot
             <PatternServiceForm
               formData={{}}
               color={component?.styles?.primaryColor}
-              {...otherprops}
+              {...formProps}
+              onSettingsChange={onSettingsChange?.(component, formReference)}
+              onDelete={handleDelete}
+              reference={formReference}
               schemaSet={schemaSet}
             />
           )}

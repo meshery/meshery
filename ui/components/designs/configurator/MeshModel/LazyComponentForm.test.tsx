@@ -111,7 +111,7 @@ describe('API version disclosure', () => {
       <LazyComponentForm
         component={virtualService({ apiVersion: props.selected })}
         versions={versions}
-        onSettingsChange={change}
+        onSettingsChange={() => change}
       />,
     );
     await expand();
