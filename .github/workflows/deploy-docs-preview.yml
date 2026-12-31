@@ -37,6 +37,7 @@ jobs:
   read-metadata:
     if: github.event.workflow_run.conclusion == 'success'
     runs-on: ubuntu-24.04
+    timeout-minutes: 10
     outputs:
       pr-number: ${{ steps.pr.outputs.PULL_REQUEST }}
       action: ${{ steps.pr.outputs.ACTION }}
@@ -130,6 +131,7 @@ jobs:
     # Skipping deploy also skips prune, which needs it.
     if: needs.read-metadata.outputs.skip != 'true'
     runs-on: ubuntu-24.04
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v6
         with:
@@ -184,6 +186,7 @@ jobs:
     # After deploy, so the preview just published counts as the newest one.
     needs: [read-metadata, deploy]
     runs-on: ubuntu-24.04
+    timeout-minutes: 10
     if: needs.read-metadata.outputs.action != 'closed'
     outputs:
       removed_prs: ${{ steps.prune-previews.outputs.removed_prs }}
