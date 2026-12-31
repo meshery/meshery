@@ -379,6 +379,45 @@ func TestGetResultsAndGetAllResultsSearchAndSort(t *testing.T) {
 		page := fetch(t, raw, err)
 		require.Equal(t, 3, page.TotalCount)
 	})
+
+	t.Run("search matches Unicode and ASCII case-insensitively", func(t *testing.T) {
+		unicodePersister := newMesheryResultsPersisterForTest(t)
+		unicodeSeed := []MesheryResult{
+			{Name: "Éclair", Mesh: "Café", PerformanceProfile: &profileA, TestStartTime: ptrTime(base.Add(1 * time.Hour)), Result: map[string]interface{}{"ActualQPS": 1.0}},
+			{Name: "Eclair", Mesh: "Istio", PerformanceProfile: &profileA, TestStartTime: ptrTime(base.Add(2 * time.Hour)), Result: map[string]interface{}{"ActualQPS": 2.0}},
+		}
+		for i := range unicodeSeed {
+			data, err := json.Marshal(&unicodeSeed[i])
+			require.NoError(t, err)
+			require.NoError(t, unicodePersister.WriteResult(core.Uuid(uuid.Must(uuid.NewV4())), data))
+		}
+
+		tests := []struct {
+			search string
+			want   string
+		}{
+			{search: "Éclair", want: "Éclair"},
+			{search: "éclair", want: "Éclair"},
+			{search: "ÉCLAIR", want: "Éclair"},
+			{search: "café", want: "Éclair"},
+			{search: "CAFÉ", want: "Éclair"},
+			{search: "Eclair", want: "Eclair"},
+			{search: "eclair", want: "Eclair"},
+		}
+		for _, tc := range tests {
+			raw, err := unicodePersister.GetResults(0, 10, tc.search, "name asc", profileA.String(), nil)
+			page := fetch(t, raw, err)
+			require.Equal(t, 1, page.TotalCount, "GetResults search %q", tc.search)
+			require.Len(t, page.Results, 1, "GetResults search %q", tc.search)
+			require.Equal(t, tc.want, page.Results[0].Name, "GetResults search %q", tc.search)
+
+			rawAll, err := unicodePersister.GetAllResults(0, 10, tc.search, "name asc", nil)
+			allPage := fetch(t, rawAll, err)
+			require.Equal(t, 1, allPage.TotalCount, "GetAllResults search %q", tc.search)
+			require.Len(t, allPage.Results, 1, "GetAllResults search %q", tc.search)
+			require.Equal(t, tc.want, allPage.Results[0].Name, "GetAllResults search %q", tc.search)
+		}
+	})
 }
 
 func TestDefaultLocalProviderFetchResultsForwardsSearchAndOrder(t *testing.T) {

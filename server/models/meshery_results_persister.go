@@ -2,6 +2,7 @@ package models
 
 import (
 	"encoding/json"
+	"math"
 	"strings"
 	"time"
 
@@ -12,8 +13,6 @@ import (
 )
 
 const defaultOrderTestStartTimeDesc = "julianday(test_start_time) desc"
-
-var sqlLikeEscaper = strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
 
 type MesheryResultsPersister struct {
 	DB *database.Handler
@@ -74,13 +73,6 @@ func (mrp *MesheryResultsPersister) fetchResultsPage(query *gorm.DB, page, pageS
 		order = defaultOrderTestStartTimeDesc
 	}
 
-	var res []*localMesheryResultDBRepresentation
-	var count int64
-	if search = strings.TrimSpace(search); search != "" {
-		like := "%" + sqlLikeEscaper.Replace(strings.ToLower(search)) + "%"
-		query = query.Where(`(lower(name) LIKE ? ESCAPE '\' OR lower(mesh) LIKE ? ESCAPE '\')`, like, like)
-	}
-
 	// test_start_time is stored as text in the offset it was recorded in: its
 	// first ten characters are the recorded date.
 	if resultsDateBoundValid("from", from, log) {
@@ -90,14 +82,24 @@ func (mrp *MesheryResultsPersister) fetchResultsPage(query *gorm.DB, page, pageS
 		query = query.Where("substr(test_start_time, 1, 10) <= ?", to)
 	}
 
-	err := query.Count(&count).Error
-	if err != nil {
-		return nil, err
-	}
 	// The results DB is SQLite. julianday reads the stored offset and keeps
 	// fractional seconds, so runs in the same second still sort by start time;
 	// id desc breaks ties deterministically.
-	err = Paginate(uint(page), uint(pageSize))(query.Order(order).Order("id desc")).Find(&res).Error
+	orderedQuery := query.Order(order).Order("id desc")
+	var res []*localMesheryResultDBRepresentation
+	var count int64
+	var err error
+	if search = strings.TrimSpace(search); search != "" {
+		res, count, err = mrp.fetchSearchedResults(orderedQuery, page, pageSize, search)
+		if err != nil {
+			return nil, err
+		}
+	} else {
+		if err = query.Count(&count).Error; err != nil {
+			return nil, err
+		}
+		err = Paginate(uint(page), uint(pageSize))(orderedQuery).Find(&res).Error
+	}
 
 	resultPage := &MesheryResultPage{
 		Page:       page,
@@ -107,6 +109,68 @@ func (mrp *MesheryResultsPersister) fetchResultsPage(query *gorm.DB, page, pageS
 	}
 
 	return marshalMesheryResultsPage(resultPage), err
+}
+
+type resultSearchCandidate struct {
+	ID   core.Uuid
+	Name string
+	Mesh string
+}
+
+// fetchSearchedResults applies Unicode-aware case-insensitive literal matching
+// in Go because SQLite's built-in lower() and LIKE only fold ASCII letters.
+// It scans only (id, name, mesh) in the already-ordered query and fetches full
+// rows only for the requested page.
+func (mrp *MesheryResultsPersister) fetchSearchedResults(orderedQuery *gorm.DB, page, pageSize uint64, search string) ([]*localMesheryResultDBRepresentation, int64, error) {
+	var candidates []resultSearchCandidate
+	if err := orderedQuery.Select("id", "name", "mesh").Find(&candidates).Error; err != nil {
+		return nil, 0, err
+	}
+
+	needle := strings.ToLower(search)
+	matchedIDs := make([]core.Uuid, 0)
+	for _, c := range candidates {
+		if strings.Contains(strings.ToLower(c.Name), needle) || strings.Contains(strings.ToLower(c.Mesh), needle) {
+			matchedIDs = append(matchedIDs, c.ID)
+		}
+	}
+
+	count := int64(len(matchedIDs))
+	var pageIDs []core.Uuid
+	if pageSize > 0 {
+		total := uint64(len(matchedIDs))
+		if page <= math.MaxUint64/pageSize {
+			start := page * pageSize
+			if start < total {
+				end := total
+				if pageSize < total-start {
+					end = start + pageSize
+				}
+				pageIDs = matchedIDs[start:end]
+			}
+		}
+	}
+	if len(pageIDs) == 0 {
+		return nil, count, nil
+	}
+
+	var fetched []*localMesheryResultDBRepresentation
+	err := mrp.DB.Table("meshery_results").Where("id IN ?", pageIDs).Find(&fetched).Error
+	if err != nil {
+		return nil, count, err
+	}
+
+	byID := make(map[core.Uuid]*localMesheryResultDBRepresentation, len(fetched))
+	for _, row := range fetched {
+		byID[row.ID] = row
+	}
+	ordered := make([]*localMesheryResultDBRepresentation, 0, len(pageIDs))
+	for _, id := range pageIDs {
+		if row, ok := byID[id]; ok {
+			ordered = append(ordered, row)
+		}
+	}
+	return ordered, count, nil
 }
 
 func (mrp *MesheryResultsPersister) GetResult(key core.Uuid, log logger.Handler) (*MesheryResult, error) {
