@@ -11,7 +11,7 @@ const isRoute = (pathname, route) => pathname === route || pathname.startsWith(`
 const types = {
   '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css',
   '.json': 'application/json', '.png': 'image/png', '.svg': 'image/svg+xml',
-  '.ico': 'image/x-icon', '.woff2': 'font/woff2', '.txt': 'text/plain',
+  '.ico': 'image/x-icon', '.otf': 'font/otf', '.woff2': 'font/woff2', '.txt': 'text/plain',
 };
 
 const proxy = httpProxy.createProxyServer({ target: backend });
