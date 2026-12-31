@@ -870,7 +870,7 @@ func (h *Handler) GetMesheryPatternsHandler(
 		if h.log != nil {
 			h.log.Error(ErrFetchPattern(err))
 		}
-		writeMeshkitError(rw, ErrFetchPattern(err), http.StatusInternalServerError)
+		writeMeshkitError(rw, httputil.PreserveProviderResponseMetadata(ErrFetchPattern(err), err), providerStatusOrInternal(err))
 		return
 	}
 
@@ -918,7 +918,7 @@ func (h *Handler) GetCatalogMesheryPatternsHandler(
 		if h.log != nil {
 			h.log.Error(ErrFetchPattern(err))
 		}
-		writeMeshkitError(rw, ErrFetchPattern(err), http.StatusInternalServerError)
+		writeMeshkitError(rw, httputil.PreserveProviderResponseMetadata(ErrFetchPattern(err), err), providerStatusOrInternal(err))
 		return
 	}
 
@@ -984,7 +984,7 @@ func (h *Handler) DeleteMesheryPatternHandler(
 			"error": errPatternDelete,
 		}).WithDescription("Error: Could not delete design.").Build()
 		h.persistAndPublish(provider, token, userID, event)
-		writeMeshkitError(rw, errPatternDelete, providerStatusOrInternal(err))
+		writeMeshkitError(rw, httputil.PreserveProviderResponseMetadata(errPatternDelete, err), providerStatusOrInternal(err))
 		return
 	}
 
@@ -1990,7 +1990,7 @@ func (h *Handler) DeleteMultiMesheryPatternsHandler(
 		if h != nil && h.log != nil {
 			h.log.Error(ErrDeletePattern(err))
 		}
-		writeMeshkitError(rw, ErrDeletePattern(err), http.StatusInternalServerError)
+		writeMeshkitError(rw, httputil.PreserveProviderResponseMetadata(ErrDeletePattern(err), err), providerStatusOrInternal(err))
 		return
 	}
 	rw.Header().Set("Content-Type", "application/json")
