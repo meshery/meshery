@@ -23,12 +23,13 @@ proxy.on('error', (err, req, res) => {
 http.createServer((req, res) => {
   const pathname = req.url.split('?')[0];
 
-  if (['/api', '/user/login', '/user/logout'].some((route) => isRoute(pathname, route))) {
+  // This server owns only /provider. The Meshery server owns every other path.
+  if (!isRoute(pathname, '/provider')) {
     return proxy.web(req, res);
   }
 
   // The build uses basePath "/provider", so remove that prefix.
-  const urlPath = isRoute(pathname, '/provider') ? pathname.slice('/provider'.length) || '/' : pathname;
+  const urlPath = pathname.slice('/provider'.length) || '/';
   let decoded;
   try {
     decoded = decodeURIComponent(urlPath);
