@@ -101,7 +101,7 @@ describe('useControllersConfigDraft', () => {
   });
 
   describe('after a save, while the refetch of the saved document is in flight', () => {
-    const persisted = { schemaVersion: 'v1', meshsync: { version: 'v0.8.6', replicas: 4 } } as any;
+    const persisted = { schemaVersion: 'v1', meshsync: { version: 'v0.8.6', replicas: 1 } } as any;
 
     const renderDraft = (save: (body: unknown) => Promise<unknown>) =>
       renderHook(
@@ -116,13 +116,25 @@ describe('useControllersConfigDraft', () => {
         { initialProps: { source: persisted } },
       );
 
-    it('keeps an edit made before the refetched document lands', async () => {
-      const { result, rerender } = renderDraft(vi.fn().mockResolvedValue(undefined));
+    const saveEditedDraft = async () => {
+      const save = vi.fn().mockResolvedValue(undefined);
+      const editor = renderDraft(save);
+      const edited = { meshsync: { version: 'v0.8.6', replicas: 4 } };
+      act(() => {
+        editor.result.current.onChange(edited);
+      });
+      expect(editor.result.current.dirty).toBe(true);
 
       await act(async () => {
-        await result.current.save();
+        await editor.result.current.save();
       });
-      expect(result.current.dirty).toBe(false);
+      expect(save).toHaveBeenCalledWith(edited);
+      expect(editor.result.current.dirty).toBe(false);
+      return editor;
+    };
+
+    it('keeps an edit made before the refetched document lands', async () => {
+      const { result, rerender } = await saveEditedDraft();
 
       // Return replicas to Inherit right after the save resolves.
       act(() => {
@@ -137,11 +149,7 @@ describe('useControllersConfigDraft', () => {
     });
 
     it('still reseeds a clean draft when the refetched document differs', async () => {
-      const { result, rerender } = renderDraft(vi.fn().mockResolvedValue(undefined));
-
-      await act(async () => {
-        await result.current.save();
-      });
+      const { result, rerender } = await saveEditedDraft();
 
       rerender({ source: { schemaVersion: 'v2', meshsync: { version: 'v0.8.7', replicas: 2 } } });
 
@@ -150,15 +158,14 @@ describe('useControllersConfigDraft', () => {
     });
 
     it('discards a kept edit back to the latest persisted document', async () => {
-      const { result, rerender } = renderDraft(vi.fn().mockResolvedValue(undefined));
+      const { result, rerender } = await saveEditedDraft();
 
-      await act(async () => {
-        await result.current.save();
-      });
       act(() => {
         result.current.onChange({ meshsync: { version: 'v0.8.6' } } as any);
       });
       rerender({ source: { schemaVersion: 'v1', meshsync: { version: 'v0.8.6', replicas: 3 } } });
+      expect(result.current.dirty).toBe(true);
+      expect(result.current.draft).toEqual({ meshsync: { version: 'v0.8.6' } });
 
       act(() => {
         result.current.discard();
