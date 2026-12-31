@@ -1,12 +1,6 @@
 # Known mismatches between the server's responses and docs/data/openapi.yml.
 # Shrink this list by fixing the server, or the spec in meshery/schemas, then run:
 #   go test ./server/internal/apicontract -update
-DELETE /api/environments/{disposableEnvironmentId} -> 204:
-    - status 200, want 204
-    - status 200 is not documented
-DELETE /api/workspaces/{disposableWorkspaceId} -> 204:
-    - status 200, want 204
-    - status 200 is not documented
 GET /api/environments/{environmentId}/connections -> 200:
     - '/connections/*/modelReference: nullable'
     - '/connections/*/styles: nullable'
@@ -200,3 +194,6 @@ PUT /api/environments/{environmentId} -> 200:
     - '/purpose: not in the spec'
     - '/schemaVersion: not in the spec'
     - '/updatedAt: not in the spec'
+PUT /api/integrations/connections/{connectionId} -> 200:
+    - '/modelReference: nullable'
+    - '/styles: nullable'

@@ -80,6 +80,7 @@ var contractCases = []contractCase{
 	{method: "GET", target: "/api/integrations/connections/{unknownId}", want: 404},
 	{method: "POST", target: "/api/integrations/connections", body: `{`, want: 400},
 	{method: "POST", target: "/api/integrations/connections/register", body: `{"kind":"Prometheus","status":"initialize"}`, want: 200},
+	{method: "PUT", target: "/api/integrations/connections/{connectionId}", body: `{"name":"prometheus"}`, want: 200},
 	{method: "GET", target: "/api/integrations/credentials", want: 200},
 	{method: "GET", target: "/api/integrations/credentials/{credentialId}", want: 200},
 	{method: "GET", target: "/api/integrations/credentials/{unknownId}", want: 404},
