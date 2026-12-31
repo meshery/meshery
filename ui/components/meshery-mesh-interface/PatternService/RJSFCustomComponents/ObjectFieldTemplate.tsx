@@ -79,6 +79,9 @@ const ObjectFieldTemplate = ({
 
   const CustomTitleField = ({ title: titleProp, id, description: descProp, properties }) => {
     const titleStr = safeStringTitle(titleProp ?? safeTitleStr);
+    const fieldName = titleStr || 'field';
+    const descriptionText = safeStringTitle(descProp ?? safeDescriptionStr);
+    const errorText = safeStringTitle(Array.isArray(rawErrors) ? rawErrors.join('; ') : rawErrors);
     return (
       <Box sx={{ mb: 1, mt: 1 }} id={id}>
         <CssBaseline />
@@ -146,13 +149,13 @@ const ObjectFieldTemplate = ({
             >
               {titleStr ? titleStr.charAt(0).toUpperCase() + titleStr.slice(1) : ''}{' '}
             </Typography>
-            {safeStringTitle(descProp ?? safeDescriptionStr) && (
-              <CustomTextTooltip title={safeStringTitle(descProp ?? safeDescriptionStr)}>
+            {descriptionText && (
+              <CustomTextTooltip title={descriptionText} describeChild>
                 <IconButton
                   disableTouchRipple="true"
                   disableRipple="true"
-                  component="span"
                   size="small"
+                  aria-label={`Help for ${fieldName}: ${descriptionText}`}
                 >
                   <HelpOutlineIcon
                     width="16px"
@@ -164,15 +167,12 @@ const ObjectFieldTemplate = ({
               </CustomTextTooltip>
             )}
             {!hideError && rawErrors.length !== 0 && (
-              <CustomTextTooltip
-                bgColor={theme.palette.error.main}
-                title={safeStringTitle(Array.isArray(rawErrors) ? rawErrors.join('  ') : rawErrors)}
-              >
+              <CustomTextTooltip bgColor={theme.palette.error.main} title={errorText} describeChild>
                 <IconButton
                   disableTouchRipple="true"
                   disableRipple="true"
-                  component="span"
                   size="small"
+                  aria-label={`Validation errors for ${fieldName}: ${errorText}`}
                 >
                   <ErrorOutlineIcon
                     width="16px"
