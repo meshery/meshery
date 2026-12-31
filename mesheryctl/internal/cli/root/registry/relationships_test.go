@@ -18,8 +18,11 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
+
+	"github.com/meshery/meshery/mesheryctl/pkg/utils"
 )
 
 func TestCarryForwardRelationshipsToNewModelVersion(t *testing.T) {
@@ -405,5 +408,280 @@ func TestCarryForwardRelationshipsSkipsFailedVersionAsSource(t *testing.T) {
 	}
 	if relationship.Model.Model.Version != "v1.4.0" {
 		t.Errorf("embedded model version = %q, want v1.4.0", relationship.Model.Model.Version)
+	}
+}
+
+// A version directory can be named after the upstream release file, which is not
+// a semantic version. It must inherit relationships the same way as others do,
+// or the version the server registers loses them.
+func TestCarryForwardRelationshipsToNonSemverModelVersion(t *testing.T) {
+	const (
+		olderVersion    = "azureserviceoperator_customresourcedefinitions_v2.9.0.yaml"
+		previousVersion = "azureserviceoperator_customresourcedefinitions_v2.13.0.yaml"
+		newVersion      = "azureserviceoperator_customresourcedefinitions_v2.14.0.yaml"
+	)
+
+	modelsPath := t.TempDir()
+	modelPath := filepath.Join(modelsPath, "azure-sample")
+	// v2.9.0 sorts after v2.13.0 as plain text, so inheriting its relationship
+	// would mean the version numbers were not compared as numbers.
+	for version, name := range map[string]string{
+		olderVersion:    "older-edge.json",
+		previousVersion: "previous-edge.json",
+	} {
+		relationships := filepath.Join(modelPath, version, defVersion, "relationships")
+		if err := os.MkdirAll(relationships, 0755); err != nil {
+			t.Fatal(err)
+		}
+		definition := []byte(`{"model":{"model":{"version":"` + version + `"}}}`)
+		if err := os.WriteFile(filepath.Join(relationships, name), definition, 0644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	before, err := snapshotModelVersions(modelsPath)
+	if err != nil {
+		t.Fatalf("snapshot model versions: %v", err)
+	}
+	if err := os.MkdirAll(filepath.Join(modelPath, newVersion, defVersion, "components"), 0755); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := carryForwardRelationships(modelsPath, before); err != nil {
+		t.Fatalf("carry forward relationships: %v", err)
+	}
+
+	newRelationships := filepath.Join(modelPath, newVersion, defVersion, "relationships")
+	carried, err := os.ReadFile(filepath.Join(newRelationships, "previous-edge.json"))
+	if err != nil {
+		t.Fatalf("relationship was not carried from %s: %v", previousVersion, err)
+	}
+	var relationship struct {
+		Model struct {
+			Model struct {
+				Version string `json:"version"`
+			} `json:"model"`
+		} `json:"model"`
+	}
+	if err := json.Unmarshal(carried, &relationship); err != nil {
+		t.Fatalf("decode carried relationship: %v", err)
+	}
+	if relationship.Model.Model.Version != newVersion {
+		t.Errorf("embedded model version = %q, want %q", relationship.Model.Model.Version, newVersion)
+	}
+	if _, err := os.Stat(filepath.Join(newRelationships, "older-edge.json")); !os.IsNotExist(err) {
+		t.Errorf("relationship was carried from %s instead of the closest older version; stat error = %v", olderVersion, err)
+	}
+	if _, err := os.Stat(filepath.Join(modelPath, previousVersion, defVersion, "relationships", "older-edge.json")); !os.IsNotExist(err) {
+		t.Errorf("relationship was copied into a version that existed before generation; stat error = %v", err)
+	}
+}
+
+// writeRelationships creates a model version directory holding a relationship
+// file for each name.
+func writeRelationships(t *testing.T, modelPath, version string, names ...string) {
+	t.Helper()
+	relationships := filepath.Join(modelPath, version, defVersion, "relationships")
+	if err := os.MkdirAll(relationships, 0755); err != nil {
+		t.Fatal(err)
+	}
+	definition := []byte(`{"model":{"model":{"version":"` + version + `"}}}`)
+	for _, name := range names {
+		if err := os.WriteFile(filepath.Join(relationships, name), definition, 0644); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// A directory without a version in its name must not lose its relationships
+// when the model gets another version, and must not go unnoticed afterwards.
+// f5-networks is the model on master in this state (meshery/meshery#25623).
+func TestCarryForwardRelationshipsWithUnversionedDirectory(t *testing.T) {
+	const f5Directory = "f5-bigip-ctlr-customresourcedefinitions.yml"
+
+	tests := []struct {
+		name        string
+		existing    map[string][]string
+		newVersion  string
+		wantCarried []string
+		wantWarning []string
+	}{
+		{
+			name:        "first real version inherits and the old directory is stale",
+			existing:    map[string][]string{f5Directory: {"a.json", "b.json"}},
+			newVersion:  "v2.20.5",
+			wantCarried: []string{"a.json", "b.json"},
+			wantWarning: []string{f5Directory, "stale"},
+		},
+		{
+			name:        "relationships that were not a source are reported",
+			existing:    map[string][]string{f5Directory: {"a.json", "b.json"}, "v2.20.4": {"c.json"}},
+			newVersion:  "v2.20.5",
+			wantCarried: []string{"c.json"},
+			wantWarning: []string{f5Directory, "was not given 2 of the 2 relationships"},
+		},
+		{
+			name:        "only relationships missing from the new version are counted",
+			existing:    map[string][]string{f5Directory: {"a.json", "b.json"}, "v2.20.4": {"b.json"}},
+			newVersion:  "v2.20.5",
+			wantCarried: []string{"b.json"},
+			wantWarning: []string{f5Directory, "was not given 1 of the 2 relationships"},
+		},
+		{
+			name:        "versions in file names are versions",
+			existing:    map[string][]string{"crds_v2.9.0.yaml": {"a.json"}, "crds_v2.13.0.yaml": {"b.json"}},
+			newVersion:  "v2.14.0",
+			wantCarried: []string{"b.json"},
+		},
+		{
+			name:        "release channel names are versions",
+			existing:    map[string][]string{"edge-26.9.3": {"a.json"}, "edge-26.10.1": {"b.json"}},
+			newVersion:  "edge-26.10.2",
+			wantCarried: []string{"b.json"},
+		},
+		{
+			name:        "four-part names are versions",
+			existing:    map[string][]string{"v0.9.8.3": {"a.json"}, "v0.9.8.4": {"b.json"}},
+			newVersion:  "v0.9.8.5",
+			wantCarried: []string{"b.json"},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			previousLog := utils.Log
+			t.Cleanup(func() { utils.Log = previousLog })
+			logs := utils.SetupMeshkitLoggerTesting(t, false)
+
+			modelsPath := t.TempDir()
+			modelPath := filepath.Join(modelsPath, "sample-model")
+			for version, names := range tt.existing {
+				writeRelationships(t, modelPath, version, names...)
+			}
+			before, err := snapshotModelVersions(modelsPath)
+			if err != nil {
+				t.Fatalf("snapshot model versions: %v", err)
+			}
+			if err := os.MkdirAll(filepath.Join(modelPath, tt.newVersion, defVersion, "components"), 0755); err != nil {
+				t.Fatal(err)
+			}
+
+			if err := carryForwardRelationships(modelsPath, before); err != nil {
+				t.Fatalf("carry forward relationships: %v", err)
+			}
+
+			files, err := relationshipFiles(filepath.Join(modelPath, tt.newVersion, defVersion, "relationships"))
+			if err != nil {
+				t.Fatalf("read carried relationships: %v", err)
+			}
+			carried := make([]string, 0, len(files))
+			for _, file := range files {
+				carried = append(carried, file.Name())
+			}
+			if !slices.Equal(carried, tt.wantCarried) {
+				t.Errorf("carried relationships = %v, want %v", carried, tt.wantCarried)
+			}
+			if len(tt.wantWarning) == 0 && logs.Len() > 0 {
+				t.Errorf("unexpected warning: %s", logs)
+			}
+			for _, want := range tt.wantWarning {
+				if !strings.Contains(logs.String(), want) {
+					t.Errorf("warning %q does not contain %q", logs, want)
+				}
+			}
+		})
+	}
+}
+
+// Relationships inherited through an intermediate version are not missing, so
+// the old directory is only stale for every version after the first.
+func TestCarryForwardRelationshipsThroughIntermediateVersion(t *testing.T) {
+	const f5Directory = "f5-bigip-ctlr-customresourcedefinitions.yml"
+
+	previousLog := utils.Log
+	t.Cleanup(func() { utils.Log = previousLog })
+	logs := utils.SetupMeshkitLoggerTesting(t, false)
+
+	modelsPath := t.TempDir()
+	modelPath := filepath.Join(modelsPath, "f5-networks")
+	names := []string{"a.json", "b.json"}
+	writeRelationships(t, modelPath, f5Directory, names...)
+
+	for _, newVersion := range []string{"v2.20.5", "v2.20.6"} {
+		logs.Reset()
+		before, err := snapshotModelVersions(modelsPath)
+		if err != nil {
+			t.Fatalf("snapshot model versions: %v", err)
+		}
+		if err := os.MkdirAll(filepath.Join(modelPath, newVersion, defVersion, "components"), 0755); err != nil {
+			t.Fatal(err)
+		}
+		if err := carryForwardRelationships(modelsPath, before); err != nil {
+			t.Fatalf("carry forward relationships to %s: %v", newVersion, err)
+		}
+
+		for _, name := range names {
+			if _, err := os.Stat(filepath.Join(modelPath, newVersion, defVersion, "relationships", name)); err != nil {
+				t.Errorf("%s does not hold %s: %v", newVersion, name, err)
+			}
+		}
+		for _, want := range []string{newVersion, f5Directory, "stale"} {
+			if !strings.Contains(logs.String(), want) {
+				t.Errorf("warning for %s %q does not contain %q", newVersion, logs, want)
+			}
+		}
+		if strings.Contains(logs.String(), "was not given") {
+			t.Errorf("%s holds every relationship but was reported as missing some: %s", newVersion, logs)
+		}
+	}
+}
+
+// A failed carry-forward must not advise removing the directory that still
+// holds the only copy of the relationships.
+func TestCarryForwardRelationshipsKeepsSourceOfFailedVersion(t *testing.T) {
+	previousLog := utils.Log
+	t.Cleanup(func() { utils.Log = previousLog })
+	logs := utils.SetupMeshkitLoggerTesting(t, false)
+
+	modelsPath := t.TempDir()
+	modelPath := filepath.Join(modelsPath, "sample-model")
+	writeRelationships(t, modelPath, "sample-crds.yml", "a.json")
+	malformed := filepath.Join(modelPath, "sample-crds.yml", defVersion, "relationships", "malformed.json")
+	if err := os.WriteFile(malformed, []byte("{"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	before, err := snapshotModelVersions(modelsPath)
+	if err != nil {
+		t.Fatalf("snapshot model versions: %v", err)
+	}
+	if err := os.MkdirAll(filepath.Join(modelPath, "v1.0.0", defVersion, "components"), 0755); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := carryForwardRelationships(modelsPath, before); err == nil {
+		t.Fatal("expected an error for the malformed relationship")
+	}
+	if strings.Contains(logs.String(), "stale") {
+		t.Errorf("advised removing the source of a failed carry-forward: %s", logs)
+	}
+}
+
+func TestHasVersion(t *testing.T) {
+	tests := map[string]bool{
+		"v2.20.5":           true,
+		"1.35.0-rc.1":       true,
+		"v2":                true,
+		"v2.yaml":           true,
+		"3-rc1.tgz":         true,
+		"edge-26.10.1":      true,
+		"v0.9.8.4":          true,
+		"crds_v2.14.0.yaml": true,
+		"f5-bigip-ctlr-customresourcedefinitions.yml": false,
+		"k6.yaml": false,
+		"master":  false,
+	}
+	for name, want := range tests {
+		if got := hasVersion(name); got != want {
+			t.Errorf("hasVersion(%q) = %t, want %t", name, got, want)
+		}
 	}
 }
