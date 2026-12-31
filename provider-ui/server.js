@@ -1,0 +1,64 @@
+const http = require('http');
+const fs = require('fs');
+const path = require('path');
+const httpProxy = require('http-proxy');
+
+const root = path.join(__dirname, 'out');
+const port = process.env.PORT || 3000;
+// Meshery server that handles /api and login/logout, same target as ui_dev_server.js
+const backend = process.env.MESHERY_SERVER_URL || 'http://localhost:9081';
+const types = {
+  '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css',
+  '.json': 'application/json', '.png': 'image/png', '.svg': 'image/svg+xml',
+  '.ico': 'image/x-icon', '.woff2': 'font/woff2', '.txt': 'text/plain',
+};
+
+const proxy = httpProxy.createProxyServer({ target: backend });
+proxy.on('error', (err, req, res) => {
+  res.writeHead(502, { 'Content-Type': 'text/plain' });
+  res.end('Could not reach the Meshery server');
+});
+
+http.createServer((req, res) => {
+  const pathname = req.url.split('?')[0];
+
+  if (pathname.startsWith('/api') || pathname.startsWith('/user/login') || pathname.startsWith('/user/logout')) {
+    return proxy.web(req, res);
+  }
+
+  // The build uses basePath "/provider", so remove that prefix.
+  const urlPath = pathname.replace(/^\/provider/, '') || '/';
+  let decoded;
+  try {
+    decoded = decodeURIComponent(urlPath);
+  } catch {
+    res.writeHead(400);
+    return res.end('Bad request');
+  }
+
+  if (decoded.includes('\0')) {
+    res.writeHead(400);
+    return res.end('Bad request');
+  }
+
+  let file = path.join(root, decoded);
+  if (file !== root && !file.startsWith(root + path.sep)) {
+    res.writeHead(403);
+    return res.end();
+  }
+
+  // Next exports auth/login.html, so try adding .html when the exact path is missing.
+  if (!fs.existsSync(file) && fs.existsSync(file + '.html')) file += '.html';
+  if (fs.existsSync(file) && fs.statSync(file).isDirectory()) file = path.join(file, 'index.html');
+
+  fs.readFile(file, (err, data) => {
+    if (err) {
+      res.writeHead(404);
+      return res.end('Not found');
+    }
+    res.writeHead(200, { 'Content-Type': types[path.extname(file)] || 'application/octet-stream' });
+    res.end(data);
+  });
+}).listen(port, () => {
+  console.log(`Serving out/ at http://localhost:${port}/provider/ (backend: ${backend})`);
+});
