@@ -102,4 +102,4 @@ Event request bodies for `POST /api/system/events`, `PUT /api/system/events/stat
 
 Model import request bodies for `POST /api/registry/register` (and the deprecated `/api/meshmodels/register` alias) are limited to 4 MiB. Larger bodies are rejected with `413 Request Entity Too Large`; malformed or unreadable JSON payloads return `400 Bad Request`.
 
-Performance load-test request bodies, including SMP-compatible configurations, are limited to 4 MiB. Larger bodies are rejected with `413 Request Entity Too Large`; other request-body read errors return `400 Bad Request`.
+Performance load-test request bodies for `POST /api/perf/profile` and `GET /api/user/performance/profiles/{id}/run`, including SMP-compatible configurations, are limited to 4 MiB. Larger bodies are rejected with `413 Request Entity Too Large`; other request-body read errors return `400 Bad Request`.
