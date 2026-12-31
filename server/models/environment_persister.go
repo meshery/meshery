@@ -292,6 +292,52 @@ func parseBoolFilter(filterMap map[string]interface{}, keys ...string) (bool, bo
 	return false, false
 }
 
+// restoreEnvironmentConnectionMapping clears deleted_at on existing, isolating
+// the UPDATE in a PostgreSQL savepoint because a unique violation aborts the
+// surrounding transaction. Returns ok=false when the row was deleted
+// concurrently so the caller can insert a fresh mapping.
+func restoreEnvironmentConnectionMapping(
+	tx *gorm.DB,
+	existing *environment.EnvironmentConnectionMapping,
+	activeWhere string,
+	environmentID, connectionID core.Uuid,
+) (environment.EnvironmentConnectionMapping, bool, error) {
+	now := time.Now()
+	useSavepoint := tx.Name() == database.POSTGRES
+	if useSavepoint {
+		if err := tx.SavePoint("restore_active_mapping").Error; err != nil {
+			return environment.EnvironmentConnectionMapping{}, false, ErrDBCreate(err)
+		}
+	}
+
+	res := tx.Model(existing).Updates(map[string]interface{}{
+		"deleted_at": nil,
+		"updated_at": now,
+	})
+	if res.Error != nil {
+		if !isUniqueViolation(res.Error) {
+			return environment.EnvironmentConnectionMapping{}, false, ErrDBCreate(res.Error)
+		}
+		if useSavepoint {
+			if err := tx.RollbackTo("restore_active_mapping").Error; err != nil {
+				return environment.EnvironmentConnectionMapping{}, false, ErrDBCreate(err)
+			}
+		}
+		var active environment.EnvironmentConnectionMapping
+		if err := tx.Where(activeWhere, environmentID, connectionID).First(&active).Error; err != nil {
+			return environment.EnvironmentConnectionMapping{}, false, ErrDBRead(err)
+		}
+		return active, true, nil
+	}
+	if res.RowsAffected == 0 {
+		return environment.EnvironmentConnectionMapping{}, false, nil
+	}
+
+	existing.DeletedAt = core.NullTime{}
+	existing.UpdatedAt = core.Time(now)
+	return *existing, true, nil
+}
+
 // AddConnectionToEnvironment adds a connection to an environment. Adding one the
 // environment already has returns the existing mapping instead of a second row.
 // If a soft-deleted mapping exists, it is restored so the connection becomes active again.
@@ -316,62 +362,15 @@ func (ep *EnvironmentPersister) AddConnectionToEnvironment(environmentID, connec
 				result = existing
 				return nil
 			}
-			now := time.Now()
-			restore := func() *gorm.DB {
-				return tx.Model(&existing).Updates(map[string]interface{}{
-					"deleted_at": nil,
-					"updated_at": now,
-				})
+			restored, ok, err := restoreEnvironmentConnectionMapping(tx, &existing, activeWhere, environmentID, connectionID)
+			if err != nil {
+				return err
 			}
-			reReadActive := func() error {
-				if err := tx.Where(activeWhere, environmentID, connectionID).First(&result).Error; err != nil {
-					return ErrDBRead(err)
-				}
+			if ok {
+				result = restored
 				return nil
 			}
-			markRestored := func(res *gorm.DB) bool {
-				if res.RowsAffected == 0 {
-					return false
-				}
-				existing.DeletedAt = core.NullTime{}
-				existing.UpdatedAt = core.Time(now)
-				result = existing
-				return true
-			}
-
-			// A unique violation aborts the whole PostgreSQL transaction, so
-			// isolate the restore in a savepoint and roll back to it before
-			// reading the winning row. SQLite aborts only the failed statement.
-			if tx.Name() == database.POSTGRES {
-				if err := tx.SavePoint("restore_active_mapping").Error; err != nil {
-					return ErrDBCreate(err)
-				}
-				res := restore()
-				if res.Error != nil {
-					if !isUniqueViolation(res.Error) {
-						return ErrDBCreate(res.Error)
-					}
-					if err := tx.RollbackTo("restore_active_mapping").Error; err != nil {
-						return ErrDBCreate(err)
-					}
-					return reReadActive()
-				}
-				if markRestored(res) {
-					return nil
-				}
-			} else {
-				res := restore()
-				if res.Error != nil {
-					if isUniqueViolation(res.Error) {
-						return reReadActive()
-					}
-					return ErrDBCreate(res.Error)
-				}
-				if markRestored(res) {
-					return nil
-				}
-			}
-			// If RowsAffected == 0, the row was deleted concurrently; fall through to create a new mapping.
+			// If !ok, the row was deleted concurrently; fall through to create a new mapping.
 		}
 
 		id, err := uuid.NewV4()
