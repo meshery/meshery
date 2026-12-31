@@ -197,6 +197,8 @@ func TestTarXZ_RejectsPackagesOverTheSizeCap(t *testing.T) {
 	}
 }
 
+// This test changes a package-level cap. Keep it non-parallel, as with other
+// TarXZ tests that temporarily change package-level settings.
 func TestTarXZ_RejectsPackagesOverTheEntryCap(t *testing.T) {
 	old := maxProviderPackageEntries
 	maxProviderPackageEntries = 3
@@ -243,8 +245,29 @@ func TestTarXZ_RejectsPackagesOverTheEntryCap(t *testing.T) {
 			}
 		})
 	}
+	t.Run("PAX global headers", func(t *testing.T) {
+		archive := rawTarGz(t, []rawEntry{
+			{header: &tar.Header{Typeflag: tar.TypeXGlobalHeader, Name: "pax_global_header", PAXRecords: map[string]string{"comment": "a"}}},
+			{header: &tar.Header{Typeflag: tar.TypeXGlobalHeader, Name: "pax_global_header", PAXRecords: map[string]string{"comment": "b"}}},
+			{header: &tar.Header{Typeflag: tar.TypeXGlobalHeader, Name: "pax_global_header", PAXRecords: map[string]string{"comment": "c"}}},
+			{header: &tar.Header{Typeflag: tar.TypeXGlobalHeader, Name: "pax_global_header", PAXRecords: map[string]string{"comment": "d"}}},
+		})
+		parent := t.TempDir()
+		destination := filepath.Join(parent, "pkg")
+		err := TarXZ(bytes.NewReader(archive), destination)
+		if err == nil || !strings.Contains(err.Error(), "maximum of 3 entries") {
+			t.Fatalf("error = %v, want entry-count limit error", err)
+		}
+		if _, statErr := os.Stat(destination); !os.IsNotExist(statErr) {
+			t.Error("an oversized package left a partial install behind")
+		}
+		if leftovers := dirEntries(t, parent); len(leftovers) != 0 {
+			t.Errorf("failed extraction left staging directories behind: %v", leftovers)
+		}
+	})
 }
 
+// This test changes the package-level cap and must not run in parallel.
 func TestTarXZ_AcceptsPackageAtEntryCap(t *testing.T) {
 	old := maxProviderPackageEntries
 	maxProviderPackageEntries = 5
