@@ -54,7 +54,7 @@ List methods on the `Provider` interface and how each implementation handles the
 | `GetEnvironmentsOfWorkspace` | both | both | both | `filter` both | suite |
 | `GetDesignsOfWorkspace` | both | both | both | `filter` both; `visibility` remote only | suite |
 | `GetMesheryPatternResources` | both | both | both | `name`, `namespace`, `typ`, `oamType` both | suite |
-| `GetCatalogMesheryPatterns` | both | both | both | `includeMetrics`, `populate`, `class`, `technology`, `patternType`, `orgID`, `workspaceID`, `userid` remote only | suite |
+| `GetCatalogMesheryPatterns` | both | both | both | `class`, `technology`, `patternType` both; `includeMetrics`, `populate`, `orgID`, `workspaceID`, `userid` remote only | suite |
 | `GetCatalogMesheryFilters` | both | both | both | none | suite |
 | `GetUsersKeys` | both | both | remote only | `orgID` both, though the local provider only checks that it exists; `filter` remote only | inspection |
 | `GetEvents` | both | both | both | `Category`, `Action`, `Severity`, `Status`, `ActedUpon` both; `Provider`, `Owner`, `SystemID` remote only. The local provider pages by `Offset` and `Limit` and only echoes `page`; the remote provider sends `page` and `Limit` | inspection |
