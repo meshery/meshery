@@ -182,27 +182,9 @@ func getPaginationParams(req *http.Request) (page, offset, limit int, search, or
 // parameter must be a valid boolean (see strconv.ParseBool); invalid values are
 // rejected with ErrInvalidBoolQueryParam naming the offending parameter.
 func extractBoolQueryParams(r *http.Request, params ...string) (map[string]bool, error) {
-	query, err := url.ParseQuery(r.URL.RawQuery)
+	query, err := decodeBoolQueryParams(r, params...)
 	if err != nil {
-		// ParseQuery still returns every pair it could decode. Fail only when the
-		// malformed pair belongs to one of the requested parameters, and never
-		// echo the raw query back to the caller.
-		for _, pair := range strings.Split(r.URL.RawQuery, "&") {
-			rawName, rawValue, _ := strings.Cut(pair, "=")
-			name, nameErr := url.QueryUnescape(rawName)
-			if nameErr != nil {
-				continue
-			}
-			_, valueErr := url.QueryUnescape(rawValue)
-			if valueErr == nil && !strings.Contains(pair, ";") {
-				continue
-			}
-			for _, param := range params {
-				if name == param {
-					return nil, ErrInvalidBoolQueryParam(param, "malformed encoding")
-				}
-			}
-		}
+		return nil, err
 	}
 	result := make(map[string]bool, len(params))
 	for _, param := range params {
@@ -229,6 +211,32 @@ func extractBoolQueryParams(r *http.Request, params ...string) (map[string]bool,
 		result[param] = val
 	}
 	return result, nil
+}
+
+func decodeBoolQueryParams(r *http.Request, params ...string) (url.Values, error) {
+	query, err := url.ParseQuery(r.URL.RawQuery)
+	if err != nil {
+		// ParseQuery still returns every pair it could decode. Fail only when the
+		// malformed pair belongs to one of the requested parameters, and never
+		// echo the raw query back to the caller.
+		for _, pair := range strings.Split(r.URL.RawQuery, "&") {
+			rawName, rawValue, _ := strings.Cut(pair, "=")
+			name, nameErr := url.QueryUnescape(rawName)
+			if nameErr != nil {
+				continue
+			}
+			_, valueErr := url.QueryUnescape(rawValue)
+			if valueErr == nil && !strings.Contains(pair, ";") {
+				continue
+			}
+			for _, param := range params {
+				if name == param {
+					return nil, ErrInvalidBoolQueryParam(param, "malformed encoding")
+				}
+			}
+		}
+	}
+	return query, nil
 }
 
 // allowedDirError signals that a requested path resolved outside every directory

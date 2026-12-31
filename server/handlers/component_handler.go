@@ -1543,19 +1543,26 @@ func validateModelSourceURL(rawURL string) error {
 }
 
 func parseOptionalBoolQueryParam(r *http.Request, key string, defaultVal bool) (bool, error) {
-	values, ok := r.URL.Query()[key]
+	query, err := decodeBoolQueryParams(r, key)
+	if err != nil {
+		return false, err
+	}
+	values, ok := query[key]
 	if !ok {
 		return defaultVal, nil
 	}
-	raw := ""
-	if len(values) > 0 {
-		raw = values[0]
+	var value bool
+	for i, raw := range values {
+		parsed, err := strconv.ParseBool(raw)
+		if err != nil {
+			return false, fmt.Errorf("invalid boolean value %q for query parameter %q: %w", raw, key, err)
+		}
+		if i > 0 && parsed != value {
+			return false, fmt.Errorf("conflicting boolean values for query parameter %q", key)
+		}
+		value = parsed
 	}
-	parsed, err := strconv.ParseBool(raw)
-	if err != nil {
-		return false, fmt.Errorf("invalid boolean value %q for query parameter %q: %w", raw, key, err)
-	}
-	return parsed, nil
+	return value, nil
 }
 
 // readExportFile reads a generated export archive from disk. It is a variable

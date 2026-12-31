@@ -1123,8 +1123,16 @@ func TestParseOptionalBoolQueryParam(t *testing.T) {
 		{name: "omitted uses default", query: "", want: true},
 		{name: "true parses as true", query: "components=true", want: true},
 		{name: "false parses as false", query: "components=false", want: false},
+		{name: "unrelated malformed value is ignored", query: "other=%ZZ&components=false", want: false},
 		{name: "empty value is rejected", query: "components=", wantErr: true},
 		{name: "invalid value is rejected", query: "components=flase", wantErr: true},
+		{name: "equivalent true values", query: "components=true&components=1", want: true},
+		{name: "equivalent false values", query: "components=0&components=false", want: false},
+		{name: "invalid first value", query: "components=bad&components=true", wantErr: true},
+		{name: "invalid middle value", query: "components=true&components=bad&components=true", wantErr: true},
+		{name: "empty last value", query: "components=false&components=", wantErr: true},
+		{name: "conflicting values", query: "components=true&components=false", wantErr: true},
+		{name: "reversed conflict", query: "components=false&components=true", wantErr: true},
 	}
 
 	for _, tc := range tests {
@@ -1147,6 +1155,16 @@ func TestExportModelRejectsInvalidBooleanQueryParams(t *testing.T) {
 		"name=kubernetes&components=invalid",
 		"name=kubernetes&components=",
 		"name=kubernetes&relationships=notabool",
+		"name=kubernetes&components=true&components=bad",
+		"name=kubernetes&components=false&components=%ZZ",
+		"name=kubernetes&components=%ZZ&components=false",
+		"name=kubernetes&relationships=false&relationships=%ZZ",
+		"name=kubernetes&relationships=%ZZ&relationships=false",
+		"name=kubernetes&relationships=false&relationships=bad",
+		"name=kubernetes&components=false&components=",
+		"name=kubernetes&relationships=true&relationships=",
+		"name=kubernetes&components=true&components=false",
+		"name=kubernetes&relationships=false&relationships=true",
 	} {
 		req := httptest.NewRequest(http.MethodGet, "/api/meshmodels/models/export?"+query, nil)
 		rw := httptest.NewRecorder()
