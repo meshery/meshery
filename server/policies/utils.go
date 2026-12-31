@@ -206,9 +206,15 @@ func resolvePaths(path []string, obj map[string]interface{}) [][]string {
 	suffix := path[wildcardIdx+1:]
 
 	val := objectGetNested(obj, prefix, nil)
-	arr, ok := val.([]interface{})
+	var arrLen int
+	switch v := val.(type) {
+	case []interface{}:
+		arrLen = len(v)
+	case []string:
+		arrLen = len(v)
+	}
 
-	if !ok || len(arr) == 0 {
+	if arrLen == 0 {
 		concretePath := make([]string, 0, len(path))
 		concretePath = append(concretePath, prefix...)
 		concretePath = append(concretePath, "0")
@@ -217,7 +223,7 @@ func resolvePaths(path []string, obj map[string]interface{}) [][]string {
 	}
 
 	var results [][]string
-	for i := 0; i < len(arr); i++ {
+	for i := 0; i < arrLen; i++ {
 		concretePath := make([]string, 0, len(path))
 		concretePath = append(concretePath, prefix...)
 		concretePath = append(concretePath, strconv.Itoa(i))
