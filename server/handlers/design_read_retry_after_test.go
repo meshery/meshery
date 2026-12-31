@@ -97,9 +97,9 @@ func TestDownloadMesheryPatternHandler_ForwardsProviderRetryAfter(t *testing.T) 
 }
 
 // TestCloneMesheryPatternHandler_KeepsProviderReadStatus pins that cloning
-// answers a failed design read with the provider's status instead of a fixed
-// 404, and keeps 404 for an error that carries no status, such as the local
-// provider's missing design.
+// answers a failed design read with the provider's status (401, 403, 404, 429
+// with Retry-After, 5xx), returns 404 for missing local designs
+// (ErrResultNotFound), and falls back to 500 when no provider status is set.
 func TestCloneMesheryPatternHandler_KeepsProviderReadStatus(t *testing.T) {
 	log, err := logger.New("test", logger.Options{})
 	if err != nil {
@@ -123,10 +123,13 @@ func TestCloneMesheryPatternHandler_KeepsProviderReadStatus(t *testing.T) {
 		wantStatus     int
 		wantRetryAfter string
 	}{
+		{"unauthorized", httputil.WithProviderStatus(fmt.Errorf("unauthorized"), http.StatusUnauthorized), http.StatusUnauthorized, ""},
 		{"rate limited", rateLimitedReadErr(), http.StatusTooManyRequests, "7"},
 		{"forbidden", httputil.WithProviderStatus(fmt.Errorf("forbidden"), http.StatusForbidden), http.StatusForbidden, ""},
+		{"not found", httputil.WithProviderStatus(fmt.Errorf("not found"), http.StatusNotFound), http.StatusNotFound, ""},
 		{"bad gateway", httputil.WithProviderStatus(fmt.Errorf("bad gateway"), http.StatusBadGateway), http.StatusBadGateway, ""},
-		{"no provider status", fmt.Errorf("record not found"), http.StatusNotFound, ""},
+		{"missing local design", models.ErrResultNotFound(fmt.Errorf("record not found")), http.StatusNotFound, ""},
+		{"no provider status", fmt.Errorf("database error"), http.StatusInternalServerError, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			provider := &rateLimitedPatternProvider{DefaultLocalProvider: base, err: tc.err}
@@ -142,6 +145,64 @@ func TestCloneMesheryPatternHandler_KeepsProviderReadStatus(t *testing.T) {
 			}
 			if got := rec.Header().Get("Retry-After"); got != tc.wantRetryAfter {
 				t.Errorf("Retry-After = %q, want %q", got, tc.wantRetryAfter)
+			}
+		})
+	}
+}
+
+// TestCloneMesheryPatternHandler_LocalProviderReadErrors exercises the real
+// DefaultLocalProvider read path so missing designs return 404 while local
+// database errors return 500 instead of 404.
+func TestCloneMesheryPatternHandler_LocalProviderReadErrors(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		closeDB    bool
+		wantStatus int
+	}{
+		{"missing design returns 404", false, http.StatusNotFound},
+		{"database failure returns 500", true, http.StatusInternalServerError},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			log, err := logger.New("test", logger.Options{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			db, err := database.New(database.Options{Engine: database.SQLITE, Filename: t.TempDir() + "/local-clone.db"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = db.DBClose() })
+			if err := db.AutoMigrate(events.Event{}, models.MesheryPattern{}); err != nil {
+				t.Fatal(err)
+			}
+			if tc.closeDB {
+				if err := db.DBClose(); err != nil {
+					t.Fatal(err)
+				}
+			}
+			systemID, userID := uuid.Must(uuid.NewV4()), uuid.Must(uuid.NewV4())
+			h := &Handler{config: &models.HandlerConfig{EventBroadcaster: models.NewBroadcaster("Events")}, log: log, SystemID: &systemID}
+			provider := &models.DefaultLocalProvider{
+				EventsPersister:         &models.EventsPersister{DB: &db},
+				MesheryPatternPersister: &models.MesheryPatternPersister{DB: &db},
+				GenericPersister:        &db,
+			}
+
+			patternID := uuid.Must(uuid.NewV4())
+			req := httptest.NewRequest(http.MethodPost, "/api/pattern/clone/"+patternID.String(), strings.NewReader(`{"name":"copy"}`))
+			req = mux.SetURLVars(req, map[string]string{"id": patternID.String()})
+			rec := httptest.NewRecorder()
+			h.CloneMesheryPatternHandler(rec, req, nil, &models.User{ID: userID}, provider)
+
+			if rec.Code != tc.wantStatus {
+				t.Fatalf("status = %d, want %d (body: %s)", rec.Code, tc.wantStatus, rec.Body.String())
+			}
+			decoded := decodeErrorBody(t, rec.Body.Bytes())
+			if decoded.Code != ErrGetPatternCode {
+				t.Errorf("error code = %q, want %q (body: %s)", decoded.Code, ErrGetPatternCode, rec.Body.String())
+			}
+			if !tc.closeDB && !strings.Contains(rec.Body.String(), "The record in the database does not exist.") {
+				t.Errorf("expected body to include ErrResultNotFound cause, got: %s", rec.Body.String())
 			}
 		})
 	}

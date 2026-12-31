@@ -15,21 +15,27 @@ import (
 // must match the same organisation as one with a host.
 func TestGetControlPlaneState_ImageOrgWithoutRegistryHost(t *testing.T) {
 	tests := []struct {
-		name  string
-		image string
-		kept  bool
+		name        string
+		image       string
+		kept        bool
+		wantVersion string
 	}{
-		{name: "without registry host", image: "cilium/cilium:v1.15.6", kept: true},
-		{name: "with registry host", image: "docker.io/cilium/cilium:v1.15.6", kept: true},
-		{name: "with registry host and port", image: "localhost:5000/cilium/cilium:v1.15.6", kept: true},
-		{name: "localhost registry", image: "localhost/cilium/cilium:v1", kept: true},
-		{name: "nested repository", image: "docker.io/cilium/sub/image:v1", kept: true},
-		{name: "nested repository without registry", image: "cilium/sub/image:v1", kept: true},
+		{name: "without registry host", image: "cilium/cilium:v1.15.6", kept: true, wantVersion: "v1.15.6"},
+		{name: "with registry host", image: "docker.io/cilium/cilium:v1.15.6", kept: true, wantVersion: "v1.15.6"},
+		{name: "with registry host and port", image: "localhost:5000/cilium/cilium:v1.15.6", kept: true, wantVersion: "v1.15.6"},
+		{name: "with registry host, port and no tag", image: "localhost:5000/cilium/cilium", kept: true, wantVersion: "unknown"},
+		{name: "localhost registry", image: "localhost/cilium/cilium:v1", kept: true, wantVersion: "v1"},
+		{name: "nested repository", image: "docker.io/cilium/sub/image:v1", kept: true, wantVersion: "v1"},
+		{name: "nested repository without registry", image: "cilium/sub/image:v1", kept: true, wantVersion: "v1"},
 		{name: "org only in nested path", image: "example.com/someone/cilium/cilium:v1", kept: false},
 		{name: "no org", image: "cilium:v1", kept: false},
 		{name: "registry with no org", image: "docker.io/cilium:v1", kept: false},
-		{name: "without tag", image: "cilium/cilium", kept: true},
-		{name: "digest pinned", image: "cilium/cilium@sha256:9f2c1e5b8a7d4f6c0b3e2a1d9c8b7a6f5e4d3c2b1a0f9e8d7c6b5a4f3e2d1c0b", kept: true},
+		{name: "without tag", image: "cilium/cilium", kept: true, wantVersion: "unknown"},
+		{name: "trailing colon without tag", image: "cilium/cilium:", kept: true, wantVersion: "unknown"},
+		{name: "tag and digest", image: "cilium/cilium:v1.15.6@sha256:9f2c1e5b8a7d4f6c0b3e2a1d9c8b7a6f5e4d3c2b1a0f9e8d7c6b5a4f3e2d1c0b", kept: true, wantVersion: "v1.15.6"},
+		{name: "registry port, tag and digest", image: "localhost:5000/cilium/cilium:v1.15.6@sha256:9f2c1e5b8a7d4f6c0b3e2a1d9c8b7a6f5e4d3c2b1a0f9e8d7c6b5a4f3e2d1c0b", kept: true, wantVersion: "v1.15.6"},
+		{name: "digest pinned", image: "cilium/cilium@sha256:9f2c1e5b8a7d4f6c0b3e2a1d9c8b7a6f5e4d3c2b1a0f9e8d7c6b5a4f3e2d1c0b", kept: true, wantVersion: "unknown"},
+		{name: "registry port and digest pinned", image: "localhost:5000/cilium/cilium@sha256:9f2c1e5b8a7d4f6c0b3e2a1d9c8b7a6f5e4d3c2b1a0f9e8d7c6b5a4f3e2d1c0b", kept: true, wantVersion: "unknown"},
 		{name: "unrelated image", image: "docker.io/library/nginx:1.25", kept: false},
 	}
 
@@ -70,6 +76,7 @@ func TestGetControlPlaneState_ImageOrgWithoutRegistryHost(t *testing.T) {
 			if tc.kept {
 				require.Len(t, res[0].Members, 1)
 				assert.Equal(t, "cilium-abc", res[0].Members[0].Name)
+				assert.Equal(t, tc.wantVersion, res[0].Members[0].Version)
 			} else {
 				assert.Empty(t, res[0].Members)
 			}

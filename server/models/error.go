@@ -651,8 +651,10 @@ func ErrShareFilter(err error) error {
 	return errors.New(ErrShareFilterCode, errors.Alert, []string{"Cannot make filter public"}, []string{err.Error()}, []string{"Email address provided might not be valid", "Verify that you have sufficient permission to share the filter. You should be the owner of the filter"}, []string{"Verify the spelling of the email address. Try using an alternate email address.", "Ensure that you are the owner of the filter you are sharing or have sharing permission assigned.", ""})
 }
 
+// ErrUnreachableRemoteProvider keeps the status and Retry-After err carries,
+// such as a failed token refresh's 429, so the handler can answer with them.
 func ErrUnreachableRemoteProvider(err error) error {
-	return errors.New(ErrUnreachableRemoteProviderCode, errors.Alert, []string{"Could not reach remote provider"}, []string{"", err.Error()}, []string{"Remote provider server may be down or not accepting requests."}, []string{"Make sure remote provider server is healthy and accepting requests."})
+	return httputil.PreserveProviderResponseMetadata(errors.New(ErrUnreachableRemoteProviderCode, errors.Alert, []string{"Could not reach remote provider"}, []string{"", err.Error()}, []string{"Remote provider server may be down or not accepting requests."}, []string{"Make sure remote provider server is healthy and accepting requests."}), err)
 }
 
 // ErrUnregisteredEnforcedProvider is the boot refusal for a PROVIDER that names
