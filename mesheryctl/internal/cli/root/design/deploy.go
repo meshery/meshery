@@ -247,6 +247,15 @@ func parsePatternForDeploy(raw string) (*pattern.PatternFile, error) {
 			}
 			data = jsonData
 		}
+	} else {
+		var decoded any
+		dec := json.NewDecoder(bytes.NewReader(data))
+		dec.UseNumber()
+		if err := dec.Decode(&decoded); err == nil {
+			if normalized, err := json.Marshal(decoded); err == nil {
+				data = normalized
+			}
+		}
 	}
 
 	pf, err := patterns.GetPatternFormat(string(data))

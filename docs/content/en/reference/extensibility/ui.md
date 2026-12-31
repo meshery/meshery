@@ -44,11 +44,11 @@ Meshery Server uses [Providers]({{< ref "reference/extensibility/providers/index
 
 Meshery offers powerful customization options for its web application user interface at build time. This feature allows developers to tailor the UI to specific needs by modifying component behavior, managing routes, and applying custom themes.
 
-##### Configuration File
+#### Configuration File
 
 The build-time UI customization is controlled through the `ui.config.js` file. This file supports various configuration options to modify the Meshery UI.
 
-##### Current Features
+#### Current Features
 
 *Component Management*
 
@@ -164,7 +164,7 @@ namespace={namespace}
 
 Meshery UI's RJSF form accepts two props:
 
-- `RJSFWrapperComponent`: The wrapper component gets all of the props that are passed to the underlying form, allowing you to inspect the props and change the behavior based on them.
+- `RJSFWrapperComponent`: The wrapper component gets all of the props that are passed to the underlying form, except `onChange`, allowing you to inspect the props and change the behavior based on them.
 - `RJSFFormChildComponent`: This component will customize the internals of the RJSF form.
 
 With both of these props, Remote Providers can customize the wrapper and can also customize the body of the form. This allows full customization of the form.

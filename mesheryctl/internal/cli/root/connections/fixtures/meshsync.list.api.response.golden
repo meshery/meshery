@@ -1,0 +1,11 @@
+{
+  "page": 0,
+  "pageSize": 10,
+  "totalCount": 3,
+  "resources": [
+    {"id": "6c1e4a2b-9d3f-4e5a-8b7c-1d2e3f4a5b6c", "apiVersion": "v1", "kind": "Pod", "model": "kubernetes", "metadata": {"id": "6c1e4a2b-9d3f-4e5a-8b7c-1d2e3f4a5b6c", "name": "nginx-7c5ddbdf54-x2v9q", "namespace": "default", "uid": "a1"}, "cluster_id": "c1", "pattern_resource": null, "component_metadata": null},
+    {"id": "7d2f5b3c-0e4a-4f6b-9c8d-2e3f4a5b6c7d", "apiVersion": "v1", "kind": "Namespace", "model": "kubernetes", "metadata": {"id": "7d2f5b3c-0e4a-4f6b-9c8d-2e3f4a5b6c7d", "name": "default", "uid": "a2"}, "cluster_id": "c1", "pattern_resource": null, "component_metadata": null},
+    {"id": "8e3a6c4d-1f5b-4a7c-8d9e-3f4a5b6c7d8e", "apiVersion": "v1", "kind": "Node", "model": "kubernetes", "cluster_id": "c1", "pattern_resource": null, "component_metadata": null}
+  ],
+  "design": {}
+}

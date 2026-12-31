@@ -35,6 +35,10 @@ var (
 		"id", "name", "kind", "type", "sub_type", "status", "created_at",
 		"updated_at", "credential_id", "entity", "registrant_id",
 	}
+	connectionDefinitionOrderColumns = []string{
+		"id", "name", "description", "url", "credential_id", "type",
+		"sub_type", "kind", "status", "created_at", "updated_at",
+	}
 )
 
 // sanitizeRegistryOrder folds the client-supplied order and sort parameters

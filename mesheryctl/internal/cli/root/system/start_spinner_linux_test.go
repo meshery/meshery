@@ -127,7 +127,7 @@ func (f *fakeComposeClient) Ps(_ context.Context, _ string) ([]api.ContainerSumm
 	return nil, nil
 }
 
-func (f *fakeComposeClient) Logs(_ context.Context, _ string, _ bool, _ io.Writer, _ ...string) error {
+func (f *fakeComposeClient) Logs(_ context.Context, _ string, _ utils.LogsOptions, _ io.Writer, _ ...string) error {
 	f.logsCalls++
 	return f.logsErr
 }

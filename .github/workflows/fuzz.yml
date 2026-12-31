@@ -18,6 +18,7 @@ jobs:
     name: ${{ matrix.name }}
     if: github.repository == 'meshery/meshery'
     runs-on: ubuntu-24.04
+    timeout-minutes: 120
     strategy:
       fail-fast: false
       matrix:

@@ -12,11 +12,13 @@ on:
   pull_request:
     paths:
       - 'ui/**'
+      - '.github/workflows/ui-audits.yml'
   push:
     branches:
       - master
     paths:
       - 'ui/**'
+      - '.github/workflows/ui-audits.yml'
 
 permissions:
   contents: read
@@ -141,8 +143,10 @@ jobs:
       # continue-on-error keeps fork PRs green — contributors still get the
       # full report via the job summary even when the sticky comment cannot
       # be posted. Same-repo PRs continue to post normally.
+      # Publish the current trend even when lint fails, without posting after
+      # cancellation or when lint did not produce a trend.
       - name: Find existing audit comment
-        if: github.event_name == 'pull_request'
+        if: ${{ !cancelled() && github.event_name == 'pull_request' && steps.lint-ui-kit.outputs.trend != '' }}
         id: find-comment
         continue-on-error: true
         uses: peter-evans/find-comment@v3
@@ -152,7 +156,7 @@ jobs:
           body-includes: '<!-- meshery-ui-audit-marker -->'
 
       - name: Post or update PR comment
-        if: github.event_name == 'pull_request'
+        if: ${{ !cancelled() && github.event_name == 'pull_request' && steps.lint-ui-kit.outputs.trend != '' }}
         continue-on-error: true
         uses: peter-evans/create-or-update-comment@v4
         with:

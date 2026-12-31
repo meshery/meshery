@@ -83,6 +83,8 @@ Once Meshery is running, sign in and connect it to your EKS cluster. The `mesher
 
 **Note:** AWS CLI must still be installed and available in your `PATH`. The generated kubeconfig uses `aws eks get-token` to obtain authentication tokens when `kubectl` connects to the cluster. Ensure your AWS identity has permission to describe the EKS cluster and is authorized to access it.
 
+**Note:** Meshery Server does not import a context that authenticates through an exec plugin from an uploaded kubeconfig, so it skips the EKS context this command generates, and the command reports that the context is not available for registration.
+
 `mesheryctl system config eks` is deprecated.
 
 {{< code code=`mesheryctl system login

@@ -398,14 +398,14 @@ export default function MeshSyncTable(props) {
             'component_metadata',
             columns,
           );
+          const connectionCapabilities = componentMetadata?.connectionCapabilities;
           const DISCOVERED = {
             DISCOVERED: MESHSYNC_STATES.DISCOVERED,
           };
           const meshSyncStates =
-            componentMetadata?.capabilities?.connection === true ? MESHSYNC_STATES : DISCOVERED;
+            connectionCapabilities?.connection === true ? MESHSYNC_STATES : DISCOVERED;
           const disabled =
-            componentMetadata?.capabilities?.connection === true &&
-            value !== CONNECTION_STATES.REGISTERED
+            connectionCapabilities?.connection === true && value !== CONNECTION_STATES.REGISTERED
               ? false
               : true;
           return (
@@ -425,7 +425,7 @@ export default function MeshSyncTable(props) {
                 onChange={() => {
                   callbackRef?.current?.(tableMeta);
                   setRegisterConnection({
-                    capabilities: componentMetadata?.capabilities,
+                    capabilities: connectionCapabilities,
                     metadata: JsonParse(componentMetadata?.metadata),
                     resourceID: getColumnValue(tableMeta.rowData, 'id', columns),
                   });
@@ -720,10 +720,13 @@ export default function MeshSyncTable(props) {
     },
   };
 
-  const handleApplyFilter = () => {
-    const kindFilter = selectedFilters.kind === 'All' ? null : selectedFilters.kind;
-    const modelFilter = selectedFilters.model === 'All' ? null : selectedFilters.model;
-    const namespaceFilter = selectedFilters.namespace === 'All' ? null : selectedFilters.namespace;
+  // Use the filters argument — UniversalFilter Apply updates state in the same
+  // tick, so reading selectedFilters here would keep the previous filter.
+  const handleApplyFilter = (filters) => {
+    const next = filters ?? selectedFilters;
+    const kindFilter = !next.kind || next.kind === 'All' ? null : next.kind;
+    const modelFilter = !next.model || next.model === 'All' ? null : next.model;
+    const namespaceFilter = !next.namespace || next.namespace === 'All' ? null : next.namespace;
 
     setKindFilter(kindFilter);
     setModeFilter(modelFilter);

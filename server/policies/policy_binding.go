@@ -6,6 +6,8 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
+	"sync/atomic"
 
 	"github.com/gofrs/uuid"
 	"github.com/meshery/schemas/models/v1beta1/component"
@@ -26,7 +28,7 @@ func (p *EdgeBindingPolicy) IsImplicatedBy(rel *relationship.RelationshipDefinit
 }
 
 func (p *EdgeBindingPolicy) IsInvalid(rel *relationship.RelationshipDefinition, design *pattern.PatternFile) bool {
-	return fromOrToComponentsDontExist(rel, design)
+	return fromOrToComponentsDontExist(rel, design) || bindingHasCrossNamespacePair(rel, design)
 }
 
 func (p *EdgeBindingPolicy) AlreadyExists(rel *relationship.RelationshipDefinition, design *pattern.PatternFile) bool {
@@ -38,6 +40,9 @@ func (p *EdgeBindingPolicy) IdentifyRelationship(relDef *relationship.Relationsh
 }
 
 func (p *EdgeBindingPolicy) SideEffects(rel *relationship.RelationshipDefinition, design *pattern.PatternFile) []PolicyAction {
+	if bindingHasCrossNamespacePair(rel, design) {
+		return nil
+	}
 	actions, handledByPatch := patchMutatorsActionWithHandled(rel, design)
 	if len(actions) > 0 || handledByPatch {
 		return actions
@@ -161,12 +166,27 @@ func patchBindingMatchFieldsForSelector(match *relationship.MatchSelector, _ *co
 							continue
 						}
 						if !matchesAnyMutatorValue(oldValue, resolvedMutatorPaths, matchComp, design) {
-							continue
+							raw := selectMutatorValue(resolvedMutatorPaths, j, len(resolvedMutatedPaths), matchComp, design)
+							defNS := defaultServiceAccountSourceNS(raw, matchComp, origMutatorPath)
+							if deepEqual(raw, defNS) || oldValue == nil {
+								continue
+							}
+							cmpOld := oldValue
+							if len(mutatedPath) == 4 && mutatedPath[0] == "configuration" && mutatedPath[1] == "subjects" && mutatedPath[3] == "namespace" {
+								idx, err := strconv.Atoi(mutatedPath[2])
+								if err != nil {
+									continue
+								}
+								cmpOld = legacyRoleBindingSubjectNS(oldValue, otherComp, mutatedPath, idx, design)
+							}
+							if !deepEqual(cmpOld, defNS) {
+								continue
+							}
 						}
 						actions = append(actions, cleanupActionForPath(otherComp.ID.String(), mutatedPath, otherComp))
 						continue
 					}
-					mutatorValue := selectMutatorValue(resolvedMutatorPaths, j, len(resolvedMutatedPaths), matchComp, design)
+					mutatorValue := defaultServiceAccountSourceNS(selectMutatorValue(resolvedMutatorPaths, j, len(resolvedMutatedPaths), matchComp, design), matchComp, origMutatorPath)
 					if mutatorValue == nil {
 						continue
 					}
@@ -198,6 +218,19 @@ func pairedWildcardGroups(mutatedRefs [][]string, count int) map[string][]int {
 		}
 	}
 	return groups
+}
+
+// defaultServiceAccountSourceNS returns "default" when a ServiceAccount
+// mutator omits or blanks configuration.metadata.namespace.
+func defaultServiceAccountSourceNS(raw interface{}, comp *component.ComponentDefinition, path []string) interface{} {
+	if raw != nil && raw != "" {
+		return raw
+	}
+	if comp.Component.Kind == "ServiceAccount" && len(path) == 3 &&
+		path[0] == "configuration" && path[1] == "metadata" && path[2] == "namespace" {
+		return "default"
+	}
+	return raw
 }
 
 // legacyRoleBindingSubjectNS returns raw when present and non-empty, or the
@@ -241,9 +274,26 @@ func pairedWildcardTargets(mutatorRefs, mutatedRefs [][]string, count int, match
 			}
 			continue
 		}
-		want := make(map[int]interface{}, len(group))
-		for _, i := range group {
-			want[i] = selectMutatorValue(resolveComponentPaths(mutatorRefs[i], matchComp, design), 0, 1, matchComp, design)
+		wants := make(map[int][]interface{}, len(group))
+		tupleCount := 1
+		for gi, i := range group {
+			mps := resolveComponentPaths(mutatorRefs[i], matchComp, design)
+			if reverse {
+				vals := make([]interface{}, 0, len(mps))
+				for _, mp := range mps {
+					vals = append(vals, defaultServiceAccountSourceNS(configurationForComponentAtPath(mp, matchComp, design), matchComp, mp))
+				}
+				if len(vals) == 0 {
+					vals = []interface{}{defaultServiceAccountSourceNS(nil, matchComp, mutatorRefs[i])}
+				}
+				wants[i] = vals
+				if gi == 0 || len(vals) < tupleCount {
+					tupleCount = len(vals)
+				}
+			} else {
+				v := defaultServiceAccountSourceNS(selectMutatorValue(mps, 0, 1, matchComp, design), matchComp, mutatorRefs[i])
+				wants[i] = []interface{}{v}
+			}
 		}
 		elemPath := func(idx, i int) []string {
 			p := make([]string, len(mutatedRefs[i]))
@@ -252,9 +302,10 @@ func pairedWildcardTargets(mutatorRefs, mutatedRefs [][]string, count int, match
 			return p
 		}
 		var matched []int
-		emptyIdx := -1
+		partialIdx, emptyIdx := -1, -1
 		for idx := range arr {
-			allMatch, allNil := true, true
+			allCompat, allNil := true, true
+			cmpVals := make(map[int]interface{}, len(group))
 			for _, i := range group {
 				ep := elemPath(idx, i)
 				got := configurationForComponentAtPath(ep, otherComp, design)
@@ -262,21 +313,40 @@ func pairedWildcardTargets(mutatorRefs, mutatedRefs [][]string, count int, match
 					allNil = false
 				}
 				cmpGot := legacyRoleBindingSubjectNS(got, otherComp, ep, idx, design)
-				if !deepEqual(want[i], cmpGot) {
-					allMatch = false
+				cmpVals[i] = cmpGot
+				if !reverse && wants[i][0] != nil && cmpGot != nil && cmpGot != "" && !deepEqual(wants[i][0], cmpGot) {
+					allCompat = false
 				}
 			}
-			if allMatch {
+			isMatch := false
+			for k := range tupleCount {
+				ok := true
+				for _, i := range group {
+					if !deepEqual(wants[i][k], cmpVals[i]) {
+						ok = false
+						break
+					}
+				}
+				if ok {
+					isMatch = true
+					break
+				}
+			}
+			if isMatch {
 				matched = append(matched, idx)
 			}
 			if allNil && emptyIdx == -1 {
 				emptyIdx = idx
+			} else if !allNil && allCompat && partialIdx == -1 {
+				partialIdx = idx
 			}
 		}
 		var targets []int
 		switch {
 		case reverse || len(matched) > 0:
 			targets = matched
+		case partialIdx >= 0:
+			targets = []int{partialIdx}
 		case emptyIdx >= 0:
 			targets = []int{emptyIdx}
 		default:
@@ -356,7 +426,7 @@ func identifyBindingRelationships(relDef *relationship.RelationshipDefinition, d
 						if !selectorMatchesBindingKind(toSel, ss.Allow.From, bindingDecl.Component.Kind) {
 							continue
 						}
-						if !isValidBinding(bindingDecl, toDecl, toSel, design, maps) {
+						if bindingPairMismatch(relDef, toSel, bindingDecl, toDecl, design, maps) != noMismatch {
 							continue
 						}
 						validToDecls[bindingDecl.ID] = append(validToDecls[bindingDecl.ID], toMatch{decl: toDecl, sel: toSel})
@@ -382,7 +452,7 @@ func identifyBindingRelationships(relDef *relationship.RelationshipDefinition, d
 						if !selectorMatchesBindingKind(fromSel, ss.Allow.To, bindingDecl.Component.Kind) {
 							continue
 						}
-						if !isValidBinding(fromDecl, bindingDecl, fromSel, design, maps) {
+						if bindingPairMismatch(relDef, fromSel, fromDecl, bindingDecl, design, maps) != noMismatch {
 							continue
 						}
 
@@ -417,12 +487,17 @@ func identifyBindingRelationships(relDef *relationship.RelationshipDefinition, d
 								"relId":   relDef.ID.String(),
 							}
 
-							decl := deepCopyRelDef(relDef)
-							decl.ID = staticUUID(seed)
-							if seen[decl.ID] {
+							id := staticUUID(seed)
+							if seen[id] {
 								continue
 							}
-							seen[decl.ID] = true
+							seen[id] = true
+
+							// Selectors are replaced below, so leave them out of the copy.
+							template := *relDef
+							template.Selectors = nil
+							decl := deepCopyRelDef(&template)
+							decl.ID = id
 							selectors := relationship.SelectorSet{selectorSetItem}
 							decl.Selectors = &selectors
 							setRelStatus(decl, StatusApproved)
@@ -435,6 +510,25 @@ func identifyBindingRelationships(relDef *relationship.RelationshipDefinition, d
 		}
 	}
 	return identified
+}
+
+// bindingPairMismatch returns the first check that rejects one side of a
+// binding. comp1 and comp2 are the side's component and the binding, in from,
+// binding, to order.
+func bindingPairMismatch(
+	relDef *relationship.RelationshipDefinition,
+	sel relationship.SelectorItem,
+	comp1, comp2 *component.ComponentDefinition,
+	design *pattern.PatternFile,
+	maps componentMapCache,
+) mismatch {
+	if bindingPairNamespaceScoped(relDef, sel) && bindingPairInDifferentNamespaces(comp1, comp2, design) {
+		return namespaceMismatch
+	}
+	if !isValidBinding(comp1, comp2, sel, design, maps) {
+		return valueMismatch
+	}
+	return noMismatch
 }
 
 // collectBindingKindsTyped extracts binding component kinds from both sides of a selector.
@@ -460,10 +554,41 @@ func collectBindingKindsTyped(selectorSides ...[]relationship.SelectorItem) map[
 	return kinds
 }
 
+const (
+	concreteKindCacheMaxEntries = 1024
+	// Longer kinds are parsed on each call, so the cache never retains
+	// large strings. Kubernetes limits a kind to 63 characters.
+	concreteKindCacheMaxKeyLen = 256
+)
+
+var (
+	concreteKindCache     sync.Map // kind string -> bool
+	concreteKindCacheSize atomic.Int32
+)
+
+// isConcreteBindingKind reports whether kind names specific kinds rather than
+// any kind. Results are cached because identification asks for every pair.
+// New kinds are no longer added once the cache is full, and reads take no lock.
 func isConcreteBindingKind(kind string) bool {
 	if kind == "" || kind == "*" || strings.EqualFold(kind, "self") {
 		return false
 	}
+
+	if concrete, ok := concreteKindCache.Load(kind); ok {
+		return concrete.(bool)
+	}
+	concrete := parseConcreteBindingKind(kind)
+	if len(kind) <= concreteKindCacheMaxKeyLen && concreteKindCacheSize.Load() < concreteKindCacheMaxEntries {
+		if concreteKindCacheSize.Add(1) > concreteKindCacheMaxEntries {
+			concreteKindCacheSize.Add(-1)
+		} else if _, loaded := concreteKindCache.LoadOrStore(kind, concrete); loaded {
+			concreteKindCacheSize.Add(-1)
+		}
+	}
+	return concrete
+}
+
+func parseConcreteBindingKind(kind string) bool {
 	parsed, err := syntax.Parse(kind, syntax.Perl)
 	if err != nil {
 		return false
@@ -733,6 +858,10 @@ func isValidBindingTyped(comp1, comp2 *component.ComponentDefinition, sel relati
 	return isValidBinding(comp1, comp2, sel, design, nil)
 }
 
+func isClearedSubjectName(path []string, val interface{}) bool {
+	return val == "" && len(path) == 4 && path[0] == "configuration" && path[1] == "subjects" && path[3] == "name"
+}
+
 // isValidBinding is isValidBindingTyped with a caller-owned componentMapCache,
 // so a caller checking many pairs converts each component at most once.
 func isValidBinding(comp1, comp2 *component.ComponentDefinition, sel relationship.SelectorItem, design *pattern.PatternFile, maps componentMapCache) bool {
@@ -765,13 +894,15 @@ func isValidBinding(comp1, comp2 *component.ComponentDefinition, sel relationshi
 					elem := make([]string, len(mutatedPaths[i]))
 					copy(elem, mutatedPaths[i])
 					elem[w] = strconv.Itoa(idx)
-					val1 := valueForComponentAtPath(resolvedFrom, mutatorComp, design, maps)
+					rawVal1 := valueForComponentAtPath(resolvedFrom, mutatorComp, design, maps)
+					val1 := defaultServiceAccountSourceNS(rawVal1, mutatorComp, resolvedFrom)
+					defaulted := !deepEqual(rawVal1, val1)
 					val2 := valueForComponentAtPath(elem, mutatedComp, design, maps)
 					if val2 != nil {
 						allNil = false
 					}
 					cmpVal2 := legacyRoleBindingSubjectNS(val2, mutatedComp, elem, idx, design)
-					if val1 != nil && cmpVal2 != nil && !deepEqual(val1, cmpVal2) {
+					if val1 != nil && cmpVal2 != nil && !isClearedSubjectName(elem, cmpVal2) && (!defaulted || cmpVal2 != "") && !deepEqual(val1, cmpVal2) {
 						ok = false
 						break
 					}
@@ -793,9 +924,17 @@ func isValidBinding(comp1, comp2 *component.ComponentDefinition, sel relationshi
 		}
 		resolvedFrom := resolveComponentPath(mutatorPaths[i], mutatorComp, maps)
 		resolvedTo := resolveComponentPath(mutatedPaths[i], mutatedComp, maps)
-		val1 := valueForComponentAtPath(resolvedFrom, mutatorComp, design, maps)
+		rawVal1 := valueForComponentAtPath(resolvedFrom, mutatorComp, design, maps)
+		val1 := defaultServiceAccountSourceNS(rawVal1, mutatorComp, resolvedFrom)
+		defaulted := !deepEqual(rawVal1, val1)
 		val2 := valueForComponentAtPath(resolvedTo, mutatedComp, design, maps)
-		if val1 != nil && val2 != nil && !deepEqual(val1, val2) {
+		cmpVal2 := val2
+		if len(resolvedTo) == 4 && resolvedTo[0] == "configuration" && resolvedTo[1] == "subjects" && resolvedTo[3] == "namespace" {
+			if idx, err := strconv.Atoi(resolvedTo[2]); err == nil {
+				cmpVal2 = legacyRoleBindingSubjectNS(val2, mutatedComp, resolvedTo, idx, design)
+			}
+		}
+		if val1 != nil && cmpVal2 != nil && !isClearedSubjectName(resolvedTo, cmpVal2) && (!defaulted || cmpVal2 != "") && !deepEqual(val1, cmpVal2) {
 			return false
 		}
 	}
@@ -957,4 +1096,115 @@ func bindingComponentModelFeasible(bindingDecl *component.ComponentDefinition, f
 	}
 	return matchName(bindingDecl.ModelReference.Name, fromSel.Model.Name) ||
 		matchName(bindingDecl.ModelReference.Name, toSel.Model.Name)
+}
+
+// bindingSelectorComparesNamespace reports whether a binding selector's match
+// block explicitly compares a component's own configuration.metadata.namespace,
+// indicating it handles cross-namespace references itself (for example,
+// RoleBinding -> ServiceAccount subjects).
+func bindingSelectorComparesNamespace(sel relationship.SelectorItem) bool {
+	if sel.Match == nil {
+		return false
+	}
+	for _, matchSels := range []*[]relationship.MatchSelectorItem{sel.Match.From, sel.Match.To} {
+		if matchSels == nil {
+			continue
+		}
+		for _, mSel := range *matchSels {
+			if mSel.MutatorRef != nil && refsCompareNamespace(*mSel.MutatorRef) {
+				return true
+			}
+			if mSel.MutatedRef != nil && refsCompareNamespace(*mSel.MutatedRef) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// bindingPairNamespaceScoped mirrors namespaceScoped for one side of a 3-party
+// binding relationship so namespaced Kubernetes pairs (such as Role <-> RoleBinding
+// or Pod <-> PersistentVolumeClaim) stay within one namespace while pairs that
+// explicitly compare metadata.namespace (such as RoleBinding -> ServiceAccount)
+// and cluster-scoped resources remain permitted.
+func bindingPairNamespaceScoped(relDef *relationship.RelationshipDefinition, sel relationship.SelectorItem) bool {
+	return relDef != nil &&
+		strings.EqualFold(relDef.Model.Name, "kubernetes") &&
+		!bindingSelectorComparesNamespace(sel)
+}
+
+// bindingComponentIsClusterScoped reports whether a binding component is known
+// to be cluster-scoped so a stray metadata.namespace value on it does not
+// reject or retire a valid binding. It checks Metadata.IsNamespaced and
+// AdditionalProperties["isNamespaced"] first (matching pattern.go), then falls
+// back to well-known cluster-scoped Kubernetes binding kinds when scope
+// metadata is absent. Components with unknown scope are treated as namespaced
+// so Role and PersistentVolumeClaim checks are not weakened.
+func bindingComponentIsClusterScoped(comp *component.ComponentDefinition, design *pattern.PatternFile) bool {
+	if comp == nil {
+		return false
+	}
+	if parent, _ := resolveComponentAlias(comp.ID.String(), design); parent != nil {
+		comp = parent
+	}
+	if comp.Metadata.IsNamespaced {
+		return false
+	}
+	if raw, ok := comp.Metadata.AdditionalProperties["isNamespaced"]; ok {
+		if isNamespaced, ok := raw.(bool); ok {
+			return !isNamespaced
+		}
+	}
+	switch comp.Component.Kind {
+	case "ClusterRole", "ClusterRoleBinding", "PersistentVolume",
+		"StorageClass", "DeviceClass", "CSIDriver", "VolumeAttachment",
+		"Node", "Namespace":
+		return true
+	}
+	return false
+}
+
+// bindingPairInDifferentNamespaces checks inDifferentNamespaces only when
+// neither binding endpoint is known to be cluster-scoped.
+func bindingPairInDifferentNamespaces(a, b *component.ComponentDefinition, design *pattern.PatternFile) bool {
+	if bindingComponentIsClusterScoped(a, design) || bindingComponentIsClusterScoped(b, design) {
+		return false
+	}
+	return inDifferentNamespaces(a, b, design)
+}
+
+// bindingHasCrossNamespacePair reports whether any namespace-scoped selector
+// pair in a stored binding relationship links two components that set
+// different explicit metadata.namespace values. IsInvalid uses this to retire
+// stale edges and SideEffects skips both forward patches and reverse cleanup
+// so still-valid fields on the binding component are never rewritten or cleared.
+func bindingHasCrossNamespacePair(rel *relationship.RelationshipDefinition, design *pattern.PatternFile) bool {
+	if rel == nil || rel.Selectors == nil || !strings.EqualFold(rel.Model.Name, "kubernetes") {
+		return false
+	}
+	for _, ss := range *rel.Selectors {
+		for _, selArr := range [][]relationship.SelectorItem{ss.Allow.From, ss.Allow.To} {
+			for _, sel := range selArr {
+				if !bindingPairNamespaceScoped(rel, sel) || sel.Match == nil || sel.Match.From == nil || sel.Match.To == nil {
+					continue
+				}
+				for _, mFrom := range *sel.Match.From {
+					compA := findMatchSelectorComponent(mFrom, design)
+					if compA == nil {
+						continue
+					}
+					for _, mTo := range *sel.Match.To {
+						compB := findMatchSelectorComponent(mTo, design)
+						if compB == nil || compA.ID == compB.ID {
+							continue
+						}
+						if bindingPairInDifferentNamespaces(compA, compB, design) {
+							return true
+						}
+					}
+				}
+			}
+		}
+	}
+	return false
 }

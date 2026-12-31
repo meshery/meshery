@@ -120,14 +120,14 @@ Configuring a Connection is distinct from transitioning its **state** (Connected
 
 ## Using Connections for Telemetry
 
-Grafana and Prometheus Connections you register with the wizard power Meshery's [Telemetry]({{< ref "guides/telemetry/_index.md" >}}) views. Once such a Connection reaches the **Connected** or **Registered** state, it becomes selectable in the Telemetry connection picker, where you can:
+Grafana and Prometheus Connections you register with the wizard power Meshery's [Telemetry]({{< ref "guides/telemetry/_index.md" >}}) views. Once such a Connection reaches the **Connected** state, you can use it in Telemetry to:
 
 - Browse and render your existing dashboards - see [Grafana Dashboards]({{< ref "guides/telemetry/grafana-dashboards.md" >}}).
 - Explore metrics and save PromQL panels - see [Prometheus Metrics]({{< ref "guides/telemetry/prometheus-metrics.md" >}}).
 
 ## Registering Connections from the CLI
 
-Prefer the terminal? `mesheryctl connection create --type <type>` builds a kubeconfig for that cluster and registers it with Meshery. `<type>` is one of `aks`, `eks`, `gke`, or `minikube`, for example `mesheryctl connection create --type eks`. For AKS, mesheryctl uses `az`; for GKE, it creates a service account through the current `kubectl` context; and for minikube, it reads the local kubeconfig. It prompts for the cluster details it needs. `mesheryctl` can also list, view, and delete Connections. See [`mesheryctl connection`]({{< ref "reference/mesheryctl/connection/_index.md" >}}) and the [EKS setup guide]({{< ref "installation/kubernetes/eks/index.md" >}}) for AWS credential and kubeconfig requirements.
+Prefer the terminal? `mesheryctl connection create --type <type>` builds a kubeconfig for that cluster and registers it with Meshery. `<type>` is one of `aks`, `eks`, `gke`, or `minikube`, for example `mesheryctl connection create --type minikube`. For AKS, mesheryctl uses `az`; for GKE, it creates a service account through the current `kubectl` context; and for minikube, it reads the local kubeconfig. It prompts for the cluster details it needs. Only one context of the kubeconfig is imported; `mesheryctl` asks you to choose when the kubeconfig has more than one. The command fails if Meshery Server does not report that context as registered or connected, for example because its existing Connection is ignored or disconnected; check its state with `mesheryctl connection list`. For EKS, `mesheryctl` builds a context for the cluster you name, but that context authenticates through the `aws eks get-token` exec plugin, and Meshery Server does not import exec-authenticated contexts from an uploaded kubeconfig, so the command reports that the context is not available for registration. `mesheryctl` can also list, view, and delete Connections. See [`mesheryctl connection`]({{< ref "reference/mesheryctl/connection/_index.md" >}}) and the [EKS setup guide]({{< ref "installation/kubernetes/eks/index.md" >}}) for AWS credential and kubeconfig requirements.
 
 ## Related
 

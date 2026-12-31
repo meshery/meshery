@@ -142,6 +142,135 @@ describe('createPatternsActions', () => {
     });
   });
 
+  it('handleDeploy unwraps RTK Query MeshKit error objects, notifies formatted markdown, clears progress, and rethrows', async () => {
+    const deps = baseDeps();
+    const apiError = {
+      status: 500,
+      data: {
+        error: "Failed to deploy design 'web'",
+        code: 'meshery-server-1091',
+        severity: 'ALERT',
+        probableCause: ['Cluster unreachable'],
+        suggestedRemediation: ['Verify cluster connectivity.'],
+      },
+      meshkit: {
+        message: "Failed to deploy design 'web'",
+        code: 'meshery-server-1091',
+        severity: 'ALERT',
+        probableCause: ['Cluster unreachable'],
+        suggestedRemediation: ['Verify cluster connectivity.'],
+      },
+    };
+    const unwrap = vi.fn().mockRejectedValue(apiError);
+    deps.deployPatternMutation = vi.fn().mockReturnValue({ unwrap });
+    const actions = createPatternsActions(deps);
+
+    await expect(
+      actions.handleDeploy({ design: { id: 'd1' }, selectedK8sContexts: ['ctx-1'] }),
+    ).rejects.toBe(apiError);
+
+    expect(unwrap).toHaveBeenCalledTimes(1);
+    expect(deps.notify).toHaveBeenCalledTimes(1);
+    const notification = deps.notify.mock.calls[0][0];
+    expect(notification.event_type).toBe('error');
+    expect(notification.message).not.toContain('[object Object]');
+    expect(notification.message).toContain("**Failed to deploy design 'web'**");
+    expect(notification.message).toContain('- Verify cluster connectivity.');
+    expect(notification.message).toContain('`meshery-server-1091`');
+    expect(updateProgress).toHaveBeenNthCalledWith(1, { showProgress: true });
+    expect(updateProgress).toHaveBeenLastCalledWith({ showProgress: false });
+  });
+
+  it('handleUndeploy unwraps RTK Query FETCH_ERROR objects, notifies error message, clears progress, and rethrows', async () => {
+    const deps = baseDeps();
+    const fetchError = { status: 'FETCH_ERROR', error: 'TypeError: Failed to fetch' };
+    const unwrap = vi.fn().mockRejectedValue(fetchError);
+    deps.undeployPatternMutation = vi.fn().mockReturnValue({ unwrap });
+    const actions = createPatternsActions(deps);
+
+    await expect(
+      actions.handleUndeploy({ design: { id: 'd2' }, selectedK8sContexts: ['ctx-2'] }),
+    ).rejects.toBe(fetchError);
+
+    expect(unwrap).toHaveBeenCalledTimes(1);
+    expect(deps.notify).toHaveBeenCalledWith({
+      message: 'TypeError: Failed to fetch',
+      event_type: 'error',
+    });
+    expect(updateProgress).toHaveBeenNthCalledWith(1, { showProgress: true });
+    expect(updateProgress).toHaveBeenLastCalledWith({ showProgress: false });
+  });
+
+  it('handleDeploy surfaces resolved { error } FetchBaseQueryError payloads when unwrap is absent, clears progress, and rethrows', async () => {
+    const deps = baseDeps();
+    const apiError = { status: 502, data: { error: 'Bad gateway' } };
+    deps.deployPatternMutation = vi.fn().mockResolvedValue({ error: apiError });
+    const actions = createPatternsActions(deps);
+
+    await expect(
+      actions.handleDeploy({ design: { id: 'd3' }, selectedK8sContexts: ['ctx-3'] }),
+    ).rejects.toBe(apiError);
+
+    expect(deps.notify).toHaveBeenCalledWith({
+      message: 'Bad gateway',
+      event_type: 'error',
+    });
+    expect(updateProgress).toHaveBeenLastCalledWith({ showProgress: false });
+  });
+
+  it('handleUndeploy surfaces resolved { error } MeshKit payloads when unwrap is absent, clears progress, and rethrows', async () => {
+    const deps = baseDeps();
+    const apiError = {
+      status: 400,
+      data: { error: 'Invalid design file', code: 'meshery-server-1001' },
+      meshkit: { message: 'Invalid design file', code: 'meshery-server-1001' },
+    };
+    deps.undeployPatternMutation = vi.fn().mockResolvedValue({ error: apiError });
+    const actions = createPatternsActions(deps);
+
+    await expect(
+      actions.handleUndeploy({ design: { id: 'd4' }, selectedK8sContexts: ['ctx-4'] }),
+    ).rejects.toBe(apiError);
+
+    expect(deps.notify).toHaveBeenCalledWith({
+      message: '**Invalid design file**\n\n`meshery-server-1001`',
+      event_type: 'error',
+    });
+    expect(updateProgress).toHaveBeenLastCalledWith({ showProgress: false });
+  });
+
+  it('handleDeploy does not treat a 200 OK unwrapped payload containing a component named "error" as a failure', async () => {
+    const deps = baseDeps();
+    const unwrap = vi.fn().mockResolvedValue({ error: { status: 'deployed' } });
+    deps.deployPatternMutation = vi.fn().mockReturnValue({ unwrap });
+    const actions = createPatternsActions(deps);
+
+    await expect(
+      actions.handleDeploy({ design: { id: 'd5' }, selectedK8sContexts: ['ctx-5'] }),
+    ).resolves.toBeUndefined();
+
+    expect(unwrap).toHaveBeenCalledTimes(1);
+    expect(deps.notify).not.toHaveBeenCalled();
+    expect(updateProgress).toHaveBeenNthCalledWith(1, { showProgress: true });
+    expect(updateProgress).toHaveBeenLastCalledWith({ showProgress: false });
+  });
+
+  it('handleUndeploy does not treat a 200 OK unwrapped payload containing a component named "error" as a failure', async () => {
+    const deps = baseDeps();
+    const unwrap = vi.fn().mockResolvedValue({ error: { status: 'undeployed' } });
+    deps.undeployPatternMutation = vi.fn().mockReturnValue({ unwrap });
+    const actions = createPatternsActions(deps);
+
+    await expect(
+      actions.handleUndeploy({ design: { id: 'd6' }, selectedK8sContexts: ['ctx-6'] }),
+    ).resolves.toBeUndefined();
+
+    expect(unwrap).toHaveBeenCalledTimes(1);
+    expect(deps.notify).not.toHaveBeenCalled();
+    expect(updateProgress).toHaveBeenNthCalledWith(1, { showProgress: true });
+    expect(updateProgress).toHaveBeenLastCalledWith({ showProgress: false });
+  });
+
   it('handleUploadImport opens the import modal', () => {
     const deps = baseDeps();
     const actions = createPatternsActions(deps);
@@ -302,6 +431,46 @@ describe('createPatternsActions', () => {
     });
   });
 
+  it('handleError formats MeshKit object errors instead of stringifying them', () => {
+    const deps = baseDeps();
+    const actions = createPatternsActions(deps);
+    actions.handleError({ name: 'FAIL', error_msg: 'Fallback error' })({
+      status: 500,
+      meshkit: {
+        message: 'Database unavailable',
+        code: 'meshery-server-1500',
+        suggestedRemediation: ['Retry in a moment.'],
+      },
+    });
+    expect(deps.notify).toHaveBeenCalledWith({
+      message: '**Database unavailable**\n\n*Try:*\n- Retry in a moment.\n\n`meshery-server-1500`',
+      event_type: 'error',
+    });
+  });
+
+  it('handleError falls back to action.error_msg when error getters throw or string is blank', () => {
+    const deps = baseDeps();
+    const actions = createPatternsActions(deps);
+    const throwingError = {};
+    Object.defineProperty(throwingError, 'meshkit', {
+      get() {
+        throw new Error('getter exploded');
+      },
+    });
+
+    actions.handleError({ name: 'FAIL', error_msg: 'Fallback error' })(throwingError);
+    actions.handleError({ name: 'FAIL', error_msg: 'Fallback error' })('   ');
+
+    expect(deps.notify).toHaveBeenNthCalledWith(1, {
+      message: 'Fallback error',
+      event_type: 'error',
+    });
+    expect(deps.notify).toHaveBeenNthCalledWith(2, {
+      message: 'Fallback error',
+      event_type: 'error',
+    });
+  });
+
   it('handleSubmit reports invalid YAML and does not touch the progress bar', async () => {
     const deps = baseDeps();
     const actions = createPatternsActions(deps);
@@ -355,6 +524,41 @@ describe('createPatternsActions', () => {
     });
   });
 
+  it('handleSubmit resolves to the stored design only when the update succeeds', async () => {
+    const deps = baseDeps();
+    const update = { type: 'UPDATE', id: 'd1', name: 'Design 1', data: 'name: web' } as any;
+    const actions = createPatternsActions(deps);
+
+    deps.updatePattern.mockReturnValueOnce({
+      unwrap: () => Promise.resolve([{ id: 'd1', patternFile: 'stored' }]),
+    });
+    await expect(actions.handleSubmit({ ...update, expectedUpdatedAt: 't1' })).resolves.toEqual({
+      id: 'd1',
+      patternFile: 'stored',
+    });
+    expect(JSON.parse(deps.updatePattern.mock.calls[0][0].updateBody)).toMatchObject({
+      id: 'd1',
+      expectedUpdatedAt: 't1',
+    });
+
+    deps.updatePattern.mockReturnValueOnce({ unwrap: () => Promise.reject(new Error('boom')) });
+    await expect(actions.handleSubmit(update)).resolves.toBeUndefined();
+  });
+
+  it('handleSubmit shows why the server refused an update', async () => {
+    const deps = baseDeps();
+    const actions = createPatternsActions(deps);
+    deps.updatePattern.mockReturnValueOnce({
+      unwrap: () => Promise.reject({ status: 412, data: { error: 'The design has changed' } }),
+    });
+
+    await actions.handleSubmit({ type: 'UPDATE', id: 'd1', name: 'web', data: 'name: web' } as any);
+
+    expect(deps.notify).toHaveBeenCalledWith(
+      expect.objectContaining({ message: expect.stringContaining('The design has changed') }),
+    );
+  });
+
   it('handleImportDesign surfaces a missing file instead of dereferencing a null input', async () => {
     const deps = baseDeps();
     buildImportDesignRequestBody.mockResolvedValue({
@@ -405,5 +609,32 @@ describe('createPatternsActions', () => {
     });
     expect(deps.getPatterns).not.toHaveBeenCalled();
     expect(deps.setSelectedRowData).not.toHaveBeenCalled();
+  });
+
+  it('handlePublish treats missing or null roleNames as non-admin without throwing', async () => {
+    for (const user of [
+      { id: 'u-1' },
+      { id: 'u-1', roleNames: null },
+      { id: 'u-1', roleNames: 'admin' },
+      null,
+    ]) {
+      const deps = baseDeps();
+      deps.user = user as any;
+      deps.publishCatalog.mockReturnValue({
+        unwrap: () => Promise.resolve({ status: 'approved' }),
+      });
+      const actions = createPatternsActions(deps);
+
+      actions.handlePublish({});
+      await Promise.resolve();
+      await Promise.resolve();
+
+      expect(deps.notify).toHaveBeenCalledTimes(1);
+      expect(deps.notify).toHaveBeenCalledWith({
+        message:
+          'Design queued for publishing into Meshery Catalog. Maintainers notified for review',
+        event_type: 'success',
+      });
+    }
   });
 });

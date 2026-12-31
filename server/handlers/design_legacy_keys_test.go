@@ -255,6 +255,9 @@ func TestConvertFileToDesign_LegacyDesignKeepsRegistrant(t *testing.T) {
 		{"json file", "legacy.json", []byte(legacyDesignJSON)},
 		{"yaml file", "legacy.yml", yamlBytes},
 		{"oci archive exported from a legacy design", "legacy.tar", archive},
+		{"json file with an uppercase extension", "Legacy.JSON", []byte(legacyDesignJSON)},
+		{"yaml file with an uppercase extension", "Legacy.YML", yamlBytes},
+		{"oci archive with an uppercase extension", "Legacy.TAR", archive},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {

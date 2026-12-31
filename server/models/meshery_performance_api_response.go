@@ -71,12 +71,15 @@ type PerformanceResult struct {
 }
 
 type RunnerResults struct {
-	URL               string     `json:"URL"`
-	LoadGenerator     string     `json:"load-generator"`
-	ActualDuration    uint64     `json:"ActualDuration"`
-	RequestedDuration string     `json:"RequestedDuration"`
-	QPS               float64    `json:"ActualQPS"`
-	StartTime         *time.Time `json:"StartTime"`
+	URL               string  `json:"URL"`
+	LoadGenerator     string  `json:"load-generator"`
+	ActualDuration    uint64  `json:"ActualDuration"`
+	RequestedDuration string  `json:"RequestedDuration"`
+	QPS               float64 `json:"ActualQPS"`
+	// RetCodes counts the responses by status. For HTTP the key is the status
+	// code, or -1 when no response arrived; for gRPC and TCP it is a name.
+	RetCodes          map[string]int64 `json:"RetCodes,omitempty"`
+	StartTime         *time.Time       `json:"StartTime"`
 	DurationHistogram struct {
 		Average     float64 `json:"Avg,omitempty"`
 		Max         float64 `json:"Max,omitempty"`

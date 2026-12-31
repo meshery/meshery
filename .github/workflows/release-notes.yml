@@ -27,11 +27,12 @@ on:
         type: string
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
-  group: release-notes-publisher
-  cancel-in-progress: false
+  group: release-notes-publisher-${{ github.event.release.tag_name || inputs['release-tag'] }}
+  # Tags differing only in case share a concurrency group. Keep pending releases.
+  queue: max
 
 jobs:
   update_release_notes_docs:
@@ -64,9 +65,7 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v6
         with:
-          token: ${{ secrets.RELEASE_NOTES_PAT }}
           ref: master
-          fetch-depth: 0
 
       - name: Prepare release notes file
         id: prepare_release_notes
@@ -79,10 +78,10 @@ jobs:
           script: |
             const fs = require('fs');
             const path = require('path');
-            const { escapeBrackets } = require(path.join(process.env.GITHUB_WORKSPACE, '.github', 'scripts', 'release-notes-markdown.js'));
+            const { escapeBrackets, releaseDate, readPendingNotes } = require(path.join(process.env.GITHUB_WORKSPACE, '.github', 'scripts', 'release-notes-markdown.js'));
 
             const isManual = context.eventName === 'workflow_dispatch';
-            const tag = (isManual ? process.env.MANUAL_RELEASE_TAG : context.payload.release?.tag_name || '').trim();
+            const tag = isManual ? process.env.MANUAL_RELEASE_TAG : context.payload.release?.tag_name || '';
             const prerelease = isManual
               ? `${process.env.MANUAL_PRERELEASE}`.toLowerCase() === 'true'
               : Boolean(context.payload.release?.prerelease);
@@ -101,11 +100,25 @@ jobs:
               return;
             }
 
+            const releasesDir = path.resolve(process.env.GITHUB_WORKSPACE, 'docs', 'content', 'en', 'project', 'releases');
+            const releaseFile = path.resolve(releasesDir, `${tag}.md`);
+            if (!releaseFile.startsWith(releasesDir + path.sep)) {
+              core.setFailed(`Resolved release file escapes releases directory: ${releaseFile}`);
+              return;
+            }
+
+            const branch = `automation/release-${tag}-notes`;
+            const file = path.relative(process.env.GITHUB_WORKSPACE, releaseFile);
+            let existingNotes = fs.existsSync(releaseFile) ? fs.readFileSync(releaseFile, 'utf8') : '';
+            // A manual rerun before merge has neither a file on master nor a publication date.
+            if (isManual && !existingNotes) {
+              existingNotes = await readPendingNotes(github, context.repo, branch, file);
+            }
             const processedBody = escapeBrackets(body);
             const content = [
               '---',
               `title: ${JSON.stringify(tag)}`,
-              `date: ${new Date().toISOString().slice(0, 10)}`,
+              `date: ${releaseDate(existingNotes, context.payload.release?.published_at)}`,
               `tag: ${JSON.stringify(tag)}`,
               `prerelease: ${prerelease}`,
               '---',
@@ -114,62 +127,33 @@ jobs:
               '',
             ].join('\n');
 
-            const releasesDir = path.resolve(process.env.GITHUB_WORKSPACE, 'docs', 'content', 'en', 'project', 'releases');
-            const releaseFile = path.resolve(releasesDir, `${tag}.md`);
-            if (!releaseFile.startsWith(releasesDir + path.sep)) {
-              core.setFailed(`Resolved release file escapes releases directory: ${releaseFile}`);
-              return;
-            }
-            const tempFile = path.join(process.env.RUNNER_TEMP, `release-notes-${tag}.md`);
-
             fs.mkdirSync(releasesDir, { recursive: true });
-            fs.mkdirSync(path.dirname(tempFile), { recursive: true });
             fs.writeFileSync(releaseFile, content, 'utf8');
-            fs.writeFileSync(tempFile, content, 'utf8');
 
             core.info(`Prepared release notes for ${tag} at ${releaseFile}`);
             core.setOutput('release_tag', tag);
-            core.setOutput('release_file', releaseFile);
-            core.setOutput('temp_file', tempFile);
+            core.setOutput('release_file', file);
+            core.setOutput('branch', branch);
 
-      - name: Commit and push release notes
-        env:
-          RELEASE_FILE: ${{ steps.prepare_release_notes.outputs.release_file }}
-          RELEASE_TAG: ${{ steps.prepare_release_notes.outputs.release_tag }}
-          TEMP_FILE: ${{ steps.prepare_release_notes.outputs.temp_file }}
-          ACTOR: ${{ github.actor }}
-        run: |
-          set -euo pipefail
-          git config user.name l5io
-          git config user.email ci@meshery.io
+      - name: Open or update the release notes pull request
+        uses: peter-evans/create-pull-request@197560e40247a4a511e4a792e6dbcfbcabd37b03 # v8.1.4
+        with:
+          token: ${{ secrets.GH_ACCESS_TOKEN }}
+          base: master
+          # Keep each release separate while reusing its branch on reruns.
+          branch: ${{ steps.prepare_release_notes.outputs.branch }}
+          delete-branch: true
+          add-paths: ${{ steps.prepare_release_notes.outputs.release_file }}
+          author: l5io <ci@meshery.io>
+          committer: l5io <ci@meshery.io>
+          signoff: true
+          labels: area/docs
+          commit-message: "[Docs] Release notes for Meshery ${{ steps.prepare_release_notes.outputs.release_tag }}"
+          title: "[Docs] Release notes for Meshery ${{ steps.prepare_release_notes.outputs.release_tag }}"
+          body: |
+            Publish the release notes for Meshery ${{ steps.prepare_release_notes.outputs.release_tag }} in the docs.
 
-          for attempt in 1 2 3; do
-            echo "Attempt ${attempt}: syncing release notes on top of origin/master"
-            git fetch origin master
-            git checkout master
-            git reset --hard origin/master
-
-            mkdir -p "$(dirname "$RELEASE_FILE")"
-            cp "$TEMP_FILE" "$RELEASE_FILE"
-            git add "$RELEASE_FILE"
-
-            if git diff --cached --quiet; then
-              echo "Release notes for ${RELEASE_TAG} are already up to date."
-              exit 0
-            fi
-
-            git commit --signoff -m "[Docs] Release Notes for Meshery ${RELEASE_TAG}" --author="${ACTOR} <${ACTOR}@users.noreply.github.com>"
-
-            if git push origin HEAD:master; then
-              exit 0
-            fi
-
-            git reset --hard origin/master
-            sleep $((attempt * 10))
-          done
-
-          echo "Failed to publish release notes for ${RELEASE_TAG} after repeated push retries."
-          exit 1
+            [Workflow run](${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }})
 
       - name: 🚨 Email Alert on Failure
         if: failure() && env.MAIL_CONFIGURED == 'true'
