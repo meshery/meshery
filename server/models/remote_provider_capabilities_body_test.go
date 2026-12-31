@@ -219,50 +219,69 @@ func TestGetProviderCapabilitiesTokenContext(t *testing.T) {
 		})
 	}
 
-	t.Run("valid TokenCtxKey loads capabilities", func(t *testing.T) {
-		var remoteCalls atomic.Int32
-		var gotAuth atomic.Value
-		remote := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			gotAuth.Store(r.Header.Get("Authorization"))
-			remoteCalls.Add(1)
-			w.Header().Set("Content-Type", "application/json")
-			w.WriteHeader(http.StatusOK)
-			_, _ = w.Write([]byte(`{"providerName":"Meshery","providerType":"remote"}`))
-		}))
-		t.Cleanup(remote.Close)
+	validCases := []struct {
+		name     string
+		token    string
+		wantAuth string
+	}{
+		{
+			name:     "valid TokenCtxKey loads capabilities",
+			token:    "valid-token",
+			wantAuth: "bearer valid-token",
+		},
+		{
+			name:     "whitespace-padded TokenCtxKey trims before forwarding",
+			token:    "  valid-token\t ",
+			wantAuth: "bearer valid-token",
+		},
+	}
 
-		rp := newTestRemoteProvider(t, remote.URL)
-		rp.requestHTTPClient = remote.Client()
-		req := httptest.NewRequest(http.MethodGet, "/api/provider/capabilities", nil)
-		req = req.WithContext(context.WithValue(req.Context(), TokenCtxKey, "valid-token"))
-		rec := httptest.NewRecorder()
+	for _, tc := range validCases {
+		t.Run(tc.name, func(t *testing.T) {
+			var remoteCalls atomic.Int32
+			var gotAuth atomic.Value
+			remote := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				gotAuth.Store(r.Header.Get("Authorization"))
+				remoteCalls.Add(1)
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(http.StatusOK)
+				_, _ = w.Write([]byte(`{"providerName":"Meshery","providerType":"remote"}`))
+			}))
+			t.Cleanup(remote.Close)
 
-		rp.GetProviderCapabilities(rec, req, "user-123")
+			rp := newTestRemoteProvider(t, remote.URL)
+			rp.requestHTTPClient = remote.Client()
+			req := httptest.NewRequest(http.MethodGet, "/api/provider/capabilities", nil)
+			req = req.WithContext(context.WithValue(req.Context(), TokenCtxKey, tc.token))
+			rec := httptest.NewRecorder()
 
-		if rec.Code != http.StatusOK {
-			t.Fatalf("status = %d, want %d (body: %s)", rec.Code, http.StatusOK, rec.Body.String())
-		}
-		if got := remoteCalls.Load(); got != 1 {
-			t.Fatalf("remote provider called %d times, want 1", got)
-		}
-		auth, _ := gotAuth.Load().(string)
-		if auth != "bearer valid-token" {
-			t.Fatalf("Authorization header = %q, want %q", auth, "bearer valid-token")
-		}
-		var props ProviderProperties
-		if err := json.Unmarshal(rec.Body.Bytes(), &props); err != nil {
-			t.Fatalf("failed to decode response JSON: %v (body: %s)", err, rec.Body.String())
-		}
-		if props.ProviderName != "Meshery" {
-			t.Fatalf("ProviderName = %q, want %q", props.ProviderName, "Meshery")
-		}
-		if props.ProviderType != RemoteProviderType {
-			t.Fatalf("ProviderType = %q, want %q", props.ProviderType, RemoteProviderType)
-		}
-		if props.ProviderURL != remote.URL {
-			t.Fatalf("ProviderURL = %q, want %q", props.ProviderURL, remote.URL)
-		}
-	})
+			rp.GetProviderCapabilities(rec, req, "user-123")
+
+			if rec.Code != http.StatusOK {
+				t.Fatalf("status = %d, want %d (body: %s)", rec.Code, http.StatusOK, rec.Body.String())
+			}
+			if got := remoteCalls.Load(); got != 1 {
+				t.Fatalf("remote provider called %d times, want 1", got)
+			}
+			auth, _ := gotAuth.Load().(string)
+			if auth != tc.wantAuth {
+				t.Fatalf("Authorization header = %q, want %q", auth, tc.wantAuth)
+			}
+			var props ProviderProperties
+			if err := json.Unmarshal(rec.Body.Bytes(), &props); err != nil {
+				t.Fatalf("failed to decode response JSON: %v (body: %s)", err, rec.Body.String())
+			}
+			if props.ProviderName != "Meshery" {
+				t.Fatalf("ProviderName = %q, want %q", props.ProviderName, "Meshery")
+			}
+			if props.ProviderType != RemoteProviderType {
+				t.Fatalf("ProviderType = %q, want %q", props.ProviderType, RemoteProviderType)
+			}
+			if props.ProviderURL != remote.URL {
+				t.Fatalf("ProviderURL = %q, want %q", props.ProviderURL, remote.URL)
+			}
+		})
+	}
 }
 
 func TestReadCapabilitiesResponseWithoutResponse(t *testing.T) {

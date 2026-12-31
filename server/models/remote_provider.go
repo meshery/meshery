@@ -766,7 +766,8 @@ func (l *RemoteProvider) GetProviderCapabilities(w http.ResponseWriter, req *htt
 		return
 	}
 	tokenString, ok := req.Context().Value(TokenCtxKey).(string)
-	if !ok || strings.TrimSpace(tokenString) == "" {
+	tokenString = strings.TrimSpace(tokenString)
+	if !ok || tokenString == "" {
 		err := ErrGetToken(fmt.Errorf("missing or invalid authentication token in request context"))
 		if l.Log != nil {
 			l.Log.Error(err)
