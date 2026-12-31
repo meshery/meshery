@@ -328,3 +328,74 @@ func TestFetchFilterPagesAllWrapsNilResponse(t *testing.T) {
 		t.Fatalf("got %v, want pagination error", err)
 	}
 }
+
+func TestFilterViewBlankArgsRejectedInArgs(t *testing.T) {
+	tests := []struct {
+		name string
+		args []string
+	}{
+		{name: "empty argument", args: []string{""}},
+		{name: "whitespace-only argument", args: []string{"   "}},
+		{name: "tabs and newlines", args: []string{"\t\n "}},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			prevAll := filterViewFlagsProvided.ViewAllFlag
+			filterViewFlagsProvided.ViewAllFlag = false
+			t.Cleanup(func() { filterViewFlagsProvided.ViewAllFlag = prevAll })
+
+			err := viewCmd.Args(viewCmd, tt.args)
+			if err == nil {
+				t.Fatalf("expected error for args %q, got nil", tt.args)
+			}
+			if mkerrors.GetCode(err) != utils.ErrInvalidNameOrIDCode {
+				t.Fatalf("got code %s, want %s", mkerrors.GetCode(err), utils.ErrInvalidNameOrIDCode)
+			}
+			if !strings.Contains(err.Error(), errFilterNameOrIDNotProvided) {
+				t.Fatalf("expected %q in error %q", errFilterNameOrIDNotProvided, err.Error())
+			}
+		})
+	}
+}
+
+func TestFilterViewTrimsPaddedArg(t *testing.T) {
+	mesheryctlflags.InitValidators(FilterCmd)
+
+	const filterID = "957fbc9b-a655-4892-823d-375102a9587c"
+	tests := []struct {
+		name  string
+		arg   string
+		mocks []utils.MockURL
+	}{
+		{
+			name: "padded filter name",
+			arg:  "  KumaTest  ",
+			mocks: []utils.MockURL{
+				{URL: "/api/filter", Response: "view.filter.api.response.golden"},
+			},
+		},
+		{
+			name: "padded filter ID",
+			arg:  "  " + filterID + "  ",
+			mocks: []utils.MockURL{
+				{URL: "/api/filter", Response: "view.filter.api.response.golden"},
+				{URL: "/api/filter/" + filterID, Response: "view.id.filter.api.response.golden"},
+			},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			run := utils.MesheryCommandRun{
+				Cmd:        FilterCmd,
+				Args:       []string{"view", tt.arg},
+				CommandDir: utils.CallerDir(t),
+				Mocks:      tt.mocks,
+			}
+			if _, err := utils.RunMesheryctlCommand(t, run); err != nil {
+				t.Fatalf("unexpected error for %q: %v", tt.arg, err)
+			}
+		})
+	}
+}

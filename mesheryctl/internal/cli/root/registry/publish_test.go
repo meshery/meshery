@@ -27,20 +27,21 @@ func TestPublishCmd_InvalidCredentials(t *testing.T) {
 
 func TestWebsiteSystem_WriteFailure(t *testing.T) {
 	utils.SetupMeshkitLoggerTesting(t, false)
+	savePublishGlobals(t)
 
-	origOutputFormat := outputFormat
-	origModelsOutputPath := modelsOutputPath
-	defer func() {
-		outputFormat = origOutputFormat
-		modelsOutputPath = origModelsOutputPath
-	}()
+	root := t.TempDir()
+	outDir := filepath.Join(root, "meshery.io", "integrations")
+	require.NoError(t, os.MkdirAll(filepath.Join(outDir, "data.js"), 0o755))
 
 	outputFormat = "js"
-	// An invalid path that cannot be written to
-	modelsOutputPath = "/nonexistent/invalid/dir/that/cannot/exist"
+	modelsOutputPath = outDir
+	models = nil
+	publishDryRun = false
+	publishPrune = false
 
 	err := websiteSystem()
-	assert.Error(t, err, "websiteSystem must return an error when data.js cannot be written")
+	require.Error(t, err, "websiteSystem must return an error when data.js cannot be written")
+	assert.Contains(t, err.Error(), "data.js")
 }
 
 func TestSpreadsheetRequestError_Non200Status(t *testing.T) {

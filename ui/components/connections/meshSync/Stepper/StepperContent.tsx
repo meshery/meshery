@@ -108,7 +108,7 @@ export const ConnectionDetails = ({ sharedData, setSharedData, handleNext }) => 
 
   useEffect(() => {
     ConnectionDetailContent.title = `Connecting to ${sharedData?.kind}`;
-  }, [sharedData?.connection]);
+  }, [sharedData?.kind]);
 
   const handleCallback = () => {
     handleNext();

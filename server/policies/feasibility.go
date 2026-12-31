@@ -11,13 +11,38 @@ func isRelationshipFeasible(sel relationship.SelectorItem, comp *component.Compo
 		return false
 	}
 	selKind := selectorItemKind(sel)
-	if !matchName(comp.Component.Kind, selKind) {
+	if !matchSelectorKind(comp.Component.Kind, selKind) {
 		return false
 	}
 	if sel.Model != nil {
 		sModelName := sel.Model.Name
 		cModelName := componentModelName(comp)
 		if sModelName != "" && !matchName(cModelName, sModelName) {
+			return false
+		}
+	}
+	return true
+}
+
+// matchSelectorKind matches a component kind against a selector kind.
+// Plain kinds must match exactly so "Issuer" does not match "ClusterIssuer".
+// Wildcards and regex selectors keep the existing matchName behavior.
+func matchSelectorKind(kind, pattern string) bool {
+	if pattern == "" || pattern == "*" || kind == pattern {
+		return true
+	}
+	if isPlainKindPattern(pattern) {
+		return false
+	}
+	return matchName(kind, pattern)
+}
+
+func isPlainKindPattern(pattern string) bool {
+	if pattern == "" {
+		return true
+	}
+	for _, r := range pattern {
+		if (r < 'A' || r > 'Z') && (r < 'a' || r > 'z') && (r < '0' || r > '9') && r != '-' && r != '_' {
 			return false
 		}
 	}

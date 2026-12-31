@@ -6,6 +6,8 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
+	"sync/atomic"
 
 	"github.com/gofrs/uuid"
 	"github.com/meshery/schemas/models/v1beta1/component"
@@ -26,7 +28,7 @@ func (p *EdgeBindingPolicy) IsImplicatedBy(rel *relationship.RelationshipDefinit
 }
 
 func (p *EdgeBindingPolicy) IsInvalid(rel *relationship.RelationshipDefinition, design *pattern.PatternFile) bool {
-	return fromOrToComponentsDontExist(rel, design)
+	return fromOrToComponentsDontExist(rel, design) || bindingHasCrossNamespacePair(rel, design)
 }
 
 func (p *EdgeBindingPolicy) AlreadyExists(rel *relationship.RelationshipDefinition, design *pattern.PatternFile) bool {
@@ -38,6 +40,9 @@ func (p *EdgeBindingPolicy) IdentifyRelationship(relDef *relationship.Relationsh
 }
 
 func (p *EdgeBindingPolicy) SideEffects(rel *relationship.RelationshipDefinition, design *pattern.PatternFile) []PolicyAction {
+	if bindingHasCrossNamespacePair(rel, design) {
+		return nil
+	}
 	actions, handledByPatch := patchMutatorsActionWithHandled(rel, design)
 	if len(actions) > 0 || handledByPatch {
 		return actions
@@ -421,6 +426,9 @@ func identifyBindingRelationships(relDef *relationship.RelationshipDefinition, d
 						if !selectorMatchesBindingKind(toSel, ss.Allow.From, bindingDecl.Component.Kind) {
 							continue
 						}
+						if bindingPairNamespaceScoped(relDef, toSel) && bindingPairInDifferentNamespaces(bindingDecl, toDecl, design) {
+							continue
+						}
 						if !isValidBinding(bindingDecl, toDecl, toSel, design, maps) {
 							continue
 						}
@@ -445,6 +453,9 @@ func identifyBindingRelationships(relDef *relationship.RelationshipDefinition, d
 						// not the collected pattern, so mixed exact and pattern
 						// selectors pair with the same binding component.
 						if !selectorMatchesBindingKind(fromSel, ss.Allow.To, bindingDecl.Component.Kind) {
+							continue
+						}
+						if bindingPairNamespaceScoped(relDef, fromSel) && bindingPairInDifferentNamespaces(fromDecl, bindingDecl, design) {
 							continue
 						}
 						if !isValidBinding(fromDecl, bindingDecl, fromSel, design, maps) {
@@ -482,12 +493,17 @@ func identifyBindingRelationships(relDef *relationship.RelationshipDefinition, d
 								"relId":   relDef.ID.String(),
 							}
 
-							decl := deepCopyRelDef(relDef)
-							decl.ID = staticUUID(seed)
-							if seen[decl.ID] {
+							id := staticUUID(seed)
+							if seen[id] {
 								continue
 							}
-							seen[decl.ID] = true
+							seen[id] = true
+
+							// Selectors are replaced below, so leave them out of the copy.
+							template := *relDef
+							template.Selectors = nil
+							decl := deepCopyRelDef(&template)
+							decl.ID = id
 							selectors := relationship.SelectorSet{selectorSetItem}
 							decl.Selectors = &selectors
 							setRelStatus(decl, StatusApproved)
@@ -525,10 +541,41 @@ func collectBindingKindsTyped(selectorSides ...[]relationship.SelectorItem) map[
 	return kinds
 }
 
+const (
+	concreteKindCacheMaxEntries = 1024
+	// Longer kinds are parsed on each call, so the cache never retains
+	// large strings. Kubernetes limits a kind to 63 characters.
+	concreteKindCacheMaxKeyLen = 256
+)
+
+var (
+	concreteKindCache     sync.Map // kind string -> bool
+	concreteKindCacheSize atomic.Int32
+)
+
+// isConcreteBindingKind reports whether kind names specific kinds rather than
+// any kind. Results are cached because identification asks for every pair.
+// New kinds are no longer added once the cache is full, and reads take no lock.
 func isConcreteBindingKind(kind string) bool {
 	if kind == "" || kind == "*" || strings.EqualFold(kind, "self") {
 		return false
 	}
+
+	if concrete, ok := concreteKindCache.Load(kind); ok {
+		return concrete.(bool)
+	}
+	concrete := parseConcreteBindingKind(kind)
+	if len(kind) <= concreteKindCacheMaxKeyLen && concreteKindCacheSize.Load() < concreteKindCacheMaxEntries {
+		if concreteKindCacheSize.Add(1) > concreteKindCacheMaxEntries {
+			concreteKindCacheSize.Add(-1)
+		} else if _, loaded := concreteKindCache.LoadOrStore(kind, concrete); loaded {
+			concreteKindCacheSize.Add(-1)
+		}
+	}
+	return concrete
+}
+
+func parseConcreteBindingKind(kind string) bool {
 	parsed, err := syntax.Parse(kind, syntax.Perl)
 	if err != nil {
 		return false
@@ -1036,4 +1083,115 @@ func bindingComponentModelFeasible(bindingDecl *component.ComponentDefinition, f
 	}
 	return matchName(bindingDecl.ModelReference.Name, fromSel.Model.Name) ||
 		matchName(bindingDecl.ModelReference.Name, toSel.Model.Name)
+}
+
+// bindingSelectorComparesNamespace reports whether a binding selector's match
+// block explicitly compares a component's own configuration.metadata.namespace,
+// indicating it handles cross-namespace references itself (for example,
+// RoleBinding -> ServiceAccount subjects).
+func bindingSelectorComparesNamespace(sel relationship.SelectorItem) bool {
+	if sel.Match == nil {
+		return false
+	}
+	for _, matchSels := range []*[]relationship.MatchSelectorItem{sel.Match.From, sel.Match.To} {
+		if matchSels == nil {
+			continue
+		}
+		for _, mSel := range *matchSels {
+			if mSel.MutatorRef != nil && refsCompareNamespace(*mSel.MutatorRef) {
+				return true
+			}
+			if mSel.MutatedRef != nil && refsCompareNamespace(*mSel.MutatedRef) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// bindingPairNamespaceScoped mirrors namespaceScoped for one side of a 3-party
+// binding relationship so namespaced Kubernetes pairs (such as Role <-> RoleBinding
+// or Pod <-> PersistentVolumeClaim) stay within one namespace while pairs that
+// explicitly compare metadata.namespace (such as RoleBinding -> ServiceAccount)
+// and cluster-scoped resources remain permitted.
+func bindingPairNamespaceScoped(relDef *relationship.RelationshipDefinition, sel relationship.SelectorItem) bool {
+	return relDef != nil &&
+		strings.EqualFold(relDef.Model.Name, "kubernetes") &&
+		!bindingSelectorComparesNamespace(sel)
+}
+
+// bindingComponentIsClusterScoped reports whether a binding component is known
+// to be cluster-scoped so a stray metadata.namespace value on it does not
+// reject or retire a valid binding. It checks Metadata.IsNamespaced and
+// AdditionalProperties["isNamespaced"] first (matching pattern.go), then falls
+// back to well-known cluster-scoped Kubernetes binding kinds when scope
+// metadata is absent. Components with unknown scope are treated as namespaced
+// so Role and PersistentVolumeClaim checks are not weakened.
+func bindingComponentIsClusterScoped(comp *component.ComponentDefinition, design *pattern.PatternFile) bool {
+	if comp == nil {
+		return false
+	}
+	if parent, _ := resolveComponentAlias(comp.ID.String(), design); parent != nil {
+		comp = parent
+	}
+	if comp.Metadata.IsNamespaced {
+		return false
+	}
+	if raw, ok := comp.Metadata.AdditionalProperties["isNamespaced"]; ok {
+		if isNamespaced, ok := raw.(bool); ok {
+			return !isNamespaced
+		}
+	}
+	switch comp.Component.Kind {
+	case "ClusterRole", "ClusterRoleBinding", "PersistentVolume",
+		"StorageClass", "DeviceClass", "CSIDriver", "VolumeAttachment",
+		"Node", "Namespace":
+		return true
+	}
+	return false
+}
+
+// bindingPairInDifferentNamespaces checks inDifferentNamespaces only when
+// neither binding endpoint is known to be cluster-scoped.
+func bindingPairInDifferentNamespaces(a, b *component.ComponentDefinition, design *pattern.PatternFile) bool {
+	if bindingComponentIsClusterScoped(a, design) || bindingComponentIsClusterScoped(b, design) {
+		return false
+	}
+	return inDifferentNamespaces(a, b, design)
+}
+
+// bindingHasCrossNamespacePair reports whether any namespace-scoped selector
+// pair in a stored binding relationship links two components that set
+// different explicit metadata.namespace values. IsInvalid uses this to retire
+// stale edges and SideEffects skips both forward patches and reverse cleanup
+// so still-valid fields on the binding component are never rewritten or cleared.
+func bindingHasCrossNamespacePair(rel *relationship.RelationshipDefinition, design *pattern.PatternFile) bool {
+	if rel == nil || rel.Selectors == nil || !strings.EqualFold(rel.Model.Name, "kubernetes") {
+		return false
+	}
+	for _, ss := range *rel.Selectors {
+		for _, selArr := range [][]relationship.SelectorItem{ss.Allow.From, ss.Allow.To} {
+			for _, sel := range selArr {
+				if !bindingPairNamespaceScoped(rel, sel) || sel.Match == nil || sel.Match.From == nil || sel.Match.To == nil {
+					continue
+				}
+				for _, mFrom := range *sel.Match.From {
+					compA := findMatchSelectorComponent(mFrom, design)
+					if compA == nil {
+						continue
+					}
+					for _, mTo := range *sel.Match.To {
+						compB := findMatchSelectorComponent(mTo, design)
+						if compB == nil || compA.ID == compB.ID {
+							continue
+						}
+						if bindingPairInDifferentNamespaces(compA, compB, design) {
+							return true
+						}
+					}
+				}
+			}
+		}
+	}
+	return false
 }
