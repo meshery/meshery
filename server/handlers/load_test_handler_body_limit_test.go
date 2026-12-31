@@ -91,4 +91,16 @@ func TestLoadTestHandlers_BoundedRequestBody(t *testing.T) {
 			assertMeshkitErrorBody(t, rec, ErrRequestBodyCode)
 		})
 	}
+
+	t.Run("LoadTestHandler rejects oversized cert payload with 413", func(t *testing.T) {
+		h := &Handler{log: newTestLogger(t)}
+		provider := &fakeLoadTestProvider{DefaultLocalProvider: &models.DefaultLocalProvider{}}
+		req := httptest.NewRequest(http.MethodPost, "/api/perf/profile?cert=true", strings.NewReader(exactLimit+"a"))
+		rec := httptest.NewRecorder()
+		h.LoadTestHandler(rec, req, nil, nil, provider)
+		if rec.Code != http.StatusRequestEntityTooLarge {
+			t.Fatalf("expected status %d, got %d", http.StatusRequestEntityTooLarge, rec.Code)
+		}
+		assertMeshkitErrorBody(t, rec, ErrRequestBodyCode)
+	})
 }

@@ -296,7 +296,7 @@ func (h *Handler) LoadTestHandler(w http.ResponseWriter, req *http.Request, pref
 	}
 
 	/*
-	 When "cert" query param is set the body contains self-signed certs
+	 When "cert" query param is set the cert comes from the profile metadata; the request body is read and discarded
 	 and not the SMP config, hence we shouldn't use SMP Handler,
 	 if query param is unset/not present presence of body
 	 if values have been passed as body we run test using SMP Handler
