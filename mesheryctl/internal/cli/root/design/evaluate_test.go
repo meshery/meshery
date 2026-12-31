@@ -3,15 +3,20 @@ package design
 import (
 	"encoding/json"
 	"io"
+	"net/http"
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 
+	"github.com/jarcoal/httpmock"
 	"github.com/meshery/meshery/mesheryctl/pkg/utils"
 	"github.com/meshery/schemas/models/core"
 	"github.com/meshery/schemas/models/v1beta1/component"
 	"github.com/meshery/schemas/models/v1beta1/pattern"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	"gopkg.in/yaml.v3"
 )
 
@@ -207,6 +212,78 @@ func TestPrintActionsOverviewShowsRemovedConfiguration(t *testing.T) {
 	got := captureStdout(t, func() { printActionsOverview(&evalResponse) })
 	if got != want {
 		t.Errorf("got  %q\nwant %q", got, want)
+	}
+}
+
+// TestEvaluateExplain verifies that --explain asks the server for the
+// relationship reasons and prints them, and that nothing changes without it.
+func TestEvaluateExplain(t *testing.T) {
+	const reason = "not matched edge/binding/permission from Role/reader to RoleBinding/read-pods: they are not in the same namespace"
+	const heading = "Relationship Reasons (1)\n" +
+		"----------------------------------------\n" +
+		"  " + reason + "\n\n"
+
+	tests := []struct {
+		name        string
+		args        []string
+		reasons     []string
+		wantOptions any
+		wantOutput  string
+	}{
+		{name: "without --explain", reasons: []string{reason}},
+		{
+			name:        "with --explain",
+			args:        []string{"--explain"},
+			reasons:     []string{reason},
+			wantOptions: map[string]any{"enableTrace": true},
+			wantOutput:  heading,
+		},
+		{
+			name:        "with --explain and nothing to report",
+			args:        []string{"--explain"},
+			wantOptions: map[string]any{"enableTrace": true},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			testContext := utils.InitTestEnvironment(t)
+			defer utils.StopMockery(t)
+			logs := utils.SetupMeshkitLoggerTesting(t, false)
+			utils.TokenFlag = utils.GetToken(t)
+
+			var sent map[string]any
+			response, err := json.Marshal(pattern.EvaluationResponse{Trace: pattern.Trace{PolicyActions: tt.reasons}})
+			require.NoError(t, err)
+			httpmock.RegisterResponder("POST", testContext.BaseURL+"/api/registry/relationships/evaluate",
+				func(req *http.Request) (*http.Response, error) {
+					if err := json.NewDecoder(req.Body).Decode(&sent); err != nil {
+						return nil, err
+					}
+					return httpmock.NewBytesResponse(http.StatusOK, response), nil
+				})
+
+			previous := *evaluateFlags
+			t.Cleanup(func() { *evaluateFlags = previous })
+			dir := t.TempDir()
+			designFile := filepath.Join(dir, "design.yaml")
+			require.NoError(t, os.WriteFile(designFile, sampleDesign(t), 0o600))
+			args := append([]string{"-f", designFile, "-o", filepath.Join(dir, "evaluated.yaml")}, tt.args...)
+			require.NoError(t, evaluateCmd.ParseFlags(args))
+
+			got := captureStdout(t, func() { err = evaluateCmd.RunE(evaluateCmd, nil) })
+			require.NoError(t, err)
+
+			assert.Equal(t, tt.wantOptions, sent["options"])
+			// The spinner writes to stdout too, so match the end of the output.
+			if tt.wantOutput != "" {
+				assert.True(t, strings.HasSuffix(got, tt.wantOutput), "got %q", got)
+			} else {
+				assert.NotContains(t, got, "Relationship Reasons")
+			}
+			nothing := "The server reported no removed or unmatched relationships."
+			assert.Equal(t, len(tt.args) > 0 && len(tt.reasons) == 0, strings.Contains(logs.String(), nothing))
+		})
 	}
 }
 
