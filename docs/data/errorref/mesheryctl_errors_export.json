@@ -2575,7 +2575,7 @@
         "long_description": "",
         "short_description": "Unable to list model versions",
         "probable_cause": "The directory is not readable\nThe models directory was modified while the command was running",
-        "suggested_remediation": "Ensure the directory and everything in it is readable, then rerun the command"
+        "suggested_remediation": "Ensure the directory and everything in it is readable\nRemove the version directories created by the failed run, if any, then rerun the command"
       },
       "1309": {
         "name": "ErrReadModelFilesCode",

@@ -143,7 +143,7 @@ func ErrReadModelVersions(err error, path string) error {
 		[]string{"Unable to list model versions"},
 		[]string{fmt.Sprintf("Unable to list the model versions in %q: %s", path, errString(err))},
 		[]string{"The directory is not readable", "The models directory was modified while the command was running"},
-		[]string{"Ensure the directory and everything in it is readable, then rerun the command"}).WithCause(err)
+		[]string{"Ensure the directory and everything in it is readable", "Remove the version directories created by the failed run, if any, then rerun the command"}).WithCause(err)
 }
 
 // ErrReadModelFiles is returned when a component or relationship definition, or
