@@ -84,7 +84,6 @@ export const SelectConnection = ({ setSharedData, handleNext }) => {
         kind: componentName.toLowerCase(),
       }));
 
-      setFailedKind(null);
       handleNext();
     } catch (error) {
       if (!isMounted()) return;
@@ -273,9 +272,10 @@ export const CredentialDetails = ({ sharedData, handleNext, handleRegistrationCo
   // the same details, so a late form change cannot reach the server unverified.
   const registeredEventRef = useRef(null);
   const isMounted = useIsMounted();
-  // Once `register` succeeds the registration is verified with the current
-  // credential and cannot be verified again, so the credential stays fixed
-  // after a failed connect and after success; only connect is retried.
+  // `register` saves the credential and `connect` checks it. Once `register`
+  // succeeds the credential stays fixed, after a failed connect and after
+  // success, and only connect is retried: registering again with a typed
+  // credential would save a second credential and leave the first one unused.
   const connectFailed = failedStep === 'connect';
   const credentialLocked = connectFailed || isPending || isSuccess === true;
   const formRef = React.createRef();
@@ -325,9 +325,8 @@ export const CredentialDetails = ({ sharedData, handleNext, handleRegistrationCo
   };
 
   // Sends `register` then `connect`, or only `connect` when resuming after a
-  // failed connect. The server's registration state machine has no edge for a
-  // repeated `register` or `connect`, so a second click while a request is in
-  // flight would be rejected and reported as a failure: ignore it instead.
+  // failed connect. A second click while a request is in flight is ignored, so
+  // two requests never race and a typed credential is not saved twice.
   // Success is shown only once `connect` succeeds, so Next cannot finish the
   // wizard while the connection is still being created.
   const runRegistration = async (from: 'verify' | 'connect') => {
@@ -516,8 +515,8 @@ export const CredentialDetails = ({ sharedData, handleNext, handleRegistrationCo
       )}
       {connectFailed && (
         <Typography variant="body2" color="text.secondary" style={{ paddingLeft: '16px' }}>
-          This credential is already verified, so it can&apos;t be changed here. To use a different
-          one, cancel and register the connection again.
+          This credential is saved for this connection and can&apos;t be changed here. To try a
+          different one, cancel and register the connection again.
         </Typography>
       )}
     </StepperContent>

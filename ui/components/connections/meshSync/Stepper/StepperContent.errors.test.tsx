@@ -103,7 +103,7 @@ const sharedData = {
   onClose: vi.fn(),
 };
 
-const credentialLockHint = /already verified, so it can.t be changed here/;
+const credentialLockHint = /saved for this connection and can.t be changed here/;
 
 const expectCredentialLocked = () => {
   expect(screen.getByTestId('credential-select').dataset.disabled).toBe('true');
