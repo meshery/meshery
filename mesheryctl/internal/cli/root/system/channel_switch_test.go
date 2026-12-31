@@ -142,7 +142,7 @@ func TestSwitchChannelReportsChannelItCannotKeep(t *testing.T) {
 	require.True(t, listed.Load(), "the restart never checked whether Meshery is running")
 	assertSavedChannel(t, "edge", "latest")
 	assert.Contains(t, logs.String(), "could not be set back to stable-latest")
-	assert.Contains(t, logs.String(), "mesheryctl system channel set stable")
+	assert.Contains(t, logs.String(), "mesheryctl system channel set stable -c local")
 	assert.NotContains(t, logs.String(), "Channel restored to")
 }
 
@@ -269,10 +269,10 @@ func TestChannelSetBackCommand(t *testing.T) {
 		ctx                    config.Context
 		want                   string
 	}{
-		{name: "default config", configFile: "/home/u/.meshery/config.yaml", ctx: stable, want: "mesheryctl system channel set stable"},
-		{name: "pinned version", configFile: "/home/u/.meshery/config.yaml", ctx: pinned, want: "mesheryctl system channel set stable-v0.8.1"},
+		{name: "default config", configFile: "/home/u/.meshery/config.yaml", ctx: stable, want: "mesheryctl system channel set stable -c local"},
+		{name: "pinned version", configFile: "/home/u/.meshery/config.yaml", ctx: pinned, want: "mesheryctl system channel set stable-v0.8.1 -c local"},
 		{name: "other context", configFile: "/home/u/.meshery/config.yaml", temp: "staging cluster", ctx: stable, want: "mesheryctl system channel set stable -c " + utils.ShellQuote("staging cluster")},
-		{name: "other config file", configFile: "/tmp/my configs/meshery.yaml", ctx: stable, want: "mesheryctl system channel set stable --config " + utils.ShellQuote("/tmp/my configs/meshery.yaml")},
+		{name: "other config file", configFile: "/tmp/my configs/meshery.yaml", ctx: stable, want: "mesheryctl system channel set stable -c local --config " + utils.ShellQuote("/tmp/my configs/meshery.yaml")},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			utils.DefaultConfigPath = "/home/u/.meshery/config.yaml"
@@ -286,4 +286,23 @@ func TestChannelSetBackCommand(t *testing.T) {
 			assert.Equal(t, tc.want, channelSetBackCommand(tc.ctx, name))
 		})
 	}
+}
+
+// The retry hint is printed for the user to copy, so it names the config
+// file the switch used and keeps the context name one word.
+func TestStartRetryCommand(t *testing.T) {
+	origDefault := utils.DefaultConfigPath
+	t.Cleanup(func() {
+		utils.DefaultConfigPath = origDefault
+		viper.Reset()
+	})
+	utils.DefaultConfigPath = "/home/u/.meshery/config.yaml"
+
+	viper.Reset()
+	viper.SetConfigFile("/home/u/.meshery/config.yaml")
+	assert.Equal(t, "mesheryctl system start --context "+utils.ShellQuote("staging cluster"), startRetryCommand("staging cluster"))
+
+	viper.Reset()
+	viper.SetConfigFile("/tmp/my configs/meshery.yaml")
+	assert.Equal(t, "mesheryctl system start --context local --config "+utils.ShellQuote("/tmp/my configs/meshery.yaml"), startRetryCommand("local"))
 }

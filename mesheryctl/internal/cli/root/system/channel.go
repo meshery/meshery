@@ -255,7 +255,7 @@ mesheryctl system start --context [context]
 			return unanswered.error
 		}
 		if restartErr != nil {
-			utils.Log.Infof("Restart failed. The new channel is kept. Run 'mesheryctl system start --context %s' to retry.", focusedContext)
+			utils.Log.Infof("Restart failed. The new channel is kept. Run `%s` to retry.", startRetryCommand(focusedContext))
 		}
 		return restartErr
 	},
@@ -274,14 +274,24 @@ func channelSetArg(ctx config.Context) string {
 // contextName back to the channel and version of previous, in the config
 // file this run uses.
 func channelSetBackCommand(previous config.Context, contextName string) string {
-	command := "mesheryctl system channel set " + channelSetArg(previous)
-	if tempContext != "" {
-		command += " -c " + utils.ShellQuote(contextName)
-	}
+	// Always name the context: the current context may have changed while
+	// the restart prompt was open.
+	return "mesheryctl system channel set " + channelSetArg(previous) + " -c " + utils.ShellQuote(contextName) + configFlag()
+}
+
+// startRetryCommand returns the command that retries the restart for
+// contextName with the config file the switch used.
+func startRetryCommand(contextName string) string {
+	return "mesheryctl system start --context " + utils.ShellQuote(contextName) + configFlag()
+}
+
+// configFlag returns the --config flag for the config file in use, or ""
+// when it is the default one, so a printed command acts on the same file.
+func configFlag() string {
 	if file := viper.ConfigFileUsed(); file != "" && filepath.Clean(file) != filepath.Clean(utils.DefaultConfigPath) {
-		command += " --config " + utils.ShellQuote(file)
+		return " --config " + utils.ShellQuote(file)
 	}
-	return command
+	return ""
 }
 
 // errContextGone means the context was removed from the config file while
