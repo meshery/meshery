@@ -4,7 +4,7 @@ This directory contains archived meeting minutes from the Meshery community.
 
 ## Overview
 
-The daily GitHub Actions workflow reads the Discourse `meetings` feed and archives the newest topic whose title matches the Meshery Development or Build & Release meeting naming conventions. The tag also covers general community posts. Keep the meeting name and date in the topic title when posting notes. If the feed has no matching topic, the archive is left alone.
+The daily GitHub Actions workflow reads the Discourse `meetings` feed and archives the newest topic whose title matches the Meshery Development or Build & Release meeting naming conventions. The tag also covers general community posts. Keep the meeting name and date in the topic title when posting notes. The script follows pagination and compares creation times across pages. A valid feed with no matching topic leaves the archive unchanged. A failed fetch or malformed feed fails the workflow.
 
 ## Structure
 
@@ -23,6 +23,12 @@ The meeting minutes are updated automatically through the GitHub Actions workflo
 - **Script**: `.github/scripts/fetch_meeting_minutes.sh`
 - **Schedule**: Daily at midnight UTC
 - **Trigger**: Can also be manually triggered via workflow_dispatch
+
+The workflow runs the selection tests before fetching the live feed. To run them locally with Bash, jq and Python 3:
+
+```bash
+python3 -m unittest discover -s .github/scripts -p 'meeting_minutes_selection_test.py'
+```
 
 ### Required Secrets
 
