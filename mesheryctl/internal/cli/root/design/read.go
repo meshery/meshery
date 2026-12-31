@@ -15,12 +15,14 @@
 package design
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"io/fs"
 	"os"
 
 	"github.com/meshery/meshery/mesheryctl/pkg/utils"
+	"gopkg.in/yaml.v3"
 )
 
 // readDesignFile reads a design from a local path.
@@ -39,4 +41,23 @@ func readDesignFile(path string) ([]byte, error) {
 	}
 
 	return content, nil
+}
+
+// ensureDesignContent rejects a design file that holds no design: one that is
+// empty, has only whitespace or comments, or is a single null value. Parsing
+// such a file yields a blank design without an error, so commands that read a
+// local design would otherwise report it as valid. Malformed content is left
+// to the caller's parser, which reports the parse error itself.
+func ensureDesignContent(raw []byte) error {
+	if len(bytes.TrimSpace(raw)) == 0 {
+		return ErrInvalidDesignFile(errors.New("design file is empty"))
+	}
+	var value any
+	if err := yaml.Unmarshal(raw, &value); err != nil {
+		return nil
+	}
+	if value == nil {
+		return ErrInvalidDesignFile(errors.New("design file is empty"))
+	}
+	return nil
 }

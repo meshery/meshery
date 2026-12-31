@@ -121,6 +121,9 @@ mesheryctl design lint design.yaml --models-dir ./models
 		if err != nil {
 			return utils.ErrFileRead(err)
 		}
+		if err := ensureDesignContent(content); err != nil {
+			return err
+		}
 		pf, err := core.NewPatternFile(content)
 		if err != nil {
 			return ErrParseDesignFile(err)
