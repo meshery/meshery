@@ -25,7 +25,7 @@ The two implementations are observed differently by necessity:
 
 - **Paging**: the second page of a list, on every method the suite covers.
 - **Filters**: the inputs only some methods take, such as `status` or `visibility`. Each case stores one record the input selects and one it does not.
-- **Unknown IDs**: looking up an ID that does not exist must be reported as not found by both implementations, not as an empty record or a failure.
+- **Unknown IDs**: looking up an ID that does not exist must be reported as not found by both implementations, not as an empty record or a failure. For each covered get-by-ID method, the remote check also asserts that the requested ID is a segment of the URL path, so a 404 from the wrong path cannot pass.
 
 ### Adding a domain
 
