@@ -28,6 +28,11 @@ import (
 // would use: DOCKER_HOST, then DOCKER_CONTEXT, then the current context in the
 // docker config file, then the default socket.
 func NewDockerAPIClient() (client.APIClient, error) {
+	return command.NewAPIClientFromFlags(dockerClientOptions(), dockerconfig.LoadDefaultConfigFile(os.Stderr))
+}
+
+// dockerClientOptions keeps Compose and the preflight check on the same transport.
+func dockerClientOptions() *cliflags.ClientOptions {
 	// The docker CLI reads DOCKER_TLS_VERIFY and DOCKER_CERT_PATH as the defaults
 	// of its flags, so without installing the flags a TLS DOCKER_HOST, such as the
 	// one set by `minikube docker-env`, is contacted over plain HTTP.
@@ -35,6 +40,5 @@ func NewDockerAPIClient() (client.APIClient, error) {
 	flags := pflag.NewFlagSet("docker", pflag.ContinueOnError)
 	opts.InstallFlags(flags)
 	opts.SetDefaultOptions(flags)
-
-	return command.NewAPIClientFromFlags(opts, dockerconfig.LoadDefaultConfigFile(os.Stderr))
+	return opts
 }
