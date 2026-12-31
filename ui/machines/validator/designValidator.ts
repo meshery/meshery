@@ -261,6 +261,13 @@ export const designValidationMachine = createMachine({
     },
 
     validateComponentSchema: {
+      // Validating the whole design covers this component too, and would
+      // otherwise be dropped until this lookup finished.
+      on: {
+        [DESIGN_VALIDATOR_COMMANDS.VALIDATE_DESIGN_SCHEMA]: {
+          target: 'validateDesignSchema',
+        },
+      },
       invoke: {
         input: ({ context, event }) => ({ context, event }),
         src: fromPromise(async ({ input }) => {
@@ -302,6 +309,13 @@ export const designValidationMachine = createMachine({
     },
 
     validateDesignSchema: {
+      // A newer request replaces the pending one, which may be for another design.
+      on: {
+        [DESIGN_VALIDATOR_COMMANDS.VALIDATE_DESIGN_SCHEMA]: {
+          target: 'validateDesignSchema',
+          reenter: true,
+        },
+      },
       invoke: {
         input: ({ context, event }) => ({ context, event }),
         src: fromPromise(async ({ input }) => {

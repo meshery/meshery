@@ -491,3 +491,37 @@ describe('designValidationMachine DRY_RUN_DESIGN', () => {
     actor.stop();
   });
 });
+
+describe('designValidationMachine VALIDATE_DESIGN_SCHEMA', () => {
+  afterEach(() => {
+    vi.mocked(getComponentDefinition).mockReset();
+    vi.mocked(processDesign).mockReset();
+    vi.mocked(processDesign).mockImplementation(() => ({ components: [] }));
+  });
+
+  const component = {
+    id: 'c-1',
+    component: { kind: 'Deployment', version: 'apps/v1' },
+    modelReference: { name: 'kubernetes' },
+  };
+
+  it.each(['design', 'component'])(
+    'takes a new design while a %s lookup is still pending',
+    (pendingType) => {
+      vi.mocked(processDesign).mockImplementation(() => ({ components: [component] }));
+      vi.mocked(getComponentDefinition).mockImplementation(() => new Promise(() => {}));
+
+      const actor = createActor(designValidationMachine).start();
+      actor.send(
+        pendingType === 'design'
+          ? designValidatorCommands.validateDesignSchema({ design: { id: 'design-a' } })
+          : designValidatorCommands.validateDesignComponent({ component }),
+      );
+      actor.send(designValidatorCommands.validateDesignSchema({ design: { id: 'design-b' } }));
+
+      expect(actor.getSnapshot().matches('validateDesignSchema')).toBe(true);
+      expect(processDesign).toHaveBeenLastCalledWith({ id: 'design-b' });
+      actor.stop();
+    },
+  );
+});
