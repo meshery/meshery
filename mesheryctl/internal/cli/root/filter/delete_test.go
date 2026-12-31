@@ -228,7 +228,10 @@ func TestDeleteCmdArgs(t *testing.T) {
 	}
 }
 
-func TestDeleteCLISubprocessTrimsAndRejectsArgs(t *testing.T) {
+func TestDeleteCLISubprocessIntegrationTrimsAndRejectsArgs(t *testing.T) {
+	if testing.Short() {
+		t.Skip("skipping CLI subprocess integration test in short mode")
+	}
 	_, sourceFile, _, ok := runtime.Caller(0)
 	if !ok {
 		t.Fatal("unable to locate test source file")
