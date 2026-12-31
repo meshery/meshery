@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Box,
   CheckIcon,
@@ -35,6 +35,21 @@ export const ConnectionNameEditor = ({
   const [draft, setDraft] = useState(name);
   const [saving, setSaving] = useState(false);
   const trimmed = draft.trim();
+  const renameButtonRef = useRef<HTMLButtonElement>(null);
+  const returnFocus = useRef(false);
+
+  // After an explicit save or cancel, keyboard focus goes back to the rename button (and only
+  // then: not on mount, and not when the field loses focus).
+  useEffect(() => {
+    if (editing || !returnFocus.current) return;
+    returnFocus.current = false;
+    renameButtonRef.current?.focus();
+  }, [editing]);
+
+  const stopEditing = () => {
+    returnFocus.current = true;
+    setEditing(false);
+  };
 
   const startEditing = (event: React.MouseEvent) => {
     event.stopPropagation();
@@ -45,12 +60,12 @@ export const ConnectionNameEditor = ({
   const save = async () => {
     if (saving || !trimmed) return;
     if (trimmed === name.trim()) {
-      setEditing(false);
+      stopEditing();
       return;
     }
     setSaving(true);
     try {
-      if (await onRename(connectionId, trimmed)) setEditing(false);
+      if (await onRename(connectionId, trimmed)) stopEditing();
     } catch {
       // A rejected save counts as a failed one: the field stays open with the typed text.
     } finally {
@@ -66,6 +81,7 @@ export const ConnectionNameEditor = ({
           <CustomTooltip title="Rename connection">
             <IconButton
               size="small"
+              ref={renameButtonRef}
               aria-label={`Rename connection ${name}`}
               onClick={startEditing}
               // Shown while the row is hovered, or when the button has keyboard focus.
@@ -105,7 +121,7 @@ export const ConnectionNameEditor = ({
             void save();
           } else if (event.key === 'Escape') {
             event.preventDefault();
-            setEditing(false);
+            stopEditing();
           }
         }}
         slotProps={{ htmlInput: { 'aria-label': 'Connection name' } }}
@@ -119,12 +135,7 @@ export const ConnectionNameEditor = ({
       >
         <CheckIcon {...iconProps} />
       </IconButton>
-      <IconButton
-        size="small"
-        aria-label="Cancel rename"
-        disabled={saving}
-        onClick={() => setEditing(false)}
-      >
+      <IconButton size="small" aria-label="Cancel rename" disabled={saving} onClick={stopEditing}>
         <CloseIcon {...iconProps} />
       </IconButton>
     </Box>

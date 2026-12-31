@@ -2,17 +2,19 @@ import React from 'react';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-vi.mock('@sistent/sistent', () => ({
+vi.mock('@sistent/sistent', async () => ({
   Box: ({ children, onClick, onMouseDown }: any) => (
     <div onClick={onClick} onMouseDown={onMouseDown}>
       {children}
     </div>
   ),
   CustomTooltip: ({ children }: any) => <span>{children}</span>,
-  IconButton: ({ children, onClick, disabled, 'aria-label': ariaLabel }: any) => (
-    <button type="button" aria-label={ariaLabel} disabled={disabled} onClick={onClick}>
-      {children}
-    </button>
+  IconButton: (await import('react')).forwardRef(
+    ({ children, onClick, disabled, 'aria-label': ariaLabel }: any, ref: any) => (
+      <button ref={ref} type="button" aria-label={ariaLabel} disabled={disabled} onClick={onClick}>
+        {children}
+      </button>
+    ),
   ),
   TextField: ({ helperText, slotProps, ...props }: any) => (
     <>
@@ -85,16 +87,19 @@ describe('ConnectionNameEditor', () => {
 
     await waitFor(() => expect(screen.getByTestId('connection-chip')).toBeTruthy());
     expect(onRename).toHaveBeenCalledWith('conn-1', 'staging cluster');
+    expect(document.activeElement).toBe(renameButton());
   });
 
-  it('cancels with Escape or the close button, and starts again from the stored name', () => {
+  it('cancels with Escape or the close button, refocuses the button, and starts from the stored name', () => {
     const { onRename } = renderEditor();
     type('something else');
     fireEvent.keyDown(field(), { key: 'Escape' });
     expect(screen.getByTestId('connection-chip')).toBeTruthy();
+    expect(document.activeElement).toBe(renameButton());
 
     type('another name');
     fireEvent.click(screen.getByRole('button', { name: 'Cancel rename' }));
+    expect(document.activeElement).toBe(renameButton());
     fireEvent.click(renameButton()!);
     expect(document.activeElement).toBe(field());
     expect(field().value).toBe('kind-dev');

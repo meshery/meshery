@@ -78,11 +78,15 @@ describe('useConnectionActions – renameConnection', () => {
     metadata: { name: 'kind-dev', server: 's' },
   };
 
-  // A kubernetes connection is renamed on metadata.name, with no status that would rerun its
-  // state machine.
+  // A kubernetes connection is renamed on name and metadata.name, with no status that would
+  // rerun its state machine.
   it.each([
     ['by name', prometheus, { name: 'staging' }],
-    ['a kubernetes connection', cluster, { metadata: { name: 'staging', server: 's' } }],
+    [
+      'a kubernetes connection',
+      cluster,
+      { name: 'staging', metadata: { name: 'staging', server: 's' } },
+    ],
   ])('renames %s with the trimmed name', async (_, connection, body) => {
     updateConnectionByIdMutator.mockReturnValue({ unwrap: () => Promise.resolve({}) });
     const { result } = renderHook(() => useConnectionActions({}));

@@ -120,15 +120,15 @@ export const useConnectionActions = ({ organizationId }: UseConnectionActionsArg
     [notify, updateConnectionByIdMutator],
   );
 
-  // Resolves to whether the rename saved. A Kubernetes connection's name lives on metadata.name,
-  // as in its Configure dialog (kubernetesSettings.tsx). No status is sent: the server keeps the
-  // stored one, and a status in the body would run the connection's state machine again.
+  // Resolves to whether the rename saved. A Kubernetes connection shows metadata.name, as its
+  // Configure dialog (kubernetesSettings.tsx) edits it, while search and sorting use name, so both
+  // change. No status is sent: the server keeps the stored one without running the state machine.
   const renameConnection = useCallback(
     async (connection: ConnectionRow, newName: string): Promise<boolean> => {
       const name = newName.trim();
       const body =
         connection.kind === CoreConnectionKinds.kubernetes
-          ? { metadata: { ...connection.metadata, name } }
+          ? { name, metadata: { ...connection.metadata, name } }
           : { name };
       try {
         await updateConnectionByIdMutator({ connectionId: connection.id, body }).unwrap();

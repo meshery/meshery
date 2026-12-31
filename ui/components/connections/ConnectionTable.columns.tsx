@@ -229,6 +229,8 @@ export const useConnectionColumns = ({
             return (
               <>
                 <ConnectionNameEditor
+                  // Rows are keyed by position: a different connection in this row starts afresh.
+                  key={connectionId}
                   connectionId={connectionId}
                   // The name the chip shows: a Kubernetes connection's lives on metadata.name.
                   name={(kind === CoreConnectionKinds.kubernetes ? name : value || name) || ''}
