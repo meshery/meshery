@@ -496,10 +496,14 @@ func TestProvisionEKSClusterLiveLocalSDK(t *testing.T) {
 	defer client.CloseIdleConnections()
 
 	provision := func(ctx context.Context, path string) error {
-		_, err := provisionEKSClusterWithOptions(
+		result, err := provisionEKSClusterWithOptions(
 			ctx, testEKSRegion, testEKSCluster, path,
 			awsconfig.WithHTTPClient(client),
 		)
+		if err == nil {
+			require.Equal(t, testEKSClusterARN, result.ContextName)
+			require.Equal(t, os.Getenv("MESHERYCTL_EKS_AUTH_MODE") == "aws", result.Legacy)
+		}
 		return err
 	}
 
@@ -1201,6 +1205,24 @@ aws_secret_access_key = test-secret
 	}
 }
 
+func TestNativeEKSCommandForms(t *testing.T) {
+	for _, tc := range []struct {
+		command string
+		args    []string
+		want    bool
+	}{
+		{"mesheryctl", []string{"eks", "get-token"}, true},
+		{"/opt/bin/mesheryctl", []string{"eks", "get-token"}, true},
+		{"mesheryctl", []string{"--verbose", "eks", "get-token"}, true},
+		{`C:\bin\mesheryctl.exe`, []string{"eks", "--verbose", "get-token"}, true},
+		{"aws", []string{"eks", "get-token"}, false},
+		{"mesheryctl", []string{"system", "config", "eks"}, false},
+	} {
+		auth := &clientcmdapi.AuthInfo{Exec: &clientcmdapi.ExecConfig{Command: tc.command, Args: tc.args}}
+		require.Equal(t, tc.want, isNativeEKSAuth(auth), "%s %v", tc.command, tc.args)
+	}
+}
+
 func TestNativeEKSUpload(t *testing.T) {
 	originalToken := TokenFlag
 	t.Cleanup(func() { TokenFlag = originalToken })
@@ -1210,9 +1232,17 @@ func TestNativeEKSUpload(t *testing.T) {
 	cfg.Clusters["gke"] = &clientcmdapi.Cluster{Server: "https://gke.example.org"}
 	cfg.AuthInfos["gke"] = &clientcmdapi.AuthInfo{Token: "gke-test-token"}
 	cfg.Contexts["gke"] = &clientcmdapi.Context{Cluster: "gke", AuthInfo: "gke"}
+	cfg.CurrentContext = ""
+	kept, err := clientcmd.Write(*cfg)
+	require.NoError(t, err)
+	want, err := clientcmd.Load(kept)
+	require.NoError(t, err)
+	cfg.AuthInfos["private-user"] = &clientcmdapi.AuthInfo{Token: "excluded-bearer"}
+	cfg.Contexts["private-alias"] = &clientcmdapi.Context{Cluster: testEKSClusterARN, AuthInfo: "private-user"}
+	cfg.Contexts["shared-alias"] = &clientcmdapi.Context{Cluster: testEKSClusterARN, AuthInfo: "gke"}
 	cfg.Clusters[testEKSClusterARN] = &clientcmdapi.Cluster{Server: testEKSEndpoint}
 	cfg.AuthInfos[testEKSClusterARN] = &clientcmdapi.AuthInfo{Exec: &clientcmdapi.ExecConfig{
-		Command: "mesheryctl", Args: []string{"eks", "get-token", "--profile", "private-team"},
+		Command: "/usr/bin/mesheryctl", Args: []string{"--verbose", "eks", "get-token", "--profile", "private-team"},
 		Env: []clientcmdapi.ExecEnvVar{{Name: "AWS_DEFAULT_PROFILE", Value: "private-fallback"}},
 	}}
 	cfg.Contexts[testEKSClusterARN] = &clientcmdapi.Context{Cluster: testEKSClusterARN, AuthInfo: testEKSClusterARN}
@@ -1227,12 +1257,21 @@ func TestNativeEKSUpload(t *testing.T) {
 		body, err := io.ReadAll(req.Body)
 		require.NoError(t, req.Body.Close())
 		require.NoError(t, err)
-		require.Contains(t, string(body), "https://gke.example.org")
-		require.Contains(t, string(body), "https://legacy.example.org")
-		for key := range params {
-			require.Contains(t, string(body), key)
+		req.Body = io.NopCloser(bytes.NewReader(body))
+		require.NoError(t, req.ParseMultipartForm(1<<20))
+		require.Len(t, req.MultipartForm.Value, len(params))
+		for key, value := range params {
+			require.Equal(t, []string{value}, req.MultipartForm.Value[key])
 		}
-		for _, value := range []string{testEKSClusterARN, testEKSEndpoint, "private-team", "private-fallback"} {
+		file, _, err := req.FormFile("k8sfile")
+		require.NoError(t, err)
+		uploaded, err := io.ReadAll(file)
+		require.NoError(t, file.Close())
+		require.NoError(t, err)
+		got, err := clientcmd.Load(uploaded)
+		require.NoError(t, err)
+		require.Equal(t, want, got)
+		for _, value := range []string{testEKSClusterARN, testEKSEndpoint, "private-team", "private-fallback", "excluded-bearer"} {
 			require.NotContains(t, string(body), value)
 		}
 	}

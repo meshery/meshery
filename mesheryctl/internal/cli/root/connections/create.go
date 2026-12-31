@@ -167,7 +167,7 @@ func createEKSConnection(ctx context.Context) error {
 
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	requestedContext, err := utils.ProvisionEKSCluster(
+	provisioned, err := utils.ProvisionEKSForRegistration(
 		ctx,
 		regionName,
 		clusterName,
@@ -182,12 +182,12 @@ func createEKSConnection(ctx context.Context) error {
 
 	utils.Log.Debugf("EKS configuration is written to: %s", utils.ConfigPath)
 
-	connectionID, err := RegisterEKSContext(utils.ConfigPath, requestedContext)
+	connectionID, err := RegisterEKSContext(utils.ConfigPath, provisioned)
 	if err != nil {
 		return err
 	}
 
-	utils.Log.Infof("Token set in context %s", requestedContext)
+	utils.Log.Infof("Token set in context %s", provisioned.ContextName)
 	utils.Log.Infof("connection_id: %s", connectionID)
 
 	utils.Log.Infof("EKS connection on cluster %s created.", clusterName)
@@ -195,23 +195,14 @@ func createEKSConnection(ctx context.Context) error {
 }
 
 // RegisterEKSContext attempts server registration only in legacy AWS CLI mode.
-func RegisterEKSContext(configFile, requestedContext string) (string, error) {
-	// Use the exec mode actually provisioned, even if the environment changed.
-	cfg, err := clientcmd.LoadFromFile(configFile)
-	if err != nil {
-		return "", errReadKubeConfig(err)
-	}
-	ctx := cfg.Contexts[requestedContext]
-	if ctx == nil || cfg.AuthInfos[ctx.AuthInfo] == nil {
-		return "", fmt.Errorf("missing EKS context or credentials for %q", requestedContext)
-	}
-	if utils.IsNativeEKSAuth(cfg.AuthInfos[ctx.AuthInfo]) {
+func RegisterEKSContext(configFile string, provisioned utils.EKSProvisionResult) (string, error) {
+	if !provisioned.Legacy {
 		return "", fmt.Errorf(
 			"local EKS kubeconfig was provisioned at %q, but Meshery Server cannot register native EKS exec contexts; kubeconfig was not uploaded",
 			configFile,
 		)
 	}
-	return registerEKSContext(configFile, requestedContext, getContexts, setContext)
+	return registerEKSContext(configFile, provisioned.ContextName, getContexts, setContext)
 }
 
 // kubeconfigContext is a context Meshery Server discovered in an uploaded

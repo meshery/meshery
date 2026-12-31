@@ -38,36 +38,54 @@ type eksDescribeClusterAPI interface {
 // credential chain, describes the requested EKS cluster, and merges its
 // connection details into the specified kubeconfig.
 func ProvisionEKSCluster(ctx context.Context, region string, clusterName string, kubeconfigPath string) (string, error) {
+	result, err := ProvisionEKSForRegistration(ctx, region, clusterName, kubeconfigPath)
+	return result.ContextName, err
+}
+
+// EKSProvisionResult records which authentication mode wrote the context.
+type EKSProvisionResult struct {
+	ContextName string
+	Legacy      bool
+}
+
+// ProvisionEKSForRegistration returns the mode used by this invocation, even
+// if another process replaces the kubeconfig before registration.
+func ProvisionEKSForRegistration(ctx context.Context, region, clusterName, kubeconfigPath string) (EKSProvisionResult, error) {
 	return provisionEKSClusterWithOptions(ctx, region, clusterName, kubeconfigPath)
 }
 
-func provisionEKSClusterWithOptions(ctx context.Context, region string, clusterName string, kubeconfigPath string, options ...func(*config.LoadOptions) error) (string, error) {
+func provisionEKSClusterWithOptions(ctx context.Context, region string, clusterName string, kubeconfigPath string, options ...func(*config.LoadOptions) error) (EKSProvisionResult, error) {
 	mode := os.Getenv("MESHERYCTL_EKS_AUTH_MODE")
 	switch mode {
 	case "", "native":
 	case "aws":
 		if _, err := exec.LookPath("aws"); err != nil {
-			return "", err
+			return EKSProvisionResult{}, err
 		}
 	default:
-		return "", errors.New("MESHERYCTL_EKS_AUTH_MODE must be native or aws")
+		return EKSProvisionResult{}, errors.New("MESHERYCTL_EKS_AUTH_MODE must be native or aws")
 	}
 
 	profile := eksProfile()
 	cfg, err := loadEKSConfig(ctx, region, profile, options...)
 	if err != nil {
-		return "", errors.Wrap(err, "failed to load AWS SDK configuration")
+		return EKSProvisionResult{}, errors.Wrap(err, "failed to load AWS SDK configuration")
 	}
 
-	return provisionEKSCluster(
+	legacy := mode == "aws"
+	name, err := provisionEKSCluster(
 		ctx,
 		region,
 		clusterName,
 		kubeconfigPath,
 		profile,
-		mode == "aws",
+		legacy,
 		eks.NewFromConfig(cfg),
 	)
+	if err != nil {
+		return EKSProvisionResult{}, err
+	}
+	return EKSProvisionResult{ContextName: name, Legacy: legacy}, nil
 }
 
 func eksProfile() string {
@@ -451,13 +469,27 @@ func mergeEKSKubeConfig(ctx context.Context, path string, eksConfig *clientcmdap
 	return nil
 }
 
-// IsNativeEKSAuth matches the exec command written by native EKS provisioning.
-func IsNativeEKSAuth(auth *clientcmdapi.AuthInfo) bool {
+// isNativeEKSAuth matches the exec command written by native EKS provisioning.
+func isNativeEKSAuth(auth *clientcmdapi.AuthInfo) bool {
 	if auth == nil || auth.Exec == nil {
 		return false
 	}
 	e := auth.Exec
-	return e.Command == "mesheryctl" && len(e.Args) >= 2 && e.Args[0] == "eks" && e.Args[1] == "get-token"
+	// Kubeconfigs can move between Windows and Unix. Global flags may
+	// precede the command or appear between the two subcommands.
+	name := filepath.Base(strings.ReplaceAll(e.Command, `\`, "/"))
+	if !strings.EqualFold(name, "mesheryctl") && !strings.EqualFold(name, "mesheryctl.exe") {
+		return false
+	}
+	seenEKS := false
+	for _, arg := range e.Args {
+		if arg == "eks" {
+			seenEKS = true
+		} else if seenEKS && arg == "get-token" {
+			return true
+		}
+	}
+	return false
 }
 
 // withoutNativeEKS filters the upload copy, leaving local credentials in place.
@@ -468,7 +500,7 @@ func withoutNativeEKS(data []byte) ([]byte, error) {
 	}
 	users, clusters := make(map[string]bool), make(map[string]bool)
 	for name, auth := range cfg.AuthInfos {
-		if IsNativeEKSAuth(auth) {
+		if isNativeEKSAuth(auth) {
 			// Provisioning uses the cluster ARN as both user and cluster key.
 			users[name], clusters[name] = true, true
 			delete(cfg.AuthInfos, name)
@@ -486,13 +518,22 @@ func withoutNativeEKS(data []byte) ([]byte, error) {
 	for name := range clusters {
 		delete(cfg.Clusters, name)
 	}
+	excludedUsers := make(map[string]bool)
 	for name, ctx := range cfg.Contexts {
 		if users[name] || users[ctx.AuthInfo] || clusters[ctx.Cluster] {
+			excludedUsers[ctx.AuthInfo] = true
 			delete(cfg.Contexts, name)
 			if name == cfg.CurrentContext {
 				cfg.CurrentContext = ""
 			}
 		}
+	}
+	// Keep credentials shared with a retained context.
+	for _, ctx := range cfg.Contexts {
+		delete(excludedUsers, ctx.AuthInfo)
+	}
+	for name := range excludedUsers {
+		delete(cfg.AuthInfos, name)
 	}
 	return clientcmd.Write(*cfg)
 }
