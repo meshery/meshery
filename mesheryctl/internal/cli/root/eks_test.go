@@ -2,6 +2,7 @@ package root
 
 import (
 	"bytes"
+	"context"
 	"encoding/base64"
 	"encoding/json"
 	"encoding/pem"
@@ -19,6 +20,8 @@ import (
 	"time"
 
 	"github.com/meshery/meshery/mesheryctl/pkg/utils"
+	meshkiterrors "github.com/meshery/meshkit/errors"
+	"github.com/meshery/meshkit/utils/kubernetes/cloudauth"
 	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/require"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -166,7 +169,7 @@ func TestEKSExec(t *testing.T) {
 	require.Empty(t, stderr)
 	require.Equal(t, "FIRST", eksSigningKey(t, status.Token))
 	require.True(t, status.ExpirationTimestamp.After(time.Now()))
-	require.False(t, status.ExpirationTimestamp.Time.After(time.Now().Add(14*time.Minute)))
+	require.False(t, status.ExpirationTimestamp.After(time.Now().Add(14*time.Minute)))
 	require.NoDirExists(t, filepath.Join(dir, ".meshery"))
 	for _, malformed := range []string{
 		"", "sensitive",
@@ -342,4 +345,13 @@ func eksSigningKey(t *testing.T, token string) string {
 	require.NoError(t, err)
 	id, _, _ := strings.Cut(u.Query().Get("X-Amz-Credential"), "/")
 	return id
+}
+
+func TestEKSCredentialError(t *testing.T) {
+	err := eksCredentialError(context.DeadlineExceeded)
+	require.ErrorIs(t, err, context.DeadlineExceeded)
+	require.Equal(t, cloudauth.ErrAWSCredentialsUnavailableCode, meshkiterrors.GetCode(err))
+	existing := utils.ErrInvalidArgument(context.Canceled)
+	require.Same(t, existing, eksCredentialError(existing))
+	require.Same(t, err, eksCredentialError(err))
 }

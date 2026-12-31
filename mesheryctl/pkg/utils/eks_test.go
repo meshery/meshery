@@ -384,7 +384,7 @@ func TestEKSExecWorkloadCredentials(t *testing.T) {
 			return err
 		}
 		require.True(t, result.Status.ExpirationTimestamp.After(time.Now()))
-		require.False(t, result.Status.ExpirationTimestamp.Time.After(time.Now().Add(14*time.Minute)))
+		require.False(t, result.Status.ExpirationTimestamp.After(time.Now().Add(14*time.Minute)))
 		return nil
 	}
 	ctx, cancel := context.WithCancel(t.Context())

@@ -81,7 +81,7 @@ Meshery Server skips uploaded contexts that use exec authentication. Both native
 
 ## Local EKS kubeconfig
 
-If you run `mesheryctl connection create --type eks` after signing in, enter the region and cluster name. Your AWS identity needs `eks:DescribeCluster` for setup and permission to access the cluster. Before attempting registration, the command updates `~/.meshery/kubeconfig.yaml`. It replaces entries matching the cluster ARN, preserves unrelated entries, and selects the new context. After the registration error, you can still use this file locally, for example with `kubectl --kubeconfig "$HOME/.meshery/kubeconfig.yaml" cluster-info`.
+If you run `mesheryctl connection create --type eks` after signing in, enter the region and cluster name. Your AWS identity needs `eks:DescribeCluster` for setup and permission to access the cluster. Before attempting registration, the command updates `~/.meshery/kubeconfig.yaml`. It replaces entries matching the cluster ARN, preserves unrelated entries, and selects the new context. After the registration error, you can still use this file locally. Replace `<account-home>` with the home directory listed for your OS account, which may differ from `$HOME`, and run `kubectl --kubeconfig "<account-home>/.meshery/kubeconfig.yaml" cluster-info`.
 
 `MESHERYCTL_EKS_AUTH_MODE` selects the exec plugin when you create the entry. To switch modes, rerun the command for the same cluster.
 
