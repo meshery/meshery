@@ -226,8 +226,15 @@ mesheryctl system channel switch [stable|stable-version|edge|edge-version]
 		if errors.As(err, &unchanged) {
 			// Nothing was redeployed, so Meshery still runs the previous
 			// channel: keep it in the config too.
-			if err := restoreContext(focusedContext, previous); err != nil {
-				return ErrWriteConfig(err)
+			if restoreErr := restoreContext(focusedContext, previous); restoreErr != nil {
+				// The config now names the new channel, which nothing runs.
+				// Say so, and keep why the restart did not run.
+				setBack := "mesheryctl system channel set " + channelSetArg(previous)
+				if tempContext != "" {
+					setBack += " -c " + focusedContext
+				}
+				utils.Log.Warnf("Nothing was redeployed, but the config could not be set back to %s-%s and now names the new channel. Once the config can be written, run `%s`.", previous.Channel, previous.Version, setBack)
+				return ErrWriteConfig(fmt.Errorf("%w; the channel switch stopped before the restart: %w", restoreErr, unchanged.err))
 			}
 			utils.Log.Infof("Channel kept at %s-%s", previous.Channel, previous.Version)
 			if errors.Is(err, errRestartDeclined) {
@@ -237,6 +244,15 @@ mesheryctl system channel switch [stable|stable-version|edge|edge-version]
 		}
 		return err
 	},
+}
+
+// channelSetArg returns the argument of `mesheryctl system channel set` that
+// selects the channel and version of ctx.
+func channelSetArg(ctx config.Context) string {
+	if ctx.Version == "" || ctx.Version == "latest" {
+		return ctx.Channel
+	}
+	return ctx.Channel + "-" + ctx.Version
 }
 
 // restoreContext saves ctx as the context named name.
