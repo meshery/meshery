@@ -1955,12 +1955,12 @@ func (l *RemoteProvider) GetK8sContext(token, connectionID string) (K8sContext, 
 
 	connID := uuid.FromStringOrNil(connectionID)
 	if connID == uuid.Nil {
-		return K8sContext{}, fmt.Errorf("invalid connection id: %s", connectionID)
+		return K8sContext{}, httputil.WithProviderStatus(fmt.Errorf("invalid connection id: %s", connectionID), http.StatusBadRequest)
 	}
 
 	conn, status, err := l.GetConnectionByID(token, connID)
 	if err != nil {
-		return K8sContext{}, ErrFetch(err, "Kubernetes Context", status)
+		return K8sContext{}, httputil.PreserveProviderResponseMetadata(ErrFetch(err, "Kubernetes Context", status), err)
 	}
 	if conn == nil {
 		return K8sContext{}, ErrFetch(fmt.Errorf("connection not found"), "Kubernetes Context", status)
@@ -5787,8 +5787,8 @@ func (l *RemoteProvider) GetConnectionByID(token string, connectionID core.Uuid)
 	resp, err := l.DoRequest(cReq, token)
 	if err != nil {
 		l.Log.Error(err)
-		statusCode := http.StatusInternalServerError
-		return nil, statusCode, ErrFetch(err, "connection", statusCode)
+		statusCode := httputil.StatusForProviderError(err, http.StatusInternalServerError)
+		return nil, statusCode, httputil.PreserveProviderResponseMetadata(ErrFetch(err, "connection", statusCode), err)
 	}
 	// Close the body on every path once DoRequest has handed us a response.
 	// This defer previously lived inside the 200 branch, leaking the
