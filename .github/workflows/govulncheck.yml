@@ -26,7 +26,9 @@ jobs:
   govulncheck:
     name: govulncheck (reachable vulnerabilities)
     if: github.repository == 'meshery/meshery'
-    runs-on: ubuntu-latest
+    # Same image as the other Go jobs, so setup-go restores the cache master
+    # already has. On a different image every pull request saved its own copy.
+    runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v6
