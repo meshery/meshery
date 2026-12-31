@@ -1,8 +1,8 @@
 package filter
 
 import (
-	"errors"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -244,8 +244,8 @@ func TestDeleteCLISubprocessTrimsAndRejectsArgs(t *testing.T) {
 	}
 
 	const (
-		kumaID     = "c0c6035a-b1b9-412d-aab2-4ed1f1d51f84"
-		rolloutID  = "d0e09134-acb6-4c71-b051-3d5611653f70"
+		kumaID    = "c0c6035a-b1b9-412d-aab2-4ed1f1d51f84"
+		rolloutID = "d0e09134-acb6-4c71-b051-3d5611653f70"
 	)
 
 	var (
@@ -278,10 +278,10 @@ func TestDeleteCLISubprocessTrimsAndRejectsArgs(t *testing.T) {
 		}
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(map[string]any{
-			"page":      0,
-			"pageSize":  10000,
+			"page":       0,
+			"pageSize":   10000,
 			"totalCount": len(filters),
-			"filters":   filters,
+			"filters":    filters,
 		})
 	}))
 	defer server.Close()
@@ -317,9 +317,9 @@ tokens: []
 	}
 
 	scenarios := []struct {
-		name      string
-		arg       string
-		wantError string
+		name       string
+		arg        string
+		wantError  string
 		wantDelete string
 	}{
 		{name: "padded ID", arg: "  " + kumaID + "  ", wantDelete: "DELETE /api/filter/" + kumaID},
