@@ -725,3 +725,50 @@ func TestMeshOpsHandlerNormalizesAdapterLocation(t *testing.T) {
 		})
 	}
 }
+
+func TestFindAdapterIndex(t *testing.T) {
+	adapters := []*models.Adapter{
+		{Location: "localhost:10000", Name: "canonical"},
+		{Location: "http://localhost:10000", Name: "prefixed"},
+	}
+
+	tests := []struct {
+		name   string
+		list   []*models.Adapter
+		rawLoc string
+		want   int
+	}{
+		{
+			name:   "exact match wins over later normalized match",
+			list:   adapters,
+			rawLoc: "localhost:10000",
+			want:   0,
+		},
+		{
+			name:   "exact prefixed match wins over earlier canonical match",
+			list:   adapters,
+			rawLoc: "http://localhost:10000",
+			want:   1,
+		},
+		{
+			name:   "first normalized match wins when no exact match exists",
+			list:   adapters,
+			rawLoc: "  localhost:010000  ",
+			want:   0,
+		},
+		{
+			name:   "unknown adapter returns -1",
+			list:   adapters,
+			rawLoc: "localhost:9999",
+			want:   -1,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := findAdapterIndex(tt.list, tt.rawLoc); got != tt.want {
+				t.Fatalf("findAdapterIndex(%q) = %d, want %d", tt.rawLoc, got, tt.want)
+			}
+		})
+	}
+}
