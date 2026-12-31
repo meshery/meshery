@@ -19,7 +19,9 @@ type OrganizationPersister struct {
 
 // GetOrganizations returns one page of organizations, or every matching
 // organization when all is set, in which case pageSize is ignored and the
-// response reports the number of organizations returned.
+// response reports the number of organizations returned. It returns
+// ErrDBConnection when the persister or database handle is nil and propagates
+// count and organization query errors.
 func (op *OrganizationPersister) GetOrganizations(search, order string, page, pageSize uint64, all bool, updatedAfter string) ([]byte, error) {
 	if op == nil || op.DB == nil || op.DB.DB == nil {
 		return nil, ErrDBConnection
