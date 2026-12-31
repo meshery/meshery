@@ -561,8 +561,10 @@ func isConcreteBindingKind(kind string) bool {
 	}
 	concrete := parseConcreteBindingKind(kind)
 	if concreteKindCacheSize.Load() < concreteKindCacheMaxEntries {
-		if _, loaded := concreteKindCache.LoadOrStore(kind, concrete); !loaded {
-			concreteKindCacheSize.Add(1)
+		if concreteKindCacheSize.Add(1) > concreteKindCacheMaxEntries {
+			concreteKindCacheSize.Add(-1)
+		} else if _, loaded := concreteKindCache.LoadOrStore(kind, concrete); loaded {
+			concreteKindCacheSize.Add(-1)
 		}
 	}
 	return concrete

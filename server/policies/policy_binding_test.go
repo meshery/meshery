@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"sort"
+	"sync"
 	"testing"
 
 	"github.com/meshery/schemas/models/core"
@@ -1031,5 +1032,64 @@ func TestIdentifyBindingRelationshipsKeepsInputSelectors(t *testing.T) {
 	}
 	if string(before) != string(after) {
 		t.Fatalf("input definition changed:\nbefore %s\nafter  %s", before, after)
+	}
+}
+
+func TestIsConcreteBindingKindCacheCapUnderConcurrency(t *testing.T) {
+	resetCache := func() {
+		concreteKindCache.Range(func(key, _ any) bool {
+			concreteKindCache.Delete(key)
+			return true
+		})
+		concreteKindCacheSize.Store(0)
+	}
+	resetCache()
+	t.Cleanup(resetCache)
+
+	const (
+		goroutines = 64
+		rounds     = 10
+	)
+	for round := 0; round < rounds; round++ {
+		resetCache()
+		for i := 0; i < concreteKindCacheMaxEntries-1; i++ {
+			if !isConcreteBindingKind(fmt.Sprintf("PrefillKind%d", i)) {
+				t.Fatalf("expected PrefillKind%d to be concrete", i)
+			}
+		}
+
+		start := make(chan struct{})
+		results := make([]bool, goroutines)
+		var wg sync.WaitGroup
+		wg.Add(goroutines)
+		for i := 0; i < goroutines; i++ {
+			i := i
+			go func() {
+				defer wg.Done()
+				kind := fmt.Sprintf("RaceKind%d_%d", round, i)
+				<-start
+				results[i] = isConcreteBindingKind(kind)
+			}()
+		}
+		close(start)
+		wg.Wait()
+
+		for i, got := range results {
+			if !got {
+				t.Fatalf("round %d goroutine %d: expected RaceKind%d_%d to be concrete", round, i, round, i)
+			}
+		}
+
+		var count int
+		concreteKindCache.Range(func(_, _ any) bool {
+			count++
+			return true
+		})
+		if count != concreteKindCacheMaxEntries {
+			t.Fatalf("round %d: cache holds %d entries, want %d", round, count, concreteKindCacheMaxEntries)
+		}
+		if size := int(concreteKindCacheSize.Load()); size != count {
+			t.Fatalf("round %d: concreteKindCacheSize = %d, want %d", round, size, count)
+		}
 	}
 }
