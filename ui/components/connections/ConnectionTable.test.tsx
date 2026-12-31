@@ -1,5 +1,5 @@
 import React from 'react';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { Keys } from '@meshery/schemas/permissions';
@@ -935,13 +935,16 @@ describe('ConnectionTable', () => {
       cell.unmount();
 
       // Keep connection-2 in the data so it can still be found by id.
+      // Place two other Kubernetes connections before it so the opened row
+      // ends at an index that is neither 0 nor the original 1.
       getConnectionsQuery.mockReturnValue({
         data: {
           connections: [
+            makeConnection({ id: 'connection-3', name: 'cluster-c' }),
+            makeConnection({ id: 'connection-4', name: 'cluster-d' }),
             makeConnection({ id: 'connection-2', name: 'cluster-b' }),
-            makeConnection(),
           ],
-          totalCount: 2,
+          totalCount: 3,
         },
         isError: false,
         error: undefined,
@@ -985,6 +988,14 @@ describe('ConnectionTable', () => {
 
     expect(screen.queryByText('Configure Controllers')).not.toBeInTheDocument();
     fireEvent.click(screen.getByText('Configure'));
+    // The configure modal is loaded with next/dynamic, so wait until that load
+    // can finish before asserting that neither modal opened.
+    await act(async () => {
+      await Promise.all([
+        import('./ConnectionConfigureModal'),
+        import('./ConnectionControllersConfigModal'),
+      ]);
+    });
     expect(screen.queryByTestId('configure-modal')).not.toBeInTheDocument();
     expect(screen.queryByTestId('controllers-modal')).not.toBeInTheDocument();
   });
