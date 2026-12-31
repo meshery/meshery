@@ -1471,3 +1471,18 @@ func TestValidateTokenProviderCanonicalizesWhitespaceOnly(t *testing.T) {
 		t.Fatalf("tokenObj[%q] = %q, want empty string", providerName, got)
 	}
 }
+
+func TestNewRequestWithExplicitMissingTokenShowsPath(t *testing.T) {
+	missingPath := filepath.Join(t.TempDir(), "no-such-auth.json")
+	originalTokenFlag := TokenFlag
+	TokenFlag = missingPath
+	t.Cleanup(func() { TokenFlag = originalTokenFlag })
+
+	_, err := NewRequest(http.MethodGet, "http://localhost:9081/api/pattern", nil)
+	if err == nil {
+		t.Fatal("expected error for missing explicit --token file, got nil")
+	}
+	if !strings.Contains(err.Error(), missingPath) {
+		t.Fatalf("expected error to contain missing path %q, got: %v", missingPath, err)
+	}
+}
