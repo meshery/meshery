@@ -39,7 +39,7 @@ List methods on the `Provider` interface and how each implementation handles the
 | `GetMesheryFilters` | both | both | `visibility` both | suite |
 | `GetMesheryApplications` | both | both | `updatedAfter` both | suite |
 | `GetConnections` | both | both | `filter`, `status`, `kind`, `connType`, `name` both | inspection |
-| `GetK8sContexts` | both | both | `withStatus` both; `withCredentials` remote only | inspection |
+| `GetK8sContexts` | both | both | `withStatus`, `withCredentials` both (the local provider redacts the persisted page) | inspection |
 
 ### Known asymmetries
 

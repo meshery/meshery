@@ -517,6 +517,8 @@ func (l *RemoteProvider) DecodeTokenData(tokenStringB64 string) (*oauth2.Token, 
 	return &token, nil
 }
 
+const maxJWKSResponseBytes = 1 << 20 // 1 MiB
+
 // UpdateJWKs - Updates Keys to the JWKS
 func (l *RemoteProvider) UpdateJWKs() error {
 	resp, err := l.authHTTPClient().Get(l.RemoteProviderURL + "/keys")
@@ -524,9 +526,12 @@ func (l *RemoteProvider) UpdateJWKs() error {
 		return ErrJWKsKeys(err)
 	}
 	defer SafeClose(resp.Body, l.Log)
-	jsonDataFromHTTP, err := io.ReadAll(resp.Body)
+	jsonDataFromHTTP, err := io.ReadAll(io.LimitReader(resp.Body, maxJWKSResponseBytes+1))
 	if err != nil {
 		return ErrDataRead(err, "Response Body")
+	}
+	if len(jsonDataFromHTTP) > maxJWKSResponseBytes {
+		return ErrDataRead(fmt.Errorf("JWKS response exceeds maximum allowed size of %d bytes", maxJWKSResponseBytes), "Response Body")
 	}
 	jwksJSON := map[string][]map[string]string{}
 	if err := json.Unmarshal([]byte(jsonDataFromHTTP), &jwksJSON); err != nil {
