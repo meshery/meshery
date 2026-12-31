@@ -654,7 +654,9 @@ func TestProviderParity_ResultsRemote(t *testing.T) {
 
 // TestProviderParity_UnknownID looks up an ID that does not exist. Both
 // providers must report it as not found, not as an empty record or as a
-// failure, because the handlers can only answer 404 for the first.
+// failure, because the handlers can only answer 404 for the first. The remote
+// provider must also put the ID in the URL path: a backend can answer 404 for
+// a wrong path too.
 func TestProviderParity_UnknownID(t *testing.T) {
 	id := uuid.Must(uuid.NewV4())
 	for _, tc := range []struct {
@@ -717,11 +719,18 @@ func TestProviderParity_UnknownID(t *testing.T) {
 			assertNotFound(t, newParityStore(t).DefaultLocalProvider)
 		})
 		t.Run(tc.method+"/remote", func(t *testing.T) {
-			server := httptest.NewServer(http.NotFoundHandler())
+			var path string
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				path = r.URL.Path
+				http.NotFound(w, r)
+			}))
 			defer server.Close()
 			remote := newTestRemoteProvider(t, server.URL)
 			remote.Capabilities = Capabilities{{Feature: tc.feature, Endpoint: "/parity"}}
 			assertNotFound(t, remote)
+			if !slices.Contains(strings.Split(path, "/"), id.String()) {
+				t.Errorf("remote path = %s, want it to carry the ID %s", path, id)
+			}
 		})
 	}
 }
