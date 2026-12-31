@@ -19,3 +19,16 @@ setup() {
     assert_failure
     assert_output --partial "too many arguments specified"
 }
+
+@test "mesheryctl system status --verbose shows pod names and IPs" {
+    run $MESHERYCTL_BIN system status --verbose -y
+    assert_success
+    assert_output --regexp "(Pod-Names|POD-NAMES)"
+    assert_output --regexp "(Pod-IP|POD-IP)"
+}
+
+@test "mesheryctl system status displays the Meshery endpoint" {
+    run $MESHERYCTL_BIN system status -y
+    assert_success
+    assert_output --partial "Meshery endpoint is http"
+}
