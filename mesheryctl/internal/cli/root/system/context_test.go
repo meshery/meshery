@@ -1082,6 +1082,8 @@ func TestContextCreateTokenWarning(t *testing.T) {
 			cfg := fmt.Sprintf("contexts: {}\ncurrent-context: \"\"\ntokens:\n  - name: %s\n    location: auth.json\n", tc.token)
 			require.NoError(t, os.WriteFile(path, []byte(cfg), 0o600))
 			utils.SetupCustomContextEnv(t, path)
+			resetVariables()
+			mesheryctlflags.InitValidators(SystemCmd)
 
 			contextCreateFlags = cmdContextCreateFlags{}
 			buf := utils.SetupMeshkitLoggerTesting(t, false)
