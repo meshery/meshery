@@ -150,7 +150,7 @@ const ObjectFieldTemplate = ({
               {titleStr ? titleStr.charAt(0).toUpperCase() + titleStr.slice(1) : ''}{' '}
             </Typography>
             {descriptionText && (
-              <CustomTextTooltip title={descriptionText}>
+              <CustomTextTooltip title={descriptionText} describeChild>
                 <IconButton
                   disableTouchRipple="true"
                   disableRipple="true"
@@ -167,7 +167,7 @@ const ObjectFieldTemplate = ({
               </CustomTextTooltip>
             )}
             {!hideError && rawErrors.length !== 0 && (
-              <CustomTextTooltip bgColor={theme.palette.error.main} title={errorText}>
+              <CustomTextTooltip bgColor={theme.palette.error.main} title={errorText} describeChild>
                 <IconButton
                   disableTouchRipple="true"
                   disableRipple="true"
