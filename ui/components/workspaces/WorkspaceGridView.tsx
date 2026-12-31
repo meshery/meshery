@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   ChevronLeftIcon,
   ChevronRightIcon,
@@ -25,6 +25,7 @@ import { debounce } from 'lodash';
 
 const WorkspaceGridView = ({
   workspacesData,
+  deletedWorkspaceIds,
   handleWorkspaceModalOpen,
   handleDeleteWorkspaceConfirm,
   totalPages,
@@ -35,6 +36,13 @@ const WorkspaceGridView = ({
   const [selectedWorkspaces, setSelectedWorkspaces] = useState([]);
   const [deleteWorkspace] = useDeleteWorkspaceMutation();
   const isDeleteAllowed = useHasPermission(Keys.WorkspaceManagementDeleteWorkspace);
+
+  useEffect(() => {
+    setSelectedWorkspaces((prev) => {
+      const next = prev.filter((id) => !deletedWorkspaceIds?.includes(id));
+      return next.length === prev.length ? prev : next;
+    });
+  }, [deletedWorkspaceIds]);
 
   const handleDeleteWorkspacesModalClose = () => {
     setDeleteWorkspacesModal(false);
