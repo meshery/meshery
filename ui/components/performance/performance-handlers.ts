@@ -25,8 +25,8 @@ export interface PerformanceFormSetters {
   url: string;
   getUrl?: () => string;
   additionalOptions: string;
-  beginAdditionalOptionsEdit?: () => number;
-  isAdditionalOptionsEditCurrent?: (version: number) => boolean;
+  beginAdditionalOptionsEdit: () => number;
+  isAdditionalOptionsEditCurrent: (version: number) => boolean;
 }
 
 export const shouldDisablePerformanceTest = (url: string, additionalOptions: unknown) => {
@@ -66,22 +66,11 @@ export const createPerformanceFormChangeHandler = (setters: PerformanceFormSette
     url,
     getUrl,
     additionalOptions,
+    beginAdditionalOptionsEdit,
+    isAdditionalOptionsEditCurrent,
   } = setters;
   let currentUrl = url;
   const getCurrentUrl = () => (getUrl ? getUrl() : currentUrl);
-  let localAdditionalOptionsEditVersion = 0;
-  const sharedEditGuard =
-    setters.beginAdditionalOptionsEdit && setters.isAdditionalOptionsEditCurrent
-      ? {
-          begin: setters.beginAdditionalOptionsEdit,
-          isCurrent: setters.isAdditionalOptionsEditCurrent,
-        }
-      : null;
-  const beginAdditionalOptionsEdit =
-    sharedEditGuard?.begin ?? (() => ++localAdditionalOptionsEditVersion);
-  const isAdditionalOptionsEditCurrent =
-    sharedEditGuard?.isCurrent ??
-    ((version: number) => version === localAdditionalOptionsEditVersion);
 
   return (name: string) => (event: any) => {
     if (!event || !event.target) {

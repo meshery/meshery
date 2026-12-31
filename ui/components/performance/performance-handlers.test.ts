@@ -25,12 +25,17 @@ describe('performance-handlers: URL validation state', () => {
     additionalOptions = '',
     url = '',
     getUrl?: () => string,
-    editGuard?: Partial<{
+    editGuard?: {
       beginAdditionalOptionsEdit: () => number;
       isAdditionalOptionsEditCurrent: (version: number) => boolean;
-    }>,
-  ) =>
-    createPerformanceFormChangeHandler({
+    },
+  ) => {
+    let editVersion = 0;
+    const guard = editGuard ?? {
+      beginAdditionalOptionsEdit: () => ++editVersion,
+      isAdditionalOptionsEditCurrent: (version: number) => version === editVersion,
+    };
+    return createPerformanceFormChangeHandler({
       setProfileName,
       setMeshName,
       setC,
@@ -49,8 +54,9 @@ describe('performance-handlers: URL validation state', () => {
       url,
       getUrl,
       additionalOptions,
-      ...editGuard,
+      ...guard,
     });
+  };
 
   beforeEach(() => {
     vi.clearAllMocks();
@@ -338,41 +344,6 @@ describe('performance-handlers: URL validation state', () => {
       expect(setAdditionalOptions).not.toHaveBeenCalled();
       expect(setJsonError).not.toHaveBeenCalled();
       expect(setDisableTest).not.toHaveBeenCalled();
-    });
-  });
-
-  it('ignores a lone beginAdditionalOptionsEdit callback and keeps local version tracking', () => {
-    withPendingFileReader((readers) => {
-      const begin = vi.fn(() => 7);
-      const handleChange = buildHandler('', 'https://example.com', undefined, {
-        beginAdditionalOptionsEdit: begin,
-      });
-      selectAdditionalOptionsFile(handleChange, 'options.json');
-      readers[0].onload?.({ target: { result: '{"requestPerSecond":5}' } });
-
-      expect(begin).not.toHaveBeenCalled();
-      expect(setAdditionalOptions).toHaveBeenCalledWith('{"requestPerSecond":5}');
-      expect(setJsonError).toHaveBeenCalledWith(false);
-      expect(setDisableTest).toHaveBeenCalledWith(false);
-    });
-  });
-
-  it('ignores a lone isAdditionalOptionsEditCurrent callback and keeps local stale-read rejection', () => {
-    withPendingFileReader((readers) => {
-      const isCurrent = vi.fn(() => true);
-      const handleChange = buildHandler('', 'https://example.com', undefined, {
-        isAdditionalOptionsEditCurrent: isCurrent,
-      });
-      selectAdditionalOptionsFile(handleChange, 'older.json');
-      selectAdditionalOptionsFile(handleChange, 'newer.json');
-
-      readers[0].onload?.({ target: { result: '{"requestPerSecond":5}' } });
-      expect(setAdditionalOptions).not.toHaveBeenCalled();
-
-      readers[1].onload?.({ target: { result: '{"requestPerSecond":20}' } });
-      expect(isCurrent).not.toHaveBeenCalled();
-      expect(setAdditionalOptions).toHaveBeenCalledTimes(1);
-      expect(setAdditionalOptions).toHaveBeenCalledWith('{"requestPerSecond":20}');
     });
   });
 
