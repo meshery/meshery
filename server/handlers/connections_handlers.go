@@ -872,16 +872,24 @@ func (h *Handler) UpdateConnectionById(w http.ResponseWriter, req *http.Request,
 
 	// An omitted or empty name keeps the stored one (a partial update). A name
 	// made only of whitespace is refused, and surrounding whitespace is trimmed.
+	// The same holds for metadata.name, where a Kubernetes connection keeps the
+	// name it is shown and renamed by.
+	blankName := false
 	if connection.Name != "" {
 		connection.Name = strings.TrimSpace(connection.Name)
-		if connection.Name == "" {
-			invalid := ErrInvalidRequestObject("connection name cannot be blank")
-			if h.log != nil {
-				h.log.Error(invalid)
-			}
-			writeMeshkitError(w, invalid, http.StatusBadRequest)
-			return
+		blankName = connection.Name == ""
+	}
+	if metaName, ok := connection.MetaData["name"].(string); ok && metaName != "" {
+		connection.MetaData["name"] = strings.TrimSpace(metaName)
+		blankName = blankName || connection.MetaData["name"] == ""
+	}
+	if blankName {
+		invalid := ErrInvalidRequestObject("connection name cannot be blank")
+		if h.log != nil {
+			h.log.Error(invalid)
 		}
+		writeMeshkitError(w, invalid, http.StatusBadRequest)
+		return
 	}
 
 	// MeshSync deployment-mode changes are handled by the dedicated
@@ -934,8 +942,12 @@ func (h *Handler) UpdateConnectionById(w http.ResponseWriter, req *http.Request,
 	// The status the connection had before this update: the machine reads
 	// the saved status, already the new one, so it is told the old one to
 	// resolve the unreachable condition of a connection leaving NOTFOUND.
+	// The provider backfills an omitted status into this payload too, so note now
+	// whether the request asked for one: a rename or other update without a status
+	// must not run the connection's state machine.
+	statusRequested := connection.Status != ""
 	statusCtx := req.Context()
-	if connection.Status != "" && existing != nil {
+	if statusRequested && existing != nil {
 		statusCtx = machines.WithPriorStatus(statusCtx, existing.Status)
 	}
 
@@ -969,7 +981,7 @@ func (h *Handler) UpdateConnectionById(w http.ResponseWriter, req *http.Request,
 	description := fmt.Sprintf("Connection %s updated.", updatedConnection.Name)
 	eventBuilder = eventBuilder.WithDescription(description)
 
-	if connection.Status != "" {
+	if statusRequested {
 		kind := updatedConnection.Kind
 		if kind == "" && existing != nil {
 			kind = existing.Kind

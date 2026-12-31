@@ -364,14 +364,6 @@ const ConnectionTable = ({
     [filteredConnections, updateConnectionStatus],
   );
 
-  const handleRenameConnection = useCallback(
-    async (connectionId: string, newName: string) => {
-      const connection = filteredConnections.find((conn) => conn.id === connectionId);
-      return connection ? renameConnection(connection, newName) : false;
-    },
-    [filteredConnections, renameConnection],
-  );
-
   const handleDeleteConnections = useCallback(
     async (selected: SelectedRows) => {
       if (!selected?.data?.length || !modalRef.current) {
@@ -556,6 +548,16 @@ const ConnectionTable = ({
 
   const filteredConnectionsRef = useRef(filteredConnections);
   filteredConnectionsRef.current = filteredConnections;
+
+  // The Name cell keeps this callback from the tableCols snapshot below, so it reads the
+  // current page's connections through the ref rather than the list it was built with.
+  const handleRenameConnection = useCallback(
+    async (connectionId: string, newName: string) => {
+      const connection = filteredConnectionsRef.current.find((conn) => conn.id === connectionId);
+      return connection ? renameConnection(connection, newName) : false;
+    },
+    [renameConnection],
+  );
 
   const handleActionMenuOpen = useCallback((event, tableMeta: RowData) => {
     event.stopPropagation();

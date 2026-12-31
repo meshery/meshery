@@ -49,9 +49,13 @@ export const ConnectionNameEditor = ({
       return;
     }
     setSaving(true);
-    const saved = await onRename(connectionId, trimmed);
-    setSaving(false);
-    if (saved) setEditing(false);
+    try {
+      if (await onRename(connectionId, trimmed)) setEditing(false);
+    } catch {
+      // A rejected save counts as a failed one: the field stays open with the typed text.
+    } finally {
+      setSaving(false);
+    }
   };
 
   if (!editing) {
@@ -94,6 +98,8 @@ export const ConnectionNameEditor = ({
         onFocus={(event) => event.target.select()}
         onKeyDown={(event) => {
           event.stopPropagation();
+          // Enter or Escape that ends an IME composition belongs to the composition.
+          if (event.nativeEvent.isComposing) return;
           if (event.key === 'Enter') {
             event.preventDefault();
             void save();

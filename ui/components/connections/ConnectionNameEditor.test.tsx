@@ -123,8 +123,20 @@ describe('ConnectionNameEditor', () => {
     expect(onRename).not.toHaveBeenCalled();
   });
 
-  it('stays open with the typed name when the save fails', async () => {
-    const onRename = vi.fn().mockResolvedValue(false);
+  it('leaves an Enter that ends an IME composition to the composition', () => {
+    const { onRename } = renderEditor();
+    type('staging');
+    fireEvent.keyDown(field(), { key: 'Enter', isComposing: true });
+
+    expect(field().value).toBe('staging');
+    expect(onRename).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['resolves false', () => Promise.resolve(false)],
+    ['rejects', () => Promise.reject(new Error('offline'))],
+  ])('stays open with the typed name when the save %s', async (_, save) => {
+    const onRename = vi.fn(save);
     renderEditor({ onRename });
     type('staging');
     fireEvent.keyDown(field(), { key: 'Enter' });

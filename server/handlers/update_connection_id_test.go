@@ -147,20 +147,26 @@ func TestUpdateConnectionByIDExistingIsUpdated(t *testing.T) {
 	assert.Equal(t, int64(1), countConnections(t, provider), "an update must not create a connection")
 }
 
-// TestUpdateConnectionByIDRenameTrimsAndRefusesBlankNames checks that a rename
-// is stored without its surrounding whitespace, and that a name made only of
-// whitespace is refused and leaves the stored name as it was.
+// TestUpdateConnectionByIDRenameTrimsAndRefusesBlankNames checks that a rename,
+// of name or of metadata.name (a Kubernetes connection's), is stored without
+// its surrounding whitespace, and that a name made only of whitespace is
+// refused and leaves the stored names as they were. A rename sends no status,
+// so it must not run the connection's state machine, which the stored status
+// backfilled into the payload used to do.
 func TestUpdateConnectionByIDRenameTrimsAndRefusesBlankNames(t *testing.T) {
 	for body, want := range map[string]struct {
-		code int
-		name string
+		code           int
+		name, metaName string
 	}{
-		`{"name":"  prod metrics  "}`: {http.StatusOK, "prod metrics"},
-		`{"name":" \t "}`:             {http.StatusBadRequest, "original"},
+		`{"name":"  prod metrics  "}`:         {http.StatusOK, "prod metrics", "cluster-a"},
+		`{"name":" \t "}`:                     {http.StatusBadRequest, "original", "cluster-a"},
+		`{"metadata":{"name":"  staging  "}}`: {http.StatusOK, "original", "staging"},
+		`{"metadata":{"name":" "}}`:           {http.StatusBadRequest, "original", "cluster-a"},
 	} {
 		h, provider := newDeleteConnectionFixture(t)
 		saved, err := provider.ConnectionPersister.SaveConnection(&connections.Connection{
-			Name: "original", Kind: "prometheus", ConnectionType: "observability",
+			Name: "original", Kind: "kubernetes", ConnectionType: "platform",
+			Status: connections.CONNECTED, Metadata: map[string]interface{}{"name": "cluster-a"},
 		})
 		require.NoError(t, err)
 
@@ -170,6 +176,10 @@ func TestUpdateConnectionByIDRenameTrimsAndRefusesBlankNames(t *testing.T) {
 		got, err := provider.ConnectionPersister.GetConnection(saved.ID, "")
 		require.NoError(t, err)
 		assert.Equal(t, want.name, got.Name, body)
+		assert.Equal(t, want.metaName, got.Metadata["name"], body)
+		var errorEvents int64
+		require.NoError(t, provider.EventsPersister.DB.Model(&events.Event{}).Where("severity = ?", string(events.Error)).Count(&errorEvents).Error)
+		assert.Zero(t, errorEvents, "a rename must not run the state machine: "+body)
 	}
 }
 
