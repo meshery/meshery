@@ -242,6 +242,65 @@ describe('PerformanceResults', () => {
     expectShareMessage(claim);
   });
 
+  it('uses the trimmed result name in the share button accessible name when present', async () => {
+    vi.useRealTimers();
+    tableProps.renderShare = true;
+    useGetPerformanceProfileResultsQuery.mockReturnValue({
+      data: {
+        page: 0,
+        totalCount: 3,
+        pageSize: 10,
+        results: [
+          {
+            name: '  Load test A  ',
+            runnerResults: {
+              ActualQPS: 100,
+              DurationHistogram: {
+                Percentiles: [
+                  { Percentile: 50, Value: 0.1 },
+                  { Percentile: 99.9, Value: 0.25 },
+                ],
+              },
+            },
+          },
+          {
+            name: '   ',
+            runnerResults: {
+              ActualQPS: 200,
+              DurationHistogram: {
+                Percentiles: [
+                  { Percentile: 50, Value: 0.1 },
+                  { Percentile: 99.9, Value: 0.5 },
+                ],
+              },
+            },
+          },
+          {
+            runnerResults: {
+              ActualQPS: 300,
+              DurationHistogram: {
+                Percentiles: [
+                  { Percentile: 50, Value: 0.1 },
+                  { Percentile: 99.9, Value: 0.75 },
+                ],
+              },
+            },
+          },
+        ],
+      },
+      isFetching: false,
+      isError: false,
+      error: undefined,
+    });
+
+    render(<ShareResults />);
+
+    expect(
+      await screen.findByRole('button', { name: 'Share Load test A results' }),
+    ).toBeInTheDocument();
+    expect(screen.getAllByRole('button', { name: 'Share performance results' })).toHaveLength(2);
+  });
+
   it('resets the range anchor when a sorted response reorders the runs', () => {
     vi.useRealTimers();
     tableProps.renderTable = true;
