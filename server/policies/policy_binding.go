@@ -541,7 +541,12 @@ func collectBindingKindsTyped(selectorSides ...[]relationship.SelectorItem) map[
 	return kinds
 }
 
-const concreteKindCacheMaxEntries = 1024
+const (
+	concreteKindCacheMaxEntries = 1024
+	// Longer kinds are parsed on each call, so the cache never retains
+	// large strings. Kubernetes limits a kind to 63 characters.
+	concreteKindCacheMaxKeyLen = 256
+)
 
 var (
 	concreteKindCache     sync.Map // kind string -> bool
@@ -560,7 +565,7 @@ func isConcreteBindingKind(kind string) bool {
 		return concrete.(bool)
 	}
 	concrete := parseConcreteBindingKind(kind)
-	if concreteKindCacheSize.Load() < concreteKindCacheMaxEntries {
+	if len(kind) <= concreteKindCacheMaxKeyLen && concreteKindCacheSize.Load() < concreteKindCacheMaxEntries {
 		if concreteKindCacheSize.Add(1) > concreteKindCacheMaxEntries {
 			concreteKindCacheSize.Add(-1)
 		} else if _, loaded := concreteKindCache.LoadOrStore(kind, concrete); loaded {

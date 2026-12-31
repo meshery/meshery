@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"sort"
+	"strings"
 	"sync"
 	"testing"
 
@@ -1004,13 +1005,38 @@ func TestMatchBindingKindUsesRegexCache(t *testing.T) {
 	}
 }
 
+func resetConcreteKindCache() {
+	concreteKindCache.Clear()
+	concreteKindCacheSize.Store(0)
+}
+
 func TestIsConcreteBindingKindCachedResultMatches(t *testing.T) {
+	resetConcreteKindCache()
+	t.Cleanup(resetConcreteKindCache)
+
 	for kind, want := range map[string]bool{"ConcreteCachedKind": true, ".*": false} {
-		for call := 0; call < 2; call++ {
-			if got := isConcreteBindingKind(kind); got != want {
-				t.Fatalf("call %d: isConcreteBindingKind(%q) = %v, want %v", call, kind, got, want)
-			}
+		if got := isConcreteBindingKind(kind); got != want {
+			t.Fatalf("isConcreteBindingKind(%q) = %v, want %v", kind, got, want)
 		}
+		if cached, ok := concreteKindCache.Load(kind); !ok || cached != want {
+			t.Fatalf("cache entry for %q = %v, %v, want %v, true", kind, cached, ok, want)
+		}
+		if got := isConcreteBindingKind(kind); got != want {
+			t.Fatalf("cached isConcreteBindingKind(%q) = %v, want %v", kind, got, want)
+		}
+	}
+}
+
+func TestIsConcreteBindingKindSkipsCachingLongKinds(t *testing.T) {
+	resetConcreteKindCache()
+	t.Cleanup(resetConcreteKindCache)
+
+	longKind := strings.Repeat("K", concreteKindCacheMaxKeyLen+1)
+	if !isConcreteBindingKind(longKind) {
+		t.Fatal("expected a long literal kind to be concrete")
+	}
+	if _, ok := concreteKindCache.Load(longKind); ok {
+		t.Fatal("kind longer than the limit was cached")
 	}
 }
 
@@ -1036,22 +1062,15 @@ func TestIdentifyBindingRelationshipsKeepsInputSelectors(t *testing.T) {
 }
 
 func TestIsConcreteBindingKindCacheCapUnderConcurrency(t *testing.T) {
-	resetCache := func() {
-		concreteKindCache.Range(func(key, _ any) bool {
-			concreteKindCache.Delete(key)
-			return true
-		})
-		concreteKindCacheSize.Store(0)
-	}
-	resetCache()
-	t.Cleanup(resetCache)
+	resetConcreteKindCache()
+	t.Cleanup(resetConcreteKindCache)
 
 	const (
 		goroutines = 64
 		rounds     = 10
 	)
 	for round := 0; round < rounds; round++ {
-		resetCache()
+		resetConcreteKindCache()
 		for i := 0; i < concreteKindCacheMaxEntries-1; i++ {
 			if !isConcreteBindingKind(fmt.Sprintf("PrefillKind%d", i)) {
 				t.Fatalf("expected PrefillKind%d to be concrete", i)
