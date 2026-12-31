@@ -236,67 +236,80 @@ func loadVersionComponentKinds(versionDir string) (map[string]struct{}, bool, er
 	return kinds, foundDir, nil
 }
 
-func filterCompatibleHistoricalRelationships(records []CommittedRelationship, modelName string, olderKinds, newestKinds map[string]struct{}) []CommittedRelationship {
-	compatible := make([]CommittedRelationship, 0, len(records))
-	for _, rec := range records {
-		if !referencesRemovedModelKind(rec, modelName, olderKinds, newestKinds) {
-			compatible = append(compatible, rec)
+// MissingKindsFromModel reports the component kinds referenced in a
+// relationship's allow selectors (including nested match.from / match.to
+// selectors) that existed in previousKinds for modelName and are absent from
+// componentKinds. Deny selectors are ignored because removing a denied kind
+// does not invalidate allowed matches.
+func MissingKindsFromModel(data []byte, modelName string, previousKinds, componentKinds map[string]struct{}) ([]string, error) {
+	var relationship struct {
+		Selectors []struct {
+			Allow struct {
+				From []selectorEndpoint `json:"from"`
+				To   []selectorEndpoint `json:"to"`
+			} `json:"allow"`
+		} `json:"selectors"`
+	}
+	if err := json.Unmarshal(data, &relationship); err != nil {
+		return nil, fmt.Errorf("decode relationship: %w", err)
+	}
+
+	missing := make(map[string]struct{})
+	checkKind := func(endpoint selectorEndpoint) {
+		// Kinds absent from the previous version, such as "self", are not
+		// component kinds this model could have dropped.
+		if endpoint.Kind == "" || endpoint.Kind == "*" || (endpoint.Model.Name != "" && !strings.EqualFold(endpoint.Model.Name, modelName)) {
+			return
+		}
+		if _, existed := previousKinds[endpoint.Kind]; !existed {
+			return
+		}
+		if _, exists := componentKinds[endpoint.Kind]; !exists {
+			missing[endpoint.Kind] = struct{}{}
 		}
 	}
-	return compatible
-}
-
-func referencesRemovedModelKind(rec CommittedRelationship, modelName string, olderKinds, newestKinds map[string]struct{}) bool {
-	if rec.Selector == "" {
-		return false
-	}
-	var selectorSet []struct {
-		Allow *struct {
-			From []selectorKindRef `json:"from"`
-			To   []selectorKindRef `json:"to"`
-		} `json:"allow"`
-		Deny *struct {
-			From []selectorKindRef `json:"from"`
-			To   []selectorKindRef `json:"to"`
-		} `json:"deny"`
-	}
-	if err := json.Unmarshal([]byte(rec.Selector), &selectorSet); err != nil {
-		return false
-	}
-	checkItems := func(items []selectorKindRef) bool {
-		for _, item := range items {
-			kind := strings.TrimSpace(item.Kind)
-			if kind == "" || kind == "*" {
-				continue
-			}
-			refModel := strings.TrimSpace(item.Model.Name)
-			if refModel != "" && !strings.EqualFold(refModel, modelName) {
-				continue
-			}
-			if _, existedBefore := olderKinds[kind]; existedBefore {
-				if _, existsNow := newestKinds[kind]; !existsNow {
-					return true
+	for _, selector := range relationship.Selectors {
+		for _, group := range [][]selectorEndpoint{selector.Allow.From, selector.Allow.To} {
+			for _, endpoint := range group {
+				checkKind(endpoint)
+				for _, matched := range endpoint.Match.From {
+					checkKind(matched)
+				}
+				for _, matched := range endpoint.Match.To {
+					checkKind(matched)
 				}
 			}
 		}
-		return false
 	}
-	for _, sel := range selectorSet {
-		if sel.Allow != nil && (checkItems(sel.Allow.From) || checkItems(sel.Allow.To)) {
-			return true
-		}
-		if sel.Deny != nil && (checkItems(sel.Deny.From) || checkItems(sel.Deny.To)) {
-			return true
-		}
+
+	kinds := make([]string, 0, len(missing))
+	for kind := range missing {
+		kinds = append(kinds, kind)
 	}
-	return false
+	sort.Strings(kinds)
+	return kinds, nil
 }
 
-type selectorKindRef struct {
+type selectorEndpoint struct {
 	Kind  string `json:"kind"`
 	Model struct {
 		Name string `json:"name"`
 	} `json:"model"`
+	Match struct {
+		From []selectorEndpoint `json:"from"`
+		To   []selectorEndpoint `json:"to"`
+	} `json:"match"`
+}
+
+func filterCompatibleHistoricalRelationships(records []CommittedRelationship, modelName string, olderKinds, newestKinds map[string]struct{}) []CommittedRelationship {
+	compatible := make([]CommittedRelationship, 0, len(records))
+	for _, rec := range records {
+		missing, err := MissingKindsFromModel([]byte(rec.CompleteDefinition), modelName, olderKinds, newestKinds)
+		if err != nil || len(missing) == 0 {
+			compatible = append(compatible, rec)
+		}
+	}
+	return compatible
 }
 
 func loadRelationshipsInVersionDir(modelsDir, versionDir, fallbackModel, fallbackVersion, modelFilter string) ([]CommittedRelationship, error) {

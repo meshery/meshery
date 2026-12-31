@@ -137,12 +137,24 @@ func TestLoadLatestCommittedRelationships_FallsBackToNewestVersionWithRelationsh
 func TestLoadLatestCommittedRelationships_ExcludesRemovedKindsOnFallback(t *testing.T) {
 	modelsDir := t.TempDir()
 
-	// v1.0.0 has KeptKind and RemovedKind, plus two relationships (one referencing RemovedKind, one referencing KeptKind).
+	// v1.0.0 has KeptKind and RemovedKind, plus:
+	// - removed.json: allow endpoint references RemovedKind -> excluded
+	// - nested-removed.json: allow nested match.to references RemovedKind -> excluded
+	// - deny-only.json: allow references KeptKind, only deny references RemovedKind -> preserved
+	// - kept.json: allow references KeptKind -> preserved
 	writeRelFile(t, filepath.Join(modelsDir, "sample-model", "v1.0.0", "v1.0.0", "components", "KeptKind.json"), `{"component":{"kind":"KeptKind"}}`)
 	writeRelFile(t, filepath.Join(modelsDir, "sample-model", "v1.0.0", "v1.0.0", "components", "RemovedKind.json"), `{"component":{"kind":"RemovedKind"}}`)
 	writeRelFile(t,
 		filepath.Join(modelsDir, "sample-model", "v1.0.0", "v1.0.0", "relationships", "removed.json"),
 		`{"kind":"edge","type":"binding","subType":"mount","status":"approved","model":{"name":"sample-model","model":{"version":"v1.0.0"}},"selectors":[{"allow":{"from":[{"kind":"RemovedKind","model":{"name":"sample-model"}}],"to":[{"kind":"KeptKind","model":{"name":"sample-model"}}]}}]}`,
+	)
+	writeRelFile(t,
+		filepath.Join(modelsDir, "sample-model", "v1.0.0", "v1.0.0", "relationships", "nested-removed.json"),
+		`{"kind":"edge","type":"binding","subType":"mount","status":"approved","model":{"name":"sample-model","model":{"version":"v1.0.0"}},"selectors":[{"allow":{"from":[{"kind":"KeptKind","model":{"name":"sample-model"},"match":{"from":[{"kind":"self"}],"to":[{"kind":"RemovedKind"}]}}],"to":[{"kind":"KeptKind","model":{"name":"sample-model"}}]}}]}`,
+	)
+	writeRelFile(t,
+		filepath.Join(modelsDir, "sample-model", "v1.0.0", "v1.0.0", "relationships", "deny-only.json"),
+		`{"kind":"edge","type":"binding","subType":"mount","status":"approved","model":{"name":"sample-model","model":{"version":"v1.0.0"}},"selectors":[{"allow":{"from":[{"kind":"KeptKind","model":{"name":"sample-model"}}],"to":[{"kind":"KeptKind","model":{"name":"sample-model"}}]},"deny":{"from":[{"kind":"RemovedKind","model":{"name":"sample-model"}}],"to":[{"kind":"KeptKind","model":{"name":"sample-model"}}]}}]}`,
 	)
 	writeRelFile(t,
 		filepath.Join(modelsDir, "sample-model", "v1.0.0", "v1.0.0", "relationships", "kept.json"),
@@ -154,6 +166,6 @@ func TestLoadLatestCommittedRelationships_ExcludesRemovedKindsOnFallback(t *test
 
 	records, err := LoadLatestCommittedRelationships(modelsDir, "")
 	require.NoError(t, err)
-	require.Len(t, records, 1)
-	assert.Equal(t, "kept.json", records[0].Filename)
+	require.Len(t, records, 2)
+	assert.Equal(t, []string{"deny-only.json", "kept.json"}, []string{records[0].Filename, records[1].Filename})
 }

@@ -25,6 +25,7 @@ import (
 	"strings"
 
 	"github.com/Masterminds/semver/v3"
+	relpkg "github.com/meshery/meshery/mesheryctl/internal/cli/pkg/relationships"
 	"github.com/meshery/meshery/mesheryctl/pkg/utils"
 	meshkitutils "github.com/meshery/meshkit/utils"
 )
@@ -346,59 +347,7 @@ func relationshipKindsMissingFromModel(path, modelName string, previousKinds, co
 	if err != nil {
 		return nil, err
 	}
-
-	var relationship struct {
-		Selectors []struct {
-			Allow struct {
-				From []relationshipEndpoint `json:"from"`
-				To   []relationshipEndpoint `json:"to"`
-			} `json:"allow"`
-		} `json:"selectors"`
-	}
-	if err := json.Unmarshal(data, &relationship); err != nil {
-		return nil, fmt.Errorf("decode relationship: %w", err)
-	}
-
-	missing := make(map[string]struct{})
-	checkKind := func(endpoint relationshipEndpoint) {
-		// Kinds absent from the previous version, such as "self", are not
-		// component kinds this model could have dropped.
-		if endpoint.Kind == "" || (endpoint.Model.Name != "" && endpoint.Model.Name != modelName) {
-			return
-		}
-		if _, existed := previousKinds[endpoint.Kind]; !existed {
-			return
-		}
-		if _, exists := componentKinds[endpoint.Kind]; !exists {
-			missing[endpoint.Kind] = struct{}{}
-		}
-	}
-	for _, selector := range relationship.Selectors {
-		for _, endpoint := range append(selector.Allow.From, selector.Allow.To...) {
-			checkKind(endpoint)
-			for _, matched := range append(endpoint.Match.From, endpoint.Match.To...) {
-				checkKind(matched)
-			}
-		}
-	}
-
-	kinds := make([]string, 0, len(missing))
-	for kind := range missing {
-		kinds = append(kinds, kind)
-	}
-	sort.Strings(kinds)
-	return kinds, nil
-}
-
-type relationshipEndpoint struct {
-	Kind  string `json:"kind"`
-	Model struct {
-		Name string `json:"name"`
-	} `json:"model"`
-	Match struct {
-		From []relationshipEndpoint `json:"from"`
-		To   []relationshipEndpoint `json:"to"`
-	} `json:"match"`
+	return relpkg.MissingKindsFromModel(data, modelName, previousKinds, componentKinds)
 }
 
 // relationshipFiles lists the regular .json files in directory. Component
