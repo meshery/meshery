@@ -147,7 +147,7 @@ func restart() error {
 				// ask user for confirmation
 				userResponse, err = utils.AskForConfirmation("Meshery deployments will be deleted from your cluster. Are you sure you want to continue")
 				if err != nil {
-					return err
+					return unansweredPromptError{err}
 				}
 			}
 			if !userResponse {
@@ -179,3 +179,6 @@ func init() {
 	restartCmd.Flags().BoolVarP(&systemRestartFlags.SkipUpdate, "skip-update", "", false, "(optional) skip checking for new Meshery's container images.")
 	restartCmd.Flags().StringVar(&systemRestartFlags.Provider, "provider", "", "Provider to use with the Meshery server")
 }
+
+// unansweredPromptError means the restart prompt could not be read.
+type unansweredPromptError struct{ error }
