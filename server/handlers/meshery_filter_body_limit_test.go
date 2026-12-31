@@ -180,5 +180,26 @@ func TestFilterMetadataHandlers_BoundedRequestBody(t *testing.T) {
 				t.Fatalf("provider must not be invoked on body read error")
 			}
 		})
+
+		t.Run(tc.name+" returns 400 on malformed JSON", func(t *testing.T) {
+			h := newTestHandler(t, map[string]models.Provider{}, "")
+			p := &filterBodyLimitSpyProvider{DefaultLocalProvider: &models.DefaultLocalProvider{}}
+			req := httptest.NewRequest(tc.method, tc.path, strings.NewReader(`{"invalid"`))
+			req = req.WithContext(context.WithValue(req.Context(), models.TokenCtxKey, "test-token"))
+			if tc.withPathVar {
+				req = mux.SetURLVars(req, map[string]string{"id": filterID})
+			}
+			rec := httptest.NewRecorder()
+
+			tc.invoke(h, rec, req, p)
+
+			if rec.Code != http.StatusBadRequest {
+				t.Fatalf("expected status %d, got %d (body=%q)", http.StatusBadRequest, rec.Code, rec.Body.String())
+			}
+			assertMeshkitErrorBody(t, rec, ErrRequestBodyCode)
+			if tc.providerUsed(p) {
+				t.Fatalf("provider must not be invoked on malformed JSON")
+			}
+		})
 	}
 }
