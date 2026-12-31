@@ -4,12 +4,12 @@ on:
     inputs:
       image:
         type: string
-        default: playground-latest
+        default: meshery/meshery:playground-latest
   workflow_dispatch:
     inputs:
       image:
         type: string
-        default: playground-latest
+        default: meshery/meshery:playground-latest
 
 # Deploys over SSH; GITHUB_TOKEN is not used.
 permissions: {}
