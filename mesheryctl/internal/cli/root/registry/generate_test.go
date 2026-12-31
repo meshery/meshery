@@ -916,3 +916,59 @@ func TestHandleSpreadsheetResponseError(t *testing.T) {
 		})
 	}
 }
+
+func TestGenerateCmdSkipRelationshipsFlag(t *testing.T) {
+	flag := generateCmd.PersistentFlags().Lookup("skip-relationships")
+	require.NotNil(t, flag, "--skip-relationships flag should exist")
+	assert.Equal(t, "false", flag.DefValue)
+	assert.Equal(t, "bool", flag.Value.Type())
+
+	// --skip-relationships and --relationship-csv must be mutually exclusive.
+	resetGenerateFlags(generateCmd)
+	t.Cleanup(func() { resetGenerateFlags(generateCmd) })
+
+	tmp := t.TempDir()
+	modelCSV := filepath.Join(tmp, "models.csv")
+	compCSV := filepath.Join(tmp, "components.csv")
+	relCSV := filepath.Join(tmp, "relationships.csv")
+	for _, p := range []string{modelCSV, compCSV, relCSV} {
+		require.NoError(t, os.WriteFile(p, []byte("a,b\n"), 0o600))
+	}
+
+	err := generateCmd.PersistentFlags().Parse([]string{
+		"--model-csv", modelCSV,
+		"--component-csv", compCSV,
+		"--relationship-csv", relCSV,
+		"--skip-relationships",
+	})
+	require.NoError(t, err)
+	err = generateCmd.ValidateFlagGroups()
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "skip-relationships")
+	assert.Contains(t, err.Error(), "relationship-csv")
+}
+
+func TestRequiredGenerationTabIDsWithSkipRelationships(t *testing.T) {
+	sheetWithoutRelationships := &sheets.Spreadsheet{Sheets: []*sheets.Sheet{
+		{Properties: &sheets.SheetProperties{Title: "Models", SheetId: 1}},
+		{Properties: &sheets.SheetProperties{Title: "Components", SheetId: 2}},
+	}}
+
+	// Without skipRelationships, missing Relationships tab is an error.
+	_, err := requiredGenerationTabIDsWithOptions(sheetWithoutRelationships, false)
+	require.ErrorContains(t, err, `missing the required "Relationships" tab`)
+
+	// With skipRelationships, missing Relationships tab is allowed.
+	tabs, err := requiredGenerationTabIDsWithOptions(sheetWithoutRelationships, true)
+	require.NoError(t, err)
+	assert.Equal(t, int64(1), tabs.models)
+	assert.Equal(t, int64(2), tabs.components)
+	assert.Equal(t, int64(0), tabs.relationships)
+
+	// Models and Components tabs are still required even when skipping relationships.
+	sheetWithoutComponents := &sheets.Spreadsheet{Sheets: []*sheets.Sheet{
+		{Properties: &sheets.SheetProperties{Title: "Models", SheetId: 1}},
+	}}
+	_, err = requiredGenerationTabIDsWithOptions(sheetWithoutComponents, true)
+	require.ErrorContains(t, err, `missing the required "Components" tab`)
+}

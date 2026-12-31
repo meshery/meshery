@@ -25,6 +25,7 @@ import (
 	"github.com/spf13/cobra"
 	"google.golang.org/api/sheets/v4"
 
+	relpkg "github.com/meshery/meshery/mesheryctl/internal/cli/pkg/relationships"
 	"github.com/meshery/meshery/mesheryctl/pkg/utils"
 	meshkitRegistryUtils "github.com/meshery/meshkit/registry"
 	meshkitUtils "github.com/meshery/meshkit/utils"
@@ -42,6 +43,7 @@ var (
 	outputFormat          string
 	publishDryRun         bool
 	publishPrune          bool
+	publishModelsDir      string
 )
 
 // Example publishing to meshery docs
@@ -113,7 +115,6 @@ mesheryctl registry publish website "$CRED" 1DZHnzxYWOlJ69Oguz4LkRVTFM79kC2tuvdw
 
 		modelCSVHelper := &meshkitRegistryUtils.ModelCSVHelper{}
 		componentCSVHelper := &meshkitRegistryUtils.ComponentCSVHelper{}
-		relationshipCSVHelper := &meshkitRegistryUtils.RelationshipCSVHelper{}
 		url := GoogleSpreadSheetURL + sheetID
 		parsedModelsSheet := false
 
@@ -161,24 +162,24 @@ mesheryctl registry publish website "$CRED" 1DZHnzxYWOlJ69Oguz4LkRVTFM79kC2tuvdw
 				if err != nil {
 					return ErrPublish(err, system)
 				}
-			case "Relationships":
-				if publishDryRun {
-					continue
-				}
-				relationshipCSVHelper, err = meshkitRegistryUtils.NewRelationshipCSVHelper(url, v.Properties.Title, v.Properties.SheetId, relationshipCSVFilePath)
-				if err != nil {
-					return ErrPublish(err, system)
-				}
-				err = relationshipCSVHelper.ParseRelationshipsSheet(modelName)
-				if err != nil {
-					return ErrPublish(err, system)
-				}
 			}
 		}
 
 		models = modelCSVHelper.Models
 		components = componentCSVHelper.Components
-		relationships = relationshipCSVHelper.Relationships
+		if !publishDryRun {
+			explicitModelsDir := cmd.Flags().Changed("models-dir")
+			modelsDir := publishModelsDir
+			if !explicitModelsDir {
+				modelsDir = defaultModelsLocation()
+			}
+			relationships, err = loadPublishRelationships(modelsDir, explicitModelsDir, modelName)
+			if err != nil {
+				return ErrPublish(err, system)
+			}
+		} else {
+			relationships = nil
+		}
 
 		if publishPrune && !parsedModelsSheet {
 			return ErrPublish(fmt.Errorf("refusing to prune: spreadsheet has no %q sheet", "Models"), system)
@@ -229,6 +230,32 @@ func spreadsheetRequestError(resp *sheets.Spreadsheet, err error) string {
 		}
 	}
 	return fmt.Sprintf("Request to Google Spreadsheet did not succeed.\n\nReturned error: %s", err.Error())
+}
+
+// loadPublishRelationships loads publishable relationships from the newest
+// version of each model in modelsDir so website/docs publishing reads from the
+// repository rather than the spreadsheet Relationships tab.
+func loadPublishRelationships(modelsDir string, explicit bool, modelFilter string) ([]meshkitRegistryUtils.RelationshipCSV, error) {
+	if !isDirectory(modelsDir) {
+		if explicit {
+			return nil, fmt.Errorf("models directory %q does not exist or is not a directory", modelsDir)
+		}
+		return nil, nil
+	}
+
+	records, err := relpkg.LoadLatestCommittedRelationships(modelsDir, modelFilter)
+	if err != nil {
+		return nil, err
+	}
+
+	out := make([]meshkitRegistryUtils.RelationshipCSV, 0, len(records))
+	for _, rec := range records {
+		if strings.EqualFold(strings.TrimSpace(rec.PublishToRegistry), "false") {
+			continue
+		}
+		out = append(out, rec.ToRelationshipCSV())
+	}
+	return out, nil
 }
 
 // mesherySystem handles publishing to the meshery system target.
@@ -371,6 +398,7 @@ func init() {
 	publishCmd.Flags().StringVarP(&outputFormat, "output-format", "o", "", "output format [md | mdx | js]")
 	publishCmd.Flags().BoolVar(&publishDryRun, "dry-run", false, "preview models to add, update, and remove without writing or deleting files")
 	publishCmd.Flags().BoolVar(&publishPrune, "prune", false, "delete previously published model pages and icons that are no longer in the source data")
+	publishCmd.Flags().StringVar(&publishModelsDir, "models-dir", "", "path to the repository models directory used to load relationships (default: auto-detected repo models directory)")
 
 	// publishCmd.MarkFlagRequired("system")
 	// publishCmd.MarkFlagRequired("google-sheet-credential")

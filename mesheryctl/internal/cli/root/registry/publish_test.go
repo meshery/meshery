@@ -144,3 +144,47 @@ func TestRemoteProviderSystem_ModelsOutputPath(t *testing.T) {
 		})
 	}
 }
+
+func TestLoadPublishRelationships_ReadsLatestVersionFromRepo(t *testing.T) {
+	modelsDir := t.TempDir()
+
+	writeFile := func(relPath, content string) {
+		t.Helper()
+		full := filepath.Join(modelsDir, relPath)
+		require.NoError(t, os.MkdirAll(filepath.Dir(full), 0o755))
+		require.NoError(t, os.WriteFile(full, []byte(content), 0o600))
+	}
+
+	// Older version should not duplicate entries in publish output.
+	writeFile(
+		filepath.Join("kubernetes", "v1.29.0", "v1.0.0", "relationships", "old.json"),
+		`{"kind":"edge","type":"binding","subType":"mount","status":"approved","model":{"name":"kubernetes","model":{"version":"v1.29.0"}},"metadata":{"description":"old mount"}}`,
+	)
+	// Newest version: one approved, one disabled (should be skipped).
+	writeFile(
+		filepath.Join("kubernetes", "v1.31.0", "v1.0.0", "relationships", "active.json"),
+		`{"kind":"edge","type":"binding","subType":"mount","status":"approved","model":{"name":"kubernetes","model":{"version":"v1.31.0"}},"metadata":{"description":"latest mount"}}`,
+	)
+	writeFile(
+		filepath.Join("kubernetes", "v1.31.0", "v1.0.0", "relationships", "disabled.json"),
+		`{"kind":"edge","type":"binding","subType":"network","status":"disabled","model":{"name":"kubernetes","model":{"version":"v1.31.0"}},"metadata":{"description":"disabled rel"}}`,
+	)
+
+	rels, err := loadPublishRelationships(modelsDir, true, "")
+	require.NoError(t, err)
+	require.Len(t, rels, 1)
+	assert.Equal(t, "kubernetes", rels[0].Model)
+	assert.Equal(t, "v1.31.0", rels[0].Version)
+	assert.Equal(t, "edge", rels[0].KIND)
+	assert.Equal(t, "binding", rels[0].Type)
+	assert.Equal(t, "latest mount", rels[0].Description)
+
+	// Missing directory: error when explicit, nil when implicit.
+	missingDir := filepath.Join(t.TempDir(), "missing")
+	_, err = loadPublishRelationships(missingDir, true, "")
+	require.Error(t, err)
+
+	implicitRels, err := loadPublishRelationships(missingDir, false, "")
+	require.NoError(t, err)
+	assert.Empty(t, implicitRels)
+}

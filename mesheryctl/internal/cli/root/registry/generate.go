@@ -58,6 +58,8 @@ var (
 	modelTimeout time.Duration
 	// Whether to generate only the latest version of each model
 	latestVersionOnly bool
+	// Whether to skip reading relationships from the spreadsheet/CSV and skip relationship sheet write-back
+	skipRelationships bool
 )
 
 var generateUsageMsg = "Usage: mesheryctl registry generate [flags]\nRun 'mesheryctl registry generate --help' to see detailed help message"
@@ -172,6 +174,7 @@ mesheryctl registry generate --spreadsheet-id "1DZHnzxYWOlJ69Oguz4LkRVTFM79kC2tu
 		genOpts := meshkitRegistryUtils.GenerationOptions{
 			ModelTimeout:      modelTimeout,
 			LatestVersionOnly: latestVersionOnly,
+			SkipRelationships: skipRelationships,
 			ProgressCallback: func(modelName string, current, total int) {
 				remaining := total - current
 				fmt.Printf("📦 [%d/%d] Processing: %s (remaining: %d)\n", current, total, modelName, remaining)
@@ -182,7 +185,11 @@ mesheryctl registry generate --spreadsheet-id "1DZHnzxYWOlJ69Oguz4LkRVTFM79kC2tu
 		if modelCSVFlag != "" && componentCSVFlag != "" {
 			modelCSVFilePath = modelCSVFlag
 			componentCSVFilePath = componentCSVFlag
-			relationshipCSVFilePath = relationshipCSVFlag
+			if skipRelationships {
+				relationshipCSVFilePath = ""
+			} else {
+				relationshipCSVFilePath = relationshipCSVFlag
+			}
 			fmt.Println("📁 Using individual CSV files for generation:")
 			fmt.Printf("   Model CSV: %s\n", modelCSVFilePath)
 			fmt.Printf("   Component CSV: %s\n", componentCSVFilePath)
@@ -204,13 +211,17 @@ mesheryctl registry generate --spreadsheet-id "1DZHnzxYWOlJ69Oguz4LkRVTFM79kC2tu
 			}
 			fmt.Println("✅ Connected to spreadsheet successfully")
 
-			tabs, err := requiredGenerationTabIDs(resp)
+			tabs, err := requiredGenerationTabIDsWithOptions(resp, skipRelationships)
 			if err != nil {
 				return err
 			}
 			sheetGID = tabs.models
 			componentSpredsheetGID = tabs.components
-			relationshipSpredsheetGID = tabs.relationships
+			if skipRelationships {
+				relationshipSpredsheetGID = 0
+			} else {
+				relationshipSpredsheetGID = tabs.relationships
+			}
 			fmt.Println()
 		} else {
 			// Using directory with CSV files
@@ -221,6 +232,9 @@ mesheryctl registry generate --spreadsheet-id "1DZHnzxYWOlJ69Oguz4LkRVTFM79kC2tu
 			}
 			if modelCSVFilePath == "" || componentCSVFilePath == "" {
 				return fmt.Errorf("ModelCSV and ComponentCSV files must be present in the directory")
+			}
+			if skipRelationships {
+				relationshipCSVFilePath = ""
 			}
 			fmt.Println("✅ CSV files found successfully")
 			fmt.Println()
@@ -239,7 +253,7 @@ mesheryctl registry generate --spreadsheet-id "1DZHnzxYWOlJ69Oguz4LkRVTFM79kC2tu
 		err = meshkitRegistryUtils.InvokeGenerationFromSheetWithOptions(&wg, registryLocation, sheetGID, componentSpredsheetGID, spreadsheeetID, modelName, modelCSVFilePath, componentCSVFilePath, spreadsheeetCred, relationshipCSVFilePath, relationshipSpredsheetGID, srv, genOpts)
 		err = errors.Join(err, snapshotErr)
 		if snapshotErr == nil {
-			err = errors.Join(err, carryForwardRelationships(registryLocation, versionsBeforeGeneration))
+			err = errors.Join(err, carryForwardRelationshipsWithOptions(registryLocation, versionsBeforeGeneration, skipRelationships))
 		}
 
 		elapsed := time.Since(startTime).Round(time.Second)
@@ -267,10 +281,16 @@ type generationTabIDs struct {
 }
 
 func requiredGenerationTabIDs(sheet *sheets.Spreadsheet) (generationTabIDs, error) {
+	return requiredGenerationTabIDsWithOptions(sheet, false)
+}
+
+func requiredGenerationTabIDsWithOptions(sheet *sheets.Spreadsheet, skipRelationships bool) (generationTabIDs, error) {
 	tabs := generationTabIDs{
-		models:        GetSheetIDFromTitle(sheet, "Models"),
-		components:    GetSheetIDFromTitle(sheet, "Components"),
-		relationships: GetSheetIDFromTitle(sheet, "Relationships"),
+		models:     GetSheetIDFromTitle(sheet, "Models"),
+		components: GetSheetIDFromTitle(sheet, "Components"),
+	}
+	if !skipRelationships {
+		tabs.relationships = GetSheetIDFromTitle(sheet, "Relationships")
 	}
 	var missing string
 	switch {
@@ -278,7 +298,7 @@ func requiredGenerationTabIDs(sheet *sheets.Spreadsheet) (generationTabIDs, erro
 		missing = "Models"
 	case tabs.components < 0:
 		missing = "Components"
-	case tabs.relationships < 0:
+	case !skipRelationships && tabs.relationships < 0:
 		missing = "Relationships"
 	default:
 		return tabs, nil
@@ -328,9 +348,11 @@ func init() {
 	// Mark mutual exclusivity between different input methods
 	generateCmd.MarkFlagsMutuallyExclusive("spreadsheet-id", "directory", "model-csv")
 
-	// New flags for per-model timeout and latest version only
+	// New flags for per-model timeout, latest version only, and skipping relationships
 	generateCmd.PersistentFlags().DurationVar(&modelTimeout, "timeout", meshkitRegistryUtils.DefaultModelTimeout, "timeout duration for generating each model (e.g., 5m, 10m, 1h), default: 5m")
 	generateCmd.PersistentFlags().BoolVar(&latestVersionOnly, "latest-only", false, "generate only the latest version of each model")
+	generateCmd.PersistentFlags().BoolVar(&skipRelationships, "skip-relationships", false, "skip reading relationships from the spreadsheet or CSV and skip relationship sheet write-back")
+	generateCmd.MarkFlagsMutuallyExclusive("skip-relationships", "relationship-csv")
 }
 
 type gitCommandRunner func(dir string, args ...string) ([]byte, error)
