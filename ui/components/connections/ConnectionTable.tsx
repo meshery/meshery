@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ResponsiveDataTable } from '@sistent/sistent';
+import { ResponsiveDataTable, useHasPermission } from '@sistent/sistent';
+import { Keys } from '@meshery/schemas/permissions';
 import LoadingScreen from '../shared/LoadingState/LoadingComponent';
 import { EVENT_TYPES } from '../../lib/event-types';
 import ConnectionStateTransitionModal from './ConnectionStateTransitionModal';
@@ -231,6 +232,8 @@ const ConnectionTable = ({
     },
     undefined,
   );
+  const canViewEnvironments = useHasPermission(Keys.WorkspaceManagementViewEnvironment);
+
   const {
     data: environmentsResponse,
     isSuccess: isEnvironmentsSuccess,
@@ -241,7 +244,7 @@ const ConnectionTable = ({
     // 10, which would hide every later environment from this select.
     { orgId: organization?.id, pagesize: 'all' },
     {
-      skip: !organization?.id,
+      skip: !organization?.id || !canViewEnvironments,
     },
   );
 

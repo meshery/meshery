@@ -2,6 +2,7 @@ import React from 'react';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { Keys } from '@meshery/schemas/permissions';
 import ConnectionTable from './ConnectionTable';
 
 const notify = vi.fn();
@@ -18,6 +19,10 @@ const saveEnvironmentMutator = vi.fn();
 const refetchConnections = vi.fn();
 const getConnectionsQuery = vi.fn();
 const getEnvironmentsQuery = vi.fn();
+const permissionOverrides = new Map<string, boolean>();
+const useHasPermissionMock = vi.fn(
+  (key?: { id?: string }) => permissionOverrides.get(key?.id ?? '') ?? true,
+);
 const updateVisibleColumns = vi.fn();
 let dataTableProps: any;
 let windowWidth = 1280;
@@ -81,7 +86,7 @@ vi.mock('@sistent/sistent', () => ({
     </button>
   ),
   Typography: ({ children }) => <span>{children}</span>,
-  useHasPermission: () => true,
+  useHasPermission: (...args: [{ id?: string }?]) => useHasPermissionMock(...args),
   Table: ({ children }) => <div>{children}</div>,
   Grid2: ({ children }) => <div>{children}</div>,
   Button: ({ children, onClick, disabled, ...props }) => (
@@ -298,6 +303,11 @@ describe('ConnectionTable', () => {
     saveEnvironmentMutator.mockReset();
     getConnectionsQuery.mockReset();
     getEnvironmentsQuery.mockReset();
+    permissionOverrides.clear();
+    useHasPermissionMock.mockReset();
+    useHasPermissionMock.mockImplementation(
+      (key?: { id?: string }) => permissionOverrides.get(key?.id ?? '') ?? true,
+    );
     updateVisibleColumns.mockReset();
     windowWidth = 1280;
 
@@ -1009,5 +1019,37 @@ describe('ConnectionTable', () => {
     );
     expect(dataTableProps.data[2].kindLogo).toBe('static/img/custom-k8s.svg');
     expect(dataTableProps.data[3].kindLogo).toBeUndefined();
+  });
+
+  it('skips useGetEnvironmentsQuery and renders the connections table when WorkspaceManagementViewEnvironment is denied', async () => {
+    permissionOverrides.set(Keys.WorkspaceManagementViewEnvironment.id, false);
+    getEnvironmentsQuery.mockReturnValue({
+      data: undefined,
+      isSuccess: false,
+      isError: false,
+      error: undefined,
+    });
+
+    render(<ConnectionTable />);
+
+    await waitFor(() => {
+      expect(dataTableProps?.data).toHaveLength(2);
+    });
+
+    expect(getEnvironmentsQuery).toHaveBeenCalledWith(
+      { orgId: 'org-1', pagesize: 'all' },
+      expect.objectContaining({ skip: true }),
+    );
+    expect(screen.getByTestId('responsive-data-table')).toBeInTheDocument();
+    expect(notify).not.toHaveBeenCalled();
+  });
+
+  it('runs useGetEnvironmentsQuery without skip when WorkspaceManagementViewEnvironment and orgId are present', () => {
+    render(<ConnectionTable />);
+
+    expect(getEnvironmentsQuery).toHaveBeenCalledWith(
+      { orgId: 'org-1', pagesize: 'all' },
+      expect.objectContaining({ skip: false }),
+    );
   });
 });
