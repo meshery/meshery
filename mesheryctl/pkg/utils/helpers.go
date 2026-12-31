@@ -22,6 +22,7 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/Masterminds/semver/v3"
 	"github.com/briandowns/spinner"
 	"github.com/eiannone/keyboard"
 	"github.com/fatih/color"
@@ -1594,6 +1595,7 @@ func SetOverrideValues(ctx *config.Context, mesheryImageVersion, callbackURL, pr
 	}
 
 	envOverrides := make(map[string]any)
+	chartQuotesEnv := chartQuotesEnvValues(mesheryImageVersion)
 
 	setToEnvMap := func(key string, value any) {
 		// Ensure the environment variable value is a string.
@@ -1625,8 +1627,10 @@ func SetOverrideValues(ctx *config.Context, mesheryImageVersion, callbackURL, pr
 		}
 
 		// we need this because even if value is a string, but contains numeric or boolean
-		// when pass to helm error described above occurs
-		if shouldQuote(strVal) {
+		// when pass to helm error described above occurs. Charts that quote env values
+		// themselves would quote it a second time, so the pod would get "true" with the
+		// quotes, which the server does not read as true.
+		if !chartQuotesEnv && shouldQuote(strVal) {
 			envOverrides[key] = fmt.Sprintf("\"%s\"", strVal)
 		} else {
 			envOverrides[key] = strVal
@@ -1677,6 +1681,25 @@ func SetOverrideValues(ctx *config.Context, mesheryImageVersion, callbackURL, pr
 	}
 
 	return valueOverrides
+}
+
+// firstChartQuotingEnv is the first Meshery chart version whose Deployment
+// renders each env value with `| quote`. Older charts write the value as is, so a
+// value such as true or 8080 has to arrive already quoted to stay a string.
+var firstChartQuotingEnv = semver.MustParse("v1.0.88")
+
+// chartQuotesEnvValues reports whether the Meshery chart installed for version
+// quotes env values itself. "latest" and an empty version install the newest chart.
+// A version that is not semver is treated the same way.
+func chartQuotesEnvValues(version string) bool {
+	if version == "" || version == "latest" {
+		return true
+	}
+	v, err := semver.NewVersion(version)
+	if err != nil {
+		return true
+	}
+	return !v.LessThan(firstChartQuotingEnv)
 }
 
 // CheckFileExists checks if the given file exists in system or not
