@@ -541,14 +541,16 @@ func TestKubernetesPingHandler_LocalProviderContextErrors(t *testing.T) {
 func TestKubernetesPingHandler_RemoteProviderPreservesStatusAndRetryAfter(t *testing.T) {
 	for _, tc := range []struct {
 		name           string
+		connID         string
 		remoteStatus   int
 		retryAfter     string
 		wantStatus     int
 		wantRetryAfter string
 	}{
-		{"rate limited forwards delay", http.StatusTooManyRequests, "9", http.StatusTooManyRequests, "9"},
-		{"service unavailable forwards status", http.StatusServiceUnavailable, "", http.StatusServiceUnavailable, ""},
-		{"not found stays 404", http.StatusNotFound, "", http.StatusNotFound, ""},
+		{"malformed connectionId returns 400", "not-a-uuid", http.StatusOK, "", http.StatusBadRequest, ""},
+		{"rate limited forwards delay", "", http.StatusTooManyRequests, "9", http.StatusTooManyRequests, "9"},
+		{"service unavailable forwards status", "", http.StatusServiceUnavailable, "", http.StatusServiceUnavailable, ""},
+		{"not found stays 404", "", http.StatusNotFound, "", http.StatusNotFound, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -572,7 +574,10 @@ func TestKubernetesPingHandler_RemoteProviderPreservesStatusAndRetryAfter(t *tes
 				},
 			}
 
-			connID := uuid.Must(uuid.NewV4()).String()
+			connID := tc.connID
+			if connID == "" {
+				connID = uuid.Must(uuid.NewV4()).String()
+			}
 			req := httptest.NewRequest(http.MethodGet, "/api/system/kubernetes/ping?connectionId="+connID, nil)
 			req = req.WithContext(context.WithValue(req.Context(), models.TokenCtxKey, "test-token"))
 			rec := httptest.NewRecorder()
