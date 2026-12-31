@@ -66,6 +66,12 @@ function createAllureResult({ name, fullName, status, start, stop, output, pkg, 
   };
 }
 
+function writeResult(fields) {
+  const result = createAllureResult(fields);
+  const outputPath = path.join(ALLURE_RESULTS_DIR, `${result.uuid}-result.json`);
+  fs.writeFileSync(outputPath, JSON.stringify(result, null, 2));
+}
+
 function convertGoTestToAllure(jsonFile) {
   ensureAllureDir();
 
@@ -74,6 +80,8 @@ function convertGoTestToAllure(jsonFile) {
 
   const extraLabels = parseExtraLabels();
   const tests = new Map();
+  const packages = new Map();
+  const buildOutput = new Map();
 
   for (const line of lines) {
     let event;
@@ -85,7 +93,50 @@ function convertGoTestToAllure(jsonFile) {
 
     const { Action: action, Package: pkg, Test: testName, Time: time, Elapsed: elapsed, Output: output } = event;
 
-    if (!testName) continue;
+    // Build diagnostics use ImportPath rather than Package. FailedBuild on
+    // a later package fail event identifies the corresponding build output.
+    if (action === "build-output" && event.ImportPath && typeof output === "string") {
+      if (!buildOutput.has(event.ImportPath)) buildOutput.set(event.ImportPath, []);
+      buildOutput.get(event.ImportPath).push(output);
+      continue;
+    }
+
+    if (!pkg) continue;
+    if (action === "start" || !packages.has(pkg)) {
+      packages.set(pkg, {
+        start: action === "start" ? Date.parse(time) : NaN,
+        output: [],
+        namedFailure: false
+      });
+    }
+    const packageRun = packages.get(pkg);
+
+    if (!testName) {
+      if (action === "output" && typeof output === "string") {
+        packageRun.output.push(output);
+      }
+      if (action !== "pass" && action !== "skip" && action !== "fail") continue;
+      packages.delete(pkg);
+
+      // A failed test already accounts for its package's failure.
+      if (action !== "fail" || packageRun.namedFailure) continue;
+
+      const timestamp = Date.parse(time);
+      const stop = Number.isFinite(timestamp) ? timestamp : Date.now();
+      const diagnostics = (buildOutput.get(event.FailedBuild) || [])
+        .concat(packageRun.output).join("").trim();
+      writeResult({
+        name: "(package failure)",
+        fullName: `${pkg}::(package failure)`,
+        status: "broken",
+        start: Number.isFinite(packageRun.start) ? packageRun.start : stop - (elapsed || 0) * 1000,
+        stop,
+        output: diagnostics || "Go test package failed without a named test failure.",
+        pkg,
+        extraLabels
+      });
+      continue;
+    }
 
     const key = `${pkg}::${testName}`;
 
@@ -108,7 +159,7 @@ function convertGoTestToAllure(jsonFile) {
         .join("")
         .trim();
 
-      const result = createAllureResult({
+      writeResult({
         name: test.name,
         fullName: `${test.pkg}::${test.name}`,
         status: goStatusToAllure(action),
@@ -119,9 +170,7 @@ function convertGoTestToAllure(jsonFile) {
         extraLabels
       });
 
-      const outputPath = path.join(ALLURE_RESULTS_DIR, `${result.uuid}-result.json`);
-      fs.writeFileSync(outputPath, JSON.stringify(result, null, 2));
-
+      if (action === "fail") packageRun.namedFailure = true;
       tests.delete(key);
     }
   }
