@@ -773,7 +773,24 @@ func (l *RemoteProvider) setProviderPropertiesAndReconcile(props ProviderPropert
 
 // GetProviderCapabilities returns all of the provider properties
 func (l *RemoteProvider) GetProviderCapabilities(w http.ResponseWriter, req *http.Request, userID string) {
-	tokenString := req.Context().Value(TokenCtxKey).(string)
+	if req == nil {
+		err := ErrGetToken(fmt.Errorf("missing request context"))
+		if l.Log != nil {
+			l.Log.Error(err)
+		}
+		httputil.WriteMeshkitError(w, err, http.StatusUnauthorized)
+		return
+	}
+	tokenString, ok := req.Context().Value(TokenCtxKey).(string)
+	tokenString = strings.TrimSpace(tokenString)
+	if !ok || tokenString == "" {
+		err := ErrGetToken(fmt.Errorf("missing or invalid authentication token in request context"))
+		if l.Log != nil {
+			l.Log.Error(err)
+		}
+		httputil.WriteMeshkitError(w, err, http.StatusUnauthorized)
+		return
+	}
 
 	providerProperties, err := l.loadCapabilities(tokenString)
 
