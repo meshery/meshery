@@ -29,6 +29,7 @@ it.each([
   ['query', 'board?tab=1', 'board%3Ftab%3D1'],
   ['percent', '100%cpu', '100%25cpu'],
   ['spaces', 'my board', 'my%20board'],
+  ['slash', 'folder/board', 'folder%2Fboard'],
 ])('encodes %s characters in Grafana board uid', async (_label, uid, encoded) => {
   let requestedUrl = '';
   vi.stubGlobal('fetch', async (input: RequestInfo | URL) => {
