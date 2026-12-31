@@ -209,3 +209,18 @@ func TestRestartPromptWithoutAnswerKeepsItsError(t *testing.T) {
 	assert.Equal(t, utils.ErrReadInputCode, meshkiterrors.GetCode(err))
 	require.True(t, listed.Load(), "the restart never checked whether Meshery is running")
 }
+
+// The set-back command is printed for the user to copy, so a context name
+// must stay one shell word.
+func TestShellQuoteKeepsContextNameOneWord(t *testing.T) {
+	for name, want := range map[string]string{
+		"staging":         "staging",
+		"kind-meshery":    "kind-meshery",
+		"staging cluster": "'staging cluster'",
+		"it's":            `'it'\''s'`,
+		"$HOME":           "'$HOME'",
+		"":                "''",
+	} {
+		assert.Equal(t, want, shellQuote(name), "context %q", name)
+	}
+}

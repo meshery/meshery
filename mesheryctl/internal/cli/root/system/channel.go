@@ -231,7 +231,7 @@ mesheryctl system channel switch [stable|stable-version|edge|edge-version]
 				// Say so, and keep why the restart did not run.
 				setBack := "mesheryctl system channel set " + channelSetArg(previous)
 				if tempContext != "" {
-					setBack += " -c " + focusedContext
+					setBack += " -c " + shellQuote(focusedContext)
 				}
 				utils.Log.Warnf("Nothing was redeployed, but the config could not be set back to %s-%s and now names the new channel. Once the config can be written, run `%s`.", previous.Channel, previous.Version, setBack)
 				return ErrWriteConfig(fmt.Errorf("%w; the channel switch stopped before the restart: %w", restoreErr, unchanged.err))
@@ -253,6 +253,15 @@ func channelSetArg(ctx config.Context) string {
 		return ctx.Channel
 	}
 	return ctx.Channel + "-" + ctx.Version
+}
+
+// shellQuote returns s as one shell word: unchanged when it has only
+// characters a shell leaves alone, otherwise in single quotes.
+func shellQuote(s string) string {
+	if s != "" && strings.Trim(s, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._-/:@=+,") == "" {
+		return s
+	}
+	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 }
 
 // restoreContext saves ctx as the context named name.
