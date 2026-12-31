@@ -165,9 +165,10 @@ describe('compareUnits', () => {
     expect(compareUnits('1e400', '10e399')).toBe(true);
   });
 
-  it('returns false for non-numeric inputs', () => {
+  it('returns false for non-numeric inputs and unknown suffixes', () => {
     expect(compareUnits('invalid', 'invalid')).toBe(false);
     expect(compareUnits('100Mi', 'invalid')).toBe(false);
+    expect(compareUnits('1foo', '1foo')).toBe(false);
   });
 });
 

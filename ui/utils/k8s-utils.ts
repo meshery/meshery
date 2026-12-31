@@ -80,6 +80,25 @@ export function getTotalReplicas(item) {
 }
 
 // compareUnits compares two units and returns true if their numeric value and unit suffix match
+const VALID_UNIT_SUFFIXES = new Set([
+  '',
+  'n',
+  'u',
+  'm',
+  'b',
+  'k',
+  'g',
+  't',
+  'p',
+  'e',
+  'ki',
+  'mi',
+  'gi',
+  'ti',
+  'pi',
+  'ei',
+]);
+
 export function compareUnits(quantity1, quantity2) {
   const parseUnit = (raw) => {
     if (typeof raw !== 'string') {
@@ -88,7 +107,7 @@ export function compareUnits(quantity1, quantity2) {
 
     const normalized = raw.replace(/\s/g, '').toLowerCase();
     const match = normalized.match(/^([+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?)(.*)$/);
-    if (!match) {
+    if (!match || !VALID_UNIT_SUFFIXES.has(match[2])) {
       return null;
     }
 
