@@ -155,17 +155,148 @@ func loadLatestRelationshipsForModel(modelsDir, modelPath, dirModelName, modelFi
 	if err != nil {
 		return nil, err
 	}
-	for _, versionDir := range dirs {
+	if len(dirs) == 0 {
+		return nil, nil
+	}
+
+	newestKinds, hasNewestComponents, err := loadVersionComponentKinds(dirs[0])
+	if err != nil {
+		return nil, err
+	}
+
+	for idx, versionDir := range dirs {
 		versionName := filepath.Base(versionDir)
 		versionRecords, err := loadRelationshipsInVersionDir(modelsDir, versionDir, dirModelName, versionName, modelFilter)
 		if err != nil {
 			return nil, err
 		}
-		if len(versionRecords) > 0 {
+		if len(versionRecords) == 0 {
+			continue
+		}
+		if idx == 0 || !hasNewestComponents {
 			return versionRecords, nil
 		}
+
+		// When falling back to an older version, exclude relationships that
+		// reference component kinds removed from the newest version so
+		// carry-forward exclusions are not undone in publish/docs output.
+		olderKinds, hasOlderComponents, err := loadVersionComponentKinds(versionDir)
+		if err != nil {
+			return nil, err
+		}
+		if !hasOlderComponents {
+			return versionRecords, nil
+		}
+		compatible := filterCompatibleHistoricalRelationships(versionRecords, dirModelName, olderKinds, newestKinds)
+		return compatible, nil
 	}
 	return nil, nil
+}
+
+func loadVersionComponentKinds(versionDir string) (map[string]struct{}, bool, error) {
+	kinds := make(map[string]struct{})
+	foundDir := false
+	err := filepath.WalkDir(versionDir, func(path string, d fs.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		if d.IsDir() {
+			if d.Name() == "components" {
+				foundDir = true
+			}
+			return nil
+		}
+		if filepath.Base(filepath.Dir(path)) != "components" || !strings.EqualFold(filepath.Ext(d.Name()), ".json") {
+			return nil
+		}
+		data, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		var comp struct {
+			Component struct {
+				Kind string `json:"kind"`
+			} `json:"component"`
+		}
+		if err := json.Unmarshal(data, &comp); err != nil {
+			return err
+		}
+		kind := strings.TrimSpace(comp.Component.Kind)
+		if kind == "" {
+			kind = strings.TrimSuffix(d.Name(), filepath.Ext(d.Name()))
+		}
+		if kind != "" {
+			kinds[kind] = struct{}{}
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, false, err
+	}
+	return kinds, foundDir, nil
+}
+
+func filterCompatibleHistoricalRelationships(records []CommittedRelationship, modelName string, olderKinds, newestKinds map[string]struct{}) []CommittedRelationship {
+	compatible := make([]CommittedRelationship, 0, len(records))
+	for _, rec := range records {
+		if !referencesRemovedModelKind(rec, modelName, olderKinds, newestKinds) {
+			compatible = append(compatible, rec)
+		}
+	}
+	return compatible
+}
+
+func referencesRemovedModelKind(rec CommittedRelationship, modelName string, olderKinds, newestKinds map[string]struct{}) bool {
+	if rec.Selector == "" {
+		return false
+	}
+	var selectorSet []struct {
+		Allow *struct {
+			From []selectorKindRef `json:"from"`
+			To   []selectorKindRef `json:"to"`
+		} `json:"allow"`
+		Deny *struct {
+			From []selectorKindRef `json:"from"`
+			To   []selectorKindRef `json:"to"`
+		} `json:"deny"`
+	}
+	if err := json.Unmarshal([]byte(rec.Selector), &selectorSet); err != nil {
+		return false
+	}
+	checkItems := func(items []selectorKindRef) bool {
+		for _, item := range items {
+			kind := strings.TrimSpace(item.Kind)
+			if kind == "" || kind == "*" {
+				continue
+			}
+			refModel := strings.TrimSpace(item.Model.Name)
+			if refModel != "" && !strings.EqualFold(refModel, modelName) {
+				continue
+			}
+			if _, existedBefore := olderKinds[kind]; existedBefore {
+				if _, existsNow := newestKinds[kind]; !existsNow {
+					return true
+				}
+			}
+		}
+		return false
+	}
+	for _, sel := range selectorSet {
+		if sel.Allow != nil && (checkItems(sel.Allow.From) || checkItems(sel.Allow.To)) {
+			return true
+		}
+		if sel.Deny != nil && (checkItems(sel.Deny.From) || checkItems(sel.Deny.To)) {
+			return true
+		}
+	}
+	return false
+}
+
+type selectorKindRef struct {
+	Kind  string `json:"kind"`
+	Model struct {
+		Name string `json:"name"`
+	} `json:"model"`
 }
 
 func loadRelationshipsInVersionDir(modelsDir, versionDir, fallbackModel, fallbackVersion, modelFilter string) ([]CommittedRelationship, error) {

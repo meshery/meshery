@@ -133,3 +133,27 @@ func TestLoadLatestCommittedRelationships_FallsBackToNewestVersionWithRelationsh
 	assert.Equal(t, "v1.1.0", records[0].Version)
 	assert.Equal(t, "v1.1.0 rel", records[0].Description)
 }
+
+func TestLoadLatestCommittedRelationships_ExcludesRemovedKindsOnFallback(t *testing.T) {
+	modelsDir := t.TempDir()
+
+	// v1.0.0 has KeptKind and RemovedKind, plus two relationships (one referencing RemovedKind, one referencing KeptKind).
+	writeRelFile(t, filepath.Join(modelsDir, "sample-model", "v1.0.0", "v1.0.0", "components", "KeptKind.json"), `{"component":{"kind":"KeptKind"}}`)
+	writeRelFile(t, filepath.Join(modelsDir, "sample-model", "v1.0.0", "v1.0.0", "components", "RemovedKind.json"), `{"component":{"kind":"RemovedKind"}}`)
+	writeRelFile(t,
+		filepath.Join(modelsDir, "sample-model", "v1.0.0", "v1.0.0", "relationships", "removed.json"),
+		`{"kind":"edge","type":"binding","subType":"mount","status":"approved","model":{"name":"sample-model","model":{"version":"v1.0.0"}},"selectors":[{"allow":{"from":[{"kind":"RemovedKind","model":{"name":"sample-model"}}],"to":[{"kind":"KeptKind","model":{"name":"sample-model"}}]}}]}`,
+	)
+	writeRelFile(t,
+		filepath.Join(modelsDir, "sample-model", "v1.0.0", "v1.0.0", "relationships", "kept.json"),
+		`{"kind":"edge","type":"binding","subType":"mount","status":"approved","model":{"name":"sample-model","model":{"version":"v1.0.0"}},"selectors":[{"allow":{"from":[{"kind":"KeptKind","model":{"name":"sample-model"}}],"to":[{"kind":"KeptKind","model":{"name":"sample-model"}}]}}]}`,
+	)
+
+	// v2.0.0 keeps KeptKind, removes RemovedKind, and has no relationships directory.
+	writeRelFile(t, filepath.Join(modelsDir, "sample-model", "v2.0.0", "v1.0.0", "components", "KeptKind.json"), `{"component":{"kind":"KeptKind"}}`)
+
+	records, err := LoadLatestCommittedRelationships(modelsDir, "")
+	require.NoError(t, err)
+	require.Len(t, records, 1)
+	assert.Equal(t, "kept.json", records[0].Filename)
+}
