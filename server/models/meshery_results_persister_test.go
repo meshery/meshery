@@ -2,6 +2,7 @@ package models
 
 import (
 	"encoding/json"
+	"fmt"
 	"testing"
 	"time"
 
@@ -457,6 +458,60 @@ func TestDefaultLocalProviderFetchResultsForwardsSearchAndOrder(t *testing.T) {
 	require.Equal(t, "Gamma", allPage.Results[0].Name)
 	require.Equal(t, "Beta", allPage.Results[1].Name)
 	require.Equal(t, "Alpha", allPage.Results[2].Name)
+}
+
+func TestGetResultsSearchExceedingSQLiteVariableLimit(t *testing.T) {
+	const totalRows = 32767
+
+	persister := newMesheryResultsPersisterForTest(t)
+	profileA := core.Uuid(uuid.Must(uuid.NewV4()))
+	base := time.Date(2026, time.December, 1, 10, 0, 0, 0, time.UTC)
+
+	rows := make([]localMesheryResultDBRepresentation, totalRows)
+	for i := range rows {
+		ts := base.Add(time.Duration(i) * time.Second)
+		rows[i] = localMesheryResultDBRepresentation{
+			ID:                 core.Uuid(uuid.Must(uuid.NewV4())),
+			Name:               fmt.Sprintf("load-%05d", i),
+			Mesh:               "Istio",
+			PerformanceProfile: &profileA,
+			Result:             []byte(`{}`),
+			TestStartTime:      &ts,
+		}
+	}
+	require.NoError(t, persister.DB.Table("meshery_results").CreateInBatches(&rows, 100).Error)
+
+	for _, tc := range []struct {
+		name  string
+		fetch func() ([]byte, error)
+	}{
+		{
+			name: "GetResults",
+			fetch: func() ([]byte, error) {
+				return persister.GetResults(0, totalRows, "load-", "name asc", profileA.String(), nil)
+			},
+		},
+		{
+			name: "GetAllResults",
+			fetch: func() ([]byte, error) {
+				return persister.GetAllResults(0, totalRows, "load-", "name asc", nil)
+			},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			raw, err := tc.fetch()
+			require.NoError(t, err)
+
+			var page MesheryResultPage
+			require.NoError(t, json.Unmarshal(raw, &page))
+			require.Equal(t, totalRows, page.TotalCount)
+			require.Len(t, page.Results, totalRows)
+			require.Equal(t, "load-00000", page.Results[0].Name)
+			require.Equal(t, "load-00899", page.Results[899].Name)
+			require.Equal(t, "load-00900", page.Results[900].Name)
+			require.Equal(t, fmt.Sprintf("load-%05d", totalRows-1), page.Results[totalRows-1].Name)
+		})
+	}
 }
 
 func ptrTime(t time.Time) *time.Time {

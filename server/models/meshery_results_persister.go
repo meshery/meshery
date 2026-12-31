@@ -12,7 +12,10 @@ import (
 	"gorm.io/gorm"
 )
 
-const defaultOrderTestStartTimeDesc = "julianday(test_start_time) desc"
+const (
+	defaultOrderTestStartTimeDesc = "julianday(test_start_time) desc"
+	mesheryResultsLookupBatchSize = 900
+)
 
 type MesheryResultsPersister struct {
 	DB *database.Handler
@@ -154,15 +157,19 @@ func (mrp *MesheryResultsPersister) fetchSearchedResults(orderedQuery *gorm.DB, 
 		return nil, count, nil
 	}
 
-	var fetched []*localMesheryResultDBRepresentation
-	err := mrp.DB.Table("meshery_results").Where("id IN ?", pageIDs).Find(&fetched).Error
-	if err != nil {
-		return nil, count, err
-	}
-
-	byID := make(map[core.Uuid]*localMesheryResultDBRepresentation, len(fetched))
-	for _, row := range fetched {
-		byID[row.ID] = row
+	byID := make(map[core.Uuid]*localMesheryResultDBRepresentation, len(pageIDs))
+	for start := 0; start < len(pageIDs); start += mesheryResultsLookupBatchSize {
+		end := start + mesheryResultsLookupBatchSize
+		if end > len(pageIDs) {
+			end = len(pageIDs)
+		}
+		var batch []*localMesheryResultDBRepresentation
+		if err := mrp.DB.Table("meshery_results").Where("id IN ?", pageIDs[start:end]).Find(&batch).Error; err != nil {
+			return nil, count, err
+		}
+		for _, row := range batch {
+			byID[row.ID] = row
+		}
 	}
 	ordered := make([]*localMesheryResultDBRepresentation, 0, len(pageIDs))
 	for _, id := range pageIDs {
