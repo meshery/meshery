@@ -176,7 +176,7 @@ Both `set` and `switch` require exactly one release channel argument.
 | `mesheryctl system provider list` | Lists the providers Meshery Server offers and the current one. |
 | `mesheryctl system provider view` | Shows the provider of the current context. Add `-a` (`--all`) for every context. |
 | `mesheryctl system provider set <provider>` | Enforces a provider for the current context. Add `-f` (`--force`) to skip the check that the provider exists. |
-| `mesheryctl system provider switch <provider>` | Enforces a provider and redeploys Meshery. |
+| `mesheryctl system provider switch <provider>` | Enforces a provider and redeploys Meshery. The provider is saved when the restart begins to start Meshery, even if the deployment then fails, so declining the restart prompt keeps the current provider. |
 | `mesheryctl system provider reset` | Clears the enforced provider so that Meshery UI asks you to choose one on its next start. |
 
 Both `set` and `switch` require exactly one nonblank provider name and trim surrounding whitespace.

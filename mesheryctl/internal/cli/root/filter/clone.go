@@ -43,6 +43,7 @@ var cloneCmd = &cobra.Command{
 The filter can be given by name or ID, or by a unique prefix of either, as with
 'mesheryctl filter delete'. The copy is named after --name, or
 "[filter-name] (Copy)" by default, as in the UI.
+Surrounding whitespace is trimmed from the name or ID; blank or whitespace-only values are rejected.
 Find more information at: https://docs.meshery.io/reference/mesheryctl/filter/clone`,
 	Example: `
 // Clone a filter by name; the copy is named "[filter-name] (Copy)"
@@ -57,6 +58,9 @@ mesheryctl filter clone [filter-id] --name [new-name]
 		case 0:
 			return utils.ErrInvalidArgument(fmt.Errorf("%s\n\n%s", errFilterNameOrIDNotProvided, usage))
 		case 1:
+			if strings.TrimSpace(args[0]) == "" {
+				return utils.ErrInvalidArgument(fmt.Errorf("%s\n\n%s", errFilterNameOrIDNotProvided, usage))
+			}
 			if cmd.Flags().Changed("name") && strings.TrimSpace(filterCloneFlags.Name) == "" {
 				return utils.ErrInvalidArgument(fmt.Errorf("--name cannot be empty\n\n%s", usage))
 			}
@@ -73,8 +77,9 @@ mesheryctl filter clone [filter-id] --name [new-name]
 			return err
 		}
 		baseURL := mctlCfg.GetBaseMesheryURL()
+		filterArg := strings.TrimSpace(args[0])
 
-		filterID, isValidID, err := utils.ValidId(baseURL, args[0], "filter")
+		filterID, isValidID, err := utils.ValidId(baseURL, filterArg, "filter")
 		if err != nil {
 			return utils.ErrInvalidNameOrID(err)
 		}
@@ -82,18 +87,18 @@ mesheryctl filter clone [filter-id] --name [new-name]
 		var sourceName string
 		if !isValidID {
 			var isValidName bool
-			sourceName, filterID, isValidName, err = utils.ValidName(baseURL, args[0], "filter")
+			sourceName, filterID, isValidName, err = utils.ValidName(baseURL, filterArg, "filter")
 			if err != nil {
 				return utils.ErrInvalidNameOrID(err)
 			}
 			if !isValidName {
-				return ErrFilterNotFound(args[0], subCmdUsed)
+				return ErrFilterNotFound(filterArg, subCmdUsed)
 			}
 		} else if !cmd.Flags().Changed("name") {
 			// The default name is built from the source filter's name.
 			source, err := api.Fetch[models.MesheryFilter]("api/filter/" + filterID)
 			if err != nil {
-				return ErrCloneFilter(err, args[0], subCmdUsed)
+				return ErrCloneFilter(err, filterArg, subCmdUsed)
 			}
 			sourceName = source.Name
 		}
@@ -113,7 +118,7 @@ mesheryctl filter clone [filter-id] --name [new-name]
 
 		resp, err := api.Add("api/filter/clone/"+filterID, bytes.NewReader(body), map[string]string{"Content-Type": "application/json"})
 		if err != nil {
-			return ErrCloneFilter(err, args[0], subCmdUsed)
+			return ErrCloneFilter(err, filterArg, subCmdUsed)
 		}
 		defer func() { _ = resp.Body.Close() }()
 		data, err := io.ReadAll(resp.Body)
@@ -122,14 +127,14 @@ mesheryctl filter clone [filter-id] --name [new-name]
 		}
 
 		if clone, ok := clonedFilter(data); ok {
-			utils.Log.Infof("Filter %s cloned as %q (ID %s)", args[0], clone.Name, clone.ID.String())
+			utils.Log.Infof("Filter %s cloned as %q (ID %s)", filterArg, clone.Name, clone.ID.String())
 			return nil
 		}
 		// api.Add already returned an error for any status other than 200, 201
 		// or 204, so the copy was saved even though this body names no filter
 		// (Meshery Server passes a remote provider's answer through as is).
 		// Report the name that was sent, as there is no ID to show.
-		utils.Log.Infof("Filter %s cloned as %q", args[0], cloneName)
+		utils.Log.Infof("Filter %s cloned as %q", filterArg, cloneName)
 		return nil
 	},
 }

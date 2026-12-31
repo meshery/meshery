@@ -68,9 +68,17 @@ mesheryctl design view my-app -o json > my-app.json
 
 The `patternFile` field in `my-app.json` holds the design as a YAML string.
 
-`mesheryctl` checks ID prefixes before names. If the name matches an ID prefix
-or several designs share the name, run `mesheryctl design list` and use the
-full design ID in place of `my-app` to avoid ambiguity or a selection prompt.
+[`mesheryctl design view`]({{< ref "reference/mesheryctl/design/view.md" >}})
+checks ID prefixes before names. You can use the eight-character prefix from
+the import if it uniquely identifies the design. If the name is a UUID,
+matches an ID prefix, or belongs to several designs, run `mesheryctl design list`
+to find the full design ID.
+
+To skip the list lookup, replace `my-app` with the full UUID or `--id <uuid>`.
+Both forms accept UUIDs with or without hyphens and reject an all-zero UUID
+before sending a request. A full UUID always selects by ID. If the server
+returns 404, the command reports the error without searching by name.
+You cannot combine `--id` with a positional argument or `--all`.
 
 The counts go to standard error, so they stay in the terminal and out of the
 JSON file. For a single Deployment with no relationships, the terminal shows:
@@ -115,7 +123,9 @@ as well. Deleting shop will take the worker down with it.
 the design again?**
 
 No. Did the import end with a warning that some disabled resources
-may be missing? Open the notification to see why. You can also look
+may be missing? Open the notification to see why. `mesheryctl design
+import`, `design apply -f` and `design deploy -f` print the same
+warning. You can also look
 for `metadata.helmDiscoveryIncomplete` in the design.
 Did you get `true` there? See how far you get with `helm template`
 and the same settings in the values file. Say you can turn on

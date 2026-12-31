@@ -2,6 +2,7 @@ package security
 
 import (
 	"fmt"
+	"net/netip"
 	"slices"
 	"sort"
 
@@ -157,13 +158,29 @@ func policyRestrictsIngress(spec map[string]interface{}) bool {
 		return true
 	}
 	for _, item := range rules {
+		from := asSlice(asMap(item)["from"])
 		// In Kubernetes, an ingress rule with empty or omitted from allows every source
-		// on the listed ports (or all ports when ports is empty).
-		if len(asSlice(asMap(item)["from"])) == 0 {
+		// on the listed ports (or all ports when ports is empty). An ipBlock covering
+		// 0.0.0.0/0 or ::/0 allows every address, so it is also an allow-all source.
+		if len(from) == 0 {
 			return false
+		}
+		for _, peer := range from {
+			if peerAllowsAllSources(peer) {
+				return false
+			}
 		}
 	}
 	return true
+}
+
+func peerAllowsAllSources(peer interface{}) bool {
+	ipBlock := asMap(asMap(peer)["ipBlock"])
+	if len(ipBlock) == 0 || len(asSlice(ipBlock["except"])) > 0 {
+		return false
+	}
+	prefix, err := netip.ParsePrefix(asString(ipBlock["cidr"]))
+	return err == nil && prefix.Bits() == 0
 }
 
 func selectorMatchesLabels(raw interface{}, labels map[string]string) bool {

@@ -1,7 +1,6 @@
 package relationships
 
 import (
-	"encoding/csv"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -149,7 +148,7 @@ func generateRelationshipsFromCSV(filePath string) ([]CustomValueRange, error) {
 		_ = f.Close()
 	}()
 
-	reader := csv.NewReader(f)
+	reader := utils.NewCSVReader(f)
 	reader.FieldsPerRecord = -1
 	records, err := reader.ReadAll()
 	if err != nil {
@@ -190,7 +189,19 @@ func parseCustomValueRanges(records [][]string) []CustomValueRange {
 			}
 			return ""
 		}
+		// A row must reach every identity column that the header maps. The
+		// Sheets API drops trailing empty cells, so later columns may be missing,
+		// but a row that ends before kind, type or subType is incomplete.
+		minCols := 0
+		for _, key := range []string{"model", "version", "kind", "type", "subtype"} {
+			if idx, ok := colIndex[key]; ok && idx+1 > minCols {
+				minCols = idx + 1
+			}
+		}
 		for _, row := range records[headerIdx+1:] {
+			if len(row) < minCols {
+				continue
+			}
 			model := getCell(row, "model")
 			if strings.TrimSpace(model) == "" {
 				continue
@@ -307,13 +318,16 @@ func interfaceRowToStrings(rawRow []interface{}) []string {
 func processSheetData(resp *sheets.ValueRange, jsonFilePath string) error {
 	rows := make([][]string, len(resp.Values))
 	for i, rawRow := range resp.Values {
-		strRow := interfaceRowToStrings(rawRow)
+		rows[i] = interfaceRowToStrings(rawRow)
+	}
+	if headerIdx, _ := detectRelationshipGeneratorHeader(rows); headerIdx < 0 {
 		// The Sheets API leaves out trailing empty cells, so a row with an empty
 		// VisualizationExample arrives one cell short in positional mode.
-		if i >= 2 && len(strRow) == minRelationshipCSVColumns-1 {
-			strRow = append(strRow, "")
+		for i := 2; i < len(rows); i++ {
+			if len(rows[i]) == minRelationshipCSVColumns-1 {
+				rows[i] = append(rows[i], "")
+			}
 		}
-		rows[i] = strRow
 	}
 
 	customResp := parseCustomValueRanges(rows)
