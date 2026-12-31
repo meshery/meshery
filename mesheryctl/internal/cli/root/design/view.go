@@ -54,10 +54,6 @@ type designViewFlags struct {
 
 var designViewFlagsProvided designViewFlags
 
-func isFullDesignID(id string) bool {
-	return len(id) == 36 && utils.IsUUID(id)
-}
-
 var linkDocPatternView = map[string]string{
 	"link":    "![pattern-view-usage](../../../images/patternView.png)",
 	"caption": "Usage of mesheryctl design view",
@@ -78,7 +74,8 @@ var viewCmd = &cobra.Command{
 			if len(args) != 0 || designViewFlagsProvided.All {
 				return utils.ErrInvalidArgument(errors.New("--id cannot be combined with a positional argument or --all"))
 			}
-			if !isFullDesignID(designViewFlagsProvided.ID) || designViewFlagsProvided.ID == uuid.Nil.String() {
+			id, err := uuid.FromString(designViewFlagsProvided.ID)
+			if err != nil || id == uuid.Nil {
 				return utils.ErrInvalidUUID(errors.New("--id requires a full, non-zero design UUID"))
 			}
 			return nil
@@ -92,8 +89,10 @@ var viewCmd = &cobra.Command{
 		if (len(args) == 0 || strings.TrimSpace(args[0]) == "") && !designViewFlagsProvided.All {
 			return ErrDesignNameOrIDNotSpecified()
 		}
-		if len(args) > 0 && args[0] == uuid.Nil.String() {
-			return utils.ErrInvalidUUID(errors.New("design UUID cannot be all zeros"))
+		if len(args) > 0 {
+			if id, err := uuid.FromString(args[0]); err == nil && id == uuid.Nil {
+				return utils.ErrInvalidUUID(errors.New("design UUID cannot be all zeros"))
+			}
 		}
 		return nil
 	},
@@ -125,8 +124,11 @@ mesheryctl design view --id 3817ec9a-1d83-4f6f-9154-0fd4408ba9f0
 			design = args[0]
 		}
 		// Only names and prefixes need a list request to resolve the design.
-		isID := isFullDesignID(design)
-		if len(args) > 0 && !isID {
+		id, parseErr := uuid.FromString(design)
+		isID := parseErr == nil
+		if isID {
+			design = id.String()
+		} else if len(args) > 0 {
 			design, isID, err = utils.ValidId(mctlCfg.GetBaseMesheryURL(), design, "pattern")
 			if err != nil {
 				return utils.ErrInvalidNameOrID(err)

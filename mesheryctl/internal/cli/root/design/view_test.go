@@ -249,6 +249,7 @@ func TestDesignViewRejectsUnsupportedFormatBeforeAnyRequest(t *testing.T) {
 
 func TestDesignViewDirectID(t *testing.T) {
 	const id = "3817ec9a-1d83-4f6f-9154-0fd4408ba9f0"
+	const compactID = "3817ec9a1d834f6f91540fd4408ba9f0"
 	endpoint := utils.NewTestHelper(t).BaseURL + "/api/pattern/" + id
 	for _, tt := range []struct {
 		name   string
@@ -257,6 +258,8 @@ func TestDesignViewDirectID(t *testing.T) {
 	}{
 		{"explicit", []string{"view", "--id", id}, http.StatusOK},
 		{"positional", []string{"view", id}, http.StatusOK},
+		{"explicit compact", []string{"view", "--id", compactID}, http.StatusOK},
+		{"positional compact", []string{"view", compactID}, http.StatusOK},
 		{"missing", []string{"view", id}, http.StatusNotFound},
 		{"forbidden", []string{"view", "--id", id}, http.StatusForbidden},
 	} {
@@ -298,6 +301,8 @@ func TestDesignViewDirectIDRejectsInvalidInput(t *testing.T) {
 		{[]string{"--id="}, utils.ErrInvalidUUIDCode},
 		{[]string{"--id", zeroID}, utils.ErrInvalidUUIDCode},
 		{[]string{zeroID}, utils.ErrInvalidUUIDCode},
+		{[]string{"--id", strings.Repeat("0", 32)}, utils.ErrInvalidUUIDCode},
+		{[]string{strings.Repeat("0", 32)}, utils.ErrInvalidUUIDCode},
 		{[]string{"--id", "3817ec9a"}, utils.ErrInvalidUUIDCode},
 		{[]string{"--id", strings.Repeat("x", 36)}, utils.ErrInvalidUUIDCode},
 		{[]string{"--id", id, "--all"}, utils.ErrInvalidArgumentCode},
