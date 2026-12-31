@@ -13,7 +13,9 @@ A Meshery Design is the primary unit of configuration management in Meshery. It 
 
 See [Meshery Designs]({{< ref "concepts/logical/designs.md" >}}) for a full description of design capabilities.
 
-Start with [Meshery installed]({{< ref "installation/_index.md" >}}) and running. Use Kanvas Designer for a visual canvas, or use the built-in Design Configurator to fill in component forms and edit YAML.
+To follow the Kanvas examples without installing Meshery, sign in to the [Meshery Playground]({{< ref "installation/playground.md" >}}). If you prefer to run your own instance, [install Meshery]({{< ref "installation/_index.md" >}}) and start it before continuing.
+
+Use Kanvas Designer for a visual canvas, or use the built-in Design Configurator to fill in component forms and edit YAML.
 
 ## Create an annotation-only diagram in Kanvas
 
