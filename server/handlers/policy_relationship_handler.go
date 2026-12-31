@@ -11,6 +11,7 @@ import (
 	"io"
 	"net/http"
 	"runtime/debug"
+	"slices"
 	"strings"
 	"time"
 
@@ -220,6 +221,11 @@ func mergeTraceUnique(dst, src *pattern.Trace) {
 		if !relSeen[r.ID] {
 			relSeen[r.ID] = true
 			dst.RelationshipsUpdated = append(dst.RelationshipsUpdated, r)
+		}
+	}
+	for _, action := range src.PolicyActions {
+		if !slices.Contains(dst.PolicyActions, action) {
+			dst.PolicyActions = append(dst.PolicyActions, action)
 		}
 	}
 }
@@ -461,6 +467,11 @@ func (h *Handler) EvaluateDesign(
 	lastEvaluationResponse.Design = relationshipPolicyEvalPayload.Design
 	options := relationshipPolicyEvalPayload.Options
 	returnDiffOnly := options != nil && options.ReturnDiffOnly != nil && *options.ReturnDiffOnly
+	enableTrace := options != nil && options.EnableTrace != nil && *options.EnableTrace
+	var evaluateOptions []gopolicies.EvaluateOption
+	if enableTrace {
+		evaluateOptions = append(evaluateOptions, gopolicies.WithRemovalReasons())
+	}
 	var inputRelationships []relationshipSnapshot
 	if returnDiffOnly {
 		var err error
@@ -493,7 +504,7 @@ func (h *Handler) EvaluateDesign(
 
 		graphBefore, graphBeforeErr := designGraphJSON(lastEvaluationResponse.Design)
 
-		evaluationResponse, err := h.GoEngine.EvaluateDesign(ctx, lastEvaluationResponse.Design, convertedRels)
+		evaluationResponse, err := h.GoEngine.EvaluateDesign(ctx, lastEvaluationResponse.Design, convertedRels, evaluateOptions...)
 		if err != nil {
 			if h.log != nil {
 				h.log.Debug(err)
@@ -543,6 +554,16 @@ func (h *Handler) EvaluateDesign(
 			break
 		}
 
+	}
+
+	// Explain missing relationships once, against the settled design. A pair
+	// that fails in one pass can match in the next, after a patch.
+	if enableTrace {
+		unmatched, err := h.GoEngine.ExplainUnmatched(ctx, &lastEvaluationResponse.Design, convertedRels)
+		if err != nil {
+			return pattern.EvaluationResponse{}, err
+		}
+		lastEvaluationResponse.Trace.PolicyActions = append(lastEvaluationResponse.Trace.PolicyActions, unmatched...)
 	}
 
 	currentTime := time.Now()
