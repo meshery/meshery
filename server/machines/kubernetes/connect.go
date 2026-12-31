@@ -3,6 +3,7 @@ package kubernetes
 import (
 	"context"
 	"fmt"
+	"net/http"
 	"reflect"
 
 	"github.com/gofrs/uuid"
@@ -11,6 +12,7 @@ import (
 	"github.com/meshery/meshery/server/models/connections"
 	"github.com/meshery/meshkit/models/events"
 	mesherykube "github.com/meshery/meshkit/utils/kubernetes"
+	"github.com/meshery/schemas/models/core"
 	controllersconfig "github.com/meshery/schemas/models/v1alpha1/controllers_config"
 	"github.com/spf13/viper"
 )
@@ -60,7 +62,6 @@ func (ca *ConnectAction) Execute(ctx context.Context, machineCtx interface{}, da
 		eventBuilder.WithMetadata(map[string]interface{}{"error": err})
 		return machines.NoOp, eventBuilder.Build(), err
 	}
-
 	if provider == nil {
 		errProvider := ErrConnectAction(fmt.Errorf("failed to retrieve provider from context"))
 		eventBuilder.WithMetadata(map[string]interface{}{"error": errProvider})
@@ -104,6 +105,12 @@ func (ca *ConnectAction) Execute(ctx context.Context, machineCtx interface{}, da
 		}
 		return machines.Halt, nil, nil
 	}
+
+	return startConnectSetup(ctx, machinectx, provider, token, connectionID, connection, userUUID, systemID, true)
+}
+
+func startConnectSetup(ctx context.Context, machinectx *MachineCtx, provider models.Provider, token string, connectionID core.Uuid, connection *connections.Connection, userUUID, systemID core.Uuid, clearDisconnected bool) (machines.EventType, *events.Event, error) {
+	eventBuilder := events.NewEvent().ActedUpon(userUUID).WithCategory("connection").WithAction("update").FromSystem(systemID).FromOwner(userUUID).WithDescription("Failed to interact with the connection.").WithSeverity(events.Error)
 	// Resolve the layered controllers configuration for this connection:
 	// per-connection override -> server-wide defaults (Settings) -> built-in
 	// defaults. The merged document is stashed on the controllers helper so
@@ -157,7 +164,16 @@ func (ca *ConnectAction) Execute(ctx context.Context, machineCtx interface{}, da
 		}
 	}
 	machinectx.setupLock.Lock()
-	if machines.IsBackgroundDiscovery(ctx) && machinectx.disconnected && connection.Status != connections.NOTFOUND {
+	if !clearDisconnected {
+		if machinectx.disconnected {
+			machinectx.setupLock.Unlock()
+			machinectx.lifecycleLock.Unlock()
+			return machines.NoOp, nil, nil
+		}
+		if machinectx.probeSetupStatus != "" {
+			preConnectStatus = machinectx.probeSetupStatus
+		}
+	} else if machines.IsBackgroundDiscovery(ctx) && machinectx.disconnected && connection.Status != connections.NOTFOUND {
 		machinectx.setupLock.Unlock()
 		machinectx.lifecycleLock.Unlock()
 		if machinectx.log != nil {
@@ -166,7 +182,16 @@ func (ca *ConnectAction) Execute(ctx context.Context, machineCtx interface{}, da
 		return machines.Halt, nil, nil
 	}
 	prevLifecycleEpoch := machinectx.lifecycleEpoch
-	machinectx.setDisconnectedLocked(false)
+	if clearDisconnected {
+		machinectx.explicitConnectGen++
+		machinectx.probeCommitGen.Add(1)
+		machinectx.setDisconnectedLocked(false)
+	} else if machinectx.lifecycleCtx == nil || machinectx.lifecycleCtx.Err() != nil {
+		machinectx.lifecycleEpoch++
+		machinectx.sessionEpoch++
+		machinectx.probeCommitGen.Add(1)
+		machinectx.resetLifecycleLocked()
+	}
 	lifecycleBumped := prevLifecycleEpoch != machinectx.lifecycleEpoch
 	needsReconnectEpoch := lifecycleBumped || preConnectStatus != connections.CONNECTED
 	if !lifecycleBumped && needsReconnectEpoch && !machinectx.setupBumpedEpoch {
@@ -185,6 +210,7 @@ func (ca *ConnectAction) Execute(ctx context.Context, machineCtx interface{}, da
 		}
 		return machines.NoOp, nil, nil
 	}
+	machinectx.probeSetupStatus = ""
 	machinectx.setupInProgress = true
 	machinectx.setupLock.Unlock()
 	machinectx.lifecycleLock.Unlock()
@@ -229,6 +255,7 @@ func (ca *ConnectAction) Execute(ctx context.Context, machineCtx interface{}, da
 				lifecycleCtx = machinectx.lifecycleContextLocked()
 				sessionEpoch = machinectx.sessionEpoch
 				machinectx.setupBumpedEpoch = false
+				machinectx.probeSetupStatus = ""
 				ctrlsHelper := machinectx.MesheryCtrlsHelper
 				operatorTracker := machinectx.OperatorTracker
 				machinectx.setupLock.Unlock()
@@ -294,16 +321,24 @@ func (ca *ConnectAction) Execute(ctx context.Context, machineCtx interface{}, da
 			// new retry was queued while GetConnectionByID was in flight.
 			var latestConn *connections.Connection
 			for {
-				var errConn error
-				latestConn, _, errConn = provider.GetConnectionByID(token, connectionID)
+				var (
+					statusCode int
+					errConn    error
+				)
+				latestConn, statusCode, errConn = provider.GetConnectionByID(token, connectionID)
 				if errConn == nil && isConnectionMeantToBeConnected(latestConn) {
 					break
 				}
+				confirmedStop := (errConn == nil && !isConnectionMeantToBeConnected(latestConn)) || statusCode == http.StatusNotFound
 				machinectx.setupLock.Lock()
 				if !machinectx.disconnected && machinectx.retryPending {
 					machinectx.retryPending = false
 					machinectx.setupLock.Unlock()
 					continue
+				}
+				if !confirmedStop && !machinectx.disconnected {
+					machinectx.setupLock.Unlock()
+					break
 				}
 				machinectx.retryPending = false
 				machinectx.setupInProgress = false

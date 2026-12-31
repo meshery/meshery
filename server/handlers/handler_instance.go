@@ -39,6 +39,7 @@ type Handler struct {
 	ConnectionToStateMachineInstanceTracker *machines.ConnectionToStateMachineInstanceTracker
 	MeshsyncDefaultDeploymentMode           connections.MeshsyncDeploymentMode
 	applyControllersConfigToCluster         func(context.Context, logger.Handler, *mesherykube.Client, *controllersconfig.MesheryControllersConfig) (*models.ControllersConfigApplyResult, error)
+	onBackgroundProbeDone                   func()
 	// notFoundProbeThrottle gates background Discovery probes of NOTFOUND
 	// Kubernetes connections; see notFoundProbeThrottle in middlewares.go.
 	notFoundProbeThrottle  *notFoundProbeThrottle
