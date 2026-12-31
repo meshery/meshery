@@ -244,13 +244,9 @@ func GetCurrentAuthToken() (string, error) {
 
 // AddAuthDetails Adds authentication cookies to the request
 func AddAuthDetails(req *http.Request, filepath string) error {
-	file, err := os.ReadFile(filepath)
+	file, err := readTokenFile(filepath)
 	if err != nil {
-		if os.IsNotExist(err) {
-			return ErrUnauthenticated()
-		}
-		err = errors.Wrap(err, "could not read token: ")
-		return ErrFileRead(err)
+		return err
 	}
 
 	var tokenObj map[string]string
@@ -320,15 +316,26 @@ func UpdateAuthDetails(filepath string) error {
 	return WriteTokenFile(filepath, data)
 }
 
-// ReadToken returns a map of the token passed in
-func ReadToken(filepath string) (map[string]string, error) {
+// readTokenFile reads the auth token file. A missing file means the user is
+// not logged in, so it maps to ErrUnauthenticated; any other read failure
+// maps to ErrFileRead.
+func readTokenFile(filepath string) ([]byte, error) {
 	file, err := os.ReadFile(filepath)
 	if err != nil {
-		if errors.Is(err, os.ErrNotExist) {
+		if os.IsNotExist(err) {
 			return nil, ErrUnauthenticated()
 		}
 		err = errors.Wrap(err, "could not read token: ")
 		return nil, ErrFileRead(err)
+	}
+	return file, nil
+}
+
+// ReadToken returns a map of the token passed in
+func ReadToken(filepath string) (map[string]string, error) {
+	file, err := readTokenFile(filepath)
+	if err != nil {
+		return nil, err
 	}
 	if len(bytes.TrimSpace(file)) == 0 {
 		tokenObj, ok := emptyLocalTokenObject()
