@@ -1052,4 +1052,37 @@ describe('ConnectionTable', () => {
       expect.objectContaining({ skip: false }),
     );
   });
+
+  it('hides the Environments select and clears cached options when permission is revoked after a successful fetch', () => {
+    getEnvironmentsQuery.mockReturnValue({
+      data: { environments: [{ id: 'env-1', name: 'dev' }] },
+      isSuccess: true,
+      isError: false,
+      error: undefined,
+    });
+
+    const { rerender } = render(<ConnectionTable />);
+
+    const environmentsSelectIsRendered = () => {
+      const envColumn = dataTableProps.tableCols.find((col) => col.name === 'environments');
+      const { container, unmount } = render(
+        <>{envColumn.options.customBodyRender([], { rowData: [] })}</>,
+      );
+      const present = !!container.querySelector('[data-testid="multi-select-wrapper"]');
+      unmount();
+      return present;
+    };
+
+    expect(environmentsSelectIsRendered()).toBe(true);
+
+    // Simulate RTK Query keeping cached data/isSuccess after `skip` turns true.
+    permissionOverrides.set(Keys.WorkspaceManagementViewEnvironment.id, false);
+    rerender(<ConnectionTable />);
+
+    expect(getEnvironmentsQuery).toHaveBeenLastCalledWith(
+      { orgId: 'org-1', pagesize: 'all' },
+      expect.objectContaining({ skip: true }),
+    );
+    expect(environmentsSelectIsRendered()).toBe(false);
+  });
 });

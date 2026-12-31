@@ -236,8 +236,8 @@ const ConnectionTable = ({
 
   const {
     data: environmentsResponse,
-    isSuccess: isEnvironmentsSuccess,
-    isError: isEnvironmentsError,
+    isSuccess: rawIsEnvironmentsSuccess,
+    isError: rawIsEnvironmentsError,
     error: environmentsError,
   } = useGetEnvironmentsQuery(
     // Without a page size the server returns only its default first page of
@@ -248,13 +248,21 @@ const ConnectionTable = ({
     },
   );
 
+  // `skip` stops new requests but leaves cached RTK Query data intact, so gate
+  // the derived state on `canViewEnvironments` too in case permission changes
+  // after an earlier fetch.
+  const isEnvironmentsSuccess = canViewEnvironments && rawIsEnvironmentsSuccess;
+  const isEnvironmentsError = canViewEnvironments && rawIsEnvironmentsError;
+
   const environmentOptions = useMemo(
     () =>
-      (environmentsResponse?.environments || []).map((env) => ({
-        label: env.name,
-        value: env.id,
-      })),
-    [environmentsResponse?.environments],
+      canViewEnvironments
+        ? (environmentsResponse?.environments || []).map((env) => ({
+            label: env.name,
+            value: env.id,
+          }))
+        : [],
+    [canViewEnvironments, environmentsResponse?.environments],
   );
 
   useEffect(() => {
