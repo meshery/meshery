@@ -88,7 +88,7 @@ const telemetryGrafanaApi = api.injectEndpoints({
     // Fetch a single dashboard's panels.
     getGrafanaBoard: builder.query({
       query: ({ connectionID, uid }) => ({
-        url: mesheryApiPath(`${base(connectionID)}/boards/${uid}`),
+        url: mesheryApiPath(`${base(connectionID)}/boards/${encodeURIComponent(uid)}`),
         method: 'GET',
         credentials: 'include',
       }),
