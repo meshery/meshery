@@ -48,3 +48,48 @@ List methods on the `Provider` interface and how each implementation handles the
 ## Related
 
 - Issue [#26666](https://github.com/meshery/meshery/issues/26666): provider parity test suite.
+
+## Inventory of the other methods
+
+The table above lists the methods that return a page of records. This section covers every other method on the `Provider` interface. It rests on reading the code, except for the get-by-ID methods that the parity suite looks up with an unknown ID.
+
+The request and token arguments are left out. The remote provider uses them to authenticate with its backend, and the local provider has a single user and needs neither. For the same reason the local provider ignores `skipTokenCheck` on `SaveConnection`, `SaveEnvironment` and `SaveWorkspace`.
+
+### Both providers act on the inputs
+
+The local provider reads or writes its own database, and the remote provider sends the same IDs and payloads to its backend.
+
+| Area | Methods | Input differences |
+| --- | --- | --- |
+| Designs | `SaveMesheryPattern`, `GetMesheryPattern`, `DeleteMesheryPattern`, `DeleteMesheryPatterns`, `CloneMesheryPattern`, `RemotePatternFile`, `GetDesignSourceContent` | `includeMetrics` of `GetMesheryPattern` is remote only |
+| Design resources | `SaveMesheryPatternResource`, `GetMesheryPatternResource`, `DeleteMesheryPatternResource` | none |
+| Filters | `SaveMesheryFilter`, `GetMesheryFilter`, `GetMesheryFilterFile`, `DeleteMesheryFilter`, `CloneMesheryFilter`, `RemoteFilterFile` | `resource`, the filter configuration, of `RemoteFilterFile` is remote only |
+| Applications | `GetMesheryApplication`, `DeleteMesheryApplication`, `GetApplicationSourceContent` | none |
+| Performance | `SavePerformanceProfile`, `GetPerformanceProfile`, `DeletePerformanceProfile`, `PublishResults`, `GetResult`, `PublishSmiResults`, `FetchSmiResult`, `SMPTestConfigStore`, `SMPTestConfigGet`, `SMPTestConfigDelete` | `page`, `pageSize`, `search` and `order` of `FetchSmiResult` are remote only |
+| Connections | `SaveConnection`, `GetConnectionByID`, `UpdateConnection`, `UpdateConnectionById`, `UpdateConnectionStatusByID`, `UpdateConnectionStatusIf`, `DeleteConnection`, `DeleteMesheryConnection` | none |
+| Kubernetes contexts | `SaveK8sContext`, `GetK8sContext`, `LoadAllK8sContext` | none |
+| Credentials | `SaveUserCredential`, `GetCredentialByID`, `UpdateUserCredential`, `DeleteUserCredential` | none |
+| Environments | `SaveEnvironment`, `GetEnvironmentByID`, `UpdateEnvironment`, `DeleteEnvironment`, `AddConnectionToEnvironment`, `RemoveConnectionFromEnvironment` | `orgID` of `GetEnvironmentByID` is remote only |
+| Workspaces | `SaveWorkspace`, `GetWorkspaceByID`, `UpdateWorkspace`, `DeleteWorkspace`, `AddEnvironmentToWorkspace`, `RemoveEnvironmentFromWorkspace`, `AddDesignToWorkspace`, `RemoveDesignFromWorkspace`, `AddViewToWorkspace`, `RemoveViewFromWorkspace`, `AddTeamToWorkspace`, `RemoveTeamFromWorkspace` | `orgID` of `GetWorkspaceByID` is remote only |
+| Events | `GetEventTypes`, `UpdateEventStatus`, `BulkUpdateEventStatus`, `MarkAllEventsRead`, `DeleteEvent`, `BulkDeleteEvent`, `PersistEvent`, `PersistClientEvent`, `PersistSystemEvent` | `userID` and `sysID` of `GetEventTypes` are local only |
+| Preferences | `RecordPreferences` | none |
+
+### Not supported by the local provider
+
+These methods need a backend that can share content or run schedules. The local provider ignores their inputs and returns `ErrLocalProviderSupport`: `PublishCatalogPattern`, `UnPublishCatalogPattern`, `UnPublishCatalogFilter`, `ShareDesign`, `ShareFilter`, `SaveSchedule`, `GetSchedule`, `DeleteSchedule` and `ExtensionProxy`.
+
+### No-ops on the local provider
+
+These methods ignore their inputs and report no error, so a caller cannot tell that nothing happened:
+
+- `PublishCatalogFilter` returns an empty body, unlike the other publish methods, which return `ErrLocalProviderSupport`.
+- `SaveMesheryPatternSourceContent` stores nothing.
+- `TokenHandler`, `SetJWTCookie`, `UnSetJWTCookie`, `GetSession`, `Logout` and `LogoutMesheryServer` do nothing, because the local provider has no session. `GetProviderToken` and `UpdateToken` return an empty token.
+
+### Different by design
+
+- `GetUserDetails` always returns the local user. `GetUserByID` returns that user for its own ID, and an empty body without an error for any other ID.
+- `InitiateLogin`, `ExtractToken`, `HandleUnAuthenticated` and `GetProviderCapabilities` answer the HTTP request themselves. The local provider redirects or responds without contacting a backend.
+- `PublishMetrics` sends the metrics to a remote backend on both providers. The local provider has no user token, so it uses the shared key for anonymous results.
+- `CorrelatesConditions` tells callers whether the provider correlates event conditions.
+- `Initialize`, `Name`, `GetProviderURL`, `GetProviderType`, `PackageLocation`, `SetProviderProperties`, `GetProviderProperties`, `SetKubeClient` and `GetKubeClient` read or set the provider's own state and take no input that could be dropped.
