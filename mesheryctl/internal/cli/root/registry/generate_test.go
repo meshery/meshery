@@ -972,3 +972,46 @@ func TestRequiredGenerationTabIDsWithSkipRelationships(t *testing.T) {
 	_, err = requiredGenerationTabIDsWithOptions(sheetWithoutComponents, true)
 	require.ErrorContains(t, err, `missing the required "Components" tab`)
 }
+
+func TestResolveDirectoryCSVs_SkipRelationships(t *testing.T) {
+	writeFile := func(dir, name, content string) string {
+		t.Helper()
+		p := filepath.Join(dir, name)
+		require.NoError(t, os.WriteFile(p, []byte(content), 0o600))
+		return p
+	}
+
+	t.Run("ignores header-only relationship CSV", func(t *testing.T) {
+		dir := t.TempDir()
+		wantModels := writeFile(dir, "Models.csv", "notes,row\nregistrant,modelDisplayName,model\n")
+		wantComps := writeFile(dir, "Components.csv", "notes,row\nregistrant,model,component\n")
+		writeFile(dir, "Relationships.csv", "Model,Version,kind,type\n")
+
+		modelCSV, compCSV, relCSV, err := resolveDirectoryCSVs(dir, true)
+		require.NoError(t, err)
+		assert.Equal(t, wantModels, modelCSV)
+		assert.Equal(t, wantComps, compCSV)
+		assert.Empty(t, relCSV)
+	})
+
+	t.Run("ignores malformed relationship CSV row", func(t *testing.T) {
+		dir := t.TempDir()
+		wantModels := writeFile(dir, "Models.csv", "notes,row\nregistrant,modelDisplayName,model\n")
+		wantComps := writeFile(dir, "Components.csv", "notes,row\nregistrant,model,component\n")
+		writeFile(dir, "Relationships.csv", "notes,row\n\"unterminated,quote\n")
+
+		modelCSV, compCSV, relCSV, err := resolveDirectoryCSVs(dir, true)
+		require.NoError(t, err)
+		assert.Equal(t, wantModels, modelCSV)
+		assert.Equal(t, wantComps, compCSV)
+		assert.Empty(t, relCSV)
+	})
+
+	t.Run("still fails when Models or Components CSV is missing", func(t *testing.T) {
+		dir := t.TempDir()
+		writeFile(dir, "Models.csv", "notes,row\nregistrant,modelDisplayName,model\n")
+
+		_, _, _, err := resolveDirectoryCSVs(dir, true)
+		require.Error(t, err)
+	})
+}

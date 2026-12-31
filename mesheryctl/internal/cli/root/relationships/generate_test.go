@@ -751,6 +751,7 @@ func TestGenerateRelationshipsFromRepo(t *testing.T) {
 	modelsDir := t.TempDir()
 	oldRel := filepath.Join(modelsDir, "kubernetes", "v1.28.0", "v1.0.0", "relationships", "old.json")
 	newRel := filepath.Join(modelsDir, "kubernetes", "v1.31.0", "v1.0.0", "relationships", "mount.json")
+	disabledRel := filepath.Join(modelsDir, "kubernetes", "v1.31.0", "v1.0.0", "relationships", "disabled.json")
 	require.NoError(t, os.MkdirAll(filepath.Dir(oldRel), 0o755))
 	require.NoError(t, os.MkdirAll(filepath.Dir(newRel), 0o755))
 
@@ -759,22 +760,20 @@ func TestGenerateRelationshipsFromRepo(t *testing.T) {
 		"kind":"edge",
 		"type":"binding",
 		"subType":"mount",
+		"status":"approved",
 		"evaluationQuery":"edge_mount_policy",
 		"model":{"name":"kubernetes","model":{"version":"v1.31.0"}},
 		"metadata":{"description":"latest mount","styles":{"primaryColor":"#00B39F"}},
 		"selectors":[{"allow":{"from":[{"kind":"Pod"}],"to":[{"kind":"PersistentVolumeClaim"}]}}]
 	}`), 0o600))
+	require.NoError(t, os.WriteFile(disabledRel, []byte(`{"kind":"edge","type":"binding","subType":"network","status":"disabled","model":{"name":"kubernetes","model":{"version":"v1.31.0"}},"metadata":{"description":"disabled rel"}}`), 0o600))
 
 	outFile := filepath.Join(t.TempDir(), "RelationshipsData.json")
 
 	origFlags := relationshipGenerateFlag
 	t.Cleanup(func() {
+		utils.ResetCommandFlags(generateCmd, t)
 		relationshipGenerateFlag = origFlags
-		_ = generateCmd.Flags().Set("file", "")
-		_ = generateCmd.Flags().Set("models-dir", "")
-		_ = generateCmd.Flags().Set("spreadsheet-id", "")
-		_ = generateCmd.Flags().Set("spreadsheet-cred", "")
-		_ = generateCmd.Flags().Set("output", "")
 	})
 
 	mesheryctlflags.InitValidators(RelationshipCmd)

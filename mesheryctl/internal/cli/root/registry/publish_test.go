@@ -170,7 +170,7 @@ func TestLoadPublishRelationships_ReadsLatestVersionFromRepo(t *testing.T) {
 		`{"kind":"edge","type":"binding","subType":"network","status":"disabled","model":{"name":"kubernetes","model":{"version":"v1.31.0"}},"metadata":{"description":"disabled rel"}}`,
 	)
 
-	rels, err := loadPublishRelationships(modelsDir, true, "")
+	rels, err := loadPublishRelationships(modelsDir, "")
 	require.NoError(t, err)
 	require.Len(t, rels, 1)
 	assert.Equal(t, "kubernetes", rels[0].Model)
@@ -179,12 +179,10 @@ func TestLoadPublishRelationships_ReadsLatestVersionFromRepo(t *testing.T) {
 	assert.Equal(t, "binding", rels[0].Type)
 	assert.Equal(t, "latest mount", rels[0].Description)
 
-	// Missing directory: error when explicit, nil when implicit.
+	// Missing models directory must return an error directing the user to --models-dir
+	// so website publishing never silently overwrites pages with empty relationships.
 	missingDir := filepath.Join(t.TempDir(), "missing")
-	_, err = loadPublishRelationships(missingDir, true, "")
+	_, err = loadPublishRelationships(missingDir, "")
 	require.Error(t, err)
-
-	implicitRels, err := loadPublishRelationships(missingDir, false, "")
-	require.NoError(t, err)
-	assert.Empty(t, implicitRels)
+	assert.Contains(t, err.Error(), "--models-dir")
 }

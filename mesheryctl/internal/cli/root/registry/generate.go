@@ -15,6 +15,7 @@
 package registry
 
 import (
+	"encoding/csv"
 	"errors"
 	"fmt"
 	"net/url"
@@ -226,15 +227,12 @@ mesheryctl registry generate --spreadsheet-id "1DZHnzxYWOlJ69Oguz4LkRVTFM79kC2tu
 		} else {
 			// Using directory with CSV files
 			fmt.Printf("📁 Reading CSV files from directory: %s\n", csvDirectory)
-			modelCSVFilePath, componentCSVFilePath, relationshipCSVFilePath, err = meshkitRegistryUtils.GetCsv(csvDirectory)
+			modelCSVFilePath, componentCSVFilePath, relationshipCSVFilePath, err = resolveDirectoryCSVs(csvDirectory, skipRelationships)
 			if err != nil {
 				return fmt.Errorf("error reading the directory: %v", err)
 			}
 			if modelCSVFilePath == "" || componentCSVFilePath == "" {
 				return fmt.Errorf("ModelCSV and ComponentCSV files must be present in the directory")
-			}
-			if skipRelationships {
-				relationshipCSVFilePath = ""
 			}
 			fmt.Println("✅ CSV files found successfully")
 			fmt.Println()
@@ -282,6 +280,96 @@ type generationTabIDs struct {
 
 func requiredGenerationTabIDs(sheet *sheets.Spreadsheet) (generationTabIDs, error) {
 	return requiredGenerationTabIDsWithOptions(sheet, false)
+}
+
+// resolveDirectoryCSVs discovers Models, Components, and optionally
+// Relationships CSV files in csvDirectory. When skipRelationships is true,
+// header-only or malformed relationship CSVs are ignored while Models and
+// Components CSV validation is preserved.
+func resolveDirectoryCSVs(csvDirectory string, skipRelationships bool) (string, string, string, error) {
+	if !skipRelationships {
+		return meshkitRegistryUtils.GetCsv(csvDirectory)
+	}
+
+	entries, err := os.ReadDir(csvDirectory)
+	if err != nil {
+		return "", "", "", err
+	}
+
+	var modelCSV, componentCSV string
+	var deferredErr error
+	for _, entry := range entries {
+		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".csv") {
+			continue
+		}
+		filePath := filepath.Join(csvDirectory, entry.Name())
+		headers, secondRow, readErr := readCSVFirstTwoRows(filePath)
+		if isModelCSVHeader(headers, secondRow) {
+			if readErr != nil {
+				return "", "", "", readErr
+			}
+			modelCSV = filePath
+			continue
+		}
+		if isComponentCSVHeader(headers, secondRow) {
+			if readErr != nil {
+				return "", "", "", readErr
+			}
+			componentCSV = filePath
+			continue
+		}
+		if isRelationshipCSVHeader(headers, secondRow) {
+			continue
+		}
+		if readErr != nil && deferredErr == nil {
+			deferredErr = readErr
+		}
+	}
+
+	if modelCSV == "" || componentCSV == "" {
+		if deferredErr != nil {
+			return "", "", "", deferredErr
+		}
+		return "", "", "", fmt.Errorf("ModelCSV and ComponentCSV files must be present in the directory %s", csvDirectory)
+	}
+	return modelCSV, componentCSV, "", nil
+}
+
+func readCSVFirstTwoRows(filePath string) ([]string, []string, error) {
+	f, err := os.Open(filePath)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer func() { _ = f.Close() }()
+
+	r := csv.NewReader(f)
+	r.FieldsPerRecord = -1
+	firstRow, err := r.Read()
+	if err != nil {
+		return nil, nil, err
+	}
+	// If the first row already identifies a Relationships CSV, skip reading the
+	// second row so header-only or malformed relationship files do not fail.
+	if isRelationshipCSVHeader(firstRow, nil) && !isModelCSVHeader(firstRow, nil) && !isComponentCSVHeader(firstRow, nil) {
+		return firstRow, nil, nil
+	}
+	secondRow, err := r.Read()
+	if err != nil {
+		return firstRow, nil, err
+	}
+	return firstRow, secondRow, nil
+}
+
+func isModelCSVHeader(headers, secondRow []string) bool {
+	return mutils.FindIndexInSlice("modelDisplayName", headers) != -1 || mutils.FindIndexInSlice("modelDisplayName", secondRow) != -1
+}
+
+func isComponentCSVHeader(headers, secondRow []string) bool {
+	return mutils.FindIndexInSlice("component", headers) != -1 || mutils.FindIndexInSlice("component", secondRow) != -1
+}
+
+func isRelationshipCSVHeader(headers, secondRow []string) bool {
+	return mutils.FindIndexInSlice("kind", headers) != -1 || mutils.FindIndexInSlice("kind", secondRow) != -1
 }
 
 func requiredGenerationTabIDsWithOptions(sheet *sheets.Spreadsheet, skipRelationships bool) (generationTabIDs, error) {

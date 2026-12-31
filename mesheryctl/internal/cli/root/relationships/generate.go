@@ -164,6 +164,9 @@ func generateRelationshipsFromRepo(modelsDir string) ([]CustomValueRange, error)
 
 	customResp := make([]CustomValueRange, 0, len(records))
 	for _, rec := range records {
+		if strings.EqualFold(strings.TrimSpace(rec.PublishToRegistry), "false") {
+			continue
+		}
 		customResp = append(customResp, CustomValueRange{
 			Model:               rec.Model,
 			Version:             rec.Version,
@@ -179,6 +182,9 @@ func generateRelationshipsFromRepo(modelsDir string) ([]CustomValueRange, error)
 			SelectorsAllowTo:    rec.SelectorsAllowTo,
 			CompleteDefinition:  rec.CompleteDefinition,
 		})
+	}
+	if len(customResp) == 0 {
+		return nil, ErrEmptyCSVData(fmt.Errorf("no publishable relationship definitions found in models directory: %s", modelsDir))
 	}
 	return customResp, nil
 }
