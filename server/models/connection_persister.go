@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/meshery/schemas/models/core"
+	"github.com/meshery/schemas/models/v1beta3"
 
 	"github.com/gofrs/uuid"
 	"github.com/meshery/meshery/server/helpers/utils"
@@ -119,11 +120,14 @@ func (cp *ConnectionPersister) GetConnections(search, order string, page, pageSi
 
 		envsByConnID := make(map[core.Uuid][]*environments.EnvironmentData)
 		for i := range envMappings {
+			envMappings[i].SchemaVersion = environmentSchemaVersion
 			connID := envMappings[i].ConnectionID
 			envsByConnID[connID] = append(envsByConnID[connID], &envMappings[i].EnvironmentData)
 		}
 
 		for _, conn := range connectionsFetched {
+			// Required by the API contract, but not stored.
+			conn.SchemaVersion = v1beta3.ConnectionSchemaVersion
 			conn.Environments = envsByConnID[conn.ID]
 			if conn.Environments == nil {
 				conn.Environments = []*environments.EnvironmentData{}
@@ -614,6 +618,92 @@ func (cp *ConnectionPersister) UpdateConnectionStatusIf(connectionID core.Uuid, 
 	return true, &updatedConnection, nil
 }
 
+// UpdateConnectionMetadataFieldIfConnected sets or removes one metadata key
+// only while the connection is still connected and has not changed since the
+// caller loaded it, preserving every other metadata field from the latest
+// stored row so a save cannot overwrite a concurrently changed endpoint while
+// keeping its new credential. The write is conditioned on status and the read
+// updated_at, and a lost race is retried against the latest row; zero rows
+// affected, a non-connected status, or a configuration changed since the
+// caller's snapshot leaves metadata untouched.
+func (cp *ConnectionPersister) UpdateConnectionMetadataFieldIfConnected(connectionID core.Uuid, expectedUpdatedAt time.Time, field string, value any) (bool, *connections.Connection, error) {
+	if cp == nil || cp.DB == nil {
+		return false, nil, ErrDBConnection
+	}
+	if strings.TrimSpace(field) == "" {
+		return false, nil, ErrDBPut(errors.New("connection metadata field must not be blank"))
+	}
+
+	const maxAttempts = 3
+	for attempt := 0; attempt < maxAttempts; attempt++ {
+		current := connections.Connection{}
+		if err := cp.DB.Model(&current).Where("id = ? AND deleted_at IS NULL", connectionID).First(&current).Error; err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				return false, nil, ErrResultNotFound(err)
+			}
+			return false, nil, ErrDBRead(err)
+		}
+		if current.Status != connections.CONNECTED {
+			return false, &current, nil
+		}
+		if !expectedUpdatedAt.IsZero() && !current.UpdatedAt.Equal(expectedUpdatedAt) {
+			return false, &current, nil
+		}
+
+		nextMetadata := core.Map{}
+		for key, existing := range current.Metadata {
+			nextMetadata[key] = existing
+		}
+		if value == nil {
+			delete(nextMetadata, field)
+		} else {
+			nextMetadata[field] = value
+		}
+
+		var updatedConnection connections.Connection
+		applied := false
+		err := cp.DB.Transaction(func(tx *gorm.DB) error {
+			res := tx.Model(&connections.Connection{}).
+				Where("id = ? AND deleted_at IS NULL AND status = ? AND updated_at = ?", connectionID, connections.CONNECTED, current.UpdatedAt).
+				UpdateColumns(map[string]any{"metadata": nextMetadata, "updated_at": time.Now()})
+			if res.Error != nil {
+				return ErrDBPut(res.Error)
+			}
+			if res.RowsAffected == 0 {
+				return nil
+			}
+			if err := tx.Model(&updatedConnection).Where("id = ? AND deleted_at IS NULL", connectionID).First(&updatedConnection).Error; err != nil {
+				if errors.Is(err, gorm.ErrRecordNotFound) {
+					return ErrResultNotFound(err)
+				}
+				return ErrDBRead(err)
+			}
+			applied = true
+			return nil
+		})
+		if err != nil {
+			return false, nil, err
+		}
+		if applied {
+			return true, &updatedConnection, nil
+		}
+	}
+	current := connections.Connection{}
+	if err := cp.DB.Model(&current).Where("id = ? AND deleted_at IS NULL", connectionID).First(&current).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return false, nil, ErrResultNotFound(err)
+		}
+		return false, nil, ErrDBRead(err)
+	}
+	if current.Status != connections.CONNECTED {
+		return false, &current, nil
+	}
+	if !expectedUpdatedAt.IsZero() && !current.UpdatedAt.Equal(expectedUpdatedAt) {
+		return false, &current, nil
+	}
+	return false, &current, ErrDBPut(errors.New("connection metadata update conflicted with a concurrent connection update"))
+}
+
 // UpdateConnectionByID persists updates to an existing connection while
 // preserving its original created_at timestamp (and stored owner when omitted),
 // returning ErrResultNotFound if no matching row exists.
@@ -657,6 +747,7 @@ func (cp *ConnectionPersister) UpdateConnectionByID(connection *connections.Conn
 	}
 
 	*connection = updatedConnection
+	connection.SchemaVersion = v1beta3.ConnectionSchemaVersion
 	return connection, nil
 }
 
@@ -687,5 +778,6 @@ func (cp *ConnectionPersister) getConnection(id core.Uuid, kind string, includeD
 		query = query.Where("kind = ?", kind)
 	}
 	err := query.First(&connection).Error
+	connection.SchemaVersion = v1beta3.ConnectionSchemaVersion
 	return &connection, err
 }

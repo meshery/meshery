@@ -33,7 +33,7 @@ mesheryctl connection view <connection-name|connection-id> --output-format json
 
 ## Change a Connection's state
 
-In **Lifecycle → Connections**, find the Connection by name. The **Status** column shows its current state. Open the menu in that column to see which actions are available for the Connection's kind and state. You need permission to change the state.
+In **Lifecycle → Connections**, find the Connection by name. The **Status** column shows its current state. Open the menu in that column to see which actions are available for the Connection's kind and state. You need permission to change the state. From the CLI, [`mesheryctl connection transition <connection-name|connection-id>`]({{< ref "reference/mesheryctl/connection/transition.md" >}}) lists the statuses the Connection can move to; add one of them, such as `connected`, to move it. The name must match exactly, and the change is not confirmed first.
 
 For Kubernetes Connections, use the table below to choose an action. Before you confirm, check the Connection name and read what the action will do.
 

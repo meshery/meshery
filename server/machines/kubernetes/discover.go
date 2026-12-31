@@ -146,6 +146,9 @@ func (da *DiscoverAction) Execute(ctx context.Context, machineCtx interface{}, d
 	machinectx.K8sContext.KubernetesServerID = k8sContext.KubernetesServerID
 	machinectx.K8sContext.Version = k8sContext.Version
 	stopConnID := machinectx.applyClusterMoveLocked(prev, machinectx.K8sContext)
+	if stopConnID != "" && machinectx.MesheryCtrlsHelper != nil {
+		machinectx.MesheryCtrlsHelper.RemoveCtxControllerHandler(context.Background(), stopConnID)
+	}
 	machinectx.OperatorTracker.ReleaseOperatorClaimOnRefresh(prev, machinectx.K8sContext)
 	machinectx.setupLock.Unlock()
 	if stopConnID != "" {

@@ -11,6 +11,7 @@ permissions:
 jobs:
   update-meeting-minutes:
     runs-on: ubuntu-24.04
+    timeout-minutes: 15
     if: github.repository == 'meshery/meshery'
     steps:
       - name: Checkout

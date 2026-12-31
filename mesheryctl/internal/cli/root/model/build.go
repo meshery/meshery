@@ -9,7 +9,6 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	"runtime"
 	"slices"
 	"strings"
 
@@ -17,6 +16,7 @@ import (
 	gcrv1 "github.com/google/go-containerregistry/pkg/v1"
 	"github.com/google/go-containerregistry/pkg/v1/tarball"
 	mesheryctlflags "github.com/meshery/meshery/mesheryctl/internal/cli/pkg/flags"
+	"github.com/meshery/meshery/mesheryctl/internal/cli/pkg/outputfile"
 	"github.com/meshery/meshery/mesheryctl/pkg/utils"
 	meshkitOci "github.com/meshery/meshkit/models/oci"
 	"github.com/spf13/cobra"
@@ -49,7 +49,15 @@ mesheryctl model build [model-name]/[model-version]
 		if len(args) != 1 || strings.TrimSpace(args[0]) == "" {
 			return ErrModelBuildFromStrings(errBuildUsage)
 		}
-		args[0] = strings.TrimSpace(args[0])
+		// the rest of the command splits the argument on "/", so drop a leading "./" and a trailing
+		// separator, as added by shell completion, and turn Windows separators into "/"
+		arg := filepath.ToSlash(strings.TrimSpace(args[0]))
+		args[0] = filepath.ToSlash(filepath.Clean(arg))
+		// "." and ".." do not name a model or a version; ".." is looked for before cleaning, which
+		// would resolve demo/v1.0.0/.. to demo
+		if args[0] == "." || slices.Contains(strings.Split(arg, "/"), "..") {
+			return ErrModelBuildFromStrings(errBuildUsage)
+		}
 		return nil
 	},
 	PreRunE: func(cmd *cobra.Command, args []string) error {
@@ -118,8 +126,8 @@ mesheryctl model build [model-name]/[model-version]
 						errBuildModelPathAsVersion,
 						inputParam,
 						version,
-						shellQuote(version),
-						shellQuote(filepath.Join(cmdModelBuildFlagsProvided.Path, name)),
+						utils.ShellQuote(version),
+						utils.ShellQuote(filepath.Join(cmdModelBuildFlagsProvided.Path, name)),
 					),
 				)
 			}
@@ -303,29 +311,6 @@ func isModelDirectory(versionDir, name, version string) (bool, error) {
 	return slices.Contains(declared, version), nil
 }
 
-// shellQuote returns s as a single word of the suggested command, quoted only when it holds
-// whitespace or characters special to the shell, for the shell of the platform mesheryctl runs on.
-func shellQuote(s string) string {
-	return shellQuoteFor(runtime.GOOS, s)
-}
-
-// shellQuoteFor quotes s for the shells of goos. On Windows it uses double quotes, which group
-// a word in cmd.exe, PowerShell and Git Bash alike and need no escaping, as Windows paths cannot
-// contain a double quote; % (cmd.exe) and $ or ` (PowerShell) are still expanded inside them.
-// Elsewhere it uses POSIX single quotes (sh, bash, zsh), inside which nothing is expanded.
-func shellQuoteFor(goos, s string) string {
-	if goos == "windows" {
-		if s != "" && windowsShellSafe.MatchString(s) {
-			return s
-		}
-		return `"` + s + `"`
-	}
-	if s != "" && shellSafe.MatchString(s) {
-		return s
-	}
-	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
-}
-
 // declaredModelNames returns the model names declared by the model definitions in dir, directly
 // or one level down, as found by hasModelDefinition. A definition that cannot be parsed is skipped,
 // as the build itself does not parse definitions.
@@ -415,7 +400,7 @@ func defaultSaveOCIArtifact(img gcrv1.Image, f *os.File, repositoryName string) 
 // another MeshKit error. Any other error is passed to wrap, which gives it a code, cause and
 // remediation that fit the step that failed.
 func meshkitErrorOr(err error, wrap func(error) error) error {
-	if isMeshkitError(err) {
+	if outputfile.IsMeshkitError(err) {
 		return err
 	}
 	return wrap(err)
@@ -427,9 +412,9 @@ func meshkitErrorOr(err error, wrap func(error) error) error {
 func describeArchiveSaveError(err error) string {
 	cause := err
 	step := ""
-	var stepErr *archiveSaveStepError
+	var stepErr *outputfile.StepError
 	if errors.As(err, &stepErr) {
-		cause, step = stepErr.err, stepErr.step
+		cause, step = stepErr.Err, stepErr.Step
 	}
 	var pathErr *os.PathError
 	var linkErr *os.LinkError
@@ -449,7 +434,7 @@ func describeArchiveSaveError(err error) string {
 // writing, syncing, and closing succeed. The destination is rechecked before replacement;
 // concurrent path changes between that check and rename cannot be excluded.
 func saveModelArchive(img gcrv1.Image, archivePath, repositoryName string) (err error) {
-	return saveArchiveFile(archivePath, 0o666, func(f *os.File) error {
+	return outputfile.Save(archivePath, 0o666, func(f *os.File) error {
 		return saveOCIArtifact(img, f, repositoryName)
 	})
 }
@@ -473,8 +458,6 @@ func buildModelCompileImageName(name string, version string, extension string) s
 var (
 	ociRepositoryNamePattern = regexp.MustCompile(`^[a-z0-9]+(?:(?:[._]|__|-+)[a-z0-9]+)*$`)
 	ociRepositoryNameInvalid = regexp.MustCompile(`[^a-z0-9]+`)
-	shellSafe                = regexp.MustCompile(`^[A-Za-z0-9_@%+=:,./-]+$`)
-	windowsShellSafe         = regexp.MustCompile(`^[A-Za-z0-9_@%+=:,./\\-]+$`)
 )
 
 const (

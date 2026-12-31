@@ -118,7 +118,9 @@ func marshalMesheryResultsPage(mrp *MesheryResultPage) []byte {
 	return res
 }
 
-func convertLocalRepresentationSliceToMesheryResultSlice(local []*localMesheryResultDBRepresentation, log logger.Handler) (res []*MesheryResult) {
+func convertLocalRepresentationSliceToMesheryResultSlice(local []*localMesheryResultDBRepresentation, log logger.Handler) []*MesheryResult {
+	// Not nil, so that a page without results encodes as [] and not as null.
+	res := make([]*MesheryResult, 0, len(local))
 	for _, val := range local {
 		r, _ := convertLocalRepresentationToMesheryResult(val, log)
 		if r != nil {
@@ -126,7 +128,7 @@ func convertLocalRepresentationSliceToMesheryResultSlice(local []*localMesheryRe
 		}
 	}
 
-	return
+	return res
 }
 
 func convertLocalRepresentationToMesheryResult(local *localMesheryResultDBRepresentation, log logger.Handler) (*MesheryResult, error) {

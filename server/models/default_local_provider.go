@@ -1399,7 +1399,7 @@ func (l *DefaultLocalProvider) GetMesheryPatterns(_, page, pageSize, search, ord
 
 // GetCatalogMesheryPatterns gives the catalog patterns stored with the provider
 func (l *DefaultLocalProvider) GetCatalogMesheryPatterns(_, page, pageSize, search, order, _ string, populate, class, technology, patternType, orgID, workspaceID, userid []string) ([]byte, error) {
-	return l.MesheryPatternPersister.GetMesheryCatalogPatterns(page, pageSize, search, order)
+	return l.MesheryPatternPersister.GetMesheryCatalogPatterns(page, pageSize, search, order, class, technology, patternType)
 }
 
 // PublishCatalogPattern publishes pattern to catalog
@@ -1874,6 +1874,14 @@ func (l *DefaultLocalProvider) UpdateConnectionStatusIf(token string, connection
 		return false, nil, err
 	}
 	return applied, updatedConnection, nil
+}
+
+// UpdateConnectionMetadataFieldIfConnected sets or removes one metadata field
+// only while the connection is still connected and matches the caller's
+// snapshot, preserving the latest stored endpoint and credential, and reports
+// whether the write applied.
+func (l *DefaultLocalProvider) UpdateConnectionMetadataFieldIfConnected(token string, connectionID core.Uuid, expectedUpdatedAt time.Time, field string, value any) (bool, *connections.Connection, error) {
+	return l.ConnectionPersister.UpdateConnectionMetadataFieldIfConnected(connectionID, expectedUpdatedAt, field, value)
 }
 
 // UpdateConnectionById updates an existing connection identified by connId (or

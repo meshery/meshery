@@ -4,6 +4,9 @@ on:
   schedule:
     - cron:  '0 0 * * *'  # Run the job every day at midnight UTC
 
+# Runs the cleanup over SSH; GITHUB_TOKEN is not used.
+permissions: {}
+
 jobs:
   reset:
     name: reset

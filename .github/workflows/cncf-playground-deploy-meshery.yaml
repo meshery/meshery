@@ -10,6 +10,10 @@ on:
       image:
         type: string
         default: playground-latest
+
+# Deploys over SSH; GITHUB_TOKEN is not used.
+permissions: {}
+
 jobs:
     cncf-playground-rollout:
         name: Update Meshery on CNCF playground

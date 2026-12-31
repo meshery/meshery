@@ -13,6 +13,7 @@ import (
 	"github.com/meshery/meshery/server/helpers/utils"
 	"github.com/meshery/meshery/server/models/connections"
 	"github.com/meshery/meshkit/database"
+	"github.com/meshery/schemas/models/v1beta3"
 	"github.com/meshery/schemas/models/v1beta3/environment"
 	schemasWorkspace "github.com/meshery/schemas/models/v1beta3/workspace"
 	"gorm.io/gorm"
@@ -27,6 +28,12 @@ type EnvironmentPersister struct {
 func (ep *EnvironmentPersister) fetchUserDetails() *User {
 	return LocalProviderUser()
 }
+
+// environmentSchemaVersion is the default schemaVersion in the environment
+// schema, which the schemas module has no constant for. The API contract
+// requires the field and the environments table does not store it, so it is set
+// on every environment that is returned.
+const environmentSchemaVersion = "environments.meshery.io/v1beta3"
 
 // GetEnvironments returns all of the environments
 func (ep *EnvironmentPersister) GetEnvironments(orgID, search, order, page, pageSize, filter string) ([]byte, error) {
@@ -96,6 +103,10 @@ func (ep *EnvironmentPersister) GetEnvironments(orgID, search, order, page, page
 		}
 	}
 
+	for i := range environmentsFetched {
+		environmentsFetched[i].SchemaVersion = environmentSchemaVersion
+	}
+
 	// Prepare the response
 	environmentsPage := &environment.EnvironmentPage{
 		Page:         int(pageUint),
@@ -127,6 +138,7 @@ func (ep *EnvironmentPersister) SaveEnvironment(environment *environment.Environ
 		}
 		environment.ID = id
 	}
+	environment.SchemaVersion = environmentSchemaVersion
 
 	if err := ep.DB.Create(environment).Error; err != nil {
 		return nil, ErrDBCreate(err)
@@ -202,6 +214,7 @@ func (ep *EnvironmentPersister) UpdateEnvironmentByID(env *environment.Environme
 	if err != nil {
 		return nil, ErrDBRead(err)
 	}
+	env.SchemaVersion = environmentSchemaVersion
 	return env, nil
 }
 
@@ -219,6 +232,7 @@ func (ep *EnvironmentPersister) GetEnvironment(id core.Uuid) (*environment.Envir
 		}
 		return nil, ErrDBRead(err)
 	}
+	environment.SchemaVersion = environmentSchemaVersion
 	return &environment, nil
 }
 
@@ -441,6 +455,10 @@ func (ep *EnvironmentPersister) GetEnvironmentConnections(environmentID core.Uui
 			return nil, ErrDBRead(err)
 		}
 	}
+	for _, conn := range connectionsFetched {
+		conn.SchemaVersion = v1beta3.ConnectionSchemaVersion
+	}
+
 	connectionsPage := &connections.ConnectionPage{
 		Page:        int(pageUint),
 		PageSize:    len(connectionsFetched),

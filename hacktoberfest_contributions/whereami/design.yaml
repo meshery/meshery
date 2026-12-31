@@ -1,0 +1,612 @@
+id: 2eaa09ae-7037-4af9-8895-b24a81f16fd5
+name: whereami
+schemaVersion: designs.meshery.io/v1beta3
+version: 0.0.5
+components:
+  - id: 06e2b7dd-12db-4b91-9fe9-2cfb4b4dcdd8
+    schemaVersion: components.meshery.io/v1beta2
+    version: v1.0.0
+    displayName: whereami
+    description: ""
+    format: ""
+    model: null
+    modelReference:
+      displayName: Kubernetes
+      id: 00000000-0000-0000-0000-000000000000
+      model:
+        version: v1.38.0-rc.1
+      name: kubernetes
+      registrant:
+        kind: github
+      version: v1.0.0
+    styles:
+      position:
+        x: 744
+        y: 649
+      primaryColor: '#326CE5'
+      secondaryColor: '#7aa1f0'
+      shape: bottom-round-rectangle
+      svgColor: ui/public/static/img/meshmodels/kubernetes/color/serviceaccount-color.svg
+      svgComplete: ""
+      svgWhite: ui/public/static/img/meshmodels/kubernetes/white/serviceaccount-white.svg
+    capabilities: null
+    status: enabled
+    metadata:
+      configurationUISchema: ""
+      genealogy: ""
+      instanceDetails: null
+      isAnnotation: false
+      isNamespaced: true
+      published: false
+      source_uri: git://github.com/kubernetes/kubernetes/master/api/openapi-spec/v3
+    configuration:
+      metadata:
+        labels:
+          app: whereami
+        name: whereami
+    component:
+      version: v1
+      kind: ServiceAccount
+      schema: ""
+    created_at: "0001-01-01T00:00:00Z"
+    updated_at: "0001-01-01T00:00:00Z"
+  - id: db22ffe4-3803-418b-a118-303a38da0fb3
+    schemaVersion: components.meshery.io/v1beta2
+    version: v1.0.0
+    displayName: whereami
+    description: ""
+    format: ""
+    model: null
+    modelReference:
+      displayName: Kubernetes
+      id: 00000000-0000-0000-0000-000000000000
+      model:
+        version: v1.38.0-rc.1
+      name: kubernetes
+      registrant:
+        kind: github
+      version: v1.0.0
+    styles:
+      position:
+        x: 836
+        y: 649
+      primaryColor: '#326CE5'
+      secondaryColor: '#7aa1f0'
+      shape: bottom-round-rectangle
+      svgColor: ui/public/static/img/meshmodels/kubernetes/color/configmap-color.svg
+      svgComplete: ""
+      svgWhite: ui/public/static/img/meshmodels/kubernetes/white/configmap-white.svg
+      z-index: 3
+    capabilities: null
+    status: enabled
+    metadata:
+      configurationUISchema: ""
+      genealogy: ""
+      instanceDetails: null
+      isAnnotation: false
+      isNamespaced: true
+      published: false
+      source_uri: git://github.com/kubernetes/kubernetes/master/api/openapi-spec/v3
+    configuration:
+      data:
+        BACKEND_ENABLED: "False"
+        BACKEND_SERVICE: http://whereami-backend
+        ECHO_HEADERS: "False"
+        ENABLE_ORCA_HEADERS: "False"
+        GRPC_ENABLED: "False"
+        HOST: 0.0.0.0
+        METADATA: frontend
+        TRACE_SAMPLING_RATIO: "0.00"
+      metadata:
+        labels:
+          app: whereami
+        name: whereami
+    component:
+      version: v1
+      kind: ConfigMap
+      schema: ""
+    created_at: "0001-01-01T00:00:00Z"
+    updated_at: "0001-01-01T00:00:00Z"
+  - id: 99d32b3f-8ed7-47b9-84d7-850f19e8dc23
+    schemaVersion: components.meshery.io/v1beta2
+    version: v1.0.0
+    displayName: whereami
+    description: whereami sample app from GoogleCloudPlatform/kubernetes-engine-samples (quickstarts/whereami). Each request returns the pod, node, namespace and zone that served it, which makes it easy to see how a Service spreads traffic across pods. Outside GKE, the GKE metadata fields (zone, cluster, project) come back empty. Pods spread across zones where zones exist (ScheduleAnyway), so the sample also runs on single-zone and local clusters.
+    format: ""
+    model: null
+    modelReference:
+      displayName: Kubernetes
+      id: 00000000-0000-0000-0000-000000000000
+      model:
+        version: v1.38.0-rc.1
+      name: kubernetes
+      registrant:
+        kind: github
+      version: v1.0.0
+    styles:
+      background-image: none
+      background-opacity: 0.5
+      border-width: 2
+      position:
+        x: 762
+        y: 539
+      primaryColor: '#326CE5'
+      secondaryColor: '#7aa1f0'
+      shape: round-rectangle
+      svgColor: ui/public/static/img/meshmodels/kubernetes/color/deployment-color.svg
+      svgComplete: ui/public/static/img/meshmodels/kubernetes/complete/deployment-complete.svg
+      svgWhite: ui/public/static/img/meshmodels/kubernetes/white/deployment-white.svg
+      z-index: 4
+    capabilities: null
+    status: enabled
+    metadata:
+      configurationUISchema: ""
+      genealogy: parent
+      instanceDetails: null
+      isAnnotation: false
+      isNamespaced: true
+      published: false
+      source_uri: git://github.com/kubernetes/kubernetes/master/api/openapi-spec/v3
+    configuration:
+      metadata:
+        labels:
+          app: whereami
+        name: whereami
+      spec:
+        replicas: 3
+        selector:
+          matchLabels:
+            app: whereami
+        template:
+          metadata:
+            labels:
+              app: whereami
+              version: v1
+          spec:
+            containers:
+              - env:
+                  - name: NODE_NAME
+                    valueFrom:
+                      fieldRef:
+                        fieldPath: spec.nodeName
+                  - name: POD_NAMESPACE
+                    valueFrom:
+                      fieldRef:
+                        fieldPath: metadata.namespace
+                  - name: POD_IP
+                    valueFrom:
+                      fieldRef:
+                        fieldPath: status.podIP
+                  - name: POD_SERVICE_ACCOUNT
+                    valueFrom:
+                      fieldRef:
+                        fieldPath: spec.serviceAccountName
+                  - name: BACKEND_ENABLED
+                    valueFrom:
+                      configMapKeyRef:
+                        key: BACKEND_ENABLED
+                        name: whereami
+                  - name: BACKEND_SERVICE
+                    valueFrom:
+                      configMapKeyRef:
+                        key: BACKEND_SERVICE
+                        name: whereami
+                  - name: METADATA
+                    valueFrom:
+                      configMapKeyRef:
+                        key: METADATA
+                        name: whereami
+                  - name: ECHO_HEADERS
+                    valueFrom:
+                      configMapKeyRef:
+                        key: ECHO_HEADERS
+                        name: whereami
+                  - name: ENABLE_ORCA_HEADERS
+                    valueFrom:
+                      configMapKeyRef:
+                        key: ENABLE_ORCA_HEADERS
+                        name: whereami
+                  - name: GRPC_ENABLED
+                    valueFrom:
+                      configMapKeyRef:
+                        key: GRPC_ENABLED
+                        name: whereami
+                  - name: TRACE_SAMPLING_RATIO
+                    valueFrom:
+                      configMapKeyRef:
+                        key: TRACE_SAMPLING_RATIO
+                        name: whereami
+                  - name: HOST
+                    valueFrom:
+                      configMapKeyRef:
+                        key: HOST
+                        name: whereami
+                image: us-docker.pkg.dev/google-samples/containers/gke/whereami:v1.2.29
+                livenessProbe:
+                  httpGet:
+                    path: /healthz
+                    port: 8080
+                    scheme: HTTP
+                  initialDelaySeconds: 10
+                  periodSeconds: 15
+                  timeoutSeconds: 5
+                name: whereami
+                ports:
+                  - containerPort: 8080
+                    name: http
+                readinessProbe:
+                  httpGet:
+                    path: /healthz
+                    port: 8080
+                    scheme: HTTP
+                  initialDelaySeconds: 10
+                  timeoutSeconds: 1
+                resources:
+                  limits:
+                    cpu: 250m
+                    memory: 512Mi
+                  requests:
+                    cpu: 250m
+                    memory: 512Mi
+                securityContext:
+                  allowPrivilegeEscalation: false
+                  capabilities:
+                    drop:
+                      - all
+                  privileged: false
+                  readOnlyRootFilesystem: true
+            securityContext:
+              fsGroup: 1000
+              runAsGroup: 1000
+              runAsNonRoot: true
+              runAsUser: 1000
+              seccompProfile:
+                type: RuntimeDefault
+            serviceAccountName: whereami
+            topologySpreadConstraints:
+              - labelSelector:
+                  matchLabels:
+                    app: whereami
+                maxSkew: 1
+                topologyKey: topology.kubernetes.io/zone
+                whenUnsatisfiable: ScheduleAnyway
+    component:
+      version: apps/v1
+      kind: Deployment
+      schema: ""
+    created_at: "0001-01-01T00:00:00Z"
+    updated_at: "0001-01-01T00:00:00Z"
+  - id: 89457a74-6539-4712-8189-de08607f2a1d
+    schemaVersion: components.meshery.io/v1beta2
+    version: v1.0.0
+    displayName: whereami
+    description: 'type: LoadBalancer is kept to match the upstream GKE sample, where it gets an external IP. On clusters without a load balancer (kind, minikube), the external IP stays pending; use kubectl -n default port-forward svc/whereami 8080:80 and open http://localhost:8080 instead.'
+    format: ""
+    model: null
+    modelReference:
+      displayName: Kubernetes
+      id: 00000000-0000-0000-0000-000000000000
+      model:
+        version: v1.38.0-rc.1
+      name: kubernetes
+      registrant:
+        kind: github
+      version: v1.0.0
+    styles:
+      background-position-y: "4.5"
+      height: 20
+      padding: 12
+      position:
+        x: 880
+        y: 529
+      primaryColor: '#326CE5'
+      secondaryColor: '#7aa1f0'
+      shape: round-triangle
+      svgColor: ui/public/static/img/meshmodels/kubernetes/color/service-color.svg
+      svgComplete: ""
+      svgWhite: ui/public/static/img/meshmodels/kubernetes/white/service-white.svg
+      width: 20
+      z-index: 5
+    capabilities: null
+    status: enabled
+    metadata:
+      configurationUISchema: ""
+      genealogy: ""
+      instanceDetails: null
+      isAnnotation: false
+      isNamespaced: true
+      published: false
+      source_uri: git://github.com/kubernetes/kubernetes/master/api/openapi-spec/v3
+    configuration:
+      metadata:
+        labels:
+          app: whereami
+        name: whereami
+      spec:
+        ports:
+          - name: http
+            port: 80
+            protocol: TCP
+            targetPort: 8080
+        selector:
+          app: whereami
+        type: LoadBalancer
+    component:
+      version: v1
+      kind: Service
+      schema: ""
+    created_at: "0001-01-01T00:00:00Z"
+    updated_at: "0001-01-01T00:00:00Z"
+  - id: 9a42c5d1-3832-5711-b76d-30ad85900005
+    schemaVersion: ""
+    version: ""
+    displayName: containers.0
+    description: ""
+    format: ""
+    model: null
+    modelReference:
+      displayName: ""
+      id: 00000000-0000-0000-0000-000000000000
+      model:
+        version: ""
+      name: meshery-core
+      registrant:
+        kind: github
+      version: ""
+    styles:
+      position:
+        x: 870.9664234359229
+        y: 661.683026859522
+      primaryColor: '#326CE5'
+      secondaryColor: '#00D3A9'
+      shape: circle
+      svgColor: ui/public/static/img/meshmodels/meshery-core/color/container-color.svg
+      svgComplete: ""
+      svgWhite: ui/public/static/img/meshmodels/meshery-core/white/container-white.svg
+    capabilities: null
+    status: null
+    metadata:
+      configurationUISchema: ""
+      genealogy: ""
+      instanceDetails: null
+      isAnnotation: false
+      isNamespaced: false
+      published: false
+    configuration: null
+    component:
+      version: core.meshery.io/v1alpha1
+      kind: Container
+      schema: ""
+    created_at: "0001-01-01T00:00:00Z"
+    updated_at: "0001-01-01T00:00:00Z"
+relationships:
+  - id: 5316cfaf-91be-5a8a-879e-b7962081e4dd
+    evaluationQuery: ""
+    kind: hierarchical
+    metadata:
+      description: ""
+      isAnnotation: false
+      styles:
+        primaryColor: ""
+        svgColor: ""
+        svgWhite: ""
+    model:
+      displayName: Kubernetes
+      id: 00000000-0000-0000-0000-000000000000
+      model:
+        version: v1.38.0-rc.1
+      name: kubernetes
+      registrant:
+        kind: github
+      version: v1.0.0
+    schemaVersion: relationships.meshery.io/v1beta2
+    selectors:
+      - allow:
+          from:
+            - id: 06e2b7dd-12db-4b91-9fe9-2cfb4b4dcdd8
+              kind: ServiceAccount
+              matchStrategyMatrix: null
+              model:
+                displayName: Kubernetes
+                id: f7663d5e-32d6-1ab8-b8b6-464b241126b9
+                model:
+                  version: v1.38.0-rc.1
+                name: kubernetes
+                registrant:
+                  kind: github
+                version: v1.0.0
+              patch:
+                mutatorRef:
+                  - - app
+            - id: db22ffe4-3803-418b-a118-303a38da0fb3
+              kind: ConfigMap
+              matchStrategyMatrix: null
+              model:
+                displayName: Kubernetes
+                id: f7663d5e-32d6-1ab8-b8b6-464b241126b9
+                model:
+                  version: v1.38.0-rc.1
+                name: kubernetes
+                registrant:
+                  kind: github
+                version: v1.0.0
+              patch:
+                mutatorRef:
+                  - - app
+            - id: 99d32b3f-8ed7-47b9-84d7-850f19e8dc23
+              kind: Deployment
+              matchStrategyMatrix: null
+              model:
+                displayName: Kubernetes
+                id: f7663d5e-32d6-1ab8-b8b6-464b241126b9
+                model:
+                  version: v1.38.0-rc.1
+                name: kubernetes
+                registrant:
+                  kind: github
+                version: v1.0.0
+              patch:
+                mutatorRef:
+                  - - app
+            - id: 89457a74-6539-4712-8189-de08607f2a1d
+              kind: Service
+              matchStrategyMatrix: null
+              model:
+                displayName: Kubernetes
+                id: f7663d5e-32d6-1ab8-b8b6-464b241126b9
+                model:
+                  version: v1.38.0-rc.1
+                name: kubernetes
+                registrant:
+                  kind: github
+                version: v1.0.0
+              patch:
+                mutatorRef:
+                  - - app
+          to:
+            - id: 06e2b7dd-12db-4b91-9fe9-2cfb4b4dcdd8
+              kind: ServiceAccount
+              matchStrategyMatrix: null
+              model:
+                displayName: Kubernetes
+                id: f7663d5e-32d6-1ab8-b8b6-464b241126b9
+                model:
+                  version: v1.38.0-rc.1
+                name: kubernetes
+                registrant:
+                  kind: github
+                version: v1.0.0
+              patch:
+                mutatorRef:
+                  - - app
+            - id: db22ffe4-3803-418b-a118-303a38da0fb3
+              kind: ConfigMap
+              matchStrategyMatrix: null
+              model:
+                displayName: Kubernetes
+                id: f7663d5e-32d6-1ab8-b8b6-464b241126b9
+                model:
+                  version: v1.38.0-rc.1
+                name: kubernetes
+                registrant:
+                  kind: github
+                version: v1.0.0
+              patch:
+                mutatorRef:
+                  - - app
+            - id: 99d32b3f-8ed7-47b9-84d7-850f19e8dc23
+              kind: Deployment
+              matchStrategyMatrix: null
+              model:
+                displayName: Kubernetes
+                id: f7663d5e-32d6-1ab8-b8b6-464b241126b9
+                model:
+                  version: v1.38.0-rc.1
+                name: kubernetes
+                registrant:
+                  kind: github
+                version: v1.0.0
+              patch:
+                mutatorRef:
+                  - - app
+            - id: 89457a74-6539-4712-8189-de08607f2a1d
+              kind: Service
+              matchStrategyMatrix: null
+              model:
+                displayName: Kubernetes
+                id: f7663d5e-32d6-1ab8-b8b6-464b241126b9
+                model:
+                  version: v1.38.0-rc.1
+                name: kubernetes
+                registrant:
+                  kind: github
+                version: v1.0.0
+              patch:
+                mutatorRef:
+                  - - app
+    subType: matchlabels
+    status: approved
+    type: sibling
+    version: v1.0.0
+  - id: 6a96b876-1517-5722-93be-a8f7899faf2d
+    evaluationQuery: ""
+    kind: hierarchical
+    metadata:
+      description: ""
+      isAnnotation: false
+      styles:
+        primaryColor: ""
+        svgColor: ""
+        svgWhite: ""
+    model:
+      displayName: Kubernetes
+      id: 00000000-0000-0000-0000-000000000000
+      model:
+        version: v1.38.0-rc.1
+      name: kubernetes
+      registrant:
+        kind: github
+      version: v1.0.0
+    schemaVersion: relationships.meshery.io/v1beta2
+    selectors:
+      - allow:
+          from:
+            - id: 9a42c5d1-3832-5711-b76d-30ad85900005
+              kind: Container
+              matchStrategyMatrix: null
+              model:
+                displayName: ""
+                id: 00000000-0000-0000-0000-000000000000
+                model:
+                  version: ""
+                name: meshery-core
+                registrant:
+                  kind: github
+                version: ""
+              patch:
+                mutatedRef:
+                  - - configuration
+                    - spec
+                    - template
+                    - spec
+                    - containers
+                    - "0"
+                mutatorRef:
+                  - - configuration
+                    - spec
+                    - template
+                    - spec
+                    - containers
+                    - "0"
+          to:
+            - id: 99d32b3f-8ed7-47b9-84d7-850f19e8dc23
+              kind: Deployment
+              matchStrategyMatrix: null
+              model:
+                displayName: ""
+                id: 00000000-0000-0000-0000-000000000000
+                model:
+                  version: ""
+                name: kubernetes
+                registrant:
+                  kind: github
+                version: ""
+              patch:
+                mutatedRef:
+                  - - configuration
+                    - spec
+                    - template
+                    - spec
+                    - containers
+                    - "0"
+                mutatorRef:
+                  - - configuration
+                    - spec
+                    - template
+                    - spec
+                    - containers
+                    - "0"
+    subType: alias
+    status: approved
+    type: parent
+    version: v1.0.0
