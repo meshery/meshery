@@ -118,6 +118,14 @@ mesheryctl system context create [context-name] --components [meshery-nsm] --pla
 		}
 
 		utils.Log.Infof("Added `%s` context", contextName)
+
+		mctlCfg, err := config.GetMesheryCtl(viper.GetViper())
+		if err != nil {
+			return err
+		}
+		if _, err := mctlCfg.GetTokenForContext(contextName); err != nil {
+			utils.Log.Warnf("Token %q of context %q is not listed under tokens. Assign an existing one with: mesheryctl system token set <token-name> --context %s", tempCntxt.Token, contextName, contextName)
+		}
 		return nil
 	},
 }
