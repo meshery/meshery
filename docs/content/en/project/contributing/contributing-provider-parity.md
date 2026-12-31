@@ -14,7 +14,7 @@ Because callers depend on both behaving the same way, an input that one implemen
 
 ## The parity suite
 
-`server/models/provider_parity_test.go` is a parity harness. For each list method it runs the same inputs against both implementations and asserts each one lets the input take effect, so a divergence fails in CI instead of in production. The suite and the `GetPerformanceProfiles` fix it guards are added in [#26733](https://github.com/meshery/meshery/pull/26733); this page documents the suite once that lands.
+`server/models/provider_parity_test.go` is a parity harness for the original list cases. It runs the same search and order inputs against both implementations and asserts each one lets the input take effect, so a divergence fails in CI instead of in production. The suite and the `GetPerformanceProfiles` fix it guards are added in [#26733](https://github.com/meshery/meshery/pull/26733); this page documents the suite once that lands.
 
 The two implementations are observed differently by necessity:
 
