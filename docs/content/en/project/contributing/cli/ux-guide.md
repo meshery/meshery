@@ -144,7 +144,9 @@ For a `view` command, use `viewoutput.HandleViewOutput` from
 `cmd.OutOrStdout()` so callers can capture the formatted output with Cobra.
 
 Start with an empty `savePath`. When the user supplies `--save`, build the
-path from a sanitized filename under `utils.MesheryFolder`. For example,
+path from a sanitized filename under `utils.MesheryFolder`. Match the filename
+extension to the selected format (`.json` for JSON or `.yaml` for YAML).
+For example,
 `mesheryctl/internal/cli/root/model/view.go` passes the path to the same
 helper in both cases.
 
