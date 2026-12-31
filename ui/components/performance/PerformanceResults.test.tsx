@@ -184,7 +184,9 @@ describe('PerformanceResults', () => {
     mockResults(0, [100, 0.25], [200, 0.0004]);
 
     render(<ShareResults />);
-    const [firstShare, secondShare] = await screen.findAllByRole('button', { name: 'Share performance results' });
+    const [firstShare, secondShare] = await screen.findAllByRole('button', {
+      name: 'Share performance results',
+    });
 
     fireEvent.click(firstShare);
     expectShareMessage('I achieved 100.0 RPS running my service at a P99.9 of 250 ms');
@@ -214,7 +216,9 @@ describe('PerformanceResults', () => {
 
     tableProps.renderShare = false;
     rerender(<ShareResults />);
-    expect(screen.queryByRole('button', { name: 'Share performance results' })).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole('button', { name: 'Share performance results' }),
+    ).not.toBeInTheDocument();
 
     tableProps.renderShare = true;
     rerender(<ShareResults />);
