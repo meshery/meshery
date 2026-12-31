@@ -92,9 +92,7 @@ export function compareUnits(quantity1, quantity2) {
       return null;
     }
 
-    const decimalMatch = match[1].match(
-      /^([+-]?)(?:(\d+)(?:\.(\d*))?|\.(\d+))(?:e([+-]?\d+))?$/,
-    );
+    const decimalMatch = match[1].match(/^([+-]?)(?:(\d+)(?:\.(\d*))?|\.(\d+))(?:e([+-]?\d+))?$/);
     if (!decimalMatch) {
       return null;
     }
@@ -103,8 +101,7 @@ export function compareUnits(quantity1, quantity2) {
     const integer = whole ?? '0';
     const fraction = decimal ?? decimalOnly ?? '';
     let digits = `${integer}${fraction}`.replace(/^0+/, '');
-    let scale =
-      (exponentText ? BigInt(exponentText) : 0n) - BigInt(fraction.length);
+    let scale = (exponentText ? BigInt(exponentText) : 0n) - BigInt(fraction.length);
 
     if (!digits) {
       return { sign: '', digits: '0', scale: 0n, unit: match[2] };
