@@ -6,15 +6,15 @@ const useFilterSchema = () => {
   const { data } = useGetEventFiltersQuery();
 
   return {
+    // Only keys GET /api/system/events reads (see GetAllEvents in
+    // server/handlers/events_streamer.go). A key it does not read is dropped
+    // there, so the list would come back unfiltered.
     SEVERITY: {
       value: 'severity',
       description: 'Filter by severity',
       values: Object.values(SEVERITY),
     },
 
-    // Only keys GET /api/system/events reads (see getEventFilter in
-    // server/handlers/events_streamer.go). A key it does not read is dropped
-    // there, so the list would come back unfiltered.
     STATUS: {
       value: 'status',
       description: 'Filter by status',
