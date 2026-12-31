@@ -12,6 +12,8 @@ on:
       - "go.sum"
       - "server/tools/go.mod"
       - "server/tools/go.sum"
+      - "server/gotest-to-allure.js"
+      - "server/gotest-to-allure.test.js"
   pull_request:
     branches:
       - "master"
@@ -24,6 +26,8 @@ on:
       - "go.sum"
       - "server/tools/go.mod"
       - "server/tools/go.sum"
+      - "server/gotest-to-allure.js"
+      - "server/gotest-to-allure.test.js"
   workflow_dispatch:
     inputs:
       logLevel:
@@ -143,6 +147,8 @@ jobs:
         uses: actions/setup-node@v6
         with:
           node-version: 22
+      - name: Test Go-to-Allure converter
+        run: node --test server/gotest-to-allure.test.js
       - name: Run coverage
         run: |
           go test -json --short ./server/... -race -coverprofile=server-coverage.txt -covermode=atomic | tee server-test-output.json

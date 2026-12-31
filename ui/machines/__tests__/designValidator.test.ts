@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { createActor } from 'xstate';
+import { createActor, waitFor } from 'xstate';
 
 // designValidator pulls in `@/rtk-query/meshModel`, `@/rtk-query/design`, and
 // `@/rtk-query/utils` which transitively boot the redux store + RTK query API
@@ -346,5 +346,72 @@ describe('designValidationMachine TAP_ON_ERROR', () => {
 
     expect(listener).toHaveBeenCalledTimes(1);
     actor.stop();
+  });
+});
+
+describe('designValidationMachine relay errors', () => {
+  afterEach(() => {
+    vi.mocked(getComponentDefinition).mockReset();
+    vi.mocked(processDesign).mockReset();
+    vi.mocked(processDesign).mockImplementation(() => ({ components: [] }));
+    vi.restoreAllMocks();
+  });
+
+  it('logs a rejected component lookup at error level and returns to idle', async () => {
+    const failure = new Error('component definition lookup failed');
+    vi.mocked(getComponentDefinition).mockRejectedValueOnce(failure);
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const actor = createActor(designValidationMachine).start();
+
+    try {
+      actor.send(
+        designValidatorCommands.validateDesignComponent({
+          component: {
+            id: 'c-1',
+            component: { kind: 'Deployment', version: 'apps/v1' },
+            modelReference: { name: 'kubernetes' },
+          },
+          returnAddress: 'addr-1',
+        }),
+      );
+      expect(actor.getSnapshot().matches('validateComponentSchema')).toBe(true);
+
+      await waitFor(actor, (state) => state.matches('idle'), { timeout: 1000 });
+
+      expect(log).toHaveBeenCalledExactlyOnceWith(
+        'error while relaying validateComponentSchema',
+        expect.objectContaining({ error: failure }),
+      );
+    } finally {
+      actor.stop();
+    }
+  });
+
+  it('logs a failed whole-design preparation at error level and returns to idle', async () => {
+    const failure = new Error('design preparation failed');
+    vi.mocked(processDesign).mockImplementationOnce(() => {
+      throw failure;
+    });
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const actor = createActor(designValidationMachine).start();
+
+    try {
+      actor.send(
+        designValidatorCommands.validateDesignSchema({
+          design: { components: [] },
+          returnAddress: 'addr-2',
+        }),
+      );
+      expect(actor.getSnapshot().matches('validateDesignSchema')).toBe(true);
+
+      await waitFor(actor, (state) => state.matches('idle'), { timeout: 1000 });
+
+      expect(log).toHaveBeenCalledExactlyOnceWith(
+        'error while relaying validateDesignSchema',
+        expect.objectContaining({ error: failure }),
+      );
+    } finally {
+      actor.stop();
+    }
   });
 });
