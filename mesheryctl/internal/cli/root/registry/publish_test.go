@@ -186,3 +186,11 @@ func TestLoadPublishRelationships_ReadsLatestVersionFromRepo(t *testing.T) {
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "--models-dir")
 }
+
+func TestPublishUsesRelationships(t *testing.T) {
+	assert.True(t, publishUsesRelationships("website", "md"))
+	assert.True(t, publishUsesRelationships("website", "js"))
+	assert.False(t, publishUsesRelationships("website", "mdx"))
+	assert.False(t, publishUsesRelationships("remote-provider", ""))
+	assert.False(t, publishUsesRelationships("meshery", ""))
+}

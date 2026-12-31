@@ -167,7 +167,7 @@ mesheryctl registry publish website "$CRED" 1DZHnzxYWOlJ69Oguz4LkRVTFM79kC2tuvdw
 
 		models = modelCSVHelper.Models
 		components = componentCSVHelper.Components
-		if !publishDryRun {
+		if !publishDryRun && publishUsesRelationships(system, outputFormat) {
 			modelsDir := publishModelsDir
 			if !cmd.Flags().Changed("models-dir") {
 				modelsDir = defaultModelsLocation()
@@ -229,6 +229,12 @@ func spreadsheetRequestError(resp *sheets.Spreadsheet, err error) string {
 		}
 	}
 	return fmt.Sprintf("Request to Google Spreadsheet did not succeed.\n\nReturned error: %s", err.Error())
+}
+
+// publishUsesRelationships reports whether the target system and output format
+// consume repository relationships during publish.
+func publishUsesRelationships(targetSystem, format string) bool {
+	return targetSystem == "website" && (format == "md" || format == "js")
 }
 
 // loadPublishRelationships loads publishable relationships from the newest
