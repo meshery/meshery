@@ -6879,11 +6879,39 @@ func (l *RemoteProvider) GetEnvironments(token, page, pageSize, search, order, f
 		return nil, withRemoteResponseMetadata(ErrDataRead(err, "Environments"), resp)
 	}
 
-	if resp.StatusCode == http.StatusOK || resp.StatusCode == http.StatusNoContent {
+	if resp.StatusCode == http.StatusNoContent {
+		l.Log.Info("No environments returned from remote provider")
+		return emptyCollectionPageResponse(page, "environments")
+	}
+
+	if resp.StatusCode == http.StatusOK {
 		l.Log.Info("Environments data retrieved from remote provider")
 		return bd, nil
 	}
 	return nil, withRemoteResponseMetadata(ErrFetch(fmt.Errorf("failed to get environments"), "Environments", resp.StatusCode), resp)
+}
+
+// emptyCollectionPageResponse stands in for a 204 from the remote provider.
+// EnvironmentPage omits page 0 and an empty list, so the fields are written out.
+func emptyCollectionPageResponse(page, collection string) ([]byte, error) {
+	pageNumber := 0
+	if page != "" {
+		parsedPage, err := strconv.Atoi(page)
+		if err != nil {
+			return nil, ErrPageNumber(err)
+		}
+		if parsedPage < 0 {
+			return nil, ErrPageNumber(fmt.Errorf("page must not be negative: %d", parsedPage))
+		}
+		pageNumber = parsedPage
+	}
+
+	return json.Marshal(map[string]any{
+		"page":       pageNumber,
+		"pageSize":   0,
+		"totalCount": 0,
+		collection:   []any{},
+	})
 }
 
 func (l *RemoteProvider) GetEnvironmentByID(req *http.Request, environmentID, orgID string) ([]byte, error) {
@@ -7213,7 +7241,12 @@ func (l *RemoteProvider) GetConnectionsOfEnvironment(req *http.Request, environm
 		return nil, withRemoteResponseMetadata(readErr, resp)
 	}
 
-	if resp.StatusCode == http.StatusOK || resp.StatusCode == http.StatusNoContent {
+	if resp.StatusCode == http.StatusNoContent {
+		l.Log.Info("No connections returned for environment")
+		return emptyCollectionPageResponse(page, "connections")
+	}
+
+	if resp.StatusCode == http.StatusOK {
 		l.Log.Info("Connections retrieved from environment")
 		return bdr, nil
 	}
