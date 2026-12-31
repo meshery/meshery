@@ -2,6 +2,8 @@ package registry
 
 import (
 	"fmt"
+	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/meshery/meshkit/errors"
@@ -25,6 +27,10 @@ var (
 	ErrRegistryInitCode          = "mesheryctl-1277"
 	ErrGeneratePrerequisitesCode = "mesheryctl-1278"
 	ErrSheetCredentialCode       = "mesheryctl-1290"
+	ErrReadModelVersionsCode     = "mesheryctl-1308"
+	ErrReadModelFilesCode        = "mesheryctl-1309"
+	ErrWriteRelationshipsCode    = "mesheryctl-1310"
+	ErrInheritRelationshipsCode  = "mesheryctl-1311"
 )
 
 func errString(err error) string {
@@ -128,4 +134,55 @@ func ErrSheetCredential(err error) error {
 		[]string{cause},
 		[]string{"The credential is not a base64-encoded Google service account key", "The decoded service account key is not valid JSON or is missing fields"},
 		[]string{"Pass the service account key JSON base64-encoded, for example \"$(base64 < service-account.json)\"", "Download a fresh key for the service account from the Google Cloud console"})
+}
+
+// ErrReadModelVersions is returned when the model or version directories under
+// path cannot be listed, so new model versions cannot be found.
+func ErrReadModelVersions(err error, path string) error {
+	return errors.New(ErrReadModelVersionsCode, errors.Alert,
+		[]string{"Unable to list model versions"},
+		[]string{fmt.Sprintf("Unable to list the model versions in %q: %s", path, errString(err))},
+		[]string{"The directory is not readable", "The models directory was modified while the command was running"},
+		[]string{"Ensure the directory and everything in it is readable, then rerun the command"}).WithCause(err)
+}
+
+// ErrReadModelFiles is returned when a component or relationship definition, or
+// the directory holding it, cannot be read or decoded. newVersionPath is the
+// model version left incomplete, or empty if there is none.
+func ErrReadModelFiles(err error, path, newVersionPath string) error {
+	return errors.New(ErrReadModelFilesCode, errors.Alert,
+		[]string{"Unable to read a model definition"},
+		[]string{fmt.Sprintf("Unable to read %q: %s%s", path, errString(err), retryCarryForward(newVersionPath))},
+		[]string{"The file or directory is not readable", "The file is not a valid component or relationship definition"},
+		[]string{"Ensure the file or directory is readable", "Correct the definition, or remove it if it is not needed"}).WithCause(err)
+}
+
+// ErrWriteRelationships is returned when the relationships inherited by the
+// model version in newVersionPath cannot be written to path.
+func ErrWriteRelationships(err error, path, newVersionPath string) error {
+	return errors.New(ErrWriteRelationshipsCode, errors.Alert,
+		[]string{"Unable to write inherited relationships"},
+		[]string{fmt.Sprintf("Unable to write %q: %s%s", path, errString(err), retryCarryForward(newVersionPath))},
+		[]string{"Insufficient filesystem permissions", "There is not enough free disk space", "A file or directory with the same name already exists"},
+		[]string{"Ensure the models directory is writable and has free disk space", "Remove any file or directory that is in the way"}).WithCause(err)
+}
+
+// ErrInheritRelationships is returned when the model version in newVersionPath
+// did not inherit from failedVersions, whose own relationships are incomplete.
+func ErrInheritRelationships(modelName string, failedVersions []string, newVersionPath string) error {
+	return errors.New(ErrInheritRelationshipsCode, errors.Alert,
+		[]string{"Relationships were not inherited from a failed model version"},
+		[]string{fmt.Sprintf("%s %s did not inherit from %s, which failed%s", modelName, filepath.Base(newVersionPath), strings.Join(failedVersions, ", "), retryCarryForward(newVersionPath))},
+		[]string{"The relationships of an older version generated in the same run could not be completed"},
+		[]string{"Resolve the errors reported for the older version first"})
+}
+
+// retryCarryForward tells how to carry relationships to the model version in
+// newVersionPath again. Only versions created by a run inherit relationships,
+// so an incomplete one has to be removed first.
+func retryCarryForward(newVersionPath string) string {
+	if newVersionPath == "" {
+		return ""
+	}
+	return fmt.Sprintf(". Once resolved, remove %q and rerun to retry", newVersionPath)
 }

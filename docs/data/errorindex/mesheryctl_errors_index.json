@@ -4857,6 +4857,80 @@
       "suggestedRemediation": [
         "Review the reported findings and remediations, update the design, and re-run `mesheryctl design analyze -f <design>`"
       ]
+    },
+    {
+      "code": "mesheryctl-1308",
+      "moniker": "ErrReadModelVersionsCode",
+      "component": {
+        "name": "mesheryctl",
+        "type": "client"
+      },
+      "numericCode": "1308",
+      "severity": "alert",
+      "shortDescription": "Unable to list model versions",
+      "probableCause": [
+        "The directory is not readable",
+        "The models directory was modified while the command was running"
+      ],
+      "suggestedRemediation": [
+        "Ensure the directory and everything in it is readable, then rerun the command"
+      ]
+    },
+    {
+      "code": "mesheryctl-1309",
+      "moniker": "ErrReadModelFilesCode",
+      "component": {
+        "name": "mesheryctl",
+        "type": "client"
+      },
+      "numericCode": "1309",
+      "severity": "alert",
+      "shortDescription": "Unable to read a model definition",
+      "probableCause": [
+        "The file or directory is not readable",
+        "The file is not a valid component or relationship definition"
+      ],
+      "suggestedRemediation": [
+        "Ensure the file or directory is readable",
+        "Correct the definition, or remove it if it is not needed"
+      ]
+    },
+    {
+      "code": "mesheryctl-1310",
+      "moniker": "ErrWriteRelationshipsCode",
+      "component": {
+        "name": "mesheryctl",
+        "type": "client"
+      },
+      "numericCode": "1310",
+      "severity": "alert",
+      "shortDescription": "Unable to write inherited relationships",
+      "probableCause": [
+        "Insufficient filesystem permissions",
+        "There is not enough free disk space",
+        "A file or directory with the same name already exists"
+      ],
+      "suggestedRemediation": [
+        "Ensure the models directory is writable and has free disk space",
+        "Remove any file or directory that is in the way"
+      ]
+    },
+    {
+      "code": "mesheryctl-1311",
+      "moniker": "ErrInheritRelationshipsCode",
+      "component": {
+        "name": "mesheryctl",
+        "type": "client"
+      },
+      "numericCode": "1311",
+      "severity": "alert",
+      "shortDescription": "Relationships were not inherited from a failed model version",
+      "probableCause": [
+        "The relationships of an older version generated in the same run could not be completed"
+      ],
+      "suggestedRemediation": [
+        "Resolve the errors reported for the older version first"
+      ]
     }
   ],
   "schemaVersion": 2

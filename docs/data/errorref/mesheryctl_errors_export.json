@@ -2567,6 +2567,42 @@
         "short_description": "Design security analysis reported findings",
         "probable_cause": "One or more components or evaluated relationships in the design matched a pre-deploy security rule",
         "suggested_remediation": "Review the reported findings and remediations, update the design, and re-run `mesheryctl design analyze -f <design>`"
+      },
+      "1308": {
+        "name": "ErrReadModelVersionsCode",
+        "code": "1308",
+        "severity": "Alert",
+        "long_description": "",
+        "short_description": "Unable to list model versions",
+        "probable_cause": "The directory is not readable\nThe models directory was modified while the command was running",
+        "suggested_remediation": "Ensure the directory and everything in it is readable, then rerun the command"
+      },
+      "1309": {
+        "name": "ErrReadModelFilesCode",
+        "code": "1309",
+        "severity": "Alert",
+        "long_description": "",
+        "short_description": "Unable to read a model definition",
+        "probable_cause": "The file or directory is not readable\nThe file is not a valid component or relationship definition",
+        "suggested_remediation": "Ensure the file or directory is readable\nCorrect the definition, or remove it if it is not needed"
+      },
+      "1310": {
+        "name": "ErrWriteRelationshipsCode",
+        "code": "1310",
+        "severity": "Alert",
+        "long_description": "",
+        "short_description": "Unable to write inherited relationships",
+        "probable_cause": "Insufficient filesystem permissions\nThere is not enough free disk space\nA file or directory with the same name already exists",
+        "suggested_remediation": "Ensure the models directory is writable and has free disk space\nRemove any file or directory that is in the way"
+      },
+      "1311": {
+        "name": "ErrInheritRelationshipsCode",
+        "code": "1311",
+        "severity": "Alert",
+        "long_description": "",
+        "short_description": "Relationships were not inherited from a failed model version",
+        "probable_cause": "The relationships of an older version generated in the same run could not be completed",
+        "suggested_remediation": "Resolve the errors reported for the older version first"
       }
     }
   }
