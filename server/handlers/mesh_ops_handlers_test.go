@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"net"
 	"net/http"
@@ -786,8 +787,16 @@ func TestParseDeleteOp(t *testing.T) {
 		{"on", true, false},
 		{"true", true, false},
 		{"1", true, false},
+		{"ON", true, false},
+		{"False", false, false},
 		{"banana", false, true},
 		{"flase", false, true},
+		{"t", false, true},
+		{"f", false, true},
+		{" on", false, true},
+		{"true ", false, true},
+		{" false", false, true},
+		{" ", false, true},
 	}
 	for _, tt := range tests {
 		got, err := parseDeleteOp(tt.value)
@@ -821,6 +830,25 @@ func TestMeshOpsHandlerRejectsInvalidDeleteOp(t *testing.T) {
 	rec := httptest.NewRecorder()
 	h.MeshOpsHandler(rec, req, &models.Preference{}, &models.User{}, &models.DefaultLocalProvider{})
 	if rec.Code != http.StatusBadRequest {
-		t.Errorf("expected HTTP %d for invalid deleteOp, got %d", http.StatusBadRequest, rec.Code)
+		t.Fatalf("expected HTTP %d for invalid deleteOp, got %d; body: %s", http.StatusBadRequest, rec.Code, rec.Body.String())
+	}
+	// Assert the rejection came from deleteOp validation, not the adapter
+	// guard below it, which also answers 400 for this request.
+	var resp struct {
+		Code                 string   `json:"code"`
+		LongDescription      []string `json:"longDescription"`
+		SuggestedRemediation []string `json:"suggestedRemediation"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("response is not valid JSON: %v; body: %s", err, rec.Body.String())
+	}
+	if resp.Code != ErrInvalidBoolQueryParamCode {
+		t.Errorf("error code = %q, want %q; body: %s", resp.Code, ErrInvalidBoolQueryParamCode, rec.Body.String())
+	}
+	if !strings.Contains(strings.Join(resp.LongDescription, " "), `"deleteOp"`) {
+		t.Errorf("error description does not name deleteOp: %v", resp.LongDescription)
+	}
+	if remediation := strings.Join(resp.SuggestedRemediation, " "); !strings.Contains(remediation, "on, true, 1") || !strings.Contains(remediation, "false, 0, off") {
+		t.Errorf("remediation does not list the accepted deleteOp values: %v", resp.SuggestedRemediation)
 	}
 }

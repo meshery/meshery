@@ -1455,6 +1455,21 @@ func ErrInvalidBoolQueryParam(param, value string) error {
 	)
 }
 
+// ErrInvalidDeleteOp is returned when the deleteOp form field of an adapter
+// operation is present but is not one of its accepted boolean spellings. It
+// shares ErrInvalidBoolQueryParamCode, but its remediation lists only the
+// values parseDeleteOp accepts, so following it cannot fail again.
+func ErrInvalidDeleteOp(value string) error {
+	return errors.New(
+		ErrInvalidBoolQueryParamCode,
+		errors.Alert,
+		[]string{"Invalid deleteOp value"},
+		[]string{fmt.Sprintf("form field %q must be a boolean, got %q", "deleteOp", value)},
+		[]string{"The value is not a recognized deleteOp boolean literal"},
+		[]string{"Use one of: on, true, 1 to delete; false, 0, off, or omit the field to apply"},
+	)
+}
+
 // ErrInvalidWaitTimeout is returned when waitTimeout is present with
 // wait=true but is not a positive duration within the maximum wait.
 func ErrInvalidWaitTimeout(value string) error {

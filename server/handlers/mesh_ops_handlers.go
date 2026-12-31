@@ -321,17 +321,18 @@ func (h *Handler) deleteAdapter(meshAdapters []*models.Adapter, w http.ResponseW
 	return newMeshAdapters, nil
 }
 
-// parseDeleteOp parses the deleteOp form value as a boolean. Empty, "false",
-// "0" and "off" mean apply; "on", "true" and "1" mean delete. Any other value
-// is an error, so a typo can never silently become a delete operation.
+// parseDeleteOp is case-insensitive. An omitted or empty field, "false", "0",
+// or "off" means apply. "on", "true", or "1" means delete. Any other value,
+// including whitespace-padded spellings, is rejected so a nonempty field alone
+// cannot trigger deletion.
 func parseDeleteOp(value string) (bool, error) {
-	switch strings.ToLower(strings.TrimSpace(value)) {
+	switch strings.ToLower(value) {
 	case "", "false", "0", "off":
 		return false, nil
 	case "on", "true", "1":
 		return true, nil
 	default:
-		return false, ErrInvalidBoolQueryParam("deleteOp", value)
+		return false, ErrInvalidDeleteOp(value)
 	}
 }
 

@@ -220,7 +220,10 @@ type adapterOpsParamsWrapper struct {
 	Query      string `json:"query"`
 	CustomBody string `json:"customBody"`
 	Namespace  string `json:"namespace"`
-	Delete     string `json:"deleteOp"`
+	// Delete is the deleteOp form field. It is case-insensitive: "on", "true"
+	// or "1" deletes; an omitted or empty field, "false", "0" or "off"
+	// applies. Any other value is rejected with HTTP 400.
+	Delete string `json:"deleteOp"`
 }
 
 type mesheryFilterResponseWrapper struct {

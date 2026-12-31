@@ -67492,6 +67492,71 @@ paths:
             text/plain:
               schema:
                 type: string
+  /api/system/adapter/operation:
+    post:
+      x-internal:
+        - meshery
+      tags:
+        - System_API_System
+      summary: Send an operation to a Meshery adapter
+      description: >-
+        Sends the named operation to the adapter at the given location for the selected Kubernetes contexts. The
+        `deleteOp` form field decides whether the operation deletes: it is case-insensitive, and `on`, `true` or `1`
+        deletes, while an omitted or empty field, `false`, `0` or `off` applies. Any other `deleteOp` value is
+        rejected with HTTP 400 before the adapter is contacted, so a typo cannot turn an apply into a delete.
+      operationId: sendAdapterOperation
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                adapter:
+                  type: string
+                  description: Location (host:port) of the adapter to send the operation to.
+                query:
+                  type: string
+                  description: Name of the operation to run on the adapter.
+                customBody:
+                  type: string
+                  description: Custom body passed through to the adapter operation.
+                namespace:
+                  type: string
+                  description: Kubernetes namespace for the operation. Defaults to `default` when omitted or empty.
+                version:
+                  type: string
+                  description: Version of the service mesh to operate on.
+                deleteOp:
+                  type: string
+                  description: >-
+                    Whether the operation deletes instead of applies. Case-insensitive: `on`, `true` or `1` deletes;
+                    an omitted or empty field, `false`, `0` or `off` applies. Any other value returns HTTP 400.
+      responses:
+        '200':
+          description: The operation was dispatched to the adapter.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required:
+                  - operationId
+                properties:
+                  operationId:
+                    type: string
+                    format: uuid
+                    description: ID of the dispatched operation, used to follow its events.
+        '400':
+          description: >-
+            The request was rejected before dispatch, for example an unrecognised `deleteOp` value, an unknown
+            adapter location, or no valid Kubernetes config.
+          content:
+            application/json:
+              schema:
+                type: object
+                description: MeshKit error object with code, severity, description and remediation.
   /api/integrations/credentials:
     get:
       x-internal:
