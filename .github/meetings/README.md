@@ -4,12 +4,12 @@ This directory contains archived meeting minutes from the Meshery community.
 
 ## Overview
 
-Meeting minutes are automatically fetched from the community discussion forum's "meetings" tag and committed to this repository daily via GitHub Actions.
+The daily GitHub Actions workflow reads the Discourse `meetings` feed and archives the newest topic whose title matches the Meshery Development or Build & Release meeting naming conventions. The tag also covers general community posts. Keep the meeting name and date in the topic title when posting notes. If the feed has no matching topic, the archive is left alone.
 
 ## Structure
 
 - `archive/` - Contains meeting minutes in Markdown format
-  - Files are named using the pattern: `YYYY-MM-DD-meeting.md`
+  - Files are named using the pattern: `YYYY-MM-DD-<topic-id>.md`
   - Each file includes:
     - Meeting title
     - Date

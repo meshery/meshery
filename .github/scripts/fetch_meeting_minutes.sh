@@ -37,12 +37,20 @@ fi
 
 echo "Tag data fetched successfully"
 
-# Extract the latest topic from the meetings tag
-# Using jq to parse JSON and get the first topic
-LATEST_TOPIC=$(echo "$TAG_JSON" | jq -r '.topic_list.topics[]? | @json' 2>/dev/null | head -1 || echo "")
+# The meetings tag also includes introductions and discussion threads. Match the
+# titles used for Meshery development and Build & Release meeting notes.
+LATEST_TOPIC=$(printf '%s\n' "$TAG_JSON" | jq -c '
+    [.topic_list.topics[]?
+    | select((.created_at | type) == "string")
+    | select((.title // "") | test(
+        "^(\\[recap\\][[:space:]-]+)?meshery[[:space:]]+((development|dev)[[:space:]]+meeting|build[[:space:]]+(and|&)[[:space:]]+release([[:space:]]+(meeting|call))?)([[:space:]]+minutes([[:space:][:punct:]]|$)|[[:space:]]*[|(:–—-]|[[:space:]]+[0-9])";
+        "i"
+    ))]
+    | max_by(.created_at) // empty
+' 2>/dev/null || echo "")
 
-if [ -z "$LATEST_TOPIC" ] || [ "$LATEST_TOPIC" = "null" ]; then
-    echo "No topics found with the meetings tag"
+if [ -z "$LATEST_TOPIC" ]; then
+    echo "No Meshery development or Build & Release meeting notes found in the meetings tag"
     exit 0
 fi
 
