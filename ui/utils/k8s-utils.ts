@@ -85,12 +85,12 @@ const VALID_UNIT_SUFFIXES = new Set([
   'n',
   'u',
   'm',
-  'b',
   'k',
-  'g',
-  't',
-  'p',
-  'e',
+  'M',
+  'G',
+  'T',
+  'P',
+  'E',
   'ki',
   'mi',
   'gi',
@@ -98,6 +98,7 @@ const VALID_UNIT_SUFFIXES = new Set([
   'pi',
   'ei',
 ]);
+const BINARY_UNIT_SUFFIXES = ['ki', 'mi', 'gi', 'ti', 'pi', 'ei'];
 
 export function compareUnits(quantity1, quantity2) {
   const parseUnit = (raw) => {
@@ -105,13 +106,21 @@ export function compareUnits(quantity1, quantity2) {
       return null;
     }
 
-    const normalized = raw.replace(/\s/g, '').toLowerCase();
-    const match = normalized.match(/^([+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?)(.*)$/);
-    if (!match || !VALID_UNIT_SUFFIXES.has(match[2])) {
+    const compact = raw.replace(/\s/g, '');
+    const match = compact.match(/^([+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?)(.*)$/);
+    if (!match) {
       return null;
     }
 
-    const decimalMatch = match[1].match(/^([+-]?)(?:(\d+)(?:\.(\d*))?|\.(\d+))(?:e([+-]?\d+))?$/);
+    const suffix = match[2];
+    const unit = VALID_UNIT_SUFFIXES.has(suffix)
+      ? suffix
+      : BINARY_UNIT_SUFFIXES.find((candidate) => candidate.toLowerCase() === suffix.toLowerCase());
+    if (unit === undefined) {
+      return null;
+    }
+
+    const decimalMatch = match[1].match(/^([+-]?)(?:(\d+)(?:\.(\d*))?|\.(\d+))(?:[eE]([+-]?\d+))?$/);
     if (!decimalMatch) {
       return null;
     }
@@ -123,7 +132,7 @@ export function compareUnits(quantity1, quantity2) {
     let scale = (exponentText ? BigInt(exponentText) : 0n) - BigInt(fraction.length);
 
     if (!digits) {
-      return { sign: '', digits: '0', scale: 0n, unit: match[2] };
+      return { sign: '', digits: '0', scale: 0n, unit };
     }
 
     const trailingZeros = digits.match(/0+$/)?.[0].length ?? 0;
@@ -136,7 +145,7 @@ export function compareUnits(quantity1, quantity2) {
       sign: sign === '-' ? '-' : '',
       digits,
       scale,
-      unit: match[2],
+      unit,
     };
   };
 

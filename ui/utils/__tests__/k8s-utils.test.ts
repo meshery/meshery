@@ -145,6 +145,8 @@ describe('compareUnits', () => {
   it('returns false when unit suffixes differ', () => {
     expect(compareUnits('100Mi', '100Gi')).toBe(false);
     expect(compareUnits('500m', '500')).toBe(false);
+    expect(compareUnits('1M', '1m')).toBe(false);
+    expect(compareUnits('1m', '1M')).toBe(false);
   });
 
   it('compares fractional quantities accurately', () => {
@@ -169,6 +171,8 @@ describe('compareUnits', () => {
     expect(compareUnits('invalid', 'invalid')).toBe(false);
     expect(compareUnits('100Mi', 'invalid')).toBe(false);
     expect(compareUnits('1foo', '1foo')).toBe(false);
+    expect(compareUnits('1b', '1b')).toBe(false);
+    expect(compareUnits('1g', '1g')).toBe(false);
   });
 });
 
