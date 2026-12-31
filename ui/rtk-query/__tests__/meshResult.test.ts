@@ -76,6 +76,8 @@ describe('meshResult – schemas wrapper hooks', () => {
           pagesize: 25,
           search: 'app',
           sortOrder: 'asc',
+          from: '2026-01-01',
+          to: '2026-01-31',
         }),
       { wrapper },
     );
@@ -90,6 +92,8 @@ describe('meshResult – schemas wrapper hooks', () => {
     expect(url.searchParams.get('pagesize')).toBe('25');
     expect(url.searchParams.get('search')).toBe('app');
     expect(url.searchParams.get('order')).toBe('asc');
+    expect(url.searchParams.get('from')).toBe('2026-01-01');
+    expect(url.searchParams.get('to')).toBe('2026-01-31');
     expect(result.current.data).toEqual(payload);
   });
 
@@ -121,7 +125,7 @@ describe('meshResult – schemas wrapper hooks', () => {
     expect(unwrapped).toEqual(payload);
   });
 
-  it('prefers canonical order over sortOrder when both are supplied', async () => {
+  it('prefers canonical order over sortOrder when both are supplied and falls back when order is empty', async () => {
     fetchMock.mockResolvedValue(okResponse({ results: [] }));
     const { meshResultMod, wrapper } = await setup();
 
@@ -131,8 +135,14 @@ describe('meshResult – schemas wrapper hooks', () => {
       await result.current[0]({ order: 'created_at desc', sortOrder: 'asc' }).unwrap();
     });
 
-    const req = fetchMock.mock.calls[0][0] as Request;
-    const url = new URL(req.url);
-    expect(url.searchParams.get('order')).toBe('created_at desc');
+    const req1 = fetchMock.mock.calls[0][0] as Request;
+    expect(new URL(req1.url).searchParams.get('order')).toBe('created_at desc');
+
+    await act(async () => {
+      await result.current[0]({ order: '', sortOrder: 'asc' }).unwrap();
+    });
+
+    const req2 = fetchMock.mock.calls[1][0] as Request;
+    expect(new URL(req2.url).searchParams.get('order')).toBe('asc');
   });
 });

@@ -19,7 +19,7 @@ const mapResultsQueryArg = (queryArg?: GetResultsQueryArg): GetPerformanceResult
   page: queryArg?.page,
   pagesize: queryArg?.pagesize !== undefined ? String(queryArg.pagesize) : undefined,
   search: queryArg?.search,
-  order: queryArg?.order ?? queryArg?.sortOrder,
+  order: queryArg?.order || queryArg?.sortOrder,
   from: queryArg?.from,
   to: queryArg?.to,
 });
