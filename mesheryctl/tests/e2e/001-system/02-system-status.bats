@@ -13,3 +13,9 @@ setup() {
     assert_line --regexp "meshery(|-(broker|meshsync|operator))"
     assert_line --regexp "Running"
 }
+
+@test "mesheryctl system status rejects extra arguments" {
+    run $MESHERYCTL_BIN system status extra-arg
+    assert_failure
+    assert_output --partial "too many arguments specified"
+}
