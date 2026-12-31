@@ -272,9 +272,16 @@ The hook and `make verify` both read the working tree. An untracked file in an
 imported package can hide a missing dependency, and deleting a file can break
 callers outside the packages checked by the hook. Stage all required sources
 and test the commit in a clean checkout. Neither check stages edits.
-To remove the standalone hook, delete only the `pre-commit` file you created
-above (or `hooks/go-pre-commit` inside `$(git rev-parse --git-common-dir)` if you
-used Husky). Linked worktrees normally share `hooks/` files. CI still runs its
+
+To remove the hook, follow the steps for your setup.
+
+- **Standalone:** Delete only the `pre-commit` file you created above.
+- **Husky:** First remove the block from `(` through `) || exit 1` that you
+  added to `ui/.husky/pre-commit`. Keep the existing
+  `cd ui && npx lint-staged` line. Then delete
+  `$(git rev-parse --git-common-dir)/hooks/go-pre-commit`.
+
+Linked worktrees normally share `hooks/` files. CI still runs its
 own checks.
 
 ## Validate with the Quality Gate (No-Mistakes)
