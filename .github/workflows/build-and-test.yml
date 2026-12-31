@@ -102,6 +102,7 @@ jobs:
             out/ui/test-report.md
             out/pr/
           if-no-files-found: ignore
+          retention-days: 14
   merge-allure-results:
     # Shards upload allure-results-1..N; recombine them into the single
     # allure-results artifact that publish-allure-report consumes. Push to
@@ -125,6 +126,7 @@ jobs:
           name: allure-results
           path: allure-results/
           if-no-files-found: ignore
+          retention-days: 14
   publish-allure-report:
     # The E2E workflow uploads its report before enforcing the Playwright
     # verdict. Run this publisher after a failed suite so the failure remains
