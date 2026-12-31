@@ -45,7 +45,7 @@ The commands below use `make`. If `make` is not available on your system (for ex
 In case of any installation issues, use the [discussion forum](https://discuss.meshery.io/).
 {{% /alert %}}
 
-Before building, run `sass --embedded --version` and check that the output contains `protocolVersion`. If it does not, put the [standalone Dart Sass release](https://github.com/sass/dart-sass/releases) first on your `PATH` and run the command again. This is the same check that `make site` runs, but `npm run site` skips it. See [troubleshooting the docs build]({{< ref "project/contributing/contributing-build-environment.md" >}}) for details.
+Before building, run `sass --embedded --version`. If the command is not found or the output does not contain `protocolVersion`, install the [standalone Dart Sass release](https://github.com/sass/dart-sass/releases), put its directory first on your `PATH`, and run the command again. This is the same check that `make site` runs, but `npm run site` skips it. See [troubleshooting Dart Sass]({{< ref "project/contributing/contributing-build-environment.md#the-docs-build-fails-on-sass-even-though-sass-is-installed" >}}) for details.
 
 ### Get the code
 
