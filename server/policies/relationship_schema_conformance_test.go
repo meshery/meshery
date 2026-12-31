@@ -28,7 +28,7 @@ import (
 
 // relationshipConformanceModels are the models whose relationship definitions are
 // held to schema conformance. Every version directory of each is checked.
-var relationshipConformanceModels = []string{"kubernetes", "cert-manager", "infisical-operator"}
+var relationshipConformanceModels = []string{"kubernetes", "cert-manager", "infisical-operator", "aws-memorydb-controller"}
 
 // knownUnresolvedMutationPaths are definitions that already carry the
 // meshery/meshery#21482 defect and predate this guard, keyed
@@ -49,6 +49,11 @@ var knownUnresolvedMutationPaths = map[string]bool{
 	"kubernetes/edge-non-binding-reference-tvyop.json|Job|configuration.spec.jobTemplate":                                            true,
 	"kubernetes/edge-non-binding-reference-ulrah.json|ResourceClaim|configuration.spec.deviceClassName":                              true,
 	"kubernetes/edge-non-binding-reference-wasdd.json|StorageClass|configuration.spec.storageClassName":                              true,
+
+	// Neither MultiRegionCluster nor Cluster has a field that links the two in
+	// any shipped version, so this one cannot be repaired by changing the path.
+	// Found while fixing meshery/meshery#27341.
+	"aws-memorydb-controller/hierarchical-parent-inventory-bdmaa.json|MultiRegionCluster|configuration.spec.regionalClusters": true,
 }
 
 // modelVersionDirs returns every `models/<model>/<version>/v1.0.0` directory,
