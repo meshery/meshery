@@ -142,11 +142,7 @@ func fetchFilters(baseURL string, catalog bool, searchString string, pageSize, p
 	// an empty page, but would leave a pointer nil for the callers to crash on.
 	var response models.FiltersAPIResponse
 
-	endpoint := baseURL + "/api/filter"
-	if catalog {
-		endpoint += "/catalog"
-	}
-
+	endpoint := baseURL + "/" + filterListPath(catalog)
 	endpoint = fmt.Sprintf("%s?pagesize=%d&page=%d", endpoint, pageSize, pageNumber)
 	if searchString != "" {
 		endpoint = endpoint + "&search=" + url.QueryEscape(searchString)
