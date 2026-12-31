@@ -133,7 +133,7 @@ platform-appropriate health checks.
 | --- | --- |
 | `mesheryctl system channel view` | Shows the current context's channel and version. Add `-a` (`--all`) for every context. |
 | `mesheryctl system channel set <channel>` | Sets the channel for the current context. The channel is `stable`, `stable-<version>` (for example `stable-v0.9.2`), `edge`, or `edge-latest`. |
-| `mesheryctl system channel switch <channel>` | Sets the channel and redeploys Meshery on it. |
+| `mesheryctl system channel switch <channel>` | Sets the channel and redeploys Meshery on it. See the [command reference]({{< ref "reference/mesheryctl/system/channel/switch.md" >}}) for what happens when you decline the restart or it fails. |
 
 Both `set` and `switch` require exactly one release channel argument.
 
