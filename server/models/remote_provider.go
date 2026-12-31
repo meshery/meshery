@@ -2764,10 +2764,23 @@ func (l *RemoteProvider) DeleteEvent(token string, eventID core.Uuid) error {
 	}
 
 	l.Log.Info("attempting to delete event in remote provider for event ID: ", eventID)
-	remoteProviderURL, _ := url.Parse(fmt.Sprintf("%s/api/events/%s", l.RemoteProviderURL, eventID.String()))
+	remoteProviderURL, err := url.Parse(fmt.Sprintf("%s/api/events/%s", l.RemoteProviderURL, eventID.String()))
+	if err != nil {
+		l.Log.Error(ErrPost(err, "event status", http.StatusInternalServerError))
+		return ErrPost(err, "event status", http.StatusInternalServerError)
+	}
 	l.Log.Debug("constructed event deletion url: ", remoteProviderURL.String())
-	cReq, _ := http.NewRequest(http.MethodDelete, remoteProviderURL.String(), nil)
+	cReq, err := http.NewRequest(http.MethodDelete, remoteProviderURL.String(), nil)
+	if err != nil {
+		l.Log.Error(ErrPost(err, "event status", http.StatusInternalServerError))
+		return ErrPost(err, "event status", http.StatusInternalServerError)
+	}
 	resp, err := l.DoRequest(cReq, token)
+	if resp != nil {
+		defer func() {
+			_ = resp.Body.Close()
+		}()
+	}
 	if err != nil {
 		return ErrUnreachableRemoteProvider(err)
 	}
