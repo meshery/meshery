@@ -16,6 +16,13 @@ const types = {
 // Builds the server without listening, so tests can choose the folder and backend.
 function createServer({ root, backend }) {
   const proxy = httpProxy.createProxyServer({ target: backend });
+  const lexicalRoot = path.resolve(root);
+  let resolvedRoot;
+  try {
+    resolvedRoot = fs.realpathSync(lexicalRoot);
+  } catch {
+    resolvedRoot = lexicalRoot;
+  }
   // Stop the upstream request when the client goes away, so streams do not stay open.
   proxy.on('proxyReq', (proxyReq, req, res) => {
     res.on('close', () => {
@@ -51,8 +58,8 @@ function createServer({ root, backend }) {
       return res.end('Bad request');
     }
 
-    let file = path.join(root, decoded).replace(/\/+$/, '');
-    if (file !== root && !file.startsWith(root + path.sep)) {
+    let file = path.join(lexicalRoot, decoded).replace(/\/+$/, '');
+    if (file !== lexicalRoot && !file.startsWith(lexicalRoot + path.sep)) {
       res.writeHead(403);
       return res.end();
     }
@@ -61,7 +68,19 @@ function createServer({ root, backend }) {
     if (!fs.existsSync(file) && fs.existsSync(file + '.html')) file += '.html';
     if (fs.existsSync(file) && fs.statSync(file).isDirectory()) file = path.join(file, 'index.html');
 
-    fs.readFile(file, (err, data) => {
+    let resolvedFile;
+    try {
+      resolvedFile = fs.realpathSync(file);
+    } catch {
+      resolvedFile = null;
+    }
+    if (resolvedFile && resolvedFile !== resolvedRoot &&
+        !resolvedFile.startsWith(resolvedRoot + path.sep)) {
+      res.writeHead(403);
+      return res.end();
+    }
+
+    fs.readFile(resolvedFile || file, (err, data) => {
       if (err) {
         res.writeHead(404);
         return res.end('Not found');

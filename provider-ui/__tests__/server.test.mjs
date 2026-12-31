@@ -38,6 +38,8 @@ before(async () => {
   fs.writeFileSync(path.join(root, 'index.html'), 'home page');
   fs.writeFileSync(path.join(root, 'auth', 'login.html'), 'login page');
   fs.writeFileSync(path.join(tmp, 'secret.txt'), 'secret');
+  fs.symlinkSync(path.join(tmp, 'secret.txt'), path.join(root, 'secret-link.txt'));
+  fs.symlinkSync(tmp, path.join(root, 'outside'));
 
   backend = http.createServer((req, res) => res.end(`backend ${req.url}`));
   await listen(backend);
@@ -71,6 +73,12 @@ test('forwards paths outside /provider to the backend', async () => {
 
 test('rejects path traversal outside out/', async () => {
   for (const requestPath of ['/provider/../secret.txt', '/provider/%2e%2e%2fsecret.txt']) {
+    assert.equal((await get(requestPath)).status, 403, requestPath);
+  }
+});
+
+test('rejects symlinks outside out/', async () => {
+  for (const requestPath of ['/provider/secret-link.txt', '/provider/outside/secret.txt']) {
     assert.equal((await get(requestPath)).status, 403, requestPath);
   }
 });
