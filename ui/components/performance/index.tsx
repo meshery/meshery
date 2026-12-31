@@ -140,9 +140,6 @@ const MesheryPerformanceComponent_ = (props) => {
     setUrl: (nextUrl) => {
       latestUrlRef.current = nextUrl;
       setUrl(nextUrl);
-      setEndpoints((previousEndpoints) =>
-        previousEndpoints?.length ? [nextUrl, ...previousEndpoints.slice(1)] : [nextUrl],
-      );
     },
     setCaCertificate,
     setAdditionalOptions,

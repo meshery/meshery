@@ -34,7 +34,7 @@ export function generatePerformanceProfile(data) {
     name: performanceProfileName,
     loadGenerators: [loadGenerator],
     endpoints: endpoints?.length ? [endpoint, ...endpoints.slice(1)] : [endpoint],
-    ...(schedule !== undefined && { schedule }),
+    ...(typeof schedule === 'string' && schedule.length > 0 && { schedule }),
     serviceMesh,
     concurrentRequest,
     qps,

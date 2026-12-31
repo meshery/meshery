@@ -45,6 +45,24 @@ describe('generatePerformanceProfile', () => {
     expect(profile.endpoints).toEqual(['https://single-endpoint.com']);
     expect('schedule' in profile).toBe(false);
   });
+
+  it('omits schedule when it is empty or null', () => {
+    for (const schedule of ['', null]) {
+      const profile = generatePerformanceProfile({
+        name: 'Profile without schedule',
+        loadGenerator: 'fortio',
+        additional_options: '',
+        endpoint: 'https://single-endpoint.com',
+        schedule,
+        serviceMesh: 'istio',
+        concurrentRequest: 1,
+        qps: 10,
+        duration: '30s',
+      });
+
+      expect('schedule' in profile).toBe(false);
+    }
+  });
 });
 
 describe('clampPageToTotal', () => {
