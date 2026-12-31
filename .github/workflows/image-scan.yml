@@ -45,7 +45,7 @@ jobs:
           output: 'trivy-scan-results.json'
 
       - name: Upload scan results
-        uses: actions/upload-artifact@v6
+        uses: actions/upload-artifact@v7
         with:
           name: trivy-scan-results
           path: trivy-scan-results.json

@@ -110,7 +110,7 @@ jobs:
           exit 0
       - name: Upload full govulncheck output
         if: always()
-        uses: actions/upload-artifact@v6
+        uses: actions/upload-artifact@v7
         with:
           name: govulncheck-report
           path: govulncheck.txt
