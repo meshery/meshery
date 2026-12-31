@@ -37,6 +37,7 @@ jobs:
       - name: Check out schema and GraphQL docs
         uses: actions/checkout@v6
         with:
+          persist-credentials: false
           fetch-depth: 1
           sparse-checkout: |
             server/internal/graphql/schema/schema.graphql
