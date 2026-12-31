@@ -143,7 +143,9 @@ func MakeRequest(req *http.Request) (*http.Response, error) {
 		if err != nil {
 			return nil, ErrReadResponseBody(err)
 		}
-		return nil, ErrMesheryServerInternalError(errors.New(string(bodyBytes)))
+		return nil, errFromServer(bodyBytes, func(message string) error {
+			return ErrMesheryServerInternalError(errors.New(message))
+		})
 	}
 
 	// failsafe for not being authenticated
@@ -160,7 +162,9 @@ func MakeRequest(req *http.Request) (*http.Response, error) {
 			return nil, ErrReadResponseBody(err)
 		}
 		Log.Debugf("Response body for 404 Not Found: %s", string(bodyBytes))
-		return nil, ErrNotFound(errors.New(string(bodyBytes)))
+		return nil, errFromServer(bodyBytes, func(message string) error {
+			return ErrNotFound(errors.New(message))
+		})
 	}
 
 	// failsafe for bad api call
@@ -173,7 +177,9 @@ func MakeRequest(req *http.Request) (*http.Response, error) {
 		if err != nil {
 			return nil, ErrReadResponseBody(err)
 		}
-		return nil, ErrFailReqStatus(resp.StatusCode, string(bodyBytes))
+		return nil, errFromServer(bodyBytes, func(message string) error {
+			return ErrFailReqStatus(resp.StatusCode, message)
+		})
 	}
 
 	return resp, nil
@@ -536,10 +542,10 @@ func InitiateLogin(mctlCfg *config.MesheryCtlConfig, option string) ([]byte, err
 	}
 
 	// The server answers /api/token with the provider's display name in
-	// meshery-provider, and login persists that response unchanged for later
-	// requests (AddAuthDetails sends the persisted value as the cookie). A
-	// display name shared by two providers would route those later requests
-	// nondeterministically, so when --provider named a registration key,
+	// meshery-provider. parseTokenResponse validates and persists only
+	// meshery-provider and token, so AddAuthDetails sends the persisted value as
+	// the cookie. A display name shared by two providers would route those later
+	// requests nondeterministically, so when --provider named a registration key,
 	// persist the key instead: the key is what /api/providers is keyed by
 	// and what the server resolves first.
 	if providerKey != "" {
@@ -633,6 +639,18 @@ func GetProviderInfoContext(ctx context.Context, mctCfg *config.MesheryCtlConfig
 		return nil, err
 	}
 	defer SafeClose(resp.Body)
+
+	// A proxy or ingress in front of a stopped server can answer with an HTML
+	// error page, which would otherwise fail below as invalid JSON.
+	if resp.StatusCode != http.StatusOK {
+		body, err := io.ReadAll(io.LimitReader(resp.Body, maxServerErrorBytes))
+		if err != nil {
+			return nil, ErrReadResponseBody(err)
+		}
+		return nil, errFromServer(body, func(message string) error {
+			return ErrFailReqStatus(resp.StatusCode, message)
+		})
+	}
 
 	if err := json.NewDecoder(resp.Body).Decode(&res); err != nil {
 		return nil, err
@@ -801,6 +819,8 @@ func createProviderURI(provider Provider, host string, port int) (string, error)
 	return uri.String(), nil
 }
 
+// getTokenObjFromMesheryServer exchanges the provider session for a token object
+// via /api/token and returns it only once parseTokenResponse has validated it.
 func getTokenObjFromMesheryServer(mctl *config.MesheryCtlConfig, provider, token string) ([]byte, error) {
 	req, err := http.NewRequest(http.MethodGet, mctl.GetBaseMesheryURL()+"/api/token", nil)
 	if err != nil {
@@ -818,7 +838,11 @@ func getTokenObjFromMesheryServer(mctl *config.MesheryCtlConfig, provider, token
 		HttpOnly: true,
 	})
 
-	cli := &http.Client{}
+	// A redirect here means the server sent us to a login or provider page
+	// instead of issuing a token, so it must not be followed.
+	cli := &http.Client{
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}
 	resp, err := cli.Do(req)
 	if err != nil {
 		return nil, err
@@ -826,7 +850,56 @@ func getTokenObjFromMesheryServer(mctl *config.MesheryCtlConfig, provider, token
 
 	defer func() { _ = resp.Body.Close() }()
 
-	return io.ReadAll(resp.Body)
+	return parseTokenResponse(resp)
+}
+
+// maxTokenResponseBytes bounds how much of the /api/token response is read.
+const maxTokenResponseBytes = 1 << 20
+
+// parseTokenResponse validates the /api/token response and returns the token
+// object to persist. Anything other than a 200 JSON body carrying a provider
+// name and a string token is rejected, so a failed login can never replace
+// existing credentials. An empty token is valid: the Local provider issues one.
+func parseTokenResponse(resp *http.Response) ([]byte, error) {
+	// Read one byte past the limit so an oversized body is rejected rather than
+	// silently truncated into something that might still parse.
+	body, err := io.ReadAll(io.LimitReader(resp.Body, maxTokenResponseBytes+1))
+	if err != nil {
+		return nil, ErrReadResponseBody(err)
+	}
+
+	// Any redirect means the server sent us to a login or provider page.
+	if resp.StatusCode >= 300 && resp.StatusCode < 400 {
+		return nil, ErrInvalidToken()
+	}
+	if resp.StatusCode != http.StatusOK {
+		return nil, errFromServer(body, func(message string) error {
+			return ErrFailReqStatus(resp.StatusCode, message)
+		})
+	}
+	if ContentTypeIsHTML(resp) {
+		return nil, ErrUnauthenticated()
+	}
+	if len(body) > maxTokenResponseBytes {
+		return nil, ErrUnmarshal(errors.New("token response exceeds the maximum allowed size"))
+	}
+
+	var tokenObj struct {
+		Provider string  `json:"meshery-provider"`
+		Token    *string `json:"token"`
+	}
+	if err := json.Unmarshal(body, &tokenObj); err != nil {
+		return nil, ErrUnmarshal(err)
+	}
+	if tokenObj.Provider == "" || tokenObj.Token == nil {
+		return nil, ErrUnmarshal(errors.New(`token response must contain a "meshery-provider" name and a "token" string`))
+	}
+
+	// Persist only the two fields AddAuthDetails reads back.
+	return json.Marshal(map[string]string{
+		providerName: tokenObj.Provider,
+		tokenName:    *tokenObj.Token,
+	})
 }
 
 func IsServerRunning(serverAddr string) error {

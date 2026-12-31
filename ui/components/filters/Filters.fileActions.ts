@@ -61,6 +61,14 @@ export function createHandleSubmit({
   updateFilterFile,
 }: CreateSubmitHandlerArgs) {
   return async function handleSubmit({ data, name, id, type, metadata, catalogData }: SubmitArgs) {
+    if (
+      type !== FILE_OPS.DELETE &&
+      type !== FILE_OPS.FILE_UPLOAD &&
+      type !== FILE_OPS.URL_UPLOAD &&
+      type !== FILE_OPS.UPDATE
+    ) {
+      return;
+    }
     updateProgress({ showProgress: true });
     if (type === FILE_OPS.DELETE) {
       const response = await showmodal(1, name);
@@ -134,15 +142,21 @@ type CreateHandleDownloadArgs = {
 };
 
 export function createHandleDownload({ notify }: CreateHandleDownloadArgs) {
-  return (e: React.MouseEvent, id: string, name: string) => {
+  return async (e: React.MouseEvent, id: string, name: string) => {
     e.stopPropagation();
     updateProgress({ showProgress: true });
     try {
-      downloadContent({ id, name, type: 'filter' });
-      updateProgress({ showProgress: false });
+      await downloadContent({ id, name, type: 'filter' });
       notify({ message: `"${name}" filter downloaded`, event_type: EVENT_TYPES.INFO });
-    } catch (e) {
-      console.error(e);
+    } catch (err) {
+      console.error(err);
+      notify({
+        message: `Error downloading "${name}" filter`,
+        event_type: EVENT_TYPES.ERROR,
+        details: err instanceof Error ? err.message : String(err),
+      });
+    } finally {
+      updateProgress({ showProgress: false });
     }
   };
 }
@@ -326,7 +340,7 @@ export function createHandlePublish({
       .unwrap()
       .then(() => {
         updateProgress({ showProgress: false });
-        if (user.roleNames.includes('admin')) {
+        if (Array.isArray(user?.roleNames) && user.roleNames.includes('admin')) {
           notify({
             message: `${publishModal.filter?.name} filter published to Meshery Catalog`,
             event_type: EVENT_TYPES.SUCCESS,

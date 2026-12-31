@@ -6,6 +6,7 @@ import { useConsoleHeaderSlot } from './header-slot';
 export interface ConsoleControlsProps {
   /** Containers the console may switch between; from the capabilities endpoint. */
   containers: string[];
+  showSingleContainer?: boolean;
   container: string;
   onContainerChange: (container: string) => void;
   query: string;
@@ -34,6 +35,7 @@ export interface ConsoleControlsProps {
  */
 const ConsoleControls: React.FC<ConsoleControlsProps> = ({
   containers,
+  showSingleContainer = false,
   container,
   onContainerChange,
   query,
@@ -49,7 +51,7 @@ const ConsoleControls: React.FC<ConsoleControlsProps> = ({
 
   const controls = (
     <>
-      {containers.length > 1 && (
+      {(containers.length > 1 || (showSingleContainer && containers.length === 1)) && (
         <Tooltip title="Container">
           <Select
             size="small"

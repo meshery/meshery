@@ -4,7 +4,9 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"github.com/meshery/meshery/server/models/pattern/patterns/k8s"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -19,6 +21,7 @@ import (
 	patterncore "github.com/meshery/meshery/server/models/pattern/core"
 	"github.com/meshery/meshery/server/models/pattern/planner"
 	"github.com/meshery/meshery/server/models/pattern/stages"
+	"github.com/meshery/meshkit/database"
 	"github.com/meshery/meshkit/logger"
 	"github.com/meshery/meshkit/models/events"
 	meshkube "github.com/meshery/meshkit/utils/kubernetes"
@@ -189,6 +192,32 @@ func TestCollectDeclaredNamespaces(t *testing.T) {
 	}
 }
 
+// TestCollectDeclaredKinds pins that only what a custom resource definition will serve counts as declared.
+func TestCollectDeclaredKinds(t *testing.T) {
+	crd := func(group string) *component.ComponentDefinition {
+		c := mutateTestComponent("widgets.example.com", "CustomResourceDefinition")
+		c.Configuration = map[string]interface{}{"spec": map[string]interface{}{
+			"group": group,
+			"names": map[string]interface{}{"kind": "Widget", "plural": "widgets"},
+			"versions": []interface{}{
+				map[string]interface{}{"name": "v1", "served": true},
+				map[string]interface{}{"name": "v1beta1", "served": false},
+			},
+		}}
+		return c
+	}
+	empty := mutateTestComponent("empty", "CustomResourceDefinition")
+	otherKind := crd("other.example.com")
+	otherKind.Component.Kind = "Deployment"
+
+	got := collectDeclaredKinds([]*component.ComponentDefinition{crd("example.com"), crd(""), empty, otherKind, nil})
+
+	want := schema.GroupVersionKind{Group: "example.com", Version: "v1", Kind: "Widget"}
+	if len(got) != 1 || !got[want] {
+		t.Fatalf("got %v, want only %v declared", got, want)
+	}
+}
+
 // fakeCluster is a stand-in API server for DryRun tests. It serves discovery for core/v1 and
 // networking.k8s.io/v1 unless discovery is broken, records the path of every dry-run request, and
 // answers dry-runs with the response chosen by respond.
@@ -298,13 +327,14 @@ func dryRunTestComponent(displayName, kind, version string, configuration map[st
 	return cmp
 }
 
-// TestDryRunCreateFallsBackOnlyForDeclaredNamespaces runs DryRun end to end on the create path: a workload
-// in a Namespace the design declares is validated against default, while a workload in a namespace the
-// design does not create fails with the original NotFound.
-func TestDryRunCreateFallsBackOnlyForDeclaredNamespaces(t *testing.T) {
+// TestDryRunCreateFallsBackOnlyForNamespacesDeployCreates runs DryRun end to end on the create path: a workload
+// in a Namespace the design declares, or in one the credentials may create, is validated against default, while a
+// workload in a namespace that deploy could not create fails with the original NotFound.
+func TestDryRunCreateFallsBackOnlyForNamespacesDeployCreates(t *testing.T) {
 	const (
 		stagingPath    = "/apis/networking.k8s.io/v1/namespaces/staging/ingresses"
 		productionPath = "/apis/networking.k8s.io/v1/namespaces/production/ingresses"
+		teamPath       = "/apis/networking.k8s.io/v1/namespaces/team/ingresses"
 		defaultPath    = "/apis/networking.k8s.io/v1/namespaces/default/ingresses"
 	)
 	cluster := newFakeCluster(t, false, func(path string, body []byte) (int, interface{}) {
@@ -313,6 +343,14 @@ func TestDryRunCreateFallsBackOnlyForDeclaredNamespaces(t *testing.T) {
 			return http.StatusNotFound, namespaceNotFoundStatus("staging")
 		case productionPath:
 			return http.StatusNotFound, namespaceNotFoundStatus("production")
+		case teamPath:
+			return http.StatusNotFound, namespaceNotFoundStatus("team")
+		case "/api/v1/namespaces":
+			if bytes.Contains(body, []byte(`"production"`)) {
+				status := kubeerror.NewForbidden(schema.GroupResource{Resource: "namespaces"}, "production", nil).ErrStatus
+				status.TypeMeta = metav1.TypeMeta{Kind: "Status", APIVersion: "v1"}
+				return http.StatusForbidden, status
+			}
 		}
 		return echoDryRun(path, body)
 	})
@@ -324,6 +362,12 @@ func TestDryRunCreateFallsBackOnlyForDeclaredNamespaces(t *testing.T) {
 	inDeclared := dryRunTestComponent("web", "Ingress", "networking.k8s.io/v1", map[string]interface{}{
 		"metadata": map[string]interface{}{"namespace": "staging"},
 	})
+	inCreatable := dryRunTestComponent("jobs", "Ingress", "networking.k8s.io/v1", map[string]interface{}{
+		"metadata": map[string]interface{}{"namespace": "team"},
+	})
+	alsoCreatable := dryRunTestComponent("reports", "Ingress", "networking.k8s.io/v1", map[string]interface{}{
+		"metadata": map[string]interface{}{"namespace": "team"},
+	})
 	inUndeclared := dryRunTestComponent("api", "Ingress", "networking.k8s.io/v1", map[string]interface{}{
 		"metadata": map[string]interface{}{"namespace": "production"},
 	})
@@ -331,7 +375,7 @@ func TestDryRunCreateFallsBackOnlyForDeclaredNamespaces(t *testing.T) {
 	sap := newMutateActionProvider(t)
 	sap.ctxTokubeconfig = map[string]string{"ctx-a": cluster.kubeconfig()}
 
-	resp, err := sap.DryRun([]*component.ComponentDefinition{namespace, inDeclared, inUndeclared})
+	resp, err := sap.DryRun([]*component.ComponentDefinition{namespace, inDeclared, inCreatable, alsoCreatable, inUndeclared})
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -342,18 +386,30 @@ func TestDryRunCreateFallsBackOnlyForDeclaredNamespaces(t *testing.T) {
 	if !resp["web"]["ctx-a"].Success {
 		t.Errorf("expected the workload in the declared namespace to pass against default, got %+v", resp["web"]["ctx-a"].Error)
 	}
+	if !resp["jobs"]["ctx-a"].Success {
+		t.Errorf("expected the workload in the namespace deploy creates to pass, got %+v", resp["jobs"]["ctx-a"].Error)
+	}
+	if !resp["reports"]["ctx-a"].Success {
+		t.Errorf("expected the second workload in that namespace to pass, got %+v", resp["reports"]["ctx-a"].Error)
+	}
 	if resp["api"]["ctx-a"].Success {
-		t.Errorf("expected the workload in the undeclared namespace to fail")
+		t.Errorf("expected the workload in the namespace deploy cannot create to fail")
 	}
 
-	defaultRetries := 0
+	defaultRetries, namespaceCreates := 0, 0
 	for _, path := range cluster.requestedPaths() {
-		if path == defaultPath {
+		switch path {
+		case defaultPath:
 			defaultRetries++
+		case "/api/v1/namespaces":
+			namespaceCreates++
 		}
 	}
-	if defaultRetries != 1 {
-		t.Errorf("expected exactly one retry against default (for web only), got %d in %v", defaultRetries, cluster.requestedPaths())
+	if namespaceCreates != 3 {
+		t.Errorf("expected three namespace creates (the declared one, and one check each for team and production), got %d in %v", namespaceCreates, cluster.requestedPaths())
+	}
+	if defaultRetries != 3 {
+		t.Errorf("expected exactly three retries against default (for web, jobs and reports), got %d in %v", defaultRetries, cluster.requestedPaths())
 	}
 }
 
@@ -391,6 +447,135 @@ func TestDryRunMultiClusterWithFailingDiscovery(t *testing.T) {
 	}
 	if got := broken.requestedPaths(); len(got) != 1 || got[0] != "/apis/networking.k8s.io/v1/namespaces/team/ingresss" {
 		t.Errorf("broken context should use the default mapping, got %v", got)
+	}
+}
+
+// TestDryRunPreservesFailureCausesOverHTTP drives sap.DryRun end-to-end against a disposable
+// Kubernetes API server over localhost HTTP and verifies that parseDryRunFailure preserves
+// per-cause field descriptions (even when a cause message is empty) and handles incomplete
+// Status payloads without panicking.
+func TestDryRunPreservesFailureCausesOverHTTP(t *testing.T) {
+	tests := []struct {
+		name       string
+		statusCode int
+		status     metav1.Status
+		want       []patterncore.DryRunFailureCause
+	}{
+		{
+			name:       "empty cause message preserves field name",
+			statusCode: http.StatusUnprocessableEntity,
+			status: metav1.Status{
+				TypeMeta: metav1.TypeMeta{Kind: "Status", APIVersion: "v1"},
+				Status:   metav1.StatusFailure,
+				Message:  "validation failed",
+				Reason:   metav1.StatusReasonInvalid,
+				Code:     http.StatusUnprocessableEntity,
+				Details: &metav1.StatusDetails{
+					Causes: []metav1.StatusCause{
+						{Type: metav1.CauseTypeFieldValueInvalid, Field: "spec.a", Message: "first error"},
+						{Type: metav1.CauseTypeFieldValueInvalid, Field: "spec.b", Message: ""},
+					},
+				},
+			},
+			want: []patterncore.DryRunFailureCause{
+				{Type: string(metav1.CauseTypeFieldValueInvalid), FieldPath: "web.settings.spec.a", Message: "first error"},
+				{Type: string(metav1.CauseTypeFieldValueInvalid), FieldPath: "web.settings.spec.b", Message: "Field 'spec.b': "},
+			},
+		},
+		{
+			name:       "several causes with incomplete entry",
+			statusCode: http.StatusUnprocessableEntity,
+			status: metav1.Status{
+				TypeMeta: metav1.TypeMeta{Kind: "Status", APIVersion: "v1"},
+				Status:   metav1.StatusFailure,
+				Reason:   metav1.StatusReasonInvalid,
+				Code:     http.StatusUnprocessableEntity,
+				Details: &metav1.StatusDetails{
+					Causes: []metav1.StatusCause{
+						{Type: metav1.CauseTypeFieldValueInvalid, Field: "spec.replicas", Message: "must be positive"},
+						{},
+						{Type: metav1.CauseTypeFieldValueRequired, Field: "metadata.labels.app", Message: "missing"},
+					},
+				},
+			},
+			want: []patterncore.DryRunFailureCause{
+				{Type: string(metav1.CauseTypeFieldValueInvalid), FieldPath: "web.settings.spec.replicas", Message: "must be positive"},
+				{Type: "Failure", FieldPath: "unknown"},
+				{Type: string(metav1.CauseTypeFieldValueRequired), FieldPath: "web.labels", Message: "missing"},
+			},
+		},
+		{
+			name:       "no details",
+			statusCode: http.StatusForbidden,
+			status: metav1.Status{
+				TypeMeta: metav1.TypeMeta{Kind: "Status", APIVersion: "v1"},
+				Status:   metav1.StatusFailure,
+				Message:  "denied",
+				Reason:   metav1.StatusReasonForbidden,
+				Code:     http.StatusForbidden,
+			},
+			want: []patterncore.DryRunFailureCause{
+				{Type: string(metav1.StatusReasonForbidden), FieldPath: "unknown", Message: "denied"},
+			},
+		},
+		{
+			name:       "empty causes",
+			statusCode: http.StatusUnprocessableEntity,
+			status: metav1.Status{
+				TypeMeta: metav1.TypeMeta{Kind: "Status", APIVersion: "v1"},
+				Status:   metav1.StatusFailure,
+				Reason:   metav1.StatusReasonInvalid,
+				Code:     http.StatusUnprocessableEntity,
+				Details:  &metav1.StatusDetails{Causes: []metav1.StatusCause{}},
+			},
+			want: []patterncore.DryRunFailureCause{
+				{Type: string(metav1.StatusReasonInvalid), FieldPath: "unknown"},
+			},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cluster := newFakeCluster(t, false, func(_ string, _ []byte) (int, interface{}) {
+				return tt.statusCode, tt.status
+			})
+
+			web := dryRunTestComponent("web", "Ingress", "networking.k8s.io/v1", map[string]interface{}{
+				"metadata": map[string]interface{}{"namespace": "team"},
+			})
+
+			sap := newMutateActionProvider(t)
+			sap.ctxTokubeconfig = map[string]string{"ctx-a": cluster.kubeconfig()}
+
+			resp, err := sap.DryRun([]*component.ComponentDefinition{web})
+			if err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+
+			result, ok := resp["web"]["ctx-a"]
+			if !ok {
+				t.Fatalf("missing dry-run result for web/ctx-a: %+v", resp)
+			}
+			if result.Success {
+				t.Fatalf("expected dry-run failure, got success")
+			}
+
+			want := &patterncore.DryRunResponse{Status: "Failure", Causes: tt.want}
+			if diff := cmp.Diff(want, result.Error, cmpopts.IgnoreFields(patterncore.DryRunFailureCause{}, "Message")); diff != "" {
+				t.Fatalf("unexpected failure (-want +got):\n%s", diff)
+			}
+			for i, cause := range result.Error.Causes {
+				if !strings.Contains(cause.Message, tt.want[i].Message) {
+					t.Errorf("cause %d has message %q, want it to contain %q", i, cause.Message, tt.want[i].Message)
+				}
+			}
+
+			encoded, err := json.Marshal(result.Error)
+			if err != nil {
+				t.Fatalf("failed to marshal DryRunResponse: %v", err)
+			}
+			t.Logf("dry-run response JSON: %s", encoded)
+		})
 	}
 }
 
@@ -440,7 +625,7 @@ func TestDryRunComponent_PreservesComponentOnDelete(t *testing.T) {
 		KubeClient: kubernetes.New(rClient),
 	}
 
-	dResp, err := dryRunComponent(fakeClient, cmp, true, nil, nil)
+	dResp, err := dryRunComponent(fakeClient, cmp, true, k8s.DryRunOptions{})
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -653,8 +838,21 @@ func TestParseDryRunFailure(t *testing.T) {
 		}},
 		{"no details", map[string]interface{}{"status": "Failure", "message": "denied", "code": 403},
 			[]patterncore.DryRunFailureCause{{Type: "Failure", FieldPath: "unknown", Message: "denied"}}},
+		{"no details but a reason", map[string]interface{}{"status": "Failure", "reason": "Forbidden", "message": "denied", "code": 403},
+			[]patterncore.DryRunFailureCause{{Type: "Forbidden", FieldPath: "unknown", Message: "denied"}}},
 		{"empty causes", map[string]interface{}{"status": "Failure", "details": map[string]interface{}{"causes": []interface{}{}}},
 			[]patterncore.DryRunFailureCause{{Type: "Failure", FieldPath: "unknown"}}},
+		{"empty cause message preserves field name", map[string]interface{}{
+			"status":  "Failure",
+			"message": "validation failed",
+			"details": map[string]interface{}{"causes": []interface{}{
+				cause("FieldValueInvalid", "spec.a", "first error"),
+				cause("FieldValueInvalid", "spec.b", ""),
+			}},
+		}, []patterncore.DryRunFailureCause{
+			{Type: "FieldValueInvalid", FieldPath: "web.settings.spec.a", Message: "first error"},
+			{Type: "FieldValueInvalid", FieldPath: "web.settings.spec.b", Message: "Field 'spec.b': "},
+		}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -710,4 +908,346 @@ func TestPatternFileHandler_RejectsInvalidBoolQueryParams(t *testing.T) {
 			}
 		})
 	}
+}
+
+type patternResourceSpyProvider struct {
+	*models.DefaultLocalProvider
+	gotToken     string
+	gotPage      string
+	gotPageSize  string
+	gotSearch    string
+	gotOrder     string
+	gotName      string
+	gotNamespace string
+	gotType      string
+	gotOAMType   string
+	result       *models.PatternResourcePage
+	err          error
+}
+
+func (p *patternResourceSpyProvider) GetMesheryPatternResources(
+	token, page, pageSize, search, order, name, namespace, typ, oamType string,
+) (*models.PatternResourcePage, error) {
+	p.gotToken = token
+	p.gotPage = page
+	p.gotPageSize = pageSize
+	p.gotSearch = search
+	p.gotOrder = order
+	p.gotName = name
+	p.gotNamespace = namespace
+	p.gotType = typ
+	p.gotOAMType = oamType
+	return p.result, p.err
+}
+
+func TestServiceInfoProviderGetMesheryPatternResource(t *testing.T) {
+	t.Run("passes page and pageSize in canonical order to provider", func(t *testing.T) {
+		wantID := uuid.Must(uuid.NewV4())
+		spy := &patternResourceSpyProvider{
+			result: &models.PatternResourcePage{
+				Resources: []*models.PatternResource{{ID: &wantID}},
+			},
+		}
+		sip := &serviceInfoProvider{provider: spy, token: "tok-123"}
+
+		gotID, err := sip.GetMesheryPatternResource("web", "default", "Deployment", "workload")
+		if err != nil {
+			t.Fatalf("GetMesheryPatternResource returned error: %v", err)
+		}
+		if gotID == nil || *gotID != wantID {
+			t.Fatalf("GetMesheryPatternResource ID = %v, want %v", gotID, wantID)
+		}
+		if spy.gotToken != "tok-123" {
+			t.Errorf("token = %q, want %q", spy.gotToken, "tok-123")
+		}
+		if spy.gotPage != "0" {
+			t.Errorf("page = %q, want %q", spy.gotPage, "0")
+		}
+		if spy.gotPageSize != "1" {
+			t.Errorf("pageSize = %q, want %q", spy.gotPageSize, "1")
+		}
+		if spy.gotName != "web" || spy.gotNamespace != "default" || spy.gotType != "Deployment" || spy.gotOAMType != "workload" {
+			t.Errorf("filters = (%q, %q, %q, %q), want (web, default, Deployment, workload)",
+				spy.gotName, spy.gotNamespace, spy.gotType, spy.gotOAMType)
+		}
+	})
+
+	t.Run("finds persisted resource via DefaultLocalProvider", func(t *testing.T) {
+		db, err := database.New(database.Options{
+			Engine:   database.SQLITE,
+			Filename: ":memory:",
+		})
+		if err != nil {
+			t.Fatalf("open in-memory sqlite: %v", err)
+		}
+		if err := db.AutoMigrate(&models.PatternResource{}); err != nil {
+			t.Fatalf("migrate PatternResource: %v", err)
+		}
+
+		persister := &models.PatternResourcePersister{DB: &db}
+		saved, err := persister.SavePatternResource(&models.PatternResource{
+			Name:      "web",
+			Namespace: "default",
+			Type:      "Deployment",
+			OAMType:   "workload",
+		})
+		if err != nil {
+			t.Fatalf("SavePatternResource: %v", err)
+		}
+
+		provider := &models.DefaultLocalProvider{
+			MesheryPatternResourcePersister: persister,
+		}
+		sip := &serviceInfoProvider{provider: provider}
+
+		gotID, err := sip.GetMesheryPatternResource("web", "default", "Deployment", "workload")
+		if err != nil {
+			t.Fatalf("GetMesheryPatternResource returned error: %v", err)
+		}
+		if gotID == nil || *gotID != *saved.ID {
+			t.Fatalf("GetMesheryPatternResource ID = %v, want %v", gotID, saved.ID)
+		}
+	})
+
+	t.Run("handles nil page and nil resource entry without panicking", func(t *testing.T) {
+		for _, tc := range []struct {
+			name string
+			page *models.PatternResourcePage
+		}{
+			{"nil page", nil},
+			{"empty resources", &models.PatternResourcePage{}},
+			{"nil first entry", &models.PatternResourcePage{Resources: []*models.PatternResource{nil}}},
+			{"nil ID", &models.PatternResourcePage{Resources: []*models.PatternResource{{}}}},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				sip := &serviceInfoProvider{provider: &patternResourceSpyProvider{result: tc.page}}
+				gotID, err := sip.GetMesheryPatternResource("web", "default", "Deployment", "workload")
+				if err == nil || gotID != nil {
+					t.Fatalf("got (%v, %v), want (nil, resource not found error)", gotID, err)
+				}
+			})
+		}
+	})
+
+	t.Run("propagates provider error", func(t *testing.T) {
+		wantErr := fmt.Errorf("provider unavailable")
+		sip := &serviceInfoProvider{provider: &patternResourceSpyProvider{err: wantErr}}
+		gotID, err := sip.GetMesheryPatternResource("web", "default", "Deployment", "workload")
+		if gotID != nil || err != wantErr {
+			t.Fatalf("got (%v, %v), want (nil, %v)", gotID, err, wantErr)
+		}
+	})
+}
+
+func TestExtractWaitTimeout(t *testing.T) {
+	cases := []struct {
+		name    string
+		url     string
+		wait    bool
+		want    string
+		wantErr bool
+	}{
+		{"absent means default", "/api/pattern/deploy?wait=true", true, "0s", false},
+		{"seconds", "/api/pattern/deploy?wait=true&waitTimeout=90s", true, "1m30s", false},
+		{"invalid", "/api/pattern/deploy?wait=true&waitTimeout=soon", true, "", true},
+		{"non-positive", "/api/pattern/deploy?wait=true&waitTimeout=-5s", true, "", true},
+		{"malformed encoding", "/api/pattern/deploy?wait=true&waitTimeout=%zz", true, "", true},
+		{"empty means default", "/api/pattern/deploy?wait=true&waitTimeout=", true, "0s", false},
+		{"unrelated malformed pair ignored", "/api/pattern/deploy?wait=true&page=%zz&waitTimeout=90s", true, "1m30s", false},
+		{"maximum accepted", "/api/pattern/deploy?wait=true&waitTimeout=30m", true, "30m0s", false},
+		{"over maximum rejected", "/api/pattern/deploy?wait=true&waitTimeout=30m1s", true, "", true},
+		{"far over maximum rejected", "/api/pattern/deploy?wait=true&waitTimeout=24h", true, "", true},
+		// Without wait=true the parameter is not validated at all: a stray
+		// waitTimeout must not fail a deploy that is not waiting.
+		{"invalid ignored without wait", "/api/pattern/deploy?waitTimeout=soon", false, "0s", false},
+		{"over maximum ignored without wait", "/api/pattern/deploy?wait=false&waitTimeout=24h", false, "0s", false},
+		{"malformed encoding ignored without wait", "/api/pattern/deploy?waitTimeout=%zz", false, "0s", false},
+		{"valid ignored without wait", "/api/pattern/deploy?waitTimeout=90s", false, "0s", false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := extractWaitTimeout(httptest.NewRequest(http.MethodPost, tc.url, nil), tc.wait)
+			if tc.wantErr {
+				if err == nil {
+					t.Fatalf("extractWaitTimeout(%s) error = nil, want error", tc.url)
+				}
+				return
+			}
+			if err != nil || got.String() != tc.want {
+				t.Fatalf("extractWaitTimeout(%s) = (%v, %v), want (%s, nil)", tc.url, got, err, tc.want)
+			}
+		})
+	}
+}
+
+// TestPatternFileHandler_RejectsMalformedPatternFile verifies that malformed
+// client-supplied patternFile content returns HTTP 400 with the structured
+// MeshKit error envelope rather than HTTP 500.
+func TestPatternFileHandler_RejectsMalformedPatternFile(t *testing.T) {
+	log, err := logger.New("design-engine-malformed-test", logger.Options{})
+	if err != nil {
+		t.Fatalf("failed to build a logger: %v", err)
+	}
+
+	systemID := uuid.Must(uuid.NewV4())
+	h := &Handler{
+		log:      log,
+		SystemID: &systemID,
+	}
+
+	tests := []struct {
+		name         string
+		patternFile  string
+		wantCode     string
+		wantCauses   bool
+		wantRemedies bool
+	}{
+		{
+			name:         "malformed YAML syntax",
+			patternFile:  "invalid: [",
+			wantCode:     ErrPatternFileCode,
+			wantCauses:   true,
+			wantRemedies: true,
+		},
+		{
+			name:        "malformed v1alpha2 structure",
+			patternFile: `services: "not-a-map"`,
+			wantCode:    ErrParsePatternCode,
+		},
+		{
+			name:         "malformed v1beta3 structure",
+			patternFile:  `{"schemaVersion":"designs.meshery.io/v1beta3","components":"not-a-slice"}`,
+			wantCode:     ErrPatternFileCode,
+			wantCauses:   true,
+			wantRemedies: true,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			body, err := json.Marshal(models.MesheryPatternFileDeployPayload{
+				PatternFile: tc.patternFile,
+			})
+			if err != nil {
+				t.Fatalf("failed to encode payload: %v", err)
+			}
+
+			req := httptest.NewRequest(http.MethodPost, "/api/pattern/deploy", bytes.NewReader(body))
+			req = req.WithContext(context.WithValue(req.Context(), models.TokenCtxKey, "test-token"))
+			rw := httptest.NewRecorder()
+
+			h.PatternFileHandler(rw, req, &models.Preference{}, &models.User{ID: uuid.Must(uuid.NewV4())}, nil)
+
+			if rw.Code != http.StatusBadRequest {
+				t.Fatalf("status = %d, want %d; body: %s", rw.Code, http.StatusBadRequest, rw.Body.String())
+			}
+
+			if ct := rw.Header().Get("Content-Type"); !strings.HasPrefix(ct, "application/json") {
+				t.Errorf("Content-Type = %q, want application/json", ct)
+			}
+
+			var resp struct {
+				Error                string   `json:"error"`
+				Code                 string   `json:"code"`
+				Severity             string   `json:"severity"`
+				ProbableCause        []string `json:"probableCause"`
+				SuggestedRemediation []string `json:"suggestedRemediation"`
+				LongDescription      []string `json:"longDescription"`
+			}
+			if err := json.Unmarshal(rw.Body.Bytes(), &resp); err != nil {
+				t.Fatalf("response is not valid JSON: %v; body: %s", err, rw.Body.String())
+			}
+
+			if resp.Code != tc.wantCode {
+				t.Errorf("code = %q, want %q", resp.Code, tc.wantCode)
+			}
+			if resp.Error == "" {
+				t.Errorf("expected non-empty error field; body: %s", rw.Body.String())
+			}
+			if resp.Severity == "" {
+				t.Errorf("expected non-empty severity field; body: %s", rw.Body.String())
+			}
+			if len(resp.LongDescription) == 0 {
+				t.Errorf("expected longDescription to be populated, got %+v", resp)
+			}
+			if tc.wantCauses && len(resp.ProbableCause) == 0 {
+				t.Errorf("expected probableCause to be populated, got %+v", resp)
+			}
+			if tc.wantRemedies && len(resp.SuggestedRemediation) == 0 {
+				t.Errorf("expected suggestedRemediation to be populated, got %+v", resp)
+			}
+		})
+	}
+}
+
+func TestPatternFileHandler_RejectsOversizedBody(t *testing.T) {
+	log, err := logger.New("design-engine-oversized-test", logger.Options{})
+	if err != nil {
+		t.Fatalf("failed to build a logger: %v", err)
+	}
+
+	systemID := uuid.Must(uuid.NewV4())
+	h := &Handler{log: log, SystemID: &systemID}
+
+	const maxBytes = maxDesignEnginePayloadSize
+
+	// Valid JSON padded inside the patternFile string to exactly the
+	// limit, with the closing brace as the final byte. The decoded
+	// patternFile is malformed YAML, so a body read in full fails
+	// design-format validation with ErrPatternFileCode; a truncated
+	// read would instead fail JSON decoding with ErrDecodingCode.
+	exactLimitPrefix := "{\"patternFile\":\"invalid: ["
+	exactLimitSuffix := "\"}"
+	exactLimitBody := exactLimitPrefix +
+		strings.Repeat("a", maxBytes-len(exactLimitPrefix)-len(exactLimitSuffix)) +
+		exactLimitSuffix
+
+	tests := []struct {
+		name        string
+		body        string
+		wantStatus  int
+		wantErrCode string
+	}{
+		{
+			name:        "body over the limit is rejected with 413",
+			body:        strings.Repeat("a", maxBytes+1),
+			wantStatus:  http.StatusRequestEntityTooLarge,
+			wantErrCode: ErrRequestBodyCode,
+		},
+		{
+			name:        "body at exactly the limit is read in full",
+			body:        exactLimitBody,
+			wantStatus:  http.StatusBadRequest,
+			wantErrCode: ErrPatternFileCode,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			body := tc.body
+			req := httptest.NewRequest(http.MethodPost, "/api/pattern/deploy", strings.NewReader(body))
+			req = req.WithContext(context.WithValue(req.Context(), models.TokenCtxKey, "test-token"))
+			rw := httptest.NewRecorder()
+
+			h.PatternFileHandler(rw, req, &models.Preference{}, &models.User{}, nil)
+
+			if rw.Code != tc.wantStatus {
+				t.Fatalf("status = %d, want %d; body: %s", rw.Code, tc.wantStatus, rw.Body.String())
+			}
+			assertMeshkitErrorBody(t, rw, tc.wantErrCode)
+		})
+	}
+
+	t.Run("body read error returns 400", func(t *testing.T) {
+		req := httptest.NewRequest(http.MethodPost, "/api/pattern/deploy", failingReadCloser{err: errors.New("read failed")})
+		req = req.WithContext(context.WithValue(req.Context(), models.TokenCtxKey, "test-token"))
+		rw := httptest.NewRecorder()
+
+		h.PatternFileHandler(rw, req, &models.Preference{}, &models.User{}, nil)
+
+		if rw.Code != http.StatusBadRequest {
+			t.Fatalf("status = %d, want %d; body: %s", rw.Code, http.StatusBadRequest, rw.Body.String())
+		}
+		assertMeshkitErrorBody(t, rw, ErrRequestBodyCode)
+	})
 }

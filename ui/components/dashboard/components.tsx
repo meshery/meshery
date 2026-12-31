@@ -94,7 +94,10 @@ export const AddWidgetsToLayoutPanel = ({
           >
             <Stack direction="row" alignItems="center" justifyContent="space-between">
               <Typography variant="button">{widget.title}</Typography>
-              <IconButton onClick={() => onAddWidget(widget, key)}>
+              <IconButton
+                aria-label={`Add ${widget.title}`}
+                onClick={() => onAddWidget(widget, key)}
+              >
                 <AddIcon {...iconsProps} />
               </IconButton>
             </Stack>
@@ -238,10 +241,10 @@ export const LayoutWidget = ({ widget, removeWidget, isEditMode }: LayoutWidgetP
           display="flex"
           backgroundColor={theme.palette.background.default}
         >
-          <IconButton onClick={() => removeWidget(widget.key)}>
+          <IconButton aria-label="Remove widget" onClick={() => removeWidget(widget.key)}>
             <DeleteIcon {...iconsProps} {...iconMedium} />
           </IconButton>
-          <IconButton className="react-grid-dragHandleExample">
+          <IconButton aria-label="Drag widget" className="react-grid-dragHandleExample">
             <DragIcon fill={iconsProps.fill} {...iconMedium} />
           </IconButton>
         </Box>

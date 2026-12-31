@@ -158,7 +158,15 @@ func getPaginationParams(req *http.Request) (page, offset, limit int, search, or
 	if page < 0 {
 		page = 0
 	}
-	offset = page * limit
+	// page * limit can overflow an absurd page value and wrap to a negative
+	// offset, which registry filters reject as invalid pagination and the
+	// handlers then report as a server error. Cap the offset instead.
+	const maxInt = int(^uint(0) >> 1)
+	if limit > 0 && page > maxInt/limit {
+		offset = maxInt
+	} else {
+		offset = page * limit
+	}
 
 	if sortOnCol == "" {
 		sortOnCol = "updated_at"
@@ -322,4 +330,13 @@ func SafeOpenFile(providedPath string) (*os.File, error) {
 func isPaginationError(err error) bool {
 	code := meshkiterrors.GetCode(err)
 	return code == models.ErrPageNumberCode || code == models.ErrPageSizeCode
+}
+
+// pageSizeQueryParam reads the canonical pageSize query parameter and falls
+// back to the legacy pagesize spelling.
+func pageSizeQueryParam(q url.Values) string {
+	if pageSize := q.Get("pageSize"); pageSize != "" {
+		return pageSize
+	}
+	return q.Get("pagesize")
 }

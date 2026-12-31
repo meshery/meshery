@@ -36,6 +36,39 @@ import (
 	k8stesting "k8s.io/client-go/testing"
 )
 
+func TestSetKubeConfigHonorsKubeconfigEnv(t *testing.T) {
+	originalKubeConfig, originalConfigPath := KubeConfig, ConfigPath
+	t.Cleanup(func() { KubeConfig, ConfigPath = originalKubeConfig, originalConfigPath })
+
+	dir := t.TempDir()
+	existing, missing := filepath.Join(dir, "existing.yaml"), filepath.Join(dir, "missing.yaml")
+	if err := os.WriteFile(existing, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	t.Setenv("KUBECONFIG", "")
+	SetKubeConfig()
+	defaultPath := KubeConfig
+	if want := filepath.Join(".kube", "config"); !strings.HasSuffix(defaultPath, want) {
+		t.Fatalf("default KubeConfig = %q, want a path ending in %q", defaultPath, want)
+	}
+
+	for name, tt := range map[string]struct{ env, want string }{
+		"single file":         {existing, existing},
+		"single missing file": {missing, missing},
+		"first existing file": {missing + string(os.PathListSeparator) + existing, existing},
+		"unset":               {"", defaultPath},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Setenv("KUBECONFIG", tt.env)
+			SetKubeConfig()
+			if KubeConfig != tt.want {
+				t.Errorf("KubeConfig = %q, want %q", KubeConfig, tt.want)
+			}
+		})
+	}
+}
+
 func TestGetManifestTreeURL(t *testing.T) {
 	t.Run("returns error on non-200 HTTP status code (e.g. 403 Rate Limit)", func(t *testing.T) {
 		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

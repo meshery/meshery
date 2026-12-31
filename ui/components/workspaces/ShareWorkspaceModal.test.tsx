@@ -5,6 +5,7 @@ import ShareWorkspaceModal from './ShareWorkspaceModal';
 
 const updatePatterns = vi.fn();
 const updateView = vi.fn();
+const getAccessActorsInfoOfResourceQuery = vi.fn();
 let shareModalProps: any;
 
 // The visibility helpers in ./SpacesSwitcher/hooks are deliberately not mocked: the
@@ -32,7 +33,8 @@ vi.mock('@/rtk-query/view', () => ({
 
 vi.mock('@/rtk-query/resource', () => ({
   useCreateAndRevokeResourceAccessRecordMutation: () => [vi.fn()],
-  useGetAccessActorsInfoOfResourceQuery: () => ({ data: { users: [] }, isSuccess: true }),
+  useGetAccessActorsInfoOfResourceQuery: (...args: unknown[]) =>
+    getAccessActorsInfoOfResourceQuery(...args),
 }));
 
 vi.mock('@/rtk-query/user', () => ({
@@ -77,6 +79,9 @@ describe('ShareWorkspaceModal visibility updates', () => {
   beforeEach(() => {
     updatePatterns.mockReset().mockResolvedValue({});
     updateView.mockReset().mockResolvedValue({});
+    getAccessActorsInfoOfResourceQuery
+      .mockReset()
+      .mockReturnValue({ data: { users: [] }, isSuccess: true });
     shareModalProps = undefined;
   });
 
@@ -96,6 +101,42 @@ describe('ShareWorkspaceModal visibility updates', () => {
     });
     expect(updateView).not.toHaveBeenCalled();
   });
+
+  it('changes the visibility twice while it stays open', async () => {
+    updatePatterns.mockResolvedValueOnce({ data: [{ id: 'p-1', updatedAt: 't2' }] });
+    render(
+      <ShareWorkspaceModal
+        resource={{ ...design, updatedAt: 't1' }}
+        type="design"
+        handleClose={vi.fn()}
+      />,
+    );
+
+    await shareModalProps.handleUpdateVisibility('public');
+    await shareModalProps.handleUpdateVisibility('private');
+
+    const sent = updatePatterns.mock.calls.map(([request]) => request.updateBody.expectedUpdatedAt);
+    expect(sent).toEqual(['t1', 't2']);
+  });
+
+  // Sistent's ShareModal shows `error.error` after "Failed to update visibility.".
+  it.each([
+    { type: 'design', resource: { ...design, updatedAt: 't1' }, mutation: updatePatterns },
+    { type: 'view', resource: { id: 'v-1' }, mutation: updateView },
+  ])(
+    'gives the modal the reason a $type visibility change was refused',
+    async ({ type, resource, mutation }) => {
+      const reason = 'Someone else changed it since you opened it.';
+      mutation.mockResolvedValueOnce({ error: { status: 409, data: { error: reason } } });
+      render(<ShareWorkspaceModal resource={resource} type={type} handleClose={vi.fn()} />);
+
+      const refused = await shareModalProps.handleUpdateVisibility('public');
+      expect(refused).toEqual({ error: { error: reason } });
+
+      const saved = await shareModalProps.handleUpdateVisibility('public');
+      expect(saved.error).toBeUndefined();
+    },
+  );
 
   it('sends a view visibility change through the view mutation', async () => {
     render(<ShareWorkspaceModal resource={{ id: 'v-1' }} type="view" handleClose={vi.fn()} />);
@@ -121,9 +162,38 @@ describe('ShareWorkspaceModal visibility updates', () => {
     render(<ShareWorkspaceModal resource={[]} type="design" handleClose={vi.fn()} />);
 
     await expect(shareModalProps.handleUpdateVisibility('public')).resolves.toEqual({
-      error: 'No resource selected',
+      error: { error: 'No resource selected' },
     });
     expect(updatePatterns).not.toHaveBeenCalled();
     expect(updateView).not.toHaveBeenCalled();
+  });
+
+  it('skips the access actors query when resource is undefined', () => {
+    render(<ShareWorkspaceModal resource={undefined} type="design" handleClose={vi.fn()} />);
+
+    expect(getAccessActorsInfoOfResourceQuery).toHaveBeenCalledWith(
+      { resourceId: undefined, resourceType: 'pattern', actorType: 'users' },
+      { skip: true },
+    );
+  });
+
+  it('skips the access actors query when resource has no id', () => {
+    render(
+      <ShareWorkspaceModal resource={{ name: 'no-id' }} type="design" handleClose={vi.fn()} />,
+    );
+
+    expect(getAccessActorsInfoOfResourceQuery).toHaveBeenCalledWith(
+      { resourceId: undefined, resourceType: 'pattern', actorType: 'users' },
+      { skip: true },
+    );
+  });
+
+  it('does not skip the access actors query when resource has a valid id', () => {
+    render(<ShareWorkspaceModal resource={design} type="design" handleClose={vi.fn()} />);
+
+    expect(getAccessActorsInfoOfResourceQuery).toHaveBeenCalledWith(
+      { resourceId: 'p-1', resourceType: 'pattern', actorType: 'users' },
+      { skip: false },
+    );
   });
 });

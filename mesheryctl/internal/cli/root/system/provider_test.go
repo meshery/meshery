@@ -2,16 +2,23 @@ package system
 
 import (
 	"bytes"
+	"errors"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
+	"testing/iotest"
 
 	"github.com/jarcoal/httpmock"
 	mesheryctlflags "github.com/meshery/meshery/mesheryctl/internal/cli/pkg/flags"
 	"github.com/meshery/meshery/mesheryctl/pkg/utils"
+	meshkiterrors "github.com/meshery/meshkit/errors"
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
 	"github.com/stretchr/testify/assert"
@@ -87,6 +94,74 @@ func TestViewProviderCmd(t *testing.T) {
 		}
 		BreakupFunc()
 	})
+}
+
+func TestViewProviderCmd_AllContextValidation(t *testing.T) {
+	tests := []struct {
+		name               string
+		overrideCurrentCtx bool
+		currentContext     string
+		args               []string
+		wantErr            bool
+		wantErrContains    string
+		wantOutput         string
+	}{
+		{
+			name:            "given nonexistent --context with --all when provider view then return set context error without listing contexts",
+			args:            []string{"provider", "view", "--context", "missing", "--all"},
+			wantErr:         true,
+			wantErrContains: "current context missing does not exist",
+		},
+		{
+			name:       "given valid --context with --all when provider view then list all contexts and report focused context",
+			args:       []string{"provider", "view", "-c", "gke", "--all"},
+			wantOutput: "Context: gke\nProvider: \n\nContext: local\nProvider: \n\nCurrent Context: gke\n",
+		},
+		{
+			name:               "given nonexistent configured current-context with --all alone when provider view then return set context error",
+			overrideCurrentCtx: true,
+			currentContext:     "missing",
+			args:               []string{"provider", "view", "--all"},
+			wantErr:            true,
+			wantErrContains:    "current context missing does not exist",
+		},
+		{
+			name:               "given empty configured current-context with --all alone when provider view then return set context error",
+			overrideCurrentCtx: true,
+			currentContext:     "",
+			args:               []string{"provider", "view", "--all"},
+			wantErr:            true,
+			wantErrContains:    "Valid context is not available in meshconfig",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			setupContextTestEnv(t)
+			t.Cleanup(BreakupFunc)
+			if tt.overrideCurrentCtx {
+				viper.Set("current-context", tt.currentContext)
+				require.NoError(t, viper.WriteConfig())
+			}
+
+			buf := setupSystemOutCmdTest(t)
+			defer buf.Reset()
+			SystemCmd.SetArgs(tt.args)
+			execErr := SystemCmd.Execute()
+
+			if tt.wantErr {
+				require.Error(t, execErr)
+				assert.Equal(t, ErrSetCurrentContextCode, meshkiterrors.GetCode(execErr))
+				assert.Contains(t, execErr.Error(), tt.wantErrContains)
+				assert.NotContains(t, buf.String(), "Context: local")
+				assert.NotContains(t, buf.String(), "Current Context:")
+				return
+			}
+
+			require.NoError(t, execErr)
+			assert.Equal(t, tt.wantOutput, buf.String())
+		})
+	}
 }
 func TestRunProviderWithNoCmdOrFlag(t *testing.T) {
 	setupSystemOutCmdTest(t)
@@ -252,6 +327,47 @@ func TestListProviderCmd(t *testing.T) {
 				assert.NoError(t, err)
 			}
 			BreakupFunc()
+		})
+	}
+}
+
+// bodyTimeoutError is a net.Error like the one a client timeout gives while
+// the body is being read.
+type bodyTimeoutError struct{}
+
+func (bodyTimeoutError) Error() string   { return "body read timed out" }
+func (bodyTimeoutError) Timeout() bool   { return true }
+func (bodyTimeoutError) Temporary() bool { return true }
+
+func TestListProviderCmdServerErrors(t *testing.T) {
+	tests := map[string]struct {
+		responder httpmock.Responder
+		code      string
+		message   string
+	}{
+		"unreachable server":   {httpmock.NewErrorResponder(errors.New("connection refused")), utils.ErrFailRequestCode, "connection refused"},
+		"response is not JSON": {httpmock.NewStringResponder(http.StatusOK, "<html>"), utils.ErrUnmarshalCode, "Unable to process JSON response"},
+		"error page":           {httpmock.NewStringResponder(http.StatusServiceUnavailable, "<html>503 Service Temporarily Unavailable</html>"), utils.ErrFailReqStatusCode, "Response Status Code 503"},
+		"body read times out": {func(*http.Request) (*http.Response, error) {
+			return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(iotest.ErrReader(bodyTimeoutError{})), Header: http.Header{}}, nil
+		}, utils.ErrFailRequestCode, "body read timed out"},
+	}
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			setupContextTestEnv(t)
+			t.Cleanup(BreakupFunc)
+
+			httpmock.Activate()
+			t.Cleanup(httpmock.DeactivateAndReset)
+			httpmock.RegisterResponder(http.MethodGet, "http://localhost:9081/api/providers", tt.responder)
+
+			_ = utils.SetupMeshkitLoggerTesting(t, false)
+			SystemCmd.SetArgs([]string{"provider", "list"})
+			err := SystemCmd.Execute()
+
+			require.Error(t, err)
+			assert.Equal(t, tt.code, meshkiterrors.GetCode(err))
+			assert.Contains(t, err.Error(), tt.message)
 		})
 	}
 }
@@ -607,8 +723,10 @@ func TestSwitchProviderCmdWhitespaceAndTrimming(t *testing.T) {
 
 				origRestart := runSwitchRestart
 				restartCalled := false
-				runSwitchRestart = func(_ *cobra.Command) error {
+				restartProvider := ""
+				runSwitchRestart = func(_ *cobra.Command, provider string) error {
 					restartCalled = true
+					restartProvider = provider
 					return nil
 				}
 				t.Cleanup(func() {
@@ -629,15 +747,207 @@ func TestSwitchProviderCmdWhitespaceAndTrimming(t *testing.T) {
 
 				require.NoError(t, err)
 				assert.True(t, restartCalled)
+				assert.Equal(t, "Local", restartProvider, "the trimmed provider is handed to the restart")
 				if tc.wantPrompt {
 					assert.Contains(t, promptOut, "with provider set to 'Local'.")
 					assert.NotContains(t, promptOut, tc.arg)
 				} else {
 					assert.Empty(t, promptOut)
 				}
-				assert.Equal(t, 2, httpmock.GetCallCountInfo()["GET http://localhost:9081/api/providers"])
-				assertSavedContextProvider(t, "local", "Local")
+				assert.Equal(t, 1, httpmock.GetCallCountInfo()["GET http://localhost:9081/api/providers"])
+				// start saves the provider when it starts Meshery; the stubbed
+				// restart never starts it.
+				assertSavedContextProvider(t, "local", "None")
 			})
 		}
 	})
+}
+
+// start saves the provider only after the restart has stopped Meshery. An
+// unwritable meshconfig must fail the switch before that, while Meshery still
+// runs.
+func TestSwitchProviderRejectsUnwritableConfigBeforeRestart(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root can write a read-only file")
+	}
+	utils.SetupMeshkitLoggerTesting(t, false)
+	setupContextTestEnv(t)
+	t.Cleanup(BreakupFunc)
+
+	httpmock.Activate()
+	t.Cleanup(httpmock.DeactivateAndReset)
+	httpmock.RegisterResponder(http.MethodGet, "http://localhost:9081/api/providers",
+		httpmock.NewStringResponder(http.StatusOK, `{"Local":{"providerName":"Local"}}`))
+
+	origRestart := runSwitchRestart
+	restartCalled := false
+	runSwitchRestart = func(_ *cobra.Command, _ string) error {
+		restartCalled = true
+		return nil
+	}
+	t.Cleanup(func() { runSwitchRestart = origRestart })
+
+	origSilent := utils.SilentFlag
+	utils.SilentFlag = true
+	t.Cleanup(func() { utils.SilentFlag = origSilent })
+
+	require.NoError(t, os.Chmod(viper.ConfigFileUsed(), 0o400))
+	t.Cleanup(func() { _ = os.Chmod(viper.ConfigFileUsed(), 0o600) })
+
+	err := switchProviderCmd.RunE(switchProviderCmd, []string{"Local"})
+
+	require.Error(t, err)
+	assert.Equal(t, ErrWriteConfigCode, meshkiterrors.GetCode(err))
+	assert.False(t, restartCalled, "Meshery was restarted with a meshconfig the provider cannot be saved to")
+}
+
+// The provider reaches start through the restart's --provider flag, which
+// start saves to the context when it starts Meshery.
+func TestSwitchProviderRestartHandsProviderToStart(t *testing.T) {
+	origRunE := restartCmd.RunE
+	t.Cleanup(func() { restartCmd.RunE = origRunE })
+	startProvider := ""
+	restartCmd.RunE = func(cmd *cobra.Command, args []string) error {
+		return withRestartStartFlags(func() error {
+			startProvider = systemStart.Provider
+			return nil
+		})
+	}
+	systemRestartFlags.Provider = "Meshery"
+	t.Cleanup(func() { systemRestartFlags.Provider = "" })
+
+	require.NoError(t, runSwitchRestart(switchProviderCmd, "Local"))
+
+	assert.Equal(t, "Local", startProvider)
+	assert.Equal(t, "Meshery", systemRestartFlags.Provider, "the restart's own --provider is put back")
+}
+
+// On a running Kubernetes deployment the restart asks again. Declining it must
+// keep the provider the deployment runs with.
+func TestSwitchProviderKeepsProviderWhenRestartDeclined(t *testing.T) {
+	utils.SetupMeshkitLoggerTesting(t, false)
+	setupContextTestEnv(t)
+	t.Cleanup(BreakupFunc)
+
+	require.NoError(t, os.WriteFile(viper.ConfigFileUsed(), []byte(`contexts:
+  local:
+    endpoint: http://localhost:9081
+    token: Default
+    platform: kubernetes
+    provider: Meshery
+current-context: local
+tokens:
+  - name: Default
+    location: auth.json
+`), 0o600))
+	require.NoError(t, viper.ReadInConfig())
+
+	httpmock.Activate()
+	t.Cleanup(httpmock.DeactivateAndReset)
+	httpmock.RegisterResponder(http.MethodGet, "http://localhost:9081/api/providers",
+		httpmock.NewStringResponder(http.StatusOK, `{"Local":{"providerName":"Local"},"Meshery":{"providerName":"Meshery"}}`))
+	// The fake cluster below is a real server; let its requests through.
+	httpmock.RegisterNoResponder(httpmock.InitialTransport.RoundTrip)
+
+	stdin, answers, err := os.Pipe()
+	require.NoError(t, err)
+	origStdin, origSilent := os.Stdin, utils.SilentFlag
+	os.Stdin, utils.SilentFlag = stdin, false
+	t.Cleanup(func() {
+		os.Stdin, utils.SilentFlag = origStdin, origSilent
+		_ = stdin.Close()
+	})
+
+	// A cluster where Meshery is running. The restart lists the deployments
+	// between the two prompts, so that is when the second answer is typed.
+	var once sync.Once
+	var listed atomic.Bool
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		once.Do(func() {
+			listed.Store(true)
+			_, _ = io.WriteString(answers, "n\n")
+			_ = answers.Close()
+		})
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"kind":"DeploymentList","apiVersion":"apps/v1","items":[{"metadata":{"name":"meshery"}}]}`)
+	}))
+	t.Cleanup(server.Close)
+
+	home := t.TempDir()
+	kubeconfig := filepath.Join(home, ".kube", "config")
+	require.NoError(t, os.MkdirAll(filepath.Dir(kubeconfig), 0o700))
+	require.NoError(t, os.WriteFile(kubeconfig, []byte(`apiVersion: v1
+kind: Config
+clusters:
+- name: fake
+  cluster:
+    server: `+server.URL+`
+users:
+- name: fake
+  user: {}
+contexts:
+- name: fake
+  context:
+    cluster: fake
+    user: fake
+current-context: fake
+`), 0o600))
+	t.Setenv("KUBECONFIG", kubeconfig)
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+
+	_, err = io.WriteString(answers, "y\n")
+	require.NoError(t, err)
+
+	require.NoError(t, switchProviderCmd.RunE(switchProviderCmd, []string{"Local"}))
+	require.True(t, listed.Load(), "the restart never checked whether Meshery is running")
+	assertSavedContextProvider(t, "local", "Meshery")
+}
+
+func TestResetProviderCmd(t *testing.T) {
+	setupContextTestEnv(t)
+	t.Cleanup(BreakupFunc)
+
+	tests := []struct {
+		name          string
+		args          []string
+		expectedError string
+		expectError   bool
+	}{
+		{
+			name:        "given no arguments when provider reset then succeed",
+			args:        []string{"provider", "reset"},
+			expectError: false,
+		},
+		{
+			name:          "given extra positional arguments when provider reset then throw error",
+			args:          []string{"provider", "reset", "extra-arg"},
+			expectError:   true,
+			expectedError: "too many arguments specified",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			b := utils.SetupMeshkitLoggerTesting(t, false)
+			SystemCmd.SetOut(b)
+			if !tt.expectError {
+				viper.Set("contexts.local.provider", "Meshery")
+				require.NoError(t, viper.WriteConfig())
+				assertSavedContextProvider(t, "local", "Meshery")
+			}
+			SystemCmd.SetArgs(tt.args)
+			err := SystemCmd.Execute()
+
+			if tt.expectError {
+				if assert.Error(t, err) {
+					assert.Contains(t, err.Error(), tt.expectedError)
+				}
+			} else {
+				assert.NoError(t, err)
+				assertSavedContextProvider(t, "local", "")
+			}
+			BreakupFunc()
+		})
+	}
 }

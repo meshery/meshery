@@ -42,7 +42,7 @@ func (h *Handler) ProviderHandler(w http.ResponseWriter, r *http.Request) {
 		}
 		http.SetCookie(w, &http.Cookie{
 			Name:     h.config.ProviderCookieName,
-			Value:    providerKey,
+			Value:    models.EncodeProviderCookieValue(providerKey),
 			Path:     "/",
 			HttpOnly: true,
 		})
@@ -63,7 +63,7 @@ func (h *Handler) ProviderHandler(w http.ResponseWriter, r *http.Request) {
 
 	http.SetCookie(w, &http.Cookie{
 		Name:     h.config.ProviderCookieName,
-		Value:    providerKey,
+		Value:    models.EncodeProviderCookieValue(providerKey),
 		Path:     "/",
 		HttpOnly: true,
 	})
@@ -105,6 +105,9 @@ func (h *Handler) ProvidersHandler(w http.ResponseWriter, r *http.Request) {
 		// since GetProviderProperties no longer blocks on HTTP, this
 		// is still bounded.
 		for key, p := range h.config.Providers {
+			if isNilProvider(p) {
+				continue
+			}
 			providers[key] = p.GetProviderProperties()
 		}
 	}
@@ -249,7 +252,7 @@ func (h *Handler) ProviderUIHandler(w http.ResponseWriter, r *http.Request) {
 		if providerKey, ok := models.ResolveProviderKey(enforcedProvider, h.config.Providers); ok {
 			http.SetCookie(w, &http.Cookie{
 				Name:     h.config.ProviderCookieName,
-				Value:    providerKey,
+				Value:    models.EncodeProviderCookieValue(providerKey),
 				Path:     "/",
 				HttpOnly: true,
 			})
@@ -263,8 +266,8 @@ func (h *Handler) ProviderUIHandler(w http.ResponseWriter, r *http.Request) {
 		}
 		if h.log != nil {
 			h.log.Errorf(
-				"enforced provider %q is not registered in h.config.Providers; serving the provider-selection UI instead of looping. Register %q in PROVIDERS or unset PROVIDER on this deployment.",
-				h.Provider, h.Provider,
+				"enforced provider %q is not registered in h.config.Providers; serving the provider-selection UI instead of looping. %s",
+				h.Provider, models.UnregisteredEnforcedProviderRemedy,
 			)
 		}
 	} else if h.config.PlaygroundBuild && h.log != nil {

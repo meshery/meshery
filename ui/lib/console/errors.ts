@@ -27,6 +27,7 @@ import type { ConsoleClosed } from './consoleSocket';
  */
 export const CONSOLE_ERROR_CODES = {
   targetNotFound: 'meshery-server-1509',
+  driverInit: 'meshery-server-1514',
 } as const;
 
 /**
@@ -77,6 +78,19 @@ const describeTargetNotFound = (
       'It is still listed here because this view is served from MeshSync’s cache, which has not caught up yet.',
   });
 };
+
+export function isTransientCapabilityError(error: object): boolean {
+  if (hasMeshkitError(error) && error.meshkit.code === CONSOLE_ERROR_CODES.driverInit) return false;
+  const status =
+    'originalStatus' in error ? error.originalStatus : 'status' in error ? error.status : undefined;
+  return (
+    status === 'FETCH_ERROR' ||
+    status === 'TIMEOUT_ERROR' ||
+    status === 408 ||
+    status === 429 ||
+    (typeof status === 'number' && status >= 500)
+  );
+}
 
 /** Describes why resolving a target's capabilities failed. */
 export const describeConsoleError = (

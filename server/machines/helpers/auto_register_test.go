@@ -3,6 +3,8 @@ package helpers
 import (
 	"context"
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -17,7 +19,7 @@ import (
 	"github.com/meshery/meshkit/models/meshmodel/entity"
 	meshsyncmodel "github.com/meshery/meshsync/pkg/model"
 	"github.com/meshery/schemas/models/core"
-	modelv1beta1 "github.com/meshery/schemas/models/v1beta1/model"
+	modelv1beta2 "github.com/meshery/schemas/models/v1beta2/model"
 	"github.com/meshery/schemas/models/v1beta3/component"
 )
 
@@ -35,7 +37,7 @@ func (nonComponentEntity) Create(_ *database.Handler, _ core.Uuid) (core.Uuid, e
 func connectionDef(name string) *component.ComponentDefinition {
 	return &component.ComponentDefinition{
 		DisplayName: core.InputString(name),
-		Model:       &modelv1beta1.ModelDefinition{},
+		Model:       &modelv1beta2.ModelDefinition{},
 	}
 }
 
@@ -162,7 +164,7 @@ func TestProcessRegistrationBoundedWorkersEmptyDefsAndStop(t *testing.T) {
 				Name: "prometheus-server",
 			},
 			ComponentMetadata: map[string]interface{}{
-				"capabilities": map[string]interface{}{
+				models.ConnectionCapabilitiesKey: map[string]interface{}{
 					"connection": true,
 					"urls":       []interface{}{},
 				},
@@ -234,7 +236,7 @@ func TestAutoRegistrationHelperStopCancelsRemainingQueuedItems(t *testing.T) {
 				Name: "prometheus-server",
 			},
 			ComponentMetadata: map[string]interface{}{
-				"capabilities": map[string]interface{}{
+				models.ConnectionCapabilitiesKey: map[string]interface{}{
 					"connection": true,
 					"urls":       []interface{}{},
 				},
@@ -334,7 +336,7 @@ func TestHandleRegistrationSafelyRecoversPanicWithNilLogger(t *testing.T) {
 				Name: "grafana",
 			},
 			ComponentMetadata: map[string]interface{}{
-				"capabilities": map[string]interface{}{
+				models.ConnectionCapabilitiesKey: map[string]interface{}{
 					"connection": true,
 				},
 			},
@@ -394,7 +396,7 @@ func TestAutoRegistrationHelperStopUnblocksIdleWorkersWithOpenChannel(t *testing
 					Kind:                   "Service",
 					KubernetesResourceMeta: &meshsyncmodel.KubernetesResourceObjectMeta{Name: "prometheus-server"},
 					ComponentMetadata: map[string]interface{}{
-						"capabilities": map[string]interface{}{
+						models.ConnectionCapabilitiesKey: map[string]interface{}{
 							"connection": true,
 							"urls":       []interface{}{},
 						},
@@ -429,7 +431,7 @@ func TestAutoRegistrationHelperStopUnblocksIdleWorkersWithOpenChannel(t *testing
 				Kind:                   "Service",
 				KubernetesResourceMeta: &meshsyncmodel.KubernetesResourceObjectMeta{Name: "prometheus-server"},
 				ComponentMetadata: map[string]interface{}{
-					"capabilities": map[string]interface{}{
+					models.ConnectionCapabilitiesKey: map[string]interface{}{
 						"connection": true,
 						"urls":       []interface{}{},
 					},
@@ -476,11 +478,15 @@ func TestAutoRegistrationHelperStopHaltsRemainingURLs(t *testing.T) {
 		return []component.ComponentDefinition{*def}
 	}
 
-	const (
-		objName = "prometheus-server"
-		url1    = "http://prom-1:9090"
-		url2    = "http://prom-2:9090"
-	)
+	const objName = "prometheus-server"
+	prometheusURL := func() string {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			_, _ = w.Write([]byte(`{"status":"success","data":{"version":"2.50.0"}}`))
+		}))
+		t.Cleanup(srv.Close)
+		return srv.URL
+	}
+	url1, url2 := prometheusURL(), prometheusURL()
 	var userID core.Uuid
 
 	_, id1 := getConnectionPayload("prometheus", objName, "obj-1", url1, userID, def, map[string]interface{}{"name": objName, "url": url1})
@@ -539,7 +545,7 @@ func TestAutoRegistrationHelperStopHaltsRemainingURLs(t *testing.T) {
 			Kind:                   "Service",
 			KubernetesResourceMeta: &meshsyncmodel.KubernetesResourceObjectMeta{Name: objName},
 			ComponentMetadata: map[string]interface{}{
-				"capabilities": map[string]interface{}{
+				models.ConnectionCapabilitiesKey: map[string]interface{}{
 					"connection": true,
 					"urls":       []interface{}{url1, url2},
 				},

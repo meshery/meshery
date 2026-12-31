@@ -10,6 +10,7 @@ import (
 
 	"github.com/meshery/meshery/server/models/httputil"
 	"github.com/meshery/meshkit/errors"
+	"github.com/meshery/schemas/models/core"
 )
 
 // ErrUserIsSystemInstance is returned by Provider.GetUserByID when the
@@ -184,7 +185,19 @@ const (
 	ErrInvalidPerformanceProfileCode      = "meshery-server-1502"
 	ErrInvalidWorkspaceCode               = "meshery-server-1504"
 	ErrInvalidEnvironmentCode             = "meshery-server-1505"
+	ErrUnregisteredEnforcedProviderCode   = "meshery-server-1521"
+	ErrAmbiguousEnforcedProviderCode      = "meshery-server-1522"
+	ErrMigrateConnectionTypeCode          = "meshery-server-1526"
+	ErrMigrateMeshSyncIndexesCode         = "meshery-server-1527"
+	ErrResultsProfileIndexCode            = "meshery-server-1529"
+	ErrWorkspaceDesignMappingIndexCode    = "meshery-server-1531"
+	ErrPublishedVisibilityCode            = "meshery-server-1534"
+	ErrNilPatternCode                     = "meshery-server-1535"
+	ErrConnectionKindConflictCode         = "meshery-server-1539"
+	ErrDesignChangedCode                  = "meshery-server-1551"
 )
+
+const ErrWorkspaceEnvironmentMappingIndexCode = "meshery-server-1543"
 
 var (
 	// ErrKubeconfigUnreadable is returned when discovery is given bytes that
@@ -532,15 +545,15 @@ func ErrDBOpen(err error) error {
 }
 
 func ErrDBRLock(err error) error {
-	return errors.New(ErrDBRLockCode, errors.Alert, []string{"Unable to obtain read lock from bitcask store"}, []string{err.Error()}, []string{}, []string{})
+	return errors.New(ErrDBRLockCode, errors.Alert, []string{"Unable to obtain read lock from the database"}, []string{err.Error()}, []string{}, []string{})
 }
 
 func ErrDBLock(err error) error {
-	return errors.New(ErrDBLockCode, errors.Alert, []string{"Unable to obtain write lock from bitcask store"}, []string{err.Error()}, []string{}, []string{})
+	return errors.New(ErrDBLockCode, errors.Alert, []string{"Unable to obtain write lock from the database"}, []string{err.Error()}, []string{}, []string{})
 }
 
 func ErrDBRead(err error) error {
-	return errors.New(ErrDBReadCode, errors.Alert, []string{"Unable to read data from bitcast store"}, []string{err.Error()}, []string{}, []string{})
+	return errors.New(ErrDBReadCode, errors.Alert, []string{"Unable to read data from the database"}, []string{err.Error()}, []string{}, []string{})
 }
 
 func ErrDBPut(err error) error {
@@ -638,9 +651,39 @@ func ErrShareFilter(err error) error {
 	return errors.New(ErrShareFilterCode, errors.Alert, []string{"Cannot make filter public"}, []string{err.Error()}, []string{"Email address provided might not be valid", "Verify that you have sufficient permission to share the filter. You should be the owner of the filter"}, []string{"Verify the spelling of the email address. Try using an alternate email address.", "Ensure that you are the owner of the filter you are sharing or have sharing permission assigned.", ""})
 }
 
+// ErrUnreachableRemoteProvider keeps the status and Retry-After err carries,
+// such as a failed token refresh's 429, so the handler can answer with them.
 func ErrUnreachableRemoteProvider(err error) error {
-	return errors.New(ErrUnreachableRemoteProviderCode, errors.Alert, []string{"Could not reach remote provider"}, []string{"", err.Error()}, []string{"Remote provider server may be down or not accepting requests."}, []string{"Make sure remote provider server is healthy and accepting requests."})
+	return httputil.PreserveProviderResponseMetadata(errors.New(ErrUnreachableRemoteProviderCode, errors.Alert, []string{"Could not reach remote provider"}, []string{"", err.Error()}, []string{"Remote provider server may be down or not accepting requests."}, []string{"Make sure remote provider server is healthy and accepting requests."}), err)
 }
+
+// ErrUnregisteredEnforcedProvider is the boot refusal for a PROVIDER that names
+// no registered provider. Falling back to the provider chooser would offer the
+// unauthenticated Local Provider, which PROVIDER exists to rule out.
+func ErrUnregisteredEnforcedProvider(provider string) error {
+	e := errors.New(ErrUnregisteredEnforcedProviderCode, errors.Fatal,
+		[]string{"Configured PROVIDER names no registered provider"},
+		[]string{"Meshery Server refuses to start rather than fall back to the provider chooser, which would include the unauthenticated Local Provider"},
+		[]string{"The value names no listed remote provider, or names a provider whose capabilities did not load at startup"},
+		[]string{"Remote providers are registered only from PROVIDER_BASE_URLS: list the provider's URL there and set PROVIDER to that URL, which resolves without contacting the provider, or unset PROVIDER to use the provider chooser. A name the provider publishes, such as Meshery, resolves only if its capabilities load at startup, from the provider's capabilities probe or from PROVIDER_CAPABILITIES_FILEPATH when that is set."})
+	e.LongDescription = append(e.LongDescription, fmt.Sprintf("PROVIDER is %q", provider))
+	return e
+}
+
+// ErrAmbiguousEnforcedProvider is the boot refusal for a PROVIDER naming a
+// providerName that more than one listed remote publishes. The name identifies
+// none of them, so pinning one would send every login to a host the operator
+// did not choose.
+func ErrAmbiguousEnforcedProvider(provider string, urls []string) error {
+	e := errors.New(ErrAmbiguousEnforcedProviderCode, errors.Fatal,
+		[]string{"Configured PROVIDER names more than one registered provider"},
+		[]string{"Meshery Server refuses to start rather than pin one of the remote providers that publish the configured name"},
+		[]string{"With PROVIDER_CAPABILITIES_FILEPATH set, every remote provider listed in PROVIDER_BASE_URLS loads that one file and publishes its providerName; without it, more than one listed remote provider publishes the same providerName"},
+		[]string{"Set PROVIDER to the base URL of the one remote provider to pin, or list only that URL in PROVIDER_BASE_URLS"})
+	e.LongDescription = append(e.LongDescription, fmt.Sprintf("PROVIDER %q is published by each of %s", provider, strings.Join(urls, ", ")))
+	return e
+}
+
 func ErrPersistEvent(err error) error {
 	return errors.New(ErrPersistEventCode, errors.Alert, []string{"Could not persist event"}, []string{err.Error()}, []string{"Database could be down or not reachable", "Meshery Database handler is not accessible to perform operations"}, []string{"Restart Meshery Server or Perform Hard Reset"})
 }
@@ -1077,6 +1120,61 @@ func ErrMigrateEventIndexes(err error) error {
 	)
 }
 
+func ErrMigrateConnectionType(err error) error {
+	return errors.New(
+		ErrMigrateConnectionTypeCode,
+		errors.Alert,
+		[]string{"Meshery Server could not carry saved connection types into the type column"},
+		[]string{err.Error()},
+		[]string{"The database is read-only, locked by another process or not reachable"},
+		[]string{"Make sure Meshery Server can write to its database, then restart Meshery Server"},
+	)
+}
+
+func ErrMigrateMeshSyncIndexes(err error) error {
+	return errors.New(
+		ErrMigrateMeshSyncIndexesCode,
+		errors.Alert,
+		[]string{"Meshery Server could not create the composite indexes the MeshSync and GraphQL queries use"},
+		[]string{err.Error()},
+		[]string{"The database is read-only, locked by another process or not reachable"},
+		[]string{"Make sure Meshery Server can write to its database, then restart Meshery Server"},
+	)
+}
+
+func ErrResultsProfileIndex(err error) error {
+	return errors.New(
+		ErrResultsProfileIndexCode,
+		errors.Alert,
+		[]string{"Meshery Server could not index saved performance results by profile"},
+		[]string{err.Error()},
+		[]string{"The database is read-only, locked by another process or not reachable"},
+		[]string{"Make sure Meshery Server can write to its database, then restart Meshery Server"},
+	)
+}
+
+func ErrWorkspaceDesignMappingIndex(err error) error {
+	return errors.New(
+		ErrWorkspaceDesignMappingIndexCode,
+		errors.Alert,
+		[]string{"Meshery Server could not index workspace design mappings"},
+		[]string{err.Error()},
+		[]string{"The database is read-only, locked by another process or not reachable"},
+		[]string{"Make sure Meshery Server can write to its database, then restart Meshery Server"},
+	)
+}
+
+func ErrWorkspaceEnvironmentMappingIndex(err error) error {
+	return errors.New(
+		ErrWorkspaceEnvironmentMappingIndexCode,
+		errors.Alert,
+		[]string{"Meshery Server could not index workspace environment mappings"},
+		[]string{err.Error()},
+		[]string{"The database is read-only, locked by another process or not reachable"},
+		[]string{"Make sure Meshery Server can write to its database, then restart Meshery Server"},
+	)
+}
+
 func ErrAttachEventError(err error) error {
 	return errors.New(
 		ErrAttachEventErrorCode,
@@ -1111,8 +1209,62 @@ func ErrInvalidDesignVersion(version string, err error) error {
 		errors.Alert,
 		[]string{"Invalid design version"},
 		[]string{fmt.Sprintf("The design version %q is not a valid semantic version: %v", version, err)},
-		[]string{"The design file's version is not semver, so a next version cannot be computed from it", "Older tooling wrote arbitrary version strings into design files"},
-		[]string{"Set the design file's version to a semver string such as 0.0.1 and save again"},
+		[]string{"The design file's version is not semver, so a next version cannot be computed from it", "Older tooling wrote arbitrary version strings into design files", "The patch number is already the highest possible"},
+		[]string{"Set the design file's version to a semver string such as 0.0.1 and save again", "If the patch number is the highest possible, set a higher minor or major version"},
+	)
+}
+
+// ErrDesignChanged reports a save that expected the design as it was at an
+// earlier time. The stored design is left untouched.
+func ErrDesignChanged(id core.Uuid) error {
+	return errors.New(
+		ErrDesignChangedCode,
+		errors.Alert,
+		[]string{"The design has changed since you opened it, so your save was not applied"},
+		[]string{fmt.Sprintf("The stored design %s was saved or deleted after the copy this save started from", id)},
+		[]string{"The design was saved from another tab, by another client or by another person", "The design was deleted"},
+		[]string{"Copy your edit, reload the design, then make the change again and save"},
+	)
+}
+
+// ErrPublishedVisibility reports an attempt to save a design with the
+// Published visibility through a user save path on the local provider.
+// Published is reserved for catalog designs seeded by the server.
+func ErrPublishedVisibility() error {
+	return errors.New(
+		ErrPublishedVisibilityCode,
+		errors.Alert,
+		[]string{"The published visibility is reserved for catalog designs"},
+		[]string{"Local provider user saves can only use the private or public visibility"},
+		[]string{"The request set visibility to published (or a case or whitespace variant) on a design saved through the local provider"},
+		[]string{"Save the design as private or public instead of published"},
+	)
+}
+
+// ErrNilPattern reports a pattern save that was called without a pattern.
+func ErrNilPattern() error {
+	return errors.New(
+		ErrNilPatternCode,
+		errors.Alert,
+		[]string{"The pattern passed to the save is nil"},
+		[]string{"A pattern save requires a pattern"},
+		[]string{"The save was called with a nil pattern"},
+		[]string{"Pass a pattern to the save"},
+	)
+}
+
+// ErrConnectionKindConflict reports a save under the ID of a stored connection
+// of another kind. An ID names one connection of one kind, and saving it as
+// another kind would apply that kind's rules to the stored row, so the save is
+// refused and the stored row is left untouched.
+func ErrConnectionKindConflict(id core.Uuid, storedKind, incomingKind string) error {
+	return errors.New(
+		ErrConnectionKindConflictCode,
+		errors.Alert,
+		[]string{"A connection cannot be saved under the ID of a connection of another kind"},
+		[]string{fmt.Sprintf("Connection %s is a %q connection and cannot be saved as a %q connection", id, storedKind, incomingKind)},
+		[]string{"The connection ID is already used by a connection of another kind"},
+		[]string{"Register the connection under a new ID, or delete the existing connection first"},
 	)
 }
 

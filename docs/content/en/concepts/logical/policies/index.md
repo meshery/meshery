@@ -13,13 +13,22 @@ The relationships are a powerful way to design your infrastructure and each of t
 [![Meshery Models Policy Evaluation](./images/meshery-models-policy-evaluation.svg
 )](./images/meshery-models-policy-evaluation.svg)
 
-Meshery Server has a built-in policy engine implemented natively in Go (ported from the Open Policy Agent (OPA) Rego engine). Currently, Meshery Server is the only place where the policy evaluations occur. Policy evaluation is invoked each time a design is updated, and each time a design is imported. By default, policies evaluate for all registered relationships.
+Meshery Server has a built-in policy engine implemented natively in Go. Currently, Meshery Server is the only place where the policy evaluations occur. Policy evaluation is invoked each time a design is updated, and each time a design is imported. By default, policies evaluate for all registered relationships.
 
 ### Engine Behavior
 
 Each evaluation cycle visits every registered policy and applies it to the current design in three phases:
 
 - **Identify** — propose new relationships from the policy's selectors and the matching component configuration. The hierarchical parent-child policy, for example, connects a Pod that declares `namespace: production` to the `Namespace/production` declaration in the same design.
+  For hierarchical parent-child, wallet, and edge non-binding relationships, definitions in the Kubernetes model
+  do not link two components that set different `metadata.namespace` values. A Deployment, for example, is not linked to a PersistentVolumeClaim of the same name in another namespace. A component that sets no namespace can still be linked. This check does not apply to definitions that compare `metadata.namespace` themselves, or to definitions in other models.
+  Edge binding relationships in the Kubernetes model apply this same rule independently to each pair (`from`–binding and binding–`to`): namespaced pairs such as `Role`–`RoleBinding` and `Pod`–`PersistentVolumeClaim` must share a namespace when both set `metadata.namespace`, while a selector side that compares `metadata.namespace` itself (such as `RoleBinding`–`ServiceAccount` subjects), components without `metadata.namespace`, and cluster-scoped resources remain allowed. Existing stored binding edges whose endpoints later diverge across namespaces are retired without modifying or clearing the binding's fields.
+  The cert-manager Issuer relationship to an Ingress follows the namespaced issuer
+  rule: it links only when both components have the same namespace. ClusterIssuer
+  relationships remain cross-namespace.
+  When a relationship's selectors include `mutatorRef` and `mutatedRef` paths,
+  identification uses the configured values at those paths and requires them to agree
+  under the configured match strategy.
 - **Validate** — mark existing relationships deleted when their endpoints no
   longer satisfy the policy (the from or to component was removed, or its kind /
   labels no longer match).
@@ -63,7 +72,7 @@ in either client interface:
 
 ### How are conflicts resolved?
 
-In the event of a conflict or tie, Meshery relies on Open Policy Agent's [reconciliation behavior](https://www.openpolicyagent.org/docs/latest/faq/) for conflict resolution.
+The engine does not choose between relationships that write different values to the same configuration field of a component. Each evaluation pass can replace the value set by the previous one, so the final value is not guaranteed. Avoid definitions that patch the same field with different values.
 
 {{% alert color="warning" title="Conflict Resolution" %}}
 It may happen that certain eval decisions contain results such that two different components create a conflicting relationship with the same component. While this is semantically correct, the visual representation of the relationship in such cases may be undesirable, and you may see relationships and components being redrawn depending upon how the client / Meshery UI visualizes the relationships.

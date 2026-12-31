@@ -21,9 +21,8 @@ export interface ConsoleClosed {
   /** True when the console ended as intended: command exited, or logs hit EOF. */
   graceful: boolean;
   /**
-   * Whether the server attached to the target before the console ended. A
-   * console that fails before it opens never showed the user anything, so it
-   * needs explaining in a way one that dropped mid-session does not.
+   * Whether the client received the server's `ready` frame before the console
+   * ended. The first output can arrive later.
    */
   opened: boolean;
   /** The remote command's status, for a terminal that ran to completion. */
@@ -35,7 +34,7 @@ export interface ConsoleClosed {
 }
 
 export interface ConsoleSocketHandlers {
-  /** Fired once, when the server has attached to the target. */
+  /** Fired on the server's `ready` frame, before shell or log output. */
   onReady?: (capabilities: ConsoleCapabilities) => void;
   /** Fired for every binary frame: stdout or log bytes. */
   onData?: (chunk: Uint8Array) => void;

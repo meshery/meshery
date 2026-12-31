@@ -2,7 +2,10 @@ package prometheus
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
@@ -10,7 +13,10 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
+	"testing/synctest"
+	"time"
 )
 
 func TestQueryRangeResponseSizeLimit(t *testing.T) {
@@ -176,26 +182,126 @@ func TestLabelNamesDecodesData(t *testing.T) {
 }
 
 func TestLabelValuesDecodesData(t *testing.T) {
-	var gotPath, gotMatch string
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		gotPath = r.URL.Path
-		gotMatch = r.URL.Query().Get("match[]")
-		_, _ = w.Write([]byte(`{"status":"success","data":["node","prometheus"]}`))
-	}))
-	defer srv.Close()
+	for _, label := range []string{"job", "U__6a_ob"} {
+		t.Run(label, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if want := "/api/v1/label/" + label + "/values"; r.URL.Path != want {
+					t.Errorf("path = %q, want %q", r.URL.Path, want)
+				}
+				if got := r.URL.Query().Get("match[]"); got != "up" {
+					t.Errorf("match[] = %q, want up", got)
+				}
+				_, _ = w.Write([]byte(`{"status":"success","data":["node","prometheus"]}`))
+			}))
+			defer srv.Close()
+			values, err := New(srv.URL, "", nil).LabelValues(context.Background(), label, "up")
+			if err != nil || !reflect.DeepEqual(values, []string{"node", "prometheus"}) {
+				t.Fatalf("LabelValues = %v, %v; want [node prometheus], nil", values, err)
+			}
+		})
+	}
+}
 
-	values, err := New(srv.URL, "", nil).LabelValues(context.Background(), "job", "up")
-	if err != nil {
-		t.Fatalf("LabelValues: %v", err)
+func TestLabelValuesRequestPath(t *testing.T) {
+	for _, tc := range []struct{ label, segment, buildData string }{
+		{"app.kubernetes.io/name", "U__app_2e_kubernetes_2e_io_2f_name", `{"version":"3.0.1"}`},
+		{"service🚀", "service🚀", `{"version":"3.0.1"}`},
+		{"U__service_tier🚀", "U__service_tier🚀", `{"version":"3.0.1"}`},
+		{"U__service_00061_🚀", "U__service_00061_🚀", `{"version":"3.0.1"}`},
+		{"service\U00100000", "service\U00100000", `{"version":"3.1.0"}`},
+		{"service\U00100000", "service\U00100000", `{"version":"3.5.0"}`},
+		{"U__service_tier\U00100000", "U__service_tier\U00100000", `{"version":"3.5.0"}`},
+		{"service界", "U__service_754c_", `{"version":"3.0.1"}`},
+		{"service🚀", "U__service_1f680_", `{"version":"3.1.0"}`},
+		{"service🚀", "service🚀", `{"application":"Mimir","version":"3.0.1"}`},
+		{"service🚀", "service🚀", `{"version":"development"}`},
+		{"app.kubernetes.io.name", "U__app_2e_kubernetes_2e_io_2e_name", `{"version":"3.5.0"}`},
+		{"service.tier", "service.tier", `{"version":"development"}`},
+		{"service-tier", "service-tier", `{"application":"Mimir","version":"3.0.0"}`},
+		{"service.tier", "service.tier", ""},
+		{"service-tier", "service-tier", ""},
+		{".", "U___2e_", ""},
+		{"..", "U___2e__2e_", ""},
+		{"service/tier", "U__service_2f_tier", ""},
+		{"service/🚀", "U__service_2f__1f680_", ""},
+		{"U__6a__", "U__6a__", `{"version":"3.0.0"}`},
+		{"U__6a__", "U__U____6a____", `{"version":"3.0.1"}`},
+		{"U__6a__", "U__U____6a____", `{"version":"3.5.0"}`},
+		{"U__service_1f680_", "U__service_1f680_", `{"version":"3.0.1"}`},
+		{"U__service_1f680_", "U__U____service__1f680__", `{"version":"3.5.0"}`},
+		// VictoriaMetrics v1.122.0 reports a compatibility version without an application name.
+		{"service.tier", "service.tier", `{"version":"2.24.0"}`},
+		{"service-tier", "service-tier", `{"version":"2.24.0"}`},
+	} {
+		t.Run(tc.label, func(t *testing.T) {
+			mux := http.NewServeMux()
+			mux.HandleFunc("/api/v1/status/buildinfo", func(w http.ResponseWriter, _ *http.Request) {
+				if tc.buildData == "" {
+					w.WriteHeader(http.StatusForbidden)
+					return
+				}
+				_, _ = fmt.Fprintf(w, `{"status":"success","data":%s}`, tc.buildData)
+			})
+			mux.HandleFunc("/api/v1/label/"+tc.segment+"/values", func(w http.ResponseWriter, r *http.Request) {
+				if got := r.URL.Query().Get("match[]"); got != "workload_info" {
+					t.Errorf("match[] = %q, want workload_info", got)
+				}
+				_, _ = w.Write([]byte(`{"status":"success","data":["checkout"]}`))
+			})
+			srv := httptest.NewServer(mux)
+			defer srv.Close()
+			values, err := New(srv.URL, "", nil).LabelValues(context.Background(), tc.label, "workload_info")
+			if err != nil || !reflect.DeepEqual(values, []string{"checkout"}) {
+				t.Fatalf("LabelValues = %v, %v; want [checkout], nil", values, err)
+			}
+		})
 	}
-	if gotPath != "/api/v1/label/job/values" {
-		t.Errorf("path = %q", gotPath)
+}
+
+func TestLabelValuesAmbiguousNameRequiresKnownDecoder(t *testing.T) {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/api/v1/status/buildinfo", func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusForbidden)
+	})
+	mux.HandleFunc("/api/v1/label/", func(w http.ResponseWriter, _ *http.Request) {
+		t.Error("sent an ambiguous lookup without knowing the decoder")
+	})
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+	for _, label := range []string{"U__6a__", "U__service.tier", "service/\U00100000"} {
+		_, err := New(srv.URL, "", nil).LabelValues(context.Background(), label, "workload_info")
+		if err == nil || !strings.Contains(err.Error(), fmt.Sprintf("cannot safely look up label %q", label)) {
+			t.Errorf("expected a compatibility error for %q, got %v", label, err)
+		}
 	}
-	if gotMatch != "up" {
-		t.Errorf("match[] = %q, want up", gotMatch)
-	}
-	if !reflect.DeepEqual(values, []string{"node", "prometheus"}) {
-		t.Errorf("values = %v", values)
+}
+
+func TestLabelValuesRejectsUnsupportedEncoding(t *testing.T) {
+	for _, tc := range []struct {
+		version, wantError string
+		labels             []string
+	}{
+		{"3.0.0", "requires Prometheus 3.0.1", []string{"app.kubernetes.io/name", ".", ".."}},
+		{"3.0.1", "cannot decode", []string{"service/🚀", "U__service🚀", "U__service__00061__🚀"}},
+		{"3.5.0", "cannot decode", []string{"service/\U00100000", "U__service\U00100000"}},
+	} {
+		t.Run(tc.version, func(t *testing.T) {
+			mux := http.NewServeMux()
+			mux.HandleFunc("/api/v1/status/buildinfo", func(w http.ResponseWriter, _ *http.Request) {
+				_, _ = fmt.Fprintf(w, `{"status":"success","data":{"version":%q}}`, tc.version)
+			})
+			mux.HandleFunc("/api/v1/label/", func(w http.ResponseWriter, _ *http.Request) {
+				t.Error("sent a label lookup the server cannot decode")
+			})
+			srv := httptest.NewServer(mux)
+			defer srv.Close()
+			for _, label := range tc.labels {
+				_, err := New(srv.URL, "", nil).LabelValues(context.Background(), label, "workload_info")
+				if err == nil || !strings.Contains(err.Error(), tc.wantError) {
+					t.Errorf("label %q: expected error containing %q, got %v", label, tc.wantError, err)
+				}
+			}
+		})
 	}
 }
 
@@ -300,6 +406,276 @@ func TestQueryRangeBatch(t *testing.T) {
 	}
 }
 
+// An upstream proxy may reject the request line before Prometheus sees a valid query.
+func TestQueryRangeBatchLongQuery(t *testing.T) {
+	const promResp = `{"status":"success","data":{"resultType":"matrix","result":[]}}`
+	longQuery := `up{instance=~"` + strings.Repeat("node-0000|", 900) + `node-0899",job="a+b&c"}`
+	var shortGET, rejectedGET, longPOST atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if len(r.RequestURI) > 8190 {
+			rejectedGET.Add(1)
+			w.Header().Set("Content-Length", "128")
+			w.WriteHeader(http.StatusRequestURITooLong)
+			return
+		}
+		if r.URL.Path != "/prometheus/api/v1/query_range" || r.Header.Get("Authorization") != "Bearer test-token" {
+			t.Errorf("unexpected upstream path or authorization")
+		}
+		switch r.Method {
+		case http.MethodGet:
+			shortGET.Add(1)
+			if got := r.URL.Query().Get("query"); got != "up" {
+				t.Errorf("unexpected short query %q", got)
+			}
+		case http.MethodPost:
+			longPOST.Add(1)
+			if r.URL.RawQuery != "" || r.PostFormValue("query") != longQuery ||
+				r.PostFormValue("start") != "0" || r.PostFormValue("end") != "1" || r.PostFormValue("step") != "1" {
+				t.Error("range parameters did not survive the form POST")
+			}
+		default:
+			t.Errorf("unexpected upstream method %s", r.Method)
+		}
+		_, _ = w.Write([]byte(promResp))
+	}))
+	defer srv.Close()
+
+	client := New(srv.URL+"/prometheus", "test-token", nil)
+	queries := []BatchQuery{{ID: "short", Query: "up"}, {ID: "long", Query: longQuery}}
+	for i, result := range client.QueryRangeBatch(context.Background(), "0", "1", "1", queries) {
+		if result.ID != queries[i].ID || result.Err != nil || string(result.Body) != promResp {
+			t.Errorf("batch item %d: got id=%q err=%v body=%s", i, result.ID, result.Err, result.Body)
+		}
+	}
+	if shortGET.Load() != 1 || rejectedGET.Load() != 1 || longPOST.Load() != 1 {
+		t.Errorf("upstream requests: short GET=%d, oversized GET=%d, form POST=%d", shortGET.Load(), rejectedGET.Load(), longPOST.Load())
+	}
+}
+
+func TestInstantQueryFormFallback(t *testing.T) {
+	const query = `up{job="a+b&c"}`
+	const response = `{"status":"success","data":{"resultType":"vector","result":[]}}`
+	for _, ts := range []string{"", "123.5"} {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.Method == http.MethodGet {
+				w.WriteHeader(http.StatusRequestURITooLong)
+				return
+			}
+			if r.Method != http.MethodPost || r.URL.Path != "/api/v1/query" || r.URL.RawQuery != "" ||
+				r.PostFormValue("query") != query || r.PostFormValue("time") != ts || r.PostForm.Has("time") != (ts != "") {
+				t.Errorf("unexpected instant query retry: %s %s %v", r.Method, r.URL, r.PostForm)
+			}
+			_, _ = w.Write([]byte(response))
+		}))
+		body, err := New(srv.URL, "", nil).Query(context.Background(), query, ts)
+		srv.Close()
+		if err != nil || string(body) != response {
+			t.Fatalf("time %q: got %s, %v", ts, body, err)
+		}
+	}
+}
+
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+func TestQueryFallbackSharesDeadline(t *testing.T) {
+	const (
+		getDelay    = 29 * time.Second
+		queryBudget = 30 * time.Second
+	)
+	for _, path := range []string{instantQueryPath, queryRangePath} {
+		t.Run(path, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				start := time.Now()
+				client := New("http://prometheus.test", "", nil)
+				var methods []string
+				client.httpClient.Transport = roundTripFunc(func(r *http.Request) (*http.Response, error) {
+					methods = append(methods, r.Method)
+					if r.Method == http.MethodGet {
+						time.Sleep(getDelay)
+						return &http.Response{StatusCode: http.StatusRequestURITooLong, Body: http.NoBody}, nil
+					}
+					if r.Method != http.MethodPost || r.URL.Path != path || r.PostFormValue("query") != "up" {
+						t.Fatalf("unexpected retry: %s %s %v", r.Method, r.URL, r.PostForm)
+					}
+					if path == instantQueryPath && r.PostFormValue("time") != "123.5" {
+						t.Fatalf("instant evaluation time was lost: %v", r.PostForm)
+					}
+					<-r.Context().Done()
+					return nil, r.Context().Err()
+				})
+				var err error
+				if path == instantQueryPath {
+					_, err = client.Query(context.Background(), "up", "123.5")
+				} else {
+					_, err = client.QueryRange(context.Background(), "up", "0", "1", "1")
+				}
+				if elapsed := time.Since(start); !errors.Is(err, context.DeadlineExceeded) || elapsed != queryBudget || !reflect.DeepEqual(methods, []string{"GET", "POST"}) {
+					t.Fatalf("attempts %v finished after %v with %v, want GET then POST with a deadline error after %v", methods, elapsed, err, queryBudget)
+				}
+			})
+		})
+	}
+}
+
+func TestQueryRangeSameHostRedirect(t *testing.T) {
+	const query = `up{job="a+b&c"}`
+	var mu sync.Mutex
+	var attempts []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		attempts = append(attempts, r.Method+" "+r.URL.Path)
+		mu.Unlock()
+		if r.URL.Path == "/prom/api/v1/query_range" {
+			u := *r.URL
+			u.Path += "/"
+			http.Redirect(w, r, u.String(), http.StatusPermanentRedirect)
+			return
+		}
+		if r.Method == http.MethodGet {
+			w.WriteHeader(http.StatusRequestURITooLong)
+			return
+		}
+		if r.PostFormValue("query") != query || r.PostFormValue("step") != "1" || r.Header.Get("Authorization") != "Bearer token" {
+			t.Error("redirected POST lost its form or authorization")
+		}
+		_, _ = w.Write([]byte("ok"))
+	}))
+	defer srv.Close()
+	body, err := New(srv.URL+"/prom/", "token", nil).QueryRange(context.Background(), query, "0", "1", "1")
+	if err != nil || string(body) != "ok" {
+		t.Fatalf("got %q, %v", body, err)
+	}
+	want := []string{"GET /prom/api/v1/query_range", "GET /prom/api/v1/query_range/", "POST /prom/api/v1/query_range", "POST /prom/api/v1/query_range/"}
+	mu.Lock()
+	defer mu.Unlock()
+	if !reflect.DeepEqual(attempts, want) {
+		t.Fatalf("attempts = %v, want %v", attempts, want)
+	}
+}
+
+func TestQueryRejectsBaseURLQueryAndFragment(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { t.Error("invalid base URL sent a request") }))
+	defer srv.Close()
+	for _, suffix := range []string{"/prom?tenant=x", "/prom#section", "/prom?", "/prom#"} {
+		client := New(srv.URL+suffix, "token", nil)
+		if _, err := client.Query(context.Background(), "up", ""); err == nil || !strings.Contains(err.Error(), "base URL") {
+			t.Errorf("instant query with %q: %v", suffix, err)
+		}
+		if _, err := client.QueryRange(context.Background(), "up", "0", "1", "1"); err == nil || !strings.Contains(err.Error(), "base URL") {
+			t.Errorf("range query with %q: %v", suffix, err)
+		}
+	}
+}
+
+func TestQueryFallbackRedirectDestination(t *testing.T) {
+	for _, tc := range []struct {
+		name, base, location string
+		follow               bool
+	}{
+		{"hostname case", "https://METRICS.example", "https://metrics.example/query", true},
+		{"default HTTPS port", "https://metrics.example:443", "https://metrics.example/query", true},
+		{"default HTTP port", "http://metrics.example", "http://metrics.example:80/query", true},
+		{"TLS upgrade", "http://metrics.example", "https://metrics.example/query", true},
+		{"TLS downgrade", "https://metrics.example", "http://metrics.example/query", false},
+		{"different DNS labels", "https://σ.example", "https://ς.example/query", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			client := New(tc.base, "token", nil)
+			client.httpClient.Transport = roundTripFunc(func(r *http.Request) (*http.Response, error) {
+				if r.Method == http.MethodGet {
+					return &http.Response{StatusCode: http.StatusRequestURITooLong, Body: http.NoBody}, nil
+				}
+				if r.URL.Path == "/api/v1/query" {
+					return &http.Response{StatusCode: http.StatusPermanentRedirect, Header: http.Header{"Location": {tc.location}}, Body: http.NoBody}, nil
+				}
+				if r.Method != http.MethodPost || r.PostFormValue("query") != "up" || r.Header.Get("Authorization") != "Bearer token" {
+					t.Error("redirected request lost its POST method, form, or authorization")
+				}
+				return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader("ok"))}, nil
+			})
+			body, err := client.Query(context.Background(), "up", "")
+			if tc.follow {
+				if err != nil || string(body) != "ok" {
+					t.Fatalf("redirect should succeed, got %q, %v", body, err)
+				}
+			} else if StatusCode(err) != http.StatusPermanentRedirect {
+				t.Fatalf("redirect should stop at HTTP 308, got %q, %v", body, err)
+			}
+		})
+	}
+}
+
+func TestQueryFallbackFailureClassification(t *testing.T) {
+	for _, status := range []int{http.StatusUnauthorized, http.StatusForbidden, http.StatusBadRequest, http.StatusUnprocessableEntity} {
+		t.Run(strconv.Itoa(status), func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path != "/prom#etheus/api/v1/query" {
+					t.Errorf("escaped base path was lost: %q", r.URL.Path)
+				}
+				if r.Method == http.MethodGet {
+					w.WriteHeader(http.StatusRequestURITooLong)
+					return
+				}
+				if status == http.StatusUnauthorized || status == http.StatusForbidden {
+					w.Header().Set("Content-Length", "128")
+					w.WriteHeader(status)
+					return
+				}
+				w.WriteHeader(status)
+				_, _ = w.Write([]byte(`{"status":"error","errorType":"bad_data","error":"invalid expression"}`))
+			}))
+			defer srv.Close()
+			_, err := New(srv.URL+"/prom%23etheus", "", nil).Query(context.Background(), "up", "")
+			if StatusCode(err) != status || !strings.Contains(err.Error(), "HTTP 414") {
+				t.Fatalf("wanted status %d and original HTTP 414, got %v", status, err)
+			}
+			if status == http.StatusUnauthorized || status == http.StatusForbidden {
+				if !errors.Is(err, io.ErrUnexpectedEOF) || QueryError(err) != nil {
+					t.Fatalf("wanted truncated credential rejection, got %v", err)
+				}
+			} else if queryErr := QueryError(err); queryErr == nil || !strings.Contains(queryErr.Error(), "HTTP 414") || !strings.Contains(queryErr.Error(), "invalid expression") {
+				t.Fatalf("wanted query rejection with the original HTTP 414, got %v", queryErr)
+			}
+		})
+	}
+}
+
+func TestQueryRangeFallbackStopsCrossHostRedirects(t *testing.T) {
+	redirectTarget := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		t.Errorf("redirect target received a %s request", r.Method)
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer redirectTarget.Close()
+
+	for _, status := range []int{http.StatusFound, http.StatusTemporaryRedirect, http.StatusPermanentRedirect} {
+		t.Run(strconv.Itoa(status), func(t *testing.T) {
+			var posts atomic.Int32
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Method == http.MethodGet {
+					w.WriteHeader(http.StatusRequestURITooLong)
+					return
+				}
+				if r.Method == http.MethodPost {
+					posts.Add(1)
+				}
+				w.Header().Set("Location", redirectTarget.URL)
+				w.WriteHeader(status)
+			}))
+			defer srv.Close()
+
+			client := New(srv.URL, "", nil)
+			if _, err := client.QueryRange(context.Background(), "up", "1", "2", "15"); StatusCode(err) != status || !strings.Contains(err.Error(), "414") {
+				t.Errorf("expected the fallback redirect status %d, got %v", status, err)
+			}
+			if got := posts.Load(); got != 1 {
+				t.Errorf("expected one form POST, got %d", got)
+			}
+		})
+	}
+}
+
 func TestQueryRangeBatchEmpty(t *testing.T) {
 	c := New("http://example.invalid", "", nil)
 	if got := c.QueryRangeBatch(context.Background(), "1", "2", "15", nil); len(got) != 0 {
@@ -375,6 +751,81 @@ func TestMetadataPassthrough(t *testing.T) {
 	}
 	if gotMetric != "up" {
 		t.Errorf("metric = %q, want up", gotMetric)
+	}
+}
+
+// TestQueryRangeBatchIsolatesInvalidJSONBody verifies that a 200 OK upstream
+// response containing non-JSON, truncated JSON, whitespace, an empty body, or
+// non-object JSON (null, scalar, array) is reported as a per-query error with
+// Body == nil rather than leaving invalid or non-object bytes in BatchResult.Body.
+func TestQueryRangeBatchIsolatesInvalidJSONBody(t *testing.T) {
+	const okPayload = `{"status":"success","data":{"resultType":"matrix","result":[]}}`
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Query().Get("query") {
+		case "ok":
+			_, _ = w.Write([]byte(okPayload))
+		case "ok_ws":
+			_, _ = w.Write([]byte(" \t\r\n" + okPayload + "\r\n "))
+		case "html":
+			_, _ = w.Write([]byte("<html><body>Sign in</body></html>"))
+		case "empty":
+			w.WriteHeader(http.StatusOK)
+		case "whitespace":
+			_, _ = w.Write([]byte("   \n\t  "))
+		case "truncated":
+			_, _ = w.Write([]byte(`{"status":"success"`))
+		case "null":
+			_, _ = w.Write([]byte("null"))
+		case "number":
+			_, _ = w.Write([]byte("123"))
+		case "array":
+			_, _ = w.Write([]byte("[]"))
+		case "string":
+			_, _ = w.Write([]byte(`"ok"`))
+		case "leading_ff":
+			_, _ = w.Write([]byte("\f" + okPayload))
+		case "trailing_ff":
+			_, _ = w.Write([]byte(okPayload + "\f"))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+
+	c := New(srv.URL, "", nil)
+	results := c.QueryRangeBatch(context.Background(), "1", "2", "15", []BatchQuery{
+		{ID: "q_ok", Query: "ok"},
+		{ID: "q_ok_ws", Query: "ok_ws"},
+		{ID: "q_html", Query: "html"},
+		{ID: "q_empty", Query: "empty"},
+		{ID: "q_ws", Query: "whitespace"},
+		{ID: "q_trunc", Query: "truncated"},
+		{ID: "q_null", Query: "null"},
+		{ID: "q_number", Query: "number"},
+		{ID: "q_array", Query: "array"},
+		{ID: "q_string", Query: "string"},
+		{ID: "q_leading_ff", Query: "leading_ff"},
+		{ID: "q_trailing_ff", Query: "trailing_ff"},
+	})
+	if len(results) != 12 {
+		t.Fatalf("expected 12 results, got %d", len(results))
+	}
+	if results[0].Err != nil || string(results[0].Body) != okPayload {
+		t.Fatalf("q_ok: got body=%q err=%v, want body=%q err=nil", string(results[0].Body), results[0].Err, okPayload)
+	}
+	if results[1].Err != nil || strings.TrimSpace(string(results[1].Body)) != okPayload {
+		t.Fatalf("q_ok_ws: got body=%q err=%v, want trimmed body=%q err=nil", string(results[1].Body), results[1].Err, okPayload)
+	}
+	for _, r := range results[2:] {
+		if r.Err == nil || !strings.Contains(r.Err.Error(), "invalid JSON") {
+			t.Errorf("%s: expected invalid JSON error, got %v (body=%q)", r.ID, r.Err, string(r.Body))
+		}
+		if r.Body != nil {
+			t.Errorf("%s: expected nil Body on invalid JSON error, got %q", r.ID, string(r.Body))
+		}
+	}
+	if _, err := json.Marshal(results); err != nil {
+		t.Fatalf("json.Marshal(results) failed: %v", err)
 	}
 }
 

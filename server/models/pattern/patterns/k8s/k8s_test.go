@@ -2,13 +2,21 @@ package k8s
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
+	"net/http/httptest"
+	"reflect"
+	"slices"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
+	meshkiterrors "github.com/meshery/meshkit/errors"
+	meshkube "github.com/meshery/meshkit/utils/kubernetes"
 	"github.com/meshery/schemas/models/v1beta2/component"
 	kubeerror "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
@@ -16,8 +24,18 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/runtime/serializer"
+	"k8s.io/client-go/discovery"
+	"k8s.io/client-go/rest"
 	"k8s.io/client-go/rest/fake"
+	"k8s.io/client-go/util/flowcontrol"
 )
+
+// brokenRESTMapper stands for a cluster whose discovery fails, so it is not known which kinds it serves.
+type brokenRESTMapper struct{ meta.RESTMapper }
+
+func (brokenRESTMapper) RESTMapping(schema.GroupKind, ...string) (*meta.RESTMapping, error) {
+	return nil, fmt.Errorf("discovery failed")
+}
 
 // newTestRESTMapper constructs a mock meta.RESTMapper configured with irregular plural Kubernetes resources for unit testing.
 func newTestRESTMapper() meta.RESTMapper {
@@ -402,12 +420,21 @@ func TestDryRun_InDesignNamespaces(t *testing.T) {
 		}
 	})
 
-	t.Run("does not substitute when target namespace was not declared in design", func(t *testing.T) {
+	t.Run("does not substitute when deploy could not create the undeclared namespace", func(t *testing.T) {
 		mapper := newTestRESTMapper()
-		callCount := 0
+		var requestedPaths []string
 
 		rClient := newFakeRESTClient(func(req *http.Request) (*http.Response, error) {
-			callCount++
+			requestedPaths = append(requestedPaths, req.URL.Path)
+			if req.URL.Path == "/api/v1/namespaces" {
+				return jsonResponse(http.StatusForbidden, metav1.Status{
+					TypeMeta: metav1.TypeMeta{Kind: "Status", APIVersion: "v1"},
+					Status:   metav1.StatusFailure,
+					Message:  "namespaces is forbidden",
+					Reason:   metav1.StatusReasonForbidden,
+					Code:     http.StatusForbidden,
+				})
+			}
 			status := metav1.Status{
 				TypeMeta: metav1.TypeMeta{Kind: "Status", APIVersion: "v1"},
 				Status:   metav1.StatusFailure,
@@ -438,12 +465,57 @@ func TestDryRun_InDesignNamespaces(t *testing.T) {
 			},
 		}
 
-		_, success, _ := dryRun(rClient, resource, "undeclared-ns", false, opts)
+		st, success, _ := dryRun(rClient, resource, "undeclared-ns", false, opts)
 		if success {
-			t.Fatalf("expected failure when namespace was not declared, got success")
+			t.Fatalf("expected failure when deploy could not create the namespace, got success")
 		}
-		if callCount != 1 {
-			t.Errorf("expected exactly 1 call (no fallback), got %d", callCount)
+		if st["reason"] != string(metav1.StatusReasonNotFound) {
+			t.Errorf("expected the original NotFound, got %v", st)
+		}
+		want := []string{"/apis/networking.k8s.io/v1/namespaces/undeclared-ns/ingresses", "/api/v1/namespaces"}
+		if !slices.Equal(requestedPaths, want) {
+			t.Errorf("requests = %v, want %v (no retry in default)", requestedPaths, want)
+		}
+	})
+
+	t.Run("substitutes default when deploy would create the undeclared namespace", func(t *testing.T) {
+		var requestedPaths []string
+		rClient := newFakeRESTClient(func(req *http.Request) (*http.Response, error) {
+			requestedPaths = append(requestedPaths, req.URL.Path)
+			if req.URL.Query().Get("dryRun") != "All" {
+				t.Errorf("%s %s would change the cluster", req.Method, req.URL)
+			}
+			if req.URL.Path == "/apis/networking.k8s.io/v1/namespaces/undeclared-ns/ingresses" {
+				return jsonResponse(http.StatusNotFound, metav1.Status{
+					TypeMeta: metav1.TypeMeta{Kind: "Status", APIVersion: "v1"},
+					Status:   metav1.StatusFailure,
+					Reason:   metav1.StatusReasonNotFound,
+					Code:     http.StatusNotFound,
+					Details:  &metav1.StatusDetails{Name: "undeclared-ns", Kind: "namespaces"},
+				})
+			}
+			body, err := io.ReadAll(req.Body)
+			if err != nil {
+				return nil, err
+			}
+			return jsonResponse(http.StatusCreated, json.RawMessage(body))
+		})
+
+		_, success, err := dryRun(rClient, map[string]interface{}{
+			"apiVersion": "networking.k8s.io/v1",
+			"kind":       "Ingress",
+			"metadata":   map[string]interface{}{"name": "my-ingress", "namespace": "undeclared-ns"},
+		}, "undeclared-ns", false, DryRunOptions{RESTMapper: newTestRESTMapper()})
+		if err != nil || !success {
+			t.Fatalf("success = %v, err = %v, want the dry run to pass like the deploy does", success, err)
+		}
+		want := []string{
+			"/apis/networking.k8s.io/v1/namespaces/undeclared-ns/ingresses",
+			"/api/v1/namespaces",
+			"/apis/networking.k8s.io/v1/namespaces/default/ingresses",
+		}
+		if !slices.Equal(requestedPaths, want) {
+			t.Errorf("requests = %v, want %v", requestedPaths, want)
 		}
 	})
 }
@@ -537,6 +609,61 @@ func TestDryRun_InDesignNamespaces_DefaultAlsoNotFound(t *testing.T) {
 	metadata, _ := st["metadata"].(map[string]interface{})
 	if metadata["namespace"] != "my-custom-ns" {
 		t.Errorf("expected the original namespace to be kept, got: %v", metadata["namespace"])
+	}
+}
+
+// TestDryRun_InDesignKinds covers custom resources whose definition is part of the same design: the cluster serves
+// their kind only after deploy has applied the definition.
+func TestDryRun_InDesignKinds(t *testing.T) {
+	const group = "example.com"
+	declared := map[schema.GroupVersionKind]bool{{Group: group, Version: "v2", Kind: "Widget"}: true}
+	servesV1 := meta.NewDefaultRESTMapper(nil)
+	servesV1.Add(schema.GroupVersionKind{Group: group, Version: "v1", Kind: "Widget"}, meta.RESTScopeNamespace)
+	servesV2 := meta.NewDefaultRESTMapper(nil)
+	servesV2.Add(schema.GroupVersionKind{Group: group, Version: "v2", Kind: "Widget"}, meta.RESTScopeNamespace)
+
+	for _, tt := range []struct {
+		name         string
+		version      string
+		isDelete     bool
+		opts         DryRunOptions
+		wantSuccess  bool
+		wantRequests int
+	}{
+		{name: "the design defines the kind", version: "v2", opts: DryRunOptions{RESTMapper: newTestRESTMapper(), DeclaredKinds: declared}, wantSuccess: true},
+		{name: "the design adds a version to a kind the cluster serves", version: "v2", opts: DryRunOptions{RESTMapper: servesV1, DeclaredKinds: declared}, wantSuccess: true},
+		{name: "nothing defines the kind", version: "v2", opts: DryRunOptions{RESTMapper: newTestRESTMapper()}, wantRequests: 1},
+		{name: "the definition does not serve the version", version: "v3", opts: DryRunOptions{RESTMapper: newTestRESTMapper(), DeclaredKinds: declared}, wantRequests: 1},
+		{name: "the cluster serves the kind already and refuses the resource", version: "v2", opts: DryRunOptions{RESTMapper: servesV2, DeclaredKinds: declared}, wantRequests: 1},
+		{name: "it is not known what the cluster serves", version: "v2", opts: DryRunOptions{DeclaredKinds: declared}, wantRequests: 1},
+		{name: "discovery fails", version: "v2", opts: DryRunOptions{RESTMapper: brokenRESTMapper{newTestRESTMapper()}, DeclaredKinds: declared}, wantRequests: 1},
+		{name: "undeploy", version: "v2", isDelete: true, opts: DryRunOptions{RESTMapper: newTestRESTMapper(), DeclaredKinds: declared}, wantRequests: 1},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			requests := 0
+			rClient := newFakeRESTClient(func(*http.Request) (*http.Response, error) {
+				requests++
+				return jsonResponse(http.StatusNotFound, map[string]interface{}{
+					"kind": "Status", "apiVersion": "v1", "status": "Failure", "reason": "NotFound", "code": 404,
+					"message": "the server could not find the requested resource",
+				})
+			})
+			resource := map[string]interface{}{
+				"apiVersion": group + "/" + tt.version,
+				"kind":       "Widget",
+				"metadata":   map[string]interface{}{"name": "my-widget", "namespace": "default"},
+				"spec":       map[string]interface{}{"size": 3},
+			}
+
+			st, success, err := dryRun(rClient, resource, "default", tt.isDelete, tt.opts)
+
+			if success != tt.wantSuccess || requests != tt.wantRequests {
+				t.Fatalf("got success=%v after %d requests (err=%v, st=%v), want success=%v after %d", success, requests, err, st, tt.wantSuccess, tt.wantRequests)
+			}
+			if tt.wantSuccess && (err != nil || !reflect.DeepEqual(st, resource)) {
+				t.Errorf("got st=%v err=%v, want the custom resource itself", st, err)
+			}
+		})
 	}
 }
 
@@ -1203,4 +1330,452 @@ func TestDryRun_UnconfiguredNamespace(t *testing.T) {
 			t.Errorf("expected a single cluster-scoped request, got %v", paths)
 		}
 	})
+}
+
+// TestDryRun_ExistingObject pins that an object which is already in the cluster is dry-run as the update a
+// deploy would make, not rejected because a create found the name taken.
+func TestDryRun_ExistingObject(t *testing.T) {
+	const jobPath = "/apis/batch/v1/namespaces/default/jobs"
+	const deploymentPath = "/apis/apps/v1/namespaces/default/deployments"
+	uidLabels := map[string]interface{}{"batch.kubernetes.io/controller-uid": "u1", "batch.kubernetes.io/job-name": "once"}
+
+	conflict := func(resource, name string) (*http.Response, error) {
+		status := kubeerror.NewAlreadyExists(schema.GroupResource{Resource: resource}, name).ErrStatus
+		status.TypeMeta = metav1.TypeMeta{Kind: "Status", APIVersion: "v1"}
+		return jsonResponse(http.StatusConflict, status)
+	}
+	sentObject := func(t *testing.T, req *http.Request) map[string]interface{} {
+		var sent map[string]interface{}
+		if err := json.NewDecoder(req.Body).Decode(&sent); err != nil {
+			t.Fatalf("reading the request body: %v", err)
+		}
+		if req.URL.Query().Get("dryRun") != "All" {
+			t.Errorf("%s %s was not a dry run", req.Method, req.URL.Path)
+		}
+		if sent["metadata"].(map[string]interface{})["resourceVersion"] != "7" {
+			t.Errorf("update did not carry the live resourceVersion: %v", sent["metadata"])
+		}
+		return sent
+	}
+	object := func(apiVersion, kind, name string) map[string]interface{} {
+		return map[string]interface{}{
+			"apiVersion": apiVersion,
+			"kind":       kind,
+			"metadata":   map[string]interface{}{"name": name, "namespace": "default"},
+			"spec":       map[string]interface{}{"template": map[string]interface{}{}},
+		}
+	}
+
+	t.Run("a valid update passes", func(t *testing.T) {
+		rClient := newFakeRESTClient(func(req *http.Request) (*http.Response, error) {
+			switch {
+			case req.Method == http.MethodPost:
+				return conflict("deployments", "web")
+			case req.Method == http.MethodGet && req.URL.Path == deploymentPath+"/web":
+				live := object("apps/v1", "Deployment", "web")
+				live["metadata"].(map[string]interface{})["resourceVersion"] = "7"
+				return jsonResponse(http.StatusOK, live)
+			case req.Method == http.MethodPut && req.URL.Path == deploymentPath+"/web":
+				sent := sentObject(t, req)
+				sent["status"] = map[string]interface{}{"replicas": 1}
+				return jsonResponse(http.StatusOK, sent)
+			}
+			t.Errorf("unexpected request %s %s", req.Method, req.URL.Path)
+			return jsonResponse(http.StatusNotFound, namespaceNotFoundStatus("default"))
+		})
+		workload := object("apps/v1", "Deployment", "web")
+
+		st, success, err := dryRun(rClient, workload, "default", false, DryRunOptions{})
+		if err != nil || !success {
+			t.Fatalf("expected the update to pass, got success=%v err=%v st=%v", success, err, st)
+		}
+		if _, ok := st["status"]; ok {
+			t.Errorf("expected no live status in the result, got %v", st["status"])
+		}
+		if _, ok := workload["metadata"].(map[string]interface{})["resourceVersion"]; ok {
+			t.Errorf("the component's own object was changed")
+		}
+	})
+
+	t.Run("a Job keeps the generated selector and a rejected update is reported", func(t *testing.T) {
+		rClient := newFakeRESTClient(func(req *http.Request) (*http.Response, error) {
+			switch req.Method {
+			case http.MethodPost:
+				return conflict("jobs", "once")
+			case http.MethodGet:
+				live := object("batch/v1", "Job", "once")
+				live["metadata"].(map[string]interface{})["resourceVersion"] = "7"
+				live["spec"] = map[string]interface{}{
+					"selector": map[string]interface{}{"matchLabels": map[string]interface{}{"batch.kubernetes.io/controller-uid": "u1"}},
+					"template": map[string]interface{}{"metadata": map[string]interface{}{"labels": uidLabels}},
+				}
+				return jsonResponse(http.StatusOK, live)
+			}
+			if req.URL.Path != jobPath+"/once" {
+				t.Errorf("unexpected update path %s", req.URL.Path)
+			}
+			spec := sentObject(t, req)["spec"].(map[string]interface{})
+			labels := spec["template"].(map[string]interface{})["metadata"].(map[string]interface{})["labels"]
+			if spec["selector"] == nil || !reflect.DeepEqual(labels, uidLabels) {
+				t.Errorf("expected the live selector and labels, got selector=%v labels=%v", spec["selector"], labels)
+			}
+			status := kubeerror.NewBadRequest("spec.template: field is immutable").ErrStatus
+			status.TypeMeta = metav1.TypeMeta{Kind: "Status", APIVersion: "v1"}
+			return jsonResponse(http.StatusUnprocessableEntity, status)
+		})
+
+		st, success, err := dryRun(rClient, object("batch/v1", "Job", "once"), "default", false, DryRunOptions{})
+		if err != nil || success || st["status"] != "Failure" || st["message"] != "spec.template: field is immutable" {
+			t.Fatalf("expected the rejected update's Status, got success=%v err=%v st=%v", success, err, st)
+		}
+	})
+}
+
+// crdCluster is a stand-in API server that accepts a custom resource definition and starts to serve its kind only
+// after it has been asked for it a number of times, as a real one does.
+type crdCluster struct {
+	mu       sync.Mutex
+	applied  bool
+	missing  int // how many more requests for the kind are answered with a 404
+	requests int // how many requests for the kind arrived after the definition was applied
+}
+
+func (c *crdCluster) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
+	reply := func(code int, body interface{}) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(code)
+		_ = json.NewEncoder(w).Encode(body)
+	}
+	extensions := metav1.GroupVersionForDiscovery{GroupVersion: "apiextensions.k8s.io/v1", Version: "v1"}
+
+	switch {
+	case r.URL.Path == "/api":
+		reply(http.StatusOK, metav1.APIVersions{TypeMeta: metav1.TypeMeta{Kind: "APIVersions"}, Versions: []string{"v1"}})
+	case r.URL.Path == "/api/v1":
+		reply(http.StatusOK, metav1.APIResourceList{GroupVersion: "v1"})
+	case r.URL.Path == "/apis":
+		reply(http.StatusOK, metav1.APIGroupList{
+			TypeMeta: metav1.TypeMeta{Kind: "APIGroupList", APIVersion: "v1"},
+			Groups:   []metav1.APIGroup{{Name: "apiextensions.k8s.io", Versions: []metav1.GroupVersionForDiscovery{extensions}, PreferredVersion: extensions}},
+		})
+	case r.URL.Path == "/apis/apiextensions.k8s.io/v1":
+		reply(http.StatusOK, metav1.APIResourceList{
+			GroupVersion: "apiextensions.k8s.io/v1",
+			APIResources: []metav1.APIResource{{Name: "customresourcedefinitions", Kind: "CustomResourceDefinition", Verbs: metav1.Verbs{"create", "delete", "get"}}},
+		})
+	case r.URL.Path == "/apis/example.com/v1":
+		if c.applied {
+			c.requests++
+		}
+		if !c.applied || c.missing > 0 {
+			c.missing--
+			reply(http.StatusNotFound, metav1.Status{TypeMeta: metav1.TypeMeta{Kind: "Status", APIVersion: "v1"}, Status: "Failure", Reason: metav1.StatusReasonNotFound, Code: http.StatusNotFound})
+			return
+		}
+		reply(http.StatusOK, metav1.APIResourceList{GroupVersion: "example.com/v1", APIResources: []metav1.APIResource{{Name: "widgets", Kind: "Widget"}}})
+	case strings.HasPrefix(r.URL.Path, "/apis/apiextensions.k8s.io/v1/customresourcedefinitions"):
+		c.applied = r.Method != http.MethodDelete
+		reply(http.StatusOK, map[string]interface{}{"apiVersion": "apiextensions.k8s.io/v1", "kind": "CustomResourceDefinition", "metadata": map[string]interface{}{"name": "widgets.example.com"}})
+	default:
+		reply(http.StatusOK, map[string]interface{}{"apiVersion": "v1", "kind": "Namespace", "metadata": map[string]interface{}{"name": "default"}})
+	}
+}
+
+func (c *crdCluster) client(t *testing.T) *meshkube.Client {
+	t.Helper()
+
+	server := httptest.NewServer(c)
+	t.Cleanup(server.Close)
+
+	client, err := meshkube.New([]byte(fmt.Sprintf(`apiVersion: v1
+kind: Config
+current-context: test
+clusters: [{name: test, cluster: {server: %q}}]
+contexts: [{name: test, context: {cluster: test, user: test}}]
+users: [{name: test, user: {}}]
+`, server.URL)))
+	if err != nil {
+		t.Fatalf("no client for the stand-in cluster: %v", err)
+	}
+	return client
+}
+
+func widgetDefinition() component.ComponentDefinition {
+	return component.ComponentDefinition{
+		DisplayName: "widgets.example.com",
+		Component:   component.Component{Kind: "CustomResourceDefinition", Version: "apiextensions.k8s.io/v1"},
+		Configuration: map[string]interface{}{"spec": map[string]interface{}{
+			"group": "example.com",
+			"names": map[string]interface{}{"kind": "Widget", "plural": "widgets"},
+			"versions": []interface{}{
+				map[string]interface{}{"name": "v1alpha1", "served": false},
+				map[string]interface{}{"name": "v1", "served": true},
+			},
+		}},
+	}
+}
+
+// The components that depend on a definition are deployed as soon as Deploy returns, so it returns only once the
+// cluster accepts them.
+func TestDeployWaitsUntilTheClusterServesACustomResourceDefinition(t *testing.T) {
+	cluster := &crdCluster{missing: 2}
+
+	if err := Deploy(context.Background(), cluster.client(t), widgetDefinition(), false); err != nil {
+		t.Fatalf("Deploy: %v", err)
+	}
+	if cluster.requests != 3 {
+		t.Errorf("the cluster was asked %d times for the kind, want 3: two misses and a hit", cluster.requests)
+	}
+}
+
+func TestDeployDoesNotWaitWhenItRemovesACustomResourceDefinition(t *testing.T) {
+	cluster := &crdCluster{applied: true}
+
+	if err := Deploy(context.Background(), cluster.client(t), widgetDefinition(), true); err != nil {
+		t.Fatalf("Deploy: %v", err)
+	}
+	if cluster.applied || cluster.requests != 0 {
+		t.Errorf("applied=%v after %d requests for the kind, want it removed and none", cluster.applied, cluster.requests)
+	}
+}
+
+func TestWaitUntilServedReportsAKindThatIsNeverServed(t *testing.T) {
+	cluster := (&crdCluster{applied: true, missing: 1000}).client(t).KubeClient.Discovery().RESTClient()
+	comp := widgetDefinition()
+
+	err := waitUntilServed(context.Background(), cluster, comp.Configuration, 50*time.Millisecond)
+	if meshkiterrors.GetCode(err) != ErrWaitForReadyCode {
+		t.Fatalf("got %v, want the error %s", err, ErrWaitForReadyCode)
+	}
+	if long := meshkiterrors.GetLDescription(err); !strings.Contains(long, "widgets.example.com") || !strings.Contains(long, "example.com/v1") {
+		t.Errorf("the error does not name the definition and its version: %s", long)
+	}
+}
+
+// The answer of the cluster is what tells the user why the kind is missing, for example a connection without access.
+func TestWaitUntilServedPassesOnTheAnswerOfTheCluster(t *testing.T) {
+	cluster := discoveryOf(t, func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusForbidden)
+		_, _ = w.Write([]byte("discovery is not allowed for this user"))
+	})
+	comp := widgetDefinition()
+
+	err := waitUntilServed(context.Background(), cluster, comp.Configuration, 50*time.Millisecond)
+	if long := meshkiterrors.GetLDescription(err); !strings.Contains(long, "discovery is not allowed for this user") {
+		t.Errorf("the error does not carry the answer of the cluster: %s", long)
+	}
+}
+
+// The group can be served already, through another definition, before this kind is.
+func TestWaitUntilServedLooksForTheKindAndNotOnlyItsGroup(t *testing.T) {
+	cluster := (&crdCluster{applied: true}).client(t).KubeClient.Discovery().RESTClient()
+	comp := widgetDefinition()
+	comp.Configuration["spec"].(map[string]interface{})["names"] = map[string]interface{}{"kind": "Gadget", "plural": "gadgets"}
+
+	if err := waitUntilServed(context.Background(), cluster, comp.Configuration, 50*time.Millisecond); err == nil {
+		t.Error("gadgets were taken for served, but the group has only widgets")
+	}
+}
+
+// discoveryOf returns a client for a stand-in API server that answers discovery requests with handler.
+func discoveryOf(t *testing.T, handler http.HandlerFunc) rest.Interface {
+	t.Helper()
+
+	server := httptest.NewServer(handler)
+	t.Cleanup(server.Close)
+
+	client, err := discovery.NewDiscoveryClientForConfig(&rest.Config{Host: server.URL})
+	if err != nil {
+		t.Fatalf("no client for the stand-in cluster: %v", err)
+	}
+	return client.RESTClient()
+}
+
+// A version that is served late leaves less time for the next one, so a definition with many versions does not
+// block the deployment for longer than one with a single version.
+func TestWaitUntilServedSharesOneTimeLimitBetweenVersions(t *testing.T) {
+	const timeout = time.Second
+	comp := widgetDefinition()
+	comp.Configuration["spec"].(map[string]interface{})["versions"] = []interface{}{
+		map[string]interface{}{"name": "v1", "served": true},
+		map[string]interface{}{"name": "v2", "served": true},
+	}
+
+	start := time.Now()
+	cluster := discoveryOf(t, func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if r.URL.Path != "/apis/example.com/v1" || time.Since(start) < timeout*7/10 {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(metav1.APIResourceList{APIResources: []metav1.APIResource{{Name: "widgets", Kind: "Widget"}}})
+	})
+	err := waitUntilServed(context.Background(), cluster, comp.Configuration, timeout)
+	if took := time.Since(start); took > timeout*3/2 {
+		t.Errorf("waited %s, want about %s for both versions together", took, timeout)
+	}
+	if meshkiterrors.GetCode(err) != ErrWaitForReadyCode || !strings.Contains(meshkiterrors.GetLDescription(err), "example.com/v2") {
+		t.Errorf("got %v, want the error %s for example.com/v2", err, ErrWaitForReadyCode)
+	}
+}
+
+// A request that the API server never answers does not hold up the deployment past the limit.
+func TestWaitUntilServedStopsARequestThatHangs(t *testing.T) {
+	cluster := discoveryOf(t, func(_ http.ResponseWriter, r *http.Request) {
+		select {
+		case <-r.Context().Done():
+		case <-time.After(5 * time.Second):
+		}
+	})
+	comp := widgetDefinition()
+
+	start := time.Now()
+	err := waitUntilServed(context.Background(), cluster, comp.Configuration, 100*time.Millisecond)
+	if took := time.Since(start); took > 3*time.Second {
+		t.Errorf("waited %s, want about 100ms", took)
+	}
+	if meshkiterrors.GetCode(err) != ErrWaitForReadyCode {
+		t.Errorf("got %v, want the error %s", err, ErrWaitForReadyCode)
+	}
+}
+
+func TestWaitUntilServedStopsWhenTheDeploymentIsCancelled(t *testing.T) {
+	cluster := (&crdCluster{applied: true, missing: 1000}).client(t).KubeClient.Discovery().RESTClient()
+	comp := widgetDefinition()
+	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
+
+	if err := waitUntilServed(ctx, cluster, comp.Configuration, time.Minute); err != context.DeadlineExceeded {
+		t.Errorf("got %v, want %v", err, context.DeadlineExceeded)
+	}
+}
+
+// A client-side refusal near the limit, such as one of the rate limiter, is not an answer of the cluster, so it is not
+// reported as one. Here the cluster serves the group without the kind and answers every request.
+func TestWaitUntilServedDoesNotReportTheRateLimiterAsTheAnswerOfTheCluster(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(metav1.APIResourceList{GroupVersion: "example.com/v1", APIResources: []metav1.APIResource{{Name: "gadgets", Kind: "Gadget"}}})
+	}))
+	t.Cleanup(server.Close)
+	// One request per second: the second poll, 200ms later, would wait past the limit, so the rate limiter refuses it.
+	client, err := discovery.NewDiscoveryClientForConfig(&rest.Config{Host: server.URL, RateLimiter: flowcontrol.NewTokenBucketRateLimiter(1, 1)})
+	if err != nil {
+		t.Fatalf("no client for the stand-in cluster: %v", err)
+	}
+	comp := widgetDefinition()
+
+	err = waitUntilServed(context.Background(), client.RESTClient(), comp.Configuration, 500*time.Millisecond)
+	if meshkiterrors.GetCode(err) != ErrWaitForReadyCode {
+		t.Fatalf("got %v, want the error %s", err, ErrWaitForReadyCode)
+	}
+	if long := meshkiterrors.GetLDescription(err); strings.Contains(long, "rate limiter") {
+		t.Errorf("the error reports the client-side rate limiter as the answer of the cluster: %s", long)
+	}
+}
+
+// A connection that fails is not the client's own refusal: the user needs to see it.
+func TestWaitUntilServedPassesOnAConnectionThatFails(t *testing.T) {
+	server := httptest.NewServer(http.NotFoundHandler())
+	address := server.Listener.Addr().String()
+	client, err := discovery.NewDiscoveryClientForConfig(&rest.Config{Host: server.URL})
+	if err != nil {
+		t.Fatalf("no client for the stand-in cluster: %v", err)
+	}
+	server.Close()
+	comp := widgetDefinition()
+
+	err = waitUntilServed(context.Background(), client.RESTClient(), comp.Configuration, 50*time.Millisecond)
+	if meshkiterrors.GetCode(err) != ErrWaitForReadyCode {
+		t.Fatalf("got %v, want the error %s", err, ErrWaitForReadyCode)
+	}
+	if long := meshkiterrors.GetLDescription(err); !strings.Contains(long, address) {
+		t.Errorf("the error does not name the address that could not be reached, %s: %s", address, long)
+	}
+}
+
+// TestDryRunNamespaceCheckAnswers pins what each answer to the check of a missing namespace leads to, and that only a
+// final answer is remembered for the next component.
+func TestDryRunNamespaceCheckAnswers(t *testing.T) {
+	const (
+		workloads  = "/apis/networking.k8s.io/v1/namespaces/team/ingresses"
+		namespaces = "/api/v1/namespaces"
+		inDefault  = "/apis/networking.k8s.io/v1/namespaces/default/ingresses"
+	)
+	failure := func(code int32, reason metav1.StatusReason, message string) *metav1.Status {
+		return &metav1.Status{TypeMeta: metav1.TypeMeta{Kind: "Status", APIVersion: "v1"}, Status: metav1.StatusFailure, Code: code, Reason: reason, Message: message}
+	}
+	for _, tc := range []struct {
+		name        string
+		answer      *metav1.Status // nil accepts the namespace
+		unreachable bool
+		wantSuccess bool
+		wantReason  metav1.StatusReason
+		wantErr     string
+		wantFirst   []string
+		wantSecond  []string
+	}{
+		{name: "accepted", wantSuccess: true,
+			wantFirst: []string{workloads, namespaces, inDefault}, wantSecond: []string{workloads, inDefault}},
+		{name: "forbidden", answer: failure(403, metav1.StatusReasonForbidden, "no"), wantReason: metav1.StatusReasonNotFound,
+			wantFirst: []string{workloads, namespaces}, wantSecond: []string{workloads}},
+		{name: "invalid name", answer: failure(422, metav1.StatusReasonInvalid, "no"), wantReason: metav1.StatusReasonNotFound,
+			wantFirst: []string{workloads, namespaces}, wantSecond: []string{workloads}},
+		{name: "server error", answer: failure(500, metav1.StatusReasonInternalError, "etcd is down"), wantErr: "etcd is down",
+			wantFirst: []string{workloads, namespaces}, wantSecond: []string{workloads, namespaces}},
+		{name: "no reason given", answer: failure(200, "", ""), wantErr: "gave no reason",
+			wantFirst: []string{workloads, namespaces}, wantSecond: []string{workloads, namespaces}},
+		{name: "connection lost", unreachable: true, wantErr: "connection reset",
+			wantFirst: []string{workloads, namespaces}, wantSecond: []string{workloads, namespaces}},
+		{name: "created in the meantime", answer: failure(409, metav1.StatusReasonAlreadyExists, "exists"), wantSuccess: true,
+			wantFirst: []string{workloads, namespaces, workloads}, wantSecond: []string{workloads}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var requests []string
+			exists := false
+			client := newFakeRESTClient(func(req *http.Request) (*http.Response, error) {
+				requests = append(requests, req.URL.Path)
+				switch {
+				case req.URL.Path == namespaces && tc.unreachable:
+					return nil, fmt.Errorf("connection reset")
+				case req.URL.Path == namespaces && tc.answer != nil:
+					exists = tc.answer.Reason == metav1.StatusReasonAlreadyExists
+					return jsonResponse(int(tc.answer.Code), tc.answer)
+				case req.URL.Path == workloads && !exists:
+					missing := failure(404, metav1.StatusReasonNotFound, `namespaces "team" not found`)
+					missing.Details = &metav1.StatusDetails{Name: "team", Kind: "namespaces"}
+					return jsonResponse(http.StatusNotFound, missing)
+				}
+				body, err := io.ReadAll(req.Body)
+				if err != nil {
+					return nil, err
+				}
+				return jsonResponse(http.StatusCreated, json.RawMessage(body))
+			})
+			opts := DryRunOptions{RESTMapper: newTestRESTMapper(), CreatableNamespaces: map[string]bool{}}
+			for i, want := range [][]string{tc.wantFirst, tc.wantSecond} {
+				requests = nil
+				st, success, err := dryRun(client, map[string]interface{}{
+					"apiVersion": "networking.k8s.io/v1",
+					"kind":       "Ingress",
+					"metadata":   map[string]interface{}{"name": "web", "namespace": "team"},
+				}, "team", false, opts)
+				if success != tc.wantSuccess {
+					t.Errorf("component %d: success = %v, want %v", i+1, success, tc.wantSuccess)
+				}
+				if tc.wantReason != "" && st["reason"] != string(tc.wantReason) {
+					t.Errorf("component %d: status = %v, want reason %s", i+1, st, tc.wantReason)
+				}
+				if tc.wantErr == "" && err != nil || tc.wantErr != "" && (err == nil || !strings.Contains(err.Error(), tc.wantErr)) {
+					t.Errorf("component %d: err = %v, want %q", i+1, err, tc.wantErr)
+				}
+				if !slices.Equal(requests, want) {
+					t.Errorf("component %d: requests = %v, want %v", i+1, requests, want)
+				}
+			}
+		})
+	}
 }

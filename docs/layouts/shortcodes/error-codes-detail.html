@@ -24,22 +24,11 @@
 }
 </style>
 
-{{ $count := 0 }}
 {{ range $fileName, $fileData := site.Data.errorref }}
-  {{ $count = add $count 1 }}
   {{ $component := $fileData.errors_export }}
-  {{ $heading := "" }}
-  {{ if eq $component.component_type "adapter" }}
-      {{ $heading = printf "Meshery Adapter for %s" $component.component_name }}
-    {{ else if eq $component.component_type "client" }}
-      {{ $heading = printf "Meshery Client for %s" $component.component_name }}
-    {{ else if eq $component.component_type "library" }}
-      {{ $heading = printf "Meshery Library for %s" $component.component_name }}
-    {{ else if eq $component.component_name "meshery-server" }}
-      {{ $heading = "Meshery Server" }}
-    {{ end }}
+  {{ $meta := partial "error-codes/component-meta.html" $component }}
 
-    <h2 class="title">{{ $heading }}</h2>
+    <h2 id="{{ $meta.anchor }}" class="title">{{ $meta.heading }}</h2>
     <table class="tbl">
       <thead>
         <tr class="tbl-head-row">
@@ -53,21 +42,30 @@
         {{ range $errCode, $err_code := $component.errors }}
           {{ $componentSlug := printf "%s-%s" $component.component_type $component.component_name | urlize }}
           {{ $errorSlug := printf "%s-%s" $err_code.name $err_code.code | urlize }}
+          {{ $componentCodeID := printf "%s-%v" ($component.component_name | urlize) $err_code.code }}
+          {{ $legacyCodeID := "" }}
+          {{ if or (eq $component.component_type "adapter") (eq $component.component_type "client") (eq $component.component_type "library") }}
+            {{ $legacyCodeID = printf "%s-%v" $meta.anchor $err_code.code }}
+          {{ end }}
+          {{ $detailsID := printf "%s-%s-%v-more-info" ($component.component_name | urlize) $err_code.name $err_code.code }}
           {{ $severityClass := "tbl-severity-info" }}
           {{ if eq (lower $err_code.severity) "fatal" }}
             {{ $severityClass = "tbl-severity-fatal" }}
           {{ else if eq (lower $err_code.severity) "alert" }}
             {{ $severityClass = "tbl-severity-alert" }}
           {{ end }}
-          <tr id="{{ $err_code.name }}-{{ $err_code.code }}" class="tbl-body-row hover-effect" data-details-id="{{ $component.component_name }}-{{ $err_code.name }}-more-info" onclick="toggle_visibility('{{ $component.component_name }}-{{ $err_code.name }}-more-info');">
+          <tr id="{{ $err_code.name }}-{{ $err_code.code }}" class="tbl-body-row hover-effect" data-details-id="{{ $detailsID }}" onclick="toggle_visibility('{{ $detailsID }}');">
             <td class="{{ $severityClass }}">{{ $err_code.severity }}</td>
-            <td id="{{ $heading | lower | replace " " "-" }}-{{ $err_code.code }}" class="error-name-code">
+            <td id="{{ $componentCodeID }}" class="error-name-code">
+              {{- if and $legacyCodeID (ne $legacyCodeID $componentCodeID) -}}
+                <span id="{{ $legacyCodeID }}"></span>
+              {{- end -}}
               <a href="{{ printf "reference/error-codes/%s/%s/" $componentSlug $errorSlug | relURL }}"><code>{{ $err_code.name }}-{{ $err_code.code }}</code></a>
             </td>
             <td>{{ $err_code.short_description }}</td>
             <td><a href="https://discuss.meshery.io/search?q={{ $err_code.name }}-{{ $err_code.code }}" target="_blank">search forum</a></td>
           </tr>
-          <tr id="{{ $component.component_name }}-{{ $err_code.name }}-more-info" class="tbl-hidden-row">
+          <tr id="{{ $detailsID }}" class="tbl-hidden-row">
             <td style="word-break:break-all;" colspan="4">
               <div class="error-heading">Long Description</div>
               <p class="error-details">{{ $err_code.long_description }}</p>

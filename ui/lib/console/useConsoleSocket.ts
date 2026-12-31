@@ -12,12 +12,13 @@ export interface UseConsoleSocketOptions {
 }
 
 export interface UseConsoleSocket {
-  /** `open` means the server has attached to the target, not merely that TCP is up. */
+  /** The socket becomes `open` when it receives the server's `ready` frame. */
   status: ConsoleStatus;
   /** Resolved by the server's `ready` frame; null until then. */
   capabilities: ConsoleCapabilities | null;
   /** Why the console ended; null while it is live. */
   closed: ConsoleClosed | null;
+  hasReceivedReady: () => boolean;
   send: (bytes: Uint8Array) => void;
   resize: (cols: number, rows: number) => void;
   close: () => void;
@@ -36,11 +37,15 @@ export const useConsoleSocket = ({
   onData,
   enabled = true,
 }: UseConsoleSocketOptions): UseConsoleSocket => {
-  const [status, setStatus] = useState<ConsoleStatus>('connecting');
-  const [capabilities, setCapabilities] = useState<ConsoleCapabilities | null>(null);
-  const [closed, setClosed] = useState<ConsoleClosed | null>(null);
+  const socketUrl = enabled ? url : null;
+  const [session, setSession] = useState<{
+    url: string;
+    capabilities: ConsoleCapabilities | null;
+    closed: ConsoleClosed | null;
+  } | null>(null);
 
   const socketRef = useRef<ConsoleSocket | null>(null);
+  const readyUrl = useRef<string | null>(null);
 
   // Held in a ref so a caller may pass an inline callback without forcing the
   // socket to be torn down and reopened on every render.
@@ -48,16 +53,8 @@ export const useConsoleSocket = ({
   onDataRef.current = onData;
 
   useEffect(() => {
-    if (!enabled || !url) {
-      setStatus('closed');
-      setCapabilities(null);
-      setClosed(null);
-      return undefined;
-    }
-
-    setStatus('connecting');
-    setCapabilities(null);
-    setClosed(null);
+    setSession(null);
+    if (!socketUrl) return undefined;
 
     // A socket this effect has torn down must not speak for the one that
     // replaced it. Its `close` event arrives asynchronously — after the next
@@ -66,11 +63,11 @@ export const useConsoleSocket = ({
     // its successor's state, reporting a dead console over a working shell.
     let current = true;
 
-    const socket = new ConsoleSocket(url, {
+    const socket = new ConsoleSocket(socketUrl, {
       onReady: (caps) => {
         if (!current) return;
-        setCapabilities(caps);
-        setStatus('open');
+        readyUrl.current = socketUrl;
+        setSession({ url: socketUrl, capabilities: caps, closed: null });
       },
       onData: (chunk) => {
         if (!current) return;
@@ -78,18 +75,22 @@ export const useConsoleSocket = ({
       },
       onClose: (info) => {
         if (!current) return;
-        setStatus('closed');
-        setClosed(info);
+        setSession((previous) => ({
+          url: socketUrl,
+          capabilities: previous?.url === socketUrl ? previous.capabilities : null,
+          closed: info,
+        }));
       },
     });
     socketRef.current = socket;
 
     return () => {
       current = false;
+      readyUrl.current = null;
       socket.close();
       socketRef.current = null;
     };
-  }, [url, enabled]);
+  }, [socketUrl]);
 
   const send = useCallback((bytes: Uint8Array) => socketRef.current?.send(bytes), []);
   const resize = useCallback(
@@ -97,6 +98,14 @@ export const useConsoleSocket = ({
     [],
   );
   const close = useCallback(() => socketRef.current?.close(), []);
+  const hasReceivedReady = useCallback(
+    () => socketUrl !== null && readyUrl.current === socketUrl,
+    [socketUrl],
+  );
 
-  return { status, capabilities, closed, send, resize, close };
+  const current = session?.url === socketUrl ? session : null;
+  const capabilities = current?.capabilities ?? null;
+  const closed = current?.closed ?? null;
+  const status = !socketUrl || closed ? 'closed' : capabilities ? 'open' : 'connecting';
+  return { status, capabilities, closed, hasReceivedReady, send, resize, close };
 };
