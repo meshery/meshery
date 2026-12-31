@@ -19,6 +19,7 @@ jobs:
     env:
       RELEASE_CHANNEL: "stable"
     runs-on: ubuntu-24.04
+    timeout-minutes: 120
     steps:
       - name: Check out code
         uses: actions/checkout@v6
@@ -118,6 +119,8 @@ jobs:
   deploy-delay:
     name: Playground Deploy Delay
     runs-on: ubuntu-24.04
+    # The step below sleeps for 780 seconds (13 minutes). Raise this limit if that delay grows.
+    timeout-minutes: 40
     needs:
       - build
     steps:
@@ -151,6 +154,7 @@ jobs:
     permissions:
       actions: read
     runs-on: ubuntu-24.04
+    timeout-minutes: 10
     env:
       MAIL_CONFIGURED: ${{ secrets.MAIL_USERNAME != '' && secrets.MAIL_PASSWORD != '' }}
     steps:
