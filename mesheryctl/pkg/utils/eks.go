@@ -244,12 +244,19 @@ func provisionEKSCluster(ctx context.Context, region string, clusterName string,
 		plugin.Args = append(plugin.Args, "--profile", profile)
 	}
 	if !legacy {
-		// credential_process inherits the environment. Preserve the provisioned
-		// profile, including an empty selection for workload credentials.
-		plugin.Env = []clientcmdapi.ExecEnvVar{
-			{Name: "AWS_PROFILE", Value: profile},
-			{Name: "AWS_DEFAULT_PROFILE", Value: profile},
+		// credential_process can inspect either variable, even when --profile
+		// selects the SDK profile. ExecEnvVar cannot express an unset variable.
+		var unset []string
+		for _, name := range []string{"AWS_PROFILE", "AWS_DEFAULT_PROFILE"} {
+			value, ok := os.LookupEnv(name)
+			plugin.Env = append(plugin.Env, clientcmdapi.ExecEnvVar{Name: name, Value: value})
+			if !ok {
+				unset = append(unset, name)
+			}
 		}
+		plugin.Env = append(plugin.Env, clientcmdapi.ExecEnvVar{
+			Name: "MESHERYCTL_EKS_UNSET_PROFILES", Value: strings.Join(unset, ","),
+		})
 	}
 	authInfo := clientcmdapi.NewAuthInfo()
 	authInfo.Exec = plugin

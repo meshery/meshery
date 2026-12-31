@@ -3,6 +3,8 @@ package root
 import (
 	"encoding/json"
 	"errors"
+	"os"
+	"strings"
 
 	"github.com/meshery/meshery/mesheryctl/pkg/utils"
 	"github.com/spf13/cobra"
@@ -30,6 +32,15 @@ var eksGetTokenCmd = &cobra.Command{
 		}
 		if id == "" {
 			id = name
+		}
+		// Restore absent variables only in this exec process. Helpers can
+		// distinguish an absent variable from one explicitly set to "".
+		for _, key := range strings.Split(os.Getenv("MESHERYCTL_EKS_UNSET_PROFILES"), ",") {
+			if (key == "AWS_PROFILE" || key == "AWS_DEFAULT_PROFILE") && os.Getenv(key) == "" {
+				if err := os.Unsetenv(key); err != nil {
+					return err
+				}
+			}
 		}
 		credential, err := utils.EKSExecCredential(cmd.Context(), region, id, profile, hash, cmd.InOrStdin(), cmd.ErrOrStderr())
 		if err != nil {

@@ -14,6 +14,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -33,9 +34,20 @@ func TestEKSExec(t *testing.T) {
 	if path := os.Getenv(child); path != "" {
 		// Act as a credential_process that selects its identity from the environment.
 		if flag.Arg(0) == "credential-process" {
+			profile, hasProfile := os.LookupEnv("AWS_PROFILE")
+			fallback, hasFallback := os.LookupEnv("AWS_DEFAULT_PROFILE")
 			key := "OTHER"
-			if os.Getenv("AWS_PROFILE") == "build" && os.Getenv("AWS_DEFAULT_PROFILE") == "build" {
-				key = "BUILD"
+			switch {
+			case profile == "build" && !hasFallback:
+				key = "PRIMARY"
+			case !hasProfile && fallback == "build":
+				key = "FALLBACK"
+			case profile == "build" && fallback == "other":
+				key = "CONFLICT"
+			case profile == "build" && fallback == "build":
+				key = "BOTH"
+			case profile == "" && hasProfile && fallback == "build":
+				key = "EMPTY"
 			}
 			_, _ = fmt.Printf(`{"Version":1,"AccessKeyId":%q,"SecretAccessKey":"sensitive"}`, key)
 			os.Exit(0)
@@ -81,9 +93,13 @@ func TestEKSExec(t *testing.T) {
 	api := httptest.NewTLSServer(nil)
 	ca := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: api.Certificate().Raw})
 	api.Close()
+	var discoveryKey atomic.Value
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/clusters/demo":
+			_, credential, _ := strings.Cut(r.Header.Get("Authorization"), "Credential=")
+			key, _, _ := strings.Cut(credential, "/")
+			discoveryKey.Store(key)
 			_, _ = fmt.Fprintf(w, `{"cluster":{"name":"demo","arn":%q,"endpoint":%q,"status":"ACTIVE","certificateAuthority":{"data":%q}}}`,
 				arn, endpoint, base64.StdEncoding.EncodeToString(ca))
 		case "/api/system/kubernetes/contexts":
@@ -218,15 +234,32 @@ aws_secret_access_key = sensitive
 
 	t.Run("credential_process keeps the provisioned profile", func(t *testing.T) {
 		t.Setenv("PATH", originalPath) // The SDK launches the helper through a shell.
-		t.Setenv("AWS_PROFILE", "build")
-		t.Setenv("AWS_DEFAULT_PROFILE", "build")
 		t.Setenv("AWS_SHARED_CREDENTIALS_FILE", write("empty-credentials", ""))
 		exe, err := os.Executable()
 		require.NoError(t, err)
 		t.Setenv("AWS_CONFIG_FILE", write("process-config", fmt.Sprintf(`[profile build]
 credential_process = "%s" -test.run=TestEKSExec -- credential-process
 `, exe)))
-		require.Equal(t, "BUILD", signingKeyAfterProfileChange(t))
+		const unset = "<unset>"
+		for _, tc := range []struct{ profile, fallback, want string }{
+			{"build", "build", "BOTH"},
+			{"build", unset, "PRIMARY"},
+			{unset, "build", "FALLBACK"},
+			{"build", "other", "CONFLICT"},
+			{"", "build", "EMPTY"},
+		} {
+			t.Run(tc.want, func(t *testing.T) {
+				for name, value := range map[string]string{"AWS_PROFILE": tc.profile, "AWS_DEFAULT_PROFILE": tc.fallback} {
+					t.Setenv(name, value)
+					if value == unset {
+						require.NoError(t, os.Unsetenv(name))
+					}
+				}
+				tokenKey := signingKeyAfterProfileChange(t)
+				require.Equal(t, tc.want, discoveryKey.Load())
+				require.Equal(t, tc.want, tokenKey)
+			})
+		}
 	})
 
 	t.Run("MFA", func(t *testing.T) {

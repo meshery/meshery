@@ -87,7 +87,7 @@ By default, Kubernetes clients run `mesheryctl eks get-token` to obtain short-li
 
 For a local EKS cluster on AWS Outposts, enter the regional cluster name. Meshery uses the cluster's local Outposts ID in the generated kubeconfig.
 
-Both modes use the AWS SDK for discovery. If you select a profile (`AWS_PROFILE` takes precedence over `AWS_DEFAULT_PROFILE`), mesheryctl passes it to the token command with `--profile`. If you do not select a profile, native exec entries clear both profile variables for the child process. This keeps the SDK default credential chain available without picking up a profile selected later in your shell. Recreate the entry to switch profiles.
+Both modes use the AWS SDK for discovery. If you select a profile (`AWS_PROFILE` takes precedence over `AWS_DEFAULT_PROFILE`), mesheryctl passes it to the token command with `--profile`. Native exec entries preserve both profile variables as they were during discovery, including which were unset, so a `credential_process` helper sees the same profile settings. This keeps the SDK default credential chain available without picking up a profile selected later in your shell. Recreate the entry to switch profiles.
 
 To keep discovery and authentication consistent, setup in both modes and the native token command reject complete environment key pairs, including aliases (`AWS_ACCESS_KEY`, `AWS_SECRET_KEY`) and mixed pairs. Unset these keys to use a profile. Without a selected profile, an incomplete `AWS_ACCESS_KEY_ID` or `AWS_SECRET_ACCESS_KEY` pair is also rejected. In legacy mode the AWS CLI resolves credentials itself at token time. Renew SSO sessions separately and use a pre-authenticated session when MFA input is unavailable.
 
