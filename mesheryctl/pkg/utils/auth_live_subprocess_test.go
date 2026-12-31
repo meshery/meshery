@@ -24,8 +24,8 @@ func TestAuthFileErrorsThroughMesheryctl(t *testing.T) {
 	}
 
 	tests := []struct {
-		name       string
-		tokenPath  string
+		name         string
+		tokenPath    string
 		expectedCode string
 	}{
 		{
