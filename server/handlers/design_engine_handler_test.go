@@ -4,7 +4,9 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"github.com/meshery/meshery/server/models/pattern/patterns/k8s"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -190,6 +192,32 @@ func TestCollectDeclaredNamespaces(t *testing.T) {
 	}
 }
 
+// TestCollectDeclaredKinds pins that only what a custom resource definition will serve counts as declared.
+func TestCollectDeclaredKinds(t *testing.T) {
+	crd := func(group string) *component.ComponentDefinition {
+		c := mutateTestComponent("widgets.example.com", "CustomResourceDefinition")
+		c.Configuration = map[string]interface{}{"spec": map[string]interface{}{
+			"group": group,
+			"names": map[string]interface{}{"kind": "Widget", "plural": "widgets"},
+			"versions": []interface{}{
+				map[string]interface{}{"name": "v1", "served": true},
+				map[string]interface{}{"name": "v1beta1", "served": false},
+			},
+		}}
+		return c
+	}
+	empty := mutateTestComponent("empty", "CustomResourceDefinition")
+	otherKind := crd("other.example.com")
+	otherKind.Component.Kind = "Deployment"
+
+	got := collectDeclaredKinds([]*component.ComponentDefinition{crd("example.com"), crd(""), empty, otherKind, nil})
+
+	want := schema.GroupVersionKind{Group: "example.com", Version: "v1", Kind: "Widget"}
+	if len(got) != 1 || !got[want] {
+		t.Fatalf("got %v, want only %v declared", got, want)
+	}
+}
+
 // fakeCluster is a stand-in API server for DryRun tests. It serves discovery for core/v1 and
 // networking.k8s.io/v1 unless discovery is broken, records the path of every dry-run request, and
 // answers dry-runs with the response chosen by respond.
@@ -299,13 +327,14 @@ func dryRunTestComponent(displayName, kind, version string, configuration map[st
 	return cmp
 }
 
-// TestDryRunCreateFallsBackOnlyForDeclaredNamespaces runs DryRun end to end on the create path: a workload
-// in a Namespace the design declares is validated against default, while a workload in a namespace the
-// design does not create fails with the original NotFound.
-func TestDryRunCreateFallsBackOnlyForDeclaredNamespaces(t *testing.T) {
+// TestDryRunCreateFallsBackOnlyForNamespacesDeployCreates runs DryRun end to end on the create path: a workload
+// in a Namespace the design declares, or in one the credentials may create, is validated against default, while a
+// workload in a namespace that deploy could not create fails with the original NotFound.
+func TestDryRunCreateFallsBackOnlyForNamespacesDeployCreates(t *testing.T) {
 	const (
 		stagingPath    = "/apis/networking.k8s.io/v1/namespaces/staging/ingresses"
 		productionPath = "/apis/networking.k8s.io/v1/namespaces/production/ingresses"
+		teamPath       = "/apis/networking.k8s.io/v1/namespaces/team/ingresses"
 		defaultPath    = "/apis/networking.k8s.io/v1/namespaces/default/ingresses"
 	)
 	cluster := newFakeCluster(t, false, func(path string, body []byte) (int, interface{}) {
@@ -314,6 +343,14 @@ func TestDryRunCreateFallsBackOnlyForDeclaredNamespaces(t *testing.T) {
 			return http.StatusNotFound, namespaceNotFoundStatus("staging")
 		case productionPath:
 			return http.StatusNotFound, namespaceNotFoundStatus("production")
+		case teamPath:
+			return http.StatusNotFound, namespaceNotFoundStatus("team")
+		case "/api/v1/namespaces":
+			if bytes.Contains(body, []byte(`"production"`)) {
+				status := kubeerror.NewForbidden(schema.GroupResource{Resource: "namespaces"}, "production", nil).ErrStatus
+				status.TypeMeta = metav1.TypeMeta{Kind: "Status", APIVersion: "v1"}
+				return http.StatusForbidden, status
+			}
 		}
 		return echoDryRun(path, body)
 	})
@@ -325,6 +362,12 @@ func TestDryRunCreateFallsBackOnlyForDeclaredNamespaces(t *testing.T) {
 	inDeclared := dryRunTestComponent("web", "Ingress", "networking.k8s.io/v1", map[string]interface{}{
 		"metadata": map[string]interface{}{"namespace": "staging"},
 	})
+	inCreatable := dryRunTestComponent("jobs", "Ingress", "networking.k8s.io/v1", map[string]interface{}{
+		"metadata": map[string]interface{}{"namespace": "team"},
+	})
+	alsoCreatable := dryRunTestComponent("reports", "Ingress", "networking.k8s.io/v1", map[string]interface{}{
+		"metadata": map[string]interface{}{"namespace": "team"},
+	})
 	inUndeclared := dryRunTestComponent("api", "Ingress", "networking.k8s.io/v1", map[string]interface{}{
 		"metadata": map[string]interface{}{"namespace": "production"},
 	})
@@ -332,7 +375,7 @@ func TestDryRunCreateFallsBackOnlyForDeclaredNamespaces(t *testing.T) {
 	sap := newMutateActionProvider(t)
 	sap.ctxTokubeconfig = map[string]string{"ctx-a": cluster.kubeconfig()}
 
-	resp, err := sap.DryRun([]*component.ComponentDefinition{namespace, inDeclared, inUndeclared})
+	resp, err := sap.DryRun([]*component.ComponentDefinition{namespace, inDeclared, inCreatable, alsoCreatable, inUndeclared})
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -343,18 +386,30 @@ func TestDryRunCreateFallsBackOnlyForDeclaredNamespaces(t *testing.T) {
 	if !resp["web"]["ctx-a"].Success {
 		t.Errorf("expected the workload in the declared namespace to pass against default, got %+v", resp["web"]["ctx-a"].Error)
 	}
+	if !resp["jobs"]["ctx-a"].Success {
+		t.Errorf("expected the workload in the namespace deploy creates to pass, got %+v", resp["jobs"]["ctx-a"].Error)
+	}
+	if !resp["reports"]["ctx-a"].Success {
+		t.Errorf("expected the second workload in that namespace to pass, got %+v", resp["reports"]["ctx-a"].Error)
+	}
 	if resp["api"]["ctx-a"].Success {
-		t.Errorf("expected the workload in the undeclared namespace to fail")
+		t.Errorf("expected the workload in the namespace deploy cannot create to fail")
 	}
 
-	defaultRetries := 0
+	defaultRetries, namespaceCreates := 0, 0
 	for _, path := range cluster.requestedPaths() {
-		if path == defaultPath {
+		switch path {
+		case defaultPath:
 			defaultRetries++
+		case "/api/v1/namespaces":
+			namespaceCreates++
 		}
 	}
-	if defaultRetries != 1 {
-		t.Errorf("expected exactly one retry against default (for web only), got %d in %v", defaultRetries, cluster.requestedPaths())
+	if namespaceCreates != 3 {
+		t.Errorf("expected three namespace creates (the declared one, and one check each for team and production), got %d in %v", namespaceCreates, cluster.requestedPaths())
+	}
+	if defaultRetries != 3 {
+		t.Errorf("expected exactly three retries against default (for web, jobs and reports), got %d in %v", defaultRetries, cluster.requestedPaths())
 	}
 }
 
@@ -460,7 +515,7 @@ func TestDryRunPreservesFailureCausesOverHTTP(t *testing.T) {
 				Code:     http.StatusForbidden,
 			},
 			want: []patterncore.DryRunFailureCause{
-				{Type: "Failure", FieldPath: "unknown", Message: "denied"},
+				{Type: string(metav1.StatusReasonForbidden), FieldPath: "unknown", Message: "denied"},
 			},
 		},
 		{
@@ -474,7 +529,7 @@ func TestDryRunPreservesFailureCausesOverHTTP(t *testing.T) {
 				Details:  &metav1.StatusDetails{Causes: []metav1.StatusCause{}},
 			},
 			want: []patterncore.DryRunFailureCause{
-				{Type: "Failure", FieldPath: "unknown"},
+				{Type: string(metav1.StatusReasonInvalid), FieldPath: "unknown"},
 			},
 		},
 	}
@@ -570,7 +625,7 @@ func TestDryRunComponent_PreservesComponentOnDelete(t *testing.T) {
 		KubeClient: kubernetes.New(rClient),
 	}
 
-	dResp, err := dryRunComponent(fakeClient, cmp, true, nil, nil)
+	dResp, err := dryRunComponent(fakeClient, cmp, true, k8s.DryRunOptions{})
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -784,6 +839,8 @@ func TestParseDryRunFailure(t *testing.T) {
 		}},
 		{"no details", map[string]interface{}{"status": "Failure", "message": "denied", "code": 403},
 			[]patterncore.DryRunFailureCause{{Type: "Failure", FieldPath: "unknown", Message: "denied"}}},
+		{"no details but a reason", map[string]interface{}{"status": "Failure", "reason": "Forbidden", "message": "denied", "code": 403},
+			[]patterncore.DryRunFailureCause{{Type: "Forbidden", FieldPath: "unknown", Message: "denied"}}},
 		{"empty causes", map[string]interface{}{"status": "Failure", "details": map[string]interface{}{"causes": []interface{}{}}},
 			[]patterncore.DryRunFailureCause{{Type: "Failure", FieldPath: "unknown"}}},
 		{"empty cause message preserves field name", map[string]interface{}{
@@ -1172,4 +1229,76 @@ func TestPatternFileHandlerSendsFreeFormFieldAsObject(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestPatternFileHandler_RejectsOversizedBody(t *testing.T) {
+	log, err := logger.New("design-engine-oversized-test", logger.Options{})
+	if err != nil {
+		t.Fatalf("failed to build a logger: %v", err)
+	}
+
+	systemID := uuid.Must(uuid.NewV4())
+	h := &Handler{log: log, SystemID: &systemID}
+
+	const maxBytes = maxDesignEnginePayloadSize
+
+	// Valid JSON padded inside the patternFile string to exactly the
+	// limit, with the closing brace as the final byte. The decoded
+	// patternFile is malformed YAML, so a body read in full fails
+	// design-format validation with ErrPatternFileCode; a truncated
+	// read would instead fail JSON decoding with ErrDecodingCode.
+	exactLimitPrefix := "{\"patternFile\":\"invalid: ["
+	exactLimitSuffix := "\"}"
+	exactLimitBody := exactLimitPrefix +
+		strings.Repeat("a", maxBytes-len(exactLimitPrefix)-len(exactLimitSuffix)) +
+		exactLimitSuffix
+
+	tests := []struct {
+		name        string
+		body        string
+		wantStatus  int
+		wantErrCode string
+	}{
+		{
+			name:        "body over the limit is rejected with 413",
+			body:        strings.Repeat("a", maxBytes+1),
+			wantStatus:  http.StatusRequestEntityTooLarge,
+			wantErrCode: ErrRequestBodyCode,
+		},
+		{
+			name:        "body at exactly the limit is read in full",
+			body:        exactLimitBody,
+			wantStatus:  http.StatusBadRequest,
+			wantErrCode: ErrPatternFileCode,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			body := tc.body
+			req := httptest.NewRequest(http.MethodPost, "/api/pattern/deploy", strings.NewReader(body))
+			req = req.WithContext(context.WithValue(req.Context(), models.TokenCtxKey, "test-token"))
+			rw := httptest.NewRecorder()
+
+			h.PatternFileHandler(rw, req, &models.Preference{}, &models.User{}, nil)
+
+			if rw.Code != tc.wantStatus {
+				t.Fatalf("status = %d, want %d; body: %s", rw.Code, tc.wantStatus, rw.Body.String())
+			}
+			assertMeshkitErrorBody(t, rw, tc.wantErrCode)
+		})
+	}
+
+	t.Run("body read error returns 400", func(t *testing.T) {
+		req := httptest.NewRequest(http.MethodPost, "/api/pattern/deploy", failingReadCloser{err: errors.New("read failed")})
+		req = req.WithContext(context.WithValue(req.Context(), models.TokenCtxKey, "test-token"))
+		rw := httptest.NewRecorder()
+
+		h.PatternFileHandler(rw, req, &models.Preference{}, &models.User{}, nil)
+
+		if rw.Code != http.StatusBadRequest {
+			t.Fatalf("status = %d, want %d; body: %s", rw.Code, http.StatusBadRequest, rw.Body.String())
+		}
+		assertMeshkitErrorBody(t, rw, ErrRequestBodyCode)
+	})
 }

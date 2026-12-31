@@ -45,7 +45,10 @@ func IsBetaOrStable(str string) bool {
 // before any PreRunE health checks or confirmation prompts are executed.
 func validateChannelArgs(subcommand string) func(cmd *cobra.Command, args []string) error {
 	return func(_ *cobra.Command, args []string) error {
-		if len(args) != 1 {
+		if len(args) == 0 {
+			return utils.ErrInvalidArgument(errors.New(utils.SystemChannelSubError("A release channel is required.\n", subcommand)))
+		}
+		if len(args) > 1 {
 			return utils.ErrInvalidArgument(errors.New(utils.SystemChannelSubError("Only one release channel can be specified as an argument.\n", subcommand)))
 		}
 
@@ -166,11 +169,17 @@ mesheryctl system channel set [stable|stable-version|edge|edge-version]
 var switchCmd = &cobra.Command{
 	Use:   "switch [stable|stable-version|edge|edge-version]",
 	Short: "Switch release channel and version",
-	Long: `Switch release channel and version of context in focus
+	Long: `Switch release channel and version of context in focus.
+If you decline or do not answer the Kubernetes restart confirmation, the previous channel and version are restored.
 Find more information at: https://docs.meshery.io/reference/mesheryctl/system/channel/switch`,
 	Example: `
 // Switch between release channels
 mesheryctl system channel switch [stable|stable-version|edge|edge-version]
+
+// If the restart confirmation is declined or unanswered, the previous channel is restored
+
+// If the restart fails, retry for the same context
+mesheryctl system start --context [context]
 	`,
 	PreRunE: func(cmd *cobra.Command, args []string) error {
 		//Check prerequisite
@@ -213,15 +222,41 @@ mesheryctl system channel switch [stable|stable-version|edge|edge-version]
 			return ErrSwitchChannelResponse()
 		}
 
+		// backup the old context
+		old := mctlCfg.Contexts[focusedContext]
+
+		// save the new channel
 		err = setCmd.RunE(cmd, args)
 		if err != nil {
 			return err
 		}
-		err = restartCmd.RunE(cmd, args)
-		if err != nil {
-			return err
+
+		// restart
+		restartErr := withRestartStartFlags(restart)
+		var unanswered unansweredPromptError
+		declined := errors.Is(restartErr, errRestartAborted)
+		if declined || errors.As(restartErr, &unanswered) {
+			// restart not confirmed: write the old context back as it was
+			cfg, err := config.GetMesheryCtl(viper.GetViper())
+			if err == nil {
+				err = config.WriteConfigWithContextRollback(cfg, func() {
+					cfg.Contexts[focusedContext] = old
+					viper.Set("contexts", cfg.Contexts)
+				})
+			}
+			if err != nil {
+				return ErrWriteConfig(fmt.Errorf("%w (also failed to restore the previous channel: %v)", restartErr, err))
+			}
+			utils.Log.Infof("Channel restored to %s-%s", old.Channel, old.Version)
+			if declined {
+				return nil
+			}
+			return unanswered.error
 		}
-		return nil
+		if restartErr != nil {
+			utils.Log.Infof("Restart failed. The new channel is kept. Run 'mesheryctl system start --context %s' to retry.", focusedContext)
+		}
+		return restartErr
 	},
 }
 

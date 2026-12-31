@@ -14,7 +14,7 @@ Manage workspaces under an organization
 
 ## Synopsis
 
-Create, list, and view workspaces under an organization
+Create, list, and view workspaces under an organization, and manage the environments, designs and teams of a workspace
 
 <pre class='codeblock-pre'>
 <div class='codeblock'>
@@ -62,6 +62,36 @@ View details of a specific workspace by name
 <div class='codeblock'>
 <div class='clipboardjs'>
 mesheryctl workspace view [workspace-name] --orgId [orgId]
+
+</div>
+</div>
+</pre> 
+
+List the environments of a workspace
+<pre class='codeblock-pre'>
+<div class='codeblock'>
+<div class='clipboardjs'>
+mesheryctl workspace environment list [workspaceId]
+
+</div>
+</div>
+</pre> 
+
+List the designs of a workspace
+<pre class='codeblock-pre'>
+<div class='codeblock'>
+<div class='clipboardjs'>
+mesheryctl workspace design list [workspaceId]
+
+</div>
+</div>
+</pre> 
+
+List the teams of a workspace
+<pre class='codeblock-pre'>
+<div class='codeblock'>
+<div class='clipboardjs'>
+mesheryctl workspace team list [workspaceId]
 
 </div>
 </div>

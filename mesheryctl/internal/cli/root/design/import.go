@@ -28,11 +28,11 @@ import (
 	"github.com/meshery/meshery/mesheryctl/internal/cli/root/config"
 	"github.com/meshery/meshery/mesheryctl/pkg/utils"
 	"github.com/meshery/meshery/server/models"
-	"github.com/meshery/meshkit/models/patterns"
 	pattern "github.com/meshery/schemas/models/v1beta3/design"
 
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
+	utilnet "k8s.io/apimachinery/pkg/util/net"
 )
 
 var name string
@@ -50,7 +50,14 @@ var importCmd = &cobra.Command{
 		its value is ignored and the source type is detected automatically. It will be removed in
 		a future release.
 
-		YAML and TGZ (with helm only) format of file is accepted, if you are importing Meshery Design OCI file format is also supported
+		YAML files and Meshery Design JSON files are accepted. Helm charts are
+		accepted as TGZ archives, and Meshery Design OCI images as TAR archives.
+		A gzip-compressed design archive (.tar.gz) is not supported; export it as
+		a plain TAR with 'mesheryctl design export --type oci'. ZIP archives are
+		supported for Kustomize packages.
+
+		The legacy 'mesheryctl app import' command is no longer available. Use this command to
+		import a Docker Compose application as a design.
 
 		If you are providing remote URL, it should be a direct URL to a downloadable file.
 		For example, if the file is stored on GitHub, the URL should be 'https://raw.githubusercontent.com/path-to-file'.
@@ -59,13 +66,23 @@ var importCmd = &cobra.Command{
 // Import design manifest
 mesheryctl design import -f [file/URL] -n [name]
 
+// Import a Docker Compose application
+mesheryctl design import -f docker-compose.yaml -n my-app
+
+// Import a Kubernetes manifest
+mesheryctl design import -f deployment.yaml -n my-app
+
 mesheryctl design import -f design.tar
 mesheryctl design import -f design.yml -n design-name
 	`,
-	Args: func(_ *cobra.Command, args []string) error {
+	Args: func(cmd *cobra.Command, args []string) error {
 		const errMsg = "Usage: mesheryctl design import -f [file/URL] -n [name]\n"
 		if len(args) != 0 {
 			return utils.ErrInvalidArgument(fmt.Errorf("design import does not accept positional arguments\n\n%s", errMsg))
+		}
+		name = strings.TrimSpace(name)
+		if cmd.Flags().Changed("name") && name == "" {
+			return utils.ErrInvalidArgument(fmt.Errorf("flag --name must not be blank"))
 		}
 		file = strings.TrimSpace(file)
 		if file == "" {
@@ -128,12 +145,12 @@ func importPattern(file string, patternURL string) (*models.MesheryPattern, erro
 	// use file name as default
 	var patternName string
 	fileName := filepath.Base(file)
-	if utils.IsValidUrl(file) {
-		parsed, err := url.Parse(file)
-		if err != nil {
-			return nil, utils.ErrParsingUrl(err)
-		}
-		fileName = path.Base(parsed.Path)
+	parsedURL, err := parseDesignImportURL(file)
+	if err != nil {
+		return nil, err
+	}
+	if parsedURL != nil {
+		fileName = path.Base(parsedURL.Path)
 		if name == "" && (fileName == "." || fileName == "/") {
 			return nil, utils.ErrParsingUrl(fmt.Errorf("URL %q has no file name in its path; pass --name to set the design name", file))
 		}
@@ -145,7 +162,7 @@ func importPattern(file string, patternURL string) (*models.MesheryPattern, erro
 	}
 
 	// Check if the design is a file or a URL and build the matching oneOf arm.
-	if !utils.IsValidUrl(file) {
+	if parsedURL == nil {
 		content, err := os.ReadFile(file)
 		if err != nil {
 			return nil, utils.ErrFileRead(err)
@@ -170,6 +187,54 @@ func importPattern(file string, patternURL string) (*models.MesheryPattern, erro
 	}
 	utils.Log.Debug("Fetched the design from the remote host")
 	return imported, nil
+}
+
+// parseDesignImportURL returns a parsed URL for supported remote sources and
+// nil for local files. Existing paths and Windows drive-letter paths remain
+// local even when url.Parse would interpret their prefixes as schemes.
+func parseDesignImportURL(file string) (*url.URL, error) {
+	if isWindowsDrivePath(file) {
+		return nil, nil
+	}
+	// Only a "://" marks a remote source here. Everything else - including
+	// colon file names like "2024:designs/design.yml" whose prefix url.Parse
+	// would reject as an invalid scheme - keeps the local-file error path.
+	if !strings.Contains(file, "://") {
+		return nil, nil
+	}
+	if _, err := os.Stat(file); err == nil {
+		return nil, nil
+	}
+
+	parsed, err := url.Parse(file)
+	if err != nil {
+		return nil, utils.ErrParsingUrl(err)
+	}
+	if parsed.Scheme == "" {
+		return nil, nil
+	}
+
+	scheme := strings.ToLower(parsed.Scheme)
+	if scheme != "http" && scheme != "https" {
+		return nil, ErrInvalidDesignFile(fmt.Errorf("unsupported URL scheme %q: only http and https are supported", parsed.Scheme))
+	}
+	if parsed.Hostname() == "" {
+		return nil, ErrInvalidDesignFile(fmt.Errorf("URL %q must include a host", file))
+	}
+	return parsed, nil
+}
+
+func isWindowsDrivePath(file string) bool {
+	if len(file) < 2 || file[1] != ':' {
+		return false
+	}
+	drive := file[0]
+	if (drive < 'a' || drive > 'z') && (drive < 'A' || drive > 'Z') {
+		return false
+	}
+	// A drive letter followed by "//" is a single-letter URL scheme such as
+	// "x://example.com/design.yaml", not a Windows path.
+	return !strings.HasPrefix(file[2:], "//")
 }
 
 // importDesignFile saves a design from its file content through
@@ -229,6 +294,16 @@ func postDesignImport(patternURL string, jsonValues []byte) (*models.MesheryPatt
 		return nil, ErrDesignInvalidApiResponse("design import returned no design")
 	}
 
+	// The server saved the design but may have something to say about it, for
+	// example that a Helm chart was only partly read.
+	warnings, errs := utilnet.ParseWarningHeaders(resp.Header.Values("Warning"))
+	for _, err := range errs {
+		utils.Log.Debugf("ignoring a malformed Warning header: %v", err)
+	}
+	for _, warning := range warnings {
+		utils.Log.Warnf("%s", warning.Text)
+	}
+
 	return response[0], nil
 }
 
@@ -245,7 +320,7 @@ func readPatternFromFile(filePath string) (*pattern.PatternFile, error) {
 		return nil, utils.ErrFileRead(err)
 	}
 
-	patternFile, err := patterns.GetPatternFormat(string(fileContent))
+	patternFile, err := parsePatternForDeploy(string(fileContent))
 	if err != nil {
 		return nil, err
 	}

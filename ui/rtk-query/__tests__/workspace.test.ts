@@ -77,10 +77,40 @@ describe('workspace endpoints', () => {
     vi.restoreAllMocks();
   });
 
+  it('useGetWorkspacesForMoveModalQuery sends the orgID the move modal passes as orgId', async () => {
+    // Sistent's WorkspaceContentMoveModal names the organization `orgID`, a key
+    // the generated getWorkspaces query drops; the server then rejects the list.
+    const { renderHook, waitFor } = await import('@testing-library/react');
+    const React = await import('react');
+    const { Provider } = await import('react-redux');
+    const { store, workspaceMod } = await setupStore();
+    fetchMock.mockResolvedValue(okResponse({ workspaces: [], totalCount: 0 }));
+
+    const wrapper = ({ children }: { children: React.ReactNode }) =>
+      React.createElement(Provider, { store, children });
+    // The arguments the move modal passes.
+    renderHook(
+      () =>
+        workspaceMod.useGetWorkspacesForMoveModalQuery(
+          { page: 0, pagesize: 'all', order: 'updatedAt desc', orgID: 'org-1' },
+          { skip: false },
+        ),
+      { wrapper },
+    );
+    await waitFor(() => expect(fetchMock).toHaveBeenCalled());
+    const url = new URL((fetchMock.mock.calls[0][0] as Request).url);
+    expect(url.pathname).toBe('/api/workspaces');
+    expect(url.searchParams.get('orgId')).toBe('org-1');
+    expect(url.searchParams.get('pagesize')).toBe('all');
+    expect(url.searchParams.get('order')).toBe('updatedAt desc');
+    expect(url.searchParams.has('orgID')).toBe(false);
+  });
+
   it('exports all expected hooks', async () => {
     const mod = await import('../workspace');
     expect(mod.useGetWorkspacesQuery).toBeTypeOf('function');
     expect(mod.useLazyGetWorkspacesQuery).toBeTypeOf('function');
+    expect(mod.useGetWorkspacesForMoveModalQuery).toBeTypeOf('function');
     expect(mod.useGetEnvironmentsOfWorkspaceQuery).toBeTypeOf('function');
     expect(mod.useAssignEnvironmentToWorkspaceMutation).toBeTypeOf('function');
     expect(mod.useUnassignEnvironmentFromWorkspaceMutation).toBeTypeOf('function');

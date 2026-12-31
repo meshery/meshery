@@ -331,3 +331,12 @@ func isPaginationError(err error) bool {
 	code := meshkiterrors.GetCode(err)
 	return code == models.ErrPageNumberCode || code == models.ErrPageSizeCode
 }
+
+// pageSizeQueryParam reads the canonical pageSize query parameter and falls
+// back to the legacy pagesize spelling.
+func pageSizeQueryParam(q url.Values) string {
+	if pageSize := q.Get("pageSize"); pageSize != "" {
+		return pageSize
+	}
+	return q.Get("pagesize")
+}

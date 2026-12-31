@@ -37,16 +37,6 @@ mesheryctl registry generate --spreadsheet-id "1DZHnzxYWOlJ69Oguz4LkRVTFM79kC2tu
 </div>
 </pre> 
 
-Directly generate models from one of the supported registrants by using Registrant Connection Definition and (optional) Registrant Credential Definition
-<pre class='codeblock-pre'>
-<div class='codeblock'>
-<div class='clipboardjs'>
-mesheryctl registry generate --registrant-def [path to connection definition] --registrant-cred [path to credential definition]
-
-</div>
-</div>
-</pre> 
-
 Generate a specific Model from a Google Spreadsheet (i.e. "Meshery Integrations" spreadsheet).
 <pre class='codeblock-pre'>
 <div class='codeblock'>
@@ -108,8 +98,8 @@ mesheryctl registry generate --spreadsheet-id "1DZHnzxYWOlJ69Oguz4LkRVTFM79kC2tu
   -m, --model string              specific model name to be generated
       --model-csv string          path to the model CSV file
   -o, --output string             location to output generated models; when unset, the repo-root models directory is auto-detected (models from the repo root, ../models from a subdirectory) (default "./models")
-      --registrant-cred string    path pointing to the registrant credential definition
-      --registrant-def string     path pointing to the registrant connection definition
+      --registrant-cred string    path pointing to the registrant credential definition (not yet supported)
+      --registrant-def string     path pointing to the registrant connection definition (not yet supported)
       --relationship-csv string   path to the relationship CSV file (optional)
       --spreadsheet-cred string   base64 encoded credential to download the spreadsheet
       --spreadsheet-id string     spreadsheet ID for the integration spreadsheet

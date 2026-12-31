@@ -35,25 +35,29 @@
         return new URL(pathname.slice(1), getSiteRootUrl()).toString();
     }
 
-    function escapeLunrSearch(string) {
+    function searchTerms(string) {
         // Lunr splits indexed text on spaces and hyphens, so "cert-manager" is
         // stored as "cert" and "manager". Split the query the same way: an
         // escaped hyphen would search for one term that is never in the index.
         return string
             .split(lunr.tokenizer.separator)
-            .filter(Boolean)
+            .filter(term => term && !/^\*+$/.test(term));
+    }
+
+    function escapeLunrSearch(terms) {
+        return terms
             .map(term => term.replace(/[+&|!(){}\[\]^"~*?:\\]/g, '\\$&'))
+            // Match both the exact form and prefix of each term, regardless of order.
+            .map(term => `${term} ${term}*`)
             .join(' ');
     }
 
-    function getSafeHighlightedText(text, query) {
-        if (!query) return escapeHTML(text);
+    function getSafeHighlightedText(text, pattern) {
+        if (!pattern) return escapeHTML(text);
 
-        const escapedQuery = escapeRegExp(query);
-        const regex = new RegExp(`(${escapedQuery})`, "gi");
-
-        return text.split(regex).map(part => {
-            if (part.toLowerCase() === query.toLowerCase()) {
+        // Capturing the matches keeps the original casing and separators.
+        return text.split(pattern).map((part, index) => {
+            if (index % 2 === 1) {
                 return `<span class="search-highlight">${escapeHTML(part)}</span>`;
             }
             return escapeHTML(part);
@@ -77,13 +81,21 @@
     }
 
     function performSearch(query, $status) {
-        const safeLunrQuery = escapeLunrSearch(query);
+        const terms = searchTerms(query);
+        const safeLunrQuery = escapeLunrSearch(terms);
         // A query made only of separators ("--") must not become a bare "*".
         const results = safeLunrQuery
-            ? searchIndex.search(`${safeLunrQuery} ${safeLunrQuery}*`)
+            ? searchIndex.search(safeLunrQuery)
             : [];
 
         const $list = $('<div class="search-results-list">');
+
+        // Prefer longer prefixes when terms overlap, e.g. "mesh meshery".
+        const alternatives = terms
+            .map(term => term.replace(/\*+$/, ''))
+            .sort((a, b) => b.length - a.length)
+            .map(escapeRegExp);
+        const highlight = alternatives.length ? new RegExp(`(${alternatives.join('|')})`, 'gi') : undefined;
 
         results.forEach((r) => {
             const doc = searchDataMap.get(r.ref);
@@ -94,11 +106,11 @@
             let snippetRaw = doc.description || (doc.body ? doc.body.substring(0, 300) : "");
             if (snippetRaw.length > 300) snippetRaw = snippetRaw.substring(0, 300) + "...";
 
-            const highlightedTitle = getSafeHighlightedText(doc.title, query);
+            const highlightedTitle = getSafeHighlightedText(doc.title, highlight);
 
             const $item      = $('<div class="search-result-item">');
-            const $titleElem = $('<h3 class="search-result-title">');
-            const $bullet    = $('<span class="search-result-bullet">&bull;</span>');
+            const $titleElem = $('<h2 class="search-result-title">');
+            const $bullet    = $('<span class="search-result-bullet" aria-hidden="true">&bull;</span>');
             const $link      = $('<a class="search-result-link">').attr('href', resolveSitePath(doc.ref)).html(highlightedTitle);
             const $snippet   = $('<p class="search-result-snippet">').text(snippetRaw);
 

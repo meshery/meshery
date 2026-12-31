@@ -41,7 +41,7 @@ Every PR receives the **Require no-mistakes** check. A PR is **exempt** (the che
 - a `.md` / `.markdown` file **outside** the product code trees `server/`, `ui/`, `provider-ui/`, `mesheryctl/`, `install/`, and `models/`;
 - under `.github/workflows/`, `.github/actions/`, or `.github/scripts/`, or a `.yml` / `.yaml` file directly under `.github/`.
 
-If any changed path falls outside those, the PR is not exempt and needs a green no-mistakes run bound to its current head. The classifier that makes this decision is [`.github/scripts/no_mistakes_exemption.py`](https://github.com/meshery/meshery/blob/master/.github/scripts/no_mistakes_exemption.py) (with its own unit tests), so a docs-only or CI-only change stays free of the gate.
+If any changed path falls outside those, the PR is not exempt and needs a green no-mistakes run bound to its current head. The classifier that makes this decision is [`.github/scripts/no_mistakes_exemption.py`](https://github.com/meshery/meshery/blob/master/.github/scripts/no_mistakes_exemption.py) (with its own unit tests), so a docs-only or CI-only change stays free of the gate. The gate's own workflows and classifier are never exempt, and each pull request is classified by the copy on its base branch.
 
 ## Checks you will see on a pull request
 
@@ -49,6 +49,7 @@ If any changed path falls outside those, the PR is not exempt and needs a green 
 | --- | --- | --- | --- |
 | Require no-mistakes | `no-mistakes-required.yml` | every PR; `merge_group` | PR went through the no-mistakes gate (or is exempt) |
 | Golang Unit and Integration Tests | `go-testing-ci.yml` | PR touching `**.go`, `**.golden`, `go.mod`, `go.sum`, `server/tools/go.mod`, `server/tools/go.sum`, `.github/.golangci.yml`, or the workflow file itself | `go test` for the server and `mesheryctl`, plus `golangci-lint` |
+| API Contract Tests | `api-contract-tests.yml` | PR touching `server/**.go`, `server/internal/apicontract/**`, `docs/data/openapi.yml`, `go.mod`, `go.sum`, or the workflow file itself | server responses match `docs/data/openapi.yml`, apart from the mismatches recorded in `server/internal/apicontract/testdata/baseline.yml` |
 | Meshery Build And Test | `build-and-test.yml` | PR (skips `docs/**`, `mesheryctl/**`, `*.md`, `Makefile`, and inert `.github/` paths; changes under `.github/workflows/`, `.github/actions/`, `.github/scripts/` still build) | server and UI build |
 | E2E tests for K8s components | `e2etest.yaml` | every PR (the `pull_request` trigger has no path filter; the `paths-ignore` list applies only to `push`) | end-to-end tests against Kubernetes components |
 | eslint-check | `eslint-gh.yml` | PR touching `ui/**` or `provider-ui/**` | ESLint for the UI and provider UI |
@@ -137,3 +138,9 @@ For end-to-end tests, see the [`mesheryctl` tests]({{< ref "project/contributing
 ## Automation and scheduled workflows
 
 Many workflows under `.github/workflows/` are not part of a pull request's feedback loop - they build and release artifacts, deploy the CNCF playground, update generated data on a schedule, or run security baselines. They are triggered by `push` to `master`, `release`, `schedule`, `workflow_dispatch`, or `workflow_call` rather than by your PR. If you see one of these in the repository and are unsure whether it affects your change, check its `on:` block. Note that `pull_request_target` (used by the labeler) and `workflow_run` (used to post results back onto a PR) also fire in the context of a PR even though they are not the `pull_request` event.
+
+### Pull request triage
+
+[`pr-triage.yml`](https://github.com/meshery/meshery/blob/master/.github/workflows/pr-triage.yml) runs daily and lists open pull requests that need attention: `pr/needs-triage` for 7 days or more without a reviewer or an assignee, and `pr/stale` for 30 days or more without a person commenting, reviewing, pushing a commit, or reopening the pull request. Commit timestamps count even when a bot authored the commit. Drafts, pull requests opened by bots, and pull requests labeled `pr/hold` or `pr/do-not-merge` are left alone, and nothing is ever closed.
+
+By default it only writes a report to the job summary. Maintainers turn on labels, or labels and reminder comments, for scheduled runs by setting the repository variable `PR_TRIAGE_MODE` to `label` or `comment`; manual runs always report only. A label is removed on the next run once it no longer applies.

@@ -5,12 +5,14 @@ import { getErrorMessage } from '../../components/connections/ConnectionTable.co
 import { useLazyPingGrafanaConnectionQuery } from '@/rtk-query/telemetryGrafana';
 import { EVENT_TYPES } from '../../lib/event-types';
 import { updateProgressAction } from '@/store/slices/mesheryUi';
+import { isTelemetryNotConnectedError } from '@/utils/helpers/meshkitError';
 
 /**
  * useGrafanaPingHook returns an imperative `ping(connectionID, name)` that checks
- * a registered Grafana connection's reachability via the telemetry ping endpoint
- * and surfaces the outcome as a notification. The server additionally emits a
- * persisted connection event for the result.
+ * a connected Grafana connection's reachability via the telemetry ping endpoint
+ * and surfaces the outcome as a notification (showing "Not connected" when
+ * rejected with meshery-server-1548). The server additionally emits a persisted
+ * connection event for reachability outcomes.
  */
 export default function useGrafanaPingHook() {
   const { notify } = useNotification();
@@ -33,11 +35,18 @@ export default function useGrafanaPingHook() {
           event_type: EVENT_TYPES.SUCCESS,
         });
       } catch (err) {
-        notify({
-          message: `Connection failed for ${label} — unable to reach Grafana`,
-          details: getErrorMessage(err, 'Unable to reach Grafana'),
-          event_type: EVENT_TYPES.ERROR,
-        });
+        if (isTelemetryNotConnectedError(err)) {
+          notify({
+            message: `Not connected: ${label}. Connect ${label} from Lifecycle → Connections, then retry.`,
+            event_type: EVENT_TYPES.ERROR,
+          });
+        } else {
+          notify({
+            message: `Connection failed for ${label} — unable to reach Grafana`,
+            details: getErrorMessage(err, 'Unable to reach Grafana'),
+            event_type: EVENT_TYPES.ERROR,
+          });
+        }
       } finally {
         dispatch(updateProgressAction({ showProgress: false }));
       }

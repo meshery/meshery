@@ -16,8 +16,8 @@ setup() {
   run $MESHERYCTL_BIN model export
   assert_failure
   
-  assert_output --partial "Please provide a model name."
-  assert_output --partial "Usage: mesheryctl model export [model-name]"
+  assert_output --partial "Please provide a model name or --model-id."
+  assert_output --partial "Usage: mesheryctl model export [model-name | --model-id <model-id>]"
 }
 
 @test "[cut=Model][tg=Model Export] mesheryctl model export succeeds with default options" {
@@ -143,7 +143,18 @@ assert_no_export_artifacts() {
   assert_failure
 
   assert_output --partial "too many arguments specified"
-  assert_output --partial "Usage: mesheryctl model export [model-name]"
+  assert_output --partial "Usage: mesheryctl model export [model-name | --model-id <model-id>]"
   refute_output --partial "Exported model to"
+  assert_no_export_artifacts "$export_dir"
+}
+
+@test "[cut=Model][tg=Model Export] mesheryctl model export fails when model does not exist" {
+  local export_dir="$BATS_TEST_TMPDIR/nonexistent-export"
+  mkdir -p "$export_dir"
+
+  run "$MESHERYCTL_BIN" model export nonexistent-model -l "$export_dir"
+  assert_failure
+
+  assert_output --partial "model with name nonexistent-model has not been found"
   assert_no_export_artifacts "$export_dir"
 }

@@ -9,7 +9,6 @@ import (
 
 	"github.com/meshery/meshkit/broker"
 	"github.com/meshery/meshkit/database"
-	"github.com/meshery/meshkit/encoding"
 	"github.com/meshery/meshkit/logger"
 	"github.com/meshery/meshkit/utils"
 	"github.com/meshery/schemas/models/core"
@@ -29,6 +28,11 @@ const (
 	// name, so pausing one handler while another connects must unsubscribe
 	// them, or both handlers receive - and persist - the same message.
 	meshsyncEventsSubject = "meshery.meshsync.core"
+
+	// ConnectionCapabilitiesKey is the component metadata key that holds the
+	// connection details MeshSync discovered for a resource ("connection" and
+	// "urls"). The registry's own list stays under "capabilities".
+	ConnectionCapabilitiesKey = "connectionCapabilities"
 
 	componentMetadataCacheMaxEntries = 512
 	componentMetadataCacheTTL        = 5 * time.Minute
@@ -266,14 +270,33 @@ func (mh *MeshsyncDataHandler) stopSignal() <-chan struct{} {
 }
 
 func (mh *MeshsyncDataHandler) Unmarshal(object interface{}) (meshsyncmodel.KubernetesResource, error) {
-	objectJSON, _ := utils.Marshal(object)
-	obj := meshsyncmodel.KubernetesResource{}
-	err := encoding.Unmarshal([]byte(objectJSON), &obj)
+	objectJSON, err := utils.Marshal(object)
 	if err != nil {
-		mh.log.Error(ErrUnmarshal(err, objectJSON))
+		if mh != nil && mh.log != nil {
+			mh.log.Error(ErrUnmarshal(err, objectJSON))
+		}
+		return meshsyncmodel.KubernetesResource{}, ErrUnmarshal(err, objectJSON)
+	}
+	obj, err := UnmarshalKubernetesResource([]byte(objectJSON))
+	if err != nil {
+		if mh != nil && mh.log != nil {
+			mh.log.Error(ErrUnmarshal(err, objectJSON))
+		}
 		return obj, ErrUnmarshal(err, objectJSON)
 	}
 	return obj, nil
+}
+
+// moveConnectionCapabilities moves the capabilities MeshSync discovered to
+// ConnectionCapabilitiesKey. Call it before merging the registry metadata, whose
+// own "capabilities" would overwrite them.
+func moveConnectionCapabilities(obj *meshsyncmodel.KubernetesResource) {
+	discovered, ok := obj.ComponentMetadata["capabilities"].(map[string]interface{})
+	if !ok {
+		return
+	}
+	obj.ComponentMetadata[ConnectionCapabilitiesKey] = discovered
+	delete(obj.ComponentMetadata, "capabilities")
 }
 
 // derives the state of the cluster from the events and persists it in the database
@@ -289,6 +312,7 @@ func (mh *MeshsyncDataHandler) meshsyncEventsAccumulator(event *broker.Message) 
 	switch event.EventType {
 	case broker.Add:
 		compMetadata, model := mh.getComponentMetadata(obj.APIVersion, obj.Kind)
+		moveConnectionCapabilities(&obj)
 		obj.ComponentMetadata = utils.MergeMaps(obj.ComponentMetadata, compMetadata)
 		obj.Model = model
 		result := mh.dbHandler.Create(&obj)
@@ -315,6 +339,7 @@ func (mh *MeshsyncDataHandler) meshsyncEventsAccumulator(event *broker.Message) 
 			return nil
 		}
 		compMetadata, model := mh.getComponentMetadata(obj.APIVersion, obj.Kind)
+		moveConnectionCapabilities(&obj)
 		obj.ComponentMetadata = utils.MergeMaps(obj.ComponentMetadata, compMetadata)
 		obj.Model = model
 		if err := mh.replaceMeshsyncResource(&obj); err != nil {
@@ -322,15 +347,90 @@ func (mh *MeshsyncDataHandler) meshsyncEventsAccumulator(event *broker.Message) 
 		}
 		return nil
 	case broker.Delete:
-		result := mh.dbHandler.Delete(&obj)
-		if result.Error != nil {
-			return ErrDBDelete(result.Error, "")
+		// Remove the rows that share the resource's id along with it. Deleting
+		// only the resource row orphaned its object meta, spec, status, labels
+		// and annotations, and since MeshSync ids are deterministic, the next
+		// object created with the same kind, namespace and name inherited them.
+		meshsyncmodel.SetID(&obj)
+		if obj.ID == "" {
+			return ErrDBDelete(fmt.Errorf("cannot delete MeshSync resource without an identity"), "")
+		}
+		var skipReason string
+		var readErr error
+		_, err := deleteMeshSyncResourceWithGuard(&mh.dbHandler, obj.ID, true, func(tx *gorm.DB) (bool, error) {
+			reason, guardErr := mh.staleDeleteReason(tx, &obj)
+			if guardErr != nil {
+				readErr = guardErr
+				return false, guardErr
+			}
+			if reason != "" {
+				skipReason = reason
+				return false, nil
+			}
+			return true, nil
+		})
+		if readErr != nil {
+			return ErrDBRead(readErr)
+		}
+		if err != nil {
+			return ErrDBDelete(err, "")
+		}
+		if skipReason != "" {
+			if mh.log != nil && obj.KubernetesResourceMeta != nil {
+				mh.log.Debugf("Dropped MeshSync delete event for %s %s/%s: %s", obj.Kind, obj.KubernetesResourceMeta.Namespace, obj.KubernetesResourceMeta.Name, skipReason)
+			}
+			return nil
+		}
+		if obj.KubernetesResourceMeta == nil {
+			if mh.log != nil {
+				mh.log.Info("Deleted MeshSync resource with ID: ", obj.ID, " of kind: ", obj.Kind)
+			}
+			return nil
 		}
 	}
 
 	mh.log.Info("Updated database in response to ", event.EventType, " event of object: ", obj.KubernetesResourceMeta.Name, " in namespace: ", obj.KubernetesResourceMeta.Namespace, " of kind: ", obj.Kind)
 
 	return nil
+}
+
+// isOlderResourceVersion reports whether incoming is strictly older than stored
+// according to Kubernetes resourceVersion ordering. Versions that cannot be
+// compared return false.
+func isOlderResourceVersion(incoming, stored string) bool {
+	order, err := resourceversion.CompareResourceVersion(incoming, stored)
+	return err == nil && order < 0
+}
+
+// staleDeleteReason checks inside the delete transaction whether an incoming
+// broker.Delete event should be skipped for the row currently stored at obj.ID.
+// When the stored row carries a non-empty UID, a delete with a missing or
+// different UID is dropped so a delayed delete for a prior incarnation cannot
+// wipe out a recreated object (including after a cluster restore). For the same
+// UID, it applies the same resourceVersion check as isStaleEvent. Returning an
+// empty string allows deletion (including orphan cleanup when no parent row
+// exists) to proceed.
+func (mh *MeshsyncDataHandler) staleDeleteReason(tx *gorm.DB, obj *meshsyncmodel.KubernetesResource) (string, error) {
+	incoming := obj.KubernetesResourceMeta
+
+	var cached meshsyncmodel.KubernetesResource
+	err := tx.Select("kubernetes_resources.id").
+		Joins("KubernetesResourceMeta").
+		Find(&cached, &meshsyncmodel.KubernetesResource{ID: obj.ID}).Error
+	if err != nil {
+		return "", err
+	}
+	stored := cached.KubernetesResourceMeta
+	if stored == nil || stored.UID == "" {
+		return "", nil
+	}
+	if incoming == nil || incoming.UID == "" || incoming.UID != stored.UID {
+		return "identity mismatch", nil
+	}
+	if isOlderResourceVersion(incoming.ResourceVersion, stored.ResourceVersion) {
+		return "stale resource version", nil
+	}
+	return "", nil
 }
 
 // isStaleEvent reports whether a newer version of the object is already stored, for
@@ -355,8 +455,7 @@ func (mh *MeshsyncDataHandler) isStaleEvent(obj *meshsyncmodel.KubernetesResourc
 		return false, nil
 	}
 
-	order, err := resourceversion.CompareResourceVersion(incoming.ResourceVersion, stored.ResourceVersion)
-	if err != nil || order >= 0 {
+	if !isOlderResourceVersion(incoming.ResourceVersion, stored.ResourceVersion) {
 		return false, nil
 	}
 	mh.log.Debugf("Dropped MeshSync event for %s %s/%s: stale resource version", obj.Kind, incoming.Namespace, incoming.Name)
@@ -404,11 +503,16 @@ func (mh *MeshsyncDataHandler) persistStoreUpdate(object *meshsyncmodel.Kubernet
 			return nil
 		}
 		if order == 0 {
+			moveConnectionCapabilities(object)
+			if err := mh.restoreConnectionCapabilities(&cached, object); err != nil {
+				return err
+			}
 			return mh.recoverMissingRegistryMetadata(&cached)
 		}
 	}
 
 	compMetadata, model := mh.getComponentMetadata(object.APIVersion, object.Kind)
+	moveConnectionCapabilities(object)
 	object.ComponentMetadata = utils.MergeMaps(object.ComponentMetadata, compMetadata)
 	object.Model = model
 
@@ -424,6 +528,30 @@ func (mh *MeshsyncDataHandler) persistStoreUpdate(object *meshsyncmodel.Kubernet
 
 	go GetMeshSyncRegistrationQueue().Send(MeshSyncRegistrationData{MeshsyncDataHandler: *mh, Obj: *object})
 	mh.log.Info(action, " object: ", incoming.Name, "/", incoming.Namespace, " of kind: ", object.Kind, " in the database")
+	return nil
+}
+
+func (mh *MeshsyncDataHandler) restoreConnectionCapabilities(cached, incoming *meshsyncmodel.KubernetesResource) error {
+	discovered, ok := incoming.ComponentMetadata[ConnectionCapabilitiesKey]
+	if !ok || discovered == nil {
+		return nil
+	}
+
+	var persisted meshsyncmodel.KubernetesResource
+	if err := mh.dbHandler.Select("component_metadata").Find(&persisted, "id = ?", cached.ID).Error; err != nil {
+		return ErrDBRead(err)
+	}
+	if _, exists := persisted.ComponentMetadata[ConnectionCapabilitiesKey]; exists {
+		return nil
+	}
+	if persisted.ComponentMetadata == nil {
+		persisted.ComponentMetadata = make(map[string]interface{})
+	}
+	persisted.ComponentMetadata[ConnectionCapabilitiesKey] = discovered
+	if err := mh.dbHandler.Model(&meshsyncmodel.KubernetesResource{}).Where("id = ?", cached.ID).
+		UpdateColumns(&meshsyncmodel.KubernetesResource{ComponentMetadata: persisted.ComponentMetadata}).Error; err != nil {
+		return ErrDBPut(err)
+	}
 	return nil
 }
 
@@ -684,8 +812,11 @@ func (mh *MeshsyncDataHandler) getComponentMetadata(apiVersion string, kind stri
 	}()
 
 	// Query the database for the complete component definition.
+	// The registry holds many model versions of each kind; pick deterministically -
+	// most recently registered wins, id as stable tie-break (meshery#14401).
 	result := mh.dbHandler.Model(component.ComponentDefinition{}).
 		Where("component->>'version' = ? AND component->>'kind' = ?", apiVersion, kind).
+		Order("created_at DESC, id ASC").
 		First(&componentDef)
 
 	if result.Error != nil {

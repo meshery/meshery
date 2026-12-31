@@ -15,6 +15,7 @@ import (
 	mhelpers "github.com/meshery/meshery/server/machines/helpers"
 	"github.com/meshery/meshery/server/machines/kubernetes"
 	"github.com/meshery/meshery/server/models"
+	"github.com/meshery/meshery/server/models/httputil"
 	meshkiterrors "github.com/meshery/meshkit/errors"
 	"github.com/meshery/meshkit/models/events"
 	"github.com/meshery/schemas/models/core"
@@ -38,10 +39,7 @@ func (h *Handler) GetAllContexts(w http.ResponseWriter, req *http.Request, _ *mo
 		return
 	}
 
-	if provider == nil {
-		err := ErrGetK8sContexts(fmt.Errorf("provider not initialized"))
-		h.log.Error(err)
-		writeMeshkitError(w, err, http.StatusInternalServerError)
+	if !h.requireProvider(w, provider) {
 		return
 	}
 
@@ -54,7 +52,7 @@ func (h *Handler) GetAllContexts(w http.ResponseWriter, req *http.Request, _ *mo
 			return
 		}
 		h.log.Error(ErrGetK8sContexts(err))
-		writeMeshkitError(w, ErrGetK8sContexts(err), http.StatusInternalServerError)
+		writeMeshkitError(w, httputil.PreserveProviderResponseMetadata(ErrGetK8sContexts(err), err), providerStatusOrInternal(err))
 		return
 	}
 	var mesheryK8sContextPage models.MesheryK8sContextPage
@@ -99,12 +97,7 @@ func (h *Handler) GetContext(w http.ResponseWriter, req *http.Request, _ *models
 		return
 	}
 
-	if provider == nil {
-		err := ErrGetK8sContexts(fmt.Errorf("provider not initialized"))
-		if h.log != nil {
-			h.log.Error(err)
-		}
-		writeMeshkitError(w, err, http.StatusInternalServerError)
+	if !h.requireProvider(w, provider) {
 		return
 	}
 
@@ -177,12 +170,7 @@ func (h *Handler) DeleteContext(w http.ResponseWriter, req *http.Request, _ *mod
 		return
 	}
 
-	if provider == nil {
-		err := ErrGetK8sContexts(fmt.Errorf("provider not initialized"))
-		if h.log != nil {
-			h.log.Error(err)
-		}
-		writeMeshkitError(w, err, http.StatusInternalServerError)
+	if !h.requireProvider(w, provider) {
 		return
 	}
 

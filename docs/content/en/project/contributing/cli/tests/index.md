@@ -71,7 +71,9 @@ There are needed dependencies to test whether the server is up and running. Reso
 There are a few ways to set up the Meshery server, but for end-to-end testing, we aim to get as close to a production environment as possible. We know developers might need to make some tweaks for Server. Rebuilding the whole project can take time, and we don’t support hot reload because it’s more for development than for end-to-end testing.
 
 ```bash
+# From the repository root (not mesheryctl/), in a separate terminal:
 make server
+# Keep the server running while you execute the CLI tests in mesheryctl/.
 ```
 
 Be aware that some test cases require the availability of a Kubernetes cluster and one or more Meshery Adapters. In those cases, please refer to the [installation guides]({{< ref "installation/_index.md" >}}) (like that of [installing Meshery on Minikube]({{< ref "installation/kubernetes/minikube/index.md" >}})).
@@ -331,6 +333,8 @@ The full token-to-label mapping (including how the report `epic` is derived from
 From a `[TC-<n>]` token in the connection block, the converter also emits an Allure `tms` **link** ("Test Plan TC-\<n\>") that deep-links straight to that test's row on the Test Plan "Latest" tab, so a reviewer can click from a report test to its source case. The row is derived from the Test # by a fixed offset (`ROW = TestNum - 778`) that encodes the *current* Latest-tab layout - if the tab is re-sorted, the offset must be regenerated (see the prominent caveat in [`mesheryctl/bats-to-allure.js`](https://github.com/meshery/meshery/blob/master/mesheryctl/bats-to-allure.js) and its UI-lane twin `ui/tests/e2e/connections.testmap.ts`).
 
 ##### Failure output in the report
+
+The converter uses the first top-level TAP plan and ignores later plans. If it receives fewer or more results than that plan declares, it writes the available Allure results and attachments, reports the expected and received counts, and exits with status 1. Passed, failed, and skipped tests all count toward the plan. Reports without a top-level plan still convert normally.
 
 The BATS suite runs with `--print-output-on-failure`, so a failing test's captured `mesheryctl` output (`$output`/`$stderr`) is emitted as TAP diagnostics. The converter turns that into debuggable Allure detail on the failed result: a concise headline (`statusDetails.message`), the full transcript (`statusDetails.trace`), and the same transcript as a **text attachment** ("CLI output (bats)"). Passing and skipped tests carry no such attachment. No test needs to opt in - this is automatic for every failure.
 

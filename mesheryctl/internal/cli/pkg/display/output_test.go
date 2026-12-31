@@ -12,6 +12,7 @@ import (
 	"github.com/meshery/meshery/mesheryctl/pkg/utils"
 	meshkiterrors "github.com/meshery/meshkit/errors"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	"gopkg.in/yaml.v3"
 )
 
@@ -70,13 +71,7 @@ func Test_Given_OutputFormatter_When_Display_Then_Content_Is_Displayed_Without_E
 
 func Test_Given_JSONOutputFormatterSaver_With_Filepath_When_Save_Then_File_Is_Created(t *testing.T) {
 	utils.SetupMeshkitLoggerTesting(t, false)
-	tmpFile, err := os.CreateTemp("", "meshery_output_*.json")
-	assert.NoError(t, err)
-	tmpFilePath := tmpFile.Name()
-	_ = tmpFile.Close()
-	defer func() {
-		assert.NoError(t, os.Remove(tmpFilePath))
-	}()
+	tmpFilePath := filepath.Join(t.TempDir(), "output.json")
 
 	jsonFormatter := JSONOutputFormatter[testStruct]{
 		Data: data,
@@ -88,7 +83,7 @@ func Test_Given_JSONOutputFormatterSaver_With_Filepath_When_Save_Then_File_Is_Cr
 	}
 
 	saver := NewJSONOutputFormatterSaver(jsonFormatter).WithFilePath(tmpFilePath)
-	err = saver.Save()
+	err := saver.Save()
 	assert.NoError(t, err)
 
 	content, err := os.ReadFile(tmpFilePath)
@@ -119,20 +114,14 @@ func Test_Given_JSONOutputFormatterSaver_With_NoFilepath_When_Save_Then_Error_Is
 
 func Test_Given_YAMLOutputFormatterSaver_With_Filepath_When_Save_Then_File_Is_Created(t *testing.T) {
 	utils.SetupMeshkitLoggerTesting(t, false)
-	tmpFile, err := os.CreateTemp("", "meshery_output_*.yaml")
-	assert.NoError(t, err)
-	tmpFilePath := tmpFile.Name()
-	_ = tmpFile.Close()
-	defer func() {
-		assert.NoError(t, os.Remove(tmpFilePath))
-	}()
+	tmpFilePath := filepath.Join(t.TempDir(), "output.yaml")
 
 	yamlFormatter := YAMLOutputFormatter[testStruct]{
 		Data: data,
 	}
 
 	saver := NewYAMLOutputFormatterSaver(yamlFormatter).WithFilePath(tmpFilePath)
-	err = saver.Save()
+	err := saver.Save()
 	assert.NoError(t, err)
 
 	content, err := os.ReadFile(tmpFilePath)
@@ -174,7 +163,12 @@ func TestYAMLOutputFormatterSaver_Save_WriteError(t *testing.T) {
 
 func Test_Given_UnwritablePath_When_Save_Then_File_Error_Is_Reported_Once(t *testing.T) {
 	utils.SetupMeshkitLoggerTesting(t, false)
-	path := filepath.Join(t.TempDir(), "missing", "out")
+	parent := filepath.Join(t.TempDir(), "missing")
+	path := filepath.Join(parent, "out")
+	_, missing := os.Lstat(parent)
+	require.True(t, os.IsNotExist(missing))
+	var pathErr *os.PathError
+	require.ErrorAs(t, missing, &pathErr)
 
 	savers := map[string]OutputFormatterSaver[testStruct]{
 		"json": NewJSONOutputFormatterSaver(JSONOutputFormatter[testStruct]{Data: data}),
@@ -191,7 +185,8 @@ func Test_Given_UnwritablePath_When_Save_Then_File_Error_Is_Reported_Once(t *tes
 			err := saver.WithFilePath(path).Save()
 
 			assert.Equal(t, utils.ErrCreateFileCode, meshkiterrors.GetCode(err))
-			assert.ErrorContains(t, err, "open "+path)
+			assert.ErrorContains(t, err, path)
+			assert.ErrorContains(t, err, pathErr.Err.Error())
 			assert.ErrorContains(t, err, wrapMessages[format])
 			assert.Equal(t, 1, strings.Count(err.Error(), "Failed to create the file at path"), err.Error())
 		})
@@ -311,6 +306,41 @@ func Test_Given_YAML_Unsafe_Runes_When_YAML_Display_Then_Values_Round_Trip(t *te
 	var got testStruct
 	assert.NoError(t, yaml.Unmarshal(buf.Bytes(), &got))
 	assert.Equal(t, input, got)
+}
+
+// Integers outside the signed and unsigned 64-bit ranges must keep their
+// digits in YAML output instead of being rounded through float64.
+func Test_Given_YAML_With_Integers_Beyond_64_Bits_When_Display_Then_Digits_Are_Preserved(t *testing.T) {
+	utils.SetupMeshkitLoggerTesting(t, false)
+
+	input := map[string]any{
+		"build":        json.Number("9007199254740993"),
+		"beyondInt64":  json.Number("-9223372036854775809"),
+		"beyondUint64": json.Number("18446744073709551617"),
+		"page":         json.Number("0"),
+		"metadata": map[string]any{
+			"name": "nel\u0085del\u007fc1\u0090nonchar\uffff<&>",
+		},
+	}
+
+	var buf bytes.Buffer
+	assert.NoError(t, NewYAMLOutputFormatter(input).WithOutput(&buf).Display())
+
+	output := buf.String()
+	assert.Contains(t, output, "build: 9007199254740993\n")
+	assert.Contains(t, output, "beyondInt64: -9223372036854775809\n")
+	assert.Contains(t, output, "beyondUint64: 18446744073709551617\n")
+	assert.Contains(t, output, "page: 0\n")
+	assert.Less(t, strings.Index(output, "beyondInt64:"), strings.Index(output, "beyondUint64:"))
+	assert.Less(t, strings.Index(output, "beyondUint64:"), strings.Index(output, "build:"))
+	assert.NotContains(t, output, "e+19")
+	assert.NotContains(t, output, "e+18")
+
+	var got map[string]any
+	assert.NoError(t, yaml.Unmarshal(buf.Bytes(), &got))
+	metadata, ok := got["metadata"].(map[string]any)
+	assert.True(t, ok)
+	assert.Equal(t, "nel\u0085del\u007fc1\u0090nonchar\uffff<&>", metadata["name"])
 }
 
 func Test_JSONOutputFormatter_VerboseLoggerDoesNotCorruptOutput(t *testing.T) {

@@ -156,7 +156,7 @@ const View = ({ setView, resource, k8sConfig, connectionMetadataState }: Dashboa
   const { data: connectionsData } = useGetConnectionsQuery(
     {
       page: 0,
-      pageSize: 100,
+      pageSize: 'all',
       search: '',
       order: '',
       status: '',

@@ -21,7 +21,7 @@ import {
 } from '@/assets/icons';
 import { NoSsr } from '@sistent/sistent';
 import { iconMedium } from '../../../../css/icons.styles';
-import { useMeshModelComponents } from '../../../../utils/hooks/useMeshModelComponents';
+import { useMeshModelComponents, WILDCARD_V } from '../../../../utils/hooks/useMeshModelComponents';
 import { getWebAdress } from '../../../../utils/webApis';
 import CodeEditor from '../CodeEditor';
 import LazyComponentForm from './LazyComponentForm';
@@ -42,6 +42,7 @@ export default function DesignConfigurator() {
   const { models, meshmodelComponents, getModelFromCategory, getComponentsFromModel, categories } =
     useMeshModelComponents();
 
+  const selectedModelGroup = meshmodelComponents?.[selectedModel]?.[0];
   const theme = useTheme();
 
   const {
@@ -237,13 +238,15 @@ export default function DesignConfigurator() {
             }}
           >
             <ScrollContainer>
-              {meshmodelComponents[selectedModel]?.[0]?.components?.map(
+              {selectedModelGroup?.components?.map(
                 function ShowRjsfComponentsLazily(trimmedComponent, idx) {
                   const hasInvalidSchema = !!trimmedComponent.metadata?.hasInvalidSchema;
                   return (
                     <LazyComponentForm
                       key={`${trimmedComponent.component.kind}-${idx}`}
                       component={trimmedComponent}
+                      versions={selectedModelGroup.versionsFor(trimmedComponent)}
+                      wildcard={selectedModelGroup.version === WILDCARD_V}
                       onSettingsChange={onSettingsChange(trimmedComponent, formReference)}
                       reference={formReference}
                       disabled={hasInvalidSchema}

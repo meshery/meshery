@@ -194,7 +194,10 @@ const (
 	ErrPublishedVisibilityCode            = "meshery-server-1534"
 	ErrNilPatternCode                     = "meshery-server-1535"
 	ErrConnectionKindConflictCode         = "meshery-server-1539"
+	ErrDesignChangedCode                  = "meshery-server-1551"
 )
+
+const ErrWorkspaceEnvironmentMappingIndexCode = "meshery-server-1543"
 
 var (
 	// ErrKubeconfigUnreadable is returned when discovery is given bytes that
@@ -542,15 +545,15 @@ func ErrDBOpen(err error) error {
 }
 
 func ErrDBRLock(err error) error {
-	return errors.New(ErrDBRLockCode, errors.Alert, []string{"Unable to obtain read lock from bitcask store"}, []string{err.Error()}, []string{}, []string{})
+	return errors.New(ErrDBRLockCode, errors.Alert, []string{"Unable to obtain read lock from the database"}, []string{err.Error()}, []string{}, []string{})
 }
 
 func ErrDBLock(err error) error {
-	return errors.New(ErrDBLockCode, errors.Alert, []string{"Unable to obtain write lock from bitcask store"}, []string{err.Error()}, []string{}, []string{})
+	return errors.New(ErrDBLockCode, errors.Alert, []string{"Unable to obtain write lock from the database"}, []string{err.Error()}, []string{}, []string{})
 }
 
 func ErrDBRead(err error) error {
-	return errors.New(ErrDBReadCode, errors.Alert, []string{"Unable to read data from bitcast store"}, []string{err.Error()}, []string{}, []string{})
+	return errors.New(ErrDBReadCode, errors.Alert, []string{"Unable to read data from the database"}, []string{err.Error()}, []string{}, []string{})
 }
 
 func ErrDBPut(err error) error {
@@ -648,8 +651,10 @@ func ErrShareFilter(err error) error {
 	return errors.New(ErrShareFilterCode, errors.Alert, []string{"Cannot make filter public"}, []string{err.Error()}, []string{"Email address provided might not be valid", "Verify that you have sufficient permission to share the filter. You should be the owner of the filter"}, []string{"Verify the spelling of the email address. Try using an alternate email address.", "Ensure that you are the owner of the filter you are sharing or have sharing permission assigned.", ""})
 }
 
+// ErrUnreachableRemoteProvider keeps the status and Retry-After err carries,
+// such as a failed token refresh's 429, so the handler can answer with them.
 func ErrUnreachableRemoteProvider(err error) error {
-	return errors.New(ErrUnreachableRemoteProviderCode, errors.Alert, []string{"Could not reach remote provider"}, []string{"", err.Error()}, []string{"Remote provider server may be down or not accepting requests."}, []string{"Make sure remote provider server is healthy and accepting requests."})
+	return httputil.PreserveProviderResponseMetadata(errors.New(ErrUnreachableRemoteProviderCode, errors.Alert, []string{"Could not reach remote provider"}, []string{"", err.Error()}, []string{"Remote provider server may be down or not accepting requests."}, []string{"Make sure remote provider server is healthy and accepting requests."}), err)
 }
 
 // ErrUnregisteredEnforcedProvider is the boot refusal for a PROVIDER that names
@@ -1159,6 +1164,17 @@ func ErrWorkspaceDesignMappingIndex(err error) error {
 	)
 }
 
+func ErrWorkspaceEnvironmentMappingIndex(err error) error {
+	return errors.New(
+		ErrWorkspaceEnvironmentMappingIndexCode,
+		errors.Alert,
+		[]string{"Meshery Server could not index workspace environment mappings"},
+		[]string{err.Error()},
+		[]string{"The database is read-only, locked by another process or not reachable"},
+		[]string{"Make sure Meshery Server can write to its database, then restart Meshery Server"},
+	)
+}
+
 func ErrAttachEventError(err error) error {
 	return errors.New(
 		ErrAttachEventErrorCode,
@@ -1193,8 +1209,21 @@ func ErrInvalidDesignVersion(version string, err error) error {
 		errors.Alert,
 		[]string{"Invalid design version"},
 		[]string{fmt.Sprintf("The design version %q is not a valid semantic version: %v", version, err)},
-		[]string{"The design file's version is not semver, so a next version cannot be computed from it", "Older tooling wrote arbitrary version strings into design files"},
-		[]string{"Set the design file's version to a semver string such as 0.0.1 and save again"},
+		[]string{"The design file's version is not semver, so a next version cannot be computed from it", "Older tooling wrote arbitrary version strings into design files", "The patch number is already the highest possible"},
+		[]string{"Set the design file's version to a semver string such as 0.0.1 and save again", "If the patch number is the highest possible, set a higher minor or major version"},
+	)
+}
+
+// ErrDesignChanged reports a save that expected the design as it was at an
+// earlier time. The stored design is left untouched.
+func ErrDesignChanged(id core.Uuid) error {
+	return errors.New(
+		ErrDesignChangedCode,
+		errors.Alert,
+		[]string{"The design has changed since you opened it, so your save was not applied"},
+		[]string{fmt.Sprintf("The stored design %s was saved or deleted after the copy this save started from", id)},
+		[]string{"The design was saved from another tab, by another client or by another person", "The design was deleted"},
+		[]string{"Copy your edit, reload the design, then make the change again and save"},
 	)
 }
 

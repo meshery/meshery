@@ -2,8 +2,11 @@ package policies
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"sort"
+	"strings"
+	"sync"
 	"testing"
 
 	"github.com/meshery/schemas/models/core"
@@ -941,5 +944,171 @@ func BenchmarkIdentifyBindingWildcard(b *testing.B) {
 				_ = identifyBindingRelationships(relDef, design)
 			}
 		})
+	}
+}
+
+func TestMatchBindingKindUsesRegexCache(t *testing.T) {
+	regexCacheMu.Lock()
+	regexCache = make(map[string]compiledRegexEntry, regexCacheMaxEntries)
+	regexCacheMu.Unlock()
+
+	t.Cleanup(func() {
+		regexCacheMu.Lock()
+		regexCache = make(map[string]compiledRegexEntry, regexCacheMaxEntries)
+		regexCacheMu.Unlock()
+	})
+
+	if !matchBindingKind("RoleBinding", "*") {
+		t.Fatal("expected wildcard pattern to match")
+	}
+	if !matchBindingKind("RoleBinding", "RoleBinding") {
+		t.Fatal("expected exact kind to match")
+	}
+	if !matchBindingKind("RoleBinding", "Role(Binding)?") {
+		t.Fatal("expected anchored regex pattern to match RoleBinding")
+	}
+	if matchBindingKind("ClusterRoleBinding", "Role(Binding)?") {
+		t.Fatal("expected anchored regex pattern not to substring-match ClusterRoleBinding")
+	}
+	if matchBindingKind("RoleBinding", "[invalid") {
+		t.Fatal("expected invalid regex pattern not to match")
+	}
+
+	regexCacheMu.Lock()
+	validEntry, hasValid := regexCache["^(Role(Binding)?)$"]
+	invalidEntry, hasInvalid := regexCache["^([invalid)$"]
+	_, hasWildcard := regexCache["^(*)$"]
+	_, hasExact := regexCache["^(RoleBinding)$"]
+	regexCacheMu.Unlock()
+
+	if !hasValid || validEntry.err != nil || validEntry.re == nil {
+		t.Fatalf("expected valid anchored regex to be cached, got has=%v entry=%+v", hasValid, validEntry)
+	}
+	if !hasInvalid || invalidEntry.err == nil || invalidEntry.re != nil {
+		t.Fatalf("expected invalid anchored regex error to be cached, got has=%v entry=%+v", hasInvalid, invalidEntry)
+	}
+	if hasWildcard || hasExact {
+		t.Fatalf("expected early-return patterns not to be cached, got hasWildcard=%v hasExact=%v", hasWildcard, hasExact)
+	}
+
+	firstRe := validEntry.re
+	if !matchBindingKind("RoleBinding", "Role(Binding)?") {
+		t.Fatal("expected repeated anchored regex pattern to match RoleBinding")
+	}
+
+	regexCacheMu.Lock()
+	reusedEntry, hasReused := regexCache["^(Role(Binding)?)$"]
+	regexCacheMu.Unlock()
+
+	if !hasReused || reusedEntry.re != firstRe {
+		t.Fatalf("expected second matchBindingKind call to reuse cached *regexp.Regexp pointer %p, got has=%v ptr=%p", firstRe, hasReused, reusedEntry.re)
+	}
+}
+
+func resetConcreteKindCache() {
+	concreteKindCache.Clear()
+	concreteKindCacheSize.Store(0)
+}
+
+func TestIsConcreteBindingKindCachedResultMatches(t *testing.T) {
+	resetConcreteKindCache()
+	t.Cleanup(resetConcreteKindCache)
+
+	for kind, want := range map[string]bool{"ConcreteCachedKind": true, ".*": false} {
+		if got := isConcreteBindingKind(kind); got != want {
+			t.Fatalf("isConcreteBindingKind(%q) = %v, want %v", kind, got, want)
+		}
+		if cached, ok := concreteKindCache.Load(kind); !ok || cached != want {
+			t.Fatalf("cache entry for %q = %v, %v, want %v, true", kind, cached, ok, want)
+		}
+		if got := isConcreteBindingKind(kind); got != want {
+			t.Fatalf("cached isConcreteBindingKind(%q) = %v, want %v", kind, got, want)
+		}
+	}
+}
+
+func TestIsConcreteBindingKindSkipsCachingLongKinds(t *testing.T) {
+	resetConcreteKindCache()
+	t.Cleanup(resetConcreteKindCache)
+
+	longKind := strings.Repeat("K", concreteKindCacheMaxKeyLen+1)
+	if !isConcreteBindingKind(longKind) {
+		t.Fatal("expected a long literal kind to be concrete")
+	}
+	if _, ok := concreteKindCache.Load(longKind); ok {
+		t.Fatal("kind longer than the limit was cached")
+	}
+}
+
+func TestIdentifyBindingRelationshipsKeepsInputSelectors(t *testing.T) {
+	design, relDef := buildBindingBenchFixture(10)
+	before, err := json.Marshal(relDef)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	identified := identifyBindingRelationships(relDef, design)
+	if len(identified) == 0 {
+		t.Fatal("expected identified relationships")
+	}
+
+	after, err := json.Marshal(relDef)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(before) != string(after) {
+		t.Fatalf("input definition changed:\nbefore %s\nafter  %s", before, after)
+	}
+}
+
+func TestIsConcreteBindingKindCacheCapUnderConcurrency(t *testing.T) {
+	resetConcreteKindCache()
+	t.Cleanup(resetConcreteKindCache)
+
+	const (
+		goroutines = 64
+		rounds     = 10
+	)
+	for round := 0; round < rounds; round++ {
+		resetConcreteKindCache()
+		for i := 0; i < concreteKindCacheMaxEntries-1; i++ {
+			if !isConcreteBindingKind(fmt.Sprintf("PrefillKind%d", i)) {
+				t.Fatalf("expected PrefillKind%d to be concrete", i)
+			}
+		}
+
+		start := make(chan struct{})
+		results := make([]bool, goroutines)
+		var wg sync.WaitGroup
+		wg.Add(goroutines)
+		for i := 0; i < goroutines; i++ {
+			i := i
+			go func() {
+				defer wg.Done()
+				kind := fmt.Sprintf("RaceKind%d_%d", round, i)
+				<-start
+				results[i] = isConcreteBindingKind(kind)
+			}()
+		}
+		close(start)
+		wg.Wait()
+
+		for i, got := range results {
+			if !got {
+				t.Fatalf("round %d goroutine %d: expected RaceKind%d_%d to be concrete", round, i, round, i)
+			}
+		}
+
+		var count int
+		concreteKindCache.Range(func(_, _ any) bool {
+			count++
+			return true
+		})
+		if count != concreteKindCacheMaxEntries {
+			t.Fatalf("round %d: cache holds %d entries, want %d", round, count, concreteKindCacheMaxEntries)
+		}
+		if size := int(concreteKindCacheSize.Load()); size != count {
+			t.Fatalf("round %d: concreteKindCacheSize = %d, want %d", round, size, count)
+		}
 	}
 }

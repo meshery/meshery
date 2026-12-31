@@ -408,3 +408,25 @@ func (p *recordingImportProvider) PersistEvent(event events.Event, _ string) (mo
 	}
 	return models.PersistedEvent{}, nil
 }
+
+func TestLowerFileExtension(t *testing.T) {
+	tests := map[string]string{
+		"App.YAML":         "App.yaml",
+		"app.yml":          "app.yml",
+		"Chart.TGZ":        "Chart.tgz",
+		"Chart.TAR.GZ":     "Chart.tar.gz",
+		"Chart.Tar.Gz":     "Chart.tar.gz",
+		"My.Design.JSON":   "My.Design.json",
+		"backup.TAR":       "backup.tar",
+		"notes.GZ":         "notes.gz",
+		"README":           "README",
+		"":                 "",
+		"Archive.ZIP":      "Archive.zip",
+		"https://x/A.YAML": "https://x/A.yaml",
+	}
+	for in, want := range tests {
+		if got := lowerFileExtension(in); got != want {
+			t.Errorf("lowerFileExtension(%q) = %q, want %q", in, got, want)
+		}
+	}
+}

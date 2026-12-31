@@ -28,9 +28,21 @@ test('the HTML validation reference documents each request and result entry', as
     assert.deepEqual(rows, fields);
 });
 
+function findValidationOperation(markdown) {
+    const normalized = markdown.replaceAll('\r\n', '\n');
+    return normalized.split(/^### /m).find(section => section.startsWith('POST /api/registry/validate\n'));
+}
+
+test('the Markdown validation operation accepts LF and CRLF and stops at the next heading', () => {
+    for (const newline of ['\n', '\r\n']) {
+        const markdown = ['### POST /api/registry/validate', 'body', '### GET /other'].join(newline);
+        assert.equal(findValidationOperation(markdown), 'POST /api/registry/validate\nbody\n');
+    }
+});
+
 test('the Markdown validation reference includes the same keyed fields', () => {
     const markdown = readFileSync(join(endpoints, 'index.md'), 'utf8');
-    const operation = markdown.split(/^### /m).find(section => section.startsWith('POST /api/registry/validate\n'));
+    const operation = findValidationOperation(markdown);
     assert.ok(operation, 'missing POST /api/registry/validate in the Markdown reference');
     for (const [name, type, required] of fields) {
         assert.ok(operation.includes('| `' + name + '` | ' + type + ' | ' + required + ' |'), name);
