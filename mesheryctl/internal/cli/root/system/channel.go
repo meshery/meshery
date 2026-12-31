@@ -16,7 +16,6 @@ package system
 
 import (
 	"fmt"
-	"sort"
 	"strings"
 
 	"github.com/meshery/meshery/mesheryctl/internal/cli/root/config"
@@ -46,7 +45,10 @@ func IsBetaOrStable(str string) bool {
 // before any PreRunE health checks or confirmation prompts are executed.
 func validateChannelArgs(subcommand string) func(cmd *cobra.Command, args []string) error {
 	return func(_ *cobra.Command, args []string) error {
-		if len(args) != 1 {
+		if len(args) == 0 {
+			return utils.ErrInvalidArgument(errors.New(utils.SystemChannelSubError("A release channel is required.\n", subcommand)))
+		}
+		if len(args) > 1 {
 			return utils.ErrInvalidArgument(errors.New(utils.SystemChannelSubError("Only one release channel can be specified as an argument.\n", subcommand)))
 		}
 
@@ -91,38 +93,7 @@ mesheryctl system channel view --all
 		return nil
 	},
 	RunE: func(cmd *cobra.Command, args []string) error {
-		mctlCfg, err = config.GetMesheryCtl(viper.GetViper())
-		if err != nil {
-			return err
-		}
-
-		focusedContext := focusedSystemContext(cmd, mctlCfg.CurrentContext)
-
-		if showForAllContext {
-			keys := make([]string, 0, len(mctlCfg.Contexts))
-			for contextName := range mctlCfg.Contexts {
-				keys = append(keys, contextName)
-			}
-			sort.Strings(keys)
-
-			for _, contextName := range keys {
-				utils.Log.Infof("%s\n", PrintChannelAndVersionToStdout(mctlCfg.Contexts[contextName], contextName))
-			}
-			utils.Log.Infof("Current Context: %v", focusedContext)
-			return nil
-		}
-
-		err = mctlCfg.SetCurrentContext(focusedContext)
-		if err != nil {
-			return ErrSetCurrentContext(err)
-		}
-
-		currCtx, err := mctlCfg.GetCurrentContext()
-		if err != nil {
-			return ErrGetCurrentContext(err)
-		}
-		utils.Log.Infof("%s\n", PrintChannelAndVersionToStdout(*currCtx, focusedContext))
-		return nil
+		return viewContextDetails(cmd, showForAllContext, PrintChannelAndVersionToStdout)
 	},
 }
 
@@ -183,9 +154,10 @@ mesheryctl system channel set [stable|stable-version|edge|edge-version]
 			return ErrValidateVersion(err)
 		}
 
-		mctlCfg.Contexts[focusedContext] = ContextContent
-		viper.Set("contexts", mctlCfg.Contexts)
-		err = viper.WriteConfig()
+		err = config.WriteConfigWithContextRollback(mctlCfg, func() {
+			mctlCfg.Contexts[focusedContext] = ContextContent
+			viper.Set("contexts", mctlCfg.Contexts)
+		})
 		if err != nil {
 			return ErrWriteConfig(err)
 		}

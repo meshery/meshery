@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"context"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -112,11 +113,35 @@ func KubernetesResourceToComponentDef(resource model.KubernetesResource, stripSc
 		metadata["namespace"] = resource.KubernetesResourceMeta.Namespace
 	}
 
-	componentDef.Configuration = map[string]interface{}{
+	configuration := map[string]interface{}{
 		"metadata": metadata,
 		"spec":     spec,
 		"data":     JsonParse(&resource.Data, true, map[string]interface{}{}),
 	}
+	if resource.APIVersion == "v1" && resource.Kind == "ConfigMap" && resource.BinaryData != "" {
+		binaryData, _ := JsonParse(&resource.BinaryData, false, nil).(map[string]interface{})
+		for _, value := range binaryData {
+			if _, ok := value.(string); !ok {
+				binaryData = nil
+				break
+			}
+		}
+		if len(binaryData) > 0 {
+			configuration["binaryData"] = binaryData
+		}
+	}
+	// Kubernetes defaults a Secret without a type to Opaque.
+	if resource.APIVersion == "v1" && resource.Kind == "Secret" && resource.Type != "" {
+		configuration["type"] = resource.Type
+	}
+	// MeshSync stores immutable as the bare JSON token true, false or null, never quoted
+	// or padded with whitespace, in every release that stores it. Match true and false
+	// exactly and leave out null and anything unexpected.
+	if resource.APIVersion == "v1" && (resource.Kind == "Secret" || resource.Kind == "ConfigMap") &&
+		(resource.Immutable == "true" || resource.Immutable == "false") {
+		configuration["immutable"] = resource.Immutable == "true"
+	}
+	componentDef.Configuration = configuration
 
 	if componentDef.Metadata.AdditionalProperties == nil {
 		componentDef.Metadata.AdditionalProperties = make(map[string]interface{})
@@ -135,6 +160,37 @@ func KubernetesResourceToComponentDef(resource model.KubernetesResource, stripSc
 	return &componentDef, nil
 }
 
+const (
+	serviceAccountTokenSecretType = "kubernetes.io/service-account-token"
+	serviceAccountNameAnnotation  = "kubernetes.io/service-account.name"
+	serviceAccountUIDAnnotation   = "kubernetes.io/service-account.uid"
+)
+
+// makeServiceAccountTokenPortable removes what the source cluster generated from the
+// configuration of a service account token Secret, so that the cluster it is deployed
+// to issues its own token. The Kubernetes token controller deletes the Secret when the
+// UID annotation does not match the ServiceAccount, keeps any token already in data,
+// and cannot fill in an immutable Secret.
+func makeServiceAccountTokenPortable(configuration map[string]interface{}) {
+	delete(configuration, "immutable")
+
+	metadata, _ := configuration["metadata"].(map[string]interface{})
+	annotations, _ := metadata["annotations"].(map[string]string)
+	if annotations[serviceAccountNameAnnotation] == "" {
+		// Annotations are only loaded on request, and Kubernetes rejects this type
+		// without the name. Leave the type out, so the Secret is created as Opaque.
+		delete(configuration, "type")
+		return
+	}
+
+	delete(annotations, serviceAccountUIDAnnotation)
+	if data, ok := configuration["data"].(map[string]interface{}); ok {
+		for _, key := range []string{"token", "ca.crt", "namespace"} {
+			delete(data, key)
+		}
+	}
+}
+
 // ConvertToPatternFile converts a list of Kubernetes resources to a PatternFile.
 func ConvertToPatternFile(resources []model.KubernetesResource, stripSchema bool) pattern.PatternFile {
 	components := []*component.ComponentDefinition{}
@@ -143,6 +199,9 @@ func ConvertToPatternFile(resources []model.KubernetesResource, stripSchema bool
 		componentDef, err := KubernetesResourceToComponentDef(resource, stripSchema, true)
 		if err != nil || componentDef == nil {
 			continue // skip this resource if there's an error
+		}
+		if resource.APIVersion == "v1" && resource.Kind == "Secret" && resource.Type == serviceAccountTokenSecretType {
+			makeServiceAccountTokenPortable(componentDef.Configuration)
 		}
 
 		components = append(components, componentDef)
@@ -234,6 +293,10 @@ func selectDistinctKeyValues(db *gorm.DB, kind string) *gorm.DB {
 }
 
 func (h *Handler) GetMeshSyncResources(rw http.ResponseWriter, r *http.Request, _ *models.Preference, _ *models.User, provider models.Provider) {
+	if !h.requireProvider(rw, provider) {
+		return
+	}
+
 	rw.Header().Set("Content-Type", "application/json")
 	enc := json.NewEncoder(rw)
 	page, offset, limit, search, order, _, _ := getPaginationParams(r)
@@ -263,7 +326,9 @@ func (h *Handler) GetMeshSyncResources(rw http.ResponseWriter, r *http.Request, 
 		err := json.Unmarshal([]byte(clusterIds), &filter.ClusterIds)
 		if err != nil {
 			// Client-side payload parse — 400.
-			h.log.Error(ErrRequestBody(err))
+			if h != nil && h.log != nil {
+				h.log.Error(ErrRequestBody(err))
+			}
 			writeMeshkitError(rw, ErrRequestBody(err), http.StatusBadRequest)
 			return
 		}
@@ -271,7 +336,16 @@ func (h *Handler) GetMeshSyncResources(rw http.ResponseWriter, r *http.Request, 
 		filter.ClusterIds = []string{}
 	}
 
-	query := provider.GetGenericPersister().Model(&model.KubernetesResource{}).
+	persister := provider.GetGenericPersister()
+	if persister == nil {
+		if h != nil && h.log != nil {
+			h.log.Error(ErrNilProvider())
+		}
+		writeMeshkitError(rw, ErrNilProvider(), http.StatusInternalServerError)
+		return
+	}
+
+	query := persister.Model(&model.KubernetesResource{}).
 		Joins("JOIN kubernetes_resource_object_meta ON kubernetes_resource_object_meta.id = kubernetes_resources.id").
 		Preload("KubernetesResourceMeta").
 		Where("kubernetes_resources.cluster_id IN (?)", filter.ClusterIds)
@@ -312,14 +386,23 @@ func (h *Handler) GetMeshSyncResources(rw http.ResponseWriter, r *http.Request, 
 		query = query.Offset(offset)
 	}
 
-	order = models.SanitizeOrderInput(order, []string{"creation_timestamp", "name", "kind", "model", "api_version", "namespace"})
+	order = models.SanitizeOrderInput(order, []string{"creation_timestamp", "name", "kind", "model", "api_version", "namespace", "cluster_id", "pattern_resource", "type"})
+	// The joined metadata table has a cluster_id too, so name the resource's.
+	switch order {
+	case "cluster_id asc":
+		order = "kubernetes_resources.cluster_id asc"
+	case "cluster_id desc":
+		order = "kubernetes_resources.cluster_id desc"
+	}
 	if order != "" {
 		query = query.Order(order)
 	}
 
 	err := query.Find(&resources).Error
 	if err != nil {
-		h.log.Error(ErrFetchMeshSyncResources(err))
+		if h != nil && h.log != nil {
+			h.log.Error(ErrFetchMeshSyncResources(err))
+		}
 		writeMeshkitError(rw, ErrFetchMeshSyncResources(err), http.StatusInternalServerError)
 		return
 	}
@@ -345,14 +428,15 @@ func (h *Handler) GetMeshSyncResources(rw http.ResponseWriter, r *http.Request, 
 		}
 
 		resources = []model.KubernetesResource{} // clear resources to save memory
-		// evalResponse, error := h.Rego.RegoPolicyHandler(rawDesign, RelationshipPolicyPackageName)
-		evalResponse, error := h.EvaluateDesign(pattern.EvaluationRequest{
+		evalResponse, error := h.EvaluateDesign(context.Background(), pattern.EvaluationRequest{
 			Design: rawDesign,
 		}, 1)
 
 		if error != nil {
 			design = rawDesign
-			h.log.Error(fmt.Errorf("error evaluating design: %v", error))
+			if h != nil && h.log != nil {
+				h.log.Error(fmt.Errorf("error evaluating design: %v", error))
+			}
 		} else {
 			design = evalResponse.Design // use the evaluated design
 		}
@@ -378,10 +462,14 @@ func (h *Handler) GetMeshSyncResources(rw http.ResponseWriter, r *http.Request, 
 		if roundtripped, rtErr := patternutils.PatternV1beta3ToV1beta1(bridged); rtErr == nil && roundtripped != nil {
 			design = *roundtripped
 		} else if rtErr != nil {
-			h.log.Warn(fmt.Errorf("meshsync: v1beta3→v1beta1 dehydrate round-trip failed: %w; response will not be dehydrated", rtErr))
+			if h != nil && h.log != nil {
+				h.log.Warn(fmt.Errorf("meshsync: v1beta3→v1beta1 dehydrate round-trip failed: %w; response will not be dehydrated", rtErr))
+			}
 		}
 	} else if bridgeErr != nil {
-		h.log.Warn(fmt.Errorf("meshsync: v1beta1→v1beta3 dehydrate bridge failed: %w; response will not be dehydrated", bridgeErr))
+		if h != nil && h.log != nil {
+			h.log.Warn(fmt.Errorf("meshsync: v1beta1→v1beta3 dehydrate bridge failed: %w; response will not be dehydrated", bridgeErr))
+		}
 	}
 
 	response := &models.MeshSyncResourcesAPIResponse{
@@ -396,9 +484,13 @@ func (h *Handler) GetMeshSyncResources(rw http.ResponseWriter, r *http.Request, 
 
 	if err := enc.Encode(response); err != nil {
 		if isClientDisconnect(err) {
-			h.log.Debug(ErrEncodeResponse(err))
+			if h != nil && h.log != nil {
+				h.log.Debug(ErrEncodeResponse(err))
+			}
 		} else {
-			h.log.Error(ErrEncodeResponse(err))
+			if h != nil && h.log != nil {
+				h.log.Error(ErrEncodeResponse(err))
+			}
 		}
 	}
 }
@@ -436,20 +528,35 @@ func isValidMeshSyncResourceID(id string) bool {
 // GetMeshSyncResourceByID retrieves a single Kubernetes resource from MeshSync by its ID.
 // It returns HTTP 400 if the resource ID is invalid, or HTTP 404 if the resource does not exist.
 func (h *Handler) GetMeshSyncResourceByID(rw http.ResponseWriter, r *http.Request, _ *models.Preference, _ *models.User, provider models.Provider) {
+	if !h.requireProvider(rw, provider) {
+		return
+	}
+
 	rw.Header().Set("Content-Type", "application/json")
 	enc := json.NewEncoder(rw)
 
 	resourceID := mux.Vars(r)["id"]
 	if !isValidMeshSyncResourceID(resourceID) {
 		err := fmt.Errorf("invalid resource id: %s", resourceID)
-		h.log.Error(models.ErrInvalidUUID(err))
+		if h != nil && h.log != nil {
+			h.log.Error(models.ErrInvalidUUID(err))
+		}
 		writeMeshkitError(rw, models.ErrInvalidUUID(err), http.StatusBadRequest)
+		return
+	}
+
+	persister := provider.GetGenericPersister()
+	if persister == nil {
+		if h != nil && h.log != nil {
+			h.log.Error(ErrNilProvider())
+		}
+		writeMeshkitError(rw, ErrNilProvider(), http.StatusInternalServerError)
 		return
 	}
 
 	var resource model.KubernetesResource
 
-	query := provider.GetGenericPersister().Model(&model.KubernetesResource{}).
+	query := persister.Model(&model.KubernetesResource{}).
 		// Joins("JOIN kubernetes_resource_object_meta ON kubernetes_resource_object_meta.id = kubernetes_resources.id").
 		Preload("KubernetesResourceMeta").
 		Preload("Spec").
@@ -463,11 +570,15 @@ func (h *Handler) GetMeshSyncResourceByID(rw http.ResponseWriter, r *http.Reques
 	if err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			notFoundErr := models.ErrResultNotFound(err)
-			h.log.Error(notFoundErr)
+			if h != nil && h.log != nil {
+				h.log.Error(notFoundErr)
+			}
 			writeMeshkitError(rw, notFoundErr, http.StatusNotFound)
 			return
 		}
-		h.log.Error(ErrFetchMeshSyncResources(err))
+		if h != nil && h.log != nil {
+			h.log.Error(ErrFetchMeshSyncResources(err))
+		}
 		writeMeshkitError(rw, ErrFetchMeshSyncResources(err), http.StatusInternalServerError)
 		return
 	}
@@ -475,32 +586,55 @@ func (h *Handler) GetMeshSyncResourceByID(rw http.ResponseWriter, r *http.Reques
 	componentDef, err := KubernetesResourceToComponentDef(resource, true, false)
 
 	if err != nil {
-		h.log.Error(ErrFetchMeshSyncResources(err))
+		if h != nil && h.log != nil {
+			h.log.Error(ErrFetchMeshSyncResources(err))
+		}
 		writeMeshkitError(rw, ErrFetchMeshSyncResources(err), http.StatusInternalServerError)
 		return
 	}
 
 	if err := enc.Encode(componentDef); err != nil {
 		if isClientDisconnect(err) {
-			h.log.Debug(ErrEncodeResponse(err))
+			if h != nil && h.log != nil {
+				h.log.Debug(ErrEncodeResponse(err))
+			}
 		} else {
-			h.log.Error(ErrEncodeResponse(err))
+			if h != nil && h.log != nil {
+				h.log.Error(ErrEncodeResponse(err))
+			}
 		}
 	}
 }
 
 func (h *Handler) GetMeshSyncResourcesSummary(rw http.ResponseWriter, r *http.Request, _ *models.Preference, _ *models.User, provider models.Provider) {
+	if !h.requireProvider(rw, provider) {
+		return
+	}
+
 	rw.Header().Set("Content-Type", "application/json")
 	enc := json.NewEncoder(rw)
 
 	clusterIds := r.URL.Query()["clusterId"]
 	namespaceScope := r.URL.Query()["namespace"]
 	patternIds := r.URL.Query()["patternId"]
-	h.log.Info("Fetching meshsync resources summary", "clusterIds", clusterIds)
+	if h != nil && h.log != nil {
+		h.log.Info("Fetching meshsync resources summary", "clusterIds", clusterIds)
+	}
 
 	if len(clusterIds) == 0 {
-		h.log.Error(ErrQueryGet("clusterIds"))
+		if h != nil && h.log != nil {
+			h.log.Error(ErrQueryGet("clusterIds"))
+		}
 		writeMeshkitError(rw, ErrQueryGet("clusterIds"), http.StatusBadRequest)
+		return
+	}
+
+	persister := provider.GetGenericPersister()
+	if persister == nil {
+		if h != nil && h.log != nil {
+			h.log.Error(ErrNilProvider())
+		}
+		writeMeshkitError(rw, ErrNilProvider(), http.StatusInternalServerError)
 		return
 	}
 
@@ -508,7 +642,7 @@ func (h *Handler) GetMeshSyncResourcesSummary(rw http.ResponseWriter, r *http.Re
 	var namespaces []string
 
 	// TODO: simplify into one query if possible
-	kindsQuery := provider.GetGenericPersister().
+	kindsQuery := persister.
 		Model(&model.KubernetesResource{}).
 		Joins("JOIN kubernetes_resource_object_meta ON kubernetes_resources.id = kubernetes_resource_object_meta.id").
 		Select("kind, model, count(*) as count").
@@ -522,23 +656,33 @@ func (h *Handler) GetMeshSyncResourcesSummary(rw http.ResponseWriter, r *http.Re
 	err1 := kindsQuery.Scan(&kindCounts).Error
 
 	if err1 != nil {
-		h.log.Error(ErrFetchMeshSyncResources(err1))
+		if h != nil && h.log != nil {
+			h.log.Error(ErrFetchMeshSyncResources(err1))
+		}
 	}
 
-	err2 := provider.GetGenericPersister().
+	// Cluster-scoped resources have no namespace, so skip the blank one. The
+	// namespace filter is deliberately not applied: the list is what a caller
+	// picks that filter from.
+	namespacesQuery := persister.
 		Model(&model.KubernetesResource{}).
 		Joins("JOIN kubernetes_resource_object_meta ON kubernetes_resources.id = kubernetes_resource_object_meta.id").
 		Select("distinct namespace").
 		Where("kubernetes_resources.cluster_id IN (?)", clusterIds).
-		Scan(&namespaces).Error
+		Where("kubernetes_resource_object_meta.namespace <> ''")
+	namespacesQuery = filterByPatternIds(namespacesQuery, patternIds)
+
+	err2 := namespacesQuery.Scan(&namespaces).Error
 
 	if err2 != nil {
-		h.log.Error(ErrFetchMeshSyncResources(err2))
+		if h != nil && h.log != nil {
+			h.log.Error(ErrFetchMeshSyncResources(err2))
+		}
 	}
 
 	var labels []model.KubernetesKeyValue
 
-	labelsQuery := selectDistinctKeyValues(provider.GetGenericPersister().Model(&model.KubernetesResource{}), "label")
+	labelsQuery := selectDistinctKeyValues(persister.Model(&model.KubernetesResource{}), "label")
 	labelsQuery = filterByClusters(labelsQuery, clusterIds)
 	labelsQuery = filterByNamespaces(labelsQuery, namespaceScope)
 	labelsQuery = filterByPatternIds(labelsQuery, patternIds)
@@ -546,7 +690,9 @@ func (h *Handler) GetMeshSyncResourcesSummary(rw http.ResponseWriter, r *http.Re
 	err := labelsQuery.Scan(&labels).Error
 
 	if err != nil {
-		h.log.Error(ErrFetchMeshSyncResources(err))
+		if h != nil && h.log != nil {
+			h.log.Error(ErrFetchMeshSyncResources(err))
+		}
 	}
 
 	// only return error if both queries failed
@@ -564,9 +710,13 @@ func (h *Handler) GetMeshSyncResourcesSummary(rw http.ResponseWriter, r *http.Re
 
 	if err := enc.Encode(response); err != nil {
 		if isClientDisconnect(err) {
-			h.log.Debug(ErrEncodeResponse(err))
+			if h != nil && h.log != nil {
+				h.log.Debug(ErrEncodeResponse(err))
+			}
 		} else {
-			h.log.Error(ErrEncodeResponse(err))
+			if h != nil && h.log != nil {
+				h.log.Error(ErrEncodeResponse(err))
+			}
 		}
 	}
 }
@@ -574,25 +724,45 @@ func (h *Handler) GetMeshSyncResourcesSummary(rw http.ResponseWriter, r *http.Re
 // DeleteMeshSyncResource removes a single Kubernetes resource from MeshSync by its ID.
 // It returns HTTP 400 if the resource ID is invalid, or HTTP 404 if no resource was found to delete.
 func (h *Handler) DeleteMeshSyncResource(rw http.ResponseWriter, r *http.Request, _ *models.Preference, _ *models.User, provider models.Provider) {
+	if !h.requireProvider(rw, provider) {
+		return
+	}
+
 	resourceID := mux.Vars(r)["id"]
 	if !isValidMeshSyncResourceID(resourceID) {
 		err := fmt.Errorf("invalid resource id: %s", resourceID)
-		h.log.Error(models.ErrInvalidUUID(err))
+		if h != nil && h.log != nil {
+			h.log.Error(models.ErrInvalidUUID(err))
+		}
 		writeMeshkitError(rw, models.ErrInvalidUUID(err), http.StatusBadRequest)
 		return
 	}
 
-	db := provider.GetGenericPersister()
-	tx := db.Model(&model.KubernetesResource{}).Delete(&model.KubernetesResource{ID: resourceID})
-	if tx.Error != nil {
-		deleteErr := ErrFailToDelete(tx.Error, "meshsync resource")
-		h.log.Error(deleteErr)
+	persister := provider.GetGenericPersister()
+	if persister == nil {
+		if h != nil && h.log != nil {
+			h.log.Error(ErrNilProvider())
+		}
+		writeMeshkitError(rw, ErrNilProvider(), http.StatusInternalServerError)
+		return
+	}
+
+	// Delete the resource together with the rows that share its id (object
+	// meta, spec, status, labels and annotations), so none are orphaned.
+	deleted, err := models.DeleteMeshSyncResourceByID(persister, resourceID)
+	if err != nil {
+		deleteErr := ErrFailToDelete(err, "meshsync resource")
+		if h != nil && h.log != nil {
+			h.log.Error(deleteErr)
+		}
 		writeMeshkitError(rw, deleteErr, http.StatusInternalServerError)
 		return
 	}
-	if tx.RowsAffected == 0 {
+	if !deleted {
 		notFoundErr := models.ErrResultNotFound(gorm.ErrRecordNotFound)
-		h.log.Error(notFoundErr)
+		if h != nil && h.log != nil {
+			h.log.Error(notFoundErr)
+		}
 		writeMeshkitError(rw, notFoundErr, http.StatusNotFound)
 		return
 	}
@@ -603,9 +773,13 @@ func (h *Handler) DeleteMeshSyncResource(rw http.ResponseWriter, r *http.Request
 		Deleted bool `json:"deleted"`
 	}{Deleted: true}); err != nil {
 		if isClientDisconnect(err) {
-			h.log.Debug(ErrEncodeResponse(err))
+			if h != nil && h.log != nil {
+				h.log.Debug(ErrEncodeResponse(err))
+			}
 		} else {
-			h.log.Error(ErrEncodeResponse(err))
+			if h != nil && h.log != nil {
+				h.log.Error(ErrEncodeResponse(err))
+			}
 		}
 	}
 }

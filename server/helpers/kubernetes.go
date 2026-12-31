@@ -7,6 +7,7 @@ import (
 
 	"github.com/meshery/meshery/server/models"
 	"github.com/meshery/meshkit/logger"
+	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/rest"
@@ -42,6 +43,13 @@ func getK8SClientSet(kubeconfig []byte, contextName string) (*kubernetes.Clients
 	return clientset, nil
 }
 
+// kubeProxyVersionOf returns the kube-proxy version the node reports, which is
+// not the kubelet version. Newer kubelets may leave it empty, and then it stays
+// empty here.
+func kubeProxyVersionOf(info corev1.NodeSystemInfo) string {
+	return info.KubeProxyVersion //nolint:staticcheck // deprecated upstream, but it is the node's own kube-proxy version
+}
+
 // FetchKubernetesNodes - function used to fetch nodes metadata
 func FetchKubernetesNodes(kubeconfig []byte, contextName string, log logger.Handler) ([]*models.K8SNode, error) {
 	clientset, err := getK8SClientSet(kubeconfig, contextName)
@@ -75,7 +83,9 @@ func FetchKubernetesNodes(kubeconfig []byte, contextName string, log logger.Hand
 		log.Debug("Allocatable CPU: ", n.Status.Allocatable.Cpu())
 		node.AllocatableCPU = n.Status.Allocatable.Cpu().String()
 		log.Debug("Allocatable CPU: ", n.Status.Allocatable.Memory())
-		node.AllocatableMemory = n.Status.Allocatable.Memory().String()
+		if allocatableMemory, ok := n.Status.Allocatable[corev1.ResourceMemory]; ok {
+			node.AllocatableMemory = allocatableMemory.String()
+		}
 		log.Debug("Capacity CPU: ", n.Status.Capacity.Cpu())
 		node.CapacityCPU = n.Status.Capacity.Cpu().String()
 		log.Debug("Capacity CPU: ", n.Status.Capacity.Memory())
@@ -88,8 +98,9 @@ func FetchKubernetesNodes(kubeconfig []byte, contextName string, log logger.Hand
 		node.OperatingSystem = nodeInfo.OperatingSystem
 		log.Debug("Kubelet version: ", nodeInfo.KubeletVersion)
 		node.KubeletVersion = nodeInfo.KubeletVersion
-		log.Debug("Kubeproxy version: ", nodeInfo.KubeletVersion)
-		node.KubeProxyVersion = nodeInfo.KubeletVersion
+		kubeProxyVersion := kubeProxyVersionOf(nodeInfo)
+		log.Debug("Kubeproxy version: ", kubeProxyVersion)
+		node.KubeProxyVersion = kubeProxyVersion
 		log.Debug("Container runtime version: ", nodeInfo.ContainerRuntimeVersion)
 		node.ContainerRuntimeVersion = nodeInfo.ContainerRuntimeVersion
 		log.Debug("Architecture: ", nodeInfo.Architecture)

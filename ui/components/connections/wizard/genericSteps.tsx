@@ -1,4 +1,4 @@
-import { useEffect } from 'react';
+import { useEffect, useRef } from 'react';
 import Link from 'next/link';
 import { v4 as uuidv4 } from 'uuid';
 import {
@@ -32,6 +32,18 @@ import type { WizardContext, WizardStep } from './types';
 
 const existingCredentialsFor = (ctx: WizardContext) =>
   filterCredentialsForKind(ctx.services.credentials, ctx.data.kindConfig?.kind);
+
+// The credential the connection will use, or undefined when the user is
+// creating a new one. Switching to "new" keeps selectedCredentialId, so the
+// mode decides, not the id.
+const selectedCredentialFor = (ctx: WizardContext) => {
+  if (ctx.data.credentialMode !== 'existing') {
+    return undefined;
+  }
+  return existingCredentialsFor(ctx).find(
+    (credential) => credential.id === ctx.data.selectedCredentialId,
+  );
+};
 
 // ---------------------------------------------------------------------------
 // 1. Choose connection
@@ -123,11 +135,14 @@ const CredentialStepBody = ({ ctx }: { ctx: WizardContext }) => {
   // step mounts and only while the field is still untouched, so the default
   // tracks a freshly configured connection name without clobbering a name the
   // user has typed.
+  const hasSeededCredentialNameRef = useRef(false);
   useEffect(() => {
+    if (hasSeededCredentialNameRef.current) return;
+    hasSeededCredentialNameRef.current = true;
     if (!ctx.data.credentialName) {
       ctx.patch({ credentialName: connectionName });
     }
-  }, []);
+  }, [ctx, connectionName]);
 
   return (
     <CredentialAssociationStep
@@ -184,9 +199,7 @@ const RegisterStepBody = ({ ctx }: { ctx: WizardContext }) => {
     kindConfig?.kind || 'connection',
     ctx.data.connectionFormData,
   );
-  const selectedCredential = existingCredentialsFor(ctx).find(
-    (credential) => credential.id === ctx.data.selectedCredentialId,
-  );
+  const selectedCredential = selectedCredentialFor(ctx);
   const credentialName =
     selectedCredential?.name || ctx.data.credentialName.trim() || connectionName;
 
@@ -215,9 +228,7 @@ const buildGenericPayload = (ctx: WizardContext) => {
   // than deriving type/subType from a model's category/subCategory.
   const connectionType = kindConfig?.type;
   const connectionSubType = kindConfig?.subType;
-  const selectedCredential = existingCredentialsFor(ctx).find(
-    (credential) => credential.id === ctx.data.selectedCredentialId,
-  );
+  const selectedCredential = selectedCredentialFor(ctx);
   const connectionName = resolveConnectionName(
     kindConfig?.kind || 'connection',
     ctx.data.connectionFormData,

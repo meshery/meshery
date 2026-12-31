@@ -2,6 +2,7 @@ package models
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strconv"
 	"strings"
@@ -10,6 +11,7 @@ import (
 
 	"github.com/gofrs/uuid"
 	"github.com/meshery/meshkit/database"
+	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
 
@@ -151,16 +153,27 @@ func (mfp *MesheryFilterPersister) GetMesheryCatalogFilters(page, pageSize, sear
 	return marshalledResponse, nil
 }
 
-// CloneMesheryFilter clones meshery filter to private
+// CloneMesheryFilter saves a private copy of a filter under a new ID. The copy
+// keeps the source's file, resource and location, but gets its own creation
+// time and no catalog data.
 func (mfp *MesheryFilterPersister) CloneMesheryFilter(filterID string, cloneFilterRequest *MesheryCloneFilterRequestBody) ([]byte, error) {
+	if cloneFilterRequest == nil {
+		return nil, fmt.Errorf("clone request body is required")
+	}
 	var mesheryFilter MesheryFilter
 	filterUUID, err := uuid.FromString(filterID)
 	if err != nil {
 		return nil, ErrInvalidUUID(err)
 	}
 	err = mfp.DB.First(&mesheryFilter, filterUUID).Error
-	if err != nil || *mesheryFilter.ID == uuid.Nil {
-		return nil, fmt.Errorf("unable to get filter: %w", err)
+	if err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, ErrResultNotFound(err)
+		}
+		return nil, ErrDBRead(err)
+	}
+	if mesheryFilter.ID == nil || *mesheryFilter.ID == uuid.Nil {
+		return nil, ErrResultNotFound(fmt.Errorf("filter %s not found", filterID))
 	}
 
 	id, err := uuid.NewV4()
@@ -168,11 +181,18 @@ func (mfp *MesheryFilterPersister) CloneMesheryFilter(filterID string, cloneFilt
 		return nil, err
 	}
 
-	mesheryFilter.Visibility = Private
-	mesheryFilter.ID = &id
-	mesheryFilter.Name = cloneFilterRequest.Name
+	// Build the row from scratch so the source's created_at and catalog data
+	// do not carry over. Timestamps are left nil for gorm to set on insert.
+	clone := MesheryFilter{
+		ID:             &id,
+		Name:           cloneFilterRequest.Name,
+		FilterFile:     mesheryFilter.FilterFile,
+		Location:       mesheryFilter.Location,
+		Visibility:     Private,
+		FilterResource: mesheryFilter.FilterResource,
+	}
 
-	return mfp.SaveMesheryFilter(&mesheryFilter)
+	return mfp.SaveMesheryFilter(&clone)
 }
 
 // DeleteMesheryFilter takes in a profile id and delete it if it already exists
@@ -259,8 +279,8 @@ func (mfp *MesheryFilterPersister) SaveMesheryFilter(filter *MesheryFilter) ([]b
 // carries. POST /api/filter builds the record from the request, and a rename
 // from the UI carries only the ID, the name and empty catalog data, so Updates
 // skips zero-valued fields and those columns keep their stored values.
-// created_at is never written by a save, and an empty filter file or catalog
-// data is treated as not sent.
+// created_at is never written by a save, and an empty filter file, catalog
+// data or filter resource is treated as not sent.
 func (mfp *MesheryFilterPersister) updateSavedColumns(filter *MesheryFilter) error {
 	omit := []string{"created_at"}
 	if len(filter.FilterFile) == 0 {
@@ -268,6 +288,9 @@ func (mfp *MesheryFilterPersister) updateSavedColumns(filter *MesheryFilter) err
 	}
 	if len(filter.CatalogData) == 0 {
 		omit = append(omit, "catalog_data")
+	}
+	if filter.FilterResource == "" {
+		omit = append(omit, "filter_resource")
 	}
 	res := mfp.DB.Model(filter).Omit(omit...).Updates(filter)
 	// updated_at always changes, so no affected row means the filter was
@@ -305,19 +328,34 @@ func (mfp *MesheryFilterPersister) SaveMesheryFilters(filters []MesheryFilter) (
 	return marshalMesheryFilters(finalFilters), mfp.DB.Create(finalFilters).Error
 }
 
+// GetMesheryFilter returns the stored filter. A filter that does not exist
+// is reported as ErrResultNotFound, which carries a 404 for the handler; no
+// body is returned alongside an error.
 func (mfp *MesheryFilterPersister) GetMesheryFilter(id core.Uuid) ([]byte, error) {
 	var mesheryFilter MesheryFilter
 
-	err := mfp.DB.First(&mesheryFilter, id).Error
+	if err := mfp.DB.First(&mesheryFilter, id).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, ErrResultNotFound(err)
+		}
+		return nil, err
+	}
 	stampLocalProviderFilterOwner(&mesheryFilter)
-	return marshalMesheryFilter(&mesheryFilter), err
+	return marshalMesheryFilter(&mesheryFilter), nil
 }
 
+// GetMesheryFilterFile returns the WASM file bytes of the stored filter. A
+// filter that does not exist is reported as ErrResultNotFound.
 func (mfp *MesheryFilterPersister) GetMesheryFilterFile(id core.Uuid) ([]byte, error) {
 	var mesheryFilter MesheryFilter
 
-	err := mfp.DB.First(&mesheryFilter, id).Error
-	return []byte(mesheryFilter.FilterFile), err
+	if err := mfp.DB.First(&mesheryFilter, id).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, ErrResultNotFound(err)
+		}
+		return nil, err
+	}
+	return []byte(mesheryFilter.FilterFile), nil
 }
 
 func marshalMesheryFilterPage(mfp *MesheryFilterPage) []byte {

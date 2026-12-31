@@ -10,23 +10,48 @@ vi.mock('@sistent/sistent', () => ({
   useTheme: () => ({ palette: { icon: { default: '#000000' } } }),
   DeleteIcon: ({ fill }: any) => <svg data-testid="delete-icon" fill={fill} />,
   FormControl: ({ children }: any) => <div data-testid="form-control">{children}</div>,
-  Grid2: ({ children }: any) => <div>{children}</div>,
-  IconButton: ({ children, onClick, disabled }: any) => (
-    <button data-testid="delete-btn" onClick={onClick} disabled={!!disabled}>
+  Grid2: ({ children, container, sx, 'data-testid': testId }: any) => (
+    <div
+      data-testid={testId || (container ? 'grid-container' : 'grid-item')}
+      data-width={sx?.width}
+      data-min-width={sx?.minWidth !== undefined ? String(sx.minWidth) : undefined}
+      data-flex={sx?.flex}
+      data-flex-wrap={sx?.flexWrap}
+    >
+      {children}
+    </div>
+  ),
+  IconButton: ({
+    children,
+    onClick,
+    disabled,
+    'aria-label': ariaLabel,
+    'aria-expanded': ariaExpanded,
+  }: any) => (
+    <button
+      aria-label={ariaLabel}
+      aria-expanded={ariaExpanded}
+      data-testid="delete-btn"
+      onClick={onClick}
+      disabled={!!disabled}
+    >
       {children}
     </button>
   ),
-  Input: ({ defaultValue, onChange, disabled, id, onBlur }: any) => (
+  Input: ({ defaultValue, onChange, disabled, id, placeholder, onBlur }: any) => (
     <input
       data-testid="key-input"
       id={id}
+      placeholder={placeholder}
       defaultValue={defaultValue}
       disabled={!!disabled}
       onChange={onChange}
       onBlur={onBlur}
     />
   ),
-  InputLabel: ({ children }: any) => <label>{children}</label>,
+  InputLabel: ({ children, shrink }: any) => (
+    <label data-shrink={shrink !== undefined ? String(shrink) : undefined}>{children}</label>
+  ),
 }));
 
 vi.mock('../../../../css/icons.styles', () => ({ iconMedium: {} }));
@@ -64,6 +89,9 @@ describe('WrapIfAdditionalTemplate', () => {
       />,
     );
     expect(screen.getByTestId('key-input')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Remove property' })).toBeInTheDocument();
+    expect(screen.getByTestId('key-input')).toHaveAttribute('placeholder', 'key');
+    expect(screen.getByText('Key')).toHaveAttribute('data-shrink', 'true');
     fireEvent.click(screen.getByTestId('delete-btn'));
     expect(onRemoveProperty).toHaveBeenCalledTimes(1);
   });
@@ -133,5 +161,30 @@ describe('WrapIfAdditionalTemplate', () => {
     );
     expect(screen.getByTestId('key-input')).toBeDisabled();
     expect(screen.getByTestId('delete-btn')).toBeDisabled();
+  });
+
+  it('uses responsive wrapping full-width flex layout for key and value fields', () => {
+    render(
+      <WrapIfAdditionalTemplate
+        children={<div data-testid="value-child">value</div>}
+        classNames="cls"
+        id="id1"
+        label="key1"
+        onRemoveProperty={vi.fn()}
+        onKeyRenameBlur={vi.fn()}
+        schema={{ __ADDITIONAL_PROPERTY__: true }}
+      />,
+    );
+    const container = screen.getByTestId('grid-container');
+    expect(container).toHaveAttribute('data-width', '100%');
+    expect(container).toHaveAttribute('data-min-width', '0');
+    expect(container).toHaveAttribute('data-flex-wrap', 'wrap');
+
+    const keyField = screen.getByTestId('key-field');
+    const valueField = screen.getByTestId('value-field');
+    expect(keyField).toHaveAttribute('data-flex', '1 1 160px');
+    expect(keyField).toHaveAttribute('data-min-width', '0');
+    expect(valueField).toHaveAttribute('data-flex', '1 1 160px');
+    expect(valueField).toHaveAttribute('data-min-width', '0');
   });
 });

@@ -55,3 +55,11 @@ export const filterEmptyFields = (data) => {
     return acc;
   }, {});
 };
+
+/**
+ * Returns `value` when it is a non-null, non-array object, or `{}` otherwise.
+ */
+export const asObject = <T extends Record<string, unknown>>(
+  value: unknown,
+): T | Record<string, never> =>
+  value && typeof value === 'object' && !Array.isArray(value) ? (value as T) : {};

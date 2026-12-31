@@ -13,6 +13,8 @@ import (
 	"regexp"
 	"runtime"
 	"strings"
+	"sync"
+	"time"
 
 	"github.com/meshery/meshery/mesheryctl/internal/cli/root/config"
 	"github.com/meshery/meshery/mesheryctl/pkg/constants"
@@ -31,13 +33,15 @@ import (
 	utilerrors "k8s.io/apimachinery/pkg/util/errors"
 	"k8s.io/client-go/kubernetes"
 	typedappsv1 "k8s.io/client-go/kubernetes/typed/apps/v1"
+	"k8s.io/client-go/tools/clientcmd"
 )
 
 var (
 	// ManifestsFolder is where the Kubernetes manifests are stored
-	ManifestsFolder = "manifests"
-	ReleaseTag      string
-	githubBaseURL   = "https://api.github.com"
+	ManifestsFolder    = "manifests"
+	ReleaseTag         string
+	githubBaseURL      = "https://api.github.com"
+	platformHTTPClient = &http.Client{Timeout: 30 * time.Second}
 )
 
 type K8sCompose struct {
@@ -113,7 +117,7 @@ type Manifest struct {
 // GetManifestTreeURL returns the manifest tree url based on version
 func GetManifestTreeURL(version string) (string, error) {
 	url := githubBaseURL + "/repos/" + constants.GetMesheryGitHubOrg() + "/" + constants.GetMesheryGitHubRepo() + "/git/trees/" + version + "?recursive=1"
-	resp, err := http.Get(url)
+	resp, err := platformHTTPClient.Get(url)
 	if err != nil {
 		return "", errors.Wrapf(err, "failed to make GET request to %s", url)
 	}
@@ -144,7 +148,7 @@ func GetManifestTreeURL(version string) (string, error) {
 
 // ListManifests lists the manifest files stored in GitHub
 func ListManifests(url string) ([]Manifest, error) {
-	resp, err := http.Get(url)
+	resp, err := platformHTTPClient.Get(url)
 	if err != nil {
 		return nil, errors.Wrapf(err, "failed to make GET request to %s", url)
 	}
@@ -239,6 +243,18 @@ func GetChannelAndVersion(currCtx *(config.Context)) (string, string, error) {
 	return channel, version, nil
 }
 
+// splitImage returns the repository and tag of an image reference.
+// The tag is empty when the image has no tag (including digest-only images).
+func splitImage(image string) (repo, tag string) {
+	if i := strings.Index(image, "@"); i >= 0 {
+		image = image[:i]
+	}
+	if c := strings.LastIndex(image, ":"); c > strings.LastIndex(image, "/") {
+		return image[:c], image[c+1:]
+	}
+	return image, ""
+}
+
 func GetDeploymentVersion(filePath string) (string, error) {
 	// setting up config type to yaml files
 	ViperCompose.SetConfigType("yaml")
@@ -262,11 +278,23 @@ func GetDeploymentVersion(filePath string) (string, error) {
 		return "", fmt.Errorf("unable to unmarshal config %s | %s", MesheryDeployment, err)
 	}
 
-	image := compose.Spec.Template.Spec.Containers[0].Image
-	spliter := strings.Split(image, ":")
-	version := strings.Split(spliter[1], "-")[1]
+	if len(compose.Spec.Template.Spec.Containers) == 0 {
+		return "", errors.New("deployment spec contains no containers")
+	}
 
-	return version, nil
+	image := compose.Spec.Template.Spec.Containers[0].Image
+	_, tag := splitImage(image)
+	if tag == "" {
+		return "", fmt.Errorf("invalid image format %q: missing tag", image)
+	}
+	if prefix, rest, found := strings.Cut(tag, "-"); found && (prefix == "stable" || prefix == "edge") {
+		if rest == "" {
+			return "", fmt.Errorf("invalid image format %q: empty version", image)
+		}
+		return rest, nil
+	}
+
+	return tag, nil
 }
 
 // CanUseCachedOperatorManifests returns an error if it is not possible to use cached operator manifests
@@ -415,7 +443,7 @@ func IsAdapterValid(manifestArr []Manifest, componentManifest string) bool {
 	return false
 }
 
-// DownloadDockerComposeFile fetches docker-compose.yaml based on passed context if it does not exists.
+// DownloadDockerComposeFile fetches docker-compose.yaml based on passed context if it does not exist.
 // Use force to override download anyway
 func DownloadDockerComposeFile(ctx *config.Context, force bool) error {
 	if _, err := os.Stat(DockerComposeFile); os.IsNotExist(err) || force {
@@ -622,9 +650,19 @@ func ChangeManifestVersion(channel, version, filePath string) error {
 		version = "latest"
 	}
 
+	if len(compose.Spec.Template.Spec.Containers) == 0 {
+		return fmt.Errorf("deployment spec in %s contains no containers", filePath)
+	}
+
 	image := compose.Spec.Template.Spec.Containers[0].Image
-	spliter := strings.Split(image, ":")
-	compose.Spec.Template.Spec.Containers[0].Image = fmt.Sprintf("%s:%s-%s", spliter[0], channel, version)
+	repo, _ := splitImage(image)
+	if repo == "" {
+		return fmt.Errorf("invalid image %q in %s: repository is empty", image, filePath)
+	}
+	if channel == "" || version == "" {
+		return fmt.Errorf("invalid channel %q or version %q for %s", channel, version, filePath)
+	}
+	compose.Spec.Template.Spec.Containers[0].Image = fmt.Sprintf("%s:%s-%s", repo, channel, version)
 
 	log.Debug(image, " changed to ", compose.Spec.Template.Spec.Containers[0].Image)
 
@@ -681,15 +719,32 @@ func GetPodList(client *meshkitkube.Client, namespace string) (*v1core.PodList, 
 // GetRequiredPods checks whether the pods specified by the user are valid and returns a map of the required pods.
 func GetRequiredPods(specifiedPods []string, availablePods []v1core.Pod) (map[string]string, error) {
 	requiredPodsMap := make(map[string]string)
-	var availablePodsName []string
-	for _, pod := range availablePods {
-		availablePodsName = append(availablePodsName, pod.GetName())
-	}
 	for _, sp := range specifiedPods {
-		if index := StringContainedInSlice(sp, availablePodsName); index != -1 {
-			requiredPodsMap[availablePodsName[index]] = availablePodsName[index]
-		} else {
-			return nil, fmt.Errorf("pod \"%s\" specified, does not exist in the 'meshery' namespace. Please  Run `mesheryctl system status` to view the available pods", sp)
+		var exact, clean, partial []string
+		for _, pod := range availablePods {
+			name := pod.GetName()
+			if name == sp {
+				exact = append(exact, name)
+			} else if GetCleanPodName(name) == sp {
+				clean = append(clean, name)
+			} else if strings.Contains(name, sp) {
+				partial = append(partial, name)
+			}
+		}
+		matches := partial
+		if len(clean) > 0 {
+			matches = clean
+		}
+		if len(exact) > 0 {
+			matches = exact
+		}
+		switch len(matches) {
+		case 0:
+			return nil, fmt.Errorf("pod %q specified, does not exist in the 'meshery' namespace. Please run `mesheryctl system status` to view the available pods", sp)
+		case 1:
+			requiredPodsMap[matches[0]] = matches[0]
+		default:
+			return nil, fmt.Errorf("pod %q is ambiguous; matches: %s", sp, strings.Join(matches, ", "))
 		}
 	}
 
@@ -737,28 +792,199 @@ func Startdockerdaemon(subcommand string) error {
 	}
 
 	log.Info("Attempting to start Docker...")
-	// once user gaves permission, start docker daemon on linux/macOS
-	if runtime.GOOS == "linux" {
-		if err := exec.Command("sudo", "service", "docker", "start").Run(); err != nil {
+	return startDockerDaemon(runtime.GOOS, subcommand)
+}
+
+const (
+	dockerDaemonReadyTimeout      = 60 * time.Second
+	dockerDaemonReadyPollInterval = 2 * time.Second
+	dockerDaemonProbeWaitDelay    = 100 * time.Millisecond
+)
+
+type dockerDaemonRunner func(ctx context.Context, name string, args ...string) error
+
+type dockerDaemonDependencies struct {
+	run      dockerDaemonRunner
+	probe    dockerDaemonRunner
+	apiProbe func(ctx context.Context) error
+	sleep    func(time.Duration)
+	now      func() time.Time
+}
+
+type syncBuffer struct {
+	mu  sync.Mutex
+	buf strings.Builder
+}
+
+func (b *syncBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *syncBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
+}
+
+func runCommandWithStderr(ctx context.Context, name string, args ...string) error {
+	var stderr syncBuffer
+	cmd := exec.CommandContext(ctx, name, args...)
+	cmd.Stderr = &stderr
+	cmd.WaitDelay = dockerDaemonProbeWaitDelay
+	if err := cmd.Run(); err != nil {
+		output := strings.TrimSpace(stderr.String())
+		if output == "" {
+			return err
+		}
+		return errors.Wrapf(err, "%s failed: %s", strings.Join(append([]string{name}, args...), " "), output)
+	}
+	return nil
+}
+
+func startDockerDaemon(goos, subcommand string) error {
+	return startDockerDaemonWith(goos, subcommand, dockerDaemonDependencies{
+		run: func(ctx context.Context, name string, args ...string) error {
+			return exec.CommandContext(ctx, name, args...).Run()
+		},
+		probe: runCommandWithStderr,
+		sleep: time.Sleep,
+		now:   time.Now,
+	})
+}
+
+func startDockerDaemonWith(goos, subcommand string, deps dockerDaemonDependencies) error {
+	run := func(name string, args ...string) error {
+		return deps.run(context.Background(), name, args...)
+	}
+	switch goos {
+	case "linux":
+		if err := run("sudo", "service", "docker", "start"); err != nil {
 			return errors.Wrapf(err, "please start Docker then run the command `mesheryctl system %s`", subcommand)
 		}
-	} else {
-		// Assuming we are on macOS, try to start Docker
-		if err := exec.Command("open", "-a", "Docker").Run(); err != nil {
+		if err := waitForDockerDaemonAPI(deps); err != nil {
 			return errors.Wrapf(err, "please start Docker then run the command `mesheryctl system %s`", subcommand)
 		}
-		// wait for few seconds for docker to start
-		err := exec.Command("sleep", "30").Run()
+	case "darwin":
+		if err := run("open", "-a", "Docker"); err != nil {
+			return errors.Wrapf(err, "please start Docker then run the command `mesheryctl system %s`", subcommand)
+		}
+		if err := waitForDockerDaemon(deps); err != nil {
+			return errors.Wrapf(err, "please start Docker then run the command `mesheryctl system %s`", subcommand)
+		}
+	case "windows":
+		dockerDesktopPath, err := findWindowsDockerDesktop(os.Getenv("ProgramFiles"), os.Getenv("LocalAppData"), os.Stat)
 		if err != nil {
-			return errors.Wrapf(err, "please start Docker then run the command `mesheryctl system %s`", subcommand)
+			return errors.Wrapf(err, "please start Docker Desktop then run the command `mesheryctl system %s`", subcommand)
 		}
-		// check whether docker started successfully or not, throw an error message otherwise
-		if err := exec.Command("docker", "ps").Run(); err != nil {
-			return errors.Wrapf(err, "please start Docker then run the command `mesheryctl system %s`", subcommand)
+		if err := run("cmd", "/C", "start", "", dockerDesktopPath); err != nil {
+			return errors.Wrapf(err, "please start Docker Desktop then run the command `mesheryctl system %s`", subcommand)
 		}
+		if err := waitForDockerDaemon(deps); err != nil {
+			return errors.Wrapf(err, "please start Docker Desktop then run the command `mesheryctl system %s`", subcommand)
+		}
+	default:
+		return errors.Errorf("starting Docker automatically is not supported on %s; please start Docker then run the command `mesheryctl system %s`", goos, subcommand)
 	}
 	log.Info("Prerequisite Docker started.")
 	return nil
+}
+
+func waitForDockerDaemonAPI(deps dockerDaemonDependencies) error {
+	probe := deps.apiProbe
+	if probe == nil {
+		cli, err := NewDockerAPIClient()
+		if err != nil {
+			return err
+		}
+		defer func() { _ = cli.Close() }()
+		probe = func(ctx context.Context) error {
+			_, err := cli.Ping(ctx)
+			return err
+		}
+	}
+	return waitForDockerDaemonProbe(deps, probe)
+}
+
+func waitForDockerDaemon(deps dockerDaemonDependencies) error {
+	runner := deps.probe
+	if runner == nil {
+		runner = deps.run
+	}
+	return waitForDockerDaemonProbe(deps, func(ctx context.Context) error {
+		return runner(ctx, "docker", "ps")
+	})
+}
+
+func waitForDockerDaemonProbe(deps dockerDaemonDependencies, probe func(context.Context) error) error {
+	deadline := deps.now().Add(dockerDaemonReadyTimeout)
+	var lastErr error
+	for {
+		remaining := deadline.Sub(deps.now())
+		if remaining <= 0 {
+			if lastErr != nil {
+				return lastErr
+			}
+			return errors.Errorf("timed out waiting %s for Docker daemon to become ready", dockerDaemonReadyTimeout)
+		}
+
+		ctx, cancel := context.WithTimeout(context.Background(), remaining)
+		err := probe(ctx)
+		ctxErr := ctx.Err()
+		cancel()
+		if err == nil {
+			return nil
+		}
+		lastErr = err
+		if ctxErr != nil {
+			if err == ctxErr {
+				lastErr = ctxErr
+			} else {
+				lastErr = fmt.Errorf("%w: %w", ctxErr, err)
+			}
+		}
+
+		remaining = deadline.Sub(deps.now())
+		if remaining <= 0 {
+			return lastErr
+		}
+		wait := dockerDaemonReadyPollInterval
+		if remaining < wait {
+			wait = remaining
+		}
+		deps.sleep(wait)
+	}
+}
+
+func findWindowsDockerDesktop(programFiles, localAppData string, stat func(string) (os.FileInfo, error)) (string, error) {
+	var candidates []string
+	if programFiles != "" {
+		candidates = append(candidates, filepath.Join(programFiles, "Docker", "Docker", "Docker Desktop.exe"))
+	}
+	if localAppData != "" {
+		candidates = append(candidates, filepath.Join(localAppData, "Programs", "DockerDesktop", "Docker Desktop.exe"))
+	}
+	if len(candidates) == 0 {
+		return "", errors.New("Docker Desktop executable not found (neither ProgramFiles nor LocalAppData is set)")
+	}
+
+	var checked []string
+	var statErr error
+	for _, candidate := range candidates {
+		info, err := stat(candidate)
+		if err == nil && info != nil && !info.IsDir() {
+			return candidate, nil
+		}
+		checked = append(checked, candidate)
+		if err != nil && !os.IsNotExist(err) && statErr == nil {
+			statErr = errors.Wrapf(err, "unable to check Docker Desktop executable at %s", candidate)
+		}
+	}
+	if statErr != nil {
+		return "", statErr
+	}
+	return "", errors.Errorf("Docker Desktop executable not found at %s", strings.Join(checked, " or "))
 }
 
 func InstallprereqDocker() error {
@@ -772,7 +998,7 @@ func InstallprereqDocker() error {
 
 	dockerComposeBinaryURL := dockerComposeBinaryURL
 	//checks for the latest docker-compose
-	resp, err := http.Get(dockerComposeWebURL)
+	resp, err := platformHTTPClient.Get(dockerComposeWebURL)
 	if resp != nil {
 		defer SafeClose(resp.Body)
 	}
@@ -811,6 +1037,12 @@ func SetKubeConfig() {
 	} else {
 		ConfigPath = filepath.Join(usr.HomeDir, ".meshery", KubeConfigYaml)
 		KubeConfig = filepath.Join(usr.HomeDir, ".kube", "config")
+	}
+
+	// KUBECONFIG takes precedence, as in kubectl. When it lists several files,
+	// the first one that exists is used.
+	if os.Getenv(clientcmd.RecommendedConfigPathEnvVar) != "" {
+		KubeConfig = clientcmd.NewDefaultPathOptions().GetDefaultFilename()
 	}
 }
 

@@ -1,13 +1,17 @@
 package system
 
 import (
-	"github.com/meshery/meshery/mesheryctl/pkg/utils"
-	log "github.com/sirupsen/logrus"
-	"github.com/stretchr/testify/assert"
+	"net/http"
 	"os"
 	"path/filepath"
 	"runtime"
 	"testing"
+
+	"github.com/jarcoal/httpmock"
+	"github.com/meshery/meshery/mesheryctl/pkg/constants"
+	"github.com/meshery/meshery/mesheryctl/pkg/utils"
+	log "github.com/sirupsen/logrus"
+	"github.com/stretchr/testify/assert"
 )
 
 // This is a Unit test
@@ -17,7 +21,38 @@ func TestResetCmd(t *testing.T) {
 		t.Fatal("Not able to get current working directory")
 	}
 	currDir := filepath.Dir(filename)
-	utils.SetupCustomContextEnv(t, currDir+"/testdata/reset/TestResetContexts.yaml")
+	configPath := utils.CopyMeshconfigFixture(t, filepath.Join(currDir, "testdata", "reset", "TestResetContexts.yaml"))
+	utils.SetupCustomContextEnv(t, configPath)
+	// `-c local2` and `-y` are bound to package-level variables that cobra
+	// never resets, so clear them or later tests run against local2 with
+	// confirmation prompts skipped.
+	t.Cleanup(BreakupFunc)
+
+	httpmock.Activate()
+	t.Cleanup(httpmock.DeactivateAndReset)
+	org := constants.GetMesheryGitHubOrg()
+	repo := constants.GetMesheryGitHubRepo()
+	const releaseTag = "v1.0.0"
+	releasesURL := "https://github.com/" + org + "/" + repo + "/releases"
+	composeURL := "https://raw.githubusercontent.com/" + org + "/" + repo + "/" + releaseTag + "/install/docker/docker-compose.yaml"
+	httpmock.RegisterResponder(
+		http.MethodGet,
+		releasesURL,
+		httpmock.NewStringResponder(http.StatusOK, `<a href="/releases/tag/`+releaseTag+`">`+releaseTag+`</a>`),
+	)
+	httpmock.RegisterResponder(
+		http.MethodGet,
+		composeURL,
+		httpmock.NewStringResponder(http.StatusOK, "services: {}\n"),
+	)
+	for _, manifestURL := range []string{utils.OperatorURL, utils.BrokerURL, utils.MeshsyncURL} {
+		httpmock.RegisterResponder(
+			http.MethodGet,
+			manifestURL,
+			httpmock.NewStringResponder(http.StatusOK, "apiVersion: v1\n"),
+		)
+	}
+	expectedURLs := []string{releasesURL, composeURL, utils.OperatorURL, utils.BrokerURL, utils.MeshsyncURL}
 
 	tests := []utils.CmdTestInput{
 		//Test for platform docker
@@ -60,6 +95,11 @@ func TestResetCmd(t *testing.T) {
 
 			//Comparing the expected response with the actual response
 			assert.Equal(t, expectedResponse, actualResponse)
+
+			callCounts := httpmock.GetCallCountInfo()
+			for _, u := range expectedURLs {
+				assert.GreaterOrEqual(t, callCounts[http.MethodGet+" "+u], 1, "expected %s to be fetched", u)
+			}
 		})
 	}
 	//Removing the files and directory that were created during the test

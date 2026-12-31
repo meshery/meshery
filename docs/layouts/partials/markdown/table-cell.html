@@ -1,0 +1,9 @@
+{{- /*
+  Returns a value made safe for one cell of a Markdown table: line breaks
+  collapse to spaces and pipes are escaped, so a multi-line description
+  cannot split the row. Empty values become "-".
+*/ -}}
+{{- $value := printf "%v" (. | default "") -}}
+{{- $value = replaceRE `\s*\r?\n\s*` " " $value | strings.TrimSpace -}}
+{{- $value = replace $value "|" `\|` -}}
+{{- return ($value | default "-") -}}

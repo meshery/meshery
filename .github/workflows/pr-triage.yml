@@ -1,0 +1,86 @@
+name: PR Triage
+
+# Surfaces open pull requests that have no reviewer or have gone quiet.
+# See https://github.com/meshery/meshery/issues/26662.
+#
+# Out of the box this only writes a report to the job summary, with a read-only
+# token. To let it act, a maintainer sets the repository variable PR_TRIAGE_MODE:
+#   label    add and remove the pr/needs-triage and pr/stale labels
+#   comment  the same, and post a reminder when a label is added
+# A manual run always only reports, so it is a safe preview.
+#
+# Security: the triage jobs run on a schedule from the default branch. They read
+# pull requests, forks included, through the API and never check out their code.
+on:
+  schedule:
+    - cron: "30 5 * * *" # daily at 05:30 UTC
+  workflow_dispatch:
+  # Only runs the script's unit tests.
+  pull_request:
+    paths:
+      - ".github/scripts/pr_triage.py"
+      - ".github/scripts/pr_triage_test.py"
+      - ".github/workflows/pr-triage.yml"
+
+permissions:
+  contents: read
+
+env:
+  TRIAGE_DAYS: "7"
+  STALE_DAYS: "30"
+  MAX_PRS: "25" # pull requests labeled per run
+  EXEMPT_LABELS: "pr/hold,pr/do-not-merge"
+
+jobs:
+  test:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/scripts
+      - name: Run unit tests
+        working-directory: .github/scripts
+        run: python3 -m unittest pr_triage_test.py -v
+
+  report:
+    if: github.repository == 'meshery/meshery' && github.event_name != 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/scripts
+      - name: Report pull requests that need attention
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MODE: report
+        run: python3 .github/scripts/pr_triage.py
+
+  apply:
+    if: >-
+      github.repository == 'meshery/meshery' && github.event_name == 'schedule' &&
+      (vars.PR_TRIAGE_MODE == 'label' || vars.PR_TRIAGE_MODE == 'comment')
+    needs: report
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      issues: write # creates the labels the first time they are used
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/scripts
+      - name: Update labels and reminders
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MODE: ${{ vars.PR_TRIAGE_MODE }}
+        run: python3 .github/scripts/pr_triage.py

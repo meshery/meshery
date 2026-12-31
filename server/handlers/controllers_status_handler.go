@@ -1,7 +1,9 @@
 package handlers
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"sort"
@@ -15,6 +17,9 @@ import (
 	"github.com/meshery/meshkit/models/controllers"
 	"github.com/meshery/meshkit/utils"
 	system "github.com/meshery/schemas/models/v1beta1/system"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 )
 
 // Controller-status SSE + REST handlers.
@@ -329,19 +334,44 @@ func (h *Handler) SubscribeMesheryControllersStatusHandler(w http.ResponseWriter
 	}
 }
 
+// requireQueryConnectionID extracts and validates the connectionId query parameter.
+// It returns (parsedUUID, true) on success. When the parameter is missing,
+// malformed, or the zero UUID, it writes a 400 Bad Request response with
+// models.ErrInvalidUUID, safely logs the failure, and returns (uuid.Nil, false).
+func (h *Handler) requireQueryConnectionID(w http.ResponseWriter, req *http.Request) (uuid.UUID, bool) {
+	connectionID := req.URL.Query().Get("connectionId")
+	if connectionID == "" {
+		err := models.ErrInvalidUUID(fmt.Errorf("missing query parameter %q", "connectionId"))
+		if h != nil && h.log != nil {
+			h.log.Error(err)
+		}
+		writeMeshkitError(w, err, http.StatusBadRequest)
+		return uuid.Nil, false
+	}
+	connectionUUID, err := uuid.FromString(connectionID)
+	if err != nil || connectionUUID == uuid.Nil {
+		if err == nil {
+			err = errors.New("zero UUID is not a valid connection id")
+		}
+		invalidUUIDErr := models.ErrInvalidUUID(err)
+		if h != nil && h.log != nil {
+			h.log.Error(invalidUUIDErr)
+		}
+		writeMeshkitError(w, invalidUUIDErr, http.StatusBadRequest)
+		return uuid.Nil, false
+	}
+	return connectionUUID, true
+}
+
 // OperatorStatusHandler returns the operator's current status for a connection.
 // Replaces the getOperatorStatus GraphQL query.
 // GET /api/system/controllers/operator/status?connectionId=<id>
 func (h *Handler) OperatorStatusHandler(w http.ResponseWriter, req *http.Request, _ *models.Preference, _ *models.User, _ models.Provider) {
-	connectionID := req.URL.Query().Get("connectionId")
-	// Reject a malformed connectionId rather than falling back to uuid.Nil: a
-	// zero UUID is never a real connection and would echo an invalid id back to
-	// the client.
-	connectionUUID, err := uuid.FromString(connectionID)
-	if err != nil {
-		writeMeshkitError(w, models.ErrInvalidUUID(err), http.StatusBadRequest)
+	connectionUUID, ok := h.requireQueryConnectionID(w, req)
+	if !ok {
 		return
 	}
+	connectionID := connectionUUID.String()
 	item := system.ControllerStatus{
 		ConnectionId: connectionUUID,
 		Controller:   internalControllerName(models.MesheryOperator),
@@ -360,13 +390,11 @@ func (h *Handler) OperatorStatusHandler(w http.ResponseWriter, req *http.Request
 // Replaces the getMeshsyncStatus GraphQL query.
 // GET /api/system/controllers/meshsync/status?connectionId=<id>
 func (h *Handler) MeshsyncStatusHandler(w http.ResponseWriter, req *http.Request, _ *models.Preference, _ *models.User, _ models.Provider) {
-	connectionID := req.URL.Query().Get("connectionId")
-	// Reject a malformed connectionId rather than falling back to uuid.Nil.
-	connectionUUID, err := uuid.FromString(connectionID)
-	if err != nil {
-		writeMeshkitError(w, models.ErrInvalidUUID(err), http.StatusBadRequest)
+	connectionUUID, ok := h.requireQueryConnectionID(w, req)
+	if !ok {
 		return
 	}
+	connectionID := connectionUUID.String()
 	info := system.ControllerInfo{
 		ConnectionId: connectionUUID,
 		Name:         "MeshSync",
@@ -384,13 +412,11 @@ func (h *Handler) MeshsyncStatusHandler(w http.ResponseWriter, req *http.Request
 // Replaces the getNatsStatus GraphQL query.
 // GET /api/system/controllers/broker/status?connectionId=<id>
 func (h *Handler) BrokerStatusHandler(w http.ResponseWriter, req *http.Request, _ *models.Preference, _ *models.User, _ models.Provider) {
-	connectionID := req.URL.Query().Get("connectionId")
-	// Reject a malformed connectionId rather than falling back to uuid.Nil.
-	connectionUUID, err := uuid.FromString(connectionID)
-	if err != nil {
-		writeMeshkitError(w, models.ErrInvalidUUID(err), http.StatusBadRequest)
+	connectionUUID, ok := h.requireQueryConnectionID(w, req)
+	if !ok {
 		return
 	}
+	connectionID := connectionUUID.String()
 	info := system.ControllerInfo{
 		ConnectionId: connectionUUID,
 		Name:         "MesheryBroker",
@@ -400,8 +426,66 @@ func (h *Handler) BrokerStatusHandler(w http.ResponseWriter, req *http.Request, 
 		ctrlHandlers := machinectx.MesheryCtrlsHelper.GetControllerHandlersForEachContext()
 		info = h.brokerInfo(ctrlHandlers[models.MesheryBroker], h.mesheryHoldsLiveBrokerConnection(machinectx))
 		info.ConnectionId = connectionUUID
+		info.Connections = h.brokerConnectionSummary(req.Context(), machinectx)
 	}
 	writeJSONMessage(w, info, http.StatusOK)
+}
+
+var brokerGVR = schema.GroupVersionResource{
+	Group:    "meshery.io",
+	Version:  "v1alpha1",
+	Resource: "brokers",
+}
+
+// brokerConnectionSummary reads status.connections from the meshery-broker CR
+// when available. Meshery Server always deploys the managed Broker CR as
+// "meshery-broker" in namespace "meshery" (matching models.controllersNamespace
+// and models.brokerCRName). Returns nil when the client is unavailable, the CR
+// is absent, or the deployed operator does not populate status.connections.
+func (h *Handler) brokerConnectionSummary(ctx context.Context, machinectx *kubernetes.MachineCtx) *system.BrokerConnectionSummary {
+	k8sClient := machinectx.Clientset()
+	if k8sClient == nil || k8sClient.DynamicKubeClient == nil {
+		return nil
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	callCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+
+	brokerCR, err := k8sClient.DynamicKubeClient.
+		Resource(brokerGVR).
+		Namespace("meshery").
+		Get(callCtx, "meshery-broker", metav1.GetOptions{})
+	if err != nil || brokerCR == nil {
+		return nil
+	}
+	return parseBrokerConnectionSummary(brokerCR.Object)
+}
+
+func parseBrokerConnectionSummary(obj map[string]interface{}) *system.BrokerConnectionSummary {
+	connMap, found, err := unstructured.NestedMap(obj, "status", "connections")
+	if err != nil || !found || len(connMap) == 0 {
+		return nil
+	}
+
+	totalClients, _, _ := unstructured.NestedInt64(connMap, "totalClients")
+	reachableReplicas, _, _ := unstructured.NestedInt64(connMap, "reachableReplicas")
+	desiredReplicas, _, _ := unstructured.NestedInt64(connMap, "desiredReplicas")
+
+	summary := &system.BrokerConnectionSummary{
+		TotalClients:      int32(totalClients),
+		ReachableReplicas: int32(reachableReplicas),
+		DesiredReplicas:   int32(desiredReplicas),
+	}
+	if partial, hasPartial, err := unstructured.NestedBool(connMap, "partial"); err == nil && hasPartial {
+		p := partial
+		summary.Partial = &p
+	} else {
+		derived := summary.ReachableReplicas < summary.DesiredReplicas
+		summary.Partial = &derived
+	}
+	return summary
 }
 
 // isBrokerReachableStatus reports whether a meshkit status string means the
@@ -668,6 +752,9 @@ func (h *Handler) brokerNetworkingDiagnostic(
 // "Diagnostics" section of the connection detail view.
 // GET /api/system/controllers/diagnostics?connectionId=<id>
 func (h *Handler) ControllerDiagnosticsHandler(w http.ResponseWriter, req *http.Request, _ *models.Preference, _ *models.User, _ models.Provider) {
-	connectionID := req.URL.Query().Get("connectionId")
-	writeJSONMessage(w, h.computeConnectionDiagnostics(connectionID), http.StatusOK)
+	connectionUUID, ok := h.requireQueryConnectionID(w, req)
+	if !ok {
+		return
+	}
+	writeJSONMessage(w, h.computeConnectionDiagnostics(connectionUUID.String()), http.StatusOK)
 }

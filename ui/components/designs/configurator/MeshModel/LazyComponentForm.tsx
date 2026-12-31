@@ -9,11 +9,15 @@ import {
 } from '@sistent/sistent';
 import { isEmpty } from 'lodash';
 import React from 'react';
+import { versionScope } from '../../../../utils/hooks/useMeshModelComponents';
+import ApiVersionInfo from './ApiVersionInfo';
 import { getMeshModelComponent } from '../../../../api/meshmodel';
 import { iconMedium } from '../../../../css/icons.styles';
 import PatternServiceForm from '../../../meshery-mesh-interface/PatternServiceForm';
 import { useNotification } from '../../../../utils/hooks/useNotification';
 import { EVENT_TYPES } from '../../../../lib/event-types';
+
+const noVersions: readonly string[] = [];
 
 export const AccordionRoot = styled('div')({
   width: '100%',
@@ -32,7 +36,29 @@ export const Heading = styled(Typography)(({ theme }) => ({
  * }} param0
  * @returns
  */
-export default function LazyComponentForm({ component, disabled, ...otherprops }) {
+export default function LazyComponentForm({
+  component,
+  disabled = false,
+  versions = noVersions,
+  wildcard = false,
+  ...otherprops
+}) {
+  const apiVersion = component.apiVersion || component.component?.version;
+  const key = JSON.stringify([component.id, versionScope(component), apiVersion]);
+  return (
+    <ComponentForm
+      key={key}
+      component={component}
+      apiVersion={apiVersion}
+      disabled={disabled}
+      versions={versions}
+      wildcard={wildcard}
+      otherprops={otherprops}
+    />
+  );
+}
+
+function ComponentForm({ component, apiVersion, disabled, versions, wildcard, otherprops }) {
   const [expanded, setExpanded] = React.useState(false);
   const [schemaSet, setSchemaSet] = React.useState({});
   const { notify } = useNotification();
@@ -45,7 +71,7 @@ export default function LazyComponentForm({ component, disabled, ...otherprops }
 
     setExpanded(true);
     const {
-      component: { vesion: apiVersion, kind },
+      component: { kind },
       model,
     } = component;
     const {
@@ -60,14 +86,20 @@ export default function LazyComponentForm({ component, disabled, ...otherprops }
           let parsedSchema = {};
           if (typeof rawSchema === 'string') {
             parsedSchema = rawSchema.trim() ? JSON.parse(rawSchema) : {};
-          } else if (rawSchema && typeof rawSchema === 'object') {
-            parsedSchema = rawSchema;
+          } else if (rawSchema && typeof rawSchema === 'object' && !Array.isArray(rawSchema)) {
+            parsedSchema = { ...rawSchema };
           }
           if (!parsedSchema || typeof parsedSchema !== 'object' || Array.isArray(parsedSchema)) {
             parsedSchema = {};
           }
-          if (!parsedSchema.properties || typeof parsedSchema.properties !== 'object') {
+          if (
+            !parsedSchema.properties ||
+            typeof parsedSchema.properties !== 'object' ||
+            Array.isArray(parsedSchema.properties)
+          ) {
             parsedSchema.properties = {};
+          } else {
+            parsedSchema.properties = { ...parsedSchema.properties };
           }
           if (!parsedSchema.type) {
             parsedSchema.type = 'object';
@@ -97,6 +129,12 @@ export default function LazyComponentForm({ component, disabled, ...otherprops }
           </Heading>
         </AccordionSummary>
         <LazyAccordionDetails expanded={expanded}>
+          <ApiVersionInfo
+            key={String(wildcard)}
+            selected={apiVersion}
+            versions={versions}
+            wildcard={wildcard}
+          />
           {isEmpty(schemaSet) ? (
             <CircularProgress />
           ) : (
