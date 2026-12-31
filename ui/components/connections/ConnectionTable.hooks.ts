@@ -9,7 +9,6 @@ import { useNotification } from '../../utils/hooks/useNotification';
 import { EVENT_TYPES } from '../../lib/event-types';
 import { ACTION_TYPES, getErrorMessage } from './ConnectionTable.constants';
 import type { ConnectionRow } from './ConnectionTable.types';
-import { CoreConnectionKinds } from '../../utils/Enum';
 
 type UseConnectionActionsArgs = {
   organizationId?: string;
@@ -120,18 +119,18 @@ export const useConnectionActions = ({ organizationId }: UseConnectionActionsArg
     [notify, updateConnectionByIdMutator],
   );
 
-  // Resolves to whether the rename saved. A Kubernetes connection shows metadata.name, as its
-  // Configure dialog (kubernetesSettings.tsx) edits it, while search and sorting use name, so both
-  // change. No status is sent: the server keeps the stored one without running the state machine.
+  // Resolves to whether the rename saved. Only the name is sent, for every kind: for a Kubernetes
+  // connection the server also sets metadata.name (what the chip and its Configure dialog show) on
+  // the stored metadata, so no cached copy of it goes back. No status is sent either, so the server
+  // keeps the stored one without running the state machine.
   const renameConnection = useCallback(
     async (connection: ConnectionRow, newName: string): Promise<boolean> => {
       const name = newName.trim();
-      const body =
-        connection.kind === CoreConnectionKinds.kubernetes
-          ? { name, metadata: { ...connection.metadata, name } }
-          : { name };
       try {
-        await updateConnectionByIdMutator({ connectionId: connection.id, body }).unwrap();
+        await updateConnectionByIdMutator({
+          connectionId: connection.id,
+          body: { name },
+        }).unwrap();
         notify({
           message: `Connection renamed to "${name}"`,
           event_type: EVENT_TYPES.SUCCESS,

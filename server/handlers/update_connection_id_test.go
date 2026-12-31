@@ -150,23 +150,25 @@ func TestUpdateConnectionByIDExistingIsUpdated(t *testing.T) {
 // TestUpdateConnectionByIDRenameTrimsAndRefusesBlankNames checks that a rename,
 // of name or of metadata.name (a Kubernetes connection's), is stored without
 // its surrounding whitespace, and that a name made only of whitespace is
-// refused and leaves the stored names as they were. A rename sends no status,
-// so it must not run the connection's state machine, which the stored status
-// backfilled into the payload used to do.
+// refused and leaves the stored names as they were. A name-only rename of a
+// Kubernetes connection also sets metadata.name, on the stored metadata, so its
+// other fields stay. A rename sends no status, so it must not run the
+// connection's state machine, which the stored status backfilled into the
+// payload used to do.
 func TestUpdateConnectionByIDRenameTrimsAndRefusesBlankNames(t *testing.T) {
 	for body, want := range map[string]struct {
 		code           int
 		name, metaName string
 	}{
-		`{"name":"  prod metrics  "}`:         {http.StatusOK, "prod metrics", "cluster-a"},
-		`{"name":" \t "}`:                     {http.StatusBadRequest, "original", "cluster-a"},
-		`{"metadata":{"name":"  staging  "}}`: {http.StatusOK, "original", "staging"},
-		`{"metadata":{"name":" "}}`:           {http.StatusBadRequest, "original", "cluster-a"},
+		`{"name":"  prod metrics  "}`: {http.StatusOK, "prod metrics", "prod metrics"},
+		`{"name":" \t "}`:             {http.StatusBadRequest, "original", "cluster-a"},
+		`{"metadata":{"name":"  staging  ","server":"https://k"}}`: {http.StatusOK, "original", "staging"},
+		`{"metadata":{"name":" "}}`:                                {http.StatusBadRequest, "original", "cluster-a"},
 	} {
 		h, provider := newDeleteConnectionFixture(t)
 		saved, err := provider.ConnectionPersister.SaveConnection(&connections.Connection{
 			Name: "original", Kind: "kubernetes", ConnectionType: "platform",
-			Status: connections.CONNECTED, Metadata: map[string]interface{}{"name": "cluster-a"},
+			Status: connections.CONNECTED, Metadata: map[string]interface{}{"name": "cluster-a", "server": "https://k"},
 		})
 		require.NoError(t, err)
 
@@ -177,6 +179,7 @@ func TestUpdateConnectionByIDRenameTrimsAndRefusesBlankNames(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, want.name, got.Name, body)
 		assert.Equal(t, want.metaName, got.Metadata["name"], body)
+		assert.Equal(t, "https://k", got.Metadata["server"], body)
 		var errorEvents int64
 		require.NoError(t, provider.EventsPersister.DB.Model(&events.Event{}).Where("severity = ?", string(events.Error)).Count(&errorEvents).Error)
 		assert.Zero(t, errorEvents, "a rename must not run the state machine: "+body)

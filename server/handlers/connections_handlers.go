@@ -6,6 +6,7 @@ import (
 	stderrors "errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"slices"
 	"sort"
@@ -956,6 +957,18 @@ func (h *Handler) UpdateConnectionById(w http.ResponseWriter, req *http.Request,
 	// create one under it). Both providers only fall back to the URL id when
 	// the payload id is nil, so pin it here for both of them.
 	connection.ID = connectionID
+
+	// A Kubernetes connection is shown by metadata.name. A rename that sends only
+	// name (as the Connections table does) updates it on the stored metadata, so
+	// every other stored field, such as the MeshSync mode, is kept rather than
+	// replaced by a client's possibly older copy.
+	if connection.Name != "" && connection.MetaData == nil && existing != nil && strings.EqualFold(existing.Kind, "kubernetes") {
+		connection.MetaData = maps.Clone(map[string]interface{}(existing.Metadata))
+		if connection.MetaData == nil {
+			connection.MetaData = map[string]interface{}{}
+		}
+		connection.MetaData["name"] = connection.Name
+	}
 
 	updatedConnection, err := provider.UpdateConnectionById(token, connection, mux.Vars(req)["connectionId"])
 	if err != nil {
