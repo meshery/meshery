@@ -104,4 +104,4 @@ Model import request bodies for `POST /api/registry/register` (and the deprecate
 
 Performance load-test request bodies for `POST /api/perf/profile` and `GET /api/user/performance/profiles/{id}/run`, including SMP-compatible configurations, are limited to 4 MiB. Larger bodies are rejected with `413 Request Entity Too Large`; other request-body read errors return `400 Bad Request`.
 
-Credential request bodies for `POST /api/integrations/credentials` and `PUT /api/integrations/credentials` are limited to 4 MiB. Larger bodies are rejected with `413 Request Entity Too Large`; other request-body read errors return `400 Bad Request`.
+Credential request bodies for `POST /api/integrations/credentials` and `PUT /api/integrations/credentials` are limited to 4 MiB for the entire JSON payload, including the `secret` object. Larger bodies are rejected with `413 Request Entity Too Large`; other request-body read errors return `400 Bad Request`.
