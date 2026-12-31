@@ -16,12 +16,13 @@ import (
 )
 
 type mappingTableTestCase struct {
-	name  string
-	table string
-	colA  string
-	colB  string
-	index string
-	add   func(*database.Handler, core.Uuid, core.Uuid) ([]byte, error)
+	name   string
+	table  string
+	colA   string
+	colB   string
+	index  string
+	add    func(*database.Handler, core.Uuid, core.Uuid) ([]byte, error)
+	remove func(*database.Handler, core.Uuid, core.Uuid) ([]byte, error)
 }
 
 func allMappingTableCases() []mappingTableTestCase {
@@ -35,6 +36,9 @@ func allMappingTableCases() []mappingTableTestCase {
 			add: func(db *database.Handler, a, b core.Uuid) ([]byte, error) {
 				return (&EnvironmentPersister{DB: db}).AddConnectionToEnvironment(a, b)
 			},
+			remove: func(db *database.Handler, a, b core.Uuid) ([]byte, error) {
+				return (&EnvironmentPersister{DB: db}).DeleteConnectionFromEnvironment(a, b)
+			},
 		},
 		{
 			name:  "workspace_environment",
@@ -44,6 +48,9 @@ func allMappingTableCases() []mappingTableTestCase {
 			index: "idx_ws_env_mappings_active_unique",
 			add: func(db *database.Handler, a, b core.Uuid) ([]byte, error) {
 				return (&WorkspacePersister{DB: db}).AddEnvironmentToWorkspace(a, b)
+			},
+			remove: func(db *database.Handler, a, b core.Uuid) ([]byte, error) {
+				return (&WorkspacePersister{DB: db}).DeleteEnvironmentFromWorkspace(a, b)
 			},
 		},
 		{
@@ -55,6 +62,9 @@ func allMappingTableCases() []mappingTableTestCase {
 			add: func(db *database.Handler, a, b core.Uuid) ([]byte, error) {
 				return (&WorkspacePersister{DB: db}).AddDesignToWorkspace(a, b)
 			},
+			remove: func(db *database.Handler, a, b core.Uuid) ([]byte, error) {
+				return (&WorkspacePersister{DB: db}).DeleteDesignFromWorkspace(a, b)
+			},
 		},
 		{
 			name:  "workspace_view",
@@ -65,6 +75,9 @@ func allMappingTableCases() []mappingTableTestCase {
 			add: func(db *database.Handler, a, b core.Uuid) ([]byte, error) {
 				return (&WorkspacePersister{DB: db}).AddViewToWorkspace(a, b)
 			},
+			remove: func(db *database.Handler, a, b core.Uuid) ([]byte, error) {
+				return (&WorkspacePersister{DB: db}).DeleteViewFromWorkspace(a, b)
+			},
 		},
 		{
 			name:  "workspace_team",
@@ -74,6 +87,9 @@ func allMappingTableCases() []mappingTableTestCase {
 			index: "idx_ws_team_mappings_active_unique",
 			add: func(db *database.Handler, a, b core.Uuid) ([]byte, error) {
 				return (&WorkspacePersister{DB: db}).AddTeamToWorkspace(a, b)
+			},
+			remove: func(db *database.Handler, a, b core.Uuid) ([]byte, error) {
+				return (&WorkspacePersister{DB: db}).DeleteTeamFromWorkspace(a, b)
 			},
 		},
 	}
@@ -379,6 +395,57 @@ func TestMappingAddAfterSoftDeleteReturnsActiveMapping(t *testing.T) {
 			}
 			if len(activeIDs) != 1 || activeIDs[0] != payload["id"] {
 				t.Fatalf("active ids = %v, want only returned id %v", activeIDs, payload["id"])
+			}
+		})
+	}
+}
+
+// TestMappingUnassignReturnsActiveMapping covers the upgrade path where the
+// active unique-index migration retires duplicate rows. Unassign must report
+// the surviving active mapping, not a soft-deleted loser that sorts first by
+// primary key.
+func TestMappingUnassignReturnsActiveMapping(t *testing.T) {
+	for _, tc := range allMappingTableCases() {
+		t.Run(tc.name, func(t *testing.T) {
+			db := newWorkspaceMappingDB(t)
+			a, b := mustUUID(t), mustUUID(t)
+			now := time.Now().UTC()
+			activeID, retiredID := mustUUID(t), mustUUID(t)
+			if retiredID.String() > activeID.String() {
+				activeID, retiredID = retiredID, activeID
+			}
+
+			insert := fmt.Sprintf("INSERT INTO %s (id, %s, %s, created_at, updated_at, deleted_at) VALUES (?, ?, ?, ?, ?, ?)", tc.table, tc.colA, tc.colB)
+			if err := db.Exec(insert, retiredID, a, b, now, now, now).Error; err != nil {
+				t.Fatalf("insert retired mapping: %v", err)
+			}
+			if err := db.Exec(insert, activeID, a, b, now, now, nil).Error; err != nil {
+				t.Fatalf("insert active mapping: %v", err)
+			}
+
+			raw, err := tc.remove(db, a, b)
+			if err != nil {
+				t.Fatalf("unassign: %v", err)
+			}
+			if gotID := extractID(t, raw); gotID != activeID.String() {
+				t.Fatalf("returned id = %s, want active id %s", gotID, activeID)
+			}
+			var payload map[string]any
+			if err := json.Unmarshal(raw, &payload); err != nil {
+				t.Fatalf("unmarshal mapping json: %v", err)
+			}
+			if deletedAt, ok := payload["deletedAt"]; !ok || deletedAt != nil {
+				t.Fatalf("returned mapping deletedAt = %v, want null", payload["deletedAt"])
+			}
+
+			var remaining int64
+			if err := db.Table(tc.table).
+				Where(tc.colA+" = ? AND "+tc.colB+" = ?", a, b).
+				Count(&remaining).Error; err != nil {
+				t.Fatalf("count remaining mappings: %v", err)
+			}
+			if remaining != 0 {
+				t.Fatalf("remaining mappings = %d, want 0", remaining)
 			}
 		})
 	}

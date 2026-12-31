@@ -525,7 +525,7 @@ func (ep *EnvironmentPersister) DeleteConnectionFromEnvironment(environmentID, c
 
 	err := ep.DB.Transaction(func(tx *gorm.DB) error {
 		// Find the specific connection mapping
-		if err := tx.Where("environment_id = ? AND connection_id = ?", environmentID, connectionID).First(&envConMapping).Error; err != nil {
+		if err := tx.Where("environment_id = ? AND connection_id = ? AND deleted_at IS NULL", environmentID, connectionID).First(&envConMapping).Error; err != nil {
 			if errors.Is(err, gorm.ErrRecordNotFound) {
 				return ErrResultNotFound(err)
 			}

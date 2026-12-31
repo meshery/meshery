@@ -497,7 +497,7 @@ func (wp *WorkspacePersister) DeleteEnvironmentFromWorkspace(workspaceID, enviro
 	var wsEnvMapping workspace.WorkspacesEnvironmentsMapping
 
 	// Find the specific environment mapping
-	if err := wp.DB.Where("workspace_id = ? AND environment_id = ?", workspaceID, environmentID).First(&wsEnvMapping).Error; err != nil {
+	if err := wp.DB.Where("workspace_id = ? AND environment_id = ? AND deleted_at IS NULL", workspaceID, environmentID).First(&wsEnvMapping).Error; err != nil {
 		if err == gorm.ErrRecordNotFound {
 			return nil, ErrResultNotFound(err)
 		}
@@ -545,7 +545,7 @@ func (wp *WorkspacePersister) DeleteDesignFromWorkspace(workspaceID, designID co
 	var wsDesignMapping workspace.WorkspacesDesignsMapping
 
 	// Find the specific design mapping
-	if err := wp.DB.Where("workspace_id = ? AND design_id = ?", workspaceID, designID).First(&wsDesignMapping).Error; err != nil {
+	if err := wp.DB.Where("workspace_id = ? AND design_id = ? AND deleted_at IS NULL", workspaceID, designID).First(&wsDesignMapping).Error; err != nil {
 		if err == gorm.ErrRecordNotFound {
 			return nil, ErrResultNotFound(err)
 		}
@@ -809,7 +809,7 @@ func (wp *WorkspacePersister) DeleteViewFromWorkspace(workspaceID, viewID core.U
 	}
 	var wsViewMapping workspace.WorkspacesViewsMapping
 
-	if err := wp.DB.Where("workspace_id = ? AND view_id = ?", workspaceID, viewID).First(&wsViewMapping).Error; err != nil {
+	if err := wp.DB.Where("workspace_id = ? AND view_id = ? AND deleted_at IS NULL", workspaceID, viewID).First(&wsViewMapping).Error; err != nil {
 		if err == gorm.ErrRecordNotFound {
 			return nil, ErrResultNotFound(err)
 		}
@@ -938,7 +938,7 @@ func (wp *WorkspacePersister) DeleteTeamFromWorkspace(workspaceID, teamID core.U
 	}
 	var wsTeamMapping workspace.WorkspacesTeamsMapping
 
-	if err := wp.DB.Where("workspace_id = ? AND team_id = ?", workspaceID, teamID).First(&wsTeamMapping).Error; err != nil {
+	if err := wp.DB.Where("workspace_id = ? AND team_id = ? AND deleted_at IS NULL", workspaceID, teamID).First(&wsTeamMapping).Error; err != nil {
 		if err == gorm.ErrRecordNotFound {
 			return nil, ErrResultNotFound(err)
 		}
