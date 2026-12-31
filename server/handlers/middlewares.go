@@ -717,7 +717,7 @@ func persistAndPublishEvent(log logger.Handler, provider models.Provider, token 
 }
 
 // K8sFSMMiddleware wraps an HTTP handler function with Kubernetes finite state machine
-// background discovery, safely passing context and identity down the middleware chain.
+// background reachability probing, safely passing context and identity down the middleware chain.
 func (h *Handler) K8sFSMMiddleware(next func(http.ResponseWriter, *http.Request, *models.Preference, *models.User, models.Provider)) func(http.ResponseWriter, *http.Request, *models.Preference, *models.User, models.Provider) {
 	return func(w http.ResponseWriter, req *http.Request, prefObj *models.Preference, user *models.User, provider models.Provider) {
 		K8sFSMMiddleware(req.Context(), h, provider, user)
@@ -730,7 +730,7 @@ type dataHandlerToClusterID struct {
 	clusterID string
 }
 
-// K8sFSMMiddleware re-runs background discovery across connected Kubernetes contexts and registers meshsync handlers.
+// K8sFSMMiddleware runs background reachability probes across connected Kubernetes contexts and registers meshsync handlers.
 // It defensively extracts cluster contexts and guards against nil user or provider values to prevent runtime panics.
 func K8sFSMMiddleware(ctx context.Context, h *Handler, provider models.Provider, user *models.User) {
 	if h == nil || isNilProvider(provider) {

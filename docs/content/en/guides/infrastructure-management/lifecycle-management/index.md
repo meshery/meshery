@@ -144,7 +144,7 @@ A Kubernetes Connection's state is stored as its **Status**. The [states diagram
 |---|---|---|
 | **Discovered** | The Connection is on record; the cluster has not been verified. | A context is saved on import, or a **Not Found** Connection answers `discovery`. |
 | **Registered** | The cluster is reachable and its components are registered; no controllers are attached yet. | The server ID and version resolve. |
-| **Connected** | Status saved by a `connect` transition or selected directly. The discovery path runs `/livez` in Registered, but selecting Connected bypasses that check, and controller attachment is asynchronous, so it can be pending or failed. | A `connect` transition runs, or the user saves Connected directly. |
+| **Connected** | Status saved by a `connect` transition or selected directly. The discovery path runs `/livez` in Registered, but selecting Connected bypasses that check, and controller attachment is asynchronous, so it can be pending or failed. | A `connect` transition runs, a `/api/system/sync` reachability probe succeeds, or the user saves Connected directly. |
 | **Ignored** | The Connection stays on record. Existing MeshSync data handlers keep running. | You set the status to Ignored. |
 | **Maintenance** | A Connection status, but not part of the Kubernetes machine. | Nothing: no Kubernetes transition enters it. |
 | **Disconnected** | Previously connected; MeshSync data handlers and controllers are torn down, and the cluster's Operator stays installed. | You disconnect the Connection. |
@@ -163,6 +163,7 @@ The Kubernetes state machine (`server/machines/kubernetes`) also handles interna
 | Registered | `ignore` | Ignored |
 | Registered | `not found` | Not Found |
 | Registered | `delete` | Deleted |
+| Connected | `connect` | Connected |
 | Connected | `disconnect` | Disconnected |
 | Connected | `ignore` | Ignored |
 | Connected | `not found` | Not Found |
@@ -172,6 +173,9 @@ The Kubernetes state machine (`server/machines/kubernetes`) also handles interna
 | Disconnected | `connect` | Connected |
 | Disconnected | `delete` | Deleted |
 | Not Found | `discovery` | Discovered |
+| Not Found | `connect` | Connected |
+| Not Found | `disconnect` | Disconnected |
+| Not Found | `ignore` | Ignored |
 | Not Found | `delete` | Deleted |
 | Deleted | `delete` | Deleted |
 
