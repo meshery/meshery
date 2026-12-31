@@ -221,13 +221,13 @@ func TestGetProviderCapabilitiesTokenContext(t *testing.T) {
 
 	t.Run("valid TokenCtxKey loads capabilities", func(t *testing.T) {
 		var remoteCalls atomic.Int32
-		var gotAuth string
+		var gotAuth atomic.Value
 		remote := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			gotAuth.Store(r.Header.Get("Authorization"))
 			remoteCalls.Add(1)
-			gotAuth = r.Header.Get("Authorization")
 			w.Header().Set("Content-Type", "application/json")
 			w.WriteHeader(http.StatusOK)
-			_, _ = w.Write([]byte(`{"provider_name":"Meshery","provider_type":"remote"}`))
+			_, _ = w.Write([]byte(`{"providerName":"Meshery","providerType":"remote"}`))
 		}))
 		t.Cleanup(remote.Close)
 
@@ -245,12 +245,19 @@ func TestGetProviderCapabilitiesTokenContext(t *testing.T) {
 		if got := remoteCalls.Load(); got != 1 {
 			t.Fatalf("remote provider called %d times, want 1", got)
 		}
-		if gotAuth != "bearer valid-token" {
-			t.Fatalf("Authorization header = %q, want %q", gotAuth, "bearer valid-token")
+		auth, _ := gotAuth.Load().(string)
+		if auth != "bearer valid-token" {
+			t.Fatalf("Authorization header = %q, want %q", auth, "bearer valid-token")
 		}
 		var props ProviderProperties
 		if err := json.Unmarshal(rec.Body.Bytes(), &props); err != nil {
 			t.Fatalf("failed to decode response JSON: %v (body: %s)", err, rec.Body.String())
+		}
+		if props.ProviderName != "Meshery" {
+			t.Fatalf("ProviderName = %q, want %q", props.ProviderName, "Meshery")
+		}
+		if props.ProviderType != RemoteProviderType {
+			t.Fatalf("ProviderType = %q, want %q", props.ProviderType, RemoteProviderType)
 		}
 		if props.ProviderURL != remote.URL {
 			t.Fatalf("ProviderURL = %q, want %q", props.ProviderURL, remote.URL)
