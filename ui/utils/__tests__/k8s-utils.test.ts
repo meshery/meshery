@@ -151,6 +151,18 @@ describe('compareUnits', () => {
     expect(compareUnits('1.5Gi', '1Gi')).toBe(false);
     expect(compareUnits('1.50Gi', '1.5Gi')).toBe(true);
     expect(compareUnits('1e2', '100')).toBe(true);
+    expect(compareUnits('1.25e-2Gi', '0.01250Gi')).toBe(true);
+  });
+
+  it('compares quantities beyond JavaScript number precision', () => {
+    expect(compareUnits('9007199254740992', '9007199254740993')).toBe(false);
+    expect(compareUnits('9007199254740992', '9007199254740992')).toBe(true);
+  });
+
+  it('does not overflow large scientific quantities', () => {
+    expect(compareUnits('1e400', '1e400')).toBe(true);
+    expect(compareUnits('1e400', '1e401')).toBe(false);
+    expect(compareUnits('1e400', '10e399')).toBe(true);
   });
 
   it('returns false for non-numeric inputs', () => {

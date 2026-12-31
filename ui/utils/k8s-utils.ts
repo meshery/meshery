@@ -82,12 +82,46 @@ export function getTotalReplicas(item) {
 // compareUnits compares two units and returns true if their numeric value and unit suffix match
 export function compareUnits(quantity1, quantity2) {
   const parseUnit = (raw) => {
+    if (typeof raw !== 'string') {
+      return null;
+    }
+
     const normalized = raw.replace(/\s/g, '').toLowerCase();
     const match = normalized.match(/^([+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?)(.*)$/);
     if (!match) {
       return null;
     }
-    return { value: Number(match[1]), unit: match[2] };
+
+    const decimalMatch = match[1].match(
+      /^([+-]?)(?:(\d+)(?:\.(\d*))?|\.(\d+))(?:e([+-]?\d+))?$/,
+    );
+    if (!decimalMatch) {
+      return null;
+    }
+
+    const [, sign, whole, decimal, decimalOnly, exponentText] = decimalMatch;
+    const integer = whole ?? '0';
+    const fraction = decimal ?? decimalOnly ?? '';
+    let digits = `${integer}${fraction}`.replace(/^0+/, '');
+    let scale =
+      (exponentText ? BigInt(exponentText) : 0n) - BigInt(fraction.length);
+
+    if (!digits) {
+      return { sign: '', digits: '0', scale: 0n, unit: match[2] };
+    }
+
+    const trailingZeros = digits.match(/0+$/)?.[0].length ?? 0;
+    if (trailingZeros) {
+      digits = digits.slice(0, -trailingZeros);
+      scale += BigInt(trailingZeros);
+    }
+
+    return {
+      sign: sign === '-' ? '-' : '',
+      digits,
+      scale,
+      unit: match[2],
+    };
   };
 
   const qty1 = parseUnit(quantity1);
@@ -96,7 +130,12 @@ export function compareUnits(quantity1, quantity2) {
     return false;
   }
 
-  return qty1.value === qty2.value && qty1.unit === qty2.unit;
+  return (
+    qty1.sign === qty2.sign &&
+    qty1.digits === qty2.digits &&
+    qty1.scale === qty2.scale &&
+    qty1.unit === qty2.unit
+  );
 }
 
 export function normalizeUnit(resourceType, quantity) {
