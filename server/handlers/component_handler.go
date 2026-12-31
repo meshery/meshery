@@ -1558,7 +1558,7 @@ func parseOptionalBoolQueryParam(r *http.Request, key string, defaultVal bool) (
 			return false, fmt.Errorf("invalid boolean value %q for query parameter %q: %w", raw, key, err)
 		}
 		if i > 0 && parsed != value {
-			return false, fmt.Errorf("conflicting boolean values for query parameter %q", key)
+			return false, ErrInvalidBoolQueryParam(key, "conflicting repeated values")
 		}
 		value = parsed
 	}

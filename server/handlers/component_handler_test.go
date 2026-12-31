@@ -1149,6 +1149,22 @@ func TestParseOptionalBoolQueryParam(t *testing.T) {
 	}
 }
 
+func TestExportModelConflictingFlagsReturnMeshKitError(t *testing.T) {
+	h := &Handler{}
+	for _, key := range []string{"components", "relationships"} {
+		t.Run(key, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodGet, "/api/registry/export?name=kubernetes&"+key+"=true&"+key+"=false", nil)
+			rw := httptest.NewRecorder()
+			h.ExportModel(rw, req)
+
+			require.Equal(t, http.StatusBadRequest, rw.Code)
+			var body map[string]interface{}
+			require.NoError(t, json.Unmarshal(rw.Body.Bytes(), &body))
+			assert.Equal(t, ErrInvalidBoolQueryParamCode, body["code"])
+		})
+	}
+}
+
 func TestExportModelRejectsInvalidBooleanQueryParams(t *testing.T) {
 	h := &Handler{}
 	for _, query := range []string{
