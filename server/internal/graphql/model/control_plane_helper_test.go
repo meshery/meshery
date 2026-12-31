@@ -35,6 +35,7 @@ func TestGetControlPlaneState_ImageOrgWithoutRegistryHost(t *testing.T) {
 		{name: "tag and digest", image: "cilium/cilium:v1.15.6@sha256:9f2c1e5b8a7d4f6c0b3e2a1d9c8b7a6f5e4d3c2b1a0f9e8d7c6b5a4f3e2d1c0b", kept: true, wantVersion: "v1.15.6"},
 		{name: "registry port, tag and digest", image: "localhost:5000/cilium/cilium:v1.15.6@sha256:9f2c1e5b8a7d4f6c0b3e2a1d9c8b7a6f5e4d3c2b1a0f9e8d7c6b5a4f3e2d1c0b", kept: true, wantVersion: "v1.15.6"},
 		{name: "digest pinned", image: "cilium/cilium@sha256:9f2c1e5b8a7d4f6c0b3e2a1d9c8b7a6f5e4d3c2b1a0f9e8d7c6b5a4f3e2d1c0b", kept: true, wantVersion: "unknown"},
+		{name: "registry port and digest pinned", image: "localhost:5000/cilium/cilium@sha256:9f2c1e5b8a7d4f6c0b3e2a1d9c8b7a6f5e4d3c2b1a0f9e8d7c6b5a4f3e2d1c0b", kept: true, wantVersion: "unknown"},
 		{name: "unrelated image", image: "docker.io/library/nginx:1.25", kept: false},
 	}
 
