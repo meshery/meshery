@@ -243,9 +243,13 @@ func lintDesign(pf *designv1beta3.PatternFile, registry *lintRegistry) lintRepor
 // server's own Filler stage, and returns the references it cannot resolve.
 func resolveReferences(pf *designv1beta3.PatternFile) error {
 	var resolveErr error
-	stages.Filler(true)(&stages.Data{Pattern: pf}, nil, func(_ *stages.Data, err error) {
+	data := &stages.Data{Pattern: pf}
+	stages.Filler(true)(data, nil, func(_ *stages.Data, err error) {
 		resolveErr = err
 	})
+	for _, c := range pf.Components {
+		data.RestoreReferenceTypes(c, c.Component.Schema)
+	}
 	return resolveErr
 }
 

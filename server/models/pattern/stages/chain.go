@@ -21,6 +21,10 @@ type Data struct {
 	// declared holds the design's components as declared, before Format
 	// excluded the ignored ones, so that references keep their indexes.
 	declared []*component.ComponentDefinition
+
+	// typedReferences holds the fields the Filler stage filled with the text
+	// of a number or a boolean, for RestoreReferenceTypes.
+	typedReferences map[*component.ComponentDefinition][]typedReference
 }
 
 // ChainStageFunction is the type for function that will be invoked on each stage of the chain

@@ -100,6 +100,7 @@ func Validator(prov ServiceInfoProvider, act ServiceActionProvider, validate boo
 				component.Model = &model
 			}
 			act.Log(fmt.Sprintf("%s version for %s: %s", component.Model.Name, component.DisplayName, wc.Model.Model.Version)) //Eg: kubernetes version for Namespace: v1.25.0
+			data.RestoreReferenceTypes(component, wc.Component.Schema)
 			if core.Format {
 				component.Configuration = core.Format.DePrettify(component.Configuration, false)
 			}

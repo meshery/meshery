@@ -123,7 +123,7 @@ func Test_fillMap(t *testing.T) {
 		},
 	}
 
-	filled, err := fillMap(input, flattened)
+	filled, _, err := fillMap(input, flattened)
 	if err != nil {
 		t.Fatalf("fillMap failed: %v", err)
 	}
@@ -317,7 +317,7 @@ func TestFill_PreservesTextAroundReferences(t *testing.T) {
 		t.Fatalf("failed to unmarshal test design: %v", err)
 	}
 
-	err := fill(&p, map[string]interface{}{
+	_, err := fill(&p, map[string]interface{}{
 		"kind":    "Set",
 		"group":   "apps",
 		"release": "v1",
@@ -403,7 +403,7 @@ func TestFill_UnresolvedEmbeddedReferenceReturnsError(t *testing.T) {
 				t.Fatalf("failed to unmarshal test design: %v", err)
 			}
 
-			err := fill(&p, map[string]interface{}{})
+			_, err := fill(&p, map[string]interface{}{})
 			if err == nil {
 				t.Fatalf("expected an error for an unresolved reference in %s, got nil", tt.name)
 			}
@@ -451,7 +451,7 @@ func TestFill_ResolvesMultipleReferencesInOneField(t *testing.T) {
 		t.Fatalf("failed to unmarshal test design: %v", err)
 	}
 
-	err := fill(&p, map[string]interface{}{
+	_, err := fill(&p, map[string]interface{}{
 		"env":    "prod",
 		"team":   "platform",
 		"region": "eu",
@@ -507,7 +507,7 @@ func TestFill_NamespaceValueContainingReferenceIsResolvedAgainByConfiguration(t 
 		t.Fatalf("failed to unmarshal test design: %v", err)
 	}
 
-	err := fill(&p, map[string]interface{}{
+	_, err := fill(&p, map[string]interface{}{
 		"env":    "$(#ref.region)-x",
 		"region": "eu",
 	})

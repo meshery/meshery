@@ -71,7 +71,7 @@ func FillerFor(prov ServiceInfoProvider, skipPrintLogs bool) ChainStageFunction 
 				}
 			}
 		}
-		err = fill(data.Pattern, flattenedComponent)
+		data.typedReferences, err = fill(data.Pattern, flattenedComponent)
 		if next != nil {
 			next(data, err)
 		}
@@ -107,7 +107,9 @@ func referenceable(data *Data, isDelete bool) *pattern.PatternFile {
 }
 
 // fill resolves references across all components within the design pattern file.
-func fill(p *pattern.PatternFile, flattenedComponent map[string]interface{}) error {
+// It returns the fields it filled from a number or a boolean, by component.
+func fill(p *pattern.PatternFile, flattenedComponent map[string]interface{}) (map[*component.ComponentDefinition][]typedReference, error) {
+	typed := map[*component.ComponentDefinition][]typedReference{}
 	var errs []error
 	for _, component := range p.Components {
 		if err := fillDependsOn(p.Name, component, flattenedComponent); err != nil {
@@ -119,16 +121,18 @@ func fill(p *pattern.PatternFile, flattenedComponent map[string]interface{}) err
 		if err := fillVersion(component, flattenedComponent); err != nil {
 			errs = append(errs, resolveReferenceError(err))
 		}
-		if err := fillConfiguration(component, flattenedComponent); err != nil {
+		references, err := fillConfiguration(component, flattenedComponent)
+		if err != nil {
 			errs = append(errs, resolveReferenceError(err))
 		}
+		typed[component] = references
 
 		if err := fillType(component, flattenedComponent); err != nil {
 			errs = append(errs, resolveReferenceError(err))
 		}
 	}
 
-	return mergeErrors(errs)
+	return typed, mergeErrors(errs)
 }
 
 // fillDependsOn resolves the references a component's "dependsOn" entries carry
@@ -241,18 +245,40 @@ func fillType(component *component.ComponentDefinition, flattenedPattern map[str
 	return nil
 }
 
-// fillConfiguration resolves references within a component's configuration dictionary.
-func fillConfiguration(component *component.ComponentDefinition, flattenedPattern map[string]interface{}) (err error) {
-	component.Configuration, err = fillMap(component.Configuration, flattenedPattern)
+// fillConfiguration resolves references within a component's configuration
+// dictionary. It returns the fields it filled from a number or a boolean.
+func fillConfiguration(component *component.ComponentDefinition, flattenedPattern map[string]interface{}) (references []typedReference, err error) {
+	component.Configuration, references, err = fillMap(component.Configuration, flattenedPattern)
 	return
 }
 
-// fillMap recursively processes maps and slices to interpolate references in strings.
-func fillMap(mp map[string]interface{}, flattenedPattern map[string]interface{}) (map[string]interface{}, error) {
-	var _fillMap func(mp map[string]interface{}) (map[string]interface{}, error)
-	var _fillSlice func(s []interface{}) ([]interface{}, error)
+// typedValue returns the referenced value when str is exactly one reference
+// and the value is a number or a boolean.
+func typedValue(str string, flattenedPattern map[string]interface{}) (interface{}, bool) {
+	sub := FillerRegex.FindStringSubmatch(str)
+	if len(sub) < 2 || sub[0] != str {
+		return nil, false
+	}
+	switch val := flattenedPattern[sub[1]].(type) {
+	case float64, bool:
+		return val, true
+	}
+	return nil, false
+}
 
-	_fillSlice = func(s []interface{}) ([]interface{}, error) {
+// fillMap recursively processes maps and slices to interpolate references in
+// strings. It also returns the fields it filled from a number or a boolean.
+func fillMap(mp map[string]interface{}, flattenedPattern map[string]interface{}) (map[string]interface{}, []typedReference, error) {
+	var _fillMap func(mp map[string]interface{}, path []interface{}) (map[string]interface{}, error)
+	var _fillSlice func(s []interface{}, path []interface{}) ([]interface{}, error)
+	var references []typedReference
+
+	// at returns a new slice, so that sibling fields do not share one.
+	at := func(path []interface{}, key interface{}) []interface{} {
+		return append(path[:len(path):len(path)], key)
+	}
+
+	_fillSlice = func(s []interface{}, path []interface{}) ([]interface{}, error) {
 		for i, el := range s {
 			switch ccNode := el.(type) {
 			case string:
@@ -262,15 +288,18 @@ func fillMap(mp map[string]interface{}, flattenedPattern map[string]interface{})
 				}
 				if ok {
 					s[i] = val
+					if typed, ok := typedValue(ccNode, flattenedPattern); ok {
+						references = append(references, typedReference{at(path, i), typed, func() { s[i] = typed }})
+					}
 				}
 			case map[string]interface{}:
-				val, err := _fillMap(ccNode)
+				val, err := _fillMap(ccNode, at(path, i))
 				if err != nil {
 					return s, err
 				}
 				s[i] = val
 			case []interface{}:
-				val, err := _fillSlice(ccNode)
+				val, err := _fillSlice(ccNode, at(path, i))
 				if err != nil {
 					return s, err
 				}
@@ -280,7 +309,7 @@ func fillMap(mp map[string]interface{}, flattenedPattern map[string]interface{})
 		return s, nil
 	}
 
-	_fillMap = func(mp map[string]interface{}) (map[string]interface{}, error) {
+	_fillMap = func(mp map[string]interface{}, path []interface{}) (map[string]interface{}, error) {
 		for k, v := range mp {
 			switch cNode := v.(type) {
 			case string:
@@ -294,15 +323,18 @@ func fillMap(mp map[string]interface{}, flattenedPattern map[string]interface{})
 				}
 
 				mp[k] = val
+				if typed, ok := typedValue(cNode, flattenedPattern); ok {
+					references = append(references, typedReference{at(path, k), typed, func() { mp[k] = typed }})
+				}
 			case []interface{}:
-				val, err := _fillSlice(cNode)
+				val, err := _fillSlice(cNode, at(path, k))
 				if err != nil {
 					return mp, err
 				}
 				mp[k] = val
 			case map[string]interface{}:
 				var err error
-				mp[k], err = _fillMap(cNode)
+				mp[k], err = _fillMap(cNode, at(path, k))
 				if err != nil {
 					return mp, err
 				}
@@ -312,7 +344,8 @@ func fillMap(mp map[string]interface{}, flattenedPattern map[string]interface{})
 		return mp, nil
 	}
 
-	return _fillMap(mp)
+	filled, err := _fillMap(mp, nil)
+	return filled, references, err
 }
 
 // fillMapString substitutes all references in a string in a single pass without reprocessing substituted values.
