@@ -317,7 +317,7 @@ The Helm chart does not remove its CRDs on uninstall, and deleting a CRD deletes
 | The app logs `Error while connecting to PostgreSQL` | Confirm `my-postgresql-rw` exists in `cnpg-lab` and that the Secret's username matches the Cluster's `owner`. The Design uses `goals_user` for both. |
 | The HPA shows `<unknown>` | The Playground cluster has no Metrics Server. The app still runs; remove the HPA or ignore it. |
 | Some components are missing from the imported Design | The corresponding model is not registered in the Registry. Refresh the Registry, then import again. The deployment summary also names components that failed. |
-| The dry run reports a missing namespace | The Design declares `cnpg-lab` as a Namespace component. If you edited the Design and removed it, add it back, or deploy to an existing namespace. |
+| The dry run reports a missing namespace | The cluster would refuse to create the namespace for your credentials, or its name is not valid. Deploy to an existing namespace, or use credentials that may create namespaces. |
 
 ## What you learned
 

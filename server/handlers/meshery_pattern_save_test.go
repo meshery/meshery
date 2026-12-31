@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -16,6 +17,7 @@ import (
 	"github.com/meshery/meshery/server/models"
 	"github.com/meshery/meshery/server/models/httputil"
 	"github.com/meshery/meshkit/database"
+	"github.com/meshery/meshkit/encoding"
 	meshkiterrors "github.com/meshery/meshkit/errors"
 	"github.com/meshery/meshkit/models/catalog/v1alpha1"
 	"github.com/meshery/meshkit/models/events"
@@ -264,6 +266,41 @@ func assertPublishedVisibilityErrorResponse(t *testing.T, rec *httptest.Response
 	}
 }
 
+// The event names the version that was stored, not the one the request carried.
+func TestHandlePatternPOST_EventHasStoredVersion(t *testing.T) {
+	f := newPatternPOSTFixture(t)
+	id := uuid.Must(uuid.NewV4())
+	f.seed(t, id)
+	body := `{"id":"` + id.String() + `","name":"demo","designFile":{"id":"` + id.String() +
+		`","name":"demo","schemaVersion":"designs.meshery.io/v1beta1","version":"0.0.1","components":[],"relationships":[]}}`
+
+	// Both saves carry 0.0.1, as an editor that stays open does.
+	for i := 0; i < 2; i++ {
+		f.post(t, body)
+		var file struct {
+			Version string `json:"version" yaml:"version"`
+		}
+		if err := encoding.Unmarshal([]byte(f.load(t, id).PatternFile), &file); err != nil {
+			t.Fatalf("decode stored design: %v", err)
+		}
+		if file.Version == "" || file.Version == "0.0.1" {
+			t.Fatalf("stored version = %q, want a bump", file.Version)
+		}
+
+		var saved []events.Event
+		if err := f.db.Find(&saved).Error; err != nil || len(saved) != i+1 {
+			t.Fatalf("events = %d, want %d: %v", len(saved), i+1, err)
+		}
+		want := "Design demo saved at version " + file.Version
+		if !slices.ContainsFunc(saved, func(e events.Event) bool {
+			title, _ := e.Metadata[models.EventMetadataHistoryTitle].(string)
+			return e.Description == want && strings.HasPrefix(title, "Version "+file.Version+" ")
+		}) {
+			t.Errorf("no event says %q with that version in its history title: %+v", want, saved)
+		}
+	}
+}
+
 func TestHandlePatternPOST_RejectsPublishedVisibility(t *testing.T) {
 	for _, tc := range []struct {
 		name string
@@ -324,6 +361,47 @@ func TestHandlePatternUpdate_RejectsPublishedVisibility(t *testing.T) {
 	got := f.load(t, id)
 	if got.Name != "demo" || got.Visibility != models.Private {
 		t.Errorf("stored name/visibility = %q/%q, want demo/private", got.Name, got.Visibility)
+	}
+}
+
+func TestHandlePatternUpdate_DesignFile(t *testing.T) {
+	const suppliedFile = `name: supplied-design\nschemaVersion: designs.meshery.io/v1beta1\nversion: 0.0.3\ncomponents: []\n`
+	for _, tc := range []struct {
+		name, fileField string
+		keepsStored     bool
+	}{
+		{"left out", ``, true},
+		{"empty", `,"patternFile":""`, true},
+		{"supplied", `,"patternFile":"` + suppliedFile + `"`, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newPatternPOSTFixture(t)
+			id := uuid.Must(uuid.NewV4())
+			f.seed(t, id)
+
+			body := `{"patternData":{"id":"` + id.String() + `","name":"renamed"` + tc.fileField + `}}`
+			req := httptest.NewRequest(http.MethodPut, "/api/pattern/manifest", strings.NewReader(body))
+			req = mux.SetURLVars(req, map[string]string{"sourcetype": "manifest"})
+			rec := httptest.NewRecorder()
+			f.h.handlePatternUpdate(rec, req, nil, &models.User{ID: uuid.Must(uuid.NewV4())}, f.provider)
+
+			if rec.Code != http.StatusOK {
+				t.Fatalf("status = %d, body = %s", rec.Code, rec.Body.String())
+			}
+			got := f.load(t, id)
+			if got.Name != "renamed" {
+				t.Errorf("name = %q, want renamed", got.Name)
+			}
+			if tc.keepsStored {
+				if got.PatternFile != storedDesignFile {
+					t.Errorf("pattern_file = %q, want the stored design %q", got.PatternFile, storedDesignFile)
+				}
+				return
+			}
+			if !strings.Contains(got.PatternFile, "supplied-design") || !strings.Contains(got.PatternFile, "0.0.4") {
+				t.Errorf("pattern_file = %q, want the supplied design at 0.0.4", got.PatternFile)
+			}
+		})
 	}
 }
 

@@ -29,6 +29,11 @@ const (
 	// them, or both handlers receive - and persist - the same message.
 	meshsyncEventsSubject = "meshery.meshsync.core"
 
+	// ConnectionCapabilitiesKey is the component metadata key that holds the
+	// connection details MeshSync discovered for a resource ("connection" and
+	// "urls"). The registry's own list stays under "capabilities".
+	ConnectionCapabilitiesKey = "connectionCapabilities"
+
 	componentMetadataCacheMaxEntries = 512
 	componentMetadataCacheTTL        = 5 * time.Minute
 	componentMetadataFallbackTTL     = 1 * time.Minute
@@ -282,6 +287,18 @@ func (mh *MeshsyncDataHandler) Unmarshal(object interface{}) (meshsyncmodel.Kube
 	return obj, nil
 }
 
+// moveConnectionCapabilities moves the capabilities MeshSync discovered to
+// ConnectionCapabilitiesKey. Call it before merging the registry metadata, whose
+// own "capabilities" would overwrite them.
+func moveConnectionCapabilities(obj *meshsyncmodel.KubernetesResource) {
+	discovered, ok := obj.ComponentMetadata["capabilities"].(map[string]interface{})
+	if !ok {
+		return
+	}
+	obj.ComponentMetadata[ConnectionCapabilitiesKey] = discovered
+	delete(obj.ComponentMetadata, "capabilities")
+}
+
 // derives the state of the cluster from the events and persists it in the database
 func (mh *MeshsyncDataHandler) meshsyncEventsAccumulator(event *broker.Message) error {
 	defer lockDatabaseHandler(&mh.dbHandler)()
@@ -295,6 +312,7 @@ func (mh *MeshsyncDataHandler) meshsyncEventsAccumulator(event *broker.Message) 
 	switch event.EventType {
 	case broker.Add:
 		compMetadata, model := mh.getComponentMetadata(obj.APIVersion, obj.Kind)
+		moveConnectionCapabilities(&obj)
 		obj.ComponentMetadata = utils.MergeMaps(obj.ComponentMetadata, compMetadata)
 		obj.Model = model
 		result := mh.dbHandler.Create(&obj)
@@ -321,6 +339,7 @@ func (mh *MeshsyncDataHandler) meshsyncEventsAccumulator(event *broker.Message) 
 			return nil
 		}
 		compMetadata, model := mh.getComponentMetadata(obj.APIVersion, obj.Kind)
+		moveConnectionCapabilities(&obj)
 		obj.ComponentMetadata = utils.MergeMaps(obj.ComponentMetadata, compMetadata)
 		obj.Model = model
 		if err := mh.replaceMeshsyncResource(&obj); err != nil {
@@ -484,11 +503,16 @@ func (mh *MeshsyncDataHandler) persistStoreUpdate(object *meshsyncmodel.Kubernet
 			return nil
 		}
 		if order == 0 {
+			moveConnectionCapabilities(object)
+			if err := mh.restoreConnectionCapabilities(&cached, object); err != nil {
+				return err
+			}
 			return mh.recoverMissingRegistryMetadata(&cached)
 		}
 	}
 
 	compMetadata, model := mh.getComponentMetadata(object.APIVersion, object.Kind)
+	moveConnectionCapabilities(object)
 	object.ComponentMetadata = utils.MergeMaps(object.ComponentMetadata, compMetadata)
 	object.Model = model
 
@@ -504,6 +528,30 @@ func (mh *MeshsyncDataHandler) persistStoreUpdate(object *meshsyncmodel.Kubernet
 
 	go GetMeshSyncRegistrationQueue().Send(MeshSyncRegistrationData{MeshsyncDataHandler: *mh, Obj: *object})
 	mh.log.Info(action, " object: ", incoming.Name, "/", incoming.Namespace, " of kind: ", object.Kind, " in the database")
+	return nil
+}
+
+func (mh *MeshsyncDataHandler) restoreConnectionCapabilities(cached, incoming *meshsyncmodel.KubernetesResource) error {
+	discovered, ok := incoming.ComponentMetadata[ConnectionCapabilitiesKey]
+	if !ok || discovered == nil {
+		return nil
+	}
+
+	var persisted meshsyncmodel.KubernetesResource
+	if err := mh.dbHandler.Select("component_metadata").Find(&persisted, "id = ?", cached.ID).Error; err != nil {
+		return ErrDBRead(err)
+	}
+	if _, exists := persisted.ComponentMetadata[ConnectionCapabilitiesKey]; exists {
+		return nil
+	}
+	if persisted.ComponentMetadata == nil {
+		persisted.ComponentMetadata = make(map[string]interface{})
+	}
+	persisted.ComponentMetadata[ConnectionCapabilitiesKey] = discovered
+	if err := mh.dbHandler.Model(&meshsyncmodel.KubernetesResource{}).Where("id = ?", cached.ID).
+		UpdateColumns(&meshsyncmodel.KubernetesResource{ComponentMetadata: persisted.ComponentMetadata}).Error; err != nil {
+		return ErrDBPut(err)
+	}
 	return nil
 }
 

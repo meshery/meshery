@@ -197,7 +197,7 @@ export function createPatternsActions(deps) {
       .unwrap()
       .then(() => {
         updateProgress({ showProgress: false });
-        if (user.roleNames.includes('admin')) {
+        if (Array.isArray(user?.roleNames) && user.roleNames.includes('admin')) {
           notify({
             message: `${publishModal?.name} Design Published`,
             event_type: EVENT_TYPES.SUCCESS,

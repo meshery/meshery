@@ -19,6 +19,9 @@ import (
 // read error returns 400.
 func TestCredentialHandlers_BoundedRequestBody(t *testing.T) {
 	const maxBytes = maxCredentialPayloadSize
+	if maxCredentialPayloadSize != 4<<20 {
+		t.Fatalf("maxCredentialPayloadSize = %d, want 4 MiB", maxCredentialPayloadSize)
+	}
 	authUser := &models.User{ID: uuid.Must(uuid.NewV4())}
 
 	// Valid credential JSON padded inside the name field so the closing

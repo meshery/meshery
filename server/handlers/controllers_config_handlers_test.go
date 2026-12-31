@@ -1460,6 +1460,7 @@ func TestModeReconciliation_SerializesWithControllerSetup(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("timed out waiting for mode reconciliation to reach controller lock")
 	}
+
 	select {
 	case got := <-done:
 		t.Fatalf(
@@ -1470,6 +1471,7 @@ func TestModeReconciliation_SerializesWithControllerSetup(t *testing.T) {
 	case <-time.After(100 * time.Millisecond):
 		// Reconciliation must remain blocked until controllerLock is released.
 	}
+
 	if got := s.ctrlHelper.GetMeshsyncDeploymentMode(); got != connections.MeshsyncDeploymentModeOperator {
 		t.Fatalf("mode changed while controller lock was held: got %q", got)
 	}
@@ -1503,5 +1505,35 @@ func TestModeReconciliation_SerializesWithControllerSetup(t *testing.T) {
 
 	if got := s.ctrlHelper.GetMeshSyncDataHandlersForEachContext(); got == nil {
 		t.Fatal("expected embedded MeshSync handler after reconciliation")
+	}
+}
+
+// TestUpdateConnectionControllersConfig_ModeChangeBeforeConnectionIsTracked pins
+// that changing the mode right after a server restart, when no state machine
+// tracks the connection yet, saves the mode and answers with the new document.
+func TestUpdateConnectionControllersConfig_ModeChangeBeforeConnectionIsTracked(t *testing.T) {
+	h, provider := newControllersConfigTestHandler(t)
+	h.ConnectionToStateMachineInstanceTracker = &machines.ConnectionToStateMachineInstanceTracker{}
+	connID := seedKubernetesConnection(provider, nil)
+
+	rec := putConnectionConfig(h, provider, connID.String(), `{"operator":{"deploymentMode":"embedded"}}`)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200: %s", rec.Code, rec.Body.String())
+	}
+
+	if got := decodeLayered(t, rec).Effective.Operator; got == nil || got.DeploymentMode == nil || string(*got.DeploymentMode) != "embedded" {
+		t.Fatalf("effective operator config = %+v, want embedded mode", got)
+	}
+
+	if mode := connections.MeshsyncDeploymentModeFromMetadata(provider.stored[connID].Metadata); mode != connections.MeshsyncDeploymentModeEmbedded {
+		t.Errorf("saved mode = %q, want embedded", mode)
+	}
+
+	for _, event := range provider.events {
+		if event.Severity == events.Error {
+			t.Errorf("unexpected error event: %s", event.Description)
+		}
+	}
+}
 	}
 }
