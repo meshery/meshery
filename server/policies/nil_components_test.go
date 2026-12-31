@@ -18,6 +18,8 @@ func (nilTestLogger) Warnf(_ string, _ ...any) {}
 
 func TestPoliciesSkipNilDesignComponents(t *testing.T) {
 	id := uuid.Must(uuid.NewV4())
+	deletedID := uuid.Must(uuid.NewV4())
+	addedID := uuid.Must(uuid.NewV4())
 	comp := &component.ComponentDefinition{
 		ID: id,
 		Component: component.Component{
@@ -32,8 +34,12 @@ func TestPoliciesSkipNilDesignComponents(t *testing.T) {
 			},
 		},
 	}
+	deletedComp := &component.ComponentDefinition{
+		ID:        deletedID,
+		Component: component.Component{Kind: "ServiceAccount"},
+	}
 	design := &pattern.PatternFile{
-		Components: []*component.ComponentDefinition{nil, comp, nil},
+		Components: []*component.ComponentDefinition{nil, comp, deletedComp, nil},
 	}
 
 	// componentDeclarationByID
@@ -95,12 +101,12 @@ func TestPoliciesSkipNilDesignComponents(t *testing.T) {
 		},
 		{
 			Op: DeleteComponentOp,
-			ID: id.String(),
+			ID: deletedID.String(),
 		},
 		{
 			Op: AddComponentOp,
 			Component: &component.ComponentDefinition{
-				ID:        uuid.Must(uuid.NewV4()),
+				ID:        addedID,
 				Component: component.Component{Kind: "Role"},
 			},
 		},
@@ -110,6 +116,26 @@ func TestPoliciesSkipNilDesignComponents(t *testing.T) {
 	}
 	if updated == nil {
 		t.Fatal("applyActionsToDesign returned nil design")
+	}
+	if len(updated.Components) != 4 {
+		t.Fatalf("applyActionsToDesign component count = %d, want 4", len(updated.Components))
+	}
+	if updated.Components[0] != nil || updated.Components[2] != nil {
+		t.Fatalf("applyActionsToDesign did not preserve nil components: %v", updated.Components)
+	}
+	if got := updated.Components[1]; got == nil || got.ID != id {
+		t.Fatalf("updated component = %v, want component %s", got, id)
+	} else if got := objectGetNested(got.Configuration, []string{"metadata", "name"}, nil); got != "demo" {
+		t.Fatalf("updated component name = %v, want demo", got)
+	}
+	for _, got := range updated.Components {
+		if got != nil && got.ID == deletedID {
+			t.Fatalf("deleted component %s remains in result", deletedID)
+		}
+	}
+	added := updated.Components[len(updated.Components)-1]
+	if added == nil || added.ID != addedID || added.Component.Kind != "Role" {
+		t.Fatalf("added component = %v, want Role component %s", added, addedID)
 	}
 
 	// Binding component filters
