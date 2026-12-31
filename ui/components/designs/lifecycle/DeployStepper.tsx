@@ -64,12 +64,12 @@ export const ValidateContent = {
   cancel: true,
 };
 
-const StepWrapper = styled(Box)({
+export const StepWrapper = styled(Box)({
   padding: 0,
   overflowY: 'auto',
 });
 
-const StepContent = styled('div', {
+export const StepContent = styled('div', {
   // shouldForwardProp: (prop) => prop !== 'backgroundColor',
 })(({ theme, backgroundColor }) => ({
   paddingInline: theme.spacing(4),
@@ -316,7 +316,7 @@ export const FinishDeploymentStep = ({
   return null;
 };
 
-const SelectTargetStep = () => {
+export const SelectTargetStep = () => {
   const { organization } = useSelector((state) => state.ui);
   const { connectionMetadataState } = useSelector((state) => state.ui);
   const { controllerState: meshsyncControllerState } = useSelector((state) => state.ui);
@@ -335,7 +335,7 @@ const SelectTargetStep = () => {
   );
 };
 
-const DryRunStep = ({
+export const DryRunStep = ({
   handleClose,
   bypassDryRun,
   setBypassDryRun,
@@ -364,7 +364,7 @@ const DryRunStep = ({
         deployment_type={deployment_type}
       />
 
-      {getTotalCountOfDeploymentErrors(dryRunErrors) > 0 && (
+      {setBypassDryRun && getTotalCountOfDeploymentErrors(dryRunErrors) > 0 && (
         <CheckBoxField
           label="Bypass errors and initiate deployment"
           checked={bypassValidation}
@@ -373,13 +373,15 @@ const DryRunStep = ({
         />
       )}
 
-      <CheckBoxField
-        label="Include Dependencies"
-        checked={includeDependencies}
-        helpText="Deploys Custom Resource Definitions (CRDs) and operators based on the source from which a particular component was registered, [learn more](https://docs.meshery.io/guides/infrastructure-management/overview#auto-deployment-of-crds-and-operators) about auto deployment of dependencies"
-        onChange={toggleIncludeDependencies}
-        data-testid="include-dependencies"
-      />
+      {setIncludeDependencies && (
+        <CheckBoxField
+          label="Include Dependencies"
+          checked={includeDependencies}
+          helpText="Deploys Custom Resource Definitions (CRDs) and operators based on the source from which a particular component was registered, [learn more](https://docs.meshery.io/guides/infrastructure-management/overview#auto-deployment-of-crds-and-operators) about auto deployment of dependencies"
+          onChange={toggleIncludeDependencies}
+          data-testid="include-dependencies"
+        />
+      )}
     </Box>
   );
 };
