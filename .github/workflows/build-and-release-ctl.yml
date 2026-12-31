@@ -13,7 +13,7 @@ jobs:
     name: Mesheryctl build & release
     if: ${{ github.repository == 'meshery/meshery' && inputs.release-tag != '' && !contains(inputs.release-tag, 'patch') && !contains(inputs.release-tag, 'alpha') && !contains(inputs.release-tag, 'beta') && !contains(inputs.release-tag, 'rc') }}
     runs-on: macos-latest
-    timeout-minutes: 60
+    timeout-minutes: 180
     
     steps:
       - name: Check out code
