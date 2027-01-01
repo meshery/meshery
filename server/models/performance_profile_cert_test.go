@@ -47,6 +47,7 @@ func TestSanitizePerformanceProfileCertDataRejectsUnsupportedAndEmptyEnvelope(t 
 		`{"profiles":"not-an-array"}`,
 		`{"profiles":[{"metadata":"not-an-object"}]}`,
 		`{"id":"profile-1","metadata":"malformed"}`,
+		`[{"id":"profile-1","metadata":{"ca_certificate":{"file":"SECRET"}}}]`,
 	}
 	for _, raw := range tests {
 		if _, err := SanitizePerformanceProfileCertData([]byte(raw)); err == nil {
@@ -120,23 +121,44 @@ func TestSanitizeRejectsNonObjectMetadata(t *testing.T) {
 		}
 	}
 }
-func TestSanitizeRedactsCertificateAtAnyDepth(t *testing.T) {
-	for _, in := range []string{
-		`{"id":"a","metadata":{"ca_certificate":"SECRET"}}`,
-		`{"id":"a","metadata":{"ca_certificate":[{"file":"SECRET"}]}}`,
-		`{"id":"a","data":{"metadata":{"ca_certificate":{"file":"SECRET"}}}}`,
-		`{"profiles":[],"data":[{"metadata":{"CA_Certificate":{"FILE":"SECRET"}}}]}`,
-	} {
-		out, err := SanitizePerformanceProfileCertData([]byte(in))
-		if err != nil || strings.Contains(string(out), "SECRET") {
-			t.Errorf("%s -> %s %v", in, out, err)
-		}
+func TestSanitizeRedactsOnlyProfileCertificateFile(t *testing.T) {
+	in := `{"id":"a","metadata":{"ca_certificate":{"name":"ca.crt","file":"SECRET"},"custom":{"ca_certificate":"legacy-label"}},"data":{"metadata":{"ca_certificate":{"file":"OTHER-SECRET"}}}}`
+	out, err := SanitizePerformanceProfileCertData([]byte(in))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got map[string]interface{}
+	if err := json.Unmarshal(out, &got); err != nil {
+		t.Fatal(err)
+	}
+	metadata := got["metadata"].(map[string]interface{})
+	certificate := metadata["ca_certificate"].(map[string]interface{})
+	if certificate["name"] != "ca.crt" {
+		t.Fatalf("certificate name was not preserved: %#v", certificate)
+	}
+	if _, exists := certificate["file"]; exists {
+		t.Fatalf("certificate file was not redacted: %s", out)
+	}
+	custom := metadata["custom"].(map[string]interface{})
+	if custom["ca_certificate"] != "legacy-label" {
+		t.Fatalf("unrelated metadata was changed: %s", out)
+	}
+	data := got["data"].(map[string]interface{})
+	dataMetadata := data["metadata"].(map[string]interface{})
+	if !strings.Contains(string(out), "OTHER-SECRET") || dataMetadata["ca_certificate"].(map[string]interface{})["file"] != "OTHER-SECRET" {
+		t.Fatalf("unrelated nested data was modified: %s", out)
 	}
 }
 func TestRedactDoesNotMutateInput(t *testing.T) {
 	cert := map[string]interface{}{"name": "c", "file": "SECRET"}
-	meta := map[string]interface{}{"ca_certificate": cert}
-	RedactPerformanceProfileCertMetadata(meta)
+	meta := map[string]interface{}{"ca_certificate": cert, "CA_CERTIFICATE": "legacy-label", "custom": map[string]interface{}{"ca_certificate": "nested-label"}}
+	clean, changed := RedactPerformanceProfileCertMetadata(meta)
+	if !changed || clean["ca_certificate"].(map[string]interface{})["name"] != "c" {
+		t.Fatalf("certificate name was not preserved: %#v", clean)
+	}
+	if clean["CA_CERTIFICATE"] != "legacy-label" || clean["custom"].(map[string]interface{})["ca_certificate"] != "nested-label" {
+		t.Fatalf("unrelated metadata was changed: %#v", clean)
+	}
 	if cert["file"] != "SECRET" {
 		t.Fatal("input mutated")
 	}

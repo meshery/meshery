@@ -7,69 +7,57 @@ import (
 	"fmt"
 	"io"
 	"maps"
-	"slices"
 	"strings"
 )
 
 // RedactPerformanceProfileCertMetadata removes ca_certificate file data from
 // metadata without mutating the input.
 func RedactPerformanceProfileCertMetadata(metadata map[string]interface{}) (map[string]interface{}, bool) {
-	clean, changed := redactCertValue(metadata)
-	out, _ := clean.(map[string]interface{})
-	return out, changed
+	return redactProfileMetadata(metadata)
 }
 
-// redactCertValue walks v and strips certificate data from every ca_certificate
-// key at any depth. Changed maps and slices are cloned.
-func redactCertValue(v interface{}) (interface{}, bool) {
-	switch val := v.(type) {
-	case map[string]interface{}:
-		out, changed := maps.Clone(val), false
-		for key, child := range val {
-			if strings.EqualFold(key, "ca_certificate") {
-				cert, ok := child.(map[string]interface{})
-				if !ok {
-					// A string or array here can be the certificate itself.
-					if child != nil {
-						delete(out, key)
-						changed = true
-					}
-					continue
+func redactProfileMetadata(metadata map[string]interface{}) (map[string]interface{}, bool) {
+	var out map[string]interface{}
+	for key, value := range metadata {
+		if !strings.EqualFold(key, "ca_certificate") {
+			continue
+		}
+		certificate, ok := value.(map[string]interface{})
+		if !ok {
+			continue
+		}
+		for certKey := range certificate {
+			if strings.EqualFold(certKey, "file") {
+				if out == nil {
+					out = maps.Clone(metadata)
 				}
-				kept := maps.Clone(cert)
-				for certKey := range cert {
-					if strings.EqualFold(certKey, "file") {
-						delete(kept, certKey)
-						changed = true
-					}
-				}
-				child = kept
-				out[key] = kept
-			}
-			if clean, redacted := redactCertValue(child); redacted {
-				out[key] = clean
-				changed = true
+				cleanCertificate := maps.Clone(certificate)
+				delete(cleanCertificate, certKey)
+				out[key] = cleanCertificate
 			}
 		}
-		if !changed {
-			return val, false
-		}
-		return out, true
-	case []interface{}:
-		out, changed := slices.Clone(val), false
-		for i, item := range val {
-			if clean, redacted := redactCertValue(item); redacted {
-				out[i] = clean
-				changed = true
-			}
-		}
-		if !changed {
-			return val, false
-		}
-		return out, true
-	default:
-		return v, false
 	}
+	if out == nil {
+		return metadata, false
+	}
+	return out, true
+}
+
+func redactPerformanceProfileObject(profile map[string]interface{}) bool {
+	for key, value := range profile {
+		if strings.EqualFold(key, "metadata") {
+			metadata, ok := value.(map[string]interface{})
+			if !ok {
+				return false
+			}
+			clean, changed := redactProfileMetadata(metadata)
+			if changed {
+				profile[key] = clean
+			}
+			return changed
+		}
+	}
+	return false
 }
 
 func sensitiveJSONKey(key string) string {
@@ -159,8 +147,8 @@ func decodePerformanceProfileJSONValue(dec *json.Decoder) (interface{}, error) {
 }
 
 // SanitizePerformanceProfileCertData removes metadata.ca_certificate.file from
-// single profile objects, paginated {profiles: [...]} objects, and top-level
-// profile JSON arrays. It rejects malformed JSON, trailing values, and duplicate
+// single profile objects and paginated {profiles: [...]} objects. It rejects
+// malformed JSON, trailing values, and duplicate
 // keys. Certificate names and unrelated fields, including 64-bit numbers via
 // UseNumber, are preserved.
 func SanitizePerformanceProfileCertData(raw []byte) ([]byte, error) {
@@ -180,8 +168,28 @@ func SanitizePerformanceProfileCertData(raw []byte) ([]byte, error) {
 	if err := requirePerformanceProfileResponseShape(doc); err != nil {
 		return nil, err
 	}
-	clean, _ := redactCertValue(doc)
-	return json.Marshal(clean)
+	switch value := doc.(type) {
+	case map[string]interface{}:
+		if profiles, ok := getCaseInsensitive(value, "profiles"); ok {
+			if items, ok := profiles.([]interface{}); ok {
+				for _, item := range items {
+					redactPerformanceProfileObject(item.(map[string]interface{}))
+				}
+			}
+		} else {
+			redactPerformanceProfileObject(value)
+		}
+	}
+	return json.Marshal(doc)
+}
+
+func getCaseInsensitive(object map[string]interface{}, wanted string) (interface{}, bool) {
+	for key, value := range object {
+		if strings.EqualFold(key, wanted) {
+			return value, true
+		}
+	}
+	return nil, false
 }
 
 func requirePerformanceProfileResponseShape(doc interface{}) error {
@@ -212,14 +220,6 @@ func requirePerformanceProfileResponseShape(doc interface{}) error {
 			return nil
 		}
 		return fmt.Errorf("unsupported performance profile response shape")
-	case []interface{}:
-		for _, item := range value {
-			profile, ok := item.(map[string]interface{})
-			if !ok || !isPerformanceProfileObject(profile) {
-				return fmt.Errorf("unsupported performance profile array shape")
-			}
-		}
-		return nil
 	default:
 		return fmt.Errorf("unsupported performance profile response shape")
 	}
