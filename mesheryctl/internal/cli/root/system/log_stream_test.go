@@ -72,6 +72,43 @@ func TestSystemLogsPrintsOnlyLinesFromThePod(t *testing.T) {
 	}
 }
 
+func TestSnapshotLogStreamReadError(t *testing.T) {
+	setupK8sDashboardTestEnv(t, func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/apis/apps/v1/namespaces/meshery/deployments":
+			_, _ = io.WriteString(w, `{"items":[{"metadata":{"name":"meshery"}}]}`)
+		case "/api/v1/namespaces/meshery/pods":
+			_, _ = io.WriteString(w, `{"items":[{"metadata":{"name":"meshery-0"},"spec":{"containers":[{"name":"server"}]}}]}`)
+		case "/api/v1/namespaces/meshery/pods/meshery-0/log":
+			w.Header().Set("Content-Length", "100")
+			_, _ = io.WriteString(w, "final fragment")
+		default:
+			t.Errorf("unexpected request %s", r.URL)
+			http.NotFound(w, r)
+		}
+	})
+	prevCtx, prevFollow := logsCmd.Context(), systemLogsFlags.Follow
+	t.Cleanup(func() { logsCmd.SetContext(prevCtx); systemLogsFlags.Follow = prevFollow })
+	logsCmd.SetContext(context.Background())
+	systemLogsFlags.Follow = false
+	b := utils.SetupMeshkitLoggerTesting(t, false)
+
+	assertKubernetesLogReadError(t, logsCmd.RunE(logsCmd, nil))
+	if !strings.Contains(b.String(), "meshery-0/server\t|\tfinal fragment\n") {
+		t.Errorf("missing final server fragment in %q", b.String())
+	}
+}
+
+func assertKubernetesLogReadError(t *testing.T, err error) {
+	t.Helper()
+	if !errors.Is(err, io.ErrUnexpectedEOF) ||
+		!strings.Contains(err.Error(), "meshery-0/server: unexpected EOF") ||
+		!strings.Contains(err.Error(), "Check connectivity to the Kubernetes API server") {
+		t.Fatalf("expected a source-specific Kubernetes read error wrapping unexpected EOF, got %v", err)
+	}
+}
+
 type logWriteObserver struct {
 	io.Writer
 	marker string
@@ -250,9 +287,7 @@ func TestFollowedLogStreamExitStatus(t *testing.T) {
 			}
 			switch {
 			case tc.truncate:
-				if err == nil || !strings.Contains(err.Error(), "meshery-0/server: unexpected EOF") {
-					t.Fatalf("expected a source-specific read error, got %v", err)
-				}
+				assertKubernetesLogReadError(t, err)
 				if !strings.Contains(b.String(), "meshery-0/server\t|\tfinal fragment\n") {
 					t.Errorf("missing final server fragment in %q", b.String())
 				}

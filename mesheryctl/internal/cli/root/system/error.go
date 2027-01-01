@@ -29,6 +29,7 @@ import (
 const (
 	ErrLogStreamOpenCode                  = "mesheryctl-1308"
 	ErrLogStreamOpenSummaryCode           = "mesheryctl-1309"
+	ErrLogStreamReadCode                  = "mesheryctl-1310"
 	ErrHealthCheckFailedCode              = "mesheryctl-1060"
 	ErrStopMesheryCode                    = "mesheryctl-1062"
 	ErrResetMeshconfigCode                = "mesheryctl-1063"
@@ -842,5 +843,13 @@ func errLogStreamOpen(cause error) error {
 func errLogStreamOpenSummary(cause error) error {
 	return errors.New(ErrLogStreamOpenSummaryCode, errors.Alert, []string{},
 		[]string{"Failed to open one or more Kubernetes log streams"}, []string{}, []string{},
+	).WithCause(cause)
+}
+
+func errLogStreamRead(cause error) error {
+	return errors.New(ErrLogStreamReadCode, errors.Alert,
+		[]string{"Failed to read Kubernetes container logs"}, []string{cause.Error()},
+		[]string{"The Kubernetes API log stream failed while reading container logs."},
+		[]string{"Check connectivity to the Kubernetes API server and retry logs for the named pod and container."},
 	).WithCause(cause)
 }

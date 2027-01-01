@@ -346,6 +346,7 @@ mesheryctl system logs --tail 20 --follow meshery
 				// If a pod has multiple containers, get the logs from all the containers
 				for container := range pod.Spec.Containers {
 					containerName := pod.Spec.Containers[container].Name
+					source := formatLogSource(name, containerName)
 
 					// Get the logs from a container within the pod
 					podLogOpts := podLogOptions(containerName, systemLogsFlags)
@@ -358,7 +359,7 @@ mesheryctl system logs --tail 20 --follow meshery
 						if isLogStreamCancellation(streamCtx, err) {
 							break pods
 						}
-						sourceErr := fmt.Errorf("%s: %w", formatLogSource(name, containerName), err)
+						sourceErr := fmt.Errorf("%s: %w", source, err)
 						utils.Log.Error(errLogStreamOpen(sourceErr))
 						if openErr == nil {
 							openErr = sourceErr
@@ -366,10 +367,10 @@ mesheryctl system logs --tail 20 --follow meshery
 						continue
 					}
 					if !systemLogsFlags.Follow {
-						err := printLogStream(logs, formatLogSource(name, containerName))
+						err := printLogStream(logs, source)
 						_ = logs.Close()
 						if err != nil {
-							return utils.ErrReadResponseBody(err)
+							return errLogStreamRead(fmt.Errorf("%s: %w", source, err))
 						}
 					} else {
 						wg.Add(1)
@@ -383,13 +384,13 @@ mesheryctl system logs --tail 20 --follow meshery
 								readErrors = append(readErrors, sourceErr)
 								readMu.Unlock()
 							}
-						}(logs, formatLogSource(name, containerName))
+						}(logs, source)
 					}
 				}
 			}
 			wg.Wait()
 			if readErr := stderrors.Join(readErrors...); readErr != nil {
-				return utils.ErrReadResponseBody(readErr)
+				return errLogStreamRead(readErr)
 			}
 			if openErr != nil {
 				return errLogStreamOpenSummary(openErr)
