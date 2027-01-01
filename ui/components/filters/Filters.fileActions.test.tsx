@@ -1,3 +1,5 @@
+/* eslint-disable max-lines */
+import { importFilterSchema } from '@sistent/sistent';
 import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest';
 
 const updateProgress = vi.fn();
@@ -332,6 +334,11 @@ describe('createUploadHandler', () => {
 });
 
 describe('createHandleImportFilter', () => {
+  // Use the field names the real form submits, so a rename in the schema fails here.
+  const [{ then: fileBranch, else: urlBranch }] = importFilterSchema.allOf as any[];
+  const [fileField] = fileBranch.required;
+  const [urlField] = urlBranch.required;
+
   it('imports a File Upload payload and refreshes filters on success', async () => {
     const updateFilterFile = vi.fn(() => wrap());
     const notify = vi.fn();
@@ -347,8 +354,7 @@ describe('createHandleImportFilter', () => {
       uploadType: 'File Upload',
       config: 'cfg',
       name: 'n',
-      url: '',
-      file: 'rawdata' as any,
+      [fileField]: 'rawdata',
     });
     await flush();
 
@@ -381,8 +387,7 @@ describe('createHandleImportFilter', () => {
       uploadType: 'URL Upload',
       config: 'cfg',
       name: 'n',
-      url: 'http://e.com',
-      file: '' as any,
+      [urlField]: 'http://e.com',
     });
     await flush();
 
@@ -412,8 +417,7 @@ describe('createHandleImportFilter', () => {
       uploadType: 'File Upload',
       config: 'cfg',
       name: 'n',
-      url: '',
-      file: 'rd' as any,
+      [fileField]: 'rd',
     });
     await flush();
 
