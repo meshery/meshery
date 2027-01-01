@@ -5,7 +5,7 @@ aliases:
 - /concepts/models/
 ---
 
-Models are units of packaging for definitions of Meshery's logical object representations. Each model is versioned and encompasses a collection of components, relationships, policies, connections, and credentials. Meshery's internal object model provides a consistent and extensible way of capturing and characterizing the resources (applications, services, and infrastructure) under Meshery's management. Each model is versioned and bundles definitions of any number of components, relationships, policies, connections and credentials. Additionally, models can be exported as OCI-compatible images, defining the managed infrastructure, their interrelationships, and specific management details.
+Models are units of packaging for definitions of Meshery's logical object representations. Each model is versioned and encompasses a collection of components, relationships, policies, connections, and credentials. Meshery's internal object model provides a consistent and extensible way of capturing and characterizing the resources (applications, services, and infrastructure) under Meshery's management. Additionally, models can be exported as OCI-compatible images, defining the managed infrastructure, their interrelationships, and specific management details.
 
 ## Key aspects of Meshery Models
 
