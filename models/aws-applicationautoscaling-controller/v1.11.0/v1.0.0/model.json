@@ -3,7 +3,7 @@
   "schemaVersion": "models.meshery.io/v1beta2",
   "version": "v1.0.0",
   "name": "aws-applicationautoscaling-controller",
-  "displayName": "AWS Application Autoscaling",
+  "displayName": "AWS Applilcation Autoscaling",
   "status": "enabled",
   "registrant": {
     "id": "00000000-0000-0000-0000-000000000000",
