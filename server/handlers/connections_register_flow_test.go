@@ -122,6 +122,20 @@ func (f *registrationFlow) credentials() []models.Credential {
 	return credentials
 }
 
+func (f *registrationFlow) waitForPersistedEvent() []events.Event {
+	f.t.Helper()
+	var persisted []events.Event
+	for deadline := time.Now().Add(5 * time.Second); len(persisted) == 0; time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			f.t.Fatal("the failed connect persisted no event")
+		}
+		if err := f.db.Find(&persisted).Error; err != nil {
+			f.t.Fatalf("list events: %v", err)
+		}
+	}
+	return persisted
+}
+
 // telemetryServer answers the Grafana and Prometheus health endpoints when the
 // request carries the wanted Authorization header, and counts the checks.
 type telemetryServer struct {
@@ -277,6 +291,7 @@ func TestConnectFailureLeavesRegisteredUntilRegisteredAgain(t *testing.T) {
 	if code := f.connect(telemetryEvent(id, "grafana", unreachableURL(t), "first-token")); code == http.StatusOK {
 		t.Fatal("connect to an unreachable Grafana succeeded, want an error")
 	}
+	f.waitForPersistedEvent()
 	if got := f.stored(id).Status; got != connections.REGISTERED {
 		t.Fatalf("status after a failed connect = %q, want %q", got, connections.REGISTERED)
 	}
@@ -391,6 +406,7 @@ func TestConnectFailsWhenTheLinkedCredentialIsGone(t *testing.T) {
 	if got := f.stored(id).Status; got != connections.REGISTERED {
 		t.Fatalf("status = %q, want %q", got, connections.REGISTERED)
 	}
+	f.waitForPersistedEvent()
 }
 
 // A stored URL can carry credentials as its user name, in its query, or in a
@@ -426,15 +442,7 @@ func TestConnectFailureDoesNotExposeCredentialsInTheURL(t *testing.T) {
 					t.Fatal("connect succeeded, want an error")
 				}
 
-				var persisted []events.Event
-				for deadline := time.Now().Add(5 * time.Second); len(persisted) == 0; time.Sleep(10 * time.Millisecond) {
-					if time.Now().After(deadline) {
-						t.Fatal("the failed connect persisted no event")
-					}
-					if err := f.db.Find(&persisted).Error; err != nil {
-						t.Fatalf("list events: %v", err)
-					}
-				}
+				persisted := f.waitForPersistedEvent()
 				eventJSON, err := json.Marshal(persisted)
 				if err != nil {
 					t.Fatalf("marshal events: %v", err)
