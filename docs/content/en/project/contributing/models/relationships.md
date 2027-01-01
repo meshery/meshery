@@ -139,10 +139,30 @@ Once selected, note the relationship's `kind`, `type`, and `subType`. If an exis
 ### 3. Create a Relationship Definition as a JSON file
 
 Create a relationship definition as a JSON file, placing this new definition file
-into its respective model folder (see
-[Contributing to Models]({{< ref "project/contributing/models/models/index.md" >}})).
-A model may include any number of relationship definitions. Filename convention:
-`{kind}-{type}-{subType}-<suffix>.json`.
+into its respective model folder
+(`models/<model-name>/<model-version>/<definition-version>/relationships/`,
+for example,
+`models/cert-manager/v1.22.0/v1.0.0/relationships/edge-non-binding-reference-certificate-ingress-tls.json`;
+see [Contributing to Models]({{< ref "project/contributing/models/models/index.md" >}})).
+
+Meshery Server seeds relationships only from each model's newest
+`<model-version>` directory and the selected (most recently modified)
+`<definition-version>` subdirectory. Add or update relationships in the
+newest model version rather than an older one, as definitions in older
+versions are not registered.
+
+When the nightly job generates a new model version, it carries forward
+missing relationship definitions from the closest older version. Existing
+definitions generated for the new version take precedence, and relationships
+referencing component kinds that no longer exist are skipped.
+
+The nightly workflow no longer reads relationships from the Integrations
+sheet ([#27828](https://github.com/meshery/meshery/pull/27828)). Relationship
+definitions are maintained in the repository, so changes should be submitted
+through pull requests.
+
+A model may include any number of relationship definitions. Filename
+convention: `{kind}-{type}-{subType}-<suffix>.json`.
 
 Include:
 
