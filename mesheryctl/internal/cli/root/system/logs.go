@@ -157,6 +157,7 @@ var logsCmd = &cobra.Command{
 
 Pass a component name to print only that component's logs.
 If a component name matches multiple Kubernetes pods, use the full pod name.
+If a followed Kubernetes log stream fails, other streams continue. The command exits with an error after they finish.
 
 Use --tail to limit the number of existing lines and --since to print only recent logs.
 The --tail limit applies to each container, not to the whole output.
@@ -306,7 +307,11 @@ mesheryctl system logs --tail 20 --follow meshery
 			}
 
 			utils.Log.Info("Starting Meshery logging...")
-			wg := &sync.WaitGroup{}
+			streamCtx, cancelStreams := context.WithCancel(cmd.Context())
+			defer cancelStreams()
+			var wg sync.WaitGroup
+			var recordFailure sync.Once
+			var followErr error
 
 			// List all the pods similar to kubectl get pods -n MesheryNamespace
 			for _, pod := range podList.Items {
@@ -329,8 +334,13 @@ mesheryctl system logs --tail 20 --follow meshery
 					// Get the logs from a container within the pod
 					podLogOpts := podLogOptions(containerName, systemLogsFlags)
 
-					logs, err := streamPodLogs(cmd.Context(), client.KubeClient, utils.MesheryNamespace, name, podLogOpts)
+					logs, err := streamPodLogs(streamCtx, client.KubeClient, utils.MesheryNamespace, name, podLogOpts)
 					if err != nil {
+						cancelStreams()
+						wg.Wait()
+						if systemLogsFlags.Follow && errors.Is(err, context.Canceled) {
+							return followErr
+						}
 						return err
 					}
 					if !systemLogsFlags.Follow {
@@ -346,13 +356,16 @@ mesheryctl system logs --tail 20 --follow meshery
 							defer func() { _ = stream.Close() }()
 							// A cancelled command context ends the stream; it is not a failure.
 							if err := printLogStream(stream, source); err != nil && !errors.Is(err, context.Canceled) {
-								utils.Log.Errorf("error occurred while processing logs %v", err)
+								readErr := fmt.Errorf("%s: %w", source, err)
+								utils.Log.Error(readErr)
+								recordFailure.Do(func() { followErr = utils.ErrReadResponseBody(readErr) })
 							}
 						}(logs, formatLogSource(name, containerName))
 					}
 				}
 			}
 			wg.Wait()
+			return followErr
 		}
 		return nil
 	},

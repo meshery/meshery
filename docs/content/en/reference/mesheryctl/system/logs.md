@@ -18,6 +18,7 @@ Print existing Meshery logs. Use --follow to continue streaming new log entries.
 
 Pass a component name to print only that component's logs.
 If a component name matches multiple Kubernetes pods, use the full pod name.
+If a followed Kubernetes log stream fails, other streams continue. The command exits with an error after they finish.
 
 Use --tail to limit the number of existing lines and --since to print only recent logs.
 The --tail limit applies to each container, not to the whole output.
