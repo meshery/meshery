@@ -1,13 +1,19 @@
 package system
 
 import (
+	"bytes"
 	"context"
 	"io"
 	"net/http"
+	"os"
+	"os/signal"
+	"runtime"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/meshery/meshery/mesheryctl/pkg/utils"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 )
 
 func TestPrintLogStreamPreservesLinesAcrossReads(t *testing.T) {
@@ -64,39 +70,116 @@ func TestSystemLogsPrintsOnlyLinesFromThePod(t *testing.T) {
 	}
 }
 
+type logReadObserver struct {
+	io.Writer
+	failed chan struct{}
+}
+
+func (w logReadObserver) Write(p []byte) (int, error) {
+	n, err := w.Writer.Write(p)
+	if bytes.Contains(p, []byte("meshery-0/server: unexpected EOF")) {
+		close(w.failed)
+	}
+	return n, err
+}
+
 func TestFollowedLogStreamExitStatus(t *testing.T) {
 	for _, tc := range []struct {
-		name             string
-		truncate, cancel bool
+		name                                string
+		truncate, reject, cancel, interrupt bool
 	}{
-		{"truncated stream", true, false},
-		{"clean EOF", false, false},
-		{"command cancelled", false, true},
+		{name: "truncated stream", truncate: true},
+		{name: "later open rejected", truncate: true, reject: true},
+		{name: "open rejected without truncation", reject: true},
+		{name: "clean EOF"},
+		{name: "command cancelled during open", cancel: true},
+		{name: "terminal interrupt", interrupt: true},
+		{name: "terminal interrupt after truncation", truncate: true, interrupt: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			ctx, cancel := context.WithCancel(context.Background())
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 			defer cancel()
+			if tc.interrupt {
+				if runtime.GOOS == "windows" {
+					t.Skip("os.Process.Signal does not support os.Interrupt on Windows")
+				}
+				_, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+				defer stop()
+			}
+			sidecarReady := make(chan struct{})
+			readFailed := make(chan struct{})
+			openedAfterRejection := make(chan struct{})
 			setupK8sDashboardTestEnv(t, func(w http.ResponseWriter, r *http.Request) {
 				w.Header().Set("Content-Type", "application/json")
+				waitFor := func(ready <-chan struct{}) bool {
+					select {
+					case <-ready:
+						return true
+					case <-r.Context().Done():
+						return false
+					}
+				}
 				switch r.URL.Path {
 				case "/apis/apps/v1/namespaces/meshery/deployments":
 					_, _ = io.WriteString(w, `{"items":[{"metadata":{"name":"meshery"}}]}`)
 				case "/api/v1/namespaces/meshery/pods":
-					_, _ = io.WriteString(w, `{"items":[{"metadata":{"name":"meshery-0"},"spec":{"containers":[{"name":"server"},{"name":"sidecar"}]}}]}`)
+					containers := `{"name":"server"},{"name":"sidecar"}`
+					if tc.reject {
+						containers += `,{"name":"rejected"},{"name":"last"}`
+					}
+					_, _ = io.WriteString(w, `{"items":[{"metadata":{"name":"meshery-0"},"spec":{"containers":[`+containers+`]}}]}`)
 				case "/api/v1/namespaces/meshery/pods/meshery-0/log":
-					if r.URL.Query().Get("container") == "server" {
+					switch r.URL.Query().Get("container") {
+					case "server":
 						if tc.truncate {
 							w.Header().Set("Content-Length", "100")
 						}
 						_, _ = io.WriteString(w, "started\n")
-						if tc.cancel {
+						switch {
+						case tc.truncate:
+							w.(http.Flusher).Flush()
+							waitFor(sidecarReady)
+						case tc.cancel || tc.interrupt:
 							w.(http.Flusher).Flush()
 							<-r.Context().Done()
 						}
-					} else if tc.cancel {
-						cancel()
-					} else {
+					case "sidecar":
+						if tc.cancel {
+							cancel()
+							return
+						}
 						_, _ = io.WriteString(w, "healthy\n")
+						w.(http.Flusher).Flush()
+						close(sidecarReady)
+						if tc.truncate && !waitFor(readFailed) {
+							return
+						}
+						if tc.reject && !waitFor(openedAfterRejection) {
+							return
+						}
+						if tc.interrupt {
+							process, err := os.FindProcess(os.Getpid())
+							if err == nil {
+								err = process.Signal(os.Interrupt)
+							}
+							if err != nil {
+								t.Errorf("send terminal interrupt: %v", err)
+								cancel()
+							}
+							<-r.Context().Done()
+							return
+						}
+						_, _ = io.WriteString(w, "continued\n")
+					case "rejected":
+						if tc.truncate && !waitFor(readFailed) {
+							return
+						}
+						w.WriteHeader(http.StatusBadRequest)
+					case "last":
+						close(openedAfterRejection)
+					default:
+						t.Errorf("unexpected log request %s", r.URL)
+						http.NotFound(w, r)
 					}
 				default:
 					t.Errorf("unexpected request %s", r.URL)
@@ -108,16 +191,33 @@ func TestFollowedLogStreamExitStatus(t *testing.T) {
 			logsCmd.SetContext(ctx)
 			systemLogsFlags.Follow = true
 			b := utils.SetupMeshkitLoggerTesting(t, false)
+			log := utils.Log
+			log.UpdateErrorLogOutput(logReadObserver{Writer: os.Stderr, failed: readFailed})
+			t.Cleanup(func() { log.UpdateErrorLogOutput(os.Stderr) })
 			err := logsCmd.RunE(logsCmd, nil)
-			if tc.truncate {
+			if ctx.Err() == context.DeadlineExceeded {
+				t.Fatal("timed out waiting for followed logs to exit")
+			}
+			switch {
+			case tc.truncate:
 				if err == nil || !strings.Contains(err.Error(), "meshery-0/server: unexpected EOF") {
 					t.Fatalf("expected a source-specific read error, got %v", err)
 				}
-			} else if err != nil {
-				t.Fatal(err)
+			case tc.reject:
+				if !apierrors.IsBadRequest(err) {
+					t.Fatalf("expected the rejected request error, got %v", err)
+				}
+			default:
+				if err != nil {
+					t.Fatal(err)
+				}
 			}
-			if !tc.cancel && !strings.Contains(b.String(), "meshery-0/sidecar\t|\thealthy") {
-				t.Fatalf("missing healthy stream in %q", b.String())
+			if !tc.cancel && !tc.interrupt {
+				output := b.String()
+				_, remainder, _ := strings.Cut(output, "meshery-0/sidecar\t|\thealthy\n")
+				if !strings.Contains(remainder, "meshery-0/sidecar\t|\tcontinued\n") {
+					t.Fatalf("sidecar did not print both log lines in order in %q", output)
+				}
 			}
 		})
 	}
