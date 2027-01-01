@@ -123,7 +123,7 @@ const UrlStepper = React.memo(({ handleClose }: UrlStepperProps) => {
       testUrl = '^git://github\\.com/[\\w.-]+/[\\w.-]+(/[\\w.-]+/[\\w/-]+)?$';
     } else if (modelSource === 'artifact hub') {
       testUrl =
-        '^https://artifacthub\\.io/packages/(search\\?([^\\s#]*&)?ts_query_web=[\\w.~%+-]+(&[^\\s#]*)?|[\\w.-]+/[\\w.-]+/[\\w.-]+(/[\\w.~%+-]+)?(\\?[^\\s#]*)?)$';
+        '^https://artifacthub\\.io/packages/(search\\?([^\\s#]*&)?ts_query_web=[\\w.~%+-]+(&[^\\s#]*)?|[\\w.-]+/[\\w.-]+/[\\w.-]+(/[\\w.~%+-]+)?(\\?[^\\s#]*)?)(#\\S*)?$';
     }
     return new RegExp(testUrl).test(url);
   };

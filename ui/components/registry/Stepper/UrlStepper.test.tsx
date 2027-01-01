@@ -234,6 +234,10 @@ describe('UrlStepper', () => {
       'https://artifacthub.io/packages/search?ts_query_web=cert%20manager&sort=relevance&page=1',
       'https://artifacthub.io/packages/search?ts_query_web=cert+manager',
       'https://artifacthub.io/packages/search?kind=0&ts_query_web=cert-manager',
+      'https://artifacthub.io/packages/helm/bitnami/redis#parameters',
+      'https://artifacthub.io/packages/helm/bitnami/redis/19.0.0#parameters',
+      'https://artifacthub.io/packages/helm/bitnami/redis?modal=install#parameters',
+      'https://artifacthub.io/packages/search?ts_query_web=redis#results',
     ])('accepts the Artifact Hub URL %s', (url) => {
       enterUrl('Artifact Hub', url);
 
@@ -244,7 +248,9 @@ describe('UrlStepper', () => {
     it.each([
       'https://example.com/packages/helm/cert-manager/cert-manager',
       'https://artifacthub.io.example.com/packages/helm/cert-manager/cert-manager',
+      'https://example.com/packages/helm/bitnami/redis#parameters',
       'https://artifacthub.io/packages/search?sort=relevance',
+      'https://artifacthub.io/packages/search#ts_query_web=redis',
       'https://artifacthub.io/packages/search?ts_query_web=',
     ])('rejects %s for Artifact Hub', (url) => {
       enterUrl('Artifact Hub', url);
