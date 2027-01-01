@@ -110,6 +110,10 @@ jobs:
         if: github.event.action != 'closed'
         run: node --test docs/tests/skip-link.test.js
 
+      - name: Test the current page link in the docs sidebar
+        if: github.event.action != 'closed'
+        run: node --test docs/tests/sidebar.test.js
+
       - name: Test validation fields in the HTML and Markdown API references
         if: github.event.action != 'closed'
         run: node --test docs/tests/validation-reference.test.js
