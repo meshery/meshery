@@ -117,6 +117,13 @@ govulncheck ./...                                  # e.g. the root module
 
 **Error codes** (the `MeshKit Error Codes Utility` workflow) - CI builds the MeshKit `errorutil` and regenerates the error export; if your change adds or edits an error, regenerate and commit it. See [Contributing to Error Handling]({{< ref "project/contributing/contributing-error.md" >}}) for the full workflow.
 
+**Docs links** - the `Build Docs Preview` workflow lists broken internal links in its job summary without failing. To run the same check:
+
+```bash
+# from the docs/ directory
+make check-links
+```
+
 **Docs site** (the docs build and preview workflows).
 
 Local dev preview (starts a foreground server, so run it on its own):
