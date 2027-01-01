@@ -11,6 +11,8 @@ image:
   tag: stable-latest
   pullPolicy: Always
 
+# Environment variables of the Meshery Server container. Quote marks that are part of a value are
+# kept, except around a boolean or a number: '"true"' arrives as true (mesheryctl passes it that way).
 env:
   EVENT: mesheryLocal
   PROVIDER_BASE_URLS: "https://cloud.meshery.io,https://perf.smp-spec.io,https://cloud.layer5.io,https://platform.tata-consulting.co.uk,https://collab.eti.cisco.com,https://kickstart.metabit.com,https://provider.od10.in"
