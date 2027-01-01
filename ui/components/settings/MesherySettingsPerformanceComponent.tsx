@@ -151,14 +151,9 @@ const MesherySettingsPerformanceComponent = () => {
   };
 
   const handleError = (msg: string) => (error: unknown) => {
-    let finalMsg = msg;
-    if (typeof error === 'string') {
-      finalMsg = `${msg}: ${error}`;
-    }
     notify({
-      message: finalMsg,
+      message: formatApiError(error, msg).message,
       event_type: EVENT_TYPES.ERROR,
-      details: formatApiError(error, finalMsg).message,
     });
   };
 

@@ -804,8 +804,8 @@ describe('MesheryPerformanceComponent permission and query skipping', () => {
     ['string rejection', 'request timed out', 'request timed out'],
     ['error without message', { status: 500, data: {} }, 'Failed to create performance profile'],
   ])(
-    'formats %s details without [object Object] when saving a profile fails',
-    async (_label, err, expectedDetails) => {
+    'shows the reason from a %s in the toast when saving a profile fails',
+    async (_label, err, expectedMessage) => {
       const consoleErrorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
       savePerformanceProfileSpy.mockReturnValueOnce({
         unwrap: () => Promise.reject(err),
@@ -817,9 +817,8 @@ describe('MesheryPerformanceComponent permission and query skipping', () => {
 
         await waitFor(() => {
           expect(notifySpy).toHaveBeenCalledWith({
-            message: 'Failed to create performance profile',
+            message: expectedMessage,
             event_type: { type: 'error' },
-            details: expectedDetails,
           });
         });
       } finally {

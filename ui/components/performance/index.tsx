@@ -287,9 +287,8 @@ const MesheryPerformanceComponent_ = (props) => {
         console.error(err);
         updateProgress({ showProgress: false });
         notify({
-          message: 'Failed to create performance profile',
+          message: formatApiError(err, 'Failed to create performance profile').message,
           event_type: EVENT_TYPES.ERROR,
-          details: formatApiError(err, 'Failed to create performance profile').message,
         });
       });
   };

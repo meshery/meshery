@@ -336,7 +336,6 @@ describe('MesherySettingsPerformanceComponent', () => {
     [
       'RTK Query 500 error',
       { status: 500, data: { message: 'database unavailable' } },
-      'There was an error saving your preferences',
       'database unavailable',
     ],
     [
@@ -349,30 +348,18 @@ describe('MesherySettingsPerformanceComponent', () => {
           suggestedRemediation: ['Check database connection'],
         },
       },
-      'There was an error saving your preferences',
       '**Unable to save preferences**\n\n*Try:*\n- Check database connection\n\n`meshery-server-1001`',
     ],
-    [
-      'standard JS Error',
-      new Error('network failure'),
-      'There was an error saving your preferences',
-      'network failure',
-    ],
-    [
-      'string rejection',
-      'request timed out',
-      'There was an error saving your preferences: request timed out',
-      'request timed out',
-    ],
+    ['standard JS Error', new Error('network failure'), 'network failure'],
+    ['string rejection', 'request timed out', 'request timed out'],
     [
       'error without message',
       { status: 500, data: {} },
       'There was an error saving your preferences',
-      'There was an error saving your preferences',
     ],
   ])(
-    'formats %s details without [object Object]',
-    async (_label, err, expectedMsg, expectedDetails) => {
+    'shows the reason from a %s in the toast when saving preferences fails',
+    async (_label, err, expectedMessage) => {
       updateLoadTestPrefs.mockImplementationOnce(() => ({
         unwrap: () => Promise.reject(err),
       }));
@@ -382,9 +369,8 @@ describe('MesherySettingsPerformanceComponent', () => {
 
       await waitFor(() => {
         expect(notify).toHaveBeenCalledWith({
-          message: expectedMsg,
+          message: expectedMessage,
           event_type: 'error',
-          details: expectedDetails,
         });
       });
     },
