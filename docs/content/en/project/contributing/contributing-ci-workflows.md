@@ -58,7 +58,7 @@ If any changed path falls outside those, the PR is not exempt and needs a green 
 | Install Artifacts Drift Check | `check-install.yml` | PR touching `install/**` and related generated files | generated install artifacts match their sources |
 | Release Charts | `helm-chart-releaser.yml` | PR touching `install/kubernetes/**` | Helm chart lint and tests |
 | GraphQL Docs Sync Check | `graphql-docs-sync-check.yml` | PR touching the GraphQL schema or its docs | GraphQL reference docs match `schema.graphql` |
-| Build Docs Preview | `build-docs-preview.yml` | PR touching `docs/**` (except `docs/meetings/**`) or `mesheryctl/doc/**` | docs site builds; preview is posted back |
+| Build Docs Preview | `build-docs-preview.yml` | PR touching `docs/**` (except `docs/meetings/**`) or `mesheryctl/doc/**` | docs site builds and passes its browser tests; preview is posted back |
 | Docs clipboard / regression tests | `docs-clipboard-test.yml`, `docs-regression-tests.yml` | PR touching the relevant `docs/**` assets | docs behavior and rendering |
 | Pull Request Labeler | `labeler.yml` | `pull_request_target` | applies labels from changed paths |
 | Trivy Container Image Scan | `image-scan.yml` | `pull_request_target` (skips `docs/**`, `mesheryctl/**`, `*.md`, `.github/**`, `Makefile`); `push` | container image vulnerability scan |
