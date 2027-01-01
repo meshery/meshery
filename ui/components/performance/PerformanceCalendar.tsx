@@ -243,12 +243,8 @@ function PerformanceCalendar({ style }) {
         defaultDate={new Date()}
         localizer={localizer}
         style={{ height: '100%' }}
-        onRangeChange={(range) => {
-          const [from, to] = Array.isArray(range)
-            ? [range[0], range[range.length - 1]]
-            : [range.start, range.end];
-          setTime(generateDateRange(from, to));
-        }}
+        // @ts-ignore
+        onRangeChange={(range) => setTime(generateDateRange(range.start, range.end))}
         onSelectEvent={(results) => handleEventClick(results)}
       />
 
