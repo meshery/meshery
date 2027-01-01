@@ -99,7 +99,7 @@
 
 <script>
     function handleImageError(image) {
-        const fallbackSrc = '{{ strings.TrimPrefix "/" .Params.image | relURL }}';
+        const fallbackSrc = '{{ partial "models/icon-url.html" (dict "page" . "icon" .Params.image) }}';
         if (image.getAttribute('src') === fallbackSrc) return;
         image.src = fallbackSrc;
     }
