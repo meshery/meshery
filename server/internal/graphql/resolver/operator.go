@@ -5,12 +5,15 @@ import (
 	"fmt"
 
 	"github.com/gofrs/uuid"
+	"github.com/meshery/schemas/models/core"
+	"reflect"
 	"github.com/meshery/meshery/server/handlers"
 	serverutils "github.com/meshery/meshery/server/helpers/utils"
 	"github.com/meshery/meshery/server/internal/graphql/model"
 	mhelpers "github.com/meshery/meshery/server/machines/helpers"
 	"github.com/meshery/meshery/server/machines/kubernetes"
 	"github.com/meshery/meshery/server/models"
+	"github.com/meshery/meshkit/models/events"
 	"github.com/meshery/meshkit/utils"
 	"github.com/meshery/meshkit/utils/broadcast"
 	mesherykube "github.com/meshery/meshkit/utils/kubernetes"
@@ -178,12 +181,23 @@ func (r *Resolver) changeOperatorStatus(ctx context.Context, provider models.Pro
 	// Resolve the lifecycle owner before reporting the request as accepted, so a
 	// connection that cannot be acted on fails the mutation outright instead of
 	// reporting "processing" and then going quiet.
+	eventEnv := resolveOperatorEventEnv(ctx)
+	eventAction := "deploy"
+	if status == model.StatusDisabled {
+		eventAction = "undeploy"
+	}
 	machinectx, err := operatorMachineCtx(ctx, k8scontext)
 	if err != nil {
 		if r.Log != nil {
 			r.Log.Error(err)
 		}
 		r.broadcastOperatorStatus(effectiveCtxID, err, "error")
+		// Route the same failure through the events stream: the broadcast
+		// above goes to a channel with no production subscriber (#28040).
+		// Connection ID is not yet resolved here, so ActedUpon is a zero
+		// UUID - the event still carries the description, context ID in
+		// metadata, and severity, so the UI can surface it.
+		r.publishOperatorEvent(eventEnv, provider, core.Uuid{}, effectiveCtxID, eventAction, err.Error())
 		return model.StatusUnknown, err
 	}
 
@@ -193,6 +207,7 @@ func (r *Resolver) changeOperatorStatus(ctx context.Context, provider models.Pro
 			r.Log.Error(err)
 		}
 		r.broadcastOperatorStatus(effectiveCtxID, err, "error")
+		r.publishOperatorEvent(eventEnv, provider, core.Uuid{}, effectiveCtxID, eventAction, err.Error())
 		return model.StatusUnknown, err
 	}
 
@@ -202,6 +217,7 @@ func (r *Resolver) changeOperatorStatus(ctx context.Context, provider models.Pro
 			r.Log.Info("skipping operator deployment (in disabled mode)")
 		}
 		r.broadcastOperatorStatus(effectiveCtxID, err, "error")
+		r.publishOperatorEvent(eventEnv, provider, core.Uuid{}, effectiveCtxID, eventAction, err.Error())
 		return model.StatusDisabled, err
 	}
 
@@ -226,7 +242,12 @@ func (r *Resolver) changeOperatorStatus(ctx context.Context, provider models.Pro
 		subscribeBroker = model.SubscribeToBrokerForContext
 	}
 
-	go func(del bool, kubeclient *mesherykube.Client, targetCtxID string) {
+	// Capture identity bits the goroutine needs: the request context will
+	// be cancelled by the time the goroutine publishes, so eventEnv is
+	// closed over as a plain value (no ctx access inside the goroutine).
+	connUUID, _ := uuid.FromString(k8sCtx.ConnectionID)
+	connUUIDCore := core.Uuid(connUUID)
+	go func(del bool, kubeclient *mesherykube.Client, targetCtxID string, connUUID core.Uuid) {
 		panicked := serverutils.Guard("graphql-operator-deploy", r.Log, func() {
 			// SetOperatorDeployment carries the same guard the connect-time path
 			// uses, so an unresolvable chart version is refused identically here
@@ -239,6 +260,7 @@ func (r *Resolver) changeOperatorStatus(ctx context.Context, provider models.Pro
 					r.Log.Error(err)
 				}
 				r.broadcastOperatorStatus(targetCtxID, err, "error")
+				r.publishOperatorEvent(eventEnv, provider, connUUID, targetCtxID, eventAction, err.Error())
 				return
 			}
 
@@ -262,6 +284,7 @@ func (r *Resolver) changeOperatorStatus(ctx context.Context, provider models.Pro
 						r.Log.Error(err)
 					}
 					r.broadcastOperatorStatus(targetCtxID, err, "health")
+					r.publishOperatorEvent(eventEnv, provider, connUUID, targetCtxID, eventAction, err.Error())
 					return
 				}
 				if r.Log != nil {
@@ -285,9 +308,100 @@ func (r *Resolver) changeOperatorStatus(ctx context.Context, provider models.Pro
 			// has logged the panic and stack through utils.ReportRecoveredPanic;
 			// the broadcast carries a short user-facing message rather than the
 			// raw panic value.
-			r.broadcastOperatorStatus(targetCtxID, ErrOperatorDeployPanic(targetCtxID), "error")
+			panicErr := ErrOperatorDeployPanic(targetCtxID)
+			r.broadcastOperatorStatus(targetCtxID, panicErr, "error")
+			r.publishOperatorEvent(eventEnv, provider, connUUID, targetCtxID, eventAction, panicErr.Error())
 		}
-	}(deleteOperator, kubeclient, effectiveCtxID)
+	}(deleteOperator, kubeclient, effectiveCtxID, connUUIDCore)
 
 	return model.StatusProcessing, nil
+}
+
+// operatorEventEnv carries the identity bits needed to mint and route an
+// event from changeOperatorStatus. Extracted once at the top of the
+// request so the background goroutine can publish after the request
+// context has been cancelled.
+type operatorEventEnv struct {
+	token    string
+	userID   uuid.UUID
+	systemID uuid.UUID
+}
+
+// resolveOperatorEventEnv reads token, user, and system ID out of the
+// GraphQL request context. Any missing piece is left zero-valued - the
+// publish helper no-ops when it cannot identify the owner.
+func resolveOperatorEventEnv(ctx context.Context) operatorEventEnv {
+	var env operatorEventEnv
+	if t, ok := ctx.Value(models.TokenCtxKey).(string); ok {
+		env.token = t
+	}
+	if u, ok := ctx.Value(models.UserCtxKey).(*models.User); ok && u != nil {
+		// u.ID is core.Uuid (array type), directly convertible to gofrs uuid.UUID.
+		env.userID = uuid.UUID(u.ID)
+	}
+	if h, ok := ctx.Value(models.HandlerKey).(*handlers.Handler); ok && h != nil && h.SystemID != nil {
+		env.systemID = *h.SystemID
+	}
+	return env
+}
+
+// isNilResolverProvider mirrors handlers.isNilProvider: it reports nil for
+// both untyped nil and typed-nil pointer interfaces, because calling
+// PersistEvent on a typed-nil Provider panics in the same way as any
+// other nil-receiver method call.
+func isNilResolverProvider(provider models.Provider) bool {
+	if provider == nil {
+		return true
+	}
+	val := reflect.ValueOf(provider)
+	return val.Kind() == reflect.Pointer && val.IsNil()
+}
+
+// publishOperatorEvent persists an operator-flavored error event through
+// the provider and publishes it on the handler-wide EventBroadcaster, so
+// the initiating client sees the failure on the SSE events stream (the
+// transport the UI actually subscribes to in production). This is the
+// delivery-path complement to r.broadcastOperatorStatus, which publishes
+// to broadcast.OperatorSyncChannel - a channel with no production
+// subscriber since the operator GraphQL subscription was retired
+// (see meshery/meshery#28040). Both calls coexist: the broadcaster call
+// is cheap and preserves the hook if the subscription is ever revived.
+//
+// A missing EventBroadcaster, missing userID, or nil provider silently
+// no-ops rather than returning an error, because every caller here is
+// already on a failure path and a secondary delivery failure should not
+// mask the primary one.
+func (r *Resolver) publishOperatorEvent(env operatorEventEnv, provider models.Provider, connID core.Uuid, ctxID, action, description string) {
+	if r.Config == nil || r.Config.EventBroadcaster == nil {
+		return
+	}
+	if isNilResolverProvider(provider) {
+		return
+	}
+	var zero uuid.UUID
+	if env.userID == zero {
+		return
+	}
+	ownerID := core.Uuid(env.userID)
+	event := events.NewEvent().
+		ActedUpon(connID).
+		FromOwner(ownerID).
+		FromSystem(env.systemID).
+		WithCategory("operator").
+		WithAction(action).
+		WithSeverity(events.Error).
+		WithDescription(description).
+		WithMetadata(map[string]any{"contextID": ctxID}).
+		Build()
+	prepared := models.PrepareEventForPersistence(*event, r.Log)
+	persisted, perr := provider.PersistEvent(prepared, env.token)
+	if perr != nil {
+		if r.Log != nil {
+			r.Log.Error(perr)
+		}
+		return
+	}
+	if persisted.Event != nil {
+		r.Config.EventBroadcaster.Publish(ownerID, persisted.Event)
+	}
 }
