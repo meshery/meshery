@@ -220,7 +220,7 @@ const MesheryPerformanceComponent_ = (props) => {
     additionalOptionsEditVersionRef.current += 1;
     setTError('');
     setProfileName('');
-    setLoadGenerator('');
+    setLoadGenerator('fortio');
     setAdditionalOptions('');
     setUrl('');
     setMeshName('');
@@ -231,6 +231,11 @@ const MesheryPerformanceComponent_ = (props) => {
     setCookies('');
     setReqBody('');
     setContentType('');
+    setCaCertificate({});
+    setMetadata((prev) => ({
+      ...prev,
+      ca_certificate: {},
+    }));
     setTestName('');
     setPerformanceProfileID('');
     setDisableTest(true);
