@@ -37,7 +37,9 @@ var relationshipConformanceModels = []string{"kubernetes", "cert-manager", "infi
 // each entry must still fail to resolve, so fixing one forces its removal here.
 // Repair of the kubernetes entries is tracked in meshery/meshery#21490. The
 // aws-iam-controller entries were pinned when that model joined the scope, after
-// the review of meshery/meshery#27919.
+// the review of meshery/meshery#27919. Repair of edge-binding-permission-vcrwt
+// and edge-binding-permission-yqcrn is tracked in meshery/meshery#24616, and
+// repair of the rest in meshery/meshery#27970.
 var knownUnresolvedMutationPaths = map[string]bool{
 	"aws-iam-controller/edge-binding-permission-ddfju.json|Policy|configuration.policyDocument":                                      true,
 	"aws-iam-controller/edge-binding-permission-pmvgf.json|DBInstance|configuration.spec.iamDatabaseAuthenticationEnabled":           true,
