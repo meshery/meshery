@@ -270,7 +270,7 @@ jobs:
                 repository(owner: $owner, name: $repo) {
                   pullRequest(number: $number) {
                     id
-                    autoMergeRequest { enabledAt }
+                    autoMergeRequest { enabledAt mergeMethod }
                   }
                 }
               }`;
@@ -281,8 +281,23 @@ jobs:
               });
 
               if (pullRequest.autoMergeRequest) {
-                core.info(`Auto-merge is already enabled for PR #${prNumber}.`);
-                return;
+                if (pullRequest.autoMergeRequest.mergeMethod === 'MERGE') {
+                  core.info(`Auto-merge is already enabled for PR #${prNumber} with MERGE.`);
+                  core.setOutput('auto_merge_enabled', 'true');
+                  return;
+                }
+                core.info(`Replacing existing auto-merge method ${safeLog(pullRequest.autoMergeRequest.mergeMethod)} with MERGE for PR #${prNumber}.`);
+                const disableMutation = `mutation($pullRequestId: ID!) {
+                  disablePullRequestAutoMerge(input: {pullRequestId: $pullRequestId}) {
+                    pullRequest {
+                      number
+                      autoMergeRequest { enabledAt }
+                    }
+                  }
+                }`;
+                await github.graphql(disableMutation, {
+                  pullRequestId: pullRequest.id
+                });
               }
 
               const mutation = `mutation($input: EnablePullRequestAutoMergeInput!) {
@@ -322,11 +337,12 @@ jobs:
 
             const body = `### ✅ Meeting Minutes Auto-Merge Enabled 🗓️
 
-            This pull request is approved and has auto-merge enabled because it contains **only** changes to meeting minutes in \`docs/meetings/\`. GitHub will merge it through the merge queue once required checks pass.
+            This pull request has auto-merge enabled because it contains **only** changes to meeting minutes in \`docs/meetings/\`. GitHub will merge it through the merge queue once required checks pass.
 
             **Summary:**
             - Files modified: ${filesCount}
-            - Enabled by: @meshery-ci (Community Manager Bot)
+            - Auto-merge method: MERGE through the merge queue
+            - Managed by: @meshery-ci (Community Manager Bot)
 
             Thank you for keeping our meeting records up to date! 📝`;
 
@@ -339,6 +355,91 @@ jobs:
               });
             } catch (error) {
               core.warning(`Failed to post auto-merge comment: ${error.message}`);
+            }
+
+      # Disable a previously armed auto-merge when the PR head is no longer valid
+      - name: 🛑 Disable Auto-Merge When Validation or Head Check Fails
+        id: disable_auto_merge
+        if: always()
+        env:
+          PR_NUMBER: ${{ steps.validate.outputs.pr_number }}
+          VALIDATED_HEAD_SHA: ${{ steps.validate.outputs.validated_head_sha }}
+          IS_VALID: ${{ steps.validate.outputs.is_valid }}
+        uses: actions/github-script@v8
+        with:
+          github-token: ${{ secrets.COMMUNITY_MANAGER_TOKEN }}
+          script: |
+            const { owner, repo } = context.repo;
+            const safeLog = (value) => String(value || '').replace(/[\r\n]/g, ' ').replace(/::/g, ';');
+            const rawPrNumber = process.env.PR_NUMBER || String(context.payload.pull_request?.number || '');
+            const prNumber = parseInt(rawPrNumber, 10);
+            const expectedHeadSha = process.env.VALIDATED_HEAD_SHA || '';
+            const isValid = process.env.IS_VALID === 'true';
+
+            if (!prNumber || Number.isNaN(prNumber) || prNumber <= 0) {
+              core.info('No PR number available; skipping auto-merge cleanup.');
+              return;
+            }
+
+            try {
+              const query = `query($owner: String!, $repo: String!, $number: Int!) {
+                repository(owner: $owner, name: $repo) {
+                  pullRequest(number: $number) {
+                    id
+                    state
+                    baseRefName
+                    headRefOid
+                    autoMergeRequest { enabledAt mergeMethod }
+                  }
+                }
+              }`;
+              const { repository: { pullRequest } } = await github.graphql(query, {
+                owner,
+                repo,
+                number: prNumber
+              });
+
+              if (pullRequest.state !== 'OPEN' || !pullRequest.autoMergeRequest) {
+                return;
+              }
+
+              let reason = '';
+              if (!isValid) {
+                reason = 'validation did not pass for this head';
+              } else if (!expectedHeadSha) {
+                reason = 'validated head SHA is missing';
+              } else if (pullRequest.baseRefName !== 'master') {
+                reason = `base branch is ${safeLog(pullRequest.baseRefName)} instead of master`;
+              } else if (pullRequest.headRefOid !== expectedHeadSha) {
+                reason = `head changed from ${expectedHeadSha} to ${safeLog(pullRequest.headRefOid)}`;
+              }
+
+              if (!reason) {
+                return;
+              }
+
+              core.warning(`Disabling auto-merge for PR #${prNumber}: ${reason}.`);
+              const mutation = `mutation($pullRequestId: ID!) {
+                disablePullRequestAutoMerge(input: {pullRequestId: $pullRequestId}) {
+                  pullRequest {
+                    number
+                    autoMergeRequest { enabledAt }
+                  }
+                }
+              }`;
+              try {
+                await github.graphql(mutation, { pullRequestId: pullRequest.id });
+                core.info(`Disabled auto-merge for PR #${prNumber}.`);
+              } catch (error) {
+                const message = safeLog(error.message);
+                if (/not enabled|does not have auto.?merge|no auto.?merge/i.test(message)) {
+                  core.info(`Auto-merge was no longer enabled for PR #${prNumber}: ${message}`);
+                  return;
+                }
+                throw error;
+              }
+            } catch (error) {
+              core.setFailed(`Failed to disable auto-merge for PR #${prNumber}: ${safeLog(error.message)}`);
             }
 
       # Post rejection comment if validation failed
