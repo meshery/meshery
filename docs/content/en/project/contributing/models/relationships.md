@@ -204,6 +204,8 @@ When many `from`/`to` combinations would otherwise force a complicated `deny`, s
 #### Actions: mutatorRef and mutatedRef
 
 Patches copy values from one component to another when the selector matches. Both fields are nested arrays of string path segments (`string[][]`). Sequence length must match: index `i` of `mutatorRef` is copied onto index `i` of `mutatedRef`.
+For relationships that compare configured fields, the source and destination values
+must agree under the configured match strategy before the relationship is identified.
 
 ```json
 "mutatorRef": [["config", "url"], ["config", "name"]],
@@ -304,6 +306,8 @@ The WASMFilter example is hierarchical parent **wallet** (child config patched i
 Meshery evaluates designs with a built-in policy engine, written in Go. The engine and its policies are in [`server/policies`](https://github.com/meshery/meshery/tree/master/server/policies). It selects the policy for each definition by `kind`, `type`, and `subType`. To change the engine or add a policy, see [Contributing to Meshery Policies]({{< ref "project/contributing/contributing-policies.md" >}}).
 
 For `POST /api/registry/relationships/evaluate`, setting `options.returnDiffOnly` to `true` returns the net changes in `design.relationships`. Meshery evaluates the complete design on each pass and matches active relationships by ID. It compares the public JSON captured before evaluation with the final public JSON, including metadata such as styles and descriptions. Changes confined to internal fields have no effect on the diff. Added and updated relationships use their final state. Relationships that were active in the submitted design and are no longer active are returned with `status: deleted`. Unchanged relationships and deletion markers for relationships that were already inactive are omitted.
+
+Set `options.enableTrace` to `true` to include reasons in the response's existing `trace.policyActions` field. The reasons cover relationships removed during evaluation and component pairs considered by registered definitions but not linked. This is opt-in; without it, evaluation keeps its previous response behavior. Reasons identify components and configuration paths, but do not include configuration values.
 
 In diff mode, `design.components` contains only newly added components that were successfully hydrated from the registry and are present in the final design. Omit `options.returnDiffOnly` or set it to `false` to return the complete evaluated design.
 

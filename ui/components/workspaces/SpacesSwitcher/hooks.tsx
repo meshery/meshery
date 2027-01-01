@@ -10,6 +10,7 @@ import { EVENT_TYPES } from 'lib/event-types';
 import { iconMedium } from 'css/icons.styles';
 import { updateProgress } from '@/store/slices/mesheryUi';
 import downloadContent, { downloadFileFromContent } from '@/utils/fileDownloader';
+import { formatApiError } from '@/utils/helpers/meshkitError';
 
 const useInfiniteScroll = ({ isLoading, hasMore, onLoadMore }) => {
   const loadingRef = useRef(null);
@@ -127,10 +128,12 @@ export const handleUpdatePatternVisibility = async ({
       catalogData: selectedResource.catalogData,
       designFile: JsonParse(selectedResource.patternFile),
       visibility: value,
+      expectedUpdatedAt: selectedResource.updatedAt,
     },
   });
   return {
-    error: res?.error?.error,
+    error: res?.error ? formatApiError(res.error).message : undefined,
+    updatedAt: res?.data?.[0]?.updatedAt,
   };
 };
 
@@ -142,7 +145,7 @@ export const handleUpdateViewVisibility = async ({ value, updateView, selectedRe
     },
   });
   return {
-    error: res.error?.error,
+    error: res?.error ? formatApiError(res.error).message : undefined,
   };
 };
 

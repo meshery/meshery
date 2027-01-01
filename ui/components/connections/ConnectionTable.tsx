@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ResponsiveDataTable } from '@sistent/sistent';
+import { ResponsiveDataTable, useHasPermission } from '@sistent/sistent';
+import { Keys } from '@meshery/schemas/permissions';
 import LoadingScreen from '../shared/LoadingState/LoadingComponent';
 import { EVENT_TYPES } from '../../lib/event-types';
 import ConnectionStateTransitionModal from './ConnectionStateTransitionModal';
@@ -231,27 +232,37 @@ const ConnectionTable = ({
     },
     undefined,
   );
+  const canViewEnvironments = useHasPermission(Keys.WorkspaceManagementViewEnvironment);
+
   const {
     data: environmentsResponse,
-    isSuccess: isEnvironmentsSuccess,
-    isError: isEnvironmentsError,
+    isSuccess: rawIsEnvironmentsSuccess,
+    isError: rawIsEnvironmentsError,
     error: environmentsError,
   } = useGetEnvironmentsQuery(
     // Without a page size the server returns only its default first page of
     // 10, which would hide every later environment from this select.
     { orgId: organization?.id, pagesize: 'all' },
     {
-      skip: !organization?.id,
+      skip: !organization?.id || !canViewEnvironments,
     },
   );
 
+  // `skip` stops new requests but leaves cached RTK Query data intact, so gate
+  // the derived state on `canViewEnvironments` too in case permission changes
+  // after an earlier fetch.
+  const isEnvironmentsSuccess = canViewEnvironments && rawIsEnvironmentsSuccess;
+  const isEnvironmentsError = canViewEnvironments && rawIsEnvironmentsError;
+
   const environmentOptions = useMemo(
     () =>
-      (environmentsResponse?.environments || []).map((env) => ({
-        label: env.name,
-        value: env.id,
-      })),
-    [environmentsResponse?.environments],
+      canViewEnvironments
+        ? (environmentsResponse?.environments || []).map((env) => ({
+            label: env.name,
+            value: env.id,
+          }))
+        : [],
+    [canViewEnvironments, environmentsResponse?.environments],
   );
 
   useEffect(() => {

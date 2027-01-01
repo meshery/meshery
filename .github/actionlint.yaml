@@ -1,0 +1,11 @@
+# Findings that actionlint should skip. See https://github.com/rhysd/actionlint/blob/main/docs/config.md
+paths:
+  .github/workflows/release-notes.yml:
+    ignore:
+      # `queue` is a valid concurrency key that actionlint 1.7.12 does not know yet.
+      # Remove this entry once a release fixes https://github.com/rhysd/actionlint/issues/657.
+      - 'unexpected key "queue" for "concurrency" section'
+  .github/workflows/test-e2e.yml:
+    ignore:
+      # Remove this entry once https://github.com/meshery/meshery/pull/24835 is merged.
+      - 'input "include-pr-metadata" is not defined in action'

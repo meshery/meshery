@@ -33,6 +33,15 @@ func (p *Plan) IsFeasible() (bool, error) {
 // A component that is never dispatched, because a component it declared a
 // dependency on did not succeed, is reported to withheld instead.
 func (p *Plan) Execute(ctx context.Context, cb VisitFn, withheld WithheldFn, log logger.Handler) error {
+	return p.ExecuteWithSemaphore(ctx, nil, cb, withheld, log)
+}
+
+// ExecuteWithSemaphore traverses the plan like Execute, bounding concurrent
+// visitor calls with sem instead of allocating a per-plan semaphore. Callers
+// executing the same plan independently across multiple contexts pass one
+// shared semaphore so concurrency stays bounded across all contexts.
+// When sem is nil, Execute's default per-plan semaphore is used.
+func (p *Plan) ExecuteWithSemaphore(ctx context.Context, sem chan struct{}, cb VisitFn, withheld WithheldFn, log logger.Handler) error {
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -52,6 +61,7 @@ func (p *Plan) Execute(ctx context.Context, cb VisitFn, withheld WithheldFn, log
 	if err != nil {
 		return err
 	}
+	parallelGraph.Semaphore = sem
 
 	return parallelGraph.Traverse(ctx, cb, withheld, log)
 }

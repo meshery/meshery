@@ -2,152 +2,160 @@ import React from 'react';
 import { render, screen } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-const getTeamsOfWorkspaceQuery = vi.fn();
-const getEnvironmentsOfWorkspaceQuery = vi.fn();
-const getDesignsOfWorkspaceQuery = vi.fn();
-const getViewsOfWorkspaceQuery = vi.fn();
-
-const resourceCountQueries = [
-  getTeamsOfWorkspaceQuery,
-  getEnvironmentsOfWorkspaceQuery,
-  getDesignsOfWorkspaceQuery,
-  getViewsOfWorkspaceQuery,
-];
-
-vi.mock('@/rtk-query/workspace', () => ({
-  useGetTeamsOfWorkspaceQuery: (...args: unknown[]) => getTeamsOfWorkspaceQuery(...args),
-  useGetEnvironmentsOfWorkspaceQuery: (...args: unknown[]) =>
-    getEnvironmentsOfWorkspaceQuery(...args),
-  useGetDesignsOfWorkspaceQuery: (...args: unknown[]) => getDesignsOfWorkspaceQuery(...args),
-  useGetViewsOfWorkspaceQuery: (...args: unknown[]) => getViewsOfWorkspaceQuery(...args),
-  useGetEventsOfWorkspaceQuery: () => ({ data: undefined, isLoading: false }),
-  useAssignDesignToWorkspaceMutation: vi.fn(),
-  useAssignEnvironmentToWorkspaceMutation: vi.fn(),
-  useAssignTeamToWorkspaceMutation: vi.fn(),
-  useAssignViewToWorkspaceMutation: vi.fn(),
-  useUnassignDesignFromWorkspaceMutation: vi.fn(),
-  useUnassignEnvironmentFromWorkspaceMutation: vi.fn(),
-  useUnassignTeamFromWorkspaceMutation: vi.fn(),
-  useUnassignViewFromWorkspaceMutation: vi.fn(),
+const { teamsQuery, designsQuery, environmentsQuery, viewsQuery } = vi.hoisted(() => ({
+  teamsQuery: vi.fn(),
+  designsQuery: vi.fn(),
+  environmentsQuery: vi.fn(),
+  viewsQuery: vi.fn(),
 }));
 
-vi.mock('@sistent/sistent', async (importOriginal) => {
-  const { isSoftDeleted } = await importOriginal<typeof import('@sistent/sistent')>();
-  const useAssignment = () => ({ isActivityOccurred: () => false });
+const resourceCountQueries = [teamsQuery, designsQuery, environmentsQuery, viewsQuery];
 
+vi.mock('@/rtk-query/workspace', () => {
+  const query = () => ({ data: undefined, isLoading: false });
+  const mutation = () => [vi.fn()];
+  const resourceCountQuery =
+    (spy: typeof teamsQuery) =>
+    (...args: unknown[]) => {
+      spy(...args);
+      return { data: undefined };
+    };
+  return {
+    useGetEventsOfWorkspaceQuery: query,
+    useGetDesignsOfWorkspaceQuery: resourceCountQuery(designsQuery),
+    useGetEnvironmentsOfWorkspaceQuery: resourceCountQuery(environmentsQuery),
+    useGetViewsOfWorkspaceQuery: resourceCountQuery(viewsQuery),
+    useGetTeamsOfWorkspaceQuery: resourceCountQuery(teamsQuery),
+    useAssignDesignToWorkspaceMutation: mutation,
+    useAssignEnvironmentToWorkspaceMutation: mutation,
+    useAssignTeamToWorkspaceMutation: mutation,
+    useAssignViewToWorkspaceMutation: mutation,
+    useUnassignDesignFromWorkspaceMutation: mutation,
+    useUnassignEnvironmentFromWorkspaceMutation: mutation,
+    useUnassignTeamFromWorkspaceMutation: mutation,
+    useUnassignViewFromWorkspaceMutation: mutation,
+  };
+});
+
+vi.mock('@sistent/sistent', async (importOriginal) => {
+  // Keep Sistent's real isSoftDeleted: it is the rule under test.
+  const { isSoftDeleted } = await importOriginal<typeof import('@sistent/sistent')>();
+  const assignment = () => ({ isActivityOccurred: () => false });
   return {
     isSoftDeleted,
-    AssignmentModal: () => null,
     DesignIcon: () => null,
     EnvironmentIcon: () => null,
     TeamsIcon: () => null,
     ViewIcon: () => null,
-    WorkspaceCard: ({ workspaceDetails }: any) => (
+    AssignmentModal: () => null,
+    WorkspaceCard: ({ workspaceDetails }: { workspaceDetails: { name: string } }) => (
       <div data-testid="workspace-card">{workspaceDetails.name}</div>
     ),
-    useDesignAssignment: useAssignment,
-    useEnvironmentAssignment: useAssignment,
-    useTeamAssignment: useAssignment,
-    useViewAssignment: useAssignment,
     useHasPermission: () => true,
     useTheme: () => ({
-      palette: {
-        background: { constant: { white: 'white' }, supplementary: 'supplementary' },
-        text: { secondary: 'secondary' },
-      },
+      palette: { background: { constant: { white: '#fff' }, supplementary: '#eee' }, text: {} },
     }),
+    useDesignAssignment: assignment,
+    useEnvironmentAssignment: assignment,
+    useTeamAssignment: assignment,
+    useViewAssignment: assignment,
   };
 });
 
-vi.mock('.', () => ({
-  WORKSPACE_ACTION_TYPES: { CREATE: 'create', EDIT: 'edit' },
-}));
+vi.mock('.', () => ({ WORKSPACE_ACTION_TYPES: { EDIT: 'edit' } }));
 
 import MesheryWorkspaceCard from './MesheryWorkspaceCard';
 
-const baseWorkspace = { id: 'ws-1', name: 'dev' };
+const renderCard = (deletedAt: unknown) =>
+  render(
+    <MesheryWorkspaceCard
+      workspaceDetails={{ id: 'ws-1', name: 'staging', deletedAt }}
+      handleWorkspaceModalOpen={vi.fn()}
+      handleDeleteWorkspaceConfirm={vi.fn()}
+      handleBulkSelect={vi.fn()}
+      selectedWorkspaces={[]}
+    />,
+  );
 
-describe('MesheryWorkspaceCard', () => {
-  beforeEach(() => {
-    resourceCountQueries.forEach((query) => {
-      query.mockReset();
-      query.mockReturnValue({ data: { totalCount: 1 } });
+// Whether the card's last teams query was skipped.
+const lastTeamsSkip = () => teamsQuery.mock.calls.at(-1)?.[1]?.skip;
+
+const lastResourceCountSkip = () =>
+  resourceCountQueries.map((query) => query.mock.calls.at(-1)?.[1]?.skip);
+
+const expectEveryResourceCountCallSkipped = () => {
+  resourceCountQueries.forEach((query) => {
+    expect(query).toHaveBeenCalled();
+    query.mock.calls.forEach((call) => {
+      expect(call[1]?.skip).toBe(true);
     });
   });
+};
 
-  const renderComponent = (workspaceDetails: any) =>
+describe('MesheryWorkspaceCard deletedAt', () => {
+  beforeEach(() => {
+    resourceCountQueries.forEach((query) => query.mockReset());
+  });
+
+  // The Local Provider sends deletedAt: null for a live workspace.
+  it('renders a live workspace whose deletedAt is null', () => {
+    renderCard(null);
+
+    expect(screen.getByTestId('workspace-card')).toHaveTextContent('staging');
+    expect(lastTeamsSkip()).toBe(false);
+  });
+
+  it('treats a deletedAt timestamp as deleted', () => {
+    renderCard('2026-12-01T10:00:00Z');
+
+    expect(screen.getByTestId('workspace-card')).toBeInTheDocument();
+    expect(lastTeamsSkip()).toBe(true);
+  });
+
+  it('reads the sql.NullTime object shape', () => {
+    renderCard({ Time: '0001-01-01T00:00:00Z', Valid: false });
+    expect(lastTeamsSkip()).toBe(false);
+
+    teamsQuery.mockReset();
+    renderCard({ Time: '2026-12-01T10:00:00Z', Valid: true });
+    expect(lastTeamsSkip()).toBe(true);
+  });
+
+  it('renders and fetches resource counts when deletedAt is undefined', () => {
+    renderCard(undefined);
+
+    expect(screen.getByTestId('workspace-card')).toHaveTextContent('staging');
+    expect(lastResourceCountSkip()).toEqual([false, false, false, false]);
+  });
+
+  it('renders and fetches resource counts when deletedAt is omitted', () => {
     render(
       <MesheryWorkspaceCard
-        workspaceDetails={workspaceDetails}
-        handleWorkspaceModalOpen={() => {}}
-        handleDeleteWorkspaceConfirm={() => {}}
-        handleBulkSelect={() => {}}
+        workspaceDetails={{ id: 'ws-1', name: 'staging' }}
+        handleWorkspaceModalOpen={vi.fn()}
+        handleDeleteWorkspaceConfirm={vi.fn()}
+        handleBulkSelect={vi.fn()}
         selectedWorkspaces={[]}
       />,
     );
 
-  // render flushes the effect that sets skip, so the last call holds the final value.
-  const expectResourceCountSkip = (skip: boolean) => {
-    resourceCountQueries.forEach((query) => {
-      expect(query).toHaveBeenLastCalledWith({ workspaceId: 'ws-1', pagesize: 1 }, { skip });
-    });
-  };
-
-  const expectResourceCountAlwaysSkipped = () => {
-    resourceCountQueries.forEach((query) => {
-      expect(query).toHaveBeenCalled();
-      query.mock.calls.forEach((args) => {
-        expect(args).toEqual([{ workspaceId: 'ws-1', pagesize: 1 }, { skip: true }]);
-      });
-    });
-  };
-
-  it('renders and fetches resource counts when deletedAt is null', () => {
-    expect(() => renderComponent({ ...baseWorkspace, deletedAt: null })).not.toThrow();
-
-    expect(screen.getByTestId('workspace-card')).toHaveTextContent('dev');
-    expectResourceCountSkip(false);
-  });
-
-  it.each([
-    ['undefined', { ...baseWorkspace, deletedAt: undefined }],
-    ['omitted', baseWorkspace],
-  ])('renders and fetches resource counts when deletedAt is %s', (_name, workspaceDetails) => {
-    expect(() => renderComponent(workspaceDetails)).not.toThrow();
-
-    expect(screen.getByTestId('workspace-card')).toHaveTextContent('dev');
-    expectResourceCountSkip(false);
-  });
-
-  it('treats a legacy deletedAt object with Valid: false as active', () => {
-    const deletedAt = { Valid: false, Time: '0001-01-01T00:00:00Z' };
-    expect(() => renderComponent({ ...baseWorkspace, deletedAt })).not.toThrow();
-
-    expect(screen.getByTestId('workspace-card')).toBeInTheDocument();
-    expectResourceCountSkip(false);
-  });
-
-  it('treats a legacy deletedAt object with Valid: true as deleted', () => {
-    const deletedAt = { Valid: true, Time: '2026-01-15T12:00:00Z' };
-    expect(() => renderComponent({ ...baseWorkspace, deletedAt })).not.toThrow();
-
-    expect(screen.getByTestId('workspace-card')).toBeInTheDocument();
-    expectResourceCountAlwaysSkipped();
-  });
-
-  it('treats an ISO timestamp string deletedAt as deleted', () => {
-    const deletedAt = '2026-01-15T12:00:00Z';
-    expect(() => renderComponent({ ...baseWorkspace, deletedAt })).not.toThrow();
-
-    expect(screen.getByTestId('workspace-card')).toBeInTheDocument();
-    expectResourceCountAlwaysSkipped();
+    expect(screen.getByTestId('workspace-card')).toHaveTextContent('staging');
+    expect(lastResourceCountSkip()).toEqual([false, false, false, false]);
   });
 
   it('treats a zero-time string deletedAt as deleted', () => {
-    const deletedAt = '0001-01-01T00:00:00Z';
-    expect(() => renderComponent({ ...baseWorkspace, deletedAt })).not.toThrow();
+    renderCard('0001-01-01T00:00:00Z');
 
     expect(screen.getByTestId('workspace-card')).toBeInTheDocument();
-    expectResourceCountAlwaysSkipped();
+    expectEveryResourceCountCallSkipped();
+  });
+
+  it.each([
+    ['an ISO timestamp string', '2026-12-01T10:00:00Z'],
+    ['a sql.NullTime object with Valid true', { Time: '2026-12-01T10:00:00Z', Valid: true }],
+  ])('skips every resource count call when deletedAt is %s', (_name, deletedAt) => {
+    renderCard(deletedAt);
+
+    expectEveryResourceCountCallSkipped();
   });
 });

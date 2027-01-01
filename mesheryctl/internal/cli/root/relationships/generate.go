@@ -1,7 +1,6 @@
 package relationships
 
 import (
-	"encoding/csv"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -9,6 +8,7 @@ import (
 
 	"github.com/meshery/meshery/mesheryctl/internal/cli/pkg/display"
 	mesheryctlflags "github.com/meshery/meshery/mesheryctl/internal/cli/pkg/flags"
+	relpkg "github.com/meshery/meshery/mesheryctl/internal/cli/pkg/relationships"
 	"github.com/meshery/meshery/mesheryctl/pkg/utils"
 	meshkit "github.com/meshery/meshkit/utils"
 	"github.com/spf13/cobra"
@@ -19,6 +19,7 @@ type cmdRelationshipGenerateFlag struct {
 	SpreadsheetID   string `json:"spreadsheet-id" validate:"omitempty"`
 	SpreadsheetCred string `json:"spreadsheet-cred" validate:"omitempty"`
 	File            string `json:"file" validate:"omitempty,filepath"`
+	ModelsDir       string `json:"models-dir" validate:"omitempty"`
 	Output          string `json:"output" validate:"omitempty"`
 }
 
@@ -72,9 +73,12 @@ type CustomValueRange struct {
 var generateCmd = &cobra.Command{
 	Use:   "generate",
 	Short: "Generate relationships documents",
-	Long: `Generate relationships documents from a CSV file or Google Spreadsheet.
+	Long: `Generate relationships documents from the repository models directory, a CSV file, or a Google Spreadsheet.
 	Find more information at: https://docs.meshery.io/reference/mesheryctl/relationship/generate`,
 	Example: `
+// Generate relationships documents from the repository models directory
+mesheryctl relationship generate --models-dir ./models
+
 // Generate relationships documents from a CSV file
 mesheryctl relationship generate --file <path-to-relationships.csv>
 
@@ -98,6 +102,14 @@ mesheryctl relationship generate --spreadsheet-id [Spreadsheet ID] --spreadsheet
 		outputPath := relationshipGenerateFlag.Output
 		if outputPath == "" {
 			outputPath = defaultRelationshipsOutputPath()
+		}
+
+		if relationshipGenerateFlag.ModelsDir != "" {
+			data, err := generateRelationshipsFromRepo(relationshipGenerateFlag.ModelsDir)
+			if err != nil {
+				return err
+			}
+			return saveRelationshipsJSON(data, outputPath)
 		}
 
 		if relationshipGenerateFlag.File != "" {
@@ -131,13 +143,50 @@ mesheryctl relationship generate --spreadsheet-id [Spreadsheet ID] --spreadsheet
 
 func init() {
 	generateCmd.Flags().StringVarP(&relationshipGenerateFlag.File, "file", "f", "", "path to the relationships CSV file")
+	generateCmd.Flags().StringVarP(&relationshipGenerateFlag.ModelsDir, "models-dir", "d", "", "path to the repository models directory containing relationship definitions")
 	generateCmd.Flags().StringVar(&relationshipGenerateFlag.SpreadsheetID, "spreadsheet-id", "", "spreadsheet ID for the integration spreadsheet")
 	generateCmd.Flags().StringVar(&relationshipGenerateFlag.SpreadsheetCred, "spreadsheet-cred", "", "base64 encoded credential to download the spreadsheet")
 	generateCmd.Flags().StringVarP(&relationshipGenerateFlag.Output, "output", "o", "", "path to the output JSON file (default: docs/data/RelationshipsData.json in the repository root)")
 
-	generateCmd.MarkFlagsOneRequired("spreadsheet-id", "file")
-	generateCmd.MarkFlagsMutuallyExclusive("spreadsheet-id", "file")
+	generateCmd.MarkFlagsOneRequired("spreadsheet-id", "file", "models-dir")
+	generateCmd.MarkFlagsMutuallyExclusive("spreadsheet-id", "file", "models-dir")
 	generateCmd.MarkFlagsRequiredTogether("spreadsheet-id", "spreadsheet-cred")
+}
+
+func generateRelationshipsFromRepo(modelsDir string) ([]CustomValueRange, error) {
+	records, err := relpkg.LoadLatestCommittedRelationships(modelsDir, "")
+	if err != nil {
+		return nil, utils.ErrFileRead(err)
+	}
+	if len(records) == 0 {
+		return nil, ErrEmptyCSVData(fmt.Errorf("no valid relationship definitions found in models directory: %s", modelsDir))
+	}
+
+	customResp := make([]CustomValueRange, 0, len(records))
+	for _, rec := range records {
+		if strings.EqualFold(strings.TrimSpace(rec.PublishToRegistry), "false") {
+			continue
+		}
+		customResp = append(customResp, CustomValueRange{
+			Model:               rec.Model,
+			Version:             rec.Version,
+			Kind:                rec.Kind,
+			Type:                rec.Type,
+			SubType:             rec.SubType,
+			MetadataDescription: rec.Description,
+			MetadataStyles:      rec.Styles,
+			EvalPolicy:          rec.EvalPolicy,
+			SelectorsDenyFrom:   rec.SelectorsDenyFrom,
+			SelectorsDenyTo:     rec.SelectorsDenyTo,
+			SelectorsAllowFrom:  rec.SelectorsAllowFrom,
+			SelectorsAllowTo:    rec.SelectorsAllowTo,
+			CompleteDefinition:  rec.CompleteDefinition,
+		})
+	}
+	if len(customResp) == 0 {
+		return nil, ErrEmptyCSVData(fmt.Errorf("no publishable relationship definitions found in models directory: %s", modelsDir))
+	}
+	return customResp, nil
 }
 
 func generateRelationshipsFromCSV(filePath string) ([]CustomValueRange, error) {
@@ -149,7 +198,7 @@ func generateRelationshipsFromCSV(filePath string) ([]CustomValueRange, error) {
 		_ = f.Close()
 	}()
 
-	reader := csv.NewReader(f)
+	reader := utils.NewCSVReader(f)
 	reader.FieldsPerRecord = -1
 	records, err := reader.ReadAll()
 	if err != nil {
@@ -190,7 +239,19 @@ func parseCustomValueRanges(records [][]string) []CustomValueRange {
 			}
 			return ""
 		}
+		// A row must reach every identity column that the header maps. The
+		// Sheets API drops trailing empty cells, so later columns may be missing,
+		// but a row that ends before kind, type or subType is incomplete.
+		minCols := 0
+		for _, key := range []string{"model", "version", "kind", "type", "subtype"} {
+			if idx, ok := colIndex[key]; ok && idx+1 > minCols {
+				minCols = idx + 1
+			}
+		}
 		for _, row := range records[headerIdx+1:] {
+			if len(row) < minCols {
+				continue
+			}
 			model := getCell(row, "model")
 			if strings.TrimSpace(model) == "" {
 				continue
@@ -307,13 +368,16 @@ func interfaceRowToStrings(rawRow []interface{}) []string {
 func processSheetData(resp *sheets.ValueRange, jsonFilePath string) error {
 	rows := make([][]string, len(resp.Values))
 	for i, rawRow := range resp.Values {
-		strRow := interfaceRowToStrings(rawRow)
+		rows[i] = interfaceRowToStrings(rawRow)
+	}
+	if headerIdx, _ := detectRelationshipGeneratorHeader(rows); headerIdx < 0 {
 		// The Sheets API leaves out trailing empty cells, so a row with an empty
 		// VisualizationExample arrives one cell short in positional mode.
-		if i >= 2 && len(strRow) == minRelationshipCSVColumns-1 {
-			strRow = append(strRow, "")
+		for i := 2; i < len(rows); i++ {
+			if len(rows[i]) == minRelationshipCSVColumns-1 {
+				rows[i] = append(rows[i], "")
+			}
 		}
-		rows[i] = strRow
 	}
 
 	customResp := parseCustomValueRanges(rows)

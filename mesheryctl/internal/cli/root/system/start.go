@@ -253,21 +253,7 @@ func resolveMesheryImageVersion(currCtx *config.Context) string {
 }
 
 func startDockerDeployment(mctlCfg *config.MesheryCtlConfig, currCtx *config.Context, mesheryImageVersion, callbackURL string) error {
-	if err := utils.DownloadDockerComposeFile(currCtx, true); err != nil {
-		return utils.ErrDownloadFile(err, utils.DockerComposeFile)
-	}
-
-	utils.ViperCompose.SetConfigFile(utils.DockerComposeFile)
-	if err := utils.ViperCompose.ReadInConfig(); err != nil {
-		return err
-	}
-
-	compose := &utils.DockerCompose{}
-	if err := utils.ViperCompose.Unmarshal(&compose); err != nil {
-		return ErrUnmarshalDockerCompose(err, utils.DockerComposeFile)
-	}
-
-	host, port, err := configureDockerServices(currCtx, mesheryImageVersion, callbackURL)
+	host, port, err := writeDockerComposeFile(currCtx, mesheryImageVersion, callbackURL)
 	if err != nil {
 		return err
 	}
@@ -298,6 +284,27 @@ func startDockerDeployment(mctlCfg *config.MesheryCtlConfig, currCtx *config.Con
 
 	waitForMesheryEndpoint(endpoint)
 	return nil
+}
+
+// writeDockerComposeFile downloads the compose file for the context's version
+// and writes the services of the context into it. To keep an existing file, see
+// updateDockerComposeImages.
+func writeDockerComposeFile(currCtx *config.Context, mesheryImageVersion, callbackURL string) (string, string, error) {
+	if err := utils.DownloadDockerComposeFile(currCtx, true); err != nil {
+		return "", "", utils.ErrDownloadFile(err, utils.DockerComposeFile)
+	}
+
+	utils.ViperCompose.SetConfigFile(utils.DockerComposeFile)
+	if err := utils.ViperCompose.ReadInConfig(); err != nil {
+		return "", "", err
+	}
+
+	compose := &utils.DockerCompose{}
+	if err := utils.ViperCompose.Unmarshal(&compose); err != nil {
+		return "", "", ErrUnmarshalDockerCompose(err, utils.DockerComposeFile)
+	}
+
+	return configureDockerServices(currCtx, mesheryImageVersion, callbackURL)
 }
 
 func configureDockerServices(currCtx *config.Context, mesheryImageVersion, callbackURL string) (string, string, error) {
@@ -479,8 +486,7 @@ func resolveDockerEndpoint(mctlCfg *config.MesheryCtlConfig, currCtx *config.Con
 		}
 	}
 
-	// endpoint is dialed by TcpCheck as "<Address>:<Port>", so Address holds
-	// the host only. The endpoint saved in the context keeps its scheme.
+	// MeshKit adds IPv6 brackets when dialing. Keep the raw host here.
 	if userResponse {
 		endpoint.Address = "localhost"
 		currCtx.SetEndpoint(utils.EndpointProtocol + "://localhost:" + port)
@@ -489,11 +495,6 @@ func resolveDockerEndpoint(mctlCfg *config.MesheryCtlConfig, currCtx *config.Con
 		}
 	} else {
 		endpoint.Address = host
-		// TcpCheck dials "<Address>:<Port>", so an IPv6 literal needs its brackets
-		// or http://[::1] would be dialed as the invalid ::1:80.
-		if strings.Contains(host, ":") {
-			endpoint.Address = "[" + host + "]"
-		}
 	}
 
 	tempPort, err := strconv.Atoi(port)

@@ -17,7 +17,6 @@ import {
 import {
   DesignIcon,
   EnvironmentIcon,
-  isSoftDeleted,
   TeamsIcon,
   useDesignAssignment,
   useEnvironmentAssignment,
@@ -26,6 +25,7 @@ import {
   ViewIcon,
   WorkspaceCard,
   useHasPermission,
+  isSoftDeleted,
 } from '@sistent/sistent';
 import React from 'react';
 import { useEffect, useState } from 'react';
