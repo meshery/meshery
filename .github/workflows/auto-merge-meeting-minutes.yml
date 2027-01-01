@@ -9,16 +9,11 @@
 name: Auto-Merge Meeting Minutes
 
 on:
-  # Run on all PR revisions and base changes so out-of-scope updates still run
-  # cleanup; validation gates approval and auto-merge enablement.
+  # Run on all PR revisions, base changes, and ready_for_review so out-of-scope
+  # updates still run cleanup; validation gates approval and auto-merge
+  # enablement. Draft PRs are skipped at job level.
   pull_request_target:
-    types: [opened, synchronize, reopened, edited]
-
-# Serialize runs per PR so an older run's fail-closed cleanup cannot race with
-# a newer run that validated the current head and enabled auto-merge.
-concurrency:
-  group: auto-merge-meeting-minutes-${{ github.event.pull_request.number }}
-  cancel-in-progress: false
+    types: [opened, synchronize, reopened, edited, ready_for_review]
 
 permissions:
   contents: write
@@ -29,8 +24,14 @@ jobs:
     name: Validate and Auto-Merge Meeting Minutes
     runs-on: ubuntu-24.04
     timeout-minutes: 15
-    # Only run in the main repository (not forks), and skip title/body-only edits
-    if: github.repository == 'meshery/meshery' && (github.event.action != 'edited' || github.event.changes.base != null)
+    # Only run in the main repository (not forks); skip draft PRs and
+    # title/body-only edits so a skipped run never occupies concurrency.
+    if: github.repository == 'meshery/meshery' && !github.event.pull_request.draft && (github.event.action != 'edited' || github.event.changes.base != null)
+    # Serialize runs per PR so an older run's fail-closed cleanup cannot race with
+    # a newer run that validated the current head and enabled auto-merge.
+    concurrency:
+      group: auto-merge-meeting-minutes-${{ github.event.pull_request.number }}
+      cancel-in-progress: false
     
     steps:
       # Debug step: Print all inputs and context for introspection
@@ -239,14 +240,23 @@ jobs:
         env:
           PR_NUMBER: ${{ steps.validate.outputs.pr_number }}
           VALIDATED_HEAD_SHA: ${{ steps.validate.outputs.validated_head_sha }}
+          FILES_COUNT: ${{ steps.validate.outputs.files_count }}
         uses: actions/github-script@v8
         with:
           github-token: ${{ secrets.COMMUNITY_MANAGER_TOKEN }}
           script: |
+            const path = require('path');
+            const {
+              buildOwnershipMarker,
+              findOwnershipRecord,
+              isOwnedAutoMergeRequest,
+            } = require(path.join(process.env.GITHUB_WORKSPACE, '.github', 'scripts', 'validate-meeting-minutes.js'));
+
             const { owner, repo } = context.repo;
             const safeLog = (value) => String(value || '').replace(/[\r\n]/g, ' ').replace(/::/g, ';');
             const prNumber = parseInt(process.env.PR_NUMBER, 10);
             const expectedHeadSha = process.env.VALIDATED_HEAD_SHA;
+            const filesCount = parseInt(process.env.FILES_COUNT || '0', 10) || 0;
 
             if (!prNumber || Number.isNaN(prNumber) || prNumber <= 0) {
               core.setFailed(`Invalid PR number: ${safeLog(process.env.PR_NUMBER)}`);
@@ -283,11 +293,26 @@ jobs:
                 return;
               }
 
+              const { data: viewer } = await github.rest.users.getAuthenticated();
+              const automationLogin = viewer?.login;
+              if (!automationLogin) {
+                core.setFailed('Unable to determine the automation account for auto-merge ownership.');
+                return;
+              }
+
+              const comments = await github.paginate(github.rest.issues.listComments, {
+                owner,
+                repo,
+                issue_number: prNumber,
+                per_page: 100
+              });
+              const ownershipRecord = findOwnershipRecord(comments, automationLogin);
+
               const query = `query($owner: String!, $repo: String!, $number: Int!) {
                 repository(owner: $owner, name: $repo) {
                   pullRequest(number: $number) {
                     id
-                    autoMergeRequest { enabledAt mergeMethod commitBody }
+                    autoMergeRequest { enabledAt mergeMethod enabledBy { login } }
                   }
                 }
               }`;
@@ -297,29 +322,32 @@ jobs:
                 number: prNumber
               });
 
-              const validatedHeadMarker = `Validated-Head: ${expectedHeadSha}`;
+              const disableMutation = `mutation($pullRequestId: ID!) {
+                disablePullRequestAutoMerge(input: {pullRequestId: $pullRequestId}) {
+                  pullRequest {
+                    number
+                    autoMergeRequest { enabledAt }
+                  }
+                }
+              }`;
+              const disableAutoMerge = async () => {
+                await github.graphql(disableMutation, { pullRequestId: pullRequest.id });
+              };
+
               if (pullRequest.autoMergeRequest) {
-                const existingBody = pullRequest.autoMergeRequest.commitBody || '';
                 if (
-                  pullRequest.autoMergeRequest.mergeMethod === 'MERGE' &&
-                  existingBody.includes(validatedHeadMarker)
+                  isOwnedAutoMergeRequest(
+                    pullRequest.autoMergeRequest,
+                    automationLogin,
+                    ownershipRecord && ownershipRecord.headSha,
+                    expectedHeadSha
+                  )
                 ) {
-                  core.info(`Auto-merge is already enabled for PR #${prNumber} with MERGE for validated commit ${expectedHeadSha}.`);
-                  core.setOutput('auto_merge_enabled', 'true');
+                  core.info(`Auto-merge is already enabled for PR #${prNumber} with MERGE for validated commit ${expectedHeadSha} and is owned by @${safeLog(automationLogin)}.`);
                   return;
                 }
                 core.info(`Replacing existing auto-merge request with MERGE bound to validated commit ${expectedHeadSha} for PR #${prNumber}.`);
-                const disableMutation = `mutation($pullRequestId: ID!) {
-                  disablePullRequestAutoMerge(input: {pullRequestId: $pullRequestId}) {
-                    pullRequest {
-                      number
-                      autoMergeRequest { enabledAt }
-                    }
-                  }
-                }`;
-                await github.graphql(disableMutation, {
-                  pullRequestId: pullRequest.id
-                });
+                await disableAutoMerge();
               }
 
               const mutation = `mutation($input: EnablePullRequestAutoMergeInput!) {
@@ -336,50 +364,55 @@ jobs:
                   expectedHeadOid: expectedHeadSha,
                   mergeMethod: 'MERGE',
                   commitHeadline: `[Docs] Auto-merge meeting minutes (#${prNumber})`,
-                  commitBody: `Auto-merged meeting minutes update.\n\n${validatedHeadMarker}\n\nThis PR contained only changes to \`docs/meetings/\` and was auto-merged by the community manager workflow.`
+                  commitBody: 'Auto-merged meeting minutes update.\n\nThis PR contained only changes to `docs/meetings/` and was auto-merged by the community manager workflow.'
                 }
               });
 
-              core.setOutput('auto_merge_enabled', 'true');
+              const ownershipBody = [
+                '### ✅ Meeting Minutes Auto-Merge Enabled 🗓️',
+                '',
+                'This pull request has auto-merge enabled because it contains **only** changes to meeting minutes in `docs/meetings/`. GitHub will merge it through the merge queue once required checks pass.',
+                '',
+                '**Summary:**',
+                `- Files modified: ${filesCount}`,
+                '- Auto-merge method: MERGE through the merge queue',
+                `- Managed by: @${automationLogin} (Community Manager Bot)`,
+                '',
+                'Thank you for keeping our meeting records up to date! 📝',
+                '',
+                buildOwnershipMarker(expectedHeadSha)
+              ].join('\n');
+
+              try {
+                if (ownershipRecord) {
+                  await github.rest.issues.updateComment({
+                    owner,
+                    repo,
+                    comment_id: ownershipRecord.comment.id,
+                    body: ownershipBody
+                  });
+                } else {
+                  await github.rest.issues.createComment({
+                    owner,
+                    repo,
+                    issue_number: prNumber,
+                    body: ownershipBody
+                  });
+                }
+              } catch (recordError) {
+                core.warning(`Failed to record auto-merge ownership for PR #${prNumber}: ${safeLog(recordError.message)}. Disabling auto-merge to avoid untracked automation state.`);
+                try {
+                  await disableAutoMerge();
+                } catch (disableError) {
+                  core.warning(`Failed to disable auto-merge after ownership record failure: ${safeLog(disableError.message)}`);
+                }
+                core.setFailed(`Failed to record auto-merge ownership for PR #${prNumber}: ${safeLog(recordError.message)}`);
+                return;
+              }
+
               core.info(`Enabled auto-merge for PR #${prNumber} at commit ${expectedHeadSha}. GitHub will merge it through the merge queue once required checks pass.`);
             } catch (error) {
               core.setFailed(`Failed to enable auto-merge: ${safeLog(error.message)}`);
-            }
-
-      # Post status comment after auto-merge is enabled
-      - name: 📢 Post Auto-Merge Comment
-        if: steps.validate.outputs.is_valid == 'true' && steps.enable_auto_merge.outputs.auto_merge_enabled == 'true' && success()
-        env:
-          PR_NUMBER: ${{ steps.validate.outputs.pr_number }}
-          FILES_COUNT: ${{ steps.validate.outputs.files_count }}
-        uses: actions/github-script@v8
-        with:
-          github-token: ${{ secrets.COMMUNITY_MANAGER_TOKEN }}
-          script: |
-            const { owner, repo } = context.repo;
-            const prNumber = parseInt(process.env.PR_NUMBER, 10);
-            const filesCount = parseInt(process.env.FILES_COUNT, 10);
-
-            const body = `### ✅ Meeting Minutes Auto-Merge Enabled 🗓️
-
-            This pull request has auto-merge enabled because it contains **only** changes to meeting minutes in \`docs/meetings/\`. GitHub will merge it through the merge queue once required checks pass.
-
-            **Summary:**
-            - Files modified: ${filesCount}
-            - Auto-merge method: MERGE through the merge queue
-            - Managed by: @meshery-ci (Community Manager Bot)
-
-            Thank you for keeping our meeting records up to date! 📝`;
-
-            try {
-              await github.rest.issues.createComment({
-                owner,
-                repo,
-                issue_number: prNumber,
-                body
-              });
-            } catch (error) {
-              core.warning(`Failed to post auto-merge comment: ${error.message}`);
             }
 
       # Disable a previously armed auto-merge when the PR head is no longer valid
@@ -394,6 +427,12 @@ jobs:
         with:
           github-token: ${{ secrets.COMMUNITY_MANAGER_TOKEN }}
           script: |
+            const path = require('path');
+            const {
+              findOwnershipRecord,
+              isAutoMergeEnabledBy,
+            } = require(path.join(process.env.GITHUB_WORKSPACE, '.github', 'scripts', 'validate-meeting-minutes.js'));
+
             const { owner, repo } = context.repo;
             const safeLog = (value) => String(value || '').replace(/[\r\n]/g, ' ').replace(/::/g, ';');
             const rawPrNumber = process.env.PR_NUMBER || String(context.payload.pull_request?.number || '');
@@ -407,6 +446,21 @@ jobs:
             }
 
             try {
+              const { data: viewer } = await github.rest.users.getAuthenticated();
+              const automationLogin = viewer?.login;
+              if (!automationLogin) {
+                core.warning(`Unable to determine the automation account; leaving PR #${prNumber} auto-merge untouched.`);
+                return;
+              }
+
+              const comments = await github.paginate(github.rest.issues.listComments, {
+                owner,
+                repo,
+                issue_number: prNumber,
+                per_page: 100
+              });
+              const ownershipRecord = findOwnershipRecord(comments, automationLogin);
+
               const query = `query($owner: String!, $repo: String!, $number: Int!) {
                 repository(owner: $owner, name: $repo) {
                   pullRequest(number: $number) {
@@ -414,7 +468,7 @@ jobs:
                     state
                     baseRefName
                     headRefOid
-                    autoMergeRequest { enabledAt mergeMethod commitBody }
+                    autoMergeRequest { enabledAt mergeMethod enabledBy { login } }
                   }
                 }
               }`;
@@ -428,15 +482,18 @@ jobs:
                 return;
               }
 
-              const eventHeadSha = `${context.payload.pull_request?.head?.sha || ''}`.toLowerCase();
-              const currentHeadSha = `${pullRequest.headRefOid || ''}`.toLowerCase();
-              const requestBody = pullRequest.autoMergeRequest.commitBody || '';
-              const requestHeadMatch = /(?:^|\n)Validated-Head: ([0-9a-f]{40})(?:\r?\n|$)/i.exec(requestBody);
-              if (!requestHeadMatch) {
-                core.info(`Leaving PR #${prNumber} auto-merge untouched: request was not created by this automation.`);
+              if (!isAutoMergeEnabledBy(pullRequest.autoMergeRequest, automationLogin)) {
+                core.info(`Leaving PR #${prNumber} auto-merge untouched: request was not enabled by @${safeLog(automationLogin)}.`);
                 return;
               }
-              const requestHeadSha = requestHeadMatch[1].toLowerCase();
+              if (!ownershipRecord) {
+                core.info(`Leaving PR #${prNumber} auto-merge untouched: no trusted ownership record authored by @${safeLog(automationLogin)}.`);
+                return;
+              }
+
+              const eventHeadSha = `${context.payload.pull_request?.head?.sha || ''}`.toLowerCase();
+              const currentHeadSha = `${pullRequest.headRefOid || ''}`.toLowerCase();
+              const requestHeadSha = ownershipRecord.headSha;
               const isStaleRun = eventHeadSha && currentHeadSha !== eventHeadSha;
               if (isStaleRun && requestHeadSha !== eventHeadSha) {
                 core.info(`Skipping cleanup for stale run on PR #${prNumber}: auto-merge request is not owned by validated commit ${safeLog(eventHeadSha)}.`);
@@ -498,6 +555,12 @@ jobs:
         with:
           github-token: ${{ secrets.COMMUNITY_MANAGER_TOKEN }}
           script: |
+            const path = require('path');
+            const {
+              REJECTION_MARKER,
+              findRejectionComment,
+            } = require(path.join(process.env.GITHUB_WORKSPACE, '.github', 'scripts', 'validate-meeting-minutes.js'));
+
             const { owner, repo } = context.repo;
             const rawPrNumber = process.env.PR_NUMBER || String(context.payload.pull_request?.number || '');
             const prNumber = parseInt(rawPrNumber, 10);
@@ -546,10 +609,38 @@ jobs:
                 '- If this PR should only update meeting minutes, please target `master` and remove any files that are not in `docs/meetings/`',
                 '- If this PR intentionally includes other changes or targets another branch, it will need manual review and approval'
               ].join('\n'),
-              'The auto-merge workflow is designed **strictly** for meeting minutes updates targeting `master`.'
+              'The auto-merge workflow is designed **strictly** for meeting minutes updates targeting `master`.',
+              REJECTION_MARKER
             ].join('\n\n');
 
             try {
+              const { data: viewer } = await github.rest.users.getAuthenticated();
+              const automationLogin = viewer?.login;
+              if (!automationLogin) {
+                core.warning('Unable to determine the automation account; not posting rejection comment.');
+                return;
+              }
+              const comments = await github.paginate(github.rest.issues.listComments, {
+                owner,
+                repo,
+                issue_number: prNumber,
+                per_page: 100
+              });
+              const existingComment = findRejectionComment(comments, automationLogin);
+              if (existingComment) {
+                if (existingComment.body === body) {
+                  core.info(`Rejection comment for PR #${prNumber} is already up to date.`);
+                  return;
+                }
+                await github.rest.issues.updateComment({
+                  owner,
+                  repo,
+                  comment_id: existingComment.id,
+                  body
+                });
+                core.info(`Updated rejection comment for PR #${prNumber}.`);
+                return;
+              }
               await github.rest.issues.createComment({
                 owner,
                 repo,

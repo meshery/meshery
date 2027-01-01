@@ -17,6 +17,15 @@ const {
   validateFiles,
   listAllChangedFiles,
   MAX_ENUMERABLE_FILES,
+  OWNERSHIP_MARKER_PREFIX,
+  REJECTION_MARKER,
+  buildOwnershipMarker,
+  parseOwnershipMarker,
+  isTrustedAutomationComment,
+  findOwnershipRecord,
+  findRejectionComment,
+  isAutoMergeEnabledBy,
+  isOwnedAutoMergeRequest,
 } = require(path.join(__dirname, 'validate-meeting-minutes.js'));
 
 const parseWorkflow = (source) => JSON.parse(execFileSync(
@@ -65,6 +74,102 @@ test('trigger guard normalizes quoted keys and sequence-form triggers', () => {
 
   const sequence = triggerKeys('on: [pull_request_target]');
   assert.deepEqual(sequence, ['pull_request_target']);
+});
+
+test('auto-merge workflow skips drafts and serializes runs inside the job', () => {
+  const workflowPath = path.join(
+    __dirname,
+    '..',
+    'workflows',
+    'auto-merge-meeting-minutes.yml',
+  );
+  const workflow = parseWorkflow(fs.readFileSync(workflowPath, 'utf8'));
+  const normalizedTriggers = workflow.on ?? workflow.true;
+
+  assert.ok(normalizedTriggers.pull_request_target.types.includes('ready_for_review'));
+  assert.equal(workflow.concurrency, undefined);
+
+  const job = workflow.jobs['auto-merge-meeting-minutes'];
+  assert.deepEqual(job.concurrency, {
+    group: 'auto-merge-meeting-minutes-${{ github.event.pull_request.number }}',
+    'cancel-in-progress': false,
+  });
+  const condition = String(job.if).replace(/\s+/g, ' ').trim();
+  assert.ok(condition.includes("github.repository == 'meshery/meshery'"));
+  assert.ok(condition.includes('!github.event.pull_request.draft'));
+  assert.ok(condition.includes("github.event.action != 'edited'"));
+  assert.ok(condition.includes('github.event.changes.base != null'));
+});
+
+const SHA_A = 'a'.repeat(40);
+const SHA_B = 'b'.repeat(40);
+const makeComment = (id, login, body) => ({
+  id,
+  body,
+  user: login === null ? null : { login },
+});
+
+test('ownership marker round-trips a commit SHA and rejects invalid values', () => {
+  assert.equal(OWNERSHIP_MARKER_PREFIX, 'meeting-minutes-auto-merge-owner');
+  const marker = buildOwnershipMarker(SHA_A);
+  assert.equal(marker, `<!-- meeting-minutes-auto-merge-owner: ${SHA_A} -->`);
+  assert.equal(parseOwnershipMarker(`before\n${marker}\nafter`), SHA_A);
+  assert.equal(parseOwnershipMarker(buildOwnershipMarker(SHA_A.toUpperCase())), SHA_A);
+  assert.equal(parseOwnershipMarker('<!-- meeting-minutes-auto-merge-owner: not-a-sha -->'), null);
+  assert.equal(parseOwnershipMarker(null), null);
+  assert.throws(() => buildOwnershipMarker('abc'), TypeError);
+  assert.throws(() => buildOwnershipMarker('g'.repeat(40)), TypeError);
+});
+
+test('ownership records trust only automation-authored comments and use the latest record', () => {
+  const comments = [
+    makeComment(1, 'meshery-ci', buildOwnershipMarker(SHA_A)),
+    makeComment(2, 'someone-else', buildOwnershipMarker(SHA_B)),
+    makeComment(3, 'MESHERY-CI', buildOwnershipMarker(SHA_B)),
+    makeComment(4, 'meshery-ci', 'no marker'),
+  ];
+
+  assert.equal(isTrustedAutomationComment(comments[2], 'meshery-ci'), true);
+  assert.equal(isTrustedAutomationComment(comments[1], 'meshery-ci'), false);
+  assert.equal(isTrustedAutomationComment(makeComment(5, null, 'x'), 'meshery-ci'), false);
+  assert.equal(isTrustedAutomationComment(comments[0], ''), false);
+
+  const record = findOwnershipRecord(comments, 'meshery-ci');
+  assert.equal(record.headSha, SHA_B);
+  assert.equal(record.comment.id, 3);
+  assert.equal(findOwnershipRecord([comments[1]], 'meshery-ci'), null);
+  assert.equal(findOwnershipRecord(null, 'meshery-ci'), null);
+  assert.equal(findOwnershipRecord(comments, null), null);
+});
+
+test('rejection comment lookup ignores untrusted comments and picks the latest marker', () => {
+  assert.equal(REJECTION_MARKER, '<!-- meeting-minutes-auto-merge-rejection -->');
+  const comments = [
+    makeComment(10, 'meshery-ci', `old\n\n${REJECTION_MARKER}`),
+    makeComment(11, 'someone-else', `forged\n\n${REJECTION_MARKER}`),
+    makeComment(12, 'meshery-ci', `new\n\n${REJECTION_MARKER}`),
+  ];
+
+  assert.equal(findRejectionComment(comments, 'meshery-ci').id, 12);
+  assert.equal(findRejectionComment([comments[1]], 'meshery-ci'), null);
+  assert.equal(findRejectionComment(null, 'meshery-ci'), null);
+});
+
+test('auto-merge ownership requires matching account, MERGE method, and validated head', () => {
+  const owned = { mergeMethod: 'MERGE', enabledBy: { login: 'meshery-ci' } };
+
+  assert.equal(isAutoMergeEnabledBy(owned, 'MESHERY-CI'), true);
+  assert.equal(isAutoMergeEnabledBy({ ...owned, enabledBy: null }, 'meshery-ci'), false);
+  assert.equal(isAutoMergeEnabledBy(owned, ''), false);
+  assert.equal(isAutoMergeEnabledBy(null, 'meshery-ci'), false);
+
+  assert.equal(isOwnedAutoMergeRequest(owned, 'meshery-ci', SHA_A, SHA_A), true);
+  assert.equal(isOwnedAutoMergeRequest(owned, 'meshery-ci', SHA_A.toUpperCase(), SHA_A), true);
+  assert.equal(isOwnedAutoMergeRequest({ ...owned, enabledBy: { login: 'other' } }, 'meshery-ci', SHA_A, SHA_A), false);
+  assert.equal(isOwnedAutoMergeRequest({ ...owned, mergeMethod: 'SQUASH' }, 'meshery-ci', SHA_A, SHA_A), false);
+  assert.equal(isOwnedAutoMergeRequest(owned, 'meshery-ci', SHA_B, SHA_A), false);
+  assert.equal(isOwnedAutoMergeRequest(owned, 'meshery-ci', null, SHA_A), false);
+  assert.equal(isOwnedAutoMergeRequest(null, 'meshery-ci', SHA_A, SHA_A), false);
 });
 
 const meetingFile = (i) => ({ filename: `docs/meetings/2026/week-${i}.md` });

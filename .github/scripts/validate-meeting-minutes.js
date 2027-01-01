@@ -19,6 +19,105 @@ const ALLOWED_PATH_PREFIX = 'docs/meetings/';
 // fail closed rather than auto-merging a PR we could not fully inspect.
 const MAX_ENUMERABLE_FILES = 3000;
 
+const OWNERSHIP_MARKER_PREFIX = 'meeting-minutes-auto-merge-owner';
+const REJECTION_MARKER = '<!-- meeting-minutes-auto-merge-rejection -->';
+const SHA_PATTERN = /^[0-9a-f]{40}$/;
+const OWNERSHIP_MARKER_PATTERN = /<!--\s*meeting-minutes-auto-merge-owner:\s*([0-9a-f]{40})\s*-->/gi;
+
+function normalizeLogin(login) {
+  return typeof login === 'string' ? login.trim().toLowerCase() : '';
+}
+
+function normalizeSha(sha) {
+  if (typeof sha !== 'string') {
+    return null;
+  }
+  const normalized = sha.trim().toLowerCase();
+  return SHA_PATTERN.test(normalized) ? normalized : null;
+}
+
+function buildOwnershipMarker(headSha) {
+  const normalized = normalizeSha(headSha);
+  if (!normalized) {
+    throw new TypeError('headSha must be a 40-character hexadecimal commit SHA');
+  }
+  return `<!-- ${OWNERSHIP_MARKER_PREFIX}: ${normalized} -->`;
+}
+
+function parseOwnershipMarker(body) {
+  if (typeof body !== 'string') {
+    return null;
+  }
+  let parsed = null;
+  for (const match of body.matchAll(OWNERSHIP_MARKER_PATTERN)) {
+    parsed = normalizeSha(match[1]);
+  }
+  return parsed;
+}
+
+function isTrustedAutomationComment(comment, automationLogin) {
+  const expectedLogin = normalizeLogin(automationLogin);
+  const commentLogin = normalizeLogin(comment && comment.user && comment.user.login);
+  return Boolean(expectedLogin && commentLogin && commentLogin === expectedLogin);
+}
+
+function findOwnershipRecord(comments, automationLogin) {
+  if (!Array.isArray(comments)) {
+    return null;
+  }
+  let record = null;
+  for (const comment of comments) {
+    if (!isTrustedAutomationComment(comment, automationLogin) || !comment.body) {
+      continue;
+    }
+    const headSha = parseOwnershipMarker(comment.body);
+    if (headSha) {
+      record = { comment, headSha };
+    }
+  }
+  return record;
+}
+
+function findRejectionComment(comments, automationLogin) {
+  if (!Array.isArray(comments)) {
+    return null;
+  }
+  let rejectionComment = null;
+  for (const comment of comments) {
+    if (
+      isTrustedAutomationComment(comment, automationLogin) &&
+      typeof comment.body === 'string' &&
+      comment.body.includes(REJECTION_MARKER)
+    ) {
+      rejectionComment = comment;
+    }
+  }
+  return rejectionComment;
+}
+
+function isAutoMergeEnabledBy(autoMergeRequest, automationLogin) {
+  if (!autoMergeRequest || typeof autoMergeRequest !== 'object') {
+    return false;
+  }
+  const expectedLogin = normalizeLogin(automationLogin);
+  const enabledByLogin = normalizeLogin(
+    autoMergeRequest.enabledBy && autoMergeRequest.enabledBy.login
+  );
+  return Boolean(expectedLogin && enabledByLogin && enabledByLogin === expectedLogin);
+}
+
+function isOwnedAutoMergeRequest(autoMergeRequest, automationLogin, recordedHeadSha, expectedHeadSha) {
+  if (!isAutoMergeEnabledBy(autoMergeRequest, automationLogin)) {
+    return false;
+  }
+  if (autoMergeRequest.mergeMethod !== 'MERGE') {
+    return false;
+  }
+  const recorded = normalizeSha(recordedHeadSha);
+  const expected = normalizeSha(expectedHeadSha);
+  return Boolean(recorded && expected && recorded === expected);
+}
+
 // listAllChangedFiles returns EVERY file changed in the PR by following
 // pagination. The previous single-page listFiles({ per_page: 100 }) call
 // silently ignored files beyond the first 100, which let a PR with >100 files
@@ -115,6 +214,15 @@ function validateFiles(files) {
 module.exports = {
   ALLOWED_PATH_PREFIX,
   MAX_ENUMERABLE_FILES,
+  OWNERSHIP_MARKER_PREFIX,
+  REJECTION_MARKER,
   listAllChangedFiles,
   validateFiles,
+  buildOwnershipMarker,
+  parseOwnershipMarker,
+  isTrustedAutomationComment,
+  findOwnershipRecord,
+  findRejectionComment,
+  isAutoMergeEnabledBy,
+  isOwnedAutoMergeRequest,
 };
