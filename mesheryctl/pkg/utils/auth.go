@@ -334,6 +334,7 @@ func readTokenFile(filepath string) ([]byte, error) {
 
 // ReadToken returns a map of the token passed in
 func ReadToken(filepath string) (map[string]string, error) {
+	//calls readTokenFile
 	file, err := readTokenFile(filepath)
 	if err != nil {
 		return nil, err
