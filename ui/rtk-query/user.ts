@@ -296,7 +296,7 @@ export const userApi = api
         query: (queryArg) => ({
           url: mesheryApiPath(`extensions/api/identity/orgs/${queryArg.orgId}/users/invite`),
           method: 'POST',
-          body: queryArg.userInvite,
+          body: queryArg?.userInvite ?? queryArg?.body,
         }),
         // User_users is provided by getUsersForOrg above
         invalidatesTags: ['users', 'User_users'],
