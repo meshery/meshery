@@ -379,6 +379,10 @@ const PerformanceForm: React.FC<PerformanceFormProps> = ({
                         name="upload-button"
                         hidden
                         data-cy="cacertificate-upload-button"
+                        // Lets the same file be picked again after Clear.
+                        onClick={(event) => {
+                          event.currentTarget.value = '';
+                        }}
                         onChange={handleCertificateUpload}
                       />
                       Browse
