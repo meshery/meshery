@@ -3,8 +3,10 @@ package resolver
 import (
 	"context"
 	"fmt"
+	"reflect"
 
 	"github.com/gofrs/uuid"
+	"github.com/meshery/schemas/models/core"
 	"github.com/meshery/meshery/server/handlers"
 	serverutils "github.com/meshery/meshery/server/helpers/utils"
 	"github.com/meshery/meshery/server/internal/graphql/model"
@@ -186,6 +188,17 @@ func (r *Resolver) changeOperatorStatus(ctx context.Context, provider models.Pro
 	if status == model.StatusDisabled {
 		eventAction = "undeploy"
 	}
+	// Parse the connection ID up front so the synchronous error paths can
+	// publish events with a real ActedUpon value. GetEvents filters on
+	// acted_upon (not metadata.contextID), so a zero UUID on these events
+	// makes them invisible to connection-filtered queries in the UI even
+	// though the unfiltered SSE stream still delivers them. Leave the
+	// zero-value fallback only when the context carries no usable
+	// ConnectionID (the parse error path).
+	var syncConnUUID core.Uuid
+	if parsed, perr := uuid.FromString(k8scontext.ConnectionID); perr == nil {
+		syncConnUUID = core.Uuid(parsed)
+	}
 	machinectx, err := operatorMachineCtx(ctx, k8scontext)
 	if err != nil {
 		if r.Log != nil {
@@ -197,7 +210,7 @@ func (r *Resolver) changeOperatorStatus(ctx context.Context, provider models.Pro
 		// Connection ID is not yet resolved here, so ActedUpon is a zero
 		// UUID - the event still carries the description, context ID in
 		// metadata, and severity, so the UI can surface it.
-		r.publishOperatorEvent(eventEnv, provider, core.Uuid{}, effectiveCtxID, eventAction, err.Error())
+		r.publishOperatorEvent(eventEnv, provider, syncConnUUID, effectiveCtxID, eventAction, err.Error())
 		return model.StatusUnknown, err
 	}
 
@@ -207,7 +220,7 @@ func (r *Resolver) changeOperatorStatus(ctx context.Context, provider models.Pro
 			r.Log.Error(err)
 		}
 		r.broadcastOperatorStatus(effectiveCtxID, err, "error")
-		r.publishOperatorEvent(eventEnv, provider, core.Uuid{}, effectiveCtxID, eventAction, err.Error())
+		r.publishOperatorEvent(eventEnv, provider, syncConnUUID, effectiveCtxID, eventAction, err.Error())
 		return model.StatusUnknown, err
 	}
 
@@ -217,7 +230,7 @@ func (r *Resolver) changeOperatorStatus(ctx context.Context, provider models.Pro
 			r.Log.Info("skipping operator deployment (in disabled mode)")
 		}
 		r.broadcastOperatorStatus(effectiveCtxID, err, "error")
-		r.publishOperatorEvent(eventEnv, provider, core.Uuid{}, effectiveCtxID, eventAction, err.Error())
+		r.publishOperatorEvent(eventEnv, provider, syncConnUUID, effectiveCtxID, eventAction, err.Error())
 		return model.StatusDisabled, err
 	}
 

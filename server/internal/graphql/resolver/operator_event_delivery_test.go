@@ -175,3 +175,99 @@ func TestChangeOperatorStatusPublishesEventOnDeployPanic(t *testing.T) {
 		t.Errorf("persisted event.Category = %q, want %q", persistedEv.Category, "operator")
 	}
 }
+
+// TestChangeOperatorStatusPublishesEventOnOperatorDisabledSyncPath pins the
+// delivery path for one of the synchronous (pre-goroutine) error branches:
+// without a state-machine entry for the connection, operatorMachineCtx
+// fails synchronously and changeOperatorStatus returns StatusUnknown with
+// the machinectx error, never starting the background goroutine. The resolver must still persist and
+// publish an event so the UI surfaces the failure on the events stream.
+//
+// This also pins the synchronous-path ActedUpon behaviour after the review
+// round for #28040: syncConnUUID is parsed from k8scontext.ConnectionID
+// before the sync error branches fire, so a connection-filtered events
+// query (which matches on acted_upon, not metadata.contextID) still sees
+// the event.
+func TestChangeOperatorStatusPublishesEventOnOperatorDisabledSyncPath(t *testing.T) {
+	userID := uuid.Must(uuid.NewV4())
+	systemID := uuid.Must(uuid.NewV4())
+	connUUID := uuid.Must(uuid.NewV4())
+	connID := core.Uuid(connUUID)
+	k8sCtx := models.K8sContext{
+		ID:           "sync-disabled-ctx-id",
+		Name:         "sync-disabled-ctx",
+		ConnectionID: connID.String(),
+		Server:       "https://127.0.0.1:6443",
+		Cluster: sql.Map{
+			"name":    "cluster",
+			"cluster": map[string]interface{}{"server": "https://127.0.0.1:6443"},
+		},
+		Auth: sql.Map{
+			"name": "user",
+			"user": map[string]interface{}{"token": "test-token"},
+		},
+	}
+
+	h := &handlers.Handler{SystemID: &systemID}
+
+	eb := models.NewBroadcaster("operator-delivery-sync-test")
+	evCh, unsub := eb.Subscribe(core.Uuid(userID))
+	t.Cleanup(unsub)
+
+	prov := &capturingProvider{}
+
+	r := &Resolver{
+		Config: &models.HandlerConfig{
+			// OperatorTracker is wired so the nil-tracker branch does not fire;
+			// the test targets the operatorMachineCtx-failure branch instead,
+			// reached because h.ConnectionToStateMachineInstanceTracker has no
+			// entry for the connection ID above.
+			OperatorTracker:  models.NewOperatorTracker(false),
+			EventBroadcaster: eb,
+		},
+	}
+
+	ctx := context.WithValue(context.Background(), models.HandlerKey, h)
+	ctx = context.WithValue(ctx, models.KubeClustersKey, []models.K8sContext{k8sCtx})
+	ctx = context.WithValue(ctx, models.AllKubeClusterKey, []*models.K8sContext{&k8sCtx})
+	ctx = context.WithValue(ctx, models.TokenCtxKey, "test-token")
+	ctx = context.WithValue(ctx, models.UserCtxKey, &userV1beta3.User{ID: core.Uuid(userID)})
+
+	status, err := r.changeOperatorStatus(ctx, prov, model.StatusEnabled, k8sCtx.ID)
+	if err == nil {
+		t.Fatal("expected operatorMachineCtx error from the unwired state machine, got nil")
+	}
+	if status != model.StatusUnknown {
+		t.Fatalf("status = %v, want %v", status, model.StatusUnknown)
+	}
+
+	select {
+	case msg := <-evCh:
+		ev, ok := msg.(*events.Event)
+		if !ok {
+			t.Fatalf("broadcaster delivered unexpected type %T: %+v", msg, msg)
+		}
+		if ev.Category != "operator" {
+			t.Errorf("event.Category = %q, want %q", ev.Category, "operator")
+		}
+		if ev.Action != "deploy" {
+			t.Errorf("event.Action = %q, want %q (StatusEnabled drives deploy)", ev.Action, "deploy")
+		}
+		if ev.Severity != events.Error {
+			t.Errorf("event.Severity = %q, want %q", ev.Severity, events.Error)
+		}
+		// This is the review-round contract: ActedUpon must match the
+		// k8scontext ConnectionID so a connection-filtered events query
+		// (which matches on acted_upon, not metadata.contextID) returns
+		// this event.
+		if ev.ActedUpon != connID {
+			t.Errorf("event.ActedUpon = %s, want %s (the k8scontext ConnectionID)", ev.ActedUpon, connID)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for the sync-path event on the EventBroadcaster")
+	}
+
+	if prov.persisted.Load() == nil {
+		t.Fatal("capturingProvider.PersistEvent was never called on the sync-path error branch")
+	}
+}
