@@ -49,7 +49,9 @@
               "patchStrategy": "replace",
               "mutatorRef": [
                 [
-                  "displayName"
+                  "configuration",
+                  "spec",
+                  "userGroupID"
                 ]
               ]
             }
@@ -79,10 +81,8 @@
                 [
                   "configuration",
                   "spec",
-                  "userGroupRefs",
-                  "0",
-                  "from",
-                  "name"
+                  "userGroupIDs",
+                  "0"
                 ]
               ]
             }
