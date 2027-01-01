@@ -59,7 +59,7 @@ List methods on the `Provider` interface and how each implementation handles the
 | `GetUsersKeys` | both | both | remote only | `orgID` both, though the local provider only checks that it exists; `filter` remote only | inspection |
 | `GetEvents` | both | both | both | `Category`, `Action`, `Severity`, `Status`, `ActedUpon` both; `Provider`, `Owner`, `SystemID` remote only. The local provider pages by `Offset` and `Limit` and only echoes `page`; the remote provider sends `page` and `Limit` | inspection |
 | `FetchResults` | remote only | remote only | both | `profileID` both | suite for remote, inspection for local |
-| `FetchAllResults` | remote only | remote only | both | `from`, `to` both | suite for remote, inspection for local |
+| `FetchAllResults` | remote only | remote only | both | `from`, `to` both | suite for remote and for local `from`, `to`; inspection for the other local inputs |
 | `FetchSmiResults` | remote only | remote only | both | none | suite for remote, inspection for local |
 | `SMPTestConfigFetch` | remote only | remote only | both | none | suite for remote, inspection for local |
 | `GetViewsOfWorkspace` | both | both | both | `filter` both | inspection |

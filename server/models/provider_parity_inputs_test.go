@@ -625,7 +625,8 @@ func TestProviderParity_FilterInputs(t *testing.T) {
 // TestProviderParity_ResultsRemote covers the performance and SMI results and
 // the saved test configs. Only the remote side is asserted: the local provider
 // drops every input of these lists but the paging, the profile ID, and the from
-// and to of FetchAllResults, which both providers handle.
+// and to of FetchAllResults, which TestProviderParity_FetchAllResultsLocal
+// covers.
 func TestProviderParity_ResultsRemote(t *testing.T) {
 	want := url.Values{"page": {"1"}, "pagesize": {"2"}, "search": {"bet"}, "order": {"name asc"}}
 	inRange := url.Values{"page": {"1"}, "pagesize": {"2"}, "search": {"bet"}, "order": {"name asc"}, "from": {"2021-01-01"}, "to": {"2022-01-01"}}
@@ -650,6 +651,25 @@ func TestProviderParity_ResultsRemote(t *testing.T) {
 		}},
 	} {
 		t.Run(tc.method, func(t *testing.T) { assertForwards(t, tc.feature, tc.pathID, tc.want, tc.list) })
+	}
+}
+
+// TestProviderParity_FetchAllResultsLocal checks that the local provider passes
+// both ends of the date range on: a result on either side of it must not be listed.
+func TestProviderParity_FetchAllResultsLocal(t *testing.T) {
+	persister := newMesheryResultsPersisterForTest(t)
+	for name, start := range map[string]time.Time{
+		"before": time.Date(2026, time.December, 9, 12, 0, 0, 0, time.UTC),
+		"match":  time.Date(2026, time.December, 10, 12, 0, 0, 0, time.UTC),
+		"after":  time.Date(2026, time.December, 11, 12, 0, 0, 0, time.UTC),
+	} {
+		writeAndReadMesheryResult(t, persister, &MesheryResult{Name: name, TestStartTime: &start})
+	}
+
+	var p Provider = &DefaultLocalProvider{ResultPersister: persister}
+	page, err := p.FetchAllResults("", "0", "10", "", "", "2026-12-10", "2026-12-10")
+	if got, want := namesIn(t, "results", page, err), []string{"match"}; !slices.Equal(got, want) {
+		t.Errorf("local provider returned %v, want %v: the date range did not take effect", got, want)
 	}
 }
 
