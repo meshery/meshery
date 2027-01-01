@@ -1112,24 +1112,56 @@ registry:
           description: delete previously published model pages and icons that are no longer in the source data
           usage: mesheryctl registry publish [system] [google-sheet-credential] [sheet-id] [models-output-path] [imgs-output-path] --prune
           example: mesheryctl registry publish website "$CRED" "$SHEET_ID" path/to/models path/to/icons -o md --prune
+        models-dir:
+          name: --models-dir
+          description: path to the repository models directory used to load relationships (auto-detected when unset)
+          usage: mesheryctl registry publish [system] [google-sheet-credential] [sheet-id] [models-output-path] [imgs-output-path] --models-dir [path]
+          example: mesheryctl registry publish website "$CRED" "$SHEET_ID" path/to/models path/to/icons -o md --models-dir ./models
     update:
       name: update
       description: Update the registry with latest data.
-      usage: mesheryctl registry update
+      usage: mesheryctl registry update [flags]
       flags:
         input:
           name: --input, -i
-          description: (optional) path to capability file
+          description: (optional) path to the models directory (when unset, the repo-root models directory is auto-detected)
+          usage: mesheryctl registry update --spreadsheet-id [spreadsheet-id] --spreadsheet-cred [credential] --input [path]
+          example: mesheryctl registry update --spreadsheet-id "$SHEET_ID" --spreadsheet-cred "$CRED" --input ./models
         spreadsheet-cred:
           name: --spreadsheet-cred
-          description: base64 encoded credential to download the spreadsheet
-          usage: mesheryctl registry publish [system] [google-sheet-credential] [sheet-id] [models-output-path] [imgs-output-path] --spreadsheet-cred [path to spreadsheet credential file]
-          example: mesheryctl registry publish [system] [google-sheet-credential] [sheet-id] [models-output-path] [imgs-output-path] --spreadsheet-cred "~/Downloads/auth.json"
+          description: base64 encoded credential to download the spreadsheet; requires --spreadsheet-id
+          usage: mesheryctl registry update --spreadsheet-id [spreadsheet-id] --spreadsheet-cred [credential]
+          example: mesheryctl registry update --spreadsheet-id "$SHEET_ID" --spreadsheet-cred "$CRED"
         spreadsheet-id:
           name: --spreadsheet-id
-          description: id of the spreadsheet to download
-          usage: mesheryctl registry publish [system] [google-sheet-credential] [sheet-id] [models-output-path] [imgs-output-path] --spreadsheet-id [spreadsheet id]
-          example: mesheryctl registry publish [system] [google-sheet-credential] [sheet-id] [models-output-path] [imgs-output-path] --spreadsheet-id "1a2b3c4d5e6f7g8h9i0j"
+          description: id of the spreadsheet to download; requires --spreadsheet-cred
+          usage: mesheryctl registry update --spreadsheet-id [spreadsheet-id] --spreadsheet-cred [credential]
+          example: mesheryctl registry update --spreadsheet-id "$SHEET_ID" --spreadsheet-cred "$CRED"
+        model:
+          name: --model, -m
+          description: (optional) update only the specified model
+          usage: mesheryctl registry update --spreadsheet-id [spreadsheet-id] --spreadsheet-cred [credential] --model [model-name]
+          example: mesheryctl registry update --spreadsheet-id "$SHEET_ID" --spreadsheet-cred "$CRED" --model istio
+        sync-relationships:
+          name: --sync-relationships
+          description: (optional) sync committed relationship definitions from the models directory into the Relationships tab of the spreadsheet
+          usage: mesheryctl registry update --spreadsheet-id [spreadsheet-id] --spreadsheet-cred [credential] --sync-relationships
+          example: mesheryctl registry update --spreadsheet-id "$SHEET_ID" --spreadsheet-cred "$CRED" --sync-relationships
+        export-relationships-csv:
+          name: --export-relationships-csv
+          description: (optional) export committed relationship definitions to a CSV file (works without spreadsheet credentials)
+          usage: mesheryctl registry update --export-relationships-csv [path] --input [path]
+          example: mesheryctl registry update --export-relationships-csv /tmp/relationships.csv -i ./models
+        relationships-csv:
+          name: --relationships-csv
+          description: (optional) existing Relationships CSV file to deduplicate against, for use without a spreadsheet; requires --export-relationships-csv or --sync-relationships --dry-run
+          usage: mesheryctl registry update --relationships-csv [path] --export-relationships-csv [path]
+          example: mesheryctl registry update --relationships-csv ./relationships.csv --export-relationships-csv /tmp/relationships.csv
+        dry-run:
+          name: --dry-run
+          description: (optional) preview relationship sync actions without changing component files or the spreadsheet
+          usage: mesheryctl registry update --sync-relationships --dry-run
+          example: mesheryctl registry update --spreadsheet-id "$SHEET_ID" --spreadsheet-cred "$CRED" --sync-relationships --dry-run
     generate:
       name: generate
       description: Generate Models to the registry
@@ -1140,16 +1172,56 @@ registry:
           description: (optional) location to output generated models (when unset, the repo-root models directory is auto-detected)
         registrant_cred:
           name: --registrant-cred
-          description: path pointing to the registrant credential definition
+          description: path pointing to the registrant credential definition (not yet supported)
         registrant_def:
           name: --registrant-def
-          description: path pointing to the registrant connection definition
+          description: path pointing to the registrant connection definition (not yet supported)
         spreadsheet_cred:
           name: --spreadsheet-cred
           description: base64 encoded credential to download the spreadsheet
         spreadsheet_id:
           name: --spreadsheet-id
           description: id of the spreadsheet to download
+        directory:
+          name: --directory, -d
+          description: directory containing the Model and Component CSV files
+          usage: mesheryctl registry generate --directory [path]
+          example: mesheryctl registry generate --directory ./csv
+        model-csv:
+          name: --model-csv
+          description: path to the model CSV file; requires --component-csv
+          usage: mesheryctl registry generate --model-csv [path] --component-csv [path]
+          example: mesheryctl registry generate --model-csv ./models.csv --component-csv ./components.csv
+        component-csv:
+          name: --component-csv
+          description: path to the component CSV file; requires --model-csv
+          usage: mesheryctl registry generate --model-csv [path] --component-csv [path]
+          example: mesheryctl registry generate --model-csv ./models.csv --component-csv ./components.csv
+        relationship-csv:
+          name: --relationship-csv
+          description: (optional) path to the relationship CSV file; cannot be combined with --skip-relationships
+          usage: mesheryctl registry generate --model-csv [path] --component-csv [path] --relationship-csv [path]
+          example: mesheryctl registry generate --model-csv ./models.csv --component-csv ./components.csv --relationship-csv ./relationships.csv
+        model:
+          name: --model, -m
+          description: (optional) generate only the specified model
+          usage: mesheryctl registry generate --spreadsheet-id [spreadsheet-id] --spreadsheet-cred [credential] --model [model-name]
+          example: mesheryctl registry generate --spreadsheet-id "$SHEET_ID" --spreadsheet-cred "$CRED" --model istio
+        latest-only:
+          name: --latest-only
+          description: (optional) generate only the latest version of each model
+          usage: mesheryctl registry generate --spreadsheet-id [spreadsheet-id] --spreadsheet-cred [credential] --latest-only
+          example: mesheryctl registry generate --spreadsheet-id "$SHEET_ID" --spreadsheet-cred "$CRED" --latest-only
+        skip-relationships:
+          name: --skip-relationships
+          description: (optional) skip reading relationships from the spreadsheet or CSV and writing them back to the spreadsheet
+          usage: mesheryctl registry generate --spreadsheet-id [spreadsheet-id] --spreadsheet-cred [credential] --skip-relationships
+          example: mesheryctl registry generate --directory ./csv --skip-relationships
+        timeout:
+          name: --timeout
+          description: (optional) time limit for generating each model, such as 5m or 1h (default 5m)
+          usage: mesheryctl registry generate --spreadsheet-id [spreadsheet-id] --spreadsheet-cred [credential] --timeout [duration]
+          example: mesheryctl registry generate --spreadsheet-id "$SHEET_ID" --spreadsheet-cred "$CRED" --timeout 10m
     purge:
       name: purge
       description: Prune old model version directories under ./models, retaining only the most recent versions of each model (kubernetes and meshery-core are always excluded)
@@ -1703,15 +1775,40 @@ relationship:
   description: View list of relationships and details of relationship
   usage: mesheryctl relationship [command] [flags]
   flags:
+    count:
+      name: --count, -c
+      description: (optional) Get the number of relationships in total
+      usage: mesheryctl relationship --count
+      example: mesheryctl relationship --count
   subcommands:
     generate:
       name: generate
-      description: generate relationships docs from the google spreadsheets
+      description: generate relationships docs from the repository models directory, a CSV file or a Google Spreadsheet
       usage: mesheryctl relationship generate [flags]
       flags:
         spreadsheet-id:
           name: --spreadsheet-id
           description: google sheet id
+        spreadsheet-cred:
+          name: --spreadsheet-cred
+          description: base64 encoded credential to download the spreadsheet
+          usage: mesheryctl relationship generate --spreadsheet-id [spreadsheet-id] --spreadsheet-cred [credential]
+          example: mesheryctl relationship generate --spreadsheet-id "$SHEET_ID" --spreadsheet-cred "$CRED"
+        models-dir:
+          name: --models-dir, -d
+          description: path to the repository models directory containing relationship definitions
+          usage: mesheryctl relationship generate --models-dir [path]
+          example: mesheryctl relationship generate --models-dir ./models
+        file:
+          name: --file, -f
+          description: path to the relationships CSV file
+          usage: mesheryctl relationship generate --file [path]
+          example: mesheryctl relationship generate --file ./relationships.csv
+        output:
+          name: --output, -o
+          description: (optional) path to the output JSON file (default docs/data/RelationshipsData.json in the repository root)
+          usage: mesheryctl relationship generate --models-dir [path] --output [path]
+          example: mesheryctl relationship generate --file ./relationships.csv --output ./relationships.json
     list:
       name: list
       description: list all relationships registered in Meshery Server
@@ -1722,18 +1819,33 @@ relationship:
           description: "(optional) List next set of relationship list with --page (default = 1) (default 1)."
           usage: mesheryctl relationship list --page [page number]
           example: mesheryctl relationship list --page 2
+        pagesize:
+          name: --pagesize
+          description: (optional) number of relationships per page (default 10)
+          usage: mesheryctl relationship list --pagesize [number]
+          example: mesheryctl relationship list --page 2 --pagesize 25
+        count:
+          name: --count, -c
+          description: (optional) display only the number of relationships
+          usage: mesheryctl relationship list --count
+          example: mesheryctl relationship list --count
     view:
       name: view
       description: view a relationship queried by the model name
-      usage: mesheryctl relationship view [flags]
+      usage: mesheryctl relationship view [model-name] [flags]
       flags:
         output-format:
           name: -o, --output-format
           description: (optional) format to display in [json|yaml] (default "yaml")
+        save:
+          name: --save, -s
+          description: (optional) save output as a JSON/YAML file
+          usage: mesheryctl relationship view [model-name] --save
+          example: mesheryctl relationship view istio --output-format json --save
     search:
       name: search
       description: search for relationship using a query
-      usage: mesheryctl relationship search [flags] [query-text]
+      usage: mesheryctl relationship search [flags]
       flags:
         kind:
           name: -k --kind
@@ -1747,6 +1859,11 @@ relationship:
         type:
           name: -t, --type
           description: type of relationships
+        page:
+          name: --page, -p
+          description: (optional) page of matching relationships to list (default 1)
+          usage: mesheryctl relationship search --model [model-name] --page [page-number]
+          example: mesheryctl relationship search --model istio --page 2
 
 workspace:
   name: workspace
