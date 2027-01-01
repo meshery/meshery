@@ -61,3 +61,10 @@ func TestPortForwardErrorsKeepPartsApart(t *testing.T) {
 	assert.Equal(t, `Failed to start port-forwarding: pods "meshery" not found`, errors.GetLDescription(portErr))
 	assert.Equal(t, "Ensure your Meshery Server is running. Ensure mesheryctl is connected to kubernetes cluster with `mesheryctl system check`", errors.GetRemedy(portErr))
 }
+
+func TestErrCreateDirHasCauseAndRemedy(t *testing.T) {
+	err := ErrCreateDir(fmt.Errorf("boom"), "/tmp/meshery")
+
+	assert.NotEmpty(t, errors.GetCause(err))
+	assert.NotEmpty(t, errors.GetRemedy(err))
+}
