@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef } from 'react';
 
-type DesignCopy = { id?: string | undefined; updatedAt?: string | undefined };
+export type DesignCopy = { id?: string | undefined; updatedAt?: string | undefined };
 
 /**
  * Keeps the `updatedAt` of the design copy an editor works on, and hands it to
@@ -32,6 +32,13 @@ export function useGuardedDesignSave(design?: DesignCopy | null, hasUnsavedEdit 
     current.current = { id: loaded?.id, updatedAt: loaded?.updatedAt };
   }, []);
 
+  /** The copy saves are made from, for `resume` when the editor is shown again. */
+  const copy = useCallback(() => current.current, []);
+  /** Goes back to a held copy. A save still running for it keeps it current. */
+  const resume = useCallback((held: DesignCopy) => {
+    current.current = held;
+  }, []);
+
   const guardedSave = useCallback(
     <T>(save: (expectedUpdatedAt?: string) => Promise<T> | T): Promise<T> => {
       const copy = current.current;
@@ -59,5 +66,5 @@ export function useGuardedDesignSave(design?: DesignCopy | null, hasUnsavedEdit 
     [],
   );
 
-  return { guardedSave, startFrom };
+  return { guardedSave, startFrom, copy, resume };
 }
