@@ -92,6 +92,10 @@ func TestSanitizePerformanceProfileCertDataRejectsDuplicateKeys(t *testing.T) {
 			name: "case-insensitive duplicate metadata key",
 			raw:  `{"metadata":{"ca_certificate":{"file":"SECRET-CERT-DATA"}},"Metadata":{}}`,
 		},
+		{
+			name: "case-insensitive duplicate metadata key in profile page item",
+			raw:  `{"profiles":[{"metadata":{"ca_certificate":{"file":"SECRET-CERT-DATA"}},"Metadata":{}}]}`,
+		},
 	}
 
 	for _, tt := range tests {
