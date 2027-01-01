@@ -86,7 +86,8 @@ mesheryctl filter list --catalog
 
 		response, err := fetchFilters(mctlCfg.GetBaseMesheryURL(), filterListFlagsProvided.Catalog, searchString, filterListFlagsProvided.PageSize, filterListFlagsProvided.Page-1)
 		if err != nil {
-			if meshkiterrors.GetCode(err) == utils.ErrUnauthenticatedCode {
+			code := meshkiterrors.GetCode(err)
+			if code == utils.ErrUnauthenticatedCode || code == utils.ErrFileReadCode {
 				return err
 			}
 			utils.Log.Error(err)
@@ -108,7 +109,8 @@ mesheryctl filter list --catalog
 
 		tokenObj, err := utils.ReadToken(utils.TokenFlag)
 		if err != nil {
-			if meshkiterrors.GetCode(err) == utils.ErrUnauthenticatedCode {
+			code := meshkiterrors.GetCode(err)
+			if code == utils.ErrUnauthenticatedCode || code == utils.ErrFileReadCode {
 				return err
 			}
 			return utils.ErrReadToken(err)
@@ -147,7 +149,8 @@ func fetchFilters(baseURL string, catalog bool, searchString string, pageSize, p
 
 	req, err := utils.NewRequest("GET", endpoint, nil)
 	if err != nil {
-		if meshkiterrors.GetCode(err) == utils.ErrUnauthenticatedCode {
+		code := meshkiterrors.GetCode(err)
+		if code == utils.ErrUnauthenticatedCode || code == utils.ErrFileReadCode {
 			return nil, err
 		}
 		return nil, utils.ErrCreatingRequest(err)

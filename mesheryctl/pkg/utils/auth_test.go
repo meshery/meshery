@@ -1549,3 +1549,21 @@ func TestAddAuthDetailsFileErrors(t *testing.T) {
 		})
 	}
 }
+
+func TestNewRequestUnreadableTokenPreservesFileReadError(t *testing.T) {
+	tmpDir := t.TempDir()
+
+	originalTokenFlag := TokenFlag
+	TokenFlag = tmpDir
+	t.Cleanup(func() {
+		TokenFlag = originalTokenFlag
+	})
+
+	_, err := NewRequest(http.MethodGet, "http://localhost/api/test", nil)
+	if err == nil {
+		t.Fatal("NewRequest succeeded with an unreadable token path")
+	}
+	if got := errors.GetCode(err); got != ErrFileReadCode {
+		t.Fatalf("NewRequest error code = %q, want %q (error: %v)", got, ErrFileReadCode, err)
+	}
+}

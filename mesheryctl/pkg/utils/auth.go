@@ -81,7 +81,8 @@ func NewRequest(method string, url string, body io.Reader) (*http.Request, error
 	// add token to request
 	err = AddAuthDetails(req, tokenPath)
 	if err != nil {
-		if meshkiterrors.GetCode(err) == ErrUnauthenticatedCode {
+		code := meshkiterrors.GetCode(err)
+		if code == ErrUnauthenticatedCode || code == ErrFileReadCode {
 			return nil, err
 		}
 		return nil, ErrAttachAuthToken(err)

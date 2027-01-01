@@ -131,6 +131,21 @@ tokens: []
 		return cmd.CombinedOutput()
 	}
 
+	unreadableTokenDir := filepath.Join(mesheryDir, "unreadable-token")
+	if err := os.Mkdir(unreadableTokenDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	unreadableArgs := []string{"--config", configPath, "filter", "--token", unreadableTokenDir, "list"}
+	unreadableCmd := exec.Command(binaryPath, unreadableArgs...)
+	unreadableCmd.Env = append(os.Environ(), "HOME="+home, "USERPROFILE="+home)
+	unreadableOutput, unreadableErr := unreadableCmd.CombinedOutput()
+	if unreadableErr == nil {
+		t.Fatalf("mesheryctl unexpectedly succeeded with a directory as its token path:\n%s", unreadableOutput)
+	}
+	if !strings.Contains(string(unreadableOutput), "mesheryctl-1095") {
+		t.Fatalf("mesheryctl unreadable-token output did not preserve error code 1095:\n%s", unreadableOutput)
+	}
+
 	nameOutput, err := runCLI("view", "surviving-filter-a", "--output-format", "json")
 	if err != nil {
 		t.Fatalf("name-search CLI command failed: %v\n%s", err, nameOutput)
