@@ -38,7 +38,7 @@ jobs:
       - name: Install govulncheck
         # Pinned for reproducibility. Dependabot does not track `go install ...@version`,
         # so bump this by hand (latest tags: https://github.com/golang/vuln/tags).
-        run: go install golang.org/x/vuln/cmd/govulncheck@v1.1.4
+        run: go install golang.org/x/vuln/cmd/govulncheck@v1.11.0
       - name: Scan for reachable vulnerabilities
         env:
           # Advisory by default. Set the repository variable GOVULNCHECK_ENFORCE=true
