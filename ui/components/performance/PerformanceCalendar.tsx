@@ -128,34 +128,30 @@ function generateCalendarEventsFromResults(results) {
  * view, and { start, end } in month view.
  *
  * @param {Date[] | { start: Date, end: Date }} range
- * @returns {[Date | undefined, Date | undefined]}
+ * @returns {[Date, Date]}
  */
 function visibleRange(range) {
   if (Array.isArray(range)) return [range[0], range[range.length - 1]];
-  return [range?.start, range?.end];
+  return [range.start, range.end];
 }
 
 /**
- * generateDateRange generates date range from the given dates
- * in yyyy-mm-dd
- * @param {Date} [from] start date
- * @param {Date} [to] end date
+ * generateDateRange returns the dates to request, in yyyy-mm-dd, for the given
+ * visible days, padded by a day on each side. The extra day at the start keeps
+ * runs that began the evening before; the extra day at the end covers the last
+ * visible day whether a provider reads `to` as inclusive or exclusive.
+ * react-big-calendar hides events outside the view.
+ * @param {Date} from first visible day
+ * @param {Date} to last visible day
  * @returns {{
  *  start: string,
  *  end: string
  * }}
  */
 function generateDateRange(from, to) {
-  if (from && to) {
-    return {
-      start: moment(from).format('YYYY-MM-DD'),
-      end: moment(to).format('YYYY-MM-DD'),
-    };
-  }
-
   return {
-    start: moment().startOf('M').format('YYYY-MM-DD'),
-    end: moment().add(1, 'M').startOf('M').format('YYYY-MM-DD'),
+    start: moment(from).subtract(1, 'day').format('YYYY-MM-DD'),
+    end: moment(to).add(1, 'day').format('YYYY-MM-DD'),
   };
 }
 
@@ -168,7 +164,7 @@ function generateDateRange(from, to) {
  * @returns
  */
 function PerformanceCalendar({ style }) {
-  const [time, setTime] = useState(generateDateRange());
+  const [time, setTime] = useState(() => generateDateRange(new Date(), new Date()));
   const [results, setResults] = useState([]);
   const [selectedEvent, setSelectedEvent] = useState();
   const dispatch = useDispatch();

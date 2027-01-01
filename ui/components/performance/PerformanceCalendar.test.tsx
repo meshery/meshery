@@ -22,6 +22,7 @@ vi.mock('@sistent/sistent', () => ({ Paper: 'div', Typography: 'span' }));
 afterEach(() => {
   vi.clearAllMocks();
   vi.unstubAllEnvs();
+  vi.useRealTimers();
 });
 
 it.each([
@@ -211,18 +212,18 @@ describe('requested date range', () => {
   // Dates are built inside each case so they are read in the same time zone
   // the component formats them in.
   it.each([
-    ['day', () => [new Date(2026, 10, 10)], { from: '2026-11-10', to: '2026-11-10' }],
+    ['day', () => [new Date(2026, 10, 10)], { from: '2026-11-09', to: '2026-11-11' }],
     [
       'week',
       () => [new Date(2026, 10, 8), new Date(2026, 10, 9), new Date(2026, 10, 14)],
-      { from: '2026-11-08', to: '2026-11-14' },
+      { from: '2026-11-07', to: '2026-11-15' },
     ],
     [
       'month',
       () => ({ start: new Date(2026, 10, 1), end: new Date(2026, 11, 5, 23, 59, 59) }),
-      { from: '2026-11-01', to: '2026-12-05' },
+      { from: '2026-10-31', to: '2026-12-06' },
     ],
-  ])('asks for the days the %s view shows', (_, range, want) => {
+  ])('asks for the days the %s view shows and one on each side', (_, range, want) => {
     query.mockReturnValue({ data: { results: [] } });
     render(<PerformanceCalendar style={{}} />);
 
@@ -230,5 +231,15 @@ describe('requested date range', () => {
 
     const { from, to } = query.mock.lastCall![0];
     expect({ from, to }).toEqual(want);
+  });
+
+  it('asks for today and one day on each side when first opened', () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date(2026, 10, 10, 12));
+    query.mockReturnValue({ data: { results: [] } });
+    render(<PerformanceCalendar style={{}} />);
+
+    const { from, to } = query.mock.calls[0]![0];
+    expect({ from, to }).toEqual({ from: '2026-11-09', to: '2026-11-11' });
   });
 });
