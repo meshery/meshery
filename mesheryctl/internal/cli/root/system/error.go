@@ -20,7 +20,6 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/meshery/meshery/mesheryctl/pkg/utils"
 	"github.com/meshery/meshkit/errors"
 )
 
@@ -28,6 +27,8 @@ import (
 // https://docs.meshery.io/project/contributing/contributing-error
 // https://github.com/meshery/meshkit/blob/master/errors/errors.go
 const (
+	ErrLogStreamOpenCode                  = "mesheryctl-1308"
+	ErrLogStreamOpenSummaryCode           = "mesheryctl-1309"
 	ErrHealthCheckFailedCode              = "mesheryctl-1060"
 	ErrStopMesheryCode                    = "mesheryctl-1062"
 	ErrResetMeshconfigCode                = "mesheryctl-1063"
@@ -831,7 +832,7 @@ func redactEndpoint(endpoint string) string {
 }
 
 func errLogStreamOpen(cause error) error {
-	return errors.New(utils.ErrKubernetesQueryCode, errors.Alert,
+	return errors.New(ErrLogStreamOpenCode, errors.Alert,
 		[]string{"Failed to open Kubernetes container logs"}, []string{cause.Error()},
 		[]string{"The container log request could not be completed"},
 		[]string{"Check the named pod and container status and verify access to pods/log in the Meshery namespace."},
@@ -839,7 +840,7 @@ func errLogStreamOpen(cause error) error {
 }
 
 func errLogStreamOpenSummary(cause error) error {
-	return errors.New(utils.ErrKubernetesQueryCode, errors.Alert, nil,
-		[]string{"Failed to open one or more Kubernetes log streams"}, nil, nil,
+	return errors.New(ErrLogStreamOpenSummaryCode, errors.Alert, []string{},
+		[]string{"Failed to open one or more Kubernetes log streams"}, []string{}, []string{},
 	).WithCause(cause)
 }

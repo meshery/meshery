@@ -260,7 +260,7 @@ func TestFollowedLogStreamExitStatus(t *testing.T) {
 					t.Fatalf("missing sidecar read error: %v", err)
 				}
 			case tc.reject:
-				if err == nil || meshkiterrors.GetCode(err) != utils.ErrKubernetesQueryCode || err.Error() != "Failed to open one or more Kubernetes log streams" {
+				if err == nil || meshkiterrors.GetCode(err) != ErrLogStreamOpenSummaryCode || err.Error() != "Failed to open one or more Kubernetes log streams" {
 					t.Fatalf("expected a log-open summary, got %v", err)
 				}
 				cause := errors.Unwrap(err)

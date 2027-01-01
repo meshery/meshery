@@ -4857,6 +4857,34 @@
       "suggestedRemediation": [
         "Review the reported findings and remediations, update the design, and re-run `mesheryctl design analyze -f \u003cdesign\u003e`"
       ]
+    },
+    {
+      "code": "mesheryctl-1308",
+      "moniker": "ErrLogStreamOpenCode",
+      "component": {
+        "name": "mesheryctl",
+        "type": "client"
+      },
+      "numericCode": "1308",
+      "severity": "alert",
+      "shortDescription": "Failed to open Kubernetes container logs",
+      "probableCause": [
+        "The container log request could not be completed"
+      ],
+      "suggestedRemediation": [
+        "Check the named pod and container status and verify access to pods/log in the Meshery namespace."
+      ]
+    },
+    {
+      "code": "mesheryctl-1309",
+      "moniker": "ErrLogStreamOpenSummaryCode",
+      "component": {
+        "name": "mesheryctl",
+        "type": "client"
+      },
+      "numericCode": "1309",
+      "severity": "alert",
+      "longDescription": "Failed to open one or more Kubernetes log streams"
     }
   ],
   "schemaVersion": 2
