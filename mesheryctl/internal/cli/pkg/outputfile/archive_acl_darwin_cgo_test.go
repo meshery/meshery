@@ -50,7 +50,7 @@ func TestArchiveDarwinInheritedStagingACL(t *testing.T) {
 		if err != nil {
 			return err
 		}
-		defer staging.Close()
+		defer func() { require.NoError(t, staging.Close()) }()
 		if err := checkArchiveACL(staging); err != nil {
 			return err
 		}
@@ -63,7 +63,7 @@ func TestArchiveDarwinInheritedStagingACL(t *testing.T) {
 	require.NoError(t, err)
 	f, err := os.Open(path)
 	require.NoError(t, err)
-	defer f.Close()
+	defer func() { require.NoError(t, f.Close()) }()
 	require.NoError(t, checkArchiveACL(f))
 }
 
@@ -88,6 +88,6 @@ func TestArchiveDarwinNewArchiveInheritsACL(t *testing.T) {
 	require.NoError(t, err)
 	f, err := os.OpenFile(path, os.O_WRONLY, 0)
 	require.NoError(t, err)
-	defer f.Close()
+	defer func() { require.NoError(t, f.Close()) }()
 	require.ErrorContains(t, checkArchiveACL(f), "native ACL")
 }
