@@ -291,13 +291,14 @@ export function evaluateRecovery(input: {
   const { before, after } = input;
 
   if (after.status === 'environment-unavailable') return 'environment-unavailable';
-  if (after.status === 'ready') return after.complete ? 'recovered' : 'partially-recovered';
+  if (after.status === 'ready' && after.complete) return 'recovered';
   // An unavailable `before` report carries no problems by construction, so there is no
-  // count to compare against. If the cluster is back and some expected resources exist,
-  // that is progress. If it is back but nothing expected exists ('empty'), nothing was
-  // recovered, so that falls through to 'recovery-failed'.
+  // count to compare against. If the cluster is back and some resources can be checked,
+  // that is progress. If nothing expected exists ('empty'), nothing was recovered.
   if (before.status === 'environment-unavailable') {
-    return after.status === 'partial' ? 'partially-recovered' : 'recovery-failed';
+    return after.status === 'partial' || (after.status === 'ready' && after.checks.length > 0)
+      ? 'partially-recovered'
+      : 'recovery-failed';
   }
   // Otherwise progress is fewer problems than before.
   if (after.problems.length < before.problems.length) return 'partially-recovered';

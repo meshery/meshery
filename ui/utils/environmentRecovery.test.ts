@@ -379,9 +379,14 @@ describe('evaluateRecovery', () => {
     const after = validateEnvironment({
       reachability: 'reachable',
       expected,
-      live: [live('Namespace', 'demo'), live('Deployment', 'web', 'demo'), live('Service', 'web', 'demo')],
+      live: [
+        live('Namespace', 'demo'),
+        live('Deployment', 'web', 'demo'),
+        live('Service', 'web', 'demo'),
+      ],
       skipped: [{ kind: 'Pod' }],
     });
     expect(evaluateRecovery({ before, after })).toBe('partially-recovered');
+    expect(evaluateRecovery({ before: after, after })).toBe('recovery-failed');
   });
 });
