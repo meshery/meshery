@@ -1,5 +1,4 @@
 import React, { useEffect, useState, useRef } from 'react';
-import Moment from 'react-moment';
 import {
   AddCircleIcon as AddIcon,
   Button,
@@ -8,6 +7,7 @@ import {
   DataTableToolbar,
   DeleteIcon,
   EditIcon,
+  FormattedTime,
   IconButton,
   Modal,
   Paper,
@@ -189,6 +189,10 @@ function PerformanceProfile() {
     ['Actions', 'xs'],
   ];
 
+  // Matches the renderer ResponsiveDataTable adds to date columns, which it does
+  // only when column visibility changes and not when the rows do.
+  const renderDate = (value?: string | null) => (value ? <FormattedTime date={value} /> : null);
+
   const columns = [
     {
       name: 'name',
@@ -245,9 +249,7 @@ function PerformanceProfile() {
             />
           );
         },
-        customBodyRender: function CustomBody(value) {
-          return <Moment format="LLLL">{value}</Moment>;
-        },
+        customBodyRender: renderDate,
       },
     },
     {
@@ -267,9 +269,7 @@ function PerformanceProfile() {
             />
           );
         },
-        customBodyRender: function CustomBody(value) {
-          return <Moment format="LLLL">{value}</Moment>;
-        },
+        customBodyRender: renderDate,
       },
     },
     {
@@ -289,9 +289,7 @@ function PerformanceProfile() {
             />
           );
         },
-        customBodyRender: function CustomBody(value) {
-          return <Moment format="LLLL">{value}</Moment>;
-        },
+        customBodyRender: renderDate,
       },
     },
     {

@@ -6,6 +6,7 @@ import {
   CustomColumnVisibilityControl,
   DeleteIcon,
   EditIcon,
+  FormattedTime,
   IconButton,
   LockIcon,
   PROMPT_VARIANTS,
@@ -314,6 +315,8 @@ const MesheryCredentialComponent: React.FC = () => {
     ['actions', 'xs'],
   ];
 
+  const renderDate = (value?: string) => (value ? <FormattedTime date={value} /> : null);
+
   const columns: MUIDataTableColumn[] = [
     {
       name: 'name',
@@ -347,8 +350,9 @@ const MesheryCredentialComponent: React.FC = () => {
       },
     },
     {
-      // Named after the camelCase wire fields so the cell gets a value;
-      // Sistent's ResponsiveDataTable formats createdAt/updatedAt itself.
+      // Named after the camelCase wire fields so the cell gets a value.
+      // ResponsiveDataTable adds its own date renderer only when column
+      // visibility changes, so the columns refreshed on a page change need one.
       name: 'createdAt',
       label: 'Creation Date',
       options: {
@@ -357,6 +361,7 @@ const MesheryCredentialComponent: React.FC = () => {
         searchable: true,
         sortDescFirst: true,
         customHeadRender: renderSortableHead,
+        customBodyRender: renderDate,
       },
     },
     {
@@ -368,6 +373,7 @@ const MesheryCredentialComponent: React.FC = () => {
         searchable: true,
         sortDescFirst: true,
         customHeadRender: renderSortableHead,
+        customBodyRender: renderDate,
       },
     },
     {

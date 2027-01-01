@@ -333,6 +333,22 @@ describe('MesheryCredentialComponent dates', () => {
     expect(within(row).getByText('a year ago')).toBeInTheDocument();
     expect(within(row).getByText('3 days ago')).toBeInTheDocument();
   });
+
+  it('keeps the dates readable on the next page', async () => {
+    storedCredentials = seedCredentials().map((credential) => ({
+      ...credential,
+      createdAt: '2025-11-13T12:00:00Z',
+      updatedAt: '2026-11-10T12:00:00Z',
+    }));
+    renderPage();
+    expect(await screen.findByText('cred-01')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: /next page/i }));
+
+    const row = (await screen.findByText('cred-11')).closest('tr') as HTMLElement;
+    expect(within(row).getByText('a year ago')).toBeInTheDocument();
+    expect(within(row).getByText('3 days ago')).toBeInTheDocument();
+  });
 });
 
 describe('MesheryCredentialComponent password and secret sanitation', () => {
