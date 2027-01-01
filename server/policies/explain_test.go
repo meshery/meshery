@@ -294,7 +294,12 @@ func TestExplainUnmatchedBindingFallsBackToModelName(t *testing.T) {
 		allow.To[0].Model = &selectorModel
 		binding.ModelReference = modelv1beta1.ModelReference{Name: ""}
 		binding.Model = &modelv1beta1.ModelDefinition{Name: bindingModel}
-		return explainEvaluated(t, []*component.ComponentDefinition{role, binding, account}, relDef)
+		require.Empty(t, binding.ModelReference.Name)
+		require.Equal(t, bindingModel, binding.Model.Name)
+		design := makePatternFile([]*component.ComponentDefinition{role, binding, account}, nil)
+		lines, err := NewGoEngine(bindingPolicyTestLogger{}).ExplainUnmatched(context.Background(), design, []*relationship.RelationshipDefinition{relDef})
+		require.NoError(t, err)
+		return lines
 	}
 
 	t.Run("feasible binding uses model name fallback", func(t *testing.T) {
