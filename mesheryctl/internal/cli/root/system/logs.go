@@ -162,7 +162,11 @@ var logsCmd = &cobra.Command{
 
 Pass a component name to print only that component's logs.
 If a component name matches multiple Kubernetes pods, use the full pod name.
-If a followed Kubernetes log stream fails, other streams continue. The command returns the error when they finish or you press Ctrl-C.
+
+With --follow on Kubernetes, healthy streams continue after another stream fails to open or read.
+When active streams end or you press Ctrl-C while opening or reading logs, the command reports all read errors with their pod/container names.
+If there were no read errors, it returns the first open error, if any.
+A clean end or Ctrl-C during streaming exits successfully if no stream failed to open or read.
 
 Use --tail to limit the number of existing lines and --since to print only recent logs.
 The --tail limit applies to each container, not to the whole output.
