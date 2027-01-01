@@ -49,6 +49,20 @@ func TestAnalyze_KindFromAnotherAPIGroupIsNotTheKubernetesOne(t *testing.T) {
 			"metadata": meta("calico"), "spec": spec,
 		}, false), "crd.projectcalico.org/v1")
 	}
+	// sharedSecret is a Secret of the given apiVersion and two apps that mount a
+	// Secret of that name.
+	sharedSecret := func(apiVersion string) []*component.ComponentDefinition {
+		app := func(id, name string) *component.ComponentDefinition {
+			return withVersion(makeComp(id, "Pod", name, map[string]interface{}{
+				"metadata": map[string]interface{}{"name": name, "namespace": "prod", "labels": map[string]interface{}{"app": name}},
+				"spec": map[string]interface{}{"volumes": []interface{}{
+					map[string]interface{}{"name": "creds", "secret": map[string]interface{}{"secretName": "creds"}},
+				}},
+			}, false), "v1")
+		}
+		secret := withVersion(makeComp(otherID, "Secret", "creds", map[string]interface{}{"metadata": meta("creds")}, false), apiVersion)
+		return []*component.ComponentDefinition{secret, app(workloadID, "orders"), app(serviceID, "billing")}
+	}
 
 	cases := []struct {
 		name  string
@@ -69,6 +83,35 @@ func TestAnalyze_KindFromAnotherAPIGroupIsNotTheKubernetesOne(t *testing.T) {
 				"selector": "app == 'db'", "types": []interface{}{"Ingress"},
 				"ingress": []interface{}{map[string]interface{}{"action": "Allow", "source": map[string]interface{}{"selector": "app == 'web'"}}},
 			})},
+		},
+		{
+			name: "Antrea egress policy does not hide an exposed workload",
+			comps: []*component.ComponentDefinition{web(), loadBalancer(), withVersion(makeComp(otherID, "NetworkPolicy", "antrea", map[string]interface{}{
+				"metadata": meta("antrea"),
+				"spec": map[string]interface{}{
+					"appliedTo": []interface{}{map[string]interface{}{"podSelector": map[string]interface{}{"matchLabels": map[string]interface{}{"app": "db"}}}},
+					"egress":    []interface{}{map[string]interface{}{"action": "Drop"}},
+				},
+			}, false), "crd.antrea.io/v1beta1")},
+			want: RuleNetUnrestrictedIngress,
+		},
+		{
+			name:  "policy without an apiVersion is taken to be the Kubernetes one",
+			comps: []*component.ComponentDefinition{web(), loadBalancer(), withVersion(denyAll(), "")},
+		},
+		{
+			name:  "policy whose apiVersion has no group is not the Kubernetes one",
+			comps: []*component.ComponentDefinition{web(), loadBalancer(), withVersion(denyAll(), "v1beta1")},
+			want:  RuleNetUnrestrictedIngress,
+		},
+		{
+			name:  "Secret shared by two apps is reported",
+			comps: sharedSecret("v1"),
+			want:  RuleSecretShared,
+		},
+		{
+			name:  "AWS Secrets Manager Secret is not a Kubernetes Secret",
+			comps: sharedSecret("secretsmanager.services.k8s.aws/v1alpha1"),
 		},
 		{
 			name: "KubeSphere Role is not a Kubernetes Role",
