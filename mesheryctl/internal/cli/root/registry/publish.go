@@ -308,7 +308,7 @@ func remoteProviderSystem() error {
 		err := utils.GenerateIcons(model, comps, imgsOutputPath)
 		if err != nil {
 			utils.Log.Debug(utils.ErrGeneratingIcons(err, imgsOutputPath))
-			utils.Log.Fatalf("Error generating icons for model %s: %v", model.Model, err.Error())
+			return fmt.Errorf("error generating icons for model %s: %w", model.Model, err)
 		}
 
 		_, _, err = WriteModelDefToFileSystem(&model, "", modelDir)
@@ -360,17 +360,17 @@ func websiteSystem() error {
 		case "mdx":
 			err := utils.GenerateMDXStyleDocs(model, comps, modelsOutputPath, imgsOutputPath) // creates mdx file
 			if err != nil {
-				utils.Log.Fatalf("Error generating remote provider docs for model %s: %v", model.Model, err.Error())
+				return fmt.Errorf("error generating remote provider docs for model %s: %w", model.Model, err)
 			}
 		case "md":
 			err := utils.GenerateMDStyleDocs(model, comps, relnships, modelsOutputPath, imgsOutputPath) // creates md file
 			if err != nil {
-				utils.Log.Fatalf("Error generating meshery docs for model %s: %v\n", model.Model, err.Error())
+				return fmt.Errorf("error generating meshery docs for model %s: %w", model.Model, err)
 			}
 		case "js":
 			docsJSON, err = utils.GenerateJSStyleDocs(model, docsJSON, comps, relnships, modelsOutputPath, imgsOutputPath) // json file
 			if err != nil {
-				utils.Log.Fatalf("Error generating mesheryio docs for model %s: %v\n", model.Model, err.Error())
+				return fmt.Errorf("error generating mesheryio docs for model %s: %w", model.Model, err)
 			}
 		}
 
@@ -379,7 +379,10 @@ func websiteSystem() error {
 	if outputFormat == "js" {
 		docsJSON = strings.TrimSuffix(docsJSON, ",")
 		docsJSON += "]; export default data"
-		mOut, _ := filepath.Abs(filepath.Join(modelsOutputPath, "data.js"))
+		mOut, err := filepath.Abs(filepath.Join(modelsOutputPath, "data.js"))
+		if err != nil {
+			return err
+		}
 		if err := meshkitUtils.WriteToFile(mOut, docsJSON); err != nil {
 			return err
 		}
