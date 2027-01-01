@@ -34,7 +34,7 @@
     "cross-env": "^10.1.0",
     "date-fns": "^4.4.0",
     "http-proxy": "^1.18.1",
-    "next": "^16.4.6",
+    "next": "^16.5.3",
     "prop-types": "^15.8.1",
     "react": "^19.2.7",
     "react-dom": "^19.2.7",
