@@ -26,16 +26,23 @@ func redactProfileMetadata(metadata map[string]interface{}) (map[string]interfac
 		if !ok {
 			continue
 		}
+		var cleanCertificate map[string]interface{}
 		for certKey := range certificate {
-			if strings.EqualFold(certKey, "file") {
-				if out == nil {
-					out = maps.Clone(metadata)
-				}
-				cleanCertificate := maps.Clone(certificate)
-				delete(cleanCertificate, certKey)
-				out[key] = cleanCertificate
+			if !strings.EqualFold(certKey, "file") {
+				continue
 			}
+			if cleanCertificate == nil {
+				cleanCertificate = maps.Clone(certificate)
+			}
+			delete(cleanCertificate, certKey)
 		}
+		if cleanCertificate == nil {
+			continue
+		}
+		if out == nil {
+			out = maps.Clone(metadata)
+		}
+		out[key] = cleanCertificate
 	}
 	if out == nil {
 		return metadata, false

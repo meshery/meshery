@@ -191,6 +191,38 @@ func TestSanitizeRedactsOnlyProfileCertificateFile(t *testing.T) {
 		t.Fatalf("unrelated nested data was modified: %s", out)
 	}
 }
+func TestRedactPerformanceProfileCertMetadataRemovesAllFileCaseVariants(t *testing.T) {
+	cert := map[string]interface{}{
+		"name": "ca.crt",
+		"file": "SECRET",
+		"File": "SECRET-UPPER",
+		"FILE": "SECRET-ALLCAPS",
+	}
+	meta := map[string]interface{}{"ca_certificate": cert, "label": "kept"}
+	clean, changed := RedactPerformanceProfileCertMetadata(meta)
+	if !changed {
+		t.Fatal("expected certificate metadata to be redacted")
+	}
+	cleanedCert, ok := clean["ca_certificate"].(map[string]interface{})
+	if !ok {
+		t.Fatalf("cleaned certificate is not an object: %#v", clean)
+	}
+	if cleanedCert["name"] != "ca.crt" {
+		t.Fatalf("certificate name was not preserved: %#v", cleanedCert)
+	}
+	for key, value := range cleanedCert {
+		if strings.EqualFold(key, "file") {
+			t.Fatalf("certificate file key %q leaked value %v", key, value)
+		}
+	}
+	if clean["label"] != "kept" {
+		t.Fatalf("unrelated metadata was changed: %#v", clean)
+	}
+	if cert["file"] != "SECRET" || cert["File"] != "SECRET-UPPER" || cert["FILE"] != "SECRET-ALLCAPS" {
+		t.Fatal("input certificate metadata was mutated")
+	}
+}
+
 func TestRedactDoesNotMutateInput(t *testing.T) {
 	cert := map[string]interface{}{"name": "c", "file": "SECRET"}
 	meta := map[string]interface{}{"ca_certificate": cert, "CA_CERTIFICATE": "legacy-label", "custom": map[string]interface{}{"ca_certificate": "nested-label"}}
