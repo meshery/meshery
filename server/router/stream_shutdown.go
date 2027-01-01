@@ -20,11 +20,20 @@ import (
 // including load-test runs, are not wrapped, so Shutdown still lets them
 // finish.
 func endOnShutdown(shuttingDown context.Context, next http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		ctx, cancel := context.WithCancel(r.Context())
-		defer cancel()
-		stop := context.AfterFunc(shuttingDown, cancel)
-		defer stop()
-		next.ServeHTTP(w, r.WithContext(ctx))
-	})
+	return shutdownStream{shuttingDown: shuttingDown, next: next}
+}
+
+// shutdownStream is the handler endOnShutdown returns. It is a named type, not a
+// closure, so a test walking the router can see the handler it wraps.
+type shutdownStream struct {
+	shuttingDown context.Context
+	next         http.Handler
+}
+
+func (s shutdownStream) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	ctx, cancel := context.WithCancel(r.Context())
+	defer cancel()
+	stop := context.AfterFunc(s.shuttingDown, cancel)
+	defer stop()
+	s.next.ServeHTTP(w, r.WithContext(ctx))
 }

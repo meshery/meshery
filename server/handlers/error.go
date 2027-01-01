@@ -260,6 +260,8 @@ const (
 	ErrRelationshipModelNotRegisteredCode = "meshery-server-1536"
 	ErrRegisterRelationshipCode           = "meshery-server-1537"
 	ErrExportModelEntityTypeCode          = "meshery-server-1538"
+	ErrGuestNotAllowedCode                = "meshery-server-1555"
+	ErrGuestSessionCode                   = "meshery-server-1552"
 )
 
 var (
@@ -1508,5 +1510,27 @@ func ErrRegisterRelationship() error {
 		[]string{"The relationship could not be written to the registry"},
 		[]string{"The registry datastore could not be written"},
 		[]string{"Check that the Meshery datastore is reachable and not locked, then retry", "If the failure persists, check the Meshery server logs for the underlying database error"},
+	)
+}
+
+func ErrGuestNotAllowed() error {
+	return errors.New(
+		ErrGuestNotAllowedCode,
+		errors.Alert,
+		[]string{"This action needs you to sign in"},
+		[]string{"Guest mode only permits a fixed set of requests, and this one is not among them"},
+		[]string{"The request was made without signing in"},
+		[]string{"Sign in to use this feature"},
+	)
+}
+
+func ErrGuestSession(err error) error {
+	return errors.New(
+		ErrGuestSessionCode,
+		errors.Alert,
+		[]string{"Could not start a guest session"},
+		[]string{"Meshery Server could not create a signed guest session for this request", " " + err.Error()},
+		[]string{"The server could not read from the system's secure random source"},
+		[]string{"Retry the request; if it keeps failing, check the host's entropy source"},
 	)
 }
