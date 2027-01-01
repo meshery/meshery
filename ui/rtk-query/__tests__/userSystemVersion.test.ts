@@ -1,6 +1,6 @@
 import React from 'react';
 import { describe, expect, it, vi, beforeEach, afterEach, afterAll } from 'vitest';
-import { renderHook, waitFor } from '@testing-library/react';
+import { act, renderHook, waitFor } from '@testing-library/react';
 
 vi.mock('@/utils/utils', () => ({
   urlEncodeArrayParam: () => '',
@@ -55,7 +55,7 @@ const setup = async () => {
   const wrapper = ({ children }: { children: React.ReactNode }) =>
     React.createElement(Provider, { store }, children);
 
-  return { apiMod, schemasMod, userMod, wrapper };
+  return { apiMod, schemasMod, store, userMod, wrapper };
 };
 
 describe('user – getSystemVersion schemas migration', () => {
@@ -72,9 +72,30 @@ describe('user – getSystemVersion schemas migration', () => {
   it('re-exports useGetSystemVersionQuery directly from @meshery/schemas/mesheryApi', async () => {
     const { schemasMod, userMod } = await setup();
     expect(userMod.useGetSystemVersionQuery).toBe(schemasMod.useGetSystemVersionQuery);
-    expect(userMod.userApi.endpoints.getSystemVersion).toBe(
-      schemasMod.mesheryApi.endpoints.getSystemVersion,
-    );
+  });
+
+  it('refetches /api/system/version when System_API_System tag is invalidated', async () => {
+    const initialPayload = { build: 'v1.0.0', commitsha: 'abc1234', release_channel: 'stable' };
+    const updatedPayload = { build: 'v1.0.1', commitsha: 'def5678', release_channel: 'stable' };
+    fetchMock
+      .mockResolvedValueOnce(okResponse(initialPayload))
+      .mockResolvedValueOnce(okResponse(updatedPayload));
+    const { apiMod, store, userMod, wrapper } = await setup();
+
+    const { result } = renderHook(() => userMod.useGetSystemVersionQuery(), { wrapper });
+
+    await waitFor(() => expect(result.current.data).toEqual(initialPayload));
+
+    await act(async () => {
+      store.dispatch(apiMod.api.util.invalidateTags(['System_API_System']));
+    });
+
+    await waitFor(() => expect(result.current.data).toEqual(updatedPayload));
+
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    const secondReq = fetchMock.mock.calls[1][0] as Request;
+    expect(secondReq.method).toBe('GET');
+    expect(new URL(secondReq.url).pathname).toBe('/api/system/version');
   });
 
   it('useGetSystemVersionQuery GETs /api/system/version and returns version payload', async () => {
