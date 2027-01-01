@@ -7,7 +7,9 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/gofrs/uuid"
 	"github.com/meshery/meshery/server/machines"
@@ -792,7 +794,6 @@ func TestProcessConnectionRegistration_KubernetesKind_PersistIdempotentWithSameC
 	}).Error; err != nil {
 		t.Fatalf("save k8s context: %v", err)
 	}
-
 	systemID := uuid.Must(uuid.NewV4())
 	tracker := &machines.ConnectionToStateMachineInstanceTracker{
 		ConnectToInstanceMap: make(map[core.Uuid]*machines.StateMachine),
@@ -1076,5 +1077,224 @@ func TestProcessConnectionRegistration_KubernetesKind_PersistNilPersisterReturns
 	}
 	if storedConn.Status != connections.DISCOVERED {
 		t.Fatalf("connection status = %q, want %q (handler must not advance status on abort)", storedConn.Status, connections.DISCOVERED)
+	}
+}
+
+// Covers the non-race conflict path where GetK8sContext already returns a
+// context linked to a different connection. The handler must return 409 Conflict
+// with ErrUpdateConnection before initializing a state machine or altering the
+// DB link.
+func TestProcessConnectionRegistration_KubernetesKind_AlreadyLinkedToDifferentConnectionReturns409(t *testing.T) {
+	db, err := database.New(database.Options{Engine: database.SQLITE, Filename: filepath.Join(t.TempDir(), "test.db")})
+	if err != nil {
+		t.Fatalf("open database: %v", err)
+	}
+	t.Cleanup(func() { _ = db.DBClose() })
+	if err := db.AutoMigrate(connections.Connection{}, events.Event{}, models.Credential{}, models.K8sContext{}); err != nil {
+		t.Fatalf("migrate: %v", err)
+	}
+
+	ctxID := "ctx-already-linked"
+	ownerID := core.Uuid(uuid.Must(uuid.NewV4()))
+	claimantID := core.Uuid(uuid.Must(uuid.NewV4()))
+	if err := db.Create(&models.K8sContext{
+		ID:           ctxID,
+		Name:         "k8s-owned",
+		ConnectionID: ownerID.String(),
+		Server:       "https://127.0.0.1:1",
+		Cluster: map[string]interface{}{
+			"name":    "k8s-owned",
+			"cluster": map[string]interface{}{"server": "https://127.0.0.1:1"},
+		},
+		Auth: map[string]interface{}{
+			"name": "k8s-owned",
+			"user": map[string]interface{}{"token": "dummy-token"},
+		},
+	}).Error; err != nil {
+		t.Fatalf("save k8s context: %v", err)
+	}
+	if _, err := (&models.ConnectionPersister{DB: &db}).SaveConnection(&connections.Connection{
+		ID: ownerID, Name: "owner", Kind: "kubernetes", Status: connections.DISCOVERED,
+	}); err != nil {
+		t.Fatalf("save connection: %v", err)
+	}
+
+	systemID := uuid.Must(uuid.NewV4())
+	tracker := &machines.ConnectionToStateMachineInstanceTracker{
+		ConnectToInstanceMap: make(map[core.Uuid]*machines.StateMachine),
+	}
+	h := &Handler{
+		config:                                  &models.HandlerConfig{EventBroadcaster: &models.Broadcast{}},
+		log:                                     newTestLogger(t),
+		SystemID:                                &systemID,
+		ConnectionToStateMachineInstanceTracker: tracker,
+	}
+	provider := &models.DefaultLocalProvider{
+		ConnectionPersister:        &models.ConnectionPersister{DB: &db},
+		EventsPersister:            &models.EventsPersister{DB: &db},
+		MesheryK8sContextPersister: &models.MesheryK8sContextPersister{DB: &db},
+		GenericPersister:           &db,
+	}
+
+	body, err := json.Marshal(connectionv1beta3.ConnectionRegistrationEvent{
+		ID: &claimantID, Kind: "kubernetes", Name: "claimant",
+		Metadata:                   core.Map{"contextId": ctxID},
+		Status:                     connectionv1beta3.ConnectionRegistrationEventStatusRegister,
+		SkipCredentialVerification: true,
+	})
+	if err != nil {
+		t.Fatalf("marshal: %v", err)
+	}
+	user := &models.User{ID: uuid.Must(uuid.NewV4())}
+	ctx := context.WithValue(context.Background(), models.UserCtxKey, user)
+	ctx = context.WithValue(ctx, models.SystemIDKey, h.SystemID)
+	req := httptest.NewRequest(http.MethodPost, "/api/integrations/connections/register", bytes.NewReader(body)).WithContext(ctx)
+	rec := httptest.NewRecorder()
+
+	h.ProcessConnectionRegistration(rec, req, nil, user, provider)
+
+	if rec.Code != http.StatusConflict {
+		t.Fatalf("status = %d, want %d. body: %s", rec.Code, http.StatusConflict, rec.Body.String())
+	}
+	var resp map[string]interface{}
+	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("unmarshal error response: %v", err)
+	}
+	if code, _ := resp["code"].(string); code != ErrUpdateConnectionCode {
+		t.Fatalf("expected error code %s (ErrUpdateConnection), got %s; body = %s", ErrUpdateConnectionCode, code, rec.Body.String())
+	}
+	if _, tracked := tracker.Get(claimantID); tracked {
+		t.Fatalf("state machine was registered for claimant %s despite context owned by %s", claimantID, ownerID)
+	}
+	var current models.K8sContext
+	if err := db.Where("id = ?", ctxID).First(&current).Error; err != nil {
+		t.Fatalf("re-fetch k8s context: %v", err)
+	}
+	if current.ConnectionID != ownerID.String() {
+		t.Fatalf("connection_id = %q, want %q", current.ConnectionID, ownerID.String())
+	}
+}
+
+// Covers the idempotent non-race path where GetK8sContext already returns the
+// context linked to the same connection ID being registered.
+func TestProcessConnectionRegistration_KubernetesKind_AlreadyLinkedToSameConnectionIsIdempotent(t *testing.T) {
+	apiServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/livez" {
+			w.WriteHeader(http.StatusOK)
+			return
+		}
+		http.NotFound(w, r)
+	}))
+	t.Cleanup(apiServer.Close)
+
+	db, err := database.New(database.Options{Engine: database.SQLITE, Filename: filepath.Join(t.TempDir(), "test.db")})
+	if err != nil {
+		t.Fatalf("open database: %v", err)
+	}
+	db.Mutex = &sync.Mutex{}
+	t.Cleanup(func() { _ = db.DBClose() })
+	globalDB := models.GetDBInstance()
+	previousDB := *globalDB
+	*globalDB = db
+	t.Cleanup(func() { *globalDB = previousDB })
+	if err := db.AutoMigrate(connections.Connection{}, events.Event{}, models.Credential{}, models.K8sContext{}, models.SystemSetting{}); err != nil {
+		t.Fatalf("migrate: %v", err)
+	}
+
+	ctxID := "ctx-same-owner"
+	ownerID := core.Uuid(uuid.Must(uuid.NewV4()))
+	if err := db.Create(&models.K8sContext{
+		ID:           ctxID,
+		Name:         "k8s-same-owner",
+		ConnectionID: ownerID.String(),
+		Server:       apiServer.URL,
+		Cluster: map[string]interface{}{
+			"name":    "k8s-same-owner",
+			"cluster": map[string]interface{}{"server": apiServer.URL},
+		},
+		Auth: map[string]interface{}{
+			"name": "k8s-same-owner",
+			"user": map[string]interface{}{"token": "dummy-token"},
+		},
+	}).Error; err != nil {
+		t.Fatalf("save k8s context: %v", err)
+	}
+	if _, err := (&models.ConnectionPersister{DB: &db}).SaveConnection(&connections.Connection{
+		ID: ownerID, Name: "owner", Kind: "kubernetes", Status: connections.DISCOVERED,
+	}); err != nil {
+		t.Fatalf("save connection: %v", err)
+	}
+
+	systemID := uuid.Must(uuid.NewV4())
+	tracker := &machines.ConnectionToStateMachineInstanceTracker{
+		ConnectToInstanceMap: make(map[core.Uuid]*machines.StateMachine),
+	}
+	t.Cleanup(func() {
+		// Stop and wait for the background setup worker before earlier cleanups
+		// restore globalDB and close the temp SQLite DB (LIFO order).
+		inst, ok := tracker.Get(ownerID)
+		if !ok {
+			return
+		}
+		mctx, ok := inst.Context.(*kubernetes.MachineCtx)
+		if !ok || mctx == nil {
+			return
+		}
+		mctx.SetDisconnected(true)
+		deadline := time.Now().Add(5 * time.Second)
+		for mctx.IsSetupInProgress() && time.Now().Before(deadline) {
+			time.Sleep(10 * time.Millisecond)
+		}
+		if mctx.IsSetupInProgress() {
+			t.Errorf("timed out waiting for background setup worker to exit for %s", ownerID)
+		}
+	})
+	h := &Handler{
+		config:                                  &models.HandlerConfig{EventBroadcaster: &models.Broadcast{}, OperatorTracker: models.NewOperatorTracker(true)},
+		log:                                     newTestLogger(t),
+		SystemID:                                &systemID,
+		ConnectionToStateMachineInstanceTracker: tracker,
+		MesheryCtrlsHelper:                      &models.MesheryControllersHelper{},
+	}
+	provider := &models.DefaultLocalProvider{
+		ConnectionPersister:        &models.ConnectionPersister{DB: &db},
+		EventsPersister:            &models.EventsPersister{DB: &db},
+		MesheryK8sContextPersister: &models.MesheryK8sContextPersister{DB: &db},
+		GenericPersister:           &db,
+	}
+	body, err := json.Marshal(connectionv1beta3.ConnectionRegistrationEvent{
+		ID: &ownerID, Kind: "kubernetes", Name: "owner",
+		Metadata:                   core.Map{"contextId": ctxID},
+		Status:                     connectionv1beta3.ConnectionRegistrationEventStatusRegister,
+		SkipCredentialVerification: true,
+	})
+	if err != nil {
+		t.Fatalf("marshal: %v", err)
+	}
+	user := &models.User{ID: uuid.Must(uuid.NewV4())}
+	ctx := context.WithValue(context.Background(), models.UserCtxKey, user)
+	ctx = context.WithValue(ctx, models.SystemIDKey, h.SystemID)
+	ctx = context.WithValue(ctx, models.TokenCtxKey, "")
+	req := httptest.NewRequest(http.MethodPost, "/api/integrations/connections/register", bytes.NewReader(body)).WithContext(ctx)
+	rec := httptest.NewRecorder()
+
+	h.ProcessConnectionRegistration(rec, req, nil, user, provider)
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("same-owner re-registration status = %d, want %d. body: %s", rec.Code, http.StatusOK, rec.Body.String())
+	}
+	if rec.Body.Len() != 0 {
+		t.Fatalf("same-owner re-registration response body = %q, want empty", rec.Body.String())
+	}
+	inst, tracked := tracker.Get(ownerID)
+	if !tracked {
+		t.Fatalf("expected state machine to be initialized for owner %s", ownerID)
+	}
+	mctx, ok := inst.Context.(*kubernetes.MachineCtx)
+	if !ok || mctx == nil {
+		t.Fatalf("expected *kubernetes.MachineCtx, got %T", inst.Context)
+	}
+	if got := mctx.K8sContextSnapshot().ConnectionID; got != ownerID.String() {
+		t.Fatalf("MachineCtx.K8sContext.ConnectionID = %q, want %q", got, ownerID.String())
 	}
 }

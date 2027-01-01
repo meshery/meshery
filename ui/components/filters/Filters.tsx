@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { useTableUrlState } from '@/utils/hooks/useTableUrlState';
 import { useColumnVisibilityPreference } from '@/utils/hooks/useColumnVisibilityPreference';
+import { useTableColumnsForRows } from '@/utils/hooks/useTableColumnsForRows';
 import { NoSsr, useHasPermission } from '@sistent/sistent';
 import { Publish as PublishIcon } from '@/assets/icons';
 import _PromptComponent from '../general/PromptComponent';
@@ -380,8 +381,6 @@ function MesheryFilters() {
     deleteFilter,
   });
 
-  const [tableCols, updateCols] = useState(columns);
-
   const responsiveColDefaults = (() => {
     const showCols = updateVisibleColumns(COLUMN_VIEWS, width);
     const initialVisibility: Record<string, boolean> = {};
@@ -396,6 +395,8 @@ function MesheryFilters() {
     setColumnVisibilityByUser: setColumnVisibility,
     setColumnVisibilityByResponsive,
   } = useColumnVisibilityPreference('filters', responsiveColDefaults);
+
+  const [tableCols, updateCols] = useTableColumnsForRows(columns, columnVisibility, filters);
 
   useEffect(() => {
     setColumnVisibilityByResponsive(responsiveColDefaults);
