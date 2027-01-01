@@ -126,6 +126,7 @@ func TestEnsureDesignContent(t *testing.T) {
 		"yaml tilde":      "~\n",
 		"json null":       "null",
 		"empty document":  "---\n",
+		"empty documents": "---\n---\nnull\n",
 	} {
 		t.Run("rejects "+name, func(t *testing.T) {
 			err := ensureDesignContent([]byte(content))
@@ -139,6 +140,7 @@ func TestEnsureDesignContent(t *testing.T) {
 		"design with no components": "name: blank\n",
 		"empty object":              "{}\n",
 		"json design":               `{"name":"blank"}`,
+		"empty first document":      "---\n# Source: a\n---\napiVersion: v1\nkind: Service\n",
 		// Malformed content is left to the caller's parser, which reports it.
 		"malformed yaml": "components: [\n",
 	} {

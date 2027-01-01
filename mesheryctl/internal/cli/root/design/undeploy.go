@@ -123,6 +123,9 @@ mesheryctl design undeploy -f [file | URL]
 				if err != nil {
 					return utils.ErrFileRead(err)
 				}
+				if err := ensureSingleDesignContent(content); err != nil {
+					return err
+				}
 				payload.PatternFile = string(content)
 			}
 		}

@@ -39,7 +39,7 @@ Some portions of the workflow require secrets to accomplish their tasks. These s
 - `IMAGE_NAME`: appropriate image name for each of the Docker container images. All are under the `meshery` org.
 - `SLACK_BOT_TOKEN`: Used for notification of new GitHub stars given to the Meshery repo.
 - `GLOBAL_TOKEN`: Used for securely transmitting performance test results for the None Provider.
-- `COMMUNITY_MANAGER_TOKEN`: GitHub token for the meeting workflows. It commits meeting minutes (`meeting-minutes-update.yml`) and newcomers meeting directories (`auto-newcomers-meet-dir.yml`), and approves and merges meeting minutes pull requests (`auto-merge-meeting-minutes.yml`).
+- `COMMUNITY_MANAGER_TOKEN`: GitHub token for the meeting workflows. It commits meeting minutes (`meeting-minutes-update.yml`) and newcomers meeting directories (`auto-newcomers-meet-dir.yml`), and approves and enables queued auto-merge for meeting minutes pull requests (`auto-merge-meeting-minutes.yml`).
 - `COPILOT_GITHUB_TOKEN`: Authenticates GitHub Copilot, which runs the pull request reviewer (`pull-request-reviewer.lock.yml`).
 - `DISCOURSE_URL`: Address of the Discourse forum that meeting minutes are fetched from (`meeting-minutes-update.yml`). Defaults to `https://discuss.meshery.io` when it is not set.
 - `GH_ACCESS_TOKEN`: GitHub access token for various operations
@@ -73,9 +73,9 @@ In `meshery/meshery`, the repository Actions policy **Allow pull_request_target 
 | `labeler.yml` | Adds area labels to pull requests from forks |
 | `welcome-first-time-contributors.yml` | Comments on a contributor's first pull request |
 | `label-commenter.yml` | Comments when a label is added to a pull request |
-| `auto-merge-meeting-minutes.yml` | Merges pull requests that change only `docs/meetings/` |
+| `auto-merge-meeting-minutes.yml` | Approves and enables queued auto-merge for pull requests targeting `master` that change only `docs/meetings/` |
 
-None of the four checks out, builds or runs pull request code. `labeler.yml` and `welcome-first-time-contributors.yml` check out nothing. `label-commenter.yml` checks out only `.github/label-commenter-config.yml` from `master`. On `pull_request_target`, `auto-merge-meeting-minutes.yml` checks out the default branch and runs its own `.github/scripts/validate-meeting-minutes.js`, which reads the pull request's changed file list through the API and refuses to merge if any file lies outside `docs/meetings/`. It has no `workflow_dispatch` trigger, so only the workflow definition from `master` can run the token-using steps.
+None of the four checks out, builds or runs pull request code. `labeler.yml` and `welcome-first-time-contributors.yml` check out nothing. `label-commenter.yml` checks out only `.github/label-commenter-config.yml` from `master`. On `pull_request_target`, `auto-merge-meeting-minutes.yml` checks out the default branch and runs its own `.github/scripts/validate-meeting-minutes.js`, which reads the pull request's changed file list through the API and refuses to approve or enable auto-merge if any file lies outside `docs/meetings/`. It has no `workflow_dispatch` trigger, so only the workflow definition from `master` can run the token-using steps.
 
 The policy is a repository setting, not a file, so a pull request cannot change it, and only a repository administrator can edit it. A workflow outside the list keeps GitHub's default and cannot use `pull_request_target`. To add a workflow that uses `pull_request_target`, or another event to one listed above:
 

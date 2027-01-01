@@ -26,7 +26,12 @@ func TestFilterViewCLISubprocessPagination(t *testing.T) {
 	repoRoot := filepath.Clean(filepath.Join(filepath.Dir(sourceFile), "../../../../.."))
 
 	workDir := t.TempDir()
-	binaryPath := filepath.Join(workDir, "mesheryctl")
+	binaryName := "mesheryctl"
+	if runtime.GOOS == "windows" {
+		// Windows only runs the binary if its name has an executable extension.
+		binaryName += ".exe"
+	}
+	binaryPath := filepath.Join(workDir, binaryName)
 	build := exec.Command("go", "build", "-o", binaryPath, "./mesheryctl/cmd/mesheryctl")
 	build.Dir = repoRoot
 	if output, err := build.CombinedOutput(); err != nil {
