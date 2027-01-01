@@ -44,7 +44,7 @@ Using the Meshery dashboard, you can get a copy of your authentication token by 
        word-break: normal;
        background-color: var(--color-primary-dark);
        border-radius: 0.25rem;
-       ">http:\\{meshery-server}:9081/provider</code>)
+       ">http://&lt;meshery-server&gt;:9081/provider</code>)
    <br/>
 
 2. Navigate to your user's avatar in the upper righthand corner and select "Get Token" from the dropdown of profile section:
@@ -65,7 +65,7 @@ Using <a href='{{< ref "reference/mesheryctl/_index.md" >}}'>Meshery CLI</a>, yo
   </pre>
   <br />
   <br />
-  In order to use this command, you must have a web browser available on your system (this command cannot be executed on a headless system).
+  With a remote provider, this command opens your web browser so that you can sign in. With the Local provider (<code>mesheryctl system login -p Local</code>), it does not need a browser. To use a remote provider on a machine that has no browser, see <a href='{{< ref "guides/mesheryctl/authenticate-with-meshery-via-cli/index.md#log-in-from-a-machine-without-a-browser" >}}'>Log in from a machine without a browser</a>.
 
 </details>
 
