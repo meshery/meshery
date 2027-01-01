@@ -413,8 +413,7 @@ const NavigatorContent = () => {
   const getMesheryVersionText = () => {
     const { build, outdated, releaseChannel } = versionDetail;
 
-    if (releaseChannel === 'edge' && outdated) return `${build}`;
-    if (releaseChannel === 'edge' && !outdated) return `${releaseChannel}-latest`;
+    if (releaseChannel === 'edge' && outdated === false) return `${releaseChannel}-latest`;
     if (releaseChannel === 'stable') return `${releaseChannel}-${build}`;
 
     return `${build}`;

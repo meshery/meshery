@@ -401,6 +401,18 @@ describe('Navigator', () => {
     ).not.toBeNull();
   });
 
+  it('shows the build, not edge-latest, when the latest release is unknown', async () => {
+    versionMock.data = {
+      build: 'v0.8.118',
+      commitsha: 'abc',
+      releaseChannel: 'edge',
+    };
+    render(<Navigator />);
+    const footer = screen.getByTestId('sidebar-footer');
+    expect(await within(footer).findByText(/v0\.8\.118/)).toBeInTheDocument();
+    expect(within(footer).queryByText(/edge-latest/)).toBeNull();
+  });
+
   it('renders the chevron and version footer area', () => {
     render(<Navigator />);
     expect(screen.getByTestId('sidebar-footer')).toBeInTheDocument();
