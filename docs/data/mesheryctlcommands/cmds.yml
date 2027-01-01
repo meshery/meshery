@@ -731,6 +731,12 @@ perf:
 adapter:
   name: adapter
   description: Lifecycle management of cloud native infrastructure
+  flags:
+    token:
+      name: --token, -t
+      description: path to token for authenticating to Meshery API
+      usage: mesheryctl adapter [command] --token [path to token for authentication]
+      example: mesheryctl adapter deploy linkerd --token ./auth.json
   subcommands:
     validate:
       name: validate
@@ -751,6 +757,11 @@ adapter:
           description: (required) path to token for authenticating to Meshery API
           usage: mesheryctl adapter validate --token [path to token for authentication]
           example: mesheryctl adapter validate --token "~/Downloads/auth.json"
+        watch:
+          name: --watch, -w
+          description: watch for events and verify operation (in beta testing)
+          usage: mesheryctl adapter validate [mesh-name] --adapter [name of the adapter] --spec [specification to be used for conformance test] --watch
+          example: mesheryctl adapter validate istio --adapter meshery-istio --spec smi --watch
 
     remove:
       name: remove
@@ -781,6 +792,11 @@ adapter:
           description: (required) path to token for authenticating to Meshery API
           usage: mesheryctl adapter deploy --token [path to token for authentication]
           example: mesheryctl adapter deploy --token "~/Downloads/auth.json"
+        watch:
+          name: --watch, -w
+          description: watch for events and verify operation (in beta testing)
+          usage: mesheryctl adapter deploy [mesh-name] --watch
+          example: mesheryctl adapter deploy linkerd --watch
 
 dev:
   name: dev
@@ -1562,19 +1578,34 @@ environment:
           name: --search
           description: (optional) list only the environments whose name contains this text
           usage: mesheryctl environment list --orgId [orgId] --search [text]
+        count:
+          name: --count, -c
+          description: (optional) display only the number of environments
+          usage: mesheryctl environment list --orgId [orgId] --count
+        page:
+          name: --page
+          description: (optional) page of environments to list (default 1)
+          usage: mesheryctl environment list --orgId [orgId] --page [page-number]
+        pagesize:
+          name: --pagesize
+          description: (optional) number of environments per page (default 10)
+          usage: mesheryctl environment list --orgId [orgId] --pagesize [number]
     view:
       name: view
       description: view a environments registered in Meshery Server
-      usage: mesheryctl environment view [flags]
+      usage: mesheryctl environment view --orgId [orgId] [flags]
       flags:
+        org:
+          name: --orgId
+          description: (required) organization id
+          usage: mesheryctl environment view --orgId [orgId]
         output-format:
           name: -o, --output-format
           description: (optional) format to display in [json|yaml] (default "yaml")
         save:
           name: -s, --save
           description: (optional) save output as a JSON/YAML file
-          usage: mesheryctl environment view --output-format [json|yaml] --save [filepath]
-          example: mesheryctl environment view --save "bookInfo.yaml" --output-format yaml
+          usage: mesheryctl environment view --orgId [orgId] --output-format [json|yaml] --save
     update:
       name: update
       description: Rename an environment or change its description; fields not passed keep their current values
@@ -1639,7 +1670,7 @@ connection:
       usage: mesheryctl connection --help
       example: mesheryctl connection --help
     count:
-      name: --count
+      name: --count, -c
       description: (optional) Get the total number of connections
   subcommands:
     create:
@@ -1665,7 +1696,7 @@ connection:
       usage: mesheryctl connection list [flags]
       flags:
         count:
-          name: --count
+          name: --count, -c
           description: (optional) Get the total number of connections
           usage: mesheryctl connection list --count
         kind:
@@ -1705,6 +1736,11 @@ connection:
           name: -s, --save
           description: (optional) save output as a JSON/YAML file
           usage: mesheryctl connection view --output-format [json|yaml] --save
+        diagnostics:
+          name: --diagnostics
+          description: export a shareable JSON diagnostics report for one Kubernetes connection
+          usage: mesheryctl connection view [connection-name|connection-id] --diagnostics
+          example: mesheryctl connection view [connection-name|connection-id] --diagnostics --output-format json --save
     transition:
       name: transition
       description: Show the statuses a connection can move to from its current status, or move it to one of them
@@ -1808,7 +1844,13 @@ organization:
       flags:
         page:
           name: --page, -p
-          description: list organizations by specific page number (25 models per page)
+          description: (optional) page of organizations to list (default 1, 10 organizations per page)
+          usage: mesheryctl organization list --page [page-number]
+        pagesize:
+          name: --pagesize, -s
+          description: (optional) number of organizations per page (default 10)
+          usage: mesheryctl organization list --pagesize [number]
+          example: mesheryctl organization list --page 2 --pagesize 25
         count:
           name: --count
           description: (optional) Get the total of registered organizations
@@ -1945,6 +1987,18 @@ workspace:
           name: --search
           description: (optional) list only the workspaces whose name contains this text
           usage: mesheryctl workspace list --orgId [orgId] --search [text]
+        count:
+          name: --count
+          description: (optional) display only the number of workspaces
+          usage: mesheryctl workspace list --orgId [orgId] --count
+        page:
+          name: --page
+          description: (optional) page of workspaces to list (default 1)
+          usage: mesheryctl workspace list --orgId [orgId] --page [page-number]
+        pagesize:
+          name: --pagesize
+          description: (optional) number of workspaces per page (default 10, max 100)
+          usage: mesheryctl workspace list --orgId [orgId] --pagesize [number]
     view:
       name: view
       description: view a workspace by its ID or name
