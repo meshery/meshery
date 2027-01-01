@@ -103,6 +103,7 @@ const SharedContent = () => {
     data: designsData,
     isLoading,
     isFetching,
+    isError,
     refetch: refetchDesigns,
   } = useGetUserDesignsQuery(
     {
@@ -125,6 +126,7 @@ const SharedContent = () => {
     data: viewsData,
     isLoading: isViewLoading,
     isFetching: isViewFetching,
+    isError: isViewError,
     refetch: refetchViews,
   } = useFetchViewsQuery(
     {
@@ -231,10 +233,12 @@ const SharedContent = () => {
               setPage={setDesignsPage}
               isLoading={isLoading}
               isFetching={isFetching}
+              isError={isError}
               designs={designsData?.patterns}
               hasMore={designsData?.totalCount > (filters.designsPage + 1) * designsData?.pageSize}
               totalCount={designsData?.totalCount}
               refetch={refetch}
+              onRetry={refetchDesigns}
             />
           )}
           {filters.type == RESOURCE_TYPE.VIEW && (
@@ -244,10 +248,12 @@ const SharedContent = () => {
               setPage={setViewsPage}
               isLoading={isViewLoading}
               isFetching={isViewFetching}
+              isError={isViewError}
               views={viewsData?.views}
               hasMore={viewsData?.totalCount > viewsData?.pageSize * (viewsData?.page + 1)}
               totalCount={viewsData?.totalCount}
               refetch={refetch}
+              onRetry={refetchViews}
             />
           )}
         </>
