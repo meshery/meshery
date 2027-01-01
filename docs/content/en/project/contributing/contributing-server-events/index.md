@@ -82,6 +82,8 @@ Prefer `models.NewServerEvent(ctx)` (`server/models/event_condition.go`) to a ba
 
 An error event carries the error as `metadata.error`, in the schemas `EventError` shape ([error definition contract](https://github.com/meshery/schemas/blob/master/docs/error-definition-contract.md)): the code, the descriptions rendered for this occurrence, the probable causes nested with their remediations, and `matchedCauses`, the causes that apply this time. `models.AttachEventError` builds it with MeshKit's `WithError`.
 
+The operator resolver's `publishOperatorEvent` (`server/internal/graphql/resolver/operator.go`) attaches the original failure with `models.AttachEventError` after `WithMetadata`, so operator failure events carry this same `metadata.error` contract.
+
 Declare an error's causes with MeshKit's `errors.NewV3`, which nests each cause's remediations under it. A remediation that answers several causes is declared once as a package-level `errors.Remediation` and repeated under each cause. When the server can tell which cause applies, record it where the raw error is still in hand: `ErrUnreachableKubeAPI` (`server/models/error.go`) classifies the Kubernetes client error (unreachable, credentials rejected, certificate untrusted) and `models.MatchedCauses` reads the result. Rows recorded before this shape carry MeshKit's Go field names (`Code`, `ProbableCause`, `SuggestedRemediation`), and Meshery UI reads both.
 
 ### Conditions
