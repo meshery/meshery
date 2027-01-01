@@ -17,6 +17,12 @@ on:
     paths:
       - 'docs/meetings/**'
 
+# Serialize runs per PR so an older run's fail-closed cleanup cannot race with
+# a newer run that validated the current head and enabled auto-merge.
+concurrency:
+  group: auto-merge-meeting-minutes-${{ github.event.pull_request.number }}
+  cancel-in-progress: false
+
 permissions:
   contents: write
   pull-requests: write
@@ -270,7 +276,7 @@ jobs:
                 repository(owner: $owner, name: $repo) {
                   pullRequest(number: $number) {
                     id
-                    autoMergeRequest { enabledAt mergeMethod }
+                    autoMergeRequest { enabledAt mergeMethod commitBody }
                   }
                 }
               }`;
@@ -280,13 +286,18 @@ jobs:
                 number: prNumber
               });
 
+              const validatedHeadMarker = `Validated-Head: ${expectedHeadSha}`;
               if (pullRequest.autoMergeRequest) {
-                if (pullRequest.autoMergeRequest.mergeMethod === 'MERGE') {
-                  core.info(`Auto-merge is already enabled for PR #${prNumber} with MERGE.`);
+                const existingBody = pullRequest.autoMergeRequest.commitBody || '';
+                if (
+                  pullRequest.autoMergeRequest.mergeMethod === 'MERGE' &&
+                  existingBody.includes(validatedHeadMarker)
+                ) {
+                  core.info(`Auto-merge is already enabled for PR #${prNumber} with MERGE for validated commit ${expectedHeadSha}.`);
                   core.setOutput('auto_merge_enabled', 'true');
                   return;
                 }
-                core.info(`Replacing existing auto-merge method ${safeLog(pullRequest.autoMergeRequest.mergeMethod)} with MERGE for PR #${prNumber}.`);
+                core.info(`Replacing existing auto-merge request with MERGE bound to validated commit ${expectedHeadSha} for PR #${prNumber}.`);
                 const disableMutation = `mutation($pullRequestId: ID!) {
                   disablePullRequestAutoMerge(input: {pullRequestId: $pullRequestId}) {
                     pullRequest {
@@ -314,7 +325,7 @@ jobs:
                   expectedHeadOid: expectedHeadSha,
                   mergeMethod: 'MERGE',
                   commitHeadline: `[Docs] Auto-merge meeting minutes (#${prNumber})`,
-                  commitBody: `Auto-merged meeting minutes update.\n\nThis PR contained only changes to \`docs/meetings/\` and was auto-merged by the community manager workflow.`
+                  commitBody: `Auto-merged meeting minutes update.\n\n${validatedHeadMarker}\n\nThis PR contained only changes to \`docs/meetings/\` and was auto-merged by the community manager workflow.`
                 }
               });
 
@@ -389,7 +400,7 @@ jobs:
                     state
                     baseRefName
                     headRefOid
-                    autoMergeRequest { enabledAt mergeMethod }
+                    autoMergeRequest { enabledAt mergeMethod commitBody }
                   }
                 }
               }`;
@@ -400,6 +411,17 @@ jobs:
               });
 
               if (pullRequest.state !== 'OPEN' || !pullRequest.autoMergeRequest) {
+                return;
+              }
+
+              const eventHeadSha = `${context.payload.pull_request?.head?.sha || ''}`.toLowerCase();
+              const currentHeadSha = `${pullRequest.headRefOid || ''}`.toLowerCase();
+              const requestBody = pullRequest.autoMergeRequest.commitBody || '';
+              const requestHeadMatch = /(?:^|\n)Validated-Head: ([0-9a-f]{40})(?:\r?\n|$)/i.exec(requestBody);
+              const requestHeadSha = requestHeadMatch ? requestHeadMatch[1].toLowerCase() : '';
+              const isStaleRun = eventHeadSha && currentHeadSha !== eventHeadSha;
+              if (isStaleRun && requestHeadSha !== eventHeadSha) {
+                core.info(`Skipping cleanup for stale run on PR #${prNumber}: auto-merge request is not owned by validated commit ${safeLog(eventHeadSha)}.`);
                 return;
               }
 
