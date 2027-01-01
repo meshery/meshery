@@ -1,4 +1,5 @@
 import React from 'react';
+import { render, screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 
 vi.mock('@sistent/sistent', () => {
@@ -17,13 +18,15 @@ vi.mock('@sistent/sistent', () => {
 });
 
 vi.mock('@/assets/icons', () => ({
-  AddCircleOutlined: () => null,
+  AddCircleOutlined: () => <svg data-testid="add-icon" />,
+  Publish: () => <svg data-testid="publish-icon" />,
 }));
 
 import {
   AddIconStyled,
   BtnText,
   CreateButton,
+  ImportIconStyled,
   SearchWrapper,
   ViewSwitchButton,
   YamlDialogTitle,
@@ -35,9 +38,16 @@ describe('designs/patterns/MesheryPatterns.styled', () => {
     expect(typeof ViewSwitchButton).toBe('function');
     expect(typeof CreateButton).toBe('function');
     expect(typeof AddIconStyled).toBe('function');
+    expect(typeof ImportIconStyled).toBe('function');
     expect(typeof SearchWrapper).toBe('function');
     expect(typeof BtnText).toBe('function');
     expect(typeof YamlDialogTitle).toBe('function');
     expect(typeof YamlDialogTitleText).toBe('function');
+  });
+
+  it('draws the publish icon for ImportIconStyled, not the add icon', () => {
+    render(<ImportIconStyled />);
+    expect(screen.getByTestId('publish-icon')).toBeInTheDocument();
+    expect(screen.queryByTestId('add-icon')).not.toBeInTheDocument();
   });
 });
