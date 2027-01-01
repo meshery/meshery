@@ -18,22 +18,30 @@ Estimate what a design costs to run each month, from its CPU, memory and storage
 requests and a price file you provide. The estimate runs offline and needs no Meshery
 Server or cluster. Meshery ships no cloud prices.
 
-The price file needs all four fields:
+The price file must include all four fields. Prices must be zero or greater; a zero
+price is allowed:
 
     currency: USD
     cpuCoreMonth: 20
     memoryGiBMonth: 3
     storageGiBMonth: 0.10
 
-Requests are counted as Kubernetes does: a request defaults to its limit, and init
-containers are taken into account. They are multiplied by the replicas in the design.
-Storage comes from PersistentVolumeClaims and StatefulSet volume claim templates.
-DaemonSets run once per node, so they are priced only with --nodes.
+The command reads a Meshery design file the same way as `design lint`, including
+resolving `$(#ref...)` values. Requests are counted as Kubernetes does: a request
+defaults to its limit, and init containers are taken into account. CPU and memory are
+multiplied by replicas. Storage comes from PersistentVolumeClaims and StatefulSet
+volume claim templates. DaemonSets run once per node, so they are priced only with
+`--nodes`.
 
-Components that cannot be priced are listed and are not in the total. The estimate does
-not cover autoscaling, Jobs, network traffic, managed cloud services or discounts.
+Components with no CPU, memory, or storage requests are listed as skipped and are not
+counted as free. Components with some missing resource requests are listed as
+incomplete, and their estimates omit those resources. Jobs and CronJobs are listed as
+skipped because they have no fixed monthly cost. Other unsupported component kinds are
+reported separately. The estimate does not cover autoscaling, network traffic, managed
+cloud services or discounts.
 
-With --max-monthly, the command exits 1 when the total is above that amount.
+Missing or negative prices are errors. With `--max-monthly`, the command prints the
+estimate and exits 1 when the total is above that amount; otherwise it exits 0.
 <pre class='codeblock-pre'>
 <div class='codeblock'>
 <div class='clipboardjs'>
