@@ -29,8 +29,8 @@ jobs:
     name: Validate and Auto-Merge Meeting Minutes
     runs-on: ubuntu-24.04
     timeout-minutes: 15
-    # Only run in the main repository, not forks
-    if: github.repository == 'meshery/meshery'
+    # Only run in the main repository (not forks), and skip title/body-only edits
+    if: github.repository == 'meshery/meshery' && (github.event.action != 'edited' || github.event.changes.base != null)
     
     steps:
       # Debug step: Print all inputs and context for introspection
@@ -87,26 +87,36 @@ jobs:
 
             // Determine PR number from the pull_request_target event
             const prNumber = context.payload.pull_request?.number;
+            const baseRef = context.payload.pull_request?.base?.ref || '';
+            const headSha = context.payload.pull_request?.head?.sha || '';
+
+            if (prNumber) {
+              core.setOutput('pr_number', prNumber);
+            }
+            if (headSha) {
+              core.setOutput('validated_head_sha', headSha);
+            }
+            core.setOutput('base_ref', baseRef);
+            core.setOutput('files_count', '0');
+            core.setOutput('valid_files', '[]');
+            core.setOutput('invalid_files', '[]');
+            core.setOutput('is_valid', 'false');
+            core.setOutput('rejection_reason', '');
 
             if (!prNumber) {
               core.setFailed('No PR number found. This workflow must be triggered by a pull_request_target event.');
-              return;
-            }
-
-            const baseRef = context.payload.pull_request?.base?.ref;
-            const headSha = context.payload.pull_request?.head?.sha;
-            if (baseRef !== 'master') {
-              core.setFailed(`PR #${prNumber} targets '${baseRef}', expected 'master'. Refusing to auto-merge.`);
               return;
             }
             if (!headSha) {
               core.setFailed(`No head commit SHA found for PR #${prNumber}. Refusing to auto-merge.`);
               return;
             }
+            if (baseRef !== 'master') {
+              core.info(`PR #${prNumber} targets '${baseRef}', expected 'master'. Skipping auto-merge.`);
+              return;
+            }
 
             core.info(`Validating PR #${prNumber} for ${owner}/${repo} at commit ${headSha}`);
-            core.setOutput('pr_number', prNumber);
-            core.setOutput('validated_head_sha', headSha);
 
             try {
               // Enumerate EVERY changed file (follows pagination). A single-page
@@ -129,20 +139,22 @@ jobs:
               core.setOutput('invalid_files', JSON.stringify(result.invalidFiles));
               core.setOutput('is_valid', result.isValid.toString());
 
+              if (result.validFiles.length === 0) {
+                core.info(`PR #${prNumber} has no changes under ${ALLOWED_PATH_PREFIX}. Skipping auto-merge.`);
+                return;
+              }
+
               // Fail closed: if the PR hit the listFiles enumeration ceiling we
               // cannot prove every file is in scope, so refuse to auto-merge.
               if (result.enumerationCapped) {
+                core.setOutput('rejection_reason', 'enumeration_capped');
                 core.setFailed(`PR #${prNumber} changes ${result.filesCount} files, which reaches the listFiles enumeration ceiling (${MAX_ENUMERABLE_FILES}). Refusing to auto-merge a PR that cannot be fully inspected.`);
                 return;
               }
 
               if (result.invalidFiles.length > 0) {
+                core.setOutput('rejection_reason', 'invalid_files');
                 core.setFailed(`PR #${prNumber} contains files outside of ${ALLOWED_PATH_PREFIX}. Found ${result.invalidFiles.length} invalid file(s): ${result.invalidFiles.join(', ')}`);
-                return;
-              }
-
-              if (result.filesCount === 0) {
-                core.setFailed('PR contains no files. Nothing to merge.');
                 return;
               }
 
@@ -337,13 +349,16 @@ jobs:
       # Post status comment after auto-merge is enabled
       - name: 📢 Post Auto-Merge Comment
         if: steps.validate.outputs.is_valid == 'true' && steps.enable_auto_merge.outputs.auto_merge_enabled == 'true' && success()
+        env:
+          PR_NUMBER: ${{ steps.validate.outputs.pr_number }}
+          FILES_COUNT: ${{ steps.validate.outputs.files_count }}
         uses: actions/github-script@v8
         with:
           github-token: ${{ secrets.COMMUNITY_MANAGER_TOKEN }}
           script: |
             const { owner, repo } = context.repo;
-            const prNumber = ${{ steps.validate.outputs.pr_number }};
-            const filesCount = ${{ steps.validate.outputs.files_count }};
+            const prNumber = parseInt(process.env.PR_NUMBER, 10);
+            const filesCount = parseInt(process.env.FILES_COUNT, 10);
 
             const body = `### ✅ Meeting Minutes Auto-Merge Enabled 🗓️
 
@@ -429,14 +444,14 @@ jobs:
               }
 
               let reason = '';
-              if (!isValid) {
-                reason = 'validation did not pass for this head';
+              if (pullRequest.baseRefName !== 'master') {
+                reason = `base branch is ${safeLog(pullRequest.baseRefName)} instead of master`;
               } else if (!expectedHeadSha) {
                 reason = 'validated head SHA is missing';
-              } else if (pullRequest.baseRefName !== 'master') {
-                reason = `base branch is ${safeLog(pullRequest.baseRefName)} instead of master`;
               } else if (pullRequest.headRefOid !== expectedHeadSha) {
                 reason = `head changed from ${expectedHeadSha} to ${safeLog(pullRequest.headRefOid)}`;
+              } else if (!isValid) {
+                reason = 'validation did not pass for this head';
               }
 
               if (!reason) {
@@ -454,6 +469,8 @@ jobs:
               }`;
               try {
                 await github.graphql(mutation, { pullRequestId: pullRequest.id });
+                core.setOutput('disabled', 'true');
+                core.setOutput('disable_reason', reason);
                 core.info(`Disabled auto-merge for PR #${prNumber}.`);
               } catch (error) {
                 const message = safeLog(error.message);
@@ -467,47 +484,76 @@ jobs:
               core.setFailed(`Failed to disable auto-merge for PR #${prNumber}: ${safeLog(error.message)}`);
             }
 
-      # Post rejection comment if validation failed
+      # Post rejection comment when a meeting-minutes PR is out of scope or auto-merge was disabled
       - name: 📢 Post Rejection Comment
-        if: steps.validate.outputs.is_valid != 'true' && failure()
+        if: "!cancelled() && (steps.validate.outputs.rejection_reason != '' || steps.disable_auto_merge.outputs.disabled == 'true')"
+        env:
+          PR_NUMBER: ${{ steps.validate.outputs.pr_number }}
+          BASE_REF: ${{ steps.validate.outputs.base_ref }}
+          FILES_COUNT: ${{ steps.validate.outputs.files_count }}
+          INVALID_FILES: ${{ steps.validate.outputs.invalid_files }}
+          REJECTION_REASON: ${{ steps.validate.outputs.rejection_reason }}
+          DISABLE_REASON: ${{ steps.disable_auto_merge.outputs.disable_reason }}
         uses: actions/github-script@v8
         with:
           github-token: ${{ secrets.COMMUNITY_MANAGER_TOKEN }}
           script: |
             const { owner, repo } = context.repo;
-            const prNumber = '${{ steps.validate.outputs.pr_number }}' || context.payload.pull_request?.number;
-            
-            if (!prNumber) {
+            const rawPrNumber = process.env.PR_NUMBER || String(context.payload.pull_request?.number || '');
+            const prNumber = parseInt(rawPrNumber, 10);
+
+            if (!prNumber || Number.isNaN(prNumber) || prNumber <= 0) {
               core.warning('No PR number available to post rejection comment');
               return;
             }
-            
-            const invalidFiles = '${{ steps.validate.outputs.invalid_files }}' || '[]';
+
+            const baseRef = process.env.BASE_REF || context.payload.pull_request?.base?.ref || '';
+            const filesCount = parseInt(process.env.FILES_COUNT || '0', 10) || 0;
+            const rejectionReason = process.env.REJECTION_REASON || '';
+            const disableReason = process.env.DISABLE_REASON || '';
+
             let parsedInvalidFiles = [];
             try {
-              parsedInvalidFiles = JSON.parse(invalidFiles);
+              parsedInvalidFiles = JSON.parse(process.env.INVALID_FILES || '[]');
+              if (!Array.isArray(parsedInvalidFiles)) {
+                parsedInvalidFiles = [];
+              }
             } catch (e) {
               parsedInvalidFiles = [];
             }
-            
-            const body = `### ⚠️ Auto-Merge Not Possible
-            
-            This pull request **cannot** be auto-merged because it contains files outside of the \`docs/meetings/\` directory.
-            
-            **Files outside allowed directory:**
-            ${parsedInvalidFiles.map(f => `- \`${f}\``).join('\n') || '- Unable to determine invalid files'}
-            
-            **What to do:**
-            - If this PR should only update meeting minutes, please remove the files that are not in \`docs/meetings/\`
-            - If this PR intentionally includes other changes, it will need manual review and approval
-            
-            The auto-merge workflow is designed **strictly** for meeting minutes updates only.`;
-            
+
+            let detail = '';
+            if (baseRef && baseRef !== 'master') {
+              detail = `This pull request **cannot** be auto-merged because it targets \`${baseRef}\` instead of \`master\`.`;
+            } else if (rejectionReason === 'enumeration_capped') {
+              detail = `This pull request **cannot** be auto-merged because it changes ${filesCount} files, reaching the API enumeration ceiling, so it cannot be verified to contain only \`docs/meetings/\` changes.`;
+            } else if (parsedInvalidFiles.length > 0) {
+              detail = [
+                'This pull request **cannot** be auto-merged because it contains files outside of the `docs/meetings/` directory.',
+                `**Files outside allowed directory:**\n${parsedInvalidFiles.map(f => `- \`${f}\``).join('\n')}`
+              ].join('\n\n');
+            } else if (disableReason) {
+              detail = `Auto-merge was disabled for this pull request (${disableReason}).`;
+            } else {
+              detail = 'This pull request **cannot** be auto-merged because it does not meet the `docs/meetings/`-only auto-merge requirements.';
+            }
+
+            const body = [
+              '### ⚠️ Auto-Merge Not Possible',
+              detail,
+              [
+                '**What to do:**',
+                '- If this PR should only update meeting minutes, please target `master` and remove any files that are not in `docs/meetings/`',
+                '- If this PR intentionally includes other changes or targets another branch, it will need manual review and approval'
+              ].join('\n'),
+              'The auto-merge workflow is designed **strictly** for meeting minutes updates targeting `master`.'
+            ].join('\n\n');
+
             try {
               await github.rest.issues.createComment({
                 owner,
                 repo,
-                issue_number: parseInt(prNumber, 10),
+                issue_number: prNumber,
                 body
               });
             } catch (error) {
