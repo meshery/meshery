@@ -18,6 +18,13 @@ import { getSchema, getUiSchema } from '../../meshery-mesh-interface/PatternServ
 import { useNotification } from '@/utils/hooks/useNotification';
 import { EVENT_TYPES } from 'lib/event-types';
 
+const FORBIDDEN_DESIGN_WORDS = ['untitled', 'lfx'];
+
+const hasForbiddenDesignWord = (title?: string) => {
+  const designName = title?.toLowerCase();
+  return FORBIDDEN_DESIGN_WORDS.some((word) => designName?.includes(word));
+};
+
 interface SchemaVersionProps {
   schema_array: string[];
   type: string;
@@ -42,7 +49,7 @@ const SchemaVersion: FC<SchemaVersionProps> = ({ schema_array, type, schemaChang
           <ArrowDropDown style={{ color: theme.palette.text.primary }} />
         </IconButton>
       </Tooltip>
-      <Menu id="schema-menu" anchorEl={anchorEl} open={open} handleClose={handleClose}>
+      <Menu id="schema-menu" anchorEl={anchorEl} open={open} onClose={handleClose}>
         {schema_array?.map((version, index) => (
           <MenuItem
             id="schema-menu-item"
@@ -136,18 +143,12 @@ function Modal(props) {
   useEffect(() => {
     setCanNotSubmit(false);
     const handleDesignNameCheck = () => {
-      const designName = title?.toLowerCase();
-      const forbiddenWords = ['untitled design', 'Untitled', 'lfx'];
-
-      for (const word of forbiddenWords) {
-        if (designName?.includes(word)) {
-          notify({
-            event_type: EVENT_TYPES.WARNING,
-            message: `Design name should not contain Untitled Design, Untitled, LFX`,
-          });
-          setCanNotSubmit(true);
-          break;
-        }
+      if (hasForbiddenDesignWord(title)) {
+        notify({
+          event_type: EVENT_TYPES.WARNING,
+          message: `Design name should not contain Untitled Design, Untitled, LFX`,
+        });
+        setCanNotSubmit(true);
       }
     };
     handleDesignNameCheck();
@@ -188,7 +189,7 @@ function Modal(props) {
           ) : (
             <RJSFWrapper
               key={type}
-              formData={initialData || formStateRef}
+              formData={initialData || formStateRef.current}
               jsonSchema={resolvedSchema}
               uiSchema={resolvedUiSchema}
               onChange={handleFormChange}
@@ -260,18 +261,12 @@ function RJSFModalWrapper({
   useEffect(() => {
     setCanNotSubmit(false);
     const handleDesignNameCheck = () => {
-      const designName = title?.toLowerCase();
-      const forbiddenWords = ['untitled design', 'Untitled', 'lfx'];
-
-      for (const word of forbiddenWords) {
-        if (designName?.includes(word)) {
-          notify({
-            event_type: EVENT_TYPES.WARNING,
-            message: `Design name should not contain Untitled Design, Untitled, LFX`,
-          });
-          setCanNotSubmit(true);
-          break;
-        }
+      if (hasForbiddenDesignWord(title)) {
+        notify({
+          event_type: EVENT_TYPES.WARNING,
+          message: `Design name should not contain Untitled Design, Untitled, LFX`,
+        });
+        setCanNotSubmit(true);
       }
     };
     handleDesignNameCheck();

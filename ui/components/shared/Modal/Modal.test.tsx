@@ -27,7 +27,11 @@ vi.mock('../../meshery-mesh-interface/PatternService/RJSF_wrapper', () => ({
       };
     }
     return (
-      <div data-testid="rjsf-wrapper" data-schema={JSON.stringify(jsonSchema || {})}>
+      <div
+        data-testid="rjsf-wrapper"
+        data-schema={JSON.stringify(jsonSchema || {})}
+        data-formdata={JSON.stringify(formData)}
+      >
         <button onClick={() => onChange?.({ name: 'changed' })} aria-label="change-form">
           change
         </button>
@@ -48,8 +52,15 @@ vi.mock('@sistent/sistent', () => ({
       {children}
     </button>
   ),
-  Menu: ({ children, anchorEl, open }: any) =>
-    open ? <div data-testid="menu">{children}</div> : null,
+  Menu: ({ children, open, onClose }: any) =>
+    open ? (
+      <div data-testid="menu">
+        <button onClick={onClose} aria-label="menu-close">
+          close menu
+        </button>
+        {children}
+      </div>
+    ) : null,
   MenuItem: ({ children, onClick, selected }: any) => (
     <li data-testid="menu-item" data-selected={String(selected)} onClick={onClick}>
       {children}
@@ -650,5 +661,77 @@ describe('RJSFModalWrapper', () => {
     );
 
     expect(screen.getByTestId('primary-button')).toBeDisabled();
+  });
+
+  it('closes the SchemaVersion menu when onClose fires', async () => {
+    const user = userEvent.setup();
+    render(
+      <Modal
+        open={true}
+        title="Schemed"
+        schema={{ type: 'object' }}
+        schema_array={['prometheus', 'grafana']}
+        type="prometheus"
+        schemaChangeHandler={vi.fn()}
+        handleClose={vi.fn()}
+        handleSubmit={vi.fn()}
+      />,
+    );
+
+    await user.click(screen.getByLabelText('Change schema version'));
+    expect(screen.getByTestId('menu')).toBeInTheDocument();
+
+    await user.click(screen.getByLabelText('menu-close'));
+    expect(screen.queryByTestId('menu')).not.toBeInTheDocument();
+  });
+
+  it('warns and disables submit in Modal when title contains "Untitled" without "design"', () => {
+    render(
+      <Modal
+        open={true}
+        title="Untitled"
+        schema={{ type: 'object' }}
+        handleClose={vi.fn()}
+        handleSubmit={vi.fn()}
+      />,
+    );
+
+    expect(notify).toHaveBeenCalledWith({
+      event_type: 'warning',
+      message: 'Design name should not contain Untitled Design, Untitled, LFX',
+    });
+    expect(screen.getByTestId('primary-button')).toBeDisabled();
+  });
+
+  it('warns and disables submit in RJSFModalWrapper when title contains "Untitled"', () => {
+    render(
+      <RJSFModalWrapper
+        title="My Untitled App"
+        schema={{ type: 'object' }}
+        handleClose={vi.fn()}
+        handleSubmit={vi.fn()}
+      />,
+    );
+
+    expect(notify).toHaveBeenCalledWith({
+      event_type: 'warning',
+      message: 'Design name should not contain Untitled Design, Untitled, LFX',
+    });
+    expect(screen.getByTestId('primary-button')).toBeDisabled();
+  });
+
+  it('passes plain object formStateRef.current instead of RefObject when initialData is nullish', () => {
+    render(
+      <Modal
+        open={true}
+        title="Normal Title"
+        schema={{ type: 'object' }}
+        initialData={null as any}
+        handleClose={vi.fn()}
+        handleSubmit={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByTestId('rjsf-wrapper')).toHaveAttribute('data-formdata', '{}');
   });
 });
