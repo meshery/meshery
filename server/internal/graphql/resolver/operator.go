@@ -285,7 +285,7 @@ func (r *Resolver) changeOperatorStatus(ctx context.Context, provider models.Pro
 			// has logged the panic and stack through utils.ReportRecoveredPanic;
 			// the broadcast carries a short user-facing message rather than the
 			// raw panic value.
-			r.broadcastOperatorStatus(targetCtxID, fmt.Errorf("operator deployment failed unexpectedly; see server logs for details"), "error")
+			r.broadcastOperatorStatus(targetCtxID, ErrOperatorDeployPanic(targetCtxID), "error")
 		}
 	}(deleteOperator, kubeclient, effectiveCtxID)
 

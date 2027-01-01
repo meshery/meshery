@@ -128,6 +128,15 @@ func TestChangeOperatorStatusContainsDeployPanic(t *testing.T) {
 	// the contract: the panic stayed inside Guard. The broadcast assertion
 	// pins the user-facing half.
 	awaitErrorBroadcast(t, ch, "deployOperator")
+
+	// Tracker state after a deploy panic: Undeployed was never called
+	// before the panic, so the tracker still reports the connection as not
+	// explicitly undeployed (the default). Pinning this so a future change
+	// that starts mutating the tracker before the Helm call has to update
+	// the assertion deliberately.
+	if r.Config.OperatorTracker.IsUndeployed(k8sCtx.ConnectionID) {
+		t.Errorf("IsUndeployed(%q) = true after deploy panic; want false (no tracker mutation before the panic)", k8sCtx.ConnectionID)
+	}
 }
 
 // TestChangeOperatorStatusContainsSubscribeBrokerPanic pins the recovery
@@ -175,4 +184,16 @@ func TestChangeOperatorStatusContainsSubscribeBrokerPanic(t *testing.T) {
 	}
 
 	awaitErrorBroadcast(t, ch, "subscribeBroker")
+
+	// Tracker state after a subscribe-broker panic: Undeployed(connID,
+	// false) already ran before the panic, so the tracker records the
+	// connection as deployed (not undeployed). This matches the
+	// pre-existing non-panic subscribe-error path, which also does not
+	// roll back the earlier Undeployed call or the earlier health(false)
+	// broadcast. A broader subscribe-error consistency fix would change
+	// this; pinning the current behaviour so such a change updates the
+	// assertion deliberately rather than by accident.
+	if r.Config.OperatorTracker.IsUndeployed(k8sCtx.ConnectionID) {
+		t.Errorf("IsUndeployed(%q) = true after subscribe-broker panic; want false (Undeployed(connID, false) ran before the panic)", k8sCtx.ConnectionID)
+	}
 }
