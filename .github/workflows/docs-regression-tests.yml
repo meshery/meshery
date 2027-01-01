@@ -165,6 +165,9 @@ jobs:
       - name: Test Termynal line construction and container visibility
         run: node --test docs/tests/terminal.test.js docs/tests/terminal-container.test.js
 
+      - name: Test terminal progress bars
+        run: node --test docs/tests/terminal-progress.test.js
+
       - name: Test adapter table accessibility
         run: node --test docs/tests/adapter-tables.test.js
 
