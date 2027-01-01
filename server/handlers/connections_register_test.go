@@ -1229,10 +1229,11 @@ func TestProcessConnectionRegistration_KubernetesKind_AlreadyLinkedToSameConnect
 		ConnectToInstanceMap: make(map[core.Uuid]*machines.StateMachine),
 	}
 	h := &Handler{
-		config:                                  &models.HandlerConfig{EventBroadcaster: &models.Broadcast{}},
+		config:                                  &models.HandlerConfig{EventBroadcaster: &models.Broadcast{}, OperatorTracker: models.NewOperatorTracker(true)},
 		log:                                     newTestLogger(t),
 		SystemID:                                &systemID,
 		ConnectionToStateMachineInstanceTracker: tracker,
+		MesheryCtrlsHelper:                     &models.MesheryControllersHelper{},
 	}
 	provider := &models.DefaultLocalProvider{
 		ConnectionPersister:        &models.ConnectionPersister{DB: &db},
