@@ -422,7 +422,7 @@ func componentUsage(kind string, rawSpec any, nodes int) (costUsage, error) {
 		return usage, err
 	}
 	usage.cpu, usage.memory = cpu.value, memory.value
-	usage.priced = cpu.set || memory.set
+	usage.priced = cpu.set || memory.set || cpu.overhead || memory.overhead
 	if !usage.priced {
 		usage.unset = append(usage.unset, "sets no CPU or memory requests")
 	} else {
@@ -450,9 +450,10 @@ func componentUsage(kind string, rawSpec any, nodes int) (costUsage, error) {
 // costRequest is a pod's request for one resource. unset names the containers
 // that run for the pod's whole life and do not request it.
 type costRequest struct {
-	value float64
-	set   bool
-	unset []string
+	value    float64
+	set      bool
+	overhead bool
+	unset    []string
 }
 
 func (r costRequest) missing(resource string) []string {
@@ -468,8 +469,7 @@ func (r costRequest) missing(resource string) []string {
 
 // podRequest returns what the scheduler reserves for one pod: the effective
 // request of its containers or pod-level resources, plus the pod overhead.
-// Overhead alone does not count as a request, so a pod that requests nothing is
-// still listed.
+// Overhead alone is priced, while missing requests remain listed.
 func podRequest(pod *costPodSpec, resource corev1.ResourceName) (costRequest, error) {
 	request, err := effectiveRequest(pod, resource)
 	if err != nil {
@@ -477,6 +477,7 @@ func podRequest(pod *costPodSpec, resource corev1.ResourceName) (costRequest, er
 	}
 	overhead, _, err := quantityOf(pod.Overhead, resource)
 	request.value += overhead
+	request.overhead = overhead > 0
 	return request, err
 }
 

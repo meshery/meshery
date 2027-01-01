@@ -169,6 +169,7 @@ func TestDesignCostPodRequests(t *testing.T) {
 		{name: "pod-level limit when containers request nothing", pod: `{resources: {limits: {cpu: 4, memory: 4Gi}}, containers: [{name: a, resources: {requests: {cpu: 1}}}]}`, cpu: 1, memoryGiB: 4},
 		{name: "overhead adds to containers", pod: `{overhead: {cpu: 250m, memory: 1Gi}, containers: [{name: a, resources: {requests: {cpu: 1, memory: 1Gi}}}]}`, cpu: 1.25, memoryGiB: 2},
 		{name: "overhead adds to pod-level request", pod: `{overhead: {cpu: 250m, memory: 1Gi}, resources: {requests: {cpu: 4, memory: 4Gi}}, containers: [{name: a}]}`, cpu: 4.25, memoryGiB: 5},
+		{name: "overhead without requests", pod: `{overhead: {cpu: 250m}, containers: [{name: a}]}`, cpu: 0.25, incomplete: "sets no CPU request; sets no memory request"},
 		{name: "no memory request", pod: `{containers: [{name: a, resources: {requests: {cpu: 1}}}]}`, cpu: 1, incomplete: "sets no memory request"},
 		{name: "one container without requests", pod: `{containers: [{name: a, resources: {requests: {cpu: 1, memory: 1Gi}}}, {name: log}]}`, cpu: 1, memoryGiB: 1, incomplete: `container "log" sets no CPU request; container "log" sets no memory request`},
 	}
