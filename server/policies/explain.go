@@ -522,7 +522,7 @@ func (x *explainer) explainBindingEnds(relDef *relationship.RelationshipDefiniti
 		for _, to := range tos {
 			switch {
 			case !bindingComponentModelFeasible(binding, from.sel, to.sel):
-				x.report(relDef, from.comp, to.comp, fmt.Sprintf("%s is from model %q, which neither selector expects", x.label(binding), binding.ModelReference.Name))
+				x.report(relDef, from.comp, to.comp, fmt.Sprintf("%s is from model %q, which neither selector expects", x.label(binding), componentModelName(binding)))
 			case isRelationshipDenied(from.comp, to.comp, ss.Deny):
 				x.report(relDef, from.comp, to.comp, deniedReason)
 			}

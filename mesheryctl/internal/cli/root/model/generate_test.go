@@ -54,6 +54,18 @@ func TestModelGenerate(t *testing.T) {
 			RaisedError:      utils.ErrInvalidArgument(fmt.Errorf(errGenerateMissingArgsMsg, errGenerateUsageMsg)),
 		},
 		{
+			Name:        "model generate: empty model selector",
+			Args:        []string{"generate", testdataDir, "--model="},
+			ExpectErr:   true,
+			RaisedError: utils.ErrInvalidArgument(fmt.Errorf("--model must not be blank")),
+		},
+		{
+			Name:        "model generate: whitespace-only model selector",
+			Args:        []string{"generate", "--file", testdataDir, "-m", " \t "},
+			ExpectErr:   true,
+			RaisedError: utils.ErrInvalidArgument(fmt.Errorf("--model must not be blank")),
+		},
+		{
 			Name:             "model generate: from CSV directory",
 			Args:             []string{"generate", "--file", filepath.Join(fixturesDir, "templates", "template-csvs")},
 			ExpectedResponse: "generate.dir.registered.output.golden",
