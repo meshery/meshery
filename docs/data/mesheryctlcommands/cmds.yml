@@ -820,6 +820,12 @@ design:
   description: Manage cloud native infrastructure using predefined application designs
   usage: mesheryctl design [flags] or mesheryctl design [command] [flags]
   example: mesheryctl design --help
+  flags:
+    token:
+      name: --token, -t
+      description: (optional) path to the token file (defaults to the token of the current context)
+      usage: mesheryctl design [command] --token [path to token file]
+      example: mesheryctl design list --token ./auth.json
   subcommands:
     clone:
       name: clone
@@ -832,6 +838,22 @@ design:
           description: (optional) name of the copy (default "[design-name] (Copy)")
           usage: mesheryctl design clone [design-name | ID] --name [new-name]
           example: mesheryctl design clone nginx-demo --name nginx-staging
+    analyze:
+      name: analyze
+      description: Run offline security checks on a design file. Exits 0 when there are no findings, 2 when there are findings and 1 when the command fails.
+      usage: mesheryctl design analyze --file [path to design file] [flags]
+      example: mesheryctl design analyze -f ./my-design.yaml
+      flags:
+        file:
+          name: --file, -f
+          description: (required) path to a local design file (YAML or JSON)
+          usage: mesheryctl design analyze --file [path to design file]
+          example: mesheryctl design analyze -f ./my-design.yaml
+        output-format:
+          name: --output-format, -o
+          description: (optional) format to display in [table|json|yaml] (default "table")
+          usage: mesheryctl design analyze --file [path to design file] --output-format [table|json|yaml]
+          example: mesheryctl design analyze -f ./my-design.yaml --output-format json
     apply:
       name: apply
       description: apply design file will trigger deploy of the design file
@@ -842,6 +864,16 @@ design:
           description: apply design file will trigger deploy of the design file and also supports file retrieval from GitHub
           usage: mesheryctl design apply --file [path to design file]
           example: mesheryctl design apply -f "bookInfo.yaml"
+        skip-save:
+          name: --skip-save
+          description: (optional) skip saving the design
+          usage: mesheryctl design apply --file [path to design file] --skip-save
+          example: mesheryctl design apply -f "bookInfo.yaml" --skip-save
+        skip-validation:
+          name: --skip-validation
+          description: (optional) skip server-side validation of the design before deploying
+          usage: mesheryctl design apply --file [path to design file] --skip-validation
+          example: mesheryctl design apply -f "bookInfo.yaml" --skip-validation
     delete:
       name: delete
       description: Deprovision cloud native infrastructure using a design file
@@ -867,6 +899,11 @@ design:
           description: Skip saving an application
           usage: mesheryctl design deploy --file [filepath] --skip-save
           example: mesheryctl design deploy -f "bookInfo.yaml" --skip-save
+        skip-validation:
+          name: --skip-validation
+          description: (optional) skip server-side validation of the design before deploying
+          usage: mesheryctl design deploy --file [filepath] --skip-validation
+          example: mesheryctl design deploy -f "bookInfo.yaml" --skip-validation
     evaluate:
       name: evaluate
       description: Evaluate a design by running relationship evaluation policies
@@ -919,6 +956,11 @@ design:
           description: Path/URL to app file
           usage: mesheryctl design import -f [file/URL]
           example: mesheryctl design import -f "bookInfo.yaml"
+        name:
+          name: --name, -n
+          description: (optional) name for the design (defaults to the file name)
+          usage: mesheryctl design import -f [file/URL] --name [name]
+          example: mesheryctl design import -f deployment.yaml --name my-app
     lint:
       name: lint
       description: Check a design file for problems without a Meshery Server
@@ -988,10 +1030,15 @@ design:
           description: Show all design file content
           usage: mesheryctl design view --all
           example: mesheryctl design view --all
-        json:
-          name: -o json
-          description: Display the content of a design in JSON format
-          usage: mesheryctl design view [design-name|design-id] -o json
+        id:
+          name: --id
+          description: (optional) fetch a design directly by its full UUID without listing designs
+          usage: mesheryctl design view --id [design-id]
+          example: mesheryctl design view --id 3817ec9a-1d83-4f6f-9154-0fd4408ba9f0
+        output-format:
+          name: --output-format, -o
+          description: (optional) format to display in [json|yaml] (default "yaml")
+          usage: mesheryctl design view [design-name|design-id] --output-format [json|yaml]
           example: mesheryctl design view bookInfo -o json
 
 filter:
