@@ -64,6 +64,7 @@ describe('useInterval', () => {
     const cb = vi.fn();
     renderHook(() => useInterval(cb, Number.NaN));
     renderHook(() => useInterval(cb, Number.POSITIVE_INFINITY));
+    renderHook(() => useInterval(cb, Number.NEGATIVE_INFINITY));
     // @ts-expect-error testing invalid delay input
     renderHook(() => useInterval(cb, '500'));
 
