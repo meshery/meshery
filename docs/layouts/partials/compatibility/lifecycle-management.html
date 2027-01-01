@@ -25,13 +25,13 @@
     <p>In Meshery's UI, choose the Meshery Adapter for {{ $component }}.</p>
   {{ $adapterImageURL := printf "extensions/adapters/%s/images/%s-adapter.png" $adapterPath $adapterPath | relURL }}
   <a href="{{ $adapterImageURL }}">
-    <img style="width:500px;" src="{{ $adapterImageURL }}" />
+    <img style="width:500px;" src="{{ $adapterImageURL }}" alt="Selecting {{ $name }} in the Meshery UI" />
   </a>
 
   <p>Click on (+) and choose the <strong>{{ $earliest_version }}</strong> of the {{ $component }}.</p>
 
   {{ $installImageURL := printf "extensions/adapters/%s/images/%s-install.png" $adapterPath $adapterPath | relURL }}
   <a href="{{ $installImageURL }}">
-    <img style="width:500px;" src="{{ $installImageURL }}" />
+    <img style="width:500px;" src="{{ $installImageURL }}" alt="Installing {{ $component }} {{ $earliest_version }} with {{ $name }}" />
   </a>
 {{ end }}
