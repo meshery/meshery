@@ -205,9 +205,9 @@ func (r *Resolver) changeOperatorStatus(ctx context.Context, provider models.Pro
 		r.broadcastOperatorStatus(effectiveCtxID, err, "error")
 		// Route the same failure through the events stream: the broadcast
 		// above goes to a channel with no production subscriber (#28040).
-		// Connection ID is not yet resolved here, so ActedUpon is a zero
-		// UUID - the event still carries the description, context ID in
-		// metadata, and severity, so the UI can surface it.
+		// syncConnUUID was parsed above from k8scontext.ConnectionID, so
+		// ActedUpon carries the connection ID and this event is visible
+		// to connection-filtered queries in the UI.
 		r.publishOperatorEvent(eventEnv, provider, syncConnUUID, effectiveCtxID, eventAction, err.Error())
 		return model.StatusUnknown, err
 	}
