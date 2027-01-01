@@ -154,7 +154,9 @@ func executeAnalyzeWithOptions(out io.Writer, rawFilePath, rawFormat string, eva
 	if pf == nil || !hasAnalyzableComponent(pf.Components) {
 		return ErrInvalidDesignFile(errors.New("design contains no components; expected a Meshery design file with at least one component"))
 	}
-	assignMissingComponentIDs(pf)
+	if evaluate {
+		assignMissingComponentIDs(pf)
+	}
 
 	report := security.Analyze(*pf)
 	if evaluate {
@@ -179,7 +181,8 @@ func executeAnalyzeWithOptions(out io.Writer, rawFilePath, rawFormat string, eva
 
 // assignMissingComponentIDs gives components without an ID a unique UUID once,
 // in memory, so findings from the original and evaluated designs can be matched
-// by target component UUID without changing the design file on disk.
+// by target component UUID without changing the design file on disk. It runs
+// only for --evaluate so offline analysis leaves the parsed design untouched.
 func assignMissingComponentIDs(pf *designv1beta3.PatternFile) {
 	if pf == nil {
 		return

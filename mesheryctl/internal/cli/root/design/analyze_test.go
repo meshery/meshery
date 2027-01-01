@@ -603,6 +603,43 @@ tokens:
 	utils.SetupCustomContextEnv(t, cfgPath)
 }
 
+const missingComponentIDsDesignYAML = `name: missing-id-roles
+schemaVersion: designs.meshery.io/v1beta3
+version: 0.0.1
+components:
+  - schemaVersion: components.meshery.io/v1beta1
+    version: v1.0.0
+    displayName: role-a
+    component:
+      kind: Role
+      version: rbac.authorization.k8s.io/v1
+    metadata: {}
+    configuration:
+      metadata:
+        name: role-a
+        namespace: prod
+      rules:
+        - apiGroups: [""]
+          resources: ["secrets"]
+          verbs: ["*"]
+  - schemaVersion: components.meshery.io/v1beta1
+    version: v1.0.0
+    displayName: role-b
+    component:
+      kind: Role
+      version: rbac.authorization.k8s.io/v1
+    metadata: {}
+    configuration:
+      metadata:
+        name: role-b
+        namespace: prod
+      rules:
+        - apiGroups: [""]
+          resources: ["configmaps"]
+          verbs: ["*"]
+relationships: []
+`
+
 func TestFindingDedupKey_ZeroTargetIDFallsBackToPath(t *testing.T) {
 	roleA := security.Finding{RuleID: security.RuleRBACWildcard, TargetID: uuid.Nil.String(), Path: []string{"Role/role-a"}}
 	roleB := security.Finding{RuleID: security.RuleRBACWildcard, TargetID: uuid.Nil.String(), Path: []string{"Role/role-b"}}
@@ -905,6 +942,99 @@ relationships: []
 		assert.Equal(t, security.RuleSecretShared, got.Findings[2].RuleID)
 	})
 
+	t.Run("security producers keep same-named components with different IDs distinct through evaluation", func(t *testing.T) {
+		const sameNamedDesignYAML = `name: same-named-web
+schemaVersion: designs.meshery.io/v1beta3
+version: 0.0.1
+components:
+  - id: 00000000-0000-4000-8000-000000000401
+    schemaVersion: components.meshery.io/v1beta1
+    version: v1.0.0
+    displayName: web-svc
+    component:
+      kind: Service
+      version: v1
+    metadata: {}
+    configuration:
+      metadata:
+        name: web-svc
+        namespace: prod
+      spec:
+        type: LoadBalancer
+        selector:
+          app: web
+        ports:
+          - port: 80
+            targetPort: 8080
+            protocol: TCP
+  - id: 00000000-0000-4000-8000-000000000402
+    schemaVersion: components.meshery.io/v1beta1
+    version: v1.0.0
+    displayName: web
+    component:
+      kind: Deployment
+      version: apps/v1
+    metadata: {}
+    configuration:
+      metadata:
+        name: web
+        namespace: prod
+      spec:
+        template:
+          metadata:
+            labels:
+              app: web
+          spec:
+            containers:
+              - name: web-a
+                ports:
+                  - containerPort: 8080
+                    protocol: TCP
+  - id: 00000000-0000-4000-8000-000000000403
+    schemaVersion: components.meshery.io/v1beta1
+    version: v1.0.0
+    displayName: web
+    component:
+      kind: Deployment
+      version: apps/v1
+    metadata: {}
+    configuration:
+      metadata:
+        name: web
+        namespace: prod
+      spec:
+        template:
+          metadata:
+            labels:
+              app: web
+          spec:
+            containers:
+              - name: web-b
+                ports:
+                  - containerPort: 8080
+                    protocol: TCP
+relationships: []
+`
+		setupAnalyzeEvalServer(t, func(w http.ResponseWriter, r *http.Request) {
+			var req pattern.EvaluationRequest
+			require.NoError(t, json.NewDecoder(r.Body).Decode(&req))
+			w.Header().Set("Content-Type", "application/json")
+			require.NoError(t, json.NewEncoder(w).Encode(pattern.EvaluationResponse{Design: req.Design}))
+		})
+
+		path := writeTempDesign(t, "same-named.yaml", sameNamedDesignYAML)
+		var evalBuf bytes.Buffer
+		err := executeAnalyzeWithOptions(&evalBuf, path, "json", true)
+		require.Error(t, err)
+		utils.AssertMeshkitErrorsEqual(t, err, ErrDesignAnalysisFindings(2))
+
+		var report security.Report
+		require.NoError(t, json.Unmarshal(evalBuf.Bytes(), &report))
+		require.Len(t, report.Findings, 2, "same-named targets with different UUIDs must not be merged")
+		assert.Equal(t, report.Findings[0].Path, report.Findings[1].Path)
+		assert.NotEqual(t, report.Findings[0].ComponentIDs, report.Findings[1].ComponentIDs)
+	})
+
 	t.Run("same-named components with different target IDs stay distinct", func(t *testing.T) {
 		orig := security.Report{
 			Findings: []security.Finding{
@@ -969,42 +1099,6 @@ relationships: []
 	})
 
 	t.Run("components without IDs stay distinct through evaluation", func(t *testing.T) {
-		const missingIDsYAML = `name: missing-id-roles
-schemaVersion: designs.meshery.io/v1beta3
-version: 0.0.1
-components:
-  - schemaVersion: components.meshery.io/v1beta1
-    version: v1.0.0
-    displayName: role-a
-    component:
-      kind: Role
-      version: rbac.authorization.k8s.io/v1
-    metadata: {}
-    configuration:
-      metadata:
-        name: role-a
-        namespace: prod
-      rules:
-        - apiGroups: [""]
-          resources: ["secrets"]
-          verbs: ["*"]
-  - schemaVersion: components.meshery.io/v1beta1
-    version: v1.0.0
-    displayName: role-b
-    component:
-      kind: Role
-      version: rbac.authorization.k8s.io/v1
-    metadata: {}
-    configuration:
-      metadata:
-        name: role-b
-        namespace: prod
-      rules:
-        - apiGroups: [""]
-          resources: ["configmaps"]
-          verbs: ["*"]
-relationships: []
-`
 		setupAnalyzeEvalServer(t, func(w http.ResponseWriter, r *http.Request) {
 			var req pattern.EvaluationRequest
 			require.NoError(t, json.NewDecoder(r.Body).Decode(&req))
@@ -1013,7 +1107,7 @@ relationships: []
 			require.NoError(t, json.NewEncoder(w).Encode(pattern.EvaluationResponse{Design: req.Design}))
 		})
 
-		path := writeTempDesign(t, "missing-ids.yaml", missingIDsYAML)
+		path := writeTempDesign(t, "missing-ids.yaml", missingComponentIDsDesignYAML)
 		var evalBuf bytes.Buffer
 		err := executeAnalyzeWithOptions(&evalBuf, path, "json", true)
 		require.Error(t, err)
@@ -1026,5 +1120,22 @@ relationships: []
 			report.Findings[0].Path[0],
 			report.Findings[1].Path[0],
 		})
+	})
+
+	t.Run("offline output for components without IDs is unchanged", func(t *testing.T) {
+		path := writeTempDesign(t, "missing-ids.yaml", missingComponentIDsDesignYAML)
+
+		var first, second bytes.Buffer
+		require.Error(t, executeAnalyzeWithOptions(&first, path, "json", false))
+		require.Error(t, executeAnalyzeWithOptions(&second, path, "json", false))
+		assert.Equal(t, first.String(), second.String(), "offline report must be deterministic")
+
+		var report security.Report
+		require.NoError(t, json.Unmarshal(first.Bytes(), &report))
+		require.Len(t, report.Findings, 2)
+		for _, f := range report.Findings {
+			assert.Equal(t, []string{"00000000-0000-0000-0000-000000000000"}, f.ComponentIDs,
+				"offline analysis must not invent component IDs")
+		}
 	})
 }
