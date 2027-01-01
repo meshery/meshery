@@ -343,7 +343,6 @@ const PerformanceForm: React.FC<PerformanceFormProps> = ({
                         name="upload-button"
                         hidden
                         data-cy="additional-options-upload-button"
-                        onClick={resetFileSelection}
                       />
                       Browse
                     </Button>

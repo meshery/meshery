@@ -136,19 +136,15 @@ describe('performance form certificate selection', () => {
     });
   });
 
-  it.each(['upload-cacertificate', 'upload-additional-options'])(
-    'drops the previous selection of %s when its picker is reopened',
-    async (id) => {
-      await renderForm();
-      const input = fileInput(id);
-      const file = new File(['{}'], id === 'upload-cacertificate' ? 'ca.crt' : 'options.json');
-      await userEvent.upload(input, file);
-      await waitFor(() => expect(input.files).toHaveLength(1));
+  it('drops the previous certificate selection when its picker is reopened', async () => {
+    await renderForm();
+    const input = fileInput('upload-cacertificate');
+    await userEvent.upload(input, new File(['CERT'], 'ca.crt'));
+    await waitFor(() => expect(input.files).toHaveLength(1));
 
-      fireEvent.click(screen.getByText('Clear'));
-      fireEvent.click(input);
+    fireEvent.click(screen.getByText('Clear'));
+    fireEvent.click(input);
 
-      expect(input.files).toHaveLength(0);
-    },
-  );
+    expect(input.files).toHaveLength(0);
+  });
 });
