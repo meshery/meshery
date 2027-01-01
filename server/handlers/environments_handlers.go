@@ -206,7 +206,7 @@ func (h *Handler) DeleteEnvironmentHandler(w http.ResponseWriter, r *http.Reques
 	if !ok {
 		return
 	}
-	resp, err := provider.DeleteEnvironment(r, environmentID)
+	_, err := provider.DeleteEnvironment(r, environmentID)
 	if err != nil {
 		handlerErr := ErrDeleteEnvironment(err)
 		h.logErr(handlerErr)
@@ -219,10 +219,7 @@ func (h *Handler) DeleteEnvironmentHandler(w http.ResponseWriter, r *http.Reques
 		return
 	}
 
-	w.Header().Set("Content-Type", "application/json")
-	if _, err := fmt.Fprint(w, string(resp)); err != nil {
-		h.logErr(err)
-	}
+	w.WriteHeader(http.StatusNoContent)
 }
 
 func (h *Handler) UpdateEnvironmentHandler(w http.ResponseWriter, req *http.Request, _ *models.Preference, user *models.User, provider models.Provider) {

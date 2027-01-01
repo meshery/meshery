@@ -5,7 +5,7 @@ import UndeployIcon from '../../../public/static/img/UndeployIcon';
 import DryRunIcon from '@/assets/icons/DryRunIcon';
 import CheckIcon from '@/assets/icons/CheckIcon';
 import { UnDeployStepper, DeployStepper } from '../lifecycle/DeployStepper';
-import { DryRunDesign } from '../lifecycle/DryRun';
+import { DryRunStepper } from '../lifecycle/DryRunStepper';
 import { ValidateDesign } from '../lifecycle/ValidateDesign';
 import { DEPLOYMENT_TYPE } from '../lifecycle/common';
 import { parseDesignFile } from '../../../utils/utils';
@@ -78,16 +78,12 @@ export function buildDesignLifecycleHandlers({
       title: `Dryrun design "${name}"`,
       headerIcon: <DryRunIcon fill="#fff" height={'2rem'} width={'2rem'} />,
       reactNode: (
-        <ModalBody style={{ minWidth: '30rem', width: 'auto' }}>
-          <DryRunDesign
-            handleClose={designLifecycleModal.closeModal}
-            validationMachine={designValidationActorRef}
-            canNavigateToErrors={false}
-            design={design}
-            deployment_type={DEPLOYMENT_TYPE.DEPLOY}
-            selectedK8sContexts={selectedK8sContexts}
-          />
-        </ModalBody>
+        <DryRunStepper
+          handleClose={designLifecycleModal.closeModal}
+          validationMachine={designValidationActorRef}
+          canNavigateToErrors={false}
+          design={design}
+        />
       ),
     });
   };
