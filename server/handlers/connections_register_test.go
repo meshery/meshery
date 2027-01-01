@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/gofrs/uuid"
 	"github.com/meshery/meshery/server/machines"
@@ -1228,12 +1229,32 @@ func TestProcessConnectionRegistration_KubernetesKind_AlreadyLinkedToSameConnect
 	tracker := &machines.ConnectionToStateMachineInstanceTracker{
 		ConnectToInstanceMap: make(map[core.Uuid]*machines.StateMachine),
 	}
+	t.Cleanup(func() {
+		// Stop and wait for the background setup worker before earlier cleanups
+		// restore globalDB and close the temp SQLite DB (LIFO order).
+		inst, ok := tracker.Get(ownerID)
+		if !ok {
+			return
+		}
+		mctx, ok := inst.Context.(*kubernetes.MachineCtx)
+		if !ok || mctx == nil {
+			return
+		}
+		mctx.SetDisconnected(true)
+		deadline := time.Now().Add(5 * time.Second)
+		for mctx.IsSetupInProgress() && time.Now().Before(deadline) {
+			time.Sleep(10 * time.Millisecond)
+		}
+		if mctx.IsSetupInProgress() {
+			t.Errorf("timed out waiting for background setup worker to exit for %s", ownerID)
+		}
+	})
 	h := &Handler{
 		config:                                  &models.HandlerConfig{EventBroadcaster: &models.Broadcast{}, OperatorTracker: models.NewOperatorTracker(true)},
 		log:                                     newTestLogger(t),
 		SystemID:                                &systemID,
 		ConnectionToStateMachineInstanceTracker: tracker,
-		MesheryCtrlsHelper:                     &models.MesheryControllersHelper{},
+		MesheryCtrlsHelper:                      &models.MesheryControllersHelper{},
 	}
 	provider := &models.DefaultLocalProvider{
 		ConnectionPersister:        &models.ConnectionPersister{DB: &db},
