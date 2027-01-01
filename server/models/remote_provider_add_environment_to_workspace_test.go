@@ -9,7 +9,9 @@ import (
 	"testing"
 	"time"
 
+	mkerrors "github.com/meshery/meshkit/errors"
 	"github.com/meshery/meshkit/logger"
+	"github.com/meshery/meshery/server/models/httputil"
 )
 
 type roundTripFunc func(*http.Request) (*http.Response, error)
@@ -35,8 +37,15 @@ func TestRemoteProviderAddEnvironmentToWorkspace_InvalidURLReturnsError(t *testi
 	rp := newTestRemoteProviderForWorkspace(t, "http://[::1]:namedport")
 
 	req := httptest.NewRequest(http.MethodPost, "/api/workspaces/ws-1/environments/env-1", nil)
-	if _, err := rp.AddEnvironmentToWorkspace(req, "ws-1", "env-1"); err == nil {
+	_, err := rp.AddEnvironmentToWorkspace(req, "ws-1", "env-1")
+	if err == nil {
 		t.Fatal("expected error for malformed RemoteProviderURL, got nil")
+	}
+	if got := mkerrors.GetCode(err); got != ErrFetchCode {
+		t.Fatalf("expected error code %q, got %q (err: %v)", ErrFetchCode, got, err)
+	}
+	if got := httputil.StatusForProviderError(err, 0); got != http.StatusInternalServerError {
+		t.Fatalf("expected status %d, got %d (err: %v)", http.StatusInternalServerError, got, err)
 	}
 }
 
@@ -82,6 +91,9 @@ func TestRemoteProviderAddEnvironmentToWorkspace_PropagatesRequestContext(t *tes
 		if err == nil {
 			t.Fatal("expected error when request context is cancelled, got nil")
 		}
+		if !strings.Contains(err.Error(), context.Canceled.Error()) {
+			t.Fatalf("expected error to contain %q, got: %v", context.Canceled.Error(), err)
+		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("timed out waiting for AddEnvironmentToWorkspace to abort after context cancellation")
 	}
@@ -89,8 +101,10 @@ func TestRemoteProviderAddEnvironmentToWorkspace_PropagatesRequestContext(t *tes
 
 func TestRemoteProviderAddEnvironmentToWorkspace_DoRequestErrorReturnsError(t *testing.T) {
 	rp := newTestRemoteProviderForWorkspace(t, "http://example.invalid")
+	roundTripCalled := false
 	rp.requestHTTPClient = &http.Client{
 		Transport: roundTripFunc(func(_ *http.Request) (*http.Response, error) {
+			roundTripCalled = true
 			return nil, errors.New("transport error")
 		}),
 	}
@@ -98,8 +112,18 @@ func TestRemoteProviderAddEnvironmentToWorkspace_DoRequestErrorReturnsError(t *t
 	req := httptest.NewRequest(http.MethodPost, "/api/workspaces/ws-1/environments/env-1", nil)
 	req.AddCookie(&http.Cookie{Name: "token", Value: "test-token"})
 
-	if _, err := rp.AddEnvironmentToWorkspace(req, "ws-1", "env-1"); err == nil {
+	_, err := rp.AddEnvironmentToWorkspace(req, "ws-1", "env-1")
+	if err == nil {
 		t.Fatal("expected error from DoRequest failure, got nil")
+	}
+	if !roundTripCalled {
+		t.Fatal("expected RoundTrip to be called")
+	}
+	if got := mkerrors.GetCode(err); got != ErrUnreachableRemoteProviderCode {
+		t.Fatalf("expected error code %q, got %q (err: %v)", ErrUnreachableRemoteProviderCode, got, err)
+	}
+	if !strings.Contains(err.Error(), "transport error") {
+		t.Fatalf("expected error to contain %q, got: %v", "transport error", err)
 	}
 }
 
@@ -134,6 +158,12 @@ func TestRemoteProviderAddEnvironmentToWorkspace_SuccessAndError(t *testing.T) {
 	_, err = rp.AddEnvironmentToWorkspace(req, "ws-1", "env-1")
 	if err == nil {
 		t.Fatal("expected error on 500 Internal Server Error, got nil")
+	}
+	if got := mkerrors.GetCode(err); got != ErrFetchCode {
+		t.Fatalf("expected error code %q, got %q (err: %v)", ErrFetchCode, got, err)
+	}
+	if got := httputil.StatusForProviderError(err, 0); got != http.StatusInternalServerError {
+		t.Fatalf("expected status %d, got %d (err: %v)", http.StatusInternalServerError, got, err)
 	}
 	if !strings.Contains(err.Error(), "failed to add environment to workspace") {
 		t.Fatalf("expected error to mention adding environment to workspace, got: %v", err)
