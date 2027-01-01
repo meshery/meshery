@@ -4905,12 +4905,30 @@
     },
     {
       "code": "mesheryctl-1311",
-      "moniker": "ErrReadModelVersionsCode",
+      "moniker": "ErrMesheryContainerStoppedCode",
       "component": {
         "name": "mesheryctl",
         "type": "client"
       },
       "numericCode": "1311",
+      "severity": "alert",
+      "shortDescription": "Meshery failed to start",
+      "longDescription": "The Meshery container stopped while starting",
+      "probableCause": [
+        "Meshery Server exited, for example because of an invalid provider or environment variable in the current context"
+      ],
+      "suggestedRemediation": [
+        "Check the Meshery logs for the reason. Review the current context with `mesheryctl system context view`, correct it, and run `mesheryctl system start` again"
+      ]
+    },
+    {
+      "code": "mesheryctl-1312",
+      "moniker": "ErrReadModelVersionsCode",
+      "component": {
+        "name": "mesheryctl",
+        "type": "client"
+      },
+      "numericCode": "1312",
       "severity": "alert",
       "shortDescription": "Unable to list model versions",
       "probableCause": [
@@ -4923,13 +4941,13 @@
       ]
     },
     {
-      "code": "mesheryctl-1312",
+      "code": "mesheryctl-1313",
       "moniker": "ErrReadModelFilesCode",
       "component": {
         "name": "mesheryctl",
         "type": "client"
       },
-      "numericCode": "1312",
+      "numericCode": "1313",
       "severity": "alert",
       "shortDescription": "Unable to read a model definition",
       "probableCause": [
@@ -4942,13 +4960,13 @@
       ]
     },
     {
-      "code": "mesheryctl-1313",
+      "code": "mesheryctl-1314",
       "moniker": "ErrWriteRelationshipsCode",
       "component": {
         "name": "mesheryctl",
         "type": "client"
       },
-      "numericCode": "1313",
+      "numericCode": "1314",
       "severity": "alert",
       "shortDescription": "Unable to write inherited relationships",
       "probableCause": [
@@ -4962,13 +4980,13 @@
       ]
     },
     {
-      "code": "mesheryctl-1314",
+      "code": "mesheryctl-1315",
       "moniker": "ErrIncompleteVersionCode",
       "component": {
         "name": "mesheryctl",
         "type": "client"
       },
-      "numericCode": "1314",
+      "numericCode": "1315",
       "severity": "alert",
       "shortDescription": "Model version is missing relationships",
       "probableCause": [

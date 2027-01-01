@@ -4,7 +4,6 @@
 GET /api/environments/{environmentId}/connections -> 200:
     - '/connections/*/modelReference: nullable'
     - '/connections/*/styles: nullable'
-    - '/nextCursor: not in the spec'
 GET /api/environments/{environmentId}?orgId={orgId} -> 200:
     - '/createdAt: not in the spec'
     - '/deletedAt: not in the spec'

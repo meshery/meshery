@@ -97,6 +97,7 @@ const (
 	ErrOperatorPodsUnreadyCode            = "mesheryctl-1281"
 	ErrMesheryEndpointUnreachableCode     = "mesheryctl-1291"
 	ErrLoginEndpointCode                  = "mesheryctl-1303"
+	ErrMesheryContainerStoppedCode        = "mesheryctl-1311"
 )
 
 var (
@@ -597,6 +598,18 @@ func ErrMesheryEndpointNotAccessible() error {
 		[]string{"Meshery endpoint did not become accessible within the expected time"},
 		[]string{"Meshery server may still be initializing or failed to start"},
 		[]string{"Check the status later with `mesheryctl system status`"})
+}
+
+func ErrMesheryContainerStopped(exitCode int) error {
+	e := errors.New(
+		ErrMesheryContainerStoppedCode,
+		errors.Alert,
+		[]string{"Meshery failed to start"},
+		[]string{"The Meshery container stopped while starting"},
+		[]string{"Meshery Server exited, for example because of an invalid provider or environment variable in the current context"},
+		[]string{"Check the Meshery logs for the reason. Review the current context with `mesheryctl system context view`, correct it, and run `mesheryctl system start` again"})
+	e.LongDescription = append(e.LongDescription, fmt.Sprintf(" Exit code: %d", exitCode))
+	return e
 }
 
 // wrappedMeshkitError pairs a MeshKit error with one or more underlying causes

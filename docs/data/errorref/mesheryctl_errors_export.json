@@ -2596,35 +2596,44 @@
         "suggested_remediation": "Check connectivity to the Kubernetes API server and retry logs for the named pod and container."
       },
       "1311": {
-        "name": "ErrReadModelVersionsCode",
+        "name": "ErrMesheryContainerStoppedCode",
         "code": "1311",
+        "severity": "Alert",
+        "long_description": "The Meshery container stopped while starting",
+        "short_description": "Meshery failed to start",
+        "probable_cause": "Meshery Server exited, for example because of an invalid provider or environment variable in the current context",
+        "suggested_remediation": "Check the Meshery logs for the reason. Review the current context with `mesheryctl system context view`, correct it, and run `mesheryctl system start` again"
+      },
+      "1312": {
+        "name": "ErrReadModelVersionsCode",
+        "code": "1312",
         "severity": "Alert",
         "long_description": "",
         "short_description": "Unable to list model versions",
         "probable_cause": "The directory is not readable\nThe models directory was modified while the command was running",
         "suggested_remediation": "Ensure the directory and everything in it is readable\nRemove the version directories created by the failed run, if any, then rerun the command"
       },
-      "1312": {
+      "1313": {
         "name": "ErrReadModelFilesCode",
-        "code": "1312",
+        "code": "1313",
         "severity": "Alert",
         "long_description": "",
         "short_description": "Unable to read a model definition",
         "probable_cause": "The file or directory is not readable\nThe file is not a valid component or relationship definition",
         "suggested_remediation": "Ensure the file or directory is readable\nCorrect the definition, or remove it if it is not needed"
       },
-      "1313": {
+      "1314": {
         "name": "ErrWriteRelationshipsCode",
-        "code": "1313",
+        "code": "1314",
         "severity": "Alert",
         "long_description": "",
         "short_description": "Unable to write inherited relationships",
         "probable_cause": "Insufficient filesystem permissions\nThere is not enough free disk space\nA file or directory with the same name already exists",
         "suggested_remediation": "Ensure the models directory is writable and has free disk space\nRemove any file or directory that is in the way"
       },
-      "1314": {
+      "1315": {
         "name": "ErrIncompleteVersionCode",
-        "code": "1314",
+        "code": "1315",
         "severity": "Alert",
         "long_description": "",
         "short_description": "Model version is missing relationships",

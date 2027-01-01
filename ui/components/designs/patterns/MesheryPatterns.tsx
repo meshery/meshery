@@ -8,6 +8,7 @@ import {
 import { NoSsr } from '@sistent/sistent';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import MesheryPatternGrid from './MesheryPatternGridView';
+import { useDesignEdits } from './useDesignEdits';
 import _PromptComponent from '../../general/PromptComponent';
 import LoadingScreen from '../../shared/LoadingState/LoadingComponent';
 import { FILE_OPS, MesheryPatternsCatalog } from '../../../utils/Enum';
@@ -113,6 +114,7 @@ function MesheryPatterns({
   const modalRef = useRef();
   const [selectedRowData, setSelectedRowData] = useState(null);
   const [selectedPattern, setSelectedPattern] = useState(resetSelectedPattern());
+  const designEdits = useDesignEdits();
   const [meshModels, setMeshModels] = useState([]);
   const [selectedFilters, setSelectedFilters] = useState(() => ({
     ...initialFilters,
@@ -531,6 +533,7 @@ function MesheryPatterns({
                 openDeployModal={openDeployModal}
                 hideVisibility={hideVisibility}
                 arePatternsReadOnly={arePatternsReadOnly}
+                designEdits={designEdits}
               />
             )}
 

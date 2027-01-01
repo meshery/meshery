@@ -27,10 +27,10 @@ var (
 	ErrRegistryInitCode          = "mesheryctl-1277"
 	ErrGeneratePrerequisitesCode = "mesheryctl-1278"
 	ErrSheetCredentialCode       = "mesheryctl-1290"
-	ErrReadModelVersionsCode     = "mesheryctl-1311"
-	ErrReadModelFilesCode        = "mesheryctl-1312"
-	ErrWriteRelationshipsCode    = "mesheryctl-1313"
-	ErrIncompleteVersionCode     = "mesheryctl-1314"
+	ErrReadModelVersionsCode     = "mesheryctl-1312"
+	ErrReadModelFilesCode        = "mesheryctl-1313"
+	ErrWriteRelationshipsCode    = "mesheryctl-1314"
+	ErrIncompleteVersionCode     = "mesheryctl-1315"
 )
 
 func errString(err error) string {
