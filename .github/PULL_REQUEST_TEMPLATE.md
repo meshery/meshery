@@ -5,6 +5,10 @@
 **[Signed commits](https://docs.meshery.io/project/contributing#general-contribution-flow)**
 - [ ] Yes, I signed my commits.
 
+**[Collaborative Review](https://docs.meshery.io/project/contributing/contributing-reviews)**
+- [ ] Yes, I welcome a peer review exchange / pair-review on this PR.
+
+
 <!--
 Thank you for contributing to Meshery! 
 
