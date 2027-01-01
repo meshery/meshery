@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/meshery/meshery/mesheryctl/pkg/utils"
+	meshkiterrors "github.com/meshery/meshkit/errors"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 )
 
@@ -232,6 +233,9 @@ func TestFollowedLogStreamExitStatus(t *testing.T) {
 			t.Cleanup(func() { log.UpdateErrorLogOutput(os.Stderr) })
 			err := logsCmd.RunE(logsCmd, nil)
 			if tc.reject {
+				if !strings.Contains(diagnostics.String(), "pods/log") {
+					t.Errorf("missing log-open remediation in %q", diagnostics.String())
+				}
 				for _, source := range []string{"meshery-0/rejected:", "meshery-0/unavailable:"} {
 					if strings.Count(diagnostics.String(), source) != 1 {
 						t.Errorf("expected one diagnostic for %s in %q", source, diagnostics.String())
@@ -256,7 +260,7 @@ func TestFollowedLogStreamExitStatus(t *testing.T) {
 					t.Fatalf("missing sidecar read error: %v", err)
 				}
 			case tc.reject:
-				if err == nil || err.Error() != "Failed to open one or more Kubernetes log streams" {
+				if err == nil || meshkiterrors.GetCode(err) != utils.ErrKubernetesQueryCode || !strings.Contains(err.Error(), "Failed to open one or more Kubernetes log streams") || strings.Contains(err.Error(), "meshery-0/rejected:") {
 					t.Fatalf("expected a log-open summary, got %v", err)
 				}
 				cause := errors.Unwrap(err)

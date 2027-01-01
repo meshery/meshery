@@ -20,6 +20,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/meshery/meshery/mesheryctl/pkg/utils"
 	"github.com/meshery/meshkit/errors"
 )
 
@@ -827,4 +828,12 @@ func redactEndpoint(endpoint string) string {
 		return "<invalid endpoint>"
 	}
 	return u.Redacted()
+}
+
+func errLogStreamOpen(detail string, cause error) error {
+	return errors.New(utils.ErrKubernetesQueryCode, errors.Alert,
+		[]string{"Failed to open Kubernetes container logs"}, []string{detail},
+		[]string{"The container log request could not be completed"},
+		[]string{"Check the named pod and container status and verify access to pods/log in the Meshery namespace."},
+	).WithCause(cause)
 }

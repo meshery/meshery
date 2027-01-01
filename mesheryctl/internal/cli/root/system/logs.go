@@ -90,18 +90,6 @@ func formatLogSource(podName, containerName string) string {
 	return fmt.Sprintf("%s/%s", podName, containerName)
 }
 
-type followLogOpenError struct {
-	cause error
-}
-
-func (e followLogOpenError) Error() string {
-	return "Failed to open one or more Kubernetes log streams"
-}
-
-func (e followLogOpenError) Unwrap() error {
-	return e.cause
-}
-
 type cmdSystemLogsFlags struct {
 	Follow bool          `json:"follow" validate:"boolean"`
 	Tail   int           `json:"tail"`
@@ -370,7 +358,7 @@ mesheryctl system logs --tail 20 --follow meshery
 							break pods
 						}
 						sourceErr := fmt.Errorf("%s: %w", formatLogSource(name, containerName), err)
-						utils.Log.Error(sourceErr)
+						utils.Log.Error(errLogStreamOpen(sourceErr.Error(), sourceErr))
 						if openErr == nil {
 							openErr = sourceErr
 						}
@@ -403,7 +391,7 @@ mesheryctl system logs --tail 20 --follow meshery
 				return utils.ErrReadResponseBody(readErr)
 			}
 			if openErr != nil {
-				return followLogOpenError{cause: openErr}
+				return errLogStreamOpen("Failed to open one or more Kubernetes log streams", openErr)
 			}
 		}
 		return nil
