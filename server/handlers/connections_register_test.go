@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"sync"
 	"testing"
 
 	"github.com/gofrs/uuid"
@@ -14,7 +15,6 @@ import (
 	"github.com/meshery/meshery/server/machines/kubernetes"
 	"github.com/meshery/meshery/server/models"
 	"github.com/meshery/meshery/server/models/connections"
-	"github.com/meshery/meshkit/models/controllers"
 	"github.com/meshery/meshkit/database"
 	"github.com/meshery/meshkit/models/events"
 	"github.com/meshery/schemas/models/core"
@@ -1190,8 +1190,13 @@ func TestProcessConnectionRegistration_KubernetesKind_AlreadyLinkedToSameConnect
 	if err != nil {
 		t.Fatalf("open database: %v", err)
 	}
+	db.Mutex = &sync.Mutex{}
 	t.Cleanup(func() { _ = db.DBClose() })
-	if err := db.AutoMigrate(connections.Connection{}, events.Event{}, models.Credential{}, models.K8sContext{}); err != nil {
+	globalDB := models.GetDBInstance()
+	previousDB := *globalDB
+	*globalDB = db
+	t.Cleanup(func() { *globalDB = previousDB })
+	if err := db.AutoMigrate(connections.Connection{}, events.Event{}, models.Credential{}, models.K8sContext{}, models.SystemSetting{}); err != nil {
 		t.Fatalf("migrate: %v", err)
 	}
 
@@ -1228,7 +1233,6 @@ func TestProcessConnectionRegistration_KubernetesKind_AlreadyLinkedToSameConnect
 		log:                                     newTestLogger(t),
 		SystemID:                                &systemID,
 		ConnectionToStateMachineInstanceTracker: tracker,
-		MesheryCtrlsHelper: models.NewMesheryControllersHelper(newTestLogger(t), controllers.OperatorDeploymentConfig{}, &db, nil, nil, nil),
 	}
 	provider := &models.DefaultLocalProvider{
 		ConnectionPersister:        &models.ConnectionPersister{DB: &db},
@@ -1236,7 +1240,6 @@ func TestProcessConnectionRegistration_KubernetesKind_AlreadyLinkedToSameConnect
 		MesheryK8sContextPersister: &models.MesheryK8sContextPersister{DB: &db},
 		GenericPersister:           &db,
 	}
-
 	body, err := json.Marshal(connectionv1beta3.ConnectionRegistrationEvent{
 		ID: &ownerID, Kind: "kubernetes", Name: "owner",
 		Metadata:                   core.Map{"contextId": ctxID},
