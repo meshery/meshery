@@ -304,8 +304,8 @@ mesheryctl system config aks
 	},
 }
 
-// createEKSConnection delegates the deprecated command to the shared EKS
-// connection workflow while preserving its existing prompts and registration.
+// createEKSConnection keeps the deprecated command's prompts and delegates
+// the upload decision to connections.RegisterEKSContext.
 var createEKSConnection = func(ctx context.Context) error {
 	utils.Log.Info("Configuring Meshery to access EKS...")
 

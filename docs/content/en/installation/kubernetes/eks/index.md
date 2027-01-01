@@ -73,7 +73,7 @@ You're ready to use Meshery. Open Meshery UI in your browser.
 Out-of-cluster support for EKS is still beta and on the [roadmap](https://github.com/meshery/meshery/blob/master/ROADMAP.md).
 {{% /alert %}}
 
-Meshery Server cannot import exec authentication from an uploaded kubeconfig. In native mode, `mesheryctl connection create --type eks` saves the kubeconfig locally. It skips the upload and reports that registration is unavailable.
+You can use the [local EKS kubeconfig](#local-eks-kubeconfig) with `kubectl`. Meshery Server cannot [register the generated context through the CLI]({{< ref "guides/infrastructure-management/registering-a-connection.md#registering-connections-from-the-cli" >}}).
 
 ## Install Meshery on Docker
 
@@ -81,12 +81,14 @@ Meshery Server cannot import exec authentication from an uploaded kubeconfig. In
 
 ## Local EKS kubeconfig
 
-If you run `mesheryctl connection create --type eks` after signing in, enter the region and cluster name. Your AWS identity needs `eks:DescribeCluster` for setup and permission to access the cluster. The command updates `~/.meshery/kubeconfig.yaml`. It replaces entries matching the cluster ARN, preserves unrelated entries, and selects the new context. After the registration error, you can still use this file locally. Replace `<account-home>` with the home directory listed for your OS account, which may differ from `$HOME`, and run `kubectl --kubeconfig "<account-home>/.meshery/kubeconfig.yaml" cluster-info`.
+After signing in, run `mesheryctl connection create --type eks` and enter the region and cluster name. Your AWS identity needs `eks:DescribeCluster` for setup and permission to access the cluster. The command updates `.meshery/kubeconfig.yaml` in your OS account's home directory, which may differ from `$HOME`. It replaces entries matching the cluster ARN, preserves unrelated entries, and selects the new context.
+
+You can use the saved kubeconfig even after the registration error. To check local access, run `kubectl --kubeconfig "<path>" cluster-info` with the full path to the file. In native mode, the error message includes this path and confirms that the CLI skipped the upload.
 
 `MESHERYCTL_EKS_AUTH_MODE` selects the exec plugin when you create the entry. To switch modes, rerun the command for the same cluster.
 
 - **Native** (default, unset or `native`). Kubernetes clients run `mesheryctl eks get-token` to obtain short-lived credentials. Keep `mesheryctl` on their `PATH`. The client supplies cluster information in `KUBERNETES_EXEC_INFO`, so running the token command by itself fails. If the cluster endpoint or certificate authority changes, recreate the entry to update its fingerprint.
-- **AWS CLI** (`aws`). Set `MESHERYCTL_EKS_AUTH_MODE=aws` to generate a legacy `aws eks get-token` entry. Keep `aws` on `PATH` during setup and when accessing the cluster. Before discovery and registration, Meshery CLI filters native EKS entries and contexts sharing their clusters from the upload without changing the local file. **Legacy mode still uploads the remaining kubeconfig**, which may include unrelated credentials. The server skips the EKS exec context after upload.
+- **AWS CLI** (`aws`). Set `MESHERYCTL_EKS_AUTH_MODE=aws` to generate a legacy `aws eks get-token` entry. Keep `aws` on `PATH` during setup and when accessing the cluster. **Legacy mode uploads a [filtered copy of the kubeconfig]({{< ref "guides/infrastructure-management/registering-a-connection.md#registering-connections-from-the-cli" >}}) that may include unrelated credentials.**
 
 For a local EKS cluster on AWS Outposts, enter the regional cluster name. Meshery uses the cluster's local Outposts ID in the generated kubeconfig.
 

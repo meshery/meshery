@@ -88,7 +88,7 @@ A `LoadBalancer` `Service` gets an external address only when the cluster runs a
 
 # Out-of-cluster Installation
 
-Install Meshery on Docker (out-of-cluster) and connect it to your Kubernetes cluster. Follow [Install on Docker]({{< ref "installation/docker/_index.md" >}}), then sign in with `mesheryctl system login` and add your cluster with `mesheryctl connection create --type <aks|eks|gke|minikube>`, or upload its kubeconfig in Meshery UI under **Lifecycle** > **Connections**. For EKS, read the [EKS guide]({{< ref "installation/kubernetes/eks/index.md#out-of-cluster-installation" >}}) first: Meshery Server does not import the context that command generates.
+Follow [Install on Docker]({{< ref "installation/docker/_index.md" >}}), then sign in with `mesheryctl system login` and add your cluster with `mesheryctl connection create --type <aks|gke|minikube>`, or upload its kubeconfig in Meshery UI under **Lifecycle** > **Connections**. For EKS, see the [CLI registration limitation]({{< ref "guides/infrastructure-management/registering-a-connection.md#registering-connections-from-the-cli" >}}) and [local kubeconfig setup]({{< ref "installation/kubernetes/eks/index.md#local-eks-kubeconfig" >}}).
 
 If you expose Meshery through an ingress on Minikube, the following steps set up an ingress controller and cert-manager.
 

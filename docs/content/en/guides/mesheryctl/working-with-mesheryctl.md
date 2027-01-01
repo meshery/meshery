@@ -48,7 +48,7 @@ A context configures a Meshery deployment (Meshery Server, its adapters, and its
 
 ### What does a meshconfig look like?
 
-`mesheryctl` creates `~/.meshery/config.yaml` the first time you run it. The file has this shape. Most fields are optional.
+Here is an example meshconfig. Most fields are optional.
 
 ```yaml
 contexts:
