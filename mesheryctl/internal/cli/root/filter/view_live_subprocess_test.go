@@ -146,6 +146,18 @@ tokens: []
 		t.Fatalf("mesheryctl unreadable-token output did not preserve error code 1095:\n%s", unreadableOutput)
 	}
 
+	missingTokenPath := filepath.Join(mesheryDir, "missing-token.json")
+	missingArgs := []string{"--config", configPath, "filter", "--token", missingTokenPath, "list"}
+	missingCmd := exec.Command(binaryPath, missingArgs...)
+	missingCmd.Env = append(os.Environ(), "HOME="+home, "USERPROFILE="+home)
+	missingOutput, missingErr := missingCmd.CombinedOutput()
+	if missingErr == nil {
+		t.Fatalf("mesheryctl unexpectedly succeeded with a missing token path:\n%s", missingOutput)
+	}
+	if !strings.Contains(string(missingOutput), "mesheryctl-1101") {
+		t.Fatalf("mesheryctl missing-token output did not preserve error code 1101:\n%s", missingOutput)
+	}
+
 	nameOutput, err := runCLI("view", "surviving-filter-a", "--output-format", "json")
 	if err != nil {
 		t.Fatalf("name-search CLI command failed: %v\n%s", err, nameOutput)

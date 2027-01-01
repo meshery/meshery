@@ -44,6 +44,8 @@ description: Log in to Meshery Server from mesheryctl and get an authentication 
 
     `mesheryctl` writes the token to the file that the current context's token entry points to in `~/.meshery/config.yaml`. That file is `~/.meshery/auth.json` unless you changed it with `mesheryctl system token`. The token file is readable only by you (mode `0600`); `mesheryctl system login` also tightens an existing token file that an older release left readable by other users. On Windows, where file modes do not control access, `mesheryctl` instead replaces the file's access control list so that only your user account can access it, stops it inheriting permissions from its folder, and checks the result before reporting success.
 
+When a command reads the token file, a missing path is reported as unauthenticated (`mesheryctl-1101`); other read failures are reported as file-read errors (`mesheryctl-1095`).
+
 ## Log in from a machine without a browser
 
 If `mesheryctl` runs on a machine with no browser, such as a remote server or a CI runner, download a token from Meshery Cloud and copy it onto that machine.
