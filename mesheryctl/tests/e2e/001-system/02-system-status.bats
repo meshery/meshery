@@ -10,8 +10,7 @@ setup() {
     run $MESHERYCTL_BIN system status -y
     assert_success
 
-    assert_line --regexp "meshery(-(broker|meshsync|operator))?"
-    assert_line --regexp "Running"
+    assert_line --regexp "meshery-operator.*[[:space:]]Running"
 }
 
 @test "mesheryctl system status rejects extra arguments" {
