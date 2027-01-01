@@ -14,6 +14,7 @@ import (
 	"github.com/gorilla/mux"
 	"github.com/meshery/meshery/server/models"
 	"github.com/meshery/meshery/server/models/connections"
+	meshkiterrors "github.com/meshery/meshkit/errors"
 	"github.com/meshery/meshkit/models/events"
 	"github.com/meshery/schemas/models/core"
 	modelv1beta1 "github.com/meshery/schemas/models/v1beta1/model"
@@ -431,6 +432,7 @@ func TestUpdateConnectionByIDPreservesV1beta3Fields(t *testing.T) {
 	if assert.NotNil(t, respConnection.Url, "response body must carry url") {
 		assert.Equal(t, targetURL, *respConnection.Url)
 	}
+	assert.Equal(t, modelRef, respConnection.ModelReference, "response body must carry model reference")
 	assert.Equal(t, connSchema, respConnection.ConnectionSchema, "response body must carry connection schema")
 	assert.Equal(t, credSchema, respConnection.CredentialSchema, "response body must carry credential schema")
 
@@ -460,18 +462,83 @@ func TestUpdateConnectionByIDPreservesV1beta3Fields(t *testing.T) {
 	if assert.NotNil(t, updated.Url, "returned url must match") {
 		assert.Equal(t, targetURL, *updated.Url)
 	}
+	assert.Equal(t, modelRef, updated.ModelReference, "returned model reference must match")
+	assert.Equal(t, connSchema, updated.ConnectionSchema, "returned connection schema must match")
+	assert.Equal(t, credSchema, updated.CredentialSchema, "returned credential schema must match")
 
-	// Partial PUT update providing an explicit description update preserves existing url
-	newDesc := "Updated Prometheus Instance"
-	recExplicit := putConnectionBody(h, provider, saved.ID.String(), `{"description":"Updated Prometheus Instance"}`)
-	require.Equal(t, http.StatusOK, recExplicit.Code, recExplicit.Body.String())
+	// The v1beta3 attributes are not part of this endpoint's request contract
+	// (the schemas updateConnection requestBody declares id/name/kind/type/
+	// subType/credentialSecret/metadata/styles/status/credentialId only), so a
+	// body carrying them must not change the stored values.
+	recIgnored := putConnectionBody(h, provider, saved.ID.String(),
+		`{"description":"Updated Prometheus Instance","url":"http://other:9090",`+
+			`"modelReference":{"name":"other-model"},"connectionSchema":{},`+
+			`"credentialSchema":{}}`)
+	require.Equal(t, http.StatusOK, recIgnored.Code, recIgnored.Body.String())
 
-	gotExplicit, err := provider.ConnectionPersister.GetConnection(saved.ID, "")
+	gotIgnored, err := provider.ConnectionPersister.GetConnection(saved.ID, "")
 	require.NoError(t, err)
-	if assert.NotNil(t, gotExplicit.Description, "updated description must be set") {
-		assert.Equal(t, newDesc, *gotExplicit.Description)
+	if assert.NotNil(t, gotIgnored.Description, "a body description must not become the stored description") {
+		assert.Equal(t, desc, *gotIgnored.Description)
 	}
-	if assert.NotNil(t, gotExplicit.Url, "existing url must survive when omitting url in explicit update") {
-		assert.Equal(t, targetURL, *gotExplicit.Url)
+	if assert.NotNil(t, gotIgnored.Url, "a body url must not become the stored url") {
+		assert.Equal(t, targetURL, *gotIgnored.Url)
 	}
+	assert.Equal(t, modelRef, gotIgnored.ModelReference, "a body model reference must not become the stored model reference")
+	assert.Equal(t, connSchema, gotIgnored.ConnectionSchema, "a body connection schema must not become the stored connection schema")
+	assert.Equal(t, credSchema, gotIgnored.CredentialSchema, "a body credential schema must not become the stored credential schema")
+}
+
+// TestUpdateConnectionByIDPreservesExplicitEmptySchemas: a stored explicit
+// empty schema object ({}) and a stored nil are different states; a partial
+// update must keep each as it was, and the JSON response must leave a nil map
+// off the wire rather than materializing it.
+func TestUpdateConnectionByIDPreservesExplicitEmptySchemas(t *testing.T) {
+	h, provider := newDeleteConnectionFixture(t)
+	saved, err := provider.ConnectionPersister.SaveConnection(&connections.Connection{
+		Name:             "prom",
+		Kind:             "prometheus",
+		ConnectionType:   "observability",
+		ConnectionSchema: core.Map{},
+	})
+	require.NoError(t, err)
+
+	rec := putConnectionBody(h, provider, saved.ID.String(), `{"status":"connected"}`)
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	assert.NotContains(t, rec.Body.String(), "credentialSchema", "a nil schema must stay off the response wire")
+
+	got, err := provider.ConnectionPersister.GetConnection(saved.ID, "")
+	require.NoError(t, err)
+	if assert.NotNil(t, got.ConnectionSchema, "an explicit empty schema object must survive as {}") {
+		assert.Empty(t, got.ConnectionSchema)
+	}
+	assert.Nil(t, got.CredentialSchema, "a nil schema must survive as nil")
+
+	updated, err := provider.UpdateConnectionById("", &connections.ConnectionPayload{
+		Status: connections.MAINTENANCE,
+	}, saved.ID.String())
+	require.NoError(t, err)
+	require.NotNil(t, updated)
+	if assert.NotNil(t, updated.ConnectionSchema, "an explicit empty schema object must survive a direct update as {}") {
+		assert.Empty(t, updated.ConnectionSchema)
+	}
+	assert.Nil(t, updated.CredentialSchema, "a nil schema must survive a direct update as nil")
+}
+
+// TestUpdateConnectionByIDProviderFailsFastOnMissingRow pins the provider-level
+// fail-fast: UpdateConnectionById must answer not-found for a row that does not
+// exist instead of falling through to the Save() INSERT fallback, which would
+// create a connection under the URL id. The handler's own pre-lookup returns
+// 404 before the provider is reached, so only a direct call exercises this.
+func TestUpdateConnectionByIDProviderFailsFastOnMissingRow(t *testing.T) {
+	_, provider := newDeleteConnectionFixture(t)
+
+	updated, err := provider.UpdateConnectionById("", &connections.ConnectionPayload{
+		Status: connections.CONNECTED,
+	}, uuid.Must(uuid.NewV4()).String())
+
+	require.Error(t, err)
+	assert.Equal(t, models.ErrResultNotFoundCode, meshkiterrors.GetCode(err))
+	assert.Nil(t, updated)
+	assert.Zero(t, countConnections(t, provider), "a missing row must not be created")
 }
