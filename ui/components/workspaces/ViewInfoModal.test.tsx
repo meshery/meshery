@@ -317,7 +317,7 @@ describe('ViewInfoModal_', () => {
 
   it('copies the view link inside the modal when the Clipboard API is unavailable', async () => {
     const user = userEvent.setup();
-    const originalClipboard = Object.getOwnPropertyDescriptor(navigator, 'clipboard');
+    const originalClipboard = Object.getOwnPropertyDescriptor(navigator, 'clipboard')!;
     const originalExecCommand = document.execCommand;
     Object.defineProperty(navigator, 'clipboard', { configurable: true, value: undefined });
     let copiedText: string | undefined;
@@ -340,28 +340,18 @@ describe('ViewInfoModal_', () => {
       });
     } finally {
       document.execCommand = originalExecCommand;
-      if (originalClipboard) {
-        Object.defineProperty(navigator, 'clipboard', originalClipboard);
-      } else {
-        Reflect.deleteProperty(navigator, 'clipboard');
-      }
+      Object.defineProperty(navigator, 'clipboard', originalClipboard);
     }
   });
 
   it('copies the link to the clipboard when copy is clicked', async () => {
     const user = userEvent.setup();
-    const writeText = vi.fn();
-    Object.defineProperty(navigator, 'clipboard', {
-      value: { writeText },
-      writable: true,
-      configurable: true,
-    });
 
     render(<ViewInfoModal_ {...baseProps} />);
 
     await user.click(screen.getByTestId('copy-button'));
 
-    expect(writeText).toHaveBeenCalledWith(expectedViewLink);
+    await expect(navigator.clipboard.readText()).resolves.toBe(expectedViewLink);
     expect(notify).toHaveBeenCalledWith({
       message: 'Link copied to clipboard',
       event_type: 'info',
