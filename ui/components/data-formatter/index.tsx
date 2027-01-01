@@ -10,6 +10,7 @@ import {
 } from '@sistent/sistent';
 import _ from 'lodash';
 import { useContext } from 'react';
+import { copyTextToClipboard } from '../../utils/clipboard';
 import { isEmptyAtAllDepths } from '../../utils/objects';
 import CopyIcon from '../../assets/icons/CopyIcon';
 const FormatterContext = React.createContext({
@@ -99,6 +100,7 @@ export const FormattedDate = ({ date }) => {
 
 export const FormatId = ({ id }) => {
   const [copied, setCopied] = React.useState(false);
+  const [isTooltipOpen, setIsTooltipOpen] = React.useState(false);
   const theme = useTheme();
   // truncates the id to 15 characters and adds an ellipsis and adds a clipboard copy button
   const timerRef = React.useRef(null);
@@ -127,16 +129,9 @@ export const FormatId = ({ id }) => {
     }
     setCopied(false);
     const operation = ++operationRef.current;
-    const writeText = typeof navigator !== 'undefined' ? navigator.clipboard?.writeText : undefined;
     const displayId = id == null ? '' : String(id);
-    if (!displayId || typeof writeText !== 'function') return;
-    let writePromise: Promise<void>;
-    try {
-      writePromise = Promise.resolve(writeText.call(navigator.clipboard, displayId));
-    } catch {
-      writePromise = Promise.reject();
-    }
-    writePromise
+    if (!displayId) return;
+    copyTextToClipboard(displayId, e.currentTarget.parentElement)
       .then(() => {
         if (unmountedRef.current || operationRef.current !== operation) return;
         if (timerRef.current) clearTimeout(timerRef.current);
@@ -171,7 +166,14 @@ export const FormatId = ({ id }) => {
           {truncatedId}
         </Typography>
       </CustomTooltip>
-      <CustomTooltip title={copied ? 'Copied!' : 'Copy'} placement="top">
+      <CustomTooltip
+        title={copied ? 'Copied!' : 'Copy'}
+        placement="top"
+        // The HTTP copy fallback blurs the button, which would close the tooltip.
+        open={copied || isTooltipOpen}
+        onOpen={() => setIsTooltipOpen(true)}
+        onClose={() => setIsTooltipOpen(false)}
+      >
         <IconButton onClick={copyToClipboard} style={{ padding: '0.25rem' }}>
           <CopyIcon width="16px" height="16px" />
         </IconButton>
