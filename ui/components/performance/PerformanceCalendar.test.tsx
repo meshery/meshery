@@ -1,13 +1,11 @@
-import { act, render } from '@testing-library/react';
-import { Calendar } from 'react-big-calendar';
+import { act, fireEvent, render, screen } from '@testing-library/react';
+import { Calendar, type CalendarProps, type View } from 'react-big-calendar';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import PerformanceCalendar from './PerformanceCalendar';
 
 const { calendar, query } = vi.hoisted(() => ({
-  calendar: vi.fn(
-    (_props: { events: unknown[]; onRangeChange?: (range: unknown) => void }) => null,
-  ),
+  calendar: vi.fn((_props: CalendarProps): React.ReactNode => null),
   query: vi.fn(),
 }));
 vi.mock('./style', () => ({ CalendarComponent: calendar }));
@@ -21,6 +19,7 @@ vi.mock('@sistent/sistent', () => ({ Paper: 'div', Typography: 'span' }));
 
 afterEach(() => {
   vi.clearAllMocks();
+  calendar.mockReset();
   vi.unstubAllEnvs();
   vi.useRealTimers();
 });
@@ -76,19 +75,19 @@ function savedRun(name: string, testStartTime: string, durationMs: number) {
   return { name, testStartTime, runnerResults: { ActualDuration: durationMs * 1e6 } };
 }
 
-function renderTimeGrid(view: string, results: ReturnType<typeof savedRun>[]) {
+function renderTimeGrid(view: View, results: ReturnType<typeof savedRun>[]) {
   query.mockReturnValue({ data: { results } });
   render(<PerformanceCalendar style={{}} />);
   const props = calendar.mock.lastCall![0];
   const markup = renderToStaticMarkup(
-    <Calendar {...props} defaultView={view} defaultDate={new Date(results[0]!.testStartTime)} />,
+    <Calendar {...props} view={view} date={new Date(results[0]!.testStartTime)} />,
   );
   const doc = new DOMParser().parseFromString(markup, 'text/html');
   return (name: string) =>
     doc.querySelector<HTMLElement>(`[title$=": ${name}"], [title="${name}"]`)!;
 }
 
-describe.each(['day', 'week'])('%s view', (view) => {
+describe.each<View>(['day', 'week'])('%s view', (view) => {
   it.each([
     {
       zone: 'America/New_York',
@@ -240,6 +239,27 @@ describe('requested date range', () => {
     render(<PerformanceCalendar style={{}} />);
 
     const { from, to } = query.mock.calls[0]![0];
+    expect({ from, to }).toEqual({ from: '2026-11-09', to: '2026-11-11' });
+  });
+
+  it.each([
+    ['Month', '10'],
+    ['Week', '10 Tue'],
+  ])('asks for the day opened from its header in the %s view', (viewButton, dayHeader) => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date(2026, 10, 12, 12));
+    query.mockReturnValue({ data: { results: [] } });
+    calendar.mockImplementation((props) => <Calendar {...props} />);
+    render(<PerformanceCalendar style={{}} />);
+
+    fireEvent.click(screen.getByText(viewButton));
+    fireEvent.click(screen.getByText(dayHeader));
+
+    expect(screen.getByText('Tuesday Nov 10')).toBeTruthy();
+    const { view, date } = calendar.mock.lastCall![0];
+    expect(view).toBe('day');
+    expect(date).toEqual(new Date(2026, 10, 10));
+    const { from, to } = query.mock.lastCall![0];
     expect({ from, to }).toEqual({ from: '2026-11-09', to: '2026-11-11' });
   });
 });

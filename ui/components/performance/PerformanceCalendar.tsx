@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { momentLocalizer } from 'react-big-calendar';
+import { momentLocalizer, type View } from 'react-big-calendar';
 import overlap from 'react-big-calendar/lib/utils/layout-algorithms/overlap';
 import moment from 'moment';
 import 'react-big-calendar/lib/css/react-big-calendar.css';
@@ -164,6 +164,8 @@ function generateDateRange(from, to) {
  * @returns
  */
 function PerformanceCalendar({ style }) {
+  const [view, setView] = useState<View>('day');
+  const [date, setDate] = useState(() => new Date());
   const [time, setTime] = useState(() => generateDateRange(new Date(), new Date()));
   const [results, setResults] = useState([]);
   const [selectedEvent, setSelectedEvent] = useState();
@@ -214,6 +216,12 @@ function PerformanceCalendar({ style }) {
     setSelectedEvent(results[result.resource]);
   }
 
+  function handleDrillDown(day: Date) {
+    setView('day');
+    setDate(day);
+    setTime(generateDateRange(day, day));
+  }
+
   function ResultChart({ result }) {
     if (!result) return <div />;
 
@@ -245,11 +253,14 @@ function PerformanceCalendar({ style }) {
       <CalendarComponent
         events={generateCalendarEventsFromResults(results)}
         views={['month', 'week', 'day']}
-        defaultView="day"
+        view={view}
+        onView={setView}
         dayLayoutAlgorithm={layoutPerformanceRuns}
         step={stepMinutes}
         showMultiDayTimes
-        defaultDate={new Date()}
+        date={date}
+        onNavigate={(next) => setDate(next)}
+        onDrillDown={handleDrillDown}
         localizer={localizer}
         style={{ height: '100%' }}
         onRangeChange={(range) => setTime(generateDateRange(...visibleRange(range)))}
