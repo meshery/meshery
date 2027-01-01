@@ -1445,13 +1445,23 @@ func ErrInvalidPagingParam(param, value string) error {
 // ErrInvalidBoolQueryParam is returned when a boolean query parameter is present
 // but its value is not a valid boolean.
 func ErrInvalidBoolQueryParam(param, value string) error {
+	problem := "The value is not a recognized boolean literal"
+	remediation := "Use one of: 1, t, T, TRUE, true, True, 0, f, F, FALSE, false, False, or omit the parameter"
+	switch value {
+	case "conflicting repeated values":
+		problem = "Repeated values for this parameter conflict"
+		remediation = "Send one value or repeat the same boolean value consistently"
+	case "malformed encoding":
+		problem = "The query parameter has malformed encoding"
+		remediation = "Correct the query encoding and send one valid boolean value"
+	}
 	return errors.New(
 		ErrInvalidBoolQueryParamCode,
 		errors.Alert,
 		[]string{"Invalid boolean query parameter"},
 		[]string{fmt.Sprintf("query parameter %q must be a boolean, got %q", param, value)},
-		[]string{"The value is not a recognized boolean literal"},
-		[]string{"Use one of: 1, t, T, TRUE, true, True, 0, f, F, FALSE, false, False, or omit the parameter"},
+		[]string{problem},
+		[]string{remediation},
 	)
 }
 
