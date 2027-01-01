@@ -9,13 +9,10 @@
 name: Auto-Merge Meeting Minutes
 
 on:
-  # Trigger on PR events targeting master branch
+  # Run on all PR revisions and base changes so out-of-scope updates still run
+  # cleanup; validation gates approval and auto-merge enablement.
   pull_request_target:
-    types: [opened, synchronize, reopened]
-    branches:
-      - master
-    paths:
-      - 'docs/meetings/**'
+    types: [opened, synchronize, reopened, edited]
 
 # Serialize runs per PR so an older run's fail-closed cleanup cannot race with
 # a newer run that validated the current head and enabled auto-merge.
@@ -64,6 +61,8 @@ jobs:
         with:
           # Use the PAT to checkout so we can merge
           token: ${{ secrets.COMMUNITY_MANAGER_TOKEN }}
+          # Always use the default branch's validation script, even for non-master PR bases.
+          ref: ${{ github.event.repository.default_branch }}
           # Only the validation script is needed. A full fetch takes up to an hour.
           fetch-depth: 1
           sparse-checkout: .github/scripts
@@ -418,7 +417,11 @@ jobs:
               const currentHeadSha = `${pullRequest.headRefOid || ''}`.toLowerCase();
               const requestBody = pullRequest.autoMergeRequest.commitBody || '';
               const requestHeadMatch = /(?:^|\n)Validated-Head: ([0-9a-f]{40})(?:\r?\n|$)/i.exec(requestBody);
-              const requestHeadSha = requestHeadMatch ? requestHeadMatch[1].toLowerCase() : '';
+              if (!requestHeadMatch) {
+                core.info(`Leaving PR #${prNumber} auto-merge untouched: request was not created by this automation.`);
+                return;
+              }
+              const requestHeadSha = requestHeadMatch[1].toLowerCase();
               const isStaleRun = eventHeadSha && currentHeadSha !== eventHeadSha;
               if (isStaleRun && requestHeadSha !== eventHeadSha) {
                 core.info(`Skipping cleanup for stale run on PR #${prNumber}: auto-merge request is not owned by validated commit ${safeLog(eventHeadSha)}.`);
