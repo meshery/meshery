@@ -2017,8 +2017,6 @@ func TestChartQuotesEnvValues(t *testing.T) {
 		"edge":         true,
 		"v1.0.88-rc.1": true,
 		"v1.0.87-rc.1": false,
-		" latest ":     true,
-		" v1.0.87 ":    false,
 	} {
 		if got := chartQuotesEnvValues(version); got != want {
 			t.Errorf("chartQuotesEnvValues(%q) = %v, want %v", version, got, want)

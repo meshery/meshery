@@ -1695,7 +1695,6 @@ var firstChartQuotingEnv = semver.MustParse("v1.0.88-0")
 // A version that is not semver is treated the same way: Helm chart versions are
 // semver, so such a version cannot select an older chart.
 func chartQuotesEnvValues(version string) bool {
-	version = strings.TrimSpace(version)
 	if version == "" || version == "latest" {
 		return true
 	}
