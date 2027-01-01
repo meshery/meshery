@@ -2793,7 +2793,7 @@ func (l *RemoteProvider) DeleteEvent(token string, eventID core.Uuid) error {
 		return ErrPost(err, "event status", http.StatusInternalServerError)
 	}
 	resp, err := l.DoRequest(cReq, token)
-	if resp != nil {
+	if resp != nil && resp.Body != nil {
 		defer func() {
 			_ = resp.Body.Close()
 		}()
@@ -7047,7 +7047,7 @@ func (l *RemoteProvider) DeleteEnvironment(req *http.Request, environmentID stri
 	}
 
 	resp, err := l.DoRequest(cReq, token)
-	if resp != nil {
+	if resp != nil && resp.Body != nil {
 		defer func() {
 			_ = resp.Body.Close()
 		}()
@@ -7087,14 +7087,25 @@ func (l *RemoteProvider) UpdateEnvironment(req *http.Request, env *environment.E
 	}
 	bf := bytes.NewBuffer(_env)
 
-	remoteProviderURL, _ := url.Parse(l.RemoteProviderURL + ep + "/" + environmentID)
-	cReq, _ := http.NewRequest(http.MethodPut, remoteProviderURL.String(), bf)
+	remoteProviderURL, err := url.Parse(l.RemoteProviderURL + ep + "/" + environmentID)
+	if err != nil {
+		return nil, ErrFetch(err, "Environment", http.StatusInternalServerError)
+	}
+	cReq, err := http.NewRequestWithContext(req.Context(), http.MethodPut, remoteProviderURL.String(), bf)
+	if err != nil {
+		return nil, ErrFetch(err, "Environment", http.StatusInternalServerError)
+	}
 	token, err := l.GetToken(req)
 	if err != nil {
 		return nil, err
 	}
 
 	resp, err := l.DoRequest(cReq, token)
+	if resp != nil && resp.Body != nil {
+		defer func() {
+			_ = resp.Body.Close()
+		}()
+	}
 	if err != nil {
 		if resp == nil {
 			return nil, ErrUnreachableRemoteProvider(err)
@@ -7102,9 +7113,9 @@ func (l *RemoteProvider) UpdateEnvironment(req *http.Request, env *environment.E
 		return nil, withRemoteResponseMetadata(ErrFetch(err, "Environment", resp.StatusCode), resp)
 	}
 
-	defer func() {
-		_ = resp.Body.Close()
-	}()
+	if resp == nil || resp.Body == nil {
+		return nil, ErrDataRead(fmt.Errorf("empty response"), "Update Environment")
+	}
 
 	bdr, err := io.ReadAll(resp.Body)
 	if err != nil {
