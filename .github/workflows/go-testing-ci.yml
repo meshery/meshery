@@ -167,6 +167,7 @@ jobs:
       - name: Test Go-to-Allure converter
         run: node --test server/gotest-to-allure.test.js
       - name: Run coverage
+        id: coverage
         run: |
           go test -json --short -count=1 ./server/... -race -coverprofile=server-coverage.txt -covermode=atomic | tee server-test-output.json
           exit "${PIPESTATUS[0]}"
@@ -179,7 +180,7 @@ jobs:
       # cache churn.
       # Pull requests can read master's caches.
       - name: Save Go build cache
-        if: ${{ !cancelled() && github.ref == 'refs/heads/master' && steps.restore-go-cache.outputs.cache-hit != 'true' }}
+        if: ${{ !cancelled() && github.ref == 'refs/heads/master' && steps.restore-go-cache.outputs.cache-hit != 'true' && (steps.coverage.outcome == 'success' || steps.coverage.outcome == 'failure') }}
         uses: actions/cache/save@v4
         with:
           path: ${{ steps.go-cache.outputs.dir }}
@@ -284,6 +285,7 @@ jobs:
         with:
           node-version: 22
       - name: Run mesheryctl coverage
+        id: coverage
         # GitHub's default Bash shell omits pipefail. Both coverage steps
         # return the go test status because tee can succeed even when tests fail.
         run: |
@@ -293,7 +295,7 @@ jobs:
       # cache churn.
       # Pull requests can read master's caches.
       - name: Save Go build cache
-        if: ${{ !cancelled() && github.ref == 'refs/heads/master' && steps.restore-go-cache.outputs.cache-hit != 'true' }}
+        if: ${{ !cancelled() && github.ref == 'refs/heads/master' && steps.restore-go-cache.outputs.cache-hit != 'true' && (steps.coverage.outcome == 'success' || steps.coverage.outcome == 'failure') }}
         uses: actions/cache/save@v4
         with:
           path: ${{ steps.go-cache.outputs.dir }}
