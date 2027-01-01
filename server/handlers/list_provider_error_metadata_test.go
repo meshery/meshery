@@ -5,7 +5,6 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
-	"strings"
 	"testing"
 
 	"github.com/meshery/meshery/server/models"
@@ -40,9 +39,9 @@ func TestListHandlers_PreserveProviderErrorMetadata(t *testing.T) {
 		wantErrMsg  string
 		fn          func(http.ResponseWriter, *http.Request, *models.Preference, *models.User, models.Provider)
 	}{
-		{"GetEnvironments", "/api/environments?orgId=org-1", ErrGetEnvironmentsCode, "Unable to fetch environments", h.GetEnvironments},
-		{"GetOrganizations", "/api/identity/orgs", ErrGetOrganizationsCode, "Unable to fetch organizations", h.GetOrganizations},
-		{"GetWorkspacesHandler", "/api/workspaces?orgId=org-1", ErrGetWorkspacesCode, "Unable to fetch workspaces", h.GetWorkspacesHandler},
+		{"GetEnvironments", "/api/environments?orgId=org-1", "meshery-server-1446", "Unable to fetch environments", h.GetEnvironments},
+		{"GetOrganizations", "/api/identity/orgs", "meshery-server-1458", "Unable to fetch organizations", h.GetOrganizations},
+		{"GetWorkspacesHandler", "/api/workspaces?orgId=org-1", "meshery-server-1452", "Unable to fetch workspaces", h.GetWorkspacesHandler},
 	}
 
 	cases := []struct {
@@ -100,8 +99,8 @@ func TestListHandlers_PreserveProviderErrorMetadata(t *testing.T) {
 				if body.Code != ep.wantErrCode {
 					t.Errorf("body.code = %q, want %q (body: %s)", body.Code, ep.wantErrCode, rec.Body.String())
 				}
-				if !strings.Contains(body.Error, ep.wantErrMsg) {
-					t.Errorf("body.error = %q, want substring %q", body.Error, ep.wantErrMsg)
+				if body.Error != ep.wantErrMsg {
+					t.Errorf("body.error = %q, want %q", body.Error, ep.wantErrMsg)
 				}
 			})
 		}
