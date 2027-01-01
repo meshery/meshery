@@ -97,7 +97,12 @@ func TestVersionCheckRequestCanceledWithCommandContext(t *testing.T) {
 
 			assert.ErrorContains(t, err, tt.wantErr)
 			assert.NotContains(t, logs.String(), "try starting Meshery")
-			assert.True(t, <-requestCanceled, "the version request outlived the command context")
+			select {
+			case canceled := <-requestCanceled:
+				assert.True(t, canceled, "the version request outlived the command context")
+			case <-time.After(5 * time.Second):
+				t.Fatal("the version request never reached the server")
+			}
 		})
 	}
 }
@@ -121,4 +126,30 @@ func TestVersionCheckRejectsOversizedResponse(t *testing.T) {
 
 	assert.Equal(t, utils.ErrInvalidAPIResponseCode, errors.GetCode(err))
 	assert.ErrorContains(t, err, "exceeds the maximum allowed size")
+}
+
+func TestVersionCheckAcceptsResponseAtSizeLimit(t *testing.T) {
+	logs := utils.SetupMeshkitLoggerTesting(t, false)
+	stubReleases(t)
+	version := `{"build":"v9.9.9"}`
+	body := strings.Repeat(" ", maxVersionResponseBytes-len(version)) + version
+	require.Len(t, body, maxVersionResponseBytes)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = fmt.Fprint(w, body)
+	}))
+	t.Cleanup(srv.Close)
+	oldFailure := failure
+	t.Cleanup(func() { failure = oldFailure })
+	hc := &HealthChecker{
+		Options: &HealthCheckOptions{PrintLogs: true},
+		mctlCfg: &config.MesheryCtlConfig{
+			Contexts:       map[string]config.Context{"test": {Endpoint: srv.URL}},
+			CurrentContext: "test",
+		},
+	}
+
+	err := hc.runMesheryVersionHealthChecks()
+
+	assert.NoError(t, err)
+	assert.Contains(t, logs.String(), "Meshery Server is up-to-date (stable-v9.9.9)")
 }
