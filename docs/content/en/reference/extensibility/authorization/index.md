@@ -203,43 +203,43 @@ You can also check cookies under DevTools (**Application → Storage → Cookies
 
 Use this checklist when a gated button does not appear, permissions look stale after a role change, or a newly added key does not work end-to-end.
 
-##### 1. Confirm the provider returned the key
+### 1. Confirm the provider returned the key
 In DevTools **Network**, check the response for:
 `GET /api/identity/orgs/{orgId}/users/keys`
 Verify your UUID is in the `keys` array. The API's `function` is what CASL stores as the rule subject (lower-cased), so it must match the `function` on the `Keys` entry you are gating with.
 
-##### 2. Clear stale browser cache
+### 2. Clear stale browser cache
 Meshery reuses `sessionStorage.keys` until the org changes or keys are refetched:
 {{< code code=`sessionStorage.removeItem('keys');
 location.reload();` >}}
 
-##### 3. Verify the generated key
+### 3. Verify the generated key
 In [`Keys`](https://github.com/meshery/schemas/blob/master/typescript/permissions.ts), published by `@meshery/schemas`:
 *   `id` = the key UUID, matched against the CASL rule's action
 *   `function` = the human-readable operation name, matched against the CASL rule's subject (capitalization differences are normalized by `_.lowerCase`)
 
 If the key is missing from `Keys` altogether, it has not made it through the spreadsheet → schemas generation described above; re-run Phase 1 rather than declaring it locally.
 
-##### 4. Confirm CASL loaded the rules
+### 4. Confirm CASL loaded the rules
 *   **Redux DevTools**: check `state.ui.keys` for the expected UUID.
 *   **Session Storage**: confirm `sessionStorage.keys` is populated.
 *   **Loader**: [`LoadSessionGuard`](https://github.com/meshery/meshery/blob/master/ui/rtk-query/ability.tsx) must finish loading before `CAN(...)` returns meaningful results.
 
-##### 5. Local Provider: confirm database seeding
+### 5. Local Provider: confirm database seeding
 The key must be in [`server/permissions/keys.csv`](https://github.com/meshery/meshery/blob/master/server/permissions/keys.csv) with **`Local Provider = TRUE`**. Restart Meshery Server (or reset the local DB) after the CSV updates.
 
 If *no* key gates correctly rather than just this one, check the server log for [`meshery-server-1486`]({{< ref "reference/error-codes.md" >}}): the CSV's `Local Provider` header itself is missing, so `SeedKeys` seeded nothing at all.
 
-##### 6. Remote Provider: confirm role assignment
+### 6. Remote Provider: confirm role assignment
 Keys come from roles assigned in the Remote Provider admin UI. An empty API response usually means a role/keychain issue—not a missing entry in the generated `Keys` alone.
 
-##### 7. Verify browser cookies and session validity
+### 7. Verify browser cookies and session validity
 Verify that the `token` cookie is set and not expired:
 *   Open DevTools **Application** -> **Storage** -> **Cookies** and select the Meshery site URL.
 *   Confirm that the `token` cookie is present. If it is missing or has expired, you will be redirected to the login page or receive a `401 Unauthorized` response when fetching keys.
 *   Check that the `meshery-provider` cookie matches the intended provider (e.g., `Local` or `Meshery`).
 
-##### Common symptoms
+### Common symptoms
 
 | Symptom | Likely cause |
 |---------|----------------|
