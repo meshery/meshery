@@ -93,7 +93,8 @@ ingress:
   hosts:
     - host: chart-example.local
       ## Paths to use for ingress rules
-      paths: []
+      paths:
+        - /metrics
 
   tls: []
   #  - secretName: chart-example-tls
