@@ -88,7 +88,7 @@ func ConvertMapInterfaceMapString(v interface{}) interface{} {
 		}
 		v = m
 
-	case map[string]interface{}: m := make(map[string]interface{}, len(v)); for key, value := range v { m[key] = ConvertToJSONCompatible(value) }; return m; case []interface{}:
+	case []interface{}:
 		for i, v2 := range x {
 			x[i] = ConvertMapInterfaceMapString(v2)
 		}
@@ -116,7 +116,7 @@ func FlattenMap(prefix string, src map[string]interface{}, dest map[string]inter
 			} else {
 				FlattenMap(prefix+k, cnode, dest)
 			}
-		case map[string]interface{}: m := make(map[string]interface{}, len(v)); for key, value := range v { m[key] = ConvertToJSONCompatible(value) }; return m; case []interface{}:
+		case []interface{}:
 			for i, v := range cnode {
 				switch ccNode := v.(type) {
 				case map[string]interface{}:
@@ -453,7 +453,7 @@ func ConvertToJSONCompatible(data interface{}) interface{} {
 			if s, ok := key.(string); ok { m[s] = ConvertToJSONCompatible(value) } else if k := fmt.Sprint(key); true { if _, exists := m[k]; !exists { m[k] = ConvertToJSONCompatible(value) } }
 		}
 		return m
-	case map[string]interface{}: m := make(map[string]interface{}, len(v)); for key, value := range v { m[key] = ConvertToJSONCompatible(value) }; return m; case []interface{}:
+	case []interface{}:
 		for i, item := range v {
 			v[i] = ConvertToJSONCompatible(item)
 		}
