@@ -25,7 +25,7 @@ export interface DesignExtraction {
 export interface ExpectedResource {
   kind: string;
   name: string;
-  /** Omitted for cluster-scoped resources, which then match in any namespace. */
+  /** Omitted for cluster-scoped resources; namespaced resources without one use the default. */
   namespace?: string;
 }
 
@@ -175,9 +175,9 @@ const getPhase = (live: LiveResource): string | undefined => {
 const matches = (expected: ExpectedResource, live: LiveResource) => {
   if (normalize(live.kind) !== normalize(expected.kind)) return false;
   if (live.metadata?.name !== expected.name) return false;
-  return (
-    !expected.namespace || normalize(live.metadata?.namespace) === normalize(expected.namespace)
-  );
+  const liveNamespace = live.metadata?.namespace;
+  if (expected.namespace) return normalize(liveNamespace) === normalize(expected.namespace);
+  return liveNamespace ? normalize(liveNamespace) === 'default' : true;
 };
 
 /**
@@ -234,15 +234,11 @@ export function validateEnvironment(input: {
   const checks = checkResources(expected, live);
   const problems = checks.filter((c) => c.state !== 'available');
 
-  // A step is affected when any resource it requires is a problem. A requirement without a
-  // namespace matches the problem resource in any namespace.
+  // A step is affected when any resource it requires is a problem.
   const affectedSteps = steps.filter((step) =>
     step.requires.some((req) =>
       problems.some(
-        (p) =>
-          normalize(p.resource.kind) === normalize(req.kind) &&
-          p.resource.name === req.name &&
-          (!req.namespace || normalize(p.resource.namespace) === normalize(req.namespace)),
+        (p) => matches(req, { kind: p.resource.kind, metadata: p.resource }),
       ),
     ),
   );
@@ -295,7 +291,7 @@ export function evaluateRecovery(input: {
   const { before, after } = input;
 
   if (after.status === 'environment-unavailable') return 'environment-unavailable';
-  if (after.status === 'ready') return 'recovered';
+  if (after.status === 'ready') return after.complete ? 'recovered' : 'partially-recovered';
   // An unavailable `before` report carries no problems by construction, so there is no
   // count to compare against. If the cluster is back and some expected resources exist,
   // that is progress. If it is back but nothing expected exists ('empty'), nothing was

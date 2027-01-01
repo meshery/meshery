@@ -120,13 +120,21 @@ describe('checkResources', () => {
   });
 
   it('matches kind case-insensitively and cluster-scoped resources in any namespace', () => {
-    expect(checkResources([ns], [live('namespace', 'demo', 'whatever')])[0].state).toBe(
-      'available',
-    );
+    expect(checkResources([ns], [live('namespace', 'demo')])[0].state).toBe('available');
   });
 
   it('does not match the same name in another namespace', () => {
     expect(checkResources([deploy], [live('Deployment', 'web', 'other')])[0].state).toBe('missing');
+  });
+
+  it('treats an omitted namespace as default for namespaced resources', () => {
+    const defaultDeployment = { kind: 'Deployment', name: 'web' };
+    expect(checkResources([defaultDeployment], [live('Deployment', 'web', 'other')])[0].state).toBe(
+      'missing',
+    );
+    expect(
+      checkResources([defaultDeployment], [live('Deployment', 'web', 'default')])[0].state,
+    ).toBe('available');
   });
 
   it('treats a resource as available when any duplicate is healthy', () => {
@@ -365,5 +373,15 @@ describe('evaluateRecovery', () => {
     expect(evaluateRecovery({ before, after: report([], 'unreachable') })).toBe(
       'environment-unavailable',
     );
+  });
+
+  it('does not report recovery when ready validation is incomplete', () => {
+    const after = validateEnvironment({
+      reachability: 'reachable',
+      expected,
+      live: [live('Namespace', 'demo'), live('Deployment', 'web', 'demo'), live('Service', 'web', 'demo')],
+      skipped: [{ kind: 'Pod' }],
+    });
+    expect(evaluateRecovery({ before, after })).toBe('partially-recovered');
   });
 });
