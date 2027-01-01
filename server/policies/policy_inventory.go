@@ -53,8 +53,9 @@ func isHierarchicalParentInventory(rel *relationship.RelationshipDefinition) boo
 // identifyInventoryAdditionsForRel handles one relationship: split the
 // from/to selectors into mutated/mutator pools, find existing components
 // matching the mutated selectors, and for each (mutated component, mutator
-// selector) pair emit a new component unless one already exists with matching
-// mutatorRef values or an equivalent candidate is already in emitted.
+// selector) pair that selectorsForNamedParent keeps, emit a new component
+// unless one already exists with matching mutatorRef values or an equivalent
+// candidate is already in emitted.
 func identifyInventoryAdditionsForRel(
 	rel *relationship.RelationshipDefinition,
 	design *pattern.PatternFile,
