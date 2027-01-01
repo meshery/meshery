@@ -284,6 +284,31 @@ func TestExplainUnmatchedBinding(t *testing.T) {
 	}
 }
 
+func TestExplainUnmatchedBindingFallsBackToModelName(t *testing.T) {
+	setup := func(t *testing.T, bindingModel string) []string {
+		t.Helper()
+		role, binding, account, relDef := explainBindingFixture()
+		selectorModel := modelv1beta1.ModelReference{Name: "kubernetes"}
+		allow := &(*relDef.Selectors)[0].Allow
+		allow.From[0].Model = &selectorModel
+		allow.To[0].Model = &selectorModel
+		binding.ModelReference = modelv1beta1.ModelReference{Name: ""}
+		binding.Model = &modelv1beta1.ModelDefinition{Name: bindingModel}
+		return explainEvaluated(t, []*component.ComponentDefinition{role, binding, account}, relDef)
+	}
+
+	t.Run("feasible binding uses model name fallback", func(t *testing.T) {
+		assert.Empty(t, setup(t, "kubernetes"))
+	})
+
+	t.Run("diagnostic reports model name fallback", func(t *testing.T) {
+		assert.Equal(t, []string{
+			"not matched edge/binding/permission from Role/reader to ServiceAccount/bot: " +
+				`RoleBinding/read-pods is from model "openshift", which neither selector expects`,
+		}, setup(t, "openshift"))
+	})
+}
+
 // A binding reports the components that come close to a side that nothing in the
 // design fits.
 func TestExplainUnmatchedBindingNearMisses(t *testing.T) {
