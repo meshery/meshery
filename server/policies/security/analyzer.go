@@ -46,12 +46,13 @@ type Report struct {
 
 // Analyze evaluates d for pre-deploy security risks (SEC-RBAC-001, SEC-NET-001,
 // SEC-SECRET-001) in deterministic order. Annotation-only components and
-// relationships are ignored.
+// relationships are skipped, and so are components with status ignored, because
+// deploy leaves them out.
 func Analyze(d design.PatternFile) Report {
 	var comps []*component.ComponentDefinition
 	byID := make(map[string]*component.ComponentDefinition, len(d.Components))
 	for _, c := range d.Components {
-		if c == nil || c.Metadata.IsAnnotation {
+		if c == nil || c.Metadata.IsAnnotation || (c.Status != nil && *c.Status == component.Ignored) {
 			continue
 		}
 		comps = append(comps, c)

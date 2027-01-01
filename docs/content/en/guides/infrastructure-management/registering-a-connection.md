@@ -73,6 +73,8 @@ The Kubernetes flow has four steps: **Choose Connection**, **Import Kubeconfig**
    - **Partial.** Some contexts were imported and some were errored, ignored, or failed to connect. The heading is "Kubernetes import completed with issues", and each of those contexts is listed with the reason when one was provided.
    - **Failure.** Nothing was imported. The heading is "Kubernetes import failed", and errored, ignored, or failed-to-connect contexts are listed with their reasons when one was provided.
 
+On `POST /api/integrations/connections/register`, if a Kubernetes context is already linked to a different Connection, Meshery rejects that registration with HTTP `409 Conflict` instead of replacing the existing link or initializing a second state machine. The existing Connection remains intact; re-registering the same Connection is safe and idempotent. Kubeconfig import through the wizard (`addKubernetesConfig` / `SaveK8sContext`) does not perform this ownership conflict check.
+
 Each imported cluster is created as a Kubernetes Connection that [MeshSync]({{< ref "concepts/architecture/meshsync.md" >}}) keeps in sync. From there, Meshery can deploy and operate workloads, visualize the cluster, and more. See [Managing Connections]({{< ref "guides/infrastructure-management/lifecycle-management/index.md" >}}). If the cluster already runs workloads you did not deploy through Meshery, see [Bringing Existing Infrastructure Under Meshery Management]({{< ref "guides/infrastructure-management/managing-existing-infrastructure.md" >}}) for what to evaluate before importing and how discovery treats pre-existing resources.
 
 {{% alert color="dark" title="Who can access an imported cluster?" %}}

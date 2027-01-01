@@ -1,6 +1,11 @@
 import { useCallback, useEffect, useRef } from 'react';
 
-type DesignCopy = { id?: string | undefined; updatedAt?: string | undefined };
+export type DesignCopy = {
+  id?: string | undefined;
+  updatedAt?: string | undefined;
+  /** Settles when the last save made from this copy has answered. */
+  pending?: Promise<unknown> | undefined;
+};
 
 /**
  * Keeps the `updatedAt` of the design copy an editor works on, and hands it to
@@ -32,6 +37,14 @@ export function useGuardedDesignSave(design?: DesignCopy | null, hasUnsavedEdit 
     current.current = { id: loaded?.id, updatedAt: loaded?.updatedAt };
   }, []);
 
+  /** The copy saves are made from, for `resume` when the editor is shown again. */
+  const copy = useCallback(() => current.current, []);
+  /** Goes back to a held copy. The next save waits for one still running on it. */
+  const resume = useCallback((held: DesignCopy) => {
+    current.current = held;
+    if (held.pending) lastSave.current = held.pending;
+  }, []);
+
   const guardedSave = useCallback(
     <T>(save: (expectedUpdatedAt?: string) => Promise<T> | T): Promise<T> => {
       const copy = current.current;
@@ -52,12 +65,14 @@ export function useGuardedDesignSave(design?: DesignCopy | null, hasUnsavedEdit 
         .catch(() => undefined)
         .then(() => {
           if (lastSave.current === settled) lastSave.current = null;
+          if (copy.pending === settled) copy.pending = undefined;
         });
       lastSave.current = settled;
+      copy.pending = settled;
       return result;
     },
     [],
   );
 
-  return { guardedSave, startFrom };
+  return { guardedSave, startFrom, copy, resume };
 }

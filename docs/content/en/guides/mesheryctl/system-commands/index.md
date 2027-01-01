@@ -17,6 +17,8 @@ This page shows the commands you use most. For every flag, see the [`mesheryctl 
 
 `mesheryctl system start` deploys Meshery to the platform in your current context and opens Meshery UI in your default browser.
 
+On Docker, the command reports that Meshery is running only after Meshery Server answers at the endpoint in your context. If the Meshery container stops during startup, the command prints the Meshery logs and fails with the container's exit code in the error message. If the server is only slow to start, the command prints a warning and exits with code 0. Run `mesheryctl system status` to check on it later.
+
 <a href="images/start.png"><img class="content-image" alt="mesheryctl system start" src="images/start.png" /></a>
 
 | Flag | What it does |
