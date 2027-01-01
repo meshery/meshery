@@ -39,6 +39,9 @@ func readDesignFile(path string) ([]byte, error) {
 		}
 		return nil, utils.ErrFileRead(err)
 	}
+	if err := ensureDesignContent(content); err != nil {
+		return nil, err
+	}
 
 	return content, nil
 }
