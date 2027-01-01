@@ -1,4 +1,4 @@
-import { safeJsonParse } from '../../../../utils/json-utils';
+import { parseAttribute } from './parse-attribute';
 
 type JobCondition = { type?: string; status?: string };
 
@@ -14,7 +14,7 @@ const REPORTED_CONDITIONS = [
 
 /** Returns the Job's status, or '' when its status is missing or invalid. */
 export function getJobStatus(statusAttribute?: string | null): string {
-  const status = safeJsonParse(statusAttribute);
+  const status = parseAttribute(statusAttribute);
   if (!status) return '';
 
   const conditions: JobCondition[] = Array.isArray(status.conditions) ? status.conditions : [];
@@ -33,8 +33,8 @@ export function getJobCompletions(
   specAttribute?: string | null,
   statusAttribute?: string | null,
 ): string {
-  const spec = safeJsonParse(specAttribute);
-  const status = safeJsonParse(statusAttribute);
+  const spec = parseAttribute(specAttribute);
+  const status = parseAttribute(statusAttribute);
   if (!spec || !status) return '';
 
   const succeeded = status.succeeded ?? 0;

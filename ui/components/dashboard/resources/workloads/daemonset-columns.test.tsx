@@ -73,10 +73,15 @@ describe('buildDaemonSetColumns', () => {
     expect(renderCounts(JSON.stringify(status))).toEqual(['3', '0', '0']);
   });
 
-  it.each([undefined, null, '', 'null', '{invalid'])(
+  it.each([undefined, null, '', 'null', '{invalid', '123', '"x"', 'true', '[]'])(
     'leaves the counts blank when the status is %j',
     (status) => {
       expect(renderCounts(status)).toEqual(['', '', '']);
     },
   );
+
+  it('leaves only the unreadable count blank', () => {
+    const status = { desiredNumberScheduled: 3, numberReady: {}, numberAvailable: '2' };
+    expect(renderCounts(JSON.stringify(status))).toEqual(['3', '', '']);
+  });
 });

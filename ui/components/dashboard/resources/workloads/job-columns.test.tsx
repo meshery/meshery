@@ -102,7 +102,7 @@ describe('buildJobColumns', () => {
     expect(renderCell('Completions', JSON.stringify(spec), JSON.stringify(status))).toBe(expected);
   });
 
-  it.each([undefined, null, '', 'null', '{invalid'])(
+  it.each([undefined, null, '', 'null', '{invalid', '123', '"x"', 'true', '[]'])(
     'leaves the cells blank when the status is %j',
     (status) => {
       expect(renderCell('Status', '{"completions":1}', status)).toBe('');
@@ -110,7 +110,7 @@ describe('buildJobColumns', () => {
     },
   );
 
-  it('leaves Completions blank when the spec is invalid', () => {
-    expect(renderCell('Completions', '{invalid', '{"succeeded":1}')).toBe('');
+  it.each(['{invalid', '123', '[]'])('leaves Completions blank when the spec is %j', (spec) => {
+    expect(renderCell('Completions', spec, '{"succeeded":1}')).toBe('');
   });
 });
