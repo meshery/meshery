@@ -38,6 +38,8 @@ jobs:
         working-directory: ui
     steps:
       - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
 
       - name: Setup Node.js v22
         id: setup-node
