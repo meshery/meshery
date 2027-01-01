@@ -6,6 +6,7 @@ import subprocess
 import tempfile
 import unittest
 from pathlib import Path
+from urllib.parse import unquote
 
 MODELS = "extensions/models"
 
@@ -40,7 +41,10 @@ class ModelIconsTest(unittest.TestCase):
                 image, color, white = (f"{slash}{MODELS}/{model}/{icon}" for icon in icons)
                 (page / "index.md").write_text(
                     f"---\ntitle: {model}\ntype: models\nimage: {image}\n"
-                    f"components:\n- name: assign\n  colorIcon: {color}\n  whiteIcon: {white}\n---\n"
+                    f"components:\n- name: assign\n  colorIcon: {color}\n  whiteIcon: {white}\n"
+                    # These two have to use the model icon.
+                    f"- name: no-file\n  colorIcon: {color}.missing\n  whiteIcon: {white}.missing\n"
+                    "- name: not-set\n---\n"
                 )
 
             hugo = shutil.which("hugo", path=str(docs / "node_modules/.bin")) or "hugo"
@@ -48,8 +52,11 @@ class ModelIconsTest(unittest.TestCase):
             for model in ("agent-opa", "plain"):
                 html = (root / "public" / MODELS / model / "index.html").read_text().replace("\\/", "/")
                 urls = re.findall(r"""(?:src|data-logo-for-\w+)="([^"]+)"|fallbackSrc = '([^']+)'""", html)
-                self.assertEqual(4, len(urls))
-                for url in ("".join(match) for match in urls):
+                urls = [unquote("".join(match)) for match in urls]
+                # Three per component, then the fallback, which is the model icon.
+                self.assertEqual(10, len(urls))
+                self.assertEqual([urls[-1]] * 6, urls[3:9])
+                for url in urls:
                     with self.subTest(url=url):
                         self.assertTrue(url.startswith("/preview/"))
                         self.assertTrue((root / "public" / url.removeprefix("/preview/")).is_file())
