@@ -39,14 +39,6 @@ vi.mock('./PerformanceTestResults', () => ({ default: () => null }));
 vi.mock('../meshery-mesh-interface/PatternService/CustomTextTooltip', () => ({
   CustomTextTooltip: ({ children }: any) => <>{children}</>,
 }));
-vi.mock('./PerformanceFormActions', () => ({
-  default: ({ onAbort, onSaveProfile }: any) => (
-    <>
-      <button onClick={onAbort}>Clear</button>
-      <button onClick={onSaveProfile}>Save Profile</button>
-    </>
-  ),
-}));
 
 import MesheryPerformanceComponent from './index';
 
@@ -62,6 +54,10 @@ const renderForm = async (props = {}) => {
 const fileInput = (id: string) => document.getElementById(id) as HTMLInputElement;
 
 const savedCertificate = () => {
+  // Save Profile is only enabled once the form has a valid URL.
+  fireEvent.change(document.getElementById('url') as HTMLInputElement, {
+    target: { value: 'https://example.com' },
+  });
   fireEvent.click(screen.getByText('Save Profile'));
   return saveProfileSpy.mock.lastCall?.[0].body.metadata.ca_certificate;
 };
@@ -211,6 +207,26 @@ describe('performance form certificate selection', () => {
 });
 
 describe('performance form validation errors on Clear', () => {
+  it.each([
+    ['URL', 'not-a-valid-url', '', 'Please enter a valid URL along with protocol'],
+    ['JSON', 'https://example.com', '{invalid json', 'Please enter a valid JSON string'],
+  ])('clears a lone %s validation error', async (_field, url, options, message) => {
+    await renderForm();
+    const urlInput = document.getElementById('url') as HTMLInputElement;
+    const optionsInput = document.getElementById('additional_options') as HTMLTextAreaElement;
+    fireEvent.change(urlInput, { target: { value: url } });
+    if (options) fireEvent.change(optionsInput, { target: { value: options } });
+    expect(screen.getByText(message)).toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole('button', { name: 'Clear' }));
+
+    expect(urlInput).toHaveValue('');
+    expect(optionsInput).toHaveValue('');
+    expect(screen.queryByText(message)).toBeNull();
+    expect(screen.getByRole('button', { name: 'Save Profile' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Run Test' })).toBeDisabled();
+  });
+
   it('clears URL and JSON validation errors and keeps validation working afterward', async () => {
     await renderForm();
 
