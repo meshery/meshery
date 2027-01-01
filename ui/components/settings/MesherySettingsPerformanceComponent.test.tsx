@@ -365,6 +365,23 @@ describe('MesherySettingsPerformanceComponent', () => {
       { status: 500, data: {} },
       'There was an error saving your preferences',
     ],
+    [
+      'MeshKit envelope with a blank message',
+      { status: 500, meshkit: { message: ' ', code: '' } },
+      '**There was an error saving your preferences**',
+    ],
+    [
+      'MeshKit envelope with remediation but no message',
+      {
+        status: 500,
+        meshkit: {
+          message: '',
+          code: 'meshery-server-1002',
+          suggestedRemediation: ['Retry the request'],
+        },
+      },
+      '**There was an error saving your preferences**\n\n*Try:*\n- Retry the request\n\n`meshery-server-1002`',
+    ],
   ])(
     'shows the reason from a %s in the toast when saving preferences fails',
     async (_label, err, expectedMessage) => {

@@ -811,6 +811,23 @@ describe('MesheryPerformanceComponent permission and query skipping', () => {
       'Failed to create performance profile: request timed out',
     ],
     ['error without message', { status: 500, data: {} }, 'Failed to create performance profile'],
+    [
+      'MeshKit envelope with a blank message',
+      { status: 500, meshkit: { message: ' ', code: '' } },
+      '**Failed to create performance profile**',
+    ],
+    [
+      'MeshKit envelope with remediation but no message',
+      {
+        status: 500,
+        meshkit: {
+          message: '',
+          code: 'meshery-server-1002',
+          suggestedRemediation: ['Retry the request'],
+        },
+      },
+      '**Failed to create performance profile**\n\n*Try:*\n- Retry the request\n\n`meshery-server-1002`',
+    ],
   ])(
     'shows the reason from a %s in the toast when saving a profile fails',
     async (_label, err, expectedMessage) => {
