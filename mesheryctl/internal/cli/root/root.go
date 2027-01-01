@@ -137,8 +137,8 @@ func init() {
 	locationErr := utils.SetFileLocation()
 
 	cobra.OnInitialize(func() {
-		// Exec plugins must work without a meshconfig and reserve stdout for client-go.
-		if cmd, _, _ := RootCmd.Find(os.Args[1:]); cmd == eksGetTokenCmd {
+		// Exec plugins and completion must work without a meshconfig or home directory.
+		if cmd, _, err := RootCmd.Find(os.Args[1:]); err == nil && (cmd == eksGetTokenCmd || cmd == completionCmd) {
 			return
 		}
 		if locationErr != nil {
@@ -234,13 +234,9 @@ func TreePath() *cobra.Command {
 
 // initConfig reads in config file and ENV variables if set.
 func initConfig() {
-	if cmd, _, err := RootCmd.Find(os.Args[1:]); err == nil && cmd == completionCmd {
-		return
-	}
 	utils.CfgFile = cfgFile
 	// initialize the path to the kubeconfig file
 	utils.SetKubeConfig()
-
 	// Allow user to override config file with use of --config global flag
 	if cfgFile != utils.DefaultConfigPath {
 		// Use config file from the flag. checkExplicitConfig, run before the
