@@ -116,15 +116,6 @@ func (h *Handler) SavePerformanceProfileHandler(
 		return
 	}
 
-	resp, err = models.SanitizePerformanceProfileCertData(resp)
-	if err != nil {
-		if h != nil && h.log != nil {
-			h.log.Error(err)
-		}
-		writeMeshkitError(rw, ErrFailToDelete(err, "performance profile"), http.StatusInternalServerError)
-		return
-	}
-
 	rw.Header().Set("Content-Type", "application/json")
 	if _, err := fmt.Fprint(rw, string(resp)); err != nil {
 		if h != nil && h.log != nil {
@@ -179,6 +170,12 @@ func (h *Handler) GetPerformanceProfilesHandler(
 			h.log.Error(fetchErr)
 		}
 		writeMeshkitError(rw, fetchErr, http.StatusInternalServerError)
+		return
+	}
+
+	resp, err = models.SanitizePerformanceProfileCertData(resp)
+	if err != nil {
+		writeMeshkitError(rw, ErrFailToDelete(err, "performance profile"), http.StatusInternalServerError)
 		return
 	}
 
