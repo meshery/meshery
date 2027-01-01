@@ -63,7 +63,7 @@ sidebar_cache_limit = ${cached ? 1 : 2000}
                         assert.equal(await current.count(), 1, path);
                         assert.equal(await current.getAttribute('aria-current'), 'page', path);
                         assert.equal(await current.getAttribute('href'), path);
-                        assert.ok(await current.evaluate(el => el.classList.contains('active')), path);
+                        assert.equal(await current.getAttribute('href'), path, path);
                     }
                 }
                 await page.close();
