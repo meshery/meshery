@@ -830,10 +830,16 @@ func redactEndpoint(endpoint string) string {
 	return u.Redacted()
 }
 
-func errLogStreamOpen(detail string, cause error) error {
+func errLogStreamOpen(cause error) error {
 	return errors.New(utils.ErrKubernetesQueryCode, errors.Alert,
-		[]string{"Failed to open Kubernetes container logs"}, []string{detail},
+		[]string{"Failed to open Kubernetes container logs"}, []string{cause.Error()},
 		[]string{"The container log request could not be completed"},
 		[]string{"Check the named pod and container status and verify access to pods/log in the Meshery namespace."},
+	).WithCause(cause)
+}
+
+func errLogStreamOpenSummary(cause error) error {
+	return errors.New(utils.ErrKubernetesQueryCode, errors.Alert, nil,
+		[]string{"Failed to open one or more Kubernetes log streams"}, nil, nil,
 	).WithCause(cause)
 }

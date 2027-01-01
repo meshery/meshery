@@ -164,9 +164,10 @@ Pass a component name to print only that component's logs.
 If a component name matches multiple Kubernetes pods, use the full pod name.
 
 With --follow on Kubernetes, healthy streams continue after another stream fails to open or read.
-When active streams end or you press Ctrl-C while opening or reading logs, the command reports all read errors with their pod/container names.
+When active streams end, the command reports all read errors with their pod/container names.
 Open errors are reported as they occur. If only opens failed, the command exits with a summary.
-A clean end or Ctrl-C during streaming exits successfully if no stream failed to open or read.
+Press Ctrl-C to cancel log requests while they are opening or streaming. The command exits successfully after a clean end or request cancellation if no stream failed.
+Kubernetes credential helpers run outside request cancellation. If a helper fails during an interrupt, the command reports the open error.
 
 Use --tail to limit the number of existing lines and --since to print only recent logs.
 The --tail limit applies to each container, not to the whole output.
@@ -358,7 +359,7 @@ mesheryctl system logs --tail 20 --follow meshery
 							break pods
 						}
 						sourceErr := fmt.Errorf("%s: %w", formatLogSource(name, containerName), err)
-						utils.Log.Error(errLogStreamOpen(sourceErr.Error(), sourceErr))
+						utils.Log.Error(errLogStreamOpen(sourceErr))
 						if openErr == nil {
 							openErr = sourceErr
 						}
@@ -391,7 +392,7 @@ mesheryctl system logs --tail 20 --follow meshery
 				return utils.ErrReadResponseBody(readErr)
 			}
 			if openErr != nil {
-				return errLogStreamOpen("Failed to open one or more Kubernetes log streams", openErr)
+				return errLogStreamOpenSummary(openErr)
 			}
 		}
 		return nil
