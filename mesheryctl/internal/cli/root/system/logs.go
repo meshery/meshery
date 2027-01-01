@@ -357,8 +357,10 @@ mesheryctl system logs --tail 20 --follow meshery
 						if isLogStreamCancellation(streamCtx, err) {
 							break pods
 						}
+						sourceErr := fmt.Errorf("%s: %w", formatLogSource(name, containerName), err)
+						utils.Log.Error(sourceErr)
 						if openErr == nil {
-							openErr = err
+							openErr = sourceErr
 						}
 						continue
 					}

@@ -72,13 +72,14 @@ func TestSystemLogsPrintsOnlyLinesFromThePod(t *testing.T) {
 
 type logReadObserver struct {
 	io.Writer
-	failed chan struct{}
+	marker string
+	seen   chan struct{}
 }
 
 func (w logReadObserver) Write(p []byte) (int, error) {
 	n, err := w.Writer.Write(p)
-	if bytes.Contains(p, []byte("meshery-0/server\t|\tfinal fragment")) {
-		close(w.failed)
+	if bytes.Contains(p, []byte(w.marker)) {
+		close(w.seen)
 	}
 	return n, err
 }
@@ -110,6 +111,7 @@ func TestFollowedLogStreamExitStatus(t *testing.T) {
 			sidecarReady := make(chan struct{})
 			readFailed := make(chan struct{})
 			openedAfterRejection := make(chan struct{})
+			rejectionReported := make(chan struct{})
 			setupK8sDashboardTestEnv(t, func(w http.ResponseWriter, r *http.Request) {
 				w.Header().Set("Content-Type", "application/json")
 				waitFor := func(ready <-chan struct{}) bool {
@@ -126,7 +128,7 @@ func TestFollowedLogStreamExitStatus(t *testing.T) {
 				case "/api/v1/namespaces/meshery/pods":
 					containers := `{"name":"server"},{"name":"sidecar"}`
 					if tc.reject {
-						containers += `,{"name":"rejected"},{"name":"last"}`
+						containers += `,{"name":"rejected"},{"name":"unavailable"},{"name":"last"}`
 					}
 					_, _ = io.WriteString(w, `{"items":[{"metadata":{"name":"meshery-0"},"spec":{"containers":[`+containers+`]}}]}`)
 				case "/api/v1/namespaces/meshery/pods/meshery-0/log":
@@ -177,13 +179,15 @@ func TestFollowedLogStreamExitStatus(t *testing.T) {
 							return
 						}
 						_, _ = io.WriteString(w, "continued\n")
-					case "rejected":
+					case "rejected", "unavailable":
 						if tc.truncate && !waitFor(readFailed) {
 							return
 						}
 						w.WriteHeader(http.StatusBadRequest)
 					case "last":
-						close(openedAfterRejection)
+						if waitFor(rejectionReported) {
+							close(openedAfterRejection)
+						}
 					default:
 						t.Errorf("unexpected log request %s", r.URL)
 						http.NotFound(w, r)
@@ -199,11 +203,14 @@ func TestFollowedLogStreamExitStatus(t *testing.T) {
 			systemLogsFlags.Follow = true
 			b := utils.SetupMeshkitLoggerTesting(t, false)
 			log := utils.Log
-			log.UpdateLogOutput(logReadObserver{Writer: b, failed: readFailed})
+			log.UpdateLogOutput(logReadObserver{Writer: b, marker: "meshery-0/server\t|\tfinal fragment", seen: readFailed})
 			var diagnostics bytes.Buffer
-			log.UpdateErrorLogOutput(&diagnostics)
+			log.UpdateErrorLogOutput(logReadObserver{Writer: &diagnostics, marker: "meshery-0/unavailable:", seen: rejectionReported})
 			t.Cleanup(func() { log.UpdateErrorLogOutput(os.Stderr) })
 			err := logsCmd.RunE(logsCmd, nil)
+			if tc.reject && !strings.Contains(diagnostics.String(), "meshery-0/rejected:") {
+				t.Errorf("missing first rejected source in %q", diagnostics.String())
+			}
 			if strings.Contains(diagnostics.String(), "unexpected EOF") {
 				t.Errorf("read error also logged before Cobra reports it: %s", diagnostics.String())
 			}
@@ -219,7 +226,7 @@ func TestFollowedLogStreamExitStatus(t *testing.T) {
 					t.Fatalf("missing sidecar read error: %v", err)
 				}
 			case tc.reject:
-				if !apierrors.IsBadRequest(err) {
+				if !apierrors.IsBadRequest(err) || !strings.Contains(err.Error(), "meshery-0/rejected:") {
 					t.Fatalf("expected the rejected request error, got %v", err)
 				}
 			default:
