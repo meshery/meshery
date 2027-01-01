@@ -1851,9 +1851,14 @@ func IsValidUrl(path string) bool {
 func IsRemoteURL(path string) (bool, error) {
 	u, err := url.Parse(path)
 	if err != nil {
-		scheme, _, hasScheme := strings.Cut(path, ":")
-		if hasScheme && (strings.EqualFold(scheme, "http") || strings.EqualFold(scheme, "https")) {
-			return false, ErrParsingUrl(err)
+		scheme, rest, hasScheme := strings.Cut(path, ":")
+		if hasScheme {
+			if strings.EqualFold(scheme, "http") || strings.EqualFold(scheme, "https") {
+				return false, ErrParsingUrl(err)
+			}
+			if len(scheme) > 1 && strings.HasPrefix(rest, "//") {
+				return false, ErrParsingUrl(fmt.Errorf("unsupported URL scheme %q: only http and https are supported", scheme))
+			}
 		}
 		return false, nil
 	}
