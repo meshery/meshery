@@ -65,6 +65,23 @@ describe('MesheryTreeViewItem', () => {
     expect(normalizeStaticImagePath).toHaveBeenCalledWith('/img.svg');
   });
 
+  it('marks the model icon as decorative so the item is named only by its text', () => {
+    const modelDef = {
+      id: 'm1',
+      displayName: 'Kubernetes',
+      name: 'kubernetes',
+      metadata: { svgColor: '/img.svg' },
+    };
+
+    const { container } = render(<MesheryTreeViewItem {...baseProps} modelDef={modelDef} />);
+
+    const icon = container.querySelector('img');
+    expect(icon).toHaveAttribute('src', '/img.svg');
+    expect(icon).toHaveAttribute('alt', '');
+    expect(screen.queryByRole('img')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Kubernetes' })).toBeInTheDocument();
+  });
+
   it('falls back to name when no displayName is set', () => {
     const modelDef = { id: 'm1', name: 'fallback-name', metadata: {} };
 

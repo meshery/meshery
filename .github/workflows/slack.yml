@@ -6,16 +6,16 @@ on:
   issues:
     types: [labeled]
 
+# Posts to Slack with SLACK_BOT_TOKEN; GITHUB_TOKEN is not used.
+permissions: {}
+
 jobs:
   star-notify:
     if: github.event_name == 'watch'
     name: Notify Slack on star
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
-      - name: Get current star count
-        run: |
-          echo "STARS=$(curl --silent 'https://api.github.com/repos/${{ github.repository }}' -H 'Accept: application/vnd.github.preview' | jq '.stargazers_count')" >> $GITHUB_ENV
-
       - name: Notify Slack
         uses: slackapi/slack-github-action@v2.1.1
         with:
@@ -24,12 +24,13 @@ jobs:
           payload: |
             channel: CSK7N9TGX
             type: "mrkdwn"
-            text: "<https://github.com/${{ github.actor }}|${{ github.actor }}> just starred <https://github.com/${{ github.repository }}/stargazers|${{ github.repository }}> bringing the total ⭐️ count up to: ${{ env.STARS }}"
+            text: "<https://github.com/${{ github.actor }}|${{ github.actor }}> just starred <https://github.com/${{ github.repository }}/stargazers|${{ github.repository }}> bringing the total ⭐️ count up to: ${{ github.event.repository.stargazers_count }}"
 
   good-first-issue-notify:
     if: github.event_name == 'issues' && (github.event.label.name == 'good first issue' || github.event.label.name == 'first-timers-only')
     name: Notify Slack for new good-first-issue
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - name: Notify Slack
         uses: slackapi/slack-github-action@v2.1.1

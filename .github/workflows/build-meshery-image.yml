@@ -63,3 +63,4 @@ jobs:
         with:
           name: ${{ steps.set-name.outputs.name }}
           path: meshery.tar
+          retention-days: 7

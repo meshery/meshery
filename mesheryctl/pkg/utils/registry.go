@@ -1,6 +1,7 @@
 package utils
 
 import (
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -105,9 +106,37 @@ func GenerateMDXStyleDocs(model meshkitRegistryUtils.ModelCSV, components []mesh
 	return nil
 }
 
-func GenerateJSStyleDocs(model meshkitRegistryUtils.ModelCSV, docsJSON string, components []meshkitRegistryUtils.ComponentCSV, relationships []meshkitRegistryUtils.RelationshipCSV, modelPath, imgPath string) (string, error) {
+func ResolveMesheryIOPagesRoot(modelsOut string) (string, error) {
+	cleaned := filepath.Clean(modelsOut)
+	vol := filepath.VolumeName(cleaned)
+	slashRest := filepath.ToSlash(strings.TrimPrefix(cleaned, vol))
+	hasRoot := strings.HasPrefix(slashRest, "/")
+	segments := strings.Split(strings.TrimPrefix(slashRest, "/"), "/")
+	for i, seg := range segments {
+		if seg == "meshery.io" {
+			parts := make([]string, 0, i+4)
+			if vol != "" || hasRoot {
+				root := vol
+				if hasRoot {
+					root += string(filepath.Separator)
+				}
+				parts = append(parts, root)
+			}
+			parts = append(parts, segments[:i]...)
+			parts = append(parts, "meshery.io", "collections", "_models")
+			return filepath.Abs(filepath.Join(parts...))
+		}
+	}
+	return "", fmt.Errorf("website output format %q requires models output path %q to contain a %q path segment", "js", modelsOut, "meshery.io")
+}
+
+func GenerateJSStyleDocs(model meshkitRegistryUtils.ModelCSV, docsJSON string, components []meshkitRegistryUtils.ComponentCSV, relationships []meshkitRegistryUtils.RelationshipCSV, modelPath, imgPath string) (result string, err error) {
 	// ../../meshery.io/integrations ../meshery.io/assets/images/integration
 	modelName := utils.FormatName(model.Model)
+	pagesRoot, err := ResolveMesheryIOPagesRoot(modelPath)
+	if err != nil {
+		return "", err
+	}
 	componentsCount := len(components)
 	relationshipsCount := len(relationships)
 	// ./../meshery.io/integrations ../meshery.io/assets/images/integration
@@ -121,7 +150,7 @@ func GenerateJSStyleDocs(model meshkitRegistryUtils.ModelCSV, docsJSON string, c
 	imgsOutputPath, _ := filepath.Abs(filepath.Join("../", imgPath, modelName))
 	colorIconsDir := filepath.Join(imgsOutputPath, "icons", "color")
 	// create svg dir
-	err := os.MkdirAll(colorIconsDir, 0777)
+	err = os.MkdirAll(colorIconsDir, 0777)
 	if err != nil {
 		return "", err
 	}
@@ -146,14 +175,12 @@ func GenerateJSStyleDocs(model meshkitRegistryUtils.ModelCSV, docsJSON string, c
 		return "", err
 	}
 
-	parts := strings.Split(modelPath, "meshery.io")
-	modelCollections := filepath.Join(parts[0], "meshery.io", "collections", "_models", modelName)
+	mdDir := filepath.Join(pagesRoot, modelName)
 
-	err = os.MkdirAll(modelCollections, 0777)
+	err = os.MkdirAll(mdDir, 0777)
 	if err != nil {
 		return "", err
 	}
-	mdDir, _ := filepath.Abs(filepath.Join(modelCollections))
 
 	_imgOutputPath := filepath.Join(imgsOutputPath, "components")
 	_iconsSubDir := filepath.Join(filepath.Join(strings.Split(imgPath, "meshery.io/")[1:]...), modelName, "components")
@@ -172,7 +199,11 @@ func GenerateJSStyleDocs(model meshkitRegistryUtils.ModelCSV, docsJSON string, c
 	if err != nil {
 		return "", err
 	}
-	defer func() { _ = file.Close() }()
+	defer func() {
+		if cerr := file.Close(); cerr != nil && err == nil {
+			result, err = "", cerr
+		}
+	}()
 
 	_, err = io.WriteString(file, md)
 	if err != nil {

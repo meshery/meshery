@@ -1,8 +1,9 @@
 package system
 
 import (
-	"fmt"
+	"net"
 	"os"
+	"strconv"
 	"testing"
 
 	"github.com/meshery/meshery/mesheryctl/pkg/utils"
@@ -97,18 +98,17 @@ func TestResolveDockerEndpointReturnsDialableHost(t *testing.T) {
 			wantEndpoint: "127.0.0.1:9081",
 		},
 		{
-			// TcpCheck dials "<Address>:<Port>", so an IPv6 literal must be bracketed.
 			name:         "ipv6 endpoint with a port is dialable",
 			endpoint:     "http://[2001:db8::1]:9081",
 			answer:       "n\n",
-			wantAddress:  "[2001:db8::1]",
+			wantAddress:  "2001:db8::1",
 			wantEndpoint: "http://[2001:db8::1]:9081",
 		},
 		{
 			name:         "ipv6 endpoint with no port uses the scheme default and is dialable",
 			endpoint:     "http://[2001:db8::1]",
 			answer:       "n\n",
-			wantAddress:  "[2001:db8::1]",
+			wantAddress:  "2001:db8::1",
 			wantPort:     80,
 			wantEndpoint: "http://[2001:db8::1]",
 		},
@@ -156,12 +156,12 @@ func TestResolveDockerEndpointReturnsDialableHost(t *testing.T) {
 				t.Fatalf("unexpected error: %v", err)
 			}
 
-			wantDial := fmt.Sprintf("%s:%d", tt.wantAddress, wantPort)
+			wantDial := net.JoinHostPort(tt.wantAddress, strconv.Itoa(int(wantPort)))
 			if endpoint.Address != tt.wantAddress || endpoint.Port != wantPort {
 				t.Errorf("expected endpoint %s, got %s:%d", wantDial, endpoint.Address, endpoint.Port)
 			}
 			if !meshkitutils.TcpCheck(&endpoint, &meshkitutils.MockOptions{DesiredEndpoint: wantDial}) {
-				t.Errorf("expected TcpCheck to dial %s, got %s:%d", wantDial, endpoint.Address, endpoint.Port)
+				t.Errorf("expected TcpCheck to dial %s, got %s", wantDial, endpoint.String())
 			}
 			if got := currCtx.GetEndpoint(); got != tt.wantEndpoint {
 				t.Errorf("expected the context endpoint %s, got %s", tt.wantEndpoint, got)

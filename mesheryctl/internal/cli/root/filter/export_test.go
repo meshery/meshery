@@ -195,6 +195,48 @@ func TestExportCmd(t *testing.T) {
 			wantErrText: "no-such-filter",
 		},
 		{
+			name: "padded name with --output-file",
+			args: []string{"export", "  RolloutAndIstio  ", "--output-file", "out/rollout.wasm"},
+			mocks: []mock{
+				{url: listURL, fixture: "delete.filter.list.api.response.golden", code: 200},
+				{url: listURL + "&search=RolloutAndIstio", fixture: "delete.filter.list.api.response.golden", code: 200},
+				{url: base + "/api/filter/download/" + exportRolloutID, rawBody: &wasm, code: 200},
+			},
+			wantFile: "out/rollout.wasm",
+			wantLog:  "Filter RolloutAndIstio exported to out/rollout.wasm",
+		},
+		{
+			name: "padded ID with --output-file",
+			args: []string{"export", "  " + exportKumaID + "  ", "-o", "kuma.wasm"},
+			mocks: []mock{
+				{url: listURL, fixture: "delete.filter.list.api.response.golden", code: 200},
+				{url: base + "/api/filter/download/" + exportKumaID, rawBody: &wasm, code: 200},
+			},
+			wantFile: "kuma.wasm",
+			wantLog:  "Filter " + exportKumaID + " exported to kuma.wasm",
+		},
+		{
+			name: "unknown padded name is trimmed in error",
+			args: []string{"export", "  no-such-filter  "},
+			mocks: []mock{
+				{url: listURL, fixture: "delete.filter.list.api.response.golden", code: 200},
+			},
+			wantErrCode: ErrFilterNotFoundCode,
+			wantErrText: "prefix no-such-filter does not exist",
+		},
+		{
+			name:        "empty argument",
+			args:        []string{"export", ""},
+			wantErrCode: utils.ErrInvalidArgumentCode,
+			wantErrText: errFilterNameOrIDNotProvided,
+		},
+		{
+			name:        "whitespace-only argument",
+			args:        []string{"export", "   "},
+			wantErrCode: utils.ErrInvalidArgumentCode,
+			wantErrText: errFilterNameOrIDNotProvided,
+		},
+		{
 			name:        "no argument",
 			args:        []string{"export"},
 			wantErrCode: utils.ErrInvalidArgumentCode,
