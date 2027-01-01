@@ -48,6 +48,7 @@ import { useDispatch, useSelector } from 'react-redux';
 import { updateProgressAction } from '@/store/slices/mesheryUi';
 import type { GetPerformanceProfilesApiResponse } from '@meshery/schemas/mesheryApi';
 import { clampPageToTotal } from './performance-helpers';
+import { useTableColumnsForRows } from '@/utils/hooks/useTableColumnsForRows';
 
 /**
  * Type Definition for View Type
@@ -358,8 +359,6 @@ function PerformanceProfile() {
     }
   });
 
-  const [tableCols, updateCols] = useState(columns);
-
   const [columnVisibility, setColumnVisibility] = useState(() => {
     let showCols = updateVisibleColumns(colViews, width);
     const initialVisibility = {};
@@ -368,6 +367,8 @@ function PerformanceProfile() {
     });
     return initialVisibility;
   });
+
+  const [tableCols, updateCols] = useTableColumnsForRows(columns, columnVisibility, testProfiles);
 
   const options = {
     filter: false,

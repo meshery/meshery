@@ -240,6 +240,21 @@ describe('MesheryCredentialComponent pagination', () => {
     });
   });
 
+  it('edits the credential on the current page after paging forward', async () => {
+    renderPage();
+    expect(await screen.findByText('cred-01')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: /next page/i }));
+    expect(await screen.findByText('cred-11')).toBeInTheDocument();
+
+    fireEvent.click(screen.getAllByRole('button', { name: /edit/i })[0]);
+
+    const formData = JSON.parse(
+      screen.getByTestId('credential-modal').getAttribute('data-form-data') || '{}',
+    );
+    expect(formData.name).toBe('cred-11');
+  });
+
   it('offers no page size above the 25 the endpoint serves', async () => {
     renderPage();
     expect(await screen.findByText('cred-01')).toBeInTheDocument();

@@ -48,6 +48,7 @@ import { useSelector } from 'react-redux';
 import { updateProgress } from '@/store/slices/mesheryUi';
 import type { RootState } from '../store';
 import type { MUIDataTableColumn, MUIDataTableMeta } from '@sistent/mui-datatables';
+import { useTableColumnsForRows } from '@/utils/hooks/useTableColumnsForRows';
 
 const CredentialIcon = styled('img')({
   width: '24px',
@@ -522,12 +523,16 @@ const MesheryCredentialComponent: React.FC = () => {
     }
   };
 
-  const [tableCols, updateCols] = useState(columns);
-
   const [columnVisibility, setColumnVisibility] = useState<Record<string, boolean>>(() => {
     const showCols = updateVisibleColumns(colViews, width);
     return Object.fromEntries(columns.map((col) => [col.name, showCols[col.name]]));
   });
+
+  const [tableCols, updateCols] = useTableColumnsForRows(
+    columns,
+    columnVisibility,
+    credentialsData?.credentials,
+  );
 
   const customInlineStyle = {
     marginBottom: '0.5rem',
