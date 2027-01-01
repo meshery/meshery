@@ -118,14 +118,13 @@ vi.mock('@sistent/sistent', () => {
         {children}
       </div>
     ),
-    Modal: ({ isOpen, onClose, title, actions, children }: any) =>
-      isOpen ? (
+    Modal: ({ open, closeModal, title, children }: any) =>
+      open ? (
         <div data-testid="modal" data-title={title}>
-          <button onClick={onClose} aria-label="modal-close">
+          <button onClick={closeModal} aria-label="modal-close">
             close
           </button>
           {children}
-          <div>{actions}</div>
         </div>
       ) : null,
     ModalBody: ({ children }: any) => <div data-testid="modal-body">{children}</div>,
